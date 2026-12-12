@@ -35,6 +35,7 @@
 #include "alamo/render/waypoint_lines.hpp"
 #include "alamo/rhi/rhi.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
+#include "alamo/test/stub_battle_view.hpp"
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/render/test/gpu.hpp"
@@ -959,6 +960,14 @@ struct Sandbox {
     }
 };
 
+static test::StubBattleView beam_view(Sandbox& w) {
+    test::StubBattleView v;
+    v.combat = &*w.sys;
+    v.beam_abilities = &*w.ab;
+    v.frame_value = w.frame;
+    return v;
+}
+
 static void test_apply_beams() {
     // tractor beam (30): applied special + its target
     {
@@ -966,13 +975,13 @@ static void test_apply_beams() {
         w.add(1, w.sd, 0, {0, 0, 0});
         w.add(2, w.corvette, 1, {500, 0, 0});
         render::SimSnapshot snap = w.snapshot({obj(1, 0, 0, 0, 0, 0), obj(2, 1, 500, 0, 0, 1)});
-        render::apply_beams(*w.ab, *w.sys, w.frame, snap, nullptr);
+        render::apply_beams(beam_view(w), snap, nullptr);
         CHECK(snap.beams.empty());  // nothing active
         const tc::ObjectId sd[] = {1};
         CHECK(w.ab->targeted_ability(sd, ta::kTractorBeam, 2, -1, w.frame) == 1);
         w.tick();
         w.tick();
-        render::apply_beams(*w.ab, *w.sys, w.frame, snap, nullptr);
+        render::apply_beams(beam_view(w), snap, nullptr);
         CHECK(snap.beams.size() == 1);
         if (snap.beams.size() == 1) {
             const render::SnapshotBeam& b = snap.beams[0];
@@ -985,17 +994,17 @@ static void test_apply_beams() {
         custom.width = 77.0f;
         styles.add(name_crc("Tractor"), custom);
         styles.set_z_adjust(1, 9.0f);
-        render::apply_beams(*w.ab, *w.sys, w.frame, snap, &styles);
+        render::apply_beams(beam_view(w), snap, &styles);
         CHECK(snap.beams.size() == 1 && snap.beams[0].style.width == 77.0f && snap.beams[0].end_z_adjust == 9.0f);
         // the target out of the snapshot (not drawn): no record
         render::SimSnapshot lone = w.snapshot({obj(1, 0, 0, 0, 0, 0)});
-        render::apply_beams(*w.ab, *w.sys, w.frame, lone, nullptr);
+        render::apply_beams(beam_view(w), lone, nullptr);
         CHECK(lone.beams.empty());
         // released: the record disappears
         CHECK(w.ab->set_unit_ability_mode(sd, ta::kTractorBeam, false, w.frame) == 1);
         w.tick();
         w.tick();
-        render::apply_beams(*w.ab, *w.sys, w.frame, snap, nullptr);
+        render::apply_beams(beam_view(w), snap, nullptr);
         CHECK(snap.beams.empty());
     }
     // energy weapon (31): the targeted hardpoint (the best one when nothing is ordered)
@@ -1009,7 +1018,7 @@ static void test_apply_beams() {
         w.tick();
         render::SimSnapshot snap = w.snapshot({obj(1, 0, 0, 0, 0, 0), obj(2, 2, 400, 0, 0, 1)});
         snap.objects[1].hardpoint_count = 2;
-        render::apply_beams(*w.ab, *w.sys, w.frame, snap, nullptr);
+        render::apply_beams(beam_view(w), snap, nullptr);
         CHECK(snap.beams.size() == 1);
         if (snap.beams.size() == 1) {
             const render::SnapshotBeam& b = snap.beams[0];
@@ -1061,7 +1070,7 @@ static void test_apply_beams() {
                 return snap;
             };
             render::SimSnapshot a = fresh();
-            render::apply_beams(*w.ab, *w.sys, w.frame, a, &zstyles);  // (a) event still pending
+            render::apply_beams(beam_view(w), a, &zstyles);  // (a) event still pending
             for (const render::SnapshotBeam& b : a.beams)
                 if (b.kind == 56) {
                     ++event_beams;
@@ -1071,9 +1080,9 @@ static void test_apply_beams() {
                 }
             w.ab->clear_events();  // what TacticalBattle::tick does before the host captures
             render::SimSnapshot g = fresh();
-            render::apply_beams(*w.ab, *w.sys, w.frame, g, &zstyles);
+            render::apply_beams(beam_view(w), g, &zstyles);
             CHECK(g.beams.empty());  // no event any more: nothing from the event path
-            render::apply_beam_zaps(*w.ab, *w.sys, w.frame, g, have_prev ? &prev : nullptr, &zstyles);
+            render::apply_battle_zaps(beam_view(w), g, have_prev ? &prev : nullptr, &zstyles);
             size_t zaps = 0;
             for (const render::SnapshotBeam& b : g.beams)
                 if (b.kind == 56) {

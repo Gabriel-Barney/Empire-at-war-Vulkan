@@ -19,9 +19,7 @@
 //                                      its corpse)
 //     set_snapshot_ability_events      last: the changes of the finished ability bits / stealth meshes against `prev`
 //
-// The readers take the view's const queries only. Combat and ability state are reached through the view's two narrow
-// pointers (combat_system(), ability_system()): the readers query them per object, per projectile and per special, which
-// the view does not copy into values. A view whose pointers are null (a hand-built one) fills everything else.
+// The view supplies per-object looks and the active visual sources as values between ticks.
 #pragma once
 #ifdef ALAMO_SIM_HAVE_BATTLES
 #include <cstdint>

@@ -19,6 +19,7 @@
 #include "alamo/sim/battle_presentation.hpp"
 #include "alamo/sim/fleet_groups.hpp"
 #include "alamo/tactical/abilities/ability_display.hpp"
+#include "alamo/sim/battle_visuals.hpp"
 #include "alamo/tactical/abilities/space_fields.hpp"
 #include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/combat/hero_clash.hpp"
@@ -65,8 +66,6 @@ public:
     virtual std::span<const tactical::movement::V2> land_path(ObjectId id) const = 0;
     virtual std::span<const tactical::movement::SpaceWaypoint> space_path(ObjectId id) const = 0;
     virtual std::vector<QueuedOrder> queued_orders(ObjectId unit) const = 0;
-    // Snapshot and effect builders still read S9 in bulk. Null for synthetic views.
-    virtual const tactical::abilities::AbilitySystem* ability_system() const = 0;
     // Between ticks only. The text in the display state is borrowed from the ability data.
     virtual std::optional<tactical::abilities::AbilityDisplay> ability_display(ObjectId id, uint8_t type) const = 0;
     struct AbilityRadii { float effective, decal; };
@@ -231,10 +230,17 @@ public:
     virtual int32_t capture_pending(ObjectId point) const = 0;      // -1: none
     virtual float capture_progress(ObjectId point) const = 0;
     // --- snapshot fill (#812: render::fill_snapshot, alamo/render/snapshot_fill.hpp) ---
-    // The combat state the snapshot readers take (projectiles, hardpoints, shields, jamming, beams, stun visuals). Null:
-    // none (a hand-built view without combat). A narrow reach: the readers query it per object,
-    // per projectile and per event, which the view does not copy into values.
-    virtual const tactical::combat::CombatSystem* combat_system() const = 0;
+    virtual ObjectLook object_look(ObjectId id) const = 0;
+    virtual void weakness_marks(std::vector<ObjectId>& out) const = 0;
+    virtual std::string_view ability_particle(ObjectId id, uint8_t type) const = 0;
+    virtual bool turret_pose(ObjectId id, uint32_t hp, float& pitch, float& yaw) const = 0;
+    virtual void beam_inputs(ObjectId id, std::vector<BeamInput>& out) const = 0;
+    virtual uint32_t zap_source(ObjectId id) const = 0;
+    virtual JammerLook jammer(ObjectId id) const = 0;
+    virtual VisualEvents visual_events() const = 0;
+    virtual void applied_specials(ObjectId id, std::vector<tactical::abilities::AppliedSpecialView>& out) const = 0;
+    virtual EffectLook effect_look(ObjectId id, std::vector<tactical::abilities::AppliedSpecialView>& applied) const = 0;
+    virtual ObjectId special_actor(ObjectId id, uint32_t special) const = 0;
     virtual std::span<const AttachedEffect> attached_effects() const = 0;  // damaged-smoke reports, report order
     virtual int32_t engines_online(ObjectId id) const = 0;          // < 0: no engine state; 0: engines off
     virtual uint32_t engine_reenable_frame(ObjectId id) const = 0;  // the timed engine disable's end (0: not timed)
@@ -272,7 +278,6 @@ public:
     std::span<const tactical::movement::V2> land_path(ObjectId id) const override;
     std::span<const tactical::movement::SpaceWaypoint> space_path(ObjectId id) const override;
     std::vector<QueuedOrder> queued_orders(ObjectId unit) const override;
-    const tactical::abilities::AbilitySystem* ability_system() const override;
     std::optional<tactical::abilities::AbilityDisplay> ability_display(ObjectId id, uint8_t type) const override;
     float bribe_cost(std::span<const uint32_t> users, ObjectId target) const override;
     const tactical::abilities::SpecialAbilityDesc* spent_flame(ObjectId id) const override;
@@ -385,7 +390,17 @@ public:
     int32_t capture_owner(ObjectId point) const override;
     int32_t capture_pending(ObjectId point) const override;
     float capture_progress(ObjectId point) const override;
-    const tactical::combat::CombatSystem* combat_system() const override;
+    ObjectLook object_look(ObjectId id) const override;
+    void weakness_marks(std::vector<ObjectId>& out) const override;
+    std::string_view ability_particle(ObjectId id, uint8_t type) const override;
+    bool turret_pose(ObjectId id, uint32_t hp, float& pitch, float& yaw) const override;
+    void beam_inputs(ObjectId id, std::vector<BeamInput>& out) const override;
+    uint32_t zap_source(ObjectId id) const override;
+    JammerLook jammer(ObjectId id) const override;
+    VisualEvents visual_events() const override;
+    void applied_specials(ObjectId id, std::vector<tactical::abilities::AppliedSpecialView>& out) const override;
+    EffectLook effect_look(ObjectId id, std::vector<tactical::abilities::AppliedSpecialView>& applied) const override;
+    ObjectId special_actor(ObjectId id, uint32_t special) const override;
     std::span<const AttachedEffect> attached_effects() const override;
     int32_t engines_online(ObjectId id) const override;
     uint32_t engine_reenable_frame(ObjectId id) const override;

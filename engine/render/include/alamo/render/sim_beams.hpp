@@ -61,25 +61,7 @@ std::vector<BeamInstance> beams_from_frame(const InterpolatedFrame& frame, const
 uint64_t beam_key(const SnapshotBeam& b);
 
 #ifdef ALAMO_SIM_HAVE_BATTLES
-}  // namespace alamo::render
-namespace alamo::tactical::abilities {
-class AbilitySystem;
-}
-namespace alamo::tactical::combat {
-class CombatSystem;
-}
-namespace alamo::render {
-// apply_battle_beams on the two systems directly (tests): snap.beams from the abilities' applied specials; `frame` = the
-// battle frame stamped on the records.
-void apply_beams(const tactical::abilities::AbilitySystem& ab, const tactical::combat::CombatSystem& combat, uint32_t frame,
-                 SimSnapshot& snap, const BeamStyleTable* styles = nullptr);
-// The laser-defense zaps of this tick, derived from two consecutive snapshots (the host's tick clears AbilityEvent::Zap
-// before the snapshot is taken, and the event carries no position): a projectile of `prev` that is gone from `snap`, enemy
-// to an owner with an applied Laser_Defense_Ability, one flight step from its last position inside Protection_Radius of
-// that owner, and left no hit event of its shooter there. Appends kind-56 fixed-end records (the exact position the sim
-// zapped it at, up to the move order [M]); owners that already have one are skipped. `prev` null: nothing.
-void apply_beam_zaps(const tactical::abilities::AbilitySystem& ab, const tactical::combat::CombatSystem& combat, uint32_t frame,
-                     SimSnapshot& snap, const SimSnapshot* prev, const BeamStyleTable* styles = nullptr);
+void apply_beams(const sim::BattleReadView& battle, SimSnapshot& snap, const BeamStyleTable* styles = nullptr);
 #endif
 
 }  // namespace alamo::render
