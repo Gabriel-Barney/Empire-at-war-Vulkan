@@ -476,22 +476,6 @@ bool GalacticView::settled() const { return models_ && models_->all_finished(); 
 bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& session, uint32_t width, uint32_t height, std::string* err) {
     gpu_ = &gpu;
     types_ = &data.types;
-    // ledger: consumes GameConstants.Mouse_Over_Highlight_Scale
-    hover_scale_ = data.db.constants().get_float("Mouse_Over_Highlight_Scale", 1.5f);
-    // #1343 GUI_Cycle_Color (FoC 1, -1, -1): the Find_Weakness mark's colour cycle (0x6fb360 -> 0x392ba0(pick, 4)),
-    // at GUI_Cycle_Speed / GUI_Darken_Level as the galactic cycles.
-    if (const auto v = data.db.constants().get("GUI_Cycle_Color"))  // ledger: consumes GameConstants.GUI_Cycle_Color
-        if (const auto c = data::parse_vec3(*v)) {
-            weak_color_[0] = c->x;
-            weak_color_[1] = c->y;
-            weak_color_[2] = c->z;
-        }
-    weak_speed_ = data.db.constants().get_float("GUI_Cycle_Speed", weak_speed_);
-    weak_darken_ = data.db.constants().get_float("GUI_Darken_Level", weak_darken_);
-    // #1247 (0x3e240 [H]): the model placed at each waypoint.
-    // ledger: consumes GameConstants.WaypointFlagModelName
-    waypoint_flag_model_.clear();
-    if (const auto v = data.db.constants().get("WaypointFlagModelName")) waypoint_flag_model_ = std::string(*v);
     lob_chargeups_.clear();
     ability_fx_.reset();  // vis1 t06
     local_ = session.local_player();
@@ -509,32 +493,17 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
         table_.build(data.types, space_ ? objects::ModeKind::Space : objects::ModeKind::Land, gpu.resolver.get(), env);
     }
     table_.set_owner_colours(session.spec().kind == SessionKind::Skirmish ? session.spec().skirmish.colors : std::vector<uint8_t>{});  // p4uia t02
-    if (const galactic::GalacticSim* g = session.galaxy()) {  // player id -> faction, for the neutral-owner colour
-        std::vector<uint32_t> factions;
-        for (const auto& p : g->players()) factions.push_back(p.faction);
-        table_.set_owner_factions(std::move(factions));
+    const auto* galaxy = session.galaxy();
+    std::vector<uint32_t> factions;
+    if (galaxy) {
+        for (const auto& player : galaxy->players()) factions.push_back(player.faction);
+        table_.set_owner_factions(factions);
     }
     builder_ = std::make_unique<render::SimInstanceBuilder>(table_, gpu.resolver.get());
-    // #732 Faction.Bribed_Color (0x3a0c20 [H]): per player its faction's colour (0..255 -> 0..1, as Stealth_Color [M]);
-    // FoC Underworld 155, 153, 119, 255. A player whose faction has none: no entry beyond white.
-    if (const galactic::GalacticSim* g = session.galaxy()) {
-        std::vector<materials::float4> bribed(g->players().size(), materials::float4{1, 1, 1, 1});
-        for (size_t p = 0; p < g->players().size(); ++p) {
-            const uint32_t f = g->players()[p].faction;
-            if (f >= g->rules().factions.size()) continue;
-            float c[4] = {255, 255, 255, 255};
-            const size_t n = data::parse_floats(g->rules().factions[f].xml_text("Bribed_Color"), c, 4);
-            if (n >= 3) bribed[p] = {c[0] / 255.0f, c[1] / 255.0f, c[2] / 255.0f, (n == 4 ? c[3] : 255.0f) / 255.0f};
-        }
-        builder_->set_bribed_colors(std::move(bribed));
-    }
-    {  // #734 GameConstants Nebula_Effect_Color (0x3a0c20 space branch [H]; 0x16 RGBA / 255, FoC 255,255,255,64)
-        // ledger: consumes GameConstants.Nebula_Effect_Color
-        float c[4] = {255, 255, 255, 64};
-        const data::XmlNode& root = game_constants(data);
-        if (root) (void)data::parse_floats(root.child_text("Nebula_Effect_Color"), c, 4);
-        builder_->set_nebula_color({c[0] / 255.0f, c[1] / 255.0f, c[2] / 255.0f, c[3] / 255.0f});
-    }
+    composer_.configure(*builder_, data.db.constants(), factions, [galaxy](uint32_t index, std::string_view tag) {
+        if (!galaxy || index >= galaxy->rules().factions.size()) return std::string_view{};
+        return galaxy->rules().factions[index].xml_text(tag);
+    });
     const std::string map = session.spec().kind == SessionKind::Skirmish ? session.spec().skirmish_map : b->request().map;
     scene_ = std::make_unique<render::MapScene>();
     scene_->set_objects_enabled(false);  // the battle's objects replace the placements
@@ -565,8 +534,8 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
     have_last_prepare_ = false;
     weather_fx_ = 0;
     weather_fx_name_.clear();
-    blob_shadows_.set_materials(scene_->blob_materials());
-    shadow_blobs_.clear();
+    composer_.shadows.set_materials(scene_->blob_materials());
+    composer_.shadow_blobs.clear();
     models_ = std::make_unique<render::StreamedSimModels>(table_, *gpu.streamer);
 #ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
     pose_fn_ = [this](objects::ObjectId id, const render::GpuModel& m) {
@@ -781,7 +750,7 @@ void BattleView::stop(GpuCore& gpu) {
     bombard_.clear();  // #314 no bombardment light outlives its battle
     weather_fx_ = 0;  // the particle world goes below
     weather_fx_name_.clear();
-    shadow_blobs_.clear();
+    composer_.shadow_blobs.clear();
     gpu.ring.wait_idle();
     gpu.ctx->wait_idle();
     gpu.renderer.set_scene_hook(nullptr);
@@ -809,7 +778,7 @@ void BattleView::stop(GpuCore& gpu) {
     models_.reset();
     builder_.reset();
     buffer_.clear();
-    frame_ = render::InterpolatedFrame{};
+    composer_ = {};
     main.clear();
     sky.clear();
     bg_.clear();
@@ -964,65 +933,42 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
     bg_.clear();
     const render::SnapshotBuffer::Pair p = buffer_.latest();
     if (p.curr && scene_) {
-        render::interpolate(p.prev.get(), *p.curr, alpha, render::InterpMode::Smooth, frame_);  // alpha 1 = the current snapshot (Original)
+        composer_.sample(p, alpha);  // alpha 1 = the current snapshot (Original)
 #ifdef ALAMO_PARTICLES_HAVE_SIM
         // #733 WIND_DISTURBANCE: the latest tick's records push the particles of 0x31 + 0x44 emitters.
         if (prender_.initialized()) prender_.set_wind_disturbances(render::wind_disturbances(p.prev.get(), *p.curr, table_));
 #endif
-        models_->request(frame_);
+        models_->request(composer_.frame);
         if (blocking_models_) gpu.streamer->finish_pending();
-        builder_->set_blob_shadow_detail(space_ ? -1 : shadow_detail_);  // blob types drop their shadow volume
-        builder_->set_hover(hover_ ? static_cast<objects::ObjectId>(hover_) : objects::kNoObjectId, hover_scale_);  // mcx4 t14
-        builder_->set_light_pulses(overlays_->pulses.empty() ? nullptr : &overlays_->pulses, overlays_->now);
-        {  // #1343 the Find_Weakness mark's colour cycle (wall time)
-            builder_->set_weakness_cycle(weak_color_, static_cast<float>(overlays_->now * static_cast<double>(weak_speed_)), weak_darken_);
-        }
-        builder_->build(frame_, *models_, main, bg_, &istats_);
-        // #1247 the waypoint flag models (0x3e240 [H]): one per waypoint of this frame's waypoint lines.
-        if (!waypoint_flags_.empty() && !waypoint_flag_model_.empty())
-            if (const render::GpuModel* fm = models_->named_model(waypoint_flag_model_))
-                for (const render::Mat3x4& t : waypoint_flags_) {
-                    render::Instance in;
-                    in.model = fm;
-                    in.transform = t;
-                    main.push_back(in);
-                }
+        const auto lasers = composer_.instances({space_, shadow_detail_, hover_, overlays_->now, overlays_->pulses, waypoint_flags_},
+                            *builder_, *models_, table_, beam_bone_, main, bg_, istats_);
         stats_.drawn = istats_.drawn;
         stats_.fog_hidden = istats_.fog_hidden;
         // --- R3/R5 render: decorations first (their footprint puffs / wakes join the particle pass) ---
         if (decorations_) {
-            decorations_->update(frame_);
+            decorations_->update(composer_.frame);
             decorations_->apply(scene_->world());
             stats_.decals = decorations_->stats().scorch_spawned;
         }
         // --- end R3/R5 render ---
-        // vis1 t02 (WEATHER_VISUALS §4): object blob shadows on the terrain (land; the type's Blob_Shadow_* fields).
-        if (!space_) {
-            blob_shadows_.build(frame_, table_, shadow_detail_, beam_bone_, shadow_blobs_);  // set below with the selection circles
-        }
         // R5 ability beams: the frame's tractor / energy / super laser / zap records with world endpoints (render pass: transparent bucket)
         if (beams_on_) {
-            std::vector<render::BeamInstance> beams = render::beams_from_frame(frame_, &beam_styles_, beam_bone_);
-            beams.insert(beams.end(), script_beams_.begin(), script_beams_.end());  // the script's lightning
+            const auto beams = composer_.beams(composer_.frame, beam_styles_, beam_bone_, script_beams_);
             gpu.renderer.set_beams(beams, p.curr->tick);
             if (gpu.renderer.waypoint_texture() != overlays_->waypoint_texture && !overlays_->waypoint_texture.empty())
                 gpu.renderer.set_waypoint_texture(overlays_->waypoint_texture);  // #734
             gpu.renderer.set_waypoint_lines(waypoint_lines_);  // #319
         }
-        gpu.renderer.set_lasers(builder_->lasers(), laser_k_);  // the frame's laser projectiles (Transparent bucket, main scene)
-        stats_.lasers_peak = std::max(stats_.lasers_peak, static_cast<uint32_t>(builder_->lasers().size()));
+        gpu.renderer.set_lasers(lasers, laser_k_);  // the frame's laser projectiles (Transparent bucket, main scene)
+        stats_.lasers_peak = std::max(stats_.lasers_peak, static_cast<uint32_t>(lasers.size()));
         stats_.model_projectiles_peak = std::max(stats_.model_projectiles_peak, istats_.projectiles_drawn - istats_.projectiles_lasers);
 #ifdef ALAMO_PARTICLES_HAVE_SIM
         if (pattach_) {
             // the frame's world effects (Base_Shield_Penetration_Particle) join the decoration effects.
             std::span<const render::SimWorldEffect> world =
                 decorations_ ? decorations_->effects() : std::span<const render::SimWorldEffect>();
-            if (!frame_.world_effects.empty()) {
-                world_fx_.assign(world.begin(), world.end());
-                world_fx_.insert(world_fx_.end(), frame_.world_effects.begin(), frame_.world_effects.end());
-                world = world_fx_;
-            }
-            render::particles::sync_sim_frame(*pattach_, frame_, table_, *models_, *builder_, pose_fn_ ? &pose_fn_ : nullptr, &popt_,
+            world = composer_.effects(world);
+            render::particles::sync_sim_frame(*pattach_, composer_.frame, table_, *models_, *builder_, pose_fn_ ? &pose_fn_ : nullptr, &popt_,
                                               world);
             sync_weather_emitter();  // before the update that spawns its particles
             pworld_->update(render::particles::ParticleWorld::tick_delta(pending_ticks_));
@@ -1034,59 +980,35 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
     // Selection circles (P2): the blob's own material. Space: a flat blob instance at the unit. Land (#315): a terrain
     // shadow blob draped over the grid (retail's alTerrainShadowBlob), drawn after the object blob shadows of the same
     // material table (WorldRenderer decorations: the material's BlobStencilMasked passes).
-    if (scene_ && !space_) {
-        scene_blobs_.assign(shadow_blobs_.begin(), shadow_blobs_.end());
-        for (const ui::SelectionBlob& b : overlays_->blobs) {
-            const uint32_t idx = selection_material(b.material);
-            if (idx < blob_mats_.size()) scene_blobs_.push_back(ui::selection_ground_blob(b, idx));
-        }
-        scene_->set_shadow_blobs(scene_blobs_);
-    } else if (scene_ && !overlays_->blobs.empty()) {
-        for (const ui::SelectionBlob& b : overlays_->blobs) {
-            render::GpuModel* m = selection_model(gpu, b.material);
-            if (!m) continue;
-            gpu.renderer.make_resident(*m);
-            main.push_back(ui::selection_blob_instance(*m, b));
-        }
-    }
-    // R5 sensor jamming (ABILITY_VISUALS 3): radius blobs of the allied jammers (jam_fx.hpp), flat at the jammer's height
-    // (land: the ground under it). The Owner_Particle_Effect jammers use the particle pass above (SnapshotEffect).
-    if (scene_ && p.curr && !frame_.jamming.jammers.empty()) {
-        const render::TextureSource jam_tex = [&gpu](std::string_view n, assets::TextureRole role) { return gpu.cache->texture(n, role); };
+    if (scene_) {
+        const auto passes = composer_.blobs(space_, p.curr ? &composer_.frame : nullptr, local_, overlays_->preview,
+                                            overlays_->rings, overlays_->heal_selection);
         std::function<float(float, float)> ground;
-        if (!space_) {
-            const terrain::MapData* map = &scene_->map();
+        if (passes.ground) {
+            const auto* map = &scene_->map();
             ground = [map](float x, float y) { return map->terrain.sample_height(x, y); };
-        }
-        jam_models_.build(gpu.renderer, jam_tex, frame_, ground, main);
-    }
-    // cu9g (HUD_GAPS §9.5): the bombing-run targeting blob at the ground point under the cursor (land only; green / red).
-    if (scene_ && overlays_->preview && !space_) {
-        const render::TextureSource blob_tex = [&gpu](std::string_view n, assets::TextureRole role) { return gpu.cache->texture(n, role); };
-        const terrain::MapData* map = &scene_->map();
-        const std::function<float(float, float)> ground = [map](float x, float y) { return map->terrain.sample_height(x, y); };
-        jam_models_.build_blobs(gpu.renderer, blob_tex, std::span<const render::JamBlob>(&*overlays_->preview, 1), ground, main);
-    }
-    // #1280 (0x35280 / 0x2ee40 [H]): the ability rings, flat on the terrain (land only).
-    if (scene_ && !overlays_->rings.empty() && !space_) {
-        const render::TextureSource blob_tex = [&gpu](std::string_view n, assets::TextureRole role) { return gpu.cache->texture(n, role); };
-        const terrain::MapData* map = &scene_->map();
-        const std::function<float(float, float)> ground = [map](float x, float y) { return map->terrain.sample_height(x, y); };
-        jam_models_.build_blobs(gpu.renderer, blob_tex, overlays_->rings, ground, main);
-    }
-    // vis1 t08 (ABILITY_PARTICLES §8): the Heal_Range_Blob_Material square under a selected Force_Healing owner of the local
-    // player (set_heal_selection; none while a cinematic hides the HUD).
-    if (scene_ && p.curr && !frame_.jamming.heal_blobs.empty() && !overlays_->heal_selection.empty()) {
-        const std::vector<render::JamBlob> heal = render::heal_range_blobs(frame_, overlays_->heal_selection, local_);
-        if (!heal.empty()) {
-            const render::TextureSource blob_tex = [&gpu](std::string_view n, assets::TextureRole role) { return gpu.cache->texture(n, role); };
-            std::function<float(float, float)> ground;
-            if (!space_) {
-                const terrain::MapData* map = &scene_->map();
-                ground = [map](float x, float y) { return map->terrain.sample_height(x, y); };
+            scene_blobs_.assign(composer_.shadow_blobs.begin(), composer_.shadow_blobs.end());
+            for (const auto& b : overlays_->blobs) {
+                const uint32_t idx = selection_material(b.material);
+                if (idx < blob_mats_.size()) scene_blobs_.push_back(ui::selection_ground_blob(b, idx));
             }
-            jam_models_.build_blobs(gpu.renderer, blob_tex, heal, ground, main);
+            scene_->set_shadow_blobs(scene_blobs_);
+        } else {
+            for (const auto& b : overlays_->blobs) {
+                render::GpuModel* m = selection_model(gpu, b.material);
+                if (!m) continue;
+                gpu.renderer.make_resident(*m);
+                main.push_back(ui::selection_blob_instance(*m, b));
+            }
         }
+        const render::TextureSource texture = [&gpu](std::string_view n, assets::TextureRole role) { return gpu.cache->texture(n, role); };
+        if (passes.jammers) jam_models_.build(gpu.renderer, texture, composer_.frame, ground, main);
+        auto upload = [&](std::span<const render::JamBlob> blobs) {
+            if (!blobs.empty()) jam_models_.build_blobs(gpu.renderer, texture, blobs, ground, main);
+        };
+        upload(passes.preview);
+        upload(passes.rings);
+        upload(passes.heal);
     }
     // vis1 t01 (WEATHER_VISUALS §2): the lightning-flash schedule at wall-clock steps (render frames, paused or not).
     {
