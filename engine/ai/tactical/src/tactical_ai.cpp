@@ -755,7 +755,7 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
     void block_end_log(const StatusRec& s, const TfRec& t, const char* why);
     void space_reinforce_poll(StatusRec& s);  // SpaceReinforceBlockStatus IsFinished (AI_TACTICAL §7.4)
     void reinforcements_unloaded(const std::vector<ReinforcementsUnloaded>& recs);  // signal 0x19 (0x6a1440)
-    // q6 t19 (SKIRMISH_SETUP §3.1, AI_GALACTIC_3 §1.11): signal 0x22 of land builds that went to the pool - the first
+    // q6 t19 (SKIRMISH_SETUP §3.1, AI_GALACTIC_3 §1.11): signal 0x22 of completed land and skirmish builds - the first
     // task force (id order) of the player producing the type drops that entry (first entry of the type).
     void production_completed(const std::vector<TacticalAiHost::ProductionCompleted>& recs) {
         for (const TacticalAiHost::ProductionCompleted& rec : recs) {
@@ -765,7 +765,7 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
                 for (size_t k = 0; k < t.producing.size(); ++k)
                     if (t.producing[k].first == rec.type) {
                         t.producing.erase(t.producing.begin() + static_cast<std::ptrdiff_t>(k));
-                        decide(t.player, [&] { return "tf " + t.name + " produced " + type_name(rec.type) + " (to the reinforcement pool)"; });
+                        decide(t.player, [&] { return "tf " + t.name + " produced " + type_name(rec.type) + " (signal 0x22)"; });
                         done = true;
                         break;
                     }
@@ -784,27 +784,6 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
         for (const TacticalPpPick& k : ppit->second.picks)
             if (k.tf == static_cast<int32_t>(t.def) && k.source == PpSource::Build) t.reservations.emplace_back(k.ref, k.type);
     }
-    // A new object of a type a task force of its owner is producing (TfRec::producing, task forces in id order, first
-    // entry of the type) joins that task force instead of the free store (AI_GALACTIC_3 §1.11: the build task registers
-    // the unit with the plan). True when claimed.
-    bool claim_produced(const PerceptionObject& o, ObjectHandle h) {
-        // land builds go to the reinforcement pool (production_completed), so a new land object of the type is a
-        // drop, never the build's result.
-        if (!h || o.owner < 0 || cfg.mode == TacticalMode::Land) return false;
-        for (auto& [id, t] : tfs) {
-            if (t.player != o.owner) continue;
-            const int32_t ty = o.rep_type >= 0 ? o.rep_type : o.type;
-            for (size_t k = 0; k < t.producing.size(); ++k)
-                if (t.producing[k].first == o.type || t.producing[k].first == ty) {
-                    t.producing.erase(t.producing.begin() + static_cast<std::ptrdiff_t>(k));
-                    t.units.push_back(h);
-                    decide(t.player, [&] { return "tf " + t.name + " produced " + type_name(o.type) + " " + std::to_string(o.id); });
-                    return true;
-                }
-        }
-        return false;
-    }
-
     // ---- tactical orders ----
     // `threat` (MoveTo only) = the group move's threat tolerance (MOVEMENT REMAINING_GAPS §4.2 threshold T), sent
     // as the Lua MoveTo group order; without one the MoveToPositionFacing group move.
@@ -1749,7 +1728,7 @@ void TacticalAiWorld::Impl::refresh(bool fill) {
         if (!old) {
             if (o.has_unit_ai)  // first check at the stamp the host drew at creation (A1_READINGS §14)
                 perc.grid().register_object(w, o.id, facts[i].reprojection_stamp);
-            const bool produced = claim_produced(o, facts[i].handle);
+            // Builds complete through signal 0x22. A new object of the same type may be an unrelated drop.
             bool unadmit = false;
             if (!unadmit_pending.empty()) {
                 const auto it = std::lower_bound(unadmit_pending.begin(), unadmit_pending.end(), o.id);
@@ -1761,7 +1740,7 @@ void TacticalAiWorld::Impl::refresh(bool fill) {
             for (auto& pa : ai)
                 if (pa && pa->ctx.initialised()) {
                     pa->on_added(facts[i]);
-                    if (!produced && !unadmit) admit(*pa, i, true);
+                    if (!unadmit) admit(*pa, i, true);
                 }
         } else if (old->second != o.owner) {
             perc.grid().on_owner_changed(w, o.id);

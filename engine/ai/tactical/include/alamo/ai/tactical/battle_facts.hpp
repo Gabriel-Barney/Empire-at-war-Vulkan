@@ -92,8 +92,8 @@ struct ReinforcementsUnloaded {
     std::vector<int32_t> units;
 };
 
-// q6 t19 (SKIRMISH_SETUP §3 / §3.1, AI_GALACTIC_3 §1.11): a land tactical build completed (signal 0x22): the type went to
-// the player's reinforcement pool (no object appears), so the build task of the first task force (id order) producing
+// q6 t19 (SKIRMISH_SETUP §3 / §3.1, AI_GALACTIC_3 §1.11): a land or skirmish build completed (signal 0x22). Units join
+// the player's reinforcement pool, upgrades stay in the builder. The first task force (id order) producing
 // that type ends its entry.
 struct ProductionCompleted {
     int32_t player = -1;
@@ -130,8 +130,7 @@ struct FrameEvents {
     std::vector<int32_t> ability_finished;
     // the signal 0x19 records of the tick just run, in the order they were sent.
     std::vector<ReinforcementsUnloaded> unloaded;
-    // land tactical builds completed in the tick just run, in completion order (hosts whose builds spawn objects:
-    // none; those are claimed when they appear).
+    // Land and skirmish builds completed in the tick just run, in completion order.
     std::vector<ProductionCompleted> produced;
     // The lists by bit (TacticalAiHost::frame_events), in the order the world handles them.
     enum Kind : uint32_t {

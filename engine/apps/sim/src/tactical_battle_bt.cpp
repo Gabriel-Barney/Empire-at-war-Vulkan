@@ -505,7 +505,7 @@ bool TacticalBattle::add_reserve(objects::ObjectHandle galactic, int32_t owner) 
     return true;
 }
 
-// q6 t19 (SKIRMISH_SETUP §3.1 item 1, 0x27fad0): a finished land tactical build joins the player's reinforcement pool.
+// q6 t19 (SKIRMISH_SETUP §3.1 item 1, 0x27fad0): a finished land or skirmish unit joins the player's reinforcement pool.
 bool TacticalBattle::add_built_reserve(int32_t owner, uint32_t type, objects::ObjectId& key) {
     key = objects::kNoObjectId;
     if (finished_ || !can_add_reserve(type)) return false;
