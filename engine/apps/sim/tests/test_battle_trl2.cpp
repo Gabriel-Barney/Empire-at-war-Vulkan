@@ -228,7 +228,7 @@ void test_retreat_heading() {
 // TIE squadron; two of its three members are put in Dead_Stop (retail's writer of 0x1F is untraced) just before the request.
 void test_retreat_heading_fighters() {
     g_temp_prefix = "alamo_sim_trl2_tests_fighters";
-    auto d = make_data(false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.fighters = true});
     const uint32_t squad_t = type_of(*d, "S10_TIE_Squadron");
     namespace mv = tactical::movement;
     std::vector<objects::ObjectId> fighters;
@@ -662,7 +662,7 @@ void test_land_retreat_end() {
     g_temp_prefix = "alamo_sim_trl2_tests_retreat_end";
     g_types_patch = bunker_patch;
     g_constants_extra = " <Land_Retreat_Allowed_Countdown_Seconds>1.0</Land_Retreat_Allowed_Countdown_Seconds>\n";
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.landing = true});
     g_types_patch = nullptr;
     g_constants_extra = nullptr;
     for (const bool rp : {true, false}) {
@@ -706,7 +706,7 @@ std::string holder_patch(std::string t) {
 void test_hero_holder() {
     g_temp_prefix = "alamo_sim_trl2_tests_hero_holder";
     g_types_patch = holder_patch;
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.landing = true});
     g_types_patch = nullptr;
     const uint32_t bunker_t = type_of(*d, "T_Bunker"), hold_t = type_of(*d, "T_Hold"), hold_b_t = type_of(*d, "T_Hold_B");
     bool ran = false;
@@ -827,7 +827,7 @@ PopRun run_population(Data& d, bool skirmish) {
 void test_land_population() {
     g_temp_prefix = "alamo_sim_trl2_tests_pop";
     g_types_patch = pop2_patch;
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.landing = true});
     g_types_patch = nullptr;
     const PopRun c = run_population(*d, false);
     std::printf("  trl2 t02 campaign: defender %.2f, attacker before %.2f, in flight %.2f, landed %.2f, two dead %.2f, all dead "
@@ -879,7 +879,7 @@ std::string start_exclusions_patch(std::string t) {
 void test_land_population_exclusions() {
     g_temp_prefix = "alamo_sim_trl2_tests_pop_excl";
     g_types_patch = start_exclusions_patch;
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.landing = true});
     g_types_patch = nullptr;
     const PopRun c = run_population(*d, false);
     std::printf("  #86 start exclusions: defender %.2f, attacker before %.2f (two troopers of four members at 0.5); reserve "
@@ -919,7 +919,7 @@ std::string pop6_patch(std::string t) {
 void test_land_reinforce_cap() {
     g_temp_prefix = "alamo_sim_trl2_tests_cap";
     g_types_patch = pop6_patch;
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.landing = true});
     g_types_patch = nullptr;
     float cap = -2.0f, used_full = -1.0f, used_empty = -1.0f;
     commands::RejectReason block_full = commands::RejectReason::None, order_full = commands::RejectReason::None;
@@ -1018,7 +1018,7 @@ EmptySideRun run_empty_side(Data& d, bool human) {
 
 void test_empty_side_human() {
     g_temp_prefix = "alamo_sim_trl2_tests_empty_side";
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.landing = true});
     const EmptySideRun h = run_empty_side(*d, true);
     const EmptySideRun s = run_empty_side(*d, false);
     std::printf("  #1170 empty side: human pool %zu -> %zu, finished %d\n  #1170 empty side: stand-in pool %zu -> %zu\n",
@@ -1032,7 +1032,7 @@ void test_empty_side_human() {
 // type like Spawn_Unit, so the reserve stayed in the pool and the HUD pad / Reinforce could bring the same squad in again.
 void test_spawn_from_pool() {
     g_temp_prefix = "alamo_sim_trl2_tests_spawn_pool";
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.landing = true});
     size_t pool_before = 0, pool_after = 0, spawned = 0, again = 0, wrong = 0, units_before = 0, units_after = 0;
     bool type_match = false;
     commands::RejectReason block = commands::RejectReason::None, order = commands::RejectReason::None;
@@ -1069,7 +1069,7 @@ void test_spawn_from_pool() {
 // (Add_Reinforcement) only joins the pool. Space: the space drop at the point, finished with its units.
 void test_script_reinforce() {
     g_temp_prefix = "alamo_sim_trl2_tests_script_reinforce";
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.landing = true});
     namespace mv = alamo::tactical::movement;
     size_t pool_before = 0, pool_after_drop = 0, pool_after_refusal = 0, pool_after_add = 0, units_before = 0, units_after = 0;
     bool accepted = false, refused = true, added = true, done = false, early_unknown = true;
@@ -1158,7 +1158,7 @@ std::string guard_squad_patch(std::string t) {
 void test_script_reinforce_new_type() {
     g_temp_prefix = "alamo_sim_trl2_tests_script_reinforce_new_type";
     g_types_patch = guard_squad_patch;
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.landing = true});
     g_types_patch = nullptr;
     namespace mv = alamo::tactical::movement;
     bool accepted = false, done = false, all_guards = true;

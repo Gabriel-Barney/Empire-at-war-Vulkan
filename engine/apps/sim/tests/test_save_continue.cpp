@@ -1443,18 +1443,18 @@ int main(int argc, char** argv) {
     hangar_prefix = prefix + "_hangar";
     g_temp_prefix = hangar_prefix.c_str();
     g_types_patch = hangar_types;
-    auto dh = make_data(false, false, false, false, false, false, false, false, true);
+    auto dh = make_data({.fighters = true});
     g_types_patch = nullptr;
     // #419: the garrison fixture's data (S4: troopers are GARRISON_UNIT, the S4_Bunker type)
     static std::string garrison_prefix;
     garrison_prefix = prefix + "_garrison";
     g_temp_prefix = garrison_prefix.c_str();
-    auto dg = make_data(false, false, true);
+    auto dg = make_data({.s4 = true});
     // #420: the skirmish fixture's data (station production: the star base lists S10_Tech_Upgrade)
     static std::string skirmish_prefix;
     skirmish_prefix = prefix + "_skirmish";
     g_temp_prefix = skirmish_prefix.c_str();
-    auto dk = make_data(false, false, false, false, true);
+    auto dk = make_data({.prod = true});
     // #758: the flagship fixture's data (a hero team whose member has Attach_To_Flagship_During_Space_Battle)
     static std::string flagship_prefix;
     flagship_prefix = prefix + "_flagship";

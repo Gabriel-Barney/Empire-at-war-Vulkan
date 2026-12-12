@@ -27,7 +27,7 @@ void test_fighter_move_past_enemy() {
         in.ordered = 11;
         CHECK(fighter_formation_target(in) == 11);  // Attack / Attack_Target (locked team target)
     }
-    auto d = make_data(false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.fighters = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -294,7 +294,7 @@ struct FighterBattle {
 // `reserves`: extra attacker corvettes over the unit cap (#128: reinforcement deploys during the battle).
 bool start_fighter_battle(FighterBattle& fb, bool fog, bool carrier = false, uint32_t workers = 0, uint32_t reserves = 0,
                           const BattleSettings& settings = {}) {
-    fb.d = make_data(fog, false, false, false, false, false, false, false, true);
+    fb.d = make_data({.fog = fog, .fighters = true});
     fb.js = std::make_unique<jobs::JobSystem>(jobs::JobSystemConfig{static_cast<int32_t>(workers)});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -1159,7 +1159,7 @@ void test_fighter_fog_toggle() {
 // the lock adopt, its ships and fighters arrive (no draw) and compose once their arrival ends.
 void test_fleet_placement_campaign() {
     namespace mv = tactical::movement;
-    auto d0 = make_data(false, false, false, false, false, false, false, false, true);
+    auto d0 = make_data({.fighters = true});
     std::string t;
     {
         std::ifstream in(d0->root / "Data/XML/S10Types.xml", std::ios::binary);
@@ -1630,7 +1630,7 @@ void test_hangar_planet_gates() {
 void test_space_reinforce_drop_in() {
     namespace mv = tactical::movement;
     namespace tc = tactical::combat;
-    auto d0 = make_data(false, false, false, false, false, false, false, false, true);
+    auto d0 = make_data({.fighters = true});
     std::string t;
     {
         std::ifstream in(d0->root / "Data/XML/S10Types.xml", std::ios::binary);

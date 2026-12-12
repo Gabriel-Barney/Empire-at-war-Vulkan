@@ -61,7 +61,7 @@ int main(int argc, char** argv) {
     for (const int variant : {0, 1, 2}) test_vehicle_thief(variant);  // without a clone type
     test_drop_extents_no_model();  // s78n t10
     {  // s78n t06 (+ review): hero clashes in a land battle (the worker-count check is its own ctest entries, --hero-clash)
-        auto hd = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, true);
+        auto hd = make_data({.hack = true});
         test_hero_clash_battle(*hd);
         for (const int how : {0, 1}) test_thief_release(*hd, how);                // s78n t12 review
         for (const bool n : {false, true}) test_thief_save_load(*hd, n);          // s78n t12 review

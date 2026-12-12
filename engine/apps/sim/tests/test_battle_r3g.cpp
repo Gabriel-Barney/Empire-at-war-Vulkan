@@ -87,7 +87,7 @@ void land_battle(Data& d, SimAnimation* animation, uint32_t max_frames, F per_ti
 void test_landing_clips() {
 #ifdef ALAMO_SIM_HAVE_ANIM
     g_temp_prefix = "alamo_sim_r3g_tests";
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.landing = true});
     const objects::TypeIndex landing_t = d->types.resolve_name("S10_Lander_Landing");
     CHECK(landing_t != objects::kNone);
     const auto model = synth_model("R3G_LANDER", {{anim::kAnimIdle, 30u}, {0x2b, 151u}, {0x2c, 151u}});
@@ -192,7 +192,7 @@ uint64_t run_landing_streams(Data& d, uint32_t streams, uint32_t workers, tactic
 
 void test_landing_streams() {
     g_temp_prefix = "alamo_sim_r3g_tests_128";
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.landing = true});
     const uint32_t bit = 1u << static_cast<uint32_t>(tactical::services::StreamId::Landing);
     const auto par = BattleSettings{}.mode;
     uint32_t n_off = 0, n_on = 0, n = 0;
@@ -267,8 +267,7 @@ QueueStreamRun run_queue_streams(Data& d, uint32_t streams, uint32_t workers, ta
 void test_queue_streams() {
     g_temp_prefix = "alamo_sim_r3g_tests_128q";
     // squads: TEAM containers on their own locomotor (a standing container's move draws its members' start delays)
-    auto d = make_data(false, false, false, false, false, false, true, false, false, false, false, false, false, false,
-                       false, false, false, false, true);
+    auto d = make_data({.team = true, .squad = true});
     const uint32_t bit = 1u << static_cast<uint32_t>(tactical::services::StreamId::Queues);
     const auto par = BattleSettings{}.mode;
     const QueueStreamRun off = run_queue_streams(*d, 0, 0, par);
@@ -526,7 +525,7 @@ std::string disable_vulnerability_patch(std::string t) {
 void test_elevated_vulnerability() {
     g_temp_prefix = "alamo_sim_r3g_tests_mcx4_vuln";
     g_constants_extra = kFocVulnerability;
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.landing = true});
     const UnloadRun a = run_unload(*d, false);
     std::printf("  mcx4 elevated vulnerability: dropped %d, team step +%d, %zu member(s), %zu with the entry (value %.2f, "
                 "expiry %u = step %u + %u), Defense 100 frames later %.2f\n",
@@ -537,7 +536,7 @@ void test_elevated_vulnerability() {
     CHECK(a.defense_after == 0.0f);
     g_temp_prefix = "alamo_sim_r3g_tests_mcx4_novuln";
     g_types_patch = disable_vulnerability_patch;
-    auto g = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    auto g = make_data({.landing = true});
     g_types_patch = nullptr;
     g_constants_extra = nullptr;
     const UnloadRun n = run_unload(*g, false);
@@ -552,7 +551,7 @@ void test_elevated_vulnerability() {
 // ledger: verifies GameConstants.Skirmish_Reinforcement_Delay_Frames
 void test_skirmish_landing_delay() {
     g_temp_prefix = "alamo_sim_r3g_tests_mcx4_delay";
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.landing = true});
     const UnloadRun c = run_unload(*d, false);
     const UnloadRun s = run_unload(*d, true);
     std::printf("  mcx4 skirmish landing delay: campaign team step +%d, skirmish +%d\n", c.team0, s.team0);

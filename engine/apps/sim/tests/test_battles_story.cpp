@@ -1700,7 +1700,7 @@ int main(int argc, char** argv) {
     test_invade_planet_reward(*d);
     std::printf("S4 story battles: orders, garrisons, capture, map load, corruption missions\n");
     {
-        auto ds4 = make_data(false, false, true);  // S4
+        auto ds4 = make_data({.s4 = true});  // S4
         test_s4_battle(*ds4);
     }
 #endif

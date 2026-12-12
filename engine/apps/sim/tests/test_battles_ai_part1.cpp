@@ -241,7 +241,7 @@ namespace bo3split {
 //     on one point;
 //   * no two live movable units share a position at the start, after the orders or while they fly in and fight.
 void test_space_obstacle_orders() {
-    auto d = make_data(false, false, false, false, false, true);
+    auto d = make_data({.obstacle = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -390,7 +390,7 @@ namespace bo3split {
 // and the human attack order are refused; a single unit's own Attack_Move (arg 0) is a plain move. Back with the Empire,
 // the same task-force Attack_Move is accepted with the station as every member's attack goal.
 void test_neutral_attack_move() {
-    auto d = make_data(false, false, false, false, false, true);
+    auto d = make_data({.obstacle = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -510,7 +510,7 @@ namespace bo3split {
 
 // t41: BattleAi::fill hands the perception the station's DUMMY_STAR_BASE and Base_Level (the inputs of Variable_Self.BaseLevel).
 void test_battle_ai_station_level(bool skirmish) {
-    auto d = make_data(false, false, false, false, true);  // the star bases carry DUMMY_STAR_BASE here
+    auto d = make_data({.prod = true});  // the star bases carry DUMMY_STAR_BASE here
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -648,7 +648,7 @@ void test_view_population_capacity() {
 // inputs: campaign = the conflict planet's structures, skirmish = each player's DUMMY_GROUND_STRUCTURE objects.
 // Game.IsLandControlGame is set only in a land skirmish with the control-point win condition (game type 4).
 void test_battle_ai_land_mode(bool skirmish, bool control_points) {
-    auto d = make_data(false, false, true);
+    auto d = make_data({.s4 = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -728,7 +728,7 @@ namespace bo3split {
 // "Team") through the battle's ObjectBridge::representative_type hook, and 'Team' finds none. Without the hook the store
 // type is matched instead.
 void test_battle_ai_find_team() {
-    auto d = make_data(false, false, false, false, false, false, true);
+    auto d = make_data({.team = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -820,7 +820,7 @@ void test_battle_ai_find_team() {
 // it from the battle's systems; with the hooks taken away the bindings refuse (battle_lifecycle): no store-only damage,
 // no bare removal.
 void test_battle_ai_lifecycle() {
-    auto d = make_data(false, false, false, false, false, false, true);
+    auto d = make_data({.team = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -981,7 +981,7 @@ namespace bo3split {
 // for it, and the battle's Lua finders see it through ObjectBridge::map_hint: Find_Hint(type, hint) (case-insensitive),
 // Get_Hint, Find_All_Objects_With_Hint. [port] A Map_Load_Spawn_Table pick does not inherit its placeholder's hint.
 void test_battle_map_hints() {
-    auto d = make_data(false, false, false, false, false, true);  // the obstacle types (S10_Obst_Rock / _Spawner)
+    auto d = make_data({.obstacle = true});  // the obstacle types (S10_Obst_Rock / _Spawner)
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -1092,7 +1092,7 @@ namespace bo3split {
 // container's live member nearest it; when a member dies the attackers take the next one; the order ends when the
 // container has no member left (no ordered target afterwards).
 void test_battle_attack_team() {
-    auto d = make_data(false, false, false, false, false, false, true);
+    auto d = make_data({.team = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -1255,7 +1255,7 @@ namespace bo3split {
 // its team head's (the lowest-id live member standing in for the container), and every non-head member holds the same
 // copied targeting state.
 void test_land_team_targeting() {
-    auto d = make_data(false, false, false, false, false, false, true);
+    auto d = make_data({.team = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -1344,7 +1344,7 @@ namespace bo3split {
 //    TacticalBattle::script_change_owner) moves the container and every other live member too (store and combat owner);
 //    another team is untouched. With the tactical AI build, the AI VMs' bridge (BattleAi) spreads the same way.
 void test_team_speed_and_owner() {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.sprint = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -1505,8 +1505,7 @@ namespace bo3split {
 //  * t09: Bribe's E_T input (TacticalBattle::squad_joint_box) is the joint box of the members' slots +- 3.0 from the
 //    container's point (0, 0) plus J = 0.75.
 void test_land_squad_container() {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-                       false, false, true);
+    auto d = make_data({.squad = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -1841,8 +1840,7 @@ namespace bo3split {
 // it: it is teleported to the host centre at the leave); the squad leaves as one - the container at the host centre E,
 // every member at E + its offset, then the container walks out to the garrison's exit point X (Move_To, flag 0x20).
 void test_land_squad_garrison() {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-                       false, false, false, true);
+    auto d = make_data({.squad_garrison = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -2124,7 +2122,7 @@ namespace bo3split {
 // container record (TacticalBattle::container_owner). At every tick end each live team has one owner: its members (combat
 // and store), its container object and its container record. At least one team must change owner.
 void test_team_convert() {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.convert = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -2216,7 +2214,7 @@ namespace bo3split {
 // its owner, and at every later tick end each team has one owner. Hack changes the owner at its animation end (60 frames
 // without a clip), Tactical_Bribe at once.
 void test_team_hack_bribe(bool bribe) {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.hack = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -2365,7 +2363,7 @@ namespace bo3split {
 // s78n t10 (TACTICAL_COMBAT §5.4.6 item 1, 0x371be0): a type without a land model has half extents (0, 0) unless BOTH
 // Custom_Hard extents are set - one custom alone gives nothing (before: that axis x Scale_Factor); both need no model.
 void test_drop_extents_no_model() {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.hack = true});
     const uint32_t one = type_of(*d, "S10_OneExtent"), both = type_of(*d, "S10_Speeder");
     CHECK(one < d->types.size() && both < d->types.size());
     if (one >= d->types.size() || both >= d->types.size()) return;
@@ -2392,7 +2390,7 @@ namespace bo3split {
 // becomes a garrison holder on demand); 2 = no clone type and unit ability EJECT_VEHICLE_THIEF (S10_Speeder_Eject: as 1,
 // and ability 46 is turned on - only an object that has it gets it).
 void test_vehicle_thief(int variant) {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.hack = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -2794,8 +2792,7 @@ std::vector<objects::ObjectId> ids_of(const objects::ObjectStore& st, const std:
 // campaign battle's planet, ship_name the host's names - live with the lane off, from the capture on the AI lane (no live
 // battle read). Before #816 the AI VMs had none of the first three (the store's container links, no bribe planet).
 void test_ai_garrison_hooks() {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-                       false, false, false, true);
+    auto d = make_data({.squad_garrison = true});
     SquadGarrisonScene a(*d, true);
     CHECK(a.s.gs != nullptr);
     if (!a.s.gs || !a.start()) {
@@ -2879,7 +2876,7 @@ void test_ai_station_hooks() {
     g_temp_prefix = "alamo_sim_battle_ai_tests_816_station";
     g_hardpoints_patch = special_hardpoints;
     g_types_patch = special_station_types;
-    auto d = make_data(false, false, false, false, true);  // the star bases carry DUMMY_STAR_BASE here
+    auto d = make_data({.prod = true});  // the star bases carry DUMMY_STAR_BASE here
     g_types_patch = nullptr;
     g_hardpoints_patch = nullptr;
     g_temp_prefix = prefix;

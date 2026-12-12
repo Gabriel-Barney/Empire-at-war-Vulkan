@@ -780,11 +780,32 @@ inline std::string bomb_types() {
     return t;
 }
 
-inline std::unique_ptr<Data> make_data(bool fog = false, bool anim = false, bool s4 = false, bool bm = false, bool prod = false,
-                                bool obstacle = false, bool team = false, bool fog_bm = false, bool fighters = false,
-                                bool fog_setup = false, bool bomb = false, bool landing = false, bool sprint = false,
-                                bool convert = false, bool hack = false, bool vland = false, bool presence = false,
-                                bool gate = false, bool squad = false, bool squad_garrison = false) {
+struct BattleWorldOptions {
+    bool fog = false;
+    bool anim = false;
+    bool s4 = false;
+    bool bm = false;
+    bool prod = false;
+    bool obstacle = false;
+    bool team = false;
+    bool fog_bm = false;
+    bool fighters = false;
+    bool fog_setup = false;
+    bool bomb = false;
+    bool landing = false;
+    bool sprint = false;
+    bool convert = false;
+    bool hack = false;
+    bool vland = false;
+    bool presence = false;
+    bool gate = false;
+    bool squad = false;
+    bool squad_garrison = false;
+};
+
+inline std::unique_ptr<Data> make_data(const BattleWorldOptions& options = {}) {
+    const auto& [fog, anim, s4, bm, prod, obstacle, team, fog_bm, fighters, fog_setup, bomb, landing, sprint, convert, hack,
+                 vland, presence, gate, squad, squad_garrison] = options;
     auto d = std::make_unique<Data>();
     d->root = fs::temp_directory_path() / (std::string(g_temp_prefix) + (squad_garrison ? "_squad_garrison"  // s78n review
                                            : squad ? "_squad"  // s78n t03 / t09
@@ -1270,8 +1291,19 @@ inline void fog_use_ability(TacticalBattle& b, TacticalMode& tm, bool land, Run&
     }
 }
 
-inline Run run_campaign(const Data& d, bool land, bool fight, int32_t workers, uint64_t ticks, float retreat_ratio = 0.0f, bool fog = true,
-                 uint32_t end_hold_frames = 0, const BattleSettings& settings = {}) {
+struct CampaignRunOptions {
+    bool land = false;
+    bool fight = false;
+    int32_t workers = 0;
+    uint64_t ticks = 0;
+    float retreat_ratio = 0.0f;
+    bool fog = true;
+    uint32_t end_hold_frames = 0;
+    BattleSettings settings{};
+};
+
+inline Run run_campaign(const Data& d, const CampaignRunOptions& options) {
+    const auto& [land, fight, workers, ticks, retreat_ratio, fog, end_hold_frames, settings] = options;
     Run out;
     StateHasher fog_acc;
     bool fog_refog_set = false;

@@ -726,7 +726,7 @@ void test_saber_throw(const Data& d) {
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_hangar_glue_tests";
-    auto d = make_data(false, false, false, false, true);
+    auto d = make_data({.prod = true});
     std::printf("#822 hangar glue: queues and tech\n");
     test_queues_and_tech(*d);
     std::printf("#822 hangar glue: the build check\n");

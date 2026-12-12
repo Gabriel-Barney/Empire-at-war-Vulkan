@@ -229,7 +229,7 @@ void test_land_auto_engage();
 using namespace bo3split;
 
 inline void test_landing_drop(bool timed, uint32_t destroy_at = 0) {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.landing = true});
     const objects::TypeIndex lander = d->types.resolve_name("S10_Lander"), landing_t = d->types.resolve_name("S10_Lander_Landing");
     CHECK(lander != objects::kNone && landing_t != objects::kNone);
     if (!timed) {
@@ -474,7 +474,7 @@ inline void test_landing_drop(bool timed, uint32_t destroy_at = 0) {
 // than 10 degrees off that yaw turns to it at Stopped_Rate_Of_Turn (4, raw) and ends exactly on it; one within 10 degrees
 // keeps its arrival yaw. At least one vehicle must make the turn.
 inline void test_vehicle_landing_exit() {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, true, false, false, false, true);
+    auto d = make_data({.landing = true, .vland = true});
     const objects::TypeIndex landing_t = d->types.resolve_name("S10_Lander_Landing");
     const uint32_t tank_t = type_of(*d, "S10_Tank");
     CHECK(landing_t != objects::kNone && tank_t < d->types.size());
@@ -682,8 +682,7 @@ struct SquadGarrisonScene {
 // (HostStop); the corrective move (flag 0x20, the whole excess toward the walker) then takes the squad in. Bunkers and
 // single units take the same code (GarrisonSystem; alamo_tactical_garrison_tests test_approach).
 inline void test_land_squad_garrison_host_stop() {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-                       false, false, false, true);
+    auto d = make_data({.squad_garrison = true});
     SquadGarrisonScene a(*d, true);
     CHECK(a.s.gs != nullptr);
     if (!a.s.gs || !a.start()) {
@@ -730,8 +729,7 @@ inline void test_land_squad_garrison_host_stop() {
 // s78n t20 batch 2 item 2.4 (MOVEMENT §5.3 "Hover in full"): the squad-garrison data with the walker made a GARRISON_HOVER
 // type with Hover_Height 80 (as Gallofree_HTT_Transport; no Deploys), reloaded from the rewritten S10Types.xml.
 inline std::unique_ptr<Data> hover_garrison_data() {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-                       false, false, false, true);
+    auto d = make_data({.squad_garrison = true});
     const fs::path f = d->root / "Data/XML/S10Types.xml";
     std::string t;
     {
@@ -1241,8 +1239,7 @@ inline std::unique_ptr<Data> squad_data_patched(const char* name, std::string (*
     prefix = std::string(old) + name;
     g_temp_prefix = prefix.c_str();
     g_types_patch = patch;
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-                       false, false, true);
+    auto d = make_data({.squad = true});
     g_types_patch = nullptr;
     g_temp_prefix = old;
     return d;
@@ -1366,8 +1363,7 @@ inline void test_land_death_clone_obstacle() {
 }
 
 inline void test_land_attack_blocks() {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-                       false, false, true);
+    auto d = make_data({.squad = true});
     const LandAttackBlockRun a = run_land_attack_block(*d, false, true);
     std::printf("  land attack blocks (i): range %.0f, ordered %d, no path in range %d, teleported %d, goal after %u frame(s), "
                 "fired after %u; (iii) %zu block(s) at the save, loaded %d, %u ticks equal %d\n",
@@ -1585,8 +1581,7 @@ inline LandAttackTwoRun run_land_attack_two(const Data& d) {
 }
 
 inline void test_land_attack_order() {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-                       false, false, true);
+    auto d = make_data({.squad = true});
     const LandAttackTwoRun r = run_land_attack_two(*d);
     std::printf("  land attack order (iv): ordered %d, one movement order %d, slotted %d (theta %.7f / %.7f, rho %.3f / %.3f), "
                 "distinct %d; ended in range %d / %d after %u / %u frame(s), fired %d / %d (%u / %u frame(s) after the end), "
@@ -1893,8 +1888,7 @@ inline LandGuardRun run_land_guard(const Data& d) {
 }
 
 inline void test_land_guard() {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-                       false, false, true);
+    auto d = make_data({.squad = true});
     const LandGuardRun r = run_land_guard(*d);
     std::printf("  land guard: ordered %d, slotted %d (theta %.7f, rho %.3f), goal %.2f from the guarded squad, arrived %d; "
                 "moved 300 %d, re-planned %d after %u frame(s), slot bit-identical %d, goal %.2f from it, arrived %d at %.2f\n",
@@ -1999,8 +1993,7 @@ inline OwnAttackMoveSelfRun run_own_attack_move_self(const Data& d) {
 }
 
 inline void test_own_attack_move_self() {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-                       false, false, true);  // as test_land_guard
+    auto d = make_data({.squad = true});  // as test_land_guard
     const OwnAttackMoveSelfRun r = run_own_attack_move_self(*d);
     std::printf("  #106 own Attack_Move self rule: squad found %d; on itself ok %d, no block %d; on its squadmate ok %d, block %d "
                 "(atk_target %d, squadmate %d)\n",
@@ -2138,8 +2131,7 @@ inline LandMoveToObjectRun run_land_move_to_object(const Data& d, bool lua_order
 }
 
 inline void test_land_move_to_object() {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-                       false, false, true);
+    auto d = make_data({.squad = true});
     for (const bool lua_order : {false, true}) {
         const LandMoveToObjectRun r = run_land_move_to_object(*d, lua_order);
         std::printf("  land Move_To(object) (%s): ordered %d, goal %.2f from the snapshot, target moved 300 %d, goal kept %d, "
@@ -2271,8 +2263,7 @@ inline LandAttackFormationStopRun run_land_attack_formation_stop(const Data& d) 
 }
 
 inline void test_land_attack_formation_stop() {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-                       false, false, true);
+    auto d = make_data({.squad = true});
     const LandAttackFormationStopRun r = run_land_attack_formation_stop(*d);
     std::printf("  land attack formation stop: ordered %d, one attack formation %d, %u frame(s) with only the long-range squad "
                 "able to hit (all walking), land stops in them %u, ended %d\n",
@@ -2487,8 +2478,7 @@ inline LandAttackUnseenRun run_land_attack_unseen(const Data& d, bool stealth) {
 
 inline void test_land_attack_unseen() {
     {
-        auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-                           false, false, false, true);
+        auto d = make_data({.squad = true});
         const LandAttackUnseenRun r = run_land_attack_unseen(*d, false);
         std::printf("  land attack, target hidden mid-chase: ordered %d, hidden %d, moved 300 %d; walking %u frame(s), re-paths %u, "
                     "land stops %u, goal kept %d; arrived %d, re-planned toward it %d after %u frame(s), nearer %d\n",
@@ -2510,8 +2500,7 @@ inline void test_land_attack_unseen() {
 }
 
 inline void test_land_squad_garrison_save_load() {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-                       false, false, false, true);
+    auto d = make_data({.squad_garrison = true});
     SquadGarrisonScene a(*d, true);
     CHECK(a.s.gs != nullptr);
     if (!a.s.gs || !a.start()) {

@@ -345,7 +345,7 @@ int hero_clash_worker_check(int argc, char** argv) {
     static std::string prefix;  // a fixture folder per worker count (the entries run side by side under ctest -j)
     prefix = "alamo_sim_battle_ai_clash_w" + std::to_string(workers);
     g_temp_prefix = prefix.c_str();
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.hack = true});
     const HeroClashRun r = run_hero_clash_battle(*d, workers);
     CHECK(r.started && r.ended && r.released && !r.digests.empty());
     std::printf("hero clash on %u workers: %zu ticks, end frame %u\n", workers, r.digests.size(), r.end_frame);
@@ -482,7 +482,7 @@ namespace bo3split {
 // while its start forces face the defender's anchor (the [port] rule for a side without its marker), so the drop's
 // facing differs from the side's start facing and the test tells the two apart.
 void test_reserve_drop_facing(bool attacker_marker) {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.sprint = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;

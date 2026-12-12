@@ -27,7 +27,7 @@ namespace {
 
 void test_space_battle(const Data& d) {
     const uint64_t ticks = 2500;
-    const Run a = run_campaign(d, false, true, 0, ticks);
+    const Run a = run_campaign(d, {.land = false, .fight = true, .workers = 0, .ticks = ticks});
     for (const std::string& s : a.battles) std::printf("  %s\n", s.c_str());
     for (const std::string& s : a.conflicts) std::printf("  %s\n", s.c_str());
     CHECK(a.fought == 1 && a.battles.size() == 1);
@@ -43,7 +43,7 @@ void test_space_battle(const Data& d) {
     CHECK(a.ability_records >= 2 && a.ability_command == 0 && a.activations > 0 && a.particles > 0);
     for (int32_t w : jobs::determinism_worker_counts()) {
         if (w == 0) continue;
-        const Run b = run_campaign(d, false, true, w, ticks);
+        const Run b = run_campaign(d, {.land = false, .fight = true, .workers = w, .ticks = ticks});
         const auto dv = first_divergence(a.crc, b.crc);
         std::printf("  space battle workers %2d: %s\n", w, dv.message.c_str());
         CHECK(!dv.diverged && b.battles == a.battles);
@@ -59,7 +59,7 @@ void test_space_battle(const Data& d) {
 }
 
 void test_land_battle(const Data& d) {
-    const Run a = run_campaign(d, true, true, 0, 3000);
+    const Run a = run_campaign(d, {.land = true, .fight = true, .workers = 0, .ticks = 3000});
     for (const std::string& s : a.battles) std::printf("  %s\n", s.c_str());
     for (const std::string& s : a.conflicts) std::printf("  %s\n", s.c_str());
     CHECK(a.fought == 1 && a.depth == 1);
@@ -74,14 +74,14 @@ void test_land_battle(const Data& d) {
                 static_cast<double>(a.credits_in_battle), static_cast<double>(a.credits_after));
     CHECK(a.credits_in_battle == 0.5f * a.credits_before && a.credits_after == a.credits_before);
 #endif
-    const Run b = run_campaign(d, true, true, 4, 3000);
+    const Run b = run_campaign(d, {.land = true, .fight = true, .workers = 4, .ticks = 3000});
     CHECK(!first_divergence(a.crc, b.crc).diverged);
 }
 
 // Stand-in retreat: the weaker Empire leaves after the 5 s retreat lock (test GameConstants) + its 5 s countdown; its ships survive in the
 // galaxy and retreat to a neighbouring planet; the Underworld wins by "all capable enemies retreated".
 void test_retreat(const Data& d) {
-    const Run a = run_campaign(d, false, true, 0, 2500, 0.95f);
+    const Run a = run_campaign(d, {.land = false, .fight = true, .workers = 0, .ticks = 2500, .retreat_ratio = 0.95f});
     for (const std::string& s : a.battles) std::printf("  %s\n", s.c_str());
     for (const std::string& s : a.conflicts) std::printf("  %s\n", s.c_str());
     CHECK(a.battles.size() == 1 && a.battles[0].find("all-retreated") != std::string::npos);
@@ -100,12 +100,12 @@ void test_retreat(const Data& d) {
     CHECK(a.hold_ticks == 210);
     // A longer end hold (BattleConfig::end_hold_frames) is a minimum on that countdown: same winner and write-back;
     // deterministic across runs.
-    const Run b = run_campaign(d, false, true, 0, 2700, 0.95f, true, 300);
+    const Run b = run_campaign(d, {.land = false, .fight = true, .workers = 0, .ticks = 2700, .retreat_ratio = 0.95f, .end_hold_frames = 300});
     CHECK(b.hold_ticks == 300);
     CHECK(b.battles.size() == 1 && b.battles[0].find("all-retreated") != std::string::npos && b.battles[0].find("+ starbase") != std::string::npos);
     CHECK(b.conflicts.size() == 1 && b.conflicts[0].find("retreat Empire") != std::string::npos);
     CHECK(b.empire_frigate_alive && count(b, base, 0) == 1);
-    const Run c = run_campaign(d, false, true, 4, 2700, 0.95f, true, 300);
+    const Run c = run_campaign(d, {.land = false, .fight = true, .workers = 4, .ticks = 2700, .retreat_ratio = 0.95f, .end_hold_frames = 300});
     CHECK(!first_divergence(b.crc, c.crc).diverged);
 }
 
@@ -281,7 +281,7 @@ void test_orders_and_queue(const Data& d) {
 }
 
 void test_auto_only(const Data& d) {
-    const Run a = run_campaign(d, false, false, 0, 600);
+    const Run a = run_campaign(d, {.land = false, .fight = false, .workers = 0, .ticks = 600});
     for (const std::string& s : a.conflicts) std::printf("  %s\n", s.c_str());
     CHECK(a.fought == 0 && a.conflicts.size() == 1 && a.conflicts[0].find("auto-resolved") != std::string::npos);
     CHECK(a.won == 1 && a.lost == 1 && a.depth == 1);
@@ -299,9 +299,9 @@ using ::alamo::test::env_or_empty;
 void test_fog_battle(const Data& d) {
     for (const bool land : {false, true}) {
         const uint64_t ticks = land ? 3000 : 2500;
-        const Run a = run_campaign(d, land, true, 0, ticks, 0.0f, true);
-        const Run off = run_campaign(d, land, true, 0, ticks, 0.0f, false);
-        const Run w4 = run_campaign(d, land, true, 4, ticks, 0.0f, true);
+        const Run a = run_campaign(d, {.land = land, .fight = true, .workers = 0, .ticks = ticks});
+        const Run off = run_campaign(d, {.land = land, .fight = true, .workers = 0, .ticks = ticks, .fog = false});
+        const Run w4 = run_campaign(d, {.land = land, .fight = true, .workers = 4, .ticks = ticks});
         std::printf("  %s: fog frames %u, sources max %u, visible cells max %u, enemy hidden %u / shown %u, refogs %u, digest %016" PRIx64
                     "\n", land ? "land" : "space", a.fog_frames, a.fog_sources_max, a.fog_visible_max, a.fog_hidden, a.fog_shown, a.fog_refogs,
                     a.fog_hash);
@@ -442,7 +442,7 @@ void test_fog_setup_battle(const Data& d) {
 
 // Battlefield_Modifier feeds the fog reveal list (space battle, fog_bm data; see fog_bm_probe).
 void test_fog_bm_battle(const Data& d) {
-    const Run a = run_campaign(d, false, true, 0, 2500, 0.0f, true);
+    const Run a = run_campaign(d, {.land = false, .fight = true, .workers = 0, .ticks = 2500});
     std::printf("  bonus frames: Empire %u (then off %u), Underworld %u (then off %u); sight radius on %.1f / off %.1f; bad frames %u; "
                 "grid %s, save %s\n",
                 a.bm_on_frames[0], a.bm_off_after_on[0], a.bm_on_frames[1], a.bm_off_after_on[1], static_cast<double>(a.bm_r_on),
@@ -1426,7 +1426,7 @@ AnimRun run_anim_campaign(const Data& d, bool land, int32_t workers, uint64_t ti
 // either and keeps clip 5. The hook runs with a private generator (TacticalBattle::test_attack_idle), so only its own
 // draws are counted.
 void test_attack_idle_clip_order() {
-    auto d = make_data(false, true);
+    auto d = make_data({.anim = true});
     const auto trooper = anim_model({{anim::kAnimIdle, {2, 30}}, {anim::kAnimMove, {1, 24}}, {anim::kAnimWalkMove, {1, 24}},
                                      {anim::kAnimAttack, {1, 12}}, {anim::kAnimAttackIdle, {1, 20}}, {anim::kAnimDie, {2, 45}}});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
@@ -1528,8 +1528,7 @@ void test_presence_idle(float small_range = 0.0f, float relax_seconds = 0.0f) {
     const std::string relax_xml =
         "<Unit_Presence_Relaxation_Time>" + std::to_string(relax_seconds) + "</Unit_Presence_Relaxation_Time>\n";
     if (relax_seconds > 0.0f) g_constants_extra = relax_xml.c_str();
-    auto d = make_data(false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-                       true);
+    auto d = make_data({.anim = true, .presence = true});
     g_types_patch = nullptr;
     g_constants_extra = nullptr;
     const auto trooper = anim_model({{anim::kAnimIdle, {2, 30}}, {anim::kAnimMove, {1, 24}}, {anim::kAnimWalkMove, {1, 24}},
@@ -1645,7 +1644,7 @@ void test_presence_idle(float small_range = 0.0f, float relax_seconds = 0.0f) {
 }
 
 void test_anim_battles() {
-    auto d = make_data(false, true);
+    auto d = make_data({.anim = true});
     for (const bool land : {true, false}) {
         const uint64_t ticks = land ? 3000 : 2500;
         const AnimRun a = run_anim_campaign(*d, land, 0, ticks);
@@ -1726,14 +1725,14 @@ std::string trooper_no_idle_patch(std::string t) {
 }
 void test_flinch_intensity() {
     {
-        auto d = make_data(false, true);
+        auto d = make_data({.anim = true});
         const AnimRun a = run_anim_campaign(*d, true, 0, 3000);
         std::printf("  default: %u weight-frames, weights %.4f - %.4f\n", a.weight_frames, a.min_weight, a.max_weight);
         CHECK(a.weight_frames > 0 && a.min_weight == 1.0f && a.max_weight == 1.0f);
     }
     {
         g_types_patch = blaster_flinch_patch;
-        auto d = make_data(false, true);
+        auto d = make_data({.anim = true});
         g_types_patch = nullptr;
         const AnimRun a = run_anim_campaign(*d, true, 0, 3000);
         std::printf("  blaster intensity 0.6: %u weight-frames, weights %.4f - %.4f\n", a.weight_frames, a.min_weight, a.max_weight);
@@ -1741,7 +1740,7 @@ void test_flinch_intensity() {
     }
     {
         g_types_patch = blaster_explosion_patch;
-        auto d = make_data(false, true);
+        auto d = make_data({.anim = true});
         g_types_patch = nullptr;
         const AnimRun a = run_anim_campaign(*d, true, 0, 3000);
         std::printf("  explosion detonations: %u weight-frames, weights %.4f - %.4f\n", a.weight_frames, a.min_weight, a.max_weight);
@@ -1749,7 +1748,7 @@ void test_flinch_intensity() {
     }
     {
         g_types_patch = trooper_no_idle_patch;
-        auto d = make_data(false, true);
+        auto d = make_data({.anim = true});
         g_types_patch = nullptr;
         const objects::TypeIndex tt = d->types.resolve_name("S10_Trooper");
         CHECK(tt != objects::kNone && !d->types.has_behavior(tt, objects::BehaviorSet::Land, objects::beh::Idle));
@@ -1848,7 +1847,7 @@ CloneRun run_clone_campaign(const Data& d, bool anim_service, bool wreck, int32_
 }
 
 void test_death_clone_removal() {
-    auto d = make_data(false, true);
+    auto d = make_data({.anim = true});
     const uint32_t frigate_clone = type_of(*d, "S10_Frigate_Death_Clone"), base_clone = type_of(*d, "S10_Star_Base_Death_Clone");
     for (const bool wreck : {false, true}) {
         const CloneRun h = run_clone_campaign(*d, false, wreck, 0, 2500);
@@ -1961,7 +1960,7 @@ BmRun run_bm_campaign(const Data& d, bool bought, int32_t workers, uint64_t tick
 }
 
 void test_black_market_battle() {
-    auto d = make_data(false, false, false, true);
+    auto d = make_data({.bm = true});
     CHECK(d->rules.special.items.size() == 1);
     // Battle set-up: the blocked list per player (galactic purchases -> tactical name CRCs).
     {
@@ -2619,7 +2618,7 @@ void test_campaign_hostile(const Data& d) {
 // production_done (player 0, the upgrade's type) - the AI build task's Produce_Force waits for that signal - and the
 // upgrade object sits in the trooper's contents; no reinforcement pool entry is made for it.
 void test_land_upgrade_production_done() {
-    auto d = make_data(false, false, false, false, true);
+    auto d = make_data({.prod = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -2785,7 +2784,7 @@ std::string garrison_upgrade_patch(std::string t) {
 
 size_t skirmish_garrison_upgrade_run(bool despawn) {
     g_types_patch = garrison_upgrade_patch;
-    auto d = make_data(false, false, false, false, true);
+    auto d = make_data({.prod = true});
     g_types_patch = nullptr;
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
@@ -2874,7 +2873,7 @@ void test_skirmish_garrison_upgrade() {
 }
 
 void test_skirmish_redelivery() {
-    auto d = make_data(false, false, false, false, true);
+    auto d = make_data({.prod = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -2973,7 +2972,7 @@ void test_skirmish_redelivery() {
 }
 
 void test_station_production(float build_mult = 1.0f) {
-    auto d = make_data(false, false, false, false, true);
+    auto d = make_data({.prod = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -3063,7 +3062,7 @@ void test_station_production(float build_mult = 1.0f) {
 // (2.0) doubles the 30-frame build; uncorrupted, entry 0 (1.0). `cancel`: the order is cancelled at frame 10 and its 40
 // refunded in full (a human's charge, 0x498820).
 void test_campaign_station_production(bool corrupted, bool cancel = false) {
-    auto d = make_data(false, false, false, false, true);
+    auto d = make_data({.prod = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -3149,7 +3148,7 @@ void test_campaign_station_production(bool corrupted, bool cancel = false) {
 // allies (the galactic table, 0x39a2c0) the Empire may build at it from the builder owner's (Underworld) row:
 // S10_Tech_Upgrade is accepted, S10_Land_Upgrade (the Empire row only, no prerequisite) is refused.
 void test_production_check_rest() {
-    auto d = make_data(false, false, false, false, true);
+    auto d = make_data({.prod = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -3214,7 +3213,7 @@ void test_production_check_rest() {
 // upgrade is Skirmish_Automatic (none in a campaign battle), so the record leaves by the other path of the same hook: the
 // star base is killed and the upgrade object goes with its dead container (0x379df0 -> 0x4bb690). A sandbox battle adds none.
 void test_campaign_upgrade_persist(bool sandbox) {
-    auto d = make_data(false, false, false, false, true);
+    auto d = make_data({.prod = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -3294,7 +3293,7 @@ void test_campaign_upgrade_persist(bool sandbox) {
 // _Campaign row's type, and can build it now; S10_Tech_Upgrade (the Underworld row only) it cannot. The type's perceived
 // price is Tactical_Build_Cost_Campaign 40. The AI's Produce_Force still buys in a skirmish only (AI_GALACTIC_3 §1.11).
 void test_campaign_ai_build_facts() {
-    auto d = make_data(false, false, false, false, true);
+    auto d = make_data({.prod = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -3399,7 +3398,7 @@ struct NoFollowIssuer final : AiOrderIssuer {
 #endif
 
 void test_production_cancel_refund(bool ai) {
-    auto d = make_data(false, false, false, false, true);
+    auto d = make_data({.prod = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -3504,7 +3503,7 @@ void test_production_cancel_refund(bool ai) {
 // ledger: verifies GameObjectType.Tactical_Build_Increments_Tech_Level
 // ledger: verifies GameObjectType.Tactical_Destruction_Decrements_Tech_Level
 void test_tactical_tech_upgrade() {
-    auto d = make_data(false, false, false, false, true);
+    auto d = make_data({.prod = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -3625,7 +3624,7 @@ void test_tactical_tech_upgrade() {
 // #50 t09: CampaignBattleOptions::battle_dropping runs once at the battle end, before the battle is dropped, so what the
 // battle emitted and nobody drained yet (here a production order at frame 2 of a short battle) still reaches the host.
 void test_battle_dropping_presentation() {
-    auto d = make_data(false, false, false, false, true);
+    auto d = make_data({.prod = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -3768,8 +3767,7 @@ GateRun run_gate(const Data& d, bool skirmish) {
 }
 
 void test_battlefield_modifier_gates() {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-                       false, false, true);
+    auto d = make_data({.gate = true});
     for (const bool skirmish : {false, true}) {
         const GateRun r = run_gate(*d, skirmish);
         std::printf("  %s: frame 3 seen %d; special weapons E %d U %d, bombing runs E %d U %d, bombardment E %d (Lua off %d, on %d); "
@@ -4124,7 +4122,7 @@ void test_oi_objects_scheduling() {
 // consumed the pending ability, while the thrower waits for its toss (the [port] cleanup of other markers would drop it
 // there), and the toss kills it; the bomb (never armed) rests on the ground at the point until DETONATE_REMOTE_BOMB.
 void test_remote_bomb_marker() {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, true);
+    auto d = make_data({.bomb = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -4219,7 +4217,7 @@ void test_remote_bomb_marker() {
 //     stamped.
 void test_runtime_obstacles(bool space) {
     namespace mv = tactical::movement;
-    auto d = make_data(false, false, false, false, false, true);
+    auto d = make_data({.obstacle = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
     cfg.seed = 2026;
@@ -4414,7 +4412,7 @@ void test_service_modes(const Data& d, bool land) {
     using tactical::services::RunMode;
     {
         const uint64_t ticks = 1500;
-        const Run ref = run_campaign(d, land, true, 0, ticks);
+        const Run ref = run_campaign(d, {.land = land, .fight = true, .workers = 0, .ticks = ticks});
         CHECK(ref.fought == 1);
         struct Mode {
             RunMode mode;
@@ -4435,7 +4433,7 @@ void test_service_modes(const Data& d, bool land) {
             settings.check = m.check;
             settings.parallel_min = 1;
             const uint64_t v0 = TacticalBattle::service_violations_total();
-            const Run r = run_campaign(d, land, true, m.workers, ticks, 0.0f, true, 0, settings);
+            const Run r = run_campaign(d, {.land = land, .fight = true, .workers = m.workers, .ticks = ticks, .settings = settings});
             const auto dv = first_divergence(ref.crc, r.crc);
             const uint64_t violations = TacticalBattle::service_violations_total() - v0;
             std::printf("  %s %-12s %s, fog %s, violations %llu\n", land ? "land " : "space", m.name, dv.message.c_str(),
@@ -4987,17 +4985,17 @@ int main(int argc, char** argv) {
     test_orders_and_queue(*d);
     std::printf("fog of war battles\n");
     {
-        auto dfog = make_data(true);
+        auto dfog = make_data({.fog = true});
         test_fog_battle(*dfog);
     }
     std::printf("fog of war: Battlefield_Modifier reveal multiplier (FOW t01)\n");
     {
-        auto dbm = make_data(true, false, false, false, false, false, false, true);
+        auto dbm = make_data({.fog = true, .fog_bm = true});
         test_fog_bm_battle(*dbm);
     }
     std::printf("fog of war: land setup phase manager (FOWF t05)\n");
     {
-        auto dsetup = make_data(false, false, false, false, false, false, false, false, false, true);
+        auto dsetup = make_data({.fog_setup = true});
         test_fog_setup_battle(*dsetup);
     }
 #ifdef ALAMO_SIM_HAVE_ANIM
@@ -5021,7 +5019,7 @@ int main(int argc, char** argv) {
     test_bt_pass(*d);
     std::printf("S10 map owners: faction lookup, Hostile natives, attacker landing point [probe 2026-10-29]\n");
     {
-        auto dmo = make_data(false, false, true);
+        auto dmo = make_data({.s4 = true});
         test_map_owners(*dmo);
         test_campaign_hostile(*dmo);
         std::printf("ccpgt t02: Capture Control Points (0x15 domination timer)\n");

@@ -30,8 +30,7 @@ std::unique_ptr<Data> chase_data(bool squad, bool trooper_hp = false) {
     g_temp_prefix = prefix.c_str();
     g_trooper_hp = trooper_hp;
     g_types_patch = chase_ranges;
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-                       false, false, squad);
+    auto d = make_data({.squad = squad});
     g_types_patch = nullptr;
     g_trooper_hp = false;
     g_temp_prefix = old;
@@ -447,8 +446,7 @@ std::unique_ptr<Data> waypoint_data() {
     const char* const old = g_temp_prefix;
     prefix = std::string(old) + "_land_waypoints";
     g_temp_prefix = prefix.c_str();
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-                       false, false, true);
+    auto d = make_data({.squad = true});
     g_temp_prefix = old;
     return d;
 }
@@ -583,8 +581,7 @@ std::unique_ptr<Data> barrage_data() {
     prefix = std::string(old) + "_land_pop_barrage";
     g_temp_prefix = prefix.c_str();
     g_types_patch = barrage_trooper;
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-                       false, false, true);
+    auto d = make_data({.squad = true});
     g_types_patch = nullptr;
     g_temp_prefix = old;
     return d;

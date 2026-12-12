@@ -1668,8 +1668,7 @@ void test_guard_follow_save() {
 // last-observed point P (guard_unseen_plans + 1, no trim for an unseen target: it walks onto P), then, arrived within 40
 // of P -> a position guard at L (guard_unseen_drops + 1; the follow and the attack block end).
 void test_guard_hidden_drop() {
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-                       false, false, true);
+    auto d = make_data({.squad = true});
     CampaignBattleOptions opt;
     opt.conflict.human_choice = galactic::BattleChoice::Fight;
     opt.battle.max_frames = 8000;
@@ -1934,7 +1933,7 @@ int main() {
         g_types_patch = bkt1_types;  // the s4 data (Hostile faction) with the bkt1 units
         const char* const old = g_temp_prefix;
         g_temp_prefix = "alamo_sim_bkt1_tests_s4";
-        auto d4 = make_data(false, false, true);
+        auto d4 = make_data({.s4 = true});
         g_types_patch = nullptr;
         g_temp_prefix = old;
         test_third_party_idle(*d4);

@@ -396,7 +396,7 @@ void test_weapon_clip_gates(bool turret) {
 #ifdef ALAMO_SIM_HAVE_ANIM
     g_temp_prefix = turret ? "alamo_sim_r3h_tests_clip_turret" : "alamo_sim_r3h_tests_clip";
     g_types_patch = turret ? clip_turret_patch : clip_flinch_patch;
-    auto d = make_data(false, true);  // the R3 anim types: the trooper has IDLE, so hits flinch
+    auto d = make_data({.anim = true});  // the R3 anim types: the trooper has IDLE, so hits flinch
     g_types_patch = nullptr;
     const objects::TypeIndex trooper = d->types.resolve_name("S10_Trooper");
     CHECK(trooper != objects::kNone);
@@ -1181,8 +1181,7 @@ HeroRun run_hero(Data& d, int32_t workers, bool lure, CrcLog* crc = nullptr) {
 void test_hero_hold_garrison_lock() {
     g_temp_prefix = "alamo_sim_r3h_tests_hero";
     g_types_patch = hero_patch;
-    auto d = make_data(false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-                       false, false, false, true);
+    auto d = make_data({.squad_garrison = true});
     g_types_patch = nullptr;
     const HeroRun a = run_hero(*d, 0, true), c = run_hero(*d, 0, false);
     std::printf("  #115 hero: LURE on %u unit(s), hold %d before; the next tick %llu draw(s) (control %llu); garrisoned %d, left %d; "
