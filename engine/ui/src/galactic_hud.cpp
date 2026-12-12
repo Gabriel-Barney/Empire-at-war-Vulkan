@@ -956,6 +956,7 @@ void GalacticHud::build_fleets(const GalacticHudFrame& f) {
         // #1602: empty unit pads are hit targets during a drag. Only the pathfinder has a persistent blank.
         const bool drop_target = empty && fleet_index >= 0 && ci != pathfinder_[static_cast<size_t>(fleet_index)];
         r.no_blank = drop_target || (!empty && !r.icon_override.empty());
+        r.unit_frame = empty || unit != 0;
         const ComponentPlacement& p = layout_.placement(u);
         if (!p.placed) return false;
         const CommandBarComponent& c = (*table_)[u];

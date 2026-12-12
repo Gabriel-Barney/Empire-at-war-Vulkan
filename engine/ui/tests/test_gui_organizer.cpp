@@ -30,7 +30,8 @@ std::string organizer_xml(bool shell = false) {
     if (shell) x += organizer_shell_xml();
     auto add = [&](const std::string& name) {
         x += "<CommandBarComponent Name=\"" + name +
-             "\"><Type>TextButton</Type><Blank_Texture_Name>i_frame.tga</Blank_Texture_Name><Drag_And_Drop>True</Drag_And_Drop></CommandBarComponent>\n";
+             "\"><Type>TextButton</Type><Blank_Texture_Name>i_frame.tga</Blank_Texture_Name>"
+             "<Mouse_Over_Texture_Name>i_over.tga</Mouse_Over_Texture_Name><Drag_And_Drop>True</Drag_And_Drop></CommandBarComponent>\n";
     };
     for (int n = 1; n <= 3; ++n) {
         add("q" + std::to_string(n) + "_fleet");
@@ -69,6 +70,7 @@ struct Env {
         table.parse(doc.root());
         atlas.texture_width = atlas.texture_height = 128;
         atlas.add({"i_frame.tga", 0, 0, 40, 40, true});
+        atlas.add({"i_over.tga", 0, 64, 30, 30, true});
         atlas.add({"i_emblem.tga", 40, 0, 32, 32, true});
         atlas.add({"i_stealth.tga", 72, 0, 20, 20, true});
         atlas.add({"i_raid.tga", 92, 0, 20, 20, true});
@@ -405,8 +407,24 @@ void test_stacks() {
     CHECK(valid && o.size() == 1 && o[0] == fleet_management_event(commands::kFleetMerge, 902, 901, 9101));
 }
 
-// legacy docs/re/UI.md §7.3: empty pads show only while dragging; a drop on an empty pane makes a new fleet in that slot, on a pad of an
-// occupied pane it merges.
+// The hover art has an alpha flag and the same dimensions as the portrait.
+void test_hover_frame() {
+    Env e;
+    e.build({make_fleet(900, 0, false, 2)}, true);
+    const auto count = [&](HudList list) { return e.hud.draw_list().items(0, list).size(); };
+    const size_t icons = count(HudList::Alpha);
+    std::vector<commands::EventData> out;
+    for (const int32_t ci : {e.id("q1_0001"), e.id("q1_0002"), -1}) {
+        RoutedInput r;
+        r.hover_component = ci;
+        e.hud.update_input(r, false, false, 1.0, out);
+        e.hud.build(e.frame);
+        CHECK(count(HudList::Alpha) == icons);
+        CHECK(count(HudList::Additive) == (ci == -1 ? 0u : 1u));
+    }
+}
+
+// legacy docs/re/UI.md §7.3: a drop on an empty pane makes a new fleet, on a pad of an occupied pane it merges.
 void test_empty_pads() {
     Env e;
     e.build({make_fleet(900, 0, false, 2), make_fleet(901, 1, false, 1)}, true);
@@ -674,6 +692,7 @@ void test_rename_prompt() {
 int main() {
     test_one_fleet();
     test_garrison();
+    test_hover_frame();
     test_names();
     test_rename_prompt();
     test_slots_to_panes();
