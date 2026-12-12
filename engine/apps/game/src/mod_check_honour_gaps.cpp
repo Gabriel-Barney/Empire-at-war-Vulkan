@@ -19,10 +19,7 @@
 
 namespace alamo::game::mod_check_detail {
 
-namespace {
-
-// True when `text` leaves the field at `def` (the class default; "" = zero / false / empty): empty, TBD, or the same
-// value after the type code's conversion (objects/type_fields.hpp). A tag set to its default does not need honouring.
+// The conversions are objects/type_fields.hpp's. A tag set to its default does not need honouring.
 bool default_value(std::string_view text, uint8_t code, std::string_view def) {
     text = ascii_trim(text);
     if (text.empty() || iequals(text, "TBD")) return true;
@@ -40,6 +37,12 @@ bool default_value(std::string_view text, uint8_t code, std::string_view def) {
         default: return !def.empty() && iequals(text, def);
     }
 }
+
+bool object_type_owner(std::string_view owner) {
+    return owner == "GameObjectType" || owner == "SpaceProp" || owner == "HeroUnit";
+}
+
+namespace {
 
 struct GapAcc {
     HonourGap g;
@@ -61,10 +64,6 @@ void note_gap(GapMap& m, const objects::TagLedgerRow& row, const std::string& en
     if (in_mod && !a.g.in_mod) a.g.first_file = file;  // a mod's finding cites the mod's file
     a.g.in_mod = a.g.in_mod || in_mod;
     a.entries.insert(entry);
-}
-
-bool object_type_owner(std::string_view owner) {
-    return owner == "GameObjectType" || owner == "SpaceProp" || owner == "HeroUnit";
 }
 
 void honour_gaps_object_types(const GameData& d, GapMap& m) {

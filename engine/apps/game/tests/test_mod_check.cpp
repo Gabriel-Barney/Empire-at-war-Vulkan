@@ -455,6 +455,64 @@ void test_quirk_comments() {
     fs::remove_all(root, ec);
 }
 
+// The audit's value census (docs/MODS.md "Audit"): a mod that replaces the whole base unit file, whose new type has one
+// number outside the base range, one tag the base game never sets and one list longer than any base list, and sets a
+// retail-unused tag and in-range values besides: those three findings, compared against the base copy of the file.
+void test_value_census() {
+    const fs::path root = fs::temp_directory_path() / "alamo_game_mod_check_values";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const fs::path foc = root / "corruption", mod = root / "Mods" / "Values";
+    write_base(foc);
+    write_file(foc / "Data/XML/GameObjectFiles.xml", "<GameObjectFiles><File>MCPlanets.xml</File><File>MCUnits.xml</File></GameObjectFiles>\n");
+    const std::string base_units =
+        "<SpaceUnit Name=\"U_A\"><Tactical_Health>100</Tactical_Health><Max_Speed>1</Max_Speed>"
+        "<Behavior>SELECTABLE, UNIT_AI</Behavior></SpaceUnit>\n"
+        "<SpaceUnit Name=\"U_B\"><Tactical_Health>300</Tactical_Health><Max_Speed>4</Max_Speed>"
+        "<Behavior>SELECTABLE</Behavior></SpaceUnit>\n";
+    write_file(foc / "Data/XML/MCUnits.xml", "<Units>\n" + base_units + "</Units>\n");
+    write_file(mod / "Data/XML/MCUnits.xml",
+               "<Units>\n" + base_units +
+                   "<SpaceUnit Name=\"U_Mod\">\n"
+                   "  <Tactical_Health>3000</Tactical_Health>\n"
+                   "  <Max_Speed>2.5</Max_Speed>\n"
+                   "  <Shield_Points>50</Shield_Points>\n"
+                   "  <Behavior>SELECTABLE, UNIT_AI, HIDE_WHEN_FOGGED</Behavior>\n"
+                   "  <Ignore_For_Reoptimization>Yes</Ignore_For_Reoptimization>\n"
+                   "</SpaceUnit>\n"
+                   "</Units>\n");
+    const ModCheckReport r = alamo::game::check_mod_data(foc.string(), {"MODPATH=" + mod.string()});
+    CHECK(r.loaded && r.audit.check_errors.empty());
+    const auto& v = r.audit.value_census;
+    CHECK(v.size() == 3);
+    if (v.size() == 3) {
+        CHECK(v[0].tag == "Behavior" && v[0].kind == "list_length" && v[0].mod_items == 3 && v[0].base_max_items == 2 &&
+              v[0].factor == 1.5 && v[0].base_shapes == "name, names");
+        CHECK(v[1].tag == "Shield_Points" && v[1].kind == "base_unused" && v[1].base_values == 0 && v[1].state == "consumed");
+        CHECK(v[2].cls == "GameObjectType" && v[2].tag == "Tactical_Health" && v[2].kind == "range" && v[2].factor == 10 &&
+              v[2].base_min == 100 && v[2].base_max == 300 && v[2].base_numbers == 2 && v[2].mod_value == "3000");
+        CHECK(v[2].type == "U_Mod" && v[2].file == "Data\\XML\\MCUnits.xml" && v[2].line == 5 && v[2].values == 1);
+    }
+    const std::string js = alamo::game::format_mod_report_json(r);
+    CHECK(js.find("\"value_census\": [") != std::string::npos && js.find("\"kind\": \"list_length\"") != std::string::npos);
+    CHECK(alamo::game::format_mod_report(r).find("value census: 3 tags") != std::string::npos);
+
+    // zero, which the base game never writes for Max_Speed, although it is the tag's default; a sign the base never has
+    // (the more negative value is the example).
+    write_file(mod / "Data/XML/MCUnits.xml",
+               "<Units>\n" + base_units +
+                   "<SpaceUnit Name=\"U_Zero\"><Max_Speed>0</Max_Speed><Tactical_Health>-5</Tactical_Health></SpaceUnit>\n"
+                   "<SpaceUnit Name=\"U_Neg\"><Tactical_Health>-50</Tactical_Health></SpaceUnit>\n"
+                   "</Units>\n");
+    const auto z = alamo::game::check_mod_data(foc.string(), {"MODPATH=" + mod.string()}).audit.value_census;
+    CHECK(z.size() == 2);
+    if (z.size() == 2) {
+        CHECK(z[0].tag == "Max_Speed" && z[0].kind == "zero" && z[0].type == "U_Zero");
+        CHECK(z[1].tag == "Tactical_Health" && z[1].kind == "sign" && z[1].values == 2 && z[1].mod_value == "-50");
+    }
+    fs::remove_all(root, ec);
+}
+
 // #692: token coverage. AverageStarbase / AverageGroundbase / IsBuilding are evaluated (no token_missing), and
 // Location.Force, which retail's location evaluators do not register, is retail-equivalent rather than a port gap.
 void test_token_coverage_location_leaf() {
@@ -487,6 +545,7 @@ int main() {
     test_token_coverage_location_leaf();
     test_fake_install();
     test_quirk_comments();
+    test_value_census();
     test_shipped_data();
     std::printf(g_fail ? "alamo_game_mod_check_tests: %d FAILED\n" : "alamo_game_mod_check_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;

@@ -53,8 +53,52 @@ def quirk_family(report: dict) -> dict:
             "findings": findings}
 
 
+# Value census: a tag the base game never sets that the port consumes first (the port's code for it has never run on
+# data), then how far the value is from anything the base game exercises; within a weight, the larger factor first.
+CENSUS_WEIGHT = {"overflow": 4, "shape": 3, "sign": 3, "zero": 2, "list_length": 2, "range": 2}
+CONSUMED = ("consumed", "verified")
+
+
+def census_weight(v: dict) -> int:
+    if v["kind"] == "base_unused":
+        return 5 if v["state"] in CONSUMED else 1
+    return CENSUS_WEIGHT.get(v["kind"], 1)
+
+
+def census_text(v: dict) -> str:
+    where = f'{v["class"]}.{v["tag"]} = {v["mod_value"]} on {v["type"]}'
+    if v["kind"] == "base_unused":
+        base = "the base game never sets it"
+    elif v["kind"] == "list_length":
+        base = f'{v["mod_items"]} items, the base game at most {v["base_max_items"]} (x{v["factor"]:.3g})'
+    elif v["base_numbers"]:
+        base = f'base {v["base_min"]:g} .. {v["base_max"]:g} over {v["base_numbers"]} values'
+        if v["kind"] == "range":
+            base += f' (x{v["factor"]:.3g})'
+    else:
+        base = f'base shapes {v["base_shapes"]} over {v["base_values"]} values'
+    extra = f'; {v["values"]} mod values leave the base' if v["values"] > 1 else ""
+    return f'{where}: {base}{extra} [{v["state"] or "no ledger row"}]'
+
+
+def census_family(report: dict) -> dict:
+    audit = report.get("audit") or {}
+    if not audit.get("ran") or "value_census" not in audit:
+        return {"family": "value_census", "title": "Value census", "measured": False,
+                "summary": "not measured: the report has no value census for a mounted mod", "findings": []}
+    findings = [{"weight": census_weight(v), "file": v["file"], "line": v["line"], "kind": v["kind"], "text": census_text(v),
+                 "class": v["class"], "tag": v["tag"], "state": v["state"], "factor": v["factor"]}
+                for v in audit["value_census"]]
+    findings.sort(key=lambda f: (-f["weight"], -f["factor"]))  # stable: the report's class and tag order last
+    unused = sum(1 for f in findings if f["kind"] == "base_unused" and f["state"] in CONSUMED)
+    return {"family": "value_census", "title": "Value census", "measured": True,
+            "summary": f"{len(findings)} tags whose mod values leave the base game's; {unused} of them the base game "
+                       "never sets and the port consumes",
+            "findings": findings}
+
+
 # One function per family: report -> {family, title, measured, summary, findings [{weight, file, line, kind, text, ...}]}.
-FAMILIES = (quirk_family,)
+FAMILIES = (quirk_family, census_family)
 
 
 def build_audit(report: dict, name: str) -> dict:
@@ -131,6 +175,21 @@ def setup_name(key: str) -> str | None:
     return safe_name(entry["name"]) if entry and entry.get("name") else None
 
 
+def census_selftest() -> dict:
+    """The value census family on a canned report: consumed base-unused first, then the larger range factor."""
+    def row(tag, kind, state, factor=0.0, numbers=0):
+        return {"class": "GameObjectType", "tag": tag, "kind": kind, "state": state, "values": 1, "base_values": numbers,
+                "base_numbers": numbers, "base_min": 1, "base_max": 4, "base_shapes": "number", "base_max_items": 1,
+                "mod_value": "40", "mod_items": 1, "factor": factor, "type": "U on U", "file": "U.XML", "line": 3}
+    report = {"audit": {"ran": True, "value_census": [
+        row("Ignore_Me", "base_unused", "stored"), row("Max_Speed", "range", "consumed", 10, 9),
+        row("Shield_Points", "base_unused", "consumed"), row("Tactical_Health", "range", "consumed", 2, 9)]}}
+    family = census_family(report)
+    assert family["measured"] and "1 of them the base game never sets and the port consumes" in family["summary"], family
+    assert not census_family({"audit": {"ran": True}})["measured"]  # a report from before the family
+    return family
+
+
 def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
     report = {"game": "G", "args": ["MODPATH=M"], "mods": [{"key": "m", "name": "M od", "version": "1"}],
               "audit": {"ran": True, "files_scanned": 3, "check_errors": [], "quirk_comments": [
@@ -147,6 +206,10 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
     failed = build_audit({"audit": {"ran": True, "check_errors": ["quirk comments: exception: x"]}}, "base")
     assert "**Audit checks that failed:** quirk comments: exception: x" in markdown(failed)
     assert setup_name("1125571106") == "Thrawn_s_Revenge" and setup_name("no such setup") is None
+    census = census_selftest()
+    assert [(x["tag"], x["weight"]) for x in census["findings"]] == [
+        ("Shield_Points", 5), ("Max_Speed", 2), ("Tactical_Health", 2), ("Ignore_Me", 1)], census
+    assert census["findings"][1]["text"] == "GameObjectType.Max_Speed = 40 on U on U: base 1 .. 4 over 9 values (x10) [consumed]"
     if exe:
         assert fixture and out, "--selftest with --mod-check needs --fixture and --out"
         game = os.path.join(os.path.abspath(fixture), "corruption")  # a relative MODPATH is relative to the game folder
@@ -156,9 +219,13 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
         with open(os.path.join(out, "audit.json"), encoding="utf-8") as f:
             found = json.load(f)["families"][0]["findings"]
         assert [x["kind"] for x in found] == ["workaround", "constraint"], found  # the fixture's two, heaviest first
+        with open(os.path.join(out, "audit.json"), encoding="utf-8") as f:
+            census = json.load(f)["families"][1]["findings"]
+        assert [(x["tag"], x["kind"]) for x in census] == [("Walker_Acceleration_Magic_Number", "base_unused")], census
         with open(os.path.join(out, "audit.md"), encoding="utf-8") as f:
             md = f.read()
         assert "# Mod audit: FixtureMod" in md and "| Quirk comments | 2 |" in md and "## Quirk comments" in md, md
+        assert "| Value census | 1 |" in md and "## Value census" in md, md
     print("run_audit selftest: OK")
     return 0
 
