@@ -33,6 +33,15 @@ enum class BindingKind : uint8_t { Global, Method };
 enum class BindingEffect : uint8_t { Full, Recorded, NoopRetail, NoopGap, Partial };
 const char* to_string(BindingEffect e);  // "full", "recorded", "noop-retail", "noop-gap", "partial"
 
+// An accepted argument count range. A method's count is its Lua arguments: `obj.M(a)` passes 1, `obj:M(a)` 2 (the
+// receiver first), in retail and in the port alike.
+inline constexpr uint8_t kArgsAny = 255;  // no upper bound / not known
+struct ArgRange {
+    uint8_t min = 0, max = kArgsAny;
+    bool accepts(uint32_t n) const { return n >= min && (max == kArgsAny || n <= max); }
+    bool operator==(const ArgRange&) const = default;
+};
+
 struct BindingInfo {
     BindingKind kind;
     const char* cls;   // Method: owner wrapper class. Global: implementing class ("" if unknown).
@@ -43,6 +52,15 @@ struct BindingInfo {
     // the bridge hooks the binding reads, "Struct.hook" space separated (Struct = ObjectBridge or a domain struct of
     // ScriptHooks, script_hooks.hpp), found from the code by gen_bindings.py; "" = none.
     const char* hooks = "";
+    // Call shapes (docs/MODS.md "Audit"), found from the code by gen_bindings.py (an annotation "binding-args:" where the
+    // count check is data-driven): the counts the port does not reject, the highest argument it reads (kArgsAny: a
+    // variable one, or not traced) and whether it returns a value. Unbound rows keep the defaults.
+    ArgRange args;
+    uint8_t args_read = kArgsAny;
+    bool returns = true;
+    // retail's range, from the argument-count messages of lua_api.json's arg_contract; meaningful when retail_known.
+    ArgRange retail_args;
+    bool retail_known = false;
 };
 // A binding whose call may not get retail's effect in alamo_game: Recorded with no consumer, NoopGap or Partial (the load
 // report's bindings.unconsumed, issue kind binding_unconsumed).

@@ -145,11 +145,127 @@ bool field_definition(const std::vector<Token>& t, size_t i) {
     return k >= 1 && k != i && t[k - 1].kind == Tok::Name && t[k - 1].text == "function";
 }
 
+bool is_punct(const Token& t, std::string_view p) { return t.kind == Tok::Punct && t.text == p; }
+bool opens(const Token& t) { return is_punct(t, "(") || is_punct(t, "{") || is_punct(t, "["); }
+bool closes(const Token& t) { return is_punct(t, ")") || is_punct(t, "}") || is_punct(t, "]"); }
+
+// Token i opens a bracket: the index of its match (or the last token).
+size_t match_forward(const std::vector<Token>& t, size_t i) {
+    int depth = 0;
+    for (size_t k = i; k < t.size(); ++k) {
+        if (opens(t[k])) ++depth;
+        else if (closes(t[k]) && --depth == 0) return k;
+    }
+    return t.size() - 1;
+}
+
+// Token i closes a bracket: the index of its match (or 0).
+size_t match_back(const std::vector<Token>& t, size_t i) {
+    int depth = 0;
+    for (size_t k = i + 1; k-- > 0;) {
+        if (closes(t[k])) ++depth;
+        else if (opens(t[k]) && --depth == 0) return k;
+    }
+    return 0;
+}
+
+// A token after which a '(' / '{' / string continues a prefix expression as call arguments.
+bool ends_prefix(const Token& t) {
+    return (t.kind == Tok::Name && !is_keyword(t.text)) || is_punct(t, ")") || is_punct(t, "]");
+}
+
+// The first token of the prefix expression (Name, field, index and call chain) that token i (a name) ends.
+size_t prefix_start(const std::vector<Token>& t, size_t i) {
+    size_t k = i;
+    while (k >= 2 && (is_punct(t[k - 1], ".") || is_punct(t[k - 1], ":"))) {
+        size_t p = k - 2;
+        // the receiver ends in a name, an index or call arguments: step over the brackets to the name they follow
+        while (is_punct(t[p], ")") || is_punct(t[p], "]") || is_punct(t[p], "}") || t[p].kind == Tok::String) {
+            const size_t open = t[p].kind == Tok::String ? p : match_back(t, p);
+            if (open == 0 || !ends_prefix(t[open - 1])) {  // a parenthesised expression or a table / string literal
+                p = open;
+                break;
+            }
+            p = open - 1;
+        }
+        if (!(t[p].kind == Tok::Name && !is_keyword(t[p].text)) && !opens(t[p]) && t[p].kind != Tok::String) break;
+        k = p;
+    }
+    return k;
+}
+
+// Where the value of a call that starts at token `start` and whose arguments end at token `end` goes.
+CallUse call_use(const std::vector<Token>& t, size_t start, size_t end) {
+    if (end + 1 < t.size()) {
+        const Token& n = t[end + 1];
+        if (is_punct(n, ".") || is_punct(n, ":") || is_punct(n, "[") || is_punct(n, "(") || is_punct(n, "{") ||
+            n.kind == Tok::String)
+            return CallUse::Indexed;
+    }
+    if (start == 0) return CallUse::Discarded;
+    const Token& p = t[start - 1];
+    // a statement starts after a block keyword, ';' or the end of an expression (Lua needs no separator)
+    if (p.kind == Tok::Name) {
+        static constexpr std::string_view kStatementBefore[] = {"do", "then", "else", "end", "repeat", "break", "nil", "true", "false"};
+        if (!is_keyword(p.text)) return CallUse::Discarded;
+        return std::find(std::begin(kStatementBefore), std::end(kStatementBefore), p.text) != std::end(kStatementBefore)
+                   ? CallUse::Discarded
+                   : CallUse::Used;
+    }
+    if (p.kind == Tok::Number || p.kind == Tok::String || is_punct(p, ";") || is_punct(p, ")") || is_punct(p, "]") ||
+        is_punct(p, "}") || is_punct(p, "..."))
+        return CallUse::Discarded;
+    return CallUse::Used;
+}
+
+// The arguments of the call whose name is token i: count, whether the last one expands, and the index of the token that
+// ends them (the closing ')' or '}', or the string).
+struct Arguments {
+    uint32_t count = 0;
+    bool variable = false;
+    size_t end = 0;
+};
+Arguments call_arguments(const std::vector<Token>& t, size_t i) {
+    const Token& n = t[i + 1];
+    if (n.kind == Tok::String) return {1, false, i + 1};
+    const size_t close = match_forward(t, i + 1);
+    if (is_punct(n, "{")) return {1, false, close};
+    Arguments a{0, false, close};
+    if (close == i + 2) return a;  // f()
+    size_t last = i + 2;  // first token of the last argument
+    int depth = 0;
+    for (size_t k = i + 2; k < close; ++k) {
+        if (opens(t[k])) ++depth;
+        else if (closes(t[k])) --depth;
+        else if (depth == 0 && is_punct(t[k], ",")) last = k + 1, ++a.count;
+    }
+    ++a.count;
+    // the last argument expands when it is `...` or ends in a call: `g(x)`, `g "s"`, `g {..}` (not a parenthesised `(g(x))`)
+    const Token& e = t[close - 1];
+    if (is_punct(e, "...")) {
+        a.variable = close - 1 == last;
+    } else if (is_punct(e, ")") || is_punct(e, "}") || e.kind == Tok::String) {
+        const size_t open = e.kind == Tok::String ? close - 1 : match_back(t, close - 1);
+        // ...and the call is the whole argument: `a + g(y)` or `"s" .. g(y)` is one value
+        a.variable = open > last && ends_prefix(t[open - 1]) && prefix_start(t, open - 1) == last;
+    }
+    return a;
+}
+
 }  // namespace
 
 void scan_script(std::string_view source, ScriptScan& scan) {
     ++scan.files;
     const std::vector<Token> t = lex(source);
+    size_t counted = 0;  // lines are counted once, tokens come in order
+    uint32_t line = 1;
+    const auto line_of = [&](const Token& tok) {
+        const size_t at = static_cast<size_t>(tok.text.data() - source.data());
+        line += static_cast<uint32_t>(std::count(source.begin() + static_cast<std::ptrdiff_t>(counted),
+                                                 source.begin() + static_cast<std::ptrdiff_t>(at), '\n'));
+        counted = at;
+        return line;
+    };
     for (size_t i = 0; i < t.size(); ++i) {
         if (t[i].kind != Tok::Name || is_keyword(t[i].text)) continue;
         const Token* prev = i > 0 ? &t[i - 1] : nullptr;
@@ -165,10 +281,15 @@ void scan_script(std::string_view source, ScriptScan& scan) {
             if (!field && !is_local) scan.defined.insert(name);
             continue;
         }
-        if (!after_dot && !after_local && i + 1 < t.size() && t[i + 1].kind == Tok::Punct && t[i + 1].text == "=")
-            scan.defined.insert(name);
+        const bool assigned = i + 1 < t.size() && is_punct(t[i + 1], "=");
+        if (!after_dot && !after_local && assigned) scan.defined.insert(name);
+        if (scan.collect_sites && after_dot && assigned && i + 2 < t.size() && t[i + 2].kind == Tok::Name && t[i + 2].text == "function")
+            scan.defined_fields.insert(name);  // A.B = function
         if (!call_follows(t, i)) continue;
-        if (after_dot && field_definition(t, i)) continue;  // function A.B( / A.B.C( / A:B( defines the field
+        if (after_dot && field_definition(t, i)) {  // function A.B( / A.B.C( / A:B( defines the field
+            if (scan.collect_sites) scan.defined_fields.insert(name);
+            continue;
+        }
         if (name == "require" && global_name(t, i)) {
             if (const auto script = literal_argument(t, i); !script.empty()) scan.required_scripts.emplace(script);
         }
@@ -179,13 +300,24 @@ void scan_script(std::string_view source, ScriptScan& scan) {
             if (name == "Set" && recv && recv->text == "GlobalValue" && global_name(t, i - 2)) {
                 if (const auto key = literal_argument(t, i); !key.empty()) scan.global_value_sets.emplace(key);
             }
-            if (plain_recv && is_library(recv->text))
+            if (plain_recv && is_library(recv->text)) {
                 ++scan.library_calls[std::string(recv->text) + "." + name];
-            else
-                ++scan.method_calls[name];
+                continue;
+            }
+            ++scan.method_calls[name];
         } else {
             ++scan.global_calls[name];
         }
+        if (!scan.collect_sites) continue;
+        const Arguments a = call_arguments(t, i);
+        CallSite site;
+        site.name = name;
+        site.line = line_of(t[i]);
+        site.args = a.count;
+        site.variable = a.variable;
+        site.receiver = after_dot ? prev->text[0] : 0;
+        site.use = call_use(t, prefix_start(t, i), a.end);
+        scan.sites.push_back(std::move(site));
     }
 }
 

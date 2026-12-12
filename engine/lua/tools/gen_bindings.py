@@ -357,6 +357,223 @@ def binding_hook_reads(sources, entries):
     return {k: sorted(v) for k, v in out.items()}
 
 
+# ---- argument counts and results ---------------------------------------------------------------------------------
+# Each row carries the argument range the port accepts, the highest argument it reads, whether it returns a value, and
+# retail's range from lua_api.json's arg_contract (docs/MODS.md "Audit": call shapes). Port side, from the implementing
+# function and the Call& helpers it passes its Call to (ARGS_DEPTH levels, a literal argument bound to the helper's
+# parameter): an `if (<count test>) <error>` rejects the counts the test holds for, where <error> is the guard's first
+# statement and a script error / warning, `return 0` / `return false` or raise; only ||-parts that test nothing but the
+# count are read. A data-driven check (a count from a table or a macro) is stated by an annotation
+# "// binding-args: <Name or Class.Name> <min> <max or any>" in engine/lua/src, which wins.
+ARGS_ANY = 255
+ARGS_PROBE = 16  # counts tried; accepting the last one means "no upper bound"
+ARGS_DEPTH = 2
+ARGS_NOTE = re.compile(r"binding-args:\s*([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)?)\s+(\d+)\s+(\d+|any)\b")
+CALL_FUNC = re.compile(r"(?m)^[ \t]*(?:static\s+|inline\s+)?[A-Za-z_][\w:<>]*[\s\*&]+(?:[\w:]+::)?([A-Za-z_]\w*)\s*\(([^()]*)\)\s*"
+                       r"(?:const\s*)?(?:noexcept\s*)?\{")
+ARG_ACCESSORS = r"(?:has|is_number|is_string|number|string|idx|userdata)"
+ERROR_STATEMENT = re.compile(r"^(?:return\s+)?(?:[\w:]+(?:\.|->))?(?:script_error_stop|script_warning|raise)\s*\(|^return\s+(?:0|false)\s*;")
+
+
+def _matching(text, i, open_ch, close_ch):
+    """text[i] == open_ch -> index after its match."""
+    depth = 0
+    for j in range(i, len(text)):
+        if text[j] == open_ch:
+            depth += 1
+        elif text[j] == close_ch:
+            depth -= 1
+            if depth == 0:
+                return j + 1
+    return len(text)
+
+
+def _split_top(text, sep):
+    parts, depth, start, i = [], 0, 0, 0
+    while i < len(text):
+        if text[i] in "([{":
+            depth += 1
+        elif text[i] in ")]}":
+            depth -= 1
+        elif depth == 0 and text.startswith(sep, i):
+            parts.append(text[start:i].strip())
+            i += len(sep)
+            start = i
+            continue
+        i += 1
+    parts.append(text[start:].strip())
+    return parts
+
+
+def call_functions(sources):
+    """{name: [(file, parameter names, the Call& parameter, body)]} of the functions in engine/lua/src that take a Call&
+    (comments and strings blanked)."""
+    out = {}
+    for file, lines in sources.items():
+        text = _strip("\n".join(lines))
+        for m in CALL_FUNC.finditer(text):
+            params = [p.strip() for p in m.group(2).split(",") if p.strip()]
+            call = next((re.search(r"\bCall\s*&\s*(\w+)", p) for p in params if re.search(r"\bCall\s*&\s*\w+", p)), None)
+            if call is None or m.group(1) in ("if", "for", "while", "switch", "return"):
+                continue
+            names = [re.sub(r"\s*=.*$", "", p).split()[-1].lstrip("*&") for p in params]
+            body = text[m.end() - 1:_matching(text, m.end() - 1, "{", "}")]
+            out.setdefault(m.group(1), []).append((file, names, call.group(1), body))
+    return out
+
+
+def count_shape(funcs, file, name, literals=None, depth=0):
+    """(rejected counts, highest argument read or ARGS_ANY, returns a value: True / False) of Call& function `name`
+    resolved from `file` (its own definition first), with `literals` {parameter: integer} bound; None if not found."""
+    defs = funcs.get(name, [])
+    d = next((x for x in defs if x[0] == file), defs[0] if len(defs) == 1 else None)
+    if d is None:
+        return None
+    _, names, c, body = d
+    for p, v in (literals or {}).items():
+        body = re.sub(r"\b" + re.escape(p) + r"\b", str(v), body)
+    cq = re.escape(c)
+    checks = []  # the counts each guard rejects
+    for m in re.finditer(r"\bif\s*\(", body):
+        end = _matching(body, m.end() - 1, "(", ")")
+        cond = body[m.end():end - 1]
+        if c + ".nargs" not in cond.replace(" ", ""):
+            continue
+        guard = body[end:].lstrip()
+        if guard.startswith("{"):
+            guard = guard[1:].lstrip()
+        if not ERROR_STATEMENT.search(guard):
+            continue
+        rejects = set()
+        for part in _split_top(cond, "||"):
+            expr = re.sub(cq + r"\s*\.\s*nargs", "N", part)
+            if re.search(r"[A-Za-z_]", expr.replace("N", "")) or "?" in expr:
+                continue
+            expr = expr.replace("&&", " and ").replace("||", " or ").replace("!", " not ").replace(" not =", "!=")
+            try:
+                rejects |= {n for n in range(ARGS_PROBE) if eval(expr, {"__builtins__": {}}, {"N": n})}
+            except SyntaxError:
+                continue
+        if rejects:
+            checks.append(rejects)
+    read = 0
+    for m in re.finditer(cq + r"\s*\.\s*" + ARG_ACCESSORS + r"\s*\(\s*([^,)]+)", body):
+        read = max(read, int(m.group(1))) if m.group(1).strip().isdigit() else ARGS_ANY
+    if re.search(r"<=?\s*" + cq + r"\s*\.\s*nargs", body):  # a loop over the arguments
+        read = ARGS_ANY
+    for m in re.finditer(r"\b(\w+)\s*\(\s*" + cq + r"\s*,\s*([^,()]+?)\s*[,)]", body):  # helper(c, <argument index>, ...)
+        if m.group(2).isdigit() and not m.group(1).startswith("push_"):  # push_num(c, 1) pushes a value
+            read = max(read, int(m.group(2)))
+    helpers = {}  # call text start -> the helper's shape (None: not followed)
+    for m in re.finditer(r"(?:[\w:]+::)?(\w+)\s*\(\s*" + cq + r"\s*[,)]", body):
+        if m.group(1) == name or m.group(1) not in funcs:
+            continue
+        sub = None
+        if depth < ARGS_DEPTH:
+            args = body[m.end(1):_matching(body, m.end(1), "(", ")")]
+            sub = count_shape(funcs, file, m.group(1), _literals(funcs, file, m.group(1), args), depth + 1)
+        helpers[m.start()] = sub
+        if sub is None:
+            read = ARGS_ANY
+            continue
+        if sub[0]:
+            checks.append(sub[0])
+        read = max(read, sub[1])
+    returns = False
+    for m in re.finditer(r"\breturn\b\s*([^;]*);", body):
+        x = m.group(1).strip()
+        if x in ("0", "false", "true") or re.match(r"(?:[\w:]+(?:\.|->))?(?:script_error_stop|script_warning)\s*\(", x):
+            continue
+        sub = helpers.get(m.start(1), "unknown")  # `return helper(c, ...)`: the helper's answer
+        if sub not in ("unknown", None) and not sub[2]:
+            continue
+        returns = True
+    rejected = set().union(*checks)
+    if len(rejected) == ARGS_PROBE:  # the guards sit on exclusive branches (one per mode): any branch's count is accepted
+        rejected = set(range(ARGS_PROBE)) - set().union(*(set(range(ARGS_PROBE)) - r for r in checks))
+    return rejected, read, returns
+
+
+def _literals(funcs, file, name, args):
+    """{parameter: integer} for the integer literals of call arguments `args` ("(c, 2, x)") to helper `name`."""
+    defs = funcs.get(name, [])
+    d = next((x for x in defs if x[0] == file), defs[0] if len(defs) == 1 else None)
+    if d is None:
+        return {}
+    values = _split_top(args.strip()[1:-1], ",")
+    return {p: int(v) for p, v in zip(d[1], values) if re.fullmatch(r"-?\d+", v)}
+
+
+def args_range(rejected):
+    """(min, max) of the counts not rejected; max ARGS_ANY when the last probed count is accepted."""
+    accepted = [n for n in range(ARGS_PROBE) if n not in rejected]
+    if not accepted:
+        return 0, 0
+    return accepted[0], ARGS_ANY if accepted[-1] == ARGS_PROBE - 1 else accepted[-1]
+
+
+def retail_args(contract):
+    """(min, max) from retail's argument-count messages (arg_contract), or None when no message states a count. Several
+    messages widen the range (another mode's or another class's check)."""
+    lo, hi = None, None
+    for s in contract or []:
+        t = s.lower()
+        if not re.search(r"param|needed", t):
+            continue
+        r = None
+        if m := re.search(r"(?:at least|needed)\s+(\d+)", t):
+            r = int(m.group(1)), ARGS_ANY
+        elif m := re.search(r"%d should be (\d+)", t):
+            r = int(m.group(1)), int(m.group(1))
+        elif m := re.search(r"\bexp\w*ted (\d+)(?: or (\d+))?(?: \w+)?(?: parameters|,| got|\.|$)", t):
+            if "parameter " + m.group(1) in t[m.start():m.end() + 12]:
+                continue  # "Expected float parameter 1": a type message
+            r = int(m.group(1)), int(m.group(2) or m.group(1))
+        if r:
+            lo = r[0] if lo is None else min(lo, r[0])
+            hi = r[1] if hi is None else max(hi, r[1])
+    return None if lo is None else (lo, hi)
+
+
+def retail_entry_args(entry):
+    """Retail's range of a lua_api.json entry: its `arg_count` {min, max (null: no bound), check} where the count test was
+    read in the decompile (a message can be stale: "Expected 8 parameters" over a test `count < 8`), else retail_args of
+    its messages."""
+    if "arg_count" in entry:
+        a = entry["arg_count"]
+        return a["min"], ARGS_ANY if a["max"] is None else a["max"]
+    return retail_args(entry.get("arg_contract"))
+
+
+def args_notes():
+    out, problems = {}, []
+    for path in sorted(LUA_SRC.glob("*.cpp")):
+        for ln, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            if "binding-args:" not in line:
+                continue
+            m = ARGS_NOTE.search(line)
+            if not m:
+                problems.append(f"{path.name}:{ln}: malformed binding-args annotation")
+                continue
+            out[m.group(1)] = (int(m.group(2)), ARGS_ANY if m.group(3) == "any" else int(m.group(3)), f"{path.name}:{ln}")
+    return out, problems
+
+
+def binding_shapes(sources, entries):
+    """{binding key: (min, max, highest argument read, returns a value)} of the registered bindings the code resolves."""
+    funcs = call_functions(sources)
+    out = {}
+    for file, rows in entries.items():
+        for name, fn, classes in rows:
+            shape = count_shape(funcs, file, fn)
+            if shape is None:
+                continue
+            lo, hi = args_range(shape[0])
+            for cls in classes:
+                out[name if cls is None else f"{cls}.{name}"] = (lo, hi, shape[1], shape[2])
+    return out
+
+
 def render_hooks():
     lines = ["// GENERATED by engine/lua/tools/gen_bindings.py from the hook structs (object_bridge.hpp, script_hooks.hpp) - do",
              "// not edit. Row: struct, hook, is-set test (the argument points at an ObjectBridge, else at a ScriptHooks)."]
@@ -376,10 +593,16 @@ def render():
     entries = {file: list(registrations(lines)) for file, lines in sources.items()}
     inferred, inferred_by_name, claimed = inferred_sites(sources, entries)
     hook_reads = binding_hook_reads(sources, entries)
+    shapes = binding_shapes(sources, entries)
+    arg_notes, arg_problems = args_notes()
+    problems += arg_problems
+    retail = {e["name"] if e["kind"] == "global" else f'{e["owner"]}.{e["name"]}': retail_entry_args(e)
+              for e in json.loads(SRC.read_text(encoding="utf-8"))["api"]}
     keys = set()
     lines = [
         "// GENERATED by engine/lua/tools/gen_bindings.py from docs/re/lua_api.json and the engine source - do not edit.",
-        f"// {n_globals} globals + {n_methods} methods. Row: kind, class, name, RE call sites, effect, consumer, hooks read.",
+        f"// {n_globals} globals + {n_methods} methods. Row: kind, class, name, RE call sites, effect, consumer, hooks read,",
+        "// port {min, max} arguments, highest argument read, returns a value, retail {min, max} (has a count) - 255 = any.",
     ]
     for kind, cls, name, calls in rows:
         key = name if kind == "Global" else f"{cls}.{name}"
@@ -405,11 +628,19 @@ def render():
             else:
                 consumer = note[1]
         hooks = " ".join(hook_reads.get(key, []))
+        lo, hi, read, returns = shapes.get(key, (0, ARGS_ANY, ARGS_ANY, True))
+        if key in arg_notes:
+            lo, hi = arg_notes[key][:2]
+        r = retail.get(key)
         lines.append(f"{{BindingKind::{kind}, {c_str(cls)}, {c_str(name)}, {calls}, BindingEffect::{EFFECTS[effect]}, "
-                     f"{c_str(consumer)}, {c_str(hooks)}}},")
+                     f"{c_str(consumer)}, {c_str(hooks)}, {{{lo}, {hi}}}, {read}, {str(returns).lower()}, "
+                     f"{{{r[0] if r else 0}, {r[1] if r else ARGS_ANY}}}, {str(r is not None).lower()}}},")
     for key, (_, _, where) in sorted(notes.items()):
         if key not in keys:
             problems.append(f"{where}: binding-effect names {key}, which is not in the binding table")
+    for key, (_, _, where) in sorted(arg_notes.items()):
+        if key not in keys:
+            problems.append(f"{where}: binding-args names {key}, which is not in the binding table")
     return "\n".join(lines) + "\n", problems
 
 

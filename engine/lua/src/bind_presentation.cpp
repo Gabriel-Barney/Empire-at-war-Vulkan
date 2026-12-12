@@ -278,12 +278,16 @@ int g_end_cinematic_mode(Call& c) {
 
 // Set_Cinematic_*_Key(position, x|dist, y|pitch, z|yaw, euler, attach_object|0, use_object_rotation,
 // animation): a cut. Transition_Cinematic_*_Key: same with the time (seconds) as parameter 2.
-// q6 t11 (legacy docs/re/LUA_API.md): Set_Cinematic_Target_Key takes 8 or more arguments (FoC Underworld Act I M03 passes 9; the
-// message says 8); an invalid position is a warning and the binding returns (the complete warning list).
+// q6 t11 (legacy docs/re/LUA_API.md): an invalid position is a warning and the binding returns (the complete warning list).
+// #1665: all four take that many arguments or more (retail tests count < 8 / count < 9: 0x543be0, 0x5442e0, 0x544fc0,
+// 0x545630; FoC Underworld Act I M03 passes 9 to Set_Cinematic_Target_Key); the message says "Expected 8".
+// binding-args: Set_Cinematic_Camera_Key 8 any
+// binding-args: Set_Cinematic_Target_Key 8 any
+// binding-args: Transition_Cinematic_Camera_Key 9 any
+// binding-args: Transition_Cinematic_Target_Key 9 any
 int set_key(Call& c, const char* cls, PresentationOp op, bool camera, bool transition) {
     const int expected = transition ? 9 : 8;
-    const bool at_least = !camera && !transition;
-    if (at_least ? c.nargs < expected : c.nargs != expected) return c.script_error_stop("%s -- Expected %d parameters", cls, expected);
+    if (c.nargs < expected) return c.script_error_stop("%s -- Expected %d parameters", cls, expected);
     if (!is_position(c, 1)) return c.script_warning("%s -- Invalid parameter 1, expected a position.", cls);
     if (!c.is_number(2)) return c.script_error_stop("%s -- Invalid parameter 2, expected a float", cls);
     append_position(c, record(c, op), 1);
@@ -828,6 +832,18 @@ int gui(Call& c, const GuiSpec& g) {
     return 0;
 }
 
+// The count each one takes (need_count), for the binding table (gen_bindings.py does not read the macro):
+// binding-args: GUI_Button_Icon 6 6
+// binding-args: GUI_Component_Blink 4 4
+// binding-args: GUI_Component_Color 5 5
+// binding-args: GUI_Component_Enable 2 2
+// binding-args: GUI_Component_Flash 4 4
+// binding-args: GUI_Component_Play_Anim 4 4
+// binding-args: GUI_Component_Stop_Anim 1 1
+// binding-args: GUI_Component_Stop_Flash 1 1
+// binding-args: GUI_Component_Text 2 2
+// binding-args: GUI_Component_Visibility 2 2
+// binding-args: GUI_Text_Color 5 5
 #define ALAMO_GUI(fn, name, op, count, typed, type, what) \
     int fn(Call& c) { return gui(c, GuiSpec{name, PresentationOp::op, count, typed, type, what}); }
 ALAMO_GUI(g_gui_button_icon, "GUI_Button_Icon", GuiButtonIcon, 6, 3, 'f', "float")

@@ -328,6 +328,53 @@ REGISTER("Unit")
     if sites != {"Global": "bind_fixture_topic.cpp:2"}:
         print("selftest: split registration provenance", sites)
         return 1
+    return selftest_binding_args(gen)
+
+
+def selftest_binding_args(gen):
+    """The call-shape columns: count guards (also through a Call& helper with a literal count, and on exclusive mode
+    branches), the highest argument read, and whether a value is returned."""
+    lines = r"""
+bool need(Call& c, const char* who, int n) {
+    if (c.nargs != n) {
+        c.script_error_stop("%s", who);
+        return false;
+    }
+    return true;
+}
+int exact(Call& c) { if (!need(c, "X", 2)) return 0; return push_num(c, c.number(2)); }
+int range(Call& k) {
+    if (k.nargs < 1 || k.nargs > 3 || !k.is_string(1)) return k.script_error_stop("bad");
+    if (k.nargs == 2) return 0;
+    k.vm->log(k.string(1));
+    return 0;
+}
+int modes(Call& c) {
+    if (galactic(c)) {
+        if (c.nargs != 1) return c.script_error_stop("one");
+        return 0;
+    }
+    if (c.nargs != 2) return c.script_warning("two");
+    return 1;
+}
+int loop(Call& c) { for (int i = 1; i <= c.nargs; ++i) use(c, i); return exact(c); }
+""".splitlines()
+    funcs = gen.call_functions({"f.cpp": lines})
+    got = {name: gen.count_shape(funcs, "f.cpp", name) for name in ("exact", "range", "modes", "loop")}
+    got = {k: (gen.args_range(v[0]), v[1], v[2]) for k, v in got.items()}
+    want = {"exact": ((2, 2), 2, True), "range": ((1, 3), 1, False), "modes": ((1, 2), 0, True),
+            "loop": ((2, 2), gen.ARGS_ANY, True)}
+    if got != want:
+        print("selftest: binding call shapes", got)
+        return 1
+    retail = [gen.retail_args(["X -- invalid number of parameters. Expected 2, got %d."]),
+              gen.retail_args(["X - Invalid number of parameters - expected 1 or 2, got %d.", "X -- Expected float parameter 3"]),
+              gen.retail_args(["X -- invalid number of parameters. Expected at least 3, got %d."]),
+              gen.retail_args(["X -- Invalid number of parameters: %d should be 4."]),
+              gen.retail_args(["X -- invalid type for parameter 1. Expected string."])]
+    if retail != [(2, 2), (1, 2), (3, gen.ARGS_ANY), (4, 4), None]:
+        print("selftest: retail argument counts", retail)
+        return 1
     return 0
 
 

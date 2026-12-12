@@ -134,6 +134,8 @@ int m_tf_explore_area(Call& c) {
 // (the 5th = Move_To's useZonePath). Argument errors are script errors (logged, no unwind) with nil; the host then builds
 // the SpaceAmbushBlockStatus (space) or the one-shot move (land). [port] texts where §7.3.1 gives none: parameter 1 of
 // another class, parameter 2 not a string, parameter 4 not a number.
+// binding-args: LandTaskForceClass.Prepare_Ambush 4 5
+// binding-args: SpaceTaskForceClass.Prepare_Ambush 4 4
 int m_prepare_ambush(Call& c) {
     static const uint32_t land = cls("LandTaskForceClass");
     const bool is_land = c.self->cls == land;

@@ -382,6 +382,8 @@ static void test_argument_contracts() {
                  "LuaSetCinematicCameraKey -- Invalid parameter 1, expected a position."));
     CHECK(contains(run(vm, "Transition_Cinematic_Target_Key(marker, 'x', 0, 0, 0, 0, 0, 0, 0)"),
                    "LuaTransitionCinematicTargetKey -- Invalid parameter 2, expected a float"));
+    CHECK(contains(run(vm, "Transition_Cinematic_Camera_Key(marker, 2, 500, 10, 97, 1, marker, 0)"),
+                   "LuaTransitionCinematicCameraKey -- Expected 9 parameters"));
     CHECK(warned(vm, "Point_Camera_At(nil)", "LuaPointCamera -- Expected position parameter 1"));
     CHECK(contains(run(vm, "Start_Cinematic_Camera(3)"), "LuaStartCinematicCamera -- invalid type for parameter 1. Expected bool."));
     CHECK(contains(run(vm, "Enable_Fog(1)"), "LuaEnableFog -- invalid type for parameter 1. Expected bool."));
@@ -397,6 +399,10 @@ static void test_argument_contracts() {
     CHECK(contains(run(vm, "trooper.Play_SFX_Event(1)"), "GameObjectWrapper::Play_SFX_Event -- invalid type for parameter 1. Expected string."));
     // Failed calls record nothing.
     CHECK(presentation(vm).events().empty());
+    // #1665: more arguments than the count are accepted, as retail's count < 8 / count < 9 tests do.
+    CHECK(run(vm, "Set_Cinematic_Camera_Key(marker, 300, 5, 100, 1, 0, 0, 0, 0)") == "");
+    CHECK(run(vm, "Transition_Cinematic_Camera_Key(marker, 2, 500, 10, 97, 1, marker, 0, 0, 0)") == "");
+    CHECK(presentation(vm).events().size() == 2);
 }
 
 // The canonical cinematic sequence of the shipped story scripts, driven frame by frame.

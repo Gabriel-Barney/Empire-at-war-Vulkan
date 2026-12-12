@@ -303,6 +303,19 @@ void test_compat_checks(const std::string& foc) {
     CHECK(r.grade.grade == "G1" && !r.grade.g3_static);
     const std::string js = alamo::game::format_mod_report_json(r);
     CHECK(contains(js, "\"CHECKS_NO_SUCH_REWARD\""));
+    // the audit's call shapes (docs/MODS.md "Audit"): Checks_Scoring.lua's extra argument and indexed nothing.
+    const alamo::game::CallShapes& shapes = r.audit.call_shapes;
+    CHECK(shapes.ran && shapes.scripts == 3 && shapes.findings.size() == 2);
+    if (shapes.findings.size() == 2) {
+        const auto& extra = shapes.findings[0];
+        const auto& nothing = shapes.findings[1];
+        CHECK(icontains(extra.file, "Checks_Scoring.lua") && extra.line == 17 && extra.kind == "rejected");
+        CHECK(extra.binding == "Add_Objective" && extra.args == 3 && extra.retail == "rejects");
+        CHECK(nothing.file == extra.file && nothing.line == 18 && nothing.kind == "no_result" && nothing.binding == "Game_Message");
+        CHECK(extra.use == "dropped" && nothing.use == "indexed");
+    }
+    for (const auto& f : shapes.findings) std::printf("  call shape: %s(%u) %s %s\n", f.file.c_str(), f.line, f.kind.c_str(), f.text.c_str());
+    CHECK(contains(js, "\"call_shapes\": {") && contains(js, "\"kind\": \"no_result\""));
     if (g_fail) std::fputs(js.c_str(), stdout);
 
     // compat off: none of the version 4 lists.

@@ -34,6 +34,20 @@ bool is_bytecode(std::span<const uint8_t> bytes);
 // folder, then in each root in order. Returns the game-relative path found ("" if none).
 std::string read_script(const FileProvider& files, std::string_view name, std::vector<uint8_t>& out);
 
+// One call of a global, field or method, with its shape (docs/MODS.md "Audit": call shapes). `args` counts the arguments
+// written (the string and table call forms pass 1; the receiver of a ':' call is not counted here); `variable`: the last
+// argument is a call or `...`, so `args` - 1 or more values arrive. `use`: the value is dropped (a call statement), used
+// (assigned, passed, returned, compared, tested) or indexed (`f().x`, `f():m()`, `f()[k]`, `f()()`).
+enum class CallUse : uint8_t { Discarded, Used, Indexed };
+struct CallSite {
+    std::string name;
+    uint32_t line = 0;
+    uint32_t args = 0;
+    bool variable = false;
+    char receiver = 0;  // 0: a global (a bare name or _G.name); '.' or ':': a field or method of any receiver
+    CallUse use = CallUse::Discarded;
+};
+
 // Static scan of script sources (no execution): which globals / methods they call and define.
 // A small Lua lexer (comments, long strings and strings skipped). Calls are `Name(`, `Name "s"`,
 // `Name {`; method calls are `.Name(` / `:Name(` with the receiver name when it is a plain identifier.
@@ -45,6 +59,11 @@ struct ScriptScan {
     std::set<std::string> global_value_sets;        // literal keys of GlobalValue.Set / GlobalValue:Set
     std::set<std::string> required_scripts;         // literal require arguments, before path normalization
     uint32_t files = 0;
+    // With collect_sites: every global and field / method call (standard library calls left out) in source order, and the
+    // field names scripts define (`function A.B(`, `function A:B(`, `A.B = function`).
+    bool collect_sites = false;
+    std::vector<CallSite> sites;
+    std::set<std::string> defined_fields;
 };
 void scan_script(std::string_view source, ScriptScan& scan);
 

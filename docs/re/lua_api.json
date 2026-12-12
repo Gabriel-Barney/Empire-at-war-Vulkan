@@ -493,7 +493,12 @@
     "LuaCreateCinematicTransport -- Invalid parameter 6, expected a float value for anim delta",
     "LuaCreateCinematicTransport -- Invalid parameter 7, expected a float value for idle time",
     "LuaCreateCinematicTransport -- Invalid parameter 8, expected a float value for transport persisting"
-   ]
+   ],
+   "arg_count": {
+    "min": 8,
+    "max": null,
+    "check": "0x5414b0: an error when count < 8"
+   }
   },
   {
    "kind": "global",
@@ -1247,7 +1252,12 @@
     "FindTarget -- Parameter 2 is not a valid string",
     "FindTarget -- Parameter 3 is not a valid string.",
     "FindTarget -- third parameter is not a valid number."
-   ]
+   ],
+   "arg_count": {
+    "min": 3,
+    "max": 5,
+    "check": "0x697a20: runs when count - 3 < 3 (unsigned)"
+   }
   },
   {
    "kind": "global",
@@ -1533,7 +1543,12 @@
     "Give_Desire_Bonus : invalid type for parameter 2. Expected string.",
     "Give_Desire_Bonus : invalid type for parameter 3. Expected number.",
     "Give_Desire_Bonus : invalid type for parameter 4. Expected number."
-   ]
+   ],
+   "arg_count": {
+    "min": 5,
+    "max": 5,
+    "check": "0x699ab0: an error when count != 5"
+   }
   },
   {
    "kind": "global",
@@ -2507,7 +2522,12 @@
     "LuaSetCinematicCameraKey -- Invalid parameter 5, expected a float",
     "LuaSetCinematicCameraKey -- Invalid parameter 7, expected a float",
     "LuaSetCinematicCameraKey -- Invalid parameter 8, expected a float"
-   ]
+   ],
+   "arg_count": {
+    "min": 8,
+    "max": null,
+    "check": "0x543be0: an error when count < 8"
+   }
   },
   {
    "kind": "global",
@@ -2560,7 +2580,12 @@
     "LuaSetCinematicTargetKey -- Invalid parameter 5, expected a float",
     "LuaSetCinematicTargetKey -- Invalid parameter 7, expected a float",
     "LuaSetCinematicTargetKey -- Invalid parameter 8, expected a float"
-   ]
+   ],
+   "arg_count": {
+    "min": 8,
+    "max": null,
+    "check": "0x5442e0: an error when count < 8"
+   }
   },
   {
    "kind": "global",
@@ -2940,7 +2965,12 @@
     "LuaTransitionCinematicCameraKey -- Invalid parameter 5, expected a float",
     "LuaTransitionCinematicCameraKey -- Invalid parameter 6, expected a float",
     "LuaTransitionCinematicCameraKey -- Invalid parameter 8, expected a float"
-   ]
+   ],
+   "arg_count": {
+    "min": 9,
+    "max": null,
+    "check": "0x544fc0: an error when count < 9"
+   }
   },
   {
    "kind": "global",
@@ -2971,7 +3001,12 @@
     "LuaTransitionCinematicTargetKey -- Invalid parameter 5, expected a float",
     "LuaTransitionCinematicTargetKey -- Invalid parameter 6, expected a float",
     "LuaTransitionCinematicTargetKey -- Invalid parameter 8, expected a float"
-   ]
+   ],
+   "arg_count": {
+    "min": 9,
+    "max": null,
+    "check": "0x545630: an error when count < 9"
+   }
   },
   {
    "kind": "global",
@@ -6382,7 +6417,12 @@
    "arg_contract": [
     "Find_Closest_Enemy - Invalid number of parameters - expected 1 or 2, got %d.",
     "Find_Closest_Enemy - Invalid type for parameter 1. Expected string."
-   ]
+   ],
+   "arg_count": {
+    "min": 0,
+    "max": 1,
+    "check": "0x6ead30: an error when 1 < count"
+   }
   },
   {
    "kind": "method",
@@ -6504,7 +6544,12 @@
     "Prepare_Ambush -- Parameter 3 is not a positive number.",
     "Prepare_Ambush -- Parameter 4 is not a valid number.",
     "Prepare_Ambush -- Parameter 5 is not a boolean."
-   ]
+   ],
+   "arg_count": {
+    "min": 4,
+    "max": 5,
+    "check": "0x6ec8b0: an error when 1 < count - 4"
+   }
   },
   {
    "kind": "method",
@@ -7815,7 +7860,12 @@
    "arg_contract": [
     "Find_Closest_Enemy - Invalid number of parameters - expected 1 or 2, got %d.",
     "Find_Closest_Enemy - Invalid type for parameter 1. Expected string."
-   ]
+   ],
+   "arg_count": {
+    "min": 0,
+    "max": 1,
+    "check": "0x6e68a0: an error when 1 < count"
+   }
   },
   {
    "kind": "method",
@@ -7970,7 +8020,12 @@
     "StoryEventWrapper::Add_Dialog_Text -- invalid number of parameters. Expected 2.",
     "StoryEventWrapper::Add_Dialog_Text -- invalid type for parameter %d.",
     "StoryEventWrapper::Add_Dialog_Text -- invalid type for parameter 1. Expected string."
-   ]
+   ],
+   "arg_count": {
+    "min": 0,
+    "max": 3,
+    "check": "0x73df60: runs when count < 4"
+   }
   },
   {
    "kind": "method",
@@ -8034,7 +8089,12 @@
    "arg_contract": [
     "StoryEventWrapper::Set_Event_Parameter -- invalid number of parameters. Expected 2, got %d.",
     "StoryEventWrapper::Set_Event_Parameter -- invalid type for parameter 1. Expected number."
-   ]
+   ],
+   "arg_count": {
+    "min": 2,
+    "max": null,
+    "check": "0x73eaa0: an error when count < 2"
+   }
   },
   {
    "kind": "method",
