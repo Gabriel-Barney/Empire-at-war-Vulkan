@@ -8,10 +8,12 @@
 #include "alamo/core/log.hpp"
 #include "alamo/render/convert.hpp"
 #include "render_internal.hpp"
+#include "world_clip.hpp"
 
 namespace alamo::render {
 
 using detail::begin_target;
+using detail::patch_outside;
 
 namespace {
 
@@ -83,23 +85,6 @@ void copy_terrain_bake(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::Rende
     }
     const VkImageSubresourceRange last{VK_IMAGE_ASPECT_COLOR_BIT, baked.mips - 1, 1, 0, 1};
     rhi::cmd_barrier(fn, cmd, rhi::transition(baked.handle, ImageState::TransferDst, ImageState::ShaderRead, last));
-}
-
-bool patch_outside(const Mat4& vp, const assets::Aabb& b) {
-    int out[6] = {0, 0, 0, 0, 0, 0};
-    for (int i = 0; i < 8; ++i) {
-        const Float4 p{(i & 1) ? b.max.x : b.min.x, (i & 2) ? b.max.y : b.min.y, (i & 4) ? b.max.z : b.min.z, 1.0f};
-        const Float4 c = vp * p;
-        out[0] += c.x < -c.w;
-        out[1] += c.x > c.w;
-        out[2] += c.y < -c.w;
-        out[3] += c.y > c.w;
-        out[4] += c.z < 0.0f;
-        out[5] += c.z > c.w;
-    }
-    for (int k = 0; k < 6; ++k)
-        if (out[k] == 8) return true;
-    return false;
 }
 
 std::vector<float> vec4(const std::array<float, 4>& a) { return {a[0], a[1], a[2], a[3]}; }
