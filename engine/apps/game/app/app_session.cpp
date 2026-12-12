@@ -761,8 +761,7 @@ void App::session_started(const std::vector<std::string>& diag) {
     droid_row_colors_.clear();
     planet_map_open_ = false;  // the planet map and its marker cache start fresh per session
     planet_map_planet_ = 0;
-    planet_map_markers_.clear();
-    map_marker_sent_.clear();
+    galactic_feed_.reset();
     story_cursor_ = 0;
     corruption_speech_seen_ = 0;  // #62 t05: a new battles host
     hologram_reset();  // #331

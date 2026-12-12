@@ -890,8 +890,7 @@ void App::fleet_drag_preview(const ui::View& view, const std::vector<ui::PickSph
     if (d.active && d.fleet != 0 && d.unit == 0 && d.fleet_index >= 0) {
         fleet = d.fleet;
         cur = d.cursor_px;
-        if (d.over_planet >= 0 && static_cast<size_t>(d.over_planet) < hud_planet_ids_.size())
-            over = hud_planet_ids_[static_cast<size_t>(d.over_planet)];
+        over = galactic_feed_.planet_id(d.over_planet);
         over_hud = over == 0 && d.over_component >= 0;
     } else if (lb.dragging && routed_.owner[static_cast<size_t>(ui::Button::Left)] != ui::PointerTarget::Hud) {
         if (const auto from = ui::pick_spheres(fleets, ui::pixel_ray(view, lb.drag.x0, lb.drag.y0));

@@ -1,0 +1,117 @@
+// The Galactic HUD from a simulation without a renderer or game data.
+#include "alamo/game/galactic_hud_feed.hpp"
+
+#include <cstdio>
+
+using namespace alamo;
+using namespace alamo::galactic;
+
+#define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #expr); return 1; } } while (false)
+
+int main() {
+    game::GameData data;
+    auto& rules = data.rules;
+    rules.factions.resize(3);
+    rules.factions[0].name = "Empire";
+    rules.factions[1].name = "Rebel";
+    for (size_t i = 0; i < 2; ++i) rules.factions[i].can_control_planets = rules.factions[i].is_playable = true;
+    rules.factions[2].name = "Neutral";
+    rules.factions[2].is_neutral = true;
+    rules.types.resize(5);
+    rules.types[0].kind = UnitKind::Planet;
+    rules.types[0].max_space_base = 3;
+    rules.types[0].ground_structure_slots = 4;
+    rules.types[1].kind = UnitKind::SpaceUnit;
+    rules.types[2].kind = UnitKind::StarBase;
+    rules.types[2].base_level = 1;
+    rules.types[3].kind = UnitKind::GroundUnit;
+    rules.types[4].kind = UnitKind::GroundUnit;
+    rules.types[4].company_transport = 1;
+    rules.types[4].always_spawn_in_orbit = true;
+    rules.special.types.resize(5);
+    rules.special.types[1].ability_entry_names = {"Destroy"};
+    rules.special.activated_destroy_planet = {"Destroy"};
+    GalacticSetup setup;
+    for (const char* name : {"Home", "Away", "Far"}) {
+        const auto row = setup.map.planets.add(name);
+        setup.map.planets.flags[row] = kPlanetHasPlanetBehavior;
+        setup.planet_type.push_back(0);
+    }
+    setup.players.resize(3);
+    for (uint32_t i = 0; i < 3; ++i) setup.players[i].faction = i;
+    setup.players[0].human = true;
+    setup.players[0].credits = 1500.0f;
+    setup.forces = {{0, 0, 2}, {0, 0, 1}, {0, 0, 1}, {0, 0, 3}, {1, 1, 2}, {1, 1, 1}, {1, 2, 2}, {1, 2, 1}};
+    objects::IdCounter ids;
+    objects::ObjectStore store{objects::ModeKind::Galactic, objects::StoreKind::Primary, data.types, &ids};
+    SimRng rng{0x1234u};
+    GalacticSim sim{rules, store, rng};
+    std::vector<std::string> diag;
+    CHECK(sim.start(std::move(setup), &diag));
+    sim.reveal_all_planets();
+    // The siphon is visible even in fog. Only the player receiving it sees the smuggler badge.
+    sim.set_siphon(0, 1, 0.25f, 100);
+    sim.set_siphon(1, 0, 0.25f, 100);
+    sim.set_siphon(2, 0, 0.25f, 100);
+    VisibilityKey spy;
+    spy.object = 4242;
+    CHECK(sim.add_visibility_modifier(1, 0, spy, kVisMaximum, -1.0f));
+
+    std::vector<ui::HudTypeInfo> types(5);
+    types[4].icon_name = "transport";
+    types[1].icon_name = "ship";
+    types[3].icon_name = "trooper";
+    ui::TextDatabase text;
+    ui::HudConstants constants;
+    game::GalacticHudFeed feed(data, types, text, constants);
+    game::GalacticHudView view;
+    view.local_player = 0;
+    std::vector<game::GalacticHudPlanet> shown(3);
+    for (PlanetIndex i = 0; i < shown.size(); ++i) {
+        shown[i].row = i;
+        shown[i].id = store.id(sim.planets()[i].object);
+        shown[i].starbase_level = 1;
+    }
+    shown[2].fogged = true;
+    ui::GalacticHudFrame frame;
+    std::vector<ui::GalacticPlanetInfo> planets;
+    feed.fill(&sim, shown, view, planets, frame);
+    CHECK(frame.planets.size() == 3);
+    const auto& home = planets[0];
+    CHECK(home.name == U"Home" && home.space_max == 3 && home.ground_max == 4);
+    CHECK(home.smuggled && !home.smuggler);
+    CHECK(planets[1].smuggler && !planets[1].smuggled);
+    CHECK(planets[2].smuggler && !planets[2].smuggled);
+    CHECK(home.garrison_icon == "trooper");
+    CHECK(home.stacks.size() == 2);
+    CHECK(home.stacks[0].icon == "ship" && home.stacks[0].units == 2);
+    CHECK(home.stacks[1].icon == "trooper");
+    CHECK(!planets[1].fogged && planets[1].stacks.size() == 1);
+    CHECK(planets[1].stacks.front().icon == "ship");
+    CHECK(planets[2].fogged && planets[2].stacks.empty() && !planets[2].building);
+    view.selected_fleet = home.stacks[0].fleet;
+    feed.fill(&sim, shown, view, planets, frame);
+    CHECK(planets[0].stacks[0].selected);
+    view.selected_planet = planets[0].planet;
+    view.zoomed = true;
+    feed.fill(&sim, shown, view, planets, frame);
+    CHECK(frame.organize_open && frame.planets[0].selected && frame.structure_slots == 4);
+    CHECK(frame.garrison_shown && frame.garrison_known && frame.garrison.size() == 1);
+    CHECK(frame.garrison.front().icon == "trooper" && !frame.garrison.front().foreign);
+    CHECK(frame.credits == static_cast<int64_t>(sim.credits(0)) && frame.day == sim.galactic_day());
+    ui::GalacticSpecialAbility row;
+    CHECK(frame.providers.drag_special_ability(view.selected_fleet, view.selected_planet, row));
+    CHECK(row.text_key == "TEXT_TOOLTIP_ABILITY_DESTROY_PLANET_NAME" && row.icon == "ship");
+    row = {};
+    CHECK(frame.providers.drag_special_ability(view.selected_fleet, view.selected_planet, row) && row.icon == "ship");
+    CHECK(sim.spawn_unit(0, 0, 4));
+    feed.reset();
+    view.selected_planet = planets[0].planet;
+    view.map_open = true;
+    feed.fill(&sim, shown, view, planets, frame);
+    CHECK(frame.advanced_map_open && frame.planet_map.planet == view.selected_planet);
+    CHECK(!frame.planet_map.foreign && frame.planet_map.units == 1 && frame.planet_map.structure_cap == 4);
+    CHECK(frame.planet_map.orbit.size() == 1);
+    CHECK(frame.planet_map.orbit.front().icon == "transport");
+    return 0;
+}

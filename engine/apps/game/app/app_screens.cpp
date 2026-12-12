@@ -1594,8 +1594,7 @@ void App::update_cursor(ui::HudDrawList& dl) {
         c.drop_on_fleet = d.over_fleet;
         c.drop_on_planet = d.over_planet >= 0;
         c.drop_valid = d.valid;
-        if (d.over_planet >= 0 && static_cast<size_t>(d.over_planet) < hud_planet_ids_.size() && session_ &&
-            !session_->move_target_revealed(hud_planet_ids_[static_cast<size_t>(d.over_planet)]))
+        if (const uint32_t target = galactic_feed_.planet_id(d.over_planet); target && session_ && !session_->move_target_revealed(target))
             c.drop_valid = false;  // GRC 1.1: an unrevealed planet is no drop target
     } else if (screen() == Screen::Battle) {
         const auto drag = bview_.camera().drag();
@@ -1694,7 +1693,7 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
             galactic_heroes_ = galactic_hero_entries(
                 *gs, local_player(),
                 [this](uint32_t t) { return type_icon(t); }, sel, 11,
-                [this](uint32_t t) { return type_ranking(t); });
+                [this](uint32_t t) { return galactic_feed_.type_ranking(t); });
             for (ui::HeroEntry& e : galactic_heroes_)
                 if (const objects::TypeIndex t = data_.types.resolve_name(e.type_name); t != objects::kNone) {
                     e.tooltip = type_label(data_, ui_.text, t);

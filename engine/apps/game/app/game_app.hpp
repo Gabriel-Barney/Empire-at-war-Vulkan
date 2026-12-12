@@ -46,6 +46,7 @@
 #include "alamo/game/setup_drag.hpp"
 #include "alamo/vfs/mod_registry.hpp"  // vfs::ModCatalog: the mod picker's rows
 #include "alamo/game/planet_map.hpp"
+#include "alamo/game/galactic_hud_feed.hpp"
 #include "alamo/game/radar_feed.hpp"
 #include "alamo/game/save_games.hpp"
 #include "alamo/game/sim_gate.hpp"
@@ -129,13 +130,6 @@ inline std::string env_or_empty(const char* name) {
 inline double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 inline uint64_t final_crc(const CrcLog& log) { return log.records.empty() ? 0 : log.records.back().combined; }
 
-// The planet row of a galactic planet object id (kInvalidPlanet when none).
-inline PlanetIndex planet_index(const galactic::GalacticSim& g, uint32_t planet_id) {
-    for (size_t i = 0; i < g.planets().size(); ++i)
-        if (g.store().exists(g.planets()[i].object) && static_cast<uint32_t>(g.store().id(g.planets()[i].object)) == planet_id)
-            return static_cast<PlanetIndex>(i);
-    return kInvalidPlanet;
-}
 
 // WM_CHAR text for GUI edit boxes: rhi::Window::take_text (printable characters only; Backspace / Enter / Tab / Esc reach
 // the GUI as key presses).
@@ -557,24 +551,7 @@ private:
     ui::ShellDrawer panel_drawer_;
     bool panel_shells_ok_ = false;
     std::vector<std::pair<uint32_t, uint32_t>> drag_moves_;  // galactic drag-to-move this frame (fleet, planet)
-    // GRC 1.1: the galactic HUD's planet list (object ids, the HUD drag's over_planet index) and the move orders to
-    // unrevealed planets the host dropped; SFXEvent_Planet_Revealed plays.
-    std::vector<uint32_t> hud_planet_ids_;
-    // Presentation-only cache for build_galactic_hud: rebuilt only when the sim tick or HUD filter/selection state changes.
-    struct GalacticHudCache {
-        const galactic::GalacticSim* sim = nullptr;
-        uint64_t frame = UINT64_MAX;
-        int32_t local_player = -1;
-        uint32_t selected_fleet = 0;
-        size_t snap_planets = 0;
-        bool hero_filter = false;
-        bool simplified_colors = false;
-        std::vector<ui::GalacticPlanetInfo> planets;
-        int64_t income = 0;
-        int32_t pop = 0, pop_cap = 0;
-    } gal_hud_cache_;
-    std::vector<std::string> hud_structure_icons_;  // #1068 the organiser structure row's icons (GalacticHudFrame span)
-    std::vector<ui::GalacticFleetSlot> hud_garrison_;  // #1083 the close-up board's garrison (GalacticHudFrame span)
+    game::GalacticHudFeed galactic_feed_{data_, ui_.hud_types, ui_.text, hud_consts_};
     uint64_t hidden_moves_dropped_ = 0, reveal_sfx_ = 0;
     // HUD_GAPS feeds (presentation only): the tactical HUD units of the last build, the hovered ship (reticle owner kept
     // while the cursor is on its reticle, §1.1), its hard-point reticles (+ ship / index / kind of each), the reticle
@@ -796,26 +773,9 @@ private:
     uint64_t linked_banners_ = 0, linked_dialog_skips_ = 0;  // story t13
     void open_battle_prompt(const galactic::GalacticSim& g, const galactic::ConflictInfo& c);
     void open_linked_banner(const galactic::GalacticSim& g, const sim::CampaignBattles::LinkedRecord& r);  // story t13
-    std::string representative_icon(std::span<const objects::ObjectHandle> units, bool hero_filter = false) const;
-    void planet_status(const galactic::GalacticSim& g, PlanetIndex row, ui::GalacticPlanetInfo& out) const;  // ui4 t03
     bool local_benefits_from_corruption(const galactic::GalacticSim& g) const;  // the local faction's flag
-    // ui4 t04 (GALACTIC_PLANET_MAP): the planet map. planet_map_allowed = the open rules of §1.1 for the selected planet
-    // (`foreign` = the foreign-view flag); set_planet_map opens / closes it; planet_map_feed fills the HUD's map data.
-    bool planet_map_allowed(bool& foreign) const;
     void set_planet_map(bool open);
-    void planet_map_feed(ui::GalacticPlanetMap& m);
-    // §3.2 the UI markers and world width of a planet type's land map, read on the first open [port: retail reads every
-    // planet's at boot] and kept for the session.
-    const game::PlanetMapMarkers& planet_map_markers(objects::TypeIndex planet_type);
-    std::map<objects::TypeIndex, game::PlanetMapMarkers> planet_map_markers_;
     uint32_t planet_map_planet_ = 0;  // the planet the map was opened for (another selection closes it)
-    struct MapMarkerSent {
-        int32_t sent = -1, before = -1;  // the marker sent, the sim's marker when it was sent
-    };
-    std::map<uint32_t, MapMarkerSent> map_marker_sent_;  // SetMarkerID sent while the map is open, by object
-    mutable std::vector<std::string> corruption_planet_icons_;  // GameConstants Corruption_Planet_Icon
-    mutable bool corruption_icons_loaded_ = false;
-    bool hero_filter_ = false;  // b_filters3 on (GalacticHud::filter_bits, last build)
     void answer_battle_prompt(bool auto_resolve);
     void auto_resolve_result(const galactic::GalacticSim& g, const galactic::ConflictLogEntry& e);
     void add_holocron_chapter(const StoryDialogMeta& meta, size_t lines);
@@ -986,15 +946,6 @@ private:
     bool own_fleet(uint32_t fleet_id) const;  // the live fleet with this id is the local player's
     const galactic::FleetState* find_fleet(uint32_t fleet_id) const;  // the live fleet with this fleet object id
     bool activate_special_fleet(uint32_t fleet_id, uint32_t planet_id);  // #455
-    int32_t type_ranking(uint32_t type) const;  // the type's Ranking_In_Category (0 when out of range)
-    // #455: the drag rows of one fleet for one galaxy frame (the provider runs per visible planet every build).
-    struct DragRowCache {
-        uint32_t fleet = 0;
-        int32_t frame = -1;
-        std::vector<std::pair<uint32_t, std::optional<ui::GalacticSpecialAbility>>> rows;  // planet id -> row
-    };
-    DragRowCache drag_rows_;
-    std::optional<ui::GalacticSpecialAbility> drag_special_row(uint32_t fleet_id, uint32_t planet_id) const;
     // OI host: main-menu attract demo (attract_mode.hpp), audio flags, fast forward.
     AttractController attract_;
     int32_t last_mouse_x_ = 0, last_mouse_y_ = 0;
@@ -1103,7 +1054,6 @@ private:
     void on_focus_lost();  // the input side of a focus loss: cursor lock off, router reset, camera drags dropped
     float render_alpha();
     void show_battle_end(bool dialog = true);  // dialog false = the bookkeeping only (BT §2.9.6 skip)
-    int32_t galactic_faction_icon(const galactic::GalacticSim& g, int32_t player) const;
     ui::Rgba8 faction_rgba(const galactic::GalacticSim& g, int32_t player, bool text, ui::Rgba8 fallback) const;
     // #468 (0x33e340 [H]): IDC_SIMPLIFIED_FACTION_COLORS, or the local player is a story tutorial player (TUTORIAL_PLAYER);
     // the colours in force (simplified_colors_ with `on` set). Off without a local player.
@@ -1118,8 +1068,6 @@ private:
     }
     // pushes simplified_colors_now() to the galactic view (palette, routes) and, outside skirmish, the battle view.
     void sync_simplified_colors();
-    void planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::GalacticPlanetInfo& out, uint32_t vis_mask,
-                      std::span<const uint32_t> orbit_fleets) const;
     ui::PlanetInfoData planet_info_data(const galactic::GalacticSim& g, PlanetIndex row) const;
     void show_auto_resolve_end(const galactic::ConflictLogEntry& e);  // ui ask 10: the battle-end screen after an auto-resolve
     void build_panels(std::vector<ui::HudDrawList>& lists);
