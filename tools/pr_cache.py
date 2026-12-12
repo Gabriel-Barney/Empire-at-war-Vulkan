@@ -86,9 +86,13 @@ class CacheTests(unittest.TestCase):
             self.assertTrue(stage(cache, delta, manifest, limit=3))
             self.assertEqual([p.relative_to(delta) for p in delta.rglob("*") if p.is_file()], [added])
             fresh = root / "next"
-            fresh.mkdir()
+            # A later main build may already have an object saved by the PR. Keep main's copy.
+            (fresh / base).parent.mkdir(parents=True)
+            (fresh / base).write_bytes(b"main")
+            (delta / base).write_bytes(b"pr")
             prepare(fresh, delta, manifest)
             self.assertEqual((fresh / added).read_bytes(), b"new")
+            self.assertEqual((fresh / base).read_bytes(), b"main")
             self.assertEqual((cache / base).read_bytes(), b"base")
 
 
