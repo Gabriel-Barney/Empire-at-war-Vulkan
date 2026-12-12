@@ -9,30 +9,13 @@
 #include "alamo/render/convert.hpp"
 #include "alamo/render/world.hpp"
 #include "render_internal.hpp"
+#include "world_clip.hpp"
 
 namespace alamo::render {
 
 namespace {
 
 using terrain::RenderMode;
-
-bool box_outside(const Mat4& vp, const assets::Aabb& b) {
-    if (!b.valid()) return false;
-    int out[6] = {0, 0, 0, 0, 0, 0};
-    for (int i = 0; i < 8; ++i) {
-        const Float4 p{(i & 1) ? b.max.x : b.min.x, (i & 2) ? b.max.y : b.min.y, (i & 4) ? b.max.z : b.min.z, 1.0f};
-        const Float4 c = vp * p;
-        out[0] += c.x < -c.w;
-        out[1] += c.x > c.w;
-        out[2] += c.y < -c.w;
-        out[3] += c.y > c.w;
-        out[4] += c.z < 0.0f;
-        out[5] += c.z > c.w;
-    }
-    for (int k = 0; k < 6; ++k)
-        if (out[k] == 8) return true;
-    return false;
-}
 
 // Engine prim effect of a render mode (legacy docs/re/DECORATIONS.md 1.1). The depth-sprite modes 4-6 draw with the
 // effect of their blend (1-3): their DEPTH_SCALE soft-particle technique needs a scene depth texture the
@@ -635,7 +618,7 @@ void RendererCore::world_draw_decorations(rhi::Frame& frame, VkCommandBuffer cmd
     // Order 3, 2, 1 (by mode), 0 (legacy docs/re/DECORATIONS.md 0 item 2), each culled by its bounds.
     std::vector<DecoBatch> list;
     auto push = [&](const WorldRenderer::DecoDraw& d, bool dynamic) {
-        if (box_outside(dv.view_proj, d.bounds)) return;
+        if (detail::decoration_outside(dv.view_proj, d.bounds)) return;
         if (dynamic) list.push_back({&d, dyn_buf, dyn_buf, dyn_ib});
         else list.push_back({&d, w.deco_vb_.handle, w.deco_ib_.handle, 0});
     };
@@ -788,7 +771,7 @@ void RendererCore::world_draw_decorations(rhi::Frame& frame, VkCommandBuffer cmd
     std::vector<uint32_t>& vis = w.fow_vis_scratch_;  // Q3: kept across frames
     vis.clear();
     for (uint32_t pi = 0; pi < w.patch_coverage_.size(); ++pi)
-        if (!box_outside(dv.view_proj, w.patches_[pi].bounds) && w.patch_coverage_[pi].second > 0) vis.push_back(pi);
+        if (!detail::decoration_outside(dv.view_proj, w.patches_[pi].bounds) && w.patch_coverage_[pi].second > 0) vis.push_back(pi);
     if (vis.empty()) return;
     GeoState g;
     XConstCache& cc = *w.fow_cache_;
@@ -831,7 +814,7 @@ void RendererCore::world_draw_water_tracks(rhi::Frame& frame, VkCommandBuffer cm
         ++ds.water_tracks;
         const uint32_t m = static_cast<uint32_t>(d.mode);
         const materials::ResolvedPass* pass = m < terrain::kRenderModeCount ? w.prim_pass_[m] : nullptr;
-        if (!pass || !pass->fixed_function || box_outside(view.view_proj, d.bounds)) {  // tracks are DIFFUSE_ALPHA (FF)
+        if (!pass || !pass->fixed_function || detail::decoration_outside(view.view_proj, d.bounds)) {  // tracks are DIFFUSE_ALPHA (FF)
             ds.pending += pass ? 0u : 1u;
             continue;
         }

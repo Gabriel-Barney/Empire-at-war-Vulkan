@@ -1,5 +1,6 @@
 // test_render: main and the tests that stayed (see test_render_common.hpp; the others are in test_render_*.cpp).
 #include "test_render_common.hpp"
+#include "world_clip.hpp"
 #include "renderer_core.hpp"  // RendererCore inspection points (src/, target alamo_render_internal)
 #include "renderer_shared.hpp"  // #1147 param_src
 #include "alamo/core/host_fs.hpp"
@@ -30,6 +31,36 @@ void test_light_semantics() {
     CHECK(src("x", "dir_light_view_vec_0") == Src::L0View);          // case-insensitive
     CHECK(src("DIR_LIGHT_DIFFUSE_0", "") == Src::L0Dif);              // a mod effect naming it after the semantic
     CHECK(src("m_light0Diffuse", "") == Src::Store);                  // no semantic: the material value
+}
+
+void test_world_clip() {
+    const auto check = [](const assets::Aabb& box, bool patch, bool decoration, const render::Mat4& vp = {}) {
+        CHECK(render::detail::patch_outside(vp, box) == patch);
+        CHECK(render::detail::decoration_outside(vp, box) == decoration);
+    };
+    check({{-0.5f, -0.5f, 0.25f}, {0.5f, 0.5f, 0.75f}}, false, false);
+    // Every corner is outside, but no single plane excludes the whole box.
+    check({{-2, -2, -1}, {2, 2, 2}}, false, false);
+    for (auto axis : {&assets::Float3::x, &assets::Float3::y, &assets::Float3::z}) {
+        const float low = axis == &assets::Float3::z ? 0.0f : -1.0f;
+        assets::Aabb box{{-0.5f, -0.5f, 0.25f}, {0.5f, 0.5f, 0.75f}};
+        box.min.*axis = low - 1;
+        box.max.*axis = low;
+        check(box, false, false);
+        box.max.*axis = low - 0.25f;
+        check(box, true, true);
+        box.min.*axis = 1;
+        box.max.*axis = 2;
+        check(box, false, false);
+        box.min.*axis = 1.25f;
+        check(box, true, true);
+    }
+    check({{3, 0, 0}, {2, 1, 1}}, true, false);
+    render::Mat4 vp;
+    vp.m[0][3] = 3;
+    vp.m[3][3] = 2;
+    check({{-1.5f, 0, 1.25f}, {-1, 1, 2}}, false, false, vp);
+    check({{0, 0, 1}, {1, 1, 2}}, true, true, vp);
 }
 
 void test_formats() {
@@ -1423,6 +1454,7 @@ void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 
 int main() {
+    test_world_clip();
     test_formats();
     test_light_semantics();
     test_hardpoints();

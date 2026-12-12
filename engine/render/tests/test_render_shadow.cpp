@@ -316,6 +316,8 @@ int run_gpu(const std::string& src_dir) {
             CHECK(gok && std::abs(p[0] - 64) <= 1 && std::abs(p[1] - 128) <= 1 && p[2] == 255);  // identity: untouched
             p = mid(2.0f, &gok);  // brighter: c^(1/2)
             std::printf("gamma 2: (%d,%d,%d) alpha %d\n", p[0], p[1], p[2], p[3]);
+            CHECK(render::write_png_rgba(::alamo::test::artifact_dir() + "/gamma.png", o.w, o.h,
+                                         {o.data(), static_cast<size_t>(o.w) * o.h * 4}));
             CHECK(gok && std::abs(p[0] - 128) <= 2 && std::abs(p[1] - 180) <= 2 && p[2] == 255);
             p = mid(0.5f, &gok);  // darker: c^2
             CHECK(gok && std::abs(p[0] - 16) <= 2 && std::abs(p[1] - 64) <= 2 && p[2] == 255);
@@ -339,12 +341,33 @@ int run_gpu(const std::string& src_dir) {
             CHECK(fok && p[0] == 255 && p[2] == 0);
             p = faded(blue, &fok);
             std::printf("frame fade 0.6: (%d,%d,%d)\n", p[0], p[1], p[2]);
+            CHECK(render::write_png_rgba(::alamo::test::artifact_dir() + "/fade.png", o.w, o.h,
+                                         {o.data(), static_cast<size_t>(o.w) * o.h * 4}));
             CHECK(fok && std::abs(p[0] - 153) <= 2 && std::abs(p[2] - 102) <= 2);
             p = faded(blue, &fok);
             std::printf("frame fade 0.2: (%d,%d,%d)\n", p[0], p[1], p[2]);
             CHECK(fok && std::abs(p[0] - 51) <= 2 && std::abs(p[2] - 204) <= 2);
             p = faded(blue, &fok);  // t = 0.3 >= 0.25: over
             CHECK(fok && p[0] == 0 && p[2] == 255 && !fade.active());
+
+            // An old capture is unusable at a different extent. Recreate both images, then
+            // return to the original size and check that the smaller capture is ignored too.
+            for (const uint32_t width : {48u, 64u}) {
+                g.ring.wait_idle();
+                o.destroy(g);
+                if (!o.create(g, width, 48)) {
+                    CHECK(false);
+                    break;
+                }
+                const auto resized = render::make_view(cam, width, 48);
+                const render::FrameFade::Step blend{.alpha = 0.5f};
+                CHECK(frame(g, r, o, resized, {}, ro, st, clear, {}, 2.0f, &gok, &blend, &fok));
+                CHECK(gok && fok && std::abs(o.data()[0] - 128) <= 2 && o.data()[2] == 255);
+                const render::FrameFade::Step capture{.capture = true};
+                CHECK(frame(g, r, o, resized, {}, ro, st, red, {}, 1.0f, nullptr, &capture, &fok) && fok);
+                CHECK(frame(g, r, o, resized, {}, ro, st, blue, {}, 1.0f, nullptr, &blend, &fok) && fok);
+                CHECK(std::abs(o.data()[0] - 128) <= 1 && std::abs(o.data()[2] - 128) <= 1);
+            }
             g.ring.wait_idle();
         }
         o.destroy(g);

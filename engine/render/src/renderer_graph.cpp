@@ -489,6 +489,20 @@ bool RendererCore::post_darken(rhi::Frame& frame, VkCommandBuffer cmd, const mat
 }
 
 namespace detail {
+VkDescriptorSetLayout create_sampled_image_layout(const rhi::Context& ctx) {
+    VkDescriptorSetLayoutBinding b{};
+    b.binding = 0;
+    b.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    b.descriptorCount = 1;
+    b.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    auto ci = rhi::vk_struct<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
+    ci.bindingCount = 1;
+    ci.pBindings = &b;
+    VkDescriptorSetLayout set = VK_NULL_HANDLE;
+    if (ctx.vkd().vkCreateDescriptorSetLayout(ctx.device(), &ci, nullptr, &set) != VK_SUCCESS) return VK_NULL_HANDLE;
+    return set;
+}
+
 void begin_target(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarget& t, bool depth, const float* clear_color,
                   bool clear_depth, bool secondaries) {
     t.begin_attachments(fn, cmd, true, depth);  // #1349: also orders a previous pass's writes on the same attachments

@@ -26,15 +26,8 @@ bool FrameFadePass::init(rhi::Context& ctx, rhi::Allocator& alloc) {
     alloc_ = &alloc;
     samplers_.init(ctx);
     if (!cache_.init(ctx)) return false;
-    VkDescriptorSetLayoutBinding b{};
-    b.binding = 0;
-    b.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    b.descriptorCount = 1;
-    b.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-    auto ci = rhi::vk_struct<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
-    ci.bindingCount = 1;
-    ci.pBindings = &b;
-    if (ctx.vkd().vkCreateDescriptorSetLayout(ctx.device(), &ci, nullptr, &set_) != VK_SUCCESS) return false;
+    set_ = detail::create_sampled_image_layout(ctx);
+    if (!set_) return false;
     layout_ = rhi::create_pipeline_layout(ctx, {&set_, 1}, sizeof(Push), kPushStages);
     if (!layout_) {
         log::errorf("render", "frame fade pipeline layout could not be created");
