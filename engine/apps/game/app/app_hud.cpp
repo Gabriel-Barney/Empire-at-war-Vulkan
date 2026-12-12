@@ -168,32 +168,20 @@ std::u32string App::battle_place_name(PlanetIndex planet) const {
 // conflict planet (GalacticCameraController::start_battle_dolly: GMC_Battle_Zoom_Time of wall time, the fade to black
 // from GMC_Battle_Fade_Time before its end) and the battle starts when it ends. The conflict waits for it: the sim is
 // held (SimHold::BattleZoom), then the load screen opens as before. [port] A planet not drawn (no pick sphere) skips it.
-bool App::start_battle_dolly(PlanetIndex planet, bool space) {
+bool App::start_battle_dolly(PlanetIndex planet) {
     const galactic::GalacticSim* g = session_ ? session_->galaxy() : nullptr;
     if (!g || planet >= g->planets().size() || screen() != Screen::Galactic) return false;
     const auto id = static_cast<uint32_t>(g->store().id(g->planets()[planet].object));
     for (const ui::PickSphere& s : gview_.pick_items())
         if (s.kind == ui::PickKind::Planet && s.id == id) {
             gview_.camera().start_battle_dolly(s.center);
-            battle_dolly_ = true;
-            dolly_planet_ = planet;
-            dolly_space_ = space;
             std::printf("battle dolly: to planet %u\n", planet);
-            battle_dolly_step();  // a look-at already on the planet ends it at once
             return true;
         }
     return false;
 }
-void App::battle_dolly_step() {
-    if (!battle_dolly_ || !gview_.camera().battle_dolly_done()) return;
-    const PlanetIndex planet = dolly_planet_;
-    const bool space = dolly_space_;
-    end_battle_dolly();
-    open_battle_load(planet, space);
-}
+bool App::dolly_done() { return gview_.camera().battle_dolly_done(); }
 void App::end_battle_dolly() {
-    battle_dolly_ = false;
-    dolly_planet_ = kInvalidPlanet;
     gview_.camera().end_battle_dolly();
 }
 
@@ -281,26 +269,23 @@ bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
     ui_.load.set_progress_source([this] { return bview_.active() ? bview_.load_progress() : 0.0f; });
     if (!ui_.load.open(ui_.gui, kind, info)) return false;
     audio_.music(MusicScene::LoadScreen, local_faction());
-    load_intro_frames_ = kLoadIntroMaxFrames;
-    load_intro_shown_ = 0;
-    load_open_tick_ = session_->host().frame();
+    transition_.load_opened(session_->host().frame());
     return true;
 }
 
 // After each presented frame: the hold ends once the dialog has been drawn complete (its textures and the planet portrait
-// are uploaded over the first frames) or after kLoadIntroMaxFrames. Also: a Fight answer that never became a battle (the
+// are uploaded over the first frames) or after 30 frames. Also: a Fight answer that never became a battle (the
 // conflict was dropped or auto-resolved instead) closes the load screen again.
 void App::end_load_intro_frame() {
-    if (load_intro_frames_ > 0) {
-        ++load_intro_shown_;
-        bool pending = load_intro_shown_ < 2;
-        for (const ui::GuiImagePages::Entry& e : ui_.pages.entries()) pending = pending || (e.width == 0 && !e.failed);
-        load_intro_frames_ = pending ? load_intro_frames_ - 1 : 0;
-        if (load_intro_frames_ == 0) std::printf("load screen: %u frames presented before the blocking load\n", load_intro_shown_);
+    if (transition_.intro()) {
+        bool pending = false;
+        for (const auto& e : ui_.pages.entries()) pending = pending || (e.width == 0 && !e.failed);
+        if (const auto shown = transition_.present(pending))
+            std::printf("load screen: %u frames presented before the blocking load\n", shown);
         return;
     }
     if (screen() == Screen::Galactic && ui_.load.is_open() && session_ && !session_->in_battle() &&
-        session_->host().frame() > load_open_tick_ + kLoadIntroMaxTicks) {
+        transition_.stale(session_->host().frame())) {
         ui_.load.close();
         audio_.music(MusicScene::Galactic, local_faction());
     }
@@ -362,23 +347,23 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
         ui_.galactic_shells.apply(ui_.galactic_hud.layout());
     }
     // GALACTIC_DIALOGS §1 banner, §2.1 holocron flash, screen text ([port] each line 6 s, the last second fading).
-    if (choice_open_) {
+    if (transition_.choosing()) {
         f.battle.active = true;
-        f.battle.single = prompt_.story_pending;
-        f.battle.space = !prompt_.land;
-        f.battle.planet = prompt_.planet_name;
-        f.battle.left = {prompt_.left.icon, prompt_.left.units, static_cast<int32_t>(prompt_.left.stacks)};
-        f.battle.right = {prompt_.right.icon, prompt_.right.units, static_cast<int32_t>(prompt_.right.stacks)};
+        f.battle.single = transition_.prompt.story_pending;
+        f.battle.space = !transition_.prompt.land;
+        f.battle.planet = transition_.prompt.planet_name;
+        f.battle.left = {transition_.prompt.left.icon, transition_.prompt.left.units, static_cast<int32_t>(transition_.prompt.left.stacks)};
+        f.battle.right = {transition_.prompt.right.icon, transition_.prompt.right.units, static_cast<int32_t>(transition_.prompt.right.stacks)};
     }
     f.holocron_flash = holocron_flash_;
     screen_text_.clear();
     // t47 [port]: GALACTIC_DIALOGS §3.1 posts the red result line and opens the battle-end screen in one step; the screen fills
     // the view and the line would sit on its header, so the line waits (clock held) and shows for its 6 s once the screen closes.
-    if (battle_end_open_)
+    if (transition_.end_open())
         for (ScreenLine& l : screen_lines_) l.at = now_s_;
     std::erase_if(screen_lines_, [this](const ScreenLine& l) { return now_s_ - l.at > 6.0; });
     for (const ScreenLine& l : screen_lines_) {
-        if (battle_end_open_) break;
+        if (transition_.end_open()) break;
         const double left = 6.0 - (now_s_ - l.at);
         screen_text_.push_back({l.text, l.color, static_cast<uint8_t>(std::clamp(left, 0.0, 1.0) * 255.0)});
     }

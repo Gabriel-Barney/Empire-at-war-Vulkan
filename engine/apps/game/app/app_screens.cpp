@@ -230,12 +230,10 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
                 break;
             }
             case K::BattleEndContinue:
-                battle_end_open_ = false;
                 story_ui_.generic("battle_end_closed");  // L1/S4 wave 1: legacy docs/re/STORY.md 4.1 step 6, GENERIC "battle_end_closed"
-                if (battle_end_auto_) audio_.galactic_resume();  // the win / lose music ends with the screen
-                battle_end_auto_ = false;
+                if (transition_.continue_game()) audio_.galactic_resume();  // the win / lose music ends with the screen
                 if (session_ && session_->spec().kind == SessionKind::Skirmish) {
-                    skirmish_ended_ = true;
+                    transition_.skirmish_ended = true;
                     flow_.on(ScreenEvent::MainMenu);
                     if (opt_.smoke.empty()) session_.reset();  // smoke runs keep it for the CRC check
                     open_main_menu();
@@ -319,7 +317,7 @@ void App::show_battle_end(bool dialog) {
     // MISSION_LOST name" source is not specified].
     if (!info.victory && !battle_plots_.empty()) story_ui_.mission_lost(battle_plots_);
     battle_plots_.clear();
-    info.planet = battle_place_;  // QA U1: the localized place, never the log's map file name
+    info.planet = transition_.place;  // QA U1: the localized place, never the log's map file name
     // Playtest QA D1 / V1: the ended battle's own records (the old per-frame map also kept the attract demo's losses and
     // missed the final tick's deaths).
     std::vector<game::BattleLossRecord> dead;
@@ -362,7 +360,7 @@ void App::show_battle_end(bool dialog) {
     if (!dialog) return;  // a linked battle's skip - the story and score bookkeeping above, no screen, no music
     // the dialog's music call (modes 9 / 10; no change when the declare already set that mode).
     audio_.battle_end(info.victory, winner);
-    battle_end_open_ = screens_.show_battle_end(info);
+    transition_.summary(screens_.show_battle_end(info), false);
 }
 
 // GALACTIC_DIALOGS §3.1 step 2: IDD_BATTLE_END_DIALOG after the local player's auto-resolve (pauses: ticks wait for
@@ -379,9 +377,9 @@ void App::show_auto_resolve_end(const galactic::ConflictLogEntry& e) {
     info.title = info.victory ? txt("TEXT_WIN_BATTLE", U"You have won the battle!") : txt("TEXT_LOST_BATTLE", U"You have lost the battle!");
     info.planet = planet_label(data_, ui_.text, *g, e.planet);
     std::vector<game::ArUnitRecord> records;
-    records.reserve(auto_units_.size());
+    records.reserve(transition_.auto_units.size());
     game::BattleLosses lost;
-    for (const AutoUnit& u : auto_units_) {
+    for (const BattleTransition::AutoUnit& u : transition_.auto_units) {
         const uint32_t t = static_cast<uint32_t>(u.type);
         const bool gone = !g->store().alive(u.h);
         game::ArUnitRecord r;
@@ -399,7 +397,7 @@ void App::show_auto_resolve_end(const galactic::ConflictLogEntry& e) {
         if (r.cost <= 0) continue;  // §3.1: types costing 0 are not listed
         ++lost[u.owner][u.type];
     }
-    auto_units_.clear();
+    transition_.auto_units.clear();
     add_loss_rows(info, lost, me);
     const game::ArSummary sum = game::summarize_auto_resolve(records, me);
     // #1150 (0x89cca..0x89d18 [H]): every auto-resolve shows 00:00:00; the salvage is what this auto-resolve paid you.
@@ -421,9 +419,8 @@ void App::show_auto_resolve_end(const galactic::ConflictLogEntry& e) {
         if (f < g->rules().factions.size()) winner = g->rules().factions[f].name;
     }
     audio_.battle_end(info.victory, winner);
-    battle_end_open_ = screens_.show_battle_end(info);
-    battle_end_auto_ = battle_end_open_;
-    if (battle_end_open_) ++auto_results_;
+    transition_.summary(screens_.show_battle_end(info), true);
+    if (transition_.end_open()) ++auto_results_;
     const bool attacker = e.attacker == me;
     std::printf("auto-resolve end: %s at %s, time 00:00:00, salvage %lld, units lost yours %u ($%lld) / enemy %u ($%lld), "
                 "efficiency %d%% / %d%%, heroes lost %zu / %zu (sim combatants yours %u / enemy %u)\n",
@@ -591,8 +588,7 @@ void App::delete_saved_game(const std::string& name) {
 void App::auto_resolve_result(const galactic::GalacticSim& g, const galactic::ConflictLogEntry& e) {
     const int32_t me = local_player();
     const bool involved = e.attacker == me || e.defender == me;
-    const bool chosen = auto_pending_ && involved && e.planet == auto_planet_;
-    if (chosen) auto_pending_ = false;
+    const bool chosen = transition_.auto_result(e.planet, involved);
     if (!involved && !g.can_see_planet_info(me, e.planet, galactic::GalacticSim::PlanetInfo::FleetPresence)) return;
     const int32_t view = involved ? me : e.winner;
     const bool view_attacker = view == e.attacker;
@@ -604,7 +600,7 @@ void App::auto_resolve_result(const galactic::GalacticSim& g, const galactic::Co
     screen_line(ui::auto_resolve_text(&ui_.text, !land, win, ar_result_magnitude(win, n_own, n_other), faction_label(view), planet, n_own),
                 ui::kAutoResolveTextColor);
     if (chosen)
-        for (const AutoUnit& u : auto_units_)
+        for (const BattleTransition::AutoUnit& u : transition_.auto_units)
             if (!g.store().alive(u.h) && is_named_hero(g, static_cast<uint32_t>(u.type)))
                 screen_line(ui::auto_resolve_hero_loss_text(&ui_.text, type_label(data_, ui_.text, u.type), planet), ui::kAutoResolveTextColor);
     if (chosen) show_auto_resolve_end(e);
@@ -617,75 +613,72 @@ void App::auto_resolve_result(const galactic::GalacticSim& g, const galactic::Co
 // §1.5: Begin -> Fight = conflict state 3; Auto-Resolve (two-button prompt only) -> AutoResolve = state 6. No Retreat. SP
 // auto-resolve has no progress dialog (§3.1): its result comes from the conflict log (auto_resolve_result).
 void App::answer_battle_prompt(bool auto_resolve) {
-    if (!choice_open_) return;
-    choice_open_ = false;
-    if (prompt_.linked) {  // the P13 banner has Begin only; the battle (and its load screen) starts at the next hook
+    const auto choice = transition_.answer(auto_resolve);
+    if (choice == BattleTransition::Choice::None) return;
+    if (choice == BattleTransition::Choice::Linked) {
         const bool sent = session_ && session_->begin_linked();
         std::printf("battle choice: begin (story link%s)\n", sent ? "" : ", not sent");
         return;
     }
-    const bool ar = auto_resolve && !prompt_.story_pending;
+    const bool ar = choice == BattleTransition::Choice::AutoResolve;
     const galactic::BattleChoice c = ar ? galactic::BattleChoice::AutoResolve : galactic::BattleChoice::Fight;
     const galactic::GalacticSim* g = galaxy();
     const galactic::ConflictInfo* head = session_ ? session_->conflict_head() : nullptr;
     const bool sent = session_ && session_->choose_battle(c);
     // #1250: the camera dollies to the planet first (the sim held), then the load screen (QA t11) opens
-    if (sent && !ar && head && !start_battle_dolly(head->planet, head->kind == galactic::ConflictKind::Space))
-        open_battle_load(head->planet, head->kind == galactic::ConflictKind::Space);  // QA t11
+    if (sent && !ar && head) transition_.fight(*this, *this, head->planet, head->kind == galactic::ConflictKind::Space);
     if (sent && ar && g && head) {
         ++auto_resolves_;
-        auto_pending_ = true;
-        auto_planet_ = head->planet;
-        auto_units_.clear();  // the forces as they stand when the auto-resolve starts (losses = the ones gone after)
+        transition_.auto_started(head->planet);
         for (const int32_t side : {head->attacker, head->defender})
-            for (const objects::ObjectHandle m : conflict_units(*g, *head, side)) auto_units_.push_back({side, g->store().type(m), m});
+            for (const objects::ObjectHandle m : conflict_units(*g, *head, side)) transition_.auto_units.push_back({side, g->store().type(m), m});
     }
     std::printf("battle choice: %s\n", ar ? "auto-resolve" : "begin");
 }
 
 void App::open_battle_prompt(const galactic::GalacticSim& g, const galactic::ConflictInfo& c) {
-    prompt_ = {};
-    prompt_.planet = c.planet;
-    prompt_.land = c.kind == galactic::ConflictKind::Land;
-    prompt_.story_pending = session_->autoresolve_locked(c.planet, prompt_.land);
+    transition_.prompt = {};
+    transition_.prompt.planet = c.planet;
+    transition_.prompt.land = c.kind == galactic::ConflictKind::Land;
+    transition_.prompt.story_pending = session_->autoresolve_locked(c.planet, transition_.prompt.land);
     const int32_t me = local_player();
     const int32_t enemy = c.attacker == me ? c.defender : c.attacker;
     auto icon = [this](uint32_t t) { return type_icon(t); };
     const uint32_t per = static_cast<uint32_t>(std::max(1, data_.db.constants().get_int("Ships_Per_Stack", 5)));
     const std::vector<objects::ObjectHandle> mine = conflict_units(g, c, me), theirs = conflict_units(g, c, enemy);
-    prompt_.left = battle_force_summary(g, mine, icon, per);
-    prompt_.right = battle_force_summary(g, theirs, icon, per);
+    transition_.prompt.left = battle_force_summary(g, mine, icon, per);
+    transition_.prompt.right = battle_force_summary(g, theirs, icon, per);
     // a side without a hero portrait shows its faction's commander icon (land infantry / space fighter).
     auto faction_icon = [&g, this](int32_t p) -> std::string_view {
         if (p < 0 || static_cast<size_t>(p) >= g.players().size()) return {};
         const uint32_t fi = g.players()[static_cast<size_t>(p)].faction;
-        return fi < g.rules().factions.size() ? g.rules().factions[fi].xml_text(commander_icon_tag(prompt_.land)) : std::string_view();
+        return fi < g.rules().factions.size() ? g.rules().factions[fi].xml_text(commander_icon_tag(transition_.prompt.land)) : std::string_view();
     };
-    apply_commander_icon(prompt_.left, faction_icon(me));
-    apply_commander_icon(prompt_.right, faction_icon(enemy));
-    prompt_.title = planet_label(data_, ui_.text, g, c.planet) +
-                    (prompt_.land ? txt("TEXT_TACTICAL_LAND_BATTLE_IS_PENDING", U": PLANETARY BATTLE IMMINENT!")
+    apply_commander_icon(transition_.prompt.left, faction_icon(me));
+    apply_commander_icon(transition_.prompt.right, faction_icon(enemy));
+    transition_.prompt.title = planet_label(data_, ui_.text, g, c.planet) +
+                    (transition_.prompt.land ? txt("TEXT_TACTICAL_LAND_BATTLE_IS_PENDING", U": PLANETARY BATTLE IMMINENT!")
                                   : txt("TEXT_TACTICAL_SPACE_BATTLE_IS_PENDING", U": SPACE BATTLE IMMINENT!"));
-    prompt_.planet_name = planet_label(data_, ui_.text, g, c.planet);
+    transition_.prompt.planet_name = planet_label(data_, ui_.text, g, c.planet);
     // #472 (game::battle_prompt_rule): the advanced options' auto-resolve option.
     const data::GameConstants& gc = data_.db.constants();
     const BattlePromptRule rule = battle_prompt_rule(
-        prompt_.story_pending, session_->spec().game_options, session_->spec().auto_resolve_option,
+        transition_.prompt.story_pending, session_->spec().game_options, session_->spec().auto_resolve_option,
         static_cast<float>(gc.get_int("AutoResolveVoteDefaultTimeOut", 15)), gc.get_bool("AutoResolveVoteDefaultToTactical", false));
     // #999: SFXEvent_Land_Invasion_Commencing plays at the Land_Invade itself (galactic_announcement LandInvade), not here.
-    if (!rule.auto_now) audio_.battle_pending(prompt_.land);  // "always" answers at once: no pending SFX for a prompt that never shows
-    choice_open_ = true;  // the banner (GalacticHudFrame::battle) until Begin / Auto-Resolve
+    if (!rule.auto_now) audio_.battle_pending(transition_.prompt.land);  // "always" answers at once: no pending SFX for a prompt that never shows
+    transition_.open_prompt();  // the banner (GalacticHudFrame::battle) until Begin / Auto-Resolve
     ++choices_;
-    if (prompt_.story_pending) ++prompts_story_;
+    if (transition_.prompt.story_pending) ++prompts_story_;
     if (rule.timeout_s > 0.0f) {
-        prompt_.vote_deadline = now_s_ + static_cast<double>(rule.timeout_s);
-        prompt_.vote_auto = rule.timeout_auto;
+        transition_.prompt.vote_deadline = now_s_ + static_cast<double>(rule.timeout_s);
+        transition_.prompt.vote_auto = rule.timeout_auto;
     }
     if (rule.auto_now) answer_battle_prompt(true);
     std::printf("battle prompt: %s (%s, %s), yours %u units / %u stacks [%s], enemy %u units / %u stacks [%s]\n",
-                utf8_of(prompt_.title).c_str(), prompt_.land ? "land" : "space", prompt_.story_pending ? "begin only" : "begin / auto-resolve",
-                prompt_.left.units, prompt_.left.stacks, prompt_.left.icon.c_str(), prompt_.right.units, prompt_.right.stacks,
-                prompt_.right.icon.c_str());
+                utf8_of(transition_.prompt.title).c_str(), transition_.prompt.land ? "land" : "space", transition_.prompt.story_pending ? "begin only" : "begin / auto-resolve",
+                transition_.prompt.left.units, transition_.prompt.left.stacks, transition_.prompt.left.icon.c_str(), transition_.prompt.right.units, transition_.prompt.right.stacks,
+                transition_.prompt.right.icon.c_str());
 }
 
 // story t13 (BT §2.9.3 step 2): a LINK_TACTICAL record with P13 = 1 waits behind the one-button pending banner (the
@@ -693,20 +686,20 @@ void App::open_battle_prompt(const galactic::GalacticSim& g, const galactic::Con
 // (answer_battle_prompt) sends ResumeGame 51 and the record starts at the next hook. No auto-resolve, no force graphs (the
 // single shell has none; a non-sandbox link takes no galactic units anyway).
 void App::open_linked_banner(const galactic::GalacticSim& g, const sim::CampaignBattles::LinkedRecord& r) {
-    prompt_ = {};
-    prompt_.planet = r.planet;
-    prompt_.land = r.kind == galactic::ConflictKind::Land;
-    prompt_.story_pending = true;
-    prompt_.linked = true;
-    prompt_.planet_name = planet_label(data_, ui_.text, g, r.planet);
-    prompt_.title = prompt_.planet_name + (prompt_.land ? txt("TEXT_TACTICAL_LAND_BATTLE_IS_PENDING", U": PLANETARY BATTLE IMMINENT!")
+    transition_.prompt = {};
+    transition_.prompt.planet = r.planet;
+    transition_.prompt.land = r.kind == galactic::ConflictKind::Land;
+    transition_.prompt.story_pending = true;
+    transition_.prompt.linked = true;
+    transition_.prompt.planet_name = planet_label(data_, ui_.text, g, r.planet);
+    transition_.prompt.title = transition_.prompt.planet_name + (transition_.prompt.land ? txt("TEXT_TACTICAL_LAND_BATTLE_IS_PENDING", U": PLANETARY BATTLE IMMINENT!")
                                                         : txt("TEXT_TACTICAL_SPACE_BATTLE_IS_PENDING", U": SPACE BATTLE IMMINENT!"));
-    audio_.battle_pending(prompt_.land);
-    choice_open_ = true;
+    audio_.battle_pending(transition_.prompt.land);
+    transition_.open_prompt();
     ++choices_;
     ++prompts_story_;
     ++linked_banners_;
-    std::printf("battle prompt: %s (%s, story link, begin only, map %s)\n", utf8_of(prompt_.title).c_str(), prompt_.land ? "land" : "space",
+    std::printf("battle prompt: %s (%s, story link, begin only, map %s)\n", utf8_of(transition_.prompt.title).c_str(), transition_.prompt.land ? "land" : "space",
                 r.map.c_str());
 }
 
@@ -908,26 +901,26 @@ void App::galactic_screens() {
     // dialog, locked cinematic/setup or battle prompt is up; a campaign that adds no chapter in its first 300 unlocked
     // ticks never opens it.
     const bool summary_blocked =
-        story_summary_open_ || story_controls_locked() || ui_.gui.find(ui::dlg::kStory) != nullptr || choice_open_;
+        story_summary_open_ || story_controls_locked() || ui_.gui.find(ui::dlg::kStory) != nullptr || transition_.choosing();
     if (summary_auto_open_.step(session_->host().frame(), !holocron_chapters_.empty(), summary_blocked)) {
         summary_completed_ = false;
         summary_entry_ = 0;  // the newest row
         open_story_summary();
         std::printf("holocron: opened at campaign start\n");
     }
-    if (session_->battle_choice_pending() && !choice_open_)
+    if (session_->battle_choice_pending() && !transition_.choosing())
         if (const galactic::ConflictInfo* c = session_->conflict_head()) open_battle_prompt(*g, *c);
     // #472: "overwhelming odds" takes the vote's default answer after AutoResolveVoteDefaultTimeOut (wall clock).
-    if (choice_open_ && !prompt_.linked && prompt_.vote_deadline > 0.0 && now_s_ >= prompt_.vote_deadline)
-        answer_battle_prompt(prompt_.vote_auto);
+    if (transition_.vote_due(now_s_))
+        answer_battle_prompt(transition_.prompt.vote_auto);
     // the linked record's banner (it can also go down without Begin, e.g. a loaded save shows it again).
-    if (choice_open_ && prompt_.linked && !(session_->battles() && session_->battles()->linked_banner_up())) choice_open_ = false;
-    if (!choice_open_)
+    if (transition_.choosing() && transition_.prompt.linked && !(session_->battles() && session_->battles()->linked_banner_up())) transition_.dismiss_linked();
+    if (!transition_.choosing())
         if (const sim::CampaignBattles::LinkedRecord* r = session_->linked_banner_record()) open_linked_banner(*g, *r);
     if (const sim::CampaignBattles* b = session_->battles()) {
         const std::vector<galactic::ConflictLogEntry>& log = b->conflicts().log();
-        while (ar_log_seen_ < log.size()) {
-            const galactic::ConflictLogEntry& e = log[ar_log_seen_++];
+        while (transition_.log_seen < log.size()) {
+            const galactic::ConflictLogEntry& e = log[transition_.log_seen++];
             if (e.how == 1) auto_resolve_result(*g, e);
         }
     }

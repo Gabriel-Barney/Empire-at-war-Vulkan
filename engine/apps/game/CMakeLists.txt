@@ -31,6 +31,7 @@ add_library(alamo_game_core STATIC
   src/story_script.cpp
   src/game_controls.cpp
   src/attract_mode.cpp
+  src/battle_transition.cpp
   src/hud_feeds.cpp
   src/setup_drag.cpp
   src/planet_map.cpp
@@ -295,7 +296,7 @@ set_tests_properties(alamo_game_battle_cam_tests PROPERTIES TIMEOUT 600)  # #572
 
 # the screen rule table (app/screen_flow.hpp) without a window or a GPU.
 add_executable(alamo_game_screen_flow_tests tests/test_screen_flow.cpp app/screen_flow.cpp)
-target_link_libraries(alamo_game_screen_flow_tests PRIVATE alamo_core alamo_engine_flags alamo_test_support)
+target_link_libraries(alamo_game_screen_flow_tests PRIVATE alamo_core alamo_game_core alamo_engine_flags alamo_test_support)
 add_test(NAME alamo_game_screen_flow_tests COMMAND alamo_game_screen_flow_tests)
 
 # Q5 mod diagnostics (mod_check.hpp): alamo_mod_check --game DIR [MODPATH=..] reports what the port makes of a mod's data.

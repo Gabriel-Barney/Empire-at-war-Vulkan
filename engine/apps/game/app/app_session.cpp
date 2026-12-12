@@ -751,14 +751,10 @@ void App::session_started(const std::vector<std::string>& diag) {
     zoom_planet_ = 0;
     battle_plots_.clear();
     tally_ = {};
-    campaign_over_ = choice_open_ = auto_pending_ = battle_end_auto_ = false;
+    campaign_over_ = false;
     end_movies_.clear();
-    battle_view_pending_ = false;
-    load_intro_frames_ = 0;
-    end_battle_dolly();  // #1250
-    battle_place_.clear();
-    prompt_ = {};
-    ar_log_seen_ = 0;
+    transition_ = {};
+    transition_.cancel(*this);
     holocron_chapters_.clear();
     holocron_flash_ = story_summary_open_ = false;
     summary_auto_open_.disarm();
@@ -822,9 +818,7 @@ void App::end_session() {
     if (bview_.active()) bview_.stop(gpu_);
     cinematic_reset();  // #564: the battle cam, its engine loop and the TSW shot end with the session
     if (ui_.load.is_open()) ui_.load.close();
-    battle_view_pending_ = false;
-    load_intro_frames_ = 0;
-    end_battle_dolly();  // #1250
+    transition_.cancel(*this);
     hologram_reset();  // #331 its talking head ends with the session
     if (light_loop_held()) {  // the HUD's Light_Loop ends with the session (light_loop_step no longer runs)
         advisor_movie_.stop(audio_);
@@ -837,7 +831,6 @@ void App::end_session() {
         gpu_.hud.clear_image_page(kMoviePage);
     }
     story_overlay_pending_.reset();  // #1014: a loaded game's fade / bars not yet restored go with it
-    story_start_pending_.reset();    // #998: and a story link's start fade / bars not yet applied
     session_.reset();
     ui_.front.set_in_game(false);
 }
@@ -877,25 +870,23 @@ void App::begin_battle(bool from_save) {
     const sim::TacticalMode* tm = session_->host().modes().top_tactical();
     const bool space = tm && tm->kind() == objects::ModeKind::Space;
     const PlanetIndex planet = b ? b->request().info.planet : kInvalidPlanet;
-    battle_place_ = battle_place_name(planet);
-    // ui5 t10: the Mission load dialogs only for a SET_TACTICAL_MAP override or a save taken during the battle
-    // (ui::mission_load_screen).
-    const bool story_mission = b && ui::mission_load_screen(b->request().story_map, from_save, b->request().map);
-    // story t13 / #998 (BT §2.9.1 P10 / P11, story_ui.hpp battle_start_overlay): a story-linked battle opens with the
-    // record's presentation (CampaignBattles::linked_presentation) - a new start and a reload of the [AutoSave] (written
-    // when the battle began, below); any other battle, or another save's load, with nothing from it.
-    {
-        const sim::CampaignBattles* cb = session_->battles();
-        const bool linked = b && cb && b->request().linked;
-        const sim::CampaignBattles::LinkedPresentation none;
-        const sim::CampaignBattles::LinkedPresentation& lp = linked ? cb->linked_presentation() : none;
-        const bool autosave = from_save && !saves_dir_.empty() && loaded_save_ == save_path(saves_dir_, kAutoSaveName);
-        const BattleStartKind kind = !from_save ? BattleStartKind::New : autosave ? BattleStartKind::AutoSaveLoad : BattleStartKind::SaveLoad;
-        const BattleStartOverlay start = battle_start_overlay(linked, lp.presentation_a, lp.presentation_b, kind);
+    transition_.place = battle_place_name(planet);
+    BattleTransition::Start entry;
+    entry.from_save = from_save;
+    entry.autosave = from_save && !saves_dir_.empty() && loaded_save_ == save_path(saves_dir_, kAutoSaveName);
+    if (b) {
+        entry.story_map = b->request().story_map;
+        entry.map = b->request().map;
+        if (const auto* cb = session_->battles(); cb && b->request().linked) {
+            entry.linked = true;
+            entry.presentation_a = cb->linked_presentation().presentation_a;
+            entry.presentation_b = cb->linked_presentation().presentation_b;
+        }
+    }
+    {  // #998 apply the linked overlay only once that battle is visible
+        const auto start = transition_.story_start(entry, battles_seen_);
         linked_ui_.begin(start.input_block, b ? b->frame() : 0);
-        story_start_pending_ = start;
-        story_start_battle_ = battles_seen_;
-        if (linked)
+        if (entry.linked)
             std::printf("battle %" PRIu64 ": story link, fade %s, letterbox %s, input block %s\n", battles_seen_, start.fade ? "on" : "off",
                         start.letterbox ? "on" : "off", start.input_block ? "on" : "off");
     }
@@ -910,13 +901,10 @@ void App::begin_battle(bool from_save) {
     }
     // the dialog first, the blocking BattleView::start only after it has been presented (a Fight answer or a
     // skirmish start opened it even earlier, before the tactical push's own load).
-    if (ui_.load.is_open()) load_intro_frames_ = 1;
-    else if (!open_battle_load(planet, space, story_mission)) ctl_.notes.push_back("load screen dialog missing");
-    if (ui_.load.is_open()) {
+    if (transition_.begin(*this, planet, space, entry, ui_.load.is_open())) {
         flow_.on(ScreenEvent::BattleLoading);
-        battle_view_pending_ = true;
     } else {
-        start_battle_view();
+        ctl_.notes.push_back("load screen dialog missing");
         flow_.on(ScreenEvent::BattleShown);
         audio_.music(MusicScene::Battle, local_faction(), space, battle_terrain());
     }
@@ -925,7 +913,6 @@ void App::begin_battle(bool from_save) {
 }
 
 void App::start_battle_view() {
-    battle_view_pending_ = false;
     std::string err;
     bview_.set_blocking_models(!script_.empty() || bench_fixed());  // BM2a: fixed frames draw every model on its first frame  // scripted runs: a new model draws on its first frame (screenshots)
     if (!bview_.start(gpu_, data_, *session_, targets_.width, targets_.height, &err)) {
@@ -961,6 +948,11 @@ void App::start_battle_view() {
     build_radar_terrain();  // #69 t04: at the battle's start, from the grid as the setup (or the save) left it
 }
 
+void App::stop_battle_view() {
+    bview_.stop(gpu_);
+    if (ui_.load.is_open()) ui_.load.close();
+}
+
 void App::end_battle() {
     if (session_ && session_->battles())
         for (const std::string& l : session_->battles()->log()) std::printf("  %s\n", l.c_str());
@@ -982,18 +974,19 @@ void App::end_battle() {
 #endif
     cinematic_reset();  // a shot still running when the battle ends (the hold is released before frame 765)
     linked_ui_.reset();  // story t13
-    story_start_pending_.reset();  // #998: a battle that ended before its screen came up
-    bview_.stop(gpu_);
-    if (ui_.load.is_open()) ui_.load.close();
+    const auto* cb = session_ ? session_->battles() : nullptr;
+    const auto mode = demo_session() ? BattleTransition::Mode::Demo :
+                      session_ && session_->spec().kind == SessionKind::Skirmish ? BattleTransition::Mode::Skirmish :
+                      BattleTransition::Mode::Campaign;
+    const auto end = transition_.finish(*this, mode, cb && cb->linked_presentation().last_battle_skipped_dialog);
     orders_.set_selection({});
     hud_feed_.clear();
     hud_battle_view_.reset();
-    if (demo_session()) return;  // OI host: no battle-end screen; the attract controller moves on (screen() stays Menu)
+    if (end == BattleTransition::End::Demo) return;  // OI host: no battle-end screen; the attract controller moves on (screen() stays Menu)
     // story t13 (BT §2.9.6): the battle end took the dialog-skip flag 0x140b305ed of a LINK_TACTICAL record: the dialog
     // callback 0x87770 returns without the battle-summary dialog. [M] It also sets the galactic mode's battle-end-closed flag
     // (+0x188, legacy docs/re/STORY.md §4.1 step 6): GENERIC battle_end_closed now, as a closed screen would raise it.
-    const sim::CampaignBattles* cb = session_ ? session_->battles() : nullptr;
-    if (cb && cb->linked_presentation().last_battle_skipped_dialog && session_->spec().kind != SessionKind::Skirmish) {
+    if (end == BattleTransition::End::Skip) {
         show_battle_end(false);
         story_ui_.generic("battle_end_closed");
         ++linked_dialog_skips_;
@@ -1004,11 +997,11 @@ void App::end_battle() {
         return;
     }
     show_battle_end();  // IDD_BATTLE_END_DIALOG; ticks wait for Continue (presentation-only hold)
-    if (session_ && session_->spec().kind == SessionKind::Skirmish) {
+    if (end == BattleTransition::End::Skirmish) {
         flow_.on(ScreenEvent::MainMenu);  // the battle-end screen's Continue goes back to the main menu
         ui_.front.set_in_game(false);
-        if (!battle_end_open_) {
-            skirmish_ended_ = true;
+        if (!transition_.end_open()) {
+            transition_.skirmish_ended = true;
             if (opt_.smoke.empty()) session_.reset();
             open_main_menu();
         }
