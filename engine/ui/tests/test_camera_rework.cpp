@@ -631,6 +631,50 @@ void test_tactical360_pose_and_pan() {
         }
     }
 
+    // At a vertical view the land frustum margin vanishes. A clipped grab re-anchors, a clipped zoom lets go.
+    for (bool land : {false, true}) {
+        TacticalCameraConstants cc = land ? land_mode_defaults() : space_mode_defaults();
+        cc.side_bounds_buffer = 0;
+        TacticalCameraController cam(cc, UiConstants{}.tactical, tactical360_tuning());
+        cam.set_land_mode(land);
+        cam.set_bounds({-1000, -1000, 1000, 1000});
+        cam.set_distance(460.0f);
+        cam.set_yaw_deg(0.0f);
+        cam.set_pitch_deg(89.0f);
+        const auto slope = [](float x, float) { return x * 0.05f; };
+        if (land) cam.set_terrain_height(slope);
+        cam.set_look_at({995, 0, land ? 49.75f : 0.0f});
+        FrameDriver drv;
+        InputState in;
+        const auto update = [&] {
+            in.update(drv.f);
+            cam.update(in, keys, drv.f.dt);
+            drv.step();
+        };
+        drv.step();
+        drv.down(Button::Middle);
+        update();
+        drv.move(320, 360);
+        update();
+        CHECK(nearf(cam.look_at().x, 1000.0f, 0.1f));
+        if (land) CHECK(nearf(cam.look_at().z, 50.0f, 0.1f));
+        drv.move(340, 360);
+        update();
+        CHECK(cam.look_at().x < 999.0f);
+        drv.up(Button::Middle);
+        update();
+        cam.set_look_at({1000, 0, land ? 50.0f : 0.0f});
+        for (int i = 0; i < 90; ++i) update();  // let the terrain height settle before zooming
+        drv.move(1080, 360);
+        drv.f.wheel = 4.0f;
+        update();
+        update();
+        CHECK(nearf(cam.look_at().x, 1000.0f, 0.1f));
+        cam.set_bounds({-2000, -2000, 2000, 2000});
+        for (int i = 0; i < 30; ++i) update();
+        CHECK(cam.distance() < 460.0f && nearf(cam.look_at().x, 1000.0f, 0.1f));
+    }
+
     // 9. #1182 land: a steady Ctrl+MMB pitch drag stops where the eye would go under the terrain. The drawn forward never
     // jumps (it snapped 40-95 degrees when the orientation kept turning under the ground while params_360 drew a lifted
     // pose) and the eye stays clear of the ground; dragging back pitches away from it again.

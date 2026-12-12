@@ -64,18 +64,6 @@ pub struct State {
 const RESOLUTIONS: [(i32, i32); 6] =
     [(1280, 720), (1600, 900), (1920, 1080), (2560, 1440), (3440, 1440), (3840, 2160)];
 
-const FRAME_CAPS: [(i32, &str); 9] = [
-    (0, "No cap"),
-    (-1, "Display refresh rate"),
-    (30, "30 fps"),
-    (60, "60 fps"),
-    (90, "90 fps"),
-    (120, "120 fps"),
-    (144, "144 fps"),
-    (165, "165 fps"),
-    (240, "240 fps"),
-];
-
 const AA_LEVELS: [(i32, &str); 4] = [(0, "Off"), (30, "Low"), (63, "Medium"), (100, "High")];
 const ANISO_LEVELS: [(i32, &str); 5] = [(0, "Off"), (2, "2×"), (4, "4×"), (8, "8×"), (16, "16×")];
 
@@ -834,7 +822,7 @@ fn settings(cx: &Ctx, st: &mut State, ui: &mut egui::Ui, todo: &mut Option<Do>) 
                 });
             });
             setting_row(ui, "Frame cap", "A profile's own frame cap overrides this.", |ui| {
-                if let Some(v) = combo_i32(ui, "gfx_frame_cap", opts.int("frame_cap"), &FRAME_CAPS, " fps") {
+                if let Some(v) = combo_i32(ui, "gfx_frame_cap", opts.int("frame_cap"), &video::FRAME_CAPS, " fps") {
                     opts.set("frame_cap", v);
                 }
             });
@@ -947,4 +935,22 @@ fn settings(cx: &Ctx, st: &mut State, ui: &mut egui::Ui, todo: &mut Option<Do>) 
         }
         ui.add_space(24.0);
     });
+}
+
+#[test]
+fn graphics_displays_the_concrete_cap() {
+    use crate::pages::testing::{frame, World, FRAME_CAP_CASES};
+
+    let world = World::default();
+    for (cap, label) in FRAME_CAP_CASES {
+        let mut opts = VideoOptions::default();
+        if let Some(value) = cap {
+            opts.set("frame_cap", value);
+        }
+        let mut st = State { opts: Some(opts.clone()), ..Default::default() };
+        let text = frame(|ui| settings(&world.ctx(), &mut st, ui, &mut None));
+        let expected = if cap.is_none() { "No cap" } else { label };
+        assert!(text.iter().any(|s| s == expected), "missing {expected}");
+        assert_eq!(st.opts, Some(opts));
+    }
 }

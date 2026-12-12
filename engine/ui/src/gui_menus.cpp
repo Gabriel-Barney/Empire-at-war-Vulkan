@@ -716,9 +716,10 @@ CampaignMenu build_campaign_menu(std::span<const data::CampaignDef* const> sorte
         const std::string faction = trimmed(c->starting_active_player);
         if (faction.empty()) continue;  // multiplayer sets
         if (bool_field(*c, "Is_Multiplayer", false)) continue;  // +0xC8
-        const std::string set = trimmed(c->campaign_set).empty() ? c->name : trimmed(c->campaign_set);
-        const std::string_view cs = c->raw_value("Supports_Custom_Settings");
-        const bool custom = ascii_iequals(trimmed(cs), "true") || ascii_iequals(trimmed(cs), "yes") || trimmed(cs) == "1";
+        std::string set = trimmed(c->campaign_set);
+        if (set.empty()) set = c->name;
+        const std::string cs = trimmed(c->raw_value("Supports_Custom_Settings"));
+        const bool custom = ascii_iequals(cs, "true") || ascii_iequals(cs, "yes") || cs == "1";
         // mcx4 t07 (legacy docs/re/MCX4_RE_ANSWERS_GALACTIC.md Q7.3): Is_Listed (ctor true; bool code 0x0: "1" or a first Y / T)
         // false hides the campaign from the setup-screen lists (0x478f90 with listed_only, 0xfb950) - here the custom
         // (conquest) list. Retail's tutorial chooser does not filter on it, and its story campaigns (all Is_Listed false
@@ -2184,34 +2185,30 @@ void FrontEnd::on_click(const GuiEvent& e, std::vector<MenuAction>& out) {
             }
         }
     } else if (ascii_iequals(n, kCustomStaging) && d) {
+        const auto selected_campaign = [&]() -> const CampaignChoice* {
+            const GuiControl* list = d->get("IDC_STAGING_MAP_LIST");
+            if (!list || list->selected < 0 || static_cast<size_t>(list->selected) >= menu_.custom.size()) return nullptr;
+            const auto& factions = menu_.custom[static_cast<size_t>(list->selected)].factions;
+            const GuiControl* fc = d->get("IDC_FACTION_COMBO");
+            const size_t index = fc && fc->selected >= 0 ? static_cast<size_t>(fc->selected) : 0;
+            return index < factions.size() ? &factions[index] : nullptr;
+        };
         if (is("IDC_CANCEL_BUTTON")) go(kSingle);
         else if (is("IDC_SELECT_OPTIONS")) {
             // the tech slider range of the selected campaign and faction (MCX5_RE_ANSWERS Q3.1).
             tech_range_ = TechSliderRange{};
-            const GuiControl* list = d->get("IDC_STAGING_MAP_LIST");
-            const GuiControl* fc = d->get("IDC_FACTION_COMBO");
-            if (list && list->selected >= 0 && static_cast<size_t>(list->selected) < menu_.custom.size()) {
-                const CampaignSetInfo& s = menu_.custom[static_cast<size_t>(list->selected)];
-                const size_t fi = fc && fc->selected >= 0 ? static_cast<size_t>(fc->selected) : 0;
-                if (fi < s.factions.size())
-                    tech_range_ = tech_slider_range(s.factions[fi], p_.tech_adjustment ? p_.tech_adjustment(s.factions[fi].faction) : 0);
-            }
+            if (const CampaignChoice* choice = selected_campaign())
+                tech_range_ = tech_slider_range(*choice, p_.tech_adjustment ? p_.tech_adjustment(choice->faction) : 0);
             push(kAdvanced);
         } else if (is("IDC_PLAY_BUTTON")) {
-            const GuiControl* list = d->get("IDC_STAGING_MAP_LIST");
-            const GuiControl* fc = d->get("IDC_FACTION_COMBO");
-            if (list && list->selected >= 0 && static_cast<size_t>(list->selected) < menu_.custom.size()) {
-                const CampaignSetInfo& s = menu_.custom[static_cast<size_t>(list->selected)];
-                const size_t fi = fc && fc->selected >= 0 ? static_cast<size_t>(fc->selected) : 0;
-                if (fi < s.factions.size()) {
-                    MenuAction a = act(MenuAction::Kind::StartCampaign);
-                    a.campaign = s.factions[fi].campaign;
-                    a.faction = s.factions[fi].faction;
-                    a.difficulty = difficulty_of(*d);
-                    a.game_options = game_options_;  // the advanced options (set = false: the campaign's)
-                    game_options_.set = false;       // retail clears flag 0x20 after the campaign start's copy
-                    out.push_back(std::move(a));
-                }
+            if (const CampaignChoice* choice = selected_campaign()) {
+                MenuAction a = act(MenuAction::Kind::StartCampaign);
+                a.campaign = choice->campaign;
+                a.faction = choice->faction;
+                a.difficulty = difficulty_of(*d);
+                a.game_options = game_options_;  // the advanced options (set = false: the campaign's)
+                game_options_.set = false;       // retail clears flag 0x20 after the campaign start's copy
+                out.push_back(std::move(a));
             }
         }
     } else if (ascii_iequals(n, kAdvanced) && d) {  // ui1 t06

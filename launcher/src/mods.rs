@@ -531,6 +531,7 @@ impl Drop for Sizes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::Scratch;
 
     /// The mods page's rows from the recorded `alamo_mod_check --list`: one row per folder, sources from the
     /// catalog kinds, names and Workshop ids as before.
@@ -555,24 +556,6 @@ mod tests {
         assert!(sub.workshop_id.is_none() && !sub.own_summary);
         let plain = rows.iter().find(|m| m.folder == "StackTop").unwrap();
         assert_eq!((plain.name.as_str(), plain.own_name), ("StackTop", false));
-    }
-
-    /// A fresh scratch folder that is removed again when the test ends.
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(tag: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("command-center-test-{tag}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            Scratch(dir)
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
     }
 
     fn write(path: &Path, bytes: usize) {

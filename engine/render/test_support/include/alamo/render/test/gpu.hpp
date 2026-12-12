@@ -3,6 +3,7 @@
 // from several TUs define nothing twice. With alamo/test/support.hpp (CHECK, env_or_empty, data roots).
 #pragma once
 #include <cstdint>
+#include <span>
 
 #include "alamo/render/offscreen.hpp"
 #include "alamo/rhi/rhi.hpp"
@@ -37,5 +38,25 @@ struct GpuOffscreen : render::Offscreen {
 };
 using OffscreenWithDepth = GpuOffscreen<true>;
 using OffscreenColorOnly = GpuOffscreen<false>;
+
+// Finish a frame whose colour attachment was left in TransferSrc. The caller can then inspect the mapped pixels.
+inline bool readback_color(GpuCore& g, rhi::Frame& frame, OffscreenColorOnly& o, const rhi::AcquireResult& acq) {
+    VkCommandBuffer cmd = frame.cmd();
+    const rhi::DeviceFns& fn = g.ctx.vkd();
+    VkBufferImageCopy copy{};
+    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.imageExtent = {o.w, o.h, 1};
+    fn.vkCmdCopyImageToBuffer(cmd, o.color.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, o.readback.handle, 1, &copy);
+    const VkBufferMemoryBarrier2 hb = rhi::buffer_barrier(o.readback.handle, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                                          VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+    rhi::cmd_barrier(fn, cmd, {}, std::span<const VkBufferMemoryBarrier2>(&hb, 1));
+    VkSemaphoreSubmitInfo wait = rhi::semaphore_info(g.up.timeline(), acq.wait_value, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+    rhi::FrameSubmit fs;
+    if (acq.wait_value) fs.waits = {&wait, 1};
+    if (!g.ring.end_frame(frame, fs)) return false;
+    g.ring.wait_idle();
+    g.alloc.invalidate(o.readback.alloc);
+    return true;
+}
 
 }  // namespace alamo::render::test

@@ -21,19 +21,6 @@ const BANNER_H: f32 = 250.0;
 const BANNER_RADIUS: u8 = 14;
 const CARD_H: f32 = 204.0;
 
-const FRAME_CAPS: [(Option<i32>, &str); 10] = [
-    (None, "Use graphics setting"),
-    (Some(0), "No cap"),
-    (Some(-1), "Display refresh rate"),
-    (Some(30), "30 fps"),
-    (Some(60), "60 fps"),
-    (Some(90), "90 fps"),
-    (Some(120), "120 fps"),
-    (Some(144), "144 fps"),
-    (Some(165), "165 fps"),
-    (Some(240), "240 fps"),
-];
-
 /// `report` is the conflict check's report for the active profile (shared with Profiles), `None`
 /// while it is being worked out.
 pub fn show(cx: &Ctx, ws: &Workshop, report: Option<&Report>, ui: &mut Ui) -> Actions {
@@ -760,16 +747,11 @@ fn options_card(cx: &Ctx, out: &mut Actions, ui: &mut Ui) {
         ui.add_space(4.0);
         ui.label(theme::text("Frame cap"));
         ui.add_space(-4.0);
-        let selected = FRAME_CAPS
-            .iter()
-            .find(|(v, _)| *v == o.frame_cap)
-            .map(|(_, l)| (*l).to_owned())
-            .unwrap_or_else(|| format!("{} fps", o.frame_cap.unwrap_or(0)));
         egui::ComboBox::from_id_salt("play_frame_cap")
-            .selected_text(selected)
+            .selected_text(video::frame_cap_label(o.frame_cap))
             .width(ui.available_width())
             .show_ui(ui, |ui| {
-                for (value, label) in FRAME_CAPS {
+                for (value, label) in video::frame_cap_overrides() {
                     if ui.selectable_label(o.frame_cap == value, label).clicked() && o.frame_cap != value {
                         o.frame_cap = value;
                         changed = true;
@@ -825,4 +807,18 @@ fn command_card(cx: &Ctx, out: &mut Actions, ui: &mut Ui) -> bool {
         out.ok("Command copied");
     }
     run_diagnostics
+}
+
+#[test]
+fn quick_options_display_the_profile_cap() {
+    use crate::pages::testing::{frame, World, FRAME_CAP_CASES};
+
+    let mut world = World::default();
+    for (cap, label) in FRAME_CAP_CASES {
+        world.cfg.active_mut().options.frame_cap = cap;
+        let mut out = Actions::default();
+        let text = frame(|ui| options_card(&world.ctx(), &mut out, ui));
+        assert!(text.iter().any(|s| s == label), "missing {label}");
+        assert!(out.into_vec().is_empty());
+    }
 }

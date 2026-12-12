@@ -1,4 +1,4 @@
-// BM2a (alamo_game_benchmark_tests, data-free): the benchmark mode's render-free half (benchmark.hpp).
+// BM2a (alamo_game_benchmark_tests): the benchmark mode's render-free half (benchmark.hpp).
 //   * flags: every --bench-* flag, bad values refused, non-benchmark flags left alone, the option check;
 //   * presets: names unique and findable, the default present, sizes / levels in range, V-sync off and no cap;
 //   * FixedFrameClock: K counted frames per tick, the first frame after a tick, alpha (sub + 1) / K, presentation time
@@ -20,6 +20,9 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/game/benchmark_save.hpp"
 #include "alamo/game/benchmark_scenario.hpp"
+#include "alamo/game/game_session.hpp"
+#include "alamo/game/save_games.hpp"
+#include "../src/benchmark_save_detail.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -518,6 +521,63 @@ void test_bm3() {
     CHECK(check_bench_new_save(sh).find("--bench-ships") != std::string::npos);
 }
 
+// The retail companion exercises both modes with a real save already at the destination.
+void test_bench_save_failure() {
+    const std::string foc = test::foc_data_root();
+    if (foc.empty()) {
+        test::print_skip("benchmark save replacement");
+        return;
+    }
+    namespace fs = std::filesystem;
+    GameData data;
+    std::string err;
+    const bool loaded = load_game_data(foc, {}, data, &err);
+    CHECK(loaded);
+    if (!loaded) return;
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    const fs::path dir = test::artifact_dir();
+    for (bool campaign : {true, false}) {
+        BenchNewSave o;
+        if (campaign) o.campaign = "Sandbox_Heart_Of_The_Maw_Empire";
+        else o.map = "_MP_SPACE_KUAT";
+        o.save_after = 3;
+        o.out = (dir / (campaign ? "campaign.alsv" : "skirmish.alsv")).string();
+        std::string summary;
+        CHECK(make_bench_save(data, js, o, &summary, &err));
+        CHECK(summary.starts_with("saved tick ") && summary.find(o.out) != std::string::npos);
+        const auto bytes = test::read_file(o.out);
+        SaveFile before;
+        CHECK(read_save_file(o.out, before, &err));
+        SaveMeta meta;
+        CHECK(decode_description(before.description, meta) && meta.saved_at == 0);
+        CHECK(meta.name == (campaign ? "campaign" : "skirmish"));
+
+        // A directory blocks the temporary file. The failed replacement must leave the last save readable.
+        CHECK(fs::create_directory(o.out + ".tmp"));
+        ++o.seed;
+        CHECK(!make_bench_save(data, js, o, &summary, &err));
+        CHECK(err == "cannot save: cannot write " + o.out + ".tmp");
+        CHECK(summary.empty());
+        CHECK(test::read_file(o.out) == bytes);
+        auto session = load_game(data, js, o.out, &err);
+        CHECK(session);
+        if (!session) continue;
+
+        // Observe save_written through the session's CRC log at a tick between regular checkpoints.
+        session->host().set_crc_cadence(30, 0);
+        CHECK(session->tick());
+        const uint64_t tick = session->host().frame();
+        const auto& records = session->host().crc_log().records;
+        const size_t count = records.size();
+        CHECK(tick % 30 != 0 && (records.empty() || records.back().tick != tick));
+        CHECK(fs::create_directory(o.out + ".tmp"));
+        CHECK(!game::detail::write_bench_save(*session, o.out, &err));
+        CHECK(records.size() == count);
+        CHECK(game::detail::write_bench_save(*session, o.out, &err));
+        CHECK(records.size() == count + 1 && records.back().tick == tick);
+    }
+}
+
 // the exe on a scenario whose save does not load (the pinned bytes are fine, the format is not a save): "scenario changed,
 // not comparable", exit 3 (as alamo_headless --bench), so the scene is remade (alamo_game --bench-regen). Needs the exe and a GPU/window.
 void test_stale_scene_exe(const std::string& exe) {
@@ -653,6 +713,7 @@ int main(int argc, char** argv) {
     test_scenario();
     test_report_bm2();
     test_bm3();
+    test_bench_save_failure();
     test_bench_menu();  // #160
     if (g_fail) {
         std::printf("alamo_game_benchmark_tests: %d FAILED\n", g_fail);

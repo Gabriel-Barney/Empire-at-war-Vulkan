@@ -177,13 +177,25 @@ pub(crate) mod testing {
         }
     }
 
-    /// Runs `draw` inside one headless egui frame.
-    pub fn frame(mut draw: impl FnMut(&mut egui::Ui)) {
+    pub const FRAME_CAP_CASES: [(Option<i32>, &str); 5] = [
+        (None, "Use graphics setting"),
+        (Some(-1), "Display refresh rate"),
+        (Some(0), "No cap"),
+        (Some(83), "83 fps"),
+        (Some(144), "144 fps"),
+    ];
+
+    /// Draw a headless egui frame and return the displayed text for label checks.
+    pub fn frame(mut draw: impl FnMut(&mut egui::Ui)) -> Vec<String> {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| draw(ui));
         });
+        output.shapes.into_iter().filter_map(|item| match item.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        }).collect()
     }
 
     pub fn toasts(actions: &[Action]) -> Vec<(String, bool)> {

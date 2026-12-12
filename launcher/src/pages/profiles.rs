@@ -50,19 +50,6 @@ struct PresetCache {
 /// Below this width the profile list moves above the editor.
 const NARROW: f32 = 720.0;
 
-const FRAME_CAPS: [(Option<i32>, &str); 10] = [
-    (None, "Use graphics setting"),
-    (Some(0), "No cap"),
-    (Some(-1), "Display refresh rate"),
-    (Some(30), "30 fps"),
-    (Some(60), "60 fps"),
-    (Some(90), "90 fps"),
-    (Some(120), "120 fps"),
-    (Some(144), "144 fps"),
-    (Some(165), "165 fps"),
-    (Some(240), "240 fps"),
-];
-
 /// `ws` is the Steam connection (Workshop mods not on disk yet); `check` the conflict check of
 /// the active profile, which the app runs for this page and Play ([`conflict_input`]).
 pub fn show(st: &mut State, cx: &Ctx, ws: &Workshop, check: Check, ui: &mut egui::Ui) -> Actions {
@@ -695,14 +682,6 @@ fn section(ui: &mut egui::Ui, key: &str, title: &str, summary: &str, default_ope
     });
 }
 
-fn frame_cap_label(cap: Option<i32>) -> String {
-    FRAME_CAPS
-        .iter()
-        .find(|(v, _)| *v == cap)
-        .map(|(_, l)| (*l).to_owned())
-        .unwrap_or_else(|| format!("{} fps", cap.unwrap_or(0)))
-}
-
 /// Preset names for the picker, and whether the one the profile names still exists.
 fn presets<'a>(st: &'a mut State, current: Option<&str>, now: f64) -> &'a PresetCache {
     let stale = st
@@ -769,7 +748,7 @@ fn editor(cx: &Ctx, ws: &Workshop, st: &mut State, out: &mut Actions, ui: &mut e
             parts.push(format!("{n} worker threads"));
         }
         if o.frame_cap.is_some() {
-            parts.push(format!("Frame cap: {}", frame_cap_label(o.frame_cap).to_lowercase()));
+            parts.push(format!("Frame cap: {}", video::frame_cap_label(o.frame_cap).to_lowercase()));
         }
         if let Some(preset) = &current_preset {
             parts.push(format!("Graphics preset: {preset}"));
@@ -818,9 +797,9 @@ fn editor(cx: &Ctx, ws: &Workshop, st: &mut State, out: &mut Actions, ui: &mut e
             let current = o.frame_cap;
             egui::ComboBox::from_id_salt("profile_frame_cap")
                 .width(210.0)
-                .selected_text(frame_cap_label(current))
+                .selected_text(video::frame_cap_label(current))
                 .show_ui(ui, |ui| {
-                    for (v, l) in FRAME_CAPS {
+                    for (v, l) in video::frame_cap_overrides() {
                         if ui.selectable_label(current == v, l).clicked() && current != v {
                             o.frame_cap = v;
                             changed = true;
@@ -1676,12 +1655,16 @@ mod tests {
     use crate::pages::testing::{frame, World};
 
     #[test]
-    fn drawing_the_page_changes_nothing() {
-        let world = World::default();
-        let mut st = State::default();
-        let mut actions = Vec::new();
-        frame(|ui| actions = show(&mut st, &world.ctx(), &Workshop::default(), Check::default(), ui).into_vec());
-        assert!(actions.is_empty(), "an untouched editor asks for no config edit");
+    fn opening_a_profile_displays_its_cap_without_editing_it() {
+        let mut world = World::default();
+        for (cap, label) in crate::pages::testing::FRAME_CAP_CASES {
+            world.cfg.active_mut().options.frame_cap = cap;
+            let mut st = State::default();
+            let mut actions = Vec::new();
+            let text = frame(|ui| actions = show(&mut st, &world.ctx(), &Workshop::default(), Check::default(), ui).into_vec());
+            assert!(text.iter().any(|s| s == label), "missing {label}");
+            assert!(actions.is_empty(), "an untouched editor asks for no config edit");
+        }
     }
 
     #[test]
