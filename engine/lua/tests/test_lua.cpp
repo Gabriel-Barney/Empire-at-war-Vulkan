@@ -597,6 +597,20 @@ static void test_static_scan() {
                 scan);
     CHECK(scan.global_calls.count("Story_Event") == 0 && scan.global_calls.at("Find_Player") == 1);
     CHECK(scan.global_calls.at("require") == 1 && scan.global_calls.count("GameRandom") == 0);
+    CHECK(scan.required_scripts == std::set<std::string>{"PGBase"});
+    ScriptScan deps;
+    scan_script(R"lua(
+        --[[ [[nested]] require 'comment' ]]
+        local s = "escaped \" require 'quoted'"
+        obj.require('method') obj.GlobalValue.Set('field', 2)
+        GlobalValue.Set 'no_value' GlobalValue:Set([[also_no_value]])
+        require("prefix" .. name) GlobalValue.Set("prefix" .. key, 1)
+        require [[Library/Real]]
+        GlobalValue -- receiver
+            :Set("Real", 1)
+    )lua", deps);
+    CHECK(deps.required_scripts == std::set<std::string>{"Library/Real"});
+    CHECK(deps.global_value_sets == std::set<std::string>{"Real"});
     CHECK(scan.global_calls.at("Create_Thread") == 1 && scan.global_calls.at("Spawn_Unit") == 1);
     CHECK(scan.method_calls.at("Get_Name") == 1 && scan.library_calls.at("string.format") == 1);
     CHECK(scan.defined.count("Definitions") && scan.defined.count("GlobalThing") && !scan.defined.count("helper"));

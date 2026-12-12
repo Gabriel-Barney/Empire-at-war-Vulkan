@@ -43,6 +43,7 @@
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/test/support.hpp"
+#include "alamo/test/thread_parallel_for.hpp"
 
 using namespace alamo;
 using namespace alamo::ai;
@@ -1075,6 +1076,7 @@ public:
         w.players[1].pop_used = static_cast<int32_t>(population_used(1));
     }
     commands::RejectReason execute(uint8_t player, const commands::EventData& ev) override {
+        if (record_commands) commands_this_tick.push_back(ev);
         using R = commands::RejectReason;
         using T = commands::EventType;
         auto own = [&](uint32_t id) -> MockUnit* {
@@ -1366,6 +1368,8 @@ public:
     }
 
     std::vector<std::string> executed;
+    bool record_commands = false;
+    std::vector<commands::EventData> commands_this_tick;
     std::map<int32_t, int32_t> deaths_;
     bool retreat_[2] = {false, false};
     int32_t pad_ = -1;
@@ -2643,6 +2647,8 @@ void test_script_evaluators() {
 namespace {
 // ---------------------------------------------------------------- N1 stage 2: save / load mid-battle
 
+enum class SaveProbe { None, Units, Plans };
+
 // One session of run()'s battle (same data, units, pools and config), stepped by the caller.
 struct SaveSession {
     MemoryFiles files;
@@ -2657,7 +2663,7 @@ struct SaveSession {
     MockHost host{store, rng};
     std::unique_ptr<TacticalAiWorld> world;
 
-    explicit SaveSession(int variant) {
+    explicit SaveSession(int variant, SaveProbe probe = SaveProbe::None, bool amortize = false, ParallelFor pf = serial_for) {
         // The store saves type indices guarded by the type count: one bare SpaceUnit per SynType.
         std::string xml = "<SpaceUnits>";
         for (int32_t t = 0; t < tTypes; ++t) xml += "<SpaceUnit Name=\"Syn_Type_" + std::to_string(t) + "\"/>";
@@ -2683,22 +2689,6 @@ struct SaveSession {
         }
         host.emit_opportunity = host.allow_hijack = variant == 1;
         host.ring_test = variant == 4;  // refixf t06
-        host.spawn(0, tStation, -3500.0f, 0.0f);
-        host.spawn(0, tFrigate, -3000.0f, -200.0f);
-        host.spawn(0, tCorvette, -3000.0f, 200.0f);
-        host.spawn(0, tCorvette, -2900.0f, 0.0f);
-        host.spawn(1, tStation, 3500.0f, 0.0f);
-        host.spawn(1, tFrigate, 3000.0f, 0.0f);
-        host.spawn(1, tFrigate, 3000.0f, 300.0f);
-        host.spawn(1, tCorvette, 2900.0f, -300.0f);
-        host.pad_ = host.spawn(0, tPad, 0.0f, 2500.0f);
-        host.add_pool(0, 1001, tCorvette, 1.0f);
-        host.add_pool(0, 1002, tFrigate, 2.0f);
-        host.add_pool(0, 1003, tCorvette, 1.0f);
-        host.add_pool(0, 1004, tCorvette, 1.0f);
-        host.add_pool(0, 1005, tFrigate, 2.0f);
-        host.add_pool(1, 2001, tCorvette, 1.0f);
-        host.add_pool(1, 2002, tFrigate, 2.0f);
         TacticalAiConfig cfg;
         cfg.mode = g_land ? TacticalMode::Land : TacticalMode::Space;
         cfg.ai_lane = g_ai_lane;  // sp3
@@ -2718,14 +2708,80 @@ struct SaveSession {
             const std::string g(glob);
             return files.list(g.substr(0, g.find('*')));
         });
+        if (probe == SaveProbe::None) {
+            spawn_skirmish();
+        } else {
+            host.record_commands = true;
+            cfg.amortize_ai = amortize;
+            cfg.lua_gc_pf = cfg.pf = pf;
+            cfg.players.resize(1);
+            cfg.plan_files = {"Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua"};
+            spawn_probe(probe);
+        }
         world = std::make_unique<TacticalAiWorld>(store, &types, &files, rng, defs, eqs, host, cfg);
         CHECK(world->load_plans());
         CHECK(world->start());
+    }
+    void spawn_probe(SaveProbe probe) {
+        if (probe == SaveProbe::Units) {
+            for (int i = 0; i < 17; ++i) host.spawn(0, tCorvette, -3000.0f, 100.0f * static_cast<float>(i));
+            files.add("Data\\Scripts\\FreeStore\\SynTacticalFreeStore.lua", R"(
+require("SynBase")
+function Base_Definitions() ServiceRate = 100 UnitServiceRate = 2 end
+function main() while true do PumpEvents() end end
+function On_Unit_Service(u)
+  GameRandom(0, 127)
+  u.Attack_Move(u)
+end
+)");
+        } else {
+            for (int i = 0; i < 3; ++i) {
+                host.spawn(0, tFrigate, -3000.0f, 500.0f * static_cast<float>(i));
+                host.spawn(1, tCorvette, 3000.0f, 500.0f * static_cast<float>(i));
+            }
+            files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", R"(
+require("SynAICommands")
+ScriptPoolCount = 3
+function Definitions()
+  Category = "Syn_Destroy_Unit"
+  TaskForce = { { "MainForce", "Frigate = 1,1" } }
+end
+function MainForce_Thread()
+  MainForce.Set_As_Goal_System_Removable(false)
+  BlockOnCommand(MainForce.Produce_Force())
+  local u = MainForce.Get_Unit_Table()[1]
+  while true do
+    GameRandom(0, 127)
+    u.Attack_Move(u)
+    PumpEvents()
+  end
+end
+)");
+        }
+    }
+    void spawn_skirmish() {
+        host.spawn(0, tStation, -3500.0f, 0.0f);
+        host.spawn(0, tFrigate, -3000.0f, -200.0f);
+        host.spawn(0, tCorvette, -3000.0f, 200.0f);
+        host.spawn(0, tCorvette, -2900.0f, 0.0f);
+        host.spawn(1, tStation, 3500.0f, 0.0f);
+        host.spawn(1, tFrigate, 3000.0f, 0.0f);
+        host.spawn(1, tFrigate, 3000.0f, 300.0f);
+        host.spawn(1, tCorvette, 2900.0f, -300.0f);
+        host.pad_ = host.spawn(0, tPad, 0.0f, 2500.0f);
+        host.add_pool(0, 1001, tCorvette, 1.0f);
+        host.add_pool(0, 1002, tFrigate, 2.0f);
+        host.add_pool(0, 1003, tCorvette, 1.0f);
+        host.add_pool(0, 1004, tCorvette, 1.0f);
+        host.add_pool(0, 1005, tFrigate, 2.0f);
+        host.add_pool(1, 2001, tCorvette, 1.0f);
+        host.add_pool(1, 2002, tFrigate, 2.0f);
     }
     ~SaveSession() {
         if (world) world->end_battle();
     }
     void step(int32_t f) {
+        host.commands_this_tick.clear();
         host.tick(static_cast<uint32_t>(f));
         world->update(f, static_cast<uint32_t>(f));
     }
@@ -2767,6 +2823,104 @@ struct SaveSession {
 std::string decision_line(const TacticalAiDecision& d) { return std::to_string(d.frame) + " p" + std::to_string(d.player) + " " + d.text; }
 
 void test_save_load(int variant, int32_t save_at, int32_t frames);
+
+// Each service issues one order from a distinct unit and consumes one synced draw. The decision log
+// identifies its source (free-store unit or plan), and the host sees the full command payload.
+struct ServiceTick {
+    std::vector<std::string> decisions;
+    std::vector<commands::EventData> commands;
+    SimRng rng;
+    uint64_t crc;
+    bool operator==(const ServiceTick&) const = default;
+};
+
+ServiceTick service_tick(SaveSession& s, int frame) {
+    const auto& log = s.world->decision_log();
+    const size_t begin = log.size();
+    s.step(frame);
+    ServiceTick tick{{}, s.host.commands_this_tick, s.rng.synced(), s.crc()};
+    for (size_t i = begin; i < log.size(); ++i) tick.decisions.push_back(decision_line(log[i]));
+    return tick;
+}
+
+void check_service_batch(const ServiceTick& tick, SaveProbe probe, size_t first, size_t count) {
+    CHECK(tick.commands.size() == count);
+    CHECK(tick.decisions.size() == count);
+    for (size_t i = 0; i < tick.decisions.size(); ++i) {
+        const std::string id = std::to_string(first + i);
+        const std::string source = probe == SaveProbe::Units ? "fs order attack-move Syn_Corvette " + id + " "
+                                                             : "plan " + id + " lua order ";
+        CHECK(tick.decisions[i].find(source) != std::string::npos);
+    }
+}
+
+enum class SavePoint { Pending, Drained, Unsliced };
+
+std::vector<ServiceTick> service_continuation(SaveProbe probe, SavePoint point, unsigned workers) {
+    const bool units = probe == SaveProbe::Units;
+    const bool amortize = point != SavePoint::Unsliced;
+    // Execution moves off the planning clock when sliced. By frame 73 all three plan threads
+    // have produced their frigate and issue an order every planning period (three frames).
+    const int burst = units ? (amortize ? 62 : 61) : 73;
+    const size_t total = units ? 17 : 3;
+    const size_t batch = amortize ? (units ? 12 : 2) : total;
+    const ParallelFor pf = test::make_thread_parallel_for(workers + 1);
+    SaveSession a(0, probe, amortize, pf);
+    for (int f = 1; f < burst; ++f) a.step(f);
+    std::vector<ServiceTick> trace;
+    trace.push_back(service_tick(a, burst));
+    CHECK((units ? a.world->free_store_size(0) : a.world->running_plans()) == total);
+    check_service_batch(trace.back(), probe, 1, batch);
+    const bool drained = point == SavePoint::Drained;
+    const int save_at = burst + (drained ? 1 : 0);
+    if (drained) {
+        trace.push_back(service_tick(a, save_at));
+        check_service_batch(trace.back(), probe, batch + 1, total - batch);
+    }
+
+    SaveSession b(0, probe, amortize, pf);
+    CHECK(b.restore_host(a) && b.load_ai(a.ai_bytes()));
+    CHECK(a.crc() == b.crc());
+    CHECK(a.rng.synced() == b.rng.synced());
+    // Include the next full service in both controls, so equality cannot pass on idle ticks alone.
+    const int end = burst + (units ? 66 : 6);
+    size_t later = 0;
+    for (int f = save_at + 1; f <= end; ++f) {
+        auto x = service_tick(a, f), y = service_tick(b, f);
+        if (point != SavePoint::Pending) {
+            CHECK(x == y);
+        } else {
+            // #1634 characterization. Replace with equality once the save restores the pending work.
+            if (f == burst + 1) {
+                check_service_batch(x, probe, batch + 1, total - batch);
+                CHECK(y.commands.empty() && y.decisions.empty());
+                std::printf("pending %s, %u workers: frame %d orders %zu/%zu draws %llu/%llu CRC %llx/%llx\n",
+                            units ? "units" : "plans", workers, f, x.commands.size(), y.commands.size(),
+                            x.rng.draws(), y.rng.draws(), x.crc, y.crc);
+            } else {
+                CHECK(x.decisions == y.decisions && x.commands == y.commands);
+            }
+            CHECK(x.rng != y.rng && x.rng.draws() == y.rng.draws() + total - batch);
+            CHECK(x.crc != y.crc);
+        }
+        if (f > burst + 1) later += x.commands.size();
+        trace.push_back(std::move(x));
+        trace.push_back(std::move(y));
+    }
+    CHECK(later >= total);
+    CHECK(a.world->lua_errors().empty() && b.world->lua_errors().empty());
+    return trace;
+}
+
+void test_pending_save() {
+    for (auto probe : {SaveProbe::Units, SaveProbe::Plans}) {
+        for (auto point : {SavePoint::Pending, SavePoint::Drained, SavePoint::Unsliced}) {
+            const auto serial = service_continuation(probe, point, 0);
+            for (unsigned workers : {1u, 4u, 16u}) CHECK(service_continuation(probe, point, workers) == serial);
+        }
+    }
+}
+
 uint32_t first_u32(const std::vector<uint8_t>& b) {
     return b.size() < 4 ? 0u : static_cast<uint32_t>(b[0]) | (static_cast<uint32_t>(b[1]) << 8) | (static_cast<uint32_t>(b[2]) << 16) |
                                    (static_cast<uint32_t>(b[3]) << 24);
@@ -4217,6 +4371,7 @@ int main(int argc, char** argv) {
     scenario("script_evaluators", test_script_evaluators);
     // N1 stage 2: save / load mid-battle
     scenario("damage_tracking_save", test_damage_tracking_save);
+    scenario("pending_save_ai", test_pending_save);
     scenario("save_load_0", [] { test_save_load(0, 30 * 35, 30 * 120); });  // the golden skirmish (2 plans running at frame 1050)
     scenario("save_load_1", [] { test_save_load(1, 30 * 30, 30 * 60); });   // opportunity-fire subscriptions, HIJACK spawns
     scenario("save_load_3", [] { test_save_load(3, 30 * 40, 30 * 80); });   // Script_ evaluator VMs

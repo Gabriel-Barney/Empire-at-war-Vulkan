@@ -110,6 +110,32 @@ bool call_follows(const std::vector<Token>& t, size_t i) {
     return (n.kind == Tok::Punct && (n.text == "(" || n.text == "{")) || n.kind == Tok::String;
 }
 
+// Bare name or _G.name, excluding fields such as obj._G.name.
+bool global_name(const std::vector<Token>& t, size_t i) {
+    if (i >= 2 && t[i - 1].text == "." && t[i - 2].text == "_G") i -= 2;
+    return i == 0 || (t[i - 1].text != "." && t[i - 1].text != ":");
+}
+
+// A quoted prefix of a concatenation does not identify a dependency. Set also needs a value.
+std::string_view literal_argument(const std::vector<Token>& t, size_t i) {
+    const bool parens = t[i + 1].text == "(";
+    const size_t arg = i + (parens ? 2 : 1);
+    if (arg >= t.size() || t[arg].kind != Tok::String) return {};
+    if (t[i].text == "Set") {
+        if (!parens || arg + 1 == t.size() || t[arg + 1].text != ",") return {};
+    } else if (parens && (arg + 1 == t.size() || (t[arg + 1].text != "," && t[arg + 1].text != ")"))) {
+        return {};
+    }
+    const std::string_view s = t[arg].text;
+    if (s.starts_with("[[")) {
+        if (!s.ends_with("]]")) return {};
+        std::string_view value = s.substr(2, s.size() - 4);
+        if (value.starts_with('\n')) value.remove_prefix(1);
+        return value;
+    }
+    return s.size() >= 2 && s.front() == s.back() ? s.substr(1, s.size() - 2) : std::string_view{};
+}
+
 // Token i (a name after "." or ":") ends a dotted chain Name (. Name)* that follows the keyword "function": a field
 // definition, not a call.
 bool field_definition(const std::vector<Token>& t, size_t i) {
@@ -143,10 +169,16 @@ void scan_script(std::string_view source, ScriptScan& scan) {
             scan.defined.insert(name);
         if (!call_follows(t, i)) continue;
         if (after_dot && field_definition(t, i)) continue;  // function A.B( / A.B.C( / A:B( defines the field
+        if (name == "require" && global_name(t, i)) {
+            if (const auto script = literal_argument(t, i); !script.empty()) scan.required_scripts.emplace(script);
+        }
         if (after_dot) {
             const Token* recv = i >= 2 ? &t[i - 2] : nullptr;
             const bool plain_recv =
                 recv && recv->kind == Tok::Name && !(i >= 3 && t[i - 3].kind == Tok::Punct && t[i - 3].text == ".");
+            if (name == "Set" && recv && recv->text == "GlobalValue" && global_name(t, i - 2)) {
+                if (const auto key = literal_argument(t, i); !key.empty()) scan.global_value_sets.emplace(key);
+            }
             if (plain_recv && is_library(recv->text))
                 ++scan.library_calls[std::string(recv->text) + "." + name];
             else

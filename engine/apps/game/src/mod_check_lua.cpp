@@ -106,65 +106,6 @@ std::vector<std::string> unset_global_values(lua::LuaVm& vm) {
     return keys;
 }
 
-// Literal keys of GlobalValue.Set("KEY", ...) / GlobalValue:Set('KEY', ...) calls outside line comments.
-void scan_global_value_sets(std::string_view src, const std::string& path, std::map<std::string, std::string>& set_by) {
-    constexpr std::string_view kName = "GlobalValue";
-    for (size_t at = src.find(kName); at != std::string_view::npos; at = src.find(kName, at + 1)) {
-        const size_t nl = src.rfind('\n', at);
-        const size_t bol = nl == std::string_view::npos ? 0 : nl + 1;
-        if (src.substr(bol, at - bol).find("--") != std::string_view::npos) continue;
-        size_t i = at + kName.size();
-        const auto skip_ws = [&] {
-            while (i < src.size() && (src[i] == ' ' || src[i] == '\t')) ++i;
-        };
-        skip_ws();
-        if (i >= src.size() || (src[i] != '.' && src[i] != ':')) continue;
-        ++i;
-        skip_ws();
-        if (src.substr(i, 3) != "Set") continue;
-        i += 3;
-        skip_ws();
-        if (i >= src.size() || src[i] != '(') continue;
-        ++i;
-        skip_ws();
-        if (i >= src.size() || (src[i] != '"' && src[i] != '\'')) continue;
-        const char q = src[i++];
-        const size_t end = src.find(q, i);
-        if (end == std::string_view::npos || src.substr(i, end - i).find('\n') != std::string_view::npos) continue;
-        set_by.emplace(std::string(src.substr(i, end - i)), path);  // the first script (path order) keeps it
-    }
-}
-
-// Literal script names of require("X") / require "X" / require('X') calls outside line comments, by upper-case base name
-// (the part after the last '/' or '\'): name -> the first script (path order) requiring it.
-void scan_requires(std::string_view src, const std::string& path, std::map<std::string, std::string>& required_by) {
-    constexpr std::string_view kName = "require";
-    const auto ident = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
-    for (size_t at = src.find(kName); at != std::string_view::npos; at = src.find(kName, at + 1)) {
-        if ((at > 0 && ident(src[at - 1])) || (at + kName.size() < src.size() && ident(src[at + kName.size()]))) continue;
-        const size_t nl = src.rfind('\n', at);
-        const size_t bol = nl == std::string_view::npos ? 0 : nl + 1;
-        if (src.substr(bol, at - bol).find("--") != std::string_view::npos) continue;
-        size_t i = at + kName.size();
-        const auto skip_ws = [&] {
-            while (i < src.size() && (src[i] == ' ' || src[i] == '\t')) ++i;
-        };
-        skip_ws();
-        if (i < src.size() && src[i] == '(') {
-            ++i;
-            skip_ws();
-        }
-        if (i >= src.size() || (src[i] != '"' && src[i] != '\'')) continue;
-        const char q = src[i++];
-        const size_t end = src.find(q, i);
-        if (end == std::string_view::npos || end == i || src.substr(i, end - i).find('\n') != std::string_view::npos) continue;
-        std::string_view name = src.substr(i, end - i);
-        const size_t sep = name.find_last_of("/\\");
-        if (sep != std::string_view::npos) name.remove_prefix(sep + 1);
-        required_by.emplace(normalize_name(name), path);
-    }
-}
-
 // The script name of the require that found no file, from the port's message (engine/lua lua_vm.cpp load_script:
 // "cannot find script '<name>' in Data\Scripts"); "" for any other error.
 std::string missing_require_of(std::string_view err) {
@@ -380,8 +321,13 @@ void check_lua(const GameData& d, ModCheckReport& r, bool run_chunks, int script
         }
         lua::ScriptScan scan;
         lua::scan_script(chunk, scan);
-        scan_global_value_sets(chunk, path, set_by);
-        scan_requires(chunk, path, required_by);
+        // VFS path order decides which script gets credit for each dependency.
+        for (const std::string& key : scan.global_value_sets) set_by.emplace(key, path);
+        for (std::string_view name : scan.required_scripts) {
+            const size_t sep = name.find_last_of("/\\");
+            if (sep != std::string_view::npos) name.remove_prefix(sep + 1);
+            required_by.emplace(normalize_name(name), path);
+        }
         add_unbound(calls, scan.global_calls, unbound.globals, false);
         add_unbound(calls, scan.method_calls, unbound.methods, true);
         note_binding_calls(binding_globals, scan.global_calls, path, in_mod);
