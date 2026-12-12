@@ -766,22 +766,8 @@ void App::host_request(const game::host_req::OpenPlanetInfo& r) {  // GALACTIC_D
     if (!screens_.show_planet_info(d)) ctl_.notes.push_back("planet info dialog missing");
 }
 void App::host_request(const game::host_req::BeginReinforcement& r) {  // the drop point is the next left click in the world
-    if (!reinforce_available(static_cast<objects::ObjectId>(r.reserve))) {  // cap / retreat / locked
-        // mcx4 t13 (MCX4_T13_RE_ANSWERS "Faction.SFXEvent_Tactical_Unit_Cap_Reached family", ReinforceEvent Execute
-        // 0x403cb0): a drop refused for room plays the local faction's line. [port] the port refuses at the pad click,
-        // before a drop point is picked.
-        const sim::TacticalBattle* rb = battle();
-        if (rb && !story_controls_locked() &&
-            rb->reinforce_block(local_player(), static_cast<objects::ObjectId>(r.reserve)) == commands::RejectReason::QueueFull)
-            audio_.faction_sfx("SFXEvent_Tactical_Unit_Cap_Reached");  // ledger: consumes Faction.SFXEvent_Tactical_Unit_Cap_Reached
-        else
-            audio_.negative_feedback();
-        return;
-    }
-    targeting_.picks().begin_reinforcement(r.reserve);  // one pick at a time: ends the running one silently
-    // mcx4 t13 (MCX4_T13_RE_ANSWERS "Faction.Reinforcements_Selection_SFXEvent family", 0xdc200): a unit picked for the
-    // drop plays the local faction's line, 2D.
-    audio_.faction_sfx("Reinforcements_Pick_Landing_Zone_SFXEvent");  // ledger: consumes Faction.Reinforcements_Pick_Landing_Zone_SFXEvent
+    std::optional<sim::LiveBattleReadView> rv;
+    take_targeting(targeting_.begin_drop(targeting_context(rv), r.reserve));
 }
 void App::host_request(const game::host_req::BeginTargeting& r) {  // the target is the next world click (TargetingController)
     targeting_.picks().begin_ability(ui::HudAction(r.targeting));
@@ -832,12 +818,8 @@ void App::host_request(const game::host_req::MoveToggle& r) { orders_.toggle_mov
 void App::host_request(const game::host_req::ToggleReinforcementList&) { toggle_reinforcement_list(); }
 void App::host_request(const game::host_req::MovieModeButton&) { camera_button(); }
 void App::host_request(const game::host_req::BeaconButton&) {
-    if (targeting_.picks().is(game::WorldPick::Beacon)) {
-        targeting_.picks().end(game::WorldPick::Beacon);
-    } else if (now_s_ - beacon_last_s_ >= static_cast<double>(beacon_delay_s_) && !story_controls_locked()) {
-        cancel_picks();  // as Esc (a bombing run / bombardment plays its cancel), then any other pick ends silently
-        targeting_.picks().begin(game::WorldPick::Beacon);
-    }  // #430 (0x2e7e40 [H]): silent during the cooldown
+    std::optional<sim::LiveBattleReadView> rv;
+    take_targeting(targeting_.toggle_beacon(targeting_context(rv), now_s_ - beacon_last_s_ >= static_cast<double>(beacon_delay_s_)));
 }
 void App::host_request(const game::host_req::OpenDroidLog&) { open_holocron(ui::InfoPage::DroidLog); }
 void App::host_request(const game::host_req::BombingToggle&) { strike_toggle(game::WorldPick::BombingRun); }
@@ -1206,149 +1188,48 @@ void App::battle_input() {
     // story t13 (legacy docs/re/UI.md §4, flag 0x140a28c91): while a linked battle's P11 input block holds the world gets no mouse input -
     // no drop point, no targeted pick, no selection / orders. The HUD, the camera and the keys are not blocked.
     const bool world_blocked = linked_ui_.input_blocked();
-    // Reinforcement drop (TacticalHud BeginReinforcement): the next world left click is the landing point (ground plane
-    // z = 0, land: the terrain height there [port]); a right click cancels. The click is not an order.
-    bool drop_click = false;
-    auto world_click = [this] {  // this frame's click for a running pick (pick_mode.hpp)
-        return game::pick_click(input_.button(ui::Button::Left).click, input_.button(ui::Button::Right).click,
-                                input_.button(ui::Button::Right).in_double_press);
-    };
     // Esc ends a reinforcement / bombing-run / beacon pick (the pause menu does not open then: app_frame.cpp).
     if (input_.key_pressed(ui::vk::kEscape) && routed_.keys_to_world) cancel_picks();
-    // An entry that cannot be called any more (cap reached, retreat, controls locked) ends its pick.
-    if (targeting_.picks().is(game::WorldPick::Reinforcement) && !reinforce_available(static_cast<objects::ObjectId>(targeting_.picks().reinforcement_unit())))
-        targeting_.picks().end(game::WorldPick::Reinforcement);
-    reinforce_blob_.reset();
-    if (targeting_.picks().is(game::WorldPick::Reinforcement) && !world_blocked) {
-        // ui3 t04 (TACTICAL_GAPS §4.2.1, the human preview 0x345c0): the drop point under the cursor (land: the terrain
-        // height there, re-intersected as in the bombing pick) and the validity of a human Reinforce there
-        // (TacticalBattle::reinforce_point_ok = the preview's tests: check radius, fog, movers block).
-        const tactical::Ray ray = ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y());
-        ui::Vec3 p{};
-        bool have = ui::ray_plane_z(ray, 0.0f, p);
-        if (have && ctx.ground_height) {
-            float gh = ctx.ground_height(p.x, p.y);
-            for (int i = 0; i < 4 && have; ++i) {
-                have = ui::ray_plane_z(ray, gh, p);
-                if (have) gh = ctx.ground_height(p.x, p.y);
-            }
-            p.z = gh;
-        }
-        const sim::TacticalBattle* rb = battle();
-        const uint32_t unit = targeting_.picks().reinforcement_unit();
-        const auto key = static_cast<objects::ObjectId>(unit);
-        const int32_t me_p = local_player();
-        const bool valid = have && rb && rb->reinforce_point_ok(*tm, me_p, key, p.x, p.y);
-        // The release after a right double press is swallowed (legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §1.1): it does not cancel.
-        const game::PickClick click = world_click();
-        drop_click = click != game::PickClick::None;
-        const game::PickResult result = targeting_.picks().click(game::WorldPick::Reinforcement, click, valid);
-        if (result == game::PickResult::Cancelled) {
-            // the user's placement cancel (0x343e0, argument 1)
-            audio_.faction_sfx("Reinforcements_Cancelled_SFXEvent");  // ledger: consumes Faction.Reinforcements_Cancelled_SFXEvent
-        } else if (click == game::PickClick::Confirm) {
-            if (result == game::PickResult::Confirmed) {
-                // mcx4 t13 (0x36300): the drop click queues the reinforcement: the pending unit's type SFXEvent_Fleet_Move
-                // when set, else the local faction's Reinforcements_Enroute_SFXEvent; 2D.
-                std::string_view moved;
-                for (const sim::TacticalBattle::Reserve& r : rb->reserves(me_p))
-                    if (r.galactic_id == key && r.type < data_.types.size()) {
-                        moved = data_.types.get_string(static_cast<objects::TypeIndex>(r.type), "SFXEvent_Fleet_Move");
-                        break;
-                    }
-                if (!moved.empty()) audio_.ui(moved);
-                else audio_.faction_sfx("Reinforcements_Enroute_SFXEvent");  // ledger: consumes Faction.Reinforcements_Enroute_SFXEvent
-                cmds.push_back(ui::reinforce_event(unit, {p.x, p.y, p.z}));
-                ++reinforce_drops_;
-            } else if (have) {  // [port] an invalid point: the GUI negative SFX, the pick stays on (as the bombing run)
-                audio_.negative_feedback();
-                ++reinforce_invalid_clicks_;
-            }
-        }
-        // [port] land preview: the faction's Reinforcements_Shadow_Blob_Material_Name blob over the drop formation box, #731
-        // coloured ReinforcementOverlayGoodColor when valid, else ReinforcementOverlayBadColor (0x345c0 [H], scale / 255 [M];
-        // space shows the reinforcement fog overlay instead).
-        const galactic::GalacticSim* g = galaxy();
-        if (targeting_.picks().is(game::WorldPick::Reinforcement) && have && rb && !bview_.space() && g && me_p >= 0 && static_cast<size_t>(me_p) < g->players().size()) {
-            const uint32_t fi = g->players()[static_cast<size_t>(me_p)].faction;
-            uint32_t type = 0;
-            for (const sim::TacticalBattle::Reserve& r : rb->reserves(me_p))
-                if (r.galactic_id == key) type = r.type;
-            const sim::LandDropLayout lay = sim::land_drop_layout(rb->land_drop_shape(type), p.x, p.y, rb->player_drop_yaw(me_p));
-            const std::string mat = fi < g->rules().factions.size()
-                                        ? std::string(ascii_trim(g->rules().factions[fi].xml_text("Reinforcements_Shadow_Blob_Material_Name")))
-                                        : std::string();
-            if (!mat.empty() && lay.ok) {
-                render::JamBlob blob;
-                blob.center = {p.x, p.y, p.z};
-                blob.half_size = std::max(lay.half_x, lay.half_y);
-                blob.material = mat;
-                const ui::Rgba8 c = valid ? hud_consts_.reinforcement_overlay_good : hud_consts_.reinforcement_overlay_bad;
-                blob.color[0] = c.r / 255.0f;
-                blob.color[1] = c.g / 255.0f;
-                blob.color[2] = c.b / 255.0f;
-                blob.color[3] = c.a / 255.0f;
-                reinforce_blob_ = std::move(blob);
-            }
-        }
+    std::optional<sim::LiveBattleReadView> pick_view;
+    const auto pick_ctx = targeting_context(pick_view);
+    const game::TargetingInput pick_input{
+        ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y()),
+        game::pick_click(input_.button(ui::Button::Left).click, input_.button(ui::Button::Right).click,
+                         input_.button(ui::Button::Right).in_double_press),
+        ctx.ground_height, world_blocked};
+    game::TargetingQueries queries;
+    queries.aim = [this] { return space_aim(false); };
+    queries.pick_target = [&] {
+        tactical::QueryContext qc;
+        const auto hit = ui::pick_world(tm->trees().all(), ctx.view, pick_input.ray, tactical::kSkipDead, qc, ctx.pick_tests);
+        return hit ? hit->id : commands::kNoObject;
+    };
+    queries.can_target = [this, tm](objects::ObjectId source, objects::ObjectId target) {
+        return battle()->sw_can_target(*tm, source, target);
+    };
+    queries.drop_ok = [this, tm](objects::ObjectId key, float x, float y) {
+        return battle()->reinforce_point_ok(*tm, local_player(), key, x, y);
+    };
+    queries.drop_half_size = [this](uint32_t type, float x, float y) {
+        const auto* rb = battle();
+        const auto lay = sim::land_drop_layout(rb->land_drop_shape(type), x, y, rb->player_drop_yaw(local_player()));
+        return lay.ok ? std::max(lay.half_x, lay.half_y) : 0.0f;
+    };
+    queries.has_move_sfx = [this](uint32_t type) {
+        return type < data_.types.size() && !data_.types.get_string(static_cast<objects::TypeIndex>(type), "SFXEvent_Fleet_Move").empty();
+    };
+    queries.good = hud_consts_.reinforcement_overlay_good;
+    queries.bad = hud_consts_.reinforcement_overlay_bad;
+    const auto pick_result = targeting_.update_world(pick_ctx, pick_input, queries);
+    take_targeting(pick_result, &cmds);
+    if (pick_result.dropped) ++reinforce_drops_;
+    if (pick_result.drop_refused) ++reinforce_invalid_clicks_;
+    if (pick_result.beacon) {
+        radar_events_.add(radar_settings_, "Default_Beacon_Placement", pick_result.beacon->x, pick_result.beacon->y);
+        beacon_last_s_ = now_s_;
+        ++beacons_placed_;
     }
-    // ui3 t03 [port]: the place-beacon pick - the next world left click puts the Default_Beacon_Placement radar event there
-    // (BeaconPlaceDelay between two beacons); a right click cancels.
-    if (targeting_.picks().is(game::WorldPick::Beacon) && !world_blocked && !drop_click) {
-        const game::PickClick click = world_click();
-        ui::Vec3 p{};
-        const bool have = click == game::PickClick::Confirm &&
-                          ui::ray_plane_z(ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y()), 0.0f, p);
-        if (targeting_.picks().click(game::WorldPick::Beacon, click, have) == game::PickResult::Confirmed) {
-            radar_events_.add(radar_settings_, "Default_Beacon_Placement", p.x, p.y);
-            beacon_last_s_ = now_s_;
-            ++beacons_placed_;
-        }
-        drop_click = click != game::PickClick::None;
-    }
-    // cu9g t03 (HUD_GAPS §9.4 - §9.6) / #717: the land strike picks (tactical_targeting.hpp) - their readiness, the click,
-    // command 28 / 54, the cues and the blob under the cursor. A left click on a pick is consumed either way and the
-    // drag-select box does not start (orders_ is skipped while one is on).
-    std::optional<sim::LiveBattleReadView> strike_rv;
-    const game::TargetingResult strike =
-        targeting_.update_strike(targeting_context(strike_rv), {ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y()),
-                                                                world_click(), ctx.ground_height, world_blocked});
-    const bool bombing_click = strike.click_used;
-    take_targeting(strike, &cmds);
-    // ui1 t04 [port]: while the space special weapon is aimed, a left click on an enemy object sends
-    // command 25 (weapon, target object) and ends the aim; a right click cancels. Orders and the drag box wait while it is
-    // on, as for the bombing run. #431 (docs/re/SPACE_SPECIAL_WEAPON_UI.md): a click on an invalid target does nothing - no
-    // command, no sound - and the aim stays [M].
-    bool sw_click = false;
-    if (targeting_.picks().is(game::WorldPick::SpecialWeapon)) {
-        int32_t icon = -1;
-        float ready = 0.0f;
-        const objects::ObjectId aimed = space_weapon(icon, ready);
-        if (!bview_.space() || aimed != targeting_.picks().special_weapon() || ready < 1.0f) targeting_.picks().end(game::WorldPick::SpecialWeapon);  // not ready any more: silent
-    }
-    if (targeting_.picks().is(game::WorldPick::SpecialWeapon) && !world_blocked) {
-        const sim::TacticalBattle* tb = battle();
-        const objects::ObjectId weapon = targeting_.picks().special_weapon();
-        const game::PickClick click =
-            game::pick_click(input_.button(ui::Button::Left).click && tb, input_.button(ui::Button::Right).click,
-                             input_.button(ui::Button::Right).in_double_press);
-        bool valid = false;
-        uint32_t target = commands::kNoObject;
-        if (click == game::PickClick::Confirm) {
-            sw_click = true;
-            tactical::QueryContext qc;
-            const auto hit = ui::pick_world(tm->trees().all(), ctx.view, ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y()),
-                                            tactical::kSkipDead, qc, ctx.pick_tests);
-            // #460 (0x491f80 / 0x386220 [H]): the click takes a valid special-weapon target only (sw_can_target).
-            valid = hit && tb->sw_can_target(*tm, weapon, static_cast<objects::ObjectId>(hit->id));
-            if (valid) target = hit->id;
-        }
-        if (targeting_.picks().click(game::WorldPick::SpecialWeapon, click, valid) == game::PickResult::Confirmed) {
-            commands::EventData ev(commands::EventType::SpecialWeaponFire);
-            ev.set("weapon", static_cast<uint32_t>(weapon)).set("player", static_cast<uint32_t>(local_player())).set("at_position", 0u).set("target", target);
-            cmds.push_back(std::move(ev));
-        }
-    }
+    const bool drop_click = pick_result.placement_click;
     // Int-final / #727: the space reinforcement overlay (R5 fog palette 3, space_reinforce_overlay_now).
     bview_.set_space_reinforcement_overlay(bview_.space() && space_reinforce_overlay_now());
     // Targeted-ability pick (TargetingController, before the order translator: a frame whose click it used is not an
@@ -1503,7 +1384,7 @@ void App::battle_input() {
         }
         setup_tinted_ = ts.tinted;
     }
-    bool order_input = !drop_click && !targeted && !world_blocked && !bombing_click && !sw_click && !targeting_.picks().holds_orders() &&
+    bool order_input = !drop_click && !targeted && !world_blocked && !pick_result.click_used && !targeting_.picks().holds_orders() &&
                        !setup_drag_held;
     if (order_input && (input_.button(ui::Button::Left).click || input_.button(ui::Button::Right).click)) {
         sell_object_ = 0;

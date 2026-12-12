@@ -31,7 +31,6 @@ void App::toggle_reinforcement_list() {
 bool App::cancel_picks() {
     game::WorldPick p = game::WorldPick::None;
     take_targeting(targeting_.escape(&p));  // a bombing run / bombardment plays its cancel
-    if (p == game::WorldPick::Reinforcement) reinforce_blob_.reset();
     return p != game::WorldPick::None;
 }
 
