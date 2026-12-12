@@ -7,6 +7,26 @@
 // so the following Move_To, which moves the FleetObject only, takes it along. Without the launch the infantry would
 // stay on P2's surface and Move_To would leave it behind (the a2l saboteur break: corruption -1 instead of 6).
 void test_produce_force_stage_launch() {
+    // #1617: staging is not an order to attack an enemy system on the way to the rally point.
+    {
+        ParityWorld blocked(false, {"A2mStage"}, [](gal::GalacticSetup& s) {
+            own_p2(s);
+            for (auto& force : s.forces)
+                if (force.planet == 1) force.player = 1;
+        });
+        bool crossed = false;
+        for (int t = 1; t <= 1200; ++t) {
+            blocked.sim->update();
+            blocked.world->update_player(0, t, true, false);
+            for (const auto& fleet : blocked.sim->fleets())
+                if (fleet.alive && fleet.owner == 0 && fleet.moving && fleet.path.size() > 2 && fleet.path.back() == 2)
+                    crossed = crossed || fleet.path[1] == 1;
+        }
+        bool refused = false;
+        for (const AiDecision& decision : blocked.world->decision_log())
+            refused = refused || decision.text.find("no staging path") != std::string::npos;
+        CHECK(refused && !crossed);
+    }
     ParityWorld pw(false, {"A2mStage"}, own_p2);  // P2 held: Conquer_Planet @P3 stages at P2, where an infantry waits
     lua::GlobalValueStore gv;
     pw.world->set_global_values(&gv);

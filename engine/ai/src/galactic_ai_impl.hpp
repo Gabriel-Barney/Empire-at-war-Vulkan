@@ -484,6 +484,7 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     cmd::RejectReason order(int32_t player, const cmd::EventData& ev, const std::string& what);
     cmd::RejectReason note_order(int32_t player, cmd::RejectReason r, const std::string& what);
     bool move_fleet(int32_t player, uint32_t fleet, PlanetIndex to);
+    bool move_to_stage(int32_t player, uint32_t fleet, PlanetIndex to);
     // Own ETA of a synchronized move (0x648e80, Q2F_T09_RE_ANSWERS Q2.4) in seconds; < 0 = fails (Production_Failed).
     double sync_eta(int32_t player, ObjectHandle u, PlanetIndex from, PlanetIndex to);
     cmd::RejectReason fleet_op(int32_t player, gal::FleetOp op, uint32_t target, uint32_t fleet, uint32_t unit, const std::string& what);

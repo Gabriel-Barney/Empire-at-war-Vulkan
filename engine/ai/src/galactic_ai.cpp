@@ -498,6 +498,28 @@ bool GalacticAiWorld::Impl::move_fleet(int32_t player, uint32_t fleet, PlanetInd
            cmd::RejectReason::None;
 }
 
+// #1617: during assembly, a movement order to a friendly rally point must not use
+// the unrestricted player route through hostile systems. Send the actual waypoints
+// so execution cannot choose the same hostile shortcut again. Move_To keeps its own mode.
+bool GalacticAiWorld::Impl::move_to_stage(int32_t player, uint32_t fleet, PlanetIndex to) {
+    if (fleet >= sim.fleets().size() || !valid_planet(to)) return false;
+    const auto& f = sim.fleets()[fleet];
+    if (!f.alive || f.moving || !valid_planet(f.planet)) return false;
+    const auto req = gal::PathRequest::for_ai_mode(f.planet, to, sim.hidden(f.object) ? 5 : 2);
+    gal::PathScratch scratch;
+    std::vector<PlanetIndex> path;
+    if (!gal::find_fleet_path(sim.graph(), sim.player_view(player, true), req, scratch, path) || path.size() < 2) {
+        decide(player, "no staging path " + planet_name(f.planet) + " -> " + planet_name(to));
+        return false;
+    }
+    std::vector<uint32_t> waypoints;
+    for (size_t i = 1; i < path.size(); ++i) waypoints.push_back(static_cast<uint32_t>(store.id(sim.planets()[path[i]].object)));
+    const auto id = static_cast<uint32_t>(store.id(f.object));
+    cmd::EventData ev(cmd::EventType::MoveThroughObjects);
+    ev.set("object", id).set_ids("waypoints", std::move(waypoints));
+    return order(player, ev, "move fleet " + std::to_string(id) + " -> " + planet_name(to)) == cmd::RejectReason::None;
+}
+
 double GalacticAiWorld::Impl::sync_eta(int32_t player, ObjectHandle u, PlanetIndex from, PlanetIndex to) {
     // 0x648e80 (Q2F_T09_RE_ANSWERS Q2.4) [H code; M units]: distance = the AI all-pairs path length (0x690f10 on the
     // player's matrix, 0x691370) from the unit's planet; speed = s x f x FPS x m with s the unit type's hyperspace speed
@@ -1886,7 +1908,7 @@ bool GalacticAiWorld::Impl::step_status(StatusRec& s) {
                     for (const uint32_t f : tf_fleets(tf)) {
                         if (sim.fleets()[f].moving || !movable_fleet(f) || std::find(busy.begin(), busy.end(), f) != busy.end()) continue;
                         if (std::find(pickup.begin(), pickup.end(), sim.fleets()[f].planet) != pickup.end()) continue;
-                        if (move_fleet(tf.player, f, p)) busy.push_back(f);
+                        if (move_to_stage(tf.player, f, p)) busy.push_back(f);
                         break;
                     }
                 }
@@ -1926,7 +1948,7 @@ bool GalacticAiWorld::Impl::step_status(StatusRec& s) {
                         busy.push_back(f);
                     } else if (movable_fleet(own) && !sim.fleets()[own].moving) {
                         tf_elect(tf, own);  // PRE_PATH_SEPERATE -> PRODUCTION_END -> Add_Force (bkg2 b0097)
-                        if (!move_fleet(tf.player, own, stage)) return finish(false);  // pathing to the destination failed
+                        if (!move_to_stage(tf.player, own, stage)) return finish(false);  // pathing to the destination failed
                     }
                     continue;
                 }
@@ -1940,7 +1962,7 @@ bool GalacticAiWorld::Impl::step_status(StatusRec& s) {
                     }
                 } else if (!sim.fleets()[f].moving && std::find(busy.begin(), busy.end(), f) == busy.end()) {
                     if (tf.sync) tf_elect(tf, f);  // a sync departure without a split: PRODUCTION_END -> Add_Force
-                    if (!move_fleet(tf.player, f, stage)) return finish(false);  // pathing to the destination failed
+                    if (!move_to_stage(tf.player, f, stage)) return finish(false);  // pathing to the destination failed
                 }
             }
             if (!drop.empty()) {
