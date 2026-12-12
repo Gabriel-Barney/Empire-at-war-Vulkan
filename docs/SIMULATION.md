@@ -21,6 +21,18 @@ bit-identical across worker counts and runs.** Parity with retail does not relax
 tiers"). `engine/jobs/include/alamo/jobs/deterministic.hpp` holds the helpers that give bit-identical results for any
 worker count (0, 1, 4, 16, ...) and any scheduling.
 
+### Battle save comparisons
+
+Treat the simulation modes as inputs to Rule 3. A save carries battle state, while the loading host supplies
+`BattleSettings` and `TacticalAiSetup`. Match space steering, parallel combat and AI amortization when comparing
+continuations across worker counts. For a smoke or benchmark reference, create the save with those modes off
+(`docs/DECISIONS.md` "Live play and battle saves").
+
+In the #1516 experiment on `13d35155`, the synthetic `GS_SPACE` case in `save_load_test` saved at tick 185 with
+space steering and parallel combat on. Replaying the same recording for 120 more ticks with both on matched all
+121 CRC records, including the save tick. Switching both off before constructing the loading session still let
+the save load. The first difference was in `objects` at tick 186. This comparison left AI settings unchanged.
+
 ### Fixed tick and lockstep commands
 
 - The simulation advances in fixed ticks. Every order (player, AI, script) is a command queued for a set tick and applied
