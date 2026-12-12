@@ -880,8 +880,6 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     // Playtest 3 (base 40.jpg): a selected fleet / fleet unit shows every planet's fleet-slot ovals.
     f.show_fleet_slots = !orders_.selection().empty();
     if (g) f.empty_slot_color = faction_rgba(*g, local_player(), false, ui::Rgba8{});
-    f.left_queue_tint = hud_consts_.left_queue_tint;  // #727
-    f.right_queue_tint = hud_consts_.right_queue_tint;
     f.simplified_colors = simplified_colors_now();  // #468
     f.paused = session_ && session_->pause_requested();
     for (ui::GalacticPlanetInfo& p : planets) p.selected = p.planet == selected_planet_;
@@ -971,7 +969,6 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     if (choice_open_) {
         f.battle.active = true;
         f.battle.single = prompt_.story_pending;
-        f.battle.color = hud_consts_.battle_pending_color;  // Battle_Pending_Message_Color
         f.battle.space = !prompt_.land;
         f.battle.planet = prompt_.planet_name;
         f.battle.left = {prompt_.left.icon, prompt_.left.units, static_cast<int32_t>(prompt_.left.stacks)};
@@ -1372,8 +1369,6 @@ void App::build_tactical_hud() {
     hf.radar_settings = &radar_settings_;
     hf.has_radar_pivot = true;
     hf.radar_pivot = bview_.camera().look_at();
-    hf.radar_colorize_selected = hud_consts_.radar_colorize_selected;  // Radar_Colorize_Selected_Units
-    hf.radar_selected_color = hud_consts_.radar_selected_color;        // Radar_Selected_Units_Color
     // #1069 (0x35b4d0 [H]): a neutral owner's radar icons take the Neutral faction's <Color> (FoC 100, 100, 100).
     if (const galactic::GalacticSim* g = galaxy()) {
         hf.radar_neutral = [g](int32_t owner) {
@@ -1499,11 +1494,9 @@ void App::build_tactical_hud() {
     hf.images = &hud_images_;
     hf.fleet_preview = fleet_goals_;  // [port: Gabriel] #179 move preview circles
     // FIXPASS_GALACTIC §4.2: the advisor *_LOOP Bink in Movie_tactical (the HUD's own component), only while it plays.
-    hf.advisor_page = advisor_loop_shown() ? static_cast<int32_t>(kAdvisorPage) : -1;
-    hf.advisor_alpha = advisor_movie_.alpha();
-    hf.advisor_offset = advisor_offset();  // #725
-    hf.advisor_color = hud_consts_.cb_movie_color;  // #734 CB_Movie_Color
-    hf.build_buttons = hud_consts_.tactical_build_buttons;  // #698
+    hf.advisor.page = advisor_loop_shown() ? static_cast<int32_t>(kAdvisorPage) : -1;
+    hf.advisor.alpha = advisor_movie_.alpha();
+    hf.advisor.offset = advisor_offset();  // #725
     // #296 the ability palette: open while its unit lives and is the local player's; TacticalHud closes it when the cursor
     // leaves its reach (0x2ff5a0) or the unit has no ability left.
     if (palette_unit_ != 0) {

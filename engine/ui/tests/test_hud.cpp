@@ -2369,7 +2369,7 @@ void test_tactical_panels() {
     CHECK(!hud.stats().advisor_movie);
     {
         const size_t before = hud.draw_list().total();
-        fr.advisor_page = 30;
+        fr.advisor.page = 30;
         hud.build(fr, {}, {});
         CHECK(hud.stats().advisor_movie && hud.draw_list().total() == before + 1);
         bool found = false;
@@ -2381,7 +2381,7 @@ void test_tactical_panels() {
                             std::fabs(q.min.y - (-0.5f * hud.canvas().height + 288.0f)) < 1e-3f;
                 }
         CHECK(found);
-        fr.advisor_page = -1;
+        fr.advisor.page = -1;
         hud.build(fr, {}, {});
         CHECK(!hud.stats().advisor_movie && hud.draw_list().total() == before);
     }

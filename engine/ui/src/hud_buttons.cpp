@@ -458,6 +458,21 @@ bool parse_rgba8(std::string_view text, Rgba8& out) {
     return true;
 }
 
+// FIXPASS_GALACTIC §4.2 (capture C2): both command bars anchor the movie at its bottom-left corner.
+bool draw_advisor_movie(HudDrawList& dl, const ComponentTable& table, const HudLayout& layout, int32_t component,
+                        const AdvisorMovieFrame& movie, Rgba8 tint) {
+    if (component < 0 || movie.page < 0 || movie.page >= static_cast<int32_t>(kHudPageCount)) return false;
+    const auto index = static_cast<uint32_t>(component);
+    const ComponentPlacement& p = layout.placement(index);
+    if (!p.placed) return false;
+    const CommandBarComponent& c = table[index];
+    const Vec2f size = c.size.x > 0 && c.size.y > 0 ? c.size : Vec2f{200.0f, 200.0f};
+    Vec2f mn, mx;
+    advisor_movie_rect(p.center, movie.offset, size, mn, mx);
+    add_movie_quad(dl, layer_of(c, p), mn, mx, static_cast<uint16_t>(movie.page), movie.alpha, tint);
+    return true;
+}
+
 HudConstants hud_constants_from(const data::XmlNode& root) {
     HudConstants c;
     if (const std::string_view t = root.child_text("Health_Bar_Spacing"); !t.empty())

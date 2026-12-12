@@ -503,6 +503,8 @@ bool App::init() {
             hud_consts_ = ui::hud_constants_from(gc);  // bar spacing, radar selection colour, prompt colour
             if (ui_.fonts) ui_.fonts->set_defaults(hud_consts_.fonts);  // the GameConstants default fonts
         }
+        ui_.galactic_hud.set_constants(hud_consts_);
+        ui_.tactical_hud.set_constants(hud_consts_);
         hud_images_ = [this](std::string_view t) { return ui_.pages.resolve(t); };
         if (const char* dbg = std::getenv("ALAMO_HUD_HIT_DEBUG")) {
             hud_hit_debug_ = dbg[0] != '\0' && dbg[0] != '0';

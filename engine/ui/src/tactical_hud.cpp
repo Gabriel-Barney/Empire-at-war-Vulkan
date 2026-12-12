@@ -868,22 +868,7 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
                 }
             }
         }
-        // FIXPASS_GALACTIC §4.2 (capture C2): the advisor *_LOOP movie in Movie_tactical (Icon, Size 200 x 200) with its
-        // bone at the movie's BOTTOM-LEFT corner (the projector beam starts at the droid), straight alpha for an Alpha
-        // movie, no frame of its own; nothing while no loop plays (advisor_page < 0).
-        if (movie_ >= 0 && frame.advisor_page >= 0 && frame.advisor_page < static_cast<int32_t>(kHudPageCount)) {
-            const auto mu = static_cast<uint32_t>(movie_);
-            const ComponentPlacement& p = layout_.placement(mu);
-            if (p.placed) {
-                const CommandBarComponent& c = (*table_)[mu];
-                const Vec2f sz = c.size.x > 0 && c.size.y > 0 ? c.size : Vec2f{200.0f, 200.0f};
-                Vec2f mn, mx;
-                advisor_movie_rect(p.center, frame.advisor_offset, sz, mn, mx);  // #725 CB_Movie_Offset
-                add_movie_quad(dl_, layer_of(c, p), mn, mx, static_cast<uint16_t>(frame.advisor_page), frame.advisor_alpha,
-                               frame.advisor_color);  // #734 CB_Movie_Color
-                stats_.advisor_movie = true;
-            }
-        }
+        stats_.advisor_movie = draw_advisor_movie(dl_, *table_, layout_, movie_, frame.advisor, constants_.cb_movie_color);
         build_objectives(frame);
         build_wings(frame);
         build_pause_banner(frame);
@@ -1018,7 +1003,7 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
         if (!radar_view_.inside(c)) continue;
         // #1069 (0x35b4d0 [H]): the owner's colour (a neutral owner: the neutral faction's Color), the selection colour for
         // selected units, white for In_Background objects.
-        Rgba8 col = u.selected && f.radar_colorize_selected ? f.radar_selected_color
+        Rgba8 col = u.selected && constants_.radar_colorize_selected ? constants_.radar_selected_color
                     : u.background                           ? Rgba8{255, 255, 255, 255}
                     : f.radar_neutral && f.radar_neutral(u.owner) ? f.radar_neutral_color
                                                                   : u.team_color;
@@ -1354,7 +1339,7 @@ void TacticalHud::build_buy_buttons(const TacticalHudFrame& f) {
     static constexpr Vec2f kHitOffset{1.0f, -4.0f};     // their centre relative to the bone
     const Vec2f anchor = f.has_build_anchor ? canvas_.pixel_to_canvas(f.build_anchor_px.x, f.build_anchor_px.y)
                                             : Vec2f{0.0f, -0.5f * canvas_.height + 430.0f};
-    const size_t shown = std::min(buy_component_.size(), static_cast<size_t>(std::max(0, f.build_buttons)));  // #698
+    const size_t shown = std::min(buy_component_.size(), static_cast<size_t>(std::max(0, constants_.tactical_build_buttons)));  // #698
     for (size_t i = 0; i < f.build_options.size() && i < shown; ++i) {
         const int32_t ci = buy_component_[i];
         if (ci < 0) continue;

@@ -885,7 +885,7 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
     for (const GalacticBuildOption& o : options) {
         if (o.space != build_space_tab_) continue;
         size_t& next = row_next[o.row == 0 ? 0 : 1];
-        if (next >= std::min(create_.size(), static_cast<size_t>(std::max(0, f.build_buttons)))) continue;  // full: dropped
+        if (next >= std::min(create_.size(), static_cast<size_t>(std::max(0, constants_.strategic_build_buttons)))) continue;  // full: dropped
         pad_used[next] = 1;
         const int32_t ci = create_[next];
         next += 2;
@@ -958,7 +958,7 @@ void GalacticHud::build_bar(const GalacticHudFrame& f) {
         const HudQueueEntry& e = *slot_entry[k];
         // #727 docs/re/GALACTIC_BUILD_QUEUE.md "The queue tints" (0x3e6220 [H]): the tint by the queue the entry is in (the
         // space queue Left_Queue_Tint, the ground queue Right_Queue_Tint). The flicker [M] is a known gap (#727).
-        r.tint = e.land ? f.right_queue_tint : f.left_queue_tint;
+        r.tint = e.land ? constants_.right_queue_tint : constants_.left_queue_tint;
         r.icon_override = e.icon;
         r.build_fill = std::clamp(e.progress, 0.0f, 1.0f) * 100.0f;
         r.text = e.count > 1 ? num32(e.count) : std::u32string();
@@ -2015,7 +2015,7 @@ void GalacticHud::build_battle_prompt(const GalacticHudFrame& f) {
                                     : text_or("TEXT_TACTICAL_LAND_BATTLE_IS_PENDING", U": PLANETARY BATTLE IMMINENT!"));
     if (title_c >= 0) {
         const ComponentPlacement& p = layout_.placement(static_cast<uint32_t>(title_c));
-        if (p.placed) text_at(title_c, title, p.center, kLayer, 255, &b.color);
+        if (p.placed) text_at(title_c, title, p.center, kLayer, 255, &constants_.battle_pending_color);
     }
     // Buttons (TextButton, caption in the component's red embossed text, i_attack_mode_rollover on hover).
     auto button = [&](int32_t ci, const char* key, const char32_t* fallback) {
@@ -2150,20 +2150,7 @@ void GalacticHud::build(const GalacticHudFrame& f) {
     build_objectives(f);
     build_battle_prompt(f);
     build_screen_text(f);
-    // FIXPASS_GALACTIC §4.2 (capture C2): as Movie_tactical, the bone at the movie's bottom-left corner, 200 x 200.
-    if (movie_ >= 0 && f.advisor_page >= 0 && f.advisor_page < static_cast<int32_t>(kHudPageCount)) {
-        const auto mu = static_cast<uint32_t>(movie_);
-        const ComponentPlacement& p = layout_.placement(mu);
-        if (p.placed) {
-            const CommandBarComponent& c = (*table_)[mu];
-            const Vec2f sz = c.size.x > 0 && c.size.y > 0 ? c.size : Vec2f{200.0f, 200.0f};
-            Vec2f mn, mx;
-            advisor_movie_rect(p.center, f.advisor_offset, sz, mn, mx);  // #725 CB_Movie_Offset
-            add_movie_quad(dl_, layer_of(c, p), mn, mx, static_cast<uint16_t>(f.advisor_page), f.advisor_alpha,
-                           f.advisor_color);  // #734 CB_Movie_Color
-            stats_.advisor_movie = true;
-        }
-    }
+    stats_.advisor_movie = draw_advisor_movie(dl_, *table_, layout_, movie_, f.advisor, constants_.cb_movie_color);
     // Planet screen discs for drop picking.
     galactic_planet_screens(f, planet_px_);
     // The dragged pad's icon follows the cursor (Should_Render_At_Drag_Pos), topmost HUD layer.

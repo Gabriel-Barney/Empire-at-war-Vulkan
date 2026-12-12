@@ -292,6 +292,15 @@ struct HudConstants {
     float strategic_countdown_spacing = 0.05f;        // GUI_Strategic_Countdown_Timers_Screen_Spacing
 };
 HudConstants hud_constants_from(const data::XmlNode& game_constants_root);
+
+struct AdvisorMovieFrame {
+    int32_t page = -1;
+    bool alpha = true;
+    Vec2f offset{0.0f, 200.0f};  // #725 CB_Movie_Offset + Commandbar_Offset
+};
+
+bool draw_advisor_movie(HudDrawList& dl, const ComponentTable& table, const HudLayout& layout, int32_t component,
+                        const AdvisorMovieFrame& movie, Rgba8 tint);
 // "r g b [a]" / "r, g, b[, a]" bytes (alpha 255 when absent); false (out unchanged) with fewer than three numbers.
 bool parse_rgba8(std::string_view text, Rgba8& out);
 

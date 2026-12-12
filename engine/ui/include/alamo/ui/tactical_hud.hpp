@@ -367,11 +367,7 @@ struct TacticalHudFrame {
     // drawn by the shell drawer). Movie_tactical = an Icon, Size 200 x 200 with the bone at its bottom-left corner (capture
     // C2), showing the advisor *_LOOP Bink (a talking head, not a static image). Host feed: the image page holding the loop's current frame, only while an advisor loop
     // plays (-1 = none: the movie component stays hidden [M]), and Movies.xml Alpha (true: straight alpha, PrimAlpha).
-    int32_t advisor_page = -1;
-    bool advisor_alpha = true;
-    Vec2f advisor_offset{0.0f, 200.0f};  // #725 advisor_movie_offset (CB_Movie_Offset + Commandbar_Offset)
-    Rgba8 advisor_color{255, 255, 255, 255};  // #734 CB_Movie_Color (HudConstants::cb_movie_color)
-    int32_t build_buttons = 24;  // #698 the buy buttons filled at most (HudConstants::tactical_build_buttons)
+    AdvisorMovieFrame advisor;
     uint8_t faction_alt = 1;        // index into per-faction component lists (Blank_Texture_Name: 0 rebel, 1 empire) [port]
     bool shells_loaded = false;     // shell models drawn by alamo_ui_draw: no [port] 2D placeholder frames
     double time = 0.0;              // wall seconds (tooltip delay, blink, flash)
@@ -389,8 +385,6 @@ struct TacticalHudFrame {
     // [port] dot-ring stand-in; false: every ping draws the ring.
     bool radar_event_models = false;
     float ground_z = 0.0f;
-    bool radar_colorize_selected = true;          // GameConstants Radar_Colorize_Selected_Units
-    Rgba8 radar_selected_color{209, 255, 209, 255};
     // #1069 (the blip colour 0x35b4d0 [H]): an icon is tinted with its owner's colour; a neutral owner's is the neutral
     // faction's Color (FoC 100, 100, 100: grey), not the model's team colour. Null: no owner is neutral.
     std::function<bool(int32_t owner)> radar_neutral;
@@ -503,6 +497,7 @@ struct TacticalHudStats {
 class TacticalHud {
 public:
     // Tables must outlive the HUD. `text` may be null (keys shown as text).
+    void set_constants(const HudConstants& constants) { constants_ = constants; }
     void init(const ComponentTable& table, const TextureAtlas& atlas, FontCache& fonts, const TextDatabase* text = nullptr);
     void resize(uint32_t width, uint32_t height);
     // [port: Gabriel] DPI-style UI scale (hud_canvas.hpp; 1 = 100 %, 0 = the original fitted canvas): takes effect on the
@@ -609,6 +604,7 @@ private:
     Vec2f component_size(uint32_t component, const ComponentPlacement& p) const;
     std::vector<uint32_t> selection_ids() const;
 
+    HudConstants constants_;
     const ComponentTable* table_ = nullptr;
     const TextureAtlas* atlas_ = nullptr;
     FontCache* fonts_ = nullptr;
