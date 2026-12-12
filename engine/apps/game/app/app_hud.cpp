@@ -448,7 +448,7 @@ void App::build_tactical_hud() {
     hf.time = now_s_;
     hf.cursor_px = {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())};
     // Drag-select box: the world-owned left drag that OrderTranslator box-selects on release (same rect and threshold).
-    hf.drag_select = input_.button(ui::Button::Left).dragging && !setup_drag_;  // #1291 a setup drag is no box
+    hf.drag_select = input_.button(ui::Button::Left).dragging && !battle_router_.dragged();  // #1291 a setup drag is no box
     hf.drag_rect = input_.button(ui::Button::Left).drag;
     if (hf.drag_select) {  // #734 0x02ee40: the box colour; the fill's alpha flickers by 0..0.12 per update [port: per frame]
         ui::Rgba8 box = hud_consts_.neutral_ui_color;
@@ -790,63 +790,16 @@ void App::tactical_hover(ui::TacticalHudFrame& hf, std::vector<ui::HudUnit>& uni
     }
 }
 
-// HUD_GAPS §1.6: a world order while the cursor is on a reticle targets the reticle's ship with that hard point - an
-// attack carries ref2 = 1 + HardPointType (the sim's first targetable hard point of that type), a targeted ability its
-// target; both flash the reticle. An own / allied damaged hard point that is not being repaired takes a right click as
-// RepairHardpoint (command 45) when some unit of the local player's selection can repair hard points (HUD_GAPS §1.4:
-// CombatSystem::can_repair_hardpoints, DUMMY_STAR_BASE). Returns true when the orders were rewritten.
-bool App::reticle_orders(const ui::OrderContext& ctx, std::vector<commands::EventData>& cmds) {
-    const ui::ButtonState& rb = input_.button(ui::Button::Right);
-    const ui::ButtonState& lb = input_.button(ui::Button::Left);
-    const bool rclick = rb.click && !rb.in_double_press;  // the release after a double press is swallowed (spec §1.1)
-    if (!rclick && !lb.click) return false;
+// HUD_GAPS §1.6: sample only on a world click with a selection.
+std::optional<game::ReticleHit> App::battle_reticle(const ui::OrderContext& ctx) {
     const int32_t mx = input_.mouse_x(), my = input_.mouse_y();
-    if (routed_.hover_component >= 0 || ui_.gui.hit(mx, my) || orders_.selection().empty()) return false;
+    if (routed_.hover_component >= 0 || ui_.gui.hit(mx, my)) return std::nullopt;
     const int32_t r = ui::reticle_at(ui_.tactical_hud.canvas(), ctx.view, reticles_, hud_hardpoints_, static_cast<float>(mx),
                                      static_cast<float>(my), now_s_);
-    if (r < 0) return false;
+    if (r < 0) return std::nullopt;
     const ui::HudHardPoint& hp = hud_hardpoints_[static_cast<size_t>(r)];
     const HardPointRef ref = hud_hp_refs_[static_cast<size_t>(r)];
-    bool changed = false;
-    if (rclick && selection_can_repair() && !hp.enemy && hp.health < 1.0f && !hp.repairing) {
-        cmds.clear();
-        commands::EventData e(commands::EventType::RepairHardpoint);
-        e.set("object", ref.ship).set("hardpoint", ref.index).set("player", static_cast<uint32_t>(local_player()));
-        cmds.push_back(std::move(e));
-        ++reticle_orders_;
-        // mcx4 t13 (MCX4_T13_RE_ANSWERS "Faction.SFXEvent_HUD_Repairing", cursor action 0x41f70 [H]): the click that queues
-        // the repair plays the local faction's line, 2D, once.
-        audio_.faction_sfx("SFXEvent_HUD_Repairing");  // ledger: consumes Faction.SFXEvent_HUD_Repairing
-        return true;
-    }
-    for (commands::EventData& e : cmds) {
-        if (e.type() == commands::EventType::Attack) {
-            e.set("target", ref.ship).set("ref2", 1u + ref.kind);
-            changed = true;
-        } else if (e.type() == commands::EventType::TacticalSpecialAbility ||
-                   e.type() == commands::EventType::TacticalSpecialAbilityWithDummyTarget) {
-            e.set("target", ref.ship);
-            changed = true;
-        }
-    }
-    if (!changed && rclick && hp.enemy) {  // the translator saw no attack (cursor on the reticle, off the hull)
-        std::erase_if(cmds, [](const commands::EventData& e) {
-            using T = commands::EventType;
-            const T t = e.type();
-            return t == T::MoveToPosition || t == T::MoveToObject || t == T::MoveToPositionFacing || t == T::MoveToRay ||
-                   t == T::MoveToRayFacing || t == T::Facing;
-        });
-        commands::EventData a = commands::ev::attack(static_cast<commands::ObjectId>(ref.ship), {});
-        a.set("ref2", 1u + ref.kind);
-        a.set_queued(input_.shift());
-        cmds.push_back(std::move(a));
-        changed = true;
-    }
-    if (changed) {
-        hp_flash_[(static_cast<uint64_t>(ref.ship) << 8) | ref.index] = now_s_;
-        ++reticle_orders_;
-    }
-    return changed;
+    return game::ReticleHit{ref.ship, ref.index, ref.kind, hp.enemy, !hp.enemy && hp.health < 1.0f && !hp.repairing && selection_can_repair()};
 }
 
 // HUD_GAPS §1.4: OR of CombatSystem::can_repair_hardpoints over the local player's selected units.

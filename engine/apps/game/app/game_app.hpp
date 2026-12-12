@@ -43,7 +43,7 @@
 #include "alamo/game/mod_picker.hpp"
 #include "alamo/game/pick_mode.hpp"
 #include "alamo/game/tactical_targeting.hpp"
-#include "alamo/game/setup_drag.hpp"
+#include "alamo/game/battle_input.hpp"
 #include "alamo/vfs/mod_registry.hpp"  // vfs::ModCatalog: the mod picker's rows
 #include "alamo/game/planet_map.hpp"
 #include "alamo/game/galactic_hud_feed.hpp"
@@ -681,8 +681,7 @@ private:
     void focus_selection(bool frame_distance);
     double beacon_last_s_ = -1.0e30;   // wall time of the last beacon (BeaconPlaceDelay)
     float beacon_delay_s_ = 5.0f;      // GameConstants BeaconPlaceDelay (ms) / 1000
-    std::optional<game::SetupDrag> setup_drag_;      // #1291 the held land setup-phase drag (app_input)
-    bool setup_drag_valid_ = false;                  // #1291 its drop point is not fogged for the owner (0x3bd840)
+    game::BattleInput battle_router_;
     game::BattleOverlays battle_overlays_;
     uint64_t reinforce_invalid_clicks_ = 0, beacons_placed_ = 0, hotkey_abilities_ = 0;
     // P1 move acknowledgement (legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §2.3): GameConstants values by ui::AckEffect / ui::AckRadar index.
@@ -1222,7 +1221,7 @@ private:
     void build_tactical_hud();
     bool selection_can_repair() const;
     void tactical_hover(ui::TacticalHudFrame& hf, std::vector<ui::HudUnit>& units);
-    bool reticle_orders(const ui::OrderContext& ctx, std::vector<commands::EventData>& cmds);
+    std::optional<game::ReticleHit> battle_reticle(const ui::OrderContext& ctx);
     bool present_settled() const override;
     int32_t local_player() const override { return session_ ? session_->local_player() : 0; }
     // the session's galaxy / running tactical battle, nullptr without a session.
