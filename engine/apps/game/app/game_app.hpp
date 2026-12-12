@@ -651,8 +651,8 @@ private:
                                    bool skip_stations = false) const;
     void galactic_home();         // #295: the galactic Home key (0x3d2330)
     uint32_t home_planet_ = 0;    // its cached planet (HUD +0xf80), a planet object id; 0 = not found yet
+    game::SpaceAim space_aim(bool hotkey) const;
     void space_weapon_toggle(bool hotkey = false);
-    std::vector<render::JamBlob> ability_rings_;   // #1280 the land ability rings of the running ability pick
     bool bombing_run_ready() const;  // 0x312570's `ready`: controls not locked and the local run available
     // #718 the deathstar_switch press (0x2f4e90 -> 0x2f4f30 -> 0x42b8d0): once per battle (HUD +0x2040, reset with the battle).
     bool tsw_pressed_ = false;
@@ -683,7 +683,6 @@ private:
     void focus_selection(bool frame_distance);
     double beacon_last_s_ = -1.0e30;   // wall time of the last beacon (BeaconPlaceDelay)
     float beacon_delay_s_ = 5.0f;      // GameConstants BeaconPlaceDelay (ms) / 1000
-    std::optional<render::JamBlob> reinforce_blob_;  // the drop-point preview blob (green valid / red invalid)
     std::optional<game::SetupDrag> setup_drag_;      // #1291 the held land setup-phase drag (app_input)
     bool setup_drag_valid_ = false;                  // #1291 its drop point is not fogged for the owner (0x3bd840)
     uint32_t setup_tinted_ = 0;                      // #1281 the unit carrying the invalid-drag tint (0 none)

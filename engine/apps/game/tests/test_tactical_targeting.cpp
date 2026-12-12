@@ -234,9 +234,98 @@ void edges() {
     CHECK(!b.t.picks().any());
 }
 
+void ability_preview() {
+    Battle b;
+    auto& record = b.view.unit(5).records[5];
+    record.effective_radius = 25;
+    record.area_effect_decal_distance = 4;
+    b.faction.xml_fields = {{"Land_Ability_Targeting_Range_Overlay_Material_Name", "range"},
+                            {"Land_Area_Effect_Range_Overlay_Material_Name", "area"}};
+    game::TargetingQueries q;
+    q.position = [](alamo::objects::ObjectId id) -> std::optional<alamo::Vec3> {
+        if (id == 5) return alamo::Vec3{10, 20, 3};
+        return std::nullopt;
+    };
+    b.t.begin_ability(alamo::ui::HudAction(alamo::ui::hud_act::BeginAbilityTargeting{.ability_type = 5, .users = {5}}));
+    b.t.update_world(b.ctx(), at(13, 15), q);
+    const auto& rings = b.t.rings();
+    CHECK(rings.size() == 2);
+    if (rings.size() == 2) {
+        CHECK(rings[0].material == "range" && near(rings[0].center.x, 10) && near(rings[0].half_size, 25));
+        CHECK(rings[1].material == "area" && near(rings[1].center.x, 13) && near(rings[1].center.z, 5) && near(rings[1].half_size, 4));
+    }
+    b.t.pause();
+    CHECK(!b.t.picks().any() && b.t.rings().empty());
+}
+
+void drop_beacon_and_aim() {
+    Battle b;
+    auto ctx = b.ctx();
+    game::TargetingQueries q;
+    q.drop_ok = [](alamo::objects::ObjectId id, float x, float) { return id == 13 && x > 0; };
+    q.drop_half_size = [](uint32_t, float, float) { return 30.0f; };
+    b.view.player(kMe).reserves.push_back({13, 7});
+    b.faction.xml_fields.push_back({"Reinforcements_Shadow_Blob_Material_Name", "drop"});
+    auto& t = b.t;
+    auto update = [&](float x, PickClick click) { return t.update_world(ctx, at(x, 2, click), q); };
+    t.begin_drop(ctx, 13);
+    auto r = update(-1, PickClick::Confirm);
+    CHECK(r.drop_refused && r.click_used && r.commands.empty() && cues_are(r, {kNegative}));
+    CHECK(t.drop_blob() && t.drop_blob()->material == "drop" && near(t.drop_blob()->half_size, 30));
+    r = update(1, PickClick::Confirm);
+    CHECK(!t.picks().any() && !t.drop_blob() && r.dropped && r.commands.size() == 1);
+    if (!r.commands.empty()) {
+        CHECK(r.commands.front().u("unit") == 13);
+        CHECK(r.commands.front().type() == commands::EventType::Reinforce && near(r.commands.front().f("z"), 5));
+        CHECK(cues_are(r, {faction_cue("Reinforcements_Enroute_SFXEvent")}));
+    }
+    t.begin_drop(ctx, 13);
+    r = update(1, PickClick::Cancel);
+    CHECK(r.click_used && !t.picks().any() && cues_are(r, {faction_cue("Reinforcements_Cancelled_SFXEvent")}));
+    t.begin_drop(ctx, 13);
+    b.view.reinforce_refusals[13] = commands::RejectReason::QueueFull;
+    r = update(1, PickClick::Confirm);
+    CHECK(!t.picks().any() && !r.click_used && r.commands.empty() && r.cues.empty());
+
+    t.toggle_beacon(ctx, 4.999, 5.0f);
+    CHECK(!t.picks().any());
+    t.toggle_beacon(ctx, 5.0, 5.0f);
+    auto sky = at(1, 1, PickClick::Confirm);
+    sky.ray.dir.z = 0;
+    r = t.update_world(ctx, sky, q);
+    CHECK(!r.beacon && r.click_used && !t.picks().any());
+    t.toggle_beacon(ctx, 5.0, 5.0f);
+    r = update(1, PickClick::Cancel);
+    CHECK(!r.beacon && r.click_used && !t.picks().any());
+    t.toggle_beacon(ctx, 5.0, 5.0f);
+    r = update(7, PickClick::Confirm);
+    CHECK(r.beacon && near(r.beacon->x, 7) && near(r.beacon->y, 2) && !t.picks().any());
+
+    ctx.space = true;
+    b.view.player(kMe).special_weapons_allowed = true;
+    q.aim = [] { return game::SpaceAim{12, 1.0f, 2, false}; };
+    q.pick_target = [] { return 17u; };
+    q.can_target = [](auto, auto) { return false; };
+    t.toggle_aim(ctx, q.aim(), false);
+    r = update(1, PickClick::Confirm);
+    CHECK(r.click_used && r.commands.empty() && r.cues.empty() && t.picks().is(WorldPick::SpecialWeapon));
+    q.can_target = [](auto source, auto target) { return source == 12 && target == 17; };
+    r = update(1, PickClick::Confirm);
+    CHECK(!t.picks().any() && r.commands.size() == 1 && r.commands.front().type() == commands::EventType::SpecialWeaponFire);
+    if (!r.commands.empty()) {
+        CHECK(r.commands.front().u("weapon") == 12 && r.commands.front().u("target") == 17);
+        CHECK(r.commands.front().u("player") == kMe && r.commands.front().u("at_position") == 0);
+    }
+    t.toggle_aim(ctx, q.aim(), false);
+    r = update(1, PickClick::Cancel);
+    CHECK(!r.click_used && r.commands.empty() && !t.picks().any());
+}
+
 }  // namespace
 
 int main() {
+    ability_preview();
+    drop_beacon_and_aim();
     bombing_run_confirm_refuse();
     bombardment_confirm();
     cancel();

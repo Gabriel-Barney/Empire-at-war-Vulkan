@@ -6,7 +6,7 @@
 #include <cstdio>
 #include <vector>
 
-#include "alamo/game/pick_mode.hpp"
+#include "alamo/game/tactical_targeting.hpp"
 #include "alamo/test/support.hpp"
 
 using ::alamo::test::g_fail;
@@ -137,46 +137,44 @@ void ability() {
     ctx.trees = &trees;
     const uint8_t L = ui::button_bit(ui::Button::Left), R = ui::button_bit(ui::Button::Right);
     ui::Bindings keys;
-    auto click = [&](game::WorldPicks& w, ui::InputState& in, int32_t x, int32_t y, uint8_t bit, double t, std::vector<ui::UiOrder>& out) {
+    auto click = [&](game::TacticalTargeting& w, ui::InputState& in, int32_t x, int32_t y, uint8_t bit, double t, std::vector<alamo::commands::EventData>& out) {
         in.update(mouse_frame(x, y, bit, bit, 0, t));
-        const bool a = w.update_ability(in, keys, ctx, out);
+        const bool a = w.update_ability(in, keys, ctx, false, out);
         in.update(mouse_frame(x, y, 0, 0, bit, t + 0.05));
-        const bool b = w.update_ability(in, keys, ctx, out);
+        const bool b = w.update_ability(in, keys, ctx, false, out);
         return a && b;
     };
     {  // left click on the object: command 40, the pick ends
-        game::WorldPicks w;
+        game::TacticalTargeting w;
         ui::InputState in;
-        start(w, WorldPick::Ability);
-        std::vector<ui::UiOrder> out;
+        w.begin_ability(ability_action(30));
+        std::vector<alamo::commands::EventData> out;
         CHECK(click(w, in, 400, 300, L, 1.0, out));
-        CHECK(out.size() == 1 && out[0].event == alamo::commands::ev::ability({5}, 30, 77) && !w.any());
+        CHECK(out.size() == 1 && out[0] == alamo::commands::ev::ability({5}, 30, 77) && !w.picks().any());
     }
     {  // left click on empty space: the object pick keeps waiting
-        game::WorldPicks w;
+        game::TacticalTargeting w;
         ui::InputState in;
-        start(w, WorldPick::Ability);
-        std::vector<ui::UiOrder> out;
+        w.begin_ability(ability_action(30));
+        std::vector<alamo::commands::EventData> out;
         CHECK(click(w, in, 5, 5, L, 1.0, out));
-        CHECK(out.empty() && w.is(WorldPick::Ability));
+        CHECK(out.empty() && w.picks().is(WorldPick::Ability));
     }
     {  // right click: cancelled, nothing sent
-        game::WorldPicks w;
+        game::TacticalTargeting w;
         ui::InputState in;
-        start(w, WorldPick::Ability);
-        std::vector<ui::UiOrder> out;
+        w.begin_ability(ability_action(30));
+        std::vector<alamo::commands::EventData> out;
         CHECK(click(w, in, 400, 300, R, 1.0, out));
-        CHECK(out.empty() && !w.any() && w.ability().cancelled() == 1);
+        CHECK(out.empty() && !w.picks().any() && w.picks().ability().cancelled() == 1);
     }
-    {  // cancel by the host: the pause menu ends it, as does end(Ability)
-        game::WorldPicks w;
-        start(w, WorldPick::Ability);
+    {  // cancel by the host: the pause menu ends it, as does a modal dialog
+        game::TacticalTargeting w;
+        w.begin_ability(ability_action(30));
         w.pause();
-        CHECK(!w.any());
-        start(w, WorldPick::Ability);
-        CHECK(w.end(WorldPick::Ability) && !w.any());
+        CHECK(!w.picks().any());
         ui::InputState in;
-        std::vector<ui::UiOrder> out;
+        std::vector<alamo::commands::EventData> out;
         CHECK(!click(w, in, 400, 300, L, 2.0, out) && out.empty());  // not running: the world input is not taken
     }
 }

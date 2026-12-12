@@ -3,6 +3,10 @@
 // battle read view, then submits what comes back; the pick rules live here. It grows from the world picks of #804
 // (pick_mode.hpp, kept as the one-pick-at-a-time state underneath).
 //
+// #1512 update_world routes one world click. A drop or beacon consumes either button, while a strike or
+// space aim lets a right cancel through to orders. Drop availability is rechecked even while world input
+// is blocked. The mode supplies point tests and the host applies sounds, commands and radar events.
+//
 // The land strike picks (cu9g t03, HUD_GAPS §9.4 - §9.6; #717):
 //   begin     the strike's toggle (b_special_weapon / hotkey 22 for the bombing run 0x2e7950, pb_switch for the
 //             bombardment 0x2e7bc0): off -> on ends the running pick silently and plays the striking type's
@@ -35,6 +39,7 @@
 #include "alamo/commands/command.hpp"
 #include "alamo/core/galaxy.hpp"
 #include "alamo/game/pick_mode.hpp"
+#include "alamo/ui/hud_buttons.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/tactical/geometry.hpp"
 
@@ -85,18 +90,54 @@ struct TargetingInput {
     bool world_blocked = false;                         // a linked battle's input block: no world input this frame
 };
 
+struct SpaceAim {
+    objects::ObjectId id = objects::kNoObjectId;
+    float ready = 0;
+    int32_t pointer = 0;
+    bool station = false;
+};
+
+// Queries requiring the live tactical mode, cursor hit test or game data. Called only for the active pick.
+struct TargetingQueries {
+    std::function<std::optional<Vec3>(objects::ObjectId)> position;
+    std::function<SpaceAim()> aim;
+    std::function<uint32_t()> pick_target;
+    std::function<bool(objects::ObjectId, objects::ObjectId)> can_target;
+    std::function<bool(objects::ObjectId, float, float)> drop_ok;
+    std::function<float(uint32_t, float, float)> drop_half_size;
+    std::function<bool(uint32_t)> has_move_sfx;
+    ui::Rgba8 good{}, bad{};
+};
+
 // What the host does after a call.
 struct TargetingResult {
     std::vector<commands::EventData> commands;  // submit in order
     std::vector<TargetingCue> cues;             // play in order
-    bool click_used = false;                    // the frame's left click went to a pick (no order, no drag box)
+    bool click_used = false;  // right cancellation also consumes the click for a drop or beacon
+    bool placement_click = false;  // suppress reticle orders and sell/palette actions
+    bool dropped = false, drop_refused = false;
+    std::optional<Vec3> beacon;
 };
 
 class TacticalTargeting {
 public:
-    // The pick state (#804). The picks not yet moved into the module still begin, click and end through it.
+    // Read-only state for the host HUD and cursor.
     const WorldPicks& picks() const { return picks_; }
-    WorldPicks& picks() { return picks_; }
+    void begin_ability(const ui::HudAction& action) { picks_.begin_ability(action); }
+    void pause() {
+        picks_.pause();
+        rings_.clear();
+    }
+    bool update_ability(const ui::InputState& input, const ui::Bindings& keys, const ui::OrderContext& orders,
+                        bool blocked, std::vector<commands::EventData>& commands);
+    const std::vector<TargetBlob>& rings() const { return rings_; }
+
+    TargetingResult begin_drop(const TargetingContext& ctx, uint32_t unit);
+    static bool beacon_ready(double elapsed, float delay) { return elapsed >= static_cast<double>(delay); }
+    TargetingResult toggle_beacon(const TargetingContext& ctx, double elapsed, float delay);
+    void toggle_aim(const TargetingContext& ctx, SpaceAim aim, bool hotkey);
+    TargetingResult update_world(const TargetingContext& ctx, const TargetingInput& in, const TargetingQueries& q);
+    const std::optional<TargetBlob>& drop_blob() const { return drop_blob_; }
 
     // A strike's toggle (`strike` = BombingRun or Bombardment; anything else does nothing).
     TargetingResult toggle_strike(WorldPick strike, const TargetingContext& ctx);
@@ -112,6 +153,10 @@ public:
     const std::optional<TargetBlob>& strike_blob() const { return strike_blob_; }
 
 private:
+    TargetingResult update_drop(const TargetingContext& ctx, const TargetingInput& in, const TargetingQueries& q);
+    void preview_ability(const TargetingContext& ctx, const TargetingInput& in, const TargetingQueries& q);
+    std::vector<TargetBlob> rings_;
+    std::optional<TargetBlob> drop_blob_;
     WorldPicks picks_;
     std::optional<TargetBlob> strike_blob_;
 };
