@@ -461,6 +461,8 @@ void test_empty_pads_foreign_orbit() {
         e.build(fleets, local);
         CHECK(!e.hidden("q1_0001"));                      // the filled pad stays
         CHECK(e.hidden("q1_0002") == !local);             // pane 0's empty pads: only in the own-orbit layout
+        CHECK(e.hud.buttons().find_state(static_cast<uint32_t>(e.id("q3_0003")))->no_blank);
+        CHECK(!e.hud.buttons().find_state(static_cast<uint32_t>(e.id("q3_0000")))->no_blank);  // pathfinder
         CHECK(e.hidden("q1_0003") == !local);
         CHECK(!e.hidden("q2_0002") && !e.hidden("q3_0001") && !e.hidden("q3_0003"));  // panes 1 and 2: always while dragging
     }
