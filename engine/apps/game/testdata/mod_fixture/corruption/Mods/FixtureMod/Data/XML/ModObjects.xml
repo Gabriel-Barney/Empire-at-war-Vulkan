@@ -3,6 +3,8 @@
   <SpaceUnit Name="Mod_Corvette">
     <Affiliation>Mod_Alliance</Affiliation>
     <Space_Model_Name>Mod_Corvette.alo</Space_Model_Name>
+    <!-- the fixture corvette, a plain comment -->
+    <!-- Workaround: the engine ignores a health below 200 (audit fixture, quirk comment) -->
     <Tactical_Health>250</Tactical_Health>
     <Build_Cost_Credits>400</Build_Cost_Credits>
     <Ignore_For_Reoptimization>Yes</Ignore_For_Reoptimization>

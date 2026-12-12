@@ -64,13 +64,15 @@ ModCheckReport check_mod_data(const std::string& root, const std::vector<std::st
         return r;
     }
     // The checks below read what loaded; a throw in one is reported as that check's error, the others still run.
-    const auto guarded = [&](const char* what, auto&& fn) {
+    // A throw is recorded as "<check>: exception: <what>" in `errors`; the other checks still run.
+    const auto guarded_into = [](std::vector<std::string>& errors, const char* what, auto&& fn) {
         try {
             fn();
         } catch (const std::exception& e) {
-            r.check_errors.push_back(std::string(what) + ": exception: " + e.what());
+            errors.push_back(std::string(what) + ": exception: " + e.what());
         }
     };
+    const auto guarded = [&](const char* what, auto&& fn) { guarded_into(r.check_errors, what, fn); };
     guarded("content", [&] { count_content(d, r); });
     if (options.campaigns) guarded("campaigns", [&] { check_campaigns(d, r); });
     if (options.files) guarded("files", [&] { check_files(d, r); });
@@ -83,13 +85,7 @@ ModCheckReport check_mod_data(const std::string& root, const std::vector<std::st
     if (options.files) guarded("base-EaW heuristic", [&] { check_base_eaw_suspect(d, r); });
     if (options.compat) {  // report version 4 (after the checks it reads)
         // A throw here is not a load error (version 4 never changes errors / warnings): grade.check_errors, G3 stays open.
-        const auto compat_guarded = [&](const char* what, auto&& fn) {
-            try {
-                fn();
-            } catch (const std::exception& e) {
-                r.grade.check_errors.push_back(std::string(what) + ": exception: " + e.what());
-            }
-        };
+        const auto compat_guarded = [&](const char* what, auto&& fn) { guarded_into(r.grade.check_errors, what, fn); };
         compat_guarded("honour gaps", [&] { check_honour_gaps(d, r); });
         compat_guarded("story", [&] { check_story(d, r); });
         compat_guarded("token coverage", [&] { check_token_coverage(d, r); });
@@ -100,6 +96,8 @@ ModCheckReport check_mod_data(const std::string& root, const std::vector<std::st
                 ao.cache_dir = options.asset_cache_dir;
                 r.assets = audit_mod_assets(*d.vfs, ao);
             });
+        // the audit keeps its own error list: an audit family that throws does not hold G3 open.
+        if (options.audit) guarded_into(r.audit.check_errors, "quirk comments", [&] { check_quirk_comments(d, r); });
         retail_equivalent_from_checks(r);
         compat_issues_and_grade(r, d.vfs, d.vfs_issues);
         loader_issues(d, r);  // ums4 t07

@@ -52,6 +52,7 @@ add_library(alamo_game_core STATIC
   src/mod_check_honour_gaps.cpp
   src/mod_check_story.cpp
   src/mod_check_tokens.cpp
+  src/mod_check_quirks.cpp
   src/mod_check_grade.cpp
   src/mod_report_text.cpp
   src/mod_report_json.cpp     # every JSON document alamo_mod_check writes, one writer
@@ -375,6 +376,12 @@ if(ALAMO_GOLDEN_PYTHON)
            COMMAND ${ALAMO_GOLDEN_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/modcorpus/test_corpus.py
                    --bin $<TARGET_FILE_DIR:alamo_mod_check> --work ${CMAKE_CURRENT_BINARY_DIR}/modcorpus_tests)
   set_tests_properties(alamo_modcorpus_tests PROPERTIES TIMEOUT 300)
+  # the mod audit (tools/modaudit, docs/MODS.md "Audit"): its ranking on a canned report, then mod_fixture end to end.
+  add_test(NAME alamo_modaudit_tests
+           COMMAND ${ALAMO_GOLDEN_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/modaudit/run_audit.py --selftest
+                   --mod-check $<TARGET_FILE:alamo_mod_check> --fixture ${CMAKE_CURRENT_SOURCE_DIR}/testdata/mod_fixture
+                   --out ${CMAKE_CURRENT_BINARY_DIR}/modaudit_tests)
+  set_tests_properties(alamo_modaudit_tests PROPERTIES TIMEOUT 120)
 endif()
 
 # the mod picker's data side (mod_picker.hpp) on the same read-only fixture (the rows are catalog rows).

@@ -11,6 +11,7 @@
 //   honour gaps    mod_check_honour_gaps.cpp    honour_gaps
 //   story          mod_check_story.cpp          story, retail_equivalent
 //   token coverage mod_check_tokens.cpp         token_coverage, retail_equivalent
+//   quirk comments mod_check_quirks.cpp         audit.quirk_comments, audit.files_scanned
 //   grade          mod_check_grade.cpp          retail_equivalent, issues, grade (and loader_diagnostic_file, public)
 // The reports: mod_report_text.cpp (format_mod_report), mod_report_json.cpp (every JSON document, one writer).
 #pragma once
@@ -83,6 +84,7 @@ void check_base_eaw_suspect(const GameData& d, ModCheckReport& r);             /
 void check_honour_gaps(const GameData& d, ModCheckReport& r);                  // honour gaps
 void check_story(const GameData& d, ModCheckReport& r);                        // story
 void check_token_coverage(const GameData& d, ModCheckReport& r);               // token coverage
+void check_quirk_comments(const GameData& d, ModCheckReport& r);               // audit: quirk comments
 void retail_equivalent_from_checks(ModCheckReport& r);                         // grade
 void compat_issues_and_grade(ModCheckReport& r, const vfs::Vfs* v, const alamo::IssueSink& vfs_issues);  // grade
 void loader_issues(const GameData& d, ModCheckReport& r);                      // grade

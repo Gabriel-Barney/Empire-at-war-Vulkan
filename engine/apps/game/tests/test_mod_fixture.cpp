@@ -125,6 +125,16 @@ void test_mod(const std::string& foc) {
                            [](const alamo::game::HonourGap& g) { return g.tag == "Fires_Forward" || g.tag == "Ignore_For_Reoptimization"; }));
         CHECK(!r.grade.g3_static && !r.grade.blocking.empty());
         CHECK(r.issues.find(alamo::IssueKind::HonourGap, "GameObjectType.Walker_Acceleration_Magic_Number", gap != r.honour_gaps.end() ? gap->first_file : "") != nullptr);
+        // the audit's quirk comments (docs/MODS.md "Audit"): the two the mod's files carry, not its plain comment and not
+        // the base game's.
+        CHECK(r.audit.ran && r.audit.quirk_comments.size() == 2);
+        if (r.audit.quirk_comments.size() == 2) {
+            const auto& in_lua = r.audit.quirk_comments[0];
+            const auto& in_xml = r.audit.quirk_comments[1];
+            CHECK(icontains(in_lua.file, "Mod_Story.lua") && in_lua.line == 2 && in_lua.kind == "constraint" && in_lua.phrase == "must be");
+            CHECK(icontains(in_xml.file, "ModObjects.xml") && in_xml.line == 7 && in_xml.kind == "workaround");
+        }
+        CHECK(contains(js, "\"audit\": {") && contains(js, "\"kind\": \"workaround\""));
         CHECK(contains(js, "\"result\": \"ok\""));
         CHECK(contains(js, "\"errors\": 0"));
         CHECK(contains(js, "\"added\": 5"));

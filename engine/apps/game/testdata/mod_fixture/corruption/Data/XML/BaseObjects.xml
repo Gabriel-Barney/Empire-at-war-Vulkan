@@ -1,4 +1,5 @@
 <BaseObjects>
+  <!-- hardcoded in the base game: not the mod's comment, so the audit leaves it out -->
   <Planet Name="Base_Alpha"><Galactic_Position>0, 0, 0</Galactic_Position></Planet>
   <Planet Name="Base_Beta"><Galactic_Position>100, 0, 0</Galactic_Position></Planet>
   <SpaceUnit Name="Base_Frigate">

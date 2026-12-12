@@ -58,7 +58,7 @@ int usage() {
     std::fprintf(stderr,
                  "usage: alamo_mod_check [--game DIR] [MODPATH=..] [STEAMMOD=..] [FALLBACKPATH=..] [--out FILE] [--json FILE|-]\n"
                  "                       [--verbose] [--no-campaigns] [--no-lua] [--no-lua-run] [--no-files] [--no-xml-tags]\n"
-                 "                       [--no-submod] [--no-shaders] [--no-dxc] [--no-fx-prebuild] [--no-assets] [--strict]\n"
+                 "                       [--no-submod] [--no-shaders] [--no-dxc] [--no-fx-prebuild] [--no-assets] [--no-audit] [--strict]\n"
                  "                       [--corpus-cache DIR] [--resolve | --resolve-only] [--list-mods]\n"
                  "                       [--list | --conflicts] [--mod-dir DIR] [--no-hash]\n");
     return 2;
@@ -130,6 +130,7 @@ int main(int raw_argc, char** raw_argv) {
         else if (a == "--no-dxc") opt.shader_compile = false;
         else if (a == "--no-fx-prebuild") opt.fx_prebuild = false;
         else if (a == "--no-assets") opt.assets = false;
+        else if (a == "--no-audit") opt.audit = false;
         else if (a == "--strict") opt.strict = true;
         else if (a == "--corpus-cache" && i + 1 < argc) opt.asset_cache_dir = argv[++i];
         else if (a.find('=') != std::string::npos) args.push_back(a);  // MODPATH= etc.

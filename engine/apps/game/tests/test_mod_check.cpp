@@ -12,6 +12,7 @@
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/mod_check.hpp"
 #include "../src/mod_check_detail.hpp"  // check_token_coverage (#692)
+#include "alamo/test/meg_fixture.hpp"
 #include "alamo/test/support.hpp"
 
 namespace fs = std::filesystem;
@@ -396,6 +397,64 @@ void test_shipped_data() {
     if (r.error_count()) std::fputs(alamo::game::format_mod_report(r).c_str(), stdout);
 }
 
+// The audit's quirk comments (docs/MODS.md "Audit"): only the mod's own XML and Lua, loose or in a MEG the mod mounts; a
+// comment is found by its phrase on word boundaries, wherever the file's strings and commented-out markup leave it.
+void test_quirk_comments() {
+    const fs::path root = fs::temp_directory_path() / "alamo_game_mod_check_quirks";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const fs::path foc = root / "corruption", mod = root / "Mods" / "Quirks";
+    write_base(foc);
+    write_file(foc / "Data/XML/BaseNotes.xml", "<Notes><!-- engine bug: the base game's own note --></Notes>\n");
+    write_file(mod / "Data/XML/Notes.xml",
+               "<Notes>\n"
+               "<!-- an ordinary note about shacks and debugging -->\n"
+               "<!-- <Old_Tag>hack</Old_Tag> -->\n"
+               "<A>1</A> <!-- Must be 1,\n"
+               "     or the game crashes -->\n"
+               "</Notes>\n");
+    write_file(mod / "Data/Scripts/Story/Notes.lua",
+               "local a = \"-- hack inside a string\"\n"
+               "local b = [[ -- workaround inside a long string ]]\n"
+               "-- plain remark\n"
+               "\n"
+               "-- This is needed as a\n"
+               "-- work\n"
+               "-- around for the engine.\n"
+               "local c = 1 --[[ block: hardcoded\n"
+               "in the exe ]] local d = 2\n");
+    // a file the mod replaces: the comment the base game's copy already has is not the mod's.
+    write_file(foc / "Data/XML/Shared.xml", "<S><!-- a hack the base game ships --></S>\n");
+    write_file(mod / "Data/XML/Shared.xml", "<S><!-- a hack the base game ships -->\n<!-- a hack the mod adds --></S>\n");
+    write_file(mod / "Data/MegaFiles.xml", "<Mega_Files><File>Data\\Packed.meg</File></Mega_Files>\n");
+    alamo::test::write_meg(mod / "Data/Packed.meg", {{"DATA\\XML\\PACKED.XML", "<P>\n\n<!-- desync if changed -->\n</P>\n"},
+                                                     {"DATA\\ART\\NOTE.TXT", "-- hack"}});
+    const ModCheckReport r = alamo::game::check_mod_data(foc.string(), {"MODPATH=" + mod.string()});
+    CHECK(r.loaded && r.audit.ran && r.audit.files_scanned == 5);  // MegaFiles.xml, Notes.xml, Shared.xml, Notes.lua, PACKED.XML
+    const auto& q = r.audit.quirk_comments;
+    CHECK(q.size() == 5);
+    if (q.size() == 5) {
+        CHECK(q[0].file == "DATA\\SCRIPTS\\STORY\\NOTES.LUA" && q[0].line == 6 && q[0].kind == "workaround" && q[0].phrase == "work around");
+        CHECK(q[0].text == "This is needed as a work around for the engine.");
+        CHECK(q[1].file == q[0].file && q[1].line == 8 && q[1].kind == "hardcoded" && q[1].text == "block: hardcoded in the exe");
+        CHECK(q[2].file == "DATA\\XML\\NOTES.XML" && q[2].line == 5 && q[2].kind == "failure" && q[2].phrase == "crashes");
+        CHECK(q[3].file == "DATA\\XML\\PACKED.XML" && q[3].line == 3 && q[3].phrase == "desync");
+        CHECK(q[4].file == "DATA\\XML\\SHARED.XML" && q[4].line == 2 && q[4].text == "a hack the mod adds");
+    }
+    const size_t errors = r.error_count(), warnings = r.warning_count();
+    const std::string js = alamo::game::format_mod_report_json(r);
+    CHECK(js.find("\"audit\": {") != std::string::npos && js.find("\"phrase\": \"desync\"") != std::string::npos);
+    CHECK(alamo::game::format_mod_report(r).find("== audit (info): 5 quirk comments in 5 mod files") != std::string::npos);
+
+    alamo::game::ModCheckOptions off;
+    off.audit = false;
+    const ModCheckReport none = alamo::game::check_mod_data(foc.string(), {"MODPATH=" + mod.string()}, off);
+    CHECK(!none.audit.ran && none.audit.quirk_comments.empty());
+    CHECK(none.error_count() == errors && none.warning_count() == warnings && none.grade.grade == r.grade.grade);  // diagnostics only
+    CHECK(!alamo::game::check_mod_data(foc.string(), {}).audit.ran);  // no mod mounted: nothing to audit
+    fs::remove_all(root, ec);
+}
+
 // #692: token coverage. AverageStarbase / AverageGroundbase / IsBuilding are evaluated (no token_missing), and
 // Location.Force, which retail's location evaluators do not register, is retail-equivalent rather than a port gap.
 void test_token_coverage_location_leaf() {
@@ -427,6 +486,7 @@ void test_token_coverage_location_leaf() {
 int main() {
     test_token_coverage_location_leaf();
     test_fake_install();
+    test_quirk_comments();
     test_shipped_data();
     std::printf(g_fail ? "alamo_game_mod_check_tests: %d FAILED\n" : "alamo_game_mod_check_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;

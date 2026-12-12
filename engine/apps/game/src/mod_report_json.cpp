@@ -875,6 +875,30 @@ std::string format_mod_report_json(const ModCheckReport& r) {
         j.close('}');
     }
     j.close(']');
+    // the audit families (docs/MODS.md "Audit"): diagnostics, never an error, a warning or part of the grade.
+    j.key("audit");
+    j.open('{');
+    j.key("ran");
+    j.boolean(r.audit.ran);
+    count(j, "files_scanned", r.audit.files_scanned);
+    j.key("quirk_comments");
+    j.open('[');
+    for (const QuirkComment& q : r.audit.quirk_comments) {
+        j.open('{');
+        j.key("file");
+        j.str(q.file);
+        count(j, "line", q.line);
+        j.key("kind");
+        j.str(q.kind);
+        j.key("phrase");
+        j.str(q.phrase);
+        j.key("text");
+        j.str(q.text);
+        j.close('}');
+    }
+    j.close(']');
+    j.strings("check_errors", r.audit.check_errors);
+    j.close('}');
     j.close('}');
     j.out.push_back('\n');
     return std::move(j.out);
