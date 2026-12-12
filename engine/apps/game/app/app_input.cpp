@@ -392,38 +392,12 @@ void App::post_tick() {
                     win_banner_color_ = won ? hud_consts_.win_message_color : hud_consts_.lose_message_color;  // ledger: consumes GameConstants.Lose_Message_Color
                 }
             }
-            {  // mcx4 t15 (MCX4_PRES_RE_ANSWERS_2 Q7): object light effects - the ability's owner / target effect at its
-               // activation (0x48e4d0 / 0x48e880) and the shield hit flash (0x549ac0, a hit the shields absorbed).
-                const auto to_pulse = [](const tactical::abilities::LightEffectDesc& l) {
-                    render::LightPulse p;
-                    p.type = l.type;
-                    std::copy(l.color, l.color + 3, p.c1);
-                    std::copy(l.color2, l.color2 + 3, p.c2);
-                    p.duration = l.duration;
-                    p.pulses = l.pulses;
-                    return p;
-                };
-                const sim::LiveBattleReadView rv(*b);
-                for (const tactical::abilities::AbilityActivation& a : rv.ability_activations()) {
-                    if (a.serial <= pulse_activation_seen_) continue;
-                    pulse_activation_seen_ = a.serial;
-                    const tactical::abilities::SpecialAbilityDesc* d = rv.special_desc(a.special);
-                    if (!d) continue;
-                    bview_.start_light_pulse(static_cast<uint32_t>(a.id), to_pulse(d->owner_light), now_s_);
-                    if (a.target != tactical::abilities::kNoObject)
-                        bview_.start_light_pulse(static_cast<uint32_t>(a.target), to_pulse(d->target_light), now_s_);
-                }
-                for (const tactical::combat::DamageEvent& dmg : rv.damage_events())
-                    if (dmg.absorbed > 0.0f && dmg.hardpoint != tactical::combat::kHardpointBaseShieldDome) {
-                        render::LightPulse p;
-                        p.type = 1;  // Color_Flash
-                        std::copy(bview_.shield_flash_color(), bview_.shield_flash_color() + 3, p.c1);
-                        p.duration = bview_.shield_flash_duration();
-                        bview_.start_light_pulse(static_cast<uint32_t>(dmg.victim), p, now_s_);
-                    }
+            {
+                const sim::LiveBattleReadView overlay_view(*b);
+                battle_overlays_.effects(overlay_view, now_s_);
+                if (!bview_.space()) battle_overlays_.ground_tints(overlay_view, bview_.frame().objects, hud_consts_, now_s_);
             }
             bview_.bombard_tick(b->records().bombard_flashes());  // #314 the bombardment lights, once per tick
-            step_ground_tints(*b);                                 // #731 the SurfaceFX ground tints, once per tick
             for (const sim::TacticalBattle::BountyPaid& e : b->records().bounties_paid()) {  // #664 0x392600: the local player's only
                 if (e.player != local_player()) continue;
                 char n[16];
@@ -613,7 +587,7 @@ commands::SubmitResult App::submit(commands::EventData ev, bool voice) {
     // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q10, click path 0x37250): the selected objects flash (rapid GUI flash). [port] every
     // local Select order in battle (click, double click, box); retail's box path was not traced.
     if (ev.type() == commands::EventType::Select && screen() == Screen::Battle)
-        for (const uint32_t id : ev.ids("ids")) bview_.rapid_flash(id, now_s_);
+        for (const uint32_t id : ev.ids("ids")) battle_overlays_.rapid_flash(id, now_s_);
     const std::string name(ev.def().name);
     std::string detail;  // galactic moves: which fleet / planet / player (the reason alone hid the playtest failure)
     if (ev.type() == commands::EventType::MoveObjectToObject)
@@ -1235,8 +1209,6 @@ void App::battle_input() {
         ++beacons_placed_;
     }
     const bool drop_click = pick_result.placement_click;
-    // Int-final / #727: the space reinforcement overlay (R5 fog palette 3, space_reinforce_overlay_now).
-    bview_.set_space_reinforcement_overlay(bview_.space() && space_reinforce_overlay_now());
     // Targeted-ability pick (TargetingController, before the order translator: a frame whose click it used is not an
     // order). The click becomes the ability command through the command stream (legacy docs/re/UI.md §4.1; cmds -> route_commands).
     const bool targeted = targeting_.update_ability(target_input_, ui_.bindings, ctx, drop_click || world_blocked, cmds);
@@ -1319,20 +1291,7 @@ void App::battle_input() {
             }
             if (setup_drag_ && !lb.down) setup_drag_.reset();
         }
-        // #1281 the invalid-drag tint (0x3bd840 / 0x3bded0; 0x3bf660 clears it at the drag's end) [port: on the unit where
-        // it stands, as the drag has no preview]
-        const game::SetupTintStep ts = game::setup_drag_tint(setup_tinted_, setup_drag_ ? setup_drag_->unit : 0u, setup_drag_valid_);
-        if (ts.clear) bview_.clear_light_pulse(ts.clear);
-        if (ts.start) {
-            render::LightPulse p;
-            p.type = 1;  // Color_Flash
-            p.c1[0] = hud_consts_.setup_invalid_drag_color.r / 255.0f;
-            p.c1[1] = hud_consts_.setup_invalid_drag_color.g / 255.0f;
-            p.c1[2] = hud_consts_.setup_invalid_drag_color.b / 255.0f;
-            p.duration = game::kSetupTintDuration;
-            bview_.set_light_pulse(ts.start, p, now_s_);
-        }
-        setup_tinted_ = ts.tinted;
+        battle_overlays_.setup_tint(setup_drag_ ? setup_drag_->unit : 0u, setup_drag_valid_, hud_consts_, now_s_);
     }
     bool order_input = !drop_click && !targeted && !world_blocked && !pick_result.click_used && !targeting_.picks().holds_orders() &&
                        !setup_drag_held;
@@ -1836,48 +1795,6 @@ void App::galactic_home() {
     const Vec3 c = g->planets()[pi].position;
     gview_.camera().set_look_at({c.x, c.y, 0.0f});
     selected_planet_ = home_planet_;  // 0x3de570(hud, planet, 0)
-}
-
-// #731 the ground colour tints (ui::ground_tint_step; SurfaceFXBehavior step 0x5ee820 -> 0x5f0330 [H]): every unit whose
-// type names SurfaceFX, each tick. Land only (the surface lookup is 0 in space).
-void App::step_ground_tints(const sim::TacticalBattle& b) {
-    if (bview_.space()) return;
-    if (surface_fx_types_.size() != data_.types.size()) {
-        surface_fx_types_.assign(data_.types.size(), 0);
-        for (size_t t = 0; t < data_.types.size(); ++t)
-            surface_fx_types_[t] = ascii_trim(data_.types.get_string(static_cast<objects::TypeIndex>(t), "SurfaceFX_Name")).empty() ? 0 : 1;
-    }
-    const auto tint_of = [this](ui::GroundTint t) -> const ui::Rgba8* {
-        switch (t) {
-            case ui::GroundTint::Good: return &hud_consts_.good_ground_tint;
-            case ui::GroundTint::High: return &hud_consts_.high_ground_tint;
-            case ui::GroundTint::Slow: return &hud_consts_.slow_ground_tint;
-            case ui::GroundTint::Lava: return &hud_consts_.lava_ground_tint;
-            case ui::GroundTint::Infantry: return &hud_consts_.infantry_ground_tint;
-            default: return nullptr;
-        }
-    };
-    const sim::LiveBattleReadView rv(b);
-    for (const render::SnapshotObject& o : bview_.frame().objects) {
-        if (o.type >= surface_fx_types_.size() || !surface_fx_types_[o.type] || (o.flags & render::kSnapDying)) continue;
-        const auto id = static_cast<uint32_t>(o.id);
-        const sim::BattleReadView::UnitHudStatus s = rv.unit_hud_status(static_cast<objects::ObjectId>(o.id));
-        // the status icon's branch test (surface_status_icon): it changed the string, and on infantry ground it set one
-        const bool set = !s.surface_icon_keep && (s.surface == 16 ? !s.surface_icon.empty() : ui::ground_tint_of(s.surface) != ui::GroundTint::None);
-        const auto it = tint_surface_.try_emplace(id, 0u).first;
-        const ui::GroundTintAction a = ui::ground_tint_step(it->second, s.surface, set, bview_.light_pulse_type(id, now_s_));
-        it->second = s.surface;
-        if (a.clear) bview_.clear_light_pulse(id);
-        if (const ui::Rgba8* c = tint_of(a.start)) {
-            render::LightPulse p;
-            p.type = 5;  // Continuous_Smooth_Pulse, 1.0 s (0x5f0330)
-            p.c1[0] = c->r / 255.0f;
-            p.c1[1] = c->g / 255.0f;
-            p.c1[2] = c->b / 255.0f;
-            p.duration = 1.0f;
-            bview_.set_light_pulse(id, p, now_s_);
-        }
-    }
 }
 
 // [port] which upscaler runs for the picked Upscaler / Upscaler Quality, or why TAA is drawn instead (#107 / #108: also

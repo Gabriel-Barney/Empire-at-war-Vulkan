@@ -217,6 +217,8 @@ struct BattleViewStats {
     uint32_t model_projectiles_peak = 0;
 };
 
+struct BattleOverlayFrame;
+
 class BattleView {
 public:
     // Loads the battle's map scene (terrain / water / sky; placements off - the battle's objects replace them).
@@ -240,7 +242,7 @@ public:
     // snapshot's fog texture (WorldRenderer::finish_fow_upload).
     void set_blocking_models(bool on) { blocking_models_ = on; }
     void capture(const GameSession& session);  // after every battle tick (const reads)
-    void pre_frame();  // before begin_frame (fog uploads)
+    void pre_frame(const BattleOverlayFrame& overlays);  // before begin_frame (fog uploads)
     void prepare(GpuCore& gpu, float alpha);
     void use_scene(GpuCore& gpu);
     // World bounding radius of a type (drawn bounding sphere of its model x Scale_Factor); 0 until the model is loaded.
@@ -270,48 +272,12 @@ public:
     bool space() const { return space_; }
     const BattleViewStats& stats() const { return stats_; }
     float clear_color(int i) const;
-    // P2 selection circles of this frame (TacticalHud::selection_blobs): blob instances in the main list, one model per
-    // ShadowBlobMaterials entry (the blob's own material, legacy docs/re/UI.md 1.3; unknown / empty: the first Selection*
-    // material); land (#315): terrain shadow blobs draped over the grid with the material's effect (ui::selection_ground_blob,
-    // drawn with the object blob shadows). Set before prepare().
-    void set_selection_blobs(std::span<const ui::SelectionBlob> blobs) { blobs_.assign(blobs.begin(), blobs.end()); }
-    // the local player's selected object ids (ascending; empty in a cinematic / outside the battle screen): the
-    // Force_Healing range blob is drawn under a selected owner (also while an ability target is picked). Set before prepare().
-    void set_heal_selection(std::vector<uint32_t> ids) { heal_sel_ = std::move(ids); }
     // the object under the cursor (0 = none), brightened by Mouse_Over_Highlight_Scale. Set before prepare().
     void set_hover(uint32_t id) { hover_ = id; }
     uint32_t hover() const { return hover_; }
-    // mcx4 t15 (MCX4_PRES_RE_ANSWERS_2 Q7): start an object light effect at wall time `now`, unless one is running on
-    // the object (0x48e4d0: a running pulse is not replaced). set_pulse_time sets the clock of the next prepare().
-    void start_light_pulse(uint32_t id, render::LightPulse p, double now);
-    void set_pulse_time(double now) { pulse_now_ = now; }
     // #314 (docs/re/BOMBARD_FLASH.md): after each sim tick: steps the bombardment lights around the camera's look-at
     // (0x52aa50), then adds this tick's new ones (0x52a110; life = 30 fps x seconds, truncated).
     void bombard_tick(std::span<const sim::TacticalBattle::BombardFlashEvent> shots);
-    float shield_flash_duration() const { return shield_flash_duration_; }
-    // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q10, 0x392ba0 mode 3): the rapid GUI flash of a click-selected object - the colour
-    // x (1 + GUI_Flash_Level x remaining / GUI_Rapid_Flash_Duration), three times; a new flash replaces a running one.
-    void rapid_flash(uint32_t id, double now);
-    // #731 (0x3a8bd0 sets the mode directly): start `p` on `id` replacing any running effect / clear the effect (mode 0).
-    void set_light_pulse(uint32_t id, render::LightPulse p, double now) {
-        if (id == 0) return;
-        p.start = now;
-        pulses_[id] = p;
-    }
-    void clear_light_pulse(uint32_t id) { pulses_.erase(id); }
-    // The type of the light effect running on `id` at wall time `now` (0 none; record +8 of 0x3a8bd0).
-    uint8_t light_pulse_type(uint32_t id, double now) const {
-        const auto it = pulses_.find(id);
-        if (it == pulses_.end()) return 0;
-        const float one[3] = {1.0f, 1.0f, 1.0f};
-        float scratch[3];
-        return render::light_pulse_rgb(it->second, now, one, scratch) ? static_cast<uint8_t>(it->second.type) : uint8_t{0};
-    }
-    const float* shield_flash_color() const { return shield_flash_color_; }
-    // the bombing-run targeting blob of this frame (HUD_GAPS §9.5; nullopt = none). Set before prepare().
-    void set_bombing_blob(const std::optional<render::JamBlob>& blob) { bombing_blob_ = blob; }
-    // #1280 the land ability range / area rings of a running ability pick (game::ability_rings; land only).
-    void set_ability_rings(std::vector<render::JamBlob> rings) { ability_rings_ = std::move(rings); }
     // ui2 t08 (legacy docs/re/STORY_PRESENTATION_LUA.md 4.1 / 4.2): the story script's Play_Lightning_Effect bolts of this frame (extra beams
     // drawn with the ability beams, lightning only) and its Enable_Fog / Enable_Distance_Fog switches (scene fog off when either
     // is false; the environment's own setting decides otherwise). Presentation only.
@@ -322,9 +288,6 @@ public:
     // the scroll as given; the colour and texture are the original's. #1247: the WaypointFlagModelName model stands at every
     // point after the unit's (on the ground under the line). Set before prepare().
     bool draws_waypoint_lines() const { return beams_on_ && scene_ != nullptr; }
-    void set_waypoint_lines(std::span<const ui::HudWaypointLine> lines);
-    // #734 WaypointLineTextureName (HudConstants::waypoint_texture): handed to the renderer at the next prepare().
-    void set_waypoint_texture(std::string name) { waypoint_texture_ = std::move(name); }
     void set_fog_switches(bool master, bool distance) { fog_master_ = master; fog_distance_ = distance; }
     // #998 (legacy docs/re/STORY_PRESENTATION_LUA.md 2.1 / 2.7): the Lua cinematic camera clears the FOW render option: no
     // fog-of-war overlay while `hidden` (the fogged objects stay hidden). Re-applied at the next pre_frame.
@@ -333,11 +296,6 @@ public:
         fow_render_hidden_ = hidden;
     }
     const render::FogRenderer& fog() const { return fog_; }
-    // --- R3/R5 render ---
-    // Space reinforcement overlay (palette 3 + W_Space_Reinforce_FOW_Grid): on while the local player picks a space
-    // reinforcement drop point (game_main: TacticalHud BeginReinforcement until the drop / cancel).
-    void set_space_reinforcement_overlay(bool on);
-    // --- end R3/R5 render ---
     // P1 move acknowledgement (legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §2.3; presentation only): spawns the particle object type `type`
     // (a GameConstants GUI_*_Command_Ack_Effect value: the type's model for this mode, else `type` as a particle file) at
     // `p` scaled by `scale` (GUI_Move_Acknowledge_Scale_Land / _Space). `normal`: a GUI_Move_Command_Ack_Effect object (the
@@ -369,7 +327,6 @@ private:
     std::map<objects::ObjectId, game::EmitterGroups> emitter_groups_;
     std::vector<render::BeamInstance> script_beams_;  // ui2 t08
     std::vector<render::WaypointLine> waypoint_lines_;  // #319
-    std::string waypoint_texture_;                      // #734 ("": the renderer's default)
     std::string waypoint_flag_model_;                   // #1247 GameConstants WaypointFlagModelName
     std::vector<render::Mat3x4> waypoint_flags_;        // #1247 this frame's flag transforms (set_waypoint_lines)
     bool fog_master_ = true, fog_distance_ = true;     // ui2 t08
@@ -398,13 +355,10 @@ private:
     std::unique_ptr<render::SimInstanceBuilder> builder_;
     render::InterpolatedFrame frame_;
     std::vector<render::SimWorldEffect> world_fx_;  // decoration effects + the frame's (shield penetration)
-    std::vector<uint32_t> heal_sel_;                  // set_heal_selection
     uint32_t hover_ = 0;                              // set_hover
-    std::map<uint64_t, render::LightPulse> pulses_;   // running object light effects
-    double pulse_now_ = 0.0;
-    float shield_flash_duration_ = 0.1f;              // GameConstants Shield_Flash_Duration
-    float gui_flash_level_ = 3.0f, gui_rapid_flash_duration_ = 0.1f;  // GUI_Flash_Level / GUI_Rapid_Flash_Duration
-    float shield_flash_color_[3] = {1.0f, 1.1f, 1.25f};  // GameConstants Shield_Flash_Scale
+    const BattleOverlayFrame* overlays_ = nullptr;  // borrowed from pre_frame through prepare
+    void set_waypoint_lines(std::span<const ui::HudWaypointLine> lines);
+    void set_space_reinforcement_overlay(bool on);
     float hover_scale_ = 1.5f;                        // GameConstants Mouse_Over_Highlight_Scale
     // #1343 the Find_Weakness mark's colour cycle: GUI_Cycle_Color / GUI_Cycle_Speed / GUI_Darken_Level
     float weak_color_[3] = {1.0f, -1.0f, -1.0f}, weak_speed_ = 5.0f, weak_darken_ = 0.5f;
@@ -432,7 +386,6 @@ private:
         bool normal = false;
     };
     std::vector<MoveAckFx> acks_;
-    std::vector<ui::SelectionBlob> blobs_;
     // selection blob models, uploaded on first use per material (index into blob_mats_; ok = false: the upload
     // failed, not retried).
     struct SelectionModel {
@@ -446,8 +399,6 @@ private:
     render::GpuModel* selection_model(GpuCore& gpu, const std::string& material);
     uint32_t selection_material(const std::string& material) const;  // index into blob_mats_ (UINT32_MAX: none)
     std::vector<terrain::ShadowBlob> scene_blobs_;  // land: shadow_blobs_ + the selection circles of the frame
-    std::optional<render::JamBlob> bombing_blob_;  // the land bombing-run targeting blob (drawn through jam_models_)
-    std::vector<render::JamBlob> ability_rings_;   // #1280 set_ability_rings (drawn through jam_models_)
     render::JamBlobModels jam_models_;  // R5 sensor jamming radius blobs (one model per material + colour)
     render::BeamStyleTable beam_styles_;  // R5 ability beams: per-special styles over the GameConstants fallbacks (ABILITY_VISUALS 4.2)
     render::BeamBoneFn beam_bone_;        // bone world positions (HP_trac_bone, hardpoint / muzzle bones)

@@ -3,25 +3,6 @@
 
 namespace alamo_game_app {
 
-namespace {
-
-// A targeting overlay blob as the battle view draws it.
-render::JamBlob jam_blob(const game::TargetBlob& t) {
-    render::JamBlob b;
-    b.center = {t.center.x, t.center.y, t.center.z};
-    b.half_size = t.half_size;
-    b.material = t.material;
-    for (int i = 0; i < 4; ++i) b.color[i] = t.color[i];
-    return b;
-}
-
-std::optional<render::JamBlob> jam_blob(const std::optional<game::TargetBlob>& t) {
-    if (!t) return std::nullopt;
-    return jam_blob(*t);
-}
-
-}  // namespace
-
 // The frame input of a script step that does nothing (no keys, the cursor centred, no edge scrolling).
 ui::InputFrame App::idle_frame() const {
     ui::InputFrame f;
@@ -70,7 +51,19 @@ bool App::render_frame() {
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
         return true;
     }
-    if (bview_.active()) bview_.pre_frame();  // fog uploads before this frame's acquire barriers
+    if (bview_.active()) {
+        // Selection circles and paths come from the last HUD build. The grid must reach the fog upload before acquire.
+        game::BattleOverlayInput in;
+        in.battle = screen() == Screen::Battle;
+        in.space = bview_.space();
+        in.list_open = ui_.tactical_hud.reinforce_list_open();
+        in.selection_visible = in.battle && !cinematic_hides_hud() && !linked_ui_.input_blocked();
+        if (in.selection_visible) {
+            in.circles = ui_.tactical_hud.selection_blobs();
+            in.selection = synced_selection();
+        }
+        bview_.pre_frame(battle_overlays_.frame(targeting_, hud_consts_, std::move(in), now_s_));
+    }
     const auto wait0 = Clock::now();
     rhi::Frame* f = gpu_.ring.begin_frame();
     if (!f) return false;
@@ -163,32 +156,7 @@ bool App::render_frame() {
                                   nullptr, gview_.background);
         ft_.world_render += static_cast<float>(ms_since(wr0));
     } else if (battle_view) {
-        // no selection circles while a linked battle's P11 input block holds (legacy docs/re/UI.md §1.3, flag 0x140a28c91).
-        if (screen() == Screen::Battle && !cinematic_hides_hud() && !linked_ui_.input_blocked()) {
-            // last HUD build's circles (one frame behind), then #731 the reinforcement-point region rings
-            const std::vector<ui::SelectionBlob>& sel = ui_.tactical_hud.selection_blobs();
-            if (region_blobs_.empty()) {
-                bview_.set_selection_blobs(sel);
-            } else {
-                scene_selection_blobs_.assign(sel.begin(), sel.end());
-                scene_selection_blobs_.insert(scene_selection_blobs_.end(), region_blobs_.begin(), region_blobs_.end());
-                bview_.set_selection_blobs(scene_selection_blobs_);
-            }
-            bview_.set_heal_selection(synced_selection());                   // Force_Healing range blobs
-        } else {
-            bview_.set_selection_blobs({});  // load screen / attract demo: no selection
-            bview_.set_heal_selection({});
-        }
-        // cu9g t03 bombing-run blob; the reinforcement drop preview takes the same slot (one pick at a time).
-        bview_.set_bombing_blob(screen() != Screen::Battle ? std::nullopt
-                                : targeting_.picks().strike() ? jam_blob(targeting_.strike_blob())
-                                                  : jam_blob(targeting_.drop_blob()));
-        std::vector<render::JamBlob> rings;
-        if (screen() == Screen::Battle)
-            for (const auto& ring : targeting_.rings()) rings.push_back(jam_blob(ring));
-        bview_.set_ability_rings(std::move(rings));
         const auto prep0 = Clock::now();
-        bview_.set_pulse_time(now_s_);  // light effects run on wall time
         bview_.prepare(gpu_, render_alpha());
         ft_.prepare += static_cast<float>(ms_since(prep0));
         bview_.use_scene(gpu_);
@@ -741,11 +709,6 @@ void App::frame() {
                                   !ui_.gui.has_focus() && !cinematic_hides_cursor() && bview_.active() &&
                                   bview_.camera().wants_cursor_lock();
     win_.set_cursor_locked(want_cursor_lock);
-    // #727 the space reinforcement grid (ui::space_reinforce_overlay_shown: FoC while the reinforcement list is open; with
-    // SpaceReinforceFeedbackOnlyWhileDragging while a drop point is being picked). battle_input does not run while paused
-    // or outside the battle screen, so the flag is kept here too.
-    if (bview_.active())
-        bview_.set_space_reinforcement_overlay(screen() == Screen::Battle && bview_.space() && space_reinforce_overlay_now());
     // 3. Sim, then the story's presentation ops (movies, audio) of the ticks just run; Lua movies advance.
     if (battle_view_pending_ && load_intro_frames_ == 0) start_battle_view();  // the load screen is already up
     story_script_mode_check();  // before the sim and the Lua ops of this frame (a new mode's first calls must survive)
