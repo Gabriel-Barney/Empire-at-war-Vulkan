@@ -274,6 +274,12 @@ bool CampaignBattles::attach(std::vector<std::string>* diag) {
     host_->set_tactical_command_hook([this](SimHost& h, uint8_t player, const commands::EventData& ev) {
         TacticalMode* tm = h.tactical();
         if (!battle_ || !tm || pending_) return commands::RejectReason::Unhandled;
+#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+        // #1605: the attract controller orders both fleets, even owners without an AI player.
+        // Its Lua Attack_Move needs the same object-goal follow records as an AI script.
+        if (direct_ && !battle_->skirmish_map() && battle_->is_space() && ai_ && ev.type() == commands::EventType::PortExtension)
+            return ai_->script_attack_move(player, ev);
+#endif
         return battle_->handle_command(*tm, player, ev, h.random().synced());
     });
     // q6 (COMMANDS §2.4.1): Select All in the running battle: TEAM members, garrisoned units and a retreating side are

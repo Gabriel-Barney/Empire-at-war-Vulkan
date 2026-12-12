@@ -392,7 +392,7 @@ void TacticalBattle::script_add_types(std::span<const uint32_t> add) {
     oi_add_ability_types();  // the new types' DEPLOY_TROOPERS / special spawn / Destruction_Survivors types
 }
 
-objects::ObjectHandle TacticalBattle::script_spawn(TacticalMode& mode, const objects::SpawnParams& p) {
+objects::ObjectHandle TacticalBattle::script_spawn(TacticalMode& mode, const objects::SpawnParams& p, bool find_space) {
     if (p.container || p.attach_parent) {
         const objects::ObjectHandle h = mode.spawn(p);
         SpawnAdopt how;
@@ -403,8 +403,18 @@ objects::ObjectHandle TacticalBattle::script_spawn(TacticalMode& mode, const obj
     }
     const uint32_t t = static_cast<uint32_t>(p.type);
     script_add_types(std::span<const uint32_t>(&t, 1));  // a real battle unit, not a prop
+    // #1605: a demo's SpawnList can issue several Spawn_Unit calls on one marker. Search
+    // against earlier spawns before registering the ship with movement, combat and the trees.
+    Vec3 pos = p.position;
+    if (find_space && space_ && cfg_.map_battle && !cfg_.skirmish_map &&
+        catalog_->types().has_behavior(p.type, objects::BehaviorSet::Union, objects::beh::Locomotor)) {
+        std::vector<Vec3> spots;
+        const float yaw = dmath::atan2(p.facing.y, p.facing.x) * (180.0f / dmath::kPiF);
+        script_member_spots(mode, std::span<const uint32_t>(&t, 1), pos, yaw, spots);
+        pos = spots.front();
+    }
     // l1_props: a type the tables could not take (no tables) still joins the L1 systems
-    const objects::ObjectId id = oi_spawn_unit(mode, static_cast<int32_t>(p.type), p.position, p.facing, p.owner, true);
+    const objects::ObjectId id = oi_spawn_unit(mode, static_cast<int32_t>(p.type), pos, p.facing, p.owner, true);
     return id != objects::kNoObjectId ? mode.primary().find(id) : objects::ObjectHandle{};
 }
 

@@ -161,6 +161,8 @@ public:
     // thread, without collecting it (saves: the save keeps it as the pending job; also loads, the battle's end, the
     // destructor). Every join takes the VMs back, so the next join on the sim thread owns them again.
     void lane_sync();
+    // The map controller runs on the simulation thread. Its order is due now, outside the AI job's batch.
+    commands::RejectReason script_attack_move(uint8_t player, const commands::EventData& ev);
     size_t lane_pending() const { return lane_batch_.size(); }
     // #633: Lua Prevent_AI_Usage on object `id` (CampaignBattles' object-script hook). Lane off: TacticalAiWorld's answer
     // at once. Lane on: the owner's answer published at collect (no AI player / not initialised / done), and on done

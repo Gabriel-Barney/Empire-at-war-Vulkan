@@ -1161,7 +1161,7 @@ public:
     // t12: a type outside the battle tables joins them first (script_add_types), so every script-spawned unit is a real
     // battle unit (movement, combat, AI control, the owner's unit lists). An object with a container / attach parent is
     // only TacticalMode::spawn'd.
-    objects::ObjectHandle script_spawn(TacticalMode& mode, const objects::SpawnParams& p);
+    objects::ObjectHandle script_spawn(TacticalMode& mode, const objects::SpawnParams& p, bool find_space = false);
     // Spawn_Unit of a COMPANY type (ObjectBridge::spawn_company): the company comes down like a reinforcement the
     // battle knows (deploy(): its spawn_types members as battle units, then the REMAINING_GAPS §3.4 TEAM containers), as a
     // built participant (no galactic object) of p.owner. Members at the reinforcement drop layout around p.position

@@ -15,10 +15,14 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "alamo/core/ascii.hpp"
+#include "alamo/core/sim_crc.hpp"
 #include "alamo/game/game_data.hpp"
+#include "alamo/game/game_session.hpp"
+#include "alamo/sim/tactical_battle.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/galactic_dummies.hpp"
 
@@ -373,6 +377,55 @@ void test_buy_list_synthetic() {
     fs::remove_all(root, ec);
 }
 
+// #1605: Orinda's controller spawns three destroyers on one marker and orders them towards
+// the opposing flagship after five seconds. This side doesn't have a skirmish AI to move it.
+void test_orinda_flyby(const game::GameData& data) {
+    game::SessionSpec spec;
+    spec.kind = game::SessionKind::Skirmish;
+    spec.attract = true;
+    spec.seed = 2;
+    spec.skirmish_map = "End_Demo_Attract_Space_Orinda";
+    const auto destroyer = data.types.raw().find("Imperial_II_Star_Destroyer");
+    auto run = [&](int workers, CrcLog& log) {
+        jobs::JobSystem js(jobs::JobSystemConfig{workers});
+        game::GameSession session(data, js, spec);
+        CHECK(session.start());
+        if (!session.started()) return;
+        std::vector<std::pair<objects::ObjectId, Vec3>> start;
+        for (int tick = 1; tick <= 360; ++tick) {
+            session.tick();
+            if (tick != 10 && tick != 360) continue;
+            const auto* battle = session.battle();
+            CHECK(battle);
+            if (!battle) return;
+            const auto& store = session.host().modes().top_tactical()->primary();
+            std::vector<std::pair<objects::ObjectId, Vec3>> ships;
+            for (const auto& u : battle->units()) {
+                if (u.type != destroyer || !store.alive(u.h)) continue;
+                const Vec3 p = store.position(u.h);
+                std::printf("Orinda (%d workers) tick %d destroyer %d at %.1f %.1f\n", workers, tick, static_cast<int>(u.id), p.x, p.y);
+                for (const auto& ship : ships) {
+                    const float dx = p.x - ship.second.x, dy = p.y - ship.second.y;
+                    CHECK(dx * dx + dy * dy > 780.0f * 780.0f);  // one drawn hull length, rounded down
+                }
+                ships.emplace_back(u.id, p);
+            }
+            CHECK(ships.size() == 3);
+            if (tick == 10) start = ships;
+            else
+                for (const auto& [id, p] : start) {
+                    const auto h = store.find(id);
+                    CHECK(store.alive(h) && store.position(h).y < p.y - 100.0f);
+                }
+        }
+        log = session.host().crc_log();
+    };
+    CrcLog a, b;
+    run(0, a);
+    run(2, b);
+    CHECK(!a.records.empty() && a.records.size() == b.records.size() && !first_divergence(a, b).diverged);
+}
+
 // The buy list on the shipped data (SKIRMISH_SETUP §2.7 "What the filter gives on shipped data") and, when the mod is
 // installed next to the Steam FoC (or ALAMO_TR_DATA), on Thrawn's Revenge with and without the [port interim rule].
 void test_buy_list_shipped() {
@@ -416,6 +469,7 @@ void test_buy_list_shipped() {
     err.clear();
     CHECK(game::load_game_data(foc, {"MODPATH=" + tr}, m, &err));
     if (!err.empty()) std::printf("TR load: %s\n", err.c_str());
+    test_orinda_flyby(m);
     for (const char* f : {"Empire", "Rebel"}) {
         const Names sp = buy_names(m, f, false, false, true), ld = buy_names(m, f, true, false, true);
         std::printf("buy list TR %s: space %zu -> %zu, land %zu -> %zu (heroes on, rules 1-4 only: %zu / %zu); first: %s / %s\n", f,
