@@ -206,7 +206,8 @@ void App::light_loop_step(bool popup) {
 // +0x34a: the Lua cinematic camera, the battle cam, the TSW shot) widens the plate and the wrap to the canvas.
 void App::build_story_text(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     const auto& lines = story_present_.lines(now_s_);
-    if (lines.empty() || !ui_.fonts) return;
+    const bool notices = screen() == Screen::Galactic && !screen_text_.empty();
+    if ((!notices && lines.empty()) || !ui_.fonts) return;
     const StoryTextLook look = story_text_look(ui_.components);
     const int32_t font = ui_.fonts->font(look.font_name, look.font_size, canvas.font_height());
     if (font < 0) return;
@@ -232,9 +233,9 @@ void App::build_story_text(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
             rows.push_back({w.substr(0, take), {l.color.r, l.color.g, l.color.b, l.color.a}});
         }
     }
-    if (rows.empty()) return;
+    if (rows.empty() && !notices) return;
     const StoryTextLayout l = layout(rows.size());
-    if (look.back_color.a > 0)
+    if (!rows.empty() && look.back_color.a > 0)
         ui::add_atlas_quad(dl, kBackLayer, ui::HudList::Alpha, ui_.atlas, look.back_texture, {l.plate_cx, l.plate_cy},
                            {l.plate_w, l.plate_h}, 1.0f, look.back_color, {l.plate_w, l.plate_h});
     ui::HudTextStyle st;
@@ -248,6 +249,8 @@ void App::build_story_text(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
         }
         y -= l.line_step;
     }
+    if (notices)
+        ui::add_galactic_screen_text(dl, *ui_.fonts, canvas, screen_text_, {l.left + look.text_offset.x, y}, font, l.wrap_width, l.line_step);
 }
 
 // The advisor hint (§6.3): one hint at a time in a plate above the command bar, fading in and out. [port] placement.

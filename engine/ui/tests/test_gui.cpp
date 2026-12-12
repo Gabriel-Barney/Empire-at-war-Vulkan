@@ -2249,6 +2249,9 @@ void test_galactic_dialogs() {
         g.screen_text = lines;
         hud.build(g);
         CHECK(hud.stats().screen_text_lines == 2);
+        const auto& notices = hud.draw_list().items(kScreenTextLayer, HudList::Text);
+        CHECK(notices.size() > before[kScreenTextLayer] && notices[before[kScreenTextLayer]].min.y > 300.0f);
+        CHECK(notices.size() > before[kScreenTextLayer] && notices[before[kScreenTextLayer]].min.x < -490.0f);
         for (uint32_t l = 0; l < kHudLayers; ++l)
             CHECK((hud.draw_list().items(l, HudList::Text).size() > before[l]) == (l == kScreenTextLayer));
         bool text_drawn = false, dialogs_after = false;
@@ -2257,6 +2260,10 @@ void test_galactic_dialogs() {
             if (step.kind == HudStepKind::Dialogs) dialogs_after = text_drawn;
         }
         CHECK(dialogs_after);
+        const GalacticScreenText multiline[] = {{U"First line\nSecond line"}, {U"Hidden", {}, 0}};
+        g.screen_text = multiline;
+        hud.build(g);
+        CHECK(hud.stats().screen_text_lines == 2);
     }
     // GALAXY_MAP_PRESENTATION §1: fleet buttons around the planet (slot 0 / 2 at -/+36, 42; slot 1 at 0, 47), land forces
     // at (0, 5); enemy fleet to slot 0 and the own slot-0 fleet to slot 2 when the orbit is not the local player's; the

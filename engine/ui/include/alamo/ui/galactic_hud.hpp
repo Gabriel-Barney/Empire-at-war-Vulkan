@@ -277,9 +277,8 @@ struct GalacticBattlePrompt {
     GalacticBattleSide left, right;  // left = the local player's force, right = the enemy
 };
 // A screen-text line (GALACTIC_DIALOGS §2.1 / §3.1): "The mission holocron has been updated." (white), the auto-resolve
-// result line TEXT_AR_* (red 255, 24, 39). The host owns the timing (alpha = fade). [port] drawn centred, stacked down
-// from 140 canvas units below the top edge, EmpireAtWar-Medium 9, outlined, on kScreenTextLayer: the last HUD layer before
-// the GUI dialogs (hud_frame_steps), so an open dialog covers them.
+// result line TEXT_AR_* (red 255, 24, 39). The host owns the timing (alpha = fade). The notices continue the
+// left-aligned transmission column, below its wrapped lines and under any open dialog.
 inline constexpr uint32_t kScreenTextLayer = kHudLayers - 3;
 struct GalacticScreenText {
     std::u32string text;
@@ -287,6 +286,8 @@ struct GalacticScreenText {
     uint8_t alpha = 255;
 };
 inline constexpr Rgba8 kAutoResolveTextColor{255, 24, 39, 255};
+uint32_t add_galactic_screen_text(HudDrawList& dl, FontCache& fonts, const HudCanvas& canvas, std::span<const GalacticScreenText> lines,
+                                  Vec2f first, int32_t font, float width, float line_step);
 // Auto-resolve loss notice (0 major, 1 regular, 2 minor). Wins leave the news to ownership-change stories.
 std::u32string auto_resolve_text(const TextDatabase* text, bool space, bool win, int32_t magnitude,
                                  std::u32string_view faction, std::u32string_view planet, int64_t losses);

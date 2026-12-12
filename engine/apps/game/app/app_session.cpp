@@ -763,6 +763,7 @@ void App::session_started(const std::vector<std::string>& diag) {
     story_scripts_.clear();  // the new session's plots ask for their dialog scripts again (sync_story_scripts)
     story_loads_ = {};
     screen_lines_.clear();
+    screen_text_.clear();
     orders_ = ui::OrderTranslator{};
     orders_.set_selection({});
     last_submit_frame_ = 0;

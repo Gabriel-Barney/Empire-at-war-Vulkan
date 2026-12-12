@@ -369,7 +369,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
         const double left = 6.0 - (now_s_ - l.at);
         screen_text_.push_back({l.text, l.color, static_cast<uint8_t>(std::clamp(left, 0.0, 1.0) * 255.0)});
     }
-    f.screen_text = screen_text_;
+    // build_story_text appends these after the last wrapped transmission row.
     f.time = now_s_;
     f.cursor_px = {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())};
     f.dialog_has_focus = ui_.gui.has_focus();

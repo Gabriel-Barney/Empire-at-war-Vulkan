@@ -718,7 +718,7 @@ private:
         double at = 0.0;
     };
     std::vector<ScreenLine> screen_lines_;
-    std::vector<ui::GalacticScreenText> screen_text_;  // this frame's feed (GalacticHudFrame::screen_text points here)
+    std::vector<ui::GalacticScreenText> screen_text_;  // this frame's notices below the transmission column
     uint64_t screen_line_count_ = 0, holocron_updates_ = 0, prompts_story_ = 0;
     uint64_t linked_banners_ = 0, linked_dialog_skips_ = 0;  // story t13
     void open_battle_prompt(const galactic::GalacticSim& g, const galactic::ConflictInfo& c);

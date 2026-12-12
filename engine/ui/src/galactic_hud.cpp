@@ -2017,24 +2017,33 @@ void GalacticHud::build_battle_prompt(const GalacticHudFrame& f) {
     stats_.battle_prompt_shell = from_shell;
 }
 
-// #1476: Screen-text lines (auto-resolve battle updates, holocron update notice) sit centred above the bottom command
-// bar in 7 pt font so they do not cover the top-left transmission text or the centre of the galactic map.
-void GalacticHud::build_screen_text(const GalacticHudFrame& f) {
-    if (f.screen_text.empty() || !fonts_) return;
+uint32_t add_galactic_screen_text(HudDrawList& dl, FontCache& fonts, const HudCanvas& canvas, std::span<const GalacticScreenText> lines,
+                                  Vec2f first, int32_t font, float width, float line_step) {
+    if (font < 0) return 0;
     HudTextStyle st;
-    st.font = fonts_->font("EmpireAtWar-Medium", 7.0f, canvas_.font_height());
-    if (st.font < 0) return;
+    st.font = font;
     st.outline = true;
-    st.align = TextAlign::Center;
-    float y = -0.5f * canvas_.height + 165.0f;
-    for (const GalacticScreenText& l : f.screen_text) {
+    uint32_t rows = 0;
+    for (const GalacticScreenText& l : lines) {
         if (l.text.empty() || l.alpha == 0) continue;
         st.color = with_alpha(l.color, l.alpha);
         st.outline_color = with_alpha(Rgba8{0, 0, 0, 255}, l.alpha);
-        add_text(dl_, kScreenTextLayer, HudList::Text, *fonts_, canvas_, l.text, {0.0f, y}, st);
-        y += 13.0f;
-        ++stats_.screen_text_lines;
+        for (const auto& row : wrap_text(fonts, font, l.text, wrap_width_px(canvas, width))) {
+            add_text(dl, kScreenTextLayer, HudList::Text, fonts, canvas, row, first, st);
+            first.y -= line_step;
+            ++rows;
+        }
     }
+    return rows;
+}
+
+// Standalone HUD without the host's story overlay uses the default transmission column.
+void GalacticHud::build_screen_text(const GalacticHudFrame& f) {
+    if (f.screen_text.empty() || !fonts_) return;
+    const Vec2f corner = canvas_.corners[0];
+    const int32_t font = fonts_->font("EmpireAtWar-Medium", 6.0f, canvas_.font_height());
+    stats_.screen_text_lines = add_galactic_screen_text(dl_, *fonts_, canvas_, f.screen_text, {corner.x + 5.0f, corner.y - 10.0f},
+                                                       font, 503.0f, 11.0f);
 }
 
 void GalacticHud::build(const GalacticHudFrame& f) {
