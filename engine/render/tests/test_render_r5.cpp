@@ -40,6 +40,8 @@
 #include "alamo/render/sim_session.hpp"
 #include "alamo/render/sim_snapshot.hpp"
 #include "alamo/render/sim_view.hpp"
+#include "alamo/render/battle_frame.hpp"
+#include "alamo/data/game_database.hpp"
 #include "alamo/render/surface_fx.hpp"
 #include "alamo/rhi/rhi.hpp"
 #include "alamo/vfs/vfs.hpp"
@@ -2106,8 +2108,23 @@ static void test_stealth_builder() {
         bt.build(w->types, objects::ModeKind::Space);
         render::SimInstanceBuilder bb(bt);
         const materials::float4 uw{155.0f / 255.0f, 153.0f / 255.0f, 119.0f / 255.0f, 1.0f};  // FoC Underworld
-        bb.set_bribed_colors({materials::float4{1, 1, 1, 1}, uw});
-        render::InterpolatedFrame bf;
+        render::BattleFrameComposer composer;
+        const uint32_t owners_to_factions[] = {4, 2};
+        const auto faction = data::XmlDocument::parse("<Faction><Bribed_Color>155, 153, 119</Bribed_Color></Faction>");
+        const auto field = [&](uint32_t index, std::string_view tag) {
+            return index == 2 ? faction.root().child_text(tag) : std::string_view{};
+        };
+        const auto xml = data::XmlDocument::parse("<GameConstants><Nebula_Effect_Color>255,255,255,87</Nebula_Effect_Color></GameConstants>");
+        data::GameConstants constants;
+        constants.element = xml.root();
+        composer.configure(bb, constants, owners_to_factions, field);
+        const std::optional<render::JamBlob> preview{std::in_place};
+        const render::JamBlob rings[2]{};
+        const auto land = composer.blobs(false, nullptr, 0, preview, rings, {});
+        CHECK(land.ground && land.preview.size() == 1 && land.preview.data() == &*preview && land.rings.size() == 2);
+        const auto space = composer.blobs(true, nullptr, 0, preview, rings, {});
+        CHECK(!space.ground && space.preview.empty() && space.rings.empty());
+        auto& bf = composer.frame;
         bf.objects = {sobj(1, 0), sobj(2, 10), sobj(3, 20), sobj(4, 30)};
         const int32_t owners[4] = {1, 1, 5, 0};
         const bool bribed[4] = {true, false, true, true};
@@ -2117,12 +2134,13 @@ static void test_stealth_builder() {
         }
         bf.tick = 1;
         render::SimInstanceStats bst;
-        bb.build(bf, models, main, bg, &bst);
+        const std::map<uint64_t, render::LightPulse> pulses;
+        composer.instances({true, 0, 0, 0.0, pulses, {}}, bb, models, bt, {}, main, bg, bst);
         CHECK(bst.bribed_tinted == 2);  // owner 5 has no entry; owner 0's white entry still counts
         {  // #734 Nebula_Effect_Color (0x3a0c20): an object in a nebula fades towards the colour (FoC alpha 64/255)
             // ledger: verifies GameConstants.Nebula_Effect_Color
             render::SimInstanceBuilder nb(bt);
-            const materials::float4 nc{1.0f, 1.0f, 1.0f, 64.0f / 255.0f};
+            const materials::float4 nc{1.0f, 1.0f, 1.0f, 87.0f / 255.0f};
             render::InterpolatedFrame nfr;
             nfr.objects = {sobj(1, 0), sobj(2, 10)};
             nfr.objects[0].in_nebula = true;  // already inside when first seen: converged
@@ -2131,7 +2149,7 @@ static void test_stealth_builder() {
             render::SimInstanceStats ns;
             nb.build(nfr, models, nm, nbg, &ns);
             CHECK(ns.nebula_tinted == 0 && nb.nebula_factor(1) == 1.0f);  // no colour set: off
-            nb.set_nebula_color(nc);
+            composer.configure(nb, constants, owners_to_factions, field);
             nfr.tick = 2;
             nb.build(nfr, models, nm, nbg, &ns);
             CHECK(ns.nebula_tinted == 1 && nm.size() == 2);

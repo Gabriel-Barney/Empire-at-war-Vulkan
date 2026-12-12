@@ -35,6 +35,7 @@
 #include "alamo/render/sim_decorations.hpp"
 #include "alamo/render/sim_snapshot.hpp"
 #include "alamo/render/sim_view.hpp"
+#include "alamo/render/battle_frame.hpp"
 #include "alamo/render/surface_fx.hpp"
 #include "alamo/render/bombard_flash.hpp"
 #include "alamo/render/weather_fx.hpp"  // vis1 t01 weather emitter / lightning / fog plane
@@ -264,7 +265,7 @@ public:
 
     ui::TacticalCameraController& camera() { return camera_; }
     ui::CameraParams camera_params(uint32_t w, uint32_t h) const;
-    const render::InterpolatedFrame& frame() const { return frame_; }
+    const render::InterpolatedFrame& frame() const { return composer_.frame; }
     const render::SnapshotTypeTable& table() const { return table_; }
     // #468: SnapshotTypeTable::set_owner_display_colors (presentation only).
     void set_owner_display_colors(std::vector<std::optional<materials::float4>> c) { table_.set_owner_display_colors(std::move(c)); }
@@ -327,7 +328,7 @@ private:
     std::map<objects::ObjectId, game::EmitterGroups> emitter_groups_;
     std::vector<render::BeamInstance> script_beams_;  // ui2 t08
     std::vector<render::WaypointLine> waypoint_lines_;  // #319
-    std::string waypoint_flag_model_;                   // #1247 GameConstants WaypointFlagModelName
+    render::BattleFrameComposer composer_;
     std::vector<render::Mat3x4> waypoint_flags_;        // #1247 this frame's flag transforms (set_waypoint_lines)
     bool fog_master_ = true, fog_distance_ = true;     // ui2 t08
     bool fow_render_hidden_ = false;                   // #998
@@ -342,8 +343,6 @@ private:
     uint64_t weather_fx_ = 0;  // ParticleWorld::Handle of the weather emitter (0 = none)
     std::string weather_fx_name_;
     // object blob shadows (land).
-    render::BlobShadowBuilder blob_shadows_;
-    std::vector<terrain::ShadowBlob> shadow_blobs_;
     int32_t shadow_detail_ = render::kPortShadowDetailOn;
     bool space_ = true;
     bool blocking_models_ = false;
@@ -353,15 +352,11 @@ private:
     std::unique_ptr<render::MapScene> scene_;
     std::unique_ptr<render::StreamedSimModels> models_;
     std::unique_ptr<render::SimInstanceBuilder> builder_;
-    render::InterpolatedFrame frame_;
-    std::vector<render::SimWorldEffect> world_fx_;  // decoration effects + the frame's (shield penetration)
     uint32_t hover_ = 0;                              // set_hover
     const BattleOverlayFrame* overlays_ = nullptr;  // borrowed from pre_frame through prepare
     void set_waypoint_lines(std::span<const ui::HudWaypointLine> lines);
     void set_space_reinforcement_overlay(bool on);
-    float hover_scale_ = 1.5f;                        // GameConstants Mouse_Over_Highlight_Scale
     // #1343 the Find_Weakness mark's colour cycle: GUI_Cycle_Color / GUI_Cycle_Speed / GUI_Darken_Level
-    float weak_color_[3] = {1.0f, -1.0f, -1.0f}, weak_speed_ = 5.0f, weak_darken_ = 0.5f;
     std::vector<render::Instance> bg_;
     render::SimInstanceStats istats_;
     ui::TacticalCameraController camera_;
