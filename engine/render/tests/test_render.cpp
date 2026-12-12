@@ -724,6 +724,14 @@ void test_pipeline_keys() {
     CHECK(id2 != 0 && id2 != id && render::render_pass_formats(id2, c, d) && c == VK_FORMAT_R8G8B8A8_UNORM);
     CHECK(render::render_pass_id(VK_FORMAT_R8_UNORM, VK_FORMAT_D32_SFLOAT) == 0 && !render::render_pass_formats(0, c, d));
     CHECK(render::effect_key("Data\\Art\\Shaders\\MeshBumpColorize.fx") == "MESHBUMPCOLORIZE");
+    {   // #1534 Map placements override team colours even for neutral planets.
+        materials::MeshMaterial m{};
+        m.colorization = {0.192f, 0.310f, 0.498f, 1.0f};
+        render::detail::apply_team_color(m, render::effect_key("Data\\Art\\Shaders\\Planet.fx"), {1, 1, 1, 1});
+        CHECK(m.colorization.x == 0.192f && m.colorization.y == 0.310f && m.colorization.z == 0.498f);
+        render::detail::apply_team_color(m, render::effect_key("MeshBumpColorize.fx"), {1, 0, 0, 1});
+        CHECK(m.colorization.x == 1 && m.colorization.y == 0 && m.colorization.z == 0);
+    }
     {   // D.1 creation order without a file provider: the engine head ranks first, other names at size().
         render::EffectCache ec(nullptr);
         materials::MaterialEffect head, other;

@@ -719,8 +719,7 @@ void RendererCore::setup_lit(const assets::ModelAsset& model, const assets::Subm
         g.material.specular = {1, 1, 1, 16};
         g.material.colorization = {1, 1, 1, 1};
     }
-    const bool is_planet = ascii_iequals(g.effect_name, "Planet.fx");
-    if (desc_.team_color_override && !is_planet) g.material.colorization = desc_.team_color;
+    if (desc_.team_color_override) apply_team_color(g.material, g.effect_name, desc_.team_color);
     g.material.tex = {};
     uint64_t h = alamo::fnv1a64(&g.material, sizeof g.material);
 

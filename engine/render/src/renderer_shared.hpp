@@ -29,6 +29,12 @@
 
 namespace alamo::render::detail {
 
+inline void apply_team_color(materials::MeshMaterial& m, std::string_view key, materials::float4 color) {
+    // #1534 effect_key strips paths and extensions. Planet stores Atmosphere in the team colour slot.
+    if (key != "PLANET") m.colorization = color;
+}
+
+
 // Engine parameters of one draw in the ORIGINAL D3DX form (row-major, row-vector convention:
 // the transpose of the column-vector matrices used elsewhere in the renderer), legacy docs/re/RENDER.md 2.2.
 // The per-frame half lives in EngineFrame (once per build); this is the per-draw half.
