@@ -49,7 +49,6 @@ SimHost::SimHost(const objects::GameObjectTypes& types, jobs::JobSystem& js, Sim
     // sessions of up to 8 players keep their recorded scheduler config.
     if (cfg_.scheduler.max_players < cfg_.players) cfg_.scheduler.max_players = static_cast<uint16_t>(cfg_.players);
     cfg_.scheduler.first_tick = 1;  // the first drain is tick 1 (T2 runs after the frame increment)
-    random_.seed_free(cfg_.free_seed);
     if (cfg_.object_scripts) {  // q6: game-object Lua scripts (object_scripts.hpp)
         object_scripts_ = std::make_unique<ObjectScriptHost>(random_);
 #ifdef ALAMO_SIM_HAVE_STORY
@@ -182,6 +181,9 @@ GameMode& SimHost::start_game(ModeKind kind) {
 #endif
         pacing_.reset();
         random_.seed_session(cfg_.seed);
+        // #1470: single-player Lua uses ranged Free_Random for generated fleets. Derive a separate
+        // stream after replay_from has supplied the session seed. A nested battle continues both.
+        random_.seed_free(cfg_.free_seed.value_or(cfg_.seed ^ 0x12345678u));
         modes_.reset_ids();
         scoring_scaffold_ = false;  // scoring_map_battle marks the new session again
     }
