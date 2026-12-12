@@ -11,6 +11,7 @@ param(
     [ValidatePattern('^\d+$')][string]$ModId = '1125571106',
     [string[]]$ExtraArgs = @(),
     [int]$Monitor = 1,
+    [ValidateRange(100, 500)][int]$UiScale,
     [int]$TimeoutSec = 180,
     [int]$SettleSec = 15,
     [switch]$List, [switch]$Wait, [switch]$Restart, [switch]$Attach,
@@ -35,6 +36,10 @@ Invoke-TrSession 'port' 'alamo_game' $options {
     $lines = @()
     if (Test-Path $saved) {
         $lines = @(Get-Content $saved | Where-Object { $_ -notmatch '^\s*(width|height|refresh_hz|window_mode|windowed)\s*=' })
+    }
+    if ($UiScale) {
+        $lines = @($lines | Where-Object { $_ -notmatch '^\s*ui_scale\s*=' })
+        $lines += "ui_scale=$UiScale"
     }
     $lines += "width=$($display.Width)", "height=$($display.Height)", 'window_mode=borderless'
     [System.IO.File]::WriteAllLines($profilePath, [string[]]$lines)

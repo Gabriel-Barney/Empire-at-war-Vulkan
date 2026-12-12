@@ -22,7 +22,7 @@ dev.cmd retail-tr -Stop
 After retail exits, repeat the sequence in the port.
 
 ```powershell
-dev.cmd port-tr -Monitor 1
+dev.cmd port-tr -Monitor 1 -UiScale 100
 dev.cmd port-tr -Snap -SnapLabel menu
 dev.cmd port-tr -Stop
 ```
@@ -32,6 +32,8 @@ Both launchers default to Thrawn's Revenge. Use `-ModId` to choose another works
 `-Stop` and `-Restart` can close only a game started by that launcher. Save progress first.
 The port launcher uses Python to start the game without a console window. It writes output
 to `build\ab\port-<timestamp>.log`, uses a copy of video settings and accepts `-PortAudio off`.
+Use `-UiScale 100` for the retail HUD scale or omit it to keep the saved scale. The override
+only affects the copy under `build\ab`.
 Keep the game visible and unobstructed during capture. Add `-SnapEvery 1 -SnapCount 5` to
 sample five frames a second apart. Find the PNGs and `snaps.jsonl` in `build\ab\shots`.
 
