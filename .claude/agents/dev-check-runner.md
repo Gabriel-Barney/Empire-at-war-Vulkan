@@ -11,7 +11,7 @@ caller fixes it, so leave every file as it is.
 1. Run the command you were given (default: `dev.cmd check`) from the checkout you were started in, with the Bash
    tool's 600000 ms timeout. If it is still running at the timeout, start it again with `run_in_background` and wait
    for the completion notice. A line saying "waiting for a test slot" means another test run on this machine holds
-   the slot (README.md "Test slots"): the run is queued, so keep waiting.
+   the slot (docs/DEVELOPMENT.md "Test slots"): the run is queued, so keep waiting.
 2. Read `build/logs/dev-last.json`. It is written for agents: `ok`, `failed_step`, `first_diagnostic`, `reproduce`,
    `log`, `elapsed_s` and the toolchain identity. Its `command` must match what you ran; if not, the run died before
    writing it, so report the tail of the command's own output instead.

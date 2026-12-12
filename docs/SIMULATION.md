@@ -2,7 +2,7 @@
 
 The rules that define how the simulation runs and how its behaviour is checked: determinism, parity, the parallel tick,
 the AI lane, AI and Lua scheduling, checksums and the outcome tests. Code cites a section as
-`docs/SIMULATION.md "Services chain"`; heading texts are stable. Build and test commands are in README.md. Documents
+`docs/SIMULATION.md "Services chain"`; heading texts are stable. Build and test commands are in `docs/DEVELOPMENT.md`. Documents
 cited as `legacy docs/...` live only in the older checkout; `docs/LEGACY_DOCS.md` links them.
 
 Terms used throughout:

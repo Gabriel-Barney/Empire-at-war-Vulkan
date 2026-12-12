@@ -7,7 +7,7 @@ is part of the contract: do not rename a heading that code cites.
 Two other documents hold the rest. `docs/MODS.md` holds mod loading and mod compatibility (what a mod may rely on, the
 mod-system decisions, the out-of-scope tag-ledger rows). `docs/SIMULATION.md` holds the simulation, determinism and
 verification rules (fixed step, CRC, compilers and floating point, parity tiers, outcome tests). Build and test commands
-are in README.md.
+are in `docs/DEVELOPMENT.md`.
 
 This file was carried over on 2026-11-21 from the older checkout's `docs/DECISIONS.md` (`docs/LEGACY_DOCS.md` links it). Process and roadmap entries of
 that file (branching, agent tooling, roadmap layout and workflow) were not carried over; they are history, not rules.
@@ -165,7 +165,7 @@ Gabriel, 2026-11-13.
 
 - The Command Center launcher (Rust, egui) lives in `launcher/`, beside `engine/`, never linking engine code. It starts
   `alamo_game.exe` with profiles, mods, Workshop items, saves, graphics options and diagnostics. Build and test it with
-  `dev.cmd launcher` / `dev.cmd launcher-test` (README.md); it is not part of the engine build.
+  `dev.cmd launcher` / `dev.cmd launcher-test` (`docs/DEVELOPMENT.md`); it is not part of the engine build.
 - The engine's dependency rule covers `engine/` only, but the launcher's crates are pinned by `launcher/Cargo.lock`, and
   a new direct crate needs Gabriel's OK like an engine dependency. Rust 1.100.0 via rustup-init 1.29.3 (pinned
   SHA-256) in `toolchain\rust`, set up by `toolchain\12_rust.cmd`, linking with the project-local MSVC.
@@ -696,7 +696,7 @@ do not change. `alamo_headless` and the test executables stay at normal priority
 Gabriel, 2026-11-29. Replaces "fxc ships in test builds" (Gabriel, 2026-11-16), which let private test builds carry fxc.
 
 `fxc.exe` and `d3dcompiler_47.dll` (Windows SDK) are never in a package: `dev.cmd package` refuses them (`tools/dev.py`
-`NEVER_PACKAGED`, README.md "Internal packages"). `alamo_game` and `alamo_mod_check` run the `.fx` prebuild by
+`NEVER_PACKAGED`, docs/DEVELOPMENT.md "Internal packages"). `alamo_game` and `alamo_mod_check` run the `.fx` prebuild by
 themselves when a mod is mounted and fxc is found (`$ALAMO_FXC`, a copy someone puts in `fxc\` beside the exe, or the
 toolchain's); without it the fallback still works and the report says the source is not compiled. Why: no Microsoft SDK
 redistributable in anything handed to a tester, and one rule instead of two that disagreed.
@@ -729,7 +729,7 @@ package or onto a published release (Gabriel, 2026-11-22).
 Gabriel, 2026-11-22 ("Import everything"; GitHub Pages for the roadmap page).
 
 All open work of the old roadmap store became GitHub issues (#44-#163), and the store is no longer updated. The roadmap
-page (README.md "Roadmap") draws the flowchart from `docs/roadmap/flow.json` and reads the issues live, joining them to
+page (docs/DEVELOPMENT.md "Roadmap") draws the flowchart from `docs/roadmap/flow.json` and reads the issues live, joining them to
 boxes through `roadmap:<box>` labels; it is published with GitHub Pages. Importing an item does not put it in focus:
 "Current focus: parity tiers 1 and 2 only" still decides what is worked on.
 

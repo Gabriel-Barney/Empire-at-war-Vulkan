@@ -1,4 +1,4 @@
-# Internal release (#30; #27 decisions 1, 2 and 4; README.md "Internal packages"). Started by hand on main: a
+# Internal release (#30; #27 decisions 1, 2 and 4; docs/DEVELOPMENT.md "Internal packages"). Started by hand on main: a
 # hosted runner builds the exact commit with dev.cmd package and attaches the package, its PDB archive and
 # SHA256SUMS to a draft GitHub Release (visible to collaborators only; nothing is published). A second job on a fresh
 # runner downloads that package from the draft and runs tools/package_smoke.py: every checksum, then the data-free

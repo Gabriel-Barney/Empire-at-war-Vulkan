@@ -96,7 +96,7 @@ inline std::string artifact_dir() {
 
 // Installed-game data roots (the FoC "corruption" folder / the EaW "GameData" folder); empty when not set. Data-driven
 // parts print a SKIP line when these are empty. The synthetic suite clears them; retail entries run behind
-// alamo_test_gate, which reports a missing root as a skip (README.md "Test suites"). Set them in dev.local.cmd.
+// alamo_test_gate, which reports a missing root as a skip (docs/DEVELOPMENT.md "Test suites"). Set them in dev.local.cmd.
 inline std::string foc_data_root() { return env_or_empty("ALAMO_FOC_DATA"); }
 inline std::string eaw_data_root() { return env_or_empty("ALAMO_EAW_DATA"); }
 

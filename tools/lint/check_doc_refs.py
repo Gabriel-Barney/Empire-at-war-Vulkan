@@ -34,7 +34,7 @@ import tempfile
 
 BS = chr(92)
 LEGACY_INDEX = 'docs/LEGACY_DOCS.md'
-AUTHORITATIVE = ('docs/MODS.md', 'docs/SIMULATION.md', 'docs/DECISIONS.md')
+AUTHORITATIVE = ('docs/MODS.md', 'docs/SIMULATION.md', 'docs/DECISIONS.md', 'docs/DEVELOPMENT.md')
 # workflow/skills/upstream is third-party text copied verbatim; .claude/skills and .agents/skills are generated from it
 # (tools/skills.py). Their "legacy CONTEXT.md" is upstream's wording, not this repo's legacy convention; the project's
 # own additions live in workflow/skills/manifest.json, which is scanned.

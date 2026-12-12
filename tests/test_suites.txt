@@ -1,4 +1,4 @@
-# Which CTest entries are not purely synthetic (cmake/AlamoTestSuites.cmake; README.md "Test suites").
+# Which CTest entries are not purely synthetic (cmake/AlamoTestSuites.cmake; docs/DEVELOPMENT.md "Test suites").
 #
 #   <test name, or ^regex$>  <entry> [<entry>...]
 #
