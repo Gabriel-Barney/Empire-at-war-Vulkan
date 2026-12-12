@@ -1161,7 +1161,7 @@ bool GalacticSim::planet_destroy(PlanetIndex planet, int32_t destroyer) {
 void GalacticSim::service_income_abilities(PlanetIndex planet) {
     if (!valid_planet(planet)) return;
     PlanetState& p = planets_[planet];
-    // Sources: the planet owner's objects at the planet (structures, starbase, surface, stationary orbit fleets) whose
+    // Sources: the planet owner's objects at the planet (structures, surface, stationary orbit fleets) whose
     // type has an income ability. Accept 0x707fc0 / 0x48df20 [M]: same planet and owner [inferred]. Applied once on
     // arrival (value fixed at apply time [H as read]); removed when the source is gone (vf31 0x708020).
     struct Want {
@@ -1180,8 +1180,9 @@ void GalacticSim::service_income_abilities(PlanetIndex planet) {
         }
     };
     if (!special().types.empty() && valid_player(p.owner)) {
+        // #1470: retail Set_Starbase (0x3fe750 -> 0x4bda40) stores a type and level on the planet.
+        // The port's primary starbase handle has no retail object to apply a galactic income ability.
         for (ObjectHandle s : p.structures) add(s);
-        add(p.starbase);
         for (ObjectHandle u : p.surface) add(u);
         for (uint32_t f : p.orbit)
             if (fleets_[f].alive && !fleets_[f].moving && fleets_[f].owner == p.owner)

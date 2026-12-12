@@ -176,6 +176,7 @@ GalacticRules make_rules() {
     };
     give(tMine, {aMine});
     give(tTRMine, {aTR});
+    give(tSB1, {aTR});
     give(tUpkeep, {aUpkeep});
     s.types[tUpkeep].text_crc = special_name_crc("TEXT_TR_UPKEEP");
     give(tArena, {aArena});
@@ -1138,12 +1139,16 @@ const IncomeEntry* ability_entry(const World& w, PlanetIndex p, uint32_t crc) {
 void test_income() {
     World w;
     GalacticSim& s = w.sim;
+    // #1470: the primary starbase carries the same bonus as B's mine, but only the mine can apply it.
+    CHECK(s.spawn_unit(pEmp, rA, tSB1));
+    CHECK(w.store.alive(w.planet(rA).starbase) && w.planet(rA).starbase_owner == pEmp);
     // Frame 0 service: the gambling arena at D draws u, then m (2 draws); nothing else draws on frame 0.
     SimRng expect = w.rng;
     const float u = expect.inline_unit_float();
     const float m = u < 0.8f ? expect.range_float(0.0f, 0.6f) : expect.range_float(-0.2f, 0.0f);
     w.run(1);
     CHECK(w.rng == expect);
+    CHECK(!ability_entry(w, rA, special_name_crc("Mining_Income_Bonus")));
     // Mining (vanilla Empire_Mining_Income_Bonus at the mining colony A, base 100): (100 x 2.0 + 0) x 1.5 = 300.
     const IncomeEntry* mine = ability_entry(w, rA, special_name_crc("Empire_Mining_Income_Bonus"));
     CHECK(mine && mine->value == 300.0f && mine->tag == economy_mining_tag() && mine->kind == kIncomeAbility && mine->expiry == econ::kNoExpiry);
