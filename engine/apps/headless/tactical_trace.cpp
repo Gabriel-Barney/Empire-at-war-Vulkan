@@ -1,12 +1,11 @@
 // alamo_headless --skirmish-ai --trace-out: see tactical_trace.hpp.
 #include "tactical_trace.hpp"
+#include "q2_trace.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <cstdio>
 
-#include "alamo/core/file_provider.hpp"
-#include "alamo/core/host_fs.hpp"
 #include "alamo/core/hash.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/galactic/campaign.hpp"
@@ -18,32 +17,16 @@ namespace {
 
 using alamo::objects::ObjectHandle;
 
-constexpr uint32_t kNone = 0x3FFFFFu;  // retail "no object" id
-
-std::string hex8(uint32_t v) {
-    char b[16];
-    std::snprintf(b, sizeof b, "%08x", v);
-    return b;
-}
-
-std::string fbits(float v) { return hex8(std::bit_cast<uint32_t>(v)); }
+using q2trace::fbits;
+using q2trace::hex8;
+using q2trace::kNone;
 
 }  // namespace
 
 bool PortTacticalTrace::open(const std::string& path, const std::vector<std::pair<std::string, std::string>>& meta, uint32_t seed,
                              std::string& err) {
     path_ = path;
-    out_.open(alamo::long_path(alamo::path_from_utf8(path)), std::ios::binary | std::ios::trunc);
-    if (!out_) {
-        err = "cannot write " + path;
-        return false;
-    }
-    out_ << "Q2TRACE 1\n";
-    for (const auto& [k, v] : meta) out_ << "meta " << k << ' ' << v << '\n';
-    out_ << "meta key_every " << key_every_ << '\n';
-    out_ << "seed " << hex8(seed) << " 00000000 0\n";
-    out_ << "end_header\n";
-    return true;
+    return q2trace::open(out_, path, meta, seed, err);
 }
 
 void PortTacticalTrace::sample(const alamo::sim::TacticalMode& tm, const alamo::sim::TacticalBattle& tb,
@@ -52,11 +35,10 @@ void PortTacticalTrace::sample(const alamo::sim::TacticalMode& tm, const alamo::
     const alamo::objects::GameObjectTypes& types = tm.types();
     const auto& combat = tb.combat();
     const uint32_t mframe = tb.stats().frames;
-    if (!started_) {
-        started_ = true;
+    if (last_key_ < 0) {
         out_ << "start " << s.global_frame << ' ' << s.mode_type << ' ' << mframe << ' ' << hex8(s.rng_state) << '\n';
     }
-    const bool key = last_key_ < 0 || static_cast<int64_t>(mframe) - last_key_ >= static_cast<int64_t>(key_every_);
+    const bool key = last_key_ < 0 || static_cast<int64_t>(mframe) - last_key_ >= q2trace::kKeyEvery;
     if (key) last_key_ = mframe;
 
     struct Obj {
