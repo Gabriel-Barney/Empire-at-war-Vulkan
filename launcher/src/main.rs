@@ -18,6 +18,8 @@ mod palette;
 mod profile_io;
 mod runner;
 mod saves;
+#[cfg(test)]
+mod scratch;
 mod shortcut;
 mod stack;
 mod steam;

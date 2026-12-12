@@ -1,6 +1,7 @@
 // game-made benchmark saves and the map listing (benchmark_save.hpp).
 #include "alamo/game/benchmark_save.hpp"
 #include "alamo/game/host_text.hpp"
+#include "benchmark_save_detail.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -140,6 +141,23 @@ std::vector<std::string> repeated(const std::vector<std::string>& names, uint32_
 
 }  // namespace
 
+bool detail::write_bench_save(GameSession& session, const std::string& out, std::string* err) {
+    // The game-data folder is informational (never compared on load) but would make the bytes depend on where this machine
+    // installed the game; the file carries no wall-clock time either (saved_at 0).
+    sim::SessionDescriptor d = session.host().session();
+    d.data_root.clear();
+    session.host().set_session(std::move(d));
+    SaveFile file;
+    const SaveMeta meta = session.save_meta(sanitize_save_name(host_utf8(host_path(out).stem())), 0);
+    std::string e;
+    if (!session.save(file, meta, &e) || !write_save_file(file, out, &e)) {
+        fail(err, "cannot save: " + e);
+        return false;
+    }
+    session.save_written();
+    return true;
+}
+
 // #148: parse_bench_new_arg's flags, the table it dispatches through and alamo_game --list-flags prints.
 constexpr BenchFlag kBenchNewFlags[] = {
     {"--bench-new-save", true, "", false},
@@ -214,6 +232,7 @@ std::string check_bench_new_save(const BenchNewSave& o) {
 }
 
 bool make_bench_save(const GameData& data, jobs::JobSystem& js, const BenchNewSave& o, std::string* summary, std::string* err) {
+    if (summary) summary->clear();
     if (const std::string why = check_bench_new_save(o); !why.empty()) {
         fail(err, why);
         return false;
@@ -241,17 +260,7 @@ bool make_bench_save(const GameData& data, jobs::JobSystem& js, const BenchNewSa
                 return false;
             }
         }
-        sim::SessionDescriptor d = session.host().session();
-        d.data_root.clear();
-        session.host().set_session(std::move(d));
-        SaveFile file;
-        const SaveMeta meta = session.save_meta(sanitize_save_name(host_utf8(host_path(o.out).stem())), 0);
-        std::string e;
-        if (!session.save(file, meta, &e) || !write_save_file(file, o.out, &e)) {
-            fail(err, "cannot save: " + e);
-            return false;
-        }
-        session.save_written();
+        if (!detail::write_bench_save(session, o.out, err)) return false;
         if (summary)
             *summary = "saved tick " + std::to_string(session.host().frame()) + " of campaign " + o.campaign +
                        (o.faction.empty() ? std::string() : " (" + o.faction + ")") + " to " + o.out;
@@ -319,19 +328,7 @@ bool make_bench_save(const GameData& data, jobs::JobSystem& js, const BenchNewSa
             return false;
         }
     }
-    // The game-data folder is informational (never compared on load) but would make the bytes depend on where this machine
-    // installed the game; the file carries no wall-clock time either (saved_at 0).
-    sim::SessionDescriptor d = session.host().session();
-    d.data_root.clear();
-    session.host().set_session(std::move(d));
-    SaveFile file;
-    const SaveMeta meta = session.save_meta(sanitize_save_name(host_utf8(host_path(o.out).stem())), 0);
-    std::string e;
-    if (!session.save(file, meta, &e) || !write_save_file(file, o.out, &e)) {
-        fail(err, "cannot save: " + e);
-        return false;
-    }
-    session.save_written();
+    if (!detail::write_bench_save(session, o.out, err)) return false;
     if (summary)
         *summary = "saved tick " + std::to_string(session.host().frame()) + " (battle started at tick " + std::to_string(battle_tick) + ") of " + o.map +
                    " (" + (land ? "land" : "space") + "), " + o.human + " (idle) vs " + o.ai + (o.ships ? ", " + std::to_string(o.ships) + " ships a side" : ", forces x" + std::to_string(o.scale)) + " to " + o.out +

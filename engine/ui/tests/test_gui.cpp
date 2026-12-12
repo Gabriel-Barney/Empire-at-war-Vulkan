@@ -1047,6 +1047,32 @@ void test_campaign_menu_is_listed() {
     CHECK(m.story.size() == 2u && m.story[0].set == "Story" && m.story[1].set == "Set_Conquest" && m.tutorials.size() == 1u);
 }
 
+void test_campaign_menu_fields() {
+    const auto def = [](const char* name, const char* set, const char* custom) {
+        data::CampaignDef c;
+        c.name = name;
+        c.campaign_set = set;
+        c.starting_active_player = " Rebel ";
+        if (custom) c.raw.emplace_back("Supports_Custom_Settings", custom);
+        return c;
+    };
+    data::CampaignDef defs[] = {def("First", " Z\t", " True "), def("Duplicate", "Z", "yes"), def("A", "  ", " YES "),
+                                def("One", "B", " 1 "), def("Short", "C", "Y"), def("Word", "D", "Tomorrow"),
+                                def("Absent", "", nullptr), def("Learn", " Tutorial ", " y ")};
+    defs[7].raw.emplace_back("Tutorial", " Tomorrow ");  // unlike custom settings, accepts an initial T
+    std::vector<const data::CampaignDef*> sorted;
+    for (const auto& c : defs) sorted.push_back(&c);
+    const CampaignMenu m = build_campaign_menu(std::span<const data::CampaignDef* const>(sorted));
+    CHECK(m.custom.size() == 6u);
+    if (m.custom.size() != 6u) return;
+    CHECK(m.custom[0].set == "Z" && m.custom[0].custom && m.custom[0].factions.size() == 1u &&
+          m.custom[0].factions[0].campaign == "First");
+    CHECK(m.custom[1].set == "A" && m.custom[1].custom && m.custom[2].set == "B" && m.custom[2].custom);
+    CHECK(!m.custom[3].custom && !m.custom[4].custom && !m.custom[5].custom);
+    CHECK(m.story.size() == 3u && m.story[0].set == "C" && m.story[1].set == "D" && m.story[2].set == "Absent");
+    CHECK(m.tutorials.size() == 1u && m.tutorials[0].set == "Tutorial" && !m.tutorials[0].custom);
+}
+
 // The tutorial list (IDD_SELECT_TUTORIAL_DIALOG, opener 0xe4300 [H]) takes the campaigns whose Tutorial bool (+0x260) is set,
 // whatever their Campaign_Set is named. Thrawn's Revenge's Galactic Conquest button opens that dialog, and its only entry
 // is GCMenu_Rebel (set GCMenu, Tutorial true, Supports_Custom_Settings True); a "Tutorial..." set without the flag is not
@@ -3661,6 +3687,7 @@ int main() {
     test_static_whole_words();
     test_widgets_ui5();
     test_campaign_menu_is_listed();
+    test_campaign_menu_fields();
     test_campaign_menu_tutorial_flag();
     test_campaign_menu_faction_text_id();
     test_menus();

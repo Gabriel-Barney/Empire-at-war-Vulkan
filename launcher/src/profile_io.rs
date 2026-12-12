@@ -498,6 +498,21 @@ mod tests {
     }
 
     #[test]
+    fn frame_cap_survives_import_and_launch() {
+        for (cap, arg) in [(None, None), (Some(-1), Some("display")), (Some(0), Some("0")),
+                           (Some(83), Some("83")), (Some(144), Some("144"))] {
+            let mut p = Profile::new(1, "test");
+            p.options.frame_cap = cap;
+            let file = export(&p, |_| None, None).file;
+            let reopened = build_profile(2, "copy", &parse(&to_json(&file).unwrap()).unwrap(), &[]);
+            assert_eq!(reopened.options.frame_cap, cap);
+            let args = crate::launch::args_for(&Default::default(), &Default::default(), &reopened);
+            let flag = args.iter().position(|s| s == "--frame-cap");
+            assert_eq!(flag.map(|i| args[i + 1].as_str()), arg);
+        }
+    }
+
+    #[test]
     fn mods_are_matched_by_id_and_by_folder() {
         let file = parse(
             r#"{"format":"command-center-profile","version":1,"name":"X","mods":[

@@ -133,17 +133,44 @@ CLASS_CONST = re.compile(r'constexpr\s+const\s+char\s*\*\s*([A-Za-z_]\w*)\s*=\s*
 MACRO_DEF = re.compile(r"#define\s+([A-Za-z_]\w*)\(K\)")
 
 
-def inferred_sites():
+def registrations(lines):
+    """Yield (name, function, classes) in source order. [None] is global, [] is an unresolved method."""
+    text = "\n".join(lines)
+    consts = dict(CLASS_CONST.findall(text))
+    # Registration macros: the classes each one is instantiated with.
+    macro_classes, macro_spans = {}, []
+    for i, line in enumerate(lines):
+        m = MACRO_DEF.search(line)
+        if not m:
+            continue
+        end = i
+        while end + 1 < len(lines) and lines[end].rstrip().endswith("\\"):
+            end += 1
+        macro_spans.append((i, end, m.group(1)))
+        macro_classes[m.group(1)] = re.findall(re.escape(m.group(1)) + r'\("([^"]+)"\)', text)
+    for i, line in enumerate(lines):
+        for m in REG_ENTRY.finditer(line):
+            kind, lit, const, name, fn = m.groups()
+            if kind == "G":
+                classes = [None]
+            elif lit is not None:
+                classes = [lit]
+            elif const in consts:
+                classes = [consts[const]]
+            else:
+                span = next((s for s in macro_spans if s[0] <= i <= s[1]), None)
+                classes = macro_classes.get(span[2], []) if span else []
+            yield name, fn, classes
+
+
+def inferred_sites(sources, entries):
     """{binding key ("Name" / "Class.Name"): "file:line"} of the bindings whose implementing function, or the comment block
     right above it, carries an "[inferred]" marker (behaviour the port guessed, docs/MODS.md "Binding effect ledger": partial).
     Registration entries {G|M, class, name, fn}; a class given as a constant or as the K of a registration macro is
     resolved from the same file. An entry whose class is not resolved counts for the name's rows no explicit entry claims."""
     out, unresolved = {}, {}
     claimed = set()
-    for path in sorted(LUA_SRC.glob("*.cpp")):
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-        text = "\n".join(lines)
-        consts = dict(CLASS_CONST.findall(text))
+    for file, lines in sources.items():
         # Function spans: definition line to the first column-0 "}" (or the same line for a one-line body), with the
         # comment lines directly above.
         marks = {}
@@ -160,41 +187,18 @@ def inferred_sites():
                     end += 1
             for j in range(start, end + 1):
                 if "[inferred]" in lines[j]:
-                    marks[m.group(1)] = f"{path.name}:{j + 1}"
+                    marks[m.group(1)] = f"{file}:{j + 1}"
                     break
-        # Registration macros: the classes each one is instantiated with.
-        macro_classes, macro_spans = {}, []
-        for i, line in enumerate(lines):
-            m = MACRO_DEF.search(line)
-            if not m:
-                continue
-            end = i
-            while end + 1 < len(lines) and lines[end].rstrip().endswith("\\"):
-                end += 1
-            macro_spans.append((i, end, m.group(1)))
-            macro_classes[m.group(1)] = re.findall(re.escape(m.group(1)) + r'\("([^"]+)"\)', text)
-        for i, line in enumerate(lines):
-            for m in REG_ENTRY.finditer(line):
-                kind, lit, const, name, fn = m.groups()
-                if kind == "G":
-                    classes = [None]
-                elif lit is not None:
-                    classes = [lit]
-                elif const in consts:
-                    classes = [consts[const]]
-                else:
-                    span = next((s for s in macro_spans if s[0] <= i <= s[1]), None)
-                    classes = macro_classes.get(span[2], []) if span else []
-                    if not classes:
-                        classes = [""]
-                for cls in classes:
-                    key = name if kind == "G" else (f"{cls}.{name}" if cls else None)
-                    if key is not None:
-                        claimed.add(key)
-                        if fn in marks:
-                            out.setdefault(key, marks[fn])
-                    elif fn in marks:
+        for name, fn, classes in entries[file]:
+            for cls in classes or [""]:
+                if cls == "":
+                    if fn in marks:
                         unresolved.setdefault(name, marks[fn])
+                    continue
+                key = name if cls is None else f"{cls}.{name}"
+                claimed.add(key)
+                if fn in marks:
+                    out.setdefault(key, marks[fn])
     return out, unresolved, claimed
 
 
@@ -272,11 +276,10 @@ def ambiguous_hook_names():
     return {n for n, c in counts.items() if c > 1}
 
 
-def lua_functions():
+def lua_functions(sources):
     """{(file name, function name): body text} of the top-level functions in engine/lua/src (comments and strings blanked)."""
     funcs = {}
-    for path in sorted(LUA_SRC.glob("*.cpp")):
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    for file, lines in sources.items():
         i = 0
         while i < len(lines):
             line = lines[i]
@@ -290,7 +293,7 @@ def lua_functions():
                     if not (lines[j].count("{") == lines[j].count("}") and lines[j].rstrip().endswith("}")):
                         while end + 1 < len(lines) and lines[end].rstrip() != "}":
                             end += 1
-                    key = (path.name, m.group(1))
+                    key = (file, m.group(1))
                     funcs[key] = funcs.get(key, "") + _strip("\n".join(lines[i:end + 1]))
                     i = end + 1
                     continue
@@ -298,11 +301,11 @@ def lua_functions():
     return funcs
 
 
-def binding_hook_reads():
+def binding_hook_reads(sources, entries):
     """{binding key ("Name" / "Class.Name"): sorted ["Struct.hook"]}: the hooks each registered binding reads."""
     ambiguous = ambiguous_hook_names()
     hooks = {h: s for s, h, optional in bridge_hooks() if not optional and h not in ambiguous}
-    funcs = lua_functions()
+    funcs = lua_functions(sources)
     access = re.compile(r"(?:->|\.)\s*([A-Za-z_]\w*)\b")
     called = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
     files_of = {}
@@ -334,40 +337,16 @@ def binding_hook_reads():
         return out
 
     out = {}
-    for path in sorted(LUA_SRC.glob("*.cpp")):
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-        text = "\n".join(lines)
-        consts = dict(CLASS_CONST.findall(text))
-        macro_spans, macro_classes = [], {}
-        for i, line in enumerate(lines):
-            m = MACRO_DEF.search(line)
-            if not m:
+    for file, rows in entries.items():
+        for name, fn, classes in rows:
+            hs = set()
+            for k in resolve(file, fn):
+                hs |= reads(k)
+            if not hs:
                 continue
-            end = i
-            while end + 1 < len(lines) and lines[end].rstrip().endswith("\\"):
-                end += 1
-            macro_spans.append((i, end, m.group(1)))
-            macro_classes[m.group(1)] = re.findall(re.escape(m.group(1)) + r'\("([^"]+)"\)', text)
-        for i, line in enumerate(lines):
-            for m in REG_ENTRY.finditer(line):
-                kind, lit, const, name, fn = m.groups()
-                if kind == "G":
-                    classes = [None]
-                elif lit is not None:
-                    classes = [lit]
-                elif const in consts:
-                    classes = [consts[const]]
-                else:
-                    span = next((s for s in macro_spans if s[0] <= i <= s[1]), None)
-                    classes = macro_classes.get(span[2], []) if span else []
-                hs = set()
-                for k in resolve(path.name, fn):
-                    hs |= reads(k)
-                if not hs:
-                    continue
-                for cls in classes:
-                    key = name if cls is None else f"{cls}.{name}"
-                    out.setdefault(key, set()).update(f"{hooks[h]}.{h}" for h in hs)
+            for cls in classes:
+                key = name if cls is None else f"{cls}.{name}"
+                out.setdefault(key, set()).update(f"{hooks[h]}.{h}" for h in hs)
     return {k: sorted(v) for k, v in out.items()}
 
 
@@ -386,8 +365,10 @@ def render():
     ops = presentation_ops()
     consumers = op_consumers()
     notes, problems = annotations()
-    inferred, inferred_by_name, claimed = inferred_sites()
-    hook_reads = binding_hook_reads()
+    sources = {p.name: p.read_text(encoding="utf-8", errors="replace").splitlines() for p in sorted(LUA_SRC.glob("*.cpp"))}
+    entries = {file: list(registrations(lines)) for file, lines in sources.items()}
+    inferred, inferred_by_name, claimed = inferred_sites(sources, entries)
+    hook_reads = binding_hook_reads(sources, entries)
     keys = set()
     lines = [
         "// GENERATED by engine/lua/tools/gen_bindings.py from docs/re/lua_api.json and the engine source - do not edit.",

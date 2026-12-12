@@ -3,6 +3,29 @@
 
 use std::path::{Path, PathBuf};
 
+pub const FRAME_CAPS: [(i32, &str); 9] = [
+    (0, "No cap"),
+    (-1, "Display refresh rate"),
+    (30, "30 fps"),
+    (60, "60 fps"),
+    (90, "90 fps"),
+    (120, "120 fps"),
+    (144, "144 fps"),
+    (165, "165 fps"),
+    (240, "240 fps"),
+];
+
+pub fn frame_cap_overrides() -> impl Iterator<Item = (Option<i32>, &'static str)> {
+    std::iter::once((None, "Use graphics setting")).chain(FRAME_CAPS.into_iter().map(|(v, label)| (Some(v), label)))
+}
+
+pub fn frame_cap_label(cap: Option<i32>) -> String {
+    frame_cap_overrides()
+        .find(|(value, _)| *value == cap)
+        .map(|(_, label)| label.to_owned())
+        .unwrap_or_else(|| format!("{} fps", cap.unwrap_or_default()))
+}
+
 pub const DETAIL_KEYS: [(&str, &str, &[i32]); 7] = [
     ("particle_detail", "Particles", &[0, 40, 75, 100]),
     ("mesh_detail", "Mesh detail", &[0, 40, 75, 100]),
@@ -387,23 +410,12 @@ impl Starter {
 mod tests {
     use super::*;
     use crate::config::Profile;
+    use crate::scratch::Scratch;
 
-    /// A fresh scratch folder that is removed again when the test ends.
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(tag: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("command-center-test-{tag}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            Scratch(dir)
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
+    #[test]
+    fn graphics_frame_caps() {
+        assert_eq!(default_for("frame_cap"), "0");
+        assert_eq!(FRAME_CAPS.map(|(v, _)| v), [0, -1, 30, 60, 90, 120, 144, 165, 240]);
     }
 
     fn sample(dir: &Path) -> VideoOptions {

@@ -131,7 +131,6 @@ bool frame(Gpu& g, render::Renderer& r, Offscreen& o, const render::ViewMatrices
     rhi::Frame* f = g.ring.begin_frame();
     if (!f) return false;
     VkCommandBuffer cmd = f->cmd();
-    const rhi::DeviceFns& fn = g.ctx.vkd();
     const rhi::AcquireResult acq = g.up.record_acquires(cmd);
     const bool timed = times && g.timer.enabled();
     if (timed) g.timer.begin_frame(cmd, f->slot());
@@ -144,19 +143,7 @@ bool frame(Gpu& g, render::Renderer& r, Offscreen& o, const render::ViewMatrices
     render::RecordOptions opts = ro;
     if (timed) opts.gpu_timer = &g.timer;
     const bool drawn = r.render(*f, cmd, pt, vm, inst, render::DrawMode::Lit, opts, &st, nullptr, sky);
-    VkBufferImageCopy copy{};
-    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    copy.imageExtent = {o.w, o.h, 1};
-    fn.vkCmdCopyImageToBuffer(cmd, o.color.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, o.readback.handle, 1, &copy);
-    const VkBufferMemoryBarrier2 hb = rhi::buffer_barrier(o.readback.handle, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                                          VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
-    rhi::cmd_barrier(fn, cmd, {}, std::span<const VkBufferMemoryBarrier2>(&hb, 1));
-    VkSemaphoreSubmitInfo wait = rhi::semaphore_info(g.up.timeline(), acq.wait_value, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
-    rhi::FrameSubmit fs;
-    if (acq.wait_value) fs.waits = {&wait, 1};
-    if (!g.ring.end_frame(*f, fs)) return false;
-    g.ring.wait_idle();
-    g.alloc.invalidate(o.readback.alloc);
+    if (!render::test::readback_color(g, *f, o, acq)) return false;
     if (timed && g.timer.collect(f->slot())) {
         for (const rhi::GpuTimerResult& res : g.timer.results()) {
             if (res.name == "fsr" || res.name == "taa") times->up = res.ms;

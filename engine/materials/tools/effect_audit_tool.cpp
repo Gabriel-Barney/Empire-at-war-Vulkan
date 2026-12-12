@@ -25,32 +25,11 @@
 #include "alamo/shaderxlat/dxc.hpp"
 #include "alamo/vfs/vfs.hpp"
 #include "fx_compile.hpp"
+#include "json_escape.hpp"
 
 using namespace alamo;
 
 namespace {
-
-std::string json_escape(const std::string& s) {
-    std::string o;
-    for (const char c : s) {
-        switch (c) {
-        case '"': o += "\\\""; break;
-        case '\\': o += "\\\\"; break;
-        case '\n': o += "\\n"; break;
-        case '\r': o += "\\r"; break;
-        case '\t': o += "\\t"; break;
-        default:
-            if (static_cast<unsigned char>(c) < 0x20) {
-                char b[8];
-                std::snprintf(b, sizeof b, "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(c)));
-                o += b;
-            } else {
-                o += c;
-            }
-        }
-    }
-    return o;
-}
 
 void write_json(std::ostream& os, const materials::EffectAudit& a, double ms) {
     os << "{\n  \"schema\": \"alamo.effect_audit\", \"version\": 1,\n";
@@ -62,8 +41,8 @@ void write_json(std::ostream& os, const materials::EffectAudit& a, double ms) {
     for (size_t i = 0; i < a.issues.size(); ++i) {
         const materials::ShaderIssue& s = a.issues[i];
         os << (i ? ",\n" : "\n") << "    {\"kind\": \"" << materials::shader_issue_kind_name(s.kind) << "\", \"effect\": \""
-           << json_escape(s.effect) << "\", \"path\": \"" << json_escape(s.path) << "\", \"in_mod\": " << (s.in_mod ? "true" : "false")
-           << ", \"detail\": \"" << json_escape(s.detail) << "\"}";
+           << materials::json_escape(s.effect) << "\", \"path\": \"" << materials::json_escape(s.path) << "\", \"in_mod\": " << (s.in_mod ? "true" : "false")
+           << ", \"detail\": \"" << materials::json_escape(s.detail) << "\"}";
     }
     os << (a.issues.empty() ? "]\n}\n" : "\n  ]\n}\n");
 }

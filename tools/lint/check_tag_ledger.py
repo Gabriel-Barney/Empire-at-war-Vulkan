@@ -292,8 +292,38 @@ def selftest_move_only(gen):
     return bad
 
 
+def selftest_bindings(gen):
+    lines = r"""
+constexpr const char* TYPE = "Fleet";
+// [inferred]
+int test(Call& c) {
+    return c.bridge->is_enemy();
+}
+{G, "", "Global", test}, {M, "Player", "Literal", test},
+{M, TYPE, "Constant", test},
+#define REGISTER(K) \
+    {M, K, "First", test}, \
+    {M, K, "Second", test}
+REGISTER("Ship")
+REGISTER("Unit")
+{M, UNKNOWN, "Unresolved", test}
+""".splitlines()
+    sources = {"fixture.cpp": lines}
+    entries = {"fixture.cpp": list(gen.registrations(lines))}
+    sites, unresolved, claimed = gen.inferred_sites(sources, entries)
+    reads = gen.binding_hook_reads(sources, entries)
+    keys = ["Global", "Player.Literal", "Fleet.Constant", "Ship.First", "Unit.First", "Ship.Second", "Unit.Second"]
+    if list(sites) != keys or claimed != set(keys) or unresolved != {"Unresolved": "fixture.cpp:3"}:
+        print("selftest: registration provenance", sites, unresolved, claimed)
+        return 1
+    if list(reads) != keys or any(hooks != ["ObjectBridge.is_enemy"] for hooks in reads.values()):
+        print("selftest: registration hooks", reads)
+        return 1
+    return 0
+
+
 def selftest(gen):
-    bad = 0
+    bad = selftest_bindings(load(GEN_BINDINGS, "gen_bindings"))
     lits, comments, code = gen.scan_source('x = get("Max_Speed"); // "Mass" in a comment\n/* "Tactical_Health" */ R"(\"Damage\")";\n'
                                            "// ledger: consumes GameObjectType.Mass\ny = c.mass;\n")
     names = [s for _, s in lits]

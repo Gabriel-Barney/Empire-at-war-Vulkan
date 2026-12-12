@@ -658,7 +658,7 @@ void test_custom_tech_range() {
     CHECK(tech_slider_range(c, 1) == (TechSliderRange{0, 4, 1}));
     CHECK(tech_slider_range(CampaignChoice{"GC", "Rebel", 4, 2}, 0) == (TechSliderRange{4, 4, 0}));
 
-    // Through the dialogs: custom staging -> Select Options for each faction of one set.
+    // Through the dialogs: custom staging -> Select Options and Play read the current set and faction.
     constexpr const char* kTechRc = R"RC(
 IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG DIALOGEX 0, 0, 620, 441
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP
@@ -704,6 +704,9 @@ END
     set.custom = true;
     set.factions = {{"GC_Empire", "Empire", 1, 5}, {"GC_Rebel", "Rebel", 1, 5}};
     menu.custom.push_back(set);
+    set.set = "Set_Short";
+    set.factions = {{"GC_Short", "Empire", 2, 3}};
+    menu.custom.push_back(set);
     MenuProviders p;
     p.tech_adjustment = [](std::string_view f) { return f == "Rebel" ? 1 : 0; };  // FoC: Rebel +1
     p.game_option_defaults.start_tech = 1;
@@ -718,7 +721,7 @@ END
     GuiDialog* staging = env.gui.find(kCustom);
     CHECK(staging != nullptr);
     if (!staging) return;
-    staging->set_items("IDC_STAGING_MAP_LIST", {U"Set_Custom"}, 0);
+    staging->set_items("IDC_STAGING_MAP_LIST", {U"Set_Custom", U"Set_Short"}, 0);
     staging->set_items("IDC_FACTION_COMBO", {U"Empire", U"Rebel"}, 0);
     // #1032 (retail capture retail-1032-gc-setup-dialog.jpg [M]): Official Maps shows, Custom Maps shows greyed out when
     // there are no custom maps (the port has none).
@@ -746,8 +749,8 @@ END
     click(kOptions, "IDC_BUTTON_ACCEPT");
     acts.clear();
     click(kCustom, "IDC_PLAY_BUTTON");
-    CHECK(acts.size() == 1u && acts[0].faction == "Rebel" && acts[0].game_options.set && acts[0].game_options.start_tech == 0 &&
-          acts[0].game_options.max_tech == 4);
+    CHECK(acts.size() == 1u && acts[0].campaign == "GC_Rebel" && acts[0].faction == "Rebel" && acts[0].game_options.set &&
+          acts[0].game_options.start_tech == 0 && acts[0].game_options.max_tech == 4);
 
     // mcx8 t10 (legacy docs/re/AI_GALACTIC_TOKENS.md §4 [H]): `set` is retail's flag 0x20 "an option was changed", not "accepted".
     // The start above copied the options and cleared it: a second start in the same run uses the campaign's own values.
@@ -780,6 +783,31 @@ END
     acts.clear();
     click(kCustom, "IDC_PLAY_BUTTON");
     CHECK(acts.size() == 1u && acts[0].game_options.set && !acts[0].game_options.random_events);
+
+    staging->set_selected("IDC_STAGING_MAP_LIST", 1);
+    fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kCustom, "IDC_STAGING_MAP_LIST", 1)}, InputFrame{}, acts);
+    staging->set_selected("IDC_FACTION_COMBO", -1);
+    click(kCustom, "IDC_SELECT_OPTIONS");
+    st = slider("IDC_SKIRMISH_STARTING_TECH_LEVEL_SLIDER");
+    CHECK(st && st->range_min == 2 && st->range_max == 3);
+    click(kOptions, "IDC_CANCEL_BUTTON");
+    acts.clear();
+    click(kCustom, "IDC_PLAY_BUTTON");
+    CHECK(acts.size() == 1u && acts[0].campaign == "GC_Short" && acts[0].faction == "Empire" && !acts[0].game_options.set);
+
+    // A stale second faction from the larger set is invalid, unlike no selection.
+    staging->set_items("IDC_FACTION_COMBO", {U"Empire", U"Rebel"}, 1);
+    click(kCustom, "IDC_SELECT_OPTIONS");
+    mx = slider("IDC_SKIRMISH_MAX_TECH_LEVEL_SLIDER");
+    CHECK(mx && mx->range_min == 1 && mx->range_max == 5);
+    click(kOptions, "IDC_CANCEL_BUTTON");
+    acts.clear();
+    click(kCustom, "IDC_PLAY_BUTTON");
+    CHECK(acts.empty());
+    staging->set_selected("IDC_STAGING_MAP_LIST", -1);
+    staging->set_selected("IDC_FACTION_COMBO", 0);
+    click(kCustom, "IDC_PLAY_BUTTON");
+    CHECK(acts.empty());
 }
 
 // #1032 (the map preview 0xfacb0 and its planet pass 0x102c50 [H]): the GC setup dialog's IDC_IMAGE is Galactic_Back.tga

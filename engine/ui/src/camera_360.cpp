@@ -308,6 +308,17 @@ bool TacticalCameraController::raycast_surface(float aspect, uint32_t w, uint32_
     return false;
 }
 
+bool TacticalCameraController::anchor_move_clipped(float dx, float dy, float aspect) {
+    const Vec3 before = look_;
+    set_look_at({look_.x + dx, look_.y + dy, look_.z});
+    bound_look_at(aspect);
+    if (height_ && c_.location_follows_terrain) {
+        look_.z = height_(look_.x, look_.y);
+        height_s_.snap(look_.z);
+    }
+    return std::fabs((look_.x - before.x) - dx) > 0.5f || std::fabs((look_.y - before.y) - dy) > 0.5f;
+}
+
 void TacticalCameraController::step_360(float dt) {
     time_ += static_cast<double>(dt);
     const float dist_st = c_.distance_smooth_time > 0.0f ? c_.distance_smooth_time : 0.12f;
@@ -383,17 +394,7 @@ void TacticalCameraController::step_360(float dt) {
             const float req_dx = zoom_anchor_world_.x - cur_hit.x;
             const float req_dy = zoom_anchor_world_.y - cur_hit.y;
             if (std::hypot(req_dx, req_dy) < 1e-3f) break;
-            const Vec3 before = look_;
-            set_look_at({look_.x + req_dx, look_.y + req_dy, look_.z});
-            bound_look_at(aspect);
-            if (height_ && c_.location_follows_terrain) {
-                look_.z = height_(look_.x, look_.y);
-                height_s_.snap(look_.z);
-            }
-            const float got_dx = look_.x - before.x;
-            const float got_dy = look_.y - before.y;
-            // Cancel anchor cleanly if we hit map bounds
-            if (std::fabs(got_dx - req_dx) > 0.5f || std::fabs(got_dy - req_dy) > 0.5f) {
+            if (anchor_move_clipped(req_dx, req_dy, aspect)) {
                 zoom_anchor_active_ = false;
                 break;
             }
@@ -517,19 +518,8 @@ void TacticalCameraController::mouse_360(const InputState& in, float aspect, flo
                 const float req_dx = grab_anchor_.x - cur_hit.x;
                 const float req_dy = grab_anchor_.y - cur_hit.y;
                 if (std::hypot(req_dx, req_dy) < 1e-3f) break;
-                const Vec3 before = look_;
-                const float want_x = look_.x + req_dx;
-                const float want_y = look_.y + req_dy;
-                set_look_at({want_x, want_y, look_.z});
-                bound_look_at(aspect);
-                if (height_ && c_.location_follows_terrain) {
-                    look_.z = height_(look_.x, look_.y);
-                    height_s_.snap(look_.z);
-                }
-                const float got_dx = look_.x - before.x;
-                const float got_dy = look_.y - before.y;
-                // Clamped at map bounds: re-anchor to actual pointer hit so no hidden offset accumulates
-                if (std::fabs(got_dx - req_dx) > 0.5f || std::fabs(got_dy - req_dy) > 0.5f) {
+                if (anchor_move_clipped(req_dx, req_dy, aspect)) {
+                    // Re-anchor at the visible hit so reversing the drag has no hidden offset.
                     Vec3 rehit{};
                     grab_anchored_ = raycast_surface(aspect, wu, hu, f.mouse_x, f.mouse_y, rehit);
                     if (grab_anchored_) grab_anchor_ = rehit;

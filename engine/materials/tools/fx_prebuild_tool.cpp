@@ -23,34 +23,9 @@
 #include "alamo/materials/effect_loader.hpp"
 #include "alamo/vfs/vfs.hpp"
 #include "fx_compile.hpp"
+#include "json_escape.hpp"
 
 using namespace alamo;
-
-namespace {
-
-std::string json_escape(const std::string& s) {
-    std::string o;
-    for (const char c : s) {
-        switch (c) {
-        case '"': o += "\\\""; break;
-        case '\\': o += "\\\\"; break;
-        case '\n': o += "\\n"; break;
-        case '\r': o += "\\r"; break;
-        case '\t': o += "\\t"; break;
-        default:
-            if (static_cast<unsigned char>(c) < 0x20) {
-                char b[8];
-                std::snprintf(b, sizeof b, "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(c)));
-                o += b;
-            } else {
-                o += c;
-            }
-        }
-    }
-    return o;
-}
-
-}  // namespace
 
 int main(int argc, char** argv) {
     if (argc < 2) {
@@ -103,14 +78,14 @@ int main(int argc, char** argv) {
     if (!all) std::printf("error: %s\n", err.c_str());
     if (!json.empty()) {
         std::string o = "{\n  \"schema\": \"alamo.fx_prebuild\", \"version\": 1,\n";
-        o += "  \"fxc\": \"" + json_escape(materials::fxc_identity(fxc)) + "\", \"cache\": \"" +
-             json_escape(path_to_utf8(cache.directory())) + "\", \"ms\": " + std::to_string(static_cast<long long>(ms)) +
+        o += "  \"fxc\": \"" + materials::json_escape(materials::fxc_identity(fxc)) + "\", \"cache\": \"" +
+             materials::json_escape(path_to_utf8(cache.directory())) + "\", \"ms\": " + std::to_string(static_cast<long long>(ms)) +
              ", \"ok\": " + (all ? "true" : "false") + ",\n  \"sources\": [";
         for (size_t i = 0; i < items.size(); ++i) {
             const materials::FxPrebuildItem& it = items[i];
-            o += std::string(i ? ",\n" : "\n") + "    {\"path\": \"" + json_escape(it.path) + "\", \"key\": \"" + it.key +
+            o += std::string(i ? ",\n" : "\n") + "    {\"path\": \"" + materials::json_escape(it.path) + "\", \"key\": \"" + it.key +
                  "\", \"ok\": " + (it.ok ? "true" : "false") + ", \"cached\": " + (it.cached ? "true" : "false") +
-                 ", \"ms\": " + std::to_string(static_cast<long long>(it.ms)) + ", \"detail\": \"" + json_escape(it.detail) + "\"}";
+                 ", \"ms\": " + std::to_string(static_cast<long long>(it.ms)) + ", \"detail\": \"" + materials::json_escape(it.detail) + "\"}";
         }
         o += items.empty() ? "]\n}\n" : "\n  ]\n}\n";
         if (json == "-") {

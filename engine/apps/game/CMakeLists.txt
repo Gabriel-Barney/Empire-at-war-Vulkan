@@ -166,8 +166,8 @@ target_link_libraries(alamo_game_battle_summary_tests PRIVATE alamo_core alamo_g
 add_test(NAME alamo_game_battle_summary_tests COMMAND alamo_game_battle_summary_tests)
 set_tests_properties(alamo_game_battle_summary_tests PROPERTIES TIMEOUT 600)
 
-# BM2a data-free: the benchmark mode's options / flags, presets, fixed-frames clock, frame-time statistics and JSON report
-# (benchmark.hpp; the exe side is app/app_benchmark.cpp, checked by alamo_game_bench_* below).
+# BM2a: the benchmark mode's options / flags, presets, fixed-frames clock, frame-time statistics and JSON report
+# (benchmark.hpp), plus benchmark save failures with FoC data. The exe side is checked by alamo_game_bench_* below.
 add_executable(alamo_game_benchmark_tests tests/test_benchmark.cpp)
 target_link_libraries(alamo_game_benchmark_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
 add_test(NAME alamo_game_benchmark_tests COMMAND alamo_game_benchmark_tests)

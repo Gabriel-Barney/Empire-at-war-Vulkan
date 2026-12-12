@@ -418,6 +418,7 @@ private:
     void update_overview_hysteresis();
     bool raycast_surface(float aspect, uint32_t w, uint32_t h, int32_t px, int32_t py, Vec3& hit) const;
     bool raycast_plane(float aspect, uint32_t w, uint32_t h, int32_t px, int32_t py, float plane_z, Vec3& hit) const;
+    bool anchor_move_clipped(float dx, float dy, float aspect);
     void mouse_360(const InputState& in, float aspect, float dt);
     void update_360(const InputState& in, const Bindings& keys, float dt);
     void step_360(float dt);
