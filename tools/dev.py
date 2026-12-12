@@ -56,6 +56,7 @@ import contextlib
 import datetime
 import difflib
 import glob
+import filecmp
 import hashlib
 import json
 import os
@@ -500,6 +501,9 @@ def stage_command_center(bdir: str, root: str = ROOT) -> str:
     dest = os.path.join(bdir, "bin", "command-center.exe")
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     try:
+        # A running Command Center holds its executable open on Windows.
+        if os.path.isfile(dest) and filecmp.cmp(src, dest, shallow=False):
+            return dest
         shutil.copy2(src, dest)
     except PermissionError as e:
         raise StepFailed("stage command-center", 1,
@@ -1239,6 +1243,14 @@ class _Tests(unittest.TestCase):
             self.assertEqual(dest, os.path.join(bdir, "bin", "command-center.exe"))
             with open(dest, "rb") as f:
                 self.assertEqual(f.read(), b"cc-binary")
+            os.utime(dest, (1000000000, 1000000000))
+            self.assertEqual(stage_command_center(bdir, root=d), dest)
+            self.assertEqual(os.stat(dest).st_mtime, 1000000000)
+            with open(src, "wb") as f:
+                f.write(b"cc-change")
+            stage_command_center(bdir, root=d)
+            with open(dest, "rb") as f:
+                self.assertEqual(f.read(), b"cc-change")
 
     def test_parse_play_and_sync_args_and_sync_refusal(self):
         self.assertEqual(parse_play_args([]), (DEFAULT_PRESET, False, []))
