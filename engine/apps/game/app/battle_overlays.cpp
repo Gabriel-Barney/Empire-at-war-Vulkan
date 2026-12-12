@@ -49,14 +49,13 @@ void BattleOverlays::reset(const GameData& data) {
 }
 
 void BattleOverlays::rapid_flash(uint32_t id, double now) {
-    if (id == 0 || !(gui_rapid_flash_duration_ > 0.0f)) return;
+    if (!(gui_rapid_flash_duration_ > 0.0f)) return;
     render::LightPulse p;
     p.type = 1;
     p.c1[0] = p.c1[1] = p.c1[2] = 1.0f + gui_flash_level_;
     p.duration = gui_rapid_flash_duration_;
     p.repeats = 3;
-    p.start = now;
-    frame_.pulses[id] = p;
+    set_light_pulse(id, p, now);
 }
 
 
@@ -161,8 +160,7 @@ void BattleOverlays::regions(const sim::BattleReadView* view, std::span<const re
         p.allied = me >= 0 && o.owner >= 0 && (o.owner == me || !view->is_enemy(me, o.owner));  // 0x39a230
         pts.push_back(std::move(p));
     }
-    ui::ReinforceRegionStep step = reinforce_regions_.update(pts, land, list_open,
-                                                             placing);
+    ui::ReinforceRegionStep step = reinforce_regions_.update(pts, land, list_open, placing);
     render::LightPulse pulse;
     pulse.type = 5;  // Continuous_Smooth_Pulse
     pulse.c1[0] = pulse.c1[1] = pulse.c1[2] = ui::kReinforceRegionPulseColor;

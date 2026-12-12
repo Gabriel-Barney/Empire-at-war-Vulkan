@@ -2,6 +2,9 @@
 // frame's regions and paths, and frame() joins them with the selection and current world pick.
 #pragma once
 
+#include <map>
+#include <span>
+
 #include "alamo/game/tactical_targeting.hpp"
 #include "alamo/render/jam_fx.hpp"
 #include "alamo/render/light_pulse.hpp"
