@@ -1798,16 +1798,12 @@ void GalacticHud::build_radar(const GalacticHudFrame& f) {
     const CommandBarComponent& rc = (*table_)[static_cast<size_t>(radar)];
     const Vec2f size = rp.size.x > 0 ? rp.size : rc.has_size ? rc.size : Vec2f{175, 175};
     const Vec2f rc_at = rp.size.x > 0 ? rp.rect_center : rp.center;
-    // Opaque backdrop (playtest: trade routes showed through the radar box). In i_galactic_controls.alo the radar_galactic
-    // bone's own mesh is visible but MeshAdditive (i_scan_lines.tga) - it cannot hide the world; what makes the box opaque
-    // in the original is the faction faceplate (Empire/Rebel/Underworld_Faceplate_ALT<n>, MeshAlpha,
-    // i_galactic_dashboard_wide*.tga), whose texels over the whole 175 x 175 radar rectangle have alpha 255 (checked on
-    // the vanilla DDS). The HUD draws an opaque (PrimOpaque list) rectangle of the radar size on layer 0, i.e. before the
-    // shell models (legacy docs/re/UI.md §1.1 step 5i < 6): with the faceplate drawn it is covered and invisible; without it (shells not
-    // loaded / not drawn) it still stops the world from showing through. Blips (layer 3) and the view rectangle (layer 4)
-    // draw over both. [port] colour = the faceplate's dark radar ground.
-    add_atlas_quad(dl_, 0, HudList::Opaque, *atlas_, {}, rc_at, {}, 1.0f, kGalacticRadarBackdrop, size);
-    stats_.radar_backdrop = true;
+    // #1599: the loaded faceplate defines the radar silhouette. An opaque rectangle
+    // behind it leaks through transparent corners on round dashboards.
+    if (!f.shells_loaded) {
+        add_atlas_quad(dl_, 0, HudList::Opaque, *atlas_, {}, rc_at, {}, 1.0f, kGalacticRadarBackdrop, size);
+        stats_.radar_backdrop = true;
+    }
     radar_fit_ = {};
     radar_blips_.clear();
     hit(radar, static_cast<uint32_t>(std::max(0, rc.base_layer)), rc_at, size);  // the radar takes clicks

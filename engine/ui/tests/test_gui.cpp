@@ -2829,6 +2829,11 @@ void test_galactic_hud() {
             empty.planets = {};
             h2.build(empty);
             CHECK(h2.stats().radar_backdrop && h2.stats().radar_blips == 0 && h2.draw_list().items(0, HudList::Opaque).size() == 1);
+            GalacticHudFrame skinned = g;
+            skinned.shells_loaded = true;
+            h2.build(skinned);
+            CHECK(!h2.stats().radar_backdrop && h2.draw_list().items(0, HudList::Opaque).empty());
+            CHECK(h2.stats().radar_blips > 0);
             h2.build(g);
         }
         // Day pips (HUD_GAPS §4): hidden without a cycle fraction; 10 pips, 0..k blue, pip k flashing.
