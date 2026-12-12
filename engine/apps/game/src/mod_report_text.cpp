@@ -230,6 +230,20 @@ std::string format_mod_report(const ModCheckReport& r, bool verbose) {
         for (size_t i = 0; i < r.grade.blocking.size() && i < limit; ++i)
             append(s, "    blocks G3: %s\n", r.grade.blocking[i].c_str());
     }
+    if (r.audit.ran) {
+        const size_t limit = verbose ? SIZE_MAX : 20;
+        append(s, "== audit (info): %zu quirk comments in %zu mod files\n", r.audit.quirk_comments.size(), r.audit.files_scanned);
+        for (size_t i = 0; i < r.audit.quirk_comments.size() && i < limit; ++i) {
+            const QuirkComment& q = r.audit.quirk_comments[i];
+            append(s, "    %-10s %s(%u): %.160s\n", q.kind.c_str(), q.file.c_str(), q.line, q.text.c_str());
+        }
+        if (r.audit.quirk_comments.size() > limit)
+            append(s, "    ... %zu more (--verbose lists all)\n", r.audit.quirk_comments.size() - limit);
+        if (!r.audit.check_errors.empty()) {
+            append(s, "audit checks that failed: %zu\n", r.audit.check_errors.size());
+            append_list(s, r.audit.check_errors, 0, r.audit.check_errors.size(), true);
+        }
+    }
     if (!r.check_errors.empty()) {
         append(s, "== check errors: %zu\n", r.check_errors.size());
         append_list(s, r.check_errors, 0, r.check_errors.size(), true);

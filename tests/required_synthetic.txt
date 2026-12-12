@@ -130,6 +130,7 @@ alamo_lua_tactical_tests
 alamo_lua_tests
 alamo_materials_tests
 alamo_mod_check_fixture
+alamo_modaudit_tests
 alamo_modcorpus_tests
 alamo_nightly_record_selftest
 alamo_objects_tag_ledger_lint

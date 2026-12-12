@@ -372,9 +372,10 @@ without raising `version`. Paths are game-relative and upper case unless noted.
 | `limits` | `limit`, `value`, `needed`: data that hits a guard or a cited retail limit |
 | `assets` | Only with a mod mounted and data loaded: `checked`, `decoded`, `salvaged_count`, `rejected_count`, `retail_equivalent`, `salvaged`, `rejected`, `by_family` |
 | `grade` | `grade` (`"G0"` / `"G1"`), `g3_static`, `blocking`, `check_errors` |
+| `audit` | `ran` (a mod is mounted and `--no-audit` was not given), `files_scanned`, `quirk_comments` [{`file`, `line`, `kind`, `phrase`, `text`}], `check_errors` (an audit family that threw): see "Audit" |
 | `issues` | Every `alamo::CompatIssue` in first-add order: `kind`, `severity`, `subject`, `source`, `layer` (mod index, `"base"` or `"none"`), `retail_equivalent`, `count`, `detail` |
 
-The keys from `honour_gaps` on never count as errors or warnings. `issues` also holds the VFS's findings and one
+The keys from `honour_gaps` on never count as errors or warnings; `audit` is also never part of the grade. `issues` also holds the VFS's findings and one
 `loader_diagnostic` record per distinct loader diagnostic line (its layer is that of the first game file the line
 names). Those two kinds are added after the grade is set and change no `grade`, `blocking`, `result`, `errors` or
 `warnings`: they stay informational. The synthetic mods of `engine/apps/game/testdata/mod_fixture` and
@@ -382,8 +383,8 @@ names). Those two kinds are added after the grade is set and change no `grade`, 
 
 ### Every JSON document the tools write
 
-One writer (`mod_report_json.cpp`: two-space indent, fixed key order, every list complete) makes each document; each
-starts with `schema` and `version`, and the versioning rule above applies to all.
+One writer (`mod_report_json.cpp`: two-space indent, fixed key order, every list complete) makes each document of the
+C++ tools; each starts with `schema` and `version`, and the versioning rule above applies to all.
 
 | Schema | Version | Written by | Read by |
 |---|---|---|---|
@@ -393,6 +394,7 @@ starts with `schema` and `version`, and the versioning rule above applies to all
 | `alamo.mod_conflicts` | 1 | `alamo_mod_check --conflicts <mod args>`: the winner of each file two mods share, by `Vfs::resolve`; findings `list_ignored`, `submod_order`, `no_effect`, `no_data` | Command Center (`conflicts.rs`) |
 | `alamo.game_flags` | 1 | `alamo_game --list-flags --json` (`print_flag_list` over `kGameFlags`, then the benchmark parsers' `benchmark_flags()` and `bench_new_flags()`): `flags` [{`flag`, `value`, `one_of`, `positive`}] | Command Center (`launch.rs`) |
 | `alamo.effect_audit` | 1 | `alamo_effect_audit --json` | tools |
+| `alamo.mod_audit` | 1 | `tools/modaudit/run_audit.py` ("Audit") | a reader; `audit.md` beside it is its summary |
 
 ### The mod picker
 
@@ -658,6 +660,32 @@ blocks G3.
   smokes (`--stages check,runs,smokes`; `--asan` adds sanitizer runs; the opt-in `parity` stage adds the G4 check).
   Results go to `logs/modcorpus/<date>/`. It exits non-zero when a grade drops against the baseline and names the first
   new blocker. `--list` prints the detected set.
+
+### Audit
+
+The load report proves existence: every tag has a reader, every script call a binding. The audit (#1662) looks for
+places where the port may still differ from retail in meaning, without a retail run. Its findings are leads for a
+reader, ranked; they are never errors or warnings and never part of a grade.
+
+`python -I tools/modaudit/run_audit.py --setup <corpus key>` (or the mod arguments, `MODPATH=` / `STEAMMOD=`) runs
+`alamo_mod_check` on the setup and writes `build/modaudit/<name>/audit.json` (`alamo.mod_audit`: `name`, `game`,
+`args`, `mods`, `finding_count`, `check_errors`, `families` [{`family`, `title`, `measured`, `summary`, `findings`
+[{`weight`, `file`, `line`, `kind`, `text`, ...}]}]) and `audit.md`, beside the load report it read. `<name>` is
+`--name`, the setup's corpus name or the first mounted mod's. A family whose input is missing has `measured: false`,
+never an empty list that reads as "nothing found". `--report FILE` audits an existing load report.
+
+| Family | Source | Finding |
+|---|---|---|
+| `quirk_comments` | The load report's `audit.quirk_comments` (`mod_check_quirks.cpp`) | A comment in the mod's own XML or Lua (loose, or in a MEG the mod mounts; only the copy the game reads) that describes engine behaviour the mod relies on |
+
+**Quirk comments.** Comments are read from the raw bytes: XML comments, Lua block comments and runs of Lua line
+comments that each start their line, on consecutive lines (one comment). A comment is reported once, under the first phrase of the family's table
+it contains on word boundaries, so `hack` does not match `shack`. The table lists the kinds heaviest first, and the
+audit ranks them in the same order: `engine` ("engine bug", "in the engine", "vanilla bug"), `workaround`,
+`hardcoded`, `failure` (crash, desync, "does not work", "buggy"), `constraint` ("must be", "do not change", "or the
+game ..."). Phrases that match most comments in real mods are left out ("bug", "the engine", "must have"). An XML comment whose text starts with `<` is
+commented-out markup and is skipped, and so is a comment the base game's copy of the same file already has (a mod
+that replaces a base file keeps the original's comments). `line` is the line of the matched phrase.
 
 ### Determinism with mods
 

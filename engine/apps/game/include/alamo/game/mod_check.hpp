@@ -74,6 +74,7 @@ struct ModCheckOptions {
     bool shaders = true;    // audit every effect (materials::audit_effects; needs the materials module)
     bool compat = true;     // honour gaps, story ledger, perception token coverage, grade (report version 5)
     bool assets = true;     // with compat: decode every asset the mod layers serve (asset_audit.hpp)
+    bool audit = true;      // with compat: the audit families (docs/MODS.md "Audit"; the report's `audit`)
     bool strict = false;    // --strict: an asset that loads only under a salvage rule counts as rejected (mod authors)
     std::string asset_cache_dir;  // --corpus-cache: the asset audit's content-hash cache folder; "" = none
     bool shader_compile = true;  // with shaders: also compile each translated pass with the runtime DXC when it loads
@@ -264,6 +265,22 @@ struct CompatGrade {
     std::vector<std::string> check_errors;  // a version 4 check that threw (not counted as errors; G3 stays open)
 };
 
+// A comment of the mod's own XML or Lua that describes engine behaviour the mod relies on (docs/MODS.md "Audit").
+struct QuirkComment {
+    std::string file;    // game-relative, upper case
+    uint32_t line = 0;   // of the matched phrase
+    std::string kind;    // "workaround", "engine", "hardcoded", "failure" or "constraint"
+    std::string phrase;  // the phrase that matched, lower case
+    std::string text;    // the comment on one line, cut after 240 characters
+};
+// The audit families: where the port may differ from retail in meaning, not in what loads. Diagnostics only.
+struct ModAudit {
+    bool ran = false;          // a mod is mounted and the audit was not switched off
+    size_t files_scanned = 0;  // the mod's own .xml and .lua files (loose and in its MEGs)
+    std::vector<QuirkComment> quirk_comments;  // by file, then line
+    std::vector<std::string> check_errors;     // an audit family that threw (not errors, not grade.check_errors)
+};
+
 struct ModCheckReport {
     std::string game;                        // the FoC folder checked
     std::vector<std::string> args;           // the VFS command line (MODPATH= ...)
@@ -334,6 +351,7 @@ struct ModCheckReport {
     std::vector<LimitHit> limits;                  // data that reaches a guard (factions > sim::kMaxPlayers)
     AssetAudit assets;                             // the `assets` section (ran = false when not checked)
     CompatGrade grade;
+    ModAudit audit;                                // never counts as an error or warning, never in the grade
 
     // Errors: the load failed or a step threw / failed, no campaign has planets (one error), a check threw. Warnings:
     // campaigns without planets when another one has planets, loader and
