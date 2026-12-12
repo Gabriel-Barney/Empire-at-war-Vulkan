@@ -1,6 +1,6 @@
 # The required check for every pull request into main (docs/GROUND_UP_WORKFLOW_DESIGN.md "Evidence and integration").
 # One aggregate status, "landing", succeeds only when the jobs the change needs report success for this candidate:
-#   prose/skills only -> docs     (doc-reference lint, skill generation checks and self-tests)
+#   prose/skills only -> docs     (doc-reference lint, with skill checks in classify when needed)
 #   launcher/ change  -> launcher (pinned MSVC and Rust toolchains, the doc-reference and mod-system lints,
 #                                  dev.cmd launcher-test)
 #   anything else     -> engine   (pinned MSVC toolchain, dev.cmd doctor, dev.cmd check --preset fast = build with /WX
@@ -70,7 +70,16 @@ jobs:
           if [ "$EVENT" = pull_request ]; then gh pr view "$PR" --json body -q .body > "$body"; fi
           python -I tools/landing_gate.py classify --event "$EVENT" --base "$BASE" --head "$HEAD" --body-file "$body"
 
-  # Launcher covers prose. A mix of launcher and skills also needs engine, which checks the skills.
+      # A failure here fails classify and therefore landing, including for mixed launcher and skill changes.
+      - name: Check skill sources and generated files
+        if: steps.paths.outputs.skills == 'true'
+        run: |
+          python -I tools/skills.py check
+          python -I tools/skills.py selftest
+          python -I tools/claude_hooks.py selftest
+          python -I tools/landing_gate.py selftest
+
+  # Launcher and engine each run the doc lint when selected.
   docs:
     needs: classify
     if: needs.classify.outputs.code == 'false' && needs.classify.outputs.launcher == 'false'
@@ -84,12 +93,6 @@ jobs:
         run: |
           python -I tools/lint/check_doc_refs.py --root .
           python -I tools/lint/check_doc_refs.py --selftest
-      - name: Check skill sources and generated files
-        run: |
-          python -I tools/skills.py check
-          python -I tools/skills.py selftest
-          python -I tools/claude_hooks.py selftest
-          python -I tools/landing_gate.py selftest
 
   engine:
     needs: classify
@@ -216,10 +219,13 @@ jobs:
         if: always()
         shell: bash
         run: |
-          if [ -f build/.ninja_log ]; then
+          if [ -f build/.ninja_log ] && [ -f build/logs/dev-last.json ]; then
+            # Every dev.cmd invocation updates dev-last.json. Preserve the check result for the summary and logs.
+            cp build/logs/dev-last.json build/logs/check.json
             echo '### Ninja build' >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
-            python -I tools/build_report.py report --build build --top 10 --json build/logs/ninja.json >> "$GITHUB_STEP_SUMMARY" || echo "::warning::Ninja timings unavailable"
+            ./dev.cmd build-report --preset fast --top 10 --json build/logs/ninja.json >> "$GITHUB_STEP_SUMMARY" || echo "::warning::Ninja timings unavailable"
+            cp build/logs/check.json build/logs/dev-last.json
             echo '```' >> "$GITHUB_STEP_SUMMARY"
           fi
           for f in build/test-results/report-synthetic.md build/logs/dev-last.json; do
@@ -251,7 +257,7 @@ jobs:
         with:
           path: ${{ runner.temp }}\sccache
           key: ${{ steps.sccache.outputs.cache-primary-key }}
-      # Keep the two newest entries for distinct commits, including when pushes overlap or a run is retried.
+      # Protect the current main tip from slow older pushes or retries. Keep one more distinct commit if available.
       # Failing to prune never fails the job; GitHub then evicts the old entries itself.
       - name: Delete older compiler caches
         if: ${{ !cancelled() && steps.save-sccache.outcome == 'success' }}
@@ -262,11 +268,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
           KEY: ${{ steps.sccache.outputs.cache-primary-key }}
         run: |
-          # No pruning until this save is visible. Preserve the newest attempt for each of the two commits.
+          # No pruning until this save is visible. If main is still building, keep the two newest commits.
+          TIP=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+          export TIP
           gh cache list --ref refs/heads/main --key sccache-engine- --limit 100 --json id,key,createdAt --jq '
             select(any(.[]; .key == env.KEY))
             | (group_by(.key | split("-")[-2]) | map(max_by(.createdAt))
-               | sort_by(.createdAt) | reverse | .[:2] | map(.id)) as $keep
+               | sort_by([(.key | split("-")[-2]) == env.TIP, .createdAt]) | reverse | .[:2] | map(.id)) as $keep
             | .[] | select(.id as $id | $keep | index($id) == null) | "\(.id) \(.key)"' |
             while read -r id key; do echo "delete $key"; gh cache delete "$id"; done
       - name: Upload test results and logs

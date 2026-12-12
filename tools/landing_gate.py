@@ -60,9 +60,7 @@ def needs_code(files: list[str]) -> bool:
     """True when the change needs the engine job."""
     if not files:
         raise GateError("no changed files: nothing to classify")
-    # The launcher runs the doc lint but not the skills checks. Keep both Windows jobs for that mixed case.
-    classes = {path_class(f) for f in files}
-    return "code" in classes or {"launcher", "skills"} <= classes
+    return any(path_class(f) == "code" for f in files)
 
 
 def needs_launcher(files: list[str]) -> bool:
@@ -170,6 +168,7 @@ def _added_files(base: str, head: str) -> list[str]:
 
 
 def cmd_classify(a: argparse.Namespace, changed_files=_changed_files, added_files=_added_files) -> int:
+    skills = False
     if a.event != "pull_request":
         # A push to main runs the engine and launcher jobs both: every commit of main is fully tested, and its run
         # seeds the caches pull requests restore.
@@ -181,7 +180,9 @@ def cmd_classify(a: argparse.Namespace, changed_files=_changed_files, added_file
         sim = set(simulation_paths(files, load_simulation_patterns()))
         for f in files:
             shared = " (and launcher)" if f in _LAUNCHER_SHARED else ""
-            print(f"{path_class(f)}{shared}{' (simulation)' if f in sim else ''}: {f}")
+            kind = path_class(f)
+            skills |= kind == "skills"
+            print(f"{kind}{shared}{' (simulation)' if f in sim else ''}: {f}")
         body = ""
         if a.body_file:
             with open(a.body_file, encoding="utf-8") as fh:
@@ -199,6 +200,8 @@ def cmd_classify(a: argparse.Namespace, changed_files=_changed_files, added_file
                     "request records (docs/SIMULATION.md \"Declared behaviour changes\").\n\n")
     flag = lambda v: "true" if v else "false"
     out = f"code={flag(code)}\nlauncher={flag(launcher)}\nsimulation={flag(sim)}\n"
+    if skills and not code:  # The engine runs these checks whenever it is selected.
+        out += "skills=true\n"
     _append("GITHUB_OUTPUT", out)
     print(out, end="")
     return 0
@@ -278,10 +281,10 @@ class _Tests(_RunsMain, unittest.TestCase):
                  "tools/skills.py", "docs/research/architecture-improvement-plan.md",
                  "docs/evidence/tr-map-layout-audit.md", "README.md"]
         result, out, flags, _ = self.run_main(["classify", "--event", "pull_request"], files)
-        self.assertEqual((result, flags), (0, "code=false\nlauncher=false\nsimulation=false\n"), out)
-        for status in ("failure", "skipped", "cancelled", ""):
-            self.assertIn("the docs job is", verdict("success", "false", status, "skipped", "false", "skipped"))
-        for other in ("tools/dev.py", "unknown.py", "engine/core/src/log.cpp", "launcher/src/mods.rs",
+        self.assertEqual((result, flags), (0, "code=false\nlauncher=false\nsimulation=false\nskills=true\n"), out)
+        result, out, flags, _ = self.run_main(["classify", "--event", "pull_request"], files + ["launcher/src/mods.rs"])
+        self.assertEqual((result, flags), (0, "code=false\nlauncher=true\nsimulation=false\nskills=true\n"), out)
+        for other in ("tools/dev.py", "unknown.py", "engine/core/src/log.cpp", "launcher/src/testdata/game_flags.json",
                       "docs/evidence/fixture.json", ".github/workflows/landing.yml"):
             self.assertTrue(needs_code(files + [other]), other)
 
