@@ -155,7 +155,6 @@ ScriptStep step_click_hud(std::string component) {
         ClickState click;
         int32_t x = 0, y = 0;
         bool aimed = false;
-        uint32_t waited = 0;
     };
     auto st = std::make_shared<State>();
     return {"click the HUD's " + component, [st, component](AppProbe& a, ui::InputFrame& f) {
@@ -174,10 +173,9 @@ ScriptStep step_click_hud(std::string component) {
                         st->aimed = true;
                         break;
                     }
-                if (!st->aimed) {
-                    if (++st->waited > 60) return stop(a, "HUD button", component + " has no hit box on the " + screen_name(a.screen()) + " HUD");
-                    return false;
-                }
+                // The space entry fly-in hides the HUD for 5.5 seconds (#1490). The step's 600-frame
+                // timeout covers it even while script_hold keeps the simulation at the save tick.
+                if (!st->aimed) return false;
                 return click_at(st->click, f, st->x, st->y, ui::Button::Left);
             },
             600};
