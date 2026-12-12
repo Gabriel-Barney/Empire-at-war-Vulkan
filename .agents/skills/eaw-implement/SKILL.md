@@ -11,7 +11,7 @@ If the user passes a ticket reference, fetch it from the issue tracker and state
 
 Call the Skill tool with "eaw-tdd" where possible, at pre-agreed seams.
 
-Build and test as you go with `dev.cmd check --target <target> --quick` (MSVC builds with `/WX`, so the compiler is the typechecker), and run `dev.cmd check` once at the end: it is the check every change needs (`AGENTS.md`). When the change has a game-data or GPU part, also run `dev.cmd suite retail` or `dev.cmd suite vulkan` and record the result on the pull request (`docs/DECISIONS.md` "Retail and GPU evidence is a recorded local run").
+Build and test as you go with `dev.cmd check --target <target> --quick` (MSVC builds with `/WX`, so the compiler is the typechecker). Before final verification of code changes, call the Skill tool with "eaw-deslop" on this task's changes. Then run `dev.cmd check` once at the end: it is the check every change needs (`AGENTS.md`). When the change has a game-data or GPU part, also run `dev.cmd suite retail` or `dev.cmd suite vulkan` and record the result on the pull request (`docs/DECISIONS.md` "Retail and GPU evidence is a recorded local run").
 
 Once done, call the Skill tool with "eaw-code-review" to review the work.
 

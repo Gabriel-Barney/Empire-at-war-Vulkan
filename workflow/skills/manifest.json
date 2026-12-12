@@ -6,6 +6,8 @@
   },
   "prefix": "eaw-",
   "skills": {
+    "deslop": {"source": "local", "invocation": "model"},
+    "thermo-nuclear-code-quality-review": {"source": "local", "invocation": "model"},
     "setup-matt-pocock-skills": {
       "path": "skills/engineering/setup-matt-pocock-skills",
       "invocation": "user",
@@ -58,7 +60,7 @@
       "adaptations": [
         {"file": "SKILL.md",
          "find": "Run typechecking regularly, single test files regularly, and the full test suite once at the end.",
-         "replace": "Build and test as you go with `dev.cmd check --target <target> --quick` (MSVC builds with `/WX`, so the compiler is the typechecker), and run `dev.cmd check` once at the end: it is the check every change needs (`AGENTS.md`). When the change has a game-data or GPU part, also run `dev.cmd suite retail` or `dev.cmd suite vulkan` and record the result on the pull request (`docs/DECISIONS.md` \"Retail and GPU evidence is a recorded local run\")."},
+         "replace": "Build and test as you go with `dev.cmd check --target <target> --quick` (MSVC builds with `/WX`, so the compiler is the typechecker). Before final verification of code changes, call the Skill tool with \"deslop\" on this task's changes. Then run `dev.cmd check` once at the end: it is the check every change needs (`AGENTS.md`). When the change has a game-data or GPU part, also run `dev.cmd suite retail` or `dev.cmd suite vulkan` and record the result on the pull request (`docs/DECISIONS.md` \"Retail and GPU evidence is a recorded local run\")."},
         {"file": "SKILL.md", "append": "## In this repository\n\nWhen the ticket is in a **batch** (it carries a `Batch: #<n>` line, or later tickets name it in theirs; see `eaw-to-tickets`), work the batch's tickets on one branch in blocking order, one commit per ticket with that ticket's number in the message, and open one pull request for the batch."}
       ]
     },
@@ -83,6 +85,12 @@
       "path": "skills/engineering/code-review",
       "invocation": "model",
       "adaptations": [
+        {"file": "SKILL.md",
+         "find": "Before going further, confirm the fixed point resolves",
+         "replace": "For work in progress (including pre-commit implementation review), replace the HEAD-only diff above with `git diff <merge-base>` using the SHA from `git merge-base <fixed-point> HEAD`. Include task-owned new files from `git status --short --untracked-files=all` by reading them separately. Give both reviewers the same command, paths and exclusions. Count new files when checking for a non-empty change. Use the implementation brief as the spec when supplied.\n\nBefore going further, confirm the fixed point resolves"},
+        {"file": "SKILL.md",
+         "find": "**Standards sub-agent prompt** should include:",
+         "replace": "**Standards sub-agent prompt** should include:\n\n- For code changes, use the `thermo-nuclear-code-quality-review` skill in read-only diff mode on this same scope. Fold the strongest findings into Standards, deduplicated against the smell baseline and within the same word budget."},
         {"file": "SKILL.md", "append": "## In this repository\n\n- Standards sources: `AGENTS.md`, `docs/DECISIONS.md`, `docs/SIMULATION.md` (determinism rules) and `docs/MODS.md`. A breach of one of them is a hard violation; cite the heading.\n- `/WX`, the lints in `tools/lint/` and `dev.cmd check` already enforce what they cover; skip those findings.\n- The spec is the GitHub issue the branch or pull request names (`docs/agents/issue-tracker.md`)."}
       ]
     },
