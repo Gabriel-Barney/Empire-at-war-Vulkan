@@ -292,7 +292,7 @@ function Builder_Thread()
 end
 )";
 // AI_GALACTIC_3 §1.11 (variant 2): a skirmish build plan of a non-UC type - Produce_Force issues Production {type,
-// builder} to the host's builders in order until one starts; the built unit joins the task force.
+// builder} to the host's builders in order until one starts; the completion signal releases the task force.
 const char* kPlanProduce = R"(
 require("SynAICommands")
 ScriptPoolCount = 1
@@ -936,7 +936,7 @@ public:
                 continue;
             }
             builds_.erase(builds_.begin() + static_cast<std::ptrdiff_t>(i));
-            if (const MockUnit* b = unit(builder_)) spawn(0, tCorvette, b->pos.x + 100.0f, b->pos.y);
+            produced_.push_back({0, tCorvette});
             ++built;
         }
         for (size_t i = 0; i < landings_.size();) {  // the landings that finish their unload this frame
@@ -1172,7 +1172,9 @@ public:
                     r = R::NotAllowed;
                     break;
                 }
-                builds_.push_back(build_frame_ + 30);  // built 1 s later next to the station
+                builds_.push_back(build_frame_ + 30);
+                // An unrelated corvette appears before the build completes. It must not complete the order.
+                if (const MockUnit* b = unit(builder_)) spawn(0, tCorvette, b->pos.x + 100.0f, b->pos.y);
                 break;
             }
             default: r = R::Unhandled; break;
@@ -1193,7 +1195,10 @@ public:
         if (kinds & FrameEvents::kDamaged) out.damaged = unit_damaged_signals();
         if (kinds & FrameEvents::kAbilityFinished) out.ability_finished = ability_finished();
         if (kinds & FrameEvents::kUnloaded) out.unloaded = reinforcements_unloaded();
-        if (kinds & FrameEvents::kProduced) out.produced.clear();
+        if (kinds & FrameEvents::kProduced) {
+            out.produced.clear();
+            out.produced.swap(produced_);
+        }
     }
     std::vector<TacticalPad> build_pads(int32_t player) {
         if (player != 0) return {};  // the Empire's pad
@@ -1320,6 +1325,7 @@ public:
         builder_ = o.builder_;
         build_frame_ = o.build_frame_;
         builds_ = o.builds_;
+        produced_ = o.produced_;
         landings_ = o.landings_;
         unloaded_ = o.unloaded_;
         account[0] = o.account[0];  // b0147
@@ -1375,6 +1381,7 @@ private:
     int32_t builder_ = -1;
     uint32_t build_frame_ = 0;
     std::vector<uint32_t> builds_;
+    std::vector<ProductionCompleted> produced_;
     galactic::ContrastTable contrast_;
 };
 
@@ -2322,7 +2329,7 @@ void test_skirmish() {
 
 namespace {
 // AI_GALACTIC_3 §1.11: a skirmish build plan buys its non-UC type through Production at a builder (first the host
-// accepts, in the host's order); the built unit joins the task force and Produce_Force completes.
+// accepts, in the host's order); only the completion signal finishes Produce_Force.
 void test_tactical_production() {
     const RunResult r = run(30 * 60, 1, 2);
     auto count = [](const std::vector<std::string>& v, const std::string& needle) {
@@ -2333,13 +2340,14 @@ void test_tactical_production() {
     size_t accepted = 0, refused = 0;
     for (const std::string& e : r.executed)
         if (e.find("p0 Production type 1") != std::string::npos) ++(e.find("REJECTED") == std::string::npos ? accepted : refused);
-    const size_t joined = count(r.decisions, "tf Builder produced Syn_Corvette");
-    std::printf("tactical production: %zu Production orders accepted, %zu refused at the pad, %u built, %zu joined a task force, "
-                "%zu Lua errors\n", accepted, refused, r.built, joined, r.errors.size());
+    const size_t completed = count(r.decisions, "tf Builder produced Syn_Corvette (signal 0x22)");
+    CHECK(count(r.decisions, "tf Builder produced Syn_Corvette") == completed);
+    std::printf("tactical production: %zu Production orders accepted, %zu refused at the pad, %u built, %zu signalled completion, "
+                "%zu Lua errors\n", accepted, refused, r.built, completed, r.errors.size());
     for (size_t i = 0; i < r.errors.size() && i < 5; ++i) std::printf("  lua error: %s\n", r.errors[i].c_str());
     CHECK(r.errors.empty());
     CHECK(accepted > 0 && refused == accepted);  // the pad (lower id in the list) is tried first every time
-    CHECK(r.built > 0 && joined > 0 && joined <= r.built);
+    CHECK(r.built > 0 && completed > 0 && completed <= r.built);
     CHECK(count(r.decisions, "in production") > 0);
     const RunResult again = run(30 * 60, 1, 2);
     CHECK(again.crc == r.crc && again.decisions == r.decisions && again.executed == r.executed);

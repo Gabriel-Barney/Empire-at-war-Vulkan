@@ -45,7 +45,7 @@ public:
         uint32_t carried_type = 0;
         std::vector<objects::ObjectId> units;
     };
-    // q6 t19 (SKIRMISH_SETUP §3 / §3.1): a finished land tactical build (not DUMMY_UPGRADE) never spawns: 0x27fad0 appends
+    // q6 t19 (SKIRMISH_SETUP §3 / §3.1): a land or skirmish unit build goes to reserves: 0x27fad0 appends
     // the type to the player's reinforcement pool (TacticalBattle::add_built_reserve) and signal 0x22 tells the build task
     // it completed. The records of the tick just run, in completion order.
     struct ProductionDone {

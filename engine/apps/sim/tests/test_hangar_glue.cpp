@@ -513,6 +513,17 @@ void test_production_completion(const Data& d) {
     k.w.production(w.store, rng);
     CHECK(std::any_of(w.host.log.begin(), w.host.log.end(),
                       [&](const std::string& s) { return s.rfind(line("spawn %lld %lld ", frigate, 0), 0) == 0; }));
+    // A space skirmish signals both completions, but only the frigate adds a reserve. Neither spawns at the station.
+    w.host.log.clear();
+    w.host.skirmish.skirmish = true;
+    w.host.prod->enqueue(0, base0, frigate, 0.0f, 0, 0);
+    w.host.prod->enqueue(1, base1, static_cast<int32_t>(tech), 0.0f, 0, 1);
+    k.w.production(w.store, rng);
+    CHECK(logged(w.host, line("done %lld %lld %lld", 0, frigate, 1)));
+    CHECK(logged(w.host, line("done %lld %lld %lld", 1, tech, 0)));
+    CHECK(std::none_of(w.host.log.begin(), w.host.log.end(), [](const std::string& s) { return s.rfind("spawn ", 0) == 0; }));
+    w.host.log.clear();
+    w.host.skirmish.skirmish = false;
     w.host.in_space = false;
     w.host.prod->enqueue(0, base0, frigate, 0.0f, 0, 0);
     w.host.prod->enqueue(2, base0, static_cast<int32_t>(ti(d, "S10_Land_Upgrade")), 0.0f, 0, 1);

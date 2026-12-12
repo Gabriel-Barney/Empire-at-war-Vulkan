@@ -650,7 +650,7 @@ public:
     void set_formation_leave(std::function<void(objects::ObjectId)> fn) { formation_leave_ = std::move(fn); }
     // True for the ability ids whose command raises 0xb on the unit before executing (0x570a50 list, §7.3.3 item 1).
     static bool ability_raises_order_replaced(uint8_t ability);
-    // q6 t19 (SKIRMISH_SETUP §3 / §3.1): a finished land tactical build (not DUMMY_UPGRADE) never spawns: 0x27fad0 appends
+    // q6 t19 (SKIRMISH_SETUP §3 / §3.1): a land or skirmish unit build goes to reserves: 0x27fad0 appends
     // the type to the player's reinforcement pool (a reserve participant with no galactic counterpart, built = true, key
     // kBuiltReserveKeyBase + its participant index) and signal 0x22 tells the build task it completed
     // (records().production_done()).

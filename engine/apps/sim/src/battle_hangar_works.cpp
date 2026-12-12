@@ -175,6 +175,8 @@ void BattleHangarWorks::production(objects::ObjectStore& store, SimRng& rng) {
     production->update(host_->frame());
     const std::vector<th::BuildOrder> done(production->completed().begin(), production->completed().end());
     production->clear_completed();
+    // SKIRMISH_SETUP §3 (0x498f70 -> 0x27fad0): space skirmishes use the same pool and completion signal as land.
+    const bool pooled = !host_->space() || host_->skirmish_options().skirmish;
     for (const th::BuildOrder& o : done) {
         s_->prod_used = s_->used = true;
         forget(o.id);
@@ -203,16 +205,12 @@ void BattleHangarWorks::production(objects::ObjectStore& store, SimRng& rng) {
             // completion is reported too (no pool entry). Without it a land task force whose to-produce list holds an
             // upgrade never finished Produce_Force - Tactical_Multiplayer_Build_Land_Units_Generic (not removable by
             // the goal system) then held its plan for the rest of the battle and its player built no more units.
-            // [port] land only: in space the AI claims the new object of the type (claim_produced).
-            if (!host_->space()) host_->production_done(o.player, static_cast<uint32_t>(t), false);
-        } else if (!host_->space()) {
-            // q6 t19 (SKIRMISH_SETUP §3 / §3.1 item 1): a finished land build never spawns. 0x27fad0 appends the type to
-            // the player's reinforcement pool; the human / AI Reinforce drops it later through its landing object
-            // (Company_Transport_Unit, A1_READINGS §35). Signal 0x22 (production_done) tells the AI build task.
+            if (pooled) host_->production_done(o.player, static_cast<uint32_t>(t), false);
+        } else if (pooled) {
+            // The human or AI deploys the completed unit later through Reinforce.
             host_->production_done(o.player, static_cast<uint32_t>(t), true);
         } else {
-            // Space: the normal tactical spawn at the builder [port: SKIRMISH_SETUP §3 puts space builds in the pool too;
-            // no initial order].
+            // Campaign space builds still spawn at the builder.
             std::vector<objects::ObjectId> ordered;
             (void)spawn(store, o.type, o.player, pos, facing, pos, false, rng, ordered);
         }
