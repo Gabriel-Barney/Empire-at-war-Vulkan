@@ -49,6 +49,10 @@ int main() {
     std::vector<std::string> diag;
     CHECK(sim.start(std::move(setup), &diag));
     sim.reveal_all_planets();
+    // The siphon is visible even in fog. Only the player receiving it sees the smuggler badge.
+    sim.set_siphon(0, 1, 0.25f, 100);
+    sim.set_siphon(1, 0, 0.25f, 100);
+    sim.set_siphon(2, 0, 0.25f, 100);
     VisibilityKey spy;
     spy.object = 4242;
     CHECK(sim.add_visibility_modifier(1, 0, spy, kVisMaximum, -1.0f));
@@ -75,6 +79,9 @@ int main() {
     CHECK(frame.planets.size() == 3);
     const auto& home = planets[0];
     CHECK(home.name == U"Home" && home.space_max == 3 && home.ground_max == 4);
+    CHECK(home.smuggled && !home.smuggler);
+    CHECK(planets[1].smuggler && !planets[1].smuggled);
+    CHECK(planets[2].smuggler && !planets[2].smuggled);
     CHECK(home.garrison_icon == "trooper");
     CHECK(home.stacks.size() == 2);
     CHECK(home.stacks[0].icon == "ship" && home.stacks[0].units == 2);
