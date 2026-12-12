@@ -13,7 +13,7 @@
 - **Tactical `.ted` maps (loose in `Data\Art\Maps`)**: 622 files total — **572 PASS** (212 space, 360 land), **50 base-map masking stubs** (intentional 0-byte `_MP_*` overrides), **0 WARN**, **0 FAIL**.
 - **Tactical `.ted` maps in `Data\Maps.meg`**: 108 entries.
 - **Planet-referenced tactical maps**: 491 unique `.ted` names referenced by TR planets (1 resolve from base FoC/EaW MEGs rather than TR loose/`Maps.meg`).
-- **Visual retail A/B status**: Programmatic layout and `.ted` chunk verification covers 100% of the inventory. Live side-by-side retail Forces of Corruption desktop screenshots (`tools/tr_ab.ps1`) require manual user driving of retail FoC on desktop and are recorded as pending retail A/B capture where not yet snapped.
+- **Visual retail A/B status**. Programmatic layout and `.ted` chunk verification covers 100% of the inventory. Visual comparisons remain pending where separate captures from `tools/retail_tr.ps1` and `tools/port_tr.ps1` are missing.
 
 ## Galactic Conquest Layout Inventory
 

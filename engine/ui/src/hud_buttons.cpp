@@ -303,12 +303,12 @@ Vec2f HudButtons::draw(HudDrawList& dl, const TextureAtlas& atlas, FontCache* fo
     const std::string* state_tex = state_list ? pick(*state_list, alt) : nullptr;
     const Vec2f icon_sz = atlas_size(atlas, icon_name.empty() ? nullptr : &icon_name);
     const Vec2f state_sz = atlas_size(atlas, state_tex);
-    // [port] i_button_unit_frame_select* (r_NN, q1_NN) has no alpha in either atlas: black with cyan corners, opaque in the
-    // alpha list. It is a highlight frame, so additive drops the black; and a unit's own icon of the same size stays under
-    // it (48 x 48 hero portraits). The full-art no-alpha variants above only ever sit on the data icon, not an override.
+    // #1601: some atlases mark even black-backed unit frames as having alpha.
+    // Always keep the portrait under the organiser's rollover and selection corners.
+    const bool frame = r.unit_frame && vis != ButtonVisual::Disabled;
     const AtlasEntry* state_entry = state_tex ? atlas.find(*state_tex) : nullptr;
     const bool state_opaque = state_entry && !state_entry->alpha;
-    const bool replaces = state_tex && icon_sz.x > 0 && state_sz.x == icon_sz.x && state_sz.y == icon_sz.y &&
+    const bool replaces = !frame && state_tex && icon_sz.x > 0 && state_sz.x == icon_sz.x && state_sz.y == icon_sz.y &&
                           !(state_opaque && !r.icon_override.empty());
     Rgba8 icon_col = base;
     if (vis == ButtonVisual::Disabled && c.disabled_darken) icon_col = mul(icon_col, Rgba8{128, 128, 128, 255});
@@ -352,7 +352,7 @@ Vec2f HudButtons::draw(HudDrawList& dl, const TextureAtlas& atlas, FontCache* fo
     // without Selected_Alpha glows: TR's GC-menu disabled_era_NN / disabled_faction_NN red bars (i_button_disabled_rect).
     const bool selected_additive = (vis == ButtonVisual::Selected || vis == ButtonVisual::Pressed) && !c.selected_alpha &&
                                    !raw_flag(c, "SWAP_TEXTURE");
-    const HudList state_list_kind = (state_opaque || selected_additive) && !replaces ? HudList::Additive : HudList::Alpha;
+    const HudList state_list_kind = (frame || state_opaque || selected_additive) && !replaces ? HudList::Additive : HudList::Alpha;
     if (state_tex)
         add_atlas_quad(dl, layer, state_list_kind, atlas, *state_tex,
                        replaces ? icon_at : offset_up(center, state_off), {}, sc, base);

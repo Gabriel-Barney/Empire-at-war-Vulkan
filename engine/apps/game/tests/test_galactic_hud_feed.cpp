@@ -22,6 +22,8 @@ int main() {
     rules.types[0].max_space_base = 3;
     rules.types[0].ground_structure_slots = 4;
     rules.types[1].kind = UnitKind::SpaceUnit;
+    rules.types[1].hyperspace = true;
+    rules.types[1].hyperspace_speed = 1.0f;
     rules.types[2].kind = UnitKind::StarBase;
     rules.types[2].base_level = 1;
     rules.types[3].kind = UnitKind::GroundUnit;
@@ -37,6 +39,8 @@ int main() {
         setup.map.planets.flags[row] = kPlanetHasPlanetBehavior;
         setup.planet_type.push_back(0);
     }
+    setup.map.planets.position[1].x = 50.0f;
+    setup.map.planets.position[2].x = 500.0f;
     setup.players.resize(3);
     for (uint32_t i = 0; i < 3; ++i) setup.players[i].faction = i;
     setup.players[0].human = true;
@@ -92,6 +96,21 @@ int main() {
     view.selected_fleet = home.stacks[0].fleet;
     feed.fill(&sim, shown, view, planets, frame);
     CHECK(planets[0].stacks[0].selected);
+    CHECK(frame.slot_sources.size() == 1 && frame.slot_sources[0].fleet == view.selected_fleet &&
+          frame.slot_sources[0].planet == planets[0].planet && !frame.slot_sources[0].unit);
+    CHECK(frame.providers.fleet_destination);
+    CHECK(frame.providers.fleet_destination(0, planets[0].planet));
+    CHECK(frame.providers.fleet_destination(0, planets[1].planet));
+    const auto stranded = static_cast<uint32_t>(store.id(sim.planets()[0].surface.front()));
+    CHECK(frame.providers.fleet_destination(stranded, planets[0].planet));
+    CHECK(!frame.providers.fleet_destination(stranded, planets[1].planet));
+    CHECK(!frame.providers.fleet_destination(0, planets[2].planet));  // disconnected
+    CHECK(!frame.providers.fleet_destination(planets[1].stacks.front().fleet, planets[1].planet));  // foreign
+    StoryGates gates;
+    gates.set(1, StoryGates::kRestricted, true);
+    sim.set_story_gates(gates);
+    CHECK(!frame.providers.fleet_destination(0, planets[1].planet));
+    sim.set_story_gates({});
     view.selected_planet = planets[0].planet;
     view.zoomed = true;
     feed.fill(&sim, shown, view, planets, frame);
@@ -113,5 +132,20 @@ int main() {
     CHECK(!frame.planet_map.foreign && frame.planet_map.units == 1 && frame.planet_map.structure_cap == 4);
     CHECK(frame.planet_map.orbit.size() == 1);
     CHECK(frame.planet_map.orbit.front().icon == "transport");
+    const auto* fleet = game::fleet_by_id(sim, view.selected_fleet);
+    CHECK(fleet && fleet->slot == 0);
+    const auto preview = game::fleet_preview_units(sim, 0, *fleet);
+    CHECK(preview.size() == planets[0].stacks.front().units && preview.size() == 3);
+    CHECK(game::fleet_preview_units(sim, 0, sim.fleets()[sim.fleet_containing(preview.back())]) == preview);
+    const auto unit = static_cast<uint32_t>(store.id(preview.front()));
+    view.selection = {unit};
+    view.selected_fleet = unit;
+    feed.fill(&sim, shown, view, planets, frame);
+    CHECK(frame.slot_sources.size() == 1 && frame.slot_sources.front().unit == unit &&
+          frame.slot_sources.front().fleet == static_cast<uint32_t>(store.id(sim.fleets()[sim.fleet_containing(preview.front())].object)));
+    view.selection.clear();
+    view.selected_fleet = 0;
+    feed.fill(&sim, shown, view, planets, frame);
+    CHECK(frame.slot_sources.empty() && !frame.show_fleet_slots);
     return 0;
 }

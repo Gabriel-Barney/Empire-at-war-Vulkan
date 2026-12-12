@@ -4,7 +4,7 @@
 //
 //   alamo_session_run [--game DIR] [MODPATH=..] (--campaign NAME [--faction F] | --skirmish MAP --human F --ai F
 //                     [--units-human T[*N],..] [--units-ai T[*N],..])
-//                     [--ticks N] [--seed S] [--difficulty 0..2] [--workers N] [--no-galactic-ai] [--no-tactical-ai]
+//                     [--ticks N] [--seed S] [--difficulty 0..2] [--workers N] [--no-galactic-ai] [--no-tactical-ai] [--trace-galactic]
 //   --game defaults to ALAMO_FOC_DATA. Exit 0: started and ticked, 1: load / start failed, 2: usage.
 //   Example (Thrawn's Revenge): alamo_session_run --game "...\corruption" MODPATH="...\32470\1125571106"
 //                               --campaign Thrawn_Empire --ticks 3000
@@ -12,6 +12,7 @@
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -25,7 +26,7 @@ namespace {
 int usage() {
     std::fprintf(stderr,
                  "usage: alamo_session_run [--game DIR] [MODPATH=..] (--campaign NAME [--faction F] | --skirmish MAP --human F --ai F [--units-human T[*N],..] [--units-ai T[*N],..])\n"
-                 "                         [--ticks N] [--seed S] [--difficulty 0..2] [--workers N] [--no-galactic-ai] [--no-tactical-ai]\n");
+                 "                         [--ticks N] [--seed S] [--difficulty 0..2] [--workers N] [--no-galactic-ai] [--no-tactical-ai] [--trace-galactic]\n");
     return 2;
 }
 
@@ -60,6 +61,55 @@ void print_galaxy(const game::GameData& d, const game::GameSession& s, bool list
     }
 }
 
+// Observe the post-tick galaxy without submitting any commands. Count a multi-hop route once,
+// and distinguish the final target from an intermediate planet along the route.
+struct CampaignTrace {
+    struct Trip {
+        int32_t departure, player;
+        uint32_t destination;
+    };
+    std::map<objects::ObjectId, Trip> trips;
+    size_t decisions = 0;
+    int32_t last_frame = -1;
+
+    void sample(const game::GameSession& session) {
+        const auto* g = session.galaxy();
+        if (!g || g->frame() == last_frame) return;
+        last_frame = g->frame();
+#ifdef ALAMO_GAME_HAVE_GALACTIC_AI
+        const auto log = session.galactic_decisions();
+        for (; decisions < log.size(); ++decisions) {
+            const auto& d = log[decisions];
+            std::printf("decision %" PRId64 " p%d %s\n", d.frame, d.player, d.text.c_str());
+        }
+#endif
+        const auto& names = g->map().planets.name;
+        for (const auto& fleet : g->fleets()) {
+            if (!fleet.alive || !g->store().alive(fleet.object)) continue;
+            const auto id = g->store().id(fleet.object);
+            if (!fleet.moving || fleet.path.empty()) {
+                const auto it = trips.find(id);
+                if (it != trips.end() && fleet.planet < names.size()) {
+                    std::printf("stop %d p%d fleet=%u at=%s elapsed=%d reached=%d\n", last_frame, it->second.player,
+                                static_cast<uint32_t>(id), names[fleet.planet].c_str(), last_frame - it->second.departure,
+                                it->second.destination == fleet.planet ? 1 : 0);
+                    trips.erase(it);
+                }
+                continue;
+            }
+            const auto dest = fleet.path.back();
+            if (dest >= names.size() || fleet.from >= names.size() || trips.contains(id)) continue;
+            trips.emplace(id, Trip{last_frame, fleet.owner, dest});
+            size_t ground = 0;
+            for (const auto unit : fleet.contents)
+                if (g->rules().types[g->store().type(unit)].kind == galactic::UnitKind::GroundUnit) ++ground;
+            std::printf("depart %d day=%d p%d fleet=%u from=%s to=%s owner=%d units=%zu ground=%zu\n",
+                        last_frame, g->galactic_day(), fleet.owner, static_cast<uint32_t>(id), names[fleet.from].c_str(),
+                        names[dest].c_str(), g->planets()[dest].owner, fleet.contents.size(), ground);
+        }
+    }
+};
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -69,6 +119,7 @@ int main(int argc, char** argv) {
     uint64_t ticks = 1800;
     int32_t workers = 2;
     bool skirmish = false;
+    bool trace_galactic = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string(); };
@@ -99,6 +150,7 @@ int main(int argc, char** argv) {
         else if (a == "--workers") workers = std::atoi(next().c_str());
         else if (a == "--no-galactic-ai") spec.galactic_ai = false;
         else if (a == "--no-tactical-ai") spec.tactical_ai = false;
+        else if (a == "--trace-galactic") trace_galactic = true;
         else if (a.find('=') != std::string::npos) args.push_back(a);
         else return usage();
     }
@@ -128,8 +180,10 @@ int main(int argc, char** argv) {
     print_galaxy(data, s, skirmish);
     uint64_t battle_ticks = 0, battles = 0;
     bool was_in_battle = false;
+    CampaignTrace trace;
     for (uint64_t t = 0; t < ticks; ++t) {
         s.tick();
+        if (trace_galactic) trace.sample(s);
         const bool in = s.in_battle();
         if (in && !was_in_battle) {
             ++battles;

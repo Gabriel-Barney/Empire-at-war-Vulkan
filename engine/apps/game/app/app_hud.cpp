@@ -276,6 +276,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     view.send_marker = [this](game::MapMarkerSend e) { submit(commands::ev::set_marker_id(e.object, e.marker), false); };
     view.simplified_colors = simplified_colors_now();
     view.selected_fleet = !orders_.selection().empty() ? orders_.selection().front() : 0u;
+    view.selection = orders_.selection();
     view.local_player = local_player();
     view.hero_filter = (ui_.galactic_hud.filter_bits() & ui::kFilterHero) != 0;
     view.conflicts = session_ && session_->battles() ? &session_->battles()->conflicts() : nullptr;
@@ -295,6 +296,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     view.pause_requested = session_ && session_->pause_requested();
     if (session_ && session_->paused()) view.paused_orders = session_->pending_orders(local_player());
     const auto land = galactic_feed_.fill(g, shown, std::move(view), planets, f);
+    f.alternate_mouse = orders_.alternate_mouse();
     f.faction_alt = ui_.faction_alt();
     f.shells_loaded = ui_.galactic_shells_ok;
     for (const ui::ShellSet::Shell& s : ui_.galactic_shells.shells())
@@ -332,7 +334,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
         const double left = 6.0 - (now_s_ - l.at);
         screen_text_.push_back({l.text, l.color, static_cast<uint8_t>(std::clamp(left, 0.0, 1.0) * 255.0)});
     }
-    f.screen_text = screen_text_;
+    // build_story_text appends these after the last wrapped transmission row.
     f.time = now_s_;
     f.cursor_px = {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())};
     f.dialog_has_focus = ui_.gui.has_focus();

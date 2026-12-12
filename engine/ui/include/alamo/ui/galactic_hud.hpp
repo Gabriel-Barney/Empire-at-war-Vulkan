@@ -57,6 +57,11 @@ class FontCache;
 
 float planet_label_alpha(int32_t zoom_state, float zoom_fraction);
 
+// GALAXY_MAP_PRESENTATION §1.4: five ships per layer, at most five layers.
+constexpr uint32_t fleet_stack_layers(uint32_t units) {
+    return units >= 25 ? 5u : (units + 4) / 5;
+}
+
 // GALAXY_MAP_PRESENTATION §1 (supersedes the row layout): one entry per orbiting fleet (up to three buttons around the
 // planet: slot 0 upper-left, 1 above, 2 upper-right) plus one land-forces entry (button just above the planet centre).
 // Host feed per fleet: owner (enemy), unit count, representative icon (§1.4: hero with the lowest Ranking_In_Category,
@@ -239,6 +244,8 @@ struct GalacticSpecialAbility {
     std::string icon;           // icon over the frame ("" = Icon_Alternate_Texture_Name[faction]: the faction symbol)
 };
 struct GalacticProviders {
+    // Zero source uses the current selection. A drag names the unit or fleet instead.
+    std::function<bool(uint32_t source, uint32_t planet)> fleet_destination;
     std::function<void(uint32_t planet, std::vector<GalacticBuildOption>& out)> build_options;
     std::function<void(std::vector<HudQueueEntry>& out)> build_queue;
     // Organiser (legacy docs/re/UI.md §7): every fleet in orbit at the planet that the local player may see (own, allied, or visible and
@@ -270,9 +277,8 @@ struct GalacticBattlePrompt {
     GalacticBattleSide left, right;  // left = the local player's force, right = the enemy
 };
 // A screen-text line (GALACTIC_DIALOGS §2.1 / §3.1): "The mission holocron has been updated." (white), the auto-resolve
-// result line TEXT_AR_* (red 255, 24, 39). The host owns the timing (alpha = fade). [port] drawn centred, stacked down
-// from 140 canvas units below the top edge, EmpireAtWar-Medium 9, outlined, on kScreenTextLayer: the last HUD layer before
-// the GUI dialogs (hud_frame_steps), so an open dialog covers them.
+// result line TEXT_AR_* (red 255, 24, 39). The host owns the timing (alpha = fade). The notices continue the
+// left-aligned transmission column, below its wrapped lines and under any open dialog.
 inline constexpr uint32_t kScreenTextLayer = kHudLayers - 3;
 struct GalacticScreenText {
     std::u32string text;
@@ -280,8 +286,9 @@ struct GalacticScreenText {
     uint8_t alpha = 255;
 };
 inline constexpr Rgba8 kAutoResolveTextColor{255, 24, 39, 255};
-// GALACTIC_DIALOGS §3.1: the auto-resolve result line. space / win / magnitude (0 major, 1 regular, 2 minor) pick
-// TEXT_AR_{SPACE,LAND}_{WIN,LOSS}_{MAJOR,REGULAR,MINOR}; ##0 = faction name, ##1 = planet, ##2 = own losses.
+uint32_t add_galactic_screen_text(HudDrawList& dl, FontCache& fonts, const HudCanvas& canvas, std::span<const GalacticScreenText> lines,
+                                  Vec2f first, int32_t font, float width, float line_step);
+// Auto-resolve loss notice (0 major, 1 regular, 2 minor). Wins leave the news to ownership-change stories.
 std::u32string auto_resolve_text(const TextDatabase* text, bool space, bool win, int32_t magnitude,
                                  std::u32string_view faction, std::u32string_view planet, int64_t losses);
 // TEXT_AR_HERO_LOSS "##0 defeated at ##1" per dead named hero.
@@ -328,7 +335,22 @@ struct GalacticPlanetMap {
     std::string weather_icon, ability_icon;  // §1.2 step 6: weather / planet_bonus
 };
 
+struct GalacticOrganiserDrag {
+    bool from_fleet = false;  // a fleet header or a fleet's unit; false: a land unit
+    uint32_t fleet = 0;       // the source fleet (0: a land unit)
+    uint32_t unit = 0;        // the dragged unit (0: the whole fleet)
+    uint32_t planet = 0;      // a map fleet's planet; 0: an organiser pad (at the selected planet)
+    // #763 (0x3d0790 [H]): a Ctrl drop of a Stackable pad moves every unit of its stack. The merge, launch and land rows
+    // and the fleet-slot rows onto an own fleet then send their command once per unit here, in stack order; empty =
+    // `unit` alone. [port] The detach, move and new-fleet slot rows keep the one unit (retail's per-unit detach, op 4's
+    // server side, is not traced).
+    std::vector<uint32_t> stack;
+    bool shared_slot = false;  // whole fleet on the combined slot-zero button
+};
+
 struct GalacticHudFrame {
+    std::vector<GalacticOrganiserDrag> slot_sources;  // selected fleets and individual units
+    bool alternate_mouse = false;
     View view;                   // galactic camera (make_view of the GalacticCameraController's params)
     int32_t zoom_state = 0;       // galactic camera zoom state (§1.6)
     float zoom = 0.0f;            // zoom fraction z
@@ -339,9 +361,7 @@ struct GalacticHudFrame {
     uint8_t faction_alt = 1;      // per-faction component lists [port] (Blank_Texture_Name 0 rebel, 1 empire)
     bool shells_loaded = false;   // shells drawn by alamo_ui_draw ShellDrawer
     bool organize_open = true;    // fleet organiser shown for the selected planet
-    // Playtest 3 (base 40.jpg): the fleet-slot ovals (g_planet_fleet's fleet_empty on every free slot 0..2 of every planet
-    // on screen) show while a fleet / fleet unit is selected (host: the galactic selection is not empty), while an own
-    // stack is selected, and while a fleet or unit is dragged.
+    // Show free fleet slots on reachable planets during selection or drag.
     bool show_fleet_slots = false;
     // Tint of the empty ovals (R5, base 40.jpg: Empire blue on every planet, unowned Felucia too). [inferred] the local
     // player's Factions.xml <Color> (host); no base shot of another faction's ovals.
@@ -486,17 +506,6 @@ struct GalacticDrag {
 // The "Drop rules" rows above: onto a fleet pad (merge / launch), onto the land forces (land), onto a planet in the world
 // (move), onto empty space (detach), and onto a fleet slot ("Fleet-slot drops": an empty pane, a slot oval). An ability
 // row stays Classic's (GalacticHud::drop).
-struct GalacticOrganiserDrag {
-    bool from_fleet = false;  // a fleet header or a fleet's unit; false: a land unit
-    uint32_t fleet = 0;       // the source fleet (0: a land unit)
-    uint32_t unit = 0;        // the dragged unit (0: the whole fleet)
-    uint32_t planet = 0;      // a map fleet's planet; 0: an organiser pad (at the selected planet)
-    // #763 (0x3d0790 [H]): a Ctrl drop of a Stackable pad moves every unit of its stack. The merge, launch and land rows
-    // and the fleet-slot rows onto an own fleet then send their command once per unit here, in stack order; empty =
-    // `unit` alone. [port] The detach, move and new-fleet slot rows keep the one unit (retail's per-unit detach, op 4's
-    // server side, is not traced).
-    std::vector<uint32_t> stack;
-};
 struct GalacticDropTarget {
     enum class Kind : uint8_t {
         Other,       // another HUD component: nothing
@@ -743,8 +752,7 @@ public:
         int32_t price = -1;
     };
     bool pad_subject(int32_t component, PadSubject& out) const;
-    // RouteHooks::hud_takes: false for a right press on g_planet_fleet / g_planet_land_forces (they ignore the right
-    // button, so a right-click move onto the planet under them reaches the world); true otherwise.
+    // A selected group's move click targets the fleet slot. Other right presses on map stacks reach the world.
     bool takes_button(int32_t component, Button b) const;
     static constexpr int32_t kDragThresholdPx = 4;
 
@@ -756,7 +764,7 @@ private:
     bool drop(std::vector<commands::EventData>* out, std::vector<HudAction>* actions = nullptr);
     int32_t planet_at(float px, float py) const;
     void build_labels(const GalacticHudFrame& f);
-    void build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uint8_t alpha, Vec2f cursor);
+    void build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uint8_t alpha, Vec2f cursor, bool destination);
     // #723 the dragged pad's ghost (docs/re/COMMAND_BAR_DRAG.md "Ghosting"): `count` = the pad's stack count.
     void ghost_dragged_pad(int32_t component, int32_t count, ButtonRuntime& r);
     void build_bar(const GalacticHudFrame& f);
@@ -873,6 +881,7 @@ private:
         std::vector<uint32_t> merged_fleets;  // GalacticPlanetStack::merged_fleets
         bool draggable = false;
         bool enemy = false;
+        bool destination = false;
         int32_t layers = 0;
         Rgba8 tint{};  // GalacticPlanetStack::owner_color
         std::string icon;
@@ -894,6 +903,8 @@ private:
     std::vector<GalacticPlanetScreen> planet_px_;
     // Fleet slots: the sim's state (GalacticPlanetStack::slot = galactic::FleetState::slot); the HUD keeps none of its own.
     bool slots_shown_ = false;
+    std::vector<GalacticOrganiserDrag> slot_sources_;
+    Button slot_order_button_ = Button::Right;
     Rgba8 empty_slot_color_{255, 255, 255, 255};  // GalacticHudFrame::empty_slot_color
     bool slot_drop(const StackHit& sh, std::vector<commands::EventData>* out);  // false: nothing to do
     std::vector<int32_t> fleet_header_;  // q{n}_fleet

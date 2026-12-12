@@ -669,6 +669,10 @@ void test_anim_hack_drag() {
         gf.show_fleet_slots = true;
         hud.build(gf);
         CHECK(hud.stats().fleet_slots_shown && hud.stats().empty_slots == 1 + 3);
+        gf.providers.fleet_destination = [](uint32_t source, uint32_t planet) { return source == 0 && planet == 100; };
+        hud.build(gf);
+        CHECK(hud.stats().empty_slots == 1);
+        gf.providers.fleet_destination = {};
         // R5 (base 40.jpg): the empty ovals take the frame's tint (host: the local player's faction colour) at full alpha.
         gf.empty_slot_color = Rgba8{54, 134, 242, 255};
         hud.build(gf);
@@ -705,6 +709,27 @@ void test_anim_hack_drag() {
         };
         CHECK(hud.hit_test(static_cast<int32_t>(slot_px(0, 2).x), static_cast<int32_t>(slot_px(0, 2).y)) == gpf);  // empty oval
         CHECK(fleet_at(0, 0) == 960 && fleet_at(0, 1) == 961 && fleet_at(0, 2) == 0);
+        // #1610: the move click on an oval carries the same slot request as a drag.
+        for (const bool alternate : {false, true}) {
+            gf.slot_sources = {{true, 960, 0, 100, {}}};
+            gf.alternate_mouse = alternate;
+            hud.build(gf);
+            const Button move = alternate ? Button::Left : Button::Right;
+            CHECK(hud.takes_button(gpf, move));
+            for (const int slot : {1, 2}) {
+                const Vec2f p = slot_px(1, slot);
+                RoutedInput ri;
+                ri.hover_component = gpf;
+                ri.hud = {{HudPointerEvent::Kind::Click, move, gpf, static_cast<int32_t>(p.x), static_cast<int32_t>(p.y)}};
+                std::vector<commands::EventData> orders;
+                hud.update_input(ri, false, false, 5.0, orders);
+                CHECK(orders.size() == 2 && orders[0] == fleet_management_event(commands::kFleetSlot, 100, 960, kNone, 101, static_cast<uint32_t>(slot))
+                      && orders[1] == commands::ev::move_object_to_object(960, 101));
+            }
+        }
+        gf.alternate_mouse = false;
+        gf.slot_sources.clear();
+        hud.build(gf);
         // Map drag: press on a slot's fleet, move to `to`, release there (hover from the HUD hit test, as the router does).
         auto drag_map = [&](Vec2f from, Vec2f to, bool* valid) {
             std::vector<commands::EventData> out;
@@ -804,6 +829,27 @@ void test_anim_hack_drag() {
         }
         const commands::EventData m962 = fleet_management_event(commands::kFleetMerge, 960, 962, kNone);
         const commands::EventData m963 = fleet_management_event(commands::kFleetMerge, 960, 963, kNone);
+        for (const bool alternate : {false, true}) {
+            gf.slot_sources = {{true, 960, 0, 100, {}, true}, {true, 962, 0, 100, {}, true}, {true, 963, 0, 100, {}, true}};
+            gf.alternate_mouse = alternate;
+            hud.build(gf);
+            for (size_t dest : {0u, 1u}) {
+                const auto p = slot_px(dest, 0);
+                RoutedInput ri;
+                ri.hover_component = gpf;
+                ri.hud = {{HudPointerEvent::Kind::Click, alternate ? Button::Left : Button::Right, gpf,
+                           static_cast<int32_t>(p.x), static_cast<int32_t>(p.y)}};
+                std::vector<commands::EventData> orders;
+                hud.update_input(ri, false, false, 7.0, orders);
+                if (!dest) CHECK(orders.empty());
+                else CHECK(orders.size() == 4 && orders[0] == m962 && orders[1] == m963 &&
+                           orders[2] == fleet_management_event(commands::kFleetSlot, 100, 960, kNone, 101, 0) &&
+                           orders[3] == commands::ev::move_object_to_object(960, 101));
+            }
+        }
+        gf.slot_sources.clear();
+        gf.alternate_mouse = false;
+        hud.build(gf);
         so = drag_map(slot_px(0, 0), slot_px(1, 1), &valid);  // Zone 1 to another planet's empty slot
         CHECK(valid && so.size() == 4 && so[0] == m962 && so[1] == m963 &&
               so[2] == fleet_management_event(commands::kFleetSlot, 100, 960, kNone, 101, 1) &&

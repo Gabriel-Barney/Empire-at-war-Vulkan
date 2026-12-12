@@ -6,6 +6,7 @@
   },
   "prefix": "eaw-",
   "skills": {
+    "retail-ab": {"source": "local", "invocation": "model"},
     "deslop": {"source": "local", "invocation": "model"},
     "thermo-nuclear-code-quality-review": {"source": "local", "invocation": "model"},
     "setup-matt-pocock-skills": {

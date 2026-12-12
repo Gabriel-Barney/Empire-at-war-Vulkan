@@ -51,7 +51,6 @@ constexpr float kAttackShellTop = 92.0f;
 // GALAXY_MAP_PRESENTATION §1.4: planet fleet badges and the Ships_Per_Stack divisor (GameConstants, 5 in FoC [M]).
 constexpr const char* kStealthBadge = "i_icon_stealth.tga";
 constexpr const char* kRaidBadge = "i_icon_raid.tga";
-constexpr uint32_t kShipsPerStack = 5;
 
 }  // namespace
 
@@ -309,8 +308,8 @@ void GalacticHud::text_at(int32_t component, std::u32string_view text, Vec2f anc
 // Base 40.jpg / C2_galactic_silent.png: the 36 x 45 pancake art is drawn at Scale (1.0, ovals 34 units wide); Size.x 0.75 is
 // "icon scale" (the XML's own note) and applies to the unit icon only. fleet_empty's fill is opaque in the art and in the
 // base shots (same colour over sky, dust and planet): the empty ovals are dark discs tinted like a stack, not outlines.
-void GalacticHud::build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uint8_t alpha, Vec2f cursor) {
-    if (p.stacks.empty() && !slots_shown_) return;
+void GalacticHud::build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uint8_t alpha, Vec2f cursor, bool destination) {
+    if (p.stacks.empty() && !destination) return;
     // Slot rule (§1.3): with the orbit not the local player's, enemy fleets take slot 0 and an own slot-0 fleet moves to
     // slot 2; otherwise fleets keep their slots. Fleets without a slot (or on a taken slot) take the first free one. The
     // slots are the sim's (playtest 3 t07: GalacticPlanetStack::slot = FleetState::slot); a drop only issues commands.
@@ -341,7 +340,7 @@ void GalacticHud::build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uin
         const float icon_scale = cc.has_size && cc.size.x > 0.0f ? cc.size.x : 0.75f;
         const float step = cc.offset.x > 0.0f ? cc.offset.x : 3.0f;
         int32_t layers = 0;
-        if (st.units > 0) layers = static_cast<int32_t>(std::min<uint32_t>(5u, (st.units + kShipsPerStack - 1) / kShipsPerStack));
+        if (st.units > 0) layers = static_cast<int32_t>(fleet_stack_layers(st.units));
         else layers = static_cast<int32_t>(std::min(st.count, 5u));
         const Rgba8 white = with_alpha(Rgba8{}, alpha);
         float bottom = c.y - 14.0f;  // [port] stack art missing: a 28-unit button
@@ -363,7 +362,7 @@ void GalacticHud::build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uin
             add_atlas_quad(dl_, 0, HudList::Alpha, *atlas_, st.icon, {c.x, bottom + step * static_cast<float>(layers) + 0.5f * ih}, {},
                            icon_scale, white);
         }
-        const bool hover = slots_shown_ && slot_index >= 0 && hovered(c, hit_size);
+        const bool hover = destination && slot_index >= 0 && hovered(c, hit_size);
         if (st.selected || hover)
             if (const std::string* mo = pick(cc.mouse_over_texture, 0)) add_atlas_quad(dl_, 0, HudList::Alpha, *atlas_, *mo, c, {}, scale, white);
         if (hover) ++stats_.slot_highlights;
@@ -388,6 +387,7 @@ void GalacticHud::build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uin
             const std::string_view dd = cc.raw_value("DRAG_AND_DROP");
             sh.draggable = !st.land && !st.enemy && data::parse_flag_char(dd);
             sh.enemy = st.enemy;
+            sh.destination = destination;
             sh.layers = layers;
             sh.tint = st.owner_color;
             sh.icon = st.icon;
@@ -403,7 +403,7 @@ void GalacticHud::build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uin
         for (int k = 0; k < 3; ++k)
             if (slot[k]) draw(*slot[k], planet_fleet_, pos[k], k);
         // Empty slot ovals (fleet_empty) while the slots are shown: drop targets, not draggable, no click.
-        if (slots_shown_ && alpha > 0)
+        if (destination && alpha > 0)
             if (const std::string* empty = pick(fc.blank_texture, 0)) {
                 const float scale = fc.scale;
                 const AtlasEntry* e = atlas_->find(*empty);
@@ -424,6 +424,7 @@ void GalacticHud::build_planet_stacks(const GalacticPlanetInfo& p, Vec2f at, uin
                     sh.max = {pos[k].x + 0.5f * size.x, pos[k].y + 0.5f * size.y};
                     sh.component = planet_fleet_;
                     sh.slot = k;
+                    sh.destination = true;
                     sh.planet = p.planet;
                     stack_hits_.push_back(std::move(sh));
                 }
@@ -507,7 +508,9 @@ void GalacticHud::build_labels(const GalacticHudFrame& f) {
                 ++stats_.garrison_icons;
             }
         }
-        build_planet_stacks(p, at, alpha, cursor);
+        const uint32_t source = drag_.active ? (drag_.unit ? drag_.unit : drag_.fleet) : 0;
+        const auto& reachable = f.providers.fleet_destination;
+        build_planet_stacks(p, at, alpha, cursor, slots_shown_ && (!reachable || reachable(source, p.planet)));
         const uint32_t filters = filter_bits();
         const bool f_credit = (filters & kFilterCredit) != 0, f_level = (filters & kFilterBaseLevel) != 0,
                    f_weather = (filters & kFilterAbilityWeather) != 0;
@@ -949,8 +952,11 @@ void GalacticHud::build_fleets(const GalacticHudFrame& f) {
             }
         }
         ghost_dragged_pad(ci, static_cast<int32_t>(s.count), r);
-        // #1475: filled fleet slots draw the unit icon cleanly without the gray empty-slot Blank_Texture_Name frame behind it.
-        r.no_blank = !empty && !r.icon_override.empty();
+        // #1602: empty unit pads are hit targets during a drag. Only the pathfinder has a persistent blank.
+        const bool drop_target = empty && fleet_index >= 0 && ci != pathfinder_[static_cast<size_t>(fleet_index)];
+        r.no_blank = drop_target || (!empty && !r.icon_override.empty());
+        r.unit_frame = empty || unit != 0;
+        r.icon_scale = 1.0f;
         const ComponentPlacement& p = layout_.placement(u);
         if (!p.placed) return false;
         const CommandBarComponent& c = (*table_)[u];
@@ -959,7 +965,16 @@ void GalacticHud::build_fleets(const GalacticHudFrame& f) {
             buttons_.draw(dl_, *atlas_, fonts_, canvas_, u, place->center, {}, f.faction_alt, f.time, static_cast<int32_t>(layer) - c.base_layer);
             hit(ci, layer, place->center, place->size);
         } else {
-            const Vec2f sz = buttons_.draw(dl_, *atlas_, fonts_, canvas_, u, p.center, p.size, f.faction_alt, f.time,
+            // #1598: the board's garrison cells can be smaller than the native big_ portraits.
+            // Keep the image inside the same rectangle that receives the click.
+            const bool cell = fleet_index < 0 && p.size.x > 0 && p.size.y > 0;
+            if (cell) {
+                const auto* art = atlas_->find(s.icon);
+                if (art && art->width && art->height && c.scale > 0.0f)
+                    r.icon_scale = std::min({1.0f, p.size.x / (static_cast<float>(art->width) * c.scale),
+                                             p.size.y / (static_cast<float>(art->height) * c.scale)});
+            }
+            const Vec2f sz = buttons_.draw(dl_, *atlas_, fonts_, canvas_, u, cell ? p.rect_center : p.center, p.size, f.faction_alt, f.time,
                                            static_cast<int32_t>(layer) - c.base_layer);
             hit(ci, layer, p.size.x > 0 ? p.rect_center : p.center, p.size.x > 0 ? p.size : (sz.x > 0 ? sz : component_size(u, p)));
         }
@@ -1322,6 +1337,7 @@ uint32_t GalacticHud::corruption_under(float px, float py) const {
 }
 
 bool GalacticHud::takes_button(int32_t component, Button b) const {
+    if (component >= 0 && component == planet_fleet_ && b == slot_order_button_ && !slot_sources_.empty()) return true;
     if (b == Button::Right && component >= 0 && (component == planet_fleet_ || component == planet_land_)) return false;
     return true;
 }
@@ -1594,7 +1610,7 @@ bool GalacticHud::drop(std::vector<commands::EventData>* out, std::vector<HudAct
     if (over) return galactic_organiser_drop(source, Target{Target::Kind::LandForces}, selected_id_, out);  // the land forces
     if (drag_.over_component >= 0 && drag_.over_component == planet_fleet_) {  // onto a fleet slot
         const StackHit* sh = stack_at(planet_fleet_, drag_.cursor_px.x, drag_.cursor_px.y);
-        return sh && slot_drop(*sh, out);
+        return sh && sh->destination && slot_drop(*sh, out);
     }
     if (drag_.over_component >= 0 && drag_.over_component == special_) {  // #455: onto a g_special_ability row
         if (drag_.fleet_index != kMapFleetIndex) return false;
@@ -1793,16 +1809,12 @@ void GalacticHud::build_radar(const GalacticHudFrame& f) {
     const CommandBarComponent& rc = (*table_)[static_cast<size_t>(radar)];
     const Vec2f size = rp.size.x > 0 ? rp.size : rc.has_size ? rc.size : Vec2f{175, 175};
     const Vec2f rc_at = rp.size.x > 0 ? rp.rect_center : rp.center;
-    // Opaque backdrop (playtest: trade routes showed through the radar box). In i_galactic_controls.alo the radar_galactic
-    // bone's own mesh is visible but MeshAdditive (i_scan_lines.tga) - it cannot hide the world; what makes the box opaque
-    // in the original is the faction faceplate (Empire/Rebel/Underworld_Faceplate_ALT<n>, MeshAlpha,
-    // i_galactic_dashboard_wide*.tga), whose texels over the whole 175 x 175 radar rectangle have alpha 255 (checked on
-    // the vanilla DDS). The HUD draws an opaque (PrimOpaque list) rectangle of the radar size on layer 0, i.e. before the
-    // shell models (legacy docs/re/UI.md §1.1 step 5i < 6): with the faceplate drawn it is covered and invisible; without it (shells not
-    // loaded / not drawn) it still stops the world from showing through. Blips (layer 3) and the view rectangle (layer 4)
-    // draw over both. [port] colour = the faceplate's dark radar ground.
-    add_atlas_quad(dl_, 0, HudList::Opaque, *atlas_, {}, rc_at, {}, 1.0f, kGalacticRadarBackdrop, size);
-    stats_.radar_backdrop = true;
+    // #1599: the loaded faceplate defines the radar silhouette. An opaque rectangle
+    // behind it leaks through transparent corners on round dashboards.
+    if (!f.shells_loaded || !rp.from_bone) {
+        add_atlas_quad(dl_, 0, HudList::Opaque, *atlas_, {}, rc_at, {}, 1.0f, kGalacticRadarBackdrop, size);
+        stats_.radar_backdrop = true;
+    }
     radar_fit_ = {};
     radar_blips_.clear();
     hit(radar, static_cast<uint32_t>(std::max(0, rc.base_layer)), rc_at, size);  // the radar takes clicks
@@ -1909,16 +1921,17 @@ std::u32string GalacticHud::text_or(const char* key, std::u32string_view fallbac
 
 std::u32string auto_resolve_text(const TextDatabase* text, bool space, bool win, int32_t magnitude, std::u32string_view faction,
                                  std::u32string_view planet, int64_t losses) {
+    if (win) return {};  // #1615: ownership-change stories supply conquest news, a battle win alone does not.
     static const char* const kMag[3] = {"MAJOR", "REGULAR", "MINOR"};
     const int32_t m = std::clamp(magnitude, 0, 2);
     char key[48];
-    std::snprintf(key, sizeof key, "TEXT_AR_%s_%s_%s", space ? "SPACE" : "LAND", win ? "WIN" : "LOSS", kMag[m]);
+    std::snprintf(key, sizeof key, "TEXT_AR_%s_LOSS_%s", space ? "SPACE" : "LAND", kMag[m]);
     // [port-text-begin: the English stand-in of the TEXT_AR_* line when the table lacks it]
     static const char32_t* const kMagText[3] = {U"major", U"", U"minor"};
     std::u32string fb = U"##0 ";
     if (*kMagText[m]) fb += std::u32string(kMagText[m]) + U" ";
     fb += space ? U"space " : U"land ";
-    fb += win ? U"victory at ##1. " : U"defeat at ##1. ";
+    fb += U"defeat at ##1. ";
     fb += space ? U"Ships lost: ##2" : U"Units lost: ##2";
     // [port-text-end]
     std::u32string s = text_or_port(text, key, fb);
@@ -2004,24 +2017,33 @@ void GalacticHud::build_battle_prompt(const GalacticHudFrame& f) {
     stats_.battle_prompt_shell = from_shell;
 }
 
-// #1476: Screen-text lines (auto-resolve battle updates, holocron update notice) sit centred above the bottom command
-// bar in 7 pt font so they do not cover the top-left transmission text or the centre of the galactic map.
-void GalacticHud::build_screen_text(const GalacticHudFrame& f) {
-    if (f.screen_text.empty() || !fonts_) return;
+uint32_t add_galactic_screen_text(HudDrawList& dl, FontCache& fonts, const HudCanvas& canvas, std::span<const GalacticScreenText> lines,
+                                  Vec2f first, int32_t font, float width, float line_step) {
+    if (font < 0) return 0;
     HudTextStyle st;
-    st.font = fonts_->font("EmpireAtWar-Medium", 7.0f, canvas_.font_height());
-    if (st.font < 0) return;
+    st.font = font;
     st.outline = true;
-    st.align = TextAlign::Center;
-    float y = -0.5f * canvas_.height + 165.0f;
-    for (const GalacticScreenText& l : f.screen_text) {
+    uint32_t rows = 0;
+    for (const GalacticScreenText& l : lines) {
         if (l.text.empty() || l.alpha == 0) continue;
         st.color = with_alpha(l.color, l.alpha);
         st.outline_color = with_alpha(Rgba8{0, 0, 0, 255}, l.alpha);
-        add_text(dl_, kScreenTextLayer, HudList::Text, *fonts_, canvas_, l.text, {0.0f, y}, st);
-        y += 13.0f;
-        ++stats_.screen_text_lines;
+        for (const auto& row : wrap_text(fonts, font, l.text, wrap_width_px(canvas, width))) {
+            add_text(dl, kScreenTextLayer, HudList::Text, fonts, canvas, row, first, st);
+            first.y -= line_step;
+            ++rows;
+        }
     }
+    return rows;
+}
+
+// Standalone HUD without the host's story overlay uses the default transmission column.
+void GalacticHud::build_screen_text(const GalacticHudFrame& f) {
+    if (f.screen_text.empty() || !fonts_) return;
+    const Vec2f corner = canvas_.corners[0];
+    const int32_t font = fonts_->font("EmpireAtWar-Medium", 6.0f, canvas_.font_height());
+    stats_.screen_text_lines = add_galactic_screen_text(dl_, *fonts_, canvas_, f.screen_text, {corner.x + 5.0f, corner.y - 10.0f},
+                                                       font, 503.0f, 11.0f);
 }
 
 void GalacticHud::build(const GalacticHudFrame& f) {
@@ -2040,6 +2062,8 @@ void GalacticHud::build(const GalacticHudFrame& f) {
     selected_id_ = selected_ >= 0 ? f.planets[static_cast<size_t>(selected_)].planet : 0;
     // Fleet slots (base 40.jpg): shown with a fleet selection or while dragging a fleet / unit.
     slots_shown_ = f.show_fleet_slots || drag_.active;
+    slot_sources_ = f.slot_sources;
+    slot_order_button_ = f.alternate_mouse ? Button::Left : Button::Right;
     empty_slot_color_ = f.empty_slot_color;
     for (const GalacticPlanetInfo& p : f.planets)
         for (const GalacticPlanetStack& st : p.stacks)
@@ -2287,8 +2311,25 @@ void GalacticHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
         }
         if (handled) continue;
         if (k.component >= 0 && (k.component == planet_fleet_ || k.component == planet_land_)) {
-            // GALAXY_MAP_PRESENTATION §1 map fleet / land-forces button: left click selects that fleet [port: right = none].
             const StackHit* sh = stack_at(k.component, static_cast<float>(k.x), static_cast<float>(k.y));
+            if (sh && sh->destination && k.component == planet_fleet_ && k.button == slot_order_button_ && !slot_sources_.empty()) {
+                GalacticDropTarget target{GalacticDropTarget::Kind::Slot, sh->fleet, sh->enemy};
+                target.planet = sh->planet;
+                target.slot = sh->slot;
+                for (const auto& source : slot_sources_) {
+                    if (source.shared_slot) {
+                        if (target.planet == source.planet && target.slot == 0) continue;
+                        const auto same = [&](const auto& s) { return s.shared_slot && s.planet == source.planet; };
+                        if (&*std::find_if(slot_sources_.begin(), slot_sources_.end(), same) != &source) continue;
+                        if (!galactic_slot_drop(source, target, selected_id_, nullptr)) continue;
+                        for (const auto& other : slot_sources_)
+                            if (same(other) && other.fleet != source.fleet)
+                                out.push_back(fleet_management_event(commands::kFleetMerge, source.fleet, other.fleet, commands::kNoObject));
+                    }
+                    galactic_slot_drop(source, target, selected_id_, &out);
+                }
+                continue;
+            }
             if (sh && sh->fleet != 0 && k.button == Button::Left) {  // [inferred] an empty slot oval: no click action
                 std::vector<uint32_t> ids{sh->fleet};  // #1477: a slot-0 button selects every fleet it stands for
                 ids.insert(ids.end(), sh->merged_fleets.begin(), sh->merged_fleets.end());

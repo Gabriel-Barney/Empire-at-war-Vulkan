@@ -465,6 +465,10 @@ static bool can_see_planet_owner_impl(const GalacticSim& sim, int32_t player, Pl
                                       const PlanetState& p, const TypeInfo* pt, const objects::ObjectStore& store,
                                       std::span<const FleetState> fleets) {
     const bool sb_stealth = pt && pt->starbase_stealth, gb_stealth = pt && pt->groundbase_stealth;
+    // #1609 [inferred]: a revealed planet on an open campaign map displays ownership
+    // even for a local faction with an empty baseline. Keep this out of path and AI masks.
+    if (player == sim.local_player() && sim.planet_auto_reveal() && p.revealed && !p.hidden)
+        vis_mask |= kVisPlanetOwnership;
     if (!gb_stealth) {
         if (!sb_stealth && (vis_mask & kVisPlanetOwnership) != 0) return true;
         for (uint32_t f : p.orbit)
@@ -500,13 +504,8 @@ int32_t GalacticSim::map_owner(int32_t player, PlanetIndex planet) const {
 }
 
 int32_t GalacticSim::map_owner_masked(int32_t player, PlanetIndex planet, uint32_t vis_mask) const {
-    if (!valid_player(player) || !valid_planet(planet) || !planet_revealed_raw(planet)) return kNoPlayer;
-    const PlanetState& p = planets_[planet];
-    if (p.corruption != kCorruptionNone && benefits(player)) return p.owner;
-    if (p.owner != kNoPlayer && p.owner == local_player()) return p.owner;
-    const TypeInfo* pt = p.type < rules_->types.size() ? &rules_->types[p.type] : nullptr;
-    if (!can_see_planet_owner_impl(*this, player, planet, vis_mask, p, pt, *store_, fleets_)) return kNoPlayer;
-    return p.owner;
+    if (!planet_revealed_raw(planet) || !can_see_planet_owner_masked(player, planet, vis_mask)) return kNoPlayer;
+    return planets_[planet].owner;
 }
 
 // ---- SG 1.4: event-driven victories ------------------------------------------------------------------------------------

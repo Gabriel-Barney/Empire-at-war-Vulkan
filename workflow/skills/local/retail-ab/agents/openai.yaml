@@ -1,0 +1,3 @@
+interface:
+  display_name: "Retail A/B"
+  short_description: "Compare retail and port captures from separate runs"

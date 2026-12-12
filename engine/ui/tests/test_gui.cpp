@@ -2231,8 +2231,11 @@ void test_galactic_dialogs() {
     }
     // §2.1 / §3.1 screen text and the auto-resolve result line.
     {
-        const std::u32string ar = auto_resolve_text(&td, true, true, 2, U"Empire", U"Kuat", 4);
-        CHECK(ar == U"Empire minor space victory at Kuat. Ships lost: 4");
+        for (bool space : {false, true})
+            for (int32_t magnitude : {0, 1, 2})
+                CHECK(auto_resolve_text(&td, space, true, magnitude, U"Empire", U"Kuat", 4).empty());
+        const std::u32string ar = auto_resolve_text(&td, true, false, 2, U"Empire", U"Kuat", 4);
+        CHECK(ar == U"Empire minor space defeat at Kuat. Ships lost: 4");
         CHECK(auto_resolve_hero_loss_text(&td, U"Boba Fett", U"Kuat") == U"Boba Fett defeated at Kuat");
         CHECK(auto_resolve_text(nullptr, false, false, 0, U"Rebels", U"Kuat", 9) == U"Rebels major land defeat at Kuat. Units lost: 9");
         const GalacticScreenText lines[2] = {{U"The mission holocron has been updated.", Rgba8{255, 255, 255, 255}, 255},
@@ -2246,6 +2249,9 @@ void test_galactic_dialogs() {
         g.screen_text = lines;
         hud.build(g);
         CHECK(hud.stats().screen_text_lines == 2);
+        const auto& notices = hud.draw_list().items(kScreenTextLayer, HudList::Text);
+        CHECK(notices.size() > before[kScreenTextLayer] && notices[before[kScreenTextLayer]].min.y > 300.0f);
+        CHECK(notices.size() > before[kScreenTextLayer] && notices[before[kScreenTextLayer]].min.x < -490.0f);
         for (uint32_t l = 0; l < kHudLayers; ++l)
             CHECK((hud.draw_list().items(l, HudList::Text).size() > before[l]) == (l == kScreenTextLayer));
         bool text_drawn = false, dialogs_after = false;
@@ -2254,6 +2260,10 @@ void test_galactic_dialogs() {
             if (step.kind == HudStepKind::Dialogs) dialogs_after = text_drawn;
         }
         CHECK(dialogs_after);
+        const GalacticScreenText multiline[] = {{U"First line\nSecond line"}, {U"Hidden", {}, 0}};
+        g.screen_text = multiline;
+        hud.build(g);
+        CHECK(hud.stats().screen_text_lines == 2);
     }
     // GALAXY_MAP_PRESENTATION §1: fleet buttons around the planet (slot 0 / 2 at -/+36, 42; slot 1 at 0, 47), land forces
     // at (0, 5); enemy fleet to slot 0 and the own slot-0 fleet to slot 2 when the orbit is not the local player's; the
@@ -2829,6 +2839,19 @@ void test_galactic_hud() {
             empty.planets = {};
             h2.build(empty);
             CHECK(h2.stats().radar_backdrop && h2.stats().radar_blips == 0 && h2.draw_list().items(0, HudList::Opaque).size() == 1);
+            GalacticHudFrame skinned = g;
+            skinned.shells_loaded = true;
+            h2.build(skinned);
+            CHECK(h2.stats().radar_backdrop);  // other shells do not supply a radar
+            GalacticHud with_bar;
+            with_bar.init(table, atlas, fonts, &td);
+            ShellBone radar;
+            radar.name = "radar_galactic";
+            with_bar.layout().set_shell_bones(static_cast<uint32_t>(table.find("i_main_commandbar")), {radar});
+            with_bar.resize(1024, 768);
+            with_bar.build(skinned);
+            CHECK(!with_bar.stats().radar_backdrop && with_bar.draw_list().items(0, HudList::Opaque).empty());
+            CHECK(with_bar.stats().radar_blips > 0);
             h2.build(g);
         }
         // Day pips (HUD_GAPS §4): hidden without a cycle fraction; 10 pips, 0..k blue, pip k flashing.

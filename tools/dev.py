@@ -29,6 +29,8 @@
                                           wall and CPU time, compile / link / archive, the costliest targets and
                                           files (tools\\build_report.py)
   dev.cmd launcher | launcher-test        build (and stage into build\\bin\\) or test the Rust Command Center launcher
+  dev.cmd retail-tr [OPTIONS]             launch or capture retail TR in its own session
+  dev.cmd port-tr [OPTIONS]               launch or capture the port with TR and a hidden console
   dev.cmd play [--preset P] [--build] [-- COMMAND-CENTER ARGS]
                                           launch Command Center from <preset>\\bin\\ against its alamo_game.exe
                                           (builds missing game/launcher binaries first, or always with --build)
@@ -55,6 +57,7 @@ import contextlib
 import datetime
 import difflib
 import glob
+import filecmp
 import hashlib
 import json
 import os
@@ -527,6 +530,9 @@ def stage_command_center(bdir: str, root: str = ROOT) -> str:
     dest = os.path.join(bdir, "bin", "command-center.exe")
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     try:
+        # A running Command Center holds its executable open on Windows.
+        if os.path.isfile(dest) and filecmp.cmp(src, dest, shallow=False):
+            return dest
         shutil.copy2(src, dest)
     except PermissionError as e:
         raise StepFailed("stage command-center", 1,
@@ -589,6 +595,11 @@ def cmd_launcher(r: Runner, args: list[str], verb: str, stage: bool = True) -> N
         line = f"dev.cmd: staged {os.path.relpath(dest, ROOT)}"
         print(line, flush=True)
         r.log.write(line + "\n")
+
+
+def cmd_tr(r: Runner, args: list[str]) -> None:
+    script = os.path.join(ROOT, "tools", r.command.replace("-", "_") + ".ps1")
+    r.run(r.command, ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, *args])
 
 
 def cmd_play(r: Runner, args: list[str]) -> None:
@@ -949,6 +960,8 @@ def cmd_package(r: Runner, args: list[str]) -> None:
 
 
 COMMANDS = {
+    "retail-tr": cmd_tr,
+    "port-tr": cmd_tr,
     "doctor": cmd_doctor,
     "configure": cmd_configure,
     "build": cmd_build,
@@ -1274,6 +1287,14 @@ class _Tests(unittest.TestCase):
             self.assertEqual(dest, os.path.join(bdir, "bin", "command-center.exe"))
             with open(dest, "rb") as f:
                 self.assertEqual(f.read(), b"cc-binary")
+            os.utime(dest, (1000000000, 1000000000))
+            self.assertEqual(stage_command_center(bdir, root=d), dest)
+            self.assertEqual(os.stat(dest).st_mtime, 1000000000)
+            with open(src, "wb") as f:
+                f.write(b"cc-change")
+            stage_command_center(bdir, root=d)
+            with open(dest, "rb") as f:
+                self.assertEqual(f.read(), b"cc-change")
 
     def test_parse_play_and_sync_args_and_sync_refusal(self):
         self.assertEqual(parse_play_args([]), (DEFAULT_PRESET, False, []))

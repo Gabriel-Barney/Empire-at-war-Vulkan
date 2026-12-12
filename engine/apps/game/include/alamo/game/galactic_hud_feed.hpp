@@ -39,6 +39,7 @@ struct GalacticHudView {
     std::function<void(MapMarkerSend)> send_marker;
     int32_t local_player = -1;
     uint32_t selected_fleet = 0;
+    std::vector<uint32_t> selection;
     bool hero_filter = false, simplified_colors = false;
     const galactic::ConflictManager* conflicts = nullptr;
     std::function<ui::Rgba8(int32_t, ui::Rgba8)> palette;

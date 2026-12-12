@@ -474,6 +474,20 @@ void test_planet_owner() {
         // The map colour also needs the raw revealed byte: A is the home reveal, C is not revealed.
         s.set_planet_revealed(rA, true);
         CHECK(s.map_owner(pEmp, rA) == pEmp && s.map_owner(pEmp, rC) == kNoPlayer);
+        // #1609: a revealed auto-reveal campaign shows ownership even with the Empire's
+        // empty default mask. This is a map colour, not a grant of intelligence.
+        s.set_planet_auto_reveal(true);
+        CHECK(s.map_owner_masked(pEmp, rC, 0) == kNoPlayer);
+        s.set_planet_revealed(rC, true);
+        CHECK(s.map_owner(pEmp, rC) == pReb && s.map_owner_masked(pEmp, rC, 0) == pReb);
+        CHECK(s.can_see_planet_owner_masked(pEmp, rC, 0));
+        CHECK(!s.can_see_planet_info(pEmp, rC, GalacticSim::PlanetInfo::FleetContents));
+        w.rules.types[tPC].starbase_stealth = true;
+        CHECK(s.map_owner(pEmp, rC) == kNoPlayer);
+        w.rules.types[tPC].starbase_stealth = false;
+        s.set_planet_auto_reveal(false);
+        CHECK(s.map_owner(pEmp, rC) == kNoPlayer);
+        s.set_planet_revealed(rC, false);
         VisibilityKey k;
         k.object = 77;
         // Planet_Ownership (0x1).
