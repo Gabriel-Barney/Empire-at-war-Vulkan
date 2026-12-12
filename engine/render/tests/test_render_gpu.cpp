@@ -1,10 +1,33 @@
 // test_render: tests split from test_render.cpp.
 #include "test_render_common.hpp"
 #include "alamo/test/support.hpp"
+#include "gamma.hpp"
+#include "frame_fade_pass.hpp"
 #include "renderer_core.hpp"  // RendererCore inspection points (src/, target alamo_render_internal)
 #include "alamo/core/host_fs.hpp"
 
 namespace test_render_t {
+
+// Inject a failure at each layout creation before any recording threads use the device.
+// The second leaves a live descriptor layout for shutdown to release.
+template<class Pass>
+void test_pass_init(Gpu& g) {
+    Pass pass;
+    auto& fn = const_cast<rhi::DeviceFns&>(g.ctx.vkd());
+    const auto fail_init = [&](auto& create) {
+        const auto original = create;
+        create = [](VkDevice, const auto*, const VkAllocationCallbacks*, auto*) { return VK_ERROR_OUT_OF_HOST_MEMORY; };
+        const bool ok = pass.init(g.ctx, g.alloc);
+        create = original;
+        CHECK(!ok);
+        pass.shutdown();
+    };
+    fail_init(fn.vkCreateDescriptorSetLayout);
+    fail_init(fn.vkCreatePipelineLayout);
+    pass.shutdown();
+    CHECK(pass.init(g.ctx, g.alloc));
+    CHECK(pass.init(g.ctx, g.alloc));
+}
 
 int run_gpu(const std::string& src_dir) {
     const bool strict = render::setup_validation_env(src_dir);
@@ -41,6 +64,9 @@ int run_gpu(const std::string& src_dir) {
     fd.uniform_bytes = 64ull << 20;
     fd.recording_threads = jobs::JobSystem::default_worker_count() + 1;  // one pool per job-system slot
     CHECK(g.alloc.init(g.ctx) && g.up.init(g.ctx, g.alloc) && g.ring.init(g.ctx, g.alloc, fd));
+    std::printf("testing expected layout creation failures for gamma and frame fade\n");
+    test_pass_init<render::GammaPass>(g);
+    test_pass_init<render::FrameFadePass>(g);
     render::RendererDesc rd;
     rd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
     rd.depth_format = VK_FORMAT_D32_SFLOAT;
@@ -3563,10 +3589,12 @@ int run_gpu(const std::string& src_dir) {
     g.ring.shutdown();
     g.up.shutdown();
     g.alloc.shutdown();
-    const uint32_t errors = g.ctx.validation_errors(), warnings = g.ctx.validation_warnings();
-    std::printf("gpu: validation %s, %u errors, %u warnings\n", g.ctx.validation_enabled() ? "on" : "off", errors, warnings);
-    CHECK(errors == 0 && warnings == 0);
+    // Device destruction reports any live child objects, including layouts left by a failed init.
+    const bool validated = g.ctx.validation_enabled();
     g.ctx.shutdown();
+    const uint32_t errors = g.ctx.validation_errors(), warnings = g.ctx.validation_warnings();
+    std::printf("gpu: validation %s, %u errors, %u warnings\n", validated ? "on" : "off", errors, warnings);
+    CHECK(errors == 0 && warnings == 0);
     return 0;
 }
 
