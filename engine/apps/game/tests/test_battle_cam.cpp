@@ -66,6 +66,14 @@ void test_orbit() {
     CHECK(near(shot_keys_eye(s.eye, s.look, 45, f, z), held));
     // A quarter turn (150 frames after 45) counter-clockwise about +Z: (0, R) -> (-R, 0).
     CHECK(near(shot_keys_eye(s.eye, s.look, 195, f, z), {-50.0f, 50.0f, 106.5f}));
+    // #1608: an orbit advances on subframes, using the already interpolated anchor exactly once.
+    const KeyAnchors anchors{f, z, f, z, f};
+    const V3 before = shot_keys_eye(s.eye, s.look, 194, f, z);
+    const V3 after = shot_keys_eye(s.eye, s.look, 195, f, z);
+    CHECK(near(sample_battle_shot(s, anchors, 195, 0.0f).eye, before));
+    CHECK(near(sample_battle_shot(s, anchors, 195, 0.5f).eye, (before + after) * 0.5f));
+    CHECK(near(sample_battle_shot(s, anchors, 195, 1.0f).eye, after));
+    CHECK(near(sample_battle_shot(s, anchors, 0, 0.25f).eye, held));
     // A full turn (600 frames) is back at the start.
     CHECK(near(shot_keys_eye(s.eye, s.look, 645, f, z), held));
     // reverse: a quarter turn clockwise, (0, R) -> (R, 0).
@@ -1245,6 +1253,8 @@ void test_glory_controller() {
     CHECK(cam.movie_key_up(gates, w.picks()) && cam.terrain_clamp() && cam.shot().target == 1);
     CHECK(cam.tick(300, false, w.picks()) == 0 && cam.shot().target == 42 && !cam.terrain_clamp());  // the glory shot
     CHECK(near(cam.shot_fov(10, 60.0f, std::nullopt, 100.0f), 55.0f));   // key 0 holds (mode 2) to frame 60
+    const float before_zoom = cam.shot_fov(74, 60.0f, std::nullopt, 100.0f);
+    CHECK(near(cam.shot_fov(75, 60.0f, std::nullopt, 100.0f, 0.5f), (before_zoom + 42.5f) * 0.5f));
     CHECK(near(cam.shot_fov(75, 60.0f, std::nullopt, 100.0f), 42.5f));   // 55 -> 30 between 60 and 90
     CHECK(near(cam.shot_fov(200, 60.0f, std::nullopt, 100.0f), 30.0f));
     CHECK(near(cam.shot_roll(0), 0.0f) && near(cam.shot_roll(30), -15.0f) && near(cam.shot_roll(100), -15.0f));
@@ -1403,6 +1413,9 @@ void test_toggle_and_smoothing() {
     CHECK(near(cam.smooth_eye({0.0f, 0.0f, 0.0f}, 0), {0.0f, 0.0f, 0.0f}));
     CHECK(near(cam.smooth_eye({100.0f, 0.0f, 0.0f}, 1), {10.0f, 0.0f, 0.0f}));
     CHECK(near(cam.smooth_eye({100.0f, 0.0f, 0.0f}, 1), {10.0f, 0.0f, 0.0f}));  // the same clock: unchanged
+    const V3 halfway = cam.smooth_eye({100.0f, 0.0f, 0.0f}, 1.5f);
+    CHECK(halfway.x > 10.0f && halfway.x < 19.0f);
+    CHECK(near(cam.smooth_eye({100.0f, 0.0f, 0.0f}, 1.5f), halfway));
     CHECK(near(cam.smooth_eye({100.0f, 0.0f, 0.0f}, 3), {27.1f, 0.0f, 0.0f}));  // two frames: 1 - 0.9^2 of the rest
     // The hero clash shot has no smoothing.
     cam.stop();

@@ -340,9 +340,11 @@ int32_t BattleCam::tick(int32_t clock, bool tab_held, const BattleCamPicks& p) {
     return 0;
 }
 
-float BattleCam::shot_fov(int32_t clock, float base_deg, std::optional<float> target_radius, float distance) {
+float BattleCam::shot_fov(int32_t clock, float base_deg, std::optional<float> target_radius, float distance, float alpha) {
     const int32_t remaining = shot_.length > 0 ? shot_.length - clock : 0;  // 0x4ad2e0 [port: 0 with no timer]
-    return fov_.step(clock, remaining, base_deg, target_radius, distance);
+    const float current = fov_.step(clock, remaining, base_deg, target_radius, distance);
+    if (clock <= 0 || alpha >= 1.0f) return current;
+    return std::lerp(fov_keys_value(fov_.keys(), clock - 1, base_deg), current, alpha);
 }
 
 float fov_keys_value(std::span<const FovKey> keys, int32_t frame, float before) {
@@ -380,12 +382,12 @@ float ShotFov::step(int32_t frame, int32_t remaining, float base_deg, std::optio
     return base_deg;
 }
 
-Vec3 BattleCam::filter_look(const Vec3& look, int32_t clock) {
+Vec3 BattleCam::filter_look(const Vec3& look, int32_t clock, float alpha) {
     if (filter_serial_ != serial_) {
         filter_.seed(look);
         filter_serial_ = serial_;
     }
-    return filter_.step(clock, look, !look_filter_);
+    return filter_.step(clock, look, !look_filter_, alpha);
 }
 
 void LookFilter::seed(const Vec3& p, int32_t fps) {
@@ -402,13 +404,17 @@ void LookFilter::seed(const Vec3& p, int32_t fps) {
         c_[i] = i == 0 ? w_[i] : c_[i - 1] + w_[i];
     }
     last_ = 0;
-    out_ = p;
+    previous_ = out_ = p;
     on_ = true;
 }
 
-Vec3 LookFilter::step(int32_t frame, const Vec3& look, bool raw) {
+Vec3 LookFilter::step(int32_t frame, const Vec3& look, bool raw, float alpha) {
     if (!on_) return look;
-    if (frame <= last_) return raw ? look : out_;
+    // #1608: update the history once per simulation frame. Draws between ticks, including
+    // the audio listener's repeat query, only sample the two filtered positions.
+    const auto sample = [&] { return raw ? look : previous_ * (1.0f - alpha) + out_ * alpha; };
+    if (frame <= last_) return sample();
+    previous_ = out_;
     last_ = frame;
     const float fps = static_cast<float>(fps_);
     const auto avg_n = static_cast<int32_t>(fps * kAverageSeconds);
@@ -436,10 +442,10 @@ Vec3 LookFilter::step(int32_t frame, const Vec3& look, bool raw) {
     const float k = kAverageSeconds / 2.0f + kLagSeconds;
     const Vec3 base = l < s_.size() ? s_[l] : s_.back();
     out_ = base + sv * (c * k * fps) + sa * c;
-    return raw ? look : out_;
+    return sample();
 }
 
-Vec3 BattleCam::smooth_eye(const Vec3& keyed, int32_t clock) {
+Vec3 BattleCam::smooth_eye(const Vec3& keyed, float clock) {
     if (smoothing_ <= 0.0f || smooth_clock_ < 0 || clock <= 0) {
         smooth_clock_ = clock;
         smooth_eye_ = keyed;
@@ -1110,6 +1116,17 @@ bool interesting_shot(const InterestingObject& o, bool space, const InterestingC
         return true;
     }
     return fly_past_shot(o, space, rng, out);
+}
+
+CinematicPose sample_battle_shot(const BattleCamShot& shot, const KeyAnchors& anchors, int32_t clock, float alpha) {
+    // #1608: both ends use the same already interpolated ship frame. Only the local
+    // keyed motion advances between them. Never interpolate across a shot change.
+    const Vec3 eye = shot_keys_eye(shot.eye, shot.look, clock, anchors);
+    const Vec3 look = shot_keys_look(shot.look, clock, anchors);
+    if (clock <= 0 || alpha >= 1.0f) return {eye, look};
+    const Vec3 prev_eye = shot_keys_eye(shot.eye, shot.look, clock - 1, anchors);
+    const Vec3 prev_look = shot_keys_look(shot.look, clock - 1, anchors);
+    return {prev_eye * (1.0f - alpha) + eye * alpha, prev_look * (1.0f - alpha) + look * alpha};
 }
 
 float battle_cam_far_clip(bool space, float tactical_far) {

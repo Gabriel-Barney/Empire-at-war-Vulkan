@@ -720,28 +720,17 @@ bool App::battle_cam_camera(ui::CameraParams& cp) {
     // #571: keys with `on_hardpoint` sit on the shot's hardpoint. [port] An unknown hardpoint falls back to the object.
     an.hardpoint = f;
     if (s.hardpoint >= 0) (void)hardpoint_frame(*o, s.hardpoint, f, an.hardpoint);
-    const ui::Vec3 keyed_look = shot_keys_look(s.look, c, an);
-    ui::Vec3 keyed = shot_keys_eye(s.eye, s.look, c, an);
-    // #571 0x49bdf0, after the eye and look and before the terrain clamp: the zoom target's |E| and |look - eye|.
-    {
-        const float f0 = bview_.camera().fov_deg();
-        std::optional<float> radius;
-        if (const uint32_t zt = cine_.cam.fov().target(); zt != 0)
-            if (const render::SnapshotObject* oz = drawn_object(static_cast<objects::ObjectId>(zt), nullptr)) {
-                const ui::Vec3 e = shot_half_extents(oz->type);
-                radius = std::sqrt(tactical::dot(e, e));
-            }
-        const ui::Vec3 dl = keyed_look - keyed;
-        const float fov = cine_.cam.shot_fov(c, f0, radius, std::sqrt(tactical::dot(dl, dl)));
-        if (fov != f0)
-            cp.fov_x = ui::tactical_fov_x(fov, static_cast<float>(targets_.width) / static_cast<float>(std::max(1u, targets_.height)));
-    }
+    const bool flyby = bview_.space() && demo_session();
+    const float alpha = flyby ? cine_.render_alpha : 1.0f;
+    const CinematicPose keys = sample_battle_shot(s, an, c, alpha);
+    ui::Vec3 keyed = keys.eye;
     // #564 (+0x315 [H]): on land, with the sticky clamp set, the eye keeps over the ground; before the smoothing.
     if (!bview_.space() && cine_.cam.terrain_clamp() && bview_.scene()) {
         const terrain::MapData* m = &bview_.scene()->map();
         keyed = terrain_clamped_eye(keyed, [m](float x, float y) { return m->terrain.sample_height(x, y); });
     }
-    ui::Vec3 eye = cine_.cam.smooth_eye(keyed, c);
+    const float sample_time = c > 0 ? static_cast<float>(c - 1) + alpha : 0.0f;
+    ui::Vec3 eye = cine_.cam.smooth_eye(keyed, sample_time);
     // [port] #1466 / #1543: keep space BattleCam / main-menu flyby eye clear of live drawn combat-unit hulls so shots
     // never clip inside Star Destroyer hulls or rear engines, without letting background scenery (skydomes / auroras
     // like Space_Aurora_Brown_02, flags kSnapBackground) or non-combat props eject the camera outside the skybox.
@@ -770,7 +759,24 @@ bool App::battle_cam_camera(ui::CameraParams& cp) {
             cine_.clearance_z = eye.z;
         }
     }
-    const ui::Vec3 look = cine_.cam.filter_look(keyed_look, c);  // #671 0x4a96d0, after the smoothing
+    // #571 0x49bdf0: fit the zoom target. [port] #1606 tier 1: during a flyby the
+    // clearance push can move the camera far from its keys. Use the drawn distance
+    // to the target so the fit follows the view, even for an off-centre look key.
+    const float f0 = bview_.camera().fov_deg();
+    std::optional<float> radius;
+    ui::Vec3 dl = keys.look - keys.eye;
+    if (const uint32_t zt = cine_.cam.fov().target(); zt != 0) {
+        ObjectFrame target;
+        if (const auto* oz = drawn_object(static_cast<objects::ObjectId>(zt), &target)) {
+            const ui::Vec3 e = shot_half_extents(oz->type);
+            radius = std::sqrt(tactical::dot(e, e));
+            if (flyby) dl = target.position - eye;
+        }
+    }
+    const float fov = cine_.cam.shot_fov(c, f0, radius, std::sqrt(tactical::dot(dl, dl)), alpha);
+    if (fov != f0)
+        cp.fov_x = ui::tactical_fov_x(fov, static_cast<float>(targets_.width) / static_cast<float>(std::max(1u, targets_.height)));
+    const ui::Vec3 look = cine_.cam.filter_look(keys.look, c, alpha);  // #671 0x4a96d0, after the smoothing
     // #572 0x49cd00 [H]: the roll keys (degrees), plus the shake's roll.
     const CinematicPose pose = apply_shake(eye, look, cine_.cam.shot_roll(c), cine_.shake, c);
     cp.eye = pose.eye;
