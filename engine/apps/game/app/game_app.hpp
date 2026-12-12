@@ -52,6 +52,7 @@
 #include "alamo/game/sim_gate.hpp"
 #include "alamo/game/story_camera.hpp"
 #include "alamo/game/story_present.hpp"
+#include "alamo/game/story_playback.hpp"
 #include "alamo/game/story_ui.hpp"
 #include "alamo/game/tactical_hud_feed.hpp"
 #include "alamo/game/hud_actions.hpp"
@@ -309,8 +310,7 @@ private:
     size_t movie_index_ = 0;
     static constexpr uint16_t kMoviePage = ui::kHudPageMovie;      // [port] the last image page: full-screen movie
     static constexpr uint16_t kAdvisorPage = ui::kHudPageAdvisor;  // [port] the one before: advisor loop (no GUI image page)
-    uint32_t lua_seq_ = 0, lua_audio_seq_ = 0;  // presentation-log cursors (movie ops / audio ops)
-    uint32_t lua_fx_seq_ = 0;     // cursor of the galactic Lua particle requests (galactic_lua_particles)
+    StoryPlayback playback_;
     uint32_t lua_planet_fx_ = 0;  // galactic Lua particles shown on planets
     bool next_movie();
     void stop_movies();
@@ -570,7 +570,6 @@ private:
     ui::GuiImageResolver hud_images_;
     std::map<uint64_t, double> hp_flash_;
     std::vector<ui::HeroEntry> galactic_heroes_;
-    size_t gui_calls_seen_ = 0, gui_log_events_ = 0;
     uint64_t gui_calls_applied_ = 0, reticle_orders_ = 0, reticle_frames_ = 0;
     bool hud_hit_debug_ = false;
     // ALAMO_HUD_HIT_DEBUG=x,y: probe that fixed pixel instead of the cursor (smoke runs) and list the visible shells.
@@ -701,7 +700,6 @@ private:
     uint64_t reinforce_drops_ = 0;
     // Information screens fed from the sim (game_info.hpp): holocron history, story cursor, campaign tallies.
     Holocron holo_;
-    size_t story_cursor_ = 0;
     bool summary_completed_ = false;
     BattleTally tally_;
     bool campaign_over_ = false;
@@ -794,10 +792,6 @@ private:
     bool tactical_story() const;  // a battle runs with a tactical plot set (battle-screen notifications go there)
     // Story reward media (story_reward_media): fired-log cursors of the galactic plot sets (by set index) and of the
     // tactical plot set (reset when the tactical model or the battle count changes); movies / speeches started.
-    std::vector<size_t> reward_cursor_;
-    const void* reward_tac_model_ = nullptr;
-    uint64_t reward_tac_battle_ = 0;
-    size_t reward_tac_cursor_ = 0;
     uint64_t reward_movies_ = 0, reward_speeches_ = 0;
     void story_reward_step();
 #ifdef ALAMO_SIM_HAVE_STORY
@@ -852,9 +846,6 @@ private:
     OverlayClock story_clock_;          // #998: the bars / scroll / rotation clock (stands still under a modal dialog)
     RewardScroll story_reward_scroll_;  // #998: SCROLL_CAMERA's move
     double story_game_seconds() const;
-    Screen story_fx_screen_ = Screen::Menu;
-    uint64_t story_fx_battle_ = 0;
-    const GameSession* story_fx_session_ = nullptr;  // the session of the last mode check (a load's new one keeps its text)
     void story_script_event(const lua::PresentationEvent& e);
     // mcx6 t05 (app_session.cpp; script_cinematics.hpp): the story script's cinematic object calls of the running battle ->
     // GameSession::script_cinematics (hides) and the audio host (arrival / engine fly-by sounds); reset per battle.
@@ -970,7 +961,6 @@ private:
     // [port] The story scripts' Lua errors and notes (StorySession::lua_messages) to stderr as they appear: retail
     // writes its script errors to the log, and a mod's broken script is otherwise silent here.
     void story_lua_log();
-    size_t story_lua_seen_ = 0;
     // The Lua cinematic camera is up: retail's cinematic controller active in state 4 (Start_Cinematic_Camera 0x2ccd80),
     // the one camera that skips the audio fog test (#327 t01).
     bool presentation_cinematic() const;

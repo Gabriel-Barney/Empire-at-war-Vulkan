@@ -220,12 +220,12 @@ void App::story_lua_log() {
 #ifdef ALAMO_SIM_HAVE_STORY
     const sim::StorySession* story = session_ ? session_->host().story() : nullptr;
     if (!story) {
-        story_lua_seen_ = 0;
+        (void)playback_.first_message(0);
         return;
     }
     const std::vector<std::string>& msgs = story->lua_messages();
-    if (story_lua_seen_ > msgs.size()) story_lua_seen_ = 0;  // a new session
-    for (; story_lua_seen_ < msgs.size(); ++story_lua_seen_) std::fprintf(stderr, "[story lua] %s\n", msgs[story_lua_seen_].c_str());
+    for (size_t i = playback_.first_message(msgs.size()); i < msgs.size(); ++i)
+        std::fprintf(stderr, "[story lua] %s\n", msgs[i].c_str());
 #endif
 }
 
@@ -287,13 +287,12 @@ void App::movie_step() {
 // first frames) wait for it; tactical requests are the battle's (GameRender, snapshot_lua_effects).
 void App::galactic_lua_particles(const lua::PresentationLog& log) {
     const std::vector<lua::ParticleEffectRequest>& fx = log.particle_effects();
-    if (fx.empty() || fx.back().seq < lua_fx_seq_) return;
+    if (fx.empty()) return;
     const galactic::GalacticSim* g = session_ ? session_->galaxy() : nullptr;
     const bool galactic = g && !session_->battle() && screen() == Screen::Galactic;
     if (galactic && gview_.frame().planets.empty()) return;  // the map is not built yet: keep the requests
     for (const lua::ParticleEffectRequest& r : fx) {
-        if (r.seq < lua_fx_seq_) continue;
-        lua_fx_seq_ = r.seq + 1;
+        if (!playback_.next_effect(r.seq)) continue;
         if (!galactic || r.object <= 0 || r.type_name.empty()) continue;
         bool planet = false;
         for (const render::GalacticPlanetSnap& p : gview_.frame().planets)
@@ -323,8 +322,7 @@ void App::lua_presentation() {
     if (!log) return;
     script_cinematic_frame();  // a new battle forgets the last one's cinematic state
     for (const lua::PresentationEvent& e : log->events()) {
-        if (e.seq < lua_seq_) continue;
-        lua_seq_ = e.seq + 1;
+        if (!playback_.next_event(e.seq)) continue;
         script_cinematic_event(e);  // mcx6 t05
         if (e.op == lua::PresentationOp::PlayBinkMovie && !e.args.empty()) {
             const std::string& name = e.args.front().text;
@@ -349,7 +347,7 @@ void App::lua_presentation() {
                 linked_ui_.script_controls();
         }
     }
-    audio_.apply_presentation(log->events(), &lua_audio_seq_);
+    audio_.apply_presentation(log->events(), &playback_.audio_cursor());
     galactic_lua_particles(*log);
     {  // Cinematic_Hyperspace_In arrival sounds due this frame (0x5c9a80 timer 45: delay + 20 frames after the call)
         const sim::TacticalBattle* b = battle();
@@ -367,18 +365,15 @@ void App::lua_presentation() {
 #ifdef ALAMO_UI_HAVE_LUA
     // HUD_GAPS §5.2: Lua GUI_Component_* (mods only; vanilla ships no GUI scripts) override the HUD's own state. The log
     // only grows within a story: the calls past the ones already applied go to the current screen's HUD.
-    if (log->events().size() != gui_log_events_) {
-        gui_log_events_ = log->events().size();
+    if (playback_.gui_changed(log->events().size())) {
         std::vector<ui::GuiScriptCall> calls;
         ui::gui_script_calls(*log, calls);
-        if (calls.size() < gui_calls_seen_) gui_calls_seen_ = 0;
-        if (calls.size() > gui_calls_seen_) {
+        if (const size_t first = playback_.first_gui_call(calls.size()); calls.size() > first) {
             ui::HudButtons& buttons = screen() == Screen::Battle ? ui_.tactical_hud.buttons() : ui_.galactic_hud.buttons();
             std::vector<std::string> errs;
-            gui_calls_applied_ += ui::apply_gui_scripts(std::span<const ui::GuiScriptCall>(calls).subspan(gui_calls_seen_), ui_.components,
+            gui_calls_applied_ += ui::apply_gui_scripts(std::span<const ui::GuiScriptCall>(calls).subspan(first), ui_.components,
                                                         buttons, &ui_.text, now_s_, &errs);
             for (const std::string& er : errs) std::fprintf(stderr, "Lua GUI: %s\n", er.c_str());
-            gui_calls_seen_ = calls.size();
         }
     }
 #endif
@@ -449,9 +444,7 @@ void App::story_reward_step() {
 #ifdef ALAMO_SIM_HAVE_STORY
     sim::StorySession* story = session_ && !demo_session() ? session_->host().story() : nullptr;
     if (!story) {
-        reward_cursor_.clear();
-        reward_tac_model_ = nullptr;
-        reward_tac_cursor_ = 0;
+        playback_.reset_rewards();
         if (story_present_story_) {  // the story ended with its session: the presenter's text, locks and pointers go
             story_present_.reset();
             story_present_story_ = nullptr;
@@ -464,66 +457,39 @@ void App::story_reward_step() {
         load_story_campaign(*lc);
         return;
     }
-    if (story_present_story_ != story) {  // a new story session
+    auto start = StoryPlayback::Start::Fresh;
+    if (story_present_story_ != story) {
+        playback_.reset_rewards();
         story_present_.reset();
         story_present_setup();
         story_present_story_ = story;
-        // A loaded save has its fired rewards already. Retail saves the locks, the advisor switch and the screen text with the
-        // HUD; the port saves the presenter in the game chunk (v2) and reads it back here. A save without it (v1)
-        // feeds the rewards whose state lasts again (StoryPresenter::is_lasting_reward); text, pointers, forced clicks, speech
-        // and camera moves are not replayed then [port]. A new game presents what its story fired before this first look
-        // (#1385: the opening events fire on the first story service), through the scan below.
-        const bool from_save = !loaded_save_.empty();
-        const bool restored = from_save && story_present_restore();
-        reward_cursor_.assign(story->plot_set_count(), 0);
-        std::vector<const lua::StoryFired*> replay;
-        for (size_t set = 0; set < story->plot_set_count(); ++set) {
-            const std::vector<lua::StoryFired>& fired = story->model(set).fired();
-            reward_cursor_[set] = story_first_reward(from_save, fired.size());
-            if (!from_save || restored || !story_plot_presented(story->plot_set_player(set))) continue;
-            for (const lua::StoryFired& f : fired)
-                if (StoryPresenter::is_lasting_reward(f.reward_type)) replay.push_back(&f);
-        }
-        std::stable_sort(replay.begin(), replay.end(), [](const lua::StoryFired* a, const lua::StoryFired* b) { return a->frame < b->frame; });
-        for (const lua::StoryFired* f : replay) story_present_reward(*f, 0);  // in firing order across the plot sets
-        // A restored presenter already holds what a loaded story battle's tactical plot fired: its rewards are not fed again
-        // (text, flashes and camera commands would repeat). Without the saved state they are, as before.
-        if (const lua::StoryModel* tac = story->tactical_model(); restored && tac) {
-            reward_tac_model_ = tac;
-            reward_tac_battle_ = battles_seen_;
-            reward_tac_cursor_ = tac->fired().size();
-        }
+        const bool loading = !loaded_save_.empty();
+        start = StoryPlayback::start(loading, loading && story_present_restore());
     }
-    std::vector<StoryMediaCue> cues;
-    auto scan = [&](const lua::StoryModel& m, size_t& cursor, uint8_t mode) {
-        const std::vector<lua::StoryFired>& fired = m.fired();
-        if (cursor > fired.size()) cursor = fired.size();
-        for (; cursor < fired.size(); ++cursor) {
-            const lua::StoryFired& f = fired[cursor];
-            story_present_reward(f, mode);  // the presentation rewards (text, pointers, locks, camera, advisor)
-            if (!story_reward_media_handles(f.reward_type)) continue;  // the media rewards' own table
-            std::vector<std::string> params;
-            for (const lua::StoryParam& p : f.reward_params) params.push_back(p.text);
-            story_reward_media(f.reward_type, params, cues);
-        }
-    };
-    reward_cursor_.resize(story->plot_set_count(), 0);
-    for (size_t set = 0; set < story->plot_set_count(); ++set) {
-        if (story_plot_presented(story->plot_set_player(set))) scan(story->model(set), reward_cursor_[set], 0);
-        else reward_cursor_[set] = story->model(set).fired().size();
-    }
+    std::vector<StoryPlayback::Plot> plots;
+    plots.reserve(story->plot_set_count());
+    for (size_t set = 0; set < story->plot_set_count(); ++set)
+        plots.push_back({story->model(set).fired(), story_plot_presented(story->plot_set_player(set))});
     const lua::StoryModel* tac = story->tactical_model();
-    if (tac != reward_tac_model_ || battles_seen_ != reward_tac_battle_) {
-        // [inferred] a talking head left by a tactical plot ends with its battle (its STOP_COMMANDBAR_MOVIE can no longer fire).
-        if (reward_tac_model_ && !story_movie_) {
-            advisor_movie_.stop(audio_);
-            gpu_.hud.clear_image_page(kAdvisorPage);
-        }
-        reward_tac_model_ = tac;
-        reward_tac_battle_ = battles_seen_;
-        reward_tac_cursor_ = 0;
+    StoryPlayback::Plot tactical{};
+    if (tac) tactical = {tac->fired(), story_plot_presented(story->tactical_player())};
+    const auto pending = playback_.consume(plots, tactical, tac, battles_seen_, start);
+    for (const auto* f : pending.lasting) story_present_reward(*f, 0);
+
+    std::vector<StoryMediaCue> cues;
+    auto present = [&](const lua::StoryFired& f, uint8_t mode) {
+        story_present_reward(f, mode);
+        if (!story_reward_media_handles(f.reward_type)) return;
+        std::vector<std::string> params;
+        for (const auto& p : f.reward_params) params.push_back(p.text);
+        story_reward_media(f.reward_type, params, cues);
+    };
+    for (const auto* f : pending.galactic) present(*f, 0);
+    if (pending.stop_advisor && !story_movie_) {
+        advisor_movie_.stop(audio_);
+        gpu_.hud.clear_image_page(kAdvisorPage);
     }
-    if (tac && story_plot_presented(story->tactical_player())) scan(*tac, reward_tac_cursor_, bview_.space() ? 1 : 2);
+    for (const auto& f : pending.tactical) present(f, bview_.space() ? 1 : 2);
     story_present_frame();
     for (const StoryMediaCue& c : cues) {
         if (c.kind == StoryMediaCue::Kind::Speech) {
@@ -762,11 +728,10 @@ void App::session_started(const std::vector<std::string>& diag) {
     planet_map_open_ = false;  // the planet map and its marker cache start fresh per session
     planet_map_planet_ = 0;
     galactic_feed_.reset();
-    story_cursor_ = 0;
+    playback_.reset_session();
     corruption_speech_seen_ = 0;  // #62 t05: a new battles host
     hologram_reset();  // #331
     story_ui_.reset();  // L1/S4 wave 1: a new session's UI state
-    reward_cursor_.clear();  // ... and its story reward media from the start
     story_present_story_ = nullptr;  // the presenter starts afresh (a reused story address must not keep the old locks)
     // every save carries the presenter (game chunk v2); a story session reads it back in story_reward_step, a
     // loaded game without a story here.
@@ -783,8 +748,6 @@ void App::session_started(const std::vector<std::string>& diag) {
         story_present_.reset();
         story_present_restore();
     }
-    reward_tac_model_ = nullptr;
-    reward_tac_cursor_ = 0;
     zoom_planet_ = 0;
     battle_plots_.clear();
     tally_ = {};
@@ -814,7 +777,6 @@ void App::session_started(const std::vector<std::string>& diag) {
         for (const std::string& d : diag) std::printf("  session: %s\n", d.c_str());
         return;
     }
-    gui_calls_seen_ = gui_log_events_ = 0;  // a new story log
     ui_.galactic_hud.buttons().reset_script_state();  // and no Lua GUI overrides from the last game
     ui_.tactical_hud.buttons().reset_script_state();
     hp_flash_.clear();

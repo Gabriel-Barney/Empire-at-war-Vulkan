@@ -257,19 +257,10 @@ void App::story_script_event(const lua::PresentationEvent& e) {
 // frame's sim step and Lua presentation, so what the new mode's first ticks set is not wiped.
 void App::story_script_mode_check() {
     story_clock_.advance(now_s_, ui_.gui.has_focus());  // #998: the bars, scroll and rotation stand still under a modal
-    if (screen() != story_fx_screen_ || battles_seen_ != story_fx_battle_) {
-        if (story_fx_screen_ == Screen::Battle) story_present_.unlock_controls();  // the battle ended: its lock ends with it
-        // Retail's mode start (0x28fda0, "Loading map %s") and the pop back to the galaxy (0x28f320) both empty the
-        // HUD's screen text list (0x3027d0 on the GUI singleton, the list at +0x1170) [H]: the galactic Lua's lasting lines
-        // (Thrawn's Revenge's era / infrastructure overview, -1 s) are not drawn over the battle, and the battle's are
-        // gone back on the map. Within one session only: a loaded game keeps the text its save restored.
-        const bool tactical = screen() == Screen::BattleLoad || screen() == Screen::Battle;
-        const bool was_tactical = story_fx_screen_ == Screen::BattleLoad || story_fx_screen_ == Screen::Battle;
-        if (session_ && session_.get() == story_fx_session_ &&
-            ((story_fx_screen_ == Screen::Galactic && tactical) || (was_tactical && screen() == Screen::Galactic)))
-            story_present_.remove_all_text();
-        story_fx_screen_ = screen();
-        story_fx_battle_ = battles_seen_;
+    const auto change = playback_.mode(static_cast<StoryPlayback::Screen>(screen()), battles_seen_, session_.get());
+    if (change.reset_effects) {
+        if (change.unlock) story_present_.unlock_controls();
+        if (change.clear_text) story_present_.remove_all_text();
         story_fade_.clear();
         story_box_.clear();
         story_cam_.end();
@@ -279,7 +270,6 @@ void App::story_script_mode_check() {
         story_lightning_.clear();  // the effects and fog switches belong to the mode
         story_fog_master_ = story_fog_distance_ = true;
     }
-    story_fx_session_ = session_.get();
     // #1014: a loaded game's fade and bars land once the check has run on the screen the save comes back to (the load's
     // screen change above cleared them).
     if (story_overlay_pending_ && screen() == story_overlay_screen_) {
