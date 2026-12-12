@@ -19,6 +19,7 @@
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/open_game_data.hpp"  // ref4 t05
 #include "alamo/jobs/job_system.hpp"
+#include "alamo/sim/battle_ai.hpp"
 #include "alamo/sim/save_session.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "bench_run.hpp"

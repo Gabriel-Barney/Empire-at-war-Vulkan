@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code hooks for this repository (.claude/settings.json; README.md "Working with Claude Code or Codex").
+"""Claude Code hooks for this repository (.claude/settings.json; docs/DEVELOPMENT.md "Working with Claude Code or Codex").
 
   python -I tools/claude_hooks.py guard        PreToolUse on Edit / Write / MultiEdit / NotebookEdit: deny an edit to
                                                a generated skill (.claude/skills/eaw-*, .agents/skills/eaw-*) or to

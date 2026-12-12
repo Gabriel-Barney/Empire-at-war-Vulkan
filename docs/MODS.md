@@ -2,7 +2,7 @@
 
 How the port loads Forces of Corruption mods: the rule that keeps `engine/` free of mod-specific code, how mods are
 found and their files resolved, which data mechanisms a mod may use, what the loader reports, and how compatibility is
-measured. Build and test commands are in `README.md`. Determinism, CRC and parallel-sim rules are in
+measured. Build and test commands are in `docs/DEVELOPMENT.md`. Determinism, CRC and parallel-sim rules are in
 `docs/SIMULATION.md`; mod data obeys them exactly as base data does. Other product decisions are in `docs/DECISIONS.md`.
 
 Retail reverse-engineering notes and other documents that are not in this repository are cited as `legacy docs/...`;

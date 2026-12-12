@@ -1161,7 +1161,7 @@ public:
     // t12: a type outside the battle tables joins them first (script_add_types), so every script-spawned unit is a real
     // battle unit (movement, combat, AI control, the owner's unit lists). An object with a container / attach parent is
     // only TacticalMode::spawn'd.
-    objects::ObjectHandle script_spawn(TacticalMode& mode, const objects::SpawnParams& p);
+    objects::ObjectHandle script_spawn(TacticalMode& mode, const objects::SpawnParams& p, bool find_space = false);
     // Spawn_Unit of a COMPANY type (ObjectBridge::spawn_company): the company comes down like a reinforcement the
     // battle knows (deploy(): its spawn_types members as battle units, then the REMAINING_GAPS §3.4 TEAM containers), as a
     // built participant (no galactic object) of p.owner. Members at the reinforcement drop layout around p.position
@@ -1489,6 +1489,7 @@ public:
     bool skirmish_land() const { return cfg_.skirmish && !space_; }
     // skai: a skirmish map battle with the skirmish setup (BattleConfig::skirmish_map), land or space.
     bool skirmish_map() const { return cfg_.skirmish && cfg_.map_battle && cfg_.skirmish_map; }
+    bool space_demo() const { return space_ && cfg_.map_battle && !cfg_.skirmish_map; }
     // the type of `player`'s first victory-monitor record (0x12..0x16, campaign 0xb..; 0 = none). Tests / diagnostics.
     uint8_t victory_record_type(int32_t player) const;
     // skai t17 (L1_S4_REMAINING §3.6, SKIRMISH_SETUP 0x372c10: "skirmish (0x28afb0)"): every skirmish, land or space, lists

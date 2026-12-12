@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The exact-package smoke test (#30; #27 decision 4): one internal package (dev.cmd package; README.md "Internal
-packages"), unpacked, every checksum verified, then the data-free checks run from the unpacked folder.
+"""The exact-package smoke test (#30; #27 decision 4): one internal package (dev.cmd package;
+docs/DEVELOPMENT.md "Internal packages"), unpacked, every checksum verified, then the data-free checks run from the unpacked folder.
 
   package_smoke.py check PACKAGE.zip [--sums SHA256SUMS]
         unpack into a temporary folder; SHA256SUMS must list every file in the package, and nothing else, with the

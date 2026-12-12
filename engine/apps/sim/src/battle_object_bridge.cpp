@@ -37,6 +37,7 @@ void make_object_bridge(TacticalBattle& battle, std::function<TacticalMode*()> m
         if (!tm) return objects::ObjectHandle{};
         switch (kind) {
             case lua::ScriptSpawn::Unit: return bt->script_spawn(*tm, p);
+            case lua::ScriptSpawn::PlacedUnit: return bt->script_spawn(*tm, p, true);
             case lua::ScriptSpawn::Company: return bt->script_spawn_company(*tm, p);
             default: return bt->script_spawn_effect(*tm, p);
         }

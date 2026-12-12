@@ -5,6 +5,7 @@
                                           warns when the shell is elevated
   dev.cmd configure [--preset P]          configure the preset's build tree (CMakePresets.json; default: fast)
   dev.cmd build [TARGET] [--preset P]     configure, check TARGET exists, build it (default: everything)
+  dev.cmd build-objects primary|helper    compile one group of the fast build's objects for CI
   dev.cmd check [--preset P] [--target T] [--quick]
                                           build, then run the preset's tests:
                                             fast  build\\       suite synthetic (--quick: without slow tests;
@@ -38,7 +39,7 @@
   dev.cmd selftest                        this script's own unit tests
 
 check, test and suite run their tests inside one of the machine's test slots (tools\\test_slots.py,
-ALAMO_TEST_SLOTS; README.md "Test slots"): a second job waits and says which job it waits for.
+ALAMO_TEST_SLOTS; docs/DEVELOPMENT.md "Test slots"): a second job waits and says which job it waits for.
 
 dev.cmd loads dev.local.cmd (machine settings such as ALAMO_FOC_DATA) and passes every argument here unchanged.
 Arguments reach CMake, CTest and tools/test_suite.py as exact argument lists. cmd reads | & < > before this script
@@ -319,7 +320,7 @@ def prune_runs(parent: str, keep: int = 20) -> None:
 @contextlib.contextmanager
 def test_slot(r: Runner, bdir: str):
     """Holds one of the machine's test slots while the tests run, so concurrent jobs wait instead of timing each other
-    out (dev.cmd check, test and suite; tools/test_slots.py; README.md "Test slots"). Prunes old run folders."""
+    out (dev.cmd check, test and suite; tools/test_slots.py; docs/DEVELOPMENT.md "Test slots"). Prunes old run folders."""
     slot = test_slots.acquire(f"dev.cmd {subprocess.list2cmdline([r.command, *r.argv])}")
     prune_runs(os.path.join(ROOT, "build", "tmp"))
     prune_runs(os.path.join(bdir, "test-results", "runs"))
@@ -408,6 +409,34 @@ def cmd_build(r: Runner, args: list[str]) -> None:
         raise SystemExit(f"dev.cmd build: one target at most, got {rest}")
     r.env = msvc_env()
     build(r, configure(r, preset), target)
+
+
+def object_group(inputs: list[str], role: str) -> list[str]:
+    # Interleave each target's objects. Give the helper less work so its cache can arrive before linking.
+    # This test target explicitly depends on alamo_render.exe. Requesting even one of its objects makes
+    # Ninja build and link the renderer first, duplicating the other runner's work. Leave it for check.
+    objects = sorted({path for path in inputs if path.endswith(".obj")
+                      and "CMakeFiles/alamo_render_anim_tests.dir/" not in path.replace("\\", "/")})
+    return [path for i, path in enumerate(objects) if (i % 5 >= 3) == (role == "helper")]
+
+
+def cmd_build_objects(r: Runner, args: list[str]) -> None:
+    if args not in (["primary"], ["helper"]):
+        raise SystemExit("dev.cmd build-objects: expected primary or helper")
+    r.env = msvc_env()
+    bdir = configure(r, "fast")
+    # Only objects reachable from all. A compilation database also includes excluded targets.
+    ninja = resolve(["ninja", "-C", bdir], r.env)
+    result = subprocess.run([*ninja, "-t", "inputs", "-E", "all"], env=r.env, cwd=ROOT,
+                            capture_output=True, text=True)
+    group = object_group(result.stdout.splitlines(), args[0])
+    if result.returncode or not group:
+        raise StepFailed("list objects", result.returncode or 1, result.stderr.splitlines() or ["no objects found"])
+    # One phony target avoids the Windows command length limit. Ninja still owns generated prerequisites.
+    targets = " ".join(p.replace("$", "$$").replace(" ", "$ ").replace(":", "$:") for p in group)
+    with open(os.path.join(bdir, "objects.ninja"), "w", encoding="utf-8") as f:
+        f.write(f"include build.ninja\nbuild ci_objects: phony {targets}\n")
+    r.run(f"compile {len(group)} objects ({args[0]})", [*ninja, "-f", "objects.ninja", "ci_objects"], r.env)
 
 
 def cmd_check(r: Runner, args: list[str]) -> None:
@@ -936,6 +965,7 @@ COMMANDS = {
     "doctor": cmd_doctor,
     "configure": cmd_configure,
     "build": cmd_build,
+    "build-objects": cmd_build_objects,
     "check": cmd_check,
     "test": cmd_test,
     "suite": cmd_suite,
@@ -969,6 +999,20 @@ def main(argv: list[str]) -> int:
 # ------------------------------------------------------------------------------------------------- self-test
 
 class _Tests(unittest.TestCase):
+    def test_object_groups_cover_default_graph_once(self):
+        objects = [f"engine/{i}/CMakeFiles/test.dir/common.cpp.obj" for i in range(21)]
+        inputs = [*objects, objects[1], "bin/test.exe", "lib/core.lib", "common.cpp"]
+        primary = object_group(inputs, "primary")
+        helper = object_group(list(reversed(inputs)), "helper")
+        self.assertEqual(sorted(primary + helper), sorted(objects))
+        self.assertEqual((len(primary), len(helper)), (13, 8))
+        self.assertEqual(primary, object_group(list(reversed(inputs)), "primary"))
+
+    def test_object_groups_leave_executable_prerequisites_for_final_build(self):
+        inputs = [r"engine\render\anim\CMakeFiles\alamo_render_anim_tests.dir\tests\test_render_anim.cpp.obj",
+                  "engine/render/anim/CMakeFiles/alamo_render_anim_tests.dir/tests/another.cpp.obj", "file.cpp.obj"]
+        self.assertEqual(object_group(inputs, "primary") + object_group(inputs, "helper"), ["file.cpp.obj"])
+
     def test_first_diagnostic_prefers_compiler_error(self):
         lines = ["[3/9] Building CXX object a.obj", "FAILED: a.obj", "a.cpp(3): error C2065: 'x': undeclared identifier",
                  "ninja: build stopped: subcommand failed."]

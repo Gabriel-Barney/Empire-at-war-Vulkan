@@ -123,6 +123,8 @@ struct BattleCamShot {
     std::optional<bool> terrain_clamp;  // #572 +0x315 as the shot sets it (the glory shot: 0); unset = the usual rule
 };
 
+CinematicPose sample_battle_shot(const BattleCamShot& shot, const KeyAnchors& anchors, int32_t clock, float alpha);
+
 // #671 0x4a96d0 [H] (seeded by 0x49ff50 when a shot's first look key goes in): a lag-compensated moving average of the
 // look point. N = FPS + 1 samples of history H, averages S, velocities V and accelerations Acc; weights w[i] = i / N + 1
 // with C their running sums; A = (int)(FPS x 0.5), L = (int)(FPS x 0.7). Per new frame: avg = (look + H[0..A-2]) / A,
@@ -134,14 +136,14 @@ public:
     static constexpr float kLagSeconds = 0.7f;      // ctrl +0x1d0
     static constexpr float kAverageSeconds = 0.5f;  // ctrl +0x1d4
     void seed(const tactical::Vec3& p, int32_t fps = kCinematicFps);  // 0x49ff50
-    tactical::Vec3 step(int32_t frame, const tactical::Vec3& look, bool raw);  // 0x4a96d0
+    tactical::Vec3 step(int32_t frame, const tactical::Vec3& look, bool raw, float alpha = 1.0f);  // 0x4a96d0
     void clear() { on_ = false; }  // End_Cinematic_Mode (+0x1bc)
 
 private:
     bool on_ = false;  // +0x1bc
     int32_t fps_ = kCinematicFps;
     int32_t last_ = 0;  // +0x1c0
-    tactical::Vec3 out_;  // +0x1c4
+    tactical::Vec3 previous_, out_;  // +0x1c4
     std::vector<tactical::Vec3> h_, s_, v_, a_;
     std::vector<float> w_, c_;
 };
@@ -258,17 +260,17 @@ public:
     void stop();
 
     // +0x270 eye smoothing at shot clock `clock` (once per clock value; the first frame is the keyed eye).
-    tactical::Vec3 smooth_eye(const tactical::Vec3& keyed, int32_t clock);
+    tactical::Vec3 smooth_eye(const tactical::Vec3& keyed, float clock);
     // #671 the view's look at shot clock `clock` (0x49cd00 -> 0x4a96d0): the filter is seeded with the first look of each
     // shot [port: retail seeds it with look key 0 resolved as the key goes in, the same frame] and steps every frame;
     // with +0x1bd clear the raw look is drawn.
-    tactical::Vec3 filter_look(const tactical::Vec3& look, int32_t clock);
+    tactical::Vec3 filter_look(const tactical::Vec3& look, int32_t clock, float alpha = 1.0f);
     bool look_filter() const { return look_filter_; }  // +0x1bd
     // #571 0x49bdf0: the FOV keys and the zoom trigger. A shot start clears the keys and arms the shot's trigger, if it
     // has one; stop() clears both.
     const ShotFov& fov() const { return fov_; }
     // This shot frame's FOV in degrees (ShotFov::step with the frames left of a shot with a length, else 0).
-    float shot_fov(int32_t clock, float base_deg, std::optional<float> target_radius, float distance);
+    float shot_fov(int32_t clock, float base_deg, std::optional<float> target_radius, float distance, float alpha = 1.0f);
     // #572 0x49cd00 [H]: the roll keys' value at shot clock `clock`, in degrees (0 before the first key and without keys).
     float shot_roll(int32_t clock) const { return fov_keys_value(shot_.roll_keys, clock, 0.0f); }
     // #572 0x2cc940, the death path (a death clone whose type has Glory_Cinematics, while the battle cam runs): the running
@@ -293,7 +295,7 @@ private:
     float zoom_ = 1.0f;            // +0x1a8
     bool terrain_clamp_ = false;   // +0x315
     uint32_t serial_ = 0;
-    int32_t smooth_clock_ = -1;
+    float smooth_clock_ = -1.0f;
     float smoothing_ = 0.0f;  // +0x270, kept across chained shots
     bool look_filter_ = false;  // +0x1bd, kept across chained shots (#671)
     LookFilter filter_;
@@ -476,6 +478,8 @@ struct HullClearanceObject {
     bool hidden_or_inactive = false;  // dying | fog-hidden | corpse | contained
     bool combat_unit = false;
 };
-tactical::Vec3 clear_space_battle_cam_eye(tactical::Vec3 eye, std::span<const HullClearanceObject> objects, float margin = 16.0f);
+tactical::Vec3 clear_space_battle_cam_eye(tactical::Vec3 eye, std::span<const HullClearanceObject> objects,
+                                         float margin = 16.0f, float previous_z = 0.0f);
+float battle_cam_far_clip(bool space, float tactical_far);
 
 }  // namespace alamo::game

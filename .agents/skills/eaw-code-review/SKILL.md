@@ -22,6 +22,8 @@ Whatever the user said is the fixed point (a commit SHA, branch name, tag, `main
 
 Capture the diff command once: `git diff <fixed-point>...HEAD` (three-dot, so the comparison is against the merge-base). Also note the list of commits via `git log <fixed-point>..HEAD --oneline`.
 
+For work in progress (including pre-commit implementation review), replace the HEAD-only diff above with `git diff <merge-base>` using the SHA from `git merge-base <fixed-point> HEAD`. Include task-owned new files from `git status --short --untracked-files=all` by reading them separately. Give both reviewers the same command, paths and exclusions. Count new files when checking for a non-empty change. Use the implementation brief as the spec when supplied.
+
 Before going further, confirm the fixed point resolves (`git rev-parse <fixed-point>`) and the diff is non-empty. A bad ref or empty diff should fail here, not inside two parallel sub-agents.
 
 ### 2. Identify the spec source
@@ -62,6 +64,8 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 Issue both sub-agent calls together, in the foreground, and aggregate the reports they return.
 
 **Standards sub-agent prompt** should include:
+
+- For code changes, use the `eaw-thermo-nuclear-code-quality-review` skill in read-only diff mode on this same scope. Fold the strongest findings into Standards, deduplicated against the smell baseline and within the same word budget.
 
 - The full diff command and commit list.
 - The list of standards-source files you found in step 3, **plus the smell baseline from step 3** pasted in full (the sub-agent has no other access to it).

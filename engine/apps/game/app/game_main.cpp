@@ -23,6 +23,7 @@
 // Game data: --game DIR or ALAMO_FOC_DATA (the FoC "corruption" folder).
 #include "game_app.hpp"
 #include "app_script.hpp"  // script::make_script
+#include "alamo/sim/battle_ai.hpp"
 #include <algorithm>
 #include <filesystem>
 

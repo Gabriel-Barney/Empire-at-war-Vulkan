@@ -60,7 +60,9 @@ jobs:
           New-ItemProperty -Path 'HKLM:\SOFTWARE\Khronos\Vulkan\ExplicitLayers' -Name $json -Value 0 -PropertyType DWord -Force | Out-Null
       - name: dev.cmd check --preset ${{ matrix.preset }}
         shell: cmd
-        run: call .\dev.cmd check --preset ${{ matrix.preset }}
+        run: |
+          if "${{ matrix.preset }}"=="asan" set "CTEST_PARALLEL_LEVEL=4"
+          call .\dev.cmd check --preset ${{ matrix.preset }}
       - name: Report
         if: always()
         shell: bash

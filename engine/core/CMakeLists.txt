@@ -131,6 +131,7 @@ if(ALAMO_LINT_PYTHON)
   set_tests_properties(alamo_core_simulation_paths_lint alamo_core_simulation_paths_lint_selftest PROPERTIES TIMEOUT 120)
   # The landing gate's path classification and verdict (tools/landing_gate.py; .github/workflows/landing.yml).
   add_test(NAME alamo_landing_gate_selftest COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/landing_gate.py selftest)
+  add_test(NAME alamo_pr_cache_selftest COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/pr_cache.py selftest)
   # The nightly analyze check's baseline comparison and the nightly record (tools/analyze_report.py,
   # tools/nightly_record.py; .github/workflows/nightly.yml).
   add_test(NAME alamo_analyze_report_selftest
@@ -140,19 +141,19 @@ if(ALAMO_LINT_PYTHON)
   # The old roadmap import's selection and idempotence (tools/roadmap_import.py, #32).
   add_test(NAME alamo_roadmap_import_selftest
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/roadmap_import.py selftest)
-  # The roadmap chart checks and its issue-body format (tools/roadmap_flow.py; README.md "Roadmap").
+  # The roadmap chart checks and its issue-body format (tools/roadmap_flow.py; docs/DEVELOPMENT.md "Roadmap").
   add_test(NAME alamo_roadmap_flow_selftest
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/roadmap_flow.py selftest)
-  # The exact-package smoke test's checksum and manifest verification (tools/package_smoke.py; README.md "Internal
-  # packages").
+  # The exact-package smoke test's checksum and manifest verification (tools/package_smoke.py;
+  # docs/DEVELOPMENT.md "Internal packages").
   add_test(NAME alamo_package_smoke_selftest
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/package_smoke.py selftest)
-  set_tests_properties(alamo_dev_selftest alamo_landing_gate_selftest alamo_skills_check alamo_skills_selftest
+  set_tests_properties(alamo_dev_selftest alamo_landing_gate_selftest alamo_pr_cache_selftest alamo_skills_check alamo_skills_selftest
                        alamo_claude_hooks_selftest
                        alamo_analyze_report_selftest alamo_nightly_record_selftest alamo_roadmap_import_selftest
                        alamo_roadmap_flow_selftest alamo_package_smoke_selftest PROPERTIES TIMEOUT 120)
   # Machine-wide test slots: a second job waits for the holder, names it, and gets the slot when the holder exits or
-  # crashes (tools/test_slots.py; README.md "Test slots"). It uses its own slot folder, not the machine's.
+  # crashes (tools/test_slots.py; docs/DEVELOPMENT.md "Test slots"). It uses its own slot folder, not the machine's.
   add_test(NAME alamo_test_slots_selftest COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/test_slots.py selftest)
   # Two real dev.cmd suite runs started at once on one build tree (tests/fixtures/test_slots): one waits and names
   # the other, and each keeps its own temp folder, report and log.

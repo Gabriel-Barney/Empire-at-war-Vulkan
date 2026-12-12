@@ -15,10 +15,18 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "alamo/core/ascii.hpp"
+#include "alamo/core/sim_crc.hpp"
+#include "alamo/commands/recording.hpp"
+#include "alamo/game/attract_mode.hpp"
 #include "alamo/game/game_data.hpp"
+#include "alamo/game/game_session.hpp"
+#include "alamo/sim/tactical_battle.hpp"
+#include "alamo/tactical/movement/collision.hpp"
+#include "alamo/tactical/movement/space_avoid.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/galactic_dummies.hpp"
 
@@ -373,9 +381,126 @@ void test_buy_list_synthetic() {
     fs::remove_all(root, ec);
 }
 
+// #1605: follow the opening fleets through the controller's five-second delay and Attack_Move.
+// The controller orders only the attackers on EotH Defence. Exclude bases and later fighter launches.
+void test_menu_flybys(const game::GameData& data) {
+    const auto config = game::load_attract_config(data.db.constants());
+    CHECK(config.maps.size() >= 4);
+    uint32_t seed = 1;
+    for (const std::string& map : config.maps) {
+        game::SessionSpec spec;
+        spec.kind = game::SessionKind::Skirmish;
+        spec.attract = true;
+        spec.seed = ++seed;
+        spec.skirmish_map = map;
+        commands::CommandRecording rec;
+        auto run = [&](int workers, CrcLog& log) {
+            jobs::JobSystem js(jobs::JobSystemConfig{workers});
+            game::GameSession session(data, js, spec);
+            const bool replay = workers != 0;
+            CHECK(session.start(nullptr, replay ? &rec : nullptr, replay ? nullptr : &rec));
+            if (!session.started()) return;
+            const auto destroyer = data.types.raw().find("Imperial_II_Star_Destroyer");
+            struct Ship {
+                objects::ObjectId id;
+                bool ordered, orinda_destroyer;
+                Vec3 start;
+                Vec3 facing{};
+                bool advanced = false, idle = false;
+            };
+            std::vector<Ship> fleet;
+            size_t ordered = 0, destroyers = 0;
+            namespace mv = tactical::movement;
+            float worst = 0.0f;
+            int last_tick = 0;
+            float least_dot = 1.0f;
+            float idle_dot = 1.0f;
+            size_t measured = 0;
+            // TR cycles scenes at 90 seconds. Inspect every tick through the close passes.
+            std::vector<mv::FootRect> hulls;
+            for (int tick = 1; tick <= 90 * 30; ++tick) {
+                session.tick();
+                const auto* mode = session.host().tactical();
+                const auto* battle = session.battle();
+                if (tick > 600 && !battle) break;  // combat can finish before the menu timer
+                CHECK(mode && battle);
+                if (!mode || !battle) return;
+                last_tick = tick;
+                const auto& store = mode->primary();
+                if (tick <= 60) {
+                    for (const auto& u : battle->units()) {
+                        if (!store.alive(u.h) || battle->movement().view(u.id).max_speed <= 0.0f) continue;
+                        if (std::any_of(fleet.begin(), fleet.end(), [&](const Ship& s) { return s.id == u.id; })) continue;
+                        const bool moves = map != "End_Demo_Attract_EotH_Defence" || store.owner(u.h) == 1;
+                        const bool isd = map == "End_Demo_Attract_Space_Orinda" && u.type == destroyer;
+                        fleet.push_back({u.id, moves, isd, {}});
+                        if (moves) ++ordered;
+                        if (isd) ++destroyers;
+                    }
+                }
+                hulls.clear();
+                for (Ship& ship : fleet) {
+                    const auto h = store.find(ship.id);
+                    if (tick <= 120) CHECK(store.alive(h));
+                    if (!store.alive(h) || store.dying(h)) continue;
+                    const Vec3 p = store.position(h);
+                    const Vec3 f = store.facing(h);
+                    const auto& movement = battle->movement();
+                    const bool idle = !movement.has_goal_of(ship.id) && !movement.turning_in_place(ship.id);
+                    if (tick > 60) {
+                        const float alignment = f.x * ship.facing.x + f.y * ship.facing.y;
+                        least_dot = std::min(least_dot, alignment);
+                        if (idle && ship.idle) idle_dot = std::min(idle_dot, alignment);
+                    }
+                    if (tick == 60) {
+                        const auto type = data.types.name(store.type(h));
+                        if (type == "Skirmish_Assertor_Star_Dreadnought") CHECK(f.x > 0.95f);  // Hapan station to the east
+                        if (ship.orinda_destroyer) CHECK(f.y < -0.5f);
+                        if (type == "Home_One_Type") CHECK(f.y > 0.95f);
+                        if (type == "Secutor_Star_Destroyer") CHECK(f.x < -0.5f);
+                    }
+                    ship.idle = idle;
+                    ship.facing = f;
+                    // Independently check the oriented model bounds, including their offset from
+                    // the unit pivot. The two fleets can meet well after the opening flyby.
+                    mv::AvoidObstacle o{};
+                    if (mode->obstacle_of(h, o, true) && o.model) {
+                        if (tick == 120) ++measured;
+                        const auto& half = o.model->bound_h;
+                        const mv::FootRect box{{o.box_c.x, o.box_c.y}, o.facing, half.y * o.scale, half.x * o.scale, false};
+                        for (const auto& other : hulls) worst = std::max(worst, mv::foot_overlap_coefficient(box, other));
+                        hulls.push_back(box);
+                    }
+                    if (tick == 120) ship.start = p;  // placement has settled, orders haven't fired
+                    if (tick > 120 && tick <= 600 && ship.ordered) {
+                        const float dx = p.x - ship.start.x, dy = p.y - ship.start.y;
+                        if (dx * dx + dy * dy > 100.0f * 100.0f) ship.advanced = true;
+                        if (tick == 360 && ship.orinda_destroyer) CHECK(dy < -100.0f);
+                    }
+                }
+            }
+            std::printf("%s through tick %d, maximum hull overlap %.5f, minimum heading dot %.6f, idle %.6f\n",
+                        map.c_str(), last_tick, worst, least_dot, idle_dot);
+            for (const Ship& ship : fleet)
+                if (ship.ordered) CHECK(ship.advanced);
+            CHECK(worst < 0.001f);     // rounding tolerance on the projected intervals
+            CHECK(least_dot > 0.99f);  // no sudden heading jumps between ticks
+            CHECK(idle_dot > 0.99999f);  // no uncommanded turn while parked
+            CHECK(ordered >= 3 && measured == fleet.size());
+            if (map == "End_Demo_Attract_Space_Orinda") CHECK(destroyers == 3);
+            log = session.host().crc_log();
+            std::printf("%s (%d workers): %zu ships, %zu ordered, %zu CRCs\n", map.c_str(), workers, fleet.size(), ordered, log.records.size());
+        };
+        CrcLog live, replay;
+        run(0, live);
+        run(2, replay);
+        CHECK(!live.records.empty() && live.records.size() == replay.records.size() && !first_divergence(live, replay).diverged);
+    }
+}
+
 // The buy list on the shipped data (SKIRMISH_SETUP §2.7 "What the filter gives on shipped data") and, when the mod is
 // installed next to the Steam FoC (or ALAMO_TR_DATA), on Thrawn's Revenge with and without the [port interim rule].
-void test_buy_list_shipped() {
+void test_shipped_lists_and_flybys() {
     const char* foc = std::getenv("ALAMO_FOC_DATA");
     if (!foc || !fs::exists(fs::path(foc) / "Data")) {
         std::printf("buy list (shipped data): skipped (ALAMO_FOC_DATA not set)\n");
@@ -416,6 +541,7 @@ void test_buy_list_shipped() {
     err.clear();
     CHECK(game::load_game_data(foc, {"MODPATH=" + tr}, m, &err));
     if (!err.empty()) std::printf("TR load: %s\n", err.c_str());
+    test_menu_flybys(m);
     for (const char* f : {"Empire", "Rebel"}) {
         const Names sp = buy_names(m, f, false, false, true), ld = buy_names(m, f, true, false, true);
         std::printf("buy list TR %s: space %zu -> %zu, land %zu -> %zu (heroes on, rules 1-4 only: %zu / %zu); first: %s / %s\n", f,
@@ -493,7 +619,7 @@ int main() {
     test_synthetic();
     test_shipped_data();
     test_buy_list_synthetic();  // q6
-    test_buy_list_shipped();    // q6
+    test_shipped_lists_and_flybys();    // q6
     std::printf(g_fail ? "alamo_game_mod_faction_tests: %d FAILED\n" : "alamo_game_mod_faction_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;
 }

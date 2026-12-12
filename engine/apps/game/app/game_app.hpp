@@ -251,6 +251,8 @@ private:
         uint32_t cam_serial = 0;       // BattleCam::serial() of the shot the clock runs for
         uint32_t cam_start = 0;        // tactical frame of that shot's start (shot clock 0)
         int32_t cam_clock = 0;         // its shot clock at the frame being drawn
+        float render_alpha = 1.0f;    // same sample as the rendered ships
+        float clearance_z = 0.0f;      // previous clear eye height within this shot
         InterestingState interesting;  // #568 +0x360 / +0x368 / +0x370
         objects::ObjectId engine_object = objects::kNoObjectId;  // +0x318: the object whose engine loop plays (#564)
         objects::TypeIndex engine_type = objects::kNone;
@@ -1159,7 +1161,11 @@ private:
     bool reveal_battle() override { return flow_.on(ScreenEvent::LoadScreenDone); }
     void end_battle();
     // the battle load screen, filled from the planet's text, is on screen before the blocking loads.
-    std::u32string battle_place_name(PlanetIndex planet) const;
+    struct BattlePlace {
+        uint32_t type = galactic::kNoIndex;
+        std::u32string name;
+    };
+    BattlePlace battle_place(PlanetIndex planet) const;
     void planet_type_info(ui::PlanetInfoData& d, objects::TypeIndex t) const;
     // `mission` (a story-linked LINK_TACTICAL battle) opens IDD_LAND / SPACE_MISSION_LOAD_DIALOG (legacy docs/re/UI.md §5.1).
     bool open_battle_load(PlanetIndex planet, bool space, bool mission = false) override;

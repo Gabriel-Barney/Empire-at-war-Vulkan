@@ -45,7 +45,7 @@ def find_foc_dir(explicit: str | None) -> str:
         m = re.search(r'ALAMO_FOC_DATA=([^"\r\n]+)', text)
         if m:
             return m.group(1).strip()
-    raise SystemExit("FoC folder not found: pass --game or set ALAMO_FOC_DATA (see README.md).")
+    raise SystemExit("FoC folder not found: pass --game or set ALAMO_FOC_DATA (see docs/DEVELOPMENT.md).")
 
 
 def exe_path(name: str, explicit: str | None = None) -> Path:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The roadmap flowchart (README.md "Roadmap").
+"""The roadmap flowchart (docs/DEVELOPMENT.md "Roadmap").
 
 The chart lives in one open GitHub issue labelled roadmap-chart, as a ```json block in its body, so changing it is an
 issue edit, not a pull request. The page (docs/roadmap/index.html) reads that issue with all the others on every visit.
@@ -38,7 +38,7 @@ BOX_KEYS = {"id", "label", "note", "size", "done", "to"}
 EDGE_KINDS = {"solid", "dashed"}
 # The page finds the chart with the same pattern (index.html, chartOf).
 JSON_BLOCK = re.compile(r"```json[ \t]*\r?\n(.*?)\r?\n```", re.S)
-INTRO = """The roadmap page's chart (README.md "Roadmap"): its stages, boxes and arrows. The page reads this issue live, \
+INTRO = """The roadmap page's chart (docs/DEVELOPMENT.md "Roadmap"): its stages, boxes and arrows. The page reads this issue live, \
 so an edit here shows on the next visit with no pull request.
 
 Edit it with `python -I tools/roadmap_flow.py pull chart.json`, then `push chart.json`, which checks the chart before \

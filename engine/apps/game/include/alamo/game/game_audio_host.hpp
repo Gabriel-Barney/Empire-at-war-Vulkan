@@ -32,6 +32,7 @@
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/game/battle_fx.hpp"
 #include "alamo/game/game_data.hpp"
+#include "alamo/galactic/galactic_events.hpp"
 #include "alamo/galactic/special_data.hpp"  // #62 t06 SpecialAbilityClass
 #include "alamo/objects/object_store.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"  // AbilityActivation

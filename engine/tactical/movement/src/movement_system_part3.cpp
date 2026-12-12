@@ -141,6 +141,48 @@ bool make_orca_line(V2 rel_pos, V2 rel_vel, float comb_r, float tau, float weigh
     return true;
 }
 
+// [port] #1605: ORCA assumes the chosen velocity can be applied immediately. A slow-turning
+// capital ship can still cross a neighbour after the turn clamp. Resolve residual contacts on
+// the four separating axes of the oriented hulls, keeping each ship's heading and order.
+struct DemoHull {
+    FootRect box;
+    float weight;
+    uint32_t index;
+};
+
+void separate_demo_hulls(std::vector<DemoHull>& hulls) {
+    // Stable unit order, with another pass when a correction displaces a third ship.
+    for (int pass = 0; pass < 64; ++pass) {
+        bool moved = false;
+        for (size_t i = 0; i < hulls.size(); ++i) {
+            auto& a = hulls[i];
+            for (size_t j = 0; j < i; ++j) {
+                auto& b = hulls[j];
+                const V2 d = b.box.c - a.box.c;
+                const float reach = a.box.hx + a.box.hy + b.box.hx + b.box.hy;
+                if (length_sq(d) >= reach * reach) continue;
+                float depth = reach;
+                V2 normal{};
+                for (V2 axis : {a.box.a, perp_left(a.box.a), b.box.a, perp_left(b.box.a)}) {
+                    const float along = dot(d, axis);
+                    const float penetration = foot_extent(a.box, axis) + foot_extent(b.box, axis) - std::fabs(along);
+                    if (penetration < depth) {
+                        depth = penetration;
+                        normal = along < 0.0f ? axis * -1.0f : axis;
+                    }
+                    if (depth <= 0.0f) break;
+                }
+                if (depth <= 0.0f) continue;
+                const V2 shift = normal * ((depth + 0.01f) / (a.weight + b.weight));
+                a.box.c = a.box.c - shift * a.weight;
+                b.box.c = b.box.c + shift * b.weight;
+                moved = true;
+            }
+        }
+        if (!moved) break;
+    }
+}
+
 struct SteerShip {
     V2 pos;
     V2 vel;
@@ -204,6 +246,11 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                     continue;
                 }
                 u.wps = std::move(out[r].wps);
+                // A queued approach can begin after the previous leg reported arrival.
+                if (cfg_.space_demo) {
+                    u.has_goal = true;
+                    u.arrived = false;
+                }
                 u.m.next = u.wps.size() > 1 ? 1u : 0u;
                 u.fs.idx = 0;
                 u.path_start = frame;
@@ -345,7 +392,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                             for (uint32_t gi = gstart[c]; gi < gstart[c + 1]; ++gi) {
                                 const uint32_t si = gitems[gi];
                                 const SteerShip& o = ships[si];
-                                if (o.unit_idx == i || (o.layer & u.d.space_layer) == 0) continue;
+                                if (o.unit_idx == i || (!cfg_.space_demo && (o.layer & u.d.space_layer) == 0)) continue;
                                 const float max_d = u.d.radius + o.radius + max_spd * kTauShip + 40.0f;
                                 const float d2 = length_sq(o.pos - u.m.pos);
                                 if (d2 > max_d * max_d) continue;
@@ -407,6 +454,31 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                 }
             }
         });
+        if (cfg_.space_demo) {
+            std::vector<DemoHull> hulls;
+            for (const SteerShip& ship : ships) {
+                const Unit& u = units_[ship.unit_idx];
+                const float width = u.d.type_hx, length = u.d.type_hy;
+                if (!(width > 0 && length > 0 && u.d.max_speed > 0)) continue;
+                const SpacePose& next = pose[ship.unit_idx];
+                const V2 center = u.following ? next.pos : u.m.pos;
+                const float yaw = u.following || u.turning ? next.heading : u.m.yaw;
+                // Leave room for the interpolated turn between ticks and small residuals in a crowd.
+                constexpr float clearance = 1.025f;
+                hulls.push_back({foot_rect(center, yaw, length * clearance, width * clearance),
+                                 1.0f / (length + width), ship.unit_idx});
+            }
+            separate_demo_hulls(hulls);
+            for (const DemoHull& h : hulls) {
+                Unit& u = units_[h.index];
+                if (u.following) {
+                    pose[h.index].pos = h.box.c;
+                } else if (length_sq(u.m.pos - h.box.c) > 0.0f) {
+                    u.m.pos = h.box.c;
+                    park_space(u, frame);
+                }
+            }
+        }
         for (size_t i = 0; i < units_.size(); ++i) {
             Unit& u = units_[i];
             if (is_fighter(u) || u.d.no_locomotor) continue;

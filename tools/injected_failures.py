@@ -95,7 +95,7 @@ class WrongResult(_InjectedCase):
 
 
 class Quarantine(_InjectedCase):
-    """The flaky-check exercise of #31 as a permanent check (tests/quarantine.txt; README.md "Test suites")."""
+    """The flaky-check exercise of #31 as a permanent check (tests/quarantine.txt; docs/DEVELOPMENT.md "Test suites")."""
 
     def run_suite(self, expiry: str) -> tuple[int, str]:
         listing = os.path.join(self.work, "quarantine.txt")

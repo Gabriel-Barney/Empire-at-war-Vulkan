@@ -5,6 +5,9 @@
 #include "alamo/jobs/job_system.hpp"  // #109: the plan prebuild's background jobs
 
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+#include "alamo/ai/ai_lua_runtime.hpp"
+#include "alamo/sim/battle_ai.hpp"
+
 namespace alamo::sim {
 
 // #109 (opt3f t01): the plan VMs that ai_begin's world loads, started as soon as the battle and its mode exist, with the

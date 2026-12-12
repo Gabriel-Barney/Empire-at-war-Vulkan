@@ -3,7 +3,7 @@
 
 #include <array>
 
-#include "alamo/assets/texture.hpp"
+#include "battle_load.hpp"
 
 namespace alamo_game_app {
 
@@ -144,24 +144,21 @@ void App::planet_type_info(ui::PlanetInfoData& d, objects::TypeIndex t) const {
     d.native_icon = std::string(field("Native_Icon_Name"));
     // IDC_MAP_ICON: Land_Tactical_Map .ted -> .dds, switched off when the texture does not resolve (the Art/Textures
     // folder is among the lookup candidates, assets::texture_candidates).
-    if (const std::string map = ui::planet_info_map_icon(field("Land_Tactical_Map")); !map.empty())
-        for (const std::string& c : assets::texture_candidates(map))
-            if (data_.files->exists(c)) {
-                d.map_icon = map;
-                break;
-            }
+    d.map_icon = available_map_icon(*data_.files, ui::planet_info_map_icon(field("Land_Tactical_Map")));
 }
 
 // QA U1: the place a battle is fought at, localized; a skirmish map's planet type (_MP_SPACE_KUAT -> Kuat). "" when
 // unknown: never the map file name.
-std::u32string App::battle_place_name(PlanetIndex planet) const {
+App::BattlePlace App::battle_place(PlanetIndex planet) const {
     if (!session_) return {};
     if (session_->spec().kind == SessionKind::Skirmish) {
-        const uint32_t t = data_.rules.find_type(game::skirmish_map_planet_type(data_.rules, session_->spec().skirmish_map, session_->skirmish_map_planet()));
-        return t != galactic::kNoIndex && t < data_.types.size() ? type_label(data_, ui_.text, static_cast<objects::TypeIndex>(t)) : std::u32string();
+        const auto& rules = data_.rules;
+        const uint32_t t = rules.find_type(game::skirmish_map_planet_type(rules, session_->spec().skirmish_map, session_->skirmish_map_planet()));
+        return {t, t < data_.types.size() ? type_label(data_, ui_.text, t) : std::u32string()};
     }
     const galactic::GalacticSim* g = session_->galaxy();
-    return g && planet < g->planets().size() ? planet_label(data_, ui_.text, *g, planet) : std::u32string();
+    if (!g || planet >= g->planets().size()) return {};
+    return {g->planets()[planet].type, planet_label(data_, ui_.text, *g, planet)};
 }
 
 // #1250 (GALACTIC conflict state 1 -> 2 -> 3, 0x2be640 [H]): after the Fight answer the galactic camera dollies to the
@@ -192,54 +189,22 @@ bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
     if (ui_.load.is_open()) return true;
     if (!session_) return false;
     const bool skirmish = session_->spec().kind == SessionKind::Skirmish;
+    BattlePlace place = battle_place(planet);
     ui::PlanetInfoData d;
-    bool place = true;
     if (skirmish) {
-        const uint32_t t = data_.rules.find_type(game::skirmish_map_planet_type(data_.rules, session_->spec().skirmish_map, session_->skirmish_map_planet()));
-        if (t != galactic::kNoIndex) planet_type_info(d, static_cast<objects::TypeIndex>(t));
-        place = t != galactic::kNoIndex;
+        if (place.type != galactic::kNoIndex) planet_type_info(d, place.type);
+        apply_skirmish_map(d, *data_.files, session_->spec().skirmish_map);
     } else if (const galactic::GalacticSim* g = session_->galaxy()) {
         d = planet_info_data(*g, planet);
-        // The displayed planet type's portrait (render::PlanetPortraits) as the planet icon.
-        if (planet < g->planets().size())
-            if (const uint32_t pt = display_planet_type(*g, planet); pt < g->rules().types.size())
-                d.planet_icon = render::planet_portrait_name(g->rules().types[pt].name);
-    }
-    // legacy docs/re/UI.md §5.1 step 1: the land or space picture by battle kind; IDD_PLANET_INFO's land map on a space battle would show
-    // the wrong place [inferred: Space_Tactical_Map, hidden when its .dds does not exist].
-    if (space) {
-        d.map_icon.clear();
-        objects::TypeIndex t = objects::kNone;
-        if (skirmish) {
-            const uint32_t st = data_.rules.find_type(game::skirmish_map_planet_type(data_.rules, session_->spec().skirmish_map, session_->skirmish_map_planet()));
-            if (st != galactic::kNoIndex) t = static_cast<objects::TypeIndex>(st);
-        } else if (const galactic::GalacticSim* g = session_->galaxy(); g && planet < g->planets().size()) {
-            t = static_cast<objects::TypeIndex>(g->planets()[planet].type);
-        }
-        if (t != objects::kNone && t < data_.types.size())
-            if (const std::string map = ui::planet_info_map_icon(data_.types.get_string(t, "Space_Tactical_Map")); !map.empty())
-                for (const std::string& c : assets::texture_candidates(map))
-                    if (data_.files->exists(c)) {
-                        d.map_icon = map;
-                        break;
-                    }
-    }
-    // #1040 (the fill 0x8f6c0 [H]): a battle with a map name (a skirmish) shows the map's own picture, its file name with
-    // the extension .dds, hidden when that texture does not exist (no planet-field fallback), and no IDC_LIST_TACTICAL /
-    // IDC_LIST_ADVANTAGE: those lists are filled only without a map name (a galactic battle).
-    if (skirmish) {
-        d.tactical.clear();
-        d.advantages.clear();
-        d.map_icon.clear();
-        if (const std::string map = game::battle_load_map_icon(session_->spec().skirmish_map); !map.empty())
-            for (const std::string& c : assets::texture_candidates(map))
-                if (data_.files->exists(c)) {
-                    d.map_icon = map;
-                    break;
-                }
+        if (place.type < g->rules().types.size())
+            d.planet_icon = render::planet_portrait_name(g->rules().types[place.type].name);
+        // legacy docs/re/UI.md §5.1 step 1: IDD_PLANET_INFO's land map would show the wrong place in space
+        // [inferred: Space_Tactical_Map, hidden when its .dds does not exist].
+        if (space && place.type < data_.types.size())
+            d.map_icon = available_map_icon(*data_.files, ui::planet_info_map_icon(data_.types.get_string(place.type, "Space_Tactical_Map")));
     }
     ui::LoadScreenInfo info;
-    info.planet_name = battle_place_name(planet);
+    info.planet_name = std::move(place.name);
     // #1040 (0x8f6c0 [H]): outside a mission the title is "%s %s" of TEXT_PREPARE_FOR_LAND_BATTLE / _SPACE_BATTLE ("Land
     // Battle at") and the planet's name, by the battle's mode (skirmishes included).
     if (!mission)
@@ -262,7 +227,7 @@ bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
     info.weather_icon = std::move(d.weather_icon);
     info.map_icon = std::move(d.map_icon);
     info.native_icon = std::move(d.native_icon);
-    info.place = place;  // 0x8f6c0: no battle planet, no fill (the rc's text stays; TR's map-only skirmishes)
+    info.place = !skirmish || place.type != galactic::kNoIndex;  // 0x8f6c0: no battle planet, no fill (the rc's text stays; TR's map-only skirmishes)
     info.begin_button = !session_->spec().attract;  // OI host: the attract demo starts as soon as it is loaded
     const ui::LoadScreenKind kind = ui::battle_load_screen(mission, skirmish, space);  // legacy docs/re/UI.md §5.1 "Which dialog"
     screens_.close_planet_info();  // GALACTIC_DIALOGS §9.4: IDD_PLANET_INFO never survives into a battle

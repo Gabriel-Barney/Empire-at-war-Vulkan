@@ -644,6 +644,48 @@ void test_view_population_capacity() {
     CHECK(checked);
 }
 
+static void with_land_battle_ai(const Data& d, SimHost& host, galactic::GalacticSim& gs, CampaignBattleOptions opt,
+                                auto check_battle) {
+    opt.conflict.human_choice = galactic::BattleChoice::Fight;
+    opt.battle.max_frames = 600;
+    CampaignBattles battles(host, d.crules, *d.catalog,
+                            [](const std::string& name, terrain::MapData& m) {
+                                if (name != "S10_Land_B") return false;
+                                m = land_map();
+                                return true;
+                            },
+                            opt);
+    CHECK(battles.attach(nullptr));
+    std::vector<objects::ObjectHandle> up;
+    for (objects::ObjectHandle h : gs.planets()[2].surface)
+        if (gs.store().owner(h) == 1) up.push_back(h);
+    CHECK(gs.launch_units(1, 2, up) == commands::RejectReason::None);
+    const std::vector<uint32_t> uf = gs.fleets_at(2, 1);
+    if (!uf.empty()) CHECK(gs.move_fleet(1, uf[0], 1) == commands::RejectReason::None);
+    ai::AiDefinitions defs;
+    ai::EquationSet eqs;
+    TacticalAiSetup ts;
+    ts.defs = &defs;
+    ts.equations = &eqs;
+    ts.files = d.files.get();
+    ts.ai_type = [](int32_t, const galactic::GalacticSim&) { return std::string(); };
+    bool invaded = false;
+    for (uint64_t t = 0; t < 2500; ++t) {
+        host.tick_once();
+        if (!invaded && host.modes().depth() == 1) {
+            const std::vector<uint32_t> f = gs.fleets_at(1, 1);
+            if (!f.empty() && !gs.fleets()[f[0]].moving) invaded = gs.invade(1, 1, {}) == commands::RejectReason::None;
+        }
+        TacticalBattle* b = battles.battle();
+        TacticalMode* tm = host.tactical();
+        if (!b || !tm || b->frame() < 3) continue;
+        BattleAi ai(*b, *tm, host, ts);
+        check_battle(ai, *b, *tm);
+        return;
+    }
+    CHECK(false && "land battle did not reach frame 3 within 2500 ticks");
+}
+
 // t48: the battle mode reaches the perception (Game.IsCampaignGame, IsDefender, the start markers) and so do both land BaseLevel
 // inputs: campaign = the conflict planet's structures, skirmish = each player's DUMMY_GROUND_STRUCTURE objects.
 // Game.IsLandControlGame is set only in a land skirmish with the control-point win condition (game type 4).
@@ -661,42 +703,9 @@ void test_battle_ai_land_mode(bool skirmish, bool control_points) {
     if (!gs) return;
     CHECK(gs->planets()[1].structures.size() == 1);
     CampaignBattleOptions opt;
-    opt.conflict.human_choice = galactic::BattleChoice::Fight;
-    opt.battle.max_frames = 600;
     opt.battle.skirmish = skirmish;
     opt.battle.control_point_domination = control_points;
-    CampaignBattles battles(host, d->crules, *d->catalog,
-                            [](const std::string& name, terrain::MapData& m) {
-                                if (name != "S10_Land_B") return false;
-                                m = land_map();
-                                return true;
-                            },
-                            opt);
-    CHECK(battles.attach(nullptr));
-    std::vector<objects::ObjectHandle> up;
-    for (objects::ObjectHandle h : gs->planets()[2].surface)
-        if (gs->store().owner(h) == 1) up.push_back(h);
-    CHECK(gs->launch_units(1, 2, up) == commands::RejectReason::None);
-    const std::vector<uint32_t> uf = gs->fleets_at(2, 1);
-    if (!uf.empty()) CHECK(gs->move_fleet(1, uf[0], 1) == commands::RejectReason::None);
-    ai::AiDefinitions defs;
-    ai::EquationSet eqs;
-    TacticalAiSetup ts;
-    ts.defs = &defs;
-    ts.equations = &eqs;
-    ts.files = d->files.get();
-    ts.ai_type = [](int32_t, const galactic::GalacticSim&) { return std::string(); };
-    bool invaded = false, checked = false;
-    for (uint64_t t = 0; t < 2500 && !checked; ++t) {
-        host.tick_once();
-        if (!invaded && host.modes().depth() == 1) {
-            const std::vector<uint32_t> f = gs->fleets_at(1, 1);
-            if (!f.empty() && !gs->fleets()[f[0]].moving) invaded = gs->invade(1, 1, {}) == commands::RejectReason::None;
-        }
-        TacticalBattle* b = battles.battle();
-        TacticalMode* tm = host.tactical();
-        if (!b || !tm || b->frame() < 3) continue;
-        BattleAi ai(*b, *tm, host, ts);
+    with_land_battle_ai(*d, host, *gs, opt, [&](BattleAi& ai, TacticalBattle&, TacticalMode&) {
         ai::tactical::PerceptionWorld w;
         std::vector<ai::tactical::TacticalAiObject> facts;
         ai.fill(w, facts);
@@ -713,9 +722,7 @@ void test_battle_ai_land_mode(bool skirmish, bool control_points) {
         } else {
             for (const ai::tactical::StartMarker& m : w.markers) CHECK(m.kind != ai::tactical::StartMarker::Kind::PlayerPosition);
         }
-        checked = true;
-    }
-    CHECK(checked);
+    });
 }
 #endif
 }  // namespace bo3split
@@ -737,44 +744,11 @@ void test_battle_ai_find_team() {
     galactic::GalacticSim* gs = host.start_galactic(d->rules, make_setup(*d, true));
     CHECK(gs != nullptr);
     if (!gs) return;
-    CampaignBattleOptions opt;
-    opt.conflict.human_choice = galactic::BattleChoice::Fight;
-    opt.battle.max_frames = 600;
-    CampaignBattles battles(host, d->crules, *d->catalog,
-                            [](const std::string& name, terrain::MapData& m) {
-                                if (name != "S10_Land_B") return false;
-                                m = land_map();
-                                return true;
-                            },
-                            opt);
-    CHECK(battles.attach(nullptr));
-    std::vector<objects::ObjectHandle> up;
-    for (objects::ObjectHandle h : gs->planets()[2].surface)
-        if (gs->store().owner(h) == 1) up.push_back(h);
-    CHECK(gs->launch_units(1, 2, up) == commands::RejectReason::None);
-    const std::vector<uint32_t> uf = gs->fleets_at(2, 1);
-    if (!uf.empty()) CHECK(gs->move_fleet(1, uf[0], 1) == commands::RejectReason::None);
-    ai::AiDefinitions defs;
-    ai::EquationSet eqs;
-    TacticalAiSetup ts;
-    ts.defs = &defs;
-    ts.equations = &eqs;
-    ts.files = d->files.get();
-    ts.ai_type = [](int32_t, const galactic::GalacticSim&) { return std::string(); };
     const objects::TypeIndex team = d->types.resolve_name("Team"), squad = d->types.resolve_name("S10_Squad"),
                              trooper = d->types.resolve_name("S10_Trooper");
     CHECK(team != objects::kNone && squad != objects::kNone && trooper != objects::kNone);
-    bool invaded = false, checked = false;
-    for (uint64_t t = 0; t < 2500 && !checked; ++t) {
-        host.tick_once();
-        if (!invaded && host.modes().depth() == 1) {
-            const std::vector<uint32_t> f = gs->fleets_at(1, 1);
-            if (!f.empty() && !gs->fleets()[f[0]].moving) invaded = gs->invade(1, 1, {}) == commands::RejectReason::None;
-        }
-        TacticalBattle* b = battles.battle();
-        TacticalMode* tm = host.tactical();
-        if (!b || !tm || b->frame() < 3) continue;
-        objects::ObjectStore& st = tm->primary();
+    with_land_battle_ai(*d, host, *gs, {}, [&](BattleAi& ai, TacticalBattle& b, TacticalMode& tm) {
+        objects::ObjectStore& st = tm.primary();
         std::vector<objects::ObjectHandle> containers;
         size_t troopers = 0;
         for (const objects::ObjectHandle h : st.all_objects()) {
@@ -782,10 +756,9 @@ void test_battle_ai_find_team() {
             if (st.type(h) == team) containers.push_back(h);
             if (st.type(h) == trooper) ++troopers;
         }
-        BattleAi ai(*b, *tm, host, ts);
         lua::ObjectBridge& br = ai.world().object_bridge();
         CHECK(static_cast<bool>(br.representative_type));
-        if (!br.representative_type) break;
+        if (!br.representative_type) return;
         for (const objects::ObjectHandle h : containers) CHECK(br.representative_type(h) == squad);
         CHECK(br.representative_type(objects::ObjectHandle{}) == objects::kNone);
         lua::LuaHost lh;
@@ -802,7 +775,7 @@ void test_battle_ai_find_team() {
             if (!ok) std::printf("  find team: '%s' (expected %zu): %s\n", filter, n, err.c_str());
             return ok;
         };
-        std::printf("  find team: frame %u, %zu TEAM containers, %zu troopers\n", b->frame(), containers.size(), troopers);
+        std::printf("  find team: frame %u, %zu TEAM containers, %zu troopers\n", b.frame(), containers.size(), troopers);
         CHECK(!containers.empty() && troopers > 0);
         CHECK(finds("S10_Squad", containers.size()) && finds("Team", 0) && finds("S10_Trooper", troopers));
         const auto hook = br.representative_type;  // without the hook: the store type
@@ -810,9 +783,7 @@ void test_battle_ai_find_team() {
         CHECK(finds("S10_Squad", 0) && finds("Team", containers.size()));
         br.representative_type = hook;
         lua::attach_object_bridge(vm, nullptr);
-        checked = true;
-    }
-    CHECK(checked);
+    });
 }
 
 // ref2 t04 (aitac t03 "Lua spawns adopted"): the AI VMs' bridge comes from make_object_bridge. Spawn_Unit's hook makes an

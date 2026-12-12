@@ -12,5 +12,6 @@ foreach(_pair "TERRAIN=alamo_terrain" "UI=alamo_ui_hud" "ANIM=alamo_anim" "PARTI
 endforeach()
 add_test(NAME alamo_fuzz_smoke
          COMMAND alamo_fuzz_smoke --seconds 6 --out ${CMAKE_CURRENT_BINARY_DIR}/fuzz_smoke)
-set_tests_properties(alamo_fuzz_smoke PROPERTIES LABELS slow TIMEOUT 600
+# Start the long smoke test early on fresh runners. It otherwise starts near the end of the parallel suite.
+set_tests_properties(alamo_fuzz_smoke PROPERTIES LABELS slow TIMEOUT 600 COST 32
                      PASS_REGULAR_EXPRESSION "FUZZ_SMOKE PASS")

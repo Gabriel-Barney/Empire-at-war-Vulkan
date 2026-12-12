@@ -793,6 +793,14 @@ void TacticalBattle::mv_type_extents(tactical::movement::UnitDesc& d, uint32_t t
         hooks.model_half_extents = [cat](uint32_t t, float& x, float& y) { return cat->space_model_half_extents(t, x, y); };
         const float r = mv::space_type_radius(catalog_->types(), type, &hooks);
         if (r > 0.0f) d.radius = r;
+        // #1605: a demo's soft occupancy radius can be much smaller than the drawn hull.
+        if (space_demo()) {
+            if (const mv::AvoidModel* model = cat->avoid_model(type, true)) {
+                const float scale = cat->types().scale_factor(type);
+                d.type_hx = (model->bound_h.x + std::fabs(model->bound_c.x)) * scale;
+                d.type_hy = (model->bound_h.y + std::fabs(model->bound_c.y)) * scale;
+            }
+        }
     }
     // s78n t26.1 (MOVEMENT §3.2.1 item 3, 0x3986b0(obj, 2)): the type has a DEPLOY unit ability (the droid has none, so it
     // deploys at every stop)
@@ -1829,6 +1837,18 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
         sp.owner = owner;
         sp.position = pos;
         sp.facing = face;
+        // [port] #1605 tier 1: TR's space-demo hint markers use both the model nose
+        // (-Y, Orinda) and the editor arrow (+X, Hapan Assault). Teleport_And_Face
+        // copies the marker's axis. Pick the one facing into the engagement, without
+        // rotating placed models or changing an already inward-facing formation.
+        if (space_demo() && !pl.hint.empty() && kMarker != objects::kNoBehavior &&
+            types.has_behavior(t, objects::BehaviorSet::Union, kMarker)) {
+            const Vec3 arrow{-face.y, face.x, 0.0f};
+            const float inward = -(face.x * pos.x + face.y * pos.y);
+            const float lateral = -(arrow.x * pos.x + arrow.y * pos.y);
+            // Require a clear broadside. A diagonal approach (Orinda's flank) keeps its authored yaw.
+            if (lateral > 2.0f * std::fabs(inward)) sp.facing = arrow;
+        }
         const uint8_t kind = marker_kind(names[t]);
         if (kind == kMkDeathStar && !bt_have_ds_) {  // battle host: super-weapon spawner 0x2a00b0 (TACTICAL_GAPS §4.8)
             bt_ds_pos_ = {pos.x, pos.y, space_ ? 0.0f : pos.z};
@@ -1884,7 +1904,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
             m.kind = kind;
             m.owner = owner;
             m.pos = pos;
-            m.facing = face;
+            m.facing = sp.facing;
             m.map_id = static_cast<int32_t>(pl.object_id);
             for (const std::string_view s : types.get(t, objects::tags::Marker_For_Specific_Object_Type)) {
                 const objects::TypeIndex x = types.resolve_name(ascii_trim(s));
