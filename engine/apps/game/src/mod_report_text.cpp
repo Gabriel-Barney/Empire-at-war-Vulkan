@@ -239,6 +239,14 @@ std::string format_mod_report(const ModCheckReport& r, bool verbose) {
         }
         if (r.audit.quirk_comments.size() > limit)
             append(s, "    ... %zu more (--verbose lists all)\n", r.audit.quirk_comments.size() - limit);
+        append(s, "    value census: %zu tags whose mod values leave the base game's\n", r.audit.value_census.size());
+        for (size_t i = 0; i < r.audit.value_census.size() && i < limit; ++i) {
+            const ValueCensusFinding& v = r.audit.value_census[i];
+            append(s, "    %-11s %s.%s = %.60s (%s, %s(%u))\n", v.kind.c_str(), v.cls.c_str(), v.tag.c_str(), v.mod_value.c_str(),
+                   v.type.c_str(), v.file.c_str(), v.line);
+        }
+        if (r.audit.value_census.size() > limit)
+            append(s, "    ... %zu more (--verbose lists all)\n", r.audit.value_census.size() - limit);
         if (!r.audit.check_errors.empty()) {
             append(s, "audit checks that failed: %zu\n", r.audit.check_errors.size());
             append_list(s, r.audit.check_errors, 0, r.audit.check_errors.size(), true);

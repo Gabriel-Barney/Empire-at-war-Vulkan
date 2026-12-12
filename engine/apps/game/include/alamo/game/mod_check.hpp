@@ -273,11 +273,31 @@ struct QuirkComment {
     std::string phrase;  // the phrase that matched, lower case
     std::string text;    // the comment on one line, cut after 240 characters
 };
+// A (class, tag) of retail's descriptor tables whose values in the mod's object types leave what the base game sets
+// (docs/MODS.md "Audit", value census). One per (class, tag), under the heaviest kind its values have.
+struct ValueCensusFinding {
+    std::string cls;              // the descriptor segment owner: "GameObjectType", "Unit_Ability", ...
+    std::string tag;              // as the descriptor table writes it
+    std::string kind;             // "base_unused", "overflow", "shape", "sign", "zero", "list_length" or "range"
+    std::string state;            // the tag ledger's state ("" without a row)
+    uint32_t values = 0;          // the mod's values that leave the base game's (any kind)
+    uint32_t base_values = 0;     // values the base game sets
+    uint32_t base_numbers = 0;    // of them numbers of a numeric field: base_min / base_max are theirs
+    double base_min = 0, base_max = 0;
+    std::string base_shapes;      // "number", "numbers", "name", "names", "text" ("" when base_unused), comma separated
+    uint32_t base_max_items = 0;  // the longest base value in list tokens
+    std::string mod_value;        // the example value as written (cut after 80 characters)
+    uint32_t mod_items = 0;       // its list tokens
+    double factor = 0;            // range: how far outside the base range; list_length: mod_items / base_max_items; else 0
+    std::string type, file;       // the type that sets mod_value, and its file (game-relative)
+    uint32_t line = 0;
+};
 // The audit families: where the port may differ from retail in meaning, not in what loads. Diagnostics only.
 struct ModAudit {
     bool ran = false;          // a mod is mounted and the audit was not switched off
     size_t files_scanned = 0;  // the mod's own .xml and .lua files (loose and in its MEGs)
     std::vector<QuirkComment> quirk_comments;  // by file, then line
+    std::vector<ValueCensusFinding> value_census;  // by class, then tag
     std::vector<std::string> check_errors;     // an audit family that threw (not errors, not grade.check_errors)
 };
 

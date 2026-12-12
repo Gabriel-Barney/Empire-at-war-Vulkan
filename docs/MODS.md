@@ -372,7 +372,7 @@ without raising `version`. Paths are game-relative and upper case unless noted.
 | `limits` | `limit`, `value`, `needed`: data that hits a guard or a cited retail limit |
 | `assets` | Only with a mod mounted and data loaded: `checked`, `decoded`, `salvaged_count`, `rejected_count`, `retail_equivalent`, `salvaged`, `rejected`, `by_family` |
 | `grade` | `grade` (`"G0"` / `"G1"`), `g3_static`, `blocking`, `check_errors` |
-| `audit` | `ran` (a mod is mounted and `--no-audit` was not given), `files_scanned`, `quirk_comments` [{`file`, `line`, `kind`, `phrase`, `text`}], `check_errors` (an audit family that threw): see "Audit" |
+| `audit` | `ran` (a mod is mounted and `--no-audit` was not given), `files_scanned`, `quirk_comments` [{`file`, `line`, `kind`, `phrase`, `text`}], `value_census` [{`class`, `tag`, `kind`, `state`, `values`, `base_values`, `base_numbers`, `base_min`, `base_max`, `base_shapes`, `base_max_items`, `mod_value`, `mod_items`, `factor`, `type`, `file`, `line`}], `check_errors` (an audit family that threw): see "Audit" |
 | `issues` | Every `alamo::CompatIssue` in first-add order: `kind`, `severity`, `subject`, `source`, `layer` (mod index, `"base"` or `"none"`), `retail_equivalent`, `count`, `detail` |
 
 The keys from `honour_gaps` on never count as errors or warnings; `audit` is also never part of the grade. `issues` also holds the VFS's findings and one
@@ -677,6 +677,7 @@ never an empty list that reads as "nothing found". `--report FILE` audits an exi
 | Family | Source | Finding |
 |---|---|---|
 | `quirk_comments` | The load report's `audit.quirk_comments` (`mod_check_quirks.cpp`) | A comment in the mod's own XML or Lua (loose, or in a MEG the mod mounts; only the copy the game reads) that describes engine behaviour the mod relies on |
+| `value_census` | The load report's `audit.value_census` (`mod_check_values.cpp`) | A (class, tag) of retail's descriptor tables whose values in the mod's object types leave what the base game sets |
 
 **Quirk comments.** Comments are read from the raw bytes: XML comments, Lua block comments and runs of Lua line
 comments that each start their line, on consecutive lines (one comment). A comment is reported once, under the first phrase of the family's table
@@ -686,6 +687,32 @@ audit ranks them in the same order: `engine` ("engine bug", "in the engine", "va
 game ..."). Phrases that match most comments in real mods are left out ("bug", "the engine", "must have"). An XML comment whose text starts with `<` is
 commented-out markup and is skipped, and so is a comment the base game's copy of the same file already has (a mod
 that replaces a base file keeps the original's comments). `line` is the line of the matched phrase.
+
+**Value census.** The census compares the values of the object types the mod's own files define (the copy the game
+reads comes from a mod, loose or in a MEG it mounts) with every value the base game's object types set for the same
+(class, tag), from a second load of the base game alone, so a mod that replaces a whole base file is still compared with
+that file's base copy. The class is the descriptor segment owner of `docs/re/xml_field_tables.md` (`GameObjectType`, or
+a sub-object such as `Unit_Ability`). A value is the text of a leaf element with a descriptor row; a tag the tag ledger
+settles as `retail_unused`, `out_of_scope` or `misfiled` is skipped. A tag the base game never sets is reported only for
+a value other than the class default (a type without the tag has the default). One finding per (class, tag), under the heaviest kind any of its values has, with the
+mod value that shows it most (the largest factor, magnitude or longest list), its type, file and line; `values` counts the mod's
+values that leave the base game's. The kinds, heaviest first:
+
+| Kind | The mod's value |
+|---|---|
+| `base_unused` | sets a tag the base game never sets |
+| `overflow` | a number outside what retail's converter for the type code holds (`int8`, `int32`, the 0..100 clamp, `float`, the 0..1 clamp: `objects::Conv`) and outside the base range |
+| `shape` | a value shape the base game never writes for the tag: number, numbers, name, names or text (a list where the base has one name, text where it has a number); one number or name where the base writes lists is a list of one |
+| `sign` | a negative number where the base game has none, or a positive one where it has none |
+| `zero` | zero where the base game never writes zero |
+| `list_length` | more list tokens than any base value (`factor` = mod / base) |
+| `range` | a number outside the base range, on the same side of zero; `factor` (> 1) = the larger magnitude of the value and the bound it passes over the smaller (3000 over a 100..300 range: 10; 10 under it: 10) |
+
+Only `base_unused` and `overflow` are reported for a tag the base game sets once: one value is no range, shape or
+length. A boolean tag is only checked for `base_unused`. The object types are the census's whole input; the other XML
+databases (`xml_databases()`) are not compared yet. `run_audit.py` ranks a `base_unused` tag the port consumes (ledger
+`consumed` or `verified`: port code that has never run on data) first, then `overflow`, `shape` and `sign`, then the
+other kinds by `factor`, and a `base_unused` tag the port does not consume last.
 
 ### Determinism with mods
 

@@ -9,6 +9,7 @@
 #include "alamo/game/mod_conflicts.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -63,6 +64,13 @@ public:
         sep();
         char buf[32];
         std::snprintf(buf, sizeof buf, "%.1f", v >= 0 && v < 1e15 ? v : 0.0);
+        out += buf;
+    }
+    // any finite value, signed, 9 significant digits (a non-finite one as 0: JSON has none)
+    void number(double v) {
+        sep();
+        char buf[32];
+        std::snprintf(buf, sizeof buf, "%.9g", std::isfinite(v) ? v : 0.0);
         out += buf;
     }
     void boolean(bool v) {
@@ -894,6 +902,41 @@ std::string format_mod_report_json(const ModCheckReport& r) {
         j.str(q.phrase);
         j.key("text");
         j.str(q.text);
+        j.close('}');
+    }
+    j.close(']');
+    j.key("value_census");
+    j.open('[');
+    for (const ValueCensusFinding& v : r.audit.value_census) {
+        j.open('{');
+        j.key("class");
+        j.str(v.cls);
+        j.key("tag");
+        j.str(v.tag);
+        j.key("kind");
+        j.str(v.kind);
+        j.key("state");
+        j.str(v.state);
+        count(j, "values", v.values);
+        count(j, "base_values", v.base_values);
+        count(j, "base_numbers", v.base_numbers);
+        j.key("base_min");
+        j.number(v.base_min);
+        j.key("base_max");
+        j.number(v.base_max);
+        j.key("base_shapes");
+        j.str(v.base_shapes);
+        count(j, "base_max_items", v.base_max_items);
+        j.key("mod_value");
+        j.str(v.mod_value);
+        count(j, "mod_items", v.mod_items);
+        j.key("factor");
+        j.number(v.factor);
+        j.key("type");
+        j.str(v.type);
+        j.key("file");
+        j.str(v.file);
+        count(j, "line", v.line);
         j.close('}');
     }
     j.close(']');

@@ -12,10 +12,13 @@
 //   story          mod_check_story.cpp          story, retail_equivalent
 //   token coverage mod_check_tokens.cpp         token_coverage, retail_equivalent
 //   quirk comments mod_check_quirks.cpp         audit.quirk_comments, audit.files_scanned
+//   value census   mod_check_values.cpp         audit.value_census
 //   grade          mod_check_grade.cpp          retail_equivalent, issues, grade (and loader_diagnostic_file, public)
 // The reports: mod_report_text.cpp (format_mod_report), mod_report_json.cpp (every JSON document, one writer).
 #pragma once
 
+#include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -36,6 +39,16 @@ namespace alamo::game::mod_check_detail {
 
 // True when `path` resolves to a file of a mod folder (the VFS mod layer). mod_check_files.cpp.
 bool in_mod_layer(const vfs::Vfs& v, std::string_view path);
+
+// The game the report checks without its mods (its arguments minus MODPATH= / STEAMMOD=), or null: a mod's MEGs mount in
+// the MEG layer like the base ones, so base files are only told apart by a tree without the mods. mod_check_values.cpp.
+std::unique_ptr<vfs::Vfs> base_game_vfs(const ModCheckReport& r);
+
+// True when `text` leaves a field of parser type `code` at `def` (the class default; "" = zero / false / empty): empty,
+// TBD, or the same value after the type code's conversion. mod_check_honour_gaps.cpp.
+bool default_value(std::string_view text, uint8_t code, std::string_view def);
+// True for the descriptor segment owners whose fields objects::type_field_defaults() covers. mod_check_honour_gaps.cpp.
+bool object_type_owner(std::string_view owner);
 
 // "MeshGloss.fx" / "Data\Art\Shaders\MESHGLOSS.FXO" -> "MESHGLOSS" (the form ShaderIssue::effect has; also a script's
 // upper-case base name). mod_check_shaders.cpp.
@@ -85,6 +98,7 @@ void check_honour_gaps(const GameData& d, ModCheckReport& r);                  /
 void check_story(const GameData& d, ModCheckReport& r);                        // story
 void check_token_coverage(const GameData& d, ModCheckReport& r);               // token coverage
 void check_quirk_comments(const GameData& d, ModCheckReport& r);               // audit: quirk comments
+void check_value_census(const GameData& d, ModCheckReport& r);                 // audit: value census
 void retail_equivalent_from_checks(ModCheckReport& r);                         // grade
 void compat_issues_and_grade(ModCheckReport& r, const vfs::Vfs* v, const alamo::IssueSink& vfs_issues);  // grade
 void loader_issues(const GameData& d, ModCheckReport& r);                      // grade

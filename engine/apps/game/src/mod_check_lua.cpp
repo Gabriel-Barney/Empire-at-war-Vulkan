@@ -171,21 +171,13 @@ std::string_view script_root_of(std::string_view path) {
 // unnamed (GameObject, Story, FreeStore, Miscellaneous); the AI folders are enumerated, Evaluators / Interventions not
 // traced, Library is never an entry.
 void classify_missing_requires(const GameData& d, ModCheckReport& r, const std::map<std::string, std::string>& required_by) {
-    // The game without the mods (the same arguments minus MODPATH= / STEAMMOD=): a mod's MEGs mount in the MEG layer like
-    // the base ones, so the base files are only told apart by a tree without the mods. Created on first need.
+    // The game without the mods (base_game_vfs), created on first need.
     std::unique_ptr<vfs::Vfs> base_tree;
     bool base_tried = false;
     const auto in_base_game = [&](const std::string& path) {
         if (!base_tried) {
             base_tried = true;
-            std::vector<std::string> rest;
-            for (const std::string& a : r.args)
-                if (!(a.size() >= 8 && iequals(std::string_view(a).substr(0, 8), "MODPATH=")) &&
-                    !(a.size() >= 9 && iequals(std::string_view(a).substr(0, 9), "STEAMMOD=")))
-                    rest.push_back(a);
-            vfs::VfsConfig cfg;
-            cfg.foc_root = r.game;
-            if (vfs::parse_command_line(rest, cfg)) base_tree = vfs::Vfs::create(cfg, nullptr);
+            base_tree = base_game_vfs(r);
         }
         return base_tree && base_tree->exists(path);
     };

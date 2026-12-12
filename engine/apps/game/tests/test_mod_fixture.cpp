@@ -135,6 +135,10 @@ void test_mod(const std::string& foc) {
             CHECK(icontains(in_xml.file, "ModObjects.xml") && in_xml.line == 7 && in_xml.kind == "workaround");
         }
         CHECK(contains(js, "\"audit\": {") && contains(js, "\"kind\": \"workaround\""));
+        // the value census: the one tag the base game never sets (Ignore_For_Reoptimization is retail-unused, Fires_Forward
+        // its default, and a tag the base sets once has no range).
+        CHECK(r.audit.value_census.size() == 1 && r.audit.value_census[0].tag == "Walker_Acceleration_Magic_Number" &&
+              r.audit.value_census[0].kind == "base_unused" && icontains(r.audit.value_census[0].file, "ModObjects.xml"));
         CHECK(contains(js, "\"result\": \"ok\""));
         CHECK(contains(js, "\"errors\": 0"));
         CHECK(contains(js, "\"added\": 5"));
