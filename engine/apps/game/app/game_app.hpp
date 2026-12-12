@@ -551,12 +551,7 @@ private:
     ui::ShellDrawer panel_drawer_;
     bool panel_shells_ok_ = false;
     std::vector<std::pair<uint32_t, uint32_t>> drag_moves_;  // galactic drag-to-move this frame (fleet, planet)
-    // GRC 1.1: the galactic HUD's planet list (object ids, the HUD drag's over_planet index) and the move orders to
-    // unrevealed planets the host dropped; SFXEvent_Planet_Revealed plays.
-    std::vector<uint32_t> hud_planet_ids_;
     game::GalacticHudFeed galactic_feed_{data_, ui_.hud_types, ui_.text, hud_consts_};
-    std::vector<std::string> hud_structure_icons_;  // #1068 the organiser structure row's icons (GalacticHudFrame span)
-    std::vector<ui::GalacticFleetSlot> hud_garrison_;  // #1083 the close-up board's garrison (GalacticHudFrame span)
     uint64_t hidden_moves_dropped_ = 0, reveal_sfx_ = 0;
     // HUD_GAPS feeds (presentation only): the tactical HUD units of the last build, the hovered ship (reticle owner kept
     // while the cursor is on its reticle, §1.1), its hard-point reticles (+ ship / index / kind of each), the reticle
@@ -781,7 +776,6 @@ private:
     bool local_benefits_from_corruption(const galactic::GalacticSim& g) const;  // the local faction's flag
     void set_planet_map(bool open);
     uint32_t planet_map_planet_ = 0;  // the planet the map was opened for (another selection closes it)
-    bool hero_filter_ = false;  // b_filters3 on (GalacticHud::filter_bits, last build)
     void answer_battle_prompt(bool auto_resolve);
     void auto_resolve_result(const galactic::GalacticSim& g, const galactic::ConflictLogEntry& e);
     void add_holocron_chapter(const StoryDialogMeta& meta, size_t lines);
@@ -952,14 +946,6 @@ private:
     bool own_fleet(uint32_t fleet_id) const;  // the live fleet with this id is the local player's
     const galactic::FleetState* find_fleet(uint32_t fleet_id) const;  // the live fleet with this fleet object id
     bool activate_special_fleet(uint32_t fleet_id, uint32_t planet_id);  // #455
-    // #455: the drag rows of one fleet for one galaxy frame (the provider runs per visible planet every build).
-    struct DragRowCache {
-        uint32_t fleet = 0;
-        int32_t frame = -1;
-        std::vector<std::pair<uint32_t, std::optional<ui::GalacticSpecialAbility>>> rows;  // planet id -> row
-    };
-    DragRowCache drag_rows_;
-    std::optional<ui::GalacticSpecialAbility> drag_special_row(uint32_t fleet_id, uint32_t planet_id) const;
     // OI host: main-menu attract demo (attract_mode.hpp), audio flags, fast forward.
     AttractController attract_;
     int32_t last_mouse_x_ = 0, last_mouse_y_ = 0;

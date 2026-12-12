@@ -34,7 +34,8 @@ bool planet_map_allowed(const galactic::GalacticSim* g, uint32_t planet, int32_t
 
 struct GalacticHudView {
     uint32_t selected_planet = 0;
-    bool map_open = false;
+    bool map_open = false, zoomed = false, pause_requested = false;
+    std::vector<commands::EventData> paused_orders;
     std::function<void(MapMarkerSend)> send_marker;
     int32_t local_player = -1;
     uint32_t selected_fleet = 0;
@@ -51,17 +52,43 @@ class GalacticHudFeed {
 public:
     GalacticHudFeed(const GameData& data, const std::vector<ui::HudTypeInfo>& types, const ui::TextDatabase& text,
                     const ui::HudConstants& constants) : data_(data), types_(types), text_(text), hud_consts_(constants) {}
-    void fill(const galactic::GalacticSim* g, std::span<const GalacticHudPlanet> shown, GalacticHudView view,
-              std::vector<ui::GalacticPlanetInfo>& planets, ui::GalacticHudFrame& f);
+    struct LandArt {
+        int32_t alternate = -1;
+        float alpha = 1.0f;
+    };
+    // The frame borrows storage and providers from this feed until the next fill or reset.
+    LandArt fill(const galactic::GalacticSim* g, std::span<const GalacticHudPlanet> shown, GalacticHudView view,
+                 std::vector<ui::GalacticPlanetInfo>& planets, ui::GalacticHudFrame& f);
+    uint32_t planet_id(int32_t index) const {
+        const auto& planets = gal_hud_cache_.planets;
+        return index >= 0 && static_cast<size_t>(index) < planets.size() ? planets[static_cast<size_t>(index)].planet : 0;
+    }
     void close_map() { map_marker_sent_.clear(); }
     void reset() {
+        galaxy_ = nullptr;
+        view_ = {};
         gal_hud_cache_ = {};
+        drag_rows_ = {};
         planet_map_markers_.clear();
         close_map();
     }
     int32_t type_ranking(uint32_t type) const;
 
 private:
+    void fill_planets(const galactic::GalacticSim* g, std::span<const GalacticHudPlanet> shown,
+                      std::vector<ui::GalacticPlanetInfo>& planets, ui::GalacticHudFrame& f);
+    LandArt selected_panel(const galactic::GalacticSim* g, ui::GalacticHudFrame& f);
+    void providers(ui::GalacticHudFrame& f, std::shared_ptr<const PausedProduction> paused);
+    std::vector<std::string> hud_structure_icons_;  // #1068 the organiser structure row's icons (GalacticHudFrame span)
+    std::vector<ui::GalacticFleetSlot> hud_garrison_;  // #1083 the close-up board's garrison (GalacticHudFrame span)
+    // #455: the drag rows of one fleet for one galaxy frame (the provider runs per visible planet every build).
+    struct DragRowCache {
+        uint32_t fleet = 0;
+        int32_t frame = -1;
+        std::vector<std::pair<uint32_t, std::optional<ui::GalacticSpecialAbility>>> rows;  // planet id -> row
+    };
+    DragRowCache drag_rows_;
+    std::optional<ui::GalacticSpecialAbility> drag_special_row(uint32_t fleet_id, uint32_t planet_id) const;
     void planet_map_feed(ui::GalacticPlanetMap& m);
     // §3.2 the UI markers and world width of a planet type's land map, read on the first open [port: retail reads every
     // planet's at boot] and kept for the session.

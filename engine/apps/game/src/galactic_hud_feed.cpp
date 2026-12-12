@@ -425,10 +425,310 @@ void GalacticHudFeed::planet_map_feed(ui::GalacticPlanetMap& m) {
     m.structures = g->ground_base_level(row) < 1 ? 0 : live_structures;
     m.structure_cap = ps.type < g->rules().types.size() ? g->rules().types[ps.type].ground_structure_slots : -1;
 }
-void GalacticHudFeed::fill(const galactic::GalacticSim* g, std::span<const GalacticHudPlanet> shown, GalacticHudView view,
-                           std::vector<ui::GalacticPlanetInfo>& planets, ui::GalacticHudFrame& f) {
+GalacticHudFeed::LandArt GalacticHudFeed::fill(const galactic::GalacticSim* g, std::span<const GalacticHudPlanet> shown, GalacticHudView view,
+                                              std::vector<ui::GalacticPlanetInfo>& planets, ui::GalacticHudFrame& f) {
+    // Presentation reads only: the visibility / production holder scans run once per player for the whole HUD build.
+    std::optional<galactic::GalacticSim::QueryScan> scan;
+    if (g) scan.emplace(*g);
+    if (galaxy_ != g || view_.local_player != view.local_player) reset();
     galaxy_ = g;
     view_ = std::move(view);
+    fill_planets(g, shown, planets, f);
+    // #1125: the production orders given while paused apply at the first tick after unpause (no tick runs while paused);
+    // the HUD shows their outcome at once, as retail runs them at once (game::paused_production).
+    std::shared_ptr<const PausedProduction> paused;
+    if (g && !view_.paused_orders.empty())
+        if (PausedProduction pp = paused_production(*g, view_.local_player, view_.paused_orders); !pp.planets.empty())
+            paused = std::make_shared<const PausedProduction>(std::move(pp));
+    if (g && view_.local_player >= 0 && static_cast<size_t>(view_.local_player) < g->players().size()) {
+        f.credits = static_cast<int64_t>(paused ? paused->credits : g->credits(view_.local_player));
+        f.day = g->galactic_day();
+        f.tech = g->players()[static_cast<size_t>(view_.local_player)].tech_level;
+        // ui ask 7: population used / capacity. #1031 (0x3e8a80 [H]): Text_Day_Credits = "$ %d" of round(Player_Income(local,
+        // consume 0)), the next cycle's income (already non-zero on day 1), not the last payment.
+        if (paused) f.pop += paused->population;
+        // HUD_GAPS §4: the day pips = the fiscal-cycle timer (mode frame - cycle start) / round(30 x Fiscal_Cycle_Time).
+        f.cycle_fraction = galactic_cycle_fraction(*g);
+        f.day_pip_flash = true;
+    }
+    // Playtest 2 (base 24 / 26.jpg): the fleet organiser (Fleet 1..3 boxes) belongs to the zoomed planet view only - never
+    // over the galaxy view, even with a fleet selected (ui ask 9's fleet-selection trigger opened it there).
+    f.organize_open = view_.zoomed && view_.selected_planet != 0;
+    // Playtest 3 (base 40.jpg): a selected fleet / fleet unit shows every planet's fleet-slot ovals.
+    f.show_fleet_slots = view_.selected_fleet != 0;
+    if (g) f.empty_slot_color = color(view_.local_player);
+    f.simplified_colors = view_.simplified_colors;  // #468
+    f.paused = view_.pause_requested;
+    for (ui::GalacticPlanetInfo& p : planets) p.selected = p.planet == view_.selected_planet;
+    f.advanced_map_open = view_.map_open;
+    f.planet_map = {};
+    if (f.advanced_map_open) planet_map_feed(f.planet_map);
+    providers(f, std::move(paused));
+    return selected_panel(g, f);
+}
+
+GalacticHudFeed::LandArt GalacticHudFeed::selected_panel(const galactic::GalacticSim* g, ui::GalacticHudFrame& f) {
+    // #1070 (0x3e3a20 [H]): the land picture (land_art_ALT*) dims to alpha 0.25 while the planet's ground forces are unseen.
+    float land_alpha = 1.0f;
+    if (g && view_.selected_planet != 0)
+        if (const PlanetIndex lpi = planet_index(*g, view_.selected_planet); lpi != kInvalidPlanet) {
+            using PI = galactic::GalacticSim::PlanetInfo;
+            land_alpha = game::organiser_land_alpha(g->can_see_planet_info(view_.local_player, lpi, PI::GroundCompanyContents),
+                                                    g->can_see_planet_info(view_.local_player, lpi, PI::NumGroundCompanies));
+        }
+    // #1029 (0x3e83a0 [H]): the organiser's land picture is its shell alternate (land_art_ALT<n>), not the faction's.
+    int32_t land_art = -1;
+    if (g && view_.selected_planet != 0)
+        if (const PlanetIndex spi = planet_index(*g, view_.selected_planet); spi != kInvalidPlanet) {
+            const galactic::PlanetState& ps = g->planets()[spi];
+            const auto pt = static_cast<objects::TypeIndex>(ps.type);
+            const int32_t zoomed = pt < data_.types.size() ? data_.types.get(pt, objects::tags::Zoomed_Terrain_Index) : 0;
+            land_art = game::organiser_land_art(zoomed, ps.destroyed);
+            // #1068 (0x3e8a80 -> 0x3e1280 [H]): the structure row. Special_Structures_Land (0x372740); the special structures
+            // (0x3f8b60, none without a ground base: 0x3f8af0) with their icons, only while the local player sees them
+            // (0x50c300).
+            f.structure_slots = ps.type < g->rules().types.size() ? g->rules().types[ps.type].ground_structure_slots : -1;
+            f.structures_seen = g->can_see_planet_info(view_.local_player, spi, galactic::GalacticSim::PlanetInfo::SpecialStructures);
+            hud_structure_icons_.clear();
+            if (f.structures_seen && g->ground_base_level(spi) > 0) {
+                const objects::ObjectStore& st = g->store();
+                for (const objects::ObjectHandle sh : ps.structures) {
+                    if (!st.alive(sh)) continue;
+                    const objects::TypeIndex t = st.type(sh);
+                    hud_structure_icons_.push_back(t < types_.size() ? types_[t].icon_name : std::string());
+                }
+            }
+            f.structure_icons = hud_structure_icons_;
+            // #1083 (0x3e3a20 [H]): the garrison on the board. Pads only on an accessible surface (0x375220) and while the
+            // ground company contents (0x50b970) or count (0x50ba40) are seen; the units of the surface list that 0x39a2c0
+            // accepts for the planet's owner ([M] read as allied with it), not flagged +0x3a0 & 2 ([port] not modelled).
+            using PI = galactic::GalacticSim::PlanetInfo;
+            f.garrison_known = g->can_see_planet_info(view_.local_player, spi, PI::GroundCompanyContents);
+            f.garrison_shown = g->surface_accessible(spi) && (f.garrison_known || g->can_see_planet_info(view_.local_player, spi, PI::NumGroundCompanies));
+            hud_garrison_.clear();
+            if (f.garrison_shown) {
+                const objects::ObjectStore& st = g->store();
+                for (const objects::ObjectHandle uh : ps.surface) {
+                    if (!st.alive(uh) || !g->allied(st.owner(uh), ps.owner) || hud_garrison_.size() >= 10) continue;
+                    ui::GalacticFleetSlot gs;
+                    gs.object = static_cast<uint32_t>(st.id(uh));
+                    gs.foreign = st.owner(uh) != view_.local_player;  // 0x3e3a20: only own units drag from the board
+                    const objects::TypeIndex t = st.type(uh);
+                    gs.icon = t < types_.size() ? types_[t].icon_name : std::string();
+                    hud_garrison_.push_back(std::move(gs));
+                }
+            }
+            f.garrison = hud_garrison_;
+        }
+    // §5.1.1 (0x3e8a80): an inaccessible (or destroyed) surface forces the space tab.
+    if (g && view_.selected_planet != 0)
+        if (const PlanetIndex spi = planet_index(*g, view_.selected_planet); spi != kInvalidPlanet) {
+            f.land_tab_allowed = g->surface_accessible(spi);
+            // ui4 t10 (§1.7): Text_Land_Fleet's gates - no ground picture (a destroyed or space-only planet, #1029), the
+            // ground forces' visibility (0x50ba40).
+            f.planet_destroyed = land_art == game::kOrganiserNoGround;
+            f.ground_forces_unknown = g->planets()[spi].owner != view_.local_player &&
+                                      !g->can_see_planet_info(view_.local_player, spi, galactic::GalacticSim::PlanetInfo::GroundCompanyContents);
+        }
+    return {land_art, land_alpha};
+}
+
+void GalacticHudFeed::providers(ui::GalacticHudFrame& f, std::shared_ptr<const PausedProduction> paused) {
+    const std::vector<ui::HudTypeInfo>* types = &types_;
+    // legacy docs/re/UI.md §7.5: every fleet in orbit that the local player may see, with its slot and enemy flag; the ui places them in the
+    // three panes. The visibility is the map stacks' rule (planet_icons): own and allied fleets always, others with
+    // FleetPresence and not all-stealthed, their units only with FleetContents (else one blank unit, as the map's single stack).
+    // #515: each unit's fleet-lead flag (GalacticSim::pathfinder) and whether its type may lead (not TACTICAL_SUPER_WEAPON).
+    f.providers.fleets = [this, types, otypes = &data_.types](uint32_t planet, std::vector<ui::GalacticFleet>& out) {
+        const galactic::GalacticSim* gs = galaxy_;
+        if (!gs) return;
+        const PlanetIndex row = planet_index(*gs, planet);
+        if (row == kInvalidPlanet) return;
+        using PI = galactic::GalacticSim::PlanetInfo;
+        const int32_t me = view_.local_player;
+        const bool presence = gs->can_see_planet_info(me, row, PI::FleetPresence);
+        const bool contents = gs->can_see_planet_info(me, row, PI::FleetContents);
+        const objects::ObjectStore& st = gs->store();
+        for (const galactic::FleetState& fl : gs->fleets()) {
+            if (!fl.alive || fl.planet != row || fl.contents.empty()) continue;
+            const bool own = me >= 0 && fl.owner >= 0 && gs->allied(me, fl.owner);
+            if (!own && !presence) continue;
+            ui::GalacticFleet gf;
+            gf.fleet = st.alive(fl.object) ? static_cast<uint32_t>(st.id(fl.object)) : 0u;
+            gf.slot = fl.slot;
+            gf.enemy = fl.owner != me;
+            gf.name = ui::utf8_to_utf32(displayed_object_name(*gs, fl.object));
+            {  // #1243: a member type's Galactic_Fleet_Override_Icon_Index (FoC: the Death Star) wins over the faction's
+                std::vector<objects::TypeIndex> member_types;
+                for (const objects::ObjectHandle m : fl.contents)
+                    if (st.alive(m)) member_types.push_back(st.type(m));
+                gf.emblem = galactic_fleet_emblem(*otypes, member_types, galactic_faction_icon(*gs, fl.owner));
+            }
+            bool all_stealth = true;
+            for (const objects::ObjectHandle m : fl.contents) {
+                if (!st.alive(m)) continue;
+                all_stealth = all_stealth && gs->hidden(m);
+                if (!own && !contents) {
+                    if (gf.units.empty()) gf.units.push_back({0u, std::string(), 1, false});
+                    continue;
+                }
+                const objects::TypeIndex t = st.type(m);
+                gf.units.push_back({static_cast<uint32_t>(st.id(m)), t < types->size() ? (*types)[t].icon_name : std::string(), 1, false, t,
+                                    ui::utf8_to_utf32(displayed_object_name(*gs, m)), gs->pathfinder(m),
+                                    otypes->has_behavior(t, objects::BehaviorSet::Space, objects::beh::TacticalSuperWeapon)});
+            }
+            if (gf.units.empty() || gf.fleet == 0 || (!own && all_stealth)) continue;
+            // The map stack's badges (planet_icons): stealth when every unit is hidden, else raid by the conflict rule.
+            gf.stealth = all_stealth;
+            if (!gf.stealth && view_.conflicts) {
+                std::vector<objects::ObjectHandle> live;
+                for (const objects::ObjectHandle m : fl.contents)
+                    if (st.alive(m)) live.push_back(m);
+                gf.raid = view_.conflicts->raid_force(fl.owner, live);
+            }
+            out.push_back(std::move(gf));
+        }
+    };
+    // OI host: build bar = GalacticSim::buildable (type-index order) at the planet for the local player; cost =
+    // GalacticSim::build_cost_for at the planet (A2K_T01 §1: planet / player price modifiers such as the Emperor's
+    // discount, the corruption price multiplier, the tech-upgrade multiplier), block = GalacticSim::can_enqueue's reason
+    // (queue full, pop cap, funds; const reads, no side effects), enabled = no block, queued = the local player's entries of
+    // the type in the planet's queues; structure = ground / orbital structure or starbase (b_Create_NN);
+    // production_disabled = the player's production-disabled list (REMAINING_GAPS §1.5).
+    // ui4 t12 (GALACTIC_DIALOGS §5.1.1): row = GUI_Row 0 -> 0 (lower pads), else 1 (upper pads).
+    f.providers.build_options = [this, types, otypes = &data_.types, paused](uint32_t planet, std::vector<ui::GalacticBuildOption>& out) {
+        const galactic::GalacticSim* gs = galaxy_;
+        if (!gs) return;
+        const PlanetIndex pi = planet_index(*gs, planet);
+        if (pi == kInvalidPlanet) return;
+        out = galactic_build_options(*gs, view_.local_player, pi,
+                                     [types](uint32_t t) { return t < types->size() ? (*types)[t].icon_name : std::string(); });
+        if (paused) apply_paused_production(*paused, *gs, view_.local_player, pi, out);  // #1125
+        // mcx4 t14 (§5.1.1 step 1): a type with no Build_Tab_* flag is never listed.
+        std::erase_if(out, [otypes](const ui::GalacticBuildOption& o) {
+            const auto t = static_cast<objects::TypeIndex>(o.type_index);
+            return o.type_index >= otypes->size() ||
+                   !game::galactic_build_listed([otypes, t](std::string_view tag) { return otypes->get_bool(t, tag); });
+        });
+        for (ui::GalacticBuildOption& o : out) {
+            const auto t = static_cast<objects::TypeIndex>(o.type_index);
+            o.row = otypes->get_int(t, "GUI_Row") == 0 ? 0 : 1;
+            // #1474: honor explicit Build_Tab_* flags so mods that gate ships with Required_Special_Structures
+            // (Required_Star_Base_Level 0 -> fixup's required_ground_base 1) keep space units on the space tab.
+            const bool tab_space = otypes->get_bool(t, "Build_Tab_Space_Units") || otypes->get_bool(t, "Build_Tab_Space_Station");
+            const bool tab_land = otypes->get_bool(t, "Build_Tab_Land_Units") ||
+                                  otypes->get_bool(t, "Build_Tab_Special_Structures") || otypes->get_bool(t, "Build_Tab_Outpost");
+            if (tab_space && !tab_land) o.space = true;
+            else if (tab_land && !tab_space) o.space = false;
+        }
+        // #1474: structures before units, ascending cost (matches retail build tray ordering).
+        std::stable_sort(out.begin(), out.end(), [](const ui::GalacticBuildOption& a, const ui::GalacticBuildOption& b) {
+            if (a.structure != b.structure) return a.structure;
+            return a.cost < b.cost;
+        });
+    };
+    // GALACTIC_DIALOGS §5.2: the selected planet's build queues (the local player's entries, head first): space queue on
+    // queue00..04, ground queue on queue05..09 (HudQueueEntry::land); the head's timer gives the dial. A click cancels
+    // through Production {cancel, queue, index} at the planet.
+    f.providers.build_queue = [this, types, sel = view_.selected_planet, paused](std::vector<ui::HudQueueEntry>& out) {
+        const galactic::GalacticSim* gs = galaxy_;
+        if (!gs || sel == 0) return;
+        const PlanetIndex pi = planet_index(*gs, sel);
+        if (pi == kInvalidPlanet) return;
+        const int32_t me = view_.local_player;
+        const int32_t now = gs->frame();
+        // #1125: while paused, the queues as the orders will leave them; an ordered item waits at 0 %, and a click on it
+        // cancels it by its index after the buys (the cancel drains after them).
+        if (const auto* pq = paused ? paused->at(pi) : nullptr) {
+            for (const uint32_t q : {static_cast<uint32_t>(galactic::kSpaceQueue), static_cast<uint32_t>(galactic::kGroundQueue)})
+                for (size_t i = 0; i < (*pq)[q].size() && i <= 0xFFu; ++i) {
+                    const PausedQueueEntry& pe = (*pq)[q][i];
+                    if (pe.player != me || pe.type > 0xFFFFu) continue;
+                    ui::HudQueueEntry e;
+                    e.type_index = static_cast<uint16_t>(pe.type);
+                    e.icon = pe.type < types->size() ? (*types)[pe.type].icon_name : std::string();
+                    if (i == 0 && !pe.pending && pe.real_index == 0) {
+                        const galactic::BuildEntry& b = gs->queue_of(pi, q)[0];
+                        e.progress = b.duration > 0 ? std::clamp(static_cast<float>(now - b.start) / static_cast<float>(b.duration), 0.0f, 1.0f)
+                                                    : 0.0f;
+                    }
+                    e.location = sel;
+                    e.queue = static_cast<uint8_t>(q);
+                    e.index = static_cast<uint8_t>(i);
+                    e.land = q == galactic::kGroundQueue;
+                    out.push_back(std::move(e));
+                }
+            return;
+        }
+        for (const uint32_t q : {static_cast<uint32_t>(galactic::kSpaceQueue), static_cast<uint32_t>(galactic::kGroundQueue)}) {
+            const std::span<const galactic::BuildEntry> queue = gs->queue_of(pi, q);
+            for (size_t i = 0; i < queue.size() && i <= 0xFFu; ++i) {
+                const galactic::BuildEntry& b = queue[i];
+                if (b.player != me || b.type > 0xFFFFu) continue;
+                ui::HudQueueEntry e;
+                e.type_index = static_cast<uint16_t>(b.type);
+                e.icon = b.type < types->size() ? (*types)[b.type].icon_name : std::string();
+                e.progress = (i == 0 && b.duration > 0)
+                                 ? std::clamp(static_cast<float>(now - b.start) / static_cast<float>(b.duration), 0.0f, 1.0f)
+                                 : 0.0f;
+                e.location = sel;
+                e.queue = static_cast<uint8_t>(q);
+                e.index = static_cast<uint8_t>(i);
+                e.land = q == galactic::kGroundQueue;
+                out.push_back(std::move(e));
+            }
+        }
+    };
+    // #455: the drag rows, cached per fleet and galaxy frame (drag_special_row).
+    f.providers.drag_special_ability = [this](uint32_t fleet_id, uint32_t planet, ui::GalacticSpecialAbility& out) {
+        const galactic::GalacticSim* gs = galaxy_;
+        if (!gs) return false;
+        if (drag_rows_.fleet != fleet_id || drag_rows_.frame != gs->frame()) drag_rows_ = {fleet_id, gs->frame(), {}};
+        for (const auto& [p, row] : drag_rows_.rows)
+            if (p == planet) {
+                if (row) out = *row;
+                return row.has_value();
+            }
+        const std::optional<ui::GalacticSpecialAbility> row = drag_special_row(fleet_id, planet);
+        drag_rows_.rows.emplace_back(planet, row);
+        if (row) out = *row;
+        return row.has_value();
+    };
+}
+
+// #455 (docs/re/GALACTIC_ABILITY_ROWS.md "The row"): the g_special_ability row of an own map fleet at a planet, the fleet
+// classified there (game::drag_ability_slot, ranked by Ranking_In_Category).
+// - Its own planet [M: 0x3d2900 has a same-planet branch]: when the fleet is not moving, and never the raid row (a raid
+//   is a move) [port] (docs/DECISIONS.md "Galactic ability rows").
+// - Another planet when the move is valid: fleet_drag_route finds a path (the drag lines' request, 0x3da30; retail's
+//   0x3f0010 is not read [M]).
+// - Raid: the planet's owner is an enemy and the fleet passes the Raid_Force test (0x432e20; what 0x2e6020 tests is [M]).
+std::optional<ui::GalacticSpecialAbility> GalacticHudFeed::drag_special_row(uint32_t fleet_id, uint32_t planet_id) const {
+    const galactic::GalacticSim* gs = galaxy_;
+    if (!gs) return std::nullopt;
+    const galactic::FleetState* fl = game::fleet_by_id(*gs, fleet_id);
+    const PlanetIndex target = planet_index(*gs, planet_id);
+    const int32_t me = view_.local_player;
+    if (!fl || target == kInvalidPlanet || me < 0) return std::nullopt;
+    const bool home = target == fl->planet;
+    if (home ? fl->moving : game::fleet_drag_route(*gs, me, fleet_id, target).empty()) return std::nullopt;
+    const int32_t owner = gs->planets()[target].owner;
+    const galactic::ConflictManager* cm = view_.conflicts;
+    const bool raid = !home && cm && owner >= 0 && owner != me && gs->relation(me, owner) == galactic::Relation::Enemy &&
+                      cm->raid_force(me, fl->contents);
+    const game::DragAbilitySlot d =
+        game::drag_ability_slot(*gs, fl->contents, target, [this](uint32_t t) { return type_ranking(t); }, raid);
+    if (d.slot.kind < 0 || !d.slot.label || d.slot.label[0] == '\0') return std::nullopt;
+    ui::GalacticSpecialAbility r;
+    r.text_key = d.slot.label;
+    const objects::ObjectStore& st = gs->store();
+    if (st.alive(d.member))
+        if (const objects::TypeIndex t = st.type(d.member); t < types_.size()) r.icon = types_[t].icon_name;
+    return r;
+}
+
+void GalacticHudFeed::fill_planets(const galactic::GalacticSim* g, std::span<const GalacticHudPlanet> shown,
+                                   std::vector<ui::GalacticPlanetInfo>& planets, ui::GalacticHudFrame& f) {
     const bool simp_colors = view_.simplified_colors;
     const uint32_t sel_fleet = view_.selected_fleet;
     const uint64_t gframe = g ? g->frame() : UINT64_MAX;
@@ -539,8 +839,6 @@ void GalacticHudFeed::fill(const galactic::GalacticSim* g, std::span<const Galac
         }
     }
     f.planets = planets;
-    f.advanced_map_open = view_.map_open;
-    if (view_.map_open) planet_map_feed(f.planet_map);
     if (g) {
         f.pop = gal_hud_cache_.pop;
         f.pop_cap = gal_hud_cache_.pop_cap;

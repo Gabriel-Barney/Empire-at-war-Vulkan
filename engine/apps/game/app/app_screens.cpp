@@ -1594,8 +1594,7 @@ void App::update_cursor(ui::HudDrawList& dl) {
         c.drop_on_fleet = d.over_fleet;
         c.drop_on_planet = d.over_planet >= 0;
         c.drop_valid = d.valid;
-        if (d.over_planet >= 0 && static_cast<size_t>(d.over_planet) < hud_planet_ids_.size() && session_ &&
-            !session_->move_target_revealed(hud_planet_ids_[static_cast<size_t>(d.over_planet)]))
+        if (const uint32_t target = galactic_feed_.planet_id(d.over_planet); target && session_ && !session_->move_target_revealed(target))
             c.drop_valid = false;  // GRC 1.1: an unrevealed planet is no drop target
     } else if (screen() == Screen::Battle) {
         const auto drag = bview_.camera().drag();

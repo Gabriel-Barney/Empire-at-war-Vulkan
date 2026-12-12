@@ -28,6 +28,9 @@ int main() {
     rules.types[4].kind = UnitKind::GroundUnit;
     rules.types[4].company_transport = 1;
     rules.types[4].always_spawn_in_orbit = true;
+    rules.special.types.resize(5);
+    rules.special.types[1].ability_entry_names = {"Destroy"};
+    rules.special.activated_destroy_planet = {"Destroy"};
     GalacticSetup setup;
     for (const char* name : {"Home", "Away", "Far"}) {
         const auto row = setup.map.planets.add(name);
@@ -37,6 +40,7 @@ int main() {
     setup.players.resize(3);
     for (uint32_t i = 0; i < 3; ++i) setup.players[i].faction = i;
     setup.players[0].human = true;
+    setup.players[0].credits = 1500.0f;
     setup.forces = {{0, 0, 2}, {0, 0, 1}, {0, 0, 1}, {0, 0, 3}, {1, 1, 2}, {1, 1, 1}, {1, 2, 2}, {1, 2, 1}};
     objects::IdCounter ids;
     objects::ObjectStore store{objects::ModeKind::Galactic, objects::StoreKind::Primary, data.types, &ids};
@@ -81,6 +85,18 @@ int main() {
     view.selected_fleet = home.stacks[0].fleet;
     feed.fill(&sim, shown, view, planets, frame);
     CHECK(planets[0].stacks[0].selected);
+    view.selected_planet = planets[0].planet;
+    view.zoomed = true;
+    feed.fill(&sim, shown, view, planets, frame);
+    CHECK(frame.organize_open && frame.planets[0].selected && frame.structure_slots == 4);
+    CHECK(frame.garrison_shown && frame.garrison_known && frame.garrison.size() == 1);
+    CHECK(frame.garrison.front().icon == "trooper" && !frame.garrison.front().foreign);
+    CHECK(frame.credits == static_cast<int64_t>(sim.credits(0)) && frame.day == sim.galactic_day());
+    ui::GalacticSpecialAbility row;
+    CHECK(frame.providers.drag_special_ability(view.selected_fleet, view.selected_planet, row));
+    CHECK(row.text_key == "TEXT_TOOLTIP_ABILITY_DESTROY_PLANET_NAME" && row.icon == "ship");
+    row = {};
+    CHECK(frame.providers.drag_special_ability(view.selected_fleet, view.selected_planet, row) && row.icon == "ship");
     CHECK(sim.spawn_unit(0, 0, 4));
     feed.reset();
     view.selected_planet = planets[0].planet;
