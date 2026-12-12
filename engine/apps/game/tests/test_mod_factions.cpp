@@ -25,6 +25,8 @@
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/sim/tactical_battle.hpp"
+#include "alamo/tactical/movement/collision.hpp"
+#include "alamo/tactical/movement/space_avoid.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/galactic_dummies.hpp"
 
@@ -403,16 +405,27 @@ void test_menu_flybys(const game::GameData& data) {
                 objects::ObjectId id;
                 bool ordered, orinda_destroyer;
                 Vec3 start;
+                Vec3 facing{};
+                bool advanced = false, idle = false;
             };
             std::vector<Ship> fleet;
             size_t ordered = 0, destroyers = 0;
-            for (int tick = 1; tick <= 360; ++tick) {
+            namespace mv = tactical::movement;
+            float worst = 0.0f;
+            int last_tick = 0;
+            float least_dot = 1.0f;
+            float idle_dot = 1.0f;
+            size_t measured = 0;
+            // TR cycles scenes at 90 seconds. Inspect every tick through the close passes.
+            std::vector<mv::FootRect> hulls;
+            for (int tick = 1; tick <= 90 * 30; ++tick) {
                 session.tick();
-                if (tick > 60 && tick % 60 != 0) continue;
                 const auto* mode = session.host().tactical();
                 const auto* battle = session.battle();
+                if (tick > 600 && !battle) break;  // combat can finish before the menu timer
                 CHECK(mode && battle);
                 if (!mode || !battle) return;
+                last_tick = tick;
                 const auto& store = mode->primary();
                 if (tick <= 60) {
                     for (const auto& u : battle->units()) {
@@ -425,30 +438,55 @@ void test_menu_flybys(const game::GameData& data) {
                         if (isd) ++destroyers;
                     }
                 }
+                hulls.clear();
                 for (Ship& ship : fleet) {
                     const auto h = store.find(ship.id);
-                    CHECK(store.alive(h));
-                    if (!store.alive(h)) continue;
+                    if (tick <= 120) CHECK(store.alive(h));
+                    if (!store.alive(h) || store.dying(h)) continue;
                     const Vec3 p = store.position(h);
-                    for (const Ship& other : fleet) {
-                        if (other.id >= ship.id) continue;
-                        const auto h2 = store.find(other.id);
-                        if (!store.alive(h2)) continue;
-                        const Vec3 q = store.position(h2);
-                        const float dx = p.x - q.x, dy = p.y - q.y;
-                        // Orinda's three destroyers should stay at least a drawn hull length apart.
-                        const float spacing = ship.orinda_destroyer && other.orinda_destroyer ? 780.0f : 1.0f;
-                        CHECK(dx * dx + dy * dy > spacing * spacing);
+                    const Vec3 f = store.facing(h);
+                    const auto& movement = battle->movement();
+                    const bool idle = !movement.has_goal_of(ship.id) && !movement.turning_in_place(ship.id);
+                    if (tick > 60) {
+                        const float alignment = f.x * ship.facing.x + f.y * ship.facing.y;
+                        least_dot = std::min(least_dot, alignment);
+                        if (idle && ship.idle) idle_dot = std::min(idle_dot, alignment);
+                    }
+                    if (tick == 60) {
+                        const auto type = data.types.name(store.type(h));
+                        if (type == "Skirmish_Assertor_Star_Dreadnought") CHECK(f.x > 0.95f);  // Hapan station to the east
+                        if (ship.orinda_destroyer) CHECK(f.y < -0.5f);
+                        if (type == "Home_One_Type") CHECK(f.y > 0.95f);
+                        if (type == "Secutor_Star_Destroyer") CHECK(f.x < -0.5f);
+                    }
+                    ship.idle = idle;
+                    ship.facing = f;
+                    // Independently check the oriented model bounds, including their offset from
+                    // the unit pivot. The two fleets can meet well after the opening flyby.
+                    mv::AvoidObstacle o{};
+                    if (mode->obstacle_of(h, o, true) && o.model) {
+                        if (tick == 120) ++measured;
+                        const auto& half = o.model->bound_h;
+                        const mv::FootRect box{{o.box_c.x, o.box_c.y}, o.facing, half.y * o.scale, half.x * o.scale, false};
+                        for (const auto& other : hulls) worst = std::max(worst, mv::foot_overlap_coefficient(box, other));
+                        hulls.push_back(box);
                     }
                     if (tick == 120) ship.start = p;  // placement has settled, orders haven't fired
-                    if (tick == 360 && ship.ordered) {
+                    if (tick > 120 && tick <= 600 && ship.ordered) {
                         const float dx = p.x - ship.start.x, dy = p.y - ship.start.y;
-                        CHECK(dx * dx + dy * dy > 100.0f * 100.0f);
-                        if (ship.orinda_destroyer) CHECK(dy < -100.0f);
+                        if (dx * dx + dy * dy > 100.0f * 100.0f) ship.advanced = true;
+                        if (tick == 360 && ship.orinda_destroyer) CHECK(dy < -100.0f);
                     }
                 }
             }
-            CHECK(ordered >= 3);
+            std::printf("%s through tick %d, maximum hull overlap %.5f, minimum heading dot %.6f, idle %.6f\n",
+                        map.c_str(), last_tick, worst, least_dot, idle_dot);
+            for (const Ship& ship : fleet)
+                if (ship.ordered) CHECK(ship.advanced);
+            CHECK(worst < 0.001f);     // rounding tolerance on the projected intervals
+            CHECK(least_dot > 0.99f);  // no sudden heading jumps between ticks
+            CHECK(idle_dot > 0.99999f);  // no uncommanded turn while parked
+            CHECK(ordered >= 3 && measured == fleet.size());
             if (map == "End_Demo_Attract_Space_Orinda") CHECK(destroyers == 3);
             log = session.host().crc_log();
             std::printf("%s (%d workers): %zu ships, %zu ordered, %zu CRCs\n", map.c_str(), workers, fleet.size(), ordered, log.records.size());

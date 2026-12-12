@@ -178,6 +178,8 @@ struct MovementConfig {
     // [port] Space steering mode (--space-steering, tier 3, CHANGES per-seed outcomes): replaces retail's space-time
     // A* retry chain with 2D static/threat navgrid routing + parallel turn-clamped, layer-filtered ORCA/RVO avoidance.
     bool space_steering = false;
+    // [port] #1605: constrain close passes of ships in scripted menu battles.
+    bool space_demo = false;
 };
 
 // #649 (#482 slice 2): 0x417520's speed fit for the type-2 plan request (read 2026-11-26 [H] structure). The lead at `pos`
