@@ -956,6 +956,7 @@ void GalacticHud::build_fleets(const GalacticHudFrame& f) {
         const bool drop_target = empty && fleet_index >= 0 && ci != pathfinder_[static_cast<size_t>(fleet_index)];
         r.no_blank = drop_target || (!empty && !r.icon_override.empty());
         r.unit_frame = empty || unit != 0;
+        r.icon_scale = 1.0f;
         const ComponentPlacement& p = layout_.placement(u);
         if (!p.placed) return false;
         const CommandBarComponent& c = (*table_)[u];
@@ -964,7 +965,16 @@ void GalacticHud::build_fleets(const GalacticHudFrame& f) {
             buttons_.draw(dl_, *atlas_, fonts_, canvas_, u, place->center, {}, f.faction_alt, f.time, static_cast<int32_t>(layer) - c.base_layer);
             hit(ci, layer, place->center, place->size);
         } else {
-            const Vec2f sz = buttons_.draw(dl_, *atlas_, fonts_, canvas_, u, p.center, p.size, f.faction_alt, f.time,
+            // #1598: the board's garrison cells can be smaller than the native big_ portraits.
+            // Keep the image inside the same rectangle that receives the click.
+            const bool cell = fleet_index < 0 && p.size.x > 0 && p.size.y > 0;
+            if (cell) {
+                const auto* art = atlas_->find(s.icon);
+                if (art && art->width && art->height && c.scale > 0.0f)
+                    r.icon_scale = std::min({1.0f, p.size.x / (static_cast<float>(art->width) * c.scale),
+                                             p.size.y / (static_cast<float>(art->height) * c.scale)});
+            }
+            const Vec2f sz = buttons_.draw(dl_, *atlas_, fonts_, canvas_, u, cell ? p.rect_center : p.center, p.size, f.faction_alt, f.time,
                                            static_cast<int32_t>(layer) - c.base_layer);
             hit(ci, layer, p.size.x > 0 ? p.rect_center : p.center, p.size.x > 0 ? p.size : (sz.x > 0 ? sz : component_size(u, p)));
         }

@@ -96,7 +96,12 @@ struct Env {
             bones.push_back(bone("Slot_00", -230.0f, 35.0f));
             bones.push_back(bone("space_Pad_1", -481.0f, 40.0f));
             bones.push_back(bone("space_Pad_02", -481.0f, -13.0f));
-            for (int k = 0; k < 3; ++k) bones.push_back(bone("Pad_0" + std::to_string(k), -100.0f + 60.0f * static_cast<float>(k), -150.0f));
+            for (int k = 0; k < 3; ++k) {
+                auto pad = bone("Pad_0" + std::to_string(k), -100.0f + 60.0f * static_cast<float>(k), -150.0f);
+                pad.half_size = {21.5f, 21.5f};  // TR I_GALACTIC_ORGANIZE.alo
+                pad.rect_center = {2.0f, 1.0f};
+                bones.push_back(pad);
+            }
             hud.layout().set_shell_bones(static_cast<uint32_t>(table.find("i_main_organize")), std::move(bones));
         }
         hud.resize(1024, 768);
@@ -193,7 +198,7 @@ struct Env {
 // own fleet's pad launches the unit into that fleet; another owner's pad (0x347b20 disables it) is not.
 void test_garrison() {
     Env e(true);
-    e.atlas.add({"big_i_atst.tga", 0, 0, 30, 30, true});
+    e.atlas.add({"big_i_atst.tga", 64, 64, 50, 50, true});
     std::vector<GalacticFleetSlot> garrison = {{501, "i_atst.tga"}, {502, "i_veers.tga"}};
     garrison[1].foreign = true;
     e.frame.garrison = garrison;
@@ -203,6 +208,19 @@ void test_garrison() {
     e.build({}, true);
     CHECK(icon("Pad_00") == "big_i_atst.tga" && icon("Pad_01") == "i_veers.tga" && e.hidden("Pad_02"));
     CHECK(e.hud.stats().garrison_pads == 2 && e.hud.draggable(e.id("Pad_00")) && !e.hud.draggable(e.id("Pad_01")));
+    const auto& pad = e.hud.layout().placement(static_cast<uint32_t>(e.id("Pad_00")));
+    bool found = false;
+    for (const auto& q : e.hud.draw_list().items(2, HudList::Alpha)) {
+        if (q.uv0.x < 0.49f || q.uv0.y < 0.49f) continue;
+        CHECK(std::fabs(q.min.x - pad.rect_center.x + 21.5f) < 0.01f);
+        CHECK(std::fabs(q.max.y - pad.rect_center.y - 21.5f) < 0.01f);
+        found = true;
+    }
+    CHECK(found);
+    for (const auto* name : {"Pad_00", "Pad_01"}) {
+        const auto px = e.center_px(name);
+        CHECK(e.hud.hit_test(static_cast<int32_t>(px.x), static_cast<int32_t>(px.y)) == e.id(name));
+    }
     GalacticHud::PadSubject ps;
     CHECK(e.hud.pad_subject(e.id("Pad_01"), ps) && ps.object == 502);
     e.build({make_fleet(900, 0, false, 1)}, true);
