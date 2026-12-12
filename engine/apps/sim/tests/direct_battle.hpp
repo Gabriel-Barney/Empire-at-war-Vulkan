@@ -6,8 +6,7 @@
 // source: the request's handles point into its store and the battle reads players and factions from it. It is started
 // from the caller's setup and never ticked (no conflicts, no fleet movement, no campaign).
 //
-// start() follows CampaignBattles::push_battle: push the tactical mode, construct the battle, set it up on the map. The
-// optional host wiring push_battle adds (animation, credit hooks, pad persistence, story, AI) is left to the test.
+// start() uses the campaign's galaxy wiring. Host services (animation, story and AI) are absent.
 // tick() runs one host tick's battle steps in SimHost::tick_once order: T4 tree cull, T5 mode tick, the battle tick
 // (CampaignBattles::hook), T12 post tick. No commands, CRC log, scoring or story.
 #pragma once
@@ -22,7 +21,7 @@
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/sim/game_modes.hpp"
 #include "alamo/sim/pacing.hpp"
-#include "alamo/sim/tactical_battle.hpp"
+#include "alamo/sim/battle_handoff.hpp"
 
 namespace battle_fixture {
 
@@ -71,9 +70,10 @@ public:
 
     // Pushes the battle's tactical mode, constructs the battle and spawns it on `map`.
     TacticalBattle& start(galactic::BattleRequest request, terrain::MapData map, BattleConfig cfg = {}) {
-        const ModeKind kind = request.info.kind == galactic::ConflictKind::Space ? ModeKind::Space : ModeKind::Land;
-        GameMode& m = push(kind);
-        battle_ = std::make_unique<TacticalBattle>(*d_->catalog, galaxy(), d_->crules, std::move(request), cfg, pf_);
+        BattleStartInputs inputs{*d_->catalog, galaxy(), d_->crules, request, cfg, {}, false, {}};
+        GameMode& m = push(inputs.kind());
+        battle_ = inputs.create(pf_);
+        inputs.bind_galaxy(*battle_);
         battle_->setup(static_cast<TacticalMode&>(m), std::move(map), random_.synced(), players_, pf_);
         return *battle_;
     }

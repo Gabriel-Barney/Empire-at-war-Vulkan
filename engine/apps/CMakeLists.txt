@@ -98,7 +98,7 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
     if(TARGET alamo_lua AND TARGET alamo_lua_vm)  # #815: one wiring of the battle script hooks (story, object-script, AI VMs)
       target_sources(alamo_sim_battle PRIVATE sim/src/battle_script_hooks.cpp)
     endif()
-    add_library(alamo_sim_campaign STATIC sim/src/campaign_battles.cpp)
+    add_library(alamo_sim_campaign STATIC sim/src/campaign_battles.cpp sim/src/battle_handoff.cpp)
     target_link_libraries(alamo_sim_campaign PUBLIC alamo_sim_battle)
     list(APPEND _alamo_sim_libs alamo_sim_battle alamo_sim_campaign)
     target_link_libraries(alamo_sim INTERFACE alamo_sim_campaign)

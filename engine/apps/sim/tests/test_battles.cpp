@@ -13,6 +13,7 @@
 #include <set>
 
 #include "battle_test_fixture.hpp"
+#include "alamo/sim/battle_handoff.hpp"
 #include "direct_battle.hpp"  // #821
 #include "tactical_battle_test_access.hpp"  // ref3 t06
 #include "alamo/sim/hit_particle_pose.hpp"  // #733
@@ -24,6 +25,52 @@
 #include "alamo/tactical/tree_set.hpp"
 
 namespace {
+
+// #1581: finish a recorded result directly. Tactical losses precede the galaxy resolver's casualties.
+void test_battle_writeback() {
+    for (bool automatic : {false, true}) {
+        std::vector<TacticalBattle::RemovalRecord> losses;
+        CampaignBattles::LastBattleEnd end;
+        bool active = true, render = false;
+        BattleWriteback sink{losses, end, active, render};
+        galactic::BattleResult result;
+        result.winner = 2;
+        galactic::ConflictInfo info;
+        info.planet = 5;
+        info.attacker = 1;
+        info.defender = 2;
+        std::vector<int> steps;
+        BattleEndActions actions;
+        actions.resolve = [&](const galactic::BattleResult& before, const galactic::ConflictManager::ReportLoss& loss) {
+            CHECK(before.winner == 2 && losses.size() == 1);
+            steps.push_back(1);
+            loss(2, 23);
+            return 1;
+        };
+        actions.notify = [&](int32_t winner) {
+            CHECK(end.valid && end.winner == winner && end.planet == 5 && end.bounty_of(1) == 77);
+            steps.push_back(2);
+        };
+        actions.fog = [] { return BattleFog{false, true}; };
+        actions.pop = [&] {
+            CHECK(!active && render);
+            steps.push_back(3);
+        };
+        actions.commit = [&](const galactic::BattleResult& final, bool resolved) {
+            CHECK(resolved == automatic && final.winner == (automatic ? 1 : 2));
+            steps.push_back(4);
+        };
+        sink.apply({result, {{1, 19, 18, false}}, info, 123, {0, 77}, automatic}, actions);
+        CHECK(end.frames == 123 && end.space && losses.size() == (automatic ? 2u : 1u));
+        CHECK(!losses.empty() && losses[0].original_type == 18);
+        if (automatic) {
+            CHECK(losses.size() == 2 && losses[1].owner == 2 && losses[1].object_type == 23);
+            CHECK((steps == std::vector<int>{1, 2, 3, 4}));
+        } else {
+            CHECK((steps == std::vector<int>{2, 3, 4}));
+        }
+    }
+}
 
 void test_space_battle(const Data& d) {
     const uint64_t ticks = 2500;
@@ -4908,6 +4955,7 @@ void test_flagship_contents() {
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_battle_tests";
+    test_battle_writeback();
     std::string service_modes;  // --service-modes space|land: only the SP5 services-graph check of that battle
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--service-modes" && i + 1 < argc) service_modes = argv[++i];
