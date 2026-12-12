@@ -92,9 +92,9 @@ double AttractController::cycle_delay() const {
 }
 
 AttractController::Request AttractController::start(double now) {
-    // 0x22f10: index advances before the load (first run included); map start time = now.
+    // #1534: the retail FotR loop opens on entry zero. Subsequent loads advance before loading (0x22f10).
     if (cfg_.maps.empty()) return Request::None;
-    index_ = (index_ + 1) % cfg_.maps.size();
+    index_ = starts_ == 0 ? 0 : (index_ + 1) % cfg_.maps.size();
     running_ = true;
     paused_ = false;
     started_at_ = now;

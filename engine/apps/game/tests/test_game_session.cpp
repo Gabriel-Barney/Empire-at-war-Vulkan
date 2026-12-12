@@ -1883,6 +1883,24 @@ void attract_session_test(const game::GameData& data, const game::SessionSpec& b
     CHECK(!d.diverged && a.records.size() == b.records.size());
     {
         jobs::JobSystem js(jobs::JobSystemConfig{0});
+        // #1534: an authored land demo must open as a land battle without a human fleet or skirmish markers.
+        auto ground = std::make_shared<terrain::MapData>(*base.skirmish_map_data);
+        ground->space.present = false;
+        ground->terrain.present = true;
+        spec.skirmish_map = "GS_LAND";
+        spec.skirmish_map_data = ground;
+        game::GameSession land(data, js, spec);
+        std::vector<std::string> diag;
+        CHECK(land.start(&diag));
+        for (const auto& msg : diag) std::printf("land demo: %s\n", msg.c_str());
+        if (land.started()) {
+            land.tick();
+            CHECK(land.battle() && !land.battle()->is_space());
+            CHECK(!land.view_draws_fog());
+        }
+    }
+    {
+        jobs::JobSystem js(jobs::JobSystemConfig{0});
         game::GameSession normal(data, js, base);  // a real game (not the demo) draws the fog
         CHECK(!base.attract && normal.view_draws_fog());
     }
@@ -2316,14 +2334,15 @@ void attract_controller_test(const game::GameData& data) {
     using D = game::AttractController::Dialogs;
     game::AttractController c(cfg);
     CHECK(c.update(0.0, false, D::MainMenu) == R::None && !c.armed());  // nothing before the menu opens
-    CHECK(c.menu_opened(10.0) == R::Start && c.running() && c.map_index() == 1 && c.map() == "GS_SPACE");  // index advances first
-    CHECK(c.cycle_delay() == 600.0);
+    CHECK(c.menu_opened(10.0) == R::Start && c.running() && c.map_index() == 0 && c.map() == "Demo_Attract_Kamino");
+    CHECK(c.cycle_delay() == 1200.0);
     CHECK(c.update(100.0, true, D::MainMenu) == R::None && c.running());   // input never stops it
     CHECK(c.menu_opened(200.0) == R::None && c.running());                 // re-opened: the cycle check only
-    CHECK(c.update(700.0, false, D::MainMenu) == R::Next && c.map() == "Demo_Attract_Kamino" && c.cycle_delay() == 1200.0);
+    CHECK(c.update(700.0, false, D::MainMenu) == R::None);
+    CHECK(c.update(1300.0, false, D::MainMenu) == R::Next && c.map() == "GS_SPACE" && c.cycle_delay() == 600.0);
     CHECK(c.update(1950.0, true, D::Other) == R::None);    // delay passed, but the user is busy
     CHECK(c.update(1960.0, false, D::Other) == R::None);   // another dialog: 20 s idle needed
-    CHECK(c.update(1971.0, false, D::Other) == R::Next && c.map_index() == 1);
+    CHECK(c.update(1971.0, false, D::Other) == R::Next && c.map_index() == 0);
     CHECK(c.update(1971.0 + 600.0 + 3601.0, false, D::MainMenu) == R::None && c.idle_paused());  // idle pause: no cycle
     CHECK(c.update(6200.0, true, D::MainMenu) == R::None && !c.idle_paused());                   // input resumes
     CHECK(c.update(6209.0, false, D::MainMenu) == R::Next);
@@ -2336,7 +2355,8 @@ void attract_controller_test(const game::GameData& data) {
     game::AttractConfig short_list = cfg;
     short_list.cycle_delay_s = {1200.0};
     game::AttractController sl(short_list);
-    CHECK(sl.menu_opened(0.0) == R::Start && sl.map_index() == 1 && sl.cycle_delay() == 120.0);  // past the list: 120 s
+    CHECK(sl.menu_opened(0.0) == R::Start && sl.map_index() == 0);
+    CHECK(sl.update(1201.0, false, D::MainMenu) == R::Next && sl.map_index() == 1 && sl.cycle_delay() == 120.0);  // past the list: 120 s
     game::AttractController off(game::AttractConfig{});
     CHECK(off.menu_opened(0.0) == R::None && !off.running());
     game::AttractConfig one;

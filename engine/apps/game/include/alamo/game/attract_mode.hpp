@@ -4,8 +4,7 @@
 // legacy docs/re/MAIN_MENU_BACKGROUND.md §3 (the original controller 0x22bc0 / 0x22f10 / 0x22c50 / 0x22bf0) [H]:
 //   * menu_opened(): every time the main menu opens with Main_Menu_Demo_Attract_Mode set - not running: arm and Start
 //     the first map at once; running: the map-cycle check (0x235f0).
-//   * the map index advances before every load (index = (index + 1) mod count; the first map shown is entry 1 mod count,
-//     entry 0 for a one-map list - as coded).
+//   * the first load shows entry zero (retail FotR Test 1.5.1, #1534). Later loads advance modulo the list size.
 //   * input never stops the demo (it runs under the main menu and every sub-dialog); input only refreshes the idle
 //     clock. Demo_Attract_Start_Timeout_Seconds is the idle PAUSE threshold: idle longer than it -> the tactical pause
 //     (idle_paused()), the next input resumes.
