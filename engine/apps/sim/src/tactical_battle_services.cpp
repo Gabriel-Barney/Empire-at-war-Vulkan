@@ -153,25 +153,7 @@ void TacticalBattle::build_service_graph() {
         if (cfg_.order_interval > 0 && (frame_ - 1) % cfg_.order_interval == 0) issue_orders(*tick_.mode, *tick_.rng);
     });
     g.add("retreat", kAll, kAll, [this] { retreat_policy(); });
-    g.add("retreat_end", kAll, kAll, [this] {
-        if (retreat_side_ < 0 || retreat_complete_) return;
-        const auto side = static_cast<uint8_t>(retreat_side_);
-        if (rt_.state == 0) {
-            // trl2 t04 (MCX4_PRES_RE_ANSWERS_2 Q4.2): the coordinator update cancels (by_player 0) when the slot 9 check
-            // turns non-zero during the countdown.
-            if (retreat_prevented(side_player(side))) {
-                (void)cancel_retreat(side_player(side), false);
-                return;
-            }
-            if (frame_ < retreat_done_frame_) return;
-            bt_retreat_attrition(side, *tick_.rng);  // battle host: vf12 at the countdown end (§4.9)
-            // TRU1 t06 (TRU1_C_RE §2.2): space with the retreat cinematic flies the units out first (states 2 / 4)
-            if (rt_begin_flight(*tick_.mode, side)) return;
-        } else if (!rt_flight_tick(*tick_.mode)) {
-            return;
-        }
-        complete_retreat(*tick_.mode, side);
-    });
+    g.add("retreat_end", kAll, kAll, [this] { retreat_.advance(retreat_rules(), *this); });
     lap("tac.orders");
 
     // ---- pre-move: attack blocks, 4. speed factors, movement inputs --------------------------------------------------

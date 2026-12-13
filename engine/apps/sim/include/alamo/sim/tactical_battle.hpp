@@ -76,6 +76,7 @@
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/objects/type_tags.hpp"  // buildable_list_tag
 #include "alamo/sim/reinforcement.hpp"
+#include "alamo/sim/retreat.hpp"
 #include "alamo/sim/battle_catalog.hpp"
 #include "alamo/sim/battle_presentation.hpp"
 #include "alamo/sim/battle_hangar_glue.hpp"  // #822
@@ -1616,7 +1617,7 @@ public:
     // --- end BT pass ---
 
     bool finished() const { return finished_; }
-    bool retreat_completed() const { return retreat_complete_; }  // the post-retreat (vf11) has run
+    bool retreat_completed() const { return retreat_.complete; }  // the post-retreat (vf11) has run
     // Playtest QA D1 / story t06: a victory is declared and its countdown is running out. Hosts start the fade to the summary
     // here; end_hold_frames_left() = ticks until finished() (at least 1 while the monitor is held).
     bool end_hold_active() const { return vm_declared_ && !finished_; }
@@ -1739,15 +1740,15 @@ public:
     // --- OI host: the retreating player while a retreat countdown runs (-1 none / done). The mode's unit-response
     // "excluded set" (legacy docs/re/AUDIO.md §3.3, STRATEGIC_GAPS §7.4 [M]): that player's units give no unit responses. ---
     int32_t retreating_player() const {
-        return retreat_side_ >= 0 && !retreat_complete_ ? side_player(static_cast<uint8_t>(retreat_side_)) : -1;
+        return retreat_.side >= 0 && !retreat_.complete ? side_player(static_cast<uint8_t>(retreat_.side)) : -1;
     }
     // TRU1 t06 (presentation / tests): the space retreat coordinator's flight state (0 none, 2 jump-out, 4 waiting for
     // the cinematic), its cinematic counter, the retreat list in flight order and the release cursor (units at or below it
     // fly at Space_Retreat_Flight_Move_Increment from the next update on; -1 before counter 30).
-    uint8_t retreat_flight_state() const { return rt_.state; }
-    int32_t retreat_flight_counter() const { return rt_.counter; }
-    std::span<const objects::ObjectId> retreat_flight_list() const { return rt_.list; }
-    int32_t retreat_flight_released() const { return rt_.state == 2 && rt_.counter >= 30 ? rt_.release : -1; }
+    uint8_t retreat_flight_state() const { return retreat_.flight.state; }
+    int32_t retreat_flight_counter() const { return retreat_.flight.counter; }
+    std::span<const objects::ObjectId> retreat_flight_list() const { return retreat_.flight.list; }
+    int32_t retreat_flight_released() const { return retreat_.flight.state == 2 && retreat_.flight.counter >= 30 ? retreat_.flight.release : -1; }
     // TRU1 t05 / t07 (tests, presentation): the indigenous spawners (global list order) with their activation state and
     // live spawned objects; a debris piece's expiry frame (0 = never, -1 = not a tracked debris piece).
     size_t indigenous_spawner_count() const { return sp_spawners_.size(); }
@@ -2132,21 +2133,15 @@ public:  // #817 BattleAi host interface
     void issue_orders(TacticalMode& mode, SimRng& rng, const std::function<bool(int32_t)>& skip_owner = {});
 private:
     void retreat_policy();
-    void complete_retreat(TacticalMode& mode, uint8_t side);
-    // --- space retreat jump-out flight (TRU1_C_RE §2; tactical_battle_retreat.cpp) ---
-    // Coordinator states 2 (jump-out) and 4 (waiting for the retreat cinematic) between the countdown end and
-    // complete_retreat (state 3). The cinematic camera's frame counter times the flight; [port] it runs one step per
-    // tactical frame from the countdown end, active whenever the battle is space and In_Game_Cinematics is set.
-    struct RetreatFlight {
-        uint8_t state = 0;            // 0 none (or done), 2 jump-out, 4 waiting
-        int32_t counter = 0;          // cinematic frame counter (+0x154)
-        int32_t release = 0;          // release cursor (+0x60): units at or below it fly at the flight increment
-        int32_t sound = 0;            // sound cursor (+0x6c)
-        int32_t wait = 0;             // frames until the next release (+0x68)
-        Vec3 dir{-1.0f, 0.0f, 0.0f};  // flight direction: opposite the ATTACKER ENTRY POSITION marker's facing
-        std::vector<objects::ObjectId> list;  // retreat list in flight order (dead units keep their slot)
-    };
-    RetreatFlight rt_;
+    friend struct RetreatRules;
+    friend struct RetreatCountdown;
+    RetreatRules retreat_rules() const;
+    RetreatObstacle retreat_obstacle(int32_t player) const;
+    float retreat_duration(int32_t player) const;
+    bool retreat_flight(uint8_t side, bool starting);
+    void remove_retreating(uint8_t side) { remove_retreating(*tick_.mode, side); }
+    void remove_retreating(TacticalMode& mode, uint8_t side);
+    RetreatCountdown retreat_;
     bool rt_begin_flight(TacticalMode& mode, uint8_t side);  // countdown end: false = no flight (complete at once)
     bool rt_flight_tick(TacticalMode& mode);                 // one coordinator update in state 2 / 4: true = done
     void rt_move(TacticalMode& mode, objects::ObjectId id, float step);
@@ -2391,7 +2386,7 @@ private:
     // (#819); a difference between causes is kept as it was (the drift questions are on #819).
     enum class RemovalCause : uint8_t {
         Death,              // process_death (Die, and Remove_From_World's silent form)
-        Retreat,            // complete_retreat
+        Retreat,            // remove_retreating
         SilentKill,         // bt_kill_silently (Despawn, pad upgrade kill list, bomber despawn, hangar orphans)
         PadSale,            // tactical_sell
         GarrisonKill,       // s4_apply Killed, an occupant without a combat entry
@@ -3013,12 +3008,6 @@ private:
     uint32_t placed_[kMaxSides] = {};
     uint32_t frame_ = 0;
     uint32_t retreat_allowed_frame_ = 0;
-    int32_t retreat_side_ = -1;        // side retreating (-1 none)
-    uint32_t retreat_done_frame_ = 0;  // countdown end
-    bool retreat_complete_ = false;
-    // #84 (TRL2_A_RE_ANSWERS Q3, land vf8 0x534d90 [H]): the land retreat list, taken at the request (saved, state version
-    // 24; hashed while non-empty). complete_retreat keeps only these units; a cancel or the completion clears it.
-    std::vector<objects::ObjectId> land_retreat_list_;
     // victory monitor state (saved; hashed once declared, held or queued)
     bool vm_declared_ = false;
     VmRecord vm_decl_;
@@ -3239,7 +3228,7 @@ private:
     uint32_t bt_adopt_built(TacticalMode& mode, objects::ObjectHandle h, int32_t owner, float health_fraction, SimRng* rng, bool map = false,
                             uint32_t container = 0xFFFFFFFFu);
     void bt_pad_health();                                      // UC health ramp (pads_tick)
-    void bt_retreat_attrition(uint8_t side, SimRng& rng);      // countdown end, before complete_retreat
+    void bt_retreat_attrition(uint8_t side, SimRng& rng);      // countdown end, before remove_retreating
     void bt_apply_attrition(uint32_t frame);                   // BattleHooks::before_units (deaths reported this tick)
     void bt_battle_end();                                      // finish(): lead object step 4
     void bt_hash(StateHasher& h) const;
@@ -3671,8 +3660,8 @@ public:
     const std::vector<uint32_t>& types_used() const { return types_used_; }
     Vec3 side_anchor(uint8_t side) const { return anchor_[side]; }
     Vec3 side_facing(uint8_t side) const { return facing_[side]; }
-    int32_t retreat_side() const { return retreat_side_; }
-    uint32_t retreat_allowed_frame() const { return retreat_allowed_frame_; }
+    int32_t retreat_side() const { return retreat_.side; }
+    bool ai_retreat_available(int32_t player) const;
     const std::vector<Landing>& landings() const { return landings_; }
     const std::vector<ArrivalRec>& arrivals() const { return arrivals_; }
     const std::vector<PadState>& pads() const { return pads_; }

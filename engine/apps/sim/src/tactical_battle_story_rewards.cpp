@@ -65,7 +65,7 @@ bool TacticalBattle::reward_destroy_object(TacticalMode& mode, objects::TypeInde
 // 0 refuses the local player (code 1) before the checks request_retreat makes (participant, countdown, prevention).
 bool TacticalBattle::reward_force_retreat(int32_t player, int32_t local_player, bool* accepted) {
     if (accepted) *accepted = false;
-    if (finished_ || (retreat_side_ >= 0 && !retreat_complete_)) return false;
+    if (finished_ || (retreat_.side >= 0 && !retreat_.complete)) return false;
     const bool ok = player >= 0 && player != local_player && request_retreat(player);
     if (accepted) *accepted = ok;
     return true;

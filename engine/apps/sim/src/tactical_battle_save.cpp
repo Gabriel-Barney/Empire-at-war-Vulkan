@@ -126,9 +126,9 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
         x(l.anim_start, l.anim_count, l.anim_rate);  // r3g t01 (state version 16)
         x(l.targets, l.units);
     });
-    a(b.frame_, b.retreat_allowed_frame_, b.retreat_side_, b.retreat_done_frame_, b.retreat_complete_, b.finished_);
+    a(b.frame_, b.retreat_allowed_frame_, b.retreat_.side, b.retreat_.deadline, b.retreat_.complete, b.finished_);
     a(b.consumed_.hardpoints, b.consumed_.deaths, b.consumed_.survivors);  // #402 (state version 27)
-    a(b.land_retreat_list_);  // #84 (state version 24)
+    a(b.retreat_.land);  // #84 (state version 24)
     // victory monitor
     a(b.vm_declared_, b.vm_decl_.type, b.vm_decl_.player, b.vm_decl_.countdown, b.vm_decl_.silent, b.vm_countdown_, b.vm_hold_);
     a(b.vm_queue_, b.vm_tsw_seen_, b.vm_declared_frame_);
@@ -205,7 +205,8 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
     // [port] fleet cohesion per player (state version 13)
     for (auto& c : b.fleet_cohesion_) a(c);
     // the space retreat jump-out flight (state version 14)
-    a(b.rt_.state, b.rt_.counter, b.rt_.release, b.rt_.sound, b.rt_.wait, b.rt_.dir, b.rt_.list);
+    a(b.retreat_.flight.state, b.retreat_.flight.counter, b.retreat_.flight.release, b.retreat_.flight.sound,
+      b.retreat_.flight.wait, b.retreat_.flight.dir, b.retreat_.flight.list);
     // indigenous spawners and debris pieces (state version 14)
     a.seq(b.sp_spawners_, [](auto& x, auto& s) { x(s.id, s.state, s.next, s.spawned); });
     a.seq(b.sp_debris_, [](auto& x, auto& d) { x(d.id, d.particle, d.expiry, d.roll, d.pitch, d.yaw); });

@@ -1320,7 +1320,7 @@ void TacticalBattle::reinforce(TacticalMode& mode, SimRng& rng, bool force_empty
         // #84: the stand-in follows the Reinforce command's rule (reinforce_block): once a side has started a land retreat
         // (countdown or completed), its reserves do not deploy. The retreat list is taken at the request, so a unit
         // deployed during the countdown would only die at the completion.
-        if (!space_ && retreat_side_ == static_cast<int32_t>(side)) continue;
+        if (!space_ && retreat_.side == static_cast<int32_t>(side)) continue;
         bool first = true;
         for (uint32_t i = 0; i < parts_.size(); ++i) {
             Participant& p = parts_[i];
