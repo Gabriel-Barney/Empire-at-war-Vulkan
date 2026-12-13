@@ -1,21 +1,21 @@
 {
  "_doc": "AI-vs-AI outcome sweeps (ref4 t04): parity_harness.py outcome --scenario ID runs alamo_headless with args plus --seed s for s = 1..seeds and judges the share of seeds (outcome_sweep.py has the keys). Thresholds sit below the measured share so that one seed's battle moving is not a failure (docs/SIMULATION.md 'Parity tiers', 'Outcome tests over seeds'); a share falling under them is. Measured on dev 262a47b1 (2026-11-19, MSVC, workers 0). Change a threshold only with the new measurement and its reason in why, like a golden. The first five are ctests (engine/apps/CMakeLists.txt, alamo_headless_outcome_<id>, label slow).",
  "foc_space": {
-  "args": ["--skirmish-ai", "foc", "--ticks", "16000", "--workers", "0", "--quiet", "--expect-battle-end"],
+  "args": ["--skirmish-ai", "foc", "--ticks", "16000", "--workers", "0", "--quiet", "--outcome-crc", "--expect-battle-end"],
   "seeds": 16,
   "min_end_share": 0.5625,
   "end_frames": [3000, 15999],
   "why": "FoC space skirmish (_MP_SPACE_KUAT), Empire vs Rebel AI, must reach a decisive outcome (S7 t09). Re-baselined by cmb3 t07 (2026-11-20, default taken, Gabriel may reverse): the old 16/16 (6544-11129 frames, need 14) was measured while no shield regenerated in space (the port's base-power gate; retail has none, TACTICAL_COMBAT 3.7). With retail regeneration 11/16 end inside alamo_headless's [port] 14400-frame battle limit, 9278-12707 frames; the other five (seeds 2 5 10 13 16) end decisively at 15506-27437 frames when that limit is raised (3 Empire, 2 Rebel wins), so none stalls. 9 of 16 must."
  },
  "foc_station": {
-  "args": ["--skirmish-ai", "foc-station", "--ticks", "20000", "--workers", "0", "--quiet", "--expect-battle-end"],
+  "args": ["--skirmish-ai", "foc-station", "--ticks", "20000", "--workers", "0", "--quiet", "--outcome-crc", "--expect-battle-end"],
   "seeds": 12,
   "min_end_share": 0.5,
   "end_frames": [3000, 19999],
   "why": "An AI defender with a Level 2 station against a far larger fleet (t41 / t48): the battle ends, the defender does not retreat while its station stands (alamo_headless's own check), no Lua error outside retail's (the host refuses them in foc-station). Measured 9/12 end (seeds 5, 7, 12 slow sieges), 7705-12770 frames (Rebel, all destroyed); 6 of 12 must."
  },
  "foc_land_campaign": {
-  "args": ["--skirmish-ai", "foc-land-campaign", "--ticks", "20000", "--workers", "0", "--quiet", "--expect-battle-end",
+  "args": ["--skirmish-ai", "foc-land-campaign", "--ticks", "20000", "--workers", "0", "--quiet", "--outcome-crc", "--expect-battle-end",
            "--fail-on-lua-errors"],
   "seeds": 12,
   "min_end_share": 0.1667,
@@ -23,12 +23,12 @@
   "why": "The campaign-rules land invasion (Utapau) ends with a winner and proposes the Script_ land goals (alamo_headless's own check). Measured 9/12 end (8, 9, 11 reach the cap), 9138-13377 frames (Empire); 6 of 12 must. Ends as early as 2241 were seen (a1j, Rebel retreats), so the floor is 1500. Re-baselined by #709 (2026-12-06, default taken, Gabriel may reverse): the defender's start forces now stand at the Defending Forces markers (0x2a00b0 [H]) instead of one block of rows, so the battles run longer. Measured 5/12 end inside alamo_headless's [port] 14400-frame battle limit (1, 2, 3, 5, 7), 7465-13575 frames; the other seven (4, 6, 8-12) end decisively at 15647-26857 frames when that limit is raised (Empire, all destroyed), so none stalls (#1306: the free store and Is_Good_Against match retail). 4 of 12 must. Re-baselined by #444 (2026-12-07, issue run 2026-12-06c, recommended): the tactical goal passes now run in retail's function-set order and sort (0x6c8710 / 0x6c8970, 0x720eb0 [H]), which moves every battle. Measured 3/12 end inside the 14400-frame limit (2, 3, 7), 11965-13221 frames; with the limit raised to 36000, 1, 4, 5 and 8-12 end at 17236-28257 frames (Empire, all destroyed, or the Rebels all retreated for 9) and 6 is at the cap after the Rebels retreat, so none stalls. 2 of 12 must (one seed of slack below the 3 measured)."
  },
  "foc_land_full": {
-  "args": ["--skirmish-ai", "foc-land", "--ticks", "36000", "--workers", "0", "--quiet", "--fail-on-lua-errors"],
+  "args": ["--skirmish-ai", "foc-land", "--ticks", "36000", "--workers", "0", "--quiet", "--outcome-crc", "--fail-on-lua-errors"],
   "seeds": 6,
   "why": "FoC land skirmish (_MP_LAND_UTAPAU), Empire vs Rebel AI, the whole 36000 ticks with no Lua error outside retail's; no end needed (b0422, Gabriel 2026-11-15: AI against AI has no retail counterpart). Measured 0/6 end, one retail-documented Lua error (seed 5)."
  },
  "foc_land_empire_underworld": {
-  "args": ["--skirmish-ai", "foc-land", "--ai", "Empire,Underworld", "--ticks", "70000", "--workers", "0", "--quiet",
+  "args": ["--skirmish-ai", "foc-land", "--ai", "Empire,Underworld", "--ticks", "70000", "--workers", "0", "--quiet", "--outcome-crc",
            "--fail-on-lua-errors", "--report-fielded"],
   "seeds": 10,
   "fielded": [

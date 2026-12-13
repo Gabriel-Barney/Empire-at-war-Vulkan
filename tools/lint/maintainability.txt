@@ -9,8 +9,8 @@ lines engine/apps/game/app/app_screens.cpp 1773
 lines engine/apps/game/app/app_script.cpp 2913
 lines engine/apps/game/src/game_audio_host.cpp 2036
 lines engine/apps/game/src/game_session.cpp 1701
-lines engine/apps/headless/main.cpp 1515
-lines engine/apps/headless/skirmish_run.cpp 1603
+lines engine/apps/headless/main.cpp 1512
+lines engine/apps/headless/skirmish_run.cpp 1587
 lines engine/apps/sim/src/battle_ai.cpp 3225
 lines engine/apps/sim/src/battle_catalog.cpp 1665
 lines engine/apps/sim/src/campaign_battles.cpp 2144

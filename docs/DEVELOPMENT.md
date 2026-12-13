@@ -238,6 +238,27 @@ A known flaky, non-critical test can be quarantined in `tests\quarantine.txt`: t
 
 Tests write images and reports to `build\artifacts\<entry>\`, never to the source tree.
 
+### Local test parallelism
+
+On the 8-core, 16-thread development machine, use these defaults in the checkout's ignored
+`dev.local.cmd`. Reconfigure with `dev.cmd configure` after changing them, including in existing worktrees.
+
+```bat
+if not defined CTEST_PARALLEL_LEVEL set "CTEST_PARALLEL_LEVEL=8"
+if not defined ALAMO_RETAIL_JOBS set "ALAMO_RETAIL_JOBS=16"
+```
+
+`CTEST_PARALLEL_LEVEL` controls simultaneous tests. `dev.cmd suite retail` uses `ALAMO_RETAIL_JOBS` instead
+when set. At configure time the same positive integer limits the seed processes in each AI outcome test
+and its CTest processor reservation. The long Empire vs Underworld sweep can run all ten seeds at once.
+Shorter sweeps use up to four so one can run beside it. Without the override each sweep uses up to four.
+Use a smaller limit if other work competes for memory or CPU. Leave the machine-wide test slot count at one.
+
+Time `dev.cmd suite synthetic` and `dev.cmd suite retail` back to back on the same build. Include startup and retries.
+Check the two reports for the same tests, skips and failures, and the per-scenario reports under
+`build/engine/apps/outcome/` for the same seed results. Keep the optional XML archive available at configure
+time to include the limits tests. Queue time and compilation are separate from the test budget.
+
 ## Test slots
 
 `dev.cmd check`, `dev.cmd test` and `dev.cmd suite` take one of this machine's test slots while their tests run (`tools\test_slots.py`). With the default single slot, a second job started meanwhile, from this checkout or another and by any user, waits instead of running beside the first and timing out. It prints which job holds the slot (process id, command and folder), repeats that every minute, and starts when that job exits, even if the job crashed: a slot is a Windows file lock, released by the system when its process ends. Set `ALAMO_TEST_SLOTS` (for example in `dev.local.cmd`) to let more test runs share the machine. The slots live in `%ProgramData%\alamo-dev\test-slots\` (`ALAMO_TEST_SLOT_DIR` overrides it). `python -I tools\test_slots.py status` lists the slots and their holders. Builds do not take a slot.

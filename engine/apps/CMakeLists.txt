@@ -511,6 +511,10 @@ if(_alamo_sim)
     # Both synthetic runs write their data to the one %TEMP%\alamo_a1_skirmish_ai folder: never at the same time (ctest -j).
     set_tests_properties(alamo_headless_skirmish_trace PROPERTIES TIMEOUT 1200)
     set_tests_properties(alamo_headless_skirmish_trace alamo_headless_skirmish_ai_synthetic PROPERTIES RESOURCE_LOCK alamo_a1_skirmish_ai)
+    add_test(NAME alamo_headless_skirmish_outcome_crc
+             COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:alamo_headless>
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/headless/check_outcome_crc.cmake)
+    set_tests_properties(alamo_headless_skirmish_outcome_crc PROPERTIES TIMEOUT 120 RESOURCE_LOCK alamo_a1_skirmish_ai)
     # the running-plan re-test (TacticalAiConfig::plan_retest, on by default since skai t18) ends a running plan in the synthetic skirmish
     # (headless/check_plan_retest.cmake). Same %TEMP% data folder as the two runs above.
     add_test(NAME alamo_headless_skirmish_plan_retest
@@ -563,13 +567,34 @@ if(_alamo_sim)
     # foc_land_empire_underworld also checks, with --report-fielded, that Empire walkers and Destroyer droids
     # are fielded and walk in enough seeds (the pinned seed2 / seed4 tests of bkm2 checked only the end).
     if(ALAMO_PYTHON)
+      # The longest sweep can run all ten seeds together. Keep shorter sweeps
+      # small so CTest can fit one alongside it on a 16-thread machine.
+      set(_retail_jobs "$ENV{ALAMO_RETAIL_JOBS}")
+      if(_retail_jobs STREQUAL "")
+        set(_retail_jobs 4)
+      elseif(NOT _retail_jobs MATCHES "^[1-9][0-9]*$")
+        message(FATAL_ERROR "ALAMO_RETAIL_JOBS must be a positive integer")
+      endif()
+      set(_scenarios "${CMAKE_SOURCE_DIR}/tools/parity/outcomes.json")
+      set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_scenarios}")
+      file(READ "${_scenarios}" _outcomes)
       foreach(_oc foc_space foc_station foc_land_campaign foc_land_full foc_land_empire_underworld)
+        string(JSON _jobs GET "${_outcomes}" ${_oc} seeds)
+        if(NOT _oc STREQUAL "foc_land_empire_underworld" AND _jobs GREATER 4)
+          set(_jobs 4)
+        endif()
+        if(_jobs GREATER _retail_jobs)
+          set(_jobs ${_retail_jobs})
+        endif()
         add_test(NAME alamo_headless_outcome_${_oc}
                  COMMAND ${ALAMO_PYTHON} -I ${CMAKE_SOURCE_DIR}/tools/parity/parity_harness.py outcome --scenario ${_oc}
-                         --port-exe $<TARGET_FILE:alamo_headless> --jobs 4 --out ${CMAKE_CURRENT_BINARY_DIR}/outcome)
-        set_tests_properties(alamo_headless_outcome_${_oc} PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 PROCESSORS 4)
+                         --port-exe $<TARGET_FILE:alamo_headless> --jobs ${_jobs} --out ${CMAKE_CURRENT_BINARY_DIR}/outcome)
+        set_tests_properties(alamo_headless_outcome_${_oc} PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77 PROCESSORS ${_jobs})
         alamo_label_slow(alamo_headless_outcome_${_oc})
       endforeach()
+      set_tests_properties(alamo_headless_outcome_foc_land_empire_underworld PROPERTIES COST 540)
+      set_tests_properties(alamo_headless_outcome_foc_land_full PROPERTIES COST 160)
+      set_tests_properties(alamo_headless_outcome_foc_land_campaign PROPERTIES COST 65)
     endif()
   endif()
   # --- end A1 ---

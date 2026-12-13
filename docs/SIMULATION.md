@@ -331,7 +331,10 @@ Every system registered with the CRC registry hashes its state per captured tick
 `SimHost::set_crc_cadence(every, ring)` / `set_default_crc_cadence` / `capture_crc_now()`. Only which ticks are hashed
 changes, never the sim.
 
-- `every` = 1 (headless, tests, `--crc-out`): every tick.
+- `every` = 1 (headless and tests by default, `--crc-out`): every tick.
+- The five skirmish outcome sweeps use `--outcome-crc` to hash every 64 ticks and capture the final tick even
+  when a battle ends early. They judge all seeds and only report the final CRC. `--check-workers`, `--golden`
+  and `--crc-out` retain every-tick capture even with this flag.
 - `every` > 1: the initial state, ticks with `tick % every == 0`, and on-demand captures (a written save, a benchmark's end,
   before a compare); the log is a checkpoint log. `alamo_game` uses 64 with a 4096-record ring in live play, a benchmark scenario's
   fingerprint cadence when it has one, and 64 for other benchmark modes.

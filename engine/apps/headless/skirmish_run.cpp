@@ -926,6 +926,9 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
         const sim::SessionResult sr = sim::assemble_session(parts, in, so, hooks, &d);
         if (!sr.ok()) return false;
         sim::SimHost& host = *host_holder;
+        // Outcome sweeps only print the final CRC. Comparisons and saved logs still need every tick.
+        const bool outcome_crc = opt.outcome_crc && !opt.check_workers && opt.golden.empty() && opt.crc_out.empty();
+        if (outcome_crc) host.set_crc_cadence(64);
         sim::CampaignBattles& battles = *battles_holder;
         galactic::GalacticSim* gs = sr.gs;
         bool invaded = !s.land;
@@ -963,11 +966,6 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
         uint64_t t = 0;
         uint64_t orders = 0, rejected = 0;
         size_t decisions = 0, lua_errors = 0;
-        unsigned long prebuilt = 0, pads = 0, structures = 0, shots = 0;
-        double start_off[2] = {-1.0, -1.0};
-        unsigned long attack_reissues = 0, attack_stops = 0, attack_skips = 0;
-        unsigned long auto_pushes = 0, auto_pops = 0, guard_repaths = 0, guard_rechecks = 0, guard_unseen = 0, guard_drops = 0;
-        unsigned long step10 = 0;
         std::vector<std::string> error_list;
         auto take_counts = [&](const sim::BattleAi& a) {  // #636: BattleAi::world_counts (the lane's copy with it on)
             sim::BattleAi::WorldCounts c = a.world_counts();
@@ -1024,6 +1022,8 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
         };
         for (; t < max_ticks; ++t) {
             host.tick_once();
+            const bool finished = battles.battles_fought() > 0 && !battles.battle() && host.modes().depth() == 1;
+            if (outcome_crc && (finished || t + 1 == max_ticks)) host.capture_crc_now();
             if (!credits_set && battles.battle()) {  // skai: the skirmish starts at MP_Default_Credits (the scaffold galaxy's
                 credits_set = true;                  // first tick paid it income before the battle was pushed)
                 for (int32_t p = 0; p < 2; ++p) gs->add_credits(p, s.setup.players[static_cast<size_t>(p)].credits - gs->credits(p), false);
@@ -1055,25 +1055,25 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
                                 f.y = pos.y;
                             }
                     }
-                prebuilt = bs.skirmish_prebuilt;
-                pads = bs.skirmish_pads;
-                structures = bs.pad_builds;
-                shots = static_cast<unsigned long>(bs.shots);
-                attack_reissues = bs.attack_reissues;
-                attack_stops = bs.attack_land_stops;
-                attack_skips = bs.attack_reissue_skips;
-                auto_pushes = bs.land_auto_pushes;
-                auto_pops = bs.land_auto_pops;
-                step10 = bs.land_step10_pushes;
-                guard_repaths = bs.guard_repaths;
-                guard_rechecks = bs.guard_rechecks;
-                guard_unseen = bs.guard_unseen_plans;
-                guard_drops = bs.guard_unseen_drops;
+                out.prebuilt = bs.skirmish_prebuilt;
+                out.pads = bs.skirmish_pads;
+                out.structures = bs.pad_builds;
+                out.shots = static_cast<unsigned long>(bs.shots);
+                out.attack_reissues = bs.attack_reissues;
+                out.attack_stops = bs.attack_land_stops;
+                out.attack_skips = bs.attack_reissue_skips;
+                out.auto_pushes = bs.land_auto_pushes;
+                out.auto_pops = bs.land_auto_pops;
+                out.step10 = bs.land_step10_pushes;
+                out.guard_repaths = bs.guard_repaths;
+                out.guard_rechecks = bs.guard_rechecks;
+                out.guard_unseen = bs.guard_unseen_plans;
+                out.guard_drops = bs.guard_unseen_drops;
                 for (int sd = 0; sd < 2; ++sd)
                     if (bs.skirmish_marked[sd] && bs.start_placed[sd]) {
                         const double dx = static_cast<double>(bs.first_start[sd].x) - static_cast<double>(bs.skirmish_marker[sd].x);
                         const double dy = static_cast<double>(bs.first_start[sd].y) - static_cast<double>(bs.skirmish_marker[sd].y);
-                        start_off[sd] = std::sqrt(dx * dx + dy * dy);
+                        out.start_off[sd] = std::sqrt(dx * dx + dy * dy);
                     }
                 if (!ai_log.empty())
                     if (sim::TacticalMode* tmode = host.tactical()) {
@@ -1199,7 +1199,7 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
                         trace.sample(*tmode, *tb, *gs, ts);
                     }
             }
-            if (battles.battles_fought() > 0 && !battles.battle() && host.modes().depth() == 1) {
+            if (finished) {
                 ++t;
                 break;
             }
@@ -1228,22 +1228,6 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
         out.text = buf;
         out.lua_errors = lua_errors;
         out.orders = orders;
-        out.prebuilt = prebuilt;
-        out.attack_reissues = attack_reissues;
-        out.attack_stops = attack_stops;
-        out.attack_skips = attack_skips;
-        out.auto_pushes = auto_pushes;
-        out.auto_pops = auto_pops;
-        out.step10 = step10;
-        out.guard_repaths = guard_repaths;
-        out.guard_rechecks = guard_rechecks;
-        out.guard_unseen = guard_unseen;
-        out.guard_drops = guard_drops;
-        out.start_off[0] = start_off[0];
-        out.start_off[1] = start_off[1];
-        out.pads = pads;
-        out.structures = structures;
-        out.shots = shots;
         if (opt.report_fielded) {  // "  fielded p<slot> <faction> <TYPE> x<count> walked <distance>", type name order
             std::map<std::pair<int32_t, std::string>, std::pair<uint32_t, double>> by_type;
             for (const auto& [id, f] : fielded) {
