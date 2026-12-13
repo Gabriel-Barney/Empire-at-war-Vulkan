@@ -52,7 +52,7 @@
 #include "alamo/game/radar_feed.hpp"
 #include "alamo/game/save_games.hpp"
 #include "alamo/game/sim_gate.hpp"
-#include "alamo/game/story_camera.hpp"
+#include "alamo/game/story_overlay.hpp"
 #include "alamo/game/story_present.hpp"
 #include "alamo/game/story_playback.hpp"
 #include "alamo/game/story_ui.hpp"
@@ -275,7 +275,7 @@ private:
     bool cinematic_camera(ui::CameraParams& cp);  // the shot's camera over the RTS params; false when no shot runs
     bool cinematic_hides_hud() const { return cine_.shot.active() || cine_.cam.active() || cine_.entry_left > 0.0 || story_hides_hud(); }
     // The cursor is hidden unless the attract demo runs; [port] a GUI dialog with the focus (pause menu) shows it again.
-    bool cinematic_hides_cursor() const { return (cine_.shot.active() || cine_.cam.active() || cine_.entry_left > 0.0 || story_cam_.active() || story_lua_mode_ || session_ui_.presenter.cinematic_mode()) && !demo_session() && !ui_.gui.has_focus(); }
+    bool cinematic_hides_cursor() const { return (cine_.shot.active() || cine_.cam.active() || cine_.entry_left > 0.0 || story_.camera().active() || story_.lua_mode() || session_ui_.presenter.cinematic_mode()) && !demo_session() && !ui_.gui.has_focus(); }
     // #1105: the bars, then the story text column over them while they are up (game::story_text_over_letterbox).
     void draw_letterbox(ui::HudDrawList& dl, const ui::HudCanvas& canvas, uint32_t w, uint32_t h);
     float letterbox_level() const;  // the bars' level now: the TSW shot's or the story overlay's, the higher
@@ -301,10 +301,8 @@ private:
     const render::SnapshotObject* drawn_object(objects::ObjectId id, ObjectFrame* frame) const;
     ui::Vec3 shot_half_extents(objects::TypeIndex type);  // the shots' E: model box, else the drawn radius, else 200
     float shot_z_adjust(objects::TypeIndex type) const;         // Ranged_Target_Z_Adjust (type +0x4dc), default 6.0
-    // story t13 (story_ui.hpp LinkedBattleOverlay): a story-linked battle's P11 input block; begun by begin_battle, stepped
-    // by linked_ui_step, cleared by end_battle.
-    LinkedBattleOverlay linked_ui_;
-    void linked_ui_step();
+    game::StoryOverlay story_;
+    std::optional<game::StoryOverlay::Link> story_link();
     SessionPresentation session_ui_;
     std::unique_ptr<GameSession> session_;
     commands::CommandRecording recording_;
@@ -703,45 +701,15 @@ private:
     bool story_container_position(std::string_view type, ui::Vec3& out) const;
     bool story_object_position(int32_t object, ui::Vec3& out) const;
     std::set<int32_t> story_flashed_;  // components whose runtime flash the presenter set
-    // ui2 t03 / t04 / t05 (app_story_camera.cpp): the script's fade, bars, cinematic camera and RTS camera moves.
-    ScreenFade story_fade_;
-    ScreenLetterbox story_box_;
-    ScriptCamera story_cam_;
-    bool story_lua_mode_ = false;  // Start_Cinematic_Mode .. End_Cinematic_Mode
-    struct ScriptMoves {
-        bool scroll = false, follow_on_arrival = false, following = false, rotate = false;
-        ui::Vec3 target;
-        int32_t follow_object = -1;
-        float yaw0 = 0.0f, dyaw = 0.0f;
-        double t0 = 0.0, duration = 0.0;
-    } story_moves_;
-    OverlayClock story_clock_;          // #998: the bars / scroll / rotation clock (stands still under a modal dialog)
-    RewardScroll story_reward_scroll_;  // #998: SCROLL_CAMERA's move
+    game::StoryOverlay::Scene story_scene();
     double story_game_seconds() const;
-    void story_script_event(const lua::PresentationEvent& e);
     // mcx6 t05 (app_session.cpp; script_cinematics.hpp): the story script's cinematic object calls of the running battle ->
     // GameSession::script_cinematics (hides) and the audio host (arrival / engine fly-by sounds); reset per battle.
     void script_cinematic_event(const lua::PresentationEvent& e);
     void script_cinematic_frame();
     const void* cine_battle_ = nullptr;
     uint32_t cine_frame_ = 0;
-    void story_script_mode_check();
-    void story_script_frame();
-    // #1014: the fade and bars in the "game" chunk; a loaded game's bytes wait for the mode check on the screen the save
-    // comes back to (the battle for a save taken in one, else the galactic map).
-    void story_overlay_write(ByteWriter& w) const;
-    void story_overlay_restore(const std::vector<uint8_t>& bytes);
-    std::optional<std::vector<uint8_t>> story_overlay_pending_;
-    Screen story_overlay_screen_ = Screen::Galactic;
-    // Play_Lightning_Effect bolts (battle frames, 30 per second) and the Enable_Fog / Enable_Distance_Fog switches.
-    struct StoryLightning {
-        std::string name;
-        ui::Vec3 start, end;
-        uint32_t from = 0, to = 0;
-    };
-    std::vector<StoryLightning> story_lightning_;
-    bool story_fog_master_ = true, story_fog_distance_ = true;
-    void story_camera_commands();
+    void story_camera_commands(const game::StoryOverlay::Scene& scene);
     void build_story_fade(ui::HudDrawList& dl, const ui::HudCanvas& canvas, uint32_t w, uint32_t h) const;
     uint32_t story_frame() const;
     bool story_object_frame(int32_t id, ObjectFrame& out) const;

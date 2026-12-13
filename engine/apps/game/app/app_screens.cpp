@@ -1069,7 +1069,7 @@ bool App::story_controls_locked() const {
 // story-linked battle's start, its P11 (0x52d10). Not the LOCK_CONTROLS reward, which is another byte (0x140b30392).
 bool App::story_keys_swallowed() const {
     if (ui_.gui.has_focus()) return false;
-    if (linked_ui_.input_held()) return true;
+    if (story_.linked().input_held()) return true;
 #ifdef ALAMO_SIM_HAVE_STORY
     if (sim::StorySession* story = session_ ? session_->host().story() : nullptr)
         if (const lua::PresentationLog* log = story->presentation()) return log->state().controls_locked;

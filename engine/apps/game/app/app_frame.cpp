@@ -57,7 +57,7 @@ bool App::render_frame() {
         in.battle = screen() == Screen::Battle;
         in.space = bview_.space();
         in.list_open = ui_.tactical_hud.reinforce_list_open();
-        in.selection_visible = in.battle && !cinematic_hides_hud() && !linked_ui_.input_blocked();
+        in.selection_visible = in.battle && !cinematic_hides_hud() && !story_.linked().input_blocked();
         if (in.selection_visible) {
             in.circles = ui_.tactical_hud.selection_blobs();
             in.selection = synced_selection();
@@ -616,7 +616,7 @@ void App::frame() {
         // during click-to-place picks (reinforcements, beacons, strikes) so players can orbit while choosing a drop point
         // without accidentally dropping or cancelling (chord promotion suppresses both buttons' clicks).
         hooks.chord_orbit_enabled = bview_.active() && bview_.camera().tactical360() && bview_.camera().tuning().chord_orbit &&
-                                    !paused_ && !ui_.gui.has_focus() && !cinematic_hides_hud() && !linked_ui_.input_blocked() &&
+                                    !paused_ && !ui_.gui.has_focus() && !cinematic_hides_hud() && !story_.linked().input_blocked() &&
                                     !session_ui_.presenter.controls_locked();
         hooks.chord_first_eligible = [this](ui::Button b) { return !input_.button(b).in_double_press; };
     }
@@ -712,42 +712,50 @@ void App::frame() {
     win_.set_cursor_locked(want_cursor_lock);
     // 3. Sim, then the story's presentation ops (movies, audio) of the ticks just run; Lua movies advance.
     session_ui_.transition.start_pending(*this);  // the load screen is already up
-    story_script_mode_check();  // before the sim and the Lua ops of this frame (a new mode's first calls must survive)
-    {
-        const auto sim0 = Clock::now();
-        step_sim();
-        ft_.sim = static_cast<float>(ms_since(sim0));
-    }
-    cinematic_step();  // shot clock from the tactical frame, timer end, letterbox slide
-    if (screen() == Screen::Menu && demo_session()) {  // OI host: the attract demo's camera; a finished demo battle restarts
-        if (session_->skirmish_over() && !start_attract_map()) stop_attract();
-        else demo_camera();
-    }
-    lua_presentation();
-    linked_ui_step();  // after this frame's Lua ops
-    hologram_step();  // #331 the corruption talking head (External Hologram), every galactic frame, story or not
-    story_reward_step();  // L1/S4 wave 1: START_MOVIE / MULTIMEDIA reward media
-    story_script_frame();  // the script's bars / camera moves / camera rewards, mode-change reset
-    if (screen() == Screen::Galactic && session_) galactic_screens();
-    if (bench_active()) bench_autopilot();  // BM2a: battle prompts, load screens, battle-end and story dialogs, movies
-    if (screen() != Screen::Movie) {
-        if (full_movie_.playing() && !full_movie_.update(dt_, gpu_.hud, kMoviePage)) {
-            if (credits_movie_ && full_movie_.name() == "Credits") {  // #426: the looped Credits movie failed mid-roll
-                credits_movie_ = false;
-                credits_.set_black_backdrop(true);
-            } else {
-                session_ui_.story_ui.movie_done(full_movie_.name());  // L1/S4 wave 1: STORY_MOVIE_DONE (an in-game full-screen movie ended)
+    game::StoryOverlay::Frame story_frame_ops;
+    story_frame_ops.simulation = [this] {
+        {
+            const auto sim0 = Clock::now();
+            step_sim();
+            ft_.sim = static_cast<float>(ms_since(sim0));
+        }
+        cinematic_step();  // shot clock from the tactical frame, timer end, letterbox slide
+        if (screen() == Screen::Menu && demo_session()) {  // OI host: the attract demo's camera; a finished demo battle restarts
+            if (session_->skirmish_over() && !start_attract_map()) stop_attract();
+            else demo_camera();
+        }
+    };
+    story_frame_ops.presentation = [this] { lua_presentation(); };
+    story_frame_ops.linked = [this] { return story_link(); };
+    story_frame_ops.rewards = [this] {
+        hologram_step();  // #331 the corruption talking head, every galactic frame
+        story_reward_step();
+    };
+    story_frame_ops.scene = [this] { return story_scene(); };
+    story_frame_ops.movies = [this] {
+        if (screen() == Screen::Galactic && session_) galactic_screens();
+        if (bench_active()) bench_autopilot();  // BM2a: battle prompts, load screens, battle-end and story dialogs, movies
+        if (screen() != Screen::Movie) {
+            if (full_movie_.playing() && !full_movie_.update(dt_, gpu_.hud, kMoviePage)) {
+                if (credits_movie_ && full_movie_.name() == "Credits") {  // #426: the looped Credits movie failed mid-roll
+                    credits_movie_ = false;
+                    credits_.set_black_backdrop(true);
+                } else {
+                    session_ui_.story_ui.movie_done(full_movie_.name());  // L1/S4 wave 1: STORY_MOVIE_DONE (an in-game full-screen movie ended)
+                }
+                full_movie_.stop(audio_);
+                next_end_movie();  // #725 the campaign-end chain goes on
             }
-            full_movie_.stop(audio_);
-            next_end_movie();  // #725 the campaign-end chain goes on
+            if (advisor_movie_.playing()) {
+                const uint16_t page = story_movie_ && story_page_ >= 0 ? static_cast<uint16_t>(story_page_) : kAdvisorPage;
+                advisor_movie_.update(dt_, gpu_.hud, page);
+                if (page != kAdvisorPage && advisor_movie_.has_frame()) ui_.pages.set_loaded(page, advisor_movie_.width(), advisor_movie_.height());
+            }
         }
-        if (advisor_movie_.playing()) {
-            const uint16_t page = story_movie_ && story_page_ >= 0 ? static_cast<uint16_t>(story_page_) : kAdvisorPage;
-            advisor_movie_.update(dt_, gpu_.hud, page);
-            if (page != kAdvisorPage && advisor_movie_.has_frame()) ui_.pages.set_loaded(page, advisor_movie_.width(), advisor_movie_.height());
-        }
-    }
-    story_ui_step();  // L1/S4 wave 1: this frame's UI notifications for the story
+    };
+    story_frame_ops.notifications = [this] { story_ui_step(); };
+    story_.step({now_s_, ui_.gui.has_focus(), static_cast<StoryPlayback::Screen>(screen()), battles_seen_, session_.get()},
+                session_ui_.playback, session_ui_.presenter, session_ui_.transition, story_frame_ops);
     // 4. Render, 5. audio (listener from the camera).
     if (screen() == Screen::Quit) return;
     // BM2a: a PNG of every Nth counted frame (named by its index; an unsettled frame is drawn again under the same name).

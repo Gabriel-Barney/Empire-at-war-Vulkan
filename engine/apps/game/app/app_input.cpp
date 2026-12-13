@@ -1076,7 +1076,7 @@ void App::battle_input() {
         };
     // story t13 (legacy docs/re/UI.md §4, flag 0x140a28c91): while a linked battle's P11 input block holds the world gets no mouse input -
     // no drop point, no targeted pick, no selection / orders. The HUD, the camera and the keys are not blocked.
-    const bool world_blocked = linked_ui_.input_blocked();
+    const bool world_blocked = story_.linked().input_blocked();
     // Esc ends a reinforcement / bombing-run / beacon pick (the pause menu does not open then: app_frame.cpp).
     if (input_.key_pressed(ui::vk::kEscape) && routed_.keys_to_world) cancel_picks();
     std::optional<sim::LiveBattleReadView> pick_view;
