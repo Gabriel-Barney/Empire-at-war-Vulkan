@@ -171,12 +171,12 @@ void TacticalBattle::imposing_presence(objects::ObjectStore& store, const std::v
     // the moving gate stops. No draws; the order of the writes does not change the result.
     // [port] R is a battle unit (the gates read the unit tables); the tree's other objects with IDLE get no record.
     const GameMode* gm = hooks_ ? hooks_->anim_mode() : nullptr;
-    if (!anim_ || !gm || &gm->primary() != &store || !tick_.mode || &tick_.mode->primary() != &store) return;
+    if (!anim_ || !gm || &gm->primary() != &store || !services_.tick.mode || &services_.tick.mode->primary() != &store) return;
     const float fr = static_cast<float>(anim::kSimTicksPerSecond) * cfg_.presence_relaxation_seconds;  // #365: GameConstants when set
     const int32_t frames = fr >= 1.0f ? (fr < 1.0e9f ? static_cast<int32_t>(fr) : 1000000000) : 0;  // frame-cast-ok: range-guarded above
     if (frames < 1) return;
     anim::AnimBehaviors& beh = anim_->behaviors(*gm);
-    const tactical::SpatialTree& tree = tick_.mode->trees().all();  // GOM +0xd8
+    const tactical::SpatialTree& tree = services_.tick.mode->trees().all();  // GOM +0xd8
     tactical::QueryContext& ctx = presence_query_;
     const uint32_t mf = store.mode_frame();
     const objects::BehaviorTypeId kImposingPresence = 0x40;
@@ -1377,7 +1377,7 @@ void TacticalBattle::combat_sync(const objects::ObjectStore& store) {
             }
         }
     };
-    if (tick_.pf && n >= svc_parallel_min_) (*tick_.pf)(n, kSvcParallelGrain, body);
+    if (services_.tick.pf && n >= services_.parallel_min) (*services_.tick.pf)(n, kSvcParallelGrain, body);
     else body(0, n);
     for (uint32_t i = 0; i < n; ++i)
         if (swapped_back[i]) records_.ability_finished_.push_back(units_[i].id);
@@ -1400,7 +1400,7 @@ void TacticalBattle::late_swap_back_signals() {
             combat_->set_flag(u.id, tc::kUnitWeaponsSuspended, false);
         }
     };
-    if (tick_.pf && n >= svc_parallel_min_) (*tick_.pf)(n, kSvcParallelGrain, body);
+    if (services_.tick.pf && n >= services_.parallel_min) (*services_.tick.pf)(n, kSvcParallelGrain, body);
     else body(0, n);
     for (uint32_t i = 0; i < n; ++i)
         if (back[i]) records_.ability_finished_.push_back(units_[i].id);

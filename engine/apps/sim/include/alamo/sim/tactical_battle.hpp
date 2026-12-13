@@ -106,6 +106,7 @@
 #include "alamo/sim/battle_capture.hpp"
 #include "alamo/sim/battle_clash.hpp"
 #include "alamo/sim/battle_avoidance.hpp"
+#include "alamo/sim/battle_services.hpp"
 #include "alamo/sim/battle_config.hpp"
 #include "alamo/sim/battle_fog.hpp"
 #include "alamo/sim/battle_victory.hpp"
@@ -1802,7 +1803,7 @@ private:
     RetreatObstacle retreat_obstacle(int32_t player) const;
     float retreat_duration(int32_t player) const;
     bool retreat_flight(uint8_t side, bool starting);
-    void remove_retreating(uint8_t side) { remove_retreating(*tick_.mode, side); }
+    void remove_retreating(uint8_t side) { remove_retreating(*services_.tick.mode, side); }
     void remove_retreating(TacticalMode& mode, uint8_t side);
     RetreatCountdown retreat_;
     bool rt_begin_flight(TacticalMode& mode, uint8_t side);  // countdown end: false = no flight (complete at once)
@@ -3211,34 +3212,21 @@ private:
     // debug write check never change results when the declarations are right (the checks prove them); both come from
     // BattleConfig::settings (BattleSettings), the run mode can be changed later (tests).
 public:
-    void set_service_mode(tactical::services::RunMode m) { svc_mode_ = m; }
+    void set_service_mode(tactical::services::RunMode m) { services_.mode = m; }
     void set_service_check(bool on);
     uint64_t service_violations() const;
     static uint64_t service_violations_total();  // every battle of the process (tests)
-    const tactical::services::ServiceGraph* service_graph() const { return svc_graph_.get(); }
+    const tactical::services::ServiceGraph* service_graph() const { return services_.graph.get(); }
 
 private:
     static constexpr uint32_t kSvcParallelGrain = 64;  // units per chunk of a per-unit service loop (wall clock only)
     void build_service_graph();
     uint64_t service_digest(uint32_t component) const;
-    struct TickContext {
-        TacticalMode* mode = nullptr;
-        SimRng* rng = nullptr;
-        const ParallelFor* pf = nullptr;
-        double sim_time = 0.0;
-        uint64_t global_frame = 0;
-    };
-    TickContext tick_{};
-    std::unique_ptr<tactical::services::ServiceGraph> svc_graph_;
-    const TacticalBattle* svc_owner_ = nullptr;  // the graph's lambdas capture this; rebuilt if the object moved
-    // from BattleConfig::settings (cfg_ is initialised first)
-    tactical::services::RunMode svc_mode_ = cfg_.settings.mode;
-    uint32_t svc_parallel_min_ = cfg_.settings.parallel_min;
-    uint32_t svc_streams_ = cfg_.settings.streams;  // services on counter-based streams (bit per StreamId)
+    using TickContext = BattleServices::TickContext;
+    BattleServices services_{cfg_.settings};
     // #128: the draws of service `stream` for `entity` this tick: its counter-based stream (stream_rng(session_seed, frame,
     // stream, entity)) in `own` when that service's bit is on, else the synced `rng`. `stream` is a StreamId value.
     SimRng& svc_rng(uint32_t stream, uint64_t entity, SimRng& rng, SimRng& own) const;
-    std::unique_ptr<tactical::services::Checker> svc_check_;
     // --- end SP5 ---
 public:
     // ---- #817 (architecture roadmap #794, phase A3): the tactical AI host's interface ----

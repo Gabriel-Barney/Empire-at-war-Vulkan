@@ -702,7 +702,7 @@ void TacticalBattle::l1_weapons(TacticalMode& mode, SimRng& rng) {
     l1_sw_.prune([&st](tc::ObjectId id) { return st.alive(st.find(id)); });
     // #128: with the Weapons stream on, each pack's TSW draws come from its own stream (keyed by the pack id; the
     // bombardment records use keys above 2^32, so the two never share a stream).
-    if (svc_streams_ & (1u << static_cast<uint32_t>(tactical::services::StreamId::Weapons))) {
+    if (services_.uses_stream(static_cast<uint32_t>(tactical::services::StreamId::Weapons))) {
         const ta::SpecialWeaponSystem::StreamOf own = [this](tc::ObjectId pack) {
             return tactical::services::stream_rng(cfg_.session_seed, frame_, tactical::services::StreamId::Weapons,
                                                   static_cast<uint64_t>(static_cast<uint32_t>(pack)));

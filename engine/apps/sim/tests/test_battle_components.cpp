@@ -6,6 +6,7 @@
 #include "alamo/sim/battle_capture.hpp"
 #include "alamo/sim/battle_clash.hpp"
 #include "alamo/sim/battle_avoidance.hpp"
+#include "alamo/sim/battle_services.hpp"
 #include "alamo/test/support.hpp"
 
 namespace {
@@ -109,6 +110,15 @@ void avoidance() {
     CHECK(state.members.empty() && state.types[1] == 2 && state.types[3] == -1);
 }
 
+void services() {
+    alamo::sim::BattleSettings settings;
+    settings.parallel_min = 13;
+    settings.streams = 4;
+    alamo::sim::BattleServices state(settings);
+    CHECK(state.parallel_min == 13);
+    CHECK(state.uses_stream(2) && !state.uses_stream(1));
+}
+
 }  // namespace
 
 int main() {
@@ -118,5 +128,6 @@ int main() {
     capture();
     clash();
     avoidance();
+    services();
     return alamo::test::report("alamo_sim_battle_component_tests");
 }

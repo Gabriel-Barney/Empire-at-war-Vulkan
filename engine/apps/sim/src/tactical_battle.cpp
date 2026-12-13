@@ -1456,7 +1456,7 @@ void TacticalBattle::refresh_script_control() {
             script_ctl_[i] = c;
         }
     };
-    if (tick_.pf && n >= svc_parallel_min_) (*tick_.pf)(static_cast<uint32_t>(n), kSvcParallelGrain, body);
+    if (services_.tick.pf && n >= services_.parallel_min) (*services_.tick.pf)(static_cast<uint32_t>(n), kSvcParallelGrain, body);
     else body(0, static_cast<uint32_t>(n));
 }
 

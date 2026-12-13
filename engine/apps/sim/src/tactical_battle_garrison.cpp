@@ -672,7 +672,7 @@ void TacticalBattle::s4_tick(TacticalMode& mode, SimRng& rng) {
             inf.push_back({u.id, owner, store.position(u.h)});
         }
         capture_.points->service(frame_, inf);
-        bt_capture_anims(rng, tick_.global_frame);
+        bt_capture_anims(rng, services_.tick.global_frame);
         s4_apply(mode);
     }
     // 4. Cash points (CASH_POINT service 0x621370, every frame). Influencers: live, non-retreated, non-garrisoned

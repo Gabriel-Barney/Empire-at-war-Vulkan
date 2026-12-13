@@ -270,13 +270,13 @@
     REBUILT(hg_land_bones_, "made by setup() from the battle inputs, the same on a rebuild") \
     REBUILT(hg_host_, "#822: the hangar_rules() host adapter, made by the constructor") \
     SAVED(engine_loops_, part, "unhashed: follow-up candidate (#797): engine loop / holster state") \
-    DERIVED(tick_, "the tick context; read_part resumes it (resume_tick_context)") \
-    DERIVED(svc_graph_, "built on the first tick") \
-    DERIVED(svc_owner_, "built on the first tick") \
-    REBUILT(svc_mode_, "set by the host that starts the battle, the same on a rebuild") \
-    REBUILT(svc_parallel_min_, "set by the host that starts the battle, the same on a rebuild") \
-    REBUILT(svc_streams_, "set by the host that starts the battle, the same on a rebuild") \
-    DERIVED(svc_check_, "made with the graph")
+    DERIVED(services_.tick, "the tick context; read_part resumes it (resume_tick_context)") \
+    DERIVED(services_.graph, "built on the first tick") \
+    DERIVED(services_.owner, "built on the first tick") \
+    REBUILT(services_.mode, "set by the host that starts the battle, the same on a rebuild") \
+    REBUILT(services_.parallel_min, "set by the host that starts the battle, the same on a rebuild") \
+    REBUILT(services_.streams, "set by the host that starts the battle, the same on a rebuild") \
+    DERIVED(services_.checker, "made with the graph")
 
 #ifdef ALAMO_SIM_HAVE_ANIM
 #define ALAMO_TACTICAL_BATTLE_LEDGER_ANIM(SAVED, REBUILT, DERIVED) DERIVED(own_clone_models_, "made on first use")
