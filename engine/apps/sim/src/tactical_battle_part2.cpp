@@ -555,7 +555,7 @@ cmd::RejectReason TacticalBattle::order_reinforce(TacticalMode& mode, uint8_t pl
     // victory monitor (mode +0x28, VictoryMonitorClass) has declared a winner (+0x20, set with the countdown by 0x343b90),
     // so a human or AI Reinforce during the victory countdown is refused. A script drop (Reinforce_Unit 0x6a0400) is not
     // an event and has no such gate.
-    if (vm_declared_ && !script) return R::NotAllowed;
+    if (victory_.declared && !script) return R::NotAllowed;
     if (!std::isfinite(x) || !std::isfinite(y)) return R::InvalidPosition;
     for (uint32_t i = 0; i < parts_.size(); ++i) {
         Participant& p = parts_[i];

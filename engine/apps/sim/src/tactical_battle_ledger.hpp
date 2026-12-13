@@ -21,7 +21,7 @@
 //     64-tick checkpoint gives the checkpoint CRCs and lookup answers of a run that never stopped.
 // Registered components (BATTLE_COMPONENTS in check_battle_ledger.py) list their fields instead of the whole
 // struct so the runtime probe checks each field range independently. Other records (Landing, AttackBlock,
-// result_, stats_, vm_decl_) and module saves still rely on the save-and-continue fixtures for their internals.
+// result_, stats_, victory_.declaration) and module saves still rely on the save-and-continue fixtures for their internals.
 // Order: the declaration order in tactical_battle.hpp. Members declared under an #ifdef have their own list below.
 // Included only by tactical_battle_save.cpp.
 #pragma once
@@ -137,32 +137,32 @@
     SAVED(placed_, state, hashed) \
     SAVED(frame_, state, hashed) \
     SAVED(retreat_allowed_frame_, state, "unhashed: follow-up candidate (#797): the frame retreat is allowed from") \
-    SAVED(vm_declared_, state, hashed) \
-    SAVED(vm_decl_, state, hashed) \
-    SAVED(vm_countdown_, state, hashed) \
-    SAVED(vm_hold_, state, hashed) \
-    SAVED(vm_queue_, state, hashed) \
-    SAVED(vm_records_, state, "unhashed: follow-up candidate (#797): victory monitor records") \
-    SAVED(vm_tracked_, state, "unhashed: follow-up candidate (#797): victory monitor tracked objects (last scan)") \
-    SAVED(vm_tsw_seen_, state, "unhashed: follow-up candidate (#797): victory monitor: the last synced victory_holds()") \
-    SAVED(vm_declared_frame_, state, "unhashed: follow-up candidate (#797): victory monitor: the frame of the declaration") \
-    SAVED(vm_cp_armed_, state, hashed) \
-    SAVED(vm_cp_timer_, state, hashed) \
-    SAVED(vm_cp_player_, state, hashed) \
-    DERIVED(vm_deaths_, "the combat deaths of this tick") \
-    REBUILT(vm_mode_, "the battle mode pointer, set again by setup / the first tick") \
+    SAVED(victory_.declared, state, hashed) \
+    SAVED(victory_.declaration, state, hashed) \
+    SAVED(victory_.countdown, state, hashed) \
+    SAVED(victory_.hold, state, hashed) \
+    SAVED(victory_.queue, state, hashed) \
+    SAVED(victory_.records, state, "unhashed: follow-up candidate (#797): victory monitor records") \
+    SAVED(victory_.tracked, state, "unhashed: follow-up candidate (#797): victory monitor tracked objects (last scan)") \
+    SAVED(victory_.tsw_seen, state, "unhashed: follow-up candidate (#797): victory monitor: the last synced victory_holds()") \
+    SAVED(victory_.declared_frame, state, "unhashed: follow-up candidate (#797): victory monitor: the frame of the declaration") \
+    SAVED(victory_.cp_armed, state, hashed) \
+    SAVED(victory_.cp_timer, state, hashed) \
+    SAVED(victory_.cp_player, state, hashed) \
+    DERIVED(victory_.deaths, "the combat deaths of this tick") \
+    REBUILT(victory_.mode, "the battle mode pointer, set again by setup / the first tick") \
     SAVED(finished_, state, hashed) \
     SAVED(result_, state, hashed) \
     SAVED(stats_, state, "unhashed: diagnostic counters (BattleStats) for tests and the host; no sim rule branches on them") \
-    SAVED(fog_pings_, state, "unhashed: follow-up candidate (#797): live fog ping objects") \
-    SAVED(fog_, part, "unhashed: follow-up candidate (#797): the fog of war system") \
-    REBUILT(fog_mode_, "the battle mode pointer, set again by setup / the first tick") \
-    SAVED(fog_on_, state, "unhashed: follow-up candidate (#797): fog switch") \
-    SAVED(fog_global_active_, state, "unhashed: follow-up candidate (#797): fog switch (FOW active)") \
-    SAVED(fog_global_render_, state, "unhashed: the fog render option, presentation only") \
-    REBUILT(fog_reveal_beh_, "made by setup() from the battle inputs, the same on a rebuild") \
-    REBUILT(fog_hide_beh_, "made by setup() from the battle inputs, the same on a rebuild") \
-    REBUILT(fog_team_beh_, "made by setup() from the battle inputs, the same on a rebuild") \
+    SAVED(fog_state_.pings, state, "unhashed: follow-up candidate (#797): live fog ping objects") \
+    SAVED(fog_state_.system, part, "unhashed: follow-up candidate (#797): the fog of war system") \
+    REBUILT(fog_state_.mode, "the battle mode pointer, set again by setup / the first tick") \
+    SAVED(fog_state_.enabled, state, "unhashed: follow-up candidate (#797): fog switch") \
+    SAVED(fog_state_.global_active, state, "unhashed: follow-up candidate (#797): fog switch (FOW active)") \
+    SAVED(fog_state_.global_render, state, "unhashed: the fog render option, presentation only") \
+    REBUILT(fog_state_.reveal_beh, "made by setup() from the battle inputs, the same on a rebuild") \
+    REBUILT(fog_state_.hide_beh, "made by setup() from the battle inputs, the same on a rebuild") \
+    REBUILT(fog_state_.team_beh, "made by setup() from the battle inputs, the same on a rebuild") \
     DERIVED(force_disable_range_, "per-type cache (filled from type data on first use)") \
     SAVED(l1_sw_, part, hashed) \
     SAVED(l1_desc_cache_, state, "unhashed: a lookup cache (type -> descriptor index), its answers follow from the tables") \
@@ -181,7 +181,7 @@
     DERIVED(l1_weather_env_, "read_part: the environment of the loaded battle (cu8g t03)") \
     REBUILT(env_index_, "read_part: the start environment of the map (cu8g t02 [port])") \
     REBUILT(env_saved_, "read_part: not remembered across a load (ui2 t08)") \
-    SAVED(fog_weather_dirty_, state, "unhashed: follow-up candidate (#797): a weather FowDirty event not yet seen by fog_service") \
+    SAVED(fog_state_.weather_dirty, state, "unhashed: follow-up candidate (#797): a weather FowDirty event not yet seen by fog_service") \
     SAVED(l1_trackers_, state, "unhashed: follow-up candidate (#797): DAMAGE_TRACKING records") \
     SAVED(l1_final_blow_, state, "unhashed: follow-up candidate (#797): DAMAGE_TRACKING final blows") \
     REBUILT(l1_factions_, "set by the host that starts the battle, the same on a rebuild") \

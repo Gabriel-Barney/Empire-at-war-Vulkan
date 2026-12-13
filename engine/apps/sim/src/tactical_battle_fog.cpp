@@ -43,12 +43,12 @@ std::optional<tactical::Aabb> TacticalBattle::land_terrain_box(const terrain::Te
 }
 
 void TacticalBattle::fog_begin(TacticalMode& mode, uint32_t players) {
-    fog_on_ = false;
-    fog_mode_ = &mode;
+    fog_state_.enabled = false;
+    fog_state_.mode = &mode;
     if (!cfg_.fog) return;
-    fog_reveal_beh_ = objects::behavior_type_id("REVEAL");
-    fog_hide_beh_ = objects::behavior_type_id("HIDE_WHEN_FOGGED");
-    fog_team_beh_ = objects::beh::Team;
+    fog_state_.reveal_beh = objects::behavior_type_id("REVEAL");
+    fog_state_.hide_beh = objects::behavior_type_id("HIDE_WHEN_FOGGED");
+    fog_state_.team_beh = objects::beh::Team;
     fw::FogSetup s;
     s.mode = space_ ? fw::FogMode::Space : fw::FogMode::Land;
     // The mode's map extents (vf +0x1f8, FOG_OF_WAR §1.2 [H]): space the playable box, land the whole terrain box
@@ -57,8 +57,8 @@ void TacticalBattle::fog_begin(TacticalMode& mode, uint32_t players) {
     const tactical::Aabb b = map_extents(mode, ExtentsUse::Perception);
     s.box = {b.min.x, b.min.y, b.max.x, b.max.y};
     s.constants = catalog_->fog_constants();
-    s.fow_active = fog_global_active_;
-    s.render_option = fog_global_render_;
+    s.fow_active = fog_state_.global_active;
+    s.render_option = fog_state_.global_render;
     const int32_t neutral = galaxy_->neutral_player();  // first player of an Is_Neutral faction: no grid
     for (uint32_t p = 0; p < players; ++p) {
         fw::FogPlayer fp;
@@ -67,31 +67,29 @@ void TacticalBattle::fog_begin(TacticalMode& mode, uint32_t players) {
         fp.human = p < galaxy_->players().size() && galaxy_->players()[p].human;
         s.players.push_back(fp);
     }
-    fog_.start(s);
-    fog_global_active_ = fog_.fow_active();  // land forces both flags on at every battle start
-    fog_global_render_ = fog_.render_option();
+    fog_state_.start(s);
     // #1069 (FOW_Object_Hidden 0x35f470 and RevealObject 0x35d1b0 -> 0x39a230 -> 0x2823e0 [H]): the fog's "allied" is
     // relation 0 (player +0x370[other] == 0). A relation-2 (Is_Neutral) player is nobody's ally, so its REVEAL objects hide
     // in the fog and reveal nothing for the others.
     for (uint32_t a = 0; a < players; ++a)
         for (uint32_t o = 0; o < players; ++o)
             if (a != o)
-                fog_.set_relation(static_cast<int32_t>(a), static_cast<int32_t>(o),
+                fog_state_.system.set_relation(static_cast<int32_t>(a), static_cast<int32_t>(o),
                                   bt_relation(static_cast<int32_t>(a), static_cast<int32_t>(o)) == 0 ? 0 : 1);
-    fog_on_ = true;
+    fog_state_.enabled = true;
     // the setup reveal's "powered" = the target player's base power (TACTICAL_GAPS §7.3, Base_Power_Ability).
-    fog_.set_base_power([this](int32_t player) { return combat_ && combat_->has_base_power(player); });
+    fog_state_.system.set_base_power([this](int32_t player) { return combat_ && combat_->has_base_power(player); });
     // fog follow-up (S9): Force Sight channelling = Reveal_All for the owner, undone at its end (FOG_OF_WAR §3.3).
-    fog_pings_.clear();
+    fog_state_.pings.clear();
     abilities_->set_fog_reveal_all([this](int32_t player, bool on) {
-        if (!fog_on_) return;
-        if (on) fog_.reveal_all(player);
-        else fog_.undo_reveal_all(player);
+        if (!fog_state_.enabled) return;
+        if (on) fog_state_.system.reveal_all(player);
+        else fog_state_.system.undo_reveal_all(player);
     });
 }
 
 void TacticalBattle::fog_after_deploy(TacticalMode& mode) {
-    if (!fog_on_) return;
+    if (!fog_state_.enabled) return;
     const objects::ObjectStore& store = mode.primary();
     const objects::GameObjectTypes& types = catalog_->types();
     const objects::BehaviorTypeId obstacle = objects::behavior_type_id("SPACE_OBSTACLE");
@@ -101,7 +99,7 @@ void TacticalBattle::fog_after_deploy(TacticalMode& mode) {
     // Battle scale (0x35cd90): 1 + sum of Reveal_Range_Modifier over one side's objects whose type has
     // Modifies_Reveal_Range (GOM order), clamped [0.25, 1]. TACTICAL_GAPS §5.3: land sums the attacker's objects and
     // scales the defender's reveals, space sums the defender's and scales the attacker's.
-    const fw::BattleScaleSides sides = fw::battle_scale_sides(fog_.mode(),req_.info.attacker, req_.info.defender);
+    const fw::BattleScaleSides sides = fw::battle_scale_sides(fog_state_.system.mode(),req_.info.attacker, req_.info.defender);
     std::vector<float> mods;
     for (const objects::ObjectHandle h : store.all_objects()) {
         if (!store.active(h)) continue;  // death clones skipped
@@ -117,10 +115,10 @@ void TacticalBattle::fog_after_deploy(TacticalMode& mode) {
         if (store.owner(h) == sides.summed && types.get(t, objects::tags::Modifies_Reveal_Range))
             mods.push_back(types.get(t, objects::tags::Reveal_Range_Modifier));
     }
-    fog_.set_dense_obstacles(dense);
-    fog_.set_battle_scale(sides.scaled, fw::battle_reveal_scale(mods));
+    fog_state_.system.set_dense_obstacles(dense);
+    fog_state_.system.set_battle_scale(sides.scaled, fw::battle_reveal_scale(mods));
     // OI fog: land setup phase (SetupPhaseEnabled, False in FoC / TR) starts with the battle.
-    if (!space_ && fog_.constants().setup_phase_enabled) fog_begin_setup_phase();
+    if (!space_ && fog_state_.system.constants().setup_phase_enabled) fog_begin_setup_phase();
 }
 
 fw::FogObject TacticalBattle::fog_object_of(const objects::ObjectStore& store, objects::ObjectHandle h) const {
@@ -148,8 +146,8 @@ fw::FogObject TacticalBattle::fog_object_of(const objects::ObjectStore& store, o
     // alHModel +0x120: centre offset and half extents, not scaled or rotated); no model -> radius 10 at the position.
     // [port] Without model data for the type (no model files, synthetic data): the mode's per-type half extent around the
     // position, as before.
-    if (fog_mode_) {
-        const TacticalMode::ModelRef m = fog_mode_->model_ref(t, true);
+    if (fog_state_.mode) {
+        const TacticalMode::ModelRef m = fog_state_.mode->model_ref(t, true);
         if (m.known) {
             o.has_model = m.model != nullptr;
             if (m.model) {
@@ -159,7 +157,7 @@ fw::FogObject TacticalBattle::fog_object_of(const objects::ObjectStore& store, o
                 o.box_hy = m.model->bound_h.y;
             }
         } else {
-            const tactical::Aabb bb = fog_mode_->extent_box(h);
+            const tactical::Aabb bb = fog_state_.mode->extent_box(h);
             o.has_model = true;
             o.box_cx = 0.5f * (bb.min.x + bb.max.x) - p.x;
             o.box_cy = 0.5f * (bb.min.y + bb.max.y) - p.y;
@@ -198,14 +196,14 @@ void TacticalBattle::fog_footprint_samples(const objects::ObjectStore& store, ob
                 hx = hy = 0.0f;  // no model for the mode (0x3729f0 null)
             } else {
                 float mx = 0.0f, my = 0.0f;
-                const TacticalMode::ModelRef m = fog_mode_->model_ref(t, false);
+                const TacticalMode::ModelRef m = fog_state_.mode->model_ref(t, false);
                 if (m.known) {
                     if (m.model) {
                         mx = std::fabs(m.model->bound_h.x);
                         my = std::fabs(m.model->bound_h.y);
                     }
                 } else {
-                    const tactical::Aabb bb = fog_mode_->extent_box(h);
+                    const tactical::Aabb bb = fog_state_.mode->extent_box(h);
                     mx = 0.5f * (bb.max.x - bb.min.x) / scale;
                     my = 0.5f * (bb.max.y - bb.min.y) / scale;
                 }
@@ -236,9 +234,8 @@ void TacticalBattle::fog_footprint_samples(const objects::ObjectStore& store, ob
 }
 
 void TacticalBattle::fog_decay() {
-    if (!fog_on_) return;
     // Common tick step 3, the overrun reveal (FOG_OF_WAR §3.3), runs only in the networked game types: not ported (CU7).
-    fog_.decay_step(frame_);  // step 4
+    fog_state_.decay(frame_);
 }
 
 // REVEAL services (object-service step): live units in ascending id; dead / retreated ones leave (vf15), garrisoned
@@ -253,15 +250,15 @@ void TacticalBattle::fog_service_sources(const objects::ObjectStore& store) {
     const auto n = static_cast<uint32_t>(units_.size());
     std::vector<Op> ops(n);
     std::vector<uint8_t> use(n, 0);
-    const bool reveal = fog_reveal_beh_ != objects::kNoBehavior;
+    const bool reveal = fog_state_.reveal_beh != objects::kNoBehavior;
     std::vector<objects::ObjectId> suspended;  // #1171: arriving ships whose REVEAL is suspended (sorted)
     for (const ArrivalRec& r : arrivals_)
         if (r.container == 0xFFFFFFFFu && r.timer >= 1 && r.timer < 120) suspended.push_back(r.id);  // arrival_reveal_suspended
     std::sort(suspended.begin(), suspended.end());
-    if (fog_mode_ && reveal)  // exactly the units fog_object_of runs for (live, REVEAL): the same entries it would fill
+    if (fog_state_.mode && reveal)  // exactly the units fog_object_of runs for (live, REVEAL): the same entries it would fill
         for (const Unit& u : units_)
-            if (u.alive && !u.retreated && store.alive(u.h) && store.has_behavior(u.h, fog_reveal_beh_))
-                (void)fog_mode_->model_ref(store.type(u.h), true);
+            if (u.alive && !u.retreated && store.alive(u.h) && store.has_behavior(u.h, fog_state_.reveal_beh))
+                (void)fog_state_.mode->model_ref(store.type(u.h), true);
     const auto fill = [&](uint32_t b, uint32_t e) {
         for (uint32_t i = b; i < e; ++i) {
             const Unit& u = units_[i];
@@ -269,10 +266,10 @@ void TacticalBattle::fog_service_sources(const objects::ObjectStore& store) {
             x.id = u.id;
             if (!(u.alive && !u.retreated && store.alive(u.h))) {
                 x.remove = true;
-                use[i] = fog_.has_source(u.id) ? 1 : 0;
+                use[i] = fog_state_.system.has_source(u.id) ? 1 : 0;
                 continue;
             }
-            if (!reveal || !store.has_behavior(u.h, fog_reveal_beh_)) continue;
+            if (!reveal || !store.has_behavior(u.h, fog_state_.reveal_beh)) continue;
             // #1171: a hyperspace arrival suspends the REVEAL behaviour (frames 1 to 119): not serviced, the source as it was.
             if (std::binary_search(suspended.begin(), suspended.end(), u.id)) continue;
             const objects::TypeIndex t = store.type(u.h);
@@ -289,25 +286,25 @@ void TacticalBattle::fog_service_sources(const objects::ObjectStore& store) {
     batch.reserve(n);
     for (uint32_t i = 0; i < n; ++i)
         if (use[i]) batch.push_back(std::move(ops[i]));
-    fog_.service_sources(batch, pf);
+    fog_state_.system.service_sources(batch, pf);
 }
 
 void TacticalBattle::fog_service(TacticalMode& mode) {
-    if (!fog_on_) return;
+    if (!fog_state_.enabled) return;
     const objects::ObjectStore& store = mode.primary();
-    fog_.set_frame(frame_);
+    fog_state_.system.set_frame(frame_);
     // Int-final: weather FowDirty (intensity crossed 0.5 / phase type changed, L1_S4_REMAINING §3.2 step 2): every REVEAL
     // source re-reveals with its new sight radius on this service.
-    if (fog_weather_dirty_) {
-        fog_weather_dirty_ = false;
-        fog_.mark_sources_dirty();
+    if (fog_state_.weather_dirty) {
+        fog_state_.weather_dirty = false;
+        fog_state_.system.mark_sources_dirty();
     }
     // OI fog: REVEAL vf26 from the post-shot hook (TACTICAL_GAPS §5.1): every shot this tick flashes the shooter's
     // footprint on the target owner's grid (owner at fire time). The shooter needs a REVEAL behaviour (vf26 is its).
     for (const tactical::combat::ShotEvent& e : combat_->shot_events()) {
         const objects::ObjectHandle sh = store.find(e.shooter);
-        if (!store.exists(sh) || fog_reveal_beh_ == objects::kNoBehavior || !store.has_behavior(sh, fog_reveal_beh_)) continue;
-        fog_.source_fired(fog_object_of(store, sh), e.target_owner);
+        if (!store.exists(sh) || fog_state_.reveal_beh == objects::kNoBehavior || !store.has_behavior(sh, fog_state_.reveal_beh)) continue;
+        fog_state_.system.source_fired(fog_object_of(store, sh), e.target_owner);
     }
     fog_service_sources(store);
     // REVEAL (0x18) is a behaviour of the object, serviced every frame whether or not it is a battle unit
@@ -315,58 +312,59 @@ void TacticalBattle::fog_service(TacticalMode& mode) {
     // reveal for their owner's allies too. A live non-unit REVEAL object without a source joins the list below.
     // the scan is const reads into per-object marks (in parallel on large scenes), the new pings appended in store
     // order afterwards.
-    if (fog_reveal_beh_ != objects::kNoBehavior) {
+    if (fog_state_.reveal_beh != objects::kNoBehavior) {
         const std::span<const objects::ObjectHandle> all = store.all_objects();
         const auto n = static_cast<uint32_t>(all.size());
         std::vector<uint8_t> join(n, 0);
         const auto scan = [&](uint32_t b, uint32_t e) {
             for (uint32_t i = b; i < e; ++i) {
                 const objects::ObjectHandle h = all[i];
-                if (!store.alive(h) || !store.has_behavior(h, fog_reveal_beh_)) continue;
+                if (!store.alive(h) || !store.has_behavior(h, fog_state_.reveal_beh)) continue;
                 const objects::ObjectId id = store.id(h);
-                join[i] = !fog_.has_source(id) && !unit_by_id(id) && std::find(fog_pings_.begin(), fog_pings_.end(), id) == fog_pings_.end();
+                join[i] = !fog_state_.system.has_source(id) && !unit_by_id(id) &&
+                          std::find(fog_state_.pings.begin(), fog_state_.pings.end(), id) == fog_state_.pings.end();
             }
         };
         if (tick_.pf && n >= svc_parallel_min_) (*tick_.pf)(n, kSvcParallelGrain, scan);
         else scan(0, n);
         for (uint32_t i = 0; i < n; ++i)
-            if (join[i]) fog_pings_.push_back(store.id(all[i]));
+            if (join[i]) fog_state_.pings.push_back(store.id(all[i]));
     }
     // fog follow-up: FOW_REVEAL_PING objects (S9 SpawnObject, e.g. Proj_Special_Land_FOW_Reveal_Ping_Blast) and the
     // other non-unit REVEAL objects reveal through their own REVEAL behaviour while they live (FOG_OF_WAR §3.3 [M]);
     // removed sources are undone, so the cells regrow ~6.4-6.9 s later.
     size_t w = 0;
-    for (const objects::ObjectId id : fog_pings_) {
+    for (const objects::ObjectId id : fog_state_.pings) {
         const objects::ObjectHandle h = store.find(id);
         if (!store.alive(h)) {
-            if (fog_.has_source(id)) fog_.source_remove(id);
+            if (fog_state_.system.has_source(id)) fog_state_.system.source_remove(id);
             continue;
         }
-        if (fog_reveal_beh_ != objects::kNoBehavior && store.has_behavior(h, fog_reveal_beh_))
-            fog_.source_service(id, fog_object_of(store, h));
-        fog_pings_[w++] = id;
+        if (fog_state_.reveal_beh != objects::kNoBehavior && store.has_behavior(h, fog_state_.reveal_beh))
+            fog_state_.system.source_service(id, fog_object_of(store, h));
+        fog_state_.pings[w++] = id;
     }
-    fog_pings_.resize(w);
+    fog_state_.pings.resize(w);
 }
 
 void TacticalBattle::fog_ping(objects::ObjectId id) {
-    if (fog_on_) fog_pings_.push_back(id);
+    if (fog_state_.enabled) fog_state_.pings.push_back(id);
 }
 
 void TacticalBattle::fog_owner_changed(TacticalMode& mode, objects::ObjectHandle h, int32_t old_owner) {
-    if (!fog_on_) return;
+    if (!fog_state_.enabled) return;
     const objects::ObjectStore& store = mode.primary();
     const objects::ObjectId id = store.id(h);
-    if (fog_.has_source(id)) fog_.source_change_owner(id, old_owner, fog_object_of(store, h));
+    if (fog_state_.system.has_source(id)) fog_state_.system.source_change_owner(id, old_owner, fog_object_of(store, h));
 }
 
 void TacticalBattle::set_fog_refog(std::function<void(int32_t, uint32_t, float, float)> fn) {
     if (!fn) {
-        fog_.set_refog({});
+        fog_state_.system.set_refog({});
         return;
     }
-    fog_.set_refog([this, f = std::move(fn)](int32_t player, uint32_t cell) {
-        const fw::FogGrid* g = fog_.grid(player);
+    fog_state_.system.set_refog([this, f = std::move(fn)](int32_t player, uint32_t cell) {
+        const fw::FogGrid* g = fog_state_.system.grid(player);
         float x = 0.0f, y = 0.0f;
         if (g) g->cell_centre(cell, x, y);
         f(player, cell, x, y);
@@ -374,7 +372,7 @@ void TacticalBattle::set_fog_refog(std::function<void(int32_t, uint32_t, float, 
 }
 
 bool TacticalBattle::fog_point_fogged(int32_t player, float x, float y, bool force) const {
-    return fog_on_ && fog_.point_fogged(player, x, y, force);
+    return fog_state_.enabled && fog_state_.system.point_fogged(player, x, y, force);
 }
 
 // the story VMs' fog handle and Reward_Enable_FOW (TacticalBattle::fog() is read-only).
@@ -392,15 +390,15 @@ bool TacticalBattle::fog_reward_enable(bool has_param, int32_t value) {
 }
 
 bool TacticalBattle::fog_object_hidden(int32_t player, objects::ObjectId id, bool force) const {
-    if (!fog_on_ || !fog_mode_) return false;
-    const objects::ObjectStore& store = fog_mode_->primary();
+    if (!fog_state_.enabled || !fog_state_.mode) return false;
+    const objects::ObjectStore& store = fog_state_.mode->primary();
     const objects::ObjectHandle h = store.find(id);
     if (!store.alive(h)) return false;
     fw::FogHideQuery q;
     q.owner = store.owner(h);
-    q.team_or_hide_when_fogged = store.has_behavior(h, fog_team_beh_) ||
-                                 (fog_hide_beh_ != objects::kNoBehavior && store.has_behavior(h, fog_hide_beh_));
-    q.has_reveal = fog_reveal_beh_ != objects::kNoBehavior && store.has_behavior(h, fog_reveal_beh_);
+    q.team_or_hide_when_fogged = store.has_behavior(h, fog_state_.team_beh) ||
+                                 (fog_state_.hide_beh != objects::kNoBehavior && store.has_behavior(h, fog_state_.hide_beh));
+    q.has_reveal = fog_state_.reveal_beh != objects::kNoBehavior && store.has_behavior(h, fog_state_.reveal_beh);
     const Vec3 p = store.position(h);
     q.x = p.x;
     q.y = p.y;
@@ -408,7 +406,7 @@ bool TacticalBattle::fog_object_hidden(int32_t player, objects::ObjectId id, boo
     const objects::TypeIndex t = store.type(h);
     q.multisample = t < catalog_->types().size() && catalog_->types().get(t, objects::tags::Multisample_FOW_Check);
     if (q.multisample) fog_footprint_samples(store, h, q.corners.data());  // the footprint rectangle (z = 0)
-    return fog_.object_hidden(player, q, force);
+    return fog_state_.system.object_hidden(player, q, force);
 }
 
 bool pad_hidden_from_local(bool occupied, bool hides_when_built_on, bool visible_to_enemies_when_empty, bool enemy) {
@@ -418,8 +416,8 @@ bool pad_hidden_from_local(bool occupied, bool hides_when_built_on, bool visible
 
 bool TacticalBattle::pad_hidden(int32_t player, objects::ObjectId id) const {
     const auto it = std::lower_bound(pads_.begin(), pads_.end(), id, [](const PadState& p, objects::ObjectId v) { return p.pad < v; });
-    if (it == pads_.end() || it->pad != id || !fog_mode_ || !combat_) return false;
-    const objects::ObjectStore& store = fog_mode_->primary();
+    if (it == pads_.end() || it->pad != id || !fog_state_.mode || !combat_) return false;
+    const objects::ObjectStore& store = fog_state_.mode->primary();
     const objects::ObjectHandle h = store.find(id);
     if (!store.alive(h)) return false;
     const objects::TypeIndex t = store.type(h);
@@ -433,24 +431,24 @@ bool TacticalBattle::pad_hidden(int32_t player, objects::ObjectId id) const {
 }
 
 bool TacticalBattle::fog_type_hidden(int32_t player, objects::TypeIndex type, int32_t owner, const Vec3& position, bool force) const {
-    if (!fog_on_ || !fog_mode_) return false;
-    const objects::GameObjectTypes& types = fog_mode_->primary().object_types();
+    if (!fog_state_.enabled || !fog_state_.mode) return false;
+    const objects::GameObjectTypes& types = fog_state_.mode->primary().object_types();
     if (type >= types.size()) return false;
     const objects::BehaviorSet set = space_ ? objects::BehaviorSet::Space : objects::BehaviorSet::Land;
     const auto has = [&](objects::BehaviorTypeId id) { return id != objects::kNoBehavior && types.has_behavior(type, set, id); };
     fw::FogHideQuery q;
     q.owner = owner;
-    q.team_or_hide_when_fogged = has(fog_team_beh_) || has(fog_hide_beh_);
-    q.has_reveal = has(fog_reveal_beh_);
+    q.team_or_hide_when_fogged = has(fog_state_.team_beh) || has(fog_state_.hide_beh);
+    q.has_reveal = has(fog_state_.reveal_beh);
     q.x = position.x;
     q.y = position.y;
     q.z = position.z;
-    return fog_.object_hidden(player, q, force);
+    return fog_state_.system.object_hidden(player, q, force);
 }
 
 bool TacticalBattle::fog_object(objects::ObjectId id, fw::FogObject& out) const {
-    if (!fog_mode_) return false;
-    const objects::ObjectStore& store = fog_mode_->primary();
+    if (!fog_state_.mode) return false;
+    const objects::ObjectStore& store = fog_state_.mode->primary();
     const objects::ObjectHandle h = store.find(id);
     if (!store.alive(h)) return false;
     out = fog_object_of(store, h);
@@ -460,21 +458,19 @@ bool TacticalBattle::fog_object(objects::ObjectId id, fw::FogObject& out) const 
 // ---- OI fog: host-level FOW-active flag ------------------------------------------------------------------------
 
 void TacticalBattle::set_fog_active(bool fow_active, bool render_option) {
-    if (fog_on_) fog_.set_flags(fow_active, render_option);
-    fog_global_active_ = fow_active;
-    fog_global_render_ = render_option;
+    fog_state_.set_active(fow_active, render_option);
 }
 
-bool TacticalBattle::fog_active() const { return fog_on_ && fog_.fow_active(); }
-bool TacticalBattle::fog_render_option() const { return fog_on_ && fog_.render_option(); }
+bool TacticalBattle::fog_active() const { return fog_state_.active(); }
+bool TacticalBattle::fog_render_option() const { return fog_state_.render_option(); }
 
 // ---- OI fog: land setup phase ----------------------------------------------------------------------------------
 
 // Setup reveal inputs (0x3c01e0), GOM order: every live object of the battle's store.
 std::vector<fw::FogSetupObject> TacticalBattle::fog_setup_objects() const {
     std::vector<fw::FogSetupObject> out;
-    if (!fog_mode_) return out;
-    const objects::ObjectStore& store = fog_mode_->primary();
+    if (!fog_state_.mode) return out;
+    const objects::ObjectStore& store = fog_state_.mode->primary();
     const objects::GameObjectTypes& types = catalog_->types();
     const objects::BehaviorTypeId powered = objects::behavior_type_id("POWERED");
     for (const objects::ObjectHandle h : store.all_objects()) {
@@ -487,7 +483,7 @@ std::vector<fw::FogSetupObject> TacticalBattle::fog_setup_objects() const {
         so.reveal_for_attacker = types.get(t, objects::tags::Reveal_For_Attacker);
         so.reveal_for_defender = types.get(t, objects::tags::Reveal_For_Defender);
         so.has_locomotor = store.has_behavior(h, objects::beh::Locomotor);
-        so.has_reveal = fog_reveal_beh_ != objects::kNoBehavior && store.has_behavior(h, fog_reveal_beh_);
+        so.has_reveal = fog_state_.reveal_beh != objects::kNoBehavior && store.has_behavior(h, fog_state_.reveal_beh);
         so.reinforcement_prevention_radius = types.get(t, objects::tags::Reinforcement_Prevention_Radius);
         // obj +0x341 (POWERED slot); the base power itself is the target player's (set_base_power in fog_begin).
         so.has_powered = powered != objects::kNoBehavior && store.has_behavior(h, powered);
@@ -497,44 +493,44 @@ std::vector<fw::FogSetupObject> TacticalBattle::fog_setup_objects() const {
 }
 
 void TacticalBattle::fog_begin_setup_phase() {
-    if (!fog_on_ || space_ || fog_.setup_phase() || !fog_mode_) return;
+    if (!fog_state_.enabled || space_ || fog_state_.system.setup_phase() || !fog_state_.mode) return;
     // Behaviour Initialise services REVEAL at once; setup start then disables it (TACTICAL_GAPS §5.4).
-    fog_.set_frame(frame_);
-    fog_service_sources(fog_mode_->primary());
+    fog_state_.system.set_frame(frame_);
+    fog_service_sources(fog_state_.mode->primary());
     const std::vector<fw::FogSetupObject> objs = fog_setup_objects();
-    fog_.begin_setup(objs, req_.info.attacker, req_.info.defender);
+    fog_state_.system.begin_setup(objs, req_.info.attacker, req_.info.defender);
 }
 
 void TacticalBattle::fog_end_setup_phase() {
-    if (!fog_on_ || !fog_.setup_phase()) return;
-    fog_.set_frame(frame_);
+    if (!fog_state_.enabled || !fog_state_.system.setup_phase()) return;
+    fog_state_.system.set_frame(frame_);
     const std::vector<fw::FogSetupObject> objs = fog_setup_objects();
-    fog_.end_setup(objs, req_.info.attacker, req_.info.defender);
+    fog_state_.system.end_setup(objs, req_.info.attacker, req_.info.defender);
 }
 
-bool TacticalBattle::fog_setup_phase() const { return fog_on_ && fog_.setup_phase(); }
+bool TacticalBattle::fog_setup_phase() const { return fog_state_.enabled && fog_state_.system.setup_phase(); }
 
 // the setup manager's end test, common-tick step 11 (after the GOM service): every human ready, or the countdown
 // expired.
 void TacticalBattle::fog_setup_tick() {
-    if (fog_on_ && fog_.setup_end_due(frame_)) fog_end_setup_phase();
+    if (fog_state_.enabled && fog_state_.system.setup_end_due(frame_)) fog_end_setup_phase();
 }
 
 // FOWF t05 (FOG_OF_WAR §3.4 "Manager details"): command 32 SetupPhaseTriggerEnd (0x5aef60) and command 31 SetupPhaseMove
 // (0x5aec70).
 commands::RejectReason TacticalBattle::fog_setup_command(TacticalMode& mode, uint8_t player, const commands::EventData& ev) {
     using R = commands::RejectReason;
-    if (!fog_on_) return R::NotAllowed;
+    if (!fog_state_.enabled) return R::NotAllowed;
     if (ev.type() == commands::EventType::SetupPhaseTriggerEnd) {  // ready byte, then the ready handler (no phase test)
-        fog_.set_frame(frame_);
-        fog_.setup_player_ready(static_cast<int32_t>(player));
+        fog_state_.system.set_frame(frame_);
+        fog_state_.system.setup_player_ready(static_cast<int32_t>(player));
         return R::None;
     }
     // Command 31: the object to the point, facing the angle (degrees). [port] Only while the setup phase runs and only the
     // issuer's own live objects (the original's execute tests neither; its UI only drags own units during setup); z from
     // the ground when the map has terrain (terrain snap 0x42bb40, tilt not modelled); the setup group's pick-up / drop
     // presentation (0x3bfb10 / 0x3c0020) is not modelled.
-    if (!fog_.setup_phase()) return R::NotAllowed;
+    if (!fog_state_.system.setup_phase()) return R::NotAllowed;
     const uint32_t w = ev.u("object");
     if (w == commands::kNoObject || w > 0x7FFFFFFFu) return R::InvalidUnit;
     const objects::ObjectStore& st = mode.primary();
@@ -552,11 +548,11 @@ commands::RejectReason TacticalBattle::fog_setup_command(TacticalMode& mode, uin
 // ---- OI fog: player reveal-range list --------------------------------------------------------------------------
 
 void TacticalBattle::fog_add_reveal_multiplier(int32_t player, int32_t category, uint64_t source, float multiplier) {
-    if (fog_on_) fog_.add_player_reveal_multiplier(player, category, source, multiplier);
+    if (fog_state_.enabled) fog_state_.system.add_player_reveal_multiplier(player, category, source, multiplier);
 }
 
 void TacticalBattle::fog_remove_reveal_modifier(int32_t player, uint64_t source) {
-    if (fog_on_) fog_.remove_player_reveal_modifier(player, source);
+    if (fog_state_.enabled) fog_state_.system.remove_player_reveal_modifier(player, source);
 }
 
 // ---- OI fog: space reinforcement sampler -----------------------------------------------------------------------
@@ -566,8 +562,8 @@ void TacticalBattle::fog_remove_reveal_modifier(int32_t player, uint64_t source)
 // clones included); the prevention test keeps those with a prevention radius > 0. GOM order.
 std::vector<fw::PreventionCircle> TacticalBattle::fog_prevention_circles() const {
     std::vector<fw::PreventionCircle> out;
-    if (!fog_mode_) return out;
-    const objects::ObjectStore& store = fog_mode_->primary();
+    if (!fog_state_.mode) return out;
+    const objects::ObjectStore& store = fog_state_.mode->primary();
     const objects::GameObjectTypes& types = catalog_->types();
     for (const objects::ObjectHandle h : store.all_objects()) {
         if (!store.exists(h)) continue;
@@ -582,18 +578,18 @@ std::vector<fw::PreventionCircle> TacticalBattle::fog_prevention_circles() const
 }
 
 bool TacticalBattle::fog_reinforce_overlay(int32_t player, std::vector<uint8_t>& out) const {
-    if (!fog_on_) {
+    if (!fog_state_.enabled) {
         out.clear();
         return false;
     }
     const std::vector<fw::PreventionCircle> c = fog_prevention_circles();
-    return fog_.reinforce_overlay(player, c, out);
+    return fog_state_.system.reinforce_overlay(player, c, out);
 }
 
 bool TacticalBattle::fog_reinforce_point_ok(int32_t player, float x, float y) const {
-    if (!fog_on_) return true;
+    if (!fog_state_.enabled) return true;
     const std::vector<fw::PreventionCircle> c = fog_prevention_circles();
-    return fog_.reinforce_point_ok(player, x, y, c);
+    return fog_state_.system.reinforce_point_ok(player, x, y, c);
 }
 
 

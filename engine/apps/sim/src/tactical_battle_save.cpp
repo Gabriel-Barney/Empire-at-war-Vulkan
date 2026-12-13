@@ -130,11 +130,12 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
     a(b.consumed_.hardpoints, b.consumed_.deaths, b.consumed_.survivors);  // #402 (state version 27)
     a(b.retreat_.land);  // #84 (state version 24)
     // victory monitor
-    a(b.vm_declared_, b.vm_decl_.type, b.vm_decl_.player, b.vm_decl_.countdown, b.vm_decl_.silent, b.vm_countdown_, b.vm_hold_);
-    a(b.vm_queue_, b.vm_tsw_seen_, b.vm_declared_frame_);
-    a(b.vm_cp_armed_, b.vm_cp_timer_, b.vm_cp_player_);  // ccpgt t02 (state version 9)
-    a.seq(b.vm_records_, [](auto& x, auto& r) { x(r.type, r.player, r.countdown, r.silent); });
-    a.seq(b.vm_tracked_, [](auto& x, auto& t) { x(t.id, t.owner, t.base); });
+    a(b.victory_.declared, b.victory_.declaration.type, b.victory_.declaration.player,
+      b.victory_.declaration.countdown, b.victory_.declaration.silent, b.victory_.countdown, b.victory_.hold);
+    a(b.victory_.queue, b.victory_.tsw_seen, b.victory_.declared_frame);
+    a(b.victory_.cp_armed, b.victory_.cp_timer, b.victory_.cp_player);  // ccpgt t02 (state version 9)
+    a.seq(b.victory_.records, [](auto& x, auto& r) { x(r.type, r.player, r.countdown, r.silent); });
+    a.seq(b.victory_.tracked, [](auto& x, auto& t) { x(t.id, t.owner, t.base); });
     a(b.result_.winner, b.result_.victory, b.result_.retreated, b.result_.destroyed, b.result_.starbase_destroyed);
     {
         auto& s = b.stats_;
@@ -153,9 +154,9 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
     a(b.queue_group_, b.queue_used_);
     a.seq(b.team_attacks_, [](auto& x, auto& r) { x(r.attacker, r.container, r.member, r.goal); });  // q6 (state version 7)
     a(b.s4_used_);
-    a(b.fog_pings_, b.fog_on_, b.fog_global_active_, b.fog_global_render_);
+    a(b.fog_state_.pings, b.fog_state_.enabled, b.fog_state_.global_active, b.fog_state_.global_render);
     // L1 systems
-    a(save_io::type(b.l1_desc_cache_), b.l1_in_asteroid_, b.l1_weather_started_, b.fog_weather_dirty_);
+    a(save_io::type(b.l1_desc_cache_), b.l1_in_asteroid_, b.l1_weather_started_, b.fog_state_.weather_dirty);
     a.seq(b.l1_trackers_, [](auto& x, auto& t) { x(t.id, t.acc, t.rate, t.next); });
     a(b.l1_final_blow_);
     a.seq(b.l1_bombard_, [](auto& x, auto& s) {
@@ -312,7 +313,7 @@ void TacticalBattle::write_part(SavePart p, ByteWriter& w) const {
             break;
         case SavePart::Fog:
             w.boolean(true);
-            put_system(w, &fog_);
+            put_system(w, &fog_state_.system);
             break;
         case SavePart::Damage:
 #ifdef ALAMO_SIM_HAVE_AI_TACTICAL
@@ -447,7 +448,7 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
         case SavePart::Fog: {
             const bool has = r.boolean();
             if (!has) return false;
-            return get_system(r, &fog_) && r.done();
+            return get_system(r, &fog_state_.system) && r.done();
         }
         case SavePart::Damage: {
             const bool has = r.boolean();

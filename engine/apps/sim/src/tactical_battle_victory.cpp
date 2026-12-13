@@ -27,9 +27,9 @@ constexpr uint8_t kControlPointDomination = 0x15;  // CONTROL_POINT_DOMINATION
 }  // namespace
 
 void TacticalBattle::vm_setup(TacticalMode& mode) {
-    vm_mode_ = &mode;
-    vm_records_.clear();
-    vm_cp_disarm();
+    victory_.mode = &mode;
+    victory_.records.clear();
+    victory_.disarm();
     if (cfg_.control_point_domination && !space_) {
         // ccpgt t02 (SKIRMISH_SETUP §0 / §4.2): game type 4 forces the win condition 0x15, the only record of each player, so
         // nothing else can win. Players: the skirmish slots on a skirmish map; [port] the attacker and the defender in the
@@ -67,12 +67,12 @@ void TacticalBattle::vm_setup(TacticalMode& mode) {
         if (req_.info.attacker >= 0 && space_ && req_.space_station_destruction_forces_retreat)
             vm_add_record(galactic::kVictoryStarbaseDestroyed, req_.info.attacker, kRecordCountdown, false);
     }
-    vm_scan(mode, vm_tracked_);  // the objects at the start: nothing has left a player yet
-    vm_tsw_seen_ = l1_sw_.victory_holds();
+    vm_scan(mode, victory_.tracked);  // the objects at the start: nothing has left a player yet
+    victory_.tsw_seen = l1_sw_.victory_holds();
 }
 
 uint8_t TacticalBattle::victory_record_type(int32_t player) const {
-    for (const VmRecord& r : vm_records_)
+    for (const VmRecord& r : victory_.records)
         if (r.player == player) return r.type;
     return 0;
 }
@@ -89,8 +89,8 @@ bool TacticalBattle::vm_cp_all_allied(int32_t player, objects::ObjectId skip, bo
     // §4.2: every CAPTURE_POINT object of the GOM whose type has the flag, any owner, no alive / Victory_Relevant / script test;
     // allied = relation 0 (0x39a2c0), so a Neutral, Hostile or unowned point blocks.
     any = false;
-    if (!vm_mode_) return false;
-    const objects::ObjectStore& st = vm_mode_->primary();
+    if (!victory_.mode) return false;
+    const objects::ObjectStore& st = victory_.mode->primary();
     for (const objects::ObjectHandle h : st.all_objects()) {
         if (st.id(h) == skip || !vm_cp_relevant(st, h)) continue;
         any = true;
@@ -106,33 +106,27 @@ bool TacticalBattle::vm_player_playable(int32_t player) const {
     return f < galaxy_->rules().factions.size() && galaxy_->rules().factions[f].is_playable;
 }
 
-void TacticalBattle::vm_cp_disarm() {
-    vm_cp_armed_ = false;
-    vm_cp_timer_ = -1;
-    vm_cp_player_ = -1;
-}
-
 void TacticalBattle::vm_cp_capture(objects::ObjectId point, int32_t new_owner) {
     // 0x360d90 (§4.2): a capture transition of a relevant point completed. Ignored unless some player has a 0x15 record.
-    if (!vm_mode_ || finished_) return;
-    if (std::none_of(vm_records_.begin(), vm_records_.end(), [](const VmRecord& r) { return r.type == kControlPointDomination; }))
+    if (!victory_.mode || finished_) return;
+    if (std::none_of(victory_.records.begin(), victory_.records.end(), [](const VmRecord& r) { return r.type == kControlPointDomination; }))
         return;
-    const objects::ObjectStore& st = vm_mode_->primary();
+    const objects::ObjectStore& st = victory_.mode->primary();
     const objects::ObjectHandle h = st.find(point);
     if (!st.exists(h) || !vm_cp_relevant(st, h)) return;
     if (!vm_player_playable(new_owner)) {  // e.g. the point turns Neutral
-        vm_cp_disarm();
+        victory_.disarm();
         return;
     }
     bool any = false;
     if (!vm_cp_all_allied(new_owner, point, any)) {  // the changing point itself is skipped: it becomes the new owner's
-        vm_cp_disarm();
+        victory_.disarm();
         return;
     }
     // Arm: round-half-away(FPS x Control_Point_Domination_Victory_Time_In_Secs) frames, 900 in FoC.
-    vm_cp_armed_ = true;
-    vm_cp_timer_ = frames_round(30.0 * static_cast<double>(catalog_->control_point_victory_seconds()));
-    vm_cp_player_ = new_owner;
+    victory_.cp_armed = true;
+    victory_.cp_timer = frames_round(30.0 * static_cast<double>(catalog_->control_point_victory_seconds()));
+    victory_.cp_player = new_owner;
 }
 
 bool TacticalBattle::vm_base_object(const objects::ObjectStore& st, objects::ObjectHandle h) const {
@@ -157,21 +151,21 @@ void TacticalBattle::vm_scan(const TacticalMode& mode, std::vector<VmTracked>& o
 }
 
 void TacticalBattle::vm_add_record(uint8_t type, int32_t player, int32_t countdown, bool silent) {
-    for (VmRecord& r : vm_records_)
+    for (VmRecord& r : victory_.records)
         if (r.type == type && r.player == player) {  // [M] an existing record is refreshed, not duplicated
             r.countdown = countdown;
             r.silent = silent;
             return;
         }
-    vm_records_.push_back({type, player, countdown, silent});
+    victory_.records.push_back({type, player, countdown, silent});
 }
 
 bool TacticalBattle::vm_blocker(int32_t player, bool base_only) {
     // §3.1a item 1: an object blocks `player`'s victory when its type is victory-relevant in this mode, it is not dying /
     // removed and its owner is an enemy of `player`. Skirmish base types (base_only) count only the slot players' objects
     // (SKIRMISH_SETUP §4: Neutral / Hostile objects never block).
-    if (!vm_mode_ || !combat_) return false;
-    const objects::ObjectStore& st = vm_mode_->primary();
+    if (!victory_.mode || !combat_) return false;
+    const objects::ObjectStore& st = victory_.mode->primary();
     for (const objects::ObjectHandle h : st.all_objects()) {
         if (!st.active(h)) continue;
         const int32_t o = st.owner(h);
@@ -192,8 +186,8 @@ bool TacticalBattle::vm_hq_blocker(int32_t player) const {
     // skm1 t02 (SKIRMISH_SETUP §4, 0x14): a live DUMMY_GROUND_STRUCTURE (0x5F) object enemy to `player` whose type has
     // HQ_Win_Condition_Relevant; no Victory_Relevant test.
     static const objects::BehaviorTypeId kGroundStructure = objects::behavior_type_id("DUMMY_GROUND_STRUCTURE");
-    if (!vm_mode_ || !combat_ || kGroundStructure == objects::kNoBehavior) return false;
-    const objects::ObjectStore& st = vm_mode_->primary();
+    if (!victory_.mode || !combat_ || kGroundStructure == objects::kNoBehavior) return false;
+    const objects::ObjectStore& st = victory_.mode->primary();
     const objects::GameObjectTypes& types = catalog_->types();
     for (const objects::ObjectHandle h : st.all_objects()) {
         if (!st.active(h) || !st.has_behavior(h, kGroundStructure)) continue;
@@ -254,21 +248,14 @@ bool TacticalBattle::vm_evaluate(uint8_t type, int32_t player) {
 bool TacticalBattle::vm_test(uint8_t type, int32_t player) {
     // 0x344710 gates (§3.1a item 2): held -> queued (no duplicates), "no"; declared -> "yes" only for the declared pair; no
     // record -> "no". [port] the global byte 0x140b303c1 and the galactic-only gate are not modelled.
-    if (vm_hold_ > 0) {
-        const std::pair<uint8_t, int32_t> q{type, player};
-        if (std::find(vm_queue_.begin(), vm_queue_.end(), q) == vm_queue_.end()) vm_queue_.push_back(q);
-        return false;
-    }
-    if (vm_declared_) return vm_decl_.type == type && vm_decl_.player == player;
-    const auto rec = std::find_if(vm_records_.begin(), vm_records_.end(),
+    if (victory_.defer_if_held(type, player)) return false;
+    if (victory_.declared) return victory_.declaration.type == type && victory_.declaration.player == player;
+    const auto rec = std::find_if(victory_.records.begin(), victory_.records.end(),
                                   [type, player](const VmRecord& r) { return r.type == type && r.player == player; });
-    if (rec == vm_records_.end() || !vm_evaluate(type, player)) return false;
+    if (rec == victory_.records.end() || !vm_evaluate(type, player)) return false;
     // Declare (0x343b90): the record is copied, the countdown starts. [port] the win / lose text and the story notification
     // at the declaration (0x32f3e0) are the host's (STORY_VICTORY is dispatched at the battle end).
-    vm_declared_ = true;
-    vm_decl_ = *rec;
-    vm_countdown_ = std::max(rec->countdown, static_cast<int32_t>(cfg_.end_hold_frames));
-    vm_declared_frame_ = frame_;
+    victory_.declare(*rec, frame_, cfg_.end_hold_frames);
     l1_tsw_story_winner_ = -1;
     return true;
 }
@@ -283,7 +270,8 @@ void TacticalBattle::vm_object_lost(const VmTracked& t) {
         // starbase: 0x16 (space). [port] only the types E has a record of are tested (a test without one answers "no"; the
         // held queue then keeps only pairs that can win).
         const auto has = [this](uint8_t type, int32_t e) {
-            return std::any_of(vm_records_.begin(), vm_records_.end(), [&](const VmRecord& r) { return r.type == type && r.player == e; });
+            return std::any_of(victory_.records.begin(), victory_.records.end(),
+                               [&](const VmRecord& r) { return r.type == type && r.player == e; });
         };
         for (int32_t s = 0; s < skirmish_slot_count(); ++s) {  // every slot, in slot order
             const int32_t e = skirmish_slot_player(s);
@@ -312,7 +300,7 @@ void TacticalBattle::vm_retreat_complete(int32_t retreated) {
     // 0x340750: every hold level released without replay (the queue is kept), then 0xc for every enemy of R that is the
     // attacker or defender.
     vm_sync_tsw();
-    vm_hold_ = 0;
+    victory_.hold = 0;
     if (!combat_ || retreated < 0) return;
     int32_t ids[2] = {req_.info.defender, req_.info.attacker};
     if (ids[0] > ids[1]) std::swap(ids[0], ids[1]);
@@ -323,14 +311,14 @@ void TacticalBattle::vm_retreat_complete(int32_t retreated) {
     }
 }
 
-void TacticalBattle::vm_raise() { vm_hold_ = std::max(0, vm_hold_ + 1); }  // 0x341fe0
+void TacticalBattle::vm_raise() { victory_.hold = std::max(0, victory_.hold + 1); }  // 0x341fe0
 
 void TacticalBattle::vm_release(bool replay) {
     // 0x3440a0: one level; at 0 with replay the deferred tests run in queue order until one declares, then the queue is freed.
-    --vm_hold_;
-    if (vm_hold_ != 0 || !replay) return;
-    const std::vector<std::pair<uint8_t, int32_t>> queue = std::move(vm_queue_);
-    vm_queue_.clear();
+    --victory_.hold;
+    if (victory_.hold != 0 || !replay) return;
+    const std::vector<std::pair<uint8_t, int32_t>> queue = std::move(victory_.queue);
+    victory_.queue.clear();
     for (const auto& [type, player] : queue)
         if (vm_test(type, player)) break;
 }
@@ -339,15 +327,15 @@ void TacticalBattle::vm_sync_tsw() {
     // TSW_PLANET_DESTROY §2: Fire raises the hold, the state-13 service releases one level with replay. The special-weapon
     // system counts the TSWs in states 5..13; each change of that count is one raise / release here.
     const uint32_t n = l1_sw_.victory_holds();
-    for (; vm_tsw_seen_ < n; ++vm_tsw_seen_) vm_raise();
-    for (; vm_tsw_seen_ > n; --vm_tsw_seen_) vm_release(true);
+    for (; victory_.tsw_seen < n; ++victory_.tsw_seen) vm_raise();
+    for (; victory_.tsw_seen > n; --victory_.tsw_seen) vm_release(true);
 }
 
 int32_t TacticalBattle::victory_hold() const {
-    int32_t h = vm_hold_;
+    int32_t h = victory_.hold;
     const uint32_t n = l1_sw_.victory_holds();
-    for (uint32_t s = vm_tsw_seen_; s < n; ++s) h = std::max(0, h + 1);
-    for (uint32_t s = vm_tsw_seen_; s > n; --s) --h;
+    for (uint32_t s = victory_.tsw_seen; s < n; ++s) h = std::max(0, h + 1);
+    for (uint32_t s = victory_.tsw_seen; s > n; --s) --h;
     return h;
 }
 
@@ -366,14 +354,14 @@ void TacticalBattle::reward_enable_victory(bool has_param, int32_t value) {
     if (!has_param || finished_) return;
     vm_sync_tsw();
     if (value == 0) vm_raise();
-    else if (vm_hold_ > 0) vm_release(true);
+    else if (victory_.hold > 0) vm_release(true);
 }
 
 bool TacticalBattle::reward_victory(int32_t player, bool short_silent) {
     // VICTORY reward 0x462b70: release every level without replay, add {0x10, W, 7 s (1 s silent)} and test it at once.
     if (player < 0 || finished_) return false;
     vm_sync_tsw();
-    vm_hold_ = 0;
+    victory_.hold = 0;
     vm_add_record(galactic::kVictoryStory, player, short_silent ? kStoryShortCountdown : kRecordCountdown, short_silent);
     return vm_test(galactic::kVictoryStory, player);
 }
@@ -382,12 +370,12 @@ void TacticalBattle::check_victory(TacticalMode& mode) {
     if (finished_) return;
     vm_sync_tsw();
     // 0x344670: the countdown runs one frame per battle tick after the declaration's tick (stops at 0 [M]).
-    if (vm_declared_ && frame_ > vm_declared_frame_ && vm_countdown_ > 0) --vm_countdown_;
+    victory_.tick_countdown(frame_);
     // ccpgt t02 (§4.2, tactical tick 0x3639d0): the domination timer counts down; at <= 0 it tests 0x15 for the armed player
     // (queued while held, as every test) and disarms. [M] +-1 frame against the capture service's order in the tick.
-    if (vm_cp_armed_ && (vm_cp_timer_ = dec_wrap(vm_cp_timer_)) <= 0) {  // INT32_MIN wraps, as on x86
-        const int32_t p = vm_cp_player_;
-        vm_cp_disarm();
+    if (victory_.cp_armed && (victory_.cp_timer = dec_wrap(victory_.cp_timer)) <= 0) {  // INT32_MIN wraps, as on x86
+        const int32_t p = victory_.cp_player;
+        victory_.disarm();
         vm_test(kControlPointDomination, p);
     }
     // Victory-relevant objects that left their player since the last scan (0x2c0340 trigger points: removal / death / owner
@@ -395,26 +383,26 @@ void TacticalBattle::check_victory(TacticalMode& mode) {
     std::vector<VmTracked> now;
     vm_scan(mode, now);
     std::vector<VmTracked> lost;
-    for (const VmTracked& t : vm_tracked_) {
+    for (const VmTracked& t : victory_.tracked) {
         const auto it = std::lower_bound(now.begin(), now.end(), t.id, [](const VmTracked& a, objects::ObjectId v) { return a.id < v; });
         if (it == now.end() || it->id != t.id || it->owner != t.owner) lost.push_back(t);
     }
-    vm_tracked_ = std::move(now);
+    victory_.tracked = std::move(now);
     std::vector<VmTracked> ordered;
     ordered.reserve(lost.size());
-    for (const objects::ObjectId id : vm_deaths_) {
+    for (const objects::ObjectId id : victory_.deaths) {
         const auto it = std::find_if(lost.begin(), lost.end(), [id](const VmTracked& t) { return t.id == id; });
         if (it == lost.end()) continue;
         ordered.push_back(*it);
         lost.erase(it);
     }
     ordered.insert(ordered.end(), lost.begin(), lost.end());
-    vm_deaths_.clear();
+    victory_.deaths.clear();
     for (const VmTracked& t : ordered) vm_object_lost(t);
     // §3.1 / 0x342d80: the end once declared, the countdown out and the monitor not held.
-    if (vm_declared_ && vm_countdown_ <= 0 && vm_hold_ <= 0) {
-        const int32_t w = vm_decl_.player;
-        switch (vm_decl_.type) {
+    if (victory_.ready()) {
+        const int32_t w = victory_.declaration.player;
+        switch (victory_.declaration.type) {
             case galactic::kVictoryAllRetreated:
                 finish(w, galactic::kVictoryAllRetreated, retreat_.side >= 0 ? side_player(static_cast<uint8_t>(retreat_.side)) : galactic::kNoPlayer);
                 break;
@@ -423,12 +411,12 @@ void TacticalBattle::check_victory(TacticalMode& mode) {
                 break;
             case kSkirmishLandBase: finish(w, galactic::kVictoryEnemyBaseDestroyed, galactic::kNoPlayer); break;  // reported as 0x0e / 0x0f
             case kSkirmishStarbase: finish(w, galactic::kVictoryStarbaseDestroyed, galactic::kNoPlayer); break;
-            default: finish(w, vm_decl_.type, galactic::kNoPlayer); break;
+            default: finish(w, victory_.declaration.type, galactic::kNoPlayer); break;
         }
         return;
     }
     // [port] time limit: the defender holds, the attacker withdraws; not while a victory is declared or the monitor held.
-    if (!vm_declared_ && vm_hold_ <= 0 && cfg_.max_frames > 0 && frame_ >= cfg_.max_frames)
+    if (!victory_.declared && victory_.hold <= 0 && cfg_.max_frames > 0 && frame_ >= cfg_.max_frames)
         finish(req_.info.defender, galactic::kVictoryAllRetreated, req_.info.attacker);
 }
 

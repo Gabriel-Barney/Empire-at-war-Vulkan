@@ -810,7 +810,7 @@ void TacticalBattle::l1_weather_tick(SimRng& rng) {
 // Int-final: the fog's weather hookup (FOG_OF_WAR §3.1.1 / L1_S4_REMAINING §3.2): FowDirty -> every REVEAL source dirty.
 void TacticalBattle::l1_weather_note_fow() {
     for (const tactical::combat::WeatherEvent& e : l1_weather_.events())
-        if (e.kind == tactical::combat::WeatherEvent::Kind::FowDirty) fog_weather_dirty_ = true;
+        if (e.kind == tactical::combat::WeatherEvent::Kind::FowDirty) fog_state_.weather_dirty = true;
 }
 
 // mode vf25 (0x276ff0): index := clamp(arg, 0, n - 1), no draw. The weather follows on its next service.

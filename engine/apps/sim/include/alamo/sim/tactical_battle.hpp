@@ -103,6 +103,8 @@
 #include "alamo/tactical/hangar/contents.hpp"            // station contents / tactical production
 #include "alamo/tactical/services/service_graph.hpp"  // the tick as a services phase graph
 #include "alamo/sim/battle_config.hpp"
+#include "alamo/sim/battle_fog.hpp"
+#include "alamo/sim/battle_victory.hpp"
 #include "alamo/sim/battle_formations.hpp"
 #include "alamo/sim/battle_income.hpp"
 #include "alamo/sim/battle_placement.hpp"
@@ -703,12 +705,12 @@ public:
     bool reward_victory(int32_t player, bool short_silent);
     // The hold counter (+0x5c; TSW fire / release included). Raise = max(0, h + 1); a TSW release = h - 1 (may go below 0).
     int32_t victory_hold() const;
-    bool victory_declared() const { return vm_declared_; }
-    uint8_t victory_declared_type() const { return vm_decl_.type; }     // monitor type (0x13 / 0x16 for skirmish)
-    int32_t victory_declared_player() const { return vm_decl_.player; }
-    bool victory_declared_silent() const { return vm_decl_.silent; }    // +0x15: no TEXT_WIN / LOSE_TACTICAL
-    int32_t victory_countdown() const { return vm_countdown_; }
-    size_t victory_queued() const { return vm_queue_.size(); }           // deferred {type, player} tests
+    bool victory_declared() const { return victory_.declared; }
+    uint8_t victory_declared_type() const { return victory_.declaration.type; }     // monitor type (0x13 / 0x16 for skirmish)
+    int32_t victory_declared_player() const { return victory_.declaration.player; }
+    bool victory_declared_silent() const { return victory_.declaration.silent; }    // +0x15: no TEXT_WIN / LOSE_TACTICAL
+    int32_t victory_countdown() const { return victory_.countdown; }
+    size_t victory_queued() const { return victory_.queue.size(); }           // deferred {type, player} tests
     // ccpgt t02 (SKIRMISH_SETUP §4.2): BattleConfig::control_point_domination registers only {0x15, player} records (the slot
     // players on a skirmish map, else the attacker and the defender), so no other rule (elimination, retreat, base) can win.
     // 0x15 is tested only by the domination timer: a completed capture transition of a relevant point (CAPTURE_POINT with
@@ -719,8 +721,8 @@ public:
     // alive / Victory_Relevant test). The win then waits the record's 210-frame countdown. [port] the 30 / 15 / 5 s announcer
     // lines are the host's (presentation): control_point_timer() = frames left (-1 not armed), control_point_leader() = the
     // armed player (-1 none).
-    int32_t control_point_timer() const { return vm_cp_armed_ ? vm_cp_timer_ : -1; }
-    int32_t control_point_leader() const { return vm_cp_armed_ ? vm_cp_player_ : -1; }
+    int32_t control_point_timer() const { return victory_.cp_armed ? victory_.cp_timer : -1; }
+    int32_t control_point_leader() const { return victory_.cp_armed ? victory_.cp_player : -1; }
     // --- end story t06 ---
     // Teleport (0x3a8f90): store, movement (stops the unit), combat, trees. False when the object is not alive.
     bool teleport(TacticalMode& mode, objects::ObjectId id, Vec3 position, Vec3 facing);
@@ -1281,10 +1283,10 @@ public:
     bool retreat_completed() const { return retreat_.complete; }  // the post-retreat (vf11) has run
     // Playtest QA D1 / story t06: a victory is declared and its countdown is running out. Hosts start the fade to the summary
     // here; end_hold_frames_left() = ticks until finished() (at least 1 while the monitor is held).
-    bool end_hold_active() const { return vm_declared_ && !finished_; }
+    bool end_hold_active() const { return victory_.declared && !finished_; }
     uint32_t end_hold_frames_left() const {
         if (!end_hold_active()) return 0;
-        const int32_t left = vm_countdown_ > 0 ? vm_countdown_ : 0;
+        const int32_t left = victory_.countdown > 0 ? victory_.countdown : 0;
         return static_cast<uint32_t>(victory_hold() > 0 && left < 1 ? 1 : left);
     }
     const galactic::BattleResult& result() const { return result_; }
@@ -1484,7 +1486,7 @@ public:
     // the shooter for the target's owner), battle scale (land: the defender by the attacker's Modifies_Reveal_Range
     // objects; space: the attacker by the defender's), no overrun reveal (multiplayer only, not ported),
     // land setup phase when SetupPhaseEnabled. Null when fog is off or the battle is not set up.
-    const tactical::fog::FogOfWar* fog() const { return fog_on_ ? &fog_ : nullptr; }
+    const tactical::fog::FogOfWar* fog() const { return fog_state_.enabled ? &fog_state_.system : nullptr; }
     // #1294 (presentation): the clip type the animation world plays in `id`'s primary slot now, -1 when none / no world.
     int32_t world_clip_type(objects::ObjectId id) const;
     // the battle's fog for the tactical story VMs' FogOfWar.* bindings (FogScriptHooks::fog; null when fog is
@@ -1495,8 +1497,8 @@ public:
     bool fog_reward_enable(bool has_param, int32_t value);
     // Carried global FOW-active flag / render option (space keeps the previous battle's values). Before setup.
     void set_fog_globals(bool fow_active, bool render_option) {
-        fog_global_active_ = fow_active;
-        fog_global_render_ = render_option;
+        fog_state_.global_active = fow_active;
+        fog_state_.global_render = render_option;
     }
     // Refog hook (AI threat grid slot 3): (player, FOW cell, cell centre x, y), cell order per grid.
     void set_fog_refog(std::function<void(int32_t player, uint32_t cell, float x, float y)> fn);
@@ -1677,7 +1679,7 @@ private:
     friend class BattleHooks;
     friend struct TacticalBattleTestAccess;  // tests only (engine/apps/sim/tests/tactical_battle_test_access.hpp)
 public:  // #817 BattleAi host interface
-    tactical::fog::FogOfWar* fog_rw() { return fog_on_ ? &fog_ : nullptr; }  // mutable fog (the AI's lane writes; null: no fog)
+    tactical::fog::FogOfWar* fog_rw() { return fog_state_.enabled ? &fog_state_.system : nullptr; }  // mutable fog (the AI's lane writes; null: no fog)
 private:
     // s78k t05 test seams (ALAMO_SIM_HAVE_ANIM; without it both return false): the combat hook of slot 47 (the attack-idle
     // pose, CombatHooks::attack_idle) on `id` with the caller's generator, and a clip play on the battle's animation world
@@ -1914,17 +1916,8 @@ private:
     int32_t sp_place(TacticalMode& mode, objects::ObjectHandle h, Vec3 p);  // 0 placed, 1 blocked, 2 no place
     void sp_debris_expire(TacticalMode& mode, SimRng& rng, const DebrisPiece& d);
     // --- victory monitor (tactical_battle_victory.cpp) ---
-    struct VmRecord {
-        uint8_t type = 0;
-        int32_t player = -1;
-        int32_t countdown = 0;  // +8: frames from the declaration to the end
-        bool silent = false;    // +0x15
-    };
-    struct VmTracked {  // a victory-relevant object at the last scan
-        objects::ObjectId id = objects::kNoObjectId;
-        int32_t owner = -1;
-        bool base = false;  // skirmish map: DUMMY_LAND_BASE_LEVEL_COMPONENT (land) / DUMMY_STAR_BASE (space)
-    };
+    using VmRecord = BattleVictoryState::VmRecord;
+    using VmTracked = BattleVictoryState::VmTracked;
     void vm_setup(TacticalMode& mode);  // end of setup(): records + the first scan
     void vm_scan(const TacticalMode& mode, std::vector<VmTracked>& out);
     void vm_add_record(uint8_t type, int32_t player, int32_t countdown, bool silent);
@@ -1944,7 +1937,6 @@ private:
     bool vm_cp_all_allied(int32_t player, objects::ObjectId skip, bool& any) const;
     bool vm_player_playable(int32_t player) const;
     void vm_cp_capture(objects::ObjectId point, int32_t new_owner);  // 0x360d90, before the new owner is written
-    void vm_cp_disarm();
     void check_victory(TacticalMode& mode);
     // BT §3.1a item 1 (0x372230): Victory_Relevant, else Space_ / Land_Victory_Relevant of the type. Cached per type in
     // vr_cache_ (0 unknown, 1 no, 2 yes): a pure function of the type data and the mode, not saved.
@@ -2670,20 +2662,7 @@ private:
     uint32_t frame_ = 0;
     uint32_t retreat_allowed_frame_ = 0;
     // victory monitor state (saved; hashed once declared, held or queued)
-    bool vm_declared_ = false;
-    VmRecord vm_decl_;
-    int32_t vm_countdown_ = 0;
-    int32_t vm_hold_ = 0;
-    std::vector<std::pair<uint8_t, int32_t>> vm_queue_;  // +0x60 AwaitingVictoryTestType {type, player}
-    std::vector<VmRecord> vm_records_;
-    std::vector<VmTracked> vm_tracked_;                    // last scan, ascending id
-    uint32_t vm_tsw_seen_ = 0;                             // l1_sw_.victory_holds() at the last sync
-    uint32_t vm_declared_frame_ = 0;                       // frame_ of the declaration (the countdown runs from the next tick)
-    bool vm_cp_armed_ = false;                             // mode +0x2b0..+0x2b8, the domination timer
-    int32_t vm_cp_timer_ = -1;
-    int32_t vm_cp_player_ = -1;
-    std::vector<objects::ObjectId> vm_deaths_;             // transient: this tick's combat deaths in event order
-    TacticalMode* vm_mode_ = nullptr;
+    BattleVictoryState victory_;
     bool finished_ = false;
     galactic::BattleResult result_;
     BattleStats stats_;
@@ -2720,17 +2699,12 @@ private:
     // AbilityEventKind::SpawnObject handler that spawns it (Spawned_Object_Type at the target, gone next tick [M]).
     void fog_ping(objects::ObjectId id);
     void spawn_ability_object(TacticalMode& mode, const tactical::abilities::AbilityEvent& e);
-    std::vector<objects::ObjectId> fog_pings_;  // fog follow-up: live ping objects, spawn order
     tactical::fog::FogObject fog_object_of(const objects::ObjectStore& store, objects::ObjectHandle h) const;
     std::vector<tactical::fog::FogSetupObject> fog_setup_objects() const;              // OI fog
     std::vector<tactical::fog::PreventionCircle> fog_prevention_circles() const;       // OI fog
     void fog_footprint_samples(const objects::ObjectStore& store, objects::ObjectHandle h, float* xy) const;  // FOWF t02
     void fog_service_sources(const objects::ObjectStore& store);                       // OI fog
-    tactical::fog::FogOfWar fog_;
-    TacticalMode* fog_mode_ = nullptr;
-    bool fog_on_ = false;
-    bool fog_global_active_ = true, fog_global_render_ = true;
-    objects::BehaviorTypeId fog_reveal_beh_ = 0, fog_hide_beh_ = 0, fog_team_beh_ = 0;
+    BattleFogState fog_state_;
     // --- end fog ---
     // --- L1 systems (owner: tactical-systems agent; tactical_battle_l1.cpp) ---
     void l1_add_types(std::vector<uint32_t>& use) const;    // constructor: the mode's special-weapon types
@@ -2780,8 +2754,7 @@ private:
     uint32_t l1_weather_env_ = 0;  // the environment index the weather was (re)initialised for (not saved)
     uint32_t env_index_ = 0;       // the active environment (not saved; see environment_index)
     uint32_t env_saved_ = 0xFFFFFFFFu;  // the index Set_Cinematic_Environment(true) replaced (RtsScene +0xa4)
-    bool fog_weather_dirty_ = false;  // Int-final: a weather FowDirty event not yet seen by fog_service
-    void l1_weather_note_fow();       // Int-final: FowDirty in weather().events() -> fog_weather_dirty_
+    void l1_weather_note_fow();       // Int-final: FowDirty in weather().events() -> fog_state_.weather_dirty
     struct L1Tracker {
         objects::ObjectId id = objects::kNoObjectId;
         float acc = 0.0f, rate = 0.0f;
