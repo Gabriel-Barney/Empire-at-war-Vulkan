@@ -333,11 +333,8 @@ bool TacticalBattle::clearance_info(objects::ObjectId id, mv::ClearanceInfo& out
     const objects::GameObjectTypes& types = catalog_->types();
     if (!u || u->type >= types.size()) return false;
     const uint32_t t = u->type;
-    if (clr_known_.size() < types.size()) {
-        clr_known_.resize(types.size(), 0u);
-        clr_types_.resize(types.size());
-    }
-    if (!clr_known_[t]) {
+    avoidance_.ensure_clearance(types.size());
+    if (!avoidance_.known[t]) {
         mv::ClearanceInfo ci;
         ci.uses_multiple_locomotors = types.get(t, objects::tags::Uses_Multiple_Locomotors);
         ci.stationary_space_layer = static_cast<uint32_t>(types.get(t, objects::tags::Stationary_Space_Layer));
@@ -352,10 +349,10 @@ bool TacticalBattle::clearance_info(objects::ObjectId id, mv::ClearanceInfo& out
         ci.half = mv::clearance_half_extents(types.get(t, objects::tags::Custom_Hard_XExtent), types.get(t, objects::tags::Custom_Hard_YExtent),
                                              ci.scale_factor, am != nullptr || named, am ? am->bound_h.x : 0.0f,
                                              am ? am->bound_h.y : 0.0f);
-        clr_types_[t] = ci;
-        clr_known_[t] = 1u;
+        avoidance_.clearance[t] = ci;
+        avoidance_.known[t] = 1u;
     }
-    out = clr_types_[t];
+    out = avoidance_.clearance[t];
     return true;
 }
 
@@ -367,20 +364,19 @@ bool TacticalBattle::clearance_info(objects::ObjectId id, mv::ClearanceInfo& out
 // switch (off while contained) is not modelled: space members are never garrisoned. S7 t08 (SPACE_AVOIDANCE §5.5): no
 // other game-object path switches it off (capture points and orbital props keep colliding), so nothing else to filter.
 void TacticalBattle::avoid_snapshot(const objects::ObjectStore& store) {
-    avoid_members_.clear();
     const objects::GameObjectTypes& types = catalog_->types();
-    if (avoid_type_.size() < types.size()) avoid_type_.resize(types.size(), int8_t{-1});
+    avoidance_.begin_snapshot(types.size());
     for (const ObjectHandle h : store.objects_newest_first()) {
         if (!store.alive(h)) continue;
         const uint32_t t = store.type(h);
         if (t >= types.size()) continue;
-        if (avoid_type_[t] < 0) {
+        if (avoidance_.types[t] < 0) {
             const bool member = !types.get(t, objects::tags::Is_Asteroid_Field) && !types.get(t, objects::tags::Is_Ion_Storm) &&
                                 !types.get(t, objects::tags::Is_Nebula) && (types.get(t, objects::tags::Space_Layer) & ~uint64_t{0x10}) != 0;
             const bool shielded = types.has_behavior(t, objects::BehaviorSet::Union, objects::beh::Shielded);
-            avoid_type_[t] = static_cast<int8_t>(member ? (shielded ? 2 : 1) : 0);
+            avoidance_.types[t] = static_cast<int8_t>(member ? (shielded ? 2 : 1) : 0);
         }
-        if (avoid_type_[t] == 0) continue;
+        if (avoidance_.types[t] == 0) continue;
         mv::AvoidObstacle o;
         o.id = store.id(h);
         const Vec3 p = store.position(h), f = store.facing(h);
@@ -388,13 +384,13 @@ void TacticalBattle::avoid_snapshot(const objects::ObjectStore& store) {
         o.facing = {f.x, f.y};
         o.scale = types.columns().scale_factor[t];
         o.model = catalog_->avoid_model(t, true);
-        o.skip_shield = avoid_type_[t] == 2;
+        o.skip_shield = avoidance_.types[t] == 2;
         mv::avoid_place(o);
-        avoid_members_.push_back(o);
+        avoidance_.members.push_back(o);
     }
-    std::sort(avoid_members_.begin(), avoid_members_.end(),
+    std::sort(avoidance_.members.begin(), avoidance_.members.end(),
               [](const mv::AvoidObstacle& a, const mv::AvoidObstacle& b) { return a.id < b.id; });
-    avoid_grid_.build(avoid_members_);
+    avoidance_.grid.build(avoidance_.members);
 }
 
 // ---- setup ---------------------------------------------------------------------------------------------------------
@@ -639,7 +635,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         if (!movement_->space().has_box()) movement_->space().set_box({mn[0], mn[1]}, {mx[0], mx[1]});
         // SPACE_AVOIDANCE: the fighter avoidance hook over this tick's tree members (avoid_snapshot).
         movement_->set_fighter_avoid_fn([this](mv::ObjectId, mv::F3 c, mv::F3 h, mv::F3 a, mv::F3 b, mv::F3& hit) {
-            return mv::space_avoid(avoid_members_, avoid_grid_, c, h, a, b, hit);
+            return mv::space_avoid(avoidance_.members, avoidance_.grid, c, h, a, b, hit);
         });
         fighter_formation_hooks();  // s78f t02
     } else {

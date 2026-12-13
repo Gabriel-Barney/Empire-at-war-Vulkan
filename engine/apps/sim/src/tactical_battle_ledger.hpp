@@ -94,11 +94,11 @@
     REBUILT(tables_build_, "made by setup() from the battle inputs, the same on a rebuild") \
     REBUILT(engagement_, "ref6 t02: the battle's EngagementQueries; setup() sets its mode pointer") \
     SAVED(movement_, part, hashed) \
-    DERIVED(clr_types_, "per-type cache (filled from type data on first use)") \
-    DERIVED(clr_known_, "per-type cache (filled from type data on first use)") \
-    DERIVED(avoid_members_, "the SPACE_AVOIDANCE members of this tick") \
-    DERIVED(avoid_grid_, "the grid over avoid_members_, built with them") \
-    DERIVED(avoid_type_, "per-type cache (filled from type data on first use)") \
+    DERIVED(avoidance_.clearance, "per-type cache (filled from type data on first use)") \
+    DERIVED(avoidance_.known, "per-type cache (filled from type data on first use)") \
+    DERIVED(avoidance_.members, "the SPACE_AVOIDANCE members of this tick") \
+    DERIVED(avoidance_.grid, "the grid over avoidance_.members, built with them") \
+    DERIVED(avoidance_.types, "per-type cache (filled from type data on first use)") \
     SAVED(combat_, part, hashed) \
     SAVED(abilities_, part, hashed) \
     REBUILT(hooks_, "made by setup() from the battle inputs, the same on a rebuild") \

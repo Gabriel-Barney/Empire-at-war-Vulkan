@@ -5,6 +5,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/battle_capture.hpp"
 #include "alamo/sim/battle_clash.hpp"
+#include "alamo/sim/battle_avoidance.hpp"
 #include "alamo/test/support.hpp"
 
 namespace {
@@ -98,6 +99,16 @@ void clash() {
     CHECK(!state.manager.data() && !state.data);
 }
 
+void avoidance() {
+    alamo::sim::BattleAvoidance state;
+    state.begin_snapshot(3);
+    CHECK(state.types.size() == 3 && state.types[2] == -1);
+    state.types[1] = 2;
+    state.members.emplace_back();
+    state.begin_snapshot(4);
+    CHECK(state.members.empty() && state.types[1] == 2 && state.types[3] == -1);
+}
+
 }  // namespace
 
 int main() {
@@ -106,5 +117,6 @@ int main() {
     spawners();
     capture();
     clash();
+    avoidance();
     return alamo::test::report("alamo_sim_battle_component_tests");
 }

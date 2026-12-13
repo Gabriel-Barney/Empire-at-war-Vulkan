@@ -105,6 +105,7 @@
 #include "alamo/sim/battle_spawners.hpp"
 #include "alamo/sim/battle_capture.hpp"
 #include "alamo/sim/battle_clash.hpp"
+#include "alamo/sim/battle_avoidance.hpp"
 #include "alamo/sim/battle_config.hpp"
 #include "alamo/sim/battle_fog.hpp"
 #include "alamo/sim/battle_victory.hpp"
@@ -2473,11 +2474,7 @@ private:
     };
     Engagement engagement_{*this};
     std::unique_ptr<tactical::movement::MovementSystem> movement_;
-    std::vector<tactical::movement::ClearanceInfo> clr_types_;  // §6.3.1: per type (derived from type / model data)
-    std::vector<uint8_t> clr_known_;                            // clr_types_[t] computed
-    std::vector<tactical::movement::AvoidObstacle> avoid_members_;  // SPACE_AVOIDANCE: this tick's members (derived)
-    tactical::movement::AvoidGrid avoid_grid_;  // their grid (derived with them)
-    std::vector<int8_t> avoid_type_;  // per type: -1 unknown, 0 not a member, 1 member, 2 member with SHIELDED
+    BattleAvoidance avoidance_;
     std::unique_ptr<tactical::combat::CombatSystem> combat_;
     std::unique_ptr<tactical::abilities::AbilitySystem> abilities_;
     std::unique_ptr<BattleHooks> hooks_;  // installed over the ability system's hooks; destroyed first
