@@ -225,7 +225,6 @@ def is_function(lhs):
 
 
 def declarator_name(p):
-    p = cut_init(p).strip()
     m = re.search(r"\(\s*[\*&]+\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)\s*[\(\[]", p)  # (*fp_)(args) / (&r_)[n]
     if m:
         return m.group(1)
@@ -261,17 +260,17 @@ def data_members(header_text, cls="TacticalBattle", declarations=None):
                 s = s[tm.end():].strip()
         if s.endswith("}") and is_function(s[:s.find("{")]):
             continue  # inline function definition
-        parts = split_top(s)
-        if is_function(cut_init(parts[0])):
+        parts = [cut_init(p).strip() for p in split_top(s)]
+        if is_function(parts[0]):
             continue
         for k, p in enumerate(parts):
             name = declarator_name(p)
             if not name:
                 continue
-            if k == 0 and not re.search(r"[\s\*&>)]", cut_init(p).strip()):
+            if k == 0 and not re.search(r"[\s\*&>)]", p):
                 continue  # a lone word (a forward declaration, a macro use)
             if declarations is not None:
-                declarations[name] = cut_init(p).strip()
+                declarations[name] = p
             names.append(name)
     return names
 
@@ -313,7 +312,8 @@ def battle_fields(header, components=None):
 def member_paths(body, prefix=""):
     """Yield every prefix so a read of x_.a.b names x_.a if a is itself a saved record."""
     compact = re.sub(r"\s*\.\s*", ".", body)
-    for match in re.finditer(r"\b" + prefix + "(" + MEMBER_PATH + ")", compact):
+    # Overlap matches so a hash read through a receiver (b.hg_.used) still names hg_.used.
+    for match in re.finditer(r"\b" + prefix + "(?=(" + MEMBER_PATH + "))", compact):
         path = match.group(1)
         while path:
             yield path
@@ -1030,6 +1030,8 @@ def selftest_components():
     assert any("hg_.setup" in e for e in run(walk=save.replace("b.hg_.pending", "b.hg_.setup")))
     assert any("hg_.pending, state) is not written" in e for e in run(walk=save.replace(", b.hg_.pending", "")))
     assert any("hg_.pending, state, unhashed" in e for e in run(hashing=crc.replace("other_", "hg_")))
+    alias = crc.replace("h.u32(other_.pending)", "const auto& b = *this; h.u32(b.hg_.pending)")
+    assert any("hg_.pending, state, unhashed" in e for e in run(hashing=alias))
     assert any("hg_.used, state, hashed" in e for e in run(hashing=crc.replace("hg_.used", "other_.used")))
 
 
