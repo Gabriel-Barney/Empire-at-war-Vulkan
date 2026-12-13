@@ -71,7 +71,17 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
       sim/src/tactical_battle_removal.cpp
       sim/src/tactical_battle_movement_tick.cpp
       sim/src/tactical_battle_fighters.cpp
-      sim/src/tactical_battle_part3.cpp
+      sim/src/tactical_battle_fighter_targets.cpp
+      sim/src/tactical_battle_presence.cpp
+      sim/src/tactical_battle_animation.cpp
+      sim/src/tactical_battle_effects.cpp
+      sim/src/tactical_battle_combat_events.cpp
+      sim/src/tactical_battle_death_clones.cpp
+      sim/src/tactical_battle_combat_sync.cpp
+      sim/src/tactical_battle_commands.cpp
+      sim/src/tactical_battle_ownership.cpp
+      sim/src/tactical_battle_diagnostics.cpp
+      sim/src/tactical_battle_hash.cpp
       sim/src/tactical_battle_services.cpp  # the tick as a services phase graph
       # Fog of war (tactical_battle_fog.cpp) and S4 garrisons + structure capture (tactical_battle_garrison.cpp).
       sim/src/tactical_battle_fog.cpp

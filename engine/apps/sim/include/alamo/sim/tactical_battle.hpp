@@ -888,7 +888,7 @@ private:
 #include "alamo/sim/battle/fleet_arrivals.inl"
     uint32_t state_io_version_ = 0;  // the battle state version state_io reads (0: the current one)
     void saber_throw_service(TacticalMode& mode);
-    bool anim_engaged_clip(objects::ObjectId id) const;  // tactical_battle.cpp: current clip ATTACK (5) / SPINMOVE (0x68)
+    bool anim_engaged_clip(objects::ObjectId id) const;  // tactical_battle_animation.cpp: current clip ATTACK (5) / SPINMOVE (0x68)
     void hg_tick(TacticalMode& mode, SimRng& rng);  // tick(): after the combat tick and its events
     void hg_station_upgrade(TacticalMode& mode, const tactical::abilities::SpawnRequest& q);
     void hg_publish_engine_requests();           // tick() end
