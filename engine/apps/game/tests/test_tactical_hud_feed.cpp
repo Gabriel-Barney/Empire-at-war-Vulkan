@@ -18,6 +18,7 @@
 #include "alamo/tactical/abilities/special_weapons.hpp"
 #include "alamo/core/file_provider.hpp"
 #include "alamo/game/tactical_hud_feed.hpp"
+#include "alamo/game/battle_observers.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_store.hpp"
 #include "alamo/objects/object_types.hpp"
@@ -66,6 +67,80 @@ struct Scene {
         return hf;
     }
 };
+
+void battle_observers() {
+    Scene s;
+    game::BattleObservers state;
+    ui::RadarSettings settings;
+    s.view.captures_on = true;
+    s.view.capture_points.push_back({.id = 11, .owner = kEnemy});
+    const auto draw = [&](float elapsed) {
+        state.age_radar(elapsed);
+        state.capture_changes(s.view, s.objects, kMe, settings, [](uint32_t) { return "Test_Capture"; });
+    };
+    draw(0.0f);
+    CHECK(state.radar_events.items().empty());
+    s.view.capture_points.front().owner = kAlly;
+    draw(0.1f);
+    draw(0.1f);
+    CHECK(state.radar_events.items().size() == 1);
+    ui::TacticalHudFrame frame;
+    state.fill(&s.view, nullptr, kMe, {}, frame);
+    CHECK(frame.radar_events == &state.radar_events);
+    CHECK(frame.radar_events->items().front().x == 100.0f);
+    state.age_radar(2.0f);  // no HUD assembly
+    CHECK(state.radar_events.items().empty());
+
+    auto& reserves = s.view.player(kMe).reserves;
+    reserves.resize(2);
+    state.seed_reserves(s.view, kMe);
+    CHECK(!state.reserves_grew(s.view, kMe));
+    reserves.pop_back();
+    CHECK(!state.reserves_grew(s.view, kMe));
+    reserves.resize(2);
+    CHECK(state.reserves_grew(s.view, kMe));
+    CHECK(!state.reserves_grew(s.view, kMe));
+
+    s.view.frame_value = 50;
+    state.bounty(s.view, {}, 8, 0.0f);
+    CHECK(state.live_texts(s.view).size() == 1);
+    CHECK(state.live_texts(s.view).front().text == U"+8");
+    s.view.frame_value += ui::kFlyTextFrames + 1;
+    CHECK(state.live_texts(s.view).empty());
+    s.view.result = sim::BattleReadView::Victory{kAlly, 0x13, false};
+    CHECK(state.victory(s.view, kMe) == true);
+    CHECK(!state.victory(s.view, kMe).has_value());
+
+    const std::vector<uint32_t> selected{11};
+    state.toggle_tether(selected);
+    CHECK(!state.tether([](uint32_t) { return std::nullopt; }));
+    CHECK(!state.tether([](uint32_t) { return ui::Vec3{}; }));
+    ui::CameraTuning tuning;
+    tuning.mode = ui::TacticalCameraMode::Tactical360;
+    ui::TacticalCameraController camera(ui::space_mode_defaults(), ui::UiConstants{}.tactical, tuning);
+    const std::vector<uint32_t> pair{10, 11};
+    s.objects[1].type = 1;
+    const auto radius = [](uint32_t type) { return type == 1 ? 35.0f : 0.0f; };
+    const auto sphere = state.focus_sphere(pair, s.objects, radius);
+    CHECK(sphere.valid());
+    camera.start_follow(sphere.center);
+    state.follow(pair);
+    state.update_follow(camera, s.objects, radius);
+    CHECK(camera.following());
+    const auto drawn = s.objects;
+    s.objects.clear();
+    state.update_follow(camera, s.objects, [](uint32_t) { return 0.0f; });
+    CHECK(!camera.following());
+    s.objects = drawn;
+
+    state.flash(11, 2, 1.5);
+    CHECK(state.flash_start(11, 2) == 1.5 && state.flash_start(11, 3) < 0.0);
+    state = {};
+    CHECK(state.flash_start(11, 2) < 0.0);
+    s.view.capture_points.front().owner = kEnemy;
+    draw(0.0f);
+    CHECK(state.radar_events.items().empty());
+}
 
 void diplomacy() {
     Scene s;
@@ -387,6 +462,7 @@ void tech_row() {
 void battle_view_queries();
 
 int main() {
+    battle_observers();
     battle_view_queries();
     tech_row();
     diplomacy();

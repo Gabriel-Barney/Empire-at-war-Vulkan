@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "alamo/game/battle_cam.hpp"
+#include "alamo/game/battle_observers.hpp"
 #include "alamo/game/battle_transition.hpp"
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/game/radar_feed.hpp"
@@ -50,42 +51,27 @@ struct HardPointRef {
     uint8_t kind = 0;
 };
 
-struct FlyTextRecord {
-    Vec3 at{};
-    uint32_t start = 0;
-    std::u32string text;
-};
-
 struct BattlePresentation {
     TacticalTargeting targeting;
     std::optional<bool> battle_simplified;              // #468: the flag the battle view's colours were last set for
-    ui::RadarEvents radar_events;
+    BattleObservers observers;
     uint64_t radar_fog_uploads = ~uint64_t{0};
     RadarFeed radar_feed;  // radar_feed.hpp: death / capture-point pings, story blips (host-side, read-only)
     std::vector<ui::RadarField> radar_fields;  // space battle's asteroid fields (painted into the radar picture)
     bool radar_fields_built = false, radar_fields_dirty = false;
     std::vector<uint8_t> radar_terrain;  // the land battle's passability picture (RGBA, 128 x 128, row 0 = south)
     bool radar_terrain_built = false;
-    bool win_banner_set = false;
-    size_t reserve_seen = 0;  // the local reinforcement pool's size last tick (CB_Flash_Count flash)
-    std::map<int64_t, int32_t> capture_owner_seen;  // capture point -> owner last frame (radar event)
     std::u32string win_banner;
     ui::Rgba8 win_banner_color{};
     std::vector<uint32_t> autofire_seen;  // local objects already given their default autofire (sorted)
     uint32_t hover_ship = 0;
     std::vector<ui::HudHardPoint> hud_hardpoints;
     std::vector<HardPointRef> hud_hp_refs;
-    std::map<uint64_t, double> hp_flash;
-    uint32_t sell_object = 0;          // #477: the object whose tactical_sell button is open (0 = none)
-    uint32_t palette_unit = 0;         // #296: the unit whose ability palette is open (0 = none)
-    std::vector<FlyTextRecord> fly_texts;
     bool tsw_pressed = false;
     int32_t wing_last = -1;           // wing selected last and when (double press -> camera)
     double wing_last_s = -1.0e30;
     std::string intro_movie_line;
     bool interface_hidden = false;    // ToggleInterface key (byte 0x140b3069b)
-    uint32_t tether_id = 0;           // CameraTether key (#430): the object the camera follows, 0 = none
-    std::vector<uint32_t> follow_ids;
     SpaceFocusLatch space_focus_latch;
     bool focus_selection_requested = false;
 };

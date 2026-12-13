@@ -169,7 +169,7 @@ void App::story_script_event(const lua::PresentationEvent& e) {
         case Op::StartCinematicCamera:
             if (tactical) {
                 bview_.camera().stop_follow();
-                session_ui_.battle.follow_ids.clear();
+                session_ui_.battle.observers.clear_follow();
                 story_cam_.start(story_rts_pose(), frame);
             }
             break;
@@ -219,7 +219,7 @@ void App::story_script_event(const lua::PresentationEvent& e) {
             story_moves_.following = story_moves_.follow_object >= 0;  // 0x44aef0: the id alone makes the camera follow
             if (story_moves_.following && tactical) {
                 bview_.camera().stop_follow();
-                session_ui_.battle.follow_ids.clear();
+                session_ui_.battle.observers.clear_follow();
             }
             break;
         case Op::RotateCameraBy:
