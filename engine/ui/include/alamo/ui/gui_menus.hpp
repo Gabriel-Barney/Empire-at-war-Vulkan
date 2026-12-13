@@ -579,22 +579,22 @@ public:
     // [port: Gabriel] t12: the "keep these settings?" confirmation after a resolution change (IDD_DIALOG_BOX2_CENTERED with
     // TEXT_RESOLUTION_CHANGED_CONFIRMATION and a TEXT_REVERTING_IN_X_SECONDS countdown on InputFrame::time). Yes keeps, No /
     // Esc / the timeout re-apply the previous resolution (an ApplyVideo that the host also stores).
-    bool resolution_confirm_open() const { return res_confirm_; }
+    bool resolution_confirm_open() const { return video_.res_confirm_; }
     // N1 / t09: re-reads the saves provider into an open save / load dialog (the host deleted or wrote a save).
     void refresh_saves();
-    double resolution_confirm_remaining() const { return res_confirm_ ? std::max(0.0, res_deadline_ - now_) : 0.0; }
+    double resolution_confirm_remaining() const { return video_.remaining(); }
     // the row of `map` (its SkirmishMapInfo::map, case-insensitive) in the skirmish staging list as shown now
     // (active tab, sorted), -1 when that map is not listed there. Valid while the skirmish dialog is open.
     int32_t skirmish_map_row(std::string_view map) const;
     // Which tab the skirmish staging list shows: false Official (the dialog's state when it opens), true Custom.
-    bool skirmish_custom_tab() const { return custom_tab_; }
+    bool skirmish_custom_tab() const { return skirmish_.custom_tab_; }
     // the game type IDC_GAME_TYPE_LIST selects (the list shows the maps of that type): true Space, false Land
     // or Capture Control Points. A dialog opened for the first time starts on Land; later on the type selected last,
     // remembered at once (legacy docs/re/UI.md 9.7).
-    bool skirmish_space_type() const { return game_type_ == kSkirmishGameSpace; }
+    bool skirmish_space_type() const { return skirmish_.game_type_ == kSkirmishGameSpace; }
     // the selected game type (kSkirmishGameLand / Space / Control) and the IDC_GAME_TYPE_LIST row of `type`
     // (the rows are sorted by their text, LBS_SORT, legacy docs/re/UI.md 9.7), -1 when not listed.
-    int32_t skirmish_game_type() const { return game_type_; }
+    int32_t skirmish_game_type() const { return skirmish_.game_type_; }
     int32_t skirmish_game_type_row(int32_t type) const;
     // the colour index shown in skirmish slot `slot` (0..7), -1 when the slot is not shown.
     int32_t skirmish_colour(int32_t slot) const;
@@ -602,7 +602,7 @@ public:
     // selected, and Launch is enabled once the selected row has one (never for the active row).
     void set_mod_report(std::string_view id, std::vector<std::u32string> lines);
     // The picker row selected now ("" = the base game or no picker open).
-    const std::string& selected_mod() const { return mod_selected_; }
+    const std::string& selected_mod() const { return mods_.mod_selected_; }
     // #160: the benchmark screen's results list (the host's lines of the last run, every scene of a full run); kept until
     // the next call and shown whenever a runnable row is selected.
     void set_bench_results(std::vector<std::u32string> lines);
@@ -613,113 +613,193 @@ private:
     void pop();
     void on_click(const GuiEvent& e, std::vector<MenuAction>& out);
     void on_cancel(const GuiEvent& e, std::vector<MenuAction>& out);
-    void on_change(const GuiEvent& e, std::vector<MenuAction>& out);
     void setup(GuiDialog& d);
     void close_multiplayer_gap(GuiDialog& d);
-    void fill_campaign_select(GuiDialog& d);
-    void new_campaign(std::vector<MenuAction>& out);
     void back_to_pause_menu();  // #1095: No / Esc on the in-game quit question reopen the Esc menu
-    void fill_custom_staging(GuiDialog& d);
-    void fill_tutorial_description(GuiDialog& d);
-    void fill_skirmish(GuiDialog& d);
-    void fill_skirmish_slots(GuiDialog& d);  // the player rows for the selected map's player count
-    void fill_game_options(GuiDialog& d, const GameOptionsSetup& o);  // ui1 t06
-    void fill_skirmish_options(GuiDialog& d, const SkirmishOptionsSetup& o);  // skm1 t02
-    SkirmishOptionsSetup read_skirmish_options(const GuiDialog& d) const;
-    void skirmish_options_rules(GuiDialog& d) const;  // credits label; HQ forces / Space disables the pre-built base
-    GameOptionsSetup read_game_options(const GuiDialog& d) const;
-    void show_game_option_values(GuiDialog& d) const;
-    void fill_skirmish_maps(GuiDialog& d);  // the list of the active tab and game type, from maps_
-    void fill_skirmish_game_types(GuiDialog& d);
-    void fill_skirmish_colours(GuiDialog& d);
-    void fill_skirmish_preview(GuiDialog& d);  // IDC_IMAGE and its start numbers; IDC_SCENARIO_DESCRIPTION_TEXT_BOX stays hidden
-    void resolve_skirmish_colours(GuiDialog& d);  // the colour clash rule (legacy docs/re/UI.md 9.7), slot order
-    bool skirmish_slot_open(const GuiDialog& d, int32_t slot) const;  // slots 2.. on TEXT_OPEN_PLAYER
-    std::u32string skirmish_row_text(const SkirmishMapInfo& m) const;
-    void fill_saves(GuiDialog& d);
-    void fill_audio(GuiDialog& d, const AudioVolumes& v);
-    void fill_video(GuiDialog& d);
-    void fill_advanced_video(GuiDialog& d, const AdvancedVideoSettings& s);
-    AdvancedVideoSettings read_advanced_video(const GuiDialog& d) const;
-    void fill_port_controls(GuiDialog& d, const CameraSettings& s);
-    CameraSettings read_port_controls(const GuiDialog& d) const;
-    void fill_gameplay(GuiDialog& d, const GameplaySettings& g);
-    void fill_keyboard(GuiDialog& d);
-    void fill_mods(GuiDialog& d);         // rows from MenuProviders::mods, the selected row's report
-    void show_mod_report(GuiDialog& d);   // the report list and Launch state of mod_selected_
-    void fill_bench(GuiDialog& d);        // #160: rows from MenuProviders::bench_scenes
-    void show_bench_results(GuiDialog& d);  // the results list and Run state of bench_selected_
-    AudioVolumes read_audio(const GuiDialog& d) const;
-    GameplaySettings read_gameplay(const GuiDialog& d) const;
     int32_t difficulty_of(const GuiDialog& d) const;
     std::u32string text(std::string_view key) const;
     std::u32string text_or(std::string_view key, std::u32string fallback) const;  // the text database's entry, else fallback
-    void begin_resolution_confirm(const VideoSettings& applied, int32_t previous_resolution, std::vector<MenuAction>& out);
-    void end_resolution_confirm(bool keep, std::vector<MenuAction>& out);
-    void show_confirm_countdown(GuiDialog& d);
     std::u32string faction_label(std::string_view faction) const;
+
+
+    enum class Question { None, Exit, Main, Overwrite, Delete, Rebind, SuggestTutorial };
+    Question question_ = Question::None;
+
+    struct Screen {
+        virtual ~Screen() = default;
+        virtual bool handles(std::string_view n) const = 0;
+        virtual void setup(FrontEnd& host, GuiDialog& d) = 0;
+        virtual void event(FrontEnd& host, const GuiEvent& e, std::vector<MenuAction>& out) = 0;
+    };
+    Screen* screen(std::string_view n);
+
+    struct Skirmish final : Screen {
+        std::u32string skirmish_row_text(FrontEnd& host, const SkirmishMapInfo& m) const;
+        void fill_skirmish_maps(FrontEnd& host, GuiDialog& d);
+        int32_t skirmish_map_row(std::string_view map) const;
+        void fill_skirmish_game_types(FrontEnd& host, GuiDialog& d);
+        int32_t skirmish_game_type_row(int32_t type) const;
+        void fill_skirmish_colours(GuiDialog& d);
+        int32_t skirmish_colour(int32_t slot) const;
+        void fill_skirmish_preview(FrontEnd& host, GuiDialog& d);
+        void resolve_skirmish_colours(GuiDialog& d);
+        void fill_skirmish_options(FrontEnd& host, GuiDialog& d, const SkirmishOptionsSetup& o);
+        void skirmish_options_rules(GuiDialog& d) const;
+        SkirmishOptionsSetup read_skirmish_options(FrontEnd& host, const GuiDialog& d) const;
+        void fill_skirmish_slots(FrontEnd& host, GuiDialog& d);
+        bool skirmish_slot_open(const GuiDialog& d, int32_t slot) const;
+        void fill_skirmish(FrontEnd& host, GuiDialog& d);
+        bool handles(std::string_view n) const override;
+        void setup(FrontEnd& host, GuiDialog& d) override;
+        void event(FrontEnd& host, const GuiEvent& e, std::vector<MenuAction>& out) override;
+
+        std::vector<SkirmishMapInfo> maps_;
+        std::vector<size_t> map_view_;   // skirmish list rows -> index into maps_ (active tab, sorted)
+        bool custom_tab_ = false;        // skirmish list: Custom tab active
+        int32_t game_type_ = kSkirmishGameLand;
+        int32_t skirmish_slots_ = 2;  // player rows shown (the selected map's players, 2..8)
+        std::vector<std::u32string> skirmish_factions_;  // the faction combo rows
+        int32_t local_faction_row_ = 0;  // the profile's faction row for slot 0 (0 = none stored or not in the list)
+        SkirmishOptionsSetup skirmish_options_;   // the skirmish options accepted last (set = false until then)
+        std::vector<int32_t> skirmish_win_rows_;  // the win condition of each IDC_WIN_CONDITION_COMBO row
+        std::vector<int32_t> game_type_rows_;    // IDC_GAME_TYPE_LIST rows -> game type (sorted by row text)
+        // The map selected last [0 land, 1 space] ("" = none yet; legacy docs/re/UI.md 9.5 / 9.7: retail keeps one land key for types 2 and 4).
+        std::string last_map_[2];
+        std::vector<Rgba8> colour_palette_;   // the host palette read when the skirmish dialog opened
+        int32_t slot_colour_[8] = {0, 1, 2, 3, 4, 5, 6, 7};  // colour index of each skirmish slot (default = the slot index)
+    } skirmish_;
+
+    struct Saves final : Screen {
+        void fill_saves(FrontEnd& host, GuiDialog& d);
+        void build_save_rows(FrontEnd& host, GuiDialog& d, int32_t selected, int32_t top);
+        int32_t row_save(int32_t row) const;
+        int32_t selected_save(const GuiDialog& d) const;
+        bool toggle_save_group(FrontEnd& host, GuiDialog& d, int32_t row);
+        void refresh_saves(FrontEnd& host);
+        void describe_request(GuiDialog& d) const;
+        void confirm(FrontEnd& host, Question question, std::vector<MenuAction>& out) const;
+        bool handles(std::string_view n) const override;
+        void setup(FrontEnd& host, GuiDialog& d) override;
+        void event(FrontEnd& host, const GuiEvent& e, std::vector<MenuAction>& out) override;
+
+        std::vector<SaveGameInfo> saves_;
+        // [port: Gabriel] the saved games tree: one entry per list row, a save (index into saves_) or a group (save = -1, its
+        // key path); the open groups' key paths (kept across refills).
+        struct SaveRow {
+            int32_t save = -1;
+            std::string group;
+        };
+        std::vector<SaveRow> save_rows_;
+        std::vector<std::string> saves_open_;
+        std::string confirm_save_;  // the save an overwrite / delete confirmation is about
+        bool save_blocked_ = false; // the open Save dialog's save_blocker refused
+    } saves_;
+
+    struct Video final : Screen {
+        void fill_video(FrontEnd& host, GuiDialog& d);
+        void fill_advanced_video(FrontEnd& host, GuiDialog& d, const AdvancedVideoSettings& s);
+        AdvancedVideoSettings read_advanced_video(FrontEnd& host, const GuiDialog& d) const;
+        void show_confirm_countdown(FrontEnd& host, GuiDialog& d);
+        void begin_resolution_confirm(FrontEnd& host, const VideoSettings& applied, int32_t previous_resolution, std::vector<MenuAction>& out);
+        void end_resolution_confirm(FrontEnd& host, bool keep, std::vector<MenuAction>& out);
+        void tick(FrontEnd& host, double time, std::vector<MenuAction>& out);
+        void observe_actions(std::span<const MenuAction> actions);
+        double remaining() const { return res_confirm_ ? std::max(0.0, res_deadline_ - now_) : 0.0; }
+        bool handles(std::string_view n) const override;
+        void setup(FrontEnd& host, GuiDialog& d) override;
+        void event(FrontEnd& host, const GuiEvent& e, std::vector<MenuAction>& out) override;
+
+        bool video_status_stale_ = false;  // an ApplyVideo went out: re-read IDC_PORT_DISPLAY_INFO once the host has handled it
+        bool res_confirm_ = false;  // t12: the confirmation dialog is open
+        double res_deadline_ = 0.0, now_ = 0.0;
+        int32_t res_shown_ = -1;    // seconds last written into the countdown line
+        VideoSettings res_keep_, res_revert_;
+    } video_;
+
+    struct Keyboard final : Screen {
+        void fill_port_controls(FrontEnd& host, GuiDialog& d, const CameraSettings& s);
+        CameraSettings read_port_controls(FrontEnd& host, const GuiDialog& d) const;
+        void fill_keyboard(FrontEnd& host, GuiDialog& d);
+        void apply_keys(FrontEnd& host, std::vector<MenuAction>& out);
+        void refill_keys(FrontEnd& host);
+        void open(FrontEnd& host, bool controls);
+        void capture(FrontEnd& host, const InputFrame& raw);
+        void describe_conflict(FrontEnd& host, GuiDialog& d);
+        void confirm(FrontEnd& host, bool accept);
+        bool handles(std::string_view n) const override;
+        void setup(FrontEnd& host, GuiDialog& d) override;
+        void event(FrontEnd& host, const GuiEvent& e, std::vector<MenuAction>& out) override;
+
+        HotkeyTable keys_work_;  // keyboard dialogs edit a copy; Accept writes it back
+        // a key the capture field took that another slot already uses waits for the "already in use" answer.
+        int32_t rebind_slot_ = -1, rebind_other_ = -1;
+        HotkeyBinding rebind_key_{};
+    } keyboard_;
+
+    struct Campaign final : Screen {
+        void new_campaign(FrontEnd& host, std::vector<MenuAction>& out);
+        void fill_campaign_select(FrontEnd& host, GuiDialog& d);
+        void fill_custom_staging(FrontEnd& host, GuiDialog& d);
+        void fill_tutorial_description(FrontEnd& host, GuiDialog& d);
+        void fill_game_options(FrontEnd& host, GuiDialog& d, const GameOptionsSetup& o);
+        GameOptionsSetup read_game_options(FrontEnd& host, const GuiDialog& d) const;
+        void show_game_option_values(FrontEnd& host, GuiDialog& d) const;
+        void show_hint(FrontEnd& host, GuiDialog& d, std::string_view control);
+        bool handles(std::string_view n) const override;
+        void setup(FrontEnd& host, GuiDialog& d) override;
+        void event(FrontEnd& host, const GuiEvent& e, std::vector<MenuAction>& out) override;
+
+        GameOptionsSetup game_options_;  // the advanced options accepted last (set = false until then)
+        TechSliderRange tech_range_;     // the open advanced dialog's tech slider range (custom staging selection)
+        bool game_options_stored_ = false;  // the dialog was accepted once (it then shows game_options_)
+        bool options_changed_ = false;      // the open advanced dialog's flag 0x20 (see GameOptionsSetup::set)
+        bool tutorial_asked_ = false;  // #452: TEXT_SUGGEST_TUTORIAL was asked this run
+        bool main_campaign_started_ = false;  // #452: IDD_MAIN_CAMPAIGN_DIALOG sent its StartCampaign (reset when it opens)
+    } campaign_;
+
+    struct Options final : Screen {
+        void fill_audio(GuiDialog& d, const AudioVolumes& v);
+        AudioVolumes read_audio(const GuiDialog& d) const;
+        void fill_gameplay(GuiDialog& d, const GameplaySettings& g);
+        GameplaySettings read_gameplay(FrontEnd& host, const GuiDialog& d) const;
+        bool handles(std::string_view n) const override;
+        void setup(FrontEnd& host, GuiDialog& d) override;
+        void event(FrontEnd& host, const GuiEvent& e, std::vector<MenuAction>& out) override;
+
+        AudioVolumes audio_before_;
+    } options_;
+
+    struct Mods final : Screen {
+        void fill_mods(FrontEnd& host, GuiDialog& d);
+        void show_mod_report(FrontEnd& host, GuiDialog& d);
+        void set_mod_report(FrontEnd& host, std::string_view id, std::vector<std::u32string> lines);
+        bool handles(std::string_view n) const override;
+        void setup(FrontEnd& host, GuiDialog& d) override;
+        void event(FrontEnd& host, const GuiEvent& e, std::vector<MenuAction>& out) override;
+
+        std::vector<ModPickerEntry> mods_;  // the picker's rows as opened
+        std::string mod_selected_;
+        bool mod_chosen_ = false;  // mod_selected_ names a row (set by the first fill; the base row's id is "")
+        std::vector<std::pair<std::string, std::vector<std::u32string>>> mod_reports_;  // per id, in arrival order
+    } mods_;
+
+    struct Benchmark final : Screen {
+        void fill_bench(FrontEnd& host, GuiDialog& d);
+        void show_bench_results(FrontEnd& host, GuiDialog& d);
+        void set_bench_results(FrontEnd& host, std::vector<std::u32string> lines);
+        bool handles(std::string_view n) const override;
+        void setup(FrontEnd& host, GuiDialog& d) override;
+        void event(FrontEnd& host, const GuiEvent& e, std::vector<MenuAction>& out) override;
+
+        std::vector<BenchMenuEntry> bench_rows_;     // #160: the benchmark screen's rows as opened
+        int32_t bench_selected_ = 0;                 // the selected row (kept between openings)
+        std::vector<std::u32string> bench_results_;  // set_bench_results
+    } benchmark_;
 
     GuiManager* gui_ = nullptr;
     CampaignMenu menu_;
     MenuProviders p_;
     bool in_game_ = false;
-    AudioVolumes audio_before_;
-    HotkeyTable keys_work_;  // keyboard dialogs edit a copy; Accept writes it back
-    bool keys_dirty_ = false;
-    // a key the capture field took that another slot already uses waits for the "already in use" answer.
-    int32_t rebind_slot_ = -1, rebind_other_ = -1;
-    HotkeyBinding rebind_key_{};
-    void apply_keys(std::vector<MenuAction>& out);
-    void refill_keys();
-    void show_hint(GuiDialog& d, std::string_view control);  // IDC_HINT_LIST of the single-player menu
-    std::vector<SaveGameInfo> saves_;
-    // [port: Gabriel] the saved games tree: one entry per list row, a save (index into saves_) or a group (save = -1, its
-    // key path); the open groups' key paths (kept across refills).
-    struct SaveRow {
-        int32_t save = -1;
-        std::string group;
-    };
-    std::vector<SaveRow> save_rows_;
-    std::vector<std::string> saves_open_;
-    void build_save_rows(GuiDialog& d, int32_t selected, int32_t top);
-    int32_t row_save(int32_t row) const;               // a list row's save (index into saves_), -1 for a group / no row
-    int32_t selected_save(const GuiDialog& d) const;  // the selected row's save (index into saves_), -1 for none / a group
-    bool toggle_save_group(GuiDialog& d, int32_t row);  // a group row: open / close it (false: not a group row)
-    std::vector<SkirmishMapInfo> maps_;
-    std::vector<size_t> map_view_;   // skirmish list rows -> index into maps_ (active tab, sorted)
-    bool custom_tab_ = false;        // skirmish list: Custom tab active
-    int32_t game_type_ = kSkirmishGameLand;
-    int32_t skirmish_slots_ = 2;  // player rows shown (the selected map's players, 2..8)
-    std::vector<std::u32string> skirmish_factions_;  // the faction combo rows
-    int32_t local_faction_row_ = 0;  // the profile's faction row for slot 0 (0 = none stored or not in the list)
-    SkirmishOptionsSetup skirmish_options_;   // the skirmish options accepted last (set = false until then)
-    std::vector<int32_t> skirmish_win_rows_;  // the win condition of each IDC_WIN_CONDITION_COMBO row
-    GameOptionsSetup game_options_;  // the advanced options accepted last (set = false until then)
-    TechSliderRange tech_range_;     // the open advanced dialog's tech slider range (custom staging selection)
-    bool game_options_stored_ = false;  // the dialog was accepted once (it then shows game_options_)
-    bool options_changed_ = false;      // the open advanced dialog's flag 0x20 (see GameOptionsSetup::set)  // skirmish list: the game type selected last (legacy docs/re/UI.md 9.7)
-    std::vector<int32_t> game_type_rows_;    // IDC_GAME_TYPE_LIST rows -> game type (sorted by row text)
-    // The map selected last [0 land, 1 space] ("" = none yet; legacy docs/re/UI.md 9.5 / 9.7: retail keeps one land key for types 2 and 4).
-    std::string last_map_[2];
-    std::vector<Rgba8> colour_palette_;   // the host palette read when the skirmish dialog opened
-    int32_t slot_colour_[8] = {0, 1, 2, 3, 4, 5, 6, 7};  // colour index of each skirmish slot (default = the slot index)
-    bool tutorial_asked_ = false;  // #452: TEXT_SUGGEST_TUTORIAL was asked this run
-    bool main_campaign_started_ = false;  // #452: IDD_MAIN_CAMPAIGN_DIALOG sent its StartCampaign (reset when it opens)
-    std::string quit_action_;  // "exit" / "main"; N1 / t09: "overwrite" / "delete" (confirm_save_); "rebind" / "keys"
-    std::string confirm_save_;  // the save an overwrite / delete confirmation is about
-    bool save_blocked_ = false; // the open Save dialog's save_blocker refused
-    bool video_status_stale_ = false;  // an ApplyVideo went out: re-read IDC_PORT_DISPLAY_INFO once the host has handled it
-    bool res_confirm_ = false;  // t12: the confirmation dialog is open
-    double res_deadline_ = 0.0, now_ = 0.0;
-    int32_t res_shown_ = -1;    // seconds last written into the countdown line
-    VideoSettings res_keep_, res_revert_;
-    std::vector<ModPickerEntry> mods_;  // the picker's rows as opened
-    std::string mod_selected_;
-    bool mod_chosen_ = false;  // mod_selected_ names a row (set by the first fill; the base row's id is "")
-    std::vector<std::pair<std::string, std::vector<std::u32string>>> mod_reports_;  // per id, in arrival order
-    std::vector<BenchMenuEntry> bench_rows_;     // #160: the benchmark screen's rows as opened
-    int32_t bench_selected_ = 0;                 // the selected row (kept between openings)
-    std::vector<std::u32string> bench_results_;  // set_bench_results
 };
 
 }  // namespace alamo::ui
