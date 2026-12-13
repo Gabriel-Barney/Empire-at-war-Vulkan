@@ -3,7 +3,7 @@
 Every saved class in TABLE has a ledger header that lists each of its data members once. Two rule sets:
 
 Generic classes (MovementSystem, CombatSystem, AbilitySystem, GalacticSim, ConflictManager, StorySession, StoryModel,
-CampaignBattles, BattleAi, GalacticSimTokenResolver): the ledger macro takes four kinds,
+CampaignBattles, BattleAi, GalacticSimTokenResolver and both AI worlds and players): the ledger macro takes four kinds,
   SAVED(member, hashed)      written by a save function, restored by a read function and walked by a hash function;
   SAVED(member, unhashed)    written and restored, not in the CRC (the reason goes in the comment of the line);
   REBUILT(member, "why")     set again from the same inputs when a load rebuilds the owner (setup, host, map load);
@@ -16,6 +16,12 @@ SAVED(.., hashed) member is not named by a hash function, or a SAVED(.., unhashe
 is named in TABLE by `Class::name` (a regex such as `hash_\\w+` matches several); the check reads every definition of it
 in the entry's source files and in the class header, and the member names those bodies mention (`\\bname\\b`). A member
 written by a helper (a free function handed `*this`'s fields) is named in the function that hands it over.
+
+In the AI worlds the public owner walks two different objects. Count only accesses through the world and
+player receivers in each function, so a local or a staged field with the same name cannot stand in for a live
+member. As elsewhere these are name checks, not a proof of data flow or byte order. The tactical world's relink
+inputs must still be named in relink() and the derived inputs in read(). Use --list with TacticalAiWorld::Impl, GalacticAiWorld::Impl,
+tactical::PlayerAi or ai::PlayerAi.
 
 TacticalBattle (the first ledger) keeps its own rules, described here:
 Every data member of TacticalBattle (engine/apps/sim/include/alamo/sim/tactical_battle.hpp) is declared once in the
@@ -449,6 +455,10 @@ def check(header_text, ledger_text, save_text, hash_sources=None):
 
 # ---------------------------------------------------------------------------------------------- generic classes
 
+def identifiers(body):
+    return re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", body)
+
+
 class Entry:
     """One saved class: its header, its ledger header, the source files that define its functions, and the regexes of
     its save, read and hash function names (`Class::<name>`)."""
@@ -456,10 +466,51 @@ class Entry:
     def __init__(self, cls, header, ledger, sources, save, read, hash_fns):
         self.cls, self.header, self.ledger = cls, header, ledger
         self.sources, self.save, self.read, self.hash = sources, save, read, hash_fns
+        self.label = self.owner = cls
+        self.relink = ()
+
+    def accesses(self, key, body):
+        return identifiers(body)
+
+
+class AiEntry(Entry):
+    """One AI world's Impl or PlayerAi. The latter has the same spelling in two namespaces."""
+
+    def __init__(self, owner, header, ledger, sources, player=None, relink=()):
+        cls = "PlayerAi" if player else owner + "::Impl"
+        super().__init__(cls, header, ledger, sources, ["write"], ["read"], ["hash"])
+        self.owner = owner
+        self.relink = relink
+        if player:
+            self.label = player + "::PlayerAi"
+            self.receivers = {"save": r"p\.|a->", "read": r"pa\.|cur->", "hash": r"a->"}
+        else:
+            self.receivers = {"save": r"m\.", "read": r"m\.", "hash": r"w\.", "relink": r"m\."}
+
+    def accesses(self, key, body):
+        if key == "hash":
+            # Galactic's lost queues must be empty at CRC time. The assertion contributes no bytes.
+            body = re.sub(r"\bassert\s*\([^;]*\);", "", body)
+        if key == "read":
+            # The reader seeds staged state from the live player before decoding it. Only the
+            # later copy back into the player can count as restoring that state.
+            body = re.sub(r"\bsp\.\w+\s*=\s*pa\.\w+\s*;", "", body)
+        return re.findall(r"\b(?:" + self.receivers[key] + r")(\w+)", body)
 
 
 ENG = "engine/"
+TACTICAL_SRC = ENG + "ai/tactical/src/"
+GALACTIC_SRC = ENG + "ai/src/"
+GALACTIC_WALKS = [GALACTIC_SRC + "galactic_ai.cpp", GALACTIC_SRC + "galactic_ai_save.cpp"]
 TABLE = [
+    AiEntry("TacticalAiWorld", TACTICAL_SRC + "tactical_ai.cpp", TACTICAL_SRC + "tactical_ai_ledger.hpp", [],
+            relink=("host", "w", "relink_types", "saved_type_count", "saved_types_digest", "saved_types_remapped")),
+    AiEntry("TacticalAiWorld", TACTICAL_SRC + "tactical_ai.cpp", TACTICAL_SRC + "player_ai_ledger.hpp", [],
+            player="tactical"),
+    AiEntry("GalacticAiWorld", GALACTIC_SRC + "galactic_ai_impl.hpp", GALACTIC_SRC + "galactic_ai_ledger.hpp",
+            GALACTIC_WALKS),
+    AiEntry("GalacticAiWorld", GALACTIC_SRC + "galactic_ai_impl.hpp", GALACTIC_SRC + "player_ai_ledger.hpp",
+            GALACTIC_WALKS, player="ai"),
     Entry("MovementSystem", ENG + "tactical/movement/include/alamo/tactical/movement/movement_system.hpp",
           ENG + "tactical/movement/src/movement_ledger.hpp", [ENG + "tactical/movement/src"],
           save=["write"], read=["read"], hash_fns=[r"hash_\w+", "register_crc"]),
@@ -575,11 +626,11 @@ def drop_save_only(body):
     return "".join(out)
 
 
-def named(bodies, mset):
+def named(bodies, mset, accesses=identifiers):
     """Members of mset each body mentions: {member: [function names]}."""
     out = {}
     for fn, body in bodies:
-        for w in set(re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", body)) & mset:
+        for w in set(accesses(body)) & mset:
             out.setdefault(w, []).append(fn)
     return out
 
@@ -588,29 +639,37 @@ def generic_usage(entry, header_text, texts):
     members = data_members(header_text, entry.cls)
     if members is None:
         return None, None, None
-    stripped = re.sub(r"(?m)^[ \t]*#.*$", "", strip_comments(header_text))
-    body = class_body(stripped, entry.cls)
+    body = None
+    if entry.owner == entry.cls:
+        stripped = re.sub(r"(?m)^[ \t]*#.*$", "", strip_comments(header_text))
+        body = class_body(stripped, entry.cls)
     mset = set(members)
     use, found = {}, {}
-    for key, fns in (("save", entry.save), ("read", entry.read), ("hash", entry.hash)):
-        bodies = function_bodies(texts, entry.cls, fns, body)
+    walks = {"save": entry.save, "read": entry.read, "hash": entry.hash}
+    if entry.relink:
+        walks["relink"] = ["relink"]
+    for key, fns in walks.items():
+        bodies = function_bodies(texts, entry.owner, fns, body)
         found[key] = bool(bodies)
         if key == "hash":  # a field list shared with the save: save_only(...) arguments are not hashed
             bodies = [(fn, drop_save_only(b)) for fn, b in bodies]
-        use[key] = named(bodies, mset)
+        use[key] = named(bodies, mset, lambda b: entry.accesses(key, b))
     return members, use, found
 
 
 def check_generic(entry, header_text, ledger_text, texts):
     """The generic rules (module docstring) for one class; a list of error strings."""
-    c = entry.cls
+    c = entry.label
     members, use, found = generic_usage(entry, header_text, texts)
     if members is None:
         return [f"{entry.header}: class {c} not found"]
     errors = []
     for key, fns in (("save", entry.save), ("read", entry.read), ("hash", entry.hash)):
         if not found[key]:
-            errors.append(f"{c}: no {key} function ({', '.join(fns)}) found in {', '.join(entry.sources)}")
+            errors.append(f"{c}: no {key} function ({', '.join(fns)}) found in {', '.join([entry.header, *entry.sources])}")
+    for member in entry.relink:
+        if member not in members or member not in use["relink"]:
+            errors.append(f"{c}: {member} must be a member named by {entry.owner}::relink")
     entries = generic_entries(ledger_text)
     seen = {}
     for kind, name, how in entries:
@@ -632,6 +691,8 @@ def check_generic(entry, header_text, ledger_text, texts):
         if name not in mset:
             continue
         saved_by, read_by, hashed_by = use["save"].get(name), use["read"].get(name), use["hash"].get(name)
+        if name in entry.relink and kind == "DERIVED" and not read_by:
+            errors.append(f"{c}: {name} is needed by relink but not named by read")
         if kind == "SAVED":
             if not saved_by:
                 errors.append(f"{c}: SAVED({name}) is not named by a save function ({', '.join(entry.save)})")
@@ -826,6 +887,31 @@ void Thing::hash_more(StateHasher& h) const { (void)h; }
     print("check_battle_ledger selftest (generic rules): ok")
 
 
+def selftest_ai():
+    world = AiEntry("World", "h", "l", [], relink=("store",))
+    player = AiEntry("World", "h", "l", [], player="test")
+    header = "struct World::Impl { int ids; int store; }; struct PlayerAi { int ids; };"
+    src = """
+void World::write() { save(m.ids); save(p.ids); }
+void World::hash() { assert(w.ids.empty()); hash(a->ids); }
+void World::read() { m.store = store; m.ids = ids; sp.ids = pa.ids; read(sp.ids); pa.ids = sp.ids; }
+void World::relink() { attach(m.store); }
+"""
+
+    def run(entry, source):
+        ledger = "SAVED(ids, unhashed) DERIVED(store)" if entry is world else "SAVED(ids, hashed)"
+        return check_generic(entry, header, ledger, [source])
+
+    assert not run(world, src) and not run(player, src)
+    for entry, removed, expected in ((world, "save(m.ids);", "save function"),
+                                     (player, "pa.ids = sp.ids;", "read function"),
+                                     (player, "hash(a->ids);", "hash function"),
+                                     (world, "m.store = store;", "read"),
+                                     (world, "attach(m.store);", "relink")):
+        errors = run(entry, src.replace(removed, ""))
+        assert len(errors) == 1 and expected in errors[0], (removed, errors)
+
+
 def selftest_planted():
     """A member planted in each TABLE class (the real files) gives exactly one new error: it is missing."""
     for entry in TABLE:
@@ -849,6 +935,7 @@ def selftest_planted():
 def selftest():
     selftest_battle()
     selftest_generic()
+    selftest_ai()
     selftest_planted()
     selftest_records()
     return 0
@@ -1000,7 +1087,7 @@ def main(argv):
                 print(f"battle ledger: {e}")
             total += len(errors)
     for entry in TABLE:
-        if only not in (None, entry.cls):
+        if only not in (None, entry.cls, entry.label, entry.owner):
             continue
         if "--list" in argv:
             members, use, _ = generic_usage(entry, read_text(entry.header), source_texts(entry))
@@ -1008,7 +1095,7 @@ def main(argv):
             for n in members or []:
                 k, h = kinds.get(n, ("?", ""))
                 flags = "".join(c if use[key].get(n) else "-" for key, c in (("save", "S"), ("read", "R"), ("hash", "H")))
-                print(f"{entry.cls} {k:8} {h:9} {flags} {n}")
+                print(f"{entry.label} {k:8} {h:9} {flags} {n}")
             continue
         errors, code = run_entry(entry)
         if code:

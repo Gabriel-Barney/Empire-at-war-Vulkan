@@ -51,9 +51,13 @@ members BattleAi 54
 members CampaignBattles 45
 members CombatSystem 76
 members ConflictManager 29
+members GalacticAiWorld::Impl 78
 members GalacticSim 39
 members GalacticSimTokenResolver 26
 members MovementSystem 57
 members StoryModel 28
 members StorySession 57
+members TacticalAiWorld::Impl 70
 members TacticalBattle 240
+members ai::PlayerAi 14
+members tactical::PlayerAi 27
