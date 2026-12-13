@@ -23,7 +23,11 @@
 
 #include "alamo/game/difficulty_rules.hpp"
 #include "alamo/game/game_data.hpp"
-#include "alamo/sim/tactical_battle.hpp"
+#include "alamo/sim/battle_config.hpp"
+
+namespace alamo::terrain {
+struct MapData;
+}
 
 namespace alamo::game {
 
