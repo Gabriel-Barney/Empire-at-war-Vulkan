@@ -42,8 +42,8 @@ The battle itself checks the state_io side at run time too (TacticalBattle::chec
 field state_io walks lies inside a SAVED member and every SAVED "state" member is walked), from the save-and-continue
 test (alamo_sim_save_continue_tests).
 
-Scope: each class's own non-static data members (a record's fields are not covered: a field added to PlanetState, Unit,
-... must be added to its save / hash by hand, or the record walked by one visit function). The one exception is the
+Scope: non-static data members and fields of registered BATTLE_COMPONENTS. Other records (PlanetState, Unit,
+...) need manual save and hash updates or a shared visit function. The record exception is the
 record pilot of #925, RECORDS below (SpawnRequest): every field of the record is named by the loop over it in the owner's
 save function and assigned by the loop in its read function, or listed there as unsaved with a reason (the write and the
 read walk, not the hash). The parser reads
@@ -58,6 +58,8 @@ suite: dev.cmd suite synthetic).
 import os
 import re
 import sys
+import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
@@ -65,7 +67,6 @@ HEADER = os.path.join(ROOT, "engine", "apps", "sim", "include", "alamo", "sim", 
 LEDGER = os.path.join(ROOT, "engine", "apps", "sim", "src", "tactical_battle_ledger.hpp")
 SAVE = os.path.join(ROOT, "engine", "apps", "sim", "src", "tactical_battle_save.cpp")
 SIM_SRC = os.path.join(ROOT, "engine", "apps", "sim", "src")
-CAMPAIGN = os.path.join(SIM_SRC, "campaign_battles.cpp")
 BATTLE_HASH_FNS = [r"hash\w*", r"\w+_hash"]
 
 # Statements that declare no instance data. `static` data members are shared by every battle, not battle state.
@@ -233,7 +234,7 @@ def declarator_name(p):
     return m.group(1) if m and m.group(1) != "operator" else None
 
 
-def data_members(header_text, cls="TacticalBattle"):
+def data_members(header_text, cls="TacticalBattle", declarations=None):
     text = re.sub(r"(?m)^[ \t]*#.*$", "", strip_comments(header_text))  # #ifdef blocks: both sides are members
     body = class_body(text, cls)
     if body is None:
@@ -269,17 +270,60 @@ def data_members(header_text, cls="TacticalBattle"):
                 continue
             if k == 0 and not re.search(r"[\s\*&>)]", cut_init(p).strip()):
                 continue  # a lone word (a forward declaration, a macro use)
+            if declarations is not None:
+                declarations[name] = cut_init(p).strip()
             names.append(name)
     return names
 
 
-LEDGER_RE = re.compile(r"\b(SAVED|REBUILT|DERIVED)\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,\s*(state|part|[A-Za-z_]+)?")
+# Registered values are expanded from their declarations, independently of what the ledger happens to list.
+BATTLE_COMPONENTS = {
+    "hg_": ("BattleHangarState", "battle_hangar_works.hpp"),
+    "retreat_": ("RetreatCountdown", "retreat.hpp"),
+    "retreat_.flight": ("RetreatFlight", "retreat.hpp"),
+}
+MEMBER_PATH = r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*"
+
+
+def battle_fields(header, components=None):
+    declarations = {}
+    members = data_members(header, declarations=declarations)
+    if members is None:
+        return None
+    if components is None:
+        components = {path: (cls, Path(HEADER).with_name(file).read_text(encoding="utf-8"))
+                      for path, (cls, file) in BATTLE_COMPONENTS.items() if path.partition(".")[0] in members}
+
+    def expand(prefix, fields, owner):
+        for field in fields:
+            path = prefix + field
+            if path not in components:
+                yield path
+                continue
+            cls, text = components[path]
+            child = {}
+            nested = data_members(text, cls, child)
+            if nested is None or not re.search(r"\b" + re.escape(cls) + r"\s+" + re.escape(field) + r"\b", owner[field]):
+                raise ValueError(f"ledger: expected {path} to be a {cls} with a visible declaration")
+            yield from expand(path + ".", nested, child)
+
+    return list(expand("", members, declarations))
+
+
+def member_paths(body, prefix=""):
+    """Yield every prefix so a read of x_.a.b names x_.a if a is itself a saved record."""
+    compact = re.sub(r"\s*\.\s*", ".", body)
+    for match in re.finditer(r"\b" + prefix + "(" + MEMBER_PATH + ")", compact):
+        path = match.group(1)
+        while path:
+            yield path
+            path = path.rpartition(".")[0]
 
 
 def ledger_entries(text):
     entries = []
     body = strip_comments(text)
-    for m in re.finditer(r"\b(SAVED|REBUILT|DERIVED)\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:,\s*([A-Za-z_]+))?", body):
+    for m in re.finditer(r"\b(SAVED|REBUILT|DERIVED)\(\s*(" + MEMBER_PATH + r")\s*(?:,\s*([A-Za-z_]+))?", body):
         if m.group(2) in ("m", "member", "name"):
             continue  # the macro's own parameter list
         entries.append((m.group(1), m.group(2), m.group(3) or ""))
@@ -336,7 +380,7 @@ def without_line_comments(text):
     return "\n".join(out)
 
 
-SAVED_CRC_RE = re.compile(r'\bSAVED\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,\s*([A-Za-z_]+)\s*(?:,\s*(hashed|unhashed|"(?:[^"\\]|\\.)*"))?\s*\)')
+SAVED_CRC_RE = re.compile(r'\bSAVED\(\s*(' + MEMBER_PATH + r')\s*,\s*([A-Za-z_]+)\s*(?:,\s*(hashed|unhashed|"(?:[^"\\]|\\.)*"))?\s*\)')
 
 
 def ledger_crc(text):
@@ -349,13 +393,10 @@ def ledger_crc(text):
     return out
 
 
-def battle_hash_use(header_text, battle_texts, campaign_text):
+def battle_hash_use(header_text, battle_texts, campaign_text, members):
     """{member: [hash function names]} for the TacticalBattle members the battle's CRC systems name: the bodies of
     TacticalBattle::hash* / *_hash (out of class in battle_texts, inline in the class) and of the inline accessors a
     CampaignBattles::hash_* body calls on battle_."""
-    members = data_members(header_text)
-    if members is None:
-        return {}
     body = class_body(re.sub(r"(?m)^[ \t]*#.*$", "", strip_comments(header_text)), "TacticalBattle")
     bodies = function_bodies(battle_texts, "TacticalBattle", BATTLE_HASH_FNS, body)
     accessors = set()
@@ -364,19 +405,24 @@ def battle_hash_use(header_text, battle_texts, campaign_text):
     accessors = sorted(a for a in accessors if not any(re.fullmatch(p, a) for p in BATTLE_HASH_FNS))
     if accessors:
         bodies += function_bodies([], "TacticalBattle", [re.escape(a) for a in accessors], body)
-    return named(bodies, set(members))
+    return named(bodies, set(members), member_paths)
 
 
-def battle_hash_sources():
-    """The comment-stripped texts battle_hash_use reads: TacticalBattle's sources (tactical_battle*.cpp / .hpp) and
-    campaign_battles.cpp."""
-    texts = []
-    for f in sorted(os.listdir(SIM_SRC)):
-        if f.startswith("tactical_battle") and f.endswith((".cpp", ".hpp")):
-            with open(os.path.join(SIM_SRC, f), encoding="utf-8") as fh:
-                texts.append(strip_comments(fh.read()))
-    with open(CAMPAIGN, encoding="utf-8") as fh:
-        return texts, strip_comments(fh.read())
+def battle_hash_sources(roots=None):
+    """Find definitions by owning class, including functions moved to a topic file."""
+    battle, campaign = [], []
+    if roots is None:
+        roots = (Path(SIM_SRC), Path(HEADER).parent)
+    for root in roots:
+        for path in sorted(root.rglob("*")):
+            if path.suffix not in (".cpp", ".hpp") or not path.is_file():
+                continue
+            text = path.read_text(encoding="utf-8")
+            if "TacticalBattle::" in text:
+                battle.append(strip_comments(text))
+            if "CampaignBattles::" in text:
+                campaign.append(strip_comments(text))
+    return battle, "\n".join(campaign)
 
 
 def check_crc(entries, crc, use):
@@ -401,10 +447,13 @@ def check_crc(entries, crc, use):
     return errors
 
 
-def check(header_text, ledger_text, save_text, hash_sources=None):
+def check(header_text, ledger_text, save_text, hash_sources=None, components=None):
     """hash_sources: (battle texts, campaign_battles text) for the hashed / unhashed claims; None reads the real files."""
     errors = []
-    members = data_members(header_text)
+    try:
+        members = battle_fields(header_text, components)
+    except ValueError as error:
+        return [str(error)]
     if members is None:
         return ["tactical_battle.hpp: class TacticalBattle not found"]
     entries = ledger_entries(ledger_text)
@@ -431,7 +480,7 @@ def check(header_text, ledger_text, save_text, hash_sources=None):
     if sio is None or wp is None:
         errors.append("tactical_battle_save.cpp: state_io or write_part not found")
         return errors
-    touched = set(re.findall(r"\bb\.([A-Za-z_][A-Za-z0-9_]*)", sio))
+    touched = set(member_paths(sio, r"b\."))
     for name in sorted(touched):
         if name not in mset:
             continue  # a member function call (b.foo()) is not state
@@ -449,7 +498,7 @@ def check(header_text, ledger_text, save_text, hash_sources=None):
             errors.append(f"SAVED({name}, chunk): no inline TacticalBattle::write_*() const in tactical_battle.hpp writes it")
     battle_texts, campaign_text = hash_sources if hash_sources is not None else battle_hash_sources()
     errors += check_crc(entries, ledger_crc(ledger_text),
-                        battle_hash_use(header_text, battle_texts + [strip_comments(header_text)], campaign_text))
+                        battle_hash_use(header_text, battle_texts + [strip_comments(header_text)], campaign_text, members))
     return errors
 
 
@@ -941,7 +990,51 @@ def selftest():
     return 0
 
 
+def selftest_components():
+    header = "class TacticalBattle { Hangar hg_; };"
+    state = "struct Hangar { bool used; int pending; int cache; int setup; };"
+    ledger = """
+    SAVED(hg_.used, state, hashed)
+    SAVED(hg_.pending, state, "unhashed: pending event")
+    DERIVED(hg_.cache, "scratch")
+    REBUILT(hg_.setup, "map")
+    """
+    save = """
+    void TacticalBattle::state_io(Ar& a, Self& b) { a(b.hg_.used, b.hg_.pending); }
+    void TacticalBattle::write_part(SavePart p, ByteWriter& w) const {}
+    """
+    crc = "void TacticalBattle::hangar_hash(StateHasher& h) const { h.boolean(hg_.used); h.u32(other_.pending); }"
+
+    def run(decl=state, rows=ledger, walk=save, hashing=crc):
+        return check(header, rows, walk, ([hashing], ""), {"hg_": ("Hangar", decl)})
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        (root / "hangar.cpp").write_text(crc, encoding="utf-8")
+        sources = battle_hash_sources([root])
+        assert check(header, ledger, save, sources, {"hg_": ("Hangar", state)}) == []
+    assert run() == [], run()
+    wrong_owner = "struct Other { Hangar hg_; }; class TacticalBattle { NewHangar hg_; };"
+    mismatch = check(wrong_owner, ledger, save, ([crc], ""), {"hg_": ("Hangar", state)})
+    assert len(mismatch) == 1 and "expected hg_" in mismatch[0], mismatch
+    nested = {"hg_": ("Hangar", state.replace("bool used;", "Inner inner;")),
+              "hg_.inner": ("Inner", "struct Inner { bool used; };")}
+    def deeper(s):
+        return s.replace("hg_.used", "hg_.inner.used")
+    assert check(header, deeper(ledger), deeper(save), ([deeper(crc)], ""), nested) == []
+    assert any("hg_.inner.used is missing" in e for e in check(header, ledger, deeper(save), ([deeper(crc)], ""), nested))
+    assert any("hg_.extra is missing" in e for e in run(decl=state.replace("bool used;", "bool used; int extra;")))
+    assert any("hg_.used is listed twice" in e for e in run(rows=ledger + "SAVED(hg_.used, state, hashed)"))
+    assert any("hg_.gone" in e for e in run(rows=ledger + 'DERIVED(hg_.gone, "gone")'))
+    assert any("hg_.cache" in e for e in run(walk=save.replace("b.hg_.pending", "b.hg_.cache")))
+    assert any("hg_.setup" in e for e in run(walk=save.replace("b.hg_.pending", "b.hg_.setup")))
+    assert any("hg_.pending, state) is not written" in e for e in run(walk=save.replace(", b.hg_.pending", "")))
+    assert any("hg_.pending, state, unhashed" in e for e in run(hashing=crc.replace("other_", "hg_")))
+    assert any("hg_.used, state, hashed" in e for e in run(hashing=crc.replace("hg_.used", "other_.used")))
+
+
 def selftest_battle():
+    selftest_components()
     check_real = globals()["check"]
     header = """
 class TacticalBattle {
@@ -1078,7 +1171,7 @@ def main(argv):
             save = f.read()
         if "--list" in argv:
             kinds = {n: (k, h) for k, n, h in ledger_entries(ledger)}
-            for n in data_members(header) or []:
+            for n in battle_fields(header) or []:
                 k, h = kinds.get(n, ("?", ""))
                 print(f"TacticalBattle {k:8} {h:6} {n}")
         else:
