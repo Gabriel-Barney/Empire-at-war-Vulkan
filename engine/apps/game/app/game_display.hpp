@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "alamo/game/options_profile.hpp"
 #include "alamo/render/upscale.hpp"
 #include "alamo/ui/gui_menus.hpp"
 #include "alamo/ui/hotkeys.hpp"
@@ -69,22 +70,6 @@ void restore_window(void* hwnd);
 std::u32string clipboard_text();
 void set_clipboard_text(std::u32string_view text);
 
-// ui1 t02 [port] The other options kept between runs (the original keeps them in its registry profile with the video
-// options): audio volumes and subtitles (IDD_AUDIO_OPTIONS_DIALOG), the gameplay dialog's values, the port's camera
-// settings (FOVs, queue modifier; tactical_fov_set = the player moved the tactical FOV) and the key bindings (the
-// HotkeyTable profile: KeySettingsCount + one entry per slot, written under "key." names). A key = value text file,
-// %LOCALAPPDATA%/alamo/game_options.txt. Missing keys keep `p`'s values; load is false when the file cannot be read.
-struct OptionsProfile {
-    ui::AudioVolumes audio;
-    ui::GameplaySettings gameplay;
-    ui::CameraSettings camera;
-    bool tactical_fov_set = false;
-    ui::HotkeyProfile keys;  // empty: the bindings were never stored
-    ui::SkirmishProfile skirmish;  // the local skirmish slot's faction and colour (keys skirmish_faction / _colour)
-    // #452: retail's TutorialsPlayed (key tutorials_played, written once set): "" until New Campaign asked
-    // TEXT_SUGGEST_TUTORIAL, then "-1".
-    std::string tutorials_played;
-};
 std::string default_options_profile_path();  // "" when %LOCALAPPDATA% is unset
 bool load_options_profile(const std::string& path, OptionsProfile& p);
 bool save_options_profile(const std::string& path, const OptionsProfile& p);
@@ -94,6 +79,8 @@ uint32_t game_speed_index(int32_t slider);
 // [port] The video options kept between runs (the original keeps them in its registry profile, legacy docs/re/MAIN_LOOP.md §2 step 9;
 // the port writes a key = value text file, %LOCALAPPDATA%/alamo/video_options.txt). `mode` 0 x 0 = not stored.
 struct VideoProfile {
+    ui::VideoSettings menu_settings() const;
+
     DisplayMode mode;
     bool vsync = true;
     // UI5 t01 / [port: Gabriel 2026-11-13]: the port starts windowed unless the profile says otherwise. Key "window_mode"

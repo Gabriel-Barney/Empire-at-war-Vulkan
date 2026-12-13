@@ -1,4 +1,5 @@
 #include "menu_dialogs.hpp"
+#include "alamo/ui/option_fields.hpp"
 
 #include <cmath>
 #include <iterator>
@@ -9,6 +10,7 @@
 
 namespace alamo::ui {
 using namespace menu_detail;
+using namespace option;
 
 namespace {
 constexpr const char* kKeyboardPages[5] = {"IDD_KEYBOARD_OPTIONS_DIALOG", "IDD_KEYBOARD_OPTIONS_DIALOG_2",
@@ -127,43 +129,41 @@ int32_t keyboard_edit_slot(std::string_view control_id) {
 }
 
 void FrontEnd::Keyboard::fill_port_controls(FrontEnd& host, GuiDialog& d, const CameraSettings& s) {
-    d.set_items("IDC_PORT_CAMERA_MODE",
+    d.set_items(kCameraMode.id,
                 {host.gui_->port_text(U"Current Controls"), host.gui_->port_text(U"Tactical 360"), host.gui_->port_text(U"Classic Retail")},
-                static_cast<int32_t>(s.tactical_camera_mode));  // the row = the enum value (#1185)
-    d.set_checked("IDC_PORT_CHORD_ORBIT", s.chord_orbit);
-    d.enable("IDC_PORT_CHORD_ORBIT", s.tactical_camera_mode == TacticalCameraMode::Tactical360);
-    d.set_range("IDC_PORT_GALACTIC_FOV_SLIDER", static_cast<int32_t>(kGalacticFovMinDeg), static_cast<int32_t>(kGalacticFovMaxDeg));
-    d.set_range("IDC_PORT_TACTICAL_FOV_SLIDER", static_cast<int32_t>(kTacticalFovMinDeg), static_cast<int32_t>(kTacticalFovMaxDeg));
-    d.set_value("IDC_PORT_GALACTIC_FOV_SLIDER", static_cast<int32_t>(std::lround(s.galactic_fov_deg)));
-    d.set_value("IDC_PORT_TACTICAL_FOV_SLIDER", static_cast<int32_t>(std::lround(s.tactical_fov_deg)));
-    d.set_text("IDC_PORT_GALACTIC_FOV_VALUE", fov_text(s.galactic_fov_deg));
-    d.set_text("IDC_PORT_TACTICAL_FOV_VALUE", fov_text(s.tactical_fov_deg));
+                static_cast<int32_t>(kCameraMode(s)));  // the row = the enum value (#1185)
+    d.set_checked(kChord.id, kChord(s));
+    d.enable(kChord.id, kCameraMode(s) == TacticalCameraMode::Tactical360);
+    for (const auto& row : kFov) {
+        d.set_range(row.id, static_cast<int32_t>(row.low), static_cast<int32_t>(row.high));
+        d.set_value(row.id, static_cast<int32_t>(std::lround(s.*row.field)));
+        d.set_text(row.label, fov_text(s.*row.field));
+    }
     std::vector<std::u32string> mods;
     int32_t sel = 0;
     for (const QueueModChoice& q : kQueueModChoices) {
-        if (q.mods == s.queue_mods) sel = static_cast<int32_t>(mods.size());
+        if (q.mods == kQueue(s)) sel = static_cast<int32_t>(mods.size());
         mods.push_back(text_or_port(host.gui_->text_db(), q.key, q.english));
     }
-    d.set_items("IDC_PORT_QUEUE_MODIFIER", std::move(mods), sel);
-    use_ui_font(d, {"IDC_PORT_CAMERA_MODE", "IDC_PORT_QUEUE_MODIFIER"});
-    d.set_checked("IDC_PORT_SHOW_PATH_LINES", s.show_path_lines);
-    d.set_checked("IDC_PORT_FLEET_GROUPS", s.fleet_groups);
+    d.set_items(kQueue.id, std::move(mods), sel);
+    use_ui_font(d, {kCameraMode.id, kQueue.id});
+    for (const auto& row : kCameraChecks) d.set_checked(row.id, s.*row.field);
     fill_keyboard(host, d);
 }
 
 CameraSettings FrontEnd::Keyboard::read_port_controls(FrontEnd& host, const GuiDialog& d) const {
     CameraSettings s = host.p_.camera_settings ? host.p_.camera_settings() : CameraSettings{};
-    if (const GuiControl* c = d.get("IDC_PORT_CAMERA_MODE"))
-        s.tactical_camera_mode = c->selected == 1   ? TacticalCameraMode::Tactical360
+    if (const GuiControl* c = d.get(kCameraMode.id))
+        kCameraMode(s) = c->selected == 1   ? TacticalCameraMode::Tactical360
                                  : c->selected == 2 ? TacticalCameraMode::ClassicRetail
                                                     : TacticalCameraMode::CurrentControls;
-    if (const GuiControl* c = d.get("IDC_PORT_CHORD_ORBIT")) s.chord_orbit = c->checked;
-    if (const GuiControl* c = d.get("IDC_PORT_GALACTIC_FOV_SLIDER")) s.galactic_fov_deg = static_cast<float>(c->value);
-    if (const GuiControl* c = d.get("IDC_PORT_TACTICAL_FOV_SLIDER")) s.tactical_fov_deg = static_cast<float>(c->value);
-    if (const GuiControl* c = d.get("IDC_PORT_QUEUE_MODIFIER"); c && c->selected >= 0 && static_cast<size_t>(c->selected) < std::size(kQueueModChoices))
-        s.queue_mods = kQueueModChoices[c->selected].mods;
-    if (const GuiControl* c = d.get("IDC_PORT_SHOW_PATH_LINES")) s.show_path_lines = c->checked;
-    if (const GuiControl* c = d.get("IDC_PORT_FLEET_GROUPS")) s.fleet_groups = c->checked;
+    if (const GuiControl* c = d.get(kChord.id)) kChord(s) = c->checked;
+    for (const auto& row : kFov)
+        if (const auto* c = d.get(row.id)) s.*row.field = static_cast<float>(c->value);
+    if (const GuiControl* c = d.get(kQueue.id); c && c->selected >= 0 && static_cast<size_t>(c->selected) < std::size(kQueueModChoices))
+        kQueue(s) = kQueueModChoices[c->selected].mods;
+    for (const auto& row : kCameraChecks)
+        if (const auto* c = d.get(row.id)) s.*row.field = c->checked;
     return s;
 }
 
@@ -346,10 +346,10 @@ void FrontEnd::Keyboard::event(FrontEnd& host, const GuiEvent& e, std::vector<Me
     }
     if (!d) return;
     if (is_port_controls(n) && e.kind == GuiEvent::Kind::ValueChanged) {  // [port: Gabriel] FOV value labels
-        if (e.control == "IDC_PORT_GALACTIC_FOV_SLIDER") d->set_text("IDC_PORT_GALACTIC_FOV_VALUE", fov_text(static_cast<float>(e.value)));
-        if (e.control == "IDC_PORT_TACTICAL_FOV_SLIDER") d->set_text("IDC_PORT_TACTICAL_FOV_VALUE", fov_text(static_cast<float>(e.value)));
-    } else if (is_port_controls(n) && e.kind == GuiEvent::Kind::SelectionChanged && e.control == "IDC_PORT_CAMERA_MODE") {
-        d->enable("IDC_PORT_CHORD_ORBIT", e.value == 1);
+        for (const auto& row : kFov)
+            if (e.control == row.id) d->set_text(row.label, fov_text(static_cast<float>(e.value)));
+    } else if (is_port_controls(n) && e.kind == GuiEvent::Kind::SelectionChanged && e.control == kCameraMode.id) {
+        d->enable(kChord.id, e.value == 1);
     } else if (keyboard_page(n) >= 0 && e.kind == GuiEvent::Kind::Checked && ascii_istarts_with(e.control, "IDC_KEYBOARD_OPTIONS_")) {
         const int32_t page = e.control.back() - '1';
         if (page >= 0 && page < 5 && !ascii_iequals(n, kKeyboardPages[page])) host.go(kKeyboardPages[page]);

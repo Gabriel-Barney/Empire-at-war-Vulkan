@@ -1,3 +1,4 @@
+#include "alamo/ui/option_fields.hpp"
 #include "menu_dialogs.hpp"
 
 #include <algorithm>
@@ -11,43 +12,17 @@
 #include "ui_strings.hpp"
 
 namespace alamo::ui {
+using namespace option;
+using Display = VideoFields<VideoSettings>;
 using namespace menu_detail;
 
 namespace {
-// [port: Gabriel] each detail option the shipped dialog has as a 0..100 slider is a list of named levels (LevelChoice); the
-// shipped slider and the Low / High captions at its ends are hidden, the port's list takes its place.
-// The Graphics dialog packs the rows closer (Detail Level above, Anti-Aliasing below): each shipped row title follows its list.
-struct AdvLevel {
-    const char* slider;
-    const char* combo;
-    const char* label;  // the shipped row title
-    int32_t AdvancedVideoSettings::*field;
-    std::span<const LevelChoice> choices;
-};
-constexpr AdvLevel kAdvLevels[] = {
-    {"IDC_PARTICLE_DETAIL_SLIDER", "IDC_PORT_PARTICLE_DETAIL", "IDC_PARTICLE_DETAIL", &AdvancedVideoSettings::particle, kLevels4},
-    {"IDC_MESH_DETAIL_SLIDER", "IDC_PORT_MESH_DETAIL", "IDC_MESH_DETAIL", &AdvancedVideoSettings::mesh, kLevels4},
-    {"IDC_TEXTURE_MIP_DETAIL_SLIDER", "IDC_PORT_TEXTURE_DETAIL", "IDC_TEXTURE_MIP_LEVEL", &AdvancedVideoSettings::texture, kTextureChoices},
-    {"IDC_WATER_DETAIL_SLIDER", "IDC_PORT_WATER_DETAIL", "IDC_WATER_DETAIL_LEVEL", &AdvancedVideoSettings::water, kLevels3},
-    {"IDC_SHADER_DETAIL_SLIDER", "IDC_PORT_SHADER_DETAIL", "IDC_SHADER_DETAIL_LEVEL", &AdvancedVideoSettings::shader, kLevels4},
-    {"IDC_SHADOW_DETAIL_SLIDER", "IDC_PORT_SHADOW_DETAIL", "IDC_SHADOW_DETAIL", &AdvancedVideoSettings::shadow, kShadowChoices},
-    {"IDC_ENVIRONMENT_DETAIL_SLIDER", "IDC_PORT_ENVIRONMENT_DETAIL", "IDC_ENVIRONMENT_DETAIL_TEXT", &AdvancedVideoSettings::environment, kLevels4},
-};
 // Display (IDD_VIDEO_OPTIONS_DIALOG): the Anti-Aliasing and Detail Level rows (y 240 .. 289) moved to Graphics; the rows
 // under them (Gamma, the checks, the display line) close the gap.
 constexpr int32_t kDisplayMovedRowsTop = 240, kDisplayMovedRowsEnd = 290, kDisplayRowsBelowEnd = 400;
 constexpr float kDisplayRowsUp = 51.0f;  // Gamma takes Anti-Aliasing's row (297 -> 246)
 // The Detail Level list's rows: kLevels4's four levels (their names and #45 t08 keys), then Custom (no retail key).
 static_assert(std::size(kLevels4) == kQualityCount);
-struct AdvCheck {
-    const char* id;
-    bool AdvancedVideoSettings::*field;
-};
-constexpr AdvCheck kAdvChecks[] = {
-    {"IDC_SOFT_SHADOWS", &AdvancedVideoSettings::soft_shadows},
-    {"IDC_HEAT_DISTORTIONS", &AdvancedVideoSettings::heat_distortion},
-    {"IDC_BLOOM", &AdvancedVideoSettings::bloom},
-};
 constexpr float kAdvCheckWidth = 215.0f;  // QA D8 [port]: x 33 .. 248, clear of the combo columns at x 252 and 386
 std::u32string value_text(int32_t v) { return ascii32(std::to_string(v)); }
 std::u32string fps_text(const GuiManager& gui, int32_t v) { return gui.port_text(ascii32(std::to_string(v) + " fps")); }
@@ -82,21 +57,21 @@ std::vector<std::u32string> upscale_quality_items(const GuiManager& gui, int32_t
 // while the Upscaler list names one the Anti-aliasing and Render Scale lists are greyed out (their choices are kept); while it
 // says Off the Upscaler Quality list is. The Quality rows show the picked upscaler's ratios.
 void enable_upscale_rows(const GuiManager& gui, GuiDialog& d) {
-    const GuiControl* up = d.get("IDC_PORT_UPSCALER");
+    const GuiControl* up = d.get(Display::upscaler.id);
     const int32_t type = up && up->selected >= 0 && static_cast<size_t>(up->selected) < std::size(kUpscalerChoices)
                              ? kUpscalerChoices[static_cast<size_t>(up->selected)].value
                              : kUpscalerOff;
     const bool on = type != kUpscalerOff;
-    for (const char* id : {"IDC_PORT_ANTI_ALIASING", "IDC_PORT_ANTI_ALIASING_TEXT", "IDC_PORT_RENDER_SCALE", "IDC_PORT_RENDER_SCALE_TEXT"})
+    for (const char* id : {Display::aa.id, "IDC_PORT_ANTI_ALIASING_TEXT", kRenderScale.id, "IDC_PORT_RENDER_SCALE_TEXT"})
         d.enable(id, !on);
-    for (const char* id : {"IDC_PORT_UPSCALE_QUALITY", "IDC_PORT_UPSCALE_QUALITY_TEXT"}) d.enable(id, on);
-    if (const GuiControl* q = d.get("IDC_PORT_UPSCALE_QUALITY")) d.set_items("IDC_PORT_UPSCALE_QUALITY", upscale_quality_items(gui, type), q->selected);
+    for (const char* id : {Display::quality.id, "IDC_PORT_UPSCALE_QUALITY_TEXT"}) d.enable(id, on);
+    if (const GuiControl* q = d.get(Display::quality.id)) d.set_items(Display::quality.id, upscale_quality_items(gui, type), q->selected);
 }
 // The advanced options the player is on now: the host's, else (a host with no advanced provider) the Detail value for all seven.
 AdvancedVideoSettings current_advanced(const MenuProviders& p, const VideoSettings& v) {
     if (p.advanced_video) return p.advanced_video();
     AdvancedVideoSettings a;
-    set_advanced_detail(a, v.detail);
+    set_advanced_detail(a, Display::detail(v));
     return a;
 }
 // The row a list has selected, when it names one of `count` choices.
@@ -123,19 +98,19 @@ std::vector<std::u32string> percent_items(const GuiManager& gui, std::span<const
 
 void FrontEnd::Video::fill_video(FrontEnd& host, GuiDialog& d) {
     const VideoSettings v = host.p_.video ? host.p_.video() : VideoSettings{};
-    d.set_items("IDC_RESOLUTION_LIST", v.resolutions, v.resolution);
+    d.set_items(kResolution.id, v.resolutions, v.resolution);
     // [port] the list holds every mode at every refresh rate: open it on the current one, kept in range so a mode near
     // the end (the desktop's own, the largest) still fills the list with the sizes below it (QA U10).
-    if (const GuiControl* l = d.get("IDC_RESOLUTION_LIST"); l && l->selected > 0) host.gui_->scroll_list_to(d, "IDC_RESOLUTION_LIST", l->selected - 3);
+    if (const GuiControl* l = d.get(kResolution.id); l && l->selected > 0) host.gui_->scroll_list_to(d, kResolution.id, l->selected - 3);
     // [port: Gabriel] the shipped "Run in window" check gives way to the display mode list in its row (WindowMode order).
     d.show("IDC_WINDOWED_MODE", false);
-    d.set_items("IDC_PORT_WINDOW_MODE",
+    d.set_items(Display::window.id,
                 {host.gui_->port_text(U"Fullscreen"), host.gui_->port_text(U"Borderless fullscreen"), host.gui_->port_text(U"Windowed")},
-                static_cast<int32_t>(v.window_mode));
-    d.set_items("IDC_PORT_UI_SCALE", percent_items(*host.gui_, kUiScaleChoices), static_cast<int32_t>(ui_scale_row(v.ui_scale)));
+                static_cast<int32_t>(Display::window(v)));
+    d.set_items(Display::scale.id, percent_items(*host.gui_, kUiScaleChoices), static_cast<int32_t>(ui_scale_row(Display::scale(v))));
     // [port: Gabriel 2026-11-13] the shipped "V-sync enabled" check is gone: the V-Sync Mode list's Off row turns it off.
     d.show("IDC_VSYNC_ENABLED", false);
-    d.set_checked("IDC_WIDESCREEN", v.widescreen);  // [port: Gabriel 2026-12-08] off: a 4:3 frame stretched across the window (retail); on: the window's own shape
+    d.set_checked(Display::wide.id, Display::wide(v));  // [port: Gabriel 2026-12-08] off: a 4:3 frame stretched across the window (retail); on: the window's own shape
     d.show("IDC_HARDWARE_MOUSE", false);  // [port: Gabriel 2026-11-13] the option is gone: the game always draws its own cursor
     // [port: Gabriel] Display / Graphics split: this dialog is Display. Anti-Aliasing and Detail Level (and the Advanced and
     // Auto Detect buttons) belong to Graphics: their rows are hidden and the rows under them move up into the space.
@@ -148,22 +123,22 @@ void FrontEnd::Video::fill_video(FrontEnd& host, GuiDialog& d) {
         if (c.def->y >= kDisplayMovedRowsTop && c.def->y < kDisplayMovedRowsEnd) c.visible = false;
         else if (c.def->y >= kDisplayMovedRowsEnd && c.def->y < kDisplayRowsBelowEnd) c.offset.y = kDisplayRowsUp;
     }
-    d.set_value("IDC_GAMMA_SLIDER", v.gamma);
-    d.set_text("IDC_PORT_GAMMA_VALUE", value_text(v.gamma));
+    d.set_value(Display::gamma.id, Display::gamma(v));
+    d.set_text("IDC_PORT_GAMMA_VALUE", value_text(Display::gamma(v)));
     d.set_text("IDC_DEVICE_DESC_STATIC", v.device);
-    d.set_items("IDC_PORT_VSYNC_MODE",
+    d.set_items(Display::sync.id,
                 {host.gui_->port_text(U"Off (no v-sync)"), host.gui_->port_text(U"Standard (FIFO)"),
                  host.gui_->port_text(v.mailbox_available ? U"Low latency (Mailbox)" : U"Mailbox (not on this driver)")},
-                v.vsync ? static_cast<int32_t>(v.vsync_mode) + 1 : 0);
+                Display::sync(v) ? static_cast<int32_t>(Display::syncMode(v)) + 1 : 0);
     // [port: Gabriel 2026-11-13] Off / Display refresh rate / Custom, the Custom cap picked with the slider under the list.
-    d.set_items("IDC_PORT_FRAME_CAP", {text_or_port(host.gui_->text_db(), "TEXT_OFF", U"Off"), host.gui_->port_text(U"Display refresh rate"), host.gui_->port_text(U"Custom")},
-                v.frame_cap == 0 ? kFrameCapRowOff : v.frame_cap == kFrameCapDisplay ? kFrameCapRowDisplay : kFrameCapRowCustom);
-    const int32_t custom_cap = std::clamp(v.frame_cap > 0 ? v.frame_cap : kFrameCapCustomDefault, kFrameCapCustomMin, kFrameCapCustomMax);
+    d.set_items(Display::cap.id, {text_or_port(host.gui_->text_db(), "TEXT_OFF", U"Off"), host.gui_->port_text(U"Display refresh rate"), host.gui_->port_text(U"Custom")},
+                Display::cap(v) == 0 ? kFrameCapRowOff : Display::cap(v) == kFrameCapDisplay ? kFrameCapRowDisplay : kFrameCapRowCustom);
+    const int32_t custom_cap = std::clamp(Display::cap(v) > 0 ? Display::cap(v) : kFrameCapCustomDefault, kFrameCapCustomMin, kFrameCapCustomMax);
     d.set_range("IDC_PORT_FRAME_CAP_SLIDER", kFrameCapCustomMin, kFrameCapCustomMax);
     d.set_value("IDC_PORT_FRAME_CAP_SLIDER", custom_cap);
     d.set_text("IDC_PORT_FRAME_CAP_VALUE", fps_text(*host.gui_, custom_cap));
-    use_ui_font(d, {"IDC_PORT_VSYNC_MODE", "IDC_PORT_FRAME_CAP", "IDC_PORT_WINDOW_MODE", "IDC_PORT_UI_SCALE"});
-    for (const char* id : {"IDC_PORT_VSYNC_MODE", "IDC_PORT_FRAME_CAP", "IDC_PORT_WINDOW_MODE"})
+    use_ui_font(d, {Display::sync.id, Display::cap.id, Display::window.id, Display::scale.id});
+    for (const char* id : {Display::sync.id, Display::cap.id, Display::window.id})
         if (GuiControl* combo = d.get(id)) combo->fit_combo_text = true;
     d.set_text("IDC_PORT_DISPLAY_INFO", host.gui_->port_text(v.display_info));
     // t47 [port]: the value column (143..175) sits inside the shipped caption box (41..187):
@@ -189,15 +164,15 @@ void FrontEnd::Video::fill_advanced_video(FrontEnd& host, GuiDialog& d, const Ad
     std::vector<std::u32string> quality;
     for (const LevelChoice& q : kLevels4) quality.push_back(text_or_port(host.gui_->text_db(), q.key, q.label));
     quality.push_back(host.gui_->port_text(U"Custom"));
-    d.set_items("IDC_PORT_DETAIL_LEVEL", std::move(quality), static_cast<int32_t>(quality_level(s)));
-    const int32_t aa = host.p_.video ? host.p_.video().anti_alias : VideoSettings{}.anti_alias;
-    d.set_items("IDC_PORT_ANTI_ALIASING", level_items(*host.gui_, kAntiAliasChoices), static_cast<int32_t>(level_index(kAntiAliasChoices, aa)));
+    d.set_items(Display::detail.id, std::move(quality), static_cast<int32_t>(quality_level(s)));
+    const int32_t aa = host.p_.video ? Display::aa(host.p_.video()) : Display::aa(VideoSettings{});
+    d.set_items(Display::aa.id, level_items(*host.gui_, kAntiAliasChoices), static_cast<int32_t>(level_index(kAntiAliasChoices, aa)));
     // [port: Gabriel 2026-11-13] the upscaler type and its quality level, two lists apart from Anti-aliasing
     const VideoSettings vs = host.p_.video ? host.p_.video() : VideoSettings{};
-    d.set_items("IDC_PORT_UPSCALER", level_items(*host.gui_, kUpscalerChoices), static_cast<int32_t>(level_index(kUpscalerChoices, vs.upscaler)));
-    d.set_items("IDC_PORT_UPSCALE_QUALITY", upscale_quality_items(*host.gui_, vs.upscaler),
-                static_cast<int32_t>(level_index(kUpscaleQualityChoices, vs.upscale_quality)));
-    use_ui_font(d, {"IDC_PORT_DETAIL_LEVEL", "IDC_PORT_ANTI_ALIASING", "IDC_PORT_UPSCALER", "IDC_PORT_UPSCALE_QUALITY"});
+    d.set_items(Display::upscaler.id, level_items(*host.gui_, kUpscalerChoices), static_cast<int32_t>(level_index(kUpscalerChoices, Display::upscaler(vs))));
+    d.set_items(Display::quality.id, upscale_quality_items(*host.gui_, Display::upscaler(vs)),
+                static_cast<int32_t>(level_index(kUpscaleQualityChoices, Display::quality(vs))));
+    use_ui_font(d, {Display::detail.id, Display::aa.id, Display::upscaler.id, Display::quality.id});
     for (const AdvLevel& l : kAdvLevels) {
         hide_slider(d, l.slider);
         d.set_items(l.combo, level_items(*host.gui_, l.choices), static_cast<int32_t>(level_index(l.choices, s.*l.field)));
@@ -212,24 +187,24 @@ void FrontEnd::Video::fill_advanced_video(FrontEnd& host, GuiDialog& d, const Ad
     for (size_t i = 0; i < std::size(kAnisotropyChoices); ++i) {
         const int32_t a = kAnisotropyChoices[i];
         af.push_back(a == 0 ? host.gui_->port_text(U"Off") : ascii32(std::to_string(a) + "x"));
-        if (a == s.anisotropy) af_sel = static_cast<int32_t>(i);
+        if (a == kAnisotropy(s)) af_sel = static_cast<int32_t>(i);
     }
-    d.set_items("IDC_PORT_ANISOTROPY", std::move(af), af_sel);
+    d.set_items(kAnisotropy.id, std::move(af), af_sel);
     // [port: Gabriel] Render Scale: the listed percentages; a stored value that is not one of them is listed too (selected).
     std::vector<std::u32string> rs;
     int32_t rs_sel = -1;
     for (size_t i = 0; i < std::size(kRenderScaleChoices); ++i) {
         const int32_t r = kRenderScaleChoices[i];
         rs.push_back(ascii32(std::to_string(r) + (r == 100 ? "% (native)" : "%")));
-        if (r == s.render_scale) rs_sel = static_cast<int32_t>(i);
+        if (r == kRenderScale(s)) rs_sel = static_cast<int32_t>(i);
     }
     if (rs_sel < 0) {
-        rs.push_back(ascii32(std::to_string(s.render_scale) + "%"));
+        rs.push_back(ascii32(std::to_string(kRenderScale(s)) + "%"));
         rs_sel = static_cast<int32_t>(rs.size() - 1);
     }
-    d.set_items("IDC_PORT_RENDER_SCALE", std::move(rs), rs_sel);
-    d.set_checked("IDC_PORT_AMBIENT_OCCLUSION", s.ambient_occlusion);
-    use_ui_font(d, {"IDC_PORT_ANISOTROPY", "IDC_PORT_RENDER_SCALE"});
+    d.set_items(kRenderScale.id, std::move(rs), rs_sel);
+    d.set_checked(kAmbient.id, kAmbient(s));
+    use_ui_font(d, {kAnisotropy.id, kRenderScale.id});
     enable_upscale_rows(*host.gui_, d);
     // QA D8 [port]: the check rows are widened up to the combo column, so "Heat Distortion" is not narrowed to fit 152 units.
     for (const AdvCheck& k : kAdvChecks)
@@ -244,10 +219,10 @@ AdvancedVideoSettings FrontEnd::Video::read_advanced_video(FrontEnd& host, const
             s.*l.field = l.choices[*row].value;
     for (const AdvCheck& k : kAdvChecks)
         if (const GuiControl* c = d.get(k.id)) s.*k.field = c->checked;
-    if (const auto row = picked(d, "IDC_PORT_ANISOTROPY", std::size(kAnisotropyChoices))) s.anisotropy = kAnisotropyChoices[*row];
+    if (const auto row = picked(d, kAnisotropy.id, std::size(kAnisotropyChoices))) kAnisotropy(s) = kAnisotropyChoices[*row];
     // The extra row of an unlisted stored value (past the choices) keeps that value.
-    if (const auto row = picked(d, "IDC_PORT_RENDER_SCALE", std::size(kRenderScaleChoices))) s.render_scale = kRenderScaleChoices[*row];
-    if (const GuiControl* c = d.get("IDC_PORT_AMBIENT_OCCLUSION")) s.ambient_occlusion = c->checked;
+    if (const auto row = picked(d, kRenderScale.id, std::size(kRenderScaleChoices))) kRenderScale(s) = kRenderScaleChoices[*row];
+    if (const GuiControl* c = d.get(kAmbient.id)) kAmbient(s) = c->checked;
     return s;
 }
 
@@ -297,8 +272,8 @@ void FrontEnd::Video::end_resolution_confirm(FrontEnd& host, bool keep, std::vec
     out.push_back(std::move(a));
     if (!keep)  // the video dialog underneath (Apply, not OK) shows the restored selection again
         if (GuiDialog* v = host.gui_->find(kVideo)) {
-            v->set_selected("IDC_RESOLUTION_LIST", res_revert_.resolution);
-            if (GuiControl* l = v->get("IDC_RESOLUTION_LIST"); l && l->selected > 0) l->top = std::max(0, l->selected - 3);
+            v->set_selected(kResolution.id, res_revert_.resolution);
+            if (GuiControl* l = v->get(kResolution.id); l && l->selected > 0) l->top = std::max(0, l->selected - 3);
         }
 }
 
@@ -353,27 +328,24 @@ void FrontEnd::Video::event(FrontEnd& host, const GuiEvent& e, std::vector<MenuA
                 MenuAction a = act(MenuAction::Kind::ApplyVideo);
                 VideoSettings v = host.p_.video ? host.p_.video() : VideoSettings{};
                 const int32_t previous_resolution = v.resolution;  // the mode in use now (provider)
-                if (const GuiControl* l = d->get("IDC_RESOLUTION_LIST")) v.resolution = l->selected;
-                auto val = [&](const char* id, int32_t& o) {
-                    if (const GuiControl* x = d->get(id)) o = x->value;
-                };
+                if (const GuiControl* l = d->get(kResolution.id)) v.resolution = l->selected;
                 // Anti-aliasing and the detail level are set in Graphics ([port: Gabriel] Display / Graphics split): kept as they are.
-                if (const GuiControl* x = d->get("IDC_PORT_WINDOW_MODE"); x && x->selected >= 0 && static_cast<size_t>(x->selected) < kWindowModeCount)
-                    v.window_mode = static_cast<WindowMode>(x->selected);
+                if (const auto row = picked(*d, Display::window.id, kWindowModeCount))
+                    Display::window(v) = static_cast<WindowMode>(*row);
                 // A list left on the row the stored value shows keeps that value (a hand-edited profile's 130 stays 130).
-                if (const std::optional<size_t> row = picked(*d, "IDC_PORT_UI_SCALE", std::size(kUiScaleChoices)); row && *row != ui_scale_row(v.ui_scale))
-                    v.ui_scale = kUiScaleChoices[*row];
-                if (const GuiControl* x = d->get("IDC_WIDESCREEN")) v.widescreen = x->checked;
+                if (const std::optional<size_t> row = picked(*d, Display::scale.id, std::size(kUiScaleChoices)); row && *row != ui_scale_row(Display::scale(v)))
+                    Display::scale(v) = kUiScaleChoices[*row];
+                if (const GuiControl* x = d->get(Display::wide.id)) Display::wide(v) = x->checked;
                 // U9: the V-Sync Mode list is the one v-sync setting: row 0 is Off (the mode is remembered while v-sync is off).
-                if (const GuiControl* x = d->get("IDC_PORT_VSYNC_MODE"); x && x->selected >= 0 && static_cast<size_t>(x->selected) <= kVsyncModeCount) {
-                    v.vsync = x->selected > 0;
-                    if (v.vsync) v.vsync_mode = static_cast<VsyncMode>(x->selected - 1);
+                if (const auto row = picked(*d, Display::sync.id, kVsyncModeCount + 1)) {
+                    Display::sync(v) = *row > 0;
+                    if (Display::sync(v)) Display::syncMode(v) = static_cast<VsyncMode>(*row - 1);
                 }
-                if (const GuiControl* x = d->get("IDC_PORT_FRAME_CAP"); x && x->selected == kFrameCapRowOff) v.frame_cap = 0;
-                else if (x && x->selected == kFrameCapRowDisplay) v.frame_cap = kFrameCapDisplay;
+                if (const GuiControl* x = d->get(Display::cap.id); x && x->selected == kFrameCapRowOff) Display::cap(v) = 0;
+                else if (x && x->selected == kFrameCapRowDisplay) Display::cap(v) = kFrameCapDisplay;
                 else if (const GuiControl* sl = d->get("IDC_PORT_FRAME_CAP_SLIDER"); x && x->selected == kFrameCapRowCustom && sl)
-                    v.frame_cap = sl->value;
-                val("IDC_GAMMA_SLIDER", v.gamma);
+                    Display::cap(v) = sl->value;
+                if (const auto* slider = d->get(Display::gamma.id)) Display::gamma(v) = slider->value;
                 // t12: a different resolution / refresh rate asks "keep these settings?" first (the Yes answer stores it).
                 const bool confirm = v.resolution >= 0 && v.resolution != previous_resolution && !res_confirm_;
                 if (confirm) {
@@ -398,17 +370,17 @@ void FrontEnd::Video::event(FrontEnd& host, const GuiEvent& e, std::vector<MenuA
                     if (const std::optional<size_t> row = picked(*d, id, choices.size()); row && *row != level_index(choices, field))
                         field = choices[*row].value;
                 };
-                take("IDC_PORT_ANTI_ALIASING", kAntiAliasChoices, next.anti_alias);
-                take("IDC_PORT_UPSCALER", kUpscalerChoices, next.upscaler);
-                take("IDC_PORT_UPSCALE_QUALITY", kUpscaleQualityChoices, next.upscale_quality);
-                if (next.anti_alias != now.anti_alias || next.upscaler != now.upscaler || next.upscale_quality != now.upscale_quality) {
+                take(Display::aa.id, kAntiAliasChoices, Display::aa(next));
+                take(Display::upscaler.id, kUpscalerChoices, Display::upscaler(next));
+                take(Display::quality.id, kUpscaleQualityChoices, Display::quality(next));
+                if (Display::aa(next) != Display::aa(now) || Display::upscaler(next) != Display::upscaler(now) || Display::quality(next) != Display::quality(now)) {
                     MenuAction v = act(MenuAction::Kind::ApplyVideo);
                     v.video = std::move(next);
                     out.push_back(std::move(v));
                 }
                 MenuAction a = act(MenuAction::Kind::ApplyAdvancedVideo);
                 a.advanced = read_advanced_video(host, *d);
-                d->set_selected("IDC_PORT_DETAIL_LEVEL", static_cast<int32_t>(quality_level(a.advanced)));
+                d->set_selected(Display::detail.id, static_cast<int32_t>(quality_level(a.advanced)));
                 out.push_back(std::move(a));
                 if (is("IDC_OK")) host.pop();
             } else if (is("IDC_CANCEL")) {
@@ -422,23 +394,23 @@ void FrontEnd::Video::event(FrontEnd& host, const GuiEvent& e, std::vector<MenuA
     }
     if (!d) return;
     if (ascii_iequals(n, kVideo) && e.kind == GuiEvent::Kind::ValueChanged) {  // [port] the value beside the Gamma slider (U8)
-        if (e.control == "IDC_GAMMA_SLIDER") d->set_text("IDC_PORT_GAMMA_VALUE", value_text(e.value));
+        if (e.control == Display::gamma.id) d->set_text("IDC_PORT_GAMMA_VALUE", value_text(e.value));
         if (e.control == "IDC_PORT_FRAME_CAP_SLIDER") {  // [port: Gabriel] the custom cap: moving the slider picks Custom
             d->set_text("IDC_PORT_FRAME_CAP_VALUE", fps_text(*host.gui_, e.value));
-            d->set_selected("IDC_PORT_FRAME_CAP", kFrameCapRowCustom);
+            d->set_selected(Display::cap.id, kFrameCapRowCustom);
         }
     } else if (ascii_iequals(n, kAdvancedVideo) && e.kind == GuiEvent::Kind::SelectionChanged) {
         // [port: Gabriel] Graphics: a quality level picked in Detail Level sets the seven lists to its preset at once (Custom
         // leaves them); a change in one of the seven moves Detail Level to the level they now make (a mix is Custom).
-        if (e.control == "IDC_PORT_DETAIL_LEVEL") {
+        if (e.control == Display::detail.id) {
             if (e.value >= 0 && static_cast<size_t>(e.value) < kQualityCount) {
                 AdvancedVideoSettings s = read_advanced_video(host, *d);
                 set_advanced_detail(s, kQualityPresets[static_cast<size_t>(e.value)]);
                 for (const AdvLevel& l : kAdvLevels) d->set_selected(l.combo, static_cast<int32_t>(level_index(l.choices, s.*l.field)));
             }
         } else if (std::any_of(std::begin(kAdvLevels), std::end(kAdvLevels), [&](const AdvLevel& l) { return e.control == l.combo; })) {
-            d->set_selected("IDC_PORT_DETAIL_LEVEL", static_cast<int32_t>(quality_level(read_advanced_video(host, *d))));
-        } else if (e.control == "IDC_PORT_UPSCALER") {
+            d->set_selected(Display::detail.id, static_cast<int32_t>(quality_level(read_advanced_video(host, *d))));
+        } else if (e.control == Display::upscaler.id) {
             enable_upscale_rows(*host.gui_, *d);
         }
     }

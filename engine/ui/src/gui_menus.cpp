@@ -1,4 +1,5 @@
 #include "menu_dialogs.hpp"
+#include "alamo/ui/option_fields.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -558,10 +559,8 @@ const CampaignChoice* FrontEnd::main_campaign() const {
 int32_t FrontEnd::difficulty_of(const GuiDialog& d) const {
     if (const GuiControl* s = d.get("IDC_CAMPAIGN_DIFFICULTY_SLIDER")) return s->value;
     for (int32_t i = 0; i < 3; ++i) {
-        static constexpr const char* kRadios[3][2] = {{"IDC_RADIO_CUSTOM_EASY", "IDC_RADIO_EASY"},
-                                                      {"IDC_RADIO_CUSTOM_MEDIUM", "IDC_RADIO_MEDIUM"},
-                                                      {"IDC_RADIO_CUSTOM_HARD", "IDC_RADIO_HARD"}};
-        for (const char* r : kRadios[i])
+        static constexpr const char* custom[] = {"IDC_RADIO_CUSTOM_EASY", "IDC_RADIO_CUSTOM_MEDIUM", "IDC_RADIO_CUSTOM_HARD"};
+        for (const char* r : {custom[i], option::kDifficulty.radios[i]})
             if (const GuiControl* c = d.get(r); c && c->checked) return i;
     }
     return 1;

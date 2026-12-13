@@ -1,3 +1,4 @@
+#include "alamo/ui/option_fields.hpp"
 #include "menu_dialogs.hpp"
 
 #include <algorithm>
@@ -7,6 +8,7 @@
 #include "alamo/ui/hud_components.hpp"
 
 namespace alamo::ui {
+using namespace option;
 using namespace menu_detail;
 
 namespace {
@@ -15,61 +17,33 @@ int32_t to100(float v) { return static_cast<int32_t>(std::lround(std::clamp(v, 0
 }  // namespace
 
 void FrontEnd::Options::fill_audio(GuiDialog& d, const AudioVolumes& v) {
-    d.set_value("IDC_SLIDER_MASTER_VOLUME", to100(v.master));
-    d.set_value("IDC_SLIDER_SOUND_EFFECTS_VOLUME", to100(v.sfx));
-    d.set_value("IDC_SLIDER_DIALOG_VOLUME", to100(v.speech));
-    d.set_value("IDC_SLIDER_MUSIC_VOLUME", to100(v.music));
-    d.set_checked("IDC_USE_MOVIE_SUBTITLES", v.subtitles);
+    for (const auto& row : kVolumes) d.set_value(row.id, to100(v.*row.field));
+    d.set_checked(kSubtitles.id, kSubtitles(v));
     d.set_items("IDC_AUDIO_3D_TECHNOLOGY_COMBOBOX", {U"miniaudio"}, 0);  // [port] one backend
 }
 
 AudioVolumes FrontEnd::Options::read_audio(const GuiDialog& d) const {
     AudioVolumes v = audio_before_;
-    if (const GuiControl* c = d.get("IDC_SLIDER_MASTER_VOLUME")) v.master = to01(c->value);
-    if (const GuiControl* c = d.get("IDC_SLIDER_SOUND_EFFECTS_VOLUME")) v.sfx = to01(c->value);
-    if (const GuiControl* c = d.get("IDC_SLIDER_DIALOG_VOLUME")) v.speech = to01(c->value);
-    if (const GuiControl* c = d.get("IDC_SLIDER_MUSIC_VOLUME")) v.music = to01(c->value);
-    if (const GuiControl* c = d.get("IDC_USE_MOVIE_SUBTITLES")) v.subtitles = c->checked;
+    for (const auto& row : kVolumes)
+        if (const auto* c = d.get(row.id)) v.*row.field = to01(c->value);
+    if (const auto* c = d.get(kSubtitles.id)) kSubtitles(v) = c->checked;
     return v;
 }
 
 void FrontEnd::Options::fill_gameplay(GuiDialog& d, const GameplaySettings& g) {
-    d.set_value("IDC_GAME_SPEED_SLIDER", g.game_speed);
-    d.set_value("IDC_STRATEGIC_GAME_SPEED_SLIDER", g.strategic_speed);
-    d.set_value("IDC_SCROLL_SPEED_SLIDER", g.scroll_speed);
-    d.set_checked("IDC_AUTORESOLVE", g.auto_resolve);
-    d.set_checked("IDC_DELAY_TOOLTIPS", g.delay_tooltips);
-    d.set_checked("IDC_ABSOLUTE_SCROLLING", g.absolute_scroll);
-    d.set_checked("IDC_ALTERNATE_MOUSE_CONTROLS", g.alternate_mouse);
-    d.set_checked("IDC_RIGHT_BUTTON_SCROLL", g.right_button_scroll);
-    d.set_checked("IDC_BOTH_MOUSE_BUTTONS_ROTATE", g.both_buttons_rotate);
-    d.set_checked("IDC_SIMPLIFIED_FACTION_COLORS", g.simplified_colors);
-    d.set_checked("IDC_ABILITIES_DEFAULT_TO_AUTOFIRE", g.abilities_autofire);
-    const char* radios[3] = {"IDC_RADIO_EASY", "IDC_RADIO_MEDIUM", "IDC_RADIO_HARD"};
-    d.set_checked(radios[std::clamp(g.difficulty, 0, 2)], true);
+    for (const auto& row : kGameplaySliders) d.set_value(row.id, g.*row.field);
+    for (const auto& row : kGameplayChecks) d.set_checked(row.id, g.*row.field);
+    d.set_checked(kDifficulty.radios[std::clamp(g.*kDifficulty.field, 0, 2)], true);
     // the radios keep their empty .rc captions; IDC_RADIO_BLANK / 2 / 3 next to them carry the difficulty names.
 }
 
 GameplaySettings FrontEnd::Options::read_gameplay(FrontEnd& host, const GuiDialog& d) const {
     GameplaySettings g;
-    auto val = [&](const char* id, int32_t& out) {
-        if (const GuiControl* c = d.get(id)) out = c->value;
-    };
-    auto chk = [&](const char* id, bool& out) {
-        if (const GuiControl* c = d.get(id)) out = c->checked;
-    };
-    val("IDC_GAME_SPEED_SLIDER", g.game_speed);
-    val("IDC_STRATEGIC_GAME_SPEED_SLIDER", g.strategic_speed);
-    val("IDC_SCROLL_SPEED_SLIDER", g.scroll_speed);
-    chk("IDC_AUTORESOLVE", g.auto_resolve);
-    chk("IDC_DELAY_TOOLTIPS", g.delay_tooltips);
-    chk("IDC_ABSOLUTE_SCROLLING", g.absolute_scroll);
-    chk("IDC_ALTERNATE_MOUSE_CONTROLS", g.alternate_mouse);
-    chk("IDC_RIGHT_BUTTON_SCROLL", g.right_button_scroll);
-    chk("IDC_BOTH_MOUSE_BUTTONS_ROTATE", g.both_buttons_rotate);
-    chk("IDC_SIMPLIFIED_FACTION_COLORS", g.simplified_colors);
-    chk("IDC_ABILITIES_DEFAULT_TO_AUTOFIRE", g.abilities_autofire);
-    g.difficulty = host.difficulty_of(d);
+    for (const auto& row : kGameplaySliders)
+        if (const auto* c = d.get(row.id)) g.*row.field = c->value;
+    for (const auto& row : kGameplayChecks)
+        if (const auto* c = d.get(row.id)) g.*row.field = c->checked;
+    g.*kDifficulty.field = host.difficulty_of(d);
     return g;
 }
 

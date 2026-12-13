@@ -43,7 +43,7 @@ ui::Rgba8 App::faction_rgba(const galactic::GalacticSim& g, int32_t player, bool
 
 bool App::simplified_colors_now() const {
     if (!session_ || local_player() < 0) return false;  // 0x33e340 [H]: only with a local player
-    if (gameplay_.simplified_colors) return true;
+    if (options_.gameplay.simplified_colors) return true;
 #ifdef ALAMO_SIM_HAVE_STORY
     if (const sim::StorySession* story = session_->host().story()) {  // local_player+0x3c0 (SET_TUTORIAL_PLAYER 0x456970) [H]
             const std::vector<int32_t>& marked = story->tutorial().marked_players;
@@ -443,7 +443,7 @@ void App::build_tactical_hud() {
         v.selection = sel;
         v.controls_locked = story_controls_locked();
         v.fleet_groups_option = session_ && session_->spec().fleet_groups;
-        v.show_path_lines = camera_.show_path_lines;
+        v.show_path_lines = options_.camera.show_path_lines;
         v.ground = !bview_.space() && bview_.scene() ? &bview_.scene()->map() : nullptr;
         v.now_s = now_s_;
         v.types = &data_.types;

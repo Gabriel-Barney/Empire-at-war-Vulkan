@@ -136,7 +136,7 @@ void App::story_present_frame() {
     const bool popup = ency_.stage() == ui::EncyclopediaPanel::Stage::Shown;
     const bool bink = full_movie_.playing() || (advisor_movie_.playing() && !light_loop_held());
     const bool blocked = bink || popup || session_ui_.planet_map_open || session_ui_.presenter.cinematic_mode() || story_hides_hud();
-    session_ui_.presenter.config().subtitles = audio_opts_.subtitles;  // IDC_USE_MOVIE_SUBTITLES gates the Subtitle channel (1.1)
+    session_ui_.presenter.config().subtitles = options_.audio.subtitles;  // IDC_USE_MOVIE_SUBTITLES gates the Subtitle channel (1.1)
     session_ui_.presenter.update(now_s_, blocked);
     light_loop_step(popup);
     // ACTIVATE_RETRY_DIALOG as a reward (5.4): the same IDD_RETRY_DIALOG as the Lua call. USE_RETRY_DIALOG only marks the end-of-battle

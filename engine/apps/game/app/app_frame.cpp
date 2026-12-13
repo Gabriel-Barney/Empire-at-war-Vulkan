@@ -277,7 +277,7 @@ bool App::render_frame() {
         // #725 (0x44d920 [H]): an Overlay or Alpha movie is drawn in the blended list, else the opaque one.
         dialogs.add(0, full_movie_.alpha() || full_movie_.overlay() ? ui::HudList::Alpha : ui::HudList::Quads, q);
         // ui5 t02 / t12 (legacy docs/re/AUDIO.md §3.4): the movie's caption, with IDC_USE_MOVIE_SUBTITLES on.
-        if (audio_opts_.subtitles && ui_.fonts)
+        if (options_.audio.subtitles && ui_.fonts)
             if (const std::string_view id = full_movie_.caption(); !id.empty())
                 if (const std::u16string* t = ui_.text.find(id))
                     ui::add_movie_caption(dialogs, 1, *ui_.fonts, *canvas, ui::gui_unescape(ui::utf16_to_utf32(*t)),
