@@ -60,6 +60,10 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
     add_library(alamo_sim_battle STATIC
       sim/src/battle_catalog.cpp
       sim/src/tactical_battle.cpp
+      sim/src/tactical_battle_movement_setup.cpp
+      sim/src/tactical_battle_deployment.cpp
+      sim/src/tactical_battle_execute_orders.cpp
+      sim/src/tactical_battle_attack_blocks.cpp
       sim/src/tactical_battle_part2.cpp  # split by position, shared code in tactical_battle_internal.hpp
       sim/src/tactical_battle_part3.cpp
       sim/src/tactical_battle_services.cpp  # the tick as a services phase graph

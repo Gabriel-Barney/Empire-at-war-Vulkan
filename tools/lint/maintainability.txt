@@ -15,7 +15,6 @@ lines engine/apps/sim/src/battle_ai.cpp 3225
 lines engine/apps/sim/src/battle_catalog.cpp 1665
 lines engine/apps/sim/src/campaign_battles.cpp 2144
 lines engine/apps/sim/src/story_session.cpp 3656
-lines engine/apps/sim/src/tactical_battle.cpp 2466
 lines engine/apps/sim/src/tactical_battle_bt.cpp 3335
 lines engine/apps/sim/src/tactical_battle_part2.cpp 2716
 lines engine/apps/sim/src/tactical_battle_part3.cpp 2208
