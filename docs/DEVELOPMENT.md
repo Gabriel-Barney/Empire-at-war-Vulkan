@@ -156,6 +156,21 @@ Landing a change:
 - Work on a branch from the latest `main`, push it, and open a pull request into `main`.
   `gh pr merge --auto --squash` lands it when `landing` passes, and the branch is deleted after the merge.
 
+### Size and coupling budgets
+
+`dev.cmd check` and `landing` run `alamo_core_maintainability_lint` and its self-test. A report such as
+`members App: measured 307, budget 306` means the host gained a field. Move the state to its owner or reduce
+the count in the same change. The other measures count physical lines in first-party engine C++ files over
+1,500 lines and distinct files directly including `game_app.hpp` or `tactical_battle.hpp`. Test, fixture,
+generated and third-party directories are outside the scan. A new file has a 1,500-line
+budget. The class list uses the save ledger's member parser and adds the game host. When registering
+a new ledger class, add its initial measured member count to the baseline for review. A missing class budget
+defaults to zero, so `--update` cannot silently grant one.
+
+When a count drops, run `python -I tools/lint/check_maintainability.py --update` from the root and commit
+the lower limits in `tools/lint/maintainability.txt`. Files that shrink to 1,500 lines or less leave the list.
+The command refuses to rewrite the baseline while any budget is exceeded.
+
 ## Internal packages
 
 `.\dev.cmd package --commit <sha>` builds an internal test package of one exact commit. It refuses a commit other than `HEAD` and a tree with uncommitted or untracked changes. It configures the `package` preset (`build-package\`, Release with PDBs: `docs\DECISIONS.md` "Release symbols"), builds `alamo_game`, `alamo_headless`, `alamo_play` and `alamo_mod_check`, builds Command Center with `cargo build --release --locked` (the pinned Rust toolchain, `toolchain\12_rust.cmd`), and stages the package in `%LOCALAPPDATA%\alamo-dev\packages\` (`--out <folder>` picks another folder outside the checkout):

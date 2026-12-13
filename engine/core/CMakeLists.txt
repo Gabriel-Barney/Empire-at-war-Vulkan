@@ -67,6 +67,11 @@ set_tests_properties(alamo_core_dmath_tests PROPERTIES TIMEOUT 120)
 find_program(ALAMO_LINT_PYTHON NAMES python PATHS ${PROJECT_SOURCE_DIR}/toolchain/venv/Scripts NO_DEFAULT_PATH)
 find_program(ALAMO_LINT_PYTHON NAMES python python3)
 if(ALAMO_LINT_PYTHON)
+  add_test(NAME alamo_core_maintainability_lint
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/lint/check_maintainability.py)
+  add_test(NAME alamo_core_maintainability_lint_selftest
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/lint/check_maintainability.py --selftest)
+  set_tests_properties(alamo_core_maintainability_lint alamo_core_maintainability_lint_selftest PROPERTIES TIMEOUT 120)
   # Q1: sim code does not call CRT transcendentals (use alamo/core/dmath.hpp; tools/lint/check_sim_math.py). The five
   # simulation lints (sim math, limits, mod names, tag reads, frame casts) take their scope from tests/simulation_paths.txt
   # through tools/lint/sim_scope.py, and keep the findings of tools/lint/sim_scope_baseline.txt (#801).
