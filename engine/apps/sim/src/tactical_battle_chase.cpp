@@ -23,7 +23,7 @@ const mv::FighterSquad* TacticalBattle::fighter_squad_c(objects::ObjectId id) co
 
 objects::ObjectId TacticalBattle::fighter_goal_key(objects::ObjectId id) const {
     const Unit* x = id != objects::kNoObjectId ? unit_c(units_, id) : nullptr;
-    if (x && x->container < containers_.size() && fighter_squad_c(containers_[x->container].id)) return containers_[x->container].id;
+    if (x && x->container < teams_.containers.size() && fighter_squad_c(teams_.containers[x->container].id)) return teams_.containers[x->container].id;
     return id;
 }
 
@@ -85,8 +85,8 @@ uint8_t TacticalBattle::chase_answer(const FighterChaseInputs& ci, float& rr) {
 
 uint32_t TacticalBattle::fighter_chase_type(const Unit& leader, bool squad) const {
     // Rr: the squadron type's (a fighter without one: its own type's).
-    if (squad && leader.container < containers_.size() && containers_[leader.container].squad_type < catalog_->types().size())
-        return containers_[leader.container].squad_type;
+    if (squad && leader.container < teams_.containers.size() && teams_.containers[leader.container].squad_type < catalog_->types().size())
+        return teams_.containers[leader.container].squad_type;
     return leader.type;
 }
 

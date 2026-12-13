@@ -106,7 +106,7 @@ void TacticalBattle::pay_kill_bounty(const TacticalMode& mode, const Unit& victi
     // which retail creates as objects and the port does not.
     // #664: each payment goes to the bounties_paid feed for the local player's floating "+n" text (0x2de390, the host).
     // [port] Not modelled: the log line (a debug log, no game state or presentation; tier 3).
-    if (!credits_add_ || killer < 0) return;
+    if (!callbacks_.credits_add || killer < 0) return;
     if (!galaxy_->story_gates().bounty_collection) return;
     const auto& ps = galaxy_->players();
     const objects::ObjectStore& st = mode.primary();
@@ -145,7 +145,7 @@ void TacticalBattle::pay_kill_bounty(const TacticalMode& mode, const Unit& victi
         const float f = bounty_fold(entries);
         if (!(f > 0.0f)) continue;
         const int32_t n = bounty_credits(f, b);
-        credits_add_(p, static_cast<float>(n));
+        callbacks_.credits_add(p, static_cast<float>(n));
         records_.bounties_paid_.push_back({p, n, st.position(victim.h), static_cast<int32_t>(victim.type)});  // #664
         ++stats_.bounties;
         stats_.bounty_credits += n;

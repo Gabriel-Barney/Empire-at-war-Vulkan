@@ -93,7 +93,7 @@ const char* TacticalBattle::save_part_name(SavePart p) {
 template <class Ar, class Self>
 void TacticalBattle::state_io(Ar& a, Self& b) {
     // #144: type(field) marks a saved object type index (save_io.hpp): read through the active remap
-    a(save_io::type(b.types_used_), b.descs_);  // checked against the rebuilt battle by read_part
+    a(save_io::type(b.tables_state_.types_used), b.tables_state_.descs);  // checked against the rebuilt battle by read_part
     a.seq(b.parts_, [](auto& x, auto& p) {
         x(p.galactic, p.galactic_id, p.owner, save_io::type(p.type), p.side, p.reserve, p.starbase, p.structure, p.deployed, p.built);
         x(p.pop, p.power, p.spawned, p.alive, p.map, p.third, p.unplaced, save_io::type(p.other_type), p.spots);
@@ -106,28 +106,28 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
         x(u.dt_next, u.container, u.power, u.range, u.attached_to, u.attach_bone, u.flags_3a2, u.fighter_seen);
         x(u.snap0, u.snap1, u.snapped);  // #357 (25)
     });
-    a.seq(b.containers_, [](auto& x, auto& c) { x(c.id, c.h, c.alive, c.removed, c.team, save_io::type(c.type), c.owner, save_io::type(c.squad_type)); });
+    a.seq(b.teams_.containers, [](auto& x, auto& c) { x(c.id, c.h, c.alive, c.removed, c.team, save_io::type(c.type), c.owner, save_io::type(c.squad_type)); });
     auto timed = [](auto& x, auto& t) { x(t.id, t.h, t.frame); };
-    a.seq(b.particles_, timed);
-    a.seq(b.hit_particles_, [](auto& x, auto& r) { x(r.id, r.h, r.host, r.offset, r.facing, r.normal_local, r.normal); });  // #733 (35)
-    a.seq(b.dummies_, timed);
-    a.seq(b.death_clones_, timed);  // refixf t04
-    a.seq(b.spin_wrecks_, [](auto& x, auto& w) { x(w.id, w.h, w.v, w.pts, w.dist, w.acc, w.roll, w.pitch, w.yaw, w.born); });  // #357 (25)
-    a.seq(b.structure_turrets_, [](auto& x, auto& r) {  // #1205 (34)
+    a.seq(b.visuals_.particles, timed);
+    a.seq(b.visuals_.hit_particles, [](auto& x, auto& r) { x(r.id, r.h, r.host, r.offset, r.facing, r.normal_local, r.normal); });  // #733 (35)
+    a.seq(b.visuals_.dummies, timed);
+    a.seq(b.visuals_.death_clones, timed);  // refixf t04
+    a.seq(b.visuals_.spin_wrecks, [](auto& x, auto& w) { x(w.id, w.h, w.v, w.pts, w.dist, w.acc, w.roll, w.pitch, w.yaw, w.born); });  // #357 (25)
+    a.seq(b.visuals_.structure_turrets, [](auto& x, auto& r) {  // #1205 (34)
         x(r.id, r.on, r.s.cur[0], r.s.cur[1], r.s.cur[2], r.s.tgt[0], r.s.tgt[1], r.s.tgt[2], r.s.idle, r.s.hold, r.s.aim);
         x(r.speed, r.extent, r.rest_delay, r.rest[0], r.rest[1], r.rest[2]);
     });
-    a.seq(b.effects_, [](auto& x, auto& e) { x(e.id, e.asset, e.percent, e.frame); });
-    a(b.anchor_[0], b.anchor_[1], b.facing_[0], b.facing_[1], b.placed_[0], b.placed_[1]);
-    a(b.drop_facing_[0], b.drop_facing_[1]);  // a1h t06
-    for (size_t s = 2; s < TacticalBattle::kMaxSides; ++s) a(b.anchor_[s], b.facing_[s], b.placed_[s], b.drop_facing_[s]);  // skm2 t02 (17)
-    a.seq(b.landings_, [](auto& x, auto& l) {  // landing objects (state version 3)
+    a.seq(b.visuals_.effects, [](auto& x, auto& e) { x(e.id, e.asset, e.percent, e.frame); });
+    a(b.deployment_.anchor[0], b.deployment_.anchor[1], b.deployment_.facing[0], b.deployment_.facing[1], b.deployment_.placed[0], b.deployment_.placed[1]);
+    a(b.deployment_.drop_facing[0], b.deployment_.drop_facing[1]);  // a1h t06
+    for (size_t s = 2; s < TacticalBattle::kMaxSides; ++s) a(b.deployment_.anchor[s], b.deployment_.facing[s], b.deployment_.placed[s], b.deployment_.drop_facing[s]);  // skm2 t02 (17)
+    a.seq(b.deployment_.landings, [](auto& x, auto& l) {  // landing objects (state version 3)
         x(l.id, l.h, l.participant, l.state, l.timed, l.timer_start, l.timer_len, l.unloaded, l.next_offset, l.remove_frame);
         x(l.anim_start, l.anim_count, l.anim_rate);  // r3g t01 (state version 16)
         x(l.targets, l.units);
     });
-    a(b.frame_, b.retreat_allowed_frame_, b.retreat_.side, b.retreat_.deadline, b.retreat_.complete, b.finished_);
-    a(b.consumed_.hardpoints, b.consumed_.deaths, b.consumed_.survivors);  // #402 (state version 27)
+    a(b.frame_, b.story_state_.retreat_allowed_frame, b.retreat_.side, b.retreat_.deadline, b.retreat_.complete, b.finished_);
+    a(b.events_.consumed.hardpoints, b.events_.consumed.deaths, b.events_.consumed.survivors);  // #402 (state version 27)
     a(b.retreat_.land);  // #84 (state version 24)
     // victory monitor
     a(b.victory_.declared, b.victory_.declaration.type, b.victory_.declaration.player,
@@ -152,7 +152,7 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
         x(q.has_current, q.current);
     });
     a(b.fleet_state_.queue_group, b.fleet_state_.queue_used);
-    a.seq(b.team_attacks_, [](auto& x, auto& r) { x(r.attacker, r.container, r.member, r.goal); });  // q6 (state version 7)
+    a.seq(b.teams_.team_attacks, [](auto& x, auto& r) { x(r.attacker, r.container, r.member, r.goal); });  // q6 (state version 7)
     a(b.capture_.used);
     a(b.fog_state_.pings, b.fog_state_.enabled, b.fog_state_.global_active, b.fog_state_.global_render);
     // L1 systems
@@ -184,8 +184,8 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
     a(b.bt_.raid, b.bt_.sw_killed, b.bt_.used, b.bt_.have_ds, b.bt_.ds_pos);
     a.seq(b.bt_.ramps, [](auto& x, auto& r) { x(r.id, r.rate); });
     // OI abilities
-    a.seq(b.oi_respawns_, [](auto& x, auto& r) { x(r.due, save_io::type(r.type), r.owner, r.pos, r.facing); });
-    a(b.oi_global_frame_);
+    a.seq(b.events_.oi_respawns, [](auto& x, auto& r) { x(r.due, save_io::type(r.type), r.owner, r.pos, r.facing); });
+    a(b.events_.oi_global_frame);
     // hangars / station upgrade / production
     a.seq(b.hg_.order_cost, [](auto& x, auto& c) { x(c.order, c.player, c.cost, c.ai); });
     a.seq(b.hg_.upgrade_objs, [](auto& x, auto& u) { x(u.id, u.h); });
@@ -197,12 +197,12 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
     // Saber_Throw thrower machines (state version 10)
     a.seq(b.hg_.sabers, [](auto& x, auto& t) { x(t.thrower, t.target, t.aim, t.throw_frame, t.serial, t.projectile, t.catch_dist, t.end_frame); });
     // the start fleet's hyperspace arrivals (state version 11; a version 10 battle has none)
-    a.seq(b.arrivals_, [](auto& x, auto& r) {
+    a.seq(b.deployment_.arrivals, [](auto& x, auto& r) {
         x(r.id, r.container, r.timer, r.composes, r.reinforce);                                   // reinforce: v21
         x(r.target.x, r.target.y, r.target.z, r.dir.x, r.dir.y, r.dir.z, r.started, r.hide35);  // #1171: v33
     });
     // s78n t20 stage A: the land attack blocks (state version 12)
-    a.seq(b.attack_blocks_, [](auto& x, auto& r) { x(r.mover, r.target, r.flags, r.next, r.gx, r.gy, r.ox, r.oy, r.oz, r.retry, r.hp); });  // ox..oz: v18, retry / hp: v19
+    a.seq(b.teams_.attack_blocks, [](auto& x, auto& r) { x(r.mover, r.target, r.flags, r.next, r.gx, r.gy, r.ox, r.oy, r.oz, r.retry, r.hp); });  // ox..oz: v18, retry / hp: v19
     // [port] fleet cohesion per player (state version 13)
     for (auto& c : b.fleet_state_.cohesion) a(c);
     // the space retreat jump-out flight (state version 14)
@@ -215,7 +215,7 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
     a(b.spawners_.indigenous);  // tru2 t01
     a.seq(b.spawners_.homes, [](auto& x, auto& e) { x(e.id, e.home, e.leash); });
     // the skirmish slots' start-force re-delivery (state version 15)
-    a.seq(b.sk_garrisons_, [](auto& x, auto& g) { x(g.player, save_io::type(g.types), g.ids, g.timer, g.pending); });
+    a.seq(b.production_state_.sk_garrisons, [](auto& x, auto& g) { x(g.player, save_io::type(g.types), g.ids, g.timer, g.pending); });
     // the land formation records (state version 18; `locked` is derived each tick)
     a.seq(b.land_formations_.records, [](auto& x, auto& r) {  // #488 (state 26): the block stack
         x(r.mover);
@@ -227,9 +227,9 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
     // ref2 t01 (state version 20): STY1 t06 BOMBARD_DELAY, a story reward on the running battle; the map load's lookups by
     // object id - q6 t28 hints (Find_Hint), map1 t04 marker names, AI_GALACTIC_TOKENS 9.4 pad base levels - which a
     // rebuilt battle did not have again (the save-and-continue test's land_records fixture)
-    a(b.bombard_delay_override_);
-    a(b.map_hints_, b.map_marker_names_, b.pads_.levels);
-    a.seq(b.map_poses_, [](auto& x, auto& p) { x(p.id, p.tilt_x, p.tilt_y, p.alt, p.spawn_health); });  // #335 (state 31)
+    a(b.story_state_.bombard_delay_override);
+    a(b.map_state_.map_hints, b.map_state_.map_marker_names, b.pads_.levels);
+    a.seq(b.map_state_.map_poses, [](auto& x, auto& p) { x(p.id, p.tilt_x, p.tilt_y, p.alt, p.spawn_health); });  // #335 (state 31)
 }
 
 bool TacticalBattle::check_save_ledger(std::string* err) const {
@@ -328,8 +328,8 @@ void TacticalBattle::write_part(SavePart p, ByteWriter& w) const {
 }
 
 void TacticalBattle::write_types(ByteWriter& w) const {
-    w.u32(static_cast<uint32_t>(types_used_.size()));
-    for (const uint32_t t : types_used_) w.u32(t);
+    w.u32(static_cast<uint32_t>(tables_state_.types_used.size()));
+    for (const uint32_t t : tables_state_.types_used) w.u32(t);
 }
 
 bool TacticalBattle::read_types(ByteReader& r) {
@@ -337,12 +337,12 @@ bool TacticalBattle::read_types(ByteReader& r) {
     if (!r.count(n, 4)) return false;
     std::vector<uint32_t> saved(n);
     for (uint32_t& t : saved) t = objects::read_type_index(r);  // #144
-    if (!r.ok() || !r.done() || saved.size() < types_used_.size() ||
-        !std::equal(types_used_.begin(), types_used_.end(), saved.begin()))
+    if (!r.ok() || !r.done() || saved.size() < tables_state_.types_used.size() ||
+        !std::equal(tables_state_.types_used.begin(), tables_state_.types_used.end(), saved.begin()))
         return false;
-    if (saved.size() > types_used_.size())
-        script_add_types(std::span<const uint32_t>(saved.data() + types_used_.size(), saved.size() - types_used_.size()));
-    return types_used_ == saved;
+    if (saved.size() > tables_state_.types_used.size())
+        script_add_types(std::span<const uint32_t>(saved.data() + tables_state_.types_used.size(), saved.size() - tables_state_.types_used.size()));
+    return tables_state_.types_used == saved;
 }
 
 bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
@@ -361,30 +361,30 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
                 save_io::Out o(backup);
                 state_io(o, *this);
             }
-            const std::vector<uint32_t> types_used = types_used_, descs = descs_;
+            const std::vector<uint32_t> types_used = tables_state_.types_used, descs = tables_state_.descs;
             save_io::In in(r);
-            arrivals_.clear();  // not in a version 10 state
+            deployment_.arrivals.clear();  // not in a version 10 state
             state_io_version_ = version;
             state_io(in, *this);
             state_io_version_ = 0;
             // types a game-object script added mid-battle (script_add_types) follow the rebuilt setup's list; they
             // are built onto the rebuilt tables again (same append order -> the same descriptor indices).
-            const bool same = types_used_ == types_used && descs_ == descs;
-            const bool extended = !same && types_used_.size() > types_used.size() && descs_.size() == types_used_.size() &&
-                                  std::equal(types_used.begin(), types_used.end(), types_used_.begin()) &&
-                                  std::equal(descs.begin(), descs.end(), descs_.begin());
+            const bool same = tables_state_.types_used == types_used && tables_state_.descs == descs;
+            const bool extended = !same && tables_state_.types_used.size() > types_used.size() && tables_state_.descs.size() == tables_state_.types_used.size() &&
+                                  std::equal(types_used.begin(), types_used.end(), tables_state_.types_used.begin()) &&
+                                  std::equal(descs.begin(), descs.end(), tables_state_.descs.begin());
             bool ok = r.ok() && r.done() && (same || extended);
             for (const Unit& u : units_)
-                if (u.participant >= parts_.size() || (u.container != 0xFFFFFFFFu && u.container >= containers_.size())) ok = false;
-            for (size_t i = 1; i < attack_blocks_.size(); ++i)  // s78n t20 review: one block per mover, ascending (lower_bound)
-                if (!(attack_blocks_[i - 1].mover < attack_blocks_[i].mover)) ok = false;
+                if (u.participant >= parts_.size() || (u.container != 0xFFFFFFFFu && u.container >= teams_.containers.size())) ok = false;
+            for (size_t i = 1; i < teams_.attack_blocks.size(); ++i)  // s78n t20 review: one block per mover, ascending (lower_bound)
+                if (!(teams_.attack_blocks[i - 1].mover < teams_.attack_blocks[i].mover)) ok = false;
             for (size_t i = 1; i < land_formations_.records.size(); ++i)  // one record per mover, ascending
                 if (!(land_formations_.records[i - 1].mover < land_formations_.records[i].mover)) ok = false;
             if (ok && extended) {
-                const std::vector<uint32_t> saved_descs = descs_;
-                descs_ = descs;
+                const std::vector<uint32_t> saved_descs = tables_state_.descs;
+                tables_state_.descs = descs;
                 tables_extend();
-                ok = descs_ == saved_descs;
+                ok = tables_state_.descs == saved_descs;
             }
             if (!ok) {
                 ByteReader br(backup.bytes());
@@ -394,12 +394,12 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
                 return false;
             }
             rebuild_spin_paths();  // #357: the load 0x58c030 rebuilds each wreck's spline from its points
-            map_unit_ai_stamps_.clear();  // #414: discard rebuild-time map-load stamps so post-load spawns cannot collide
+            map_state_.map_unit_ai_stamps.clear();  // #414: discard rebuild-time map-load stamps so post-load spawns cannot collide
             // cu8g t02 (CU8G_T02_ENV_PICK_RE §2): the environment is not saved; a loaded battle shows the map's start
             // environment (mini 25 through vf25's clamp), without a draw. [port] The saved weather state is kept and counts
             // as bound to it (no restart at the next land tick); retail's forced weather rebinds on load (2 + 2 synced
             // draws and one advance [M]) are not modelled.
-            if (!set_environment(static_cast<int32_t>(map_.environments.start_index))) weather_.index = 0;
+            if (!set_environment(static_cast<int32_t>(map_state_.map.environments.start_index))) weather_.index = 0;
             weather_.bound = weather_.index;
             weather_.saved = 0xFFFFFFFFu;  // a Set_Cinematic_Environment(true) of the saving run is not remembered
             // The combat hooks' tick context (the synced RNG + the global frame of the last battle tick) is used by
@@ -471,7 +471,7 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
 //   #952 the movement pair gates / "hidden" (s78n t18 review: State's units and containers, Garrison's holders, set on
 //        Movement's units) and the running hero clash pairs (the HeroClashManager read with Combat -> CombatSystem).
 void TacticalBattle::finalize_load() {
-    index_containers();
+    teams_.index_containers();
     share_groups_sync();
     feed_pair_gates();
     hero_clash_sync();

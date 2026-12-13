@@ -177,9 +177,9 @@ int32_t TacticalBattle::pad_build(TacticalMode& mode, objects::ObjectId pad, obj
     // battle host: the UC joins the battle as a combat unit of the builder; health ramp vf9 / vf6 (rate = max / frames,
     // starting at one service's worth [inferred]).
     const float start = frames > 0 ? 1.0f / static_cast<float>(frames) : 1.0f;
-    hg_spawn_off_ = skirmish_land() || skirmish_map();  // bkg3 b0028: the pad's byte (0 on every skirmish pad) is copied
+    hangar_runtime_.hg_spawn_off = skirmish_land() || skirmish_map();  // bkg3 b0028: the pad's byte (0 on every skirmish pad) is copied
     const uint32_t adopted = bt_adopt_built(mode, uc, builder, start, bt_.synced_rng());
-    hg_spawn_off_ = false;
+    hangar_runtime_.hg_spawn_off = false;
     if (adopted != 0xFFFFFFFFu && frames > 0) {
         const objects::ObjectId id = st.id(uc);
         const float rate = combat_->max_health(id) / static_cast<float>(frames);
@@ -255,14 +255,14 @@ void TacticalBattle::pads_tick(TacticalMode& mode) {
                     sp.facing = st.facing(uh);
                     bh = mode.spawn(sp);
                     if (st.alive(bh)) {
-                        hg_spawn_off_ = skirmish_land() || skirmish_map();  // bkg3 b0028: copied from the pad (0 in skirmish)
+                        hangar_runtime_.hg_spawn_off = skirmish_land() || skirmish_map();  // bkg3 b0028: copied from the pad (0 in skirmish)
                         // #128: with the Pads stream on, the finished object's adoption draws from the pad's own stream.
                         SimRng own;
                         SimRng* prng = bt_.synced_rng() ? &svc_rng(static_cast<uint32_t>(tactical::services::StreamId::Pads),
                                                           static_cast<uint64_t>(static_cast<uint32_t>(s.pad)), *bt_.synced_rng(), own)
                                                : nullptr;
                         bt_adopt_built(mode, bh, sp.owner, frac, prng);
-                        hg_spawn_off_ = false;
+                        hangar_runtime_.hg_spawn_off = false;
                     }
                 }
                 rm_note(s.uc, RemovalStep::Destroy);

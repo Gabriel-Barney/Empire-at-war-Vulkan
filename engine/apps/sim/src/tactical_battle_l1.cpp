@@ -212,9 +212,9 @@ uint32_t TacticalBattle::l1_desc_of(int32_t type) {
     d.recharge_seconds = types.get(ti, objects::tags::Projectile_Fire_Recharge_Seconds);
     d.pulse_count = std::max(1, types.get(ti, objects::tags::Projectile_Fire_Pulse_Count));
     d.pulse_delay_seconds = types.get(ti, objects::tags::Projectile_Fire_Pulse_Delay_Seconds);
-    for (size_t i = 0; i < types_used_.size(); ++i)  // the weapon projectile from the battle tables
-        if (static_cast<int32_t>(types_used_[i]) == type && descs_[i] < tables_->combat.units.size())
-            d.projectile = tables_->combat.units[descs_[i]].listed_projectile;  // with or without WEAPON
+    for (size_t i = 0; i < tables_state_.types_used.size(); ++i)  // the weapon projectile from the battle tables
+        if (static_cast<int32_t>(tables_state_.types_used[i]) == type && tables_state_.descs[i] < tables_state_.data->combat.units.size())
+            d.projectile = tables_state_.data->combat.units[tables_state_.descs[i]].listed_projectile;  // with or without WEAPON
     d.valid_targets = types.get(ti, objects::tags::Special_Weapon_Valid_Targets);
     d.requires_base_power = types.get(ti, objects::tags::Requires_Base_Power);
     d.target_action_index = types.get(ti, objects::tags::Special_Weapon_Target_Action_Index);
@@ -274,12 +274,12 @@ std::vector<std::string> TacticalBattle::adoption_violations(const TacticalMode&
     for (const objects::ObjectHandle h : st.all_objects()) {
         if (!st.active(h)) continue;  // dead or a death clone
         const auto t = static_cast<uint32_t>(st.type(h));
-        const bool in_tables = std::find(types_used_.begin(), types_used_.end(), t) != types_used_.end();
+        const bool in_tables = std::find(tables_state_.types_used.begin(), tables_state_.types_used.end(), t) != tables_state_.types_used.end();
         if (!in_tables && !st.has_behavior(h, objects::beh::Locomotor)) continue;
         const objects::ObjectId id = st.id(h);
         const auto ui = std::lower_bound(units_.begin(), units_.end(), id, [](const Unit& a, objects::ObjectId v) { return a.id < v; });
         if (ui != units_.end() && ui->id == id) continue;
-        if (std::any_of(containers_.begin(), containers_.end(), [id](const Container& c) { return c.id == id; })) continue;
+        if (std::any_of(teams_.containers.begin(), teams_.containers.end(), [id](const Container& c) { return c.id == id; })) continue;
         say(id, t, "store object not adopted by the battle");
     }
     return out;
@@ -419,10 +419,10 @@ bool TacticalBattle::teleport(TacticalMode& mode, objects::ObjectId id, Vec3 pos
         movement_->teleport(id, {position.x, position.y}, position.z, yaw_deg_of(facing), frame_);
     if (squad) {
         for (const Unit& m : units_) {
-            if (!m.alive || m.retreated || m.container >= containers_.size() || containers_[m.container].id != id) continue;
+            if (!m.alive || m.retreated || m.container >= teams_.containers.size() || teams_.containers[m.container].id != id) continue;
             if (!movement_->has_unit(m.id) || !st.alive(m.h)) continue;
             const mv::UnitView v = movement_->view(m.id);
-            const Vec3 p{v.pos.x, v.pos.y, map_.terrain.sample_height(v.pos.x, v.pos.y)};
+            const Vec3 p{v.pos.x, v.pos.y, map_state_.map.terrain.sample_height(v.pos.x, v.pos.y)};
             st.set_position(m.h, p);
             if (combat_ && combat_->has_unit(m.id)) combat_->set_position(m.id, to_t(p));
             mode.trees().update(static_cast<tactical::EntityHandle>(m.id), mode.bounds_of(m.h));
@@ -519,9 +519,9 @@ void TacticalBattle::l1_engines_destroyed(objects::ObjectId id) {
 }
 
 float TacticalBattle::ground_height(float x, float y) const {
-    if (space_ || !map_.terrain.present) return -3.0e38f;
-    float z = map_.terrain.sample_height(x, y);
-    if (map_.terrain.header.water_type != terrain::WaterType::None) z = std::max(z, map_.terrain.header.water_height);
+    if (space_ || !map_state_.map.terrain.present) return -3.0e38f;
+    float z = map_state_.map.terrain.sample_height(x, y);
+    if (map_state_.map.terrain.header.water_type != terrain::WaterType::None) z = std::max(z, map_state_.map.terrain.header.water_height);
     return z;
 }
 
@@ -546,7 +546,7 @@ bool TacticalBattle::anim_clip_info(const TacticalMode& mode, objects::ObjectId 
 #ifdef ALAMO_SIM_HAVE_ANIM
     // static clip data, the same with and without the animation service (refixf t04's rule for death clones): the
     // attached service's models, else the clone-model source, else the battle's own loader over the catalog's files.
-    SimAnimation* src = anim_ ? anim_ : clone_models_;
+    SimAnimation* src = anim_ ? anim_ : visuals_.clone_models;
     if (!src && catalog_->files()) {
         if (!own_clone_models_) own_clone_models_ = std::make_unique<SimAnimation>(catalog_->types(), *catalog_->files());
         src = own_clone_models_.get();
@@ -609,10 +609,10 @@ int32_t TacticalBattle::retreat_increment_frames(int32_t player) const {
 void TacticalBattle::l1_force_disable(const TacticalMode& mode) {
     if (!abilities_) return;
     const objects::GameObjectTypes& types = catalog_->types();
-    if (force_disable_range_.size() != types.size()) {
-        force_disable_range_.assign(types.size(), 0.0f);
+    if (queries_.force_disable_range.size() != types.size()) {
+        queries_.force_disable_range.assign(types.size(), 0.0f);
         for (objects::TypeIndex t = 0; t < types.size(); ++t)
-            force_disable_range_[t] = types.get(t, objects::tags::Disable_Force_Abilities_Range);  // read as a float [M]
+            queries_.force_disable_range[t] = types.get(t, objects::tags::Disable_Force_Abilities_Range);  // read as a float [M]
     }
     // cu8f t07 (legacy docs/re/CU8F_T01_T02_T07_RE.md §3.1): DisableForceAbilitiesBehaviorClass (0x52) Service 0x636260, interval 1, so
     // every frame. Only objects that carry DISABLE_FORCE_ABILITIES in their current mode's list emit (FoC: Ysalamiri_Tree,
@@ -623,9 +623,9 @@ void TacticalBattle::l1_force_disable(const TacticalMode& mode) {
     const objects::ObjectStore& st = mode.primary();
     for (const objects::ObjectHandle e : st.all_objects()) {  // emitters, store order
         const objects::TypeIndex et = st.type(e);
-        if (!st.alive(e) || et >= force_disable_range_.size() || !(force_disable_range_[et] > 0.0f)) continue;
+        if (!st.alive(e) || et >= queries_.force_disable_range.size() || !(queries_.force_disable_range[et] > 0.0f)) continue;
         if (!st.has_behavior(e, objects::beh::DisableForceAbilities)) continue;
-        const float r = force_disable_range_[et];
+        const float r = queries_.force_disable_range[et];
         const Vec3 ep = st.position(e);
         const int32_t owner = st.owner(e);
         for (const Unit& u : units_) {  // ascending id; the stamp is order-independent
@@ -780,7 +780,7 @@ void TacticalBattle::l1_weather_tick(SimRng& rng) {
         // scenario, and a missing scenario / no phases turns it off (§3.2). An unchanged index re-inits nothing. A start
         // with phases costs 2 synced draws (WeatherSystem::start, CU8G_T02_ENV_PICK_RE §4).
         const bool restart = weather_.begin_scenario();
-        const terrain::EnvironmentSet& env = map_.environments;
+        const terrain::EnvironmentSet& env = map_state_.map.environments;
         std::string name;
         if (env_now < env.environments.size()) name = env.environments[env_now].weather_effect;
         const tactical::combat::WeatherScenario* sc = weather_.data->find(name);
@@ -811,7 +811,7 @@ void TacticalBattle::l1_weather_note_fow() {
 
 // mode vf25 (0x276ff0): index := clamp(arg, 0, n - 1), no draw. The weather follows on its next service.
 bool TacticalBattle::set_environment(int32_t index) {
-    const size_t n = map_.environments.environments.size();
+    const size_t n = map_state_.map.environments.environments.size();
     if (n == 0) return false;  // [port] retail's clamp to n - 1 = -1 is not modelled: nothing changes
     const int32_t hi = static_cast<int32_t>(std::min<size_t>(n - 1, 0x7fffffff));
     weather_.index = static_cast<uint32_t>(std::clamp(index, 0, hi));
@@ -819,7 +819,7 @@ bool TacticalBattle::set_environment(int32_t index) {
 }
 
 bool TacticalBattle::set_cinematic_environment(bool on) {
-    const std::vector<terrain::Environment>& envs = map_.environments.environments;
+    const std::vector<terrain::Environment>& envs = map_state_.map.environments.environments;
     if (on) {
         for (uint32_t i = 0; i < envs.size(); ++i)
             if (envs[i].name == "Cinematic") {
@@ -848,7 +848,7 @@ uint32_t TacticalBattle::pick_environment(const terrain::EnvironmentSet& envs, S
 
 // mode vf27 (0x2770e0, CU8G_T02_ENV_PICK_RE §5): no Cinematic skip in the typed branch.
 bool TacticalBattle::set_environment_of_weather_type(uint32_t type, SimRng& rng) {
-    const std::vector<terrain::Environment>& envs = map_.environments.environments;
+    const std::vector<terrain::Environment>& envs = map_state_.map.environments.environments;
     const uint32_t n = static_cast<uint32_t>(envs.size());
     if (n == 0) return false;
     std::vector<uint32_t> typed;
@@ -858,7 +858,7 @@ bool TacticalBattle::set_environment_of_weather_type(uint32_t type, SimRng& rng)
     uint32_t index = 0;
     if (typed.size() == 1) index = typed[0];
     else if (typed.size() >= 2) index = typed[static_cast<size_t>(rng.range_int(0, static_cast<int32_t>(std::min<size_t>(typed.size() - 1, 0x7ffe))))];
-    else index = pick_environment(map_.environments, rng);
+    else index = pick_environment(map_state_.map.environments, rng);
     return set_environment(static_cast<int32_t>(index));
 }
 
@@ -892,7 +892,7 @@ void TacticalBattle::l1_damage_stats() {
         if (e.source_owner >= 0) {  // 0x39bdb0: the attacker's player, copied to the team container
             l1_set_final_blow(e.victim, e.source_owner);
             if (const Unit* u = unit_by_id(e.victim); u && u->container != 0xFFFFFFFFu)
-                l1_set_final_blow(containers_[u->container].id, e.source_owner);
+                l1_set_final_blow(teams_.containers[u->container].id, e.source_owner);
         }
         const auto it = std::lower_bound(l1_.trackers.begin(), l1_.trackers.end(), e.victim,
                                          [](const L1Tracker& a, objects::ObjectId v) { return a.id < v; });
@@ -924,8 +924,8 @@ double TacticalBattle::rate_of_damage(objects::ObjectId id) const {
                                          [](const L1Tracker& a, objects::ObjectId v) { return a.id < v; });
         return (it != l1_.trackers.end() && it->id == x) ? static_cast<double>(it->rate) : 0.0;
     };
-    for (size_t c = 0; c < containers_.size(); ++c)
-        if (containers_[c].id == id) {  // TEAM: the sum over the members
+    for (size_t c = 0; c < teams_.containers.size(); ++c)
+        if (teams_.containers[c].id == id) {  // TEAM: the sum over the members
             double s = 0.0;
             for (const Unit& u : units_)
                 if (u.container == c && u.alive && !u.retreated) s += rate_of(u.id);
@@ -952,8 +952,8 @@ double TacticalBattle::time_till_dead(objects::ObjectId id) const {
                                          [](const L1Tracker& a, objects::ObjectId v) { return a.id < v; });
         return (it != l1_.trackers.end() && it->id == x) ? &*it : nullptr;
     };
-    for (size_t c = 0; c < containers_.size(); ++c)
-        if (containers_[c].id == id) {  // TEAM: member health / member rates (members with a tracker)
+    for (size_t c = 0; c < teams_.containers.size(); ++c)
+        if (teams_.containers[c].id == id) {  // TEAM: member health / member rates (members with a tracker)
             double h = 0.0, r = 0.0;
             for (const Unit& u : units_) {
                 if (u.container != c || !u.alive || u.retreated || !combat_->has_unit(u.id)) continue;
@@ -973,8 +973,8 @@ double TacticalBattle::time_till_dead(objects::ObjectId id) const {
 std::vector<objects::TypeIndex> TacticalBattle::projectile_types(objects::ObjectId id) const {
     std::vector<objects::TypeIndex> out;
     objects::ObjectId x = id;
-    for (size_t c = 0; c < containers_.size(); ++c)
-        if (containers_[c].id == id) {  // TEAM: the representative member
+    for (size_t c = 0; c < teams_.containers.size(); ++c)
+        if (teams_.containers[c].id == id) {  // TEAM: the representative member
             x = objects::kNoObjectId;
             for (const Unit& u : units_)
                 if (u.container == c && u.alive && !u.retreated) {
@@ -1006,8 +1006,8 @@ int32_t TacticalBattle::should_switch_weapons(objects::ObjectId self, objects::O
     if (!combat_) return 0;
     // a TEAM container answers for its first live member; an empty team: kNoObjectId (-> 0)
     const auto member = [this](objects::ObjectId id) {
-        for (size_t c = 0; c < containers_.size(); ++c)
-            if (containers_[c].id == id) {
+        for (size_t c = 0; c < teams_.containers.size(); ++c)
+            if (teams_.containers[c].id == id) {
                 for (const Unit& u : units_)
                     if (u.container == c && u.alive && !u.retreated) return u.id;
                 return objects::kNoObjectId;
@@ -1026,8 +1026,8 @@ objects::TypeIndex TacticalBattle::current_projectile(objects::ObjectId id) cons
     if (!l1_.mode) return objects::kNone;
     const objects::ObjectStore& st = l1_.mode->primary();
     objects::ObjectHandle h = st.find(id);
-    for (size_t c = 0; c < containers_.size(); ++c)
-        if (containers_[c].id == id) {
+    for (size_t c = 0; c < teams_.containers.size(); ++c)
+        if (teams_.containers[c].id == id) {
             bool member = false;  // a team container answers for its first member; an empty team: nothing
             for (const Unit& u : units_)
                 if (u.container == c && u.alive && !u.retreated) {

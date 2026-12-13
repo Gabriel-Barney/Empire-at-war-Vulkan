@@ -10,7 +10,7 @@ struct TacticalBattleTestAccess {
     // #661: mark the running battle a sandbox story battle (BattleRequest::sandbox; the pad / upgrade persistence gates).
     static void set_sandbox(TacticalBattle& b, bool sandbox) { b.req_.sandbox = sandbox; }
     // #418: the BOMBARD_DELAY story reward's override (TacticalBattle::reward_bombard_delay; 0 = none)
-    static float bombard_delay_override(const TacticalBattle& b) { return b.bombard_delay_override_; }
+    static float bombard_delay_override(const TacticalBattle& b) { return b.story_state_.bombard_delay_override; }
     static tactical::abilities::AbilitySystem& abilities(TacticalBattle& b) { return *b.abilities_; }
     // #699: the coordinator-system stop (0x4261f0) on one unit, as a kStopLeave StopOrder runs it
     static bool stop_leave(TacticalBattle& b, TacticalMode& mode, objects::ObjectId id) { return b.oi_stop_leave(mode, id); }
@@ -40,14 +40,14 @@ struct TacticalBattleTestAccess {
         bone = u->attach_bone;
         return true;
     }
-    // #733: the hit particles turned to a hit normal or attached to their victim (TacticalBattle::hit_particles_).
+    // #733: the hit particles turned to a hit normal or attached to their victim (TacticalBattle::visuals_.hit_particles).
     struct HitParticleView {
         objects::ObjectId id, host;
         Vec3 normal;
     };
     static std::vector<HitParticleView> hit_particles(const TacticalBattle& b) {
         std::vector<HitParticleView> out;
-        for (const TacticalBattle::HitParticle& r : b.hit_particles_) out.push_back({r.id, r.host, r.normal});
+        for (const TacticalBattle::HitParticle& r : b.visuals_.hit_particles) out.push_back({r.id, r.host, r.normal});
         return out;
     }
     // The battle's fog, mutable (null when fog is off or the battle is not set up).
@@ -64,7 +64,7 @@ struct TacticalBattleTestAccess {
     static bool crush(TacticalBattle& b, objects::ObjectId crusher, objects::ObjectId victim) { return b.test_crush(crusher, victim); }
     // #357: spin-away wreck `id`'s path control points (empty when V = 0) and travelled distance; false: no such wreck.
     static bool spin_wreck(const TacticalBattle& b, objects::ObjectId id, std::vector<Vec3>& pts, float& dist) {
-        for (const TacticalBattle::SpinWreck& w : b.spin_wrecks_)
+        for (const TacticalBattle::SpinWreck& w : b.visuals_.spin_wrecks)
             if (w.id == id) {
                 pts = w.pts;
                 dist = w.dist;
@@ -129,7 +129,7 @@ struct TacticalBattleTestAccess {
     }
     // #91: the last-observed point (AttackBlock::ox / oy / oz) of mover `mover`'s land attack block (false: no block).
     static bool attack_block_seen(const TacticalBattle& b, objects::ObjectId mover, Vec3& p) {
-        for (const TacticalBattle::AttackBlock& r : b.attack_blocks_)
+        for (const TacticalBattle::AttackBlock& r : b.teams_.attack_blocks)
             if (r.mover == mover) {
                 p = Vec3{r.ox, r.oy, r.oz};
                 return true;

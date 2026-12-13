@@ -17,8 +17,8 @@ void TacticalBattle::structure_turret_service(const objects::ObjectStore& store)
     const auto less = [](const StructureTurret& r, objects::ObjectId id) { return r.id < id; };
     for (const Unit& u : units_) {
         if (u.movable || !u.alive || u.retreated || !store.alive(u.h) || !combat_->has_unit(u.id)) continue;
-        auto it = std::lower_bound(structure_turrets_.begin(), structure_turrets_.end(), u.id, less);
-        if (it == structure_turrets_.end() || it->id != u.id) {
+        auto it = std::lower_bound(visuals_.structure_turrets.begin(), visuals_.structure_turrets.end(), u.id, less);
+        if (it == visuals_.structure_turrets.end() || it->id != u.id) {
             // first service: the type's turret (unit_params.cpp: TURRET with Turret_Rotate_Speed > 0), at its rest angle
             StructureTurret r;
             r.id = u.id;
@@ -30,7 +30,7 @@ void TacticalBattle::structure_turret_service(const objects::ObjectStore& store)
                 r.rest_delay = d.turret_rest_delay;
                 for (size_t k = 0; k < 3; ++k) r.rest[k] = r.s.cur[k] = r.s.tgt[k] = d.turret_rest[k];
             }
-            it = structure_turrets_.insert(it, r);
+            it = visuals_.structure_turrets.insert(it, r);
         }
         StructureTurret& r = *it;
         if (!r.on) continue;
@@ -49,15 +49,15 @@ void TacticalBattle::structure_turret_service(const objects::ObjectStore& store)
 }
 
 int8_t TacticalBattle::structure_turret_aim(objects::ObjectId id) const {
-    const auto it = std::lower_bound(structure_turrets_.begin(), structure_turrets_.end(), id,
+    const auto it = std::lower_bound(visuals_.structure_turrets.begin(), visuals_.structure_turrets.end(), id,
                                      [](const StructureTurret& r, objects::ObjectId x) { return r.id < x; });
-    if (it == structure_turrets_.end() || it->id != id || !it->on) return -1;
+    if (it == visuals_.structure_turrets.end() || it->id != id || !it->on) return -1;
     return mv::turret_aim_state(it->s, it->extent);
 }
 
 void TacticalBattle::structure_turret_hash(StateHasher& h) const {
-    h.u32(static_cast<uint32_t>(structure_turrets_.size()));
-    for (const StructureTurret& r : structure_turrets_) {
+    h.u32(static_cast<uint32_t>(visuals_.structure_turrets.size()));
+    for (const StructureTurret& r : visuals_.structure_turrets) {
         h.i32(r.id);
         h.boolean(r.on);
         if (!r.on) continue;

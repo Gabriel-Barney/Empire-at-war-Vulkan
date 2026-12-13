@@ -86,16 +86,16 @@ void TacticalBattle::apply_skirmish_start_credits() {
     // SKIRMISH_SETUP §2 step 3 (0x291d40): EVERY player (Neutral and the other non-playable ones included) gets credits set
     // to the option credits when the skirmish starts. The port's skirmish galaxy may have paid scaffold income before the
     // battle was pushed, so the account is set, not added to.
-    if (!skirmish_map() || !cfg_.skirmish_options.set || !credits_add_ || !credits_get_) return;
+    if (!skirmish_map() || !cfg_.skirmish_options.set || !callbacks_.credits_add || !callbacks_.credits_get) return;
     const auto want = static_cast<float>(std::max(0, cfg_.skirmish_options.credits));
     for (size_t p = 0; p < galaxy_->players().size(); ++p) {
         const auto pi = static_cast<int32_t>(p);
-        credits_add_(pi, want - credits_get_(pi));
+        callbacks_.credits_add(pi, want - callbacks_.credits_get(pi));
     }
 }
 
 void TacticalBattle::sk_garrison_setup() {
-    sk_garrisons_.clear();
+    production_state_.sk_garrisons.clear();
     if (!skirmish_map()) return;
     for (int32_t s = 0; s < skirmish_slot_count(); ++s) {  // every slot
         const int32_t p = skirmish_slot_player(s);
@@ -110,7 +110,7 @@ void TacticalBattle::sk_garrison_setup() {
                 if (u.participant == i) g.ids.push_back(u.id);
         }
         std::sort(g.ids.begin(), g.ids.end());
-        if (!g.ids.empty()) sk_garrisons_.push_back(std::move(g));
+        if (!g.ids.empty()) production_state_.sk_garrisons.push_back(std::move(g));
     }
 }
 
@@ -118,7 +118,7 @@ void TacticalBattle::sk_garrison_upgrade(int32_t player, const std::vector<int32
     // tru3 t05 (SKIRMISH_SETUP §2.4 [H]): apply 0x6ffc60 appends each Additional_Garrison_Units type to player +0x2a8, the
     // list the re-delivery 0x287e70 copies into its pending list; remove 0x6ffe30 erases one occurrence of each type
     // (the first, 0x474a0), a start-force entry of the same type included.
-    for (SkGarrison& g : sk_garrisons_) {
+    for (SkGarrison& g : production_state_.sk_garrisons) {
         if (g.player != player) continue;
         for (const int32_t t : types) {
             if (t < 0) continue;
@@ -144,7 +144,7 @@ int32_t TacticalBattle::sk_garrison_delay_frames(int32_t player) const {
 }
 
 float TacticalBattle::garrison_respawn(int32_t player) const {
-    for (const SkGarrison& g : sk_garrisons_) {
+    for (const SkGarrison& g : production_state_.sk_garrisons) {
         if (g.player != player || g.timer < 0) continue;
         // The timer holds the expiry frame; the delay is recomputed as the arming did (the faction data does not change).
         const int32_t dur = sk_garrison_delay_frames(player);
@@ -164,14 +164,14 @@ TacticalBattle::UnitHudStatus TacticalBattle::unit_hud_status(objects::ObjectId 
     // [port] retail sets +0x3a2 bit 2 when the start force spawns (0x2a1eb0 -> 0x2a00b0); the port keeps the flag for the
     // hangar / DEPLOY_TROOPERS spawns it reads elsewhere and finds the start force in the garrison lists instead.
     s.garrison_flag = (u->flags_3a2 & 2u) != 0;
-    for (const SkGarrison& g : sk_garrisons_)
+    for (const SkGarrison& g : production_state_.sk_garrisons)
         if (std::binary_search(g.ids.begin(), g.ids.end(), id)) s.garrison_flag = true;
     if (combat_) s.surface = combat_->surface_icon_step(id, s.surface_icon_keep, s.surface_icon);  // #296 surface_mod_icon
     s.garrison_slots = std::max(0, garrison_.capacity(id));
     s.garrison_used = std::clamp(garrison_.used_slots(id), 0, s.garrison_slots);
     // 0x3972c0: +0x328 summed over the team - one per Friendly_Damage_Amount > 0 object attached (0x38d320), i.e. a stuck
     // remote bomb. A team member counts the bombs on every member of its team container.
-    const bool team = u->container < containers_.size() && containers_[u->container].team;
+    const bool team = u->container < teams_.containers.size() && teams_.containers[u->container].team;
     if (combat_) {
         if (!team) s.bombs = combat_->stuck_bombs(id);
         else
@@ -203,7 +203,7 @@ TacticalBattle::UnitHudStatus TacticalBattle::unit_hud_status(objects::ObjectId 
 }
 
 void TacticalBattle::sk_garrison_tick() {
-    for (SkGarrison& g : sk_garrisons_) {
+    for (SkGarrison& g : production_state_.sk_garrisons) {
         if (!g.ids.empty() && g.timer < 0 && g.pending.empty()) {
             // 0x2a6a00 -> 0x280c50: the garrison list became empty (skirmish, nothing pending, timer not armed).
             const bool any = std::any_of(g.ids.begin(), g.ids.end(), [this](objects::ObjectId id) {
@@ -232,7 +232,7 @@ void TacticalBattle::sk_garrison_tick() {
 }
 
 int32_t TacticalBattle::sk_pending_delivery(int32_t player, bool pop) {
-    for (SkGarrison& g : sk_garrisons_) {
+    for (SkGarrison& g : production_state_.sk_garrisons) {
         if (g.player != player || g.pending.empty()) continue;
         const auto t = static_cast<int32_t>(g.pending.front());
         if (pop) g.pending.erase(g.pending.begin());
@@ -367,7 +367,7 @@ void TacticalBattle::sk_income(const TacticalMode& mode) {
     // a float add into its credits. The retail Geonosis trace (q2f, 2026-10-30) shows the human's credits at 6000 + 299.7 /
     // 599.4 / 899.1 after 1800 / 3600 / 5400 frames: 50 per 10 s paid per frame (a per-interval payout would give exactly
     // 300 / 600 / 900; the 0.3 shortfall per 1800 frames is the float rounding of a 1/6 credit add near 6000).
-    if (!skirmish_map() || !credits_add_) return;
+    if (!skirmish_map() || !callbacks_.credits_add) return;
     const objects::ObjectStore& st = mode.primary();
     economy_.begin_frame(galaxy_ ? galaxy_->players().size() : 0);  // #725 (0x3639d0 zeroes +0x7c each frame)
     // mcx4 tac2 (MCX4_T09_RE_ANSWERS Q10 "Interval_Multiplier" / "Affects_All_Allied_Sources" [H], apply 0x703fe0): the live
@@ -420,7 +420,7 @@ void TacticalBattle::sk_income(const TacticalMode& mode) {
         const float pay = income_stream_pay(in.value, in.interval, entries);
         for (const int32_t q : recipients) {
             const float amount = income_share(in.mode, in.owner_share, owner, q, recipients.size(), pay);
-            if (amount > 0.0f || in.mode != 1) credits_add_(q, amount);
+            if (amount > 0.0f || in.mode != 1) callbacks_.credits_add(q, amount);
             economy_.credit(q, amount);
         }
     }
@@ -476,7 +476,7 @@ void TacticalBattle::sk_losing_team_bonus(const TacticalMode& mode) {
     };
     // [port] retail skips a player of a defeated alliance (player +0x488, 0x38eb10 [M]); not modelled.
     for (const auto& [q, amount] : losing_team_bonus(players, [&](int32_t a, int32_t b) { return a == b || bt_allied(a, b); }, pct, paid))
-        credits_add_(q, amount);
+        callbacks_.credits_add(q, amount);
 }
 
 }  // namespace alamo::sim

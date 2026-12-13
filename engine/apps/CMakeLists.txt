@@ -60,15 +60,42 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
     add_library(alamo_sim_battle STATIC
       sim/src/battle_catalog.cpp
       sim/src/tactical_battle.cpp
-      sim/src/tactical_battle_part2.cpp  # split by position, shared code in tactical_battle_internal.hpp
-      sim/src/tactical_battle_part3.cpp
+      sim/src/tactical_battle_movement_setup.cpp
+      sim/src/tactical_battle_deployment.cpp
+      sim/src/tactical_battle_execute_orders.cpp
+      sim/src/tactical_battle_attack_blocks.cpp
+      sim/src/tactical_battle_orders.cpp
+      sim/src/tactical_battle_reinforcement.cpp
+      sim/src/tactical_battle_drop_layout.cpp
+      sim/src/tactical_battle_landing.cpp
+      sim/src/tactical_battle_removal.cpp
+      sim/src/tactical_battle_movement_tick.cpp
+      sim/src/tactical_battle_fighters.cpp
+      sim/src/tactical_battle_fighter_targets.cpp
+      sim/src/tactical_battle_presence.cpp
+      sim/src/tactical_battle_animation.cpp
+      sim/src/tactical_battle_effects.cpp
+      sim/src/tactical_battle_combat_events.cpp
+      sim/src/tactical_battle_death_clones.cpp
+      sim/src/tactical_battle_combat_sync.cpp
+      sim/src/tactical_battle_commands.cpp
+      sim/src/tactical_battle_ownership.cpp
+      sim/src/tactical_battle_diagnostics.cpp
+      sim/src/tactical_battle_hash.cpp
       sim/src/tactical_battle_services.cpp  # the tick as a services phase graph
       # Fog of war (tactical_battle_fog.cpp) and S4 garrisons + structure capture (tactical_battle_garrison.cpp).
       sim/src/tactical_battle_fog.cpp
       sim/src/tactical_battle_garrison.cpp
       sim/src/tactical_battle_l1.cpp sim/src/tactical_battle_l1_strikes.cpp  # L1 systems (owner: tactical-systems agent)
       sim/src/tactical_battle_pads.cpp       # Int-final: build pads (L1_S4_REMAINING §3.6)
-      sim/src/tactical_battle_bt.cpp         # battle host: BT setup / transition rules, pad units
+      sim/src/tactical_battle_transition.cpp
+      sim/src/tactical_battle_construction.cpp
+      sim/src/tactical_battle_teams.cpp
+      sim/src/tactical_battle_terrain.cpp
+      sim/src/tactical_battle_map_load.cpp
+      sim/src/tactical_battle_placement.cpp
+      sim/src/tactical_battle_fleet_arrivals.cpp
+      sim/src/tactical_battle_skirmish_setup.cpp
       sim/src/tactical_battle_skirmish.cpp   # skai: skirmish map battles (income)
       sim/src/tactical_battle_bounty.cpp     # #574: the tactical kill bounty (Bounty_On_Faction_Ability)
       sim/src/tactical_battle_victory.cpp    # the tactical victory monitor (BT §3.1a)

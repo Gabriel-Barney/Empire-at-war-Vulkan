@@ -51,11 +51,11 @@ void TacticalBattle::sp_add_types() {
     // The units a map spawner can make (and a pack's team types) join the battle tables before combat exists.
     const objects::GameObjectTypes& types = catalog_->types();
     const TypeCrcIndex& index = catalog_->type_crc_index();
-    const size_t before = types_used_.size();
+    const size_t before = tables_state_.types_used.size();
     auto use = [this](uint32_t t) {
-        if (std::find(types_used_.begin(), types_used_.end(), t) == types_used_.end()) types_used_.push_back(t);
+        if (std::find(tables_state_.types_used.begin(), tables_state_.types_used.end(), t) == tables_state_.types_used.end()) tables_state_.types_used.push_back(t);
     };
-    for (const terrain::ObjectPlacement& pl : map_.objects) {
+    for (const terrain::ObjectPlacement& pl : map_state_.map.objects) {
         const objects::TypeIndex t = index.find(pl.type_crc);
         if (t == objects::kNone || t >= types.size() || !types.has_behavior(t, objects::BehaviorSet::Union, kSpawnerBehavior)) continue;
         const std::vector<objects::TypeIndex> list = spawned_types(types, t);
@@ -70,7 +70,7 @@ void TacticalBattle::sp_add_types() {
             use(bt);
         }
     }
-    if (types_used_.size() != before) tables_extend();
+    if (tables_state_.types_used.size() != before) tables_extend();
 }
 
 void TacticalBattle::sp_tick(TacticalMode& mode, SimRng& rng) {
@@ -253,7 +253,7 @@ void TacticalBattle::sp_wander_one(TacticalMode& mode, SimRng& rng, objects::Obj
         if (st.mode_frame() > st.behavior_interval(h, bi) && kWanderStayChance < r) return;
     }
     float mn[2], mx[2];
-    if (!map_.playable_box(mn, mx)) return;  // no map rectangle
+    if (!map_state_.map.playable_box(mn, mx)) return;  // no map rectangle
     const float cx = (mn[0] + mx[0]) * 0.5f, cy = (mn[1] + mx[1]) * 0.5f;
     const float hx = (mx[0] - mn[0]) * 0.5f, hy = (mx[1] - mn[1]) * 0.5f;
     if (cx == 0.0f && cy == 0.0f && hx == 0.0f && hy == 0.0f) return;
@@ -286,7 +286,7 @@ void TacticalBattle::sp_wander_one(TacticalMode& mode, SimRng& rng, objects::Obj
     }
     // 0x6218f0: the move, on the unit's team container's members when it has one (a pack moves together).
     std::vector<objects::ObjectId> ids;
-    if (u->container != 0xFFFFFFFFu && u->container < containers_.size() && containers_[u->container].team) {
+    if (u->container != 0xFFFFFFFFu && u->container < teams_.containers.size() && teams_.containers[u->container].team) {
         for (const Unit& m : units_)
             if (m.container == u->container && m.alive && !m.retreated && m.movable) ids.push_back(m.id);
     } else {
@@ -425,7 +425,7 @@ void TacticalBattle::sp_service(TacticalMode& mode, SimRng& rng, size_t index) {
             uint32_t team_obj = 0xFFFFFFFFu, team_beh = 0xFFFFFFFFu, squad = 0;
             if (pack != objects::kNone && pack < types.size() &&
                 bt_team(static_cast<uint32_t>(pack), static_cast<uint32_t>(st.type(first)), team_obj, team_beh, squad) &&
-                std::find(types_used_.begin(), types_used_.end(), team_obj) != types_used_.end()) {
+                std::find(tables_state_.types_used.begin(), tables_state_.types_used.end(), team_obj) != tables_state_.types_used.end()) {
                 for (size_t chunk = 0; chunk < members.size(); chunk += squad) {
                     const size_t end = std::min(members.size(), chunk + squad);
                     Vec3 c{0.0f, 0.0f, 0.0f};
@@ -451,9 +451,8 @@ void TacticalBattle::sp_service(TacticalMode& mode, SimRng& rng, size_t index) {
                     ct.owner = owner;
                     ct.squad_type = static_cast<uint32_t>(pack);
                     PackTeam pt;
-                    pt.ci = static_cast<uint32_t>(containers_.size());
-                    containers_.push_back(ct);
-                    note_container(containers_.size() - 1);
+                    pt.ci = static_cast<uint32_t>(teams_.containers.size());
+                    teams_.add_container(ct);
                     ++stats_.containers;
                     for (size_t i = chunk; i < end; ++i) {
                         team_of[i] = pt.ci;
@@ -551,7 +550,7 @@ int32_t TacticalBattle::sp_place(TacticalMode& mode, objects::ObjectHandle h, Ve
     objects::ObjectStore& st = mode.primary();
     const objects::GameObjectTypes& types = catalog_->types();
     float mn[2], mx[2];
-    if (map_.playable_box(mn, mx)) {
+    if (map_state_.map.playable_box(mn, mx)) {
         p.x = std::clamp(p.x, mn[0], mx[0]);
         p.y = std::clamp(p.y, mn[1], mx[1]);
     }
@@ -573,7 +572,7 @@ int32_t TacticalBattle::sp_place(TacticalMode& mode, objects::ObjectHandle h, Ve
                     }
                 }
         if (!found) return 2;
-        if (map_.terrain.present) p.z = map_.terrain.sample_height(p.x, p.y) + std::max(0.0f, types.get(t, objects::tags::Hover_Offset));
+        if (map_state_.map.terrain.present) p.z = map_state_.map.terrain.sample_height(p.x, p.y) + std::max(0.0f, types.get(t, objects::tags::Hover_Offset));
     }
     float hx = 0.0f, hy = 0.0f;
     drop_half_extents(static_cast<uint32_t>(t), hx, hy);

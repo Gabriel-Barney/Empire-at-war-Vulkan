@@ -1,5 +1,5 @@
 #pragma once
-// Shared includes, helpers and types of tactical_battle.cpp (bo3 t03 split); its member definitions are in tactical_battle.cpp and tactical_battle_partN.cpp.
+// Shared battle implementation helpers and the CombatHooks adapter.
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/core/sim_crc.hpp"
 
@@ -421,11 +421,11 @@ private:
         const tc::UnitDesc& ud = c.data().units[c.desc_index(shooter)];
         if (hp >= ud.hardpoints.size()) return false;
         const uint32_t hd = ud.hardpoints[hp];
-        if (hd >= b_->tables_->fire_bones.size()) return false;
+        if (hd >= b_->tables_state_.data->fire_bones.size()) return false;
         const auto key = std::make_pair(m, hd);
         auto it = bones_.find(key);
         if (it == bones_.end()) {
-            const auto& names = b_->tables_->fire_bones[hd];
+            const auto& names = b_->tables_state_.data->fire_bones[hd];
             const int32_t ba = names[0].empty() ? -1 : m->skeleton.find(names[0]);
             const int32_t bb = names[1].empty() ? -1 : m->skeleton.find(names[1]);
             it = bones_.emplace(key, std::make_pair(ba, bb)).first;

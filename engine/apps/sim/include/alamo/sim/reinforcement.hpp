@@ -38,7 +38,7 @@ struct BattleParticipant {
     uint32_t script_block = 0;  // #1174: the Reinforce_Unit block (ObjectBridge reinforcement id) that brought it in; 0 none
     float pop = 0.0f, power = 0.0f;
     uint32_t spawned = 0, alive = 0;
-    // --- map placement (REMAINING_GAPS §3; tactical_battle_bt.cpp "map load" / "post-load placement") ---
+    // --- map placement (REMAINING_GAPS §3; tactical_battle_map_load.cpp / tactical_battle_placement.cpp) ---
     bool map = false;    // a map-placed object (no galactic counterpart)
     bool third = false;  // owned by neither the attacker nor the defender: not counted for victory / side power
     bool unplaced = false;  // §3.2 step 4: a structure with no free marker is not spawned

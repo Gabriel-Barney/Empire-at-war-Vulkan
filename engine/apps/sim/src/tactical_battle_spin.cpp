@@ -33,7 +33,7 @@ TacticalBattle::DeathMotion TacticalBattle::death_motion(const Unit& u) const {
 }
 
 const TacticalBattle::SpinWreck* TacticalBattle::spin_wreck(objects::ObjectId id) const {
-    for (const SpinWreck& w : spin_wrecks_)
+    for (const SpinWreck& w : visuals_.spin_wrecks)
         if (w.id == id) return &w;
     return nullptr;
 }
@@ -47,12 +47,12 @@ void TacticalBattle::build_spin_spline(SpinWreck& w) {
 void TacticalBattle::rebuild_spin_paths() {
     // the load 0x58c030 [H]: the control points re-appended in order, then Build(20); the coefficients and segment lengths
     // are recomputed, not saved.
-    for (SpinWreck& w : spin_wrecks_) build_spin_spline(w);
+    for (SpinWreck& w : visuals_.spin_wrecks) build_spin_spline(w);
 }
 
 void TacticalBattle::drop_gone_wrecks(const objects::ObjectStore& store) {
-    spin_wrecks_.erase(std::remove_if(spin_wrecks_.begin(), spin_wrecks_.end(), [&store](const SpinWreck& w) { return !store.alive(w.h); }),
-                       spin_wrecks_.end());
+    visuals_.spin_wrecks.erase(std::remove_if(visuals_.spin_wrecks.begin(), visuals_.spin_wrecks.end(), [&store](const SpinWreck& w) { return !store.alive(w.h); }),
+                       visuals_.spin_wrecks.end());
 }
 
 void TacticalBattle::spin_wreck_path(SpinWreck& w, Vec3 P0, float seconds, SimRng& rng) const {
@@ -100,14 +100,14 @@ void TacticalBattle::service_spin_wrecks(TacticalMode& mode, SimRng& rng) {
     // tick (combat, late deaths) as between ticks (a script kill): the clone's place in the object walk is untraced [L].
     objects::ObjectStore& store = mode.primary();
     drop_gone_wrecks(store);  // removed by another path (a collision push kill)
-    if (spin_wrecks_.empty()) return;
+    if (visuals_.spin_wrecks.empty()) return;
     const objects::GameObjectTypes& types = catalog_->types();
     const tc::CombatConfig& cc = combat_->config();
     size_t keep = 0;
-    for (size_t i = 0; i < spin_wrecks_.size(); ++i) {
-        SpinWreck& w = spin_wrecks_[i];
+    for (size_t i = 0; i < visuals_.spin_wrecks.size(); ++i) {
+        SpinWreck& w = visuals_.spin_wrecks[i];
         if (w.born == frame_) {  // died in this tick
-            if (keep != i) spin_wrecks_[keep] = std::move(w);
+            if (keep != i) visuals_.spin_wrecks[keep] = std::move(w);
             ++keep;
             continue;
         }
@@ -128,7 +128,7 @@ void TacticalBattle::service_spin_wrecks(TacticalMode& mode, SimRng& rng) {
             // the #221 clone removal (remove_death_clones, next in expire_objects), whose deletion runs phase 2.
             spawn_death_explosion_start(mode, static_cast<uint32_t>(t), pos, store.owner(w.h), rng, false);
             present_spin_end(store.owner(w.h), w.id, static_cast<int32_t>(t), pos);
-            for (TimedObject& c : death_clones_)
+            for (TimedObject& c : visuals_.death_clones)
                 if (c.id == w.id) c.frame = frame_;
             continue;
         }
@@ -160,15 +160,15 @@ void TacticalBattle::service_spin_wrecks(TacticalMode& mode, SimRng& rng) {
         // [port, tier 1: no stale obstacle] a land clone obstacle (register_clone_obstacle) moves with the wreck (retail marks
         // the transform dirty; how its land collision follows a moving clone is untraced [L]).
         if (movement_ && movement_->has_unit(w.id)) movement_->teleport(w.id, mv::V2{p.x, p.y}, p.z, yaw, frame_);
-        if (keep != i) spin_wrecks_[keep] = std::move(w);
+        if (keep != i) visuals_.spin_wrecks[keep] = std::move(w);
         ++keep;
     }
-    spin_wrecks_.resize(keep);
+    visuals_.spin_wrecks.resize(keep);
 }
 
 void TacticalBattle::spin_hash(StateHasher& h) const {
-    h.u32(static_cast<uint32_t>(spin_wrecks_.size()));
-    for (const SpinWreck& w : spin_wrecks_) {
+    h.u32(static_cast<uint32_t>(visuals_.spin_wrecks.size()));
+    for (const SpinWreck& w : visuals_.spin_wrecks) {
         h.i32(w.id);
         h.f32(w.v.x);
         h.f32(w.v.y);

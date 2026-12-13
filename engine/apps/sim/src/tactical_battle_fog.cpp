@@ -24,8 +24,8 @@ tactical::Aabb TacticalBattle::map_extents(const TacticalMode& mode, ExtentsUse 
     if (use == ExtentsUse::Perception && !kPerceptionTracedExtents) return mode.bounds();  // the pre-#54 stand-in
     // Land (0x3b8020): the terrain box (land_terrain_box, cached at setup, #156). Space (0x4d7780): the playable box.
     // [port] A land map without terrain (synthetic test maps) keeps the playable box instead of retail's zero box (no grids).
-    if (space_ || !land_box_) return mode.bounds();
-    return *land_box_;
+    if (space_ || !map_state_.land_box) return mode.bounds();
+    return *map_state_.land_box;
 }
 
 std::optional<tactical::Aabb> TacticalBattle::land_terrain_box(const terrain::Terrain& t) {
@@ -252,7 +252,7 @@ void TacticalBattle::fog_service_sources(const objects::ObjectStore& store) {
     std::vector<uint8_t> use(n, 0);
     const bool reveal = fog_state_.reveal_beh != objects::kNoBehavior;
     std::vector<objects::ObjectId> suspended;  // #1171: arriving ships whose REVEAL is suspended (sorted)
-    for (const ArrivalRec& r : arrivals_)
+    for (const ArrivalRec& r : deployment_.arrivals)
         if (r.container == 0xFFFFFFFFu && r.timer >= 1 && r.timer < 120) suspended.push_back(r.id);  // arrival_reveal_suspended
     std::sort(suspended.begin(), suspended.end());
     if (fog_state_.mode && reveal)  // exactly the units fog_object_of runs for (live, REVEAL): the same entries it would fill

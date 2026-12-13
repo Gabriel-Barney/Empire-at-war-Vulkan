@@ -56,16 +56,16 @@ void TacticalBattle::oi_add_ability_types() {
     // The types abilities and deaths create (DEPLOY_TROOPERS Spawned_Object_Type, Mine_Type / Object_Type,
     // Destruction_Survivors) join the battle tables so the created objects are combat / ability units. Transitive
     // (a survivor type naming further types), at most three rebuilds.
-    if (!tables_) return;
+    if (!tables_state_.data) return;
     const objects::GameObjectTypes& types = catalog_->types();
     for (int pass = 0; pass < 3; ++pass) {
-        const size_t before = types_used_.size();
+        const size_t before = tables_state_.types_used.size();
         auto use = [&](int32_t t) {
             if (t < 0 || static_cast<size_t>(t) >= types.size()) return;
             const auto ut = static_cast<uint32_t>(t);
-            if (std::find(types_used_.begin(), types_used_.end(), ut) == types_used_.end()) types_used_.push_back(ut);
+            if (std::find(tables_state_.types_used.begin(), tables_state_.types_used.end(), ut) == tables_state_.types_used.end()) tables_state_.types_used.push_back(ut);
         };
-        for (const ta::AbilityObjectDesc& o : tables_->abilities.objects)
+        for (const ta::AbilityObjectDesc& o : tables_state_.data->abilities.objects)
             for (const ta::UnitAbilityRecord& r : o.unit_abilities)
                 if (r.type == ta::kDeployTroopers) {  // Â§5.2: the spawn requests name the member types
                     use(r.spawned_type);
@@ -74,12 +74,12 @@ void TacticalBattle::oi_add_ability_types() {
                         for (const int32_t m : members) use(m);
                 }
         bool thief = false;
-        for (const ta::SpecialAbilityDesc& s : tables_->abilities.specials) {
+        for (const ta::SpecialAbilityDesc& s : tables_state_.data->abilities.specials) {
             use(s.spawn_type);
             thief = thief || s.cls == ta::SpecialClass::VehicleThief;
         }
         if (thief) {  // Vehicle_Thief: the capture variants (Vehicle_Thief_Inside_Clone) of the battle types
-            const std::vector<uint32_t> now = types_used_;
+            const std::vector<uint32_t> now = tables_state_.types_used;
             for (const uint32_t t : now) {
                 const std::string_view name = types_trim(types.get(static_cast<objects::TypeIndex>(t), objects::tags::Vehicle_Thief_Inside_Clone));
                 if (name.empty()) continue;
@@ -87,12 +87,12 @@ void TacticalBattle::oi_add_ability_types() {
                 if (v != objects::kNone) use(static_cast<int32_t>(v));
             }
         }
-        for (const tc::UnitDesc& u : tables_->combat.units)
+        for (const tc::UnitDesc& u : tables_state_.data->combat.units)
             for (const auto& [t, w] : u.destruction_survivors) {
                 (void)w;
                 use(t);
             }
-        if (types_used_.size() == before) break;
+        if (tables_state_.types_used.size() == before) break;
         tables_extend();
     }
 }
@@ -116,9 +116,9 @@ bool TacticalBattle::oi_company_members(int32_t type, std::vector<int32_t>& memb
 void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
     abilities_->bind_rng(&rng);  // command-phase applies (chance rolls, Confuse destinations, mine scatter)
     // Hardpoint repair (command 45) pays from the galactic account (unset: 0 credits, as tactical builds).
-    combat_->set_credit_hooks([this](int32_t p) { return credits_get_ ? credits_get_(p) : 0.0f; },
+    combat_->set_credit_hooks([this](int32_t p) { return callbacks_.credits_get ? callbacks_.credits_get(p) : 0.0f; },
                               [this](int32_t p, float d) {
-                                  if (credits_add_) credits_add_(p, d);
+                                  if (callbacks_.credits_add) callbacks_.credits_add(p, d);
                               });
     ta::AbilityHost h;
     h.point_fogged = [this](int32_t p, tactical::Vec3 v, bool force) { return fog_point_fogged(p, v.x, v.y, force); };
@@ -134,7 +134,7 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
             return;
         }
         for (const Unit& u : units_)
-            if (u.alive && !u.retreated && u.container < containers_.size() && containers_[u.container].id == user &&
+            if (u.alive && !u.retreated && u.container < teams_.containers.size() && teams_.containers[u.container].id == user &&
                 movement_->has_unit(u.id))
                 movement_->start_circling(u.id, target, r_min, r_max);
     };
@@ -146,7 +146,7 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
             return;
         }
         for (const Unit& u : units_)
-            if (u.alive && !u.retreated && u.container < containers_.size() && containers_[u.container].id == user &&
+            if (u.alive && !u.retreated && u.container < teams_.containers.size() && teams_.containers[u.container].id == user &&
                 movement_->has_unit(u.id))
                 (void)movement_->stop_circling(u.id);
     };
@@ -157,7 +157,7 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
         if (movement_->has_unit(user)) return movement_->view(user).loco_state == mv::LocoState::FlyCircling;
         bool movers = false;
         for (const Unit& u : units_) {
-            if (!u.alive || u.retreated || u.container >= containers_.size() || containers_[u.container].id != user ||
+            if (!u.alive || u.retreated || u.container >= teams_.containers.size() || teams_.containers[u.container].id != user ||
                 !movement_->has_unit(u.id))
                 continue;
             movers = true;
@@ -167,7 +167,7 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
     };
     h.map_rect = [this](tactical::Vec3& lo, tactical::Vec3& hi) {
         float mn[2], mx[2];
-        if (!map_.playable_box(mn, mx)) return false;
+        if (!map_state_.map.playable_box(mn, mx)) return false;
         lo = tactical::Vec3{mn[0], mn[1], 0.0f};
         hi = tactical::Vec3{mx[0], mx[1], 0.0f};
         return true;
@@ -265,9 +265,9 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
     // galactic account in campaign battles; unset hooks = 0 credits, so a bribe with a cost fails) and reads the battle
     // planet's corruption (GalacticSim::corrupted of the request's planet; no planet = uncorrupted).
     h.pay_credits = [this](int32_t player, float cost) {
-        const float have = credits_get_ ? credits_get_(player) : 0.0f;
+        const float have = callbacks_.credits_get ? callbacks_.credits_get(player) : 0.0f;
         if (have < cost) return false;
-        if (cost > 0.0f && credits_add_) credits_add_(player, -cost);
+        if (cost > 0.0f && callbacks_.credits_add) callbacks_.credits_add(player, -cost);
         return true;
     };
     h.battle_planet_corrupted = [this]() {
@@ -279,7 +279,7 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
     // the one team targeting, fog and the AI threat entry read too.
     h.land_squad_container = [this, st = &mode.primary()](tc::ObjectId id, tactical::Vec3& pos) {
         if (space_) return false;
-        for (const Container& c : containers_) {
+        for (const Container& c : teams_.containers) {
             if (c.id != id) continue;
             if (!c.team || c.removed || !st->alive(c.h) || !mv_self_registers(static_cast<uint32_t>(st->type(c.h)))) return false;
             const Vec3 p = st->position(c.h);
@@ -346,7 +346,7 @@ bool TacticalBattle::adopt_spawned(TacticalMode& mode, objects::ObjectHandle h, 
     objects::ObjectStore& st = mode.primary();
     if (!st.alive(h)) return false;
     const auto ut = static_cast<uint32_t>(st.type(h));
-    const bool in_tables = std::find(types_used_.begin(), types_used_.end(), ut) != types_used_.end();
+    const bool in_tables = std::find(tables_state_.types_used.begin(), tables_state_.types_used.end(), ut) != tables_state_.types_used.end();
     if (!how.unit || !in_tables || !bt_.synced_rng()) {  // attached / contained, or a prop (not in the tables)
         if (!how.unit || how.l1_props) l1_register(mode, h, static_cast<int32_t>(ut));
         return false;
@@ -383,12 +383,12 @@ bool TacticalBattle::adopt_spawned(TacticalMode& mode, objects::ObjectHandle h, 
 }
 
 void TacticalBattle::script_add_types(std::span<const uint32_t> add) {
-    if (!tables_) return;
-    const size_t before = types_used_.size();
+    if (!tables_state_.data) return;
+    const size_t before = tables_state_.types_used.size();
     const size_t n = catalog_->types().size();
     for (const uint32_t t : add)
-        if (t < n && std::find(types_used_.begin(), types_used_.end(), t) == types_used_.end()) types_used_.push_back(t);
-    if (types_used_.size() == before) return;
+        if (t < n && std::find(tables_state_.types_used.begin(), tables_state_.types_used.end(), t) == tables_state_.types_used.end()) tables_state_.types_used.push_back(t);
+    if (tables_state_.types_used.size() == before) return;
     tables_extend();
     oi_add_ability_types();  // the new types' DEPLOY_TROOPERS / special spawn / Destruction_Survivors types
 }
@@ -459,34 +459,34 @@ objects::ObjectHandle TacticalBattle::script_spawn_company(TacticalMode& mode, c
     for (const Vec3& s : spots) P.spots.emplace_back(s, face);
     const auto pi = static_cast<uint32_t>(parts_.size());
     parts_.push_back(std::move(P));
-    const size_t first_unit = units_.size(), first_container = containers_.size();
+    const size_t first_unit = units_.size(), first_container = teams_.containers.size();
     // cu8j t02 [M]: the script spawn path is not one of the adopt callers of MOVEMENT §4.7.2 / §4.7.3 (0x29f810 adopts
     // nothing): deploy() skips the team helper's and the campaign spawn's adopts for it.
-    deploy_script_ = true;
+    deployment_.deploy_script = true;
     deploy(mode, pi, *bt_.synced_rng());
-    deploy_script_ = false;
+    deployment_.deploy_script = false;
     // Â§10.4 step 7: a TEAM container stands at its chunk's centroid, on land snapped passable [port: for the first
     // member's movement class]; the members keep their spots.
     if (!space_ && movement_ && units_.size() > first_unit) {
         objects::ObjectStore& st = mode.primary();
         const mv::UnitDesc md = mv::unit_desc_from_type(types, units_[first_unit].type);
-        for (size_t ci = first_container; ci < containers_.size(); ++ci)
-            if (st.alive(containers_[ci].h))
-                st.set_position(containers_[ci].h, snap_passable(st.position(containers_[ci].h),
+        for (size_t ci = first_container; ci < teams_.containers.size(); ++ci)
+            if (st.alive(teams_.containers[ci].h))
+                st.set_position(teams_.containers[ci].h, snap_passable(st.position(teams_.containers[ci].h),
                                                                  movement_->classes().mask(md.movement_class), false));
     }
     bt_.mark_used();
     objects::ObjectHandle out{};
-    if (containers_.size() > first_container) out = containers_[first_container].h;
+    if (teams_.containers.size() > first_container) out = teams_.containers[first_container].h;
     else if (units_.size() > first_unit) out = units_[first_unit].h;
     return out;  // deploy() registered the members with the L1 systems (l1_register)
 }
 
 bool TacticalBattle::script_despawn(TacticalMode& mode, objects::ObjectHandle h) {
     if (!mode.primary().alive(h)) return false;
-    despawning_ = true;  // retail's Despawn is no loss or kill (MCX8_BINDINGS_OBJECTS §GameObjectWrapper.Despawn)
+    story_state_.despawning = true;  // retail's Despawn is no loss or kill (MCX8_BINDINGS_OBJECTS §GameObjectWrapper.Despawn)
     bt_kill_silently(mode, h);
-    despawning_ = false;
+    story_state_.despawning = false;
     return true;
 }
 
@@ -555,8 +555,8 @@ bool TacticalBattle::script_invulnerable(objects::ObjectId id, bool on) {
         if (!on) combat_->end_invulnerable(u);
     };
     // A TEAM container (Â§10.2): each member, in member (unit list) order; the container itself has no combat entry.
-    for (size_t ci = 0; ci < containers_.size(); ++ci) {
-        if (containers_[ci].id != id || !containers_[ci].team) continue;
+    for (size_t ci = 0; ci < teams_.containers.size(); ++ci) {
+        if (teams_.containers[ci].id != id || !teams_.containers[ci].team) continue;
         for (const Unit& u : units_)
             if (u.container == ci && u.alive && !u.retreated) apply(u.id);
         return true;
@@ -625,7 +625,7 @@ void TacticalBattle::script_member_spots(const TacticalMode& mode, std::span<con
                 place();
             }
         }
-        const float z = (!space_ && map_.terrain.present) ? map_.terrain.sample_height(qx, qy) : at.z;
+        const float z = (!space_ && map_state_.map.terrain.present) ? map_state_.map.terrain.sample_height(qx, qy) : at.z;
         out.push_back(Vec3{qx, qy, z});
         blockers.push_back({qx + local.min_x, qy + local.min_y, qx + local.max_x, qy + local.max_y});
     }
@@ -694,7 +694,7 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
                     // cu8l t02 (CU8K_T02_T06_RE §3 row 0x48cecb): a TEAM container (the Hack / Repair release of a squad
                     // member, a bribed team) adopts through the predicate: outside the movement system it draws once.
                     // [port] Its members' movement is not changed.
-                    for (const Container& ct : containers_)
+                    for (const Container& ct : teams_.containers)
                         if (ct.id == e.id && !ct.removed) {
                             (void)mv_adopt(mode, ct.h, *bt_.synced_rng(), true);
                             break;
@@ -714,11 +714,11 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
             case ta::AbilityEventKind::MarkerTossed: {
                 // S8 t10 (LOB_SOLVER Â§3.5 "MARKER removal"): the toss kills its ground-point MARKER (Dummy_Barrage_Target)
                 // with an ordinary Destroy_Object, spawned bomb or not. [port] removed here, after the ability pass.
-                for (size_t i = 0; i < dummies_.size(); ++i) {
-                    if (dummies_[i].id != e.target) continue;
-                    abilities_->remove(dummies_[i].id);
-                    if (store.alive(dummies_[i].h)) store.destroy(dummies_[i].h);
-                    dummies_.erase(dummies_.begin() + static_cast<std::ptrdiff_t>(i));
+                for (size_t i = 0; i < visuals_.dummies.size(); ++i) {
+                    if (visuals_.dummies[i].id != e.target) continue;
+                    abilities_->remove(visuals_.dummies[i].id);
+                    if (store.alive(visuals_.dummies[i].h)) store.destroy(visuals_.dummies[i].h);
+                    visuals_.dummies.erase(visuals_.dummies.begin() + static_cast<std::ptrdiff_t>(i));
                     break;
                 }
                 break;
@@ -820,7 +820,7 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
                                                                  combat_->deaths().end());
                         for (const tc::DeathEvent& d : deaths) process_death(mode, d, *bt_.synced_rng(), true);
                         // #402: these deaths are consumed (silently); a later consumer starts past them
-                        if (consumed_.deaths == deaths_before) consumed_.deaths = static_cast<uint32_t>(combat_->deaths().size());
+                        if (events_.consumed.deaths == deaths_before) events_.consumed.deaths = static_cast<uint32_t>(combat_->deaths().size());
                     }
                     if (!thief_alive) break;
                 }
@@ -872,7 +872,7 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
                 const int32_t issuer = combat_->owner(q.source);
                 const objects::ObjectId d = spawn_dummy_target(mode, issuer, oi_sv(q.position), *bt_.synced_rng());
                 if (d == objects::kNoObjectId) break;
-                if (!dummies_.empty()) dummies_.back().frame = frame_ + 600;  // [port] the barrage keeps its target 20 s
+                if (!visuals_.dummies.empty()) visuals_.dummies.back().frame = frame_ + 600;  // [port] the barrage keeps its target 20 s
                 combat_->order_attack(q.source, d);
                 break;
             }
@@ -882,8 +882,8 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
                 // one each at the request point with the team's owner and join the team. [port] formation slots are not
                 // modelled (every new member at the team position); a type outside the battle tables is skipped.
                 uint32_t ci = 0xFFFFFFFFu;
-                for (uint32_t c = 0; c < containers_.size(); ++c)
-                    if (containers_[c].id == q.target && !containers_[c].removed) ci = c;
+                for (uint32_t c = 0; c < teams_.containers.size(); ++c)
+                    if (teams_.containers[c].id == q.target && !teams_.containers[c].removed) ci = c;
                 if (ci == 0xFFFFFFFFu || !bt_.synced_rng()) break;
                 int32_t squad_type = -1;
                 std::vector<int32_t> live;
@@ -901,7 +901,7 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
                     }
                     objects::SpawnParams sp;
                     sp.type = static_cast<objects::TypeIndex>(m);
-                    sp.owner = containers_[ci].owner;
+                    sp.owner = teams_.containers[ci].owner;
                     sp.position = oi_sv(q.position);
                     sp.facing = oi_sv(q.facing);
                     const objects::ObjectHandle h = mode.spawn(sp, 1.0f);
@@ -937,7 +937,7 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
 
 void TacticalBattle::oi_survivor(TacticalMode& mode, const tc::SurvivorEvent& s) {
     if (s.respawn) {
-        oi_respawns_.push_back(OiRespawn{s.due_frame, s.type, s.owner, oi_sv(s.position), oi_sv(s.facing)});
+        events_.oi_respawns.push_back(OiRespawn{s.due_frame, s.type, s.owner, oi_sv(s.position), oi_sv(s.facing)});
     } else if (s.type >= 0 && static_cast<size_t>(s.type) < rules_->types.size() &&
                !rules_->type(static_cast<uint32_t>(s.type)).members.empty()) {
         // skai t11 (SKAI_T06_LAND_RUNS 1 / 3 item 7 [H, trace]): a company survivor type (the DUMMY_GROUND_COMPANY
@@ -957,15 +957,15 @@ void TacticalBattle::oi_survivor(TacticalMode& mode, const tc::SurvivorEvent& s)
 
 void TacticalBattle::oi_respawn_due(TacticalMode& mode) {
     size_t w = 0;
-    for (size_t i = 0; i < oi_respawns_.size(); ++i) {
-        const OiRespawn r = oi_respawns_[i];
+    for (size_t i = 0; i < events_.oi_respawns.size(); ++i) {
+        const OiRespawn r = events_.oi_respawns[i];
         if (r.due <= frame_) {
             oi_spawn_unit(mode, r.type, r.pos, r.facing, r.owner);
             continue;
         }
-        oi_respawns_[w++] = r;
+        events_.oi_respawns[w++] = r;
     }
-    oi_respawns_.resize(w);
+    events_.oi_respawns.resize(w);
 }
 
 // b0173 (B0173_DEPLOYED_BEHAVIOR_RE Q1 / Q2): the type's DeployedBehavior names, in list order. Deployed (0x39fec0, the
@@ -1022,7 +1022,7 @@ bool TacticalBattle::oi_stop_hold(TacticalMode& mode, objects::ObjectId id) {
     const std::vector<objects::ObjectId> ids{id};
     team_attack_drop(ids);
     // #539: nor the battle AI's object follow (its 30-frame re-path gave the stopped unit a long path and undeployed it)
-    if (formation_leave_) formation_leave_(id);
+    if (callbacks_.formation_leave) callbacks_.formation_leave(id);
     if (bt_.synced_rng()) (void)mv_adopt(mode, u->h, *bt_.synced_rng(), true);
     return true;
 }
@@ -1055,18 +1055,18 @@ void TacticalBattle::oi_ability_anims(uint64_t gframe) {
     // Lua / commands after the tick) is played at its own frame. [port] Super_Laser's direct ModelClass play goes through
     // the same path (its owners hold no lock and no Berserker).
     if (!abilities_) return;
-    abilities_->take_anim_plays(oi_anim_plays_);
+    abilities_->take_anim_plays(events_.oi_anim_plays);
 #ifdef ALAMO_SIM_HAVE_ANIM
     anim::AnimWorld* w = anim_world_now();
     const GameMode* gm = anim_mode_now();
-    if (!anim_ || !w || !gm || oi_anim_plays_.empty()) return;
+    if (!anim_ || !w || !gm || events_.oi_anim_plays.empty()) return;
     const objects::ObjectStore& st = gm->primary();
     const anim::PresenceIdleFn presence = [this, &st](anim::ObjectId unit, std::span<const anim::IdleRecord> recs) {
         return presence_pick(st, unit, recs.data(), recs.size());
     };
     // r3h review: never over a dying unit or a corpse row (its death clip, or a corpse without one), as play_default_idle.
     const anim::AnimBehaviors* beh = anim_->find_behaviors(*gm);
-    for (const ta::AbilityAnimPlay& p : oi_anim_plays_) {
+    for (const ta::AbilityAnimPlay& p : events_.oi_anim_plays) {
         if (!w->contains(p.id) || (beh && beh->is_corpse(p.id))) continue;
         if (combat_ && combat_->has_unit(p.id) && !combat_->alive(p.id)) continue;
         const uint64_t back = p.frame <= frame_ ? static_cast<uint64_t>(frame_ - p.frame) : 0u;
@@ -1091,7 +1091,7 @@ void TacticalBattle::oi_ability_anims(uint64_t gframe) {
 #else
     (void)gframe;
 #endif
-    oi_anim_plays_.clear();
+    events_.oi_anim_plays.clear();
 }
 
 void TacticalBattle::play_battle_clip(objects::ObjectId id, int32_t type, bool loop, float speed, float blend) {
@@ -1107,7 +1107,7 @@ void TacticalBattle::play_battle_clip(objects::ObjectId id, int32_t type, bool l
     r.loop = loop;
     r.speed = speed;
     r.blend_seconds = blend;
-    if (w->play(id, r, nullptr, oi_global_frame_) == anim::PlayResult::Played) ++stats_.anim_plays;
+    if (w->play(id, r, nullptr, events_.oi_global_frame) == anim::PlayResult::Played) ++stats_.anim_plays;
 #else
     (void)id, (void)type, (void)loop, (void)speed, (void)blend;
 #endif
@@ -1157,8 +1157,8 @@ void TacticalBattle::oi_hash(StateHasher& h) const {
         h.i32(u.attach_bone);
         h.u32(u.flags_3a2);
     }
-    h.u32(static_cast<uint32_t>(oi_respawns_.size()));
-    for (const OiRespawn& r : oi_respawns_) {
+    h.u32(static_cast<uint32_t>(events_.oi_respawns.size()));
+    for (const OiRespawn& r : events_.oi_respawns) {
         h.u32(r.due);
         h.i32(r.type);
         h.i32(r.owner);

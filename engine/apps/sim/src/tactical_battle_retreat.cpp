@@ -19,7 +19,7 @@ constexpr float kSortDistance = 10000.0f;
 }  // namespace
 
 RetreatRules TacticalBattle::retreat_rules() const {
-    return {req_.info.defender, req_.info.attacker, frame_, retreat_allowed_frame_, finished_, victory_.declared};
+    return {req_.info.defender, req_.info.attacker, frame_, story_state_.retreat_allowed_frame, finished_, victory_.declared};
 }
 
 bool TacticalBattle::retreat_prevented(int32_t player) const {
@@ -79,7 +79,7 @@ bool TacticalBattle::request_retreat(int32_t player) {
         for (const Unit& u : units_)
             if (retreat_side_unit(u, side) && u.alive && !u.retreated && (u.movable || garrison_.garrisoned(u.id)))
                 retreat_.land.push_back(u.id);
-        for (const Landing& l : landings_)
+        for (const Landing& l : deployment_.landings)
             if (l.state != 3 && l.participant < parts_.size() && parts_[l.participant].side == side)
                 retreat_.land.push_back(l.id);
     }
@@ -95,14 +95,14 @@ bool TacticalBattle::request_retreat(int32_t player) {
     if (space_ && movement_ && bt_retreat_marker_facing(mface)) {
         if (mface.x != 0.0f || mface.y != 0.0f) {
             const float heading = yaw_of(Vec3{-mface.x, -mface.y, 0.0f});
-            std::vector<uint8_t> squad_done(containers_.size(), 0);
+            std::vector<uint8_t> squad_done(teams_.containers.size(), 0);
             for (const Unit& u : units_)
                 if (retreat_listed(u, static_cast<uint8_t>(side))) (void)movement_->turn_in_place(u.id, heading, frame_);
             for (const Unit& u : units_) {
-                if (u.container == kNoContainer || u.container >= containers_.size() || squad_done[u.container]) continue;
+                if (u.container == kNoContainer || u.container >= teams_.containers.size() || squad_done[u.container]) continue;
                 if (!retreat_side_unit(u, side) || !u.alive || u.retreated || !u.movable || l1_.departing(u.id)) continue;
                 squad_done[u.container] = 1;
-                (void)movement_->turn_in_place(containers_[u.container].id, heading, frame_);
+                (void)movement_->turn_in_place(teams_.containers[u.container].id, heading, frame_);
             }
         }
     }
@@ -294,7 +294,7 @@ bool TacticalBattle::rt_begin_flight(TacticalMode& mode, uint8_t side) {
     }
     // Direction (0x49e060): (-1, 0, 0) turned by the marker's pitch and yaw = opposite the marker's facing. [port] No
     // Attacker Entry marker (scenario maps): the attacker side's fallback anchor / facing.
-    Vec3 mpos = anchor_[1], mface = facing_[1];
+    Vec3 mpos = deployment_.anchor[1], mface = deployment_.facing[1];
     (void)bt_attacker_entry(mpos, mface);
     {
         const float len = dmath::sqrt(mface.x * mface.x + mface.y * mface.y + mface.z * mface.z);

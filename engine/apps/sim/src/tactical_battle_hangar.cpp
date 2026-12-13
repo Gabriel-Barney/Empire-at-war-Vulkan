@@ -83,7 +83,7 @@ public:
     const objects::GameObjectTypes& types() const override { return b_->catalog_->types(); }
     const objects::ListTag& buildable_list_tag() const override { return b_->buildable_list_tag(); }
     bool in_battle_tables(uint32_t type) const override {
-        return std::find(b_->types_used_.begin(), b_->types_used_.end(), type) != b_->types_used_.end();
+        return std::find(b_->tables_state_.types_used.begin(), b_->tables_state_.types_used.end(), type) != b_->tables_state_.types_used.end();
     }
     HangarSkirmishOptions skirmish_options() const override {
         const BattleConfig::SkirmishOptions& o = b_->cfg_.skirmish_options;
@@ -144,14 +144,14 @@ public:
     // --- BattleHangarWriteHost ---
     uint32_t frame() const override { return b_->frame_; }
     bool space() const override { return b_->space_; }
-    float credits(int32_t player) const override { return b_->credits_get_ ? b_->credits_get_(player) : 0.0f; }
+    float credits(int32_t player) const override { return b_->callbacks_.credits_get ? b_->callbacks_.credits_get(player) : 0.0f; }
     void add_credits(int32_t player, float delta) override {
-        if (b_->credits_add_) b_->credits_add_(player, delta);
+        if (b_->callbacks_.credits_add) b_->callbacks_.credits_add(player, delta);
     }
     void refund_credits(int32_t player, float amount) override { b_->credits_add_notified(player, amount); }
     bool ai_build_time_multiplier(int32_t player, float& m) const override {
-        if (static_cast<size_t>(player) >= b_->ai_build_time_mult_.size()) return false;
-        m = b_->ai_build_time_mult_[static_cast<size_t>(player)];
+        if (static_cast<size_t>(player) >= b_->production_state_.ai_build_time_mult.size()) return false;
+        m = b_->production_state_.ai_build_time_mult[static_cast<size_t>(player)];
         return true;
     }
     bool corruption_time_factor(int32_t player, float& f) const override {
@@ -219,7 +219,7 @@ public:
         b_->fighter_order(ids, mv::kMoveFlagGuardMove, Vec3{to.x, to.y, 0.0f}, carrier);
     }
     bool move_done(objects::ObjectId id) const override { return b_->hg_move_done(id); }
-    bool spawn_off() const override { return b_->hg_spawn_off_; }
+    bool spawn_off() const override { return b_->hangar_runtime_.hg_spawn_off; }
 
     // --- engine loops, holsters, Saber_Throw ---
     // SP5 (read old, write new): the per-unit inputs (which service, speed / hyperspace or moving) come from const reads,
@@ -297,7 +297,7 @@ bool TacticalBattle::hg_is_spawner(uint32_t type) const {
 void TacticalBattle::hg_add_types() {
     // The types a spawner can launch (every tech slot), their Squadron_Units / Company_Units members and team types, and
     // the station chain (Next_Level_Base) join the battle tables before combat exists. Transitive, at most three rebuilds.
-    if (!tables_) return;
+    if (!tables_state_.data) return;
     const objects::GameObjectTypes& types = catalog_->types();
     // One pass over `used` (snapshot at its start), appending what it reaches. Reads only the const type data.
     const auto grow = [&](std::vector<uint32_t>& used) {
@@ -348,37 +348,37 @@ void TacticalBattle::hg_add_types() {
     // #109: the passes below find a station chain one level per pass (Next_Level_Base), and each extend would load only
     // that level's models. The same passes on a copy give every type they will add, whose models load in one parallel
     // batch first (cache only: the extends find them loaded; same tables).
-    if (tables_build_) {
-        std::vector<uint32_t> ahead = types_used_;
+    if (tables_state_.build) {
+        std::vector<uint32_t> ahead = tables_state_.types_used;
         const size_t first = ahead.size();
         for (int pass = 0; pass < 3; ++pass) {
             const size_t before = ahead.size();
             grow(ahead);
             if (ahead.size() == before) break;
         }
-        if (ahead.size() > first) catalog_->preload_extend(*tables_build_, std::span<const uint32_t>(ahead).subspan(first));
+        if (ahead.size() > first) catalog_->preload_extend(*tables_state_.build, std::span<const uint32_t>(ahead).subspan(first));
     }
     for (int pass = 0; pass < 3; ++pass) {
-        const size_t before = types_used_.size();
-        grow(types_used_);
-        if (types_used_.size() == before) break;
+        const size_t before = tables_state_.types_used.size();
+        grow(tables_state_.types_used);
+        if (tables_state_.types_used.size() == before) break;
         tables_extend();
     }
 }
 
 void TacticalBattle::hg_setup(TacticalMode& mode) {
-    hg_mode_ = &mode;  // the HOLSTER_WEAPON attach of map-load objects runs before l1_setup
+    hangar_runtime_.hg_mode = &mode;  // the HOLSTER_WEAPON attach of map-load objects runs before l1_setup
     const objects::GameObjectTypes& types = catalog_->types();
     engine_loops_.set_space_idle_movement_speed(catalog_->space_idle_movement_speed());
     hg_.tech_bonus.assign(bt_.player_count(), 0);
     std::vector<th::HangarDesc> descs;
-    hangar_desc_.assign(types.size(), -1);
+    hangar_runtime_.hangar_desc.assign(types.size(), -1);
     auto resolve = [&types](std::string_view n) {
         const objects::TypeIndex x = types.resolve_name(n);
         return x == objects::kNone ? -1 : static_cast<int32_t>(x);
     };
-    for (const uint32_t t : types_used_) {
-        if (!hg_is_spawner(t) || hangar_desc_[t] >= 0) continue;
+    for (const uint32_t t : tables_state_.types_used) {
+        if (!hg_is_spawner(t) || hangar_runtime_.hangar_desc[t] >= 0) continue;
         const auto ti = static_cast<objects::TypeIndex>(t);
         th::HangarDesc d;
         if (t < galaxy_->rules().types.size()) d.name = galaxy_->rules().types[t].name;
@@ -404,8 +404,8 @@ void TacticalBattle::hg_setup(TacticalMode& mode) {
         }
         d.default_flyout = mv::unit_desc_from_type(types, t).radius;
         d.garrison_on_load = types.get(ti, objects::tags::Spawn_Garrison_On_Load);
-        hg_land_bones_.push_back(std::move(bones));
-        hangar_desc_[t] = static_cast<int32_t>(descs.size());
+        hangar_runtime_.hg_land_bones.push_back(std::move(bones));
+        hangar_runtime_.hangar_desc[t] = static_cast<int32_t>(descs.size());
         descs.push_back(std::move(d));
     }
     th::HangarConfig hc;
@@ -424,25 +424,25 @@ void TacticalBattle::hg_setup(TacticalMode& mode) {
     // variant drawn (clip_variant: from the service's RNG, else the tick's, else - between ticks, a Lua despawn - the
     // host's synced RNG) and timed on that variant; Hold loops.
     h.clip = [this](tc::ObjectId id, int32_t anim_type, bool loop, SimRng* rng, uint32_t& finish) {
-        if (!hg_mode_) return false;
+        if (!hangar_runtime_.hg_mode) return false;
         const auto oid = static_cast<objects::ObjectId>(id);
-        const uint32_t v = clip_variant(*hg_mode_, oid, anim_type, rng ? rng : services_.tick.rng ? services_.tick.rng : bt_.synced_rng());
+        const uint32_t v = clip_variant(*hangar_runtime_.hg_mode, oid, anim_type, rng ? rng : services_.tick.rng ? services_.tick.rng : bt_.synced_rng());
         uint32_t frames = 0;
         float fps = 0.0f;
-        if (!anim_clip_info(*hg_mode_, oid, anim_type, frames, fps, v) || !(fps > 0.0f)) return false;
-        (void)play_clip(*hg_mode_, oid, static_cast<uint8_t>(anim_type), 0.0f, 1.0f, services_.tick.global_frame, loop, v);
+        if (!anim_clip_info(*hangar_runtime_.hg_mode, oid, anim_type, frames, fps, v) || !(fps > 0.0f)) return false;
+        (void)play_clip(*hangar_runtime_.hg_mode, oid, static_cast<uint8_t>(anim_type), 0.0f, 1.0f, services_.tick.global_frame, loop, v);
         finish = loop ? 0u : clip_finish_frames(frames, fps);
         return true;
     };
     h.land_bone = [this](tc::ObjectId id, uint32_t bone, tactical::Vec3& pos, tactical::Vec3& facing) {
-        if (!hg_mode_) return false;
-        const objects::ObjectStore& st = hg_mode_->primary();
+        if (!hangar_runtime_.hg_mode) return false;
+        const objects::ObjectStore& st = hangar_runtime_.hg_mode->primary();
         const objects::ObjectHandle oh = st.find(static_cast<objects::ObjectId>(id));
-        if (!st.exists(oh) || st.type(oh) >= hangar_desc_.size()) return false;
-        const int32_t di = hangar_desc_[st.type(oh)];
-        if (di < 0 || static_cast<size_t>(di) >= hg_land_bones_.size() || bone >= hg_land_bones_[static_cast<size_t>(di)].size()) return false;
+        if (!st.exists(oh) || st.type(oh) >= hangar_runtime_.hangar_desc.size()) return false;
+        const int32_t di = hangar_runtime_.hangar_desc[st.type(oh)];
+        if (di < 0 || static_cast<size_t>(di) >= hangar_runtime_.hg_land_bones.size() || bone >= hangar_runtime_.hg_land_bones[static_cast<size_t>(di)].size()) return false;
         Vec3 p{};
-        const std::string& name = hg_land_bones_[static_cast<size_t>(di)][bone];
+        const std::string& name = hangar_runtime_.hg_land_bones[static_cast<size_t>(di)][bone];
         if (model_bone_point(st, oh, name, p) <= 0) return false;
         Vec3 f = st.facing(oh);
         // #44 t02 (the launch 0x594dc0 and the bulk spawn 0x593960, read 2026-11-23 [H], recorded on #44; replaces
@@ -524,14 +524,14 @@ void TacticalBattle::saber_throw_service(TacticalMode& mode) {
 }
 
 void TacticalBattle::hg_holster_service() {
-    if (!hg_mode_) return;
+    if (!hangar_runtime_.hg_mode) return;
     TacticalBattleHangarHost host(*this);
-    hg_works(host).holster_service(hg_mode_->primary());
+    hg_works(host).holster_service(hangar_runtime_.hg_mode->primary());
 }
 
 void TacticalBattle::hg_adopt(const Unit& u, SimRng& rng) {
     TacticalBattleHangarHost host(*this);
-    hg_works(host).adopt(hg_mode_ ? &hg_mode_->primary() : nullptr, u.h, u.id, u.type, hg_engine_unit(u) || hg_walk_engine_unit(u), rng);
+    hg_works(host).adopt(hangar_runtime_.hg_mode ? &hangar_runtime_.hg_mode->primary() : nullptr, u.h, u.id, u.type, hg_engine_unit(u) || hg_walk_engine_unit(u), rng);
 }
 
 // SP5 (read old, write new, commit in index order): the per-unit inputs (which service, speed / hyperspace or moving) come
@@ -575,9 +575,8 @@ objects::ObjectId TacticalBattle::hg_spawn_squadron(TacticalMode& mode, int32_t 
             ct.type = team_beh;
             ct.owner = owner;
             ct.squad_type = static_cast<uint32_t>(type);  // S7 fighters: Squadron_Formation_Error_Tolerance
-            ci = static_cast<uint32_t>(containers_.size());
-            containers_.push_back(ct);
-            note_container(containers_.size() - 1);
+            ci = static_cast<uint32_t>(teams_.containers.size());
+            teams_.add_container(ct);
             ++stats_.containers;
         }
     }
@@ -616,14 +615,14 @@ objects::ObjectId TacticalBattle::hg_spawn_squadron(TacticalMode& mode, int32_t 
     }
     if (ci != 0xFFFFFFFFu) {
         if (group.empty()) {
-            containers_[ci].removed = true;
-            store.destroy(containers_[ci].h);
+            teams_.containers[ci].removed = true;
+            store.destroy(teams_.containers[ci].h);
         } else {
-            abilities_->add_container(containers_[ci].id, desc_of(team_beh), owner, group, frame_, &rng);
+            abilities_->add_container(teams_.containers[ci].id, desc_of(team_beh), owner, group, frame_, &rng);
             // cu8j t02 (MOVEMENT §4.7.3): SpawnSquadron 0x593960 runs the team helper 0x2a5a60, which adopts the
             // container (0x39bcb0, return 0x2a61d5): one ctor draw when it qualifies (space: a fighter member).
-            (void)mv_adopt(mode, containers_[ci].h, rng);
-            bound = containers_[ci].id;
+            (void)mv_adopt(mode, teams_.containers[ci].h, rng);
+            bound = teams_.containers[ci].id;
         }
     } else if (!group.empty()) {
         bound = group.front();  // [port] no team type: the first member stands for the squadron
@@ -645,7 +644,7 @@ bool TacticalBattle::hg_move_done(objects::ObjectId id) const {
         return !v.has_goal && !v.pushed;
     }
     for (const Unit& u : units_) {
-        if (!u.alive || u.retreated || u.container >= containers_.size() || containers_[u.container].id != id) continue;
+        if (!u.alive || u.retreated || u.container >= teams_.containers.size() || teams_.containers[u.container].id != id) continue;
         if (!movement_->has_unit(u.id)) continue;
         const mv::UnitView v = movement_->view(u.id);
         if (v.has_goal || v.pushed) return false;
@@ -665,7 +664,7 @@ std::vector<TacticalBattle::BuildOptionInfo> TacticalBattle::station_build_optio
     std::string faction;
     const uint32_t f = galaxy_->players()[static_cast<size_t>(player)].faction;
     if (f < galaxy_->rules().factions.size()) faction = galaxy_->rules().factions[f].name;
-    const float credits = credits_get_ ? credits_get_(player) : 0.0f;
+    const float credits = callbacks_.credits_get ? callbacks_.credits_get(player) : 0.0f;
     bool in_row = false;
     for (const std::string_view tok : types.get(st.type(bh), buildable_list_tag())) {
         const objects::TypeIndex t = types.resolve_name(hg_trim(tok));
@@ -693,8 +692,8 @@ std::vector<TacticalBattle::BuildOptionInfo> TacticalBattle::station_build_optio
 
 void TacticalBattle::track_upgrade(bool add, objects::ObjectHandle h, const objects::ObjectStore& store) {
     // #459: campaign battles only (the persistence gate of the pads, 0x42f160).
-    if (!upgrade_track_ || cfg_.skirmish || req_.sandbox || !store.exists(h)) return;
-    upgrade_track_(add, store.owner(h), static_cast<uint32_t>(store.type(h)));
+    if (!callbacks_.upgrade_track || cfg_.skirmish || req_.sandbox || !store.exists(h)) return;
+    callbacks_.upgrade_track(add, store.owner(h), static_cast<uint32_t>(store.type(h)));
 }
 
 void TacticalBattle::set_garrison_spawn(objects::ObjectId id, bool on) {
@@ -714,8 +713,8 @@ void TacticalBattle::hg_production_done(int32_t player, uint32_t type, bool to_p
 }
 
 BattleHangarWorks TacticalBattle::hg_works(BattleHangarWriteHost& host) {
-    return BattleHangarWorks(host, hg_, BattleHangarSystems{contents_.get(), production_.get(), hangars_.get(), &engine_loops_, &hangar_desc_,
-                                                            &hg_holster_types_});
+    return BattleHangarWorks(host, hg_, BattleHangarSystems{contents_.get(), production_.get(), hangars_.get(), &engine_loops_, &hangar_runtime_.hangar_desc,
+                                                            &hangar_runtime_.hg_holster_types});
 }
 
 // #882: the glue that writes battle state is BattleHangarWorks (battle_hangar_works.cpp); these are its battle entries.
@@ -783,17 +782,17 @@ namespace alamo::sim {
 
 void TacticalBattle::ga_add_types() {
     if (cfg_.skirmish) {  // no galactic planets behind a skirmish
-        ga_upgrades_.clear();
-        corruption_upgrades_.clear();
+        production_state_.ga_upgrades.clear();
+        production_state_.corruption_upgrades.clear();
     }
-    if (!tables_ || (ga_upgrades_.empty() && corruption_upgrades_.empty())) return;
-    const size_t before = types_used_.size();
-    for (const auto* list : {&ga_upgrades_, &corruption_upgrades_})
+    if (!tables_state_.data || (production_state_.ga_upgrades.empty() && production_state_.corruption_upgrades.empty())) return;
+    const size_t before = tables_state_.types_used.size();
+    for (const auto* list : {&production_state_.ga_upgrades, &production_state_.corruption_upgrades})
         for (const auto& [player, t] : *list) {
             (void)player;
-            if (std::find(types_used_.begin(), types_used_.end(), t) == types_used_.end()) types_used_.push_back(t);
+            if (std::find(tables_state_.types_used.begin(), tables_state_.types_used.end(), t) == tables_state_.types_used.end()) tables_state_.types_used.push_back(t);
         }
-    if (types_used_.size() != before) tables_extend();
+    if (tables_state_.types_used.size() != before) tables_extend();
 }
 
 void TacticalBattle::ga_spawn_upgrades(TacticalMode& mode) {
@@ -803,9 +802,9 @@ void TacticalBattle::ga_spawn_upgrades(TacticalMode& mode) {
     // [port] The object joins the ability system like a produced DUMMY_UPGRADE (add_container), so its automatic
     // abilities apply; it is tracked with the production upgrades (hashed and saved with them).
     // #68: then the per-planet corruption upgrades (set_corruption_upgrades), with no level or ownership test.
-    if (!ga_spawn_ || !abilities_) {  // a battle rebuilt by a save load (its objects come from the save), or no abilities
-        ga_upgrades_.clear();
-        corruption_upgrades_.clear();
+    if (!production_state_.ga_spawn || !abilities_) {  // a battle rebuilt by a save load (its objects come from the save), or no abilities
+        production_state_.ga_upgrades.clear();
+        production_state_.corruption_upgrades.clear();
         return;
     }
     const objects::GameObjectTypes& types = catalog_->types();
@@ -835,17 +834,17 @@ void TacticalBattle::ga_spawn_upgrades(TacticalMode& mode) {
         hg_.upgrade_objs.push_back(BattleHangarState::UpgradeObject{id, h});
         hg_.prod_used = true;
     };
-    for (const auto& [player, t] : ga_upgrades_) {
+    for (const auto& [player, t] : production_state_.ga_upgrades) {
         if (t >= types.size()) continue;
         const auto ti = static_cast<objects::TypeIndex>(t);
         if (!hg_trim(types.get(ti, objects::tags::Previous_Upgrade_Level_Type)).empty()) continue;
         if (owns_level(player, t)) continue;
         spawn(player, t);
     }
-    for (const auto& [player, t] : corruption_upgrades_)
+    for (const auto& [player, t] : production_state_.corruption_upgrades)
         if (t < types.size()) spawn(player, t);
-    ga_upgrades_.clear();
-    corruption_upgrades_.clear();
+    production_state_.ga_upgrades.clear();
+    production_state_.corruption_upgrades.clear();
 }
 
 // #478: the skirmish_upgrade sidebar's inputs (see the header). Presentation only: nothing here is written.
