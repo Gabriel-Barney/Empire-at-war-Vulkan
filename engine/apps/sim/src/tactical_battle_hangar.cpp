@@ -118,7 +118,7 @@ public:
         return player >= 0 && static_cast<size_t>(player) < t.size() ? t[static_cast<size_t>(player)] : 0;
     }
 
-    uint32_t battle_players() const override { return b_->bt_players_; }
+    uint32_t battle_players() const override { return b_->bt_.player_count(); }
     bool allied(int32_t a, int32_t b) const override { return b_->bt_allied(a, b); }
     bool friendly(int32_t a, int32_t b) const override { return b_->combat_ && !b_->combat_->is_enemy(a, b); }
     void units(std::vector<std::pair<objects::ObjectId, bool>>& out) const override {
@@ -370,7 +370,7 @@ void TacticalBattle::hg_setup(TacticalMode& mode) {
     hg_mode_ = &mode;  // the HOLSTER_WEAPON attach of map-load objects runs before l1_setup
     const objects::GameObjectTypes& types = catalog_->types();
     engine_loops_.set_space_idle_movement_speed(catalog_->space_idle_movement_speed());
-    hg_.tech_bonus.assign(bt_players_, 0);
+    hg_.tech_bonus.assign(bt_.player_count(), 0);
     std::vector<th::HangarDesc> descs;
     hangar_desc_.assign(types.size(), -1);
     auto resolve = [&types](std::string_view n) {
@@ -426,7 +426,7 @@ void TacticalBattle::hg_setup(TacticalMode& mode) {
     h.clip = [this](tc::ObjectId id, int32_t anim_type, bool loop, SimRng* rng, uint32_t& finish) {
         if (!hg_mode_) return false;
         const auto oid = static_cast<objects::ObjectId>(id);
-        const uint32_t v = clip_variant(*hg_mode_, oid, anim_type, rng ? rng : services_.tick.rng ? services_.tick.rng : bt_rng_);
+        const uint32_t v = clip_variant(*hg_mode_, oid, anim_type, rng ? rng : services_.tick.rng ? services_.tick.rng : bt_.synced_rng());
         uint32_t frames = 0;
         float fps = 0.0f;
         if (!anim_clip_info(*hg_mode_, oid, anim_type, frames, fps, v) || !(fps > 0.0f)) return false;
@@ -831,7 +831,7 @@ void TacticalBattle::ga_spawn_upgrades(TacticalMode& mode) {
         if (!store.alive(h)) return;
         const objects::ObjectId id = store.id(h);
         const std::vector<tc::ObjectId> none;
-        abilities_->add_container(id, desc_of(t), player, none, frame_, bt_rng_);
+        abilities_->add_container(id, desc_of(t), player, none, frame_, bt_.synced_rng());
         hg_.upgrade_objs.push_back(BattleHangarState::UpgradeObject{id, h});
         hg_.prod_used = true;
     };

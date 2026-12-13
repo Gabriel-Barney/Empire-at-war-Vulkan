@@ -23,7 +23,7 @@ struct TacticalBattleTestAccess {
     // #755: Die on a battle unit between ticks, its events consumed as a script kill's (consume_kill_events)
     static void kill(TacticalBattle& b, TacticalMode& mode, objects::ObjectId id) {
         b.combat_->kill_unit(id, tactical::combat::kNoObject, tactical::combat::kKindNormal, b.frame_);
-        if (b.bt_rng_) b.consume_kill_events(mode, *b.bt_rng_);
+        if (b.bt_.synced_rng()) b.consume_kill_events(mode, *b.bt_.synced_rng());
     }
     // #757: the host of contained record `i` died now at its last transform (its contents turn Pending), as on a jump-out
     static void contents_host_died(TacticalBattle& b, size_t i) {

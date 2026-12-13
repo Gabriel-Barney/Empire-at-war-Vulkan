@@ -209,16 +209,13 @@ void TacticalBattle::remove_retreating(TacticalMode& mode, uint8_t side) {
                                        : std::find(retreat_.land.begin(), retreat_.land.end(), u.id) !=
                                              retreat_.land.end();
             if (listed && rp_held) continue;
-            if (std::find(bt_attrition_ids_.begin(), bt_attrition_ids_.end(), u.id) == bt_attrition_ids_.end()) {
-                bt_attrition_ids_.push_back(u.id);
-                bt_used_ = true;
-            }
+            bt_.add_attrition(u.id);
         }
     }
     for (Unit& u : units_) {
         if (!retreat_side_unit(u, side) || !u.alive || u.retreated) continue;
         // battle host: retreat attrition victims stay to be killed at this tick's combat phase D (§4.9)
-        if (std::find(bt_attrition_ids_.begin(), bt_attrition_ids_.end(), u.id) != bt_attrition_ids_.end()) continue;
+        if (bt_.has_attrition(u.id)) continue;
         // aud1 t05 / TRU1 t06 (legacy docs/re/AUDIO.md §9.6, TRU1_C_RE §2.3): the jump sound plays when the flight releases the unit
         // (rt_flight_tick), not here; without the retreat cinematic nothing flies and no jump sound plays.
         remove_unit(mode, u, RemovalCause::Retreat);
@@ -292,7 +289,7 @@ bool TacticalBattle::rt_begin_flight(TacticalMode& mode, uint8_t side) {
     for (const Unit& u : units_) {
         if (!retreat_side_unit(u, side) || !u.alive || u.retreated || !u.movable || !st.alive(u.h)) continue;
         if (l1_.departing(u.id)) continue;
-        if (std::find(bt_attrition_ids_.begin(), bt_attrition_ids_.end(), u.id) != bt_attrition_ids_.end()) continue;
+        if (bt_.has_attrition(u.id)) continue;
         list.push_back(u.id);
     }
     // Direction (0x49e060): (-1, 0, 0) turned by the marker's pitch and yaw = opposite the marker's facing. [port] No
@@ -354,7 +351,7 @@ bool TacticalBattle::rt_begin_flight(TacticalMode& mode, uint8_t side) {
     std::stable_sort(by_dist.begin(), by_dist.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     for (const auto& e : by_dist) retreat_.flight.list.push_back(e.second);
     retreat_.flight.state = 2;
-    bt_used_ = true;
+    bt_.mark_used();
     return true;
 }
 

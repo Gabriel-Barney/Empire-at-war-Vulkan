@@ -509,8 +509,7 @@ std::vector<objects::ObjectId> TacticalBattle::land_waypoint_append(TacticalMode
         return true;
     };
     const auto host_queued = [this](objects::ObjectId u) {
-        const auto it = std::lower_bound(queues_.begin(), queues_.end(), u, [](const OrderQueue& q, objects::ObjectId v) { return q.id < v; });
-        return it != queues_.end() && it->id == u;
+        return fleet_state_.find_queue(u) != nullptr;
     };
     for (const objects::ObjectId id : ids) {
         const objects::ObjectId mover = attack_mover(id);

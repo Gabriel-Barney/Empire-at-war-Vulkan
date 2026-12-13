@@ -978,7 +978,7 @@ void TacticalBattle::process_death(TacticalMode& mode, const tc::DeathEvent& d, 
         // movement, damage tracking, [the death effects], the container.
         remove_unit(mode, *u, RemovalCause::Death, [&] {
             // battle host: object removal record (death)
-            bt_removals_.push_back({store.owner(u->h), u->type, u->container != kNoContainer ? containers_[u->container].type : u->type, false});
+            bt_.record_removal({store.owner(u->h), u->type, u->container != kNoContainer ? containers_[u->container].type : u->type, false});
             at = store.position(u->h);
             face = store.facing(u->h);
             owner = store.owner(u->h);
@@ -1681,7 +1681,7 @@ cmd::RejectReason TacticalBattle::handle_command(TacticalMode& mode, uint8_t pla
         return R::Unhandled;
     const char* list = (t == T::TacticalSpecialAbility || t == T::TacticalSpecialAbilityWithDummyTarget) ? "users" : "units";
     if (!ev.queued()) {
-        if (!queues_.empty()) clear_queues(owned_ids(mode, player, ev.ids(list)));
+        if (!fleet_state_.orders_empty()) fleet_state_.clear_queues(owned_ids(mode, player, ev.ids(list)));
         return handle_ability(mode, player, ev, rng);
     }
     const std::vector<objects::ObjectId> ids = owned_ids(mode, player, ev.ids(list));
@@ -2046,8 +2046,8 @@ void TacticalBattle::hash(StateHasher& h) const {
             h.u32(c.participant);
         }
     }
-    for (size_t p = 0; p < fleet_cohesion_.size(); ++p)  // [port] fleet cohesion: only tight players (none: as before)
-        if (fleet_cohesion_[p] != 0) {
+    for (size_t p = 0; p < fleet_state_.cohesion.size(); ++p)  // [port] fleet cohesion: only tight players (none: as before)
+        if (fleet_state_.cohesion[p] != 0) {
             h.u8(0x43);
             h.u32(static_cast<uint32_t>(p));
         }
@@ -2093,10 +2093,10 @@ void TacticalBattle::hash(StateHasher& h) const {
 #else
     h.u32(0);  // empty DAMAGE_TRACKING store (same layout without engine/ai)
 #endif
-    if (queue_used_) hash_queues(h);  // [port: Gabriel] order queues (absent until an order was queued)
-    if (fleet_.used()) fleet_.hash(h);  // [port] fleet groups (absent until a group was made; never with the switch off)
+    if (fleet_state_.queue_used) hash_queues(h);  // [port: Gabriel] order queues (absent until an order was queued)
+    if (fleet_state_.groups.used()) fleet_state_.groups.hash(h);  // [port] fleet groups (absent until a group was made; never with the switch off)
     s4_hash(h);                       // S4: garrisons / capture points (absent while none exist)
-    if (bt_used_) bt_hash(h);         // battle host: pad units, HIJACK reserves, lead object, attrition (absent until used)
+    if (bt_.used) bt_hash(h);         // battle host: pad units, HIJACK reserves, lead object, attrition (absent until used)
     if (!fformations_.empty()) {      // fighter formations (absent while none)
         h.u32(static_cast<uint32_t>(fformations_.size()));
         for (const FighterFormationRecord& r : fformations_) {

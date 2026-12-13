@@ -72,14 +72,14 @@
     DERIVED(presence_query_, "query scratch inside one call (imposing_presence)") \
     DERIVED(explosion_query_, "query scratch inside one call (explosion_flinch)") \
     DERIVED(infantry_category_, "lazy lookup of a category bit") \
-    SAVED(queues_, state, hashed) \
-    SAVED(queue_group_, state, hashed) \
-    SAVED(queue_used_, state, hashed) \
-    SAVED(fleet_, chunk, hashed) \
-    REBUILT(fleet_on_, "set by the host that starts the battle, the same on a rebuild") \
+    SAVED(fleet_state_.queues, state, hashed) \
+    SAVED(fleet_state_.queue_group, state, hashed) \
+    SAVED(fleet_state_.queue_used, state, hashed) \
+    SAVED(fleet_state_.groups, chunk, hashed) \
+    REBUILT(fleet_state_.enabled, "set by the host that starts the battle, the same on a rebuild") \
     SAVED(team_attacks_, state, "unhashed: follow-up candidate (#797): team attack orders") \
     SAVED(attack_blocks_, state, hashed) \
-    SAVED(fleet_cohesion_, state, hashed) \
+    SAVED(fleet_state_.cohesion, state, hashed) \
     REBUILT(catalog_, "set by the host that starts the battle, the same on a rebuild") \
     REBUILT(galaxy_, "set by the host that starts the battle, the same on a rebuild") \
     REBUILT(rules_, "set by the host that starts the battle, the same on a rebuild") \
@@ -208,8 +208,8 @@
     REBUILT(have_focus_, "made by the map load in setup(); a save-load rebuild clears the focus (#72 t01)") \
     REBUILT(focus_, "made by the map load in setup(); a save-load rebuild clears the focus (#72 t01)") \
     REBUILT(focus_player_, "made by the map load in setup(); a save-load rebuild clears the focus (#72 t01)") \
-    SAVED(bt_markers_, state, "unhashed: follow-up candidate (#797): owned MARKER objects") \
-    REBUILT(bt_players_, "made by setup() from the battle inputs, the same on a rebuild") \
+    SAVED(bt_.markers, state, "unhashed: follow-up candidate (#797): owned MARKER objects") \
+    REBUILT(bt_.players, "made by setup() from the battle inputs, the same on a rebuild") \
     DERIVED(map_unit_ai_stamps_, "#414: scratch of the map load (UNIT_AI vf7 Attach stamps), consumed by BattleAi::fill and cleared by read_part(State)") \
     REBUILT(pads_.records, "set by the host that starts the battle, the same on a rebuild; relinked in the load finalize step") \
     REBUILT(pads_.restore, "set by the host: on for a new battle, off for a rebuild; read only by setup()") \
@@ -218,29 +218,29 @@
     DERIVED(economy_.income, "per-type cache (filled from type data on first use)") \
     DERIVED(economy_.frame_income, "#725: this frame's income-stream pay per player, zeroed and refilled by sk_income every frame") \
     DERIVED(economy_.bounties, "#574: per-type Bounty_On_Faction cache (filled from type data on first use)") \
-    SAVED(bt_removals_, state, "unhashed: follow-up candidate (#797): removal records the battle end reads (unit_losses, object_removed)") \
-    SAVED(bt_landing_, state, "unhashed: follow-up candidate (#797): landing points") \
-    SAVED(bt_shields_, state, "unhashed: follow-up candidate (#797): stamped shield objects") \
+    SAVED(bt_.removals, state, "unhashed: follow-up candidate (#797): removal records the battle end reads (unit_losses, object_removed)") \
+    SAVED(bt_.landing, state, "unhashed: follow-up candidate (#797): landing points") \
+    SAVED(bt_.shields, state, "unhashed: follow-up candidate (#797): stamped shield objects") \
     REBUILT(credits_get_, "host callback, registered again on a rebuild") \
     REBUILT(credits_add_, "host callback, registered again on a rebuild") \
     REBUILT(credits_add_notify_, "host callback, registered again on a rebuild") \
     REBUILT(arrival_hold_, "host callback, registered again on a rebuild") \
     REBUILT(scoring_death_, "host callback, registered again on a rebuild") \
     REBUILT(before_map_load_, "host callback, registered again on a rebuild")     REBUILT(upgrade_track_, "host callback, registered again on a rebuild (CampaignBattles, #459)") \
-    REBUILT(bt_rng_, "set by the host that starts the battle, the same on a rebuild") \
-    SAVED(bt_attrition_ids_, state, "unhashed: follow-up candidate (#797): attrition units") \
-    SAVED(bt_attrition_kills_, state, hashed) \
-    SAVED(bt_lead_, state, hashed) \
-    SAVED(bt_lead_participant_, state, "unhashed: follow-up candidate (#797): the lead object participant") \
-    SAVED(bt_raid_, state, hashed) \
-    SAVED(bt_sw_killed_, state, hashed) \
-    SAVED(bt_used_, state, hashed) \
-    SAVED(bt_have_ds_, state, "unhashed: follow-up candidate (#797): DEATH_STAR_POSITION marker found") \
-    REBUILT(bt_secondary_type_, "#1239: made by the map load in setup(); read only by the story at a fresh battle start") \
+    REBUILT(bt_.rng, "set by the host that starts the battle, the same on a rebuild") \
+    SAVED(bt_.attrition_ids, state, "unhashed: follow-up candidate (#797): attrition units") \
+    SAVED(bt_.attrition_kills, state, hashed) \
+    SAVED(bt_.lead, state, hashed) \
+    SAVED(bt_.lead_participant, state, "unhashed: follow-up candidate (#797): the lead object participant") \
+    SAVED(bt_.raid, state, hashed) \
+    SAVED(bt_.sw_killed, state, hashed) \
+    SAVED(bt_.used, state, hashed) \
+    SAVED(bt_.have_ds, state, "unhashed: follow-up candidate (#797): DEATH_STAR_POSITION marker found") \
+    REBUILT(bt_.secondary_type, "#1239: made by the map load in setup(); read only by the story at a fresh battle start") \
     DERIVED(hg_spawn_off_, "scratch inside one call or tick") \
-    REBUILT(bt_team_swap_, "made by the map load in setup(), the same on a rebuild") \
-    SAVED(bt_ds_pos_, state, "unhashed: follow-up candidate (#797): the DEATH_STAR_POSITION point") \
-    SAVED(bt_ramps_, state, hashed) \
+    REBUILT(bt_.team_swap, "made by the map load in setup(), the same on a rebuild") \
+    SAVED(bt_.ds_pos, state, "unhashed: follow-up candidate (#797): the DEATH_STAR_POSITION point") \
+    SAVED(bt_.ramps, state, hashed) \
     DERIVED(oi_anim_plays_, "scratch inside one call or tick") \
     SAVED(oi_respawns_, state, hashed) \
     SAVED(oi_global_frame_, state, "unhashed: a copy of the host's hashed global frame, set again at each tick start") \

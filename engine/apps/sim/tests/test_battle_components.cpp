@@ -13,6 +13,8 @@
 #include "alamo/sim/battle_l1.hpp"
 #include "alamo/sim/battle_pads.hpp"
 #include "alamo/sim/battle_weather.hpp"
+#include "alamo/sim/battle_host.hpp"
+#include "alamo/sim/battle_fleet.hpp"
 #include "alamo/test/support.hpp"
 
 namespace {
@@ -199,6 +201,42 @@ void weather_state() {
     CHECK(!weather.needs_start());
 }
 
+void battle_host() {
+    alamo::sim::BattleHostState host;
+    CHECK(!host.used && !host.has_attrition(2));
+    host.add_attrition(2);
+    host.add_attrition(1);
+    host.add_attrition(2);
+    CHECK(host.used && host.has_attrition(1) && host.attrition_ids.size() == 2);
+    CHECK(host.attrition_ids.front() == 2);
+    host.add_ramp(4, 0.5f);
+    host.add_ramp(2, 0.25f);
+    CHECK(host.ramps.size() == 2 && host.ramps.front().id == 2);
+    alamo::sim::BattleHostState lead;
+    lead.register_lead(8, 1);
+    CHECK(lead.used && lead.lead_object() == 8 && lead.lead_participant == 1);
+    host.record_removal({2, 3, 4, true});
+    CHECK(host.removal_records().size() == 1 && host.removal_records().front().survived);
+}
+
+void fleet_orders() {
+    alamo::sim::BattleFleet fleet;
+    CHECK(!fleet.tight(1));
+    fleet.set_cohesion(1, true);
+    fleet.set_cohesion(8, true);
+    CHECK(fleet.tight(1) && !fleet.tight(8));
+    CHECK(fleet.orders_empty() && !fleet.queue_used);
+    const alamo::objects::ObjectId ids[] = {9, 4, 2};
+    const auto now = fleet.enqueue(ids, {}, [](auto id) { return id != 4; });
+    CHECK(now.size() == 1 && now.front() == 4);
+    CHECK(fleet.queue_used && !fleet.find_queue(4));
+    CHECK(fleet.enqueue(ids, {}, [](auto) { return false; }).size() == 1);
+    const auto* queue = fleet.find_queue(9);
+    CHECK(queue && queue->orders.size() == 2 && queue->orders.front().group == 1 && queue->orders.back().group == 2);
+    fleet.clear_queues(ids);
+    CHECK(fleet.orders_empty() && fleet.queue_used);
+}
+
 }  // namespace
 
 int main() {
@@ -213,5 +251,7 @@ int main() {
     l1_state();
     pad_state();
     weather_state();
+    battle_host();
+    fleet_orders();
     return alamo::test::report("alamo_sim_battle_component_tests");
 }

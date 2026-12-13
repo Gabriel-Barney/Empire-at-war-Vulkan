@@ -288,7 +288,7 @@ void TacticalBattle::build_service_graph() {
     g.add("income", bit(cStore) | bit(cState), bit(cHost), [this] { sk_income(*services_.tick.mode); });
     // skirmish start-force re-delivery (SKIRMISH_SETUP §2.4): the garrison timer, the land pool / space pending list
     g.add("skirmish_redelivery", kAll, kAll, [this] { sk_garrison_tick(); });
-    // battle host: base-shield secondary occupants follow the live shields (land): the passability grid, bt_shields_
+    // battle host: base-shield secondary occupants follow the live shields (land): the passability grid, bt_.shields
     g.add("shield_stamps", bit(cStore) | bit(cCombat), bit(cMovement) | bit(cState), [this] { bt_shield_stamps(*services_.tick.mode); });
     // DAMAGE_TRACKING service step: the store's decay and each unit's next service frame
     g.add("damage_tracking", bit(cState), bit(cDamage) | bit(cState), [this] { service_damage_tracking(); });
