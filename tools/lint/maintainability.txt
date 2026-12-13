@@ -18,7 +18,7 @@ lines engine/apps/sim/src/campaign_battles.cpp 2144
 lines engine/apps/sim/src/story_session.cpp 3656
 lines engine/apps/sim/src/tactical_battle.cpp 2476
 lines engine/apps/sim/src/tactical_battle_bt.cpp 3374
-lines engine/apps/sim/src/tactical_battle_part2.cpp 3013
+lines engine/apps/sim/src/tactical_battle_part2.cpp 2767
 lines engine/apps/sim/src/tactical_battle_part3.cpp 2209
 lines engine/galactic/include/alamo/galactic/campaign.hpp 1778
 lines engine/galactic/src/campaign.cpp 2816
