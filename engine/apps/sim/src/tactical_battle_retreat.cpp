@@ -19,7 +19,7 @@ constexpr float kSortDistance = 10000.0f;
 }  // namespace
 
 RetreatRules TacticalBattle::retreat_rules() const {
-    return {req_.info.defender, req_.info.attacker, frame_, retreat_allowed_frame_, finished_, vm_declared_};
+    return {req_.info.defender, req_.info.attacker, frame_, retreat_allowed_frame_, finished_, victory_.declared};
 }
 
 bool TacticalBattle::retreat_prevented(int32_t player) const {

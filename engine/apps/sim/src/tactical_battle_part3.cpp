@@ -993,7 +993,7 @@ void TacticalBattle::process_death(TacticalMode& mode, const tc::DeathEvent& d, 
             // not reach the death handler
             if (!silent) pay_kill_bounty(mode, *u, killer);
             if (!silent) store.set_health(u->h, 0.0f);  // storyb t17 (STORYB_T17 §3.1 [H]): Die sets health 0 before the kill
-            vm_deaths_.push_back(u->id);  // the victory monitor sees this tick's deaths in this order
+            victory_.deaths.push_back(u->id);  // the victory monitor sees this tick's deaths in this order
             motion = death_motion(*u);    // #357: the clone's V and orientation, before the mover goes
         }, [&] { death_effects(mode, *u, d, rng, silent, at, face, owner, motion); });
     }
@@ -2013,18 +2013,18 @@ void TacticalBattle::hash(StateHasher& h) const {
         h.u32(static_cast<uint32_t>(g.types.size()));
         for (const uint32_t t : g.types) h.u32(t);
     }
-    if (vm_cp_armed_) {  // the domination timer (absent while not armed)
-        h.i32(vm_cp_timer_);
-        h.i32(vm_cp_player_);
+    if (victory_.cp_armed) {  // the domination timer (absent while not armed)
+        h.i32(victory_.cp_timer);
+        h.i32(victory_.cp_player);
     }
-    if (vm_declared_ || vm_hold_ != 0 || !vm_queue_.empty()) {  // the victory monitor (absent while idle)
-        h.boolean(vm_declared_);
-        h.u8(vm_decl_.type);
-        h.i32(vm_decl_.player);
-        h.i32(vm_countdown_);
-        h.i32(vm_hold_);
-        h.u32(static_cast<uint32_t>(vm_queue_.size()));
-        for (const auto& [type, player] : vm_queue_) {
+    if (victory_.declared || victory_.hold != 0 || !victory_.queue.empty()) {  // the victory monitor (absent while idle)
+        h.boolean(victory_.declared);
+        h.u8(victory_.declaration.type);
+        h.i32(victory_.declaration.player);
+        h.i32(victory_.countdown);
+        h.i32(victory_.hold);
+        h.u32(static_cast<uint32_t>(victory_.queue.size()));
+        for (const auto& [type, player] : victory_.queue) {
             h.u8(type);
             h.i32(player);
         }
