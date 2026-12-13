@@ -173,9 +173,9 @@ void TacticalBattle::retreat_policy() {
 }
 
 bool TacticalBattle::retreat_flight(uint8_t side, bool starting) {
-    if (!starting) return !rt_flight_tick(*tick_.mode);
-    bt_retreat_attrition(side, *tick_.rng);  // vf12 before jump-out, once
-    return rt_begin_flight(*tick_.mode, side);
+    if (!starting) return !rt_flight_tick(*services_.tick.mode);
+    bt_retreat_attrition(side, *services_.tick.rng);  // vf12 before jump-out, once
+    return rt_begin_flight(*services_.tick.mode, side);
 }
 
 void TacticalBattle::remove_retreating(TacticalMode& mode, uint8_t side) {

@@ -52,12 +52,12 @@
     SAVED(retreat_.flight.dir, state, "unhashed: the jump-out CRC excludes the marker direction") \
     SAVED(retreat_.flight.list, state, hashed) \
     SAVED(retreat_.land, state, hashed) \
-    SAVED(sp_spawners_, state, hashed) \
-    SAVED(sp_debris_, state, hashed) \
-    SAVED(sp_scanned_, state, hashed) \
-    SAVED(sp_indigenous_, state, hashed) \
-    SAVED(sp_homes_, state, hashed) \
-    SAVED(sp_used_, state, hashed) \
+    SAVED(spawners_.sources, state, hashed) \
+    SAVED(spawners_.debris, state, hashed) \
+    SAVED(spawners_.scanned, state, hashed) \
+    SAVED(spawners_.indigenous, state, hashed) \
+    SAVED(spawners_.homes, state, hashed) \
+    SAVED(spawners_.used, state, hashed) \
     DERIVED(adopt_kind_, "per-type cache (filled from type data on first use)") \
     DERIVED(deploy_script_, "scratch inside one call or tick") \
     REBUILT(script_locks_, "host callback, registered again on a rebuild (story / AI VMs)") \
@@ -94,11 +94,11 @@
     REBUILT(tables_build_, "made by setup() from the battle inputs, the same on a rebuild") \
     REBUILT(engagement_, "ref6 t02: the battle's EngagementQueries; setup() sets its mode pointer") \
     SAVED(movement_, part, hashed) \
-    DERIVED(clr_types_, "per-type cache (filled from type data on first use)") \
-    DERIVED(clr_known_, "per-type cache (filled from type data on first use)") \
-    DERIVED(avoid_members_, "the SPACE_AVOIDANCE members of this tick") \
-    DERIVED(avoid_grid_, "the grid over avoid_members_, built with them") \
-    DERIVED(avoid_type_, "per-type cache (filled from type data on first use)") \
+    DERIVED(avoidance_.clearance, "per-type cache (filled from type data on first use)") \
+    DERIVED(avoidance_.known, "per-type cache (filled from type data on first use)") \
+    DERIVED(avoidance_.members, "the SPACE_AVOIDANCE members of this tick") \
+    DERIVED(avoidance_.grid, "the grid over avoidance_.members, built with them") \
+    DERIVED(avoidance_.types, "per-type cache (filled from type data on first use)") \
     SAVED(combat_, part, hashed) \
     SAVED(abilities_, part, hashed) \
     REBUILT(hooks_, "made by setup() from the battle inputs, the same on a rebuild") \
@@ -125,12 +125,12 @@
     REBUILT(next_listener_token_, "host callback, registered again on a rebuild") \
     DERIVED(pad_build_sfx_, "scratch inside one call or tick") \
     SAVED(garrison_, part, hashed) \
-    SAVED(captures_, part, hashed) \
-    SAVED(cashes_, part, hashed) \
-    SAVED(s4_used_, state, hashed) \
-    REBUILT(s4_store_, "the battle mode pointer, set again by setup / the first tick") \
-    DERIVED(s4_capture_influence_, "per-type cache (filled from type data on first use)") \
-    DERIVED(sp_type_max_speed_, "per-type cache (filled from type data on first use)") \
+    SAVED(capture_.points, part, hashed) \
+    SAVED(capture_.cash, part, hashed) \
+    SAVED(capture_.used, state, hashed) \
+    REBUILT(capture_.store, "the battle mode pointer, set again by setup / the first tick") \
+    DERIVED(capture_.influence, "per-type cache (filled from type data on first use)") \
+    DERIVED(spawners_.type_max_speed, "per-type cache (filled from type data on first use)") \
     SAVED(anchor_, state, "unhashed: follow-up candidate (#797): the sides' entry anchors") \
     SAVED(facing_, state, "unhashed: follow-up candidate (#797): the sides' entry facings") \
     SAVED(drop_facing_, state, "unhashed: follow-up candidate (#797): the sides' entry-facing records (drop_yaw)") \
@@ -172,9 +172,9 @@
     REBUILT(l1_k_, "set by the host that starts the battle, the same on a rebuild") \
     SAVED(l1_in_asteroid_, state, hashed) \
     DERIVED(oi_crush_, "scratch inside one call or tick") \
-    DERIVED(hero_clash_hits_, "scratch inside one call or tick") \
-    SAVED(hero_clash_, part, hashed) \
-    REBUILT(hero_clash_data_, "set by the host that starts the battle, the same on a rebuild") \
+    DERIVED(clash_.hits, "scratch inside one call or tick") \
+    SAVED(clash_.manager, part, hashed) \
+    REBUILT(clash_.data, "set by the host that starts the battle, the same on a rebuild") \
     SAVED(l1_weather_, part, hashed) \
     REBUILT(l1_weather_data_, "set by the host that starts the battle, the same on a rebuild") \
     SAVED(l1_weather_started_, state, "unhashed: follow-up candidate (#797): weather started flag") \
@@ -215,9 +215,9 @@
     REBUILT(pad_restore_, "set by the host: on for a new battle, off for a rebuild; read only by setup()") \
     REBUILT(pad_start_types_, "#916: setup() takes it from the planet's records; a rebuild gets the saved battle's list from the host (battles chunk v6)") \
     DERIVED(map_preplaced_, "#334 t03: scratch of the map load, consumed and cleared by setup's bt_pad_restore") \
-    DERIVED(sk_income_, "per-type cache (filled from type data on first use)") \
-    DERIVED(sk_frame_income_, "#725: this frame's income-stream pay per player, zeroed and refilled by sk_income every frame") \
-    DERIVED(bounty_defs_, "#574: per-type Bounty_On_Faction cache (filled from type data on first use)") \
+    DERIVED(economy_.income, "per-type cache (filled from type data on first use)") \
+    DERIVED(economy_.frame_income, "#725: this frame's income-stream pay per player, zeroed and refilled by sk_income every frame") \
+    DERIVED(economy_.bounties, "#574: per-type Bounty_On_Faction cache (filled from type data on first use)") \
     SAVED(bt_removals_, state, "unhashed: follow-up candidate (#797): removal records the battle end reads (unit_losses, object_removed)") \
     SAVED(bt_landing_, state, "unhashed: follow-up candidate (#797): landing points") \
     SAVED(bt_shields_, state, "unhashed: follow-up candidate (#797): stamped shield objects") \
@@ -264,19 +264,19 @@
     REBUILT(ga_upgrades_, "set by the host that starts the battle, the same on a rebuild (a rebuild keeps the saved objects)") \
     REBUILT(ga_spawn_, "set by the host: on for a new battle, off for a rebuild; read only by setup()") \
     REBUILT(corruption_upgrades_, "#68: set by the host that starts the battle, the same on a rebuild (spawned only with ga_spawn_)") \
-    REBUILT(absent_upgrades_, "#542: set by the host that starts the battle, the same on a rebuild (bounty holders, no objects)") \
+    REBUILT(economy_.absent_upgrades, "#542: set by the host that starts the battle, the same on a rebuild (bounty holders, no objects)") \
     SAVED(hangars_, part, hashed) \
     REBUILT(hangar_desc_, "made by setup() from the battle inputs, the same on a rebuild") \
     REBUILT(hg_land_bones_, "made by setup() from the battle inputs, the same on a rebuild") \
     REBUILT(hg_host_, "#822: the hangar_rules() host adapter, made by the constructor") \
     SAVED(engine_loops_, part, "unhashed: follow-up candidate (#797): engine loop / holster state") \
-    DERIVED(tick_, "the tick context; read_part resumes it (resume_tick_context)") \
-    DERIVED(svc_graph_, "built on the first tick") \
-    DERIVED(svc_owner_, "built on the first tick") \
-    REBUILT(svc_mode_, "set by the host that starts the battle, the same on a rebuild") \
-    REBUILT(svc_parallel_min_, "set by the host that starts the battle, the same on a rebuild") \
-    REBUILT(svc_streams_, "set by the host that starts the battle, the same on a rebuild") \
-    DERIVED(svc_check_, "made with the graph")
+    DERIVED(services_.tick, "the tick context; read_part resumes it (resume_tick_context)") \
+    DERIVED(services_.graph, "built on the first tick") \
+    DERIVED(services_.owner, "built on the first tick") \
+    REBUILT(services_.mode, "set by the host that starts the battle, the same on a rebuild") \
+    REBUILT(services_.parallel_min, "set by the host that starts the battle, the same on a rebuild") \
+    REBUILT(services_.streams, "set by the host that starts the battle, the same on a rebuild") \
+    DERIVED(services_.checker, "made with the graph")
 
 #ifdef ALAMO_SIM_HAVE_ANIM
 #define ALAMO_TACTICAL_BATTLE_LEDGER_ANIM(SAVED, REBUILT, DERIVED) DERIVED(own_clone_models_, "made on first use")

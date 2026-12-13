@@ -79,28 +79,28 @@ void TacticalBattle::sp_tick(TacticalMode& mode, SimRng& rng) {
     // 1. New objects (ascending id): a spawner joins the global list (vf7) with its spawned list empty and its next spawn
     //    frame = now (vf9); a debris piece draws its lifetime and gets its attached particle (vf9 0x62aca0).
     std::vector<objects::ObjectHandle> fresh;
-    objects::ObjectId top = sp_scanned_;
+    objects::ObjectId top = spawners_.scanned;
     for (const objects::ObjectHandle h : st.all_objects()) {
         if (!st.alive(h)) continue;
         const objects::ObjectId id = st.id(h);
-        if (id <= sp_scanned_) continue;
+        if (id <= spawners_.scanned) continue;
         top = std::max(top, id);
         if (st.has_behavior(h, kSpawnerBehavior) || st.has_behavior(h, kDebrisBehavior) || st.has_behavior(h, kIndigenousBehavior))
             fresh.push_back(h);
     }
-    const bool first_scan = sp_scanned_ == 0;
-    sp_scanned_ = top;
+    const bool first_scan = spawners_.scanned == 0;
+    spawners_.scanned = top;
     std::sort(fresh.begin(), fresh.end(), [&st](objects::ObjectHandle a, objects::ObjectHandle b) { return st.id(a) < st.id(b); });
     const uint32_t mf = st.mode_frame();
     for (const objects::ObjectHandle h : fresh) {
-        if (st.has_behavior(h, kIndigenousBehavior)) sp_indigenous_.push_back(st.id(h));  // tru2 t01 (ascending id)
+        if (st.has_behavior(h, kIndigenousBehavior)) spawners_.indigenous.push_back(st.id(h));  // tru2 t01 (ascending id)
         if (!st.has_behavior(h, kSpawnerBehavior) && !st.has_behavior(h, kDebrisBehavior)) continue;
-        sp_used_ = true;
+        spawners_.used = true;
         if (st.has_behavior(h, kSpawnerBehavior)) {
             IndigenousSpawner s;
             s.id = st.id(h);
             s.next = mf;
-            sp_spawners_.push_back(std::move(s));
+            spawners_.sources.push_back(std::move(s));
         }
         if (st.has_behavior(h, kDebrisBehavior)) {
             const objects::TypeIndex t = st.type(h);
@@ -121,27 +121,27 @@ void TacticalBattle::sp_tick(TacticalMode& mode, SimRng& rng) {
             const Vec3 f = st.facing(h);
             d.yaw = f.x == 0.0f && f.y == 0.0f ? 0.0f : dmath::atan2(f.y, f.x) * (180.0f / dmath::kPiF);
             d.pitch = dmath::atan2(f.z, dmath::sqrt(f.x * f.x + f.y * f.y)) * (180.0f / dmath::kPiF);
-            sp_debris_.push_back(d);
+            spawners_.debris.push_back(d);
         }
     }
     // 2. Removals: a gone spawner leaves the list (vf15); a gone spawned object leaves its spawner's list (vf16).
-    std::erase_if(sp_spawners_, [&st](const IndigenousSpawner& s) { return !st.alive(st.find(s.id)); });
-    for (IndigenousSpawner& s : sp_spawners_)
+    std::erase_if(spawners_.sources, [&st](const IndigenousSpawner& s) { return !st.alive(st.find(s.id)); });
+    for (IndigenousSpawner& s : spawners_.sources)
         std::erase_if(s.spawned, [&st](objects::ObjectId id) { return !st.alive(st.find(id)); });
-    std::erase_if(sp_indigenous_, [&st](objects::ObjectId id) { return !st.alive(st.find(id)); });  // tru2 t01
-    std::erase_if(sp_homes_, [&st](const IndigenousHome& e) { return !st.alive(st.find(e.id)); });
+    std::erase_if(spawners_.indigenous, [&st](objects::ObjectId id) { return !st.alive(st.find(id)); });  // tru2 t01
+    std::erase_if(spawners_.homes, [&st](const IndigenousHome& e) { return !st.alive(st.find(e.id)); });
     // mcx6 SET_PLANET_SPAWN (0x4b71c0 at the battle start, after the map's objects): the battle planet's spawn map, once.
-    if (first_scan && !sp_spawners_.empty()) sp_planet_spawn(mode, rng);
+    if (first_scan && !spawners_.sources.empty()) sp_planet_spawn(mode, rng);
     // 3. DEBRIS services (every frame, 0x62ad30): move, turn, expire.
-    for (size_t i = 0; i < sp_debris_.size();) {
-        DebrisPiece& d = sp_debris_[i];
+    for (size_t i = 0; i < spawners_.debris.size();) {
+        DebrisPiece& d = spawners_.debris[i];
         const objects::ObjectHandle h = st.find(d.id);
         if (!st.alive(h)) {
             if (d.particle != objects::kNoObjectId) {
                 const objects::ObjectHandle ph = st.find(d.particle);
                 if (st.alive(ph)) st.destroy(ph);
             }
-            sp_debris_.erase(sp_debris_.begin() + static_cast<std::ptrdiff_t>(i));
+            spawners_.debris.erase(spawners_.debris.begin() + static_cast<std::ptrdiff_t>(i));
             continue;
         }
         const uint32_t bi = st.behavior_index(h, kDebrisBehavior);
@@ -167,15 +167,15 @@ void TacticalBattle::sp_tick(TacticalMode& mode, SimRng& rng) {
         }
         if (types.get(t, objects::tags::Debris_Max_Lifetime_Seconds) > 0 && d.expiry != 0 && d.expiry <= mf) {
             const DebrisPiece gone = d;
-            sp_debris_.erase(sp_debris_.begin() + static_cast<std::ptrdiff_t>(i));
+            spawners_.debris.erase(spawners_.debris.begin() + static_cast<std::ptrdiff_t>(i));
             sp_debris_expire(mode, rng, gone);
             continue;
         }
         ++i;
     }
     // 4. SPAWN_INDIGENOUS_UNITS services on the store's interval-30 schedule, global list order.
-    for (size_t i = 0; i < sp_spawners_.size(); ++i) {
-        const objects::ObjectHandle h = st.find(sp_spawners_[i].id);
+    for (size_t i = 0; i < spawners_.sources.size(); ++i) {
+        const objects::ObjectHandle h = st.find(spawners_.sources[i].id);
         if (!st.alive(h)) continue;
         const uint32_t bi = st.behavior_index(h, kSpawnerBehavior);
         if (bi == objects::kNone || !st.behavior_enabled(h, bi) || st.behavior_next_service(h, bi) > mf) continue;
@@ -191,8 +191,8 @@ void TacticalBattle::sp_wander(TacticalMode& mode, SimRng& rng) {
     // re-caches it: 30, or 1 while burning (vf +0x28 0x621840).
     objects::ObjectStore& st = mode.primary();
     const uint32_t mf = st.mode_frame();
-    for (size_t i = 0; i < sp_indigenous_.size(); ++i) {  // by index: a burning unit's damage may end it
-        const objects::ObjectHandle h = st.find(sp_indigenous_[i]);
+    for (size_t i = 0; i < spawners_.indigenous.size(); ++i) {  // by index: a burning unit's damage may end it
+        const objects::ObjectHandle h = st.find(spawners_.indigenous[i]);
         if (!st.alive(h)) continue;
         const uint32_t bi = st.behavior_index(h, kIndigenousBehavior);
         if (bi == objects::kNone || !st.behavior_enabled(h, bi) || st.behavior_next_service(h, bi) > mf) continue;
@@ -258,9 +258,9 @@ void TacticalBattle::sp_wander_one(TacticalMode& mode, SimRng& rng, objects::Obj
     const float hx = (mx[0] - mn[0]) * 0.5f, hy = (mx[1] - mn[1]) * 0.5f;
     if (cx == 0.0f && cy == 0.0f && hx == 0.0f && hy == 0.0f) return;
     Vec3 to{};
-    const auto home = std::lower_bound(sp_homes_.begin(), sp_homes_.end(), id,
+    const auto home = std::lower_bound(spawners_.homes.begin(), spawners_.homes.end(), id,
                                        [](const IndigenousHome& e, objects::ObjectId k) { return e.id < k; });
-    const bool leashed = home != sp_homes_.end() && home->id == id && home->leash > 0.0f &&
+    const bool leashed = home != spawners_.homes.end() && home->id == id && home->leash > 0.0f &&
                          (home->home.x != -1.0f || home->home.y != -1.0f || home->home.z != -1.0f);
     if (leashed) {  // a point of the disc of radius D around home
         const float d = home->leash;
@@ -318,7 +318,7 @@ void TacticalBattle::sp_debris_expire(TacticalMode& mode, SimRng& rng, const Deb
 
 void TacticalBattle::sp_activate(const TacticalMode& mode, SimRng& rng, size_t index) {
     const objects::ObjectStore& st = mode.primary();
-    sp_rebalance(mode, rng, st.type(st.find(sp_spawners_[index].id)), -1.0f, false);
+    sp_rebalance(mode, rng, st.type(st.find(spawners_.sources[index].id)), -1.0f, false);
 }
 
 uint32_t TacticalBattle::sp_rebalance(const TacticalMode& mode, SimRng& rng, objects::TypeIndex type, float chance, bool include_off) {
@@ -329,15 +329,15 @@ uint32_t TacticalBattle::sp_rebalance(const TacticalMode& mode, SimRng& rng, obj
     const objects::ObjectStore& st = mode.primary();
     const objects::GameObjectTypes& types = catalog_->types();
     std::vector<size_t> undecided, active;
-    for (size_t i = 0; i < sp_spawners_.size(); ++i) {
-        const objects::ObjectHandle h = st.find(sp_spawners_[i].id);
+    for (size_t i = 0; i < spawners_.sources.size(); ++i) {
+        const objects::ObjectHandle h = st.find(spawners_.sources[i].id);
         if (!st.alive(h) || st.type(h) != type) continue;
-        if (sp_spawners_[i].state == -1) {
-            sp_spawners_[i].state = 0;
+        if (spawners_.sources[i].state == -1) {
+            spawners_.sources[i].state = 0;
             undecided.push_back(i);
-        } else if (sp_spawners_[i].state == 0 && include_off) {
+        } else if (spawners_.sources[i].state == 0 && include_off) {
             undecided.push_back(i);
-        } else if (sp_spawners_[i].state == 1) {
+        } else if (spawners_.sources[i].state == 1) {
             active.push_back(i);
         }
     }
@@ -351,7 +351,7 @@ uint32_t TacticalBattle::sp_rebalance(const TacticalMode& mode, SimRng& rng, obj
     const int8_t to = target > have ? int8_t{1} : int8_t{0};
     for (int32_t k = std::abs(target - have); k > 0 && !pool.empty(); --k) {
         const int32_t pick = rng.range_int(0, static_cast<int32_t>(pool.size()) - 1);
-        sp_spawners_[pool[static_cast<size_t>(pick)]].state = to;
+        spawners_.sources[pool[static_cast<size_t>(pick)]].state = to;
         pool.erase(pool.begin() + pick);
     }
     return static_cast<uint32_t>(n);
@@ -378,27 +378,27 @@ void TacticalBattle::sp_service(TacticalMode& mode, SimRng& rng, size_t index) {
     // 0x531760 (TRU1_C_RE §1.2).
     objects::ObjectStore& st = mode.primary();
     const objects::GameObjectTypes& types = catalog_->types();
-    const objects::ObjectHandle sh = st.find(sp_spawners_[index].id);
+    const objects::ObjectHandle sh = st.find(spawners_.sources[index].id);
     const objects::TypeIndex t = st.type(sh);
-    if (sp_spawners_[index].state == -1) sp_activate(mode, rng, index);
+    if (spawners_.sources[index].state == -1) sp_activate(mode, rng, index);
     const uint32_t mf = st.mode_frame();
-    if (sp_spawners_[index].state != 1 || mf < sp_spawners_[index].next) return;
+    if (spawners_.sources[index].state != 1 || mf < spawners_.sources[index].next) return;
     const int32_t quantity = types.get(t, objects::tags::Spawned_Indigenous_Units_Quantity);
     const int32_t spawner_owner = st.owner(sh);
     if (!types.get(t, objects::tags::Spawn_Indigenous_Units_In_Packs)) {
-        const auto have = static_cast<int32_t>(sp_spawners_[index].spawned.size());
+        const auto have = static_cast<int32_t>(spawners_.sources[index].spawned.size());
         if (quantity <= have) return;  // full: the next spawn frame stays
         for (int32_t k = quantity - have; k > 0; --k) {
             const objects::ObjectHandle u = sp_spawn_one(mode, rng, sh, nullptr);
             if (!st.alive(u)) continue;
             const int32_t owner = sp_corrupt_owner(st.type(u), spawner_owner);  // mcx4 t05
             if (owner != spawner_owner) st.set_owner(u, owner);
-            sp_spawners_[index].spawned.push_back(st.id(u));
+            spawners_.sources[index].spawned.push_back(st.id(u));
             // a map unit is a battle unit, of any owner (bt_map_load, #334 t01)
             (void)bt_adopt_built(mode, u, owner, 1.0f, &rng, true);
         }
     } else {
-        if (!sp_spawners_[index].spawned.empty()) return;  // a pack respawns only when it is all gone
+        if (!spawners_.sources[index].spawned.empty()) return;  // a pack respawns only when it is all gone
         std::vector<objects::ObjectHandle> members;
         const objects::ObjectHandle first = sp_spawn_one(mode, rng, sh, nullptr);
         if (st.alive(first)) {
@@ -465,7 +465,7 @@ void TacticalBattle::sp_service(TacticalMode& mode, SimRng& rng, size_t index) {
             for (size_t i = 0; i < members.size(); ++i) {
                 const objects::ObjectHandle u = members[i];
                 if (owner != spawner_owner) st.set_owner(u, owner);
-                sp_spawners_[index].spawned.push_back(st.id(u));
+                spawners_.sources[index].spawned.push_back(st.id(u));
                 (void)bt_adopt_built(mode, u, owner, 1.0f, &rng, true, team_of[i]);  // #334 t01: any owner
             }
             // #114 (CU8K_T02_T06_RE §1.3, §3 row SpawnIndigenousUnits 0x5320d4 [H trace]): each container registers itself
@@ -475,7 +475,7 @@ void TacticalBattle::sp_service(TacticalMode& mode, SimRng& rng, size_t index) {
             for (const PackTeam& pt : teams) mv_register_land_team(mode, pt.ci, team_obj, pt.members);
         }
     }
-    sp_spawners_[index].next = mf + static_cast<uint32_t>(frames_trunc(30.0f * std::max(0.0f, types.get(t, objects::tags::Spawned_Indigenous_Units_Delay_Seconds))));
+    spawners_.sources[index].next = mf + static_cast<uint32_t>(frames_trunc(30.0f * std::max(0.0f, types.get(t, objects::tags::Spawned_Indigenous_Units_Delay_Seconds))));
 }
 
 int32_t TacticalBattle::sp_corrupt_owner(objects::TypeIndex unit_type, int32_t owner) const {
@@ -532,9 +532,9 @@ objects::ObjectHandle TacticalBattle::sp_spawn_one(TacticalMode& mode, SimRng& r
                 e.id = st.id(h);
                 e.home = st.position(spawner);
                 e.leash = static_cast<float>(types.get(t, objects::tags::Max_Distance_From_Spawner));
-                const auto at = std::lower_bound(sp_homes_.begin(), sp_homes_.end(), e.id,
+                const auto at = std::lower_bound(spawners_.homes.begin(), spawners_.homes.end(), e.id,
                                                  [](const IndigenousHome& x, objects::ObjectId k) { return x.id < k; });
-                sp_homes_.insert(at, e);
+                spawners_.homes.insert(at, e);
             }
             return h;
         }

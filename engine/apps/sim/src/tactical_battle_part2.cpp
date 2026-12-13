@@ -1377,7 +1377,7 @@ void TacticalBattle::landing_service(TacticalMode& mode, SimRng& rng) {
         if (!anim_clip_info(mode, l.id, anim, count, fps) || count == 0 || !(fps > 0.0f)) return;
         l.anim_count = count;
         l.anim_rate = fps / 30.0f * kLandingClipSpeed;
-        (void)play_clip(mode, l.id, static_cast<uint8_t>(anim), 0.0f, kLandingClipSpeed, tick_.global_frame);
+        (void)play_clip(mode, l.id, static_cast<uint8_t>(anim), 0.0f, kLandingClipSpeed, services_.tick.global_frame);
     };
     constexpr int32_t kAnimLand = 0x2b, kAnimTakeoff = 0x2c;
     for (size_t li = 0; li < landings_.size(); ++li) {
@@ -2180,7 +2180,7 @@ void TacticalBattle::apply_speed_factors() {
                                  [](const std::pair<uint32_t, float>& a, const std::pair<uint32_t, float>& b) { return a.first == b.first; }),
                      team_speed.end());
     const ParallelFor serial = serial_for;
-    const ParallelFor& pf = tick_.pf ? *tick_.pf : serial;
+    const ParallelFor& pf = services_.tick.pf ? *services_.tick.pf : serial;
     const auto nt = static_cast<uint32_t>(team_speed.size());
     const auto team_fill = [&](uint32_t b, uint32_t e) {
         for (uint32_t i = b; i < e; ++i) {
@@ -2190,7 +2190,7 @@ void TacticalBattle::apply_speed_factors() {
                                    pursue_of(combat_->has_unit(team) ? combat_->owner(team) : container_owner(team));
         }
     };
-    if (nt >= 8 && units_.size() >= svc_parallel_min_) pf(nt, 1, team_fill);
+    if (nt >= 8 && units_.size() >= services_.parallel_min) pf(nt, 1, team_fill);
     else team_fill(0, nt);
     const auto team_mult = [&](uint32_t team) {
         const auto it = std::lower_bound(team_speed.begin(), team_speed.end(), team,
@@ -2200,16 +2200,16 @@ void TacticalBattle::apply_speed_factors() {
     // the container types' raw Max_Speed (-1: no tag), looked up once per type (type data does not change in a battle)
     // instead of twice per unit and once per container per tick; filled here, serially, for every type the loops below read.
     const objects::GameObjectTypes& types = catalog_->types();
-    if (sp_type_max_speed_.size() < types.size()) sp_type_max_speed_.resize(types.size(), kMaxSpeedUnread);
+    if (spawners_.type_max_speed.size() < types.size()) spawners_.type_max_speed.resize(types.size(), BattleSpawners::kMaxSpeedUnread);
     for (const Container& c : containers_) {
         if (!c.team || c.removed || c.type >= types.size()) continue;
-        float& m = sp_type_max_speed_[c.type];
-        if (m == kMaxSpeedUnread) {
+        float& m = spawners_.type_max_speed[c.type];
+        if (m == BattleSpawners::kMaxSpeedUnread) {
             const auto ct = static_cast<objects::TypeIndex>(c.type);
             m = types.get_string(ct, objects::tags::Max_Speed).empty() ? -1.0f : types.get(ct, objects::tags::Max_Speed);
         }
     }
-    const auto container_max = [&](const Container& c) { return c.type < types.size() ? sp_type_max_speed_[c.type] : -1.0f; };
+    const auto container_max = [&](const Container& c) { return c.type < types.size() ? spawners_.type_max_speed[c.type] : -1.0f; };
     // s78n t14 (FIGHTER_FLYING §7.3 item 6): the land squads with a current target (0x397a40(K, 0) [M]: the container's,
     // else a member's - members read their head's target), ascending container id.
     const auto n = static_cast<uint32_t>(units_.size());
@@ -2251,7 +2251,7 @@ void TacticalBattle::apply_speed_factors() {
             if (in_team && !space_ && combat_ && combat_->has_unit(u.id) && combat_->current_target(u.id) != tc::kNoObject) targets[i] = 1;
         }
     };
-    if (n >= svc_parallel_min_) pf(n, kSvcParallelGrain, unit_fill);
+    if (n >= services_.parallel_min) pf(n, kSvcParallelGrain, unit_fill);
     else unit_fill(0, n);
     std::vector<mv::ObjectId> targeted;
     for (uint32_t i = 0; i < n; ++i)
@@ -2274,7 +2274,7 @@ void TacticalBattle::apply_speed_factors() {
             (void)movement_->set_team_target(c.id, tgt);
         }
     };
-    if (n >= svc_parallel_min_) pf(nc, kSvcParallelGrain / 4, container_fill);
+    if (n >= services_.parallel_min) pf(nc, kSvcParallelGrain / 4, container_fill);
     else container_fill(0, nc);
     feed_pair_gates();
 }
@@ -2307,7 +2307,7 @@ void TacticalBattle::feed_pair_gates() {
             if (u.movable && movement_->has_unit(u.id)) (void)movement_->set_pair_gate(u.id, host_of(held[i].second), false);
         }
     };
-    if (tick_.pf && n >= svc_parallel_min_) (*tick_.pf)(n, kSvcParallelGrain, gate);
+    if (services_.tick.pf && n >= services_.parallel_min) (*services_.tick.pf)(n, kSvcParallelGrain, gate);
     else gate(0, n);
     for (uint32_t i = 0; i < n; ++i) {
         const Unit& u = units_[i];
@@ -2366,7 +2366,7 @@ void TacticalBattle::feed_collision_info(const objects::ObjectStore& store) {
             (void)movement_->set_collision_info(u.id, ci);
         }
     };
-    if (tick_.pf && n >= svc_parallel_min_) (*tick_.pf)(n, kSvcParallelGrain, unit_fill);
+    if (services_.tick.pf && n >= services_.parallel_min) (*services_.tick.pf)(n, kSvcParallelGrain, unit_fill);
     else unit_fill(0, n);
     std::vector<objects::ObjectId> first(containers_.size(), objects::kNoObjectId), aiming(containers_.size(), objects::kNoObjectId);
     for (const Unit& u : units_) {
@@ -2420,7 +2420,7 @@ void TacticalBattle::feed_attack_targets(const objects::ObjectStore& store) {
         }
     };
     const auto n = static_cast<uint32_t>(units_.size());
-    if (!space_ && tick_.pf && n >= svc_parallel_min_) (*tick_.pf)(n, kSvcParallelGrain, body);
+    if (!space_ && services_.tick.pf && n >= services_.parallel_min) (*services_.tick.pf)(n, kSvcParallelGrain, body);
     else body(0, n);
 }
 

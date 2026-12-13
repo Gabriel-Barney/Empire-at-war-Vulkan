@@ -171,12 +171,12 @@ void TacticalBattle::imposing_presence(objects::ObjectStore& store, const std::v
     // the moving gate stops. No draws; the order of the writes does not change the result.
     // [port] R is a battle unit (the gates read the unit tables); the tree's other objects with IDLE get no record.
     const GameMode* gm = hooks_ ? hooks_->anim_mode() : nullptr;
-    if (!anim_ || !gm || &gm->primary() != &store || !tick_.mode || &tick_.mode->primary() != &store) return;
+    if (!anim_ || !gm || &gm->primary() != &store || !services_.tick.mode || &services_.tick.mode->primary() != &store) return;
     const float fr = static_cast<float>(anim::kSimTicksPerSecond) * cfg_.presence_relaxation_seconds;  // #365: GameConstants when set
     const int32_t frames = fr >= 1.0f ? (fr < 1.0e9f ? static_cast<int32_t>(fr) : 1000000000) : 0;  // frame-cast-ok: range-guarded above
     if (frames < 1) return;
     anim::AnimBehaviors& beh = anim_->behaviors(*gm);
-    const tactical::SpatialTree& tree = tick_.mode->trees().all();  // GOM +0xd8
+    const tactical::SpatialTree& tree = services_.tick.mode->trees().all();  // GOM +0xd8
     tactical::QueryContext& ctx = presence_query_;
     const uint32_t mf = store.mode_frame();
     const objects::BehaviorTypeId kImposingPresence = 0x40;
@@ -1377,7 +1377,7 @@ void TacticalBattle::combat_sync(const objects::ObjectStore& store) {
             }
         }
     };
-    if (tick_.pf && n >= svc_parallel_min_) (*tick_.pf)(n, kSvcParallelGrain, body);
+    if (services_.tick.pf && n >= services_.parallel_min) (*services_.tick.pf)(n, kSvcParallelGrain, body);
     else body(0, n);
     for (uint32_t i = 0; i < n; ++i)
         if (swapped_back[i]) records_.ability_finished_.push_back(units_[i].id);
@@ -1400,7 +1400,7 @@ void TacticalBattle::late_swap_back_signals() {
             combat_->set_flag(u.id, tc::kUnitWeaponsSuspended, false);
         }
     };
-    if (tick_.pf && n >= svc_parallel_min_) (*tick_.pf)(n, kSvcParallelGrain, body);
+    if (services_.tick.pf && n >= services_.parallel_min) (*services_.tick.pf)(n, kSvcParallelGrain, body);
     else body(0, n);
     for (uint32_t i = 0; i < n; ++i)
         if (back[i]) records_.ability_finished_.push_back(units_[i].id);
@@ -1962,18 +1962,18 @@ void TacticalBattle::hash(StateHasher& h) const {
         h.u32(static_cast<uint32_t>(retreat_.land.size()));
         for (const objects::ObjectId id : retreat_.land) h.i32(id);
     }
-    if (sp_used_) {  // indigenous spawners and debris pieces (absent until one exists)
-        h.u32(static_cast<uint32_t>(sp_scanned_));
-        h.u32(static_cast<uint32_t>(sp_spawners_.size()));
-        for (const IndigenousSpawner& s : sp_spawners_) {
+    if (spawners_.used) {  // indigenous spawners and debris pieces (absent until one exists)
+        h.u32(static_cast<uint32_t>(spawners_.scanned));
+        h.u32(static_cast<uint32_t>(spawners_.sources.size()));
+        for (const IndigenousSpawner& s : spawners_.sources) {
             h.i32(s.id);
             h.i32(s.state);
             h.u32(s.next);
             h.u32(static_cast<uint32_t>(s.spawned.size()));
             for (const objects::ObjectId id : s.spawned) h.i32(id);
         }
-        h.u32(static_cast<uint32_t>(sp_debris_.size()));
-        for (const DebrisPiece& d : sp_debris_) {
+        h.u32(static_cast<uint32_t>(spawners_.debris.size()));
+        for (const DebrisPiece& d : spawners_.debris) {
             h.i32(d.id);
             h.i32(d.particle);
             h.u32(d.expiry);
@@ -1982,11 +1982,11 @@ void TacticalBattle::hash(StateHasher& h) const {
             h.f32(d.yaw);
         }
     }
-    if (!sp_indigenous_.empty() || !sp_homes_.empty()) {  // INDIGENOUS_UNIT objects and their homes
-        h.u32(static_cast<uint32_t>(sp_indigenous_.size()));
-        for (const objects::ObjectId id : sp_indigenous_) h.i32(id);
-        h.u32(static_cast<uint32_t>(sp_homes_.size()));
-        for (const IndigenousHome& e : sp_homes_) {
+    if (!spawners_.indigenous.empty() || !spawners_.homes.empty()) {  // INDIGENOUS_UNIT objects and their homes
+        h.u32(static_cast<uint32_t>(spawners_.indigenous.size()));
+        for (const objects::ObjectId id : spawners_.indigenous) h.i32(id);
+        h.u32(static_cast<uint32_t>(spawners_.homes.size()));
+        for (const IndigenousHome& e : spawners_.homes) {
             h.i32(e.id);
             h.f32(e.home.x);
             h.f32(e.home.y);
@@ -2145,7 +2145,7 @@ void TacticalBattle::hash(StateHasher& h) const {
             }
         }
     }
-    if (!hero_clash_.empty()) hero_clash_.hash(h);  // running hero clashes (absent while none)
+    if (!clash_.manager.empty()) clash_.manager.hash(h);  // running hero clashes (absent while none)
     if (!landings_.empty()) {         // landing objects waiting for take-off (absent while none)
         h.u32(static_cast<uint32_t>(landings_.size()));
         for (const Landing& l : landings_) {

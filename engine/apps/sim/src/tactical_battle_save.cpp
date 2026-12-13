@@ -153,7 +153,7 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
     });
     a(b.queue_group_, b.queue_used_);
     a.seq(b.team_attacks_, [](auto& x, auto& r) { x(r.attacker, r.container, r.member, r.goal); });  // q6 (state version 7)
-    a(b.s4_used_);
+    a(b.capture_.used);
     a(b.fog_state_.pings, b.fog_state_.enabled, b.fog_state_.global_active, b.fog_state_.global_render);
     // L1 systems
     a(save_io::type(b.l1_desc_cache_), b.l1_in_asteroid_, b.l1_weather_started_, b.fog_state_.weather_dirty);
@@ -209,11 +209,11 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
     a(b.retreat_.flight.state, b.retreat_.flight.counter, b.retreat_.flight.release, b.retreat_.flight.sound,
       b.retreat_.flight.wait, b.retreat_.flight.dir, b.retreat_.flight.list);
     // indigenous spawners and debris pieces (state version 14)
-    a.seq(b.sp_spawners_, [](auto& x, auto& s) { x(s.id, s.state, s.next, s.spawned); });
-    a.seq(b.sp_debris_, [](auto& x, auto& d) { x(d.id, d.particle, d.expiry, d.roll, d.pitch, d.yaw); });
-    a(b.sp_scanned_, b.sp_used_);
-    a(b.sp_indigenous_);  // tru2 t01
-    a.seq(b.sp_homes_, [](auto& x, auto& e) { x(e.id, e.home, e.leash); });
+    a.seq(b.spawners_.sources, [](auto& x, auto& s) { x(s.id, s.state, s.next, s.spawned); });
+    a.seq(b.spawners_.debris, [](auto& x, auto& d) { x(d.id, d.particle, d.expiry, d.roll, d.pitch, d.yaw); });
+    a(b.spawners_.scanned, b.spawners_.used);
+    a(b.spawners_.indigenous);  // tru2 t01
+    a.seq(b.spawners_.homes, [](auto& x, auto& e) { x(e.id, e.home, e.leash); });
     // the skirmish slots' start-force re-delivery (state version 15)
     a.seq(b.sk_garrisons_, [](auto& x, auto& g) { x(g.player, save_io::type(g.types), g.ids, g.timer, g.pending); });
     // the land formation records (state version 18; `locked` is derived each tick)
@@ -292,7 +292,7 @@ void TacticalBattle::write_part(SavePart p, ByteWriter& w) const {
         case SavePart::Combat:
             put_system(w, combat_.get());
             put_system(w, &l1_weather_);
-            put_system(w, &hero_clash_);  // s78n t06 (part version 2)
+            put_system(w, &clash_.manager);  // s78n t06 (part version 2)
             break;
         case SavePart::Abilities:
             put_system(w, abilities_.get());
@@ -302,8 +302,8 @@ void TacticalBattle::write_part(SavePart p, ByteWriter& w) const {
         case SavePart::Garrison:
             w.boolean(true);
             put_system(w, &garrison_);
-            put_system(w, captures_.get());
-            put_system(w, cashes_ && cashes_->point_count() > 0 ? cashes_.get() : nullptr);  // mcx4 t05 (part version 3)
+            put_system(w, capture_.points.get());
+            put_system(w, capture_.cash && capture_.cash->point_count() > 0 ? capture_.cash.get() : nullptr);  // mcx4 t05 (part version 3)
             break;
         case SavePart::Hangar:
             put_system(w, hangars_.get());
@@ -414,10 +414,10 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
             if (!(get_system(r, combat_.get()) && get_system(r, &l1_weather_))) return false;
             // the running hero clashes. The manager's entries and resolved types are the host's (set_hero_clash_data),
             // so the saved entry indices resolve against them.
-            hero_clash_.clear();
-            if (!get_system(r, &hero_clash_)) return false;
+            clash_.manager.clear();
+            if (!get_system(r, &clash_.manager)) return false;
             if (!r.done()) return false;
-            (void)hero_clash_.take_changed();  // the pairs reach the combat in finalize_load (#952)
+            (void)clash_.manager.take_changed();  // the pairs reach the combat in finalize_load (#952)
             attach_rocket_terrain();  // the host terrain is not part of the save
             return true;
         case SavePart::Abilities:
@@ -429,16 +429,16 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
             // s78n t12 review: the saved battle had the capture system (its first garrison use made it) but this
             // rebuilt battle's setup made none - that first use came mid-battle (a reinforcement with GARRISON_UNIT, a
             // vehicle theft). Create the systems now, as the first use would have (relation callbacks, the capture
-            // system the saved one loads into). The state part, read after the module parts, restores s4_used_.
+            // system the saved one loads into). The state part, read after the module parts, restores capture_.used.
             const bool has_captures = r.boolean();
             if (!r.ok()) return false;
-            if (has_captures && !captures_) s4_init();
-            if (has_captures != (captures_ != nullptr)) return false;
-            if (captures_ && !get_section(r, [this](ByteReader& sub) { return read_system(*captures_, sub); })) return false;
+            if (has_captures && !capture_.points) s4_init();
+            if (has_captures != (capture_.points != nullptr)) return false;
+            if (capture_.points && !get_section(r, [this](ByteReader& sub) { return read_system(*capture_.points, sub); })) return false;
             {  // the cash points
                 const bool has_cash = r.boolean();
-                if (!r.ok() || (has_cash && !cashes_)) return false;
-                if (has_cash && !get_section(r, [this](ByteReader& sub) { return read_system(*cashes_, sub); })) return false;
+                if (!r.ok() || (has_cash && !capture_.cash)) return false;
+                if (has_cash && !get_section(r, [this](ByteReader& sub) { return read_system(*capture_.cash, sub); })) return false;
             }
             return r.done();
         }

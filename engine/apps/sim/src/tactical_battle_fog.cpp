@@ -280,7 +280,7 @@ void TacticalBattle::fog_service_sources(const objects::ObjectStore& store) {
         }
     };
     const ParallelFor serial = serial_for;
-    const ParallelFor& pf = tick_.pf && n >= svc_parallel_min_ ? *tick_.pf : serial;
+    const ParallelFor& pf = services_.tick.pf && n >= services_.parallel_min ? *services_.tick.pf : serial;
     pf(n, kSvcParallelGrain, fill);
     std::vector<Op> batch;
     batch.reserve(n);
@@ -325,7 +325,7 @@ void TacticalBattle::fog_service(TacticalMode& mode) {
                           std::find(fog_state_.pings.begin(), fog_state_.pings.end(), id) == fog_state_.pings.end();
             }
         };
-        if (tick_.pf && n >= svc_parallel_min_) (*tick_.pf)(n, kSvcParallelGrain, scan);
+        if (services_.tick.pf && n >= services_.parallel_min) (*services_.tick.pf)(n, kSvcParallelGrain, scan);
         else scan(0, n);
         for (uint32_t i = 0; i < n; ++i)
             if (join[i]) fog_state_.pings.push_back(store.id(all[i]));

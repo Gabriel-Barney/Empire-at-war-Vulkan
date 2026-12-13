@@ -190,7 +190,7 @@ public:
 
     // --- launches and spawns (#882 part 2) ---
     bool hangar_stream(uint32_t& session_seed) const override {
-        if (!(b_->svc_streams_ & (1u << static_cast<uint32_t>(tactical::services::StreamId::Hangar)))) return false;
+        if (!b_->services_.uses_stream(static_cast<uint32_t>(tactical::services::StreamId::Hangar))) return false;
         session_seed = b_->cfg_.session_seed;
         return true;
     }
@@ -245,7 +245,7 @@ public:
                 }
             }
         };
-        if (b.tick_.pf && n >= b.svc_parallel_min_) (*b.tick_.pf)(n, TacticalBattle::kSvcParallelGrain, fill);
+        if (b.services_.tick.pf && n >= b.services_.parallel_min) (*b.services_.tick.pf)(n, TacticalBattle::kSvcParallelGrain, fill);
         else fill(0, n);
     }
     int model_bone(const objects::ObjectStore& st, objects::ObjectHandle h, std::string_view bone) const override {
@@ -426,11 +426,11 @@ void TacticalBattle::hg_setup(TacticalMode& mode) {
     h.clip = [this](tc::ObjectId id, int32_t anim_type, bool loop, SimRng* rng, uint32_t& finish) {
         if (!hg_mode_) return false;
         const auto oid = static_cast<objects::ObjectId>(id);
-        const uint32_t v = clip_variant(*hg_mode_, oid, anim_type, rng ? rng : tick_.rng ? tick_.rng : bt_rng_);
+        const uint32_t v = clip_variant(*hg_mode_, oid, anim_type, rng ? rng : services_.tick.rng ? services_.tick.rng : bt_rng_);
         uint32_t frames = 0;
         float fps = 0.0f;
         if (!anim_clip_info(*hg_mode_, oid, anim_type, frames, fps, v) || !(fps > 0.0f)) return false;
-        (void)play_clip(*hg_mode_, oid, static_cast<uint8_t>(anim_type), 0.0f, 1.0f, tick_.global_frame, loop, v);
+        (void)play_clip(*hg_mode_, oid, static_cast<uint8_t>(anim_type), 0.0f, 1.0f, services_.tick.global_frame, loop, v);
         finish = loop ? 0u : clip_finish_frames(frames, fps);
         return true;
     };

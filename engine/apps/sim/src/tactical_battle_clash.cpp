@@ -212,7 +212,7 @@ public:
         r.kind = tc::kKindNormal;
         r.source = source;
         r.source_is_projectile = false;  // a non-projectile source without +0x3a1 & 0x10 - no diminishing firepower
-        b_.hero_clash_hits_.push_back(r);
+        b_.clash_.hits.push_back(r);
     }
 
 private:
@@ -228,37 +228,34 @@ private:
 };
 
 void TacticalBattle::set_hero_clash_data(std::shared_ptr<const tc::HeroClashData> d) {
-    hero_clash_data_ = std::move(d);
     std::vector<std::pair<int32_t, int32_t>> types;
-    if (hero_clash_data_) {
+    if (d) {
         const objects::GameObjectTypes& t = catalog_->types();
         auto resolve = [&](const std::string& name) {
             if (name.empty()) return -1;
             const objects::TypeIndex ti = t.resolve_name(name);
             return ti == objects::kNone ? -1 : static_cast<int32_t>(ti);
         };
-        for (const tc::HeroClashEntry& e : hero_clash_data_->entries) types.emplace_back(resolve(e.first_type), resolve(e.second_type));
+        for (const tc::HeroClashEntry& e : d->entries) types.emplace_back(resolve(e.first_type), resolve(e.second_type));
     }
-    hero_clash_.set_data(hero_clash_data_.get(), std::move(types));
+    clash_.set_data(std::move(d), std::move(types));
 }
 
 void TacticalBattle::hero_clash_tick(TacticalMode& mode, SimRng& rng, uint64_t global_frame) {
     // HERO_CLASH §2.1: land only (the mode's manager is null in space); 0x56ce20(manager, global frame).
-    if (space_ || !hero_clash_data_ || !combat_ || !movement_) return;
+    if (space_ || !clash_.data || !combat_ || !movement_) return;
     BattleClashHost host(*this, mode, rng, global_frame);
-    hero_clash_.update(static_cast<uint32_t>(global_frame), host, rng);
-    (void)hero_clash_.take_ended();  // [port] the end events are diagnostics (the win speech is audio only)
-    if (hero_clash_.take_changed()) hero_clash_sync();
+    if (clash_.update(static_cast<uint32_t>(global_frame), host, rng)) hero_clash_sync();
 }
 
 void TacticalBattle::hero_clash_sync() {
-    if (combat_) combat_->set_hero_clashes(hero_clash_.pairs());
+    if (combat_) combat_->set_hero_clashes(clash_.manager.pairs());
 }
 
 void TacticalBattle::hero_clash_apply_hits(uint32_t frame) {
-    for (const tc::DamageRequest& r : hero_clash_hits_)
+    for (const tc::DamageRequest& r : clash_.hits)
         if (combat_->alive(r.victim)) combat_->take_damage(r, frame);
-    hero_clash_hits_.clear();
+    clash_.hits.clear();
 }
 
 }  // namespace alamo::sim

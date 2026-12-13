@@ -1,6 +1,13 @@
 // Direct tests of the battle's component state, without a map or a session.
 #include "alamo/sim/battle_fog.hpp"
 #include "alamo/sim/battle_victory.hpp"
+#include "alamo/sim/battle_spawners.hpp"
+#include "alamo/objects/game_object_types.hpp"
+#include "alamo/sim/battle_capture.hpp"
+#include "alamo/sim/battle_clash.hpp"
+#include "alamo/sim/battle_avoidance.hpp"
+#include "alamo/sim/battle_services.hpp"
+#include "alamo/sim/battle_economy.hpp"
 #include "alamo/test/support.hpp"
 
 namespace {
@@ -57,10 +64,84 @@ void victory_timer() {
     CHECK(victory.ready());
 }
 
+void spawners() {
+    alamo::sim::BattleSpawners state;
+    CHECK(state.debris_expiry(8) == -1);
+    state.debris.emplace_back().id = 8;
+    state.debris.back().expiry = 200;
+    CHECK(state.debris_expiry(8) == 200);
+}
+
+void capture() {
+    alamo::sim::BattleCapture state;
+    CHECK(state.occupant_owner({}) == -1);
+    const alamo::objects::ObjectId id = 5;
+    CHECK(state.occupant_owner({&id, 1}) == -1);
+
+    namespace obj = alamo::objects;
+    obj::GameObjectTypes types;
+    obj::IdCounter ids;
+    obj::ObjectStore store(obj::ModeKind::Land, obj::StoreKind::Primary, types, &ids);
+    state.store = &store;
+    const auto first = store.create({.owner = 3});
+    const auto second = store.create({.owner = 7});
+    obj::ObjectId occupants[] = {store.id(first), store.id(second)};
+    CHECK(state.occupant_owner(occupants) == 3);
+    std::swap(occupants[0], occupants[1]);
+    CHECK(state.occupant_owner(occupants) == 7);
+}
+
+void clash() {
+    alamo::sim::BattleHeroClash state;
+    auto data = std::make_shared<alamo::tactical::combat::HeroClashData>();
+    auto* identity = data.get();
+    state.set_data(std::move(data), {});
+    CHECK(state.manager.data() == identity && state.data.get() == identity);
+    state.set_data(nullptr, {});
+    CHECK(!state.manager.data() && !state.data);
+}
+
+void avoidance() {
+    alamo::sim::BattleAvoidance state;
+    state.begin_snapshot(3);
+    CHECK(state.types.size() == 3 && state.types[2] == -1);
+    state.types[1] = 2;
+    state.members.emplace_back();
+    state.begin_snapshot(4);
+    CHECK(state.members.empty() && state.types[1] == 2 && state.types[3] == -1);
+}
+
+void services() {
+    alamo::sim::BattleSettings settings;
+    settings.parallel_min = 13;
+    settings.streams = 4;
+    alamo::sim::BattleServices state(settings);
+    CHECK(state.parallel_min == 13);
+    CHECK(state.uses_stream(2) && !state.uses_stream(1));
+}
+
+void economy() {
+    alamo::sim::BattleEconomy state;
+    state.begin_frame(3);
+    state.credit(2, 4.0f);
+    state.credit(2, 5.0f);
+    state.credit(-1, 20.0f);
+    state.credit(3, 10.0f);
+    CHECK(state.frame_income[2] == 9.0f);
+    state.begin_frame(3);
+    CHECK(state.frame_income[2] == 0.0f);
+}
+
 }  // namespace
 
 int main() {
     fog_cells();
     victory_timer();
+    spawners();
+    capture();
+    clash();
+    avoidance();
+    services();
+    economy();
     return alamo::test::report("alamo_sim_battle_component_tests");
 }

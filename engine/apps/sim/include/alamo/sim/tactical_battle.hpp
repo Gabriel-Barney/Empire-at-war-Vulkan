@@ -102,6 +102,12 @@
 #include "alamo/tactical/hangar/hangar_system.hpp"
 #include "alamo/tactical/hangar/contents.hpp"            // station contents / tactical production
 #include "alamo/tactical/services/service_graph.hpp"  // the tick as a services phase graph
+#include "alamo/sim/battle_spawners.hpp"
+#include "alamo/sim/battle_capture.hpp"
+#include "alamo/sim/battle_clash.hpp"
+#include "alamo/sim/battle_avoidance.hpp"
+#include "alamo/sim/battle_services.hpp"
+#include "alamo/sim/battle_economy.hpp"
 #include "alamo/sim/battle_config.hpp"
 #include "alamo/sim/battle_fog.hpp"
 #include "alamo/sim/battle_victory.hpp"
@@ -386,7 +392,7 @@ public:
     commands::RejectReason order_leave_garrison(TacticalMode& mode, uint8_t player, std::span<const objects::ObjectId> units);
     uint32_t eject_garrison(TacticalMode& mode, objects::ObjectId holder);
     const tactical::garrison::GarrisonSystem& garrison() const { return garrison_; }
-    const tactical::garrison::CapturePointSystem* captures() const { return captures_.get(); }
+    const tactical::garrison::CapturePointSystem* captures() const { return capture_.points.get(); }
     // --- end S4 ---
 
     // --- integration fixes: human order API (alamo_game battle_orders.cpp) ---
@@ -893,7 +899,7 @@ public:
     // after the weather service, land only). The First / Second hero type names resolve through the catalog here; none =
     // no clashes. The running clashes are saved with the Combat part and hashed with the battle (absent while none).
     void set_hero_clash_data(std::shared_ptr<const tactical::combat::HeroClashData> d);
-    const tactical::combat::HeroClashManager& hero_clashes() const { return hero_clash_; }
+    const tactical::combat::HeroClashManager& hero_clashes() const { return clash_.manager; }
     const tactical::combat::WeatherSystem& weather() const { return l1_weather_; }
     // the weather data set above (null: none), so the render host can name the running scenario's emitter
     // (the active environment's Weather effect name looked up here). Read-only; not hashed.
@@ -1173,7 +1179,7 @@ public:
     // players who are not fighting (the same filter as set_corruption_upgrades). Retail creates their objects too; [port]
     // the battle has no place for a third player's objects, so none is created: their Bounty_On_Faction abilities count in
     // the kill bounty (pay_kill_bounty) as those objects' would. Set before setup(), on a new battle and on a rebuild.
-    void set_absent_upgrades(std::vector<std::pair<int32_t, uint32_t>> upgrades) { absent_upgrades_ = std::move(upgrades); }
+    void set_absent_upgrades(std::vector<std::pair<int32_t, uint32_t>> upgrades) { economy_.absent_upgrades = std::move(upgrades); }
     using PadRecord = galactic::PersistedBuiltObject;
     void set_pad_persistence(std::vector<PadRecord>* records, bool restore = true) {
         pad_records_ = records;
@@ -1414,15 +1420,11 @@ public:
     int32_t retreat_flight_released() const { return retreat_.flight.state == 2 && retreat_.flight.counter >= 30 ? retreat_.flight.release : -1; }
     // TRU1 t05 / t07 (tests, presentation): the indigenous spawners (global list order) with their activation state and
     // live spawned objects; a debris piece's expiry frame (0 = never, -1 = not a tracked debris piece).
-    size_t indigenous_spawner_count() const { return sp_spawners_.size(); }
-    objects::ObjectId indigenous_spawner_id(size_t i) const { return sp_spawners_[i].id; }
-    int32_t indigenous_spawner_state(size_t i) const { return sp_spawners_[i].state; }
-    std::span<const objects::ObjectId> indigenous_spawned(size_t i) const { return sp_spawners_[i].spawned; }
-    int64_t debris_expiry(objects::ObjectId id) const {
-        for (const DebrisPiece& d : sp_debris_)
-            if (d.id == id) return d.expiry;
-        return -1;
-    }
+    size_t indigenous_spawner_count() const { return spawners_.sources.size(); }
+    objects::ObjectId indigenous_spawner_id(size_t i) const { return spawners_.sources[i].id; }
+    int32_t indigenous_spawner_state(size_t i) const { return spawners_.sources[i].state; }
+    std::span<const objects::ObjectId> indigenous_spawned(size_t i) const { return spawners_.sources[i].spawned; }
+    int64_t debris_expiry(objects::ObjectId id) const { return spawners_.debris_expiry(id); }
     // --- end OI host ---
     // --- P4 sim (owner: galactic agent): the retreat dialog's Autoresolve (BT §4.5, P4_SIM_SYSTEMS §9.3): gated like a
     // retreat request of `player` (a side, retreat allowed, none running, not finished); finishes the battle with
@@ -1802,7 +1804,7 @@ private:
     RetreatObstacle retreat_obstacle(int32_t player) const;
     float retreat_duration(int32_t player) const;
     bool retreat_flight(uint8_t side, bool starting);
-    void remove_retreating(uint8_t side) { remove_retreating(*tick_.mode, side); }
+    void remove_retreating(uint8_t side) { remove_retreating(*services_.tick.mode, side); }
     void remove_retreating(TacticalMode& mode, uint8_t side);
     RetreatCountdown retreat_;
     bool rt_begin_flight(TacticalMode& mode, uint8_t side);  // countdown end: false = no flight (complete at once)
@@ -1868,35 +1870,13 @@ public:
     static float ttm_normal_z(const terrain::Terrain& t, int32_t x, int32_t y);
 private:
     // --- SPAWN_INDIGENOUS_UNITS and DEBRIS (TRU1_C_RE §1 / §3; tactical_battle_spawners.cpp) ---
-    struct IndigenousSpawner {
-        objects::ObjectId id = objects::kNoObjectId;
-        int8_t state = -1;     // chance activation: -1 undecided, 0 off, 1 on
-        uint32_t next = 0;     // next spawn frame (mode frame)
-        std::vector<objects::ObjectId> spawned;  // its live spawned objects, spawn order
-    };
-    struct DebrisPiece {
-        objects::ObjectId id = objects::kNoObjectId;
-        objects::ObjectId particle = objects::kNoObjectId;  // the Debris_Attached_Particle object (kNoObjectId: none)
-        uint32_t expiry = 0;   // mode frame of the expiry, 0 = never
-        float roll = 0.0f, pitch = 0.0f, yaw = 0.0f;  // orientation angles (degrees), obj +0x84 / +0x88 / +0x8c
-    };
-    std::vector<IndigenousSpawner> sp_spawners_;  // the global spawner list, attach order ([port] ascending id)
-    std::vector<DebrisPiece> sp_debris_;          // ascending id
-    // tru2 t01 (TRU1_C_RE §1.3 / §1.4, MCX4_T11_T12_RE_ANSWERS "Max_Distance_From_Spawner"): the INDIGENOUS_UNIT (0x20)
-    // objects in ascending id and the home / leash a spawner wrote on the ones it made (pack +0x28..+0x34; the others keep
-    // no home: (-1, -1, -1), leash 0, so they wander over the map rectangle).
-    struct IndigenousHome {
-        objects::ObjectId id = objects::kNoObjectId;
-        Vec3 home{-1.0f, -1.0f, -1.0f};
-        float leash = 0.0f;
-    };
-    std::vector<objects::ObjectId> sp_indigenous_;  // ascending id
-    std::vector<IndigenousHome> sp_homes_;          // ascending id
+    using IndigenousSpawner = BattleSpawners::IndigenousSpawner;
+    using DebrisPiece = BattleSpawners::DebrisPiece;
+    using IndigenousHome = BattleSpawners::IndigenousHome;
+    BattleSpawners spawners_;
     void sp_wander(TacticalMode& mode, SimRng& rng);  // the INDIGENOUS_UNIT services due this frame (0x621d80)
     void sp_wander_one(TacticalMode& mode, SimRng& rng, objects::ObjectHandle h);
     bool sp_idle_clip(objects::ObjectId id) const;  // the current clip is an idle type (0x27b5e0); no animation: true
-    objects::ObjectId sp_scanned_ = 0;            // highest object id already looked at for the two behaviours
-    bool sp_used_ = false;
     void sp_add_types();                          // setup: the spawned types of the map's spawners join the tables
     void sp_tick(TacticalMode& mode, SimRng& rng);  // per tick: register new objects, debris services, spawner services
     void sp_activate(const TacticalMode& mode, SimRng& rng, size_t index);
@@ -2496,11 +2476,7 @@ private:
     };
     Engagement engagement_{*this};
     std::unique_ptr<tactical::movement::MovementSystem> movement_;
-    std::vector<tactical::movement::ClearanceInfo> clr_types_;  // §6.3.1: per type (derived from type / model data)
-    std::vector<uint8_t> clr_known_;                            // clr_types_[t] computed
-    std::vector<tactical::movement::AvoidObstacle> avoid_members_;  // SPACE_AVOIDANCE: this tick's members (derived)
-    tactical::movement::AvoidGrid avoid_grid_;  // their grid (derived with them)
-    std::vector<int8_t> avoid_type_;  // per type: -1 unknown, 0 not a member, 1 member, 2 member with SHIELDED
+    BattleAvoidance avoidance_;
     std::unique_ptr<tactical::combat::CombatSystem> combat_;
     std::unique_ptr<tactical::abilities::AbilitySystem> abilities_;
     std::unique_ptr<BattleHooks> hooks_;  // installed over the ability system's hooks; destroyed first
@@ -2642,18 +2618,7 @@ private:
     commands::RejectReason s4_command(TacticalMode& mode, uint8_t player, const commands::EventData& ev, SimRng& rng);
     void s4_hash(StateHasher& h) const;
     tactical::garrison::GarrisonSystem garrison_;
-    std::unique_ptr<tactical::garrison::CapturePointSystem> captures_;
-    // mcx4 t05 (MCX4_RE_ANSWERS_TACTICAL §5): the CASH_POINT objects; made with captures_ (s4_init). Hashed and saved
-    // only once a point exists (battle part version 3), so battles without cash points keep their CRCs.
-    std::unique_ptr<tactical::garrison::CashPointSystem> cashes_;
-    bool s4_used_ = false;  // some garrison / capture state exists (CRC section on from then)
-    objects::ObjectStore* s4_store_ = nullptr;  // the battle mode's primary store (capture rule b)
-    // Influences_Capture_Point per type (-1 not looked up yet), filled on first use by the serial capture pass;
-    // type data does not change in a battle, so this is a pure cache (never saved or hashed)
-    std::vector<int8_t> s4_capture_influence_;
-    // Max_Speed per type for apply_speed_factors (kMaxSpeedUnread: not looked up yet, -1: no tag); a pure cache
-    static constexpr float kMaxSpeedUnread = -2.0f;
-    std::vector<float> sp_type_max_speed_;
+    BattleCapture capture_;
     // --- end S4 ---
     // per side (kMaxSides; sides 2.. only in a skirmish map battle with more than two slots)
     Vec3 anchor_[kMaxSides]{}, facing_[kMaxSides]{};
@@ -2744,9 +2709,7 @@ private:
     void hero_clash_tick(TacticalMode& mode, SimRng& rng, uint64_t global_frame);
     void hero_clash_sync();  // the running pairs -> CombatSystem::set_hero_clashes (after a change and after a load)
     void hero_clash_apply_hits(uint32_t frame);  // BattleHooks::before_units: this tick's exchange damage (transient)
-    std::vector<tactical::combat::DamageRequest> hero_clash_hits_;
-    tactical::combat::HeroClashManager hero_clash_;
-    std::shared_ptr<const tactical::combat::HeroClashData> hero_clash_data_;
+    BattleHeroClash clash_;
     void l1_weather_tick(SimRng& rng);            // tick start (land weather service)
     tactical::combat::WeatherSystem l1_weather_;
     std::shared_ptr<const tactical::combat::WeatherData> l1_weather_data_;
@@ -2988,22 +2951,14 @@ private:
     // the marker only).
     uint8_t bt_skirmish_anchors();
     // skai: skirmish map battles (tactical_battle_skirmish.cpp). Per-type Income_Stream data (parsed on first use, by type).
-    struct SkIncome {
-        bool parsed = false;
-        IncomeStreamDef def;  // parse_income_stream (mcx4 t10 / tac2, MCX4_T09_RE_ANSWERS Q10 [H])
-    };
-    std::vector<SkIncome> sk_income_;
-    std::vector<float> sk_frame_income_;  // #725 this frame's income-stream pay per player (retail player +0x7c)
+    using SkIncome = BattleEconomy::SkIncome;
+    using BountyDefs = BattleEconomy::BountyDefs;
+    BattleEconomy economy_;
     void sk_losing_team_bonus(const TacticalMode& mode);
     const IncomeStreamDef& sk_income_of(uint32_t type);
     // #574: per-type Bounty_On_Faction_Ability data (parsed on first use, by type), and the kill bounty
     // (tactical_battle_bounty.cpp; 0x392600's tactical branch [H]) of a dying battle unit `victim` whose killer is
     // `killer`'s (-1: none), called by process_death while the victim is still in the store.
-    struct BountyDefs {
-        bool parsed = false;
-        std::vector<BountyOnFactionDef> defs;
-    };
-    std::vector<BountyDefs> bounty_defs_;
     const std::vector<BountyOnFactionDef>& bounty_defs_of(uint32_t type);
     void pay_kill_bounty(const TacticalMode& mode, const Unit& victim, int32_t killer);
     void sk_income(const TacticalMode& mode);           // tick: the Income_Stream credit trickle
@@ -3237,7 +3192,6 @@ private:
     std::vector<std::pair<int32_t, uint32_t>> ga_upgrades_;   // galab: {player, upgrade type} to spawn at setup (not saved)
     bool ga_spawn_ = true;                                    // galab: false for a battle rebuilt by a save load (types only)
     std::vector<std::pair<int32_t, uint32_t>> corruption_upgrades_;   // #68: {player, corruption upgrade type} to spawn (not saved)
-    std::vector<std::pair<int32_t, uint32_t>> absent_upgrades_;       // #542: {player, type} of non-fighting players (not saved)
     std::unique_ptr<tactical::hangar::HangarSystem> hangars_;
     std::vector<int32_t> hangar_desc_;           // TypeIndex -> HangarDesc index (-1 none)
     std::vector<std::vector<std::string>> hg_land_bones_;  // per HangarDesc, Spawned_Squadron_Location_Bones
@@ -3250,34 +3204,21 @@ private:
     // debug write check never change results when the declarations are right (the checks prove them); both come from
     // BattleConfig::settings (BattleSettings), the run mode can be changed later (tests).
 public:
-    void set_service_mode(tactical::services::RunMode m) { svc_mode_ = m; }
+    void set_service_mode(tactical::services::RunMode m) { services_.mode = m; }
     void set_service_check(bool on);
     uint64_t service_violations() const;
     static uint64_t service_violations_total();  // every battle of the process (tests)
-    const tactical::services::ServiceGraph* service_graph() const { return svc_graph_.get(); }
+    const tactical::services::ServiceGraph* service_graph() const { return services_.graph.get(); }
 
 private:
     static constexpr uint32_t kSvcParallelGrain = 64;  // units per chunk of a per-unit service loop (wall clock only)
     void build_service_graph();
     uint64_t service_digest(uint32_t component) const;
-    struct TickContext {
-        TacticalMode* mode = nullptr;
-        SimRng* rng = nullptr;
-        const ParallelFor* pf = nullptr;
-        double sim_time = 0.0;
-        uint64_t global_frame = 0;
-    };
-    TickContext tick_{};
-    std::unique_ptr<tactical::services::ServiceGraph> svc_graph_;
-    const TacticalBattle* svc_owner_ = nullptr;  // the graph's lambdas capture this; rebuilt if the object moved
-    // from BattleConfig::settings (cfg_ is initialised first)
-    tactical::services::RunMode svc_mode_ = cfg_.settings.mode;
-    uint32_t svc_parallel_min_ = cfg_.settings.parallel_min;
-    uint32_t svc_streams_ = cfg_.settings.streams;  // services on counter-based streams (bit per StreamId)
+    using TickContext = BattleServices::TickContext;
+    BattleServices services_{cfg_.settings};
     // #128: the draws of service `stream` for `entity` this tick: its counter-based stream (stream_rng(session_seed, frame,
     // stream, entity)) in `own` when that service's bit is on, else the synced `rng`. `stream` is a StreamId value.
     SimRng& svc_rng(uint32_t stream, uint64_t entity, SimRng& rng, SimRng& own) const;
-    std::unique_ptr<tactical::services::Checker> svc_check_;
     // --- end SP5 ---
 public:
     // ---- #817 (architecture roadmap #794, phase A3): the tactical AI host's interface ----
