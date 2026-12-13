@@ -353,8 +353,8 @@ bool income_mod_applies(const IncomeModDef& mod, uint32_t stream_type, int32_t s
 }
 
 const IncomeStreamDef& TacticalBattle::sk_income_of(uint32_t type) {
-    if (sk_income_.size() <= type) sk_income_.resize(static_cast<size_t>(type) + 1);
-    SkIncome& in = sk_income_[type];
+    if (economy_.income.size() <= type) economy_.income.resize(static_cast<size_t>(type) + 1);
+    SkIncome& in = economy_.income[type];
     if (!in.parsed) {
         in.parsed = true;
         in.def = parse_income_stream(catalog_->types(), type);
@@ -369,7 +369,7 @@ void TacticalBattle::sk_income(const TacticalMode& mode) {
     // 300 / 600 / 900; the 0.3 shortfall per 1800 frames is the float rounding of a 1/6 credit add near 6000).
     if (!skirmish_map() || !credits_add_) return;
     const objects::ObjectStore& st = mode.primary();
-    sk_frame_income_.assign(galaxy_ ? galaxy_->players().size() : 0, 0.0f);  // #725 (0x3639d0 zeroes +0x7c each frame)
+    economy_.begin_frame(galaxy_ ? galaxy_->players().size() : 0);  // #725 (0x3639d0 zeroes +0x7c each frame)
     // mcx4 tac2 (MCX4_T09_RE_ANSWERS Q10 "Interval_Multiplier" / "Affects_All_Allied_Sources" [H], apply 0x703fe0): the live
     // mod sources this frame (unit order), each mod with its owner. [port] Every mod of a live object counts (the supply-dock
     // mods, Initially_Enabled No, are up from frame 0 as in the trace; the hard point's loss is not modelled);
@@ -421,7 +421,7 @@ void TacticalBattle::sk_income(const TacticalMode& mode) {
         for (const int32_t q : recipients) {
             const float amount = income_share(in.mode, in.owner_share, owner, q, recipients.size(), pay);
             if (amount > 0.0f || in.mode != 1) credits_add_(q, amount);
-            if (q >= 0 && static_cast<size_t>(q) < sk_frame_income_.size()) sk_frame_income_[static_cast<size_t>(q)] += amount;
+            economy_.credit(q, amount);
         }
     }
     sk_losing_team_bonus(mode);
@@ -463,8 +463,8 @@ void TacticalBattle::sk_losing_team_bonus(const TacticalMode& mode) {
     const float pct = catalog_->losing_team_bonus_pct();
     if (pct == 0.0f || !galaxy_) return;
     std::vector<LosingTeamPlayer> players;
-    for (int32_t q = 0; q < static_cast<int32_t>(sk_frame_income_.size()); ++q)
-        if (vm_player_playable(q)) players.push_back({q, sk_frame_income_[static_cast<size_t>(q)]});
+    for (int32_t q = 0; q < static_cast<int32_t>(economy_.frame_income.size()); ++q)
+        if (vm_player_playable(q)) players.push_back({q, economy_.frame_income[static_cast<size_t>(q)]});
     const objects::ObjectStore& st = mode.primary();
     static const objects::BehaviorTypeId kStarBase = objects::behavior_type_id("DUMMY_STAR_BASE");
     const auto paid = [&](int32_t first) {

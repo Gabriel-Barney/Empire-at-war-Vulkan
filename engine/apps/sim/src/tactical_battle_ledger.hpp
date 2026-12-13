@@ -215,9 +215,9 @@
     REBUILT(pad_restore_, "set by the host: on for a new battle, off for a rebuild; read only by setup()") \
     REBUILT(pad_start_types_, "#916: setup() takes it from the planet's records; a rebuild gets the saved battle's list from the host (battles chunk v6)") \
     DERIVED(map_preplaced_, "#334 t03: scratch of the map load, consumed and cleared by setup's bt_pad_restore") \
-    DERIVED(sk_income_, "per-type cache (filled from type data on first use)") \
-    DERIVED(sk_frame_income_, "#725: this frame's income-stream pay per player, zeroed and refilled by sk_income every frame") \
-    DERIVED(bounty_defs_, "#574: per-type Bounty_On_Faction cache (filled from type data on first use)") \
+    DERIVED(economy_.income, "per-type cache (filled from type data on first use)") \
+    DERIVED(economy_.frame_income, "#725: this frame's income-stream pay per player, zeroed and refilled by sk_income every frame") \
+    DERIVED(economy_.bounties, "#574: per-type Bounty_On_Faction cache (filled from type data on first use)") \
     SAVED(bt_removals_, state, "unhashed: follow-up candidate (#797): removal records the battle end reads (unit_losses, object_removed)") \
     SAVED(bt_landing_, state, "unhashed: follow-up candidate (#797): landing points") \
     SAVED(bt_shields_, state, "unhashed: follow-up candidate (#797): stamped shield objects") \
@@ -264,7 +264,7 @@
     REBUILT(ga_upgrades_, "set by the host that starts the battle, the same on a rebuild (a rebuild keeps the saved objects)") \
     REBUILT(ga_spawn_, "set by the host: on for a new battle, off for a rebuild; read only by setup()") \
     REBUILT(corruption_upgrades_, "#68: set by the host that starts the battle, the same on a rebuild (spawned only with ga_spawn_)") \
-    REBUILT(absent_upgrades_, "#542: set by the host that starts the battle, the same on a rebuild (bounty holders, no objects)") \
+    REBUILT(economy_.absent_upgrades, "#542: set by the host that starts the battle, the same on a rebuild (bounty holders, no objects)") \
     SAVED(hangars_, part, hashed) \
     REBUILT(hangar_desc_, "made by setup() from the battle inputs, the same on a rebuild") \
     REBUILT(hg_land_bones_, "made by setup() from the battle inputs, the same on a rebuild") \

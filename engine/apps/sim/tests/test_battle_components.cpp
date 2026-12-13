@@ -7,6 +7,7 @@
 #include "alamo/sim/battle_clash.hpp"
 #include "alamo/sim/battle_avoidance.hpp"
 #include "alamo/sim/battle_services.hpp"
+#include "alamo/sim/battle_economy.hpp"
 #include "alamo/test/support.hpp"
 
 namespace {
@@ -119,6 +120,18 @@ void services() {
     CHECK(state.uses_stream(2) && !state.uses_stream(1));
 }
 
+void economy() {
+    alamo::sim::BattleEconomy state;
+    state.begin_frame(3);
+    state.credit(2, 4.0f);
+    state.credit(2, 5.0f);
+    state.credit(-1, 20.0f);
+    state.credit(3, 10.0f);
+    CHECK(state.frame_income[2] == 9.0f);
+    state.begin_frame(3);
+    CHECK(state.frame_income[2] == 0.0f);
+}
+
 }  // namespace
 
 int main() {
@@ -129,5 +142,6 @@ int main() {
     clash();
     avoidance();
     services();
+    economy();
     return alamo::test::report("alamo_sim_battle_component_tests");
 }

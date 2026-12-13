@@ -79,8 +79,8 @@ int32_t bounty_credits(float fold, float bounty) {
 }
 
 const std::vector<BountyOnFactionDef>& TacticalBattle::bounty_defs_of(uint32_t type) {
-    if (bounty_defs_.size() <= type) bounty_defs_.resize(static_cast<size_t>(type) + 1);
-    BountyDefs& b = bounty_defs_[type];
+    if (economy_.bounties.size() <= type) economy_.bounties.resize(static_cast<size_t>(type) + 1);
+    BountyDefs& b = economy_.bounties[type];
     if (!b.parsed) {
         b.parsed = true;
         b.defs = parse_bounty_on_faction(catalog_->types(), type);
@@ -134,7 +134,7 @@ void TacticalBattle::pay_kill_bounty(const TacticalMode& mode, const Unit& victi
         if (&u == &victim || (u.alive && !u.retreated && st.alive(u.h))) add_holder(u.type, st.owner(u.h));
     for (const BattleHangarState::UpgradeObject& o : hg_.upgrade_objs)
         if (st.alive(o.h)) add_holder(static_cast<uint32_t>(st.type(o.h)), st.owner(o.h));
-    for (const auto& [p, t] : absent_upgrades_) add_holder(t, p);  // #542: a non-fighting player's corruption upgrades
+    for (const auto& [p, t] : economy_.absent_upgrades) add_holder(t, p);  // #542: a non-fighting player's corruption upgrades
     if (held.empty()) return;
     std::vector<BountyEntry> entries;
     for (int32_t p = 0; p < static_cast<int32_t>(ps.size()); ++p) {

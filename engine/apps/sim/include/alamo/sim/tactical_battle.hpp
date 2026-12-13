@@ -107,6 +107,7 @@
 #include "alamo/sim/battle_clash.hpp"
 #include "alamo/sim/battle_avoidance.hpp"
 #include "alamo/sim/battle_services.hpp"
+#include "alamo/sim/battle_economy.hpp"
 #include "alamo/sim/battle_config.hpp"
 #include "alamo/sim/battle_fog.hpp"
 #include "alamo/sim/battle_victory.hpp"
@@ -1178,7 +1179,7 @@ public:
     // players who are not fighting (the same filter as set_corruption_upgrades). Retail creates their objects too; [port]
     // the battle has no place for a third player's objects, so none is created: their Bounty_On_Faction abilities count in
     // the kill bounty (pay_kill_bounty) as those objects' would. Set before setup(), on a new battle and on a rebuild.
-    void set_absent_upgrades(std::vector<std::pair<int32_t, uint32_t>> upgrades) { absent_upgrades_ = std::move(upgrades); }
+    void set_absent_upgrades(std::vector<std::pair<int32_t, uint32_t>> upgrades) { economy_.absent_upgrades = std::move(upgrades); }
     using PadRecord = galactic::PersistedBuiltObject;
     void set_pad_persistence(std::vector<PadRecord>* records, bool restore = true) {
         pad_records_ = records;
@@ -2950,22 +2951,14 @@ private:
     // the marker only).
     uint8_t bt_skirmish_anchors();
     // skai: skirmish map battles (tactical_battle_skirmish.cpp). Per-type Income_Stream data (parsed on first use, by type).
-    struct SkIncome {
-        bool parsed = false;
-        IncomeStreamDef def;  // parse_income_stream (mcx4 t10 / tac2, MCX4_T09_RE_ANSWERS Q10 [H])
-    };
-    std::vector<SkIncome> sk_income_;
-    std::vector<float> sk_frame_income_;  // #725 this frame's income-stream pay per player (retail player +0x7c)
+    using SkIncome = BattleEconomy::SkIncome;
+    using BountyDefs = BattleEconomy::BountyDefs;
+    BattleEconomy economy_;
     void sk_losing_team_bonus(const TacticalMode& mode);
     const IncomeStreamDef& sk_income_of(uint32_t type);
     // #574: per-type Bounty_On_Faction_Ability data (parsed on first use, by type), and the kill bounty
     // (tactical_battle_bounty.cpp; 0x392600's tactical branch [H]) of a dying battle unit `victim` whose killer is
     // `killer`'s (-1: none), called by process_death while the victim is still in the store.
-    struct BountyDefs {
-        bool parsed = false;
-        std::vector<BountyOnFactionDef> defs;
-    };
-    std::vector<BountyDefs> bounty_defs_;
     const std::vector<BountyOnFactionDef>& bounty_defs_of(uint32_t type);
     void pay_kill_bounty(const TacticalMode& mode, const Unit& victim, int32_t killer);
     void sk_income(const TacticalMode& mode);           // tick: the Income_Stream credit trickle
@@ -3199,7 +3192,6 @@ private:
     std::vector<std::pair<int32_t, uint32_t>> ga_upgrades_;   // galab: {player, upgrade type} to spawn at setup (not saved)
     bool ga_spawn_ = true;                                    // galab: false for a battle rebuilt by a save load (types only)
     std::vector<std::pair<int32_t, uint32_t>> corruption_upgrades_;   // #68: {player, corruption upgrade type} to spawn (not saved)
-    std::vector<std::pair<int32_t, uint32_t>> absent_upgrades_;       // #542: {player, type} of non-fighting players (not saved)
     std::unique_ptr<tactical::hangar::HangarSystem> hangars_;
     std::vector<int32_t> hangar_desc_;           // TypeIndex -> HangarDesc index (-1 none)
     std::vector<std::vector<std::string>> hg_land_bones_;  // per HangarDesc, Spawned_Squadron_Location_Bones
