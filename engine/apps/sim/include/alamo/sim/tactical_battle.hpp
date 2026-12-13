@@ -830,7 +830,7 @@ private:
     // default 10). False when the helper does not run (land and the first member's type has no Create_Team).
     bool bt_team(uint32_t company_type, uint32_t first_member, uint32_t& object_type, uint32_t& behavior_type, uint32_t& squad) const;
     void bt_landing_points(TacticalMode& mode);  // setup, after the deploys: the attacker's map-owned reinforcement points
-    // --- map load / post-load placement (REMAINING_GAPS §3.1 / §3.2; tactical_battle_bt.cpp) ---
+    // --- map load / post-load placement (REMAINING_GAPS §3.1 / §3.2; tactical_battle_map_load.cpp) ---
     using MapMarker = BattleHostState::MapMarker;
     // #335: map placements with a tilt or a mini 0x2B (ascending id; MapPlacementPose). Saved like the hints (state 31).
     using MapPose = BattleMapState::MapPose;

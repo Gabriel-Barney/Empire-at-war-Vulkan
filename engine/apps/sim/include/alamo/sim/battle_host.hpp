@@ -19,7 +19,7 @@ struct BattleHostState {
     struct MapMarker {
         objects::ObjectId id = objects::kNoObjectId;
         objects::TypeIndex type = objects::kNone;
-        uint8_t kind = 0;  // MarkerKind (tactical_battle_bt.cpp)
+        uint8_t kind = 0;  // MarkerKind (tactical_battle_host_internal.hpp)
         int32_t owner = -1;
         Vec3 pos{}, facing{1.0f, 0.0f, 0.0f};
         std::vector<objects::TypeIndex> specific;  // Marker_For_Specific_Object_Type

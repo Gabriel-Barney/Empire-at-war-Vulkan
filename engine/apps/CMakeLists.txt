@@ -72,7 +72,14 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
       sim/src/tactical_battle_garrison.cpp
       sim/src/tactical_battle_l1.cpp sim/src/tactical_battle_l1_strikes.cpp  # L1 systems (owner: tactical-systems agent)
       sim/src/tactical_battle_pads.cpp       # Int-final: build pads (L1_S4_REMAINING §3.6)
-      sim/src/tactical_battle_bt.cpp         # battle host: BT setup / transition rules, pad units
+      sim/src/tactical_battle_transition.cpp
+      sim/src/tactical_battle_construction.cpp
+      sim/src/tactical_battle_teams.cpp
+      sim/src/tactical_battle_terrain.cpp
+      sim/src/tactical_battle_map_load.cpp
+      sim/src/tactical_battle_placement.cpp
+      sim/src/tactical_battle_fleet_arrivals.cpp
+      sim/src/tactical_battle_skirmish_setup.cpp
       sim/src/tactical_battle_skirmish.cpp   # skai: skirmish map battles (income)
       sim/src/tactical_battle_bounty.cpp     # #574: the tactical kill bounty (Bounty_On_Faction_Ability)
       sim/src/tactical_battle_victory.cpp    # the tactical victory monitor (BT §3.1a)

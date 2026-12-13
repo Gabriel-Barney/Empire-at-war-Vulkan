@@ -1,6 +1,6 @@
 // TacticalBattle member declarations. Included inside the class in tactical_battle.hpp.
     // --- the campaign space fleet placement 0x4fbb10 and the start fleet's hyperspace arrival
-    // (CU8K_T03_T08_T09_RE §1, §4; tactical_battle_bt.cpp) ---
+    // (CU8K_T03_T08_T09_RE §1, §4; tactical_battle_fleet_arrivals.cpp) ---
     struct FleetEntry {      // a registration (object, group) of the campaign spawn 0x2a00b0 (0x4fc7e0)
         uint32_t unit = 0xFFFFFFFFu;       // index into units_ (a unit registered as itself), else
         uint32_t container = 0xFFFFFFFFu;  // index into teams_.containers (the first chunk's TEAM container)
