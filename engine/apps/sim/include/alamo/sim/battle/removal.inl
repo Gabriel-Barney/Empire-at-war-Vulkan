@@ -28,7 +28,7 @@
     // S10-int steps
     void apply_speed_factors();
     std::vector<float> retreat_pursue_factors() const;  // per player (MOVEMENT §3.4 item 6)
-    // s78n t18 review: the movement system's pair gates / "hidden" from the garrison state (tactical_battle.cpp): every
+    // s78n t18 review: the movement system's pair gates / "hidden" from the garrison state (tactical_battle_movement_tick.cpp): every
     // tick, after garrison events, at the tick end and after a load.
     void feed_pair_gates();
     // s78n t20 (MOVEMENT §5.4.3 - §5.4.5, MovementSystem::set_collision_info): every land mover's current target (a squad

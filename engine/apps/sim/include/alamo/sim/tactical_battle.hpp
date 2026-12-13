@@ -589,7 +589,7 @@ private:
     std::vector<int32_t> resolved_type_list(uint32_t type, const objects::ListTag& tag) const;
     void expire_objects(TacticalMode& mode, SimRng& rng);
     std::vector<objects::ObjectId> owned_ids(const TacticalMode& mode, uint8_t player, const std::vector<uint32_t>& wire) const;
-    // --- [port: Gabriel] queueable unit actions (tactical_battle.cpp "order queue") ---
+    // --- [port: Gabriel] queueable unit actions (tactical_battle_orders.cpp) ---
     using OrderQueue = BattleFleet::OrderQueue;
     BattleFleet fleet_state_;
     FleetUnitInfo fleet_unit_info(const objects::ObjectStore& store, objects::ObjectId id) const;

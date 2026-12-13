@@ -1,5 +1,5 @@
 // TacticalBattle member declarations. Included inside the class in tactical_battle.hpp.
-    // S7 fighters (legacy docs/re/FIGHTER_FLYING.md; tactical_battle.cpp "fighter host"): squadrons / params into the MovementSystem,
+    // S7 fighters (legacy docs/re/FIGHTER_FLYING.md; tactical_battle_fighters.cpp): squadrons / params into the MovementSystem,
     // the combat target as the formation attack target, the locomotor's Provoke / Retarget orders back into combat.
     void fighter_sync();
     void feed_fighter_target(const Unit& u, const objects::ObjectStore& store);
