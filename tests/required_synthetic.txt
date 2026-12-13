@@ -188,6 +188,8 @@ alamo_sim_fleet_groups_battle_wmax
 alamo_sim_fleet_groups_tests
 alamo_sim_hangar_glue_tests
 alamo_sim_l1_tests
+alamo_sim_lane_hooks_lint
+alamo_sim_lane_hooks_lint_selftest
 alamo_sim_map1_tests
 alamo_sim_r3g_tests
 alamo_sim_r3h_tests

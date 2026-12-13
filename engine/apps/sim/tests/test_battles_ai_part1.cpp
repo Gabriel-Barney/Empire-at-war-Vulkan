@@ -2800,7 +2800,7 @@ function Base_Definitions()
             CHECK(ai.world().lua_errors().empty());
             if (lane) {
                 lua::LaneWrite expected;
-                expected.op = static_cast<lua::LaneWriteOp>(teleport ? 77 : 88);
+                expected.op = static_cast<lua::LaneWriteOp>(teleport ? HostOp::Teleport : HostOp::FaceImmediate);
                 expected.owner = 0;
                 expected.ids = {scene.walker};
                 expected.p = teleport ? destination : Vec3{0.0f, 1.0f, 0.0f};

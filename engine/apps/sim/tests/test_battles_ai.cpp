@@ -2,6 +2,79 @@
 #include "test_battles_ai_common.hpp"
 
 
+#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+#include "alamo/sim/lane_host_writes.hpp"
+
+// Independent save-format checks for the worker batch fixture.
+static_assert(static_cast<uint8_t>(HostOp::Teleport) == 77);
+static_assert(static_cast<uint8_t>(HostOp::FaceImmediate) == 88);
+
+static void test_lane_host_writes(const Data& data) {
+    objects::IdCounter ids;
+    objects::ObjectStore store(objects::ModeKind::Space, objects::StoreKind::Primary, data.types, &ids);
+    const auto ship = store.create({.type = data.types.resolve_name("S10_Corvette"), .owner = 1});
+    std::vector<lua::LaneWrite> queued;
+    LaneHostWrites writes;
+    bool view = true;
+    writes.connect([&] { return view; }, [&](const lua::LaneWrite& w) { queued.push_back(w); });
+    lua::ScriptHooks hooks;
+    int calls = 0;
+    hooks.teleport = [&](objects::ObjectHandle unit, Vec3 p, Vec3 facing) {
+        CHECK(unit == ship && p.x == 12 && facing.y == 1);
+        ++calls;
+    };
+    writes.bind_movement(hooks, [&]() -> const objects::ObjectStore& { return store; });
+    hooks.teleport(ship, {12, 4, 0}, {0, 1, 0});
+    CHECK(queued.size() == 1 && calls == 0);
+    if (queued.empty()) return;
+    CHECK(queued.front().owner == 1 && queued.front().op == static_cast<lua::LaneWriteOp>(HostOp::Teleport));
+    view = false;
+    writes.apply(queued.front(), store);
+    CHECK(calls == 1);
+    hooks.teleport(ship, {12, 4, 0}, {0, 1, 0});
+    CHECK(queued.size() == 1 && calls == 2);
+
+    bool available = true;
+    hooks.bombing_run_available = [&](int32_t p) { return available && p == 1; };
+    hooks.bombardment_available = [](int32_t) { return false; };
+    hooks.bombing_run = [&](int32_t p, Vec3 pos) {
+        CHECK(p == 1 && pos.x == 7);
+        ++calls;
+        return false;
+    };
+    hooks.set_bombardment_disabled = [&](int32_t p, bool on) { CHECK(p == 0 && on); ++calls; };
+    hooks.force_weather = [&] { ++calls; return false; };
+    writes.bind_strikes(hooks);
+    writes.bind_environment(hooks);
+    writes.capture_strikes({0, 1});
+    available = false;
+    view = true;
+    CHECK(hooks.bombing_run_available(1));
+    CHECK(hooks.bombing_run(1, {7, 0, 0}));
+    CHECK(!hooks.orbital_bombardment(0, {}));
+    hooks.set_bombardment_disabled(0, true);
+    CHECK(hooks.force_weather());
+    const auto snapshot = [&]() -> const objects::ObjectStore& { return store; };
+    const auto unexpected = [](const auto&, auto, const auto&) { CHECK(false); };
+    auto fog = writes.bind_fog(snapshot, unexpected, [&](const auto& w, auto unit, const auto&) {
+        CHECK(unit == ship && w.owner == 0 && w.seconds == 5);
+        ++calls;
+    }, unexpected);
+    LaneHostWrites::Switch spawn;
+    writes.bind_switch(HostOp::GarrisonSpawn, &spawn, snapshot, [&](const auto& w, auto unit, const auto&) {
+        CHECK(unit == ship && w.owner == 1 && w.on);
+        ++calls;
+    });
+    fog(2, 0, ship, 5);  // Temporary_Reveal in the Lua fog bridge
+    spawn(ship, true);
+    CHECK(queued.size() == 7 && calls == 2);
+    view = false;
+    CHECK(!hooks.bombing_run_available(1));
+    for (size_t i = 1; i < queued.size(); ++i) writes.apply(queued[i], store);
+    CHECK(calls == 7);
+}
+#endif
+
 // S7 t22 / t25 (FIGHTER_FLYING §4.10 A, TACTICAL_COMBAT §2.8 "Targets of opportunity"): the response-range test 0x4160a0.
 
 int main(int argc, char** argv) {
@@ -13,6 +86,7 @@ int main(int argc, char** argv) {
     }
     auto d = make_data();
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+    test_lane_host_writes(*d);
     std::printf("OI host: BattleAi MoveToObject, hijack_unit, AI Change_Owner\n");
     test_battle_ai_orders(*d);
     std::printf("#1529: space defender Attack_Target follows moving enemy and respects Stop hold\n");

@@ -214,4 +214,80 @@ bool LiveBattleReadView::fog_reinforce_overlay(int32_t player, std::vector<uint8
     return b_->fog_reinforce_overlay(player, out);
 }
 
+namespace ab = tactical::abilities;
+
+ObjectLook LiveBattleReadView::object_look(ObjectId id) const {
+    auto out = combat_look(b_->combat(), id, frame());
+    const auto& a = b_->abilities();
+    if (!a.has_object(id)) return out;
+    out.bribed = a.bribed(id);
+    a.active_ability_bits(id, out.ability_bits);
+    out.stealth_applied = a.is_stealthed(id, frame());
+    for (const uint8_t type : {ab::kStealth, ab::kForceCloak}) {
+        const auto* rec = a.has_ability(id, type) ? a.record(id, type) : nullptr;
+        if (!rec) continue;
+        if (a.special_applied(id, rec->gui_name_crc)) out.stealth_applied = true;
+        else if (a.is_active(id, type)) out.stealth_broken = true;
+    }
+    return out;
+}
+
+void LiveBattleReadView::weakness_marks(std::vector<ObjectId>& out) const { b_->abilities().weakness_marks(out); }
+
+std::string_view LiveBattleReadView::ability_particle(ObjectId id, uint8_t type) const {
+    const auto* rec = b_->abilities().record(id, type);
+    return rec ? std::string_view(rec->particle_effect) : std::string_view{};
+}
+
+bool LiveBattleReadView::turret_pose(ObjectId id, uint32_t hp, float& pitch, float& yaw) const {
+    return b_->combat().hardpoint_turret_pose(id, hp, pitch, yaw);
+}
+
+void LiveBattleReadView::beam_inputs(ObjectId id, std::vector<BeamInput>& out) const {
+    collect_beams(b_->abilities(), b_->combat(), id, out);
+}
+
+uint32_t LiveBattleReadView::zap_source(ObjectId id) const { return active_zap(b_->abilities(), id); }
+
+JammerLook LiveBattleReadView::jammer(ObjectId id) const {
+    JammerLook out;
+    out.jammed = b_->combat().has_unit(id) && b_->combat().is_jammed(id, frame());
+    if (b_->abilities().has_object(id)) {
+        out.stealthed = b_->abilities().is_stealthed(id, frame());
+        out.special = b_->abilities().jamming_special(id, out.radius);
+    }
+    return out;
+}
+
+VisualEvents LiveBattleReadView::visual_events() const {
+    const auto& a = b_->abilities();
+    const auto& cfg = a.config();
+    return {cfg.fps, cfg.earthquake_transition_time, cfg.telekinesis_transition_time, a.visual_events(), b_->combat().stun_visual_events()};
+}
+
+void LiveBattleReadView::applied_specials(ObjectId id, std::vector<ab::AppliedSpecialView>& out) const {
+    b_->abilities().applied_specials(id, out);
+}
+
+EffectLook LiveBattleReadView::effect_look(ObjectId id, std::vector<ab::AppliedSpecialView>& applied) const {
+    const auto& a = b_->abilities();
+    const auto& combat = b_->combat();
+    EffectLook out;
+    a.applied_specials(id, applied);
+    if (!applied.empty()) {
+        out.animation = a.anim_type_at(id, frame());
+        out.clip_frame = a.anim_clip_frame(id, frame());
+    }
+    if (combat.has_unit(id)) {
+        out.infected = combat.infection_attached(id) && combat.infection_suspend_count(id) == 0;
+        out.contact = combat.base_shield_straddled(id) != tactical::combat::kNoObject &&
+                      combat.base_shield_contact(id, out.point, out.normal);
+    }
+    return out;
+}
+
+ObjectId LiveBattleReadView::special_actor(ObjectId id, uint32_t special) const {
+    return b_->abilities().special_actor(id, special);
+}
+
 }  // namespace alamo::sim
