@@ -362,7 +362,7 @@ Gabriel, 2026-11-10, until he lifts it.
 Work goes to tier-1 and tier-2 parity (tiers defined in `docs/SIMULATION.md`). Tier-3 work (internals, performance,
 port-only features) is not started unless a section here names it as an exception, as "Fleet groups: exception to the
 current focus", "Fleet cohesion and names: exception to the current focus", "Tactical camera: exception to the current focus", "Mod support: exception to the current focus", "Testable seams in apps/sim: exception to the
-current focus", "Save system hardening: exception to the current focus", "FSR upscaling", "XeSS upscaling" and the parallel
+current focus", "Maintainability roadmap: exception to the current focus", "Save system hardening: exception to the current focus", "FSR upscaling", "XeSS upscaling" and the parallel
 simulation redesign in "Performance goal" (steps P0-P7 only) do. A crash, hang or save corruption is always fixed regardless of tier. Work without a
 tier (tools, harness, UI) is done when it serves tier-1 or tier-2 work. Lifting the focus is
 Gabriel's call.
@@ -593,6 +593,11 @@ Amended 2026-12-12 for free hosted CI improvements. Allow targeted include chang
 when Ninja dependency counts show fewer objects depend on a frequently edited header. Keep the interface,
 simulation behaviour and full synthetic coverage unchanged. Broader header refactoring stays out of scope.
 
+Amended again on 2026-12-12 (Gabriel, #1680): narrowing who includes the `TacticalBattle` header and the game host
+header (`game_app.hpp`) is in scope, by moving value types to their own headers, forward declarations, and the battle
+read view (#1684, #1691, #1697). Each pull request records the Ninja dependency count before and after. Other header
+refactoring stays out of scope.
+
 ## One development entry point
 
 Gabriel, 2026-11-21.
@@ -695,6 +700,14 @@ shares one definition. Test executables keep one `main`, their test names and `a
 Feature files added later beside a class split this way (`tactical_battle_chase.cpp`, `tactical_battle_retreat.cpp`,
 `tactical_battle_spin.cpp`) use the same header, and some of its helpers are declared there and defined in one file.
 That does not make topic a way to split an existing file (Gabriel, 2026-12-01; #794).
+
+Amended 2026-12-12 (Gabriel, #1680): an existing file may be split by topic under the maintainability roadmap, and
+the by-position parts are replaced by topic files as their topics move (#1690, #1698 to #1703). A topic split moves
+definitions only: no function body changes in the moving commits, and behaviour, goldens and CRCs do not change. For
+a class's state, the topic's members move with its code into a value the class owns ("Maintainability roadmap:
+exception to the current focus"). Why the change: the parts kept every file under a size limit but left one member set
+behind them, so a change to one topic still read and rebuilt all of them. Outside that roadmap's tickets, a file that
+grows too large is still split by position.
 
 ## alamo_game runs at above-normal process priority
 
@@ -831,6 +844,35 @@ Why: the hot spots the 2026-11-28 audit found (`App`, `sim::TacticalBattle`, the
 where tier-1 fixes keep landing, and today much of that code is reachable only through the game executable or a full
 session. Seams that change no behaviour make the tier-1 and tier-2 work cheaper to verify; the behaviour check makes
 "no behaviour" a checked fact rather than a claim.
+
+## Maintainability roadmap: exception to the current focus
+
+Gabriel, 2026-12-12 (#1680, recorded by #1681). A named exception to "Current focus: parity tiers 1 and 2 only".
+
+Tier-3 work that moves state to owners and files to topics may proceed while the current focus stands: a size and
+coupling ratchet in `landing`, component state inside `sim::TacticalBattle`, fewer includers of its header, topic files
+for the largest sources, and shared test builders. It covers #1682 to #1691 and #1698 to #1705, and the open follow-ups
+of the architecture roadmap on the simulation side: #1577, #1672, #1673, #1678. Three conditions bind every
+simulation-side pull request under it:
+
+- **`Behaviour: none` only**, with every CRC log byte-identical, as in "Testable seams in apps/sim".
+- **The behaviour check must pass.**
+- **A local `dev.cmd suite retail` run is recorded on the pull request**, because the behaviour check covers the
+  synthetic scenarios only.
+
+Component state keeps the save: a topic's members become one value the class owns, the class's single state walk and
+hash functions keep naming the fields in the same order, and the save ledger tracks each field (#1683). No ticket here
+changes a save version.
+
+The game host tickets (#1671, #1674 to #1677, #1692 to #1697) move state out of `App` into the library the synthetic
+tests link. That is harness work that serves tier 1 and needs no exception, as phase 1 of #794 did not.
+
+The simulation-side tickets run in one lane: they pass through the same few files and pull requests land squashed.
+
+Why: on 2026-12-12 `TacticalBattle` had 240 data members behind a 3,857-line header that 36 non-test files include,
+`App` had 306, eight source files exceeded 3,000 lines, and nothing in `landing` stopped them growing at about 880
+commits a month. The seams of #794 made the hot spots testable; they did not make them smaller. Target numbers are in
+#1680.
 
 ## Save system hardening: exception to the current focus
 

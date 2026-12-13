@@ -92,6 +92,11 @@ time, with every step declared `Behaviour: none` and checked against the stored 
 The tier-3 parts of this run under a narrow exception to the current focus
 (`docs/DECISIONS.md "Testable seams in apps/sim: exception to the current focus"`).
 
+The follow-on is the maintainability roadmap (issue
+[#1680](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/issues/1680), 2026-12-12): state moves to owners inside
+`TacticalBattle` and out of `App`, the by-position part files become topic files, and a ratchet in `landing` stops the
+numbers growing back (`docs/DECISIONS.md "Maintainability roadmap: exception to the current focus"`).
+
 ## Benchmark and live-play modes
 
 - A repeatable benchmark with fixed saves, recorded orders and a scripted camera, run from the command line or from the
