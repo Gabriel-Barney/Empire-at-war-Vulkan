@@ -2956,33 +2956,21 @@ std::vector<ServiceTick> service_continuation(SaveProbe probe, SavePoint point, 
     }
 
     SaveSession b(0, probe, amortize, pf);
-    CHECK(b.restore_host(a) && b.load_ai(a.ai_bytes()));
+    const auto image = a.ai_bytes();
+    CHECK(b.restore_host(a) && b.load_ai(image));
+    CHECK(b.ai_bytes() == image);
     CHECK(a.crc() == b.crc());
     CHECK(a.rng.synced() == b.rng.synced());
-    // Include the next full service in both controls, so equality cannot pass on idle ticks alone.
+    // Include the next full service so equality cannot pass on idle ticks alone.
     const int end = burst + (units ? 66 : 6);
     size_t later = 0;
     for (int f = save_at + 1; f <= end; ++f) {
         auto x = service_tick(a, f), y = service_tick(b, f);
-        if (point != SavePoint::Pending) {
-            CHECK(x == y);
-        } else {
-            // #1634 characterization. Replace with equality once the save restores the pending work.
-            if (f == burst + 1) {
-                check_service_batch(x, probe, batch + 1, total - batch);
-                CHECK(y.commands.empty() && y.decisions.empty());
-                std::printf("pending %s, %u workers: frame %d orders %zu/%zu draws %llu/%llu CRC %llx/%llx\n",
-                            units ? "units" : "plans", workers, f, x.commands.size(), y.commands.size(),
-                            x.rng.draws(), y.rng.draws(), x.crc, y.crc);
-            } else {
-                CHECK(x.decisions == y.decisions && x.commands == y.commands);
-            }
-            CHECK(x.rng != y.rng && x.rng.draws() == y.rng.draws() + total - batch);
-            CHECK(x.crc != y.crc);
-        }
+        if (point == SavePoint::Pending && f == burst + 1)
+            check_service_batch(y, probe, batch + 1, total - batch);
+        CHECK(x == y);
         if (f > burst + 1) later += x.commands.size();
         trace.push_back(std::move(x));
-        trace.push_back(std::move(y));
     }
     CHECK(later >= total);
     CHECK(a.world->lua_errors().empty() && b.world->lua_errors().empty());
@@ -2996,6 +2984,37 @@ void test_pending_save() {
             for (unsigned workers : {1u, 4u, 16u}) CHECK(service_continuation(probe, point, workers) == serial);
         }
     }
+
+    SaveSession a(0, SaveProbe::Units, true);
+    for (int f = 1; f <= 62; ++f) a.step(f);
+    const auto image = a.ai_bytes();
+    const auto crc = a.crc();
+    // One AI player. The unit cursor and batch precede the empty plan snapshot (count, cursor, batch).
+    const size_t cursor = image.size() - 5 * sizeof(uint32_t);
+    auto reject = [&](size_t offset, uint8_t value) {
+        auto bad = image;
+        bad.at(offset) = value;
+        CHECK(!a.load_ai(bad, true));
+        CHECK(a.crc() == crc && a.ai_bytes() == image);
+    };
+    reject(cursor - 4, 16);  // duplicate last ID
+    reject(cursor, 17);      // past the last callback
+    reject(cursor, 1);       // inside a batch
+    reject(cursor + 4, 0);   // no progress
+
+    SaveSession unsliced(0, SaveProbe::Units, false);
+    CHECK(unsliced.restore_host(a));
+    // Removing just the snapshot must change the CRC even before either world runs a callback.
+    auto empty = image;
+    empty.resize(cursor - 18 * sizeof(uint32_t));  // remove count and 17 IDs
+    empty.resize(empty.size() + 6 * sizeof(uint32_t), 0);  // two empty snapshots
+    CHECK(unsliced.load_ai(empty) && unsliced.crc() != crc);
+    CHECK(unsliced.load_ai(image));
+    CHECK(unsliced.crc() == crc);
+    CHECK(service_tick(unsliced, 63).commands.empty());
+    // Re-enabling slicing on another load must not revive the discarded callbacks.
+    CHECK(a.restore_host(unsliced) && a.load_ai(unsliced.ai_bytes()));
+    CHECK(service_tick(a, 64).commands.empty());
 }
 
 uint32_t first_u32(const std::vector<uint8_t>& b) {
@@ -3003,9 +3022,8 @@ uint32_t first_u32(const std::vector<uint8_t>& b) {
                                    (static_cast<uint32_t>(b[3]) << 24);
 }
 
-// sp3 (TacticalAiConfig::ai_lane): an AI-lane world draws from its own stream, not the session's, and saves it (version 23
-// since #911, 21 since b0147) so a load continues identically; a lane-off save (version 22) loads into a lane-on
-// world; a lane-on save does not load into a lane-off world; the lane-off bytes keep version 22.
+// sp3 (TacticalAiConfig::ai_lane): an AI-lane world saves its own stream. A lane-on world also accepts
+// a lane-off save. A lane-off world refuses a lane-on save.
 void test_ai_lane_save() {
     const int32_t save_at = 30 * 35;
     g_ai_lane = false;
@@ -3017,13 +3035,13 @@ void test_ai_lane_save() {
         off_image = a.ai_bytes();
         off_session_draws = a.rng.synced().draws();
     }
-    CHECK(first_u32(off_image) == 22u);
+    CHECK(first_u32(off_image) == 24u);
     g_ai_lane = true;
     test_save_load(1, 30 * 30, 30 * 60);  // round trip and continuation with the lane on (variant 0's corruption offsets are v12's)
     SaveSession a(0);
     for (int32_t f = 1; f <= save_at; ++f) a.step(f);
     const std::vector<uint8_t> on_image = a.ai_bytes();
-    CHECK(first_u32(on_image) == 23u);
+    CHECK(first_u32(on_image) == 25u);
     // The AI's own draws left the session stream (what remains are the host's).
     CHECK(a.rng.synced().draws() < off_session_draws);
     {
@@ -3032,17 +3050,15 @@ void test_ai_lane_save() {
         SaveSession from(0);
         for (int32_t f = 1; f <= save_at; ++f) from.step(f);
         CHECK(b.restore_host(from) && b.load_ai(off_image));
-        CHECK(first_u32(b.ai_bytes()) == 23u);
+        CHECK(first_u32(b.ai_bytes()) == 25u);
     }
     {
         g_ai_lane = false;
         SaveSession c(0);  // a lane-on image is refused by a lane-off world
         CHECK(c.restore_host(a) && !c.load_ai(on_image, true));
     }
-    {  // #960: only the current pair is read; an image stamped with an older version (12 - 21 were read before) is refused,
-       // and the refusal names the chunk, the saved version and the version this build reads (lane off here: 22)
-        SaveSession d(0);  // lane on (g_ai_lane is still true)
-        g_ai_lane = false;
+    {  // #960: refusal names the chunk, the saved version and the version this lane-off build reads.
+        SaveSession d(0);
         SaveSession from(0);
         for (int32_t f = 1; f <= save_at; ++f) from.step(f);
         CHECK(d.restore_host(from));
@@ -3051,15 +3067,15 @@ void test_ai_lane_save() {
             if (level == log::Level::Warn && channel == "save") warnings.emplace_back(message);
         });
         bool all_refused = true;
-        for (uint8_t v = 12; v <= 21; ++v) {
+        for (uint8_t v = 12; v <= 23; ++v) {
             std::vector<uint8_t> older = off_image;
             older[0] = v;
             all_refused = !d.load_ai(older, true) && all_refused;
         }
         log::set_sink(nullptr);
-        CHECK(all_refused && warnings.size() == 10);
-        CHECK(!warnings.empty() && warnings.back().find("battle.ai (TacticalAiWorld) is save version 21") != std::string::npos &&
-              warnings.back().find("reads only version 22") != std::string::npos);
+        CHECK(all_refused && warnings.size() == 12);
+        CHECK(!warnings.empty() && warnings.back().find("battle.ai (TacticalAiWorld) is save version 23") != std::string::npos &&
+              warnings.back().find("reads only version 24") != std::string::npos);
         CHECK(d.load_ai(off_image));  // the current image still loads into the same world
     }
     g_ai_lane = false;
@@ -3163,8 +3179,7 @@ void test_save_load(int variant, int32_t save_at, int32_t frames) {
     CHECK(corrupt(next_plan_at, {0, 0, 0, 0}));              // next plan id 0 (plan ids start at 1)
     CHECK(corrupt(perception_world_at, {9}));                // PerceptionWorld version (2 since a1g t03)
     CHECK(corrupt(perception_world_at + 4, {7}));            // PerceptionWorld mode
-    // b0147: the last block is the PPs' escrow block: its count past the data (no entry), else a negative last pad id or
-    // escrow
+    // An empty plan snapshot with a nonzero batch.
     CHECK(corrupt(n - 1, {0x80}));
     std::printf("  rejection: %zu truncated / corrupted AI chunks refused, reader unchanged\n", tried);
     CHECK(c->load_ai(image) && c->crc() == crc_at_save && c->ai_bytes() == image);  // control: the intact image loads
@@ -3184,7 +3199,7 @@ void test_escrow_save() {
     CHECK(save_at > 0);
     if (save_at < 0) return;
     const std::vector<uint8_t> image = a.ai_bytes();
-    CHECK(first_u32(image) == 22u);
+    CHECK(first_u32(image) == 24u);
     SaveSession b(0);
     CHECK(b.restore_host(a) && b.load_ai(image));
     CHECK(b.crc() == a.crc() && b.ai_bytes() == image);
