@@ -153,7 +153,7 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
     });
     a(b.queue_group_, b.queue_used_);
     a.seq(b.team_attacks_, [](auto& x, auto& r) { x(r.attacker, r.container, r.member, r.goal); });  // q6 (state version 7)
-    a(b.s4_used_);
+    a(b.capture_.used);
     a(b.fog_state_.pings, b.fog_state_.enabled, b.fog_state_.global_active, b.fog_state_.global_render);
     // L1 systems
     a(save_io::type(b.l1_desc_cache_), b.l1_in_asteroid_, b.l1_weather_started_, b.fog_state_.weather_dirty);
@@ -302,8 +302,8 @@ void TacticalBattle::write_part(SavePart p, ByteWriter& w) const {
         case SavePart::Garrison:
             w.boolean(true);
             put_system(w, &garrison_);
-            put_system(w, captures_.get());
-            put_system(w, cashes_ && cashes_->point_count() > 0 ? cashes_.get() : nullptr);  // mcx4 t05 (part version 3)
+            put_system(w, capture_.points.get());
+            put_system(w, capture_.cash && capture_.cash->point_count() > 0 ? capture_.cash.get() : nullptr);  // mcx4 t05 (part version 3)
             break;
         case SavePart::Hangar:
             put_system(w, hangars_.get());
@@ -429,16 +429,16 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
             // s78n t12 review: the saved battle had the capture system (its first garrison use made it) but this
             // rebuilt battle's setup made none - that first use came mid-battle (a reinforcement with GARRISON_UNIT, a
             // vehicle theft). Create the systems now, as the first use would have (relation callbacks, the capture
-            // system the saved one loads into). The state part, read after the module parts, restores s4_used_.
+            // system the saved one loads into). The state part, read after the module parts, restores capture_.used.
             const bool has_captures = r.boolean();
             if (!r.ok()) return false;
-            if (has_captures && !captures_) s4_init();
-            if (has_captures != (captures_ != nullptr)) return false;
-            if (captures_ && !get_section(r, [this](ByteReader& sub) { return read_system(*captures_, sub); })) return false;
+            if (has_captures && !capture_.points) s4_init();
+            if (has_captures != (capture_.points != nullptr)) return false;
+            if (capture_.points && !get_section(r, [this](ByteReader& sub) { return read_system(*capture_.points, sub); })) return false;
             {  // the cash points
                 const bool has_cash = r.boolean();
-                if (!r.ok() || (has_cash && !cashes_)) return false;
-                if (has_cash && !get_section(r, [this](ByteReader& sub) { return read_system(*cashes_, sub); })) return false;
+                if (!r.ok() || (has_cash && !capture_.cash)) return false;
+                if (has_cash && !get_section(r, [this](ByteReader& sub) { return read_system(*capture_.cash, sub); })) return false;
             }
             return r.done();
         }

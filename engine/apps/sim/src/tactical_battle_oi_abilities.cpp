@@ -851,7 +851,7 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
                     hd.kind = tg::HolderKind::VehicleThief;
                     hd.slots = 0;
                     hd.extent_len = s4_extent_len(mode, vh);
-                    s4_store_ = &store;
+                    capture_.store = &store;
                     s4_init();
                     garrison_.add_holder(id, store.owner(vh), hd);
                     abilities_->set_garrison_count(id, 0);
@@ -859,7 +859,7 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
                 if (store.alive(th) && !garrison_.is_unit(q.source)) {
                     tg::OccupantDesc od;
                     od.value = tg::kBoardOnlyValue;
-                    s4_store_ = &store;
+                    capture_.store = &store;
                     s4_init();
                     garrison_.add_unit(q.source, store.owner(th), od);
                 }

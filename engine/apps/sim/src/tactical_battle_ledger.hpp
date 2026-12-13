@@ -125,11 +125,11 @@
     REBUILT(next_listener_token_, "host callback, registered again on a rebuild") \
     DERIVED(pad_build_sfx_, "scratch inside one call or tick") \
     SAVED(garrison_, part, hashed) \
-    SAVED(captures_, part, hashed) \
-    SAVED(cashes_, part, hashed) \
-    SAVED(s4_used_, state, hashed) \
-    REBUILT(s4_store_, "the battle mode pointer, set again by setup / the first tick") \
-    DERIVED(s4_capture_influence_, "per-type cache (filled from type data on first use)") \
+    SAVED(capture_.points, part, hashed) \
+    SAVED(capture_.cash, part, hashed) \
+    SAVED(capture_.used, state, hashed) \
+    REBUILT(capture_.store, "the battle mode pointer, set again by setup / the first tick") \
+    DERIVED(capture_.influence, "per-type cache (filled from type data on first use)") \
     DERIVED(spawners_.type_max_speed, "per-type cache (filled from type data on first use)") \
     SAVED(anchor_, state, "unhashed: follow-up candidate (#797): the sides' entry anchors") \
     SAVED(facing_, state, "unhashed: follow-up candidate (#797): the sides' entry facings") \

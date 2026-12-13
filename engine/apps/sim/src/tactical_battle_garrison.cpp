@@ -55,11 +55,11 @@ tactical::Vec3 to_tv(Vec3 v) { return tactical::Vec3{v.x, v.y, v.z}; }
 }  // namespace
 
 void TacticalBattle::s4_init() {
-    // s78n t12 review: keyed on the systems, not on s4_used_ - a loading battle whose rebuilt setup made no garrison use
+    // s78n t12 review: keyed on the systems, not on capture_.used - a loading battle whose rebuilt setup made no garrison use
     // (the saved battle's first use came later: a reinforcement, a vehicle theft) creates them when the garrison part
     // shows the saved battle had them (read_part), and the state part read after it sets the flag again.
-    if (captures_) return;
-    s4_used_ = true;
+    if (capture_.points) return;
+    capture_.used = true;
     const int32_t neutral = galaxy_->neutral_player();
     auto allied = [this](int32_t a, int32_t b) { return a == b || (combat_ && !combat_->is_enemy(a, b)); };
     garrison_.set_allied(allied);
@@ -69,19 +69,16 @@ void TacticalBattle::s4_init() {
     const float gc_secs = catalog_->capture_countdown(space_);  // REMAINING_GAPS §3.3: GameConstants when present
     // skai: L1_S4_REMAINING §4.2 start gate: the countdown is 0 in skirmish (a skirmish map battle: skirmish_map).
     const float secs = skirmish_map() ? 0.0f : gc_secs >= 0.0f ? gc_secs : space_ ? cfg_.space_capture_countdown : cfg_.land_capture_countdown;
-    captures_ = std::make_unique<tg::CapturePointSystem>(neutral, 4u, secs > 0.0f ? static_cast<uint32_t>(frames_trunc(30.0f * secs + 0.5f)) : 0u);
-    cashes_ = std::make_unique<tg::CashPointSystem>(30u);  // mcx4 t05
-    cashes_->set_neutral_faction([this](int32_t o) { return bt_owner_neutral(o); });  // faction +0x108 Is_Neutral: no payout
-    captures_->set_allied(allied);
-    captures_->set_neutral_owner([this](int32_t o) { return bt_owner_neutral(o); });  // REMAINING_GAPS §3.3
+    capture_.points = std::make_unique<tg::CapturePointSystem>(neutral, 4u, secs > 0.0f ? static_cast<uint32_t>(frames_trunc(30.0f * secs + 0.5f)) : 0u);
+    capture_.cash = std::make_unique<tg::CashPointSystem>(30u);  // mcx4 t05
+    capture_.cash->set_neutral_faction([this](int32_t o) { return bt_owner_neutral(o); });  // faction +0x108 Is_Neutral: no payout
+    capture_.points->set_allied(allied);
+    capture_.points->set_neutral_owner([this](int32_t o) { return bt_owner_neutral(o); });  // REMAINING_GAPS §3.3
     // q6 t19 rule (a) (AI_GALACTIC_TOKENS §9.11): a pad holding a UC or a child is never captured (keeps its owner).
-    captures_->set_suspended([this](tg::ObjectId id) { return !script_ctls_.empty() && script_unit_control(id).capture_disabled; });  // STY1 t01
-    captures_->set_pad_occupied([this](tg::ObjectId id) { return pad_contents(id) != objects::kNoObjectId; });
-    captures_->set_occupant_owner([this](tg::ObjectId id) {  // rule (b): the first occupant's owner
-        const auto in = garrison_.occupants(id);
-        if (in.empty() || !s4_store_) return -1;
-        const objects::ObjectHandle h = s4_store_->find(in.front());
-        return s4_store_->exists(h) ? s4_store_->owner(h) : -1;
+    capture_.points->set_suspended([this](tg::ObjectId id) { return !script_ctls_.empty() && script_unit_control(id).capture_disabled; });  // STY1 t01
+    capture_.points->set_pad_occupied([this](tg::ObjectId id) { return pad_contents(id) != objects::kNoObjectId; });
+    capture_.points->set_occupant_owner([this](tg::ObjectId id) {  // rule (b): the first occupant's owner
+        return capture_.occupant_owner(garrison_.occupants(id));
     });
 }
 
@@ -154,7 +151,7 @@ float TacticalBattle::s4_extent_len(TacticalMode& mode, objects::ObjectHandle h)
 }
 
 void TacticalBattle::s4_hover_death(objects::ObjectId id, Vec3 at, Vec3 facing) {
-    if (!s4_used_ || !movement_ || !garrison_.is_holder(id)) return;
+    if (!capture_.used || !movement_ || !garrison_.is_holder(id)) return;
     const tg::HolderDesc* hd = garrison_.holder_desc(id);
     if (!hd || hd->kind != tg::HolderKind::Hover || movement_->hover_state(id) == 0) return;
     garrison_.remove(id, at, facing, frame_, true);  // Killed events, applied at the next s4_apply
@@ -168,7 +165,7 @@ void TacticalBattle::s4_holder_bones(uint32_t type, tg::HolderDesc& hd) const {
 }
 
 void TacticalBattle::s4_owner_changed(TacticalMode& mode, objects::ObjectId id, int32_t, int32_t owner) {
-    if (!s4_used_) return;
+    if (!capture_.used) return;
     const objects::ObjectStore& st = mode.primary();
     const objects::ObjectHandle h = st.find(id);
     const Vec3 p = st.exists(h) ? st.position(h) : Vec3{};
@@ -187,15 +184,15 @@ bool TacticalBattle::s4_placement(TacticalMode& mode, objects::TypeIndex t, cons
     const bool holder = tg::holder_desc_from_type(types, t, hd);
     const bool cash = tg::cash_point_desc_from_type(types, static_cast<uint32_t>(t), kd);  // mcx4 t05
     if (!capture && !holder && !cash) return false;
-    s4_store_ = &mode.primary();
+    capture_.store = &mode.primary();
     s4_init();
     const objects::SpawnParams& p = sp;  // REMAINING_GAPS §3.3: the map owner (mini 02) is kept
     const objects::ObjectHandle h = mode.spawn(p, health);
     if (!h) return true;
     if (spawned) *spawned = h;
     const objects::ObjectId id = mode.primary().id(h);
-    if (capture) captures_->add_point(id, p.owner, p.position, cd, frame_);
-    if (cash && cashes_) cashes_->add_point(id, p.owner, p.position, kd);
+    if (capture) capture_.points->add_point(id, p.owner, p.position, cd, frame_);
+    if (cash && capture_.cash) capture_.cash->add_point(id, p.owner, p.position, kd);
     if (holder) {
         hd.extent_len = s4_extent_len(mode, h);  // s78n t20 batch 2: the exit distance fallback
         s4_holder_bones(t, hd);  // s78n t20 batch 2
@@ -207,7 +204,7 @@ bool TacticalBattle::s4_placement(TacticalMode& mode, objects::TypeIndex t, cons
 void TacticalBattle::s4_capture_reset(TacticalMode& mode, objects::ObjectId pad) {
     // REMAINING_GAPS §6.5 0x501050(capture behaviour, neutral player, -1): owner := neutral (store, trees, garrison state),
     // capture record controller := neutral. [port] skin / particle / reveal refreshes are presentation; no story event.
-    if (!s4_used_ || !captures_ || !captures_->is_point(pad)) return;
+    if (!capture_.used || !capture_.points || !capture_.points->is_point(pad)) return;
     const int32_t neutral = galaxy_->neutral_player();
     if (neutral < 0) return;
     objects::ObjectStore& store = mode.primary();
@@ -219,20 +216,20 @@ void TacticalBattle::s4_capture_reset(TacticalMode& mode, objects::ObjectId pad)
         garrison_.set_owner(pad, neutral, store.position(h), store.facing(h), frame_);
         fog_owner_changed(mode, h, old);  // REVEAL vf18 of a non-unit point
     }
-    captures_->reset(pad, neutral);
+    capture_.points->reset(pad, neutral);
 }
 
 void TacticalBattle::s4_capture_grant(TacticalMode&, objects::ObjectId point, int32_t owner) {
     // S10 landing point [probe 2026-10-29]: the store owner was changed by the caller (script_change_owner); the capture
     // record follows (owner and controller := owner, progress cleared, as 0x501050).
-    if (!s4_used_ || !captures_ || !captures_->is_point(point)) return;
-    captures_->reset(point, owner);
+    if (!capture_.used || !capture_.points || !capture_.points->is_point(point)) return;
+    capture_.points->reset(point, owner);
 }
 
 bool TacticalBattle::s4_board(TacticalMode& mode, objects::ObjectId unit, objects::ObjectId holder) {
     // Vehicle_Thief (TACTICAL_GAPS §2.3.10): the thief is inside the capture variant at once; the Entered event is
     // applied now (movement removal, kUnitGarrisoned, garrison count) as for a walked-in unit.
-    if (!s4_used_) return false;
+    if (!capture_.used) return false;
     const objects::ObjectStore& store = mode.primary();
     const objects::ObjectHandle hh = store.find(holder);
     if (!store.alive(hh)) return false;
@@ -247,7 +244,7 @@ void TacticalBattle::s4_register(TacticalMode& mode, const Unit& u) {
     tg::HolderDesc hd;
     tg::OccupantDesc od;
     if (tg::holder_desc_from_type(types, u.type, hd)) {
-        s4_store_ = &mode.primary();
+        capture_.store = &mode.primary();
         s4_init();
         hd.extent_len = s4_extent_len(mode, u.h);  // s78n t20 batch 2: the exit distance fallback
         s4_holder_bones(u.type, hd);  // s78n t20 batch 2
@@ -255,14 +252,14 @@ void TacticalBattle::s4_register(TacticalMode& mode, const Unit& u) {
         abilities_->set_garrison_count(u.id, 0);
     }
     if (u.movable && tg::occupant_desc_from_type(types, u.type, od)) {
-        s4_store_ = &mode.primary();
+        capture_.store = &mode.primary();
         s4_init();
         garrison_.add_unit(u.id, owner, od);
     }
 }
 
 void TacticalBattle::s4_positions(TacticalMode& mode) {
-    if (!s4_used_) return;
+    if (!capture_.used) return;
     objects::ObjectStore& store = mode.primary();
     for (const auto& [holder, unit] : garrison_.occupancy()) {
         const objects::ObjectHandle hh = store.find(holder), uh = store.find(unit);
@@ -275,7 +272,7 @@ void TacticalBattle::s4_positions(TacticalMode& mode) {
 }
 
 void TacticalBattle::s4_cancel(std::span<const objects::ObjectId> ids) {
-    if (!s4_used_) return;
+    if (!capture_.used) return;
     for (const objects::ObjectId id : ids) {
         garrison_.cancel_enter(id);
         // s78n t18 (FIGHTER_FLYING §7.4): the squad approaches as one - a new order on one member ends the approach of all
@@ -295,8 +292,8 @@ void TacticalBattle::s4_set_owner(TacticalMode& mode, objects::ObjectId id, int3
         garrison_.set_owner(id, owner, store.position(h), store.facing(h), frame_);
         fog_owner_changed(mode, h, old);  // REVEAL vf18 of a non-unit point (FOG_OF_WAR §3.2)
     }
-    if (captures_ && captures_->is_point(id) && captures_->owner(id) != owner) captures_->set_owner(id, owner);
-    if (cashes_ && cashes_->is_point(id)) cashes_->set_owner(id, owner);
+    if (capture_.points && capture_.points->is_point(id) && capture_.points->owner(id) != owner) capture_.points->set_owner(id, owner);
+    if (capture_.cash && capture_.cash->is_point(id)) capture_.cash->set_owner(id, owner);
 }
 
 void TacticalBattle::s4_leave(TacticalMode& mode, objects::ObjectId unit, Vec3 at, objects::ObjectId holder) {
@@ -600,9 +597,9 @@ void TacticalBattle::s4_apply(TacticalMode& mode) {
         // its next order): no collision object with the host it leaves from under
         (void)movement_->set_garrison_exit(so.container, so.holder);
     }
-    if (captures_) {
-        const std::vector<tg::CaptureEvent> caps(captures_->events().begin(), captures_->events().end());
-        captures_->clear_events();
+    if (capture_.points) {
+        const std::vector<tg::CaptureEvent> caps(capture_.points->events().begin(), capture_.points->events().end());
+        capture_.points->clear_events();
         for (const tg::CaptureEvent& c : caps) {
             vm_cp_capture(c.point, c.new_owner);  // 0x360d90 runs before the owner is written
             s4_set_owner(mode, c.point, c.new_owner);
@@ -615,14 +612,14 @@ void TacticalBattle::s4_apply(TacticalMode& mode) {
 }
 
 void TacticalBattle::s4_tick(TacticalMode& mode, SimRng& rng) {
-    if (!s4_used_) return;
+    if (!capture_.used) return;
     objects::ObjectStore& store = mode.primary();
-    s4_store_ = &store;  // s78n t12 review: a loaded battle whose own setup registered nothing has none yet
+    capture_.store = &store;  // s78n t12 review: a loaded battle whose own setup registered nothing has none yet
     s4_apply(mode);  // owner changes since the last tick (ejections)
     // 1. dead / retreated battle units leave the garrison state (a host ejects / kills its occupants).
     for (const Unit& u : units_) {
         if (u.alive && !u.retreated) continue;
-        if (captures_ && captures_->is_point(u.id)) captures_->remove(u.id);  // a destroyed capture structure (combat unit)
+        if (capture_.points && capture_.points->is_point(u.id)) capture_.points->remove(u.id);  // a destroyed capture structure (combat unit)
         if (!garrison_.is_holder(u.id) && !garrison_.is_unit(u.id)) continue;
         Vec3 at = store.exists(u.h) ? store.position(u.h) : Vec3{};
         const Vec3 f = store.exists(u.h) ? store.facing(u.h) : Vec3{1.0f, 0.0f, 0.0f};
@@ -658,30 +655,30 @@ void TacticalBattle::s4_tick(TacticalMode& mode, SimRng& rng) {
         });
     s4_apply(mode);
     // 3. capture points: live, non-retreated, non-garrisoned battle units with an owner and Influences_Capture_Point.
-    if (captures_) {
+    if (capture_.points) {
         std::vector<tg::Influencer> inf;
         const objects::GameObjectTypes& types = catalog_->types();
         for (const Unit& u : units_) {
             if (!u.alive || u.retreated || garrison_.garrisoned(u.id) || !store.alive(u.h)) continue;
             const int32_t owner = store.owner(u.h);
             if (owner < 0) continue;
-            if (u.type >= s4_capture_influence_.size()) {
+            if (u.type >= capture_.influence.size()) {
                 if (u.type >= types.size()) continue;  // not a valid type: influences_capture says false
-                s4_capture_influence_.resize(types.size(), -1);
+                capture_.influence.resize(types.size(), -1);
             }
-            int8_t& influence = s4_capture_influence_[u.type];
+            int8_t& influence = capture_.influence[u.type];
             if (influence < 0) influence = tg::influences_capture(types, u.type) ? 1 : 0;
             if (influence == 0) continue;
             inf.push_back({u.id, owner, store.position(u.h)});
         }
-        captures_->service(frame_, inf);
+        capture_.points->service(frame_, inf);
         bt_capture_anims(rng, tick_.global_frame);
         s4_apply(mode);
     }
     // 4. Cash points (CASH_POINT service 0x621370, every frame). Influencers: live, non-retreated, non-garrisoned
     //    battle units with an owner whose type has Influences_Cash_Point (default true) [port: battle units stand in for
     //    the player tree's objects].
-    if (cashes_ && cashes_->point_count() > 0) {
+    if (capture_.cash && capture_.cash->point_count() > 0) {
         const objects::GameObjectTypes& types = catalog_->types();
         std::vector<tg::Influencer> inf;
         for (const Unit& u : units_) {
@@ -692,10 +689,10 @@ void TacticalBattle::s4_tick(TacticalMode& mode, SimRng& rng) {
         }
         std::vector<int32_t> players;
         for (size_t p = 0; p < galaxy_->players().size(); ++p) players.push_back(static_cast<int32_t>(p));
-        cashes_->service(players, inf, 1u);
-        const std::vector<tg::CashOwnerChange> changes(cashes_->changes().begin(), cashes_->changes().end());
+        capture_.cash->service(players, inf, 1u);
+        const std::vector<tg::CashOwnerChange> changes(capture_.cash->changes().begin(), capture_.cash->changes().end());
         for (const tg::CashOwnerChange& c : changes) s4_set_owner(mode, c.point, c.new_owner);  // Change_Owner 0x38e5a0
-        for (const tg::CashPayout& c : cashes_->payouts())
+        for (const tg::CashPayout& c : capture_.cash->payouts())
             if (credits_add_) credits_add_(c.player, c.credits);
         if (!changes.empty()) s4_apply(mode);
     }
@@ -706,7 +703,7 @@ void TacticalBattle::bt_capture_anims(SimRng& rng, uint64_t gframe) {
     // faction's Faction_Anim_Subindex pair (0x371070; an unlisted faction or player draws, 0xFFFF). The transition picks
     // the controller's faction, the owner's when the controller's faction is neutral.
 #ifdef ALAMO_SIM_HAVE_ANIM
-    if (!captures_ || captures_->anims().empty()) return;
+    if (!capture_.points || capture_.points->anims().empty()) return;
     anim::AnimWorld* w = anim_world_now();
     const GameMode* gm = anim_mode_now();
     if (!anim_ || !w || !gm) return;
@@ -715,7 +712,7 @@ void TacticalBattle::bt_capture_anims(SimRng& rng, uint64_t gframe) {
     const auto& players = galaxy_->players();
     const auto& factions = galaxy_->rules().factions;
     const anim::AnimBehaviors* beh = anim_->find_behaviors(*gm);
-    for (const tg::CaptureAnim& a : captures_->anims()) {
+    for (const tg::CaptureAnim& a : capture_.points->anims()) {
         const objects::ObjectHandle h = st.find(a.point);
         if (!st.exists(h) || !w->contains(a.point) || (beh && beh->is_corpse(a.point))) continue;  // r3h review: no corpse rows
         if (combat_ && combat_->has_unit(a.point) && !combat_->alive(a.point)) continue;
@@ -776,12 +773,12 @@ cmd::RejectReason TacticalBattle::s4_command(TacticalMode& mode, uint8_t player,
 }
 
 void TacticalBattle::s4_hash(StateHasher& h) const {
-    if (!s4_used_) return;
+    if (!capture_.used) return;
     h.u32(0x53344741u);
     garrison_.hash(h);
-    h.boolean(captures_ != nullptr);
-    if (captures_) captures_->hash(h);
-    if (cashes_ && cashes_->point_count() > 0) cashes_->hash(h);  // only with cash points
+    h.boolean(capture_.points != nullptr);
+    if (capture_.points) capture_.points->hash(h);
+    if (capture_.cash && capture_.cash->point_count() > 0) capture_.cash->hash(h);  // only with cash points
 }
 
 bool TacticalBattle::can_garrison(objects::ObjectId unit, objects::ObjectId holder) const {

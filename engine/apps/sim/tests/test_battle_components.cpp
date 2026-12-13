@@ -2,6 +2,8 @@
 #include "alamo/sim/battle_fog.hpp"
 #include "alamo/sim/battle_victory.hpp"
 #include "alamo/sim/battle_spawners.hpp"
+#include "alamo/objects/game_object_types.hpp"
+#include "alamo/sim/battle_capture.hpp"
 #include "alamo/test/support.hpp"
 
 namespace {
@@ -66,11 +68,31 @@ void spawners() {
     CHECK(state.debris_expiry(8) == 200);
 }
 
+void capture() {
+    alamo::sim::BattleCapture state;
+    CHECK(state.occupant_owner({}) == -1);
+    const alamo::objects::ObjectId id = 5;
+    CHECK(state.occupant_owner({&id, 1}) == -1);
+
+    namespace obj = alamo::objects;
+    obj::GameObjectTypes types;
+    obj::IdCounter ids;
+    obj::ObjectStore store(obj::ModeKind::Land, obj::StoreKind::Primary, types, &ids);
+    state.store = &store;
+    const auto first = store.create({.owner = 3});
+    const auto second = store.create({.owner = 7});
+    obj::ObjectId occupants[] = {store.id(first), store.id(second)};
+    CHECK(state.occupant_owner(occupants) == 3);
+    std::swap(occupants[0], occupants[1]);
+    CHECK(state.occupant_owner(occupants) == 7);
+}
+
 }  // namespace
 
 int main() {
     fog_cells();
     victory_timer();
     spawners();
+    capture();
     return alamo::test::report("alamo_sim_battle_component_tests");
 }

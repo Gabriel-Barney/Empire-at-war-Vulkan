@@ -103,6 +103,7 @@
 #include "alamo/tactical/hangar/contents.hpp"            // station contents / tactical production
 #include "alamo/tactical/services/service_graph.hpp"  // the tick as a services phase graph
 #include "alamo/sim/battle_spawners.hpp"
+#include "alamo/sim/battle_capture.hpp"
 #include "alamo/sim/battle_config.hpp"
 #include "alamo/sim/battle_fog.hpp"
 #include "alamo/sim/battle_victory.hpp"
@@ -387,7 +388,7 @@ public:
     commands::RejectReason order_leave_garrison(TacticalMode& mode, uint8_t player, std::span<const objects::ObjectId> units);
     uint32_t eject_garrison(TacticalMode& mode, objects::ObjectId holder);
     const tactical::garrison::GarrisonSystem& garrison() const { return garrison_; }
-    const tactical::garrison::CapturePointSystem* captures() const { return captures_.get(); }
+    const tactical::garrison::CapturePointSystem* captures() const { return capture_.points.get(); }
     // --- end S4 ---
 
     // --- integration fixes: human order API (alamo_game battle_orders.cpp) ---
@@ -2617,15 +2618,7 @@ private:
     commands::RejectReason s4_command(TacticalMode& mode, uint8_t player, const commands::EventData& ev, SimRng& rng);
     void s4_hash(StateHasher& h) const;
     tactical::garrison::GarrisonSystem garrison_;
-    std::unique_ptr<tactical::garrison::CapturePointSystem> captures_;
-    // mcx4 t05 (MCX4_RE_ANSWERS_TACTICAL §5): the CASH_POINT objects; made with captures_ (s4_init). Hashed and saved
-    // only once a point exists (battle part version 3), so battles without cash points keep their CRCs.
-    std::unique_ptr<tactical::garrison::CashPointSystem> cashes_;
-    bool s4_used_ = false;  // some garrison / capture state exists (CRC section on from then)
-    objects::ObjectStore* s4_store_ = nullptr;  // the battle mode's primary store (capture rule b)
-    // Influences_Capture_Point per type (-1 not looked up yet), filled on first use by the serial capture pass;
-    // type data does not change in a battle, so this is a pure cache (never saved or hashed)
-    std::vector<int8_t> s4_capture_influence_;
+    BattleCapture capture_;
     // --- end S4 ---
     // per side (kMaxSides; sides 2.. only in a skirmish map battle with more than two slots)
     Vec3 anchor_[kMaxSides]{}, facing_[kMaxSides]{};
