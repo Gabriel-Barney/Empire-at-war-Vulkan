@@ -19,10 +19,9 @@
 //     SAVED(.., state) members (alamo_sim_save_continue_tests calls it on running battles);
 //   - the save-and-continue test (alamo_sim_save_continue_tests): each battle fixture saved, rebuilt and loaded at every
 //     64-tick checkpoint gives the checkpoint CRCs and lookup answers of a run that never stopped.
-// Scope: the members of TacticalBattle itself. The checks see a member, not its fields: a field added to a record
-// (Landing, AttackBlock, ...) or to a struct state_io walks field by field (result_, stats_, retreat_, vm_decl_) must be added
-// to state_io by hand, and the module systems' own saves (write_system: movement, combat, abilities, ...) are outside
-// this ledger. Only the save-and-continue test sees those, on the state its fixtures reach.
+// Registered components (BATTLE_COMPONENTS in check_battle_ledger.py) list their fields instead of the whole
+// struct so the runtime probe checks each field range independently. Other records (Landing, AttackBlock,
+// result_, stats_, vm_decl_) and module saves still rely on the save-and-continue fixtures for their internals.
 // Order: the declaration order in tactical_battle.hpp. Members declared under an #ifdef have their own list below.
 // Included only by tactical_battle_save.cpp.
 #pragma once
@@ -42,7 +41,17 @@
     SAVED(landings_, state, hashed) \
     DERIVED(records_, "#823: the outbound records (BattleRecords): the records of the last tick for the host, cleared or trimmed at the next tick start, and the presentation records since its last drain") \
     REBUILT(emit_presentation_, "ref2 t02: host switch, armed again by the host after a load (GameSession)") \
-    SAVED(retreat_, state, hashed) \
+    SAVED(retreat_.side, state, hashed) \
+    SAVED(retreat_.deadline, state, hashed) \
+    SAVED(retreat_.complete, state, hashed) \
+    SAVED(retreat_.flight.state, state, hashed) \
+    SAVED(retreat_.flight.counter, state, hashed) \
+    SAVED(retreat_.flight.release, state, hashed) \
+    SAVED(retreat_.flight.sound, state, hashed) \
+    SAVED(retreat_.flight.wait, state, hashed) \
+    SAVED(retreat_.flight.dir, state, "unhashed: the jump-out CRC excludes the marker direction") \
+    SAVED(retreat_.flight.list, state, hashed) \
+    SAVED(retreat_.land, state, hashed) \
     SAVED(sp_spawners_, state, hashed) \
     SAVED(sp_debris_, state, hashed) \
     SAVED(sp_scanned_, state, hashed) \
@@ -241,7 +250,15 @@
     REBUILT(hg_mode_, "the battle mode pointer, set again by setup / the first tick") \
     SAVED(contents_, part, hashed) \
     SAVED(production_, part, hashed) \
-    SAVED(hg_, state, hashed) \
+    SAVED(hg_.order_cost, state, hashed) \
+    SAVED(hg_.upgrade_objs, state, hashed) \
+    SAVED(hg_.orphans, state, "unhashed: pending removals are omitted from hg_hash") \
+    SAVED(hg_.prod_used, state, hashed) \
+    SAVED(hg_.tech_bonus, state, hashed) \
+    SAVED(hg_.upgrades, state, "unhashed: station upgrade notifications") \
+    SAVED(hg_.launches, state, hashed) \
+    SAVED(hg_.used, state, hashed) \
+    SAVED(hg_.sabers, state, "unhashed: thrower machines are saved outside the hangar hash") \
     REBUILT(ai_build_time_mult_, "set by BattleAi when it attaches (rebuilt with the battle)") \
     SAVED(sk_garrisons_, state, hashed) \
     REBUILT(ga_upgrades_, "set by the host that starts the battle, the same on a rebuild (a rebuild keeps the saved objects)") \
