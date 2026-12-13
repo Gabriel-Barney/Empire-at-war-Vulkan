@@ -265,6 +265,7 @@ struct Options {
     bool expect_skirmish_base = false;  // t50: --expect-skirmish-base
     bool fail_on_lua_errors = false;  // --fail-on-lua-errors
     bool report_fielded = false;  // --report-fielded
+    bool outcome_crc = false;
     // N1 save / load (save_run.hpp)
     std::string save_session, save_file, load_file;
     std::string save_when = "any";  // N1 stage 2: --save-when any|battle|galactic|pending|scheduled
@@ -814,6 +815,7 @@ int usage() {
                  "       alamo_headless --economy | --story (--game DIR | --data DIR) [--campaign NAME] [--ticks N] [--workers W]\n"
                  "                      [--seed S] [--check-workers] [--story-out FILE] [--story-golden FILE] [--crc-out FILE]\n"
                  "                      [--scoring] (run the GameScoring script at the session start, as the game does)\n"
+                 "                      [--outcome-crc] (--skirmish-ai: checkpoint every 64 ticks and capture the final CRC)\n"
                  "                      [--no-object-scripts] (--skirmish-ai: game-object Lua scripts and the GameScoring\n"
                  "                      script run by default, as the game does; this turns both off. legacy docs/re/OBJECT_SCRIPTS.md)\n"
                  "       alamo_headless --economy --battles auto|fight|fight-all [--aggressor FRAMES] [--battle-retreat R]\n"
@@ -1020,15 +1022,8 @@ static int headless_main(int argc, char** argv) {
         else if (a == "--crc-out") opt.crc_out = next();
         else if (a == "--golden") opt.golden = next();
         else if (a == "--crc-checkpoint") alamo_headless::crc_out_spec().checkpoint = static_cast<uint32_t>(std::strtoul(next().c_str(), nullptr, 10));
-        else if (a == "--crc-keep") {
-            const std::string list = next();
-            size_t i0 = 0;
-            while (i0 <= list.size()) {
-                const size_t e = std::min(list.find(',', i0), list.size());
-                if (e > i0) alamo_headless::crc_out_spec().keep.push_back(std::strtoull(list.substr(i0, e - i0).c_str(), nullptr, 10));
-                i0 = e + 1;
-            }
-        } else if (a == "--crc-convert") {
+        else if (a == "--crc-keep") alamo_headless::crc_out_spec().add_keep(next());
+        else if (a == "--crc-convert") {
             opt.convert_in = next();
             opt.convert_out = next();
         }
@@ -1061,6 +1056,7 @@ static int headless_main(int argc, char** argv) {
         else if (a == "--expect-combat") opt.expect_combat = true;
         else if (a == "--expect-skirmish-base") opt.expect_skirmish_base = true;  // t50
         else if (a == "--fail-on-lua-errors") opt.fail_on_lua_errors = true;  // a1j t07
+        else if (a == "--outcome-crc") opt.outcome_crc = true;
         else if (a == "--report-fielded") opt.report_fielded = true;  // tst2 t04
         else if (a == "--ai-log") opt.ai_log = next();
         else if (a == "--ai-golden") opt.ai_golden = next();
@@ -1267,6 +1263,7 @@ static int headless_main(int argc, char** argv) {
             m.human = opt.ai_human;  // skai: --skirmish-ai skirmish --human FACTION
             m.ai_factions = opt.skirmish_factions;  // q6 t02
             m.fail_on_lua_errors = opt.fail_on_lua_errors;
+            m.outcome_crc = opt.outcome_crc;
             m.report_fielded = opt.report_fielded;  // tst2 t04
             m.control_points = opt.control_points;  // ccpgt t02
             return skirmish_ai_run(m, opt.skirmish_ai, opt.ai_log, opt.trace_out);  // --trace-out

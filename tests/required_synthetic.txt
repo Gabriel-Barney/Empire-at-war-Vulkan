@@ -1,6 +1,7 @@
 # The synthetic CTest entries a full configure must produce (every engine module, python found).
 # tools/test_suite.py fails a synthetic run that is missing one. Regenerate after adding or renaming a
 # synthetic test: dev.cmd suite --write-required (then review the diff).
+alamo_ai_galactic_records_tests
 alamo_ai_galactic_tests
 alamo_ai_tactical_perception_tests
 alamo_ai_tactical_readings_tests
@@ -57,18 +58,25 @@ alamo_galactic_galab_tests
 alamo_galactic_save_tests
 alamo_galactic_special_tests
 alamo_galactic_tests
+alamo_galactic_victory_monitor_tests
 alamo_galactic_visibility_tests
 alamo_game_asset_audit_tests
 alamo_game_audio_host_tests
+alamo_game_battle_cam_tests
 alamo_game_battle_fx_tests
+alamo_game_battle_overlay_tests
 alamo_game_battle_summary_tests
 alamo_game_bench_scenario_headless
 alamo_game_benchmark_tests
 alamo_game_conformance_stacks_tests
 alamo_game_conformance_values_tests
 alamo_game_display_tests
+alamo_game_galactic_emblem_tests
+alamo_game_galactic_hud_feed_tests
+alamo_game_galactic_pick_tests
 alamo_game_host_reads_lint
 alamo_game_host_reads_lint_selftest
+alamo_game_host_text_tests
 alamo_game_list_flags
 alamo_game_lua_audio_tests
 alamo_game_mod_check_tests
@@ -80,14 +88,17 @@ alamo_game_pick_mode_tests
 alamo_game_screen_flow_tests
 alamo_game_script_cinematics_tests
 alamo_game_session_spec_tests
-alamo_game_sim_gate_tests
 alamo_game_session_tests
 alamo_game_shared_constants_tests
+alamo_game_sim_gate_tests
 alamo_game_skirmish_maps_tests
 alamo_game_story_camera_tests
 alamo_game_story_present_tests
+alamo_game_tactical_hud_feed_tests
+alamo_game_tactical_targeting_tests
 alamo_game_world_pick_tests
 alamo_goldens_convert_selftest
+alamo_goldens_mod_golden_selftest
 alamo_headless_bench_synthetic
 alamo_headless_crc_checkpoint
 alamo_headless_replay_golden
@@ -107,15 +118,17 @@ alamo_headless_skirmish_ai_synthetic_ai_lane_w1
 alamo_headless_skirmish_ai_synthetic_ai_lane_w16
 alamo_headless_skirmish_ai_synthetic_ai_lane_w4
 alamo_headless_skirmish_ai_synthetic_ai_lane_wmax
+alamo_headless_skirmish_ai_synthetic_amortize
+alamo_headless_skirmish_outcome_crc
 alamo_headless_skirmish_plan_retest
 alamo_headless_skirmish_trace
+alamo_headless_unicode_paths
 alamo_injected_compile_failure
 alamo_injected_quarantine
 alamo_injected_wrong_result
 alamo_jobs_crc_tests
 alamo_jobs_tests
 alamo_landing_gate_selftest
-alamo_pr_cache_selftest
 alamo_lua_binding_effects_tests
 alamo_lua_fog_tests
 alamo_lua_gc_tests
@@ -143,6 +156,7 @@ alamo_objects_tag_reads_lint_selftest
 alamo_objects_tests
 alamo_package_smoke_selftest
 alamo_play_tests
+alamo_pr_cache_selftest
 alamo_render_anim_tests
 alamo_render_beams_tests
 alamo_render_fsr_tests slow
@@ -163,6 +177,8 @@ alamo_roadmap_flow_selftest
 alamo_roadmap_import_selftest
 alamo_shaderxlat_gpu_tests
 alamo_shaderxlat_tests
+alamo_sim_ai_orders_lint
+alamo_sim_ai_orders_lint_selftest
 alamo_sim_battle_ai_hero_clash
 alamo_sim_battle_ai_hero_clash_reference
 alamo_sim_battle_ai_hero_clash_w1
@@ -170,6 +186,7 @@ alamo_sim_battle_ai_hero_clash_w16
 alamo_sim_battle_ai_hero_clash_w4
 alamo_sim_battle_ai_hero_clash_wmax
 alamo_sim_battle_ai_tests
+alamo_sim_battle_component_tests
 alamo_sim_battle_fighter_tests
 alamo_sim_battle_ledger_lint
 alamo_sim_battle_ledger_lint_selftest
@@ -213,6 +230,7 @@ alamo_tactical_fog_tests
 alamo_tactical_garrison_tests
 alamo_tactical_hangar_tests
 alamo_tactical_hyperspace_tests
+alamo_tactical_movement_avoid_index_tests
 alamo_tactical_movement_b2_tests
 alamo_tactical_movement_b3_tests
 alamo_tactical_movement_b4_tests
@@ -233,6 +251,7 @@ alamo_terrain_tests
 alamo_test_slots_concurrent
 alamo_test_slots_selftest
 alamo_test_suite_selftest
+alamo_ui_camera_rework_tests
 alamo_ui_colour_arrows_tests
 alamo_ui_draw_tests
 alamo_ui_gui_draw_tests
@@ -243,6 +262,7 @@ alamo_ui_organizer_tests
 alamo_ui_render_bridge_tests
 alamo_ui_screens_tests
 alamo_ui_tests
+alamo_ui_upgrade_sidebar_tests
 alamo_vfs_env_tests
 alamo_vfs_registry_tests
 alamo_vfs_steam_tests

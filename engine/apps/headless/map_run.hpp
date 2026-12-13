@@ -33,6 +33,7 @@ struct MapRunOptions {
     // the number fielded in the battle and the 2-D distance they walked, one "  fielded ..." line each (read-only, never hashed;
     // tools/parity outcome sweeps judge it with their "fielded" key).
     bool report_fielded = false;
+    bool outcome_crc = false;
     // OPT2 t01 / t02 parity knobs (--galactic-ai, --skirmish-ai): --ai-latency F (AI path recompute latency, default
     // galactic::kDefaultAllPairsLatency; 0 = the original timing) and --no-ai-stagger (every AI player plans on the same
     // frames, as the original). Not recorded in saves.

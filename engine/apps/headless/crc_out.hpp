@@ -3,7 +3,9 @@
 // log instead (ALAMO_CRC 2: the first and last tick, every tick that is a multiple of N and the kept ticks; the checked-in
 // goldens use it, see docs/SIMULATION.md "CRC log formats" and sim_crc.hpp). Process-wide because one process is one run.
 #pragma once
+#include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
 #include <filesystem>
 #include <string>
@@ -17,6 +19,15 @@ namespace alamo_headless {
 struct CrcOutSpec {
     uint32_t checkpoint = 0;     // 0: full v1 log
     std::vector<uint64_t> keep;  // extra ticks to store (v2 only)
+
+    void add_keep(const std::string& list) {
+        size_t start = 0;
+        while (start < list.size()) {
+            const size_t end = std::min(list.find(',', start), list.size());
+            if (end > start) keep.push_back(std::strtoull(list.substr(start, end - start).c_str(), nullptr, 10));
+            start = end + 1;
+        }
+    }
 };
 
 inline CrcOutSpec& crc_out_spec() {

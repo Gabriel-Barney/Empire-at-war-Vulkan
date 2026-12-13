@@ -191,6 +191,8 @@ def main(argv: list[str]) -> int:
     os.makedirs(results_dir, exist_ok=True)
     junit = os.path.join(results_dir, f"{suite}.xml")
     env = dict(os.environ)
+    if suite == "retail" and env.get("ALAMO_RETAIL_JOBS"):
+        env["CTEST_PARALLEL_LEVEL"] = env["ALAMO_RETAIL_JOBS"]
     if require:
         env["ALAMO_TEST_REQUIRE"] = ",".join(sorted(set(require)))
     elif "ALAMO_TEST_REQUIRE" in env and suite == "synthetic":
