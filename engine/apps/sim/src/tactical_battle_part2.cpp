@@ -406,7 +406,7 @@ std::vector<TacticalBattle::IconLink> TacticalBattle::icon_links() const {
 
 float TacticalBattle::population_cap(int32_t player) const {
     if (!galaxy_ || player < 0 || static_cast<size_t>(player) >= galaxy_->players().size()) return -1.0f;
-    if (!space_) return l1_mode_ ? land_population_cap(player, l1_mode_->primary(), l1_mode_->types()) : -1.0f;  // #1039
+    if (!space_) return l1_.battle_mode() ? land_population_cap(player, l1_.battle_mode()->primary(), l1_.battle_mode()->types()) : -1.0f;  // #1039
     return rules_->faction(galaxy_->players()[static_cast<size_t>(player)].faction).space_unit_cap;
 }
 
@@ -496,7 +496,7 @@ cmd::RejectReason TacticalBattle::reinforce_block(int32_t player, objects::Objec
     for (uint32_t i = 0; i < parts_.size(); ++i) {
         const Participant& p = parts_[i];
         if (p.galactic_id != galactic_id || !p.available_to(player)) continue;
-        if (const R r = reinforce_gate(player, i, l1_mode_); r != R::None) return r;
+        if (const R r = reinforce_gate(player, i, l1_.battle_mode()); r != R::None) return r;
         return reinforce_type_refused(p) ? R::NotAllowed : R::None;
     }
     return R::InvalidUnit;

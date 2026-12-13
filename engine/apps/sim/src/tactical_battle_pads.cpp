@@ -20,11 +20,11 @@ namespace alamo::sim {
 void TacticalBattle::pad_persist(const objects::ObjectStore& st, objects::ObjectHandle pad, objects::TypeIndex type, const Vec3& pos, bool add) {
     // AI_GALACTIC_TOKENS §9.4 gate 0x42f160: a campaign battle (not a skirmish) with a battle planet whose list the host
     // passed, not the sandbox story battle (conflict state 9); the pad type's Tactically_Built_Child_Object_Persists.
-    if (!pad_records_ || cfg_.skirmish || req_.sandbox || !st.alive(pad) || type == objects::kNone) return;
+    if (!pads_.records || cfg_.skirmish || req_.sandbox || !st.alive(pad) || type == objects::kNone) return;
     const objects::GameObjectTypes& types = catalog_->types();
     const objects::TypeIndex pt = st.type(pad);
     if (pt >= types.size() || !types.get(pt, objects::tags::Tactically_Built_Child_Object_Persists)) return;
-    std::vector<PadRecord>& v = *pad_records_;
+    std::vector<PadRecord>& v = *pads_.records;
     if (add) {
         // 0x4b6c70: refused when the pad's base level is outside 0..5 (unsigned compare) or a record has the same x and y
         // (0x4b7ab0, exact, z ignored); else appended {finished type, position, pad base level, pad owner}.
@@ -50,9 +50,7 @@ void TacticalBattle::pad_persist(const objects::ObjectStore& st, objects::Object
 }
 
 int32_t TacticalBattle::pad_base_level(objects::ObjectId pad) const {
-    const auto it = std::lower_bound(pad_levels_.begin(), pad_levels_.end(), pad,
-                                     [](const std::pair<objects::ObjectId, int32_t>& e, objects::ObjectId id) { return e.first < id; });
-    return it != pad_levels_.end() && it->first == pad ? it->second : 0;
+    return pads_.level(pad);
 }
 
 bool TacticalBattle::pad_rule_blocker(const objects::ObjectStore& st, objects::ObjectHandle h, int32_t pad_owner) const {
@@ -75,18 +73,11 @@ bool TacticalBattle::pad_rule_blocker(const objects::ObjectStore& st, objects::O
 }
 
 TacticalBattle::PadState* TacticalBattle::pad_state(objects::ObjectId pad, bool create) {
-    auto it = std::lower_bound(pads_.begin(), pads_.end(), pad, [](const PadState& p, objects::ObjectId id) { return p.pad < id; });
-    if (it != pads_.end() && it->pad == pad) return &*it;
-    if (!create) return nullptr;
-    PadState s;
-    s.pad = pad;
-    pads_used_ = true;
-    return &*pads_.insert(it, s);
+    return pads_.lookup(pad, create);
 }
 
 const TacticalBattle::PadState* TacticalBattle::pad_state(objects::ObjectId pad) const {
-    auto it = std::lower_bound(pads_.begin(), pads_.end(), pad, [](const PadState& p, objects::ObjectId id) { return p.pad < id; });
-    return (it != pads_.end() && it->pad == pad) ? &*it : nullptr;
+    return pads_.find(pad);
 }
 
 objects::ObjectId TacticalBattle::pad_contents(objects::ObjectId pad) const {
@@ -176,7 +167,7 @@ int32_t TacticalBattle::pad_build(TacticalMode& mode, objects::ObjectId pad, obj
     const objects::ObjectHandle uc = mode.spawn(sp);
     if (!st.alive(uc)) return -1;
     PadState* s = pad_state(pad, true);
-    pads_mode_ = &mode;
+    pads_.mode = &mode;
     s->uc = st.id(uc);
     s->builder = builder;
     s->cooldown_start = s->cooldown_end = 0;
@@ -196,18 +187,18 @@ int32_t TacticalBattle::pad_build(TacticalMode& mode, objects::ObjectId pad, obj
         bt_ramps_.insert(it, UcRamp{id, rate});
     }
     ++stats_.pad_builds;
-    records_.pad_events_.push_back({PadEvent::Kind::Started, pad_build_sfx_, st.id(uc), objects::kNoObjectId, type, builder, st.position(uc)});
+    records_.pad_events_.push_back({PadEvent::Kind::Started, pads_.build_sfx, st.id(uc), objects::kNoObjectId, type, builder, st.position(uc)});
     play_battle_clip(pad, 0x74, false, 1.0f, 0.0f);  // Start build 0x42dbd0 plays Pad_Build on the pad (L1_S4 §3.6)
     return 1;
 }
 
 void TacticalBattle::pads_tick(TacticalMode& mode) {
-    if (!pads_used_) return;
+    if (!pads_.used) return;
     bt_pad_health();  // battle host: UC health ramp (TacticalUnderConstructionBehavior vf6)
     objects::ObjectStore& st = mode.primary();
     const objects::GameObjectTypes& types = catalog_->types();
-    for (size_t i = 0; i < pads_.size(); ++i) {
-        PadState& s = pads_[i];
+    for (size_t i = 0; i < pads_.states.size(); ++i) {
+        PadState& s = pads_.states[i];
         const objects::ObjectHandle ph = st.find(s.pad);
         const bool pad_alive = st.alive(ph);
         // b0173 (B0173_DEPLOYED_BEHAVIOR_RE Q3b, Die 0x39bdb0): the pad's finished object, else its UC object, dies with
@@ -314,8 +305,8 @@ void TacticalBattle::pads_tick(TacticalMode& mode) {
 }
 
 void TacticalBattle::pads_hash(StateHasher& h) const {
-    h.u32(static_cast<uint32_t>(pads_.size()));
-    for (const PadState& s : pads_) {
+    h.u32(static_cast<uint32_t>(pads_.states.size()));
+    for (const PadState& s : pads_.states) {
         h.i32(s.pad);
         h.i32(s.uc);
         h.i32(s.built);

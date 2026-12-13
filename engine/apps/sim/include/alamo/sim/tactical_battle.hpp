@@ -113,6 +113,9 @@
 #include "alamo/sim/battle_victory.hpp"
 #include "alamo/sim/battle_formations.hpp"
 #include "alamo/sim/battle_income.hpp"
+#include "alamo/sim/battle_l1.hpp"
+#include "alamo/sim/battle_weather.hpp"
+#include "alamo/sim/battle_pads.hpp"
 #include "alamo/sim/battle_placement.hpp"
 #include "alamo/sim/battle_stats.hpp"
 #include "alamo/tactical/spatial_tree.hpp"  // #365: the presence query context
@@ -674,7 +677,7 @@ public:
     int32_t tsw_state(objects::ObjectId tsw) const;                         // < 0: not a TSW
     bool tsw_fire(objects::ObjectId tsw);                                   // 0x42a200 incl. the planet checks
     bool tsw_planet_ok() const;  // 0x42a720: the battle planet exists, is not destroyed, its type Planet_Is_Destroyable_By_TSW
-    bool tsw_planet_destroyed() const { return l1_planet_destroyed_; }      // the TSW destroyed the battle planet
+    bool tsw_planet_destroyed() const { return l1_.planet_destroyed; }      // the TSW destroyed the battle planet
     // TSW planet destruction (legacy docs/re/TSW_PLANET_DESTROY.md): state 9 kills the target dummy (its Death_Explosions pick
     // for the neutral player) and latches the destroyed planet; the battle host then destroys the galactic planet in the
     // same tick (records().tsw_kill_owner() = the TSW owner on that tick, else -1; GalacticSim::tsw_destroy_planet) and, when the
@@ -685,7 +688,7 @@ public:
     // adds the monitor record {0x10, player, 30 frames} and tests it (queued while held: it then fires at the
     // TSW's state-13 release). tsw_story_victory() = that player until the monitor declares (-1 none).
     void set_tsw_story_victory(int32_t player);
-    int32_t tsw_story_victory() const { return l1_tsw_story_winner_; }
+    int32_t tsw_story_victory() const { return l1_.tsw_story_winner; }
     bool victory_held() const { return victory_hold() > 0; }
     // --- tactical victory monitor (BT §3.1a; tactical_battle_victory.cpp) ---
     // Records (§2.5, registered at setup, countdown 210 frames): 0xb and 0xc for the attacker and the defender when their
@@ -769,9 +772,9 @@ public:
     // static clip data (anim_clip_info), so the draws are the same with and without the animation service.
     uint32_t clip_variant(const TacticalMode& mode, objects::ObjectId id, int32_t anim, SimRng* rng) const;
     // Space_Retreat_Unit_Increment_Wait_Frames per galactic faction index (load_retreat_increments below); 0 when unset.
-    void set_retreat_increments(std::vector<int32_t> by_faction) { l1_retreat_increments_ = std::move(by_faction); }
+    void set_retreat_increments(std::vector<int32_t> by_faction) { l1_.retreat_increments = std::move(by_faction); }
     // Space_Retreat_Flight_Move_Increment per galactic faction index (the post-jump step); 500 [port] when unset.
-    void set_retreat_flight_increments(std::vector<float> by_faction) { l1_flight_increments_ = std::move(by_faction); }
+    void set_retreat_flight_increments(std::vector<float> by_faction) { l1_.flight_increments = std::move(by_faction); }
     float retreat_flight_increment(int32_t player) const;
     int32_t retreat_increment_frames(int32_t player) const;
     // A script-spawned object joins the L1 systems (special-weapon / TSW packs). Call after TacticalMode::spawn.
@@ -857,53 +860,40 @@ public:
     // the centre once), validity forced (no radius rule). AI issuer validity [M]. False: no spot.
     bool script_land_drop_spot(const TacticalMode& mode, int32_t player, objects::ObjectId key, Vec3 at, bool obey_zones,
                                Vec3& out) const;
-    const tactical::abilities::SpecialWeaponSystem& special_weapons() const { return l1_sw_; }
-    const tactical::movement::HyperspaceDepartures& hyperspace() const { return l1_jumps_; }
-    const tactical::movement::EngineControl& engines() const { return l1_engines_; }
+    const tactical::abilities::SpecialWeaponSystem& special_weapons() const { return l1_.special_weapons(); }
+    const tactical::movement::HyperspaceDepartures& hyperspace() const { return l1_.jumps; }
+    const tactical::movement::EngineControl& engines() const { return l1_.engines; }
     // Space fields (space_fields.hpp; built at setup from the mode's field objects): kinds (kField* bits: asteroid 1,
     // ion storm 2, nebula 4) at a point, and the nearest field object of `mask` (kNoObjectId when none).
-    uint32_t field_kinds_at(float x, float y) const { return l1_fields_.kinds_at(x, y); }
+    uint32_t field_kinds_at(float x, float y) const { return l1_.fields.kinds_at(x, y); }
     objects::ObjectId nearest_field(float x, float y, uint32_t mask) const;
     // Is_In_* of one battle object (L1_S4_REMAINING §2.7; kind one kField* bit): 1 / 0, -1 when not alive. Team
     // containers: the bindings OR over the members (rule 1).
     int32_t object_in_field(objects::ObjectId id, uint32_t kind) const;
-    const tactical::abilities::SpaceFieldIndex& space_fields() const { return l1_fields_; }
+    const tactical::abilities::SpaceFieldIndex& space_fields() const { return l1_.fields; }
     // Field effects (L1_S4_REMAINING §3.3), serviced at the start of the combat object pass (phase D, ascending id):
     // NEBULA objects - entry cancels every active ability, lockout stamp (Nebula_Ability_Disable_Time); SHIELDED
     // objects - ion-storm stamp (shields down, DEFEND blocked for Ion_Storm_Shield_Disable_Time); ASTEROID_FIELD_DAMAGE
     // objects (Capital / Frigate / SuperCapital layers, moving) - per overlapping asteroid field one synced float(0, 1)
     // <= Asteroid_Field_Damage_Rate -> Take_Damage(Asteroid_Field_Damage) and one Asteroid_Damage_Hit_Particles pick.
     // GameConstants the L1 systems read (load_l1_constants; the defaults are the shipped FoC values [port]).
-    struct L1Constants {
-        float asteroid_field_damage = 20.0f, asteroid_field_damage_rate = 0.20f;
-        float max_bombing_run_interval = 120.0f, min_bombing_run_interval = 120.0f;
-        int32_t bombing_run_reduction_per_squadron = 0;
-        float max_bombard_interval = 260.0f, min_bombard_interval = 260.0f;
-        // the skirmish "special weapons" option (0x140b154bc & 4, HUD_GAPS §9.2) gates skirmish bombing runs. [port] no
-        // lobby: GameConstants MP_Default_Allow_SuperWeapons (shipped yes).
-        bool skirmish_superweapons = true;
-        // cu8l t03 (CU8K_T03_T08_T09_RE §1.9): GameConstants In_Game_Cinematics (GC 0x140b16dd2; shipped True), one of the
-        // three gates of the start fleet's hyperspace arrival.
-        bool in_game_cinematics = true;
-        Vec3 bombardment_offset{0.0f, 0.0f, 600.0f};
-        std::vector<int32_t> bombardment_distribution{0, 3, 1, 2, 3, 2, 0, 1, 2, 1, 3, 0, 1, 2, 0, 3, 0, 2, 1, 3, 3, 2, 1, 0};
-    };
-    void set_l1_constants(L1Constants c) { l1_k_ = std::move(c); }
+    using L1Constants = BattleL1::L1Constants;
+    void set_l1_constants(L1Constants c) { l1_.constants = std::move(c); }
     // Tactical weather (land; tactical::combat::WeatherSystem, L1_S4_REMAINING §3.2): scenario = the active
     // environment's Weather effect name (TEE mini 29; the map-load pick), looked up in the data set here
     // (load_weather_data); started at the first battle tick (two synced draws, CU8G_T02_ENV_PICK_RE §4), serviced at the
     // start of each tick (before the fog decay); the accuracy row feeds CombatSystem::set_weather_accuracy.
     // Force_Weather = force_weather (one advance, one draw).
-    void set_weather_data(std::shared_ptr<const tactical::combat::WeatherData> d) { l1_weather_data_ = std::move(d); }
+    void set_weather_data(std::shared_ptr<const tactical::combat::WeatherData> d) { weather_.data = std::move(d); }
     // s78n t06 (HERO_CLASH §2 / §6): HEROCLASH.XML for the land hero clashes (tactical::combat::HeroClashManager, ticked
     // after the weather service, land only). The First / Second hero type names resolve through the catalog here; none =
     // no clashes. The running clashes are saved with the Combat part and hashed with the battle (absent while none).
     void set_hero_clash_data(std::shared_ptr<const tactical::combat::HeroClashData> d);
     const tactical::combat::HeroClashManager& hero_clashes() const { return clash_.manager; }
-    const tactical::combat::WeatherSystem& weather() const { return l1_weather_; }
+    const tactical::combat::WeatherSystem& weather() const { return weather_.current(); }
     // the weather data set above (null: none), so the render host can name the running scenario's emitter
     // (the active environment's Weather effect name looked up here). Read-only; not hashed.
-    const tactical::combat::WeatherData* weather_data() const { return l1_weather_data_.get(); }
+    const tactical::combat::WeatherData* weather_data() const { return weather_.data.get(); }
     // #1347 (0x468940 [H]): the current weather record's Objective_Text - the current type's record above intensity 0.5,
     // else the first (clear) one; "" without weather data or in space.
     std::string weather_objective_text() const;
@@ -922,7 +912,7 @@ public:
     // render host reads environment_index() and re-applies lighting / fog / bloom / shadow colour and land clouds / wind
     // (render::MapScene; the skydomes stay). Not hashed: its only game-logic effect is the land weather restart, which
     // the weather state and the RNG show on the next land tick.
-    uint32_t environment_index() const { return env_index_; }
+    uint32_t environment_index() const { return weather_.environment(); }
     // aud1 t01 (legacy docs/re/AUDIO.md §9.1, Load_Map 0x56480 -> mode +0x08 via 0x364f00): the map's terrain / environment type, map-info
     // mini 06 (0 Temperate .. 6 Urban, 7 Space; a missing mini reads 0), forced to 7 on space maps. Presentation only (music /
     // map ambience key); not hashed.
@@ -933,7 +923,7 @@ public:
     bool set_environment(int32_t index);
     // Set_Cinematic_Environment (0x2769a0): true switches to the first environment named "Cinematic" (exact name) and
     // remembers the index it replaced; false restores it. Nothing changes without such an environment, when it is already
-    // active, or on false with nothing remembered. Like set_environment it takes effect through env_index_ (land weather
+    // active, or on false with nothing remembered. Like set_environment it takes effect through weather_.index (land weather
     // restarts on its next service; not saved).
     bool set_cinematic_environment(bool on);
     // Mode vf27 (0x2770e0, "random environment of a weather type"; no caller found in retail or the port): type <= 4 ->
@@ -970,19 +960,8 @@ public:
     bool opposite_sides_of_shield(Vec3 a, Vec3 b, int32_t player, bool friendly, bool shield_damage = true) const;
     // ---- land strikes: orbital bombardment (§3.8) and bombing runs (§3.7) - tactical_battle_l1_strikes.cpp ----
     // Faction data (load_l1_factions: Bombardment_* fields; by galactic faction index).
-    struct L1Faction {
-        std::vector<std::string> bombard_ships;        // Bombardment_Required_Orbital_Ships
-        std::vector<std::string> bombard_projectiles;  // Bombardment_Projectile (one per salvo; the last repeats)
-        std::vector<std::string> bombard_particles;    // Bombardment_Particle (one per salvo; the last repeats)
-        int32_t salvos = 0, shots_per_salvo = 0;       // Bombardment_Number_Of_Salvos / _Shots_Per_Salvo
-        float shot_delay = 0.0f, salvo_delay = 0.0f, initial_delay = 0.0f;  // seconds
-        bool playable = false;                         // Is_Playable (+0x20a8)
-        std::string skirmish_land_bomber;              // Skirmish_Land_Bomber (the skirmish bombing-run bomber type)
-        // #314 Bombardment_Lighting_Color_List (3 numbers per entry) / _Intensity_List / _Seconds_List, by salvo index
-        std::vector<Vec3> light_colors;
-        std::vector<float> light_intensities, light_seconds;
-    };
-    void set_l1_factions(std::vector<L1Faction> f) { l1_factions_ = std::move(f); }
+    using L1Faction = BattleL1::L1Faction;
+    void set_l1_factions(std::vector<L1Faction> f) { l1_.factions = std::move(f); }
     // Campaign: only the battle attacker [M: battle-record slot 1] gets a record, enabled when one of its orbit fleets
     // holds a required ship (bombardment) / a Ship_Class 1 bomber with a Land_Bomber_Type (bombing run); land only.
     // start_*: the validity rules (fog force 1, active base shields, prevention radius for bombing runs) and
@@ -1031,7 +1010,7 @@ public:
     };
     bool bombing_run_in_progress(int32_t player) const;
     bool bombing_run_camera(int32_t player, BombingRunCamera& out) const;
-    const L1Constants& l1_constants() const { return l1_k_; }
+    const L1Constants& l1_constants() const { return l1_.constants; }
     // --- end L1 systems ---
 
     // --- Int-final: build pads (L1_S4_REMAINING §3.6; tactical_battle_pads.cpp) ---
@@ -1180,17 +1159,16 @@ public:
     // the battle has no place for a third player's objects, so none is created: their Bounty_On_Faction abilities count in
     // the kill bounty (pay_kill_bounty) as those objects' would. Set before setup(), on a new battle and on a rebuild.
     void set_absent_upgrades(std::vector<std::pair<int32_t, uint32_t>> upgrades) { economy_.absent_upgrades = std::move(upgrades); }
-    using PadRecord = galactic::PersistedBuiltObject;
+    using PadRecord = BattlePads::PadRecord;
     void set_pad_persistence(std::vector<PadRecord>* records, bool restore = true) {
-        pad_records_ = records;
-        pad_restore_ = restore;
+        pads_.bind_records(records, restore);
     }
     // #916: the persisted record types setup() added to the tables (bt_add_pad_types, in the records' order, each once).
     // A new battle takes them from the planet's records at its start. A battle rebuilt by a save load must add the saved
     // battle's list instead (the records may have changed during that battle: a build or a sale), so the host sets it
     // before setup (CampaignBattles keeps it in the battles chunk).
-    const std::vector<uint32_t>& pad_start_types() const { return pad_start_types_; }
-    void set_pad_start_types(std::vector<uint32_t> types) { pad_start_types_ = std::move(types); }
+    const std::vector<uint32_t>& pad_start_types() const { return pads_.start_types; }
+    void set_pad_start_types(std::vector<uint32_t> types) { pads_.start_types = std::move(types); }
     // Credits of the galactic player (campaign battles spend the galactic account). Unset: every player has 0 credits
     // and refunds are dropped. CampaignBattles installs GalacticSim::credits / add_credits. `add` is Add_Credits 0x27f370
     // with the AI notify off; `add_notify` with it on (legacy docs/re/A2K_T10_CREDIT_NOTIFY_RE.md Q3: the cancel refund
@@ -2583,7 +2561,6 @@ private:
     std::function<void(objects::ObjectId)> formation_leave_;  // #539: set_formation_leave (the battle AI's follow drop)
     uint32_t next_listener_token_ = 1;
     // --- S4 garrisons / capture (owner: S4 agent; tactical_battle_garrison.cpp; no-ops without the garrison lib) ---
-    bool pad_build_sfx_ = false;                     // set by tactical_build around its pad_build call
     void s4_owner_changed(TacticalMode& mode, objects::ObjectId id, int32_t old_owner, int32_t owner);  // change_owner()
     // one object's script owner change (change_owner(), else store + trees + fog / garrison hooks), and the
     // team spread of script_change_owner (TACTICAL_COMBAT §3.5 step 4): the container, then the other live members.
@@ -2686,18 +2663,12 @@ private:
     std::vector<float> force_disable_range_;  // per type (Disable_Force_Abilities_Range), filled on first use
     void l1_weapons(TacticalMode& mode, SimRng& rng);        // tick after consume_events
     void l1_engines_destroyed(objects::ObjectId id);         // EnginesOffline
-    bool l1_engines_off(objects::ObjectId id) const { return !l1_engines_.online(id); }
+    bool l1_engines_off(objects::ObjectId id) const { return !l1_.engines.online(id); }
     void l1_hash(StateHasher& h) const;
     uint32_t l1_desc_of(int32_t type);                       // SpecialWeaponDesc index (cache by type)
     tactical::abilities::SpecialWeaponWorld l1_world(const TacticalMode& mode);
     tactical::abilities::SpecialWeaponWorld l1_target_world(const TacticalMode& mode) const;  // the target-test hooks only
-    tactical::abilities::SpecialWeaponSystem l1_sw_;
-    std::vector<std::pair<int32_t, uint32_t>> l1_desc_cache_;  // (type, desc index), lookup only
-    tactical::movement::HyperspaceDepartures l1_jumps_;
-    tactical::movement::EngineControl l1_engines_;
-    tactical::abilities::SpaceFieldIndex l1_fields_;
-    L1Constants l1_k_;
-    std::vector<objects::ObjectId> l1_in_asteroid_;  // ASTEROID_FIELD_DAMAGE stamps set (ascending id)
+    BattleL1 l1_;
     void l1_fields(uint32_t frame, SimRng& rng);  // BattleHooks::before_units (combat phase D start)
     // --- OI tactical: crush (MOVEMENT.md 5.5): the movement tick's CrushEvents, applied as Take_Damage at combat phase
     //     D start (BattleHooks::before_units) so the deaths are reported by this tick's combat. ---
@@ -2711,56 +2682,19 @@ private:
     void hero_clash_apply_hits(uint32_t frame);  // BattleHooks::before_units: this tick's exchange damage (transient)
     BattleHeroClash clash_;
     void l1_weather_tick(SimRng& rng);            // tick start (land weather service)
-    tactical::combat::WeatherSystem l1_weather_;
-    std::shared_ptr<const tactical::combat::WeatherData> l1_weather_data_;
-    bool l1_weather_started_ = false;
-    uint32_t l1_weather_env_ = 0;  // the environment index the weather was (re)initialised for (not saved)
-    uint32_t env_index_ = 0;       // the active environment (not saved; see environment_index)
-    uint32_t env_saved_ = 0xFFFFFFFFu;  // the index Set_Cinematic_Environment(true) replaced (RtsScene +0xa4)
+    BattleWeather weather_;
     void l1_weather_note_fow();       // Int-final: FowDirty in weather().events() -> fog_state_.weather_dirty
-    struct L1Tracker {
-        objects::ObjectId id = objects::kNoObjectId;
-        float acc = 0.0f, rate = 0.0f;
-        uint32_t next = 0;
-    };
-    std::vector<L1Tracker> l1_trackers_;                                // DAMAGE_TRACKING, ascending id
-    std::vector<std::pair<objects::ObjectId, int32_t>> l1_final_blow_;  // ascending id
+    using L1Tracker = BattleL1::L1Tracker;
     void l1_damage_stats();                                             // after consume_events
     void l1_set_final_blow(objects::ObjectId id, int32_t player);
-    std::vector<L1Faction> l1_factions_;
-    struct L1Bombard {
-        int32_t player = -1;
-        uint32_t faction = 0xFFFFFFFFu;
-        bool enabled = false, available = false, in_progress = false, timer_only = true, disabled = false;
-        uint32_t ready = 0, interval = 0, start = 0, next_shot = 0, cursor = 0;
-        int64_t deferred = -1;
-        int32_t shot = 0, salvo = 0;
-        Vec3 target;
-    };
+    using L1Bombard = BattleL1::L1Bombard;
 public:  // #817 BattleAi host interface
-    struct L1Bomber {
-        objects::ObjectId id = objects::kNoObjectId, marker = objects::kNoObjectId;
-        Vec3 pos, dir, exit;
-        float speed = 0.0f;
-        uint32_t next_fire = 0;
-        int32_t projectile = -1;
-        float range = 0.0f, recharge = 0.0f;
-    };
-    struct L1BombingRun {
-        int32_t player = -1;
-        bool enabled = false, available = false, in_progress = false, disabled = false;
-        uint32_t ready = 0, interval = 0, last_start = 0;
-        int32_t bomber_type = -1;
-        std::vector<L1Bomber> bombers;
-        uint32_t total = 0;
-    };
+    using L1Bomber = BattleL1::L1Bomber;
+    using L1BombingRun = BattleL1::L1BombingRun;
 private:
-    std::vector<L1Bombard> l1_bombard_;
-    std::vector<L1BombingRun> l1_runs_;
     int64_t l1_bombing_run_ready_frame(const L1BombingRun& r) const;  // 0x4950f0 absolute frame, -1 = disabled
     const L1Bombard* l1_bombard_of(int32_t player) const;  // the player's record (one per player), nullptr = none
     bool l1_strike_skirmish_gate() const;  // 0x494410 / 0x528a10: not a skirmish, or the skirmish's special-weapons option
-    std::vector<std::pair<int32_t, int32_t>> l1_extra_projectiles_;  // (type, CombatData projectile) appended for strikes
     void l1_strikes_setup(TacticalMode& mode);  // setup(): records
     void l1_strikes(TacticalMode& mode, SimRng& rng);  // tick after consume_events
     void l1_add_strike_projectiles();  // constructor: Bombardment_Projectile types appended to the tables
@@ -2768,47 +2702,21 @@ private:
 public:  // #817 BattleAi host interface
     bool l1_base_shield_covers(Vec3 p) const;
 private:
-    std::vector<int32_t> l1_retreat_increments_;
-    std::vector<float> l1_flight_increments_;
-    TacticalMode* l1_mode_ = nullptr;
-    bool l1_used_ = false;               // some pack / jump / engine entry existed (CRC section on from then)
-    bool l1_planet_destroyed_ = false;
-    // TSW planet destruction (TSW_PLANET_DESTROY): this tick's state-9 TSW owner (not saved: the host reads it in the
-    // same tick), the story victory 0x10 pending at the hold release, the saved dummy transforms for the state-10 debris.
-    struct L1TswDebris {
-        objects::ObjectId tsw = objects::kNoObjectId;
-        int32_t type = -1;  // the dead dummy's type (Death_By_TSW_Replacements)
-        Vec3 pos{}, facing{};
-    };
-    int32_t l1_tsw_story_winner_ = -1;
-    std::vector<L1TswDebris> l1_tsw_debris_;
+    using L1TswDebris = BattleL1::L1TswDebris;
     void l1_tsw_destruction(TacticalMode& mode, const tactical::abilities::SpecialWeaponEvent& e);
     void l1_tsw_debris(TacticalMode& mode, const tactical::abilities::SpecialWeaponEvent& e);
     // --- end L1 systems ---
     // --- Int-final: build pads (tactical_battle_pads.cpp) ---
 public:  // #817 BattleAi host interface
-    struct PadState {
-        objects::ObjectId pad = objects::kNoObjectId;
-        objects::ObjectId uc = objects::kNoObjectId, built = objects::kNoObjectId;
-        int32_t builder = -1;
-        uint32_t uc_end = 0, cooldown_start = 0, cooldown_end = 0;
-        bool locked = false;
-        objects::TypeIndex built_type = objects::kNone;  // §6.5: the built child's type (persistence removal)
-    };
+    using PadState = BattlePads::PadState;
 private:
     // §9.4 galactic persistence add (0x4b6c70, `pos` = the finished object's position) / remove (0x4bb3a0, `pos` = the
     // child's position) behind the gate 0x42f160 (set_pad_persistence).
     void pad_persist(const objects::ObjectStore& st, objects::ObjectHandle pad, objects::TypeIndex type, const Vec3& pos, bool add);
-    // §9.4: the pad's base level byte (+0x39C, map mini 0x0B) of map-placed pads with a non-zero level, ascending pad id
-    // (bt_map_load). Saved (state version 20, map3): a loaded battle is rebuilt with rebuild-era ids, so its map load's
-    // table names other objects until the saved one replaces it. Other pads: 0.
-    std::vector<std::pair<objects::ObjectId, int32_t>> pad_levels_;
-    std::vector<PadState> pads_;  // ascending pad id
+    BattlePads pads_;
     // tactical_sell's refund for the built object (type `built`) of pad `s`: int(cost of the pad's UC entry that constructs
     // `built` x Tactical_Sell_Percentage) (0x374590).
     float pad_sell_refund(const objects::ObjectStore& st, const PadState& s, objects::TypeIndex built) const;
-    bool pads_used_ = false;
-    TacticalMode* pads_mode_ = nullptr;
     PadState* pad_state(objects::ObjectId pad, bool create);
 public:  // #817 BattleAi host interface
     const PadState* pad_state(objects::ObjectId pad) const;
@@ -2922,11 +2830,8 @@ private:
     void bt_kill_silently(TacticalMode& mode, objects::ObjectHandle h);  // 0x391310 flag 1 (no death events)
     void s4_capture_reset(TacticalMode& mode, objects::ObjectId pad);   // §6.5: the pad's capture point -> neutral
     Vec3 bt_pad_attach_point(const TacticalMode& mode, objects::ObjectHandle pad) const;  // §6.5 UC attachment bone
-    std::vector<PadRecord>* pad_records_ = nullptr;  // §9.4 galactic persistence (GalacticSim::built_objects of the planet)
     std::function<void(bool, int32_t, uint32_t)> upgrade_track_;  // #459 (set_upgrade_tracking); not saved, re-installed
     void track_upgrade(bool add, objects::ObjectHandle h, const objects::ObjectStore& store);
-    bool pad_restore_ = true;                         // §9.4 recreate at setup (false while a save is loaded)
-    std::vector<uint32_t> pad_start_types_;           // #916: the record types setup added to the tables (pad_start_types)
     void bt_pad_restore(TacticalMode& mode);          // setup: persistent pad children back on their pads
     // #334 t03: the map load's pads with a pre-placed type (pad data 0x476/1 mini 2), {pad, type}, ascending pad; consumed
     // by bt_pad_restore (the campaign pre-build) and cleared there
@@ -3231,7 +3136,7 @@ public:
     const galactic::GalacticSim* galaxy() const { return galaxy_; }
     const BattleCatalog* catalog() const { return catalog_; }
     const galactic::ConflictRules* conflict_rules() const { return rules_; }
-    const TacticalMode* l1_mode() const { return l1_mode_; }  // the strikes' mode (null before setup)
+    const TacticalMode* l1_mode() const { return l1_.battle_mode(); }  // the strikes' mode (null before setup)
     const std::vector<uint32_t>& types_used() const { return types_used_; }
     Vec3 side_anchor(uint8_t side) const { return anchor_[side]; }
     Vec3 side_facing(uint8_t side) const { return facing_[side]; }
@@ -3239,10 +3144,10 @@ public:
     bool ai_retreat_available(int32_t player) const;
     const std::vector<Landing>& landings() const { return landings_; }
     const std::vector<ArrivalRec>& arrivals() const { return arrivals_; }
-    const std::vector<PadState>& pads() const { return pads_; }
+    const std::vector<PadState>& pads() const { return pads_.all(); }
     const std::vector<std::pair<objects::ObjectId, std::string>>& map_hints() const { return map_hints_; }
-    const std::vector<std::pair<objects::ObjectId, int32_t>>& final_blows() const { return l1_final_blow_; }
-    const std::vector<L1BombingRun>& bombing_runs() const { return l1_runs_; }
+    const std::vector<std::pair<objects::ObjectId, int32_t>>& final_blows() const { return l1_.final_blow; }
+    const std::vector<L1BombingRun>& bombing_runs() const { return l1_.runs; }
     tactical::movement::MovementSystem* movement_system() { return movement_.get(); }
     const tactical::movement::MovementSystem* movement_system() const { return movement_.get(); }
     tactical::combat::CombatSystem* combat_system() { return combat_.get(); }

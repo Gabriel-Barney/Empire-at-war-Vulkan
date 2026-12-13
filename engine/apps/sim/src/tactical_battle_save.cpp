@@ -156,27 +156,27 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
     a(b.capture_.used);
     a(b.fog_state_.pings, b.fog_state_.enabled, b.fog_state_.global_active, b.fog_state_.global_render);
     // L1 systems
-    a(save_io::type(b.l1_desc_cache_), b.l1_in_asteroid_, b.l1_weather_started_, b.fog_state_.weather_dirty);
-    a.seq(b.l1_trackers_, [](auto& x, auto& t) { x(t.id, t.acc, t.rate, t.next); });
-    a(b.l1_final_blow_);
-    a.seq(b.l1_bombard_, [](auto& x, auto& s) {
+    a(save_io::type(b.l1_.desc_cache), b.l1_.in_asteroid, b.weather_.started, b.fog_state_.weather_dirty);
+    a.seq(b.l1_.trackers, [](auto& x, auto& t) { x(t.id, t.acc, t.rate, t.next); });
+    a(b.l1_.final_blow);
+    a.seq(b.l1_.bombard, [](auto& x, auto& s) {
         x(s.player, s.faction, s.enabled, s.available, s.in_progress, s.timer_only, s.disabled);
         x(s.ready, s.interval, s.start, s.next_shot, s.cursor, s.deferred, s.shot, s.salvo, s.target);
     });
-    a.seq(b.l1_runs_, [](auto& x, auto& s) {
+    a.seq(b.l1_.runs, [](auto& x, auto& s) {
         x(s.player, s.enabled, s.available, s.in_progress, s.disabled, s.ready, s.interval, s.last_start, save_io::type(s.bomber_type));
         x.seq(s.bombers, [](auto& y, auto& m) {
             y(m.id, m.marker, m.pos, m.dir, m.exit, m.speed, m.next_fire, m.projectile, m.range, m.recharge);
         });
         x(s.total);
     });
-    a(b.l1_used_, b.l1_planet_destroyed_, b.l1_tsw_story_winner_);
-    a.seq(b.l1_tsw_debris_, [](auto& x, auto& d) { x(d.tsw, save_io::type(d.type), d.pos, d.facing); });
+    a(b.l1_.used, b.l1_.planet_destroyed, b.l1_.tsw_story_winner);
+    a.seq(b.l1_.tsw_debris, [](auto& x, auto& d) { x(d.tsw, save_io::type(d.type), d.pos, d.facing); });
     // Int-final: build pads
-    a.seq(b.pads_, [](auto& x, auto& p) {
+    a.seq(b.pads_.states, [](auto& x, auto& p) {
         x(p.pad, p.uc, p.built, p.builder, p.uc_end, p.cooldown_start, p.cooldown_end, p.locked, save_io::type(p.built_type));
     });
-    a(b.pads_used_);
+    a(b.pads_.used);
     // battle host (BT pass)
     a.seq(b.bt_markers_, [](auto& x, auto& m) { x(m.id, save_io::type(m.type), m.kind, m.owner, m.pos, m.facing, m.specific, m.used); });
     a.seq(b.bt_removals_, [](auto& x, auto& r) { x(r.owner, save_io::type(r.object_type), save_io::type(r.original_type), r.survived); });
@@ -228,7 +228,7 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
     // object id - q6 t28 hints (Find_Hint), map1 t04 marker names, AI_GALACTIC_TOKENS 9.4 pad base levels - which a
     // rebuilt battle did not have again (the save-and-continue test's land_records fixture)
     a(b.bombard_delay_override_);
-    a(b.map_hints_, b.map_marker_names_, b.pad_levels_);
+    a(b.map_hints_, b.map_marker_names_, b.pads_.levels);
     a.seq(b.map_poses_, [](auto& x, auto& p) { x(p.id, p.tilt_x, p.tilt_y, p.alt, p.spawn_health); });  // #335 (state 31)
 }
 
@@ -286,18 +286,18 @@ void TacticalBattle::write_part(SavePart p, ByteWriter& w) const {
         }
         case SavePart::Movement:
             put_system(w, movement_.get());
-            put_system(w, &l1_jumps_);
-            put_system(w, &l1_engines_);
+            put_system(w, &l1_.jumps);
+            put_system(w, &l1_.engines);
             break;
         case SavePart::Combat:
             put_system(w, combat_.get());
-            put_system(w, &l1_weather_);
+            put_system(w, &weather_.system);
             put_system(w, &clash_.manager);  // s78n t06 (part version 2)
             break;
         case SavePart::Abilities:
             put_system(w, abilities_.get());
-            put_system(w, &l1_sw_);
-            put_system(w, &l1_fields_);
+            put_system(w, &l1_.weapons);
+            put_system(w, &l1_.fields);
             break;
         case SavePart::Garrison:
             w.boolean(true);
@@ -399,19 +399,19 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
             // environment (mini 25 through vf25's clamp), without a draw. [port] The saved weather state is kept and counts
             // as bound to it (no restart at the next land tick); retail's forced weather rebinds on load (2 + 2 synced
             // draws and one advance [M]) are not modelled.
-            if (!set_environment(static_cast<int32_t>(map_.environments.start_index))) env_index_ = 0;
-            l1_weather_env_ = env_index_;
-            env_saved_ = 0xFFFFFFFFu;  // a Set_Cinematic_Environment(true) of the saving run is not remembered
+            if (!set_environment(static_cast<int32_t>(map_.environments.start_index))) weather_.index = 0;
+            weather_.bound = weather_.index;
+            weather_.saved = 0xFFFFFFFFu;  // a Set_Cinematic_Environment(true) of the saving run is not remembered
             // The combat hooks' tick context (the synced RNG + the global frame of the last battle tick) is used by
             // command-phase hooks before the next battle tick: as in the saving run.
             resume_tick_context();
             return true;  // the host-fed pair gates are set in finalize_load (#952)
         }
         case SavePart::Movement:
-            return get_system(r, movement_.get()) && get_system(r, &l1_jumps_) && get_system(r, &l1_engines_) && r.done();
+            return get_system(r, movement_.get()) && get_system(r, &l1_.jumps) && get_system(r, &l1_.engines) && r.done();
         case SavePart::Combat:
-            l1_weather_.set_data(l1_weather_data_.get());  // the saved scenario resolves in it (weather starts on the first service)
-            if (!(get_system(r, combat_.get()) && get_system(r, &l1_weather_))) return false;
+            weather_.system.set_data(weather_.data.get());  // the saved scenario resolves in it (weather starts on the first service)
+            if (!(get_system(r, combat_.get()) && get_system(r, &weather_.system))) return false;
             // the running hero clashes. The manager's entries and resolved types are the host's (set_hero_clash_data),
             // so the saved entry indices resolve against them.
             clash_.manager.clear();
@@ -421,7 +421,7 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
             attach_rocket_terrain();  // the host terrain is not part of the save
             return true;
         case SavePart::Abilities:
-            return get_system(r, abilities_.get()) && get_system(r, &l1_sw_) && get_system(r, &l1_fields_) && r.done();
+            return get_system(r, abilities_.get()) && get_system(r, &l1_.weapons) && get_system(r, &l1_.fields) && r.done();
         case SavePart::Garrison: {
             const bool has = r.boolean();
             if (!has) return false;

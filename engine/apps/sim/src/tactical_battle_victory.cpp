@@ -68,7 +68,7 @@ void TacticalBattle::vm_setup(TacticalMode& mode) {
             vm_add_record(galactic::kVictoryStarbaseDestroyed, req_.info.attacker, kRecordCountdown, false);
     }
     vm_scan(mode, victory_.tracked);  // the objects at the start: nothing has left a player yet
-    victory_.tsw_seen = l1_sw_.victory_holds();
+    victory_.tsw_seen = l1_.victory_holds();
 }
 
 uint8_t TacticalBattle::victory_record_type(int32_t player) const {
@@ -256,7 +256,7 @@ bool TacticalBattle::vm_test(uint8_t type, int32_t player) {
     // Declare (0x343b90): the record is copied, the countdown starts. [port] the win / lose text and the story notification
     // at the declaration (0x32f3e0) are the host's (STORY_VICTORY is dispatched at the battle end).
     victory_.declare(*rec, frame_, cfg_.end_hold_frames);
-    l1_tsw_story_winner_ = -1;
+    l1_.set_story_winner(-1);
     return true;
 }
 
@@ -326,14 +326,14 @@ void TacticalBattle::vm_release(bool replay) {
 void TacticalBattle::vm_sync_tsw() {
     // TSW_PLANET_DESTROY §2: Fire raises the hold, the state-13 service releases one level with replay. The special-weapon
     // system counts the TSWs in states 5..13; each change of that count is one raise / release here.
-    const uint32_t n = l1_sw_.victory_holds();
+    const uint32_t n = l1_.victory_holds();
     for (; victory_.tsw_seen < n; ++victory_.tsw_seen) vm_raise();
     for (; victory_.tsw_seen > n; --victory_.tsw_seen) vm_release(true);
 }
 
 int32_t TacticalBattle::victory_hold() const {
     int32_t h = victory_.hold;
-    const uint32_t n = l1_sw_.victory_holds();
+    const uint32_t n = l1_.victory_holds();
     for (uint32_t s = victory_.tsw_seen; s < n; ++s) h = std::max(0, h + 1);
     for (uint32_t s = victory_.tsw_seen; s > n; --s) --h;
     return h;
@@ -343,7 +343,7 @@ void TacticalBattle::set_tsw_story_victory(int32_t player) {
     // TSW_PLANET_DESTROY §6 item 5 (b) / (c): {0x10, TSW owner, 30} on the battle's monitor, then 0x28f570 tests it (held
     // until the state-13 release, which replays it).
     if (player < 0 || finished_) return;
-    l1_tsw_story_winner_ = player;
+    l1_.set_story_winner(player);
     vm_add_record(galactic::kVictoryStory, player, kTswStoryCountdown, false);
     vm_sync_tsw();
     vm_test(galactic::kVictoryStory, player);

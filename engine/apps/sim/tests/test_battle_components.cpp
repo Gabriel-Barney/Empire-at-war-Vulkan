@@ -8,6 +8,9 @@
 #include "alamo/sim/battle_avoidance.hpp"
 #include "alamo/sim/battle_services.hpp"
 #include "alamo/sim/battle_economy.hpp"
+#include "alamo/sim/battle_l1.hpp"
+#include "alamo/sim/battle_pads.hpp"
+#include "alamo/sim/battle_weather.hpp"
 #include "alamo/test/support.hpp"
 
 namespace {
@@ -132,6 +135,56 @@ void economy() {
     CHECK(state.frame_income[2] == 0.0f);
 }
 
+void l1_state() {
+    alamo::sim::BattleL1 state;
+    CHECK(!state.has_activity());
+    CHECK(!state.has_bombing_run(1));
+    state.runs.emplace_back().player = 1;
+    CHECK(!state.has_bombing_run(1));
+    state.runs.back().enabled = true;
+    CHECK(state.has_bombing_run(1) && !state.has_bombing_run(0));
+    state.disable_engines(7, -1.0f, 10);
+    CHECK(state.has_activity() && !state.engines.online(7));
+    CHECK(state.engines.reenable_frame(7) == 0);
+    alamo::sim::BattleL1 timed;
+    timed.disable_engines(8, 2.0f, 10);
+    CHECK(timed.has_activity() && timed.engines.reenable_frame(8) == 70);
+}
+
+void pad_state() {
+    alamo::sim::BattlePads pads;
+    CHECK(!pads.has_activity() && !pads.find(5));
+    CHECK(!pads.lookup(5, false) && !pads.has_activity());
+    pads.lookup(5, true)->builder = 2;
+    pads.lookup(3, true);
+    CHECK(pads.has_activity());
+    CHECK(pads.all().size() == 2 && pads.all().front().pad == 3);
+    CHECK(pads.find(5) && pads.find(5)->builder == 2);
+    pads.record_level(5, 3);
+    pads.record_level(5, 8);
+    CHECK(pads.level(5) == 3 && pads.level(9) == 0);
+
+    std::vector<alamo::sim::BattlePads::PadRecord> records{{.type = 1}, {.type = 2}, {.type = 1}, {.type = 3}};
+    pads.bind_records(&records, true);
+    const std::vector<uint32_t> expected{1, 2};
+    CHECK(pads.setup_types(3) == expected);
+    pads.bind_records(&records, false);
+    records.clear();
+    CHECK(pads.setup_types(3) == expected);
+}
+
+void weather_state() {
+    alamo::sim::BattleWeather weather;
+    weather.set_environment(2);
+    CHECK(weather.environment() == 2 && weather.needs_start());
+    CHECK(!weather.begin_scenario());
+    CHECK(!weather.needs_start());
+    weather.set_environment(1);
+    CHECK(weather.needs_start());
+    CHECK(weather.begin_scenario());
+    CHECK(!weather.needs_start());
+}
+
 }  // namespace
 
 int main() {
@@ -143,5 +196,8 @@ int main() {
     avoidance();
     services();
     economy();
+    l1_state();
+    pad_state();
+    weather_state();
     return alamo::test::report("alamo_sim_battle_component_tests");
 }

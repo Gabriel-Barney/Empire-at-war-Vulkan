@@ -224,7 +224,7 @@ public:
     // suspended (vf +0x210; [port] speed factor 0).
     void turn_in_place(tc::ObjectId id, float yaw_deg, uint32_t frame) override {
         if (!b_->movement_ || !b_->movement_->has_unit(id) || !(b_->movement_->speed_factor(id) > 0.0f)) return;
-        if (b_->l1_jumps_.departing(id)) return;  // [port] the hyperspace departure owns the ship
+        if (b_->l1_.departing(id)) return;  // [port] the hyperspace departure owns the ship
         (void)b_->movement_->turn_in_place(id, yaw_deg, frame);
     }
     // the TURRET aim of a land turret unit (MovementSystem S8 t24 model, one frame behind the combat
@@ -315,7 +315,7 @@ public:
     bool weather_affected(int32_t player) const override { return a_->weather_affected(player); }  // cu8 t01 (Weatherproof)
     // s78n t05 (HERO_CLASH §7): the convert victim test's occupied-build-pad step (no pad state before a pad is used).
     bool occupied_build_pad(tc::ObjectId id) const override {
-        return b_->pads_used_ && b_->pad_occupied(id);
+        return b_->pads_.has_activity() && b_->pad_occupied(id);
     }
     // energy-pool engine disable (ion projectiles, legacy docs/re/CU8F_T01_T02_T07_RE.md §2.4).
     void engines_drained(tc::ObjectId id, float seconds, uint32_t /*frame*/) override { b_->energy_drain_engines(id, seconds); }
