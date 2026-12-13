@@ -176,6 +176,7 @@ bool App::init() {
     gpu_.renderer.set_anisotropy(static_cast<uint32_t>(adv_video_.anisotropy));
     // Menus: skirmish maps from the data, audio volumes from the host.
     ui::MenuProviders mp;
+    options_.bind(mp);
     // Skirmish maps (legacy docs/re/UI.md section 9): the catalog of Data\Art\Maps, Data\CustomMaps and the mod folders' maps, read once;
     // the front end filters the rows of the Official / Custom tab. Without a single catalog row the name lists stand in:
     // space maps, then land maps, each sorted by name (game_data.hpp; no map moved to the front). kept,
@@ -249,9 +250,6 @@ bool App::init() {
         previews->emplace(m.map, pv);
         return pv;
     };
-    mp.camera_settings = [this] { return camera_; };
-    mp.gameplay = [this] { return gameplay_; };
-    mp.audio = [this] { return audio_opts_; };  // ui1 t02
     {  // the advanced game options' defaults (GameConstants MP_Default_*) and the credits range
         const data::GameConstants& gc = data_.db.constants();
         ui::GameOptionsSetup& o = mp.game_option_defaults;
@@ -289,14 +287,9 @@ bool App::init() {
         update_display_rate(true);
     }
     mp.video = [this] {
-        ui::VideoSettings v;
+        ui::VideoSettings v = video_profile_.menu_settings();
         for (const DisplayMode& m : display_modes_) v.resolutions.push_back(ui::utf8_to_utf32(display_mode_label(m)));
         v.resolution = display_mode_index(display_modes_, win_.width(), win_.height(), refresh_hz_);
-        v.detail = video_profile_.detail;  // the original's sliders: saved with the profile, applied each frame (t11)
-        v.anti_alias = video_profile_.anti_alias;
-        v.upscaler = video_profile_.upscaler;  // [port: Gabriel 2026-11-13] the Upscaler / Upscaler Quality lists
-        v.upscale_quality = video_profile_.upscale_quality;
-        v.gamma = video_profile_.gamma;
         v.window_mode = window_mode_;
         v.ui_scale = ui_scale_ > 0 ? ui_scale_ : video_profile_.ui_scale;
         v.widescreen = widescreen_;
@@ -393,8 +386,6 @@ bool App::init() {
         return port_text(ui::utf8_to_utf32(session_->check_save()));  // the session's reason, in English
     };
     mp.save_exists = [this](const std::string& name) { return game::save_exists(saves_dir_, name); };
-    mp.skirmish_profile = [this] { return skirmish_profile_; };  // modc t47 (load_game_options fills it in live play)
-    mp.tutorials_played = [this] { return tutorials_played_; };  // #452 (scripted runs start with "": they are asked)
     mp.skirmish_maps = [map_rows] { return map_rows; };
     if (!opt_.bench.active()) init_mod_picker(mp);  // the Mods button (scripted runs open it, never Launch)
     if (!opt_.bench.active()) init_bench_menu(mp);  // #160 the Benchmark button (scripted runs open it, never Run)
@@ -419,7 +410,7 @@ bool App::init() {
     // OI host: the hotkey table's defaults (W A S D movement, arrows / numpad yaw-pitch-roll, Pause) and the queue
     // modifier drive the camera / order bindings from the first frame (before: ui::Bindings' own defaults until the
     // controls dialog was accepted).
-    sync_control_bindings(ui_.hotkeys, camera_, ui_.bindings);
+    sync_control_bindings(ui_.hotkeys, options_.camera, ui_.bindings);
     attract_.set_config(load_attract_config(data_.db.constants()));
     saliency_ = game::load_saliency_weights(data_.db.constants());
     {  // P1 move acknowledgement constants (legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §2.3 / §5)

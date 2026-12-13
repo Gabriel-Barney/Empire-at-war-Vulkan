@@ -636,7 +636,7 @@ SessionOptions App::session_options() const {
     if (!opt_.seed_given && opt_.smoke.empty() && !bench_active())
         o.seed_clock = static_cast<uint64_t>(std::chrono::system_clock::now().time_since_epoch().count());
     o.battle_max_frames = opt_.battle_max_frames;
-    o.fleet_groups = new_game_fleet_groups(opt_.fleet_groups, camera_);  // [port] --fleet-groups or the option (#175)
+    o.fleet_groups = new_game_fleet_groups(opt_.fleet_groups, options_.camera);  // [port] --fleet-groups or the option (#175)
     return o;
 }
 
@@ -669,7 +669,7 @@ bool App::enter_session(std::unique_ptr<GameSession> next, std::string path, con
         paused_ = false;
     } else if (!spec.attract) {
         // #157: a loaded save keeps its battle's fleet cohesion.
-        if (camera_.fleet_cohesion) session_->set_fleet_cohesion(true);
+        if (options_.camera.fleet_cohesion) session_->set_fleet_cohesion(true);
         std::printf("session: seed %u (replay with --seed %u)\n", spec.seed, spec.seed);
     }
     session_started(diag);
@@ -904,7 +904,7 @@ void App::start_battle_view() {
         }
     }
     gpu_.renderer.reset_taa_history();  // a new map: nothing to reproject from
-    bview_.camera().set_fov_override(tactical_fov_set_ ? camera_.tactical_fov_deg : 0.0f);  // options: tactical FOV (0 = the data's)
+    bview_.camera().set_fov_override(options_.tactical_fov_set ? options_.camera.tactical_fov_deg : 0.0f);  // options: tactical FOV (0 = the data's)
     bview_.camera().set_tuning(option_tuning(bview_.camera().tuning()));  // legacy docs/re/P1_CAMERA_INPUT.md §3.1 options
     sync_simplified_colors();
     bview_.capture(*session_);

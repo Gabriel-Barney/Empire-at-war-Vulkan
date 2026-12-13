@@ -509,10 +509,7 @@ private:
     std::vector<EncySubject> ency_types_;
     // Gameplay options (IDD gameplay dialog). Kept between runs with the audio volumes, camera settings and key
     // bindings in game_options.txt (game_display.hpp OptionsProfile; live play only, app_options.cpp).
-    ui::GameplaySettings gameplay_;
-    ui::AudioVolumes audio_opts_;
-    ui::SkirmishProfile skirmish_profile_;  // the local skirmish slot's faction / colour (the staging dialog's start)
-    std::string tutorials_played_;  // #452: the profile's TutorialsPlayed ("" = New Campaign asks about the tutorial)
+    OptionsProfile options_;
     std::string options_path_;
     void load_game_options();
     void save_game_options();
@@ -565,8 +562,6 @@ private:
     std::vector<std::pair<uint8_t, const std::vector<objects::ObjectId>*>> hud_groups_;
     std::optional<sim::LiveBattleReadView> hud_battle_view_;  // #810 the feed's read view (its providers run in the frame build)
     uint64_t pause_toggles_ = 0;
-    ui::CameraSettings camera_;         // FOVs / queue modifier from the options (camera and controls dialog)
-    bool tactical_fov_set_ = false;     // the player changed the tactical FOV (else TacticalCameras.xml's applies)
     std::vector<DisplayMode> display_modes_;  // the display's modes (primary display, game_display.hpp)
     ui::WindowMode window_mode_ = ui::WindowMode::Windowed;  // UI5 t01 / [port: Gabriel] Options > Video > Display Mode
     bool windowed() const { return window_mode_ == ui::WindowMode::Windowed; }

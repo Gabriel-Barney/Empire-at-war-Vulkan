@@ -1,3 +1,4 @@
+#include "alamo/ui/option_fields.hpp"
 // alamo_game host, the options pages' load / save and setup conversions (options_pages.hpp).
 #include "options_pages.hpp"
 
@@ -8,6 +9,7 @@
 #include <ostream>
 
 namespace alamo::game {
+using namespace ui::option;
 
 namespace {
 
@@ -18,31 +20,6 @@ std::string trim(std::string t) {
     return t.substr(b);
 }
 
-template <typename S, typename T>
-struct Field {
-    const char* key;
-    T S::*field;
-};
-constexpr Field<ui::GameplaySettings, int32_t> kGameplayInts[] = {{"game_speed", &ui::GameplaySettings::game_speed},
-                                                                  {"strategic_speed", &ui::GameplaySettings::strategic_speed},
-                                                                  {"scroll_speed", &ui::GameplaySettings::scroll_speed},
-                                                                  {"difficulty", &ui::GameplaySettings::difficulty}};
-constexpr Field<ui::GameplaySettings, bool> kGameplayChecks[] = {
-    // #467 / #473: new keys, so the port's old ask_autoresolve=1 / abilities_autofire=0 (wrong meaning / default) are
-    // not carried over.
-    {"auto_resolve", &ui::GameplaySettings::auto_resolve},
-    {"delay_tooltips", &ui::GameplaySettings::delay_tooltips},
-    {"absolute_scroll", &ui::GameplaySettings::absolute_scroll},
-    {"alternate_mouse", &ui::GameplaySettings::alternate_mouse},
-    {"right_button_scroll", &ui::GameplaySettings::right_button_scroll},
-    {"both_buttons_rotate", &ui::GameplaySettings::both_buttons_rotate},
-    {"simplified_colors", &ui::GameplaySettings::simplified_colors},
-    {"abilities_default_to_autofire", &ui::GameplaySettings::abilities_autofire}};
-constexpr Field<ui::AudioVolumes, float> kVolumes[] = {{"volume_master", &ui::AudioVolumes::master},
-                                                       {"volume_sfx", &ui::AudioVolumes::sfx},
-                                                       {"volume_speech", &ui::AudioVolumes::speech},
-                                                       {"volume_music", &ui::AudioVolumes::music}};
-constexpr std::string_view kKeyPrefix = "key.";
 
 }  // namespace
 
@@ -89,54 +66,53 @@ std::string options_real(float v) {
 void AudioPage::load(const OptionsKeys& k, Settings& s) {
     for (const auto& e : kVolumes)
         if (const auto v = k.real(e.key)) s.*e.field = std::clamp(*v, 0.0f, 1.0f);
-    if (const auto v = k.flag("subtitles")) s.subtitles = *v;
+    if (const auto v = k.flag(kSubtitles.key)) kSubtitles(s) = *v;
 }
 void AudioPage::save(std::ostream& out, const Settings& s) {
     for (const auto& e : kVolumes) out << e.key << "=" << options_real(s.*e.field) << "\n";
-    out << "subtitles=" << (s.subtitles ? 1 : 0) << "\n";
+    out << kSubtitles.key << "=" << (kSubtitles(s) ? 1 : 0) << "\n";
 }
 
 // ---- Gameplay ----
 void GameplayPage::load(const OptionsKeys& k, Settings& s) {
-    for (const auto& e : kGameplayInts)
+    for (const auto& e : kGameplaySliders)
         if (const auto v = k.integer(e.key)) s.*e.field = *v;
-    s.difficulty = std::clamp(s.difficulty, 0, 2);
+    s.*kDifficulty.field = std::clamp(k.integer(kDifficulty.key).value_or(s.*kDifficulty.field), 0, 2);
     for (const auto& e : kGameplayChecks)
         if (const auto v = k.flag(e.key)) s.*e.field = *v;
 }
 void GameplayPage::save(std::ostream& out, const Settings& s) {
-    for (const auto& e : kGameplayInts) out << e.key << "=" << s.*e.field << "\n";
+    for (const auto& e : kGameplaySliders) out << e.key << "=" << s.*e.field << "\n";
+    out << kDifficulty.key << "=" << s.*kDifficulty.field << "\n";
     for (const auto& e : kGameplayChecks) out << e.key << "=" << (s.*e.field ? 1 : 0) << "\n";
 }
 
 // ---- Camera and controls ----
 void CameraPage::load(const OptionsKeys& k, Settings& s) {
-    if (const auto v = k.real("galactic_fov")) s.camera.galactic_fov_deg = std::clamp(*v, ui::kGalacticFovMinDeg, ui::kGalacticFovMaxDeg);
-    if (const auto v = k.real("tactical_fov")) s.camera.tactical_fov_deg = std::clamp(*v, ui::kTacticalFovMinDeg, ui::kTacticalFovMaxDeg);
+    for (const auto& row : kFov)
+        if (const auto v = k.real(row.key)) s.camera.*row.field = std::clamp(*v, row.low, row.high);
     if (const auto v = k.flag("tactical_fov_set")) s.tactical_fov_set = *v;
-    if (const std::string* v = k.find("queue_mods")) s.camera.queue_mods = static_cast<uint8_t>(std::strtoul(v->c_str(), nullptr, 10) & 0xFFu);
-    if (const auto v = k.flag("show_path_lines")) s.camera.show_path_lines = *v;
-    if (const auto v = k.flag("fleet_groups")) s.camera.fleet_groups = *v;
-    if (const std::string* v = k.find("tactical_camera_mode")) {
-        if (*v == "tactical360" || *v == "1") s.camera.tactical_camera_mode = ui::TacticalCameraMode::Tactical360;
-        else if (*v == "current" || *v == "0") s.camera.tactical_camera_mode = ui::TacticalCameraMode::CurrentControls;
-        else if (*v == "classic" || *v == "2") s.camera.tactical_camera_mode = ui::TacticalCameraMode::ClassicRetail;  // #1185
+    if (const std::string* v = k.find(kQueue.key)) kQueue(s.camera) = static_cast<uint8_t>(std::strtoul(v->c_str(), nullptr, 10) & 0xFFu);
+    for (const auto& row : kCameraChecks)
+        if (const auto v = k.flag(row.key)) s.camera.*row.field = *v;
+    if (const std::string* v = k.find(kCameraMode.key)) {
+        if (*v == "tactical360" || *v == "1") kCameraMode(s.camera) = ui::TacticalCameraMode::Tactical360;
+        else if (*v == "current" || *v == "0") kCameraMode(s.camera) = ui::TacticalCameraMode::CurrentControls;
+        else if (*v == "classic" || *v == "2") kCameraMode(s.camera) = ui::TacticalCameraMode::ClassicRetail;  // #1185
     }
-    if (const auto v = k.flag("chord_orbit")) s.camera.chord_orbit = *v;
+    if (const auto v = k.flag(kChord.key)) kChord(s.camera) = *v;
     if (const auto v = k.flag("fleet_cohesion")) s.camera.fleet_cohesion = *v;  // #157
 }
 void CameraPage::save(std::ostream& out, const Settings& s) {
-    out << "galactic_fov=" << options_real(s.camera.galactic_fov_deg) << "\n";
-    out << "tactical_fov=" << options_real(s.camera.tactical_fov_deg) << "\n";
+    for (const auto& row : kFov) out << row.key << "=" << options_real(s.camera.*row.field) << "\n";
     out << "tactical_fov_set=" << (s.tactical_fov_set ? 1 : 0) << "\n";
-    out << "queue_mods=" << static_cast<unsigned>(s.camera.queue_mods) << "\n";
-    out << "show_path_lines=" << (s.camera.show_path_lines ? 1 : 0) << "\n";
-    out << "fleet_groups=" << (s.camera.fleet_groups ? 1 : 0) << "\n";
-    const ui::TacticalCameraMode m = s.camera.tactical_camera_mode;
-    out << "tactical_camera_mode="
+    out << kQueue.key << "=" << static_cast<unsigned>(kQueue(s.camera)) << "\n";
+    for (const auto& row : kCameraChecks) out << row.key << "=" << (s.camera.*row.field ? 1 : 0) << "\n";
+    const ui::TacticalCameraMode m = kCameraMode(s.camera);
+    out << kCameraMode.key << "="
         << (m == ui::TacticalCameraMode::Tactical360 ? "tactical360" : m == ui::TacticalCameraMode::ClassicRetail ? "classic" : "current")
         << "\n";
-    out << "chord_orbit=" << (s.camera.chord_orbit ? 1 : 0) << "\n";
+    out << kChord.key << "=" << (kChord(s.camera) ? 1 : 0) << "\n";
     out << "fleet_cohesion=" << (s.camera.fleet_cohesion ? 1 : 0) << "\n";  // #157
 }
 

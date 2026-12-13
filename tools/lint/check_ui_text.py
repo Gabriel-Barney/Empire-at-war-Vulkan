@@ -42,6 +42,7 @@ SCOPE = [
     'ui/src/menu_skirmish.cpp',
     'ui/src/menu_video.cpp',
     'ui/include/alamo/ui/gui_menus.hpp',
+    'ui/include/alamo/ui/option_fields.hpp',
     'apps/game/app/app_screens.cpp',  # slice 4 (the app's screens and messages)
     'apps/game/app/game_main.cpp',
 ]

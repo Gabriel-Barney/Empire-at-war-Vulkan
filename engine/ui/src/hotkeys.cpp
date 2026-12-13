@@ -266,28 +266,35 @@ std::vector<uint16_t> HotkeyTable::conflicts(uint16_t slot, HotkeyBinding b) con
     return out;
 }
 
+namespace {
+constexpr auto kCountKey = "KeySettingsCount";
+struct SlotKeys {
+    explicit SlotKeys(unsigned slot) {
+        std::snprintf(code, sizeof code, "KeySettingKeycode%u", slot);
+        std::snprintf(modifier, sizeof modifier, "KeySettingModifier%u", slot);
+    }
+    char code[32], modifier[32];
+};
+}  // namespace
+
 void HotkeyTable::save(HotkeyProfile& out) const {
-    out["KeySettingsCount"] = kHotkeySlots;
-    char name[64];
+    out[kCountKey] = kHotkeySlots;
     for (uint16_t i = 0; i < kHotkeySlots; ++i) {
-        std::snprintf(name, sizeof name, "KeySettingKeycode%u", static_cast<unsigned>(i));
-        out[name] = slots_[i].key;
-        std::snprintf(name, sizeof name, "KeySettingModifier%u", static_cast<unsigned>(i));
-        out[name] = static_cast<int32_t>(slots_[i].mod);
+        const SlotKeys names(i);
+        out[names.code] = slots_[i].key;
+        out[names.modifier] = static_cast<int32_t>(slots_[i].mod);
     }
 }
 
 bool HotkeyTable::load(const HotkeyProfile& in) {
-    const auto cnt = in.find("KeySettingsCount");
+    const auto cnt = in.find(kCountKey);
     if (cnt == in.end()) return false;
     const int32_t n = std::clamp<int32_t>(cnt->second, 0, kHotkeySlots);
-    char name[64];
     for (int32_t i = 0; i < n; ++i) {
-        std::snprintf(name, sizeof name, "KeySettingKeycode%d", i);
-        const auto k = in.find(name);
+        const SlotKeys names(static_cast<unsigned>(i));
+        const auto k = in.find(names.code);
         if (k == in.end()) continue;
-        std::snprintf(name, sizeof name, "KeySettingModifier%d", i);
-        const auto m = in.find(name);
+        const auto m = in.find(names.modifier);
         HotkeyBinding b;
         b.key = k->second >= 0 && k->second < 256 ? k->second : -1;
         const int32_t mv = m == in.end() ? 0 : m->second;

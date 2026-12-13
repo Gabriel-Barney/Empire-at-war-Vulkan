@@ -1,3 +1,4 @@
+#include "alamo/ui/option_fields.hpp"
 #include "game_display.hpp"
 #include "options_pages.hpp"
 
@@ -19,6 +20,7 @@
 #include <windows.h>
 
 namespace alamo::game {
+using namespace ui::option;
 
 namespace {
 std::wstring monitor_device_name(HMONITOR mon) {
@@ -369,39 +371,29 @@ std::string default_video_profile_path() {
     return game::host_utf8(game::host_path(la) / "alamo" / "video_options.txt");
 }
 
-namespace {
-struct ProfileInt {
-    const char* key;
-    int32_t VideoProfile::*field;
-};
-struct ProfileAdvInt {
-    const char* key;
-    int32_t ui::AdvancedVideoSettings::*field;
-};
-struct ProfileAdvBool {
-    const char* key;
-    bool ui::AdvancedVideoSettings::*field;
-};
-// [port: Gabriel 2026-11-13] "anti_alias" (the old TAA strength) is not written any more; anti-aliasing is "aa_mode".
-constexpr ProfileInt kProfileInts[] = {{"frame_cap", &VideoProfile::frame_cap}, {"detail", &VideoProfile::detail},
-                                       {"gamma", &VideoProfile::gamma}};
-constexpr ProfileAdvInt kProfileAdvInts[] = {
-    {"particle_detail", &ui::AdvancedVideoSettings::particle}, {"mesh_detail", &ui::AdvancedVideoSettings::mesh},
-    {"texture_detail", &ui::AdvancedVideoSettings::texture},   {"water_detail", &ui::AdvancedVideoSettings::water},
-    {"shader_detail", &ui::AdvancedVideoSettings::shader},     {"shadow_detail", &ui::AdvancedVideoSettings::shadow},
-    {"environment_detail", &ui::AdvancedVideoSettings::environment}, {"anisotropy", &ui::AdvancedVideoSettings::anisotropy},
-    {"render_scale", &ui::AdvancedVideoSettings::render_scale}};
-constexpr ProfileAdvBool kProfileAdvBools[] = {{"soft_shadows", &ui::AdvancedVideoSettings::soft_shadows},
-                                               {"heat_distortion", &ui::AdvancedVideoSettings::heat_distortion},
-                                               {"bloom", &ui::AdvancedVideoSettings::bloom},
-                                               {"ambient_occlusion", &ui::AdvancedVideoSettings::ambient_occlusion}};
-}  // namespace
+using Display = VideoFields<VideoProfile>;
 
 GameViewRect game_view_rect(uint32_t win_w, uint32_t win_h, bool widescreen) {
     GameViewRect r{0, 0, win_w, win_h};
     if (widescreen || win_h == 0 || static_cast<uint64_t>(win_w) * 3 <= static_cast<uint64_t>(win_h) * 4) return r;
     r.width = static_cast<uint32_t>((static_cast<uint64_t>(win_h) * 4 + 1) / 3);  // rounded
     return r;
+}
+
+ui::VideoSettings VideoProfile::menu_settings() const {
+    ui::VideoSettings out;
+    out.vsync = vsync;
+    out.vsync_mode = vsync_mode;
+    out.window_mode = window_mode;
+    out.ui_scale = ui_scale;
+    out.widescreen = widescreen;
+    out.frame_cap = frame_cap;
+    out.gamma = gamma;
+    out.detail = detail;
+    out.anti_alias = anti_alias;
+    out.upscaler = upscaler;
+    out.upscale_quality = upscale_quality;
+    return out;
 }
 
 bool update_video_profile(VideoProfile& p, const ui::VideoSettings& v, const std::vector<DisplayMode>& modes) {
@@ -445,48 +437,51 @@ bool load_video_profile(const std::string& path, VideoProfile& p) {
         if (auto it = kv.find(k); it != kv.end()) o = it->second == "1" || it->second == "true" || it->second == "on";
     };
     int32_t w = static_cast<int32_t>(p.mode.width), h = static_cast<int32_t>(p.mode.height), hz = static_cast<int32_t>(p.mode.hz);
-    num("width", w);
-    num("height", h);
-    num("refresh_hz", hz);
+    num(kResolution.width, w);
+    num(kResolution.height, h);
+    num(kResolution.hz, hz);
     p.mode = {static_cast<uint32_t>(std::max(0, w)), static_cast<uint32_t>(std::max(0, h)), static_cast<uint32_t>(std::max(0, hz))};
-    flag("vsync", p.vsync);
-    flag("widescreen", p.widescreen);
+    flag(Display::sync.key, Display::sync(p));
+    flag(Display::wide.key, Display::wide(p));
     if (auto it = kv.find("windowed"); it != kv.end())  // a profile from before the display mode list
-        p.window_mode = it->second == "1" || it->second == "true" || it->second == "on" ? ui::WindowMode::Windowed : ui::WindowMode::Fullscreen;
-    if (auto it = kv.find("window_mode"); it != kv.end())
-        if (const std::optional<ui::WindowMode> wm = parse_window_mode(it->second)) p.window_mode = *wm;
-    num("ui_scale", p.ui_scale);
-    p.ui_scale = std::clamp(p.ui_scale, ui::kUiScaleMin, ui::kUiScaleMax);
-    if (auto it = kv.find("vsync_mode"); it != kv.end()) p.vsync_mode = it->second == "mailbox" ? ui::VsyncMode::Mailbox : ui::VsyncMode::Fifo;
-    for (const ProfileInt& e : kProfileInts) num(e.key, p.*e.field);
-    for (const ProfileAdvInt& e : kProfileAdvInts) num(e.key, p.advanced.*e.field);
-    for (const ProfileAdvBool& e : kProfileAdvBools) flag(e.key, p.advanced.*e.field);
+        Display::window(p) = it->second == "1" || it->second == "true" || it->second == "on" ? ui::WindowMode::Windowed : ui::WindowMode::Fullscreen;
+    if (auto it = kv.find(Display::window.key); it != kv.end())
+        if (const std::optional<ui::WindowMode> wm = parse_window_mode(it->second)) Display::window(p) = *wm;
+    num(Display::scale.key, Display::scale(p));
+    Display::scale(p) = std::clamp(Display::scale(p), ui::kUiScaleMin, ui::kUiScaleMax);
+    if (auto it = kv.find(Display::syncMode.key); it != kv.end()) Display::syncMode(p) = it->second == "mailbox" ? ui::VsyncMode::Mailbox : ui::VsyncMode::Fifo;
+    for (const auto& e : Display::integers) num(e.key, p.*e.field);
+    for (const auto& e : kAdvLevels) num(e.key, p.advanced.*e.field);
+    num(kAnisotropy.key, kAnisotropy(p.advanced));
+    num(kRenderScale.key, kRenderScale(p.advanced));
+    for (const auto& e : kAdvChecks) flag(e.key, p.advanced.*e.field);
+    flag(kAmbient.key, kAmbient(p.advanced));
     p.advanced.render_scale = std::clamp(p.advanced.render_scale, static_cast<int32_t>(render::kRenderScaleMin * 100.0f), 100);
     // Anti-aliasing [port: Gabriel 2026-11-13]: "aa_mode" (aa_mode_name). Older profiles: "anti_alias" was the TAA strength
     // 0..100 (above 0 = TAA, 0 = Off), and before that also "anti_aliasing=taa|off" (the Advanced dialog's box): either one on
     // meant TAA. "aa_mode" wins when present; an unknown name keeps the value.
     int32_t strength = -1;
     num("anti_alias", strength);
-    if (strength >= 0) p.anti_alias = strength > 0 ? ui::kAaTaa : ui::kAaOff;
-    if (auto it = kv.find("anti_aliasing"); it != kv.end() && it->second == "taa") p.anti_alias = ui::kAaTaa;
-    if (auto it = kv.find("aa_mode"); it != kv.end()) {
+    if (strength >= 0) Display::aa(p) = strength > 0 ? ui::kAaTaa : ui::kAaOff;
+    if (auto it = kv.find("anti_aliasing"); it != kv.end() && it->second == "taa") Display::aa(p) = ui::kAaTaa;
+    if (auto it = kv.find(Display::aa.key); it != kv.end()) {
         if (const std::optional<int32_t> m = parse_aa_mode(it->second)) {
-            p.anti_alias = *m;
+            Display::aa(p) = *m;
         } else {  // FSR / XeSS were in the Anti-aliasing list until 2026-11-13: "fsr_<quality>", "xess_<quality>"
             const std::string& v = it->second;
             const bool fsr = v.rfind("fsr_", 0) == 0, xess = v.rfind("xess_", 0) == 0;
             if (const std::optional<int32_t> q = fsr || xess ? parse_upscale_quality(std::string_view(v).substr(fsr ? 4 : 5)) : std::nullopt) {
-                p.anti_alias = ui::kAaTaa;
-                p.upscaler = fsr ? ui::kUpscalerFsr : ui::kUpscalerXess;
-                p.upscale_quality = *q;
+                Display::aa(p) = ui::kAaTaa;
+                Display::upscaler(p) = fsr ? ui::kUpscalerFsr : ui::kUpscalerXess;
+                Display::quality(p) = *q;
             }
         }
     }
-    if (p.anti_alias < ui::kAaOff || p.anti_alias > ui::kAaMsaa8) p.anti_alias = ui::kAaOff;
-    if (auto it = kv.find("upscaler"); it != kv.end())
-        if (const std::optional<int32_t> u = parse_upscaler(it->second)) p.upscaler = *u;
-    if (auto it = kv.find("upscale_quality"); it != kv.end())
-        if (const std::optional<int32_t> q = parse_upscale_quality(it->second)) p.upscale_quality = *q;
+    if (Display::aa(p) < ui::kAaOff || Display::aa(p) > ui::kAaMsaa8) Display::aa(p) = ui::kAaOff;
+    if (auto it = kv.find(Display::upscaler.key); it != kv.end())
+        if (const std::optional<int32_t> u = parse_upscaler(it->second)) Display::upscaler(p) = *u;
+    if (auto it = kv.find(Display::quality.key); it != kv.end())
+        if (const std::optional<int32_t> q = parse_upscale_quality(it->second)) Display::quality(p) = *q;
     return true;
 }
 
@@ -497,14 +492,26 @@ bool save_video_profile(const std::string& path, const VideoProfile& p) {
     std::ofstream f(game::host_path(path), std::ios::trunc);  // #137: a UTF-8 path
     if (!f) return false;
     f << "# alamo_game video options (written by the Video / Advanced video dialogs)\n";
-    f << "width=" << p.mode.width << "\nheight=" << p.mode.height << "\nrefresh_hz=" << p.mode.hz << "\n";
-    f << "vsync=" << (p.vsync ? 1 : 0) << "\nvsync_mode=" << (p.vsync_mode == ui::VsyncMode::Mailbox ? "mailbox" : "fifo") << "\n";
-    f << "window_mode=" << window_mode_name(p.window_mode) << "\nui_scale=" << p.ui_scale << "\nwidescreen=" << (p.widescreen ? 1 : 0) << "\n";
-    for (const ProfileInt& e : kProfileInts) f << e.key << "=" << p.*e.field << "\n";
-    f << "aa_mode=" << aa_mode_name(p.anti_alias) << "\n";
-    f << "upscaler=" << upscaler_name(p.upscaler) << "\nupscale_quality=" << upscale_quality_name(p.upscale_quality) << "\n";
-    for (const ProfileAdvInt& e : kProfileAdvInts) f << e.key << "=" << p.advanced.*e.field << "\n";
-    for (const ProfileAdvBool& e : kProfileAdvBools) f << e.key << "=" << (p.advanced.*e.field ? 1 : 0) << "\n";
+    const auto write = [&](const char* key, const auto& value) { f << key << "=" << value << "\n"; };
+    write(kResolution.width, p.mode.width);
+    write(kResolution.height, p.mode.height);
+    write(kResolution.hz, p.mode.hz);
+    write(Display::sync.key, Display::sync(p) ? 1 : 0);
+    write(Display::syncMode.key, Display::syncMode(p) == ui::VsyncMode::Mailbox ? "mailbox" : "fifo");
+    write(Display::window.key, window_mode_name(Display::window(p)));
+    write(Display::scale.key, Display::scale(p));
+    write(Display::wide.key, Display::wide(p) ? 1 : 0);
+    for (const auto& row : Display::integers) write(row.key, row(p));
+    write(Display::aa.key, aa_mode_name(Display::aa(p)));
+    write(Display::upscaler.key, upscaler_name(Display::upscaler(p)));
+    write(Display::quality.key, upscale_quality_name(Display::quality(p)));
+    const auto integer = [&](const auto& row) { write(row.key, p.advanced.*row.field); };
+    const auto check = [&](const auto& row) { write(row.key, row(p.advanced) ? 1 : 0); };
+    for (const auto& row : kAdvLevels) integer(row);
+    integer(kAnisotropy);
+    integer(kRenderScale);
+    for (const auto& row : kAdvChecks) check(row);
+    check(kAmbient);
     return static_cast<bool>(f);
 }
 

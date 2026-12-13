@@ -16,6 +16,9 @@
 #include "../app/options_pages.hpp"
 #include "alamo/render/renderer.hpp"
 #include "alamo/test/support.hpp"
+#include "alamo/ui/option_fields.hpp"
+#include "alamo/ui/hud_components.hpp"
+#include "alamo/ui/hud_font.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -121,6 +124,162 @@ void profile_resolution_confirmation() {
     CHECK(game::update_video_profile(profile, v, modes) && profile.mode == modes[2]);
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
+}
+
+// The profile bytes are independent of the UI descriptors. A field omitted
+// from both the reader and writer must still fail this round trip.
+void menu_profile_round_trip() {
+    using namespace ui;
+    const auto dir = std::filesystem::temp_directory_path() / "alamo_menu_profile_test";
+    std::filesystem::create_directories(dir);
+    const auto path = (dir / "options.txt").string();
+    const auto video_path = (dir / "video.txt").string();
+    const std::string options =
+        "# alamo_game options (audio, gameplay, camera and controls, keyboard dialogs)\n"
+        "game_speed=75\nstrategic_speed=25\nscroll_speed=59\ndifficulty=2\n"
+        "auto_resolve=1\ndelay_tooltips=1\nabsolute_scroll=0\nalternate_mouse=1\n"
+        "right_button_scroll=1\nboth_buttons_rotate=0\nsimplified_colors=1\nabilities_default_to_autofire=0\n"
+        "volume_master=0.2100\nvolume_sfx=0.3200\nvolume_speech=0.4300\nvolume_music=0.5400\nsubtitles=0\n"
+        "galactic_fov=35.0000\ntactical_fov=70.0000\ntactical_fov_set=1\nqueue_mods=2\n"
+        "show_path_lines=1\nfleet_groups=1\ntactical_camera_mode=tactical360\nchord_orbit=0\nfleet_cohesion=1\n"
+        "skirmish_faction=FactionA\nskirmish_colour=3\ntutorials_played=-1\nkey.Extra=81\n";
+    const std::string display =
+        "# alamo_game video options (written by the Video / Advanced video dialogs)\n"
+        "width=1920\nheight=1080\nrefresh_hz=60\nvsync=1\nvsync_mode=mailbox\nwindow_mode=borderless\n"
+        "ui_scale=135\nwidescreen=0\nframe_cap=94\ndetail=64\ngamma=69\naa_mode=taa\nupscaler=off\nupscale_quality=quality\n"
+        "particle_detail=31\nmesh_detail=42\ntexture_detail=53\nwater_detail=64\nshader_detail=75\nshadow_detail=86\n"
+        "environment_detail=97\nanisotropy=8\nrender_scale=83\nsoft_shadows=0\nheat_distortion=1\nbloom=0\nambient_occlusion=1\n";
+    std::ofstream(path) << options;
+    std::ofstream(video_path) << display;
+    const auto read = [](const std::string& file) {
+        std::ifstream in(file, std::ios::binary);
+        std::ostringstream out;
+        out << in.rdbuf();
+        return out.str();
+    };
+    const auto original_options = read(path);
+    const auto original_display = read(video_path);
+    game::OptionsProfile p;
+    game::VideoProfile vp;
+    CHECK(game::load_options_profile(path, p));
+    CHECK(game::load_video_profile(video_path, vp));
+    DialogScript script;
+    std::string rc;
+    const auto control = [&](const char* id, bool check) {
+        rc += "CONTROL \"\"," + std::string(id) + (check ? ",\"Button\",BS_AUTOCHECKBOX" : ",\"msctls_trackbar32\",TBS_BOTH");
+        rc += ",1,1,40,12\n";
+    };
+    rc += "IDD_GAMEPLAY_OPTIONS_DIALOG DIALOGEX 0,0,400,400\nBEGIN\n";
+    for (const auto& row : option::kGameplaySliders) control(row.id, false);
+    for (const auto& row : option::kGameplayChecks) control(row.id, true);
+    for (const auto* id : option::kDifficulty.radios) control(id, true);
+    rc += "END\nIDD_AUDIO_OPTIONS_DIALOG DIALOGEX 0,0,400,400\nBEGIN\n";
+    for (const auto& row : option::kVolumes) control(row.id, false);
+    control(option::kSubtitles.id, true);
+    rc += "END\nIDD_VIDEO_OPTIONS_DIALOG DIALOGEX 0,0,570,454\nBEGIN\nLISTBOX IDC_RESOLUTION_LIST,1,1,40,80\n";
+    control("IDC_WIDESCREEN", true);
+    control("IDC_GAMMA_SLIDER", false);
+    rc += "END\nIDD_ADVANCED_VIDEO_OPTIONS_DIALOG DIALOGEX 0,0,571,454\nBEGIN\n";
+    for (const auto& row : option::kAdvChecks) control(row.id, true);
+    rc += "END\n";
+    rc += "IDD_KEYBOARD_OPTIONS_DIALOG DIALOGEX 0,0,400,400\nBEGIN\nEDITTEXT IDC_EDIT_SELECT_ALL,1,1,80,14\nEND\n";
+    CHECK(script.parse(rc));
+    CHECK(script.merge(kPortDialogsRc));
+    CHECK(script.extend(kPortDialogExtensionsRc));
+    GuiSkin skin;
+    TextureAtlas atlas;
+    auto raster = make_box_rasterizer();
+    FontCache fonts{*raster};
+    GuiManager gui;
+    gui.init(script, skin, atlas, fonts, nullptr);
+    gui.resize(1024, 768);
+    FrontEnd menu;
+    MenuProviders providers;
+    HotkeyTable hotkeys;
+    providers.hotkeys = &hotkeys;
+    p.bind(providers);
+    providers.advanced_video = [&] { return vp.advanced; };
+    providers.video = [&] {
+        VideoSettings v = vp.menu_settings();
+        v.resolutions = {U"1920 x 1080"};
+        v.resolution = 0;
+        return v;
+    };
+    menu.init(gui, {}, std::move(providers));
+    std::vector<MenuAction> actions;
+    const auto click = [&](std::string dialog, const char* id) {
+        actions.clear();
+        GuiEvent e;
+        e.dialog = std::move(dialog);
+        e.control = id;
+        menu.update(std::span{&e, 1}, {}, actions);
+    };
+    const auto accept = [&](const char* page, const char* button, MenuAction::Kind expected) {
+        click("IDD_MAIN_OPTIONS_DIALOG", page);
+        CHECK(gui.top());
+        click(menu.top(), button);
+        CHECK(!actions.empty() && actions.front().kind == expected);
+        return actions.empty() ? MenuAction{} : actions.front();
+    };
+    using K = MenuAction::Kind;
+    const auto gameplay = accept("IDC_MAIN_OPTIONS_GAMEPLAY", "IDC_BUTTON_ACCEPT", K::ApplyGameplay).gameplay;
+    CHECK(!p.accept_gameplay(gameplay));
+    p.audio = accept("IDC_MAIN_OPTIONS_AUDIO", "IDC_OK", K::ApplyAudio).audio;
+    p.accept_camera(accept("IDC_MAIN_OPTIONS_NETWORK", "IDC_BUTTON_ACCEPT", K::ApplyCamera).camera);
+    const auto v = accept("IDC_MAIN_OPTIONS_VIDEO", "IDC_OK", K::ApplyVideo).video;
+    game::update_video_profile(vp, v, {{1920, 1080, 60}});
+    vp.advanced = accept("IDC_PORT_MAIN_OPTIONS_GRAPHICS", "IDC_OK", K::ApplyAdvancedVideo).advanced;
+    game::sync_detail(vp);
+    CHECK(game::save_options_profile(path, p));
+    CHECK(game::save_video_profile(video_path, vp));
+    CHECK(read(path) == original_options);
+    CHECK(read(video_path) == original_display);
+
+    // A literal control ID catches descriptor swaps that a no-edit pass cannot.
+    click("IDD_MAIN_OPTIONS_DIALOG", "IDC_MAIN_OPTIONS_GAMEPLAY");
+    if (auto* d = gui.top()) d->set_value("IDC_GAME_SPEED_SLIDER", 38);
+    click(menu.top(), "IDC_BUTTON_ACCEPT");
+    CHECK(!actions.empty());
+    if (actions.empty()) return;
+    CHECK(!p.accept_gameplay(actions.front().gameplay));
+    CHECK(game::save_options_profile(path, p));
+    auto edited = original_options;
+    edited.replace(edited.find("game_speed=75"), 13, "game_speed=38");
+    CHECK(read(path) == edited);
+
+    auto changed = p.gameplay;
+    changed.difficulty = 0;
+    CHECK(p.accept_gameplay(changed));
+    p.tactical_fov_set = false;
+    p.accept_camera(p.camera);
+    CHECK(!p.tactical_fov_set);
+    auto moved = p.camera;
+    moved.tactical_fov_deg -= 1.0f;
+    p.accept_camera(moved);
+    CHECK(p.tactical_fov_set);
+
+    // Dynamic key slots share a profile prefix. Accept the edits, then reload
+    // the complete table through the same profile path as the game.
+    HotkeyTable expected;
+    expected.bind(20, {'Q', HotkeyMod::Ctrl});
+    expected.save(p.keys);
+    CHECK(hotkeys.load(p.keys));
+    click("IDD_MAIN_OPTIONS_DIALOG", "IDC_MAIN_OPTIONS_KEYBOARD");
+    CHECK(gui.top() && gui.top()->focus("IDC_EDIT_SELECT_ALL"));
+    InputFrame raw;
+    raw.keys_pressed.set(0x87);  // F24, unassigned
+    menu.update({}, raw, actions);
+    click(menu.top(), "IDC_APPLY");
+    CHECK(!actions.empty() && actions.front().kind == K::KeybindingsChanged);
+    expected.bind(10, {0x87, HotkeyMod::None});  // SelectAll in the original profile
+    p.store_keys(hotkeys);
+    CHECK(game::save_options_profile(path, p));
+    game::OptionsProfile loaded;
+    CHECK(game::load_options_profile(path, loaded));
+    HotkeyTable restored;
+    CHECK(restored.load(loaded.keys));
+    for (uint16_t slot = 0; slot < kHotkeySlots; ++slot) CHECK(restored.binding(slot) == expected.binding(slot));
+    CHECK(!loaded.keys.contains("Extra"));
 }
 
 void profile_round_trip() {
@@ -607,6 +766,7 @@ int main() {
     labels_and_index();
     collapse_rates();
     real_modes();
+    menu_profile_round_trip();
     profile_round_trip();
     view_rect();
     options_pages();

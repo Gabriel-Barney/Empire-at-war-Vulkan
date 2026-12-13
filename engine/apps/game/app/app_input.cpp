@@ -755,8 +755,8 @@ void App::host_request(const game::host_req::ToggleFleetCohesion&) { toggle_flee
 void App::toggle_fleet_cohesion() {
     if (!session_ || !bview_.space()) return;
     session_->toggle_fleet_cohesion();
-    if (camera_.fleet_cohesion == session_->fleet_cohesion()) return;
-    camera_.fleet_cohesion = session_->fleet_cohesion();
+    if (options_.camera.fleet_cohesion == session_->fleet_cohesion()) return;
+    options_.camera.fleet_cohesion = session_->fleet_cohesion();
     save_game_options();
 }
 void App::host_request(const game::host_req::ZoomPlanet&) {
@@ -1481,16 +1481,16 @@ void App::move_ack(const ui::MoveAck& a) {
 
 ui::CameraTuning App::option_tuning(ui::CameraTuning t) const {
     if (!live_input()) return t;  // smoke / replay runs: the defaults (machine and profile independent)
-    t.mode = camera_.tactical_camera_mode;
-    t.chord_orbit = camera_.chord_orbit;
-    t.scroll_speed_option = ui::scroll_speed_option_from_slider(gameplay_.scroll_speed);  // IDC_SCROLL_SPEED_SLIDER
+    t.mode = options_.camera.tactical_camera_mode;
+    t.chord_orbit = options_.camera.chord_orbit;
+    t.scroll_speed_option = ui::scroll_speed_option_from_slider(options_.gameplay.scroll_speed);  // IDC_SCROLL_SPEED_SLIDER
     t.windowed = windowed();  // Options > Video > Windowed (edge scrolling, P1_CAMERA_INPUT)
-    t.absolute_scrolling = gameplay_.absolute_scroll;
-    t.right_button_scroll = gameplay_.right_button_scroll;
+    t.absolute_scrolling = options_.gameplay.absolute_scroll;
+    t.right_button_scroll = options_.gameplay.right_button_scroll;
     // Under Current Controls retail Gameplay Options owns Both Mouse Buttons Rotate; under Tactical 360 Camera and Controls
     // owns LMB + RMB chord orbit cleanly so the two dialogs never conflict.
-    t.both_buttons_rotate = t.mode == ui::TacticalCameraMode::Tactical360 ? false : gameplay_.both_buttons_rotate;
-    t.alternate_mouse = gameplay_.alternate_mouse;  // #469: the camera half of IDC_ALTERNATE_MOUSE_CONTROLS
+    t.both_buttons_rotate = t.mode == ui::TacticalCameraMode::Tactical360 ? false : options_.gameplay.both_buttons_rotate;
+    t.alternate_mouse = options_.gameplay.alternate_mouse;  // #469: the camera half of IDC_ALTERNATE_MOUSE_CONTROLS
     return ui::mode_tuning(t);  // #1185: Classic Retail clamps the rotation
 }
 
@@ -1499,7 +1499,7 @@ void App::apply_camera_tuning() {
     if (bview_.active()) bview_.camera().set_tuning(option_tuning(bview_.camera().tuning()));
 }
 void App::apply_tooltip_config() {
-    ency_cfg_.delay_tooltips = gameplay_.delay_tooltips;  // IDC_DELAY_TOOLTIPS -> Long_Encyclopedia_Delay
+    ency_cfg_.delay_tooltips = options_.gameplay.delay_tooltips;  // IDC_DELAY_TOOLTIPS -> Long_Encyclopedia_Delay
     ency_.set_config(ency_cfg_);
     // The same GameConstants delays (Tooltip_Delay, ...) for the component tooltips of both HUDs and the shell panels.
     ui_.galactic_hud.set_tooltip_config(ency_cfg_);
@@ -1553,8 +1553,8 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
                 for (const int32_t col : a.colors) c.skirmish.colors.push_back(static_cast<uint8_t>(std::clamp(col, 0, 8)));
                 // modc t47 (SKIRMISH_SETUP §2.8): the local slot's faction and colour open the next staging dialog (kept in
                 // the options profile; retail's profile keeps both when the player changes them).
-                if (!a.factions.empty() && !a.factions[0].empty()) skirmish_profile_.faction = a.factions[0];
-                if (!a.colors.empty()) skirmish_profile_.colour = std::clamp(a.colors[0], 0, 8);
+                if (!a.factions.empty() && !a.factions[0].empty()) options_.skirmish.faction = a.factions[0];
+                if (!a.colors.empty()) options_.skirmish.colour = std::clamp(a.colors[0], 0, 8);
                 save_game_options();
                 // the opened slots 2.. (ui1 t07 staging rows, up to the map's 8 starts) are AI players with their
                 // own faction ("" = the data's default AI faction), team and difficulty.
@@ -1570,25 +1570,22 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
                 break;
             }
             case K::ApplyCamera:  // [port: Gabriel] FOV settings + queue modifier
-                // The tactical FOV replaces TacticalCameras.xml's only once the player moved it off the default.
-                if (a.camera.tactical_fov_deg != camera_.tactical_fov_deg) tactical_fov_set_ = true;
-                camera_ = a.camera;
+                options_.accept_camera(a.camera);
                 router_.reset();
                 apply_camera_page();
                 save_game_options();  // ui1 t02
                 break;
             case K::KeybindingsChanged:  // the keyboard dialogs edited ui_.hotkeys; bindings follow, kept between runs
-                sync_control_bindings(ui_.hotkeys, camera_, ui_.bindings);
+                sync_control_bindings(ui_.hotkeys, options_.camera, ui_.bindings);
                 save_game_options();
                 break;
             case K::ApplyGameplay: {  // HUD_GAPS §2.2: IDC_DELAY_TOOLTIPS -> Long_Encyclopedia_Delay
-                const int32_t before = gameplay_.difficulty;
-                gameplay_ = a.gameplay;
+                const bool difficulty_changed = options_.accept_gameplay(a.gameplay);
                 // skm2 t01 (SKIRMISH_SETUP 1.1): the Accept sets every AI player's difficulty in the running game (a command;
                 // retail 0xa0f30 -> 0x28d760 on every Accept). [port] only when the radio changed: the dialog fills it from the
                 // saved preference, not from the game's difficulty (the retail fill 0x9f320 is not read), so an Accept that
                 // leaves it alone must not reset per-slot or campaign difficulties.
-                if (session_ && live_input() && gameplay_.difficulty != before) (void)session_->set_ai_difficulty(gameplay_.difficulty);
+                if (session_ && live_input() && difficulty_changed) (void)session_->set_ai_difficulty(options_.gameplay.difficulty);
                 apply_gameplay_page();
                 save_game_options();
                 break;
@@ -1625,11 +1622,11 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
             case K::TestAudioSpeech: audio_.options_speech_test(); break;  // #62 t01: a released dialog volume slider
             case K::StopAudioTest: audio_.options_test_stop(); break;      // #62 t01: the audio dialog closed
             case K::TutorialSuggested:  // #452 (0xe9920 [H]): the profile's TutorialsPlayed becomes "-1", saved now
-                tutorials_played_ = "-1";
+                options_.tutorials_played = "-1";
                 save_game_options();
                 break;
             case K::ApplyAudio:  // the dialog opens with these and they are kept between runs
-                audio_opts_ = a.audio;
+                options_.audio = a.audio;
                 apply_audio_page();
                 save_game_options();
                 break;
