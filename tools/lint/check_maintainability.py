@@ -10,9 +10,9 @@ import sim_scope
 
 ROOT = Path(ledger.ROOT)
 BASELINE = Path(__file__).with_name("maintainability.txt")
-CLASSES = {"App": "engine/apps/game/app/game_app.hpp",
-           "TacticalBattle": Path(ledger.HEADER).relative_to(ROOT).as_posix(),
-           **{entry.cls: entry.header for entry in ledger.TABLE}}
+CLASSES = {"App": ("App", "engine/apps/game/app/game_app.hpp"),
+           "TacticalBattle": ("TacticalBattle", Path(ledger.HEADER).relative_to(ROOT).as_posix()),
+           **{entry.label: (entry.cls, entry.header) for entry in ledger.TABLE}}
 HEADERS = ("tactical_battle.hpp", "game_app.hpp")
 INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]', re.MULTILINE)
 THRESHOLD = 1500
@@ -22,11 +22,11 @@ EXCLUDED = {"tests", "testdata", "generated", "third_party"}
 
 def measure(root, classes, headers, limits):
     counts = {f"includers {name}": 0 for name in headers}
-    for cls, source in classes.items():
+    for label, (cls, source) in classes.items():
         members = ledger.data_members((root / source).read_text(encoding="utf-8"), cls)
         if members is None:
             raise ValueError(f"{source}: cannot find {cls}")
-        counts[f"members {cls}"] = len(members)
+        counts[f"members {label}"] = len(members)
 
     for path in (root / "engine").rglob("*"):
         if path.suffix.lower() not in EXTENSIONS or EXCLUDED.intersection(path.relative_to(root).parts):
@@ -104,7 +104,7 @@ def selftest():
                 def run(update=True):
                     out = io.StringIO()
                     with contextlib.redirect_stdout(out):
-                        result = check(root, path, {"App": "engine/app.hpp"}, ["app.hpp"], update)
+                        result = check(root, path, {"App": ("App", "engine/app.hpp")}, ["app.hpp"], update)
                     return result, out.getvalue()
 
                 result, errors = run()
