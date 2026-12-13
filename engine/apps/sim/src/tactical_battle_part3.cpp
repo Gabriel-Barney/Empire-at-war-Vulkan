@@ -2145,7 +2145,7 @@ void TacticalBattle::hash(StateHasher& h) const {
             }
         }
     }
-    if (!hero_clash_.empty()) hero_clash_.hash(h);  // running hero clashes (absent while none)
+    if (!clash_.manager.empty()) clash_.manager.hash(h);  // running hero clashes (absent while none)
     if (!landings_.empty()) {         // landing objects waiting for take-off (absent while none)
         h.u32(static_cast<uint32_t>(landings_.size()));
         for (const Landing& l : landings_) {

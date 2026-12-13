@@ -4,6 +4,7 @@
 #include "alamo/sim/battle_spawners.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/battle_capture.hpp"
+#include "alamo/sim/battle_clash.hpp"
 #include "alamo/test/support.hpp"
 
 namespace {
@@ -87,6 +88,16 @@ void capture() {
     CHECK(state.occupant_owner(occupants) == 7);
 }
 
+void clash() {
+    alamo::sim::BattleHeroClash state;
+    auto data = std::make_shared<alamo::tactical::combat::HeroClashData>();
+    auto* identity = data.get();
+    state.set_data(std::move(data), {});
+    CHECK(state.manager.data() == identity && state.data.get() == identity);
+    state.set_data(nullptr, {});
+    CHECK(!state.manager.data() && !state.data);
+}
+
 }  // namespace
 
 int main() {
@@ -94,5 +105,6 @@ int main() {
     victory_timer();
     spawners();
     capture();
+    clash();
     return alamo::test::report("alamo_sim_battle_component_tests");
 }

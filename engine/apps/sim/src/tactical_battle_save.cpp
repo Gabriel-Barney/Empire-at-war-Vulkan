@@ -292,7 +292,7 @@ void TacticalBattle::write_part(SavePart p, ByteWriter& w) const {
         case SavePart::Combat:
             put_system(w, combat_.get());
             put_system(w, &l1_weather_);
-            put_system(w, &hero_clash_);  // s78n t06 (part version 2)
+            put_system(w, &clash_.manager);  // s78n t06 (part version 2)
             break;
         case SavePart::Abilities:
             put_system(w, abilities_.get());
@@ -414,10 +414,10 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
             if (!(get_system(r, combat_.get()) && get_system(r, &l1_weather_))) return false;
             // the running hero clashes. The manager's entries and resolved types are the host's (set_hero_clash_data),
             // so the saved entry indices resolve against them.
-            hero_clash_.clear();
-            if (!get_system(r, &hero_clash_)) return false;
+            clash_.manager.clear();
+            if (!get_system(r, &clash_.manager)) return false;
             if (!r.done()) return false;
-            (void)hero_clash_.take_changed();  // the pairs reach the combat in finalize_load (#952)
+            (void)clash_.manager.take_changed();  // the pairs reach the combat in finalize_load (#952)
             attach_rocket_terrain();  // the host terrain is not part of the save
             return true;
         case SavePart::Abilities:

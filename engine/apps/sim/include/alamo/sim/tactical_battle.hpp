@@ -104,6 +104,7 @@
 #include "alamo/tactical/services/service_graph.hpp"  // the tick as a services phase graph
 #include "alamo/sim/battle_spawners.hpp"
 #include "alamo/sim/battle_capture.hpp"
+#include "alamo/sim/battle_clash.hpp"
 #include "alamo/sim/battle_config.hpp"
 #include "alamo/sim/battle_fog.hpp"
 #include "alamo/sim/battle_victory.hpp"
@@ -895,7 +896,7 @@ public:
     // after the weather service, land only). The First / Second hero type names resolve through the catalog here; none =
     // no clashes. The running clashes are saved with the Combat part and hashed with the battle (absent while none).
     void set_hero_clash_data(std::shared_ptr<const tactical::combat::HeroClashData> d);
-    const tactical::combat::HeroClashManager& hero_clashes() const { return hero_clash_; }
+    const tactical::combat::HeroClashManager& hero_clashes() const { return clash_.manager; }
     const tactical::combat::WeatherSystem& weather() const { return l1_weather_; }
     // the weather data set above (null: none), so the render host can name the running scenario's emitter
     // (the active environment's Weather effect name looked up here). Read-only; not hashed.
@@ -2709,9 +2710,7 @@ private:
     void hero_clash_tick(TacticalMode& mode, SimRng& rng, uint64_t global_frame);
     void hero_clash_sync();  // the running pairs -> CombatSystem::set_hero_clashes (after a change and after a load)
     void hero_clash_apply_hits(uint32_t frame);  // BattleHooks::before_units: this tick's exchange damage (transient)
-    std::vector<tactical::combat::DamageRequest> hero_clash_hits_;
-    tactical::combat::HeroClashManager hero_clash_;
-    std::shared_ptr<const tactical::combat::HeroClashData> hero_clash_data_;
+    BattleHeroClash clash_;
     void l1_weather_tick(SimRng& rng);            // tick start (land weather service)
     tactical::combat::WeatherSystem l1_weather_;
     std::shared_ptr<const tactical::combat::WeatherData> l1_weather_data_;

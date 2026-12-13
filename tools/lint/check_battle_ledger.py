@@ -277,6 +277,7 @@ def data_members(header_text, cls="TacticalBattle", declarations=None):
 
 # Registered values are expanded from their declarations, independently of what the ledger happens to list.
 BATTLE_COMPONENTS = {
+    "clash_": ("BattleHeroClash", "battle_clash.hpp"),
     "capture_": ("BattleCapture", "battle_capture.hpp"),
     "spawners_": ("BattleSpawners", "battle_spawners.hpp"),
     "fog_state_": ("BattleFogState", "battle_fog.hpp"),

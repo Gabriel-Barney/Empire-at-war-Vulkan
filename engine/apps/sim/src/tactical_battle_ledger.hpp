@@ -172,9 +172,9 @@
     REBUILT(l1_k_, "set by the host that starts the battle, the same on a rebuild") \
     SAVED(l1_in_asteroid_, state, hashed) \
     DERIVED(oi_crush_, "scratch inside one call or tick") \
-    DERIVED(hero_clash_hits_, "scratch inside one call or tick") \
-    SAVED(hero_clash_, part, hashed) \
-    REBUILT(hero_clash_data_, "set by the host that starts the battle, the same on a rebuild") \
+    DERIVED(clash_.hits, "scratch inside one call or tick") \
+    SAVED(clash_.manager, part, hashed) \
+    REBUILT(clash_.data, "set by the host that starts the battle, the same on a rebuild") \
     SAVED(l1_weather_, part, hashed) \
     REBUILT(l1_weather_data_, "set by the host that starts the battle, the same on a rebuild") \
     SAVED(l1_weather_started_, state, "unhashed: follow-up candidate (#797): weather started flag") \
