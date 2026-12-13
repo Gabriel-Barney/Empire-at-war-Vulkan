@@ -82,7 +82,8 @@
 #include "alamo/sim/battle_hangar_glue.hpp"  // #822
 #include "alamo/sim/battle_hangar_works.hpp"  // #882
 #include "alamo/sim/battle_records.hpp"  // #823: the outbound records
-#include "alamo/sim/fleet_groups.hpp"  // [port] fleet groups
+#include "alamo/sim/battle_fleet.hpp"
+#include "alamo/sim/battle_host.hpp"
 #include "alamo/sim/game_modes.hpp"
 #include "alamo/sim/presentation_events.hpp"  // ref2 t02
 #include "alamo/tactical/abilities/ability_system.hpp"
@@ -435,7 +436,7 @@ public:
     // damage / health / shield multipliers (live units rescaled, CombatSystem::set_player_difficulty). Serial (command
     // phase); nothing before setup.
     void refresh_ai_difficulty(int32_t player);
-    bool fleet_cohesion(uint8_t player) const { return player < fleet_cohesion_.size() && fleet_cohesion_[player] != 0; }
+    bool fleet_cohesion(uint8_t player) const { return fleet_state_.tight(player); }
     // Facing event (id 20, legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §2.2: a land drag that started on a selected unit; rotate only) [port:
     // MovementSystem has no turn-in-place order]: one single-unit move per eligible movable unit (selection order) to its
     // own position with final facing `facing_deg`; attack orders and order queues are kept.
@@ -450,9 +451,9 @@ public:
     // ---- [port] Fleet groups, phase 1 (sim/fleet_groups.hpp; docs/DECISIONS.md "Fleet groups: exception to the
     // current focus"). Off by default: while off, fleet_group_command is NotAllowed, fleet_order_move passes every unit through
     // (`rest`) and nothing reaches the CRC or a save. The host enables it before the first tick (CampaignBattles).
-    void enable_fleet_groups(bool on) { fleet_on_ = on; }
-    bool fleet_groups_enabled() const { return fleet_on_; }
-    const FleetGroups& fleet_groups() const { return fleet_; }
+    void enable_fleet_groups(bool on) { fleet_state_.enabled = on; }
+    bool fleet_groups_enabled() const { return fleet_state_.enabled; }
+    const FleetGroups& fleet_groups() const { return fleet_state_.groups; }
     // #645 (presentation read): the group `player`'s reserve `reserve` would join if it arrived now: its pick (a group id,
     // commands::kAssignNoGroup), else the galactic-fleet rule's result: the player's oldest group of the reserve's
     // galactic fleet with room, else kAssignDefault (a new group) while the player has room for one, else kAssignNoGroup
@@ -474,10 +475,10 @@ public:
                                                             float facing_deg) const;
     // Any other order to these units stops their locked group's running move.
     void fleet_interrupt(std::span<const objects::ObjectId> units) {
-        if (fleet_on_) fleet_.interrupt(units);
+        if (fleet_state_.enabled) fleet_state_.groups.interrupt(units);
     }
-    void write_fleet_groups(ByteWriter& w) const { fleet_.write(w); }
-    bool read_fleet_groups(ByteReader& r) { return fleet_.read(r); }
+    void write_fleet_groups(ByteWriter& w) const { fleet_state_.groups.write(w); }
+    bool read_fleet_groups(ByteReader& r) { return fleet_state_.groups.read(r); }
     // The target's first targetable hard point of HardPointType `type` (Attack ref2 = 1 + type), -1 when none.
     int32_t first_hardpoint_of_type(objects::ObjectId target, int32_t type) const;
     // True when `player`'s units are left to commands (BattleConfig::skip_human_units and a human galactic player).
@@ -1228,27 +1229,23 @@ public:
     // non-hero, else first hero; [port] a linked battle's forced type is the ConflictManager's), the rest of its invading units go to the
     // reserve, unless the units pass the raid test 0x432e20 (all start). No population cap at land start.
     // Space rule 1 (§4.6): a TACTICAL_SUPER_WEAPON (space behaviour set) participant always starts.
-    bool land_raid() const { return bt_raid_; }
+    bool land_raid() const { return bt_.raid; }
     // Lead object (§4.8): the tactical id of a spawned super-weapon (a starting TACTICAL_SUPER_WEAPON participant placed at
     // the DEATH_STAR_POSITION marker [M: branch condition]), kNoObjectId when none. At the battle end, when it lives and
     // its owner is not the winner: the winner owns a live Is_Super_Weapon_Killer battle unit -> the super-weapon is
     // killed (its galactic object joins result().destroyed, super_weapon_killed() true); otherwise result().retreated :=
     // the winner. The galactic victory records 3 / 6 are the galactic side's (not posted here).
-    objects::ObjectId lead_object() const { return bt_lead_; }
-    bool super_weapon_killed() const { return bt_sw_killed_; }
+    objects::ObjectId lead_object() const { return bt_.lead_object(); }
+    bool super_weapon_killed() const { return bt_.sw_killed; }
     // Retreat attrition (§4.9): units killed when the retreat countdown ended (one synced draw per eligible unit even at
     // probability 0).
-    uint32_t retreat_attrition_kills() const { return bt_attrition_kills_; }
+    uint32_t retreat_attrition_kills() const { return bt_.attrition_kills; }
     // Object removal records (0x3a8380: every object leaving the battle mode; the galactic AI's survival learning,
     // GalacticAiWorld::record_object_removal): battle units and team containers that died, in death-event order, then at
     // the battle end every unit / container still on the map or retreated (survived = true), ascending id. original_type
     // = the unit's team container type (0x3973b0), else its own type. Hosts filter (UNIT_AI, TRANSPORT, AI owners).
-    struct RemovalRecord {
-        int32_t owner = -1;
-        uint32_t object_type = 0, original_type = 0;
-        bool survived = false;
-    };
-    std::span<const RemovalRecord> removals() const { return bt_removals_; }
+    using RemovalRecord = BattleHostState::RemovalRecord;
+    std::span<const RemovalRecord> removals() const { return bt_.removal_records(); }
     // Playtest QA D1 / V1: this battle's dead units for the battle-end loss lists: the death records of removals(), without the
     // team containers (a squadron counts its ships). Includes deaths of the final tick, which no host sees through combat().deaths().
     std::vector<RemovalRecord> unit_losses() const;
@@ -1260,7 +1257,7 @@ public:
     // Landing reinforcement points (§3.3): the REINFORCEMENT_POINT placements the map gives to the attacker (mini 02
     // owner = player id); the old nearest-to-anchor inference is gone. Land cap (AI_GALACTIC_3 §3.3) =
     // Base_Population_Capacity + the held points' Additional_Population_Capacity.
-    std::span<const objects::ObjectId> landing_points() const { return bt_landing_; }
+    std::span<const objects::ObjectId> landing_points() const { return bt_.landing; }
     // --- end BT pass ---
 
     bool finished() const { return finished_; }
@@ -2231,25 +2228,14 @@ private:
     void expire_objects(TacticalMode& mode, SimRng& rng);
     std::vector<objects::ObjectId> owned_ids(const TacticalMode& mode, uint8_t player, const std::vector<uint32_t>& wire) const;
     // --- [port: Gabriel] queueable unit actions (tactical_battle.cpp "order queue") ---
-    struct OrderQueue {
-        objects::ObjectId id = objects::kNoObjectId;
-        std::vector<QueuedOrder> orders;  // pending, run order
-        bool has_current = false;         // the current order came from this queue (else: live state)
-        QueuedOrder::Kind current = QueuedOrder::Kind::Move;
-    };
-    std::vector<OrderQueue> queues_;  // ascending id, never empty orders
-    uint32_t queue_group_ = 0;        // command serial
-    bool queue_used_ = false;         // some order was queued (CRC section on from then)
-    // [port] fleet groups (fleet_groups.hpp): CRC section on once a group was made; never saved in state_io (own chunk).
-    FleetGroups fleet_;
-    bool fleet_on_ = false;
+    using OrderQueue = BattleFleet::OrderQueue;
+    BattleFleet fleet_state_;
     FleetUnitInfo fleet_unit_info(const objects::ObjectStore& store, objects::ObjectId id) const;
     void fleet_tick(const TacticalMode& mode);  // prune + speed regulation, after apply_speed_factors
     // #173: units_[first..] just spawned for participant `pi` join its human owner's group of its galactic fleet (#645:
     // or its reserve pick; `last` = the participant's final unload step, which uses the pick up).
     void fleet_join_spawned(const TacticalMode& mode, uint32_t pi, size_t first, bool last);
     bool order_busy(objects::ObjectId id, const OrderQueue* q) const;
-    void clear_queues(std::span<const objects::ObjectId> ids);
     std::vector<objects::ObjectId> enqueue(std::span<const objects::ObjectId> ids, const QueuedOrder& o);  // -> run now
     void advance_queues(TacticalMode& mode, SimRng& rng);
     void late_swap_back_signals();  // signal 0x29 for a jetpack swap back after the combat_pre loop
@@ -2333,7 +2319,6 @@ private:
         int32_t hp = -1;
     };
     std::vector<AttackBlock> attack_blocks_;
-    std::array<uint8_t, 8> fleet_cohesion_{};  // [port] fleet cohesion per player (1 = tight; state version 13)
     // AttackBlock::flags host-only bit (0x40) - a unit Attack_Move on a non-hostile attackable object (kind 3 with
     // flag 0x01, no Order_Attack, no lock: BKT1_ATTACK_RE §3 [H]); masked off the movement order's flags.
     static constexpr uint8_t kAttackBlockNoLock = 0x40;  // (0x40: no movement flag uses it in the port)
@@ -2747,16 +2732,7 @@ private:
     bool bt_team(uint32_t company_type, uint32_t first_member, uint32_t& object_type, uint32_t& behavior_type, uint32_t& squad) const;
     void bt_landing_points(TacticalMode& mode);  // setup, after the deploys: the attacker's map-owned reinforcement points
     // --- map load / post-load placement (REMAINING_GAPS §3.1 / §3.2; tactical_battle_bt.cpp) ---
-    struct MapMarker {
-        objects::ObjectId id = objects::kNoObjectId;
-        objects::TypeIndex type = objects::kNone;
-        uint8_t kind = 0;  // MarkerKind (tactical_battle_bt.cpp)
-        int32_t owner = -1;
-        Vec3 pos{}, facing{1.0f, 0.0f, 0.0f};
-        std::vector<objects::TypeIndex> specific;  // Marker_For_Specific_Object_Type
-        bool used = false;
-        int32_t map_id = -1;  // the placement's .ted object id (0x4B0 mini 00), the remembered marker id
-    };
+    using MapMarker = BattleHostState::MapMarker;
     // map hint names by object id (ascending), set by bt_map_load. Saved with the marker names (state version 20,
     // map3): a loaded battle is rebuilt after the id counter is restored, so the rebuild's map load hands out other ids
     // than the original run; the saved tables replace the rebuild's.
@@ -2783,14 +2759,14 @@ private:
     void bt_company_types(uint32_t company, std::vector<uint32_t>& out) const;  // a company's table types
     void bt_space_escorts(uint8_t side);  // Space_Escort_Unit_Types of the side's start units
     void bt_pick_starbase();              // DUMMY_STAR_BASE with Base_Level (0x407b60)
-    std::vector<MapMarker> bt_markers_;  // MARKER objects with an owner, map (GOM list) order
+    BattleHostState bt_;
     // S10 land outcome: the start markers for the AI's IsFriendly / IsEnemyStartLocation (AI_TACTICAL_PERCEPTION §3):
     // (true = Defending Forces Position, false = Attacker Entry Position, position), map order.
 public:  // #817 BattleAi host interface
     std::vector<std::pair<bool, Vec3>> bt_start_markers() const;
     // #1239: the map's secondary structure, retail DAT_140b30570 (map load 0x2b0a20 [H]): the type of the last
     // Map_Load_Spawn_Table pick (FoC: the Random_Secondary_Structure_* markers, or Bonus_Spawn_Point); kNone = none.
-    objects::TypeIndex map_secondary_type() const { return bt_secondary_type_; }
+    objects::TypeIndex map_secondary_type() const { return bt_.secondary_type; }
     // #414: consumes UnitAI data-pack stamps drawn at vf7 Attach during bt_map_load so BattleAi::fill reuses them
     // without drawing a second time.
     struct MapUnitAiStamps {
@@ -2800,7 +2776,6 @@ public:  // #817 BattleAi host interface
     };
     std::optional<MapUnitAiStamps> take_unit_ai_stamps(objects::ObjectId id);
 private:
-    uint32_t bt_players_ = 0;            // the host's player count (valid map owner ids)
     std::vector<MapUnitAiStamps> map_unit_ai_stamps_;       // #414 transient: drawn in bt_map_load, consumed by BattleAi::fill
     void bt_map_prepass();                                  // setup: base-level filter + discard rule, map types -> tables
     void bt_map_load(TacticalMode& mode, SimRng& rng);      // setup: spawn the kept placements (spawn-table draws)
@@ -2867,9 +2842,6 @@ private:
     void pay_kill_bounty(const TacticalMode& mode, const Unit& victim, int32_t killer);
     void sk_income(const TacticalMode& mode);           // tick: the Income_Stream credit trickle
     void bt_team_positions(TacticalMode& mode);                            // tick, after the movement commit
-    std::vector<RemovalRecord> bt_removals_;
-    std::vector<objects::ObjectId> bt_landing_;
-    std::vector<objects::ObjectId> bt_shields_;  // stamped shield objects, ascending id
     std::function<float(int32_t)> credits_get_;
     std::function<void(int32_t, float)> credits_add_;
     std::function<void(int32_t, float)> credits_add_notify_;  // #222: Add_Credits with the AI notify on (set_credit_hooks)
@@ -2882,27 +2854,13 @@ private:
     std::function<bool()> arrival_hold_;  // story t12
     std::function<void(objects::ObjectHandle, int32_t)> scoring_death_;  // storyb t14
     std::function<void()> before_map_load_;  // modc t32
-    SimRng* bt_rng_ = nullptr;                 // the host's synced RNG (setup / commands): pad objects' add_unit draws
-    std::vector<objects::ObjectId> bt_attrition_ids_;
-    uint32_t bt_attrition_kills_ = 0;
-    objects::ObjectId bt_lead_ = objects::kNoObjectId;
-    uint32_t bt_lead_participant_ = 0xFFFFFFFFu;
-    bool bt_raid_ = false, bt_sw_killed_ = false, bt_used_ = false;
-    bool bt_have_ds_ = false;  // DEATH_STAR_POSITION marker found (space maps)
-    objects::TypeIndex bt_secondary_type_ = objects::kNone;  // #1239 map_secondary_type()
     // bkg3 b0028 (BKG3 RE b0028 [H]): the garrison / hangar spawn byte (retail obj +0x3CB). hg_adopt adds a SPAWN_SQUADRON
     // carrier with spawning off while hg_spawn_off_ is set: the skirmish team-marker structures (0x295cf0 clears +0x3CB
     // after the create), map placements of a skirmish whose placement byte (mini 0x29) is 0 (every _MP_ map object), and
-    // structures built on a skirmish pad (the pad's byte is copied; every skirmish pad holds 0). bt_team_swap_ marks the
+    // structures built on a skirmish pad (the pad's byte is copied; every skirmish pad holds 0). bt_.team_swap marks the
     // map_.objects entries made by the team-marker swap (index parallel to map_.objects after bt_filter).
     bool hg_spawn_off_ = false;
-    std::vector<uint8_t> bt_team_swap_;
-    Vec3 bt_ds_pos_{};
-    struct UcRamp {
-        objects::ObjectId id = objects::kNoObjectId;
-        float rate = 0.0f;  // health per frame
-    };
-    std::vector<UcRamp> bt_ramps_;  // ascending id
+    using UcRamp = BattleHostState::UcRamp;
     // --- end BT pass ---
     // --- OI abilities (owner: tactical abilities agent; tactical_battle_oi_abilities.cpp): the host side of
     // legacy docs/re/TACTICAL_GAPS.md §1-§2 / §7 - ability host hooks, ability-spawned objects, Destruction_Survivors /

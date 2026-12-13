@@ -178,13 +178,12 @@ int32_t TacticalBattle::pad_build(TacticalMode& mode, objects::ObjectId pad, obj
     // starting at one service's worth [inferred]).
     const float start = frames > 0 ? 1.0f / static_cast<float>(frames) : 1.0f;
     hg_spawn_off_ = skirmish_land() || skirmish_map();  // bkg3 b0028: the pad's byte (0 on every skirmish pad) is copied
-    const uint32_t adopted = bt_adopt_built(mode, uc, builder, start, bt_rng_);
+    const uint32_t adopted = bt_adopt_built(mode, uc, builder, start, bt_.synced_rng());
     hg_spawn_off_ = false;
     if (adopted != 0xFFFFFFFFu && frames > 0) {
         const objects::ObjectId id = st.id(uc);
         const float rate = combat_->max_health(id) / static_cast<float>(frames);
-        const auto it = std::lower_bound(bt_ramps_.begin(), bt_ramps_.end(), id, [](const UcRamp& r, objects::ObjectId v) { return r.id < v; });
-        bt_ramps_.insert(it, UcRamp{id, rate});
+        bt_.add_ramp(id, rate);
     }
     ++stats_.pad_builds;
     records_.pad_events_.push_back({PadEvent::Kind::Started, pads_.build_sfx, st.id(uc), objects::kNoObjectId, type, builder, st.position(uc)});
@@ -259,8 +258,8 @@ void TacticalBattle::pads_tick(TacticalMode& mode) {
                         hg_spawn_off_ = skirmish_land() || skirmish_map();  // bkg3 b0028: copied from the pad (0 in skirmish)
                         // #128: with the Pads stream on, the finished object's adoption draws from the pad's own stream.
                         SimRng own;
-                        SimRng* prng = bt_rng_ ? &svc_rng(static_cast<uint32_t>(tactical::services::StreamId::Pads),
-                                                          static_cast<uint64_t>(static_cast<uint32_t>(s.pad)), *bt_rng_, own)
+                        SimRng* prng = bt_.synced_rng() ? &svc_rng(static_cast<uint32_t>(tactical::services::StreamId::Pads),
+                                                          static_cast<uint64_t>(static_cast<uint32_t>(s.pad)), *bt_.synced_rng(), own)
                                                : nullptr;
                         bt_adopt_built(mode, bh, sp.owner, frac, prng);
                         hg_spawn_off_ = false;

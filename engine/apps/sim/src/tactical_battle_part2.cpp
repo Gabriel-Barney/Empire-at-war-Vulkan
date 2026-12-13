@@ -5,7 +5,7 @@
 
 namespace alamo::sim {
 void TacticalBattle::set_fleet_cohesion(uint8_t player, bool tight) {
-    if (player < fleet_cohesion_.size()) fleet_cohesion_[player] = tight ? 1u : 0u;
+    fleet_state_.set_cohesion(player, tight);
 }
 
 // [port] fleet cohesion: only the player's own UI moves (flag 0x04) follow the setting; AI / Lua / script moves send 0.
@@ -32,7 +32,7 @@ cmd::RejectReason TacticalBattle::order_move(TacticalMode& mode, uint8_t player,
     drop_locked(ids);  // OI follow-up t03: the group move leaves locked units out (after the cancel, §28.9)
     if (ids.empty()) return R::None;
     if (!queued) {
-        clear_queues(ids);
+        fleet_state_.clear_queues(ids);
         raise_order_replaced(ids);  // signal 0xb
         exec_move(mode, ids, x, y, rng, facing_deg, attack_move, move_flags, switch_locomotor, kNoObjectId,
                   cohesion_for(player, move_flags));
@@ -138,7 +138,7 @@ cmd::RejectReason TacticalBattle::order_attack(TacticalMode& mode, uint8_t playe
     if (abilities_)  // OI abilities: order cancel 0x38f5d0
         for (const objects::ObjectId id : ids) abilities_->order_cancel(id, frame_);
     if (!queued) {
-        clear_queues(ids);
+        fleet_state_.clear_queues(ids);
         raise_order_replaced(ids);  // signal 0xb
         team_attack_drop(ids);  // q6
         exec_attack(mode, ids, target, hp, rng);
@@ -200,7 +200,7 @@ cmd::RejectReason TacticalBattle::order_stop(TacticalMode& mode, uint8_t player,
             combat_->set_attack_goal(u->id, tc::kNoObject);  // refixf t06
         }
     }
-    clear_queues(all);  // [port: Gabriel] Stop clears the queue
+    fleet_state_.clear_queues(all);  // [port: Gabriel] Stop clears the queue
     team_attack_drop(all);  // q6
     fighter_order_clear(all);  // Stop leaves the formation [M]
     if (!movers.empty()) movement_->stop(movers);
@@ -227,20 +227,20 @@ FleetUnitInfo TacticalBattle::fleet_unit_info(const objects::ObjectStore& store,
 cmd::RejectReason TacticalBattle::fleet_group_command(TacticalMode& mode, uint8_t player, std::span<const uint8_t> data,
                                                       std::span<const objects::ObjectId> selection) {
     using R = cmd::RejectReason;
-    if (!fleet_on_ || finished_ || !movement_) return R::NotAllowed;
+    if (!fleet_state_.enabled || finished_ || !movement_) return R::NotAllowed;
     const std::optional<cmd::FleetGroupCommand> c = cmd::parse_fleet_group(data);
     if (!c) return R::Malformed;
     if (c->op == cmd::FleetGroupOp::AssignReserve) {  // #645: one of the issuer's reserves (the Reinforce pool), not the selection
         bool own = false;
         for (const Reserve& r : reserves(player)) own = own || static_cast<uint32_t>(r.galactic_id) == c->reserve;
         if (!own) return R::InvalidUnit;
-        return fleet_.assign_reserve(player, c->reserve, c->group);
+        return fleet_state_.groups.assign_reserve(player, c->reserve, c->group);
     }
     std::vector<objects::ObjectId> ids;
     for (const Unit* u : owned_units<Unit>(mode.primary(), player, selection, [this](objects::ObjectId id) { return unit_by_id(id); }, true))
         ids.push_back(u->id);
     const objects::ObjectStore& st = mode.primary();
-    return fleet_.apply(player, *c, ids, [this, &st](objects::ObjectId id) { return fleet_unit_info(st, id); });
+    return fleet_state_.groups.apply(player, *c, ids, [this, &st](objects::ObjectId id) { return fleet_unit_info(st, id); });
 }
 
 void TacticalBattle::fleet_order_move(TacticalMode& mode, uint8_t player, std::span<const objects::ObjectId> units, float x, float y,
@@ -248,11 +248,11 @@ void TacticalBattle::fleet_order_move(TacticalMode& mode, uint8_t player, std::s
                                       std::vector<objects::ObjectId>& rest, uint32_t& moved) {
     moved = 0;
     rest.assign(units.begin(), units.end());
-    if (!fleet_on_ || finished_ || !movement_ || queued || !std::isfinite(x) || !std::isfinite(y)) return;
+    if (!fleet_state_.enabled || finished_ || !movement_ || queued || !std::isfinite(x) || !std::isfinite(y)) return;
     const objects::ObjectStore& st = mode.primary();
     const FleetGroups::InfoFn info = [this, &st](objects::ObjectId id) { return fleet_unit_info(st, id); };
     std::vector<FleetGroups::LockedMove> moves;
-    fleet_.plan_move(player, units, {x, y}, facing_deg, info, moves, rest);
+    fleet_state_.groups.plan_move(player, units, {x, y}, facing_deg, info, moves, rest);
     for (const FleetGroups::LockedMove& m : moves) {
         bool any = false;
         for (const FleetGroups::MemberGoal& g : m.goals) {
@@ -262,7 +262,7 @@ void TacticalBattle::fleet_order_move(TacticalMode& mode, uint8_t player, std::s
                 any = true;
         }
         if (!any) continue;
-        fleet_.start_move(m, info);
+        fleet_state_.groups.start_move(m, info);
         ++moved;
     }
 }
@@ -271,18 +271,18 @@ std::vector<FleetGroups::LockedMove> TacticalBattle::fleet_move_preview(const Ta
                                                                        std::span<const objects::ObjectId> units, float x,
                                                                        float y, float facing_deg) const {
     std::vector<FleetGroups::LockedMove> moves;
-    if (!fleet_on_ || finished_ || !movement_ || !std::isfinite(x) || !std::isfinite(y)) return moves;
+    if (!fleet_state_.enabled || finished_ || !movement_ || !std::isfinite(x) || !std::isfinite(y)) return moves;
     const objects::ObjectStore& st = mode.primary();
     const FleetGroups::InfoFn info = [this, &st](objects::ObjectId id) { return fleet_unit_info(st, id); };
     std::vector<objects::ObjectId> rest;
-    fleet_.plan_move(player, units, {x, y}, facing_deg, info, moves, rest);
+    fleet_state_.groups.plan_move(player, units, {x, y}, facing_deg, info, moves, rest);
     return moves;
 }
 
 static_assert(FleetGroup::kNoFleet == galactic::kNoFleet, "#173: FleetGroup::fleet holds galactic fleet ids");
 
 void TacticalBattle::fleet_join_spawned(const TacticalMode& mode, uint32_t pi, size_t first, bool last) {
-    if (!fleet_on_ || finished_ || !movement_ || pi >= parts_.size() || first >= units_.size()) return;
+    if (!fleet_state_.enabled || finished_ || !movement_ || pi >= parts_.size() || first >= units_.size()) return;
     const Participant& P = parts_[pi];
     if (P.built || P.map || P.owner < 0 || P.owner > 255) return;
     const auto& players = galaxy_->players();
@@ -293,15 +293,15 @@ void TacticalBattle::fleet_join_spawned(const TacticalMode& mode, uint32_t pi, s
         if (units_[i].participant == pi && units_[i].movable) ids.push_back(units_[i].id);
     const objects::ObjectStore& st = mode.primary();
     // #645: a reserve's pick (AssignReserve) before the galactic-fleet rule.
-    fleet_.join_reserve(static_cast<uint8_t>(P.owner), static_cast<uint32_t>(P.galactic_id), fleet, ids,
-                        [this, &st](objects::ObjectId id) { return fleet_unit_info(st, id); }, last);
+    fleet_state_.groups.join_reserve(static_cast<uint8_t>(P.owner), static_cast<uint32_t>(P.galactic_id), fleet, ids,
+                                     [this, &st](objects::ObjectId id) { return fleet_unit_info(st, id); }, last);
 }
 
 uint16_t TacticalBattle::fleet_reserve_group(int32_t player, objects::ObjectId reserve, bool& picked) const {
-    const uint16_t pick = fleet_.reserve_assignment(static_cast<uint32_t>(reserve));
+    const uint16_t pick = fleet_state_.groups.reserve_assignment(static_cast<uint32_t>(reserve));
     picked = pick != cmd::kAssignDefault;
     if (picked) {
-        const FleetGroup* g = fleet_.group(pick);
+        const FleetGroup* g = fleet_state_.groups.group(pick);
         if (pick == cmd::kAssignNoGroup || (g && g->owner == player && g->members.size() < FleetGroups::kMaxMembers)) return pick;
         picked = false;  // gone or full since the pick: the rule below applies on arrival
     }
@@ -313,7 +313,7 @@ uint16_t TacticalBattle::fleet_reserve_group(int32_t player, objects::ObjectId r
         const uint32_t fleet = galaxy_->fleet_containing(p.galactic);
         if (fleet == galactic::kNoFleet) return cmd::kAssignNoGroup;
         size_t owned = 0;
-        for (const FleetGroup& g : fleet_.groups()) {
+        for (const FleetGroup& g : fleet_state_.groups.groups()) {
             if (g.owner != player) continue;
             ++owned;
             if (g.fleet == fleet && g.members.size() < FleetGroups::kMaxMembers) return g.id;
@@ -324,12 +324,12 @@ uint16_t TacticalBattle::fleet_reserve_group(int32_t player, objects::ObjectId r
 }
 
 void TacticalBattle::fleet_tick(const TacticalMode& mode) {
-    if (!fleet_on_ || !fleet_.used() || !movement_) return;
+    if (!fleet_state_.enabled || !fleet_state_.groups.used() || !movement_) return;
     const objects::ObjectStore& st = mode.primary();
     const FleetGroups::InfoFn info = [this, &st](objects::ObjectId id) { return fleet_unit_info(st, id); };
-    fleet_.prune(info);
-    if (!fleet_.any_moving()) return;
-    fleet_.regulate(info, [this](objects::ObjectId id, float s) { movement_->set_speed_factor(id, movement_->speed_factor(id) * s); });
+    fleet_state_.groups.prune(info);
+    if (!fleet_state_.groups.any_moving()) return;
+    fleet_state_.groups.regulate(info, [this](objects::ObjectId id, float s) { movement_->set_speed_factor(id, movement_->speed_factor(id) * s); });
 }
 
 // ---- P host (owner: game host agent): human reinforcements (Reinforce, legacy docs/re/COMMANDS.md id 12) ------------------------------
@@ -1712,17 +1712,8 @@ std::vector<TacticalBattle::QueuedOrder> TacticalBattle::queued_orders(objects::
                 out.push_back(q);
             }
         }
-    const auto it = std::lower_bound(queues_.begin(), queues_.end(), unit, [](const OrderQueue& q, objects::ObjectId v) { return q.id < v; });
-    if (it != queues_.end() && it->id == unit) out.insert(out.end(), it->orders.begin(), it->orders.end());
+    if (const OrderQueue* q = fleet_state_.find_queue(unit)) out.insert(out.end(), q->orders.begin(), q->orders.end());
     return out;
-}
-
-void TacticalBattle::clear_queues(std::span<const objects::ObjectId> ids) {
-    if (queues_.empty()) return;  // AI-only battles: never queued, nothing to do
-    for (const objects::ObjectId id : ids) {
-        const auto it = std::lower_bound(queues_.begin(), queues_.end(), id, [](const OrderQueue& q, objects::ObjectId v) { return q.id < v; });
-        if (it != queues_.end() && it->id == id) queues_.erase(it);
-    }
 }
 
 // Live state "busy": with a current queue order of a known kind, its completion rule; else any of moving, an
@@ -1750,29 +1741,8 @@ bool TacticalBattle::order_busy(objects::ObjectId id, const OrderQueue* q) const
     return moving || attacking || pending;
 }
 
-// Appends `o` (a new group serial) to the queues of the busy / already-queued ids; returns the idle ids with
-// an empty queue, which the caller runs at once (their queue then tracks that order as the current one only
-// when more entries follow later: an empty queue is not kept).
 std::vector<objects::ObjectId> TacticalBattle::enqueue(std::span<const objects::ObjectId> ids, const QueuedOrder& o) {
-    queue_used_ = true;
-    QueuedOrder e = o;
-    e.group = ++queue_group_;
-    std::vector<objects::ObjectId> now;
-    for (const objects::ObjectId id : ids) {
-        auto it = std::lower_bound(queues_.begin(), queues_.end(), id, [](const OrderQueue& q, objects::ObjectId v) { return q.id < v; });
-        const bool has = it != queues_.end() && it->id == id;
-        if (!has && !order_busy(id, nullptr)) {
-            now.push_back(id);
-            continue;
-        }
-        if (!has) {
-            OrderQueue q;
-            q.id = id;
-            it = queues_.insert(it, std::move(q));
-        }
-        it->orders.push_back(e);
-    }
-    return now;
+    return fleet_state_.enqueue(ids, o, [this](objects::ObjectId id) { return order_busy(id, nullptr); });
 }
 
 bool TacticalBattle::queue_object_live(const TacticalMode& mode, objects::ObjectId id) const {
@@ -1786,9 +1756,9 @@ void TacticalBattle::advance_queues(TacticalMode& mode, SimRng& rng) {
     // #489: the land stacks' queued waypoints, as the locked units' queues below (again here: a lock that began after
     // land_engage_service this tick, such as a hero clash start, drops them in the same tick)
     land_waypoints_drop_locked();
-    if (queues_.empty()) return;
+    if (fleet_state_.orders_empty()) return;
     const objects::ObjectStore& st = mode.primary();
-    std::erase_if(queues_, [&](const OrderQueue& q) { return !queue_object_live(mode, q.id); });
+    std::erase_if(fleet_state_.queues, [&](const OrderQueue& q) { return !queue_object_live(mode, q.id); });
     struct Start {
         QueuedOrder o;
         std::vector<objects::ObjectId> ids;  // ascending
@@ -1811,9 +1781,9 @@ void TacticalBattle::advance_queues(TacticalMode& mode, SimRng& rng) {
         }
         return false;
     };
-    for (int pass = 0; pass < 8 && !queues_.empty(); ++pass) {
+    for (int pass = 0; pass < 8 && !fleet_state_.orders_empty(); ++pass) {
         std::vector<Start> starts;  // first-appearance order over ascending ids
-        for (OrderQueue& q : queues_) {
+        for (OrderQueue& q : fleet_state_.queues) {
             // s78n t06 review (A1_READINGS §28.9, HERO_CLASH §3.2): a movement-locked unit (hero clash, script lock, ability
             // immobilize, landing exit) takes no queued order. [port] Its queue is dropped, not kept for after the lock:
             // retail's lock callers leave every coordinator (Stop, the clash Begin 0x6abde0) or replace the move (Confuse),
@@ -1838,7 +1808,7 @@ void TacticalBattle::advance_queues(TacticalMode& mode, SimRng& rng) {
             }
             s->ids.push_back(q.id);
         }
-        std::erase_if(queues_, [](const OrderQueue& q) { return q.orders.empty(); });
+        std::erase_if(fleet_state_.queues, [](const OrderQueue& q) { return q.orders.empty(); });
         if (starts.empty()) break;
         for (Start& s : starts) {
             const QueuedOrder& o = s.o;
@@ -1888,9 +1858,9 @@ void TacticalBattle::advance_queues(TacticalMode& mode, SimRng& rng) {
 }
 
 void TacticalBattle::hash_queues(StateHasher& h) const {
-    h.u32(queue_group_);
-    h.u32(static_cast<uint32_t>(queues_.size()));
-    for (const OrderQueue& q : queues_) {
+    h.u32(fleet_state_.queue_group);
+    h.u32(static_cast<uint32_t>(fleet_state_.queues.size()));
+    for (const OrderQueue& q : fleet_state_.queues) {
         h.i32(q.id);
         h.boolean(q.has_current);
         h.u8(static_cast<uint8_t>(q.current));
@@ -2016,7 +1986,7 @@ void TacticalBattle::unit_gone(TacticalMode& mode, Unit& u) {
         c.removed = true;
         if (movement_) (void)movement_->remove_unit(c.id);  // a squad container's own mover
         // battle host: the container leaves with its last member (ref2 t04 review: a Despawn is no loss)
-        bt_removals_.push_back({c.owner, c.type, c.type, u.retreated || despawning_});
+        bt_.record_removal({c.owner, c.type, c.type, u.retreated || despawning_});
         hg_unit_removed(c.id);  // hangars: a launched squadron container is gone
         abilities_->remove(c.id);
         mode.primary().destroy(c.h);
@@ -2082,9 +2052,9 @@ void TacticalBattle::finish(int32_t winner, uint8_t victory, int32_t retreated) 
     bt_battle_end();  // battle host: lead object / super-weapon step 4 (TACTICAL_GAPS §4.8)
     // battle host: every unit / container still on the map (or retreated) leaves the mode alive, ascending id.
     for (const Unit& u : units_)
-        if (u.alive) bt_removals_.push_back({parts_[u.participant].owner, u.type, u.container != kNoContainer ? containers_[u.container].type : u.type, true});
+        if (u.alive) bt_.record_removal({parts_[u.participant].owner, u.type, u.container != kNoContainer ? containers_[u.container].type : u.type, true});
     for (const Container& c : containers_)
-        if (!c.removed) bt_removals_.push_back({c.owner, c.type, c.type, true});
+        if (!c.removed) bt_.record_removal({c.owner, c.type, c.type, true});
 }
 
 // --- P4 sim (owner: galactic agent): tactical_battle.hpp stop_for_auto_resolve ---
@@ -2121,7 +2091,7 @@ std::vector<uint32_t> black_market_blocked_abilities(const ta::AbilityData& data
 
 std::vector<TacticalBattle::RemovalRecord> TacticalBattle::unit_losses() const {
     std::vector<RemovalRecord> out;
-    for (const RemovalRecord& r : bt_removals_) {
+    for (const RemovalRecord& r : bt_.removal_records()) {
         if (r.survived) continue;
         const bool team = std::any_of(containers_.begin(), containers_.end(), [&r](const Container& c) { return c.type == r.object_type; });
         if (!team) out.push_back(r);

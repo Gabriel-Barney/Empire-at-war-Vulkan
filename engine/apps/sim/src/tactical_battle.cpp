@@ -126,7 +126,7 @@ void TacticalBattle::tables_extend() {
 // N1 stage 2 (tactical_battle_save.cpp): after a load, the combat hooks get the tick context of the saving run's last
 // battle tick (command-phase hooks before the next battle tick use it).
 void TacticalBattle::resume_tick_context() {
-    if (frame_ > 0 && hooks_ && bt_rng_) hooks_->set_tick(bt_rng_, oi_global_frame_);
+    if (frame_ > 0 && hooks_ && bt_.synced_rng()) hooks_->set_tick(bt_.synced_rng(), oi_global_frame_);
 }
 
 void TacticalBattle::add_participant(objects::ObjectHandle g, int32_t owner, uint8_t side, bool reserve, bool starbase,
@@ -303,7 +303,7 @@ bool TacticalBattle::mv_first_lock(const TacticalMode& mode, objects::ObjectId i
 }
 
 void TacticalBattle::script_first_lock(TacticalMode& mode, objects::ObjectId id) {
-    if (bt_rng_) (void)mv_first_lock(mode, id, *bt_rng_);
+    if (bt_.synced_rng()) (void)mv_first_lock(mode, id, *bt_.synced_rng());
 }
 
 bool TacticalBattle::select_all_entry(objects::ObjectId id, int32_t owner, std::vector<objects::ObjectId>& members) const {
@@ -427,8 +427,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     }
     // --- end OI objects ---
     tables_build_->pf = pf;  // OPT3 t09
-    bt_rng_ = &rng;            // battle host: pad objects join the battle with their add_unit draws
-    bt_players_ = players;
+    bt_.bind(rng, players);  // pad objects join the battle with their add_unit draws
     bt_map_prepass();          // REMAINING_GAPS §3.1: base-level filter + branched-map discard; map types -> tables
     // #109: a land map's passability grid, obstacle stamps and region map read only the map (final after the prepass), the
     // const type data, the catalog's model cache and the movement classes, so they build on a job while the type tables
@@ -983,7 +982,7 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
             face = df.x == 0.0f && df.y == 0.0f ? facing_of_yaw(0.0f) : df;
         }
         if (mk < drop_face_.size()) face = drop_face_[mk];
-        const bool lead_sw = space_ && bt_have_ds_ && !P.reserve && bt_lead_ == objects::kNoObjectId && bt_is_super_weapon(t);
+        const bool lead_sw = space_ && bt_.has_lead_marker() && !P.reserve && bt_.lead_object() == objects::kNoObjectId && bt_is_super_weapon(t);
         if (spot < P.spots.size()) {  // §3.2: the marker chosen for the starbase / structure / step-3 type
             pos = P.spots[spot].first;
             face = P.spots[spot].second;
@@ -991,7 +990,7 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
         } else if (P.starbase) {
             pos = {anchor_[side].x - facing_[side].x * 600.0f, anchor_[side].y - facing_[side].y * 600.0f, 0.0f};
         } else if (lead_sw) {
-            pos = bt_ds_pos_;  // battle host: the spawned super-weapon at DEATH_STAR_POSITION (TACTICAL_GAPS §4.8) [M]
+            pos = bt_.lead_position();  // battle host: the spawned super-weapon at DEATH_STAR_POSITION (TACTICAL_GAPS §4.8) [M]
         } else if (!drop_pos_.empty()) {  // a1g t04 follow-up: order_reinforce's land drop layout (member order)
             // the slots passed land_drop_valid, so they are used as they are (no clamp, no nearest-cell move).
             const size_t k = mk;
@@ -1012,9 +1011,7 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
         sp.parent_mode_id = P.built ? objects::kNoObjectId : P.galactic_id;  // a pool entry from tactical production
         const objects::ObjectHandle h = mode.spawn(sp, 1.0f);
         if (lead_sw) {  // battle host: lead object +0x28 = the spawned super-weapon's id
-            bt_lead_ = mode.primary().id(h);
-            bt_lead_participant_ = pi;
-            bt_used_ = true;
+            bt_.register_lead(mode.primary().id(h), pi);
         }
         Unit u;
         u.id = mode.primary().id(h);
@@ -1091,7 +1088,7 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
             containers_.push_back(ct);
             note_container(containers_.size() - 1);
             ++stats_.containers;
-            bt_used_ = true;
+            bt_.mark_used();
             // cu8l t01 (CU8K_T02_T06_RE §1.2, §4 rules 1 / 4): a land team container's LandTeamContainer locomotor
             // registers it at creation (0x5abac0: its own coordinator, Move_To its own position, no formation): no draw
             // now; the coordinator composes at the next step 10 (one int(1, FPS), coordinator creation order) unless an

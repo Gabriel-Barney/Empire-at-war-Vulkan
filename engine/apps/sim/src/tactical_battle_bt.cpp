@@ -103,7 +103,7 @@ void TacticalBattle::bt_force_split() {
         }
         raid = raid && limited >= 1 && limited <= k.raid_max_limited && heroes <= k.raid_max_heroes;
         if (raid) {
-            bt_raid_ = true;
+            bt_.raid = true;
             for (const uint32_t i : att) parts_[i].reserve = false;
             return;
         }
@@ -321,21 +321,21 @@ uint32_t TacticalBattle::bt_adopt_built(TacticalMode& mode, objects::ObjectHandl
     ++stats_.spawned;
     s4_register(mode, placed);
     l1_register(mode, placed.h, static_cast<int32_t>(placed.type));
-    bt_used_ = true;
+    bt_.used = true;
     return pi;
 }
 
 void TacticalBattle::bt_pad_health() {
     size_t w = 0;
-    for (size_t i = 0; i < bt_ramps_.size(); ++i) {
-        const UcRamp r = bt_ramps_[i];
+    for (size_t i = 0; i < bt_.ramps.size(); ++i) {
+        const UcRamp r = bt_.ramps[i];
         const Unit* u = unit_by_id(r.id);
         if (!u || !u->alive || !combat_->has_unit(r.id) || !combat_->alive(r.id)) continue;
         const float mh = combat_->max_health(r.id);
         combat_->set_health(r.id, std::min(mh, combat_->health(r.id) + r.rate));  // vf6: health += rate
-        bt_ramps_[w++] = r;
+        bt_.ramps[w++] = r;
     }
-    bt_ramps_.resize(w);
+    bt_.ramps.resize(w);
 }
 
 float TacticalBattle::build_cost(objects::TypeIndex uc_type, int32_t player) const {
@@ -379,7 +379,7 @@ cmd::RejectReason TacticalBattle::tactical_build(TacticalMode& mode, uint8_t pla
                                                  SimRng& rng, bool ai) {
     using R = cmd::RejectReason;
     if (finished_ || !combat_) return R::NotAllowed;
-    bt_rng_ = &rng;
+    bt_.rng = &rng;
     objects::ObjectStore& st = mode.primary();
     const objects::GameObjectTypes& types = catalog_->types();
     const objects::ObjectHandle ph = st.find(pad);
@@ -492,7 +492,7 @@ bool TacticalBattle::add_reserve(objects::ObjectHandle galactic, int32_t owner) 
     const size_t n = parts_.size();
     add_participant(galactic, owner, owner_side(owner), true, false, false);
     if (parts_.size() == n) return false;
-    bt_used_ = true;
+    bt_.used = true;
     return true;
 }
 
@@ -514,7 +514,7 @@ bool TacticalBattle::add_built_reserve(int32_t owner, uint32_t type, objects::Ob
     for (const auto& [mt, n] : ti.members)
         if (mt < types.size()) p.power += static_cast<float>(n) * types[mt].ai_combat_power;
     parts_.push_back(p);
-    bt_used_ = true;
+    bt_.used = true;
     key = p.galactic_id;
     return true;
 }
@@ -548,7 +548,7 @@ void TacticalBattle::bt_retreat_attrition(uint8_t side, SimRng& rng) {
         if (blockade) p = std::min(1.0f, p + k.blockade_run_attrition);
     }
     const float r = 0.0f;  // [M] the retreating player's tactical list +0x160 (attrition reduction): no port source -> 0
-    bt_attrition_ids_.clear();
+    bt_.attrition_ids.clear();
     // Retreating units walked last to first; not a team container (containers are not units here), not a named hero,
     // with a galactic counterpart: one inline synced draw each, also at p = 0.
     for (size_t i = units_.size(); i-- > 0;) {
@@ -556,29 +556,29 @@ void TacticalBattle::bt_retreat_attrition(uint8_t side, SimRng& rng) {
         if (!retreat_side_unit(u, side) || !u.alive || u.retreated || parts_[u.participant].built) continue;
         if (rules_->type(u.type).hero) continue;
         const float draw = rng.inline_unit_float();
-        if (draw < p - r) bt_attrition_ids_.push_back(u.id);
+        if (draw < p - r) bt_.attrition_ids.push_back(u.id);
     }
-    if (!bt_attrition_ids_.empty()) bt_used_ = true;
+    if (!bt_.attrition_ids.empty()) bt_.used = true;
 }
 
 void TacticalBattle::bt_apply_attrition(uint32_t frame) {
     // Killed through Take_Damage kind 1 (source CRC 0x5d5e0b6b) [port: CombatSystem::kill_unit, kind 1]: reported as deaths
     // of this tick's combat (consume_events), so the galactic write-back sees them like any death.
-    for (const objects::ObjectId id : bt_attrition_ids_)
+    for (const objects::ObjectId id : bt_.attrition_ids)
         if (combat_->has_unit(id) && combat_->alive(id)) {
             combat_->kill_unit(id, tc::kNoObject, 1, frame);
-            ++bt_attrition_kills_;
+            ++bt_.attrition_kills;
         }
-    bt_attrition_ids_.clear();
+    bt_.attrition_ids.clear();
 }
 
 // ---- battle end: lead object (§4.8 step 4) -------------------------------------------------------------------------
 
 void TacticalBattle::bt_battle_end() {
-    if (bt_lead_ == objects::kNoObjectId || result_.winner < 0) return;
+    if (bt_.lead == objects::kNoObjectId || result_.winner < 0) return;
     const Unit* lead = nullptr;
     for (const Unit& u : units_)
-        if (u.id == bt_lead_) lead = &u;
+        if (u.id == bt_.lead) lead = &u;
     if (!lead || !lead->alive || lead->retreated) return;
     const int32_t owner = parts_[lead->participant].owner;
     if (owner == result_.winner) return;
@@ -586,7 +586,7 @@ void TacticalBattle::bt_battle_end() {
     for (const Unit& u : units_)
         if (u.alive && !u.retreated && parts_[u.participant].owner == result_.winner && rules_->type(u.type).super_killer) killer = true;
     if (killer) {
-        bt_sw_killed_ = true;
+        bt_.sw_killed = true;
         const Participant& lp = parts_[lead->participant];
         if (!lp.built && std::find(result_.destroyed.begin(), result_.destroyed.end(), lp.galactic) == result_.destroyed.end())
             result_.destroyed.push_back(lp.galactic);
@@ -903,8 +903,8 @@ void TacticalBattle::bt_landing_points(TacticalMode& mode) {
         }
     }
     std::sort(mine.begin(), mine.end());
-    bt_landing_ = mine;
-    if (!mine.empty()) bt_used_ = true;
+    bt_.landing = mine;
+    if (!mine.empty()) bt_.used = true;
 }
 
 // ---- map load (REMAINING_GAPS §3.1) ---------------------------------------------------------------------------------
@@ -985,7 +985,7 @@ std::vector<std::pair<objects::TypeIndex, float>> spawn_table(const objects::Gam
 
 std::vector<std::pair<bool, Vec3>> TacticalBattle::bt_start_markers() const {
     std::vector<std::pair<bool, Vec3>> out;
-    for (const MapMarker& m : bt_markers_)
+    for (const MapMarker& m : bt_.markers)
         if (m.kind == kMkDefend || m.kind == kMkAttack) out.emplace_back(m.kind == kMkDefend, m.pos);
     return out;
 }
@@ -1235,7 +1235,7 @@ uint32_t TacticalBattle::bt_ground_special_weapons(TacticalMode& mode) {
         if (slot) placed.push_back({idx, h ? mode.primary().id(h) : objects::kNoObjectId});
         if (h) {
             ++n;
-            bt_used_ = true;
+            bt_.used = true;
         }
     }
     return n;
@@ -1278,7 +1278,7 @@ uint32_t TacticalBattle::bt_standalone_space_weapons(TacticalMode& mode) {
             sp.facing = face;
             if (script_spawn_effect(mode, sp)) {
                 ++n;
-                bt_used_ = true;
+                bt_.used = true;
             }
         }
     }
@@ -1286,7 +1286,7 @@ uint32_t TacticalBattle::bt_standalone_space_weapons(TacticalMode& mode) {
 }
 
 bool TacticalBattle::bt_attacker_entry(Vec3& pos, Vec3& facing) const {
-    for (const MapMarker& m : bt_markers_)
+    for (const MapMarker& m : bt_.markers)
         if (m.kind == kMkAttack) {
             pos = m.pos;
             facing = m.facing;
@@ -1297,9 +1297,9 @@ bool TacticalBattle::bt_attacker_entry(Vec3& pos, Vec3& facing) const {
 
 bool TacticalBattle::bt_retreat_marker_facing(Vec3& facing) const {
     // 0x533220 (TRL2_A_RE_ANSWERS Q4.1 [H]): the first ATTACKER ENTRY POSITION marker, else the last marker the query examined.
-    if (bt_markers_.empty()) return false;
-    facing = bt_markers_.back().facing;
-    for (const MapMarker& m : bt_markers_)
+    if (bt_.markers.empty()) return false;
+    facing = bt_.markers.back().facing;
+    for (const MapMarker& m : bt_.markers)
         if (m.kind == kMkAttack) {
             facing = m.facing;
             break;
@@ -1308,7 +1308,7 @@ bool TacticalBattle::bt_retreat_marker_facing(Vec3& facing) const {
 }
 
 bool TacticalBattle::bt_owner_valid(int32_t owner) const {
-    return owner >= 0 && static_cast<size_t>(owner) < galaxy_->players().size() && static_cast<uint32_t>(owner) < bt_players_;
+    return owner >= 0 && static_cast<size_t>(owner) < galaxy_->players().size() && static_cast<uint32_t>(owner) < bt_.players;
 }
 
 bool TacticalBattle::bt_owner_neutral(int32_t owner) const {
@@ -1513,7 +1513,7 @@ void TacticalBattle::bt_map_prepass() {
         swapped.push_back(0);
     }
     map_.objects = std::move(kept);
-    bt_team_swap_ = std::move(swapped);
+    bt_.team_swap = std::move(swapped);
     // map1 t07 (REMAINING_GAPS §3.2 steps 1 / 6 / 7): the picked starbase type and the start units' Space_Escort_Unit_Types.
     bt_pick_starbase();
     if (space_)
@@ -1593,7 +1593,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
     //     spawn 0x29e960 (every member created at the placement's position and facing for its owner, then the TEAM helper of
     //     REMAINING_GAPS §3.4) and the company object is removed; with a hint (0x482) every member gets HINT and the hint;
     //   * everything else (props, markers): inert store objects.
-    // MARKER objects with an owner are remembered for §3.2 (bt_markers_); the start markers are also recognised by name
+    // MARKER objects with an owner are remembered for §3.2 (bt_.markers); the start markers are also recognised by name
     // when the type is missing from the data [port: synthetic maps].
     const objects::GameObjectTypes& types = catalog_->types();
     const TypeCrcIndex& index = catalog_->type_crc_index();
@@ -1662,7 +1662,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
     // pre-built land structures (objects::kFlagNoAiOwnerList, set there in bt_skirmish_base).
     auto note_stale = [&](const terrain::ObjectPlacement& p, objects::ObjectHandle h) {
         const size_t pi = static_cast<size_t>(&p - map_.objects.data());
-        if (!space_ || !skirmish_map() || pi >= bt_team_swap_.size() || bt_team_swap_[pi] == 0 || !mode.primary().alive(h))
+        if (!space_ || !skirmish_map() || pi >= bt_.team_swap.size() || bt_.team_swap[pi] == 0 || !mode.primary().alive(h))
             return;
         mode.primary().set_flag(h, objects::kFlagNoAiOwnerList);
     };
@@ -1756,7 +1756,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
         // map placement (campaign, story and skirmish maps alike), so a placement with byte 0 spawns nothing from its hangar
         // lists; a skirmish's team-marker structures get 0 from the swap. Absent mini: the creation value (on).
         const size_t pi_map = static_cast<size_t>(&pl - map_.objects.data());
-        const bool is_swap = skirmish && pi_map < bt_team_swap_.size() && bt_team_swap_[pi_map] != 0;
+        const bool is_swap = skirmish && pi_map < bt_.team_swap.size() && bt_.team_swap[pi_map] != 0;
         if (is_swap != team_swaps) continue;
         const bool byte_off = placement_garrison_spawn(pl) == 0;
         hg_spawn_off_ = byte_off || is_swap;
@@ -1770,9 +1770,9 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
         const Vec3 face = yaw_facing(pl.rotation_deg[2]);
         if (t == objects::kNone || t >= types.size()) {
             const uint8_t k = marker_kind(pl.type_crc);
-            if (k == kMkDeathStar && !bt_have_ds_) {
-                bt_ds_pos_ = {pos.x, pos.y, space_ ? 0.0f : pos.z};
-                bt_have_ds_ = true;
+            if (k == kMkDeathStar && !bt_.have_ds) {
+                bt_.ds_pos = {pos.x, pos.y, space_ ? 0.0f : pos.z};
+                bt_.have_ds = true;
             } else if (k != kMkOther) {
                 MapMarker m;
                 m.kind = k;
@@ -1780,7 +1780,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
                 m.pos = pos;
                 m.facing = face;
                 m.map_id = static_cast<int32_t>(pl.object_id);
-                bt_markers_.push_back(m);
+                bt_.markers.push_back(m);
             } else {
                 ++map_stats_.unknown_types;
             }
@@ -1804,10 +1804,10 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
                 }
             t = pick;
             picked = true;
-            bt_secondary_type_ = t;  // #1239: retail keeps the last deferred pick (DAT_140b30570, 0x2b0a20 [H])
+            bt_.secondary_type = t;  // #1239: retail keeps the last deferred pick (DAT_140b30570, 0x2b0a20 [H])
             hg_spawn_off_ = false;  // map1 (Q6_T30 1): the pick is a new object from the generic create, +0x3CB its creation value
             ++map_stats_.spawn_table_picks;
-            bt_used_ = true;
+            bt_.used = true;
             int32_t aff = -1;
             const std::span<const std::string_view> af = types.get(t, objects::tags::Affiliation);
             for (size_t p = 0; p < galaxy_->players().size() && aff < 0; ++p) {
@@ -1839,9 +1839,9 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
             if (lateral > 2.0f * std::fabs(inward)) sp.facing = arrow;
         }
         const uint8_t kind = marker_kind(names[t]);
-        if (kind == kMkDeathStar && !bt_have_ds_) {  // battle host: super-weapon spawner 0x2a00b0 (TACTICAL_GAPS §4.8)
-            bt_ds_pos_ = {pos.x, pos.y, space_ ? 0.0f : pos.z};
-            bt_have_ds_ = true;
+        if (kind == kMkDeathStar && !bt_.have_ds) {  // battle host: super-weapon spawner 0x2a00b0 (TACTICAL_GAPS §4.8)
+            bt_.ds_pos = {pos.x, pos.y, space_ ? 0.0f : pos.z};
+            bt_.have_ds = true;
         }
         if (static_cast<uint32_t>(t) < rules_->types.size() && !rules_->type(static_cast<uint32_t>(t)).members.empty()) {
             own_obstacles(pl, objects::kNone, objects::ObjectHandle{});  // the company object goes; its members stamp
@@ -1899,7 +1899,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
                 const objects::TypeIndex x = types.resolve_name(ascii_trim(s));
                 if (x != objects::kNone && x < types.size()) m.specific.push_back(x);
             }
-            bt_markers_.push_back(std::move(m));
+            bt_.markers.push_back(std::move(m));
         } else if (kind != kMkOther && kind != kMkDeathStar) {  // a start marker type without MARKER behaviour [port]
             MapMarker m;
             m.type = t;
@@ -1908,7 +1908,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
             m.pos = pos;
             m.facing = face;
             m.map_id = static_cast<int32_t>(pl.object_id);
-            bt_markers_.push_back(std::move(m));
+            bt_.markers.push_back(std::move(m));
         }
     }
     hg_spawn_off_ = false;
@@ -2080,7 +2080,7 @@ void TacticalBattle::bt_expand_company(TacticalMode& mode, const terrain::Object
     P.galactic_id = objects::kNoObjectId;
     P.owner = owner;
     P.type = ct;
-    if (!combat_ || !bt_rng_) {  // #334 t01: an Is_Neutral owner's company is a battle company too
+    if (!combat_ || !bt_.rng) {  // #334 t01: an Is_Neutral owner's company is a battle company too
         std::vector<objects::ObjectHandle> made;
         for (const uint32_t m : spawn_types(P)) {
             objects::SpawnParams sp;
@@ -2133,11 +2133,11 @@ void TacticalBattle::bt_expand_company(TacticalMode& mode, const terrain::Object
     parts_.push_back(std::move(P));
     const size_t u0 = units_.size(), c0 = containers_.size();
     deploy_script_ = true;
-    deploy(mode, pi, *bt_rng_);
+    deploy(mode, pi, *bt_.rng);
     deploy_script_ = false;
     for (size_t k = u0; k < units_.size(); ++k) inherit(units_[k].h);
     for (size_t k = c0; k < containers_.size(); ++k) give_hint(containers_[k].h);  // its TEAM containers
-    bt_used_ = true;
+    bt_.used = true;
 }
 
 void TacticalBattle::bt_pick_starbase() {
@@ -2199,7 +2199,7 @@ void TacticalBattle::bt_space_escorts(uint8_t side) {
             e.power = e.type < gt.size() ? gt[e.type].ai_combat_power : 0.0f;
             parts_.push_back(std::move(e));
             ++map_stats_.escorts;
-            bt_used_ = true;
+            bt_.used = true;
         }
     }
 }
@@ -2212,13 +2212,13 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
     auto flat = [this](Vec3 p) { return space_ ? Vec3{p.x, p.y, 0.0f} : p; };
     auto of_kind = [this](uint8_t k) {
         std::vector<size_t> out;
-        for (size_t i = 0; i < bt_markers_.size(); ++i)
-            if (bt_markers_[i].kind == k) out.push_back(i);
+        for (size_t i = 0; i < bt_.markers.size(); ++i)
+            if (bt_.markers[i].kind == k) out.push_back(i);
         return out;
     };
     auto take = [&](size_t i, Participant& p) {
-        bt_markers_[i].used = true;
-        p.spots.emplace_back(flat(bt_markers_[i].pos), bt_markers_[i].facing);
+        bt_.markers[i].used = true;
+        p.spots.emplace_back(flat(bt_.markers[i].pos), bt_.markers[i].facing);
     };
     // 1. Starbase (space): one of the Space Station markers, synced int(0, n - 1) when n >= 2. The participant's
     //    type is the defender faction's DUMMY_STAR_BASE of the battle's starbase level (bt_pick_starbase, 0x407b60), spawned
@@ -2237,15 +2237,15 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
                 p.side = 0;
             }
             have_focus_ = true;
-            focus_ = flat(bt_markers_[st[k]].pos);
+            focus_ = flat(bt_.markers[st[k]].pos);
             focus_player_ = def;
-            bt_used_ = true;
+            bt_.used = true;
         }
         break;
     }
     // Structure markers present at all? [port] maps without any keep the formation fallback for the structures.
     bool structure_markers = false;
-    for (const MapMarker& m : bt_markers_)
+    for (const MapMarker& m : bt_.markers)
         structure_markers = structure_markers || m.kind == kMkOrbital || m.kind == kMkInBase || m.kind == kMkOutBase || !m.specific.empty();
     // 2. Tactical_Additional_Structure_Type (+0x8d0): a temporary structure of that type for the defender when the planet has
     //    none yet (placed by step 4; the galactic temporary is killed after the placement: no galactic counterpart).
@@ -2264,7 +2264,7 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
         p.structure = true;
         p.built = true;
         parts_.push_back(p);
-        bt_used_ = true;
+        bt_.used = true;
     }
     // 3. Place_Other_Type_At_Every_Specific_Marker_Position (+0x22f0): the other type at every unused specific marker that
     //    lists it, for the structure's owner (the spawned objects carry the structure's galactic id) [M: the land / space
@@ -2274,12 +2274,12 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
         const objects::TypeIndex o = types.resolve_name(ascii_trim(types.get(p.type, objects::tags::Place_Other_Type_At_Every_Specific_Marker_Position)));
         if (o == objects::kNone || o >= types.size()) continue;
         p.other_type = static_cast<int32_t>(o);
-        for (size_t i = 0; i < bt_markers_.size(); ++i) {
-            const MapMarker& m = bt_markers_[i];
+        for (size_t i = 0; i < bt_.markers.size(); ++i) {
+            const MapMarker& m = bt_.markers[i];
             if (!m.used && std::find(m.specific.begin(), m.specific.end(), o) != m.specific.end()) take(i, p);
         }
         p.unplaced = p.spots.empty();
-        bt_used_ = true;
+        bt_.used = true;
     }
     // 4. Other structures, two passes. Pass 1 places each structure that remembers a marker (+0x3b0, the
     //    galactic memory GalacticSim::structure_slot of its galactic object) on that marker when it is an In_Base or
@@ -2297,22 +2297,22 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
     //    as the object's id) in the galactic memory. [M] the space special-weapon rule.
     auto slot_of = [this](size_t mi) {
         int32_t n = 0;
-        for (size_t i = 0; i < mi; ++i) n += bt_markers_[i].kind == bt_markers_[mi].kind ? 1 : 0;
+        for (size_t i = 0; i < mi; ++i) n += bt_.markers[i].kind == bt_.markers[mi].kind ? 1 : 0;
         return n;
     };
     auto remember = [&](const Participant& p, size_t mi) {
         if (!slot_memory_ || !slot_memory_write_ || p.built || p.galactic_id == objects::kNoObjectId) return;
-        slot_memory_->set_structure_slot(p.galactic_id, slot_of(mi), bt_markers_[mi].map_id);
+        slot_memory_->set_structure_slot(p.galactic_id, slot_of(mi), bt_.markers[mi].map_id);
     };
     auto first_free = [&](uint8_t k) -> int64_t {
-        for (size_t i = 0; i < bt_markers_.size(); ++i)
-            if (!bt_markers_[i].used && bt_markers_[i].kind == k) return static_cast<int64_t>(i);
+        for (size_t i = 0; i < bt_.markers.size(); ++i)
+            if (!bt_.markers[i].used && bt_.markers[i].kind == k) return static_cast<int64_t>(i);
         return -1;
     };
     // a specific marker listing the type, else the Base_Position group (with the in-base / out-base fall-over); -1 none
     auto group_pick = [&](const Participant& p) -> int64_t {
-        for (size_t i = 0; i < bt_markers_.size(); ++i) {
-            const MapMarker& m = bt_markers_[i];
+        for (size_t i = 0; i < bt_.markers.size(); ++i) {
+            const MapMarker& m = bt_.markers[i];
             if (!m.used && std::find(m.specific.begin(), m.specific.end(), static_cast<objects::TypeIndex>(p.type)) != m.specific.end())
                 return static_cast<int64_t>(i);
         }
@@ -2332,8 +2332,8 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
             // the in-base list first, then the out-base list (0x2a1eb0 order; it matters only when ids repeat); used or not
             int64_t hit = -1;
             for (const uint8_t k : {uint8_t{kMkInBase}, uint8_t{kMkOutBase}})
-                for (size_t i = 0; i < bt_markers_.size() && hit < 0; ++i)
-                    if (bt_markers_[i].kind == k && bt_markers_[i].map_id == mem->marker)
+                for (size_t i = 0; i < bt_.markers.size() && hit < 0; ++i)
+                    if (bt_.markers[i].kind == k && bt_.markers[i].map_id == mem->marker)
                         hit = static_cast<int64_t>(i);
             const bool matched = hit >= 0;
             if (!matched) hit = group_pick(p);  // #70 follow-up: the group cursor, still in pass 1
@@ -2344,7 +2344,7 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
             remember(p, i);
             pass1[pi] = 1;
             if (matched) ++map_stats_.remembered_markers;
-            bt_used_ = true;
+            bt_.used = true;
         }
     if (structure_markers)
         for (size_t pi = 0; pi < parts_.size(); ++pi) {
@@ -2359,7 +2359,7 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
             take(static_cast<size_t>(pick), p);
             p.owner = def >= 0 ? def : p.owner;
             remember(p, static_cast<size_t>(pick));
-            bt_used_ = true;
+            bt_.used = true;
         }
     // Deploy: the starbase, then the structures (participant order), then the start forces.
     for (uint32_t i = 0; i < parts_.size(); ++i)
@@ -2386,8 +2386,8 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
     const uint8_t spawn_marked = skirmish_records ? bt_skirmish_anchors() : uint8_t{0};  // t50; skai: space skirmish map battles too
     const std::vector<size_t> dm = of_kind(kMkDefend), am = of_kind(kMkAttack);
     if (!dm.empty() && !(spawn_marked & 1u)) {
-        anchor_[0] = flat(bt_markers_[dm.front()].pos);
-        facing_[0] = bt_markers_[dm.front()].facing;
+        anchor_[0] = flat(bt_.markers[dm.front()].pos);
+        facing_[0] = bt_.markers[dm.front()].facing;
         // mode +0x288 record of the defender (TACTICAL_GAPS §4.2.2 item 1). a skirmish writes its
         // records from the spawn-point markers instead (bt_skirmish_anchors; TACTICAL_COMBAT §3.1.1 "other spawns").
         if (!skirmish_records) drop_facing_[0] = facing_[0];
@@ -2408,22 +2408,22 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
         size_t best = am.front();
         float best_d = 0.0f;
         for (size_t k = 0; k < am.size(); ++k) {
-            const Vec3 p = bt_markers_[am[k]].pos;
-            const Vec3 ref = have_block ? block : (dm.empty() ? p : bt_markers_[dm.front()].pos);
+            const Vec3 p = bt_.markers[am[k]].pos;
+            const Vec3 ref = have_block ? block : (dm.empty() ? p : bt_.markers[dm.front()].pos);
             const float dx = p.x - ref.x, dy = p.y - ref.y, d = dx * dx + dy * dy;
             if (k == 0 || (have_block ? d > best_d : d < best_d)) {
                 best = am[k];
                 best_d = d;
             }
         }
-        anchor_[1] = flat(bt_markers_[best].pos);
-        facing_[1] = bt_markers_[best].facing;
+        anchor_[1] = flat(bt_.markers[best].pos);
+        facing_[1] = bt_.markers[best].facing;
         // the attacker's +0x288 record is written only when its start list is non-empty (record +0x28).
         if (!skirmish_records &&
             std::any_of(parts_.begin(), parts_.end(), [](const Participant& q) { return q.side == 1 && !q.reserve && !q.third; }))
             drop_facing_[1] = facing_[1];
         if (space_ && !dm.empty()) {
-            const Vec3 to{bt_markers_[dm.back()].pos.x - anchor_[1].x, bt_markers_[dm.back()].pos.y - anchor_[1].y, 0.0f};
+            const Vec3 to{bt_.markers[dm.back()].pos.x - anchor_[1].x, bt_.markers[dm.back()].pos.y - anchor_[1].y, 0.0f};
             const float len = dmath::sqrt(to.x * to.x + to.y * to.y);
             if (len > 0.0f) facing_[1] = Vec3{to.x / len, to.y / len, 0.0f};
         }
@@ -2526,8 +2526,8 @@ void TacticalBattle::bt_door_layout(const TacticalMode& mode, uint32_t pi, std::
     const objects::GameObjectTypes& types = catalog_->types();
     Vec3 at = anchor_[P.side], face = facing_[P.side];
     if (next < markers.size()) {
-        at = bt_markers_[markers[next]].pos;
-        face = bt_markers_[markers[next]].facing;
+        at = bt_.markers[markers[next]].pos;
+        face = bt_.markers[markers[next]].facing;
         ++next;
     }
     at.z = map_.terrain.present ? map_.terrain.sample_height(at.x, at.y) : 0.0f;
@@ -2595,7 +2595,7 @@ void TacticalBattle::bt_fleet_placement(TacticalMode& mode, SimRng& rng, const s
     objects::ObjectStore& st = mode.primary();
     const objects::GameObjectTypes& types = catalog_->types();
     for (size_t a = 0; a < markers.size(); ++a) {
-        const MapMarker& mk = bt_markers_[markers[a]];
+        const MapMarker& mk = bt_.markers[markers[a]];
         std::vector<mv::fleet::FleetObject> objs;
         std::vector<FleetEntry> refs;
         std::vector<std::vector<uint32_t>> members;  // per object: the live members (units_ indices), member order
@@ -2653,7 +2653,7 @@ void TacticalBattle::bt_fleet_placement(TacticalMode& mode, SimRng& rng, const s
                 (void)teleport(mode, m.id, Vec3{p.members[j].x, p.members[j].y, st.position(m.h).z}, face);
             }
         }
-        bt_used_ = true;
+        bt_.used = true;
     }
 }
 
@@ -3046,7 +3046,7 @@ void TacticalBattle::bt_pad_restore(TacticalMode& mode) {
         const objects::ObjectHandle bh = mode.spawn(sp);
         if (!st.alive(bh)) continue;
         hg_spawn_off_ = skirmish_land() || skirmish_map();  // bkg3 b0028: a pre-built structure copies the pad's byte
-        bt_adopt_built(mode, bh, rec->owner, 1.0f, bt_rng_);
+        bt_adopt_built(mode, bh, rec->owner, 1.0f, bt_.rng);
         hg_spawn_off_ = false;
         PadState* s = pad_state(st.id(ph), true);
         pads_.bind_mode(mode);
@@ -3057,7 +3057,7 @@ void TacticalBattle::bt_pad_restore(TacticalMode& mode) {
         // Neutral pad) and only the capture record (controller +0x08, progress) is refreshed. The recreate does not register
         // the pad as a listener of the object's signal 0x28 (the port's pad state polls the child's death either way).
         s4_capture_grant(mode, st.id(ph), st.owner(ph));
-        bt_used_ = true;
+        bt_.used = true;
         ++stats_.pad_restored;
     }
 }
@@ -3080,13 +3080,13 @@ objects::TypeIndex TacticalBattle::bt_pad_prebuild(TacticalMode& mode, objects::
     const objects::ObjectHandle bh = mode.spawn(sp);
     if (!st.alive(bh)) return objects::kNone;
     hg_spawn_off_ = skirmish_land() || skirmish_map();  // bkg3 b0028: copied from the pad
-    bt_adopt_built(mode, bh, owner, 1.0f, bt_rng_);
+    bt_adopt_built(mode, bh, owner, 1.0f, bt_.rng);
     hg_spawn_off_ = false;
     PadState* s = pad_state(st.id(ph), true);
     pads_.bind_mode(mode);
     s->built = st.id(bh);
     s->built_type = ft;
-    bt_used_ = true;
+    bt_.used = true;
     return ft;
 }
 
@@ -3269,7 +3269,7 @@ uint8_t TacticalBattle::bt_skirmish_anchors() {
         std::vector<const MapMarker*> matches;
         for (const std::string* want : {&player_marker, &team_spawn, &team_base}) {
             matches.clear();
-            for (const MapMarker& m : bt_markers_) {
+            for (const MapMarker& m : bt_.markers) {
                 if (m.type == objects::kNone || m.type >= types.size()) continue;
                 if (!iequal_trim(types.name(m.type), *want)) continue;
                 if (want == &player_marker && (team_game || (slots ? owner_faction(m.owner) != faction : m.owner != player))) continue;
@@ -3318,7 +3318,7 @@ void TacticalBattle::bt_shield_stamps(const TacticalMode& mode) {
     // tru1 t02 (TRU1_A_RE_ANSWERS A1, Set_State 0x56b540): the disc is stamped while the shield is on.
     auto on = [&](objects::ObjectId id) { return !combat_ || !combat_->has_unit(id) || combat_->base_shield_active(id); };
     // Gone or off: unstamp (ascending id).
-    std::erase_if(bt_shields_, [&](objects::ObjectId id) {
+    std::erase_if(bt_.shields, [&](objects::ObjectId id) {
         if (st.alive(st.find(id)) && on(id)) return false;
         grid.unstamp_secondary(id);
         return true;
@@ -3333,21 +3333,21 @@ void TacticalBattle::bt_shield_stamps(const TacticalMode& mode) {
         if (!(r > 0.0f) || bits == 0) continue;
         const objects::ObjectId id = st.id(h);
         if (!on(id)) continue;
-        const auto it = std::lower_bound(bt_shields_.begin(), bt_shields_.end(), id);
-        if (it != bt_shields_.end() && *it == id) continue;
+        const auto it = std::lower_bound(bt_.shields.begin(), bt_.shields.end(), id);
+        if (it != bt_.shields.end() && *it == id) continue;
         const Vec3 c = st.position(h);
         grid.stamp_secondary_circle(id, mv::V2{c.x, c.y}, r, bits);
-        bt_shields_.insert(it, id);
+        bt_.shields.insert(it, id);
     }
 }
 
 void TacticalBattle::bt_hash(StateHasher& h) const {
-    h.boolean(bt_raid_);
-    h.i32(bt_lead_);
-    h.boolean(bt_sw_killed_);
-    h.u32(bt_attrition_kills_);
-    h.u32(static_cast<uint32_t>(bt_ramps_.size()));
-    for (const UcRamp& r : bt_ramps_) {
+    h.boolean(bt_.raid);
+    h.i32(bt_.lead);
+    h.boolean(bt_.sw_killed);
+    h.u32(bt_.attrition_kills);
+    h.u32(static_cast<uint32_t>(bt_.ramps.size()));
+    for (const UcRamp& r : bt_.ramps) {
         h.i32(r.id);
         h.f32(r.rate);
     }

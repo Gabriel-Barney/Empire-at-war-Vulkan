@@ -324,7 +324,7 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
 
 objects::ObjectId TacticalBattle::oi_spawn_unit(TacticalMode& mode, int32_t type, Vec3 pos, Vec3 facing, int32_t owner, bool l1_props) {
     const objects::GameObjectTypes& types = catalog_->types();
-    if (type < 0 || static_cast<size_t>(type) >= types.size() || !bt_rng_) return objects::kNoObjectId;
+    if (type < 0 || static_cast<size_t>(type) >= types.size() || !bt_.synced_rng()) return objects::kNoObjectId;
     objects::SpawnParams sp;
     sp.type = static_cast<objects::TypeIndex>(type);
     sp.owner = owner;
@@ -347,13 +347,13 @@ bool TacticalBattle::adopt_spawned(TacticalMode& mode, objects::ObjectHandle h, 
     if (!st.alive(h)) return false;
     const auto ut = static_cast<uint32_t>(st.type(h));
     const bool in_tables = std::find(types_used_.begin(), types_used_.end(), ut) != types_used_.end();
-    if (!how.unit || !in_tables || !bt_rng_) {  // attached / contained, or a prop (not in the tables)
+    if (!how.unit || !in_tables || !bt_.synced_rng()) {  // attached / contained, or a prop (not in the tables)
         if (!how.unit || how.l1_props) l1_register(mode, h, static_cast<int32_t>(ut));
         return false;
     }
     const objects::ObjectId id = st.id(h);
     const objects::GameObjectTypes& types = catalog_->types();
-    bt_adopt_built(mode, h, how.owner, 1.0f, bt_rng_);  // combat / ability unit (hardpoint + SAP-init draws), L1 systems
+    bt_adopt_built(mode, h, how.owner, 1.0f, bt_.synced_rng());  // combat / ability unit (hardpoint + SAP-init draws), L1 systems
     Unit* u = unit_by_id(id);
     if (u && movement_ && mode.movable(h) && types.has_behavior(st.type(h), objects::BehaviorSet::Union, objects::beh::Locomotor)) {
         mv::UnitDesc md = mv::unit_desc_from_type(types, ut);
@@ -436,7 +436,7 @@ void TacticalBattle::script_add_company_types(uint32_t type) {
 objects::ObjectHandle TacticalBattle::script_spawn_company(TacticalMode& mode, const objects::SpawnParams& p) {
     const objects::GameObjectTypes& types = catalog_->types();
     const auto ct = static_cast<uint32_t>(p.type);
-    if (finished_ || !bt_rng_ || !combat_ || ct >= types.size() || ct >= rules_->types.size() || rules_->type(ct).members.empty())
+    if (finished_ || !bt_.synced_rng() || !combat_ || ct >= types.size() || ct >= rules_->types.size() || rules_->type(ct).members.empty())
         return {};
     // The participant: a built company of p.owner (no galactic object), side by owner as bt_adopt_built.
     Participant P;
@@ -463,7 +463,7 @@ objects::ObjectHandle TacticalBattle::script_spawn_company(TacticalMode& mode, c
     // cu8j t02 [M]: the script spawn path is not one of the adopt callers of MOVEMENT §4.7.2 / §4.7.3 (0x29f810 adopts
     // nothing): deploy() skips the team helper's and the campaign spawn's adopts for it.
     deploy_script_ = true;
-    deploy(mode, pi, *bt_rng_);
+    deploy(mode, pi, *bt_.synced_rng());
     deploy_script_ = false;
     // Â§10.4 step 7: a TEAM container stands at its chunk's centroid, on land snapped passable [port: for the first
     // member's movement class]; the members keep their spots.
@@ -475,7 +475,7 @@ objects::ObjectHandle TacticalBattle::script_spawn_company(TacticalMode& mode, c
                 st.set_position(containers_[ci].h, snap_passable(st.position(containers_[ci].h),
                                                                  movement_->classes().mask(md.movement_class), false));
     }
-    bt_used_ = true;
+    bt_.mark_used();
     objects::ObjectHandle out{};
     if (containers_.size() > first_container) out = containers_[first_container].h;
     else if (units_.size() > first_unit) out = units_[first_unit].h;
@@ -526,7 +526,7 @@ bool TacticalBattle::script_damage(TacticalMode& mode, objects::ObjectId id, flo
 bool TacticalBattle::script_hardpoint_damage(TacticalMode& mode, objects::ObjectId id, float amount, bool cannot_die,
                                              std::string_view name) {
     Unit* u = unit_by_id(id);
-    if (finished_ || !combat_ || !bt_rng_ || !u || !u->alive || u->retreated || !combat_->has_unit(id) || !combat_->alive(id))
+    if (finished_ || !combat_ || !bt_.synced_rng() || !u || !u->alive || u->retreated || !combat_->has_unit(id) || !combat_->alive(id))
         return false;
     // r1b t01 (R1_T01_HARDPOINT_RUN): a named hit goes to that hardpoint record; none of that name: nothing applied.
     const int32_t hp = name.empty() ? -1 : combat_->hardpoint_by_name(id, name);
@@ -543,7 +543,7 @@ bool TacticalBattle::script_hardpoint_damage(TacticalMode& mode, objects::Object
     // #382: what this hit caused (the victim, team members it was shared with) - its hardpoint (Die step 5), death and
     // survivor (Die step 7: Tactical_Respawn, Destruction_Survivors, TACTICAL_GAPS §1.9 [H]) events, in consume_events'
     // order. Between ticks the next combat tick would clear the hardpoint and survivor lists unread.
-    consume_kill_events(mode, *bt_rng_);
+    consume_kill_events(mode, *bt_.synced_rng());
     return true;
 }
 
@@ -650,13 +650,13 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
             case ta::AbilityEventKind::RemoveSilently: remove_silently.push_back(e.id); break;
             case ta::AbilityEventKind::MoveOrder: {  // 0x2a7b80 moves (HUNT, JET_PACK, CONFUSE, ...): not an order cancel
                 Unit* u = unit_by_id(e.id);
-                if (u && u->alive && !u->retreated && u->movable && bt_rng_) {
+                if (u && u->alive && !u->retreated && u->movable && bt_.synced_rng()) {
                     // JET_PACK (0x3a38d0) swaps a Uses_Multiple_Locomotors unit to its secondary locomotor
                     // (0x3a9910, MOVEMENT Â§3.1.1) before the move; the JETPACK locomotor flies it and swaps back on landing.
                     // Its weapons are suspended meanwhile (kUnitWeaponsSuspended, set before each combat tick).
                     if (e.type == ta::kJetPack && movement_) movement_->use_secondary_locomotor(e.id, true);
                     const objects::ObjectId ids[] = {e.id};
-                    exec_move(mode, ids, e.point.x, e.point.y, *bt_rng_, mv::kNoFacing, false);
+                    exec_move(mode, ids, e.point.x, e.point.y, *bt_.synced_rng(), mv::kNoFacing, false);
                 }
                 break;
             }
@@ -664,9 +664,9 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
                 // cu8f t06 (CU8F_T04_T06_RE §3.1): the lured unit's coordinator move toward the lure owner - an attack-move
                 // with the owner (or its team) as the goal object, so the ordered attack the ability issued stays.
                 Unit* u = unit_by_id(e.id);
-                if (u && u->alive && !u->retreated && u->movable && bt_rng_) {
+                if (u && u->alive && !u->retreated && u->movable && bt_.synced_rng()) {
                     const objects::ObjectId ids[] = {e.id};
-                    exec_move(mode, ids, e.point.x, e.point.y, *bt_rng_, mv::kNoFacing, true, 0, false, e.target);
+                    exec_move(mode, ids, e.point.x, e.point.y, *bt_.synced_rng(), mv::kNoFacing, true, 0, false, e.target);
                 }
                 break;
             }
@@ -688,22 +688,22 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
                         (void)oi_stop_leave(mode, e.id);
                     } else {
                         movement_->stop(ids);
-                        if (e.value == ta::kStopAdopt && bt_rng_) (void)mv_adopt(mode, u->h, *bt_rng_);
+                        if (e.value == ta::kStopAdopt && bt_.synced_rng()) (void)mv_adopt(mode, u->h, *bt_.synced_rng());
                     }
-                } else if (!u && e.value == ta::kStopHold && bt_rng_) {
+                } else if (!u && e.value == ta::kStopHold && bt_.synced_rng()) {
                     // cu8l t02 (CU8K_T02_T06_RE §3 row 0x48cecb): a TEAM container (the Hack / Repair release of a squad
                     // member, a bribed team) adopts through the predicate: outside the movement system it draws once.
                     // [port] Its members' movement is not changed.
                     for (const Container& ct : containers_)
                         if (ct.id == e.id && !ct.removed) {
-                            (void)mv_adopt(mode, ct.h, *bt_rng_, true);
+                            (void)mv_adopt(mode, ct.h, *bt_.synced_rng(), true);
                             break;
                         }
                 }
                 break;
             }
             case ta::AbilityEventKind::Immobilised:  // cu8l t02 (CU8K_T02_T06_RE §3, rule 6): the first movement lock
-                if (bt_rng_ && !script_movement_locked(e.id) && !landing_locked(e.id)) (void)mv_first_lock(mode, e.id, *bt_rng_);
+                if (bt_.synced_rng() && !script_movement_locked(e.id) && !landing_locked(e.id)) (void)mv_first_lock(mode, e.id, *bt_.synced_rng());
                 break;
             case ta::AbilityEventKind::TrooperReleased:  // 0x392160 - off the walker's bone, LANDING starts
                 if (Unit* u = unit_by_id(e.id)) {
@@ -765,7 +765,7 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
                 if (id == objects::kNoObjectId) break;
                 // #57 t02: Rope Slide loops, index 0xFFFF (0x590730). The trooper joins the animation world at the next
                 // sync, so the play is queued with the ability plays (saved; played at the next pass, at this frame).
-                (void)abilities_->queue_host_play(id, 0x5f, clip_variant(mode, id, 0x5f, bt_rng_), true, frame_);
+                (void)abilities_->queue_host_play(id, 0x5f, clip_variant(mode, id, 0x5f, bt_.synced_rng()), true, frame_);
                 if (Unit* u = unit_by_id(id)) {
                     u->attached_to = q.source;
                     u->attach_bone = q.bone;
@@ -813,12 +813,12 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
                 } else {
                     id = oi_spawn_unit(mode, vt, oi_sv(q.position), oi_sv(q.facing), q.owner);  // may grow units_
                     if (id == objects::kNoObjectId) break;
-                    if (victim_alive && bt_rng_) {
+                    if (victim_alive && bt_.synced_rng()) {
                         const size_t deaths_before = combat_->deaths().size();
                         combat_->remove_from_world(q.target, q.source, frame_);
                         const std::vector<tc::DeathEvent> deaths(combat_->deaths().begin() + static_cast<std::ptrdiff_t>(deaths_before),
                                                                  combat_->deaths().end());
-                        for (const tc::DeathEvent& d : deaths) process_death(mode, d, *bt_rng_, true);
+                        for (const tc::DeathEvent& d : deaths) process_death(mode, d, *bt_.synced_rng(), true);
                         // #402: these deaths are consumed (silently); a later consumer starts past them
                         if (consumed_.deaths == deaths_before) consumed_.deaths = static_cast<uint32_t>(combat_->deaths().size());
                     }
@@ -868,9 +868,9 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
             }
             case ta::SpawnPurpose::BarrageTarget: {
                 // BARRAGE (Â§2.2): Dummy_Barrage_Target owned by the shooter's first enemy, then an Attack command on it.
-                if (!bt_rng_ || !combat_->has_unit(q.source)) break;
+                if (!bt_.synced_rng() || !combat_->has_unit(q.source)) break;
                 const int32_t issuer = combat_->owner(q.source);
-                const objects::ObjectId d = spawn_dummy_target(mode, issuer, oi_sv(q.position), *bt_rng_);
+                const objects::ObjectId d = spawn_dummy_target(mode, issuer, oi_sv(q.position), *bt_.synced_rng());
                 if (d == objects::kNoObjectId) break;
                 if (!dummies_.empty()) dummies_.back().frame = frame_ + 600;  // [port] the barrage keeps its target 20 s
                 combat_->order_attack(q.source, d);
@@ -884,7 +884,7 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
                 uint32_t ci = 0xFFFFFFFFu;
                 for (uint32_t c = 0; c < containers_.size(); ++c)
                     if (containers_[c].id == q.target && !containers_[c].removed) ci = c;
-                if (ci == 0xFFFFFFFFu || !bt_rng_) break;
+                if (ci == 0xFFFFFFFFu || !bt_.synced_rng()) break;
                 int32_t squad_type = -1;
                 std::vector<int32_t> live;
                 for (const Unit& u : units_)
@@ -906,7 +906,7 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
                     sp.facing = oi_sv(q.facing);
                     const objects::ObjectHandle h = mode.spawn(sp, 1.0f);
                     if (!h) continue;
-                    if (bt_adopt_built(mode, h, sp.owner, 1.0f, bt_rng_, false, ci) == 0xFFFFFFFFu) store.destroy(h);
+                    if (bt_adopt_built(mode, h, sp.owner, 1.0f, bt_.synced_rng(), false, ci) == 0xFFFFFFFFu) store.destroy(h);
                 }
                 break;
             }
@@ -1009,7 +1009,7 @@ bool TacticalBattle::oi_stop_leave(TacticalMode& mode, objects::ObjectId id) {
     const auto flagged = [&types](uint32_t t) {
         return t < types.size() && types.get(static_cast<objects::TypeIndex>(t), objects::tags::MoveAttackWhileStopped);  // ledger: consumes GameObjectType.MoveAttackWhileStopped
     };
-    if (bt_rng_ && flagged(u->type)) (void)mv_adopt(mode, u->h, *bt_rng_);
+    if (bt_.synced_rng() && flagged(u->type)) (void)mv_adopt(mode, u->h, *bt_.synced_rng());
     return true;
 }
 
@@ -1023,7 +1023,7 @@ bool TacticalBattle::oi_stop_hold(TacticalMode& mode, objects::ObjectId id) {
     team_attack_drop(ids);
     // #539: nor the battle AI's object follow (its 30-frame re-path gave the stopped unit a long path and undeployed it)
     if (formation_leave_) formation_leave_(id);
-    if (bt_rng_) (void)mv_adopt(mode, u->h, *bt_rng_, true);
+    if (bt_.synced_rng()) (void)mv_adopt(mode, u->h, *bt_.synced_rng(), true);
     return true;
 }
 

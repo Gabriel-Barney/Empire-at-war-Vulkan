@@ -144,14 +144,14 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
           s.anim_plays, s.death_clones_removed);
     }
     // [port: Gabriel] order queues
-    a.seq(b.queues_, [](auto& x, auto& q) {
+    a.seq(b.fleet_state_.queues, [](auto& x, auto& q) {
         x(q.id);
         x.seq(q.orders, [](auto& y, auto& o) {
             y(o.kind, o.player, o.group, o.target, o.hardpoint, o.x, o.y, o.facing, o.attack_move, o.flags, o.ability);
         });
         x(q.has_current, q.current);
     });
-    a(b.queue_group_, b.queue_used_);
+    a(b.fleet_state_.queue_group, b.fleet_state_.queue_used);
     a.seq(b.team_attacks_, [](auto& x, auto& r) { x(r.attacker, r.container, r.member, r.goal); });  // q6 (state version 7)
     a(b.capture_.used);
     a(b.fog_state_.pings, b.fog_state_.enabled, b.fog_state_.global_active, b.fog_state_.global_render);
@@ -178,11 +178,11 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
     });
     a(b.pads_.used);
     // battle host (BT pass)
-    a.seq(b.bt_markers_, [](auto& x, auto& m) { x(m.id, save_io::type(m.type), m.kind, m.owner, m.pos, m.facing, m.specific, m.used); });
-    a.seq(b.bt_removals_, [](auto& x, auto& r) { x(r.owner, save_io::type(r.object_type), save_io::type(r.original_type), r.survived); });
-    a(b.bt_landing_, b.bt_shields_, b.bt_attrition_ids_, b.bt_attrition_kills_, b.bt_lead_, b.bt_lead_participant_);
-    a(b.bt_raid_, b.bt_sw_killed_, b.bt_used_, b.bt_have_ds_, b.bt_ds_pos_);
-    a.seq(b.bt_ramps_, [](auto& x, auto& r) { x(r.id, r.rate); });
+    a.seq(b.bt_.markers, [](auto& x, auto& m) { x(m.id, save_io::type(m.type), m.kind, m.owner, m.pos, m.facing, m.specific, m.used); });
+    a.seq(b.bt_.removals, [](auto& x, auto& r) { x(r.owner, save_io::type(r.object_type), save_io::type(r.original_type), r.survived); });
+    a(b.bt_.landing, b.bt_.shields, b.bt_.attrition_ids, b.bt_.attrition_kills, b.bt_.lead, b.bt_.lead_participant);
+    a(b.bt_.raid, b.bt_.sw_killed, b.bt_.used, b.bt_.have_ds, b.bt_.ds_pos);
+    a.seq(b.bt_.ramps, [](auto& x, auto& r) { x(r.id, r.rate); });
     // OI abilities
     a.seq(b.oi_respawns_, [](auto& x, auto& r) { x(r.due, save_io::type(r.type), r.owner, r.pos, r.facing); });
     a(b.oi_global_frame_);
@@ -204,7 +204,7 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
     // s78n t20 stage A: the land attack blocks (state version 12)
     a.seq(b.attack_blocks_, [](auto& x, auto& r) { x(r.mover, r.target, r.flags, r.next, r.gx, r.gy, r.ox, r.oy, r.oz, r.retry, r.hp); });  // ox..oz: v18, retry / hp: v19
     // [port] fleet cohesion per player (state version 13)
-    for (auto& c : b.fleet_cohesion_) a(c);
+    for (auto& c : b.fleet_state_.cohesion) a(c);
     // the space retreat jump-out flight (state version 14)
     a(b.retreat_.flight.state, b.retreat_.flight.counter, b.retreat_.flight.release, b.retreat_.flight.sound,
       b.retreat_.flight.wait, b.retreat_.flight.dir, b.retreat_.flight.list);

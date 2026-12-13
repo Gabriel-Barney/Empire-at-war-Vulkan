@@ -327,7 +327,7 @@ void TacticalBattle::s4_leave(TacticalMode& mode, objects::ObjectId unit, Vec3 a
     // when it qualifies (never a team member). [M: its place among the leave's other draws] cu8l t02 (CU8K_T02_T06_RE §3
     // rows 0x3abdf8 / 0x37a369, rule 7): the exit's reposition 0x3abb80 and the leave both adopt; [L] one draw is kept (the
     // second adopt would find the unit in the first one's coordinator when the leave runs after the reposition).
-    if (bt_rng_) (void)mv_adopt(mode, u->h, *bt_rng_);
+    if (bt_.synced_rng()) (void)mv_adopt(mode, u->h, *bt_.synced_rng());
 }
 
 // s78n review (TACTICAL_COMBAT §5.4.4 item 2, L1_S4_REMAINING §3.5): a land squad member leaving a garrison steers to its
@@ -412,8 +412,8 @@ Vec3 TacticalBattle::s4_squad_leave(TacticalMode& mode, const tg::GarrisonEvent&
 // for a movable host with a land locomotor; a structure (no locomotor) or a dead host: nothing.
 void TacticalBattle::s4_hold(TacticalMode& mode, objects::ObjectId holder) {
     const Unit* h = unit_by_id(holder);
-    if (!bt_rng_ || !movement_ || !h || !h->alive || h->retreated || !h->movable || !movement_->has_unit(holder)) return;
-    (void)mv_adopt(mode, h->h, *bt_rng_, true);
+    if (!bt_.synced_rng() || !movement_ || !h || !h->alive || h->retreated || !h->movable || !movement_->has_unit(holder)) return;
+    (void)mv_adopt(mode, h->h, *bt_.synced_rng(), true);
 }
 
 // s78n t26.1 (MOVEMENT §5.3 "Hover in full"): GARRISON_HOVER vf +0xe0 0x635ee0 (slot reserve) / +0xe8 0x635fc0 (eject
@@ -490,20 +490,20 @@ void TacticalBattle::s4_apply(TacticalMode& mode) {
             case tg::GarrisonEventKind::CorrectiveMove: {
                 // s78n t20 batch 2 (item 5): a new coordinator moves the key (kind 1, flags 0x20: forced path, no
                 // destination check, no passability step test) the whole 2-D excess toward A; its garrison approach stays
-                if (!bt_rng_) break;
+                if (!bt_.synced_rng()) break;
                 const tactical::Aabb& bb = mode.bounds();
                 mv::MoveOrder o;
                 o.units = s4_key_units(e.unit, e.holder);
                 o.flags = mv::kMoveFlagSkipValidation;
                 o.destination = {std::clamp(e.position.x, bb.min.x, bb.max.x), std::clamp(e.position.y, bb.min.y, bb.max.y)};
-                if (!o.units.empty()) movement_->move(o, *bt_rng_, frame_);
+                if (!o.units.empty()) movement_->move(o, *bt_.synced_rng(), frame_);
                 break;
             }
             case tg::GarrisonEventKind::Reissue: {
                 // s78n t20 batch 2 (item 4): a new GarrisonEvent (flags 4) - a fresh approach move to the then-nearest bone
-                if (!bt_rng_) break;
+                if (!bt_.synced_rng()) break;
                 const std::vector<objects::ObjectId> ids = s4_key_units(e.unit, e.holder);
-                (void)s4_approach(mode, ids, e.holder, *bt_rng_, true);
+                (void)s4_approach(mode, ids, e.holder, *bt_.synced_rng(), true);
                 break;
             }
             case tg::GarrisonEventKind::Entered: {
@@ -512,9 +512,9 @@ void TacticalBattle::s4_apply(TacticalMode& mode) {
                 // cu8l t02 (CU8K_T02_T06_RE §2 row 0x44474f, §3 row 0x3abdf8, rule 5): the entry 0x4446b0 moves the unit
                 // into the host (the eject / reposition 0x3abb80: leave, move, adopt) and then stops and holds it: two
                 // draws for a unit that is not a squad member. [M] then the host's reservation ends (vf29: its hold).
-                if (bt_rng_ && u->alive && u->movable && movement_->has_unit(e.unit)) {
-                    (void)mv_adopt(mode, u->h, *bt_rng_, true);
-                    (void)mv_adopt(mode, u->h, *bt_rng_, true);
+                if (bt_.synced_rng() && u->alive && u->movable && movement_->has_unit(e.unit)) {
+                    (void)mv_adopt(mode, u->h, *bt_.synced_rng(), true);
+                    (void)mv_adopt(mode, u->h, *bt_.synced_rng(), true);
                 }
                 if (objects::ObjectId k = objects::kNoObjectId; squad_first(e.unit, e.kind, k)) s4_hold(mode, e.holder);
                 // s78n review: a land squad member keeps its team place (container, slot, team index) for the leave.
@@ -554,7 +554,7 @@ void TacticalBattle::s4_apply(TacticalMode& mode) {
                 // garrisons service), not inline in the host's Die.
                 if (combat_->has_unit(e.unit)) {
                     combat_->kill_unit(e.unit, tc::kNoObject, tc::kKindNormal, frame_);
-                    if (bt_rng_) consume_kill_events(mode, *bt_rng_);
+                    if (bt_.synced_rng()) consume_kill_events(mode, *bt_.synced_rng());
                     // consume_kill_events can spawn units (a survivor event), which may reallocate units_: look the
                     // occupant up again rather than keep a pointer into the old storage.
                     u = unit_by_id(e.unit);
@@ -586,8 +586,8 @@ void TacticalBattle::s4_apply(TacticalMode& mode) {
     for (const SquadExit& so : outs) {
         if (!so.walk || !store.alive(store.find(so.container))) continue;
         const objects::ObjectId one[] = {so.container};
-        if (bt_rng_) {
-            exec_move(mode, one, so.to.x, so.to.y, *bt_rng_, mv::kNoFacing, false, mv::kMoveFlagSkipValidation);
+        if (bt_.synced_rng()) {
+            exec_move(mode, one, so.to.x, so.to.y, *bt_.synced_rng(), mv::kNoFacing, false, mv::kMoveFlagSkipValidation);
         } else {
             // s78n t18 (0x3abb80): the container's teleport takes its members along, each at its offset
             const Vec3 to{so.to.x, so.to.y, map_.terrain.sample_height(so.to.x, so.to.y)};
@@ -835,7 +835,7 @@ cmd::RejectReason TacticalBattle::order_garrison(TacticalMode& mode, uint8_t pla
         ids.push_back(id);
     }
     if (ids.empty()) return refused_host ? R::InvalidTarget : R::InvalidUnit;  // InvalidTarget: hostile host
-    clear_queues(ids);
+    fleet_state_.clear_queues(ids);
     raise_order_replaced(ids);  // garrison enter (A1_READINGS §33.3 [M: raised at the order])
     const uint32_t n = s4_approach(mode, ids, holder, rng, false);
     // s78n t18 / t20 batch 2 (MOVEMENT §5.3 "Hover in full", GARRISON_HOVER vf +0xe0 0x635ee0): a hover transport whose
