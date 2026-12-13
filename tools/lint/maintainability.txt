@@ -12,7 +12,7 @@ lines engine/apps/game/src/game_session.cpp 1701
 lines engine/apps/headless/main.cpp 1515
 lines engine/apps/headless/skirmish_run.cpp 1603
 lines engine/apps/sim/include/alamo/sim/tactical_battle.hpp 3757
-lines engine/apps/sim/src/battle_ai.cpp 3695
+lines engine/apps/sim/src/battle_ai.cpp 3600
 lines engine/apps/sim/src/battle_catalog.cpp 1665
 lines engine/apps/sim/src/campaign_battles.cpp 2144
 lines engine/apps/sim/src/story_session.cpp 3656
@@ -47,7 +47,7 @@ lines engine/ui/src/gui_menus.cpp 2670
 lines engine/ui/src/tactical_hud.cpp 2150
 members AbilitySystem 28
 members App 241
-members BattleAi 54
+members BattleAi 52
 members CampaignBattles 45
 members CombatSystem 76
 members ConflictManager 29

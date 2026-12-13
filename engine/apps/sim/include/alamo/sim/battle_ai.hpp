@@ -51,6 +51,7 @@
 #include "alamo/lua/script_gaps.hpp"
 #include "alamo/lua/script_hooks.hpp"  // #825: the tactical AI VMs' ScriptHooks
 #include "alamo/lua/script_remaining.hpp"
+#include "alamo/sim/lane_host_writes.hpp"
 #include "alamo/sim/ai_order_issuer.hpp"     // #147
 #include "alamo/sim/battle_hangar_glue.hpp"  // #822: BattleHangarGlue::RowCache
 #include "alamo/tactical/abilities/special_weapons.hpp"  // sp3 slice 4e: the view's SpecialWeaponSystem copy
@@ -531,9 +532,10 @@ private:
     void queue_lane_write(const lua::LaneWrite& w);
     // slice 4e (part 2): with the lane on, the hooks the AI VMs call answer from the view and queue their writes (host ops
     // of lua::LaneWriteOp::HostFirst..); the live hook sets kept here are what the apply calls.
-    lua::ScriptHooks live_hooks_;
+    LaneHostWrites host_writes_;
     uint32_t lane_refused_spawns_ = 0;  // [diagnostic] Spawn_Unit from an AI VM with the lane on (refused)
     void wrap_lane_hooks();
+    void capture_pads();
     void capture_l1();
     // the L1 hook reads of the AI VMs as fact tables (lane on only): one rule each, the battle's answer, read live
     // on the critical lane and from the capture inside lane code. L1Fact: one battle unit or container's answers.
@@ -549,10 +551,10 @@ private:
     L1Fact l1_fact(objects::ObjectId id) const;
     ai::tactical::FactTable<objects::ObjectId, L1Fact> l1_;
     ai::tactical::FactTable<objects::ObjectId, int32_t> final_blow_{-1};
-    ai::tactical::FactTable<int32_t, uint8_t> sw_allowed_, bomb_avail_, bombard_avail_, bomb_finished_;
+    ai::tactical::FactTable<int32_t, uint8_t> sw_allowed_, bomb_finished_;
     ai::tactical::FactTable<int32_t, float> bomb_result_{0.0f};
     ai::tactical::FactTable<int32_t, int32_t> retreat_inc_{0};
-    void apply_host_write(const lua::LaneWrite& w);
+    void bind_lane_effects();
     // slice 4e (part 3): the AI's GlobalValue.Set writes as batch commands (PortExtension kLaneGlobalSubtype)
     void queue_global_writes();
     std::vector<ai::tactical::TacticalAiWorld::GlobalWrite> global_overlay() const;  // the batch's, issue order

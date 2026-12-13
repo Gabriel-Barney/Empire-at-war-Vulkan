@@ -28,13 +28,11 @@
     SAVED(lane_batch_, hashed) \
     DERIVED(view_, "sp3 t02: captured again at the next AI slot (read() invalidates it)") \
     DERIVED(lane_abilities_, "sp3 slice 4b: set at each capture, cleared by a load") \
-    REBUILT(live_hooks_, "live hook set, installed again by start()") \
+    REBUILT(host_writes_, "host write handlers, installed again by start()") \
     DERIVED(lane_refused_spawns_, "diagnostic counter") \
     DERIVED(l1_, "ref5 t07: L1 hook fact table, captured again at the next AI slot") \
     DERIVED(final_blow_, "ref5 t07: L1 hook fact table, captured again at the next AI slot") \
     DERIVED(sw_allowed_, "ref5 t07: L1 hook fact table, captured again at the next AI slot") \
-    DERIVED(bomb_avail_, "ref5 t07: L1 hook fact table, captured again at the next AI slot") \
-    DERIVED(bombard_avail_, "ref5 t07: L1 hook fact table, captured again at the next AI slot") \
     DERIVED(bomb_finished_, "ref5 t07: L1 hook fact table, captured again at the next AI slot") \
     DERIVED(bomb_result_, "ref5 t07: L1 hook fact table, captured again at the next AI slot") \
     DERIVED(retreat_inc_, "ref5 t07: L1 hook fact table, captured again at the next AI slot") \
