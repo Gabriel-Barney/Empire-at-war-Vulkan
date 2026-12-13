@@ -628,7 +628,7 @@ int App::run() {
                         session_->rate_lock_ticks(), fast_toggles_, attract_runs_, audio_.stats().flag_changes);
             std::printf("story UI: %" PRIu64 " raised, %" PRIu64 " sent, %" PRIu64 " applied, %" PRIu64 " dropped; reward media: %" PRIu64
                         " movies, %" PRIu64 " speeches\n",
-                        story_ui_.raised_total(), story_ui_sent_, ps.story_ui, ps.story_ui_dropped, reward_movies_,
+                        session_ui_.story_ui.raised_total(), story_ui_sent_, ps.story_ui, ps.story_ui_dropped, reward_movies_,
                         reward_speeches_);  // L1/S4 wave 1
         }
         for (const std::string& n : ctl_.notes) std::printf("note: %s\n", n.c_str());

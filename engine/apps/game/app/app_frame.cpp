@@ -62,7 +62,7 @@ bool App::render_frame() {
             in.circles = ui_.tactical_hud.selection_blobs();
             in.selection = synced_selection();
         }
-        bview_.pre_frame(battle_overlays_.frame(targeting_, hud_consts_, std::move(in), now_s_));
+        bview_.pre_frame(battle_overlays_.frame(session_ui_.battle.targeting, hud_consts_, std::move(in), now_s_));
     }
     const auto wait0 = Clock::now();
     rhi::Frame* f = gpu_.ring.begin_frame();
@@ -139,16 +139,16 @@ bool App::render_frame() {
         // #727 0x2be640: the galactic pause, the mode's pause count (GalacticSim::paused: the battle banner, a story block)
         // or the port's session pause, which stops the ticks.
         gview_.set_paused((session_ && session_->pause_requested()) || (galaxy() && galaxy()->paused()));
-        gview_.set_zoom_planet(zoom_planet_);  // #1245
+        gview_.set_zoom_planet(session_ui_.zoom_planet);  // #1245
         {  // #1027 the battle banner's planet runs the red colour cycle (0x3ca480 flag 1 while the banner is up)
             uint32_t bp = 0;
-            if (const galactic::GalacticSim* g = galaxy(); g && transition_.choosing() && transition_.prompt.planet != kInvalidPlanet &&
-                                                         transition_.prompt.planet < g->planets().size() &&
-                                                         g->store().exists(g->planets()[transition_.prompt.planet].object))
-                bp = static_cast<uint32_t>(g->store().id(g->planets()[transition_.prompt.planet].object));
+            if (const galactic::GalacticSim* g = galaxy(); g && session_ui_.transition.choosing() && session_ui_.transition.prompt.planet != kInvalidPlanet &&
+                                                         session_ui_.transition.prompt.planet < g->planets().size() &&
+                                                         g->store().exists(g->planets()[session_ui_.transition.prompt.planet].object))
+                bp = static_cast<uint32_t>(g->store().id(g->planets()[session_ui_.transition.prompt.planet].object));
             gview_.set_battle_planet(bp);
         }
-        gview_.prepare(render_alpha(), now_s_, selected_planet_, &cp);
+        gview_.prepare(render_alpha(), now_s_, session_ui_.selected_planet, &cp);
         ft_.prepare += static_cast<float>(ms_since(prep0));
         gview_.use_scene(gpu_);
         const auto wr0 = Clock::now();
@@ -255,7 +255,7 @@ bool App::render_frame() {
     }
     // ui2 t06 (legacy docs/re/STORY_PRESENTATION_REWARDS.md 5.6): SHOW_COMMAND_BAR 0 hides the command bar and the HUD built on it (a hide
     // counter: nested hides need matching shows); the story overlay, dialogs and cursor stay.
-    if (story_present_.command_bar_hidden() && (galactic || (screen() == Screen::Battle && battle_view))) {
+    if (session_ui_.presenter.command_bar_hidden() && (galactic || (screen() == Screen::Battle && battle_view))) {
         hud_list = ui::HudDrawList{};
         drawer = nullptr;
         shells = nullptr;
@@ -589,7 +589,7 @@ void App::frame() {
     hooks.dialog_hit = [this](int32_t x, int32_t y) { return ui_.gui.hit(x, y); };
     hooks.dialog_focus = [this] { return ui_.gui.has_focus(); };
     // A running targeted-ability pick (not under a dialog or the pause menu) takes the presses before dialogs and the HUD.
-    hooks.targeting_active = [this] { return screen() == Screen::Battle && targeting_.picks().is(game::WorldPick::Ability) && !paused_ && !ui_.gui.has_focus(); };
+    hooks.targeting_active = [this] { return screen() == Screen::Battle && session_ui_.battle.targeting.picks().is(game::WorldPick::Ability) && !paused_ && !ui_.gui.has_focus(); };
     // HUD hit test: open panels first, then the galactic / tactical HUD (hud_panels.hpp host wiring).
     auto panel_hit = [this](int32_t x, int32_t y) {
         for (ui::HudPanel* p : panels())
@@ -617,7 +617,7 @@ void App::frame() {
         // without accidentally dropping or cancelling (chord promotion suppresses both buttons' clicks).
         hooks.chord_orbit_enabled = bview_.active() && bview_.camera().tactical360() && bview_.camera().tuning().chord_orbit &&
                                     !paused_ && !ui_.gui.has_focus() && !cinematic_hides_hud() && !linked_ui_.input_blocked() &&
-                                    !story_present_.controls_locked();
+                                    !session_ui_.presenter.controls_locked();
         hooks.chord_first_eligible = [this](ui::Button b) { return !input_.button(b).in_double_press; };
     }
     router_.route(raw, hooks, routed_);
@@ -645,7 +645,7 @@ void App::frame() {
         std::vector<ui::LoadScreenEvent> lev;
         ui_.load.update(gui_events_, lev);
         for (const ui::LoadScreenEvent& e : lev)
-            if (e.kind == ui::LoadScreenEvent::Kind::Begin && transition_.load_begin(*this)) {
+            if (e.kind == ui::LoadScreenEvent::Kind::Begin && session_ui_.transition.load_begin(*this)) {
                 audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
                 // #1490: play the letterboxed space battle entry fly-in before revealing the tactical HUD
                 // (when In_Game_Cinematics is on and not suppressed by a linked story battle).
@@ -659,7 +659,7 @@ void App::frame() {
     }
     // ui2 t09 (REWARDS 5.1): the LOCK_CONTROLS reward swallows all HUD and world input (buttons, wheel, keys, hover) while the
     // galactic map or a battle is up. Dialogs keep working, and Esc stays so the player is never shut out of the pause menu [port].
-    if (story_present_.controls_locked() && (screen() == Screen::Galactic || screen() == Screen::Battle) && !ui_.gui.has_focus()) {
+    if (session_ui_.presenter.controls_locked() && (screen() == Screen::Galactic || screen() == Screen::Battle) && !ui_.gui.has_focus()) {
         const bool esc_pressed = routed_.world.keys_pressed.test(ui::vk::kEscape), esc_down = routed_.world.keys_down.test(ui::vk::kEscape);
         routed_.hud.clear();
         routed_.hover_component = -1;
@@ -679,13 +679,13 @@ void App::frame() {
     const bool movie_key = session_ && !paused_ && screen() != Screen::Movie && full_movie_.playing() &&
                            (input_.key_pressed(ui::vk::kEscape) || input_.key_pressed(ui::vk::kSpace));
     if (movie_key && !full_movie_.cannot_skip()) {
-        story_ui_.movie_done(full_movie_.name());  // as a movie that ends by itself (STORY_MOVIE_DONE)
+        session_ui_.story_ui.movie_done(full_movie_.name());  // as a movie that ends by itself (STORY_MOVIE_DONE)
         full_movie_.stop(audio_);
         next_end_movie();  // #725 the campaign-end chain goes on
     }
     if (!movie_key && session_ && !paused_ && (screen() == Screen::Galactic || screen() == Screen::Battle) && routed_.keys_to_world &&
         input_.key_pressed(ui::vk::kEscape) && script_.empty() &&
-        !(screen() == Screen::Battle && targeting_.picks().escape_goes_to_pick())) {
+        !(screen() == Screen::Battle && session_ui_.battle.targeting.picks().escape_goes_to_pick())) {
         // bkc1 t01 (BKC1_RE_ANSWERS Q1): with the story's cinematic camera on, Esc goes to the plots' Story_Handle_Esc
         // and consumes the key (no pause menu); otherwise it opens the pause menu.
         if (!session_->story_esc()) {
@@ -698,7 +698,7 @@ void App::frame() {
     if (session_ && !demo_session() && (screen() == Screen::Galactic || screen() == Screen::Battle) && menu_dialog_open()) paused_ = true;
     if (paused_ && !menu_dialog_open()) paused_ = false;
     if (paused_ || ui_.gui.has_focus()) {
-        targeting_.pause();  // an ability pick does not outlive the pause menu / a dialog
+        session_ui_.battle.targeting.pause();  // an ability pick does not outlive the pause menu / a dialog
         if (bview_.active()) bview_.camera().cancel_drag();  // release orbit/roll drag & cursor lock immediately
     }
     if (session_ && !paused_) {
@@ -711,7 +711,7 @@ void App::frame() {
                                   bview_.camera().wants_cursor_lock();
     win_.set_cursor_locked(want_cursor_lock);
     // 3. Sim, then the story's presentation ops (movies, audio) of the ticks just run; Lua movies advance.
-    transition_.start_pending(*this);  // the load screen is already up
+    session_ui_.transition.start_pending(*this);  // the load screen is already up
     story_script_mode_check();  // before the sim and the Lua ops of this frame (a new mode's first calls must survive)
     {
         const auto sim0 = Clock::now();
@@ -736,7 +736,7 @@ void App::frame() {
                 credits_movie_ = false;
                 credits_.set_black_backdrop(true);
             } else {
-                story_ui_.movie_done(full_movie_.name());  // L1/S4 wave 1: STORY_MOVIE_DONE (an in-game full-screen movie ended)
+                session_ui_.story_ui.movie_done(full_movie_.name());  // L1/S4 wave 1: STORY_MOVIE_DONE (an in-game full-screen movie ended)
             }
             full_movie_.stop(audio_);
             next_end_movie();  // #725 the campaign-end chain goes on
@@ -794,10 +794,10 @@ void App::frame() {
     audio_.update(bench_active() ? (bench_.ticked ? 1.0f / 30.0f : 0.0f) : dt_);
     if (bench_active() && session_ && !demo_session()) {
         for (const std::string& e : audio_.take_speech_done()) {
-            story_ui_.speech_done(e);
+            session_ui_.story_ui.speech_done(e);
             intro_movie_speech_done(e);
         }
-        for (const sim::StoryUiNotification& n : story_ui_.take()) bench_.story_pending.push_back(n);
+        for (const sim::StoryUiNotification& n : session_ui_.story_ui.take()) bench_.story_pending.push_back(n);
     }
     ++frames_;
     if (frames_ % 60 == 0 && !opt_.hidden) {

@@ -104,8 +104,8 @@ void App::cinematic_reset() {
     cine_.tsw = objects::kNoObjectId;
     cine_.clock = 0;
     cine_.entry_left = 0.0;
-    space_focus_latch_.reset();
-    focus_selection_requested_ = false;
+    session_ui_.battle.space_focus_latch.reset();
+    session_ui_.battle.focus_selection_requested = false;
     if (session_) session_->set_presentation_rate_lock(false);
 }
 
@@ -284,7 +284,7 @@ BattleCamPicks App::battle_cam_picks() {
     BattleCamPicks p;
     // 0x4a6790: the local player's first selected object (it must belong to the local player), or the framed one.
     p.view = [this](uint32_t target, uint32_t& id, ui::Vec3& half_extents) {
-        const auto& sel = orders_.selection();
+        const auto& sel = session_ui_.orders.selection();
         if (target == 0 && sel.empty()) return false;
         const render::SnapshotObject* o = drawn_object(static_cast<objects::ObjectId>(target != 0 ? target : sel.front()), nullptr);
         if (!o || o->owner != local_player()) return false;
@@ -363,7 +363,7 @@ bool App::interesting_object_shot(bool first, BattleCamShot& out) {
     const uint64_t wall = static_cast<uint64_t>(cats.lookup("Wall").value_or(0x800000));
     InterestingWorld w;
     w.weights = saliency_;
-    for (const uint32_t id : orders_.selection())
+    for (const uint32_t id : session_ui_.orders.selection())
         if (const render::SnapshotObject* o = drawn_object(static_cast<objects::ObjectId>(id), nullptr); o && o->owner == local_player())
             w.selection.push_back(id);
     w.type_of = [this](uint32_t id) {
@@ -600,9 +600,9 @@ void App::battle_cam_input(ui::InputFrame& raw) {
     const ui::HotkeyBinding focus_b = ui_.hotkeys.binding(ui::hk::kCameraFocusSelection);
     const bool focus_matched = focus_b.key >= 0 && raw.keys_pressed.test(static_cast<uint32_t>(focus_b.key)) &&
                                slot(static_cast<uint32_t>(focus_b.key)) == ui::hk::kCameraFocusSelection;
-    if (space_focus_latch_.on_focus_press(bview_.camera().tactical360(), cine_.cam.active(),
+    if (session_ui_.battle.space_focus_latch.on_focus_press(bview_.camera().tactical360(), cine_.cam.active(),
                                           focus_matched ? focus_b.key : -1)) {
-        focus_selection_requested_ = true;
+        session_ui_.battle.focus_selection_requested = true;
         raw.keys_pressed.set(static_cast<uint32_t>(focus_b.key), false);
     }
     for (uint32_t k = 0; k < 256; ++k) {
@@ -625,7 +625,7 @@ void App::battle_cam_input(ui::InputFrame& raw) {
     }
     for (uint32_t k = 0; k < 256; ++k)
         if (prev.test(k) && !down.test(k)) {
-            if (space_focus_latch_.swallow_key_up(static_cast<int32_t>(k))) {
+            if (session_ui_.battle.space_focus_latch.swallow_key_up(static_cast<int32_t>(k))) {
                 continue;  // swallowed from MovieMode after CameraFocusSelection press on the same key
             }
             if (slot(k) == ui::hk::kMovieMode) {

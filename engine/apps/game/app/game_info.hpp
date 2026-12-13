@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "alamo/game/game_data.hpp"
+#include "alamo/game/presentation_lifetime.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/game/story_script.hpp"
@@ -74,11 +75,6 @@ private:
 
 // Story dialog scripts (GALACTIC_DIALOGS §2.8): every name a plot set asked to load (lua::StoryModel::dialog_loads: plot
 // load, Lua Set_Dialog, save load) goes into the cache once, in request order. `loads` keeps the per-set cursors.
-struct StoryScriptLoads {
-    std::vector<size_t> cursor;    // per galactic plot set
-    const void* tactical = nullptr;  // the tactical plot set the cursor below belongs to
-    size_t tactical_cursor = 0;
-};
 void sync_story_scripts(const GameSession& s, const GameData& d, StoryDialogCache& cache, StoryScriptLoads& loads);
 
 // Fire step 6 records (legacy docs/re/STORY.md §1.6) of every plot set since `cursor` (advanced), in firing order: the holocron list is
@@ -155,9 +151,6 @@ std::vector<ui::SliceDialogRow> slice_dialog_rows(const galactic::GalacticSim& g
 
 // Campaign end (Int-verify): the host calls galactic::victory_outcome (victory.hpp; the sim holds the records)
 // instead of the former campaign_outcome stand-in.
-struct BattleTally {
-    uint32_t kills = 0, losses = 0;  // units destroyed by / of the local player (battle deaths)
-};
 // ui1 t05 (legacy docs/re/GAME_SCORING.md §7): the statistics dialog's values from the GameScoring script's
 // Get_Game_Stat_For_Control_ID (efficiencies 0..1+, title = a TEXT_*_TITLEnn key). ok = false: no script answer.
 struct ScoringStats {

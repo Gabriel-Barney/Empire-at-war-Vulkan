@@ -18,6 +18,7 @@ target_link_libraries(alamo_mod_resolve PUBLIC alamo_vfs alamo_data alamo_core a
 add_library(alamo_game_core STATIC
   src/game_data.cpp
   src/game_session.cpp
+  src/session_entry.cpp
   src/session_spec.cpp
   src/battle_orders.cpp
   src/game_audio_host.cpp

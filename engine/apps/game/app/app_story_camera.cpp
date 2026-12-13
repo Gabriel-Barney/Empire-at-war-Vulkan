@@ -116,7 +116,7 @@ bool App::story_camera_view(ui::CameraParams& cp) const {
 }
 
 bool App::story_hides_hud() const {
-    return story_cam_.active() || story_box_.hud_hidden() || story_present_.cinematic_mode() || story_lua_mode_;
+    return story_cam_.active() || story_box_.hud_hidden() || session_ui_.presenter.cinematic_mode() || story_lua_mode_;
 }
 
 // One Lua presentation event (lua_presentation); the camera and screen ops only.
@@ -169,7 +169,7 @@ void App::story_script_event(const lua::PresentationEvent& e) {
         case Op::StartCinematicCamera:
             if (tactical) {
                 bview_.camera().stop_follow();
-                follow_ids_.clear();
+                session_ui_.battle.follow_ids.clear();
                 story_cam_.start(story_rts_pose(), frame);
             }
             break;
@@ -219,7 +219,7 @@ void App::story_script_event(const lua::PresentationEvent& e) {
             story_moves_.following = story_moves_.follow_object >= 0;  // 0x44aef0: the id alone makes the camera follow
             if (story_moves_.following && tactical) {
                 bview_.camera().stop_follow();
-                follow_ids_.clear();
+                session_ui_.battle.follow_ids.clear();
             }
             break;
         case Op::RotateCameraBy:
@@ -257,10 +257,10 @@ void App::story_script_event(const lua::PresentationEvent& e) {
 // frame's sim step and Lua presentation, so what the new mode's first ticks set is not wiped.
 void App::story_script_mode_check() {
     story_clock_.advance(now_s_, ui_.gui.has_focus());  // #998: the bars, scroll and rotation stand still under a modal
-    const auto change = playback_.mode(static_cast<StoryPlayback::Screen>(screen()), battles_seen_, session_.get());
+    const auto change = session_ui_.playback.mode(static_cast<StoryPlayback::Screen>(screen()), battles_seen_, session_.get());
     if (change.reset_effects) {
-        if (change.unlock) story_present_.unlock_controls();
-        if (change.clear_text) story_present_.remove_all_text();
+        if (change.unlock) session_ui_.presenter.unlock_controls();
+        if (change.clear_text) session_ui_.presenter.remove_all_text();
         story_fade_.clear();
         story_box_.clear();
         story_cam_.end();
@@ -279,7 +279,7 @@ void App::story_script_mode_check() {
     // #998 (story_ui.hpp battle_start_overlay; retail 0x44bc90 once the mode's pre-start hold ends): a story-linked
     // battle's P10 Fade_On and P11 Letter_Box_On, before the battle's first tick (the load screen holds the sim), on top of
     // a loaded game's restored overlay as retail's [AutoSave] load does. Black stays until the script fades in.
-    if (const auto start = transition_.take_story(battles_seen_, screen() == Screen::Battle)) {
+    if (const auto start = session_ui_.transition.take_story(battles_seen_, screen() == Screen::Battle)) {
         if (start->fade) story_fade_.on();
         if (start->letterbox) story_box_.on();
     }
@@ -373,7 +373,7 @@ void App::story_script_frame() {
 // The camera commands of the rewards (legacy docs/re/STORY_PRESENTATION_REWARDS.md §5): POSITION_CAMERA / SCROLL_CAMERA at an object type's
 // first instance + an offset, ZOOM_IN / ZOOM_OUT / SELECT_PLANET on the galactic map, the pause rewards.
 void App::story_camera_commands() {
-    for (const StoryCameraCommand& c : story_present_.take_camera_commands()) {
+    for (const StoryCameraCommand& c : session_ui_.presenter.take_camera_commands()) {
         using K = StoryCameraCommand::Kind;
         const bool gal = screen() == Screen::Galactic;
         ui::Vec3 p;
@@ -401,12 +401,12 @@ void App::story_camera_commands() {
                 break;
             case K::ZoomIn:
                 if (gal && c.type.empty()) {  // 5.13: every shipped ZOOM_IN has no P1: the player's own zoom, into the selected planet
-                    if (selected_planet_ != 0 && !gview_.camera().zoomed())
+                    if (session_ui_.selected_planet != 0 && !gview_.camera().zoomed())
                         for (const ui::PickSphere& s : gview_.pick_items())
-                            if (s.kind == ui::PickKind::Planet && s.id == selected_planet_) {
+                            if (s.kind == ui::PickKind::Planet && s.id == session_ui_.selected_planet) {
                                 gview_.camera().set_look_at({s.center.x, s.center.y, 0.0f});
                                 gview_.camera().zoom_to_planet(s.center, s.radius);
-                                zoom_planet_ = s.id;
+                                session_ui_.zoom_planet = s.id;
                             }
                     break;
                 }
@@ -419,14 +419,14 @@ void App::story_camera_commands() {
                         if (ps.type == data_.rules.find_type(c.type)) {
                             const uint32_t id = static_cast<uint32_t>(g->store().id(ps.object));
                             if (c.kind == K::SelectPlanet) {
-                                selected_planet_ = id;
-                                orders_.set_selection({});
+                                session_ui_.selected_planet = id;
+                                session_ui_.orders.set_selection({});
                             } else {
                                 for (const ui::PickSphere& s : gview_.pick_items())
                                     if (s.kind == ui::PickKind::Planet && s.id == id) {
                                         gview_.camera().set_look_at({s.center.x, s.center.y, 0.0f});
                                         gview_.camera().zoom_to_planet(s.center, s.radius);
-                                        zoom_planet_ = id;
+                                        session_ui_.zoom_planet = id;
                                     }
                             }
                             break;
@@ -453,7 +453,7 @@ void App::story_camera_commands() {
 // added with the bars before GuiManager::build, whose dialog k draws on layer k.
 void App::build_story_fade(ui::HudDrawList& dl, const ui::HudCanvas& canvas, uint32_t w, uint32_t h) const {
     // #1250: the battle dolly's fade to black (0x44b300) on the same quad
-    const float a = std::max(story_fade_.alpha(now_s_), transition_.zooming() ? gview_.camera().battle_fade_alpha() : 0.0f);
+    const float a = std::max(story_fade_.alpha(now_s_), session_ui_.transition.zooming() ? gview_.camera().battle_fade_alpha() : 0.0f);
     if (!(a > 0.0f)) return;
     ui::HudQuad q;
     q.min = canvas.pixel_to_canvas(0.0f, static_cast<float>(h));

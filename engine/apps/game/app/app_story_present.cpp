@@ -56,18 +56,18 @@ void App::story_present_setup() {
         if (const std::u16string* s = ui_.text.find(id)) return ui::utf16_to_utf32(*s);
         return {};
     };
-    StoryPresenter::Config& cfg = story_present_.config();  // Advisor_Hint_Interval / Advisor_Hint_Duration
+    StoryPresenter::Config& cfg = session_ui_.presenter.config();  // Advisor_Hint_Interval / Advisor_Hint_Duration
     load_story_advisor_config(data_.db.constants(), cfg);
     StoryPresenter::Colors colors;  // the screen-text colours (STORY_PRESENTATION_REWARDS §1.1)
     load_story_colors(data_.db.constants().element, colors);
-    story_present_.set_colors(colors);
+    session_ui_.presenter.set_colors(colors);
     advisor_hints_mode_ = 255;  // #149: the clock itself is the presenter's (reset with it, restored from a save)
     h.type_name = [this](std::string_view type) -> std::u32string {
         const uint32_t t = data_.rules.find_type(type);
         if (t == 0xFFFFFFFFu) return {};
         return type_label(data_, ui_.text, static_cast<objects::TypeIndex>(t));
     };
-    story_present_.set_hooks(std::move(h));
+    session_ui_.presenter.set_hooks(std::move(h));
 }
 
 // the presenter the loaded save carried (GameSession "game" chunk v2), read at this frame's clock. False (presenter
@@ -76,9 +76,9 @@ bool App::story_present_restore() {
     const std::optional<std::vector<uint8_t>> saved = session_ ? session_->take_loaded_presentation() : std::nullopt;
     if (!saved) return false;
     ByteReader r(*saved);
-    if (story_present_.read(r, now_s_) && r.done()) return true;
+    if (session_ui_.presenter.read(r, now_s_) && r.done()) return true;
     std::printf("saves: the story presentation state did not read; the lasting rewards are fed again\n");
-    story_present_.reset();
+    session_ui_.presenter.reset();
     return false;
 }
 
@@ -87,16 +87,16 @@ void App::story_present_reward(const lua::StoryFired& f, uint8_t mode) {
     std::vector<std::string> params;
     params.reserve(f.reward_params.size());
     for (const lua::StoryParam& p : f.reward_params) params.push_back(p.text);
-    story_present_.on_reward(f.reward_type, params, now_s_, mode);
+    session_ui_.presenter.on_reward(f.reward_type, params, now_s_, mode);
 }
 
 // Lua calls that reach the presenter (lua_presentation).
 void App::story_present_lua(const lua::PresentationEvent& e) {
     using Op = lua::PresentationOp;
     if (e.op == Op::GameMessage && !e.args.empty()) {
-        story_present_.game_message(e.args.front().text);
+        session_ui_.presenter.game_message(e.args.front().text);
     } else if (e.op == Op::RemoveAllText) {
-        story_present_.remove_all_text();
+        session_ui_.presenter.remove_all_text();
     }
     // Lua Highlight / Highlight_Small make a real Object_Highlight[_Small] object (legacy docs/re/STORYB_T17_SPAWNS_AND_DEATH.md
     // §1), which the scene draws; the 2D bracket stand-in is kept for the HIGHLIGHT_OBJECT reward only.
@@ -117,13 +117,13 @@ void App::story_advisor_frame() {
     } else if (galaxy() && screen() == Screen::Galactic) {
         mode = 0;  // 6.4: begins once per campaign (a return from a battle does not restart its hint clock)
     }
-    const uint32_t tick = story_present_.advisor_step(mode, frame, static_cast<double>(dt_), session_->paused());
+    const uint32_t tick = session_ui_.presenter.advisor_step(mode, frame, static_cast<double>(dt_), session_->paused());
     if (mode == 255) return;
     if (mode != advisor_hints_mode_) {  // the mode's faction hint list (after a load too)
         advisor_hints_ = faction_advisor_hints(data_.db, local_faction(), mode);
         advisor_hints_mode_ = mode;
     }
-    story_present_.tick_advisor(mode, tick, advisor_hints_);
+    session_ui_.presenter.tick_advisor(mode, tick, advisor_hints_);
 }
 
 void App::story_present_frame() {
@@ -135,27 +135,27 @@ void App::story_present_frame() {
     // when that movie cannot open.
     const bool popup = ency_.stage() == ui::EncyclopediaPanel::Stage::Shown;
     const bool bink = full_movie_.playing() || (advisor_movie_.playing() && !light_loop_held());
-    const bool blocked = bink || popup || planet_map_open_ || story_present_.cinematic_mode() || story_hides_hud();
-    story_present_.config().subtitles = audio_opts_.subtitles;  // IDC_USE_MOVIE_SUBTITLES gates the Subtitle channel (1.1)
-    story_present_.update(now_s_, blocked);
+    const bool blocked = bink || popup || session_ui_.planet_map_open || session_ui_.presenter.cinematic_mode() || story_hides_hud();
+    session_ui_.presenter.config().subtitles = audio_opts_.subtitles;  // IDC_USE_MOVIE_SUBTITLES gates the Subtitle channel (1.1)
+    session_ui_.presenter.update(now_s_, blocked);
     light_loop_step(popup);
     // ACTIVATE_RETRY_DIALOG as a reward (5.4): the same IDD_RETRY_DIALOG as the Lua call. USE_RETRY_DIALOG only marks the end-of-battle
     // choice (retail reads it in the battle-end flow, which the port's defeat path already routes to this dialog); HIDE_AUTORESOLVE
     // has no reader in retail (5.3), so the flag is kept and nothing reads it.
-    if (story_present_.take_retry_request() && screens_.show_retry()) ++retry_boxes_;
-    for (uint32_t n = story_present_.take_text_hint_sounds(); n > 0; --n) audio_.ui("GUI_Text_Hint_SFX");  // 1.1: the HINT channel's sound
-    if (const std::optional<bool> od = story_present_.take_objective_display()) objectives_hidden_ = !*od;  // 5.5: one shared byte
+    if (session_ui_.presenter.take_retry_request() && screens_.show_retry()) ++retry_boxes_;
+    for (uint32_t n = session_ui_.presenter.take_text_hint_sounds(); n > 0; --n) audio_.ui("GUI_Text_Hint_SFX");  // 1.1: the HINT channel's sound
+    if (const std::optional<bool> od = session_ui_.presenter.take_objective_display()) objectives_hidden_ = !*od;  // 5.5: one shared byte
     story_advisor_frame();
     // TUTORIAL_DIALOG (4): IDD_TUTORIAL_DIALOG with the localized text; a dialog already up ignores the next one.
-    for (const StoryTutorialDialog& d : story_present_.take_dialogs()) {
+    for (const StoryTutorialDialog& d : session_ui_.presenter.take_dialogs()) {
         if (info_.tutorial_open()) continue;
         std::u32string text;
         if (const std::u16string* s = ui_.text.find(d.text_id)) text = ui::utf16_to_utf32(*s);
         else text = ui::utf8_to_utf32(d.text_id);  // [port] a missing id shows the id
         info_.show_tutorial({std::move(text)}, d.continue_button);
     }
-    if (story_present_.hint_started()) {  // 6.6: Message for the back of the queue, Urgent for a front insert, Hint for the periodic text
-        const StoryShownHint* sh = story_present_.shown_hint();
+    if (session_ui_.presenter.hint_started()) {  // 6.6: Message for the back of the queue, Urgent for a front insert, Hint for the periodic text
+        const StoryShownHint* sh = session_ui_.presenter.shown_hint();
         const StoryHint::Sound snd = sh ? sh->hint.sound : StoryHint::Sound::Message;
         audio_.faction_sfx(snd == StoryHint::Sound::Urgent ? "SFXEvent_HUD_Advisor_Urgent_Message"
                            : snd == StoryHint::Sound::Hint ? "SFXEvent_HUD_Advisor_Hint"
@@ -168,11 +168,11 @@ void App::story_present_frame() {
                 for (std::u32string& r : game::droid_log_rows(day ? ui::utf16_to_utf32(*day) : std::u32string(U"Day ##0"),
                                                               static_cast<int32_t>(g->galactic_day()), sh->hint.text,
                                                               sep ? ui::utf16_to_utf32(*sep) : std::u32string(U"________")))
-                    droid_rows_.push_back(std::move(r));
+                    session_ui_.droid_rows.push_back(std::move(r));
                 // mcx4 t14 (P4_SIM_SYSTEMS §2.7.2): "Day N" in Droid_Date_Color, the text in the line's colour, the
                 // separator in Droid_Seperator_Color.
                 const StoryColor lc = sh->hint.color;
-                droid_row_colors_.insert(droid_row_colors_.end(), {hud_consts_.droid_date_color, ui::Rgba8{lc.r, lc.g, lc.b, lc.a},
+                session_ui_.droid_row_colors.insert(session_ui_.droid_row_colors.end(), {hud_consts_.droid_date_color, ui::Rgba8{lc.r, lc.g, lc.b, lc.a},
                                                                    hud_consts_.droid_separator_color});
             }
     }
@@ -185,10 +185,10 @@ bool App::light_loop_held() const { return light_loop_ && advisor_movie_.playing
 
 void App::light_loop_step(bool popup) {
     if (light_loop_ && !light_loop_held()) light_loop_ = false;  // stopped elsewhere (session end, benchmark)
-    const bool want = story_present_.hint_up(now_s_) || popup;
+    const bool want = session_ui_.presenter.hint_up(now_s_) || popup;
     if (want && !light_loop_ && !light_loop_failed_ && !advisor_movie_.playing() && !full_movie_.playing() && !story_movie_) {
         std::string err;
-        if (advisor_movie_.open(data_, audio_, "Light_Loop", true, &err)) {
+        if (open_advisor_movie("Light_Loop", true, &err)) {
             light_loop_ = true;
         } else {
             light_loop_failed_ = true;  // once per run: no retry every frame
@@ -205,8 +205,8 @@ void App::light_loop_step(bool popup) {
 // geometry is game::story_text_layout (0x31d750 [H]) from the screen's top-left corner; the cinematic camera (CinematicClass
 // +0x34a: the Lua cinematic camera, the battle cam, the TSW shot) widens the plate and the wrap to the canvas.
 void App::build_story_text(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
-    const auto& lines = story_present_.lines(now_s_);
-    const bool notices = screen() == Screen::Galactic && !screen_text_.empty();
+    const auto& lines = session_ui_.presenter.lines(now_s_);
+    const bool notices = screen() == Screen::Galactic && !session_ui_.screen_text.empty();
     if ((!notices && lines.empty()) || !ui_.fonts) return;
     const StoryTextLook look = story_text_look(ui_.components);
     const int32_t font = ui_.fonts->font(look.font_name, look.font_size, canvas.font_height());
@@ -250,14 +250,14 @@ void App::build_story_text(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
         y -= l.line_step;
     }
     if (notices)
-        ui::add_galactic_screen_text(dl, *ui_.fonts, canvas, screen_text_, {l.left + look.text_offset.x, y}, font, l.wrap_width, l.line_step);
+        ui::add_galactic_screen_text(dl, *ui_.fonts, canvas, session_ui_.screen_text, {l.left + look.text_offset.x, y}, font, l.wrap_width, l.line_step);
 }
 
 // The advisor hint (§6.3): one hint at a time in a plate above the command bar, fading in and out. [port] placement.
 void App::build_story_hint(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
-    const StoryShownHint* sh = story_present_.shown_hint();
+    const StoryShownHint* sh = session_ui_.presenter.shown_hint();
     if (!sh || !ui_.fonts) return;
-    const uint8_t alpha = story_present_.hint_alpha(now_s_);
+    const uint8_t alpha = session_ui_.presenter.hint_alpha(now_s_);
     if (alpha == 0) return;
     const int32_t font = ui_.fonts->font("EmpireAtWar-Medium", 7.0f, canvas.font_height());
     if (font < 0) return;
@@ -411,7 +411,7 @@ void App::story_component_flash(ui::HudDrawList& dl, const ui::HudCanvas& canvas
     ui::HudButtons& buttons = gal ? ui_.galactic_hud.buttons() : ui_.tactical_hud.buttons();
     const ui::HudLayout& layout = gal ? ui_.galactic_hud.layout() : ui_.tactical_hud.layout();
     std::set<int32_t> active;
-    for (const StoryComponentFlash& f : story_present_.flashes()) {
+    for (const StoryComponentFlash& f : session_ui_.presenter.flashes()) {
         if (now_s_ < f.start || now_s_ >= f.until) continue;  // this entry's window (DUAL_FLASH steps start later)
         const int32_t idx = ui_.components.find(f.component);
         if (idx < 0) continue;
@@ -437,7 +437,7 @@ void App::build_story_pointers(ui::HudDrawList& dl, const ui::HudCanvas& canvas)
     const ui::HudLayout& layout = gal ? ui_.galactic_hud.layout() : ui_.tactical_hud.layout();
     const ui::HudButtons& buttons = gal ? ui_.galactic_hud.buttons() : ui_.tactical_hud.buttons();
     // Arrow slots (§3.2): one arrow per slot at its target.
-    for (const StoryArrow& a : story_present_.arrows()) {
+    for (const StoryArrow& a : session_ui_.presenter.arrows()) {
         if (!a.has_pointer) continue;
         ui::Vec2f at;
         bool ok = false;
@@ -487,20 +487,20 @@ void App::build_story_pointers(ui::HudDrawList& dl, const ui::HudCanvas& canvas)
         if (ok) draw_arrow(dl, at, now_s_);
     }
     // Numeric 2D pointers (HIGHLIGHT_OBJECT P3, FLASH_TERRAIN): at an object type's first instance or a world position.
-    for (const StoryPointer& pt : story_present_.pointers()) {
+    for (const StoryPointer& pt : session_ui_.presenter.pointers()) {
         ui::Vec3 p{pt.x, pt.y, pt.z};
         ui::Vec2f at;
         if ((pt.terrain || story_type_position(pt.object_type, p)) && story_project(canvas, p.x, p.y, p.z, at)) draw_arrow(dl, at, now_s_, 0.8f);
     }
     // Object highlights: the reward's by type (first instance) and Lua Highlight / Highlight_Small by object id.
-    for (const StoryHighlight& hl : story_present_.highlights()) {
+    for (const StoryHighlight& hl : session_ui_.presenter.highlights()) {
         ui::Vec3 p;
         ui::Vec2f at;
         const bool found = hl.object != 0 ? story_object_position(hl.object, p) : story_type_position(hl.type_name, p);
         if (found && story_project(canvas, p.x, p.y, p.z + hl.z_offset, at))
             draw_highlight(dl, at, hl.small ? 14.0f : 26.0f, now_s_, kHighlightColor);
     }
-    for (const StoryObjectFlash& f : story_present_.object_flashes()) {  // FLASH_OBJECT / FLASH_PLANET: the object's colour flash
+    for (const StoryObjectFlash& f : session_ui_.presenter.object_flashes()) {  // FLASH_OBJECT / FLASH_PLANET: the object's colour flash
         if (now_s_ >= f.until || now_s_ < f.start) continue;  // a held DUAL_FLASH step starts later
         ui::Vec3 p;
         ui::Vec2f at;
@@ -534,7 +534,7 @@ void App::build_story_pointers(ui::HudDrawList& dl, const ui::HudCanvas& canvas)
 // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameConstants.Win_Lose_Message_Font", 0x365150): the banner text centred horizontally,
 // its top at 0.4 of the screen height, in Win_Lose_Message_Font at Win_Lose_Message_Font_Size.
 void App::build_win_banner(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
-    if (screen() != Screen::Battle || win_banner_.empty() || !ui_.fonts) return;
+    if (screen() != Screen::Battle || session_ui_.battle.win_banner.empty() || !ui_.fonts) return;
     // ledger: consumes GameConstants.Win_Lose_Message_Font
     // ledger: consumes GameConstants.Win_Lose_Message_Font_Size
     const int32_t font = ui_.fonts->font(hud_consts_.win_lose_font, hud_consts_.win_lose_font_size, canvas.font_height());
@@ -543,11 +543,11 @@ void App::build_win_banner(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     st.font = font;
     st.outline = true;
     st.align = ui::TextAlign::Center;
-    st.color = win_banner_color_;
+    st.color = session_ui_.battle.win_banner_color;
     const float width = canvas.width;
     // MCX4_PRES_RE_ANSWERS_2 Q2 (0x365150): Y = 0.4 from top of screen is the banner's top edge, horizontally centred.
     const ui::Vec2f anchor = canvas.fraction_to_canvas(0.5f, 0.4f);
-    ui::add_text_block(dl, kTextLayer, ui::HudList::Text, *ui_.fonts, canvas, win_banner_, anchor, width, st);
+    ui::add_text_block(dl, kTextLayer, ui::HudList::Text, *ui_.fonts, canvas, session_ui_.battle.win_banner, anchor, width, st);
 }
 
 // mcx4 t14 (MCX4_PRES_RE_ANSWERS_2 Q1): the countdown column, outlined text in the Game_Play_UI_Countdown font with its
@@ -622,12 +622,12 @@ void App::build_story_overlay(ui::HudDrawList& dl, const ui::HudCanvas& canvas) 
 // input handling (appended to the routed pointer events).
 void App::story_forced_clicks() {
     if (screen() != Screen::Galactic && screen() != Screen::Battle) {
-        (void)story_present_.take_forced_clicks();
+        (void)session_ui_.presenter.take_forced_clicks();
         return;
     }
     const bool gal = screen() == Screen::Galactic;
     const ui::HudLayout& layout = gal ? ui_.galactic_hud.layout() : ui_.tactical_hud.layout();
-    for (const std::string& name : story_present_.take_forced_clicks()) {
+    for (const std::string& name : session_ui_.presenter.take_forced_clicks()) {
         const int32_t idx = ui_.components.find(name);
         if (idx < 0) continue;
         const ui::ComponentPlacement& pl = layout.placement(static_cast<uint32_t>(idx));

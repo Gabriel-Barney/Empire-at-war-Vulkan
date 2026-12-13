@@ -33,6 +33,9 @@
 #include <vector>
 
 #include "alamo/core/ascii.hpp"
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+#include "alamo/game/presentation_lifetime.hpp"
+#endif
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/host_fs.hpp"
@@ -399,11 +402,35 @@ void presentation_merge_test(const game::GameData& data, const game::SessionSpec
     CHECK(b.events.size() == want.size() && std::equal(b.events.begin(), b.events.end(), want.begin(), same));
 }
 
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+void test_presentation_lifetime() {
+    game::SessionPresentation campaign;
+    auto& battle = campaign.battle;
+    campaign.presenter.on_reward("LOCK_CONTROLS", {"1"}, 0.0, 0);
+    CHECK(campaign.presenter.controls_locked());
+    campaign.selected_planet = 9;
+    battle.intro_movie_line = "INTRO";
+    battle.hover_ship = 7;
+    battle.hp_flash.emplace(7, 1.0);
+    battle.wing_last = 3;
+    battle.interface_hidden = true;
+    campaign.end_battle();
+    CHECK(battle.hover_ship == 0 && battle.hp_flash.empty());
+    CHECK(battle.wing_last == -1 && !battle.interface_hidden);
+    CHECK(battle.intro_movie_line.empty());
+    CHECK(campaign.selected_planet == 9);
+    CHECK(campaign.presenter.controls_locked());
+    campaign.end_session();
+    CHECK(!campaign.presenter.controls_locked());
+    CHECK(campaign.selected_planet == 0);
+}
+#endif
+
 bool live_run(const game::GameData& data, const game::SessionSpec& spec, commands::CommandRecording& rec, RunResult& out) {
     jobs::JobSystem js(jobs::JobSystemConfig{2});
     game::GameSession s(data, js, spec);
     std::vector<std::string> diag;
-    CHECK(s.start(&diag, nullptr, &rec));
+    CHECK(game::enter_game_session(s, rec, nullptr, {}, diag));
     for (const std::string& d : diag) std::printf("  diag: %s\n", d.c_str());
     if (!s.started()) return false;
     home_base_setup(s);
@@ -4063,6 +4090,10 @@ void save_load_test(const game::GameData& data, game::SessionSpec spec) {
     {
         game::GameSession b(data, js, back);
         CHECK(b.start_from_save(f, &err, &rec));
+        commands::CommandRecording replayed;
+        std::vector<std::string> entry_diag;
+        CHECK(game::enter_game_session(b, replayed, &rec, {}, entry_diag));
+        CHECK(replayed.to_bytes() == rec.to_bytes());
         if (!err.empty()) std::printf("  load: %s\n", err.c_str());
         CHECK(b.loaded() && b.host().frame() == save_tick && b.load_report().ok());
         for (uint64_t i = 0; i < after; ++i) b.tick();
@@ -4076,7 +4107,9 @@ void save_load_test(const game::GameData& data, game::SessionSpec spec) {
     {
         game::GameSession c(data, js, back);
         commands::CommandRecording rc;
-        CHECK(c.start_from_save(f, &err, nullptr, &rc));
+        CHECK(c.start_from_save(f, &err));
+        std::vector<std::string> entry_diag;
+        CHECK(game::enter_game_session(c, rc, nullptr, {}, entry_diag));
         CHECK(c.loaded() && c.save_blocker().empty());
         CHECK(c.check_save().empty());  // the loaded session saves again
         c.tick();
@@ -5017,6 +5050,9 @@ static void different_data_save_test(const std::string& data_dir, game::SessionS
 }
 
 int main() {
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    test_presentation_lifetime();
+#endif
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     radar_feed_test();
 #endif

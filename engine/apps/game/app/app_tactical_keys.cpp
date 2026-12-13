@@ -22,15 +22,15 @@ bool App::reinforce_available(objects::ObjectId galactic_id) const {
 // faction +0x2250) and flashes b_reinforcement; a list entry then starts its drop pick (BeginReinforcement). [port] The
 // open gates: a battle, controls not story-locked, and no drop point being picked (0x3400b0: nothing held [M]).
 void App::toggle_reinforcement_list() {
-    const bool allowed = battle() != nullptr && !story_controls_locked() && !targeting_.picks().is(game::WorldPick::Reinforcement);
+    const bool allowed = battle() != nullptr && !story_controls_locked() && !session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement);
     if (ui_.tactical_hud.toggle_reinforce_list(allowed) != ui::TacticalHud::ReinforceListToggle::Opened) return;
     audio_.faction_sfx("Reinforcements_Selection_SFXEvent");  // ledger: consumes Faction.Reinforcements_Selection_SFXEvent
-    story_present_.flash_component("b_reinforcement", hud_consts_.cb_flash_count, now_s_);
+    session_ui_.presenter.flash_component("b_reinforcement", hud_consts_.cb_flash_count, now_s_);
 }
 
 bool App::cancel_picks() {
     game::WorldPick p = game::WorldPick::None;
-    take_targeting(targeting_.escape(&p));  // a bombing run / bombardment plays its cancel
+    take_targeting(session_ui_.battle.targeting.escape(&p));  // a bombing run / bombardment plays its cancel
     return p != game::WorldPick::None;
 }
 
@@ -51,7 +51,7 @@ void App::select_cycle(int32_t step) {
     std::sort(mine.begin(), mine.end(), [](const auto* x, const auto* y) { return x->id < y->id; });
     std::vector<uint32_t> ids;
     for (const render::SnapshotObject* o : mine) ids.push_back(static_cast<uint32_t>(o->id));
-    const ui::UnitCyclePick pick = ui::unit_cycle(orders_.selection(), ids, step);
+    const ui::UnitCyclePick pick = ui::unit_cycle(session_ui_.orders.selection(), ids, step);
     if (pick.id == 0) return;
     submit(commands::ev::select({pick.id}));
     if (!pick.move_camera) return;
@@ -60,7 +60,7 @@ void App::select_cycle(int32_t step) {
 }
 
 // SelectLike (#461, 0x63f00 -> 0x3a690(type, 1) [H]; ui::select_like): the type of the local player's object under the
-// cursor (hover_ship_, the HUD's hovered unit: no props, nothing over the HUD); every own object of that type on screen
+// cursor (session_ui_.battle.hover_ship, the HUD's hovered unit: no props, nothing over the HUD); every own object of that type on screen
 // is appended to the selection. No own object under the cursor: nothing happens.
 void App::select_like() {
     if (!bview_.active()) return;
@@ -70,14 +70,14 @@ void App::select_like() {
     std::vector<ui::SelectableObject> visible;
     for (const render::SnapshotObject& o : bview_.frame().objects) {
         if (o.owner != local_player()) continue;
-        if (hover_ship_ != 0 && static_cast<uint32_t>(o.id) == hover_ship_) type = static_cast<uint32_t>(o.type);
+        if (session_ui_.battle.hover_ship != 0 && static_cast<uint32_t>(o.id) == session_ui_.battle.hover_ship) type = static_cast<uint32_t>(o.type);
         float sx = 0.0f, sy = 0.0f;
         if (!ui::project(view, {o.position.x, o.position.y, o.position.z}, sx, sy)) continue;
         if (sx < 0.0f || sy < 0.0f || sx >= static_cast<float>(w) || sy >= static_cast<float>(h)) continue;
         visible.push_back({static_cast<uint32_t>(o.id), static_cast<uint32_t>(o.type)});
     }
-    const std::vector<uint32_t> ids = ui::select_like(orders_.selection(), type, visible, ui::OrderTranslator::kMaxSelect);
-    if (ids.size() > orders_.selection().size()) submit(commands::ev::select(ids));
+    const std::vector<uint32_t> ids = ui::select_like(session_ui_.orders.selection(), type, visible, ui::OrderTranslator::kMaxSelect);
+    if (ids.size() > session_ui_.orders.selection().size()) submit(commands::ev::select(ids));
 }
 
 // A wing button / F2 / F3: select the wing (`add`: the selection plus the wing); a second press of the same wing within
@@ -85,13 +85,13 @@ void App::select_like() {
 void App::select_wing(size_t wing, bool add, bool centre_only) {
     if (screen() != Screen::Battle || !bview_.active() || wing >= hud_feed_.wings().size() || hud_feed_.wings()[wing].ids.empty()) return;
     const std::vector<uint32_t>& members = hud_feed_.wings()[wing].ids;
-    const bool again = wing_last_ == static_cast<int32_t>(wing) && now_s_ - wing_last_s_ <= 0.4;
-    wing_last_ = static_cast<int32_t>(wing);
-    wing_last_s_ = now_s_;
+    const bool again = session_ui_.battle.wing_last == static_cast<int32_t>(wing) && now_s_ - session_ui_.battle.wing_last_s <= 0.4;
+    session_ui_.battle.wing_last = static_cast<int32_t>(wing);
+    session_ui_.battle.wing_last_s = now_s_;
     if (!centre_only) {
         std::vector<uint32_t> ids = members;
         if (add) {
-            const std::vector<uint32_t> sel = orders_.selection();
+            const std::vector<uint32_t> sel = session_ui_.orders.selection();
             ids.insert(ids.end(), sel.begin(), sel.end());
             std::sort(ids.begin(), ids.end());
             ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
@@ -159,8 +159,8 @@ void App::tactical_hotkeys(const std::vector<ui::HotkeyEvent>& hk, std::vector<c
             case hk_::kQuickSave:
             case hk_::kQuickLoad:
             case hk_::kScreenshot: interface_hotkey(e.slot); break;
-            case hk_::kAttack: orders_.toggle_move_toggle(ui::MoveToggle::Attack); break;  // #430: a toggle, no button test
-            case hk_::kMove: orders_.toggle_move_toggle(ui::MoveToggle::Move); break;
+            case hk_::kAttack: session_ui_.orders.toggle_move_toggle(ui::MoveToggle::Attack); break;  // #430: a toggle, no button test
+            case hk_::kMove: session_ui_.orders.toggle_move_toggle(ui::MoveToggle::Move); break;
             case hk_::kSelectLike: select_like(); break;
             case hk_::kNextUnit: select_cycle(1); break;
             case hk_::kPrevUnit: select_cycle(-1); break;
@@ -173,16 +173,16 @@ void App::tactical_hotkeys(const std::vector<ui::HotkeyEvent>& hk, std::vector<c
                 if (bview_.active() && bview_.camera().tactical360()) {
                     if (bview_.camera().following()) {
                         bview_.camera().stop_follow();
-                        follow_ids_.clear();
+                        session_ui_.battle.follow_ids.clear();
                     } else {
                         focus_selection(false);  // smooth pan-to-release follow without distance re-frame
                     }
                 } else {
-                    tether_id_ = ui::tether_toggle(tether_id_, orders_.selection());
+                    session_ui_.battle.tether_id = ui::tether_toggle(session_ui_.battle.tether_id, session_ui_.orders.selection());
                 }
                 break;
             // MovieMode (on key up) and CinematicView: the battle cam (battle_cam_input, #462).
-            case hk_::kToggleInterface: interface_hidden_ = !interface_hidden_; break;
+            case hk_::kToggleInterface: session_ui_.battle.interface_hidden = !session_ui_.battle.interface_hidden; break;
             case hk_::kHolocron: objectives_hidden_ = !objectives_hidden_; break;  // [port] the battle's holocron = the objectives box
             // Taunts, chat, give credits, player list: multiplayer / not traced - no action (legacy docs/PHASE4.md).
             default: break;
