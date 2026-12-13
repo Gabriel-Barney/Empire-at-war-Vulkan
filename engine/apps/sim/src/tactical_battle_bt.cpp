@@ -2690,7 +2690,7 @@ void TacticalBattle::bt_fleet_arrival(TacticalMode& mode, SimRng& rng, const std
         if (has_rec(u.id, 0xFFFFFFFFu)) return;
         ArrivalRec r;
         r.id = u.id;
-        r.timer = kArrivalState5;
+        r.timer = ArrivalRec::kState5;
         r.composes = ship && u.container == 0xFFFFFFFFu;
         arrivals_.push_back(r);
         ++stats_.fleet_arrivals;
@@ -2738,8 +2738,6 @@ void TacticalBattle::arrival_service(TacticalMode& mode, SimRng& rng) {
     if (arrivals_.empty()) return;
     const objects::ObjectStore& st = mode.primary();
     const bool held = arrival_held();
-    constexpr float kF = 0.5f;
-    const int32_t steps = 5 * static_cast<int32_t>(4.0f * kF);
     std::vector<ArrivalRec> keep;
     keep.reserve(arrivals_.size());
     std::vector<objects::ObjectId> one;
@@ -2755,20 +2753,12 @@ void TacticalBattle::arrival_service(TacticalMode& mode, SimRng& rng) {
             if (r.reinforce >= 0) finished.push_back(static_cast<uint32_t>(r.reinforce));
             continue;
         }
-        if (r.timer == kArrivalState5) {  // 0x627590: the start point, then state 4
-            arrival_start(mode, r);
-            r.timer = kArrivalState4;
+        const auto step = r.advance(held, [&] { return rng.range_int(1, 4); }, [&] { arrival_start(mode, r); });
+        if (step == ArrivalRec::Step::Wait) {
             keep.push_back(r);
             continue;
         }
-        // 0x626c80: state 4's first frame draws the timer, then the frame goes on as any other (hold, + 1, motion).
-        if (r.timer == kArrivalState4) r.timer = std::clamp(rng.range_int(1, 4) + steps, 0, 24);
-        if (!r.started) arrival_start(mode, r);  // a record from an older state: start where it is
-        if (held) {
-            keep.push_back(r);
-            continue;
-        }
-        if (++r.timer > 149) {
+        if (step == ArrivalRec::Step::Finish) {
             // 0x624dc0: on the target, shown, invulnerability cleared, then the new coordinator.
             if (r.hide35 && combat_ && combat_->has_unit(r.id)) combat_->set_flag(r.id, tc::kUnitInvulnerable, false);
             (void)teleport(mode, r.id, r.target, st.facing(u->h));
@@ -2852,7 +2842,7 @@ void TacticalBattle::space_reinforce_arrivals(TacticalMode& mode, size_t first, 
         r.composes = ship && u.container == 0xFFFFFFFFu;
         r.reinforce = static_cast<int32_t>(participant);
         r.hide35 = ship;  // vf82(1) +0x2b2 (SimpleSpace); a fighter's 0x6269f0 has no such branch
-        arrival_start(mode, r);  // vf82(1): at once
+        r.start([&] { arrival_start(mode, r); });  // vf82(1): at once
         arrivals_.push_back(r);
         any = true;
     }
@@ -2901,7 +2891,6 @@ float TacticalBattle::hyperspace_in_distance() { return hyperspace_in_table().di
 // #1171 (vf82(1) 0x6251d0 / state 5 0x627590, vf 0x2a0 0x42c1c0 [H]): target = where the ship is, dir = (1, 0, 0) turned
 // by its yaw, the ship moved to target - D dir.
 void TacticalBattle::arrival_start(TacticalMode& mode, ArrivalRec& r) {
-    r.started = true;
     const objects::ObjectStore& st = mode.primary();
     const Unit* u = unit_by_id(r.id);
     if (!u || !st.alive(u->h)) return;

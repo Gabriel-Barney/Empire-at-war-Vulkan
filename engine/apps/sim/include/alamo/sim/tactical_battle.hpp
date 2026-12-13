@@ -75,6 +75,7 @@
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/objects/type_tags.hpp"  // buildable_list_tag
+#include "alamo/sim/reinforcement.hpp"
 #include "alamo/sim/battle_catalog.hpp"
 #include "alamo/sim/battle_presentation.hpp"
 #include "alamo/sim/battle_hangar_glue.hpp"  // #822
@@ -286,53 +287,6 @@ struct MapLoadStats {
     bool starbase_picked = false;   // the starbase type came from the DUMMY_STAR_BASE pick (0x407b60)
 };
 
-// ---- a1g t04 follow-up: land company drop layout and validity (TACTICAL_GAPS §4.2.1: 0x3b6170, 0x5abc00, 0x40f970) ----
-// One layout serves the AI drop check (BattleAi::land_drop_ok) and the reserve deploy (order_reinforce), so they agree.
-struct LandDropShape {
-    std::vector<uint32_t> members;  // Company_Units member types in list order, one per spawned member; a member without a land
-                                    // model that names a Unique_Ground_Unit (+0x1b60) is replaced by it (§4.2.2 item 2)
-    std::vector<float> hx, hy;      // each member's half extents (0x371be0)
-    bool create_team = false;       // the FIRST ORIGINAL member's Create_Team (+0x67): infantry teams, else one vehicle grid
-    uint32_t squad = 10;            // the company's Max_Squad_Size (+0x1e44)
-    bool container_locomotor = false;  // Create_Team_Type has LAND_TEAM_CONTAINER_LOCOMOTOR in its LandBehavior (+0x718)
-    float formation_spacing = 0.0f;    // the first (substituted) member's FormationSpacing (+0x16d4)
-};
-struct LandDropSlot {
-    uint32_t type = 0;
-    float x = 0.0f, y = 0.0f;    // world position
-    float hx = 0.0f, hy = 0.0f;  // the member's half extents
-    float yaw_deg = 0.0f;        // the slot box's axis: yaw of the drop point -> slot (0x20acd0)
-};
-struct LandDropLayout {
-    std::vector<LandDropSlot> slots;
-    // the unload exit targets (0x643130, world): per team its grid offset (Create_Team companies), else per member
-    // its slot. One entry per unload step.
-    std::vector<float> group_x, group_y;
-    float half_x = 0.0f, half_y = 0.0f;  // broad-phase formation box half extents (world, along the drop yaw)
-    bool ok = false;                     // false: no member, or a degenerate grid (b = 0)
-};
-// The slots of `shape` dropped at (px, py) with the layout turned by `yaw_deg` (the player's entry facing): the member
-// grid (0x40f970) for vehicles; for Create_Team companies teams of min(Max_Squad_Size, n) laid out by 0x5abc00 (or
-// 0x40f970), the teams on a 0x40f970 grid from `team_factor` x the team bounds, each team turned to face its offset. All
-// float. The drop validity (0x3b6170) uses 2.5; the landing object's unload offsets (0x643130, A1_READINGS §35.2) 3.0.
-LandDropLayout land_drop_layout(const LandDropShape& shape, float px, float py, float yaw_deg, float team_factor = 2.5f);
-// 2-D oriented boxes (centre, half extents, yaw in degrees); true when they overlap (separating-axis test, touching
-// boxes do not overlap).
-struct DropBox {
-    float cx = 0.0f, cy = 0.0f, hx = 0.0f, hy = 0.0f, yaw_deg = 0.0f;
-};
-bool drop_boxes_overlap(const DropBox& a, const DropBox& b);
-// The reinforcement radii of one slot (TACTICAL_GAPS §4.2.1 test 4, check-radius drops): with Use_Reinforcement_Points
-// some allied object with Reinforcement_Enabling_Radius R > 0 lies within d <= R; no non-allied object with
-// Reinforcement_Prevention_Radius P > 0 lies within d < P, except a POWERED one whose owner has no base power.
-struct LandDropRadiusObject {
-    float x = 0.0f, y = 0.0f;
-    bool allied = false;
-    float enabling = 0.0f, prevention = 0.0f;
-    bool powered = false;           // the object has the POWERED behaviour
-    bool owner_base_power = false;  // its owner's base-power list is non-empty (TACTICAL_GAPS §7.3)
-};
-bool land_drop_radius_ok(float x, float y, std::span<const LandDropRadiusObject> objects, bool use_reinforcement_points);
 // The drop shape of a company type (its Company_Units in list order, or the type itself) and the half extents 0x371be0
 // of a type with the land model (TACTICAL_COMBAT §5.4.6 item 1): Custom_Hard_X/YExtent x Scale_Factor when both
 // are > 0; else no Land_Model_Name -> (0, 0); else per axis the hard extent when > 0, else the |collision-bound half x /
@@ -992,10 +946,6 @@ public:
     // planet restricts), QueueFull (#1168: no room, land or space - reinforce_gate). reinforce_point_ok: the drop point test of a human Reinforce at (x, y)
     // (land: land_drop_valid with movers counted and Use_Reinforcement_Points; space: fog_reinforce_point_ok).
     commands::RejectReason reinforce_block(int32_t player, objects::ObjectId galactic_id) const;
-    // #1168 (AI_GALACTIC_3 §3.3 [H], room test 0x2b03e0): room for a type of population `pop` = no cap (< 0) or
-    // (int)(pop + 0.5) <= cap - max(used, 0), `used` the rounded count (population_used). The one room rule of the HUD
-    // read, the Reinforce command, the stand-in deploy and BattleAi's Reinforce validation.
-    static bool reinforce_room(float pop, float used, float cap);
     // #1168 (TACTICAL_GAPS §4.2.2 item 5, ReinforceEvent Execute 0x403cb0): may participant `part` (an undeployed reserve of
     // `player`) come in now? InvalidUnit (not one), NotAllowed (DISABLE_REINFORCEMENTS, finished, no movement, its side
     // retreating; #1176 not the hyperspace hold), QueueFull (no room: reinforce_room against population_used and the cap - on land
@@ -2015,25 +1965,7 @@ public:
     // (no copy) in the vectors' order: participants and containers in creation order, units ascending object id;
     // Unit::participant indexes participants(), Unit::container containers(). A span is valid until the battle next adds
     // a participant, unit or container (a tick, a spawn, a reinforcement).
-    struct Participant {
-        objects::ObjectHandle galactic;
-        objects::ObjectId galactic_id = objects::kNoObjectId;
-        int32_t owner = -1;
-        uint32_t type = 0;
-        uint8_t side = 0;  // 0 defender, 1 attacker
-        bool reserve = false, starbase = false, structure = false, deployed = false;
-        bool built = false;  // battle host: a pad UC / constructed object (no galactic counterpart)
-        uint32_t script_block = 0;  // #1174: the Reinforce_Unit block (ObjectBridge reinforcement id) that brought it in; 0 none
-        float pop = 0.0f, power = 0.0f;
-        uint32_t spawned = 0, alive = 0;
-        // --- map placement (REMAINING_GAPS §3; tactical_battle_bt.cpp "map load" / "post-load placement") ---
-        bool map = false;    // a map-placed object (no galactic counterpart)
-        bool third = false;  // owned by neither the attacker nor the defender: not counted for victory / side power
-        bool unplaced = false;  // §3.2 step 4: a structure with no free marker is not spawned
-        int32_t other_type = -1;  // §3.2 step 3: Place_Other_Type_At_Every_Specific_Marker_Position (one per spot)
-        bool escort = false;  // a Space_Escort_Unit_Types object of a start unit (built, deployed with its side) [not saved: setup only]
-        std::vector<std::pair<Vec3, Vec3>> spots;  // marker positions / facings (starbase, structures, step 3 types)
-    };
+    using Participant = BattleParticipant;
     // #1168 / a1i t05 (A1_READINGS §35.4 item 3): a campaign land battle refuses (silently) a reserve whose type stays in its
     // transport during ground battles or one the battle planet restricts; false in space and skirmish.
     bool reinforce_type_refused(const Participant& p) const;
@@ -2144,23 +2076,7 @@ private:
     std::vector<Vec3> drop_face_;  // per member (deploy's member index), the landing unload facing (transient)
     // a1i t04 (A1_READINGS §35.2): one landing object (TransportDataPack fields in brackets).
 public:  // #817 BattleAi host interface
-    struct Landing {
-        objects::ObjectId id = objects::kNoObjectId;
-        objects::ObjectHandle h;
-        uint32_t participant = 0;
-        uint8_t state = 4;               // [+0x50] 4 waiting (hidden), 1 landing, 2 unloading, 3 taking off
-        bool timed = false;              // BattleConfig::landing_unload_timed at the order
-        uint32_t timer_start = 0, timer_len = 0;  // [+0x60 / +0x64] frames
-        uint32_t unloaded = 0;           // [+0x68] members spawned
-        uint32_t next_offset = 0;        // [+0x90]
-        uint32_t remove_frame = 0;       // untimed: the take-off frame
-        // the Land (state 1) / Takeoff (state 3) clip at 1.15: the frame it started, its frame count (0: the
-        // model has no such clip - [port] the state passes at once) and its sim rate (fps / 30 x 1.15).
-        uint32_t anim_start = 0, anim_count = 0;
-        float anim_rate = 0.0f;
-        std::vector<Vec3> targets;       // [+0x78] exit targets (world), one per step
-        std::vector<objects::ObjectId> units;  // [+0xa8] unloaded units (locked while unloading)
-    };
+    using Landing = ReinforcementLanding;
 private:
     // The land landing object of a Company_Transport_Unit company (id kNoObjectId: none).
     Landing spawn_landing(TacticalMode& mode, const Participant& p, float x, float y);
@@ -3620,8 +3536,8 @@ private:
     tactical::movement::fleet::HalfBox fleet_box(uint32_t type) const;            // cull-box half extents [M: model bounds]
     std::vector<tactical::movement::V2> fleet_offsets(uint32_t type) const;       // Squadron_Offsets (x, y)
     // The start fleet's hyperspace arrival (§1.9, L1_S4_REMAINING §3.4 "Hyperspace in"; #1171 docs/re/HYPERSPACE_IN.md
-    // [H]). Unit record (container = none): timer kArrivalState5 (the vf82 call; the first service 0x627590 sets the start
-    // and turns it to state 4), kArrivalState4 (state 4's first frame: timer := clamp(int(1, 4) + 5 trunc(4 f), 0, 24), one
+    // [H]). Unit record (container = none): timer ArrivalRec::kState5 (the vf82 call; the first service 0x627590 sets the start
+    // and turns it to state 4), ArrivalRec::kState4 (state 4's first frame: timer := clamp(int(1, 4) + 5 trunc(4 f), 0, 24), one
     // synced draw, then the frame's + 1), then += 1 per frame unless the hyperspace hold is on; > 149: the finish. The start
     // puts the ship at target - D dir (D = hyperspace_in_distance(), dir its facing in xy); each frame from 25 adds
     // dir x hyperspace_in_speed(timer); the finish puts it on the target. arrival_hidden: the model hide switch. `composes`: a ship outside a team (its finish
@@ -3629,22 +3545,7 @@ private:
     // Container record: the TEAM container's lock (taken by the placement's vf82 0x62f800), released once none of its
     // members' records is left (0x630390: a new coordinator - one composition). Ascending id per kind.
 public:  // #817 BattleAi host interface
-    struct ArrivalRec {
-        objects::ObjectId id = objects::kNoObjectId;
-        uint32_t container = 0xFFFFFFFFu;  // containers_ index of a container record
-        int32_t timer = 0;
-        bool composes = false;
-        // aitac t05 (AI_TACTICAL §7.4.1): a space reinforcement's arrival (0x2bf2d0 -> vf82(1): state 4 from timer 0, no
-        // draw); at its end the participant's units are reported as one LandingUnload (the AI's signal 0x19). -1: the start
-        // fleet's arrival.
-        int32_t reinforce = -1;  // participants_ index
-        // #1171 (0x6251d0 / 0x627590): the spot the ship arrives at (+0x2c) and its unit direction (+0x14); `started`
-        // once the ship was moved to its start point. Saved (battle state version 33).
-        Vec3 target{};
-        Vec3 dir{};
-        bool started = false;
-        bool hide35 = false;  // a reinforcing ship (vf82(1), +0x2b2): hidden to frame 35, not by the 7000 test
-    };
+    using ArrivalRec = ReinforcementArrival;
     // #1171 (docs/re/HYPERSPACE_IN.md, 0x49b680 [H]): the state-4 speed per frame (0 below 25 and past 149) and its sum D,
     // the distance a ship starts behind its spot (10803.76).
     static float hyperspace_in_speed(int32_t timer);
@@ -3658,7 +3559,6 @@ public:  // #817 BattleAi host interface
     // 1 <= timer < 120 (a held reinforcement at 0 has not suspended yet).
     bool arrival_reveal_suspended(objects::ObjectId id) const;
 private:
-    static constexpr int32_t kArrivalState5 = -2, kArrivalState4 = -1;
     std::vector<ArrivalRec> arrivals_;  // saved (battle state version 11)
     void arrival_service(TacticalMode& mode, SimRng& rng);  // tick: after the L1 motion services, before step 10
     void space_reinforce_arrivals(TacticalMode& mode, size_t first, uint32_t participant);  // units_[first..] start the arrival

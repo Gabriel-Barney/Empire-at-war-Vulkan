@@ -962,8 +962,7 @@ Vec3 TacticalBattle::snap_passable(Vec3 p, uint32_t mask, bool always) const {
 void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32_t member_first, uint32_t member_count) {
     Participant& P = parts_[pi];
     const bool range = member_first != 0 || member_count != 0xFFFFFFFFu;  // one landing unload step
-    if (P.deployed && !range) return;
-    P.deployed = true;
+    if (!P.begin_deploy(range)) return;
     const objects::GameObjectTypes& types = catalog_->types();
     const uint8_t side = P.side;
     const bool team = !rules_->type(P.type).members.empty();
@@ -1325,7 +1324,7 @@ void TacticalBattle::reinforce(TacticalMode& mode, SimRng& rng, bool force_empty
         bool first = true;
         for (uint32_t i = 0; i < parts_.size(); ++i) {
             Participant& p = parts_[i];
-            if (p.side != side || !p.reserve || p.deployed) continue;
+            if (p.side != side || !p.in_reserve()) continue;
             // P host: a human player's reserves deploy by Reinforce commands only. #1170 (docs/DECISIONS.md "The empty-side
             // auto-deploy is the stand-in's"): an empty human side gets nothing either; retail reserves never count for
             // victory 0xb (BATTLE_TRANSITIONS §3.1a item 1 [H]), so that side loses unless it calls them in.

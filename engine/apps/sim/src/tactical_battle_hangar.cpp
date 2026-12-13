@@ -135,7 +135,7 @@ public:
     uint32_t participants(int32_t player, uint32_t type) const override {
         uint32_t n = 0;
         for (const TacticalBattle::Participant& q : b_->parts_)
-            if (q.owner == player && q.type == type && ((q.reserve && !q.deployed) || (q.deployed && q.alive > 0))) ++n;
+            if (q.owner == player && q.type == type && (q.in_reserve() || (q.deployed && q.alive > 0))) ++n;
         return n;
     }
     bool production_enabled() const override { return b_->production_enabled(); }
