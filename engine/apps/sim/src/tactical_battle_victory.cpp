@@ -212,8 +212,8 @@ bool TacticalBattle::vm_evaluate(uint8_t type, int32_t player) {
             return side && !vm_blocker(player, false);
         case galactic::kVictoryAllRetreated: {
             // §3.1a item 1: the retreat coordinator finished with a retreating player R != E that is an enemy of E.
-            if (!side || !retreat_complete_ || retreat_side_ < 0) return false;
-            const int32_t r = side_player(static_cast<uint8_t>(retreat_side_));
+            if (!side || !retreat_.complete || retreat_.side < 0) return false;
+            const int32_t r = side_player(static_cast<uint8_t>(retreat_.side));
             return r >= 0 && r != player && combat_ && combat_->is_enemy(player, r);
         }
         case galactic::kVictoryEnemyBaseDestroyed: {
@@ -416,7 +416,7 @@ void TacticalBattle::check_victory(TacticalMode& mode) {
         const int32_t w = vm_decl_.player;
         switch (vm_decl_.type) {
             case galactic::kVictoryAllRetreated:
-                finish(w, galactic::kVictoryAllRetreated, retreat_side_ >= 0 ? side_player(static_cast<uint8_t>(retreat_side_)) : galactic::kNoPlayer);
+                finish(w, galactic::kVictoryAllRetreated, retreat_.side >= 0 ? side_player(static_cast<uint8_t>(retreat_.side)) : galactic::kNoPlayer);
                 break;
             case galactic::kVictoryStory:  // §3.1 step 3: R = the loser
                 finish(w, galactic::kVictoryStory, w == req_.info.attacker ? req_.info.defender : req_.info.attacker);

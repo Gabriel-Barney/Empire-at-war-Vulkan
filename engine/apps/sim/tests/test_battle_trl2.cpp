@@ -12,6 +12,7 @@
 //     bunker) dies, its transport and its units retreat.
 #include "battle_test_fixture.hpp"
 #include "alamo/sim/reinforcement.hpp"
+#include "alamo/sim/retreat.hpp"
 #include "tactical_battle_test_access.hpp"
 #include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
@@ -169,6 +170,104 @@ float wrap180(float a) {
     while (a > 180.0f) a -= 360.0f;
     while (a <= -180.0f) a += 360.0f;
     return a;
+}
+
+void test_retreat_rules() {
+    RetreatCountdown countdown;
+    struct Host {
+        RetreatCountdown& state;
+        RetreatObstacle obstacle = RetreatObstacle::None;
+        std::string calls;
+        bool wait = false;
+        float seconds = 1.5f;
+        float retreat_duration(int32_t) const { return seconds; }
+        int32_t retreated_player = -1;
+        RetreatObstacle retreat_obstacle(int32_t) const { return obstacle; }
+        bool cancel_retreat(int32_t player, bool manual) {
+            CHECK(player == 7 && !manual);
+            state.clear();
+            calls += 'C';
+            return true;
+        }
+        bool retreat_flight(uint8_t side, bool starting) {
+            CHECK(side == 1);
+            calls += starting ? 'A' : 'F';
+            if (wait) state.flight.state = 2;
+            return wait;
+        }
+        void remove_retreating(uint8_t side) {
+            CHECK(side == 1);
+            CHECK(!state.complete);
+            CHECK(state.flight.state == 2 || !state.land.empty());
+            calls += 'R';
+        }
+        void vm_retreat_complete(int32_t player) {
+            CHECK(state.complete && state.land.empty() && state.flight.state == 0);
+            retreated_player = player;
+            calls += 'V';
+        }
+    } host{countdown};
+    auto& side = countdown.side;
+    auto& deadline = countdown.deadline;
+    auto& complete = countdown.complete;
+    auto& flight = countdown.flight.state;
+    auto& land = countdown.land;
+    RetreatRules rules{4, 7, 14, 15, false, false};
+    CHECK(rules.gate(host, 8, side).block == 1);
+    CHECK(rules.gate(host, 7, side).block == 2);
+    CHECK(!countdown.start(rules, host, 7));
+    rules.frame = 15;
+    rules.declared = true;
+    CHECK(rules.gate(host, 7, side).block == 1);
+    rules.declared = false;
+    for (const auto& [reason, code] : std::vector<std::pair<RetreatObstacle, int32_t>>{
+             {RetreatObstacle::Interdict, 3}, {RetreatObstacle::Ability, 4}, {RetreatObstacle::Story, 1},
+             {RetreatObstacle::SuperWeapon, 6}}) {
+        host.obstacle = reason;
+        CHECK(rules.gate(host, 7, side).block == 6);
+        CHECK(rules.gate(host, 7, side).refusal == code);
+    }
+    host.obstacle = RetreatObstacle::None;
+    CHECK(countdown.start(rules, host, 7));
+    CHECK(side == 1 && deadline == 60);
+    CHECK(rules.seconds_left(deadline) == 1.5f);
+    CHECK(rules.progress(deadline, host.seconds) == 0.0f);
+    CHECK(rules.gate(host, 4, side).block == 5);
+    CHECK(!rules.cancellable(4, side, complete, flight));
+    CHECK(rules.cancellable(7, side, complete, flight));
+    rules.frame = 59;
+    countdown.advance(rules, host);
+    CHECK(host.calls.empty());
+    rules.frame = 60;
+    CHECK(rules.seconds_left(deadline) == 0.0f && rules.progress(deadline, host.seconds) == 1.0f);
+    host.obstacle = RetreatObstacle::Story;
+    countdown.advance(rules, host);
+    CHECK(host.calls == "C");
+    CHECK(side == -1 && deadline == 0);
+    host.obstacle = RetreatObstacle::None;
+    host.wait = true;
+    host.seconds = 0.0f;
+    CHECK(countdown.start(rules, host, 7));
+    countdown.advance(rules, host);
+    CHECK(host.calls == "CA" && !complete);
+    CHECK(!rules.cancellable(7, side, complete, flight));
+    host.obstacle = RetreatObstacle::Story;
+    host.wait = false;
+    countdown.advance(rules, host);
+    countdown.advance(rules, host);
+    CHECK(complete && flight == 0 && host.calls == "CAFRV" && host.retreated_player == 7);
+
+    // No flight: removal, list clear and victory all happen on the expiry frame.
+    host.calls.clear();
+    host.seconds = 1.5f;
+    host.obstacle = RetreatObstacle::None;
+    side = -1;
+    complete = false;
+    land.push_back(12);
+    CHECK(countdown.start(rules, host, 7));
+    rules.frame = deadline;
+    countdown.advance(rules, host);
+    CHECK(host.calls == "ARV" && complete && land.empty() && host.retreated_player == 7);
 }
 
 // ---- tru2 t02 ----
@@ -1357,6 +1456,7 @@ void test_script_reinforce_new_type() {
 }  // namespace
 
 int main() {
+    test_retreat_rules();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::printf("trl2 t02: land population shares\n");
     test_land_population();

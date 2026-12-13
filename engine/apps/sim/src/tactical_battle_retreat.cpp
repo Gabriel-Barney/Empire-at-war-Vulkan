@@ -1,8 +1,7 @@
-// the space retreat coordinator's jump-out flight (legacy docs/re/TRU1_C_RE.md §2; tactical_battle.hpp "TRU1 t06").
-// Between the retreat countdown's end and complete_retreat (coordinator state 3) the listed units are lined up at the
+// Tactical retreat gates, countdown, removal and the space retreat coordinator's jump-out flight (legacy docs/re/TRU1_C_RE.md §2; tactical_battle.hpp "TRU1 t06").
+// Between the retreat countdown's end and completion (coordinator state 3) the listed units are lined up at the
 // ATTACKER ENTRY POSITION marker and fly off one by one while the retreat cinematic runs. Serial code, no synced draws.
 #include "tactical_battle_internal.hpp"
-#include "alamo/core/frames.hpp"
 
 namespace alamo::sim {
 
@@ -19,16 +18,32 @@ constexpr float kSortDistance = 10000.0f;
 
 }  // namespace
 
+RetreatRules TacticalBattle::retreat_rules() const {
+    return {req_.info.defender, req_.info.attacker, frame_, retreat_allowed_frame_, finished_, vm_declared_};
+}
+
 bool TacticalBattle::retreat_prevented(int32_t player) const {
+    return retreat_obstacle(player) != RetreatObstacle::None;
+}
+
+bool TacticalBattle::ai_retreat_available(int32_t player) const {
+    return retreat_rules().ready(retreat_.side) && !retreat_prevented(player);
+}
+
+RetreatObstacle TacticalBattle::retreat_obstacle(int32_t player) const {
     // cu8 t01 (TACTICAL_GAPS §1.5, BATTLE_TRANSITIONS §3.4 request check): an interdict / Retreat_Prevention entry that
     // targets the player refuses the request (0x282750 space / 0x2825e0 land).
-    if (abilities_ && abilities_->retreat_blocked(player)) return true;
-    if (retreat_off(player)) return true;  // the story's DISABLE_RETREAT
+    if (abilities_) {
+        const int32_t kind = abilities_->retreat_block_kind(player);
+        if (kind == 0) return RetreatObstacle::Interdict;
+        if (kind == 1) return RetreatObstacle::Ability;
+    }
+    if (retreat_off(player)) return RetreatObstacle::Story;  // the story's DISABLE_RETREAT
     // cu8f t07 (legacy docs/re/CU8F_T01_T02_T07_RE.md §3.2): space only, the fallback query 0x2a9ff0 - behaviour 0x2C
     // TACTICAL_SUPER_WEAPON in the requesting player's own object list, no distance or hostility test: a player who owns
     // such an object in the battle (FoC: Death_Star, Death_Star_II) cannot retreat (reason 6). Land has no such query.
     // [port] live (not dead, not retreated) battle units, current owner.
-    if (!space_ || !combat_) return false;
+    if (!space_ || !combat_) return RetreatObstacle::None;
     for (const Unit& u : units_) {
         if (!u.alive || u.retreated || !bt_is_super_weapon(u.type)) continue;
         int32_t owner = -1;
@@ -37,20 +52,21 @@ bool TacticalBattle::retreat_prevented(int32_t player) const {
         } else if (l1_mode_ && l1_mode_->primary().alive(u.h)) {
             owner = l1_mode_->primary().owner(u.h);
         }
-        if (owner == player) return true;
+        if (owner == player) return RetreatObstacle::SuperWeapon;
     }
-    return false;
+    return RetreatObstacle::None;
+}
+
+float TacticalBattle::retreat_duration(int32_t player) const {
+    const uint32_t f = player >= 0 && static_cast<size_t>(player) < galaxy_->players().size()
+                           ? galaxy_->players()[static_cast<size_t>(player)].faction
+                           : galactic::kNoIndex;
+    return space_ ? rules_->faction(f).space_retreat_countdown : rules_->faction(f).land_retreat_countdown;
 }
 
 bool TacticalBattle::request_retreat(int32_t player) {
-    const int32_t side = player == req_.info.defender ? 0 : player == req_.info.attacker ? 1 : -1;
-    if (side < 0 || finished_ || vm_declared_ || frame_ < retreat_allowed_frame_ || retreat_side_ >= 0) return false;
-    if (retreat_prevented(player)) return false;
-    const uint32_t f = static_cast<size_t>(player) < galaxy_->players().size() ? galaxy_->players()[static_cast<size_t>(player)].faction
-                                                                                 : galactic::kNoIndex;
-    const float secs = space_ ? rules_->faction(f).space_retreat_countdown : rules_->faction(f).land_retreat_countdown;
-    retreat_side_ = side;
-    retreat_done_frame_ = frame_ + static_cast<uint32_t>(frames_trunc(secs * 30.0f));
+    if (!retreat_.start(retreat_rules(), *this, player)) return false;
+    const int32_t side = retreat_.side;
     for (const Unit& u : units_)
         if (retreat_side_unit(u, side) && u.alive) combat_->set_flag(u.id, tc::kUnitRetreating, true);
     // #84 (TRL2_A_RE_ANSWERS Q3, land vf8 0x534d90 [H]): the land retreat list is taken now, so units made during the
@@ -58,14 +74,14 @@ bool TacticalBattle::request_retreat(int32_t player) {
     // units (retail: the player's objects with a locomotor plus Stay_In_Transport_During_Ground_Battle objects). Retail
     // also lists the units inside a transport; the port spawns a landing's cargo while it unloads, so the side's landings
     // that have not taken off are listed too, and their units join the list as they unload (landing_service).
-    land_retreat_list_.clear();
+    retreat_.land.clear();
     if (!space_) {
         for (const Unit& u : units_)
             if (retreat_side_unit(u, side) && u.alive && !u.retreated && (u.movable || garrison_.garrisoned(u.id)))
-                land_retreat_list_.push_back(u.id);
+                retreat_.land.push_back(u.id);
         for (const Landing& l : landings_)
             if (l.state != 3 && l.participant < parts_.size() && parts_[l.participant].side == side)
-                land_retreat_list_.push_back(l.id);
+                retreat_.land.push_back(l.id);
     }
     // tru2 t02 (TRU1_C_RE §2.1, TRL2_A_RE_ANSWERS Q4; space vf14 0x533080 -> 0x533220 [H]): every unit of the retreat list
     // (vf8: the player's live movers that are not team members) gets a turn in place to the reverse of the ATTACKER ENTRY
@@ -98,13 +114,12 @@ bool TacticalBattle::retreat_listed(const Unit& u, uint8_t side) const {
 }
 
 bool TacticalBattle::retreat_cancellable(int32_t player) const {
-    return retreat_side_ >= 0 && !retreat_complete_ && rt_.state == 0 && !finished_ &&
-           side_player(static_cast<uint8_t>(retreat_side_)) == player;
+    return retreat_rules().cancellable(player, retreat_.side, retreat_.complete, retreat_.flight.state);
 }
 
 bool TacticalBattle::cancel_retreat(int32_t player, bool by_player) {
     if (!retreat_cancellable(player)) return false;
-    const auto side = static_cast<uint8_t>(retreat_side_);
+    const auto side = static_cast<uint8_t>(retreat_.side);
     RetreatCancel rec;
     rec.player = player;
     rec.by_player = by_player;
@@ -120,57 +135,36 @@ bool TacticalBattle::cancel_retreat(int32_t player, bool by_player) {
     // squadron is not stopped (retail's list holds its container; TEAM_LOCOMOTOR's stop forwarding is untraced), so a
     // Dead_Stop member keeps the start's heading (#88; no battle path enters Dead_Stop yet).
     if (movement_ && !stop.empty()) movement_->stop(stop);
-    retreat_side_ = -1;
-    retreat_done_frame_ = 0;
-    land_retreat_list_.clear();  // #84
+    retreat_.clear();
     records_.retreat_cancels_.push_back(std::move(rec));
     return true;
 }
 
 int32_t TacticalBattle::retreat_block(int32_t player) const {
-    const bool side = player == req_.info.defender || player == req_.info.attacker;
-    if (!side || finished_ || vm_declared_) return 1;
-    if (frame_ < retreat_allowed_frame_) return 2;
-    if (retreat_side_ >= 0) return 5;
-    if (retreat_prevented(player)) return 6;
-    return 0;
+    return retreat_rules().gate(*this, player, retreat_.side).block;
 }
 
 int32_t TacticalBattle::retreat_refusal(int32_t player) const {
-    const int32_t b = retreat_block(player);
-    if (b != 6) return b;
-    if (abilities_) {  // retreat_prevented's order: the ability list, DISABLE_RETREAT, then the super weapon
-        const int32_t k = abilities_->retreat_block_kind(player);
-        if (k == 0) return 3;
-        if (k == 1) return 4;
-    }
-    if (retreat_off(player)) return 1;
-    return 6;
+    return retreat_rules().gate(*this, player, retreat_.side).refusal;
 }
 
 float TacticalBattle::retreat_allowed_progress() const {
-    if (retreat_allowed_frame_ == 0 || frame_ >= retreat_allowed_frame_) return 1.0f;
-    return static_cast<float>(frame_) / static_cast<float>(retreat_allowed_frame_);
+    return retreat_rules().allowed_progress();
 }
 
 float TacticalBattle::retreat_seconds_left() const {
-    if (retreat_side_ < 0 || retreat_complete_) return -1.0f;
-    return frame_ < retreat_done_frame_ ? static_cast<float>(retreat_done_frame_ - frame_) / 30.0f : 0.0f;
+    if (retreat_.side < 0 || retreat_.complete) return -1.0f;
+    return retreat_rules().seconds_left(retreat_.deadline);
 }
 
 float TacticalBattle::retreat_countdown_progress() const {
-    if (retreat_side_ < 0 || retreat_complete_) return -1.0f;
-    const int32_t player = side_player(static_cast<uint8_t>(retreat_side_));
-    const uint32_t f = player >= 0 && static_cast<size_t>(player) < galaxy_->players().size()
-                           ? galaxy_->players()[static_cast<size_t>(player)].faction
-                           : galactic::kNoIndex;
-    const float total = (space_ ? rules_->faction(f).space_retreat_countdown : rules_->faction(f).land_retreat_countdown) * 30.0f;
-    if (!(total > 0.0f) || frame_ >= retreat_done_frame_) return 1.0f;
-    return std::clamp(1.0f - static_cast<float>(retreat_done_frame_ - frame_) / total, 0.0f, 1.0f);
+    if (retreat_.side < 0 || retreat_.complete) return -1.0f;
+    const int32_t player = side_player(static_cast<uint8_t>(retreat_.side));
+    return retreat_rules().progress(retreat_.deadline, retreat_duration(player));
 }
 
 void TacticalBattle::retreat_policy() {
-    if (!(cfg_.retreat_ratio > 0.0f) || retreat_side_ >= 0 || frame_ < retreat_allowed_frame_) return;
+    if (!(cfg_.retreat_ratio > 0.0f) || !retreat_rules().ready(retreat_.side)) return;
     for (uint8_t side = 0; side < 2; ++side)
         if (side_power(side) < cfg_.retreat_ratio * side_power(static_cast<uint8_t>(1 - side))) {
             request_retreat(side_player(side));
@@ -178,7 +172,13 @@ void TacticalBattle::retreat_policy() {
         }
 }
 
-void TacticalBattle::complete_retreat(TacticalMode& mode, uint8_t side) {
+bool TacticalBattle::retreat_flight(uint8_t side, bool starting) {
+    if (!starting) return !rt_flight_tick(*tick_.mode);
+    bt_retreat_attrition(side, *tick_.rng);  // vf12 before jump-out, once
+    return rt_begin_flight(*tick_.mode, side);
+}
+
+void TacticalBattle::remove_retreating(TacticalMode& mode, uint8_t side) {
     // Post-retreat (vf11): the retreating units leave the map and are preserved in the galaxy. Playtest QA D1: every other
     // object of the player dies (BT §3.4): in space that is what cannot jump out, the station and other units without a
     // locomotor. They go through this tick's combat phase D like the attrition victims, so they break up and count as losses.
@@ -186,7 +186,7 @@ void TacticalBattle::complete_retreat(TacticalMode& mode, uint8_t side) {
     // the listed units (a locomotor: the side's movers, team members and garrisoned units included) are kept only while
     // the retreating player or an ally holds an object with Reinforcement_Enabling_Radius > 0, else they die too;
     // everything else of the player (structures, turrets, pads, captured points, markers) dies with the normal death.
-    // #84: the list was taken at the request (land_retreat_list_), so units made during the countdown are not listed;
+    // #84: the list was taken at the request (retreat_.land), so units made during the countdown are not listed;
     // units with destroyed engines still count as retreatable.
     {
         const objects::ObjectStore* st = &mode.primary();
@@ -206,8 +206,8 @@ void TacticalBattle::complete_retreat(TacticalMode& mode, uint8_t side) {
             if (!retreat_side_unit(u, side) || !u.alive || u.retreated || rt_listed(u.id)) continue;  // flown out
             if (!space_ && st->alive(u.h) && st->has_behavior(u.h, objects::beh::Transport)) continue;
             const bool listed = space_ ? u.movable
-                                       : std::find(land_retreat_list_.begin(), land_retreat_list_.end(), u.id) !=
-                                             land_retreat_list_.end();
+                                       : std::find(retreat_.land.begin(), retreat_.land.end(), u.id) !=
+                                             retreat_.land.end();
             if (listed && rp_held) continue;
             if (std::find(bt_attrition_ids_.begin(), bt_attrition_ids_.end(), u.id) == bt_attrition_ids_.end()) {
                 bt_attrition_ids_.push_back(u.id);
@@ -236,10 +236,6 @@ void TacticalBattle::complete_retreat(TacticalMode& mode, uint8_t side) {
             if (st.alive(h) && !st.dying(h) && l1_sw_.has(st.id(h)) && !unit_by_id(st.id(h))) gone.push_back(h);
         for (const objects::ObjectHandle h : gone) mode.destroy(h);
     }
-    retreat_complete_ = true;
-    land_retreat_list_.clear();              // #84: used
-    rt_.state = 0;                           // coordinator state 3 (rt_listed is false from here on)
-    vm_retreat_complete(side_player(side));  // 0x340750 (holds released, 0xc tested)
 }
 
 std::vector<float> TacticalBattle::retreat_pursue_factors() const {
@@ -266,7 +262,7 @@ bool TacticalBattle::retreat_side_unit(const Unit& u, int32_t side) const {
 }
 
 bool TacticalBattle::rt_listed(objects::ObjectId id) const {
-    return rt_.state != 0 && std::find(rt_.list.begin(), rt_.list.end(), id) != rt_.list.end();
+    return retreat_.flight.state != 0 && std::find(retreat_.flight.list.begin(), retreat_.flight.list.end(), id) != retreat_.flight.list.end();
 }
 
 void TacticalBattle::rt_move(TacticalMode& mode, objects::ObjectId id, float step) {
@@ -276,7 +272,7 @@ void TacticalBattle::rt_move(TacticalMode& mode, objects::ObjectId id, float ste
     objects::ObjectStore& st = mode.primary();
     if (!st.alive(u->h)) return;
     const Vec3 p0 = st.position(u->h);
-    const Vec3 p{p0.x + rt_.dir.x * step, p0.y + rt_.dir.y * step, p0.z + rt_.dir.z * step};
+    const Vec3 p{p0.x + retreat_.flight.dir.x * step, p0.y + retreat_.flight.dir.y * step, p0.z + retreat_.flight.dir.z * step};
     st.set_position(u->h, p);
     if (combat_->has_unit(u->id)) combat_->set_position(u->id, tv(p));
     mode.trees().update(static_cast<tactical::EntityHandle>(u->id), mode.bounds_of(u->h));
@@ -285,7 +281,7 @@ void TacticalBattle::rt_move(TacticalMode& mode, objects::ObjectId id, float ste
 bool TacticalBattle::rt_begin_flight(TacticalMode& mode, uint8_t side) {
     // Countdown end, state 1 -> 2 (§2.2): the cinematic runs only in space with In_Game_Cinematics; otherwise state 2
     // ends at its first update and the retreat completes at once (no flight).
-    rt_ = RetreatFlight{};
+    retreat_.flight = RetreatFlight{};
     if (!space_ || !l1_k_.in_game_cinematics || !movement_) return false;
     objects::ObjectStore& st = mode.primary();
     const objects::GameObjectTypes& types = catalog_->types();
@@ -305,9 +301,9 @@ bool TacticalBattle::rt_begin_flight(TacticalMode& mode, uint8_t side) {
     (void)bt_attacker_entry(mpos, mface);
     {
         const float len = dmath::sqrt(mface.x * mface.x + mface.y * mface.y + mface.z * mface.z);
-        rt_.dir = len > 0.0f ? Vec3{-mface.x / len, -mface.y / len, -mface.z / len} : Vec3{-1.0f, 0.0f, 0.0f};
+        retreat_.flight.dir = len > 0.0f ? Vec3{-mface.x / len, -mface.y / len, -mface.z / len} : Vec3{-1.0f, 0.0f, 0.0f};
     }
-    const Vec3 face = rt_.dir;
+    const Vec3 face = retreat_.flight.dir;
     // Formation (0x534110): largest Tactical_Health first (stable), each stopped and teleported to a free spot around the
     // marker (radius 2500), oriented away from the marker; then nearest first to the point 10000 out along that way.
     std::vector<std::pair<int32_t, objects::ObjectId>> by_health;  // Tactical_Health is an int field
@@ -356,43 +352,43 @@ bool TacticalBattle::rt_begin_flight(TacticalMode& mode, uint8_t side) {
         by_dist.emplace_back(dmath::sqrt(dx * dx + dy * dy + dz * dz), e.second);
     }
     std::stable_sort(by_dist.begin(), by_dist.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    for (const auto& e : by_dist) rt_.list.push_back(e.second);
-    rt_.state = 2;
+    for (const auto& e : by_dist) retreat_.flight.list.push_back(e.second);
+    retreat_.flight.state = 2;
     bt_used_ = true;
     return true;
 }
 
 bool TacticalBattle::rt_flight_tick(TacticalMode& mode) {
-    ++rt_.counter;  // [port] the cinematic camera's counter: one step per frame (counter > 19: the stretch effect, not modelled)
-    const int32_t c = rt_.counter;
-    const int32_t n = static_cast<int32_t>(rt_.list.size());
-    if (rt_.state == 2) {
+    ++retreat_.flight.counter;  // [port] the cinematic camera's counter: one step per frame (counter > 19: the stretch effect, not modelled)
+    const int32_t c = retreat_.flight.counter;
+    const int32_t n = static_cast<int32_t>(retreat_.flight.list.size());
+    if (retreat_.flight.state == 2) {
         if (c > kFlightEndFrame) {
-            rt_.state = 4;  // the cinematic is still running
+            retreat_.flight.state = 4;  // the cinematic is still running
         } else if (c < kReleaseFrame) {
-            for (const objects::ObjectId id : rt_.list) rt_move(mode, id, kCreepStep);
+            for (const objects::ObjectId id : retreat_.flight.list) rt_move(mode, id, kCreepStep);
             return false;
         } else {
             objects::ObjectStore& st = mode.primary();
-            if (rt_.release == rt_.sound) {
+            if (retreat_.flight.release == retreat_.flight.sound) {
                 // The released unit's jump sound (legacy docs/re/AUDIO.md §9.6; presentation log). [port] obj +0x3a0 bits 0x40 / 0x80 are
                 // not modelled.
-                if (rt_.release >= 0 && rt_.release < n)
-                    if (const Unit* u = unit_by_id(rt_.list[static_cast<size_t>(rt_.release)]); u && u->alive && !u->retreated && st.alive(u->h))
+                if (retreat_.flight.release >= 0 && retreat_.flight.release < n)
+                    if (const Unit* u = unit_by_id(retreat_.flight.list[static_cast<size_t>(retreat_.flight.release)]); u && u->alive && !u->retreated && st.alive(u->h))
                         records_.hyperspace_sfx_.push_back({HyperspaceSfx::Kind::Depart, u->id, u->type, st.owner(u->h), st.position(u->h)});
-                ++rt_.sound;
+                ++retreat_.flight.sound;
             }
-            const int32_t released = std::min(rt_.release, n - 1);
-            const float flight = retreat_flight_increment(side_player(static_cast<uint8_t>(retreat_side_)));
-            for (int32_t i = 0; i < n; ++i) rt_move(mode, rt_.list[static_cast<size_t>(i)], i <= released ? flight : kCreepStep);
-            if (--rt_.wait < 1) {
-                rt_.release = std::min(rt_.release + 1, n - 1);
-                rt_.wait = retreat_increment_frames(side_player(static_cast<uint8_t>(retreat_side_)));
+            const int32_t released = std::min(retreat_.flight.release, n - 1);
+            const float flight = retreat_flight_increment(side_player(static_cast<uint8_t>(retreat_.side)));
+            for (int32_t i = 0; i < n; ++i) rt_move(mode, retreat_.flight.list[static_cast<size_t>(i)], i <= released ? flight : kCreepStep);
+            if (--retreat_.flight.wait < 1) {
+                retreat_.flight.release = std::min(retreat_.flight.release + 1, n - 1);
+                retreat_.flight.wait = retreat_increment_frames(side_player(static_cast<uint8_t>(retreat_.side)));
             }
             return false;
         }
     }
-    // State 4 (0x533e30): past counter 180 the player's star bases die (complete_retreat kills every object of the player
+    // State 4 (0x533e30): past counter 180 the player's star bases die (remove_retreating kills every object of the player
     // that did not leave, the station included, through this tick's combat phase D). [port] The camera's own end is not
     // modelled: the wait ends there.
     if (c <= kBaseKillFrame) return false;
@@ -401,7 +397,7 @@ bool TacticalBattle::rt_flight_tick(TacticalMode& mode) {
     objects::ObjectStore& st = mode.primary();
     const objects::GameObjectTypes& types = catalog_->types();
     for (const Unit& u : units_) {
-        if (u.side != static_cast<uint8_t>(retreat_side_) || !u.alive || u.retreated || u.participant >= parts_.size() ||
+        if (u.side != static_cast<uint8_t>(retreat_.side) || !u.alive || u.retreated || u.participant >= parts_.size() ||
             !parts_[u.participant].starbase || !st.alive(u.h))
             continue;
         // ledger: consumes GameObjectType.Retreat_Self_Destruct_Explosion

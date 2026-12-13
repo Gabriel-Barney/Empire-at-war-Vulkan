@@ -454,7 +454,7 @@ cmd::RejectReason TacticalBattle::reinforce_gate(int32_t player, uint32_t part, 
     // #1176: the hyperspace hold does not refuse; the arriving ship waits hidden in state 4 (arrival_service).
     const ReinforcementGate gate{.disabled = reinforcements_off(player),
                                  .finished = finished_,
-                                 .retreating = retreat_side_ == static_cast<int32_t>(p.side),
+                                 .retreating = retreat_.side == static_cast<int32_t>(p.side),
                                  .has_movement = movement_ != nullptr,
                                  .has_player = galaxy_ && player >= 0 && static_cast<size_t>(player) < galaxy_->players().size()};
     return gate.check(player, p, [&] {
@@ -1449,11 +1449,11 @@ void TacticalBattle::landing_service(TacticalMode& mode, SimRng& rng) {
         mv::MoveOrder o;
         // #84: the cargo of a landing on the land retreat list counts as listed (retail lists transported units).
         const bool listed_cargo =
-            !land_retreat_list_.empty() &&
-            std::find(land_retreat_list_.begin(), land_retreat_list_.end(), lr.id) != land_retreat_list_.end();
+            !retreat_.land.empty() &&
+            std::find(retreat_.land.begin(), retreat_.land.end(), lr.id) != retreat_.land.end();
         for (size_t u = first; u < units_.size(); ++u) {
             lr.units.push_back(units_[u].id);
-            if (listed_cargo) land_retreat_list_.push_back(units_[u].id);
+            if (listed_cargo) retreat_.land.push_back(units_[u].id);
             if (units_[u].movable) o.units.push_back(units_[u].id);
             if (vuln) apply_elevated_vulnerability(units_[u].id);
         }
@@ -2091,9 +2091,7 @@ void TacticalBattle::finish(int32_t winner, uint8_t victory, int32_t retreated) 
 bool TacticalBattle::stop_for_auto_resolve(int32_t player) {
     // Gate (P4_SIM_SYSTEMS §9.3 step 1): the retreat coordinator's "can retreat" check for the player = 0, i.e. the
     // checks of request_retreat: a side, not finished, retreat allowed (countdown), no retreat running.
-    const bool side = player == req_.info.defender || player == req_.info.attacker;
-    if (!side || finished_ || vm_declared_ || frame_ < retreat_allowed_frame_ || retreat_side_ >= 0) return false;
-    if (retreat_prevented(player)) return false;  // cu8 t01
+    if (retreat_block(player) != 0) return false;
     finish(kNoPlayer, galactic::kVictoryAllDestroyed, kNoPlayer);
     return true;
 }

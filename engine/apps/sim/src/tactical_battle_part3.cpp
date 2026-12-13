@@ -937,7 +937,7 @@ void TacticalBattle::contents_host_died(objects::ObjectId host_galactic, Vec3 at
 }
 
 bool TacticalBattle::contents_swept(const ContainedUnit& c) const {
-    return space_ && retreat_complete_ && retreat_side_ >= 0 && owner_side(c.owner) == static_cast<uint8_t>(retreat_side_);
+    return space_ && retreat_.complete && retreat_.side >= 0 && owner_side(c.owner) == static_cast<uint8_t>(retreat_.side);
 }
 
 void TacticalBattle::release_contents(TacticalMode& mode, SimRng& rng) {
@@ -1955,12 +1955,12 @@ std::string TacticalBattle::summary() const {
 void TacticalBattle::hash(StateHasher& h) const {
     h.u32(frame_);
     h.boolean(finished_);
-    h.i32(retreat_side_);
-    h.u32(retreat_done_frame_);
-    h.boolean(retreat_complete_);
-    if (!land_retreat_list_.empty()) {  // #84: only during a land retreat countdown
-        h.u32(static_cast<uint32_t>(land_retreat_list_.size()));
-        for (const objects::ObjectId id : land_retreat_list_) h.i32(id);
+    h.i32(retreat_.side);
+    h.u32(retreat_.deadline);
+    h.boolean(retreat_.complete);
+    if (!retreat_.land.empty()) {  // #84: only during a land retreat countdown
+        h.u32(static_cast<uint32_t>(retreat_.land.size()));
+        for (const objects::ObjectId id : retreat_.land) h.i32(id);
     }
     if (sp_used_) {  // indigenous spawners and debris pieces (absent until one exists)
         h.u32(static_cast<uint32_t>(sp_scanned_));
@@ -1994,14 +1994,14 @@ void TacticalBattle::hash(StateHasher& h) const {
             h.f32(e.leash);
         }
     }
-    if (rt_.state != 0) {  // the retreat jump-out flight (absent while none runs)
-        h.u8(rt_.state);
-        h.i32(rt_.counter);
-        h.i32(rt_.release);
-        h.i32(rt_.sound);
-        h.i32(rt_.wait);
-        h.u32(static_cast<uint32_t>(rt_.list.size()));
-        for (const objects::ObjectId id : rt_.list) h.i32(static_cast<int32_t>(id));
+    if (retreat_.flight.state != 0) {  // the retreat jump-out flight (absent while none runs)
+        h.u8(retreat_.flight.state);
+        h.i32(retreat_.flight.counter);
+        h.i32(retreat_.flight.release);
+        h.i32(retreat_.flight.sound);
+        h.i32(retreat_.flight.wait);
+        h.u32(static_cast<uint32_t>(retreat_.flight.list.size()));
+        for (const objects::ObjectId id : retreat_.flight.list) h.i32(static_cast<int32_t>(id));
     }
     for (const SkGarrison& g : sk_garrisons_) {  // a slot's re-delivery once armed (absent before)
         if (g.ids.empty()) {

@@ -20,7 +20,7 @@
 //   - the save-and-continue test (alamo_sim_save_continue_tests): each battle fixture saved, rebuilt and loaded at every
 //     64-tick checkpoint gives the checkpoint CRCs and lookup answers of a run that never stopped.
 // Scope: the members of TacticalBattle itself. The checks see a member, not its fields: a field added to a record
-// (Landing, AttackBlock, ...) or to a struct state_io walks field by field (result_, stats_, rt_, vm_decl_) must be added
+// (Landing, AttackBlock, ...) or to a struct state_io walks field by field (result_, stats_, retreat_, vm_decl_) must be added
 // to state_io by hand, and the module systems' own saves (write_system: movement, combat, abilities, ...) are outside
 // this ledger. Only the save-and-continue test sees those, on the state its fixtures reach.
 // Order: the declaration order in tactical_battle.hpp. Members declared under an #ifdef have their own list below.
@@ -42,7 +42,7 @@
     SAVED(landings_, state, hashed) \
     DERIVED(records_, "#823: the outbound records (BattleRecords): the records of the last tick for the host, cleared or trimmed at the next tick start, and the presentation records since its last drain") \
     REBUILT(emit_presentation_, "ref2 t02: host switch, armed again by the host after a load (GameSession)") \
-    SAVED(rt_, state, hashed) \
+    SAVED(retreat_, state, hashed) \
     SAVED(sp_spawners_, state, hashed) \
     SAVED(sp_debris_, state, hashed) \
     SAVED(sp_scanned_, state, hashed) \
@@ -128,10 +128,6 @@
     SAVED(placed_, state, hashed) \
     SAVED(frame_, state, hashed) \
     SAVED(retreat_allowed_frame_, state, "unhashed: follow-up candidate (#797): the frame retreat is allowed from") \
-    SAVED(retreat_side_, state, hashed) \
-    SAVED(retreat_done_frame_, state, hashed) \
-    SAVED(retreat_complete_, state, hashed) \
-    SAVED(land_retreat_list_, state, hashed) \
     SAVED(vm_declared_, state, hashed) \
     SAVED(vm_decl_, state, hashed) \
     SAVED(vm_countdown_, state, hashed) \

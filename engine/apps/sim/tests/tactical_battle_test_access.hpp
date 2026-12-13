@@ -77,7 +77,11 @@ struct TacticalBattleTestAccess {
     using RemovalStep = TacticalBattle::RemovalStep;
     using RemovalNote = TacticalBattle::RemovalNote;
     static void set_removal_trace(TacticalBattle& b, std::vector<RemovalNote>* trace) { b.removal_trace_ = trace; }
-    static void complete_retreat(TacticalBattle& b, TacticalMode& mode, int32_t player) { b.complete_retreat(mode, b.owner_side(player)); }
+    static void complete_retreat(TacticalBattle& b, TacticalMode& mode, int32_t player) {
+        const auto side = b.owner_side(player);
+        b.remove_retreating(mode, side);
+        b.retreat_.finish(b, b.side_player(side));
+    }
     static bool garrison_kill(TacticalBattle& b, TacticalMode& mode, objects::ObjectId holder, objects::ObjectId occupant) {
         const objects::ObjectStore& st = mode.primary();
         const objects::ObjectHandle hh = st.find(holder);
