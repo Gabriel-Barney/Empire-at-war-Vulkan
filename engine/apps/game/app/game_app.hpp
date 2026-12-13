@@ -38,6 +38,7 @@
 #include "alamo/game/game_controls.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/game_session.hpp"
+#include "alamo/game/presentation_lifetime.hpp"
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/game/battle_transition.hpp"
 #include "alamo/game/mod_check.hpp"
@@ -274,7 +275,7 @@ private:
     bool cinematic_camera(ui::CameraParams& cp);  // the shot's camera over the RTS params; false when no shot runs
     bool cinematic_hides_hud() const { return cine_.shot.active() || cine_.cam.active() || cine_.entry_left > 0.0 || story_hides_hud(); }
     // The cursor is hidden unless the attract demo runs; [port] a GUI dialog with the focus (pause menu) shows it again.
-    bool cinematic_hides_cursor() const { return (cine_.shot.active() || cine_.cam.active() || cine_.entry_left > 0.0 || story_cam_.active() || story_lua_mode_ || story_present_.cinematic_mode()) && !demo_session() && !ui_.gui.has_focus(); }
+    bool cinematic_hides_cursor() const { return (cine_.shot.active() || cine_.cam.active() || cine_.entry_left > 0.0 || story_cam_.active() || story_lua_mode_ || session_ui_.presenter.cinematic_mode()) && !demo_session() && !ui_.gui.has_focus(); }
     // #1105: the bars, then the story text column over them while they are up (game::story_text_over_letterbox).
     void draw_letterbox(ui::HudDrawList& dl, const ui::HudCanvas& canvas, uint32_t w, uint32_t h);
     float letterbox_level() const;  // the bars' level now: the TSW shot's or the story overlay's, the higher
@@ -304,6 +305,7 @@ private:
     // by linked_ui_step, cleared by end_battle.
     LinkedBattleOverlay linked_ui_;
     void linked_ui_step();
+    SessionPresentation session_ui_;
     std::unique_ptr<GameSession> session_;
     commands::CommandRecording recording_;
     // Bink movies: the full-screen slot (intro / logos, Lua Play_Bink_Movie) and the HUD advisor loop slot.
@@ -311,7 +313,6 @@ private:
     size_t movie_index_ = 0;
     static constexpr uint16_t kMoviePage = ui::kHudPageMovie;      // [port] the last image page: full-screen movie
     static constexpr uint16_t kAdvisorPage = ui::kHudPageAdvisor;  // [port] the one before: advisor loop (no GUI image page)
-    StoryPlayback playback_;
     uint32_t lua_planet_fx_ = 0;  // galactic Lua particles shown on planets
     bool next_movie();
     void stop_movies();
@@ -339,30 +340,30 @@ private:
     bool scroll_list_to(const std::string& dialog, const std::string& control, int32_t row) override;
     bool set_selected_row(const std::string& dialog, const std::string& control, int32_t row) override;
     bool menu_paused() const override { return paused_; }
-    bool choice_open() const override { return transition_.choosing(); }
-    bool battle_end_open() const override { return transition_.end_open(); }
-    bool story_summary_open() const override { return story_summary_open_; }
-    bool summary_auto_open() const override { return summary_auto_open_.armed; }
-    bool campaign_over() const override { return campaign_over_; }
+    bool choice_open() const override { return session_ui_.transition.choosing(); }
+    bool battle_end_open() const override { return session_ui_.transition.end_open(); }
+    bool story_summary_open() const override { return session_ui_.story_summary_open; }
+    bool summary_auto_open() const override { return session_ui_.summary_auto_open.armed; }
+    bool campaign_over() const override { return session_ui_.campaign_over; }
     const ui::InfoScreens& info() const override { return info_; }
     const ui::EncyclopediaPanel& encyclopedia() const override { return ency_; }
     uint64_t encyclopedia_shown() const override { return ency_shown_; }
-    const std::vector<ui::GalacticScreenText>& screen_text() const override { return screen_text_; }
+    const std::vector<ui::GalacticScreenText>& screen_text() const override { return session_ui_.screen_text; }
     const std::vector<DisplayMode>& display_mode_list() const override { return display_modes_; }
     uint64_t holocron_updates() const override { return holocron_updates_; }
-    size_t holocron_chapters() const override { return holocron_chapters_.size(); }
+    size_t holocron_chapters() const override { return session_ui_.holocron_chapters.size(); }
     bool market_open() const override { return market_.open(); }
     bool show_battle_end(const ui::BattleEndInfo& info) override { return screens_.show_battle_end(info); }
     void quit() override { flow_.on(ScreenEvent::Quit); }
     const std::vector<ui::HudUnit>& hud_units() const override { return hud_units_; }
     void hud_actions(const std::vector<ui::HudAction>& acts) override { handle_hud_actions(acts); }
-    uint32_t hover_ship() const override { return hover_ship_; }
+    uint32_t hover_ship() const override { return session_ui_.battle.hover_ship; }
     int32_t hover_component() const override { return routed_.hover_component; }
     int32_t mouse_x() const override { return input_.mouse_x(); }
     int32_t mouse_y() const override { return input_.mouse_y(); }
-    const ui::TargetingController& targeting() const override { return targeting_.picks().ability(); }
-    const std::vector<uint32_t>& selection() const override { return orders_.selection(); }
-    void clear_selection() override { orders_.set_selection({}); }
+    const ui::TargetingController& targeting() const override { return session_ui_.battle.targeting.picks().ability(); }
+    const std::vector<uint32_t>& selection() const override { return session_ui_.orders.selection(); }
+    void clear_selection() override { session_ui_.orders.set_selection({}); }
     void submit_command(commands::EventData ev) override { submit(std::move(ev)); }
     const ui::BuyUnitsState& buy() const override { return buy_; }
     const std::map<std::string, uint32_t>& bought() const override { return bought_; }
@@ -378,8 +379,8 @@ private:
     ui::GalacticCameraController& galactic_camera() override { return gview_.camera(); }
     const render::DrawStats& draw_stats() const override { return draw_stats_; }
     bool full_movie_shown() const override { return full_movie_.has_frame(); }
-    uint32_t selected_planet() const override { return selected_planet_; }
-    void select_planet(uint32_t planet) override { selected_planet_ = planet; }
+    uint32_t selected_planet() const override { return session_ui_.selected_planet; }
+    void select_planet(uint32_t planet) override { session_ui_.selected_planet = planet; }
     uint32_t preview_planet() const override { return preview_planet_; }
     void set_preview_planet(uint32_t planet) override { preview_planet_ = planet; }
     uint32_t panel_preview() const override { return panel_preview_; }
@@ -394,8 +395,8 @@ private:
     uint64_t saves_loaded() const override { return saves_loaded_; }
     const std::string& loaded_save() const override { return loaded_save_; }
     const game::SkirmishMapCatalog* skirmish_catalog() const override { return skirmish_catalog_.get(); }
-    bool skirmish_ended() const override { return transition_.skirmish_ended; }
-    const std::u32string& battle_place() const override { return transition_.place; }
+    bool skirmish_ended() const override { return session_ui_.transition.skirmish_ended; }
+    const std::u32string& battle_place() const override { return session_ui_.transition.place; }
     uint64_t auto_results() const override { return auto_results_; }
     bool attract_running() const override { return attract_.running(); }
     AttractController::Request attract_menu_opened(double now, bool force) override { return attract_.menu_opened(now, force); }
@@ -408,7 +409,6 @@ private:
     ui::InputState input_;
     ui::InputRouter router_;
     ui::RoutedInput routed_;
-    ui::OrderTranslator orders_;
     // the tactical world pick's model / sphere tests (HUD_GAPS §2.2, world_pick.hpp), refreshed by
     // world_pick_tests() for the current battle; Mouse_Collide_Override_Sphere_Radius per type.
     ui::WorldPickTests pick_tests_;
@@ -418,7 +418,6 @@ private:
     // it reads the RAW frame through its own InputState (the world's input_ never sees those clicks).
     // #1511 the tactical targeting module owns them (tactical_targeting.hpp): it returns the commands, cues and overlay
     // of the picks it runs (so far the land strikes); App forwards input and submits what comes back.
-    game::TacticalTargeting targeting_;
     game::TargetingContext targeting_context(std::optional<sim::LiveBattleReadView>& rv) const;
     void take_targeting(const game::TargetingResult& r, std::vector<commands::EventData>* cmds = nullptr);
     void strike_toggle(game::WorldPick strike);  // b_special_weapon / hotkey 22 (land) / pb_switch
@@ -435,7 +434,6 @@ private:
     std::string saves_dir_;
     std::string loaded_save_;  // the file the current session was loaded from ("" = a new game)
     uint64_t saves_written_ = 0, saves_loaded_ = 0;
-    uint64_t last_submit_frame_ = 0;
     uint64_t frames_ = 0;
     double now_s_ = 0.0;
     double fsr_last_s_ = -1.0;  // [port] FSR: now_s_ of the last frame (RecordOptions::frame_ms)
@@ -487,7 +485,6 @@ private:
     ui::InfoScreens info_;
     std::vector<render::FactionColor> faction_colors_;  // Factions.xml <Color> (FactionFiles.xml order)
     render::SimplifiedColors simplified_colors_;         // #468: GameConstants Player_Color / Enemy_Color (`on` per tick)
-    std::optional<bool> battle_simplified_;              // #468: the flag the battle view's colours were last set for
     ui::HotkeyDispatcher hotkeys_;
     ui::CursorTable cursor_table_;
     ui::MouseCursor cursor_;
@@ -495,14 +492,7 @@ private:
     std::vector<ui::HudObjective> hud_objectives_;  // tactical objectives box (built per frame)
     ui::RadarSettings radar_settings_;
     ui::RadarImage radar_;
-    ui::RadarEvents radar_events_;
-    uint64_t radar_fog_uploads_ = ~uint64_t{0};
-    RadarFeed radar_feed_;  // radar_feed.hpp: death / capture-point pings, story blips (host-side, read-only)
-    std::vector<ui::RadarField> radar_fields_;  // space battle's asteroid fields (painted into the radar picture)
-    bool radar_fields_built_ = false, radar_fields_dirty_ = false;
     static constexpr uint32_t kRadarTerrainSize = 128;
-    std::vector<uint8_t> radar_terrain_;  // the land battle's passability picture (RGBA, 128 x 128, row 0 = south)
-    bool radar_terrain_built_ = false;
     ui::EncyclopediaPanel ency_;
     // HUD_GAPS §2.2: the encyclopedia config (GameConstants) with the profile's IDC_DELAY_TOOLTIPS; the type of each recently
     // hovered object (the pop-up keeps drawing its shown_object() while fading out after the hover is lost).
@@ -510,11 +500,6 @@ private:
     ui::HudConstants hud_consts_;  // GameConstants HUD values (hud_constants_from)
     uint32_t drag_flicker_seed_ = 1;  // #734 the drag box fill's flicker (UI only)
     // mcx4 t14 (banner 0x365150): set once at the battle's victory declare, shown until the battle ends.
-    bool win_banner_set_ = false;
-    size_t reserve_seen_ = 0;  // the local reinforcement pool's size last tick (CB_Flash_Count flash)
-    std::map<int64_t, int32_t> capture_owner_seen_;  // capture point -> owner last frame (radar event)
-    std::u32string win_banner_;
-    ui::Rgba8 win_banner_color_{};
     // The pop-up subjects kept while shown or hovered: the type, and a build pad's price (#1137, -1 otherwise).
     struct EncySubject {
         uint32_t id = 0;
@@ -529,7 +514,6 @@ private:
     ui::SkirmishProfile skirmish_profile_;  // the local skirmish slot's faction / colour (the staging dialog's start)
     std::string tutorials_played_;  // #452: the profile's TutorialsPlayed ("" = New Campaign asks about the tutorial)
     std::string options_path_;
-    std::vector<uint32_t> autofire_seen_;  // local objects already given their default autofire (sorted)
     void load_game_options();
     void save_game_options();
     void apply_gameplay_options();  // alternate mouse, game speeds
@@ -539,7 +523,6 @@ private:
     void apply_gameplay_page();  // tooltips, camera tuning, gameplay options
     void queue_default_autofire(std::vector<commands::EventData>& cmds);
     bool map_shell_open_ = false;  // HUD_GAPS §4.2: map_shell shown (advanced planet map)
-    bool planet_map_open_ = false;  // GALACTIC_DIALOGS §4: the FoC planet map (organiser's advanced_planetary button)
     ui::HeroPanel hero_panel_;
     std::vector<std::pair<uint32_t, objects::TypeIndex>> hero_types_;  // hero bar entries: object -> type (hover pop-up)
     bool story_controls_locked() const;  // the story's Lock_Controls state (FIXPASS_GALACTIC §2.2 gate)
@@ -559,17 +542,9 @@ private:
     // texture table (GameConstants), the image-page resolver for the stand-alone reticle DDS, the flash start per
     // (ship, hard point) of the last attack / targeted-ability order on it (wall seconds, §1.3), the galactic hero roster,
     // the consumed Lua GUI_* calls (mods) and the HUD hit debug dump (ALAMO_HUD_HIT_DEBUG).
-    struct HardPointRef {
-        uint32_t ship = 0, index = 0;
-        uint8_t kind = 0;
-    };
     std::vector<ui::HudUnit> hud_units_;
-    uint32_t hover_ship_ = 0;
-    std::vector<ui::HudHardPoint> hud_hardpoints_;
-    std::vector<HardPointRef> hud_hp_refs_;
     ui::ReticleTable reticles_;
     ui::GuiImageResolver hud_images_;
-    std::map<uint64_t, double> hp_flash_;
     std::vector<ui::HeroEntry> galactic_heroes_;
     uint64_t gui_calls_applied_ = 0, reticle_orders_ = 0, reticle_frames_ = 0;
     bool hud_hit_debug_ = false;
@@ -578,14 +553,9 @@ private:
     int32_t hud_hit_last_ = -2;
     void hud_hit_dump(const char* where, int32_t component, int32_t px, int32_t py);
     uint64_t refused_ = 0;                                   // commands the session refused (submit)
-    uint32_t last_fleet_sel_ = 0;  // galactic: the fleet selection of the last frame (organiser planet)
-    uint32_t selected_planet_ = 0;        // galactic planet selection (object id, 0 = none)
     bool fleet_drag_active_ = false;      // galactic HUD fleet drag of the last frame (drag / drop sounds)
-    std::vector<std::u32string> droid_rows_;  // Droid Log rows of the advisor lines shown in galactic mode
-    std::vector<ui::Rgba8> droid_row_colors_;  // their colours (Droid_Date_Color, the line's, Droid_Seperator_Color)
     uint32_t drag_route_fleet_ = 0, drag_route_target_ = 0;  // the cached route's fleet / target planet ids
     std::vector<PlanetIndex> drag_route_;                    // its planets (fleet_drag_route)
-    game::BattleTransition transition_;
     SessionSpec pending_skirmish_;        // skirmish waiting for the buy-units screen
     ui::BuyUnitsState buy_;
     std::map<std::string, uint32_t> bought_;  // type -> count (skirmish purchases)
@@ -613,17 +583,9 @@ private:
     void rebuild_targets();  // the frame targets and the UI canvas to view()
     uint64_t video_applies_ = 0;
     bool menu_dialog_open() const override;  // the in-game menu or one of its option / save / load / quit dialogs is open
-    uint32_t sell_object_ = 0;          // #477: the object whose tactical_sell button is open (0 = none)
-    uint32_t palette_unit_ = 0;         // #296: the unit whose ability palette is open (0 = none)
     ui::Vec2f palette_px_{};            // #296: the pixel of the right click that opened it
     // #664 generic_flytext (0x2de390): the local player's kill-bounty texts, by battle frame; a record outside its 60
     // frames (or from an earlier battle, whose frames restart) is dropped when the HUD frame is built.
-    struct FlyTextRecord {
-        Vec3 at{};
-        uint32_t start = 0;
-        std::u32string text;
-    };
-    std::vector<FlyTextRecord> fly_texts_;
     std::vector<ui::HudFlyText> fly_hud_;
     // The space special weapon's aim (b_special_weapon in space / hotkey 22) is a pick too.
     // The local player's space special weapon (a ready one first): a SPECIAL_WEAPON object (icon = Special_Weapon_Index)
@@ -633,12 +595,10 @@ private:
     objects::ObjectId space_weapon(int32_t& icon, float& readiness, int32_t* pointer = nullptr, bool* station = nullptr,
                                    bool skip_stations = false) const;
     void galactic_home();         // #295: the galactic Home key (0x3d2330)
-    uint32_t home_planet_ = 0;    // its cached planet (HUD +0xf80), a planet object id; 0 = not found yet
     game::SpaceAim space_aim(bool hotkey) const;
     void space_weapon_toggle(bool hotkey = false);
     bool bombing_run_ready() const;  // 0x312570's `ready`: controls not locked and the local run available
     // #718 the deathstar_switch press (0x2f4e90 -> 0x2f4f30 -> 0x42b8d0): once per battle (HUD +0x2040, reset with the battle).
-    bool tsw_pressed_ = false;
     void tsw_press();
     // t04 (app_tactical_keys.cpp): tactical hotkeys / command-bar buttons beyond the camera and move toggles.
     void tactical_hotkeys(const std::vector<ui::HotkeyEvent>& hk, std::vector<commands::EventData>& cmds,
@@ -654,15 +614,8 @@ private:
     // second press within 0.4 s centres the camera on it.
     void select_wing(size_t wing, bool add, bool centre_only);
     std::vector<ui::HudFleetGoal> fleet_goals_;  // [port: Gabriel] #179 move preview of the aimed move
-    int32_t wing_last_ = -1;           // wing selected last and when (double press -> camera)
-    double wing_last_s_ = -1.0e30;
-    bool interface_hidden_ = false;    // ToggleInterface key (byte 0x140b3069b)
     bool objectives_hidden_ = false;   // MissionHolocron key in a battle [port]
-    uint32_t tether_id_ = 0;           // CameraTether key (#430): the object the camera follows, 0 = none
     // [port] Tactical 360 selection focus (Ctrl+Space) / smooth follow (ScrollLock) & Ctrl+Space vs MovieMode key-up guard.
-    std::vector<uint32_t> follow_ids_;
-    game::SpaceFocusLatch space_focus_latch_;
-    bool focus_selection_requested_ = false;
     void focus_selection(bool frame_distance);
     double beacon_last_s_ = -1.0e30;   // wall time of the last beacon (BeaconPlaceDelay)
     float beacon_delay_s_ = 5.0f;      // GameConstants BeaconPlaceDelay (ms) / 1000
@@ -685,8 +638,6 @@ private:
     // Information screens fed from the sim (game_info.hpp): holocron history, story cursor, campaign tallies.
     Holocron holo_;
     bool summary_completed_ = false;
-    BattleTally tally_;
-    bool campaign_over_ = false;
     // the campaign end screen may come (no message box, no Bink open, no hint text or encyclopedia pop-up up).
     bool end_screen_clear() const;
     // the advisor slot plays Light_Loop for a hint text / encyclopedia pop-up (light_loop_step); a failed open is
@@ -694,40 +645,12 @@ private:
     bool light_loop_ = false, light_loop_failed_ = false;
     bool light_loop_held() const;
     void light_loop_step(bool popup);
-    // §2 mission holocron. The list itself is sim state (sim::StorySession::holocron, GALACTIC_DIALOGS §2.8); here the
-    // presented adds (Story_Dialog events, oldest first; presentation log only), the loaded story dialog scripts and the
-    // summary's selection (a record id, 0 = the first row) and rows (record ids); the b_story_arc_g flash.
-    struct HolocronChapter {
-        std::string dialog, tag;
-        int32_t chapter = -1;
-        uint64_t id = 0;
-    };
-    std::vector<HolocronChapter> holocron_chapters_;
-    StoryDialogCache story_scripts_;
-    StoryScriptLoads story_loads_;
-    uint64_t summary_entry_ = 0;
-    std::vector<uint64_t> summary_rows_;
-    bool holocron_flash_ = false;     // b_story_arc_g flashes until the summary is opened
-    bool story_summary_open_ = false; // IDD_STORY_SUMMARY_DIALOG open: ticks held (the summary's galactic pause, §2.2)
-    // [port: Gabriel, 2026-11-13] a new campaign opens the mission holocron (story summary) by itself once its first
-    // chapter is added (retail only flashes b_story_arc_g). Cleared when it opens or when no chapter came early on.
-    game::HolocronAutoOpen summary_auto_open_;
-    // Screen-text lines (§2.1 transmission line, white; §3.1 auto-resolve result, red) [port: printed and kept until a ui
-    // screen-text widget takes them].
-    struct ScreenLine {
-        std::u32string text;
-        ui::Rgba8 color;
-        double at = 0.0;
-    };
-    std::vector<ScreenLine> screen_lines_;
-    std::vector<ui::GalacticScreenText> screen_text_;  // this frame's notices below the transmission column
     uint64_t screen_line_count_ = 0, holocron_updates_ = 0, prompts_story_ = 0;
     uint64_t linked_banners_ = 0, linked_dialog_skips_ = 0;  // story t13
     void open_battle_prompt(const galactic::GalacticSim& g, const galactic::ConflictInfo& c);
     void open_linked_banner(const galactic::GalacticSim& g, const sim::CampaignBattles::LinkedRecord& r);  // story t13
     bool local_benefits_from_corruption(const galactic::GalacticSim& g) const;  // the local faction's flag
     void set_planet_map(bool open);
-    uint32_t planet_map_planet_ = 0;  // the planet the map was opened for (another selection closes it)
     void answer_battle_prompt(bool auto_resolve);
     void auto_resolve_result(const galactic::GalacticSim& g, const galactic::ConflictLogEntry& e);
     void add_holocron_chapter(const StoryDialogMeta& meta, size_t lines);
@@ -742,16 +665,12 @@ private:
     bool story_movie_ = false;  // the advisor slot plays a story dialog's MOVIE
     // mcx4 t14 (legacy docs/re/AUDIO.md §9.7 step 5): the intro speech line whose Tactical_Intro_Command_Bar_Movie_Name holds the
     // advisor slot ("" none); intro_movie_speech_done ends the movie when that line ends.
-    std::string intro_movie_line_;
+    bool open_advisor_movie(std::string_view name, bool loop, std::string* err);
+    void stop_intro_movie();
     void intro_movie_speech_done(const std::string& event);
     // L1/S4 wave 1 (story_ui.hpp): the local player's UI notifications for the story (StorySession::notify_ui through the
-    // command stream); zoom_planet_ = the planet of the last zoom_to_planet; battle_plots_ = the running battle's tactical
+    // command stream); session_ui_.zoom_planet = the planet of the last zoom_to_planet; session_ui_.battle_plots = the running battle's tactical
     // plots file (the STORY_MISSION_LOST name); story_ui_sent_ = notifications submitted.
-    StoryUiFeed story_ui_;
-    uint32_t zoom_planet_ = 0;
-    // #1022 (0x3d5050): the zoomed planet whose slot-0 fleets were last consolidated (0 = none, reset by a zoom out).
-    uint32_t consolidated_zoom_ = 0;
-    std::string battle_plots_;
     uint64_t story_ui_sent_ = 0;
     void story_ui_step();
     bool tactical_story() const;  // a battle runs with a tactical plot set (battle-screen notifications go there)
@@ -765,8 +684,6 @@ private:
     uint32_t story_campaign_loads_ = 0;  // campaigns started by LOAD_CAMPAIGN (smoke / test count)
     // the story presentation rewards (app_story_present.cpp): the presenter, its hooks, what lua_presentation passes on,
     // the per-frame step and the text / hint drawing (the rest of the group's overlay builders are added there).
-    StoryPresenter story_present_;
-    const void* story_present_story_ = nullptr;  // the story session the presenter state belongs to
     void story_present_setup();
     bool story_present_restore();  // the loaded save's presenter state
     void story_present_reward(const lua::StoryFired& f, uint8_t mode);
@@ -847,7 +764,6 @@ private:
     void open_story_summary() override;
     void show_campaign_end(bool victory) override;
     // #725: the campaign-end movie chain (game::campaign_end_movie_chain), the next one opened as the full-screen movie ends.
-    std::vector<game::CampaignEndMovie> end_movies_;
     void next_end_movie();
     void build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas);
     void build_closeup_planet_popup(ui::HudDrawList& dl, const ui::HudCanvas& canvas);  // #1030
@@ -875,10 +791,6 @@ private:
     void galactic_message(std::string_view id);  // a message-callback text as a white screen-text line
     void announcer_feedback();                   // ui4 t08
     uint64_t announcements_ = 0;                 // announcer events played
-    int32_t prev_pop_used_ = 0;                  // population used at the last tick (pop-cap announcer)
-    // (planet, queue) -> the queue head's start frame and remaining seconds last seen (build countdown speech)
-    std::map<std::pair<uint32_t, uint32_t>, std::pair<int32_t, float>> countdown_speech_seen_;
-    double last_approach_s_ = -1e9;              // wall clock of the last enemy-approach announcement
     uint64_t build_refusals_ = 0;  // clicks on greyed galactic build pads (negative feedback)
     // #471: the fleet / land tooltip summary of a hovered stack (key: a fleet's id, or kEncyLandKey | a planet's id).
     // Above every object id the sim hands out (ids count up from 1) and apart from the build pads' 0xE0000000 type keys.
@@ -1017,7 +929,6 @@ private:
     void fill_cursor_hover(ui::CursorContext& c);  // hovered object -> cursor context (battle)
     void update_radar();
     void corruption_speech_feedback();  // #62 t05
-    size_t corruption_speech_seen_ = 0;  // CampaignBattles::corruption_speech read position (reset per session)
     // #331 the galactic mode's External Hologram (external_hologram.hpp): the corruption success / failure line with its
     // Bink talking head on the advisor slot. hologram_step runs it every galactic frame; hologram_ticket_ = its line's
     // speech queue ticket, hologram_movie_ = the advisor movie it opened ("" none).
@@ -1027,7 +938,7 @@ private:
     void hologram_step();
     void hologram_reset();
     ui::RadarFieldPaint radar_world_box() const;  // the top tactical mode's bounds (unset: RadarFieldPaint's default box)
-    void build_radar_terrain();                   // radar_terrain_ for the current battle (#69 t04)
+    void build_radar_terrain();                   // session_ui_.battle.radar_terrain for the current battle (#69 t04)
 
     // ---- BM2a benchmark mode (app_benchmark.cpp, benchmark.hpp) ----
     // Loading: the save is loading / its load screen is up; Settling: gameplay frames until settle_frames settled ones in a
@@ -1141,6 +1052,7 @@ private:
     std::map<std::string, std::vector<std::string>> mod_launch_;  // checked rows: the arguments that start them
     std::set<std::string> mod_refused_;
     std::string pending_different_data_;  // the save the "Load anyway" box is about  // checked rows refused as base-EaW mods (D1): Launch does nothing
+    bool enter_session(std::unique_ptr<GameSession> next, std::string path, const commands::CommandRecording* replay);
     bool start_session(const SessionSpec& spec);
     // the run options every new session takes (--seed, --battle-max-frames, --fleet-groups, kBattleEndHoldFrames).
     SessionOptions session_options() const;

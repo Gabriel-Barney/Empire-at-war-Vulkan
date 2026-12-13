@@ -61,13 +61,13 @@ void App::sync_simplified_colors() {
     const galactic::GalacticSim* g = session_->galaxy();
     if (g && gview_.attached()) gview_.set_simplified_colors(*g, sc);
     if (!bview_.active()) {
-        battle_simplified_.reset();
+        session_ui_.battle.battle_simplified.reset();
         return;
     }
     const bool campaign = g && session_->spec().kind != SessionKind::Skirmish;
     const bool on = sc.on && campaign;
-    if (battle_simplified_ == on) return;  // rebuilt only when the flag changes (or on battle start)
-    battle_simplified_ = on;
+    if (session_ui_.battle.battle_simplified == on) return;  // rebuilt only when the flag changes (or on battle start)
+    session_ui_.battle.battle_simplified = on;
     // #1537: campaign tactical battles take Factions.xml <Color> (or #468 Player_Color / Enemy_Color when simplified);
     // skirmish keeps the lobby's MP_Color_* palette.
     bview_.set_owner_display_colors(campaign ? render::battle_owner_display_colors(*g, faction_colors_, local_player(), sc)
@@ -82,10 +82,10 @@ void App::set_planet_map(bool open) {
     // §1.1 condition 2: no FoC ability dialog (corruption, sabotage, black market / slice, hack) open. A refused open does
     // nothing (no sound, no text).
     const bool dialog = corruption_.open() || sabotage_.open() || market_.open() || hack_.open() || info_.slice_open();
-    if (open && (screen() != Screen::Galactic || planet_map_open_ || dialog || !gview_.camera().zoomed() ||
-                 !planet_map_allowed(galaxy(), selected_planet_, local_player()))) return;
-    planet_map_open_ = open;
-    planet_map_planet_ = open ? selected_planet_ : 0u;
+    if (open && (screen() != Screen::Galactic || session_ui_.planet_map_open || dialog || !gview_.camera().zoomed() ||
+                 !planet_map_allowed(galaxy(), session_ui_.selected_planet, local_player()))) return;
+    session_ui_.planet_map_open = open;
+    session_ui_.planet_map_planet = open ? session_ui_.selected_planet : 0u;
     galactic_feed_.close_map();
 }
 
@@ -234,7 +234,7 @@ bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
     ui_.load.set_progress_source([this] { return bview_.active() ? bview_.load_progress() : 0.0f; });
     if (!ui_.load.open(ui_.gui, kind, info)) return false;
     audio_.music(MusicScene::LoadScreen, local_faction());
-    transition_.load_opened(session_->host().frame());
+    session_ui_.transition.load_opened(session_->host().frame());
     return true;
 }
 
@@ -242,15 +242,15 @@ bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
 // are uploaded over the first frames) or after 30 frames. Also: a Fight answer that never became a battle (the
 // conflict was dropped or auto-resolved instead) closes the load screen again.
 void App::end_load_intro_frame() {
-    if (transition_.intro()) {
+    if (session_ui_.transition.intro()) {
         bool pending = false;
         for (const auto& e : ui_.pages.entries()) pending = pending || (e.width == 0 && !e.failed);
-        if (const auto shown = transition_.present(pending))
+        if (const auto shown = session_ui_.transition.present(pending))
             std::printf("load screen: %u frames presented before the blocking load\n", shown);
         return;
     }
     if (screen() == Screen::Galactic && ui_.load.is_open() && session_ && !session_->in_battle() &&
-        transition_.stale(session_->host().frame())) {
+        session_ui_.transition.stale(session_->host().frame())) {
         ui_.load.close();
         audio_.music(MusicScene::Galactic, local_faction());
     }
@@ -260,23 +260,23 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     const uint32_t w = targets_.width, h = targets_.height;
     const galactic::GalacticSim* g = galaxy();
     f.view = ui::make_view(gview_.camera_params(w, h), w, h);
-    f.objectives_open = story_present_.objectives_shown();  // ENABLE_OBJECTIVE_DISPLAY
+    f.objectives_open = session_ui_.presenter.objectives_shown();  // ENABLE_OBJECTIVE_DISPLAY
     // ui4 t04 (GALACTIC_PLANET_MAP §1.3): closed when the close-up or the selection ends, another planet is selected, or a
     // foreign planet's ground can no longer be seen (the per-frame check of 0x3e4cb0).
-    if (planet_map_open_) {
+    if (session_ui_.planet_map_open) {
         const bool zoomed = gview_.camera().zoomed();
         const game::MapCloseStep step =
-            game::planet_map_close_step(zoomed, selected_planet_, planet_map_planet_, planet_map_allowed(galaxy(), selected_planet_, local_player()));
+            game::planet_map_close_step(zoomed, session_ui_.selected_planet, session_ui_.planet_map_planet, planet_map_allowed(galaxy(), session_ui_.selected_planet, local_player()));
         if (step.close) set_planet_map(false);
         if (step.zoom_out) gview_.camera().zoom_out();
     }
     game::GalacticHudView view;
-    view.selected_planet = selected_planet_;
-    view.map_open = planet_map_open_;
+    view.selected_planet = session_ui_.selected_planet;
+    view.map_open = session_ui_.planet_map_open;
     view.send_marker = [this](game::MapMarkerSend e) { submit(commands::ev::set_marker_id(e.object, e.marker), false); };
     view.simplified_colors = simplified_colors_now();
-    view.selected_fleet = !orders_.selection().empty() ? orders_.selection().front() : 0u;
-    view.selection = orders_.selection();
+    view.selected_fleet = !session_ui_.orders.selection().empty() ? session_ui_.orders.selection().front() : 0u;
+    view.selection = session_ui_.orders.selection();
     view.local_player = local_player();
     view.hero_filter = (ui_.galactic_hud.filter_bits() & ui::kFilterHero) != 0;
     view.conflicts = session_ && session_->battles() ? &session_->battles()->conflicts() : nullptr;
@@ -296,12 +296,12 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     view.pause_requested = session_ && session_->pause_requested();
     if (session_ && session_->paused()) view.paused_orders = session_->pending_orders(local_player());
     const auto land = galactic_feed_.fill(g, shown, std::move(view), planets, f);
-    f.alternate_mouse = orders_.alternate_mouse();
+    f.alternate_mouse = session_ui_.orders.alternate_mouse();
     f.faction_alt = ui_.faction_alt();
     f.shells_loaded = ui_.galactic_shells_ok;
     for (const ui::ShellSet::Shell& s : ui_.galactic_shells.shells())
         if (s.model_name.find("organize") != std::string::npos) {
-            ui_.galactic_shells.set_visible(s.component, f.organize_open && !planet_map_open_);
+            ui_.galactic_shells.set_visible(s.component, f.organize_open && !session_ui_.planet_map_open);
             if (land.alternate >= 0) ui_.galactic_shells.set_alt(s.component, land.alternate);
             ui_.galactic_shells.set_mesh_alpha(s.component, "land_art_ALT", land.alpha);
         }
@@ -314,25 +314,25 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
         ui_.galactic_shells.apply(ui_.galactic_hud.layout());
     }
     // GALACTIC_DIALOGS §1 banner, §2.1 holocron flash, screen text ([port] each line 6 s, the last second fading).
-    if (transition_.choosing()) {
+    if (session_ui_.transition.choosing()) {
         f.battle.active = true;
-        f.battle.single = transition_.prompt.story_pending;
-        f.battle.space = !transition_.prompt.land;
-        f.battle.planet = transition_.prompt.planet_name;
-        f.battle.left = {transition_.prompt.left.icon, transition_.prompt.left.units, static_cast<int32_t>(transition_.prompt.left.stacks)};
-        f.battle.right = {transition_.prompt.right.icon, transition_.prompt.right.units, static_cast<int32_t>(transition_.prompt.right.stacks)};
+        f.battle.single = session_ui_.transition.prompt.story_pending;
+        f.battle.space = !session_ui_.transition.prompt.land;
+        f.battle.planet = session_ui_.transition.prompt.planet_name;
+        f.battle.left = {session_ui_.transition.prompt.left.icon, session_ui_.transition.prompt.left.units, static_cast<int32_t>(session_ui_.transition.prompt.left.stacks)};
+        f.battle.right = {session_ui_.transition.prompt.right.icon, session_ui_.transition.prompt.right.units, static_cast<int32_t>(session_ui_.transition.prompt.right.stacks)};
     }
-    f.holocron_flash = holocron_flash_;
-    screen_text_.clear();
+    f.holocron_flash = session_ui_.holocron_flash;
+    session_ui_.screen_text.clear();
     // t47 [port]: GALACTIC_DIALOGS §3.1 posts the red result line and opens the battle-end screen in one step; the screen fills
     // the view and the line would sit on its header, so the line waits (clock held) and shows for its 6 s once the screen closes.
-    if (transition_.end_open())
-        for (ScreenLine& l : screen_lines_) l.at = now_s_;
-    std::erase_if(screen_lines_, [this](const ScreenLine& l) { return now_s_ - l.at > 6.0; });
-    for (const ScreenLine& l : screen_lines_) {
-        if (transition_.end_open()) break;
+    if (session_ui_.transition.end_open())
+        for (ScreenLine& l : session_ui_.screen_lines) l.at = now_s_;
+    std::erase_if(session_ui_.screen_lines, [this](const ScreenLine& l) { return now_s_ - l.at > 6.0; });
+    for (const ScreenLine& l : session_ui_.screen_lines) {
+        if (session_ui_.transition.end_open()) break;
         const double left = 6.0 - (now_s_ - l.at);
-        screen_text_.push_back({l.text, l.color, static_cast<uint8_t>(std::clamp(left, 0.0, 1.0) * 255.0)});
+        session_ui_.screen_text.push_back({l.text, l.color, static_cast<uint8_t>(std::clamp(left, 0.0, 1.0) * 255.0)});
     }
     // build_story_text appends these after the last wrapped transmission row.
     f.time = now_s_;
@@ -350,7 +350,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
             for (const ui::ShellSet::Shell& s : ui_.galactic_shells.shells())
                 if (s.visible && static_cast<size_t>(s.component) < ui_.components.size())
                     std::printf(" %s", ui_.components[s.component].name.c_str());
-            std::printf(" (planet %u, selection %zu)\n", selected_planet_, orders_.selection().size());
+            std::printf(" (planet %u, selection %zu)\n", session_ui_.selected_planet, session_ui_.orders.selection().size());
         }
     }
 }
@@ -411,7 +411,7 @@ void App::build_tactical_hud() {
         hf.drag_colors = ui::drag_box_colors(box, flicker);
     }
     std::vector<ui::HudUnit>& units = hud_units_;  // built in place (hud_units(); its capacity kept between frames)
-    const std::vector<uint32_t> sel = orders_.selection();
+    const std::vector<uint32_t> sel = session_ui_.orders.selection();
     // ui asks 3 / 4: the bracket radius from the model's bounding sphere x scale; one unit icon per squadron / unit.
     ui::hud_units_from_frame(bview_.frame(), sel, {}, 0, [this](objects::TypeIndex t) { return bview_.type_radius(t); }, units);
     {  // #1121 (0x2e7fd0 [H]): each record's anchor from the drawn model's box (both lists ascending id)
@@ -479,15 +479,15 @@ void App::build_tactical_hud() {
                 const objects::ObjectHandle h = g->store().find(gid);
                 return g->store().alive(h) ? ui::utf8_to_utf32(displayed_object_name(*g, h)) : std::u32string();
             };
-        v.interface_hidden = interface_hidden_;
+        v.interface_hidden = session_ui_.battle.interface_hidden;
         v.objectives_hidden = objectives_hidden_;
-        v.reinforce_selected = targeting_.picks().is(game::WorldPick::Reinforcement);
-        v.beacon_ready = targeting_.beacon_ready(now_s_ - beacon_last_s_, beacon_delay_s_);
-        v.beacon_selected = targeting_.picks().is(game::WorldPick::Beacon);
+        v.reinforce_selected = session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement);
+        v.beacon_ready = session_ui_.battle.targeting.beacon_ready(now_s_ - beacon_last_s_, beacon_delay_s_);
+        v.beacon_selected = session_ui_.battle.targeting.picks().is(game::WorldPick::Beacon);
         v.movie_mode = cine_.cam.state() == BattleCam::State::Movie;
         v.faction_icon = space_weapon_faction_icon(local_faction());
         if (bview_.space() && battle()) space_weapon(v.space_weapon_icon, v.space_weapon_ready);
-        v.tsw_pressed = tsw_pressed_;
+        v.tsw_pressed = session_ui_.battle.tsw_pressed;
         hud_battle_view_.reset();
         if (const sim::TacticalBattle* b = battle()) hud_battle_view_.emplace(*b);
         hud_feed_.fill(hud_battle_view_ ? &*hud_battle_view_ : nullptr, galaxy(), tm ? &tm->primary() : nullptr, v, units, hf);
@@ -498,7 +498,7 @@ void App::build_tactical_hud() {
     hf.dialog_has_focus = ui_.gui.has_focus();
     update_radar();
     if (!radar_.empty()) hf.radar_image = &radar_;
-    hf.radar_events = &radar_events_;
+    hf.radar_events = &session_ui_.battle.radar_events;
     hf.radar_settings = &radar_settings_;
     hf.has_radar_pivot = true;
     hf.radar_pivot = bview_.camera().look_at();
@@ -511,13 +511,13 @@ void App::build_tactical_hud() {
         hf.radar_neutral_color = faction_rgba(*g, -1, false, hf.radar_neutral_color);
     }
     hf.radar_event_models = ui_.radar_models_ok;  // the event .alo models go through ui_.radar_drawer (Models2 step)
-    radar_events_.update(dt_);
+    session_ui_.battle.radar_events.update(dt_);
     auto obj_of = [&objs](objects::ObjectId id) -> const render::SnapshotObject* {
         const auto it = std::lower_bound(objs.begin(), objs.end(), id, [](const render::SnapshotObject& x, objects::ObjectId v) { return x.id < v; });
         return it != objs.end() && it->id == id ? &*it : nullptr;
     };
     battle_overlays_.regions(hud_battle_view_ ? &*hud_battle_view_ : nullptr, objs, local_player(), !bview_.space(),
-                             ui_.tactical_hud.reinforce_list_open(), targeting_.picks().is(game::WorldPick::Reinforcement), now_s_);
+                             ui_.tactical_hud.reinforce_list_open(), session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement), now_s_);
     // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameObjectType.End_Control_Transition_Radar_Event"): a capture point changing hands
     // raises its type's radar event at the point when the local player is friendly to the old or the new owner.
     if (const sim::TacticalBattle* b = battle())
@@ -527,7 +527,7 @@ void App::build_tactical_hud() {
             for (size_t i = 0; i < rv.capture_point_count(); ++i) {
                 const auto pid = rv.capture_point_at(i);
                 const int32_t now = rv.capture_owner(pid);
-                const auto [it, fresh] = capture_owner_seen_.try_emplace(static_cast<int64_t>(pid), now);
+                const auto [it, fresh] = session_ui_.battle.capture_owner_seen.try_emplace(static_cast<int64_t>(pid), now);
                 const int32_t was = it->second;
                 it->second = now;
                 if (fresh || !control_transition_ping(was, now, friendly(was), friendly(now))) continue;
@@ -535,24 +535,24 @@ void App::build_tactical_hud() {
                 if (!o || o->type >= data_.types.size()) continue;
                 // ledger: consumes GameObjectType.End_Control_Transition_Radar_Event
                 const std::string_view ev = ascii_trim(data_.types.get_string(o->type, "End_Control_Transition_Radar_Event"));
-                if (!ev.empty()) radar_events_.add(radar_settings_, std::string(ev), o->position.x, o->position.y);
+                if (!ev.empty()) session_ui_.battle.radar_events.add(radar_settings_, std::string(ev), o->position.x, o->position.y);
             }
         }
     // #477: the open tactical_sell button, at its object's projected point while the offer stands (the object sold, dead or
     // no longer the local player's closes it); behind the camera it is not drawn but stays open.
-    if (const sim::TacticalBattle* b = battle(); b && tm && sell_object_ != 0) {
+    if (const sim::TacticalBattle* b = battle(); b && tm && session_ui_.battle.sell_object != 0) {
         const objects::ObjectStore& st = tm->primary();
-        const auto id = static_cast<objects::ObjectId>(sell_object_);
+        const auto id = static_cast<objects::ObjectId>(session_ui_.battle.sell_object);
         const std::optional<int32_t> refund =
             local_player() >= 0 ? b->sell_refund(st, static_cast<uint8_t>(local_player()), id) : std::nullopt;
         if (!refund) {
-            sell_object_ = 0;
+            session_ui_.battle.sell_object = 0;
         } else {
             const objects::ObjectHandle sh = st.find(id);
             const Vec3 p = st.position(sh);
             float sx = 0.0f, sy = 0.0f;
             if (ui::project(hf.world.view, {p.x, p.y, p.z}, sx, sy)) {
-                hf.sell.object = sell_object_;
+                hf.sell.object = session_ui_.battle.sell_object;
                 hf.sell.anchor_px = {sx, sy};
                 hf.sell.name = type_label(data_, ui_.text, st.type(sh));
                 hf.sell.refund = *refund;
@@ -563,10 +563,10 @@ void App::build_tactical_hud() {
     fly_hud_.clear();
     if (const sim::TacticalBattle* b = battle()) {
         const int64_t now = b->frame();
-        std::erase_if(fly_texts_, [now](const FlyTextRecord& r) {
+        std::erase_if(session_ui_.battle.fly_texts, [now](const FlyTextRecord& r) {
             return !ui::fly_text_look(static_cast<int32_t>(std::clamp<int64_t>(now - r.start, -1, ui::kFlyTextFrames + 1))).alive;
         });
-        for (const FlyTextRecord& r : fly_texts_) {
+        for (const FlyTextRecord& r : session_ui_.battle.fly_texts) {
             const ui::FlyTextLook l = ui::fly_text_look(static_cast<int32_t>(now - r.start));
             float sx = 0.0f, sy = 0.0f;
             if (!ui::project(hf.world.view, {r.at.x, r.at.y, r.at.z}, sx, sy)) continue;
@@ -574,7 +574,7 @@ void App::build_tactical_hud() {
         }
         hf.fly_texts = fly_hud_;
     } else {
-        fly_texts_.clear();
+        session_ui_.battle.fly_texts.clear();
     }
 #ifdef ALAMO_UI_HAVE_ABILITIES
     // Command bar ability buttons (special_button_NN) of the selection: S9 read-only queries between ticks.
@@ -584,7 +584,7 @@ void App::build_tactical_hud() {
         };
     }
 #endif
-    hf.hardpoints = hud_hardpoints_;
+    hf.hardpoints = session_ui_.battle.hud_hardpoints;
     hf.reticles = &reticles_;
     hf.images = &hud_images_;
     hf.fleet_preview = fleet_goals_;  // [port: Gabriel] #179 move preview circles
@@ -592,34 +592,34 @@ void App::build_tactical_hud() {
     hf.advisor = advisor_movie_frame();
     // #296 the ability palette: open while its unit lives and is the local player's; TacticalHud closes it when the cursor
     // leaves its reach (0x2ff5a0) or the unit has no ability left.
-    if (palette_unit_ != 0) {
+    if (session_ui_.battle.palette_unit != 0) {
         const sim::TacticalBattle* pb = battle();
-        const objects::ObjectHandle ph = pb && tm ? tm->primary().find(static_cast<objects::ObjectId>(palette_unit_)) : objects::ObjectHandle{};
+        const objects::ObjectHandle ph = pb && tm ? tm->primary().find(static_cast<objects::ObjectId>(session_ui_.battle.palette_unit)) : objects::ObjectHandle{};
         if (pb && tm && tm->primary().alive(ph) && tm->primary().owner(ph) == local_player()) {
-            hf.palette.unit = palette_unit_;
+            hf.palette.unit = session_ui_.battle.palette_unit;
             hf.palette.click_px = palette_px_;
         } else {
-            palette_unit_ = 0;
+            session_ui_.battle.palette_unit = 0;
         }
     }
 #ifdef ALAMO_UI_HAVE_ABILITIES
     // #296 bribe_display (0x2ad280 -> 0x3e3f20 [H]): during a Tactical_Bribe pick, the cost of the object under the cursor
     // when the users' bribe accepts it.
-    if (const sim::TacticalBattle* bb = battle(); bb && tm && targeting_.picks().is(game::WorldPick::Ability) &&
-                                                  targeting_.picks().ability().ability_type() == tactical::abilities::kTacticalBribe) {
+    if (const sim::TacticalBattle* bb = battle(); bb && tm && session_ui_.battle.targeting.picks().is(game::WorldPick::Ability) &&
+                                                  session_ui_.battle.targeting.picks().ability().ability_type() == tactical::abilities::kTacticalBribe) {
         tactical::QueryContext qc;
         const auto hit = ui::pick_world(tm->trees().all(), hf.world.view,
                                         ui::pixel_ray(hf.world.view, input_.mouse_x(), input_.mouse_y()), tactical::kSkipDead,
                                         qc, world_pick_tests());
         if (hit) {
             const float cost = sim::LiveBattleReadView(*bb).bribe_cost(
-                targeting_.picks().ability().users(), static_cast<objects::ObjectId>(hit->id));
+                session_ui_.battle.targeting.picks().ability().users(), static_cast<objects::ObjectId>(hit->id));
             hf.bribe_cost = cost > 0.0f ? static_cast<int32_t>(cost) : 0;
         }
     }
 #endif
     {  // #1249 the simple object tooltip (0x2ee40 / 0x39d8f0 [H]): the hovered object, any owner, not fogged or stealthed;
-        // its garrison / transport contents by type. [port] the last frame's hover pick (hover_ship_); no flagship flag
+        // its garrison / transport contents by type. [port] the last frame's hover pick (session_ui_.battle.hover_ship); no flagship flag
         // and no hard-point line (a hovered reticle shows its ship's).
         hf.object_tooltip.clear();
         const auto type_name = [this](uint32_t t) -> std::u32string {
@@ -631,7 +631,7 @@ void App::build_tactical_hud() {
         };
         const sim::TacticalBattle* tb = battle();
         for (const ui::HudUnit& u : units) {
-            if (hover_ship_ == 0 || u.id != hover_ship_ || u.fog_hidden || u.stealthed || !tb) continue;
+            if (session_ui_.battle.hover_ship == 0 || u.id != session_ui_.battle.hover_ship || u.fog_hidden || u.stealthed || !tb) continue;
             ui::ObjectTooltipInfo info;
             info.name = type_name(u.type);
             info.health = u.health;
@@ -650,7 +650,7 @@ void App::build_tactical_hud() {
         }
     }
     ui_.tactical_hud.build(hf, units, ui_.hud_types);
-    if (ui_.tactical_hud.palette_closed()) palette_unit_ = 0;
+    if (ui_.tactical_hud.palette_closed()) session_ui_.battle.palette_unit = 0;
     if (ui_.tactical_hud.stats().reticles > 0) ++reticle_frames_;
 }
 
@@ -665,7 +665,7 @@ void App::tactical_hover(ui::TacticalHudFrame& hf, std::vector<ui::HudUnit>& uni
     // #1038 (0x2fbc70 -> 0x2f680 [H]): the command bar's pickable shell geometry (the solid faceplate, the slot
     // placeholders) stops the world hover pick too, not only a component's hit box; the top light strip's see-through
     // rows do not.
-    const bool over_shell = ui_.tactical_shells_ok && !interface_hidden_ &&
+    const bool over_shell = ui_.tactical_shells_ok && !session_ui_.battle.interface_hidden &&
                             ui::shells_block_world(ui_.tactical_shells, ui_.tactical_hud.layout(), ui_.components,
                                                    ui_.tactical_hud.canvas().pixel_to_canvas(static_cast<float>(mx) + 0.5f,
                                                                                              static_cast<float>(my) + 0.5f));
@@ -673,9 +673,9 @@ void App::tactical_hover(ui::TacticalHudFrame& hf, std::vector<ui::HudUnit>& uni
     uint32_t hover = 0;
     int32_t reticle = -1;
     if (!over_ui && !bench_active()) {  // BM2a: nothing hovered in a benchmark run
-        reticle = ui::reticle_at(ui_.tactical_hud.canvas(), hf.world.view, reticles_, hud_hardpoints_, static_cast<float>(mx),
+        reticle = ui::reticle_at(ui_.tactical_hud.canvas(), hf.world.view, reticles_, session_ui_.battle.hud_hardpoints, static_cast<float>(mx),
                                  static_cast<float>(my), now_s_);
-        if (reticle >= 0) hover = hud_hardpoints_[static_cast<size_t>(reticle)].parent;
+        if (reticle >= 0) hover = session_ui_.battle.hud_hardpoints[static_cast<size_t>(reticle)].parent;
         else {
             // Only objects with an encyclopedia identity (a HUD type with an Icon_Name): props such as the space
             // backdrops (Forest_Backdrop_Large: a huge bounding sphere owned by the neutral player) are never hovered.
@@ -698,11 +698,11 @@ void App::tactical_hover(ui::TacticalHudFrame& hf, std::vector<ui::HudUnit>& uni
             }
         }
     }
-    const HardPointRef hovered_ref = reticle >= 0 ? hud_hp_refs_[static_cast<size_t>(reticle)] : HardPointRef{};
-    hover_ship_ = hover;
+    const HardPointRef hovered_ref = reticle >= 0 ? session_ui_.battle.hud_hp_refs[static_cast<size_t>(reticle)] : HardPointRef{};
+    session_ui_.battle.hover_ship = hover;
     for (ui::HudUnit& u : units) u.hovered = hover != 0 && u.id == hover;
-    hud_hardpoints_.clear();
-    hud_hp_refs_.clear();
+    session_ui_.battle.hud_hardpoints.clear();
+    session_ui_.battle.hud_hp_refs.clear();
     const sim::TacticalBattle* b = battle();
     if (!b || hover == 0 || !bview_.space()) return;
     const sim::LiveBattleReadView rv(*b);  // #811
@@ -735,10 +735,10 @@ void App::tactical_hover(ui::TacticalHudFrame& hf, std::vector<ui::HudUnit>& uni
         p.disabled = disabled;
         p.repairing = !enemy && rv.hardpoint_repaired_by(id, hp, local_player());  // §1.3 blink: repaired by the local player
         p.tracked = hovered_ref.ship == hover && hovered_ref.index == hp && reticle >= 0;
-        const auto f = hp_flash_.find((static_cast<uint64_t>(hover) << 8) | hp);
-        p.flash_start = f != hp_flash_.end() ? f->second : -1.0;
-        hud_hardpoints_.push_back(std::move(p));
-        hud_hp_refs_.push_back({hover, hp, kind});
+        const auto f = session_ui_.battle.hp_flash.find((static_cast<uint64_t>(hover) << 8) | hp);
+        p.flash_start = f != session_ui_.battle.hp_flash.end() ? f->second : -1.0;
+        session_ui_.battle.hud_hardpoints.push_back(std::move(p));
+        session_ui_.battle.hud_hp_refs.push_back({hover, hp, kind});
     }
 }
 
@@ -746,11 +746,11 @@ void App::tactical_hover(ui::TacticalHudFrame& hf, std::vector<ui::HudUnit>& uni
 std::optional<game::ReticleHit> App::battle_reticle(const ui::OrderContext& ctx) {
     const int32_t mx = input_.mouse_x(), my = input_.mouse_y();
     if (routed_.hover_component >= 0 || ui_.gui.hit(mx, my)) return std::nullopt;
-    const int32_t r = ui::reticle_at(ui_.tactical_hud.canvas(), ctx.view, reticles_, hud_hardpoints_, static_cast<float>(mx),
+    const int32_t r = ui::reticle_at(ui_.tactical_hud.canvas(), ctx.view, reticles_, session_ui_.battle.hud_hardpoints, static_cast<float>(mx),
                                      static_cast<float>(my), now_s_);
     if (r < 0) return std::nullopt;
-    const ui::HudHardPoint& hp = hud_hardpoints_[static_cast<size_t>(r)];
-    const HardPointRef ref = hud_hp_refs_[static_cast<size_t>(r)];
+    const ui::HudHardPoint& hp = session_ui_.battle.hud_hardpoints[static_cast<size_t>(r)];
+    const HardPointRef ref = session_ui_.battle.hud_hp_refs[static_cast<size_t>(r)];
     return game::ReticleHit{ref.ship, ref.index, ref.kind, hp.enemy, !hp.enemy && hp.health < 1.0f && !hp.repairing && selection_can_repair()};
 }
 
@@ -759,7 +759,7 @@ bool App::selection_can_repair() const {
     const sim::TacticalBattle* b = battle();
     if (!b) return false;
     const sim::LiveBattleReadView rv(*b);  // #811
-    for (const uint32_t u : orders_.selection()) {
+    for (const uint32_t u : session_ui_.orders.selection()) {
         const auto uid = static_cast<tactical::combat::ObjectId>(u);
         if (rv.combat_owner(uid) == local_player() && rv.can_repair_hardpoints(uid)) return true;
     }

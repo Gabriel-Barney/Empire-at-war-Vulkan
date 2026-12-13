@@ -474,6 +474,11 @@ private:
     void sync_rate_lock(sim::SimHost& h);  // the cinematic rate lock -> pacing + parity, from the current story state
 };
 
+// Wire the host before starting a fresh game or resuming an already loaded one.
+// A replay has already been installed by load_game. Keep its stream for the CRC check.
+bool enter_game_session(GameSession& session, commands::CommandRecording& recording, const commands::CommandRecording* replay,
+                        std::function<bool(std::string_view, std::string&)> lookup, std::vector<std::string>& diagnostics);
+
 // ---- N1 / t09: the menus' save / load paths (alamo_game's Save / Load dialogs and the save tests use these) ----
 // check_save -> save(save_meta(name, saved_at), title shown instead of the campaign name when non-empty) ->
 // write_save_file(save_path(dir, name)) (overwrites) -> save_written (the CRC record). False + *err (check_save's reason or the write error);

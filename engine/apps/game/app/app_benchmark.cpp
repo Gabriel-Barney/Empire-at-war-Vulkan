@@ -192,24 +192,24 @@ void App::bench_autopilot() {
         std::printf("benchmark: %s\n", line.c_str());
         bench_.autopilot.push_back(line);
     };
-    if (screen() == Screen::BattleLoad && ui_.load.is_open() && ui_.load.ready() && !transition_.pending() && !transition_.intro()) {
+    if (screen() == Screen::BattleLoad && ui_.load.is_open() && ui_.load.ready() && !session_ui_.transition.pending() && !session_ui_.transition.intro()) {
         ui_.load.close();  // as the Begin button (frame(): LoadScreenEvent::Begin)
-        transition_.load_begin(*this);
+        session_ui_.transition.load_begin(*this);
         audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
         note("load screen: Begin");
     }
-    if (transition_.choosing()) {
+    if (session_ui_.transition.choosing()) {
         answer_battle_prompt(opt_.bench.auto_resolve);
         note(opt_.bench.auto_resolve ? "battle prompt: Auto-Resolve" : "battle prompt: Begin");
     }
-    if (transition_.end_open() && ui_.gui.find(ui::dlg::kBattleEnd)) {
+    if (session_ui_.transition.end_open() && ui_.gui.find(ui::dlg::kBattleEnd)) {
         ui_.gui.close(ui::dlg::kBattleEnd);
         ui::ScreenAction a;
         a.kind = ui::ScreenAction::Kind::BattleEndContinue;
         handle_screen_actions({a});
         note("battle-end screen: Continue");
     }
-    if (story_summary_open_ && ui_.gui.find(ui::dlg::kStorySummary)) {  // a Story_Dialog_Popup chapter (holds the sim)
+    if (session_ui_.story_summary_open && ui_.gui.find(ui::dlg::kStorySummary)) {  // a Story_Dialog_Popup chapter (holds the sim)
         ui_.gui.close(ui::dlg::kStorySummary);
         ui::ScreenAction a;
         a.kind = ui::ScreenAction::Kind::StorySummaryClosed;
@@ -226,7 +226,7 @@ void App::bench_autopilot() {
     }
     if (full_movie_.playing()) {
         const std::string name = full_movie_.name();
-        story_ui_.movie_done(name);  // STORY_MOVIE_DONE as at the movie's end, in the frame it started
+        session_ui_.story_ui.movie_done(name);  // STORY_MOVIE_DONE as at the movie's end, in the frame it started
         full_movie_.stop(audio_);
         note("movie " + name + " skipped");
     }
@@ -237,12 +237,12 @@ void App::bench_frame_end() {
     using P = BenchState::Phase;
     BenchState& b = bench_;
     if (b.phase == P::Done) return;
-    if (!session_ || screen() == Screen::Menu || screen() == Screen::Quit || campaign_over_) {
-        bench_fail(!session_ ? "no session" : campaign_over_ ? "the campaign ended" : "the session ended (screen " + std::string(screen_name(screen())) + ")");
+    if (!session_ || screen() == Screen::Menu || screen() == Screen::Quit || session_ui_.campaign_over) {
+        bench_fail(!session_ ? "no session" : session_ui_.campaign_over ? "the campaign ended" : "the session ended (screen " + std::string(screen_name(screen())) + ")");
         return;
     }
-    const bool gameplay = (screen() == Screen::Galactic || screen() == Screen::Battle) && !ui_.load.is_open() && !transition_.pending() &&
-                          !transition_.intro() && !paused_ && !transition_.end_open() && !story_summary_open_ && !ui_.gui.has_focus();
+    const bool gameplay = (screen() == Screen::Galactic || screen() == Screen::Battle) && !ui_.load.is_open() && !session_ui_.transition.pending() &&
+                          !session_ui_.transition.intro() && !paused_ && !session_ui_.transition.end_open() && !session_ui_.story_summary_open && !ui_.gui.has_focus();
     const bool settled = gameplay && b.drawn && present_settled() && !b.tick_missed;
     if (b.phase == P::Loading || b.phase == P::Settling) {
         ++b.warmup_frames;

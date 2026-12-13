@@ -58,7 +58,7 @@ void App::save_game_options() {
 
 void App::apply_gameplay_options() {
     // IDC_ALTERNATE_MOUSE_CONTROLS (legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §1.2): ground orders on the left button.
-    orders_.set_alternate_mouse(gameplay_.alternate_mouse);
+    session_ui_.orders.set_alternate_mouse(gameplay_.alternate_mouse);
     // IDC_GAME_SPEED_SLIDER / IDC_STRATEGIC_GAME_SPEED_SLIDER (legacy docs/re/MAIN_LOOP.md §1.5): the speed table indices; wall-clock
     // pacing only. Retail sends them as GameOptions (39), which the port's command stream does not carry [port]: the
     // indices go straight to the pacing (a session start resets them to 2, so they are applied again then).
@@ -90,7 +90,7 @@ void App::queue_default_autofire(std::vector<commands::EventData>& cmds) {
     const tactical::Aabb all{{-1e9f, -1e9f, -1e9f}, {1e9f, 1e9f, 1e9f}};
     std::vector<uint32_t> fresh;
     for (const tactical::EntityHandle id : tm->trees().player(static_cast<uint32_t>(me)).query_aabb(all, tactical::kSkipDead, qc))
-        if (!std::binary_search(autofire_seen_.begin(), autofire_seen_.end(), id)) fresh.push_back(id);
+        if (!std::binary_search(session_ui_.battle.autofire_seen.begin(), session_ui_.battle.autofire_seen.end(), id)) fresh.push_back(id);
     if (fresh.empty()) return;
     std::sort(fresh.begin(), fresh.end());
     const sim::LiveBattleReadView rv(*tb);  // #811
@@ -111,8 +111,8 @@ void App::queue_default_autofire(std::vector<commands::EventData>& cmds) {
         }
     }
     std::vector<uint32_t> merged;
-    std::merge(autofire_seen_.begin(), autofire_seen_.end(), fresh.begin(), fresh.end(), std::back_inserter(merged));
-    autofire_seen_ = std::move(merged);
+    std::merge(session_ui_.battle.autofire_seen.begin(), session_ui_.battle.autofire_seen.end(), fresh.begin(), fresh.end(), std::back_inserter(merged));
+    session_ui_.battle.autofire_seen = std::move(merged);
 }
 
 // ui1 t04 (HUD_GAPS §9.1, SCRIPT_GAPS §1.1 steps 4 / 5): the local player's space special weapon - a SPECIAL_WEAPON object
@@ -179,7 +179,7 @@ game::SpaceAim App::space_aim(bool hotkey) const {
 
 void App::space_weapon_toggle(bool hotkey) {
     std::optional<sim::LiveBattleReadView> rv;
-    targeting_.toggle_aim(targeting_context(rv), space_aim(hotkey), hotkey);
+    session_ui_.battle.targeting.toggle_aim(targeting_context(rv), space_aim(hotkey), hotkey);
 }
 
 // IDC_MENU_CREDITS -> the credits roll (credits_roll.hpp) over the looping Movies.xml "Credits" movie, whose
