@@ -52,12 +52,12 @@
     SAVED(retreat_.flight.dir, state, "unhashed: the jump-out CRC excludes the marker direction") \
     SAVED(retreat_.flight.list, state, hashed) \
     SAVED(retreat_.land, state, hashed) \
-    SAVED(sp_spawners_, state, hashed) \
-    SAVED(sp_debris_, state, hashed) \
-    SAVED(sp_scanned_, state, hashed) \
-    SAVED(sp_indigenous_, state, hashed) \
-    SAVED(sp_homes_, state, hashed) \
-    SAVED(sp_used_, state, hashed) \
+    SAVED(spawners_.sources, state, hashed) \
+    SAVED(spawners_.debris, state, hashed) \
+    SAVED(spawners_.scanned, state, hashed) \
+    SAVED(spawners_.indigenous, state, hashed) \
+    SAVED(spawners_.homes, state, hashed) \
+    SAVED(spawners_.used, state, hashed) \
     DERIVED(adopt_kind_, "per-type cache (filled from type data on first use)") \
     DERIVED(deploy_script_, "scratch inside one call or tick") \
     REBUILT(script_locks_, "host callback, registered again on a rebuild (story / AI VMs)") \
@@ -130,7 +130,7 @@
     SAVED(s4_used_, state, hashed) \
     REBUILT(s4_store_, "the battle mode pointer, set again by setup / the first tick") \
     DERIVED(s4_capture_influence_, "per-type cache (filled from type data on first use)") \
-    DERIVED(sp_type_max_speed_, "per-type cache (filled from type data on first use)") \
+    DERIVED(spawners_.type_max_speed, "per-type cache (filled from type data on first use)") \
     SAVED(anchor_, state, "unhashed: follow-up candidate (#797): the sides' entry anchors") \
     SAVED(facing_, state, "unhashed: follow-up candidate (#797): the sides' entry facings") \
     SAVED(drop_facing_, state, "unhashed: follow-up candidate (#797): the sides' entry-facing records (drop_yaw)") \

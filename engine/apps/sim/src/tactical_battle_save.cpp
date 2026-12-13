@@ -209,11 +209,11 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
     a(b.retreat_.flight.state, b.retreat_.flight.counter, b.retreat_.flight.release, b.retreat_.flight.sound,
       b.retreat_.flight.wait, b.retreat_.flight.dir, b.retreat_.flight.list);
     // indigenous spawners and debris pieces (state version 14)
-    a.seq(b.sp_spawners_, [](auto& x, auto& s) { x(s.id, s.state, s.next, s.spawned); });
-    a.seq(b.sp_debris_, [](auto& x, auto& d) { x(d.id, d.particle, d.expiry, d.roll, d.pitch, d.yaw); });
-    a(b.sp_scanned_, b.sp_used_);
-    a(b.sp_indigenous_);  // tru2 t01
-    a.seq(b.sp_homes_, [](auto& x, auto& e) { x(e.id, e.home, e.leash); });
+    a.seq(b.spawners_.sources, [](auto& x, auto& s) { x(s.id, s.state, s.next, s.spawned); });
+    a.seq(b.spawners_.debris, [](auto& x, auto& d) { x(d.id, d.particle, d.expiry, d.roll, d.pitch, d.yaw); });
+    a(b.spawners_.scanned, b.spawners_.used);
+    a(b.spawners_.indigenous);  // tru2 t01
+    a.seq(b.spawners_.homes, [](auto& x, auto& e) { x(e.id, e.home, e.leash); });
     // the skirmish slots' start-force re-delivery (state version 15)
     a.seq(b.sk_garrisons_, [](auto& x, auto& g) { x(g.player, save_io::type(g.types), g.ids, g.timer, g.pending); });
     // the land formation records (state version 18; `locked` is derived each tick)

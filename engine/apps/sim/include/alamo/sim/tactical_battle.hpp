@@ -102,6 +102,7 @@
 #include "alamo/tactical/hangar/hangar_system.hpp"
 #include "alamo/tactical/hangar/contents.hpp"            // station contents / tactical production
 #include "alamo/tactical/services/service_graph.hpp"  // the tick as a services phase graph
+#include "alamo/sim/battle_spawners.hpp"
 #include "alamo/sim/battle_config.hpp"
 #include "alamo/sim/battle_fog.hpp"
 #include "alamo/sim/battle_victory.hpp"
@@ -1414,15 +1415,11 @@ public:
     int32_t retreat_flight_released() const { return retreat_.flight.state == 2 && retreat_.flight.counter >= 30 ? retreat_.flight.release : -1; }
     // TRU1 t05 / t07 (tests, presentation): the indigenous spawners (global list order) with their activation state and
     // live spawned objects; a debris piece's expiry frame (0 = never, -1 = not a tracked debris piece).
-    size_t indigenous_spawner_count() const { return sp_spawners_.size(); }
-    objects::ObjectId indigenous_spawner_id(size_t i) const { return sp_spawners_[i].id; }
-    int32_t indigenous_spawner_state(size_t i) const { return sp_spawners_[i].state; }
-    std::span<const objects::ObjectId> indigenous_spawned(size_t i) const { return sp_spawners_[i].spawned; }
-    int64_t debris_expiry(objects::ObjectId id) const {
-        for (const DebrisPiece& d : sp_debris_)
-            if (d.id == id) return d.expiry;
-        return -1;
-    }
+    size_t indigenous_spawner_count() const { return spawners_.sources.size(); }
+    objects::ObjectId indigenous_spawner_id(size_t i) const { return spawners_.sources[i].id; }
+    int32_t indigenous_spawner_state(size_t i) const { return spawners_.sources[i].state; }
+    std::span<const objects::ObjectId> indigenous_spawned(size_t i) const { return spawners_.sources[i].spawned; }
+    int64_t debris_expiry(objects::ObjectId id) const { return spawners_.debris_expiry(id); }
     // --- end OI host ---
     // --- P4 sim (owner: galactic agent): the retreat dialog's Autoresolve (BT §4.5, P4_SIM_SYSTEMS §9.3): gated like a
     // retreat request of `player` (a side, retreat allowed, none running, not finished); finishes the battle with
@@ -1868,35 +1865,13 @@ public:
     static float ttm_normal_z(const terrain::Terrain& t, int32_t x, int32_t y);
 private:
     // --- SPAWN_INDIGENOUS_UNITS and DEBRIS (TRU1_C_RE §1 / §3; tactical_battle_spawners.cpp) ---
-    struct IndigenousSpawner {
-        objects::ObjectId id = objects::kNoObjectId;
-        int8_t state = -1;     // chance activation: -1 undecided, 0 off, 1 on
-        uint32_t next = 0;     // next spawn frame (mode frame)
-        std::vector<objects::ObjectId> spawned;  // its live spawned objects, spawn order
-    };
-    struct DebrisPiece {
-        objects::ObjectId id = objects::kNoObjectId;
-        objects::ObjectId particle = objects::kNoObjectId;  // the Debris_Attached_Particle object (kNoObjectId: none)
-        uint32_t expiry = 0;   // mode frame of the expiry, 0 = never
-        float roll = 0.0f, pitch = 0.0f, yaw = 0.0f;  // orientation angles (degrees), obj +0x84 / +0x88 / +0x8c
-    };
-    std::vector<IndigenousSpawner> sp_spawners_;  // the global spawner list, attach order ([port] ascending id)
-    std::vector<DebrisPiece> sp_debris_;          // ascending id
-    // tru2 t01 (TRU1_C_RE §1.3 / §1.4, MCX4_T11_T12_RE_ANSWERS "Max_Distance_From_Spawner"): the INDIGENOUS_UNIT (0x20)
-    // objects in ascending id and the home / leash a spawner wrote on the ones it made (pack +0x28..+0x34; the others keep
-    // no home: (-1, -1, -1), leash 0, so they wander over the map rectangle).
-    struct IndigenousHome {
-        objects::ObjectId id = objects::kNoObjectId;
-        Vec3 home{-1.0f, -1.0f, -1.0f};
-        float leash = 0.0f;
-    };
-    std::vector<objects::ObjectId> sp_indigenous_;  // ascending id
-    std::vector<IndigenousHome> sp_homes_;          // ascending id
+    using IndigenousSpawner = BattleSpawners::IndigenousSpawner;
+    using DebrisPiece = BattleSpawners::DebrisPiece;
+    using IndigenousHome = BattleSpawners::IndigenousHome;
+    BattleSpawners spawners_;
     void sp_wander(TacticalMode& mode, SimRng& rng);  // the INDIGENOUS_UNIT services due this frame (0x621d80)
     void sp_wander_one(TacticalMode& mode, SimRng& rng, objects::ObjectHandle h);
     bool sp_idle_clip(objects::ObjectId id) const;  // the current clip is an idle type (0x27b5e0); no animation: true
-    objects::ObjectId sp_scanned_ = 0;            // highest object id already looked at for the two behaviours
-    bool sp_used_ = false;
     void sp_add_types();                          // setup: the spawned types of the map's spawners join the tables
     void sp_tick(TacticalMode& mode, SimRng& rng);  // per tick: register new objects, debris services, spawner services
     void sp_activate(const TacticalMode& mode, SimRng& rng, size_t index);
@@ -2651,9 +2626,6 @@ private:
     // Influences_Capture_Point per type (-1 not looked up yet), filled on first use by the serial capture pass;
     // type data does not change in a battle, so this is a pure cache (never saved or hashed)
     std::vector<int8_t> s4_capture_influence_;
-    // Max_Speed per type for apply_speed_factors (kMaxSpeedUnread: not looked up yet, -1: no tag); a pure cache
-    static constexpr float kMaxSpeedUnread = -2.0f;
-    std::vector<float> sp_type_max_speed_;
     // --- end S4 ---
     // per side (kMaxSides; sides 2.. only in a skirmish map battle with more than two slots)
     Vec3 anchor_[kMaxSides]{}, facing_[kMaxSides]{};

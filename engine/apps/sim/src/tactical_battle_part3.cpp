@@ -1962,18 +1962,18 @@ void TacticalBattle::hash(StateHasher& h) const {
         h.u32(static_cast<uint32_t>(retreat_.land.size()));
         for (const objects::ObjectId id : retreat_.land) h.i32(id);
     }
-    if (sp_used_) {  // indigenous spawners and debris pieces (absent until one exists)
-        h.u32(static_cast<uint32_t>(sp_scanned_));
-        h.u32(static_cast<uint32_t>(sp_spawners_.size()));
-        for (const IndigenousSpawner& s : sp_spawners_) {
+    if (spawners_.used) {  // indigenous spawners and debris pieces (absent until one exists)
+        h.u32(static_cast<uint32_t>(spawners_.scanned));
+        h.u32(static_cast<uint32_t>(spawners_.sources.size()));
+        for (const IndigenousSpawner& s : spawners_.sources) {
             h.i32(s.id);
             h.i32(s.state);
             h.u32(s.next);
             h.u32(static_cast<uint32_t>(s.spawned.size()));
             for (const objects::ObjectId id : s.spawned) h.i32(id);
         }
-        h.u32(static_cast<uint32_t>(sp_debris_.size()));
-        for (const DebrisPiece& d : sp_debris_) {
+        h.u32(static_cast<uint32_t>(spawners_.debris.size()));
+        for (const DebrisPiece& d : spawners_.debris) {
             h.i32(d.id);
             h.i32(d.particle);
             h.u32(d.expiry);
@@ -1982,11 +1982,11 @@ void TacticalBattle::hash(StateHasher& h) const {
             h.f32(d.yaw);
         }
     }
-    if (!sp_indigenous_.empty() || !sp_homes_.empty()) {  // INDIGENOUS_UNIT objects and their homes
-        h.u32(static_cast<uint32_t>(sp_indigenous_.size()));
-        for (const objects::ObjectId id : sp_indigenous_) h.i32(id);
-        h.u32(static_cast<uint32_t>(sp_homes_.size()));
-        for (const IndigenousHome& e : sp_homes_) {
+    if (!spawners_.indigenous.empty() || !spawners_.homes.empty()) {  // INDIGENOUS_UNIT objects and their homes
+        h.u32(static_cast<uint32_t>(spawners_.indigenous.size()));
+        for (const objects::ObjectId id : spawners_.indigenous) h.i32(id);
+        h.u32(static_cast<uint32_t>(spawners_.homes.size()));
+        for (const IndigenousHome& e : spawners_.homes) {
             h.i32(e.id);
             h.f32(e.home.x);
             h.f32(e.home.y);

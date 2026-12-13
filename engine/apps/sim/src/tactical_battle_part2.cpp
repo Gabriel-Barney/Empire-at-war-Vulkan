@@ -2200,16 +2200,16 @@ void TacticalBattle::apply_speed_factors() {
     // the container types' raw Max_Speed (-1: no tag), looked up once per type (type data does not change in a battle)
     // instead of twice per unit and once per container per tick; filled here, serially, for every type the loops below read.
     const objects::GameObjectTypes& types = catalog_->types();
-    if (sp_type_max_speed_.size() < types.size()) sp_type_max_speed_.resize(types.size(), kMaxSpeedUnread);
+    if (spawners_.type_max_speed.size() < types.size()) spawners_.type_max_speed.resize(types.size(), BattleSpawners::kMaxSpeedUnread);
     for (const Container& c : containers_) {
         if (!c.team || c.removed || c.type >= types.size()) continue;
-        float& m = sp_type_max_speed_[c.type];
-        if (m == kMaxSpeedUnread) {
+        float& m = spawners_.type_max_speed[c.type];
+        if (m == BattleSpawners::kMaxSpeedUnread) {
             const auto ct = static_cast<objects::TypeIndex>(c.type);
             m = types.get_string(ct, objects::tags::Max_Speed).empty() ? -1.0f : types.get(ct, objects::tags::Max_Speed);
         }
     }
-    const auto container_max = [&](const Container& c) { return c.type < types.size() ? sp_type_max_speed_[c.type] : -1.0f; };
+    const auto container_max = [&](const Container& c) { return c.type < types.size() ? spawners_.type_max_speed[c.type] : -1.0f; };
     // s78n t14 (FIGHTER_FLYING §7.3 item 6): the land squads with a current target (0x397a40(K, 0) [M]: the container's,
     // else a member's - members read their head's target), ascending container id.
     const auto n = static_cast<uint32_t>(units_.size());

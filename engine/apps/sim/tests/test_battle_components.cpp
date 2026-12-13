@@ -1,6 +1,7 @@
 // Direct tests of the battle's component state, without a map or a session.
 #include "alamo/sim/battle_fog.hpp"
 #include "alamo/sim/battle_victory.hpp"
+#include "alamo/sim/battle_spawners.hpp"
 #include "alamo/test/support.hpp"
 
 namespace {
@@ -57,10 +58,19 @@ void victory_timer() {
     CHECK(victory.ready());
 }
 
+void spawners() {
+    alamo::sim::BattleSpawners state;
+    CHECK(state.debris_expiry(8) == -1);
+    state.debris.emplace_back().id = 8;
+    state.debris.back().expiry = 200;
+    CHECK(state.debris_expiry(8) == 200);
+}
+
 }  // namespace
 
 int main() {
     fog_cells();
     victory_timer();
+    spawners();
     return alamo::test::report("alamo_sim_battle_component_tests");
 }
