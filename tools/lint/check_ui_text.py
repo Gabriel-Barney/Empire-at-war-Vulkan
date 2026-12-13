@@ -32,6 +32,11 @@ SCOPE = [
     'ui/src/galactic_hud.cpp',  # #45 t08 slice 1
     'ui/src/galactic_hud_map.cpp',
     'ui/src/gui_menus.cpp',  # slice 2 (hotkey labels) and slice 3 (options and mods menus)
+    'ui/src/menu_benchmark.cpp',
+    'ui/src/menu_dialogs.hpp',
+    'ui/src/menu_mods.cpp',
+    'ui/src/menu_options.cpp',
+    'ui/src/menu_saves.cpp',
     'ui/include/alamo/ui/gui_menus.hpp',
     'apps/game/app/app_screens.cpp',  # slice 4 (the app's screens and messages)
     'apps/game/app/game_main.cpp',

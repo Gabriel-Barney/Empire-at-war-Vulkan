@@ -43,7 +43,7 @@ lines engine/tactical/movement/src/movement_system_part3.cpp 2484
 lines engine/tactical/movement/src/space_path.cpp 2030
 lines engine/ui/src/galactic_hud.cpp 2383
 lines engine/ui/src/gui_dialog.cpp 2065
-lines engine/ui/src/gui_menus.cpp 2670
+lines engine/ui/src/gui_menus.cpp 2610
 lines engine/ui/src/tactical_hud.cpp 2150
 members AbilitySystem 28
 members App 241

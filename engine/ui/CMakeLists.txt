@@ -52,6 +52,10 @@ add_library(alamo_ui_hud STATIC
   src/gui_resource.cpp
   src/gui_dialog.cpp
   src/gui_menus.cpp
+  src/menu_saves.cpp
+  src/menu_options.cpp
+  src/menu_mods.cpp
+  src/menu_benchmark.cpp
   src/load_screen.cpp
   src/galactic_hud.cpp
   src/galactic_hud_map.cpp
