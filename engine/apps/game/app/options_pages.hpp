@@ -14,7 +14,7 @@
 #include <string_view>
 
 #include "alamo/game/session_spec.hpp"
-#include "alamo/sim/tactical_battle.hpp"
+#include "alamo/sim/battle_config.hpp"
 #include "alamo/ui/gui_menus.hpp"
 #include "alamo/ui/hotkeys.hpp"
 
