@@ -174,6 +174,17 @@ public:
     float population_used(int32_t p) const override { return get(p).population_used; }
     float population_cap(int32_t p) const override { return get(p).population_cap; }
     bool fleet_cohesion(uint8_t p) const override { return get(p).fleet_cohesion; }
+    std::optional<Victory> result;
+    const galactic::BattleRequest* request = nullptr;
+    bool raid = false;
+    const sim::BattleRecords* records = nullptr;
+    std::optional<Victory> victory() const override { return result; }
+    const galactic::BattleRequest* battle_request() const override { return request; }
+    bool land_raid() const override { return raid; }
+    const sim::BattleRecords* tick_records() const override { return records; }
+    std::optional<int32_t> sell_refund(const objects::ObjectStore&, uint8_t, ObjectId) const override { return std::nullopt; }
+    std::vector<sim::FleetGroups::LockedMove> fleet_move_preview(const sim::TacticalMode&, uint8_t,
+                                                    std::span<const ObjectId>, float, float, float) const override { return {}; }
     uint32_t frame() const override { return frame_value; }
     std::vector<IconLink> icon_links() const override { return icons; }
     UnitHudStatus unit_hud_status(ObjectId id) const override { return u(id) ? u(id)->hud : UnitHudStatus{}; }

@@ -371,88 +371,33 @@ void App::post_tick() {
                 }
 #endif
             audio_.set_corruption_mission(session_->battles() && session_->battles()->active_corruption_player() >= 0);  // mcx4 t13
-            // mcx4 t14 (victory declare 0x343b90): the win / lose banner, once, local winner or allied -> win colour,
-            // hostile -> lose colour (GameAudioHost::battle_result_gate: types 0x0b..0x16, not silent).
-            {  // mcx4 t14 (0x27fad0 / 0x287e70): a type added to the local player's pool flashes b_reinforcement by count.
-                const size_t n = local_player() >= 0 ? b->reserves(local_player()).size() : 0;
+            auto& observers = session_ui_.battle.observers;
+            const sim::LiveBattleReadView overlay_view(*b);
+            if (observers.reserves_grew(overlay_view, local_player())) {
                 // ledger: consumes GameConstants.CB_Flash_Count
-                if (n > session_ui_.battle.reserve_seen) session_ui_.presenter.flash_component("b_reinforcement", hud_consts_.cb_flash_count, now_s_);
-                session_ui_.battle.reserve_seen = n;
+                session_ui_.presenter.flash_component("b_reinforcement", hud_consts_.cb_flash_count, now_s_);
             }
-            if (!session_ui_.battle.win_banner_set && b->victory_declared()) {
-                session_ui_.battle.win_banner_set = true;
-                const int32_t me = local_player(), winner = b->victory_declared_player();
-                if (me >= 0 && winner >= 0 &&
-                    game::GameAudioHost::battle_result_gate(b->victory_declared_type(), b->victory_declared_silent())) {
-                    const bool won = winner == me || !sim::LiveBattleReadView(*b).is_enemy(me, winner);
-                    const bool corrupt = session_->battles() && session_->battles()->active_corruption_player() >= 0;
-                    session_ui_.battle.win_banner = txt(game::win_lose_banner_text(won, corrupt), U"");
-                    // ledger: consumes GameConstants.Win_Message_Color
-                    session_ui_.battle.win_banner_color = won ? hud_consts_.win_message_color : hud_consts_.lose_message_color;  // ledger: consumes GameConstants.Lose_Message_Color
-                }
+            if (const auto won = observers.victory(overlay_view, local_player())) {
+                const bool corrupt = session_->battles() && session_->battles()->active_corruption_player() >= 0;
+                session_ui_.battle.win_banner = txt(game::win_lose_banner_text(*won, corrupt), U"");
+                // ledger: consumes GameConstants.Win_Message_Color
+                session_ui_.battle.win_banner_color = *won ? hud_consts_.win_message_color : hud_consts_.lose_message_color;  // ledger: consumes GameConstants.Lose_Message_Color
             }
-            {
-                const sim::LiveBattleReadView overlay_view(*b);
-                battle_overlays_.effects(overlay_view, now_s_);
-                if (!bview_.space()) battle_overlays_.ground_tints(overlay_view, bview_.frame().objects, hud_consts_, now_s_);
-            }
+            battle_overlays_.effects(overlay_view, now_s_);
+            if (!bview_.space()) battle_overlays_.ground_tints(overlay_view, bview_.frame().objects, hud_consts_, now_s_);
             bview_.bombard_tick(b->records().bombard_flashes());  // #314 the bombardment lights, once per tick
-            for (const sim::TacticalBattle::BountyPaid& e : b->records().bounties_paid()) {  // #664 0x392600: the local player's only
-                if (e.player != local_player()) continue;
-                char n[16];
-                std::snprintf(n, sizeof n, "%+d", e.amount);  // DAT_14085ceb0 L"%+d"
-                const float z = e.type >= 0 ? shot_z_adjust(static_cast<objects::TypeIndex>(e.type)) : 0.0f;
-                session_ui_.battle.fly_texts.push_back({Vec3{e.at.x, e.at.y, e.at.z + z}, b->frame(), std::u32string(n, n + std::strlen(n))});
-            }
+            const auto cues = observers.tick_events(overlay_view, st, local_player(),
+                                                     [this](objects::TypeIndex type) { return shot_z_adjust(type); });
             audio_.battle_tick(*b, st, data_.types, local_player(),
                                [gs](objects::ObjectId id) { return gs->script_hidden(id); });  // q6 t19 §10.3
             // #479 (docs/re/RADAR_BLIPS_AND_BOX.md §3 [H]): a 4 s pulsing radar_blip where the base was attacked.
-            for (const Vec3& p : audio_.take_base_attack_pings()) session_ui_.battle.radar_events.ping(p.x, p.y, 4.0f);
+            for (const Vec3& p : audio_.take_base_attack_pings()) observers.radar_events.ping(p.x, p.y, 4.0f);
             {  // aud1 t07 (legacy docs/re/AUDIO.md §9.7): the tactical intro speech, campaign battles only, not story-linked ones.
                 // [port] The port hosts a skirmish as a galactic hop, so "no galactic parent" is the skirmish / attract
                 // session kind; benchmark runs stay silent so their speech-done notifications do not change.
-                const galactic::GalacticSim* g = galaxy();
-                const galactic::BattleRequest& rq = b->request();
-                const bool eligible = g != nullptr && !rq.linked && session_->spec().kind == game::SessionKind::Campaign &&
-                                      !demo_session() && !bench_active();
-                const int32_t me = local_player();
-                const PlanetIndex pi = rq.info.planet;
-                const auto facts = [&](game::GameAudioHost::IntroSpeechFacts& f) {
-                    if (me < 0 || (me != rq.info.attacker && me != rq.info.defender)) return false;
-                    f.land = rq.info.kind == galactic::ConflictKind::Land;
-                    f.attacker = me == rq.info.attacker;
-                    int32_t owned = 0;  // 0x4b2080: planets the local player owns
-                    for (const galactic::PlanetState& p : g->planets())
-                        if (p.is_planet && p.owner == me) ++owned;
-                    f.last_location = owned < 2;
-                    f.raid = b->land_raid();  // [M] the land force split's raid test stands for conflict record +0x50
-                    f.defender_playable = false;
-                    if (rq.info.defender >= 0 && static_cast<size_t>(rq.info.defender) < g->players().size()) {
-                        const uint32_t df = g->players()[static_cast<size_t>(rq.info.defender)].faction;
-                        f.defender_playable = df < g->rules().factions.size() && g->rules().factions[df].is_playable;
-                    }
-                    return true;
-                };
-                // 0x35d930 / 0x35d800: an object of the type at the battle's planet (orbit fleets and their contents,
-                // then the surface), any owner. [M] walked through GalacticSim::contents_of, three levels deep.
-                const auto present = [&](std::string_view name) {
-                    const objects::TypeIndex t = data_.types.resolve_name(name);
-                    if (t == objects::kNone || pi == kInvalidPlanet || static_cast<size_t>(pi) >= g->planets().size()) return false;
-                    const objects::ObjectStore& gst = g->store();
-                    std::vector<objects::ObjectHandle> level = g->contents_of(g->planets()[pi].object);
-                    for (int depth = 0; depth < 3 && !level.empty(); ++depth) {
-                        std::vector<objects::ObjectHandle> next;
-                        for (const objects::ObjectHandle h : level) {
-                            if (!gst.alive(h)) continue;
-                            if (gst.type(h) == t) return true;
-                            for (const objects::ObjectHandle c : g->contents_of(h)) next.push_back(c);
-                        }
-                        level = std::move(next);
-                    }
-                    return false;
-                };
-                const std::string intro =
-                    audio_.intro_speech_tick(b->frame(), eligible, presentation_cinematic() || cine_.shot.active(), facts, present);
+                const bool campaign = session_->spec().kind == game::SessionKind::Campaign && !demo_session() && !bench_active();
+                const std::string intro = observers.intro(overlay_view, audio_, galaxy(), data_.types, local_player(), campaign,
+                                                          presentation_cinematic() || cine_.shot.active());
                 // mcx4 t14 (legacy docs/re/AUDIO.md §9.7 step 5, 0x2fc7a0): with the line queued, the local faction's
                 // Tactical_Intro_Command_Bar_Movie_Name plays on the command bar's advisor slot. [port] looped until the
                 // line ends (retail times it from the speech event, [M]); a story movie on the slot keeps it.
@@ -470,7 +415,7 @@ void App::post_tick() {
                             break;
                         }
             }
-            for (const TswCue& c : tsw_cues(b->records().special_weapon_events(), st)) {  // legacy docs/re/TSW_PLANET_DESTROY.md §11
+            for (const TswCue& c : cues) {  // legacy docs/re/TSW_PLANET_DESTROY.md §11
                 if (c.kind == TswCue::Kind::Firing) tsw_shot_begin(c, *b, st);              // 0x2ccf30: the firing shot
                 else if (c.kind == TswCue::Kind::PlanetDestroyed) tsw_shake(c, *b);        // 0x2cdbb0 at the dummy
             }
@@ -479,7 +424,7 @@ void App::post_tick() {
 #ifdef ALAMO_SIM_HAVE_STORY
                 if (const sim::StorySession* sst = session_->host().story()) tac_story = sst->tactical_model();
 #endif
-                session_ui_.battle.radar_feed.battle_tick(*b, st, data_.types, ui_.hud_types, local_player(), tac_story, radar_settings_, session_ui_.battle.radar_events);
+                session_ui_.battle.radar_feed.battle_tick(*b, st, data_.types, ui_.hud_types, local_player(), tac_story, radar_settings_, observers.radar_events);
             }
         }
         // Selection mirror <- the synced selection once the local orders were drained.
@@ -720,12 +665,12 @@ void App::host_request(const game::host_req::CameraLook& r) {
         gview_.camera().set_look_at({r.x, r.y, 0.0f});
     } else {
         bview_.camera().stop_follow();
-        session_ui_.battle.follow_ids.clear();
+        session_ui_.battle.observers.clear_follow();
         bview_.camera().set_look_at({r.x, r.y, 0.0f});
     }
 }
 void App::host_request(const game::host_req::CameraJump& r) {
-    session_ui_.battle.follow_ids.clear();
+    session_ui_.battle.observers.clear_follow();
     bview_.camera().jump_to({r.at.x, r.at.y, r.at.z});
 }
 void App::host_request(const game::host_req::OpenPlanetInfo& r) {  // GALACTIC_DIALOGS §9: the organiser's planet_info -> IDD_PLANET_INFO
@@ -1064,14 +1009,8 @@ void App::focus_selection(bool frame_distance) {
     if (!bview_.active()) return;
     const std::vector<uint32_t> sel = session_ui_.orders.selection();
     if (sel.empty()) return;
-    std::vector<ui::FocusUnit> units;
-    units.reserve(sel.size());
-    for (const render::SnapshotObject& o : bview_.frame().objects) {
-        if (!std::binary_search(sel.begin(), sel.end(), static_cast<uint32_t>(o.id))) continue;
-        const float r = bview_.type_radius(o.type);
-        units.push_back({{o.position.x, o.position.y, o.position.z}, r > 1.0f ? r : 20.0f});
-    }
-    const ui::BoundingSphere sphere = ui::selection_bounding_sphere(units);
+    const auto sphere = game::BattleObservers::focus_sphere(sel, bview_.frame().objects,
+                                                         [this](auto type) { return bview_.type_radius(type); });
     if (!sphere.valid()) return;
     std::optional<float> dist;
     if (frame_distance) {
@@ -1082,7 +1021,7 @@ void App::focus_selection(bool frame_distance) {
         const ui::TacticalCameraController& cam = bview_.camera();
         dist = ui::frame_sphere_distance(sphere.radius, cp.fov_x, aspect, cam.strategic_distance_min(), cam.strategic_distance_max());
     }
-    session_ui_.battle.follow_ids = sel;
+    session_ui_.battle.observers.follow(sel);
     bview_.camera().start_follow(sphere.center, dist);
 }
 
@@ -1094,32 +1033,11 @@ void App::battle_input() {
         session_ui_.battle.focus_selection_requested = false;
         if (!story_controls_locked()) focus_selection(true);
     }
-    // Tactical 360 smooth follow: recompute surviving unit center each frame; release automatically when none remain.
-    if (bview_.camera().tactical360() && bview_.camera().following()) {
-        if (session_ui_.battle.follow_ids.empty()) {
-            bview_.camera().stop_follow();
-        } else {
-            std::vector<ui::FocusUnit> alive_units;
-            alive_units.reserve(session_ui_.battle.follow_ids.size());
-            for (const render::SnapshotObject& o : bview_.frame().objects) {
-                if (!std::binary_search(session_ui_.battle.follow_ids.begin(), session_ui_.battle.follow_ids.end(), static_cast<uint32_t>(o.id))) continue;
-                const float r = bview_.type_radius(o.type);
-                alive_units.push_back({{o.position.x, o.position.y, o.position.z}, r > 1.0f ? r : 20.0f});
-            }
-            const ui::BoundingSphere sphere = ui::selection_bounding_sphere(alive_units);
-            if (!sphere.valid()) {
-                bview_.camera().stop_follow();
-                session_ui_.battle.follow_ids.clear();
-            } else {
-                bview_.camera().update_follow_target(sphere.center);
-            }
-        }
-    } else if (!session_ui_.battle.follow_ids.empty()) {
-        session_ui_.battle.follow_ids.clear();
-    }
+    auto& observers = session_ui_.battle.observers;
+    observers.update_follow(bview_.camera(), bview_.frame().objects, [this](auto type) { return bview_.type_radius(type); });
     bview_.camera().set_scroll_locked(session_ui_.presenter.scroll_locked() || session_ui_.presenter.controls_locked());  // the story's SCROLL_LOCK reward
     if (!opt_.hidden || !opt_.smoke.empty()) bview_.camera().update(input_, ui_.bindings, dt_);
-    if (!bview_.camera().following() && !session_ui_.battle.follow_ids.empty()) session_ui_.battle.follow_ids.clear();
+    if (!bview_.camera().following()) observers.clear_follow();
     bview_.camera().bound_look_at(static_cast<float>(w) / static_cast<float>(std::max(1u, h)));  // #297 (0x2d0df0)
     const ui::CameraParams cp = bview_.camera_params(w, h);
     ui::OrderContext ctx;
@@ -1245,27 +1163,17 @@ void App::battle_input() {
     if (pick_result.dropped) ++reinforce_drops_;
     if (pick_result.drop_refused) ++reinforce_invalid_clicks_;
     if (pick_result.beacon) {
-        session_ui_.battle.radar_events.add(radar_settings_, "Default_Beacon_Placement", pick_result.beacon->x, pick_result.beacon->y);
+        observers.radar_events.add(radar_settings_, "Default_Beacon_Placement", pick_result.beacon->x, pick_result.beacon->y);
         beacon_last_s_ = now_s_;
         ++beacons_placed_;
     }
     battle_overlays_.setup_tint(battle_router_.dragged(), battle_router_.valid(), hud_consts_, now_s_);
-    if (result.sell) session_ui_.battle.sell_object = *result.sell;
-    if (result.palette) {
-        session_ui_.battle.palette_unit = result.palette;
-        palette_px_ = {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())};
-    }
-    fleet_goals_.clear();
-    if (const sim::TacticalBattle* fb = battle(); fb && session_ && session_->spec().fleet_groups && fb->fleet_groups_enabled())
-        if (const std::optional<ui::MoveAim> aim = session_ui_.orders.move_aim(input_, ctx)) {
-            std::vector<objects::ObjectId> sel;
-            for (const uint32_t id : session_ui_.orders.selection()) sel.push_back(static_cast<objects::ObjectId>(id));
-            const float facing = aim->has_facing ? aim->facing_deg : tactical::movement::kNoFacing;
-            for (const sim::FleetGroups::LockedMove& m :
-                 fb->fleet_move_preview(*tm, static_cast<uint8_t>(local_player()), sel, aim->anchor.x, aim->anchor.y, facing))
-                for (const sim::FleetGroups::MemberGoal& g : m.goals)
-                    fleet_goals_.push_back(ui::HudFleetGoal{static_cast<uint32_t>(g.id), g.goal.x, g.goal.y});
-        }
+    if (result.sell) observers.sell(*result.sell);
+    if (result.palette)
+        observers.palette(result.palette, {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())});
+    const bool preview = pick_view && session_ && session_->spec().fleet_groups && pick_view->fleet_groups_enabled();
+    observers.preview(pick_ctx.view, *tm, local_player(), session_ui_.orders.selection(),
+                      preview ? session_ui_.orders.move_aim(input_, ctx) : std::nullopt);
     for (const auto& ack : result.acks) move_ack(ack);
     if (result.repair) {
         ++reticle_orders_;
@@ -1274,7 +1182,7 @@ void App::battle_input() {
     }
     if (result.reticle) {
         const auto& ref = *result.reticle;
-        session_ui_.battle.hp_flash[(static_cast<uint64_t>(ref.ship) << 8) | ref.index] = now_s_;
+        observers.flash(ref.ship, ref.index, now_s_);
         ++reticle_orders_;
     }
     if (hud_hit_debug_) {
@@ -1334,13 +1242,9 @@ void App::battle_input() {
     ui::apply_camera_hotkeys(hk, bview_.camera(), focus);
     // #430 (docs/re/TACTICAL_HOTKEYS.md, 0x2cbd00 [H]): the CameraTether key keeps the camera on the object that was
     // first in the selection at the press [M: what the camera does with the target]; the tether ends when it is gone.
-    if (session_ui_.battle.tether_id != 0) {
-        const uint32_t id = session_ui_.battle.tether_id;
-        if (const auto c = centroid([id](const render::SnapshotObject& o) { return static_cast<uint32_t>(o.id) == id; }))
-            bview_.camera().set_look_at(*c);
-        else
-            session_ui_.battle.tether_id = 0;
-    }
+    if (const auto c = observers.tether([&](uint32_t id) {
+            return centroid([id](const render::SnapshotObject& o) { return static_cast<uint32_t>(o.id) == id; });
+        })) bview_.camera().set_look_at(*c);
     std::vector<ui::HudAction> acts;
     const game::BattleHudFrame hud_frame{
         input_, routed_, ui_.hotkeys, hk, now_s_,
@@ -1358,7 +1262,7 @@ void App::battle_input() {
     const auto range = battle_router_.finish(hud_frame, session_ui_.orders, ui_.tactical_hud, cmds, acts);
     const size_t cmds_before = range.commands_begin, acts_before = range.actions_begin;
     for (const auto& ack : ui_.tactical_hud.take_move_acks()) move_ack(ack);
-    if (range.sold) session_ui_.battle.sell_object = 0;  // #477 no second sale
+    if (range.sold) observers.sell(0);  // #477 no second sale
     {  // mcx4 t13 (MCX4_T13_RE_ANSWERS "Unit_Ability.SFXEvent_GUI_Unit_Ability_Activated family", 0x307190): the HUD
        // ability button's line, by the first user's record: a toggle click -> _Activated / _Deactivated, a targeted
        // ability -> _Activated when targeting starts.
@@ -1471,12 +1375,12 @@ void App::move_ack(const ui::MoveAck& a) {
     if (a.remove_click_radar()) {
         const std::string& click = ack_radar_[static_cast<size_t>(ui::AckRadar::Click)];
         std::vector<uint32_t> gone;
-        for (const ui::RadarEvent& e : session_ui_.battle.radar_events.items())
+        for (const ui::RadarEvent& e : session_ui_.battle.observers.radar_events.items())
             if (!e.marker && !click.empty() && ascii_iequals(e.type, click)) gone.push_back(e.id);  // #479: not the unnamed pings
-        for (const uint32_t id : gone) session_ui_.battle.radar_events.remove(id);
+        for (const uint32_t id : gone) session_ui_.battle.observers.radar_events.remove(id);
     }
     const std::string& radar = ack_radar_[static_cast<size_t>(a.radar())];
-    if (!radar.empty()) session_ui_.battle.radar_events.add(radar_settings_, radar, a.point.x, a.point.y);
+    if (!radar.empty()) session_ui_.battle.observers.radar_events.add(radar_settings_, radar, a.point.x, a.point.y);
 }
 
 ui::CameraTuning App::option_tuning(ui::CameraTuning t) const {

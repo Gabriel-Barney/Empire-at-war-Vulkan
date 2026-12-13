@@ -12,8 +12,9 @@
 //   reinforcement_pad      #1483: the reinforcement pad entries, one per reserve type (0x316260).
 //
 // The host keeps what needs the renderer, the window or the text database: the camera view, the cursor and drag box, the
-// hover pick and reticles, the radar picture and its events, the sell button, fly texts, the objectives, the abilities
-// provider and the advisor movie. It fills `world.view` before fill (the buy bar projects through it).
+// hover pick and reticles, the radar picture, the objectives, the abilities
+// provider and the advisor movie. BattleObservers adds radar events, sell, palette, fleet goals and fly texts.
+// It fills `world.view` before fill (the buy bar projects through it).
 // Needs engine/ui's alamo_ui_hud (ALAMO_GAME_HAVE_CONTROLS).
 #pragma once
 #ifdef ALAMO_GAME_HAVE_CONTROLS

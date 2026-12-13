@@ -173,12 +173,12 @@ void App::tactical_hotkeys(const std::vector<ui::HotkeyEvent>& hk, std::vector<c
                 if (bview_.active() && bview_.camera().tactical360()) {
                     if (bview_.camera().following()) {
                         bview_.camera().stop_follow();
-                        session_ui_.battle.follow_ids.clear();
+                        session_ui_.battle.observers.clear_follow();
                     } else {
                         focus_selection(false);  // smooth pan-to-release follow without distance re-frame
                     }
                 } else {
-                    session_ui_.battle.tether_id = ui::tether_toggle(session_ui_.battle.tether_id, session_ui_.orders.selection());
+                    session_ui_.battle.observers.toggle_tether(session_ui_.orders.selection());
                 }
                 break;
             // MovieMode (on key up) and CinematicView: the battle cam (battle_cam_input, #462).

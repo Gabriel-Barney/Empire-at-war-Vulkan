@@ -28,7 +28,14 @@
 #include "alamo/tactical/hangar/contents.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
 
+namespace alamo::galactic {
+struct BattleRequest;
+}
+
 namespace alamo::sim {
+
+class TacticalMode;
+class BattleRecords;
 
 class TacticalBattle;
 
@@ -50,6 +57,19 @@ public:
     virtual float population_cap(int32_t player) const = 0;         // < 0: no cap (#1039: land has one, §3.3)
     virtual bool fleet_cohesion(uint8_t player) const = 0;
     virtual uint32_t frame() const = 0;
+
+    struct Victory {
+        int32_t player;
+        uint8_t type;
+        bool silent;
+    };
+    virtual std::optional<Victory> victory() const = 0;
+    virtual const galactic::BattleRequest* battle_request() const = 0;
+    virtual bool land_raid() const = 0;
+    virtual const BattleRecords* tick_records() const = 0;
+    virtual std::optional<int32_t> sell_refund(const objects::ObjectStore& store, uint8_t player, ObjectId id) const = 0;
+    virtual std::vector<FleetGroups::LockedMove> fleet_move_preview(const TacticalMode& mode, uint8_t player,
+                                                    std::span<const ObjectId> units, float x, float y, float facing) const = 0;
 
     // --- units ---
     virtual std::vector<IconLink> icon_links() const = 0;           // ascending unit id
@@ -269,6 +289,14 @@ public:
     float population_cap(int32_t player) const override;
     bool fleet_cohesion(uint8_t player) const override;
     uint32_t frame() const override;
+    std::optional<Victory> victory() const override;
+    const galactic::BattleRequest* battle_request() const override;
+    bool land_raid() const override;
+    const BattleRecords* tick_records() const override;
+    std::optional<int32_t> sell_refund(const objects::ObjectStore& store, uint8_t player, ObjectId id) const override;
+    std::vector<FleetGroups::LockedMove> fleet_move_preview(const TacticalMode& mode, uint8_t player,
+                                                    std::span<const ObjectId> units, float x, float y, float facing) const override;
+
     std::vector<IconLink> icon_links() const override;
     UnitHudStatus unit_hud_status(ObjectId id) const override;
     bool can_attack(ObjectId id) const override;

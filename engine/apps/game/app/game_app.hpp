@@ -578,10 +578,6 @@ private:
     void rebuild_targets();  // the frame targets and the UI canvas to view()
     uint64_t video_applies_ = 0;
     bool menu_dialog_open() const override;  // the in-game menu or one of its option / save / load / quit dialogs is open
-    ui::Vec2f palette_px_{};            // #296: the pixel of the right click that opened it
-    // #664 generic_flytext (0x2de390): the local player's kill-bounty texts, by battle frame; a record outside its 60
-    // frames (or from an earlier battle, whose frames restart) is dropped when the HUD frame is built.
-    std::vector<ui::HudFlyText> fly_hud_;
     // The space special weapon's aim (b_special_weapon in space / hotkey 22) is a pick too.
     // The local player's space special weapon (a ready one first): a SPECIAL_WEAPON object (icon = Special_Weapon_Index)
     // or a station with a special-weapon hard point (icon 2); kNoObjectId when none.
@@ -608,7 +604,6 @@ private:
     // its bomber squadrons (a member type with Bomber in its CategoryMask). F2 / F3 or the wing buttons select one; a
     // second press within 0.4 s centres the camera on it.
     void select_wing(size_t wing, bool add, bool centre_only);
-    std::vector<ui::HudFleetGoal> fleet_goals_;  // [port: Gabriel] #179 move preview of the aimed move
     bool objectives_hidden_ = false;   // MissionHolocron key in a battle [port]
     // [port] Tactical 360 selection focus (Ctrl+Space) / smooth follow (ScrollLock) & Ctrl+Space vs MovieMode key-up guard.
     void focus_selection(bool frame_distance);

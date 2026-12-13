@@ -831,7 +831,7 @@ void App::begin_battle(bool from_save) {
     const sim::TacticalBattle* b = session_->battle();
     session_ui_.end_battle();
     ++battles_seen_;
-    session_ui_.battle.reserve_seen = b ? b->reserves(local_player()).size() : 0;
+    if (b) session_ui_.battle.observers.seed_reserves(sim::LiveBattleReadView(*b), local_player());
     battle_overlays_.reset(data_);
     win_.set_cursor_locked(false);
     ui_.tactical_hud.close_reinforce_list();  // #463: each battle starts with the reinforcement list closed

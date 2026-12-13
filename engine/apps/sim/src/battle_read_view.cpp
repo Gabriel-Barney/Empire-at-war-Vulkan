@@ -9,6 +9,26 @@ bool LiveBattleReadView::is_enemy(int32_t a, int32_t b) const { return b_->comba
 float LiveBattleReadView::population_used(int32_t player) const { return b_->population_used(player); }
 float LiveBattleReadView::population_cap(int32_t player) const { return b_->population_cap(player); }
 bool LiveBattleReadView::fleet_cohesion(uint8_t player) const { return b_->fleet_cohesion(player); }
+std::optional<BattleReadView::Victory> LiveBattleReadView::victory() const {
+    if (!b_->victory_declared()) return std::nullopt;
+    return Victory{b_->victory_declared_player(), b_->victory_declared_type(), b_->victory_declared_silent()};
+}
+const galactic::BattleRequest* LiveBattleReadView::battle_request() const {
+    return &b_->request();
+}
+bool LiveBattleReadView::land_raid() const {
+    return b_->land_raid();
+}
+const BattleRecords* LiveBattleReadView::tick_records() const {
+    return &b_->records();
+}
+std::optional<int32_t> LiveBattleReadView::sell_refund(const objects::ObjectStore& store, uint8_t player, ObjectId id) const {
+    return b_->sell_refund(store, player, id);
+}
+std::vector<FleetGroups::LockedMove> LiveBattleReadView::fleet_move_preview(const TacticalMode& mode, uint8_t player,
+                                                                           std::span<const ObjectId> units, float x, float y, float facing) const {
+    return b_->fleet_move_preview(mode, player, units, x, y, facing);
+}
 uint32_t LiveBattleReadView::frame() const { return b_->frame(); }
 
 std::vector<BattleReadView::IconLink> LiveBattleReadView::icon_links() const { return b_->icon_links(); }

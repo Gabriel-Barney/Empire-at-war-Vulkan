@@ -498,7 +498,6 @@ void App::build_tactical_hud() {
     hf.dialog_has_focus = ui_.gui.has_focus();
     update_radar();
     if (!radar_.empty()) hf.radar_image = &radar_;
-    hf.radar_events = &session_ui_.battle.radar_events;
     hf.radar_settings = &radar_settings_;
     hf.has_radar_pivot = true;
     hf.radar_pivot = bview_.camera().look_at();
@@ -511,71 +510,19 @@ void App::build_tactical_hud() {
         hf.radar_neutral_color = faction_rgba(*g, -1, false, hf.radar_neutral_color);
     }
     hf.radar_event_models = ui_.radar_models_ok;  // the event .alo models go through ui_.radar_drawer (Models2 step)
-    session_ui_.battle.radar_events.update(dt_);
-    auto obj_of = [&objs](objects::ObjectId id) -> const render::SnapshotObject* {
-        const auto it = std::lower_bound(objs.begin(), objs.end(), id, [](const render::SnapshotObject& x, objects::ObjectId v) { return x.id < v; });
-        return it != objs.end() && it->id == id ? &*it : nullptr;
-    };
+    auto& observers = session_ui_.battle.observers;
+    observers.age_radar(dt_);
     battle_overlays_.regions(hud_battle_view_ ? &*hud_battle_view_ : nullptr, objs, local_player(), !bview_.space(),
                              ui_.tactical_hud.reinforce_list_open(), session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement), now_s_);
-    // mcx4 t14 (MCX4_T14_RE_ANSWERS "GameObjectType.End_Control_Transition_Radar_Event"): a capture point changing hands
-    // raises its type's radar event at the point when the local player is friendly to the old or the new owner.
-    if (const sim::TacticalBattle* b = battle())
-        if (const sim::LiveBattleReadView rv(*b); rv.capture_points_enabled()) {
-            const int32_t me = local_player();
-            const auto friendly = [&rv, me](int32_t o) { return me >= 0 && o >= 0 && (o == me || !rv.is_enemy(me, o)); };
-            for (size_t i = 0; i < rv.capture_point_count(); ++i) {
-                const auto pid = rv.capture_point_at(i);
-                const int32_t now = rv.capture_owner(pid);
-                const auto [it, fresh] = session_ui_.battle.capture_owner_seen.try_emplace(static_cast<int64_t>(pid), now);
-                const int32_t was = it->second;
-                it->second = now;
-                if (fresh || !control_transition_ping(was, now, friendly(was), friendly(now))) continue;
-                const render::SnapshotObject* o = obj_of(static_cast<objects::ObjectId>(pid));
-                if (!o || o->type >= data_.types.size()) continue;
-                // ledger: consumes GameObjectType.End_Control_Transition_Radar_Event
-                const std::string_view ev = ascii_trim(data_.types.get_string(o->type, "End_Control_Transition_Radar_Event"));
-                if (!ev.empty()) session_ui_.battle.radar_events.add(radar_settings_, std::string(ev), o->position.x, o->position.y);
-            }
-        }
-    // #477: the open tactical_sell button, at its object's projected point while the offer stands (the object sold, dead or
-    // no longer the local player's closes it); behind the camera it is not drawn but stays open.
-    if (const sim::TacticalBattle* b = battle(); b && tm && session_ui_.battle.sell_object != 0) {
-        const objects::ObjectStore& st = tm->primary();
-        const auto id = static_cast<objects::ObjectId>(session_ui_.battle.sell_object);
-        const std::optional<int32_t> refund =
-            local_player() >= 0 ? b->sell_refund(st, static_cast<uint8_t>(local_player()), id) : std::nullopt;
-        if (!refund) {
-            session_ui_.battle.sell_object = 0;
-        } else {
-            const objects::ObjectHandle sh = st.find(id);
-            const Vec3 p = st.position(sh);
-            float sx = 0.0f, sy = 0.0f;
-            if (ui::project(hf.world.view, {p.x, p.y, p.z}, sx, sy)) {
-                hf.sell.object = session_ui_.battle.sell_object;
-                hf.sell.anchor_px = {sx, sy};
-                hf.sell.name = type_label(data_, ui_.text, st.type(sh));
-                hf.sell.refund = *refund;
-            }
-        }
-    }
-    // #664 generic_flytext: each live record at its projected point (behind the camera: not drawn, 0x2ff5a0's vf +0x78).
-    fly_hud_.clear();
-    if (const sim::TacticalBattle* b = battle()) {
-        const int64_t now = b->frame();
-        std::erase_if(session_ui_.battle.fly_texts, [now](const FlyTextRecord& r) {
-            return !ui::fly_text_look(static_cast<int32_t>(std::clamp<int64_t>(now - r.start, -1, ui::kFlyTextFrames + 1))).alive;
+    if (hud_battle_view_) {
+        observers.capture_changes(*hud_battle_view_, hud_objects_, local_player(), radar_settings_, [this](uint32_t type) {
+            if (type >= data_.types.size()) return std::string{};
+            // ledger: consumes GameObjectType.End_Control_Transition_Radar_Event
+            return std::string(ascii_trim(data_.types.get_string(type, "End_Control_Transition_Radar_Event")));
         });
-        for (const FlyTextRecord& r : session_ui_.battle.fly_texts) {
-            const ui::FlyTextLook l = ui::fly_text_look(static_cast<int32_t>(now - r.start));
-            float sx = 0.0f, sy = 0.0f;
-            if (!ui::project(hf.world.view, {r.at.x, r.at.y, r.at.z}, sx, sy)) continue;
-            fly_hud_.push_back({{sx, sy}, l.rise, l.alpha, r.text});
-        }
-        hf.fly_texts = fly_hud_;
-    } else {
-        session_ui_.battle.fly_texts.clear();
     }
+    observers.fill(hud_battle_view_ ? &*hud_battle_view_ : nullptr, tm ? &tm->primary() : nullptr, local_player(),
+                   [this](objects::TypeIndex type) { return type_label(data_, ui_.text, type); }, hf);
 #ifdef ALAMO_UI_HAVE_ABILITIES
     // Command bar ability buttons (special_button_NN) of the selection: S9 read-only queries between ticks.
     if (const sim::TacticalBattle* b = battle()) {
@@ -587,21 +534,8 @@ void App::build_tactical_hud() {
     hf.hardpoints = session_ui_.battle.hud_hardpoints;
     hf.reticles = &reticles_;
     hf.images = &hud_images_;
-    hf.fleet_preview = fleet_goals_;  // [port: Gabriel] #179 move preview circles
     // FIXPASS_GALACTIC §4.2: the advisor *_LOOP Bink in Movie_tactical (the HUD's own component), only while it plays.
     hf.advisor = advisor_movie_frame();
-    // #296 the ability palette: open while its unit lives and is the local player's; TacticalHud closes it when the cursor
-    // leaves its reach (0x2ff5a0) or the unit has no ability left.
-    if (session_ui_.battle.palette_unit != 0) {
-        const sim::TacticalBattle* pb = battle();
-        const objects::ObjectHandle ph = pb && tm ? tm->primary().find(static_cast<objects::ObjectId>(session_ui_.battle.palette_unit)) : objects::ObjectHandle{};
-        if (pb && tm && tm->primary().alive(ph) && tm->primary().owner(ph) == local_player()) {
-            hf.palette.unit = session_ui_.battle.palette_unit;
-            hf.palette.click_px = palette_px_;
-        } else {
-            session_ui_.battle.palette_unit = 0;
-        }
-    }
 #ifdef ALAMO_UI_HAVE_ABILITIES
     // #296 bribe_display (0x2ad280 -> 0x3e3f20 [H]): during a Tactical_Bribe pick, the cost of the object under the cursor
     // when the users' bribe accepts it.
@@ -650,7 +584,7 @@ void App::build_tactical_hud() {
         }
     }
     ui_.tactical_hud.build(hf, units, ui_.hud_types);
-    if (ui_.tactical_hud.palette_closed()) session_ui_.battle.palette_unit = 0;
+    if (ui_.tactical_hud.palette_closed()) observers.palette(0);
     if (ui_.tactical_hud.stats().reticles > 0) ++reticle_frames_;
 }
 
@@ -735,8 +669,7 @@ void App::tactical_hover(ui::TacticalHudFrame& hf, std::vector<ui::HudUnit>& uni
         p.disabled = disabled;
         p.repairing = !enemy && rv.hardpoint_repaired_by(id, hp, local_player());  // §1.3 blink: repaired by the local player
         p.tracked = hovered_ref.ship == hover && hovered_ref.index == hp && reticle >= 0;
-        const auto f = session_ui_.battle.hp_flash.find((static_cast<uint64_t>(hover) << 8) | hp);
-        p.flash_start = f != session_ui_.battle.hp_flash.end() ? f->second : -1.0;
+        p.flash_start = session_ui_.battle.observers.flash_start(hover, hp);
         session_ui_.battle.hud_hardpoints.push_back(std::move(p));
         session_ui_.battle.hud_hp_refs.push_back({hover, hp, kind});
     }
