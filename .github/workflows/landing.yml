@@ -374,6 +374,8 @@ jobs:
       # Only a successful push to main saves the full cache.
       - name: Save the compiler cache
         id: save-sccache
+        timeout-minutes: 5
+        continue-on-error: true
         if: ${{ success() && github.event_name == 'push' && steps.stats.outputs.populated == 'true' }}
         uses: actions/cache/save@v6
         with:
