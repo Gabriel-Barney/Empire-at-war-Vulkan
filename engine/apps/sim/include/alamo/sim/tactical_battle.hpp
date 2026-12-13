@@ -112,7 +112,8 @@
 #include "alamo/sim/battle_config.hpp"
 #include "alamo/sim/battle_fog.hpp"
 #include "alamo/sim/battle_victory.hpp"
-#include "alamo/sim/battle_formations.hpp"
+#include "alamo/sim/battle_fighters.hpp"
+#include "alamo/sim/battle_land_formations.hpp"
 #include "alamo/sim/battle_income.hpp"
 #include "alamo/sim/battle_l1.hpp"
 #include "alamo/sim/battle_weather.hpp"
@@ -1288,7 +1289,7 @@ public:
         return -1;
     }
     // the land formation records (LandFormationRecord, ascending mover; tests and diagnostics)
-    std::span<const LandFormationRecord> land_formations() const { return lformations_; }
+    std::span<const LandFormationRecord> land_formations() const { return land_formations_.all(); }
     // --- hangars / station upgrade / engine loops (legacy docs/re/STATION_HANGARS_SOUND.md; tactical_battle_hangar.cpp) ---
     bool engine_moving(float speed) const { return engine_loops_.moving(speed); }  // EngineLoops' moving test
     const tactical::hangar::HangarSystem* hangars() const { return hangars_.get(); }
@@ -2045,7 +2046,6 @@ public:  // #817 BattleAi host interface
 private:
     void fighter_order_clear(std::span<const objects::ObjectId> ids);
     objects::ObjectId fighter_key(const Unit& u) const;  // the squadron container's id (TEAM container), else the unit's
-    FighterFormationRecord* fighter_formation_mut(objects::ObjectId key);
     // The push (§4.9 step 2): the squadron's unlocked auto target -> a new auto attack block when it is not the formation
     // goal already and the chase test (fighter_chase_test) passes. Returns the newest live, hostile pushed block.
     objects::ObjectId fighter_push(const Unit& leader, objects::ObjectId key, const objects::ObjectStore& store);
@@ -2098,7 +2098,7 @@ private:
     // enter_idle (§4.7 step 4): fighters that entered Idle during the movement tick drop their (team) combat target.
     void fighter_enter_idle();
     void fighter_formation_hooks();  // MovementSystem::set_fighter_formation_hooks (space setup)
-    std::vector<FighterFormationRecord> fformations_;
+    BattleFighters fighters_;
     // ---- land formation records (LandFormationRecord; tactical_battle_land_engage.cpp) ----
     // land_order: a land order of `ids` (members map to their mover) replaces their record; land_order_clear: Stop.
     void land_order(std::span<const objects::ObjectId> ids, uint8_t flags, Vec3 goal, objects::ObjectId goal_object = kNoObjectId);
@@ -2126,7 +2126,6 @@ private:
     bool land_pop_enter_wait(LandFormationRecord& r);  // #510: state 5 (0x422e50): true = r waits (state 6), else re-plan now
     bool land_members_still(const LandFormationRecord& r) const;  // #510: no member's locomotor moves (vf +0x1a8 / +0x1c0)
     void land_replan(TacticalMode& mode, LandFormationRecord& r, SimRng& rng);  // the members move / attack to the top block
-    LandFormationRecord* land_formation_mut(objects::ObjectId mover);
     // #489: the shift-queued land move into the movers' block stacks (0x420f70); returns the ids left to the host queue
     std::vector<objects::ObjectId> land_waypoint_append(TacticalMode& mode, std::span<const objects::ObjectId> ids, float x, float y,
                                                         float facing, uint8_t flags);
@@ -2145,10 +2144,7 @@ private:
     // as attack_lead); nullptr when gone. goal_member: `id` is the object or one of its container's members.
     const Unit* land_goal_unit(const objects::ObjectStore& st, objects::ObjectId id) const;
     bool land_goal_member(objects::ObjectId goal, objects::ObjectId id) const;  // the chase ranges' type: the unit's, a squad container's company
-    std::vector<LandFormationRecord> lformations_;
-    std::vector<std::array<float, 4>> fchase_cache_;  // per type: Guard / Idle_Chase_Range, Attack_Move_Response_Range,
-                                                      // Autonomous_Move_Extension_Vs_Attacker (derived)
-    std::vector<uint8_t> fchase_have_;
+    BattleLandFormations land_formations_;
     void drive_animation(objects::ObjectStore& store, SimRng& rng, uint64_t global_frame);
     // s78l t03 (TACTICAL_COMBAT slot 47 "s78l t03", TACTICAL_GAPS 6.2): IMPOSING_PRESENCE (0x624ab0, interval 30 on the
     // store's behaviour schedule) - idle records for the IDLE units around each presence object. `gated` = per units_

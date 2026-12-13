@@ -15,6 +15,8 @@
 #include "alamo/sim/battle_weather.hpp"
 #include "alamo/sim/battle_host.hpp"
 #include "alamo/sim/battle_fleet.hpp"
+#include "alamo/sim/battle_fighters.hpp"
+#include "alamo/sim/battle_land_formations.hpp"
 #include "alamo/test/support.hpp"
 
 namespace {
@@ -237,6 +239,39 @@ void fleet_orders() {
     CHECK(fleet.orders_empty() && fleet.queue_used);
 }
 
+void formations() {
+    alamo::sim::BattleFighters fighters;
+    CHECK(!fighters.find(7));
+    fighters.replace({.key = 7, .flags = 3});
+    fighters.replace({.key = 3});
+    CHECK(fighters.find(7) && fighters.find(7)->flags == 3);
+    fighters.replace({.key = 7, .goal_object = 8});
+    CHECK(fighters.find(7) && fighters.find(7)->flags == 0 && fighters.find(7)->goal_object == 8);
+    CHECK(fighters.records.size() == 2 && fighters.records.front().key == 3);
+    fighters.erase(7);
+    CHECK(!fighters.find(7) && fighters.find(3));
+    int reads = 0;
+    auto ranges = [&] {
+        ++reads;
+        return std::array<float, 4>{1, 2, 3, 4};
+    };
+    fighters.fill_ranges(2, 3, ranges);
+    fighters.fill_ranges(2, 3, ranges);
+    CHECK(reads == 1 && fighters.ranges(2) && (*fighters.ranges(2))[3] == 4);
+    fighters.fill_ranges(3, 2, ranges);
+    CHECK(reads == 1 && !fighters.ranges(2));
+
+    alamo::sim::BattleLandFormations land;
+    land.replace({.mover = 10, .wait = true});
+    land.replace({.mover = 1});
+    CHECK(land.find(10) && land.find(10)->wait);
+    land.replace({.mover = 10, .goal_z = 5});
+    CHECK(land.find(10) && !land.find(10)->wait && land.find(10)->goal_z == 5);
+    CHECK(land.all().size() == 2 && land.all().front().mover == 1);
+    land.erase(10);
+    CHECK(!land.find(10) && land.find(1));
+}
+
 }  // namespace
 
 int main() {
@@ -253,5 +288,6 @@ int main() {
     weather_state();
     battle_host();
     fleet_orders();
+    formations();
     return alamo::test::report("alamo_sim_battle_component_tests");
 }

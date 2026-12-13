@@ -63,10 +63,10 @@
     REBUILT(script_locks_, "host callback, registered again on a rebuild (story / AI VMs)") \
     REBUILT(script_ctls_, "host callback, registered again on a rebuild (story / AI VMs)") \
     DERIVED(script_ctl_, "per unit, made each tick from script_ctls_") \
-    SAVED(fformations_, state, hashed) \
-    SAVED(lformations_, state, hashed) \
-    DERIVED(fchase_cache_, "per-type cache (filled from type data on first use)") \
-    DERIVED(fchase_have_, "per-type cache (filled from type data on first use)") \
+    SAVED(fighters_.records, state, hashed) \
+    SAVED(land_formations_.records, state, hashed) \
+    DERIVED(fighters_.cache, "per-type cache (filled from type data on first use)") \
+    DERIVED(fighters_.known, "per-type cache (filled from type data on first use)") \
     DERIVED(presence_cache_, "per-type cache (filled from type data on first use)") \
     DERIVED(idle_gate_, "scratch inside one call or tick") \
     DERIVED(presence_query_, "query scratch inside one call (imposing_presence)") \

@@ -193,7 +193,7 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
     a.seq(b.hg_.upgrades, [](auto& x, auto& u) { x(u.old_station, u.new_station, u.owner); });
     a(b.hg_.launches, b.hg_.used);
     // fighter formations
-    a.seq(b.fformations_, [](auto& x, auto& f) { x(f.key, f.flags, f.goal, f.goal_object); });  // no `pushed` (v6)
+    a.seq(b.fighters_.records, [](auto& x, auto& f) { x(f.key, f.flags, f.goal, f.goal_object); });  // no `pushed` (v6)
     // Saber_Throw thrower machines (state version 10)
     a.seq(b.hg_.sabers, [](auto& x, auto& t) { x(t.thrower, t.target, t.aim, t.throw_frame, t.serial, t.projectile, t.catch_dist, t.end_frame); });
     // the start fleet's hyperspace arrivals (state version 11; a version 10 battle has none)
@@ -217,7 +217,7 @@ void TacticalBattle::state_io(Ar& a, Self& b) {
     // the skirmish slots' start-force re-delivery (state version 15)
     a.seq(b.sk_garrisons_, [](auto& x, auto& g) { x(g.player, save_io::type(g.types), g.ids, g.timer, g.pending); });
     // the land formation records (state version 18; `locked` is derived each tick)
-    a.seq(b.lformations_, [](auto& x, auto& r) {  // #488 (state 26): the block stack
+    a.seq(b.land_formations_.records, [](auto& x, auto& r) {  // #488 (state 26): the block stack
         x(r.mover);
         x.seq(r.blocks, [](auto& y, auto& k) {
             y(k.kind, k.object, k.hard_point, k.point.x, k.point.y, k.facing, k.threat, k.flags, k.pushed, k.own_speed, k.loop);
@@ -378,8 +378,8 @@ bool TacticalBattle::read_part(SavePart p, ByteReader& r) {
                 if (u.participant >= parts_.size() || (u.container != 0xFFFFFFFFu && u.container >= containers_.size())) ok = false;
             for (size_t i = 1; i < attack_blocks_.size(); ++i)  // s78n t20 review: one block per mover, ascending (lower_bound)
                 if (!(attack_blocks_[i - 1].mover < attack_blocks_[i].mover)) ok = false;
-            for (size_t i = 1; i < lformations_.size(); ++i)  // one record per mover, ascending
-                if (!(lformations_[i - 1].mover < lformations_[i].mover)) ok = false;
+            for (size_t i = 1; i < land_formations_.records.size(); ++i)  // one record per mover, ascending
+                if (!(land_formations_.records[i - 1].mover < land_formations_.records[i].mover)) ok = false;
             if (ok && extended) {
                 const std::vector<uint32_t> saved_descs = descs_;
                 descs_ = descs;

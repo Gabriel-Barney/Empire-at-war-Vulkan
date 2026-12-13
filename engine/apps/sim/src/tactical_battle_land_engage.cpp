@@ -24,9 +24,6 @@ void TacticalBattle::land_order(std::span<const objects::ObjectId> ids, uint8_t 
         if (!u || !u->alive || u->retreated || !u->movable || movement_locked(id)) continue;  // a locked unit keeps its formation
         const objects::ObjectId mover = attack_mover(id);
         if (!movement_->has_unit(mover)) continue;
-        auto it = std::lower_bound(lformations_.begin(), lformations_.end(), mover,
-                                   [](const LandFormationRecord& r, objects::ObjectId v) { return r.mover < v; });
-        if (it == lformations_.end() || it->mover != mover) it = lformations_.insert(it, LandFormationRecord{});
         LandFormationRecord nr;
         nr.mover = mover;
         mv::FighterBlock b;  // #488: the order's block, Set_Move(F, b, clear) - a new coordinator: the old stack (and its
@@ -39,25 +36,23 @@ void TacticalBattle::land_order(std::span<const objects::ObjectId> ids, uint8_t 
         (void)mv::stack_set_move(nr.blocks, b, true);
         nr.goal_z = goal.z;
         nr.seen = goal;
-        *it = std::move(nr);
+        land_formations_.replace(std::move(nr));
     }
 }
 
 void TacticalBattle::land_order_clear(std::span<const objects::ObjectId> ids) {
     for (const objects::ObjectId id : ids) {
         const objects::ObjectId mover = attack_mover(id);
-        std::erase_if(lformations_, [mover](const LandFormationRecord& r) { return r.mover == mover; });
+        land_formations_.erase(mover);
     }
 }
 
 const LandFormationRecord* TacticalBattle::land_formation(objects::ObjectId mover) const {
-    const auto it = std::lower_bound(lformations_.begin(), lformations_.end(), mover,
-                                     [](const LandFormationRecord& r, objects::ObjectId v) { return r.mover < v; });
-    return it != lformations_.end() && it->mover == mover ? &*it : nullptr;
+    return land_formations_.find(mover);
 }
 
 bool TacticalBattle::land_auto_pushed(objects::ObjectId unit) const {
-    if (space_ || lformations_.empty()) return false;
+    if (space_ || land_formations_.records.empty()) return false;
     const LandFormationRecord* r = land_formation(attack_mover(unit));
     return r && r->pushed() != objects::kNoObjectId;
 }
@@ -183,7 +178,7 @@ void TacticalBattle::land_engage_service(TacticalMode& mode, SimRng& rng) {
         return x && x->alive && !x->retreated && st.alive(x->h) && combat_->has_unit(x->id) ? x : nullptr;
     };
     // the records of movers that are gone (death, retreat, a squad emptied)
-    std::erase_if(lformations_, [&](const LandFormationRecord& r) {
+    std::erase_if(land_formations_.records, [&](const LandFormationRecord& r) {
         if (!movement_->has_unit(r.mover)) return true;
         if (movement_->is_land_team_container(r.mover)) return land_mover_units(r.mover).empty();
         const Unit* u = unit_by_id(r.mover);
@@ -191,7 +186,7 @@ void TacticalBattle::land_engage_service(TacticalMode& mode, SimRng& rng) {
     });
     // derived per tick (serial): the order lock of the members (0x39ad40; Push 0x41fd30 refuses any locked member) and the
     // chase ranges of each record's type (read by the parallel scan)
-    for (LandFormationRecord& r : lformations_) {
+    for (LandFormationRecord& r : land_formations_.records) {
         r.locked = false;
         for (const objects::ObjectId id : land_mover_units(r.mover)) r.locked = r.locked || movement_locked(id);
         chase_ranges_fill(land_type_of(r.mover));
@@ -217,9 +212,9 @@ void TacticalBattle::land_engage_service(TacticalMode& mode, SimRng& rng) {
     // and the plan), so the whole formation switches to attacking it. F null (no land formation record) -> nothing
     // ([port] the movement already resolved the pair). The pairs in the movement's order (its serial tick).
     for (const mv::MovementSystem::FormationAttack& fa : movement_->formation_attacks()) (void)land_step10_attack(mode, fa.mover, fa.target, rng);
-    // Per record, ascending mover (land_attack_order / land_pop do not touch lformations_).
-    for (size_t i = 0; i < lformations_.size(); ++i) {
-        LandFormationRecord& r = lformations_[i];
+    // Per record, ascending mover (land_attack_order / land_pop do not touch land_formations_.records).
+    for (size_t i = 0; i < land_formations_.records.size(); ++i) {
+        LandFormationRecord& r = land_formations_.records[i];
         // #510 state 6 (0x422b70 [H]): while any member's locomotor moves, wait; then wait while frame <= deadline; then
         // speed := -1, state 0 (the re-plan). Ahead of the target guards below: the wait does not need a target.
         if (r.wait && land_members_still(r) && frame_ > r.deadline) {
@@ -330,9 +325,8 @@ bool TacticalBattle::land_step10_attack(TacticalMode& mode, objects::ObjectId mo
         const Unit* x = id != objects::kNoObjectId ? unit_by_id(id) : nullptr;
         return x && x->alive && !x->retreated && st.alive(x->h) && combat_->has_unit(x->id) ? x : nullptr;
     };
-    const auto it = std::lower_bound(lformations_.begin(), lformations_.end(), mover,
-                                     [](const LandFormationRecord& x, objects::ObjectId m) { return x.mover < m; });
-    if (it == lformations_.end() || it->mover != mover || it->locked || it->pushed() == target) return false;
+    LandFormationRecord* it = land_formations_.find(mover);
+    if (!it || it->locked || it->pushed() == target) return false;
     const Unit* tt = live(target);
     const objects::ObjectId tu = land_mover_target_unit(mover);
     const Unit* lu = live(attack_lead(mover));
@@ -478,9 +472,6 @@ void TacticalBattle::land_replan(TacticalMode& mode, LandFormationRecord& r, Sim
     if (std::isfinite(top.facing)) o.facing_deg = top.facing;
     movement_->move(o, rng, frame_);
 }
-LandFormationRecord* TacticalBattle::land_formation_mut(objects::ObjectId mover) {
-    return const_cast<LandFormationRecord*>(std::as_const(*this).land_formation(mover));
-}
 
 // #489 (FIGHTER_FLYING §4.11 B 1, MOVEMENT §6.2 [H]): a shift-queued land move goes through coordinator vf +0x30 to the
 // waypoint append 0x420f70 of the mover's formation (the land patrol radius 20, MaxWaypointsPerPath): once per mover record
@@ -513,7 +504,7 @@ std::vector<objects::ObjectId> TacticalBattle::land_waypoint_append(TacticalMode
     };
     for (const objects::ObjectId id : ids) {
         const objects::ObjectId mover = attack_mover(id);
-        LandFormationRecord* r = movement_ && movement_->has_unit(mover) ? land_formation_mut(mover) : nullptr;
+        LandFormationRecord* r = movement_ && movement_->has_unit(mover) ? land_formations_.find(mover) : nullptr;
         const mv::FighterBlock* run = r && r->running_end() > 0 ? &r->blocks[r->running_end() - 1] : nullptr;
         bool hosted = false;
         if (run)
@@ -535,8 +526,8 @@ std::vector<objects::ObjectId> TacticalBattle::land_waypoint_append(TacticalMode
 // script lock, ability immobilize, landing exit) loses the player waypoints (0x04) below its running block. [port] Retail's
 // lock callers leave every coordinator, which discards the formation's queued moves; the record and its running block stay.
 void TacticalBattle::land_waypoints_drop_locked() {
-    if (space_ || lformations_.empty()) return;
-    for (LandFormationRecord& r : lformations_) {
+    if (space_ || land_formations_.records.empty()) return;
+    for (LandFormationRecord& r : land_formations_.records) {
         if (r.blocks.size() < 2) continue;
         bool locked = false;
         for (const objects::ObjectId id : land_mover_units(r.mover)) locked = locked || movement_locked(id);
@@ -555,7 +546,7 @@ void TacticalBattle::land_waypoints_drop_locked() {
 // and runs the new top as one ordered move of all their units (exec_move: a new composition, the ordered move's combat
 // clears; the stacks are kept). Serial, ascending mover, after land_engage_service.
 void TacticalBattle::land_waypoint_service(TacticalMode& mode, SimRng& rng) {
-    if (space_ || !movement_ || lformations_.empty()) return;
+    if (space_ || !movement_ || land_formations_.records.empty()) return;
     struct Group {
         uint32_t form = 0;
         size_t first = 0;
@@ -563,8 +554,8 @@ void TacticalBattle::land_waypoint_service(TacticalMode& mode, SimRng& rng) {
         std::vector<objects::ObjectId> movers;
     };
     std::vector<Group> groups;
-    for (size_t i = 0; i < lformations_.size(); ++i) {
-        const LandFormationRecord& r = lformations_[i];
+    for (size_t i = 0; i < land_formations_.records.size(); ++i) {
+        const LandFormationRecord& r = land_formations_.records[i];
         const size_t n = r.blocks.size();
         if (n < 2 || r.locked || r.wait) continue;  // #510: a state-6 record runs its wait, not the arrival
         const mv::FighterBlock& t = r.blocks.back();
@@ -583,7 +574,7 @@ void TacticalBattle::land_waypoint_service(TacticalMode& mode, SimRng& rng) {
         Group* g = nullptr;
         if (form != 0)
             for (Group& c : groups) {
-                const LandFormationRecord& f = lformations_[c.first];
+                const LandFormationRecord& f = land_formations_.records[c.first];
                 bool same = c.form == form && f.blocks.size() == n;
                 for (size_t k = 0; same && k < n; ++k) same = mv::same_block(f.blocks[k], r.blocks[k]);
                 if (same) {
@@ -601,7 +592,7 @@ void TacticalBattle::land_waypoint_service(TacticalMode& mode, SimRng& rng) {
     for (const Group& g : groups) {
         if (!g.done) continue;
         for (const objects::ObjectId m : g.movers)
-            if (LandFormationRecord* r = land_formation_mut(m)) {
+            if (LandFormationRecord* r = land_formations_.find(m)) {
                 if (const std::optional<mv::FighterBlock> p = mv::stack_pop(r->blocks)) land_pop_effects(*p, m);
                 ++stats_.land_waypoint_pops;
             }
@@ -626,7 +617,7 @@ void TacticalBattle::land_run_top(TacticalMode& mode, std::span<const objects::O
     const mv::FighterBlock t = keep.front().blocks.back();
     if (t.kind == mv::kFighterBlockObject) {
         for (const LandFormationRecord& k : keep)
-            if (LandFormationRecord* r = land_formation_mut(k.mover)) land_replan(mode, *r, rng);
+            if (LandFormationRecord* r = land_formations_.find(k.mover)) land_replan(mode, *r, rng);
         return;
     }
     std::sort(us.begin(), us.end());
@@ -634,7 +625,7 @@ void TacticalBattle::land_run_top(TacticalMode& mode, std::span<const objects::O
               static_cast<uint8_t>(t.flags & ~(mv::kMoveFlagAttackMove | LandFormationRecord::kStackFlags)), false);
     // exec_move's record write (land_order) is a fresh order's (a new stack); the walk keeps the stacks
     for (const LandFormationRecord& k : keep)
-        if (LandFormationRecord* r = land_formation_mut(k.mover)) *r = k;
+        if (LandFormationRecord* r = land_formations_.find(k.mover)) *r = k;
 }
 
 // #490 (0x4192b0 step 3 [H], FIGHTER_FLYING §4.11 A / B 2: "a guard followed by shift waypoints lasts only while G moves"):
@@ -653,7 +644,7 @@ std::vector<objects::ObjectId> TacticalBattle::land_guard_pop(TacticalMode& mode
         if (g.has_goal && !g.arrived) return popped;  // G moves
     }
     for (const objects::ObjectId m : movers) {
-        LandFormationRecord* r = land_formation_mut(m);
+        LandFormationRecord* r = land_formations_.find(m);
         if (!r || r->blocks.size() < 2) continue;
         const mv::FighterBlock& t = r->blocks.back();
         if (t.pushed || t.kind != mv::kFighterBlockObject || (t.flags & mv::kMoveFlagGuardMove) == 0) continue;
