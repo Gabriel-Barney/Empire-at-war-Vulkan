@@ -321,33 +321,22 @@ void App::lua_presentation() {
     lua::PresentationLog* log = story ? story->presentation() : nullptr;
     if (!log) return;
     script_cinematic_frame();  // a new battle forgets the last one's cinematic state
-    for (const lua::PresentationEvent& e : log->events()) {
-        if (!session_ui_.playback.next_event(e.seq)) continue;
-        script_cinematic_event(e);  // mcx6 t05
-        if (e.op == lua::PresentationOp::PlayBinkMovie && !e.args.empty()) {
-            const std::string& name = e.args.front().text;
-            const std::string up = ascii_upper(name);
-            std::string err;
-            const bool loop = up.find("_LOOP") != std::string::npos;
-            const bool opened = loop ? open_advisor_movie(name, true, &err) : full_movie_.open(data_, audio_, name, false, &err);
-            if (!opened) std::fprintf(stderr, "Lua movie %s: %s\n", name.c_str(), err.c_str());
-        } else if (e.op == lua::PresentationOp::StopBinkMovie) {
-            stop_movies();
-        } else if (e.op == lua::PresentationOp::GameMessage || e.op == lua::PresentationOp::RemoveAllText ||
-                   e.op == lua::PresentationOp::ObjectHighlight || e.op == lua::PresentationOp::ObjectHighlightSmall) {
-            story_present_lua(e);  // ui2
-        } else if (e.op == lua::PresentationOp::ActivateRetryDialog) {  // mission lost: IDD_RETRY_DIALOG
-            // Retry ("Load autosave") loads [AutoSave], written when the battle began (handle_screen_actions).
-            if (screens_.show_retry()) ++retry_boxes_;
-        }
-        story_script_event(e);  // fades, bars, the script cinematic camera, the RTS camera moves
-        if (session_->battle()) {  // the P11 input block's hand-over (story_ui.hpp)
-            using Op = lua::PresentationOp;
-            if (e.op == Op::LockControls || e.op == Op::StartCinematicMode || e.op == Op::EndCinematicMode ||
-                e.op == Op::StartCinematicCamera || e.op == Op::EndCinematicCamera)
-                linked_ui_.script_controls();
-        }
-    }
+    game::StoryOverlay::Events events;
+    events.log = log;
+    events.cinematic = [this](const auto& e) { script_cinematic_event(e); };
+    events.movie = [this](const auto& e) {
+        const std::string& name = e.args.front().text;
+        const std::string up = ascii_upper(name);
+        std::string err;
+        const bool loop = up.find("_LOOP") != std::string::npos;
+        const bool opened = loop ? open_advisor_movie(name, true, &err) : full_movie_.open(data_, audio_, name, false, &err);
+        if (!opened) std::fprintf(stderr, "Lua movie %s: %s\n", name.c_str(), err.c_str());
+    };
+    events.stop_movies = [this] { stop_movies(); };
+    events.message = [this](const auto& e) { story_present_lua(e); };
+    events.retry = [this] { if (screens_.show_retry()) ++retry_boxes_; };
+    const auto scene = story_scene();
+    for (const auto& e : log->events()) story_.dispatch(session_ui_.playback, e, scene, events);
     audio_.apply_presentation(log->events(), &session_ui_.playback.audio_cursor());
     galactic_lua_particles(*log);
     {  // Cinematic_Hyperspace_In arrival sounds due this frame (0x5c9a80 timer 45: delay + 20 frames after the call)
@@ -739,10 +728,10 @@ void App::session_started(const std::vector<std::string>& diag) {
     session_->set_build_tab_source([this] { return ui_.galactic_hud.build_space_tab(); });
     if (session_->loaded()) ui_.galactic_hud.restore_build_tab(session_->loaded_build_tab_space());
     // #1014: the story fade and bars too; a loaded game's come back after the mode check of the screen it returns to
-    // (story_script_mode_check, which clears them on the load's screen change).
-    session_->set_overlay_writer([this](ByteWriter& w) { story_overlay_write(w); });
-    story_overlay_pending_ = session_->loaded() ? session_->take_loaded_overlay() : std::nullopt;
-    story_overlay_screen_ = session_->in_battle() ? Screen::Battle : Screen::Galactic;
+    // (StoryOverlay::begin, which clears them on the load's screen change).
+    session_->set_overlay_writer([this](ByteWriter& w) { story_.write(w, now_s_); });
+    story_.load(session_->loaded() ? session_->take_loaded_overlay() : std::nullopt,
+                session_->in_battle() ? StoryPlayback::Screen::Battle : StoryPlayback::Screen::Galactic);
     if (session_->loaded() && !session_->story_running()) {
         session_ui_.presenter.reset();
         story_present_restore();
@@ -821,7 +810,7 @@ void App::end_session() {
         full_movie_.stop(audio_);
         gpu_.hud.clear_image_page(kMoviePage);
     }
-    story_overlay_pending_.reset();  // #1014: a loaded game's fade / bars not yet restored go with it
+    story_.cancel_load();  // #1014: a loaded game's fade / bars not yet restored go with it
     session_.reset();
     session_ui_.end_session();
     ui_.front.set_in_game(false);
@@ -865,7 +854,7 @@ void App::begin_battle(bool from_save) {
     }
     {  // #998 apply the linked overlay only once that battle is visible
         const auto start = session_ui_.transition.story_start(entry, battles_seen_);
-        linked_ui_.begin(start.input_block, b ? b->frame() : 0);
+        story_.linked().begin(start.input_block, b ? b->frame() : 0);
         if (entry.linked)
             std::printf("battle %" PRIu64 ": story link, fade %s, letterbox %s, input block %s\n", battles_seen_, start.fade ? "on" : "off",
                         start.letterbox ? "on" : "off", start.input_block ? "on" : "off");
@@ -945,7 +934,7 @@ void App::end_battle() {
     }
 #endif
     cinematic_reset();  // a shot still running when the battle ends (the hold is released before frame 765)
-    linked_ui_.reset();  // story t13
+    story_.linked().reset();  // story t13
     const auto* cb = session_ ? session_->battles() : nullptr;
     const auto mode = demo_session() ? BattleTransition::Mode::Demo :
                       session_ && session_->spec().kind == SessionKind::Skirmish ? BattleTransition::Mode::Skirmish :

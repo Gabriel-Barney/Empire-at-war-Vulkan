@@ -113,7 +113,7 @@ void App::cinematic_step() {
     cine_.letterbox.update(dt_);
     if (cine_.entry_left > 0.0) {  // #1490: space battle opening letterboxed fly-in
         cine_.entry_left -= dt_;
-        if (cine_.entry_left <= 0.0 || screen() != Screen::Battle || story_cam_.active() || cine_.shot.active()) {
+        if (cine_.entry_left <= 0.0 || screen() != Screen::Battle || story_.camera().active() || cine_.shot.active()) {
             cine_.entry_left = 0.0;
             if (!cine_.shot.active() && !cine_.cam.active()) cine_.letterbox.slide_out();
         }
@@ -136,12 +136,9 @@ void App::cinematic_step() {
 
 // after the frame's Lua ops (lua_presentation) - the hand-over timer on the battle frame, the scripts' lock
 // (Lock_Controls on, cinematic camera or mode on) for the P11 block. No battle: nothing held.
-void App::linked_ui_step() {
+std::optional<game::StoryOverlay::Link> App::story_link() {
     const sim::TacticalBattle* b = battle();
-    if (!b) {
-        linked_ui_.reset();
-        return;
-    }
+    if (!b) return std::nullopt;
     bool locked = false;
 #ifdef ALAMO_SIM_HAVE_STORY
     if (sim::StorySession* story = session_->host().story())
@@ -150,7 +147,7 @@ void App::linked_ui_step() {
             locked = ps.controls_locked || ps.cinematic_mode || ps.camera == lua::CameraMode::Cinematic;
         }
 #endif
-    linked_ui_.update(b->frame(), locked);
+    return game::StoryOverlay::Link{b->frame(), locked};
 }
 
 // 0x2cc3e0 (no GUI dialog has the focus): the controller is offered the mouse events before the HUD and the world and
@@ -811,7 +808,7 @@ void App::camera_button() {
 // The letterbox bar overlay (0x140a28c10 [M]): two black bars, each Camera_FX_Manager_Letterbox_Height x level of the
 // screen height, over the world and under the dialogs. The level is the higher of the TSW shot's bars and the story
 // overlay's (the scripts' Letter_Box_* and a story-linked battle's start, story_ui.hpp battle_start_overlay).
-float App::letterbox_level() const { return std::max(cine_.letterbox.level(), story_box_.level(story_clock_.now())); }
+float App::letterbox_level() const { return std::max(cine_.letterbox.level(), story_.bars()); }
 
 bool App::story_text_on_bars() const { return game::story_text_over_letterbox(letterbox_level(), ui_.gui.has_focus()); }
 

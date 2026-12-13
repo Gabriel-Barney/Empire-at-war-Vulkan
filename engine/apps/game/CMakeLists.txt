@@ -41,6 +41,7 @@ add_library(alamo_game_core STATIC
   src/story_present.cpp
   src/story_playback.cpp
   src/story_camera.cpp
+  src/story_overlay.cpp
   src/script_cinematics.cpp
   src/save_games.cpp
   src/host_text.cpp           # #137: UTF-8 host strings (env, paths)

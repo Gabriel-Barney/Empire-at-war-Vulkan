@@ -4,6 +4,9 @@
 
 #include "alamo/core/bytes.hpp"
 #include "alamo/game/story_camera.hpp"
+#ifdef ALAMO_SIM_HAVE_STORY
+#include "alamo/game/story_overlay.hpp"
+#endif
 #include "alamo/test/support.hpp"
 
 using namespace alamo::game;
@@ -13,6 +16,96 @@ namespace {
 
 bool near(float a, float b, float eps = 1e-3f) { return std::fabs(a - b) <= eps; }
 bool near(const Vec3& a, const Vec3& b, float eps = 1e-3f) { return near(a.x, b.x, eps) && near(a.y, b.y, eps) && near(a.z, b.z, eps); }
+
+#ifdef ALAMO_SIM_HAVE_STORY
+void overlay_test() {
+    using Screen = StoryPlayback::Screen;
+    using Op = alamo::lua::PresentationOp;
+    StoryOverlay overlay;
+    StoryPresenter presenter;
+    StoryPlayback playback;
+    BattleTransition transition;
+    std::string order;
+    StoryCameraPort camera;
+    camera.release = [&] { order += 'R'; };
+    camera.pose = [&] {
+        CHECK(overlay.hides_hud());
+        order += 'P';
+        return ScriptPose{{1, 2, 3}, {4, 5, 6}};
+    };
+    StoryOverlay::Scene scene;
+    scene.tactical = true;
+    scene.camera = camera;
+    scene.fog_hidden = [&](bool hidden) { CHECK(hidden); order += 'F'; };
+    StoryOverlay::Frame frame;
+    frame.simulation = [&] { order += 'S'; };
+    frame.presentation = [&] {
+        StoryOverlay::Events events;
+        events.cinematic = [&](const auto&) { order += 'C'; };
+        events.message = [&](const auto&) { order += 'M'; };
+        uint32_t seq = 1;
+        for (Op op : {Op::GameMessage, Op::FadeScreenOut, Op::LetterBoxIn, Op::StartCinematicCamera}) {
+            alamo::lua::PresentationEvent e;
+            e.seq = seq++;
+            e.op = op;
+            overlay.dispatch(playback, e, scene, events);
+            overlay.dispatch(playback, e, scene, events);
+        }
+    };
+    frame.linked = [&] { order += 'L'; return StoryOverlay::Link{}; };
+    frame.rewards = [&] { order += 'W'; };
+    frame.scene = [&] { return scene; };
+    frame.movies = [&] { order += 'B'; };
+    frame.notifications = [&] { order += 'N'; };
+    overlay.step({10.0, false, Screen::Battle, 1, &playback}, playback, presenter, transition, frame);
+    CHECK(order == "SCMCCCRPLWFBN");
+    CHECK(overlay.camera().active());
+    frame.presentation = {};
+    overlay.step({10.25, false, Screen::Battle, 1, &playback}, playback, presenter, transition, frame);
+    CHECK(near(overlay.alpha(10.25), 0.5f) && near(overlay.bars(), 0.5f));
+
+    // Existing game chunk v5, fade then letterbox. Starts are relative to their respective clocks.
+    alamo::ByteWriter legacy, written;
+    legacy.u8(1).f64(-0.25).f64(0.5).f32(0).f32(1).f64(-0.25).f64(0.5).boolean(true);
+    overlay.write(written, 10.25);
+    CHECK(written.bytes() == legacy.bytes());
+    StoryOverlay loaded;
+    StoryPlayback fresh;
+    loaded.load(legacy.bytes(), Screen::Battle);
+    loaded.step({50.0, false, Screen::BattleLoad, 0, &fresh}, fresh, presenter, transition, {});
+    CHECK(loaded.alpha(50.0) == 0.0f);
+    loaded.step({51.0, false, Screen::Battle, 1, &fresh}, fresh, presenter, transition, {});
+    CHECK(near(loaded.alpha(51.0), 0.5f) && near(loaded.bars(), 0.5f));
+    loaded.step({51.125, false, Screen::Battle, 1, &fresh}, fresh, presenter, transition, {});
+    CHECK(near(loaded.alpha(51.125), 0.75f) && near(loaded.bars(), 0.75f));
+    loaded.step({51.25, true, Screen::Battle, 1, &fresh}, fresh, presenter, transition, {});
+    CHECK(near(loaded.alpha(51.25), 1.0f) && near(loaded.bars(), 0.75f));
+    auto malformed = legacy.bytes();
+    malformed.push_back(0);
+    loaded.load(malformed, Screen::Battle);
+    loaded.step({51.25, true, Screen::Battle, 1, &fresh}, fresh, presenter, transition, {});
+    CHECK(near(loaded.alpha(51.25), 1.0f) && near(loaded.bars(), 0.75f));
+    loaded.load(legacy.bytes(), Screen::Battle);
+    transition.story_start({.linked = true, .presentation_a = true, .presentation_b = true}, 2);
+    loaded.step({52.0, false, Screen::Battle, 2, &fresh}, fresh, presenter, transition, {});
+    CHECK(loaded.alpha(52.0) == 1.0f && loaded.bars() == 1.0f);
+    // Reward processing can change the active mode. Resolve the camera after the change.
+    bool galactic = false;
+    Vec3 at{};
+    StoryOverlay::Frame reward;
+    reward.rewards = [&] { galactic = true; };
+    reward.scene = [&] {
+        StoryOverlay::Scene current;
+        current.galactic = galactic;
+        current.camera.center = [&](Vec3 p) { at = p; };
+        current.commands = [&](const auto& active) { overlay.reward_position(active, {3, 4, 0}, false); };
+        return current;
+    };
+    overlay.step({11.0, false, Screen::Galactic, 1, &playback}, playback, presenter, transition, reward);
+    CHECK(near(at, {3, 4, 0}));
+    CHECK(!overlay.camera().active() && !overlay.hides_hud() && overlay.alpha(11.0) == 0.0f);
+}
+#endif
 
 void fade_test() {
     alamo::test::section("fade: black only, linear, render clock (legacy docs/re/STORY_PRESENTATION_LUA.md 1.2)");
@@ -286,6 +379,9 @@ void leftovers_test() {
 }  // namespace
 
 int main() {
+#ifdef ALAMO_SIM_HAVE_STORY
+    overlay_test();
+#endif
     fade_test();
     letterbox_test();
     camera_test();
