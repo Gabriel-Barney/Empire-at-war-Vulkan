@@ -233,6 +233,17 @@ def declarator_name(p):
     return m.group(1) if m and m.group(1) != "operator" else None
 
 
+def battle_header(path):
+    """Read the same documented member declarations as the compiler, including inline chunk writers."""
+    header = Path(path)
+
+    def topic(match):
+        return (header.parent / "battle" / match.group(1)).read_text(encoding="utf-8")
+
+    return re.sub(r'^#include "alamo/sim/battle/(\w+\.inl)"$', topic,
+                  header.read_text(encoding="utf-8"), flags=re.MULTILINE)
+
+
 def data_members(header_text, cls="TacticalBattle", declarations=None):
     text = re.sub(r"(?m)^[ \t]*#.*$", "", strip_comments(header_text))  # #ifdef blocks: both sides are members
     body = class_body(text, cls)
@@ -277,6 +288,17 @@ def data_members(header_text, cls="TacticalBattle", declarations=None):
 
 # Registered values are expanded from their declarations, independently of what the ledger happens to list.
 BATTLE_COMPONENTS = {
+    "map_state_": ("BattleMapState", "battle_map_state.hpp"),
+    "deployment_": ("BattleDeployment", "battle_deployment.hpp"),
+    "callbacks_": ("BattleCallbacks", "battle_callbacks.hpp"),
+    "story_state_": ("BattleStoryState", "battle_story_state.hpp"),
+    "queries_": ("BattleQueries", "battle_queries.hpp"),
+    "teams_": ("BattleTeams", "battle_teams.hpp"),
+    "visuals_": ("BattleVisuals", "battle_visuals_state.hpp"),
+    "events_": ("BattleEvents", "battle_events.hpp"),
+    "production_state_": ("BattleProduction", "battle_production_state.hpp"),
+    "tables_state_": ("BattleTypeTables", "battle_tables_state.hpp"),
+    "hangar_runtime_": ("BattleHangarRuntime", "battle_hangar_runtime.hpp"),
     "fighters_": ("BattleFighters", "battle_fighters.hpp"),
     "land_formations_": ("BattleLandFormations", "battle_land_formations.hpp"),
     "bt_": ("BattleHostState", "battle_host.hpp"),
@@ -985,7 +1007,9 @@ def selftest_planted():
         got, _ = run_entry(entry, plant(read_text(entry.header), entry.cls))
         new = [x for x in got if x not in base]
         assert len(new) == 1 and "planted_member_ is missing" in new[0], (entry.cls, new)
-    hb = read_text(os.path.relpath(HEADER, ROOT))
+    hb = battle_header(HEADER)
+    # Keep construction order visible in one place. A topic may declare methods and types, never storage.
+    assert data_members(hb) == data_members(Path(HEADER).read_text(encoding="utf-8"))
     with open(LEDGER, encoding="utf-8") as f:
         lb = f.read()
     with open(SAVE, encoding="utf-8") as f:
@@ -1180,8 +1204,7 @@ def main(argv):
             if not os.path.isfile(p):
                 print(f"battle ledger: {os.path.relpath(p, ROOT)} is missing")
                 return 2
-        with open(HEADER, encoding="utf-8") as f:
-            header = f.read()
+        header = battle_header(HEADER)
         with open(LEDGER, encoding="utf-8") as f:
             ledger = f.read()
         with open(SAVE, encoding="utf-8") as f:

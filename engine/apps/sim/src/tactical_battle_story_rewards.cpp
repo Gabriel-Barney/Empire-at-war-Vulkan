@@ -11,29 +11,29 @@ namespace alamo::sim {
 void TacticalBattle::set_reinforcements_off(int32_t player, bool off) {
     if (player < 0) return;
     const size_t i = static_cast<size_t>(player);
-    if (i >= reinf_off_.size()) {
+    if (i >= story_state_.reinf_off.size()) {
         if (!off) return;
-        reinf_off_.resize(i + 1, 0);
+        story_state_.reinf_off.resize(i + 1, 0);
     }
-    reinf_off_[i] = off ? 1 : 0;
+    story_state_.reinf_off[i] = off ? 1 : 0;
 }
 
 bool TacticalBattle::reinforcements_off(int32_t player) const {
-    return player >= 0 && static_cast<size_t>(player) < reinf_off_.size() && reinf_off_[static_cast<size_t>(player)] != 0;
+    return player >= 0 && static_cast<size_t>(player) < story_state_.reinf_off.size() && story_state_.reinf_off[static_cast<size_t>(player)] != 0;
 }
 
 void TacticalBattle::set_retreat_off(int32_t player, bool off) {
     if (player < 0) return;
     const size_t i = static_cast<size_t>(player);
-    if (i >= retreat_off_.size()) {
+    if (i >= story_state_.retreat_off.size()) {
         if (!off) return;
-        retreat_off_.resize(i + 1, 0);
+        story_state_.retreat_off.resize(i + 1, 0);
     }
-    retreat_off_[i] = off ? 1 : 0;
+    story_state_.retreat_off[i] = off ? 1 : 0;
 }
 
 bool TacticalBattle::retreat_off(int32_t player) const {
-    return player >= 0 && static_cast<size_t>(player) < retreat_off_.size() && retreat_off_[static_cast<size_t>(player)] != 0;
+    return player >= 0 && static_cast<size_t>(player) < story_state_.retreat_off.size() && story_state_.retreat_off[static_cast<size_t>(player)] != 0;
 }
 
 // CHANGE_OWNER §4.1: Reward_Param3 absent = the first instance, 0 = every instance, n = the first n (creation order).
@@ -85,7 +85,7 @@ uint32_t TacticalBattle::reward_set_health(TacticalMode& mode, objects::TypeInde
         if (!st.alive(h)) continue;
         const objects::ObjectId id = st.id(h);
         bool team = false;
-        for (const Container& c : containers_) team = team || (c.id == id && c.team);
+        for (const Container& c : teams_.containers) team = team || (c.id == id && c.team);
         if (team) {  // [M] the container's own health field; its members keep theirs (team health = their mean)
             ++n;
             continue;

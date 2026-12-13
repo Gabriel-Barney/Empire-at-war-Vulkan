@@ -455,8 +455,8 @@ std::vector<objects::ObjectId> TacticalBattle::team_units(const TacticalMode& mo
         if (u->alive && !u->retreated && st.owner(u->h) == static_cast<int32_t>(player)) out.push_back(u->id);
         return out;
     }
-    for (size_t c = 0; c < containers_.size(); ++c) {  // a team container: its live members, ascending id
-        if (containers_[c].id != id || containers_[c].removed) continue;
+    for (size_t c = 0; c < teams_.containers.size(); ++c) {  // a team container: its live members, ascending id
+        if (teams_.containers[c].id != id || teams_.containers[c].removed) continue;
         for (const TacticalBattle::Unit& m : units_)
             if (m.container == c && m.alive && !m.retreated && st.owner(m.h) == static_cast<int32_t>(player)) out.push_back(m.id);
         break;

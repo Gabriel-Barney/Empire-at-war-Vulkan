@@ -75,7 +75,7 @@ void TacticalBattle::s4_init() {
     capture_.points->set_allied(allied);
     capture_.points->set_neutral_owner([this](int32_t o) { return bt_owner_neutral(o); });  // REMAINING_GAPS §3.3
     // q6 t19 rule (a) (AI_GALACTIC_TOKENS §9.11): a pad holding a UC or a child is never captured (keeps its owner).
-    capture_.points->set_suspended([this](tg::ObjectId id) { return !script_ctls_.empty() && script_unit_control(id).capture_disabled; });  // STY1 t01
+    capture_.points->set_suspended([this](tg::ObjectId id) { return !story_state_.script_ctls.empty() && script_unit_control(id).capture_disabled; });  // STY1 t01
     capture_.points->set_pad_occupied([this](tg::ObjectId id) { return pad_contents(id) != objects::kNoObjectId; });
     capture_.points->set_occupant_owner([this](tg::ObjectId id) {  // rule (b): the first occupant's owner
         return capture_.occupant_owner(garrison_.occupants(id));
@@ -84,8 +84,8 @@ void TacticalBattle::s4_init() {
 
 objects::ObjectId TacticalBattle::s4_squad_of(objects::ObjectId unit) const {
     const auto it = std::lower_bound(units_.begin(), units_.end(), unit, [](const Unit& u, objects::ObjectId v) { return u.id < v; });
-    if (space_ || !movement_ || it == units_.end() || it->id != unit || it->container >= containers_.size()) return objects::kNoObjectId;
-    const Container& c = containers_[it->container];
+    if (space_ || !movement_ || it == units_.end() || it->id != unit || it->container >= teams_.containers.size()) return objects::kNoObjectId;
+    const Container& c = teams_.containers[it->container];
     if (!c.team || c.removed || !movement_->is_land_team_container(c.id)) return objects::kNoObjectId;
     return c.id;
 }
@@ -96,7 +96,7 @@ bool TacticalBattle::s4_group(objects::ObjectId unit, tg::GarrisonGroup& g) cons
     const objects::ObjectId k = s4_squad_of(unit);
     if (k == objects::kNoObjectId) return false;
     const auto it = std::lower_bound(units_.begin(), units_.end(), unit, [](const Unit& u, objects::ObjectId v) { return u.id < v; });
-    const Container& c = containers_[it->container];
+    const Container& c = teams_.containers[it->container];
     const objects::GameObjectTypes& types = catalog_->types();
     g.id = k;
     g.value = 1;
@@ -132,7 +132,7 @@ float TacticalBattle::s4_reach_radius(TacticalMode& mode, objects::ObjectId key)
     };
     if (!space_ && movement_ && movement_->is_land_team_container(key)) {
         for (const Unit& m : units_) {
-            if (!m.alive || m.retreated || m.container >= containers_.size() || containers_[m.container].id != key) continue;
+            if (!m.alive || m.retreated || m.container >= teams_.containers.size() || teams_.containers[m.container].id != key) continue;
             if (store.alive(m.h)) add(mode.bounds_of(m.h));
         }
     } else if (const objects::ObjectHandle h = store.find(key); store.alive(h)) {
@@ -278,7 +278,7 @@ void TacticalBattle::s4_cancel(std::span<const objects::ObjectId> ids) {
         // s78n t18 (FIGHTER_FLYING §7.4): the squad approaches as one - a new order on one member ends the approach of all
         if (const objects::ObjectId k = s4_squad_of(id); k != objects::kNoObjectId)
             for (const Unit& m : units_)
-                if (m.id != id && m.container < containers_.size() && containers_[m.container].id == k) garrison_.cancel_enter(m.id);
+                if (m.id != id && m.container < teams_.containers.size() && teams_.containers[m.container].id == k) garrison_.cancel_enter(m.id);
     }
 }
 
@@ -300,7 +300,7 @@ void TacticalBattle::s4_leave(TacticalMode& mode, objects::ObjectId unit, Vec3 a
     objects::ObjectStore& store = mode.primary();
     Unit* u = unit_by_id(unit);
     if (!u || !u->alive || u->retreated) return;
-    if (!space_) at.z = map_.terrain.sample_height(at.x, at.y);
+    if (!space_) at.z = map_state_.map.terrain.sample_height(at.x, at.y);
     store.set_position(u->h, at);
     mode.trees().update(static_cast<tactical::EntityHandle>(unit), mode.bounds_of(u->h));
     if (combat_->has_unit(unit)) {
@@ -334,8 +334,8 @@ void TacticalBattle::s4_leave(TacticalMode& mode, objects::ObjectId unit, Vec3 a
 // old slot around its container again (MovementSystem::rejoin_land_team). Where the squad leaves is placed by
 // s4_squad_leave (the squad leaves as one); the member's layout shape is set again (a fresh mover).
 void TacticalBattle::s4_rejoin_squad(TacticalMode&, const Unit& u, Vec3) {
-    if (space_ || !movement_ || u.container >= containers_.size()) return;
-    const Container& c = containers_[u.container];
+    if (space_ || !movement_ || u.container >= teams_.containers.size()) return;
+    const Container& c = teams_.containers[u.container];
     if (c.removed || !movement_->is_land_team_container(c.id) || !movement_->team_member_parked(u.id)) return;
     if (movement_->rejoin_land_team(u.id)) mv_team_shape(u);
 }
@@ -345,14 +345,14 @@ void TacticalBattle::s4_rejoin_squad(TacticalMode&, const Unit& u, Vec3) {
 // (each parked with its offset from K: MovementSystem::park_team_member); when the last steering member of a squad is
 // inside, its container joins the garrison: teleported (stopped) to the host position, where it stays.
 void TacticalBattle::s4_squad_enter(TacticalMode& mode, const Unit& u, Vec3 host) {
-    if (space_ || !movement_ || u.container >= containers_.size()) return;
-    const Container& c = containers_[u.container];
+    if (space_ || !movement_ || u.container >= teams_.containers.size()) return;
+    const Container& c = teams_.containers[u.container];
     if (c.removed || !movement_->is_land_team_container(c.id) || !movement_->team_member_parked(u.id)) return;
     if (!movement_->land_team(c.id).empty()) return;  // members still outside: the container stays with them
     objects::ObjectStore& store = mode.primary();
     const objects::ObjectHandle ch = store.find(c.id);
     if (!store.alive(ch)) return;
-    host.z = map_.terrain.sample_height(host.x, host.y);
+    host.z = map_state_.map.terrain.sample_height(host.x, host.y);
     (void)teleport(mode, c.id, host, store.facing(ch));
 }
 
@@ -368,8 +368,8 @@ void TacticalBattle::s4_squad_enter(TacticalMode& mode, const Unit& u, Vec3 host
 Vec3 TacticalBattle::s4_squad_leave(TacticalMode& mode, const tg::GarrisonEvent& e, std::vector<SquadExit>& outs,
                                     std::vector<tg::GarrisonEvent>& events) {
     const Unit* u = unit_by_id(e.unit);
-    if (space_ || !movement_ || !u || u->container >= containers_.size()) return e.position;
-    const Container& c = containers_[u->container];
+    if (space_ || !movement_ || !u || u->container >= teams_.containers.size()) return e.position;
+    const Container& c = teams_.containers[u->container];
     if (c.removed || !movement_->is_land_team_container(c.id) || !movement_->team_member_parked(u->id)) return e.position;
     mv::V2 off{};
     (void)movement_->parked_offset(u->id, off);
@@ -385,7 +385,7 @@ Vec3 TacticalBattle::s4_squad_leave(TacticalMode& mode, const tg::GarrisonEvent&
         SquadExit so;
         so.container = c.id;
         so.holder = e.holder;
-        so.at = Vec3{hp.x, hp.y, map_.terrain.sample_height(hp.x, hp.y)};
+        so.at = Vec3{hp.x, hp.y, map_state_.map.terrain.sample_height(hp.x, hp.y)};
         so.to = e.position;
         so.walk = e.kind == tg::GarrisonEventKind::Exited;
         (void)teleport(mode, c.id, so.at, so.walk ? store.facing(ch) : hf);
@@ -590,7 +590,7 @@ void TacticalBattle::s4_apply(TacticalMode& mode) {
             exec_move(mode, one, so.to.x, so.to.y, *bt_.synced_rng(), mv::kNoFacing, false, mv::kMoveFlagSkipValidation);
         } else {
             // s78n t18 (0x3abb80): the container's teleport takes its members along, each at its offset
-            const Vec3 to{so.to.x, so.to.y, map_.terrain.sample_height(so.to.x, so.to.y)};
+            const Vec3 to{so.to.x, so.to.y, map_state_.map.terrain.sample_height(so.to.x, so.to.y)};
             (void)teleport(mode, so.container, to, store.facing(store.find(so.container)));
         }
         // s78n t18 (MOVEMENT §5.3 "Garrison host id"): the squad's host id lasts through the walk-out (and, standing, until
@@ -693,7 +693,7 @@ void TacticalBattle::s4_tick(TacticalMode& mode, SimRng& rng) {
         const std::vector<tg::CashOwnerChange> changes(capture_.cash->changes().begin(), capture_.cash->changes().end());
         for (const tg::CashOwnerChange& c : changes) s4_set_owner(mode, c.point, c.new_owner);  // Change_Owner 0x38e5a0
         for (const tg::CashPayout& c : capture_.cash->payouts())
-            if (credits_add_) credits_add_(c.player, c.credits);
+            if (callbacks_.credits_add) callbacks_.credits_add(c.player, c.credits);
         if (!changes.empty()) s4_apply(mode);
     }
 }
@@ -812,7 +812,7 @@ cmd::RejectReason TacticalBattle::order_garrison(TacticalMode& mode, uint8_t pla
     for (const objects::ObjectId id : units)
         if (const objects::ObjectId k = s4_squad_of(id); k != objects::kNoObjectId)
             for (const Unit& m : units_)
-                if (m.container < containers_.size() && containers_[m.container].id == k &&
+                if (m.container < teams_.containers.size() && teams_.containers[m.container].id == k &&
                     std::find(all.begin(), all.end(), m.id) == all.end())
                     all.push_back(m.id);
     std::vector<objects::ObjectId> ids;
@@ -920,7 +920,7 @@ std::vector<objects::ObjectId> TacticalBattle::s4_key_units(objects::ObjectId un
         return out;
     }
     for (const Unit& m : units_)
-        if (m.alive && !m.retreated && m.container < containers_.size() && containers_[m.container].id == k &&
+        if (m.alive && !m.retreated && m.container < teams_.containers.size() && teams_.containers[m.container].id == k &&
             garrison_.pending_holder(m.id) == holder)
             out.push_back(m.id);
     return out;

@@ -40,7 +40,7 @@ bool TacticalBattle::Engagement::can_fire_from(int32_t mover, float px, float py
     // bkt1 t06 (MOVEMENT §4.3.2 item 7 / 0x40f7c0): from p at the terrain height, or the water height for a
     // Water-capable class (the mover's movement mask has the Water bit) where the water lies above; to G at its height (the
     // movement's goal point); CombatSystem raises both by their Ranged_Target_Z_Adjust
-    const terrain::MapData& map = b_.map_;
+    const terrain::MapData& map = b_.map_state_.map;
     from.z = map.terrain.sample_height(px, py);
     if ((b_.movement_->mask_of(mover) & mv::kPassWater) != 0u && map.terrain.header.water_type != terrain::WaterType::None)
         from.z = std::max(from.z, map.terrain.header.water_height);
@@ -63,7 +63,7 @@ bool TacticalBattle::Engagement::turret_aim(int32_t id, tactical::Vec3& at) cons
     return true;
 }
 
-// cu8l t03 (CU8K_T03_T08_T09_RE §1.10 rule 1): the movement lock of the start fleet's hyperspace arrival (arrivals_).
+// cu8l t03 (CU8K_T03_T08_T09_RE §1.10 rule 1): the movement lock of the start fleet's hyperspace arrival (deployment_.arrivals).
 bool TacticalBattle::Engagement::movement_locked(int32_t key) const { return b_.arrival_locked(key); }
 
 // S8 t17 (FIGHTER_FLYING §4.10 A): the scan cube R + Rr of fighters with a formation (kUnitScanQuery); cmb1 t03 (BKR1 Q8

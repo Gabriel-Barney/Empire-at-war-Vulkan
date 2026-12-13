@@ -149,7 +149,7 @@ void TacticalBattle::l1_add_strike_projectiles() {
         for (const std::string& name : f.bombard_projectiles) {
             const objects::TypeIndex t = types.resolve_name(name);
             if (t == objects::kNone || l1_projectile_of_type(static_cast<int32_t>(t)) >= 0) continue;
-            const int32_t idx = catalog_->extend_projectile(*tables_build_, static_cast<uint32_t>(t));
+            const int32_t idx = catalog_->extend_projectile(*tables_state_.build, static_cast<uint32_t>(t));
             if (idx >= 0) l1_.extra_projectiles.emplace_back(static_cast<int32_t>(t), idx);
         }
 }
@@ -159,8 +159,8 @@ int32_t TacticalBattle::l1_projectile_of_type(int32_t type) const {
         if (t == type) return p;
     if (type < 0) return -1;
     const std::string_view name = catalog_->types().name(static_cast<objects::TypeIndex>(type));
-    for (size_t i = 0; i < tables_->combat.projectiles.size(); ++i)
-        if (ascii_iequals(tables_->combat.projectiles[i].name, name)) return static_cast<int32_t>(i);
+    for (size_t i = 0; i < tables_state_.data->combat.projectiles.size(); ++i)
+        if (ascii_iequals(tables_state_.data->combat.projectiles[i].name, name)) return static_cast<int32_t>(i);
     return -1;
 }
 
@@ -483,7 +483,7 @@ bool TacticalBattle::start_bombardment(TacticalMode& mode, int32_t player, Vec3 
         const uint32_t init = static_cast<uint32_t>(frames_trunc(30.0f * f.initial_delay));
         // BOMBARD_DELAY (§4.3): a story override above 0 replaces the faction's initial delay. [port] the extra time
         // over the faction value is not applied to the first particle.
-        const uint32_t d = bombard_delay_override_ > 0.0f ? static_cast<uint32_t>(frames_trunc(30.0f * bombard_delay_override_)) : init;
+        const uint32_t d = story_state_.bombard_delay_override > 0.0f ? static_cast<uint32_t>(frames_trunc(30.0f * story_state_.bombard_delay_override)) : init;
         r.next_shot = frame_ + static_cast<uint32_t>(frames_trunc(30.0f * f.shot_delay)) + d;
         const int32_t count = static_cast<int32_t>(l1_.constants.bombardment_distribution.size());
         r.cursor = static_cast<uint32_t>(rng.range_int(0, std::max(0, count - 1)));  // drawn even without scatter [H]

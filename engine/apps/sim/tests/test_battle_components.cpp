@@ -17,6 +17,10 @@
 #include "alamo/sim/battle_fleet.hpp"
 #include "alamo/sim/battle_fighters.hpp"
 #include "alamo/sim/battle_land_formations.hpp"
+#include "alamo/sim/battle_deployment.hpp"
+#include "alamo/sim/battle_callbacks.hpp"
+#include "alamo/sim/battle_production_state.hpp"
+#include "alamo/sim/battle_teams.hpp"
 #include "alamo/test/support.hpp"
 
 namespace {
@@ -272,6 +276,44 @@ void formations() {
     CHECK(!land.find(10) && land.find(1));
 }
 
+void container_lookup() {
+    alamo::sim::BattleTeams teams;
+    teams.add_container({.id = 6});
+    teams.add_container({.id = 6});
+    CHECK(teams.find_container(6) == &teams.containers[0]);
+    teams.containers.push_back({.id = 1 << 23});
+    teams.containers.push_back({.id = 8});
+    CHECK(teams.find_container(8) == &teams.containers[3]);  // partial index
+    teams.index_containers();
+    CHECK(teams.find_container(6) == &teams.containers[0]);
+    CHECK(teams.find_container(1 << 23) == &teams.containers[2]);
+    CHECK(!teams.find_container(5));
+    teams.containers = {{.id = 9}};
+    teams.index_containers();
+    CHECK(!teams.find_container(6));
+    CHECK(teams.find_container(9) == &teams.containers[0]);
+}
+
+void deployment_hooks() {
+    alamo::sim::BattleDeployment deployment;
+    CHECK(!deployment.held(true));
+    int calls = 0;
+    deployment.arrival_hold = [&calls] { ++calls; return true; };
+    CHECK(!deployment.held(false) && calls == 0);
+    CHECK(deployment.held(true) && calls == 1);
+
+    alamo::sim::BattleCallbacks callbacks;
+    float balance = 2;
+    callbacks.set_credit_hooks([&balance](int32_t) { return balance; },
+                               [&balance](int32_t, float amount) { balance += amount; }, {});
+    callbacks.credits_add(1, 5);
+    CHECK(callbacks.credits_get(1) == 7 && !callbacks.credits_add_notify);
+
+    alamo::sim::BattleProduction production;
+    production.set_galactic_upgrades({{1, 4}}, false);
+    CHECK(!production.ga_spawn && production.ga_upgrades.size() == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -289,5 +331,7 @@ int main() {
     battle_host();
     fleet_orders();
     formations();
+    deployment_hooks();
+    container_lookup();
     return alamo::test::report("alamo_sim_battle_component_tests");
 }

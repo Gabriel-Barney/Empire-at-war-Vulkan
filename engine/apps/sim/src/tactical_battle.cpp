@@ -67,7 +67,7 @@ TacticalBattle::TacticalBattle(const BattleCatalog& catalog, const galactic::Gal
     // Types spawned in this battle, first-use order -> the battle tables (team containers after their members,
     // the dummy target type last).
     auto use = [this](uint32_t t) {
-        if (std::find(types_used_.begin(), types_used_.end(), t) == types_used_.end()) types_used_.push_back(t);
+        if (std::find(tables_state_.types_used.begin(), tables_state_.types_used.end(), t) == tables_state_.types_used.end()) tables_state_.types_used.push_back(t);
     };
     // #755: the contained units' types too (their release deploys them as participants), after the participants'.
     std::vector<Participant> spawn_sources = parts_;
@@ -98,13 +98,13 @@ TacticalBattle::TacticalBattle(const BattleCatalog& catalog, const galactic::Gal
     }
     const objects::TypeIndex dummy = catalog.types().resolve_name("Dummy_Barrage_Target");
     if (dummy != objects::kNone) {
-        dummy_type_ = static_cast<int32_t>(dummy);
+        tables_state_.dummy_type = static_cast<int32_t>(dummy);
         use(static_cast<uint32_t>(dummy));
     }
-    l1_add_types(types_used_);  // L1 systems: the mode's special-weapon types (projectiles in the tables)
-    tables_ = std::make_unique<BattleTables>();  // battle host: model bones
-    tables_build_ = catalog.begin_battle(*tables_, space_);
-    tables_build_->pf = pf;
+    l1_add_types(tables_state_.types_used);  // L1 systems: the mode's special-weapon types (projectiles in the tables)
+    tables_state_.data = std::make_unique<BattleTables>();  // battle host: model bones
+    tables_state_.build = catalog.begin_battle(*tables_state_.data, space_);
+    tables_state_.build->pf = pf;
     tables_extend();
 }
 
@@ -120,13 +120,13 @@ void TacticalBattle::tables_extend() {
     // setup appends types several times; each step builds only the new ones (BattleCatalog::extend_battle) instead
     // of rebuilding every type from the start. Same tables and descriptor indices either way. The constructor
     // always makes the build and keeps it for the battle's life, so there is no full-rebuild fallback.
-    catalog_->extend_battle(*tables_build_, types_used_, descs_);
+    catalog_->extend_battle(*tables_state_.build, tables_state_.types_used, tables_state_.descs);
 }
 
 // N1 stage 2 (tactical_battle_save.cpp): after a load, the combat hooks get the tick context of the saving run's last
 // battle tick (command-phase hooks before the next battle tick use it).
 void TacticalBattle::resume_tick_context() {
-    if (frame_ > 0 && hooks_ && bt_.synced_rng()) hooks_->set_tick(bt_.synced_rng(), oi_global_frame_);
+    if (frame_ > 0 && hooks_ && bt_.synced_rng()) hooks_->set_tick(bt_.synced_rng(), events_.oi_global_frame);
 }
 
 void TacticalBattle::add_participant(objects::ObjectHandle g, int32_t owner, uint8_t side, bool reserve, bool starbase,
@@ -167,14 +167,14 @@ std::vector<uint32_t> TacticalBattle::spawn_types(const Participant& p) const {
 }
 
 uint32_t TacticalBattle::desc_of(uint32_t type) const {
-    for (size_t i = 0; i < types_used_.size(); ++i)
-        if (types_used_[i] == type) return descs_[i];
+    for (size_t i = 0; i < tables_state_.types_used.size(); ++i)
+        if (tables_state_.types_used[i] == type) return tables_state_.descs[i];
     return 0;
 }
 
 const BattleTables::UnitVisuals* TacticalBattle::visuals_of_type(uint32_t type) const {
-    for (size_t i = 0; i < types_used_.size(); ++i)
-        if (types_used_[i] == type) return descs_[i] < tables_->units.size() ? &tables_->units[descs_[i]] : nullptr;
+    for (size_t i = 0; i < tables_state_.types_used.size(); ++i)
+        if (tables_state_.types_used[i] == type) return tables_state_.descs[i] < tables_state_.data->units.size() ? &tables_state_.data->units[tables_state_.descs[i]] : nullptr;
     return nullptr;
 }
 
@@ -203,8 +203,8 @@ std::string_view TacticalBattle::mv_locomotor_token(uint32_t type) const {
 int8_t TacticalBattle::mv_adopt_kind(uint32_t type) {
     const objects::GameObjectTypes& types = catalog_->types();
     if (type >= types.size()) return 0;
-    if (adopt_kind_.size() < types.size()) adopt_kind_.resize(types.size(), int8_t{0});
-    if (adopt_kind_[type] != 0) return static_cast<int8_t>(adopt_kind_[type] - 1);
+    if (queries_.adopt_kind.size() < types.size()) queries_.adopt_kind.resize(types.size(), int8_t{0});
+    if (queries_.adopt_kind[type] != 0) return static_cast<int8_t>(queries_.adopt_kind[type] - 1);
     int8_t k = 0;
     const std::string_view t = mv_locomotor_token(type);
     if (ascii_iequals(t, "WALK_LOCOMOTOR") || ascii_iequals(t, "BIKE_LOCOMOTOR") || ascii_iequals(t, "JETPACK_LOCOMOTOR") ||
@@ -215,7 +215,7 @@ int8_t TacticalBattle::mv_adopt_kind(uint32_t type) {
         k = 2;
     else if (ascii_iequals(t, "TEAM_LOCOMOTOR"))
         k = -1;
-    adopt_kind_[type] = static_cast<int8_t>(k + 1);
+    queries_.adopt_kind[type] = static_cast<int8_t>(k + 1);
     return k;
 }
 
@@ -228,9 +228,9 @@ bool TacticalBattle::mv_self_registers(uint32_t type) const {
 }
 
 void TacticalBattle::mv_register_land_team(TacticalMode& mode, size_t ci, uint32_t object_type, std::span<const objects::ObjectId> members) {
-    if (space_ || !movement_ || ci >= containers_.size() || !mv_self_registers(object_type)) return;
+    if (space_ || !movement_ || ci >= teams_.containers.size() || !mv_self_registers(object_type)) return;
     if (mv_squad_add(mode, ci, object_type)) {
-        const mv::ObjectId self[] = {containers_[ci].id};
+        const mv::ObjectId self[] = {teams_.containers[ci].id};
         (void)movement_->hold_from_birth(self);
     } else {
         (void)movement_->hold_from_birth(members);
@@ -246,8 +246,8 @@ bool TacticalBattle::mv_adopt(const TacticalMode& mode, objects::ObjectHandle h,
     int8_t kind = mv_adopt_kind(static_cast<uint32_t>(st.type(h)));
     if (kind < 0) {  // TEAM_LOCOMOTOR (0x6305a0): vf +0x220 = any member's, vf +0x238 = 2
         kind = 0;
-        for (size_t ci = 0; ci < containers_.size() && kind == 0; ++ci) {
-            if (containers_[ci].id != id) continue;
+        for (size_t ci = 0; ci < teams_.containers.size() && kind == 0; ++ci) {
+            if (teams_.containers[ci].id != id) continue;
             for (const Unit& m : units_)
                 if (m.container == ci && m.alive && !m.retreated && mv_adopt_kind(m.type) > 0) {
                     kind = 2;
@@ -278,12 +278,12 @@ bool TacticalBattle::mv_first_lock(const TacticalMode& mode, objects::ObjectId i
         if (u->movable && movement_->coordinator_hold(id) != Hold::None) return false;
         return mv_adopt(mode, u->h, rng);
     }
-    for (size_t ci = 0; ci < containers_.size(); ++ci) {
-        if (containers_[ci].id != id || containers_[ci].removed) continue;
+    for (size_t ci = 0; ci < teams_.containers.size(); ++ci) {
+        if (teams_.containers[ci].id != id || teams_.containers[ci].removed) continue;
         if (movement_->has_unit(id)) {  // a land squad container is a mover with its own coordinator
             if (movement_->split_from_formation(id, rng)) return true;
             if (movement_->coordinator_hold(id) != Hold::None) return false;
-            return mv_adopt(mode, containers_[ci].h, rng);
+            return mv_adopt(mode, teams_.containers[ci].h, rng);
         }
         Hold hold = Hold::None;
         for (const Unit& m : units_)
@@ -297,7 +297,7 @@ bool TacticalBattle::mv_first_lock(const TacticalMode& mode, objects::ObjectId i
             (void)mv::MovementSystem::formation_ctor_draw(rng);  // the container's split
             return true;
         }
-        return mv_adopt(mode, containers_[ci].h, rng);
+        return mv_adopt(mode, teams_.containers[ci].h, rng);
     }
     return false;
 }
@@ -311,8 +311,8 @@ bool TacticalBattle::select_all_entry(objects::ObjectId id, int32_t owner, std::
     if (garrison_holder_of(id) != objects::kNoObjectId) return false;  // garrisoned: parent = the host
     const auto it = std::lower_bound(units_.begin(), units_.end(), id, [](const Unit& u, objects::ObjectId v) { return u.id < v; });
     if (it != units_.end() && it->id == id && it->container != kNoContainer) return false;  // a TEAM member
-    for (size_t ci = 0; ci < containers_.size(); ++ci) {
-        if (containers_[ci].id != id || !containers_[ci].team) continue;
+    for (size_t ci = 0; ci < teams_.containers.size(); ++ci) {
+        if (teams_.containers[ci].id != id || !teams_.containers[ci].team) continue;
         for (const Unit& u : units_)
             if (u.container == ci && u.alive && !u.retreated) members.push_back(u.id);
         break;
@@ -396,9 +396,9 @@ void TacticalBattle::avoid_snapshot(const objects::ObjectStore& store) {
 // ---- setup ---------------------------------------------------------------------------------------------------------
 
 void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng, uint32_t players, const ParallelFor& pf, uint64_t global_frame) {
-    oi_global_frame_ = global_frame;
-    map_ = std::move(map);
-    land_box_ = land_terrain_box(map_.terrain);  // #156: the terrain is fixed for the battle
+    events_.oi_global_frame = global_frame;
+    map_state_.map = std::move(map);
+    map_state_.land_box = land_terrain_box(map_state_.map.terrain);  // #156: the terrain is fixed for the battle
 #ifdef ALAMO_SIM_HAVE_ASSETS
     // refixf t07 (SPACE_AVOIDANCE §3.1 / §3.2 / §7.2): the tree boxes and the precise projectile test read the type
     // model's collision data (Space_Model_Name / Land_Model_Name, as the fighter avoidance does). A model that does not
@@ -407,7 +407,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     // projectile-collidable types only Dummy_Barrage_Target and abstract base types have none.
     if (catalog_->files()) {
         const BattleCatalog* cat = catalog_;
-        const bool space = map_.is_space();
+        const bool space = map_state_.map.is_space();
         mode.set_model_source([cat, space](objects::TypeIndex t) {
             TacticalMode::ModelRef r;
             r.model = cat->avoid_model(t, space);
@@ -426,7 +426,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         mode.primary().set_interval_config(ic);
     }
     // --- end OI objects ---
-    tables_build_->pf = pf;  // OPT3 t09
+    tables_state_.build->pf = pf;  // OPT3 t09
     bt_.bind(rng, players);  // pad objects join the battle with their add_unit draws
     bt_map_prepass();          // REMAINING_GAPS §3.1: base-level filter + branched-map discard; map types -> tables
     // #109: a land map's passability grid, obstacle stamps and region map read only the map (final after the prepass), the
@@ -470,7 +470,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
             const objects::GameObjectTypes& ty = catalog_->types();
             const TypeCrcIndex& index = catalog_->type_crc_index();
             std::vector<uint32_t> obs_types;
-            for (const terrain::ObjectPlacement& o : map_.objects) {
+            for (const terrain::ObjectPlacement& o : map_state_.map.objects) {
                 const objects::TypeIndex t = index.find(o.type_crc);
                 if (t == objects::kNone || t >= ty.size()) continue;
                 if (!ty.has_behavior(t, objects::BehaviorSet::Union, 0x14)) continue;  // LAND_OBSTACLE
@@ -479,16 +479,16 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
             if (!obs_types.empty()) catalog_->preload_models(obs_types, false, pf);
         }
 #endif
-        grid = mv::grid_from_map(map_);
+        grid = mv::grid_from_map(map_state_.map);
         // battle host: model bounds for the LAND_OBSTACLE footprints without Obstacle_Width / _Height and the
         // Fine_Tune_Occupied_Passability ray (MOVEMENT 1.3; the same hooks as land_obstacle_attach).
         const mv::MapStampHooks stamp_hooks = land_stamp_hooks(catalog_);
-        mv::stamp_map_obstacles(grid, map_, catalog_->types(), &stamp_hooks, pf);  // footprints sampled in parallel
+        mv::stamp_map_obstacles(grid, map_state_.map, catalog_->types(), &stamp_hooks, pf);  // footprints sampled in parallel
     };
-    if (!space_ && background_) {
+    if (!space_ && visuals_.background) {
         land_grid.emplace();
         land_grid->masks = movement_config().classes.distinct_masks();
-        land_grid_wait = background_([build_land_grid, &pf, g = &*land_grid] {  // a copy: the guard outlives the local
+        land_grid_wait = visuals_.background([build_land_grid, &pf, g = &*land_grid] {  // a copy: the guard outlives the local
             build_land_grid(g->grid);
             g->regions.build(g->grid, g->masks, pf);
         });
@@ -503,14 +503,14 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     if (map_models) {
         map_models_ahead.emplace(map_models->preload_list(bt_map_model_types(), mode.kind()));
         if (!map_models_ahead->models.empty()) {
-            if (background_)
-                map_models_wait = background_([map_models, a = &*map_models_ahead, &pf] { map_models->preload_load(*a, pf); });
+            if (visuals_.background)
+                map_models_wait = visuals_.background([map_models, a = &*map_models_ahead, &pf] { map_models->preload_load(*a, pf); });
             else
                 map_models->preload_load(*map_models_ahead, pf);
         }
     }
 #endif
-    bt_add_pad_types(map_);    // battle host: the map's pad UC / constructed types join the tables (before combat exists)
+    bt_add_pad_types(map_state_.map);    // battle host: the map's pad UC / constructed types join the tables (before combat exists)
     oi_add_ability_types();    // OI abilities: ability-spawned / survivor types join the tables (before combat exists)
     hg_add_types();            // hangars: launched squadrons / ships and the station chain join the tables
     ga_add_types();            // the battle players' planet-bonus upgrade types join the tables
@@ -525,44 +525,44 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     if (catalog_->files()) {
         const TypeCrcIndex& index = catalog_->type_crc_index();
         std::vector<uint32_t> types;
-        types.reserve(map_.objects.size() + parts_.size());
-        for (const terrain::ObjectPlacement& pl : map_.objects)
+        types.reserve(map_state_.map.objects.size() + parts_.size());
+        for (const terrain::ObjectPlacement& pl : map_state_.map.objects)
             if (const objects::TypeIndex t = index.find(pl.type_crc); t != objects::kNone) types.push_back(static_cast<uint32_t>(t));
         for (const Participant& p : parts_) types.push_back(p.type);
-        catalog_->preload_models(types, map_.is_space(), pf);
+        catalog_->preload_models(types, map_state_.map.is_space(), pf);
     }
 #endif
     const objects::GameObjectTypes& types = catalog_->types();
     float mn[2] = {-5000.0f, -5000.0f}, mx[2] = {5000.0f, 5000.0f};
-    if (!map_.playable_box(mn, mx)) {
+    if (!map_state_.map.playable_box(mn, mx)) {
         mn[0] = mn[1] = -5000.0f;
         mx[0] = mx[1] = 5000.0f;
     }
     float zmin = -1.0e6f, zmax = 1.0e6f;
-    if (map_.is_space()) {
-        zmin = map_.space.playable_min[2];
-        zmax = map_.space.playable_max[2];
+    if (map_state_.map.is_space()) {
+        zmin = map_state_.map.space.playable_min[2];
+        zmax = map_state_.map.space.playable_max[2];
     }
     mode.set_bounds({{mn[0], mn[1], zmin}, {mx[0], mx[1], zmax}});
     // [port] fallback anchors / facings (maps without Defending Forces / Attacker Entry markers): +-45% of the box on X,
     // facing each other. bt_place_forces replaces them from the markers (§3.2 steps 6-7).
     {
         const float cx = 0.5f * (mn[0] + mx[0]), cy = 0.5f * (mn[1] + mx[1]), hx = 0.5f * (mx[0] - mn[0]);
-        anchor_[0] = {cx + 0.45f * hx, cy, 0.0f};
-        anchor_[1] = {cx - 0.45f * hx, cy, 0.0f};
-        facing_[0] = {-1.0f, 0.0f, 0.0f};
-        facing_[1] = {1.0f, 0.0f, 0.0f};
-        drop_facing_[0] = drop_facing_[1] = Vec3{};  // mode +0x288 starts zeroed (no marker -> yaw 0)
+        deployment_.anchor[0] = {cx + 0.45f * hx, cy, 0.0f};
+        deployment_.anchor[1] = {cx - 0.45f * hx, cy, 0.0f};
+        deployment_.facing[0] = {-1.0f, 0.0f, 0.0f};
+        deployment_.facing[1] = {1.0f, 0.0f, 0.0f};
+        deployment_.drop_facing[0] = deployment_.drop_facing[1] = Vec3{};  // mode +0x288 starts zeroed (no marker -> yaw 0)
         // skm2 t02 [port]: a skirmish map's slots 2.. without a spawn marker: +-45% of the box on Y, then the corners, facing
         // the centre.
         const float hy = 0.5f * (mx[1] - mn[1]);
         static constexpr float kExtra[6][2] = {{0.0f, 0.45f}, {0.0f, -0.45f}, {0.45f, 0.45f}, {-0.45f, -0.45f}, {0.45f, -0.45f}, {-0.45f, 0.45f}};
         for (uint8_t s = 2; s < kMaxSides; ++s) {
             const float ox = kExtra[s - 2][0], oy = kExtra[s - 2][1];
-            anchor_[s] = {cx + ox * hx, cy + oy * hy, 0.0f};
+            deployment_.anchor[s] = {cx + ox * hx, cy + oy * hy, 0.0f};
             const float len = dmath::sqrt(ox * ox * hx * hx + oy * oy * hy * hy);
-            facing_[s] = len > 0.0f ? Vec3{-ox * hx / len, -oy * hy / len, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
-            drop_facing_[s] = Vec3{};
+            deployment_.facing[s] = len > 0.0f ? Vec3{-ox * hx / len, -oy * hy / len, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
+            deployment_.drop_facing[s] = Vec3{};
         }
     }
     // Movement world.
@@ -628,7 +628,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         mv::SpaceObstacleHooks so_hooks;
         const BattleCatalog* so_cat = catalog_;
         so_hooks.model_half_extents = [so_cat](uint32_t t, float& hx, float& hy) { return so_cat->space_model_half_extents(t, hx, hy); };
-        mv::space_from_map(movement_->space(), map_, &types, &so_hooks);
+        mv::space_from_map(movement_->space(), map_state_.map, &types, &so_hooks);
         // FIGHTER_FLYING §5: the fighter cell grids build from the playable box at the first tick with a fighter; a
         // map without one gets the fallback box above.
         if (!movement_->space().has_box()) movement_->space().set_box({mn[0], mn[1]}, {mx[0], mx[1]});
@@ -651,7 +651,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
             movement_->set_grid(std::move(grid), pf);
         }
         movement_->air().set_box({mn[0], mn[1]}, {mx[0], mx[1]});  // REMAINING_GAPS §4.3-4.6: air units plan in the playable box
-        const terrain::MapData* m = &map_;
+        const terrain::MapData* m = &map_state_.map;
         movement_->set_height_fn([m](float x, float y) { return m->terrain.sample_height(x, y); });
         // trn1 t03 (MOVEMENT §3.6): Water-class units (hover) stand on the water plane where it lies above the ground.
         movement_->set_water_plane(m->terrain.header.water_type != terrain::WaterType::None, m->terrain.header.water_height);
@@ -695,7 +695,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         // TACTICAL_COMBAT §2.2: the target scan skips players whose faction is Is_Neutral (player +0x68 -> faction +0x108).
         infos[p].active = !bt_owner_neutral(static_cast<int32_t>(p));
     }
-    combat_ = std::make_unique<tc::CombatSystem>(tables_->combat, cc, std::move(infos));
+    combat_ = std::make_unique<tc::CombatSystem>(tables_state_.data->combat, cc, std::move(infos));
     // S7 t30 (TACTICAL_COMBAT §2.10) [H]: the relation table (0 friendly, 1 enemy, 2 neutral) from the skirmish / campaign
     // rules (bt_relation). Every combat path reads "enemy" = 1 (auto-target, formation target, the human attack, projectile
     // hits, area damage, stun, turret drop), so a relation-2 player (Is_Neutral faction) is attacked by nobody and attacks
@@ -728,11 +728,11 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
         // S8 t10 (LOB_SOLVER §5.1): a garrisoned shooter's host for the garrison gun bones (obj +0x2b0).
         combat_->set_garrison_host_query([this](tc::ObjectId id) -> tc::ObjectId { return garrison_holder_of(id); });
     }
-    abilities_ = std::make_unique<ta::AbilitySystem>(*combat_, tables_->abilities, catalog_->ability_config(space_, cfg_.skirmish));
+    abilities_ = std::make_unique<ta::AbilitySystem>(*combat_, tables_state_.data->abilities, catalog_->ability_config(space_, cfg_.skirmish));
     abilities_->reserve(256, 512);
     // --- P4 tactical: campaign Black Market gate, before any unit is added (Active_By_Default / automatic specials) ---
     for (uint32_t p = 0; p < players && p < galaxy_->players().size(); ++p) {
-        std::vector<uint32_t> blocked = black_market_blocked_abilities(tables_->abilities, *galaxy_, static_cast<int32_t>(p));
+        std::vector<uint32_t> blocked = black_market_blocked_abilities(tables_state_.data->abilities, *galaxy_, static_cast<int32_t>(p));
         if (!blocked.empty()) abilities_->set_black_market_blocked(static_cast<int32_t>(p), std::move(blocked));
     }
     // --- end P4 tactical ---
@@ -785,11 +785,11 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     if (anim_) hooks_->set_anim(anim_, &anim_->world(mode), mode.kind());
     if (anim_) hooks_->set_anim_mode(&mode);  // R3 anim: behaviour hand-offs
 #endif
-    retreat_allowed_frame_ = static_cast<uint32_t>(frames_trunc((space_ ? rules_->space_retreat_allowed : rules_->land_retreat_allowed) * 30.0f));
+    story_state_.retreat_allowed_frame = static_cast<uint32_t>(frames_trunc((space_ ? rules_->space_retreat_allowed : rules_->land_retreat_allowed) * 30.0f));
     fog_begin(mode, players);  // fog of war: grids (owner: fog agent)
-    if (before_map_load_) {  // the host binds the object bridge before the map objects attach their scripts
-        const std::function<void()> fn = std::move(before_map_load_);
-        before_map_load_ = nullptr;
+    if (callbacks_.before_map_load) {  // the host binds the object bridge before the map objects attach their scripts
+        const std::function<void()> fn = std::move(callbacks_.before_map_load);
+        callbacks_.before_map_load = nullptr;
         fn();
     }
     l1_create();                // #57 t05: the special-weapon system the map objects register into
@@ -807,7 +807,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     // cu8g t02 (CU8G_T02_ENV_PICK_RE §1 / §3 step 7): the environment pick, the map loader's last synced draw - after the
     // chunk-0x102 objects and their spawn-table draws, before every post-load step (skirmish base / start forces, the
     // campaign starbase / structures). Not saved: a loaded battle's read_part(State) takes the map's start index instead.
-    weather_.set_environment(pick_environment(map_.environments, rng));
+    weather_.set_environment(pick_environment(map_state_.map.environments, rng));
     // cu8i t02 (CU8G_T02_ENV_PICK_RE §7 / §8 item 7): Load_Map's tail, after the pick: the deferred GOM post-load pass
     // (0x2b4440 -> 0x3952e0 -> 0x39bcb0) puts each movable object without a movement coordinator into a new one, which
     // creates a formation: one FormationClass ctor draw int(1, FPS) per object, in object order, whatever the owner: the
@@ -858,7 +858,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     vm_setup(mode);          // victory monitor records (§2.5) and the start's victory-relevant objects
     // the setup's tables are complete. The build is kept (serial preload from now on) so a type first
     // spawned by a game-object script can join the live tables (script_add_types); nothing else extends them after setup.
-    tables_build_->pf = serial_for;
+    tables_state_.build->pf = serial_for;
 }
 
 // S8 t17 (FIGHTER_FLYING §4.10 B): each combat unit's squadron for the shared team target. Derived state (not saved):
@@ -868,8 +868,8 @@ void TacticalBattle::share_groups_sync() {
     if (!space_ || !movement_ || !combat_) return;
     for (const Unit& u : units_)
         if (combat_->has_unit(u.id))
-            combat_->set_share_group(u.id, u.container < containers_.size() && movement_->fighter_squad(containers_[u.container].id)
-                                               ? containers_[u.container].id
+            combat_->set_share_group(u.id, u.container < teams_.containers.size() && movement_->fighter_squad(teams_.containers[u.container].id)
+                                               ? teams_.containers[u.container].id
                                                : tc::kNoObject);
 }
 
@@ -880,7 +880,7 @@ void TacticalBattle::attach_rocket_terrain() {
     // Space battles and maps without a heightmap: flat ground at z 0, no box. Not saved: re-attached after a load.
     if (!combat_) return;
     tc::RocketTerrain rt;
-    const terrain::Terrain& tr = map_.terrain;
+    const terrain::Terrain& tr = map_state_.map.terrain;
     if (!space_ && tr.present && tr.width >= 2 && tr.height >= 2) {
         const terrain::Terrain* tp = &tr;
         rt.height = [tp](float x, float y) { return tp->sample_height(x, y); };
@@ -915,26 +915,26 @@ void TacticalBattle::attach_rocket_terrain() {
 }
 
 Vec3 TacticalBattle::slot_position(uint8_t side, uint32_t mask) {
-    const uint32_t k = placed_[side]++;
+    const uint32_t k = deployment_.placed[side]++;
     const float spacing = space_ ? cfg_.space_spacing : cfg_.land_spacing;
     const float row = static_cast<float>(k / 6u), col = static_cast<float>(k % 6u) - 2.5f;
-    const Vec3 f = facing_[side];
+    const Vec3 f = deployment_.facing[side];
     const Vec3 right{-f.y, f.x, 0.0f};
-    const Vec3 p{anchor_[side].x - f.x * row * spacing + right.x * col * spacing,
-                 anchor_[side].y - f.y * row * spacing + right.y * col * spacing, 0.0f};
+    const Vec3 p{deployment_.anchor[side].x - f.x * row * spacing + right.x * col * spacing,
+                 deployment_.anchor[side].y - f.y * row * spacing + right.y * col * spacing, 0.0f};
     return snap_passable(p, mask, true);
 }
 
 Vec3 TacticalBattle::snap_passable(Vec3 p, uint32_t mask, bool always) const {
     float mn[2], mx[2];
-    if (map_.playable_box(mn, mx)) {
+    if (map_state_.map.playable_box(mn, mx)) {
         p.x = std::clamp(p.x, mn[0], mx[0]);
         p.y = std::clamp(p.y, mn[1], mx[1]);
     }
     if (!space_ && movement_) {
         const mv::PassabilityGrid& g = movement_->grid();
         if (!always && g.passable_world({p.x, p.y}, mask)) {
-            p.z = map_.terrain.sample_height(p.x, p.y);
+            p.z = map_state_.map.terrain.sample_height(p.x, p.y);
             return p;
         }
         const int32_t cx = mv::world_to_cell(p.x), cy = mv::world_to_cell(p.y);
@@ -949,7 +949,7 @@ Vec3 TacticalBattle::snap_passable(Vec3 p, uint32_t mask, bool always) const {
                     p.y = c.y;
                     found = true;
                 }
-        p.z = map_.terrain.sample_height(p.x, p.y);
+        p.z = map_state_.map.terrain.sample_height(p.x, p.y);
     }
     return p;
 }
@@ -973,30 +973,30 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
         mv::UnitDesc md = mv::unit_desc_from_type(types, t);
         md.locomotor = mv::locomotor_kind_from_type(types, t, space_ ? mv::MoveMode::Space : mv::MoveMode::Land);  // REMAINING_GAPS §4.3-4.7
         Vec3 pos;
-        Vec3 face = facing_[side];
+        Vec3 face = deployment_.facing[side];
         // s78i t02 (TACTICAL_COMBAT §3.1.1 "other spawns"): a reserve drop (0x2b5fe0 land / 0x2bf2d0 space) gives every
         // object it creates the owner's entry-facing record (mode +0x288; yaw 0 when unset). A landing object's company
-        // takes the per-member unload facing of drop_face_.
-        if (P.reserve && !range && !deploy_unload_) {
-            const Vec3 df = side < kMaxSides ? drop_facing_[side] : Vec3{};  // as spawn_landing: the participant's side record
+        // takes the per-member unload facing of deployment_.drop_face.
+        if (P.reserve && !range && !deployment_.deploy_unload) {
+            const Vec3 df = side < kMaxSides ? deployment_.drop_facing[side] : Vec3{};  // as spawn_landing: the participant's side record
             face = df.x == 0.0f && df.y == 0.0f ? facing_of_yaw(0.0f) : df;
         }
-        if (mk < drop_face_.size()) face = drop_face_[mk];
+        if (mk < deployment_.drop_face.size()) face = deployment_.drop_face[mk];
         const bool lead_sw = space_ && bt_.has_lead_marker() && !P.reserve && bt_.lead_object() == objects::kNoObjectId && bt_is_super_weapon(t);
         if (spot < P.spots.size()) {  // §3.2: the marker chosen for the starbase / structure / step-3 type
             pos = P.spots[spot].first;
             face = P.spots[spot].second;
             ++spot;
         } else if (P.starbase) {
-            pos = {anchor_[side].x - facing_[side].x * 600.0f, anchor_[side].y - facing_[side].y * 600.0f, 0.0f};
+            pos = {deployment_.anchor[side].x - deployment_.facing[side].x * 600.0f, deployment_.anchor[side].y - deployment_.facing[side].y * 600.0f, 0.0f};
         } else if (lead_sw) {
             pos = bt_.lead_position();  // battle host: the spawned super-weapon at DEATH_STAR_POSITION (TACTICAL_GAPS §4.8) [M]
-        } else if (!drop_pos_.empty()) {  // a1g t04 follow-up: order_reinforce's land drop layout (member order)
+        } else if (!deployment_.drop_pos.empty()) {  // a1g t04 follow-up: order_reinforce's land drop layout (member order)
             // the slots passed land_drop_valid, so they are used as they are (no clamp, no nearest-cell move).
             const size_t k = mk;
-            if (k < drop_pos_.size()) {
-                pos = drop_pos_[k];
-                if (!space_) pos.z = map_.terrain.sample_height(pos.x, pos.y);
+            if (k < deployment_.drop_pos.size()) {
+                pos = deployment_.drop_pos[k];
+                if (!space_) pos.z = map_state_.map.terrain.sample_height(pos.x, pos.y);
             } else {
                 pos = slot_position(side, movement_->classes().mask(md.movement_class));
             }
@@ -1053,7 +1053,7 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
     uint32_t team_obj = 0xFFFFFFFFu, team_beh = 0xFFFFFFFFu, squad = 0;
     const bool run_team = team && units_.size() > first && bt_team(P.type, units_[first].type, team_obj, team_beh, squad);
     std::vector<std::vector<tc::ObjectId>> groups;
-    const size_t c0 = containers_.size();
+    const size_t c0 = teams_.containers.size();
     if (run_team) {
         const size_t n = units_.size() - first, g = static_cast<size_t>(squad);
         for (size_t s = 0; s < n; s += g) {
@@ -1082,11 +1082,10 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
             ct.alive = static_cast<uint32_t>(end - s);
             groups.emplace_back();
             for (size_t i = first + s; i < first + end; ++i) {
-                units_[i].container = static_cast<uint32_t>(containers_.size());
+                units_[i].container = static_cast<uint32_t>(teams_.containers.size());
                 groups.back().push_back(units_[i].id);
             }
-            containers_.push_back(ct);
-            note_container(containers_.size() - 1);
+            teams_.add_container(ct);
             ++stats_.containers;
             bt_.mark_used();
             // cu8l t01 (CU8K_T02_T06_RE §1.2, §4 rules 1 / 4): a land team container's LandTeamContainer locomotor
@@ -1095,7 +1094,7 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
             // order takes the members first. s78n t03 (TACTICAL_COMBAT §5.4.4 item 2): the container is a movement unit
             // walking its own path, its members steering to their slots, so its own coordinator holds it. [port] A squad
             // with a member that cannot steer (mv_squad_add false) keeps the members standing in for the container.
-            mv_register_land_team(mode, containers_.size() - 1, team_obj, groups.back());
+            mv_register_land_team(mode, teams_.containers.size() - 1, team_obj, groups.back());
         }
     }
     // 3. combat / ability units (hardpoint draws, HardPoints order), then the containers.
@@ -1113,13 +1112,13 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
         // team scoring and the Take_Damage redirect / share and convert team rules. [port] Space squadrons keep their
         // FIGHTER_FLYING §4.10 B shared target and are not registered (no space team targeting service).
         if (!space_ && u.container != kNoContainer) {
-            cs.team = static_cast<uint32_t>(containers_[u.container].id);
+            cs.team = static_cast<uint32_t>(teams_.containers[u.container].id);
             cs.team_leader = i == first || units_[i - 1].container != u.container;
         }
         // s78g t06 (TACTICAL_COMBAT §3.6 step 2, no mode gate): a space squadron member still counts in its squadron for
         // the Take_Damage redirect / share rules (vanilla Luke_XWing in Red Squadron, TIE_Prototype in Vader's squadron).
-        if (space_ && u.container != kNoContainer) cs.damage_team = static_cast<uint32_t>(containers_[u.container].id);
-        abilities_->add_unit(cs, cs.desc, frame_, rng, u.container != kNoContainer ? containers_[u.container].id : tc::kNoObject);
+        if (space_ && u.container != kNoContainer) cs.damage_team = static_cast<uint32_t>(teams_.containers[u.container].id);
+        abilities_->add_unit(cs, cs.desc, frame_, rng, u.container != kNoContainer ? teams_.containers[u.container].id : tc::kNoObject);
         hg_adopt(u, rng);  // hangars: engine mode enter, SPAWN_SQUADRON add_carrier (attach order)
         u.range = combat_->attack_range(u.id);
         s4_register(mode, u);  // S4: garrison holder / occupant
@@ -1140,12 +1139,12 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
     // sits in the coordinator its locomotor made (above), so the predicate's check 5 fails: no draw.
     // cu8l t02 (CU8K_T02_T06_RE §3 row 0x6a1f90, rule 8): Lua Spawn_Unit's company path runs the same placer 0x29e960 and
     // helper, so a script-spawned space container adopts at once too (with the placer's Create_Team condition [M]).
-    const bool helper = (cfg_.skirmish || deploy_script_) ? units_.size() > first && units_[first].type < types.size() &&
+    const bool helper = (cfg_.skirmish || deployment_.deploy_script) ? units_.size() > first && units_[first].type < types.size() &&
                                                                 types.get(units_[first].type, objects::tags::Create_Team)
                                                           : true;
     for (size_t k = 0; k < groups.size(); ++k) {  // OI abilities: + the container's SAP-init draws
-        abilities_->add_container(containers_[c0 + k].id, desc_of(team_beh), P.owner, groups[k], frame_, &rng);
-        if (space_ && helper) (void)mv_adopt(mode, containers_[c0 + k].h, rng);
+        abilities_->add_container(teams_.containers[c0 + k].id, desc_of(team_beh), P.owner, groups[k], frame_, &rng);
+        if (space_ && helper) (void)mv_adopt(mode, teams_.containers[c0 + k].h, rng);
     }
     // cu8l t01 (CU8K_T02_T06_RE §1.5, §4 rules 1 / 3) [port interim rule, untraced: the space skirmish trace is still
     // missing]: a ship whose locomotor is SimpleSpace registers itself at creation like a land container (0x625090): no
@@ -1162,7 +1161,7 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
             }
     // the campaign spawn 0x2a00b0 (start forces of a galactic battle) then adopts each member not in a team, one
     // draw each (land vehicles, heroes, ...). Skirmish start forces and reinforcements do not.
-    if (!cfg_.skirmish && !P.reserve && !deploy_script_ && !range)
+    if (!cfg_.skirmish && !P.reserve && !deployment_.deploy_script && !range)
         for (size_t i = first; i < units_.size(); ++i)
             if (units_[i].container == kNoContainer) (void)mv_adopt(mode, units_[i].h, rng);
     fleet_join_spawned(mode, pi, first, mk_end >= members_types.size());  // #173 [port] fleet groups (off: nothing)
@@ -1263,13 +1262,13 @@ void TacticalBattle::land_obstacles_sync(const TacticalMode& mode, const Paralle
         return;
     }
     const objects::GameObjectTypes& types = catalog_->types();
-    if (land_obstacle_none_.size() != types.size()) land_obstacle_none_.assign(types.size(), 0);
+    if (deployment_.land_obstacle_none.size() != types.size()) deployment_.land_obstacle_none.assign(types.size(), 0);
     const mv::MapStampHooks hooks = land_stamp_hooks(catalog_);
     std::vector<std::pair<mv::ObjectId, mv::ObstacleFootprint>> batch;
     batch.reserve(pending.size());
     for (const objects::ObjectHandle h : pending) {
         mv::ObstacleFootprint fp;
-        if (land_obstacle_footprint_for(st, h, types, hooks, land_obstacle_none_, fp)) batch.emplace_back(st.id(h), std::move(fp));
+        if (land_obstacle_footprint_for(st, h, types, hooks, deployment_.land_obstacle_none, fp)) batch.emplace_back(st.id(h), std::move(fp));
     }
     if (!batch.empty()) (void)grid.stamp_all(batch, pf);
 }
@@ -1278,10 +1277,10 @@ bool TacticalBattle::land_obstacle_attach(const TacticalMode& mode, objects::Obj
     const objects::ObjectStore& st = mode.primary();
     if (space_ || !movement_ || !st.alive(h)) return false;
     const objects::GameObjectTypes& types = catalog_->types();
-    if (land_obstacle_none_.size() != types.size()) land_obstacle_none_.assign(types.size(), 0);
+    if (deployment_.land_obstacle_none.size() != types.size()) deployment_.land_obstacle_none.assign(types.size(), 0);
     const mv::MapStampHooks hooks = land_stamp_hooks(catalog_);
     mv::ObstacleFootprint fp;
-    if (!land_obstacle_footprint_for(st, h, types, hooks, land_obstacle_none_, fp)) return false;
+    if (!land_obstacle_footprint_for(st, h, types, hooks, deployment_.land_obstacle_none, fp)) return false;
     // the Fine_Tune rays (a whole-mesh test per 10-unit sample; a skirmish base structure has ~400 samples on
     // ~14k triangles) run through pf. The hook is const catalog data (as stamp_map_obstacles).
     movement_->grid().stamp(st.id(h), fp, pf);
@@ -1399,12 +1398,12 @@ void TacticalBattle::issue_orders(TacticalMode& mode, SimRng& rng, const std::fu
 // ---- OI follow-up t03: the movement lock (A1_READINGS §28.9) -------------------------------------------------------
 
 void TacticalBattle::set_script_movement_lock(const void* key, std::function<bool(objects::ObjectId)> fn) {
-    std::erase_if(script_locks_, [key](const auto& e) { return e.first == key; });
-    if (fn) script_locks_.emplace_back(key, std::move(fn));
+    std::erase_if(story_state_.script_locks, [key](const auto& e) { return e.first == key; });
+    if (fn) story_state_.script_locks.emplace_back(key, std::move(fn));
 }
 
 bool TacticalBattle::script_movement_locked(objects::ObjectId id) const {
-    for (const auto& [key, f] : script_locks_)
+    for (const auto& [key, f] : story_state_.script_locks)
         if (f(id)) return true;
     return false;
 }
@@ -1412,9 +1411,9 @@ bool TacticalBattle::script_movement_locked(objects::ObjectId id) const {
 // ---- Lua object-state setters that change the sim ---------------------------------------------------------
 
 void TacticalBattle::set_script_unit_control(const void* key, std::function<ScriptUnitControl(objects::ObjectId)> fn) {
-    std::erase_if(script_ctls_, [key](const auto& e) { return e.first == key; });
-    if (fn) script_ctls_.emplace_back(key, std::move(fn));
-    script_ctl_.clear();
+    std::erase_if(story_state_.script_ctls, [key](const auto& e) { return e.first == key; });
+    if (fn) story_state_.script_ctls.emplace_back(key, std::move(fn));
+    story_state_.script_ctl.clear();
 }
 
 namespace {
@@ -1430,17 +1429,17 @@ void merge_control(TacticalBattle::ScriptUnitControl& r, const TacticalBattle::S
 
 TacticalBattle::ScriptUnitControl TacticalBattle::script_unit_control(objects::ObjectId id) const {
     ScriptUnitControl r;
-    for (const auto& [key, f] : script_ctls_) merge_control(r, f(id));
+    for (const auto& [key, f] : story_state_.script_ctls) merge_control(r, f(id));
     return r;
 }
 
 void TacticalBattle::refresh_script_control() {
-    if (script_ctls_.empty()) {
-        script_ctl_.clear();
+    if (story_state_.script_ctls.empty()) {
+        story_state_.script_ctl.clear();
         return;
     }
     const auto n = units_.size();
-    script_ctl_.assign(n, ScriptUnitControl{});
+    story_state_.script_ctl.assign(n, ScriptUnitControl{});
     // per-index writes; the control functions read their bridges' script state (const lookups), which nothing writes
     // while this runs: the units run in parallel
     const auto body = [&](uint32_t b, uint32_t e) {
@@ -1448,9 +1447,9 @@ void TacticalBattle::refresh_script_control() {
             const Unit& u = units_[i];
             if (!u.alive || u.retreated) continue;
             ScriptUnitControl c = script_unit_control(u.id);
-            if (u.container < containers_.size() && containers_[u.container].id != u.id)
-                merge_control(c, script_unit_control(containers_[u.container].id));  // the squad's Lua object
-            script_ctl_[i] = c;
+            if (u.container < teams_.containers.size() && teams_.containers[u.container].id != u.id)
+                merge_control(c, script_unit_control(teams_.containers[u.container].id));  // the squad's Lua object
+            story_state_.script_ctl[i] = c;
         }
     };
     if (services_.tick.pf && n >= services_.parallel_min) (*services_.tick.pf)(static_cast<uint32_t>(n), kSvcParallelGrain, body);
@@ -1461,7 +1460,7 @@ void TacticalBattle::script_opportunity_fire(objects::ObjectId id, bool on) {
     if (!combat_) return;
     // Members first, then the container itself (retail 0x57f050); a container with no combat entry has no members to write.
     for (const Unit& u : units_) {
-        if (u.container >= containers_.size() || containers_[u.container].id != id || u.id == id) continue;
+        if (u.container >= teams_.containers.size() || teams_.containers[u.container].id != id || u.id == id) continue;
         if (u.alive && combat_->has_unit(u.id)) combat_->set_flag(u.id, tc::kUnitIncognito, on);
     }
     if (combat_->has_unit(id)) combat_->set_flag(id, tc::kUnitIncognito, on);
@@ -1471,7 +1470,7 @@ bool TacticalBattle::movement_locked(objects::ObjectId id) const {
     if (abilities_ && abilities_->immobilize_count(id) > 0) return true;
     // s78n t06 (HERO_CLASH §3.2): a hero in a clash has its movement orders locked (0x3a8e50(h, 1) with +0x3b4).
     if (hero_clash_locked(id)) return true;
-    if (!landings_.empty() && landing_locked(id)) return true;  // the unload exit move (§35.2)
+    if (!deployment_.landings.empty() && landing_locked(id)) return true;  // the unload exit move (§35.2)
     return script_movement_locked(id);
 }
 
@@ -1571,7 +1570,7 @@ void TacticalBattle::exec_move(TacticalMode& mode, std::span<const objects::Obje
     // the host's formation record (fighter_order below) carry it, so the fighter leash reads the same block.
     o.flags = static_cast<uint8_t>(flags | (attack_move ? mv::kMoveFlagAttackMove : 0));
     o.switch_locomotor = switch_locomotor;  // MoveToPosition's 1-bit (MOVEMENT §6.2)
-    if (!space_ && goal_object == objects::kNoObjectId) snap_move_point(mode.primary(), *catalog_, map_, x, y);  // mcx4 t11
+    if (!space_ && goal_object == objects::kNoObjectId) snap_move_point(mode.primary(), *catalog_, map_state_.map, x, y);  // mcx4 t11
     o.destination = {std::clamp(x, bb.min.x, bb.max.x), std::clamp(y, bb.min.y, bb.max.y)};
     if (std::isfinite(facing_deg)) o.facing_deg = facing_deg;
     o.goal_object = goal_object == objects::kNoObjectId ? -1 : goal_object;  // S7 t37 (movement: -1 = none)
@@ -1584,7 +1583,7 @@ void TacticalBattle::exec_move(TacticalMode& mode, std::span<const objects::Obje
         // S8 t17 (FIGHTER_FLYING §4.10 B writer 3): an ordered move (0x39f800) clears the squadron's team target - every
         // member's Set_Target(null) and its hard points'.
         if (const Unit* mu = attack_move || !space_ ? nullptr : unit_by_id(id);
-            mu && mu->container < containers_.size() && movement_->fighter_squad(containers_[mu->container].id))
+            mu && mu->container < teams_.containers.size() && movement_->fighter_squad(teams_.containers[mu->container].id))
             combat_->clear_targets(id);
         combat_->set_attack_goal(id, tc::kNoObject);  // a position block has no attack goal (§2.8)
     }
@@ -1701,7 +1700,7 @@ void TacticalBattle::attack_approach(TacticalMode& mode, const Unit& u, Vec3 tp,
 
 const TacticalBattle::Container* TacticalBattle::team_target(objects::ObjectId id) const {
     if (id == objects::kNoObjectId) return nullptr;
-    for (const Container& c : containers_)
+    for (const Container& c : teams_.containers)
         if (c.id == id) return c.team && !c.removed && c.alive > 0 ? &c : nullptr;
     return nullptr;
 }
@@ -1712,7 +1711,7 @@ objects::ObjectId TacticalBattle::team_pick(const TacticalMode& mode, const Cont
         for (const TeamPick& p : picks)
             if (p.group == group && p.container == c.id) return p.member;
     const objects::ObjectStore& st = mode.primary();
-    const auto ci = static_cast<uint32_t>(&c - containers_.data());
+    const auto ci = static_cast<uint32_t>(&c - teams_.containers.data());
     objects::ObjectId best = objects::kNoObjectId;
     float bd = 0.0f;
     for (const Unit& m : units_) {  // ascending id: the first strict minimum keeps the lower id on a tie [port]
@@ -1730,19 +1729,19 @@ objects::ObjectId TacticalBattle::team_pick(const TacticalMode& mode, const Cont
 }
 
 void TacticalBattle::team_attack_set(objects::ObjectId attacker, objects::ObjectId container, objects::ObjectId member, bool goal) {
-    auto it = std::lower_bound(team_attacks_.begin(), team_attacks_.end(), attacker,
+    auto it = std::lower_bound(teams_.team_attacks.begin(), teams_.team_attacks.end(), attacker,
                                [](const TeamAttack& r, objects::ObjectId v) { return r.attacker < v; });
-    if (it == team_attacks_.end() || it->attacker != attacker) it = team_attacks_.insert(it, TeamAttack{});
+    if (it == teams_.team_attacks.end() || it->attacker != attacker) it = teams_.team_attacks.insert(it, TeamAttack{});
     *it = TeamAttack{attacker, container, member, goal};
 }
 
 void TacticalBattle::team_attack_drop(std::span<const objects::ObjectId> ids) {
     attack_block_drop(ids);  // s78n t20 stage A: the same writers end the land attack block
-    if (team_attacks_.empty()) return;
+    if (teams_.team_attacks.empty()) return;
     for (const objects::ObjectId id : ids) {
-        const auto it = std::lower_bound(team_attacks_.begin(), team_attacks_.end(), id,
+        const auto it = std::lower_bound(teams_.team_attacks.begin(), teams_.team_attacks.end(), id,
                                          [](const TeamAttack& r, objects::ObjectId v) { return r.attacker < v; });
-        if (it != team_attacks_.end() && it->attacker == id) team_attacks_.erase(it);
+        if (it != teams_.team_attacks.end() && it->attacker == id) teams_.team_attacks.erase(it);
     }
 }
 
@@ -1752,7 +1751,7 @@ void TacticalBattle::team_attack_drop(std::span<const objects::ObjectId> ids) {
 // current pick; a pick after the old member died also re-runs the order's approach move (and the squadron goal when the
 // goal was the member) [port: the original's attacker follows the container object block; the port moves once per pick].
 void TacticalBattle::team_attack_service(TacticalMode& mode, SimRng& rng) {
-    if (team_attacks_.empty() || !combat_) return;
+    if (teams_.team_attacks.empty() || !combat_) return;
     const objects::ObjectStore& st = mode.primary();
     std::vector<TeamPick> picks;
     const auto live_unit = [this](const Unit* x) { return x && x->alive && !x->retreated && combat_->has_unit(x->id) && combat_->alive(x->id); };
@@ -1770,7 +1769,7 @@ void TacticalBattle::team_attack_service(TacticalMode& mode, SimRng& rng) {
             return false;
         }
         if (!combat_->is_enemy(st.owner(u->h), st.owner(ct->h))) return false;
-        const auto ci = static_cast<uint32_t>(ct - containers_.data());
+        const auto ci = static_cast<uint32_t>(ct - teams_.containers.data());
         const Unit* mu = unit_by_id(r.member);
         const bool member_live = live_unit(mu);
         const objects::ObjectId cur = combat_->ordered_target(u->id);
@@ -1803,9 +1802,9 @@ void TacticalBattle::team_attack_service(TacticalMode& mode, SimRng& rng) {
         return true;
     };
     size_t w = 0;
-    for (size_t i = 0; i < team_attacks_.size(); ++i)
-        if (keep(team_attacks_[i])) team_attacks_[w++] = team_attacks_[i];
-    team_attacks_.resize(w);
+    for (size_t i = 0; i < teams_.team_attacks.size(); ++i)
+        if (keep(teams_.team_attacks[i])) teams_.team_attacks[w++] = teams_.team_attacks[i];
+    teams_.team_attacks.resize(w);
 }
 
 // ---- s78n t20 stage A: land attack blocks (tactical_battle.hpp AttackBlock) -------------------------------------------
@@ -1854,20 +1853,20 @@ void TacticalBattle::attack_block_set(objects::ObjectId unit, objects::ObjectId 
     if (!u || !u->movable) return;
     const objects::ObjectId mover = attack_mover(unit);
     if (!movement_->has_unit(mover)) return;
-    auto it = std::lower_bound(attack_blocks_.begin(), attack_blocks_.end(), mover,
+    auto it = std::lower_bound(teams_.attack_blocks.begin(), teams_.attack_blocks.end(), mover,
                                [](const AttackBlock& r, objects::ObjectId v) { return r.mover < v; });
-    if (it == attack_blocks_.end() || it->mover != mover) it = attack_blocks_.insert(it, AttackBlock{});
+    if (it == teams_.attack_blocks.end() || it->mover != mover) it = teams_.attack_blocks.insert(it, AttackBlock{});
     // [port] the first check 30 frames after the order (the formation timer F +0x1d8 is set at its first state-1 step)
     *it = AttackBlock{mover, target, flags, frame_ + 30u, goal.x, goal.y, goal.x, goal.y, goal.z, 0u, hp};
 }
 
 void TacticalBattle::attack_block_drop(std::span<const objects::ObjectId> ids) {
-    if (attack_blocks_.empty()) return;
+    if (teams_.attack_blocks.empty()) return;
     for (const objects::ObjectId id : ids) {
         const objects::ObjectId mover = attack_mover(id);
-        const auto it = std::lower_bound(attack_blocks_.begin(), attack_blocks_.end(), mover,
+        const auto it = std::lower_bound(teams_.attack_blocks.begin(), teams_.attack_blocks.end(), mover,
                                          [](const AttackBlock& r, objects::ObjectId v) { return r.mover < v; });
-        if (it != attack_blocks_.end() && it->mover == mover) attack_blocks_.erase(it);
+        if (it != teams_.attack_blocks.end() && it->mover == mover) teams_.attack_blocks.erase(it);
     }
 }
 
@@ -1991,9 +1990,9 @@ TacticalBattle::AttackPlan TacticalBattle::land_attack_order(TacticalMode& mode,
     // (the first mover's block on this target): C is its position (0x396ce0) and the engagement range adds 0x397780(T)
     int32_t hp = -1;
     for (const objects::ObjectId mover : movers) {
-        const auto it = std::lower_bound(attack_blocks_.begin(), attack_blocks_.end(), mover,
+        const auto it = std::lower_bound(teams_.attack_blocks.begin(), teams_.attack_blocks.end(), mover,
                                          [](const AttackBlock& b, objects::ObjectId m) { return b.mover < m; });
-        if (it == attack_blocks_.end() || it->mover != mover) continue;
+        if (it == teams_.attack_blocks.end() || it->mover != mover) continue;
         if (it->target == target) hp = it->hp;
         break;
     }
@@ -2085,9 +2084,9 @@ TacticalBattle::AttackPlan TacticalBattle::land_attack_order(TacticalMode& mode,
     for (const objects::ObjectId mover : movers)
         if (movement_->attack_plan_failed(mover)) {
             failed = true;
-            const auto it = std::lower_bound(attack_blocks_.begin(), attack_blocks_.end(), mover,
+            const auto it = std::lower_bound(teams_.attack_blocks.begin(), teams_.attack_blocks.end(), mover,
                                              [](const AttackBlock& b, objects::ObjectId m) { return b.mover < m; });
-            if (it != attack_blocks_.end() && it->mover == mover) it->retry = frame_ + 61u;
+            if (it != teams_.attack_blocks.end() && it->mover == mover) it->retry = frame_ + 61u;
         }
     if (failed) {
         ++stats_.attack_plan_retries;
@@ -2104,8 +2103,8 @@ void TacticalBattle::attack_target_unseen(const objects::ObjectStore& st, const 
     // fog test uses the team box, FOG_OF_WAR §5.2), else the unit
     objects::ObjectId obj = target;
     const Unit* tu = unit_by_id(target);
-    if (tu && tu->container < containers_.size() && containers_[tu->container].id != objects::kNoObjectId)
-        obj = containers_[tu->container].id;
+    if (tu && tu->container < teams_.containers.size() && teams_.containers[tu->container].id != objects::kNoObjectId)
+        obj = teams_.containers[tu->container].id;
     hidden = fog_object_hidden(st.owner(unit.h), obj, true);
     stealthed = false;
     if (abilities_ && (abilities_->is_stealthed(target, frame_) || (obj != target && abilities_->is_stealthed(obj, frame_)))) {
@@ -2115,7 +2114,7 @@ void TacticalBattle::attack_target_unseen(const objects::ObjectStore& st, const 
 }
 
 void TacticalBattle::attack_block_service(TacticalMode& mode, SimRng& rng) {
-    if (attack_blocks_.empty() || space_ || !combat_ || !movement_) return;
+    if (teams_.attack_blocks.empty() || space_ || !combat_ || !movement_) return;
     const objects::ObjectStore& st = mode.primary();
     const auto live = [&](const Unit* x) { return x && x->alive && !x->retreated && st.alive(x->h) && combat_->has_unit(x->id); };
     struct Checked {  // this pass's checked blocks (ascending mover)
@@ -2144,7 +2143,7 @@ void TacticalBattle::attack_block_service(TacticalMode& mode, SimRng& rng) {
                     continue;
                 }
                 const Unit* ou = unit_by_id(o);
-                if (live(ou) && ou->container < containers_.size() && &containers_[ou->container] == ct) return o;
+                if (live(ou) && ou->container < teams_.containers.size() && &teams_.containers[ou->container] == ct) return o;
             }
             return objects::kNoObjectId;
         };
@@ -2200,11 +2199,11 @@ void TacticalBattle::attack_block_service(TacticalMode& mode, SimRng& rng) {
         return true;
     };
     size_t w = 0;
-    for (size_t i = 0; i < attack_blocks_.size(); ++i)
-        if (keep(attack_blocks_[i])) attack_blocks_[w++] = attack_blocks_[i];
-    attack_blocks_.resize(w);
+    for (size_t i = 0; i < teams_.attack_blocks.size(); ++i)
+        if (keep(teams_.attack_blocks[i])) teams_.attack_blocks[w++] = teams_.attack_blocks[i];
+    teams_.attack_blocks.resize(w);
     const auto bi = [&](objects::ObjectId mover) {
-        return std::lower_bound(attack_blocks_.begin(), attack_blocks_.end(), mover,
+        return std::lower_bound(teams_.attack_blocks.begin(), teams_.attack_blocks.end(), mover,
                                 [](const AttackBlock& b, objects::ObjectId v) { return b.mover < v; });
     };
     // s78n t26 review round 2 (FIGHTER_FLYING §4.11 A / E [H]): the checks are per attack formation F - the blocks on the
@@ -2439,7 +2438,7 @@ void TacticalBattle::attack_block_service(TacticalMode& mode, SimRng& rng) {
                 combat_->set_attack_goal(u, tc::kNoObject);
             }
             const auto it = bi(mover);
-            if (it != attack_blocks_.end() && it->mover == mover) attack_blocks_.erase(it);
+            if (it != teams_.attack_blocks.end() && it->mover == mover) teams_.attack_blocks.erase(it);
             ++stats_.attack_unseen_drops;
             if (LandFormationRecord* lr = land_formations_.find(mover)) {
                 d.flags = lr->flags();

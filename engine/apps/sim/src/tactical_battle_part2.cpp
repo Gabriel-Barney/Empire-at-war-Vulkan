@@ -356,7 +356,7 @@ float TacticalBattle::population_used(int32_t player) const {
         };
         std::vector<std::pair<objects::ObjectId, float>> list;
         std::vector<objects::ObjectId> held;
-        for (const Landing& l : landings_) {
+        for (const Landing& l : deployment_.landings) {
             if (!l.timed || l.state == 3 || l.participant >= parts_.size() || !registered(parts_[l.participant])) continue;
             list.emplace_back(l.id, parts_[l.participant].pop);
             held.insert(held.end(), l.units.begin(), l.units.end());
@@ -391,7 +391,7 @@ float TacticalBattle::population_used(int32_t player) const {
 
 std::vector<TacticalBattle::IconLink> TacticalBattle::icon_links() const {
     std::vector<IconLink> out;
-    std::vector<objects::ObjectId> by_part(parts_.size(), objects::kNoObjectId), by_cont(containers_.size(), objects::kNoObjectId);
+    std::vector<objects::ObjectId> by_part(parts_.size(), objects::kNoObjectId), by_cont(teams_.containers.size(), objects::kNoObjectId);
     for (const Unit& u : units_) {  // ascending id
         if (!u.alive || u.retreated || !u.movable) continue;
         objects::ObjectId* lead = u.container < by_cont.size()     ? &by_cont[u.container]
@@ -592,7 +592,7 @@ cmd::RejectReason TacticalBattle::order_reinforce(TacticalMode& mode, uint8_t pl
                 // movement class; no exit move]. Without one the members drop at the validity layout's slots [port].
                 Landing landing = spawn_landing(mode, p, x, y);
                 landing.participant = i;
-                drop_pos_.clear();
+                deployment_.drop_pos.clear();
                 // q6 t19 (SKIRMISH_SETUP §3.1 item 3): in skirmish a pool type without a Company_Transport_Unit cannot be
                 // dropped (0x2b5fe0 returns null: no landing object, no members).
                 if (landing.id == objects::kNoObjectId && cfg_.skirmish) return R::NotAllowed;
@@ -601,7 +601,7 @@ cmd::RejectReason TacticalBattle::order_reinforce(TacticalMode& mode, uint8_t pl
                     const objects::GameObjectTypes& types = catalog_->types();
                     for (const LandDropSlot& s : lay.slots) {
                         const mv::UnitDesc md = mv::unit_desc_from_type(types, s.type);
-                        drop_pos_.push_back(snap_passable(Vec3{s.x, s.y, 0.0f}, movement_->classes().mask(md.movement_class), false));
+                        deployment_.drop_pos.push_back(snap_passable(Vec3{s.x, s.y, 0.0f}, movement_->classes().mask(md.movement_class), false));
                     }
                     // Exit targets: the step's team offset / vehicle slot, on a cell passable for its first member.
                     for (size_t g = 0, m = 0; g < lay.group_x.size(); ++g) {
@@ -616,36 +616,36 @@ cmd::RejectReason TacticalBattle::order_reinforce(TacticalMode& mode, uint8_t pl
                     // passable-cell snap) from the landing centre, step 0 the landing's facing; a vehicle placed at its
                     // slot ends on the landing's facing (0x3a8710).
                     const Vec3 psi = mode.primary().facing(landing.h);
-                    drop_face_.assign(lay.slots.size(), psi);
+                    deployment_.drop_face.assign(lay.slots.size(), psi);
                     if (shape.create_team) {
                         const size_t k = std::min<size_t>(std::max<uint32_t>(shape.squad, 1u), lay.slots.size());
                         for (size_t g = 1, m = k; g < lay.group_x.size() && m < lay.slots.size(); ++g, m += k)
                             for (size_t q = m; q < std::min(m + k, lay.slots.size()); ++q)
-                                drop_face_[q] = offset_facing(lay.group_x[g] - x, lay.group_y[g] - y);
+                                deployment_.drop_face[q] = offset_facing(lay.group_x[g] - x, lay.group_y[g] - y);
                     }
                     if (cfg_.landing_unload_timed) {
-                        drop_face_.clear();  // landing_service picks the facings step by step
+                        deployment_.drop_face.clear();  // landing_service picks the facings step by step
                         // §35.2: the company stays inside; landing_service runs the state machine. The reserve leaves the
                         // pool now (deployed), its members spawn step by step.
                         landing.timed = true;
                         // mcx4 tac2: the attach frame (+0xb8, attach 0x643b00) the skirmish clearance delay counts from,
                         // held in the timer fields until state 1 sets them (skirmish only: campaign landings are unchanged)
                         if (cfg_.skirmish) landing.timer_start = frame_;
-                        drop_pos_.clear();
+                        deployment_.drop_pos.clear();
                         (void)p.begin_deploy(false);
-                        landings_.push_back(std::move(landing));
+                        deployment_.landings.push_back(std::move(landing));
                         ++stats_.reinforcements;
                         return R::None;
                     }
                 } else {
-                    for (const LandDropSlot& s : lay.slots) drop_pos_.push_back(Vec3{s.x, s.y, 0.0f});
+                    for (const LandDropSlot& s : lay.slots) deployment_.drop_pos.push_back(Vec3{s.x, s.y, 0.0f});
                 }
                 const size_t first = units_.size();
-                deploy_unload_ = landing.id != objects::kNoObjectId;
+                deployment_.deploy_unload = landing.id != objects::kNoObjectId;
                 deploy(mode, i, rng);
-                deploy_unload_ = false;
-                drop_pos_.clear();
-                drop_face_.clear();
+                deployment_.deploy_unload = false;
+                deployment_.drop_pos.clear();
+                deployment_.drop_face.clear();
                 if (landing.id != objects::kNoObjectId) {
                     // [port] Every unload step runs at the order (the tactical AI takes the units at once, §35.3): the
                     // signal 0x19 record is posted now; the landing object stays for the steps' timers, then leaves.
@@ -663,7 +663,7 @@ cmd::RejectReason TacticalBattle::order_reinforce(TacticalMode& mode, uint8_t pl
                     records_.landings_unloaded_.push_back(std::move(rec));
                     landing.state = 3;
                     landing.remove_frame = frame_ + (static_cast<uint32_t>(landing.targets.size()) + 1u) * landing_step_frames(p.owner);
-                    landings_.push_back(std::move(landing));
+                    deployment_.landings.push_back(std::move(landing));
                 }
                 ++stats_.reinforcements;
                 return R::None;
@@ -672,10 +672,10 @@ cmd::RejectReason TacticalBattle::order_reinforce(TacticalMode& mode, uint8_t pl
         if (space_ && p.other_type < 0) {  // Find_Free_Placement per member (A1_READINGS §35.4 item 4)
             std::vector<Vec3> spots;
             if (space_member_spots(mode, p, x, y, spots)) {
-                drop_pos_ = std::move(spots);
+                deployment_.drop_pos = std::move(spots);
                 const size_t first = units_.size();
                 deploy(mode, i, rng);
-                drop_pos_.clear();
+                deployment_.drop_pos.clear();
                 // mcx4 tac2 (MCX4_T10_RE_ANSWERS §16a [H]): 0x2bf2d0 ends with Apply_Elevated_Vulnerability on the arriving
                 // object, or on each member of its team container; not gated.
                 for (size_t k = first; k < units_.size(); ++k) apply_elevated_vulnerability(units_[k].id);
@@ -686,14 +686,14 @@ cmd::RejectReason TacticalBattle::order_reinforce(TacticalMode& mode, uint8_t pl
         }
         // [port] landing position: the battle's row-of-6 slots around the requested point (clamped to the mode bounds).
         const tactical::Aabb& b = mode.bounds();
-        const Vec3 save_anchor = anchor_[p.side];
-        const uint32_t save_placed = placed_[p.side];
-        anchor_[p.side] = {std::clamp(x, b.min.x, b.max.x), std::clamp(y, b.min.y, b.max.y), 0.0f};
-        placed_[p.side] = 0;
+        const Vec3 save_anchor = deployment_.anchor[p.side];
+        const uint32_t save_placed = deployment_.placed[p.side];
+        deployment_.anchor[p.side] = {std::clamp(x, b.min.x, b.max.x), std::clamp(y, b.min.y, b.max.y), 0.0f};
+        deployment_.placed[p.side] = 0;
         const size_t first = units_.size();
         deploy(mode, i, rng);
-        anchor_[p.side] = save_anchor;
-        placed_[p.side] = save_placed;
+        deployment_.anchor[p.side] = save_anchor;
+        deployment_.placed[p.side] = save_placed;
         if (space_) {  // mcx4 tac2: the space drop 0x2bf2d0 (above) [port: the row-of-6 fallback placement]
             for (size_t k = first; k < units_.size(); ++k) apply_elevated_vulnerability(units_[k].id);
             space_reinforce_arrivals(mode, first, i);  // aitac t05
@@ -711,23 +711,23 @@ std::vector<objects::ObjectHandle> TacticalBattle::script_spawn_from_pool(Tactic
         Participant& p = parts_[i];
         if (!p.available_to(player) || p.type != static_cast<uint32_t>(type)) continue;
         const tactical::Aabb& b = mode.bounds();
-        const Vec3 save_anchor = anchor_[p.side];
-        const uint32_t save_placed = placed_[p.side];
-        anchor_[p.side] = {std::clamp(position.x, b.min.x, b.max.x), std::clamp(position.y, b.min.y, b.max.y), 0.0f};
-        placed_[p.side] = 0;
-        drop_face_.assign(spawn_types(p).size(), script_spawn_facing(position));  // as Spawn_Unit: toward the map origin
+        const Vec3 save_anchor = deployment_.anchor[p.side];
+        const uint32_t save_placed = deployment_.placed[p.side];
+        deployment_.anchor[p.side] = {std::clamp(position.x, b.min.x, b.max.x), std::clamp(position.y, b.min.y, b.max.y), 0.0f};
+        deployment_.placed[p.side] = 0;
+        deployment_.drop_face.assign(spawn_types(p).size(), script_spawn_facing(position));  // as Spawn_Unit: toward the map origin
         const size_t first = units_.size();
         deploy(mode, i, rng);
-        drop_face_.clear();
-        anchor_[p.side] = save_anchor;
-        placed_[p.side] = save_placed;
+        deployment_.drop_face.clear();
+        deployment_.anchor[p.side] = save_anchor;
+        deployment_.placed[p.side] = save_placed;
         std::vector<uint32_t> seen;
         for (size_t k = first; k < units_.size(); ++k) {
             const Unit& u = units_[k];
-            if (u.container != kNoContainer && u.container < containers_.size()) {
+            if (u.container != kNoContainer && u.container < teams_.containers.size()) {
                 if (std::find(seen.begin(), seen.end(), u.container) != seen.end()) continue;
                 seen.push_back(u.container);
-                out.push_back(containers_[u.container].h);
+                out.push_back(teams_.containers[u.container].h);
             } else {
                 out.push_back(u.h);
             }
@@ -781,15 +781,15 @@ bool TacticalBattle::script_reinforce_done(uint32_t block, std::vector<objects::
         const Participant& p = parts_[i];
         if (p.script_block != block) continue;
         if (!p.deployed) return false;
-        for (const Landing& l : landings_)
+        for (const Landing& l : deployment_.landings)
             if (l.participant == i && l.timed && l.state != 3) return false;  // the unload's signal 0x19 comes later
         std::vector<uint32_t> seen;
         for (const Unit& u : units_) {
             if (u.participant != i) continue;
-            if (u.container != kNoContainer && u.container < containers_.size()) {
+            if (u.container != kNoContainer && u.container < teams_.containers.size()) {
                 if (std::find(seen.begin(), seen.end(), u.container) != seen.end()) continue;
                 seen.push_back(u.container);
-                units.push_back(containers_[u.container].id);
+                units.push_back(teams_.containers[u.container].id);
             } else {
                 units.push_back(u.id);
             }
@@ -1116,10 +1116,10 @@ bool TacticalBattle::mv_squad_add(TacticalMode& mode, size_t ci, uint32_t object
     // s78n t03 (TACTICAL_COMBAT §5.4.4 item 2, MOVEMENT §3.7, FIGHTER_FLYING §7): the LandTeamContainer locomotor. The
     // container (created at its members' mean with the first member's facing) becomes a mover of its own: free-position
     // search at add_unit, its own path and walk at the team speed (apply_speed_factors), its members steering to slots.
-    if (space_ || !movement_ || ci >= containers_.size()) return false;
+    if (space_ || !movement_ || ci >= teams_.containers.size()) return false;
     const objects::GameObjectTypes& types = catalog_->types();
     if (object_type >= types.size()) return false;
-    const Container& ct = containers_[ci];
+    const Container& ct = teams_.containers[ci];
     std::vector<mv::ObjectId> ids;
     std::vector<const Unit*> mem;
     for (const Unit& u : units_) {  // ascending id = the chunk's list order (team index order)
@@ -1189,7 +1189,7 @@ bool TacticalBattle::mv_squad_add(TacticalMode& mode, size_t ci, uint32_t object
     for (const Unit* u : mem) mv_team_shape(*u);  // the layout's per-member half-extents
     const mv::UnitView v = movement_->view(ct.id);
     if (v.pos.x != p.x || v.pos.y != p.y)  // the free-position search moved it off a blocked centroid
-        mode.primary().set_position(ct.h, Vec3{v.pos.x, v.pos.y, map_.terrain.sample_height(v.pos.x, v.pos.y)});
+        mode.primary().set_position(ct.h, Vec3{v.pos.x, v.pos.y, map_state_.map.terrain.sample_height(v.pos.x, v.pos.y)});
     return true;
 }
 
@@ -1205,14 +1205,14 @@ void TacticalBattle::mv_team_shape(const Unit& u) {
 
 float TacticalBattle::drop_yaw(uint8_t side) const {
     if (side >= side_count()) return 0.0f;  // third players: no record written (skirmish slots 2.. have one)
-    const Vec3 f = drop_facing_[side];
+    const Vec3 f = deployment_.drop_facing[side];
     return f.x == 0.0f && f.y == 0.0f ? 0.0f : yaw_of(f);
 }
 
 Vec3 TacticalBattle::player_drop_facing(int32_t player) const {
     for (uint8_t side = 0; side < side_count(); ++side) {
         if (side_player(side) != player) continue;
-        const Vec3 f = drop_facing_[side];
+        const Vec3 f = deployment_.drop_facing[side];
         return f.x == 0.0f && f.y == 0.0f ? facing_of_yaw(0.0f) : f;
     }
     return facing_of_yaw(0.0f);  // a third player: no record written (yaw 0)
@@ -1240,8 +1240,8 @@ TacticalBattle::Landing TacticalBattle::spawn_landing(TacticalMode& mode, const 
     objects::SpawnParams sp;
     sp.type = l;
     sp.owner = p.owner;
-    sp.position = {x, y, map_.terrain.sample_height(x, y) + types.get(l, objects::tags::Hover_Offset)};
-    const Vec3 f = p.side < kMaxSides ? drop_facing_[p.side] : Vec3{};
+    sp.position = {x, y, map_state_.map.terrain.sample_height(x, y) + types.get(l, objects::tags::Hover_Offset)};
+    const Vec3 f = p.side < kMaxSides ? deployment_.drop_facing[p.side] : Vec3{};
     sp.facing = f.x == 0.0f && f.y == 0.0f ? facing_of_yaw(0.0f) : f;
     sp.parent_mode_id = p.built ? objects::kNoObjectId : p.galactic_id;  // tactical production pool entries
     const objects::ObjectHandle h = mode.spawn(sp, 1.0f);
@@ -1278,8 +1278,8 @@ bool TacticalBattle::reinforcement_vulnerability_disabled(int32_t player) const 
     // 0x527f00(player) = not the AND fold of the player's bool map +0x2c8; Battlefield_Modifier apply 0x6f02c0 inserts true
     // into it for each covered player (0x6f1130: the owner, or every ally with Apply_To_All_Allies) while
     // Disable_Reinforcement_Vulnerability (+0x194) is set, remove 0x6f13b0 erases it (MCX4_T10_RE_ANSWERS §15 [H]).
-    if (!abilities_ || !tables_ || tables_->special_disable_reinforcement_vulnerability.empty()) return false;
-    const std::vector<uint8_t>& flag = tables_->special_disable_reinforcement_vulnerability;
+    if (!abilities_ || !tables_state_.data || tables_state_.data->special_disable_reinforcement_vulnerability.empty()) return false;
+    const std::vector<uint8_t>& flag = tables_state_.data->special_disable_reinforcement_vulnerability;
     std::vector<objects::ObjectId> ids;
     abilities_->object_ids(ids);  // ascending id order
     std::vector<ta::AppliedSpecialView> views;
@@ -1314,20 +1314,20 @@ uint32_t TacticalBattle::landing_clearance_delay(int32_t player) const {
 }
 
 bool TacticalBattle::landing_hidden(objects::ObjectId landing) const {
-    for (const Landing& l : landings_)
+    for (const Landing& l : deployment_.landings)
         if (l.id == landing) return l.state == 4;
     return false;
 }
 
 uint32_t TacticalBattle::landings_in_flight(int32_t player) const {
     uint32_t n = 0;
-    for (const Landing& l : landings_)
+    for (const Landing& l : deployment_.landings)
         if (l.timed && l.state != 3 && parts_[l.participant].owner == player) ++n;
     return n;
 }
 
 bool TacticalBattle::landing_locked(objects::ObjectId id) const {
-    for (const Landing& l : landings_)
+    for (const Landing& l : deployment_.landings)
         if (l.timed && l.state == 2 && std::find(l.units.begin(), l.units.end(), id) != l.units.end()) return true;
     return false;
 }
@@ -1380,8 +1380,8 @@ void TacticalBattle::landing_service(TacticalMode& mode, SimRng& rng) {
         (void)play_clip(mode, l.id, static_cast<uint8_t>(anim), 0.0f, kLandingClipSpeed, services_.tick.global_frame);
     };
     constexpr int32_t kAnimLand = 0x2b, kAnimTakeoff = 0x2c;
-    for (size_t li = 0; li < landings_.size(); ++li) {
-        Landing& l = landings_[li];
+    for (size_t li = 0; li < deployment_.landings.size(); ++li) {
+        Landing& l = deployment_.landings[li];
         if (!store.alive(l.h)) {
             // a1j t01 (A1_READINGS §36): a timed landing destroyed before its finish. Its behaviour's detach (vf15 0x6442d0,
             // run when the object is deleted) finishes the unload when a unit is out (+0xb0 != 0): unlock, signal 0x19 with
@@ -1396,9 +1396,9 @@ void TacticalBattle::landing_service(TacticalMode& mode, SimRng& rng) {
         const Participant& P = parts_[l.participant];
         const auto blocked = [&] {
             const DropBox mine = footprint(l);
-            for (size_t o = 0; o < landings_.size(); ++o)
-                if (o != li && (landings_[o].state == 1 || landings_[o].state == 2) && store.alive(landings_[o].h) &&
-                    drop_boxes_overlap(mine, footprint(landings_[o])))
+            for (size_t o = 0; o < deployment_.landings.size(); ++o)
+                if (o != li && (deployment_.landings[o].state == 1 || deployment_.landings[o].state == 2) && store.alive(deployment_.landings[o].h) &&
+                    drop_boxes_overlap(mine, footprint(deployment_.landings[o])))
                     return true;
             return false;
         };
@@ -1419,7 +1419,7 @@ void TacticalBattle::landing_service(TacticalMode& mode, SimRng& rng) {
         const uint32_t i = l.unloaded;
         const uint32_t cnt = members[i] < types.size() && types.get(members[i], objects::tags::Create_Team) ? std::min(k, n - i) : 1u;
         const Vec3 at = store.position(l.h);
-        drop_pos_.assign(n, Vec3{at.x, at.y, 0.0f});
+        deployment_.drop_pos.assign(n, Vec3{at.x, at.y, 0.0f});
         // s78j t01 (TACTICAL_COMBAT §3.1.1 "Units leaving a land landing object") [H]: step j's units are created at the
         // landing centre facing along the step's offset O_j (0x20acd0((0, 0, 0), O_j)); a team's step 0 takes the
         // landing's own facing instead (vehicles have no step-0 override). O_j = the unload layout's step offset before the
@@ -1431,7 +1431,7 @@ void TacticalBattle::landing_service(TacticalMode& mode, SimRng& rng) {
             const uint32_t j = l.next_offset;
             Vec3 f = psi;
             if (lay.ok && j < lay.group_x.size() && !(team && j == 0)) f = offset_facing(lay.group_x[j] - at.x, lay.group_y[j] - at.y);
-            drop_face_.assign(n, f);
+            deployment_.drop_face.assign(n, f);
         }
         const size_t first = units_.size();
         const uint32_t pi = l.participant;  // deploy may grow parts_-held state; keep the index
@@ -1440,9 +1440,9 @@ void TacticalBattle::landing_service(TacticalMode& mode, SimRng& rng) {
         SimRng& srng = svc_rng(static_cast<uint32_t>(tactical::services::StreamId::Landing),
                                static_cast<uint64_t>(static_cast<uint32_t>(l.id)), rng, own);
         deploy(mode, pi, srng, i, cnt);
-        drop_pos_.clear();
-        drop_face_.clear();
-        Landing& lr = landings_[li];
+        deployment_.drop_pos.clear();
+        deployment_.drop_face.clear();
+        Landing& lr = deployment_.landings[li];
         // mcx4 tac2 (MCX4_T10_RE_ANSWERS §16a / §15 [H], 0x644330): each member of a team step gets Elevated_Vulnerability
         // unless the landing owner's player has a Disable_Reinforcement_Vulnerability entry; a single-object step always.
         const bool vuln = !team || !reinforcement_vulnerability_disabled(parts_[lr.participant].owner);
@@ -1475,16 +1475,16 @@ void TacticalBattle::landing_service(TacticalMode& mode, SimRng& rng) {
     }
     // Take-off: removed at the frame (untimed: after the steps' timers; timed: r3g t01, once the Takeoff clip passes 98 %).
     size_t w = 0;
-    for (size_t i = 0; i < landings_.size(); ++i) {
-        const Landing& l = landings_[i];
+    for (size_t i = 0; i < deployment_.landings.size(); ++i) {
+        const Landing& l = deployment_.landings[i];
         if (l.state == 3 && frame_ >= l.remove_frame && (!l.timed || !store.alive(l.h) || l.clip_passed(frame_))) {
-            if (store.alive(landings_[i].h)) mode.destroy(landings_[i].h);
+            if (store.alive(deployment_.landings[i].h)) mode.destroy(deployment_.landings[i].h);
             continue;
         }
-        if (w != i) landings_[w] = std::move(landings_[i]);
+        if (w != i) deployment_.landings[w] = std::move(deployment_.landings[i]);
         ++w;
     }
-    landings_.resize(w);
+    deployment_.landings.resize(w);
 }
 
 bool find_free_placement(float px, float py, const FreePlacementBox& local, std::span<const FreePlacementBox> blockers, float radius,
@@ -1612,7 +1612,7 @@ bool TacticalBattle::land_drop_valid(const TacticalMode& mode, int32_t player, o
     const objects::ObjectStore& st = mode.primary();
     const mv::PassabilityGrid& grid = movement_->grid();
     float mn[2], mx[2];
-    const bool box = map_.playable_box(mn, mx);
+    const bool box = map_state_.map.playable_box(mn, mx);
     // 1-2. passable for the member's movement class (inside the playable box [port]); not fogged for the player.
     const auto clear = [&](const LandDropSlot& s) {
         const mv::UnitDesc md = mv::unit_desc_from_type(types, s.type);
@@ -1980,13 +1980,13 @@ void TacticalBattle::remove_unit(TacticalMode& mode, Unit& u, RemovalCause cause
 
 void TacticalBattle::unit_gone(TacticalMode& mode, Unit& u) {
     if (u.container == kNoContainer) return;
-    Container& c = containers_[u.container];
+    Container& c = teams_.containers[u.container];
     if (c.alive > 0) --c.alive;
     if (c.alive == 0 && !c.removed) {
         c.removed = true;
         if (movement_) (void)movement_->remove_unit(c.id);  // a squad container's own mover
         // battle host: the container leaves with its last member (ref2 t04 review: a Despawn is no loss)
-        bt_.record_removal({c.owner, c.type, c.type, u.retreated || despawning_});
+        bt_.record_removal({c.owner, c.type, c.type, u.retreated || story_state_.despawning});
         hg_unit_removed(c.id);  // hangars: a launched squadron container is gone
         abilities_->remove(c.id);
         mode.primary().destroy(c.h);
@@ -2052,8 +2052,8 @@ void TacticalBattle::finish(int32_t winner, uint8_t victory, int32_t retreated) 
     bt_battle_end();  // battle host: lead object / super-weapon step 4 (TACTICAL_GAPS §4.8)
     // battle host: every unit / container still on the map (or retreated) leaves the mode alive, ascending id.
     for (const Unit& u : units_)
-        if (u.alive) bt_.record_removal({parts_[u.participant].owner, u.type, u.container != kNoContainer ? containers_[u.container].type : u.type, true});
-    for (const Container& c : containers_)
+        if (u.alive) bt_.record_removal({parts_[u.participant].owner, u.type, u.container != kNoContainer ? teams_.containers[u.container].type : u.type, true});
+    for (const Container& c : teams_.containers)
         if (!c.removed) bt_.record_removal({c.owner, c.type, c.type, true});
 }
 
@@ -2093,7 +2093,7 @@ std::vector<TacticalBattle::RemovalRecord> TacticalBattle::unit_losses() const {
     std::vector<RemovalRecord> out;
     for (const RemovalRecord& r : bt_.removal_records()) {
         if (r.survived) continue;
-        const bool team = std::any_of(containers_.begin(), containers_.end(), [&r](const Container& c) { return c.type == r.object_type; });
+        const bool team = std::any_of(teams_.containers.begin(), teams_.containers.end(), [&r](const Container& c) { return c.type == r.object_type; });
         if (!team) out.push_back(r);
     }
     return out;
@@ -2102,8 +2102,8 @@ std::vector<TacticalBattle::RemovalRecord> TacticalBattle::unit_losses() const {
 bool TacticalBattle::victory_relevant(uint32_t type) {
     const objects::GameObjectTypes& types = catalog_->types();
     if (type >= types.size()) return false;
-    if (vr_cache_.size() != types.size()) vr_cache_.assign(types.size(), 0);
-    uint8_t& c = vr_cache_[type];
+    if (queries_.vr_cache.size() != types.size()) queries_.vr_cache.assign(types.size(), 0);
+    uint8_t& c = queries_.vr_cache[type];
     if (c == 0) {
         const auto t = static_cast<objects::TypeIndex>(type);
         const bool r = types.get(t, objects::tags::Victory_Relevant) || types.get(t, space_ ? objects::tags::Space_Victory_Relevant : objects::tags::Land_Victory_Relevant);
@@ -2137,13 +2137,13 @@ void TacticalBattle::apply_speed_factors() {
     // set_team touch only that unit; modifier() fills only that unit's combat cache), its "squad has a target" bit into its
     // own slot, gathered in unit order. Same values, same writes as the serial loop.
     const auto in_team_of = [this](const Unit& u) {
-        return u.container < containers_.size() && containers_[u.container].team && !containers_[u.container].removed;
+        return u.container < teams_.containers.size() && teams_.containers[u.container].team && !teams_.containers[u.container].removed;
     };
     std::vector<std::pair<uint32_t, float>> team_speed;
     for (const Unit& u : units_)
-        if (u.alive && !u.retreated && u.movable && in_team_of(u)) team_speed.push_back({static_cast<uint32_t>(containers_[u.container].id), 1.0f});
+        if (u.alive && !u.retreated && u.movable && in_team_of(u)) team_speed.push_back({static_cast<uint32_t>(teams_.containers[u.container].id), 1.0f});
     if (!space_)
-        for (const Container& c : containers_)
+        for (const Container& c : teams_.containers)
             if (c.team && !c.removed && movement_->has_unit(c.id)) team_speed.push_back({static_cast<uint32_t>(c.id), 1.0f});
     std::sort(team_speed.begin(), team_speed.end());
     team_speed.erase(std::unique(team_speed.begin(), team_speed.end(),
@@ -2171,7 +2171,7 @@ void TacticalBattle::apply_speed_factors() {
     // instead of twice per unit and once per container per tick; filled here, serially, for every type the loops below read.
     const objects::GameObjectTypes& types = catalog_->types();
     if (spawners_.type_max_speed.size() < types.size()) spawners_.type_max_speed.resize(types.size(), BattleSpawners::kMaxSpeedUnread);
-    for (const Container& c : containers_) {
+    for (const Container& c : teams_.containers) {
         if (!c.team || c.removed || c.type >= types.size()) continue;
         float& m = spawners_.type_max_speed[c.type];
         if (m == BattleSpawners::kMaxSpeedUnread) {
@@ -2184,8 +2184,8 @@ void TacticalBattle::apply_speed_factors() {
     // else a member's - members read their head's target), ascending container id.
     const auto n = static_cast<uint32_t>(units_.size());
     std::vector<uint8_t> targets(n, 0);
-    refresh_script_control();  // serial; the parallel fill only reads script_ctl_
-    const bool scripted = !script_ctls_.empty() && script_ctl_.size() == n;
+    refresh_script_control();  // serial; the parallel fill only reads story_state_.script_ctl
+    const bool scripted = !story_state_.script_ctls.empty() && story_state_.script_ctl.size() == n;
     const auto unit_fill = [&](uint32_t b, uint32_t e) {
         for (uint32_t i = b; i < e; ++i) {
             const Unit& u = units_[i];
@@ -2205,19 +2205,19 @@ void TacticalBattle::apply_speed_factors() {
             // OI host: Berserker_Speed (-1 = none); Override_Max_Speed (the lower of the two caps)
             float ov = abilities_->speed_override(u.id);
             if (scripted) {
-                const ScriptUnitControl& sc = script_ctl_[i];
+                const ScriptUnitControl& sc = story_state_.script_ctl[i];
                 if (sc.loco_suspended) f = 0.0f;  // Suspend_Locomotor: the locomotor does not run
                 if (sc.max_speed >= 0.0f && (ov < 0.0f || sc.max_speed < ov)) ov = sc.max_speed;
                 movement_->set_speed_factor(u.id, f);
             }
             movement_->set_speed_override(u.id, ov);
             const bool in_team = in_team_of(u);
-            const auto team = in_team ? static_cast<uint32_t>(containers_[u.container].id) : 0u;
+            const auto team = in_team ? static_cast<uint32_t>(teams_.containers[u.container].id) : 0u;
             // s78l t01 (MOVEMENT §3.4 "Team cap, exact"): the container type's raw Max_Speed is in the team minimum (-1: no
             // tag / not in a team). [port] the container's further chain factors have no host state here (fleeing is the
             // movement layer's, s78n t14 part B).
-            const float cmax = in_team ? container_max(containers_[u.container]) : -1.0f;
-            movement_->set_team(u.id, in_team ? containers_[u.container].id : mv::ObjectId{-1}, in_team ? team_mult(team) : 1.0f, cmax);
+            const float cmax = in_team ? container_max(teams_.containers[u.container]) : -1.0f;
+            movement_->set_team(u.id, in_team ? teams_.containers[u.container].id : mv::ObjectId{-1}, in_team ? team_mult(team) : 1.0f, cmax);
             if (in_team && !space_ && combat_ && combat_->has_unit(u.id) && combat_->current_target(u.id) != tc::kNoObject) targets[i] = 1;
         }
     };
@@ -2225,15 +2225,15 @@ void TacticalBattle::apply_speed_factors() {
     else unit_fill(0, n);
     std::vector<mv::ObjectId> targeted;
     for (uint32_t i = 0; i < n; ++i)
-        if (targets[i]) targeted.push_back(containers_[units_[i].container].id);
+        if (targets[i]) targeted.push_back(teams_.containers[units_[i].container].id);
     std::sort(targeted.begin(), targeted.end());
     // a movement-backed land squad container walks at the team speed - the same value its members' set_team
     // carries (the members' minimum with its own Max_Speed, x its factor).
     // each container writes only its own movement entry, so the containers run side by side.
-    const auto nc = static_cast<uint32_t>(containers_.size());
+    const auto nc = static_cast<uint32_t>(teams_.containers.size());
     const auto container_fill = [&](uint32_t b, uint32_t e) {
         for (uint32_t i = b; i < e; ++i) {
-            const Container& c = containers_[i];
+            const Container& c = teams_.containers[i];
             if (space_ || !c.team || c.removed || !movement_->has_unit(c.id)) continue;
             movement_->set_team(c.id, c.id, team_mult(static_cast<uint32_t>(c.id)), container_max(c));
             // s78n t14 (FIGHTER_FLYING §7.2 / §7.3): the squad's SPREAD_OUT state (a change re-lays its slots) and whether it
@@ -2263,8 +2263,8 @@ void TacticalBattle::feed_pair_gates() {
     if (space_ || !movement_) return;
     namespace tg = alamo::tactical::garrison;
     const auto host_of = [](tg::ObjectId h) { return h == tg::kNoObject ? mv::ObjectId{-1} : static_cast<mv::ObjectId>(h); };
-    std::vector<tg::ObjectId> link(containers_.size(), tg::kNoObject);
-    std::vector<uint8_t> outside(containers_.size(), 0), inside(containers_.size(), 0);
+    std::vector<tg::ObjectId> link(teams_.containers.size(), tg::kNoObject);
+    std::vector<uint8_t> outside(teams_.containers.size(), 0), inside(teams_.containers.size(), 0);
     // SP5 (per-index writes): each unit's gate goes to its own movement entry and its holders to its own slot, in parallel;
     // the containers' aggregates are then built serially in unit order, as before.
     const auto n = static_cast<uint32_t>(units_.size());
@@ -2283,15 +2283,15 @@ void TacticalBattle::feed_pair_gates() {
         const Unit& u = units_[i];
         if (!u.alive || u.retreated) continue;
         const tg::ObjectId in = held[i].first, pend = held[i].second;
-        if (u.container >= containers_.size()) continue;
-        const Container& c = containers_[u.container];
+        if (u.container >= teams_.containers.size()) continue;
+        const Container& c = teams_.containers[u.container];
         if (!c.team || c.removed) continue;
         (in == tg::kNoObject ? outside : inside)[u.container] = 1;
         const tg::ObjectId h = in != tg::kNoObject ? in : pend;
         if (h != tg::kNoObject && link[u.container] == tg::kNoObject) link[u.container] = h;
     }
-    for (size_t i = 0; i < containers_.size(); ++i) {
-        const Container& c = containers_[i];
+    for (size_t i = 0; i < teams_.containers.size(); ++i) {
+        const Container& c = teams_.containers[i];
         if (!c.team || c.removed || !movement_->has_unit(c.id)) continue;
         (void)movement_->set_pair_gate(c.id, host_of(link[i]), inside[i] != 0 && outside[i] == 0);
     }
@@ -2316,8 +2316,8 @@ void TacticalBattle::feed_collision_info(const objects::ObjectStore& store) {
         if (!tu || !tu->alive || !store.alive(tu->h)) return;
         const Vec3 tp = store.position(tu->h);
         ci.target = tu->id;
-        if (tu->container < containers_.size()) {
-            const Container& tk = containers_[tu->container];
+        if (tu->container < teams_.containers.size()) {
+            const Container& tk = teams_.containers[tu->container];
             if (tk.team && !tk.removed && movement_->is_land_team_container(tk.id)) ci.target = tk.id;
         }
         ci.target_pos = {tp.x, tp.y};
@@ -2338,15 +2338,15 @@ void TacticalBattle::feed_collision_info(const objects::ObjectStore& store) {
     };
     if (services_.tick.pf && n >= services_.parallel_min) (*services_.tick.pf)(n, kSvcParallelGrain, unit_fill);
     else unit_fill(0, n);
-    std::vector<objects::ObjectId> first(containers_.size(), objects::kNoObjectId), aiming(containers_.size(), objects::kNoObjectId);
+    std::vector<objects::ObjectId> first(teams_.containers.size(), objects::kNoObjectId), aiming(teams_.containers.size(), objects::kNoObjectId);
     for (const Unit& u : units_) {
-        if (!u.alive || u.retreated || u.container >= containers_.size()) continue;
+        if (!u.alive || u.retreated || u.container >= teams_.containers.size()) continue;
         if (first[u.container] == objects::kNoObjectId) first[u.container] = u.id;
         if (aiming[u.container] == objects::kNoObjectId && combat_->has_unit(u.id) && combat_->current_target(u.id) != tc::kNoObject)
             aiming[u.container] = u.id;
     }
-    for (size_t i = 0; i < containers_.size(); ++i) {
-        const Container& c = containers_[i];
+    for (size_t i = 0; i < teams_.containers.size(); ++i) {
+        const Container& c = teams_.containers[i];
         if (!c.team || c.removed || !movement_->is_land_team_container(c.id)) continue;
         Info ci;
         if (combat_->has_unit(c.id) && combat_->current_target(c.id) != tc::kNoObject) fill(c.id, ci);
@@ -2401,7 +2401,7 @@ void TacticalBattle::feed_attack_targets(const objects::ObjectStore& store) {
 void TacticalBattle::fighter_sync() {
     if (!space_ || !movement_) return;
     const objects::GameObjectTypes& types = catalog_->types();
-    std::vector<std::vector<objects::ObjectId>> want(containers_.size());
+    std::vector<std::vector<objects::ObjectId>> want(teams_.containers.size());
     for (Unit& u : units_) {
         if (!u.alive || u.retreated || !u.movable || !movement_->has_unit(u.id)) continue;
         if (movement_->view(u.id).locomotor != mv::LocomotorKind::Fighter) continue;
@@ -2409,10 +2409,10 @@ void TacticalBattle::fighter_sync() {
             u.fighter_seen = true;
             movement_->set_fighter_params(u.id, mv::fighter_params_from_type(types, u.type));
         }
-        if (u.container < containers_.size()) want[u.container].push_back(u.id);
+        if (u.container < teams_.containers.size()) want[u.container].push_back(u.id);
     }
-    for (size_t c = 0; c < containers_.size(); ++c) {
-        const Container& ct = containers_[c];
+    for (size_t c = 0; c < teams_.containers.size(); ++c) {
+        const Container& ct = teams_.containers[c];
         const mv::FighterSquad* s = movement_->fighter_squad(ct.id);
         if (ct.removed || !ct.team || want[c].empty()) {
             if (s) movement_->remove_fighter_squad(ct.id);
@@ -2597,7 +2597,7 @@ const FighterFormationRecord* TacticalBattle::fighter_formation(objects::ObjectI
 }
 
 objects::ObjectId TacticalBattle::fighter_key(const Unit& u) const {
-    if (u.container < containers_.size() && containers_[u.container].team) return containers_[u.container].id;
+    if (u.container < teams_.containers.size() && teams_.containers[u.container].team) return teams_.containers[u.container].id;
     return u.id;
 }
 

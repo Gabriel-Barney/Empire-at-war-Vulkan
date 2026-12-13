@@ -23,7 +23,9 @@ EXCLUDED = {"tests", "testdata", "generated", "third_party"}
 def measure(root, classes, headers, limits):
     counts = {f"includers {name}": 0 for name in headers}
     for label, (cls, source) in classes.items():
-        members = ledger.data_members((root / source).read_text(encoding="utf-8"), cls)
+        path = root / source
+        text = ledger.battle_header(path) if cls == "TacticalBattle" else path.read_text(encoding="utf-8")
+        members = ledger.data_members(text, cls)
         if members is None:
             raise ValueError(f"{source}: cannot find {cls}")
         counts[f"members {label}"] = len(members)

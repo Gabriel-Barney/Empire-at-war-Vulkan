@@ -209,7 +209,8 @@ def cmd_classify(a: argparse.Namespace, changed_files=_changed_files, added_file
     out = f"code={flag(code)}\nlauncher={flag(launcher)}\nsimulation={flag(sim)}\n"
     if skills and not code:  # The engine runs these checks whenever it is selected.
         out += "skills=true\n"
-    if a.event == "pull_request" and _BROAD_HEADERS.intersection(files):
+    if a.event == "pull_request" and any(
+            f in _BROAD_HEADERS or f.startswith("engine/apps/sim/include/alamo/sim/battle/") for f in files):
         out += "split=true\n"
     _append("GITHUB_OUTPUT", out)
     print(out, end="")
@@ -287,6 +288,7 @@ class _Tests(_RunsMain, unittest.TestCase):
             with open(body, "w", encoding="utf-8") as f:
                 f.write("Behaviour: none\n")
             for path, expected in [("engine/galactic/include/alamo/galactic/conflicts.hpp", True),
+                                   ("engine/apps/sim/include/alamo/sim/battle/orders.inl", True),
                                    ("engine/galactic/src/conflicts.cpp", False)]:
                 result, out, flags, _ = self.run_main(["classify", "--event", "pull_request", "--body-file", body],
                                                       [path])

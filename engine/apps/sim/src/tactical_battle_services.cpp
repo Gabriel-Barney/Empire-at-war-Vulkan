@@ -200,7 +200,7 @@ void TacticalBattle::build_service_graph() {
     g.add("despawn_crush", kAll, kAll, [this] {
         for (const objects::ObjectId id : movement_->despawned())  // §4.6: land bombers at their path end, no death effects
             if (const Unit* u = unit_by_id(id)) bt_kill_silently(*services_.tick.mode, u->h);
-        oi_crush_.assign(movement_->crush_events().begin(), movement_->crush_events().end());  // OI tactical
+        events_.oi_crush.assign(movement_->crush_events().begin(), movement_->crush_events().end());  // OI tactical
     });
     g.add("l1_motion", kAll, kAll, [this] { l1_motion(*services_.tick.mode, *services_.tick.rng); });  // L1: hyperspace jumps, engine re-enables
     // the start fleet's hyperspace arrivals (timer draws, finishes)
@@ -258,7 +258,7 @@ void TacticalBattle::build_service_graph() {
     g.add("abilities_combat", kAll, kAll, [this] {
         // #382 / #402: from the combat tick on (it clears the lists), they are consume_events' to read; a kill in between
         // (consume_kill_events) leaves them to it
-        consumed_ = {kUnread, kUnread, kUnread};
+        events_.consumed = {kUnread, kUnread, kUnread};
         hooks_->set_tick(services_.tick.rng, services_.tick.global_frame);
         abilities_->tick(frame_, services_.tick.mode->trees(), *services_.tick.rng, *services_.tick.pf);
         oi_ability_anims(services_.tick.global_frame);  // this tick's ability clips on the animation world
@@ -320,7 +320,7 @@ void TacticalBattle::build_service_graph() {
     // 6. victory. The victory monitor (losses since the last tick, countdown, end)
     g.add("victory", kAll, kAll, [this] { check_victory(*services_.tick.mode); });
     g.add("end_clones", kAll, kAll, [this] {
-        if (finished_ && !death_clones_.empty()) remove_death_clones(*services_.tick.mode, nullptr);  // the clones end with it
+        if (finished_ && !visuals_.death_clones.empty()) remove_death_clones(*services_.tick.mode, nullptr);  // the clones end with it
     });
     g.add("space_obstacles", kAll, kAll, [this] { space_obstacles_sync(*services_.tick.mode); });  // refixf t02
     g.add("land_obstacles", kAll, kAll, [this] { land_obstacles_sync(*services_.tick.mode, *services_.tick.pf); });  // S8 t02
@@ -340,11 +340,11 @@ SimRng& TacticalBattle::svc_rng(uint32_t stream, uint64_t entity, SimRng& rng, S
 
 void TacticalBattle::tick(TacticalMode& mode, SimRng& rng, const ParallelFor& pf, double sim_time, uint64_t global_frame) {
     if (finished_) {  // finished outside a tick (auto-resolve stop): the clones go before the mode pops
-        if (!death_clones_.empty()) remove_death_clones(mode, nullptr);
+        if (!visuals_.death_clones.empty()) remove_death_clones(mode, nullptr);
         return;
     }
     ++frame_;
-    oi_global_frame_ = global_frame;
+    events_.oi_global_frame = global_frame;
     stats_.frames = frame_;
     services_.tick = TickContext{&mode, &rng, &pf, sim_time, global_frame};
     if (services_.needs_graph(this)) {

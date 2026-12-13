@@ -6,8 +6,8 @@
 namespace alamo::sim {
 void TacticalBattle::feed_fighter_target(const Unit& u, const objects::ObjectStore& store) {
     mv::ObjectId addr = u.id;
-    if (u.container < containers_.size()) {
-        const objects::ObjectId cid = containers_[u.container].id;
+    if (u.container < teams_.containers.size()) {
+        const objects::ObjectId cid = teams_.containers[u.container].id;
         if (const mv::FighterSquad* s = movement_->fighter_squad(cid)) {
             if (s->members.empty() || s->members.front() != u.id) return;
             addr = cid;
@@ -31,7 +31,7 @@ void TacticalBattle::feed_fighter_target(const Unit& u, const objects::ObjectSto
         ft.id = chosen;
         ft.hidden = fog_object_hidden(me, ft.id, true);
     } else if (const Unit* t = live(chosen)) {
-        const mv::FighterSquad* ts = t->container < containers_.size() ? movement_->fighter_squad(containers_[t->container].id) : nullptr;
+        const mv::FighterSquad* ts = t->container < teams_.containers.size() ? movement_->fighter_squad(teams_.containers[t->container].id) : nullptr;
         if (ts) {
             ft.id = ts->id;
         } else {
@@ -133,10 +133,10 @@ void TacticalBattle::forward_fighter_events() {
 const TacticalBattle::PresenceTypeInfo& TacticalBattle::presence_info(uint32_t type) {
     // Presence_Induced_Animations entries ("<anim type>, <type>, <type>, ..."). [port] repeated tags reach the
     // port as one flat token list, so a token naming a ModelAnimType starts the next entry.
-    if (presence_cache_.size() < catalog_->types().size()) presence_cache_.resize(catalog_->types().size());
+    if (queries_.presence_cache.size() < catalog_->types().size()) queries_.presence_cache.resize(catalog_->types().size());
     static const PresenceTypeInfo kNone{};
-    if (type >= presence_cache_.size()) return kNone;
-    PresenceTypeInfo& info = presence_cache_[type];
+    if (type >= queries_.presence_cache.size()) return kNone;
+    PresenceTypeInfo& info = queries_.presence_cache[type];
     if (info.parsed) return info;
     info.parsed = true;
 #ifdef ALAMO_SIM_HAVE_ANIM
@@ -177,7 +177,7 @@ void TacticalBattle::imposing_presence(objects::ObjectStore& store, const std::v
     if (frames < 1) return;
     anim::AnimBehaviors& beh = anim_->behaviors(*gm);
     const tactical::SpatialTree& tree = services_.tick.mode->trees().all();  // GOM +0xd8
-    tactical::QueryContext& ctx = presence_query_;
+    tactical::QueryContext& ctx = queries_.presence_query;
     const uint32_t mf = store.mode_frame();
     const objects::BehaviorTypeId kImposingPresence = 0x40;
     for (const objects::ObjectHandle p : store.all_objects()) {
@@ -362,7 +362,7 @@ void TacticalBattle::drive_animation(objects::ObjectStore& store, SimRng& rng, u
         return v.has_goal || v.pushed || v.arrival_turn;  // the arrival turn keeps the path stacked
     };
     const auto team_of = [&](const Unit& u) -> uint32_t {
-        return land && u.container < containers_.size() && containers_[u.container].team && !containers_[u.container].removed
+        return land && u.container < teams_.containers.size() && teams_.containers[u.container].team && !teams_.containers[u.container].removed
                    ? u.container
                    : 0xFFFFFFFFu;
     };
@@ -371,8 +371,8 @@ void TacticalBattle::drive_animation(objects::ObjectStore& store, SimRng& rng, u
     for (const objects::ObjectId id : movement_->deploy_pose_events())
         if (const Unit* du = unit_by_id(id); du && du->alive && !du->retreated && w->contains(id) && anim_->deploy_at_end(*gm, id, gframe))
             ++stats_.anim_plays;
-    std::vector<int8_t> head_moving(containers_.size(), -1);  // per team container: its first live member's gate
-    idle_gate_.assign(units_.size(), 0);
+    std::vector<int8_t> head_moving(teams_.containers.size(), -1);  // per team container: its first live member's gate
+    queries_.idle_gate.assign(units_.size(), 0);
     for (size_t i = 0; i < units_.size(); ++i) {
         const Unit& u = units_[i];
         if (!u.alive || u.retreated || !u.movable || !movement_->has_unit(u.id)) continue;
@@ -382,9 +382,9 @@ void TacticalBattle::drive_animation(objects::ObjectStore& store, SimRng& rng, u
         if (c != 0xFFFFFFFFu && head_moving[c] < 0) head_moving[c] = own ? 1 : 0;
         const bool moving = (c != 0xFFFFFFFFu && v.locomotor == mv::LocomotorKind::Default) ? head_moving[c] > 0 : own;
         // Allow_Idle_When_Moving (+0x85) exempts the unit from the gate (the IDLE service and the presence writer alike).
-        idle_gate_[i] = static_cast<uint8_t>(moving && !anim_->params_for(store.type(u.h), gm->kind()).allow_idle_when_moving);
+        queries_.idle_gate[i] = static_cast<uint8_t>(moving && !anim_->params_for(store.type(u.h), gm->kind()).allow_idle_when_moving);
     }
-    imposing_presence(store, idle_gate_);
+    imposing_presence(store, queries_.idle_gate);
     // r3h t05 (L1_S4 §3.6, UC init 0x5d70f0): an under-construction object plays Build (0x4a), index 0, one-shot, blend 0,
     // at speed (clip length in seconds) / Tactical_Build_Time_Seconds, from its creation. [port] Its row exists from the
     // sync after the spawn, so the clip starts one frame late at the position one frame of advance gives.
@@ -429,7 +429,7 @@ void TacticalBattle::drive_animation(objects::ObjectStore& store, SimRng& rng, u
         const anim::IdleTarget target = !combat_->has_unit(u.id)                         ? anim::IdleTarget::None
                                         : combat_->current_target(u.id) != tc::kNoObject ? anim::IdleTarget::Target
                                                                                          : anim::IdleTarget::NoTarget;
-        const bool gated = idle_gate_[i] != 0;
+        const bool gated = queries_.idle_gate[i] != 0;
         anim::LocomotorInput in;
         in.movable = u.movable;
         in.on_path = gated;
@@ -502,7 +502,7 @@ objects::ObjectHandle TacticalBattle::spawn_particle(TacticalMode& mode, int32_t
     const objects::ObjectHandle h = mode.primary().create(sp);  // not in the spatial trees (never a target)
     int32_t life = catalog_->types().get(sp.type, objects::tags::Particle_Lifetime_Frames);
     if (life <= 0) life = static_cast<int32_t>(cfg_.particle_default_lifetime);
-    particles_.push_back({mode.primary().id(h), h, frame_ + static_cast<uint32_t>(life)});
+    visuals_.particles.push_back({mode.primary().id(h), h, frame_ + static_cast<uint32_t>(life)});
     ++stats_.particles;
     explosion_flinch(mode, h);
     return h;
@@ -533,15 +533,15 @@ void TacticalBattle::place_hit_particle(objects::ObjectStore& store, objects::Ob
         r.normal_local = to_frame(fr, r.normal);
     }
     if (r.host == objects::kNoObjectId && r.normal.x == 0.0f && r.normal.y == 0.0f && r.normal.z == 0.0f) return;
-    hit_particles_.push_back(r);
+    visuals_.hit_particles.push_back(r);
 }
 
 void TacticalBattle::follow_hit_particles(objects::ObjectStore& store) {
     // #733: drop the records whose particle left; move and turn the attached ones with their victim's frame. A victim that
     // left frees its particles where they are [port: retail's detach on the parent's removal was not read].
     size_t w = 0;
-    for (size_t i = 0; i < hit_particles_.size(); ++i) {
-        HitParticle r = hit_particles_[i];
+    for (size_t i = 0; i < visuals_.hit_particles.size(); ++i) {
+        HitParticle r = visuals_.hit_particles[i];
         if (!store.alive(r.h)) continue;
         if (r.host != objects::kNoObjectId) {
             const objects::ObjectHandle vh = store.find(r.host);
@@ -562,16 +562,16 @@ void TacticalBattle::follow_hit_particles(objects::ObjectStore& store) {
             }
         }
         if (r.host == objects::kNoObjectId && r.normal.x == 0.0f && r.normal.y == 0.0f && r.normal.z == 0.0f) continue;
-        hit_particles_[w++] = r;
+        visuals_.hit_particles[w++] = r;
     }
-    hit_particles_.resize(w);
+    visuals_.hit_particles.resize(w);
 }
 
 bool TacticalBattle::hit_particle_pitch(objects::ObjectId id, float& pitch_rad) const {
     // #733: a turned hit particle's render pitch (normal_pose); the records are in ascending id
-    const auto it = std::lower_bound(hit_particles_.begin(), hit_particles_.end(), id,
+    const auto it = std::lower_bound(visuals_.hit_particles.begin(), visuals_.hit_particles.end(), id,
                                      [](const HitParticle& r, objects::ObjectId v) { return r.id < v; });
-    if (it == hit_particles_.end() || it->id != id) return false;
+    if (it == visuals_.hit_particles.end() || it->id != id) return false;
     Vec3 facing{};
     return normal_pose(it->normal, facing, pitch_rad);
 }
@@ -602,7 +602,7 @@ void TacticalBattle::explosion_flinch(TacticalMode& mode, objects::ObjectHandle 
     tactical::Aabb cube;
     cube.min = {at.x - range, at.y - range, at.z - range};
     cube.max = {at.x + range, at.y + range, at.z + range};
-    for (const tactical::EntityHandle hit : mode.trees().all().query_aabb(cube, tactical::QueryFilter{}, explosion_query_)) {
+    for (const tactical::EntityHandle hit : mode.trees().all().query_aabb(cube, tactical::QueryFilter{}, queries_.explosion_query)) {
         const objects::ObjectId id = static_cast<objects::ObjectId>(hit);
         const objects::ObjectHandle vh = store.find(id);
         if (!store.exists(vh)) continue;
@@ -648,11 +648,11 @@ void TacticalBattle::spawn_death_explosion(TacticalMode& mode, std::span<const i
     const int32_t type = valid[pick];
     if (object_type < types.size())
         pos.z += types.get(static_cast<objects::TypeIndex>(object_type), objects::tags::Ranged_Target_Z_Adjust);  // ledger: consumes GameObjectType.Ranged_Target_Z_Adjust
-    const size_t before = particles_.size();
+    const size_t before = visuals_.particles.size();
     spawn_particle(mode, type, pos, clone_owner);
-    if (particles_.size() == before) return;
+    if (visuals_.particles.size() == before) return;
     if (types.get(static_cast<objects::TypeIndex>(type), objects::tags::Is_Decoration))
-        mode.primary().set_flag(particles_.back().h, objects::kFlagMapDecoration);
+        mode.primary().set_flag(visuals_.particles.back().h, objects::kFlagMapDecoration);
 }
 
 void TacticalBattle::spawn_death_explosion_start(TacticalMode& mode, uint32_t holder_type, Vec3 pos, int32_t owner, SimRng& rng, bool spin) {
@@ -715,11 +715,11 @@ bool TacticalBattle::death_clone_corpse_path(uint32_t dying_type, int32_t clone_
     // it; the own-type infantry clones keep the primary path (their types have HIDE_WHEN_FOGGED).
     const objects::GameObjectTypes& types = catalog_->types();
     if (clone_type < 0 || static_cast<size_t>(clone_type) >= types.size() || dying_type >= types.size() || key == 4) return false;
-    if (!infantry_category_) {
+    if (!queries_.infantry_category) {
         const auto m = types.enums().get(objects::EnumId::GameObjectCategory).lookup("Infantry");
-        infantry_category_ = m ? static_cast<uint64_t>(*m) : ~uint64_t{0};
+        queries_.infantry_category = m ? static_cast<uint64_t>(*m) : ~uint64_t{0};
     }
-    if (*infantry_category_ == ~uint64_t{0} || (types.get(dying_type, objects::tags::CategoryMask) & *infantry_category_) == 0) return false;
+    if (*queries_.infantry_category == ~uint64_t{0} || (types.get(dying_type, objects::tags::CategoryMask) & *queries_.infantry_category) == 0) return false;
     const auto ct = static_cast<objects::TypeIndex>(clone_type);
     // storyb t17 (legacy docs/re/STORYB_T17_SPAWNS_AND_DEATH.md §3.2 step 4 [H]): the clone type's generic <Behavior> set only (not the
     // Land / Space / Galactic sets), and 0x5051d0: a collision-avoiding (Avoidance_Disabled false, a UnitCollisionClass)
@@ -745,7 +745,7 @@ objects::ObjectHandle TacticalBattle::spawn_prop(TacticalMode& mode, int32_t typ
 
 void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
     objects::ObjectStore& store = mode.primary();
-    // #360 / #382 / #402: consumed_ is kUnread from the combat tick (abilities_combat); each step below marks its list read
+    // #360 / #382 / #402: events_.consumed is kUnread from the combat tick (abilities_combat); each step below marks its list read
     // a. damage events -> DAMAGE_TRACKING (call order, before the deaths disable the victims).
 #ifdef ALAMO_SIM_HAVE_AI_TACTICAL
     // A1_READINGS §7 [H; M flag names]: amount = the actual hull + shield loss (shield absorbed + hull damage; a hit
@@ -767,16 +767,16 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
                 continue;
             auto key = static_cast<int32_t>(e.source);
             if (const Unit* su = unit_by_id(static_cast<objects::ObjectId>(e.source)); su && su->container != 0xFFFFFFFFu &&
-                                                                                       containers_[su->container].team)
-                key = static_cast<int32_t>(containers_[su->container].id);
+                                                                                       teams_.containers[su->container].team)
+                key = static_cast<int32_t>(teams_.containers[su->container].id);
             damage_tracking_.record(static_cast<int32_t>(e.victim), key, amount);
         }
     }
 #endif
     // b. projectile detonations -> PARTICLE objects: detonation particle, then the synced hit pick.
     for (const tc::HitEvent& e : combat_->hit_events()) {
-        if (e.projectile_desc >= tables_->projectiles.size()) continue;
-        const BattleTables::ProjectileVisuals& pv = tables_->projectiles[e.projectile_desc];
+        if (e.projectile_desc >= tables_state_.data->projectiles.size()) continue;
+        const BattleTables::ProjectileVisuals& pv = tables_state_.data->projectiles[e.projectile_desc];
         const Vec3 at = sv(e.position);
         if (e.victim == tc::kNoObject) {  // tru1 t08 (TRU1_A_RE_ANSWERS B1 / B2): ground hit or expiry, no fallback
             spawn_particle(mode, e.ground ? pv.ground : pv.lifetime, at, e.owner);
@@ -801,17 +801,17 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
     }
     // c. hardpoint destructions: Death_Explosion_Particles, then Death_Breakoff_Prop (each an id).
     for (const tc::HardpointEvent& e : combat_->hardpoint_events()) consume_hardpoint_event(mode, e);
-    consumed_.hardpoints = static_cast<uint32_t>(combat_->hardpoint_events().size());
+    events_.consumed.hardpoints = static_cast<uint32_t>(combat_->hardpoint_events().size());
     // d. deaths: destroy, death clone object, one Death_Explosions entry (synced pick, #358).
     for (const tc::DeathEvent& d : combat_->deaths()) process_death(mode, d, rng);
-    consumed_.deaths = static_cast<uint32_t>(combat_->deaths().size());
+    events_.consumed.deaths = static_cast<uint32_t>(combat_->deaths().size());
     release_contents(mode, rng);  // #755: the contents of the hosts that died (here or since the last pass)
     // e. damaged smoke (render attachment).
     for (const tc::SmokeEvent& e : combat_->smoke_events()) {
         const objects::ObjectHandle h = store.find(e.id);
         if (!store.exists(h)) continue;
         const BattleTables::UnitVisuals* vis = visuals_of_type(static_cast<uint32_t>(store.type(h)));
-        effects_.push_back({e.id, vis ? vis->smoke : std::string(), e.percent, frame_});
+        visuals_.effects.push_back({e.id, vis ? vis->smoke : std::string(), e.percent, frame_});
         ++stats_.smoke;
     }
     // f. ability events.
@@ -869,7 +869,7 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
         // events, not the AbilitySystem Deployed event, which fires at the request.
     }
     oi_events(mode);  // OI abilities: ability moves / stops / owner changes, ability spawns, death survivors
-    consumed_.survivors = static_cast<uint32_t>(combat_->survivor_events().size());  // #360 / #402: read by oi_events step c
+    events_.consumed.survivors = static_cast<uint32_t>(combat_->survivor_events().size());  // #360 / #402: read by oi_events step c
     oi_deploy_sync(mode);  // this pass's deploy requests and jetpack swaps
     abilities_->clear_events();
 }
@@ -898,13 +898,13 @@ void TacticalBattle::consume_hardpoint_event(TacticalMode& mode, const tc::Hardp
 
 bool TacticalBattle::has_unconsumed_kill_events() const {
     const auto past = [](size_t size, uint32_t k) { return k != kUnread && k < size; };
-    return combat_ && (past(combat_->hardpoint_events().size(), consumed_.hardpoints) || past(combat_->deaths().size(), consumed_.deaths) ||
-                       past(combat_->survivor_events().size(), consumed_.survivors));
+    return combat_ && (past(combat_->hardpoint_events().size(), events_.consumed.hardpoints) || past(combat_->deaths().size(), events_.consumed.deaths) ||
+                       past(combat_->survivor_events().size(), events_.consumed.survivors));
 }
 
 void TacticalBattle::consume_kill_events(TacticalMode& mode, SimRng& rng) {
     // #360 (TACTICAL_GAPS §1.9 [H] Die step 7, ABILITIES_HARDPOINTS §4.9 Die step 5): consume_events' order - hardpoints (step
-    // c), deaths (step d), then oi_events' survivors (its step c) - for the events from consumed_ on (copies: the consumers
+    // c), deaths (step d), then oi_events' survivors (its step c) - for the events from events_.consumed on (copies: the consumers
     // may add to the lists; what they add stays for the next consumer). A list the running consume_events still reads (a
     // kill from inside it, e.g. oi_events step b's s4_board -> s4_apply) is left to it; at any other time its events would
     // be dropped (the combat tick clears the lists).
@@ -916,9 +916,9 @@ void TacticalBattle::consume_kill_events(TacticalMode& mode, SimRng& rng) {
         k = static_cast<uint32_t>(list.size());
         return out;
     };
-    const std::vector<tc::HardpointEvent> hardpoints = take_unconsumed(combat_->hardpoint_events(), consumed_.hardpoints);
-    const std::vector<tc::DeathEvent> deaths = take_unconsumed(combat_->deaths(), consumed_.deaths);
-    const std::vector<tc::SurvivorEvent> survivors = take_unconsumed(combat_->survivor_events(), consumed_.survivors);
+    const std::vector<tc::HardpointEvent> hardpoints = take_unconsumed(combat_->hardpoint_events(), events_.consumed.hardpoints);
+    const std::vector<tc::DeathEvent> deaths = take_unconsumed(combat_->deaths(), events_.consumed.deaths);
+    const std::vector<tc::SurvivorEvent> survivors = take_unconsumed(combat_->survivor_events(), events_.consumed.survivors);
     for (const tc::HardpointEvent& e : hardpoints) consume_hardpoint_event(mode, e);
     for (const tc::DeathEvent& d : deaths) process_death(mode, d, rng);
     // #755: a host killed here releases its contents at the next consume_events (callers of this one may hold a Unit*)
@@ -941,7 +941,7 @@ bool TacticalBattle::contents_swept(const ContainedUnit& c) const {
 
 void TacticalBattle::release_contents(TacticalMode& mode, SimRng& rng) {
     // #755 (0x37a060 [H]): each Pending record, in record order, is created at its host's position and facing. [port] as
-    // a new participant of the owner's side, deployed with every member at that point (drop_pos_ / drop_face_); retail's
+    // a new participant of the owner's side, deployed with every member at that point (deployment_.drop_pos / deployment_.drop_face); retail's
     // contents keep their own object, so their order in the object list is not modelled.
     for (size_t i = 0; i < contained_.size(); ++i) {
         if (contained_[i].state != ContainedState::Pending) continue;
@@ -958,11 +958,11 @@ void TacticalBattle::release_contents(TacticalMode& mode, SimRng& rng) {
         const auto pi = static_cast<uint32_t>(before);
         contained_[i].participant = pi;
         const size_t n = spawn_types(parts_[pi]).size();
-        drop_pos_.assign(n, c.at);
-        drop_face_.assign(n, c.face);
+        deployment_.drop_pos.assign(n, c.at);
+        deployment_.drop_face.assign(n, c.face);
         deploy(mode, pi, rng);
-        drop_pos_.clear();
-        drop_face_.clear();
+        deployment_.drop_pos.clear();
+        deployment_.drop_face.clear();
     }
 }
 
@@ -978,7 +978,7 @@ void TacticalBattle::process_death(TacticalMode& mode, const tc::DeathEvent& d, 
         // movement, damage tracking, [the death effects], the container.
         remove_unit(mode, *u, RemovalCause::Death, [&] {
             // battle host: object removal record (death)
-            bt_.record_removal({store.owner(u->h), u->type, u->container != kNoContainer ? containers_[u->container].type : u->type, false});
+            bt_.record_removal({store.owner(u->h), u->type, u->container != kNoContainer ? teams_.containers[u->container].type : u->type, false});
             at = store.position(u->h);
             face = store.facing(u->h);
             owner = store.owner(u->h);
@@ -987,7 +987,7 @@ void TacticalBattle::process_death(TacticalMode& mode, const tc::DeathEvent& d, 
             int32_t killer = -1;  // the killer's player (-1 when the killer is unknown or gone)
             if (const Unit* k = d.killer != tc::kNoObject ? unit_by_id(d.killer) : nullptr; k && store.alive(k->h))
                 killer = store.owner(k->h);
-            if (scoring_death_) scoring_death_(u->h, killer);  // Tactical_Unit_Destroyed_Event while the object is still in the store
+            if (callbacks_.scoring_death) callbacks_.scoring_death(u->h, killer);  // Tactical_Unit_Destroyed_Event while the object is still in the store
             // #574 (Die 0x39bdb0 -> 0x392600 [H]): the Bounty_On_Faction kill bounty; a silent removal (Remove_From_World) does
             // not reach the death handler
             if (!silent) pay_kill_bounty(mode, *u, killer);
@@ -1072,7 +1072,7 @@ void TacticalBattle::spawn_ability_object(TacticalMode& mode, const ta::AbilityE
     const objects::ObjectHandle h =
         spawn_prop(mode, static_cast<int32_t>(t), store.position(at), store.facing(at), store.exists(user) ? store.owner(user) : -1);
     if (!h) return;
-    particles_.push_back({store.id(h), h, frame_ + 1});
+    visuals_.particles.push_back({store.id(h), h, frame_ + 1});
     fog_ping(store.id(h));
 }
 
@@ -1086,7 +1086,7 @@ void TacticalBattle::spawn_ability_object(TacticalMode& mode, const ta::AbilityE
 void TacticalBattle::oi_apply_crush(uint32_t frame) {
     constexpr uint8_t kKindCrush = 14;  // Damage_Crush
     const objects::GameObjectTypes& types = catalog_->types();
-    for (const mv::CrushEvent& e : oi_crush_) {
+    for (const mv::CrushEvent& e : events_.oi_crush) {
         const Unit* cr = unit_by_id(e.crusher);
         if (!cr || !combat_->alive(e.victim)) continue;
         tc::DamageRequest r;
@@ -1100,7 +1100,7 @@ void TacticalBattle::oi_apply_crush(uint32_t frame) {
         }
         combat_->take_damage(r, frame);
     }
-    oi_crush_.clear();
+    events_.oi_crush.clear();
 }
 
 // --- end OI tactical ---
@@ -1116,18 +1116,18 @@ void TacticalBattle::oi_apply_crush(uint32_t frame) {
 bool TacticalBattle::infantry_type(uint32_t type) const {
     const objects::GameObjectTypes& types = catalog_->types();
     if (type >= types.size()) return false;
-    if (!infantry_category_) {
+    if (!queries_.infantry_category) {
         const auto m = types.enums().get(objects::EnumId::GameObjectCategory).lookup("Infantry");
-        infantry_category_ = m ? static_cast<uint64_t>(*m) : ~uint64_t{0};
+        queries_.infantry_category = m ? static_cast<uint64_t>(*m) : ~uint64_t{0};
     }
-    return *infantry_category_ != ~uint64_t{0} && (types.get(type, objects::tags::CategoryMask) & *infantry_category_) != 0;
+    return *queries_.infantry_category != ~uint64_t{0} && (types.get(type, objects::tags::CategoryMask) & *queries_.infantry_category) != 0;
 }
 
 void TacticalBattle::schedule_death_clone(TacticalMode& mode, objects::ObjectHandle clone, objects::ObjectId dying, int32_t clone_type, uint8_t kind, SimRng& rng,
                                           const float* persistence_override, const DeathMotion& motion) {
     const auto t = static_cast<objects::TypeIndex>(clone_type);
 #ifdef ALAMO_SIM_HAVE_ANIM
-    SimAnimation* src = anim_ ? anim_ : clone_models_;
+    SimAnimation* src = anim_ ? anim_ : visuals_.clone_models;
     if (!src && catalog_->files()) {
         if (!own_clone_models_) own_clone_models_ = std::make_unique<SimAnimation>(catalog_->types(), *catalog_->files());
         src = own_clone_models_.get();
@@ -1176,7 +1176,7 @@ void TacticalBattle::schedule_death_clone(TacticalMode& mode, objects::ObjectHan
     }
     uint32_t at = kForeverFrame;
     if (!forever && !spin) at = lifetime >= static_cast<uint64_t>(kForeverFrame - 1u - frame_) ? kForeverFrame - 1u : frame_ + static_cast<uint32_t>(lifetime);
-    death_clones_.push_back({mode.primary().id(clone), clone, at});
+    visuals_.death_clones.push_back({mode.primary().id(clone), clone, at});
     register_clone_obstacle(mode, clone, clone_type);  // s78n t20 batch 1
     if (spin) {  // #357: the wreck (0x29f270 writes V; the clone starts at the dying object's orientation)
         const objects::ObjectStore& st = mode.primary();
@@ -1189,7 +1189,7 @@ void TacticalBattle::schedule_death_clone(TacticalMode& mode, objects::ObjectHan
         w.born = frame_;
         w.yaw = yaw_of(st.facing(clone));
         if (w.yaw < 0.0f) w.yaw += 360.0f;
-        spin_wrecks_.push_back(std::move(w));
+        visuals_.spin_wrecks.push_back(std::move(w));
     }
 #ifdef ALAMO_SIM_HAVE_ANIM
     hooks_->anim_clone(clone, dying, kind, &plan);
@@ -1236,14 +1236,14 @@ void TacticalBattle::kill_pushed_clones(TacticalMode& mode, SimRng& rng) {
     objects::ObjectStore& store = mode.primary();
     for (const objects::ObjectId id : ids) {
         movement_->remove_unit(id);
-        const auto it = std::find_if(death_clones_.begin(), death_clones_.end(), [id](const TimedObject& o) { return o.id == id; });
-        if (it == death_clones_.end()) continue;
+        const auto it = std::find_if(visuals_.death_clones.begin(), visuals_.death_clones.end(), [id](const TimedObject& o) { return o.id == id; });
+        if (it == visuals_.death_clones.end()) continue;
         if (store.alive(it->h)) {
             spawn_death_explosion_end(mode, it->h, rng);  // #221: the deletion runs phase 2
             mode.destroy(it->h);
             ++stats_.death_clones_removed;
         }
-        death_clones_.erase(it);
+        visuals_.death_clones.erase(it);
     }
     drop_gone_wrecks(store);  // #357
 }
@@ -1258,19 +1258,19 @@ void TacticalBattle::remove_death_clones(TacticalMode& mode, SimRng* due_rng) {
     const bool all = due_rng == nullptr;
     objects::ObjectStore& store = mode.primary();
     size_t w = 0;
-    for (size_t i = 0; i < death_clones_.size(); ++i) {
-        if (all || frame_ >= death_clones_[i].frame) {
-            if (store.alive(death_clones_[i].h)) {
-                if (due_rng) spawn_death_explosion_end(mode, death_clones_[i].h, *due_rng);
-                mode.destroy(death_clones_[i].h);
+    for (size_t i = 0; i < visuals_.death_clones.size(); ++i) {
+        if (all || frame_ >= visuals_.death_clones[i].frame) {
+            if (store.alive(visuals_.death_clones[i].h)) {
+                if (due_rng) spawn_death_explosion_end(mode, visuals_.death_clones[i].h, *due_rng);
+                mode.destroy(visuals_.death_clones[i].h);
                 ++stats_.death_clones_removed;
             }
-            if (movement_) movement_->remove_unit(death_clones_[i].id);  // s78n t20 batch 1 (a registered clone obstacle)
+            if (movement_) movement_->remove_unit(visuals_.death_clones[i].id);  // s78n t20 batch 1 (a registered clone obstacle)
             continue;
         }
-        death_clones_[w++] = death_clones_[i];
+        visuals_.death_clones[w++] = visuals_.death_clones[i];
     }
-    death_clones_.resize(w);
+    visuals_.death_clones.resize(w);
     drop_gone_wrecks(store);  // #357: a wreck goes with its clone
 }
 
@@ -1279,31 +1279,31 @@ void TacticalBattle::expire_objects(TacticalMode& mode, SimRng& rng) {
     remove_death_clones(mode, &rng);  // refixf t04
     objects::ObjectStore& store = mode.primary();
     size_t w = 0;
-    for (size_t i = 0; i < particles_.size(); ++i) {
-        if (frame_ >= particles_[i].frame) {
-            if (store.alive(particles_[i].h)) store.destroy(particles_[i].h);
+    for (size_t i = 0; i < visuals_.particles.size(); ++i) {
+        if (frame_ >= visuals_.particles[i].frame) {
+            if (store.alive(visuals_.particles[i].h)) store.destroy(visuals_.particles[i].h);
             continue;
         }
-        particles_[w++] = particles_[i];
+        visuals_.particles[w++] = visuals_.particles[i];
     }
-    particles_.resize(w);
+    visuals_.particles.resize(w);
     follow_hit_particles(store);  // #733
     // Dummy targets: removed once no unit holds a pending ability on them (or after dummy_lifetime) [port].
     w = 0;
-    for (size_t i = 0; i < dummies_.size(); ++i) {
-        const TimedObject d = dummies_[i];
+    for (size_t i = 0; i < visuals_.dummies.size(); ++i) {
+        const TimedObject d = visuals_.dummies[i];
         bool used = frame_ <= d.frame;
         if (!used && frame_ < d.frame + cfg_.dummy_lifetime)
             for (const Unit& u : units_)
                 used = used || (u.alive && !u.retreated && abilities_->pending_target(u.id) == d.id);
         if (used) {
-            dummies_[w++] = d;
+            visuals_.dummies[w++] = d;
             continue;
         }
         abilities_->remove(d.id);
         if (store.alive(d.h)) store.destroy(d.h);
     }
-    dummies_.resize(w);
+    visuals_.dummies.resize(w);
 }
 
 // The combat_pre sync (S10, PERF_AUDIT_2026-11-07): each movable unit's position, facing and the movement-derived combat
@@ -1314,16 +1314,16 @@ void TacticalBattle::expire_objects(TacticalMode& mode, SimRng& rng) {
 void TacticalBattle::combat_sync(const objects::ObjectStore& store) {
     const auto n = static_cast<uint32_t>(units_.size());
     std::vector<uint8_t> swapped_back(n, 0);
-    refresh_script_control();  // serial; the parallel body only reads script_ctl_
-    const bool scripted = !script_ctls_.empty() && script_ctl_.size() == n;
+    refresh_script_control();  // serial; the parallel body only reads story_state_.script_ctl
+    const bool scripted = !story_state_.script_ctls.empty() && story_state_.script_ctl.size() == n;
     const auto body = [&](uint32_t b, uint32_t e) {
         for (uint32_t i = b; i < e; ++i) {
             const Unit& u = units_[i];
             if (scripted && u.alive && !u.retreated && combat_->has_unit(u.id)) {
                 // Prevent_All_Fire (derived flag, also for structures) and Set_Cannot_Be_Killed (the combat death gate)
-                combat_->set_flag(u.id, tc::kUnitScriptNoFire, script_ctl_[i].no_fire);
-                combat_->set_flag(u.id, tc::kUnitCannotDie, script_ctl_[i].cannot_die);
-                combat_->set_flag(u.id, tc::kUnitInLimbo, script_ctl_[i].limbo);  // Set_In_Limbo (+0x3a7 alone)
+                combat_->set_flag(u.id, tc::kUnitScriptNoFire, story_state_.script_ctl[i].no_fire);
+                combat_->set_flag(u.id, tc::kUnitCannotDie, story_state_.script_ctl[i].cannot_die);
+                combat_->set_flag(u.id, tc::kUnitInLimbo, story_state_.script_ctl[i].limbo);  // Set_In_Limbo (+0x3a7 alone)
             }
             if (!u.alive || u.retreated || !u.movable) continue;
             combat_->set_position(u.id, tv(store.position(u.h)));
@@ -1369,8 +1369,8 @@ void TacticalBattle::combat_sync(const objects::ObjectStore& store) {
             // S8 t17 (FIGHTER_FLYING §4.10 A / B): a squadron member shares its squadron's team target; a fighter whose
             // formation record exists scans R + Rr (fighter_scan_range).
             if (space_) {
-                const bool member = u.container < containers_.size() && movement_->fighter_squad(containers_[u.container].id);
-                combat_->set_share_group(u.id, member ? containers_[u.container].id : tc::kNoObject);
+                const bool member = u.container < teams_.containers.size() && movement_->fighter_squad(teams_.containers[u.container].id);
+                combat_->set_share_group(u.id, member ? teams_.containers[u.container].id : tc::kNoObject);
                 combat_->set_flag(u.id, tc::kUnitScanQuery,
                                   mvv.locomotor == mv::LocomotorKind::Fighter && fighter_formation(fighter_key(u)) != nullptr);
             }
@@ -1408,20 +1408,20 @@ void TacticalBattle::late_swap_back_signals() {
 // ---- signal 0xb (AI_TACTICAL §7.3.3 item 2, A1_READINGS §33.3) ----------------------------------------------
 
 uint32_t TacticalBattle::add_order_replaced_listener(OrderReplacedListener fn) {
-    const uint32_t token = next_listener_token_++;
-    order_replaced_listeners_.emplace_back(token, std::move(fn));
+    const uint32_t token = callbacks_.next_listener_token++;
+    callbacks_.order_replaced_listeners.emplace_back(token, std::move(fn));
     return token;
 }
 
 void TacticalBattle::remove_order_replaced_listener(uint32_t token) {
-    order_replaced_listeners_.erase(std::remove_if(order_replaced_listeners_.begin(), order_replaced_listeners_.end(),
+    callbacks_.order_replaced_listeners.erase(std::remove_if(callbacks_.order_replaced_listeners.begin(), callbacks_.order_replaced_listeners.end(),
                                                    [token](const auto& l) { return l.first == token; }),
-                                    order_replaced_listeners_.end());
+                                    callbacks_.order_replaced_listeners.end());
 }
 
 void TacticalBattle::raise_order_replaced(std::span<const objects::ObjectId> ids) {
-    if (order_replaced_listeners_.empty()) return;
-    const std::vector<std::pair<uint32_t, OrderReplacedListener>> ls = order_replaced_listeners_;  // a listener may unsubscribe
+    if (callbacks_.order_replaced_listeners.empty()) return;
+    const std::vector<std::pair<uint32_t, OrderReplacedListener>> ls = callbacks_.order_replaced_listeners;  // a listener may unsubscribe
     for (const objects::ObjectId id : ids)
         for (const auto& l : ls)
             if (l.second) l.second(id);
@@ -1699,7 +1699,7 @@ cmd::RejectReason TacticalBattle::handle_command(TacticalMode& mode, uint8_t pla
         q.x = p.x;
         q.y = p.y;
     } else if (t == T::TacticalSpecialAbilityWithDummyTarget) {
-        if (dummy_type_ < 0) return R::NotAllowed;
+        if (tables_state_.dummy_type < 0) return R::NotAllowed;
         q.x = ev.f("x");
         q.y = ev.f("y");
     }
@@ -1749,7 +1749,7 @@ cmd::RejectReason TacticalBattle::handle_ability(TacticalMode& mode, uint8_t pla
         case T::TacticalSpecialAbilityWithDummyTarget: {  // 57: Dummy_Barrage_Target at the ground point
             const auto users = owned_ids(mode, player, ev.ids("users"));
             if (users.empty()) return R::InvalidUnit;
-            if (dummy_type_ < 0) return R::NotAllowed;
+            if (tables_state_.dummy_type < 0) return R::NotAllowed;
             const Vec3 at{ev.f("x"), ev.f("y"), ev.f("z")};
             const objects::ObjectId dummy = spawn_dummy_target(mode, static_cast<int32_t>(player), at, rng);  // wave 2b: shared
             // S8 t10 (LOB_SOLVER §3.5 "MARKER removal"): a Remote_Bomb marker has no lifetime - only the toss kills it
@@ -1757,8 +1757,8 @@ cmd::RejectReason TacticalBattle::handle_ability(TacticalMode& mode, uint8_t pla
             // A refused command (no user took the ability) leaves the marker on the normal expiry.
             ++stats_.ability_commands;
             const uint32_t n = abilities_->targeted_ability(users, static_cast<uint8_t>(ev.u("ability")), dummy, -1, frame_);
-            if (n > 0 && ev.u("ability") == static_cast<uint32_t>(ta::kPlaceRemoteBomb) && dummy != objects::kNoObjectId && !dummies_.empty() && dummies_.back().id == dummy)
-                dummies_.back().frame = 0xFFFFFFFFu;
+            if (n > 0 && ev.u("ability") == static_cast<uint32_t>(ta::kPlaceRemoteBomb) && dummy != objects::kNoObjectId && !visuals_.dummies.empty() && visuals_.dummies.back().id == dummy)
+                visuals_.dummies.back().frame = 0xFFFFFFFFu;
             return n > 0 ? R::None : R::AbilityNotReady;
         }
         case T::SetAbilityAutofire: {  // 58
@@ -1776,22 +1776,22 @@ cmd::RejectReason TacticalBattle::handle_ability(TacticalMode& mode, uint8_t pla
 // [port] owned by the issuer's enemy side (attack orders need an enemy target), never auto-targeted, invulnerable;
 // not in the spatial trees.
 objects::ObjectId TacticalBattle::spawn_dummy_target(TacticalMode& mode, int32_t player, Vec3 at, SimRng& rng) {
-    if (dummy_type_ < 0 || !abilities_) return objects::kNoObjectId;
+    if (tables_state_.dummy_type < 0 || !abilities_) return objects::kNoObjectId;
     objects::ObjectStore& store = mode.primary();
     const int32_t owner = player == req_.info.attacker ? req_.info.defender : req_.info.attacker;
     objects::SpawnParams sp;
-    sp.type = static_cast<objects::TypeIndex>(dummy_type_);
+    sp.type = static_cast<objects::TypeIndex>(tables_state_.dummy_type);
     sp.owner = owner;
     sp.position = at;
     const objects::ObjectHandle h = store.create(sp);
     tc::UnitSpawn cs;
     cs.id = store.id(h);
-    cs.desc = desc_of(static_cast<uint32_t>(dummy_type_));
+    cs.desc = desc_of(static_cast<uint32_t>(tables_state_.dummy_type));
     cs.owner = owner;
     cs.position = tv(at);
     cs.flags = tc::kUnitInvulnerable | tc::kUnitSkipTargeting;
     abilities_->add_unit(cs, cs.desc, frame_, rng);
-    dummies_.push_back({cs.id, h, frame_});
+    visuals_.dummies.push_back({cs.id, h, frame_});
     ++stats_.dummies;
     return cs.id;
 }
@@ -1850,11 +1850,11 @@ void TacticalBattle::team_change_owner(TacticalMode& mode, objects::ObjectId id,
     if (const Unit* u = unit_by_id(id)) {
         ci = u->container;
     } else {
-        for (size_t c = 0; c < containers_.size(); ++c)
-            if (containers_[c].id == id && !containers_[c].removed) ci = static_cast<uint32_t>(c);
+        for (size_t c = 0; c < teams_.containers.size(); ++c)
+            if (teams_.containers[c].id == id && !teams_.containers[c].removed) ci = static_cast<uint32_t>(c);
     }
-    if (ci >= containers_.size()) return;
-    Container& ct = containers_[ci];
+    if (ci >= teams_.containers.size()) return;
+    Container& ct = teams_.containers[ci];
     ct.owner = owner;
     if (ct.id != id && !ct.removed && store.alive(ct.h) && store.owner(ct.h) != owner) owner_change_one(mode, ct.h, owner);
     for (size_t i = 0; i < units_.size(); ++i) {  // owner_change_one does not add or remove units
@@ -1865,7 +1865,7 @@ void TacticalBattle::team_change_owner(TacticalMode& mode, objects::ObjectId id,
 }
 
 int32_t TacticalBattle::container_owner(objects::ObjectId id) const {
-    for (const Container& c : containers_)
+    for (const Container& c : teams_.containers)
         if (c.id == id) return c.owner;
     return -1;
 }
@@ -1883,7 +1883,7 @@ bool TacticalBattle::test_attack_idle(objects::ObjectId id, bool arg, SimRng& rn
 
 bool TacticalBattle::test_crush(objects::ObjectId crusher, objects::ObjectId victim) {
     if (!unit_by_id(crusher) || !combat_->alive(victim)) return false;
-    oi_crush_.push_back(mv::CrushEvent{crusher, victim});
+    events_.oi_crush.push_back(mv::CrushEvent{crusher, victim});
     oi_apply_crush(frame_);
     return true;
 }
@@ -1923,8 +1923,8 @@ bool TacticalBattle::unit_attitude(objects::ObjectId id, float& roll_rad, float&
 }
 
 bool TacticalBattle::map_placement_pose(objects::ObjectId id, MapPlacementPose& out) const {
-    const auto it = std::lower_bound(map_poses_.begin(), map_poses_.end(), id, [](const MapPose& e, objects::ObjectId v) { return e.id < v; });
-    if (it == map_poses_.end() || it->id != id) return false;
+    const auto it = std::lower_bound(map_state_.map_poses.begin(), map_state_.map_poses.end(), id, [](const MapPose& e, objects::ObjectId v) { return e.id < v; });
+    if (it == map_state_.map_poses.end() || it->id != id) return false;
     out.tilt_x = it->tilt_x;
     out.tilt_y = it->tilt_y;
     out.alt = it->alt;
@@ -2002,7 +2002,7 @@ void TacticalBattle::hash(StateHasher& h) const {
         h.u32(static_cast<uint32_t>(retreat_.flight.list.size()));
         for (const objects::ObjectId id : retreat_.flight.list) h.i32(static_cast<int32_t>(id));
     }
-    for (const SkGarrison& g : sk_garrisons_) {  // a slot's re-delivery once armed (absent before)
+    for (const SkGarrison& g : production_state_.sk_garrisons) {  // a slot's re-delivery once armed (absent before)
         if (g.ids.empty()) {
             h.i32(g.player);
             h.i32(g.timer);
@@ -2051,9 +2051,9 @@ void TacticalBattle::hash(StateHasher& h) const {
             h.u8(0x43);
             h.u32(static_cast<uint32_t>(p));
         }
-    if (!attack_blocks_.empty()) {  // s78n t20 stage A (absent while none: space and older land states hash as before)
-        h.u32(static_cast<uint32_t>(attack_blocks_.size()));
-        for (const AttackBlock& r : attack_blocks_) {
+    if (!teams_.attack_blocks.empty()) {  // s78n t20 stage A (absent while none: space and older land states hash as before)
+        h.u32(static_cast<uint32_t>(teams_.attack_blocks.size()));
+        for (const AttackBlock& r : teams_.attack_blocks) {
             h.i32(r.mover);
             h.i32(r.target);
             h.u8(r.flags);
@@ -2067,9 +2067,9 @@ void TacticalBattle::hash(StateHasher& h) const {
             h.i32(r.hp);     // cmb2 t04
         }
     }
-    h.u32(placed_[0]);
-    h.u32(placed_[1]);
-    for (uint8_t s = 2; s < side_count(); ++s) h.u32(placed_[s]);  // only with more than two sides
+    h.u32(deployment_.placed[0]);
+    h.u32(deployment_.placed[1]);
+    for (uint8_t s = 2; s < side_count(); ++s) h.u32(deployment_.placed[s]);  // only with more than two sides
     h.u32(static_cast<uint32_t>(parts_.size()));
     for (const Participant& p : parts_) {
         h.i32(p.galactic_id);
@@ -2145,9 +2145,9 @@ void TacticalBattle::hash(StateHasher& h) const {
         }
     }
     if (!clash_.manager.empty()) clash_.manager.hash(h);  // running hero clashes (absent while none)
-    if (!landings_.empty()) {         // landing objects waiting for take-off (absent while none)
-        h.u32(static_cast<uint32_t>(landings_.size()));
-        for (const Landing& l : landings_) {
+    if (!deployment_.landings.empty()) {         // landing objects waiting for take-off (absent while none)
+        h.u32(static_cast<uint32_t>(deployment_.landings.size()));
+        for (const Landing& l : deployment_.landings) {
             h.i32(l.id);
             h.u8(l.state);
             h.u32(l.unloaded);
@@ -2169,40 +2169,40 @@ void TacticalBattle::hash_abilities(StateHasher& h) const {
         h.u8(u.side);
         h.boolean(u.engines_offline);
     }
-    h.u32(static_cast<uint32_t>(containers_.size()));
-    for (const Container& c : containers_) {
+    h.u32(static_cast<uint32_t>(teams_.containers.size()));
+    for (const Container& c : teams_.containers) {
         h.i32(c.id);
         h.u32(c.alive);
     }
-    h.u32(static_cast<uint32_t>(particles_.size()));
-    for (const TimedObject& p : particles_) {
+    h.u32(static_cast<uint32_t>(visuals_.particles.size()));
+    for (const TimedObject& p : visuals_.particles) {
         h.i32(p.id);
         h.u32(p.frame);
     }
-    if (!hit_particles_.empty()) {  // #733 (absent while none)
-        h.u32(static_cast<uint32_t>(hit_particles_.size()));
-        for (const HitParticle& r : hit_particles_) {
+    if (!visuals_.hit_particles.empty()) {  // #733 (absent while none)
+        h.u32(static_cast<uint32_t>(visuals_.hit_particles.size()));
+        for (const HitParticle& r : visuals_.hit_particles) {
             h.i32(r.id);
             h.i32(r.host);
         }
     }
-    h.u32(static_cast<uint32_t>(dummies_.size()));
-    for (const TimedObject& d : dummies_) {
+    h.u32(static_cast<uint32_t>(visuals_.dummies.size()));
+    for (const TimedObject& d : visuals_.dummies) {
         h.i32(d.id);
         h.u32(d.frame);
     }
-    if (!death_clones_.empty()) {  // refixf t04 (absent while none)
-        h.u32(static_cast<uint32_t>(death_clones_.size()));
-        for (const TimedObject& c : death_clones_) {
+    if (!visuals_.death_clones.empty()) {  // refixf t04 (absent while none)
+        h.u32(static_cast<uint32_t>(visuals_.death_clones.size()));
+        for (const TimedObject& c : visuals_.death_clones) {
             h.i32(c.id);
             h.u32(c.frame);
         }
     }
-    if (!spin_wrecks_.empty()) spin_hash(h);  // #357 (absent while none)
-    if (!structure_turrets_.empty()) structure_turret_hash(h);  // #1205 (absent while none)
+    if (!visuals_.spin_wrecks.empty()) spin_hash(h);  // #357 (absent while none)
+    if (!visuals_.structure_turrets.empty()) structure_turret_hash(h);  // #1205 (absent while none)
     if (l1_.used) l1_hash(h);  // L1 systems (absent until a pack / jump / engine entry existed)
     if (pads_.used) pads_hash(h);  // Int-final: build pads (absent until a pad was used)
-    if (!oi_respawns_.empty()) oi_hash(h);  // OI abilities: pending Tactical_Respawn creations (absent while none)
+    if (!events_.oi_respawns.empty()) oi_hash(h);  // OI abilities: pending Tactical_Respawn creations (absent while none)
     if (hg_.used) hg_hash(h);  // hangars: carriers, launches, upgrade tech (absent until a carrier / upgrade existed)
 }
 }  // namespace alamo::sim

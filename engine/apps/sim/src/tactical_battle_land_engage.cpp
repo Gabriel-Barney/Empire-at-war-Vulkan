@@ -105,7 +105,7 @@ bool TacticalBattle::land_goal_member(objects::ObjectId goal, objects::ObjectId 
 
 uint32_t TacticalBattle::land_type_of(objects::ObjectId mover) const {
     if (const Unit* u = unit_in(units_, mover)) return u->type;
-    for (const Container& c : containers_)  // u +0x337 = -1: the company type 0x3973b0 (the container's own type without one)
+    for (const Container& c : teams_.containers)  // u +0x337 = -1: the company type 0x3973b0 (the container's own type without one)
         if (c.id == mover && !c.removed) return c.squad_type != 0xFFFFFFFFu ? c.squad_type : c.type;
     return 0xFFFFFFFFu;
 }
@@ -203,7 +203,7 @@ void TacticalBattle::land_engage_service(TacticalMode& mode, SimRng& rng) {
             q = land_formation(mover) != nullptr && movement_->view(mover).deploy_state == mv::LocoState::None;
         combat_->set_flag(u.id, tc::kUnitScanQuery, q);
     }
-    for (const Container& c : containers_) {
+    for (const Container& c : teams_.containers) {
         if (c.removed || !combat_->has_unit(c.id)) continue;
         combat_->set_flag(c.id, tc::kUnitScanQuery, movement_->has_unit(c.id) && land_formation(c.id) != nullptr);
     }
@@ -242,9 +242,9 @@ void TacticalBattle::land_engage_service(TacticalMode& mode, SimRng& rng) {
             const Unit* pu = live(r.pushed());
             bool pop = !pu || !combat_->is_enemy(me, st.owner(pu->h));
             if (!pop) {  // the attack block that carries it is gone (a C 3 drop, a newer block)
-                const auto it = std::lower_bound(attack_blocks_.begin(), attack_blocks_.end(), r.mover,
+                const auto it = std::lower_bound(teams_.attack_blocks.begin(), teams_.attack_blocks.end(), r.mover,
                                                  [](const AttackBlock& b, objects::ObjectId m) { return b.mover < m; });
-                pop = it == attack_blocks_.end() || it->mover != r.mover || it->target != r.pushed();
+                pop = it == teams_.attack_blocks.end() || it->mover != r.mover || it->target != r.pushed();
             }
             if (!pop && frame_ >= r.next) {
                 r.next = frame_ + 30u;
@@ -373,9 +373,9 @@ void TacticalBattle::land_pop(TacticalMode& mode, LandFormationRecord& r, SimRng
     const bool named = std::any_of(r.blocks.begin(), r.blocks.end(), [&](const mv::FighterBlock& b) {
         return b.kind == mv::kFighterBlockObject && b.object == was;
     });
-    const auto it = std::lower_bound(attack_blocks_.begin(), attack_blocks_.end(), r.mover,
+    const auto it = std::lower_bound(teams_.attack_blocks.begin(), teams_.attack_blocks.end(), r.mover,
                                      [](const AttackBlock& b, objects::ObjectId m) { return b.mover < m; });
-    if (!named && it != attack_blocks_.end() && it->mover == r.mover && it->target == was) attack_blocks_.erase(it);
+    if (!named && it != teams_.attack_blocks.end() && it->mover == r.mover && it->target == was) teams_.attack_blocks.erase(it);
     if (popped) land_pop_effects(*popped, r.mover);
     if (r.blocks.empty()) return;
     // #510: Pop 0x4105a0 goes to state 5 after an object block (kind 3), else to state 0 (the re-plan)
