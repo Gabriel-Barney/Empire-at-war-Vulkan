@@ -414,9 +414,7 @@ cmd::RejectReason TacticalBattle::tactical_sell(TacticalMode& mode, uint8_t play
     using R = cmd::RejectReason;
     if (finished_) return R::NotAllowed;
     objects::ObjectStore& st = mode.primary();
-    PadState* s = nullptr;
-    for (PadState& p : pads_.all())
-        if (p.built == object && object != objects::kNoObjectId) s = &p;
+    PadState* s = pads_.find_by_child(object);
     const objects::ObjectHandle h = st.find(object);
     if (!s || !st.alive(h)) return R::InvalidUnit;
     if (st.owner(h) != static_cast<int32_t>(player)) return R::NotOwner;
@@ -461,12 +459,11 @@ float TacticalBattle::pad_sell_refund(const objects::ObjectStore& st, const PadS
 }
 
 std::optional<int32_t> TacticalBattle::sell_refund(const objects::ObjectStore& st, uint8_t player, objects::ObjectId object) const {
-    if (finished_ || object == objects::kNoObjectId) return std::nullopt;
-    const PadState* s = nullptr;
-    for (const PadState& p : pads_.all())
-        if (p.built == object) s = &p;
+    if (finished_) return std::nullopt;
+    const PadState* s = pads_.find_by_child(object);
+    if (!s) return std::nullopt;
     const objects::ObjectHandle h = st.find(object);
-    if (!s || !st.alive(h) || st.owner(h) != static_cast<int32_t>(player) || !st.has_behavior(h, objects::beh::TacticalSell))
+    if (!st.alive(h) || st.owner(h) != static_cast<int32_t>(player) || !st.has_behavior(h, objects::beh::TacticalSell))
         return std::nullopt;
     return static_cast<int32_t>(pad_sell_refund(st, *s, st.type(h)));
 }

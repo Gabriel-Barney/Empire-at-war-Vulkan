@@ -39,7 +39,9 @@ struct BattlePads {
     void bind_mode(TacticalMode& current) { mode = &current; }
     void set_build_sound(bool enabled) { build_sfx = enabled; }
     const std::vector<PadState>& all() const { return states; }
-    std::vector<PadState>& all() { return states; }
+
+    PadState* find_by_child(objects::ObjectId child) { return find_child(std::span{states}, child); }
+    const PadState* find_by_child(objects::ObjectId child) const { return find_child(std::span{states}, child); }
 
     const PadState* find(objects::ObjectId id) const {
         const auto it = std::lower_bound(states.begin(), states.end(), id, before);
@@ -87,6 +89,15 @@ struct BattlePads {
     }
 
 private:
+    template <class State>
+    static State* find_child(std::span<State> pads, objects::ObjectId child) {
+        if (child == objects::kNoObjectId) return nullptr;
+        // Sale and refund preview both use the last matching pad in id order.
+        for (auto it = pads.rbegin(); it != pads.rend(); ++it)
+            if (it->built == child) return &*it;
+        return nullptr;
+    }
+
     static bool before(const PadState& state, objects::ObjectId id) { return state.pad < id; }
     static bool level_before(const std::pair<objects::ObjectId, int32_t>& entry, objects::ObjectId id) {
         return entry.first < id;

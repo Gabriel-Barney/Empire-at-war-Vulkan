@@ -2693,7 +2693,6 @@ public:  // #817 BattleAi host interface
     using L1BombingRun = BattleL1::L1BombingRun;
 private:
     int64_t l1_bombing_run_ready_frame(const L1BombingRun& r) const;  // 0x4950f0 absolute frame, -1 = disabled
-    const L1Bombard* l1_bombard_of(int32_t player) const;  // the player's record (one per player), nullptr = none
     bool l1_strike_skirmish_gate() const;  // 0x494410 / 0x528a10: not a skirmish, or the skirmish's special-weapons option
     void l1_strikes_setup(TacticalMode& mode);  // setup(): records
     void l1_strikes(TacticalMode& mode, SimRng& rng);  // tick after consume_events

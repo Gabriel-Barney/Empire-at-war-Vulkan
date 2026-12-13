@@ -1653,7 +1653,7 @@ cmd::RejectReason TacticalBattle::handle_command(TacticalMode& mode, uint8_t pla
     if (t == T::PlanetaryBombard) {
         if (space_ || !l1_.battle_mode()) return R::NotAllowed;
         const int32_t p = static_cast<int32_t>(player);
-        if (const L1Bombard* r = l1_bombard_of(p); !r || !r->enabled) return R::NotAllowed;
+        if (!l1_.enabled_bombardment(p)) return R::NotAllowed;
         Vec3 at{ev.f("x"), ev.f("y"), ev.f("z")};
         if (std::fabs(at.z) < 0.0001f) at.z = 0.0f;
         if (!bombardment_target_valid(p, at)) return R::InvalidPosition;

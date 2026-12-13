@@ -1,4 +1,6 @@
 // Direct tests of the battle's component state, without a map or a session.
+#include <utility>
+
 #include "alamo/sim/battle_fog.hpp"
 #include "alamo/sim/battle_victory.hpp"
 #include "alamo/sim/battle_spawners.hpp"
@@ -143,6 +145,12 @@ void l1_state() {
     CHECK(!state.has_bombing_run(1));
     state.runs.back().enabled = true;
     CHECK(state.has_bombing_run(1) && !state.has_bombing_run(0));
+    CHECK(!state.enabled_bombardment(1));
+    auto& record = state.bombard.emplace_back();
+    record.player = 1;
+    CHECK(!state.enabled_bombardment(1));
+    record.enabled = true;
+    CHECK(state.enabled_bombardment(1) == &record && !state.enabled_bombardment(0));
     state.disable_engines(7, -1.0f, 10);
     CHECK(state.has_activity() && !state.engines.online(7));
     CHECK(state.engines.reenable_frame(7) == 0);
@@ -160,6 +168,12 @@ void pad_state() {
     CHECK(pads.has_activity());
     CHECK(pads.all().size() == 2 && pads.all().front().pad == 3);
     CHECK(pads.find(5) && pads.find(5)->builder == 2);
+    CHECK(!pads.find_by_child(alamo::objects::kNoObjectId));
+    CHECK(!pads.find_by_child(8));
+    pads.lookup(3, false)->built = 8;
+    CHECK(pads.find_by_child(8) == pads.find(3));
+    pads.lookup(5, false)->built = 8;
+    CHECK(std::as_const(pads).find_by_child(8) == pads.find(5));
     pads.record_level(5, 3);
     pads.record_level(5, 8);
     CHECK(pads.level(5) == 3 && pads.level(9) == 0);

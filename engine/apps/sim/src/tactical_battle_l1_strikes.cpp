@@ -326,16 +326,9 @@ bool TacticalBattle::l1_strike_skirmish_gate() const {
     return !cfg_.skirmish || (cfg_.skirmish_options.set ? cfg_.skirmish_options.super_weapons : l1_.constants.skirmish_superweapons);
 }
 
-const TacticalBattle::L1Bombard* TacticalBattle::l1_bombard_of(int32_t player) const {
-    for (const L1Bombard& r : l1_.bombard)
-        if (r.player == player) return &r;
-    return nullptr;
-}
-
 bool TacticalBattle::bombardment_shown(int32_t player) const {
     if (space_ || !l1_strike_skirmish_gate()) return false;
-    const L1Bombard* r = l1_bombard_of(player);
-    return r && r->enabled;
+    return l1_.enabled_bombardment(player) != nullptr;
 }
 
 // #717 0x5294d0 [H]: the pb_switch_recharge bar, 0..1. No record or not enabled: 0; a record the service gates (not
@@ -343,8 +336,8 @@ bool TacticalBattle::bombardment_shown(int32_t player) const {
 // and E the ready frame (idle) or now + interval (in progress): 1 once now >= E, 0 when E <= S or now <= S.
 // [M] the original also returns 1 in the game modes 0x28af80 / 0x28b060 name, not ported (as bombing_run_cooldown_fraction).
 float TacticalBattle::bombardment_recharge(int32_t player) const {
-    const L1Bombard* r = l1_bombard_of(player);
-    if (!r || !r->enabled) return 0.0f;
+    const L1Bombard* r = l1_.enabled_bombardment(player);
+    if (!r) return 0.0f;
     if (!r->timer_only && !player_gate_allows(player, tactical::abilities::PlayerGate::Bombardment)) return 0.0f;
     if (r->available && !r->in_progress) return 1.0f;
     const int64_t now = static_cast<int64_t>(frame_), start = static_cast<int64_t>(r->start);
@@ -355,8 +348,8 @@ float TacticalBattle::bombardment_recharge(int32_t player) const {
 }
 
 objects::TypeIndex TacticalBattle::bombardment_ship_type(int32_t player) const {
-    const L1Bombard* r = l1_bombard_of(player);
-    if (!r || !r->enabled || r->faction >= l1_.factions.size()) return objects::kNone;
+    const L1Bombard* r = l1_.enabled_bombardment(player);
+    if (!r || r->faction >= l1_.factions.size()) return objects::kNone;
     for (const std::string& n : l1_.factions[r->faction].bombard_ships)
         if (const objects::TypeIndex t = catalog_->types().resolve_name(n); t != objects::kNone) return t;
     return objects::kNone;

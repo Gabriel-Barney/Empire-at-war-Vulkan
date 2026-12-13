@@ -105,6 +105,11 @@ struct BattleL1 {
     bool has_activity() const { return used; }
     bool departing(objects::ObjectId id) const { return jumps.departing(id); }
     bool cinematics_enabled() const { return constants.in_game_cinematics; }
+    const L1Bombard* enabled_bombardment(int32_t player) const {
+        for (const L1Bombard& r : bombard)
+            if (r.player == player) return r.enabled ? &r : nullptr;
+        return nullptr;
+    }
     bool has_bombing_run(int32_t player) const {
         return std::any_of(runs.begin(), runs.end(), [player](const L1BombingRun& r) { return r.player == player && r.enabled; });
     }
