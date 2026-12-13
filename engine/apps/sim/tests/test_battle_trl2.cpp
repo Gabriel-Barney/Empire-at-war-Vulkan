@@ -11,6 +11,7 @@
 //   * trl2 t05 (BT §3.4 vf11): at a land retreat's end a structure of the retreating player (the attacker's map-placed
 //     bunker) dies, its transport and its units retreat.
 #include "battle_test_fixture.hpp"
+#include "alamo/sim/reinforcement.hpp"
 #include "tactical_battle_test_access.hpp"
 #include "alamo/tactical/combat/combat_system.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
@@ -870,15 +871,191 @@ void test_land_population_exclusions() {
     CHECK(c.dropped && c.landed == c.before + 2.0f);
 }
 
+void test_landing_timing() {
+    ReinforcementLanding landing;
+    landing.timed = true;
+    landing.timer_start = 10;
+    bool blocked = true;
+    int scans = 0;
+    int clips = 0;
+    auto due = [&](uint32_t frame) {
+        return landing.unload_due(frame, [] { return 3u; }, [&] {
+            ++scans;
+            return blocked;
+        }, [&] {
+            ++clips;
+            landing.anim_start = frame;
+            landing.anim_count = 100;
+            landing.anim_rate = 1.0f;
+        }, [] { return 2u; });
+    };
+    CHECK(!due(12));
+    CHECK(scans == 0);
+    CHECK(!due(13));
+    CHECK(clips == 0);
+    blocked = false;
+    CHECK(!due(14));
+    CHECK(!due(112));  // exactly 98% is still landing
+    CHECK(!due(113));
+    CHECK(!due(114));
+    CHECK(due(115));
+    CHECK(clips == 1);
+    landing.finish(115);
+    CHECK(!due(116));
+    CHECK(landing.remove_frame == 115);
+}
+
+void test_arrival_timing() {
+    ReinforcementArrival ship;
+    ship.timer = ReinforcementArrival::kState5;
+    int draws = 0, starts = 0;
+    auto advance = [&](bool held) {
+        return ship.advance(held, [&] {
+            ++draws;
+            return 3;
+        }, [&] {
+            ++starts;
+        });
+    };
+    using Step = ReinforcementArrival::Step;
+    CHECK(advance(true) == Step::Wait);
+    CHECK(starts == 1 && draws == 0);
+    CHECK(advance(true) == Step::Wait);
+    CHECK(advance(true) == Step::Wait);
+    CHECK(draws == 1 && ship.timer == 13);
+    CHECK(advance(false) == Step::Move);
+    CHECK(ship.timer == 14);
+    ship.timer = 148;
+    CHECK(advance(false) == Step::Move);
+    CHECK(advance(false) == Step::Finish);
+    CHECK(starts == 1 && draws == 1);
+
+    ship = {};
+    CHECK(advance(false) == Step::Move);
+    CHECK(starts == 2 && draws == 1 && ship.timer == 1);
+}
+
+void test_reinforcement_placement() {
+    const float mn[2]{0, 0}, mx[2]{10, 10};
+    LandDropLayout layout;
+    layout.ok = true;
+    layout.slots = {{0, 0, 0}, {1, 10, 10}};
+    auto clear = [](const LandDropSlot&) { return true; };
+    CHECK(land_slots_valid(layout, true, mn, mx, 2, clear));
+    CHECK(!land_slots_valid(layout, true, mn, mx, 1, clear));
+    CHECK(!land_slots_valid(layout, true, mn, mx, 2, [](const LandDropSlot& slot) { return slot.x < 10; }));
+    layout.slots.back().x = 11;
+    CHECK(!land_slots_valid(layout, true, mn, mx, 2, clear));
+    CHECK(land_slots_valid(layout, false, mn, mx, 2, clear));
+
+    const tactical::Aabb bounds{{0, 0, 0}, {10, 10, 0}};
+    CHECK(space_drop_inside(bounds, 10, 0));
+    CHECK(!space_drop_inside(bounds, 11, 0));
+    CHECK(!space_drop_inside(bounds, 0, -1));
+
+    auto d = make_data();
+    objects::IdCounter ids;
+    objects::ObjectStore store(objects::ModeKind::Space, objects::StoreKind::Primary, d->types, &ids);
+    store.create({.type = d->types.resolve_name("S10_Corvette"), .owner = 1});
+    const auto prevented = [&](float x, bool hostile) {
+        return space_drop_prevented(store, d->types.size(), 0, x, 0, [](objects::TypeIndex) { return 5.0f; },
+                                    [hostile](int32_t, int32_t) { return hostile; });
+    };
+    BattleParticipant reserve;
+    reserve.owner = 0;
+    reserve.reserve = true;
+    reserve.galactic_id = 7;
+    const ReinforcementDrop drop{std::span{&reserve, 1}, 0, 7, 4, 0};
+    bool fog = false, occupied = false;
+    int sweeps = 0;
+    auto space = [&] {
+        return drop.space_valid(bounds, [&] { return prevented(4, false); }, [&] { return !fog; },
+                                [&](const BattleParticipant&) {
+                                    ++sweeps;
+                                    return !occupied;
+                                });
+    };
+    fog = true;
+    CHECK(!space());
+    CHECK(sweeps == 0);
+    fog = false;
+    occupied = true;
+    CHECK(!space());
+    occupied = false;
+    CHECK(space());
+    reserve.deployed = true;
+    CHECK(!space());
+    CHECK(sweeps == 2);
+    reserve.deployed = false;
+
+    layout.slots = {{0, 4, 0, 1, 1}};
+    layout.half_x = layout.half_y = 1;
+    bool blocked = false;
+    std::vector<LandDropRadiusObject> zones;
+    const auto land = [&] {
+        return drop.land_clear(layout, 0, store.all_objects(), zones, true, [&](objects::ObjectHandle, DropBox& box) {
+            box = {4, 0, 1, 1};
+            return blocked;
+        });
+    };
+    CHECK(!land());  // no enabling radius
+    zones.push_back({4, 0, true, 10});
+    CHECK(land());
+    blocked = true;
+    CHECK(!land());
+    blocked = false;
+    zones.push_back({4, 0, false, 0, 5});
+    CHECK(!land());
+
+    CHECK(prevented(4, true));
+    CHECK(!prevented(5, true));
+    CHECK(!prevented(4, false));
+}
+
+void test_reinforcement_gate() {
+    using R = alamo::commands::RejectReason;
+    BattleParticipant unit;
+    unit.owner = 1;
+    unit.reserve = true;
+    unit.pop = 2.0f;
+    ReinforcementGate gate;
+    int reads = 0;
+    auto capacity = [&] {
+        ++reads;
+        return ReinforcementCapacity{.used = 10.0f, .cap = 10.0f};
+    };
+    CHECK(gate.check(0, unit, capacity) == R::InvalidUnit);
+    CHECK(unit.in_reserve());
+    CHECK(unit.begin_deploy(false));
+    CHECK(!unit.in_reserve());
+    CHECK(!unit.begin_deploy(false));
+    CHECK(unit.begin_deploy(true));  // the next unload step
+    CHECK(gate.check(1, unit, capacity) == R::InvalidUnit);
+    unit.deployed = false;
+    gate.retreating = true;
+    CHECK(gate.check(1, unit, capacity) == R::NotAllowed);
+    gate.retreating = false;
+    gate.disabled = true;
+    CHECK(gate.check(1, unit, capacity) == R::NotAllowed);
+    gate.disabled = false;
+    gate.has_player = false;
+    CHECK(gate.check(1, unit, capacity) == R::NotAllowed);
+    gate.has_player = true;
+    CHECK(reads == 0);
+    CHECK(gate.check(1, unit, capacity) == R::QueueFull);
+    unit.pop = 0.4f;
+    CHECK(gate.check(1, unit, capacity) == R::None);
+}
+
 // ---- #1168: one room rule (0x2b03e0) and gate for every Reinforce issuer ----
 // AI_GALACTIC_3 §3.3 [H]: room = (int)(pop + 0.5) <= cap - max(used, 0), `used` already rounded.
 void test_reinforce_room() {
-    CHECK(TacticalBattle::reinforce_room(2.4f, 8.0f, 10.0f));    // 2 <= 2 (the old raw sum 10.4 > 10 refused it)
-    CHECK(!TacticalBattle::reinforce_room(2.5f, 8.0f, 10.0f));   // 3 > 2
-    CHECK(TacticalBattle::reinforce_room(0.4f, 10.0f, 10.0f));   // rounds to 0: room at a full cap
-    CHECK(!TacticalBattle::reinforce_room(1.0f, 10.0f, 10.0f));
-    CHECK(TacticalBattle::reinforce_room(5.0f, -3.0f, 5.0f));    // a negative count is 0
-    CHECK(TacticalBattle::reinforce_room(100.0f, 50.0f, -1.0f));  // no cap
+    CHECK(reinforce_room(2.4f, 8.0f, 10.0f));    // 2 <= 2 (the old raw sum 10.4 > 10 refused it)
+    CHECK(!reinforce_room(2.5f, 8.0f, 10.0f));   // 3 > 2
+    CHECK(reinforce_room(0.4f, 10.0f, 10.0f));   // rounds to 0: room at a full cap
+    CHECK(!reinforce_room(1.0f, 10.0f, 10.0f));
+    CHECK(reinforce_room(5.0f, -3.0f, 5.0f));    // a negative count is 0
+    CHECK(reinforce_room(100.0f, 50.0f, -1.0f));  // no cap
 }
 
 // S10_Squad at Population_Value 6: player 1's start squad (6) and the fixture's Base_Population_Capacity (10) leave no room
@@ -1185,6 +1362,10 @@ int main() {
     test_land_population();
     test_land_population_exclusions();  // #86
     std::printf("#1168: the Reinforce room rule and gate\n");
+    test_landing_timing();
+    test_arrival_timing();
+    test_reinforcement_placement();
+    test_reinforcement_gate();
     test_reinforce_room();
     test_land_reinforce_cap();
     std::printf("#1170: the empty-side auto-deploy is the stand-in's\n");

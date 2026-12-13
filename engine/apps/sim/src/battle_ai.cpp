@@ -1,4 +1,5 @@
 // A1 stage 2 hookup: BattleAi (battle_ai.hpp) - the tactical AI host of one S10 TacticalBattle.
+#include "alamo/sim/reinforcement.hpp"
 #include "alamo/sim/battle_ai.hpp"
 
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
@@ -2451,7 +2452,7 @@ void BattleAi::capture_lane_rest() {
     // Reserve entries (the drop tests) and the playable box.
     view_.reserve.clear();
     for (const TacticalBattle::Participant& q : b_->participants())
-        if (q.reserve && !q.deployed)
+        if (q.in_reserve())
             view_.reserve.push_back({q.galactic_id, q.owner, q.type, b_->is_space() ? 0.0f : b_->drop_yaw(q.side)});
     view_.box = !b_->is_space() && b_->map().playable_box(view_.box_min, view_.box_max);
     ALAMO_PROFILE_STEP(steps, "tac.cap.rest.reserve");
@@ -2502,10 +2503,7 @@ bool BattleAi::view_land_drop_ok(int32_t player, int32_t key, const at::Vec3f& p
     if (!r) return false;
     const objects::GameObjectTypes& types = b_->catalog()->types();
     const LandDropLayout lay = land_drop_layout(land_drop_shape(types, b_->catalog(), *b_->conflict_rules(), r->type), p.x, p.y, r->yaw);
-    if (!lay.ok) return false;
-    for (const LandDropSlot& s : lay.slots) {
-        if (view_.box && (s.x < view_.box_min[0] || s.x > view_.box_max[0] || s.y < view_.box_min[1] || s.y > view_.box_max[1])) return false;
-        if (s.type >= types.size()) return false;
+    const auto clear = [&](const LandDropSlot& s) {
         if (view_.grid_valid) {
             const mv::UnitDesc md = mv::unit_desc_from_type(types, s.type);
             const uint32_t mask = b_->movement_system()->classes().mask(md.movement_class);
@@ -2514,16 +2512,15 @@ bool BattleAi::view_land_drop_ok(int32_t player, int32_t key, const at::Vec3f& p
             if (!mv::passable(in ? view_.grid_eff[static_cast<size_t>(cy) * view_.grid_w + static_cast<size_t>(cx)] : mv::kOutOfRangeCell, mask))
                 return false;
         }
-        if (view_point_fogged(player, s.x, s.y)) return false;
-    }
-    return true;
+        return !view_point_fogged(player, s.x, s.y);
+    };
+    return land_slots_valid(lay, view_.box, view_.box_min, view_.box_max, types.size(), clear);
 }
 
 // space_drop_ok's box, prevention and reserve tests on the capture. [port] tier 2, lane only: the fog test and the
 // occupancy sweep (movement over future frames) run at the Reinforce's apply (lane_drop_valid).
 bool BattleAi::view_space_drop_ok(int32_t player, int32_t key, const at::Vec3f& p) {
-    const tactical::Aabb& bb = mode_->bounds();
-    if (!(p.x >= bb.min.x && p.x <= bb.max.x && p.y >= bb.min.y && p.y <= bb.max.y)) return false;
+    if (!space_drop_inside(mode_->bounds(), p.x, p.y)) return false;
     if (prevention_hit_in(view_env(), player, p)) return false;  // the view's
     return view_reserve(player, key) != nullptr;
 }
@@ -2969,7 +2966,7 @@ cmd::RejectReason BattleAi::predict_order(uint8_t player, const cmd::EventData& 
             const auto it = std::find_if(pool.begin(), pool.end(), [key](const at::TacticalReinforcement& e) { return e.key == key; });
             if (it == pool.end()) return R::NotAllowed;
             const float cap = facts_.population_cap(pi);
-            if (!TacticalBattle::reinforce_room(it->population, facts_.population_used(pi), cap)) return R::QueueFull;
+            if (!reinforce_room(it->population, facts_.population_used(pi), cap)) return R::QueueFull;
             return std::isfinite(ev.f("x")) && std::isfinite(ev.f("y")) ? R::None : R::InvalidPosition;
         }
         case T::Retreat:
@@ -3105,7 +3102,7 @@ std::vector<at::TacticalReinforcement> BattleAi::reinforcement_pool(int32_t play
     lane_live_read("reinforcement_pool");
     std::vector<at::TacticalReinforcement> out;
     for (const TacticalBattle::Participant& p : b_->participants()) {
-        if (p.owner != player || !p.reserve || p.deployed) continue;
+        if (!p.available_to(player)) continue;
         at::TacticalReinforcement r;
         r.key = p.galactic_id;
         r.type = static_cast<int32_t>(p.type);
@@ -3343,21 +3340,9 @@ bool BattleAi::space_drop_frame(int32_t player, at::SpaceDropFrame& out) {
 
 bool BattleAi::prevention_hit_in(const FactEnv& env, int32_t player, const at::Vec3f& p) const {
     // with the lane view, the snapshot store and the captured relations (think() never reads the battle)
-    const objects::ObjectStore& st = env.st;
-    const objects::GameObjectTypes& types = mode_->types();
-    for (const objects::ObjectHandle h : st.all_objects()) {  // GOM list +0x2f0 stand-in: GOM order
-        if (!st.active(h)) continue;
-        const objects::TypeIndex t = st.type(h);
-        if (t >= types.size()) continue;
-        const float r = type_facts(t).reinforcement_prevention_radius;
-        if (!(r > 0.0f)) continue;
-        const int32_t o = st.owner(h);
-        if (o >= 0 && (o == player || !env.enemy(player, o))) continue;  // allied (0x39a230)
-        const Vec3 q = st.position(h);
-        const float dx = p.x - q.x, dy = p.y - q.y;
-        if (dx * dx + dy * dy < r * r) return true;
-    }
-    return false;
+    return space_drop_prevented(env.st, mode_->types().size(), player, p.x, p.y,
+                                [&](objects::TypeIndex t) { return type_facts(t).reinforcement_prevention_radius; },
+                                [&](int32_t a, int32_t b) { return env.enemy(a, b); });
 }
 
 bool BattleAi::base_alive_in(const FactEnv& env, int32_t player) const {

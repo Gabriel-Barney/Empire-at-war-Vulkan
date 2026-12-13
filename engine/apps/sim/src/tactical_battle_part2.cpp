@@ -1,4 +1,5 @@
 // tactical_battle: part 2 (bo3 t03 split; shared code in tactical_battle_internal.hpp).
+#include "alamo/sim/reinforcement.hpp"
 #include "tactical_battle_internal.hpp"
 #include "alamo/core/frames.hpp"
 
@@ -435,7 +436,7 @@ float TacticalBattle::land_population_cap(int32_t player, const objects::ObjectS
 std::vector<TacticalBattle::Reserve> TacticalBattle::reserves(int32_t player) const {
     std::vector<Reserve> out;
     for (const Participant& p : parts_) {
-        if (p.owner != player || !p.reserve || p.deployed) continue;
+        if (!p.available_to(player)) continue;
         Reserve r;
         r.galactic_id = p.galactic_id;
         r.type = p.type;
@@ -446,25 +447,20 @@ std::vector<TacticalBattle::Reserve> TacticalBattle::reserves(int32_t player) co
     return out;
 }
 
-// #1168 (AI_GALACTIC_3 §3.3 [H], 0x2b03e0): room for a type of population `pop` = no cap, or (int)(pop + 0.5) <= cap -
-// max(used, 0), `used` already rounded (population_used).
-bool TacticalBattle::reinforce_room(float pop, float used, float cap) {
-    if (cap < 0.0f) return true;
-    return static_cast<float>(static_cast<int32_t>(pop + 0.5f)) <= cap - std::max(used, 0.0f);
-}
-
 cmd::RejectReason TacticalBattle::reinforce_gate(int32_t player, uint32_t part, const TacticalMode* mode) const {
     using R = cmd::RejectReason;
     if (part >= parts_.size()) return R::InvalidUnit;
     const Participant& p = parts_[part];
-    if (p.owner != player || !p.reserve || p.deployed) return R::InvalidUnit;
-    if (reinforcements_off(player)) return R::NotAllowed;  // DISABLE_REINFORCEMENTS
     // #1176: the hyperspace hold does not refuse; the arriving ship waits hidden in state 4 (arrival_service).
-    if (finished_ || !movement_ || retreat_side_ == static_cast<int32_t>(p.side)) return R::NotAllowed;
-    if (!galaxy_ || player < 0 || static_cast<size_t>(player) >= galaxy_->players().size()) return R::NotAllowed;
-    const float cap = !space_ && mode ? land_population_cap(player, mode->primary(), mode->types()) : population_cap(player);
-    if (!reinforce_room(p.pop, population_used(player), cap)) return R::QueueFull;
-    return R::None;
+    const ReinforcementGate gate{.disabled = reinforcements_off(player),
+                                 .finished = finished_,
+                                 .retreating = retreat_side_ == static_cast<int32_t>(p.side),
+                                 .has_movement = movement_ != nullptr,
+                                 .has_player = galaxy_ && player >= 0 && static_cast<size_t>(player) < galaxy_->players().size()};
+    return gate.check(player, p, [&] {
+        const float cap = !space_ && mode ? land_population_cap(player, mode->primary(), mode->types()) : population_cap(player);
+        return ReinforcementCapacity{population_used(player), cap};
+    });
 }
 
 // a1i t05 (A1_READINGS §35.4 item 3): the campaign land refusals (silent): a type that stays in its transport during ground
@@ -499,7 +495,7 @@ cmd::RejectReason TacticalBattle::reinforce_block(int32_t player, objects::Objec
     using R = cmd::RejectReason;
     for (uint32_t i = 0; i < parts_.size(); ++i) {
         const Participant& p = parts_[i];
-        if (p.galactic_id != galactic_id || p.owner != player || !p.reserve || p.deployed) continue;
+        if (p.galactic_id != galactic_id || !p.available_to(player)) continue;
         if (const R r = reinforce_gate(player, i, l1_mode_); r != R::None) return r;
         return reinforce_type_refused(p) ? R::NotAllowed : R::None;
     }
@@ -519,41 +515,28 @@ float TacticalBattle::space_drop_facing_deg(int32_t player) const {
 
 bool TacticalBattle::space_drop_valid(const TacticalMode& mode, int32_t player, objects::ObjectId key, float x, float y,
                                       float facing_deg, float sweep) const {
-    const tactical::Aabb& bb = mode.bounds();
-    if (!(x >= bb.min.x && x <= bb.max.x && y >= bb.min.y && y <= bb.max.y)) return false;
-    const objects::ObjectStore& st = mode.primary();
+    const ReinforcementDrop drop{parts_, player, key, x, y};
     const objects::GameObjectTypes& types = mode.types();
-    for (const objects::ObjectHandle h : st.all_objects()) {  // GOM list +0x2f0 stand-in: GOM order
-        if (!st.active(h)) continue;
-        const objects::TypeIndex t = st.type(h);
-        if (t >= types.size()) continue;
-        const float r = types.get(t, objects::tags::Reinforcement_Prevention_Radius);
-        if (!(r > 0.0f)) continue;
-        const int32_t o = st.owner(h);
-        if (o >= 0 && (o == player || !combat_->is_enemy(player, o))) continue;  // allied (0x39a230)
-        const Vec3 q = st.position(h);
-        const float dx = x - q.x, dy = y - q.y;
-        if (dx * dx + dy * dy < r * r) return false;
-    }
-    if (!fog_reinforce_point_ok(player, x, y)) return false;  // fogged for the player (force 1)
-    const Participant* part = nullptr;
-    for (const Participant& q : parts_)
-        if (q.galactic_id == key && q.owner == player && q.reserve && !q.deployed) {
-            part = &q;
-            break;
-        }
-    if (!part || !movement_) return false;
-    const auto ti = static_cast<objects::TypeIndex>(part->type);
-    if (ti >= types.size()) return false;
-    const mv::UnitDesc ud = mv::unit_desc_from_type(types, ti);
-    auto layer = static_cast<uint32_t>(types.get(ti, objects::tags::Space_Layer));
-    if (layer == 0) layer = 4u;
-    double sn = 0.0, cs = 1.0;
-    dmath::sincos(static_cast<double>(facing_deg) * (dmath::kPi / 180.0), sn, cs);
-    const mv::V2 to{x, y};
-    const mv::V2 from{x - sweep * static_cast<float>(cs), y - sweep * static_cast<float>(sn)};
-    const float now = static_cast<float>(frame_);
-    return movement_->space().query_segment(from, to, now, now + 115.0f, ud.radius, layer | 8u, tc::kNoObject, true, frame_) == 0;
+    const auto prevented = [&] {
+        return space_drop_prevented(mode.primary(), types.size(), player, x, y,
+                                    [&](objects::TypeIndex t) { return types.get(t, objects::tags::Reinforcement_Prevention_Radius); },
+                                    [&](int32_t a, int32_t b) { return combat_->is_enemy(a, b); });
+    };
+    const auto unoccupied = [&](const Participant& part) {
+        if (!movement_) return false;
+        const auto ti = static_cast<objects::TypeIndex>(part.type);
+        if (ti >= types.size()) return false;
+        const mv::UnitDesc ud = mv::unit_desc_from_type(types, ti);
+        auto layer = static_cast<uint32_t>(types.get(ti, objects::tags::Space_Layer));
+        if (layer == 0) layer = 4u;
+        double sn = 0.0, cs = 1.0;
+        dmath::sincos(static_cast<double>(facing_deg) * (dmath::kPi / 180.0), sn, cs);
+        const mv::V2 to{x, y};
+        const mv::V2 from{x - sweep * static_cast<float>(cs), y - sweep * static_cast<float>(sn)};
+        const float now = static_cast<float>(frame_);
+        return movement_->space().query_segment(from, to, now, now + 115.0f, ud.radius, layer | 8u, tc::kNoObject, true, frame_) == 0;
+    };
+    return drop.space_valid(mode.bounds(), prevented, [&] { return fog_reinforce_point_ok(player, x, y); }, unoccupied);
 }
 
 bool TacticalBattle::reinforce_point_ok(const TacticalMode& mode, int32_t player, objects::ObjectId galactic_id, float x,
@@ -576,7 +559,7 @@ cmd::RejectReason TacticalBattle::order_reinforce(TacticalMode& mode, uint8_t pl
     if (!std::isfinite(x) || !std::isfinite(y)) return R::InvalidPosition;
     for (uint32_t i = 0; i < parts_.size(); ++i) {
         Participant& p = parts_[i];
-        if (p.galactic_id != galactic_id || p.owner != static_cast<int32_t>(player) || !p.reserve || p.deployed) continue;
+        if (p.galactic_id != galactic_id || !p.available_to(player)) continue;
         // #1168: the one gate (owner, undeployed, switch, retreat, hold, room 0x2b03e0), every issuer and the HUD's read
         // #1174: a script drop (script_reinforce) has no gate: its room rule and spot were settled by the caller.
         if (!script)
@@ -649,7 +632,7 @@ cmd::RejectReason TacticalBattle::order_reinforce(TacticalMode& mode, uint8_t pl
                         // held in the timer fields until state 1 sets them (skirmish only: campaign landings are unchanged)
                         if (cfg_.skirmish) landing.timer_start = frame_;
                         drop_pos_.clear();
-                        p.deployed = true;
+                        (void)p.begin_deploy(false);
                         landings_.push_back(std::move(landing));
                         ++stats_.reinforcements;
                         return R::None;
@@ -726,7 +709,7 @@ std::vector<objects::ObjectHandle> TacticalBattle::script_spawn_from_pool(Tactic
     std::vector<objects::ObjectHandle> out;
     for (uint32_t i = 0; i < parts_.size(); ++i) {
         Participant& p = parts_[i];
-        if (p.owner != player || !p.reserve || p.deployed || p.type != static_cast<uint32_t>(type)) continue;
+        if (!p.available_to(player) || p.type != static_cast<uint32_t>(type)) continue;
         const tactical::Aabb& b = mode.bounds();
         const Vec3 save_anchor = anchor_[p.side];
         const uint32_t save_placed = placed_[p.side];
@@ -1396,10 +1379,6 @@ void TacticalBattle::landing_service(TacticalMode& mode, SimRng& rng) {
         l.anim_rate = fps / 30.0f * kLandingClipSpeed;
         (void)play_clip(mode, l.id, static_cast<uint8_t>(anim), 0.0f, kLandingClipSpeed, tick_.global_frame);
     };
-    const auto clip_passed = [&](const Landing& l, float fraction) {
-        if (l.anim_count == 0) return true;
-        return static_cast<float>(frame_ - l.anim_start) * l.anim_rate / static_cast<float>(l.anim_count) > fraction;
-    };
     constexpr int32_t kAnimLand = 0x2b, kAnimTakeoff = 0x2c;
     for (size_t li = 0; li < landings_.size(); ++li) {
         Landing& l = landings_[li];
@@ -1410,39 +1389,27 @@ void TacticalBattle::landing_service(TacticalMode& mode, SimRng& rng) {
             // [port: the record is sent with no units, so the status's in-flight count still reaches 0]. The members not
             // yet out are lost.
             if (l.timed && l.state != 3) unloaded(l);
-            l.units.clear();
-            l.state = 3;
-            l.remove_frame = 0;
+            l.finish(0);
             continue;
         }
         if (!l.timed) continue;
         const Participant& P = parts_[l.participant];
-        if (l.state == 4) {
-            // mcx4 tac2 (0x642ef0, MCX4_T10_RE_ANSWERS §19): a skirmish landing waits while now - attach < D, before the
-            // footprint test.
-            if (frame_ - l.timer_start < landing_clearance_delay(P.owner)) continue;
-            bool blocked = false;
+        const auto blocked = [&] {
             const DropBox mine = footprint(l);
-            for (size_t o = 0; o < landings_.size() && !blocked; ++o)
-                if (o != li && (landings_[o].state == 1 || landings_[o].state == 2) && store.alive(landings_[o].h))
-                    blocked = drop_boxes_overlap(mine, footprint(landings_[o]));
-            if (blocked) continue;
-            l.state = 1;  // 0x642c70: shown, landing dust [port: no particle]
-            start_clip(l, kAnimLand);  // [port] the attach's play, rewound while blocked: it runs from the clearance
-        }
-        if (l.state == 1 && clip_passed(l, 0.98f)) {  // the Land clip passes 98 %
-            l.state = 2;
-            l.timer_start = frame_;
-            l.timer_len = landing_step_frames(P.owner);
-        }
-        if (l.state != 2 || frame_ < l.timer_start + l.timer_len) continue;
+            for (size_t o = 0; o < landings_.size(); ++o)
+                if (o != li && (landings_[o].state == 1 || landings_[o].state == 2) && store.alive(landings_[o].h) &&
+                    drop_boxes_overlap(mine, footprint(landings_[o])))
+                    return true;
+            return false;
+        };
+        if (!l.unload_due(frame_, [&] { return landing_clearance_delay(P.owner); }, blocked,
+                          [&] { start_clip(l, kAnimLand); }, [&] { return landing_step_frames(P.owner); }))
+            continue;
         const std::vector<uint32_t> members = spawn_types(P);
         const auto n = static_cast<uint32_t>(members.size());
         if (l.unloaded >= n) {  // 0x6438a0: finish
             unloaded(l);
-            l.units.clear();  // unlocked
-            l.state = 3;
-            l.remove_frame = frame_;
+            l.finish(frame_);
             start_clip(l, kAnimTakeoff);  // 0x644330 plays Takeoff at 1.15; removed past 98 %
             continue;
         }
@@ -1510,7 +1477,7 @@ void TacticalBattle::landing_service(TacticalMode& mode, SimRng& rng) {
     size_t w = 0;
     for (size_t i = 0; i < landings_.size(); ++i) {
         const Landing& l = landings_[i];
-        if (l.state == 3 && frame_ >= l.remove_frame && (!l.timed || !store.alive(l.h) || clip_passed(l, 0.98f))) {
+        if (l.state == 3 && frame_ >= l.remove_frame && (!l.timed || !store.alive(l.h) || l.clip_passed(frame_))) {
             if (store.alive(landings_[i].h)) mode.destroy(landings_[i].h);
             continue;
         }
@@ -1636,43 +1603,25 @@ bool TacticalBattle::land_drop_valid(const TacticalMode& mode, int32_t player, o
                                      bool use_reinforcement_points) const {
     if (space_ || !movement_) return true;  // land only
     if (!std::isfinite(x) || !std::isfinite(y)) return false;
-    const Participant* part = nullptr;
-    for (const Participant& q : parts_)
-        if (q.galactic_id == key && q.owner == player && q.reserve && !q.deployed) {
-            part = &q;
-            break;
-        }
+    const ReinforcementDrop drop{parts_, player, key, x, y};
+    const Participant* part = drop.reserve();
     if (!part) return false;
     const float yaw = drop_yaw(part->side);
     const LandDropLayout lay = land_drop_layout(land_drop_shape(part->type), x, y, yaw);
-    if (!lay.ok) return false;
     const objects::GameObjectTypes& types = catalog_->types();
     const objects::ObjectStore& st = mode.primary();
     const mv::PassabilityGrid& grid = movement_->grid();
     float mn[2], mx[2];
     const bool box = map_.playable_box(mn, mx);
     // 1-2. passable for the member's movement class (inside the playable box [port]); not fogged for the player.
-    for (const LandDropSlot& s : lay.slots) {
-        if (box && (s.x < mn[0] || s.x > mx[0] || s.y < mn[1] || s.y > mx[1])) return false;
-        if (s.type >= types.size()) return false;
+    const auto clear = [&](const LandDropSlot& s) {
         const mv::UnitDesc md = mv::unit_desc_from_type(types, s.type);
-        if (!grid.passable_world({s.x, s.y}, movement_->classes().mask(md.movement_class))) return false;
-        if (fog_point_fogged(player, s.x, s.y, true)) return false;
-    }
-    // 3. footprints: the formation box (broad phase), then each slot's own box against each blocking object's box.
-    const DropBox formation{x, y, lay.half_x, lay.half_y, yaw};
-    const std::vector<LandDropRadiusObject> radius = land_drop_radius_objects(st, player);  // 4. radius inputs
-    for (const objects::ObjectHandle h : st.all_objects()) {  // GOM order
-        DropBox xb;
-        if (!land_drop_blocker(st, h, human, xb)) continue;
-        if (!drop_boxes_overlap(formation, xb)) continue;
-        for (const LandDropSlot& s : lay.slots)
-            if (drop_boxes_overlap(DropBox{s.x, s.y, s.hx, s.hy, s.yaw_deg}, xb)) return false;  // footprint taken
-    }
-    // 4. reinforcement radii (check-radius: AI and human drops are not forced).
-    for (const LandDropSlot& s : lay.slots)
-        if (!land_drop_radius_ok(s.x, s.y, radius, use_reinforcement_points)) return false;
-    return true;
+        return grid.passable_world({s.x, s.y}, movement_->classes().mask(md.movement_class)) &&
+               !fog_point_fogged(player, s.x, s.y, true);
+    };
+    if (!land_slots_valid(lay, box, mn, mx, types.size(), clear)) return false;
+    return drop.land_clear(lay, yaw, st.all_objects(), land_drop_radius_objects(st, player), use_reinforcement_points,
+                           [&](objects::ObjectHandle h, DropBox& box_out) { return land_drop_blocker(st, h, human, box_out); });
 }
 
 bool TacticalBattle::land_drop_blocker(const objects::ObjectStore& st, objects::ObjectHandle h, bool human, DropBox& xb) const {
