@@ -30,7 +30,7 @@ struct TacticalBattleTestAccess {
         if (i < b.contained_.size()) b.contents_host_died(b.contained_[i].flagship, b.contained_[i].at, b.contained_[i].face);
     }
     // #491: the land formation records, mutable (a test puts a block flag no port writer sets, 0x40).
-    static std::vector<LandFormationRecord>& land_formations(TacticalBattle& b) { return b.lformations_; }
+    static std::vector<LandFormationRecord>& land_formations(TacticalBattle& b) { return b.land_formations_.records; }
     // #44 t01: a unit's DEPLOY_TROOPERS attachment (the walker and the bone index; kNoObjectId / -1 when free). False for
     // an unknown unit.
     static bool attachment(TacticalBattle& b, objects::ObjectId id, objects::ObjectId& to, int32_t& bone) {

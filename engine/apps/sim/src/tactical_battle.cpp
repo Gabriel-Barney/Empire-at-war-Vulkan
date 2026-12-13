@@ -2441,9 +2441,7 @@ void TacticalBattle::attack_block_service(TacticalMode& mode, SimRng& rng) {
             const auto it = bi(mover);
             if (it != attack_blocks_.end() && it->mover == mover) attack_blocks_.erase(it);
             ++stats_.attack_unseen_drops;
-            const auto lr = std::lower_bound(lformations_.begin(), lformations_.end(), mover,
-                                             [](const LandFormationRecord& x, objects::ObjectId m) { return x.mover < m; });
-            if (lr != lformations_.end() && lr->mover == mover) {
+            if (LandFormationRecord* lr = land_formations_.find(mover)) {
                 d.flags = lr->flags();
                 lr->wait = false;  // #510: Set_Move plans the new stack (state 0); a state-6 wait ends
                 // #488: Set_Move(F, {kind 1 at L, flags kept}, clear) - the stack becomes that one position block

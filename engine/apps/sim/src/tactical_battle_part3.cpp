@@ -2097,9 +2097,9 @@ void TacticalBattle::hash(StateHasher& h) const {
     if (fleet_state_.groups.used()) fleet_state_.groups.hash(h);  // [port] fleet groups (absent until a group was made; never with the switch off)
     s4_hash(h);                       // S4: garrisons / capture points (absent while none exist)
     if (bt_.used) bt_hash(h);         // battle host: pad units, HIJACK reserves, lead object, attrition (absent until used)
-    if (!fformations_.empty()) {      // fighter formations (absent while none)
-        h.u32(static_cast<uint32_t>(fformations_.size()));
-        for (const FighterFormationRecord& r : fformations_) {
+    if (!fighters_.records.empty()) {      // fighter formations (absent while none)
+        h.u32(static_cast<uint32_t>(fighters_.records.size()));
+        for (const FighterFormationRecord& r : fighters_.records) {
             h.i32(r.key);
             h.u8(r.flags);
             h.f32(r.goal.x);
@@ -2108,10 +2108,10 @@ void TacticalBattle::hash(StateHasher& h) const {
             h.i32(r.goal_object);  // the auto blocks are hashed with the movement formation
         }
     }
-    if (!lformations_.empty()) {  // land formation records (absent while none: space and older land states as before)
+    if (!land_formations_.records.empty()) {  // land formation records (absent while none: space and older land states as before)
         h.u8(0x4C);
-        h.u32(static_cast<uint32_t>(lformations_.size()));
-        for (const LandFormationRecord& r : lformations_) {
+        h.u32(static_cast<uint32_t>(land_formations_.records.size()));
+        for (const LandFormationRecord& r : land_formations_.records) {
             h.i32(r.mover);
             h.u8(r.flags());  // #488: the same bytes as before the stack (blocks[0] and the auto block on top)
             h.f32(r.goal().x);

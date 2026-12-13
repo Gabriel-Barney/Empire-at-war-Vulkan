@@ -35,7 +35,7 @@ bool TacticalBattle::fighter_goal_live(objects::ObjectId key, const objects::Obj
 }
 
 std::array<float, 4> TacticalBattle::chase_ranges(uint32_t ty) const {
-    if (ty < fchase_have_.size() && fchase_have_[ty]) return fchase_cache_[ty];
+    if (const auto* cached = fighters_.ranges(ty)) return *cached;
     const objects::GameObjectTypes& types = catalog_->types();
     if (ty >= types.size()) return {};
     const auto ti = static_cast<objects::TypeIndex>(ty);
@@ -45,13 +45,7 @@ std::array<float, 4> TacticalBattle::chase_ranges(uint32_t ty) const {
 
 void TacticalBattle::chase_ranges_fill(uint32_t ty) {
     const objects::GameObjectTypes& types = catalog_->types();
-    if (fchase_have_.size() != types.size()) {
-        fchase_have_.assign(types.size(), 0);
-        fchase_cache_.assign(types.size(), {});
-    }
-    if (ty >= types.size() || fchase_have_[ty]) return;
-    fchase_cache_[ty] = chase_ranges(ty);
-    fchase_have_[ty] = 1;
+    fighters_.fill_ranges(ty, types.size(), [this, ty] { return chase_ranges(ty); });
 }
 
 FighterChaseInputs TacticalBattle::chase_inputs(const ChaseOrder& o) const {

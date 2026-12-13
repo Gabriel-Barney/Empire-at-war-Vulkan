@@ -1697,7 +1697,7 @@ bool TacticalBattle::setup_drop_clear(const TacticalMode& mode, objects::ObjectI
 std::vector<TacticalBattle::QueuedOrder> TacticalBattle::queued_orders(objects::ObjectId unit) const {
     std::vector<QueuedOrder> out;
     // #489: the waypoints below the running block of the unit's land formation stack (player waypoints, run order)
-    if (!space_ && !lformations_.empty())
+    if (!space_ && !land_formations_.all().empty())
         if (const LandFormationRecord* r = land_formation(attack_mover(unit))) {
             const size_t run = r->running_end();
             for (size_t i = run > 0 ? run - 1 : 0; i-- > 0;) {
@@ -2364,7 +2364,7 @@ void TacticalBattle::feed_attack_targets(const objects::ObjectStore& store) {
     if (space_ && movement_) {
         // the chase ranges of each fighter formation's type, filled serially before the combat tick, so the
         // parallel scan (fighter_scan_range) reads the cache instead of the tag lookups (the same values either way).
-        for (const FighterFormationRecord& r : fformations_) {
+        for (const FighterFormationRecord& r : fighters_.records) {
             const mv::FighterSquad* sq = fighter_squad_c(r.key);
             const Unit* leader = unit_by_id(sq && !sq->members.empty() ? sq->members.front() : r.key);
             if (leader) chase_ranges_fill(fighter_chase_type(*leader, sq != nullptr));
@@ -2435,7 +2435,7 @@ void TacticalBattle::fighter_sync() {
         movement_->set_fighter_squad(d);
     }
     // a formation goes with its squadron (or fighter).
-    std::erase_if(fformations_, [this](const FighterFormationRecord& r) {
+    std::erase_if(fighters_.records, [this](const FighterFormationRecord& r) {
         if (movement_->fighter_squad(r.key)) return false;
         const Unit* x = unit_by_id(r.key);
         return !x || !x->alive || x->retreated || !movement_->has_unit(x->id);
@@ -2447,7 +2447,7 @@ void TacticalBattle::fighter_sync() {
     // record follows the formation's CURRENT block that is not an auto block (fighter_order_view: the order's own block -
     // e.g. the guard while it is on top - keeps the order's values; a queued waypoint takes over once it is popped), not
     // blocks[0]. A dead object still in the movement layer drops the record's object.
-    for (FighterFormationRecord& r : fformations_) {
+    for (FighterFormationRecord& r : fighters_.records) {
         if (movement_->fighter_formation(r.key)) {  // the record = the view (unchanged while the order's block is current)
             const FighterOrderView v = fighter_order_view(r);
             r.flags = v.flags;
@@ -2593,13 +2593,7 @@ uint8_t fighter_chase_test(const FighterChaseInputs& in) {
 }
 
 const FighterFormationRecord* TacticalBattle::fighter_formation(objects::ObjectId key) const {
-    const auto it = std::lower_bound(fformations_.begin(), fformations_.end(), key,
-                                     [](const FighterFormationRecord& r, objects::ObjectId k) { return r.key < k; });
-    return it != fformations_.end() && it->key == key ? &*it : nullptr;
-}
-
-FighterFormationRecord* TacticalBattle::fighter_formation_mut(objects::ObjectId key) {
-    return const_cast<FighterFormationRecord*>(std::as_const(*this).fighter_formation(key));
+    return fighters_.find(key);
 }
 
 objects::ObjectId TacticalBattle::fighter_key(const Unit& u) const {
@@ -2617,18 +2611,8 @@ void TacticalBattle::fighter_order(std::span<const objects::ObjectId> ids, uint8
     for (const objects::ObjectId id : ids) {
         const Unit* u = unit_by_id(id);
         if (!u || !u->alive || u->retreated || !movement_->has_unit(id) || movement_->view(id).locomotor != mv::LocomotorKind::Fighter) continue;
-        const objects::ObjectId key = fighter_key(*u);
-        FighterFormationRecord* r = fighter_formation_mut(key);
-        if (!r) {
-            const auto it = std::lower_bound(fformations_.begin(), fformations_.end(), key,
-                                             [](const FighterFormationRecord& a, objects::ObjectId k) { return a.key < k; });
-            FighterFormationRecord nr;
-            nr.key = key;
-            r = &*fformations_.insert(it, std::move(nr));
-        }
-        r->flags = static_cast<uint8_t>(flags & (mv::kMoveFlagAttackMove | mv::kMoveFlagGuardMove));
-        r->goal = goal;
-        r->goal_object = goal_object;
+        const auto order_flags = static_cast<uint8_t>(flags & (mv::kMoveFlagAttackMove | mv::kMoveFlagGuardMove));
+        fighters_.replace({fighter_key(*u), order_flags, goal, goal_object});
     }
 }
 
@@ -2638,10 +2622,7 @@ void TacticalBattle::fighter_order_clear(std::span<const objects::ObjectId> ids)
         return;
     }
     for (const objects::ObjectId id : ids)
-        if (const Unit* u = unit_by_id(id)) {
-            const objects::ObjectId key = fighter_key(*u);
-            std::erase_if(fformations_, [key](const FighterFormationRecord& r) { return r.key == key; });
-        }
+        if (const Unit* u = unit_by_id(id)) fighters_.erase(fighter_key(*u));
 }
 
 // §4.9 step 2 (Service_Space -> Auto_Engage, LocomotorCommon 0x42d0f0 on the container's pack). t = the squadron's
@@ -2654,7 +2635,7 @@ void TacticalBattle::fighter_order_clear(std::span<const objects::ObjectId> ids)
 // 0x41fd30 with its pre-pop: it replaces an earlier auto block, never a guard); the movement layer pops it when the leash
 // (0x4165f0) fails or its object is hidden, so the auto blocks are read back from there (fighter_pushed).
 objects::ObjectId TacticalBattle::fighter_push(const Unit& leader, objects::ObjectId key, const objects::ObjectStore& store) {
-    FighterFormationRecord* r = fighter_formation_mut(key);
+    FighterFormationRecord* r = fighters_.find(key);
     if (!r) return objects::kNoObjectId;
     const int32_t me = store.owner(leader.h);
     const auto hostile = [&](objects::ObjectId k) {

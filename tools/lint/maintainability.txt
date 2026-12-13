@@ -11,14 +11,14 @@ lines engine/apps/game/src/game_audio_host.cpp 2036
 lines engine/apps/game/src/game_session.cpp 1701
 lines engine/apps/headless/main.cpp 1515
 lines engine/apps/headless/skirmish_run.cpp 1603
-lines engine/apps/sim/include/alamo/sim/tactical_battle.hpp 3133
+lines engine/apps/sim/include/alamo/sim/tactical_battle.hpp 3129
 lines engine/apps/sim/src/battle_ai.cpp 3225
 lines engine/apps/sim/src/battle_catalog.cpp 1665
 lines engine/apps/sim/src/campaign_battles.cpp 2144
 lines engine/apps/sim/src/story_session.cpp 3656
-lines engine/apps/sim/src/tactical_battle.cpp 2469
+lines engine/apps/sim/src/tactical_battle.cpp 2467
 lines engine/apps/sim/src/tactical_battle_bt.cpp 3363
-lines engine/apps/sim/src/tactical_battle_part2.cpp 2735
+lines engine/apps/sim/src/tactical_battle_part2.cpp 2716
 lines engine/apps/sim/src/tactical_battle_part3.cpp 2208
 lines engine/galactic/include/alamo/galactic/campaign.hpp 1778
 lines engine/galactic/src/campaign.cpp 2816
@@ -57,6 +57,6 @@ members MovementSystem 57
 members StoryModel 28
 members StorySession 57
 members TacticalAiWorld::Impl 70
-members TacticalBattle 136
+members TacticalBattle 134
 members ai::PlayerAi 14
 members tactical::PlayerAi 27
