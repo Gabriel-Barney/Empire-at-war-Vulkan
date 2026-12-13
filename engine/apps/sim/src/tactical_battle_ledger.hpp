@@ -123,7 +123,7 @@
     REBUILT(order_replaced_listeners_, "host callback, registered again on a rebuild") \
     REBUILT(formation_leave_, "#539: host callback, set again by the battle AI on a rebuild") \
     REBUILT(next_listener_token_, "host callback, registered again on a rebuild") \
-    DERIVED(pad_build_sfx_, "scratch inside one call or tick") \
+    DERIVED(pads_.build_sfx, "scratch inside one call or tick") \
     SAVED(garrison_, part, hashed) \
     SAVED(capture_.points, part, hashed) \
     SAVED(capture_.cash, part, hashed) \
@@ -164,41 +164,41 @@
     REBUILT(fog_state_.hide_beh, "made by setup() from the battle inputs, the same on a rebuild") \
     REBUILT(fog_state_.team_beh, "made by setup() from the battle inputs, the same on a rebuild") \
     DERIVED(force_disable_range_, "per-type cache (filled from type data on first use)") \
-    SAVED(l1_sw_, part, hashed) \
-    SAVED(l1_desc_cache_, state, "unhashed: a lookup cache (type -> descriptor index), its answers follow from the tables") \
-    SAVED(l1_jumps_, part, hashed) \
-    SAVED(l1_engines_, part, hashed) \
-    SAVED(l1_fields_, part, "unhashed: follow-up candidate (#797): the space field index (nebula / ion storm / asteroid areas)") \
-    REBUILT(l1_k_, "set by the host that starts the battle, the same on a rebuild") \
-    SAVED(l1_in_asteroid_, state, hashed) \
+    SAVED(l1_.weapons, part, hashed) \
+    SAVED(l1_.desc_cache, state, "unhashed: a lookup cache (type -> descriptor index), its answers follow from the tables") \
+    SAVED(l1_.jumps, part, hashed) \
+    SAVED(l1_.engines, part, hashed) \
+    SAVED(l1_.fields, part, "unhashed: follow-up candidate (#797): the space field index (nebula / ion storm / asteroid areas)") \
+    REBUILT(l1_.constants, "set by the host that starts the battle, the same on a rebuild") \
+    SAVED(l1_.in_asteroid, state, hashed) \
     DERIVED(oi_crush_, "scratch inside one call or tick") \
     DERIVED(clash_.hits, "scratch inside one call or tick") \
     SAVED(clash_.manager, part, hashed) \
     REBUILT(clash_.data, "set by the host that starts the battle, the same on a rebuild") \
-    SAVED(l1_weather_, part, hashed) \
-    REBUILT(l1_weather_data_, "set by the host that starts the battle, the same on a rebuild") \
-    SAVED(l1_weather_started_, state, "unhashed: follow-up candidate (#797): weather started flag") \
-    DERIVED(l1_weather_env_, "read_part: the environment of the loaded battle (cu8g t03)") \
-    REBUILT(env_index_, "read_part: the start environment of the map (cu8g t02 [port])") \
-    REBUILT(env_saved_, "read_part: not remembered across a load (ui2 t08)") \
+    SAVED(weather_.system, part, hashed) \
+    REBUILT(weather_.data, "set by the host that starts the battle, the same on a rebuild") \
+    SAVED(weather_.started, state, "unhashed: follow-up candidate (#797): weather started flag") \
+    DERIVED(weather_.bound, "read_part: the environment of the loaded battle (cu8g t03)") \
+    REBUILT(weather_.index, "read_part: the start environment of the map (cu8g t02 [port])") \
+    REBUILT(weather_.saved, "read_part: not remembered across a load (ui2 t08)") \
     SAVED(fog_state_.weather_dirty, state, "unhashed: follow-up candidate (#797): a weather FowDirty event not yet seen by fog_service") \
-    SAVED(l1_trackers_, state, "unhashed: follow-up candidate (#797): DAMAGE_TRACKING records") \
-    SAVED(l1_final_blow_, state, "unhashed: follow-up candidate (#797): DAMAGE_TRACKING final blows") \
-    REBUILT(l1_factions_, "set by the host that starts the battle, the same on a rebuild") \
-    SAVED(l1_bombard_, state, hashed) \
-    SAVED(l1_runs_, state, hashed) \
-    REBUILT(l1_extra_projectiles_, "made by setup() from the battle inputs, the same on a rebuild") \
-    REBUILT(l1_retreat_increments_, "set by the host that starts the battle, the same on a rebuild") \
-    REBUILT(l1_flight_increments_, "set by the host that starts the battle, the same on a rebuild") \
-    REBUILT(l1_mode_, "the battle mode pointer, set again by setup / the first tick") \
-    SAVED(l1_used_, state, hashed) \
-    SAVED(l1_planet_destroyed_, state, hashed) \
-    SAVED(l1_tsw_story_winner_, state, hashed) \
-    SAVED(l1_tsw_debris_, state, hashed) \
-    SAVED(pad_levels_, state, "unhashed: follow-up candidate (#797): build pad levels") \
-    SAVED(pads_, state, hashed) \
-    SAVED(pads_used_, state, hashed) \
-    REBUILT(pads_mode_, "the battle mode pointer, set again by setup / the first tick") \
+    SAVED(l1_.trackers, state, "unhashed: follow-up candidate (#797): DAMAGE_TRACKING records") \
+    SAVED(l1_.final_blow, state, "unhashed: follow-up candidate (#797): DAMAGE_TRACKING final blows") \
+    REBUILT(l1_.factions, "set by the host that starts the battle, the same on a rebuild") \
+    SAVED(l1_.bombard, state, hashed) \
+    SAVED(l1_.runs, state, hashed) \
+    REBUILT(l1_.extra_projectiles, "made by setup() from the battle inputs, the same on a rebuild") \
+    REBUILT(l1_.retreat_increments, "set by the host that starts the battle, the same on a rebuild") \
+    REBUILT(l1_.flight_increments, "set by the host that starts the battle, the same on a rebuild") \
+    REBUILT(l1_.mode, "the battle mode pointer, set again by setup / the first tick") \
+    SAVED(l1_.used, state, hashed) \
+    SAVED(l1_.planet_destroyed, state, hashed) \
+    SAVED(l1_.tsw_story_winner, state, hashed) \
+    SAVED(l1_.tsw_debris, state, hashed) \
+    SAVED(pads_.levels, state, "unhashed: follow-up candidate (#797): build pad levels") \
+    SAVED(pads_.states, state, hashed) \
+    SAVED(pads_.used, state, hashed) \
+    REBUILT(pads_.mode, "the battle mode pointer, set again by setup / the first tick") \
     DERIVED(vr_cache_, "per-type cache (filled from type data on first use)") \
     SAVED(map_hints_, state, "unhashed: follow-up candidate (#797): map AI hints (the battle AI reads them)") \
     SAVED(map_marker_names_, state, "unhashed: follow-up candidate (#797): map marker names")     SAVED(map_poses_, state, "unhashed: presentation only (#335): map placement tilts (drawn by render) and 0x2B values") \
@@ -211,9 +211,9 @@
     SAVED(bt_markers_, state, "unhashed: follow-up candidate (#797): owned MARKER objects") \
     REBUILT(bt_players_, "made by setup() from the battle inputs, the same on a rebuild") \
     DERIVED(map_unit_ai_stamps_, "#414: scratch of the map load (UNIT_AI vf7 Attach stamps), consumed by BattleAi::fill and cleared by read_part(State)") \
-    REBUILT(pad_records_, "set by the host that starts the battle, the same on a rebuild; relinked in the load finalize step") \
-    REBUILT(pad_restore_, "set by the host: on for a new battle, off for a rebuild; read only by setup()") \
-    REBUILT(pad_start_types_, "#916: setup() takes it from the planet's records; a rebuild gets the saved battle's list from the host (battles chunk v6)") \
+    REBUILT(pads_.records, "set by the host that starts the battle, the same on a rebuild; relinked in the load finalize step") \
+    REBUILT(pads_.restore, "set by the host: on for a new battle, off for a rebuild; read only by setup()") \
+    REBUILT(pads_.start_types, "#916: setup() takes it from the planet's records; a rebuild gets the saved battle's list from the host (battles chunk v6)") \
     DERIVED(map_preplaced_, "#334 t03: scratch of the map load, consumed and cleared by setup's bt_pad_restore") \
     DERIVED(economy_.income, "per-type cache (filled from type data on first use)") \
     DERIVED(economy_.frame_income, "#725: this frame's income-stream pay per player, zeroed and refilled by sk_income every frame") \

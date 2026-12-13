@@ -145,17 +145,17 @@ std::vector<TacticalBattle::L1Faction> load_l1_factions(const galactic::Galactic
 void TacticalBattle::l1_add_strike_projectiles() {
     if (space_) return;
     const objects::GameObjectTypes& types = catalog_->types();
-    for (const L1Faction& f : l1_factions_)
+    for (const L1Faction& f : l1_.factions)
         for (const std::string& name : f.bombard_projectiles) {
             const objects::TypeIndex t = types.resolve_name(name);
             if (t == objects::kNone || l1_projectile_of_type(static_cast<int32_t>(t)) >= 0) continue;
             const int32_t idx = catalog_->extend_projectile(*tables_build_, static_cast<uint32_t>(t));
-            if (idx >= 0) l1_extra_projectiles_.emplace_back(static_cast<int32_t>(t), idx);
+            if (idx >= 0) l1_.extra_projectiles.emplace_back(static_cast<int32_t>(t), idx);
         }
 }
 
 int32_t TacticalBattle::l1_projectile_of_type(int32_t type) const {
-    for (const auto& [t, p] : l1_extra_projectiles_)
+    for (const auto& [t, p] : l1_.extra_projectiles)
         if (t == type) return p;
     if (type < 0) return -1;
     const std::string_view name = catalog_->types().name(static_cast<objects::TypeIndex>(type));
@@ -168,8 +168,8 @@ int32_t TacticalBattle::l1_projectile_of_type(int32_t type) const {
 
 void TacticalBattle::l1_strikes_setup(TacticalMode& mode) {
     (void)mode;
-    l1_bombard_.clear();
-    l1_runs_.clear();
+    l1_.bombard.clear();
+    l1_.runs.clear();
     if (space_) return;
     const uint32_t fps = 30;
     if (cfg_.skirmish) {
@@ -181,20 +181,20 @@ void TacticalBattle::l1_strikes_setup(TacticalMode& mode) {
         const auto& players = galaxy_->players();
         for (size_t p = 0; p < players.size(); ++p) {
             const uint32_t fi = players[p].faction;
-            if (fi >= l1_factions_.size() || !l1_factions_[fi].playable || l1_factions_[fi].skirmish_land_bomber.empty()) continue;
-            const objects::TypeIndex bt = types.resolve_name(l1_factions_[fi].skirmish_land_bomber);
+            if (fi >= l1_.factions.size() || !l1_.factions[fi].playable || l1_.factions[fi].skirmish_land_bomber.empty()) continue;
+            const objects::TypeIndex bt = types.resolve_name(l1_.factions[fi].skirmish_land_bomber);
             if (bt == objects::kNone || bt >= types.size()) continue;
             L1BombingRun r;
             r.player = static_cast<int32_t>(p);
             r.enabled = true;
             r.available = true;
             r.bomber_type = static_cast<int32_t>(bt);
-            r.interval = static_cast<uint32_t>(frames_trunc(static_cast<float>(fps) * l1_k_.max_bombing_run_interval));
+            r.interval = static_cast<uint32_t>(frames_trunc(static_cast<float>(fps) * l1_.constants.max_bombing_run_interval));
             r.ready = frame_ + r.interval;
             r.last_start = 0xFFFFFFFFu;
-            l1_runs_.push_back(r);
+            l1_.runs.push_back(r);
         }
-        if (!l1_runs_.empty()) l1_used_ = true;
+        if (!l1_.runs.empty()) l1_.used = true;
         return;
     }
     const int32_t player = req_.info.attacker;  // battle record [1] [M]
@@ -217,8 +217,8 @@ void TacticalBattle::l1_strikes_setup(TacticalMode& mode) {
         }
     }
     // Orbital bombardment (0x5284b0): a required-ship type in orbit (ship count irrelevant).
-    if (faction < l1_factions_.size()) {
-        const L1Faction& f = l1_factions_[faction];
+    if (faction < l1_.factions.size()) {
+        const L1Faction& f = l1_.factions[faction];
         bool any = false;
         for (const uint32_t t : orbit_types)
             for (const std::string& s : f.bombard_ships) any = any || ascii_iequals(types.name(t), s);
@@ -228,10 +228,10 @@ void TacticalBattle::l1_strikes_setup(TacticalMode& mode) {
             r.faction = faction;
             r.enabled = true;
             r.timer_only = false;
-            r.interval = static_cast<uint32_t>(frames_trunc(static_cast<float>(fps) * l1_k_.min_bombard_interval));
+            r.interval = static_cast<uint32_t>(frames_trunc(static_cast<float>(fps) * l1_.constants.min_bombard_interval));
             r.ready = frame_ + r.interval;
             r.start = frame_;
-            l1_bombard_.push_back(r);
+            l1_.bombard.push_back(r);
         }
     }
     // Bombing run (0x493d50): Ship_Class 1 bombers in orbit; n = max(count, 3); r = (n/3 - 1) x reduction %;
@@ -246,28 +246,28 @@ void TacticalBattle::l1_strikes_setup(TacticalMode& mode) {
         }
     if (bombers > 0 && bomber_type >= 0) {
         const float n = static_cast<float>(std::max(bombers, 3));
-        const float red = (n / 3.0f - 1.0f) * static_cast<float>(l1_k_.bombing_run_reduction_per_squadron) / 100.0f;  // [M] percent
+        const float red = (n / 3.0f - 1.0f) * static_cast<float>(l1_.constants.bombing_run_reduction_per_squadron) / 100.0f;  // [M] percent
         const float fct = std::max(0.0f, 0.0f + 1.0f - red);
-        const uint32_t base = static_cast<uint32_t>(frames_trunc(static_cast<float>(fps) * l1_k_.max_bombing_run_interval));
+        const uint32_t base = static_cast<uint32_t>(frames_trunc(static_cast<float>(fps) * l1_.constants.max_bombing_run_interval));
         L1BombingRun r;
         r.player = player;
         r.enabled = true;
         r.bomber_type = bomber_type;
-        r.interval = std::max(static_cast<uint32_t>(frames_trunc(static_cast<float>(fps) * l1_k_.min_bombing_run_interval)),
+        r.interval = std::max(static_cast<uint32_t>(frames_trunc(static_cast<float>(fps) * l1_.constants.min_bombing_run_interval)),
                               static_cast<uint32_t>(static_cast<float>(base) * fct));
         r.ready = frame_ + r.interval;
         r.last_start = frame_;
-        l1_runs_.push_back(r);
+        l1_.runs.push_back(r);
     }
-    if (!l1_bombard_.empty() || !l1_runs_.empty()) l1_used_ = true;
+    if (!l1_.bombard.empty() || !l1_.runs.empty()) l1_.used = true;
 }
 
 // ---- validity ----
 
 bool TacticalBattle::l1_base_shield_covers(Vec3 p) const {
-    if (!l1_mode_) return false;
+    if (!l1_.mode) return false;
     static const objects::BehaviorTypeId kBaseShield = objects::behavior_type_id("BASE_SHIELD");
-    const objects::ObjectStore& st = l1_mode_->primary();
+    const objects::ObjectStore& st = l1_.mode->primary();
     for (const objects::ObjectHandle h : st.all_objects()) {
         if (!st.active(h) || kBaseShield == objects::kNoBehavior || !st.has_behavior(h, kBaseShield)) continue;
         // the shield must be on (combat's BASE_SHIELD state machine; TRU1_A_RE_ANSWERS A1)
@@ -286,8 +286,8 @@ bool TacticalBattle::bombardment_target_valid(int32_t player, Vec3 target) const
 }
 
 bool TacticalBattle::bombing_run_target_valid(int32_t player, Vec3 target) const {
-    if (!bombardment_target_valid(player, target) || !l1_mode_) return false;
-    const objects::ObjectStore& st = l1_mode_->primary();
+    if (!bombardment_target_valid(player, target) || !l1_.mode) return false;
+    const objects::ObjectStore& st = l1_.mode->primary();
     for (const objects::ObjectHandle h : st.all_objects()) {  // Bombing_Run_Prevention_Radius of objects not the player's
         if (!st.active(h) || st.owner(h) == player) continue;
         const float r = catalog_->types().get(st.type(h), objects::tags::Bombing_Run_Prevention_Radius);  // float field
@@ -315,7 +315,7 @@ bool TacticalBattle::player_gate_allows(int32_t player, tactical::abilities::Pla
 bool TacticalBattle::bombardment_available(int32_t player) const {
     // [port] the service's list gate (0x52a110) is also applied here, so a Lua disable takes effect at once. the
     // record's `disabled` byte mirrors the Lua entry (kept for older saves, which have no list entry).
-    for (const L1Bombard& r : l1_bombard_)
+    for (const L1Bombard& r : l1_.bombard)
         if (r.player == player)
             return r.enabled && r.available && !r.in_progress && !r.disabled &&
                    player_gate_allows(player, tactical::abilities::PlayerGate::Bombardment);
@@ -323,19 +323,12 @@ bool TacticalBattle::bombardment_available(int32_t player) const {
 }
 
 bool TacticalBattle::l1_strike_skirmish_gate() const {
-    return !cfg_.skirmish || (cfg_.skirmish_options.set ? cfg_.skirmish_options.super_weapons : l1_k_.skirmish_superweapons);
-}
-
-const TacticalBattle::L1Bombard* TacticalBattle::l1_bombard_of(int32_t player) const {
-    for (const L1Bombard& r : l1_bombard_)
-        if (r.player == player) return &r;
-    return nullptr;
+    return !cfg_.skirmish || (cfg_.skirmish_options.set ? cfg_.skirmish_options.super_weapons : l1_.constants.skirmish_superweapons);
 }
 
 bool TacticalBattle::bombardment_shown(int32_t player) const {
     if (space_ || !l1_strike_skirmish_gate()) return false;
-    const L1Bombard* r = l1_bombard_of(player);
-    return r && r->enabled;
+    return l1_.enabled_bombardment(player) != nullptr;
 }
 
 // #717 0x5294d0 [H]: the pb_switch_recharge bar, 0..1. No record or not enabled: 0; a record the service gates (not
@@ -343,8 +336,8 @@ bool TacticalBattle::bombardment_shown(int32_t player) const {
 // and E the ready frame (idle) or now + interval (in progress): 1 once now >= E, 0 when E <= S or now <= S.
 // [M] the original also returns 1 in the game modes 0x28af80 / 0x28b060 name, not ported (as bombing_run_cooldown_fraction).
 float TacticalBattle::bombardment_recharge(int32_t player) const {
-    const L1Bombard* r = l1_bombard_of(player);
-    if (!r || !r->enabled) return 0.0f;
+    const L1Bombard* r = l1_.enabled_bombardment(player);
+    if (!r) return 0.0f;
     if (!r->timer_only && !player_gate_allows(player, tactical::abilities::PlayerGate::Bombardment)) return 0.0f;
     if (r->available && !r->in_progress) return 1.0f;
     const int64_t now = static_cast<int64_t>(frame_), start = static_cast<int64_t>(r->start);
@@ -355,9 +348,9 @@ float TacticalBattle::bombardment_recharge(int32_t player) const {
 }
 
 objects::TypeIndex TacticalBattle::bombardment_ship_type(int32_t player) const {
-    const L1Bombard* r = l1_bombard_of(player);
-    if (!r || !r->enabled || r->faction >= l1_factions_.size()) return objects::kNone;
-    for (const std::string& n : l1_factions_[r->faction].bombard_ships)
+    const L1Bombard* r = l1_.enabled_bombardment(player);
+    if (!r || r->faction >= l1_.factions.size()) return objects::kNone;
+    for (const std::string& n : l1_.factions[r->faction].bombard_ships)
         if (const objects::TypeIndex t = catalog_->types().resolve_name(n); t != objects::kNone) return t;
     return objects::kNone;
 }
@@ -365,7 +358,7 @@ objects::TypeIndex TacticalBattle::bombardment_ship_type(int32_t player) const {
 bool TacticalBattle::bombing_run_available(int32_t player) const {
     // 0x494410: in a skirmish only with the special-weapons option (the session's option when set).
     if (!l1_strike_skirmish_gate()) return false;
-    for (const L1BombingRun& r : l1_runs_)
+    for (const L1BombingRun& r : l1_.runs)
         if (r.player == player)
             return r.enabled && r.available && !r.in_progress && !r.disabled &&
                    player_gate_allows(player, tactical::abilities::PlayerGate::BombingRuns);
@@ -374,29 +367,29 @@ bool TacticalBattle::bombing_run_available(int32_t player) const {
 
 void TacticalBattle::set_bombardment_disabled(int32_t player, bool disabled) {
     // Disable_Orbital_Bombardment: one keyed entry in tactical list +0x250, value = !disabled [M high].
-    for (L1Bombard& r : l1_bombard_)
+    for (L1Bombard& r : l1_.bombard)
         if (r.player == player) r.disabled = disabled;
     if (abilities_) abilities_->set_player_gate_entry(player, tactical::abilities::PlayerGate::Bombardment, kLuaGateKey, !disabled);
 }
 void TacticalBattle::remove_bombardment(int32_t player, bool removed) {
-    for (L1Bombard& r : l1_bombard_)
+    for (L1Bombard& r : l1_.bombard)
         if (r.player == player) r.enabled = !removed;
 }
 void TacticalBattle::set_bombing_run_disabled(int32_t player, bool disabled) {
     // Disable_Bombing_Run (0x601aa0): one keyed entry in tactical list +0x1c8 (the list Enable_Bombing_Runs writes), value
     // = !disabled [M high] (CU8F_T04_T06_RE §3.3).
-    for (L1BombingRun& r : l1_runs_)
+    for (L1BombingRun& r : l1_.runs)
         if (r.player == player) r.disabled = disabled;
     if (abilities_) abilities_->set_player_gate_entry(player, tactical::abilities::PlayerGate::BombingRuns, kLuaGateKey, !disabled);
 }
 
 bool TacticalBattle::bombing_run_finished(int32_t player) const {
-    for (const L1BombingRun& r : l1_runs_)
+    for (const L1BombingRun& r : l1_.runs)
         if (r.player == player) return r.bombers.empty();
     return true;
 }
 float TacticalBattle::bombing_run_result(int32_t player) const {
-    for (const L1BombingRun& r : l1_runs_)
+    for (const L1BombingRun& r : l1_.runs)
         if (r.player == player) return r.total ? 1.0f : 0.0f;  // [port] bombers cannot be shot down here
     return 0.0f;
 }
@@ -417,7 +410,7 @@ int64_t TacticalBattle::l1_bombing_run_ready_frame(const L1BombingRun& r) const 
 }
 
 uint32_t TacticalBattle::bombing_run_frames_until_available(int32_t player) const {
-    for (const L1BombingRun& r : l1_runs_)
+    for (const L1BombingRun& r : l1_.runs)
         if (r.player == player) {
             const int64_t ready = l1_bombing_run_ready_frame(r);
             return ready > static_cast<int64_t>(frame_) ? static_cast<uint32_t>(ready - static_cast<int64_t>(frame_)) : 0u;
@@ -429,7 +422,7 @@ uint32_t TacticalBattle::bombing_run_frames_until_available(int32_t player) cons
 // closed: 0; ready (R <= now): 1; R <= last start or now <= last start: 0; else (now - S) / (R - S). The caller shows 0
 // as a full dial. Const, presentation only: the sim never reads it back.
 float TacticalBattle::bombing_run_cooldown_fraction(int32_t player) const {
-    for (const L1BombingRun& r : l1_runs_) {
+    for (const L1BombingRun& r : l1_.runs) {
         if (r.player != player) continue;
         if (!r.enabled || !player_gate_allows(player, tactical::abilities::PlayerGate::BombingRuns)) return 0.0f;
         const int64_t now = static_cast<int64_t>(frame_), ready = l1_bombing_run_ready_frame(r), start = static_cast<int64_t>(r.last_start);
@@ -441,21 +434,21 @@ float TacticalBattle::bombing_run_cooldown_fraction(int32_t player) const {
 }
 
 objects::TypeIndex TacticalBattle::bombing_run_bomber_type(int32_t player) const {
-    for (const L1BombingRun& r : l1_runs_)
+    for (const L1BombingRun& r : l1_.runs)
         if (r.player == player && r.enabled && r.bomber_type >= 0) return static_cast<objects::TypeIndex>(r.bomber_type);
     return objects::kNone;
 }
 
 bool TacticalBattle::bombing_run_in_progress(int32_t player) const {
-    for (const L1BombingRun& r : l1_runs_)
+    for (const L1BombingRun& r : l1_.runs)
         if (r.player == player && r.in_progress) return true;
     return false;
 }
 
 bool TacticalBattle::bombing_run_camera(int32_t player, BombingRunCamera& out) const {
-    if (!l1_mode_) return false;
-    const objects::ObjectStore& st = l1_mode_->primary();
-    for (const L1BombingRun& r : l1_runs_) {
+    if (!l1_.mode) return false;
+    const objects::ObjectStore& st = l1_.mode->primary();
+    for (const L1BombingRun& r : l1_.runs) {
         if (r.player != player || !r.in_progress) continue;
         for (const L1Bomber& bm : r.bombers) {
             const objects::ObjectHandle h = st.find(bm.id), m = st.find(bm.marker);
@@ -476,12 +469,12 @@ bool TacticalBattle::bombing_run_camera(int32_t player, BombingRunCamera& out) c
 
 bool TacticalBattle::start_bombardment(TacticalMode& mode, int32_t player, Vec3 target, SimRng& rng) {
     (void)mode;
-    for (L1Bombard& r : l1_bombard_) {
+    for (L1Bombard& r : l1_.bombard) {
         if (r.player != player) continue;
         if (!r.enabled || finished_) return false;               // silent
         if (!bombardment_target_valid(player, target)) return false;  // silent (fog force 1, base shield)
         if (!bombardment_available(player)) return false;            // logged + local error SFX
-        const L1Faction& f = l1_factions_[r.faction];
+        const L1Faction& f = l1_.factions[r.faction];
         r.available = false;
         r.in_progress = true;
         r.start = frame_;
@@ -492,11 +485,11 @@ bool TacticalBattle::start_bombardment(TacticalMode& mode, int32_t player, Vec3 
         // over the faction value is not applied to the first particle.
         const uint32_t d = bombard_delay_override_ > 0.0f ? static_cast<uint32_t>(frames_trunc(30.0f * bombard_delay_override_)) : init;
         r.next_shot = frame_ + static_cast<uint32_t>(frames_trunc(30.0f * f.shot_delay)) + d;
-        const int32_t count = static_cast<int32_t>(l1_k_.bombardment_distribution.size());
+        const int32_t count = static_cast<int32_t>(l1_.constants.bombardment_distribution.size());
         r.cursor = static_cast<uint32_t>(rng.range_int(0, std::max(0, count - 1)));  // drawn even without scatter [H]
-        if (!f.bombard_particles.empty() && l1_mode_) {  // extra == 0: particle[0] now
+        if (!f.bombard_particles.empty() && l1_.mode) {  // extra == 0: particle[0] now
             const objects::TypeIndex pt = catalog_->types().resolve_name(f.bombard_particles[0]);
-            if (pt != objects::kNone) spawn_particle(*l1_mode_, static_cast<int32_t>(pt), target, player);
+            if (pt != objects::kNone) spawn_particle(*l1_.mode, static_cast<int32_t>(pt), target, player);
         }
         r.deferred = -1;
         {  // presentation feed (SFXEvent_Bombard_Incoming)
@@ -512,7 +505,7 @@ bool TacticalBattle::start_bombardment(TacticalMode& mode, int32_t player, Vec3 
 }
 
 bool TacticalBattle::start_bombing_run(TacticalMode& mode, int32_t player, Vec3 target) {
-    for (L1BombingRun& r : l1_runs_) {
+    for (L1BombingRun& r : l1_.runs) {
         if (r.player != player) continue;
         if (!r.enabled || finished_ || !bombing_run_target_valid(player, target) || !bombing_run_available(player)) return false;
         r.available = false;
@@ -568,24 +561,24 @@ bool TacticalBattle::start_bombing_run(TacticalMode& mode, int32_t player, Vec3 
 // ---- service ----
 
 void TacticalBattle::l1_strikes(TacticalMode& mode, SimRng& rng) {
-    if (space_ || (l1_bombard_.empty() && l1_runs_.empty())) return;
+    if (space_ || (l1_.bombard.empty() && l1_.runs.empty())) return;
     objects::ObjectStore& st = mode.primary();
     // Orbital bombardment (0x52a110).
-    for (L1Bombard& r : l1_bombard_) {
+    for (L1Bombard& r : l1_.bombard) {
         if (!r.in_progress) {
             r.available = r.timer_only ? r.ready <= frame_
                                        : (!r.disabled && player_gate_allows(r.player, tactical::abilities::PlayerGate::Bombardment) && r.ready <= frame_);
             continue;
         }
-        const L1Faction& f = l1_factions_[r.faction];
+        const L1Faction& f = l1_.factions[r.faction];
         if (r.deferred >= 0 && r.deferred < static_cast<int64_t>(frame_)) r.deferred = -1;
         if (!(r.next_shot < frame_)) continue;
         const size_t pi = std::min<size_t>(static_cast<size_t>(r.salvo), f.bombard_projectiles.size() - 1);
         const objects::TypeIndex ptype = catalog_->types().resolve_name(f.bombard_projectiles[pi]);
         Vec3 aim = r.target;
-        if (f.shots_per_salvo > 1 && !(r.salvo == 0 && r.shot == 0) && !l1_k_.bombardment_distribution.empty()) {
-            const int32_t q = l1_k_.bombardment_distribution[r.cursor % l1_k_.bombardment_distribution.size()];
-            r.cursor = (r.cursor + 1) % static_cast<uint32_t>(l1_k_.bombardment_distribution.size());
+        if (f.shots_per_salvo > 1 && !(r.salvo == 0 && r.shot == 0) && !l1_.constants.bombardment_distribution.empty()) {
+            const int32_t q = l1_.constants.bombardment_distribution[r.cursor % l1_.constants.bombardment_distribution.size()];
+            r.cursor = (r.cursor + 1) % static_cast<uint32_t>(l1_.constants.bombardment_distribution.size());
             // #128: with the Weapons stream on, the scatter draws come from the record's own stream (one shot per record
             // per frame; keyed by the player above 2^32, clear of the special-weapon pack ids).
             SimRng own;
@@ -598,7 +591,7 @@ void TacticalBattle::l1_strikes(TacticalMode& mode, SimRng& rng) {
             aim.x = aim.x + c * rad;
             aim.y = aim.y + s * rad;
         }
-        const Vec3 from{aim.x + l1_k_.bombardment_offset.x, aim.y + l1_k_.bombardment_offset.y, aim.z + l1_k_.bombardment_offset.z};
+        const Vec3 from{aim.x + l1_.constants.bombardment_offset.x, aim.y + l1_.constants.bombardment_offset.y, aim.z + l1_.constants.bombardment_offset.z};
         const int32_t proj = ptype == objects::kNone ? -1 : l1_projectile_of_type(static_cast<int32_t>(ptype));
         if (proj >= 0) {
             tc::ProjectileLaunch l;
@@ -643,7 +636,7 @@ void TacticalBattle::l1_strikes(TacticalMode& mode, SimRng& rng) {
         }
     }
     // Bombing runs (0x495dd0): bombers fly the path, bomb while within range of their marker, leave at the exit.
-    for (L1BombingRun& r : l1_runs_) {
+    for (L1BombingRun& r : l1_.runs) {
         if (!r.in_progress) {
             r.available = !r.disabled && player_gate_allows(r.player, tactical::abilities::PlayerGate::BombingRuns) && r.ready <= frame_;
             continue;

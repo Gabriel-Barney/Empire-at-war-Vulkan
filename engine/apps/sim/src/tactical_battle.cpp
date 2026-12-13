@@ -808,7 +808,7 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     // cu8g t02 (CU8G_T02_ENV_PICK_RE §1 / §3 step 7): the environment pick, the map loader's last synced draw - after the
     // chunk-0x102 objects and their spawn-table draws, before every post-load step (skirmish base / start forces, the
     // campaign starbase / structures). Not saved: a loaded battle's read_part(State) takes the map's start index instead.
-    env_index_ = pick_environment(map_.environments, rng);
+    weather_.set_environment(pick_environment(map_.environments, rng));
     // cu8i t02 (CU8G_T02_ENV_PICK_RE §7 / §8 item 7): Load_Map's tail, after the pick: the deferred GOM post-load pass
     // (0x2b4440 -> 0x3952e0 -> 0x39bcb0) puts each movable object without a movement coordinator into a new one, which
     // creates a formation: one FormationClass ctor draw int(1, FPS) per object, in object order, whatever the owner: the

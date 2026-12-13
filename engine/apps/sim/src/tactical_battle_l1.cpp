@@ -74,16 +74,16 @@ void TacticalBattle::l1_create() {
     ta::SpecialWeaponConfig cfg;
     cfg.fps = 30;
     cfg.space = space_;
-    l1_sw_ = ta::SpecialWeaponSystem({}, cfg);
-    l1_desc_cache_.clear();
+    l1_.weapons = ta::SpecialWeaponSystem({}, cfg);
+    l1_.desc_cache.clear();
 }
 
 void TacticalBattle::l1_setup(TacticalMode& mode) {
-    l1_mode_ = &mode;
+    l1_.mode = &mode;
     l1_add_strike_projectiles();  // land strikes: Bombardment_Projectile types (before any shot)
     l1_strikes_setup(mode);
     // Space fields: the mode's objects (insertion order) of a field type with SPACE_OBSTACLE (FOG_OF_WAR §1.3 rule).
-    l1_fields_.clear();
+    l1_.fields.clear();
     const objects::ObjectStore& st = mode.primary();
     const objects::GameObjectTypes& types = catalog_->types();
     const objects::BehaviorTypeId obstacle = objects::behavior_type_id("SPACE_OBSTACLE");
@@ -99,7 +99,7 @@ void TacticalBattle::l1_setup(TacticalMode& mode) {
         if (!kinds) continue;
         const Vec3 p = st.position(h);
         const std::array<float, 4> off = types.get(t, objects::tags::Space_Obstacle_Offset);
-        l1_fields_.add({st.id(h), kinds, p.x + off[0], p.y + off[1], types.get(t, objects::tags::Space_Obstacle_Radius)});
+        l1_.fields.add({st.id(h), kinds, p.x + off[0], p.y + off[1], types.get(t, objects::tags::Space_Obstacle_Radius)});
     }
 }
 
@@ -107,8 +107,8 @@ void TacticalBattle::l1_setup(TacticalMode& mode) {
 // id). [port] membership by the object's 2-D position (the original grid query uses the unit's box); NOW = the battle
 // frame (the original nebula clock is the global logic frame: only differences are compared).
 void TacticalBattle::l1_fields(uint32_t frame, SimRng& rng) {
-    if (l1_fields_.empty() || !l1_mode_ || !space_) return;
-    objects::ObjectStore& st = l1_mode_->primary();
+    if (l1_.fields.empty() || !l1_.mode || !space_) return;
+    objects::ObjectStore& st = l1_.mode->primary();
     static const objects::BehaviorTypeId kNebula = objects::behavior_type_id("NEBULA");
     static const objects::BehaviorTypeId kShielded = objects::behavior_type_id("SHIELDED");
     static const objects::BehaviorTypeId kAsteroid = objects::behavior_type_id("ASTEROID_FIELD_DAMAGE");
@@ -118,11 +118,11 @@ void TacticalBattle::l1_fields(uint32_t frame, SimRng& rng) {
         if (!u.alive || u.retreated || !combat_->has_unit(u.id) || !combat_->alive(u.id)) continue;
         const objects::ObjectHandle h = u.h;
         const tactical::Vec3 p = combat_->position(u.id);
-        const bool busy = l1_jumps_.departing(u.id);  // locomotor vf +0x2b0
+        const bool busy = l1_.jumps.departing(u.id);  // locomotor vf +0x2b0
         // NEBULA (0x437b60): outside the lockout and not busy, query; entry cancels every active ability.
         if (kNebula != objects::kNoBehavior && st.has_behavior(h, kNebula) && abilities_->has_object(u.id) &&
             !abilities_->nebula_lockout(u.id, frame) && !busy) {
-            if (l1_fields_.contains(p.x, p.y, ta::kFieldNebula)) {
+            if (l1_.fields.contains(p.x, p.y, ta::kFieldNebula)) {
                 if (!abilities_->nebula_stamped(u.id)) abilities_->cancel_active_abilities(u.id, frame);
                 abilities_->set_nebula(u.id, frame);
             } else if (abilities_->nebula_stamped(u.id)) {
@@ -131,28 +131,28 @@ void TacticalBattle::l1_fields(uint32_t frame, SimRng& rng) {
         }
         // SHIELDED (0x5495e0): ion-storm stamp refreshed every service while inside.
         if (kShielded != objects::kNoBehavior && st.has_behavior(h, kShielded) && abilities_->has_object(u.id)) {
-            if (l1_fields_.contains(p.x, p.y, ta::kFieldIonStorm)) abilities_->set_ion_storm(u.id, frame);
+            if (l1_.fields.contains(p.x, p.y, ta::kFieldIonStorm)) abilities_->set_ion_storm(u.id, frame);
             else abilities_->clear_ion_storm(u.id);
         }
         // ASTEROID_FIELD_DAMAGE (0x437310): Capital 1 / Frigate 2 / SuperCapital 0x20 layers, moving, both constants set.
-        if (kAsteroid != objects::kNoBehavior && st.has_behavior(h, kAsteroid) && l1_k_.asteroid_field_damage != 0.0f &&
-            l1_k_.asteroid_field_damage_rate != 0.0f && !busy) {
+        if (kAsteroid != objects::kNoBehavior && st.has_behavior(h, kAsteroid) && l1_.constants.asteroid_field_damage != 0.0f &&
+            l1_.constants.asteroid_field_damage_rate != 0.0f && !busy) {
             const uint32_t layer = combat_->data().units[combat_->desc_index(u.id)].space_layer;
             const bool moving = u.movable && movement_->view(u.id).speed > 0.0f;
             if (!(layer & 0x23u) || !moving) continue;
-            const bool overlap = (l1_fields_.kinds_at(p.x, p.y) & ta::kFieldAsteroid) != 0;  // stamp CD +0x10c (§2.7)
-            const auto it = std::lower_bound(l1_in_asteroid_.begin(), l1_in_asteroid_.end(), u.id);
-            const bool had = it != l1_in_asteroid_.end() && *it == u.id;
-            if (overlap && !had) l1_in_asteroid_.insert(it, u.id);
-            if (!overlap && had) l1_in_asteroid_.erase(it);
-            for (const ta::SpaceField& f : l1_fields_.fields()) {
+            const bool overlap = (l1_.fields.kinds_at(p.x, p.y) & ta::kFieldAsteroid) != 0;  // stamp CD +0x10c (§2.7)
+            const auto it = std::lower_bound(l1_.in_asteroid.begin(), l1_.in_asteroid.end(), u.id);
+            const bool had = it != l1_.in_asteroid.end() && *it == u.id;
+            if (overlap && !had) l1_.in_asteroid.insert(it, u.id);
+            if (!overlap && had) l1_.in_asteroid.erase(it);
+            for (const ta::SpaceField& f : l1_.fields.fields()) {
                 if (!(f.kinds & ta::kFieldAsteroid)) continue;
                 const float dx = p.x - f.x, dy = p.y - f.y;
                 if (!(dx * dx + dy * dy <= f.radius * f.radius)) continue;
-                if (rng.range_float(0.0f, 1.0f) > l1_k_.asteroid_field_damage_rate) continue;  // synced float(0, 1)
+                if (rng.range_float(0.0f, 1.0f) > l1_.constants.asteroid_field_damage_rate) continue;  // synced float(0, 1)
                 tc::DamageRequest r;
                 r.victim = u.id;
-                r.amount = l1_k_.asteroid_field_damage;
+                r.amount = l1_.constants.asteroid_field_damage;
                 r.damage_type = asteroid_damage_type;
                 combat_->take_damage(r, frame);
                 records_.l1_asteroid_hits_.push_back(u.id);  // presentation feed
@@ -165,7 +165,7 @@ void TacticalBattle::l1_fields(uint32_t frame, SimRng& rng) {
                     for (char ch : list[static_cast<size_t>(k)])
                         if (ch != ' ' && ch != '\t') name.push_back(ch);
                     const objects::TypeIndex pt = types.resolve_name(name);
-                    if (pt != objects::kNone) spawn_particle(*l1_mode_, static_cast<int32_t>(pt), Vec3{p.x, p.y, p.z + 90.0f}, st.owner(h));
+                    if (pt != objects::kNone) spawn_particle(*l1_.mode, static_cast<int32_t>(pt), Vec3{p.x, p.y, p.z + 90.0f}, st.owner(h));
                 }
                 if (!combat_->alive(u.id)) break;
             }
@@ -177,8 +177,8 @@ void TacticalBattle::l1_fields(uint32_t frame, SimRng& rng) {
 // with the victim behaviour the behaviour's stamp (nebula = lockout, ion storm = stamp within the disable time,
 // asteroid = stamp set), else the geometric test at its 2-D position.
 int32_t TacticalBattle::object_in_field(objects::ObjectId id, uint32_t kind) const {
-    if (!l1_mode_) return -1;
-    const objects::ObjectStore& st = l1_mode_->primary();
+    if (!l1_.mode) return -1;
+    const objects::ObjectStore& st = l1_.mode->primary();
     const objects::ObjectHandle h = st.find(id);
     if (!st.alive(h)) return -1;
     static const objects::BehaviorTypeId kNebula = objects::behavior_type_id("NEBULA");
@@ -188,18 +188,18 @@ int32_t TacticalBattle::object_in_field(objects::ObjectId id, uint32_t kind) con
     if (kind == ta::kFieldNebula && pack && st.has_behavior(h, kNebula)) return abilities_->nebula_lockout(id, frame_) ? 1 : 0;
     if (kind == ta::kFieldIonStorm && pack && st.has_behavior(h, kShielded)) return abilities_->ion_storm_lockout(id, frame_) ? 1 : 0;
     if (kind == ta::kFieldAsteroid && pack && st.has_behavior(h, kAsteroid))
-        return std::binary_search(l1_in_asteroid_.begin(), l1_in_asteroid_.end(), id) ? 1 : 0;
+        return std::binary_search(l1_.in_asteroid.begin(), l1_.in_asteroid.end(), id) ? 1 : 0;
     const Vec3 p = st.position(h);
-    return (l1_fields_.kinds_at(p.x, p.y) & kind) ? 1 : 0;
+    return (l1_.fields.kinds_at(p.x, p.y) & kind) ? 1 : 0;
 }
 
 objects::ObjectId TacticalBattle::nearest_field(float x, float y, uint32_t mask) const {
-    const int32_t i = l1_fields_.nearest(x, y, mask);
-    return i < 0 ? objects::kNoObjectId : l1_fields_.fields()[static_cast<size_t>(i)].id;
+    const int32_t i = l1_.fields.nearest(x, y, mask);
+    return i < 0 ? objects::kNoObjectId : l1_.fields.fields()[static_cast<size_t>(i)].id;
 }
 
 uint32_t TacticalBattle::l1_desc_of(int32_t type) {
-    for (const auto& [t, d] : l1_desc_cache_)
+    for (const auto& [t, d] : l1_.desc_cache)
         if (t == type) return d;
     const objects::GameObjectTypes& types = catalog_->types();
     const auto ti = static_cast<objects::TypeIndex>(type);
@@ -227,8 +227,8 @@ uint32_t TacticalBattle::l1_desc_of(int32_t type) {
     d.tsw_attack_anim_seconds = types.get(ti, objects::tags::TSW_Attack_Anim_Duration_Seconds);
     d.tsw_debris_delay_frames = types.get(ti, objects::tags::TSW_Explosion_Debris_Creation_Frame_Delay);
     d.tsw_post_destruction_frames = types.get(ti, objects::tags::TSW_Post_Destruction_Wait_Frames);
-    const uint32_t idx = l1_sw_.add_desc(d);
-    l1_desc_cache_.emplace_back(type, idx);
+    const uint32_t idx = l1_.weapons.add_desc(d);
+    l1_.desc_cache.emplace_back(type, idx);
     return idx;
 }
 
@@ -240,13 +240,13 @@ void TacticalBattle::l1_register(TacticalMode& mode, objects::ObjectHandle h, in
         L1Tracker t;
         t.id = st.id(h);
         t.next = frame_;
-        const auto it = std::lower_bound(l1_trackers_.begin(), l1_trackers_.end(), t.id,
+        const auto it = std::lower_bound(l1_.trackers.begin(), l1_.trackers.end(), t.id,
                                          [](const L1Tracker& a, objects::ObjectId v) { return a.id < v; });
-        if (it == l1_trackers_.end() || it->id != t.id) l1_trackers_.insert(it, t);
+        if (it == l1_.trackers.end() || it->id != t.id) l1_.trackers.insert(it, t);
     }
     const L1Behaviors& b = l1_beh();
     if (!st.has_behavior(h, b.special) && !st.has_behavior(h, b.lobbing) && !st.has_behavior(h, b.tsw)) return;
-    if (l1_sw_.add(st.id(h), l1_desc_of(type), st.owner(h), frame_)) l1_used_ = true;
+    if (l1_.weapons.add(st.id(h), l1_desc_of(type), st.owner(h), frame_)) l1_.used = true;
 }
 
 void TacticalBattle::adopt_object(TacticalMode& mode, objects::ObjectHandle h) {
@@ -325,7 +325,7 @@ ta::SpecialWeaponWorld TacticalBattle::l1_world(const TacticalMode& mode) {
         return false;
     };
     w.position = [st](tc::ObjectId id) { return to_t(st->position(st->find(id))); };
-    TacticalMode* m = l1_mode_;
+    TacticalMode* m = l1_.mode;
     w.place = [this, m](tc::ObjectId id, tactical::Vec3 p, tactical::Vec3 f) {
         if (m) teleport(*m, id, to_s(p), to_s(f));
     };
@@ -341,23 +341,23 @@ ta::SpecialWeaponWorld TacticalBattle::l1_world(const TacticalMode& mode) {
 
 // ---- special weapons / TSW API ----
 
-float TacticalBattle::sw_readiness(objects::ObjectId weapon) const { return l1_sw_.readiness(weapon, frame_); }
+float TacticalBattle::sw_readiness(objects::ObjectId weapon) const { return l1_.weapons.readiness(weapon, frame_); }
 
-bool TacticalBattle::sw_begin_targeting(objects::ObjectId weapon) { return l1_sw_.begin_targeting(weapon, frame_); }
+bool TacticalBattle::sw_begin_targeting(objects::ObjectId weapon) { return l1_.weapons.begin_targeting(weapon, frame_); }
 
 bool TacticalBattle::sw_fire_at_object(const TacticalMode& mode, objects::ObjectId weapon, objects::ObjectId target) {
     if (finished_) return false;
-    return l1_sw_.fire_at_object(weapon, target, frame_, l1_world(mode));
+    return l1_.weapons.fire_at_object(weapon, target, frame_, l1_world(mode));
 }
 
 bool TacticalBattle::sw_can_target(const TacticalMode& mode, objects::ObjectId weapon, objects::ObjectId target) const {
-    if ((l1_sw_.kinds(weapon) & ta::kSwSpecialWeapon) != 0) return l1_sw_.can_target(weapon, target, l1_target_world(mode));
+    if ((l1_.weapons.kinds(weapon) & ta::kSwSpecialWeapon) != 0) return l1_.weapons.can_target(weapon, target, l1_target_world(mode));
     return combat_ && combat_->special_weapon_readiness(weapon) >= 0.0f && combat_->special_weapon_can_fire(weapon, target);
 }
 
 bool TacticalBattle::sw_fire_lobbing_at(const TacticalMode& mode, objects::ObjectId weapon, Vec3 point) {
     if (finished_) return false;
-    if (!l1_sw_.fire_lobbing_at(weapon, to_t(point), frame_, l1_world(mode))) return false;
+    if (!l1_.weapons.fire_lobbing_at(weapon, to_t(point), frame_, l1_world(mode))) return false;
     // TRU1 t01 (0x4ea3f0 -> 0x42fb70): an accepted order starts FIRE_LOBBING_SUPERWEAPON's recharge on the ability countdown
     if (abilities_) abilities_->force_recharge(weapon, tactical::abilities::kFireLobbingSuperweapon);
     return true;
@@ -367,7 +367,7 @@ bool TacticalBattle::special_weapons_allowed(int32_t player) const {
     // SpecialWeaponsAllowed (0x527620): false once the battle planet is destroyed. cu8f t06 (CU8F_T04_T06_RE §3.3 [H]): the
     // Enable_Special_Weapons list (+0x1e0): empty -> allowed in a campaign battle, refused in a skirmish; non-empty -> the
     // AND of its entries and the special-weapon hard-point flag +0x2f0 (HARDPOINT_DISABLED §4).
-    if (l1_planet_destroyed_) return false;
+    if (l1_.planet_destroyed) return false;
     const PlanetIndex p = req_.info.planet;
     if (p < galaxy_->planets().size() && galaxy_->planets()[p].destroyed) return false;
     bool all = true;
@@ -376,20 +376,20 @@ bool TacticalBattle::special_weapons_allowed(int32_t player) const {
     return all && (!combat_ || combat_->special_weapon_hp_enabled(player));
 }
 
-int32_t TacticalBattle::tsw_state(objects::ObjectId tsw) const { return l1_sw_.tsw_state(tsw); }
+int32_t TacticalBattle::tsw_state(objects::ObjectId tsw) const { return l1_.weapons.tsw_state(tsw); }
 
 bool TacticalBattle::tsw_planet_ok() const {
     // 0x42a720: the battle planet exists in the parent (galactic) store, is not destroyed and its type has
     // Planet_Is_Destroyable_By_TSW.
     const PlanetIndex p = req_.info.planet;
-    if (finished_ || l1_planet_destroyed_ || p >= galaxy_->planets().size() || galaxy_->planets()[p].destroyed) return false;
+    if (finished_ || l1_.planet_destroyed || p >= galaxy_->planets().size() || galaxy_->planets()[p].destroyed) return false;
     const uint32_t gt = galaxy_->planets()[p].type;
     if (gt >= galaxy_->rules().types.size()) return false;
     const objects::TypeIndex t = catalog_->types().resolve_name(galaxy_->rules().types[gt].name);
     return t != objects::kNone && catalog_->types().get(t, objects::tags::Planet_Is_Destroyable_By_TSW);
 }
 
-bool TacticalBattle::tsw_fire(objects::ObjectId tsw) { return l1_sw_.tsw_fire(tsw, tsw_planet_ok(), frame_); }
+bool TacticalBattle::tsw_fire(objects::ObjectId tsw) { return l1_.weapons.tsw_fire(tsw, tsw_planet_ok(), frame_); }
 
 // ---- motion: teleport, hyperspace, engines ----
 
@@ -438,8 +438,8 @@ bool TacticalBattle::teleport(TacticalMode& mode, objects::ObjectId id, Vec3 pos
 
 bool TacticalBattle::hyperspace_out(objects::ObjectId id, int32_t delay_frames, bool keep_parent_link) {
     Unit* u = unit_by_id(id);
-    if (finished_ || !u || !u->alive || u->retreated || !l1_mode_ || !space_) return false;
-    objects::ObjectStore& st = l1_mode_->primary();
+    if (finished_ || !u || !u->alive || u->retreated || !l1_.mode || !space_) return false;
+    objects::ObjectStore& st = l1_.mode->primary();
     if (!st.has_behavior(u->h, objects::beh::Locomotor)) return false;
     // vf +0x2a8 is implemented by the FIGHTER and SIMPLE_SPACE locomotors only (STARSHIP_LOCOMOTOR: empty stub).
     const objects::GameObjectTypes& types = catalog_->types();
@@ -453,7 +453,7 @@ bool TacticalBattle::hyperspace_out(objects::ObjectId id, int32_t delay_frames, 
         }
     if (!implemented) return false;
     const int32_t owner = st.owner(u->h);
-    if (!l1_jumps_.schedule(id, static_cast<uint32_t>(std::max(0, delay_frames)), keep_parent_link, to_t(st.position(u->h)),
+    if (!l1_.jumps.schedule(id, static_cast<uint32_t>(std::max(0, delay_frames)), keep_parent_link, to_t(st.position(u->h)),
                             to_t(st.facing(u->h)), retreat_flight_increment(owner)))
         return false;
     // Stop at once: out of path following (the departure owns the position), locomotor busy (ABILITIES §2.4 gate 9).
@@ -462,7 +462,7 @@ bool TacticalBattle::hyperspace_out(objects::ObjectId id, int32_t delay_frames, 
         u->movable = false;
     }
     if (abilities_->has_object(id)) abilities_->set_locomotor_busy(id, true);
-    l1_used_ = true;
+    l1_.used = true;
     records_.story_generics_.push_back({"start_hyperspace", owner});  // STY1 t03 (0x41f70): the jump order was accepted
     return true;
 }
@@ -470,20 +470,19 @@ bool TacticalBattle::hyperspace_out(objects::ObjectId id, int32_t delay_frames, 
 float TacticalBattle::retreat_flight_increment(int32_t player) const {
     if (player >= 0 && static_cast<size_t>(player) < galaxy_->players().size()) {
         const uint32_t f = galaxy_->players()[static_cast<size_t>(player)].faction;
-        if (f < l1_flight_increments_.size() && l1_flight_increments_[f] > 0.0f) return l1_flight_increments_[f];
+        if (f < l1_.flight_increments.size() && l1_.flight_increments[f] > 0.0f) return l1_.flight_increments[f];
     }
     return 500.0f;  // [port] the shipped value when the faction does not set it
 }
 int32_t TacticalBattle::engines_online(objects::ObjectId id) const {
     const auto it = std::lower_bound(units_.begin(), units_.end(), id, [](const Unit& u, objects::ObjectId v) { return u.id < v; });
-    if (it == units_.end() || it->id != id || !l1_mode_ || !l1_mode_->primary().has_behavior(it->h, objects::beh::Locomotor)) return -1;
-    return (it->engines_offline || !l1_engines_.online(id)) ? 0 : 1;
+    if (it == units_.end() || it->id != id || !l1_.mode || !l1_.mode->primary().has_behavior(it->h, objects::beh::Locomotor)) return -1;
+    return (it->engines_offline || !l1_.engines.online(id)) ? 0 : 1;
 }
 
 bool TacticalBattle::disable_engines(objects::ObjectId id, float seconds) {
     if (engines_online(id) < 0) return false;
-    l1_engines_.disable(id, seconds, frame_);
-    l1_used_ = true;
+    l1_.disable_engines(id, seconds, frame_);
     // cu8 t04 (STATION_HANGARS_SOUND §3.3): a timed engine disable turns both engine loops off (audio requests only).
     if (const Unit* u = unit_by_id(id); u && hg_engine_unit(*u)) engine_loops_.timed_disable(id, frame_);
     return true;
@@ -499,8 +498,7 @@ void TacticalBattle::energy_drain_engines(objects::ObjectId id, float seconds) {
     const Unit* u = unit_by_id(id);
     if (!u || !u->alive || u->retreated) return;
     if (engines_online(id) >= 0) {
-        l1_engines_.disable(id, seconds, frame_);
-        l1_used_ = true;
+        l1_.disable_engines(id, seconds, frame_);
         if (u->movable && movement_ && movement_->has_unit(id)) {
             const std::vector<objects::ObjectId> ids{id};
             movement_->stop(ids);
@@ -511,13 +509,13 @@ void TacticalBattle::energy_drain_engines(objects::ObjectId id, float seconds) {
 
 bool TacticalBattle::enable_engines(objects::ObjectId id) {
     if (engines_online(id) < 0) return false;
-    l1_engines_.enable(id, frame_);
+    l1_.engines.enable(id, frame_);
     return true;
 }
 
 void TacticalBattle::l1_engines_destroyed(objects::ObjectId id) {
-    l1_engines_.destroy(id, frame_);
-    l1_used_ = true;
+    l1_.engines.destroy(id, frame_);
+    l1_.used = true;
 }
 
 float TacticalBattle::ground_height(float x, float y) const {
@@ -605,7 +603,7 @@ bool TacticalBattle::play_clip(const TacticalMode& mode, objects::ObjectId id, u
 int32_t TacticalBattle::retreat_increment_frames(int32_t player) const {
     if (player < 0 || static_cast<size_t>(player) >= galaxy_->players().size()) return 0;
     const uint32_t f = galaxy_->players()[static_cast<size_t>(player)].faction;
-    return f < l1_retreat_increments_.size() ? l1_retreat_increments_[f] : 0;
+    return f < l1_.retreat_increments.size() ? l1_.retreat_increments[f] : 0;
 }
 
 void TacticalBattle::l1_force_disable(const TacticalMode& mode) {
@@ -642,25 +640,25 @@ void TacticalBattle::l1_force_disable(const TacticalMode& mode) {
 }
 
 void TacticalBattle::l1_motion(TacticalMode& mode, SimRng& rng) {
-    if (!l1_used_) return;
+    if (!l1_.has_activity()) return;
     objects::ObjectStore& st = mode.primary();
-    l1_engines_.clear_events();
-    l1_engines_.tick(frame_);
-    if (l1_jumps_.empty()) return;
+    l1_.engines.clear_events();
+    l1_.engines.tick(frame_);
+    if (l1_.jumps.empty()) return;
     (void)rng;  // no draws (L1_S4_REMAINING §3.4: the departure uses no RNG)
     for (const Unit& u : units_)  // dead units lose their departure
-        if ((!u.alive || u.retreated) && l1_jumps_.departing(u.id)) l1_jumps_.remove(u.id);
-    l1_jumps_.tick(frame_);
+        if ((!u.alive || u.retreated) && l1_.jumps.departing(u.id)) l1_.jumps.remove(u.id);
+    l1_.jumps.tick(frame_);
     // Positions of the departing units (store, combat, trees).
     for (const Unit& u : units_) {
-        if (!u.alive || u.retreated || !l1_jumps_.departing(u.id)) continue;
-        const Vec3 p = to_s(l1_jumps_.position(u.id));
+        if (!u.alive || u.retreated || !l1_.jumps.departing(u.id)) continue;
+        const Vec3 p = to_s(l1_.jumps.position(u.id));
         st.set_position(u.h, p);
-        st.set_facing(u.h, to_s(l1_jumps_.facing(u.id)));
+        st.set_facing(u.h, to_s(l1_.jumps.facing(u.id)));
         if (combat_->has_unit(u.id)) combat_->set_position(u.id, to_t(p));
         mode.trees().update(static_cast<tactical::EntityHandle>(u.id), mode.bounds_of(u.h));
     }
-    for (const mv::HyperspaceEvent& e : l1_jumps_.events()) {
+    for (const mv::HyperspaceEvent& e : l1_.jumps.events()) {
         if (e.kind == mv::HyperspaceEvent::Kind::Jumped) {  // aud1 t05 (legacy docs/re/AUDIO.md §9.6): the jump sound (presentation log)
             if (const Unit* j = unit_by_id(e.id); j && j->alive && !j->retreated && st.alive(j->h))
                 records_.hyperspace_sfx_.push_back({HyperspaceSfx::Kind::Depart, j->id, j->type, st.owner(j->h), st.position(j->h)});
@@ -697,9 +695,9 @@ void TacticalBattle::l1_weapons(TacticalMode& mode, SimRng& rng) {
             records_.l1_sw_events_.push_back(ev);
         }
 
-    if (l1_sw_.empty()) return;
+    if (l1_.weapons.empty()) return;
     objects::ObjectStore& st = mode.primary();
-    l1_sw_.prune([&st](tc::ObjectId id) { return st.alive(st.find(id)); });
+    l1_.weapons.prune([&st](tc::ObjectId id) { return st.alive(st.find(id)); });
     // #128: with the Weapons stream on, each pack's TSW draws come from its own stream (keyed by the pack id; the
     // bombardment records use keys above 2^32, so the two never share a stream).
     if (services_.uses_stream(static_cast<uint32_t>(tactical::services::StreamId::Weapons))) {
@@ -707,11 +705,11 @@ void TacticalBattle::l1_weapons(TacticalMode& mode, SimRng& rng) {
             return tactical::services::stream_rng(cfg_.session_seed, frame_, tactical::services::StreamId::Weapons,
                                                   static_cast<uint64_t>(static_cast<uint32_t>(pack)));
         };
-        l1_sw_.tick(frame_, rng, l1_world(mode), &own);
+        l1_.weapons.tick(frame_, rng, l1_world(mode), &own);
     } else {
-        l1_sw_.tick(frame_, rng, l1_world(mode));
+        l1_.weapons.tick(frame_, rng, l1_world(mode));
     }
-    for (const ta::SpecialWeaponShot& s : l1_sw_.shots()) {
+    for (const ta::SpecialWeaponShot& s : l1_.weapons.shots()) {
         const objects::ObjectHandle wh = st.find(s.weapon);
         if (!st.alive(wh) || s.projectile < 0) continue;
         tc::ProjectileLaunch l;
@@ -723,12 +721,12 @@ void TacticalBattle::l1_weapons(TacticalMode& mode, SimRng& rng) {
         l.point = s.point;
         combat_->launch_projectile(l, frame_);  // a dead / non-combat target: the pulse is lost [port]
     }
-    for (const ta::SpecialWeaponEvent& e : l1_sw_.events()) {
+    for (const ta::SpecialWeaponEvent& e : l1_.weapons.events()) {
         records_.l1_sw_events_.push_back(e);
         if (e.kind == ta::SwEventKind::TswPlanetDestroyed) l1_tsw_destruction(mode, e);
         if (e.kind == ta::SwEventKind::TswDebris) l1_tsw_debris(mode, e);
     }
-    l1_sw_.clear_outputs();
+    l1_.weapons.clear_outputs();
 }
 
 // TSW_PLANET_DESTROY §4 steps 3-6 (the galactic steps 7-9 are the battle host's, CampaignBattles::hook): no live target
@@ -753,9 +751,9 @@ void TacticalBattle::l1_tsw_destruction(TacticalMode& mode, const ta::SpecialWea
     d.type = static_cast<int32_t>(dt);
     d.pos = pos;
     d.facing = facing;
-    std::erase_if(l1_tsw_debris_, [&d](const L1TswDebris& x) { return x.tsw == d.tsw; });
-    l1_tsw_debris_.push_back(d);
-    l1_planet_destroyed_ = true;  // D +0x2c8 of the battle planet (SpecialWeaponsAllowed, TSW Fire)
+    std::erase_if(l1_.tsw_debris, [&d](const L1TswDebris& x) { return x.tsw == d.tsw; });
+    l1_.tsw_debris.push_back(d);
+    l1_.planet_destroyed = true;  // D +0x2c8 of the battle planet (SpecialWeaponsAllowed, TSW Fire)
     const objects::ObjectHandle th = st.find(e.id);
     records_.l1_tsw_kill_owner_ = st.alive(th) ? st.owner(th) : -1;  // the galactic part (host, same tick)
 }
@@ -763,10 +761,10 @@ void TacticalBattle::l1_tsw_destruction(TacticalMode& mode, const ta::SpecialWea
 // State-10 end (§3 / §4): every Death_By_TSW_Replacements entry of the dead dummy's type at its saved transform, for
 // the neutral player, in the main store. No draw.
 void TacticalBattle::l1_tsw_debris(TacticalMode& mode, const ta::SpecialWeaponEvent& e) {
-    const auto it = std::find_if(l1_tsw_debris_.begin(), l1_tsw_debris_.end(), [&e](const L1TswDebris& x) { return x.tsw == e.id; });
-    if (it == l1_tsw_debris_.end()) return;  // no dummy at state 9
+    const auto it = std::find_if(l1_.tsw_debris.begin(), l1_.tsw_debris.end(), [&e](const L1TswDebris& x) { return x.tsw == e.id; });
+    if (it == l1_.tsw_debris.end()) return;  // no dummy at state 9
     const L1TswDebris d = *it;
-    l1_tsw_debris_.erase(it);
+    l1_.tsw_debris.erase(it);
     const int32_t neutral = galaxy_->neutral_player();
     for (const objects::TypeIndex t : catalog_->types().get_type_refs(static_cast<objects::TypeIndex>(d.type), objects::tags::Death_By_TSW_Replacements))
         if (t != objects::kNone && spawn_prop(mode, static_cast<int32_t>(t), d.pos, d.facing, neutral)) ++stats_.props;
@@ -774,42 +772,40 @@ void TacticalBattle::l1_tsw_debris(TacticalMode& mode, const ta::SpecialWeaponEv
 
 // ---- tactical weather (land; L1_S4_REMAINING §3.2) ----
 void TacticalBattle::l1_weather_tick(SimRng& rng) {
-    if (space_ || !l1_weather_data_) return;
+    if (space_ || !weather_.data) return;
     const uint32_t env_now = environment_index();
-    if (!l1_weather_started_ || l1_weather_env_ != env_now) {
+    if (weather_.needs_start()) {
         // Re-init (0x468a50): the first service starts the active environment's scenario (the map-load pick);
         // a changed environment index (Set_New_Environment) restarts the weather with the new environment's
         // scenario, and a missing scenario / no phases turns it off (§3.2). An unchanged index re-inits nothing. A start
         // with phases costs 2 synced draws (WeatherSystem::start, CU8G_T02_ENV_PICK_RE §4).
-        const bool restart = l1_weather_started_;
-        l1_weather_started_ = true;
-        l1_weather_env_ = env_now;
+        const bool restart = weather_.begin_scenario();
         const terrain::EnvironmentSet& env = map_.environments;
         std::string name;
         if (env_now < env.environments.size()) name = env.environments[env_now].weather_effect;
-        const tactical::combat::WeatherScenario* sc = l1_weather_data_->find(name);
+        const tactical::combat::WeatherScenario* sc = weather_.data->find(name);
         if (restart) {
             l1_weather_note_fow();  // events raised between ticks reach the fog before start() clears them
-            l1_weather_.start(sc, l1_weather_data_.get(), frame_, rng);  // null / no phases: weather off, no draw
-            combat_->set_weather_accuracy(l1_weather_.accuracy_row());   // off: the all-1 row
+            weather_.system.start(sc, weather_.data.get(), frame_, rng);  // null / no phases: weather off, no draw
+            combat_->set_weather_accuracy(weather_.system.accuracy_row());   // off: the all-1 row
         } else {
             if (!sc) return;
-            l1_weather_.start(sc, l1_weather_data_.get(), frame_, rng);
+            weather_.system.start(sc, weather_.data.get(), frame_, rng);
         }
-        l1_used_ = true;
+        l1_.note_weather_start();
     } else {
         l1_weather_note_fow();  // Int-final: events raised between ticks (Force_Weather) reach the fog first
-        l1_weather_.clear_events();
+        weather_.system.clear_events();
     }
-    if (!l1_weather_.active()) return;
-    l1_weather_.service(frame_, rng);
+    if (!weather_.system.active()) return;
+    weather_.system.service(frame_, rng);
     l1_weather_note_fow();  // Int-final
-    combat_->set_weather_accuracy(l1_weather_.accuracy_row());
+    combat_->set_weather_accuracy(weather_.system.accuracy_row());
 }
 
 // Int-final: the fog's weather hookup (FOG_OF_WAR §3.1.1 / L1_S4_REMAINING §3.2): FowDirty -> every REVEAL source dirty.
 void TacticalBattle::l1_weather_note_fow() {
-    for (const tactical::combat::WeatherEvent& e : l1_weather_.events())
+    for (const tactical::combat::WeatherEvent& e : weather_.system.events())
         if (e.kind == tactical::combat::WeatherEvent::Kind::FowDirty) fog_state_.weather_dirty = true;
 }
 
@@ -818,7 +814,7 @@ bool TacticalBattle::set_environment(int32_t index) {
     const size_t n = map_.environments.environments.size();
     if (n == 0) return false;  // [port] retail's clamp to n - 1 = -1 is not modelled: nothing changes
     const int32_t hi = static_cast<int32_t>(std::min<size_t>(n - 1, 0x7fffffff));
-    env_index_ = static_cast<uint32_t>(std::clamp(index, 0, hi));
+    weather_.index = static_cast<uint32_t>(std::clamp(index, 0, hi));
     return true;
 }
 
@@ -827,14 +823,14 @@ bool TacticalBattle::set_cinematic_environment(bool on) {
     if (on) {
         for (uint32_t i = 0; i < envs.size(); ++i)
             if (envs[i].name == "Cinematic") {
-                if (i == env_index_) return false;  // already active
-                env_saved_ = env_index_;
+                if (i == weather_.index) return false;  // already active
+                weather_.saved = weather_.index;
                 return set_environment(static_cast<int32_t>(i));
             }
         return false;
     }
-    if (env_saved_ == 0xFFFFFFFFu) return false;
-    const uint32_t back = std::exchange(env_saved_, 0xFFFFFFFFu);
+    if (weather_.saved == 0xFFFFFFFFu) return false;
+    const uint32_t back = std::exchange(weather_.saved, 0xFFFFFFFFu);
     return set_environment(static_cast<int32_t>(back));
 }
 
@@ -867,28 +863,28 @@ bool TacticalBattle::set_environment_of_weather_type(uint32_t type, SimRng& rng)
 }
 
 bool TacticalBattle::force_weather(SimRng& rng) {
-    if (space_ || finished_ || !l1_weather_.active()) return false;
-    const bool ok = l1_weather_.force_weather(frame_, rng);
-    combat_->set_weather_accuracy(l1_weather_.accuracy_row());
+    if (space_ || finished_ || !weather_.system.active()) return false;
+    const bool ok = weather_.system.force_weather(frame_, rng);
+    combat_->set_weather_accuracy(weather_.system.accuracy_row());
     return ok;
 }
 
 float TacticalBattle::weather_sight_modifier(objects::ObjectId id) const {
-    if (!l1_weather_.active() || !l1_mode_) return 1.0f;
-    const objects::ObjectStore& st = l1_mode_->primary();
+    if (!weather_.system.active() || !l1_.battle_mode()) return 1.0f;
+    const objects::ObjectStore& st = l1_.battle_mode()->primary();
     const objects::ObjectHandle h = st.find(id);
     if (!st.exists(h)) return 1.0f;
     if (abilities_ && !abilities_->weather_affected(st.owner(h))) return 1.0f;  // Weatherproof owner
-    return l1_weather_.sight_modifier(catalog_->types().get(st.type(h), objects::tags::Weather_Category));
+    return weather_.system.sight_modifier(catalog_->types().get(st.type(h), objects::tags::Weather_Category));
 }
 
 // ---- damage statistics (L1_S4_REMAINING §2.4) ----
 // [port] trackers / final-blow ids derive from the hashed combat state and are not hashed themselves.
 void TacticalBattle::l1_set_final_blow(objects::ObjectId id, int32_t player) {
-    const auto it = std::lower_bound(l1_final_blow_.begin(), l1_final_blow_.end(), id,
+    const auto it = std::lower_bound(l1_.final_blow.begin(), l1_.final_blow.end(), id,
                                      [](const std::pair<objects::ObjectId, int32_t>& a, objects::ObjectId v) { return a.first < v; });
-    if (it != l1_final_blow_.end() && it->first == id) it->second = player;
-    else l1_final_blow_.insert(it, {id, player});
+    if (it != l1_.final_blow.end() && it->first == id) it->second = player;
+    else l1_.final_blow.insert(it, {id, player});
 }
 
 void TacticalBattle::l1_damage_stats() {
@@ -898,17 +894,17 @@ void TacticalBattle::l1_damage_stats() {
             if (const Unit* u = unit_by_id(e.victim); u && u->container != 0xFFFFFFFFu)
                 l1_set_final_blow(containers_[u->container].id, e.source_owner);
         }
-        const auto it = std::lower_bound(l1_trackers_.begin(), l1_trackers_.end(), e.victim,
+        const auto it = std::lower_bound(l1_.trackers.begin(), l1_.trackers.end(), e.victim,
                                          [](const L1Tracker& a, objects::ObjectId v) { return a.id < v; });
-        if (it != l1_trackers_.end() && it->id == e.victim) it->acc += e.after_multipliers;
+        if (it != l1_.trackers.end() && it->id == e.victim) it->acc += e.after_multipliers;
     }
     for (const tc::DeathEvent& d : combat_->deaths())  // 0x3a01f0: the killer's owner at death
-        if (d.killer != tc::kNoObject && l1_mode_) {
-            const objects::ObjectStore& st = l1_mode_->primary();
+        if (d.killer != tc::kNoObject && l1_.mode) {
+            const objects::ObjectStore& st = l1_.mode->primary();
             const objects::ObjectHandle kh = st.find(d.killer);
             if (st.exists(kh)) l1_set_final_blow(d.id, st.owner(kh));
         }
-    for (L1Tracker& t : l1_trackers_)
+    for (L1Tracker& t : l1_.trackers)
         if (frame_ >= t.next) {  // service: rate = FPS x accumulated / interval (30 frames)
             t.rate = 30.0f * t.acc / 30.0f;
             t.acc = 0.0f;
@@ -917,16 +913,16 @@ void TacticalBattle::l1_damage_stats() {
 }
 
 int32_t TacticalBattle::final_blow_player(objects::ObjectId id) const {
-    const auto it = std::lower_bound(l1_final_blow_.begin(), l1_final_blow_.end(), id,
+    const auto it = std::lower_bound(l1_.final_blow.begin(), l1_.final_blow.end(), id,
                                      [](const std::pair<objects::ObjectId, int32_t>& a, objects::ObjectId v) { return a.first < v; });
-    return (it != l1_final_blow_.end() && it->first == id) ? it->second : -1;
+    return (it != l1_.final_blow.end() && it->first == id) ? it->second : -1;
 }
 
 double TacticalBattle::rate_of_damage(objects::ObjectId id) const {
     auto rate_of = [this](objects::ObjectId x) -> double {
-        const auto it = std::lower_bound(l1_trackers_.begin(), l1_trackers_.end(), x,
+        const auto it = std::lower_bound(l1_.trackers.begin(), l1_.trackers.end(), x,
                                          [](const L1Tracker& a, objects::ObjectId v) { return a.id < v; });
-        return (it != l1_trackers_.end() && it->id == x) ? static_cast<double>(it->rate) : 0.0;
+        return (it != l1_.trackers.end() && it->id == x) ? static_cast<double>(it->rate) : 0.0;
     };
     for (size_t c = 0; c < containers_.size(); ++c)
         if (containers_[c].id == id) {  // TEAM: the sum over the members
@@ -952,9 +948,9 @@ double TacticalBattle::time_till_dead(objects::ObjectId id) const {
         return any ? s : static_cast<double>(combat_->health(x));
     };
     auto tracker = [this](objects::ObjectId x) -> const L1Tracker* {
-        const auto it = std::lower_bound(l1_trackers_.begin(), l1_trackers_.end(), x,
+        const auto it = std::lower_bound(l1_.trackers.begin(), l1_.trackers.end(), x,
                                          [](const L1Tracker& a, objects::ObjectId v) { return a.id < v; });
-        return (it != l1_trackers_.end() && it->id == x) ? &*it : nullptr;
+        return (it != l1_.trackers.end() && it->id == x) ? &*it : nullptr;
     };
     for (size_t c = 0; c < containers_.size(); ++c)
         if (containers_[c].id == id) {  // TEAM: member health / member rates (members with a tracker)
@@ -986,7 +982,7 @@ std::vector<objects::TypeIndex> TacticalBattle::projectile_types(objects::Object
                     break;
                 }
         }
-    if (x == objects::kNoObjectId || !l1_mode_) return out;
+    if (x == objects::kNoObjectId || !l1_.mode) return out;
     const objects::GameObjectTypes& types = catalog_->types();
     if (combat_->has_unit(x) && combat_->alive(x)) {
         const tc::UnitDesc& ud = combat_->data().units[combat_->desc_index(x)];
@@ -998,7 +994,7 @@ std::vector<objects::TypeIndex> TacticalBattle::projectile_types(objects::Object
             if (t != objects::kNone) out.push_back(t);
         }
     }
-    const objects::ObjectStore& st = l1_mode_->primary();
+    const objects::ObjectStore& st = l1_.mode->primary();
     const objects::ObjectHandle h = st.find(x);
     if (!st.alive(h)) return out;
     for (const objects::TypeIndex t : types.get_type_refs(st.type(h), objects::tags::Projectile_Types))
@@ -1027,8 +1023,8 @@ int32_t TacticalBattle::should_switch_weapons(objects::ObjectId self, objects::O
 }
 
 objects::TypeIndex TacticalBattle::current_projectile(objects::ObjectId id) const {
-    if (!l1_mode_) return objects::kNone;
-    const objects::ObjectStore& st = l1_mode_->primary();
+    if (!l1_.mode) return objects::kNone;
+    const objects::ObjectStore& st = l1_.mode->primary();
     objects::ObjectHandle h = st.find(id);
     for (size_t c = 0; c < containers_.size(); ++c)
         if (containers_[c].id == id) {
@@ -1052,9 +1048,9 @@ objects::TypeIndex TacticalBattle::current_projectile(objects::ObjectId id) cons
 }
 
 bool TacticalBattle::opposite_sides_of_shield(Vec3 a, Vec3 b, int32_t player, bool friendly, bool shield_damage) const {
-    if (space_ || !l1_mode_) return false;
+    if (space_ || !l1_.mode) return false;
     static const objects::BehaviorTypeId kBaseShield = objects::behavior_type_id("BASE_SHIELD");
-    const objects::ObjectStore& st = l1_mode_->primary();
+    const objects::ObjectStore& st = l1_.mode->primary();
     const objects::GameObjectTypes& types = catalog_->types();
     for (const objects::ObjectHandle h : st.all_objects()) {  // the land store's object list order
         if (!st.alive(h) || kBaseShield == objects::kNoBehavior || !st.has_behavior(h, kBaseShield)) continue;
@@ -1077,14 +1073,14 @@ bool TacticalBattle::opposite_sides_of_shield(Vec3 a, Vec3 b, int32_t player, bo
 }
 
 void TacticalBattle::l1_hash(StateHasher& h) const {
-    l1_sw_.hash(h);
-    l1_jumps_.hash(h);
-    l1_engines_.hash(h);
-    h.boolean(l1_planet_destroyed_);
-    if (l1_planet_destroyed_ || l1_tsw_story_winner_ >= 0 || !l1_tsw_debris_.empty()) {  // TSW destruction (others keep bytes)
-        h.i32(l1_tsw_story_winner_);
-        h.u32(static_cast<uint32_t>(l1_tsw_debris_.size()));
-        for (const L1TswDebris& d : l1_tsw_debris_) {
+    l1_.weapons.hash(h);
+    l1_.jumps.hash(h);
+    l1_.engines.hash(h);
+    h.boolean(l1_.planet_destroyed);
+    if (l1_.planet_destroyed || l1_.tsw_story_winner >= 0 || !l1_.tsw_debris.empty()) {  // TSW destruction (others keep bytes)
+        h.i32(l1_.tsw_story_winner);
+        h.u32(static_cast<uint32_t>(l1_.tsw_debris.size()));
+        for (const L1TswDebris& d : l1_.tsw_debris) {
             h.i32(d.tsw);
             h.i32(d.type);
             h.f32(d.pos.x);
@@ -1095,9 +1091,9 @@ void TacticalBattle::l1_hash(StateHasher& h) const {
             h.f32(d.facing.z);
         }
     }
-    l1_weather_.hash(h);
-    h.u32(static_cast<uint32_t>(l1_bombard_.size()));
-    for (const L1Bombard& r : l1_bombard_) {
+    weather_.system.hash(h);
+    h.u32(static_cast<uint32_t>(l1_.bombard.size()));
+    for (const L1Bombard& r : l1_.bombard) {
         h.i32(r.player);
         h.u8(static_cast<uint8_t>((r.enabled ? 1 : 0) | (r.available ? 2 : 0) | (r.in_progress ? 4 : 0) | (r.disabled ? 8 : 0)));
         h.u32(r.ready);
@@ -1106,8 +1102,8 @@ void TacticalBattle::l1_hash(StateHasher& h) const {
         h.i32(r.shot);
         h.i32(r.salvo);
     }
-    h.u32(static_cast<uint32_t>(l1_runs_.size()));
-    for (const L1BombingRun& r : l1_runs_) {
+    h.u32(static_cast<uint32_t>(l1_.runs.size()));
+    for (const L1BombingRun& r : l1_.runs) {
         h.i32(r.player);
         h.u8(static_cast<uint8_t>((r.enabled ? 1 : 0) | (r.available ? 2 : 0) | (r.in_progress ? 4 : 0) | (r.disabled ? 8 : 0)));
         h.u32(r.ready);
@@ -1118,8 +1114,8 @@ void TacticalBattle::l1_hash(StateHasher& h) const {
             h.u32(b.next_fire);
         }
     }
-    h.u32(static_cast<uint32_t>(l1_in_asteroid_.size()));
-    for (const objects::ObjectId id : l1_in_asteroid_) h.i32(id);
+    h.u32(static_cast<uint32_t>(l1_.in_asteroid.size()));
+    for (const objects::ObjectId id : l1_.in_asteroid) h.i32(id);
 }
 
 // ---- CampaignBattles helper: Space_Retreat_Unit_Increment_Wait_Frames per faction (FactionFiles.xml) ----

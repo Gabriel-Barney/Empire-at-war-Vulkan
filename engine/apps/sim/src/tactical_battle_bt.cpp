@@ -245,13 +245,7 @@ void TacticalBattle::bt_add_pad_types(const terrain::MapData& map) {
         }
     if (!cfg_.skirmish && !pads.empty()) {  // §9.4: the finished types bt_pad_restore may create
         // #916: a new battle takes them from the planet's records; a rebuilt one was given the saved battle's list.
-        if (pad_records_ && pad_restore_) {
-            pad_start_types_.clear();
-            for (const PadRecord& r : *pad_records_)
-                if (r.type < types.size() && std::find(pad_start_types_.begin(), pad_start_types_.end(), r.type) == pad_start_types_.end())
-                    pad_start_types_.push_back(r.type);
-        }
-        for (const uint32_t t : pad_start_types_)
+        for (const uint32_t t : pads_.setup_types(types.size()))
             if (t < types.size()) use(t);
     }
     if (types_used_.size() != before) tables_extend();
@@ -410,9 +404,9 @@ cmd::RejectReason TacticalBattle::tactical_build(TacticalMode& mode, uint8_t pla
         if (cost > have) return R::CannotAfford;
         if (cost > 0.0f && credits_add_) credits_add_(static_cast<int32_t>(player), -cost);  // execute 0x5d78a0: charge 1
     }
-    pad_build_sfx_ = true;  // a command start plays the builder's line (presentation feed only)
+    pads_.set_build_sound(true);  // a command start plays the builder's line (presentation feed only)
     const int32_t started = pad_build(mode, pad, type, false, static_cast<int32_t>(player));
-    pad_build_sfx_ = false;
+    pads_.set_build_sound(false);
     return started == 1 ? R::None : R::NotAllowed;
 }
 
@@ -420,9 +414,7 @@ cmd::RejectReason TacticalBattle::tactical_sell(TacticalMode& mode, uint8_t play
     using R = cmd::RejectReason;
     if (finished_) return R::NotAllowed;
     objects::ObjectStore& st = mode.primary();
-    PadState* s = nullptr;
-    for (PadState& p : pads_)
-        if (p.built == object && object != objects::kNoObjectId) s = &p;
+    PadState* s = pads_.find_by_child(object);
     const objects::ObjectHandle h = st.find(object);
     if (!s || !st.alive(h)) return R::InvalidUnit;
     if (st.owner(h) != static_cast<int32_t>(player)) return R::NotOwner;
@@ -467,12 +459,11 @@ float TacticalBattle::pad_sell_refund(const objects::ObjectStore& st, const PadS
 }
 
 std::optional<int32_t> TacticalBattle::sell_refund(const objects::ObjectStore& st, uint8_t player, objects::ObjectId object) const {
-    if (finished_ || object == objects::kNoObjectId) return std::nullopt;
-    const PadState* s = nullptr;
-    for (const PadState& p : pads_)
-        if (p.built == object) s = &p;
+    if (finished_) return std::nullopt;
+    const PadState* s = pads_.find_by_child(object);
+    if (!s) return std::nullopt;
     const objects::ObjectHandle h = st.find(object);
-    if (!s || !st.alive(h) || st.owner(h) != static_cast<int32_t>(player) || !st.has_behavior(h, objects::beh::TacticalSell))
+    if (!st.alive(h) || st.owner(h) != static_cast<int32_t>(player) || !st.has_behavior(h, objects::beh::TacticalSell))
         return std::nullopt;
     return static_cast<int32_t>(pad_sell_refund(st, *s, st.type(h)));
 }
@@ -1231,7 +1222,7 @@ uint32_t TacticalBattle::bt_ground_special_weapons(TacticalMode& mode) {
         if (slot) {
             const auto it = std::find_if(placed.begin(), placed.end(), [idx](const Placed& e) { return e.index == idx; });
             if (it != placed.end()) {  // #487: a duplicate of a placed weapon adds to its counter
-                if (it->weapon != objects::kNoObjectId) (void)l1_sw_.add_duplicate(it->weapon);
+                if (it->weapon != objects::kNoObjectId) l1_.add_duplicate(it->weapon);
                 continue;
             }
         }
@@ -1644,9 +1635,7 @@ void TacticalBattle::bt_spawn_map_placements(TacticalMode& mode, SimRng& rng, bo
         }
         const int32_t level = placement_base_level(p);
         if (level == 0) return;
-        const auto it = std::lower_bound(pad_levels_.begin(), pad_levels_.end(), id,
-                                         [](const std::pair<objects::ObjectId, int32_t>& e, objects::ObjectId v) { return e.first < v; });
-        if (it == pad_levels_.end() || it->first != id) pad_levels_.insert(it, {id, level});
+        pads_.record_level(id, level);
     };
     // q6 t28 (TERRAIN_WATER_POST 1.6): the placement's 0x482 hint name goes on the object created for it (the GOM loader
     // loads it into the object's hint holder). [port] A Map_Load_Spawn_Table pick does not inherit it (the placeholder that
@@ -2019,8 +2008,8 @@ void TacticalBattle::bt_sky_domes(TacticalMode& mode) {
     // faction's player, facing (roll A, pitch 0, yaw B) from the dome's two angles. Land position: half the terrain box
     // per axis (x = width x spacing / 2, y = height x spacing / 2, z = (max(0, top) - min(0, bottom)) / 2); space: the
     // origin. [port] the roll is not kept (the store facing is a direction); not saved separately (a store object).
-    if (env_index_ >= map_.environments.environments.size()) return;
-    const terrain::Environment& env = map_.environments.environments[env_index_];
+    if (weather_.environment() >= map_.environments.environments.size()) return;
+    const terrain::Environment& env = map_.environments.environments[weather_.environment()];
     const objects::GameObjectTypes& types = catalog_->types();
     const int32_t owner = galaxy_->neutral_player();
     Vec3 pos{0.0f, 0.0f, 0.0f};
@@ -2521,7 +2510,7 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
         // [port] 0x140b27d5e (the story link's arrival option, P9 != 0) is taken as on in every battle: the Kashyyyk run
         // (no linked battle) held it, so its start value is 1 [M], and the one link that clears it (P9 = 0: the
         // _EXEC_DEMO campaign) cannot be told from that start value by the port's LinkedPresentation.
-        if (side == 1 && l1_k_.in_game_cinematics) bt_fleet_arrival(mode, rng, reg);
+        if (side == 1 && l1_.cinematics_enabled()) bt_fleet_arrival(mode, rng, reg);
     }
 }
 
@@ -2909,8 +2898,8 @@ bool TacticalBattle::arrival_hidden(objects::ObjectId id) const {
         if (r.container != 0xFFFFFFFFu || r.id != id) continue;
         if (!r.started || r.timer < 25 || arrival_held()) return true;
         if (r.hide35) return r.timer < 35;
-        if (!l1_mode_) return false;
-        const objects::ObjectStore& st = l1_mode_->primary();
+        if (!l1_.battle_mode()) return false;
+        const objects::ObjectStore& st = l1_.battle_mode()->primary();
         const objects::ObjectHandle h = st.find(id);
         if (!st.alive(h)) return false;
         const Vec3 p = st.position(h);
@@ -3001,7 +2990,7 @@ void TacticalBattle::bt_kill_silently(TacticalMode& mode, objects::ObjectHandle 
 
 void TacticalBattle::bt_pad_restore(TacticalMode& mode) {
     // AI_GALACTIC_TOKENS §9.4 recreate 0x42d8b0 (from the pad's setup vf13 0x42df80): campaign only (not a skirmish), not
-    // while a save is loaded (pad_restore_ false), with the battle planet's list; the sandbox gate (state 9) does NOT apply
+    // while a save is loaded (pads_.restore false), with the battle planet's list; the sandbox gate (state 9) does NOT apply
     // and Tactically_Built_Child_Object_Persists is not tested. Per pad (store order): the LAST record whose x and y equal
     // the pad's own x and y exactly (0x4b7c00) gives the finished type and the owner; that type is created at once for the
     // record's owner at the pad's build point (0x42e280) with the pad's facing, at full health (no UC phase, no cost), and
@@ -3017,9 +3006,9 @@ void TacticalBattle::bt_pad_restore(TacticalMode& mode) {
     // with the skirmish base] The pad is not revealed to every player (0x3a51e0); its +0x3CB byte is not copied.
     std::vector<PreplacedPad> preplaced = std::move(map_preplaced_);
     map_preplaced_.clear();
-    if (!pad_restore_ || cfg_.skirmish || !combat_) return;
-    const bool restore = pad_records_ && !pad_records_->empty();
-    if (!restore && preplaced.empty()) return;
+    if (!pads_.restoring() || cfg_.skirmish || !combat_) return;
+    const auto children = pads_.saved_children();
+    if (children.empty() && preplaced.empty()) return;
     static const objects::BehaviorTypeId kPad = objects::behavior_type_id("TACTICAL_BUILD_OBJECTS");
     if (kPad == objects::kNoBehavior) return;
     objects::ObjectStore& st = mode.primary();
@@ -3035,14 +3024,14 @@ void TacticalBattle::bt_pad_restore(TacticalMode& mode) {
         if (bt_pad_prebuild(mode, ph, it->type, st.owner(ph)) != objects::kNone) ++stats_.pad_preplaced;
     };
     for (const objects::ObjectHandle ph : pads) {
-        if (!restore) {
+        if (children.empty()) {
             preplace(ph);
             continue;
         }
         if (pad_contents(st.id(ph)) != objects::kNoObjectId) continue;  // [port] already holds a child
         const Vec3 pp = st.position(ph);
         const PadRecord* rec = nullptr;
-        for (const PadRecord& r : *pad_records_)
+        for (const PadRecord& r : children)
             if (r.x == pp.x && r.y == pp.y) rec = &r;
         if (!rec || rec->type >= catalog_->types().size() || rec->owner < 0 || !bt_owner_valid(rec->owner) ||
             std::find(types_used_.begin(), types_used_.end(), rec->type) == types_used_.end()) {  // not in the tables
@@ -3060,7 +3049,7 @@ void TacticalBattle::bt_pad_restore(TacticalMode& mode) {
         bt_adopt_built(mode, bh, rec->owner, 1.0f, bt_rng_);
         hg_spawn_off_ = false;
         PadState* s = pad_state(st.id(ph), true);
-        pads_mode_ = &mode;
+        pads_.bind_mode(mode);
         s->built = st.id(bh);
         s->built_type = sp.type;
         // q6 t19 (AI_GALACTIC_TOKENS §9.11): the child slot is filled first, so 0x501050(capture, -1, -1) re-derives the
@@ -3094,7 +3083,7 @@ objects::TypeIndex TacticalBattle::bt_pad_prebuild(TacticalMode& mode, objects::
     bt_adopt_built(mode, bh, owner, 1.0f, bt_rng_);
     hg_spawn_off_ = false;
     PadState* s = pad_state(st.id(ph), true);
-    pads_mode_ = &mode;
+    pads_.bind_mode(mode);
     s->built = st.id(bh);
     s->built_type = ft;
     bt_used_ = true;

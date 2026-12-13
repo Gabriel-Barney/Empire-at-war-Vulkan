@@ -136,7 +136,7 @@ fw::FogObject TacticalBattle::fog_object_of(const objects::ObjectStore& store, o
         // weather-affected, FOG_OF_WAR §3.1.1 / TACTICAL_GAPS §7.4); space: Space_FOW_Reveal_Range.
         const bool weather = !abilities_ || abilities_->weather_affected(o.owner);
         o.sight_range = space_ ? types.columns().space_fow_reveal_range[t]
-                        : weather ? types.columns().land_fow_reveal_range[t] * l1_weather_.sight_modifier(types.get(t, objects::tags::Weather_Category))
+                        : weather ? types.columns().land_fow_reveal_range[t] * weather_.current().sight_modifier(types.get(t, objects::tags::Weather_Category))
                                   : types.columns().land_fow_reveal_range[t];
         o.dense_multiplier = std::clamp(types.get(t, objects::tags::Dense_FOW_Reveal_Range_Multiplier), 0.0f, 1.0f);
     }
@@ -415,8 +415,8 @@ bool pad_hidden_from_local(bool occupied, bool hides_when_built_on, bool visible
 }
 
 bool TacticalBattle::pad_hidden(int32_t player, objects::ObjectId id) const {
-    const auto it = std::lower_bound(pads_.begin(), pads_.end(), id, [](const PadState& p, objects::ObjectId v) { return p.pad < v; });
-    if (it == pads_.end() || it->pad != id || !fog_state_.mode || !combat_) return false;
+    const PadState* it = pad_state(id);
+    if (!it || !fog_state_.mode || !combat_) return false;
     const objects::ObjectStore& store = fog_state_.mode->primary();
     const objects::ObjectHandle h = store.find(id);
     if (!store.alive(h)) return false;

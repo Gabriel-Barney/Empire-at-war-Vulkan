@@ -49,8 +49,8 @@ RetreatObstacle TacticalBattle::retreat_obstacle(int32_t player) const {
         int32_t owner = -1;
         if (combat_->has_unit(u.id)) {
             owner = combat_->owner(u.id);
-        } else if (l1_mode_ && l1_mode_->primary().alive(u.h)) {
-            owner = l1_mode_->primary().owner(u.h);
+        } else if (l1_.battle_mode() && l1_.battle_mode()->primary().alive(u.h)) {
+            owner = l1_.battle_mode()->primary().owner(u.h);
         }
         if (owner == player) return RetreatObstacle::SuperWeapon;
     }
@@ -100,7 +100,7 @@ bool TacticalBattle::request_retreat(int32_t player) {
                 if (retreat_listed(u, static_cast<uint8_t>(side))) (void)movement_->turn_in_place(u.id, heading, frame_);
             for (const Unit& u : units_) {
                 if (u.container == kNoContainer || u.container >= containers_.size() || squad_done[u.container]) continue;
-                if (!retreat_side_unit(u, side) || !u.alive || u.retreated || !u.movable || l1_jumps_.departing(u.id)) continue;
+                if (!retreat_side_unit(u, side) || !u.alive || u.retreated || !u.movable || l1_.departing(u.id)) continue;
                 squad_done[u.container] = 1;
                 (void)movement_->turn_in_place(containers_[u.container].id, heading, frame_);
             }
@@ -110,7 +110,7 @@ bool TacticalBattle::request_retreat(int32_t player) {
 }
 
 bool TacticalBattle::retreat_listed(const Unit& u, uint8_t side) const {
-    return retreat_side_unit(u, side) && u.alive && !u.retreated && u.movable && u.container == kNoContainer && !l1_jumps_.departing(u.id);
+    return retreat_side_unit(u, side) && u.alive && !u.retreated && u.movable && u.container == kNoContainer && !l1_.departing(u.id);
 }
 
 bool TacticalBattle::retreat_cancellable(int32_t player) const {
@@ -233,7 +233,7 @@ void TacticalBattle::remove_retreating(TacticalMode& mode, uint8_t side) {
         const int32_t r = side_player(side);
         std::vector<objects::ObjectHandle> gone;
         for (const objects::ObjectHandle h : st.owned_by(r))
-            if (st.alive(h) && !st.dying(h) && l1_sw_.has(st.id(h)) && !unit_by_id(st.id(h))) gone.push_back(h);
+            if (st.alive(h) && !st.dying(h) && l1_.special_weapons().has(st.id(h)) && !unit_by_id(st.id(h))) gone.push_back(h);
         for (const objects::ObjectHandle h : gone) mode.destroy(h);
     }
 }
@@ -282,7 +282,7 @@ bool TacticalBattle::rt_begin_flight(TacticalMode& mode, uint8_t side) {
     // Countdown end, state 1 -> 2 (§2.2): the cinematic runs only in space with In_Game_Cinematics; otherwise state 2
     // ends at its first update and the retreat completes at once (no flight).
     retreat_.flight = RetreatFlight{};
-    if (!space_ || !l1_k_.in_game_cinematics || !movement_) return false;
+    if (!space_ || !l1_.cinematics_enabled() || !movement_) return false;
     objects::ObjectStore& st = mode.primary();
     const objects::GameObjectTypes& types = catalog_->types();
     // The retreat list (vf8 §2.1, pruned at the countdown end): the side's live units with a locomotor. [port] Battle units
@@ -291,7 +291,7 @@ bool TacticalBattle::rt_begin_flight(TacticalMode& mode, uint8_t side) {
     std::vector<objects::ObjectId> list;
     for (const Unit& u : units_) {
         if (!retreat_side_unit(u, side) || !u.alive || u.retreated || !u.movable || !st.alive(u.h)) continue;
-        if (l1_jumps_.departing(u.id)) continue;
+        if (l1_.departing(u.id)) continue;
         if (std::find(bt_attrition_ids_.begin(), bt_attrition_ids_.end(), u.id) != bt_attrition_ids_.end()) continue;
         list.push_back(u.id);
     }

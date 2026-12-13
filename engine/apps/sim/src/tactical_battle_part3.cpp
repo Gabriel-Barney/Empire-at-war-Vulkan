@@ -388,7 +388,7 @@ void TacticalBattle::drive_animation(objects::ObjectStore& store, SimRng& rng, u
     // r3h t05 (L1_S4 §3.6, UC init 0x5d70f0): an under-construction object plays Build (0x4a), index 0, one-shot, blend 0,
     // at speed (clip length in seconds) / Tactical_Build_Time_Seconds, from its creation. [port] Its row exists from the
     // sync after the spawn, so the clip starts one frame late at the position one frame of advance gives.
-    for (const PadState& ps : pads_) {
+    for (const PadState& ps : pads_.all()) {
         if (ps.uc == objects::kNoObjectId || !w->contains(ps.uc)) continue;
         const objects::ObjectHandle uh = st.find(ps.uc);
         if (!st.alive(uh)) continue;
@@ -829,13 +829,12 @@ void TacticalBattle::consume_events(TacticalMode& mode, SimRng& rng) {
                     u->engines_offline = true;
                     l1_engines_destroyed(e.id);
                 } else {  // disabled by the station-upgrade copy: EngineControl::disable(id, -1) (HARDPOINT_DISABLED §9.1)
-                    l1_engines_.disable(e.id, -1.0f, frame_);
-                    l1_used_ = true;
+                    l1_.disable_engines(e.id, -1.0f, frame_);
                 }
             }
         if (e.kind == ta::AbilityEventKind::EnginesOnline)
             if (Unit* u = unit_by_id(e.id)) {  // an ENGINE hardpoint repaired to max (0x393980 -> 0x554640)
-                if (l1_engines_.repair_online(e.id, frame_)) l1_used_ = true;
+                l1_.repair_engines(e.id, frame_);
                 u->engines_offline = false;
                 records_.engines_restarted_.push_back(e.id);
                 engine_loops_.engines_online(e.id, frame_);  // §3.3: idle loop on
@@ -1608,8 +1607,8 @@ cmd::RejectReason TacticalBattle::handle_command(TacticalMode& mode, uint8_t pla
                 destroy_after();
                 return fired ? R::None : R::InvalidTarget;
             };
-            if ((l1_sw_.kinds(wid) & ta::kSwSpecialWeapon) != 0) {
-                if (l1_sw_.readiness(wid, frame_) < 1.0f) return R::AbilityNotReady;
+            if ((l1_.special_weapons().kinds(wid) & ta::kSwSpecialWeapon) != 0) {
+                if (l1_.special_weapons().readiness(wid, frame_) < 1.0f) return R::AbilityNotReady;
                 if (!special_weapons_allowed(static_cast<int32_t>(player))) return R::NotAllowed;
                 return swept(sw_fire_at_object(mode, wid, tid));
             }
@@ -1621,7 +1620,7 @@ cmd::RejectReason TacticalBattle::handle_command(TacticalMode& mode, uint8_t pla
             return R::Unhandled;
         }
         if (!combat_ || !combat_->fires_at_position(wid)) return R::Unhandled;
-        if (l1_sw_.readiness(wid, frame_) < 0.99f) return R::AbilityNotReady;
+        if (l1_.special_weapons().readiness(wid, frame_) < 0.99f) return R::AbilityNotReady;
         Vec3 at{ev.f("x"), ev.f("y"), ev.f("z")};
         if (ev.u("at_position") == 0) {
             const uint32_t tw = ev.u("target");
@@ -1638,8 +1637,8 @@ cmd::RejectReason TacticalBattle::handle_command(TacticalMode& mode, uint8_t pla
     // valid point but the run is not available -> AbilityNotReady (the original logs it and plays the GUI error SFX for
     // the local issuer; the app does that from this reason).
     if (t == T::BombingRun) {
-        if (space_ || !l1_mode_) return R::NotAllowed;
-        const bool has_record = std::any_of(l1_runs_.begin(), l1_runs_.end(), [&](const L1BombingRun& r) { return r.player == static_cast<int32_t>(player) && r.enabled; });
+        if (space_ || !l1_.battle_mode()) return R::NotAllowed;
+        const bool has_record = l1_.has_bombing_run(static_cast<int32_t>(player));
         if (!has_record) return R::NotAllowed;
         const Vec3 at{ev.f("x"), ev.f("y"), ev.f("z")};
         if (!bombing_run_target_valid(static_cast<int32_t>(player), at)) return R::InvalidPosition;
@@ -1652,9 +1651,9 @@ cmd::RejectReason TacticalBattle::handle_command(TacticalMode& mode, uint8_t pla
     // InvalidPosition, not available -> AbilityNotReady (the original logs it and plays the local error SFX); else
     // start_bombardment, which draws the scatter cursor (one RNG draw), as the AI's and Lua's starts do.
     if (t == T::PlanetaryBombard) {
-        if (space_ || !l1_mode_) return R::NotAllowed;
+        if (space_ || !l1_.battle_mode()) return R::NotAllowed;
         const int32_t p = static_cast<int32_t>(player);
-        if (const L1Bombard* r = l1_bombard_of(p); !r || !r->enabled) return R::NotAllowed;
+        if (!l1_.enabled_bombardment(p)) return R::NotAllowed;
         Vec3 at{ev.f("x"), ev.f("y"), ev.f("z")};
         if (std::fabs(at.z) < 0.0001f) at.z = 0.0f;
         if (!bombardment_target_valid(p, at)) return R::InvalidPosition;
@@ -1808,7 +1807,7 @@ bool TacticalBattle::change_owner(TacticalMode& mode, objects::ObjectHandle h, i
     if (!store.set_owner(h, owner)) return false;
     mode.trees().set_owner(static_cast<tactical::EntityHandle>(id), owner);
     abilities_->set_owner(id, owner);
-    l1_sw_.set_owner(id, owner);  // L1 systems
+    l1_.change_owner(id, owner);  // L1 systems
     if (movement_) movement_->set_owner(id, owner);  // OI tactical: crush hostility
     fog_owner_changed(mode, h, old_owner);  // fog of war: REVEAL vf18 (owner: fog agent)
     s4_owner_changed(mode, id, old_owner, owner);  // S4: garrison owners (STORY_CAPTURE_HERO has no dispatcher: L1_S4_REMAINING §4.3)
@@ -2201,8 +2200,8 @@ void TacticalBattle::hash_abilities(StateHasher& h) const {
     }
     if (!spin_wrecks_.empty()) spin_hash(h);  // #357 (absent while none)
     if (!structure_turrets_.empty()) structure_turret_hash(h);  // #1205 (absent while none)
-    if (l1_used_) l1_hash(h);  // L1 systems (absent until a pack / jump / engine entry existed)
-    if (pads_used_) pads_hash(h);  // Int-final: build pads (absent until a pad was used)
+    if (l1_.used) l1_hash(h);  // L1 systems (absent until a pack / jump / engine entry existed)
+    if (pads_.used) pads_hash(h);  // Int-final: build pads (absent until a pad was used)
     if (!oi_respawns_.empty()) oi_hash(h);  // OI abilities: pending Tactical_Respawn creations (absent while none)
     if (hg_.used) hg_hash(h);  // hangars: carriers, launches, upgrade tech (absent until a carrier / upgrade existed)
 }

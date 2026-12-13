@@ -15,7 +15,7 @@ struct TacticalBattleTestAccess {
     // #699: the coordinator-system stop (0x4261f0) on one unit, as a kStopLeave StopOrder runs it
     static bool stop_leave(TacticalBattle& b, TacticalMode& mode, objects::ObjectId id) { return b.oi_stop_leave(mode, id); }
     // #487: the battle's special-weapon packs, mutable (a test restarts a new pack's charge: packs start ready).
-    static tactical::abilities::SpecialWeaponSystem& special_weapons(TacticalBattle& b) { return b.l1_sw_; }
+    static tactical::abilities::SpecialWeaponSystem& special_weapons(TacticalBattle& b) { return b.l1_.weapons; }
     // #88: the battle's movement system, mutable (a test puts fighters in Dead_Stop, whose retail writer is untraced).
     static tactical::movement::MovementSystem& movement(TacticalBattle& b) { return *b.movement_; }
     // #952: the battle's combat system, mutable (a test clears the host-set hero clash pairs before a part read).

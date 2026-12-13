@@ -235,7 +235,7 @@ public:
                 if (!u.alive || u.retreated) continue;
                 if (b.hg_engine_unit(u)) {
                     in[i].kind = 1;
-                    in[i].flag = b.l1_jumps_.departing(u.id);
+                    in[i].flag = b.l1_.departing(u.id);
                     in[i].speed = b.movement_->view(u.id).speed;
                 } else if (b.hg_walk_engine_unit(u)) {
                     // cu8g t01 [port]: the Walk "moving" test is untraced (§3.3 [M]); an order in progress or speed, as kUnitMoving.
@@ -415,7 +415,7 @@ void TacticalBattle::hg_setup(TacticalMode& mode) {
     hangars_->set_abilities(abilities_.get());
     th::HangarHost h;
     h.tech_level = [this](int32_t p) { return hangar_rules().tech(p); };
-    h.in_hyperspace = [this](tc::ObjectId id) { return l1_jumps_.departing(static_cast<objects::ObjectId>(id)); };
+    h.in_hyperspace = [this](tc::ObjectId id) { return l1_.departing(static_cast<objects::ObjectId>(id)); };
     // the skirmish start-force re-delivery list (SKIRMISH_SETUP §2.4; skirmish map battles only).
     if (skirmish_map()) h.pending_delivery = [this](int32_t p, bool pop) { return sk_pending_delivery(p, pop); };
     // the land structure clips (Structure Open / Hold / Close: static clip data from the model, the clip played on
@@ -851,9 +851,9 @@ void TacticalBattle::ga_spawn_upgrades(TacticalMode& mode) {
 // #478: the skirmish_upgrade sidebar's inputs (see the header). Presentation only: nothing here is written.
 void TacticalBattle::sidebar_feed(int32_t player, SidebarFeed& out) const {
     out = {};
-    if (!l1_mode_ || !catalog_ || !galaxy_) return;
+    if (!l1_.battle_mode() || !catalog_ || !galaxy_) return;
     const objects::GameObjectTypes& types = catalog_->types();
-    const objects::ObjectStore& st = l1_mode_->primary();
+    const objects::ObjectStore& st = l1_.battle_mode()->primary();
     const auto mine = [&](int32_t owner) { return owner >= 0 && bt_relation(owner, player) == 0; };
     for (const objects::ObjectHandle h : st.all_objects()) {
         if (!st.alive(h) || !mine(st.owner(h)) || !st.has_behavior(h, objects::beh::DummyUpgrade)) continue;
@@ -877,7 +877,7 @@ void TacticalBattle::sidebar_feed(int32_t player, SidebarFeed& out) const {
         }
     }
     if (!space_) {
-        const tactical::combat::WeatherSystem& w = l1_weather_;
+        const tactical::combat::WeatherSystem& w = weather_.current();
         const tactical::combat::WeatherData* d = w.data();
         // 0x468860: the current type's record above intensity 0.5, else the first (clear) record. [port] Only while the
         // weather runs.
@@ -889,10 +889,10 @@ void TacticalBattle::sidebar_feed(int32_t player, SidebarFeed& out) const {
 }
 
 std::string TacticalBattle::weather_objective_text() const {
-    const tactical::combat::WeatherData* d = l1_weather_.data();
+    const tactical::combat::WeatherData* d = weather_.current().data();
     if (space_ || !d) return {};
-    const bool over = l1_weather_.active() && l1_weather_.intensity() > 0.5f;
-    return d->modifiers[over ? static_cast<size_t>(l1_weather_.type()) : size_t{0}].objective_text;
+    const bool over = weather_.current().active() && weather_.current().intensity() > 0.5f;
+    return d->modifiers[over ? static_cast<size_t>(weather_.current().type()) : size_t{0}].objective_text;
 }
 
 }  // namespace alamo::sim
