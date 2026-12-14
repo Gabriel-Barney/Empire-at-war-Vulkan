@@ -161,13 +161,6 @@ double ai_reach_path_cost(std::span<const uint32_t> hop_weights, size_t path_siz
     return static_cast<double>(static_cast<uint32_t>(sum) & 0xFFFFu) / 10.0;
 }
 
-int32_t orbit_owner(bool has_starbase, int32_t planet_owner, std::span<const OrbitFleet> orbit) {
-    if (has_starbase) return planet_owner;
-    for (const OrbitFleet& f : orbit)
-        if (!f.transient) return f.owner;
-    return orbit.empty() ? -1 : orbit.front().owner;
-}
-
 FreeStoreHopResult free_store_next_hop(const AiPathFinder& paths, int32_t player, PlanetIndex current, PlanetIndex dest,
                                        bool paused, const std::function<int32_t(PlanetIndex)>& orbit_owner_of,
                                        float threshold) {

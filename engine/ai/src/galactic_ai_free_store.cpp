@@ -43,19 +43,6 @@ bool GalacticAiWorld::Impl::free_store_move(int32_t script, ObjectHandle unit, c
     return true;
 }
 
-// 0x3f9270 (FIXPASS_GALACTIC §1.3 step 6) [H]: the starbase planet's owner, else the first orbiting fleet's owner
-// [port: fleet state < 3 = an alive fleet in orbit; the transient test 0x3a9760 [L] is false for every fleet].
-int32_t GalacticAiWorld::Impl::planet_orbit_owner(PlanetIndex p) const {
-    if (!valid_planet(p)) return -1;
-    const gal::PlanetState& ps = sim.planets()[p];
-    std::vector<OrbitFleet> orbit;
-    for (const uint32_t o : ps.orbit)
-        if (o < sim.fleets().size() && sim.fleets()[o].alive) orbit.push_back({sim.fleets()[o].owner, false});
-    const bool starbase = ps.starbase && store.alive(ps.starbase);
-    const int32_t owner = ps.owner >= 0 ? ps.owner : -1;
-    return orbit_owner(starbase, owner, orbit);
-}
-
 // FreeStoreMovementBlockStatus::Get_Next_Hop (0x71f710, FIXPASS_GALACTIC §1.3) [H]: the AI execution path finder's
 // matrix of the last 90-frame recompute (never A*), the Friendly_Only test (every planet after the start has node cost
 // 0), no fallback on failure (the unit stays in its split fleet), the orbit-owner check on path[1], then the hop
@@ -80,7 +67,7 @@ void GalacticAiWorld::Impl::step_free_store_move(FreeStoreMove& m) {
     }
     const PlanetIndex cur = valid_planet(fs.planet) ? fs.planet : kInvalidPlanet;
     const FreeStoreHopResult r = free_store_next_hop(pa->paths, m.player, cur, m.dest, sim.paused(),
-                                                     [this](PlanetIndex p) { return planet_orbit_owner(p); });
+                                                     [this](PlanetIndex p) { return sim.orbit_controller(p); });
     switch (r.kind) {
         case FreeStoreHop::Wait: return;
         case FreeStoreHop::Arrived: m.done = true; return;

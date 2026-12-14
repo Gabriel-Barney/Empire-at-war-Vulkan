@@ -13,7 +13,6 @@
 //                        S = wrapping int32 sum of the hop weights [0, min(1000, n - 1)) (0x691250; empty path -1),
 //                        pass when float(((uint32)S >> 16) x 100) <= threshold (0x6913a0; mode 0 = 0.0f), i.e. every
 //                        planet after the start, destination included, has node cost 0.
-//   orbit_owner        : 0x3f9270 (§1.3 step 6).
 //   free_store_next_hop: one Get_Next_Hop on the AI all-pairs matrix (AiPathFinder, last 90-frame recompute).
 //   find_target_pick   : the FindTarget / Reachable_Target selection (AI_TACTICAL §6.1 step 4-5): at most one synced
 //                        draw, only with >= 2 positive candidates and p < 1.
@@ -93,15 +92,6 @@ double ai_reach_path_cost(std::span<const uint32_t> hop_weights, size_t path_siz
 // the hop weights [0, min(1000, path_size - 1))) / 10, in world units (trade-route hops already shortened). Empty path:
 // -1 (the sum's start), so (0xFFFF) / 10.
 double ai_path_length(std::span<const uint32_t> hop_weights, size_t path_size);
-
-// 0x3f9270: with a starbase, the planet's owner; else the owner of the first orbiting fleet (arrival order) whose
-// transient test 0x3a9760 is false, or the first one's owner when all pass it; kNoPlayer (-1) when no fleet orbits.
-// `orbit` = (owner, transient) per orbiting fleet with fleet state < 3, in orbit order.
-struct OrbitFleet {
-    int32_t owner = -1;
-    bool transient = false;
-};
-int32_t orbit_owner(bool has_starbase, int32_t planet_owner, std::span<const OrbitFleet> orbit);
 
 enum class FreeStoreHop : uint8_t {
     Issue,         // move the fleet to `hop` (executed directly); the move continues on arrival

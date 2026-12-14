@@ -627,7 +627,6 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     // ---- free store ----
     void service_free_store(int32_t player);
     void step_free_store_move(FreeStoreMove& m);
-    int32_t planet_orbit_owner(PlanetIndex p) const;  // 0x3f9270
     void step_free_store_moves(int32_t player);
     void auto_land_free_units(int32_t player);
 
