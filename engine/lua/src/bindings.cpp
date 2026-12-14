@@ -54,7 +54,7 @@ using detail::ModeGate;
 // Methods with a mode or object-kind gate the dispatcher tests ("Class.Method"). The galactic-object / planet / fleet
 // gates of Get_Planet_Location, Is_Planet_Destroyed, Get_Next_Starbase_Type and Invade need the object, so a dead wrapper
 // cannot fail them: Get_Planet_Location is gated on the mode here, the others in their bindings. Attack_Target tests its
-// own gate (bind_objects.cpp).
+// own gate (bind_objects_orders.cpp).
 constexpr std::pair<std::string_view, ModeGate> kMethodGates[] = {
     {"GameObjectWrapper.Get_Energy", ModeGate::Tactical},     {"GameObjectWrapper.Get_Hull", ModeGate::Tactical},
     {"GameObjectWrapper.Get_Health", ModeGate::Tactical},  // the same function as Get_Hull (MCX8_BINDINGS_OBJECTS)

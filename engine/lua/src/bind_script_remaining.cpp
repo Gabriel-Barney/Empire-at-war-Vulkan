@@ -131,7 +131,7 @@ RemainingObjectState* edit_state(Call& c, ObjectId id) {
     return b ? &b->remaining_state(id) : nullptr;
 }
 
-// A BlockingStatus that is finished at once (serial 0, bind_objects.cpp) [port: the host accepted a fire-and-forget order].
+// A BlockingStatus that is finished at once (serial 0, bind_objects_queries.cpp) [port: the host accepted a fire-and-forget order].
 int push_finished_block(Call& c) {
     Ud u;
     u.cls = cls_blocking();
@@ -715,7 +715,7 @@ int m_tf_bombing_run(Call& c) {
             return c.script_warning("%s -- Target position is within an invalid area. Aborting.", kName);
         return c.script_warning("%s -- No bombing run available", kName);
     }
-    Ud u;  // BombingBlockStatus over the player's run (bind_objects.cpp m_block_is_finished / m_block_result)
+    Ud u;  // BombingBlockStatus over the player's run (bind_objects_queries.cpp m_block_is_finished / m_block_result)
     u.cls = cls_blocking();
     u.id = player;
     u.reserved = kBlockBombingRun;

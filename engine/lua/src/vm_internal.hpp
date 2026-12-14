@@ -378,12 +378,12 @@ inline constexpr int32_t kBlockStarbaseLevel = 3;    // WaitForStarbase(planet, 
 inline constexpr int32_t kBlockGroundbaseLevel = 4;  // WaitForGroundbase(planet, level)
 // (5 = kBlockBombingRun, script_remaining.hpp.) S7 t15 A1: AbilityBlockStatus of GameObjectWrapper.Activate_Ability (count
 // 1): id = object, value = ObjectBridge::watch_ability at creation; finished once the bridge counted a later signal 0x29 of
-// the object, or the object is dead / dying / removed (bind_objects.cpp).
+// the object, or the object is dead / dying / removed (bind_objects_queries.cpp).
 inline constexpr int32_t kBlockAbility = 6;
 bool galactic_block_finished(Call& c);  // c.self = the BlockingStatus
 
 // OI follow-up t03/t04 (A1_READINGS §28.9): the object's movement lock (0x39ad40) as the bindings see it - a script
-// Lock_Current_Orders, an ability's Disable_Movement share, or a running Divert move (bind_objects.cpp).
+// Lock_Current_Orders, an ability's Disable_Movement share, or a running Divert move (bind_objects_state.cpp).
 bool movement_locked(Call& c, objects::ObjectId id);
 
 // --- P4 lua: FoC galactic special systems (bind_players.cpp; stubs without the players family) ---------------------
