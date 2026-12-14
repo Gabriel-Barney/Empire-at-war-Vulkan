@@ -292,7 +292,7 @@ struct RecordOptions {
     bool instancing = true;
     // Frame graph (render() only; legacy docs/re/RENDER.md 1.4/1.5, legacy docs/re/TERRAIN_WATER_POST.md 4).
     bool post = true;             // heat + bloom after the Transparent bucket
-    bool shadows = true;          // stencil shadow volumes + darken (never in space, needs a stencil format)
+    bool shadows = true;          // stencil shadow volumes + darken (main scene only, needs a stencil format)
     bool soft_shadows = false;    // StencilDarkenToAlpha + back-buffer copy + StencilDarkenFinalBlur
     bool galactic = false;        // galactic mode: no bloom / heat (legacy docs/re/TERRAIN_WATER_POST.md 4.5)
     float heat_amount = -1.0f;    // SceneHeat DistortionAmount override (< 0: FXO default 0.25)

@@ -520,7 +520,16 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
         return g.silhouette || (g.effect && (g.bucket == PhaseBucket::Heat || g.bucket == PhaseBucket::Shadow));
     };
     const std::vector<uint32_t>& inst_model = bc.inst_model;
+    materials::FrameCB fcb;
+    frame_constants(view, kFcbScene, fcb);
     const Frustum view_frustum = frustum_of(view.view_proj);
+    // ShadowVolume.hlsl pushes vertices away from the sun. Expand each plane towards
+    // the sun by the projected reach so a caster can leave the view before its shadow.
+    const bool can_cast_shadows = main_list && !external_ && mode == DrawMode::Lit && shadows_enabled(opts);
+    Frustum shadow_frustum = view_frustum;
+    const auto& sun = fcb.light0_vector;
+    for (auto& p : shadow_frustum.p)
+        p[3] += fcb.shadow_params.x * std::max(0.0f, -(p[0] * sun.x + p[1] * sun.y + p[2] * sun.z));
     for_range(desc_.js, par, n_inst, 32, [&](uint32_t b, uint32_t e) {
         for (uint32_t ii = b; ii < e; ++ii) {
             if (inst_model[ii] == UINT32_MAX) continue;
@@ -530,7 +539,8 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
             const GpuModel& gm = *in.model;
             const assets::Aabb& local = in.has_user_bounds ? in.user_bounds : gm.bounds;  // #1237
             const assets::Aabb box = local.valid() ? assets::transform_aabb(in.transform, local) : assets::Aabb{};
-            if (opts.frustum_cull && box.valid() && !aabb_visible(view_frustum, box)) {
+            const bool shadow_only = opts.frustum_cull && box.valid() && !aabb_visible(view_frustum, box);
+            if (shadow_only && (!can_cast_shadows || in.no_shadow || !aabb_visible(shadow_frustum, box))) {
                 ++o.st.culled;
                 continue;
             }
@@ -548,6 +558,7 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
             const materials::ExprInputs ein = expr_inputs(in);
             for (size_t si = 0; si < gm.submeshes.size(); ++si) {
                 const GpuSubmesh& g = gm.submeshes[si];
+                if (shadow_only && (!g.effect || g.bucket != PhaseBucket::Shadow)) continue;
                 if (!submesh_drawn(in, g, lod)) continue;
                 if (mode == DrawMode::Lit) {
                     if (g.lit == LitStatus::NotDrawn) {
@@ -569,6 +580,7 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
                 if (g.skinned) o.bones += static_cast<uint32_t>(std::max<size_t>(in.model->asset->submeshes[g.submesh].bone_palette.size(), 1));
                 o.items += ready ? static_cast<uint32_t>(g.passes.size()) : 1u;
             }
+            if (shadow_only && !o.groups) ++o.st.culled;
         }
     });
     // ---- Serial prefix sums (deterministic placement in instance order).
@@ -1077,8 +1089,6 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
     }
     const rhi::BufferRange draws_r{da.buffer, da.offset, std::max<size_t>(n, 1) * sizeof(materials::DrawData)};
     const rhi::BufferRange bones_r{ba.buffer, ba.offset, std::max<uint32_t>(bones, 1) * sizeof(materials::BoneMatrix)};
-    materials::FrameCB fcb;
-    frame_constants(view, kFcbScene, fcb);
     rhi::BufferRange frame_cb;
     if (!upload_frame_cb(frame, fcb, frame_cb)) return false;
     out.set0 = frame.descriptors(0).allocate(hot_.buffers());
