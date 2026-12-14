@@ -455,6 +455,7 @@ public:
     std::span<const tactical::combat::DamageEvent> damage_events() const override;
     std::span<const tactical::combat::HitEvent> hit_events() const override;
     std::span<const tactical::combat::ShotEvent> shot_events() const override;
+    std::string_view hardpoint_fire_sfx(int32_t hardpoint) const;
     std::span<const tactical::combat::ObjectId> cough_events() const override;
     std::span<const tactical::combat::HardpointEvent> hardpoint_events() const override;
     std::span<const tactical::combat::CombatSystem::BaseShieldSetState> base_shield_set_states() const override;

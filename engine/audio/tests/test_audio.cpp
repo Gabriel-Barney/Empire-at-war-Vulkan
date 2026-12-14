@@ -1762,6 +1762,7 @@ void test_aud2_sfx_lookup() {
     write_meg(mod / "Data" / "Audio" / "SFX" / "SFX2D_Non_Localized.meg", {{"A.WAV", "mod-a"}});
     test::write_file(foc / "Data" / "Audio" / "SFX" / "B.WAV", "loose-b");
     test::write_file(mod / "Data" / "Audio" / "SFX" / "C.WAV", "mod-loose-c");
+    test::write_file(mod / "Data" / "Audio" / "SFX" / "Ships" / "C.WAV", "mod-ship");
     vfs::VfsConfig cfg;
     cfg.foc_root = path_to_utf8(foc);
     cfg.eaw_root = std::string();
@@ -1785,6 +1786,12 @@ void test_aud2_sfx_lookup() {
         CHECK(get("A.WAV") == "mod-a");        // the mod's archive first
         CHECK(get("b.wav") == "loose-b");      // FoC's loose file beats every archive
         CHECK(get("C.WAV") == "mod-loose-c");  // a mod's loose file too
+        // A mod may supply the whole game path, including the SFX directory.
+        const SampleRef ship{Bus::Sfx3D, "Data\\Audio\\SFX\\Ships\\C.WAV"};
+        CHECK(src.exists(ship) && !src.origin(ship).empty());
+        CHECK(get("data/audio/sfx/ships/c.wav") == "mod-ship");
+        CHECK(get("Ships\\C.WAV") == "mod-ship");
+        CHECK(get("Data\\Audio\\SFX\\A.WAV") == "mod-a");
         CHECK(get("D.WAV") == "<missing>");
         CHECK(src.exists(SampleRef{Bus::Sfx3D, "B.WAV"}) && !src.exists(SampleRef{Bus::Sfx2D, "D.WAV"}));
         CHECK(src.origin(SampleRef{Bus::Sfx2D, "B.WAV"}).find("B.WAV") != std::string::npos &&

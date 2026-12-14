@@ -562,7 +562,7 @@ int32_t BattleCatalog::hardpoint(std::string_view name, BuildState& s) const {
         h.death_breakoff_type = type_or_none(tag("DEATH_BREAKOFF_PROP"));
         h.repair_cost_per_frame = num("REPAIR_COST_PER_FRAME", h.repair_cost_per_frame);      // OI abilities (§1.12)
         h.repair_amount_per_frame = num("REPAIR_AMOUNT_PER_FRAME", h.repair_amount_per_frame);
-        s.full->fire_bones.push_back({std::string(bone_a), std::string(bone_b)});
+        s.full->hardpoint_effects.push_back({{std::string(bone_a), std::string(bone_b)}, std::string(ascii_trim(tag("FIRE_SFXEVENT")))});
     }
     const int32_t idx = static_cast<int32_t>(s.d->hardpoints.size());
     s.d->hardpoints.push_back(std::move(h));
@@ -1116,7 +1116,7 @@ void BattleCatalog::build_units(const std::vector<uint32_t>& unit_types, size_t 
                     hd.blast_projectile = remap_p(hd.blast_projectile);
                     const auto ci = static_cast<int32_t>(s.d->hardpoints.size());
                     s.d->hardpoints.push_back(std::move(hd));
-                    s.full->fire_bones.push_back(std::move(lb.tables.fire_bones[lh]));
+                    s.full->hardpoint_effects.push_back(std::move(lb.tables.hardpoint_effects[lh]));
                     s.hp_keys.push_back(hkey);
                     s.hp_index[hkey] = ci;
                     hmap[lh] = ci;
@@ -1621,7 +1621,7 @@ int32_t BattleCatalog::hardpoint_on_model(int32_t base, uint32_t unit_type, Buil
     h.has_attach_frame = frame(at >= 0 ? at : ba, h.attach_x, h.attach_y, h.attach_z);
     const int32_t idx = static_cast<int32_t>(s.d->hardpoints.size());
     s.d->hardpoints.push_back(std::move(h));
-    s.full->fire_bones.push_back(s.full->fire_bones[static_cast<size_t>(base)]);
+    s.full->hardpoint_effects.push_back(s.full->hardpoint_effects[static_cast<size_t>(base)]);
     s.hp_keys.push_back(cache_key);
     s.hp_index[cache_key] = idx;
     return idx;

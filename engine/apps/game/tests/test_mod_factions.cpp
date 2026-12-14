@@ -14,6 +14,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <numeric>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -23,6 +25,11 @@
 #include "alamo/commands/recording.hpp"
 #include "alamo/game/attract_mode.hpp"
 #include "alamo/game/game_data.hpp"
+#ifdef ALAMO_GAME_HAVE_AUDIO
+#include "alamo/audio/audio_db.hpp"
+#include "alamo/audio/sample_source.hpp"
+#include "alamo/game/game_audio_host.hpp"
+#endif
 #include "alamo/game/game_session.hpp"
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/tactical/movement/collision.hpp"
@@ -498,6 +505,88 @@ void test_menu_flybys(const game::GameData& data) {
     }
 }
 
+#ifdef ALAMO_GAME_HAVE_AUDIO
+// #1656: use the same installed mod stack for hardpoints, event definitions and sample archives.
+void test_fire_audio(const game::GameData& data) {
+    audio::AudioDatabase db;
+    CHECK(db.load(*data.files));
+    std::vector<uint32_t> types(data.types.size()), index;
+    std::iota(types.begin(), types.end(), 0u);
+    const auto tables = data.catalog->build_battle(types, index);
+    const auto& combat = tables.combat;
+    CHECK(tables.hardpoint_effects.size() == combat.hardpoints.size());
+    if (tables.hardpoint_effects.size() != combat.hardpoints.size()) return;
+
+    // Independent examples from the fighter, corvette, frigate and ground definitions.
+    bool fighter = false, corvette = false, ion = false, infantry = false;
+    size_t resolved = 0, silent = 0, unknown = 0;
+    std::set<uint32_t> events;
+    for (uint32_t t : types) {
+        const auto& unit = combat.units[index[t]];
+        const auto own = data.types.get_string(t, "SFXEvent_Fire");
+        auto check = [&](std::string_view source, std::string_view hardpoint) {
+            const auto event = game::GameAudioHost::fire_event(hardpoint, own);
+            if (event.empty()) {
+                ++silent;
+                std::printf("TR no fire event: %s / %s\n", std::string(data.types.name(t)).c_str(), std::string(source).c_str());
+                return;
+            }
+            const auto id = db.find_sfx(event);
+            if (id == audio::kNoEvent) {
+                ++unknown;
+                std::printf("TR unknown fire event: %s / %s / %s\n", std::string(data.types.name(t)).c_str(),
+                            std::string(source).c_str(), std::string(event).c_str());
+                return;
+            }
+            ++resolved;
+            events.insert(id);
+        };
+        if (unit.weapon_projectile >= 0) {
+            check("unit", {});
+            if (data.types.name(t) == "Backwater_Soldier_Grenadier") infantry = own == "Unit_Grenade_Throw";
+        }
+        for (uint32_t i : unit.hardpoints) {
+            const auto& hp = combat.hardpoints[i];
+            if (hp.projectile < 0 && hp.blast_projectile < 0) continue;
+            const auto& sound = tables.hardpoint_effects[i].fire_sfx;
+            check(hp.name, sound);
+            if (hp.name == "HP_Xwing_00") fighter = sound == "Unit_X_Wing_Fire";
+            if (hp.name == "HP_Corellian_Corvette_01") corvette = sound == "Unit_Rebel_Ship_Laser_Fire";
+            if (hp.name == "HP_MC80_Liberty_Ion_01") ion = sound == "Unit_Ion_Fire";
+        }
+    }
+    CHECK(fighter && corvette && ion && infantry);
+    // TR adds a second sample to the stock ion event and inherits the Preset_GUNS mix.
+    const auto ion_id = db.find_sfx("Unit_Ion_Fire");
+    CHECK(ion_id != audio::kNoEvent);
+    if (ion_id != audio::kNoEvent) {
+        const auto& e = db.sfx()[ion_id];
+        const std::vector<std::string> expected{"GUN_Ion_1.wav", "GUN_Ion_2.wav"};
+        CHECK(e.samples == expected);
+        CHECK(e.min_volume == 75 && e.max_volume == 75 && e.min_pitch == 95 && e.max_pitch == 105 && e.max_instances == 3);
+    }
+
+    audio::GameSampleConfig config;
+    if (data.vfs) config.sfx_megs = audio::GameSampleSource::default_sfx_megs(*data.vfs, config.language);
+    audio::GameSampleSource samples(*data.files, config);
+    size_t missing = 0, checked = 0;
+    for (uint32_t id : events) {
+        const auto& e = db.sfx()[id];
+        for (const auto& file : e.samples) {
+            ++checked;
+            if (samples.exists({e.is_3d ? audio::Bus::Sfx3D : audio::Bus::Sfx2D, file})) continue;
+            ++missing;
+            std::printf("TR missing sample: %s / %s\n", e.name.c_str(), file.c_str());
+        }
+    }
+    std::printf("TR fire audio: %zu resolved, %zu silent, %zu unknown, %zu events, %zu samples, %zu missing\n",
+                resolved, silent, unknown, events.size(), checked, missing);
+    // TR 3.5.1 has 83 unit and 340 hardpoint rows without a declared sound. Allow the mod to fill these in.
+    CHECK(silent <= 423);
+    CHECK(unknown == 0 && checked > 0 && missing == 0);
+}
+#endif
+
 // The buy list on the shipped data (SKIRMISH_SETUP §2.7 "What the filter gives on shipped data") and, when the mod is
 // installed next to the Steam FoC (or ALAMO_TR_DATA), on Thrawn's Revenge with and without the [port interim rule].
 void test_shipped_lists_and_flybys() {
@@ -542,6 +631,9 @@ void test_shipped_lists_and_flybys() {
     CHECK(game::load_game_data(foc, {"MODPATH=" + tr}, m, &err));
     if (!err.empty()) std::printf("TR load: %s\n", err.c_str());
     test_menu_flybys(m);
+#ifdef ALAMO_GAME_HAVE_AUDIO
+    test_fire_audio(m);
+#endif
     for (const char* f : {"Empire", "Rebel"}) {
         const Names sp = buy_names(m, f, false, false, true), ld = buy_names(m, f, true, false, true);
         std::printf("buy list TR %s: space %zu -> %zu, land %zu -> %zu (heroes on, rules 1-4 only: %zu / %zu); first: %s / %s\n", f,

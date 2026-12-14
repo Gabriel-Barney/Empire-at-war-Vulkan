@@ -81,6 +81,7 @@ void test_space_battle(const Data& d) {
     for (const std::string& s : a.conflicts) std::printf("  %s\n", s.c_str());
     CHECK(a.fought == 1 && a.battles.size() == 1);
     CHECK(a.conflicts.size() == 1 && a.conflicts[0].find("tactical S10_Space_B") != std::string::npos);
+    CHECK(a.heard_laser_event);
     CHECK(a.depth == 1);  // the tactical mode was popped
     CHECK(a.won == 1 && a.lost == 1);
     CHECK(a.trace_battles);
@@ -4858,6 +4859,13 @@ int main(int argc, char** argv) {
     auto d = make_data();
     std::printf("space battle\n");
     test_space_battle(*d);
+    {
+        std::vector<uint32_t> index;
+        const auto tables = d->catalog->build_battle({type_of(*d, "S10_Frigate")}, index);
+        CHECK(tables.hardpoint_effects.size() == 2);
+        // The second hardpoint inherits the event from the first.
+        for (const auto& hp : tables.hardpoint_effects) CHECK(hp.fire_sfx == "Laser_Fire");
+    }
     std::printf("land battle\n");
     test_land_battle(*d);
     // SP5 services graph: its own ctest entries (--service-modes space / land), see test_service_modes.

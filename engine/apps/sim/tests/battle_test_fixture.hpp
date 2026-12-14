@@ -34,6 +34,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/objects/behaviors.hpp"
+#include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/campaign_battles.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"  // SPRINT
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
@@ -123,6 +124,7 @@ inline const char* const kTypes = R"(<S10>
 inline const char* const kHardpoints = R"(<HardPoints>
  <HardPoint Name="HP_S10_Laser_A"><Type>HARD_POINT_WEAPON_LASER</Type><Health>150</Health>
   <Is_Targetable>Yes</Is_Targetable><Is_Destroyable>Yes</Is_Destroyable>
+  <Fire_SFXEvent>Laser_Fire</Fire_SFXEvent>
   <Fire_Projectile_Type>S10_Laser_Proj</Fire_Projectile_Type><Fire_Min_Recharge_Seconds>2.0</Fire_Min_Recharge_Seconds>
   <Fire_Max_Recharge_Seconds>3.0</Fire_Max_Recharge_Seconds><Fire_Pulse_Count>2</Fire_Pulse_Count>
   <Fire_Pulse_Delay_Seconds>0.2</Fire_Pulse_Delay_Seconds><Fire_Range_Distance>1400</Fire_Range_Distance><Fire_Cone_Width>360</Fire_Cone_Width><Fire_Cone_Height>180</Fire_Cone_Height>
@@ -1096,6 +1098,7 @@ struct Run {
     float fog_probe_x = 0.0f, fog_probe_y = 0.0f;  // the user's position mirrored halfway through the map centre
     bool fog_probe_before = false, fog_probe_after = false, fog_force_on = false;
     // OI fog: shots (REVEAL vf26 flashes) seen, host API round trips (FOW-active flag, reinforcement overlay)
+    bool heard_laser_event = false;
     uint64_t fog_shots = 0, fog_flashed = 0;
     bool fog_api_ok = true, fog_api_checked = false;
     // Battlefield_Modifier FOW_Reveal_Range_Multiplier (fog_bm data: S10_FOW_Boost on the corvettes), per player
@@ -1380,6 +1383,15 @@ inline Run run_campaign(const Data& d, const CampaignRunOptions& options) {
         if (options.fog && !out.fog_ability_frame && battles.battle() && battles.battle()->frame() == 30 && host.tactical())
             fog_use_ability(*battles.battle(), *host.tactical(), options.land, out);  // fog follow-up (S9)
         if (battles.battle()) {
+            if (!out.heard_laser_event) {
+                const alamo::sim::LiveBattleReadView view(*battles.battle());
+                for (const auto& shot : view.shot_events()) {
+                    if (shot.hardpoint < 0) continue;
+                    CHECK(view.hardpoint_fire_sfx(-1).empty());
+                    out.heard_laser_event = view.hardpoint_fire_sfx(shot.hardpoint) == "Laser_Fire";
+                    break;
+                }
+            }
             out.activations = battles.battle()->stats().activations;
             out.particles = battles.battle()->stats().particles;
             if (TacticalMode* tm = host.tactical()) {

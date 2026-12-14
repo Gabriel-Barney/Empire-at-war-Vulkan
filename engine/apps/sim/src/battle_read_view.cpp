@@ -198,6 +198,12 @@ uint32_t LiveBattleReadView::live_hardpoints(ObjectId id, tactical::combat::Hard
 std::span<const tactical::combat::DeathEvent> LiveBattleReadView::deaths() const { return b_->combat().deaths(); }
 std::span<const tactical::combat::DamageEvent> LiveBattleReadView::damage_events() const { return b_->combat().damage_events(); }
 std::span<const tactical::combat::HitEvent> LiveBattleReadView::hit_events() const { return b_->combat().hit_events(); }
+std::string_view LiveBattleReadView::hardpoint_fire_sfx(int32_t hardpoint) const {
+    const auto& effects = b_->tables().hardpoint_effects;
+    if (hardpoint < 0 || static_cast<size_t>(hardpoint) >= effects.size()) return {};
+    return effects[static_cast<size_t>(hardpoint)].fire_sfx;
+}
+
 std::span<const tactical::combat::ShotEvent> LiveBattleReadView::shot_events() const { return b_->combat().shot_events(); }
 std::span<const tactical::combat::ObjectId> LiveBattleReadView::cough_events() const { return b_->combat().cough_events(); }
 std::span<const tactical::combat::HardpointEvent> LiveBattleReadView::hardpoint_events() const { return b_->combat().hardpoint_events(); }

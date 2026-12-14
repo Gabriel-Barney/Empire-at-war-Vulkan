@@ -69,7 +69,11 @@ struct BattleTables {
         float flinch_intensity = 1.0f;  // #362: Induced_Flinch_Intensity (+0x20e4), a direct hit's flinch weight
     };
     std::vector<ProjectileVisuals> projectiles;
-    std::vector<std::array<std::string, 2>> fire_bones;  // per hardpoint: Fire_Bone_A / Fire_Bone_B ("" none)
+    struct HardpointEffects {
+        std::array<std::string, 2> fire_bones;
+        std::string fire_sfx;
+    };
+    std::vector<HardpointEffects> hardpoint_effects;  // same indices as combat.hardpoints
     std::vector<std::string> diagnostics;                // ability XML parse notes
     // mcx4 tac2 (MCX4_T10_RE_ANSWERS §15 [H]): per abilities.specials entry, Battlefield_Modifier
     // Disable_Reinforcement_Vulnerability (+0x194, default false): while applied, the covered players' transport unload steps

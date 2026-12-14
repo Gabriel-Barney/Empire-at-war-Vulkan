@@ -7,9 +7,8 @@
 //   battle events after every battle tick, in a stable order: new battle units -> object_spawned (engine / ambient
 //                 loops) and object_moving from the movement state (ascending id); deaths -> unit_death
 //                 (Death_SFXEvent_Start_Die); projectile hits -> impact (Projectile_SFXEvent_Detonate); new projectiles
-//                 -> weapon_fire (shooter's SFXEvent_Fire [port: the hardpoint's Fire_SFXEvent is not in the battle
-//                 catalog]); any of them involving the local player -> combat (battle music, mode 7); the tactical super
-//                 weapon's cues (battle_fx.hpp tsw_cues -> tsw_audio).
+//                 -> weapon_fire (hardpoint Fire_SFXEvent, else shooter's SFXEvent_Fire). Local involvement
+//                 switches to combat music (mode 7). Tactical super weapon cues use tsw_cues -> tsw_audio.
 //   modes         front end / galactic / battle pending + load screen / tactical (enter_tactical) / leave_mode.
 //   listener      set_camera from the active camera (legacy docs/re/AUDIO.md 1.8).
 // Unit sounds come from the typed object view (GameObjectTypes::get_string), cached per type.
@@ -881,9 +880,6 @@ private:
         uint64_t target = 0;  // the target the loop also runs on (0 none)
     };
     std::map<std::pair<int64_t, uint8_t>, AbilityLoop> ability_loop_;  // (user, ability) -> running loop (lookup only)
-    // Fire_SFXEvent of a CombatData::hardpoints entry (resolved by its HardPoint type name, cached; "" none).
-    const std::string& hardpoint_fire_sfx(const objects::GameObjectTypes& types, const tactical::combat::CombatData& cd, int32_t hardpoint);
-
     std::unique_ptr<audio::AudioDatabase> db_;
     std::unique_ptr<audio::GameAudioData> game_data_;
     std::unique_ptr<audio::SampleSource> samples_;
@@ -896,7 +892,6 @@ private:
     uint8_t base_behaviors_[4] = {0, 0, 0, 0};  // behaviour ids (land 2, space 2), resolved on first use
     bool base_behaviors_ready_ = false;
     std::vector<std::string> player_factions_;  // set_player_factions
-    std::map<int32_t, std::string> hardpoint_fire_;  // hardpoint desc index -> Fire_SFXEvent (lookup only)
     std::unordered_map<uint64_t, Vec3> positions_;                             // lookup only (never iterated)
     std::vector<objects::ObjectId> spawned_;  // battle units already announced (ascending, unique)
     std::unordered_set<uint64_t> inaudible_;  // lookup only (never iterated): Lua-hidden / fogged for the local player

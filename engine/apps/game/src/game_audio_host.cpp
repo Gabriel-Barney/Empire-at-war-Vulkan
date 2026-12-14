@@ -949,7 +949,6 @@ std::string_view GameAudioHost::production_tag(Production kind) {
 void GameAudioHost::battle_reset() {
     last_serial_ = 0;
     delayed_shots_.clear();   // trl2 t08
-    hardpoint_fire_.clear();  // hardpoint indices are per battle
     victory_seen_ = false;    // mcx4 t13 batch D
     last_retreater_ = -1;     // mcx4 t13 batch E
     base_shield_state_.clear();  // mcx4 t13 batch I
