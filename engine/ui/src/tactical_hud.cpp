@@ -836,7 +836,7 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
         }
         stats_.advisor_movie = draw_advisor_movie(dl_, *table_, layout_, movie_, frame.advisor, constants_);
         build_objectives(frame);
-        build_wings(frame);
+        if (!pad_.open) build_wings(frame);
         build_pause_banner(frame);
         // legacy docs/re/UI.md §1.1 5h: the drag rectangle is queued with the main HUD pass (not while the interface is hidden).
         if (frame.drag_select) stats_.drag_box = add_drag_box(dl_, canvas_, frame.drag_rect, kDragBoxLayer, frame.drag_colors) > 0;

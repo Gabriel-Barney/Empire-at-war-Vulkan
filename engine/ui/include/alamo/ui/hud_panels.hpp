@@ -86,7 +86,7 @@ struct EncyclopediaEntry {
     std::vector<std::string> strong, weak;    // unit icons (Encyclopedia_Good_Against / _Vulnerable_To): both empty = no rows
     // #471 (docs/re/SCORE_TOOLTIPS_GAME_OPTIONS.md "t13" [H content, M layout]): a galactic fleet / land summary. The icon
     // takes `icon_tint` (the owner colour on the stack art); `badges` is a centred line under the head; `cells` is the
-    // unit grid, six per row, the first row offset by half a cell, each cell its icon, the stealth overlay and its
+    // unit grid, six per row, each cell its icon, the stealth overlay and its
     // "x%d" label at the bottom right.
     struct Cell {
         std::string icon;
@@ -94,6 +94,7 @@ struct EncyclopediaEntry {
         bool stealth = false;
     };
     Rgba8 icon_tint{};
+    std::string representative_icon;  // the visible ship over the tinted fleet stack
     std::u32string badges;
     std::vector<Cell> cells;
     // #1030 a planet (0x2e2910 -> header 0x2eb890, pip rows 0x2ec0b0 [H]): `population` is the planet's

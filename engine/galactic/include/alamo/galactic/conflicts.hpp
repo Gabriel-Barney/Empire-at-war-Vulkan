@@ -312,6 +312,7 @@ public:
     ConflictState state() const { return state_; }
     bool battle_active() const { return state_ == ConflictState::InBattle; }
     const BattleRequest& active_request() const { return request_; }
+    std::vector<ObjectHandle> orbit_cargo(PlanetIndex planet, int32_t player) const;  // ground units in stationary fleets
     const std::vector<ConflictLogEntry>& log() const { return log_; }
     // Space force split 0x2bd500 (§2.3 rule 4) for one player's units (list order).
     void split_space_forces(int32_t player, const std::vector<ObjectHandle>& units, BattleForces& out) const;
@@ -379,7 +380,6 @@ private:
     std::vector<ObjectHandle> orbit_contents(PlanetIndex planet, int32_t player, bool (*keep)(UnitKind)) const;
     void add_flagship_contents(PlanetIndex planet, BattleForces& f) const;  // #754
     std::vector<ObjectHandle> orbit_units(PlanetIndex planet, int32_t player) const;  // space kinds
-    std::vector<ObjectHandle> orbit_cargo(PlanetIndex planet, int32_t player) const;  // ground units
     std::vector<ObjectHandle> surface_units(PlanetIndex planet, int32_t player) const;
     bool can_fight_space(ObjectHandle h) const;
     float unit_power(ObjectHandle h) const;

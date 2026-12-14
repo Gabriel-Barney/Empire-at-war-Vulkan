@@ -71,7 +71,8 @@ void TacticalHud::build_reinforcements(const TacticalHudFrame& f) {
         const HudReinforcement& e = entries[i];
         ButtonRuntime& r = buttons_.state(static_cast<uint32_t>(ci));
         r.hidden = false;
-        r.disabled = !e.available;
+        // Display-only cargo has no command id. Keep its portrait clear of the disabled overlay.
+        r.disabled = !e.available && e.unit != 0;
         r.icon_override = e.icon;
         r.unit_frame = true;  // #1603: keep the reserve visible under the rollover corners
         r.text.clear();

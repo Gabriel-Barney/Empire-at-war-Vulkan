@@ -415,6 +415,14 @@ void App::build_tactical_hud() {
         v.local_player = local_player();
         v.space = bview_.space();
         v.standalone = session_ && session_->spec().kind == SessionKind::Skirmish;  // #1094
+        // #1603: ground cargo stays in orbit, outside the space battle's reinforcement pool.
+        if (v.space && !v.standalone && ui_.tactical_hud.reinforce_list_open() && session_ && session_->battle()) {
+            const auto& conflicts = session_->battles()->conflicts();
+            const auto planet = conflicts.active_request().info.planet;
+            if (const auto* g = galaxy())
+                for (const auto unit : conflicts.orbit_cargo(planet, v.local_player))
+                    v.orbit_cargo_types.push_back(g->store().type(unit));
+        }
         v.view_active = bview_.active();
         v.objects = drawn;
         v.selection = sel;

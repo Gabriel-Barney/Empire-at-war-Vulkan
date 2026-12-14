@@ -356,6 +356,21 @@ void test_panels() {
         CHECK(grid.x == plain.x && grid.y > plain.y + 2 * 32.0f);  // two rows of cells and the badge line
         CHECK(d1.items(9, HudList::Alpha).size() == d0.items(9, HudList::Alpha).size() + 7 + 1);  // 7 cells + 1 stealth overlay
         CHECK(d1.items(9, HudList::Text).size() > d0.items(9, HudList::Text).size() + 2);       // the badges and "x3"
+        // #1600: a known fleet shows its representative in full colour above the stack.
+        fs.representative_icon = "i_button_vader.tga";
+        HudDrawList visible;
+        const Vec2f fleet = enc.build(visible, cv, fs, {500, 400});
+        CHECK(fleet.x == grid.x && fleet.y == grid.y + 4.0f);  // two 36-unit rows, no trailing gap
+        const auto& quads = visible.items(9, HudList::Alpha);
+        CHECK(quads.size() == d1.items(9, HudList::Alpha).size() + 1);
+        bool overlay = false;
+        for (size_t i = 1; i < quads.size(); ++i)
+            if (quads[i - 1].color.r == 200 && quads[i - 1].color.g == 10) {
+                CHECK(quads[i].color.r == 255 && quads[i].color.g == 255);
+                CHECK(quads[i].max.y + quads[i].min.y > quads[i - 1].max.y + quads[i - 1].min.y);
+                overlay = true;
+            }
+        CHECK(overlay);
     }
 
     // QA U4 (HUD_GAPS Â§2.1): a long "Good against" value wraps in its own column, right of its label, and every glyph stays

@@ -2303,6 +2303,10 @@ void test_galactic_dialogs() {
         defaults.text_face = "Arial";
         custom.set_defaults(defaults);
         CHECK(story_text_look(partial, custom, hud.canvas()).style.font == custom.font("Arial", 6, 768, 1, true));
+        // #1597: the ten row intervals from the date to Tibrin's shipyard span 210 px at 1440p.
+        const auto wide = HudCanvas::make(2560, 1440);
+        const auto look = story_text_look(partial, custom, wide);
+        CHECK(std::abs(look.line_step / wide.units_per_pixel_y * 10.0f - 210.0f) < 0.01f);
 
         // #1597: TR moves the transmission column below its resource bar. At 6 pt
         // the box font advances 6 px. Retail wraps before scaling the glyphs.

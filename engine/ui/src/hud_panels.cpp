@@ -70,11 +70,9 @@ constexpr float kEncHeadH = 47.0f, kEncLineX = 5.0f, kEncLineW = 232.0f, kEncLin
 constexpr float kEncDescGap = 4.0f, kEncAgainstGap = 14.0f, kEncAgainstBottom = 6.0f, kEncFrameW = 129.0f, kEncFrameH = 43.0f,
                 kEncCellW = 43.0f;
 constexpr size_t kEncCells = 3;
-// #471 the summary grid: six cells per row and the half-cell offset of the first row (0x3095c0 [H for the count, M for
-// the offset]); the cell size, the gap under the badge line and the grid, the 1-unit cell inset and the label's place at
-// the cell's bottom right are [M] (no capture).
+// 0x3095c0: six cells per row. At 1440p the Tibrin icons are 67 px wide on 71 px centres (#1600).
 constexpr size_t kEncGridColumns = 6;
-constexpr float kEncGridCell = 32.0f, kEncGridGap = 4.0f, kEncGridInset = 1.0f, kEncGridLabelUp = 8.0f;
+constexpr float kEncGridGap = 4.0f;
 constexpr Rgba8 kEncStrong{0, 192, 0, 255}, kEncWeak{192, 0, 0, 255}, kEncPopulation{255, 215, 56, 255};
 // #1030 (0x2eb890 [H]): the header number is (255 215 56) when the value is < 1 (a unit's population, shown as its
 // magnitude) and (0 255 0) when > 0 (a planet's Additional_Population_Capacity). The pip scale is 0x2ec0b0's 1.5.
@@ -289,8 +287,11 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
     // #471: the summary's badge line and cell grid, under the rows.
     const TextBlock badge_b = e.badges.empty() ? TextBlock{} : measure_text_block(fonts, cv, e.badges, wrap, cs);
     const size_t grid_rows = (e.cells.size() + kEncGridColumns - 1) / kEncGridColumns;
-    const float grid_h = (e.badges.empty() ? 0.0f : badge_b.height + kEncGridGap) +
-                         (grid_rows > 0 ? static_cast<float>(grid_rows) * kEncGridCell + kEncGridGap : 0.0f);
+    const bool fleet = !e.representative_icon.empty();
+    const float stride = fleet ? 38.0f : 32.0f;
+    const float row_height = fleet ? 36.0f : 32.0f;
+    const float cells_h = static_cast<float>(grid_rows) * row_height + (grid_rows && !fleet ? kEncGridGap : 0.0f);
+    const float grid_h = (e.badges.empty() ? 0.0f : badge_b.height + kEncGridGap) + cells_h;
     // #1030 the planet pip rows (0x2ec0b0 [H]: scale 1.5, contiguous from the left); the row height = the tallest pip [M].
     std::vector<Vec2f> pip_size;
     float pips_h = 0.0f;
@@ -346,11 +347,16 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
     if (unit_head)
         add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, "e_line.tga",
                        {tl.x + kEncLineX + 0.5f * kEncLineW, tl.y - head_h + 0.5f * kEncLineH}, {kEncLineW, kEncLineH}, 1.0f, Rgba8{});
-    if (ie)
-        add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, e.icon, {tl.x + cfg_.enc_icon_x, y - (-cfg_.enc_icon_y)}, icon_size, 1.0f,
-                       e.icon_tint);
+    if (ie) {
+        const Vec2f at{tl.x + cfg_.enc_icon_x, y + cfg_.enc_icon_y};
+        const Vec2f stack = fleet ? Vec2f{36.0f, 45.0f} : icon_size;
+        add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, e.icon, at, stack, 1.0f, e.icon_tint);
+        if (fleet)
+            add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, e.representative_icon, {at.x, at.y + 5.0f},
+                           {row_height, row_height}, 1.0f, Rgba8{});
+    }
     if (e.population > 0) {
-        HudTextStyle ps = style_of(ico, fonts, cv, 6.0f, kEncPopulation, TextAlign::Center);
+        HudTextStyle ps = fleet ? rs : style_of(ico, fonts, cv, 6.0f, kEncPopulation, TextAlign::Center);
         ps.color = e.population_gain ? kEncPopulationGain : kEncPopulation;  // [inferred] capture h1_full; #1030 0x2eb890 [H]
         ps.align = TextAlign::Center;
         add_text(dl, layer, HudList::Text, fonts, cv, utf8_to_utf32(std::to_string(e.population)), {tl.x + cfg_.enc_population_x, y}, ps);
@@ -430,14 +436,22 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
     for (size_t i = 0; i < e.cells.size(); ++i) {
         const EncyclopediaEntry::Cell& c = e.cells[i];
         const size_t r = i / kEncGridColumns, k = i % kEncGridColumns;
-        const Vec2f at{tl.x + pad.x + (static_cast<float>(k) + (r == 0 ? 1.0f : 0.5f)) * kEncGridCell,
-                       y - (static_cast<float>(r) + 0.5f) * kEncGridCell};
-        const Vec2f cell{kEncGridCell - 2.0f * kEncGridInset, kEncGridCell - 2.0f * kEncGridInset};
+        const Vec2f at{tl.x + pad.x + (static_cast<float>(k) + (r == 0 && !fleet ? 1.0f : 0.5f)) * stride,
+                       y - (static_cast<float>(r) + 0.5f) * row_height};
+        const Vec2f cell{stride - 2.0f, stride - 2.0f};
         add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, c.icon, at, cell, 1.0f, Rgba8{});
         if (c.stealth) add_atlas_quad(dl, layer, HudList::Alpha, *atlas_, "i_icon_stealth.tga", at, cell, 1.0f, Rgba8{});
-        if (!c.label.empty()) add_text(dl, layer, HudList::Text, fonts, cv, c.label, {at.x + 0.5f * cell.x, at.y - 0.5f * cell.y + kEncGridLabelUp}, rs);
+        if (!c.label.empty()) {
+            auto count = fleet ? style_of(ico, fonts, cv, 6.0f, Rgba8{}, TextAlign::Right) : rs;
+            if (fleet) {
+                count.align = TextAlign::Right;
+                count.color = Rgba8{};
+                count.outline = true;
+            }
+            add_text(dl, layer, HudList::Text, fonts, cv, c.label, {at.x + 0.5f * cell.x, at.y - 0.5f * cell.y + (fleet ? 5.0f : 8.0f)}, count);
+        }
     }
-    if (grid_rows > 0) y -= static_cast<float>(grid_rows) * kEncGridCell + kEncGridGap;
+    y -= cells_h;
     if (longform) {
         y -= kEncDescGap;
         add_text_block(dl, layer, HudList::Text, fonts, cv, e.description, {tl.x + pad.x, y}, wrap, ts);
