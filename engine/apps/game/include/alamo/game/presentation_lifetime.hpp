@@ -51,6 +51,7 @@ struct ScreenLine {
 struct BattlePresentation {
     TacticalHudState hud;
     TacticalTargeting targeting;
+    ui::WorldPickTests pick_tests;  // callbacks over the current battle (#804)
     std::optional<bool> battle_simplified;              // #468: the flag the battle view's colours were last set for
     BattleObservers observers;
     uint64_t radar_fog_uploads = ~uint64_t{0};

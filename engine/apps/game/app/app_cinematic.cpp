@@ -45,7 +45,7 @@ void App::tsw_shot_begin(const TswCue& c, const sim::BattleReadView& b, const ob
                 in.station_position = {mp.x, mp.y, mp.z};
                 break;
             }
-    cine_.shot.begin(in, b.frame(), input_.mouse_x(), input_.mouse_y());
+    cine_.shot.begin(in, b.frame(), controls_.world.mouse_x(), controls_.world.mouse_y());
     cine_.tsw = c.object;
     cine_.clock = 0;
     ++cine_.shots;
@@ -658,7 +658,7 @@ void App::battle_cam_step() {
     // #568 0x4aaf00: a timed shot expires, freezes while the Movie Mode key or Tab is held, or chains.
     const int32_t raw = b->frame() >= cine_.cam_start ? static_cast<int32_t>(b->frame() - cine_.cam_start) : 0;
     const uint32_t serial = cine_.cam.serial();
-    const int32_t c = cine_.cam.tick(raw, input_.key_down(ui::vk::kTab), battle_cam_picks());
+    const int32_t c = cine_.cam.tick(raw, controls_.world.key_down(ui::vk::kTab), battle_cam_picks());
     battle_cam_sync();
     cine_.cam_clock = cine_.cam.serial() != serial ? 0 : c;
 }

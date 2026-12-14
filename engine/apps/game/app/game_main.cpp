@@ -440,7 +440,7 @@ bool App::init() {
     // The unsynced presentation generator (0x140a2ab18, seeded from the performance counter at boot); smoke runs fixed.
     cine_.rng.reseed(opt_.smoke.empty() && !bench_active() ? static_cast<uint64_t>(Clock::now().time_since_epoch().count()) : 0xf0f0f0f0u);
     // Live play: the user's Windows double-click time / rectangle (legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §0); smoke runs keep the defaults.
-    if (live_input()) input_ = ui::InputState(ui::system_input_config());
+    if (live_input()) controls_.world = ui::InputState(ui::system_input_config());
     if (!audio_.init(data_, opt_.audio, opt_.seed ^ 0xA0D10u, &err)) std::fprintf(stderr, "audio: %s (continuing without)\n", err.c_str());
     // #50 t08 gate 9: a positional start's parent object hidden by the running battle's fog (none outside a battle).
     audio_.set_fog_test([this](uint64_t object) {
@@ -466,16 +466,16 @@ bool App::init() {
         std::vector<uint8_t> xml;
         if (data_.files->read("Data\\XML\\MousePointers.xml", xml)) {
             const data::XmlDocument doc = data::XmlDocument::parse(xml, "MousePointers.xml");
-            if (doc.ok() && cursor_table_.parse(doc.root()) > 0) {
-                cursor_table_.resolve_frames([this](std::string_view n) {
+            if (doc.ok() && controls_.cursor_table.parse(doc.root()) > 0) {
+                controls_.cursor_table.resolve_frames([this](std::string_view n) {
                     if (ui_.atlas.find(n)) return true;
                     // ui ask 1: a silent existence check (the texture cache logged every missing *_01.TGA frame).
                     for (const std::string& c : assets::texture_candidates(n))
                         if (data_.files->exists(c)) return true;
                     return false;
                 });
-                cursor_.init(cursor_table_, &ui_.atlas, [this](std::string_view t) { return ui_.pages.resolve(t); });
-                cursor_ok_ = true;
+                controls_.cursor.init(controls_.cursor_table, &ui_.atlas, [this](std::string_view t) { return ui_.pages.resolve(t); });
+                controls_.cursor_ok = true;
             }
         }
         std::string e;
@@ -530,7 +530,7 @@ int App::run() {
         if (opt_.frames >= 0 && static_cast<long>(frames_) >= opt_.frames) break;
         if (!script_.empty() && script_step_ >= script_.size()) break;
         if (bench_active() && bench_done()) break;
-        if (script_.empty() && screen() == Screen::Menu && !ui_.gui.top() && input_.key_pressed(ui::vk::kEscape)) break;
+        if (script_.empty() && screen() == Screen::Menu && !ui_.gui.top() && controls_.world.key_pressed(ui::vk::kEscape)) break;
     }
     if (profile::enabled()) {
         profile::stop();  // the CRC check's replays below are not part of the run

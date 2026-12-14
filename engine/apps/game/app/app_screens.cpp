@@ -58,7 +58,7 @@ void App::sync_exclusive_fullscreen() {
 
 void App::on_focus_lost() {
     win_.set_cursor_locked(false);
-    router_.reset();
+    controls_.router.reset();
     session_ui_.battle.space_focus_latch.reset();
     session_ui_.battle.focus_selection_requested = false;
     if (bview_.active()) bview_.camera().clear_transient_state();
@@ -1224,7 +1224,7 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
         ency_.update(-1, 0, now_s_);
         return;
     }
-    const int32_t mx = input_.mouse_x(), my = input_.mouse_y();
+    const int32_t mx = controls_.world.mouse_x(), my = controls_.world.mouse_y();
     uint32_t object = 0;
     objects::TypeIndex type = objects::kNone;
     int32_t price = -1;  // #1137: a hovered build pad's price
@@ -1237,7 +1237,7 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
         stack_fleet = ui_.galactic_hud.stack_under(static_cast<float>(mx), static_cast<float>(my), stack_land);
         const auto fhit = ui::pick_spheres(items, ui::pixel_ray(v, mx, my));
         // #471 (0x2f1130 [H]): a fleet object on the map has a tooltip (and fleet_tooltip) only when it is the local player's.
-        if (stack_fleet == 0 && routed_.hover_component < 0 && fhit && items[*fhit].kind == ui::PickKind::Fleet && own_fleet(items[*fhit].id))
+        if (stack_fleet == 0 && controls_.routed.hover_component < 0 && fhit && items[*fhit].kind == ui::PickKind::Fleet && own_fleet(items[*fhit].id))
             stack_fleet = items[*fhit].id;
         // #1030 (0x2e2910 [H]): no planet hover pop-up in the planet close-up (the pinned one shows instead).
         if (const auto hit = fhit; hit && items[*hit].kind == ui::PickKind::Planet && !gview_.camera().zoomed()) {
@@ -1246,7 +1246,7 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
                 if (static_cast<uint32_t>(p.id) == object) type = p.type;
         }
         // #1030 (0x2f0af0 [H]): a planet's map weather icon has the weather's own pop-up.
-        if (const uint32_t wp = routed_.hover_component < 0 ? ui_.galactic_hud.weather_under(static_cast<float>(mx), static_cast<float>(my)) : 0u;
+        if (const uint32_t wp = controls_.routed.hover_component < 0 ? ui_.galactic_hud.weather_under(static_cast<float>(mx), static_cast<float>(my)) : 0u;
             wp != 0 && stack_fleet == 0) {
             object = kEncyWeatherKey | wp;
             type = objects::kNone;
@@ -1254,7 +1254,7 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
                 if (static_cast<uint32_t>(p.id) == wp) type = p.type;
         }
         // #724 (0x2e0c20 [H]): a planet's status-row corruption icon has its own pop-up.
-        if (const uint32_t cp = routed_.hover_component < 0 ? ui_.galactic_hud.corruption_under(static_cast<float>(mx), static_cast<float>(my)) : 0u;
+        if (const uint32_t cp = controls_.routed.hover_component < 0 ? ui_.galactic_hud.corruption_under(static_cast<float>(mx), static_cast<float>(my)) : 0u;
             cp != 0 && stack_fleet == 0) {
             object = kEncyCorruptIconKey | cp;
             type = objects::kNone;
@@ -1269,7 +1269,7 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
                 type = u.type;
             }
     }
-    if (routed_.hover_component >= 0) object = 0;  // over the HUD: no world pop-up
+    if (controls_.routed.hover_component >= 0) object = 0;  // over the HUD: no world pop-up
     // ui1 t03 / #471 (docs/re/SCORE_TOOLTIPS_GAME_OPTIONS.md "t13"): a fleet stack shows the fleet summary and fires the
     // story trigger fleet_tooltip, a land-forces stack the land summary and land_tooltip (once per hovered stack). The
     // pop-up's subject is the stack key (fleet_summary_entry): the fleet's id, or kEncyLandKey | the planet's id.
@@ -1298,10 +1298,10 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     }
     // ui4 t07 (HUD_GAPS §2.2): a hovered build pad or queue hologram shows its type's pop-up (keyed kEncyTypeKey | type: it
     // has no object), an organiser / land-forces unit pad its unit's.
-    if (component < 0 && screen() == Screen::Galactic && routed_.hover_component >= 0) {
+    if (component < 0 && screen() == Screen::Galactic && controls_.routed.hover_component >= 0) {
         constexpr uint32_t kEncyTypeKey = 0xE0000000u;  // [port] above every object id the sim hands out
         ui::GalacticHud::PadSubject ps;
-        if (ui_.galactic_hud.pad_subject(routed_.hover_component, ps)) {
+        if (ui_.galactic_hud.pad_subject(controls_.routed.hover_component, ps)) {
             objects::TypeIndex t = objects::kNone;
             if (ps.object != 0) {
                 if (const galactic::GalacticSim* g = galaxy()) {
@@ -1312,7 +1312,7 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
                 t = static_cast<objects::TypeIndex>(ps.type);
             }
             if (t != objects::kNone && t < data_.types.size()) {
-                component = routed_.hover_component;
+                component = controls_.routed.hover_component;
                 object = ps.object != 0 ? ps.object : (kEncyTypeKey | static_cast<uint32_t>(t));
                 type = t;
                 price = ps.price;
@@ -1480,7 +1480,7 @@ void App::fill_cursor_hover(ui::CursorContext& c) {
     if (!tm || !tb) return;
     const uint32_t w = targets_.width, h = targets_.height;
     const ui::View v = ui::make_view(bview_.camera_params(w, h), w, h);
-    const tactical::Ray ray = ui::pixel_ray(v, input_.mouse_x(), input_.mouse_y());
+    const tactical::Ray ray = ui::pixel_ray(v, controls_.world.mouse_x(), controls_.world.mouse_y());
     tactical::QueryContext qc;
     const auto hit = ui::pick_world(tm->trees().all(), v, ray, tactical::kSkipDead, qc, world_pick_tests());
     const sim::LiveBattleReadView rv(*tb);  // #811
@@ -1551,16 +1551,16 @@ void App::update_cursor(ui::HudDrawList& dl) {
         set_os_cursor_hidden(true);
         return;
     }
-    set_os_cursor_hidden(cursor_ok_ && !opt_.hidden);
-    if (!cursor_ok_) return;
+    set_os_cursor_hidden(controls_.cursor_ok && !opt_.hidden);
+    if (!controls_.cursor_ok) return;
     ui::CursorContext c;
     c.movie = screen() == Screen::Movie;
     c.busy = screen() == Screen::SessionLoad;
-    c.over_ui = routed_.hover_component >= 0 || ui_.gui.hit(input_.mouse_x(), input_.mouse_y());
+    c.over_ui = controls_.routed.hover_component >= 0 || ui_.gui.hit(controls_.world.mouse_x(), controls_.world.mouse_y());
     // #477 (0x2f5fee): POINTER_TACTICAL_SELL over the tactical_sell button.
-    c.over_sell = screen() == Screen::Battle && routed_.hover_component >= 0 &&
-                  routed_.hover_component == ui_.tactical_hud.sell_component();
-    c.drag_selecting = input_.button(ui::Button::Left).dragging && screen() == Screen::Battle && !session_ui_.battle.hud.input.dragged();  // #1291
+    c.over_sell = screen() == Screen::Battle && controls_.routed.hover_component >= 0 &&
+                  controls_.routed.hover_component == ui_.tactical_hud.sell_component();
+    c.drag_selecting = controls_.world.button(ui::Button::Left).dragging && screen() == Screen::Battle && !session_ui_.battle.hud.input.dragged();  // #1291
     c.selection = !session_ui_.orders.selection().empty();
     if (screen() == Screen::Galactic) {
         c.scrolling = gview_.camera().dragging();  // POINTER_MAP_SCROLLING_MODE while the map is dragged
@@ -1590,7 +1590,7 @@ void App::update_cursor(ui::HudDrawList& dl) {
                 if (targeting.target_kind() == ui::TargetKind::Object) {
                     const ui::View v = ui::make_view(bview_.camera_params(targets_.width, targets_.height), targets_.width, targets_.height);
                     tactical::QueryContext qc;
-                    const auto hit = ui::pick_world(tm->trees().all(), v, ui::pixel_ray(v, input_.mouse_x(), input_.mouse_y()),
+                    const auto hit = ui::pick_world(tm->trees().all(), v, ui::pixel_ray(v, controls_.world.mouse_x(), controls_.world.mouse_y()),
                                                     tactical::kSkipDead, qc, world_pick_tests());
                     c.target_valid = hit.has_value();  // no object under the cursor: the pick keeps waiting
                     hit_friendly = hit && !tb->is_enemy(local_player(), tb->combat_owner(static_cast<tactical::combat::ObjectId>(hit->id)));
@@ -1614,7 +1614,7 @@ void App::update_cursor(ui::HudDrawList& dl) {
         if (!c.over_ui && c.selection && c.targeting == ui::CursorContext::Targeting::None && !hardpoints.empty() && bview_.active()) {
             const ui::View v = ui::make_view(bview_.camera_params(targets_.width, targets_.height), targets_.width, targets_.height);
             const int32_t r = ui::reticle_at(ui_.tactical_hud.canvas(), v, ui_.tactical_config.reticles, hardpoints,
-                                             static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y()), now_s_);
+                                             static_cast<float>(controls_.world.mouse_x()), static_cast<float>(controls_.world.mouse_y()), now_s_);
             if (r >= 0) {
                 const ui::HudHardPoint& hp = hardpoints[static_cast<size_t>(r)];
                 if (!hp.enemy && hp.health < 1.0f && !hp.repairing && selection_can_repair())
@@ -1622,8 +1622,8 @@ void App::update_cursor(ui::HudDrawList& dl) {
             }
         }
     }
-    cursor_.update(ui::choose_pointer(c), now_s_);
-    cursor_.build(dl, ui_.gui.canvas(), {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())}, now_s_);
+    controls_.cursor.update(ui::choose_pointer(c), now_s_);
+    controls_.cursor.build(dl, ui_.gui.canvas(), {static_cast<float>(controls_.world.mouse_x()), static_cast<float>(controls_.world.mouse_y())}, now_s_);
 }
 
 // Panels of the current screen into `lists` (one draw list per open panel; their shells follow open()).
@@ -1633,7 +1633,7 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
     hf.faction_alt = ui_.faction_alt();
     hf.shells_loaded = ui_.panel_shells_ok;
     hf.time = now_s_;
-    hf.cursor_px = {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())};
+    hf.cursor_px = {static_cast<float>(controls_.world.mouse_x()), static_cast<float>(controls_.world.mouse_y())};
     hf.dialog_has_focus = ui_.gui.has_focus();
     // Hero roster (battle): the local player's named heroes on the map, and the types with Show_Hero_Head.
     std::vector<ui::HeroEntry> heroes;

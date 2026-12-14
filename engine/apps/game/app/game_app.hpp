@@ -36,6 +36,7 @@
 #include "alamo/game/external_hologram.hpp"  // #331
 #include "alamo/game/game_audio_host.hpp"
 #include "alamo/game/game_controls.hpp"
+#include "alamo/game/game_input.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/presentation_lifetime.hpp"
@@ -356,9 +357,9 @@ private:
     const std::vector<ui::HudUnit>& hud_units() const override { return session_ui_.battle.hud.units; }
     void hud_actions(const std::vector<ui::HudAction>& acts) override { handle_hud_actions(acts); }
     uint32_t hover_ship() const override { return session_ui_.battle.hud.hover_ship(); }
-    int32_t hover_component() const override { return routed_.hover_component; }
-    int32_t mouse_x() const override { return input_.mouse_x(); }
-    int32_t mouse_y() const override { return input_.mouse_y(); }
+    int32_t hover_component() const override { return controls_.routed.hover_component; }
+    int32_t mouse_x() const override { return controls_.world.mouse_x(); }
+    int32_t mouse_y() const override { return controls_.world.mouse_y(); }
     const ui::TargetingController& targeting() const override { return session_ui_.battle.targeting.picks().ability(); }
     const std::vector<uint32_t>& selection() const override { return session_ui_.orders.selection(); }
     void clear_selection() override { session_ui_.orders.set_selection({}); }
@@ -404,23 +405,15 @@ private:
     bool demo_side_view() const override { return driver_.demo.side_view; }
     void lose_focus_for_test() override { on_focus_lost(); }
     bool battle_cam_active() const override { return cine_.cam.active(); }
-    ui::InputState input_;
-    ui::InputRouter router_;
-    ui::RoutedInput routed_;
-    // the tactical world pick's model / sphere tests (HUD_GAPS §2.2, world_pick.hpp), refreshed by
-    // world_pick_tests() for the current battle; Mouse_Collide_Override_Sphere_Radius per type.
-    ui::WorldPickTests pick_tests_;
-    std::vector<float> pick_radii_;
+    GameInput controls_;
     // #804 the tactical world picks (pick_mode.hpp): ability target, reinforcement drop, beacon, bombing run,
     // bombardment, space special weapon; one at a time. While the ability pick runs the router gives it the presses, so
-    // it reads the RAW frame through its own InputState (the world's input_ never sees those clicks).
+    // it reads the RAW frame through its own InputState (the world's controls_.world never sees those clicks).
     // #1511 the tactical targeting module owns them (tactical_targeting.hpp): it returns the commands, cues and overlay
     // of the picks it runs (so far the land strikes); App forwards input and submits what comes back.
     game::TargetingContext targeting_context(std::optional<sim::LiveBattleReadView>& rv) const;
     void take_targeting(const game::TargetingResult& r, std::vector<commands::EventData>* cmds = nullptr);
     void strike_toggle(game::WorldPick strike);  // b_special_weapon / hotkey 22 (land) / pb_switch
-    ui::InputState target_input_;
-    std::vector<ui::GuiEvent> gui_events_;
     std::vector<ScriptStep> script_;
     size_t script_step_ = 0;
     uint32_t step_frames_ = 0;
@@ -475,10 +468,6 @@ private:
     ui::InfoScreens info_;
     std::vector<render::FactionColor> faction_colors_;  // Factions.xml <Color> (FactionFiles.xml order)
     render::SimplifiedColors simplified_colors_;         // #468: GameConstants Player_Color / Enemy_Color (`on` per tick)
-    ui::HotkeyDispatcher hotkeys_;
-    ui::CursorTable cursor_table_;
-    ui::MouseCursor cursor_;
-    bool cursor_ok_ = false;
     ui::RadarSettings radar_settings_;
     ui::RadarImage radar_;
     static constexpr uint32_t kRadarTerrainSize = 128;

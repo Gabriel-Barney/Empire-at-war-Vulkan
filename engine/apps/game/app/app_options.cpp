@@ -46,7 +46,7 @@ void App::apply_gameplay_options() {
     // indices go straight to the pacing (a session start resets them to 2, so they are applied again then).
     // #469: IDC_ALTERNATE_MOUSE_CONTROLS makes the right button the camera's drag button: only an unmoved right press
     // is a click (the camera half is CameraTuning::alternate_mouse, App::option_tuning).
-    if (live_input()) input_.set_exact_right_click(options_.gameplay.alternate_mouse);
+    if (live_input()) controls_.world.set_exact_right_click(options_.gameplay.alternate_mouse);
     // #467: IDC_AUTORESOLVE, always auto-resolve the local player's galactic battles (the ConflictManager's Decide). Also
     // applied at every session start (app_session.cpp), a load included.
     if (session_ && session_->battles())

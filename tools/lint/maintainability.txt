@@ -40,7 +40,7 @@ lines engine/ui/src/galactic_hud.cpp 2382
 lines engine/ui/src/gui_dialog.cpp 2065
 lines engine/ui/src/tactical_hud.cpp 2150
 members AbilitySystem 28
-members App 145
+members App 135
 members BattleAi 52
 members CampaignBattles 45
 members CombatSystem 76

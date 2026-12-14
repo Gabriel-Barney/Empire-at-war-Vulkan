@@ -258,7 +258,7 @@ void App::stop_movies() {
 void App::movie_step() {
     // Movies.xml Cannot_Skip: the skip keys do nothing for that movie. legacy docs/re/UI.md §4.2: while a movie plays only Esc / Space skip
     // (a mouse click does not).
-    const bool skip = !full_movie_.cannot_skip() && (input_.key_pressed(ui::vk::kEscape) || input_.key_pressed(ui::vk::kSpace));
+    const bool skip = !full_movie_.cannot_skip() && (controls_.world.key_pressed(ui::vk::kEscape) || controls_.world.key_pressed(ui::vk::kSpace));
     const bool playing = full_movie_.update(dt_, gpu_.hud, kMoviePage);
     if (playing && !skip) return;
     full_movie_.stop(audio_);
@@ -544,9 +544,9 @@ void App::story_ui_step() {
         return;
     }
     // retail raises "click" first thing on every left or right press in the HUD handler (there is no "right_click")
-    if (input_.button(ui::Button::Left).pressed || input_.button(ui::Button::Right).pressed) session_ui_.story_ui.generic("click");
+    if (controls_.world.button(ui::Button::Left).pressed || controls_.world.button(ui::Button::Right).pressed) session_ui_.story_ui.generic("click");
     // 0x3a310 raises drag_select after a box selection that caught at least one object
-    if (screen() == Screen::Battle && input_.button(ui::Button::Left).drag_ended && !session_ui_.orders.selection().empty()) session_ui_.story_ui.generic("drag_select");
+    if (screen() == Screen::Battle && controls_.world.button(ui::Button::Left).drag_ended && !session_ui_.orders.selection().empty()) session_ui_.story_ui.generic("drag_select");
     if (screen() == Screen::Battle && session_ui_.story_ui.battle()) session_ui_.story_ui.observe_battle(session_ui_.orders.selection());  // battle-store ids
     if (screen() == Screen::Galactic) {
         StoryUiView v;
@@ -652,7 +652,7 @@ bool App::enter_session(std::unique_ptr<GameSession> next, std::string path, con
     }
     session_started(diag);
     if (session_->loaded()) {
-        hotkeys_.set_paused(session_->pause_requested());
+        controls_.hotkeys.set_paused(session_->pause_requested());
         return true;
     }
     // ui4 t08 [port]: a new campaign (not a load, a skirmish or the attract demo) plays the faction's
@@ -733,7 +733,7 @@ void App::session_started(const std::vector<std::string>& diag) {
         story_present_restore();
     }
     session_ui_.transition.cancel(*this);
-    hotkeys_.set_paused(false);  // OI host: a new session starts unpaused (the Pause hotkey's first press pauses)
+    controls_.hotkeys.set_paused(false);  // OI host: a new session starts unpaused (the Pause hotkey's first press pauses)
     if (spec.attract) {  // OI host: the demo runs behind the main menu - the menu, its faction and backdrop stay
         flow_.on(ScreenEvent::MainMenu);
         std::printf("session: attract demo %s\n", spec.skirmish_map.c_str());
