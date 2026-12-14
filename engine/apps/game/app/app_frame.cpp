@@ -51,7 +51,7 @@ bool App::present_settled() const {
 }
 
 bool App::render_frame() {
-    bench_.drawn = false;  // BM2a: set once this frame is submitted
+    driver_.bench.drawn = false;  // BM2a: set once this frame is submitted
     if (!sc_.valid() || win_.minimized()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
         return true;
@@ -323,21 +323,14 @@ bool App::render_frame() {
     }
     ui_.gui.build(dialogs, now_s_);
     if (!backdrop.empty()) ui_.gui.set_backdrop(backdrop);
-    if (fade_state_ != 0) {  // first main-menu open: black over the menu until the demo ticked 4 frames, then a 2 s fade
+    if (driver_.fading()) {  // first main-menu open: black over the menu until the demo ticked 4 frames, then a 2 s fade
         const auto fb = sim::live_battle_view(demo_session() ? session_->battle() : nullptr);
-        if (!demo_session()) {
-            fade_state_ = 0;
-        } else if (fade_state_ == 1 && fb && fb->frame() >= 4) {
-            fade_state_ = 2;
-            fade_t0_ = now_s_;
-        }
-        const double alpha = fade_state_ == 1 ? 1.0 : 1.0 - (now_s_ - fade_t0_) / 2.0;
-        if (fade_state_ == 2 && alpha <= 0.0) fade_state_ = 0;
-        if (fade_state_ != 0) {
+        const double alpha = driver_.fade_alpha(now_s_, demo_session(), fb ? fb->frame() : 0);
+        if (alpha > 0.0) {
             ui::HudQuad q;
             q.min = canvas->pixel_to_canvas(0.0f, static_cast<float>(h));
             q.max = canvas->pixel_to_canvas(static_cast<float>(w), 0.0f);
-            q.color = {0, 0, 0, static_cast<uint8_t>(std::clamp(alpha, 0.0, 1.0) * 255.0 + 0.5)};
+            q.color = {0, 0, 0, static_cast<uint8_t>(alpha * 255.0 + 0.5)};
             dialogs.add(ui::kHudLayers - 1, ui::HudList::Alpha, q);
         }
     }
@@ -453,7 +446,7 @@ bool App::render_frame() {
     fs.waits = {waits, nw};
     fs.signals = {&signal, 1};
     if (!gpu_.ring.end_frame(*f, fs)) return false;
-    bench_.drawn = true;
+    driver_.bench.drawn = true;
     const auto wait1 = Clock::now();
     const rhi::SwapchainStatus ps = sc_.present(image);
     ft_.wait += static_cast<float>(ms_since(wait1));
@@ -766,7 +759,7 @@ void App::frame() {
     if (screen() == Screen::Quit) return;
     // BM2a: a PNG of every Nth counted frame (named by its index; an unsettled frame is drawn again under the same name).
     if (bench_measuring() && opt_.bench.png_every && ctl_.shot_path.empty()) {
-        const uint64_t idx = bench_fixed() ? bench_.clock.frames() : static_cast<uint64_t>(bench_.frame_ms.size());
+        const uint64_t idx = bench_fixed() ? driver_.bench.clock.frames() : static_cast<uint64_t>(driver_.bench.frame_ms.size());
         if (idx % opt_.bench.png_every == 0) {
             char name[64];
             std::snprintf(name, sizeof name, "/bench_%06" PRIu64 ".png", idx);
@@ -802,13 +795,13 @@ void App::frame() {
     audio_.set_app_active(win_.app_active() || !live_input());
     // BM2a: in a benchmark the audio clock runs on the sim (1/30 s per tick that ran this frame) and a speech's end is
     // taken now, before any later tick, so its STORY_SPEECH_DONE goes in before the next tick in every run.
-    audio_.update(bench_active() ? (bench_.ticked ? 1.0f / 30.0f : 0.0f) : dt_);
+    audio_.update(bench_active() ? (driver_.bench.ticked ? 1.0f / 30.0f : 0.0f) : dt_);
     if (bench_active() && session_ && !demo_session()) {
         for (const std::string& e : audio_.take_speech_done()) {
             session_ui_.story_ui.speech_done(e);
             intro_movie_speech_done(e);
         }
-        for (const sim::StoryUiNotification& n : session_ui_.story_ui.take()) bench_.story_pending.push_back(n);
+        for (const sim::StoryUiNotification& n : session_ui_.story_ui.take()) driver_.bench.story_pending.push_back(n);
     }
     ++frames_;
     if (frames_ % 60 == 0 && !opt_.hidden) {

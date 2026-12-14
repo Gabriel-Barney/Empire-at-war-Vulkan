@@ -28,29 +28,18 @@ void App::open_main_menu() {
     // (FoC 1.121) and the port's build tag, so screenshots stay machine independent.
     ui_.gui.set_version_text(U"V 1.121 alamo");
     audio_.music(MusicScene::MainMenu);
-    const bool first = first_menu_;
-    first_menu_ = false;
-    if (!script_.empty()) return;
-    const AttractController::Request r = attract_.menu_opened(now_s_, opt_.attract);
-    if (r == AttractController::Request::None) return;
-    if (!start_attract_map()) {
-        attract_.stop();
-        return;
-    }
-    if (first) fade_state_ = 1;
+    const auto request = driver_.open_menu(now_s_, opt_.attract, !script_.empty());
+    if (request != AttractController::Request::None && !start_attract_map()) driver_.stop();
 }
 
 // Per frame (0x22c50): input (keys, buttons, wheel, mouse motion) refreshes the idle clock and never stops the demo;
 // idle past Start_Timeout = the demo's tactical pause (step_sim); the map cycles after its delay once the user idles.
 bool App::attract_step(const ui::InputFrame& raw) {
-    const bool moved = raw.mouse_x != last_mouse_x_ || raw.mouse_y != last_mouse_y_;
-    last_mouse_x_ = raw.mouse_x;
-    last_mouse_y_ = raw.mouse_y;
-    if (!script_.empty() || bench_active() || !attract_.armed()) return false;  // BM2a: no attract demo
-    const bool input = raw.keys_pressed != ui::KeySet{} || raw.buttons_pressed != 0 || raw.wheel != 0.0f || moved;
+    if (!script_.empty() || bench_active()) return false;  // BM2a: no attract demo
+    const bool input = raw.keys_pressed != ui::KeySet{} || raw.buttons_pressed != 0 || raw.wheel != 0.0f;
     using D = AttractController::Dialogs;
-    const D dialogs = ui_.gui.find("IDD_MAIN_MENU_DIALOG") ? D::MainMenu : ui_.gui.top() ? D::Other : D::None;
-    if (attract_.update(now_s_, input, dialogs) == AttractController::Request::None) return false;
+    const D dialogs = !driver_.attract.armed() ? D::None : ui_.gui.find("IDD_MAIN_MENU_DIALOG") ? D::MainMenu : ui_.gui.top() ? D::Other : D::None;
+    if (driver_.step(now_s_, raw.mouse_x, raw.mouse_y, input, dialogs) == AttractController::Request::None) return false;
     if (start_attract_map()) return true;
     stop_attract();
     return false;
@@ -63,12 +52,12 @@ bool App::attract_step(const ui::InputFrame& raw) {
 bool App::start_attract_map() {
     SessionChoice c;  // make_session_spec's Attract kind (seed + start count, frames past the cycle, no end hold)
     c.kind = GameKind::Attract;
-    c.attract_start = attract_.starts();
-    c.attract_cycle_seconds = attract_.cycle_delay();
+    c.attract_start = driver_.attract.starts();
+    c.attract_cycle_seconds = driver_.attract.cycle_delay();
     // no slot factions - the demo's sides are faction indices (GameSession, 0x22f10); empty slots take the data's
     // default_skirmish_faction for the scaffolding galaxy.
     std::vector<std::string> maps;
-    std::string entry = attract_.map();
+    std::string entry = driver_.attract.map();
     if (is_attract_recording(entry)) {
         std::vector<uint8_t> bytes;
         const std::string names[] = {"Recordings\\" + entry, "Data\\Recordings\\" + entry, entry};
@@ -85,10 +74,10 @@ bool App::start_attract_map() {
     for (const std::string& m : maps) {
         c.map = m;
         if (start_session(make_session_spec(c, session_options()))) {
-            ++attract_runs_;
-            demo_shot_t0_ = -1.0;
+            ++driver_.attract_runs;
+            driver_.demo.shot_start = -1.0;
             audio_flags();
-            std::printf("attract: demo on %s (start %" PRIu64 ")\n", m.c_str(), attract_.starts());
+            std::printf("attract: demo on %s (start %" PRIu64 ")\n", m.c_str(), driver_.attract.starts());
             return true;
         }
     }
@@ -97,9 +86,8 @@ bool App::start_attract_map() {
 
 // 0x22bf0: the demo game ends; the dialogs, the menu music and screen() are the caller's.
 void App::stop_attract() {
-    attract_.stop();
+    driver_.stop();
     if (demo_session()) end_session();
-    fade_state_ = 0;
     audio_flags();
 }
 
@@ -124,10 +112,11 @@ void App::demo_camera() {
     const sim::LiveBattleReadView rv(*b);  // #811
     const std::vector<render::SnapshotObject>& objs = bview_.frame().objects;
     const render::SnapshotObject* target = nullptr;
+    DemoCamera& demo = driver_.demo;
     const DemoCameraTuning tune;
     for (const render::SnapshotObject& o : objs)
-        if (o.id == demo_target_ && rv.has_combat_unit(o.id)) target = &o;
-    if (!target || demo_shot_t0_ < 0.0 || now_s_ - demo_shot_t0_ > tune.shot_seconds) {
+        if (o.id == demo.target && rv.has_combat_unit(o.id)) target = &o;
+    if (!target || demo.shot_start < 0.0 || now_s_ - demo.shot_start > tune.shot_seconds) {
         std::vector<const render::SnapshotObject*> units;
         // [M] only hulls that are drawn (model, not fogged / contained / dying) and fly (no stations).
         constexpr uint8_t kNotShown = render::kSnapDying | render::kSnapBackground | render::kSnapFogHidden | render::kSnapCorpse | render::kSnapContained;
@@ -143,25 +132,25 @@ void App::demo_camera() {
         // left out while another candidate exists (variety between shots); size = the squared target radius, power =
         // the type's AI_Combat_Power, speed = the current speed (per-tick distance).
         SaliencyTargets targets(SaliencyTargets::SelfTargets::Exclude);
-        const auto cands = targets.demo_candidates(units, [&](int32_t id) { return rv.current_target(id); }, demo_target_);
+        const auto cands = targets.demo_candidates(units, [&](int32_t id) { return rv.current_target(id); }, demo.target);
         std::vector<game::SaliencyFeatures> feats;
         for (const render::SnapshotObject* u : cands) {
             const float r = rv.target_radius(u->id);
             feats.push_back(saliency_features(*u, r * r, targets, rv));
         }
-        const size_t pick = game::saliency_pick(feats, saliency_);
-        target = pick < cands.size() ? cands[pick] : units[demo_shots_ % units.size()];
-        ++demo_shots_;
-        demo_target_ = target->id;
-        demo_shot_t0_ = now_s_;
-        demo_stats_.run = 0;
-        if (demo_side_view_) demo_yaw_ = demo_side_yaw_deg(target->facing.x, target->facing.y, bview_.camera().yaw_deg());  // a cut
+        const size_t pick = game::saliency_pick(feats, driver_.saliency);
+        target = pick < cands.size() ? cands[pick] : units[demo.shots % units.size()];
+        ++demo.shots;
+        demo.target = target->id;
+        demo.shot_start = now_s_;
+        demo.stats.run = 0;
+        if (demo.side_view) demo.yaw = demo_side_yaw_deg(target->facing.x, target->facing.y, bview_.camera().yaw_deg());  // a cut
     }
     ui::TacticalCameraController& cam = bview_.camera();
     cam.jump_to({target->position.x, target->position.y, target->position.z});
-    if (demo_side_view_) {
-        demo_yaw_ = demo_shot_yaw_deg(demo_yaw_, target->facing.x, target->facing.y, static_cast<float>(now_s_ - demo_shot_t0_), dt_, tune);
-        cam.set_yaw_deg(demo_yaw_);
+    if (demo.side_view) {
+        demo.yaw = demo_shot_yaw_deg(demo.yaw, target->facing.x, target->facing.y, static_cast<float>(now_s_ - demo.shot_start), dt_, tune);
+        cam.set_yaw_deg(demo.yaw);
         cam.set_pitch_deg(tune.pitch_deg);
     } else {
         cam.rotate(4.0f * dt_, 0.0f);
@@ -172,19 +161,19 @@ void App::demo_camera() {
     const float vx = cp.target.x - cp.eye.x, vy = cp.target.y - cp.eye.y, vl = std::sqrt(vx * vx + vy * vy);
     if (vl < 1e-3f) return;
     const float yaw_now = std::atan2(vx, vy) * (180.0f / 3.14159265f);
-    ++demo_stats_.frames;
+    ++demo.stats.frames;
     if (demo_view_alignment(yaw_now, target->facing.x, target->facing.y) > 0.866f) {
-        ++demo_stats_.target_nose_on;
-        demo_stats_.longest_run = std::max(demo_stats_.longest_run, ++demo_stats_.run);
+        ++demo.stats.target_nose_on;
+        demo.stats.longest_run = std::max(demo.stats.longest_run, ++demo.stats.run);
     } else {
-        demo_stats_.run = 0;
+        demo.stats.run = 0;
     }
     for (const render::SnapshotObject& o : objs) {
         if (o.owner < 0 || !rv.has_combat_unit(o.id)) continue;
         const float dx = o.position.x - cp.target.x, dy = o.position.y - cp.target.y;
         if (dx * dx + dy * dy > cam.distance() * cam.distance()) continue;  // roughly what is on screen
-        ++demo_stats_.hulls;
-        if (demo_view_alignment(yaw_now, o.facing.x, o.facing.y) > 0.866f) ++demo_stats_.hulls_nose_on;
+        ++demo.stats.hulls;
+        if (demo_view_alignment(yaw_now, o.facing.x, o.facing.y) > 0.866f) ++demo.stats.hulls_nose_on;
     }
 }
 
@@ -203,7 +192,7 @@ bool App::menu_dialog_open() const {
 // Audio game-state flags (GameAudioHost::set_flags): modal = a modal GUI dialog has the focus; attract = the attract demo
 // runs (it also sets the SFX GUI-only flag, #226).
 void App::audio_flags() {
-    audio_.set_flags(ui_.gui.has_focus(), attract_.running());
+    audio_.set_flags(ui_.gui.has_focus(), driver_.attract.running());
     // #50 t08 gate 5: a tutorial player (story reward TUTORIAL_PLAYER) hears no HUD VO in a battle.
     bool tutorial = false;
 #ifdef ALAMO_SIM_HAVE_STORY
@@ -579,7 +568,7 @@ void App::story_ui_step() {
         session_ui_.story_ui.observe(v);
     }
     for (const sim::StoryUiNotification& n : session_ui_.story_ui.take()) {
-        if (bench_active()) bench_.story_pending.push_back(n);  // BM2a: sent before the next tick (bench_step_sim)
+        if (bench_active()) driver_.bench.story_pending.push_back(n);  // BM2a: sent before the next tick (bench_step_sim)
         else if (session_->notify_story_ui(n)) ++story_ui_sent_;
     }
 }
@@ -590,7 +579,7 @@ void App::shutdown() {
     stop_movies();
     gpu_.ring.wait_idle();
     ctx_.wait_idle();
-    bscen_.gpu.shutdown();  // the benchmark's GPU timer (bench_finish normally shuts it down first)
+    gpu_.timer.shutdown();  // the benchmark's GPU timer (bench_finish normally shuts it down first)
     if (bview_.active()) bview_.stop(gpu_);
     session_.reset();
     gview_.destroy();
@@ -634,7 +623,7 @@ bool App::start_session(const SessionSpec& spec) {
 }
 
 bool App::enter_session(std::unique_ptr<GameSession> next, std::string path, const commands::CommandRecording* replay) {
-    if (next->loaded() || !next->spec().attract) attract_.stop();  // 0x22bf0: a real game ends the demo
+    if (next->loaded() || !next->spec().attract) driver_.stop();  // 0x22bf0: a real game ends the demo
     end_session();
     session_ = std::move(next);
     const SessionSpec& spec = session_->spec();

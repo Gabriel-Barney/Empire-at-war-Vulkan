@@ -15,8 +15,6 @@
 namespace alamo_game_app {
 namespace {
 
-constexpr const char* kFullRunId = "full";
-
 std::vector<std::u32string> utf32_lines(const std::vector<std::string>& lines) {
     std::vector<std::u32string> out;
     for (const std::string& l : lines) out.push_back(ui::utf8_to_utf32(l));
@@ -35,13 +33,13 @@ std::string bench_reports_dir() {
 }  // namespace
 
 void App::init_bench_menu(ui::MenuProviders& mp) {
-    bench_menu_.dir = game::bench_scenes_dir(game::self_exe_path(), opt_.bench_scenes);
-    std::printf("benchmark scenes: %s\n", bench_menu_.dir.c_str());
+    driver_.menu.dir = game::bench_scenes_dir(game::self_exe_path(), opt_.bench_scenes);
+    std::printf("benchmark scenes: %s\n", driver_.menu.dir.c_str());
     mp.bench_scenes = [this] {
-        const std::vector<game::BenchMenuScene> scenes = game::list_bench_menu_scenes(bench_menu_.dir);
+        const std::vector<game::BenchMenuScene> scenes = game::list_bench_menu_scenes(driver_.menu.dir);
         std::vector<ui::BenchMenuEntry> rows;
         ui::BenchMenuEntry full;
-        full.id = kFullRunId;
+        full.id = BenchSceneQueue::full_run;
         uint64_t ticks = 0;
         size_t runnable = 0;
         for (const game::BenchMenuScene& s : scenes)
@@ -52,7 +50,7 @@ void App::init_bench_menu(ui::MenuProviders& mp) {
         if (!full.runnable) {
             full.note.push_back(U"No benchmark scene can run.");
             for (const game::BenchMenuScene& s : scenes) full.note.push_back(ui::utf8_to_utf32("  " + s.name + ": " + s.problem));
-            for (const std::u32string& l : utf32_lines(game::bench_make_lines(bench_menu_.dir))) full.note.push_back(l);
+            for (const std::u32string& l : utf32_lines(game::bench_make_lines(driver_.menu.dir))) full.note.push_back(l);
         }
         rows.push_back(std::move(full));
         for (const game::BenchMenuScene& s : scenes) {
@@ -60,7 +58,7 @@ void App::init_bench_menu(ui::MenuProviders& mp) {
             e.id = s.name;
             e.label = ui::utf8_to_utf32(game::bench_scene_label(s));
             e.runnable = s.runnable();
-            if (!e.runnable) e.note = utf32_lines(game::bench_scene_problem_lines(s, bench_menu_.dir));
+            if (!e.runnable) e.note = utf32_lines(game::bench_scene_problem_lines(s, driver_.menu.dir));
             rows.push_back(std::move(e));
         }
         return rows;
@@ -69,18 +67,15 @@ void App::init_bench_menu(ui::MenuProviders& mp) {
 
 void App::run_bench_menu(const std::string& id) {
     if (bench_child_running()) return;
-    BenchMenuState& m = bench_menu_;
-    m.queue.clear();
-    m.lines.clear();
-    for (game::BenchMenuScene& s : game::list_bench_menu_scenes(m.dir))
-        if (s.runnable() && (id == kFullRunId || s.name == id)) m.queue.push_back(std::move(s));
-    if (m.queue.empty()) {  // the scene went away since the dialog opened
+    BenchSceneQueue& m = driver_.menu;
+    const auto* scene = m.begin(id, game::list_bench_menu_scenes(m.dir));
+    if (!scene) {  // the scene went away since the dialog opened
         std::vector<std::string> lines = {"Nothing to run: the scene is missing or not usable."};
         for (std::string& l : game::bench_make_lines(m.dir)) lines.push_back(std::move(l));
         ui_.front.set_bench_results(utf32_lines(lines));
         return;
     }
-    if (!start_bench_scene()) {
+    if (!start_bench_scene(*scene)) {
         bench_menu_done();
         return;
     }
@@ -88,9 +83,8 @@ void App::run_bench_menu(const std::string& id) {
     show_app_window(win_.native_handle(), false);
 }
 
-bool App::start_bench_scene() {
-    BenchMenuState& m = bench_menu_;
-    const game::BenchMenuScene& s = m.queue.front();
+bool App::start_bench_scene(const BenchMenuScene& s) {
+    BenchSceneQueue& m = driver_.menu;
     const std::string dir = bench_reports_dir();
     std::error_code ec;
     std::filesystem::create_directories(game::host_path(dir), ec);
@@ -105,36 +99,26 @@ bool App::start_bench_scene() {
     std::string err;
     m.process = game::start_self(game::windows_command_line(args), &err);
     if (!m.process) {
-        m.lines.push_back(s.name + ": could not start - " + err);
-        m.queue.clear();
+        m.launch_failed(err);
         return false;
     }
     return true;
 }
 
 void App::poll_bench_menu() {
-    BenchMenuState& m = bench_menu_;
+    BenchSceneQueue& m = driver_.menu;
     int code = 0;
     if (!m.process || !game::child_finished(m.process, code)) return;
-    const game::BenchMenuScene s = m.queue.front();
-    m.queue.erase(m.queue.begin());
     const game::BenchOutcome outcome = game::bench_outcome(code);
     std::string json;
     if (!read_text_file(m.report, json)) json.clear();
-    std::printf("benchmark menu: %s %s (exit %d)\n", s.name.c_str(), game::bench_outcome_name(outcome), code);
-    if (!m.lines.empty()) m.lines.emplace_back();
-    for (std::string& l : game::bench_result_lines(s.name, outcome, json, m.report)) m.lines.push_back(std::move(l));
-    if (outcome == game::BenchOutcome::Cancelled && !m.queue.empty()) {
-        m.lines.emplace_back();
-        m.lines.push_back(std::to_string(m.queue.size()) + " more scene(s) not run (cancelled).");
-        m.queue.clear();
-    }
-    if (!m.queue.empty() && start_bench_scene()) return;
+    std::printf("benchmark menu: %s %s (exit %d)\n", m.current().name.c_str(), game::bench_outcome_name(outcome), code);
+    if (const auto* next = m.finished(outcome, json); next && start_bench_scene(*next)) return;
     bench_menu_done();
 }
 
 void App::bench_menu_done() {
-    std::vector<std::string> lines = bench_menu_.lines;
+    std::vector<std::string> lines = driver_.menu.lines;
     lines.insert(lines.end(), {"", "Reports folder:", "  " + bench_reports_dir()});
     ui_.front.set_bench_results(utf32_lines(lines));
     show_app_window(win_.native_handle(), true);

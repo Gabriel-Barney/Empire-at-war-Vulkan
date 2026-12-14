@@ -411,8 +411,8 @@ bool App::init() {
     // modifier drive the camera / order bindings from the first frame (before: ui::Bindings' own defaults until the
     // controls dialog was accepted).
     sync_control_bindings(ui_.hotkeys, options_.camera, ui_.bindings);
-    attract_.set_config(load_attract_config(data_.db.constants()));
-    saliency_ = game::load_saliency_weights(data_.db.constants());
+    driver_.attract.set_config(load_attract_config(data_.db.constants()));
+    driver_.saliency = game::load_saliency_weights(data_.db.constants());
     {
         const data::GameConstants& gc = data_.db.constants();
         // the in-game cinematic camera (legacy docs/re/TSW_PLANET_DESTROY.md §11.3)
@@ -591,7 +591,7 @@ int App::run() {
                         ss.types_unlocked, ss.respawns_scheduled, ss.respawned, galactic_totals_.special_sfx, galactic_totals_.special_msgs);
             std::printf("OI host: %" PRIu64 " ticks under the cinematic rate lock, %" PRIu64 " fast-forward toggles, %" PRIu64
                         " attract demos, %" PRIu64 " audio flag changes\n",
-                        session_->rate_lock_ticks(), fast_toggles_, attract_runs_, audio_.stats().flag_changes);
+                        session_->rate_lock_ticks(), fast_toggles_, driver_.attract_runs, audio_.stats().flag_changes);
             std::printf("story UI: %" PRIu64 " raised, %" PRIu64 " sent, %" PRIu64 " applied, %" PRIu64 " dropped; reward media: %" PRIu64
                         " movies, %" PRIu64 " speeches\n",
                         session_ui_.story_ui.raised_total(), story_ui_sent_, ps.story_ui, ps.story_ui_dropped, reward_movies_,

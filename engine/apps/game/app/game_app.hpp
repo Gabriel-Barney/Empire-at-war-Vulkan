@@ -24,7 +24,7 @@
 #include "alamo/core/ascii.hpp"  // ascii_iequals / ascii_upper: exact ASCII, slash-exact
 #include "alamo/core/log.hpp"
 #include "alamo/core/sim_crc.hpp"
-#include "alamo/game/attract_mode.hpp"
+#include "alamo/game/presentation_driver.hpp"
 #include "alamo/game/battle_cam.hpp"
 #include "alamo/game/battle_fx.hpp"
 #include "alamo/game/battle_summary.hpp"
@@ -396,12 +396,12 @@ private:
     bool skirmish_ended() const override { return session_ui_.transition.skirmish_ended; }
     const std::u32string& battle_place() const override { return session_ui_.transition.place; }
     uint64_t auto_results() const override { return auto_results_; }
-    bool attract_running() const override { return attract_.running(); }
-    AttractController::Request attract_menu_opened(double now, bool force) override { return attract_.menu_opened(now, force); }
-    const DemoCamStats& demo_stats() const override { return demo_stats_; }
-    void reset_demo_stats() override { demo_stats_ = {}; }
-    void cut_demo_shot() override { demo_shot_t0_ = -1.0; }
-    bool demo_side_view() const override { return demo_side_view_; }
+    bool attract_running() const override { return driver_.attract.running(); }
+    AttractController::Request attract_menu_opened(double now, bool force) override { return driver_.attract.menu_opened(now, force); }
+    const DemoCamStats& demo_stats() const override { return driver_.demo.stats; }
+    void reset_demo_stats() override { driver_.demo.stats = {}; }
+    void cut_demo_shot() override { driver_.demo.shot_start = -1.0; }
+    bool demo_side_view() const override { return driver_.demo.side_view; }
     void lose_focus_for_test() override { on_focus_lost(); }
     bool battle_cam_active() const override { return cine_.cam.active(); }
     ui::InputState input_;
@@ -696,33 +696,16 @@ private:
     const galactic::FleetState* find_fleet(uint32_t fleet_id) const;  // the live fleet with this fleet object id
     bool activate_special_fleet(uint32_t fleet_id, uint32_t planet_id);  // #455
     // OI host: main-menu attract demo (attract_mode.hpp), audio flags, fast forward.
-    AttractController attract_;
-    int32_t last_mouse_x_ = 0, last_mouse_y_ = 0;
-    uint64_t attract_runs_ = 0, fast_toggles_ = 0;
+    PresentationDriver driver_;
+    uint64_t fast_toggles_ = 0;
     bool attract_step(const ui::InputFrame& raw);  // idle clock, idle pause, map cycle (wall time); true: a new map started
     bool start_attract_map() override;
     void stop_attract() override;    // a real game starts / credits / exit: the demo session ends (the dialogs stay)
     void open_main_menu();  // IDD_MAIN_MENU_DIALOG + menu music; starts / cycles the attract demo (0xc58e0)
     void show_menu_after_intro();
     void demo_camera();     // [port] stand-in for the in-game "interesting object" cinematic camera
-    // First main-menu open (legacy docs/re/MAIN_MENU_BACKGROUND.md §2 step 6): a black full-screen rect, opaque until the demo battle has
-    // ticked 4 frames, then fading out over 2000 ms. 0 none, 1 waiting for the demo, 2 fading.
-    int fade_state_ = 0;
-    double fade_t0_ = 0.0;
-    bool first_menu_ = true;
-    double demo_shot_t0_ = -1.0;  // [port] demo camera: current shot start (wall s), shot counter, followed object
-    uint32_t demo_shots_ = 0;
     SaliencyFeatures saliency_features(const render::SnapshotObject& o, float size, const SaliencyTargets& targets,
                                        const sim::BattleReadView& view) const;
-    game::SaliencyWeights saliency_;  // GameConstants Saliency_* (the demo camera's interesting-object pick)
-    objects::ObjectId demo_target_ = 0;
-    // Playtest 3 t14: the stand-in camera keeps a side view of the followed hull (attract_mode.hpp, demo_shot_yaw_deg).
-    // demo_stats_ counts, per rendered demo frame, how often the followed hull / the hulls near the look-at point are seen
-    // nose-on or tail-on (|cos| of view direction vs facing > 0.866 = within 30 degrees) and the longest run of such frames of
-    // the followed hull; the skirmish smoke prints and checks them. Presentation only.
-    bool demo_side_view_ = true;
-    float demo_yaw_ = 0.0f;
-    DemoCamStats demo_stats_;  // app_probe.hpp
     // OI host: the attract demo session runs behind the main menu (screen() stays Menu; its battle world is drawn under the
     // menu dialogs without the tactical HUD).
     bool demo_session() const override { return session_ != nullptr && session_->spec().attract; }
@@ -833,33 +816,10 @@ private:
     void build_radar_terrain();                   // session_ui_.battle.radar_terrain for the current battle (#69 t04)
 
     // ---- BM2a benchmark mode (app_benchmark.cpp, benchmark.hpp) ----
-    // Loading: the save is loading / its load screen is up; Settling: gameplay frames until settle_frames settled ones in a
-    // row (the sim holds); Measuring: the measured ticks; Done: finished or failed (run() leaves its loop).
-    struct BenchState {
-        enum class Phase : uint8_t { Loading, Settling, Measuring, Done } phase = Phase::Loading;
-        FixedFrameClock clock{1};
-        uint32_t settled_run = 0, unsettled_run = 0;
-        uint64_t warmup_frames = 0, unsettled = 0, excluded = 0, rt_ticks = 0, start_tick = 0;
-        uint64_t settled_seen = 0, forced = 0, taa_discarded = 0;  // BM2b: settled measured frames, forced redraws, TAA undos
-        bool counted = false, ticked = false, tick_missed = false;  // the last frame: counted / ran a tick / a due tick did not run
-        bool drawn = false;     // render_frame recorded and submitted a frame (not minimized / out of date)
-        uint64_t retry_boxes = 0;  // retry_boxes_ at the start: a new one = the mission was lost
-        // Story UI notifications (STORY_SPEECH_DONE, battle_end_closed, ...) wait here and go to the sim just before the
-        // next tick, whichever frame raised them (the frame count between ticks varies).
-        std::vector<sim::StoryUiNotification> story_pending;
-        std::vector<float> frame_ms, render_ms, sim_ms;
-        Clock::time_point t_load{}, t_start{}, t_progress{};  // load start, measuring start, last measured frame
-        double wall = 0.0;
-        double load_ms = 0.0;   // the load start to the first measured tick
-        bool failed = false;
-        bool cancelled = false;  // #160: Escape stopped the run (result "cancelled", exit game::kBenchExitCancelled)
-        std::string error;
-        std::vector<std::string> autopilot;
-    } bench_;
     bool bench_active() const { return opt_.bench.active(); }
     bool bench_fixed() const { return opt_.bench.fixed(); }
-    bool bench_measuring() const { return bench_.phase == BenchState::Phase::Measuring; }
-    bool bench_done() const { return bench_.phase == BenchState::Phase::Done; }
+    bool bench_measuring() const { return driver_.bench.phase == BenchState::Phase::Measuring; }
+    bool bench_done() const { return driver_.bench.phase == BenchState::Phase::Done; }
     // BM2b: fixed-frames measured frames are drawn TAA-provisional; bench_frame_end keeps or discards each one.
     bool bench_taa_provisional() const { return bench_fixed() && bench_measuring(); }
     void bench_apply_window();  // init, before the window: preset size, present mode, frame cap
@@ -877,24 +837,11 @@ private:
     int bench_finish();         // report, CRC log, presentation check; the exit code
 
     // ---- bm2: scenario runs, the scripted camera, GPU timer scopes (app_bench_scenario.cpp, benchmark_scenario.hpp) ----
-    struct BenchScenarioState {
-        commands::CommandRecording orders;  // the scenario's recorded orders (replayed)
-        bool have_orders = false;
-        int view = 0;              // the world view the camera path drives (1 galactic, 2 battle; 0 = not chosen yet)
-        tactical::Vec3 anchor{};   // camera_anchor start: that view's own camera target at its first gameplay frame
-        rhi::GpuTimer gpu;
-        bool gpu_on = false;
-        uint32_t gpu_slot = UINT32_MAX, gpu_frame_scope = UINT32_MAX;  // this frame's slot / "frame" scope
-        std::vector<uint8_t> slot_counted;  // per frame slot: the frame last recorded there counted
-        std::vector<std::pair<std::string, std::vector<float>>> gpu_ms;  // per scope, first-seen order
-        uint64_t gpu_frames = 0;
-        bool not_comparable = false;
-    } bscen_;
     bool bench_scenario_start();  // bench_start: the scenario's orders, the GPU timer
-    const commands::CommandRecording* bench_replay() const { return bscen_.have_orders ? &bscen_.orders : nullptr; }
+    const commands::CommandRecording* bench_replay() const { return driver_.scenario.have_orders ? &driver_.scenario.orders : nullptr; }
     // The scripted camera over the drawn view's own camera (view 1 galactic, 2 battle); false = not applied.
     bool bench_camera(ui::CameraParams& cp, int view, uint32_t w, uint32_t h);
-    rhi::GpuTimer* bench_gpu_timer() { return bscen_.gpu_on ? &bscen_.gpu : nullptr; }
+    rhi::GpuTimer* bench_gpu_timer() { return driver_.scenario.gpu_on ? &gpu_.timer : nullptr; }
     void bench_gpu_begin(rhi::Frame& f, VkCommandBuffer cmd);  // render_frame, first: the slot's previous results, "frame" opens
     void bench_gpu_end(VkCommandBuffer cmd);                   // render_frame, before the submit: "frame" closes
     void bench_gpu_counted(bool counted);                      // bench_frame_end: whether this frame's slot counts
@@ -924,17 +871,10 @@ private:
     // after the last, shows the results and the window again.
     void init_bench_menu(ui::MenuProviders& mp);
     void run_bench_menu(const std::string& id);
-    bool start_bench_scene();  // the queue's front; false (a line says why, the queue is emptied) when it cannot start
+    bool start_bench_scene(const BenchMenuScene& s);  // the queue's front; false (a line says why, the queue is emptied) when it cannot start
     void poll_bench_menu();
     void bench_menu_done();
-    bool bench_child_running() const { return bench_menu_.process != nullptr; }
-    struct BenchMenuState {
-        std::string dir;                          // the scenes folder
-        std::vector<game::BenchMenuScene> queue;  // the scenes of the run still to finish (front = running)
-        void* process = nullptr;                  // the running child (HANDLE)
-        std::string report;                       // its report file
-        std::vector<std::string> lines;           // the run's results so far
-    } bench_menu_;
+    bool bench_child_running() const { return driver_.menu.process != nullptr; }
     std::string game_root_;                          // the FoC folder the data was loaded from
     std::vector<std::string> workshop_libraries_;    // Steam library folders (vfs::InstallLocations)
     vfs::ModCatalog mod_catalog_;                    // the picker's rows

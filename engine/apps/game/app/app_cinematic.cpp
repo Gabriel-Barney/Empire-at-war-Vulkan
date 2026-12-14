@@ -359,7 +359,7 @@ bool App::interesting_object_shot(bool first, BattleCamShot& out) {
     const objects::EnumConverter& cats = data_.types.enums().get(objects::EnumId::GameObjectCategory);
     const uint64_t wall = static_cast<uint64_t>(cats.lookup("Wall").value_or(0x800000));
     InterestingWorld w;
-    w.weights = saliency_;
+    w.weights = driver_.saliency;
     for (const uint32_t id : session_ui_.orders.selection())
         if (const render::SnapshotObject* o = drawn_object(static_cast<objects::ObjectId>(id), nullptr); o && o->owner == local_player())
             w.selection.push_back(id);
