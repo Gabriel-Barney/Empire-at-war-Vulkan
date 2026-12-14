@@ -147,6 +147,8 @@ public:
     // Once per frame while armed: `input` = any key / button / wheel / mouse motion this frame, `window_active` = the
     // window has the focus. Returns Next when the map cycles.
     Request update(double now, bool input, Dialogs dialogs, bool window_active = true);
+    // A finished demo can advance before its timer expires when the menu is idle.
+    Request finished(double now, Dialogs dialogs);
     // Track input while a map switch has already been scheduled.
     void update_idle(double now, bool input);
     // Ends the demo (and disarms).
@@ -162,7 +164,7 @@ public:
 
 private:
     Request start(double now);
-    bool cycle_due(double now, Dialogs dialogs, bool window_active) const;
+    bool cycle_due(double now, Dialogs dialogs, bool window_active, bool finished = false) const;
     AttractConfig cfg_;
     bool running_ = false, armed_ = false, paused_ = false;
     double last_input_ = 0.0, started_at_ = 0.0;

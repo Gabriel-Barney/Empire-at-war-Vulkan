@@ -69,6 +69,8 @@ struct BenchScenarioState {
 };
 
 struct DemoCamera {
+    double tick_start = -1.0;
+    float interpolation(double now, uint32_t period_ms) const;
     double shot_start = -1.0;
     uint32_t shots = 0;
     objects::ObjectId target = 0;

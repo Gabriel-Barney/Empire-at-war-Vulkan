@@ -184,6 +184,10 @@ Fade the outgoing battle for half a second during the regular map cycle. Load be
 over two seconds once its camera and scene are ready and it has run at least four tactical frames. The menu keeps its
 music, logo, buttons and cursor. The first menu opening retains its separate fade.
 
+If a battle ends early on an idle menu, advance directly to the next entry behind black. TR's last battle
+can end seconds before its deadline. Restarting it then briefly shows the same map before the next switch.
+During active input restart the current entry and its timer. A switch already in progress keeps its chosen map.
+
 Retail TR and FotR dim the logo with the battle. Keeping it visible makes the menu usable throughout the change.
 
 ## Camera and controls

@@ -5,6 +5,13 @@
 
 namespace alamo::game {
 
+// [port] #1608 tier 1: sample both snapshots and camera keys at frame start.
+// A slow tick shortens the next completion interval without changing the pace.
+float DemoCamera::interpolation(double now, uint32_t period_ms) const {
+    if (tick_start < 0.0 || !period_ms) return 1.0f;
+    return static_cast<float>(std::clamp((now - tick_start) * 1000.0 / period_ms, 0.0, 1.0));
+}
+
 const BenchMenuScene* BenchSceneQueue::begin(std::string_view id, std::vector<BenchMenuScene> scenes) {
     queue_.clear();
     lines.clear();
@@ -106,11 +113,11 @@ AttractController::Request PresentationDriver::step(double now, int32_t x, int32
     if (background_ == Background::Clear && !finished) return schedule(now, attract.update(now, input || moved, dialogs));
     attract.update_idle(now, input || moved);
     if (!finished && background_ != Background::Covered) return Request::None;
-    // An early finish already removed the battle view. Restart immediately
-    // under black so the finished session never advances during a fade.
+    // An early finish already removed the battle view. Reuse any scheduled
+    // switch, otherwise advance once if idle instead of flashing a restart.
     const bool next = background_ == Background::Covered || background_ == Background::Out;
     background_ = Background::Warming;
-    return next ? Request::Next : Request::Start;
+    return next ? Request::Next : attract.finished(now, dialogs);
 }
 
 void PresentationDriver::stop() {
