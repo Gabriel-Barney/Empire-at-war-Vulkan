@@ -295,5 +295,16 @@ int main() {
     view.selected_fleet = 0;
     feed.fill(&sim, shown, view, planets, frame);
     CHECK(frame.slot_sources.empty() && !frame.show_fleet_slots);
+    // #1600: allied fleets have separate buttons even without enemy fleet-count visibility.
+    sim.set_relation(0, 1, Relation::Ally);
+    CHECK(sim.spawn_unit(1, 2, 4));
+    feed.reset();
+    feed.fill(&sim, shown, view, planets, frame);
+    CHECK(!sim.can_see_planet_info(0, 2, GalacticSim::PlanetInfo::NumFleets));
+    CHECK(planets[2].stacks.size() == 2 && planets[2].stacks[0].fleet != planets[2].stacks[1].fleet);
+    for (const auto& stack : planets[2].stacks) {
+        const auto* ally = game::fleet_by_id(sim, stack.fleet);
+        CHECK(ally && stack.units == 1 && game::fleet_preview_units(sim, 0, *ally) == ally->contents);
+    }
     return 0;
 }

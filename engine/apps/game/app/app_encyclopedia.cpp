@@ -160,7 +160,7 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     if (screen() == Screen::Galactic && gview_.attached() && !ui_.gui.hit(mx, my)) {  // HUD_GAPS §6: not under a dialog
         const ui::View v = ui::make_view(gview_.camera_params(w, h), w, h);
         const std::vector<ui::PickSphere> items = gview_.pick_items();
-        stack_fleet = ui_.galactic_hud.stack_under(static_cast<float>(mx), static_cast<float>(my), stack_land);
+        stack_fleet = ui_.galactic_hud.stack_under(controls_.routed.hover_component, static_cast<float>(mx), static_cast<float>(my), stack_land);
         const auto fhit = ui::pick_spheres(items, ui::pixel_ray(v, mx, my));
         // #471 (0x2f1130 [H]): a fleet object on the map has a tooltip (and fleet_tooltip) only when it is the local player's.
         if (stack_fleet == 0 && controls_.routed.hover_component < 0 && fhit && items[*fhit].kind == ui::PickKind::Fleet && own_fleet(items[*fhit].id))
@@ -306,9 +306,8 @@ bool App::own_fleet(uint32_t fleet_id) const {
 
 // #471 (docs/re/SCORE_TOOLTIPS_GAME_OPTIONS.md "t13" [H]): the summary pop-up of a hovered stack. `key` = a fleet's id
 // (0x2efb40: the fleets of the stack, their members by type) or kEncyLandKey | a planet's id (0x2f25a0: the local player's
-// surface units there; the port's hoverable land stack is the local player's own). The stack follows the HUD's: another
-// player's fleets at a planet form one stack without the NumFleets visibility (app_hud.cpp), so the summary counts them
-// all. Types are known for own and allied fleets, else with the planet's FleetContents visibility (i_button_unknown
+// surface units there; the port's hoverable land stack is the local player's own). Only local idle slot-zero fleets
+// share a button. Types are known for own and allied fleets, else with the planet's FleetContents visibility (i_button_unknown
 // otherwise; the counts stay, as retail's "partial" marks only the icons [M]). nullopt = not a stack key / nothing to show.
 std::optional<ui::EncyclopediaEntry> App::fleet_summary_entry(uint32_t key) const {
     const galactic::GalacticSim* g = galaxy();

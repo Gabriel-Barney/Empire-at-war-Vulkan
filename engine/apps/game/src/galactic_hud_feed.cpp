@@ -73,7 +73,7 @@ void GalacticHudFeed::planet_icons(const galactic::GalacticSim& g, PlanetIndex r
     auto icon = [this](objects::TypeIndex t) { return t < types_.size() ? types_[t].icon_name : std::string(); };
     auto is_hero = [this](objects::TypeIndex t) { return t < types_.size() && types_[t].is_hero; };
     // GRC 2 / REMAINING_GAPS §6.3 (can_see_planet_info for the local player): other players' forces show only as far as
-    // the planet's visibility allows - fleet stacks with FleetPresence (one stack per owner unless NumFleets), their
+    // the planet's visibility allows - enemy fleet stacks with NumFleets, their
     // size and heroes with FleetContents, the stack's representative icon with FleetContents or MostPowerfulShip, land
     // stacks with NumGroundCompanies, the garrison icon and land heroes with GroundCompanyContents. Own and allied
     // objects are always shown [port]. [port: Minor/MajorStealthHeroes not applied - which heroes are minor or major
