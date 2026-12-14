@@ -228,7 +228,18 @@ add_library(alamo_lua STATIC
   src/bind_engine.cpp
   src/bind_registry.cpp
   src/bind_objects.cpp
+  src/bind_objects_abilities.cpp
+  src/bind_objects_animation.cpp
+  src/bind_objects_containment.cpp
+  src/bind_objects_globals.cpp
+  src/bind_objects_orders.cpp
+  src/bind_objects_proximity.cpp
+  src/bind_objects_queries.cpp
+  src/bind_objects_reinforcements.cpp
+  src/bind_objects_spawn.cpp
+  src/bind_objects_state.cpp
   src/bind_players.cpp
+  src/player_world.cpp
   src/bind_story.cpp
   src/bind_presentation.cpp
   src/math_lib.cpp
@@ -266,7 +277,7 @@ endif()
 # --- end fog follow-up ---
 # --- L1 final (owner: L1 bindings agent): the last unbound globals / methods, include/alamo/lua/script_remaining.hpp;
 #     test exe alamo_lua_script_remaining_tests (family loop below) ---
-target_sources(alamo_lua PRIVATE src/bind_script_remaining.cpp)
+target_sources(alamo_lua PRIVATE src/bind_script_remaining.cpp src/bind_script_remaining_wrappers.cpp)
 # --- end L1 final ---
 # --- L1 stage 2, family PLAYERS (owner: players agent) -------------------------------------------
 # src/bind_players.cpp + include/alamo/lua/players.hpp read credits/players from the S3 galactic sim

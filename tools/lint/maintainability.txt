@@ -12,9 +12,6 @@ lines engine/galactic/include/alamo/galactic/campaign.hpp 1778
 lines engine/galactic/src/campaign.cpp 2816
 lines engine/galactic/src/conflicts.cpp 1890
 lines engine/galactic/src/special_systems.cpp 1701
-lines engine/lua/src/bind_objects.cpp 4185
-lines engine/lua/src/bind_players.cpp 1740
-lines engine/lua/src/bind_script_remaining.cpp 1923
 lines engine/lua/src/story_model.cpp 2103
 lines engine/lua/src/vm_persist.cpp 1658
 lines engine/shaderxlat/src/translate.cpp 1701

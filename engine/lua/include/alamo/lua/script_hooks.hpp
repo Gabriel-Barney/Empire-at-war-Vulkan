@@ -107,7 +107,7 @@ struct ScriptCombatHooks {
     std::function<int32_t(objects::ObjectHandle object)> final_blow_player;
     // The AI power-versus weight of `unit`'s type against `other`'s categories (§2.12 M_s; the WeightedTypeList table);
     // < 0 unknown -> 1 [port]. hook-optional: no host sets it yet; GameObjectWrapper.Get_AI_Power_Vs_Unit is Partial for it
-    // (binding-effect in bind_script_remaining.cpp), the task-force form asks the AI host first.
+    // (binding-effect in bind_script_remaining_wrappers.cpp), the task-force form asks the AI host first.
     std::function<double(objects::ObjectHandle unit, objects::ObjectHandle other)> ai_power_vs;
 };
 

@@ -319,6 +319,15 @@ REGISTER("Unit")
     if list(reads) != keys or any(hooks != ["ObjectBridge.is_enemy"] for hooks in reads.values()):
         print("selftest: registration hooks", reads)
         return 1
+    # Split bindings register in one source and implement in another. Other families can reuse the name.
+    header = '#include "bind_fixture_internal.hpp"'
+    split = {"bind_fixture.cpp": [header, '{G, "", "Global", test}'],
+             "bind_fixture_topic.cpp": [header, "// [inferred]", "int test(Call& c) { return 0; }"],
+             "other.cpp": ['{G, "", "Other", test}', "int test(Call& c) { return 1; }"]}
+    sites, _, _ = gen.inferred_sites(split, {f: list(gen.registrations(src)) for f, src in split.items()})
+    if sites != {"Global": "bind_fixture_topic.cpp:2"}:
+        print("selftest: split registration provenance", sites)
+        return 1
     return 0
 
 

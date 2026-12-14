@@ -170,10 +170,15 @@ def inferred_sites(sources, entries):
     resolved from the same file. An entry whose class is not resolved counts for the name's rows no explicit entry claims."""
     out, unresolved = {}, {}
     claimed = set()
+    # Topic sources sharing a private binding header use one namespace. Other families may reuse a name.
+    header = re.compile(r'^\s*#\s*include\s+"(bind_\w+_internal\.hpp)"')
+    family = {}
+    marks_by_family = {}
     for file, lines in sources.items():
+        family[file] = next((match.group(1) for line in lines if (match := header.match(line))), file)
         # Function spans: definition line to the first column-0 "}" (or the same line for a one-line body), with the
         # comment lines directly above.
-        marks = {}
+        marks = marks_by_family.setdefault(family[file], {})
         for i, line in enumerate(lines):
             m = FUNC_DEF.match(line)
             if not m:
@@ -189,7 +194,9 @@ def inferred_sites(sources, entries):
                 if "[inferred]" in lines[j]:
                     marks[m.group(1)] = f"{file}:{j + 1}"
                     break
-        for name, fn, classes in entries[file]:
+    for file, rows in entries.items():
+        marks = marks_by_family[family[file]]
+        for name, fn, classes in rows:
             for cls in classes or [""]:
                 if cls == "":
                     if fn in marks:
