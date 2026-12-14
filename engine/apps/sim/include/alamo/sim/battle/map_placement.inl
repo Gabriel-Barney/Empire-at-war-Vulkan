@@ -11,6 +11,12 @@ public:  // #817 BattleAi host interface
     using MapUnitAiStamps = BattleMapState::MapUnitAiStamps;
     std::optional<MapUnitAiStamps> take_unit_ai_stamps(objects::ObjectId id);
 private:
+    bool campaign_space() const { return space_ && !cfg_.skirmish && !cfg_.map_battle; }
+    // Campaign fleets use the entry marker's +X arrow (0x2a1eb0, 0x42c1c0).
+    // MapMarker::facing follows the placed model's -Y nose.
+    Vec3 entry_facing(Vec3 facing) const {
+        return campaign_space() ? Vec3{-facing.y, facing.x, 0.0f} : facing;
+    }
     void bt_map_prepass();                                  // setup: base-level filter + discard rule, map types -> tables
     void bt_map_load(TacticalMode& mode, SimRng& rng);      // setup: spawn the kept placements (spawn-table draws)
     void bt_spawn_team_swaps(TacticalMode& mode, SimRng& rng);  // #414: skirmish team-marker pads after pick_environment / mv_adopt (vf9, no TTM stamps)

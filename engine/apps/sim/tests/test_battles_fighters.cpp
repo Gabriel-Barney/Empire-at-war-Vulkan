@@ -1233,8 +1233,8 @@ void test_fleet_placement_campaign() {
                                     p.rotation_deg[2] = yaw;
                                     m.objects.push_back(p);
                                 };
-                                place("Defending Forces Position", def_at, 270.0f);  // facing -x (Rz(yaw) . (0, -1))
-                                place("Attacker Entry Position", att_at, 90.0f);     // facing +x
+                                place("Defending Forces Position", def_at, 180.0f);  // facing -x
+                                place("Attacker Entry Position", att_at, 0.0f);     // facing +x
                                 return true;
                             },
                             opt);
@@ -1612,7 +1612,7 @@ void test_hangar_planet_gates() {
 // - no premature HyperspaceSfx::Arrive at deploy (frame 0); ship emits once at timer 35, fighter at timer 45;
 // - SimpleSpace reinforcement holds kUnitInvulnerable until timer 35 (when it drops out of hyperspace and appears);
 // - a reinforced fighter squadron pushes a container arrival record so it composes (hold_from_birth) on finish.
-void test_space_reinforce_drop_in() {
+void test_space_reinforce_drop_in(float drop_x) {
     namespace mv = tactical::movement;
     namespace tc = tactical::combat;
     auto d0 = make_data({.fighters = true});
@@ -1712,7 +1712,9 @@ void test_space_reinforce_drop_in() {
     const uint32_t ends_before = b->stats().fleet_arrival_ends;
     const size_t units_before = b->units().size();
     SimRng rng(99);
-    CHECK(b->order_reinforce(*tm, 1, res_fr, -1200.0f, 300.0f, rng) == commands::RejectReason::None);
+    // #1604: the defender lies along +X, but the entry marker and arrival lane point along +Y.
+    CHECK(std::fabs(b->space_drop_facing_deg(1) - 90.0f) < 0.001f);
+    CHECK(b->order_reinforce(*tm, 1, res_fr, drop_x, 300.0f, rng) == commands::RejectReason::None);
     CHECK(b->order_reinforce(*tm, 1, res_sq, -1200.0f, -300.0f, rng) == commands::RejectReason::None);
     // Find the newly spawned frigate and fighters.
     objects::ObjectId ship_id = objects::kNoObjectId;
@@ -1723,6 +1725,15 @@ void test_space_reinforce_drop_in() {
         if (u.type == tie) fighter_ids.push_back(u.id);
     }
     CHECK(ship_id != objects::kNoObjectId && !fighter_ids.empty());
+    const auto check_heading = [&] {
+        const auto h = tm->primary().find(ship_id);
+        const bool alive = tm->primary().alive(h);
+        CHECK(alive);
+        if (!alive) return;
+        const auto face = tm->primary().facing(h);
+        CHECK(std::fabs(face.x) < 0.001f && std::fabs(face.y - 1.0f) < 0.001f);
+    };
+    check_heading();
     auto is_invuln = [&](objects::ObjectId id) { return (b->combat().flags(id) & tc::kUnitInvulnerable) != 0; };
     // Frame 0 (right after deploy): no premature Arrive SFX, ship hidden and invulnerable, container arrival record present.
     CHECK(b->records().hyperspace_sfx().size() == sfx_before);
@@ -1757,6 +1768,7 @@ void test_space_reinforce_drop_in() {
         if (step == 35) {
             invuln_at_35 = is_invuln(ship_id);
             hidden_at_35 = b->arrival_hidden(ship_id);
+            check_heading();
         }
         if (b->arrivals_pending() == 0) break;
     }
@@ -1766,6 +1778,7 @@ void test_space_reinforce_drop_in() {
     CHECK(fighter_sfx_count == fighter_ids.size() && fighter_sfx_timer == 45);
     CHECK(b->arrivals_pending() == 0);
     CHECK(b->stats().fleet_arrival_ends == ends_before + 2);  // the ship + the fighter squadron container
+    check_heading();
 }
 
 int main(int argc, char** argv) {
@@ -1801,7 +1814,8 @@ int main(int argc, char** argv) {
     std::printf("trl2 t06: hangar gates of the battle planet (Corruption_Bribery owner faction, Planet_Restricted_Unit_Types)\n");
     test_hangar_planet_gates();
     std::printf("#1547: space reinforcement drop-in parity (invulnerability, SFX timing, squadron composition)\n");
-    test_space_reinforce_drop_in();
+    test_space_reinforce_drop_in(-1200.0f);
+    test_space_reinforce_drop_in(-600.0f);
     if (g_fail) {
         std::printf("%d check(s) FAILED\n", g_fail);
         return 1;
