@@ -42,7 +42,7 @@ int g_find_object_type(Call& c) {
     return 1;
 }
 
-// Find_All_Objects_Of_Type: bind_objects.cpp (with Find_First_Object / Find_Nearest).
+// Find_All_Objects_Of_Type: bind_objects_globals.cpp (with Find_First_Object / Find_Nearest).
 
 objects::ObjectHandle self_object(Call& c) { return detail::object_handle(*c.self); }
 

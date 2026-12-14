@@ -22,7 +22,7 @@
 // Stage 3 additions:
 //   * proximity events (Event_Object_In_Range / Cancel_Event_Object_In_Range / Service_Wrapper): the
 //     registrations live in the VM (Lua functions); candidates come from objects_in_range (the host's
-//     spatial tree) or a brute-force walk of the VM's store; see bind_objects.cpp;
+//     spatial tree) or a brute-force walk of the VM's store; see bind_objects_proximity.cpp;
 //   * reinforcements (Reinforce_Unit, Spawn_From_Reinforcement_Pool): host hooks below, with direct
 //     spawn stand-ins until a tactical reinforcement system exists;
 //   * hash(): ordered digest of the script state (for the host's CRC system, e.g. S4 "story").
