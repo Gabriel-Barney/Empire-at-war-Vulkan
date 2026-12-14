@@ -2012,35 +2012,6 @@ void GalacticHud::build_battle_prompt(const GalacticHudFrame& f) {
     stats_.battle_prompt_shell = from_shell;
 }
 
-uint32_t add_galactic_screen_text(HudDrawList& dl, FontCache& fonts, const HudCanvas& canvas, std::span<const GalacticScreenText> lines,
-                                  Vec2f first, int32_t font, float width, float line_step) {
-    if (font < 0) return 0;
-    HudTextStyle st;
-    st.font = font;
-    st.outline = true;
-    uint32_t rows = 0;
-    for (const GalacticScreenText& l : lines) {
-        if (l.text.empty() || l.alpha == 0) continue;
-        st.color = with_alpha(l.color, l.alpha);
-        st.outline_color = with_alpha(Rgba8{0, 0, 0, 255}, l.alpha);
-        for (const auto& row : wrap_text(fonts, font, l.text, wrap_width_px(canvas, width))) {
-            add_text(dl, kScreenTextLayer, HudList::Text, fonts, canvas, row, first, st);
-            first.y -= line_step;
-            ++rows;
-        }
-    }
-    return rows;
-}
-
-// Standalone HUD without the host's story overlay uses the default transmission column.
-void GalacticHud::build_screen_text(const GalacticHudFrame& f) {
-    if (f.screen_text.empty() || !fonts_) return;
-    const Vec2f corner = canvas_.corners[0];
-    const int32_t font = fonts_->font("EmpireAtWar-Medium", 6.0f, canvas_.font_height());
-    stats_.screen_text_lines = add_galactic_screen_text(dl_, *fonts_, canvas_, f.screen_text, {corner.x + 5.0f, corner.y - 10.0f},
-                                                       font, 503.0f, 11.0f);
-}
-
 void GalacticHud::build(const GalacticHudFrame& f) {
     clear_frame();
     pads_.clear();

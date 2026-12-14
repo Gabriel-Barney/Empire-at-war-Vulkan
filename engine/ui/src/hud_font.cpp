@@ -193,12 +193,13 @@ public:
     int32_t create_font(const FontRequest& req, FontMetrics& out) override {
         if (!dc_) return -1;
         const int h0 = std::max(1, req.pixel_height);
-        // A registered game font is opened by its family name at its own weight ("EmpireAtWar-Bold" is the
-        // weight-600 family "Empire At War Bold"; asking FW_BOLD would embolden it a second time).
+        // Honour component bold on regular game faces. EmpireAtWar-Bold already has its own
+        // weight-600 family and must not be emboldened a second time.
         GameFont game;
         const bool is_game = find_game_font(req.face, &game) && !game.family.empty();
         const std::wstring face = widen(is_game ? game.family : req.face);
-        const int weight = is_game ? static_cast<int>(game.weight) : (req.bold ? FW_BOLD : FW_NORMAL);
+        const int native_weight = is_game ? static_cast<int>(game.weight) : FW_NORMAL;
+        const int weight = req.bold && native_weight < FW_SEMIBOLD ? FW_BOLD : native_weight;
         auto make = [&](int height, int width) {
             return CreateFontW(-height, width, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS,
                                CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, face.c_str());

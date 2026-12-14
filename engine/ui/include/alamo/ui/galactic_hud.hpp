@@ -286,8 +286,17 @@ struct GalacticScreenText {
     uint8_t alpha = 255;
 };
 inline constexpr Rgba8 kAutoResolveTextColor{255, 24, 39, 255};
+// The story presenter and the standalone galactic HUD share the tutorial_text column.
+struct StoryTextLook {
+    float back_width = 512.0f, line_step = 11.0f;
+    std::string back_texture = "i_tooltip_back.tga";
+    Rgba8 back_color{255, 255, 255, 220};
+    Vec2f text_offset{};
+    HudTextStyle style;
+};
+StoryTextLook story_text_look(const ComponentTable& table, FontCache& fonts, const HudCanvas& canvas);
 uint32_t add_galactic_screen_text(HudDrawList& dl, FontCache& fonts, const HudCanvas& canvas, std::span<const GalacticScreenText> lines,
-                                  Vec2f first, int32_t font, float width, float line_step);
+                                  Vec2f first, const StoryTextLook& look, float width);
 // Auto-resolve loss notice (0 major, 1 regular, 2 minor). Wins leave the news to ownership-change stories.
 std::u32string auto_resolve_text(const TextDatabase* text, bool space, bool win, int32_t magnitude,
                                  std::u32string_view faction, std::u32string_view planet, int64_t losses);
