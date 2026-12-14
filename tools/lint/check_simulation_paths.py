@@ -196,7 +196,7 @@ class _Tests(unittest.TestCase):
 
     def _tree(self, d: Path, listed: str) -> None:
         files = {
-            'engine/galactic/src/campaign.cpp': 'void G::register_crc(CrcRegistry& r) const { r.add(p, [this](StateHasher& h) {}); }',
+            'engine/galactic/src/campaign_crc.cpp': 'void G::register_crc(CrcRegistry& r) const { r.add(p, [this](StateHasher& h) {}); }',
             'engine/anim/src/anim_state.cpp': 'void A::register_crc(CrcRegistry& r) const { r.add(n, [this](StateHasher& h) {}); }',
             'engine/anim/tests/test_anim.cpp': 'w.register_crc(reg);',
             'engine/apps/game/src/game_session.cpp': 'host_->set_port_event_hook([this](auto&, auto p, auto& e) { return R(); });',
@@ -219,7 +219,7 @@ class _Tests(unittest.TestCase):
             self.assertIn('folder engine/anim/src/', text)
             self.assertIn('engine/apps/game/src/game_session.cpp: installs a SimHost command hook', text)
             self.assertNotIn('test_anim.cpp', text)
-            self.assertNotIn('campaign.cpp', text)
+            self.assertNotIn('campaign_crc.cpp', text)
             self.assertNotIn('sim_snapshot.cpp', text)
 
     def test_listed_folders_and_files_pass(self):

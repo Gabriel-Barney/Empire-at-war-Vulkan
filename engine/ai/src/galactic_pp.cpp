@@ -1,3 +1,4 @@
+// Over 1,000 lines because the potential plan marshallers share solver inputs and the reservation order at commit.
 // Galactic PotentialPlan (legacy docs/re/AI_GALACTIC_2.md §1, §2.1-2.2): the nine galactic marshallers on the generic
 // solver core (ai_plans.hpp run_pp_solver), the ETA / source-planet choice after every commit, the free-store
 // entry reservations (+0x30) and the planet build-queue reservations of commit step 4.

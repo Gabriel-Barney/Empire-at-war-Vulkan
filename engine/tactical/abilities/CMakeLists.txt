@@ -13,8 +13,19 @@ add_library(alamo_tactical_abilities STATIC
   src/unit_ability_desc.cpp  # #417: UnitAbilityDesc, Mod_Multiplier / Mod_Flag rules, the per-unit combat state
   src/countdown.cpp
   src/ability_system.cpp
-  src/ability_behaviors.cpp  # OI abilities: SAP init, autofire, auras, handler bodies, HUNT / CONFUSE, mines
-  src/ability_classes.cpp    # OI abilities: special-ability class bodies (TACTICAL_GAPS §2.3)
+  src/ability_activation.cpp
+  src/ability_special.cpp
+  src/ability_api.cpp
+  src/ability_hooks.cpp
+  src/ability_crc.cpp
+  src/ability_behaviors.cpp
+  src/ability_handlers.cpp
+  src/ability_deploy_and_lure.cpp
+  src/ability_mines_and_effects.cpp
+  src/ability_classes.cpp
+  src/ability_classes_apply.cpp
+  src/ability_classes_update.cpp
+  src/ability_classes_remove.cpp
   src/special_weapons.cpp  # L1 systems
   src/space_fields.cpp     # L1 systems
   src/gravity_field.cpp    # GRAVITY_CONTROL_FIELD

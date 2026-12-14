@@ -1,3 +1,4 @@
+// Over 1,000 lines because the parser, linker and evaluator share the equation representation and operator rules.
 // AI perception equation language: parser, linker, evaluator, coverage (see the header).
 #include "alamo/ai/perception_equations.hpp"
 

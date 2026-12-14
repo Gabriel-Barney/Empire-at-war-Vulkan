@@ -1,3 +1,4 @@
+// Over 1,000 lines because the writer and reader share field order, version checks and the world rebuild sequence.
 // N1 save / load of the galactic AI (GalacticAiWorld::write / read; contract alamo/core/save_file.hpp).
 //
 // LAYOUT (u32 kWorldVersion first; every count before its items; maps in key order, lists in their own order):
