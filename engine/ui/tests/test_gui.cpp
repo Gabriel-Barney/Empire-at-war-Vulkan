@@ -2841,11 +2841,14 @@ void test_galactic_hud() {
                   a.as<hud_act::RadarCameraJump>()->y == -460.0f);
             CHECK(!galactic_radar_click(GalacticRadarFit{}, {0.0f, 0.0f}, {200.0f, 200.0f}, {50.0f, -100.0f}, 7, "radar_galactic",
                                         Button::Left, a));  // no planets: no mapping
-            // [port] a galaxy past the extent (Thrawn's Revenge): centred on the planets' box and widened in the 380 : 460
+            // [port] Without an inset scale, centre the wider galaxy on the planets' box and widen in the 380 : 460
             // shape until every planet is inside 95% of the round radar, so every planet keeps its blip.
             const GalacticRadarFit wide = galactic_radar_fit(wide_planets);
             CHECK(wide.center.x == 500.0f && wide.center.y == 0.0f && std::fabs(wide.half_x - 1000.0f / 0.95f) < 1e-2f &&
                   std::fabs(wide.half_y / wide.half_x - 460.0f / 380.0f) < 1e-5f && wide.shows(1500.0f, 0.0f) && wide.shows(-500.0f, 0.0f));
+            const GalacticRadarFit small_inset{1500.0f, 1600.0f};
+            CHECK(galactic_radar_fit(g.planets, small_inset).half_x == fx.half_x);
+            CHECK(galactic_radar_fit(wide_planets, small_inset).half_x == wide.half_x);  // outside the 95% rim
             const Vec2f mid = wide.to_canvas({10.0f, 20.0f}, {200.0f, 100.0f}, 500.0f, 0.0f);
             CHECK(mid.x == 10.0f && mid.y == 20.0f);  // the box centre at the radar's centre
             const Vec2f back = wide.to_world({10.0f, 20.0f}, {200.0f, 100.0f}, wide.to_canvas({10.0f, 20.0f}, {200.0f, 100.0f}, 1200.0f, -300.0f));
@@ -2861,26 +2864,56 @@ void test_galactic_hud() {
             const Vec2f rsize = rp.size.x > 0 ? rp.size : Vec2f{175.0f, 175.0f};
             const Vec2f rat = rp.size.x > 0 ? rp.rect_center : rp.center;
             const GalacticRadarFit fx = galactic_radar_fit(g.planets);
-            auto click_at = [&](Vec2f cv) {
-                const Vec2f px = h2.canvas().canvas_to_pixel(cv.x, cv.y);
+            auto click_at = [](GalacticHud& target, Vec2f cv) {
+                const Vec2f px = target.canvas().canvas_to_pixel(cv.x, cv.y);
                 const auto x = static_cast<int32_t>(px.x), y = static_cast<int32_t>(px.y);
                 RoutedInput ri;
-                ri.hover_component = h2.hit_test(x, y);
+                ri.hover_component = target.hit_test(x, y);
                 ri.hud = {{HudPointerEvent::Kind::Press, Button::Left, ri.hover_component, x, y},
                           {HudPointerEvent::Kind::Release, Button::Left, ri.hover_component, x, y},
                           {HudPointerEvent::Kind::Click, Button::Left, ri.hover_component, x, y}};
                 std::vector<commands::EventData> cmds;
                 std::vector<HudAction> acts;
-                h2.update_input(ri, false, false, 5.0, cmds, &acts);
+                target.update_input(ri, false, false, 5.0, cmds, &acts);
                 const hud_act::RadarCameraJump* j = acts.size() == 1 ? acts[0].as<hud_act::RadarCameraJump>() : nullptr;
                 return j ? std::optional<hud_act::RadarCameraJump>(*j) : std::nullopt;
             };
             const GalacticPlanetInfo& p0 = g.planets[0];
-            const auto on = click_at(fx.to_canvas(rat, rsize, p0.position.x, p0.position.y));
+            const auto on = click_at(h2, fx.to_canvas(rat, rsize, p0.position.x, p0.position.y));
             CHECK(on && on->planet == p0.planet);
             // a corner of the radar, away from both blips
-            const auto off = click_at({rat.x - 0.45f * rsize.x, rat.y + 0.45f * rsize.y});
+            const auto off = click_at(h2, {rat.x - 0.45f * rsize.x, rat.y + 0.45f * rsize.y});
             CHECK(off && off->planet == 0);
+
+            // TR's Size maps +/-380 by +/-460 about the bone. The larger mesh still
+            // takes clicks, including on planets beyond that central rectangle.
+            ComponentTable compact;
+            const auto xml = data::XmlDocument::parse(R"(<CommandBarComponents>
+                <CommandBarComponent Name="i_main_commandbar"><Type>Shell</Type></CommandBarComponent>
+                <CommandBarComponent Name="radar_galactic"><Type>Button</Type><Size>43 55</Size></CommandBarComponent>
+                </CommandBarComponents>)", "radar.xml");
+            compact.parse(xml.root());
+            GalacticHud inset;
+            inset.init(compact, atlas, fonts);
+            ShellBone bone;
+            bone.name = "radar_galactic";
+            bone.half_size = {98.0f, 98.0f};
+            bone.rect_center = {3.0f, -2.0f};
+            inset.layout().set_shell_bones(static_cast<uint32_t>(compact.find("i_main_commandbar")), {bone});
+            inset.resize(1024, 768);
+            GalacticHudFrame expanded = g;
+            expanded.shells_loaded = true;
+            auto outer = wide_planets;
+            outer[0].position = {1140.0f, 460.0f, 0.0f};
+            outer[1].position = {0.0f, 0.0f, 0.0f};
+            expanded.planets = outer;
+            inset.build(expanded);
+            const Vec2f origin = inset.layout().placement(static_cast<uint32_t>(compact.find("radar_galactic"))).center;
+            const auto edge = click_at(inset, {origin.x + 64.5f, origin.y + 27.5f});
+            CHECK(edge && edge->planet == outer[0].planet);
+            CHECK(edge && std::fabs(edge->x - 1140.0f) < 0.1f && std::fabs(edge->y - 460.0f) < 0.1f);
+            const auto core = click_at(inset, origin);
+            CHECK(core && core->planet == outer[1].planet);
             h2.build(g);
         }
         // Playtest: an opaque radar rectangle on layer 0 (under the shells) so the world (trade routes) never shows
