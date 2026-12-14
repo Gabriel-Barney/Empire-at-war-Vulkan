@@ -1,21 +1,13 @@
 # Lower with python -I tools/lint/check_maintainability.py --update
 includers game_app.hpp 18
 includers tactical_battle.hpp 11
-lines engine/ai/src/galactic_ai_tokens.cpp 2955
 lines engine/apps/headless/main.cpp 1512
 lines engine/apps/headless/skirmish_run.cpp 1587
 lines engine/apps/sim/src/battle_catalog.cpp 1665
 lines engine/apps/sim/src/campaign_battles.cpp 2144
-lines engine/galactic/include/alamo/galactic/campaign.hpp 1778
-lines engine/galactic/src/campaign.cpp 2816
-lines engine/galactic/src/conflicts.cpp 1890
-lines engine/galactic/src/special_systems.cpp 1701
 lines engine/lua/src/story_model.cpp 2103
 lines engine/lua/src/vm_persist.cpp 1658
 lines engine/shaderxlat/src/translate.cpp 1701
-lines engine/tactical/abilities/src/ability_behaviors.cpp 1661
-lines engine/tactical/abilities/src/ability_classes.cpp 2300
-lines engine/tactical/abilities/src/ability_system.cpp 2694
 lines engine/tactical/movement/include/alamo/tactical/movement/movement_system.hpp 1836
 lines engine/ui/src/galactic_hud.cpp 2382
 lines engine/ui/src/gui_dialog.cpp 2065

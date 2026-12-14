@@ -1,6 +1,6 @@
 // one field list per galactic record (PlayerState, PlanetState, FleetState, ConflictInfo, ConflictLogEntry)
-// for the N1 save writer (galactic_save.cpp), its reader and the per-tick CRC (GalacticSim::hash_state, campaign.cpp;
-// ConflictManager::hash, conflicts.cpp), as the tactical AI records do (tactical_save_io.hpp). Before, the
+// for the N1 save writer (galactic_save.cpp), its reader and the per-tick CRC (GalacticSim::hash_state, campaign_crc.cpp;
+// ConflictManager::hash, conflicts_writeback.cpp), as the tactical AI records do (tactical_save_io.hpp). Before, the
 // save and the CRC listed the fields by hand in two places and drifted (3584b6ff, 32dccdff).
 //
 // A visit(Ar&, R&) walks the record's fields in the save's byte order; R is const for the writer and the hasher. Each
@@ -16,7 +16,7 @@
 // #144: a type index field is type() / types() / check_type(): the reader reads it through the active TypeRemapScope
 // (objects::read_type_index), so a save made under another type order reads by name; the writer and the hasher treat it
 // as a u32, so the save bytes and the CRC are unchanged.
-// Included by galactic_save.cpp, campaign.cpp and conflicts.cpp only (not installed).
+// Included by galactic_save.cpp, campaign_crc.cpp and conflicts_writeback.cpp only (not installed).
 #pragma once
 #include <concepts>
 #include <cstdint>

@@ -495,7 +495,7 @@ public:
         }
     };
 
-    struct Impl;  // evaluation helpers (galactic_ai_tokens.cpp)
+    struct Impl;  // evaluation helpers (galactic_ai_tokens_impl.hpp)
 
 private:
     friend struct Impl;

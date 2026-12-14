@@ -68,6 +68,14 @@ if(TARGET alamo_lua AND TARGET alamo_lua_vm AND TARGET alamo_galactic_sim)
   target_link_libraries(alamo_ai_lua PUBLIC alamo_ai alamo_lua alamo_engine_flags PRIVATE alamo_lua_vm)
   add_library(alamo_ai_galactic STATIC
     src/galactic_ai_tokens.cpp
+    src/galactic_ai_token_registry.cpp
+    src/galactic_ai_token_params.cpp
+    src/galactic_ai_token_facts.cpp
+    src/galactic_ai_token_snapshot.cpp
+    src/galactic_ai_token_cache.cpp
+    src/galactic_ai_token_force.cpp
+    src/galactic_ai_token_target.cpp
+    src/galactic_ai_token_player.cpp
     src/galactic_ai.cpp
     src/galactic_ai_context.cpp
     src/galactic_ai_task_forces.cpp

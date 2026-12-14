@@ -24,9 +24,20 @@ if("data" IN_LIST ALAMO_ENGINE_MODULES AND "objects" IN_LIST ALAMO_ENGINE_MODULE
     src/economy.cpp
     src/galactic_rules.cpp
     src/campaign.cpp
+    src/campaign_diplomacy.cpp
+    src/campaign_economy.cpp
+    src/campaign_ownership.cpp
+    src/campaign_production.cpp
+    src/campaign_objects.cpp
+    src/campaign_fleets.cpp
+    src/campaign_events.cpp
+    src/campaign_crc.cpp
     src/campaign_setup.cpp
     src/auto_resolve.cpp
     src/conflicts.cpp
+    src/conflicts_auto_resolve.cpp
+    src/conflicts_tactical.cpp
+    src/conflicts_writeback.cpp
     src/story_ops.cpp  # L1/S4: Change_Owner, Assemble_Fleet, containment queries
     src/ai_hooks.cpp  # A2 galactic: income ticks, production queries, FleetManagement, AI operations
     src/victory.cpp  # A2 galactic: [port] campaign victory check (victory.hpp)
@@ -38,7 +49,10 @@ if("data" IN_LIST ALAMO_ENGINE_MODULES AND "objects" IN_LIST ALAMO_ENGINE_MODULE
     src/strategic.cpp  # OI galactic: STRATEGIC_GAPS speed M, company transports, buildability, stealth, victory claims
     src/special_rules.cpp    # P4 sim: special-system tables (special_data.hpp)
     src/leader_planet.cpp  # #295: the galactic Home key's planet
-    src/special_systems.cpp  # P4 sim: hero trigger / respawn, black market, sabotage, hack, income abilities, corruption
+    src/special_systems.cpp
+    src/special_black_market.cpp
+    src/special_hack.cpp
+    src/special_income.cpp
     src/galab_abilities.cpp  # galab: Remove_Corruption, Death Star, Siphon, planet bonuses, Tarkin, Neutralize_Hero
     src/galactic_save.cpp    # N1: GalacticSim / ConflictManager write / read
     src/bounty.cpp           # a2m r2: bounty values (auto-resolve bounty, results screen)

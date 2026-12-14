@@ -373,7 +373,7 @@ def galactic_metrics(trace_path, queue_path=None, ai_log=None, sample_ticks=(450
 
     def build_key(t, planet, queued, faction):
         # #229: Build_Time_Reduced_By_Multiple_Factories divides the build time by the number of the type's required
-        # structures at the planet, any owner, when the item is queued (engine/galactic/src/campaign.cpp
+        # structures at the planet, any owner, when the item is queued (engine/galactic/src/campaign_production.cpp
         # GalacticSim::build_time_for), an AI choice; a build under n >= 2 of them is keyed /n<n>, so it is only graded
         # against builds under as many.
         # #240: a faction that does not benefit from corruption builds at a corrupted planet under its

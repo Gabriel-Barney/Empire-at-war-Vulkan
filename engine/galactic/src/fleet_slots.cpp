@@ -11,7 +11,7 @@
 //     leaving frees its slot. An owner with more than kOrbitSlots fleets there leaves the extra ones unslotted (-1) until
 //     a slot frees up; settle_slots then hands slots to unslotted fleets in orbit order.
 //   - Commands choose slots (FleetManagement op 8 and the `b` slot of ops 0 / 2 / 4 / 6 / 7, campaign.hpp); arrival merging
-//     is in GalacticSim::arrive (campaign.cpp).
+//     is in GalacticSim::arrive (campaign_fleets.cpp).
 // CRC: slots are hashed in a "FSL1" tail only once a command chose one (slot_choices_), like the other non-default
 // galactic state, so campaigns that never choose a slot keep their CRCs. Until then slots are a function of the
 // (hashed) arrival / departure order.

@@ -631,8 +631,7 @@ TABLE = [
            ENG + "apps/sim/src/battle_ai_batch.cpp", ENG + "apps/sim/src/battle_ai_impl.hpp"],
           save=["write", "visit_saved"], read=["read"], hash_fns=["hash", "visit_saved"]),
     Entry("GalacticSimTokenResolver", ENG + "ai/include/alamo/ai/galactic_ai_tokens.hpp",
-          ENG + "ai/src/galactic_ai_tokens_ledger.hpp",
-          [ENG + "ai/src/galactic_ai_save.cpp", ENG + "ai/src/galactic_ai_tokens.cpp"],
+          GALACTIC_SRC + "galactic_ai_tokens_ledger.hpp", [GALACTIC_SRC],
           save=["write", "visit_saved"], read=["read"], hash_fns=["hash", "visit_saved"]),
 ]
 
@@ -814,7 +813,7 @@ class Record:
 
 
 RECORDS = [
-    Record("SpawnRequest", ENG + "tactical/abilities/include/alamo/tactical/abilities/ability_system.hpp",
+    Record("SpawnRequest", ENG + "tactical/abilities/include/alamo/tactical/abilities/ability_host.hpp",
            "AbilitySystem", [ENG + "tactical/abilities/src/ability_save.cpp"], save="write", read="read"),
 ]
 
