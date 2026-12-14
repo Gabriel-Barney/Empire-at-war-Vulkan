@@ -1792,8 +1792,8 @@ void GalacticHud::build_special_abilities(const GalacticHudFrame& f) {
 }
 
 // The galactic minimap over radar_galactic: one g_radar_blip per visible planet in its owner colour (Selected_Texture for
-// the selected planet) and the camera's footprint on the galaxy plane as a g_radar_view outline (i_radar_view is in no
-// atlas: 1-unit lines in the same layer). #575: the mapping is retail's fixed +-380 x +-460 extent (galactic_radar_fit,
+// the selected planet) and an optional g_radar_view outline of the camera footprint (1-unit lines).
+// #575: the mapping is retail's fixed +-380 x +-460 extent (galactic_radar_fit,
 // 0x3d1260 [H]; +X right, +Y up); [port] a galaxy wider than it is fitted to the radar instead (GalacticRadarFit).
 void GalacticHud::build_radar(const GalacticHudFrame& f) {
     // ui4 t04 (GALACTIC_PLANET_MAP §8): while the planet map is open the blips are laid out on radar_galactic_adv_map.
@@ -1806,7 +1806,8 @@ void GalacticHud::build_radar(const GalacticHudFrame& f) {
     const Vec2f rc_at = rp.size.x > 0 ? rp.rect_center : rp.center;
     // #1599: the loaded faceplate defines the radar silhouette. An opaque rectangle
     // behind it leaks through transparent corners on round dashboards.
-    if (!f.shells_loaded || !rp.from_bone) {
+    const bool faceplate = f.shells_loaded && rp.from_bone;
+    if (!faceplate) {
         add_atlas_quad(dl_, 0, HudList::Opaque, *atlas_, {}, rc_at, {}, 1.0f, kGalacticRadarBackdrop, size);
         stats_.radar_backdrop = true;
     }
@@ -1837,11 +1838,17 @@ void GalacticHud::build_radar(const GalacticHudFrame& f) {
         }
         ++stats_.radar_blips;
     }
+    // #1599: on TR's expanded galaxy the retail faceplate shows the blips
+    // alone. Don't invent a viewport over it when the atlas lacks its icon.
+    const CommandBarComponent* vc = radar_view_ >= 0 ? &(*table_)[static_cast<size_t>(radar_view_)] : nullptr;
+    if (vc && vc->hidden) return;
+    if (radar == radar_ && faceplate && fit.half_x > kGalacticRadarHalfX && vc) {
+        const std::string* icon = pick(vc->icon_texture, 0);
+        if (icon && !atlas_->find(*icon)) return;
+    }
     // Camera footprint (bounding box of the four ground corners), clipped to the radar.
     Vec2f a{}, b{};
     if (!galactic_radar_view(fit, f.view, rc_at, size, a, b)) return;
-    const CommandBarComponent* vc = radar_view_ >= 0 ? &(*table_)[static_cast<size_t>(radar_view_)] : nullptr;
-    if (vc && vc->hidden) return;
     const uint32_t view_layer = vc ? static_cast<uint32_t>(vc->base_layer) : 4u;
     // #1473: subtle viewport outline on the galactic minimap rather than a harsh bright white box.
     const Rgba8 line = vc && vc->has_color ? vc->color : Rgba8{200, 220, 180, 110};
