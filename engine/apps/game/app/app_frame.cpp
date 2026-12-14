@@ -101,12 +101,11 @@ bool App::render_frame() {
     const bool galactic = screen() == Screen::Galactic && gview_.attached();
     const bool battle_view = (screen() == Screen::Battle || screen() == Screen::BattleLoad || (screen() == Screen::Menu && demo_session())) && bview_.active();
     const int world_view = galactic ? 1 : battle_view ? 2 : 0;
-    if (world_view != world_view_) gpu_.renderer.reset_taa_history();
+    if (camera_.change_world(world_view)) gpu_.renderer.reset_taa_history();
     if (world_view != 2) {  // #66 no fade outlives the battle view; a new battle's camera starts its own count
-        frame_fade_.reset();
-        fade_overview_seen_ = bview_.camera().overview_changes();
+        gpu_.frame_fade.reset();
+        session_ui_.battle.camera.overview_seen = bview_.camera().overview_changes();
     }
-    world_view_ = world_view;
     // the Anti-Aliasing list (t11; one mode since 2026-11-13) and the Upscaler / Upscaler Quality lists (2026-11-13)
     apply_aa_options(gview_.ropt, video_profile_.anti_alias, video_profile_.upscaler, video_profile_.upscale_quality);
     bview_.ropt.taa = gview_.ropt.taa;
@@ -162,8 +161,8 @@ bool App::render_frame() {
         ft_.world_render += static_cast<float>(ms_since(wr0));
     } else if (battle_view) {
         const auto prep0 = Clock::now();
-        cine_.render_alpha = render_alpha();
-        bview_.prepare(gpu_, cine_.render_alpha);
+        cine().render_alpha = render_alpha();
+        bview_.prepare(gpu_, cine().render_alpha);
         ft_.prepare += static_cast<float>(ms_since(prep0));
         bview_.use_scene(gpu_);
         ui::CameraParams cp = bview_.camera_params(w, h);
@@ -177,14 +176,14 @@ bool App::render_frame() {
                                   nullptr, bview_.sky);
         // #66 FrameEffectAlpha over the world, before the HUD (0x25fb30 runs before the GUI draw 0x28c520).
         const uint32_t changes = bview_.camera().overview_changes();
-        if (changes > fade_overview_seen_) frame_fade_.request();
-        fade_overview_seen_ = changes;
-        const render::FrameFade::Step fs = frame_fade_.frame();
+        if (changes > session_ui_.battle.camera.overview_seen) gpu_.frame_fade.request();
+        session_ui_.battle.camera.overview_seen = changes;
+        const render::FrameFade::Step fs = gpu_.frame_fade.frame();
         if (ok && (fs.alpha > 0.0f || fs.capture) &&
             !gpu_.renderer.apply_frame_fade(*f, cmd, slot.color.handle, slot.color.view, slot.color.vk_format(), {w, h},
                                             rhi::ImageState::TransferSrc, rhi::ImageState::TransferSrc, fs.alpha, fs.capture) &&
             fs.capture)
-            frame_fade_.capture_failed();
+            gpu_.frame_fade.capture_failed();
     } else {
         render::RecordOptions ro;
         ro.shadows = false;
@@ -648,9 +647,9 @@ void App::frame() {
                 // (when In_Game_Cinematics is on and not suppressed by a linked story battle).
                 const auto b = sim::live_battle_view(battle());
                 const bool linked_battle = b && b->battle_request()->linked;
-                if (cine_.enabled && bview_.space() && !linked_battle && !story_hides_hud()) {
-                    cine_.entry_left = 5.5;
-                    cine_.letterbox.slide_in();
+                if (camera_.enabled && bview_.space() && !linked_battle && !story_hides_hud()) {
+                    cine().entry_left = 5.5;
+                    cine().letterbox.slide_in();
                 }
             }
     }
@@ -762,7 +761,7 @@ void App::frame() {
     }
     end_load_intro_frame();
     if (bench_active()) bench_frame_end();
-    const bool cinematic = presentation_cinematic() || cine_.shot.active();  // OI host: Lua / TSW cinematic camera -> listener rules
+    const bool cinematic = presentation_cinematic() || cine().shot.active();  // OI host: Lua / TSW cinematic camera -> listener rules
     const bool fog_skip = presentation_cinematic();  // #327 t01: the Lua camera (state 4) only, not the TSW shot (state 3)
     if (screen() == Screen::Galactic) {
         const ui::CameraParams cp = gview_.camera_params(targets_.width, targets_.height);

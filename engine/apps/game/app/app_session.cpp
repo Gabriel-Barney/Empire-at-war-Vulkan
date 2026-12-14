@@ -103,11 +103,11 @@ void App::demo_camera() {
     // then the interesting-object shots - chase, orbit, fly-past, static, hardpoint), the cinematic camera retail films
     // the demo with; it restarts whenever the chain runs out. Scripted runs keep the stand-in below (its shot checks).
     if (script_.empty()) {
-        if (!cine_.cam.active()) {
-            cine_.cam.toggle(battle_cam_gates(), battle_cam_picks());
+        if (!cine().cam.active()) {
+            cine().cam.toggle(battle_cam_gates(), battle_cam_picks());
             battle_cam_sync();
         }
-        if (cine_.cam.active()) return;
+        if (cine().cam.active()) return;
     }
     const sim::LiveBattleReadView rv(*b);  // #811
     const std::vector<render::SnapshotObject>& objs = bview_.frame().objects;
@@ -365,9 +365,7 @@ void App::script_cinematic_frame() {
     const sim::TacticalBattle* b = battle();
     if (!b) return;
     const auto frame = sim::LiveBattleReadView(*b).frame();
-    if (b != cine_battle_ || frame < cine_frame_) session_->script_cinematics().reset();
-    cine_battle_ = b;
-    cine_frame_ = frame;
+    if (session_ui_.battle.camera.script_restart(b, frame)) session_->script_cinematics().reset();
 }
 
 // one Lua presentation event of the running battle (read between ticks; presentation only, rule 3).

@@ -398,7 +398,7 @@ void App::post_tick() {
                 // session kind; benchmark runs stay silent so their speech-done notifications do not change.
                 const bool campaign = session_->spec().kind == game::SessionKind::Campaign && !demo_session() && !bench_active();
                 const std::string intro = observers.intro(overlay_view, audio_, galaxy(), data_.types, local_player(), campaign,
-                                                          presentation_cinematic() || cine_.shot.active());
+                                                          presentation_cinematic() || cine().shot.active());
                 // mcx4 t14 (legacy docs/re/AUDIO.md §9.7 step 5, 0x2fc7a0): with the line queued, the local faction's
                 // Tactical_Intro_Command_Bar_Movie_Name plays on the command bar's advisor slot. [port] looped until the
                 // line ends (retail times it from the speech event, [M]); a story movie on the slot keeps it.
@@ -1011,8 +1011,8 @@ void App::battle_input() {
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     if (!tm || !bview_.active()) return;
     const uint32_t w = targets_.width, h = targets_.height;
-    if (session_ui_.battle.focus_selection_requested) {
-        session_ui_.battle.focus_selection_requested = false;
+    if (cine().focus_selection_requested) {
+        cine().focus_selection_requested = false;
         if (!story_controls_locked()) focus_selection(true);
     }
     auto& observers = session_ui_.battle.observers;
@@ -1210,7 +1210,7 @@ void App::battle_input() {
         return centroid([&ids](const render::SnapshotObject& o) { return std::binary_search(ids.begin(), ids.end(), o.id); });
     };
     // #462 (docs/re/TACTICAL_HOTKEYS.md slot 76 [H]): no Overview while the battle cam runs.
-    if (cine_.cam.active()) {
+    if (cine().cam.active()) {
         std::erase_if(hk, [](const ui::HotkeyEvent& e) { return e.slot == ui::hk::kTacticalOverview; });
         // #66 (docs/re/FRAME_EFFECTS.md): while the cam runs the mode update leaves the overview with the cross-fade
         // (0x3bad20 / 0x4d9110 -> 0x2ce9c0(cam, 1) [H]).

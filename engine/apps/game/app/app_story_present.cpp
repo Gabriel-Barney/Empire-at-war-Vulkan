@@ -211,7 +211,7 @@ void App::build_story_text(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     const StoryTextLook look = story_text_look(ui_.components);
     const int32_t font = ui_.fonts->font(look.font_name, look.font_size, canvas.font_height());
     if (font < 0) return;
-    const bool cinematic = story_.camera().active() || cine_.shot.active() || cine_.cam.active();
+    const bool cinematic = story_.camera().active() || cine().shot.active() || cine().cam.active();
     const auto layout = [&](size_t n) {
         return story_text_layout(canvas.corners[0].x, canvas.corners[0].y, canvas.width, canvas.units_per_pixel_x,
                                  canvas.units_per_pixel_y, n, cinematic, look.back_width, look.line_step);
@@ -573,7 +573,7 @@ void App::build_countdown_column(ui::HudDrawList& dl, const ui::HudCanvas& canva
     const auto ascii32 = [](const std::string& s) { return std::u32string(s.begin(), s.end()); };
     if (screen() == Screen::Battle) {
         const auto b = sim::live_battle_view(battle());
-        if (!b || cine_.shot.active()) return;
+        if (!b || cine().shot.active()) return;
         const int32_t rp = b->retreating_player();
         const float left = b->retreat_seconds_left();
         if (rp < 0 || left < 0.0f || static_cast<size_t>(rp) >= g->players().size()) return;

@@ -412,11 +412,11 @@ void test_presentation_lifetime() {
     battle.intro_movie_line = "INTRO";
     battle.hud.hover(nullptr, 0, 7, -1, battle.observers);
     battle.observers.flash(7, 0, 1.0);
-    battle.wing_last = 3;
+    CHECK(!battle.camera.select_wing(3, 1.0));
     battle.interface_hidden = true;
     campaign.end_battle();
     CHECK(battle.hud.hover_ship() == 0 && battle.observers.flash_start(7, 0) < 0.0);
-    CHECK(battle.wing_last == -1 && !battle.interface_hidden);
+    CHECK(!battle.camera.select_wing(3, 1.1) && !battle.interface_hidden);
     CHECK(battle.intro_movie_line.empty());
     CHECK(campaign.selected_planet == 9);
     CHECK(campaign.presenter.controls_locked());

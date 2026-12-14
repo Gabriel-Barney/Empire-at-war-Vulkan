@@ -443,7 +443,7 @@ void App::build_tactical_hud() {
         v.reinforce_selected = session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement);
         v.beacon_ready = session_ui_.battle.targeting.beacon_ready(hud.since_beacon(now_s_), ui_.tactical_config.beacon_delay_s);
         v.beacon_selected = session_ui_.battle.targeting.picks().is(game::WorldPick::Beacon);
-        v.movie_mode = cine_.cam.state() == BattleCam::State::Movie;
+        v.movie_mode = cine().cam.state() == BattleCam::State::Movie;
         v.faction_icon = space_weapon_faction_icon(local_faction());
         if (bview_.space() && battle()) space_weapon(v.space_weapon_icon, v.space_weapon_ready);
         v.tsw_pressed = session_ui_.battle.tsw_pressed;

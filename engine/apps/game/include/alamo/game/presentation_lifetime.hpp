@@ -7,7 +7,7 @@
 #include <utility>
 #include <vector>
 
-#include "alamo/game/battle_cam.hpp"
+#include "alamo/game/camera_playback.hpp"
 #include "alamo/game/battle_observers.hpp"
 #include "alamo/game/battle_transition.hpp"
 #include "alamo/game/galactic_panels.hpp"
@@ -59,12 +59,9 @@ struct BattlePresentation {
     ui::Rgba8 win_banner_color{};
     std::vector<uint32_t> autofire_seen;  // local objects already given their default autofire (sorted)
     bool tsw_pressed = false;
-    int32_t wing_last = -1;           // wing selected last and when (double press -> camera)
-    double wing_last_s = -1.0e30;
+    BattleCamera camera;
     std::string intro_movie_line;
     bool interface_hidden = false;    // ToggleInterface key (byte 0x140b3069b)
-    SpaceFocusLatch space_focus_latch;
-    bool focus_selection_requested = false;
 };
 
 struct SessionPresentation {

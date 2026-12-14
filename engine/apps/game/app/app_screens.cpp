@@ -59,8 +59,7 @@ void App::sync_exclusive_fullscreen() {
 void App::on_focus_lost() {
     win_.set_cursor_locked(false);
     controls_.router.reset();
-    session_ui_.battle.space_focus_latch.reset();
-    session_ui_.battle.focus_selection_requested = false;
+    cine().lose_focus();
     if (bview_.active()) bview_.camera().clear_transient_state();
 }
 
@@ -956,7 +955,7 @@ void App::show_campaign_end(bool victory) {
         if (fi < g->rules().factions.size()) {
             const galactic::FactionRules& fr = g->rules().factions[fi];
             const game::GameOverArt art = game::game_over_art(
-                victory, game::game_over_pick_land(cine_.rng.range(0, 1)),
+                victory, game::game_over_pick_land(camera_.rng.range(0, 1)),
                 fr.xml_text("Victory_Text"),       // ledger: consumes Faction.Victory_Text
                 fr.xml_text("Defeat_Text"),        // ledger: consumes Faction.Defeat_Text
                 fr.xml_text("Land_Win_Image"),     // ledger: consumes Faction.Land_Win_Image

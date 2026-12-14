@@ -545,6 +545,28 @@ void tech_row() {
 
 void battle_view_queries();
 
+void camera_lifetime() {
+    game::SessionPresentation session;
+    game::CameraPlayback playback;
+    auto& camera = session.battle.camera;
+    CHECK(!camera.select_wing(2, 1.0));
+    CHECK(camera.select_wing(2, 1.3));
+    CHECK(!camera.select_wing(2, 1.8));
+    CHECK(camera.script_restart(&session, 15));
+    CHECK(!camera.script_restart(&session, 16));
+    CHECK(camera.script_restart(&session, 1));
+    playback.cam_swallowed.set(32);
+    camera.view.entry_left = 2.5;
+    camera.view.focus_selection_requested = true;
+    session.end_battle();
+    CHECK(!camera.view.active() && !camera.view.focus_selection_requested);
+    CHECK(!camera.select_wing(2, 1.9) && playback.cam_swallowed.test(32));
+    CHECK(camera.script_restart(&session, 2));
+    CHECK(playback.change_world(2));
+    CHECK(!playback.change_world(2));
+    CHECK(playback.change_world(1));
+}
+
 void radar_lifetime() {
     game::SessionPresentation session;
     game::RadarDisplay display;
@@ -562,6 +584,7 @@ void radar_lifetime() {
 }
 
 int main() {
+    camera_lifetime();
     radar_lifetime();
     battle_hud();
     hud_group_digits();

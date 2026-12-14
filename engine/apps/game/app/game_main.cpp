@@ -416,8 +416,8 @@ bool App::init() {
     {
         const data::GameConstants& gc = data_.db.constants();
         // the in-game cinematic camera (legacy docs/re/TSW_PLANET_DESTROY.md §11.3)
-        cine_.enabled = gc.get_bool("In_Game_Cinematics", true);
-        cine_.letterbox_height = gc.get_float("Camera_FX_Manager_Letterbox_Height", 0.085f);
+        camera_.enabled = gc.get_bool("In_Game_Cinematics", true);
+        camera_.letterbox_height = gc.get_float("Camera_FX_Manager_Letterbox_Height", 0.085f);
         // mcx4 (MCX4_T11_T12_RE_ANSWERS §C3): the unit-response speaker ranking.
         if (const auto v = gc.get("Unit_Command_Rankings_By_Category"))  // ledger: consumes GameConstants.Unit_Command_Rankings_By_Category
             audio_.set_command_rankings(*v);
@@ -438,7 +438,7 @@ bool App::init() {
         }
     }
     // The unsynced presentation generator (0x140a2ab18, seeded from the performance counter at boot); smoke runs fixed.
-    cine_.rng.reseed(opt_.smoke.empty() && !bench_active() ? static_cast<uint64_t>(Clock::now().time_since_epoch().count()) : 0xf0f0f0f0u);
+    camera_.rng.reseed(opt_.smoke.empty() && !bench_active() ? static_cast<uint64_t>(Clock::now().time_since_epoch().count()) : 0xf0f0f0f0u);
     // Live play: the user's Windows double-click time / rectangle (legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §0); smoke runs keep the defaults.
     if (live_input()) controls_.world = ui::InputState(ui::system_input_config());
     if (!audio_.init(data_, opt_.audio, opt_.seed ^ 0xA0D10u, &err)) std::fprintf(stderr, "audio: %s (continuing without)\n", err.c_str());

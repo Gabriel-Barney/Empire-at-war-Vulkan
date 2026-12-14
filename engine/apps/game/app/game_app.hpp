@@ -61,7 +61,6 @@
 #include "alamo/game/hud_actions.hpp"
 #include "alamo/game/world_pick.hpp"
 #include "alamo/jobs/crc_recorder.hpp"
-#include "alamo/render/frame_fade.hpp"
 #include "alamo/data/game_database.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/galactic_rules.hpp"
@@ -231,42 +230,9 @@ private:
     GameAudioHost audio_;
     GalacticView gview_;
     BattleView bview_;
-    // the in-game cinematic camera (legacy docs/re/TSW_PLANET_DESTROY.md §11; battle_fx.hpp, app_cinematic.cpp): the TSW
-    // firing shot started by the Fire cue, its shake trackers (the state-9 explosion), the letterbox, the saved RTS camera.
-    // Presentation only: driven by the tactical frame count, overrides the rendered battle camera and the listener, hides
-    // the HUD and the cursor, swallows mouse input; never written into the sim.
-    struct Cinematic {
-        TswFiringShot shot;
-        CameraShake shake;
-        Letterbox letterbox;
-        UnsyncedRandom rng;  // the unsynced generator (NoiseOffset draws), reseeded from the wall clock at init
-        objects::ObjectId tsw = objects::kNoObjectId;
-        SavedCamera<ui::TacticalCameraController> saved_camera;  // +0x2c8: the mode camera saved once at cinematic mode on
-        int32_t clock = 0;  // shot clock of the frame being drawn
-        bool enabled = true;                  // GameConstants In_Game_Cinematics
-        float letterbox_height = 0.085f;      // GameConstants Camera_FX_Manager_Letterbox_Height
-        uint32_t shots = 0, skipped = 0, completed = 0, shakes = 0;  // diagnostics
-        // #462 the battle cam (battle_cam.hpp): Movie Mode, Cinematic View and b_camera_t on the same controller. A
-        // shot start ends a running TSW shot and a TSW Fire ends the battle cam (0x2cbb80).
-        BattleCam cam;
-        bool cam_on = false;           // cinematic mode on for the battle cam (camera saved, letterbox, rate lock)
-        uint32_t cam_serial = 0;       // BattleCam::serial() of the shot the clock runs for
-        uint32_t cam_start = 0;        // tactical frame of that shot's start (shot clock 0)
-        int32_t cam_clock = 0;         // its shot clock at the frame being drawn
-        float render_alpha = 1.0f;    // same sample as the rendered ships
-        float clearance_z = 0.0f;      // previous clear eye height within this shot
-        InterestingState interesting;  // #568 +0x360 / +0x368 / +0x370
-        objects::ObjectId engine_object = objects::kNoObjectId;  // +0x318: the object whose engine loop plays (#564)
-        objects::TypeIndex engine_type = objects::kNone;
-        ui::KeySet cam_swallowed;      // keys the controller swallowed, hidden until released
-        ui::KeySet cam_prev_down;      // the previous frame's keys down (key-up edges)
-        // #572 the death path (0x39bdb0 -> 0x2cc940): the death clones seen so far (each may start one glory shot as it
-        // appears) and the tactical frame of the last glory shot (+0x3a0; at most one every FPS x 5 frames).
-        std::set<objects::ObjectId> glory_seen;
-        uint32_t glory_frame = 0;
-        bool glory_any = false;
-        double entry_left = 0.0;  // #1490: space battle opening letterboxed fly-in remaining seconds
-    } cine_;
+    CameraPlayback camera_;
+    CinematicView& cine() { return session_ui_.battle.camera.view; }
+    const CinematicView& cine() const { return session_ui_.battle.camera.view; }
     void tsw_shot_begin(const TswCue& c, const sim::BattleReadView& b, const objects::ObjectStore& st);
     void tsw_shake(const TswCue& c, const sim::BattleReadView& b);
     void tsw_shot_end();      // End_Cinematic_Mode + letterbox out
@@ -274,9 +240,9 @@ private:
     void cinematic_step();    // per frame after the sim: shot clock, timer end, letterbox slide
     void cinematic_input(ui::InputFrame& raw);  // §11.2 input skip rules (before the HUD / world routing)
     bool cinematic_camera(ui::CameraParams& cp);  // the shot's camera over the RTS params; false when no shot runs
-    bool cinematic_hides_hud() const { return cine_.shot.active() || cine_.cam.active() || cine_.entry_left > 0.0 || story_hides_hud(); }
+    bool cinematic_hides_hud() const { return cine().active() || story_hides_hud(); }
     // The cursor is hidden unless the attract demo runs; [port] a GUI dialog with the focus (pause menu) shows it again.
-    bool cinematic_hides_cursor() const { return (cine_.shot.active() || cine_.cam.active() || cine_.entry_left > 0.0 || story_.camera().active() || story_.lua_mode() || session_ui_.presenter.cinematic_mode()) && !demo_session() && !ui_.gui.has_focus(); }
+    bool cinematic_hides_cursor() const { return (cine().active() || story_.camera().active() || story_.lua_mode() || session_ui_.presenter.cinematic_mode()) && !demo_session() && !ui_.gui.has_focus(); }
     // #1105: the bars, then the story text column over them while they are up (game::story_text_over_letterbox).
     void draw_letterbox(ui::HudDrawList& dl, const ui::HudCanvas& canvas, uint32_t w, uint32_t h);
     float letterbox_level() const;  // the bars' level now: the TSW shot's or the story overlay's, the higher
@@ -404,7 +370,7 @@ private:
     void cut_demo_shot() override { driver_.demo.shot_start = -1.0; }
     bool demo_side_view() const override { return driver_.demo.side_view; }
     void lose_focus_for_test() override { on_focus_lost(); }
-    bool battle_cam_active() const override { return cine_.cam.active(); }
+    bool battle_cam_active() const override { return cine().cam.active(); }
     GameInput controls_;
     // #804 the tactical world picks (pick_mode.hpp): ability target, reinforcement drop, beacon, bombing run,
     // bombardment, space special weapon; one at a time. While the ability pick runs the router gives it the presses, so
@@ -438,13 +404,8 @@ private:
     uint32_t refresh_hz_ = 0;
     uint64_t refresh_checked_frame_ = 0;
     // [port: Gabriel] advanced video: ambient occlusion and anisotropic filtering (anti-aliasing is the profile's anti_alias
-    // mode: Off / SMAA / TAA / MSAA 2x / 4x / 8x). The detail levels and the soft shadow / heat / bloom checks reach the renderer in apply_detail_options (game_display.hpp, t10 / t11). world_view_: the last
-    // frame's world (0 none, 1 galactic, 2 battle); a change restarts the TAA history.
+    // mode: Off / SMAA / TAA / MSAA 2x / 4x / 8x). The detail levels and the soft shadow / heat / bloom checks reach the renderer in apply_detail_options (game_display.hpp, t10 / t11).
     ui::AdvancedVideoSettings adv_video_;
-    int world_view_ = 0;
-    // #66 FrameEffectAlpha: requested by each battle-camera overview level change, drawn over the battle world.
-    render::FrameFade frame_fade_;
-    uint32_t fade_overview_seen_ = 0;  // the camera's overview_changes() at the last drawn battle frame
     // [port] the video options file (game_display.hpp VideoProfile): read at start, written on every Video / Advanced
     // video Apply in live play. detail_options_: the advanced detail options reach the renderer (live play, or a run
     // given --video-options; other smoke runs keep the renderer's defaults).
@@ -641,8 +602,6 @@ private:
     // GameSession::script_cinematics (hides) and the audio host (arrival / engine fly-by sounds); reset per battle.
     void script_cinematic_event(const lua::PresentationEvent& e);
     void script_cinematic_frame();
-    const void* cine_battle_ = nullptr;
-    uint32_t cine_frame_ = 0;
     void story_camera_commands(const game::StoryOverlay::Scene& scene);
     void build_story_fade(ui::HudDrawList& dl, const ui::HudCanvas& canvas, uint32_t w, uint32_t h) const;
     uint32_t story_frame() const;

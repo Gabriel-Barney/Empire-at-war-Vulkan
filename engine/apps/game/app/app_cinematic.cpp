@@ -5,7 +5,7 @@
 // Presentation only. The shot starts on the Fire cue (BattleRecords::special_weapon_events, read after the tick), runs on
 // the tactical frame count (stops while paused, 30 Hz steps), and only overrides what is drawn and heard: the RTS camera
 // controller is saved at the start and restored at the end, the HUD and the cursor are hidden, mouse input is swallowed
-// or ends the shot. Nothing here is written into the sim; the shake's NoiseOffset draws come from cine_.rng (unsynced).
+// or ends the shot. Nothing here is written into the sim; the shake's NoiseOffset draws come from camera_.rng (unsynced).
 #include "game_app.hpp"
 #include "alamo/objects/type_fields.hpp"
 #include "alamo/ui/hotkeys.hpp"
@@ -19,13 +19,13 @@ constexpr const char* kStationMarker = "Space Station Position";  // MARKERS.XML
 // Fire (0x42a200) -> 0x2ccf30 -> 0x4a5ef0(controller, mode, TSW, dummy, 1) + cinematic mode on (0x49b1a0).
 void App::tsw_shot_begin(const TswCue& c, const sim::BattleReadView& b, const objects::ObjectStore& st) {
     // [port] In_Game_Cinematics false: no shot (the original would hold it at frame 0 until input ends it [L]).
-    if (!cine_.enabled || !bview_.active()) return;
+    if (!camera_.enabled || !bview_.active()) return;
     if (c.target == objects::kNoObjectId) return;  // 0x4a5ef0 fails without a dummy: no camera move at all
     const objects::ObjectHandle dh = st.find(c.target);
     if (!st.exists(dh)) return;
-    if (cine_.shot.active()) tsw_shot_end();  // a running shot is stopped first (0x2cbb80)
-    if (cine_.cam.active()) {                 // and so is the battle cam (#462)
-        cine_.cam.stop();
+    if (cine().shot.active()) tsw_shot_end();  // a running shot is stopped first (0x2cbb80)
+    if (cine().cam.active()) {                 // and so is the battle cam (#462)
+        cine().cam.stop();
         battle_cam_sync();
     }
     TswShotInputs in;
@@ -45,17 +45,17 @@ void App::tsw_shot_begin(const TswCue& c, const sim::BattleReadView& b, const ob
                 in.station_position = {mp.x, mp.y, mp.z};
                 break;
             }
-    cine_.shot.begin(in, b.frame(), controls_.world.mouse_x(), controls_.world.mouse_y());
-    cine_.tsw = c.object;
-    cine_.clock = 0;
-    ++cine_.shots;
+    cine().shot.begin(in, b.frame(), controls_.world.mouse_x(), controls_.world.mouse_y());
+    cine().tsw = c.object;
+    cine().clock = 0;
+    ++camera_.shots;
     // Cinematic mode on: the mode camera saved once (restored with its projection at the end; the shot's own near / far
     // planes are applied to the drawn params, TswFiringShot::kNearPlane / kFarPlane); HUD and cursor hidden
     // (cinematic_hides_*); FS +0x37 (30 ticks/s, pacing only); the letterbox slides in. [L] the two toggles 0x13ecc0 /
     // 0x48a3a0 and the counter 0x140b2c198 have no known role: not modelled.
-    cine_.saved_camera.save_once(bview_.camera());
+    cine().saved_camera.save_once(bview_.camera());
     if (session_) session_->set_presentation_rate_lock(true);
-    cine_.letterbox.slide_in();
+    cine().letterbox.slide_in();
     std::printf("cinematic: TSW firing shot (tsw %u, tick %u, E %.1f %.1f %.1f, station marker %s)\n", static_cast<unsigned>(c.object),
                 b.frame(), static_cast<double>(e.x), static_cast<double>(e.y), static_cast<double>(e.z), in.have_station ? "yes" : "no");
 }
@@ -65,9 +65,9 @@ void App::tsw_shake(const TswCue& c, const sim::BattleReadView& b) {
     // §11.1 gate (cinematic_shake): only while the cinematic runs (a battle = land / space mode).
     const objects::TypeIndex ex = tsw_explosion_type(data_.types, c.type, c.pick);
     if (ex == objects::kNone) return;  // no Death_Explosions entry: no explosion, no shake (§11.3)
-    if (cinematic_shake(cine_.shake, cine_.shot.active(), true, explosion_jitter_factor(data_.types, ex), kTswShakeDistance,
-                        cine_.shot.clock(b.frame()), cine_.rng))
-        ++cine_.shakes;
+    if (cinematic_shake(cine().shake, cine().shot.active(), true, explosion_jitter_factor(data_.types, ex), kTswShakeDistance,
+                        cine().shot.clock(b.frame()), camera_.rng))
+        ++camera_.shakes;
 }
 
 // The shot timer ran out, input skipped it, or a new Fire replaces it: End_Cinematic_Mode (0x49b5c0: shake trackers
@@ -75,63 +75,50 @@ void App::tsw_shake(const TswCue& c, const sim::BattleReadView& b) {
 // [L] the end-of-shot chain (combat / list / interesting-object shots, held by Tab) is the attract demo's: not modelled,
 // a normal battle is expected to find nothing there (probe).
 void App::tsw_shot_end() {
-    if (!cine_.shot.active()) return;
-    std::printf("cinematic: TSW firing shot ended at shot frame %d\n", static_cast<int>(cine_.clock));
-    cine_.shot.end();
-    cine_.shake.reset();
+    if (!cine().shot.active()) return;
+    std::printf("cinematic: TSW firing shot ended at shot frame %d\n", static_cast<int>(cine().clock));
+    cine().shot.end();
+    cine().shake.reset();
     if (bview_.active()) {
-        cine_.saved_camera.restore(bview_.camera());
+        cine().saved_camera.restore(bview_.camera());
         apply_camera_tuning();  // keep current Tactical 360 / chord_orbit options if changed while saved
     }
-    cine_.saved_camera.drop();
+    cine().saved_camera.drop();
     if (session_) session_->set_presentation_rate_lock(false);
     // [port][L] mode +0x98 (slide out over 0.5 s scaled by how far it is in, else removed at once) is unknown: slide out.
-    cine_.letterbox.slide_out();
-    cine_.tsw = objects::kNoObjectId;
+    cine().letterbox.slide_out();
+    cine().tsw = objects::kNoObjectId;
 }
 
 void App::cinematic_reset() {
     engine_loop_to(objects::kNoObjectId);
-    cine_.interesting = {};
-    cine_.glory_seen.clear();  // #572
-    cine_.glory_any = false;
-    cine_.cam.stop();  // the swallowed keys stay hidden until released (else a held one would read as a new press)
-    cine_.cam_on = false;
-    cine_.shot.end();
-    cine_.shake.reset();
-    cine_.saved_camera.drop();
-    cine_.letterbox.remove();
-    cine_.tsw = objects::kNoObjectId;
-    cine_.clock = 0;
-    cine_.entry_left = 0.0;
-    session_ui_.battle.space_focus_latch.reset();
-    session_ui_.battle.focus_selection_requested = false;
+    cine() = CinematicView{};
     if (session_) session_->set_presentation_rate_lock(false);
 }
 
 void App::cinematic_step() {
-    cine_.letterbox.update(dt_);
-    if (cine_.entry_left > 0.0) {  // #1490: space battle opening letterboxed fly-in
-        cine_.entry_left -= dt_;
-        if (cine_.entry_left <= 0.0 || screen() != Screen::Battle || story_.camera().active() || cine_.shot.active()) {
-            cine_.entry_left = 0.0;
-            if (!cine_.shot.active() && !cine_.cam.active()) cine_.letterbox.slide_out();
+    cine().letterbox.update(dt_);
+    if (cine().entry_left > 0.0) {  // #1490: space battle opening letterboxed fly-in
+        cine().entry_left -= dt_;
+        if (cine().entry_left <= 0.0 || screen() != Screen::Battle || story_.camera().active() || cine().shot.active()) {
+            cine().entry_left = 0.0;
+            if (!cine().shot.active() && !cine().cam.active()) cine().letterbox.slide_out();
         }
     }
     if (screen() == Screen::Battle) glory_death_path();  // #572: every frame, so a clone counts once, as it appears
-    if (cine_.cam.active()) battle_cam_step();
-    if (!cine_.shot.active()) return;
+    if (cine().cam.active()) battle_cam_step();
+    if (!cine().shot.active()) return;
     const auto b = sim::live_battle_view(battle());
     if (!b || !bview_.active()) {
         cinematic_reset();
         return;
     }
-    if (cine_.shot.expired(b->frame())) {  // the shot timer (765 frames)
-        ++cine_.completed;
+    if (cine().shot.expired(b->frame())) {  // the shot timer (765 frames)
+        ++camera_.completed;
         tsw_shot_end();
         return;
     }
-    cine_.clock = cine_.shot.clock(b->frame());
+    cine().clock = cine().shot.clock(b->frame());
 }
 
 // after the frame's Lua ops (lua_presentation) - the hand-over timer on the battle frame, the scripts' lock
@@ -154,26 +141,26 @@ std::optional<game::StoryOverlay::Link> App::story_link() {
 // consumes them. A move within 1/20 of the screen of the previous cursor is swallowed (#564: the baseline follows the
 // cursor); a larger one or any button / wheel event ends the shot at once. [M] the event codes 2, 4, 5, 7, 8, 10, 12 = button / wheel events. Keys are not consumed.
 void App::cinematic_input(ui::InputFrame& raw) {
-    if (cine_.entry_left > 0.0 && !ui_.gui.has_focus()) {  // #1490: click / Space / Esc skips the entry fly-in
+    if (cine().entry_left > 0.0 && !ui_.gui.has_focus()) {  // #1490: click / Space / Esc skips the entry fly-in
         const bool skip = raw.buttons_pressed != 0 || raw.keys_pressed.test(ui::vk::kSpace) || raw.keys_pressed.test(ui::vk::kEscape);
         raw.buttons_pressed = raw.buttons_released = raw.buttons_down = 0;
         raw.wheel = 0.0f;
         if (skip) {
             raw.keys_pressed.set(ui::vk::kSpace, false);
             raw.keys_pressed.set(ui::vk::kEscape, false);
-            cine_.entry_left = 0.0;
-            cine_.letterbox.slide_out();
+            cine().entry_left = 0.0;
+            cine().letterbox.slide_out();
         }
         return;
     }
     battle_cam_input(raw);
-    if (!cine_.shot.active() || ui_.gui.has_focus()) return;
+    if (!cine().shot.active() || ui_.gui.has_focus()) return;
     const bool button = raw.buttons_pressed != 0 || raw.buttons_released != 0 || raw.wheel != 0.0f;
-    const bool cancel = cine_.shot.input_cancels(raw.mouse_x, raw.mouse_y, raw.width, raw.height, button);
+    const bool cancel = cine().shot.input_cancels(raw.mouse_x, raw.mouse_y, raw.width, raw.height, button);
     raw.buttons_pressed = raw.buttons_released = raw.buttons_down = 0;
     raw.wheel = 0.0f;
     if (cancel) {
-        ++cine_.skipped;
+        ++camera_.skipped;
         tsw_shot_end();
     }
 }
@@ -182,10 +169,10 @@ void App::cinematic_input(ui::InputFrame& raw) {
 // the shot's near / far planes; FOV stays the mode camera's (no FOV keys).
 bool App::cinematic_camera(ui::CameraParams& cp) {
     if (story_camera_view(cp)) return true;  // the story script's cinematic camera (Start_Cinematic_Camera)
-    if (!cine_.shot.active()) {
+    if (!cine().shot.active()) {
         if (battle_cam_camera(cp)) return true;
-        if (cine_.entry_left > 0.0) {  // #1490: smooth dolly from wide arrival angle into the tactical start pose
-            const float f = static_cast<float>(std::clamp(cine_.entry_left / 5.5, 0.0, 1.0));
+        if (cine().entry_left > 0.0) {  // #1490: smooth dolly from wide arrival angle into the tactical start pose
+            const float f = static_cast<float>(std::clamp(cine().entry_left / 5.5, 0.0, 1.0));
             const float ease = f * f * (3.0f - 2.0f * f);
             cp.distance *= 1.0f + 0.35f * ease;
             cp.orbit_pitch = std::max(0.18f, cp.orbit_pitch - 0.18f * ease);
@@ -194,10 +181,10 @@ bool App::cinematic_camera(ui::CameraParams& cp) {
         return false;
     }
     ObjectFrame f;
-    (void)drawn_object(cine_.tsw, &f);
-    const int32_t c = cine_.clock;
-    const ui::Vec3 pos = cine_.shot.eye(c, f), look = cine_.shot.look(c, f);
-    const CinematicPose p = apply_shake(pos, look, 0.0f, cine_.shake, c);  // no roll keys
+    (void)drawn_object(cine().tsw, &f);
+    const int32_t c = cine().clock;
+    const ui::Vec3 pos = cine().shot.eye(c, f), look = cine().shot.look(c, f);
+    const CinematicPose p = apply_shake(pos, look, 0.0f, cine().shake, c);  // no roll keys
     cp.eye = p.eye;
     cp.target = p.look;
     cp.up = p.up;
@@ -269,7 +256,7 @@ bool modifier_key(uint32_t k) { return k == ui::vk::kShift || k == ui::vk::kCont
 
 BattleCamGates App::battle_cam_gates() const {
     BattleCamGates g;
-    g.in_game_cinematics = cine_.enabled;
+    g.in_game_cinematics = camera_.enabled;
     if (session_)
         if (const galactic::GalacticSim* gs = session_->galaxy()) g.combat_cinematic = gs->story_gates().combat_cinematic;
     g.controls_locked = story_controls_locked();
@@ -306,7 +293,7 @@ BattleCamPicks App::battle_cam_picks() {
             const render::SnapshotObject* o = drawn_object(id, nullptr);
             // (+0x3a0 & 2) == 0 [L: not dying]: the drawn object is not dying nor a death clone.
             if (!o || o->owner != local_player() || (o->flags & (render::kSnapDying | render::kSnapDeathClone)) != 0) continue;
-            out = hero_clash_shot(static_cast<uint32_t>(o->id), list[pick].key, shot_half_extents(o->type), bview_.space(), cine_.rng.range(0, 1) != 0);
+            out = hero_clash_shot(static_cast<uint32_t>(o->id), list[pick].key, shot_half_extents(o->type), bview_.space(), camera_.rng.range(0, 1) != 0);
             return true;
         }
         return false;  // no participant of the local player
@@ -325,7 +312,7 @@ BattleCamPicks App::battle_cam_picks() {
         v.target_at = {c.marker_at.x, c.marker_at.y, c.marker_at.z};
         v.speed = c.speed;
         v.range = c.range;
-        return bombing_run_shot(v, cine_.rng, out);
+        return bombing_run_shot(v, camera_.rng, out);
     };
     return p;
 }
@@ -408,9 +395,9 @@ bool App::interesting_object_shot(bool first, BattleCamShot& out) {
         w.candidate_types.push_back(static_cast<int32_t>(o->type));
         w.candidate_features.push_back(saliency_features(*o, tactical::dot(e, e), targets, rv));
     }
-    if (!interesting_pick(cine_.interesting, first, w, cine_.rng)) return false;
+    if (!interesting_pick(cine().interesting, first, w, camera_.rng)) return false;
     ObjectFrame frame;
-    const render::SnapshotObject* o = drawn_object(static_cast<objects::ObjectId>(cine_.interesting.current), &frame);
+    const render::SnapshotObject* o = drawn_object(static_cast<objects::ObjectId>(cine().interesting.current), &frame);
     if (!o) return false;
     InterestingObject io;
     io.id = static_cast<uint32_t>(o->id);
@@ -432,7 +419,7 @@ bool App::interesting_object_shot(bool first, BattleCamShot& out) {
         }
     }
     // #571 the dispatcher's step 3 (0x4a53f0): the drawn hardpoint's target now, then the template's gates on it.
-    io.hardpoint = cine_.interesting.hardpoint;
+    io.hardpoint = cine().interesting.hardpoint;
     if (io.hardpoint >= 0)
         if (const uint32_t t = hardpoint_target(io.id, static_cast<uint32_t>(io.hardpoint)); t != 0) {
             const render::SnapshotObject* to = drawn_object(static_cast<objects::ObjectId>(t), nullptr);
@@ -449,7 +436,7 @@ bool App::interesting_object_shot(bool first, BattleCamShot& out) {
     c.vehicle = static_cast<uint64_t>(cats.lookup("Vehicle").value_or(0x100));
     io.glory_files = glory_files(o->type);  // #572 step 1
     std::printf("Start_Interesting_Object_Cinematic: Type %.*s\n", static_cast<int>(io.type_name.size()), io.type_name.data());
-    return interesting_shot(io, space, c, cine_.rng, out, glory_loader());
+    return interesting_shot(io, space, c, camera_.rng, out, glory_loader());
 }
 
 // #572 (type +0x21b8 / +0x21c0, a list of strings [H]; glory_file_names splits the entries).
@@ -481,9 +468,9 @@ void App::glory_death_path() {
     const auto b = sim::live_battle_view(battle());
     if (!b || !bview_.active()) return;
     for (const render::SnapshotObject& o : bview_.frame().objects) {
-        if ((o.flags & render::kSnapDeathClone) == 0 || !cine_.glory_seen.insert(o.id).second) continue;
-        if (cine_.cam.state() != BattleCam::State::Movie) continue;
-        if (cine_.glory_any && b->frame() - cine_.glory_frame < static_cast<uint32_t>(5 * kCinematicFps)) continue;
+        if ((o.flags & render::kSnapDeathClone) == 0 || !cine().glory_seen.insert(o.id).second) continue;
+        if (cine().cam.state() != BattleCam::State::Movie) continue;
+        if (cine().glory_any && b->frame() - cine().glory_frame < static_cast<uint32_t>(5 * kCinematicFps)) continue;
         const std::vector<std::string> files = glory_files(o.type);
         if (files.empty()) continue;
         ObjectFrame frame;
@@ -495,12 +482,12 @@ void App::glory_death_path() {
         io.frame = frame;
         io.type_name = data_.types.name(o.type);
         GloryCinematic g;
-        const bool ok = glory_pick(files, cine_.rng, glory_loader(), g);
-        cine_.cam.death_glory(ok ? std::optional<BattleCamShot>(glory_shot(io, g)) : std::nullopt);
+        const bool ok = glory_pick(files, camera_.rng, glory_loader(), g);
+        cine().cam.death_glory(ok ? std::optional<BattleCamShot>(glory_shot(io, g)) : std::nullopt);
         if (ok) {
-            cine_.interesting.current = static_cast<uint32_t>(o.id);
-            cine_.glory_frame = b->frame();
-            cine_.glory_any = true;
+            cine().interesting.current = static_cast<uint32_t>(o.id);
+            cine().glory_frame = b->frame();
+            cine().glory_any = true;
         }
         battle_cam_sync();
         return;
@@ -510,62 +497,62 @@ void App::glory_death_path() {
 // Cinematic mode on (0x49b1a0: the mode camera saved once, HUD and cursor hidden, FS +0x37) and the letterbox (0x44b550,
 // 0.5 s) when the battle cam starts; 0x2cbb80 and End_Cinematic_Mode when it stops; a new shot restarts the clock.
 void App::battle_cam_sync() {
-    const bool on = cine_.cam.active();
-    if (on && !cine_.cam_on) {
-        if (cine_.shot.active()) tsw_shot_end();
-        cine_.saved_camera.save_once(bview_.camera());
+    const bool on = cine().cam.active();
+    if (on && !cine().cam_on) {
+        if (cine().shot.active()) tsw_shot_end();
+        cine().saved_camera.save_once(bview_.camera());
         if (session_) session_->set_presentation_rate_lock(true);
-        cine_.letterbox.slide_in();
-        std::printf("cinematic: battle cam on (state %d)\n", static_cast<int>(cine_.cam.state()));
-    } else if (!on && cine_.cam_on) {
+        cine().letterbox.slide_in();
+        std::printf("cinematic: battle cam on (state %d)\n", static_cast<int>(cine().cam.state()));
+    } else if (!on && cine().cam_on) {
         if (bview_.active()) {
-        cine_.saved_camera.restore(bview_.camera());
+        cine().saved_camera.restore(bview_.camera());
         apply_camera_tuning();  // keep current Tactical 360 / chord_orbit options if changed while saved
     }
-        cine_.saved_camera.drop();
-        cine_.shake.reset();  // End_Cinematic_Mode frees the trackers (the handheld noise)
+        cine().saved_camera.drop();
+        cine().shake.reset();  // End_Cinematic_Mode frees the trackers (the handheld noise)
         engine_loop_to(objects::kNoObjectId);
         if (session_) session_->set_presentation_rate_lock(false);
-        cine_.letterbox.slide_out();
-        cine_.interesting.current = 0;  // End_Cinematic_Mode clears +0x360 [H]; +0x368 / +0x370 are kept [M]
+        cine().letterbox.slide_out();
+        cine().interesting.current = 0;  // End_Cinematic_Mode clears +0x360 [H]; +0x368 / +0x370 are kept [M]
         std::printf("cinematic: battle cam off\n");
     }
-    cine_.cam_on = on;
-    if (on && cine_.cam.serial() != cine_.cam_serial) {
-        cine_.cam_serial = cine_.cam.serial();
+    cine().cam_on = on;
+    if (on && cine().cam.serial() != cine().cam_serial) {
+        cine().cam_serial = cine().cam.serial();
         const auto b = sim::live_battle_view(battle());
-        cine_.cam_start = b ? b->frame() : 0;
-        cine_.cam_clock = 0;
-        cine_.clearance_z = 0.0f;
+        cine().cam_start = b ? b->frame() : 0;
+        cine().cam_clock = 0;
+        cine().clearance_z = 0.0f;
         // #564 0x4ab780: the handheld noise restarts with each shot (every tracker cleared first), at shot clock 0.
-        cine_.shake.reset();  // 0x4a7a90: every shot start clears the trackers
-        if (const BattleCamShot& s = cine_.cam.shot(); s.handheld)
-            (void)cine_.shake.start(handheld_shake(s.handheld_frames), 0, s.handheld_frames);
-        for (const GloryShake& k : cine_.cam.shot().shakes)  // #572 0x49fd70: a glory file's shake keys
-            (void)cine_.shake.start(glory_shake_effect(k), k.start, k.duration);
-        if (cine_.cam.shot().engine_loop)  // +0x318: off on the old, on on the new (#563: the bombing run leaves it)
-            engine_loop_to(static_cast<objects::ObjectId>(cine_.cam.shot().target));
+        cine().shake.reset();  // 0x4a7a90: every shot start clears the trackers
+        if (const BattleCamShot& s = cine().cam.shot(); s.handheld)
+            (void)cine().shake.start(handheld_shake(s.handheld_frames), 0, s.handheld_frames);
+        for (const GloryShake& k : cine().cam.shot().shakes)  // #572 0x49fd70: a glory file's shake keys
+            (void)cine().shake.start(glory_shake_effect(k), k.start, k.duration);
+        if (cine().cam.shot().engine_loop)  // +0x318: off on the old, on on the new (#563: the bombing run leaves it)
+            engine_loop_to(static_cast<objects::ObjectId>(cine().cam.shot().target));
     }
 }
 
 // 0x3a7bb0(old, 0) then 0x3a7bb0(new, 1). [port] A squadron member would use its team's type in retail; the shots here
 // frame heroes and selected units with their own type.
 void App::engine_loop_to(objects::ObjectId id) {
-    if (id == cine_.engine_object) return;  // 0x4a4ac0 / 0x4a6790 move it only to a different object
-    if (cine_.engine_object != objects::kNoObjectId) {
+    if (id == cine().engine_object) return;  // 0x4a4ac0 / 0x4a6790 move it only to a different object
+    if (cine().engine_object != objects::kNoObjectId) {
         // The off call's gate (not dying): a gone or dying object only has its loop stopped, without the ambient one-shot.
-        const render::SnapshotObject* o = drawn_object(cine_.engine_object, nullptr);
+        const render::SnapshotObject* o = drawn_object(cine().engine_object, nullptr);
         const bool live = o && (o->flags & (render::kSnapDying | render::kSnapDeathClone)) == 0;
-        (void)audio_.cinematic_engine_loop(data_.types, cine_.engine_type, static_cast<uint64_t>(cine_.engine_object),
+        (void)audio_.cinematic_engine_loop(data_.types, cine().engine_type, static_cast<uint64_t>(cine().engine_object),
                                            live ? o->position : alamo::Vec3{}, false, live);
     }
-    cine_.engine_object = objects::kNoObjectId;
-    cine_.engine_type = objects::kNone;
+    cine().engine_object = objects::kNoObjectId;
+    cine().engine_type = objects::kNone;
     if (id == objects::kNoObjectId) return;
     const render::SnapshotObject* o = drawn_object(id, nullptr);
     if (!o || (o->flags & (render::kSnapDying | render::kSnapDeathClone)) != 0) return;  // not dying (+0x3a0 & 2)
-    cine_.engine_object = id;
-    cine_.engine_type = o->type;
+    cine().engine_object = id;
+    cine().engine_type = o->type;
     std::printf("cinematic: starting cinematic engine loop on object %u\n", static_cast<unsigned>(id));
     (void)audio_.cinematic_engine_loop(data_.types, o->type, static_cast<uint64_t>(id), o->position, true);
 }
@@ -575,17 +562,17 @@ void App::engine_loop_to(objects::ObjectId id) {
 void App::battle_cam_input(ui::InputFrame& raw) {
     const ui::KeySet down = raw.keys_down;
     for (uint32_t k = 0; k < 256; ++k)
-        if (cine_.cam_swallowed.test(k)) {
+        if (camera_.cam_swallowed.test(k)) {
             if (down.test(k)) {
                 raw.keys_down.set(k, false);
                 raw.keys_pressed.set(k, false);
             } else {
-                cine_.cam_swallowed.set(k, false);
+                camera_.cam_swallowed.set(k, false);
             }
         }
-    const ui::KeySet prev = cine_.cam_prev_down;
-    cine_.cam_prev_down = down;
-    if (screen() != Screen::Battle || !session_ || !bview_.active() || !battle() || ui_.gui.has_focus() || cine_.shot.active() ||
+    const ui::KeySet prev = camera_.cam_prev_down;
+    camera_.cam_prev_down = down;
+    if (screen() != Screen::Battle || !session_ || !bview_.active() || !battle() || ui_.gui.has_focus() || cine().shot.active() ||
         session_ui_.panels.rename.active())  // the rename prompt takes the keyboard
         return;
     const BattleCamGates g = battle_cam_gates();
@@ -597,9 +584,9 @@ void App::battle_cam_input(ui::InputFrame& raw) {
     const ui::HotkeyBinding focus_b = ui_.hotkeys.binding(ui::hk::kCameraFocusSelection);
     const bool focus_matched = focus_b.key >= 0 && raw.keys_pressed.test(static_cast<uint32_t>(focus_b.key)) &&
                                slot(static_cast<uint32_t>(focus_b.key)) == ui::hk::kCameraFocusSelection;
-    if (session_ui_.battle.space_focus_latch.on_focus_press(bview_.camera().tactical360(), cine_.cam.active(),
+    if (cine().space_focus_latch.on_focus_press(bview_.camera().tactical360(), cine().cam.active(),
                                           focus_matched ? focus_b.key : -1)) {
-        session_ui_.battle.focus_selection_requested = true;
+        cine().focus_selection_requested = true;
         raw.keys_pressed.set(static_cast<uint32_t>(focus_b.key), false);
     }
     for (uint32_t k = 0; k < 256; ++k) {
@@ -611,10 +598,10 @@ void App::battle_cam_input(ui::InputFrame& raw) {
         else if (s == ui::hk::kCameraTether) key = BattleCam::Key::Tether;
         else if (k == ui::vk::kEscape) key = BattleCam::Key::Escape;
         else if (k == ui::vk::kControl || k == 0xA2u || k == 0xA3u) key = BattleCam::Key::Control;  // VK_(L/R)CONTROL
-        if (cine_.cam.key_down(key, g, p)) {
+        if (cine().cam.key_down(key, g, p)) {
             raw.keys_pressed.set(k, false);
             if (!modifier_key(k)) {  // a held modifier stays down: the next keys keep their Ctrl / Shift / Alt
-                cine_.cam_swallowed.set(k);
+                camera_.cam_swallowed.set(k);
                 raw.keys_down.set(k, false);
             }
         }
@@ -622,18 +609,18 @@ void App::battle_cam_input(ui::InputFrame& raw) {
     }
     for (uint32_t k = 0; k < 256; ++k)
         if (prev.test(k) && !down.test(k)) {
-            if (session_ui_.battle.space_focus_latch.swallow_key_up(static_cast<int32_t>(k))) {
+            if (cine().space_focus_latch.swallow_key_up(static_cast<int32_t>(k))) {
                 continue;  // swallowed from MovieMode after CameraFocusSelection press on the same key
             }
             if (slot(k) == ui::hk::kMovieMode) {
-                (void)cine_.cam.movie_key_up(g, p);
+                (void)cine().cam.movie_key_up(g, p);
                 battle_cam_sync();
             }
         }
-    if (!cine_.cam.active()) return;
+    if (!cine().cam.active()) return;
     // The mouse belongs to the controller while it runs: buttons and the wheel never reach the HUD or the world.
     const bool button = raw.buttons_pressed != 0 || raw.buttons_released != 0;
-    cine_.cam.mouse(raw.mouse_x, raw.mouse_y, raw.width, raw.height, button, raw.wheel, p);
+    cine().cam.mouse(raw.mouse_x, raw.mouse_y, raw.width, raw.height, button, raw.wheel, p);
     raw.buttons_pressed = raw.buttons_released = raw.buttons_down = 0;
     raw.wheel = 0.0f;
     battle_cam_sync();
@@ -645,22 +632,22 @@ void App::battle_cam_step() {
         cinematic_reset();
         return;
     }
-    if (const uint64_t clash = cine_.cam.shot().clash; clash != 0) {  // 0x2cbc40: the framed clash ended
+    if (const uint64_t clash = cine().cam.shot().clash; clash != 0) {  // 0x2cbc40: the framed clash ended
         const std::vector<ClashEntry> list = clash_list(*b);
         if (std::none_of(list.begin(), list.end(), [clash](const ClashEntry& e) { return e.key == clash; }))
-            cine_.cam.clash_ended(battle_cam_picks());
+            cine().cam.clash_ended(battle_cam_picks());
     }
-    if (cine_.cam.shot().bombing_run && !b->bombing_run_in_progress(local_player()))  // #563 0x4aaf00: the run ended
-        cine_.cam.bombing_run_ended(battle_cam_picks());
-    if (cine_.cam.active() && !drawn_object(static_cast<objects::ObjectId>(cine_.cam.shot().target), nullptr)) cine_.cam.stop();  // [port] the object is gone
+    if (cine().cam.shot().bombing_run && !b->bombing_run_in_progress(local_player()))  // #563 0x4aaf00: the run ended
+        cine().cam.bombing_run_ended(battle_cam_picks());
+    if (cine().cam.active() && !drawn_object(static_cast<objects::ObjectId>(cine().cam.shot().target), nullptr)) cine().cam.stop();  // [port] the object is gone
     battle_cam_sync();
-    if (!cine_.cam.active()) return;
+    if (!cine().cam.active()) return;
     // #568 0x4aaf00: a timed shot expires, freezes while the Movie Mode key or Tab is held, or chains.
-    const int32_t raw = b->frame() >= cine_.cam_start ? static_cast<int32_t>(b->frame() - cine_.cam_start) : 0;
-    const uint32_t serial = cine_.cam.serial();
-    const int32_t c = cine_.cam.tick(raw, controls_.world.key_down(ui::vk::kTab), battle_cam_picks());
+    const int32_t raw = b->frame() >= cine().cam_start ? static_cast<int32_t>(b->frame() - cine().cam_start) : 0;
+    const uint32_t serial = cine().cam.serial();
+    const int32_t c = cine().cam.tick(raw, controls_.world.key_down(ui::vk::kTab), battle_cam_picks());
     battle_cam_sync();
-    cine_.cam_clock = cine_.cam.serial() != serial ? 0 : c;
+    cine().cam_clock = cine().cam.serial() != serial ? 0 : c;
 }
 
 // #571 0x49d640 (hp != -1) [H]: B = the Attachment_Bone's world translation (Fire_Bone_A's when the type names no
@@ -699,13 +686,13 @@ bool App::hardpoint_frame(const render::SnapshotObject& o, int32_t hp, const Obj
 // the tactical camera's FOV. [port] #1606: keep a longer XML far plane in space so
 // distant hulls stay visible across the sweep (tier 1, TR menu flyby).
 bool App::battle_cam_camera(ui::CameraParams& cp) {
-    if (!cine_.cam.active()) return false;
+    if (!cine().cam.active()) return false;
     ObjectFrame f;
-    const render::SnapshotObject* o = drawn_object(static_cast<objects::ObjectId>(cine_.cam.shot().target), &f);
+    const render::SnapshotObject* o = drawn_object(static_cast<objects::ObjectId>(cine().cam.shot().target), &f);
     if (!o) return false;
-    const BattleCamShot& s = cine_.cam.shot();
+    const BattleCamShot& s = cine().cam.shot();
     const float z = shot_z_adjust(o->type);
-    const int32_t c = cine_.cam_clock;
+    const int32_t c = cine().cam_clock;
     // #570: keys with `on_second` sit on the shot's second object (the target). [port] When it is no longer drawn they
     // fall back to the framed object.
     KeyAnchors an{f, z, f, z};
@@ -718,16 +705,16 @@ bool App::battle_cam_camera(ui::CameraParams& cp) {
     an.hardpoint = f;
     if (s.hardpoint >= 0) (void)hardpoint_frame(*o, s.hardpoint, f, an.hardpoint);
     const bool flyby = bview_.space() && demo_session();
-    const float alpha = flyby ? cine_.render_alpha : 1.0f;
+    const float alpha = flyby ? cine().render_alpha : 1.0f;
     const CinematicPose keys = sample_battle_shot(s, an, c, alpha);
     ui::Vec3 keyed = keys.eye;
     // #564 (+0x315 [H]): on land, with the sticky clamp set, the eye keeps over the ground; before the smoothing.
-    if (!bview_.space() && cine_.cam.terrain_clamp() && bview_.scene()) {
+    if (!bview_.space() && cine().cam.terrain_clamp() && bview_.scene()) {
         const terrain::MapData* m = &bview_.scene()->map();
         keyed = terrain_clamped_eye(keyed, [m](float x, float y) { return m->terrain.sample_height(x, y); });
     }
     const float sample_time = c > 0 ? static_cast<float>(c - 1) + alpha : 0.0f;
-    ui::Vec3 eye = cine_.cam.smooth_eye(keyed, sample_time);
+    ui::Vec3 eye = cine().cam.smooth_eye(keyed, sample_time);
     // [port] #1466 / #1543: keep space BattleCam / main-menu flyby eye clear of live drawn combat-unit hulls so shots
     // never clip inside Star Destroyer hulls or rear engines, without letting background scenery (skydomes / auroras
     // like Space_Aurora_Brown_02, flags kSnapBackground) or non-combat props eject the camera outside the skybox.
@@ -752,8 +739,8 @@ bool App::battle_cam_camera(ui::CameraParams& cp) {
                     .combat_unit = rv.has_combat_unit(obj.id),
                 });
             }
-            eye = clear_space_battle_cam_eye(eye, hulls, 16.0f, cine_.clearance_z);
-            cine_.clearance_z = eye.z;
+            eye = clear_space_battle_cam_eye(eye, hulls, 16.0f, cine().clearance_z);
+            cine().clearance_z = eye.z;
         }
     }
     // #571 0x49bdf0: fit the zoom target. [port] #1606 tier 1: during a flyby the
@@ -762,7 +749,7 @@ bool App::battle_cam_camera(ui::CameraParams& cp) {
     const float f0 = bview_.camera().fov_deg();
     std::optional<float> radius;
     ui::Vec3 dl = keys.look - keys.eye;
-    if (const uint32_t zt = cine_.cam.fov().target(); zt != 0) {
+    if (const uint32_t zt = cine().cam.fov().target(); zt != 0) {
         ObjectFrame target;
         if (const auto* oz = drawn_object(static_cast<objects::ObjectId>(zt), &target)) {
             const ui::Vec3 e = shot_half_extents(oz->type);
@@ -770,12 +757,12 @@ bool App::battle_cam_camera(ui::CameraParams& cp) {
             if (flyby) dl = target.position - eye;
         }
     }
-    const float fov = cine_.cam.shot_fov(c, f0, radius, std::sqrt(tactical::dot(dl, dl)), alpha);
+    const float fov = cine().cam.shot_fov(c, f0, radius, std::sqrt(tactical::dot(dl, dl)), alpha);
     if (fov != f0)
         cp.fov_x = ui::tactical_fov_x(fov, static_cast<float>(targets_.width) / static_cast<float>(std::max(1u, targets_.height)));
-    const ui::Vec3 look = cine_.cam.filter_look(keys.look, c, alpha);  // #671 0x4a96d0, after the smoothing
+    const ui::Vec3 look = cine().cam.filter_look(keys.look, c, alpha);  // #671 0x4a96d0, after the smoothing
     // #572 0x49cd00 [H]: the roll keys (degrees), plus the shake's roll.
-    const CinematicPose pose = apply_shake(eye, look, cine_.cam.shot_roll(c), cine_.shake, c);
+    const CinematicPose pose = apply_shake(eye, look, cine().cam.shot_roll(c), cine().shake, c);
     cp.eye = pose.eye;
     cp.target = pose.look;
     cp.up = pose.up;
@@ -801,14 +788,14 @@ void App::camera_button() {
         cam.reset_pitch_yaw();
         return;
     }
-    cine_.cam.toggle(battle_cam_gates(), battle_cam_picks());
+    cine().cam.toggle(battle_cam_gates(), battle_cam_picks());
     battle_cam_sync();
 }
 
 // The letterbox bar overlay (0x140a28c10 [M]): two black bars, each Camera_FX_Manager_Letterbox_Height x level of the
 // screen height, over the world and under the dialogs. The level is the higher of the TSW shot's bars and the story
 // overlay's (the scripts' Letter_Box_* and a story-linked battle's start, story_ui.hpp battle_start_overlay).
-float App::letterbox_level() const { return std::max(cine_.letterbox.level(), story_.bars()); }
+float App::letterbox_level() const { return std::max(cine().letterbox.level(), story_.bars()); }
 
 bool App::story_text_on_bars() const { return game::story_text_over_letterbox(letterbox_level(), ui_.gui.has_focus()); }
 
@@ -816,7 +803,7 @@ void App::draw_letterbox(ui::HudDrawList& dl, const ui::HudCanvas& canvas, uint3
     const float level = letterbox_level();
     if (!(level > 0.0f)) return;
     const float fw = static_cast<float>(w), fh = static_cast<float>(h);
-    const float bar = std::clamp(cine_.letterbox_height, 0.0f, 0.5f) * level * fh;
+    const float bar = std::clamp(camera_.letterbox_height, 0.0f, 0.5f) * level * fh;
     if (!(bar > 0.0f)) return;
     ui::HudQuad top, bottom;
     top.min = canvas.pixel_to_canvas(0.0f, bar);
