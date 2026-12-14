@@ -522,8 +522,8 @@ public:
     // #1485 (0x2e5580 / 0x316260 [H]): i_main_reinforce shell (frame + r_RRCC / r_pop_* / r_close bones). Its alt selects
     // the row count 0..4 (reinforcement_window_ALT0..4 = min((n - 1) / 4, 4)), not the faction.
     int32_t reinforce_shell() const { return reinforce_shell_; }
-    bool reinforce_shell_shown() const { return reinforce_list_open_; }
-    int32_t reinforce_shell_alt() const { return reinforce_alt_; }
+    bool reinforce_shell_shown() const { return pad_.open; }
+    int32_t reinforce_shell_alt() const { return pad_.alt; }
     // #296: the last build found the palette's unit without an ability, or the cursor out of kPaletteReach (0x2ff5a0
     // closes it then): the host closes it.
     bool palette_closed() const { return palette_closed_; }
@@ -539,8 +539,10 @@ public:
     // closes; a closed one opens only when `allowed` (the host's gates). The next build() draws the new state.
     enum class ReinforceListToggle : uint8_t { Closed, Opened, Refused };
     ReinforceListToggle toggle_reinforce_list(bool allowed);
-    bool reinforce_list_open() const { return reinforce_list_open_; }
-    void close_reinforce_list() { reinforce_list_open_ = false; }
+    bool reinforce_list_open() const { return pad_.open; }
+    // The world pass runs before update_input clears the released pad.
+    uint32_t dragged_reinforcement() const { return pad_.dragged; }
+    void close_reinforce_list() { pad_.open = false; }
 
     void build(const TacticalHudFrame& frame, std::span<const HudUnit> units, std::span<const HudTypeInfo> types,
                const FlyTextList* flytext = nullptr);
@@ -618,7 +620,14 @@ private:
         int32_t component = -1;
         HudReinforcement entry;
     };
-    std::vector<ReinforceSlot> reinforce_slots_;
+    struct ReinforcementPad {
+        std::vector<ReinforceSlot> slots;
+        uint32_t dragged = 0;
+        int32_t alt = 0;  // #1485 row-count alt 0..4
+        bool open = false;
+    };
+    ReinforcementPad pad_;
+    void press_reinforcement(int32_t component, std::vector<HudAction>* actions);
     struct BuySlot {
         int32_t component = -1;
         HudBuildOption option;
@@ -647,8 +656,6 @@ private:
     int32_t reinforce_button_ = -1, beacon_button_ = -1, beacon_t_ = -1, camera_t_ = -1;  // ui3 t03
     int32_t reinforce_counter_ = -1, r_pop_icon_ = -1, r_pop_text_ = -1;                 // ui3 t04
     int32_t reinforce_shell_ = -1, r_close_ = -1;                                        // #1485 i_main_reinforce / r_close
-    int32_t reinforce_alt_ = 0;                                                          // #1485 row-count alt 0..4
-    bool reinforce_list_open_ = false;                                                   // #463
     int32_t planet_text_ = -1, tech_text_ = -1, pop_text_ = -1, movie_ = -1;
     int32_t pause_ = -1, pause_g_ = -1;  // [port: Gabriel] b_play_pause_t / b_play_pause
     bool paused_ = false;

@@ -145,6 +145,7 @@ TargetingResult TacticalTargeting::begin_drop(const TargetingContext& ctx, uint3
     } else if (block != commands::RejectReason::None) {
         r.cues.push_back({});
     } else {
+        drop_valid_ = false;
         picks_.begin_reinforcement(unit);
         r.cues.push_back({TargetingCue::Kind::FactionSfx, objects::kNone, "Reinforcements_Pick_Landing_Zone_SFXEvent"});  // ledger: consumes Faction.Reinforcements_Pick_Landing_Zone_SFXEvent
     }
@@ -170,6 +171,7 @@ void TacticalTargeting::toggle_aim(const TargetingContext& ctx, SpaceAim aim, bo
 
 TargetingResult TacticalTargeting::update_world(const TargetingContext& ctx, const TargetingInput& in, const TargetingQueries& q) {
     drop_blob_.reset();
+    drop_valid_ = false;
     rings_.clear();
     if (picks_.is(WorldPick::Ability)) preview_ability(ctx, in, q);
     if (picks_.strike()) return update_strike(ctx, in);
@@ -209,7 +211,11 @@ TargetingResult TacticalTargeting::update_drop(const TargetingContext& ctx, cons
         picks_.end();
         return r;
     }
-    if (in.world_blocked) return r;
+    const bool released = in.released_reserve == unit;
+    if (in.world_blocked) {
+        if (released) picks_.end();
+        return r;
+    }
     ui::Vec3 p{};
     bool have = ui::ray_plane_z(in.ray, 0.0f, p);
     if (have && in.ground_height) {
@@ -220,17 +226,22 @@ TargetingResult TacticalTargeting::update_drop(const TargetingContext& ctx, cons
         }
         p.z = gh;
     }
-    const bool valid = have && q.drop_ok && q.drop_ok(key, p.x, p.y);
-    r.placement_click = r.click_used = in.click != PickClick::None;
-    const PickResult result = picks_.click(WorldPick::Reinforcement, in.click, valid);
+    drop_valid_ = have && q.drop_ok && q.drop_ok(key, p.x, p.y);
+    const PickClick click = released && in.click == PickClick::None ? PickClick::Confirm : in.click;
+    r.placement_click = r.click_used = click != PickClick::None;
+    const PickResult result = picks_.click(WorldPick::Reinforcement, click, drop_valid_);
     if (result == PickResult::Cancelled) {
         r.cues.push_back({TargetingCue::Kind::FactionSfx, objects::kNone, "Reinforcements_Cancelled_SFXEvent"});  // ledger: consumes Faction.Reinforcements_Cancelled_SFXEvent
         return r;
     }
-    if (!have) return r;
+    if (!have && !released) return r;
     if (result == PickResult::Refused) {
         r.drop_refused = true;
         r.cues.push_back({});
+        if (released) {
+            picks_.end();
+            return r;
+        }
     }
     if (result != PickResult::Confirmed && (ctx.space || !ctx.faction || !q.drop_half_size)) return r;
     uint32_t type = objects::kNone;
@@ -250,7 +261,7 @@ TargetingResult TacticalTargeting::update_drop(const TargetingContext& ctx, cons
     blob.half_size = q.drop_half_size(type, p.x, p.y);
     if (blob.material.empty() || blob.half_size <= 0) return r;
     blob.center = {p.x, p.y, p.z};
-    tint(blob, valid ? q.good : q.bad);
+    tint(blob, drop_valid_ ? q.good : q.bad);
     drop_blob_ = std::move(blob);
     return r;
 }

@@ -249,6 +249,7 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     special_border_.assign(24, -1);
     queue_component_.assign(kTacticalQueueSlots, -1);
     reinforce_component_.clear();
+    pad_ = {};
     for (int i = 0; i < 48; ++i) {
         const auto s = static_cast<size_t>(i);
         slot_component_[s] = find_fmt(table, "s_select_%02d", i);
@@ -281,7 +282,6 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     beacon_t_ = table.find("b_beacon_t");
     camera_t_ = table.find("b_camera_t");
     reinforce_counter_ = table.find("reinforcement_counter");
-    reinforce_list_open_ = false;
     garrison_respawn_ = table.find("garrison_respawn_counter");
     sell_ = table.find("tactical_sell");
     palette_button_ = table.find("cs_ability_button");
@@ -294,7 +294,6 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     r_pop_text_ = table.find("r_pop_text");
     reinforce_shell_ = table.find("i_main_reinforce");
     r_close_ = table.find("r_close");
-    reinforce_alt_ = 0;
     for (int i = 0; i < 6; ++i) order_button_[i] = find_fmt(table, "c_button%02d", i);
     pause_ = table.find("b_play_pause_t");
     pause_g_ = table.find("b_play_pause");
@@ -510,14 +509,6 @@ HudAction tactical_buy_action(int32_t component, const std::string& name, uint32
     return HudAction(hud_act::TacticalBuy{builder, o.type_index, shift}, component, name);
 }
 
-HudAction reinforcement_group_action(int32_t component, const std::string& name, const HudReinforcement& r) {
-    return HudAction(hud_act::ReinforcementGroup{r.unit}, component, name);
-}
-
-HudAction begin_reinforcement_action(int32_t component, const std::string& name, const HudReinforcement& r) {
-    return HudAction(hud_act::BeginReinforcement{r.unit}, component, name);
-}
-
 bool TacticalHud::activate_ability(uint8_t ability_type, bool queued, std::vector<commands::EventData>& out,
                                    std::vector<HudAction>* actions) const {
     if (!table_ || ability_type == 0) return false;
@@ -547,6 +538,9 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
     auto act = [&](HudAction a) {
         if (actions) actions->push_back(std::move(a));
     };
+    // Capture the unit once. A stack can change its first reserve before mouse-up.
+    const uint32_t held_reserve = pad_.dragged;
+    if (routed.owner[static_cast<size_t>(Button::Left)] != PointerTarget::Hud) pad_.dragged = 0;
     // Radar camera (legacy docs/re/UI.md §1.7; #1054 the radar's handlers 0xa1b8a8 -> 0x2fdce0 [H]): the left press jumps
     // the camera to the pressed point (0x346850), the left release over the radar to the release point (0x346880), even
     // within one frame; while held, nothing follows the cursor until it is more than kRadarDragPixels from the press
@@ -560,6 +554,7 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
     for (const HudPointerEvent& e : routed.hud) {
         if (e.button != Button::Left) continue;
         if (e.kind == HudPointerEvent::Kind::Press) {
+            if (buttons_.pressed() == e.component) press_reinforcement(e.component, actions);
             radar_press_ = radar_ >= 0 && e.component == radar_;
             radar_drag_ = false;
             radar_press_x_ = e.x;
@@ -682,10 +677,11 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
             break;
         }
         if (handled) continue;
-        for (const ReinforceSlot& r : reinforce_slots_) {
+        for (const ReinforceSlot& r : pad_.slots) {
             if (r.component != k.component) continue;
             handled = true;
-            if (k.button == Button::Left && r.entry.available) act(begin_reinforcement_action(k.component, c.name, r.entry));
+            if (k.button == Button::Left && r.entry.available && !held_reserve)
+                act(begin_reinforcement_action(k.component, c.name, r.entry));
             if (k.button == Button::Right && !r.entry.group.empty()) act(reinforcement_group_action(k.component, c.name, r.entry));
             break;
         }
@@ -698,7 +694,7 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
             continue;
         }
         if (k.component == r_close_ && k.button == Button::Left) {  // #1485: Close button on i_main_reinforce
-            reinforce_list_open_ = false;
+            pad_.open = false;
             continue;
         }
         if (k.component == retreat_ && k.button == Button::Left) {
@@ -1005,7 +1001,7 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
         // the blip colour at alpha 100, 2 x radius world units across, turned with the blip's facing.
         if (t && !t->radar_range_icon.empty()) {
             const bool allied = u.owner >= 0 && !hostile && !(f.radar_neutral && f.radar_neutral(u.owner));
-            const float r = radar_range_radius(u, *t, allied, reinforce_list_open_);
+            const float r = radar_range_radius(u, *t, allied, pad_.open);
             const float wx = f.map_max_x - f.map_min_x, wy = f.map_max_y - f.map_min_y;
             if (r > 0.0f && wx > 0.0f && wy > 0.0f) {
                 const Vec2f sz{2.0f * r * radar_view_.size.x / wx, 2.0f * r * radar_view_.size.y / wy};
@@ -1341,60 +1337,6 @@ void TacticalHud::build_buy_buttons(const TacticalHudFrame& f) {
         hit(ci, layer, {center.x + kHitOffset.x, center.y + kHitOffset.y}, kHit);
         buy_slots_.push_back({ci, o});
         ++stats_.build_options;
-    }
-}
-
-TacticalHud::ReinforceListToggle TacticalHud::toggle_reinforce_list(bool allowed) {
-    // 0x2e5580 [H]: a shown i_main_reinforce is hidden (vf +0x78(1)); a hidden one is shown when the mode allows it.
-    if (reinforce_list_open_) {
-        reinforce_list_open_ = false;
-        return ReinforceListToggle::Closed;
-    }
-    if (!allowed) return ReinforceListToggle::Refused;
-    reinforce_list_open_ = true;
-    return ReinforceListToggle::Opened;
-}
-
-void TacticalHud::build_reinforcements(const TacticalHudFrame& f) {
-    reinforce_slots_.clear();
-    if (!f.providers.reinforcements || !reinforce_list_open_) return;  // #463: the pad is drawn only while the list is open
-    std::vector<HudReinforcement> entries;
-    f.providers.reinforcements(entries);
-    // #1485 (0x316260 [H]): reinforcement_window_ALT0..4 selects min((n - 1) / 4, 4) rows of 4.
-    reinforce_alt_ = entries.empty() ? 0 : std::min<int32_t>(static_cast<int32_t>((entries.size() - 1) / kReinforceColumns), kReinforceRows - 1);
-    for (size_t i = 0; i < entries.size() && i < reinforce_component_.size(); ++i) {
-        const int32_t ci = reinforce_component_[i];
-        if (ci < 0) continue;
-        const ComponentPlacement& p = layout_.placement(static_cast<uint32_t>(ci));
-        if (!p.placed) continue;
-        const HudReinforcement& e = entries[i];
-        ButtonRuntime& r = buttons_.state(static_cast<uint32_t>(ci));
-        r.hidden = false;
-        r.disabled = !e.available;
-        r.icon_override = e.icon;
-        r.text.clear();
-        if (e.count > 1) {  // #1483 (0x316260 [H]): a stack of the type's reserves reads L"x%d"; one shows no text
-            char buf[16];
-            std::snprintf(buf, sizeof buf, "x%u", e.count);
-            r.text = ascii32(buf);
-        }
-        const CommandBarComponent& c = (*table_)[static_cast<size_t>(ci)];
-        const Vec2f size = buttons_.draw(dl_, *atlas_, fonts_, canvas_, static_cast<uint32_t>(ci), p.center, p.size,
-                                         f.faction_alt, f.time, static_cast<int32_t>(layer_of(c, p)) - c.base_layer);
-        hit(ci, layer_of(c, p), p.size.x > 0 ? p.rect_center : p.center, size);
-        if (!e.group.empty() && fonts_) {  // #645 the group label under the pad
-            HudTextStyle st;
-            st.font = font_of(ci, 6.0f);
-            if (st.font >= 0) {
-                st.color = Rgba8{220, 220, 220, 255};
-                st.outline = true;
-                st.align = TextAlign::Center;
-                const Vec2f at = p.size.x > 0 ? p.rect_center : p.center;
-                add_text(dl_, layer_of(c, p), HudList::Text, *fonts_, canvas_, e.group, {at.x, at.y - 0.5f * size.y - 4.0f}, st);
-            }
-        }
-        reinforce_slots_.push_back({ci, e});
-        ++stats_.reinforcements;
     }
 }
 
@@ -1774,10 +1716,10 @@ void TacticalHud::apply_command_buttons(const HudCommandButtons& s) {
     const bool pop = s.pop_used >= 0 && s.pop_cap >= 0;
     if (pop) std::snprintf(n, sizeof n, "%d/%d", s.pop_used, s.pop_cap);
     // #463: the pop count sits on the reinforcement list (0x2e5580 fills r_pop_text when it opens).
-    text(r_pop_text_, pop && reinforce_list_open_, pop ? ascii32(n) : std::u32string());
-    text(r_pop_icon_, pop && reinforce_list_open_, {});
+    text(r_pop_text_, pop && pad_.open, pop ? ascii32(n) : std::u32string());
+    text(r_pop_icon_, pop && pad_.open, {});
     // #1485 (0x316260 [H]): Close button at the bottom of i_main_reinforce.
-    text(r_close_, reinforce_list_open_, reinforce_list_open_ ? text_or(text_, "TEXT_BUTTON_CLOSE") : std::u32string());
+    text(r_close_, pad_.open, pad_.open ? text_or(text_, "TEXT_BUTTON_CLOSE") : std::u32string());
 }
 
 namespace {

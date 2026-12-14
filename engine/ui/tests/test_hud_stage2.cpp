@@ -89,7 +89,7 @@ const char* kStage2Xml = R"(<?xml version="1.0"?>
   <CommandBarComponent Name="Build_01"><Type>TextButton</Type><Blank_Texture_Name>i_button_hologram.tga</Blank_Texture_Name>
     <Font_Name>EmpireAtWar-Medium</Font_Name><Font_Point_Size>7</Font_Point_Size><Text_Offset2>0 -20</Text_Offset2>
     <Tooltip_Text>TEXT_PRODUCTION_QUEUE_FULL TEXT_PRODUCTION_POP_CAP_REACHED TEXT_PRODUCTION_INSUFFICIENT_FUNDS</Tooltip_Text></CommandBarComponent>
-  <CommandBarComponent Name="r_0000"><Type>TextButton</Type><Mouse_Over_Texture_Name>i_button_unit_frame_select.tga</Mouse_Over_Texture_Name>
+  <CommandBarComponent Name="r_0000"><Type>TextButton</Type><Drag_And_Drop>True</Drag_And_Drop><Mouse_Over_Texture_Name>i_button_unit_frame_select.tga</Mouse_Over_Texture_Name>
     <Disabled_Texture_Name>i_button_reinforce_disabled.tga</Disabled_Texture_Name></CommandBarComponent>
   <CommandBarComponent Name="b_retreat"><Type>Button</Type><Blank_Texture_Name>i_button_back_new.tga</Blank_Texture_Name>
     <Icon_Alternate_Texture_Name>i_button_command_bar_retreat.tga i_button_command_bar_retreat.tga</Icon_Alternate_Texture_Name>
@@ -3022,6 +3022,31 @@ void test_tactical_stage2() {
         auto [cmds, acts] = click("r_0000", Button::Left);
         CHECK2(cmds.empty() && acts.size() == 1 && acts[0].kind() == HudAction::Kind::BeginReinforcement &&
                acts[0].as<hud_act::BeginReinforcement>()->reserve == 555);
+        // #1603: the pad owns the entire drag. The router never clicks the world on release.
+        InputRouter router;
+        RouteHooks hooks;
+        hooks.hud_hit = [&](int32_t x, int32_t y) { return hud.hit_test(x, y); };
+        InputFrame raw;
+        raw.mouse_inside = true;
+        const auto [x, y] = center_px("r_0000");
+        raw.mouse_x = x;
+        raw.mouse_y = y;
+        raw.buttons_down = button_bit(Button::Left);
+        RoutedInput ri;
+        router.route(raw, hooks, ri);
+        acts.clear();
+        hud.update_input(ri, false, false, 3.0, cmds, &acts);
+        CHECK2(hud.dragged_reinforcement() == 555);
+        CHECK2(acts.size() == 1 && acts[0].as<hud_act::BeginReinforcement>() &&
+               acts[0].as<hud_act::BeginReinforcement>()->reserve == 555);
+        raw.buttons_down = 0;
+        raw.mouse_x = 400;
+        raw.mouse_y = 300;
+        router.route(raw, hooks, ri);
+        CHECK2(ri.hover_component < 0 && ri.world.buttons_released == 0);
+        acts.clear();
+        hud.update_input(ri, false, false, 3.1, cmds, &acts);
+        CHECK2(cmds.empty() && acts.empty() && !hud.dragged_reinforcement() && hud.reinforce_list_open());
         // #645: a right click asks for the next group choice of that reserve
         auto [rc, ra] = click("r_0000", Button::Right);
         CHECK2(rc.empty() && ra.size() == 1 && ra[0].kind() == HudAction::Kind::ReinforcementGroup &&

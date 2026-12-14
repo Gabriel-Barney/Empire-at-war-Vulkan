@@ -285,6 +285,26 @@ void drop_beacon_and_aim() {
     r = update(1, PickClick::Cancel);
     CHECK(r.click_used && !t.picks().any() && cues_are(r, {faction_cue("Reinforcements_Cancelled_SFXEvent")}));
     t.begin_drop(ctx, 13);
+    auto release = at(1, 2);
+    release.released_reserve = 13;
+    for (int i = 0; i < 2; ++i) {
+        update(1, PickClick::None);
+        CHECK(t.drop_valid());
+        r = t.update_world(ctx, release, q);
+        CHECK(!t.picks().any() && r.click_used && r.placement_click && r.dropped && r.commands.size() == 1);
+        if (!r.commands.empty()) CHECK(r.commands.front().u("unit") == 13);
+        CHECK(t.update_world(ctx, release, q).commands.empty());
+        t.begin_drop(ctx, 13);
+    }
+    auto refused = at(-1, 2);
+    refused.released_reserve = 13;
+    r = t.update_world(ctx, refused, q);
+    CHECK(!t.drop_valid() && r.drop_refused && !t.picks().any() && r.commands.empty());
+    t.begin_drop(ctx, 13);
+    release.world_blocked = true;
+    r = t.update_world(ctx, release, q);
+    CHECK(!t.picks().any() && r.commands.empty());
+    t.begin_drop(ctx, 13);
     b.view.reinforce_refusals[13] = commands::RejectReason::QueueFull;
     r = update(1, PickClick::Confirm);
     CHECK(!t.picks().any() && !r.click_used && r.commands.empty() && r.cues.empty());

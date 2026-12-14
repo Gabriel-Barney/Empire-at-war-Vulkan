@@ -1155,7 +1155,10 @@ void App::update_cursor(ui::HudDrawList& dl) {
     ui::CursorContext c;
     c.movie = screen() == Screen::Movie;
     c.busy = screen() == Screen::SessionLoad;
-    c.over_ui = controls_.routed.hover_component >= 0 || ui_.gui.hit(controls_.world.mouse_x(), controls_.world.mouse_y());
+    if (screen() == Screen::Battle && session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement))
+        c.over_ui = over_tactical_ui();
+    else
+        c.over_ui = controls_.routed.hover_component >= 0 || ui_.gui.hit(controls_.world.mouse_x(), controls_.world.mouse_y());
     // #477 (0x2f5fee): POINTER_TACTICAL_SELL over the tactical_sell button.
     c.over_sell = screen() == Screen::Battle && controls_.routed.hover_component >= 0 &&
                   controls_.routed.hover_component == ui_.tactical_hud.sell_component();
@@ -1197,6 +1200,7 @@ void App::update_cursor(ui::HudDrawList& dl) {
                 c.targeting = ui::ability_pick_cursor(targeting.target_kind(), targeting.ability_type(), bview_.space(), hit_friendly);
             } else if (session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement)) {
                 c.targeting = ui::CursorContext::Targeting::Reinforcement;
+                c.target_valid = session_ui_.battle.targeting.drop_valid();
             } else if (session_ui_.battle.targeting.picks().strike()) {
                 // POINTER_BOMBING_RUN_TARGET (HUD_GAPS §9.5); #717 0x2f5c80 gives the bombardment pick the same cursor (0x21)
                 c.targeting = ui::CursorContext::Targeting::BombingRun;
