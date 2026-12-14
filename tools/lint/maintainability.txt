@@ -7,7 +7,6 @@ lines engine/apps/headless/skirmish_run.cpp 1587
 lines engine/apps/sim/src/battle_ai.cpp 3225
 lines engine/apps/sim/src/battle_catalog.cpp 1665
 lines engine/apps/sim/src/campaign_battles.cpp 2144
-lines engine/apps/sim/src/story_session.cpp 3656
 lines engine/galactic/include/alamo/galactic/campaign.hpp 1778
 lines engine/galactic/src/campaign.cpp 2816
 lines engine/galactic/src/conflicts.cpp 1890

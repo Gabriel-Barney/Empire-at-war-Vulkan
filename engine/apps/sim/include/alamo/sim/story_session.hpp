@@ -787,7 +787,7 @@ private:
     void drop_tactical_edits();  // the battle's tactical plot set goes
     void sync_gates();
     PlanetIndex reward_planet(const std::string& type_name) const;  // first row whose planet type is named so, else invalid
-    // apply_reward's handlers, one per Reward_Type name (reward_handlers() in story_session.cpp). The STY1 families
+    // apply_reward's handlers, one per Reward_Type name (reward_handlers() in story_session_rewards.cpp). The STY1 families
     // (galactic, tutorial, Underworld rules, tactical) are defined in src/story_rewards_apply.cpp; a tactical-set reward is
     // one whose Set is the attached tactical story's.
     using RewardFn = void (StorySession::*)(Set& s, const std::string& type, const std::vector<std::string>& params);
