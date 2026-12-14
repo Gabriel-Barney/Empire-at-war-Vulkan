@@ -1578,14 +1578,8 @@ void CampaignBattles::story_bridge_begin(SimHost& host, GameMode& mode) {
             if (!gm || !gm->sim() || p == kInvalidPlanet || p >= gm->sim()->planets().size()) return -1;
             return gm->sim()->corrupted(p) ? 1 : 0;
         };
-        // Prevent_AI_Usage -> the owner's AI free store. [port] Object-script sessions only.
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
-        src.prevent_ai_usage = [this, h](objects::ObjectHandle u, bool on) {
-            TacticalMode* tm = h->tactical();
-            if (!ai_ || !tm || !tm->primary().alive(u)) return lua::PreventAiResult::NoAiPlayer;
-            const objects::ObjectStore& s2 = tm->primary();
-            return ai_->prevent_ai_usage(s2.id(u), s2.owner(u), on);  // #633: queued with the AI lane on
-        };
+        ai_script_hooks(src, host);
 #else
         src.prevent_ai_usage = [](objects::ObjectHandle, bool) { return lua::PreventAiResult::NoAiPlayer; };
 #endif

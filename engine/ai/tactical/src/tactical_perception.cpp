@@ -185,8 +185,8 @@ double param_number(std::span<const Param> ps, std::string_view name, double fal
     if (present) *present = p != nullptr;
     if (!p) return fallback;
     if (p->value.kind == ParamValue::Kind::Number) return p->value.number;
-    const std::string s(p->value.kind == ParamValue::Kind::Enum && !p->value.enum_values.empty() ? p->value.enum_values[0]
-                                                                                                 : p->value.text);
+    if (p->value.kind == ParamValue::Kind::Enum) return static_cast<double>(p->value.enum_value);
+    const std::string& s = p->value.text;
     char* end = nullptr;
     const double v = std::strtod(s.c_str(), &end);
     return end != s.c_str() ? v : fallback;

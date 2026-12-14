@@ -170,5 +170,25 @@ After 300 battle ticks drop the CR90 400 units east of the MC80. Give neither sh
 
 At first visibility (tick 35) the CR90 also faces -139.961 degrees. It travels from (14433.01, 12755.05) to (6161.54, 5804.94). The two-worker and
 zero-worker runs matched at all 901 sampled ticks. The synthetic fighter test repeats the drop at
-two legal positions with a 90-degree marker and the enemy due east. A second retail drop at a
-different position remains unmeasured.
+two legal positions with a 90-degree marker and the enemy due east.
+
+In a repeat retail run on December 14, load the existing Eiattu test save on Captain.
+Set the MC80 as pathfinder above Tibrin, build two CR90s and move the fleet to Eiattu.
+Drag each from the same stack to a different point at 2560 × 1440, left (835, 710)
+and right (1730, 870) of the MC80. The tray stayed open as population rose from
+23 to 24 to 25. Both bows pointed down and left with the MC80 without move orders.
+See local `build/ab/shots/20261214-051708-*_EiattuArrival_retail.png`. Perspective
+precludes reading a precise world angle from this image.
+
+In the corresponding port run, deploy both CR90s at battle ticks 300 and 480.
+Each first became visible 35 ticks after its drop. The following log uses
+ticks relative to the first drop. Both headings matched the sweep and marker.
+The [carrier comparison](../evidence/tr-carriers-1657.md) records the roster difference.
+
+```text
+tick   CR90 1 (x, y, yaw)              CR90 2 (x, y, yaw)
+  35   7242.45  7711.42  -139.961
+ 215   5211.54  6004.94  -139.961      8342.45  7311.42  -139.961
+ 480   5211.54  6004.94  -139.961      6311.54  5604.94  -139.961
+2000   5211.54  6004.94  -139.961      6311.54  5604.94  -139.961
+```

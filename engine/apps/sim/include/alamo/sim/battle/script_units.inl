@@ -51,12 +51,12 @@
     // battle unit (movement, combat, AI control, the owner's unit lists). An object with a container / attach parent is
     // only TacticalMode::spawn'd.
     objects::ObjectHandle script_spawn(TacticalMode& mode, const objects::SpawnParams& p, bool find_space = false);
-    // Spawn_Unit of a COMPANY type (ObjectBridge::spawn_company): the company comes down like a reinforcement the
+    // Spawn_Unit of a company or space squadron (ScriptSpawn::Company) deploys like a reinforcement the
     // battle knows (deploy(): its spawn_types members as battle units, then the REMAINING_GAPS §3.4 TEAM containers), as a
     // built participant (no galactic object) of p.owner. Members at the reinforcement drop layout around p.position
     // (land_drop_layout with the side's drop yaw, each slot snapped to a passable cell of its member) [port: Spawn_Unit's
     // tactical member placement is not in docs/re]. Returns the first TEAM container, else the first member (null when the
-    // type is not a company or nothing spawned). The types join the tables first (script_add_types).
+    // type has no members or nothing spawned). The types join the tables first (script_add_types).
     objects::ObjectHandle script_spawn_company(TacticalMode& mode, const objects::SpawnParams& p);
     // Lua Despawn / Destroy_Contained_Objects of a battle VM (ObjectBridge::destroy_object): the removal step - a
     // battle unit leaves its systems with no death effects (bt_kill_silently: hangars, abilities / combat, movement, the
