@@ -559,32 +559,62 @@ std::optional<ui::GalacticOrganiserDrag> slot_source(const galactic::GalacticSim
 struct SlotRoutes {
     struct Origin {
         galactic::PathRequest path;
-        bool mobile = false;
+        std::vector<objects::ObjectHandle> units;
+        bool mobile = false, merge = false;
     };
-    std::map<uint32_t, Origin> origins;
+    std::vector<uint32_t> sources;
+    std::vector<Origin> origins;
     std::optional<galactic::PlayerView> view;
     galactic::PathScratch scratch;
     std::vector<PlanetIndex> path;
 
-    bool reachable(const galactic::GalacticSim& g, int32_t me, uint32_t id, PlanetIndex target) {
-        auto [it, added] = origins.try_emplace(id);
-        auto& request = it->second.path;
-        if (added) {
+    // Match the orders: slot-zero fleets at one planet merge before travelling. A carrier in
+    // that group can take a squadron that would have no route on its own.
+    void prepare(const galactic::GalacticSim& g, int32_t me, std::span<const uint32_t> ids) {
+        sources.assign(ids.begin(), ids.end());
+        origins.clear();
+        std::map<PlanetIndex, size_t> shared;
+        for (uint32_t id : ids) {
             const auto source = slot_source(g, me, id);
-            if (!source) return false;
-            request.source = planet_index(g, source->planet);
+            if (!source) {
+                origins.clear();
+                return;
+            }
+            const auto planet = planet_index(g, source->planet);
+            size_t i = origins.size();
+            if (source->shared_slot) i = shared.try_emplace(planet, i).first->second;
             const auto h = g.store().find(static_cast<objects::ObjectId>(id));
-            it->second.mobile = source->unit ? g.can_jump({&h, 1}) : g.can_jump(g.fleets()[g.fleet_of(h)].contents);
-            const bool hidden = g.hidden(h);
+            if (i == origins.size()) origins.emplace_back().path.source = planet;
+            else origins[i].merge = true;
+            auto& units = origins[i].units;
+            if (source->unit) units.push_back(h);
+            else {
+                const auto& contents = g.fleets()[g.fleet_of(h)].contents;
+                units.insert(units.end(), contents.begin(), contents.end());
+            }
+        }
+        for (auto& origin : origins) {
+            origin.mobile = g.can_jump(origin.units);
+            const bool hidden = std::ranges::all_of(origin.units, [&](auto h) { return g.hidden(h); });
+            auto& request = origin.path;
             request.allow_unknown_or_neutral = request.allow_enemy_owned = request.skip_danger_check = hidden;
         }
-        if (request.source == kInvalidPlanet) return false;
-        if (request.source == target) return true;
-        if (!it->second.mobile) return false;
-        if (g.story_gates().has(target, galactic::StoryGates::kRestricted)) return false;
-        if (!view) view = g.player_view(me, true);
-        request.destination = target;
-        return galactic::find_fleet_path(g.graph(), *view, request, scratch, path);
+    }
+
+    bool reachable(const galactic::GalacticSim& g, int32_t me, std::span<const uint32_t> ids, PlanetIndex target) {
+        if (!std::ranges::equal(sources, ids)) prepare(g, me, ids);
+        if (origins.empty()) return false;
+        for (auto& origin : origins) {
+            auto& request = origin.path;
+            if (request.source == kInvalidPlanet) return false;
+            if (origin.merge && g.players()[static_cast<size_t>(me)].human && !g.story_gates().fleet_combine) return false;
+            if (request.source == target) continue;
+            if (!origin.mobile || g.story_gates().has(target, galactic::StoryGates::kRestricted)) return false;
+            if (!view) view = g.player_view(me, true);
+            request.destination = target;
+            if (!galactic::find_fleet_path(g.graph(), *view, request, scratch, path)) return false;
+        }
+        return true;
     }
 };
 
@@ -603,14 +633,13 @@ void GalacticHudFeed::providers(ui::GalacticHudFrame& f, std::shared_ptr<const P
             f.slot_sources.push_back(*source);
         }
     }
-    f.providers.fleet_destination = [this, routes = SlotRoutes{}](uint32_t source, uint32_t planet) mutable {
+    f.providers.fleet_destination = [this, routes = SlotRoutes{}](std::span<const uint32_t> drag, uint32_t planet) mutable {
         if (!galaxy_) return false;
         const int32_t me = view_.local_player;
         const PlanetIndex target = galaxy_->planet_of(galaxy_->store().find(static_cast<objects::ObjectId>(planet)));
         if (target == kInvalidPlanet || me < 0 || static_cast<size_t>(me) >= galaxy_->players().size()) return false;
-        auto reachable = [&](uint32_t id) { return routes.reachable(*galaxy_, me, id, target); };
-        if (source) return reachable(source);
-        return !view_.selection.empty() && std::all_of(view_.selection.begin(), view_.selection.end(), reachable);
+        if (drag.empty()) drag = view_.selection;
+        return routes.reachable(*galaxy_, me, drag, target);
     };
     const std::vector<ui::HudTypeInfo>* types = &types_;
     // legacy docs/re/UI.md §7.5: every fleet in orbit that the local player may see, with its slot and enemy flag; the ui places them in the

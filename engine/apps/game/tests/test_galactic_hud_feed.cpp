@@ -97,7 +97,7 @@ int main() {
     for (size_t i = 0; i < 2; ++i) rules.factions[i].can_control_planets = rules.factions[i].is_playable = true;
     rules.factions[2].name = "Neutral";
     rules.factions[2].is_neutral = true;
-    rules.types.resize(5);
+    rules.types.resize(6);
     rules.types[0].kind = UnitKind::Planet;
     rules.types[0].max_space_base = 3;
     rules.types[0].ground_structure_slots = 4;
@@ -110,17 +110,21 @@ int main() {
     rules.types[4].kind = UnitKind::GroundUnit;
     rules.types[4].company_transport = 1;
     rules.types[4].always_spawn_in_orbit = true;
-    rules.special.types.resize(5);
+    rules.types[5].kind = UnitKind::Squadron;
+    rules.types[1].squadron_capacity = 1;
+    rules.special.types.resize(6);
     rules.special.types[1].ability_entry_names = {"Destroy"};
     rules.special.activated_destroy_planet = {"Destroy"};
     GalacticSetup setup;
-    for (const char* name : {"Home", "Away", "Far"}) {
+    for (const char* name : {"Home", "Away", "Far", "Beyond"}) {
         const auto row = setup.map.planets.add(name);
         setup.map.planets.flags[row] = kPlanetHasPlanetBehavior;
         setup.planet_type.push_back(0);
     }
     setup.map.planets.position[1].x = 50.0f;
     setup.map.planets.position[2].x = 500.0f;
+    setup.map.planets.position[3].x = 100.0f;
+    setup.map.max_fleet_move_distance = 60.0f;  // Beyond requires transit through hostile Away
     setup.players.resize(3);
     for (uint32_t i = 0; i < 3; ++i) setup.players[i].faction = i;
     setup.players[0].human = true;
@@ -141,7 +145,7 @@ int main() {
     spy.object = 4242;
     CHECK(sim.add_visibility_modifier(1, 0, spy, kVisMaximum, -1.0f));
 
-    std::vector<ui::HudTypeInfo> types(5);
+    std::vector<ui::HudTypeInfo> types(6);
     types[4].icon_name = "transport";
     types[1].icon_name = "ship";
     types[3].icon_name = "trooper";
@@ -159,7 +163,7 @@ int main() {
     game::GalacticHudFeed feed(data, types, text, constants);
     game::GalacticHudView view;
     view.local_player = 0;
-    std::vector<game::GalacticHudPlanet> shown(3);
+    std::vector<game::GalacticHudPlanet> shown(4);
     for (PlanetIndex i = 0; i < shown.size(); ++i) {
         shown[i].row = i;
         shown[i].id = store.id(sim.planets()[i].object);
@@ -169,7 +173,7 @@ int main() {
     ui::GalacticHudFrame frame;
     std::vector<ui::GalacticPlanetInfo> planets;
     feed.fill(&sim, shown, view, planets, frame);
-    CHECK(frame.planets.size() == 3);
+    CHECK(frame.planets.size() == 4);
     const auto& home = planets[0];
     CHECK(home.name == U"Home" && home.space_max == 3 && home.ground_max == 4);
     CHECK(home.smuggled && !home.smuggler);
@@ -188,17 +192,17 @@ int main() {
     CHECK(frame.slot_sources.size() == 1 && frame.slot_sources[0].fleet == view.selected_fleet &&
           frame.slot_sources[0].planet == planets[0].planet && !frame.slot_sources[0].unit);
     CHECK(frame.providers.fleet_destination);
-    CHECK(frame.providers.fleet_destination(0, planets[0].planet));
-    CHECK(frame.providers.fleet_destination(0, planets[1].planet));
+    CHECK(frame.providers.fleet_destination({}, planets[0].planet));
+    CHECK(frame.providers.fleet_destination({}, planets[1].planet));
     const auto stranded = static_cast<uint32_t>(store.id(sim.planets()[0].surface.front()));
-    CHECK(frame.providers.fleet_destination(stranded, planets[0].planet));
-    CHECK(!frame.providers.fleet_destination(stranded, planets[1].planet));
-    CHECK(!frame.providers.fleet_destination(0, planets[2].planet));  // disconnected
-    CHECK(!frame.providers.fleet_destination(planets[1].stacks.front().fleet, planets[1].planet));  // foreign
+    CHECK(frame.providers.fleet_destination({&stranded, 1}, planets[0].planet));
+    CHECK(!frame.providers.fleet_destination({&stranded, 1}, planets[1].planet));
+    CHECK(!frame.providers.fleet_destination({}, planets[2].planet));  // disconnected
+    CHECK(!frame.providers.fleet_destination({&planets[1].stacks.front().fleet, 1}, planets[1].planet));  // foreign
     StoryGates gates;
     gates.set(1, StoryGates::kRestricted, true);
     sim.set_story_gates(gates);
-    CHECK(!frame.providers.fleet_destination(0, planets[1].planet));
+    CHECK(!frame.providers.fleet_destination({}, planets[1].planet));
     sim.set_story_gates({});
     view.selected_planet = planets[0].planet;
     view.zoomed = true;
@@ -232,6 +236,40 @@ int main() {
     feed.fill(&sim, shown, view, planets, frame);
     CHECK(frame.slot_sources.size() == 1 && frame.slot_sources.front().unit == unit &&
           frame.slot_sources.front().fleet == static_cast<uint32_t>(store.id(sim.fleets()[sim.fleet_containing(preview.front())].object)));
+    // #1614: a stranded squadron can travel with the carrier in the same map button.
+    const auto fighter = sim.spawn_unit(0, 0, 5);
+    CHECK(fighter);
+    sim.set_galactic_stealth(fighter, true);
+    feed.reset();
+    feed.fill(&sim, shown, view, planets, frame);
+    const auto& button = planets[0].stacks.front();
+    CHECK(button.merged_fleets.size() == 2);
+    const uint32_t squadron = button.merged_fleets.back();
+    const uint32_t carrier = button.fleet;
+    view.selection = {squadron};
+    view.selected_fleet = squadron;
+    feed.fill(&sim, shown, view, planets, frame);
+    CHECK(!frame.providers.fleet_destination({}, planets[1].planet));
+    const uint32_t drag[]{squadron, carrier};
+    CHECK(frame.providers.fleet_destination(drag, planets[1].planet));
+    CHECK(!frame.providers.fleet_destination({}, planets[1].planet));
+    view.selection.push_back(carrier);
+    feed.fill(&sim, shown, view, planets, frame);
+    CHECK(frame.providers.fleet_destination({}, planets[1].planet));
+    CHECK(!frame.providers.fleet_destination({}, planets[2].planet));
+    // Changing the lead of a mixed-stealth group preserves the same transit options.
+    const uint32_t reversed[]{carrier, squadron};
+    const bool through_away = frame.providers.fleet_destination({}, planets[3].planet);
+    CHECK(frame.providers.fleet_destination(reversed, planets[3].planet) == through_away);
+    gates = {};
+    gates.fleet_combine = false;
+    sim.set_story_gates(gates);
+    CHECK(!frame.providers.fleet_destination({}, planets[1].planet));
+    CHECK(!frame.providers.fleet_destination(reversed, planets[1].planet));
+    sim.set_story_gates({});
+    view.selection.push_back(stranded);
+    feed.fill(&sim, shown, view, planets, frame);
+    CHECK(!frame.providers.fleet_destination({}, planets[1].planet));
     view.selection.clear();
     view.selected_fleet = 0;
     feed.fill(&sim, shown, view, planets, frame);

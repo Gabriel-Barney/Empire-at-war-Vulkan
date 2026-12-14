@@ -449,6 +449,12 @@ uint32_t GalacticHud::filter_bits() const {
     return bits;
 }
 
+static std::vector<uint32_t> stack_ids(uint32_t lead, std::span<const uint32_t> others) {
+    std::vector<uint32_t> ids{lead};
+    ids.insert(ids.end(), others.begin(), others.end());
+    return ids;
+}
+
 void GalacticHud::build_labels(const GalacticHudFrame& f) {
     const float a = planet_label_alpha(f.zoom_state, f.zoom);
     const auto alpha = static_cast<uint8_t>(std::clamp(std::lround(a), 0L, 255L));
@@ -456,6 +462,8 @@ void GalacticHud::build_labels(const GalacticHudFrame& f) {
     auto comp = [&](int32_t i) -> const CommandBarComponent* { return i >= 0 ? &(*table_)[static_cast<size_t>(i)] : nullptr; };
     auto up = [](Vec2f o) { return o; };  // [port] label offsets are +Y up
     const Vec2f cursor = canvas_.pixel_to_canvas(f.cursor_px.x + 0.5f, f.cursor_px.y + 0.5f);
+    std::vector<uint32_t> dragged;
+    if (drag_.active) dragged = stack_ids(drag_.unit ? drag_.unit : drag_.fleet, drag_.merged_fleets);
     for (size_t pi = 0; pi < f.planets.size(); ++pi) {
         const GalacticPlanetInfo& p = f.planets[pi];
         if (!p.visible) continue;
@@ -508,9 +516,8 @@ void GalacticHud::build_labels(const GalacticHudFrame& f) {
                 ++stats_.garrison_icons;
             }
         }
-        const uint32_t source = drag_.active ? (drag_.unit ? drag_.unit : drag_.fleet) : 0;
         const auto& reachable = f.providers.fleet_destination;
-        build_planet_stacks(p, at, alpha, cursor, slots_shown_ && (!reachable || reachable(source, p.planet)));
+        build_planet_stacks(p, at, alpha, cursor, slots_shown_ && (!reachable || reachable(dragged, p.planet)));
         const uint32_t filters = filter_bits();
         const bool f_credit = (filters & kFilterCredit) != 0, f_level = (filters & kFilterBaseLevel) != 0,
                    f_weather = (filters & kFilterAbilityWeather) != 0;
@@ -1226,13 +1233,6 @@ bool galactic_slot_drop(const GalacticOrganiserDrag& d, const GalacticDropTarget
     return true;
 }
 
-bool GalacticHud::slot_drop(const StackHit& sh, std::vector<commands::EventData>* out) {
-    GalacticDropTarget t{GalacticDropTarget::Kind::Slot, sh.fleet, sh.enemy};
-    t.planet = sh.planet;
-    t.slot = sh.slot;
-    return galactic_slot_drop({drag_.fleet_index >= 0, drag_.fleet, drag_.unit, drag_.planet}, t, selected_id_, out);
-}
-
 bool galactic_orbit_local(int32_t me, int32_t orbit_controller, bool foreign_fleet_visible) {
     return me >= 0 && !foreign_fleet_visible && orbit_controller == me;
 }
@@ -1603,13 +1603,13 @@ bool GalacticHud::drop(std::vector<commands::EventData>* out, std::vector<HudAct
     if (over && over->fleet_index >= 0) {  // onto a fleet pad
         if (over->lead_pad) return lead_drop(over->component, out);  // #515
         // an empty pane k: a new fleet in slot k (legacy docs/re/UI.md §7.2, §7.3)
-        if (!over->foreign && over->empty && over->fleet == 0) return selected_id_ != 0 && slot_drop(pane_hit(*over), out);
+        if (!over->foreign && over->empty && over->fleet == 0) return selected_id_ != 0 && galactic_slot_drop(source, pane_hit(*over).target(), selected_id_, out);
         return galactic_organiser_drop(source, Target{Target::Kind::Fleet, over->fleet, over->foreign}, selected_id_, out);
     }
     if (over) return galactic_organiser_drop(source, Target{Target::Kind::LandForces}, selected_id_, out);  // the land forces
     if (drag_.over_component >= 0 && drag_.over_component == planet_fleet_) {  // onto a fleet slot
         const StackHit* sh = stack_at(planet_fleet_, drag_.cursor_px.x, drag_.cursor_px.y);
-        return sh && sh->destination && slot_drop(*sh, out);
+        return sh && sh->destination && galactic_slot_drop(source, sh->target(), selected_id_, out);
     }
     if (drag_.over_component >= 0 && drag_.over_component == special_) {  // #455: onto a g_special_ability row
         if (drag_.fleet_index != kMapFleetIndex) return false;
@@ -2312,9 +2312,7 @@ void GalacticHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
         if (k.component >= 0 && (k.component == planet_fleet_ || k.component == planet_land_)) {
             const StackHit* sh = stack_at(k.component, static_cast<float>(k.x), static_cast<float>(k.y));
             if (sh && sh->destination && k.component == planet_fleet_ && k.button == slot_order_button_ && !slot_sources_.empty()) {
-                GalacticDropTarget target{GalacticDropTarget::Kind::Slot, sh->fleet, sh->enemy};
-                target.planet = sh->planet;
-                target.slot = sh->slot;
+                const auto target = sh->target();
                 for (const auto& source : slot_sources_) {
                     if (source.shared_slot) {
                         if (target.planet == source.planet && target.slot == 0) continue;
@@ -2330,8 +2328,7 @@ void GalacticHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
                 continue;
             }
             if (sh && sh->fleet != 0 && k.button == Button::Left) {  // [inferred] an empty slot oval: no click action
-                std::vector<uint32_t> ids{sh->fleet};  // #1477: a slot-0 button selects every fleet it stands for
-                ids.insert(ids.end(), sh->merged_fleets.begin(), sh->merged_fleets.end());
+                auto ids = stack_ids(sh->fleet, sh->merged_fleets);
                 act(HudAction(hud_act::GalacticSelect{std::move(ids), k.button, k.shift, k.ctrl}, k.component,
                               (*table_)[static_cast<size_t>(k.component)].name));
             }
