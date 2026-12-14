@@ -2,6 +2,18 @@
 
 This index preserves the source reading and confidence for the field ledger. Source identifiers refer to the original technical readings. They are provenance labels.
 
+## Reader checks for #1709
+
+[The 25 reader checks](XML_READER_SITES.md) trace the base of each candidate load. The original
+sources below remain the record for the 21 confirmed rows, including the emitter collision for
+`GameObjectType.Size_Value`. Four tags have direct retail reads and return to the open ledger.
+
+| Field | Read | Previous source |
+|---|---|---|
+| `GameObjectType.SpaceAutoResolveHitRate` | Planet structure selection | legacy MCX4_T09_RE_ANSWERS Q4 |
+| `Faction.Space_Retreat_Off_Map_Dest_Pos` | Retreat coordinator initialization | legacy TRU1_C_RE §2.1 |
+| `GameConstants.Battle_Pending_Message_Font` and `GameConstants.Battle_Pending_Message_Font_Size` | Mode manager font creation | legacy MCX4_T14_RE_ANSWERS, pending font family |
+
 ## Fields without a known retail reader
 
 The classifier covers the owner and field together. H and M preserve high and medium confidence from the original reading.
@@ -28,7 +40,7 @@ The classifier covers the owner and field together. H and M preserve high and me
 | `Spawn_Ability.Self_Destruct_Radius` | legacy docs/re/MCX4_RE_ANSWERS_TACTICAL.md §14 [H: only the load check reads it] |
 | `GameObjectType.Air_Vehicle_Turret_Target`, `GameObjectType.Ground_Infantry_Turret_Target`, `GameObjectType.Ground_Vehicle_Turret_Target`, `GameObjectType.Required_Timeline`, `GameObjectType.Size_Value`, `GameObjectType.Turret_Targets_Air_Vehicles`, `GameObjectType.Turret_Targets_Anything_Else`, `GameObjectType.Turret_Targets_Ground_Infantry`, `GameObjectType.Turret_Targets_Ground_Vehicles` | legacy docs/re/MCX4_RE_ANSWERS_TACTICAL.md §8 [H] |
 | `GameConstants.AutomaticAutoResolve` | legacy docs/re/MCX4_T09_RE_ANSWERS.md Q3 AutomaticAutoResolve [H] |
-| `GameObjectType.SpaceAutoResolveHitRate`, `GameObjectType.SpaceAutoResolveStunRate` | legacy docs/re/MCX4_T09_RE_ANSWERS.md Q4 [M: written, never read] |
+| `GameObjectType.SpaceAutoResolveStunRate` | legacy docs/re/MCX4_T09_RE_ANSWERS.md Q4 [M: written, never read] |
 | `GameObjectType.Is_Escort` | legacy docs/re/MCX4_T10_RE_ANSWERS.md §1 Round 3 [H: no caller of the getters] |
 | `Attack_Action.Attack_Accuracy_Modifier` | legacy docs/re/MCX4_T10_RE_ANSWERS.md §11 [H] |
 | `Arc_Sweep_Attack_Ability.Aggressiveness`, `Arc_Sweep_Attack_Ability.Focus` | legacy docs/re/MCX4_T10_RE_ANSWERS.md §14 Round 3 [M] |
@@ -54,7 +66,7 @@ The classifier covers the owner and field together. H and M preserve high and me
 | `GameObjectType.SFXEvent_Deploy`, `GameObjectType.SFXEvent_Undeploy`, `GameObjectType.SFXEvent_Move_Opposite` | #50 t02 decompile sweep: only the type constructor 0x367250, destructor 0x36a070 and copy 0x36c000 touch +0x1000 / +0x1010 / +0x1020 [H] |
 | `GameObjectType.SFXEvent_Unit_Under_Attack` | #50 t01 decompile sweep: only the type constructor 0x367250, destructor 0x36a070 and copy 0x36c000 touch +0x1220 [H] |
 | `Faction.Carrier_Icon_Name`, `Faction.Corvette_Icon_Name`, `Faction.Fleet_Icon_Name`, `Faction.Frigate_Icon_Name`, `Faction.Ground_Base_Icon_Name`, `Faction.Ground_Transport_Icon_Name`, `Faction.Planet_Icon_Offset`, `Faction.Planet_Icon_Scale`, `Faction.Ship_Icon_Name`, `Faction.Squadron_Icon_Name`, `Faction.Star_Base_Icon_Name`, `Faction.Text_Nickname_ID`, `Faction.Vehicle_Icon_Name` | legacy docs/re/MCX4_T14_RE_ANSWERS.md Faction.Fleet_Icon_Name family [M] |
-| `GameConstants.Battle_Pending_Message_Font`, `GameConstants.Battle_Pending_Message_Font_Size`, `GameConstants.Battle_Pending_Message_Pos_X`, `GameConstants.Battle_Pending_Message_Pos_Y` | legacy docs/re/MCX4_T14_RE_ANSWERS.md GameConstants.Battle_Pending_Message_Font family [H] |
+| `GameConstants.Battle_Pending_Message_Pos_X`, `GameConstants.Battle_Pending_Message_Pos_Y` | legacy docs/re/MCX4_T14_RE_ANSWERS.md GameConstants.Battle_Pending_Message_Font family [H] |
 | `GameConstants.CB_Flash_Duration` | legacy docs/re/MCX4_T14_RE_ANSWERS.md GameConstants.CB_Flash_Count [H] |
 | `GameConstants.GUI_Hilite_Level` | legacy docs/re/MCX4_T14_RE_ANSWERS.md GameConstants.GUI_Cycle_Speed family [M: read, no effect] |
 | `GameConstants.Galactic_Zoom_In_Station_Offset` | legacy docs/re/MCX4_T14_RE_ANSWERS.md GameConstants.Galactic_Zoom_In_Station_Rotation [H] |
@@ -80,7 +92,6 @@ The classifier covers the owner and field together. H and M preserve high and me
 | `GameConstants.Health_Bar_Scale`, `GameConstants.Land_Health_Bar_Scale`, `GameConstants.Min_Health_Bar_Scale` | legacy docs/re/STRATEGIC_GAPS.md §7.2 [H] |
 | `GameObjectType.Destroyed_Space_Tactical_Map` | legacy docs/re/TACTICAL_GAPS.md §4.10 [M: ctor / dtor / copy only] |
 | `Faction.SFXEvent_HUD_Base_Shield_Penetrated`, `Faction.SFXEvent_HUD_Enemy_Base_Shield_Penetrated` | legacy docs/re/TRU1_A_RE_ANSWERS.md Penetration SFX [M: byte scan] |
-| `Faction.Space_Retreat_Off_Map_Dest_Pos` | legacy docs/re/TRU1_C_RE.md §2.1 [H] |
 
 ## Other documented fields
 
