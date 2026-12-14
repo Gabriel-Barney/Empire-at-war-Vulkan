@@ -11,8 +11,15 @@ add_library(alamo_tactical_combat STATIC
   src/formulas.cpp
   src/tables.cpp
   src/combat_system.cpp
-  src/combat_system_part2.cpp  # split by position, shared code in combat_system_internal.hpp
-  src/combat_system_part3.cpp
+  src/combat_system_aim.cpp
+  src/combat_system_targeting.cpp
+  src/combat_system_weapons.cpp
+  src/combat_system_hits.cpp
+  src/combat_system_damage.cpp
+  src/combat_system_projectiles.cpp
+  src/combat_system_tick.cpp
+  src/combat_system_accessors.cpp
+  src/combat_system_hash.cpp
   src/weather.cpp  # L1 systems
   src/combat_save.cpp  # N1 stage 2: CombatSystem / ModifierSet / WeatherSystem write + read
   src/rocket.cpp  # ROCKET / MPTL_ROCKET spline flight

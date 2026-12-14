@@ -417,7 +417,7 @@ class _BehaviourTests(_RunsMain, unittest.TestCase):
 
     def test_checked_in_list_parses_and_covers_simulation_modules(self):
         patterns = load_simulation_patterns()
-        self.assertTrue(simulation_paths(["engine/tactical/combat/src/combat_system_part2.cpp"], patterns))
+        self.assertTrue(simulation_paths(["engine/tactical/combat/src/combat_system_damage.cpp"], patterns))
         self.assertTrue(simulation_paths(["engine/core/src/sim_crc.cpp"], patterns))
         self.assertTrue(simulation_paths(["engine/apps/game/rules/skirmish_rules.cpp",
                                           "engine/core/include/alamo/core/save_file.hpp"], patterns))

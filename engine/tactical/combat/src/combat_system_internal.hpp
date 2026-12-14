@@ -1,5 +1,4 @@
 #pragma once
-// Shared includes, helpers and types of combat_system.cpp (bo3 t03 split); its member definitions are in combat_system.cpp and combat_system_partN.cpp.
 #include "alamo/tactical/combat/combat_system.hpp"
 
 #include <algorithm>
@@ -14,7 +13,7 @@
 
 namespace alamo::tactical::combat {
 
-namespace bo3split {
+namespace combat_detail {
 
 inline constexpr uint32_t kUnitRemoved = 1u << 31;  // internal: host removal (no death event)
 inline constexpr float kRadToDeg = 57.295779513082320876f;
@@ -29,6 +28,7 @@ Vec3 normalize(Vec3 v);
 float wrap_deg(float a);
 float abs_f(float v);
 
-}  // namespace
-using namespace bo3split;
+}  // namespace combat_detail
+using namespace combat_detail;
+
 }  // namespace alamo::tactical::combat
