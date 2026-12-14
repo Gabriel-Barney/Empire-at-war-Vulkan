@@ -37,6 +37,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -690,6 +691,7 @@ public:
     ModelStreamer& operator=(const ModelStreamer&) = delete;
 
     enum class State : int { Loading = 0, Uploading = 1, Ready = 2, Failed = 3 };
+    // Frame thread. Share in-flight and resident models by asset path. A failed GPU upload can be retried.
     uint32_t request(std::string model_name);
     void update();  // frame thread, after record_acquires
     // Blocking (frame thread, scripted runs): waits for every load job, finishes the uploads of the models still
@@ -719,6 +721,7 @@ private:
     jobs::JobSystem& js_;
     std::unique_ptr<jobs::JobCounter> counter_;
     std::deque<std::unique_ptr<Entry>> entries_;
+    std::unordered_map<std::string, uint32_t> handles_;
 };
 
 // Points VK_LAYER_PATH at the project's validation layers (toolchain/vvl) when it is unset. Returns true ("strict":

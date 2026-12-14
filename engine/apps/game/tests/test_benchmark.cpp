@@ -725,6 +725,23 @@ void test_demo_driver() {
     CHECK(stalled.attract.starts() == 2);
     CHECK(stalled.background_alpha(14.1, 64) == 0.0);
 
+    // A failed map never reaches frame four. Both the opening and the
+    // timed switch must expose the controls and keep the next deadline.
+    PresentationDriver failed;
+    failed.attract.set_config(driver.attract.config());
+    CHECK(failed.open_menu(0.0, false, false) == Request::Start);
+    failed.clear_fades();
+    CHECK(failed.fade_alpha(0.1, true, 0) == 0.0);
+    CHECK(failed.step(9.0, 0, 0, false, Dialogs::MainMenu) == Request::None);
+    CHECK(failed.background_alpha(9.5, 0) == 1.0);
+    CHECK(failed.step(9.6, 0, 0, false, Dialogs::MainMenu) == Request::Next);
+    failed.clear_fades();
+    CHECK(failed.background_alpha(9.7, 0) == 0.0);
+    CHECK(failed.step(12.0, 0, 0, false, Dialogs::MainMenu) == Request::None);
+    CHECK(failed.background_alpha(12.5, 0) == 1.0);
+    CHECK(failed.step(12.6, 0, 0, false, Dialogs::MainMenu) == Request::Next);
+    CHECK(failed.attract.map() == "one" && failed.attract.starts() == 3);
+
     PresentationDriver interrupted;
     interrupted.attract.set_config(driver.attract.config());
     CHECK(interrupted.open_menu(0.0, false, false) == Request::Start);

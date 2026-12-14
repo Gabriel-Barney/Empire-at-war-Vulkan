@@ -96,6 +96,7 @@ public:
 
     bool upload_model(std::shared_ptr<const assets::ModelAsset> model, const TextureSource& textures, GpuModel& out,
                       jobs::JobSystem* js = nullptr, std::string* error = nullptr);
+    void retry_texture_slots(GpuModel& m);
     bool make_resident(GpuModel& m);
     // Blocking: waits for `m`'s buffer / texture uploads and records their acquires on the graphics queue
     // (Uploader::finish), so the next make_resident(m) succeeds. False when an upload failed.
