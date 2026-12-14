@@ -57,23 +57,45 @@ struct CinematicView {
     uint32_t glory_frame = 0;
     bool glory_any = false;
     static constexpr double kEntrySeconds = 5.5;
+    static constexpr double kArrivalSeconds = 5.0;
     double entry_left = 0.0;
     objects::ObjectId entry_ship = objects::kNoObjectId;
     std::optional<ui::Vec3> entry_position;
     SpaceFocusLatch space_focus_latch;
     bool focus_selection_requested = false;
 
+    double entry_duration() const { return entry_ship == objects::kNoObjectId ? kEntrySeconds : kArrivalSeconds; }
+
+    void begin_entry(ui::TacticalCameraController& camera, objects::ObjectId ship) {
+        entry_ship = ship;
+        entry_left = entry_duration();
+        entry_position.reset();
+        // #1611: the attacking fleet hands off at the outer normal zoom, including when skipped.
+        if (ship != objects::kNoObjectId) camera.set_distance(camera.constants().distance_max);
+        letterbox.slide_in();
+    }
+
     bool apply_entry(ui::CameraParams& cp, const ui::Vec3* arrival = nullptr) {
         if (entry_left <= 0.0) return false;
-        const float f = static_cast<float>(std::clamp(entry_left / kEntrySeconds, 0.0, 1.0));
-        const float ease = f * f * (3.0f - 2.0f * f);
-        // #1611: the Eiattu opening pulls back from a low view. The first full view
-        // of the cruiser is about twice its width at handoff. Follow the incoming hull
-        // partway so it enters the shot before it reaches its tactical position.
+        const auto ease_out = [](double remaining) {
+            const float f = static_cast<float>(std::clamp(remaining, 0.0, 1.0));
+            return f * f * (3.0f - 2.0f * f);
+        };
+        const float ease = ease_out(entry_left / entry_duration());
         if (arrival) entry_position = *arrival;  // fade from the last sample if the hull disappears
-        if (entry_position) cp.target = cp.target + (*entry_position - cp.target) * (0.75f * ease);
-        cp.distance *= 1.0f - 0.5f * ease;
-        cp.orbit_pitch *= 1.0f - 0.8f * ease;
+        if (entry_position) cp.target = cp.target + (*entry_position - cp.target) * (0.9f * ease);
+        if (entry_ship != objects::kNoObjectId) {
+            // #1611: the hull passes below the frame before the horizon rises.
+            // The close pass lasts about 1.5 s. The pitch settles before the pullback.
+            const float close = ease_out(entry_left / 3.5);
+            const float low = ease_out((entry_left - 2.0) / 2.25);
+            cp.distance *= 1.0f - 0.7f * close;
+            cp.orbit_pitch *= 1.0f - low;
+            cp.target.z += 0.45f * cp.distance * close;
+        } else {
+            cp.distance *= 1.0f - 0.5f * ease;
+            cp.orbit_pitch *= 1.0f - 0.8f * ease;
+        }
         // The listener and explicit look-at path use the eye rather than the orbit.
         const float xy = cp.distance * std::cos(cp.orbit_pitch);
         cp.eye = {cp.target.x + xy * std::cos(cp.orbit_yaw), cp.target.y + xy * std::sin(cp.orbit_yaw),

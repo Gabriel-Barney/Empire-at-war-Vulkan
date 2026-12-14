@@ -245,34 +245,63 @@ void test_space_entry() {
     };
     start.eye = eye(start);
     CinematicView view;
-    view.entry_left = CinematicView::kEntrySeconds;
+    auto space = alamo::ui::space_mode_defaults();
+    space.distance_default = 1000;
+    space.distance_max = 2900;
+    alamo::ui::TacticalCameraController camera(space);
+    view.begin_entry(camera, alamo::objects::kNoObjectId);
+    CHECK(near(camera.distance(), 1000));
+    view.begin_entry(camera, 42);
+    CHECK(view.entry_left == 5.0 && view.entry_ship == 42);
+    CHECK(near(camera.distance(), 2900) && near(camera.target_distance(), 2900));
+    auto arrival = camera.params(16.0f / 9.0f);
+    const V3 origin = arrival.target;
+    view.entry_left = 4.0;
+    CHECK(view.apply_entry(arrival, &origin));
+    CHECK(arrival.distance < camera.distance() / 3 && arrival.target.z > origin.z);
+    CHECK(arrival.orbit_pitch < camera.params(16.0f / 9.0f).orbit_pitch / 4);
+    auto rising = camera.params(16.0f / 9.0f);
+    view.entry_left = 2.5;
+    CHECK(view.apply_entry(rising, &origin));
+    CHECK(rising.distance > arrival.distance && rising.orbit_pitch > arrival.orbit_pitch);
+    CHECK(near(rising.eye, eye(rising)));
+    const V3 arriving{1050, 70, 20};
+    auto tracked = start;
+    view.entry_left = CinematicView::kArrivalSeconds;
+    CHECK(view.apply_entry(tracked, &arriving) && near(tracked.target.x, 950));
+    view.entry_left = CinematicView::kArrivalSeconds / 2;
+    auto mid = start;
+    CHECK(view.apply_entry(mid, &arriving));
+    CHECK(near(mid.target.x, 500) && near(mid.eye, eye(mid)));
+    auto lost = start;
+    CHECK(view.apply_entry(lost) && near(lost.target, mid.target) && near(lost.eye, mid.eye));
+    view.begin_entry(camera, alamo::objects::kNoObjectId);
+    CHECK(!view.entry_position && view.entry_left == 5.5);
     auto first = start;
     CHECK(view.apply_entry(first));
     CHECK(near(first.distance, 1500) && near(first.orbit_pitch, 0.13f));
     CHECK(near(first.eye, eye(first)));
-    const V3 arriving{1050, 70, 20};
-    auto tracked = start;
-    CHECK(view.apply_entry(tracked, &arriving) && near(tracked.target.x, 800));
     view.entry_left = CinematicView::kEntrySeconds / 2;
-    auto mid = start;
-    CHECK(view.apply_entry(mid, &arriving));
+    mid = start;
+    CHECK(view.apply_entry(mid));
     CHECK(near(mid.distance, 2250) && near(mid.orbit_pitch, 0.39f));
-    CHECK(near(mid.target.x, 425) && near(mid.eye, eye(mid)));
-    auto lost = start;
-    CHECK(view.apply_entry(lost) && near(lost.target, mid.target) && near(lost.eye, mid.eye));
-    view.entry_position.reset();
-    for (int hz : {30, 60, 144}) {
-        auto prev = first;
-        const int frames = static_cast<int>(hz * CinematicView::kEntrySeconds);
-        for (int i = 1; i <= frames; ++i) {
-            view.entry_left = CinematicView::kEntrySeconds - static_cast<double>(i) / hz;
-            auto p = start;
-            CHECK(view.apply_entry(p) == (i < frames));
-            CHECK(p.distance >= prev.distance && p.orbit_pitch >= prev.orbit_pitch);
-            CHECK(near(p.eye, eye(p)) && near(p.target, start.target) && near(p.orbit_yaw, start.orbit_yaw));
-            prev = p;
+    for (bool tracking : {false, true}) {
+        for (int hz : {30, 60, 144}) {
+            view.begin_entry(camera, tracking ? 42 : alamo::objects::kNoObjectId);
+            auto prev = start;
+            const int frames = static_cast<int>(hz * view.entry_duration());
+            for (int i = 0; i <= frames; ++i) {
+                view.entry_left = view.entry_duration() - static_cast<double>(i) / hz;
+                auto p = start;
+                CHECK(view.apply_entry(p, tracking ? &arriving : nullptr) == (i < frames));
+                if (i > 0) CHECK(p.distance >= prev.distance && p.orbit_pitch >= prev.orbit_pitch);
+                CHECK(near(p.eye, eye(p)) && near(p.orbit_yaw, start.orbit_yaw));
+                if (!tracking) CHECK(near(p.target, start.target));
+                if (i == frames) CHECK(near(prev.distance, start.distance, 1.0f) && near(prev.target, start.target, 1.0f));
+                prev = p;
+            }
+            CHECK(near(prev.eye, start.eye) && near(prev.distance, start.distance));
         }
-        CHECK(near(prev.eye, start.eye) && near(prev.distance, start.distance));
     }
 }
 
