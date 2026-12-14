@@ -67,7 +67,7 @@
 #include "alamo/render/galactic/galactic_view_options.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/render/png.hpp"
-#include "alamo/sim/tactical_battle.hpp"
+#include "alamo/sim/battle_read_view.hpp"
 #include "app_probe.hpp"
 #include "screen_flow.hpp"
 #include "alamo/data/xml.hpp"
@@ -266,8 +266,8 @@ private:
         bool glory_any = false;
         double entry_left = 0.0;  // #1490: space battle opening letterboxed fly-in remaining seconds
     } cine_;
-    void tsw_shot_begin(const TswCue& c, const sim::TacticalBattle& b, const objects::ObjectStore& st);
-    void tsw_shake(const TswCue& c, const sim::TacticalBattle& b);
+    void tsw_shot_begin(const TswCue& c, const sim::BattleReadView& b, const objects::ObjectStore& st);
+    void tsw_shake(const TswCue& c, const sim::BattleReadView& b);
     void tsw_shot_end();      // End_Cinematic_Mode + letterbox out
     void cinematic_reset();   // a battle view starts / stops: everything off at once
     void cinematic_step();    // per frame after the sim: shot clock, timer end, letterbox slide

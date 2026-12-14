@@ -340,7 +340,7 @@ void App::lua_presentation() {
     audio_.apply_presentation(log->events(), &session_ui_.playback.audio_cursor());
     galactic_lua_particles(*log);
     {  // Cinematic_Hyperspace_In arrival sounds due this frame (0x5c9a80 timer 45: delay + 20 frames after the call)
-        const sim::TacticalBattle* b = battle();
+        const auto b = sim::live_battle_view(battle());
         const sim::TacticalMode* tm = session_->host().modes().top_tactical();
         if (b && tm) {
             std::vector<objects::ObjectId> due;
@@ -375,9 +375,10 @@ void App::lua_presentation() {
 void App::script_cinematic_frame() {
     const sim::TacticalBattle* b = battle();
     if (!b) return;
-    if (b != cine_battle_ || b->frame() < cine_frame_) session_->script_cinematics().reset();
+    const auto frame = sim::LiveBattleReadView(*b).frame();
+    if (b != cine_battle_ || frame < cine_frame_) session_->script_cinematics().reset();
     cine_battle_ = b;
-    cine_frame_ = b->frame();
+    cine_frame_ = frame;
 }
 
 // one Lua presentation event of the running battle (read between ticks; presentation only, rule 3).
@@ -392,7 +393,7 @@ void App::script_cinematic_frame() {
 void App::script_cinematic_event(const lua::PresentationEvent& e) {
     using Op = lua::PresentationOp;
     using Kind = lua::PresentationArg::Kind;
-    const sim::TacticalBattle* b = battle();
+    const auto b = sim::live_battle_view(battle());
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     if (!b || !tm) return;
     const objects::ObjectStore& st = tm->primary();
@@ -603,7 +604,7 @@ void App::shutdown() {
 // The battle map's raw environment type (TED map-info mini 06) for audio: TacticalBattle::terrain_type forces Space (7)
 // on space maps for music; the map ambience follows the raw type (#224, retail 0x364f00).
 std::string_view App::battle_terrain() const {
-    const sim::TacticalBattle* b = session_ ? session_->battle() : nullptr;
+    const auto b = sim::live_battle_view(session_ ? session_->battle() : nullptr);
     return b ? GameAudioHost::terrain_name(b->map().info.counts[4]) : std::string_view();
 }
 
@@ -817,10 +818,10 @@ void App::end_session() {
 }
 
 void App::begin_battle(bool from_save) {
-    const sim::TacticalBattle* b = session_->battle();
+    const auto b = sim::live_battle_view(session_->battle());
     session_ui_.end_battle();
     ++battles_seen_;
-    if (b) session_ui_.battle.observers.seed_reserves(sim::LiveBattleReadView(*b), local_player());
+    if (b) session_ui_.battle.observers.seed_reserves(*b, local_player());
     battle_overlays_.reset(data_);
     win_.set_cursor_locked(false);
     ui_.tactical_hud.close_reinforce_list();  // #463: each battle starts with the reinforcement list closed
@@ -838,15 +839,16 @@ void App::begin_battle(bool from_save) {
     }
     const sim::TacticalMode* tm = session_->host().modes().top_tactical();
     const bool space = tm && tm->kind() == objects::ModeKind::Space;
-    const PlanetIndex planet = b ? b->request().info.planet : kInvalidPlanet;
+    const auto* request = b ? b->battle_request() : nullptr;
+    const PlanetIndex planet = request ? request->info.planet : kInvalidPlanet;
     session_ui_.transition.place = battle_place(planet).name;
     BattleTransition::Start entry;
     entry.from_save = from_save;
     entry.autosave = from_save && !saves_dir_.empty() && loaded_save_ == save_path(saves_dir_, kAutoSaveName);
-    if (b) {
-        entry.story_map = b->request().story_map;
-        entry.map = b->request().map;
-        if (const auto* cb = session_->battles(); cb && b->request().linked) {
+    if (request) {
+        entry.story_map = request->story_map;
+        entry.map = request->map;
+        if (const auto* cb = session_->battles(); cb && request->linked) {
             entry.linked = true;
             entry.presentation_a = cb->linked_presentation().presentation_a;
             entry.presentation_b = cb->linked_presentation().presentation_b;
@@ -878,7 +880,7 @@ void App::begin_battle(bool from_save) {
         audio_.music(MusicScene::Battle, local_faction(), space, battle_terrain());
     }
     std::printf("battle %" PRIu64 ": %s map %s at tick %" PRIu64 "\n", battles_seen_, space ? "space" : "land",
-                b ? b->request().map.c_str() : "-", session_->host().frame());
+                request ? request->map.c_str() : "-", session_->host().frame());
 }
 
 void App::start_battle_view() {

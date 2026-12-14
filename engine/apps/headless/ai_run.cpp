@@ -17,6 +17,8 @@
 #include <utility>
 
 #if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_BATTLES)
+#include "alamo/sim/battle_read_view.hpp"
+#include "alamo/sim/battle_stats.hpp"
 #include "alamo/ai/ai_context.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/compat_issue.hpp"
@@ -536,11 +538,12 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
 #endif
 #ifdef ALAMO_SIM_HAVE_STORY
             // the Esc key between ticks, once the battle on top has reached battle frame --story-esc-at.
-            if (aopt.story_esc_at >= 0 && !esc.pressed && host.story() && battles.battle() && host.tactical() &&
+            if (const auto battle = sim::live_battle_view(battles.battle());
+                aopt.story_esc_at >= 0 && !esc.pressed && host.story() && battle && host.tactical() &&
                 host.modes().top() == host.tactical() &&
-                static_cast<int64_t>(battles.battle()->stats().frames) >= aopt.story_esc_at) {
+                static_cast<int64_t>(battle->stats().frames) >= aopt.story_esc_at) {
                 esc.pressed = true;
-                esc.pressed_at = battles.battle()->stats().frames;
+                esc.pressed_at = battle->stats().frames;
                 if (host.story()->esc_goes_to_story())
                     esc.sent = host.submit(static_cast<uint8_t>(human), commands::ev::port_extension(sim::kStoryEscSubtype, {})).ok();
             }

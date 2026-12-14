@@ -9,7 +9,7 @@
 #include <vector>
 
 #include "alamo/sim/save_session.hpp"
-#include "alamo/sim/tactical_battle.hpp"
+#include "tactical_battle_common.hpp"
 #include "save_io.hpp"
 #include "tactical_battle_ledger.hpp"
 #include "alamo/tactical/garrison/capture.hpp"

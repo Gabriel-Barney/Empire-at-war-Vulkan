@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "alamo/sim/battle_read_view.hpp"
+#include "alamo/sim/reinforcement.hpp"
+#include "alamo/terrain/ted.hpp"
 
 namespace alamo::test {
 
@@ -36,8 +38,15 @@ public:
         objects::TypeIndex bomber_type = objects::kNone, bombard_ship_type = objects::kNone;
         int32_t retreat_block = 1;  // refused
         bool retreat_cancellable = false;
+        int32_t retreat_refusal = 0;
+        float drop_yaw = 0;
+        const tactical::fog::FogGrid* fog_grid = nullptr;
+        bool run_in_progress = false;
+        std::optional<sim::presentation::BombingRunCamera> camera;
     };
     struct Unit {
+        ObjectId galactic_id = objects::kNoObjectId;
+        int32_t clip_type = -1;
         bool can_attack = false;
         bool movable = false;
         tactical::movement::UnitView movement{};
@@ -114,6 +123,20 @@ public:
     ObjectId tsw = objects::kNoObjectId;
     int32_t tsw_state_value = -1;
     uint32_t frame_value = 0;
+    bool done = false, holding = false;
+    uint32_t hold_frames = 0;
+    int32_t retreater = -1, point_timer = -1, point_leader = -1;
+    float retreat_seconds = 0, moving_threshold = 0;
+    ObjectId lead = objects::kNoObjectId;
+    std::vector<sim::presentation::StationUpgrade> upgrades;
+    terrain::MapData map_data;
+    uint32_t environment = 0;
+    const tactical::combat::WeatherData* weather_table = nullptr;
+    Vec3 initial_look{};
+    bool type_hidden = false, setup_phase = false;
+    bool garrison_allowed = false, target_allowed = false, planet_ok = false;
+    sim::LandDropShape drop_shape{};
+    bool drop_clear = false, reinforce_allowed = false;
     float retreat_allowed = 1.0f;
     float retreat_countdown = -1.0f;
     // #811
@@ -186,6 +209,43 @@ public:
     std::vector<sim::FleetGroups::LockedMove> fleet_move_preview(const sim::TacticalMode&, uint8_t,
                                                     std::span<const ObjectId>, float, float, float) const override { return {}; }
     uint32_t frame() const override { return frame_value; }
+    bool finished() const override { return done; }
+    bool end_hold_active() const override { return holding; }
+    uint32_t end_hold_frames_left() const override { return hold_frames; }
+    int32_t retreat_refusal(int32_t player) const override { return get(player).retreat_refusal; }
+    int32_t retreating_player() const override { return retreater; }
+    float retreat_seconds_left() const override { return retreat_seconds; }
+    int32_t control_point_timer() const override { return point_timer; }
+    int32_t control_point_leader() const override { return point_leader; }
+    ObjectId lead_object() const override { return lead; }
+    ObjectId galactic_unit(ObjectId id) const override { return u(id) ? u(id)->galactic_id : objects::kNoObjectId; }
+    std::span<const sim::presentation::StationUpgrade> station_upgrades() const override { return upgrades; }
+    bool engine_moving(float speed) const override { return speed > 0.0f && speed >= moving_threshold; }
+
+    const terrain::MapData& map() const override { return map_data; }
+    uint32_t terrain_type() const override { return space ? 7u : map_data.info.counts[4]; }
+    uint32_t environment_index() const override { return environment; }
+    const tactical::combat::WeatherData* weather_data() const override { return weather_table; }
+    Vec3 start_look_at(const sim::TacticalMode&, int32_t) const override { return initial_look; }
+    int32_t world_clip_type(ObjectId id) const override { return u(id) ? u(id)->clip_type : -1; }
+    bool bombing_run_in_progress(int32_t player) const override { return get(player).run_in_progress; }
+    bool bombing_run_camera(int32_t player, sim::presentation::BombingRunCamera& out) const override {
+        const auto& camera = get(player).camera;
+        if (!camera) return false;
+        out = *camera;
+        return true;
+    }
+    bool fog_type_hidden(int32_t, objects::TypeIndex, int32_t, const Vec3&, bool) const override { return type_hidden; }
+    bool fog_setup_phase() const override { return setup_phase; }
+    const tactical::fog::FogGrid* fog_grid(int32_t player) const override { return get(player).fog_grid; }
+
+    bool can_garrison(ObjectId, ObjectId) const override { return garrison_allowed; }
+    bool sw_can_target(const sim::TacticalMode&, ObjectId, ObjectId) const override { return target_allowed; }
+    bool tsw_planet_ok() const override { return planet_ok; }
+    sim::LandDropShape land_drop_shape(uint32_t) const override { return drop_shape; }
+    float player_drop_yaw(int32_t player) const override { return get(player).drop_yaw; }
+    bool setup_drop_clear(const sim::TacticalMode&, ObjectId, float, float) const override { return drop_clear; }
+    bool reinforce_point_ok(const sim::TacticalMode&, int32_t, ObjectId, float, float) const override { return reinforce_allowed; }
     std::vector<IconLink> icon_links() const override { return icons; }
     UnitHudStatus unit_hud_status(ObjectId id) const override { return u(id) ? u(id)->hud : UnitHudStatus{}; }
     bool can_attack(ObjectId id) const override { return u(id) && u(id)->can_attack; }

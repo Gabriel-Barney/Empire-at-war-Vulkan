@@ -319,7 +319,7 @@ bool App::render_frame() {
     ui_.gui.build(dialogs, now_s_);
     if (!backdrop.empty()) ui_.gui.set_backdrop(backdrop);
     if (fade_state_ != 0) {  // first main-menu open: black over the menu until the demo ticked 4 frames, then a 2 s fade
-        const sim::TacticalBattle* fb = demo_session() ? session_->battle() : nullptr;
+        const auto fb = sim::live_battle_view(demo_session() ? session_->battle() : nullptr);
         if (!demo_session()) {
             fade_state_ = 0;
         } else if (fade_state_ == 1 && fb && fb->frame() >= 4) {
@@ -337,7 +337,7 @@ bool App::render_frame() {
         }
     }
     // Playtest QA D1: the end-of-battle hold ends in a fade to black over its last 2 s [port]
-    if (const sim::TacticalBattle* hb = battle(); hb && hb->end_hold_active()) {
+    if (const auto hb = sim::live_battle_view(battle()); hb && hb->end_hold_active()) {
         const float fade = 1.0f - std::min(static_cast<float>(hb->end_hold_frames_left()) / 60.0f, 1.0f);
         ui::HudQuad q;
         q.min = canvas->pixel_to_canvas(0.0f, static_cast<float>(h));
@@ -649,8 +649,8 @@ void App::frame() {
                 audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
                 // #1490: play the letterboxed space battle entry fly-in before revealing the tactical HUD
                 // (when In_Game_Cinematics is on and not suppressed by a linked story battle).
-                const sim::TacticalBattle* b = battle();
-                const bool linked_battle = b && b->request().linked;
+                const auto b = sim::live_battle_view(battle());
+                const bool linked_battle = b && b->battle_request()->linked;
                 if (cine_.enabled && bview_.space() && !linked_battle && !story_hides_hud()) {
                     cine_.entry_left = 5.5;
                     cine_.letterbox.slide_in();

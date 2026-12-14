@@ -13,7 +13,7 @@
 namespace alamo_game_app {
 
 bool App::reinforce_available(objects::ObjectId galactic_id) const {
-    const sim::TacticalBattle* b = battle();
+    const auto b = sim::live_battle_view(battle());
     return b && !story_controls_locked() && b->reinforce_block(local_player(), galactic_id) == commands::RejectReason::None;
 }
 
@@ -39,11 +39,11 @@ bool App::cancel_picks() {
 // selection selects the first, with no camera move; otherwise the one after (before) the first selected object is
 // selected and the camera centres on it.
 void App::select_cycle(int32_t step) {
-    const sim::TacticalBattle* b = battle();
+    const auto b = sim::live_battle_view(battle());
     if (!b || !bview_.active()) return;
     const std::vector<render::SnapshotObject>& objs = bview_.frame().objects;  // ascending id
     std::vector<const render::SnapshotObject*> mine;
-    for (const sim::TacticalBattle::IconLink& l : b->icon_links()) {
+    for (const sim::BattleReadView::IconLink& l : b->icon_links()) {
         const auto it = std::lower_bound(objs.begin(), objs.end(), l.unit,
                                          [](const render::SnapshotObject& x, objects::ObjectId v) { return x.id < v; });
         if (it != objs.end() && it->id == l.unit && it->owner == local_player()) mine.push_back(&*it);

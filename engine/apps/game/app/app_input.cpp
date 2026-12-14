@@ -6,6 +6,7 @@
 #include "alamo/galactic/leader_planet.hpp"
 #include "alamo/game/galactic_ability_fx.hpp"  // #331
 #include "alamo/game/galactic_pick.hpp"  // #926
+#include "alamo/sim/reinforcement.hpp"
 #ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"  // aud1 t03
 #endif
@@ -385,7 +386,7 @@ void App::post_tick() {
             }
             battle_overlays_.effects(overlay_view, now_s_);
             if (!bview_.space()) battle_overlays_.ground_tints(overlay_view, bview_.frame().objects, hud_consts_, now_s_);
-            bview_.bombard_tick(b->records().bombard_flashes());  // #314 the bombardment lights, once per tick
+            bview_.bombard_tick(overlay_view.tick_records()->bombard_flashes());  // #314 the bombardment lights, once per tick
             const auto cues = observers.tick_events(overlay_view, st, local_player(),
                                                      [this](objects::TypeIndex type) { return shot_z_adjust(type); });
             audio_.battle_tick(*b, st, data_.types, local_player(),
@@ -416,8 +417,8 @@ void App::post_tick() {
                         }
             }
             for (const TswCue& c : cues) {  // legacy docs/re/TSW_PLANET_DESTROY.md §11
-                if (c.kind == TswCue::Kind::Firing) tsw_shot_begin(c, *b, st);              // 0x2ccf30: the firing shot
-                else if (c.kind == TswCue::Kind::PlanetDestroyed) tsw_shake(c, *b);        // 0x2cdbb0 at the dummy
+                if (c.kind == TswCue::Kind::Firing) tsw_shot_begin(c, overlay_view, st);              // 0x2ccf30: the firing shot
+                else if (c.kind == TswCue::Kind::PlanetDestroyed) tsw_shake(c, overlay_view);        // 0x2cdbb0 at the dummy
             }
             {  // radar pings (deaths, capture-point transitions) and the story's blips: read-only presentation
                 const lua::StoryModel* tac_story = nullptr;
@@ -579,7 +580,7 @@ void App::route_commands(std::vector<commands::EventData>& cmds, std::span<const
         // mcx4 t13 (Q4) a refused request plays the local faction's refusal line and opens nothing (the own running
         // retreat past its countdown: silent); else IDD_RETREAT_DIALOG asks first.
         if (e.type() == commands::EventType::Retreat && screen() == Screen::Battle) {
-            const sim::TacticalBattle* rb = battle();
+            const auto rb = sim::live_battle_view(battle());
             game::RetreatState rs;
             if (rb) {
                 rs.cancellable = rb->retreat_cancellable(local_player());
@@ -1100,15 +1101,15 @@ void App::battle_input() {
         const auto hit = ui::pick_world(tm->trees().all(), ctx.view, pick_input.ray, tactical::kSkipDead, qc, ctx.pick_tests);
         return hit ? hit->id : commands::kNoObject;
     };
-    queries.can_target = [this, tm](objects::ObjectId source, objects::ObjectId target) {
-        return battle()->sw_can_target(*tm, source, target);
+    const auto* sb = pick_ctx.view;
+    queries.can_target = [sb, tm](objects::ObjectId source, objects::ObjectId target) {
+        return sb->sw_can_target(*tm, source, target);
     };
-    queries.drop_ok = [this, tm](objects::ObjectId key, float x, float y) {
-        return battle()->reinforce_point_ok(*tm, local_player(), key, x, y);
+    queries.drop_ok = [this, sb, tm](objects::ObjectId key, float x, float y) {
+        return sb->reinforce_point_ok(*tm, local_player(), key, x, y);
     };
-    queries.drop_half_size = [this](uint32_t type, float x, float y) {
-        const auto* rb = battle();
-        const auto lay = sim::land_drop_layout(rb->land_drop_shape(type), x, y, rb->player_drop_yaw(local_player()));
+    queries.drop_half_size = [this, sb](uint32_t type, float x, float y) {
+        const auto lay = sim::land_drop_layout(sb->land_drop_shape(type), x, y, sb->player_drop_yaw(local_player()));
         return lay.ok ? std::max(lay.half_x, lay.half_y) : 0.0f;
     };
     queries.has_move_sfx = [this](uint32_t type) {
@@ -1116,14 +1117,13 @@ void App::battle_input() {
     };
     queries.good = hud_consts_.reinforcement_overlay_good;
     queries.bad = hud_consts_.reinforcement_overlay_bad;
-    const auto* sb = battle();
     const int32_t player = local_player();
-    reads.setup = sb && !bview_.space() && sb->fog_setup_phase() && sb->fog();
+    reads.setup = sb && !bview_.space() && sb->fog_setup_phase() && sb->has_fog();
     reads.grab = [tm, sb, player](uint32_t unit) -> std::optional<game::SetupDrag> {
         const auto id = static_cast<objects::ObjectId>(unit);
         const auto& store = tm->primary();
         const auto handle = store.find(id);
-        if (!store.alive(handle) || store.owner(handle) != player || !sim::LiveBattleReadView(*sb).has_movement(id))
+        if (!store.alive(handle) || store.owner(handle) != player || !sb->has_movement(id))
             return std::nullopt;
         const auto pos = store.position(handle);
         const auto facing = store.facing(handle);
@@ -1133,7 +1133,7 @@ void App::battle_input() {
         return tm->primary().alive(tm->primary().find(static_cast<objects::ObjectId>(unit)));
     };
     reads.clear = [tm, sb, player](uint32_t unit, float x, float y) {
-        return game::setup_drag_valid(sb->fog()->grid(player), x, y) &&
+        return game::setup_drag_valid(sb->fog_grid(player), x, y) &&
                sb->setup_drop_clear(*tm, static_cast<objects::ObjectId>(unit), x, y);
     };
     reads.sell = [tm, sb, player](uint32_t unit) {
@@ -1146,8 +1146,8 @@ void App::battle_input() {
         ui::SelectedGroup group;
         group.ids = {unit};
         std::vector<ui::HudAbility> abilities;
-        ui::group_abilities([rv = sim::LiveBattleReadView(*sb)](int32_t id, uint8_t type) {
-            return rv.ability_display(id, type);
+        ui::group_abilities([sb](int32_t id, uint8_t type) {
+            return sb->ability_display(id, type);
         }, group, abilities);
         return !abilities.empty();
     };
@@ -1171,7 +1171,7 @@ void App::battle_input() {
     if (result.sell) observers.sell(*result.sell);
     if (result.palette)
         observers.palette(result.palette, {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())});
-    const bool preview = pick_view && session_ && session_->spec().fleet_groups && pick_view->fleet_groups_enabled();
+    const bool preview = pick_view && session_ && session_->spec().fleet_groups && sb->fleet_groups_enabled();
     observers.preview(pick_ctx.view, *tm, local_player(), session_ui_.orders.selection(),
                       preview ? session_ui_.orders.move_aim(input_, ctx) : std::nullopt);
     for (const auto& ack : result.acks) move_ack(ack);
@@ -1192,12 +1192,12 @@ void App::battle_input() {
     std::vector<ui::HotkeyEvent> hk;
     {  // [port] fleet groups: the lock hotkey locks unless every fleet group of the selection is locked already
         const sim::CampaignBattles* cb = session_ ? session_->battles() : nullptr;
-        const sim::TacticalBattle* tb = cb ? cb->battle() : nullptr;
+        const auto tb = sim::live_battle_view(cb ? cb->battle() : nullptr);
         const bool on = session_ && session_->spec().fleet_groups && tb && tb->fleet_groups_enabled();
         bool any = false, all_locked = true;
         if (on)
             for (const uint32_t id : session_ui_.orders.selection())
-                if (const sim::FleetGroup* g = sim::LiveBattleReadView(*tb).fleet_group_of(static_cast<objects::ObjectId>(id))) {
+                if (const sim::FleetGroup* g = tb->fleet_group_of(static_cast<objects::ObjectId>(id))) {
                     any = true;
                     all_locked = all_locked && g->locked;
                 }
@@ -1300,7 +1300,7 @@ void App::battle_input() {
 // Default_Attack_Click / Default_Click, a double removing the playing Default_Click and playing Default_Double_Click.
 // cu9g t03 (HUD_GAPS §9.2): the land HUD's `ready`: controls not locked and the local bombing run available.
 bool App::bombing_run_ready() const {
-    const sim::TacticalBattle* b = battle();
+    const auto b = sim::live_battle_view(battle());
     return b && !story_controls_locked() && b->bombing_run_available(local_player());
 }
 
@@ -1348,10 +1348,10 @@ void App::take_targeting(const game::TargetingResult& r, std::vector<commands::E
 void App::tsw_press() {
     if (session_ui_.battle.tsw_pressed) return;
     session_ui_.battle.tsw_pressed = true;
-    const sim::TacticalBattle* b = battle();
+    const auto b = sim::live_battle_view(battle());
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     if (!b || !tm) return;
-    const objects::ObjectId tsw = sim::LiveBattleReadView(*b).first_tsw();
+    const objects::ObjectId tsw = b->first_tsw();
     if (tsw == objects::kNoObjectId) return;
     const objects::ObjectHandle h = tm->primary().find(tsw);
     if (!tm->primary().alive(h) || tm->primary().owner(h) != local_player()) return;

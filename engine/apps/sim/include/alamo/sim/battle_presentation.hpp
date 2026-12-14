@@ -37,6 +37,19 @@ struct AttachedEffect {
 
 namespace presentation {
 
+// A station upgrade done (battle order): the host copies selection / control groups old -> new and plays the
+// announcement (owner = the upgrade object's owner: own / ally / enemy SFXEvent_Starbase_*_Upgraded).
+struct StationUpgrade {
+    objects::ObjectId old_station = objects::kNoObjectId, new_station = objects::kNoObjectId;
+    int32_t owner = -1;
+};
+
+struct BombingRunCamera {
+    objects::ObjectId bomber = objects::kNoObjectId, marker = objects::kNoObjectId;
+    Vec3 bomber_at{}, marker_at{};
+    float speed = 0.0f, range = 0.0f;
+};
+
 struct UnitHudStatus {
     bool bribed = false;         // obj +0x3cc: converted by a Tactical_Bribe (AbilitySystem::bribed)
     int32_t bombs = 0;           // obj +0x328 over the team: live projectiles stuck to it with Friendly_Damage_Amount > 0

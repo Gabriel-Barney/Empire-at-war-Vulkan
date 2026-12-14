@@ -58,6 +58,7 @@
 #include "alamo/game/session_spec.hpp"  // SessionSpec and its builder
 #include "alamo/jobs/job_system.hpp"
 #include "alamo/sim/campaign_battles.hpp"
+#include "alamo/sim/presentation_events.hpp"
 #include "alamo/sim/sim_host.hpp"
 #ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"

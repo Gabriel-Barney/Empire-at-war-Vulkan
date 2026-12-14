@@ -1,7 +1,7 @@
 // Fog of war hookup of TacticalBattle (owner: fog agent; legacy docs/re/FOG_OF_WAR.md, engine/tactical/fog).
 // Kept in its own file so the other battle hooks (A1, L1/S4) stay separate. Fog never draws RNG and is not hashed
 // into the frame CRC.
-#include "alamo/sim/tactical_battle.hpp"
+#include "tactical_battle_common.hpp"
 
 #include <algorithm>
 #include <cmath>

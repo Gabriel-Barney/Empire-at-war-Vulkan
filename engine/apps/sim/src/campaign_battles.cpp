@@ -1,11 +1,11 @@
 #include "alamo/sim/campaign_battles.hpp"
+#include "alamo/sim/tactical_battle.hpp"
 #include "alamo/sim/battle_handoff.hpp"
-#include "alamo/core/sim_crc.hpp"
-
 #include <algorithm>
 #include <cstdlib>
 
 #include "alamo/core/ascii.hpp"
+#include "alamo/core/sim_crc.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/jobs/job_system.hpp"  // #109: the battle setup's background job
 #include "alamo/objects/game_object_types.hpp"

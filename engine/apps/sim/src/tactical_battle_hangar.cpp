@@ -36,16 +36,13 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
-#include "alamo/sim/tactical_battle.hpp"
+#include "tactical_battle_common.hpp"
 #include "alamo/tactical/movement/special_locomotors.hpp"
 #include "alamo/tactical/movement/unit_params.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"  // counter-based streams
 
 namespace alamo::sim {
 
-namespace tc = alamo::tactical::combat;
-namespace ta = alamo::tactical::abilities;
-namespace mv = alamo::tactical::movement;
 namespace th = alamo::tactical::hangar;
 
 namespace {

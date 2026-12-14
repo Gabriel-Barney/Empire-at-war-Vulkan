@@ -5,7 +5,7 @@
 #include <cmath>
 
 #include "alamo/sim/game_modes.hpp"
-#include "alamo/sim/tactical_battle.hpp"
+#include "alamo/sim/battle_read_view.hpp"
 #include "alamo/tactical/movement/space_avoid.hpp"
 
 namespace alamo::game {
@@ -52,7 +52,7 @@ ui::WorldPickTests tactical_pick_tests(const sim::TacticalMode& mode, const sim:
     if (battle || script_hidden) {
         t.skip = [battle, hidden = std::move(script_hidden)](uint32_t id) {
             const auto oid = static_cast<objects::ObjectId>(id);
-            if (battle && battle->contained_by(oid) != objects::kNoObjectId) return true;
+            if (battle && sim::LiveBattleReadView(*battle).contained_by(oid) != objects::kNoObjectId) return true;
             return hidden && hidden(oid);  // Lua Hide(true)
         };
     }

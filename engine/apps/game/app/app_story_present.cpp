@@ -111,7 +111,7 @@ void App::story_advisor_frame() {
     // continues the schedule; the galactic seconds stop while the session is paused.
     uint8_t mode = 255;
     uint32_t frame = 0;
-    if (const sim::TacticalBattle* b = battle(); b && screen() == Screen::Battle) {
+    if (const auto b = sim::live_battle_view(battle()); b && screen() == Screen::Battle) {
         mode = bview_.space() ? 1 : 2;
         frame = static_cast<uint32_t>(b->frame());
     } else if (galaxy() && screen() == Screen::Galactic) {
@@ -572,7 +572,7 @@ void App::build_countdown_column(ui::HudDrawList& dl, const ui::HudCanvas& canva
     };
     const auto ascii32 = [](const std::string& s) { return std::u32string(s.begin(), s.end()); };
     if (screen() == Screen::Battle) {
-        const sim::TacticalBattle* b = battle();
+        const auto b = sim::live_battle_view(battle());
         if (!b || cine_.shot.active()) return;
         const int32_t rp = b->retreating_player();
         const float left = b->retreat_seconds_left();

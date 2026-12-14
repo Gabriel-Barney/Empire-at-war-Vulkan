@@ -25,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include "alamo/sim/battle_presentation.hpp"
 #include "alamo/commands/events.hpp"  // RejectReason
 #include "alamo/core/galaxy.hpp"      // Vec3
 #include "alamo/core/sim_rng.hpp"
@@ -54,12 +55,7 @@ struct BattleHangarState {
         objects::ObjectId id = objects::kNoObjectId;
         objects::ObjectHandle h;
     };
-    // A station upgrade done (battle order): the host copies selection / control groups old -> new and plays the
-    // announcement (owner = the upgrade object's owner: own / ally / enemy SFXEvent_Starbase_*_Upgraded).
-    struct StationUpgrade {
-        objects::ObjectId old_station = objects::kNoObjectId, new_station = objects::kNoObjectId;
-        int32_t owner = -1;
-    };
+    using StationUpgrade = presentation::StationUpgrade;
     std::vector<OrderCost> order_cost;          // the price per open order (issue order)
     std::vector<UpgradeObject> upgrade_objs;    // DUMMY_UPGRADE objects created by production (creation order)
     std::vector<objects::ObjectId> orphans;     // contents of a removed container: removed next frame (not hashed)

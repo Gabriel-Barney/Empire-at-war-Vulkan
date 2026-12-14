@@ -26,7 +26,13 @@
 #include "alamo/tactical/combat/weather.hpp"
 #include "alamo/tactical/fog/fog_of_war.hpp"
 #include "alamo/tactical/hangar/contents.hpp"
-#include "alamo/tactical/movement/movement_system.hpp"
+#include "alamo/tactical/movement/passability.hpp"
+#include "alamo/tactical/movement/space_path.hpp"
+#include "alamo/tactical/movement/unit_view.hpp"
+
+namespace alamo::terrain {
+struct MapData;
+}
 
 namespace alamo::galactic {
 struct BattleRequest;
@@ -36,6 +42,8 @@ namespace alamo::sim {
 
 class TacticalMode;
 class BattleRecords;
+struct BattleStats;
+struct LandDropShape;
 
 class TacticalBattle;
 
@@ -57,6 +65,42 @@ public:
     virtual float population_cap(int32_t player) const = 0;         // < 0: no cap (#1039: land has one, §3.3)
     virtual bool fleet_cohesion(uint8_t player) const = 0;
     virtual uint32_t frame() const = 0;
+
+    // --- battle outcome, retreat and event cues ---
+    virtual bool finished() const = 0;
+    virtual bool end_hold_active() const = 0;
+    virtual uint32_t end_hold_frames_left() const = 0;
+    virtual int32_t retreat_refusal(int32_t player) const = 0;
+    virtual int32_t retreating_player() const = 0;
+    virtual float retreat_seconds_left() const = 0;
+    virtual int32_t control_point_timer() const = 0;
+    virtual int32_t control_point_leader() const = 0;
+    virtual ObjectId lead_object() const = 0;
+    virtual ObjectId galactic_unit(ObjectId id) const = 0;
+    virtual std::span<const presentation::StationUpgrade> station_upgrades() const = 0;
+    virtual bool engine_moving(float speed) const = 0;
+
+    // --- map, camera and visibility ---
+    virtual const terrain::MapData& map() const = 0;
+    virtual uint32_t terrain_type() const = 0;
+    virtual uint32_t environment_index() const = 0;
+    virtual const tactical::combat::WeatherData* weather_data() const = 0;
+    virtual Vec3 start_look_at(const TacticalMode& mode, int32_t player) const = 0;
+    virtual int32_t world_clip_type(ObjectId id) const = 0;
+    virtual bool bombing_run_in_progress(int32_t player) const = 0;
+    virtual bool bombing_run_camera(int32_t player, presentation::BombingRunCamera& out) const = 0;
+    virtual bool fog_type_hidden(int32_t player, objects::TypeIndex type, int32_t owner, const Vec3& position, bool force) const = 0;
+    virtual bool fog_setup_phase() const = 0;
+    virtual const tactical::fog::FogGrid* fog_grid(int32_t player) const = 0;
+
+    // --- targeting and deployment ---
+    virtual bool can_garrison(ObjectId unit, ObjectId holder) const = 0;
+    virtual bool sw_can_target(const TacticalMode& mode, ObjectId weapon, ObjectId target) const = 0;
+    virtual bool tsw_planet_ok() const = 0;
+    virtual LandDropShape land_drop_shape(uint32_t company_type) const = 0;
+    virtual float player_drop_yaw(int32_t player) const = 0;
+    virtual bool setup_drop_clear(const TacticalMode& mode, ObjectId unit, float x, float y) const = 0;
+    virtual bool reinforce_point_ok(const TacticalMode& mode, int32_t player, ObjectId galactic_id, float x, float y) const = 0;
 
     struct Victory {
         int32_t player;
@@ -289,6 +333,43 @@ public:
     float population_cap(int32_t player) const override;
     bool fleet_cohesion(uint8_t player) const override;
     uint32_t frame() const override;
+    bool finished() const override;
+    bool end_hold_active() const override;
+    uint32_t end_hold_frames_left() const override;
+    int32_t retreat_refusal(int32_t player) const override;
+    int32_t retreating_player() const override;
+    float retreat_seconds_left() const override;
+    int32_t control_point_timer() const override;
+    int32_t control_point_leader() const override;
+    ObjectId lead_object() const override;
+    ObjectId galactic_unit(ObjectId id) const override;
+    std::span<const presentation::StationUpgrade> station_upgrades() const override;
+    bool engine_moving(float speed) const override;
+
+    const terrain::MapData& map() const override;
+    uint32_t terrain_type() const override;
+    uint32_t environment_index() const override;
+    const tactical::combat::WeatherData* weather_data() const override;
+    Vec3 start_look_at(const TacticalMode& mode, int32_t player) const override;
+    int32_t world_clip_type(ObjectId id) const override;
+    bool bombing_run_in_progress(int32_t player) const override;
+    bool bombing_run_camera(int32_t player, presentation::BombingRunCamera& out) const override;
+    bool fog_type_hidden(int32_t player, objects::TypeIndex type, int32_t owner, const Vec3& position, bool force) const override;
+    bool fog_setup_phase() const override;
+    const tactical::fog::FogGrid* fog_grid(int32_t player) const override;
+
+    bool can_garrison(ObjectId unit, ObjectId holder) const override;
+    bool sw_can_target(const TacticalMode& mode, ObjectId weapon, ObjectId target) const override;
+    bool tsw_planet_ok() const override;
+    LandDropShape land_drop_shape(uint32_t company_type) const override;
+    float player_drop_yaw(int32_t player) const override;
+    bool setup_drop_clear(const TacticalMode& mode, ObjectId unit, float x, float y) const override;
+    bool reinforce_point_ok(const TacticalMode& mode, int32_t player, ObjectId galactic_id, float x, float y) const override;
+
+    // Live diagnostics for the smoke script and headless traces.
+    const BattleStats& stats() const;
+    bool combat_alive(ObjectId id) const;
+    uint64_t combat_shots() const;
     std::optional<Victory> victory() const override;
     const galactic::BattleRequest* battle_request() const override;
     bool land_raid() const override;
@@ -447,5 +528,10 @@ private:
     const tactical::abilities::UnitAbilityRecord* ability_record(ObjectId id, uint8_t ability) const override;
     const TacticalBattle* b_;
 };
+
+inline std::optional<LiveBattleReadView> live_battle_view(const TacticalBattle* battle) {
+    if (!battle) return std::nullopt;
+    return LiveBattleReadView(*battle);
+}
 
 }  // namespace alamo::sim

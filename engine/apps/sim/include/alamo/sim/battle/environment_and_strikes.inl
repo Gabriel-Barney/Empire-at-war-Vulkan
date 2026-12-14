@@ -142,11 +142,7 @@
     // bomber's speed per frame and its attack range (behaviour 9 vf+0x140 = 0x566ca0: Targeting_Max_Attack_Distance
     // [H]; [port] without the range modifiers, as the run's own fire test). False: no run in progress, or no live bomber
     // with a live marker.
-    struct BombingRunCamera {
-        objects::ObjectId bomber = objects::kNoObjectId, marker = objects::kNoObjectId;
-        Vec3 bomber_at{}, marker_at{};
-        float speed = 0.0f, range = 0.0f;
-    };
+    using BombingRunCamera = presentation::BombingRunCamera;
     bool bombing_run_in_progress(int32_t player) const;
     bool bombing_run_camera(int32_t player, BombingRunCamera& out) const;
     const L1Constants& l1_constants() const { return l1_.constants; }

@@ -1,4 +1,5 @@
 #include "alamo/sim/battle_handoff.hpp"
+#include "alamo/sim/tactical_battle.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -18,7 +19,7 @@ std::unique_ptr<TacticalBattle> BattleStartInputs::create(const ParallelFor& pf)
 }
 
 void BattleStartInputs::services(TacticalBattle& battle, const CampaignBattleOptions& options,
-                                 TacticalBattle::BackgroundStart background) const {
+                                 BattleVisuals::BackgroundStart background) const {
     battle.set_animation(options.animation);  // S10-int (null: no sim-owned animation)
     battle.set_clone_models(options.clone_models);  // refixf t04 (null: the battle's own, from the catalog files)
     // #109: the setup's jobs (a land map's grid and stamps, the map's animation models). Critical: they are waited for

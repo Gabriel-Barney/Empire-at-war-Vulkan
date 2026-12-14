@@ -49,6 +49,7 @@ struct UnitSounds;
 namespace alamo::sim {
 class TacticalBattle;
 class BattleReadView;
+class LiveBattleReadView;
 }
 namespace alamo::tactical::combat {
 struct HeroClashData;
@@ -842,7 +843,7 @@ private:
     const audio::UnitSounds& sounds(const objects::GameObjectTypes& types, objects::TypeIndex t);
     Vec3 position_of(uint64_t id) const;
     // mcx4 t13 batch A: health warnings, hard point lost lines and hard point death explosions of this tick.
-    void cue_lines(const sim::TacticalBattle& battle, const objects::ObjectStore& store, const objects::GameObjectTypes& types,
+    void cue_lines(const sim::LiveBattleReadView& rv, const objects::ObjectStore& store, const objects::GameObjectTypes& types,
                    int32_t local_player);
     float health_low_ = 0.33f, health_critical_ = 0.10f;  // GameConstants Health_Low / _Critical_Percent_Threshold
     bool corruption_mission_ = false, victory_seen_ = false;  // mcx4 t13 batch D: set_corruption_mission; declare latch
