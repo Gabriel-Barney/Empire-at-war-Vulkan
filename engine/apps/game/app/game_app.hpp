@@ -468,9 +468,7 @@ private:
     ui::InfoScreens info_;
     std::vector<render::FactionColor> faction_colors_;  // Factions.xml <Color> (FactionFiles.xml order)
     render::SimplifiedColors simplified_colors_;         // #468: GameConstants Player_Color / Enemy_Color (`on` per tick)
-    ui::RadarSettings radar_settings_;
-    ui::RadarImage radar_;
-    static constexpr uint32_t kRadarTerrainSize = 128;
+    RadarDisplay radar_;
     ui::EncyclopediaPanel ency_;
     // HUD_GAPS §2.2: the encyclopedia config (GameConstants) with the profile's IDC_DELAY_TOOLTIPS; the type of each recently
     // hovered object (the pop-up keeps drawing its shown_object() while fading out after the hover is lost).
@@ -802,7 +800,7 @@ private:
     void hologram_step();
     void hologram_reset();
     ui::RadarFieldPaint radar_world_box() const;  // the top tactical mode's bounds (unset: RadarFieldPaint's default box)
-    void build_radar_terrain();                   // session_ui_.battle.radar_terrain for the current battle (#69 t04)
+    void build_radar_terrain();                   // session_ui_.battle.radar.terrain for the current battle (#69 t04)
 
     // ---- BM2a benchmark mode (app_benchmark.cpp, benchmark.hpp) ----
     bool bench_active() const { return opt_.bench.active(); }

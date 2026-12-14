@@ -545,7 +545,24 @@ void tech_row() {
 
 void battle_view_queries();
 
+void radar_lifetime() {
+    game::SessionPresentation session;
+    game::RadarDisplay display;
+    auto& radar = session.battle.radar;
+    CHECK(!radar.take_update(false, 0));
+    CHECK(radar.take_update(true, 1));
+    display.paint(radar, {}, {}, 0, 0, true);
+    CHECK(!radar.take_update(true, 1));
+    CHECK(display.picture(radar) && display.picture(radar)->width() == 128);
+    radar.terrain = {1, 2, 3, 4};
+    radar.terrain_built = true;
+    session.end_battle();
+    CHECK(!display.picture(radar) && radar.terrain.empty() && !radar.terrain_built);
+    CHECK(radar.take_update(true, 1));
+}
+
 int main() {
+    radar_lifetime();
     battle_hud();
     hud_group_digits();
     hud_hover();

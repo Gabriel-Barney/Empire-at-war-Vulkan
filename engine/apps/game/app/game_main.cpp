@@ -479,7 +479,7 @@ bool App::init() {
             }
         }
         std::string e;
-        radar_settings_.load(*data_.files, &e);
+        radar_.settings.load(*data_.files, &e);
         if (const data::XmlNode& gc = data_.db.constants().element) {
             ency_cfg_ = ui::tooltip_config_from(gc);  // HUD_GAPS §2.2 delays / fade / min display / layout
             hud_consts_ = ui::hud_constants_from(gc);  // bar spacing, radar selection colour, prompt colour

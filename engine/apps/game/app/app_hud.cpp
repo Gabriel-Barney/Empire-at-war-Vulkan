@@ -455,8 +455,8 @@ void App::build_tactical_hud() {
     hf.paused = session_ && session_->pause_requested();
     hf.dialog_has_focus = ui_.gui.has_focus();
     update_radar();
-    if (!radar_.empty()) hf.radar_image = &radar_;
-    hf.radar_settings = &radar_settings_;
+    hf.radar_image = radar_.picture(session_ui_.battle.radar);
+    hf.radar_settings = &radar_.settings;
     hf.has_radar_pivot = true;
     hf.radar_pivot = bview_.camera().look_at();
     // #1069 (0x35b4d0 [H]): a neutral owner's radar icons take the Neutral faction's <Color> (FoC 100, 100, 100).
@@ -473,7 +473,7 @@ void App::build_tactical_hud() {
     battle_overlays_.regions(view, objs, local_player(), !bview_.space(),
                              ui_.tactical_hud.reinforce_list_open(), session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement), now_s_);
     if (view) {
-        observers.capture_changes(*view, drawn, local_player(), radar_settings_, [this](uint32_t type) {
+        observers.capture_changes(*view, drawn, local_player(), radar_.settings, [this](uint32_t type) {
             if (type >= data_.types.size()) return std::string{};
             // ledger: consumes GameObjectType.End_Control_Transition_Radar_Event
             return std::string(ascii_trim(data_.types.get_string(type, "End_Control_Transition_Radar_Event")));

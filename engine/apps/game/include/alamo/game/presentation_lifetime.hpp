@@ -54,12 +54,7 @@ struct BattlePresentation {
     ui::WorldPickTests pick_tests;  // callbacks over the current battle (#804)
     std::optional<bool> battle_simplified;              // #468: the flag the battle view's colours were last set for
     BattleObservers observers;
-    uint64_t radar_fog_uploads = ~uint64_t{0};
-    RadarFeed radar_feed;  // radar_feed.hpp: death / capture-point pings, story blips (host-side, read-only)
-    std::vector<ui::RadarField> radar_fields;  // space battle's asteroid fields (painted into the radar picture)
-    bool radar_fields_built = false, radar_fields_dirty = false;
-    std::vector<uint8_t> radar_terrain;  // the land battle's passability picture (RGBA, 128 x 128, row 0 = south)
-    bool radar_terrain_built = false;
+    BattleRadar radar;
     std::u32string win_banner;  // mcx4 t14 (0x365150): from victory declaration until battle end
     ui::Rgba8 win_banner_color{};
     std::vector<uint32_t> autofire_seen;  // local objects already given their default autofire (sorted)

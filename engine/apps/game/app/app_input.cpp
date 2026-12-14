@@ -425,7 +425,7 @@ void App::post_tick() {
 #ifdef ALAMO_SIM_HAVE_STORY
                 if (const sim::StorySession* sst = session_->host().story()) tac_story = sst->tactical_model();
 #endif
-                session_ui_.battle.radar_feed.battle_tick(*b, st, data_.types, ui_.hud_types, local_player(), tac_story, radar_settings_, observers.radar_events);
+                session_ui_.battle.radar.feed.battle_tick(*b, st, data_.types, ui_.hud_types, local_player(), tac_story, radar_.settings, observers.radar_events);
             }
         }
         // Selection mirror <- the synced selection once the local orders were drained.
@@ -1144,7 +1144,7 @@ void App::battle_input() {
     take_targeting(pick_result);
     if (pick_result.dropped) ++hud_totals_.reinforce_drops;
     if (pick_result.beacon) {
-        observers.radar_events.add(radar_settings_, "Default_Beacon_Placement", pick_result.beacon->x, pick_result.beacon->y);
+        observers.radar_events.add(radar_.settings, "Default_Beacon_Placement", pick_result.beacon->x, pick_result.beacon->y);
         hud.placed_beacon(now_s_);
     }
     battle_overlays_.setup_tint(hud.input.dragged(), hud.input.valid(), hud_consts_, now_s_);
@@ -1358,7 +1358,7 @@ void App::move_ack(const ui::MoveAck& a) {
         for (const uint32_t id : gone) session_ui_.battle.observers.radar_events.remove(id);
     }
     const std::string& radar = config.ack_radar[static_cast<size_t>(a.radar())];
-    if (!radar.empty()) session_ui_.battle.observers.radar_events.add(radar_settings_, radar, a.point.x, a.point.y);
+    if (!radar.empty()) session_ui_.battle.observers.radar_events.add(radar_.settings, radar, a.point.x, a.point.y);
 }
 
 ui::CameraTuning App::option_tuning(ui::CameraTuning t) const {

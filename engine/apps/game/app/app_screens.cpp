@@ -746,25 +746,27 @@ ui::RadarFieldPaint App::radar_world_box() const {
 void App::build_radar_terrain() {
     const auto b = sim::live_battle_view(battle());
     if (!b) return;
-    session_ui_.battle.radar_terrain_built = true;
-    session_ui_.battle.radar_terrain.clear();
+    auto& radar = session_ui_.battle.radar;
+    radar.terrain_built = true;
+    radar.terrain.clear();
     const std::string_view biome = ui::radar_biome(b->terrain_type());
     if (bview_.space() || b->is_space() || biome.empty()) return;
     const ui::RadarFieldPaint box = radar_world_box();
     std::array<float, 4> camera_box{};  // #320: the land camera box = the playable box
     const sim::TacticalMode* tm = session_->host().modes().top_tactical();
     if (tm) camera_box = {tm->bounds().min.x, tm->bounds().min.y, tm->bounds().max.x, tm->bounds().max.y};
-    session_ui_.battle.radar_terrain = radar_land_terrain(b->map(), b->passability(), radar_settings_.palette(biome), kRadarTerrainSize, box.min_x,
+    radar.terrain = radar_land_terrain(b->map(), b->passability(), radar_.settings.palette(biome), RadarDisplay::terrain_size, box.min_x,
                                         box.min_y, box.max_x, box.max_y, tm ? &camera_box : nullptr);
 }
 
 void App::update_radar() {
     const render::FogRenderer& fog = bview_.fog();
     if (!bview_.active()) return;
+    auto& radar = session_ui_.battle.radar;
     // Space asteroid fields (RadarMap.xml Space_Asteroid_Field_Color): the battle's SpaceFieldIndex, read once per battle.
-    if (!session_ui_.battle.radar_fields_built) {
+    if (!radar.fields_built) {
         if (const sim::TacticalBattle* b = battle()) {
-            session_ui_.battle.radar_fields_built = true;
+            radar.fields_built = true;
             if (bview_.space()) {
                 // #1069: each field object's ellipse from its drawn model box (half extents, without Scale_Factor: 0x362580
                 // copies the ModelClass box as is [H]) at its position.
@@ -782,15 +784,12 @@ void App::update_radar() {
                     hy = e.y;
                     return hx > 0.0f && hy > 0.0f;
                 };
-                session_ui_.battle.radar_fields = radar_asteroid_fields(sim::LiveBattleReadView(*b).space_fields(), box);
+                radar.fields = radar_asteroid_fields(sim::LiveBattleReadView(*b).space_fields(), box);
             }
-            session_ui_.battle.radar_fields_dirty = !session_ui_.battle.radar_fields.empty();
+            radar.fields_dirty = !radar.fields.empty();
         }
     }
-    const bool fog_new = !fog.processed().empty() && fog.stats().uploads != session_ui_.battle.radar_fog_uploads;
-    if (!fog_new && !session_ui_.battle.radar_fields_dirty) return;
-    session_ui_.battle.radar_fog_uploads = fog.stats().uploads;
-    session_ui_.battle.radar_fields_dirty = false;
+    if (!radar.take_update(!fog.processed().empty(), fog.stats().uploads)) return;
     uint32_t w = 0, h = 0;
     std::span<const uint8_t> vis;
     if (!fog.processed().empty()) {
@@ -800,9 +799,6 @@ void App::update_radar() {
         vis = fog.processed();  // the FowGrid order (row 0 = max y), which RadarImage::build takes as is (#1143)
     }
     ui::RadarFieldPaint paint = radar_world_box();  // the radar's world box (build_tactical_hud's map_min / max)
-    paint.fields = session_ui_.battle.radar_fields;
-    paint.fill = radar_settings_.space_asteroid;
-    paint.border = radar_settings_.space_asteroid_border;
     if (!bview_.space() && w > 0 && h > 0) {  // #320: land fog covers the playable box, inside the square radar rect
         const terrain::FowGridDesc& fd = fog.grid().desc();
         paint.fog_box = true;
@@ -811,10 +807,10 @@ void App::update_radar() {
         paint.fog_max_x = fd.x1;
         paint.fog_max_y = fd.y1;
     }
-    if (!session_ui_.battle.radar_terrain_built) build_radar_terrain();  // normally built by begin_battle
-    const uint32_t ts = session_ui_.battle.radar_terrain.empty() ? 0u : kRadarTerrainSize;
-    radar_.build(kRadarTerrainSize, session_ui_.battle.radar_terrain, ts, ts, vis, w, h, bview_.space() ? radar_settings_.space_fow : radar_settings_.land_fow, paint);
-    if (!radar_.empty()) gpu_.hud.set_dynamic_page(ui::kHudPageRadar, radar_.width(), radar_.height(), radar_.rgba(), radar_.generation());
+    if (!radar.terrain_built) build_radar_terrain();  // normally built by begin_battle
+    radar_.paint(radar, paint, vis, w, h, bview_.space());
+    if (const auto* image = radar_.picture(radar))
+        gpu_.hud.set_dynamic_page(ui::kHudPageRadar, image->width(), image->height(), image->rgba(), image->generation());
 }
 
 // ---- information screens fed from the sim (game_info.hpp) ----
