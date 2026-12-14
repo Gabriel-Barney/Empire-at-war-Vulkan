@@ -22,7 +22,7 @@ const std::string* pick(const std::vector<std::string>& v, int32_t i) {
     return &v[static_cast<size_t>(std::clamp(i, 0, n - 1))];
 }
 
-Vec2f offset_down(Vec2f c, Vec2f off) { return {c.x + off.x, c.y - off.y}; }  // Text_Offset / Text_Offset2: +Y down
+Vec2f offset_down(Vec2f c, Vec2f off) { return {c.x + off.x, c.y - off.y}; }  // Default primary and all secondary captions
 
 // A text with line breaks on a component without Max_Text_Width. Retail draws such a text as clones of the component,
 // one per line (0x34b350), each at render offset (0, k x line height) (0x2e4260, the sabotage description 0x3c82f0 [H]).
@@ -304,7 +304,7 @@ Vec2f HudButtons::draw(HudDrawList& dl, const TextureAtlas& atlas, FontCache* fo
     const Vec2f icon_sz = atlas_size(atlas, icon_name.empty() ? nullptr : &icon_name);
     const Vec2f state_sz = atlas_size(atlas, state_tex);
     // #1601: some atlases mark even black-backed unit frames as having alpha.
-    // Always keep the portrait under the organiser's rollover and selection corners.
+    // Keep the portrait under the organiser and reserve pad corners.
     const bool frame = r.unit_frame && vis != ButtonVisual::Disabled;
     const AtlasEntry* state_entry = state_tex ? atlas.find(*state_tex) : nullptr;
     const bool state_opaque = state_entry && !state_entry->alpha;
@@ -386,8 +386,8 @@ Vec2f HudButtons::draw(HudDrawList& dl, const TextureAtlas& atlas, FontCache* fo
         HudTextStyle st = button_text_style(c, *fonts, canvas);
         st.color = with_alpha(r.text_color_set ? r.text_color : st.color, blink);
         st.width_scale = r.text_width_scale;  // #75 t04
-        if (caption == Caption::Normal && !r.text.empty()) {
-            const Vec2f at = offset_down(center, c.text_offset);
+        if (caption != Caption::Separate && !r.text.empty()) {
+            const Vec2f at = caption == Caption::OffsetYUp ? offset_up(center, c.text_offset) : offset_down(center, c.text_offset);
             if (c.max_text_width > 0.0f)
                 add_text_block(dl, layer, HudList::Text, *fonts, canvas, r.text, at, c.max_text_width, st);
             else if (r.text.find(U'\n') != std::u32string::npos)

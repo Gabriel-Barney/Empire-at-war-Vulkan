@@ -677,15 +677,12 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
             break;
         }
         if (handled) continue;
-        for (const ReinforceSlot& r : pad_.slots) {
-            if (r.component != k.component) continue;
-            handled = true;
-            if (k.button == Button::Left && r.entry.available && !held_reserve)
-                act(begin_reinforcement_action(k.component, c.name, r.entry));
-            if (k.button == Button::Right && !r.entry.group.empty()) act(reinforcement_group_action(k.component, c.name, r.entry));
-            break;
+        if (const auto* entry = reinforcement_at(k.component)) {
+            if (k.button == Button::Left && entry->available && !held_reserve)
+                act(begin_reinforcement_action(k.component, c.name, *entry));
+            if (k.button == Button::Right && !entry->group.empty()) act(reinforcement_group_action(k.component, c.name, *entry));
+            continue;
         }
-        if (handled) continue;
         if (k.component == radar_ && radar_view_.valid()) {
             const Vec2f w = radar_view_.to_world(canvas_.pixel_to_canvas(static_cast<float>(k.x) + 0.5f,
                                                                          static_cast<float>(k.y) + 0.5f));
@@ -730,6 +727,7 @@ void TacticalHud::build(const TacticalHudFrame& frame, std::span<const HudUnit> 
     fleet_tab_ids_.clear();
     fleet_tab_group_.clear();
     slot_rects_.clear();
+    pad_.slots.clear();
     stats_ = {};
     if (!table_ || !atlas_ || !fonts_) return;
     faction_alt_ = frame.faction_alt;

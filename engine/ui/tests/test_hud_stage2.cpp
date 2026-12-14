@@ -2669,6 +2669,126 @@ void test_drag_box() {
 }
 
 // ------------------------------------------------------------------------------------------- tactical HUD stage 2
+// #1603: r_close is authored below all five rows. The one-row tray in TR
+// has its button four 46-unit rows higher, including the clickable area.
+void test_reinforcement_tray() {
+    const auto doc = data::XmlDocument::parse(R"(<CommandBarComponents>
+        <CommandBarComponent Name="i_main_reinforce"><Type>Shell</Type></CommandBarComponent>
+        <CommandBarComponent Name="r_close"><Type>TextButton</Type><Icon_Texture_Name>close.tga</Icon_Texture_Name></CommandBarComponent>
+        <CommandBarComponent Name="r_0000"><Type>TextButton</Type><Base_Layer>6</Base_Layer>
+            <Drag_And_Drop>True</Drag_And_Drop>
+            <Mouse_Over_Texture_Name>frame.tga</Mouse_Over_Texture_Name>
+            <Font_Name>EmpireAtWar-Medium</Font_Name><Font_Point_Size>6</Font_Point_Size>
+            <Text_Offset>14 -17</Text_Offset></CommandBarComponent>
+        <CommandBarComponent Name="r_0001"><Type>TextButton</Type><Drag_And_Drop>False</Drag_And_Drop></CommandBarComponent>
+        </CommandBarComponents>)", "reinforce.xml");
+    ComponentTable table;
+    table.parse(doc.root());
+    TextureAtlas atlas;
+    atlas.texture_width = atlas.texture_height = 256;
+    atlas.add({"close.tga", 0, 0, 128, 20, true});
+    atlas.add({"ship.tga", 0, 20, 46, 46, true});
+    atlas.add({"frame.tga", 50, 20, 46, 46, true});
+    auto box = make_box_rasterizer();
+    FontCache fonts(*box);
+    TacticalHud hud;
+    hud.init(table, atlas, fonts);
+    ShellBone close;
+    close.name = "r_close";
+    close.x = 96.0f;
+    close.y = -270.0f;
+    close.half_size = {64.0f, 10.0f};
+    ShellBone pad;
+    pad.name = "r_0000";
+    pad.x = 32.0f;
+    pad.y = -49.0f;
+    pad.half_size = {23.0f, 23.0f};
+    pad.rect_center = {1.0f, 1.0f};
+    ShellBone fixed = pad;
+    fixed.name = "r_0001";
+    fixed.x += 46.0f;
+    hud.layout().set_shell_bones(static_cast<uint32_t>(table.find("i_main_reinforce")), {close, pad, fixed});
+    hud.resize(1024, 768);
+    TacticalHudFrame frame;
+    frame.world.view = top_view2(1024, 768);
+    frame.command_buttons.present = true;
+    const int32_t ci = table.find("r_close");
+    CHECK2(hud.toggle_reinforce_list(true) == TacticalHud::ReinforceListToggle::Opened);
+    for (const auto [count, y] : {std::pair{1u, 186}, {4u, 186}, {5u, 232}, {9u, 278}, {13u, 324}, {20u, 370}, {0u, 186}}) {
+        frame.providers.reinforcements = [count](std::vector<HudReinforcement>& out) { out.resize(count); };
+        hud.build(frame, {}, {});
+        CHECK2(hud.hit_test(96, y) == ci);
+        CHECK2(hud.hit_test(96, y == 370 ? 186 : 370) != ci);
+        const auto& p = hud.layout().placement(static_cast<uint32_t>(ci));
+        CHECK2(near2(p.center.y, 384.0f - static_cast<float>(y)) && near2(p.rect_center.y, p.center.y));
+    }
+    const int32_t slot = table.find("r_0000");
+    frame.providers.reinforcements = [](std::vector<HudReinforcement>& out) {
+        auto& r = out.emplace_back();
+        r.unit = 555;
+        r.icon = "ship.tga";
+        r.count = 2;
+    };
+    hud.build(frame, {}, {});
+    RoutedInput hover;
+    hover.hover_component = slot;
+    std::vector<commands::EventData> cmds;
+    hud.update_input(hover, false, false, 0.5, cmds);
+    hud.build(frame, {}, {});
+    // TR's black-backed hover corners are marked as alpha, even for a same-sized portrait.
+    CHECK2(hud.draggable_reinforcement(slot) && hud.draggable_reinforcement(slot)->unit == 555);
+    CHECK2(!hud.draggable_reinforcement(ci));
+    const auto portrait = hud.draw_list().items(6, HudList::Alpha);
+    const auto corners = hud.draw_list().items(6, HudList::Additive);
+    CHECK2(portrait.size() == 1 && near2(portrait[0].uv0.x, 0.0f));
+    CHECK2(corners.size() == 1 && near2(corners[0].uv0.x, 50.0f / 256.0f));
+    const auto caption = hud.draw_list().items(6, HudList::Text);
+    CHECK2(!caption.empty());
+    const size_t count_quads = caption.size();
+    const Vec2f at = hud.layout().placement(static_cast<uint32_t>(slot)).rect_center;
+    float count_top = at.y - pad.half_size.y;
+    for (const HudQuad& q : caption) {
+        CHECK2(q.min.x > at.x && q.max.y < at.y);  // lower right of the pad
+        count_top = std::max(count_top, q.max.y);
+    }
+    frame.providers.reinforcements = [](std::vector<HudReinforcement>& out) {
+        auto& r = out.emplace_back();
+        r.count = 2;
+        r.group = U"Auto: New group";
+    };
+    hud.build(frame, {}, {});
+    const auto combined = hud.draw_list().items(6, HudList::Text);
+    CHECK2(combined.size() > count_quads);
+    for (size_t i = count_quads; i < combined.size(); ++i) {
+        const HudQuad& q = combined[i];
+        CHECK2(q.min.x >= at.x - pad.half_size.x && q.max.x <= at.x + pad.half_size.x &&
+               q.min.y > count_top && q.max.y <= at.y + pad.half_size.y);
+    }
+    frame.providers.reinforcements = [](std::vector<HudReinforcement>& out) {
+        out.emplace_back().unit = 555;
+        out.emplace_back().unit = 556;
+    };
+    hud.build(frame, {}, {});
+    CHECK2(hud.draggable_reinforcement(slot) && !hud.draggable_reinforcement(table.find("r_0001")));
+    frame.world.interface_hidden = true;
+    hud.build(frame, {}, {});
+    CHECK2(!hud.draggable_reinforcement(slot));
+    frame.world.interface_hidden = false;
+    frame.providers.reinforcements = [](std::vector<HudReinforcement>& out) { out.emplace_back().available = false; };
+    hud.build(frame, {}, {});
+    CHECK2(!hud.draggable_reinforcement(slot));
+    frame.providers.reinforcements = {};
+    hud.build(frame, {}, {});
+    CHECK2(!hud.draggable_reinforcement(slot));
+    CHECK2(hud.draw_list().items(6, HudList::Text).empty());
+    RoutedInput ri;
+    ri.hud = {{HudPointerEvent::Kind::Click, Button::Left, hud.hit_test(96, 186), 96, 186}};
+    hud.update_input(ri, false, false, 1.0, cmds);
+    CHECK2(!hud.reinforce_list_open() && cmds.empty());
+    hud.build(frame, {}, {});
+    CHECK2(hud.hit_test(96, 186) != ci);
+}
+
 void test_tactical_stage2() {
     const ComponentTable t = stage2_table();
     const TextureAtlas atlas = stage2_atlas();
@@ -3191,6 +3311,7 @@ int run_stage2_tests() {
     test_buttons();
     test_radar();
     test_markers();
+    test_reinforcement_tray();
     test_tactical_stage2();
     test_tactical_fleet_tabs_fallback();  // #598
     test_order_buttons();

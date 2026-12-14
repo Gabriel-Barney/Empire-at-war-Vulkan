@@ -29,6 +29,8 @@ void add_fleet_group_steps(std::vector<ScriptStep>& s, const std::string& prefix
             if (static_cast<int32_t>(g.owner) == a.local_player()) return &g;
         return nullptr;
     };
+    // TR's entry cinematic can still hide the bar after the selection command drains.
+    s.push_back(step_wait("selected-unit panel visible", [](AppProbe& a) { return a.ui().tactical_hud.stats().panel_slots > 0; }, 1500));
     s.push_back(press("make a fleet group (N)", 'N'));
     s.push_back(step_wait("fleet group made", [own_group](AppProbe& a) { return own_group(a) != nullptr; }, 300));
     s.push_back(press("lock the fleet group (Y)", 'Y'));

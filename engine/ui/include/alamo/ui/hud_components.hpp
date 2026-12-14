@@ -263,6 +263,8 @@ public:
     // Shell anchoring + placement of every component for this canvas.
     void update(const HudCanvas& canvas, const ComponentTable& table);
     const ComponentPlacement& placement(uint32_t component) const;
+    // Move the art and hit rectangle together until the next update.
+    void shift_y(uint32_t component, float dy);
     // Model -> canvas translation of a shell for this canvas (Model_Offset_X/Y anchoring, shell_anchor_offset).
     Vec2f shell_offset(uint32_t shell_component) const;
     std::span<const ShellBone> shell_bones(uint32_t shell_component) const;

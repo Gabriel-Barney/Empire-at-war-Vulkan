@@ -151,7 +151,7 @@ struct HudReinforcement {
     std::string icon;
     uint32_t count = 1;         // #1483: the entry's reserves (one entry per type, 0x316260), drawn "xN" past one
     bool available = true;
-    // [port] #645 (fleet groups on): the fleet group the reserve joins on arrival, as a short label under the pad (the
+    // [port] #645 (fleet groups on): the fleet group the reserve joins on arrival, as a short label inside the pad (the
     // pick, else what the galactic-fleet rule gives); empty with fleet groups off. A right click on the pad asks the host
     // for the next choice (HudAction::ReinforcementGroup).
     std::u32string group;
@@ -542,6 +542,8 @@ public:
     bool reinforce_list_open() const { return pad_.open; }
     // The world pass runs before update_input clears the released pad.
     uint32_t dragged_reinforcement() const { return pad_.dragged; }
+    // The same available pad drives the grab cursor and the press. Valid until the next HUD build.
+    const HudReinforcement* draggable_reinforcement(int32_t component) const;
     void close_reinforce_list() { pad_.open = false; }
 
     void build(const TacticalHudFrame& frame, std::span<const HudUnit> units, std::span<const HudTypeInfo> types,
@@ -627,6 +629,7 @@ private:
         bool open = false;
     };
     ReinforcementPad pad_;
+    const HudReinforcement* reinforcement_at(int32_t component) const;
     void press_reinforcement(int32_t component, std::vector<HudAction>* actions);
     struct BuySlot {
         int32_t component = -1;
