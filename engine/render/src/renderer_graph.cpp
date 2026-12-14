@@ -746,7 +746,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     // Space too: the "no stencil shadows" rule of space mode applies to the background scene only (legacy docs/re/SPACE_AND_OPEN.md A
     // item 2); the main space scene draws its shadow volumes, the darken and the soft-shadow resolve (legacy docs/re/RENDER.md 7.3:
     // ~20 volumes per frame in a space battle; g1f t06 Kuat frame order). The background build never draws Shadow items.
-    const bool shadows_on = opts.shadows && opts.shader_detail > 0 && ds_format_ != VK_FORMAT_UNDEFINED;
+    const bool shadows_on = shadows_enabled(opts);
     const bool soft_on = opts.soft_shadows && opts.shader_detail > 0;  // shader detail 0: StencilDarken (hard)
     const float bloom_strength = opts.bloom_strength >= 0.0f ? opts.bloom_strength : lighting_.bloom_strength;
     const bool bloom_on = opts.post && !opts.galactic && bloom_strength > 0.0f;

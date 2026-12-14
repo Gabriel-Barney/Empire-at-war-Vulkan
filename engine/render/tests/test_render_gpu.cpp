@@ -1054,6 +1054,70 @@ int run_gpu(const std::string& src_dir) {
                 CHECK(sh_subs > 0 && unlit_standins == 0);
                 CHECK(unlit.stats.draws == 3 && unlit.stats.triangles == 4017);
                 save("render_thrawn_sd.png", unlit);
+                // #1607. A ship leaves a 55 degree view (half width 52 at depth 100)
+                // before its 200-unit shadow. The hull itself should stay culled.
+                {
+                    const render::Lighting saved = rr.lighting();
+                    render::Lighting side = saved;
+                    side.sun.direction = {0, 1, 0};
+                    rr.set_lighting(side);
+                    render::OrbitCamera camera;
+                    camera.yaw = camera.pitch = 0;
+                    const auto view = render::make_view(camera, 512, 512, 1, 500);
+                    const auto hull = gm->drawn_sphere();
+                    const float scale = 4.0f / hull.radius;
+                    render::RecordOptions options;
+                    options.space = true;
+                    options.dynamic_lod = false;
+                    auto ship_at = [&](float y) {
+                        render::Instance ship;
+                        ship.model = gm;
+                        ship.transform = Mat3x4::from_trs({-scale * hull.center.x, y - scale * hull.center.y, -scale * hull.center.z},
+                                                          {}, {scale, scale, scale});
+                        return ship;
+                    };
+                    auto at = [&](float y, bool casts = true) {
+                        auto ship = ship_at(y);
+                        ship.no_shadow = !casts;
+                        render::DrawStats stats;
+                        CHECK(render_settled(g, rr, o, view, {&ship, 1}, gm, stats, render::DrawMode::Lit, options));
+                        return stats;
+                    };
+                    const auto visible = at(48);
+                    CHECK(visible.shadow_volumes > 0);
+                    const auto edge = at(65);
+                    CHECK(edge.shadow_volumes == visible.shadow_volumes);
+                    CHECK(edge.draws == edge.shadow_volumes);
+                    CHECK(at(-65).draws == 0);
+                    CHECK(at(265).draws == 0);
+                    CHECK(at(65, false).draws == 0);
+                    options.shadows = false;
+                    CHECK(at(65).culled == 1);
+                    options.shadows = true;
+                    options.shader_detail = 0;
+                    CHECK(at(65).culled == 1);
+
+                    // A second ship sits in the shadow. Its pixels must match the
+                    // reference with culling disabled, including across the screen edge.
+                    options.shader_detail = 3;
+                    options.bloom_strength = 0;
+                    auto receive = [&](float y, bool cull, bool casts) {
+                        render::Instance pair[] = {ship_at(0), ship_at(y)};
+                        pair[1].no_shadow = !casts;
+                        options.frustum_cull = cull;
+                        render::DrawStats stats;
+                        CHECK(render_settled(g, rr, o, view, pair, gm, stats, render::DrawMode::Lit, options));
+                        std::vector<uint8_t> pixels;
+                        for (uint32_t row = 224; row < 288; ++row)
+                            pixels.insert(pixels.end(), o.px(224, row), o.px(288, row));
+                        return pixels;
+                    };
+                    const auto reference = receive(65, false, true);
+                    CHECK(reference != receive(65, false, false));
+                    for (float y : {52.0f, 56.0f, 60.0f, 65.0f})
+                        CHECK(receive(y, true, true) == receive(y, false, true));
+                    rr.set_lighting(saved);
+                }
                 render::Instance inst;
                 inst.model = gm;
                 const auto f0 = std::chrono::steady_clock::now();

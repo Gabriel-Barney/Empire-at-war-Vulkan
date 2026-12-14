@@ -518,6 +518,9 @@ private:
     VkPipelineLayout translated_layout(const materials::TranslatedProgram& tp) const {
         return tlayout_[((tp.vs_int_bool || tp.ps_int_bool) ? 1 : 0) + (tp.vs.iface.instanced ? 2 : 0)];
     }
+    bool shadows_enabled(const RecordOptions& opts) const {
+        return opts.shadows && opts.shader_detail > 0 && ds_format_ != VK_FORMAT_UNDEFINED;
+    }
     bool build(rhi::Frame& frame, const ViewMatrices& view, std::span<const Instance> instances, DrawMode mode,
                const RecordOptions& opts, Built& out, DrawStats& st, bool main_list = true);
     void record_range(VkCommandBuffer cmd, const Built& b, size_t begin, size_t end, uint32_t width, uint32_t height,
