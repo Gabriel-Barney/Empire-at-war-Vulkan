@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "alamo/game/battle_cam.hpp"
+#include "alamo/game/camera_playback.hpp"
 #include "alamo/game/battle_fx.hpp"
 #include "alamo/game/game_controls.hpp"
 #include "alamo/game/game_data.hpp"
@@ -227,6 +228,52 @@ void test_mouse() {
     CHECK(cam.state() == State::View && near(cam.view_pitch(), 80.0f) && near(cam.view_yaw(), 350.0f));
     CHECK(w.last_view_target == 9 && cam.shot().target == 9);  // the turn rebuilds the framed object's view
     CHECK(!cam.shot().eye.empty() && cam.shot().eye[0].where.z > 0.0f);  // the eye key rebuilt high above
+}
+
+// #1611: in the TR Eiattu entry the horizon rises and the ship shrinks as control approaches.
+// The renderer reads the orbit, while the listener reads the eye.
+void test_space_entry() {
+    alamo::ui::CameraParams start;
+    start.target = {50, 70, 20};
+    start.orbit_yaw = -1.1f;
+    start.orbit_pitch = 0.65f;
+    start.distance = 3000.0f;
+    const auto eye = [](const alamo::ui::CameraParams& p) {
+        const float xy = p.distance * std::cos(p.orbit_pitch);
+        return V3{p.target.x + xy * std::cos(p.orbit_yaw), p.target.y + xy * std::sin(p.orbit_yaw),
+                  p.target.z + p.distance * std::sin(p.orbit_pitch)};
+    };
+    start.eye = eye(start);
+    CinematicView view;
+    view.entry_left = CinematicView::kEntrySeconds;
+    auto first = start;
+    CHECK(view.apply_entry(first));
+    CHECK(near(first.distance, 1500) && near(first.orbit_pitch, 0.13f));
+    CHECK(near(first.eye, eye(first)));
+    const V3 arriving{1050, 70, 20};
+    auto tracked = start;
+    CHECK(view.apply_entry(tracked, &arriving) && near(tracked.target.x, 800));
+    view.entry_left = CinematicView::kEntrySeconds / 2;
+    auto mid = start;
+    CHECK(view.apply_entry(mid, &arriving));
+    CHECK(near(mid.distance, 2250) && near(mid.orbit_pitch, 0.39f));
+    CHECK(near(mid.target.x, 425) && near(mid.eye, eye(mid)));
+    auto lost = start;
+    CHECK(view.apply_entry(lost) && near(lost.target, mid.target) && near(lost.eye, mid.eye));
+    view.entry_position.reset();
+    for (int hz : {30, 60, 144}) {
+        auto prev = first;
+        const int frames = static_cast<int>(hz * CinematicView::kEntrySeconds);
+        for (int i = 1; i <= frames; ++i) {
+            view.entry_left = CinematicView::kEntrySeconds - static_cast<double>(i) / hz;
+            auto p = start;
+            CHECK(view.apply_entry(p) == (i < frames));
+            CHECK(p.distance >= prev.distance && p.orbit_pitch >= prev.orbit_pitch);
+            CHECK(near(p.eye, eye(p)) && near(p.target, start.target) && near(p.orbit_yaw, start.orbit_yaw));
+            prev = p;
+        }
+        CHECK(near(prev.eye, start.eye) && near(prev.distance, start.distance));
+    }
 }
 
 void test_cinematic_view() {
@@ -1685,6 +1732,7 @@ int main() {
     test_views();
     test_movie_mode();
     test_mouse();
+    test_space_entry();
     test_cinematic_view();
     test_polish();
     test_saliency_rank();

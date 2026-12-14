@@ -171,14 +171,10 @@ bool App::cinematic_camera(ui::CameraParams& cp) {
     if (story_camera_view(cp)) return true;  // the story script's cinematic camera (Start_Cinematic_Camera)
     if (!cine().shot.active()) {
         if (battle_cam_camera(cp)) return true;
-        if (cine().entry_left > 0.0) {  // #1490: smooth dolly from wide arrival angle into the tactical start pose
-            const float f = static_cast<float>(std::clamp(cine().entry_left / 5.5, 0.0, 1.0));
-            const float ease = f * f * (3.0f - 2.0f * f);
-            cp.distance *= 1.0f + 0.35f * ease;
-            cp.orbit_pitch = std::max(0.18f, cp.orbit_pitch - 0.18f * ease);
-            return true;
-        }
-        return false;
+        if (cine().entry_left <= 0.0) return false;
+        ObjectFrame ship;
+        if (cine().entry_ship != objects::kNoObjectId) (void)drawn_object(cine().entry_ship, &ship);
+        return cine().apply_entry(cp, ship.valid ? &ship.position : nullptr);
     }
     ObjectFrame f;
     (void)drawn_object(cine().tsw, &f);
