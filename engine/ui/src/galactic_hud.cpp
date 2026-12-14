@@ -1791,10 +1791,22 @@ void GalacticHud::build_special_abilities(const GalacticHudFrame& f) {
     }
 }
 
+// TR uses the component Size for the fixed world scale about the bone, with a
+// much larger placeholder for picking. Express that mapping over the whole
+// placeholder so drawing and the inverse click transform share the same fit.
+static GalacticRadarFit inset_radar_fit(const ComponentPlacement& rp, const CommandBarComponent& rc) {
+    if (!rc.has_size || !(rc.size.x > 0 && rc.size.y > 0 && rc.size.x < rp.size.x && rc.size.y < rp.size.y)) return {};
+    GalacticRadarFit fit;
+    fit.half_x = kGalacticRadarHalfX * rp.size.x / rc.size.x;
+    fit.half_y = kGalacticRadarHalfY * rp.size.y / rc.size.y;
+    fit.center = fit.to_world(rp.center, rp.size, rp.rect_center);
+    return fit;
+}
+
 // The galactic minimap over radar_galactic: one g_radar_blip per visible planet in its owner colour (Selected_Texture for
 // the selected planet) and an optional g_radar_view outline of the camera footprint (1-unit lines).
 // #575: the mapping is retail's fixed +-380 x +-460 extent (galactic_radar_fit,
-// 0x3d1260 [H]; +X right, +Y up); [port] a galaxy wider than it is fitted to the radar instead (GalacticRadarFit).
+// 0x3d1260 [H]; +X right, +Y up), with a fallback fit for wider galaxies.
 void GalacticHud::build_radar(const GalacticHudFrame& f) {
     // ui4 t04 (GALACTIC_PLANET_MAP §8): while the planet map is open the blips are laid out on radar_galactic_adv_map.
     const int32_t radar = map_open_ && radar_adv_ >= 0 ? radar_adv_ : radar_;
@@ -1815,7 +1827,9 @@ void GalacticHud::build_radar(const GalacticHudFrame& f) {
     radar_blips_.clear();
     hit(radar, static_cast<uint32_t>(std::max(0, rc.base_layer)), rc_at, size);  // the radar takes clicks
     if (f.planets.empty()) return;
-    const GalacticRadarFit fit = galactic_radar_fit(f.planets);  // #613
+    const bool main_faceplate = radar == radar_ && faceplate;
+    const GalacticRadarFit inset = main_faceplate ? inset_radar_fit(rp, rc) : GalacticRadarFit{};
+    const GalacticRadarFit fit = galactic_radar_fit(f.planets, inset);
     radar_at_ = rc_at;
     radar_size_ = size;
     radar_fit_ = fit;
@@ -1842,7 +1856,7 @@ void GalacticHud::build_radar(const GalacticHudFrame& f) {
     // alone. Don't invent a viewport over it when the atlas lacks its icon.
     const CommandBarComponent* vc = radar_view_ >= 0 ? &(*table_)[static_cast<size_t>(radar_view_)] : nullptr;
     if (vc && vc->hidden) return;
-    if (radar == radar_ && faceplate && fit.half_x > kGalacticRadarHalfX && vc) {
+    if (main_faceplate && fit.half_x > kGalacticRadarHalfX && vc) {
         const std::string* icon = pick(vc->icon_texture, 0);
         if (icon && !atlas_->find(*icon)) return;
     }
@@ -2139,7 +2153,16 @@ int32_t galactic_structure_pads_shown(int32_t structures, int32_t slots, int32_t
     return std::clamp(std::max(structures, slots), 0, std::max(pads, 0));
 }
 
-GalacticRadarFit galactic_radar_fit(std::span<const GalacticPlanetInfo> planets) {
+static float radar_radius(const GalacticRadarFit& fit, std::span<const GalacticPlanetInfo> planets) {
+    float radius = 0.0f;
+    for (const GalacticPlanetInfo& p : planets) {
+        const float dx = (p.position.x - fit.center.x) / fit.half_x, dy = (p.position.y - fit.center.y) / fit.half_y;
+        radius = std::max(radius, std::sqrt(dx * dx + dy * dy));
+    }
+    return radius;
+}
+
+GalacticRadarFit galactic_radar_fit(std::span<const GalacticPlanetInfo> planets, GalacticRadarFit inset) {
     GalacticRadarFit fit;
     if (planets.empty()) return fit;
     float z = 0.0f;
@@ -2155,14 +2178,14 @@ GalacticRadarFit galactic_radar_fit(std::span<const GalacticPlanetInfo> planets)
         y1 = std::max(y1, p.position.y);
     }
     if (std::max(std::fabs(x0), std::fabs(x1)) <= fit.half_x && std::max(std::fabs(y0), std::fabs(y1)) <= fit.half_y) return fit;
-    // [port] wider than the fixed extent (GalacticRadarFit): centred on the bounding box, widened to the round radar.
-    fit.center = {0.5f * (x0 + x1), 0.5f * (y0 + y1)};
-    float k = 0.0f;
-    for (const GalacticPlanetInfo& p : planets) {
-        const float dx = (p.position.x - fit.center.x) / kGalacticRadarHalfX, dy = (p.position.y - fit.center.y) / kGalacticRadarHalfY;
-        k = std::max(k, std::sqrt(dx * dx + dy * dy));
+    constexpr float rim = 0.95f;
+    if (inset.mapped() && radar_radius(inset, planets) <= rim) {
+        inset.z = fit.z;
+        return inset;
     }
-    k = std::max(k / 0.95f, 1.0f);
+    // [port] Without a usable inset scale, keep all planets on the round radar.
+    fit.center = {0.5f * (x0 + x1), 0.5f * (y0 + y1)};
+    const float k = std::max(radar_radius(fit, planets) / rim, 1.0f);
     fit.half_x = kGalacticRadarHalfX * k;
     fit.half_y = kGalacticRadarHalfY * k;
     return fit;
