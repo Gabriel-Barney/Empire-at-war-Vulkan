@@ -122,6 +122,10 @@ AttractController::Request PresentationDriver::step(double now, int32_t x, int32
 
 void PresentationDriver::stop() {
     attract.stop();
+    clear_fades();
+}
+
+void PresentationDriver::clear_fades() {
     fade_ = Fade::Off;
     background_ = Background::Clear;
 }

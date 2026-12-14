@@ -1325,6 +1325,21 @@ ModelStreamer::ModelStreamer(Renderer& r, assets::AssetCache& cache, jobs::JobSy
 ModelStreamer::~ModelStreamer() { wait_jobs(); }
 
 uint32_t ModelStreamer::request(std::string name) {
+    // Menu maps recreate their local lookups on every rotation. Keep GPU
+    // uploads keyed like AssetCache so repeated scenes reuse the same models.
+    const uint32_t handle = static_cast<uint32_t>(entries_.size());
+    const auto [it, inserted] = handles_.try_emplace(assets::model_path(name), handle);
+    if (!inserted) {
+        Entry& prior = *entries_[it->second];
+        const State s = state(it->second);
+        if (s == State::Ready) renderer_core(renderer_).retry_texture_slots(prior.model);
+        // AssetCache retains missing files. GPU upload failures can be transient,
+        // so let the next request retry without invalidating the old handle.
+        if (s != State::Failed || !prior.model.asset) return it->second;
+        renderer_.destroy_model(prior.model);  // retire partial uploads, keep the failed handle and its error
+        it->second = handle;
+    }
+
     entries_.push_back(std::make_unique<Entry>());
     Entry* e = entries_.back().get();
     e->name = std::move(name);
@@ -1353,7 +1368,7 @@ uint32_t ModelStreamer::request(std::string name) {
     // Serial job system: update() only polls `finished`, so nobody would run a queued job; load inline.
     if (js_.serial()) load();
     else js_.spawn(*counter_, std::move(load), jobs::Priority::Background);
-    return static_cast<uint32_t>(entries_.size() - 1);
+    return handle;
 }
 
 void ModelStreamer::update() {
@@ -1406,6 +1421,7 @@ void ModelStreamer::destroy_all() {
     wait_jobs();
     for (auto& e : entries_) renderer_.destroy_model(e->model);
     entries_.clear();
+    handles_.clear();
 }
 
 // ------------------------------------------------------------------------------------ validation

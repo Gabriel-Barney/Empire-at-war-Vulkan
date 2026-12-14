@@ -23,7 +23,7 @@ enum class SimHold : uint8_t {
     Movie,         // a Pause_Game_While_Playing movie plays (full screen or on the advisor slot; mcx4 t14)
     BattleZoom,    // #1250: the galactic camera's dolly into a fought battle (before its load screen)
     LoadIntro,     // the load screen's first frames (it reaches the screen before the push's blocking load)
-    Screen,        // the main menu without the attract demo, the battle load screen, quitting
+    Screen,        // the menu without a drawable demo, the battle load screen, quitting
     AttractIdle,   // the attract demo's idle pause (rendering continues)
 };
 const char* sim_hold_name(SimHold h);
@@ -54,6 +54,7 @@ struct SimGateInput {
     bool load_intro = false;         // load-screen frames still to show before the push
     bool demo_session = false;       // the attract demo's session
     bool attract_idle = false;
+    bool demo_in_battle = false;  // the tactical mode can start even if the view failed to load
     bool battle_view_active = false;
     bool benchmark = false;
     bool smoke = false;
@@ -66,7 +67,7 @@ struct SimTickPlan {
 };
 SimTickPlan sim_tick_plan(const SimGateInput& in);
 // A FastRun / Smoke frame ticks again while this holds (`start` = the state the plan was made from, `now` = after the
-// last tick): the demo's until its battle view is up, the others while the session and the screen stay. Every other
+// last tick): the demo's until its battle is pushed, the others while the session and the screen stay. Every other
 // schedule is one step.
 bool sim_keeps_ticking(const SimTickPlan& plan, const SimGateInput& start, const SimGateInput& now);
 

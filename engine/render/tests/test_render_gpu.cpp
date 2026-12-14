@@ -1009,11 +1009,65 @@ int run_gpu(const std::string& src_dir) {
             {  // Scripted runs' blocking path: finish_pending makes a fresh request Ready without a polled frame.
                 render::ModelStreamer blocking(rr, cache, js);
                 const uint32_t h = blocking.request("EV_STARDESTOYER_THRAWN.ALO");
+                // #1608: each menu battle recreates its model lookup. Re-requesting
+                // the same asset must reuse both in-flight and resident uploads.
+                CHECK(blocking.request("Data/Art/Models/ev_stardestoyer_thrawn.alo") == h);
                 blocking.finish_pending();
                 const bool ready = blocking.state(h) == render::ModelStreamer::State::Ready;
                 std::printf("model streamer finish_pending: %s\n", ready ? "Ready without a polled frame" : blocking.error(h).c_str());
                 CHECK(ready);
+                CHECK(blocking.request("EV_STARDESTOYER_THRAWN") == h);
                 blocking.destroy_all();  // never drawn: nothing in flight reads it
+                const uint32_t fresh = blocking.request("EV_STARDESTOYER_THRAWN.ALO");
+                blocking.finish_pending();
+                CHECK(blocking.state(fresh) == render::ModelStreamer::State::Ready);
+                blocking.destroy_all();
+            }
+            // A menu model can first become ready while the previous scene
+            // still owns the last texture slots. Retry after those slots retire.
+            if (gm && !gm->textures.empty()) {
+                render::Renderer tight;
+                render::RendererDesc desc = rrd;
+                desc.bindless_slots = 1 + static_cast<uint32_t>(gm->textures.size());
+                CHECK(tight.init(g.ctx, g.alloc, g.up, desc));
+                render::ModelStreamer previous(tight, cache, js), next(tight, cache, js);
+                const char* name = "EV_STARDESTOYER_THRAWN.ALO";
+                previous.request(name);
+                previous.finish_pending();
+                const uint32_t h = next.request(name);
+                next.finish_pending();
+                CHECK(next.state(h) == render::ModelStreamer::State::Ready);
+                const auto* model = next.model(h);
+                CHECK(model && !model->textures.empty() && model->textures.front().slot == 0);
+                previous.destroy_all();  // never drawn, no frame ring
+                CHECK(next.request(name) == h);
+                CHECK(model && !model->textures.empty() && model->textures.front().slot != 0);
+                next.destroy_all();
+
+                // Fail the image views after geometry was uploaded. Each new
+                // attempt should release the previous attempt's partial buffers.
+                const auto baseline = g.alloc.stats().allocation_count;
+                auto& fn = const_cast<rhi::DeviceFns&>(g.ctx.vkd());
+                const auto create_view = fn.vkCreateImageView;
+                fn.vkCreateImageView = [](VkDevice, const VkImageViewCreateInfo*, const VkAllocationCallbacks*, VkImageView*) {
+                    return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+                };
+                const uint32_t failed = next.request(name);
+                next.wait_jobs();
+                const auto partial = g.alloc.stats().allocation_count;
+                CHECK(partial > baseline);
+                const uint32_t retry = next.request(name);
+                next.wait_jobs();
+                fn.vkCreateImageView = create_view;
+                CHECK(retry != failed && g.alloc.stats().allocation_count == partial);
+                const uint32_t recovered = next.request(name);
+                next.finish_pending();
+                CHECK(next.state(failed) == render::ModelStreamer::State::Failed && !next.error(failed).empty());
+                CHECK(next.state(retry) == render::ModelStreamer::State::Failed && !next.error(retry).empty());
+                CHECK(next.state(recovered) == render::ModelStreamer::State::Ready);
+                next.destroy_all();
+                CHECK(g.alloc.stats().allocation_count == baseline);
+                tight.shutdown();
             }
             if (gm) {
                 const auto ps = rr.pipeline_stats();

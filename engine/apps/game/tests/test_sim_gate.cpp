@@ -129,6 +129,14 @@ void schedules() {
     CHECK(game::sim_keeps_ticking(dp, demo, now));
     now.battle_view_active = true;
     CHECK(!game::sim_keeps_ticking(dp, demo, now));
+    // #1608: a failed map upload leaves no view, but the hidden galaxy
+    // already pushed its battle. Do not start it again on every tick.
+    now = demo;
+    now.demo_in_battle = true;
+    CHECK(!game::sim_keeps_ticking(dp, demo, now));
+    CHECK(game::sim_tick_plan(now).schedule == SimSchedule::Hold);
+    now.battle_view_active = true;
+    CHECK(game::sim_tick_plan(now).schedule == SimSchedule::Realtime);
     now = demo;
     now.demo_session = false;
     CHECK(!game::sim_keeps_ticking(dp, demo, now));

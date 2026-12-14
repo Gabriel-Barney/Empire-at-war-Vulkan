@@ -36,7 +36,12 @@ SimTickPlan sim_tick_plan(const SimGateInput& in) {
     const bool demo = in.screen == S::Menu && in.demo_session;
     if ((in.screen == S::Menu && !demo) || in.screen == S::BattleLoad || in.screen == S::Quit) return hold(SimHold::Screen);
     if (demo && in.attract_idle) return hold(SimHold::AttractIdle);
-    if (demo && !in.battle_view_active) return {SimHold::None, SimSchedule::FastRun, kFastRunTicks};
+    if (demo && !in.battle_view_active) {
+        // A failed view must wait for the menu's next map cycle. Fast-running
+        // an already pushed battle retries its map upload up to 200 times per frame.
+        if (in.demo_in_battle) return hold(SimHold::Screen);
+        return {SimHold::None, SimSchedule::FastRun, kFastRunTicks};
+    }
     if (in.screen == S::SessionLoad) return {SimHold::None, SimSchedule::FastRun, kFastRunTicks};
     if (in.benchmark) return {SimHold::None, SimSchedule::Benchmark, 0};
     if (in.smoke) return {SimHold::None, SimSchedule::Smoke, in.screen == S::Galactic ? 16 : 4};
@@ -46,7 +51,7 @@ SimTickPlan sim_tick_plan(const SimGateInput& in) {
 bool sim_keeps_ticking(const SimTickPlan& plan, const SimGateInput& start, const SimGateInput& now) {
     if (plan.schedule != SimSchedule::FastRun && plan.schedule != SimSchedule::Smoke) return false;
     if (plan.schedule == SimSchedule::FastRun && start.screen == SimGateInput::Screen::Menu)  // the attract demo
-        return now.demo_session && !now.battle_view_active;
+        return now.demo_session && !now.demo_in_battle && !now.battle_view_active;
     return now.session && now.screen == start.screen;
 }
 

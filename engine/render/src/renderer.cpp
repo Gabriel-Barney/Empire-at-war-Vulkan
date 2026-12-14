@@ -948,6 +948,13 @@ bool RendererCore::upload_model(std::shared_ptr<const assets::ModelAsset> model,
     return ok;
 }
 
+// A full texture table leaves a resident image on white slot 0. Retry
+// on a new request, when the previous scene's slots may have retired.
+void RendererCore::retry_texture_slots(GpuModel& m) {
+    for (GpuTexture& t : m.textures)
+        if (t.slot == 0 && t.image) t.slot = allocate_texture_slot(t.image.view, t.name.c_str());
+}
+
 bool RendererCore::make_resident(GpuModel& m) {
     if (!m.buffers_ready) {
         bool all = true;

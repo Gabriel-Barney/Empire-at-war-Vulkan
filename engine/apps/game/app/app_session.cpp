@@ -885,6 +885,10 @@ void App::start_battle_view() {
     if (!bview_.start(gpu_, data_, *session_, targets_.width, targets_.height, &err)) {
         std::fprintf(stderr, "battle view: %s\n", err.c_str());
         control().notes.push_back("battle view failed: " + err);
+        if (demo_session()) {
+            driver_.clear_fades();  // the failed view cannot reach the reveal frame
+            return;
+        }
         if (ui_.load.is_open()) ui_.load.close();  // its progress would never fill
         if (flow_.on(ScreenEvent::LoadScreenDone)) {
             audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());

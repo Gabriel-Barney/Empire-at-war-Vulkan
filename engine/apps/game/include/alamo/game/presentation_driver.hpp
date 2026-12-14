@@ -91,6 +91,7 @@ struct PresentationDriver {
     AttractController::Request open_menu(double now, bool force, bool scripted);
     AttractController::Request step(double now, int32_t x, int32_t y, bool input, AttractController::Dialogs dialogs, bool finished = false);
     double background_alpha(double now, uint64_t frame);
+    void clear_fades();  // leave the map cycle armed if the view failed to load
     void stop();
 
     // First main-menu open (legacy docs/re/MAIN_MENU_BACKGROUND.md §2 step 6).
