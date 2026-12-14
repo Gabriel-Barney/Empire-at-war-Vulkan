@@ -34,6 +34,7 @@ alamo_game_battle_cam_tests              synthetic retail
 alamo_game_battle_summary_tests          synthetic retail
 alamo_game_benchmark_tests               synthetic retail
 alamo_game_mod_check_tests               synthetic retail
+# Includes the TR flybys and firing sound audit with ALAMO_TR_DATA or an adjacent Workshop install.
 alamo_game_mod_faction_tests             synthetic retail
 alamo_game_mod_picker_tests              synthetic retail
 alamo_game_session_tests                 synthetic retail:foc,eaw

@@ -437,9 +437,9 @@ void GameAudioHost::battle_tick(const sim::TacticalBattle& battle, const objects
                     hp = e.hardpoint;
                     break;
                 }
-            const std::string& hp_fire = hardpoint_fire_sfx(types, rv.combat_data(), hp);
+            const std::string_view hp_fire = rv.hardpoint_fire_sfx(hp);
             const std::string_view own_fire = sounds(types, store.type(sh)).fire;
-            if (!delayed_shots_.offer({v.serial, v.spawn_frame, v.shooter, hp, hp_fire, std::string(own_fire)}, now))
+            if (!delayed_shots_.offer({v.serial, v.spawn_frame, v.shooter, hp, std::string(hp_fire), std::string(own_fire)}, now))
                 weapon_fired(static_cast<uint64_t>(v.shooter), hp_fire, own_fire, v3(v.pos));
         }
         combat = combat || v.owner == local_player;
@@ -1005,18 +1005,6 @@ void GameAudioHost::cue_lines(const sim::LiveBattleReadView& rv, const objects::
         // #50 t08: gate 9 tests the hard point's parent ship (0x386660 / 0x384a30 pass it).
         if (game_->impact(boom, at, static_cast<uint64_t>(e.owner))) ++stats_.hardpoint_explosions;
     }
-}
-
-const std::string& GameAudioHost::hardpoint_fire_sfx(const objects::GameObjectTypes& types, const tactical::combat::CombatData& cd,
-                                                     int32_t hardpoint) {
-    static const std::string kNone;
-    if (hardpoint < 0 || static_cast<size_t>(hardpoint) >= cd.hardpoints.size()) return kNone;
-    auto it = hardpoint_fire_.find(hardpoint);
-    if (it == hardpoint_fire_.end()) {
-        const objects::TypeIndex t = types.resolve_name(cd.hardpoints[static_cast<size_t>(hardpoint)].name);
-        it = hardpoint_fire_.emplace(hardpoint, t != objects::kNone ? std::string(types.get_string(t, "Fire_SFXEvent")) : std::string()).first;
-    }
-    return it->second;
 }
 
 void GameAudioHost::super_weapon_report(bool present) {

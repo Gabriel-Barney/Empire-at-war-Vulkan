@@ -417,11 +417,11 @@ private:
         const tc::UnitDesc& ud = c.data().units[c.desc_index(shooter)];
         if (hp >= ud.hardpoints.size()) return false;
         const uint32_t hd = ud.hardpoints[hp];
-        if (hd >= b_->tables_state_.data->fire_bones.size()) return false;
+        if (hd >= b_->tables_state_.data->hardpoint_effects.size()) return false;
         const auto key = std::make_pair(m, hd);
         auto it = bones_.find(key);
         if (it == bones_.end()) {
-            const auto& names = b_->tables_state_.data->fire_bones[hd];
+            const auto& names = b_->tables_state_.data->hardpoint_effects[hd].fire_bones;
             const int32_t ba = names[0].empty() ? -1 : m->skeleton.find(names[0]);
             const int32_t bb = names[1].empty() ? -1 : m->skeleton.find(names[1]);
             it = bones_.emplace(key, std::make_pair(ba, bb)).first;

@@ -8,6 +8,14 @@
 #include "alamo/vfs/vfs.hpp"
 
 namespace alamo::audio {
+namespace {
+// Event XML may already include the SFX root. Preserve subdirectories in both lookup paths.
+std::string_view sfx_name(std::string_view name) {
+    constexpr std::string_view root = "DATA\\AUDIO\\SFX\\";
+    if (name.size() >= root.size() && normalize_name(name.substr(0, root.size())) == root) name.remove_prefix(root.size());
+    return name;
+}
+}  // namespace
 
 GameSampleSource::GameSampleSource(const FileProvider& files, GameSampleConfig cfg)
     : files_(&files), cfg_(std::move(cfg)) {
@@ -31,7 +39,7 @@ std::string GameSampleSource::path_for(const SampleRef& ref) const {
         case Bus::Sfx2D:
         case Bus::Sfx3D: break;
     }
-    return "Data\\Audio\\SFX\\" + ref.file;
+    return std::string("Data\\Audio\\SFX\\").append(sfx_name(ref.file));
 }
 
 // SFX (legacy docs/re/AUDIO.md §5): the archives store bare leaf names and the original resolves them through the normal file
@@ -39,6 +47,7 @@ std::string GameSampleSource::path_for(const SampleRef& ref) const {
 // then the SFX archives by leaf name. Music and speech: streamed through the normal file layer only (legacy docs/re/AUDIO.md §5), so a
 // speech event naming a file that only exists in an SFX archive does not play, as in the original.
 const meg::Entry* GameSampleSource::find_in_archives(std::string_view name, const meg::Archive** owner) const {
+    name = sfx_name(name);
     for (const auto& a : archives_) {
         if (const meg::Entry* e = a->find(name)) {
             *owner = a.get();
