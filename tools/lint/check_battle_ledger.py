@@ -617,7 +617,7 @@ TABLE = [
           ENG + "apps/sim/src/story_session_ledger.hpp", [ENG + "apps/sim/src"],
           save=[r"write\w*"], read=[r"read\w*"], hash_fns=[r"hash\w*", "register_crc"]),
     Entry("StoryModel", ENG + "lua/include/alamo/lua/story_model.hpp",
-          ENG + "lua/src/story_model_ledger.hpp", [ENG + "lua/src/story_model.cpp"],
+          ENG + "lua/src/story_model_ledger.hpp", [ENG + "lua/src/story_state.cpp"],
           save=["write"], read=["read"], hash_fns=[r"hash\w*", "register_crc"]),
     Entry("CampaignBattles", ENG + "apps/sim/include/alamo/sim/campaign_battles.hpp",
           ENG + "apps/sim/src/campaign_battles_ledger.hpp", [ENG + "apps/sim/src"],

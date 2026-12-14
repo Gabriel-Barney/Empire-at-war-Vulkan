@@ -260,7 +260,7 @@ target_sources(alamo_lua PRIVATE src/bind_ai.cpp)
 target_sources(alamo_lua PRIVATE src/bind_ai_tactical.cpp)
 # --- end tactical AI family ---
 # --- story family (L1 stage 2 / S4): story plot model, include/alamo/lua/story_model.hpp ---
-target_sources(alamo_lua PRIVATE src/story_model.cpp)
+target_sources(alamo_lua PRIVATE src/story_model.cpp src/story_state.cpp)
 # --- end story family ---
 # --- L1/S4 wave 2b (owner: L1/S4 agent): script gaps (special weapons, TSW, cinematics, markup, parent mode),
 #     include/alamo/lua/script_gaps.hpp; test exe alamo_lua_script_gaps_tests (family loop below) ---
