@@ -719,6 +719,13 @@ void HudLayout::update(const HudCanvas& canvas, const ComponentTable& table) {
     }
 }
 
+void HudLayout::shift_y(uint32_t component, float dy) {
+    if (component >= placements_.size()) return;
+    ComponentPlacement& p = placements_[component];
+    p.center.y += dy;
+    p.rect_center.y += dy;
+}
+
 const ComponentPlacement& HudLayout::placement(uint32_t component) const {
     static const ComponentPlacement kNone{};
     return component < placements_.size() ? placements_[component] : kNone;

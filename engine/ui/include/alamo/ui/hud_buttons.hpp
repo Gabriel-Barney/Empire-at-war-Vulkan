@@ -25,7 +25,8 @@
 //     Blink_Fade the alpha follows a cosine instead of on / off;
 //   * a selected Swap_Texture button with no Selected_Texture_Name draws no icon (the build tabs, #1136);
 //   * component offsets are canvas units: the art offsets (Icon_Offset, Mouse_Over_Offset, Disabled_Offset,
-//     Build_Dial_Offset, Overlay_Offset, ...) +Y up, the bone frame (#1136); Text_Offset / Text_Offset2 +Y down.
+//     Build_Dial_Offset, Overlay_Offset, ...) +Y up in the bone frame (#1136).
+//     Text_Offset and Text_Offset2 use +Y down except for the reinforcement pad's primary caption (#1603).
 // Tooltips (TooltipState): after GameConstants Tooltip_Delay (330 ms) of hover on a component with Tooltip_Text,
 // the text of key Tooltip_Text[tooltip index] is shown on layer 10 (tooltip_back frame, tooltip_left_text font),
 // wrapped at Max_Text_Width (or 200 units), [port] above-right of the cursor and kept inside the canvas.
@@ -147,7 +148,7 @@ public:
     // t47: fit a single line about its bone, leaving adjacent bar rows free.
     static TextBlock fitted_line(HudDrawList& dl, uint32_t layer, FontCache& fonts, const HudCanvas& canvas,
                                  std::u32string_view text, Vec2f center, float max_width, HudTextStyle style);
-    enum class Caption { Normal, Separate };
+    enum class Caption { Normal, Separate, OffsetYUp };
     Vec2f draw(HudDrawList& dl, const TextureAtlas& atlas, FontCache* fonts, const HudCanvas& canvas, uint32_t component,
                Vec2f center, Vec2f size, int32_t faction_alt, double now, int32_t layer_bias = 0,
                Caption caption = Caption::Normal) const;

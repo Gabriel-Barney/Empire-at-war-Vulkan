@@ -1177,6 +1177,7 @@ void App::update_cursor(ui::HudDrawList& dl) {
             target && session_ && !session_->move_target_revealed(target))
             c.drop_valid = false;  // GRC 1.1: an unrevealed planet is no drop target
     } else if (screen() == Screen::Battle) {
+        c.over_draggable = c.over_ui && ui_.tactical_hud.draggable_reinforcement(controls_.routed.hover_component);
         const auto drag = bview_.camera().drag();
         c.rotating = drag == ui::TacticalCameraController::Drag::Rotate || drag == ui::TacticalCameraController::Drag::Roll;
         c.scrolling = drag == ui::TacticalCameraController::Drag::Pan;
