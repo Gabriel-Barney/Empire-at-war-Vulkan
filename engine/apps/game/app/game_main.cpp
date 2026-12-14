@@ -413,18 +413,11 @@ bool App::init() {
     sync_control_bindings(ui_.hotkeys, options_.camera, ui_.bindings);
     attract_.set_config(load_attract_config(data_.db.constants()));
     saliency_ = game::load_saliency_weights(data_.db.constants());
-    {  // P1 move acknowledgement constants (legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §2.3 / §5)
+    {
         const data::GameConstants& gc = data_.db.constants();
-        for (size_t i = 0; i < ack_fx_.size(); ++i)
-            if (const auto v = gc.get(ui::ack_effect_constant(static_cast<ui::AckEffect>(i)))) ack_fx_[i] = std::string(*v);
-        for (size_t i = 0; i < ack_radar_.size(); ++i)
-            if (const auto v = gc.get(ui::ack_radar_constant(static_cast<ui::AckRadar>(i)))) ack_radar_[i] = std::string(*v);
-        ack_scale_land_ = gc.get_float("GUI_Move_Acknowledge_Scale_Land", ack_scale_land_);
-        ack_scale_space_ = gc.get_float("GUI_Move_Acknowledge_Scale_Space", ack_scale_space_);
         // the in-game cinematic camera (legacy docs/re/TSW_PLANET_DESTROY.md §11.3)
         cine_.enabled = gc.get_bool("In_Game_Cinematics", true);
         cine_.letterbox_height = gc.get_float("Camera_FX_Manager_Letterbox_Height", 0.085f);
-        beacon_delay_s_ = gc.get_float("BeaconPlaceDelay", 5000.0f) / 1000.0f;  // ms between two beacons
         // mcx4 (MCX4_T11_T12_RE_ANSWERS §C3): the unit-response speaker ranking.
         if (const auto v = gc.get("Unit_Command_Rankings_By_Category"))  // ledger: consumes GameConstants.Unit_Command_Rankings_By_Category
             audio_.set_command_rankings(*v);
@@ -487,10 +480,7 @@ bool App::init() {
         }
         std::string e;
         radar_settings_.load(*data_.files, &e);
-        // HUD_GAPS §1.5: the hard-point reticle textures (GameConstants) and their stand-alone DDS pages. the
-        // <GameConstants> root GameData parsed (GameDatabase::constants().element), not a second read of the file.
         if (const data::XmlNode& gc = data_.db.constants().element) {
-            reticles_.parse(gc);
             ency_cfg_ = ui::tooltip_config_from(gc);  // HUD_GAPS §2.2 delays / fade / min display / layout
             hud_consts_ = ui::hud_constants_from(gc);  // bar spacing, radar selection colour, prompt colour
             if (ui_.fonts) ui_.fonts->set_defaults(hud_consts_.fonts);  // the GameConstants default fonts
@@ -498,14 +488,6 @@ bool App::init() {
         ui_.galactic_hud.set_constants(hud_consts_);
         ui_.tactical_hud.set_constants(hud_consts_);
         hud_images_ = [this](std::string_view t) { return ui_.pages.resolve(t); };
-        if (const char* dbg = std::getenv("ALAMO_HUD_HIT_DEBUG")) {
-            hud_hit_debug_ = dbg[0] != '\0' && dbg[0] != '0';
-            int x = -1, y = -1;
-            if (std::strchr(dbg, ',') && std::sscanf(dbg, "%d,%d", &x, &y) == 2) {
-                hud_hit_px_ = x;
-                hud_hit_py_ = y;
-            }
-        }
         ency_.init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
         std::vector<std::string> names;
         for (ui::HudPanel* p : panels()) {
@@ -587,16 +569,17 @@ int App::run() {
                         audio_.stats().responses, audio_.stats().deaths, audio_.stats().hits, audio_.stats().fires, audio_.stats().scenes);
         std::printf("screens: %" PRIu64 " battle choices, %" PRIu64 " auto-resolve choices, %" PRIu64 " story offers, %" PRIu64
                     " encyclopedia frames, %" PRIu64 " retry boxes, %" PRIu64 " reinforcement drops, holocron %zu chart samples\n",
-                    choices_, auto_resolves_, story_dialogs_, ency_shown_, retry_boxes_, reinforce_drops_, holo_.samples());
+                    choices_, auto_resolves_, story_dialogs_, ency_shown_, retry_boxes_, hud_totals_.reinforce_drops, holo_.samples());
         std::printf("reveal: %" PRIu64 " planet-revealed sfx, %" PRIu64 " moves to unrevealed planets dropped\n", reveal_sfx_,
                     hidden_moves_dropped_);
         std::printf("build pads: %" PRIu64 " refused clicks (greyed pads)\n", build_refusals_);  // ui4 t02
         std::printf("announcer: %" PRIu64 " galactic announcements\n", announcements_);       // ui4 t08
         std::printf("hud feeds: %" PRIu64 " reticle frames, %" PRIu64 " reticle orders, %" PRIu64 " Lua GUI calls, %zu galactic heroes, "
                     "reticle table %zu, buy bar hidden %" PRIu64 " frames (builder behind the camera)\n",
-                    reticle_frames_, reticle_orders_, gui_calls_applied_, galactic_heroes_.size(), reticles_.size(), hud_feed_.buy_bar_behind_camera());
+                    hud_totals_.reticle_frames, hud_totals_.reticle_orders, gui_calls_applied_, galactic_heroes_.size(),
+                    ui_.tactical_config.reticles.size(), hud_totals_.buy_bar_hidden);
         std::printf("move acks: %" PRIu64 " (%" PRIu64 " particles spawned, %" PRIu64 " normal acks killed by a double click)\n",
-                    move_acks_, move_acks_drawn_, move_ack_kills_);
+                    hud_totals_.move_acks, hud_totals_.move_acks_drawn, hud_totals_.move_ack_kills);
         // OI host: the camera / controls decisions hold on the tables the run used (scripts never rebind).
         for (const std::string& v : check_control_decisions(ui_.hotkeys, ui_.bindings)) {
             std::fprintf(stderr, "controls: %s\n", v.c_str());

@@ -1262,8 +1262,8 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
         }
     } else if (screen() == Screen::Battle && bview_.active()) {
         // HUD_GAPS §2.2: the hover pick of build_tactical_hud (the world pick; reticle owner kept).
-        for (const ui::HudUnit& u : hud_units_)
-            if (u.id == session_ui_.battle.hover_ship && session_ui_.battle.hover_ship != 0 && !u.fog_hidden && !u.stealthed && u.type < data_.types.size()) {
+        for (const ui::HudUnit& u : session_ui_.battle.hud.units)
+            if (u.id == hover_ship() && hover_ship() != 0 && !u.fog_hidden && !u.stealthed && u.type < data_.types.size()) {
                 object = u.id;
                 type = u.type;
             }
@@ -1559,7 +1559,7 @@ void App::update_cursor(ui::HudDrawList& dl) {
     // #477 (0x2f5fee): POINTER_TACTICAL_SELL over the tactical_sell button.
     c.over_sell = screen() == Screen::Battle && routed_.hover_component >= 0 &&
                   routed_.hover_component == ui_.tactical_hud.sell_component();
-    c.drag_selecting = input_.button(ui::Button::Left).dragging && screen() == Screen::Battle && !battle_router_.dragged();  // #1291
+    c.drag_selecting = input_.button(ui::Button::Left).dragging && screen() == Screen::Battle && !session_ui_.battle.hud.input.dragged();  // #1291
     c.selection = !session_ui_.orders.selection().empty();
     if (screen() == Screen::Galactic) {
         c.scrolling = gview_.camera().dragging();  // POINTER_MAP_SCROLLING_MODE while the map is dragged
@@ -1607,14 +1607,14 @@ void App::update_cursor(ui::HudDrawList& dl) {
                 c.target_valid = tm && tb && hovered != 0 && tb->sw_can_target(*tm, session_ui_.battle.targeting.picks().special_weapon(), hovered);
             }
         }
-        // HUD_GAPS §1.4: the repair cursor over an own / allied damaged hard point not being repaired, when the selection
-        // can repair hard points.
-        if (!c.over_ui && c.selection && c.targeting == ui::CursorContext::Targeting::None && !session_ui_.battle.hud_hardpoints.empty() && bview_.active()) {
+        // HUD_GAPS §1.4: repair cursor for a damaged friendly hard point when the selection can repair it.
+        const auto hardpoints = session_ui_.battle.hud.hardpoints();
+        if (!c.over_ui && c.selection && c.targeting == ui::CursorContext::Targeting::None && !hardpoints.empty() && bview_.active()) {
             const ui::View v = ui::make_view(bview_.camera_params(targets_.width, targets_.height), targets_.width, targets_.height);
-            const int32_t r = ui::reticle_at(ui_.tactical_hud.canvas(), v, reticles_, session_ui_.battle.hud_hardpoints,
+            const int32_t r = ui::reticle_at(ui_.tactical_hud.canvas(), v, ui_.tactical_config.reticles, hardpoints,
                                              static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y()), now_s_);
             if (r >= 0) {
-                const ui::HudHardPoint& hp = session_ui_.battle.hud_hardpoints[static_cast<size_t>(r)];
+                const ui::HudHardPoint& hp = hardpoints[static_cast<size_t>(r)];
                 if (!hp.enemy && hp.health < 1.0f && !hp.repairing && selection_can_repair())
                     c.targeting = ui::CursorContext::Targeting::Repair;
             }

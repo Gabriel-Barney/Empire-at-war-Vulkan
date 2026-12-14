@@ -18,6 +18,7 @@
 #include "alamo/tactical/abilities/special_weapons.hpp"
 #include "alamo/core/file_provider.hpp"
 #include "alamo/game/tactical_hud_feed.hpp"
+#include "alamo/game/presentation_lifetime.hpp"
 #include "alamo/game/battle_observers.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_store.hpp"
@@ -67,6 +68,89 @@ struct Scene {
         return hf;
     }
 };
+
+// Select the fleet tab from the first frame. Its second member enables Move on the next frame.
+void battle_hud() {
+    Scene s;
+    s.view.groups_on = true;
+    s.v.fleet_groups_option = true;
+    s.v.standalone = true;
+    sim::FleetGroup group;
+    group.id = 3;
+    group.owner = kMe;
+    group.members = {{.id = 10}, {.id = 11}};
+    s.view.groups = {group};
+    game::SessionPresentation session;
+    auto& hud = session.battle.hud;
+    const auto draw = [&] {
+        ui::TacticalHudFrame frame;
+        s.v.selection = s.selection;
+        hud.step(&s.view, nullptr, nullptr, s.v, frame);
+        return frame;
+    };
+    s.selection = {10};
+    hud.toggle_objectives();
+    auto frame = draw();
+    CHECK(frame.objectives_hidden && frame.order_buttons.can_attack && !frame.order_buttons.can_move);
+    CHECK(frame.fleet_groups.size() == 1);
+    if (frame.fleet_groups.empty()) return;
+    s.selection = ui::fleet_tab_select_ids(frame.fleet_groups.front().members, s.selection, false);
+    frame = draw();
+    CHECK(frame.order_buttons.can_attack && frame.order_buttons.can_move && frame.objectives_hidden);
+    session.end_battle();
+    s.v.space = false;
+    frame = draw();
+    CHECK(!frame.objectives_hidden);
+    CHECK(frame.objectives.size() == 1 && frame.objectives.front().text_key == "TEXT_TACTICAL_PRIMARY_LAND_ATTACK");
+}
+
+// Ctrl+0 comes after Ctrl+1, even when the same unit belongs to both groups.
+void hud_group_digits() {
+    Scene s;
+    game::TacticalHudState hud;
+    hud.units.resize(2);
+    hud.units[0].id = 10;
+    hud.units[1].id = 11;
+    const alamo::objects::ObjectId both[] = {10, 11}, first[] = {10};
+    game::HudControlGroups groups;
+    groups[0] = both;
+    groups[1] = first;
+    ui::TacticalHudFrame frame;
+    hud.step(&s.view, nullptr, nullptr, s.v, frame, {}, groups);
+    CHECK(hud.units[0].control_group == 1 && hud.units[1].control_group == 0);
+    groups[1] = {};
+    hud.step(&s.view, nullptr, nullptr, s.v, frame, {}, groups);
+    CHECK(hud.units[0].control_group == 0);
+    hud.step(&s.view, nullptr, nullptr, s.v, frame);
+    CHECK(hud.units[0].control_group == -1 && hud.units[1].control_group == -1);
+}
+
+void hud_hover() {
+    Scene s;
+    auto& ship = s.view.unit(20);
+    ship.combat = true;
+    ship.owner = kEnemy;
+    ship.hardpoints.resize(2);
+    ship.hardpoints[0].disabled = true;
+    ship.hardpoints[1].max = 40;
+    ship.hardpoints[1].health = 10;
+    game::TacticalHudState hud;
+    game::BattleObservers observers;
+    ui::TacticalHudFrame frame;
+    hud.hover(&s.view, kMe, 20, -1, observers);
+    hud.step(&s.view, nullptr, nullptr, s.v, frame);
+    CHECK(frame.hardpoints.size() == 1);
+    if (frame.hardpoints.empty()) return;
+    CHECK(frame.hardpoints.front().health == 0.25f && !frame.hardpoints.front().tracked);
+    // The first point reappears while the mouse is still on the second point's reticle.
+    ship.hardpoints[0].disabled = false;
+    hud.hover(&s.view, kMe, 20, 0, observers);
+    hud.step(&s.view, nullptr, nullptr, s.v, frame);
+    CHECK(frame.hardpoints.size() == 2 && !frame.hardpoints[0].tracked && frame.hardpoints[1].tracked);
+    hud.hover(&s.view, kMe, 0, -1, observers);
+    hud.step(&s.view, nullptr, nullptr, s.v, frame);
+    CHECK(frame.hardpoints.empty());
+}
 
 void battle_observers() {
     Scene s;
@@ -462,6 +546,9 @@ void tech_row() {
 void battle_view_queries();
 
 int main() {
+    battle_hud();
+    hud_group_digits();
+    hud_hover();
     battle_observers();
     battle_view_queries();
     tech_row();

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "alamo/game/game_data.hpp"
+#include "alamo/game/tactical_hud_state.hpp"
 #include "alamo/ui/galactic_hud.hpp"
 #include "alamo/ui/gui_dialog.hpp"
 #include "alamo/ui/gui_menus.hpp"
@@ -29,6 +30,8 @@ public:
     // atlas is missing (the game cannot show its menus then).
     bool init(GpuCore& gpu, const GameData& data, ui::MenuProviders providers, std::string* err);
     void shutdown(GpuCore& gpu);
+    // Returns true when a fixed-pixel probe changed component (the galactic shell dump).
+    bool debug_hud_hit(bool tactical, int32_t mouse_x, int32_t mouse_y);
     // `ui_scale_pct`: the DPI-style UI scale in percent (Options > Video > UI Scale, hud_canvas.hpp); 0 = the original fitted size.
     void resize(uint32_t w, uint32_t h, int32_t ui_scale_pct = 0);
     // Uploads image pages the dialogs asked for since the last call (MenuBack_overlay, load-screen icons, ...).
@@ -56,6 +59,7 @@ public:
     ui::LoadScreen load;
     ui::GalacticHud galactic_hud;
     ui::TacticalHud tactical_hud;
+    TacticalHudConfig tactical_config;
     ui::ShellSet galactic_shells, tactical_shells;
     ui::ShellDrawer galactic_drawer, tactical_drawer;
     bool galactic_shells_ok = false, tactical_shells_ok = false;
@@ -66,6 +70,10 @@ public:
     ui::Bindings bindings;
 
 private:
+    bool hud_hit_debug_ = false;
+    // ALAMO_HUD_HIT_DEBUG=x,y: probe that fixed pixel instead of the cursor (smoke runs) and list the visible shells.
+    int32_t hud_hit_px_ = -1, hud_hit_py_ = -1;
+    int32_t hud_hit_last_ = -2;
     uint8_t faction_alt_ = 1;
 };
 

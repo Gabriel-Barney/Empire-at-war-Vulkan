@@ -144,7 +144,7 @@ void App::story_present_frame() {
     // has no reader in retail (5.3), so the flag is kept and nothing reads it.
     if (session_ui_.presenter.take_retry_request() && screens_.show_retry()) ++retry_boxes_;
     for (uint32_t n = session_ui_.presenter.take_text_hint_sounds(); n > 0; --n) audio_.ui("GUI_Text_Hint_SFX");  // 1.1: the HINT channel's sound
-    if (const std::optional<bool> od = session_ui_.presenter.take_objective_display()) objectives_hidden_ = !*od;  // 5.5: one shared byte
+    if (const std::optional<bool> od = session_ui_.presenter.take_objective_display()) session_ui_.battle.hud.show_objectives(*od);  // 5.5: one shared byte
     story_advisor_frame();
     // TUTORIAL_DIALOG (4): IDD_TUTORIAL_DIALOG with the localized text; a dialog already up ignores the next one.
     for (const StoryTutorialDialog& d : session_ui_.presenter.take_dialogs()) {

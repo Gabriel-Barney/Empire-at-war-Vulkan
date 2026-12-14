@@ -12,7 +12,7 @@
 //   reinforcement_pad      #1483: the reinforcement pad entries, one per reserve type (0x316260).
 //
 // The host keeps what needs the renderer, the window or the text database: the camera view, the cursor and drag box, the
-// hover pick and reticles, the radar picture, the objectives, the abilities
+// hover pick, the radar picture, the story objectives, the abilities
 // provider and the advisor movie. BattleObservers adds radar events, sell, palette, fleet goals and fly texts.
 // It fills `world.view` before fill (the buy bar projects through it).
 // Needs engine/ui's alamo_ui_hud (ALAMO_GAME_HAVE_CONTROLS).
@@ -101,16 +101,15 @@ class TacticalHudFeed {
 public:
     // Fills `hf` from `battle` (null: no battle - only the view parts) and `galaxy` (null: no credits / population).
     // `store` = the battle mode's primary store (the buy bar); `units` = the HUD records (their overhead status icons).
-    // The spans `hf` gets point into this feed and stay valid until the next fill or clear.
+    // The spans `hf` gets point into this feed and stay valid until the next fill.
     void fill(const sim::BattleReadView* battle, const galactic::GalacticSim* galaxy, const objects::ObjectStore* store,
               const TacticalHudView& v, std::span<ui::HudUnit> units, ui::TacticalHudFrame& hf);
-    void clear();
 
     std::span<const ui::HudWing> wings() const { return wings_; }
     const std::vector<ui::HudOrderQueue>& queues() const { return queues_; }
     const std::vector<ui::HudWaypointLine>& waypoints() const { return waypoints_; }
-    // q6: frames the selected builder's buy bar was hidden (builder behind the camera).
-    uint64_t buy_bar_behind_camera() const { return buy_bar_behind_camera_; }
+    // q6: the selected builder was behind the camera this frame.
+    bool buy_bar_behind_camera() const { return buy_bar_behind_camera_; }
 
 private:
     std::vector<ui::HudOrderQueue> queues_;
@@ -119,7 +118,7 @@ private:
     std::vector<ui::HudWing> wings_;
     std::vector<ui::HudFleetGroup> fleet_groups_;
     ui::SidebarInput sidebar_;
-    uint64_t buy_bar_behind_camera_ = 0;
+    bool buy_bar_behind_camera_ = false;
     // #296 surface_mod_icon: per unit id the surface last seen under it and the icon string (retail keeps the string on the
     // object, TacticalCombatantDataPackClass +0x168; the port's sim does not, so the feed holds it between frames).
     struct SurfaceIcon {

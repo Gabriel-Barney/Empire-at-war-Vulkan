@@ -16,6 +16,7 @@
 #include "alamo/game/story_present.hpp"
 #include "alamo/game/story_script.hpp"
 #include "alamo/game/story_ui.hpp"
+#include "alamo/game/tactical_hud_state.hpp"
 #include "alamo/game/tactical_targeting.hpp"
 #include "alamo/ui/galactic_hud.hpp"
 #include "alamo/ui/hud_markers.hpp"
@@ -46,12 +47,8 @@ struct ScreenLine {
     double at = 0.0;
 };
 
-struct HardPointRef {
-    uint32_t ship = 0, index = 0;
-    uint8_t kind = 0;
-};
-
 struct BattlePresentation {
+    TacticalHudState hud;
     TacticalTargeting targeting;
     std::optional<bool> battle_simplified;              // #468: the flag the battle view's colours were last set for
     BattleObservers observers;
@@ -61,12 +58,9 @@ struct BattlePresentation {
     bool radar_fields_built = false, radar_fields_dirty = false;
     std::vector<uint8_t> radar_terrain;  // the land battle's passability picture (RGBA, 128 x 128, row 0 = south)
     bool radar_terrain_built = false;
-    std::u32string win_banner;
+    std::u32string win_banner;  // mcx4 t14 (0x365150): from victory declaration until battle end
     ui::Rgba8 win_banner_color{};
     std::vector<uint32_t> autofire_seen;  // local objects already given their default autofire (sorted)
-    uint32_t hover_ship = 0;
-    std::vector<ui::HudHardPoint> hud_hardpoints;
-    std::vector<HardPointRef> hud_hp_refs;
     bool tsw_pressed = false;
     int32_t wing_last = -1;           // wing selected last and when (double press -> camera)
     double wing_last_s = -1.0e30;

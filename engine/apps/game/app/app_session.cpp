@@ -943,8 +943,6 @@ void App::end_battle() {
                       BattleTransition::Mode::Campaign;
     const auto end = session_ui_.transition.finish(*this, mode, cb && cb->linked_presentation().last_battle_skipped_dialog);
     session_ui_.orders.set_selection({});
-    hud_feed_.clear();
-    hud_battle_view_.reset();
     stop_intro_movie();
     session_ui_.end_battle();
     if (end == BattleTransition::End::Demo) return;  // OI host: no battle-end screen; the attract controller moves on (screen() stays Menu)
