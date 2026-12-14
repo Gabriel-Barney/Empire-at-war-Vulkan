@@ -176,6 +176,20 @@ Gabriel, 2026-11-13.
   (`steam://`) and the launcher watches the files for the result. In-launcher Workshop search needs the user's own Steam
   Web API key (`QueryFiles` refuses without one); without a key, Browse opens the search in the Steam client.
 
+## Menu battle transitions
+
+Codex, 2026-12-14, implementing the requested behaviour in #1628.
+
+Fade the outgoing battle for half a second during the regular map cycle. Load behind black and reveal the next battle
+over two seconds once its camera and scene are ready and it has run at least four tactical frames. The menu keeps its
+music, logo, buttons and cursor. The first menu opening retains its separate fade.
+
+If a battle ends early on an idle menu, advance directly to the next entry behind black. TR's last battle
+can end seconds before its deadline. Restarting it then briefly shows the same map before the next switch.
+During active input restart the current entry and its timer. A switch already in progress keeps its chosen map.
+
+Retail TR and FotR dim the logo with the battle. Keeping it visible makes the menu usable throughout the change.
+
 ## Camera and controls
 
 Gabriel, 2026-10-27 (later rows dated). Port features beyond the original, binding for the cameras, bindings, HUDs and

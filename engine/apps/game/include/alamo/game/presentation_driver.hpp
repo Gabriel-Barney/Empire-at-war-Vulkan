@@ -69,6 +69,8 @@ struct BenchScenarioState {
 };
 
 struct DemoCamera {
+    double tick_start = -1.0;
+    float interpolation(double now, uint32_t period_ms) const;
     double shot_start = -1.0;
     uint32_t shots = 0;
     objects::ObjectId target = 0;
@@ -87,7 +89,8 @@ struct PresentationDriver {
     BenchSceneQueue menu;
 
     AttractController::Request open_menu(double now, bool force, bool scripted);
-    AttractController::Request step(double now, int32_t x, int32_t y, bool input, AttractController::Dialogs dialogs);
+    AttractController::Request step(double now, int32_t x, int32_t y, bool input, AttractController::Dialogs dialogs, bool finished = false);
+    double background_alpha(double now, uint64_t frame);
     void stop();
 
     // First main-menu open (legacy docs/re/MAIN_MENU_BACKGROUND.md §2 step 6).
@@ -97,6 +100,9 @@ struct PresentationDriver {
 private:
     enum class Fade { Off, Waiting, Fading } fade_ = Fade::Off;
     double fade_start_ = 0.0;
+    enum class Background { Clear, Out, Covered, Warming, In } background_ = Background::Clear;
+    double background_start_ = 0.0;
+    AttractController::Request schedule(double now, AttractController::Request request);
     bool first_menu_ = true;
     int32_t last_mouse_x_ = 0, last_mouse_y_ = 0;
 };

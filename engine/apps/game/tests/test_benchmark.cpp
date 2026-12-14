@@ -631,6 +631,23 @@ void test_bench_frames() {
     CHECK(run.counted && run.clock.frames() == 1);
 }
 
+void test_demo_interpolation() {
+    DemoCamera demo;
+    CHECK(demo.interpolation(132.0, 33) == 1.0f);
+    // #1608: Bilbringi. The previous tick took 49 ms between completions.
+    // The following tick starts on time, even if its predecessor finished late.
+    demo.tick_start = 132.0955120;
+    const float a = demo.interpolation(132.1212172, 33);
+    const float b = demo.interpolation(132.1250993, 33);
+    CHECK(a > 0.77f && a < 0.78f && b > 0.89f && b < 0.90f);
+    demo.tick_start = 132.1289684;
+    CHECK(demo.interpolation(demo.tick_start, 33) == 0.0f);
+    CHECK(1.0f - b < 0.13f);
+    CHECK(demo.interpolation(132.1289684 + 0.0055, 33) > 0.16f);
+    CHECK(demo.interpolation(132.1289684 + 0.0055, 16) > 0.34f);
+    CHECK(demo.interpolation(132.3, 33) == 1.0f);
+}
+
 void test_demo_driver() {
     PresentationDriver driver;
     driver.attract.set_config({true, 60.0, {"one", "two"}, {2.0, 2.0}});
@@ -643,11 +660,70 @@ void test_demo_driver() {
     CHECK(driver.fade_alpha(4.0, true, 6) == 0.0);
     CHECK(driver.step(10.0, 1, 0, false, Dialogs::MainMenu) == Request::None);
     CHECK(driver.step(17.0, 1, 0, false, Dialogs::MainMenu) == Request::None);
-    CHECK(driver.step(19.0, 1, 0, false, Dialogs::MainMenu) == Request::Next);
+    CHECK(driver.step(19.0, 1, 0, false, Dialogs::MainMenu) == Request::None);
+    CHECK(driver.attract.map() == "two");
+    CHECK(driver.background_alpha(19.0, 90) == 0.0);
+    CHECK(driver.background_alpha(19.25, 91) == 0.5);
+    CHECK(driver.step(19.5, 1, 0, false, Dialogs::MainMenu) == Request::None);
+    CHECK(driver.background_alpha(19.5, 92) == 1.0);  // present black before loading
+    CHECK(driver.step(19.6, 2, 0, true, Dialogs::MainMenu) == Request::Next);
+    CHECK(driver.background_alpha(19.7, 1) == 1.0);  // new map warming up
+    CHECK(driver.background_alpha(19.8, 4) == 1.0);
+    CHECK(driver.background_alpha(20.8, 34) == 0.5);
+    CHECK(driver.background_alpha(21.8, 64) == 0.0);
+    CHECK(driver.step(30.0, 2, 0, false, Dialogs::MainMenu) == Request::None);
+    CHECK(driver.background_alpha(30.5, 90) == 1.0);
+    CHECK(driver.step(30.6, 2, 0, false, Dialogs::MainMenu) == Request::Next);
+    CHECK(driver.attract.map() == "one");
+    driver.stop();
+    CHECK(driver.open_menu(31.0, false, false) == Request::Start);
+    CHECK(driver.fade_alpha(31.0, true, 0) == 0.0);
+    CHECK(driver.background_alpha(31.0, 0) == 0.0);
+    // An early finish restarts this entry, once, behind the same cover.
+    CHECK(driver.step(31.1, 2, 0, false, Dialogs::MainMenu, true) == Request::Start);
+    CHECK(driver.background_alpha(31.1, 0) == 1.0);
     CHECK(driver.attract.map() == "two");
     driver.stop();
-    CHECK(driver.open_menu(20.0, false, false) == Request::Start);
-    CHECK(driver.fade_alpha(20.0, true, 0) == 0.0);
+    CHECK(driver.background_alpha(32.0, 0) == 0.0);
+    // TR's final battle sometimes ends just before wrap. An idle menu
+    // should load the first map once, without a brief restart of the last.
+    PresentationDriver ending;
+    ending.attract.set_config({true, 600.0, {"one", "two"}, {90.0, 90.0}});
+    CHECK(ending.open_menu(0.0, false, false) == Request::Start);
+    CHECK(ending.step(91.0, 0, 0, false, Dialogs::MainMenu) == Request::None);
+    CHECK(ending.background_alpha(91.5, 90) == 1.0);
+    CHECK(ending.step(91.6, 0, 0, false, Dialogs::MainMenu) == Request::Next);
+    CHECK(ending.background_alpha(92.0, 4) == 1.0);
+    CHECK(ending.background_alpha(94.0, 64) == 0.0);
+    CHECK(ending.attract.map() == "two" && ending.attract.starts() == 2);
+    CHECK(ending.step(178.0, 0, 0, false, Dialogs::MainMenu, true) == Request::Next);
+    CHECK(ending.attract.map() == "one" && ending.attract.starts() == 3);
+    CHECK(ending.background_alpha(179.0, 4) == 1.0);
+    CHECK(ending.background_alpha(181.0, 64) == 0.0);
+    CHECK(ending.step(181.1, 0, 0, false, Dialogs::MainMenu) == Request::None);
+    CHECK(ending.background_alpha(181.6, 80) == 0.0);
+    // Recent input keeps the current map. Its old deadline must not fire
+    // just as the restarted battle fades in.
+    CHECK(ending.step(259.0, 0, 0, true, Dialogs::MainMenu) == Request::None);
+    CHECK(ending.step(265.0, 0, 0, false, Dialogs::MainMenu, true) == Request::Start);
+    CHECK(ending.background_alpha(266.0, 4) == 1.0);
+    CHECK(ending.background_alpha(268.0, 64) == 0.0);
+    CHECK(ending.step(268.1, 0, 0, false, Dialogs::MainMenu) == Request::None);
+    CHECK(ending.attract.map() == "one" && ending.background_alpha(268.6, 80) == 0.0);
+
+    // A suspended renderer cannot consume a second deadline before revealing the first switch.
+    PresentationDriver stalled;
+    stalled.attract.set_config(driver.attract.config());
+    CHECK(stalled.open_menu(0.0, false, false) == Request::Start);
+    CHECK(stalled.step(9.0, 0, 0, false, Dialogs::MainMenu) == Request::None);
+    CHECK(stalled.background_alpha(9.5, 90) == 1.0);
+    CHECK(stalled.step(12.0, 0, 0, false, Dialogs::MainMenu) == Request::Next);
+    CHECK(stalled.attract.map() == "two");
+    CHECK(stalled.background_alpha(12.1, 4) == 1.0);
+    CHECK(stalled.step(13.1, 0, 0, false, Dialogs::MainMenu) == Request::None);
+    CHECK(stalled.background_alpha(13.1, 34) == 0.5);
+    CHECK(stalled.attract.starts() == 2);
+    CHECK(stalled.background_alpha(14.1, 64) == 0.0);
 
     PresentationDriver interrupted;
     interrupted.attract.set_config(driver.attract.config());
@@ -784,6 +860,7 @@ int main(int argc, char** argv) {
     test_bm3();
     test_bench_save_failure();
     test_bench_frames();
+    test_demo_interpolation();
     test_demo_driver();
     test_scene_requests();
     test_bench_menu();  // #160

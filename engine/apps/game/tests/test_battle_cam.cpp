@@ -359,6 +359,61 @@ void test_polish() {
     const CameraShake::Sample a = shake.evaluate(150, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f});
     CHECK(near(a.roll_deg, 0.0f) && (a.offset.x != 0.0f || a.offset.z != 0.0f));
     CHECK(std::fabs(a.offset.x) <= 40.0f && std::fabs(a.offset.z) <= 40.0f && near(a.offset.y, 0.0f));
+    const auto pose = [&](int clock, float alpha) {
+        return apply_shake({}, {0, 1, 0}, 0.0f, shake, clock, alpha);
+    };
+    const auto first = pose(149, 1), last = pose(150, 1), mid = pose(150, 0.5f);
+    CHECK(near(first.look, pose(150, 0).look));
+    CHECK(near(mid.look, (first.look + last.look) * 0.5f));
+}
+
+// #1628 Orinda. The camera passes directly under a ship during the first shot after wrap.
+void test_flyby_vertical() {
+    const V3 target{-103.62f, 2256.18f, 0};
+    V3 up{};
+    const auto sample = [&](float y, float roll = 0.0f) {
+        return apply_shake({target.x, y, -2932.05f}, target, roll, {}, 50, 1.0f, &up).up;
+    };
+    const V3 before = sample(2255.36f);
+    CHECK(near(before, {0, -1, 0}));
+    CHECK(near(sample(target.y), before));
+    CHECK(near(sample(2257.25f), before));
+    CHECK(near(sample(2257.25f, 90), {-1, 0, 0}));
+    CHECK(near(sample(2257.25f), before));
+    up = {};
+    CHECK(near(sample(2257.25f), {0, 1, 0}));
+
+    // Looking down along X exercises a different horizontal axis at the pole.
+    up = {};
+    CameraShake shake;
+    CHECK(shake.start(handheld_shake(kHandheldFrames), 0, kHandheldFrames));
+    V3 previous_up{1, 0, 0};
+    for (float x : {-1.0f, 0.0f, 1.0f}) {
+        const V3 eye{x, 0, 3000};
+        CHECK(near(apply_shake(eye, {}, 0, {}, 150, 1, &up).up, {1, 0, 0}));
+        const auto shaken = apply_shake(eye, {}, 0, shake, 159, 1, &up);
+        CHECK(near(shaken.up, previous_up));
+        CHECK(near(shaken.up, apply_shake(eye, {}, 0, shake, 159, 1, &up).up));
+        previous_up = shaken.up;
+    }
+
+    // The same near miss skips over the pole at 60 Hz and samples its closest point at 144 Hz.
+    const auto pass = [](int rate) {
+        V3 axis{};
+        for (int i = 0; i <= rate / 12; ++i) {
+            const V3 eye{0.25f, 120.0f * static_cast<float>(i) / static_cast<float>(rate) - 5.0f, 3000};
+            const V3 last = axis;
+            apply_shake(eye, {}, 0, {}, 0, 1, &axis);
+            if (i) CHECK(near(axis, last));
+        }
+        return axis;
+    };
+    CHECK(near(pass(60), pass(144)));
+
+    // A horizontal turn through 180 degrees has no roll.
+    up = {};
+    for (float y : {-1.0f, 1.0f})
+        CHECK(near(apply_shake({}, {0, y, 0}, 0, {}, 0, 1, &up).up, {0, 0, 1}));
 }
 
 // #568: the ranking (0x520df0), the pick (0x2cd0d0 with the +0x368 alternation), the templates and the chain.
@@ -879,6 +934,86 @@ BattleCamShot timed(uint32_t id, int32_t length, std::optional<float> smoothing 
     s.length = length;
     s.smoothing = smoothing;
     return s;
+}
+
+// #1628: the same straight flyby sampled at two refresh rates. A second query by
+// the listener must not advance the camera. The next shot starts exactly on its key.
+void test_menu_flyby() {
+    const auto track = [](int hz) {
+        World w;
+        BattleCam cam;
+        w.interesting = {timed(1, 120, 0.9f), timed(2, 60, 0.9f)};
+        CHECK(cam.movie_key_up({}, w.picks()));
+        std::vector<V3> checkpoints;
+        float previous = 0.0f, heading = 0.0f;
+        for (int i = 0; i <= hz * 3; ++i) {
+            const float frame = 30.0f * static_cast<float>(i) / static_cast<float>(hz);
+            const V3 key{4.0f * frame, -200.0f, 40.0f};
+            const V3 eye = cam.smooth_eye(key, frame, true);
+            CHECK(near(eye, cam.smooth_eye(key, frame, true)));
+            const float angle = std::atan2(eye.x, -eye.y);
+            const float dt = 1.0f / static_cast<float>(hz);
+            CHECK(eye.x >= previous && eye.x - previous <= 120.01f * dt);
+            CHECK(angle >= heading && angle - heading <= 0.61f * dt);
+            previous = eye.x;
+            heading = angle;
+            if (i % (hz / 12) == 0) checkpoints.push_back(eye);
+        }
+        CHECK(previous > 310.0f);
+        CHECK(cam.tick(120, false, w.picks()) == 0 && cam.shot().target == 2);
+        const V3 start{-15.0f, 4.0f, 2.0f};
+        CHECK(near(cam.smooth_eye(start, 0.0f, true), start));
+        return checkpoints;
+    };
+    const auto slow = track(60), fast = track(144);
+    CHECK(slow.size() == fast.size());
+    for (size_t i = 0; i < slow.size(); ++i) CHECK(near(slow[i], fast[i]));
+}
+
+// A drawn snapshot can lose the subject before the next tactical tick ends the shot.
+void test_flyby_subject_loss() {
+    World w;
+    BattleCam cam;
+    BattleCamShot shot = timed(1, 30);
+    ShotKey eye, look;
+    eye.attached = look.attached = true;
+    eye.where = {0.0f, -100.0f, 0.0f};
+    eye.segment = ShotKey::Segment::Linear;
+    look.on_second = true;
+    shot.second = 3;
+    shot.look = {look};
+    shot.eye = {eye, eye};
+    shot.eye.back().frame = 30;
+    shot.eye.back().where.x = 30.0f;
+    w.interesting = {shot, timed(2, 30)};
+    CHECK(cam.movie_key_up({}, w.picks()));
+    KeyAnchors anchors{frame_at({10.0f, 0.0f, 0.0f}), 2.0f, frame_at({500.0f, 0.0f, 0.0f}), 7.0f};
+    anchors.hardpoint = frame_at({15.0f, 0.0f, 0.0f});
+    CHECK(cam.resolve_anchors(anchors, true));
+    const auto before = sample_battle_shot(cam.shot(), anchors, 0, 1.0f);
+    KeyAnchors next{frame_at({11.0f, 0.0f, 0.0f}), 2.0f};
+    next.hardpoint = anchors.hardpoint;
+    CHECK(cam.resolve_anchors(next, true) && next.second.valid);
+    const auto during = sample_battle_shot(cam.shot(), next, 1, 1.0f);
+    CHECK(near(next.second.position, anchors.second.position) && next.z_second == 7.0f);
+    KeyAnchors missing{};
+    CHECK(!cam.resolve_anchors(missing, false));
+    CHECK(cam.resolve_anchors(missing, true) && missing.second.valid);
+    const auto after = sample_battle_shot(cam.shot(), missing, 2, 1.0f);
+    CHECK(near(during.eye - before.eye, {2.0f, 0.0f, 0.0f}));
+    CHECK(near(after.eye - during.eye, {1.0f, 0.0f, 0.0f}));
+    const auto heading = [](const CinematicPose& pose) {
+        return std::atan2(pose.look.y - pose.eye.y, pose.look.x - pose.eye.x);
+    };
+    CHECK(std::abs(heading(during) - heading(before)) < 0.001f);
+    CHECK(std::abs(heading(after) - heading(during)) < 0.001f);
+    CHECK(missing.first.valid && near(missing.first.position, next.first.position) && missing.z_first == 2.0f);
+    CHECK(near(missing.hardpoint.position, anchors.hardpoint.position));
+    CHECK(near(missing.second.position, anchors.second.position));
+    CHECK(cam.tick(30, false, w.picks()) == 0 && cam.shot().target == 2);
+    KeyAnchors fresh{};
+    CHECK(!cam.resolve_anchors(fresh, true));
+    CHECK(!fresh.first.valid && !fresh.second.valid);
 }
 
 void test_interesting_chain() {
@@ -1745,6 +1880,9 @@ int main() {
     test_attack_run();
     test_fighter_chase();
     test_follow_dispatch();
+    test_menu_flyby();
+    test_flyby_subject_loss();
+    test_flyby_vertical();
     test_interesting_chain();
     test_toggle_and_smoothing();
     test_bombing_run();

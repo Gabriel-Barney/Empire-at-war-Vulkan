@@ -100,6 +100,7 @@ bool App::render_frame() {
     bool ok = true;
     draw_stats_ = {};
     const bool galactic = screen() == Screen::Galactic && gview_.attached();
+    bool camera_ready = false;
     const bool battle_view = (screen() == Screen::Battle || screen() == Screen::BattleLoad || (screen() == Screen::Menu && demo_session())) && bview_.active();
     const int world_view = galactic ? 1 : battle_view ? 2 : 0;
     if (camera_.change_world(world_view)) gpu_.renderer.reset_taa_history();
@@ -168,7 +169,7 @@ bool App::render_frame() {
         bview_.use_scene(gpu_);
         ui::CameraParams cp = bview_.camera_params(w, h);
         bro.tactical_overview = !bro.space && bview_.camera().overview_level() > 0;
-        cinematic_camera(cp);  // the TSW firing shot + its shake replace the drawn view (the controller is untouched)
+        camera_ready = cinematic_camera(cp) || driver_.demo.shot_start >= 0.0;
         bench_camera(cp, 2, w, h);  // a scenario's scripted camera replaces the drawn view in a benchmark run
         const float env_scale = display_.detail_options ? environment_fade_scale(display_.profile.advanced.environment) : 1.0f;  // Environment detail [M]
         gpu_.renderer.set_object_fade(cp.fade_begin * env_scale, cp.fade_end * env_scale);
@@ -306,8 +307,21 @@ bool App::render_frame() {
     // legacy docs/re/MAIN_MENU_BACKGROUND.md §5 / §6.4: the overlay itself (title wordmark top, LucasArts / Petroglyph logos bottom left;
     // 86 % transparent) stays over the demo for as long as the menu shows: one quad stretched to the window, straight
     // alpha, under the dialogs, without the backdrop's black fill.
+    const auto black = [&](uint32_t layer, double alpha) {
+        if (alpha <= 0.0) return;
+        ui::HudQuad q;
+        q.min = canvas->pixel_to_canvas(0.0f, static_cast<float>(h));
+        q.max = canvas->pixel_to_canvas(static_cast<float>(w), 0.0f);
+        q.color = {0, 0, 0, static_cast<uint8_t>(alpha * 255.0 + 0.5)};
+        dialogs.add(layer, ui::HudList::Alpha, q);
+    };
     std::string backdrop;
-    if (battle_view && screen() == Screen::Menu) {
+    if (screen() == Screen::Menu && demo_session()) {
+        const auto demo = sim::live_battle_view(session_->battle());
+        const bool ready = demo && camera_ready && present_settled();
+        const double cover = driver_.background_alpha(now_s_, ready ? demo->frame() : 0);
+        // [port] docs/DECISIONS.md "Menu battle transitions": keep the logo above the fade.
+        black(0, battle_view ? cover : 1.0);
         backdrop = ui_.gui.backdrop();
         ui_.gui.set_backdrop({});
         if (const ui::GuiImage img = ui_.gui.image(backdrop); img.valid) {
@@ -325,24 +339,11 @@ bool App::render_frame() {
     if (!backdrop.empty()) ui_.gui.set_backdrop(backdrop);
     if (driver_.fading()) {  // first main-menu open: black over the menu until the demo ticked 4 frames, then a 2 s fade
         const auto fb = sim::live_battle_view(demo_session() ? session_->battle() : nullptr);
-        const double alpha = driver_.fade_alpha(now_s_, demo_session(), fb ? fb->frame() : 0);
-        if (alpha > 0.0) {
-            ui::HudQuad q;
-            q.min = canvas->pixel_to_canvas(0.0f, static_cast<float>(h));
-            q.max = canvas->pixel_to_canvas(static_cast<float>(w), 0.0f);
-            q.color = {0, 0, 0, static_cast<uint8_t>(alpha * 255.0 + 0.5)};
-            dialogs.add(ui::kHudLayers - 1, ui::HudList::Alpha, q);
-        }
+        black(ui::kHudLayers - 1, driver_.fade_alpha(now_s_, demo_session(), fb ? fb->frame() : 0));
     }
     // Playtest QA D1: the end-of-battle hold ends in a fade to black over its last 2 s [port]
-    if (const auto hb = sim::live_battle_view(battle()); hb && hb->end_hold_active()) {
-        const float fade = 1.0f - std::min(static_cast<float>(hb->end_hold_frames_left()) / 60.0f, 1.0f);
-        ui::HudQuad q;
-        q.min = canvas->pixel_to_canvas(0.0f, static_cast<float>(h));
-        q.max = canvas->pixel_to_canvas(static_cast<float>(w), 0.0f);
-        q.color = {0, 0, 0, static_cast<uint8_t>(fade * 255.0f + 0.5f)};
-        dialogs.add(ui::kHudLayers - 1, ui::HudList::Alpha, q);
-    }
+    if (const auto hb = sim::live_battle_view(battle()); hb && hb->end_hold_active())
+        black(ui::kHudLayers - 1, 1.0f - std::min(static_cast<float>(hb->end_hold_frames_left()) / 60.0f, 1.0f));
     info_ui_.dialogs.build_overlay(dialogs);  // data-chart lines over IDC_DATA_CHART_IMAGE
     if (menu_.credits.active() && !menu_.credits.build(dialogs, *ui_.fonts, *canvas, now_s_, &hud_images_)) end_credits();  // ended
     if (auto& prompt = session_ui_.panels.rename; prompt.active()) prompt.build(dialogs, *ui_.fonts, *canvas, now_s_);
@@ -703,8 +704,9 @@ void App::frame() {
             ft_.sim = static_cast<float>(ms_since(sim0));
         }
         cinematic_step();  // shot clock from the tactical frame, timer end, letterbox slide
-        if (screen() == Screen::Menu && demo_session()) {  // OI host: the attract demo's camera; a finished demo battle restarts
-            if (session_->skirmish_over() && !start_attract_map()) stop_attract();
+        if (screen() == Screen::Menu && demo_session()) {
+            // Live restarts go through attract_step. Scripts bypass the wall-time cycle.
+            if ((!script_.empty() || bench_active()) && session_->skirmish_over() && !start_attract_map()) stop_attract();
             else demo_camera();
         }
     };

@@ -152,6 +152,7 @@ bool bombing_run_shot(const BombingRunView& v, UnsyncedRandom& rng, BattleCamSho
 void BattleCam::start(State s, BattleCamShot shot) {
     state_ = s;
     shot_ = std::move(shot);
+    flyby_anchors_ = {};
     fov_.clear_keys();  // #571 0x4a7a90: every shot start clears the FOV keys, not the zoom trigger
     if (!shot_.fov_keys.empty()) fov_.set_keys(shot_.fov_keys);  // #572 a glory file's
     if (shot_.zoom) fov_.arm(*shot_.zoom);
@@ -165,6 +166,30 @@ void BattleCam::start(State s, BattleCamShot shot) {
     last_clock_ = 0;
     ++serial_;
     smooth_clock_ = -1;
+}
+
+bool BattleCam::resolve_anchors(KeyAnchors& anchors, bool flyby) {
+    // [port] #1628 tier 1: the drawn snapshot can lose a ship before the next
+    // tactical tick ends the shot. Keep its last transform as the keys advance.
+    if (flyby) {
+        if (!anchors.first.valid) {
+            anchors.first = flyby_anchors_.first;
+            anchors.z_first = flyby_anchors_.z_first;
+            anchors.hardpoint = flyby_anchors_.hardpoint;
+        }
+        if (!anchors.second.valid) {
+            anchors.second = flyby_anchors_.second;
+            anchors.z_second = flyby_anchors_.z_second;
+        }
+        flyby_anchors_ = anchors;
+    }
+    if (!anchors.first.valid) return false;
+    // [port] #570 tier 1: a missing second anchor falls back to the framed object.
+    if (!anchors.second.valid) {
+        anchors.second = anchors.first;
+        anchors.z_second = anchors.z_first;
+    }
+    return true;
 }
 
 void BattleCam::death_glory(std::optional<BattleCamShot> shot) {
@@ -445,15 +470,26 @@ Vec3 LookFilter::step(int32_t frame, const Vec3& look, bool raw, float alpha) {
     return sample();
 }
 
-Vec3 BattleCam::smooth_eye(const Vec3& keyed, float clock) {
+Vec3 BattleCam::smooth_eye(const Vec3& keyed, float clock, bool flyby) {
     if (smoothing_ <= 0.0f || smooth_clock_ < 0 || clock <= 0) {
         smooth_clock_ = clock;
-        smooth_eye_ = keyed;
+        smooth_eye_ = last_key_ = keyed;
         return keyed;
     }
     if (clock > smooth_clock_) {  // one step per shot frame since the last one
-        const float f = std::pow(smoothing_, static_cast<float>(clock - smooth_clock_));
-        smooth_eye_ = smooth_eye_ * f + keyed * (1.0f - f);
+        const float frames = clock - smooth_clock_;
+        if (flyby && smoothing_ < 1.0f) {
+            // Integrate the exponential filter along the moving key. Treating the latest
+            // point as stationary for the whole interval gives slower displays less lag.
+            const double exponent = std::log(static_cast<double>(smoothing_)) * frames;
+            const double change = std::expm1(exponent);
+            smooth_eye_ = smooth_eye_ + (last_key_ - smooth_eye_) * static_cast<float>(-change)
+                         + (keyed - last_key_) * static_cast<float>(1.0 - change / exponent);
+        } else {
+            const float f = std::pow(smoothing_, frames);
+            smooth_eye_ = smooth_eye_ * f + keyed * (1.0f - f);
+        }
+        last_key_ = keyed;
         smooth_clock_ = clock;
     }
     return smooth_eye_;

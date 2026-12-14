@@ -39,7 +39,8 @@ bool App::attract_step(const ui::InputFrame& raw) {
     const bool input = raw.keys_pressed != ui::KeySet{} || raw.buttons_pressed != 0 || raw.wheel != 0.0f;
     using D = AttractController::Dialogs;
     const D dialogs = !driver_.attract.armed() ? D::None : ui_.gui.find("IDD_MAIN_MENU_DIALOG") ? D::MainMenu : ui_.gui.top() ? D::Other : D::None;
-    if (driver_.step(now_s_, raw.mouse_x, raw.mouse_y, input, dialogs) == AttractController::Request::None) return false;
+    const bool finished = screen() == Screen::Menu && demo_session() && session_->skirmish_over();
+    if (driver_.step(now_s_, raw.mouse_x, raw.mouse_y, input, dialogs, finished) == AttractController::Request::None) return false;
     if (start_attract_map()) return true;
     stop_attract();
     return false;
@@ -75,6 +76,7 @@ bool App::start_attract_map() {
         c.map = m;
         if (start_session(make_session_spec(c, session_options()))) {
             ++driver_.attract_runs;
+            driver_.demo.tick_start = -1.0;
             driver_.demo.shot_start = -1.0;
             audio_flags();
             std::printf("attract: demo on %s (start %" PRIu64 ")\n", m.c_str(), driver_.attract.starts());

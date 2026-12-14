@@ -259,8 +259,11 @@ public:
     // 0x2cbb80 (and End_Cinematic_Mode 0x49b5c0).
     void stop();
 
+    // #1628: bridge a vanished subject until the next shot, without stopping the shot clock.
+    bool resolve_anchors(KeyAnchors& anchors, bool flyby);
+    // Menu flybys interpolate the key between draws. Other shots retain the discrete
     // +0x270 eye smoothing at shot clock `clock` (once per clock value; the first frame is the keyed eye).
-    tactical::Vec3 smooth_eye(const tactical::Vec3& keyed, float clock);
+    tactical::Vec3 smooth_eye(const tactical::Vec3& keyed, float clock, bool flyby = false);
     // #671 the view's look at shot clock `clock` (0x49cd00 -> 0x4a96d0): the filter is seeded with the first look of each
     // shot [port: retail seeds it with look key 0 resolved as the key goes in, the same frame] and steps every frame;
     // with +0x1bd clear the raw look is drawn.
@@ -291,6 +294,7 @@ private:
     bool has_cursor_ = false;
     int32_t cursor_x_ = 0, cursor_y_ = 0;  // +0x398 / +0x39c
     BattleCamShot shot_;
+    KeyAnchors flyby_anchors_;
     tactical::Vec3 view_extents_;  // the viewed object's E (+0x1a4 = 3 avg(E))
     float zoom_ = 1.0f;            // +0x1a8
     bool terrain_clamp_ = false;   // +0x315
@@ -303,7 +307,7 @@ private:
     ShotFov fov_;  // #571
     bool on_interesting_ = false;  // +0x360 set: the run reached an interesting object (a chained clash keeps it)
     int32_t last_clock_ = 0;
-    tactical::Vec3 smooth_eye_;
+    tactical::Vec3 smooth_eye_, last_key_;
 };
 
 

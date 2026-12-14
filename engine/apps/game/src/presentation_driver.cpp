@@ -5,6 +5,13 @@
 
 namespace alamo::game {
 
+// [port] #1608 tier 1: sample both snapshots and camera keys at frame start.
+// A slow tick shortens the next completion interval without changing the pace.
+float DemoCamera::interpolation(double now, uint32_t period_ms) const {
+    if (tick_start < 0.0 || !period_ms) return 1.0f;
+    return static_cast<float>(std::clamp((now - tick_start) * 1000.0 / period_ms, 0.0, 1.0));
+}
+
 const BenchMenuScene* BenchSceneQueue::begin(std::string_view id, std::vector<BenchMenuScene> scenes) {
     queue_.clear();
     lines.clear();
@@ -67,22 +74,56 @@ BenchState::Action BenchState::step(const BenchmarkOptions& opt, bool gameplay, 
 
 AttractController::Request PresentationDriver::open_menu(double now, bool force, bool scripted) {
     const bool first = std::exchange(first_menu_, false);
-    if (scripted) return AttractController::Request::None;
+    if (scripted || background_ != Background::Clear) return AttractController::Request::None;
     const auto request = attract.menu_opened(now, force);
     if (first && request != AttractController::Request::None) fade_ = Fade::Waiting;
-    return request;
+    return schedule(now, request);
 }
 
-AttractController::Request PresentationDriver::step(double now, int32_t x, int32_t y, bool input, AttractController::Dialogs dialogs) {
+// A timed cycle has already selected the next map. Present a covered frame
+// before loading it, and keep updating the idle clock without picking again.
+AttractController::Request PresentationDriver::schedule(double now, AttractController::Request request) {
+    if (request != AttractController::Request::Next) return request;
+    background_ = Background::Out;
+    background_start_ = now;
+    return AttractController::Request::None;
+}
+
+double PresentationDriver::background_alpha(double now, uint64_t frame) {
+    if (background_ == Background::Clear) return 0.0;
+    if (background_ == Background::Covered) return 1.0;
+    if (background_ == Background::Warming) {
+        if (frame < 4) return 1.0;
+        background_ = Background::In;
+        background_start_ = now;
+    }
+    const bool out = background_ == Background::Out;
+    const double t = std::clamp((now - background_start_) / (out ? 0.5 : 2.0), 0.0, 1.0);
+    if (t >= 1.0) background_ = out ? Background::Covered : Background::Clear;
+    const double eased = t * t * (3.0 - 2.0 * t);
+    return out ? eased : 1.0 - eased;
+}
+
+AttractController::Request PresentationDriver::step(double now, int32_t x, int32_t y, bool input,
+                                                   AttractController::Dialogs dialogs, bool finished) {
     const bool moved = x != last_mouse_x_ || y != last_mouse_y_;
     last_mouse_x_ = x;
     last_mouse_y_ = y;
-    return attract.update(now, input || moved, dialogs);
+    using Request = AttractController::Request;
+    if (background_ == Background::Clear && !finished) return schedule(now, attract.update(now, input || moved, dialogs));
+    attract.update_idle(now, input || moved);
+    if (!finished && background_ != Background::Covered) return Request::None;
+    // An early finish already removed the battle view. Reuse any scheduled
+    // switch, otherwise advance once if idle instead of flashing a restart.
+    const bool next = background_ == Background::Covered || background_ == Background::Out;
+    background_ = Background::Warming;
+    return next ? Request::Next : attract.finished(now, dialogs);
 }
 
 void PresentationDriver::stop() {
     attract.stop();
     fade_ = Fade::Off;
+    background_ = Background::Clear;
 }
 
 double PresentationDriver::fade_alpha(double now, bool demo_session, uint64_t frame) {
