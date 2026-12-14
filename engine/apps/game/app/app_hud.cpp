@@ -74,7 +74,7 @@ bool App::local_benefits_from_corruption(const galactic::GalacticSim& g) const {
 void App::set_planet_map(bool open) {
     // §1.1 condition 2: no FoC ability dialog (corruption, sabotage, black market / slice, hack) open. A refused open does
     // nothing (no sound, no text).
-    const bool dialog = session_ui_.panels.special_open() || info_.slice_open();
+    const bool dialog = session_ui_.panels.special_open() || info_ui_.dialogs.slice_open();
     if (open && (screen() != Screen::Galactic || session_ui_.planet_map_open || dialog || !gview_.camera().zoomed() ||
                  !planet_map_allowed(galaxy(), session_ui_.selected_planet, local_player()))) return;
     session_ui_.planet_map_open = open;
@@ -223,7 +223,7 @@ bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
     info.place = !skirmish || place.type != galactic::kNoIndex;  // 0x8f6c0: no battle planet, no fill (the rc's text stays; TR's map-only skirmishes)
     info.begin_button = !session_->spec().attract;  // OI host: the attract demo starts as soon as it is loaded
     const ui::LoadScreenKind kind = ui::battle_load_screen(mission, skirmish, space);  // legacy docs/re/UI.md §5.1 "Which dialog"
-    screens_.close_planet_info();  // GALACTIC_DIALOGS §9.4: IDD_PLANET_INFO never survives into a battle
+    info_ui_.screens.close_planet_info();  // GALACTIC_DIALOGS §9.4: IDD_PLANET_INFO never survives into a battle
     ui_.load.set_progress_source([this] { return bview_.active() ? bview_.load_progress() : 0.0f; });
     if (!ui_.load.open(ui_.gui, kind, info)) return false;
     audio_.music(MusicScene::LoadScreen, local_faction());
@@ -329,11 +329,11 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     }
     // build_story_text appends these after the last wrapped transmission row.
     f.time = now_s_;
-    f.cursor_px = {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())};
+    f.cursor_px = {static_cast<float>(controls_.world.mouse_x()), static_cast<float>(controls_.world.mouse_y())};
     f.dialog_has_focus = ui_.gui.has_focus();
     // HUD_GAPS §6: no galactic hover (planet rings, tooltips) under an open GUI dialog (the story dialog).
-    if (ui_.gui.hit(input_.mouse_x(), input_.mouse_y()) || bench_active()) f.cursor_px = {-1.0e6f, -1.0e6f};  // BM2a: no hover
-    if (ui_.debug_hud_hit(false, input_.mouse_x(), input_.mouse_y())) {
+    if (ui_.gui.hit(controls_.world.mouse_x(), controls_.world.mouse_y()) || bench_active()) f.cursor_px = {-1.0e6f, -1.0e6f};  // BM2a: no hover
+    if (ui_.debug_hud_hit(false, controls_.world.mouse_x(), controls_.world.mouse_y())) {
         std::printf("hud hit: galactic shells visible:");
         for (const ui::ShellSet::Shell& s : ui_.galactic_shells.shells())
             if (s.visible && static_cast<size_t>(s.component) < ui_.components.size())
@@ -381,10 +381,10 @@ void App::build_tactical_hud() {
     hf.faction_alt = ui_.faction_alt();
     hf.shells_loaded = ui_.tactical_shells_ok;
     hf.time = now_s_;
-    hf.cursor_px = {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())};
+    hf.cursor_px = {static_cast<float>(controls_.world.mouse_x()), static_cast<float>(controls_.world.mouse_y())};
     // Drag-select box: the world-owned left drag that OrderTranslator box-selects on release (same rect and threshold).
-    hf.drag_select = input_.button(ui::Button::Left).dragging && !hud.input.dragged();  // #1291 a setup drag is no box
-    hf.drag_rect = input_.button(ui::Button::Left).drag;
+    hf.drag_select = controls_.world.button(ui::Button::Left).dragging && !hud.input.dragged();  // #1291 a setup drag is no box
+    hf.drag_rect = controls_.world.button(ui::Button::Left).drag;
     if (hf.drag_select) {  // #734 0x02ee40: the box colour; the fill's alpha flickers by 0..0.12 per update [port: per frame]
         ui::Rgba8 box = hud_consts_.neutral_ui_color;
         if (!hud_consts_.use_neutral_ui_color)
@@ -443,7 +443,7 @@ void App::build_tactical_hud() {
         v.reinforce_selected = session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement);
         v.beacon_ready = session_ui_.battle.targeting.beacon_ready(hud.since_beacon(now_s_), ui_.tactical_config.beacon_delay_s);
         v.beacon_selected = session_ui_.battle.targeting.picks().is(game::WorldPick::Beacon);
-        v.movie_mode = cine_.cam.state() == BattleCam::State::Movie;
+        v.movie_mode = cine().cam.state() == BattleCam::State::Movie;
         v.faction_icon = space_weapon_faction_icon(local_faction());
         if (bview_.space() && battle()) space_weapon(v.space_weapon_icon, v.space_weapon_ready);
         v.tsw_pressed = session_ui_.battle.tsw_pressed;
@@ -455,8 +455,8 @@ void App::build_tactical_hud() {
     hf.paused = session_ && session_->pause_requested();
     hf.dialog_has_focus = ui_.gui.has_focus();
     update_radar();
-    if (!radar_.empty()) hf.radar_image = &radar_;
-    hf.radar_settings = &radar_settings_;
+    hf.radar_image = radar_.picture(session_ui_.battle.radar);
+    hf.radar_settings = &radar_.settings;
     hf.has_radar_pivot = true;
     hf.radar_pivot = bview_.camera().look_at();
     // #1069 (0x35b4d0 [H]): a neutral owner's radar icons take the Neutral faction's <Color> (FoC 100, 100, 100).
@@ -473,7 +473,7 @@ void App::build_tactical_hud() {
     battle_overlays_.regions(view, objs, local_player(), !bview_.space(),
                              ui_.tactical_hud.reinforce_list_open(), session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement), now_s_);
     if (view) {
-        observers.capture_changes(*view, drawn, local_player(), radar_settings_, [this](uint32_t type) {
+        observers.capture_changes(*view, drawn, local_player(), radar_.settings, [this](uint32_t type) {
             if (type >= data_.types.size()) return std::string{};
             // ledger: consumes GameObjectType.End_Control_Transition_Radar_Event
             return std::string(ascii_trim(data_.types.get_string(type, "End_Control_Transition_Radar_Event")));
@@ -500,7 +500,7 @@ void App::build_tactical_hud() {
         session_ui_.battle.targeting.picks().ability().ability_type() == tactical::abilities::kTacticalBribe) {
         tactical::QueryContext qc;
         const auto hit = ui::pick_world(tm->trees().all(), hf.world.view,
-                                        ui::pixel_ray(hf.world.view, input_.mouse_x(), input_.mouse_y()), tactical::kSkipDead,
+                                        ui::pixel_ray(hf.world.view, controls_.world.mouse_x(), controls_.world.mouse_y()), tactical::kSkipDead,
                                         qc, world_pick_tests());
         if (hit) {
             const float cost = view->bribe_cost(
@@ -552,7 +552,7 @@ void App::build_tactical_hud() {
 void App::tactical_hover(const ui::TacticalHudFrame& hf, const sim::BattleReadView* space_battle) {
     auto& hud = session_ui_.battle.hud;
     const auto& units = hud.units;
-    const int32_t mx = input_.mouse_x(), my = input_.mouse_y();
+    const int32_t mx = controls_.world.mouse_x(), my = controls_.world.mouse_y();
     // #1038 (0x2fbc70 -> 0x2f680 [H]): the command bar's pickable shell geometry (the solid faceplate, the slot
     // placeholders) stops the world hover pick too, not only a component's hit box; the top light strip's see-through
     // rows do not.
@@ -560,7 +560,7 @@ void App::tactical_hover(const ui::TacticalHudFrame& hf, const sim::BattleReadVi
                             ui::shells_block_world(ui_.tactical_shells, ui_.tactical_hud.layout(), ui_.components,
                                                    ui_.tactical_hud.canvas().pixel_to_canvas(static_cast<float>(mx) + 0.5f,
                                                                                              static_cast<float>(my) + 0.5f));
-    const bool over_ui = routed_.hover_component >= 0 || ui_.gui.hit(mx, my) || over_shell;
+    const bool over_ui = controls_.routed.hover_component >= 0 || ui_.gui.hit(mx, my) || over_shell;
     uint32_t hover = 0;
     int32_t reticle = -1;
     if (!over_ui && !bench_active()) {  // BM2a: nothing hovered in a benchmark run
@@ -594,8 +594,8 @@ void App::tactical_hover(const ui::TacticalHudFrame& hf, const sim::BattleReadVi
 
 // HUD_GAPS §1.6: sample only on a world click with a selection.
 std::optional<game::ReticleHit> App::battle_reticle(const ui::OrderContext& ctx) {
-    const int32_t mx = input_.mouse_x(), my = input_.mouse_y();
-    if (routed_.hover_component >= 0 || ui_.gui.hit(mx, my)) return std::nullopt;
+    const int32_t mx = controls_.world.mouse_x(), my = controls_.world.mouse_y();
+    if (controls_.routed.hover_component >= 0 || ui_.gui.hit(mx, my)) return std::nullopt;
     const auto& hud = session_ui_.battle.hud;
     const int32_t r = ui::reticle_at(ui_.tactical_hud.canvas(), ctx.view, ui_.tactical_config.reticles, hud.hardpoints(), static_cast<float>(mx),
                                      static_cast<float>(my), now_s_);

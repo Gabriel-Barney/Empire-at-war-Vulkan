@@ -101,12 +101,11 @@ bool App::render_frame() {
     const bool galactic = screen() == Screen::Galactic && gview_.attached();
     const bool battle_view = (screen() == Screen::Battle || screen() == Screen::BattleLoad || (screen() == Screen::Menu && demo_session())) && bview_.active();
     const int world_view = galactic ? 1 : battle_view ? 2 : 0;
-    if (world_view != world_view_) gpu_.renderer.reset_taa_history();
+    if (camera_.change_world(world_view)) gpu_.renderer.reset_taa_history();
     if (world_view != 2) {  // #66 no fade outlives the battle view; a new battle's camera starts its own count
-        frame_fade_.reset();
-        fade_overview_seen_ = bview_.camera().overview_changes();
+        gpu_.frame_fade.reset();
+        session_ui_.battle.camera.overview_seen = bview_.camera().overview_changes();
     }
-    world_view_ = world_view;
     // the Anti-Aliasing list (t11; one mode since 2026-11-13) and the Upscaler / Upscaler Quality lists (2026-11-13)
     apply_aa_options(gview_.ropt, video_profile_.anti_alias, video_profile_.upscaler, video_profile_.upscale_quality);
     bview_.ropt.taa = gview_.ropt.taa;
@@ -162,8 +161,8 @@ bool App::render_frame() {
         ft_.world_render += static_cast<float>(ms_since(wr0));
     } else if (battle_view) {
         const auto prep0 = Clock::now();
-        cine_.render_alpha = render_alpha();
-        bview_.prepare(gpu_, cine_.render_alpha);
+        cine().render_alpha = render_alpha();
+        bview_.prepare(gpu_, cine().render_alpha);
         ft_.prepare += static_cast<float>(ms_since(prep0));
         bview_.use_scene(gpu_);
         ui::CameraParams cp = bview_.camera_params(w, h);
@@ -177,14 +176,14 @@ bool App::render_frame() {
                                   nullptr, bview_.sky);
         // #66 FrameEffectAlpha over the world, before the HUD (0x25fb30 runs before the GUI draw 0x28c520).
         const uint32_t changes = bview_.camera().overview_changes();
-        if (changes > fade_overview_seen_) frame_fade_.request();
-        fade_overview_seen_ = changes;
-        const render::FrameFade::Step fs = frame_fade_.frame();
+        if (changes > session_ui_.battle.camera.overview_seen) gpu_.frame_fade.request();
+        session_ui_.battle.camera.overview_seen = changes;
+        const render::FrameFade::Step fs = gpu_.frame_fade.frame();
         if (ok && (fs.alpha > 0.0f || fs.capture) &&
             !gpu_.renderer.apply_frame_fade(*f, cmd, slot.color.handle, slot.color.view, slot.color.vk_format(), {w, h},
                                             rhi::ImageState::TransferSrc, rhi::ImageState::TransferSrc, fs.alpha, fs.capture) &&
             fs.capture)
-            frame_fade_.capture_failed();
+            gpu_.frame_fade.capture_failed();
     } else {
         render::RecordOptions ro;
         ro.shadows = false;
@@ -343,7 +342,7 @@ bool App::render_frame() {
         q.color = {0, 0, 0, static_cast<uint8_t>(fade * 255.0f + 0.5f)};
         dialogs.add(ui::kHudLayers - 1, ui::HudList::Alpha, q);
     }
-    info_.build_overlay(dialogs);  // data-chart lines over IDC_DATA_CHART_IMAGE
+    info_ui_.dialogs.build_overlay(dialogs);  // data-chart lines over IDC_DATA_CHART_IMAGE
     if (credits_.active() && !credits_.build(dialogs, *ui_.fonts, *canvas, now_s_, &hud_images_)) end_credits();  // ended
     if (auto& prompt = session_ui_.panels.rename; prompt.active()) prompt.build(dialogs, *ui_.fonts, *canvas, now_s_);
     if (overlay_.shown()) {  // the frame-time overlay, top layer of the dialogs list (under the cursor)
@@ -393,7 +392,7 @@ bool App::render_frame() {
                          }
                  }
              },
-             nullptr, &dialogs, cursor_ok_ && !bench_active() ? &cursor_list : nullptr) &&
+             nullptr, &dialogs, controls_.cursor_ok && !bench_active() ? &cursor_list : nullptr) &&
          ok;
     ft_.hud_record += static_cast<float>(ms_since(hr0));
     draw_stats_.pending_pipeline += shell_stats.pending_pipeline;
@@ -603,7 +602,7 @@ void App::frame() {
         };
     if (screen() == Screen::Galactic)  // right presses on the planet fleet / land-forces buttons reach the planet picking
         hooks.hud_takes = [this, panel_hit](int32_t c, ui::Button b) {
-            if (panel_hit(input_.mouse_x(), input_.mouse_y()) >= 0) return true;  // an open panel's component
+            if (panel_hit(controls_.world.mouse_x(), controls_.world.mouse_y()) >= 0) return true;  // an open panel's component
             return ui_.galactic_hud.takes_button(c, b);
         };
     else if (screen() == Screen::Battle) {
@@ -617,32 +616,30 @@ void App::frame() {
         hooks.chord_orbit_enabled = bview_.active() && bview_.camera().tactical360() && bview_.camera().tuning().chord_orbit &&
                                     !paused_ && !ui_.gui.has_focus() && !cinematic_hides_hud() && !story_.linked().input_blocked() &&
                                     !session_ui_.presenter.controls_locked();
-        hooks.chord_first_eligible = [this](ui::Button b) { return !input_.button(b).in_double_press; };
+        hooks.chord_first_eligible = [this](ui::Button b) { return !controls_.world.button(b).in_double_press; };
     }
-    router_.route(raw, hooks, routed_);
-    target_input_.update(raw);
-    gui_events_.clear();
+    controls_.route(raw, hooks);
     // #426 (docs/re/CREDITS_ROLL.md, key handler 0x61fe0 [H]): Esc or Space skips the roll, and other keys do nothing.
     // [port] a click skips it too; retail's mouse path was not traced.
-    if (credits_.active() && (input_.button(ui::Button::Left).click || input_.button(ui::Button::Right).click ||
-                              input_.key_pressed(ui::vk::kEscape) || input_.key_pressed(ui::vk::kSpace)))
+    if (credits_.active() && (controls_.world.button(ui::Button::Left).click || controls_.world.button(ui::Button::Right).click ||
+                              controls_.world.key_pressed(ui::vk::kEscape) || controls_.world.key_pressed(ui::vk::kSpace)))
         end_credits();
-    ui_.gui.update(raw, routed_, now_s_, gui_events_, typed);
+    ui_.gui.update(raw, controls_.routed, now_s_, controls_.gui_events, typed);
     std::vector<ui::MenuAction> acts;
-    ui_.front.update(gui_events_, raw, acts);
+    ui_.front.update(controls_.gui_events, raw, acts);
     handle_menu_actions(acts);
     poll_mod_check();  // a finished mod load report goes to the picker
     {  // in-game screens: battle end, retreat, planet info, buy units, story, holocron (P4)
         std::vector<ui::ScreenAction> sacts;
         std::vector<commands::EventData> scmds;
-        screens_.update(gui_events_, sacts, scmds);
-        info_.update(gui_events_, sacts);
+        info_ui_.screens.update(controls_.gui_events, sacts, scmds);
+        info_ui_.dialogs.update(controls_.gui_events, sacts);
         handle_screen_actions(sacts);
         for (commands::EventData& e : scmds) submit(std::move(e));  // e.g. the confirmed Retreat
     }
     if (ui_.load.is_open()) {
         std::vector<ui::LoadScreenEvent> lev;
-        ui_.load.update(gui_events_, lev);
+        ui_.load.update(controls_.gui_events, lev);
         for (const ui::LoadScreenEvent& e : lev)
             if (e.kind == ui::LoadScreenEvent::Kind::Begin && session_ui_.transition.load_begin(*this)) {
                 audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
@@ -650,40 +647,26 @@ void App::frame() {
                 // (when In_Game_Cinematics is on and not suppressed by a linked story battle).
                 const auto b = sim::live_battle_view(battle());
                 const bool linked_battle = b && b->battle_request()->linked;
-                if (cine_.enabled && bview_.space() && !linked_battle && !story_hides_hud()) {
-                    cine_.entry_left = 5.5;
-                    cine_.letterbox.slide_in();
+                if (camera_.enabled && bview_.space() && !linked_battle && !story_hides_hud()) {
+                    cine().entry_left = 5.5;
+                    cine().letterbox.slide_in();
                 }
             }
     }
-    // ui2 t09 (REWARDS 5.1): the LOCK_CONTROLS reward swallows all HUD and world input (buttons, wheel, keys, hover) while the
-    // galactic map or a battle is up. Dialogs keep working, and Esc stays so the player is never shut out of the pause menu [port].
-    if (session_ui_.presenter.controls_locked() && (screen() == Screen::Galactic || screen() == Screen::Battle) && !ui_.gui.has_focus()) {
-        const bool esc_pressed = routed_.world.keys_pressed.test(ui::vk::kEscape), esc_down = routed_.world.keys_down.test(ui::vk::kEscape);
-        routed_.hud.clear();
-        routed_.hover_component = -1;
-        routed_.world.buttons_down = routed_.world.buttons_pressed = routed_.world.buttons_released = 0;
-        routed_.world.chord_orbit_active = false;
-        routed_.world.chord_dx = routed_.world.chord_dy = 0;
-        routed_.world.wheel = 0.0f;
-        routed_.world.keys_down = {};
-        routed_.world.keys_pressed = {};
-        routed_.world.keys_down.set(ui::vk::kEscape, esc_down);
-        routed_.world.keys_pressed.set(ui::vk::kEscape, esc_pressed);
-    }
-    input_.update(routed_.world);
+    controls_.update_world(session_ui_.presenter.controls_locked() &&
+                           (screen() == Screen::Galactic || screen() == Screen::Battle) && !ui_.gui.has_focus());
     if (screen() == Screen::Movie) movie_step();
     // bkc1 t01 (BKC1_RE_ANSWERS Q1 step 2): an in-game full-screen Bink takes the key first: Esc or Space stops it
     // unless the movie is Cannot_Skip, and neither the pause menu nor Story_Handle_Esc sees that Esc.
     const bool movie_key = session_ && !paused_ && screen() != Screen::Movie && full_movie_.playing() &&
-                           (input_.key_pressed(ui::vk::kEscape) || input_.key_pressed(ui::vk::kSpace));
+                           (controls_.world.key_pressed(ui::vk::kEscape) || controls_.world.key_pressed(ui::vk::kSpace));
     if (movie_key && !full_movie_.cannot_skip()) {
         session_ui_.story_ui.movie_done(full_movie_.name());  // as a movie that ends by itself (STORY_MOVIE_DONE)
         full_movie_.stop(audio_);
         next_end_movie();  // #725 the campaign-end chain goes on
     }
-    if (!movie_key && session_ && !paused_ && (screen() == Screen::Galactic || screen() == Screen::Battle) && routed_.keys_to_world &&
-        input_.key_pressed(ui::vk::kEscape) && script_.empty() &&
+    if (!movie_key && session_ && !paused_ && (screen() == Screen::Galactic || screen() == Screen::Battle) && controls_.routed.keys_to_world &&
+        controls_.world.key_pressed(ui::vk::kEscape) && script_.empty() &&
         !(screen() == Screen::Battle && session_ui_.battle.targeting.picks().escape_goes_to_pick())) {
         // bkc1 t01 (BKC1_RE_ANSWERS Q1): with the story's cinematic camera on, Esc goes to the plots' Story_Handle_Esc
         // and consumes the key (no pause menu); otherwise it opens the pause menu.
@@ -778,7 +761,7 @@ void App::frame() {
     }
     end_load_intro_frame();
     if (bench_active()) bench_frame_end();
-    const bool cinematic = presentation_cinematic() || cine_.shot.active();  // OI host: Lua / TSW cinematic camera -> listener rules
+    const bool cinematic = presentation_cinematic() || cine().shot.active();  // OI host: Lua / TSW cinematic camera -> listener rules
     const bool fog_skip = presentation_cinematic();  // #327 t01: the Lua camera (state 4) only, not the TSW shot (state 3)
     if (screen() == Screen::Galactic) {
         const ui::CameraParams cp = gview_.camera_params(targets_.width, targets_.height);

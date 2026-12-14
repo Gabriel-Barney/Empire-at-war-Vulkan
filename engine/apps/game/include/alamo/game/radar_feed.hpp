@@ -128,5 +128,32 @@ private:
     uint64_t death_pings_ = 0, transition_pings_ = 0;
 };
 
+struct BattleRadar {
+    RadarFeed feed;
+    std::vector<ui::RadarField> fields;
+    std::vector<uint8_t> terrain;  // land passability, RGBA, row 0 = south
+    bool fields_built = false, fields_dirty = false, terrain_built = false;
+    bool painted = false;
+
+    bool take_update(bool have_fog, uint64_t uploads);
+
+private:
+    uint64_t fog_uploads_ = ~uint64_t{0};
+};
+
+// The HUD texture cache compares generations across battles. Keep the image with the display,
+// but only expose it once this battle has painted its own map.
+struct RadarDisplay {
+    static constexpr uint32_t terrain_size = 128;
+    ui::RadarSettings settings;
+
+    void paint(BattleRadar& radar, ui::RadarFieldPaint box, std::span<const uint8_t> visibility,
+               uint32_t width, uint32_t height, bool space);
+    const ui::RadarImage* picture(const BattleRadar& radar) const { return radar.painted ? &image_ : nullptr; }
+
+private:
+    ui::RadarImage image_;
+};
+
 }  // namespace alamo::game
 #endif

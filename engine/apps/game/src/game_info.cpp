@@ -1,4 +1,4 @@
-#include "game_info.hpp"
+#include "alamo/game/game_info.hpp"
 
 #include <algorithm>
 #include <cmath>

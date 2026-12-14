@@ -398,7 +398,7 @@ void App::post_tick() {
                 // session kind; benchmark runs stay silent so their speech-done notifications do not change.
                 const bool campaign = session_->spec().kind == game::SessionKind::Campaign && !demo_session() && !bench_active();
                 const std::string intro = observers.intro(overlay_view, audio_, galaxy(), data_.types, local_player(), campaign,
-                                                          presentation_cinematic() || cine_.shot.active());
+                                                          presentation_cinematic() || cine().shot.active());
                 // mcx4 t14 (legacy docs/re/AUDIO.md §9.7 step 5, 0x2fc7a0): with the line queued, the local faction's
                 // Tactical_Intro_Command_Bar_Movie_Name plays on the command bar's advisor slot. [port] looped until the
                 // line ends (retail times it from the speech event, [M]); a story movie on the slot keeps it.
@@ -425,7 +425,7 @@ void App::post_tick() {
 #ifdef ALAMO_SIM_HAVE_STORY
                 if (const sim::StorySession* sst = session_->host().story()) tac_story = sst->tactical_model();
 #endif
-                session_ui_.battle.radar_feed.battle_tick(*b, st, data_.types, ui_.hud_types, local_player(), tac_story, radar_settings_, observers.radar_events);
+                session_ui_.battle.radar.feed.battle_tick(*b, st, data_.types, ui_.hud_types, local_player(), tac_story, radar_.settings, observers.radar_events);
             }
         }
         // Selection mirror <- the synced selection once the local orders were drained.
@@ -516,8 +516,8 @@ void App::respond(const commands::EventData& ev) {
     world.local_player = local_player();
     world.selection = session_ui_.orders.selection();
     world.take_click_added = [this] { return session_ui_.orders.take_click_added(); };
-    world.alt = input_.alt();
-    world.shift = input_.shift();
+    world.alt = controls_.world.alt();
+    world.shift = controls_.world.shift();
     std::optional<sim::LiveBattleReadView> battle;  // #811 respond's battle reads
     if (world.tactical)
         if (const sim::TacticalBattle* b = session_->battle()) battle.emplace(*b);
@@ -598,7 +598,7 @@ void App::route_commands(std::vector<commands::EventData>& cmds, std::span<const
                 continue;
             }
             if (route == game::RetreatRoute::Confirm) {
-                screens_.show_retreat_confirm();
+                info_ui_.screens.show_retreat_confirm();
                 continue;
             }
         }
@@ -606,7 +606,7 @@ void App::route_commands(std::vector<commands::EventData>& cmds, std::span<const
     }
     cmds.clear();
     // OI host: the Pause hotkey flips its own idea of the state; keep it on the session's (a refused or ignored toggle).
-    if (session_) hotkeys_.set_paused(session_->pause_requested());
+    if (session_) controls_.hotkeys.set_paused(session_->pause_requested());
 }
 
 void App::toggle_pause() {
@@ -614,7 +614,7 @@ void App::toggle_pause() {
     const bool want = !session_->pause_requested();
     if (session_->set_paused(want)) {
         ++pause_toggles_;
-        hotkeys_.set_paused(want);
+        controls_.hotkeys.set_paused(want);
         std::printf("pause: %s at tick %" PRIu64 "\n", want ? "requested" : "resumed", session_->host().frame());
     }
 }
@@ -672,13 +672,13 @@ void App::host_request(const game::host_req::CameraJump& r) {
 }
 void App::host_request(const game::host_req::OpenPlanetInfo& r) {  // GALACTIC_DIALOGS §9: the organiser's planet_info -> IDD_PLANET_INFO
     // Single instance: a click while it is open does nothing (the first planet is kept). No pause, no §6.3 gates.
-    if (screens_.planet_info_open()) return;
+    if (info_ui_.screens.planet_info_open()) return;
     const galactic::GalacticSim* g = galaxy();
     const PlanetIndex row = g ? planet_index(*g, r.planet) : kInvalidPlanet;
     if (row == kInvalidPlanet) return;
     ui::PlanetInfoData d = planet_info_data(*g, row);
     d.planet = r.planet;
-    if (!screens_.show_planet_info(d)) ctl_.notes.push_back("planet info dialog missing");
+    if (!info_ui_.screens.show_planet_info(d)) ctl_.notes.push_back("planet info dialog missing");
 }
 void App::host_request(const game::host_req::BeginReinforcement& r) {  // the drop point is the next left click in the world
     std::optional<sim::LiveBattleReadView> rv;
@@ -782,7 +782,7 @@ void App::fleet_drag_preview(const ui::View& view, const std::vector<ui::PickSph
     std::vector<render::GalacticDragLine> lines;
     const galactic::GalacticSim* g = session_ ? session_->galaxy() : nullptr;
     const ui::GalacticDrag& d = ui_.galactic_hud.drag();
-    const ui::ButtonState& lb = input_.button(ui::Button::Left);
+    const ui::ButtonState& lb = controls_.world.button(ui::Button::Left);
     uint32_t fleet = 0, over = 0;
     bool over_hud = false;
     ui::Vec2f cur{};
@@ -791,15 +791,15 @@ void App::fleet_drag_preview(const ui::View& view, const std::vector<ui::PickSph
         cur = d.cursor_px;
         over = session_ui_.panels.feed->planet_id(d.over_planet);
         over_hud = over == 0 && d.over_component >= 0;
-    } else if (lb.dragging && routed_.owner[static_cast<size_t>(ui::Button::Left)] != ui::PointerTarget::Hud) {
+    } else if (lb.dragging && controls_.routed.owner[static_cast<size_t>(ui::Button::Left)] != ui::PointerTarget::Hud) {
         if (const auto from = ui::pick_spheres(fleets, ui::pixel_ray(view, lb.drag.x0, lb.drag.y0));
             from && fleets[*from].owner == local_player()) {
             fleet = fleets[*from].id;
-            cur = {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())};
+            cur = {static_cast<float>(controls_.world.mouse_x()), static_cast<float>(controls_.world.mouse_y())};
             std::vector<ui::PickSphere> planets;
             for (const ui::PickSphere& s : gview_.pick_items())
                 if (s.kind == ui::PickKind::Planet) planets.push_back(s);
-            if (const auto at = ui::pick_spheres(planets, ui::pixel_ray(view, input_.mouse_x(), input_.mouse_y()))) over = planets[*at].id;
+            if (const auto at = ui::pick_spheres(planets, ui::pixel_ray(view, controls_.world.mouse_x(), controls_.world.mouse_y()))) over = planets[*at].id;
         }
     }
     const uint32_t origin_id = fleet ? gview_.fleet_planet_id(fleet) : 0;
@@ -851,14 +851,14 @@ void App::galactic_input() {
     // ui4 t04 (GALACTIC_PLANET_MAP §1.3, P1_CAMERA_INPUT §5): the wheel steps galaxy -> close-up -> planet map and back. Up at
     // the settled close-up opens the map; down with the map open only closes it (the camera does not see that notch).
     bool wheel_to_camera = true;
-    if (!story_controls_locked() && input_.wheel() < 0.0f && session_ui_.planet_map_open) {
+    if (!story_controls_locked() && controls_.world.wheel() < 0.0f && session_ui_.planet_map_open) {
         set_planet_map(false);
         wheel_to_camera = false;
-    } else if (!story_controls_locked() && input_.wheel() > 0.0f && !session_ui_.planet_map_open && gview_.camera().zoom_state() == 3) {
+    } else if (!story_controls_locked() && controls_.world.wheel() > 0.0f && !session_ui_.planet_map_open && gview_.camera().zoom_state() == 3) {
         set_planet_map(true);
         wheel_to_camera = false;  // #1526: opening the planet map consumes that wheel notch
     }
-    if ((!opt_.hidden || !opt_.smoke.empty()) && wheel_to_camera) gview_.camera().update(input_, ui_.bindings, dt_);
+    if ((!opt_.hidden || !opt_.smoke.empty()) && wheel_to_camera) gview_.camera().update(controls_.world, ui_.bindings, dt_);
     gview_.camera().step(dt_);
     session_ui_.transition.step(*this, *this);  // #1250
     const uint32_t planet_before_input = session_ui_.selected_planet;  // LOCK_PLANET_SELECTION restores it below
@@ -871,7 +871,7 @@ void App::galactic_input() {
     // legacy docs/re/P1_CAMERA_INPUT.md §5 wheel up: the hovered planet (or the planet of the hovered fleet) becomes the selected one,
     // then the camera zooms onto the selected planet (the planet panel opens with the zoom).
     if (gview_.camera().take_zoom_in_request() && !story_controls_locked()) {
-        if (const auto hov = ui::pick_spheres(items, ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y()))) {
+        if (const auto hov = ui::pick_spheres(items, ui::pixel_ray(ctx.view, controls_.world.mouse_x(), controls_.world.mouse_y()))) {
             const ui::PickSphere& s = items[*hov];
             if (s.kind == ui::PickKind::Planet) session_ui_.selected_planet = s.id;
             else if (const uint32_t at = gview_.fleet_planet_id(s.id); at != 0) session_ui_.selected_planet = at;
@@ -885,25 +885,25 @@ void App::galactic_input() {
     }
     // OI host (playtest "fleets can't move between planets") [port]: the click and drag routing is game::galactic_pick
     // (#926): the translator's per-click list, and the drag-to-move from an own fleet onto a revealed planet.
-    const ui::ButtonState& lb = input_.button(ui::Button::Left);
+    const ui::ButtonState& lb = controls_.world.button(ui::Button::Left);
     game::GalacticPickInput gp;
     gp.items = items;
-    gp.mouse = ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y());
+    gp.mouse = ui::pixel_ray(ctx.view, controls_.world.mouse_x(), controls_.world.mouse_y());
     gp.drag_from = ui::pixel_ray(ctx.view, lb.drag.x0, lb.drag.y0);
     gp.drag_to = ui::pixel_ray(ctx.view, lb.drag.x1, lb.drag.y1);
     gp.left = lb;
-    gp.right = input_.button(ui::Button::Right);
+    gp.right = controls_.world.button(ui::Button::Right);
     gp.local_player = ctx.local_player;
     gp.fleet_planet = [this](uint32_t fleet) { return gview_.fleet_planet_id(fleet); };
     gp.move_target = [this](uint32_t planet) { return session_->move_target_revealed(planet); };
     const game::GalacticPick pick = game::galactic_pick(gp);
     const std::vector<ui::PickSphere>& fleets_only = pick.fleets;
     ctx.galactic_items = pick.click_items;  // a span: `pick` outlives every use of ctx below
-    session_ui_.orders.update(input_, ui_.bindings, ctx);
+    session_ui_.orders.update(controls_.world, ui_.bindings, ctx);
     auto cmds = game::GalacticPanels::world_orders(session_ui_.orders, pick);
     // Planet selection (a left click on a planet; the fleet organiser opens for it) [port].
-    if (input_.button(ui::Button::Left).click) {
-        const auto hit = ui::pick_spheres(items, ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y()));
+    if (controls_.world.button(ui::Button::Left).click) {
+        const auto hit = ui::pick_spheres(items, ui::pixel_ray(ctx.view, controls_.world.mouse_x(), controls_.world.mouse_y()));
         if (hit && items[*hit].kind == ui::PickKind::Planet) session_ui_.selected_planet = items[*hit].id;
     }
     // A left click on nothing (legacy docs/re/P1_CAMERA_INPUT.md §5): besides Select{}, the planet selection clears while not zoomed in.
@@ -912,7 +912,7 @@ void App::galactic_input() {
     // #1001 (§1.3, 0x3e49f0; retail capture on #1000 item 3): with the planet map open, a left double click that reaches the
     // world (the black strip beside the shell; the map picture is a HUD component and takes it) closes the map and zooms out
     // to the galaxy.
-    if (clicked_nothing && session_ui_.planet_map_open && input_.button(ui::Button::Left).double_click && !story_controls_locked()) {
+    if (clicked_nothing && session_ui_.planet_map_open && controls_.world.button(ui::Button::Left).double_click && !story_controls_locked()) {
         set_planet_map(false);
         if (gview_.camera().zoomed()) gview_.camera().zoom_out();
     }
@@ -945,13 +945,13 @@ void App::galactic_input() {
                 cmds.push_back(std::move(e));
     }
     std::vector<ui::HotkeyEvent> hk;
-    hotkeys_.set_keys_swallowed(story_keys_swallowed());  // #1056: Lock_Controls eats the keys (0x44b3a0)
-    hotkeys_.update(input_, ui_.hotkeys, session_ui_.orders.selection(), now_s_, cmds, hk);
+    controls_.hotkeys.set_keys_swallowed(story_keys_swallowed());  // #1056: Lock_Controls eats the keys (0x44b3a0)
+    controls_.hotkeys.update(controls_.world, ui_.hotkeys, session_ui_.orders.selection(), now_s_, cmds, hk);
     std::vector<ui::HudAction> acts;
     {
         const size_t before = cmds.size();
         story_forced_clicks();  // FORCE_CLICK_GUI
-        ui_.galactic_hud.update_input(routed_, input_.shift(), input_.ctrl(), now_s_, cmds, &acts);
+        ui_.galactic_hud.update_input(controls_.routed, controls_.world.shift(), controls_.world.ctrl(), now_s_, cmds, &acts);
         const auto cue = session_ui_.panels.drag_cue(ui_.galactic_hud.drag().active, cmds.size() > before);
         if (cue == game::GalacticPanels::DragCue::Start) audio_.ui("GUI_Drag_Fleet");
         if (cue == game::GalacticPanels::DragCue::Drop) audio_.ui("GUI_Drop_Fleet");
@@ -960,13 +960,13 @@ void App::galactic_input() {
     // L1/S4 wave 1 / #1524: STORY_CLICK_GUI from non-forced player clicks on non-disabled HUD components.
     {
         std::vector<std::string_view> clicks;
-        ui::collect_story_gui_clicks(routed_.hud, ui_.components, ui_.galactic_hud.buttons(), clicks);
+        ui::collect_story_gui_clicks(controls_.routed.hud, ui_.components, ui_.galactic_hud.buttons(), clicks);
         for (std::string_view name : clicks) session_ui_.story_ui.click_gui(name);
     }
     // The galactic shell panels and the hero roster (FIXPASS_GALACTIC §2.2: a good slot's click focuses the hero's
     // planet, a double click zooms; hover gives Mouse_Over_SFX, the tooltip and the encyclopedia pop-up).
     for (ui::HudPanel* p : session_ui_.panels.all())
-        if (p->open()) p->update_input(routed_, input_.shift(), input_.ctrl(), now_s_, &acts, input_.wheel());
+        if (p->open()) p->update_input(controls_.routed, controls_.world.shift(), controls_.world.ctrl(), now_s_, &acts, controls_.world.wheel());
     for (const ui::HotkeyEvent& e : hk) {
         // FIXPASS_GALACTIC §4.2 (capture C2): the advisor key (Numpad -) opens the Droid Log, as the dome and "?" do.
         if (e.slot == ui::hk::kHolocron || e.slot == ui::hk::kDroidAdvisor) open_holocron(ui::InfoPage::DroidLog);
@@ -980,11 +980,11 @@ void App::galactic_input() {
 const ui::WorldPickTests* App::world_pick_tests() {
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     if (!tm) return nullptr;
-    if (pick_radii_.size() != data_.types.size()) pick_radii_ = game::mouse_sphere_radii(data_.types);
+    if (controls_.pick_radii.size() != data_.types.size()) controls_.pick_radii = game::mouse_sphere_radii(data_.types);
     const game::GameSession* gs = session_.get();
-    pick_tests_ = game::tactical_pick_tests(*tm, session_->battle(), pick_radii_,
+    session_ui_.battle.pick_tests = game::tactical_pick_tests(*tm, session_->battle(), controls_.pick_radii,
                                             [gs](objects::ObjectId id) { return gs->script_hidden(id); });  // q6 t19 §10.3
-    return &pick_tests_;
+    return &session_ui_.battle.pick_tests;
 }
 
 void App::focus_selection(bool frame_distance) {
@@ -1011,14 +1011,14 @@ void App::battle_input() {
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     if (!tm || !bview_.active()) return;
     const uint32_t w = targets_.width, h = targets_.height;
-    if (session_ui_.battle.focus_selection_requested) {
-        session_ui_.battle.focus_selection_requested = false;
+    if (cine().focus_selection_requested) {
+        cine().focus_selection_requested = false;
         if (!story_controls_locked()) focus_selection(true);
     }
     auto& observers = session_ui_.battle.observers;
     observers.update_follow(bview_.camera(), bview_.frame().objects, [this](auto type) { return bview_.type_radius(type); });
     bview_.camera().set_scroll_locked(session_ui_.presenter.scroll_locked() || session_ui_.presenter.controls_locked());  // the story's SCROLL_LOCK reward
-    if (!opt_.hidden || !opt_.smoke.empty()) bview_.camera().update(input_, ui_.bindings, dt_);
+    if (!opt_.hidden || !opt_.smoke.empty()) bview_.camera().update(controls_.world, ui_.bindings, dt_);
     if (!bview_.camera().following()) observers.clear_follow();
     bview_.camera().bound_look_at(static_cast<float>(w) / static_cast<float>(std::max(1u, h)));  // #297 (0x2d0df0)
     const ui::CameraParams cp = bview_.camera_params(w, h);
@@ -1060,13 +1060,13 @@ void App::battle_input() {
     // no drop point, no targeted pick, no selection / orders. The HUD, the camera and the keys are not blocked.
     const bool world_blocked = story_.linked().input_blocked();
     // Esc ends a reinforcement / bombing-run / beacon pick (the pause menu does not open then: app_frame.cpp).
-    if (input_.key_pressed(ui::vk::kEscape) && routed_.keys_to_world) cancel_picks();
+    if (controls_.world.key_pressed(ui::vk::kEscape) && controls_.routed.keys_to_world) cancel_picks();
     std::optional<sim::LiveBattleReadView> pick_view;
     const auto pick_ctx = targeting_context(pick_view);
     const game::TargetingInput pick_input{
-        ui::pixel_ray(ctx.view, input_.mouse_x(), input_.mouse_y()),
-        game::pick_click(input_.button(ui::Button::Left).click, input_.button(ui::Button::Right).click,
-                         input_.button(ui::Button::Right).in_double_press),
+        ui::pixel_ray(ctx.view, controls_.world.mouse_x(), controls_.world.mouse_y()),
+        game::pick_click(controls_.world.button(ui::Button::Left).click, controls_.world.button(ui::Button::Right).click,
+                         controls_.world.button(ui::Button::Right).in_double_press),
         ctx.ground_height, world_blocked};
     game::BattleInputQueries reads;
     auto& queries = reads.target;
@@ -1134,9 +1134,9 @@ void App::battle_input() {
     };
 #endif
     reads.reticle = [&] { return battle_reticle(ctx); };
-    const bool hud_press = routed_.owner[static_cast<size_t>(ui::Button::Left)] == ui::PointerTarget::Hud;
+    const bool hud_press = controls_.routed.owner[static_cast<size_t>(ui::Button::Left)] == ui::PointerTarget::Hud;
     auto& hud = session_ui_.battle.hud;
-    auto result = hud.input.route({input_, target_input_, ui_.bindings, ctx, pick_ctx, pick_input, hud_press},
+    auto result = hud.input.route({controls_.world, controls_.target, ui_.bindings, ctx, pick_ctx, pick_input, hud_press},
                                   reads, session_ui_.battle.targeting, session_ui_.orders);
     auto& cmds = result.commands;
     auto& voice = result.voice;
@@ -1144,16 +1144,16 @@ void App::battle_input() {
     take_targeting(pick_result);
     if (pick_result.dropped) ++hud_totals_.reinforce_drops;
     if (pick_result.beacon) {
-        observers.radar_events.add(radar_settings_, "Default_Beacon_Placement", pick_result.beacon->x, pick_result.beacon->y);
+        observers.radar_events.add(radar_.settings, "Default_Beacon_Placement", pick_result.beacon->x, pick_result.beacon->y);
         hud.placed_beacon(now_s_);
     }
     battle_overlays_.setup_tint(hud.input.dragged(), hud.input.valid(), hud_consts_, now_s_);
     if (result.sell) observers.sell(*result.sell);
     if (result.palette)
-        observers.palette(result.palette, {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())});
+        observers.palette(result.palette, {static_cast<float>(controls_.world.mouse_x()), static_cast<float>(controls_.world.mouse_y())});
     const bool preview = pick_view && session_ && session_->spec().fleet_groups && sb->fleet_groups_enabled();
     observers.preview(pick_ctx.view, *tm, local_player(), session_ui_.orders.selection(),
-                      preview ? session_ui_.orders.move_aim(input_, ctx) : std::nullopt);
+                      preview ? session_ui_.orders.move_aim(controls_.world, ctx) : std::nullopt);
     for (const auto& ack : result.acks) move_ack(ack);
     if (result.repair) {
         ++hud_totals_.reticle_orders;
@@ -1165,7 +1165,7 @@ void App::battle_input() {
         observers.flash(ref.ship, ref.index, now_s_);
         ++hud_totals_.reticle_orders;
     }
-    ui_.debug_hud_hit(true, input_.mouse_x(), input_.mouse_y());
+    ui_.debug_hud_hit(true, controls_.world.mouse_x(), controls_.world.mouse_y());
     std::vector<ui::HotkeyEvent> hk;
     {  // [port] fleet groups: the lock hotkey locks unless every fleet group of the selection is locked already
         const sim::CampaignBattles* cb = session_ ? session_->battles() : nullptr;
@@ -1178,10 +1178,10 @@ void App::battle_input() {
                     any = true;
                     all_locked = all_locked && g->locked;
                 }
-        hotkeys_.set_fleet_groups(on, any && all_locked);
+        controls_.hotkeys.set_fleet_groups(on, any && all_locked);
     }
-    hotkeys_.set_keys_swallowed(story_keys_swallowed());  // #1056: Lock_Controls eats the keys (0x44b3a0)
-    hotkeys_.update(input_, ui_.hotkeys, session_ui_.orders.selection(), now_s_, cmds, hk);
+    controls_.hotkeys.set_keys_swallowed(story_keys_swallowed());  // #1056: Lock_Controls eats the keys (0x44b3a0)
+    controls_.hotkeys.update(controls_.world, ui_.hotkeys, session_ui_.orders.selection(), now_s_, cmds, hk);
     // Camera hotkeys (P1): group / selection focus points from the battle snapshot; Centre / Home are the camera's own
     // (#47 t11: the box centre or origin, the home look-at saved at battle setup).
     const render::InterpolatedFrame& fr = bview_.frame();
@@ -1210,7 +1210,7 @@ void App::battle_input() {
         return centroid([&ids](const render::SnapshotObject& o) { return std::binary_search(ids.begin(), ids.end(), o.id); });
     };
     // #462 (docs/re/TACTICAL_HOTKEYS.md slot 76 [H]): no Overview while the battle cam runs.
-    if (cine_.cam.active()) {
+    if (cine().cam.active()) {
         std::erase_if(hk, [](const ui::HotkeyEvent& e) { return e.slot == ui::hk::kTacticalOverview; });
         // #66 (docs/re/FRAME_EFFECTS.md): while the cam runs the mode update leaves the overview with the cross-fade
         // (0x3bad20 / 0x4d9110 -> 0x2ce9c0(cam, 1) [H]).
@@ -1224,7 +1224,7 @@ void App::battle_input() {
         })) bview_.camera().set_look_at(*c);
     std::vector<ui::HudAction> acts;
     const game::BattleHudFrame hud_frame{
-        input_, routed_, ui_.hotkeys, hk, now_s_,
+        controls_.world, controls_.routed, ui_.hotkeys, hk, now_s_,
         [&] { tactical_hotkeys(hk, cmds, acts); },
         [this] { return !paused_ && !story_keys_swallowed(); },
         [this](const game::WingHotkeyTrigger& trigger) { select_wing(trigger.wing, trigger.add, trigger.centre_only); },
@@ -1262,10 +1262,10 @@ void App::battle_input() {
     session_ui_.story_ui.set_battle(tactical_story());
     if (session_ui_.story_ui.battle()) {
         std::vector<std::string_view> clicks;
-        ui::collect_story_gui_clicks(routed_.hud, ui_.components, ui_.tactical_hud.buttons(), clicks);
+        ui::collect_story_gui_clicks(controls_.routed.hud, ui_.components, ui_.tactical_hud.buttons(), clicks);
         for (std::string_view name : clicks) session_ui_.story_ui.click_gui(name);
     }
-    if (session_ui_.panels.heroes.open()) session_ui_.panels.heroes.update_input(routed_, input_.shift(), input_.ctrl(), now_s_, &acts);
+    if (session_ui_.panels.heroes.open()) session_ui_.panels.heroes.update_input(controls_.routed, controls_.world.shift(), controls_.world.ctrl(), now_s_, &acts);
     handle_hud_actions(acts);
     queue_default_autofire(cmds);  // IDC_ABILITIES_DEFAULT_TO_AUTOFIRE
     voice.resize(cmds.size(), 1);
@@ -1358,7 +1358,7 @@ void App::move_ack(const ui::MoveAck& a) {
         for (const uint32_t id : gone) session_ui_.battle.observers.radar_events.remove(id);
     }
     const std::string& radar = config.ack_radar[static_cast<size_t>(a.radar())];
-    if (!radar.empty()) session_ui_.battle.observers.radar_events.add(radar_settings_, radar, a.point.x, a.point.y);
+    if (!radar.empty()) session_ui_.battle.observers.radar_events.add(radar_.settings, radar, a.point.x, a.point.y);
 }
 
 ui::CameraTuning App::option_tuning(ui::CameraTuning t) const {
@@ -1381,17 +1381,16 @@ void App::apply_camera_tuning() {
     if (bview_.active()) bview_.camera().set_tuning(option_tuning(bview_.camera().tuning()));
 }
 void App::apply_tooltip_config() {
-    ency_cfg_.delay_tooltips = options_.gameplay.delay_tooltips;  // IDC_DELAY_TOOLTIPS -> Long_Encyclopedia_Delay
-    ency_.set_config(ency_cfg_);
+    info_ui_.config.delay_tooltips = options_.gameplay.delay_tooltips;  // IDC_DELAY_TOOLTIPS -> Long_Encyclopedia_Delay
+    session_ui_.set_tooltip_config(info_ui_.config);
     // The same GameConstants delays (Tooltip_Delay, ...) for the component tooltips of both HUDs and the shell panels.
-    ui_.galactic_hud.set_tooltip_config(ency_cfg_);
-    ui_.tactical_hud.set_tooltip_config(ency_cfg_);
-    for (ui::HudPanel* p : session_ui_.panels.all()) p->set_tooltip_config(ency_cfg_);
+    ui_.galactic_hud.set_tooltip_config(info_ui_.config);
+    ui_.tactical_hud.set_tooltip_config(info_ui_.config);
 }
 void App::run_pending_menu_action() {
     if (!pending_menu_) return;
     const ui::MenuAction a = *std::exchange(pending_menu_, std::nullopt);
-    if (a.kind == ui::MenuAction::Kind::LoadGame && !screens_.message_dialog().empty()) screens_.close(screens_.message_dialog());
+    if (a.kind == ui::MenuAction::Kind::LoadGame && !info_ui_.screens.message_dialog().empty()) info_ui_.screens.close(info_ui_.screens.message_dialog());
     pending_menu_now_ = true;
     handle_menu_actions({a});
     pending_menu_now_ = false;
@@ -1453,7 +1452,7 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
             }
             case K::ApplyCamera:  // [port: Gabriel] FOV settings + queue modifier
                 options_.accept_camera(a.camera);
-                router_.reset();
+                controls_.router.reset();
                 apply_camera_page();
                 save_game_options();  // ui1 t02
                 break;
@@ -1481,7 +1480,7 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
                     m.tag = "loading";
                     m.small = true;
                     m.caption = txt("TEXT_SAVELOAD_LOADING_MSG", U"Loading...");
-                    screens_.show_message(m);
+                    info_ui_.screens.show_message(m);
                     pending_menu_ = a;
                     break;
                 }

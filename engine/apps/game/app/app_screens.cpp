@@ -58,9 +58,8 @@ void App::sync_exclusive_fullscreen() {
 
 void App::on_focus_lost() {
     win_.set_cursor_locked(false);
-    router_.reset();
-    session_ui_.battle.space_focus_latch.reset();
-    session_ui_.battle.focus_selection_requested = false;
+    controls_.router.reset();
+    cine().lose_focus();
     if (bview_.active()) bview_.camera().clear_transient_state();
 }
 
@@ -121,10 +120,9 @@ void App::open_buy_units(const SessionSpec& spec) {
         if (!start_session(spec)) open_main_menu();
         return;
     }
-    pending_skirmish_ = spec;
-    bought_.clear();
-    buy_ = {};
-    buy_.credits = opt_.smoke == "skirmish" ? 20000 : 10000;  // [smoke] room for a fleet larger than the space unit cap
+    auto& purchase = info_ui_.purchase;
+    purchase = SkirmishPurchase{spec};
+    purchase.list.credits = opt_.smoke == "skirmish" ? 20000 : 10000;  // [smoke] room for a fleet larger than the space unit cap
     const bool land = skirmish_map_is_land(spec.skirmish_map);
     const uint32_t fac = data_.rules.find_faction(spec.skirmish.human_faction);
     game::SkirmishBuyOptions bo;
@@ -142,49 +140,50 @@ void App::open_buy_units(const SessionSpec& spec) {
         e.name = type_label(data_, ui_.text, t);
         e.cost = ti.build_cost;
         e.icon = type_icon(t);
-        buy_.units.push_back(std::move(e));
+        purchase.list.units.push_back(std::move(e));
     }
-    std::printf("skirmish buy list: %zu rows (%s, %s)%s\n", buy_.units.size(), spec.skirmish.human_faction.c_str(), land ? "land" : "space",
+    std::printf("skirmish buy list: %zu rows (%s, %s)%s\n", purchase.list.units.size(), spec.skirmish.human_faction.c_str(), land ? "land" : "space",
                 bo.multiplayer_list_only ? " [mod: Tactical_Buildable_Objects_Multiplayer types only]" : "");
-    if (!info_.show_buy_units(buy_)) {  // no dialog in the script: start with the defaults
+    if (!info_ui_.dialogs.show_buy_units(purchase.list)) {  // no dialog in the script: start with the defaults
         if (!start_session(spec)) open_main_menu();
     }
 }
 
 void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
+    auto& purchase = info_ui_.purchase;
     using K = ui::ScreenAction::Kind;
     for (const ui::ScreenAction& a : acts) {
         switch (a.kind) {
             case K::BuyUnit:
             case K::SellUnit:
-                for (ui::BuyUnitEntry& u : buy_.units)
+                for (ui::BuyUnitEntry& u : purchase.list.units)
                     if (u.type == a.map) {
-                        if (a.kind == K::BuyUnit && game::skirmish_buy_allowed(data_.rules, data_.types, u.type_index, u.owned, buy_.credits)) {
-                            buy_.credits -= u.cost;
+                        if (a.kind == K::BuyUnit && game::skirmish_buy_allowed(data_.rules, data_.types, u.type_index, u.owned, purchase.list.credits)) {
+                            purchase.list.credits -= u.cost;
                             ++u.owned;
-                            ++bought_[u.type];
+                            ++purchase.bought[u.type];
                         } else if (a.kind == K::SellUnit && u.owned > 0) {
-                            buy_.credits += u.cost;
+                            purchase.list.credits += u.cost;
                             --u.owned;
-                            if (--bought_[u.type] == 0) bought_.erase(u.type);
+                            if (--purchase.bought[u.type] == 0) purchase.bought.erase(u.type);
                         }
                     }
-                for (ui::BuyUnitEntry& u : buy_.units) u.can_buy = game::skirmish_buy_allowed(data_.rules, data_.types, u.type_index, u.owned, buy_.credits);
-                info_.set_buy_units(buy_);
+                for (ui::BuyUnitEntry& u : purchase.list.units) u.can_buy = game::skirmish_buy_allowed(data_.rules, data_.types, u.type_index, u.owned, purchase.list.credits);
+                info_ui_.dialogs.set_buy_units(purchase.list);
                 break;
             case K::SellAllUnits:
-                for (ui::BuyUnitEntry& u : buy_.units) {
-                    buy_.credits += static_cast<int64_t>(u.cost) * u.owned;
+                for (ui::BuyUnitEntry& u : purchase.list.units) {
+                    purchase.list.credits += static_cast<int64_t>(u.cost) * u.owned;
                     u.owned = 0;
                     u.can_buy = true;
                 }
-                bought_.clear();
-                info_.set_buy_units(buy_);
+                purchase.bought.clear();
+                info_ui_.dialogs.set_buy_units(purchase.list);
                 break;
             case K::BuyUnitsDone: {
-                SessionSpec s = pending_skirmish_;
+                SessionSpec s = purchase.spec;
                 std::vector<std::string> units;
-                for (const auto& [type, n] : bought_)
+                for (const auto& [type, n] : purchase.bought)
                     for (uint32_t k = 0; k < n; ++k) units.push_back(type);
                 const bool land = skirmish_map_is_land(s.skirmish_map);
                 if (!units.empty()) (land ? s.skirmish.ground_human : s.skirmish.units_human) = units;
@@ -226,7 +225,7 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
                 m.tag = "tutorial_quit";
                 m.caption = txt("TEXT_QUIT_SURE", U"Quit Current Game?");
                 m.buttons = {txt("TEXT_YES", U"Yes"), txt("TEXT_NO", U"No")};
-                screens_.show_message(m);
+                info_ui_.screens.show_message(m);
                 break;
             }
             case K::BattleEndContinue:
@@ -279,7 +278,7 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
                 session_ui_.presenter.set_advisor_all(a.button == 1);
                 break;
             case K::StorySummaryFilter:
-                summary_completed_ = a.button == 1;
+                session_ui_.summary_completed = a.button == 1;
                 session_ui_.summary_entry = 0;    // the tab's first row
                 open_story_summary();  // refill
                 break;
@@ -360,7 +359,7 @@ void App::show_battle_end(bool dialog) {
     if (!dialog) return;  // a linked battle's skip - the story and score bookkeeping above, no screen, no music
     // the dialog's music call (modes 9 / 10; no change when the declare already set that mode).
     audio_.battle_end(info.victory, winner);
-    session_ui_.transition.summary(screens_.show_battle_end(info), false);
+    session_ui_.transition.summary(info_ui_.screens.show_battle_end(info), false);
 }
 
 // GALACTIC_DIALOGS §3.1 step 2: IDD_BATTLE_END_DIALOG after the local player's auto-resolve (pauses: ticks wait for
@@ -419,7 +418,7 @@ void App::show_auto_resolve_end(const galactic::ConflictLogEntry& e) {
         if (f < g->rules().factions.size()) winner = g->rules().factions[f].name;
     }
     audio_.battle_end(info.victory, winner);
-    session_ui_.transition.summary(screens_.show_battle_end(info), true);
+    session_ui_.transition.summary(info_ui_.screens.show_battle_end(info), true);
     if (session_ui_.transition.end_open()) ++auto_results_;
     const bool attacker = e.attacker == me;
     std::printf("auto-resolve end: %s at %s, time 00:00:00, salvage %lld, units lost yours %u ($%lld) / enemy %u ($%lld), "
@@ -495,7 +494,7 @@ void App::save_message(std::u32string caption, const std::string& detail) {
         rest.erase(0, std::min(rest.size(), cut + (cut < rest.size() && rest[cut] == ' ' ? 1u : 0u)));
     }
     m.buttons = {txt("TEXT_BUTTON_OK", U"Okay")};  // retail's English
-    screens_.show_message(m);
+    info_ui_.screens.show_message(m);
 }
 
 // [port-text: retail's English for TEXT_SAVE_FAILED, its stand-in (the key is on the lines that use it)]
@@ -547,7 +546,7 @@ bool App::load_save_file(const std::string& path, const commands::CommandRecordi
         }
         m.lines.push_back(port_text(U"Continuing an outdated save on a newer mod version is not supported."));
         m.buttons = {port_text(U"Load anyway"), txt("TEXT_BUTTON_CANCEL", U"Cancel")};
-        screens_.show_message(m);
+        info_ui_.screens.show_message(m);
         return false;
     }
     if (!s) {
@@ -706,7 +705,7 @@ void App::add_holocron_chapter(const StoryDialogMeta& meta, size_t lines) {
                 meta.popup ? ", popup" : "", meta.sfx ? ", sfx" : "");
     if (meta.popup) {
         session_ui_.summary_auto_open.disarm();
-        summary_completed_ = false;
+        session_ui_.summary_completed = false;
         session_ui_.summary_entry = meta.holocron_id;
         open_story_summary();
         return;
@@ -746,25 +745,27 @@ ui::RadarFieldPaint App::radar_world_box() const {
 void App::build_radar_terrain() {
     const auto b = sim::live_battle_view(battle());
     if (!b) return;
-    session_ui_.battle.radar_terrain_built = true;
-    session_ui_.battle.radar_terrain.clear();
+    auto& radar = session_ui_.battle.radar;
+    radar.terrain_built = true;
+    radar.terrain.clear();
     const std::string_view biome = ui::radar_biome(b->terrain_type());
     if (bview_.space() || b->is_space() || biome.empty()) return;
     const ui::RadarFieldPaint box = radar_world_box();
     std::array<float, 4> camera_box{};  // #320: the land camera box = the playable box
     const sim::TacticalMode* tm = session_->host().modes().top_tactical();
     if (tm) camera_box = {tm->bounds().min.x, tm->bounds().min.y, tm->bounds().max.x, tm->bounds().max.y};
-    session_ui_.battle.radar_terrain = radar_land_terrain(b->map(), b->passability(), radar_settings_.palette(biome), kRadarTerrainSize, box.min_x,
+    radar.terrain = radar_land_terrain(b->map(), b->passability(), radar_.settings.palette(biome), RadarDisplay::terrain_size, box.min_x,
                                         box.min_y, box.max_x, box.max_y, tm ? &camera_box : nullptr);
 }
 
 void App::update_radar() {
     const render::FogRenderer& fog = bview_.fog();
     if (!bview_.active()) return;
+    auto& radar = session_ui_.battle.radar;
     // Space asteroid fields (RadarMap.xml Space_Asteroid_Field_Color): the battle's SpaceFieldIndex, read once per battle.
-    if (!session_ui_.battle.radar_fields_built) {
+    if (!radar.fields_built) {
         if (const sim::TacticalBattle* b = battle()) {
-            session_ui_.battle.radar_fields_built = true;
+            radar.fields_built = true;
             if (bview_.space()) {
                 // #1069: each field object's ellipse from its drawn model box (half extents, without Scale_Factor: 0x362580
                 // copies the ModelClass box as is [H]) at its position.
@@ -782,15 +783,12 @@ void App::update_radar() {
                     hy = e.y;
                     return hx > 0.0f && hy > 0.0f;
                 };
-                session_ui_.battle.radar_fields = radar_asteroid_fields(sim::LiveBattleReadView(*b).space_fields(), box);
+                radar.fields = radar_asteroid_fields(sim::LiveBattleReadView(*b).space_fields(), box);
             }
-            session_ui_.battle.radar_fields_dirty = !session_ui_.battle.radar_fields.empty();
+            radar.fields_dirty = !radar.fields.empty();
         }
     }
-    const bool fog_new = !fog.processed().empty() && fog.stats().uploads != session_ui_.battle.radar_fog_uploads;
-    if (!fog_new && !session_ui_.battle.radar_fields_dirty) return;
-    session_ui_.battle.radar_fog_uploads = fog.stats().uploads;
-    session_ui_.battle.radar_fields_dirty = false;
+    if (!radar.take_update(!fog.processed().empty(), fog.stats().uploads)) return;
     uint32_t w = 0, h = 0;
     std::span<const uint8_t> vis;
     if (!fog.processed().empty()) {
@@ -800,9 +798,6 @@ void App::update_radar() {
         vis = fog.processed();  // the FowGrid order (row 0 = max y), which RadarImage::build takes as is (#1143)
     }
     ui::RadarFieldPaint paint = radar_world_box();  // the radar's world box (build_tactical_hud's map_min / max)
-    paint.fields = session_ui_.battle.radar_fields;
-    paint.fill = radar_settings_.space_asteroid;
-    paint.border = radar_settings_.space_asteroid_border;
     if (!bview_.space() && w > 0 && h > 0) {  // #320: land fog covers the playable box, inside the square radar rect
         const terrain::FowGridDesc& fd = fog.grid().desc();
         paint.fog_box = true;
@@ -811,10 +806,10 @@ void App::update_radar() {
         paint.fog_max_x = fd.x1;
         paint.fog_max_y = fd.y1;
     }
-    if (!session_ui_.battle.radar_terrain_built) build_radar_terrain();  // normally built by begin_battle
-    const uint32_t ts = session_ui_.battle.radar_terrain.empty() ? 0u : kRadarTerrainSize;
-    radar_.build(kRadarTerrainSize, session_ui_.battle.radar_terrain, ts, ts, vis, w, h, bview_.space() ? radar_settings_.space_fow : radar_settings_.land_fow, paint);
-    if (!radar_.empty()) gpu_.hud.set_dynamic_page(ui::kHudPageRadar, radar_.width(), radar_.height(), radar_.rgba(), radar_.generation());
+    if (!radar.terrain_built) build_radar_terrain();  // normally built by begin_battle
+    radar_.paint(radar, paint, vis, w, h, bview_.space());
+    if (const auto* image = radar_.picture(radar))
+        gpu_.hud.set_dynamic_page(ui::kHudPageRadar, image->width(), image->height(), image->rgba(), image->generation());
 }
 
 // ---- information screens fed from the sim (game_info.hpp) ----
@@ -825,7 +820,7 @@ void App::update_radar() {
 void App::galactic_screens() {
     const galactic::GalacticSim* g = galaxy();
     if (!g) return;
-    holo_.sample(*g);
+    session_ui_.holocron.sample(*g);
     std::vector<StoryMovie> movies;
     std::vector<StoryDialogMeta> meta;
     sync_story_scripts(*session_, data_, session_ui_.story_scripts, session_ui_.story_loads);  // GALACTIC_DIALOGS §2.8: scripts load with their plots
@@ -848,7 +843,7 @@ void App::galactic_screens() {
         // ui ask 11: the talking head (MOVIE looped / MOVIE_ONCE) plays in the dialog's portrait: a GUI image page named
         // after the movie, filled with the movie's frames (StoryDialogInfo::image = that name).
         if (!movies.empty() && i.image.empty()) i.image = movies.front().name;
-        if (info_.show_story(i)) {
+        if (info_ui_.dialogs.show_story(i)) {
             ++story_dialogs_;
             offer = true;
         }
@@ -869,7 +864,7 @@ void App::galactic_screens() {
     // The open story dialog's script clock (wall time, presentation only): lines appear at their WAITs, SFX / DIALOG cues
     // play once.
     std::vector<ui::StoryDialogCue> cues;
-    info_.update_story(now_s_, &cues);
+    info_ui_.dialogs.update_story(now_s_, &cues);
     for (const ui::StoryDialogCue& c : cues) {
         if (c.kind == ui::StoryDialogCue::Kind::Speech) audio_.speech(c.event);
         else audio_.ui(c.event);
@@ -888,7 +883,7 @@ void App::galactic_screens() {
     const bool summary_blocked =
         session_ui_.story_summary_open || story_controls_locked() || ui_.gui.find(ui::dlg::kStory) != nullptr || session_ui_.transition.choosing();
     if (session_ui_.summary_auto_open.step(session_->host().frame(), !session_ui_.holocron_chapters.empty(), summary_blocked)) {
-        summary_completed_ = false;
+        session_ui_.summary_completed = false;
         session_ui_.summary_entry = 0;  // the newest row
         open_story_summary();
         std::printf("holocron: opened at campaign start\n");
@@ -918,8 +913,8 @@ void App::galactic_screens() {
 bool App::end_screen_clear() const {
     // [port] the hint text and the encyclopedia pop-up are tested themselves too, so the hold is the same when the Light_Loop
     // movie cannot open (no FFmpeg Bink decoder): in retail they hold the end screen only through that movie.
-    return screens_.message_dialog().empty() && !full_movie_.playing() && !advisor_movie_.playing() &&
-           !session_ui_.presenter.hint_up(now_s_) && ency_.stage() != ui::EncyclopediaPanel::Stage::Shown;
+    return info_ui_.screens.message_dialog().empty() && !full_movie_.playing() && !advisor_movie_.playing() &&
+           !session_ui_.presenter.hint_up(now_s_) && encyclopedia().stage() != ui::EncyclopediaPanel::Stage::Shown;
 }
 
 // a planet owner's name in the changed-hands line (the faction's Text_ID); [port] no player: "Neutral".
@@ -960,7 +955,7 @@ void App::show_campaign_end(bool victory) {
         if (fi < g->rules().factions.size()) {
             const galactic::FactionRules& fr = g->rules().factions[fi];
             const game::GameOverArt art = game::game_over_art(
-                victory, game::game_over_pick_land(cine_.rng.range(0, 1)),
+                victory, game::game_over_pick_land(camera_.rng.range(0, 1)),
                 fr.xml_text("Victory_Text"),       // ledger: consumes Faction.Victory_Text
                 fr.xml_text("Defeat_Text"),        // ledger: consumes Faction.Defeat_Text
                 fr.xml_text("Land_Win_Image"),     // ledger: consumes Faction.Land_Win_Image
@@ -974,7 +969,7 @@ void App::show_campaign_end(bool victory) {
             if (!art.image.empty()) score.image = std::string(art.image);
         }
     }
-    if (!screens_.show_campaign_score(score)) ctl_.notes.push_back("campaign score dialog missing");
+    if (!info_ui_.screens.show_campaign_score(score)) ctl_.notes.push_back("campaign score dialog missing");
     {  // Music_Event_Strategic_Win / _Lose (mode 16); a lost campaign names the winner as the enemy faction, as
        // the battle end does (the _Vs_Faction row first).
         std::string winner;
@@ -1018,13 +1013,13 @@ void App::next_end_movie() {
 void App::open_holocron(ui::InfoPage page) {
     const galactic::GalacticSim* g = galaxy();
     if (!g) return;
-    ui::DroidLogInfo dl = holo_.droid_log(*session_, data_, ui_.text, session_ui_.droid_rows, session_ui_.droid_row_colors);
+    ui::DroidLogInfo dl = session_ui_.holocron.droid_log(*session_, data_, ui_.text, session_ui_.droid_rows, session_ui_.droid_row_colors);
     dl.hints = session_ui_.presenter.any_advisor();  // HUD_GAPS §10.2: checked when any mode's advisor hints are on
-    info_.set_droid_log(std::move(dl));
-    info_.set_data_chart(holo_.chart(*g, data_, ui_.text));
-    info_.set_tech_tree(holo_.tech_tree(*g, data_, ui_.hud_types, local_player(), false));
-    info_.set_summary(holo_.summary(*g, data_, ui_.text, ui_.hud_types, local_player()));
-    if (!info_.show_info(page)) ctl_.notes.push_back("holocron page missing");
+    info_ui_.dialogs.set_droid_log(std::move(dl));
+    info_ui_.dialogs.set_data_chart(session_ui_.holocron.chart(*g, data_, ui_.text));
+    info_ui_.dialogs.set_tech_tree(session_ui_.holocron.tech_tree(*g, data_, ui_.hud_types, local_player(), false));
+    info_ui_.dialogs.set_summary(session_ui_.holocron.summary(*g, data_, ui_.text, ui_.hud_types, local_player()));
+    if (!info_ui_.dialogs.show_info(page)) ctl_.notes.push_back("holocron page missing");
 }
 
 // GALACTIC_DIALOGS §2.2 / §2.8: IDD_STORY_SUMMARY_DIALOG from the sim's holocron list (holocron_summary): the tab's
@@ -1034,7 +1029,7 @@ void App::open_holocron(ui::InfoPage page) {
 void App::open_story_summary() {
     if (!session_) return;
     sync_story_scripts(*session_, data_, session_ui_.story_scripts, session_ui_.story_loads);
-    HolocronSummaryView v = holocron_summary(*session_, session_ui_.story_scripts, ui_.text, summary_completed_, session_ui_.summary_entry);
+    HolocronSummaryView v = holocron_summary(*session_, session_ui_.story_scripts, ui_.text, session_ui_.summary_completed, session_ui_.summary_entry);
     {  // the running campaign's Show_Completed_Tab
         const data::CampaignDef* c = data_.db.find_campaign(session_->spec().campaign);
         v.info.show_completed_tab = completed_tab_shown(c ? c->raw_value("Show_Completed_Tab") : std::string_view(), c != nullptr);  // ledger: consumes Campaign.Show_Completed_Tab
@@ -1046,7 +1041,7 @@ void App::open_story_summary() {
     if (v.selected_index != SIZE_MAX)
         if (sim::StorySession* story = session_->host().story()) story->mark_holocron_read(v.selected_index);
 #endif
-    if (!info_.show_story_summary(v.info)) {
+    if (!info_ui_.dialogs.show_story_summary(v.info)) {
         ctl_.notes.push_back("story summary dialog missing");
         return;
     }
@@ -1096,7 +1091,7 @@ void App::build_closeup_planet_popup(ui::HudDrawList& dl, const ui::HudCanvas& c
     if (t == objects::kNone || t >= data_.types.size()) return;
     ui::EncyclopediaEntry e = encyclopedia_entry(data_, ui_.text, ui_.hud_types, t);
     planet_popup_state(*g, pi, e);
-    if (ency_.build_pinned(dl, canvas, e, *at, ui_.faction_alt()).x > 0.0f) ++ency_shown_;
+    if (encyclopedia().build_pinned(dl, canvas, e, *at, ui_.faction_alt()).x > 0.0f) ++info_ui_.encyclopedia_shown;
 }
 
 // #1030 (0x2e2910 -> 0x2eb890 / 0x2ec0b0 [H]):
@@ -1221,10 +1216,10 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     auto& panels = session_ui_.panels;
     if (ui_.gui.has_focus()) {
         panels.tooltip_fleet = 0;
-        ency_.update(-1, 0, now_s_);
+        popup().hover(-1, {}, now_s_);
         return;
     }
-    const int32_t mx = input_.mouse_x(), my = input_.mouse_y();
+    const int32_t mx = controls_.world.mouse_x(), my = controls_.world.mouse_y();
     uint32_t object = 0;
     objects::TypeIndex type = objects::kNone;
     int32_t price = -1;  // #1137: a hovered build pad's price
@@ -1237,7 +1232,7 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
         stack_fleet = ui_.galactic_hud.stack_under(static_cast<float>(mx), static_cast<float>(my), stack_land);
         const auto fhit = ui::pick_spheres(items, ui::pixel_ray(v, mx, my));
         // #471 (0x2f1130 [H]): a fleet object on the map has a tooltip (and fleet_tooltip) only when it is the local player's.
-        if (stack_fleet == 0 && routed_.hover_component < 0 && fhit && items[*fhit].kind == ui::PickKind::Fleet && own_fleet(items[*fhit].id))
+        if (stack_fleet == 0 && controls_.routed.hover_component < 0 && fhit && items[*fhit].kind == ui::PickKind::Fleet && own_fleet(items[*fhit].id))
             stack_fleet = items[*fhit].id;
         // #1030 (0x2e2910 [H]): no planet hover pop-up in the planet close-up (the pinned one shows instead).
         if (const auto hit = fhit; hit && items[*hit].kind == ui::PickKind::Planet && !gview_.camera().zoomed()) {
@@ -1246,7 +1241,7 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
                 if (static_cast<uint32_t>(p.id) == object) type = p.type;
         }
         // #1030 (0x2f0af0 [H]): a planet's map weather icon has the weather's own pop-up.
-        if (const uint32_t wp = routed_.hover_component < 0 ? ui_.galactic_hud.weather_under(static_cast<float>(mx), static_cast<float>(my)) : 0u;
+        if (const uint32_t wp = controls_.routed.hover_component < 0 ? ui_.galactic_hud.weather_under(static_cast<float>(mx), static_cast<float>(my)) : 0u;
             wp != 0 && stack_fleet == 0) {
             object = kEncyWeatherKey | wp;
             type = objects::kNone;
@@ -1254,7 +1249,7 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
                 if (static_cast<uint32_t>(p.id) == wp) type = p.type;
         }
         // #724 (0x2e0c20 [H]): a planet's status-row corruption icon has its own pop-up.
-        if (const uint32_t cp = routed_.hover_component < 0 ? ui_.galactic_hud.corruption_under(static_cast<float>(mx), static_cast<float>(my)) : 0u;
+        if (const uint32_t cp = controls_.routed.hover_component < 0 ? ui_.galactic_hud.corruption_under(static_cast<float>(mx), static_cast<float>(my)) : 0u;
             cp != 0 && stack_fleet == 0) {
             object = kEncyCorruptIconKey | cp;
             type = objects::kNone;
@@ -1269,7 +1264,7 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
                 type = u.type;
             }
     }
-    if (routed_.hover_component >= 0) object = 0;  // over the HUD: no world pop-up
+    if (controls_.routed.hover_component >= 0) object = 0;  // over the HUD: no world pop-up
     // ui1 t03 / #471 (docs/re/SCORE_TOOLTIPS_GAME_OPTIONS.md "t13"): a fleet stack shows the fleet summary and fires the
     // story trigger fleet_tooltip, a land-forces stack the land summary and land_tooltip (once per hovered stack). The
     // pop-up's subject is the stack key (fleet_summary_entry): the fleet's id, or kEncyLandKey | the planet's id.
@@ -1298,10 +1293,10 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     }
     // ui4 t07 (HUD_GAPS §2.2): a hovered build pad or queue hologram shows its type's pop-up (keyed kEncyTypeKey | type: it
     // has no object), an organiser / land-forces unit pad its unit's.
-    if (component < 0 && screen() == Screen::Galactic && routed_.hover_component >= 0) {
+    if (component < 0 && screen() == Screen::Galactic && controls_.routed.hover_component >= 0) {
         constexpr uint32_t kEncyTypeKey = 0xE0000000u;  // [port] above every object id the sim hands out
         ui::GalacticHud::PadSubject ps;
-        if (ui_.galactic_hud.pad_subject(routed_.hover_component, ps)) {
+        if (ui_.galactic_hud.pad_subject(controls_.routed.hover_component, ps)) {
             objects::TypeIndex t = objects::kNone;
             if (ps.object != 0) {
                 if (const galactic::GalacticSim* g = galaxy()) {
@@ -1312,59 +1307,41 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
                 t = static_cast<objects::TypeIndex>(ps.type);
             }
             if (t != objects::kNone && t < data_.types.size()) {
-                component = routed_.hover_component;
+                component = controls_.routed.hover_component;
                 object = ps.object != 0 ? ps.object : (kEncyTypeKey | static_cast<uint32_t>(t));
                 type = t;
                 price = ps.price;
             }
         }
     }
-    ency_.update(component, object, now_s_);  // every frame: the countdown / fade run on the panel
-    // Remember the hovered object's type so the pop-up of shown_object() still draws while it fades out; keep only the
-    // shown and the hovered subjects.
-    if (object != 0) {
-        bool known = false;
-        for (EncySubject& s : ency_types_)
-            if (s.id == object) {
-                s.type = type;
-                s.price = price;
-                known = true;
-            }
-        if (!known) ency_types_.push_back({object, type, price});
-    }
-    const uint32_t shown = ency_.shown_object();
-    std::erase_if(ency_types_, [&](const EncySubject& s) { return s.id != shown && s.id != object; });
-    if (shown == 0 || ency_.stage() == ui::EncyclopediaPanel::Stage::Hidden) return;
+    const auto subject = popup().hover(component, {object, type, price}, now_s_);
+    const uint32_t shown = subject.id;
+    if (shown == 0) return;
     const ui::HudLayout& layout = screen() == Screen::Battle ? ui_.tactical_hud.layout() : ui_.galactic_hud.layout();
     {  // #727 (0x9db00 [H]): the Droid Log and tech tree dialogs move the pop-up by Droid_Encyclopedia_Offset.
-        const std::string page = info_.info_dialog();
-        ency_.set_holocron_open(page == ui::dlg::kDroidLog || page.starts_with("IDD_TECH_TREE"));
+        const std::string page = info_ui_.dialogs.info_dialog();
+        popup().panel.set_holocron_open(page == ui::dlg::kDroidLog || page.starts_with("IDD_TECH_TREE"));
     }
     const bool weather = screen() == Screen::Galactic && (shown & 0xF0000000u) == kEncyWeatherKey;
     if (screen() == Screen::Galactic && (shown & 0xF0000000u) == kEncyCorruptIconKey) {
         if (const std::optional<ui::EncyclopediaEntry> ce = corruption_icon_entry(shown & 0x0FFFFFFFu))
-            if (ency_.build(dl, canvas, *ce, layout, ui_.faction_alt()).x > 0.0f) ++ency_shown_;
+            if (encyclopedia().build(dl, canvas, *ce, layout, ui_.faction_alt()).x > 0.0f) ++info_ui_.encyclopedia_shown;
         return;
     }
     if ((shown & 0xF0000000u) == kEncyCorruptKey) {
         const size_t i = shown & 0x0FFFFFFFu;
         if (i < panels.corrupt_tips.size() && !panels.corrupt_tips[i].header.empty() &&
-            ency_.build(dl, canvas, panels.corrupt_tips[i], layout, ui_.faction_alt()).x > 0.0f)
-            ++ency_shown_;
+            encyclopedia().build(dl, canvas, panels.corrupt_tips[i], layout, ui_.faction_alt()).x > 0.0f)
+            ++info_ui_.encyclopedia_shown;
         return;
     }
     if (std::optional<ui::EncyclopediaEntry> fleet = screen() == Screen::Galactic && !weather ? fleet_summary_entry(shown) : std::nullopt) {
         if (!summary || object != shown) return;  // a previous stack can still be in the encyclopedia's hold interval
-        if (ency_.build(dl, canvas, *fleet, layout, ui_.faction_alt()).x > 0.0f) ++ency_shown_;
+        if (encyclopedia().build(dl, canvas, *fleet, layout, ui_.faction_alt()).x > 0.0f) ++info_ui_.encyclopedia_shown;
         return;
     }
-    objects::TypeIndex shown_type = objects::kNone;
-    int32_t shown_price = -1;
-    for (const EncySubject& s : ency_types_)
-        if (s.id == shown) {
-            shown_type = s.type;
-            shown_price = s.price;
-        }
+    const auto shown_type = subject.type;
+    const int32_t shown_price = subject.price;
     if (shown_type == objects::kNone) return;
     const bool skirmish_battle = screen() == Screen::Battle && session_ && session_->spec().kind == SessionKind::Skirmish;  // mcx4 t14
     ui::EncyclopediaEntry e = weather ? weather_entry(data_, ui_.text, shown_type)
@@ -1379,7 +1356,7 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
                 planet_popup_state(*g, pi, e);
             }
     // HUD_GAPS §2.2: anchored at the hint bone of the HUD on screen (not the cursor).
-    if (ency_.build(dl, canvas, e, layout, ui_.faction_alt()).x > 0.0f) ++ency_shown_;
+    if (encyclopedia().build(dl, canvas, e, layout, ui_.faction_alt()).x > 0.0f) ++info_ui_.encyclopedia_shown;
 }
 
 const galactic::FleetState* App::find_fleet(uint32_t fleet_id) const {
@@ -1480,7 +1457,7 @@ void App::fill_cursor_hover(ui::CursorContext& c) {
     if (!tm || !tb) return;
     const uint32_t w = targets_.width, h = targets_.height;
     const ui::View v = ui::make_view(bview_.camera_params(w, h), w, h);
-    const tactical::Ray ray = ui::pixel_ray(v, input_.mouse_x(), input_.mouse_y());
+    const tactical::Ray ray = ui::pixel_ray(v, controls_.world.mouse_x(), controls_.world.mouse_y());
     tactical::QueryContext qc;
     const auto hit = ui::pick_world(tm->trees().all(), v, ray, tactical::kSkipDead, qc, world_pick_tests());
     const sim::LiveBattleReadView rv(*tb);  // #811
@@ -1551,16 +1528,16 @@ void App::update_cursor(ui::HudDrawList& dl) {
         set_os_cursor_hidden(true);
         return;
     }
-    set_os_cursor_hidden(cursor_ok_ && !opt_.hidden);
-    if (!cursor_ok_) return;
+    set_os_cursor_hidden(controls_.cursor_ok && !opt_.hidden);
+    if (!controls_.cursor_ok) return;
     ui::CursorContext c;
     c.movie = screen() == Screen::Movie;
     c.busy = screen() == Screen::SessionLoad;
-    c.over_ui = routed_.hover_component >= 0 || ui_.gui.hit(input_.mouse_x(), input_.mouse_y());
+    c.over_ui = controls_.routed.hover_component >= 0 || ui_.gui.hit(controls_.world.mouse_x(), controls_.world.mouse_y());
     // #477 (0x2f5fee): POINTER_TACTICAL_SELL over the tactical_sell button.
-    c.over_sell = screen() == Screen::Battle && routed_.hover_component >= 0 &&
-                  routed_.hover_component == ui_.tactical_hud.sell_component();
-    c.drag_selecting = input_.button(ui::Button::Left).dragging && screen() == Screen::Battle && !session_ui_.battle.hud.input.dragged();  // #1291
+    c.over_sell = screen() == Screen::Battle && controls_.routed.hover_component >= 0 &&
+                  controls_.routed.hover_component == ui_.tactical_hud.sell_component();
+    c.drag_selecting = controls_.world.button(ui::Button::Left).dragging && screen() == Screen::Battle && !session_ui_.battle.hud.input.dragged();  // #1291
     c.selection = !session_ui_.orders.selection().empty();
     if (screen() == Screen::Galactic) {
         c.scrolling = gview_.camera().dragging();  // POINTER_MAP_SCROLLING_MODE while the map is dragged
@@ -1590,7 +1567,7 @@ void App::update_cursor(ui::HudDrawList& dl) {
                 if (targeting.target_kind() == ui::TargetKind::Object) {
                     const ui::View v = ui::make_view(bview_.camera_params(targets_.width, targets_.height), targets_.width, targets_.height);
                     tactical::QueryContext qc;
-                    const auto hit = ui::pick_world(tm->trees().all(), v, ui::pixel_ray(v, input_.mouse_x(), input_.mouse_y()),
+                    const auto hit = ui::pick_world(tm->trees().all(), v, ui::pixel_ray(v, controls_.world.mouse_x(), controls_.world.mouse_y()),
                                                     tactical::kSkipDead, qc, world_pick_tests());
                     c.target_valid = hit.has_value();  // no object under the cursor: the pick keeps waiting
                     hit_friendly = hit && !tb->is_enemy(local_player(), tb->combat_owner(static_cast<tactical::combat::ObjectId>(hit->id)));
@@ -1614,7 +1591,7 @@ void App::update_cursor(ui::HudDrawList& dl) {
         if (!c.over_ui && c.selection && c.targeting == ui::CursorContext::Targeting::None && !hardpoints.empty() && bview_.active()) {
             const ui::View v = ui::make_view(bview_.camera_params(targets_.width, targets_.height), targets_.width, targets_.height);
             const int32_t r = ui::reticle_at(ui_.tactical_hud.canvas(), v, ui_.tactical_config.reticles, hardpoints,
-                                             static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y()), now_s_);
+                                             static_cast<float>(controls_.world.mouse_x()), static_cast<float>(controls_.world.mouse_y()), now_s_);
             if (r >= 0) {
                 const ui::HudHardPoint& hp = hardpoints[static_cast<size_t>(r)];
                 if (!hp.enemy && hp.health < 1.0f && !hp.repairing && selection_can_repair())
@@ -1622,8 +1599,8 @@ void App::update_cursor(ui::HudDrawList& dl) {
             }
         }
     }
-    cursor_.update(ui::choose_pointer(c), now_s_);
-    cursor_.build(dl, ui_.gui.canvas(), {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())}, now_s_);
+    controls_.cursor.update(ui::choose_pointer(c), now_s_);
+    controls_.cursor.build(dl, ui_.gui.canvas(), {static_cast<float>(controls_.world.mouse_x()), static_cast<float>(controls_.world.mouse_y())}, now_s_);
 }
 
 // Panels of the current screen into `lists` (one draw list per open panel; their shells follow open()).
@@ -1633,7 +1610,7 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
     hf.faction_alt = ui_.faction_alt();
     hf.shells_loaded = ui_.panel_shells_ok;
     hf.time = now_s_;
-    hf.cursor_px = {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())};
+    hf.cursor_px = {static_cast<float>(controls_.world.mouse_x()), static_cast<float>(controls_.world.mouse_y())};
     hf.dialog_has_focus = ui_.gui.has_focus();
     // Hero roster (battle): the local player's named heroes on the map, and the types with Show_Hero_Head.
     std::vector<ui::HeroEntry> heroes;
@@ -1700,23 +1677,23 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
     const auto sync = [&](uint32_t which, bool open, auto rows, auto show, auto set, auto close) {
         if (galactic && dlg && g && dlg->kind == which) {
             if (open && panels.special_shown != dlg->frame) {
-                (info_.*close)();
+                (info_ui_.dialogs.*close)();
                 open = false;
             }
             if (!open) {
-                (info_.*show)(rows());
+                (info_ui_.dialogs.*show)(rows());
                 panels.special_shown = dlg->frame;
             } else {
-                (info_.*set)(rows());
+                (info_ui_.dialogs.*set)(rows());
             }
         } else if (open) {
-            (info_.*close)();
+            (info_ui_.dialogs.*close)();
         }
     };
-    sync(galactic::kSpecialNeutralize, info_.neutralize_open(),
+    sync(galactic::kSpecialNeutralize, info_ui_.dialogs.neutralize_open(),
          [&] { return neutralize_dialog_rows(data_, ui_.text, session_->neutralize_rows(), g->credits(local_player())); },
          &ui::InfoScreens::show_neutralize, &ui::InfoScreens::set_neutralize, &ui::InfoScreens::close_neutralize);
-    sync(galactic::kSpecialSlice, info_.slice_open(),
+    sync(galactic::kSpecialSlice, info_ui_.dialogs.slice_open(),
          [&] { return slice_dialog_rows(*g, data_, ui_.text, local_player(), dlg->planet, dlg->hero_id); }, &ui::InfoScreens::show_slice,
          &ui::InfoScreens::set_slice, &ui::InfoScreens::close_slice);
     SpecialPanelData pd;

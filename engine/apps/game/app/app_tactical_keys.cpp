@@ -86,9 +86,7 @@ void App::select_wing(size_t wing, bool add, bool centre_only) {
     const auto wings = session_ui_.battle.hud.feed().wings();
     if (screen() != Screen::Battle || !bview_.active() || wing >= wings.size() || wings[wing].ids.empty()) return;
     const std::vector<uint32_t>& members = wings[wing].ids;
-    const bool again = session_ui_.battle.wing_last == static_cast<int32_t>(wing) && now_s_ - session_ui_.battle.wing_last_s <= 0.4;
-    session_ui_.battle.wing_last = static_cast<int32_t>(wing);
-    session_ui_.battle.wing_last_s = now_s_;
+    const bool again = session_ui_.battle.camera.select_wing(static_cast<int32_t>(wing), now_s_);
     if (!centre_only) {
         std::vector<uint32_t> ids = members;
         if (add) {

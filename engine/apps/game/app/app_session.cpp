@@ -103,11 +103,11 @@ void App::demo_camera() {
     // then the interesting-object shots - chase, orbit, fly-past, static, hardpoint), the cinematic camera retail films
     // the demo with; it restarts whenever the chain runs out. Scripted runs keep the stand-in below (its shot checks).
     if (script_.empty()) {
-        if (!cine_.cam.active()) {
-            cine_.cam.toggle(battle_cam_gates(), battle_cam_picks());
+        if (!cine().cam.active()) {
+            cine().cam.toggle(battle_cam_gates(), battle_cam_picks());
             battle_cam_sync();
         }
-        if (cine_.cam.active()) return;
+        if (cine().cam.active()) return;
     }
     const sim::LiveBattleReadView rv(*b);  // #811
     const std::vector<render::SnapshotObject>& objs = bview_.frame().objects;
@@ -258,7 +258,7 @@ void App::stop_movies() {
 void App::movie_step() {
     // Movies.xml Cannot_Skip: the skip keys do nothing for that movie. legacy docs/re/UI.md §4.2: while a movie plays only Esc / Space skip
     // (a mouse click does not).
-    const bool skip = !full_movie_.cannot_skip() && (input_.key_pressed(ui::vk::kEscape) || input_.key_pressed(ui::vk::kSpace));
+    const bool skip = !full_movie_.cannot_skip() && (controls_.world.key_pressed(ui::vk::kEscape) || controls_.world.key_pressed(ui::vk::kSpace));
     const bool playing = full_movie_.update(dt_, gpu_.hud, kMoviePage);
     if (playing && !skip) return;
     full_movie_.stop(audio_);
@@ -323,7 +323,7 @@ void App::lua_presentation() {
     };
     events.stop_movies = [this] { stop_movies(); };
     events.message = [this](const auto& e) { story_present_lua(e); };
-    events.retry = [this] { if (screens_.show_retry()) ++retry_boxes_; };
+    events.retry = [this] { if (info_ui_.screens.show_retry()) ++retry_boxes_; };
     const auto scene = story_scene();
     for (const auto& e : log->events()) story_.dispatch(session_ui_.playback, e, scene, events);
     audio_.apply_presentation(log->events(), &session_ui_.playback.audio_cursor());
@@ -365,9 +365,7 @@ void App::script_cinematic_frame() {
     const sim::TacticalBattle* b = battle();
     if (!b) return;
     const auto frame = sim::LiveBattleReadView(*b).frame();
-    if (b != cine_battle_ || frame < cine_frame_) session_->script_cinematics().reset();
-    cine_battle_ = b;
-    cine_frame_ = frame;
+    if (session_ui_.battle.camera.script_restart(b, frame)) session_->script_cinematics().reset();
 }
 
 // one Lua presentation event of the running battle (read between ticks; presentation only, rule 3).
@@ -544,9 +542,9 @@ void App::story_ui_step() {
         return;
     }
     // retail raises "click" first thing on every left or right press in the HUD handler (there is no "right_click")
-    if (input_.button(ui::Button::Left).pressed || input_.button(ui::Button::Right).pressed) session_ui_.story_ui.generic("click");
+    if (controls_.world.button(ui::Button::Left).pressed || controls_.world.button(ui::Button::Right).pressed) session_ui_.story_ui.generic("click");
     // 0x3a310 raises drag_select after a box selection that caught at least one object
-    if (screen() == Screen::Battle && input_.button(ui::Button::Left).drag_ended && !session_ui_.orders.selection().empty()) session_ui_.story_ui.generic("drag_select");
+    if (screen() == Screen::Battle && controls_.world.button(ui::Button::Left).drag_ended && !session_ui_.orders.selection().empty()) session_ui_.story_ui.generic("drag_select");
     if (screen() == Screen::Battle && session_ui_.story_ui.battle()) session_ui_.story_ui.observe_battle(session_ui_.orders.selection());  // battle-store ids
     if (screen() == Screen::Galactic) {
         StoryUiView v;
@@ -652,7 +650,7 @@ bool App::enter_session(std::unique_ptr<GameSession> next, std::string path, con
     }
     session_started(diag);
     if (session_->loaded()) {
-        hotkeys_.set_paused(session_->pause_requested());
+        controls_.hotkeys.set_paused(session_->pause_requested());
         return true;
     }
     // ui4 t08 [port]: a new campaign (not a load, a skirmish or the attract demo) plays the faction's
@@ -707,13 +705,14 @@ void App::session_started(const std::vector<std::string>& diag) {
         session_->set_playthrough(new_playthrough_id(now), now);
     }
     apply_gameplay_options();  // the session start reset the game speed indices (legacy docs/re/MAIN_LOOP.md §1.5)
-    holo_.reset();
+    session_ui_.encyclopedia.panel.init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
+    session_ui_.encyclopedia.panel.set_config(info_ui_.config);
     auto& panels = session_ui_.panels;
     panels.feed = std::make_unique<game::GalacticHudFeed>(data_, ui_.hud_types, ui_.text, hud_consts_);
     for (ui::HudPanel* p : panels.all()) {
         p->init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
         p->set_sfx_hook([this](std::string_view ev, int32_t) { audio_.ui(ev); });
-        p->set_tooltip_config(ency_cfg_);
+        p->set_tooltip_config(info_ui_.config);
     }
     resize_panels();
     hologram_reset();  // #331
@@ -733,7 +732,7 @@ void App::session_started(const std::vector<std::string>& diag) {
         story_present_restore();
     }
     session_ui_.transition.cancel(*this);
-    hotkeys_.set_paused(false);  // OI host: a new session starts unpaused (the Pause hotkey's first press pauses)
+    controls_.hotkeys.set_paused(false);  // OI host: a new session starts unpaused (the Pause hotkey's first press pauses)
     if (spec.attract) {  // OI host: the demo runs behind the main menu - the menu, its faction and backdrop stay
         flow_.on(ScreenEvent::MainMenu);
         std::printf("session: attract demo %s\n", spec.skirmish_map.c_str());
@@ -815,6 +814,8 @@ void App::end_session() {
 void App::begin_battle(bool from_save) {
     const auto b = sim::live_battle_view(session_->battle());
     session_ui_.end_battle();
+    session_ui_.battle.encyclopedia.panel.init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
+    session_ui_.battle.encyclopedia.panel.set_config(info_ui_.config);
     ++battles_seen_;
     if (b) session_ui_.battle.observers.seed_reserves(*b, local_player());
     battle_overlays_.reset(data_);

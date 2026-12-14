@@ -40,6 +40,7 @@
 #include "alamo/render/bombard_flash.hpp"
 #include "alamo/render/weather_fx.hpp"  // vis1 t01 weather emitter / lightning / fog plane
 #include "alamo/rhi/rhi.hpp"
+#include "alamo/render/frame_fade.hpp"
 #include "alamo/sim/battle_records.hpp"
 #include "alamo/ui/camera.hpp"
 #include "alamo/ui/hud_renderer.hpp"
@@ -88,6 +89,7 @@ public:
     rhi::Uploader up;
     rhi::FrameRing ring;
     rhi::GpuTimer timer;
+    render::FrameFade frame_fade;  // #66 FrameEffectAlpha over the battle world
     render::Renderer renderer;
     ui::HudRenderer hud;
     std::unique_ptr<render::EffectCache> effects;

@@ -7,11 +7,12 @@
 #include <utility>
 #include <vector>
 
-#include "alamo/game/battle_cam.hpp"
+#include "alamo/game/camera_playback.hpp"
 #include "alamo/game/battle_observers.hpp"
 #include "alamo/game/battle_transition.hpp"
 #include "alamo/game/galactic_panels.hpp"
 #include "alamo/game/hud_feeds.hpp"
+#include "alamo/game/info_state.hpp"
 #include "alamo/game/radar_feed.hpp"
 #include "alamo/game/story_playback.hpp"
 #include "alamo/game/story_present.hpp"
@@ -51,28 +52,25 @@ struct ScreenLine {
 struct BattlePresentation {
     TacticalHudState hud;
     TacticalTargeting targeting;
+    ui::WorldPickTests pick_tests;  // callbacks over the current battle (#804)
     std::optional<bool> battle_simplified;              // #468: the flag the battle view's colours were last set for
     BattleObservers observers;
-    uint64_t radar_fog_uploads = ~uint64_t{0};
-    RadarFeed radar_feed;  // radar_feed.hpp: death / capture-point pings, story blips (host-side, read-only)
-    std::vector<ui::RadarField> radar_fields;  // space battle's asteroid fields (painted into the radar picture)
-    bool radar_fields_built = false, radar_fields_dirty = false;
-    std::vector<uint8_t> radar_terrain;  // the land battle's passability picture (RGBA, 128 x 128, row 0 = south)
-    bool radar_terrain_built = false;
+    BattleRadar radar;
     std::u32string win_banner;  // mcx4 t14 (0x365150): from victory declaration until battle end
     ui::Rgba8 win_banner_color{};
     std::vector<uint32_t> autofire_seen;  // local objects already given their default autofire (sorted)
     bool tsw_pressed = false;
-    int32_t wing_last = -1;           // wing selected last and when (double press -> camera)
-    double wing_last_s = -1.0e30;
+    BattleCamera camera;
+    Encyclopedia encyclopedia;
     std::string intro_movie_line;
     bool interface_hidden = false;    // ToggleInterface key (byte 0x140b3069b)
-    SpaceFocusLatch space_focus_latch;
-    bool focus_selection_requested = false;
 };
 
 struct SessionPresentation {
     GalacticPanels panels;
+    Holocron holocron;
+    bool summary_completed = false;
+    Encyclopedia encyclopedia;
     BattlePresentation battle;
     StoryPresenter presenter;
     StoryPlayback playback;
@@ -120,8 +118,18 @@ struct SessionPresentation {
     double last_approach_s = -1e9;              // wall clock of the last enemy-approach announcement
     size_t corruption_speech_seen = 0;  // CampaignBattles::corruption_speech read position (reset per session)
 
+    void set_tooltip_config(const ui::TooltipConfig& config) {
+        encyclopedia.panel.set_config(config);
+        battle.encyclopedia.panel.set_config(config);
+        for (auto* p : panels.all()) p->set_tooltip_config(config);
+    }
+
     void end_battle() { battle = BattlePresentation{}; }
     void end_session() { *this = SessionPresentation{}; }
 };
+
+inline auto& active_encyclopedia(auto& session, bool in_battle) {
+    return in_battle ? session.battle.encyclopedia : session.encyclopedia;
+}
 
 }  // namespace alamo::game

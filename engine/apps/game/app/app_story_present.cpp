@@ -133,7 +133,7 @@ void App::story_present_frame() {
     // advisor slot, the Light_Loop an encyclopedia pop-up keeps open), except the Light_Loop held for the text that just
     // ended: retail closes it and opens it again in the frame the next text starts. [port] the pop-up holds the queue also
     // when that movie cannot open.
-    const bool popup = ency_.stage() == ui::EncyclopediaPanel::Stage::Shown;
+    const bool popup = encyclopedia().stage() == ui::EncyclopediaPanel::Stage::Shown;
     const bool bink = full_movie_.playing() || (advisor_movie_.playing() && !light_loop_held());
     const bool blocked = bink || popup || session_ui_.planet_map_open || session_ui_.presenter.cinematic_mode() || story_hides_hud();
     session_ui_.presenter.config().subtitles = options_.audio.subtitles;  // IDC_USE_MOVIE_SUBTITLES gates the Subtitle channel (1.1)
@@ -142,17 +142,17 @@ void App::story_present_frame() {
     // ACTIVATE_RETRY_DIALOG as a reward (5.4): the same IDD_RETRY_DIALOG as the Lua call. USE_RETRY_DIALOG only marks the end-of-battle
     // choice (retail reads it in the battle-end flow, which the port's defeat path already routes to this dialog); HIDE_AUTORESOLVE
     // has no reader in retail (5.3), so the flag is kept and nothing reads it.
-    if (session_ui_.presenter.take_retry_request() && screens_.show_retry()) ++retry_boxes_;
+    if (session_ui_.presenter.take_retry_request() && info_ui_.screens.show_retry()) ++retry_boxes_;
     for (uint32_t n = session_ui_.presenter.take_text_hint_sounds(); n > 0; --n) audio_.ui("GUI_Text_Hint_SFX");  // 1.1: the HINT channel's sound
     if (const std::optional<bool> od = session_ui_.presenter.take_objective_display()) session_ui_.battle.hud.show_objectives(*od);  // 5.5: one shared byte
     story_advisor_frame();
     // TUTORIAL_DIALOG (4): IDD_TUTORIAL_DIALOG with the localized text; a dialog already up ignores the next one.
     for (const StoryTutorialDialog& d : session_ui_.presenter.take_dialogs()) {
-        if (info_.tutorial_open()) continue;
+        if (info_ui_.dialogs.tutorial_open()) continue;
         std::u32string text;
         if (const std::u16string* s = ui_.text.find(d.text_id)) text = ui::utf16_to_utf32(*s);
         else text = ui::utf8_to_utf32(d.text_id);  // [port] a missing id shows the id
-        info_.show_tutorial({std::move(text)}, d.continue_button);
+        info_ui_.dialogs.show_tutorial({std::move(text)}, d.continue_button);
     }
     if (session_ui_.presenter.hint_started()) {  // 6.6: Message for the back of the queue, Urgent for a front insert, Hint for the periodic text
         const StoryShownHint* sh = session_ui_.presenter.shown_hint();
@@ -211,7 +211,7 @@ void App::build_story_text(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     const StoryTextLook look = story_text_look(ui_.components);
     const int32_t font = ui_.fonts->font(look.font_name, look.font_size, canvas.font_height());
     if (font < 0) return;
-    const bool cinematic = story_.camera().active() || cine_.shot.active() || cine_.cam.active();
+    const bool cinematic = story_.camera().active() || cine().shot.active() || cine().cam.active();
     const auto layout = [&](size_t n) {
         return story_text_layout(canvas.corners[0].x, canvas.corners[0].y, canvas.width, canvas.units_per_pixel_x,
                                  canvas.units_per_pixel_y, n, cinematic, look.back_width, look.line_step);
@@ -573,7 +573,7 @@ void App::build_countdown_column(ui::HudDrawList& dl, const ui::HudCanvas& canva
     const auto ascii32 = [](const std::string& s) { return std::u32string(s.begin(), s.end()); };
     if (screen() == Screen::Battle) {
         const auto b = sim::live_battle_view(battle());
-        if (!b || cine_.shot.active()) return;
+        if (!b || cine().shot.active()) return;
         const int32_t rp = b->retreating_player();
         const float left = b->retreat_seconds_left();
         if (rp < 0 || left < 0.0f || static_cast<size_t>(rp) >= g->players().size()) return;
@@ -632,7 +632,7 @@ void App::story_forced_clicks() {
         if (idx < 0) continue;
         const ui::ComponentPlacement& pl = layout.placement(static_cast<uint32_t>(idx));
         const ui::Vec2f px = ui_.gui.canvas().canvas_to_pixel(pl.center.x, pl.center.y);
-        routed_.hud.push_back({ui::HudPointerEvent::Kind::Click, ui::Button::Left, idx, static_cast<int32_t>(px.x), static_cast<int32_t>(px.y), true});
+        controls_.routed.hud.push_back({ui::HudPointerEvent::Kind::Click, ui::Button::Left, idx, static_cast<int32_t>(px.x), static_cast<int32_t>(px.y), true});
     }
 }
 

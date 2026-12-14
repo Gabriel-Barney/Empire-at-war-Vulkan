@@ -201,4 +201,21 @@ void RadarFeed::battle_tick(const sim::TacticalBattle& battle, const objects::Ob
 #endif
 }
 
+bool BattleRadar::take_update(bool have_fog, uint64_t uploads) {
+    if (!fields_dirty && (!have_fog || uploads == fog_uploads_)) return false;
+    fog_uploads_ = uploads;
+    fields_dirty = false;
+    return true;
+}
+
+void RadarDisplay::paint(BattleRadar& radar, ui::RadarFieldPaint box, std::span<const uint8_t> visibility,
+                         uint32_t width, uint32_t height, bool space) {
+    box.fields = radar.fields;
+    box.fill = settings.space_asteroid;
+    box.border = settings.space_asteroid_border;
+    const uint32_t ts = radar.terrain.empty() ? 0u : terrain_size;
+    image_.build(terrain_size, radar.terrain, ts, ts, visibility, width, height, space ? settings.space_fow : settings.land_fow, box);
+    radar.painted = !image_.empty();
+}
+
 }  // namespace alamo::game

@@ -545,7 +545,67 @@ void tech_row() {
 
 void battle_view_queries();
 
+void encyclopedia_lifetime() {
+    game::SessionPresentation session;
+    auto& galactic = game::active_encyclopedia(session, false);
+    galactic.hover(-1, {9, 2}, 0.0);
+    CHECK(galactic.hover(-1, {9, 2}, 5.0).id == 9);
+    auto& popup = game::active_encyclopedia(session, true);
+    const game::EncyclopediaSubject pad{17, 4, 600};
+    CHECK(popup.hover(-1, pad, 0.0).id == 0);
+    CHECK(popup.hover(-1, pad, 5.0).price == 600);
+    const auto held = popup.hover(-1, {18, 5}, 5.01);
+    CHECK(held.id == 17 && held.type == 4 && held.price == 600);
+    CHECK(popup.hover(-1, {18, 5}, 10.0).price == -1);
+    CHECK(popup.hover(-1, {}, 10.1).id == 18);
+    session.end_battle();
+    CHECK(!popup.panel.shown_object());
+    CHECK(game::active_encyclopedia(session, false).panel.shown_object() == 9);
+    CHECK(popup.hover(-1, pad, 11.0).id == 0);
+}
+
+void camera_lifetime() {
+    game::SessionPresentation session;
+    game::CameraPlayback playback;
+    auto& camera = session.battle.camera;
+    CHECK(!camera.select_wing(2, 1.0));
+    CHECK(camera.select_wing(2, 1.3));
+    CHECK(!camera.select_wing(2, 1.8));
+    CHECK(camera.script_restart(&session, 15));
+    CHECK(!camera.script_restart(&session, 16));
+    CHECK(camera.script_restart(&session, 1));
+    playback.cam_swallowed.set(32);
+    camera.view.entry_left = 2.5;
+    camera.view.focus_selection_requested = true;
+    session.end_battle();
+    CHECK(!camera.view.active() && !camera.view.focus_selection_requested);
+    CHECK(!camera.select_wing(2, 1.9) && playback.cam_swallowed.test(32));
+    CHECK(camera.script_restart(&session, 2));
+    CHECK(playback.change_world(2));
+    CHECK(!playback.change_world(2));
+    CHECK(playback.change_world(1));
+}
+
+void radar_lifetime() {
+    game::SessionPresentation session;
+    game::RadarDisplay display;
+    auto& radar = session.battle.radar;
+    CHECK(!radar.take_update(false, 0));
+    CHECK(radar.take_update(true, 1));
+    display.paint(radar, {}, {}, 0, 0, true);
+    CHECK(!radar.take_update(true, 1));
+    CHECK(display.picture(radar) && display.picture(radar)->width() == 128);
+    radar.terrain = {1, 2, 3, 4};
+    radar.terrain_built = true;
+    session.end_battle();
+    CHECK(!display.picture(radar) && radar.terrain.empty() && !radar.terrain_built);
+    CHECK(radar.take_update(true, 1));
+}
+
 int main() {
+    encyclopedia_lifetime();
+    camera_lifetime();
+    radar_lifetime();
     battle_hud();
     hud_group_digits();
     hud_hover();

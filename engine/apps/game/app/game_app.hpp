@@ -36,6 +36,7 @@
 #include "alamo/game/external_hologram.hpp"  // #331
 #include "alamo/game/game_audio_host.hpp"
 #include "alamo/game/game_controls.hpp"
+#include "alamo/game/game_input.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/presentation_lifetime.hpp"
@@ -60,7 +61,6 @@
 #include "alamo/game/hud_actions.hpp"
 #include "alamo/game/world_pick.hpp"
 #include "alamo/jobs/crc_recorder.hpp"
-#include "alamo/render/frame_fade.hpp"
 #include "alamo/data/game_database.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/galactic_rules.hpp"
@@ -97,7 +97,7 @@
 #include "game_display.hpp"
 #include "alamo/ui/credits_roll.hpp"
 #include "alamo/ui/movie_caption.hpp"
-#include "game_info.hpp"
+#include "alamo/game/game_info.hpp"
 #include "battle_overlays.hpp"
 #include "game_render.hpp"
 #include "game_ui.hpp"
@@ -230,42 +230,9 @@ private:
     GameAudioHost audio_;
     GalacticView gview_;
     BattleView bview_;
-    // the in-game cinematic camera (legacy docs/re/TSW_PLANET_DESTROY.md §11; battle_fx.hpp, app_cinematic.cpp): the TSW
-    // firing shot started by the Fire cue, its shake trackers (the state-9 explosion), the letterbox, the saved RTS camera.
-    // Presentation only: driven by the tactical frame count, overrides the rendered battle camera and the listener, hides
-    // the HUD and the cursor, swallows mouse input; never written into the sim.
-    struct Cinematic {
-        TswFiringShot shot;
-        CameraShake shake;
-        Letterbox letterbox;
-        UnsyncedRandom rng;  // the unsynced generator (NoiseOffset draws), reseeded from the wall clock at init
-        objects::ObjectId tsw = objects::kNoObjectId;
-        SavedCamera<ui::TacticalCameraController> saved_camera;  // +0x2c8: the mode camera saved once at cinematic mode on
-        int32_t clock = 0;  // shot clock of the frame being drawn
-        bool enabled = true;                  // GameConstants In_Game_Cinematics
-        float letterbox_height = 0.085f;      // GameConstants Camera_FX_Manager_Letterbox_Height
-        uint32_t shots = 0, skipped = 0, completed = 0, shakes = 0;  // diagnostics
-        // #462 the battle cam (battle_cam.hpp): Movie Mode, Cinematic View and b_camera_t on the same controller. A
-        // shot start ends a running TSW shot and a TSW Fire ends the battle cam (0x2cbb80).
-        BattleCam cam;
-        bool cam_on = false;           // cinematic mode on for the battle cam (camera saved, letterbox, rate lock)
-        uint32_t cam_serial = 0;       // BattleCam::serial() of the shot the clock runs for
-        uint32_t cam_start = 0;        // tactical frame of that shot's start (shot clock 0)
-        int32_t cam_clock = 0;         // its shot clock at the frame being drawn
-        float render_alpha = 1.0f;    // same sample as the rendered ships
-        float clearance_z = 0.0f;      // previous clear eye height within this shot
-        InterestingState interesting;  // #568 +0x360 / +0x368 / +0x370
-        objects::ObjectId engine_object = objects::kNoObjectId;  // +0x318: the object whose engine loop plays (#564)
-        objects::TypeIndex engine_type = objects::kNone;
-        ui::KeySet cam_swallowed;      // keys the controller swallowed, hidden until released
-        ui::KeySet cam_prev_down;      // the previous frame's keys down (key-up edges)
-        // #572 the death path (0x39bdb0 -> 0x2cc940): the death clones seen so far (each may start one glory shot as it
-        // appears) and the tactical frame of the last glory shot (+0x3a0; at most one every FPS x 5 frames).
-        std::set<objects::ObjectId> glory_seen;
-        uint32_t glory_frame = 0;
-        bool glory_any = false;
-        double entry_left = 0.0;  // #1490: space battle opening letterboxed fly-in remaining seconds
-    } cine_;
+    CameraPlayback camera_;
+    CinematicView& cine() { return session_ui_.battle.camera.view; }
+    const CinematicView& cine() const { return session_ui_.battle.camera.view; }
     void tsw_shot_begin(const TswCue& c, const sim::BattleReadView& b, const objects::ObjectStore& st);
     void tsw_shake(const TswCue& c, const sim::BattleReadView& b);
     void tsw_shot_end();      // End_Cinematic_Mode + letterbox out
@@ -273,9 +240,9 @@ private:
     void cinematic_step();    // per frame after the sim: shot clock, timer end, letterbox slide
     void cinematic_input(ui::InputFrame& raw);  // §11.2 input skip rules (before the HUD / world routing)
     bool cinematic_camera(ui::CameraParams& cp);  // the shot's camera over the RTS params; false when no shot runs
-    bool cinematic_hides_hud() const { return cine_.shot.active() || cine_.cam.active() || cine_.entry_left > 0.0 || story_hides_hud(); }
+    bool cinematic_hides_hud() const { return cine().active() || story_hides_hud(); }
     // The cursor is hidden unless the attract demo runs; [port] a GUI dialog with the focus (pause menu) shows it again.
-    bool cinematic_hides_cursor() const { return (cine_.shot.active() || cine_.cam.active() || cine_.entry_left > 0.0 || story_.camera().active() || story_.lua_mode() || session_ui_.presenter.cinematic_mode()) && !demo_session() && !ui_.gui.has_focus(); }
+    bool cinematic_hides_cursor() const { return (cine().active() || story_.camera().active() || story_.lua_mode() || session_ui_.presenter.cinematic_mode()) && !demo_session() && !ui_.gui.has_focus(); }
     // #1105: the bars, then the story text column over them while they are up (game::story_text_over_letterbox).
     void draw_letterbox(ui::HudDrawList& dl, const ui::HudCanvas& canvas, uint32_t w, uint32_t h);
     float letterbox_level() const;  // the bars' level now: the TSW shot's or the story overlay's, the higher
@@ -343,28 +310,30 @@ private:
     bool story_summary_open() const override { return session_ui_.story_summary_open; }
     bool summary_auto_open() const override { return session_ui_.summary_auto_open.armed; }
     bool campaign_over() const override { return session_ui_.campaign_over; }
-    const ui::InfoScreens& info() const override { return info_; }
-    const ui::EncyclopediaPanel& encyclopedia() const override { return ency_; }
-    uint64_t encyclopedia_shown() const override { return ency_shown_; }
+    const ui::InfoScreens& info() const override { return info_ui_.dialogs; }
+    const ui::EncyclopediaPanel& encyclopedia() const override {
+        return active_encyclopedia(session_ui_, screen() == Screen::Battle).panel;
+    }
+    uint64_t encyclopedia_shown() const override { return info_ui_.encyclopedia_shown; }
     const std::vector<ui::GalacticScreenText>& screen_text() const override { return session_ui_.screen_text; }
     const std::vector<DisplayMode>& display_mode_list() const override { return display_modes_; }
     uint64_t holocron_updates() const override { return holocron_updates_; }
     size_t holocron_chapters() const override { return session_ui_.holocron_chapters.size(); }
     bool market_open() const override { return session_ui_.panels.market.open(); }
-    bool show_battle_end(const ui::BattleEndInfo& info) override { return screens_.show_battle_end(info); }
+    bool show_battle_end(const ui::BattleEndInfo& info) override { return info_ui_.screens.show_battle_end(info); }
     void quit() override { flow_.on(ScreenEvent::Quit); }
     const std::vector<ui::HudUnit>& hud_units() const override { return session_ui_.battle.hud.units; }
     void hud_actions(const std::vector<ui::HudAction>& acts) override { handle_hud_actions(acts); }
     uint32_t hover_ship() const override { return session_ui_.battle.hud.hover_ship(); }
-    int32_t hover_component() const override { return routed_.hover_component; }
-    int32_t mouse_x() const override { return input_.mouse_x(); }
-    int32_t mouse_y() const override { return input_.mouse_y(); }
+    int32_t hover_component() const override { return controls_.routed.hover_component; }
+    int32_t mouse_x() const override { return controls_.world.mouse_x(); }
+    int32_t mouse_y() const override { return controls_.world.mouse_y(); }
     const ui::TargetingController& targeting() const override { return session_ui_.battle.targeting.picks().ability(); }
     const std::vector<uint32_t>& selection() const override { return session_ui_.orders.selection(); }
     void clear_selection() override { session_ui_.orders.set_selection({}); }
     void submit_command(commands::EventData ev) override { submit(std::move(ev)); }
-    const ui::BuyUnitsState& buy() const override { return buy_; }
-    const std::map<std::string, uint32_t>& bought() const override { return bought_; }
+    const ui::BuyUnitsState& buy() const override { return info_ui_.purchase.list; }
+    const std::map<std::string, uint32_t>& bought() const override { return info_ui_.purchase.bought; }
     uint64_t refused() const override { return refused_; }
     uint64_t reinforce_drops() const override { return hud_totals_.reinforce_drops; }
     const std::vector<ui::HudWaypointLine>& waypoints() const override { return session_ui_.battle.hud.feed().waypoints(); }
@@ -403,24 +372,16 @@ private:
     void cut_demo_shot() override { driver_.demo.shot_start = -1.0; }
     bool demo_side_view() const override { return driver_.demo.side_view; }
     void lose_focus_for_test() override { on_focus_lost(); }
-    bool battle_cam_active() const override { return cine_.cam.active(); }
-    ui::InputState input_;
-    ui::InputRouter router_;
-    ui::RoutedInput routed_;
-    // the tactical world pick's model / sphere tests (HUD_GAPS §2.2, world_pick.hpp), refreshed by
-    // world_pick_tests() for the current battle; Mouse_Collide_Override_Sphere_Radius per type.
-    ui::WorldPickTests pick_tests_;
-    std::vector<float> pick_radii_;
+    bool battle_cam_active() const override { return cine().cam.active(); }
+    GameInput controls_;
     // #804 the tactical world picks (pick_mode.hpp): ability target, reinforcement drop, beacon, bombing run,
     // bombardment, space special weapon; one at a time. While the ability pick runs the router gives it the presses, so
-    // it reads the RAW frame through its own InputState (the world's input_ never sees those clicks).
+    // it reads the RAW frame through its own InputState (the world's controls_.world never sees those clicks).
     // #1511 the tactical targeting module owns them (tactical_targeting.hpp): it returns the commands, cues and overlay
     // of the picks it runs (so far the land strikes); App forwards input and submits what comes back.
     game::TargetingContext targeting_context(std::optional<sim::LiveBattleReadView>& rv) const;
     void take_targeting(const game::TargetingResult& r, std::vector<commands::EventData>* cmds = nullptr);
     void strike_toggle(game::WorldPick strike);  // b_special_weapon / hotkey 22 (land) / pb_switch
-    ui::InputState target_input_;
-    std::vector<ui::GuiEvent> gui_events_;
     std::vector<ScriptStep> script_;
     size_t script_step_ = 0;
     uint32_t step_frames_ = 0;
@@ -445,13 +406,8 @@ private:
     uint32_t refresh_hz_ = 0;
     uint64_t refresh_checked_frame_ = 0;
     // [port: Gabriel] advanced video: ambient occlusion and anisotropic filtering (anti-aliasing is the profile's anti_alias
-    // mode: Off / SMAA / TAA / MSAA 2x / 4x / 8x). The detail levels and the soft shadow / heat / bloom checks reach the renderer in apply_detail_options (game_display.hpp, t10 / t11). world_view_: the last
-    // frame's world (0 none, 1 galactic, 2 battle); a change restarts the TAA history.
+    // mode: Off / SMAA / TAA / MSAA 2x / 4x / 8x). The detail levels and the soft shadow / heat / bloom checks reach the renderer in apply_detail_options (game_display.hpp, t10 / t11).
     ui::AdvancedVideoSettings adv_video_;
-    int world_view_ = 0;
-    // #66 FrameEffectAlpha: requested by each battle-camera overview level change, drawn over the battle world.
-    render::FrameFade frame_fade_;
-    uint32_t fade_overview_seen_ = 0;  // the camera's overview_changes() at the last drawn battle frame
     // [port] the video options file (game_display.hpp VideoProfile): read at start, written on every Video / Advanced
     // video Apply in live play. detail_options_: the advanced detail options reach the renderer (live play, or a run
     // given --video-options; other smoke runs keep the renderer's defaults).
@@ -471,29 +427,12 @@ private:
     // the skirmish map catalog (legacy docs/re/UI.md section 9), built once when the menus are set up (null before).
     std::shared_ptr<const game::SkirmishMapCatalog> skirmish_catalog_;
     // ---- P4 screens, panels, hotkeys, cursor, radar (second hosting pass) ----
-    ui::GameScreens screens_;
-    ui::InfoScreens info_;
+    InfoState info_ui_;
     std::vector<render::FactionColor> faction_colors_;  // Factions.xml <Color> (FactionFiles.xml order)
     render::SimplifiedColors simplified_colors_;         // #468: GameConstants Player_Color / Enemy_Color (`on` per tick)
-    ui::HotkeyDispatcher hotkeys_;
-    ui::CursorTable cursor_table_;
-    ui::MouseCursor cursor_;
-    bool cursor_ok_ = false;
-    ui::RadarSettings radar_settings_;
-    ui::RadarImage radar_;
-    static constexpr uint32_t kRadarTerrainSize = 128;
-    ui::EncyclopediaPanel ency_;
-    // HUD_GAPS §2.2: the encyclopedia config (GameConstants) with the profile's IDC_DELAY_TOOLTIPS; the type of each recently
-    // hovered object (the pop-up keeps drawing its shown_object() while fading out after the hover is lost).
-    ui::TooltipConfig ency_cfg_;
+    RadarDisplay radar_;
+    Encyclopedia& popup() { return active_encyclopedia(session_ui_, screen() == Screen::Battle); }
     ui::HudConstants hud_consts_;  // GameConstants HUD values (hud_constants_from)
-    // The pop-up subjects kept while shown or hovered: the type, and a build pad's price (#1137, -1 otherwise).
-    struct EncySubject {
-        uint32_t id = 0;
-        objects::TypeIndex type = objects::kNone;
-        int32_t price = -1;
-    };
-    std::vector<EncySubject> ency_types_;
     // Gameplay options (IDD gameplay dialog). Kept between runs with the audio volumes, camera settings and key
     // bindings in game_options.txt (game_display.hpp OptionsProfile; live play only, app_options.cpp).
     OptionsProfile options_;
@@ -513,9 +452,6 @@ private:
     ui::GuiImageResolver hud_images_;
     uint64_t gui_calls_applied_ = 0;
     uint64_t refused_ = 0;                                   // commands the session refused (submit)
-    SessionSpec pending_skirmish_;        // skirmish waiting for the buy-units screen
-    ui::BuyUnitsState buy_;
-    std::map<std::string, uint32_t> bought_;  // type -> count (skirmish purchases)
     uint64_t pause_toggles_ = 0;
     std::vector<DisplayMode> display_modes_;  // the display's modes (primary display, game_display.hpp)
     ui::WindowMode window_mode_ = ui::WindowMode::Windowed;  // UI5 t01 / [port: Gabriel] Options > Video > Display Mode
@@ -568,11 +504,8 @@ private:
     bool live_input() const { return opt_.smoke.empty() && !opt_.hidden && !opt_.bench.active(); }
     ui::CameraTuning option_tuning(ui::CameraTuning t) const;
     void apply_camera_tuning();
-    // ency_cfg_ (GameConstants + IDC_DELAY_TOOLTIPS) to the encyclopedia, the galactic / tactical HUDs and the shell panels.
+    // info_ui_.config (GameConstants + IDC_DELAY_TOOLTIPS) to the encyclopedia, the galactic / tactical HUDs and the shell panels.
     void apply_tooltip_config();
-    // Information screens fed from the sim (game_info.hpp): holocron history, story cursor, campaign tallies.
-    Holocron holo_;
-    bool summary_completed_ = false;
     // the campaign end screen may come (no message box, no Bink open, no hint text or encyclopedia pop-up up).
     bool end_screen_clear() const;
     // the advisor slot plays Light_Loop for a hint text / encyclopedia pop-up (light_loop_step); a failed open is
@@ -595,7 +528,7 @@ private:
     // #45 t08: text the port adds (no retail key), pseudo-localised like the table (ui::TextDatabase::port_text).
     std::u32string port_text(std::u32string_view english) const;
     std::u32string faction_label(int32_t player) const;
-    uint64_t choices_ = 0, auto_resolves_ = 0, story_dialogs_ = 0, ency_shown_ = 0, retry_boxes_ = 0, story_cues_ = 0;
+    uint64_t choices_ = 0, auto_resolves_ = 0, story_dialogs_ = 0, retry_boxes_ = 0, story_cues_ = 0;
     uint64_t tactical_auto_resolves_ = 0, auto_results_ = 0;
     bool story_movie_ = false;  // the advisor slot plays a story dialog's MOVIE
     // mcx4 t14 (legacy docs/re/AUDIO.md §9.7 step 5): the intro speech line whose Tactical_Intro_Command_Bar_Movie_Name holds the
@@ -654,8 +587,6 @@ private:
     // GameSession::script_cinematics (hides) and the audio host (arrival / engine fly-by sounds); reset per battle.
     void script_cinematic_event(const lua::PresentationEvent& e);
     void script_cinematic_frame();
-    const void* cine_battle_ = nullptr;
-    uint32_t cine_frame_ = 0;
     void story_camera_commands(const game::StoryOverlay::Scene& scene);
     void build_story_fade(ui::HudDrawList& dl, const ui::HudCanvas& canvas, uint32_t w, uint32_t h) const;
     uint32_t story_frame() const;
@@ -813,7 +744,7 @@ private:
     void hologram_step();
     void hologram_reset();
     ui::RadarFieldPaint radar_world_box() const;  // the top tactical mode's bounds (unset: RadarFieldPaint's default box)
-    void build_radar_terrain();                   // session_ui_.battle.radar_terrain for the current battle (#69 t04)
+    void build_radar_terrain();                   // session_ui_.battle.radar.terrain for the current battle (#69 t04)
 
     // ---- BM2a benchmark mode (app_benchmark.cpp, benchmark.hpp) ----
     bool bench_active() const { return opt_.bench.active(); }

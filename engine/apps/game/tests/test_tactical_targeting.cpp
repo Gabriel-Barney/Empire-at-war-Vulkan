@@ -9,6 +9,7 @@
 
 #include "alamo/galactic/economy.hpp"
 #include "alamo/game/battle_input.hpp"
+#include "alamo/game/game_input.hpp"
 #include "alamo/ui/camera.hpp"
 #include "alamo/test/stub_battle_view.hpp"
 #include "alamo/test/support.hpp"
@@ -329,7 +330,8 @@ void battle_clicks() {
     namespace ui = alamo::ui;
     Battle b;
     game::BattleInput router;
-    ui::InputState mouse;
+    game::GameInput input;
+    auto& mouse = input.world;
     ui::Bindings bindings;
     ui::OrderContext orders;
     orders.local_player = kMe;
@@ -343,20 +345,23 @@ void battle_clicks() {
     orders.view = ui::make_view(camera.params(800.0f / 600.0f), 800, 600);
     orders.trees = &trees;
     const auto context = b.ctx();
-    auto click = [&](bool blocked = false) {
+    auto click = [&](bool blocked = false, bool queue = false) {
         ui::InputFrame f;
+        f.keys_down.set(ui::vk::kShift, queue);
         f.mouse_x = 400;
         f.mouse_y = 300;
         f.time = mouse.frame().time + 1.0;
         f.buttons_down = f.buttons_pressed = ui::button_bit(ui::Button::Right);
-        mouse.update(f);
+        input.route(f, {});
+        input.update_world(blocked);
         f.time += 0.05;
         f.buttons_down = f.buttons_pressed = 0;
         f.buttons_released = ui::button_bit(ui::Button::Right);
-        mouse.update(f);
+        input.route(f, {});
+        input.update_world(blocked);
         auto pointer = at(1, 2, PickClick::Cancel);
         pointer.world_blocked = blocked;
-        return router.route({mouse, mouse, bindings, orders, context, pointer}, q, b.t, translator);
+        return router.route({mouse, input.target, bindings, orders, context, pointer}, q, b.t, translator);
     };
     b.t.toggle_beacon(context, 5.0, 5.0f);
     auto result = click();
@@ -364,6 +369,9 @@ void battle_clicks() {
     result = click();
     CHECK(result.commands.size() == 1 && result.commands[0].type() == commands::EventType::Attack &&
           result.commands[0].u("target") == 12 && !result.reticle);
+    result = click(false, true);
+    CHECK(result.commands.size() == 1 && result.commands[0].type() == commands::EventType::Attack &&
+          result.commands[0].u("target") == 12 && result.commands[0].queued());
     q.reticle = [] { return game::ReticleHit{25, 3, 4, true}; };
     result = click();
     CHECK(result.commands.size() == 1 && result.commands[0].type() == commands::EventType::Attack &&
