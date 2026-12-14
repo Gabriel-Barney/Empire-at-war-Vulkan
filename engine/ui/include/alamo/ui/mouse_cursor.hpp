@@ -95,6 +95,7 @@ struct CursorContext {
     bool fleet_drag = false;
     bool drop_on_fleet = false, drop_on_planet = false, drop_valid = true;
     Targeting targeting = Targeting::None;
+    bool reserve_drag = false;          // a reinforcement pad is still held during placement
     bool target_valid = true;
     int32_t special_weapon = 0;        // 0..2 (POINTER_ATTACK_WITH_SPECIAL_WEAPON_n)
     Hover hover = Hover::None;
