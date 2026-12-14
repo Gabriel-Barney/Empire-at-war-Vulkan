@@ -1160,6 +1160,8 @@ void GalacticHud::build_fleets(const GalacticHudFrame& f) {
             continue;
         }
         GalacticFleetSlot s = f.garrison[k];
+        // A known occupant has a unit popup in place of the slot hint.
+        buttons_.state(static_cast<uint32_t>(ci)).tooltip_index = f.garrison_known && s.object != 0 ? -1 : 0;
         s.count = 1;
         if (!f.garrison_known) {
             s.icon = "i_button_unknown.tga";
