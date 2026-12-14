@@ -283,6 +283,15 @@ void test_cursor() {
     c.over_sell = false;
     c.over_draggable = true;
     CHECK(choose_pointer(c) == Pointer::CanGrab);
+    CursorContext reserve;
+    reserve.targeting = CursorContext::Targeting::Reinforcement;
+    CHECK(choose_pointer(reserve) == Pointer::ReinforcementsLandingPoint);
+    reserve.reserve_drag = true;
+    CHECK(choose_pointer(reserve) == Pointer::Grabbing);
+    reserve.target_valid = false;
+    CHECK(choose_pointer(reserve) == Pointer::CantDrop);
+    reserve.over_ui = true;
+    CHECK(choose_pointer(reserve) == Pointer::Normal);
     c.fleet_drag = true;
     c.drop_on_planet = true;
     CHECK(choose_pointer(c) == Pointer::Drop);

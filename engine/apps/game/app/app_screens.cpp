@@ -1203,6 +1203,8 @@ void App::update_cursor(ui::HudDrawList& dl) {
                 c.targeting = ui::ability_pick_cursor(targeting.target_kind(), targeting.ability_type(), bview_.space(), hit_friendly);
             } else if (session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement)) {
                 c.targeting = ui::CursorContext::Targeting::Reinforcement;
+                const uint32_t held = ui_.tactical_hud.dragged_reinforcement();
+                c.reserve_drag = bview_.space() && held && held == session_ui_.battle.targeting.picks().reinforcement_unit();
                 c.target_valid = session_ui_.battle.targeting.drop_valid();
             } else if (session_ui_.battle.targeting.picks().strike()) {
                 // POINTER_BOMBING_RUN_TARGET (HUD_GAPS §9.5); #717 0x2f5c80 gives the bombardment pick the same cursor (0x21)

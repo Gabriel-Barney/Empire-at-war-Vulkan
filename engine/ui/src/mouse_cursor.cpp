@@ -131,7 +131,9 @@ Pointer choose_pointer(const CursorContext& c) {
                    : c.special_weapon == 1 ? Pointer::AttackWithSpecialWeapon1
                                            : Pointer::AttackWithSpecialWeapon2;
         case T::Beacon: return Pointer::PlaceBeacon;
-        case T::Reinforcement: return v ? Pointer::ReinforcementsLandingPoint : Pointer::CantDrop;
+        case T::Reinforcement:
+            if (!v) return Pointer::CantDrop;
+            return c.reserve_drag ? Pointer::Grabbing : Pointer::ReinforcementsLandingPoint;
         case T::BombingRun: return v ? Pointer::BombingRunTarget : Pointer::AttackWithSpecialWeaponInvalid;
         case T::TacticalBuild: return v ? Pointer::TacticalBuild : Pointer::CantMove;
         case T::TacticalSell: return Pointer::TacticalSell;
