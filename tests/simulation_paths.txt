@@ -26,6 +26,7 @@ engine/apps/game/rules/
 # hashers. tools/lint/check_simulation_paths.py fails on an unlisted file that registers a CrcRegistry system or
 # installs a command hook; the functions a hook calls are listed here by hand.
 engine/apps/game/src/game_session.cpp
+engine/apps/game/src/game_session_save.cpp
 engine/apps/game/src/battle_orders.cpp
 engine/apps/headless/main.cpp
 engine/apps/headless/ai_run.cpp

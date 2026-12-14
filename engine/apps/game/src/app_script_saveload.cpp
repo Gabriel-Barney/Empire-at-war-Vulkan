@@ -23,8 +23,7 @@
 #include <memory>
 #include <optional>
 
-#include "app_script.hpp"
-#include "game_app.hpp"  // the types the steps use (Options, the UI and game headers); App itself is private
+#include "script_steps.hpp"
 
 namespace alamo_game_app::script {
 
@@ -103,7 +102,7 @@ std::string list_text(AppProbe& a, std::string_view dialog) {
     const ui::GuiControl* c = control(a, dialog, kList);
     std::string out;
     if (c)
-        for (const std::u32string& l : c->items) out += (out.empty() ? "" : " | ") + utf8_of(l);
+        for (const std::u32string& l : c->items) out += (out.empty() ? "" : " | ") + ui::utf32_to_utf8(l);
     return out.empty() ? "(empty)" : out;
 }
 
@@ -159,7 +158,7 @@ ScriptStep step_click_hud(std::string component) {
     auto st = std::make_shared<State>();
     return {"click the HUD's " + component, [st, component](AppProbe& a, ui::InputFrame& f) {
                 if (st->aimed) return click_at(st->click, f, st->x, st->y, ui::Button::Left);
-                const bool gal = a.screen() == Screen::Galactic, bat = a.screen() == Screen::Battle && a.battle_view().active();
+                const bool gal = a.screen() == Screen::Galactic, bat = a.screen() == Screen::Battle && a.battle_active();
                 if ((!gal && !bat) || a.ui().gui.top() != nullptr) return false;
                 const int32_t ci = a.ui().components.find(component);
                 if (ci < 0) return stop(a, "HUD button", component + " is not a HUD component");
@@ -220,7 +219,7 @@ void open_save_dialog(std::vector<ScriptStep>& s) {
         const ui::GuiControl* b = control(a, kSave, "IDC_SAVE_GAME_BUTTON");
         const ui::GuiControl* e = control(a, kSave, kEdit);
         if (!b || !e) return stop(a, "Save dialog", "IDC_SAVE_GAME_BUTTON / IDC_SAVE_GAME_NAME_EDIT missing");
-        if (!b->enabled) return stop(a, "Save dialog", "Save is disabled: " + utf8_of(e->text));
+        if (!b->enabled) return stop(a, "Save dialog", "Save is disabled: " + ui::utf32_to_utf8(e->text));
         std::printf("saveload: Save dialog lists %s\n", list_text(a, kSave).c_str());
         return true;
     }, 120));
@@ -312,7 +311,7 @@ void save_typed(std::vector<ScriptStep>& s, const char* name, uint64_t written, 
     s.push_back(step_type(name));
     s.push_back(step_wait("name typed", [name](AppProbe& a) {
         const ui::GuiControl* e = control(a, kSave, kEdit);
-        if (!e || e->text != ui::utf8_to_utf32(name)) return stop(a, "typing", std::string("the name field holds \"") + (e ? utf8_of(e->text) : "") + "\", not " + name);
+        if (!e || e->text != ui::utf8_to_utf32(name)) return stop(a, "typing", std::string("the name field holds \"") + (e ? ui::utf32_to_utf8(e->text) : "") + "\", not " + name);
         return true;
     }, 10));
     if (!shot.empty()) s.push_back(step_shot(shot));
@@ -330,7 +329,7 @@ ScriptStep step_question(std::string what, const char* name, uint64_t written) {
                 }
                 const ui::GuiControl* cap = control(a, kConfirm, "IDC_CAPTION");
                 const ui::GuiControl* t = control(a, kConfirm, "IDC_USER_TEXT_STRING_1");
-                std::printf("saveload: %s question: \"%s\" / \"%s\"\n", what.c_str(), cap ? utf8_of(cap->text).c_str() : "-", t ? utf8_of(t->text).c_str() : "-");
+                std::printf("saveload: %s question: \"%s\" / \"%s\"\n", what.c_str(), cap ? ui::utf32_to_utf8(cap->text).c_str() : "-", t ? ui::utf32_to_utf8(t->text).c_str() : "-");
                 if (!t || !t->visible || t->text != ui::utf8_to_utf32(name)) fail(a, what, std::string("the question does not name ") + name);
                 if (!cap || cap->text.empty()) fail(a, what, "the question has no caption");
                 if (a.saves_written() != written) fail(a, what, "a save was written before the answer");
@@ -534,7 +533,7 @@ void add_saveload_steps(std::vector<ScriptStep>& s) {
     }, 10));
     s.push_back(step_wait("load screen ready", [](AppProbe& a) { return a.screen() == Screen::BattleLoad && a.ui().load.ready(); }, 6000));
     s.push_back(step_begin_battle());
-    s.push_back(step_wait("in the battle", [](AppProbe& a) { return a.screen() == Screen::Battle && a.battle_view().active(); }, 600));
+    s.push_back(step_wait("in the battle", [](AppProbe& a) { return a.screen() == Screen::Battle && a.battle_active(); }, 600));
     s.push_back(step_wait("the battle wrote [AutoSave]", [run](AppProbe& a) {
         run->autosave_tick = autosave_tick(a);
         if (run->autosave_tick == 0) fail(a, "autosave", "no [AutoSave] after the battle began");
@@ -560,7 +559,7 @@ void add_saveload_steps(std::vector<ScriptStep>& s) {
     }, 600));
     s.push_back(step_shot(png + "battle_load_screen.png"));
     s.push_back(step_begin_battle());
-    s.push_back(step_wait("back in the battle", [](AppProbe& a) { return a.screen() == Screen::Battle && a.battle_view().active(); }, 600));
+    s.push_back(step_wait("back in the battle", [](AppProbe& a) { return a.screen() == Screen::Battle && a.battle_active(); }, 600));
     s.push_back(step_wait("the battle save's load kept [AutoSave]", [run](AppProbe& a) {  // #913
         const uint64_t t = autosave_tick(a);
         std::printf("saveload: [AutoSave] at tick %" PRIu64 " after the battle load (written at %" PRIu64 ")\n", t, run->autosave_tick);

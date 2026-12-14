@@ -1,11 +1,14 @@
-// the screen rule table without a window or a GPU (app/screen_flow.hpp).
+// the screen rule table without a window or a GPU (screen_flow.hpp).
 #include <cstdio>
 #include <cstring>
 #include <utility>
 
-#include "../app/screen_flow.hpp"
+#include "alamo/game/screen_flow.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/game/battle_transition.hpp"
+#ifdef ALAMO_GAME_HAVE_UI
+#include "alamo/game/script_driver.hpp"
+#endif
 
 using namespace alamo_game_app;
 using ::alamo::test::g_fail;
@@ -147,7 +150,52 @@ void transitions() {
 }
 }  // namespace
 
+#ifdef ALAMO_GAME_HAVE_UI
+static void script_driver() {
+    struct Host {
+        int summaries = 0;
+        bool story = true;
+        bool story_open() const { return story; }
+        void close_story() { story = false; }
+        void open_story_summary() { ++summaries; }
+    } host;
+    using Driver = alamo::game::ScriptDriver<Host>;
+    using Frame = alamo::ui::InputFrame;
+    Driver driver;
+    Frame input;
+    driver.control.notes.push_back("startup");
+    driver.start({alamo::game::story_summary_step<Host>(),
+                  {"wait", [](Host& h, Frame&) { return !h.story; }}});
+    CHECK(driver.control.notes.size() == 1);
+    driver.control.hold_sim = driver.control.hold_release = true;
+    CHECK(driver.step(host, input) == Driver::Result::Waiting);
+    CHECK(host.summaries == 0 && !driver.control.hold_sim);
+    CHECK(driver.step(host, input) == Driver::Result::Waiting && host.summaries == 1);
+    CHECK(driver.step(host, input) == Driver::Result::Waiting);
+    CHECK(driver.step(host, input) == Driver::Result::Completed && driver.index() == 1);
+    for (int i = 0; i < 30; ++i) CHECK(driver.step(host, input) == Driver::Result::Waiting);
+    CHECK(host.story && !driver.done());
+    CHECK(driver.step(host, input) == Driver::Result::Completed);
+    CHECK(!host.story && driver.done() && host.summaries == 1);
+    driver.start({{"story", [](Host&, Frame&) { return false; }, 1}});
+    host.story = true;
+    CHECK(driver.step(host, input) == Driver::Result::Waiting);
+    CHECK(driver.step(host, input) == Driver::Result::Timeout);
+    CHECK(driver.control.failed && host.story);
+    driver.control.script_hold = true;
+    driver.control.smoke_ok = false;
+    driver.control.shot_path = "previous.png";
+    driver.start({alamo::game::story_summary_step<Host>()});
+    CHECK(!driver.control.failed && driver.control.smoke_ok && !driver.control.script_hold);
+    CHECK(driver.control.shot_path.empty() && driver.step_frames() == 0);
+}
+
+#endif
+
 int main() {
+#ifdef ALAMO_GAME_HAVE_UI
+    script_driver();
+#endif
     transitions();
     table();
     campaign_run();

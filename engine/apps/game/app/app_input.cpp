@@ -2,7 +2,6 @@
 #include "game_app.hpp"
 #include "options_pages.hpp"  // the game setup pages
 #include "alamo/data/values.hpp"  // data::trim
-#include "alamo/galactic/economy.hpp"  // build countdown speech
 #include "alamo/galactic/leader_planet.hpp"
 #include "alamo/game/galactic_ability_fx.hpp"  // #331
 #include "alamo/game/galactic_pick.hpp"  // #926
@@ -28,310 +27,6 @@ bool App::activate_special_fleet(uint32_t fleet_id, uint32_t planet_id) {
     ++galactic_totals_.activations;
     return true;
 }
-
-// #62 t05: the local corrupter's corruption speech (CampaignBattles::corruption_speech -> GameAudioHost::corruption_speech),
-// read from the battle planet's type.
-void App::corruption_speech_feedback() {
-    const sim::CampaignBattles* cb = session_ ? session_->battles() : nullptr;
-    if (!cb) return;
-    const std::span<const sim::CampaignBattles::CorruptionSpeechNote> notes = cb->corruption_speech();
-    if (session_ui_.corruption_speech_seen > notes.size()) session_ui_.corruption_speech_seen = 0;  // another battles host (a load)
-    const galactic::GalacticSim* g = session_->galaxy();
-    for (; session_ui_.corruption_speech_seen < notes.size(); ++session_ui_.corruption_speech_seen) {
-        const sim::CampaignBattles::CorruptionSpeechNote& n = notes[session_ui_.corruption_speech_seen];
-        if (n.player != local_player() || !g || n.planet >= g->planets().size()) continue;
-        const uint32_t t = g->planets()[n.planet].type;
-        if (t >= data_.types.size()) continue;
-        using K = sim::CampaignBattles::CorruptionSpeechNote::Kind;
-        const GameAudioHost::CorruptionSpeech kind = n.kind == K::Commencing ? GameAudioHost::CorruptionSpeech::Commencing
-                                                     : n.kind == K::Success  ? GameAudioHost::CorruptionSpeech::Success
-                                                                             : GameAudioHost::CorruptionSpeech::Failure;
-        const std::vector<GameAudioHost::CorruptionSlot> slots = GameAudioHost::corruption_slots(data_.types, static_cast<objects::TypeIndex>(t));
-        if (kind == GameAudioHost::CorruptionSpeech::Commencing) {
-            audio_.corruption_speech(kind, slots, n.type);
-            continue;
-        }
-        // #331 (0x28bf10 / 0x52bf50 -> 0x362510 [H]): the success / failure line and its talking head go to the galactic
-        // mode's External Hologram, when the planet's ENABLE_GALACTIC_CORRUPTION_HOLOGRAM flag is on; a pair already
-        // pending or running refuses it.
-        if (!session_ui_.presenter.corruption_hologram(data_.types.name(static_cast<objects::TypeIndex>(t)))) continue;
-        (void)hologram_.offer(GameAudioHost::corruption_speech_event(slots, n.type, kind), GameAudioHost::corruption_bink(slots, n.type, kind));
-    }
-}
-
-void App::hologram_reset() {
-    if (!hologram_movie_.empty() && advisor_movie_.playing() && ascii_iequals(advisor_movie_.name(), hologram_movie_)) {
-        advisor_movie_.stop(audio_);
-        gpu_.hud.clear_image_page(kAdvisorPage);
-    }
-    hologram_.reset();
-    hologram_ticket_ = 0;
-    hologram_movie_.clear();
-}
-
-// #331 the galactic mode's frame update 0x3639d0 (external_hologram.hpp): only on the galactic screen. Start queues the
-// line and plays the Bink looping on the command bar's advisor slot (0x2fc7a0(name, 1), the slot the story's talking
-// heads use; it replaces what the slot plays). [port] a story dialog's MOVIE on the slot keeps it (the line still
-// plays), as for the tactical intro movie. Stop ends the Bink when its line is gone.
-void App::hologram_step() {
-    if (!session_ || screen() != Screen::Galactic) return;
-    using A = game::ExternalHologram::Action::Kind;
-    const game::ExternalHologram::Action a = hologram_.update(audio_.current_speech(), audio_.speech_pending(hologram_ticket_),
-                                                              ui_.gui.has_focus());
-    if (a.kind == A::Start) {
-        hologram_ticket_ = audio_.hologram_speech(a.speech);
-        std::string err;
-        if (story_movie_) {
-            // the story's talking head stays
-        } else if (open_advisor_movie(a.bink, true, &err)) {
-            light_loop_ = false;  // the hologram owns the advisor slot now
-            hologram_movie_ = a.bink;
-        } else {
-            std::fprintf(stderr, "corruption hologram %s: %s\n", a.bink.c_str(), err.c_str());
-        }
-    } else if (a.kind == A::Stop) {
-        hologram_ticket_ = 0;
-        if (!hologram_movie_.empty() && advisor_movie_.playing() && ascii_iequals(advisor_movie_.name(), hologram_movie_)) {
-            advisor_movie_.stop(audio_);  // 0x30ac40
-            gpu_.hud.clear_image_page(kAdvisorPage);
-        }
-        hologram_movie_.clear();
-    }
-}
-
-// SFX / messages of the special events (local player only, P4_SIM_SYSTEMS §1.4, §2.3, §2.4, §3.3, §6.2). The "local error
-// SFX" (0x140b301c8) is not identified: [port] the GUI negative feedback.
-void App::special_feedback() {
-    if (!session_) return;
-    using K = galactic::GalacticEventKind;
-    auto type_name = [this](uint32_t t) { return t < data_.rules.types.size() ? data_.rules.types[t].name.c_str() : "?"; };
-    bool unlock_sfx = false;
-    const std::vector<galactic::GalacticEvent> batch = session_->take_special_events();
-    // #62 t06: the activation presentation 0x48e4d0 of this batch's successful applies (GameAudioHost::galactic_activations).
-    if (const galactic::GalacticSim* g = session_->galaxy()) {
-        const auto class_of = [g](uint32_t ref) { return g->special_def(ref).cls; };
-        for (const GameAudioHost::GalacticActivation& a : GameAudioHost::galactic_activations(batch, class_of, local_player())) {
-            if (a.planet >= g->planets().size() || a.type >= data_.types.size()) continue;
-            const galactic::PlanetState& p = g->planets()[a.planet];
-            const uint64_t planet = g->store().exists(p.object) ? static_cast<uint64_t>(g->store().id(p.object)) : 0u;
-            const objects::TypeIndex hero_type = static_cast<objects::TypeIndex>(a.type);
-            const std::string& ability = g->special_def(a.ability).name;
-            if (audio_.galactic_ability_effect(data_.types, hero_type, ability, static_cast<uint64_t>(a.hero), planet, p.position) != 0)
-                ++galactic_totals_.special_sfx;
-            // #331 its lights and particles (galactic_ability_fx.hpp). The user's light runs on the hero, which the
-            // galactic map does not draw (an orbiting hero is a HUD button), so only the planet's shows. [port] tier 3:
-            // the hero has no galactic model or position of its own in the port; its particle plays at the planet it
-            // sits at (ROOT; Owner_Particle_Bone_Name names bones of the hero's model). No vanilla galactic ability sets
-            // an owner particle.
-            const game::GalacticAbilityFx fx = game::galactic_ability_fx(data_.types, hero_type, ability);
-            if (fx.empty()) continue;
-            const auto pulse = [](const tactical::abilities::LightEffectDesc& l) {
-                render::LightPulse r;
-                r.type = l.type;
-                std::copy(l.color, l.color + 3, r.c1);
-                std::copy(l.color2, l.color2 + 3, r.c2);
-                r.duration = l.duration;
-                r.pulses = l.pulses;
-                return r;
-            };
-            if (a.hero != 0) gview_.start_light_pulse(static_cast<uint64_t>(a.hero), pulse(fx.owner_light), now_s_);
-            if (planet != 0) {
-                gview_.spawn_planet_particle(fx.owner_particle.type, static_cast<uint32_t>(planet), {}, fx.owner_particle.lifetime_frames, now_s_);
-                gview_.start_light_pulse(planet, pulse(fx.target_light), now_s_);
-                gview_.spawn_planet_particle(fx.target_particle.type, static_cast<uint32_t>(planet), fx.target_particle.bones,
-                                             fx.target_particle.lifetime_frames, now_s_);
-            }
-        }
-    }
-    for (const galactic::GalacticEvent& e : batch) {
-        const bool local = e.player == local_player();
-        switch (e.kind) {
-            case K::SpecialError:
-                if (local) audio_.negative_feedback();
-                break;
-            case K::BlackMarketPurchase:
-                if (local && e.other_player == 1) {
-                    audio_.faction_sfx("SFXEvent_New_Construction_Options_Available");
-                    audio_.faction_sfx("SFXEvent_Slice_Success");
-                    ++galactic_totals_.special_sfx;
-                }
-                break;
-            case K::GalacticSabotage:
-                if (local) {
-                    audio_.faction_sfx("SFXEvent_Sabotage_Success");
-                    ++galactic_totals_.special_sfx;
-                }
-                break;
-            case K::SuperWeaponHacked:
-                if (local) {
-                    audio_.faction_sfx("SFXEvent_Hack_Success");
-                    ++galactic_totals_.special_sfx;
-                }
-                break;
-            case K::HeroRespawned:
-                if (local && e.type < data_.types.size()) {
-                    audio_.ui(data_.types.get_string(static_cast<objects::TypeIndex>(e.type), "SFXEvent_Hero_Respawned"));
-                    ++galactic_totals_.special_sfx;
-                }
-                break;
-            case K::SabotageVigilance:  // TEXT_SABOTAGE_FAILURE_VIGILANCE to the saboteur's owner, _PREVENTED_ to the planet's
-                if (local || e.other_player == local_player()) {
-                    // the message callback (P4 §2.7.1) as an urgent advisor line.
-                    galactic_message(local ? "TEXT_SABOTAGE_FAILURE_VIGILANCE" : "TEXT_SABOTAGE_PREVENTED_VIGILANCE");
-                    ++galactic_totals_.special_msgs;
-                }
-                break;
-            case K::TypeUnlocked:  // REMAINING_GAPS 1.4 / 1.5: the local player's new construction options (one SFX per batch)
-                if (local) {
-                    std::printf("unlocked: %s (%s)\n", type_name(e.type),
-                                e.value == 1 ? "tech sweep" : e.value == 2 ? "slice" : e.value == 4 ? "corruption" : "story / Lua");
-                    if (!unlock_sfx) {
-                        audio_.faction_sfx("SFXEvent_New_Construction_Options_Available");
-                        ++galactic_totals_.special_sfx;
-                        unlock_sfx = true;
-                    }
-                }
-                break;
-            case K::Slice:  // REMAINING_GAPS 1.3 step 7: outcome messages (slicer owner; vigilance also to the planet owner)
-                if (local || (e.value == 4 && e.other_player == local_player())) {
-                    const char* id = e.value == 0   ? "TEXT_SLICE_SUCCESS"
-                                     : e.value == 1 ? "TEXT_SLICE_FAILURE_CAPTURED"
-                                     : e.value == 3 ? "TEXT_SLICE_FAILURE_CHEATED"
-                                     : e.value == 4 ? (local ? "TEXT_SLICE_FAILURE_VIGILANCE" : "TEXT_SLICE_PREVENTED_VIGILANCE")
-                                                    : nullptr;  // 2 lost effort: no message [port: none identified]
-                    std::printf("slice: %s %s%s%s\n", type_name(e.type), e.value == 0 ? "unlocked" : e.value == 2 ? "lost effort" : "failed",
-                                id ? ", message " : "", id ? id : "");
-                    if (id) {
-                        galactic_message(id);  // an urgent advisor line
-                        ++galactic_totals_.special_msgs;
-                    }
-                    if (local && e.value == 0) {
-                        audio_.faction_sfx("SFXEvent_Slice_Success");
-                        ++galactic_totals_.special_sfx;
-                    } else if (local) {  // ui4 t05 [port]: every failed outcome (captured, lost effort, cheated, vigilance)
-                        audio_.faction_sfx("SFXEvent_Slice_Failure");
-                        ++galactic_totals_.special_sfx;
-                    }
-                }
-                break;
-            default: break;
-        }
-    }
-}
-// Factions.xml announcer events of the local player - the galactic event ones (game::galactic_announcement) and
-// [port] SFXEvent_Max_Credits_Limit_Reached when the credits reach the account cap (rising edge).
-void App::announcer_feedback() {
-    const galactic::GalacticSim* g = galaxy();
-    if (!session_ || !g) return;
-    const int32_t me = local_player();
-    using K = galactic::GalacticEventKind;
-    constexpr uint32_t kNoPassThrough = 0xFFFFFFFFu;
-    uint32_t pass_through_fleet = kNoPassThrough;  // the fleet of the event before, when a pass-through arrival
-    for (const galactic::GalacticEvent& e : session_->take_announce_events()) {
-        // q6 t36 (owner setter 0x3fb040 tail, Q6_T27 §1 [H]): every owner change queues "<planet>: Control changed from
-        // <old> to <new>" at the back of the advisor hint queue in red, whoever the owners are; the _BONUS text with the
-        // planet's Planet_Capture_Bonus_Reward when the new owner is the local player and the bonus was paid (planet not
-        // destroyed, new owner's faction playable).
-        // [port] retail queues it when the HUD text method (0x140b31410) exists, i.e. whenever the HUD is up; the port's
-        // queue is drained only while a story presenter runs (story_present_frame), so it queues only then (no growth).
-        auto changed_hands = [&](std::optional<int32_t> bonus) {
-            const char* id = bonus ? "TEXT_PLANET_CHANGED_HANDS_BONUS" : "TEXT_PLANET_CHANGED_HANDS";
-            const std::u16string* fmt = ui_.text.find(id);
-            const std::u32string format = fmt ? ui::utf16_to_utf32(*fmt) : ui::utf8_to_utf32(id);  // [port] a missing id shows the id
-            return changed_hands_text(format, planet_label(data_, ui_.text, *g, e.planet), owner_label(e.other_player), owner_label(e.player), bonus);
-        };
-        if (e.kind == K::PlanetOwnerChanged && e.planet < g->planets().size() && session_ui_.story_present_story) {
-            std::optional<int32_t> bonus;
-            if (me >= 0 && e.player == me && !g->planets()[e.planet].destroyed && static_cast<size_t>(me) < g->players().size()) {
-                const uint32_t fac = g->players()[static_cast<size_t>(me)].faction;
-                const uint32_t ptype = g->planets()[e.planet].type;
-                if (fac < g->rules().factions.size() && g->rules().factions[fac].is_playable && ptype < g->rules().types.size())
-                    bonus = g->rules().types[ptype].capture_bonus;
-            }
-            session_ui_.presenter.queue_message(changed_hands(bonus), kChangedHandsColor);
-        }
-        // ui4 t11 (P4_SIM_SYSTEMS §2.7.3): an enemy approach at most every 5 s of wall-clock time (all planets together),
-        // with the urgent line TEXT_ENEMY_FLEET_APPROACHING_LOCATION ("##0" = the planet) in (0, 193, 91).
-        const bool approach = e.kind == K::FleetDeparted;
-        if (const char* tag = galactic_announcement(*g, e, me); tag && !(approach && now_s_ - session_ui_.last_approach_s < 5.0)) {
-            audio_.faction_sfx(tag);
-            ++galactic_totals_.announcements;
-            if (approach) {
-                session_ui_.last_approach_s = now_s_;
-                const std::u16string* t = ui_.text.find("TEXT_ENEMY_FLEET_APPROACHING_LOCATION");
-                std::u32string line = t ? ui::utf16_to_utf32(*t) : std::u32string(U"##0");
-                if (const size_t at = line.find(U"##0"); at != std::u32string::npos) line.replace(at, 3, planet_label(data_, ui_.text, *g, e.other_planet));
-                session_ui_.presenter.urgent_message(std::move(line), StoryColor{0, 193, 91, 255});
-            }
-        }
-        // the local player's production begin / cancel / complete -> the built type's SFXEvent_Build_* (and
-        // Build_Music_Completed). Galactic production types index the object type table (as HeroRespawned).
-        // #67 t04: a cancel only when a queue cancel removed it (galactic::cancel_voiced), not a queue wipe; so every
-        // ProductionCanceled reaching the kind mapping below is a voiced one.
-        if (me >= 0 && e.player == me && e.type < data_.types.size() &&
-            (e.kind == K::ProductionBegin || galactic::cancel_voiced(e) || e.kind == K::ProductionCompleted)) {
-            const GameAudioHost::Production kind = e.kind == K::ProductionBegin      ? GameAudioHost::Production::Begin
-                                                   : e.kind == K::ProductionCanceled ? GameAudioHost::Production::Cancel
-                                                                                     : GameAudioHost::Production::Complete;
-            audio_.production(data_.types, static_cast<objects::TypeIndex>(e.type), kind);
-        }
-        // aud2 t07 (BATTLE_TRANSITIONS, departure 0x431c80): Galactic_Fleet_Hyperspace when the local player owns or sees
-        // the departing fleet. mcx4 t14 (MCX4_GAL2_RE_ANSWERS Q3): "sees" is the fleet visibility vote 0x433090
-        // (GalacticSim::fleet_visible_to_local). Only the
-        // move order's departure plays it: a pass-through hop re-departs without 0x431c80, and GalacticSim emits that
-        // departure right after the fleet's FleetArrived(kArrivePassThrough), so the stream order tells them apart.
-        const bool pass_through_departure = e.kind == K::FleetDeparted && e.fleet == pass_through_fleet;
-        pass_through_fleet = e.kind == K::FleetArrived && e.value == galactic::kArrivePassThrough ? e.fleet : kNoPassThrough;
-        if (e.kind == K::FleetDeparted && me >= 0 && !pass_through_departure) {
-            const bool sees = e.player != me && g->fleet_visible_to_local(e.fleet);
-            audio_.fleet_departure(e.player == me, sees);
-        }
-    }
-    // mcx4 t13 (MCX4_T09_RE_ANSWERS Q7, production speech 0x401e50): a queue head whose type has Build_Countdown_Timer and
-    // a Build_Speech_Countdowns prefix speaks the countdown (econ::build_countdown_speech) as its remaining time crosses
-    // the minute / ten-second / second steps; every player hears it (no owner test). [port] the subtitle line retail
-    // shows with subtitles on is not drawn; a newly seen head speaks from its next change on.
-    for (uint32_t pi = 0; pi < g->planets().size(); ++pi)
-        for (uint32_t qi = 0; qi < 2; ++qi) {
-            const auto key = std::make_pair(pi, qi);
-            const auto& q = g->planets()[pi].queue[qi];
-            const galactic::TypeInfo* ti = !q.empty() && q.front().type < g->rules().types.size() ? &g->rules().types[q.front().type] : nullptr;
-            if (!ti || !ti->build_countdown_timer || ti->build_speech_countdowns.empty()) {
-                session_ui_.countdown_speech_seen.erase(key);
-                continue;
-            }
-            const galactic::BuildEntry& e = q.front();
-            const float rem = galactic::econ::timer_remaining_seconds(e.start, e.duration, g->frame());
-            const auto [it, fresh] = session_ui_.countdown_speech_seen.try_emplace(key, e.start, rem);
-            if (!fresh && it->second.first == e.start) {
-                const std::string ev = galactic::econ::build_countdown_speech(ti->build_speech_countdowns, it->second.second, rem);
-                if (!ev.empty()) audio_.speech(ev);
-            }
-            it->second = {e.start, rem};
-        }
-    // ui4 t11 (§2.7.3, player tick 0x287e70): SFXEvent_Strategic_Pop_Cap_Reached when the population used rises above a
-    // previous value > 0 and reaches the capacity. Retail never plays SFXEvent_Max_Credits_Limit_Reached or
-    // _Build_Impossible_Location_Blockaded (no reader of either field).
-    if (me >= 0 && static_cast<size_t>(me) < g->players().size()) {
-        const int32_t used = g->population_used(me);
-        if (session_ui_.prev_pop_used > 0 && used > session_ui_.prev_pop_used && g->population_capacity(me) <= used) {
-            audio_.faction_sfx("SFXEvent_Strategic_Pop_Cap_Reached");
-            ++galactic_totals_.announcements;
-        }
-        session_ui_.prev_pop_used = used;
-    }
-}
-
-// a galactic message (the original's message callback 0x140b313c0, P4_SIM_SYSTEMS §2.7.1): text from the
-// MasterTextFile (the id when missing) as an urgent advisor line.
-void App::galactic_message(std::string_view id) {
-    const std::u16string* t = ui_.text.find(id);
-    // ui4 t11 (P4_SIM_SYSTEMS §2.7.1): an urgent advisor line in the local player's faction <Color>.
-    ui::Rgba8 c{255, 255, 255, 255};
-    if (const galactic::GalacticSim* g = galaxy()) c = faction_rgba(*g, local_player(), false, c);
-    session_ui_.presenter.urgent_message(t ? ui::utf16_to_utf32(*t) : ui::utf8_to_utf32(id), StoryColor{c.r, c.g, c.b, 255});
-}
-// --- end P4 host ---
 
 void App::post_tick() {
     audio_.sim_tick();
@@ -455,8 +150,8 @@ game::SimGateInput App::sim_gate_input() const {
     game::SimGateInput in;
     in.screen = static_cast<game::SimGateInput::Screen>(screen());
     in.session = session_ != nullptr;
-    in.probe_hold = ctl_.hold_sim;
-    in.script_hold = ctl_.script_hold;
+    in.probe_hold = script_.control.hold_sim;
+    in.script_hold = script_.control.script_hold;
     in.paused = paused_;
     in.battle_end_open = session_ui_.transition.end_open();
     in.story_summary_open = session_ui_.story_summary_open;
@@ -678,7 +373,7 @@ void App::host_request(const game::host_req::OpenPlanetInfo& r) {  // GALACTIC_D
     if (row == kInvalidPlanet) return;
     ui::PlanetInfoData d = planet_info_data(*g, row);
     d.planet = r.planet;
-    if (!info_ui_.screens.show_planet_info(d)) ctl_.notes.push_back("planet info dialog missing");
+    if (!info_ui_.screens.show_planet_info(d)) control().notes.push_back("planet info dialog missing");
 }
 void App::host_request(const game::host_req::BeginReinforcement& r) {  // the drop point is the next left click in the world
     std::optional<sim::LiveBattleReadView> rv;
@@ -1415,7 +1110,7 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
                 c.difficulty = a.difficulty;
                 c.game_options = game::CampaignOptionsPage::session_options(a.game_options);  // ui1 t06
                 if (!start_session(make_session_spec(c, session_options()))) {
-                    ctl_.notes.push_back("campaign " + a.campaign + " did not start");
+                    control().notes.push_back("campaign " + a.campaign + " did not start");
                     open_main_menu();
                 }
                 break;

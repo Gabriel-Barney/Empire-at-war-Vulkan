@@ -11,8 +11,7 @@
 //   the map's home; the chord in both press and release orders and re-pressed while draining emits no selection or
 //   order, the next ordinary click, box selection, a same-type double click and a double-press move all work, and a
 //   focus loss mid-orbit drops the cursor lock.
-#include "app_script.hpp"
-#include "game_app.hpp"
+#include "script_steps.hpp"
 
 #include <cmath>
 
@@ -28,7 +27,7 @@ Vec3 cross3(Vec3 a, Vec3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b
 float len3(Vec3 a) { return std::sqrt(dot3(a, a)); }
 
 ui::View cam_view(AppProbe& a) {
-    return ui::make_view(a.battle_view().camera_params(a.width(), a.height()), a.width(), a.height());
+    return ui::make_view(a.battle_params(), a.width(), a.height());
 }
 
 void cam_fail(AppProbe& a, const std::string& what) {
@@ -37,15 +36,11 @@ void cam_fail(AppProbe& a, const std::string& what) {
     a.control().smoke_ok = false;
 }
 
-const terrain::Terrain* land_terrain(AppProbe& a) {
-    const render::MapScene* sc = a.battle_view().scene();
-    return sc && !a.battle_view().space() ? &sc->map().terrain : nullptr;
-}
 
 // The terrain (land) or the pivot plane (space) under pixel (px, py): a march along the pick ray, then a bisection.
 bool ground_hit(AppProbe& a, const ui::View& v, int32_t px, int32_t py, Vec3& hit) {
     const tactical::Ray r = ui::pixel_ray(v, px, py);
-    const terrain::Terrain* t = land_terrain(a);
+    const terrain::Terrain* t = a.land_terrain();
     if (!t) return ui::ray_plane_z(r, a.battle_camera().look_at().z, hit);
     auto at = [&](float s) { return Vec3{r.origin.x + r.dir.x * s, r.origin.y + r.dir.y * s, r.origin.z + r.dir.z * s}; };
     auto above = [&](float s) {
@@ -118,7 +113,7 @@ bool radar_ok(const ui::RadarFootprint& fp, std::string& why) {
 bool selection_centre(AppProbe& a, Vec3& c) {
     double x = 0, y = 0, z = 0;
     uint32_t n = 0;
-    for (const render::SnapshotObject& o : a.battle_view().frame().objects)
+    for (const DrawnUnit& o : a.drawn_units())
         for (const uint32_t id : a.selection())
             if (static_cast<uint32_t>(o.id) == id) {
                 x += o.position.x, y += o.position.y, z += o.position.z;
@@ -132,7 +127,7 @@ bool selection_centre(AppProbe& a, Vec3& c) {
 // The first local movable unit drawn on screen and its pixel (false: none).
 bool local_unit_pixel(AppProbe& a, uint32_t& id, int32_t& px, int32_t& py) {
     const ui::View v = cam_view(a);
-    for (const render::SnapshotObject& o : a.battle_view().frame().objects) {
+    for (const DrawnUnit& o : a.drawn_units()) {
         if (o.owner != a.local_player() || !a.unit_moves(o.id)) continue;
         float sx = 0, sy = 0;
         if (!ui::project(v, {o.position.x, o.position.y, o.position.z}, sx, sy)) continue;
@@ -293,12 +288,12 @@ ScriptStep step_click_unit(std::string name, bool double_click) {
 
 ScriptStep step_tactical360_on() {
     return {"Tactical 360 on (camera playtest)", [](AppProbe& a, ui::InputFrame&) {
-                if (!a.battle_view().active()) return false;
+                if (!a.battle_active()) return false;
                 ui::CameraTuning t = a.battle_camera().tuning();
                 t.mode = ui::TacticalCameraMode::Tactical360;
                 t.chord_orbit = true;
                 a.battle_camera().set_tuning(t);
-                std::printf("script: camera playtest - Tactical 360 on, chord orbit on (%s)\n", a.battle_view().space() ? "space" : "land");
+                std::printf("script: camera playtest - Tactical 360 on, chord orbit on (%s)\n", a.space() ? "space" : "land");
                 if (!a.battle_camera().tactical360()) cam_fail(a, "Tactical 360 did not turn on");
                 return true;
             }};
@@ -326,7 +321,7 @@ void add_camera_playtest_steps(std::vector<ScriptStep>& s, const std::string& pr
                          if (a.screen() != Screen::Battle) return false;
                          a.control().hold_sim = true;
                          const int32_t w = static_cast<int32_t>(a.width()), h = static_cast<int32_t>(a.height());
-                         const bool space = a.battle_view().space();
+                         const bool space = a.space();
                          const int frames = 80;
                          const int n = st->n++;
                          f.mouse_inside = true;
@@ -353,7 +348,7 @@ void add_camera_playtest_steps(std::vector<ScriptStep>& s, const std::string& pr
                              }
                          }
                          st->prev = v.forward;
-                         if (const terrain::Terrain* t = land_terrain(a)) st->min_clear = std::min(st->min_clear, v.eye.z - t->sample_height(v.eye.x, v.eye.y));
+                         if (const terrain::Terrain* t = a.land_terrain()) st->min_clear = std::min(st->min_clear, v.eye.z - t->sample_height(v.eye.x, v.eye.y));
                          if (n == 0) {
                              f.buttons_down = f.buttons_pressed = mb;
                              return false;
@@ -406,8 +401,7 @@ void add_camera_playtest_steps(std::vector<ScriptStep>& s, const std::string& pr
     }
     s.push_back(step_shot(prefix + "_t360_rolled.png"));
     s.push_back(step_key("camera playtest: Backslash", ui::vk::kOem5));
-    s.push_back(step_wait("camera playtest: horizon level", [](AppProbe& a) {
-        static int waited = 0;
+    s.push_back(step_wait("camera playtest: horizon level", [waited = 0](AppProbe& a) mutable {
         a.control().hold_sim = true;
         const bool level = std::fabs(a.battle_camera().roll_deg()) < 1.0f && cam_view(a).up.z > 0.0f;
         if (!level && ++waited < 150) return false;
@@ -521,8 +515,7 @@ void add_camera_playtest_steps(std::vector<ScriptStep>& s, const std::string& pr
                      },
                      300});
         s.push_back(step_hotkey("camera playtest: Insert", ui::hk::kTacticalOverview));
-        s.push_back(step_wait("camera playtest: Insert cross-fades", [st](AppProbe& a) {
-            static int waited = 0;
+        s.push_back(step_wait("camera playtest: Insert cross-fades", [st, waited = 0](AppProbe& a) mutable {
             a.control().hold_sim = true;
             const bool faded = a.battle_camera().overview_changes() != st->changes0;
             if (!faded && ++waited < 30) return false;
@@ -546,7 +539,7 @@ void add_camera_playtest_steps(std::vector<ScriptStep>& s, const std::string& pr
         s.push_back({"camera playtest: radar footprints", [st, prefix](AppProbe& a, ui::InputFrame& f) {
                          a.control().hold_sim = true;
                          ui::TacticalCameraController& c = a.battle_camera();
-                         const bool space = a.battle_view().space();
+                         const bool space = a.space();
                          static const char* kNames[] = {"shallow", "rolled", "inverted", "up"};
                          const int count = space ? 4 : 3;
                          if (st->k >= count) {
@@ -569,7 +562,7 @@ void add_camera_playtest_steps(std::vector<ScriptStep>& s, const std::string& pr
                          if (st->settle == 43) {
                              const ui::View v = cam_view(a);
                              const Vec3 piv = c.look_at();
-                             const terrain::Terrain* t = land_terrain(a);
+                             const terrain::Terrain* t = a.land_terrain();
                              const float gz = t ? t->sample_height(piv.x, piv.y) : piv.z;
                              const ui::RadarFootprint fp = ui::tactical_radar_footprint(v, gz, piv);
                              std::string why;
@@ -712,8 +705,7 @@ void add_camera_playtest_steps(std::vector<ScriptStep>& s, const std::string& pr
             return true;
         }));
         s.push_back(step_hotkey("camera playtest: End", ui::hk::kCameraReset));
-        s.push_back(step_wait("camera playtest: End settled", [p0](AppProbe& a) {
-            static int waited = 0;
+        s.push_back(step_wait("camera playtest: End settled", [p0, waited = 0](AppProbe& a) mutable {
             a.control().hold_sim = true;
             if (++waited < 90) return false;
             const Vec3 la = a.battle_camera().look_at();
@@ -727,8 +719,7 @@ void add_camera_playtest_steps(std::vector<ScriptStep>& s, const std::string& pr
             return true;
         }, 200));
         s.push_back(step_hotkey("camera playtest: Home", ui::hk::kCameraHome));
-        s.push_back(step_wait("camera playtest: Home settled", [](AppProbe& a) {
-            static int waited = 0;
+        s.push_back(step_wait("camera playtest: Home settled", [waited = 0](AppProbe& a) mutable {
             a.control().hold_sim = true;
             if (++waited < 120) return false;
             // the map's home as the look-at bounds clamp it (the frame bounds the look-at by the view in both modes, #297)
@@ -830,7 +821,7 @@ void add_camera_playtest_steps(std::vector<ScriptStep>& s, const std::string& pr
     s.push_back(step_click_unit("camera playtest: a click after the focus loss", false));
     s.push_back(step_wait("camera playtest: done", [](AppProbe& a) {
         a.control().hold_sim = false;
-        std::printf("script: camera playtest - done (%s)\n", a.battle_view().space() ? "space" : "land");
+        std::printf("script: camera playtest - done (%s)\n", a.space() ? "space" : "land");
         return true;
     }));
 }

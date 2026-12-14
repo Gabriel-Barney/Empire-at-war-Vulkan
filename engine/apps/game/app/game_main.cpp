@@ -22,7 +22,7 @@
 //                   (3 = kExitDifferentData: refused only because the save's game data / mods differ).
 // Game data: --game DIR or ALAMO_FOC_DATA (the FoC "corruption" folder).
 #include "game_app.hpp"
-#include "app_script.hpp"  // script::make_script
+#include "alamo/game/app_script.hpp"  // script::make_script
 #include "alamo/sim/battle_ai.hpp"
 #include <algorithm>
 #include <filesystem>
@@ -505,7 +505,7 @@ bool App::init() {
         overlay_.set_log(true);
     }
     if (opt_.frame_overlay) overlay_.set_shown(true, opt_.profile);
-    if (!opt_.smoke.empty()) script_ = script::make_script(opt_, *this);
+    if (!opt_.smoke.empty()) script_.start(script::make_script(options(), *this));
     if (bench_active()) return bench_start();  // BM2a: straight into the save, no intro or menus
     if (!opt_.movies.empty() && next_movie()) flow_.on(ScreenEvent::IntroMovies);
     else show_menu_after_intro();
@@ -527,7 +527,7 @@ int App::run() {
         update_display_rate(false);
         limiter_.wait();  // [port: Gabriel] frame rate cap (live play only)
         if (opt_.frames >= 0 && static_cast<long>(frames_) >= opt_.frames) break;
-        if (!script_.empty() && script_step_ >= script_.size()) break;
+        if (!script_.empty() && script_.done()) break;
         if (bench_active() && bench_done()) break;
         if (script_.empty() && screen() == Screen::Menu && !ui_.gui.top() && controls_.world.key_pressed(ui::vk::kEscape)) break;
     }
@@ -547,9 +547,9 @@ int App::run() {
     }
     int rc = bench_active() ? bench_finish() : 0;
     if (!script_.empty()) {
-        const bool finished = script_step_ >= script_.size() && !ctl_.failed;
+        const bool finished = script_.done() && !script_.control.failed;
         std::printf("smoke %s: %zu / %zu steps, %" PRIu64 " frames, %" PRIu64 " battles, galactic AI orders %" PRIu64 "\n", opt_.smoke.c_str(),
-                    script_step_, script_.size(), frames_, battles_seen_, session_ ? session_->galactic_ai_orders() : 0);
+                    script_.index(), script_.size(), frames_, battles_seen_, session_ ? session_->galactic_ai_orders() : 0);
         print_upscaler_line();  // #107 / #108: the upscaler the run drew with
         if (session_)
             std::printf("session: %" PRIu64 " ticks, orders routed %" PRIu64 " (moves %" PRIu64 ", attacks %" PRIu64 ", rejected %" PRIu64
@@ -574,7 +574,7 @@ int App::run() {
         // OI host: the camera / controls decisions hold on the tables the run used (scripts never rebind).
         for (const std::string& v : check_control_decisions(ui_.hotkeys, ui_.bindings)) {
             std::fprintf(stderr, "controls: %s\n", v.c_str());
-            ctl_.smoke_ok = false;
+            script_.control.smoke_ok = false;
         }
         if (session_) {
             const PortEventStats& ps = session_->port_stats();
@@ -596,9 +596,9 @@ int App::run() {
                         session_ui_.story_ui.raised_total(), story_ui_sent_, ps.story_ui, ps.story_ui_dropped, reward_movies_,
                         reward_speeches_);  // L1/S4 wave 1
         }
-        for (const std::string& n : ctl_.notes) std::printf("note: %s\n", n.c_str());
+        for (const std::string& n : control().notes) std::printf("note: %s\n", n.c_str());
         const bool crc = finished && crc_check();
-        if (!finished || !crc || !ctl_.smoke_ok) rc = 1;
+        if (!finished || !crc || !script_.control.smoke_ok) rc = 1;
     }
     shutdown();
     const uint32_t ve = ctx_.validation_errors(), vw = ctx_.validation_warnings();

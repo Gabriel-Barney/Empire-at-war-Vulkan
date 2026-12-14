@@ -1,5 +1,5 @@
 // alamo_game host, the screen rule table (screen_flow.hpp).
-#include "screen_flow.hpp"
+#include "alamo/game/screen_flow.hpp"
 
 namespace alamo_game_app {
 

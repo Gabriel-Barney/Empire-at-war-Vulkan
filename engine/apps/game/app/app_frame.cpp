@@ -424,7 +424,7 @@ bool App::render_frame() {
     bi.filter = VK_FILTER_LINEAR;
     fn.vkCmdBlitImage2(cmd, &bi);
     rhi::cmd_barrier(fn, cmd, rhi::transition(sw, rhi::ImageState::TransferDst, rhi::ImageState::Present));
-    const bool readback = !ctl_.shot_path.empty();
+    const bool readback = !script_.control.shot_path.empty();
     if (readback) {
         VkBufferImageCopy copy{};
         copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -463,12 +463,12 @@ bool App::render_frame() {
         const auto* px = static_cast<const uint8_t*>(targets_.readback.mapped());
         std::vector<uint8_t> rgba(px, px + static_cast<size_t>(w) * h * 4);
         for (size_t i = 3; i < rgba.size(); i += 4) rgba[i] = 255;
-        const bool wrote = render::write_png_rgba(ctl_.shot_path, w, h, rgba);
-        std::printf("%s %s (%s: %u draws, %u instances)\n", wrote ? "wrote" : "FAILED", ctl_.shot_path.c_str(), screen_name(screen()), draw_stats_.draws,
+        const bool wrote = render::write_png_rgba(script_.control.shot_path, w, h, rgba);
+        std::printf("%s %s (%s: %u draws, %u instances)\n", wrote ? "wrote" : "FAILED", script_.control.shot_path.c_str(), screen_name(screen()), draw_stats_.draws,
                     draw_stats_.instances);
-        if (!wrote) ctl_.smoke_ok = false;
-        ctl_.shot_path.clear();
-        ctl_.shot_done = true;
+        if (!wrote) script_.control.smoke_ok = false;
+        script_.control.shot_path.clear();
+        script_.control.shot_done = true;
     }
     return ok;
 }
@@ -502,33 +502,21 @@ void App::frame() {
     ui::InputFrame raw;
     if (!script_.empty()) {
         raw = idle_frame();
-        if (script_step_ < script_.size()) {
-            if (ctl_.hold_release) ctl_.hold_sim = ctl_.hold_release = false;
-            ScriptStep& s = script_[script_step_];
-            // Story dialogs fire whenever the plots say so: outside the story steps the script closes one after 30 frames.
-            if (ui_.gui.find(ui::dlg::kStory) && s.name.find("story") == std::string::npos) {
-                if (++story_dialog_frames_ > 30) {
-                    ui_.gui.close(ui::dlg::kStory);
-                    std::printf("script: story dialog closed\n");
-                }
-            } else {
-                story_dialog_frames_ = 0;
-            }
-            if (s.run(*this, raw)) {
-                std::printf("script: %s done (frame %" PRIu64 ", %s, tick %" PRIu64 ")\n", s.name.c_str(), frames_, screen_name(screen()),
+        if (!script_.done()) {
+            const auto& name = script_.name();
+            const auto result = script_.step(*this, raw);
+            if (result == SmokeDriver::Result::Completed) {
+                std::printf("script: %s done (frame %" PRIu64 ", %s, tick %" PRIu64 ")\n", name.c_str(), frames_, screen_name(screen()),
                             session_ ? session_->host().frame() : 0);
                 std::fflush(stdout);  // a killed or stuck run still shows how far it came
-                ++script_step_;
-                step_frames_ = 0;
-            } else if (++step_frames_ % 1800 == 0) {
-                std::printf("script: still on '%s' (frame %" PRIu64 ", %u frames in)\n", s.name.c_str(), frames_, step_frames_);
+            } else if (script_.step_frames() % 1800 == 0) {
+                std::printf("script: still on '%s' (frame %" PRIu64 ", %u frames in)\n", name.c_str(), frames_, script_.step_frames());
                 std::fflush(stdout);
             }
-            if (script_step_ < script_.size() && step_frames_ > s.timeout_frames) {
-                std::fprintf(stderr, "script: step '%s' timed out (%s); dialogs:", s.name.c_str(), screen_name(screen()));
+            if (result == SmokeDriver::Result::Timeout) {
+                std::fprintf(stderr, "script: step '%s' timed out (%s); dialogs:", name.c_str(), screen_name(screen()));
                 for (const std::string& n : ui_.gui.open_names()) std::fprintf(stderr, " %s", n.c_str());
                 std::fprintf(stderr, "\n");
-                ctl_.failed = true;
                 flow_.on(ScreenEvent::Quit);
                 return;
             }
@@ -741,12 +729,12 @@ void App::frame() {
     // 4. Render, 5. audio (listener from the camera).
     if (screen() == Screen::Quit) return;
     // BM2a: a PNG of every Nth counted frame (named by its index; an unsettled frame is drawn again under the same name).
-    if (bench_measuring() && opt_.bench.png_every && ctl_.shot_path.empty()) {
+    if (bench_measuring() && opt_.bench.png_every && script_.control.shot_path.empty()) {
         const uint64_t idx = bench_fixed() ? driver_.bench.clock.frames() : static_cast<uint64_t>(driver_.bench.frame_ms.size());
         if (idx % opt_.bench.png_every == 0) {
             char name[64];
             std::snprintf(name, sizeof name, "/bench_%06" PRIu64 ".png", idx);
-            ctl_.shot_path = opt_.bench.png_dir + name;
+            script_.control.shot_path = opt_.bench.png_dir + name;
         }
     }
     const auto render0 = Clock::now();
@@ -755,7 +743,7 @@ void App::frame() {
     ft_.render = static_cast<float>(ms_since(render0));
     if (!rendered) {
         std::fprintf(stderr, "render failed\n");
-        ctl_.smoke_ok = false;
+        script_.control.smoke_ok = false;
         flow_.on(ScreenEvent::Quit);
         return;
     }

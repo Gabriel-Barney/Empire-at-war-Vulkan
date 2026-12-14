@@ -188,7 +188,7 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
                 const bool land = skirmish_map_is_land(s.skirmish_map);
                 if (!units.empty()) (land ? s.skirmish.ground_human : s.skirmish.units_human) = units;
                 if (!start_session(s)) {
-                    ctl_.notes.push_back("skirmish on " + s.skirmish_map + " did not start");
+                    control().notes.push_back("skirmish on " + s.skirmish_map + " did not start");
                     open_main_menu();
                 }
                 break;
@@ -556,7 +556,7 @@ bool App::load_save_file(const std::string& path, const commands::CommandRecordi
     }
     if (s->loaded_with_different_data()) {  // D3: the session is marked; bugs in it are not port bugs
         std::printf("saves: %s loaded with different data (not supported)\n", path.c_str());
-        ctl_.notes.push_back("loaded with different data: " + path + " (continuing an outdated save on a newer mod version is not supported)");
+        control().notes.push_back("loaded with different data: " + path + " (continuing an outdated save on a newer mod version is not supported)");
     }
     return enter_session(std::move(s), path, replay);
 }
@@ -969,7 +969,7 @@ void App::show_campaign_end(bool victory) {
             if (!art.image.empty()) score.image = std::string(art.image);
         }
     }
-    if (!info_ui_.screens.show_campaign_score(score)) ctl_.notes.push_back("campaign score dialog missing");
+    if (!info_ui_.screens.show_campaign_score(score)) control().notes.push_back("campaign score dialog missing");
     {  // Music_Event_Strategic_Win / _Lose (mode 16); a lost campaign names the winner as the enemy faction, as
        // the battle end does (the _Vs_Faction row first).
         std::string winner;
@@ -1004,7 +1004,7 @@ void App::next_end_movie() {
         const game::CampaignEndMovie m = std::move(session_ui_.end_movies.front());
         session_ui_.end_movies.erase(session_ui_.end_movies.begin());
         std::string err;
-        if (!full_movie_.open(data_, audio_, m.name, m.loop, &err)) ctl_.notes.push_back("campaign end movie " + m.name + ": " + err);
+        if (!full_movie_.open(data_, audio_, m.name, m.loop, &err)) control().notes.push_back("campaign end movie " + m.name + ": " + err);
     }
 }
 
@@ -1019,7 +1019,7 @@ void App::open_holocron(ui::InfoPage page) {
     info_ui_.dialogs.set_data_chart(session_ui_.holocron.chart(*g, data_, ui_.text));
     info_ui_.dialogs.set_tech_tree(session_ui_.holocron.tech_tree(*g, data_, ui_.hud_types, local_player(), false));
     info_ui_.dialogs.set_summary(session_ui_.holocron.summary(*g, data_, ui_.text, ui_.hud_types, local_player()));
-    if (!info_ui_.dialogs.show_info(page)) ctl_.notes.push_back("holocron page missing");
+    if (!info_ui_.dialogs.show_info(page)) control().notes.push_back("holocron page missing");
 }
 
 // GALACTIC_DIALOGS §2.2 / §2.8: IDD_STORY_SUMMARY_DIALOG from the sim's holocron list (holocron_summary): the tab's
@@ -1042,7 +1042,7 @@ void App::open_story_summary() {
         if (sim::StorySession* story = session_->host().story()) story->mark_holocron_read(v.selected_index);
 #endif
     if (!info_ui_.dialogs.show_story_summary(v.info)) {
-        ctl_.notes.push_back("story summary dialog missing");
+        control().notes.push_back("story summary dialog missing");
         return;
     }
     session_ui_.holocron_flash = false;
@@ -1070,378 +1070,6 @@ bool App::story_keys_swallowed() const {
         if (const lua::PresentationLog* log = story->presentation()) return log->state().controls_locked;
 #endif
     return false;
-}
-
-// Encyclopedia pop-up for what the cursor is over (presentation only): galactic = a planet (its type), battle = the
-// nearest object whose screen position is within 24 px of the cursor [port]. Delays from the panel's TooltipConfig.
-// #1030 (0x2e2910 with force 1, 0x308890 zoomed, 0x2ff5a0 [H]): in the planet close-up (organiser shown, planet map
-// closed) the selected planet's pop-up is drawn every frame at the planet_info button, with no hover or delay, when the
-// planet is revealed (raw byte D +0x2c9). Same content as the planet's hover pop-up.
-void App::build_closeup_planet_popup(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
-    if (screen() != Screen::Galactic || !gview_.attached() || !gview_.camera().zoomed() || session_ui_.selected_planet == 0 || session_ui_.planet_map_open)
-        return;
-    const galactic::GalacticSim* g = galaxy();
-    if (!g) return;
-    const PlanetIndex pi = planet_index(*g, session_ui_.selected_planet);
-    if (pi == kInvalidPlanet || !g->planet_revealed_raw(pi)) return;
-    const std::optional<ui::Vec2f> at = ui_.galactic_hud.planet_info_anchor();
-    const objects::ObjectHandle h = g->planets()[pi].object;
-    if (!at || !g->store().alive(h)) return;
-    const objects::TypeIndex t = g->store().type(h);
-    if (t == objects::kNone || t >= data_.types.size()) return;
-    ui::EncyclopediaEntry e = encyclopedia_entry(data_, ui_.text, ui_.hud_types, t);
-    planet_popup_state(*g, pi, e);
-    if (encyclopedia().build_pinned(dl, canvas, e, *at, ui_.faction_alt()).x > 0.0f) ++info_ui_.encyclopedia_shown;
-}
-
-// #1030 (0x2e2910 -> 0x2eb890 / 0x2ec0b0 [H]):
-//   emblem   g_planet_fleet's Icon_Alternate_Texture_Name at the owner's 0x3d18f0 index (galactic_faction_icon);
-//   income   "$ %d" of round(0x3f9610): Planet_Income now with the CreditIncome visibility (0x50b2a0), else the planet's base
-//            value; shown only when > 0;
-//   destroyed  TEXT_ENCYCLOPEDIA_PLANET_DESTROYED instead of the description, no weather icon;
-//   pips     space: the starbase level while StarbaseLevel (0x50c420) is visible, of Max_Space_Base (0x372780); land:
-//            0x3f8af0 (planet data +0x160 while the ground base level > 0 [M: read as the live special structures]) while
-//            GroundBaseLevel (0x50b840) is visible, of Special_Structures_Land (0x372740) [port: the per-planet overrides
-//            +0x230 / +0x238 are not kept]; in the faction <Color> of the owner the local player sees (0x50bf10), else
-//            the Neutral faction's.
-void App::planet_popup_state(const galactic::GalacticSim& g, PlanetIndex pi, ui::EncyclopediaEntry& e) const {
-    using PI = galactic::GalacticSim::PlanetInfo;
-    if (pi >= g.planets().size()) return;
-    const galactic::PlanetState& ps = g.planets()[pi];
-    const int32_t me = local_player();
-    e.icon.clear();
-    if (const int32_t fx = galactic_faction_icon(g, ps.owner); fx >= 0)
-        if (const ui::CommandBarComponent* c = ui_.components.get("g_planet_fleet"); c && static_cast<size_t>(fx) < c->icon_alternate_texture.size())
-            e.icon = c->icon_alternate_texture[static_cast<size_t>(fx)];
-    const galactic::TypeInfo* ti = ps.type < g.rules().types.size() ? &g.rules().types[ps.type] : nullptr;
-    int64_t income = 0;
-    if (g.can_see_planet_info(me, pi, PI::CreditIncome))
-        income = static_cast<int64_t>(std::lround(g.planet_income_net_preview(pi)));
-    else if (ti)
-        income = ps.destroyed ? ti->destroyed_credit_value : ps.base_value;
-    e.cost = income > 0 ? ui::utf8_to_utf32("$ " + std::to_string(income)) : std::u32string();
-    if (ps.destroyed) {
-        e.abilities.clear();
-        e.description = ui::text_or_port(&ui_.text, "TEXT_ENCYCLOPEDIA_PLANET_DESTROYED", U"Destroyed");
-    }
-    const objects::ObjectStore& st = g.store();
-    int32_t structures = 0;
-    for (const objects::ObjectHandle h : ps.structures) structures += st.alive(h) ? 1 : 0;
-    ui::EncyclopediaEntry::PipRow space{"i_bar_icons_space.tga", 0, ti ? ti->max_space_base : 0};
-    if (g.can_see_planet_info(me, pi, PI::StarbaseLevel)) space.filled = ps.starbase_level;
-    ui::EncyclopediaEntry::PipRow land{"i_bar_icons_land.tga", 0, ti ? ti->ground_structure_slots : 0};
-    if (g.can_see_planet_info(me, pi, PI::GroundBaseLevel) && g.ground_base_level(pi) > 0) land.filled = structures;
-    e.pip_rows = {space, land};
-    e.pip_color = faction_rgba(g, g.map_owner(me, pi), false, ui::Rgba8{192, 192, 192, 255});
-    // #724 (0x2e2910 [H]): a corrupted planet seen by a faction without Benefits_From_Corruption gets a subtitle under the
-    // head in the Corrupt_Side_Name faction's colour (0x33e340(faction, 1)). [port] drawn as the first, centred row.
-    if (ps.corruption != galactic::kCorruptionNone && !local_benefits_from_corruption(g)) {
-        ui::EncyclopediaRow r;
-        r.center = ency_text(ui_.text, corrupted_planet_subtitle(corruption_art(data_), ps.corruption));
-        r.color = corrupt_side_rgba(g);
-        e.rows.insert(e.rows.begin(), std::move(r));
-    }
-}
-
-// #724 / #1486: a text id through the MasterTextFile (unescaped for \n/\t), else the id itself.
-std::u32string App::ency_text(const ui::TextDatabase& text, std::string_view id) {
-    if (const std::u16string* s = text.find(id)) return ui::gui_unescape(ui::utf16_to_utf32(*s));
-    return ui::utf8_to_utf32(std::string(id));
-}
-
-// #724: the colour of the faction GameConstants Corrupt_Side_Name names (its first player's, else the faction table's
-// <Color>); white when there is none.
-ui::Rgba8 App::corrupt_side_rgba(const galactic::GalacticSim& g) const {
-    const std::string_view side = g.rules().constants.corrupt_side_name;
-    for (size_t p = 0; p < g.players().size(); ++p)
-        if (const uint32_t f = g.players()[p].faction; f < g.rules().factions.size() && ascii_iequals(g.rules().factions[f].name, side))
-            return faction_rgba(g, static_cast<int32_t>(p), false, ui::Rgba8{255, 255, 255, 255});
-    materials::float4 c;
-    if (!render::faction_map_color(faction_colors_, side, c)) return ui::Rgba8{255, 255, 255, 255};
-    auto to8 = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
-    return {to8(c.x), to8(c.y), to8(c.z), 255};
-}
-
-// #724 (0x2e0c20, g_corruption_icon [H]): the pop-up of a planet's corruption icon - for a corrupted planet the type's
-// requirement icon, Corruption_Planet_Icon_Encyclopedia_Name and _Desc; for an uncorrupted one (shown to a
-// Benefits_From_Corruption faction) the saboteur icon and TEXT_CORRUPTION_ENCYCLOPEDIA_TITLE.
-std::optional<ui::EncyclopediaEntry> App::corruption_icon_entry(uint32_t planet_id) const {
-    const galactic::GalacticSim* g = galaxy();
-    if (!g) return std::nullopt;
-    const PlanetIndex pi = planet_index(*g, planet_id);
-    if (pi == kInvalidPlanet) return std::nullopt;
-    const int32_t type = g->planets()[pi].corruption;
-    if (type == galactic::kCorruptionNone && !local_benefits_from_corruption(*g)) return std::nullopt;
-    const CorruptionChoiceTip tip = corruption_icon_tip(corruption_art(data_), type);
-    ui::EncyclopediaEntry e;
-    e.icon = std::string(tip.icon);
-    e.header = ency_text(ui_.text, tip.title_id);
-    if (!tip.body_id.empty()) e.description = ency_text(ui_.text, tip.body_id);
-    if (type == galactic::kCorruptionNone) {  // #724 (0x2ed780 [H]): the planet's corruption requirements
-        const CorruptionChoiceArt art = corruption_art(data_);
-        e.req_header = art.enc_header;
-        e.req_backdrop = art.enc_backdrop;
-        e.req_complete = art.enc_complete;
-        e.req_incomplete = art.enc_incomplete;
-        e.req_left_edge = art.enc_left_edge;
-        e.req_spacing = art.enc_spacing;
-        e.req_title = ency_text(ui_.text, "TEXT_CORRUPTION_REQUIREMENT");
-        e.req_title_color = corrupt_side_rgba(*g);
-        e.req_footer = ency_text(ui_.text, "TEXT_TOOLTIP_CLICK_FOR_MORE_INFO");
-        const int32_t me = local_player();
-        for (const galactic::CorruptionChoiceDef& c : g->corruption_choices(pi)) {
-            if (c.type < 0) continue;
-            const galactic::CorruptionRequirements r = g->corruption_requirements(me, pi, c);
-            CorruptionReqInput in;
-            in.type = c.type;
-            in.cost = static_cast<int32_t>(std::lround(c.credit_cost));
-            in.credits = me >= 0 ? g->credits(me) : 0.0f;
-            in.mission_type = c.required_mission;
-            in.mission_have = r.mission_have;
-            in.mission_need = r.mission_need;
-            if (!c.required_unit_types.empty() && c.required_unit_types.front() < ui_.hud_types.size())
-                in.unit_icon = ui_.hud_types[c.required_unit_types.front()].icon_name;
-            in.units_have = r.units_have;
-            in.units_need = r.units_need;
-            in.planets_have = r.planets_have;
-            in.planets_need = r.planets_need;
-            e.req_rows.push_back(corruption_req_row(art, in));
-        }
-    }
-    return e;
-}
-
-void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
-    build_closeup_planet_popup(dl, canvas);
-    auto& panels = session_ui_.panels;
-    if (ui_.gui.has_focus()) {
-        panels.tooltip_fleet = 0;
-        popup().hover(-1, {}, now_s_);
-        return;
-    }
-    const int32_t mx = controls_.world.mouse_x(), my = controls_.world.mouse_y();
-    uint32_t object = 0;
-    objects::TypeIndex type = objects::kNone;
-    int32_t price = -1;  // #1137: a hovered build pad's price
-    const uint32_t w = targets_.width, h = targets_.height;
-    uint32_t stack_fleet = 0;  // a fleet under the cursor (map fleet in transit or a planet's fleet button)
-    bool stack_land = false;
-    if (screen() == Screen::Galactic && gview_.attached() && !ui_.gui.hit(mx, my)) {  // HUD_GAPS §6: not under a dialog
-        const ui::View v = ui::make_view(gview_.camera_params(w, h), w, h);
-        const std::vector<ui::PickSphere> items = gview_.pick_items();
-        stack_fleet = ui_.galactic_hud.stack_under(static_cast<float>(mx), static_cast<float>(my), stack_land);
-        const auto fhit = ui::pick_spheres(items, ui::pixel_ray(v, mx, my));
-        // #471 (0x2f1130 [H]): a fleet object on the map has a tooltip (and fleet_tooltip) only when it is the local player's.
-        if (stack_fleet == 0 && controls_.routed.hover_component < 0 && fhit && items[*fhit].kind == ui::PickKind::Fleet && own_fleet(items[*fhit].id))
-            stack_fleet = items[*fhit].id;
-        // #1030 (0x2e2910 [H]): no planet hover pop-up in the planet close-up (the pinned one shows instead).
-        if (const auto hit = fhit; hit && items[*hit].kind == ui::PickKind::Planet && !gview_.camera().zoomed()) {
-            object = items[*hit].id;
-            for (const render::GalacticPlanetSnap& p : gview_.frame().planets)
-                if (static_cast<uint32_t>(p.id) == object) type = p.type;
-        }
-        // #1030 (0x2f0af0 [H]): a planet's map weather icon has the weather's own pop-up.
-        if (const uint32_t wp = controls_.routed.hover_component < 0 ? ui_.galactic_hud.weather_under(static_cast<float>(mx), static_cast<float>(my)) : 0u;
-            wp != 0 && stack_fleet == 0) {
-            object = kEncyWeatherKey | wp;
-            type = objects::kNone;
-            for (const render::GalacticPlanetSnap& p : gview_.frame().planets)
-                if (static_cast<uint32_t>(p.id) == wp) type = p.type;
-        }
-        // #724 (0x2e0c20 [H]): a planet's status-row corruption icon has its own pop-up.
-        if (const uint32_t cp = controls_.routed.hover_component < 0 ? ui_.galactic_hud.corruption_under(static_cast<float>(mx), static_cast<float>(my)) : 0u;
-            cp != 0 && stack_fleet == 0) {
-            object = kEncyCorruptIconKey | cp;
-            type = objects::kNone;
-            for (const render::GalacticPlanetSnap& p : gview_.frame().planets)
-                if (static_cast<uint32_t>(p.id) == cp) type = p.type;
-        }
-    } else if (screen() == Screen::Battle && bview_.active()) {
-        // HUD_GAPS §2.2: the hover pick of build_tactical_hud (the world pick; reticle owner kept).
-        for (const ui::HudUnit& u : session_ui_.battle.hud.units)
-            if (u.id == hover_ship() && hover_ship() != 0 && !u.fog_hidden && !u.stealthed && u.type < data_.types.size()) {
-                object = u.id;
-                type = u.type;
-            }
-    }
-    if (controls_.routed.hover_component >= 0) object = 0;  // over the HUD: no world pop-up
-    // ui1 t03 / #471 (docs/re/SCORE_TOOLTIPS_GAME_OPTIONS.md "t13"): a fleet stack shows the fleet summary and fires the
-    // story trigger fleet_tooltip, a land-forces stack the land summary and land_tooltip (once per hovered stack). The
-    // pop-up's subject is the stack key (fleet_summary_entry): the fleet's id, or kEncyLandKey | the planet's id.
-    const bool summary = stack_fleet != 0;  // the entry is built for the shown subject below
-    if (summary) object = stack_land ? (kEncyLandKey | stack_fleet) : stack_fleet;
-    {
-        const uint32_t key = stack_fleet == 0 ? 0u : (stack_fleet ^ (stack_land ? 0x80000000u : 0u));
-        if (key != 0 && key != panels.tooltip_fleet) session_ui_.story_ui.generic(stack_land ? "land_tooltip" : "fleet_tooltip");
-        panels.tooltip_fleet = key;
-    }
-    if (type == objects::kNone && !summary) object = 0;
-    int32_t component = -1;
-    // FIXPASS_GALACTIC §2.2 hover: a good hero slot shows its hero's pop-up.
-    if (panels.heroes.open() && panels.heroes.hover_component() >= 0 && panels.heroes.hover_hero() != 0)
-        for (const auto& [id, t] : panels.hero_types)
-            if (id == panels.heroes.hover_hero()) {
-                component = panels.heroes.hover_component();
-                object = id;
-                type = t;
-            }
-    // #724 (0x2e0c20 [H]): a hovered corruption choice button (corrupt_button_icon_a/b/c) shows its choice's pop-up.
-    if (component < 0 && panels.corruption.open() && panels.corruption.hover_component() >= 0) {
-        component = panels.corruption.hover_component();
-        object = kEncyCorruptKey | static_cast<uint32_t>(panels.corruption.hover_option());
-        type = objects::kNone;
-    }
-    // ui4 t07 (HUD_GAPS §2.2): a hovered build pad or queue hologram shows its type's pop-up (keyed kEncyTypeKey | type: it
-    // has no object), an organiser / land-forces unit pad its unit's.
-    if (component < 0 && screen() == Screen::Galactic && controls_.routed.hover_component >= 0) {
-        constexpr uint32_t kEncyTypeKey = 0xE0000000u;  // [port] above every object id the sim hands out
-        ui::GalacticHud::PadSubject ps;
-        if (ui_.galactic_hud.pad_subject(controls_.routed.hover_component, ps)) {
-            objects::TypeIndex t = objects::kNone;
-            if (ps.object != 0) {
-                if (const galactic::GalacticSim* g = galaxy()) {
-                    const objects::ObjectHandle hnd = g->store().find(static_cast<objects::ObjectId>(ps.object));
-                    if (hnd && g->store().alive(hnd)) t = g->store().type(hnd);
-                }
-            } else if (ps.type < data_.types.size()) {
-                t = static_cast<objects::TypeIndex>(ps.type);
-            }
-            if (t != objects::kNone && t < data_.types.size()) {
-                component = controls_.routed.hover_component;
-                object = ps.object != 0 ? ps.object : (kEncyTypeKey | static_cast<uint32_t>(t));
-                type = t;
-                price = ps.price;
-            }
-        }
-    }
-    const auto subject = popup().hover(component, {object, type, price}, now_s_);
-    const uint32_t shown = subject.id;
-    if (shown == 0) return;
-    const ui::HudLayout& layout = screen() == Screen::Battle ? ui_.tactical_hud.layout() : ui_.galactic_hud.layout();
-    {  // #727 (0x9db00 [H]): the Droid Log and tech tree dialogs move the pop-up by Droid_Encyclopedia_Offset.
-        const std::string page = info_ui_.dialogs.info_dialog();
-        popup().panel.set_holocron_open(page == ui::dlg::kDroidLog || page.starts_with("IDD_TECH_TREE"));
-    }
-    const bool weather = screen() == Screen::Galactic && (shown & 0xF0000000u) == kEncyWeatherKey;
-    if (screen() == Screen::Galactic && (shown & 0xF0000000u) == kEncyCorruptIconKey) {
-        if (const std::optional<ui::EncyclopediaEntry> ce = corruption_icon_entry(shown & 0x0FFFFFFFu))
-            if (encyclopedia().build(dl, canvas, *ce, layout, ui_.faction_alt()).x > 0.0f) ++info_ui_.encyclopedia_shown;
-        return;
-    }
-    if ((shown & 0xF0000000u) == kEncyCorruptKey) {
-        const size_t i = shown & 0x0FFFFFFFu;
-        if (i < panels.corrupt_tips.size() && !panels.corrupt_tips[i].header.empty() &&
-            encyclopedia().build(dl, canvas, panels.corrupt_tips[i], layout, ui_.faction_alt()).x > 0.0f)
-            ++info_ui_.encyclopedia_shown;
-        return;
-    }
-    if (std::optional<ui::EncyclopediaEntry> fleet = screen() == Screen::Galactic && !weather ? fleet_summary_entry(shown) : std::nullopt) {
-        if (!summary || object != shown) return;  // a previous stack can still be in the encyclopedia's hold interval
-        if (encyclopedia().build(dl, canvas, *fleet, layout, ui_.faction_alt()).x > 0.0f) ++info_ui_.encyclopedia_shown;
-        return;
-    }
-    const auto shown_type = subject.type;
-    const int32_t shown_price = subject.price;
-    if (shown_type == objects::kNone) return;
-    const bool skirmish_battle = screen() == Screen::Battle && session_ && session_->spec().kind == SessionKind::Skirmish;  // mcx4 t14
-    ui::EncyclopediaEntry e = weather ? weather_entry(data_, ui_.text, shown_type)
-                                      : encyclopedia_entry(data_, ui_.text, ui_.hud_types, shown_type, skirmish_battle);
-    // #1137: a build pad's pop-up shows the pad's price (the planet price, #1124), not Build_Cost_Credits.
-    if (!weather && shown_price > 0) e.cost = ui::utf8_to_utf32(std::to_string(shown_price));
-    // #1030 (0x2e2910 [H]): a planet's pop-up only once it is revealed (planet data +0x2c9), with its state.
-    if (screen() == Screen::Galactic && !weather)
-        if (const galactic::GalacticSim* g = galaxy())
-            if (const PlanetIndex pi = planet_index(*g, shown); pi != kInvalidPlanet) {
-                if (!g->planet_revealed_raw(pi)) return;
-                planet_popup_state(*g, pi, e);
-            }
-    // HUD_GAPS §2.2: anchored at the hint bone of the HUD on screen (not the cursor).
-    if (encyclopedia().build(dl, canvas, e, layout, ui_.faction_alt()).x > 0.0f) ++info_ui_.encyclopedia_shown;
-}
-
-const galactic::FleetState* App::find_fleet(uint32_t fleet_id) const {
-    const galactic::GalacticSim* g = galaxy();
-    if (!g) return nullptr;
-    const objects::ObjectStore& st = g->store();
-    for (const galactic::FleetState& fl : g->fleets())
-        if (fl.alive && st.alive(fl.object) && static_cast<uint32_t>(st.id(fl.object)) == fleet_id) return &fl;
-    return nullptr;
-}
-
-bool App::own_fleet(uint32_t fleet_id) const {
-    const galactic::FleetState* fl = find_fleet(fleet_id);
-    return fl && fl->owner == local_player();
-}
-
-// #471 (docs/re/SCORE_TOOLTIPS_GAME_OPTIONS.md "t13" [H]): the summary pop-up of a hovered stack. `key` = a fleet's id
-// (0x2efb40: the fleets of the stack, their members by type) or kEncyLandKey | a planet's id (0x2f25a0: the local player's
-// surface units there; the port's hoverable land stack is the local player's own). The stack follows the HUD's: another
-// player's fleets at a planet form one stack without the NumFleets visibility (app_hud.cpp), so the summary counts them
-// all. Types are known for own and allied fleets, else with the planet's FleetContents visibility (i_button_unknown
-// otherwise; the counts stay, as retail's "partial" marks only the icons [M]). nullopt = not a stack key / nothing to show.
-std::optional<ui::EncyclopediaEntry> App::fleet_summary_entry(uint32_t key) const {
-    const galactic::GalacticSim* g = galaxy();
-    if (!g || key == 0) return std::nullopt;
-    const objects::ObjectStore& st = g->store();
-    const int32_t me = local_player();
-    const bool land = (key & 0xF0000000u) == kEncyLandKey;
-    const uint32_t id = key & ~kEncyLandKey;
-    std::vector<objects::ObjectHandle> units;
-    int32_t owner = -1;
-    bool known = true, all_raid = false, all_stealth = false;
-    if (land) {
-        const PlanetIndex pi = planet_index(*g, id);
-        if (pi == kInvalidPlanet || me < 0) return std::nullopt;
-        owner = me;
-        for (const objects::ObjectHandle h : g->planets()[pi].surface)
-            if (st.alive(h) && st.owner(h) == owner) units.push_back(h);
-    } else {
-        const galactic::FleetState* fp = find_fleet(id);
-        if (!fp) return std::nullopt;
-        owner = fp->owner;
-        using PI = galactic::GalacticSim::PlanetInfo;
-        const bool at_planet = fp->planet != kInvalidPlanet && !fp->moving;
-        units = game::fleet_preview_units(*g, me, *fp);
-        known = owner == me || (me >= 0 && g->relation(me, owner) == galactic::Relation::Ally) ||
-                (at_planet && g->can_see_planet_info(me, fp->planet, PI::FleetContents));
-        const galactic::ConflictManager* cm = session_ && session_->battles() ? &session_->battles()->conflicts() : nullptr;
-        all_raid = cm && cm->raid_force(owner, units);  // 0x432e20
-        all_stealth = !units.empty() && std::all_of(units.begin(), units.end(), [g](objects::ObjectHandle h) { return g->hidden(h); });
-    }
-    if (units.empty() || owner < 0 || static_cast<size_t>(owner) >= g->players().size()) return std::nullopt;
-    std::vector<objects::TypeIndex> types;
-    std::vector<game::FleetTooltipGroup> groups;
-    for (const objects::ObjectHandle h : units) {
-        const objects::TypeIndex t = st.type(h);
-        const auto at = std::find(types.begin(), types.end(), t);
-        if (at != types.end()) {
-            ++groups[static_cast<size_t>(at - types.begin())].count;
-            continue;
-        }
-        types.push_back(t);
-        game::FleetTooltipGroup gr;
-        gr.count = 1;
-        gr.pop = t < data_.types.size() ? data_.types.get_int(t, "Population_Value") : 0;
-        gr.icon = t < ui_.hud_types.size() ? ui_.hud_types[t].icon_name : std::string();
-        gr.known = known;
-        gr.stealth = g->hidden(h);
-        groups.push_back(std::move(gr));
-    }
-    const uint32_t f = g->players()[static_cast<size_t>(owner)].faction;
-    const std::string_view faction = f < g->rules().factions.size() ? std::string_view(g->rules().factions[f].name) : std::string_view();
-    const game::FleetTooltip s = game::fleet_tooltip_summary(faction, land, groups, all_raid, all_stealth);
-    const auto text = [this](const std::string& k) {
-        const std::u16string* t = ui_.text.find(k);
-        return t ? ui::gui_unescape(ui::utf16_to_utf32(*t)) : ui::utf8_to_utf32(k);
-    };
-    ui::EncyclopediaEntry e;
-    e.header = text(s.title);
-    e.population = s.total;
-    e.icon = "fleet_stacks_0" + std::to_string(ui::fleet_stack_layers(static_cast<uint32_t>(units.size()))) + ".tga";
-    e.icon_tint = faction_rgba(*g, owner, false, ui::Rgba8{});
-    for (const std::string& b : s.badges) e.badges += (e.badges.empty() ? U"" : U", ") + text(b);
-    for (const game::FleetTooltipCell& c : s.cells) e.cells.push_back({c.icon, ui::utf8_to_utf32(c.label), c.stealth});
-    return e;
 }
 
 // ui1 t01 (legacy docs/re/UI.md §3.1 gives the pointer set, not the rules; [port] legacy docs/PHASE4.md "UI1 cursor"): the object under the

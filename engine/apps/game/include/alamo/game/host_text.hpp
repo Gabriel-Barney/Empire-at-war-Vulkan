@@ -9,6 +9,9 @@
 
 namespace alamo::game {
 
+// The narrow environment value used by smoke scripts and the audio log, empty if unset.
+std::string env_or_empty(const char* name);
+
 // The environment variable `name` as UTF-8 (Windows: the wide value, so a profile folder outside the ANSI code page
 // keeps its name); "" when unset.
 std::string env_utf8(const char* name);
