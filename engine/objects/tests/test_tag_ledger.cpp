@@ -38,6 +38,19 @@ int main() {
     CHECK(std::string_view(to_string(LedgerState::Verified)) == "verified");
     CHECK(std::string_view(to_string(LedgerState::RetailUnused)) == "retail_unused" &&
           !is_honour_gap(LedgerState::RetailUnused));
+    // #1709: the structure lookup reads the hit rate. The emitter's +0x898 belongs to a different type.
+    const auto* rate = find_tag_ledger("GameObjectType", "SpaceAutoResolveHitRate");
+    CHECK(rate && is_honour_gap(rate->state));
+    const auto* size = find_tag_ledger("GameObjectType", "Size_Value");
+    CHECK(size && size->state == LedgerState::RetailUnused);
+    const auto* dest = find_tag_ledger("Faction", "Space_Retreat_Off_Map_Dest_Pos");
+    CHECK(dest && is_honour_gap(dest->state));
+    for (const char* tag : {"Battle_Pending_Message_Font", "Battle_Pending_Message_Font_Size"}) {
+        const auto* font = find_tag_ledger("GameConstants", tag);
+        CHECK(font && is_honour_gap(font->state));
+    }
+    const auto* position = find_tag_ledger("GameConstants", "Battle_Pending_Message_Pos_Y");
+    CHECK(position && position->state == LedgerState::RetailUnused);
     // out-of-scope rows (hardware detection here) are settled, not honour gaps.
     const TagLedgerRow* cpu = find_tag_ledger("HardwareConfiguration", "CPUSpeed");
     CHECK(cpu != nullptr && cpu->state == LedgerState::OutOfScope && !is_honour_gap(cpu->state));
