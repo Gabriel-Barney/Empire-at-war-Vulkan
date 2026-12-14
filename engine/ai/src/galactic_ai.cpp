@@ -187,6 +187,12 @@ void GalacticAiWorld::Impl::on_retreat(ObjectHandle sender) {
     uint32_t sender_fleet = gal::kNoFleet;
     for (uint32_t f = 0; f < fleets.size(); ++f)
         if (fleets[f].alive && fleets[f].object == sender) sender_fleet = f;
+    const auto retreating = [&](ObjectHandle unit) {
+        return unit == sender || (sender_fleet != gal::kNoFleet && store.alive(unit) && fleet_of_unit(unit) == sender_fleet);
+    };
+    // #1617: a free-store move would otherwise treat the retreat destination as
+    // its next waypoint and issue the same order again on arrival.
+    std::erase_if(fs_moves, [&](const FreeStoreMove& move) { return retreating(move.unit); });
     std::vector<int32_t> release;
     std::vector<std::pair<int32_t, ObjectHandle>> member;
     for (auto& [id, tf] : tfs) {
@@ -195,8 +201,7 @@ void GalacticAiWorld::Impl::on_retreat(ObjectHandle sender) {
             continue;
         }
         for (const ObjectHandle u : tf.units)
-            if (u == sender || (sender_fleet != gal::kNoFleet && store.alive(u) && fleet_of_unit(u) == sender_fleet))
-                member.emplace_back(id, u);
+            if (retreating(u)) member.emplace_back(id, u);
     }
     for (const int32_t id : release) {
         tf_release_forces(id, 1.0);

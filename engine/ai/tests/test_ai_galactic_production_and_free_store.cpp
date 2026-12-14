@@ -2584,6 +2584,22 @@ void test_free_store_world() {
     // Argument 7: the 3-D distance from the source planet, after Evaluate.
     CHECK(world.reachable_target(0, "One", "Friendly", "Any", 1.0, 1, 1.0) == 1);
     CHECK(pw.rng->synced().draws() == d0 + 1);
+
+    // #1617: a retreat replaces the current hop. Its old destination must not
+    // send the returning fleet straight back. Unrelated moves stay pending.
+    CHECK(world.free_store_move(0, frigate, 0));
+    CHECK(world.free_store_move(0, hero, 1));
+    CHECK(world.pending_free_store_moves() == 2);
+    const auto* retreating = fleet_of(frigate);
+    CHECK(retreating && retreating->moving);
+    if (retreating) {
+        sim.notify_retreat(retreating->object);
+        CHECK(world.pending_free_store_moves() == 1);
+        sim.notify_retreat(retreating->object);
+        CHECK(world.pending_free_store_moves() == 1);
+    }
+    sim.notify_retreat(hero);
+    CHECK(world.pending_free_store_moves() == 0);
 }
 
 // gai1 t02 (legacy docs/re/BKG1_RE_ANSWERS.md §3.B.4, retail 0x665a30): the galactic PlanetAITargetLocation Applies, seen
