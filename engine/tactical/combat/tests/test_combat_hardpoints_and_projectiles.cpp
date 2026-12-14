@@ -134,6 +134,65 @@ void test_choose_target_hardpoint_by_type() {
 
 namespace bo3split {
 
+// #1658: TR 3.5.1 CR90. Keep both muzzles and the target point at the object origins
+// so only the weapon ranges and target radius affect which hardpoints can fire.
+void test_corvette_fire_ranges() {
+    auto fired = [](float distance, float radius, float modifier, bool explicit_target = true) {
+        World w;
+        w.data.projectiles.emplace_back();
+        w.data.projectiles[0].max_speed = 10.0f;
+        for (float range : {2000.0f, 1750.0f}) {
+            HardpointDesc hd;
+            hd.kind = HardpointKind::WeaponLaser;
+            hd.projectile = 0;
+            hd.health = 100.0f;
+            hd.fire_range = range;
+            w.data.hardpoints.push_back(hd);
+        }
+        UnitDesc ship, target;
+        ship.tactical_health = target.tactical_health = 10000.0f;
+        ship.max_attack_distance = 1650.0f;
+        ship.hardpoints = {0, 1};
+        target.radius = radius;
+        if (explicit_target) {
+            HardpointDesc hull;
+            hull.kind = HardpointKind::Engine;
+            hull.health = 100.0f;
+            hull.targetable = hull.destroyable = true;
+            w.data.hardpoints.push_back(hull);
+            target.hardpoints = {2};
+        }
+        const auto source = push_unit(w.data, ship), dest = push_unit(w.data, target);
+        CombatConfig cfg;
+        cfg.opportunity_fire = false;
+        w.make(cfg);
+        w.add(1, source, 0, Vec3{});
+        w.add(2, dest, 1, Vec3{distance, 0, 0});
+        w.sys->unit_modifiers(1)->insert(ModList::FireRange, 1, modifier, kPermanent);
+        w.sys->order_attack(1, 2, explicit_target ? 0 : -1);
+        unsigned mask = 0;
+        for (int frame = 0; frame < 60; ++frame) {
+            w.tick();
+            for (const auto& shot : w.sys->shot_events()) {
+                CHECK(shot.shooter == 1 && shot.target == 2 && (shot.hardpoint == 0 || shot.hardpoint == 1));
+                if (shot.hardpoint == 0 || shot.hardpoint == 1) mask |= 1u << shot.hardpoint;
+            }
+        }
+        return mask;
+    };
+    CHECK(fired(2301, 300, 0) == 0);
+    CHECK(fired(2300, 300, 0) == 1);
+    CHECK(fired(2051, 300, 0) == 1);
+    CHECK(fired(2050, 300, 0) == 3);
+    CHECK(fired(2050, 10, 0) == 0);
+    CHECK(fired(2050, 10, 0.25f) == 3);
+    // With no target hardpoint, the preceding 0x383f70 aim-point search also checks
+    // the 3D centre distance without radius for a shooter with no unit weapon.
+    CHECK(fired(2001, 300, 0, false) == 0);
+    CHECK(fired(2000, 300, 0, false) == 1);
+    CHECK(fired(1750, 300, 0, false) == 3);
+}
+
 // Hardpoint disabled flag (hp +0x6e): Update_Weapon returns before the cooldown countdown and Fire_At (TACTICAL_COMBAT
 // 3.1 step 1); a repair to max health clears it (TACTICAL_GAPS §1.12 step 4). Repair-capable = DUMMY_STAR_BASE.
 void test_hardpoint_disabled() {
