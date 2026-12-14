@@ -228,23 +228,14 @@ std::vector<ui::HudReinforcement> reinforcement_pad(const sim::BattleReadView& b
     return sorted;
 }
 
-void TacticalHudFeed::clear() {
-    queues_.clear();
-    waypoints_.clear();
-    build_opts_.clear();
-    wings_.clear();
-    fleet_groups_.clear();
-    surface_icons_.clear();
-}
-
 void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::GalacticSim* g, const objects::ObjectStore* store,
                            const TacticalHudView& v, std::span<ui::HudUnit> units, ui::TacticalHudFrame& hf) {
     const int32_t me = v.local_player;
     const std::span<const HudObject> objs = v.objects;
     hf.world.land = !v.space;
     hf.world.local_player = me;
-    if (v.control_group)  // #1058: the overhead number's group (a squad member's is replaced by its container's below)
-        for (ui::HudUnit& u : units) u.control_group = v.control_group(u.id);
+    // #1058: a squad member's digit is replaced by its container's below.
+    for (ui::HudUnit& u : units) u.control_group = v.control_group ? v.control_group(u.id) : int8_t{-1};
     if (v.unit_name)  // [port] #157: a selected own unit's name (its own selection portrait, the name as the tooltip)
         for (ui::HudUnit& u : units)
             if (u.selected && u.owner == me && me >= 0) u.name = v.unit_name(u.id);
@@ -497,6 +488,7 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
     // builder behind the camera shows none. Before, ui::TacticalHud put them at its no-anchor stand-in point near the
     // screen centre, where they took the right clicks meant for the world (Thrawn's Revenge land smoke: a select-all
     // holding the Rebel barracks, the camera on an enemy). A builder in front of the camera is drawn as before.
+    buy_bar_behind_camera_ = false;
     build_opts_.clear();
     if (b && store && b->production_enabled()) {
         const objects::ObjectStore& st = *store;
@@ -507,7 +499,7 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
             const Vec3 p = st.position(st.find(static_cast<objects::ObjectId>(id)));
             float sx = 0.0f, sy = 0.0f;
             if (!ui::project(hf.world.view, {p.x, p.y, p.z}, sx, sy)) {
-                ++buy_bar_behind_camera_;
+                buy_bar_behind_camera_ = true;
                 break;
             }
             hf.has_build_anchor = true;

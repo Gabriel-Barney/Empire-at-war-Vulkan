@@ -60,7 +60,7 @@ void App::select_cycle(int32_t step) {
 }
 
 // SelectLike (#461, 0x63f00 -> 0x3a690(type, 1) [H]; ui::select_like): the type of the local player's object under the
-// cursor (session_ui_.battle.hover_ship, the HUD's hovered unit: no props, nothing over the HUD); every own object of that type on screen
+// cursor (hover_ship(), the HUD's hovered unit: no props, nothing over the HUD); every own object of that type on screen
 // is appended to the selection. No own object under the cursor: nothing happens.
 void App::select_like() {
     if (!bview_.active()) return;
@@ -70,7 +70,7 @@ void App::select_like() {
     std::vector<ui::SelectableObject> visible;
     for (const render::SnapshotObject& o : bview_.frame().objects) {
         if (o.owner != local_player()) continue;
-        if (session_ui_.battle.hover_ship != 0 && static_cast<uint32_t>(o.id) == session_ui_.battle.hover_ship) type = static_cast<uint32_t>(o.type);
+        if (hover_ship() != 0 && static_cast<uint32_t>(o.id) == hover_ship()) type = static_cast<uint32_t>(o.type);
         float sx = 0.0f, sy = 0.0f;
         if (!ui::project(view, {o.position.x, o.position.y, o.position.z}, sx, sy)) continue;
         if (sx < 0.0f || sy < 0.0f || sx >= static_cast<float>(w) || sy >= static_cast<float>(h)) continue;
@@ -83,8 +83,9 @@ void App::select_like() {
 // A wing button / F2 / F3: select the wing (`add`: the selection plus the wing); a second press of the same wing within
 // 0.4 s [port], or `centre_only`, centres the camera on the wing's members.
 void App::select_wing(size_t wing, bool add, bool centre_only) {
-    if (screen() != Screen::Battle || !bview_.active() || wing >= hud_feed_.wings().size() || hud_feed_.wings()[wing].ids.empty()) return;
-    const std::vector<uint32_t>& members = hud_feed_.wings()[wing].ids;
+    const auto wings = session_ui_.battle.hud.feed().wings();
+    if (screen() != Screen::Battle || !bview_.active() || wing >= wings.size() || wings[wing].ids.empty()) return;
+    const std::vector<uint32_t>& members = wings[wing].ids;
     const bool again = session_ui_.battle.wing_last == static_cast<int32_t>(wing) && now_s_ - session_ui_.battle.wing_last_s <= 0.4;
     session_ui_.battle.wing_last = static_cast<int32_t>(wing);
     session_ui_.battle.wing_last_s = now_s_;
@@ -146,13 +147,10 @@ void App::tactical_hotkeys(const std::vector<ui::HotkeyEvent>& hk, std::vector<c
             // t02: the ability button of that type in the selection panel, as a left click (targeted abilities start
             // their pick). The slot's modifier is part of the key, so it is never the queue modifier here.
             // #430 (0x63f00): SwapWeapons and ForceCloak activate a second type too.
-            bool used = false;
             for (const std::string_view name : {ui::hotkey_ability_name(e.slot), ui::hotkey_ability_name2(e.slot)}) {
                 const uint8_t type = name.empty() ? uint8_t{0} : tactical::abilities::ability_type_from_name(name);
-                if (type != 0 && !story_controls_locked() && ui_.tactical_hud.activate_ability(type, false, cmds, &acts))
-                    used = true;
+                if (type != 0 && !story_controls_locked()) ui_.tactical_hud.activate_ability(type, false, cmds, &acts);
             }
-            if (used) ++hotkey_abilities_;
             continue;
         }
         switch (e.slot) {
@@ -183,7 +181,7 @@ void App::tactical_hotkeys(const std::vector<ui::HotkeyEvent>& hk, std::vector<c
                 break;
             // MovieMode (on key up) and CinematicView: the battle cam (battle_cam_input, #462).
             case hk_::kToggleInterface: session_ui_.battle.interface_hidden = !session_ui_.battle.interface_hidden; break;
-            case hk_::kHolocron: objectives_hidden_ = !objectives_hidden_; break;  // [port] the battle's holocron = the objectives box
+            case hk_::kHolocron: session_ui_.battle.hud.toggle_objectives(); break;  // [port] the battle's holocron = the objectives box
             // Taunts, chat, give credits, player list: multiplayer / not traced - no action (legacy docs/PHASE4.md).
             default: break;
         }

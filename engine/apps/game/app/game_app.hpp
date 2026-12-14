@@ -353,9 +353,9 @@ private:
     bool market_open() const override { return market_.open(); }
     bool show_battle_end(const ui::BattleEndInfo& info) override { return screens_.show_battle_end(info); }
     void quit() override { flow_.on(ScreenEvent::Quit); }
-    const std::vector<ui::HudUnit>& hud_units() const override { return hud_units_; }
+    const std::vector<ui::HudUnit>& hud_units() const override { return session_ui_.battle.hud.units; }
     void hud_actions(const std::vector<ui::HudAction>& acts) override { handle_hud_actions(acts); }
-    uint32_t hover_ship() const override { return session_ui_.battle.hover_ship; }
+    uint32_t hover_ship() const override { return session_ui_.battle.hud.hover_ship(); }
     int32_t hover_component() const override { return routed_.hover_component; }
     int32_t mouse_x() const override { return input_.mouse_x(); }
     int32_t mouse_y() const override { return input_.mouse_y(); }
@@ -366,9 +366,9 @@ private:
     const ui::BuyUnitsState& buy() const override { return buy_; }
     const std::map<std::string, uint32_t>& bought() const override { return bought_; }
     uint64_t refused() const override { return refused_; }
-    uint64_t reinforce_drops() const override { return reinforce_drops_; }
-    const std::vector<ui::HudWaypointLine>& waypoints() const override { return hud_feed_.waypoints(); }
-    const std::vector<ui::HudOrderQueue>& queues() const override { return hud_feed_.queues(); }
+    uint64_t reinforce_drops() const override { return hud_totals_.reinforce_drops; }
+    const std::vector<ui::HudWaypointLine>& waypoints() const override { return session_ui_.battle.hud.feed().waypoints(); }
+    const std::vector<ui::HudOrderQueue>& queues() const override { return session_ui_.battle.hud.feed().queues(); }
     uint32_t width() const override { return targets_.width; }
     uint32_t height() const override { return targets_.height; }
     const BattleView& battle_view() const override { return bview_; }
@@ -487,7 +487,6 @@ private:
     ui::CursorTable cursor_table_;
     ui::MouseCursor cursor_;
     bool cursor_ok_ = false;
-    std::vector<ui::HudObjective> hud_objectives_;  // tactical objectives box (built per frame)
     ui::RadarSettings radar_settings_;
     ui::RadarImage radar_;
     static constexpr uint32_t kRadarTerrainSize = 128;
@@ -496,8 +495,6 @@ private:
     // hovered object (the pop-up keeps drawing its shown_object() while fading out after the hover is lost).
     ui::TooltipConfig ency_cfg_;
     ui::HudConstants hud_consts_;  // GameConstants HUD values (hud_constants_from)
-    uint32_t drag_flicker_seed_ = 1;  // #734 the drag box fill's flicker (UI only)
-    // mcx4 t14 (banner 0x365150): set once at the battle's victory declare, shown until the battle ends.
     // The pop-up subjects kept while shown or hovered: the type, and a build pad's price (#1137, -1 otherwise).
     struct EncySubject {
         uint32_t id = 0;
@@ -532,21 +529,10 @@ private:
     std::vector<std::pair<uint32_t, uint32_t>> drag_moves_;  // galactic drag-to-move this frame (fleet, planet)
     game::GalacticHudFeed galactic_feed_{data_, ui_.hud_types, ui_.text, hud_consts_};
     uint64_t hidden_moves_dropped_ = 0, reveal_sfx_ = 0;
-    // HUD_GAPS feeds (presentation only): the tactical HUD units of the last build, the hovered ship (reticle owner kept
-    // while the cursor is on its reticle, §1.1), its hard-point reticles (+ ship / index / kind of each), the reticle
-    // texture table (GameConstants), the image-page resolver for the stand-alone reticle DDS, the flash start per
-    // (ship, hard point) of the last attack / targeted-ability order on it (wall seconds, §1.3), the galactic hero roster,
-    // the consumed Lua GUI_* calls (mods) and the HUD hit debug dump (ALAMO_HUD_HIT_DEBUG).
-    std::vector<ui::HudUnit> hud_units_;
-    ui::ReticleTable reticles_;
+    game::TacticalHudTotals hud_totals_;
     ui::GuiImageResolver hud_images_;
     std::vector<ui::HeroEntry> galactic_heroes_;
-    uint64_t gui_calls_applied_ = 0, reticle_orders_ = 0, reticle_frames_ = 0;
-    bool hud_hit_debug_ = false;
-    // ALAMO_HUD_HIT_DEBUG=x,y: probe that fixed pixel instead of the cursor (smoke runs) and list the visible shells.
-    int32_t hud_hit_px_ = -1, hud_hit_py_ = -1;
-    int32_t hud_hit_last_ = -2;
-    void hud_hit_dump(const char* where, int32_t component, int32_t px, int32_t py);
+    uint64_t gui_calls_applied_ = 0;
     uint64_t refused_ = 0;                                   // commands the session refused (submit)
     bool fleet_drag_active_ = false;      // galactic HUD fleet drag of the last frame (drag / drop sounds)
     uint32_t drag_route_fleet_ = 0, drag_route_target_ = 0;  // the cached route's fleet / target planet ids
@@ -554,11 +540,6 @@ private:
     SessionSpec pending_skirmish_;        // skirmish waiting for the buy-units screen
     ui::BuyUnitsState buy_;
     std::map<std::string, uint32_t> bought_;  // type -> count (skirmish purchases)
-    game::TacticalHudFeed hud_feed_;  // #802 the tactical HUD's battle feed (queue markers, path lines, wings, buttons)
-    std::vector<game::HudObject> hud_objects_;  // the drawn objects handed to the feed (ascending id)
-    // build_tactical_hud: the local player's non-empty Ctrl+N groups (key, ids), key order 1..9, 0
-    std::vector<std::pair<uint8_t, const std::vector<objects::ObjectId>*>> hud_groups_;
-    std::optional<sim::LiveBattleReadView> hud_battle_view_;  // #810 the feed's read view (its providers run in the frame build)
     uint64_t pause_toggles_ = 0;
     std::vector<DisplayMode> display_modes_;  // the display's modes (primary display, game_display.hpp)
     ui::WindowMode window_mode_ = ui::WindowMode::Windowed;  // UI5 t01 / [port: Gabriel] Options > Video > Display Mode
@@ -602,19 +583,9 @@ private:
     // its bomber squadrons (a member type with Bomber in its CategoryMask). F2 / F3 or the wing buttons select one; a
     // second press within 0.4 s centres the camera on it.
     void select_wing(size_t wing, bool add, bool centre_only);
-    bool objectives_hidden_ = false;   // MissionHolocron key in a battle [port]
     // [port] Tactical 360 selection focus (Ctrl+Space) / smooth follow (ScrollLock) & Ctrl+Space vs MovieMode key-up guard.
     void focus_selection(bool frame_distance);
-    double beacon_last_s_ = -1.0e30;   // wall time of the last beacon (BeaconPlaceDelay)
-    float beacon_delay_s_ = 5.0f;      // GameConstants BeaconPlaceDelay (ms) / 1000
-    game::BattleInput battle_router_;
     game::BattleOverlays battle_overlays_;
-    uint64_t reinforce_invalid_clicks_ = 0, beacons_placed_ = 0, hotkey_abilities_ = 0;
-    // P1 move acknowledgement (legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §2.3): GameConstants values by ui::AckEffect / ui::AckRadar index.
-    std::array<std::string, 4> ack_fx_{};
-    std::array<std::string, 3> ack_radar_{};
-    float ack_scale_land_ = 1.0f, ack_scale_space_ = 5.0f;  // GUI_Move_Acknowledge_Scale_Land / _Space
-    uint64_t move_acks_ = 0, move_ack_kills_ = 0, move_acks_drawn_ = 0;
     void move_ack(const ui::MoveAck& a);
     // legacy docs/re/P1_CAMERA_INPUT.md §3.1 options -> CameraTuning (live play only; smoke / replay runs keep `t`).
     bool live_input() const { return opt_.smoke.empty() && !opt_.hidden && !opt_.bench.active(); }
@@ -622,7 +593,6 @@ private:
     void apply_camera_tuning();
     // ency_cfg_ (GameConstants + IDC_DELAY_TOOLTIPS) to the encyclopedia, the galactic / tactical HUDs and the shell panels.
     void apply_tooltip_config();
-    uint64_t reinforce_drops_ = 0;
     // Information screens fed from the sim (game_info.hpp): holocron history, story cursor, campaign tallies.
     Holocron holo_;
     bool summary_completed_ = false;
@@ -801,8 +771,6 @@ private:
     void handle_hud_actions(const std::vector<ui::HudAction>& acts);
     // #803: the host state game::plan_hud_action reads, and the host requests it returns.
     game::HudActionContext hud_action_context();
-    std::vector<uint32_t> action_selection_;
-    std::vector<game::HudObject> action_objects_;
     void host_request(const game::host_req::SetSelection& r);
     void host_request(const game::host_req::SelectPlanet& r);
     void host_request(const game::host_req::OpenRename& r);
@@ -1058,7 +1026,7 @@ private:
     void build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPlanetInfo>& planets);
     void build_tactical_hud();
     bool selection_can_repair() const;
-    void tactical_hover(ui::TacticalHudFrame& hf, std::vector<ui::HudUnit>& units);
+    void tactical_hover(const ui::TacticalHudFrame& hf, const sim::BattleReadView* space_battle);
     std::optional<game::ReticleHit> battle_reticle(const ui::OrderContext& ctx);
     bool present_settled() const override;
     int32_t local_player() const override { return session_ ? session_->local_player() : 0; }

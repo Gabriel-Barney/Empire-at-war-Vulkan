@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <string_view>
@@ -62,6 +63,19 @@ void report_gui_fallback(const char* path, const std::string& why, const std::st
 }
 
 }  // namespace
+
+bool GameUi::debug_hud_hit(bool tactical, int32_t mouse_x, int32_t mouse_y) {
+    if (!hud_hit_debug_) return false;
+    const bool fixed = hud_hit_px_ >= 0;
+    const int32_t px = fixed ? hud_hit_px_ : mouse_x, py = fixed ? hud_hit_py_ : mouse_y;
+    const int32_t component = tactical ? tactical_hud.hit_test(px, py) : galactic_hud.hit_test(px, py);
+    if (component == hud_hit_last_) return false;
+    hud_hit_last_ = component;
+    const auto index = static_cast<size_t>(component);
+    const char* name = index < components.size() ? components[index].name.c_str() : "-";
+    std::printf("hud hit (%s): %d %s at %d,%d\n", tactical ? "tactical" : "galactic", component, name, px, py);
+    return fixed;
+}
 
 bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders providers, std::string* err) {
     std::string e;
@@ -221,6 +235,15 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
                                                      components[s.component].name != "i_main_reinforce");
     galactic_hud.init(components, atlas, *fonts, &text);
     tactical_hud.init(components, atlas, *fonts, &text);
+    tactical_config.load(data.db.constants());
+    if (const char* dbg = std::getenv("ALAMO_HUD_HIT_DEBUG")) {
+        hud_hit_debug_ = dbg[0] != '\0' && dbg[0] != '0';
+        int x = -1, y = -1;
+        if (std::strchr(dbg, ',') && std::sscanf(dbg, "%d,%d", &x, &y) == 2) {
+            hud_hit_px_ = x;
+            hud_hit_py_ = y;
+        }
+    }
     galactic_shells.apply(galactic_hud.layout());
     tactical_shells.apply(tactical_hud.layout());
     hud_types = ui::build_hud_type_table(data.types);

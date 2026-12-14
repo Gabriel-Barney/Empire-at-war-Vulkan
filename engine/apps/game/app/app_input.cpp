@@ -632,13 +632,8 @@ game::HudActionContext App::hud_action_context() {
     c.pause_requested = session_ && session_->pause_requested();
     c.panel_preview = panel_preview_ != 0;
     c.local_player = local_player();
-    action_selection_ = session_ui_.orders.selection();
-    c.selection = action_selection_;
-    action_objects_.clear();
-    if (bview_.active())
-        for (const render::SnapshotObject& o : bview_.frame().objects)
-            action_objects_.push_back({static_cast<uint32_t>(o.id), static_cast<uint32_t>(o.type), o.owner, o.position});
-    c.objects = action_objects_;
+    c.selection = session_ui_.orders.selection();
+    if (c.view_active) c.objects = session_ui_.battle.hud.objects(bview_.frame().objects);
     c.tactical = battle();
     c.galaxy = galaxy();
     return c;
@@ -738,7 +733,9 @@ void App::host_request(const game::host_req::ToggleReinforcementList&) { toggle_
 void App::host_request(const game::host_req::MovieModeButton&) { camera_button(); }
 void App::host_request(const game::host_req::BeaconButton&) {
     std::optional<sim::LiveBattleReadView> rv;
-    take_targeting(session_ui_.battle.targeting.toggle_beacon(targeting_context(rv), now_s_ - beacon_last_s_, beacon_delay_s_));
+    auto& battle = session_ui_.battle;
+    take_targeting(battle.targeting.toggle_beacon(targeting_context(rv), battle.hud.since_beacon(now_s_),
+                                                 ui_.tactical_config.beacon_delay_s));
 }
 void App::host_request(const game::host_req::OpenDroidLog&) { open_holocron(ui::InfoPage::DroidLog); }
 void App::host_request(const game::host_req::BombingToggle&) { strike_toggle(game::WorldPick::BombingRun); }
@@ -1154,20 +1151,19 @@ void App::battle_input() {
 #endif
     reads.reticle = [&] { return battle_reticle(ctx); };
     const bool hud_press = routed_.owner[static_cast<size_t>(ui::Button::Left)] == ui::PointerTarget::Hud;
-    auto result = battle_router_.route({input_, target_input_, ui_.bindings, ctx, pick_ctx, pick_input, hud_press},
-                                       reads, session_ui_.battle.targeting, session_ui_.orders);
+    auto& hud = session_ui_.battle.hud;
+    auto result = hud.input.route({input_, target_input_, ui_.bindings, ctx, pick_ctx, pick_input, hud_press},
+                                  reads, session_ui_.battle.targeting, session_ui_.orders);
     auto& cmds = result.commands;
     auto& voice = result.voice;
     const auto& pick_result = result.pick;
     take_targeting(pick_result);
-    if (pick_result.dropped) ++reinforce_drops_;
-    if (pick_result.drop_refused) ++reinforce_invalid_clicks_;
+    if (pick_result.dropped) ++hud_totals_.reinforce_drops;
     if (pick_result.beacon) {
         observers.radar_events.add(radar_settings_, "Default_Beacon_Placement", pick_result.beacon->x, pick_result.beacon->y);
-        beacon_last_s_ = now_s_;
-        ++beacons_placed_;
+        hud.placed_beacon(now_s_);
     }
-    battle_overlays_.setup_tint(battle_router_.dragged(), battle_router_.valid(), hud_consts_, now_s_);
+    battle_overlays_.setup_tint(hud.input.dragged(), hud.input.valid(), hud_consts_, now_s_);
     if (result.sell) observers.sell(*result.sell);
     if (result.palette)
         observers.palette(result.palette, {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())});
@@ -1176,19 +1172,16 @@ void App::battle_input() {
                       preview ? session_ui_.orders.move_aim(input_, ctx) : std::nullopt);
     for (const auto& ack : result.acks) move_ack(ack);
     if (result.repair) {
-        ++reticle_orders_;
+        ++hud_totals_.reticle_orders;
         // mcx4 t13 (MCX4_T13_RE_ANSWERS, cursor action 0x41f70 [H]): play the local faction's line once.
         audio_.faction_sfx("SFXEvent_HUD_Repairing");  // ledger: consumes Faction.SFXEvent_HUD_Repairing
     }
     if (result.reticle) {
         const auto& ref = *result.reticle;
         observers.flash(ref.ship, ref.index, now_s_);
-        ++reticle_orders_;
+        ++hud_totals_.reticle_orders;
     }
-    if (hud_hit_debug_) {
-        const int32_t px = hud_hit_px_ >= 0 ? hud_hit_px_ : input_.mouse_x(), py = hud_hit_px_ >= 0 ? hud_hit_py_ : input_.mouse_y();
-        hud_hit_dump("tactical", ui_.tactical_hud.hit_test(px, py), px, py);
-    }
+    ui_.debug_hud_hit(true, input_.mouse_x(), input_.mouse_y());
     std::vector<ui::HotkeyEvent> hk;
     {  // [port] fleet groups: the lock hotkey locks unless every fleet group of the selection is locked already
         const sim::CampaignBattles* cb = session_ ? session_->battles() : nullptr;
@@ -1259,7 +1252,7 @@ void App::battle_input() {
             else if (slot == ui::hk::kFleetCohesion) toggle_fleet_cohesion();
         },
         [this] { story_forced_clicks(); }};
-    const auto range = battle_router_.finish(hud_frame, session_ui_.orders, ui_.tactical_hud, cmds, acts);
+    const auto range = game::BattleInput::finish(hud_frame, session_ui_.orders, ui_.tactical_hud, cmds, acts);
     const size_t cmds_before = range.commands_begin, acts_before = range.actions_begin;
     for (const auto& ack : ui_.tactical_hud.take_move_acks()) move_ack(ack);
     if (range.sold) observers.sell(0);  // #477 no second sale
@@ -1366,20 +1359,21 @@ void App::tsw_press() {
 }
 
 void App::move_ack(const ui::MoveAck& a) {
-    ++move_acks_;
-    if (a.kill_nearest_move_ack() && bview_.kill_nearest_move_ack(a.point)) ++move_ack_kills_;
+    ++hud_totals_.move_acks;
+    if (a.kill_nearest_move_ack() && bview_.kill_nearest_move_ack(a.point)) ++hud_totals_.move_ack_kills;
+    const auto& config = ui_.tactical_config;
     const ui::AckEffect fx = a.effect();
-    if (bview_.spawn_move_ack(ack_fx_[static_cast<size_t>(fx)], a.point, a.space ? ack_scale_space_ : ack_scale_land_,
+    if (bview_.spawn_move_ack(config.ack_fx[static_cast<size_t>(fx)], a.point, a.space ? config.ack_scale_space : config.ack_scale_land,
                               fx == ui::AckEffect::Move))
-        ++move_acks_drawn_;
+        ++hud_totals_.move_acks_drawn;
     if (a.remove_click_radar()) {
-        const std::string& click = ack_radar_[static_cast<size_t>(ui::AckRadar::Click)];
+        const std::string& click = config.ack_radar[static_cast<size_t>(ui::AckRadar::Click)];
         std::vector<uint32_t> gone;
         for (const ui::RadarEvent& e : session_ui_.battle.observers.radar_events.items())
             if (!e.marker && !click.empty() && ascii_iequals(e.type, click)) gone.push_back(e.id);  // #479: not the unnamed pings
         for (const uint32_t id : gone) session_ui_.battle.observers.radar_events.remove(id);
     }
-    const std::string& radar = ack_radar_[static_cast<size_t>(a.radar())];
+    const std::string& radar = config.ack_radar[static_cast<size_t>(a.radar())];
     if (!radar.empty()) session_ui_.battle.observers.radar_events.add(radar_settings_, radar, a.point.x, a.point.y);
 }
 
