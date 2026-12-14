@@ -687,24 +687,20 @@ bool App::hardpoint_frame(const render::SnapshotObject& o, int32_t hp, const Obj
 // distant hulls stay visible across the sweep (tier 1, TR menu flyby).
 bool App::battle_cam_camera(ui::CameraParams& cp) {
     if (!cine().cam.active()) return false;
-    ObjectFrame f;
-    const render::SnapshotObject* o = drawn_object(static_cast<objects::ObjectId>(cine().cam.shot().target), &f);
-    if (!o) return false;
-    const BattleCamShot& s = cine().cam.shot();
-    const float z = shot_z_adjust(o->type);
-    const int32_t c = cine().cam_clock;
-    // #570: keys with `on_second` sit on the shot's second object (the target). [port] When it is no longer drawn they
-    // fall back to the framed object.
-    KeyAnchors an{f, z, f, z};
-    if (ObjectFrame f2; s.second != 0)
-        if (const render::SnapshotObject* o2 = drawn_object(static_cast<objects::ObjectId>(s.second), &f2)) {
-            an.second = f2;
-            an.z_second = shot_z_adjust(o2->type);
-        }
-    // #571: keys with `on_hardpoint` sit on the shot's hardpoint. [port] An unknown hardpoint falls back to the object.
-    an.hardpoint = f;
-    if (s.hardpoint >= 0) (void)hardpoint_frame(*o, s.hardpoint, f, an.hardpoint);
     const bool demo = demo_session();
+    const BattleCamShot& s = cine().cam.shot();
+    const int32_t c = cine().cam_clock;
+    KeyAnchors an{};
+    if (const auto* o = drawn_object(static_cast<objects::ObjectId>(s.target), &an.first)) {
+        an.z_first = shot_z_adjust(o->type);
+        an.hardpoint = an.first;  // [port] #571 tier 1: an unknown hardpoint falls back to the object
+        if (s.hardpoint >= 0) (void)hardpoint_frame(*o, s.hardpoint, an.first, an.hardpoint);
+    }
+    if (s.second != 0) {
+        if (const auto* o = drawn_object(static_cast<objects::ObjectId>(s.second), &an.second))
+            an.z_second = shot_z_adjust(o->type);
+    }
+    if (!cine().cam.resolve_anchors(an, demo)) return false;
     const float alpha = demo ? cine().render_alpha : 1.0f;
     const CinematicPose keys = sample_battle_shot(s, an, c, alpha);
     ui::Vec3 keyed = keys.eye;

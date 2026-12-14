@@ -874,6 +874,52 @@ void test_menu_flyby() {
     for (size_t i = 0; i < slow.size(); ++i) CHECK(near(slow[i], fast[i]));
 }
 
+// A drawn snapshot can lose the subject before the next tactical tick ends the shot.
+void test_flyby_subject_loss() {
+    World w;
+    BattleCam cam;
+    BattleCamShot shot = timed(1, 30);
+    ShotKey eye, look;
+    eye.attached = look.attached = true;
+    eye.where = {0.0f, -100.0f, 0.0f};
+    eye.segment = ShotKey::Segment::Linear;
+    look.on_second = true;
+    shot.second = 3;
+    shot.look = {look};
+    shot.eye = {eye, eye};
+    shot.eye.back().frame = 30;
+    shot.eye.back().where.x = 30.0f;
+    w.interesting = {shot, timed(2, 30)};
+    CHECK(cam.movie_key_up({}, w.picks()));
+    KeyAnchors anchors{frame_at({10.0f, 0.0f, 0.0f}), 2.0f, frame_at({500.0f, 0.0f, 0.0f}), 7.0f};
+    anchors.hardpoint = frame_at({15.0f, 0.0f, 0.0f});
+    CHECK(cam.resolve_anchors(anchors, true));
+    const auto before = sample_battle_shot(cam.shot(), anchors, 0, 1.0f);
+    KeyAnchors next{frame_at({11.0f, 0.0f, 0.0f}), 2.0f};
+    next.hardpoint = anchors.hardpoint;
+    CHECK(cam.resolve_anchors(next, true) && next.second.valid);
+    const auto during = sample_battle_shot(cam.shot(), next, 1, 1.0f);
+    CHECK(near(next.second.position, anchors.second.position) && next.z_second == 7.0f);
+    KeyAnchors missing{};
+    CHECK(!cam.resolve_anchors(missing, false));
+    CHECK(cam.resolve_anchors(missing, true) && missing.second.valid);
+    const auto after = sample_battle_shot(cam.shot(), missing, 2, 1.0f);
+    CHECK(near(during.eye - before.eye, {2.0f, 0.0f, 0.0f}));
+    CHECK(near(after.eye - during.eye, {1.0f, 0.0f, 0.0f}));
+    const auto heading = [](const CinematicPose& pose) {
+        return std::atan2(pose.look.y - pose.eye.y, pose.look.x - pose.eye.x);
+    };
+    CHECK(std::abs(heading(during) - heading(before)) < 0.001f);
+    CHECK(std::abs(heading(after) - heading(during)) < 0.001f);
+    CHECK(missing.first.valid && near(missing.first.position, next.first.position) && missing.z_first == 2.0f);
+    CHECK(near(missing.hardpoint.position, anchors.hardpoint.position));
+    CHECK(near(missing.second.position, anchors.second.position));
+    CHECK(cam.tick(30, false, w.picks()) == 0 && cam.shot().target == 2);
+    KeyAnchors fresh{};
+    CHECK(!cam.resolve_anchors(fresh, true));
+    CHECK(!fresh.first.valid && !fresh.second.valid);
+}
+
 void test_interesting_chain() {
     World w;
     BattleCamGates g;
@@ -1738,6 +1784,7 @@ int main() {
     test_fighter_chase();
     test_follow_dispatch();
     test_menu_flyby();
+    test_flyby_subject_loss();
     test_interesting_chain();
     test_toggle_and_smoothing();
     test_bombing_run();
