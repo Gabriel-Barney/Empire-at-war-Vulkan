@@ -18,10 +18,12 @@ target_link_libraries(alamo_mod_resolve PUBLIC alamo_vfs alamo_data alamo_core a
 add_library(alamo_game_core STATIC
   src/game_data.cpp
   src/game_session.cpp
+  src/game_session_save.cpp
   src/session_entry.cpp
   src/session_spec.cpp
   src/battle_orders.cpp
   src/game_audio_host.cpp
+  src/game_audio_host_battle.cpp
   src/game_audio_host_objects.cpp
   src/game_audio_host_intro.cpp
   src/game_audio_host_orders.cpp   # #805: respond, a local order's unit response
@@ -91,8 +93,8 @@ if(TARGET alamo_ui_hud)  # OI host: hotkey table + menus (game_controls.hpp)
   target_link_libraries(alamo_game_core PUBLIC alamo_ui_hud)
   target_compile_definitions(alamo_game_core PUBLIC ALAMO_GAME_HAVE_CONTROLS=1)
   target_sources(alamo_game_core PRIVATE
-    app/app_script.cpp
-    app/app_script_camera.cpp app/app_script_saveload.cpp)
+    src/app_script.cpp src/script_dialogs.cpp src/script_battle.cpp src/script_galactic.cpp
+    src/app_script_camera.cpp src/app_script_saveload.cpp)
   target_sources(alamo_game_core PRIVATE src/info_state.cpp src/game_info.cpp)
   target_sources(alamo_game_core PRIVATE src/radar_feed.cpp)  # radar feeds (radar_feed.hpp)
   target_sources(alamo_game_core PRIVATE src/galactic_hud_feed.cpp src/galactic_panels.cpp)
@@ -430,7 +432,8 @@ function(alamo_game_add_exe)
     endif()
   endforeach()
   set(_dir ${CMAKE_CURRENT_FUNCTION_LIST_DIR})
-  add_executable(alamo_game ${_dir}/app/game_main.cpp ${_dir}/app/app_session.cpp ${_dir}/app/app_input.cpp ${_dir}/app/battle_overlays.cpp ${_dir}/app/app_tactical_keys.cpp ${_dir}/app/app_screens.cpp
+  add_executable(alamo_game ${_dir}/app/app_feedback.cpp ${_dir}/app/app_encyclopedia.cpp
+                           ${_dir}/app/game_main.cpp ${_dir}/app/app_session.cpp ${_dir}/app/app_input.cpp ${_dir}/app/battle_overlays.cpp ${_dir}/app/app_tactical_keys.cpp ${_dir}/app/app_screens.cpp
                            ${_dir}/app/app_hud.cpp ${_dir}/app/app_frame.cpp ${_dir}/app/app_cinematic.cpp ${_dir}/app/app_benchmark.cpp ${_dir}/app/app_bench_scenario.cpp ${_dir}/app/game_render.cpp ${_dir}/app/game_ui.cpp ${_dir}/app/game_movies.cpp ${_dir}/app/frame_overlay.cpp ${_dir}/app/app_story_present.cpp ${_dir}/app/app_story_camera.cpp ${_dir}/app/app_text_crawl.cpp
                            ${_dir}/app/game_display.cpp ${_dir}/app/app_mods.cpp ${_dir}/app/app_bench_menu.cpp ${_dir}/app/app_options.cpp
                            ${_dir}/app/options_pages.cpp ${_dir}/app/app_probe.cpp)
