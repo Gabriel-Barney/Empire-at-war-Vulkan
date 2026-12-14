@@ -2317,7 +2317,7 @@ void test_budget_reset_on_template_switch() {
 
 // ================================================================ FIXPASS_GALACTIC §1: free-store moves on Friendly_Only
 //
-// Pure parts: the corrected AI request flags (§1.4), the hop-weight sum / high-16-bit test (§1.3 step 4), the orbit owner
+// The corrected AI request flags (§1.4), the hop-weight sum / high-16-bit test (§1.3 step 4), the orbit owner
 // (step 6), Get_Next_Hop on an AiPathFinder matrix (steps 1-7) and the FindTarget pick (§1.5: at most one draw).
 void test_free_store_path_rules() {
     for (int m = 0; m <= 5; ++m) {
@@ -2384,12 +2384,21 @@ void test_free_store_path_rules() {
             CHECK(ai_reach_path_cost(cost2, 2, lv) == kReachNone && ai_reach_path_cost({}, 0, lv) == kReachNone);
         }
     }
-    // 0x3f9270.
-    const OrbitFleet tr{1, true}, other{2, false}, mine{0, false};
-    CHECK(orbit_owner(true, 5, std::vector<OrbitFleet>{mine}) == 5);
-    CHECK(orbit_owner(false, 5, {}) == -1);
-    CHECK(orbit_owner(false, 5, std::vector<OrbitFleet>{tr, other, mine}) == 2);
-    CHECK(orbit_owner(false, 5, std::vector<OrbitFleet>{tr, OrbitFleet{3, true}}) == 1);
+    // 0x3f9270: the first visible fleet controls an orbit without a base.
+    // If every fleet is hidden, arrival order breaks the tie.
+    {
+        ParityWorld pw(false, {"MagicSpace"});
+        auto& sim = *pw.sim;
+        CHECK(sim.orbit_controller(2) == gal::kNoPlayer);
+        const auto first = sim.spawn_unit(1, 2, tFrigate);
+        const auto second = sim.spawn_unit(0, 2, tFrigate);
+        CHECK(pw.store->alive(first) && pw.store->alive(second));
+        CHECK(sim.orbit_controller(2) == 1);
+        sim.set_galactic_stealth(first, true);
+        CHECK(sim.orbit_controller(2) == 0);
+        sim.set_galactic_stealth(second, true);
+        CHECK(sim.orbit_controller(2) == 1);
+    }
 
     // Get_Next_Hop on the diamond A(0)-B(1)-C(2), A-D(3)-C (free hops of 50 / 58.3 units).
     GalaxyMap map;
@@ -2514,6 +2523,15 @@ void test_free_store_world() {
     // Refusals and "already there".
     CHECK(!world.free_store_move(0, frigate, 99));
     CHECK(world.free_store_move(0, frigate, 0) && world.pending_free_store_moves() == 0);
+    // #1617: the ground is ours but a hostile starbase still controls the
+    // orbit. The cached friendly route must not send a lone ship into battle.
+    const auto base = sim.spawn_unit(1, 1, tSB1);
+    CHECK(st.alive(base) && sim.planets()[1].owner == 0 && sim.orbit_controller(1) == 1);
+    CHECK(world.free_store_move(0, frigate, 1));
+    CHECK(world.pending_free_store_moves() == 0);
+    const auto* blocked = fleet_of(frigate);
+    CHECK(blocked && blocked->planet == 0 && !blocked->moving);
+    CHECK(sim.replace_starbase(1, gal::kNoIndex));
     // P0 -> P1 (own planet, node cost 0): the frigate splits off and moves.
     CHECK(world.free_store_move(0, frigate, 1) && world.pending_free_store_moves() == 1);
     CHECK(!world.free_store_move(0, frigate, 2));  // in transit (a pending move)
