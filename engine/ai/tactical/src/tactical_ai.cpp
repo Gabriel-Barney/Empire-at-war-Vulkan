@@ -524,6 +524,15 @@ lua::PreventAiResult TacticalAiWorld::prevent_ai_answer(int32_t player) const { 
     return pa->ctx.initialised() ? lua::PreventAiResult::Done : lua::PreventAiResult::NotInitialised;
 }
 
+bool TacticalAiWorld::evaluate_object(std::string_view name, int32_t player, objects::ObjectHandle object, double& value) {
+    // A script can spawn a target after the AI lane captured its store.
+    if (!impl_->store.alive(object)) return false;
+    lua::AiArg target;
+    target.present = true;
+    target.object = object;
+    return impl_->evaluate_perception(-1, name, player, target, value);
+}
+
 bool TacticalAiWorld::diagnostic_value(int32_t player, std::string_view equation, int32_t target_object, double& out) const {
     const Impl& w = *impl_;
     const PlayerAi* pa = w.player_ai(player);

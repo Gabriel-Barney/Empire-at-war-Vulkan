@@ -5,7 +5,7 @@
 // step and its systems instead of the bare ObjectStore:
 //   spawn (#825, by ScriptSpawn kind):
 //     Unit                 Spawn_Unit / Create_Generic_Object                    -> TacticalBattle::script_spawn
-//     Company              Spawn_Unit of a company type                          -> TacticalBattle::script_spawn_company
+//     Company              Spawn_Unit of a company or space squadron             -> TacticalBattle::script_spawn_company
 //     Effect               attached effects (Highlight)                           -> TacticalBattle::script_spawn_effect
 //     Script               Spawn_Special_Weapon, Build (not behind `allowed`)     -> TacticalBattle::script_spawn_effect
 //   take_damage            Take_Damage(amount)                -> TacticalBattle::script_damage, else script_object_damage

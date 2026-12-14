@@ -73,8 +73,10 @@ ObjectHandle spawn(Call& c, TypeIndex type, int32_t owner, Vec3 pos, ObjectHandl
         if (b && b->battle_lifecycle) return ObjectHandle{};  // the battle refused; no bare store object
         return st->create(p);
     };
-    // a host that lays out companies itself (the battle: members as units + TEAM containers) takes the company.
-    if (company && b && b->spawn && !sp.container && types(c) && !types(c)->get_type_refs(type, objects::tags::Company_Units).empty()) {
+    // The battle lays out company and squadron members as units with TEAM containers.
+    if (company && b && b->spawn && !sp.container && types(c) &&
+        (!types(c)->get_type_refs(type, objects::tags::Company_Units).empty() ||
+         (st->mode() == objects::ModeKind::Space && !types(c)->get_type_refs(type, objects::tags::Squadron_Units).empty()))) {
         const ObjectHandle made = b->spawn(sp, ScriptSpawn::Company);
         if (made || b->battle_lifecycle) return made;  // a battle's refusal is final
     }

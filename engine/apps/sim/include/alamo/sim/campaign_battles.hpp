@@ -544,6 +544,9 @@ private:
     std::vector<std::string> ai_log_;
     std::function<void()> lua_close_wait_;  // the last battle's VM-freeing job (TacticalAiWorld::release_scripts)
     void ai_begin(SimHost& host, GameMode& mode);
+#ifdef ALAMO_SIM_HAVE_STORY
+    void ai_script_hooks(struct BattleScriptHookSource& src, SimHost& host);
+#endif
     void ai_update();
     void ai_end();
     // --- end A1 ---

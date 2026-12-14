@@ -425,7 +425,7 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
     const std::vector<size_t> dm = of_kind(kMkDefend), am = of_kind(kMkAttack);
     if (!dm.empty() && !(spawn_marked & 1u)) {
         deployment_.anchor[0] = flat(bt_.markers[dm.front()].pos);
-        deployment_.facing[0] = bt_.markers[dm.front()].facing;
+        deployment_.facing[0] = entry_facing(bt_.markers[dm.front()].facing);
         // mode +0x288 record of the defender (TACTICAL_GAPS §4.2.2 item 1). a skirmish writes its
         // records from the spawn-point markers instead (bt_skirmish_anchors; TACTICAL_COMBAT §3.1.1 "other spawns").
         if (!skirmish_records) deployment_.drop_facing[0] = deployment_.facing[0];
@@ -455,7 +455,7 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
             }
         }
         deployment_.anchor[1] = flat(bt_.markers[best].pos);
-        deployment_.facing[1] = bt_.markers[best].facing;
+        deployment_.facing[1] = entry_facing(bt_.markers[best].facing);
         // the attacker's +0x288 record is written only when its start list is non-empty (record +0x28).
         if (!skirmish_records &&
             std::any_of(parts_.begin(), parts_.end(), [](const Participant& q) { return q.side == 1 && !q.reserve && !q.third; }))

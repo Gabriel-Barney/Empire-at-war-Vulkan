@@ -175,6 +175,7 @@ cmd::RejectReason TacticalBattle::reinforce_block(int32_t player, objects::Objec
 }
 
 float TacticalBattle::space_drop_facing_deg(int32_t player) const {
+    if (campaign_space()) return player_drop_yaw(player);
     uint8_t side = 0;
     for (const Participant& p : parts_)
         if (p.owner == player) {

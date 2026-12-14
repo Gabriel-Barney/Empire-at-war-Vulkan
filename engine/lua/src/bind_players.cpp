@@ -604,6 +604,17 @@ int g_evaluate_perception(Call& c) {
     const LuaPlayerWorld* w = world_of(c.L);
     const int32_t p = player_arg(c, 2, w);
     if (p < 0) return c.script_error_stop("Evaluate_Perception: Invalid parameter type for parameter 2. Expected player object.");
+    // The shared player world can still hold the galaxy's resolver during a battle.
+    // Resolve a tactical object before converting it to a galactic target.
+    if (c.nargs == 3 && c.vm->owner) {
+        const ObjectBridge* b = attached_object_bridge(*c.vm->owner);
+        if (b && b->evaluate_object) {
+            if (const auto object = object_arg(c, 3)) {
+                double value = 0.0;
+                return b->evaluate_object(c.string(1), p, object, value) ? push_num(c, value) : push_nil(c);
+            }
+        }
+    }
     int32_t target = -1;
     if (c.nargs == 3 && !perception_target(c, w, 3, target))
         return c.script_error_stop("Evaluate_Perception: Invalid parameter type for parameter 3. Expected AI target or game object.");

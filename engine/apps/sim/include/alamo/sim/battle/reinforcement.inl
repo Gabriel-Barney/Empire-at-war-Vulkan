@@ -70,8 +70,7 @@
     // reservation. Unknown entry or no movement -> false.
     bool space_drop_valid(const TacticalMode& mode, int32_t player, objects::ObjectId key, float x, float y, float facing_deg,
                           float sweep) const;
-    // The yaw in degrees of `player`'s side entry facing (side_facing of its first participant's side; side 0 without one):
-    // the facing a space drop is swept along.
+    // Campaign space drops sweep along the entry record. Skirmish and map battles use the side facing.
     float space_drop_facing_deg(int32_t player) const;
     // The reinforcement-radius inputs land_drop_valid checks for `player` (TACTICAL_GAPS §4.2.1 test 4, GOM list +0x2f0):
     // every active object of `st` with a Reinforcement_Enabling_Radius or _Prevention_Radius, in GOM order. Read-only.

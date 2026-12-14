@@ -3,6 +3,7 @@
 
 #include "battle_test_fixture.hpp"
 #include "alamo/sim/battle_ai.hpp"
+#include "alamo/lua/script_remaining.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/test/galactic_dummies.hpp"
@@ -294,13 +295,19 @@ struct FighterBattle {
 // The S7 t12 fighter battle: the TIE squadron (player 0) joins the S10 space fight; no stand-in orders.
 // `reserves`: extra attacker corvettes over the unit cap (#128: reinforcement deploys during the battle).
 bool start_fighter_battle(FighterBattle& fb, bool fog, bool carrier = false, uint32_t workers = 0, uint32_t reserves = 0,
-                          const BattleSettings& settings = {}, const WorldPatches& patches = {}) {
+                          const BattleSettings& settings = {}, const WorldPatches& patches = {},
+                          std::shared_ptr<TacticalAiSetup> scripted_ai = {}) {
     fb.d = make_data({.fog = fog, .fighters = true}, patches);
     fb.js = std::make_unique<jobs::JobSystem>(jobs::JobSystemConfig{static_cast<int32_t>(workers)});
     SimConfig cfg;
     cfg.seed = 2026;
     cfg.players = 4;
+    cfg.object_scripts = scripted_ai != nullptr;
     fb.host = std::make_unique<SimHost>(fb.d->types, *fb.js, cfg);
+    if (scripted_ai) {
+        scripted_ai->files = fb.d->files.get();
+        fb.host->set_object_script_files(fb.d->files.get());
+    }
     galactic::GalacticSetup gsetup = make_setup(*fb.d, false);
     gsetup.forces.push_back({0, 1, type_of(*fb.d, "S10_TIE_Squadron")});
     if (carrier) gsetup.forces.push_back({0, 1, type_of(*fb.d, "S10_Carrier")});  // S7 t24
@@ -314,6 +321,7 @@ bool start_fighter_battle(FighterBattle& fb, bool fog, bool carrier = false, uin
     opt.battle.order_interval = 0;
     opt.battle.fog = fog;
     opt.battle.settings = settings;
+    opt.tactical_ai = std::move(scripted_ai);
     fb.battles = std::make_unique<CampaignBattles>(*fb.host, fb.d->crules, *fb.d->catalog,
                                                    [](const std::string& name, terrain::MapData& m) {
                                                        if (name != "S10_Space_B") return false;
@@ -1233,8 +1241,8 @@ void test_fleet_placement_campaign() {
                                     p.rotation_deg[2] = yaw;
                                     m.objects.push_back(p);
                                 };
-                                place("Defending Forces Position", def_at, 270.0f);  // facing -x (Rz(yaw) . (0, -1))
-                                place("Attacker Entry Position", att_at, 90.0f);     // facing +x
+                                place("Defending Forces Position", def_at, 180.0f);  // facing -x
+                                place("Attacker Entry Position", att_at, 0.0f);     // facing +x
                                 return true;
                             },
                             opt);
@@ -1573,6 +1581,105 @@ std::pair<uint32_t, bool> hangar_launch_events(const char* type = "S10_TIE", con
 }
 }  // namespace
 
+// #1657: the carrier uses an object script in place of SPAWN_SQUADRON. Its owner is human.
+CrcLog run_scripted_carrier(uint32_t workers, bool ai_lane) {
+    ai::AiDefinitions defs;
+    defs.add_players("<AIPlayerType><Name>AI_Player_Underworld</Name></AIPlayerType>", "CarrierPlayer.xml");
+    ai::EquationSet eqs;
+    eqs.add("Bay_Intact", "Variable_Target.HardPointHealth {Parameter_Hard_Point_Type = HardPointType[Fighter_Bay]} > 0.0");
+    eqs.link();
+    auto setup = std::make_shared<TacticalAiSetup>();
+    setup->defs = &defs;
+    setup->equations = &eqs;
+    setup->ai_lane = ai_lane;
+    setup->ai_type = [](int32_t player, const galactic::GalacticSim&) {
+        return player == 1 ? std::string("AI_Player_Underworld") : std::string();
+    };
+    WorldPatches patches;
+    patches.types = [](std::string xml) {
+        const std::string native = "STARSHIP_LOCOMOTOR, SPAWN_SQUADRON</SpaceBehavior>"
+                                   "<Starting_Spawned_Units_Tech_0>S10_TIE_Squadron, 1</Starting_Spawned_Units_Tech_0>";
+        const size_t pos = xml.find(native);
+        CHECK(pos != std::string::npos);
+        if (pos != std::string::npos)
+            xml.replace(pos, native.size(),
+                        "STARSHIP_LOCOMOTOR</SpaceBehavior><Lua_Script>Carrier</Lua_Script>"
+                        "<Starting_Spawned_Units_Tech_0>S10_Bombers, 1</Starting_Spawned_Units_Tech_0>"
+                        "<Starting_Spawned_Units_Tech_0>S10_TIE_Squadron, 1</Starting_Spawned_Units_Tech_0>"
+                        "<Reserve_Spawned_Units_Tech_0>S10_TIE_Squadron, 1</Reserve_Spawned_Units_Tech_0>"
+                        "<Reserve_Spawned_Units_Tech_0>S10_Bombers, 1</Reserve_Spawned_Units_Tech_0>");
+        xml.insert(xml.find("<Team Name=\"Team\">"),
+                   "<SpaceUnit Name=\"S10_Bomber\"><Variant_Of_Existing_Type>S10_TIE</Variant_Of_Existing_Type>"
+                   "<CategoryMask>Bomber</CategoryMask></SpaceUnit>"
+                   "<Squadron Name=\"S10_Bombers\"><Squadron_Units>S10_Bomber, S10_Bomber</Squadron_Units></Squadron>");
+        return xml;
+    };
+    patches.data_extra = [](const fs::path& root) {
+        write_file(root / "Data/Scripts/GameObject/Carrier.lua", R"(
+function Base_Definitions() ServiceRate = 0 end
+function main()
+    if Get_Game_Mode() ~= "Space" then return end
+    -- Like a timer-driven launch, query after the first tactical update.
+    for i=1,3 do coroutine.yield(true) end
+    local owner = Object.Get_Owner()
+    if EvaluatePerception("Bay_Intact", owner, Object) == 1 then
+        -- The mod's script owns the two starting slots and one reserve per type.
+        local bombers = Find_Object_Type("S10_Bombers")
+        local bomber = Spawn_Unit(bombers, Object, owner)[1]
+        local squad = Spawn_Unit(Find_Object_Type("S10_TIE_Squadron"), Object, owner)[1]
+        if not squad then return end
+        if EvaluatePerception("Bay_Intact", owner, squad) == nil then GlobalValue.Set("Pending", 1) end
+        for i=1,5 do coroutine.yield(true) end
+        if EvaluatePerception("Bay_Intact", owner, squad) == 0 then GlobalValue.Set("Launched", 1) end
+        while bomber.Is_Valid() do coroutine.yield(true) end
+        local due = GetCurrentTime() + 15
+        while GetCurrentTime() < due do coroutine.yield(true) end
+        Spawn_Unit(bombers, Object, owner)
+    end
+end
+)");
+    };
+    FighterBattle fb;
+    if (!start_fighter_battle(fb, false, true, workers, 0, {}, patches, setup)) return {};
+    const uint32_t bomber = type_of(*fb.d, "S10_Bomber");
+    for (int i = 0; i < 1400; ++i) {
+        fb.host->tick_once();
+        const auto* b = fb.battles->battle();
+        if (!b) continue;
+        const auto frame = b->frame();
+        if (frame == 15 || frame == 430 || frame == 500 || frame == 1000) {
+            const auto alive = std::count_if(b->units().begin(), b->units().end(),
+                                             [bomber](const auto& u) { return u.alive && u.type == bomber; });
+            CHECK(alive == ((frame == 15 || frame == 500) ? 2 : 0));
+            if (frame == 1000) break;
+            if (alive) {
+                auto& cs = const_cast<tactical::combat::CombatSystem&>(b->combat());
+                for (const auto& u : b->units())
+                    if (u.alive && u.type == bomber) cs.kill_unit(u.id, objects::kNoObjectId, 0, frame);
+            }
+        }
+    }
+    const auto* battle = fb.battles->battle();
+    CHECK(battle && battle->frame() == 1000 && fb.battles->tactical_ai());
+    CHECK(fb.host->object_scripts()->error_total() == 0);
+    if (ai_lane) CHECK(fb.host->global_values()->get("Pending").number == 1);
+    CHECK(fb.host->global_values()->get("Launched").number == 1);
+    if (!battle) return {};
+    const uint32_t fighter = type_of(*fb.d, "S10_TIE");
+    // Three fighters deploy with the fleet. Three more must come out of the scripted carrier.
+    CHECK(std::count_if(battle->units().begin(), battle->units().end(),
+                        [fighter](const auto& u) { return u.alive && u.type == fighter; }) == 6);
+    return fb.host->crc_log();
+}
+
+void test_scripted_carrier() {
+    for (bool lane : {false, true}) {
+        const CrcLog serial = run_scripted_carrier(0, lane);
+        CHECK(!serial.records.empty());
+        CHECK(!first_divergence(serial, run_scripted_carrier(2, lane)).diverged);
+    }
+}
+
 void test_hangar_launch_presentation() {
     const auto squadrons = hangar_launch_events();
     const char* prefix = g_temp_prefix;
@@ -1612,7 +1719,7 @@ void test_hangar_planet_gates() {
 // - no premature HyperspaceSfx::Arrive at deploy (frame 0); ship emits once at timer 35, fighter at timer 45;
 // - SimpleSpace reinforcement holds kUnitInvulnerable until timer 35 (when it drops out of hyperspace and appears);
 // - a reinforced fighter squadron pushes a container arrival record so it composes (hold_from_birth) on finish.
-void test_space_reinforce_drop_in() {
+void test_space_reinforce_drop_in(float drop_x) {
     namespace mv = tactical::movement;
     namespace tc = tactical::combat;
     auto d0 = make_data({.fighters = true});
@@ -1712,7 +1819,9 @@ void test_space_reinforce_drop_in() {
     const uint32_t ends_before = b->stats().fleet_arrival_ends;
     const size_t units_before = b->units().size();
     SimRng rng(99);
-    CHECK(b->order_reinforce(*tm, 1, res_fr, -1200.0f, 300.0f, rng) == commands::RejectReason::None);
+    // #1604: the defender lies along +X, but the entry marker and arrival lane point along +Y.
+    CHECK(std::fabs(b->space_drop_facing_deg(1) - 90.0f) < 0.001f);
+    CHECK(b->order_reinforce(*tm, 1, res_fr, drop_x, 300.0f, rng) == commands::RejectReason::None);
     CHECK(b->order_reinforce(*tm, 1, res_sq, -1200.0f, -300.0f, rng) == commands::RejectReason::None);
     // Find the newly spawned frigate and fighters.
     objects::ObjectId ship_id = objects::kNoObjectId;
@@ -1723,6 +1832,15 @@ void test_space_reinforce_drop_in() {
         if (u.type == tie) fighter_ids.push_back(u.id);
     }
     CHECK(ship_id != objects::kNoObjectId && !fighter_ids.empty());
+    const auto check_heading = [&] {
+        const auto h = tm->primary().find(ship_id);
+        const bool alive = tm->primary().alive(h);
+        CHECK(alive);
+        if (!alive) return;
+        const auto face = tm->primary().facing(h);
+        CHECK(std::fabs(face.x) < 0.001f && std::fabs(face.y - 1.0f) < 0.001f);
+    };
+    check_heading();
     auto is_invuln = [&](objects::ObjectId id) { return (b->combat().flags(id) & tc::kUnitInvulnerable) != 0; };
     // Frame 0 (right after deploy): no premature Arrive SFX, ship hidden and invulnerable, container arrival record present.
     CHECK(b->records().hyperspace_sfx().size() == sfx_before);
@@ -1757,6 +1875,7 @@ void test_space_reinforce_drop_in() {
         if (step == 35) {
             invuln_at_35 = is_invuln(ship_id);
             hidden_at_35 = b->arrival_hidden(ship_id);
+            check_heading();
         }
         if (b->arrivals_pending() == 0) break;
     }
@@ -1766,6 +1885,7 @@ void test_space_reinforce_drop_in() {
     CHECK(fighter_sfx_count == fighter_ids.size() && fighter_sfx_timer == 45);
     CHECK(b->arrivals_pending() == 0);
     CHECK(b->stats().fleet_arrival_ends == ends_before + 2);  // the ship + the fighter squadron container
+    check_heading();
 }
 
 int main(int argc, char** argv) {
@@ -1798,10 +1918,12 @@ int main(int argc, char** argv) {
     test_reinforce_streams();  // #128 t01
     std::printf("#50 t06: a single-ship hangar launch is a HangarLaunch presentation event\n");
     test_hangar_launch_presentation();
+    test_scripted_carrier();
     std::printf("trl2 t06: hangar gates of the battle planet (Corruption_Bribery owner faction, Planet_Restricted_Unit_Types)\n");
     test_hangar_planet_gates();
     std::printf("#1547: space reinforcement drop-in parity (invulnerability, SFX timing, squadron composition)\n");
-    test_space_reinforce_drop_in();
+    test_space_reinforce_drop_in(-1200.0f);
+    test_space_reinforce_drop_in(-600.0f);
     if (g_fail) {
         std::printf("%d check(s) FAILED\n", g_fail);
         return 1;

@@ -146,8 +146,49 @@ object's +0x84, +0x88 and +0x8c, verbatim. The defender's comes from the first `
 attacker's comes from the chosen `Attacker Entry Position`, and only when its start list is not empty. The start fleet
 instead looks at the last `Defending Forces Position` (0x2a00b0's look-at argument, space only).
 
-So a reinforcement faces its entry marker's yaw, not the enemy. In the shipped maps that yaw is about 90 degrees from
-the line to the enemy. Port captures on 2026-12-10 gave the start-fleet heading minus the record yaw as -97 (FoC Kuat),
--87 (Yavin), -94 (Coruscant), -82 (Bothawui) and -95 (Thrawn's Revenge Eiattu,
-`_MOD_SPACE_FARRFIN_OCEANROUGH_01_LOW_AN`). Retail's arrivals follow the same record. The port's `drop_facing_`,
-`deploy` and `arrival_start` apply these rules.
+The campaign entry arrow points along +X at yaw zero. The port previously used the placed model's
+-Y nose for both fleet markers, turning the ships 90 degrees from that arrow. The occupancy sweep
+used the line from the attacker to the defender. Campaign space deployment now uses the marker yaw
+for fleet placement, the reserve's approach and the sweep.
+
+### Eiattu 6 (#1604)
+
+The December 11 retail capture in `build/ab/1465-live-2026-12-11/1484-retail-cr90-arrived.jpg` shows the
+MC80 Liberty and CR90 pointing toward the lower left, into the map from its northeast corner. The
+image establishes direction only. The numeric reference is the entry marker on
+`_MOD_SPACE_FARRFIN_OCEANROUGH_01_LOW_AN`.
+
+For the headless port comparison, start Known Galaxy Medium, 4 ABY, Rebel, Captain, seed 10.
+At tick 1201 add a CR90 to Tibrin's MC80 fleet, set the MC80 as pathfinder and move to Eiattu.
+After 300 battle ticks drop the CR90 400 units east of the MC80. Give neither ship a move order.
+
+| World yaw in degrees | Before | After |
+| --- | ---: | ---: |
+| MC80 at the drop | 130.039 | -139.961 |
+| CR90 at the drop and 180 ticks later | 130.039 | -139.961 |
+| Occupancy sweep | -134.889 | -139.961 |
+
+At first visibility (tick 35) the CR90 also faces -139.961 degrees. It travels from (14433.01, 12755.05) to (6161.54, 5804.94). The two-worker and
+zero-worker runs matched at all 901 sampled ticks. The synthetic fighter test repeats the drop at
+two legal positions with a 90-degree marker and the enemy due east.
+
+In a repeat retail run on December 14, load the existing Eiattu test save on Captain.
+Set the MC80 as pathfinder above Tibrin, build two CR90s and move the fleet to Eiattu.
+Drag each from the same stack to a different point at 2560 × 1440, left (835, 710)
+and right (1730, 870) of the MC80. The tray stayed open as population rose from
+23 to 24 to 25. Both bows pointed down and left with the MC80 without move orders.
+See local `build/ab/shots/20261214-051708-*_EiattuArrival_retail.png`. Perspective
+precludes reading a precise world angle from this image.
+
+In the corresponding port run, deploy both CR90s at battle ticks 300 and 480.
+Each first became visible 35 ticks after its drop. The following log uses
+ticks relative to the first drop. Both headings matched the sweep and marker.
+The [carrier comparison](../evidence/tr-carriers-1657.md) records the roster difference.
+
+```text
+tick   CR90 1 (x, y, yaw)              CR90 2 (x, y, yaw)
+  35   7242.45  7711.42  -139.961
+ 215   5211.54  6004.94  -139.961      8342.45  7311.42  -139.961
+ 480   5211.54  6004.94  -139.961      6311.54  5604.94  -139.961
+2000   5211.54  6004.94  -139.961      6311.54  5604.94  -139.961
+```

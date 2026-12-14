@@ -40,6 +40,7 @@ constexpr BattleScriptHookRow kTable[] = {
     {"ObjectBridge.invulnerable_changed",               N, B, N, kR},
     {"ObjectBridge.opportunity_fire_changed",           N, B, B},
     {"ObjectBridge.prevent_ai_usage",                   N, H, N, kR},
+    {"ObjectBridge.evaluate_object",                    N, H, N, "AI VMs use AiTacticalScriptHost directly"},
     {"ObjectBridge.has_model",                          N, B, N, kR},
     {"ObjectBridge.spawn_facing",                       N, B, N, kR},
     {"ObjectBridge.spawn_from_pool",                    B, N, N, kR},  // #1175: story scripts only (Felucia, Underworld M07 / M12)
@@ -229,6 +230,7 @@ void wire_battle_script_hooks(BattleVm vm, BattleScriptHookSource source, const 
             if (bt && tm && tm->primary().alive(u)) bt->script_opportunity_fire(tm->primary().id(u), on);
         };
     if (wired("ObjectBridge.prevent_ai_usage")) b.prevent_ai_usage = src->prevent_ai_usage;
+    if (wired("ObjectBridge.evaluate_object")) b.evaluate_object = src->evaluate_object;
     if (wired("ObjectBridge.has_model"))
         b.has_model = [src](objects::ObjectHandle u) {
             TacticalBattle* bt = src->battle();

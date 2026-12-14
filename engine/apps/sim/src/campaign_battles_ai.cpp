@@ -8,6 +8,9 @@
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include "alamo/ai/ai_lua_runtime.hpp"
 #include "alamo/sim/battle_ai.hpp"
+#ifdef ALAMO_SIM_HAVE_STORY
+#include "alamo/sim/battle_script_hooks.hpp"
+#endif
 
 namespace alamo::sim {
 
@@ -43,6 +46,22 @@ void CampaignBattles::ai_begin(SimHost& host, GameMode& mode) {
     if (ai_ && host.story()) ai_->world().attach_story_world(host.story()->player_world());
 #endif
 }
+
+#ifdef ALAMO_SIM_HAVE_STORY
+void CampaignBattles::ai_script_hooks(BattleScriptHookSource& src, SimHost& host) {
+    src.evaluate_object = [this](std::string_view name, int32_t player, objects::ObjectHandle object, double& value) {
+        if (!ai_) return false;
+        ai_->lane_sync();
+        return ai_->world().evaluate_object(name, player, object, value);
+    };
+    src.prevent_ai_usage = [this, &host](objects::ObjectHandle u, bool on) {
+        TacticalMode* tm = host.tactical();
+        if (!ai_ || !tm || !tm->primary().alive(u)) return lua::PreventAiResult::NoAiPlayer;
+        const objects::ObjectStore& s2 = tm->primary();
+        return ai_->prevent_ai_usage(s2.id(u), s2.owner(u), on);  // #633: queued with the AI lane on
+    };
+}
+#endif
 
 void CampaignBattles::ai_update() {
     ALAMO_PROFILE_SCOPE("tac.ai");  // the battle's tactical AI (inside T5.battles)

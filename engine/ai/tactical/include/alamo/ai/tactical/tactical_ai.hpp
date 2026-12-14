@@ -351,6 +351,8 @@ public:
     lua::ObjectBridge& object_bridge();
     const lua::ObjectBridge& object_bridge() const;
     lua::LuaPlayerWorld& player_world();
+    // Object scripts can query a tactical target for any player, including the human owner.
+    bool evaluate_object(std::string_view name, int32_t player, objects::ObjectHandle object, double& value);
     // aitac t01 (SIM_PARALLEL_DESIGN 11.5; AI_GALACTIC 1.2 / 1.5, MCX8_BINDINGS_PLAYERS_STORY GiveDesireBonus): the story
     // session's LuaPlayerWorld (StorySession::player_world()). Each AI frame its Suspend_AI switch pauses this AI too (the
     // one TheAI master byte), and its GiveDesireBonus / Purge_Goals requests for a player with a tactical AI go to that

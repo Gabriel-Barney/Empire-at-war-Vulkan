@@ -79,7 +79,7 @@ void TacticalBattle::bt_fleet_placement(TacticalMode& mode, SimRng& rng, const s
             members.push_back(std::move(mem));
         }
         if (objs.empty()) continue;
-        Vec3 face = mk.facing;
+        Vec3 face = entry_facing(mk.facing);
         if (face.x == 0.0f && face.y == 0.0f) face = Vec3{1.0f, 0.0f, 0.0f};
         const float yaw = mv::norm_deg(mv::heading_deg(mv::V2{face.x, face.y}));  // the anchor's yaw (+0x8c) [M: 0..360]
         const std::vector<mv::fleet::Placed> placed = mv::fleet::place_group(objs, mv::V2{mk.pos.x, mk.pos.y}, yaw);
