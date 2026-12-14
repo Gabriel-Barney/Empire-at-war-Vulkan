@@ -189,65 +189,69 @@ int m_mark_parent_mode_object_for_death(Call& c) {
     return 0;
 }
 
-// Boolean setters: fn(Call&, ScriptObjectState&, bool). `count_msg` = wrong count, `type_msg` = not a bool.
+// A script error returns zero Lua results, just like a successful setter. Only notify the host on success.
 using BoolField = bool ScriptObjectState::*;
-int set_bool(Call& c, BoolField field, const char* count_msg, const char* type_msg) {
-    if (c.nargs != 1) return c.script_error_stop(count_msg, c.nargs);
-    if (!is_bool(c, 1)) return c.script_error_stop("%s", type_msg);
-    if (ScriptObjectState* s = edit_self(c)) s->*field = to_bool(c, 1);
+bool set_bool(Call& c, BoolField field, const char* method, const char* type = "boolean") {
+    if (c.nargs != 1) {
+        c.script_error_stop("GameObjectWrapper::%s -- invalid number of parameters. Expected 1, got %d.", method, c.nargs);
+        return false;
+    }
+    if (!is_bool(c, 1)) {
+        c.script_error_stop("GameObjectWrapper::%s -- invalid type for parameter 1. Expected %s.", method, type);
+        return false;
+    }
+    if (ScriptObjectState* s = edit_self(c)) {
+        const bool on = to_bool(c, 1);
+        s->*field = field == &ScriptObjectState::contested_check_off ? !on : on;
+    }
+    return true;
+}
+
+int m_set_cannot_be_killed(Call& c) {
+    set_bool(c, &ScriptObjectState::cannot_be_killed, "Set_Cannot_Be_Killed");
+    return 0;
+}
+int m_prevent_all_fire(Call& c) {
+    set_bool(c, &ScriptObjectState::prevent_all_fire, "Prevent_All_Fire");
+    return 0;
+}
+int m_suspend_locomotor(Call& c) {
+    set_bool(c, &ScriptObjectState::locomotor_suspended, "Suspend_Locomotor", "bool");
+    return 0;
+}
+int m_set_in_limbo(Call& c) {
+    set_bool(c, &ScriptObjectState::in_limbo, "Set_In_Limbo");
+    return 0;
+}
+int m_disable_capture(Call& c) {
+    set_bool(c, &ScriptObjectState::capture_disabled, "Disable_Capture");
+    return 0;
+}
+int m_set_check_contested_space(Call& c) {
+    set_bool(c, &ScriptObjectState::contested_check_off, "Set_Check_Contested_Space");
     return 0;
 }
 
-#define ALAMO_BOOL_SETTER(fn, field, method, type_text)                                                         \
-    int fn(Call& c) {                                                                                           \
-        return set_bool(c, &ScriptObjectState::field,                                                           \
-                        "GameObjectWrapper::" method " -- invalid number of parameters. Expected 1, got %d.", \
-                        "GameObjectWrapper::" method " -- invalid type for parameter 1. Expected " type_text "."); \
-    }
-ALAMO_BOOL_SETTER(m_make_invulnerable_flag, invulnerable, "Make_Invulnerable", "boolean")
-ALAMO_BOOL_SETTER(m_set_cannot_be_killed, cannot_be_killed, "Set_Cannot_Be_Killed", "boolean")
-ALAMO_BOOL_SETTER(m_prevent_all_fire, prevent_all_fire, "Prevent_All_Fire", "boolean")
-ALAMO_BOOL_SETTER(m_prevent_opportunity_fire_flag, prevent_opportunity_fire, "Prevent_Opportunity_Fire", "boolean")
-ALAMO_BOOL_SETTER(m_suspend_locomotor, locomotor_suspended, "Suspend_Locomotor", "bool")
-ALAMO_BOOL_SETTER(m_set_in_limbo, in_limbo, "Set_In_Limbo", "boolean")
-ALAMO_BOOL_SETTER(m_set_check_contested_space_flag, contested_check_off, "Set_Check_Contested_Space", "boolean")
-ALAMO_BOOL_SETTER(m_disable_capture, capture_disabled, "Disable_Capture", "boolean")
-#undef ALAMO_BOOL_SETTER
-
-// the stored flag, then the host's incognito write (ObjectBridge::opportunity_fire_changed).
+// The stored flag, then the host's incognito write (ObjectBridge::opportunity_fire_changed).
 int m_prevent_opportunity_fire(Call& c) {
-    const int r = m_prevent_opportunity_fire_flag(c);
-    if (r != 0 || c.nargs != 1 || !is_bool(c, 1)) return r;
+    if (!set_bool(c, &ScriptObjectState::prevent_opportunity_fire, "Prevent_Opportunity_Fire")) return 0;
     if (const ObjectBridge* b = bridge(c); b && b->opportunity_fire_changed) b->opportunity_fire_changed(self_object(c), to_bool(c, 1));
-    return r;
-}
-
-// Set_Check_Contested_Space(b): the bit is stored inverted (ScriptObjectState::contested_check_off).
-int m_set_check_contested_space(Call& c) {
-    const int r = m_set_check_contested_space_flag(c);
-    if (r != 0 || c.nargs != 1 || !is_bool(c, 1)) return r;
-    if (ScriptObjectState* s = edit_self(c)) s->contested_check_off = !to_bool(c, 1);
-    return r;
+    return 0;
 }
 
 // q6 (OBJECT_SCRIPTS §10.2): the stored flag, then the host's INVULNERABLE behaviour (ObjectBridge::invulnerable_changed).
 int m_make_invulnerable(Call& c) {
-    const int r = m_make_invulnerable_flag(c);
-    if (r != 0) return r;
+    if (!set_bool(c, &ScriptObjectState::invulnerable, "Make_Invulnerable")) return 0;
     if (const ObjectBridge* b = bridge(c); b && b->invulnerable_changed) b->invulnerable_changed(self_object(c), to_bool(c, 1));
-    return r;
+    return 0;
 }
 
-// Set_Garrison_Spawn: stores the flag like the other boolean setters, then tells the host (the stored
-// flag's default does not match the original's enabled default, so the host is notified, not polled).
+// Set_Garrison_Spawn: the host is notified because the stored flag's default differs from the enabled default.
 int m_set_garrison_spawn(Call& c) {
-    const int r = set_bool(c, &ScriptObjectState::garrison_spawn,
-                           "GameObjectWrapper::Set_Garrison_Spawn -- invalid number of parameters. Expected 1, got %d.",
-                           "GameObjectWrapper::Set_Garrison_Spawn -- invalid type for parameter 1. Expected boolean.");
-    if (c.nargs != 1 || !is_bool(c, 1)) return r;  // wrong count / type (a script error): nothing stored, the host is not told
+    if (!set_bool(c, &ScriptObjectState::garrison_spawn, "Set_Garrison_Spawn")) return 0;
     if (const ObjectBridge* b = bridge(c); b && b->garrison_spawn_changed)
         b->garrison_spawn_changed(self_object(c), to_bool(c, 1));
-    return r;
+    return 0;
 }
 
 int m_set_selectable(Call& c) {

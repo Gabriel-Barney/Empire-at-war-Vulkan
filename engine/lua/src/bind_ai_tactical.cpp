@@ -132,7 +132,11 @@ int m_move_to(Call& c) {
 }
 int m_attack_move(Call& c) { return tf_order(c, AiTacticalOrder::AttackMove, "Attack_Move"); }
 int m_guard_target(Call& c) { return tf_order(c, AiTacticalOrder::GuardTarget, "Guard_Target"); }
-int m_explore_area(Call& c) { return tf_order(c, AiTacticalOrder::ExploreArea, "Explore_Area"); }
+int m_tf_explore_area(Call& c) {
+    if (c.nargs != 1)
+        return c.script_error_stop("%s::Explore_Area -- invalid number of parameters. Expected 1, got %d.", tf_class_name(c), c.nargs);
+    return tf_order(c, AiTacticalOrder::ExploreArea, "Explore_Area");
+}
 // S7 t21 Prepare_Ambush(target, direction, minDist, threat) (AI_TACTICAL §7.3.1): space exactly 4 arguments, land 4 or 5
 // (the 5th = Move_To's useZonePath). Argument errors are script errors (logged, no unwind) with nil; the host then builds
 // the SpaceAmbushBlockStatus (space) or the one-shot move (land). [port] texts where §7.3.1 gives none: parameter 1 of
@@ -172,7 +176,7 @@ int m_fire_special_weapon(Call& c) {
     return detail::task_force_fire_special_weapon(c, c.self->cls == space_cls, units, -1);
 }
 
-int m_attack_target(Call& c) {
+int m_tf_attack_target(Call& c) {
     AiArg a;
     AiPoint p;
     arg_of(c, 1, a, p);
@@ -187,6 +191,8 @@ int m_attack_target(Call& c) {
 }
 
 int m_reinforce(Call& c) {
+    if (c.nargs < 1 || c.nargs > 2)
+        return c.script_error_stop("%s::Reinforce -- invalid number of parameters. Expected 1 or 2, got %d.", tf_class_name(c), c.nargs);
     AiArg a;
     AiPoint p;
     arg_of(c, 1, a, p);
@@ -211,7 +217,9 @@ int m_build_all(Call& c) {
     return push_status(c, h ? h->tf_build_all(c.self->id) : -1);
 }
 
-int m_build(Call& c) {
+int m_tf_build(Call& c) {
+    if (c.nargs < 1 || c.nargs > 2)
+        return c.script_error_stop("%s::Build -- invalid number of parameters. Expected 1 or 2, got %d.", tf_class_name(c), c.nargs);
     if (!c.is_string(1)) return c.script_error_stop("%s::Build -- invalid type for parameter 1. Expected string.", tf_class_name(c));
     AiArg pad;
     AiPoint p;
@@ -250,6 +258,7 @@ int m_threat_sum(Call& c) {
     return push_num(c, h ? h->tf_self_threat(c.self->id, true) : 0.0);
 }
 int m_distance(Call& c) {
+    if (c.nargs != 1) return c.script_error_stop("Get_Distance -- Invalid number of parameters. Expected 1, got %d.", c.nargs);
     AiArg a;
     AiPoint p;
     arg_of(c, 1, a, p);
@@ -261,7 +270,7 @@ int m_distance(Call& c) {
 // Set_Targeting_Priorities(set [, type or category filter]) (legacy docs/re/LUA_API.md strings). OI lua: the units get the per-unit
 // override through the objects family (S8 CombatSystem::set_priority_override for combat units,
 // detail::task_force_set_targeting_priorities); the host keeps its record of the set.
-int m_set_targeting_priorities(Call& c) {
+int m_tf_set_targeting_priorities(Call& c) {
     if (c.nargs != 1 && c.nargs != 2)
         return c.script_error_stop("Set_Targeting_Priorities - invalid number of parameters. Expected 1 or 2, got %d.", c.nargs);
     if (!c.is_string(1)) return c.script_error_stop("Set_Targeting_Priorities - invalid type for parameter 1. Expected string.");
@@ -406,14 +415,14 @@ constexpr BindingKind M = BindingKind::Method;
 #define ALAMO_TACTICAL_TF_METHODS(K)                                     \
     {M, K, "Move_To", m_move_to},                                        \
     {M, K, "Attack_Move", m_attack_move},                                \
-    {M, K, "Attack_Target", m_attack_target},                            \
+    {M, K, "Attack_Target", m_tf_attack_target},                         \
     {M, K, "Guard_Target", m_guard_target},                              \
-    {M, K, "Explore_Area", m_explore_area},                              \
+    {M, K, "Explore_Area", m_tf_explore_area},                           \
     {M, K, "Prepare_Ambush", m_prepare_ambush},                          \
     {M, K, "Fire_Special_Weapon", m_fire_special_weapon},                \
     {M, K, "Reinforce", m_reinforce},                                    \
     {M, K, "Build_All", m_build_all},                                    \
-    {M, K, "Build", m_build},                                            \
+    {M, K, "Build", m_tf_build},                                         \
     {M, K, "Get_Reserved_Build_Pads", m_reserved_pads},                  \
     {M, K, "Get_Distance", m_distance},                                  \
     {M, K, "Release_Reinforcements", m_release_reinforcements}
@@ -426,7 +435,7 @@ constexpr detail::ImplEntry kImpl[] = {
     {M, "TaskForceClass", "Get_Self_Threat_Max", m_threat_max},
     {M, "TaskForceClass", "Get_Self_Threat_Sum", m_threat_sum},
     {M, "TaskForceClass", "Withdraw_Units", m_withdraw},
-    {M, "TaskForceClass", "Set_Targeting_Priorities", m_set_targeting_priorities},
+    {M, "TaskForceClass", "Set_Targeting_Priorities", m_tf_set_targeting_priorities},
     {G, "", "FindDeadlyEnemy", g_find_deadly_enemy},
     {G, "", "Get_Most_Defended_Position", g_most_defended_position},
     {G, "", "Project_By_Unit_Range", g_project_by_unit_range},

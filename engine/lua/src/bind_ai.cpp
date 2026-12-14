@@ -148,9 +148,13 @@ int tf_flag(Call& c, AiTfFlag flag, const char* name) {
     if (AiScriptHost* h = host_of(c.L)) h->tf_set_flag(c.self->id, flag, to_bool(c, 1));
     return 0;
 }
-int m_tf_set_plan_result(Call& c) { return tf_flag(c, AiTfFlag::PlanResult, "Set_Plan_Result"); }
+int tf_exact_flag(Call& c, AiTfFlag flag, const char* name) {
+    if (c.nargs != 1) return c.script_error_stop("%s - invalid number of parameters; expected 1, got %d", name, c.nargs);
+    return tf_flag(c, flag, name);
+}
+int m_tf_set_plan_result(Call& c) { return tf_exact_flag(c, AiTfFlag::PlanResult, "Set_Plan_Result"); }
 int m_tf_set_removable(Call& c) { return tf_flag(c, AiTfFlag::Removable, "Set_As_Goal_System_Removable"); }
-int m_tf_test_target_contrast(Call& c) { return tf_flag(c, AiTfFlag::TestTargetContrast, "Test_Target_Contrast"); }
+int m_tf_test_target_contrast(Call& c) { return tf_exact_flag(c, AiTfFlag::TestTargetContrast, "Test_Target_Contrast"); }
 // Block_Goal_Proposal / Unblock_Goal_Proposal: arguments not analysed (legacy docs/re/AI_GALACTIC.md open item 9).
 int m_tf_block_goal_proposal(Call& c) {
     if (AiScriptHost* h = host_of(c.L)) h->tf_set_flag(c.self->id, AiTfFlag::BlockGoalProposal, true);
@@ -250,16 +254,16 @@ int m_tf_is_raid_capable(Call& c) {
     return push_bool(c, h && h->tf_is_raid_capable(c.self->id));
 }
 int m_tf_release_forces(Call& c) {
-    double f = 1.0;
-    if (c.nargs >= 1) {
-        if (!c.is_number(1)) return c.script_error_stop("TaskForceClass::Release_Forces -- expected a number parameter.");
-        f = c.number(1);
-    }
+    if (c.nargs != 1) return c.script_error_stop("Release_Forces - Invalid number of parameters. Expected 1, got %d.", c.nargs);
+    if (!c.is_number(1)) return c.script_error_stop("TaskForceClass::Release_Forces -- expected a number parameter.");
+    const double f = c.number(1);
     if (f < 0.0 || f > 1.0) return c.script_error_stop("TaskForceClass::Release_Forces -- fraction must be in [0, 1].");
     if (AiScriptHost* h = host_of(c.L)) h->tf_release_forces(c.self->id, f);
     return 0;
 }
 int m_tf_release_unit(Call& c) {
+    if (c.nargs != 1)
+        return c.script_error_stop("TaskForceClass::Release_Unit -- invalid number of parameters. Expected 1, got %d.", c.nargs);
     const objects::ObjectHandle u = object_arg(c, 1);
     if (!u) return c.script_error_stop("TaskForceClass::Release_Unit -- invalid unit parameter.");
     if (AiScriptHost* h = host_of(c.L)) h->tf_release_unit(c.self->id, u);
@@ -331,6 +335,8 @@ int m_target_game_object(Call& c) {
     return 1;
 }
 int m_target_distance(Call& c) {
+    if (c.nargs != 1)
+        return c.script_error_stop("AITargetLocationWrapper::Get_Distance -- invalid number of parameters. Expceted 1, got %d.", c.nargs);
     AiScriptHost* h = host_of(c.L);
     const AiArg other = arg(c, 1);
     if (!other.present) return c.script_error_stop("AITargetLocationWrapper::Get_Distance -- invalid parameter 1.");
@@ -340,32 +346,37 @@ int m_target_distance(Call& c) {
 
 // ---------------------------------------------------------------- Budget (the calling plan's goal)
 
-int budget_query(Call& c, AiBudgetOp op, bool has_amount, bool has_type, const char* name) {
+// The two getters ignore arguments. The flush methods test count != 0 (0x6bcdf0, 0x6bcfb0).
+int budget_query(Call& c, AiBudgetOp op, int expected, const char* name) {
+    if (expected >= 0 && c.nargs != expected)
+        return c.script_error_stop("BudgetWrapper::%s -- Invalid number of parameters: %d should be %d.", name, c.nargs, expected);
     double amount = 0.0;
     std::string type;
-    if (has_amount) {
+    if (expected >= 1) {
         if (!c.is_number(1)) return c.script_error_stop("BudgetWrapper::%s -- invalid type for parameter 1. Expected number.", name);
         amount = c.number(1);
     }
-    if (has_type) {
+    if (expected == 2) {
         if (!c.is_string(2)) return c.script_error_stop("BudgetWrapper::%s -- invalid type for parameter 2. Expected string.", name);
         type = std::string(c.string(2));
     }
     AiScriptHost* h = host_of(c.L);
     return push_num(c, h ? h->budget_op(c.self->id, op, amount, type) : 0.0);
 }
-int m_budget_allocate(Call& c) { return budget_query(c, AiBudgetOp::Allocate, true, false, "Allocate_Resources"); }
-int m_budget_flush_all(Call& c) { return budget_query(c, AiBudgetOp::FlushAll, false, false, "Flush_All_Resources"); }
+int m_budget_allocate(Call& c) { return budget_query(c, AiBudgetOp::Allocate, 1, "Allocate_Resources"); }
+int m_budget_flush_all(Call& c) { return budget_query(c, AiBudgetOp::FlushAll, 0, "Release_Resources"); }
 int m_budget_flush_unallocated(Call& c) {
-    return budget_query(c, AiBudgetOp::FlushUnallocated, false, false, "Flush_Unallocated_Resources");
+    return budget_query(c, AiBudgetOp::FlushUnallocated, 0, "Flush_Unallocated_Resources");
 }
-int m_budget_spendable(Call& c) { return budget_query(c, AiBudgetOp::Spendable, false, false, "Get_Spendable_Resources"); }
+int m_budget_spendable(Call& c) { return budget_query(c, AiBudgetOp::Spendable, -1, "Get_Spendable_Resources"); }
 int m_budget_unallocated(Call& c) {
-    return budget_query(c, AiBudgetOp::Unallocated, false, false, "Get_Unallocated_Resources");
+    return budget_query(c, AiBudgetOp::Unallocated, -1, "Get_Unallocated_Resources");
 }
-int m_budget_give(Call& c) { return budget_query(c, AiBudgetOp::GiveToGoal, true, true, "Give_Resources_To_Goal"); }
-int m_budget_take(Call& c) { return budget_query(c, AiBudgetOp::TakeFromGoal, true, true, "Take_Resources_From_Goal"); }
+int m_budget_give(Call& c) { return budget_query(c, AiBudgetOp::GiveToGoal, 2, "Give_Resources_To_Goal"); }
+int m_budget_take(Call& c) { return budget_query(c, AiBudgetOp::TakeFromGoal, 2, "Take_Resources_From_Goal"); }
 int budget_wait(Call& c, AiBudgetOp op, const char* name) {
+    if (c.nargs != 1)
+        return c.script_error_stop("BudgetWrapper::%s -- Invalid number of parameters: %d should be 1.", name, c.nargs);
     if (!c.is_number(1)) return c.script_error_stop("BudgetWrapper::%s -- invalid type for parameter 1. Expected number.", name);
     AiScriptHost* h = host_of(c.L);
     return push_status(c, h ? h->budget_wait(c.self->id, op, c.number(1)) : -1);
@@ -384,23 +395,31 @@ int m_fs_object_count(Call& c) {
     return push_num(c, h ? h->free_store_count(c.self->id, which) : 0);
 }
 int m_fs_has(Call& c) {
+    if (c.nargs < 1)
+        return c.script_error_stop("AIFreeStoreClass::Is_Object_On_Free_Store -- Only %d parameters provided, needed 1", c.nargs);
     AiScriptHost* h = host_of(c.L);
     const objects::ObjectHandle u = object_arg(c, 1);
     return push_bool(c, h && u && h->free_store_has(c.self->id, u));
 }
 int m_fs_in_transit(Call& c) {
+    if (c.nargs < 1)
+        return c.script_error_stop("GalacticFreeStoreClass::Is_Unit_In_Transit -- Only %d parameters provided, needed 1", c.nargs);
     AiScriptHost* h = host_of(c.L);
     const objects::ObjectHandle u = object_arg(c, 1);
     if (!u) return c.script_error_stop("GalacticFreeStoreClass::Is_Unit_In_Transit -- invalid unit parameter.");
     return push_bool(c, h && h->unit_in_transit(u));
 }
 int m_fs_safe(Call& c) {
+    if (c.nargs < 1)
+        return c.script_error_stop("GalacticFreeStoreClass::Lua_Is_Unit_Safe -- Only %d parameters provided, needed 1", c.nargs);
     AiScriptHost* h = host_of(c.L);
     const objects::ObjectHandle u = object_arg(c, 1);
     if (!u) return c.script_error_stop("GalacticFreeStoreClass::Is_Unit_Safe -- invalid unit parameter.");
     return push_bool(c, !h || h->unit_safe(u));
 }
 int m_fs_move_object(Call& c) {
+    if (c.nargs < 2)
+        return c.script_error_stop("GalacticFreeStoreClass::Move_To -- Only %d parameters provided, needed 2", c.nargs);
     AiScriptHost* h = host_of(c.L);
     const objects::ObjectHandle u = object_arg(c, 1);
     const AiArg dest = arg(c, 2);
