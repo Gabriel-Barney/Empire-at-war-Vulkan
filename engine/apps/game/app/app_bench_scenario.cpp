@@ -19,38 +19,40 @@
 namespace alamo_game_app {
 
 bool App::bench_scenario_start() {
+    auto& scenario = driver_.scenario;
     const sim::bench::Scenario* sc = opt_.bench.scenario_data.get();
     if (sc && !opt_.bench.make && sc->orders.present()) {
         std::string err;
-        if (!commands::CommandRecording::load(sc->resolve(sc->orders), bscen_.orders, &err)) {
+        if (!commands::CommandRecording::load(sc->resolve(sc->orders), scenario.orders, &err)) {
             bench_fail("the scenario's orders: " + err);
             return false;
         }
-        bscen_.have_orders = true;
+        scenario.have_orders = true;
     }
     if (sc)
         std::printf("benchmark: scenario %s version %u (%s, %zu camera keys%s)%s\n", sc->name.c_str(), sc->version,
                     opt_.bench.make ? "make" : "run", sc->camera.size(), sc->camera_anchor == sim::bench::CameraAnchor::Start ? ", anchor start" : "",
-                    bscen_.have_orders ? ", replaying its orders" : "");
-    bscen_.gpu_on = bscen_.gpu.init(ctx_, gpu_.ring.frames_in_flight(), 64);
-    bscen_.slot_counted.assign(gpu_.ring.frames_in_flight(), 0);
-    if (!bscen_.gpu_on) std::printf("benchmark: no GPU timestamps on this queue (no GPU timer scopes)\n");
+                    scenario.have_orders ? ", replaying its orders" : "");
+    scenario.gpu_on = gpu_.timer.init(ctx_, gpu_.ring.frames_in_flight(), 64);
+    scenario.slot_counted.assign(gpu_.ring.frames_in_flight(), 0);
+    if (!scenario.gpu_on) std::printf("benchmark: no GPU timestamps on this queue (no GPU timer scopes)\n");
     return true;
 }
 
 bool App::bench_camera(ui::CameraParams& cp, int view, uint32_t w, uint32_t h) {
+    auto& scenario = driver_.scenario;
     const sim::bench::Scenario* sc = opt_.bench.scenario_data.get();
-    if (!bench_active() || !sc || sc->camera.empty() || !session_ || bench_.phase == BenchState::Phase::Loading) return false;
-    if (bscen_.view == 0) {  // the first gameplay frame: this view is the path's
-        bscen_.view = view;
-        bscen_.anchor = cp.target;
+    if (!bench_active() || !sc || sc->camera.empty() || !session_ || driver_.bench.phase == BenchState::Phase::Loading) return false;
+    if (scenario.view == 0) {  // the first gameplay frame: this view is the path's
+        scenario.view = view;
+        scenario.anchor = cp.target;
     }
-    if (view != bscen_.view) return false;
-    const uint64_t ran = bench_measuring() || bench_done() ? session_->host().frame() - bench_.start_tick : 0;
+    if (view != scenario.view) return false;
+    const uint64_t ran = bench_measuring() || bench_done() ? session_->host().frame() - driver_.bench.start_tick : 0;
     const float alpha = bench_fixed() ? bench_alpha() : render_alpha();
     const sim::bench::CameraKey p = sim::bench::camera_pose(sc->camera, sim::bench::camera_time(ran, alpha));
     ui::Vec3 t{p.target[0], p.target[1], p.target[2]};
-    if (sc->camera_anchor == sim::bench::CameraAnchor::Start) t = t + bscen_.anchor;
+    if (sc->camera_anchor == sim::bench::CameraAnchor::Start) t = t + scenario.anchor;
     const float yaw = p.yaw_deg * ui::kDegToRad, pitch = p.pitch_deg * ui::kDegToRad;
     const ui::Vec3 dir{std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch)};
     cp.target = t;
@@ -65,55 +67,60 @@ bool App::bench_camera(ui::CameraParams& cp, int view, uint32_t w, uint32_t h) {
     return true;
 }
 
-void App::bench_gpu_begin(rhi::Frame& f, VkCommandBuffer cmd) {
-    bscen_.gpu_slot = UINT32_MAX;
-    bscen_.gpu_frame_scope = UINT32_MAX;
-    if (!bscen_.gpu_on) return;
-    const uint32_t slot = f.slot();
-    bscen_.gpu.begin_frame(cmd, slot);  // reads the slot's last use (finished: FrameRing handed the slot out again)
-    if (slot < bscen_.slot_counted.size() && bscen_.slot_counted[slot]) {
-        ++bscen_.gpu_frames;
-        for (const rhi::GpuTimerResult& res : bscen_.gpu.results()) {
-            auto it = std::find_if(bscen_.gpu_ms.begin(), bscen_.gpu_ms.end(), [&](const auto& e) { return e.first == res.name; });
-            if (it == bscen_.gpu_ms.end()) it = bscen_.gpu_ms.insert(bscen_.gpu_ms.end(), {res.name, {}});
-            it->second.push_back(static_cast<float>(res.ms));
-        }
+namespace {
+void collect_scopes(BenchScenarioState& scenario, rhi::GpuTimer& timer) {
+    ++scenario.gpu_frames;
+    for (const rhi::GpuTimerResult& res : timer.results()) {
+        auto it = std::find_if(scenario.gpu_ms.begin(), scenario.gpu_ms.end(), [&](const auto& e) { return e.first == res.name; });
+        if (it == scenario.gpu_ms.end()) it = scenario.gpu_ms.insert(scenario.gpu_ms.end(), {res.name, {}});
+        it->second.push_back(static_cast<float>(res.ms));
     }
-    if (slot < bscen_.slot_counted.size()) bscen_.slot_counted[slot] = 0;
-    bscen_.gpu_slot = slot;
-    bscen_.gpu_frame_scope = bscen_.gpu.begin_scope(cmd, "frame");
+}
+}  // namespace
+
+void App::bench_gpu_begin(rhi::Frame& f, VkCommandBuffer cmd) {
+    auto& scenario = driver_.scenario;
+    scenario.gpu_slot = UINT32_MAX;
+    scenario.gpu_frame_scope = UINT32_MAX;
+    if (!scenario.gpu_on) return;
+    const uint32_t slot = f.slot();
+    gpu_.timer.begin_frame(cmd, slot);  // reads the slot's last use (finished: FrameRing handed the slot out again)
+    if (slot < scenario.slot_counted.size() && scenario.slot_counted[slot]) {
+        collect_scopes(scenario, gpu_.timer);
+    }
+    if (slot < scenario.slot_counted.size()) scenario.slot_counted[slot] = 0;
+    scenario.gpu_slot = slot;
+    scenario.gpu_frame_scope = gpu_.timer.begin_scope(cmd, "frame");
 }
 
 void App::bench_gpu_end(VkCommandBuffer cmd) {
-    if (bscen_.gpu_on && bscen_.gpu_frame_scope != UINT32_MAX) bscen_.gpu.end_scope(cmd, bscen_.gpu_frame_scope);
-    bscen_.gpu_frame_scope = UINT32_MAX;
+    auto& scenario = driver_.scenario;
+    if (scenario.gpu_on && scenario.gpu_frame_scope != UINT32_MAX) gpu_.timer.end_scope(cmd, scenario.gpu_frame_scope);
+    scenario.gpu_frame_scope = UINT32_MAX;
 }
 
 void App::bench_gpu_counted(bool counted) {
-    if (bscen_.gpu_slot < bscen_.slot_counted.size()) bscen_.slot_counted[bscen_.gpu_slot] = counted ? 1 : 0;
-    bscen_.gpu_slot = UINT32_MAX;
+    auto& scenario = driver_.scenario;
+    if (scenario.gpu_slot < scenario.slot_counted.size()) scenario.slot_counted[scenario.gpu_slot] = counted ? 1 : 0;
+    scenario.gpu_slot = UINT32_MAX;
 }
 
 void App::bench_scenario_end(BenchReport& r) {
-    BenchState& b = bench_;
+    auto& scenario = driver_.scenario;
+    BenchState& b = driver_.bench;
     // GPU timers: the frames still in flight, then the stats per scope.
-    if (bscen_.gpu_on) {
+    if (scenario.gpu_on) {
         gpu_.ring.wait_idle();
-        for (uint32_t slot = 0; slot < bscen_.slot_counted.size(); ++slot) {
-            if (!bscen_.slot_counted[slot] || !bscen_.gpu.collect(slot)) continue;
-            ++bscen_.gpu_frames;
-            for (const rhi::GpuTimerResult& res : bscen_.gpu.results()) {
-                auto it = std::find_if(bscen_.gpu_ms.begin(), bscen_.gpu_ms.end(), [&](const auto& e) { return e.first == res.name; });
-                if (it == bscen_.gpu_ms.end()) it = bscen_.gpu_ms.insert(bscen_.gpu_ms.end(), {res.name, {}});
-                it->second.push_back(static_cast<float>(res.ms));
-            }
+        for (uint32_t slot = 0; slot < scenario.slot_counted.size(); ++slot) {
+            if (!scenario.slot_counted[slot] || !gpu_.timer.collect(slot)) continue;
+            collect_scopes(scenario, gpu_.timer);
         }
-        bscen_.gpu.shutdown();
-        bscen_.gpu_on = false;
+        gpu_.timer.shutdown();
+        scenario.gpu_on = false;
         r.gpu_timestamps = true;
     }
-    r.gpu_frames = bscen_.gpu_frames;
-    for (const auto& [name, ms] : bscen_.gpu_ms) r.gpu_ms.emplace_back(name, frame_time_stats(ms));
+    r.gpu_frames = scenario.gpu_frames;
+    for (const auto& [name, ms] : scenario.gpu_ms) r.gpu_ms.emplace_back(name, frame_time_stats(ms));
     const sim::bench::Scenario* sc = opt_.bench.scenario_data.get();
     if (!sc) return;
     r.scenario = opt_.bench.scenario;
@@ -128,7 +135,7 @@ void App::bench_scenario_end(BenchReport& r) {
             r.fingerprint = why.empty() ? "match" : why;
         }
         if (r.fingerprint != "match") {
-            bscen_.not_comparable = true;
+            scenario.not_comparable = true;
             b.failed = true;
             b.error = "scenario changed, not comparable: " + r.fingerprint;
             std::printf("benchmark: %s\n", b.error.c_str());

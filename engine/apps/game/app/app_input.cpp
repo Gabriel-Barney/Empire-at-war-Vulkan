@@ -465,7 +465,7 @@ game::SimGateInput App::sim_gate_input() const {
     in.battle_zoom = session_ui_.transition.zooming();  // #1250
     in.load_intro = session_ui_.transition.intro();
     in.demo_session = demo_session();  // OI host: the attract demo behind the main menu
-    in.attract_idle = in.demo_session && attract_.idle_paused();
+    in.attract_idle = in.demo_session && driver_.attract.idle_paused();
     in.battle_view_active = bview_.active();
     in.benchmark = bench_active();
     in.smoke = !opt_.smoke.empty();

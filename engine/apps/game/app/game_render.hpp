@@ -87,6 +87,7 @@ public:
     rhi::Allocator alloc;
     rhi::Uploader up;
     rhi::FrameRing ring;
+    rhi::GpuTimer timer;
     render::Renderer renderer;
     ui::HudRenderer hud;
     std::unique_ptr<render::EffectCache> effects;

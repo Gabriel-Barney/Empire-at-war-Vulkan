@@ -71,7 +71,7 @@ void App::bench_apply_video() {
 }
 
 bool App::bench_start() {
-    bench_.t_load = Clock::now();
+    driver_.bench.t_load = Clock::now();
     std::printf("benchmark: %s mode, %" PRIu64 " ticks%s, save %s, window %ux%u\n", bench_mode_name(opt_.bench.mode), opt_.bench.ticks,
                 bench_fixed() ? (", " + std::to_string(opt_.bench.frames_per_tick) + " frames per tick").c_str() : "",
                 opt_.bench.save.c_str(), win_.width(), win_.height());
@@ -82,44 +82,44 @@ bool App::bench_start() {
     if (!bench_scenario_start()) return true;  // the scenario's orders and the GPU timer (a failure is in the report)
     if (!load_save_file(opt_.bench.save, bench_replay())) {
         // A scenario's own save that no longer loads (older format) is a changed scenario, as in alamo_headless --bench.
-        bscen_.not_comparable = opt_.bench.scenario_data && !opt_.bench.make;
-        bench_fail(std::string(bscen_.not_comparable ? "scenario changed, not comparable: " : "") + "the save " + opt_.bench.save + " did not load");
+        driver_.scenario.not_comparable = opt_.bench.scenario_data && !opt_.bench.make;
+        bench_fail(std::string(driver_.scenario.not_comparable ? "scenario changed, not comparable: " : "") + "the save " + opt_.bench.save + " did not load");
         return true;  // init succeeded: run() writes the failed report
     }
-    bench_.retry_boxes = retry_boxes_;
+    driver_.bench.retry_boxes = retry_boxes_;
     if (session_->pause_requested()) {  // a game saved paused: the benchmark runs it
         toggle_pause();
-        bench_.autopilot.push_back("saved pause lifted at tick " + std::to_string(session_->host().frame()));
+        driver_.bench.autopilot.push_back("saved pause lifted at tick " + std::to_string(session_->host().frame()));
     }
     return true;
 }
 
-double App::bench_now() const { return bench_fixed() ? bench_.clock.seconds() : ms_since(t0_) / 1000.0; }
+double App::bench_now() const { return bench_fixed() ? driver_.bench.clock.seconds() : ms_since(t0_) / 1000.0; }
 
-float App::bench_alpha() const { return bench_measuring() ? bench_.clock.alpha() : 1.0f; }
+float App::bench_alpha() const { return bench_measuring() ? driver_.bench.clock.alpha() : 1.0f; }
 
 void App::bench_fail(std::string why) {
     if (bench_done()) return;
     std::fprintf(stderr, "benchmark: %s\n", why.c_str());
-    bench_.failed = true;
-    bench_.error = std::move(why);
-    if (bench_.t_start != Clock::time_point{}) bench_.wall = ms_since(bench_.t_start) / 1000.0;
-    bench_.phase = BenchState::Phase::Done;
+    driver_.bench.failed = true;
+    driver_.bench.error = std::move(why);
+    if (driver_.bench.t_start != Clock::time_point{}) driver_.bench.wall = ms_since(driver_.bench.t_start) / 1000.0;
+    driver_.bench.phase = BenchState::Phase::Done;
 }
 
 void App::bench_cancel() {
     if (bench_done()) return;
     bench_fail("cancelled (Escape)");
-    bench_.cancelled = true;
+    driver_.bench.cancelled = true;
 }
 
 void App::bench_sample(const FrameTimes& closed) {
-    if (bench_.counted) {
-        bench_.frame_ms.push_back(closed.frame);
-        bench_.render_ms.push_back(closed.render);
-        if (bench_.ticked) bench_.sim_ms.push_back(closed.sim);
+    if (driver_.bench.counted) {
+        driver_.bench.frame_ms.push_back(closed.frame);
+        driver_.bench.render_ms.push_back(closed.render);
+        if (driver_.bench.ticked) driver_.bench.sim_ms.push_back(closed.sim);
     }
-    bench_.counted = bench_.ticked = bench_.tick_missed = false;  // the new frame's
+    driver_.bench.counted = driver_.bench.ticked = driver_.bench.tick_missed = false;  // the new frame's
 }
 
 void App::bench_step_sim() {
@@ -127,30 +127,30 @@ void App::bench_step_sim() {
     // The story UI notifications raised since the last tick, in order, right before the next one (no tick may run between
     // a notification and its submission, and none does: this is the only place that ticks).
     const auto flush_story = [this] {
-        for (const sim::StoryUiNotification& n : bench_.story_pending)
+        for (const sim::StoryUiNotification& n : driver_.bench.story_pending)
             if (session_->notify_story_ui(n)) ++story_ui_sent_;
-        bench_.story_pending.clear();
+        driver_.bench.story_pending.clear();
     };
     if (bench_fixed()) {
-        if (!bench_.clock.tick_due() || bench_.clock.finished(opt_.bench.ticks)) return;
+        if (!driver_.bench.clock.tick_due() || driver_.bench.clock.finished(opt_.bench.ticks)) return;
         flush_story();
         if (session_->tick()) {
-            bench_.clock.ticked();
-            bench_.ticked = true;
+            driver_.bench.clock.ticked();
+            driver_.bench.ticked = true;
             post_tick();
         } else {
-            bench_.tick_missed = true;  // this frame does not count: it would draw the old tick under the new sub-frame
+            driver_.bench.tick_missed = true;  // this frame does not count: it would draw the old tick under the new sub-frame
         }
         return;
     }
-    if (bench_.rt_ticks >= opt_.bench.ticks) return;
+    if (driver_.bench.rt_ticks >= opt_.bench.ticks) return;
     const auto now = static_cast<uint32_t>(ms_since(t0_));
     flush_story();  // the host frame stays put until a tick, so "now" and "just before the next tick" are the same
     if (session_->loop_iteration(now)) {
         prev_tick_ms_ = last_tick_ms_;
         last_tick_ms_ = now;
-        ++bench_.rt_ticks;
-        bench_.ticked = true;
+        ++driver_.bench.rt_ticks;
+        driver_.bench.ticked = true;
         post_tick();
     }
 }
@@ -158,8 +158,8 @@ void App::bench_step_sim() {
 // BM3 --bench-trace N: every Nth measured tick one line per owner of the drawn battle's objects (count, centroid and the box they
 // span, world units). Scene authoring only: where the fleets are, so a camera path can frame the fight.
 void App::bench_trace() {
-    if (opt_.bench.trace_every == 0 || !bench_measuring() || !bench_.ticked || !bview_.active()) return;
-    const uint64_t ran = bench_fixed() ? bench_.clock.ticks() : bench_.rt_ticks;
+    if (opt_.bench.trace_every == 0 || !bench_measuring() || !driver_.bench.ticked || !bview_.active()) return;
+    const uint64_t ran = bench_fixed() ? driver_.bench.clock.ticks() : driver_.bench.rt_ticks;
     if (ran % opt_.bench.trace_every != 0) return;
     struct Acc {
         uint32_t n = 0;
@@ -190,7 +190,7 @@ void App::bench_autopilot() {
     const auto note = [this](const std::string& what) {
         const std::string line = what + " at tick " + std::to_string(session_ ? session_->host().frame() : 0);
         std::printf("benchmark: %s\n", line.c_str());
-        bench_.autopilot.push_back(line);
+        driver_.bench.autopilot.push_back(line);
     };
     if (screen() == Screen::BattleLoad && ui_.load.is_open() && ui_.load.ready() && !session_ui_.transition.pending() && !session_ui_.transition.intro()) {
         ui_.load.close();  // as the Begin button (frame(): LoadScreenEvent::Begin)
@@ -216,7 +216,7 @@ void App::bench_autopilot() {
         handle_screen_actions({a});
         note("story summary closed");
     }
-    if (retry_boxes_ != bench_.retry_boxes) {  // Activate_Retry_Dialog: the mission was lost - no answer keeps the run valid
+    if (retry_boxes_ != driver_.bench.retry_boxes) {  // Activate_Retry_Dialog: the mission was lost - no answer keeps the run valid
         bench_fail("the mission was lost (retry box) at tick " + std::to_string(session_->host().frame()));
         return;
     }
@@ -235,7 +235,7 @@ void App::bench_autopilot() {
 
 void App::bench_frame_end() {
     using P = BenchState::Phase;
-    BenchState& b = bench_;
+    BenchState& b = driver_.bench;
     if (b.phase == P::Done) return;
     if (!session_ || screen() == Screen::Menu || screen() == Screen::Quit || session_ui_.campaign_over) {
         bench_fail(!session_ ? "no session" : session_ui_.campaign_over ? "the campaign ended" : "the session ended (screen " + std::string(screen_name(screen())) + ")");
@@ -243,15 +243,10 @@ void App::bench_frame_end() {
     }
     const bool gameplay = (screen() == Screen::Galactic || screen() == Screen::Battle) && !ui_.load.is_open() && !session_ui_.transition.pending() &&
                           !session_ui_.transition.intro() && !paused_ && !session_ui_.transition.end_open() && !session_ui_.story_summary_open && !ui_.gui.has_focus();
-    const bool settled = gameplay && b.drawn && present_settled() && !b.tick_missed;
-    if (b.phase == P::Loading || b.phase == P::Settling) {
-        ++b.warmup_frames;
-        if (gameplay) b.phase = P::Settling;
-        b.settled_run = settled ? b.settled_run + 1 : 0;
-        if (b.phase == P::Settling && b.settled_run >= std::max(1u, opt_.bench.settle_frames)) {
-            b.phase = P::Measuring;
-            b.clock = FixedFrameClock(opt_.bench.frames_per_tick);
-            b.start_tick = session_->host().frame();
+    using Action = BenchState::Action;
+    const auto action = b.step(opt_.bench, gameplay, gameplay && b.drawn && present_settled(), session_->host().frame());
+    if (action == Action::Warmup || action == Action::Start) {
+        if (action == Action::Start) {
             // BM2b: the warm-up's frame count varies from run to run; the measured frames start from an empty history and
             // the first jitter point.
             if (bench_fixed()) gpu_.renderer.reset_taa_history();
@@ -262,36 +257,18 @@ void App::bench_frame_end() {
         } else if (ms_since(b.t_load) > kSettleLimitMs) {
             bench_fail("the presentation did not settle within 300 s");
         }
-        b.counted = false;  // warm-up frames are not measured
         return;
     }
-    bool counted = false;
-    if (bench_fixed()) {
-        // --bench-redraw-every N: every Nth settled frame is drawn again as if it were unsettled (tests the redraw path).
-        const bool forced = settled && opt_.bench.redraw_every && ++b.settled_seen % opt_.bench.redraw_every == 0;
-        if (forced) ++b.forced;
-        if (settled && !forced) {
-            b.clock.frame_counted();
-            counted = true;
-            b.unsettled_run = 0;
-        } else if (!gameplay) {
-            ++b.excluded;
-        } else {
-            ++b.unsettled;
-            if (++b.unsettled_run > opt_.bench.max_unsettled)
-                bench_fail(std::to_string(b.unsettled_run) + " unsettled frames in a row at tick " + std::to_string(session_->host().frame()));
-        }
-        // BM2b: only a counted frame enters the TAA history and advances the jitter cycle.
-        if (counted) gpu_.renderer.keep_taa_frame();
-        else if (gpu_.renderer.discard_taa_frame()) ++b.taa_discarded;
-    } else {
-        counted = gameplay && b.drawn;
-        if (!counted) ++b.excluded;
+    // BM2b: only a counted fixed frame enters the TAA history and advances the jitter cycle.
+    if (action == Action::Keep) gpu_.renderer.keep_taa_frame();
+    if (action == Action::Discard) {
+        if (b.unsettled_run > opt_.bench.max_unsettled)
+            bench_fail(std::to_string(b.unsettled_run) + " unsettled frames in a row at tick " + std::to_string(session_->host().frame()));
+        if (gpu_.renderer.discard_taa_frame()) ++b.taa_discarded;
     }
-    b.counted = counted;
     bench_trace();  // BM3
-    bench_gpu_counted(counted);  // this frame's GPU timer scopes count only when the frame does
-    if (counted) b.t_progress = Clock::now();
+    bench_gpu_counted(b.counted);  // this frame's GPU timer scopes count only when the frame does
+    if (b.counted) b.t_progress = Clock::now();
     else if (ms_since(b.t_progress) > kStallLimitMs) bench_fail("no measured frame for 60 s at tick " + std::to_string(session_->host().frame()));
     const bool finished = bench_fixed() ? b.clock.finished(opt_.bench.ticks) : b.rt_ticks >= opt_.bench.ticks;
     if (finished && !bench_done()) {
@@ -301,7 +278,7 @@ void App::bench_frame_end() {
 }
 
 int App::bench_finish() {
-    BenchState& b = bench_;
+    BenchState& b = driver_.bench;
     if (!bench_done()) bench_fail("stopped before the end (window closed or --frames reached)");
     if (b.counted && frame_t0_ != Clock::time_point{}) {  // the last measured frame was not closed by a next frame
         FrameTimes last = ft_;
@@ -365,7 +342,7 @@ int App::bench_finish() {
         return 1;
     }
     if (b.cancelled) return game::kBenchExitCancelled;  // #160: 4, the menu shows "cancelled"
-    return b.failed ? (bscen_.not_comparable ? 3 : 1) : 0;  // 3: scenario changed, not comparable (as alamo_headless --bench)
+    return b.failed ? (driver_.scenario.not_comparable ? 3 : 1) : 0;  // 3: scenario changed, not comparable (as alamo_headless --bench)
 }
 
 }  // namespace alamo_game_app

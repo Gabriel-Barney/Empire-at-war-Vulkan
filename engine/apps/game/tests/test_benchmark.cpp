@@ -17,6 +17,7 @@
 
 #include "alamo/game/benchmark.hpp"
 #include "alamo/game/bench_menu.hpp"
+#include "alamo/game/presentation_driver.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/game/benchmark_save.hpp"
 #include "alamo/game/benchmark_scenario.hpp"
@@ -609,6 +610,74 @@ void test_stale_scene_exe(const std::string& exe) {
 // #160: the benchmark screen's render-free half (bench_menu.hpp): the scenes folder, the scene list on a temporary
 // folder (a good scene, a missing one, a headless one, one whose save changed), the child's arguments, the report path,
 // the outcome of each exit code and the results lines read back from a report.
+void test_bench_frames() {
+    PresentationDriver driver;
+    auto& run = driver.bench;
+    BenchmarkOptions opt;
+    opt.mode = BenchMode::FixedFrames;
+    opt.frames_per_tick = 1;
+    opt.settle_frames = 2;
+    run.drawn = true;
+    using Action = BenchState::Action;
+    CHECK(run.step(opt, true, true, 7) == Action::Warmup);
+    CHECK(run.step(opt, false, true, 7) == Action::Warmup);
+    CHECK(run.step(opt, true, true, 7) == Action::Warmup);
+    CHECK(run.step(opt, true, true, 7) == Action::Start);
+    CHECK(run.start_tick == 7 && run.warmup_frames == 4 && !run.counted);
+    run.clock.ticked();
+    CHECK(run.step(opt, true, false, 8) == Action::Discard);
+    CHECK(!run.counted && run.clock.frames() == 0);
+    CHECK(run.step(opt, true, true, 8) == Action::Keep);
+    CHECK(run.counted && run.clock.frames() == 1);
+}
+
+void test_demo_driver() {
+    PresentationDriver driver;
+    driver.attract.set_config({true, 60.0, {"one", "two"}, {2.0, 2.0}});
+    using Request = AttractController::Request;
+    using Dialogs = AttractController::Dialogs;
+    CHECK(driver.open_menu(0.0, false, false) == Request::Start);
+    CHECK(driver.fade_alpha(1.0, true, 3) == 1.0);
+    CHECK(driver.fade_alpha(2.0, true, 4) == 1.0);
+    CHECK(driver.fade_alpha(3.0, true, 5) == 0.5);
+    CHECK(driver.fade_alpha(4.0, true, 6) == 0.0);
+    CHECK(driver.step(10.0, 1, 0, false, Dialogs::MainMenu) == Request::None);
+    CHECK(driver.step(17.0, 1, 0, false, Dialogs::MainMenu) == Request::None);
+    CHECK(driver.step(19.0, 1, 0, false, Dialogs::MainMenu) == Request::Next);
+    CHECK(driver.attract.map() == "two");
+    driver.stop();
+    CHECK(driver.open_menu(20.0, false, false) == Request::Start);
+    CHECK(driver.fade_alpha(20.0, true, 0) == 0.0);
+
+    PresentationDriver interrupted;
+    interrupted.attract.set_config(driver.attract.config());
+    CHECK(interrupted.open_menu(0.0, false, false) == Request::Start);
+    CHECK(interrupted.fading());
+    interrupted.stop();
+    CHECK(!interrupted.fading() && !interrupted.attract.running());
+}
+
+void test_scene_requests() {
+    PresentationDriver driver;
+    auto& menu = driver.menu;
+    const std::vector<BenchMenuScene> scenes = {{"space", "a"}, {"missing", "", 0, "not made"}, {"land", "b"}};
+    const auto* next = menu.begin("full", scenes);
+    CHECK(next && next->path == "a");
+    next = menu.finished(BenchOutcome::Cancelled, "");
+    CHECK(!next && !menu.lines.empty() && menu.lines.back() == "1 more scene(s) not run (cancelled).");
+
+    next = menu.begin("full", scenes);
+    CHECK(next && next->path == "a" && menu.lines.empty());
+    next = menu.finished(BenchOutcome::Ok, "{}");
+    CHECK(next && next->path == "b");
+    CHECK(!menu.finished(BenchOutcome::Failed, ""));
+    CHECK(!menu.begin("missing", scenes));
+    next = menu.begin("land", scenes);
+    CHECK(next && next->path == "b");
+    menu.launch_failed("busy");
+    CHECK(menu.lines.size() == 1 && menu.lines.front() == "land: could not start - busy");
+}
+
 void test_bench_menu() {
     namespace fs = std::filesystem;
     namespace bench = sim::bench;
@@ -714,6 +783,9 @@ int main(int argc, char** argv) {
     test_report_bm2();
     test_bm3();
     test_bench_save_failure();
+    test_bench_frames();
+    test_demo_driver();
+    test_scene_requests();
     test_bench_menu();  // #160
     if (g_fail) {
         std::printf("alamo_game_benchmark_tests: %d FAILED\n", g_fail);

@@ -68,12 +68,6 @@ struct ScriptControl {
 
 struct Options;  // game_app.hpp: the command line
 
-// The attract demo camera's counts (playtest 3 t14): per rendered demo frame, how often the followed hull / the hulls near
-// the look-at point are seen nose-on or tail-on, and the longest run of such frames of the followed hull. Presentation only.
-struct DemoCamStats {
-    uint32_t frames = 0, target_nose_on = 0, run = 0, longest_run = 0, hulls = 0, hulls_nose_on = 0;
-};
-
 class AppProbe;
 // One scripted step: fills the frame's input (or leaves it idle) and returns true when done. Steps run in order; a step
 // sees the running game only through the probe.
@@ -196,7 +190,7 @@ public:
     virtual alamo::game::AttractController::Request attract_menu_opened(double now, bool force) = 0;
     virtual bool start_attract_map() = 0;
     virtual void stop_attract() = 0;
-    virtual const DemoCamStats& demo_stats() const = 0;
+    virtual const alamo::game::DemoCamStats& demo_stats() const = 0;
     virtual void reset_demo_stats() = 0;
     virtual void cut_demo_shot() = 0;  // the next demo camera frame cuts to the next unit
     virtual bool demo_side_view() const = 0;

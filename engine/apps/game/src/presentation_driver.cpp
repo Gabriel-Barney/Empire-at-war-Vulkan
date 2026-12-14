@@ -1,0 +1,101 @@
+#include "alamo/game/presentation_driver.hpp"
+
+#include <algorithm>
+#include <utility>
+
+namespace alamo::game {
+
+const BenchMenuScene* BenchSceneQueue::begin(std::string_view id, std::vector<BenchMenuScene> scenes) {
+    queue_.clear();
+    lines.clear();
+    for (auto& scene : scenes)
+        if (scene.runnable() && (id == full_run || scene.name == id)) queue_.push_back(std::move(scene));
+    return queue_.empty() ? nullptr : &queue_.front();
+}
+
+const BenchMenuScene* BenchSceneQueue::finished(BenchOutcome outcome, std::string_view json) {
+    if (!lines.empty()) lines.emplace_back();
+    for (auto& line : bench_result_lines(queue_.front().name, outcome, json, report)) lines.push_back(std::move(line));
+    queue_.erase(queue_.begin());
+    if (outcome == BenchOutcome::Cancelled && !queue_.empty()) {
+        lines.emplace_back();
+        lines.push_back(std::to_string(queue_.size()) + " more scene(s) not run (cancelled).");
+        queue_.clear();
+    }
+    return queue_.empty() ? nullptr : &queue_.front();
+}
+
+void BenchSceneQueue::launch_failed(const std::string& error) {
+    lines.push_back(queue_.front().name + ": could not start - " + error);
+    queue_.clear();
+}
+
+BenchState::Action BenchState::step(const BenchmarkOptions& opt, bool gameplay, bool presentation_settled, uint64_t tick) {
+    const bool settled = gameplay && drawn && presentation_settled && !tick_missed;
+    counted = false;
+    if (phase == Phase::Loading || phase == Phase::Settling) {
+        ++warmup_frames;
+        if (gameplay) phase = Phase::Settling;
+        settled_run = settled ? settled_run + 1 : 0;
+        if (settled_run < std::max(1u, opt.settle_frames)) return Action::Warmup;
+        phase = Phase::Measuring;
+        clock = FixedFrameClock(opt.frames_per_tick);
+        start_tick = tick;
+        return Action::Start;
+    }
+    if (!opt.fixed()) {
+        counted = gameplay && drawn;
+        if (!counted) ++excluded;
+        return Action::RealTime;
+    }
+    // --bench-redraw-every N exercises the redraw path on every Nth settled frame.
+    const bool redraw = settled && opt.redraw_every && ++settled_seen % opt.redraw_every == 0;
+    if (redraw) ++forced;
+    if (settled && !redraw) {
+        clock.frame_counted();
+        counted = true;
+        unsettled_run = 0;
+        return Action::Keep;
+    }
+    if (!gameplay) ++excluded;
+    else {
+        ++unsettled;
+        ++unsettled_run;
+    }
+    return Action::Discard;
+}
+
+AttractController::Request PresentationDriver::open_menu(double now, bool force, bool scripted) {
+    const bool first = std::exchange(first_menu_, false);
+    if (scripted) return AttractController::Request::None;
+    const auto request = attract.menu_opened(now, force);
+    if (first && request != AttractController::Request::None) fade_ = Fade::Waiting;
+    return request;
+}
+
+AttractController::Request PresentationDriver::step(double now, int32_t x, int32_t y, bool input, AttractController::Dialogs dialogs) {
+    const bool moved = x != last_mouse_x_ || y != last_mouse_y_;
+    last_mouse_x_ = x;
+    last_mouse_y_ = y;
+    return attract.update(now, input || moved, dialogs);
+}
+
+void PresentationDriver::stop() {
+    attract.stop();
+    fade_ = Fade::Off;
+}
+
+double PresentationDriver::fade_alpha(double now, bool demo_session, uint64_t frame) {
+    if (!demo_session) fade_ = Fade::Off;
+    if (fade_ == Fade::Off) return 0.0;
+    if (fade_ == Fade::Waiting) {
+        if (frame < 4) return 1.0;
+        fade_ = Fade::Fading;
+        fade_start_ = now;
+    }
+    const double alpha = 1.0 - (now - fade_start_) / 2.0;
+    if (alpha <= 0.0) fade_ = Fade::Off;
+    return std::clamp(alpha, 0.0, 1.0);
+}
+
+}  // namespace alamo::game

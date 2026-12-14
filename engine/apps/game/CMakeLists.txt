@@ -62,6 +62,7 @@ add_library(alamo_game_core STATIC
   src/asset_audit.cpp
   src/mod_picker.cpp
   src/mod_conflicts.cpp
+  src/presentation_driver.cpp
   src/benchmark.cpp
   src/bench_menu.cpp  # #160 the benchmark screen (bench_menu.hpp)
   src/benchmark_scenario.cpp

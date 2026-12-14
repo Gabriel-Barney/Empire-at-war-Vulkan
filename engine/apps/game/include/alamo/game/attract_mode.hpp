@@ -46,6 +46,12 @@ std::string attract_rec_map(std::span<const uint8_t> bytes);
 // True for a Demo_Attract_Maps entry naming a recording (".rec", case-insensitive).
 bool is_attract_recording(const std::string& entry);
 
+// The attract demo camera's counts (playtest 3 t14): per rendered demo frame, how often the followed hull / the hulls near
+// the look-at point are seen nose-on or tail-on, and the longest run of such frames of the followed hull. Presentation only.
+struct DemoCamStats {
+    uint32_t frames = 0, target_nose_on = 0, run = 0, longest_run = 0, hulls = 0, hulls_nose_on = 0;
+};
+
 // --- the demo's camera (presentation only, wall time; never part of the sim) ---
 // The original films the demo with the in-game cinematic ("interesting object") camera: a code-driven camera, not data (the
 // demo map holds no camera keys, Demo_Attract_Controller.lua only reveals the map and sends the fleets to the story zones;
