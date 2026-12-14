@@ -445,15 +445,26 @@ Vec3 LookFilter::step(int32_t frame, const Vec3& look, bool raw, float alpha) {
     return sample();
 }
 
-Vec3 BattleCam::smooth_eye(const Vec3& keyed, float clock) {
+Vec3 BattleCam::smooth_eye(const Vec3& keyed, float clock, bool flyby) {
     if (smoothing_ <= 0.0f || smooth_clock_ < 0 || clock <= 0) {
         smooth_clock_ = clock;
-        smooth_eye_ = keyed;
+        smooth_eye_ = last_key_ = keyed;
         return keyed;
     }
     if (clock > smooth_clock_) {  // one step per shot frame since the last one
-        const float f = std::pow(smoothing_, static_cast<float>(clock - smooth_clock_));
-        smooth_eye_ = smooth_eye_ * f + keyed * (1.0f - f);
+        const float frames = clock - smooth_clock_;
+        if (flyby && smoothing_ < 1.0f) {
+            // Integrate the exponential filter along the moving key. Treating the latest
+            // point as stationary for the whole interval gives slower displays less lag.
+            const double exponent = std::log(static_cast<double>(smoothing_)) * frames;
+            const double change = std::expm1(exponent);
+            smooth_eye_ = smooth_eye_ + (last_key_ - smooth_eye_) * static_cast<float>(-change)
+                         + (keyed - last_key_) * static_cast<float>(1.0 - change / exponent);
+        } else {
+            const float f = std::pow(smoothing_, frames);
+            smooth_eye_ = smooth_eye_ * f + keyed * (1.0f - f);
+        }
+        last_key_ = keyed;
         smooth_clock_ = clock;
     }
     return smooth_eye_;

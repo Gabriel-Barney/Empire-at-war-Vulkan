@@ -180,7 +180,7 @@ struct CinematicPose {
 // Unshaken camera axes for eye -> look with `roll_deg` about the view axis (0x22d600: column 0 = right, 1 = up).
 void camera_axes(const tactical::Vec3& eye, const tactical::Vec3& look, float roll_deg, tactical::Vec3& right, tactical::Vec3& up);
 // eye = pos + 0.1 offset; look = pos + 1000 normalise(look - pos) + offset; roll += shake roll.
-CinematicPose apply_shake(const tactical::Vec3& pos, const tactical::Vec3& look, float roll_deg, const CameraShake& shake, int32_t clock);
+CinematicPose apply_shake(const tactical::Vec3& pos, const tactical::Vec3& look, float roll_deg, const CameraShake& shake, int32_t clock, float alpha = 1.0f);
 
 // ---- §11.2 the firing shot ------------------------------------------------------------------------------------------
 // An object's render transform without scale: position + the model axes in world space (columns: model +X, +Y, +Z).

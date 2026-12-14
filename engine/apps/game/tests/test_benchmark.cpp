@@ -643,11 +643,45 @@ void test_demo_driver() {
     CHECK(driver.fade_alpha(4.0, true, 6) == 0.0);
     CHECK(driver.step(10.0, 1, 0, false, Dialogs::MainMenu) == Request::None);
     CHECK(driver.step(17.0, 1, 0, false, Dialogs::MainMenu) == Request::None);
-    CHECK(driver.step(19.0, 1, 0, false, Dialogs::MainMenu) == Request::Next);
+    CHECK(driver.step(19.0, 1, 0, false, Dialogs::MainMenu) == Request::None);
+    CHECK(driver.attract.map() == "two");
+    CHECK(driver.background_alpha(19.0, 90) == 0.0);
+    CHECK(driver.background_alpha(19.25, 91) == 0.5);
+    CHECK(driver.step(19.5, 1, 0, false, Dialogs::MainMenu) == Request::None);
+    CHECK(driver.background_alpha(19.5, 92) == 1.0);  // present black before loading
+    CHECK(driver.step(19.6, 2, 0, true, Dialogs::MainMenu) == Request::Next);
+    CHECK(driver.background_alpha(19.7, 1) == 1.0);  // new map warming up
+    CHECK(driver.background_alpha(19.8, 4) == 1.0);
+    CHECK(driver.background_alpha(20.8, 34) == 0.5);
+    CHECK(driver.background_alpha(21.8, 64) == 0.0);
+    CHECK(driver.step(30.0, 2, 0, false, Dialogs::MainMenu) == Request::None);
+    CHECK(driver.background_alpha(30.5, 90) == 1.0);
+    CHECK(driver.step(30.6, 2, 0, false, Dialogs::MainMenu) == Request::Next);
+    CHECK(driver.attract.map() == "one");
+    driver.stop();
+    CHECK(driver.open_menu(31.0, false, false) == Request::Start);
+    CHECK(driver.fade_alpha(31.0, true, 0) == 0.0);
+    CHECK(driver.background_alpha(31.0, 0) == 0.0);
+    // An early finish restarts this entry, once, behind the same cover.
+    CHECK(driver.step(31.1, 2, 0, false, Dialogs::MainMenu, true) == Request::Start);
+    CHECK(driver.background_alpha(31.1, 0) == 1.0);
     CHECK(driver.attract.map() == "two");
     driver.stop();
-    CHECK(driver.open_menu(20.0, false, false) == Request::Start);
-    CHECK(driver.fade_alpha(20.0, true, 0) == 0.0);
+    CHECK(driver.background_alpha(32.0, 0) == 0.0);
+
+    // A suspended renderer cannot consume a second deadline before revealing the first switch.
+    PresentationDriver stalled;
+    stalled.attract.set_config(driver.attract.config());
+    CHECK(stalled.open_menu(0.0, false, false) == Request::Start);
+    CHECK(stalled.step(9.0, 0, 0, false, Dialogs::MainMenu) == Request::None);
+    CHECK(stalled.background_alpha(9.5, 90) == 1.0);
+    CHECK(stalled.step(12.0, 0, 0, false, Dialogs::MainMenu) == Request::Next);
+    CHECK(stalled.attract.map() == "two");
+    CHECK(stalled.background_alpha(12.1, 4) == 1.0);
+    CHECK(stalled.step(13.1, 0, 0, false, Dialogs::MainMenu) == Request::None);
+    CHECK(stalled.background_alpha(13.1, 34) == 0.5);
+    CHECK(stalled.attract.starts() == 2);
+    CHECK(stalled.background_alpha(14.1, 64) == 0.0);
 
     PresentationDriver interrupted;
     interrupted.attract.set_config(driver.attract.config());

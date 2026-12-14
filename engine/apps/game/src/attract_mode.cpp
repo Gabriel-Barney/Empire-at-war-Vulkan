@@ -123,10 +123,14 @@ bool AttractController::cycle_due(double now, Dialogs dialogs, bool window_activ
     return window_active && idle > (dialogs == Dialogs::MainMenu ? 8.0 : 20.0);
 }
 
-AttractController::Request AttractController::update(double now, bool input, Dialogs dialogs, bool window_active) {
-    if (!armed_) return Request::None;
+void AttractController::update_idle(double now, bool input) {
     if (input) last_input_ = now;
     paused_ = now - last_input_ > cfg_.start_timeout_s;  // the idle pause (fast mode cleared by the host)
+}
+
+AttractController::Request AttractController::update(double now, bool input, Dialogs dialogs, bool window_active) {
+    if (!armed_) return Request::None;
+    update_idle(now, input);
     if (cycle_due(now, dialogs, window_active)) {
         const Request r = start(now);
         return r == Request::Start ? Request::Next : r;

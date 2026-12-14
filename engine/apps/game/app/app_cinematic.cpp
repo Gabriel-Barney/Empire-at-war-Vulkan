@@ -704,8 +704,8 @@ bool App::battle_cam_camera(ui::CameraParams& cp) {
     // #571: keys with `on_hardpoint` sit on the shot's hardpoint. [port] An unknown hardpoint falls back to the object.
     an.hardpoint = f;
     if (s.hardpoint >= 0) (void)hardpoint_frame(*o, s.hardpoint, f, an.hardpoint);
-    const bool flyby = bview_.space() && demo_session();
-    const float alpha = flyby ? cine().render_alpha : 1.0f;
+    const bool demo = demo_session();
+    const float alpha = demo ? cine().render_alpha : 1.0f;
     const CinematicPose keys = sample_battle_shot(s, an, c, alpha);
     ui::Vec3 keyed = keys.eye;
     // #564 (+0x315 [H]): on land, with the sticky clamp set, the eye keeps over the ground; before the smoothing.
@@ -714,7 +714,7 @@ bool App::battle_cam_camera(ui::CameraParams& cp) {
         keyed = terrain_clamped_eye(keyed, [m](float x, float y) { return m->terrain.sample_height(x, y); });
     }
     const float sample_time = c > 0 ? static_cast<float>(c - 1) + alpha : 0.0f;
-    ui::Vec3 eye = cine().cam.smooth_eye(keyed, sample_time);
+    ui::Vec3 eye = cine().cam.smooth_eye(keyed, sample_time, demo);
     // [port] #1466 / #1543: keep space BattleCam / main-menu flyby eye clear of live drawn combat-unit hulls so shots
     // never clip inside Star Destroyer hulls or rear engines, without letting background scenery (skydomes / auroras
     // like Space_Aurora_Brown_02, flags kSnapBackground) or non-combat props eject the camera outside the skybox.
@@ -754,7 +754,7 @@ bool App::battle_cam_camera(ui::CameraParams& cp) {
         if (const auto* oz = drawn_object(static_cast<objects::ObjectId>(zt), &target)) {
             const ui::Vec3 e = shot_half_extents(oz->type);
             radius = std::sqrt(tactical::dot(e, e));
-            if (flyby) dl = target.position - eye;
+            if (demo && bview_.space()) dl = target.position - eye;
         }
     }
     const float fov = cine().cam.shot_fov(c, f0, radius, std::sqrt(tactical::dot(dl, dl)), alpha);
@@ -762,7 +762,9 @@ bool App::battle_cam_camera(ui::CameraParams& cp) {
         cp.fov_x = ui::tactical_fov_x(fov, static_cast<float>(targets_.width) / static_cast<float>(std::max(1u, targets_.height)));
     const ui::Vec3 look = cine().cam.filter_look(keys.look, c, alpha);  // #671 0x4a96d0, after the smoothing
     // #572 0x49cd00 [H]: the roll keys (degrees), plus the shake's roll.
-    const CinematicPose pose = apply_shake(eye, look, cine().cam.shot_roll(c), cine().shake, c);
+    float roll = cine().cam.shot_roll(c);
+    if (c > 0 && alpha < 1.0f) roll = cine().cam.shot_roll(c - 1) * (1.0f - alpha) + roll * alpha;
+    const CinematicPose pose = apply_shake(eye, look, roll, cine().shake, c, alpha);
     cp.eye = pose.eye;
     cp.target = pose.look;
     cp.up = pose.up;

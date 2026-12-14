@@ -312,6 +312,12 @@ void test_polish() {
     const CameraShake::Sample a = shake.evaluate(150, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f});
     CHECK(near(a.roll_deg, 0.0f) && (a.offset.x != 0.0f || a.offset.z != 0.0f));
     CHECK(std::fabs(a.offset.x) <= 40.0f && std::fabs(a.offset.z) <= 40.0f && near(a.offset.y, 0.0f));
+    const auto pose = [&](int clock, float alpha) {
+        return apply_shake({}, {0, 1, 0}, 0.0f, shake, clock, alpha);
+    };
+    const auto first = pose(149, 1), last = pose(150, 1), mid = pose(150, 0.5f);
+    CHECK(near(first.look, pose(150, 0).look));
+    CHECK(near(mid.look, (first.look + last.look) * 0.5f));
 }
 
 // #568: the ranking (0x520df0), the pick (0x2cd0d0 with the +0x368 alternation), the templates and the chain.
@@ -832,6 +838,40 @@ BattleCamShot timed(uint32_t id, int32_t length, std::optional<float> smoothing 
     s.length = length;
     s.smoothing = smoothing;
     return s;
+}
+
+// #1628: the same straight flyby sampled at two refresh rates. A second query by
+// the listener must not advance the camera. The next shot starts exactly on its key.
+void test_menu_flyby() {
+    const auto track = [](int hz) {
+        World w;
+        BattleCam cam;
+        w.interesting = {timed(1, 120, 0.9f), timed(2, 60, 0.9f)};
+        CHECK(cam.movie_key_up({}, w.picks()));
+        std::vector<V3> checkpoints;
+        float previous = 0.0f, heading = 0.0f;
+        for (int i = 0; i <= hz * 3; ++i) {
+            const float frame = 30.0f * static_cast<float>(i) / static_cast<float>(hz);
+            const V3 key{4.0f * frame, -200.0f, 40.0f};
+            const V3 eye = cam.smooth_eye(key, frame, true);
+            CHECK(near(eye, cam.smooth_eye(key, frame, true)));
+            const float angle = std::atan2(eye.x, -eye.y);
+            const float dt = 1.0f / static_cast<float>(hz);
+            CHECK(eye.x >= previous && eye.x - previous <= 120.01f * dt);
+            CHECK(angle >= heading && angle - heading <= 0.61f * dt);
+            previous = eye.x;
+            heading = angle;
+            if (i % (hz / 12) == 0) checkpoints.push_back(eye);
+        }
+        CHECK(previous > 310.0f);
+        CHECK(cam.tick(120, false, w.picks()) == 0 && cam.shot().target == 2);
+        const V3 start{-15.0f, 4.0f, 2.0f};
+        CHECK(near(cam.smooth_eye(start, 0.0f, true), start));
+        return checkpoints;
+    };
+    const auto slow = track(60), fast = track(144);
+    CHECK(slow.size() == fast.size());
+    for (size_t i = 0; i < slow.size(); ++i) CHECK(near(slow[i], fast[i]));
 }
 
 void test_interesting_chain() {
@@ -1697,6 +1737,7 @@ int main() {
     test_attack_run();
     test_fighter_chase();
     test_follow_dispatch();
+    test_menu_flyby();
     test_interesting_chain();
     test_toggle_and_smoothing();
     test_bombing_run();

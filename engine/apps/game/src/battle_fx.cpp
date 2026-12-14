@@ -250,7 +250,7 @@ void camera_axes(const Vec3& eye, const Vec3& look, float roll_deg, Vec3& right,
     }
 }
 
-CinematicPose apply_shake(const Vec3& pos, const Vec3& look, float roll_deg, const CameraShake& shake, int32_t clock) {
+CinematicPose apply_shake(const Vec3& pos, const Vec3& look, float roll_deg, const CameraShake& shake, int32_t clock, float alpha) {
     CinematicPose p;
     p.eye = pos;
     p.look = look;
@@ -258,7 +258,12 @@ CinematicPose apply_shake(const Vec3& pos, const Vec3& look, float roll_deg, con
     Vec3 right, up;
     camera_axes(pos, look, roll_deg, right, up);
     if (!shake.empty()) {
-        const CameraShake::Sample s = shake.evaluate(clock, right, up);
+        CameraShake::Sample s = shake.evaluate(clock, right, up);
+        if (clock > 0 && alpha < 1.0f) {
+            const auto previous = shake.evaluate(clock - 1, right, up);
+            s.offset = previous.offset * (1.0f - alpha) + s.offset * alpha;
+            s.roll_deg = previous.roll_deg * (1.0f - alpha) + s.roll_deg * alpha;
+        }
         const Vec3 d = normalized(look - pos);
         p.eye = pos + s.offset * 0.1f;
         p.look = pos + d * 1000.0f + s.offset;

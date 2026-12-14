@@ -147,6 +147,8 @@ public:
     // Once per frame while armed: `input` = any key / button / wheel / mouse motion this frame, `window_active` = the
     // window has the focus. Returns Next when the map cycles.
     Request update(double now, bool input, Dialogs dialogs, bool window_active = true);
+    // Track input while a map switch has already been scheduled.
+    void update_idle(double now, bool input);
     // Ends the demo (and disarms).
     void stop();
     bool running() const { return running_; }
