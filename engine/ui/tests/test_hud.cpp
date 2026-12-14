@@ -827,6 +827,11 @@ void test_game_fonts() {
         CHECK(fc.metrics(f).actual_face == face && fc.measure(f, U"Main Menu") > 0);
     }
     CHECK(fc.substitutions() == 0);
+    // #1597: the event column requests bold on the Medium face. At 1440p the
+    // difference in advances affects where the next word wraps.
+    const int32_t plain = fc.font("EmpireAtWar-Medium", 6, 1440);
+    const int32_t event_font = fc.component_font("EmpireAtWar-Medium", 6, FontUse::Text, 1440);
+    CHECK(plain >= 0 && event_font >= 0 && fc.measure(event_font, U"Difficulty") > fc.measure(plain, U"Difficulty"));
     // The faces differ from Arial (small caps: lower-case 'a' is a capital-height glyph).
     const int32_t eaw_f = fc.font("EmpireAtWar-Bold", 20.0f, 768), arial = fc.font("Arial", 20.0f, 768);
     const FontCache::Glyph* ga = fc.glyph(eaw_f, U'a');

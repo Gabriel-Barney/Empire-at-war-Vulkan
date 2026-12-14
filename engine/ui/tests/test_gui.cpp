@@ -1978,6 +1978,8 @@ const char* kGalacticDialogsXml = R"(<?xml version="1.0"?>
 <CommandBarComponents>
   <CommandBarComponent Name="i_main_organize"><Model_Name>i_galactic_organize.alo</Model_Name><Type>Shell</Type>
     <Model_Offset_X>False</Model_Offset_X><Model_Offset_Y>True</Model_Offset_Y><Hidden>True</Hidden></CommandBarComponent>
+  <CommandBarComponent Name="tutorial_text"><Type>TextButton</Type><Scale>0.95</Scale><Font_Point_Size>6</Font_Point_Size>
+    <Font_Name>EmpireAtWar-Medium</Font_Name><Size>64 11</Size><Text_Offset>0 -33</Text_Offset></CommandBarComponent>
   <CommandBarComponent Name="pending_battle_shell"><Model_Name>i_attack_mode_choice.alo</Model_Name><Type>Shell</Type>
     <Model_Offset_X>False</Model_Offset_X><Model_Offset_Y>True</Model_Offset_Y><Manual_Offset>True</Manual_Offset>
     <Tutorial_Scene>True</Tutorial_Scene><Hidden>True</Hidden></CommandBarComponent>
@@ -2290,6 +2292,35 @@ void test_galactic_dialogs() {
         g.screen_text = multiline;
         hud.build(g);
         CHECK(hud.stats().screen_text_lines == 2);
+
+        ComponentTable partial;
+        const auto xml = data::XmlDocument::parse(
+            R"(<Components><CommandBarComponent Name="tutorial_text"><Font_Point_Size>6</Font_Point_Size></CommandBarComponent></Components>)",
+            "partial.xml");
+        partial.parse(xml.root());
+        FontCache custom(*raster);
+        DefaultFonts defaults;
+        defaults.text_face = "Arial";
+        custom.set_defaults(defaults);
+        CHECK(story_text_look(partial, custom, hud.canvas()).style.font == custom.font("Arial", 6, 768, 1, true));
+
+        // #1597: TR moves the transmission column below its resource bar. At 6 pt
+        // the box font advances 6 px. Retail wraps before scaling the glyphs.
+        const GalacticScreenText notice[] = {{std::u32string(42, U'A') + U" " + std::u32string(43, U'B')}};
+        g.screen_text = notice;
+        hud.build(g);
+        CHECK(hud.stats().screen_text_lines == 2);
+        const GalacticScreenText fits[] = {{std::u32string(83, U'A')}};
+        g.screen_text = fits;
+        hud.build(g);
+        CHECK(hud.stats().screen_text_lines == 1);
+        const auto& quads = hud.draw_list().items(kScreenTextLayer, HudList::Text);
+        CHECK(!quads.empty());
+        if (!quads.empty()) {
+            const auto& last = quads.back();
+            CHECK(last.min.y < 345 && last.min.y > 330);
+            CHECK(std::abs((last.max.x - last.min.x) - 4.75f) < 0.01f);
+        }
     }
     // GALAXY_MAP_PRESENTATION §1: fleet buttons around the planet (slot 0 / 2 at -/+36, 42; slot 1 at 0, 47), land forces
     // at (0, 5); enemy fleet to slot 0 and the own slot-0 fleet to slot 2 when the orbit is not the local player's; the

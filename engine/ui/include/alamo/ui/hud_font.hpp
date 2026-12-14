@@ -9,8 +9,8 @@
 // GetGlyphOutlineW GGO_GRAY8_BITMAP into 8-bit coverage), and the deterministic BoxRasterizer elsewhere
 // (filled boxes; for platforms without GDI and for pixel-exact tests). The port contract is the size rule,
 // not GDI (legacy docs/re/UI.md §3.4 "Port").
-// [port] bold = the face name contains "Bold" (the data names faces "EmpireAtWar-Bold", "Arial Bold"); a registered
-// game font (register_game_fonts) keeps its own weight instead.
+// Component requests and face names containing "Bold" request bold. Registered game faces at semibold
+// or above keep their native weight so GDI does not embolden them twice.
 //
 // Presentation only: nothing here feeds the sim, so OS rasteriser differences are allowed.
 #pragma once
@@ -71,7 +71,7 @@ std::unique_ptr<GlyphRasterizer> make_box_rasterizer();
 //   embedded in <root>\StarWarsG.exe;
 // and makes each visible to this process only (Windows AddFontMemResourceEx; no install, no registry). Idempotent.
 // Afterwards the system rasteriser resolves a requested face by full, PostScript or family name to the registered
-// family and keeps the font's own weight (no synthetic bold on "EmpireAtWar-Bold", which is a weight-600 face).
+// family. Regular faces support synthetic bold. EmpireAtWar-Bold already has weight 600.
 struct TrueTypeFontInfo {
     size_t offset = 0, size = 0;  // the sfnt blob inside the scanned bytes
     std::string family;           // name id 1 (e.g. "Empire At War Bold")

@@ -14,39 +14,7 @@
 namespace alamo_game_app {
 
 namespace {
-// tutorial_text_back (COMMANDBARCOMPONENTS.XML): i_tooltip_back.tga, colour 255 255 255 220, base layer 8; tutorial_text:
-// EmpireAtWar-Medium 6 pt, outline, left justified, 11 units a line. The block's width is the back component's. These are
-// FoC's values; StoryTextLook reads the mod's components over them.
-constexpr float kBackWidth = 512.0f, kLineStep = 11.0f;
 constexpr uint32_t kTextLayer = 9, kBackLayer = 8;
-
-// The text column's look from the tutorial_text_back / tutorial_text components (0x31d750 [H]: the plate is a clone of
-// component 0x20e, each line a clone of 0x20d, whose Size gives the width and the line height). Thrawn's Revenge sets the
-// back's Color alpha to 0 (no plate) and tutorial_text's Text_Offset to "0 -33": its column starts 33 units lower, under
-// its resource bar (retail capture 2026-12-07, galactic start). [inferred] Text_Offset's Y counts down here.
-struct StoryTextLook {
-    float back_width = kBackWidth, line_step = kLineStep;
-    std::string back_texture = "i_tooltip_back.tga";
-    ui::Rgba8 back_color{255, 255, 255, 220};
-    ui::Vec2f text_offset{};
-    std::string font_name = "EmpireAtWar-Medium";
-    float font_size = 6.0f;
-};
-StoryTextLook story_text_look(const ui::ComponentTable& t) {
-    StoryTextLook k;
-    if (const ui::CommandBarComponent* b = t.get("tutorial_text_back")) {
-        if (b->has_size && b->size.x > 0.0f) k.back_width = b->size.x;
-        if (!b->blank_texture.empty() && !b->blank_texture.front().empty()) k.back_texture = b->blank_texture.front();
-        if (b->has_color) k.back_color = b->color;
-    }
-    if (const ui::CommandBarComponent* c = t.get("tutorial_text")) {
-        if (c->has_size && c->size.y > 0.0f) k.line_step = c->size.y;
-        k.text_offset = c->text_offset;
-        if (!c->font_name.empty()) k.font_name = c->font_name;
-        if (c->font_point_size > 0.0f) k.font_size = c->font_point_size;
-    }
-    return k;
-}
 }  // namespace
 
 // The presenter's hooks (text ids, type display names) and the per-session reset.
@@ -208,8 +176,8 @@ void App::build_story_text(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     const auto& lines = session_ui_.presenter.lines(now_s_);
     const bool notices = screen() == Screen::Galactic && !session_ui_.screen_text.empty();
     if ((!notices && lines.empty()) || !ui_.fonts) return;
-    const StoryTextLook look = story_text_look(ui_.components);
-    const int32_t font = ui_.fonts->font(look.font_name, look.font_size, canvas.font_height());
+    const ui::StoryTextLook look = ui::story_text_look(ui_.components, *ui_.fonts, canvas);
+    const int32_t font = look.style.font;
     if (font < 0) return;
     const bool cinematic = story_.camera().active() || cine().shot.active() || cine().cam.active();
     const auto layout = [&](size_t n) {
@@ -238,9 +206,7 @@ void App::build_story_text(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     if (!rows.empty() && look.back_color.a > 0)
         ui::add_atlas_quad(dl, kBackLayer, ui::HudList::Alpha, ui_.atlas, look.back_texture, {l.plate_cx, l.plate_cy},
                            {l.plate_w, l.plate_h}, 1.0f, look.back_color, {l.plate_w, l.plate_h});
-    ui::HudTextStyle st;
-    st.font = font;
-    st.outline = true;
+    ui::HudTextStyle st = look.style;
     float y = l.first_y + look.text_offset.y;  // ui::add_text's anchor is the line's vertical centre, as retail's line position
     for (const Row& r : rows) {
         if (!r.text.empty()) {
@@ -250,7 +216,7 @@ void App::build_story_text(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
         y -= l.line_step;
     }
     if (notices)
-        ui::add_galactic_screen_text(dl, *ui_.fonts, canvas, session_ui_.screen_text, {l.left + look.text_offset.x, y}, font, l.wrap_width, l.line_step);
+        ui::add_galactic_screen_text(dl, *ui_.fonts, canvas, session_ui_.screen_text, {l.left + look.text_offset.x, y}, look, l.wrap_width);
 }
 
 // The advisor hint (§6.3): one hint at a time in a plate above the command bar, fading in and out. [port] placement.
