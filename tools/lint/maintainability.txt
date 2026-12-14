@@ -1,5 +1,5 @@
 # Lower with python -I tools/lint/check_maintainability.py --update
-includers game_app.hpp 19
+includers game_app.hpp 18
 includers tactical_battle.hpp 11
 lines engine/ai/src/galactic_ai.cpp 3612
 lines engine/ai/src/galactic_ai_tokens.cpp 2955
@@ -35,7 +35,7 @@ lines engine/ui/src/galactic_hud.cpp 2382
 lines engine/ui/src/gui_dialog.cpp 2065
 lines engine/ui/src/tactical_hud.cpp 2150
 members AbilitySystem 28
-members App 115
+members App 48
 members BattleAi 52
 members CampaignBattles 45
 members CombatSystem 76

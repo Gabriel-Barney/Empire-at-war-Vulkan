@@ -6,24 +6,24 @@ namespace alamo_game_app {
 
 void App::load_game_options() {
     // Live play only: smoke, replay and benchmark runs keep the defaults (machine and profile independent).
-    options_path_ = live_input() && !bench_active() ? default_options_profile_path() : std::string();
-    if (!load_options_profile(options_path_, options_)) return;
-    std::printf("options: %s\n", options_path_.c_str());
-    if (!options_.keys.empty()) ui_.hotkeys.load(options_.keys);
+    menu_.options_path = live_input() && !bench_active() ? default_options_profile_path() : std::string();
+    if (!load_options_profile(menu_.options_path, menu_.options)) return;
+    std::printf("options: %s\n", menu_.options_path.c_str());
+    if (!menu_.options.keys.empty()) ui_.hotkeys.load(menu_.options.keys);
     apply_audio_page();
     apply_camera_page();  // also the key bindings (hotkeys + queue modifier)
     apply_gameplay_options();
 }
 
 // the apply hook of each options page (options_pages.hpp), called on the dialog's Accept and after a profile load.
-void App::apply_audio_page() { audio_.set_volumes(options_.audio.master, options_.audio.sfx, options_.audio.speech, options_.audio.music); }
+void App::apply_audio_page() { audio_.set_volumes(menu_.options.audio.master, menu_.options.audio.sfx, menu_.options.audio.speech, menu_.options.audio.music); }
 
 void App::apply_camera_page() {
-    // The tactical FOV replaces TacticalCameras.xml's only once the player moved it off the default (options_.tactical_fov_set).
-    gview_.camera().set_fov_deg(options_.camera.galactic_fov_deg);
-    bview_.camera().set_fov_override(options_.tactical_fov_set ? options_.camera.tactical_fov_deg : 0.0f);
+    // The tactical FOV replaces TacticalCameras.xml's only once the player moved it off the default (menu_.options.tactical_fov_set).
+    gview_.camera().set_fov_deg(menu_.options.camera.galactic_fov_deg);
+    bview_.camera().set_fov_override(menu_.options.tactical_fov_set ? menu_.options.camera.tactical_fov_deg : 0.0f);
     apply_camera_tuning();  // TacticalCameraMode + chord_orbit take effect immediately
-    sync_control_bindings(ui_.hotkeys, options_.camera, ui_.bindings);  // OI host: hotkeys + queue modifier
+    sync_control_bindings(ui_.hotkeys, menu_.options.camera, ui_.bindings);  // OI host: hotkeys + queue modifier
 }
 
 void App::apply_gameplay_page() {
@@ -33,28 +33,28 @@ void App::apply_gameplay_page() {
 }
 
 void App::save_game_options() {
-    if (options_path_.empty()) return;
-    options_.store_keys(ui_.hotkeys);
-    if (!save_options_profile(options_path_, options_)) std::printf("options: %s not written\n", options_path_.c_str());
+    if (menu_.options_path.empty()) return;
+    menu_.options.store_keys(ui_.hotkeys);
+    if (!save_options_profile(menu_.options_path, menu_.options)) std::printf("options: %s not written\n", menu_.options_path.c_str());
 }
 
 void App::apply_gameplay_options() {
     // IDC_ALTERNATE_MOUSE_CONTROLS (legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §1.2): ground orders on the left button.
-    session_ui_.orders.set_alternate_mouse(options_.gameplay.alternate_mouse);
+    session_ui_.orders.set_alternate_mouse(menu_.options.gameplay.alternate_mouse);
     // IDC_GAME_SPEED_SLIDER / IDC_STRATEGIC_GAME_SPEED_SLIDER (legacy docs/re/MAIN_LOOP.md §1.5): the speed table indices; wall-clock
     // pacing only. Retail sends them as GameOptions (39), which the port's command stream does not carry [port]: the
     // indices go straight to the pacing (a session start resets them to 2, so they are applied again then).
     // #469: IDC_ALTERNATE_MOUSE_CONTROLS makes the right button the camera's drag button: only an unmoved right press
     // is a click (the camera half is CameraTuning::alternate_mouse, App::option_tuning).
-    if (live_input()) controls_.world.set_exact_right_click(options_.gameplay.alternate_mouse);
+    if (live_input()) controls_.world.set_exact_right_click(menu_.options.gameplay.alternate_mouse);
     // #467: IDC_AUTORESOLVE, always auto-resolve the local player's galactic battles (the ConflictManager's Decide). Also
     // applied at every session start (app_session.cpp), a load included.
     if (session_ && session_->battles())
-        session_->battles()->conflicts().config().always_auto_resolve = options_.gameplay.auto_resolve;
+        session_->battles()->conflicts().config().always_auto_resolve = menu_.options.gameplay.auto_resolve;
     if (session_ && live_input()) {
         sim::FrameSynchronizer& fs = session_->host().pacing();
-        fs.set_tactical_speed(game_speed_index(options_.gameplay.game_speed));
-        fs.set_galactic_speed(game_speed_index(options_.gameplay.strategic_speed));
+        fs.set_tactical_speed(game_speed_index(menu_.options.gameplay.game_speed));
+        fs.set_galactic_speed(game_speed_index(menu_.options.gameplay.strategic_speed));
     }
 }
 
@@ -63,7 +63,7 @@ void App::apply_gameplay_options() {
 // stream. [port] the host sees new objects in the local player's selection tree once per frame and sends one command
 // per ability type for all of them (retail queues it per object at spawn).
 void App::queue_default_autofire(std::vector<commands::EventData>& cmds) {
-    if (!options_.gameplay.abilities_autofire || !live_input()) return;
+    if (!menu_.options.gameplay.abilities_autofire || !live_input()) return;
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     const sim::TacticalBattle* tb = battle();
     const int32_t me = local_player();
@@ -183,15 +183,15 @@ void App::show_credits() {
     }
     ui_.gui.close_all();
     std::string err;
-    credits_movie_ = full_movie_.open(data_, audio_, "Credits", true, &err);
-    if (!credits_movie_) control().notes.push_back("credits: no Credits movie (" + err + ")");
-    credits_.start(std::move(lines), ui::credits_style(data_.db.constants()), now_s_, !credits_movie_);
+    menu_.credits_movie = full_movie_.open(data_, audio_, "Credits", true, &err);
+    if (!menu_.credits_movie) control().notes.push_back("credits: no Credits movie (" + err + ")");
+    menu_.credits.start(std::move(lines), ui::credits_style(data_.db.constants()), now_s_, !menu_.credits_movie);
 }
 
 void App::end_credits() {
-    credits_.stop();
-    if (credits_movie_ && full_movie_.name() == "Credits") full_movie_.stop(audio_);  // not a movie that replaced it
-    credits_movie_ = false;
+    menu_.credits.stop();
+    if (menu_.credits_movie && full_movie_.name() == "Credits") full_movie_.stop(audio_);  // not a movie that replaced it
+    menu_.credits_movie = false;
     open_main_menu();
 }
 

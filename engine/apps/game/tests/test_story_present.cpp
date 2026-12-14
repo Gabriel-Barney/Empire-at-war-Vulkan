@@ -12,6 +12,7 @@
 #include "alamo/core/log.hpp"
 
 #include "alamo/data/xml.hpp"
+#include "alamo/game/advisor_playback.hpp"
 #include "alamo/game/story_present.hpp"
 #include "alamo/game/story_playback.hpp"
 #ifdef ALAMO_SIM_HAVE_STORY
@@ -836,7 +837,20 @@ void holocron_auto_open_test() {
 
 }  // namespace
 
+static void advisor_portrait() {
+    alamo::game::AdvisorPlayback advisor;
+    advisor.light_loop = true;
+    advisor.begin_story(-1);
+    CHECK(advisor.story_playing() && !advisor.light_loop && !advisor.in_portrait());
+    CHECK(advisor.image_page(13) == 13);
+    advisor.begin_story(42);
+    CHECK(advisor.in_portrait() && advisor.image_page(13) == 42);
+    advisor.end_story();
+    CHECK(!advisor.story_playing() && advisor.image_page(13) == 13);
+}
+
 int main() {
+    advisor_portrait();
     text_test();
     pointer_test();
     colors_test();  // mcx4 t14 / t15

@@ -64,9 +64,8 @@ void App::bench_apply_video() {
     v.advanced.bloom = p.bloom;
     v.advanced.ambient_occlusion = p.ambient_occlusion;
     v.advanced.anisotropy = p.anisotropy;
-    video_profile_ = v;
-    adv_video_ = v.advanced;
-    detail_options_ = true;
+    display_.profile = v;
+    display_.detail_options = true;
     std::printf("benchmark: preset %s (%s)\n", std::string(p.name).c_str(), std::string(p.description).c_str());
 }
 
@@ -86,7 +85,7 @@ bool App::bench_start() {
         bench_fail(std::string(driver_.scenario.not_comparable ? "scenario changed, not comparable: " : "") + "the save " + opt_.bench.save + " did not load");
         return true;  // init succeeded: run() writes the failed report
     }
-    driver_.bench.retry_boxes = retry_boxes_;
+    driver_.bench.retry_boxes = totals_.retry_boxes;
     if (session_->pause_requested()) {  // a game saved paused: the benchmark runs it
         toggle_pause();
         driver_.bench.autopilot.push_back("saved pause lifted at tick " + std::to_string(session_->host().frame()));
@@ -128,7 +127,7 @@ void App::bench_step_sim() {
     // a notification and its submission, and none does: this is the only place that ticks).
     const auto flush_story = [this] {
         for (const sim::StoryUiNotification& n : driver_.bench.story_pending)
-            if (session_->notify_story_ui(n)) ++story_ui_sent_;
+            if (session_->notify_story_ui(n)) ++totals_.story_ui_sent;
         driver_.bench.story_pending.clear();
     };
     if (bench_fixed()) {
@@ -216,7 +215,7 @@ void App::bench_autopilot() {
         handle_screen_actions({a});
         note("story summary closed");
     }
-    if (retry_boxes_ != driver_.bench.retry_boxes) {  // Activate_Retry_Dialog: the mission was lost - no answer keeps the run valid
+    if (totals_.retry_boxes != driver_.bench.retry_boxes) {  // Activate_Retry_Dialog: the mission was lost - no answer keeps the run valid
         bench_fail("the mission was lost (retry box) at tick " + std::to_string(session_->host().frame()));
         return;
     }
@@ -242,7 +241,7 @@ void App::bench_frame_end() {
         return;
     }
     const bool gameplay = (screen() == Screen::Galactic || screen() == Screen::Battle) && !ui_.load.is_open() && !session_ui_.transition.pending() &&
-                          !session_ui_.transition.intro() && !paused_ && !session_ui_.transition.end_open() && !session_ui_.story_summary_open && !ui_.gui.has_focus();
+                          !session_ui_.transition.intro() && !menu_.paused && !session_ui_.transition.end_open() && !session_ui_.story_summary_open && !ui_.gui.has_focus();
     using Action = BenchState::Action;
     const auto action = b.step(opt_.bench, gameplay, gameplay && b.drawn && present_settled(), session_->host().frame());
     if (action == Action::Warmup || action == Action::Start) {
@@ -294,8 +293,8 @@ int App::bench_finish() {
     r.height = targets_.height;
     const VkPresentModeKHR pm = sc_.present_mode();
     r.present_mode = pm == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" : pm == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate" : "fifo";
-    r.frame_cap = static_cast<int32_t>(limiter_.fps());
-    r.taa = taa_active(video_profile_.anti_alias);
+    r.frame_cap = static_cast<int32_t>(display_.limiter.fps());
+    r.taa = taa_active(display_.profile.anti_alias);
     r.frames_per_tick = bench_fixed() ? opt_.bench.frames_per_tick : 0;
     r.target_ticks = opt_.bench.ticks;
     r.start_tick = b.start_tick;

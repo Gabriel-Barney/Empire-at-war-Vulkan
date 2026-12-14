@@ -10,6 +10,7 @@
 
 #include "game_app.hpp"
 #include "game_display.hpp"
+#include "alamo/game/mod_picker.hpp"  // windows_command_line
 #include "alamo/core/bytes.hpp"  // read_text_file
 
 namespace alamo_game_app {
@@ -92,7 +93,7 @@ bool App::start_bench_scene(const BenchMenuScene& s) {
     std::tm local{};
     localtime_s(&local, &now);
     m.report = game::bench_report_path(dir, s.name, local);
-    const std::vector<std::string> args = game::bench_child_args(game_root_, s.path, m.report);
+    const std::vector<std::string> args = game::bench_child_args(mods_.game_root, s.path, m.report);
     std::string all;
     for (const std::string& a : args) all += " " + a;
     std::printf("benchmark menu: run:%s\n", all.c_str());

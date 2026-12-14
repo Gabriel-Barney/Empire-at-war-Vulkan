@@ -238,4 +238,27 @@ std::string self_exe_path();
 // #160: hides / shows (and brings forward) a top-level window (HWND).
 void show_app_window(void* hwnd, bool show);
 
+// Live window state and the profile saved on Video or Advanced Video Apply.
+// Scripted runs keep the fitted canvas and renderer defaults unless given --video-options.
+struct DisplayState {
+    std::vector<DisplayMode> modes;
+    ui::WindowMode window_mode = ui::WindowMode::Windowed;
+    DisplayMode applied_mode{};  // restored when Fullscreen regains the foreground
+    std::wstring restore_device;
+    int32_t ui_scale = 0;
+    bool widescreen = true;
+
+    ui::VsyncMode vsync_mode = ui::VsyncMode::Fifo;
+    FrameLimiter limiter;
+    uint32_t refresh_hz = 0;
+    uint64_t refresh_checked_frame = 0;
+
+    VideoProfile profile;
+    std::string profile_path;
+    bool have_profile = false, detail_options = false;
+
+    bool windowed() const { return window_mode == ui::WindowMode::Windowed; }
+    GameViewRect view(uint32_t w, uint32_t h) const { return game_view_rect(w, h, widescreen); }
+};
+
 }  // namespace alamo::game

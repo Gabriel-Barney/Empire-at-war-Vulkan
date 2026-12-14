@@ -9,6 +9,9 @@
 #ifdef ALAMO_GAME_HAVE_UI
 #include "alamo/game/script_driver.hpp"
 #endif
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+#include "alamo/game/menu_state.hpp"
+#endif
 
 using namespace alamo_game_app;
 using ::alamo::test::g_fail;
@@ -192,7 +195,34 @@ static void script_driver() {
 
 #endif
 
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+static void deferred_load() {
+    alamo::game::MenuState menu;
+    alamo::ui::MenuAction load;
+    load.kind = alamo::ui::MenuAction::Kind::LoadGame;
+    load.save = "quick";
+    CHECK(menu.defer(load));
+    load.save = "battle";
+    CHECK(menu.defer(load));
+    int calls = 0;
+    auto replay = [&](const alamo::ui::MenuAction& action) {
+        ++calls;
+        CHECK(action.save == "battle" && !menu.defer(action));
+    };
+    menu.run_pending(replay);
+    menu.run_pending(replay);
+    CHECK(calls == 1 && menu.defer(load));
+    menu.saves.entered("battle.alsv", true);
+    CHECK(menu.saves.loaded_path == "battle.alsv" && menu.saves.loaded == 1);
+    menu.saves.entered({}, false);
+    CHECK(menu.saves.loaded_path.empty() && menu.saves.loaded == 1);
+}
+#endif
+
 int main() {
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    deferred_load();
+#endif
 #ifdef ALAMO_GAME_HAVE_UI
     script_driver();
 #endif

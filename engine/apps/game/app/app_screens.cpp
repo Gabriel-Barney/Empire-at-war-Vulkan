@@ -17,15 +17,15 @@ uint32_t App::display_planet_type(const galactic::GalacticSim& g, PlanetIndex p)
 // [port: Gabriel] the window's monitor refresh rate (re-read every 2 s at 60 Hz: the window may move to another
 // monitor) and the frame rate cap it sets for "Display refresh rate". Live play only: smoke / hidden runs are uncapped.
 void App::update_display_rate(bool force) {
-    if (!force && frames_ - refresh_checked_frame_ < 120) return;
-    refresh_checked_frame_ = frames_;
+    if (!force && frames_ - display_.refresh_checked_frame < 120) return;
+    display_.refresh_checked_frame = frames_;
     const uint32_t hz = monitor_refresh_hz(win_.native_handle());
-    if (hz != refresh_hz_) std::printf("display: %u Hz\n", hz);
-    refresh_hz_ = hz;
-    const int32_t cap = opt_.frame_cap == ui::kFrameCapDisplay ? static_cast<int32_t>(refresh_hz_) : opt_.frame_cap;
+    if (hz != display_.refresh_hz) std::printf("display: %u Hz\n", hz);
+    display_.refresh_hz = hz;
+    const int32_t cap = opt_.frame_cap == ui::kFrameCapDisplay ? static_cast<int32_t>(display_.refresh_hz) : opt_.frame_cap;
     // BM2a: a real-time benchmark run uses its preset's cap (the fixed-frames mode never caps).
     const bool capped = live_input() || (bench_active() && !bench_fixed());
-    limiter_.set_fps(capped && cap > 0 ? static_cast<uint32_t>(cap) : 0u);
+    display_.limiter.set_fps(capped && cap > 0 ? static_cast<uint32_t>(cap) : 0u);
 }
 
 // A new swap mode takes effect on a swapchain recreate (same size).
@@ -41,14 +41,14 @@ void App::set_present_mode(rhi::PresentMode m) {
 
 void App::apply_display(const DisplayMode& m, std::wstring_view preferred_device) {
     std::string line;
-    apply_display_mode(win_.native_handle(), m, &line, window_mode_, preferred_device);
-    applied_mode_ = m;
+    apply_display_mode(win_.native_handle(), m, &line, display_.window_mode, preferred_device);
+    display_.applied_mode = m;
     std::printf("video: %s\n", line.c_str());
     sync_exclusive_fullscreen();
 }
 
 void App::sync_exclusive_fullscreen() {
-    const bool want = window_mode_ == ui::WindowMode::Fullscreen;
+    const bool want = display_.window_mode == ui::WindowMode::Fullscreen;
     sc_.set_exclusive_fullscreen(want);
     if (want == sc_.exclusive() || win_.minimized()) return;  // a minimized window gets it on its restore's recreate
     gpu_.ring.wait_idle();
@@ -65,16 +65,16 @@ void App::on_focus_lost() {
 
 void App::on_activation_changed() {
     if (!win_.app_active()) on_focus_lost();
-    if (window_mode_ != ui::WindowMode::Fullscreen || !live_input()) return;
+    if (display_.window_mode != ui::WindowMode::Fullscreen || !live_input()) return;
     if (!win_.app_active()) {
-        fullscreen_restore_device_ = display_device_name(win_.native_handle());
+        display_.restore_device = display_device_name(win_.native_handle());
         minimize_window(win_.native_handle());
         restore_display_mode();
         std::printf("video: full screen left (another application is active)\n");
-    } else if (applied_mode_.width && applied_mode_.height) {
+    } else if (display_.applied_mode.width && display_.applied_mode.height) {
         restore_window(win_.native_handle());
-        apply_display(applied_mode_, fullscreen_restore_device_);
-        fullscreen_restore_device_.clear();
+        apply_display(display_.applied_mode, display_.restore_device);
+        display_.restore_device.clear();
         update_display_rate(true);
     }
 }
@@ -246,7 +246,7 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
                         open_main_menu();
                     }
                 } else if (a.tag == "load_different_data") {  // Load anyway (button 0) / Cancel
-                    const std::string path = std::exchange(pending_different_data_, std::string());
+                    const std::string path = std::exchange(menu_.saves.different_data, std::string());
                     if (a.button == 0 && !path.empty() && load_save_file(path, nullptr, true))
                         screen_line(port_text(U"Loaded with different data: continuing it is not supported"), ui::Rgba8{255, 200, 64, 255});
                 } else if (a.tag == "battle_choice") {  // [port] a scripted message-box prompt: button 1 = Auto-Resolve
@@ -255,7 +255,7 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
                     if (a.button == 0 && session_) {
                         // Retry loads [AutoSave] (0x55b60); without one (no battle began yet) it restarts the session
                         const SessionSpec spec = session_->spec();
-                        if (!saves_dir_.empty() && save_exists(saves_dir_, kAutoSaveName) && load_saved_game(kAutoSaveName)) break;
+                        if (!menu_.saves.directory.empty() && save_exists(menu_.saves.directory, kAutoSaveName) && load_saved_game(kAutoSaveName)) break;
                         if (!start_session(spec)) open_main_menu();
                     } else {
                         end_session();
@@ -285,7 +285,7 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
             // P4 host: the answer goes through the command stream; its result comes at the command phase
             // (GameSession::port_event). The story summary's Abandon is permanently disabled (P4_SIM_SYSTEMS §9.1).
             case K::AutoResolve:  // the retreat dialog's Autoresolve (tactical)
-                if (session_ && session_->auto_resolve_battle()) ++tactical_auto_resolves_;
+                if (session_) (void)session_->auto_resolve_battle();
                 std::printf("battle: auto-resolve requested\n");
                 break;
             default: break;  // retreat (its command was sent), planet info / story / holocron closes: nothing to do
@@ -419,7 +419,7 @@ void App::show_auto_resolve_end(const galactic::ConflictLogEntry& e) {
     }
     audio_.battle_end(info.victory, winner);
     session_ui_.transition.summary(info_ui_.screens.show_battle_end(info), true);
-    if (session_ui_.transition.end_open()) ++auto_results_;
+    if (session_ui_.transition.end_open()) ++totals_.auto_results;
     const bool attacker = e.attacker == me;
     std::printf("auto-resolve end: %s at %s, time 00:00:00, salvage %lld, units lost yours %u ($%lld) / enemy %u ($%lld), "
                 "efficiency %d%% / %d%%, heroes lost %zu / %zu (sim combatants yours %u / enemy %u)\n",
@@ -462,7 +462,6 @@ std::u32string App::faction_label(int32_t player) const {
 void App::screen_line(std::u32string text, ui::Rgba8 color) {
     if (text.empty()) return;
     std::printf("screen text: %s\n", utf8_of(text).c_str());
-    ++screen_line_count_;
     session_ui_.screen_lines.push_back({std::move(text), color, now_s_});
     if (session_ui_.screen_lines.size() > 8) session_ui_.screen_lines.erase(session_ui_.screen_lines.begin());
 }
@@ -506,13 +505,13 @@ void App::save_game_as(const std::string& typed) {
     // [port-text: the detail lines go through port_text inside save_message]
     if (!session_ || demo_session()) return save_message(port_text(kCannotSave), "no game is running");
     // [port-text: the detail lines go through port_text inside save_message]
-    if (saves_dir_.empty()) return save_message(txt("TEXT_SAVE_FAILED", kSaveFailed), "no saved games folder");
+    if (menu_.saves.directory.empty()) return save_message(txt("TEXT_SAVE_FAILED", kSaveFailed), "no saved games folder");
     std::string path, err;
-    if (!save_game(*session_, saves_dir_, typed, session_title(), unix_now(), &path, &err)) {
+    if (!save_game(*session_, menu_.saves.directory, typed, session_title(), unix_now(), &path, &err)) {
         const bool refused = !session_->check_save().empty();  // cached: no second save
         save_message(refused ? port_text(kCannotSave) : txt("TEXT_SAVE_FAILED", kSaveFailed), err);
     } else {
-        ++saves_written_;
+        ++menu_.saves.written;
         std::printf("saves: saved %s at tick %" PRIu64 "\n", path.c_str(), session_->host().frame());
         screen_line(txt("TEXT_SAVED_OK", U"Game Saved"), ui::Rgba8{255, 255, 255, 255});
     }
@@ -521,7 +520,7 @@ void App::save_game_as(const std::string& typed) {
 
 // Load from the main menu or the in-game menu: the save is rebuilt and loaded into a new session first; only when that
 // worked does it replace the running session (a failed load leaves the current game / menu as it was).
-bool App::load_saved_game(const std::string& name) { return load_save_file(save_path(saves_dir_, name)); }
+bool App::load_saved_game(const std::string& name) { return load_save_file(save_path(menu_.saves.directory, name)); }
 
 bool App::load_save_file(const std::string& path, const commands::CommandRecording* replay, bool allow_different_data) {
     std::string err;
@@ -532,7 +531,7 @@ bool App::load_save_file(const std::string& path, const commands::CommandRecordi
         // mcx3 t05 (D3): the save is this game's but its data (a mod's version) differs: offer Load anyway, and say that
         // continuing an outdated save on a newer mod version is not supported.
         std::printf("saves: %s: data differs: %s\n", path.c_str(), err.c_str());
-        pending_different_data_ = path;
+        menu_.saves.different_data = path;
         ui::MessageBoxSpec m;
         m.tag = "load_different_data";
         m.caption = port_text(U"This save was made with other mod data");
@@ -563,7 +562,7 @@ bool App::load_save_file(const std::string& path, const commands::CommandRecordi
 
 void App::delete_saved_game(const std::string& name) {
     std::string err;
-    if (!delete_save(saves_dir_, name, &err)) save_message(port_text(U"The saved game could not be deleted"), err);
+    if (!delete_save(menu_.saves.directory, name, &err)) save_message(port_text(U"The saved game could not be deleted"), err);
     else std::printf("saves: deleted %s\n", name.c_str());
     ui_.front.refresh_saves();
 }
@@ -612,7 +611,7 @@ void App::answer_battle_prompt(bool auto_resolve) {
     // #1250: the camera dollies to the planet first (the sim held), then the load screen (QA t11) opens
     if (sent && !ar && head) session_ui_.transition.fight(*this, *this, head->planet, head->kind == galactic::ConflictKind::Space);
     if (sent && ar && g && head) {
-        ++auto_resolves_;
+        ++totals_.auto_resolves;
         session_ui_.transition.auto_started(head->planet);
         for (const int32_t side : {head->attacker, head->defender})
             for (const objects::ObjectHandle m : conflict_units(*g, *head, side)) session_ui_.transition.auto_units.push_back({side, g->store().type(m), m});
@@ -652,8 +651,7 @@ void App::open_battle_prompt(const galactic::GalacticSim& g, const galactic::Con
     // #999: SFXEvent_Land_Invasion_Commencing plays at the Land_Invade itself (galactic_announcement LandInvade), not here.
     if (!rule.auto_now) audio_.battle_pending(session_ui_.transition.prompt.land);  // "always" answers at once: no pending SFX for a prompt that never shows
     session_ui_.transition.open_prompt();  // the banner (GalacticHudFrame::battle) until Begin / Auto-Resolve
-    ++choices_;
-    if (session_ui_.transition.prompt.story_pending) ++prompts_story_;
+    ++totals_.choices;
     if (rule.timeout_s > 0.0f) {
         session_ui_.transition.prompt.vote_deadline = now_s_ + static_cast<double>(rule.timeout_s);
         session_ui_.transition.prompt.vote_auto = rule.timeout_auto;
@@ -680,9 +678,7 @@ void App::open_linked_banner(const galactic::GalacticSim& g, const sim::Campaign
                                                         : txt("TEXT_TACTICAL_SPACE_BATTLE_IS_PENDING", U": SPACE BATTLE IMMINENT!"));
     audio_.battle_pending(session_ui_.transition.prompt.land);
     session_ui_.transition.open_prompt();
-    ++choices_;
-    ++prompts_story_;
-    ++linked_banners_;
+    ++totals_.choices;
     std::printf("battle prompt: %s (%s, story link, begin only, map %s)\n", utf8_of(session_ui_.transition.prompt.title).c_str(), session_ui_.transition.prompt.land ? "land" : "space",
                 r.map.c_str());
 }
@@ -699,7 +695,7 @@ void App::add_holocron_chapter(const StoryDialogMeta& meta, size_t lines) {
     ch.chapter = meta.chapter;
     ch.id = meta.holocron_id;
     session_ui_.holocron_chapters.push_back(std::move(ch));
-    ++holocron_updates_;
+    ++totals_.holocron_updates;
     session_ui_.summary_entry = 0;  // the summary opens at the first (newest) row
     std::printf("holocron: chapter %d of %s added (%zu lines), tag %s%s%s\n", meta.chapter, meta.dialog.c_str(), lines, meta.tag.c_str(),
                 meta.popup ? ", popup" : "", meta.sfx ? ", sfx" : "");
@@ -836,7 +832,7 @@ void App::galactic_screens() {
                 if (c.at > 0.0) continue;
                 if (c.kind == ui::StoryDialogCue::Kind::Speech) audio_.speech(c.event);
                 else audio_.ui(c.event);
-                ++story_cues_;
+                ++totals_.story_cues;
             }
             continue;
         }
@@ -844,7 +840,7 @@ void App::galactic_screens() {
         // after the movie, filled with the movie's frames (StoryDialogInfo::image = that name).
         if (!movies.empty() && i.image.empty()) i.image = movies.front().name;
         if (info_ui_.dialogs.show_story(i)) {
-            ++story_dialogs_;
+            ++totals_.story_dialogs;
             offer = true;
         }
     }
@@ -852,11 +848,10 @@ void App::galactic_screens() {
         if (!offer) break;  // [port] holocron chapters play no movie of their own; MULTIMEDIA rewards drive Movie_galactic
         std::string err;
         if (open_advisor_movie(m.name, m.loop, &err)) {
-            light_loop_ = false;  // the talking head took the advisor slot
-            story_movie_ = true;
-            story_page_ = ui_.pages.page(m.name);
+            const int32_t page = ui_.pages.page(m.name);
+            advisor_.begin_story(page);
             // Marked loaded at once (the movie's size) so the page loader never looks for a texture of that name.
-            if (story_page_ >= 0) ui_.pages.set_loaded(static_cast<uint16_t>(story_page_), advisor_movie_.width(), advisor_movie_.height());
+            if (page >= 0) ui_.pages.set_loaded(static_cast<uint16_t>(page), advisor_movie_.width(), advisor_movie_.height());
         } else {
             std::fprintf(stderr, "story movie %s: %s\n", m.name.c_str(), err.c_str());
         }
@@ -868,13 +863,12 @@ void App::galactic_screens() {
     for (const ui::StoryDialogCue& c : cues) {
         if (c.kind == ui::StoryDialogCue::Kind::Speech) audio_.speech(c.event);
         else audio_.ui(c.event);
-        ++story_cues_;
+        ++totals_.story_cues;
     }
-    if (story_movie_ && !ui_.gui.find(ui::dlg::kStory)) {  // the talking head ends with its dialog
+    if (advisor_.story_playing() && !ui_.gui.find(ui::dlg::kStory)) {  // the talking head ends with its dialog
         advisor_movie_.stop(audio_);
         gpu_.hud.clear_image_page(kAdvisorPage);
-        story_movie_ = false;
-        story_page_ = -1;
+        advisor_.end_story();
     }
     if (session_ui_.story_summary_open && !ui_.gui.find(ui::dlg::kStorySummary)) session_ui_.story_summary_open = false;  // closed by Esc
     // [port: Gabriel, 2026-11-13; #1528] a new campaign opens the mission holocron at its first chapter, once no story
@@ -1150,7 +1144,7 @@ void App::fill_cursor_hover(ui::CursorContext& c) {
 void App::update_cursor(ui::HudDrawList& dl) {
     // ui ask 1: one cursor - the OS arrow is hidden over the window while the game draws its own.
     const bool locked_orbit = win_.cursor_locked() ||
-                              (!paused_ && !ui_.gui.has_focus() && screen() == Screen::Battle && bview_.active() &&
+                              (!menu_.paused && !ui_.gui.has_focus() && screen() == Screen::Battle && bview_.active() &&
                                bview_.camera().wants_cursor_lock());
     if (cinematic_hides_cursor() || locked_orbit) {  // cinematic mode or Tactical 360 orbit/roll lock hides both cursors
         set_os_cursor_hidden(true);

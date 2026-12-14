@@ -27,6 +27,17 @@
 
 namespace alamo::game {
 
+// The smoke report covers the entire run, across session and battle resets.
+struct RunTotals {
+    GalacticHudTotals galactic;
+    TacticalHudTotals tactical;
+    uint64_t battles = 0;
+    uint64_t gui_calls_applied = 0, refused = 0, fast_toggles = 0;
+    uint64_t choices = 0, auto_resolves = 0, auto_results = 0, retry_boxes = 0;
+    uint64_t story_dialogs = 0, holocron_updates = 0, story_cues = 0, story_ui_sent = 0;
+    uint64_t reward_movies = 0, reward_speeches = 0;
+};
+
 struct StoryScriptLoads {
     std::vector<size_t> cursor;    // per galactic plot set
     const void* tactical = nullptr;  // the tactical plot set the cursor below belongs to

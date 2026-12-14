@@ -1,5 +1,6 @@
 // alamo_game App: special systems, sim stepping, command routing, HUD / galactic / battle / menu input (split from game_main.cpp).
 #include "game_app.hpp"
+#include "app_mods.hpp"
 #include "options_pages.hpp"  // the game setup pages
 #include "alamo/data/values.hpp"  // data::trim
 #include "alamo/galactic/leader_planet.hpp"
@@ -24,7 +25,7 @@ uint32_t App::panel_kind() const {
 // Ground_Activated ability uses it (0x398670 [M]). False when refused.
 bool App::activate_special_fleet(uint32_t fleet_id, uint32_t planet_id) {
     if (!session_ || !session_->activate_special(fleet_id, planet_id)) return false;
-    ++galactic_totals_.activations;
+    ++totals_.galactic.activations;
     return true;
 }
 
@@ -33,7 +34,7 @@ void App::post_tick() {
     audio_.on_events(session_->presentation_events(), data_.types, local_player());  // this tick's events
     if (session_->take_reveal_sfx()) {  // GRC 1.3: a planet was revealed by the galactic pre-step (frame > 0)
         audio_.planet_revealed();  // Audio.xml's SFXEvent_Planet_Revealed value (FoC GUI_Planet_Mouse_Over)
-        ++galactic_totals_.reveal_sfx;
+        ++totals_.galactic.reveal_sfx;
     }
     special_feedback();  // P4 host
     announcer_feedback();  // ui4 t08
@@ -97,13 +98,13 @@ void App::post_tick() {
                 // mcx4 t14 (legacy docs/re/AUDIO.md §9.7 step 5, 0x2fc7a0): with the line queued, the local faction's
                 // Tactical_Intro_Command_Bar_Movie_Name plays on the command bar's advisor slot. [port] looped until the
                 // line ends (retail times it from the speech event, [M]); a story movie on the slot keeps it.
-                if (!intro.empty() && !story_movie_)
+                if (!intro.empty() && !advisor_.story_playing())
                     for (const data::GameObjectRecord* rec : data_.db.find_game_objects(local_faction()))
                         if (rec->type == "Faction") {
                             const std::string name(data::trim(rec->element.child_text("Tactical_Intro_Command_Bar_Movie_Name")));
                             std::string err;
                             if (!name.empty() && open_advisor_movie(name, true, &err)) {
-                                light_loop_ = false;
+                                advisor_.light_loop = false;
                                 session_ui_.battle.intro_movie_line = intro;
                             } else if (!name.empty()) {
                                 std::fprintf(stderr, "intro movie %s: %s\n", name.c_str(), err.c_str());
@@ -152,7 +153,7 @@ game::SimGateInput App::sim_gate_input() const {
     in.session = session_ != nullptr;
     in.probe_hold = script_.control.hold_sim;
     in.script_hold = script_.control.script_hold;
-    in.paused = paused_;
+    in.paused = menu_.paused;
     in.battle_end_open = session_ui_.transition.end_open();
     in.story_summary_open = session_ui_.story_summary_open;
     // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q6): a Pause_Game_While_Playing movie holds the game mode while it plays.
@@ -236,7 +237,7 @@ commands::SubmitResult App::submit(commands::EventData ev, bool voice) {
     const commands::SubmitResult r = session_->submit(std::move(ev));
     if (!r.ok()) {
         std::fprintf(stderr, "submit %s refused: %s%s\n", name.c_str(), std::string(commands::reject_reason_name(r.status)).c_str(), detail.c_str());
-        ++refused_;
+        ++totals_.refused;
     }
     if (std::getenv("ALAMO_GAME_TRACE")) std::printf("trace: submit %s at tick %" PRIu64 "\n", name.c_str(), session_->host().frame());
     session_ui_.last_submit_frame = session_->host().frame() + 1;
@@ -258,7 +259,7 @@ void App::route_commands(std::vector<commands::EventData>& cmds, std::span<const
         if (screen() == Screen::Galactic && session_ &&
             (e.type() == commands::EventType::MoveToObject || e.type() == commands::EventType::MoveObjectToObject) &&
             !session_->move_target_revealed(e.u("target"))) {
-            ++galactic_totals_.hidden_moves_dropped;
+            ++totals_.galactic.hidden_moves_dropped;
             continue;
         }
         // STY1 t03 (legacy docs/re/STY1_GENERIC_AUTOSAVE.md §1.2): the local player's HUD retreat press / fleet merge / land-to-space drop
@@ -308,7 +309,6 @@ void App::toggle_pause() {
     if (!session_) return;
     const bool want = !session_->pause_requested();
     if (session_->set_paused(want)) {
-        ++pause_toggles_;
         controls_.hotkeys.set_paused(want);
         std::printf("pause: %s at tick %" PRIu64 "\n", want ? "requested" : "resumed", session_->host().frame());
     }
@@ -384,7 +384,7 @@ void App::host_request(const game::host_req::BeginTargeting& r) {  // the target
 }
 void App::host_request(const game::host_req::BuildRefused&) {  // a greyed galactic build pad: GUI negative feedback, no command
     audio_.negative_feedback();
-    ++galactic_totals_.build_refusals;
+    ++totals_.galactic.build_refusals;
 }
 void App::host_request(const game::host_req::OpenFleetGroupRename& r) { session_ui_.panels.rename.open_fleet_group(r.group, r.name); }
 void App::host_request(const game::host_req::SelectWing& r) { select_wing(r.wing, r.add, r.centre_only); }
@@ -392,8 +392,8 @@ void App::host_request(const game::host_req::ToggleFleetCohesion&) { toggle_flee
 void App::toggle_fleet_cohesion() {
     if (!session_ || !bview_.space()) return;
     session_->toggle_fleet_cohesion();
-    if (options_.camera.fleet_cohesion == session_->fleet_cohesion()) return;
-    options_.camera.fleet_cohesion = session_->fleet_cohesion();
+    if (menu_.options.camera.fleet_cohesion == session_->fleet_cohesion()) return;
+    menu_.options.camera.fleet_cohesion = session_->fleet_cohesion();
     save_game_options();
 }
 void App::host_request(const game::host_req::ZoomPlanet&) {
@@ -420,7 +420,7 @@ void App::host_request(const game::host_req::ClosePanel& r) {
 }
 void App::host_request(const game::host_req::OpenPauseMenu&) {  // the HUD's options button: the in-game menu pauses the sim
     if (session_ && !ui_.front.pause_menu_open()) {
-        paused_ = true;
+        menu_.paused = true;
         ui_.front.show_pause_menu();
     }
 }
@@ -458,7 +458,7 @@ void App::host_request(const game::host_req::RadarClickDone&) {  // #1048 (see h
 void App::host_request(const game::host_req::OpenStorySummary&) { open_story_summary(); }
 void App::host_request(const game::host_req::ToggleFastForward&) {
     session_->set_fast_forward(!session_->fast_forward());
-    ++fast_toggles_;
+    ++totals_.fast_toggles;
 }
 void App::host_request(const game::host_req::ActivateSpecialFleet& r) { activate_special_fleet(r.fleet, r.planet); }
 // P4 host: the panels' answers (SpecialAbility kinds 2 / 4 / 5 / 6 / 7 through the command stream); the preview panel of
@@ -837,7 +837,7 @@ void App::battle_input() {
     auto& voice = result.voice;
     const auto& pick_result = result.pick;
     take_targeting(pick_result);
-    if (pick_result.dropped) ++hud_totals_.reinforce_drops;
+    if (pick_result.dropped) ++totals_.tactical.reinforce_drops;
     if (pick_result.beacon) {
         observers.radar_events.add(radar_.settings, "Default_Beacon_Placement", pick_result.beacon->x, pick_result.beacon->y);
         hud.placed_beacon(now_s_);
@@ -851,14 +851,14 @@ void App::battle_input() {
                       preview ? session_ui_.orders.move_aim(controls_.world, ctx) : std::nullopt);
     for (const auto& ack : result.acks) move_ack(ack);
     if (result.repair) {
-        ++hud_totals_.reticle_orders;
+        ++totals_.tactical.reticle_orders;
         // mcx4 t13 (MCX4_T13_RE_ANSWERS, cursor action 0x41f70 [H]): play the local faction's line once.
         audio_.faction_sfx("SFXEvent_HUD_Repairing");  // ledger: consumes Faction.SFXEvent_HUD_Repairing
     }
     if (result.reticle) {
         const auto& ref = *result.reticle;
         observers.flash(ref.ship, ref.index, now_s_);
-        ++hud_totals_.reticle_orders;
+        ++totals_.tactical.reticle_orders;
     }
     ui_.debug_hud_hit(true, controls_.world.mouse_x(), controls_.world.mouse_y());
     std::vector<ui::HotkeyEvent> hk;
@@ -921,7 +921,7 @@ void App::battle_input() {
     const game::BattleHudFrame hud_frame{
         controls_.world, controls_.routed, ui_.hotkeys, hk, now_s_,
         [&] { tactical_hotkeys(hk, cmds, acts); },
-        [this] { return !paused_ && !story_keys_swallowed(); },
+        [this] { return !menu_.paused && !story_keys_swallowed(); },
         [this](const game::WingHotkeyTrigger& trigger) { select_wing(trigger.wing, trigger.add, trigger.centre_only); },
         [this](uint16_t slot) {
             if (slot == ui::hk::kSuperWeapon) {  // 0x63f00 case 0x16
@@ -1038,13 +1038,13 @@ void App::tsw_press() {
 }
 
 void App::move_ack(const ui::MoveAck& a) {
-    ++hud_totals_.move_acks;
-    if (a.kill_nearest_move_ack() && bview_.kill_nearest_move_ack(a.point)) ++hud_totals_.move_ack_kills;
+    ++totals_.tactical.move_acks;
+    if (a.kill_nearest_move_ack() && bview_.kill_nearest_move_ack(a.point)) ++totals_.tactical.move_ack_kills;
     const auto& config = ui_.tactical_config;
     const ui::AckEffect fx = a.effect();
     if (bview_.spawn_move_ack(config.ack_fx[static_cast<size_t>(fx)], a.point, a.space ? config.ack_scale_space : config.ack_scale_land,
                               fx == ui::AckEffect::Move))
-        ++hud_totals_.move_acks_drawn;
+        ++totals_.tactical.move_acks_drawn;
     if (a.remove_click_radar()) {
         const std::string& click = config.ack_radar[static_cast<size_t>(ui::AckRadar::Click)];
         std::vector<uint32_t> gone;
@@ -1058,16 +1058,16 @@ void App::move_ack(const ui::MoveAck& a) {
 
 ui::CameraTuning App::option_tuning(ui::CameraTuning t) const {
     if (!live_input()) return t;  // smoke / replay runs: the defaults (machine and profile independent)
-    t.mode = options_.camera.tactical_camera_mode;
-    t.chord_orbit = options_.camera.chord_orbit;
-    t.scroll_speed_option = ui::scroll_speed_option_from_slider(options_.gameplay.scroll_speed);  // IDC_SCROLL_SPEED_SLIDER
+    t.mode = menu_.options.camera.tactical_camera_mode;
+    t.chord_orbit = menu_.options.camera.chord_orbit;
+    t.scroll_speed_option = ui::scroll_speed_option_from_slider(menu_.options.gameplay.scroll_speed);  // IDC_SCROLL_SPEED_SLIDER
     t.windowed = windowed();  // Options > Video > Windowed (edge scrolling, P1_CAMERA_INPUT)
-    t.absolute_scrolling = options_.gameplay.absolute_scroll;
-    t.right_button_scroll = options_.gameplay.right_button_scroll;
+    t.absolute_scrolling = menu_.options.gameplay.absolute_scroll;
+    t.right_button_scroll = menu_.options.gameplay.right_button_scroll;
     // Under Current Controls retail Gameplay Options owns Both Mouse Buttons Rotate; under Tactical 360 Camera and Controls
     // owns LMB + RMB chord orbit cleanly so the two dialogs never conflict.
-    t.both_buttons_rotate = t.mode == ui::TacticalCameraMode::Tactical360 ? false : options_.gameplay.both_buttons_rotate;
-    t.alternate_mouse = options_.gameplay.alternate_mouse;  // #469: the camera half of IDC_ALTERNATE_MOUSE_CONTROLS
+    t.both_buttons_rotate = t.mode == ui::TacticalCameraMode::Tactical360 ? false : menu_.options.gameplay.both_buttons_rotate;
+    t.alternate_mouse = menu_.options.gameplay.alternate_mouse;  // #469: the camera half of IDC_ALTERNATE_MOUSE_CONTROLS
     return ui::mode_tuning(t);  // #1185: Classic Retail clamps the rotation
 }
 
@@ -1076,19 +1076,18 @@ void App::apply_camera_tuning() {
     if (bview_.active()) bview_.camera().set_tuning(option_tuning(bview_.camera().tuning()));
 }
 void App::apply_tooltip_config() {
-    info_ui_.config.delay_tooltips = options_.gameplay.delay_tooltips;  // IDC_DELAY_TOOLTIPS -> Long_Encyclopedia_Delay
+    info_ui_.config.delay_tooltips = menu_.options.gameplay.delay_tooltips;  // IDC_DELAY_TOOLTIPS -> Long_Encyclopedia_Delay
     session_ui_.set_tooltip_config(info_ui_.config);
     // The same GameConstants delays (Tooltip_Delay, ...) for the component tooltips of both HUDs and the shell panels.
     ui_.galactic_hud.set_tooltip_config(info_ui_.config);
     ui_.tactical_hud.set_tooltip_config(info_ui_.config);
 }
 void App::run_pending_menu_action() {
-    if (!pending_menu_) return;
-    const ui::MenuAction a = *std::exchange(pending_menu_, std::nullopt);
-    if (a.kind == ui::MenuAction::Kind::LoadGame && !info_ui_.screens.message_dialog().empty()) info_ui_.screens.close(info_ui_.screens.message_dialog());
-    pending_menu_now_ = true;
-    handle_menu_actions({a});
-    pending_menu_now_ = false;
+    menu_.run_pending([this](const ui::MenuAction& action) {
+        if (action.kind == ui::MenuAction::Kind::LoadGame && !info_ui_.screens.message_dialog().empty())
+            info_ui_.screens.close(info_ui_.screens.message_dialog());
+        handle_menu_actions({action});
+    });
 }
 
 void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
@@ -1099,10 +1098,7 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
             case K::ShowCredits: show_credits(); break;  // ui1 t03
             case K::StartTutorial:  // a tutorial is a campaign of the tutorial set (CampaignSetInfo), started the same way
             case K::StartCampaign: {
-                if (!pending_menu_now_) {  // #318 t03: the campaign dialog's progress bar shows for a frame first
-                    pending_menu_ = a;
-                    break;
-                }
+                if (menu_.defer(a)) break;  // show the progress bar for a frame first
                 SessionChoice c;  // built by make_session_spec (human conflicts ask Fight / Auto-resolve / Retreat)
                 c.kind = GameKind::Campaign;
                 c.campaign = a.campaign;
@@ -1129,8 +1125,8 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
                 for (const int32_t col : a.colors) c.skirmish.colors.push_back(static_cast<uint8_t>(std::clamp(col, 0, 8)));
                 // modc t47 (SKIRMISH_SETUP §2.8): the local slot's faction and colour open the next staging dialog (kept in
                 // the options profile; retail's profile keeps both when the player changes them).
-                if (!a.factions.empty() && !a.factions[0].empty()) options_.skirmish.faction = a.factions[0];
-                if (!a.colors.empty()) options_.skirmish.colour = std::clamp(a.colors[0], 0, 8);
+                if (!a.factions.empty() && !a.factions[0].empty()) menu_.options.skirmish.faction = a.factions[0];
+                if (!a.colors.empty()) menu_.options.skirmish.colour = std::clamp(a.colors[0], 0, 8);
                 save_game_options();
                 // the opened slots 2.. (ui1 t07 staging rows, up to the map's 8 starts) are AI players with their
                 // own faction ("" = the data's default AI faction), team and difficulty.
@@ -1146,29 +1142,29 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
                 break;
             }
             case K::ApplyCamera:  // [port: Gabriel] FOV settings + queue modifier
-                options_.accept_camera(a.camera);
+                menu_.options.accept_camera(a.camera);
                 controls_.router.reset();
                 apply_camera_page();
                 save_game_options();  // ui1 t02
                 break;
             case K::KeybindingsChanged:  // the keyboard dialogs edited ui_.hotkeys; bindings follow, kept between runs
-                sync_control_bindings(ui_.hotkeys, options_.camera, ui_.bindings);
+                sync_control_bindings(ui_.hotkeys, menu_.options.camera, ui_.bindings);
                 save_game_options();
                 break;
             case K::ApplyGameplay: {  // HUD_GAPS §2.2: IDC_DELAY_TOOLTIPS -> Long_Encyclopedia_Delay
-                const bool difficulty_changed = options_.accept_gameplay(a.gameplay);
+                const bool difficulty_changed = menu_.options.accept_gameplay(a.gameplay);
                 // skm2 t01 (SKIRMISH_SETUP 1.1): the Accept sets every AI player's difficulty in the running game (a command;
                 // retail 0xa0f30 -> 0x28d760 on every Accept). [port] only when the radio changed: the dialog fills it from the
                 // saved preference, not from the game's difficulty (the retail fill 0x9f320 is not read), so an Accept that
                 // leaves it alone must not reset per-slot or campaign difficulties.
-                if (session_ && live_input() && difficulty_changed) (void)session_->set_ai_difficulty(options_.gameplay.difficulty);
+                if (session_ && live_input() && difficulty_changed) (void)session_->set_ai_difficulty(menu_.options.gameplay.difficulty);
                 apply_gameplay_page();
                 save_game_options();
                 break;
             }
             case K::SaveGame: save_game_as(a.save); break;          // N1 / t09
             case K::LoadGame:
-                if (!pending_menu_now_) {
+                if (menu_.defer(a)) {
                     // #318 t03 (0x1400bc270 [H]): IDD_DIALOG_BOX_SMALL with TEXT_SAVELOAD_LOADING_MSG and no buttons, then
                     // the load on the next update; a galactic save shows nothing else, a battle save its load screen.
                     ui::MessageBoxSpec m;
@@ -1176,88 +1172,93 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
                     m.small = true;
                     m.caption = txt("TEXT_SAVELOAD_LOADING_MSG", U"Loading...");
                     info_ui_.screens.show_message(m);
-                    pending_menu_ = a;
                     break;
                 }
                 load_saved_game(a.save);
                 break;
             case K::DeleteSave: delete_saved_game(a.save); break;
-            case K::ResumeGame: paused_ = false; break;
+            case K::ResumeGame: menu_.paused = false; break;
             case K::QuitToMainMenu:
-                paused_ = false;
+                menu_.paused = false;
                 end_session();
                 flow_.on(ScreenEvent::MainMenu);
                 open_main_menu();
                 break;
             case K::ExitGame: flow_.on(ScreenEvent::Quit); break;
-            case K::CheckMod: check_mod(a.mod); break;    // modc t08
-            case K::LaunchMod: launch_mod(a.mod); break;
+            case K::CheckMod: mods_.check(a.mod); break;    // modc t08
+            case K::LaunchMod: {
+                std::string error;
+                if (launch_mod(mods_, a.mod, opt_.argv, error)) {
+                    flow_.on(ScreenEvent::Quit);
+                } else if (!error.empty()) {
+                    control().notes.push_back("mod launch failed: " + error);
+                    ui_.front.set_mod_report(a.mod, {ui::utf8_to_utf32("Launch failed: " + error)});
+                }
+                break;
+            }
             case K::RunBenchmark: run_bench_menu(a.bench); break;  // #160
             case K::PreviewAudio: audio_.set_volumes(a.audio.master, a.audio.sfx, a.audio.speech, a.audio.music); break;
             case K::TestAudioSfx: audio_.options_sfx_test(); break;  // #62 t01: a released SFX volume slider
             case K::TestAudioSpeech: audio_.options_speech_test(); break;  // #62 t01: a released dialog volume slider
             case K::StopAudioTest: audio_.options_test_stop(); break;      // #62 t01: the audio dialog closed
             case K::TutorialSuggested:  // #452 (0xe9920 [H]): the profile's TutorialsPlayed becomes "-1", saved now
-                options_.tutorials_played = "-1";
+                menu_.options.tutorials_played = "-1";
                 save_game_options();
                 break;
             case K::ApplyAudio:  // the dialog opens with these and they are kept between runs
-                options_.audio = a.audio;
+                menu_.options.audio = a.audio;
                 apply_audio_page();
                 save_game_options();
                 break;
             case K::ApplyVideo: {  // the chosen resolution resizes the window (the resize path recreates swapchain + targets)
-                ++video_applies_;
-                const bool window_changed = a.video.window_mode != window_mode_;  // UI5 t01
-                window_mode_ = a.video.window_mode;
-                vsync_mode_ = a.video.vsync_mode;
+                const bool window_changed = a.video.window_mode != display_.window_mode;  // UI5 t01
+                display_.window_mode = a.video.window_mode;
+                display_.vsync_mode = a.video.vsync_mode;
                 set_present_mode(!a.video.vsync ? rhi::PresentMode::Immediate
-                                 : vsync_mode_ == ui::VsyncMode::Mailbox ? rhi::PresentMode::Mailbox : rhi::PresentMode::Fifo);
+                                 : display_.vsync_mode == ui::VsyncMode::Mailbox ? rhi::PresentMode::Mailbox : rhi::PresentMode::Fifo);
                 opt_.frame_cap = a.video.frame_cap;
-                if (a.video.resolution >= 0 && static_cast<size_t>(a.video.resolution) < display_modes_.size()) {
+                if (a.video.resolution >= 0 && static_cast<size_t>(a.video.resolution) < display_.modes.size()) {
                     // The list item is a full mode: the window size and the monitor's refresh rate (game_display.hpp).
-                    const DisplayMode m = display_modes_[static_cast<size_t>(a.video.resolution)];
-                    if (window_changed || m.width != win_.width() || m.height != win_.height() || (m.hz && m.hz != refresh_hz_))
+                    const DisplayMode m = display_.modes[static_cast<size_t>(a.video.resolution)];
+                    if (window_changed || m.width != win_.width() || m.height != win_.height() || (m.hz && m.hz != display_.refresh_hz))
                         apply_display(m);
                 } else if (window_changed) {
-                    apply_display(DisplayMode{win_.width(), win_.height(), refresh_hz_});
+                    apply_display(DisplayMode{win_.width(), win_.height(), display_.refresh_hz});
                 }
                 if (window_changed) apply_camera_tuning();
-                if (const int32_t s = std::clamp(a.video.ui_scale, ui::kUiScaleMin, ui::kUiScaleMax); live_input() && s != ui_scale_) {
-                    ui_scale_ = s;  // [port: Gabriel] UI Scale: the canvas is rebuilt now (the window size may not change)
+                if (const int32_t s = std::clamp(a.video.ui_scale, ui::kUiScaleMin, ui::kUiScaleMax); live_input() && s != display_.ui_scale) {
+                    display_.ui_scale = s;  // [port: Gabriel] UI Scale: the canvas is rebuilt now (the window size may not change)
                     resize_ui();
-                    std::printf("video: UI scale %d %%\n", ui_scale_);
+                    std::printf("video: UI scale %d %%\n", display_.ui_scale);
                 }
-                if (live_input() && a.video.widescreen != widescreen_) {  // [port: Gabriel 2026-12-08] stretched 4:3 frame or the window's shape
-                    widescreen_ = a.video.widescreen;
+                if (live_input() && a.video.widescreen != display_.widescreen) {  // [port: Gabriel 2026-12-08] stretched 4:3 frame or the window's shape
+                    display_.widescreen = a.video.widescreen;
                     rebuild_targets();
-                    std::printf("video: %s\n", widescreen_ ? "widescreen (the window's shape)" : "4:3 frame stretched to the window");
+                    std::printf("video: %s\n", display_.widescreen ? "widescreen (the window's shape)" : "4:3 frame stretched to the window");
                 }
                 update_display_rate(true);
                 // t12: tried now, stored on the Yes answer of "keep these settings?" (or as the old mode on No / timeout).
-                if (update_video_profile(video_profile_, a.video, display_modes_)) {
+                if (update_video_profile(display_.profile, a.video, display_.modes)) {
                     // t11 [M]: a quality level picked in the Detail Level list is a preset for the seven advanced detail options.
                     if (a.video.detail_picked) {
-                        adv_video_ = detail_preset(adv_video_, video_profile_.detail);
-                        video_profile_.advanced = adv_video_;
+                        display_.profile.advanced = detail_preset(display_.profile.advanced, display_.profile.detail);
                     }
-                    std::printf("video: anti-aliasing %s, upscaler %s (%s), detail level %d\n", aa_mode_name(video_profile_.anti_alias),
-                                upscaler_name(video_profile_.upscaler), upscale_quality_name(video_profile_.upscale_quality),
-                                video_profile_.detail);
+                    std::printf("video: anti-aliasing %s, upscaler %s (%s), detail level %d\n", aa_mode_name(display_.profile.anti_alias),
+                                upscaler_name(display_.profile.upscaler), upscale_quality_name(display_.profile.upscale_quality),
+                                display_.profile.detail);
                     print_upscaler_line();
                     save_video_options();
                 }
                 break;
             }
             case K::ApplyAdvancedVideo: {  // AO and render scale go into the next frame's RecordOptions; anisotropy latches next frame
-                adv_video_ = a.advanced;
-                gpu_.renderer.set_anisotropy(static_cast<uint32_t>(adv_video_.anisotropy));
-                const VkExtent2D scene = render::render_scale_extent({targets_.width, targets_.height}, render_scale_value(adv_video_.render_scale));
+                display_.profile.advanced = a.advanced;
+                gpu_.renderer.set_anisotropy(static_cast<uint32_t>(display_.profile.advanced.anisotropy));
+                const VkExtent2D scene = render::render_scale_extent({targets_.width, targets_.height}, render_scale_value(display_.profile.advanced.render_scale));
                 std::printf("video: ambient occlusion %s, anisotropy %dx requested, render scale %d%% (%ux%u of %ux%u)\n",
-                            adv_video_.ambient_occlusion ? "on" : "off", adv_video_.anisotropy, adv_video_.render_scale, scene.width,
+                            display_.profile.advanced.ambient_occlusion ? "on" : "off", display_.profile.advanced.anisotropy, display_.profile.advanced.render_scale, scene.width,
                             scene.height, targets_.width, targets_.height);
-                video_profile_.advanced = adv_video_;
-                sync_detail(video_profile_);  // t43: the Detail value follows
+                sync_detail(display_.profile);  // t43: the Detail value follows
                 save_video_options();
                 break;
             }
@@ -1293,10 +1294,10 @@ void App::galactic_home() {
 // [port] which upscaler runs for the picked Upscaler / Upscaler Quality, or why TAA is drawn instead (#107 / #108: also
 // printed at the end of a --smoke run, so a scripted run records it). Nothing when no upscaler is picked.
 void App::print_upscaler_line() {
-    if (fsr_quality(video_profile_.upscaler, video_profile_.upscale_quality)) {
+    if (fsr_quality(display_.profile.upscaler, display_.profile.upscale_quality)) {
         const bool fsr_ok = gpu_.renderer.fsr_supported();
         std::printf("video: FSR %s%s\n", fsr_ok ? "" : "unavailable, TAA instead: ", gpu_.renderer.upscaler_status().c_str());
-    } else if (xess_quality(video_profile_.upscaler, video_profile_.upscale_quality)) {
+    } else if (xess_quality(display_.profile.upscaler, display_.profile.upscale_quality)) {
         const bool xess_ok = gpu_.renderer.xess_supported();
         std::printf("video: XeSS %s%s\n", xess_ok ? "" : "unavailable, TAA instead: ",
                     gpu_.renderer.upscaler_status(render::Upscaler::Xess).c_str());

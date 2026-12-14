@@ -1,5 +1,6 @@
 // alamo_game App: render, frame and the presentation on/off check (split from game_main.cpp).
 #include "game_app.hpp"
+#include "app_mods.hpp"
 
 namespace alamo_game_app {
 
@@ -19,14 +20,14 @@ ui::InputFrame App::idle_frame() const {
 // ------------------------------------------------------------------------------------------------ render
 void App::resize_ui() {
     const GameViewRect v = view();
-    ui_.resize(v.width, v.height, ui_scale_);
+    ui_.resize(v.width, v.height, display_.ui_scale);
     resize_panels();
 }
 
 void App::resize_panels() {
     const GameViewRect v = view();
     // The side panels (hero / market / slice / sabotage / corruption / hack) follow the same canvas; their shells re-anchor.
-    const float s = static_cast<float>(ui_scale_) / 100.0f;
+    const float s = static_cast<float>(display_.ui_scale) / 100.0f;
     for (ui::HudPanel* p : session_ui_.panels.all()) {
         p->set_ui_scale(s);
         p->resize(v.width, v.height);
@@ -107,7 +108,7 @@ bool App::render_frame() {
         session_ui_.battle.camera.overview_seen = bview_.camera().overview_changes();
     }
     // the Anti-Aliasing list (t11; one mode since 2026-11-13) and the Upscaler / Upscaler Quality lists (2026-11-13)
-    apply_aa_options(gview_.ropt, video_profile_.anti_alias, video_profile_.upscaler, video_profile_.upscale_quality);
+    apply_aa_options(gview_.ropt, display_.profile.anti_alias, display_.profile.upscaler, display_.profile.upscale_quality);
     bview_.ropt.taa = gview_.ropt.taa;
     bview_.ropt.taa_weight = gview_.ropt.taa_weight;
     bview_.ropt.upscaler = gview_.ropt.upscaler;  // [port] the Upscaler list
@@ -119,22 +120,22 @@ bool App::render_frame() {
     }
     bview_.ropt.smaa = gview_.ropt.smaa;
     bview_.ropt.msaa = gview_.ropt.msaa;
-    bview_.ropt.ambient_occlusion = adv_video_.ambient_occlusion;  // land battles only (render skips space / galactic)
+    bview_.ropt.ambient_occlusion = display_.profile.advanced.ambient_occlusion;  // land battles only (render skips space / galactic)
     // The original's detail options on top of each view's own frame options (copies: the views keep theirs).
     render::RecordOptions gro = gview_.ropt, bro = bview_.ropt;
     gro.taa_provisional = bro.taa_provisional = bench_taa_provisional();  // BM2b: an uncounted frame leaves the TAA history
-    if (detail_options_) {
-        apply_detail_options(gro, adv_video_);
-        apply_detail_options(bro, adv_video_);
+    if (display_.detail_options) {
+        apply_detail_options(gro, display_.profile.advanced);
+        apply_detail_options(bro, display_.profile.advanced);
         // t11: the settings with their own renderer entry points (texture mips, particle slots).
-        gpu_.renderer.set_texture_reduction(texture_reduction(adv_video_.texture));
-        gview_.set_particle_detail(particle_detail(adv_video_.particle));
-        bview_.set_particle_detail(particle_detail(adv_video_.particle));
+        gpu_.renderer.set_texture_reduction(texture_reduction(display_.profile.advanced.texture));
+        gview_.set_particle_detail(particle_detail(display_.profile.advanced.particle));
+        bview_.set_particle_detail(particle_detail(display_.profile.advanced.particle));
         // blob shadows follow the Shadow detail option: Off / Low / Medium / High = retail's ShadowDetail 0..3 (#1023).
-        bview_.set_shadow_detail(shadow_level(adv_video_.shadow));
+        bview_.set_shadow_detail(shadow_level(display_.profile.advanced.shadow));
     }
     // [port: Gabriel] Render Scale (Advanced video): the share of the window's pixels the galactic / battle scene is drawn with.
-    gro.render_scale = bro.render_scale = render_scale_value(adv_video_.render_scale);
+    gro.render_scale = bro.render_scale = render_scale_value(display_.profile.advanced.render_scale);
     gro.gpu_timer = bro.gpu_timer = bench_gpu_timer();  // the renderer's scopes (null outside a benchmark)
     if (galactic) {
         ui::CameraParams cp = gview_.camera_params(w, h);
@@ -169,7 +170,7 @@ bool App::render_frame() {
         bro.tactical_overview = !bro.space && bview_.camera().overview_level() > 0;
         cinematic_camera(cp);  // the TSW firing shot + its shake replace the drawn view (the controller is untouched)
         bench_camera(cp, 2, w, h);  // a scenario's scripted camera replaces the drawn view in a benchmark run
-        const float env_scale = detail_options_ ? environment_fade_scale(adv_video_.environment) : 1.0f;  // Environment detail [M]
+        const float env_scale = display_.detail_options ? environment_fade_scale(display_.profile.advanced.environment) : 1.0f;  // Environment detail [M]
         gpu_.renderer.set_object_fade(cp.fade_begin * env_scale, cp.fade_end * env_scale);
         for (int i = 0; i < 4; ++i) pt.clear[i] = bview_.clear_color(i);
         ok = gpu_.renderer.render(*f, cmd, pt, ui::to_view_matrices(cp, w, h), bview_.main, render::DrawMode::Lit, bro, &draw_stats_,
@@ -281,7 +282,7 @@ bool App::render_frame() {
         // #725 (0x44d920 [H]): an Overlay or Alpha movie is drawn in the blended list, else the opaque one.
         dialogs.add(0, full_movie_.alpha() || full_movie_.overlay() ? ui::HudList::Alpha : ui::HudList::Quads, q);
         // ui5 t02 / t12 (legacy docs/re/AUDIO.md §3.4): the movie's caption, with IDC_USE_MOVIE_SUBTITLES on.
-        if (options_.audio.subtitles && ui_.fonts)
+        if (menu_.options.audio.subtitles && ui_.fonts)
             if (const std::string_view id = full_movie_.caption(); !id.empty())
                 if (const std::u16string* t = ui_.text.find(id))
                     ui::add_movie_caption(dialogs, 1, *ui_.fonts, *canvas, ui::gui_unescape(ui::utf16_to_utf32(*t)),
@@ -343,7 +344,7 @@ bool App::render_frame() {
         dialogs.add(ui::kHudLayers - 1, ui::HudList::Alpha, q);
     }
     info_ui_.dialogs.build_overlay(dialogs);  // data-chart lines over IDC_DATA_CHART_IMAGE
-    if (credits_.active() && !credits_.build(dialogs, *ui_.fonts, *canvas, now_s_, &hud_images_)) end_credits();  // ended
+    if (menu_.credits.active() && !menu_.credits.build(dialogs, *ui_.fonts, *canvas, now_s_, &hud_images_)) end_credits();  // ended
     if (auto& prompt = session_ui_.panels.rename; prompt.active()) prompt.build(dialogs, *ui_.fonts, *canvas, now_s_);
     if (overlay_.shown()) {  // the frame-time overlay, top layer of the dialogs list (under the cursor)
         overlay_.read_ticks();
@@ -397,8 +398,8 @@ bool App::render_frame() {
     ft_.hud_record += static_cast<float>(ms_since(hr0));
     draw_stats_.pending_pipeline += shell_stats.pending_pipeline;
     // Options > Video > Gamma over the finished frame (world + HUD), 50 = identity (t11).
-    if (detail_options_ && ok) {
-        const float gamma = gamma_value(video_profile_.gamma);
+    if (display_.detail_options && ok) {
+        const float gamma = gamma_value(display_.profile.gamma);
         (void)gpu_.renderer.apply_gamma(*f, cmd, slot.color.handle, slot.color.view, slot.color.vk_format(), {w, h},
                                         rhi::ImageState::TransferSrc, rhi::ImageState::TransferSrc, gamma);  // a failure logs; the frame goes out ungammed
     }
@@ -575,7 +576,7 @@ void App::frame() {
     hooks.dialog_hit = [this](int32_t x, int32_t y) { return ui_.gui.hit(x, y); };
     hooks.dialog_focus = [this] { return ui_.gui.has_focus(); };
     // A running targeted-ability pick (not under a dialog or the pause menu) takes the presses before dialogs and the HUD.
-    hooks.targeting_active = [this] { return screen() == Screen::Battle && session_ui_.battle.targeting.picks().is(game::WorldPick::Ability) && !paused_ && !ui_.gui.has_focus(); };
+    hooks.targeting_active = [this] { return screen() == Screen::Battle && session_ui_.battle.targeting.picks().is(game::WorldPick::Ability) && !menu_.paused && !ui_.gui.has_focus(); };
     // HUD hit test: open panels first, then the galactic / tactical HUD (hud_panels.hpp host wiring).
     auto panel_hit = [this](int32_t x, int32_t y) {
         for (ui::HudPanel* p : session_ui_.panels.all())
@@ -602,21 +603,21 @@ void App::frame() {
         // during click-to-place picks (reinforcements, beacons, strikes) so players can orbit while choosing a drop point
         // without accidentally dropping or cancelling (chord promotion suppresses both buttons' clicks).
         hooks.chord_orbit_enabled = bview_.active() && bview_.camera().tactical360() && bview_.camera().tuning().chord_orbit &&
-                                    !paused_ && !ui_.gui.has_focus() && !cinematic_hides_hud() && !story_.linked().input_blocked() &&
+                                    !menu_.paused && !ui_.gui.has_focus() && !cinematic_hides_hud() && !story_.linked().input_blocked() &&
                                     !session_ui_.presenter.controls_locked();
         hooks.chord_first_eligible = [this](ui::Button b) { return !controls_.world.button(b).in_double_press; };
     }
     controls_.route(raw, hooks);
     // #426 (docs/re/CREDITS_ROLL.md, key handler 0x61fe0 [H]): Esc or Space skips the roll, and other keys do nothing.
     // [port] a click skips it too; retail's mouse path was not traced.
-    if (credits_.active() && (controls_.world.button(ui::Button::Left).click || controls_.world.button(ui::Button::Right).click ||
+    if (menu_.credits.active() && (controls_.world.button(ui::Button::Left).click || controls_.world.button(ui::Button::Right).click ||
                               controls_.world.key_pressed(ui::vk::kEscape) || controls_.world.key_pressed(ui::vk::kSpace)))
         end_credits();
     ui_.gui.update(raw, controls_.routed, now_s_, controls_.gui_events, typed);
     std::vector<ui::MenuAction> acts;
     ui_.front.update(controls_.gui_events, raw, acts);
     handle_menu_actions(acts);
-    poll_mod_check();  // a finished mod load report goes to the picker
+    poll_mod_check(mods_, ui_.front, ui_.text.language);  // a finished mod load report goes to the picker
     {  // in-game screens: battle end, retreat, planet info, buy units, story, holocron (P4)
         std::vector<ui::ScreenAction> sacts;
         std::vector<commands::EventData> scmds;
@@ -646,37 +647,37 @@ void App::frame() {
     if (screen() == Screen::Movie) movie_step();
     // bkc1 t01 (BKC1_RE_ANSWERS Q1 step 2): an in-game full-screen Bink takes the key first: Esc or Space stops it
     // unless the movie is Cannot_Skip, and neither the pause menu nor Story_Handle_Esc sees that Esc.
-    const bool movie_key = session_ && !paused_ && screen() != Screen::Movie && full_movie_.playing() &&
+    const bool movie_key = session_ && !menu_.paused && screen() != Screen::Movie && full_movie_.playing() &&
                            (controls_.world.key_pressed(ui::vk::kEscape) || controls_.world.key_pressed(ui::vk::kSpace));
     if (movie_key && !full_movie_.cannot_skip()) {
         session_ui_.story_ui.movie_done(full_movie_.name());  // as a movie that ends by itself (STORY_MOVIE_DONE)
         full_movie_.stop(audio_);
         next_end_movie();  // #725 the campaign-end chain goes on
     }
-    if (!movie_key && session_ && !paused_ && (screen() == Screen::Galactic || screen() == Screen::Battle) && controls_.routed.keys_to_world &&
+    if (!movie_key && session_ && !menu_.paused && (screen() == Screen::Galactic || screen() == Screen::Battle) && controls_.routed.keys_to_world &&
         controls_.world.key_pressed(ui::vk::kEscape) && script_.empty() &&
         !(screen() == Screen::Battle && session_ui_.battle.targeting.picks().escape_goes_to_pick())) {
         // bkc1 t01 (BKC1_RE_ANSWERS Q1): with the story's cinematic camera on, Esc goes to the plots' Story_Handle_Esc
         // and consumes the key (no pause menu); otherwise it opens the pause menu.
         if (!session_->story_esc()) {
-            paused_ = true;  // (Esc during a targeted-ability / reinforcement / bombing-run / beacon pick only cancels the pick: battle_input)
+            menu_.paused = true;  // (Esc during a targeted-ability / reinforcement / bombing-run / beacon pick only cancels the pick: battle_input)
             ui_.front.show_pause_menu();
         }
     }
     // legacy docs/re/MAIN_LOOP.md §1.5: the pause menu and the full-screen dialogs it opens (options and their pages, save / load, quit
     // confirm) set the tactical pause in single player - no ticks while any of them is open, whatever opened it.
-    if (session_ && !demo_session() && (screen() == Screen::Galactic || screen() == Screen::Battle) && menu_dialog_open()) paused_ = true;
-    if (paused_ && !menu_dialog_open()) paused_ = false;
-    if (paused_ || ui_.gui.has_focus()) {
+    if (session_ && !demo_session() && (screen() == Screen::Galactic || screen() == Screen::Battle) && menu_dialog_open()) menu_.paused = true;
+    if (menu_.paused && !menu_dialog_open()) menu_.paused = false;
+    if (menu_.paused || ui_.gui.has_focus()) {
         session_ui_.battle.targeting.pause();  // an ability pick does not outlive the pause menu / a dialog
         if (bview_.active()) bview_.camera().cancel_drag();  // release orbit/roll drag & cursor lock immediately
     }
-    if (session_ && !paused_) {
+    if (session_ && !menu_.paused) {
         if (screen() == Screen::Galactic) galactic_input();
         else if (screen() == Screen::Battle) battle_input();
     }
     // Sync Win32 cursor lock for Tactical 360 orbit / roll dragging; always release on pause, dialogs, focus loss, or screen change.
-    const bool want_cursor_lock = live_input() && win_.app_active() && screen() == Screen::Battle && session_ && !paused_ &&
+    const bool want_cursor_lock = live_input() && win_.app_active() && screen() == Screen::Battle && session_ && !menu_.paused &&
                                   !ui_.gui.has_focus() && !cinematic_hides_cursor() && bview_.active() &&
                                   bview_.camera().wants_cursor_lock();
     win_.set_cursor_locked(want_cursor_lock);
@@ -707,9 +708,9 @@ void App::frame() {
         if (bench_active()) bench_autopilot();  // BM2a: battle prompts, load screens, battle-end and story dialogs, movies
         if (screen() != Screen::Movie) {
             if (full_movie_.playing() && !full_movie_.update(dt_, gpu_.hud, kMoviePage)) {
-                if (credits_movie_ && full_movie_.name() == "Credits") {  // #426: the looped Credits movie failed mid-roll
-                    credits_movie_ = false;
-                    credits_.set_black_backdrop(true);
+                if (menu_.credits_movie && full_movie_.name() == "Credits") {  // #426: the looped Credits movie failed mid-roll
+                    menu_.credits_movie = false;
+                    menu_.credits.set_black_backdrop(true);
                 } else {
                     session_ui_.story_ui.movie_done(full_movie_.name());  // L1/S4 wave 1: STORY_MOVIE_DONE (an in-game full-screen movie ended)
                 }
@@ -717,14 +718,14 @@ void App::frame() {
                 next_end_movie();  // #725 the campaign-end chain goes on
             }
             if (advisor_movie_.playing()) {
-                const uint16_t page = story_movie_ && story_page_ >= 0 ? static_cast<uint16_t>(story_page_) : kAdvisorPage;
+                const uint16_t page = advisor_.image_page(kAdvisorPage);
                 advisor_movie_.update(dt_, gpu_.hud, page);
                 if (page != kAdvisorPage && advisor_movie_.has_frame()) ui_.pages.set_loaded(page, advisor_movie_.width(), advisor_movie_.height());
             }
         }
     };
     story_frame_ops.notifications = [this] { story_ui_step(); };
-    story_.step({now_s_, ui_.gui.has_focus(), static_cast<StoryPlayback::Screen>(screen()), battles_seen_, session_.get()},
+    story_.step({now_s_, ui_.gui.has_focus(), static_cast<StoryPlayback::Screen>(screen()), totals_.battles, session_.get()},
                 session_ui_.playback, session_ui_.presenter, session_ui_.transition, story_frame_ops);
     // 4. Render, 5. audio (listener from the camera).
     if (screen() == Screen::Quit) return;
@@ -796,7 +797,7 @@ bool App::crc_check() {
     if (session_->loaded()) {  // N1 / t09: the same save loaded again, then the stream recorded after the load
         jobs::JobSystem js(jobs::JobSystemConfig{opt_.workers});
         std::string err;
-        std::unique_ptr<GameSession> replay = load_game(data_, js, loaded_save_, &err, &recording_);
+        std::unique_ptr<GameSession> replay = load_game(data_, js, menu_.saves.loaded_path, &err, &recording_);
         if (!replay) {
             std::fprintf(stderr, "replay: %s\n", err.c_str());
             return false;
