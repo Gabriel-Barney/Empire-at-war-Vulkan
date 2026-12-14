@@ -1,7 +1,6 @@
 # Lower with python -I tools/lint/check_maintainability.py --update
 includers game_app.hpp 18
 includers tactical_battle.hpp 11
-lines engine/ai/src/galactic_ai.cpp 3612
 lines engine/ai/src/galactic_ai_tokens.cpp 2955
 lines engine/apps/headless/main.cpp 1512
 lines engine/apps/headless/skirmish_run.cpp 1587

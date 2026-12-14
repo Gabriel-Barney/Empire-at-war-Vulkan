@@ -1,6 +1,6 @@
-// Galactic AI world: private implementation shared by galactic_ai.cpp (world, contexts, plans, task forces,
-// statuses, free store), galactic_pp.cpp (PotentialPlan marshallers + ETA, AI_GALACTIC_2 §1 / §2.1-2.2) and
-// galactic_build.cpp (AIBuildTask + AIPlanetBuildQueue market, §2.3). Not installed.
+// Private implementation shared by the galactic_ai world and its topic files, galactic_pp.cpp (PotentialPlan
+// marshallers + ETA, AI_GALACTIC_2 §1 / §2.1-2.2) and galactic_build.cpp (AIBuildTask + AIPlanetBuildQueue market,
+// §2.3). Not installed.
 #pragma once
 #include <algorithm>
 #include <array>
@@ -479,7 +479,7 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     ObjectHandle free_store_supply(int32_t player, uint32_t type) const;  // 0x4d2bd0 (galactic_build.cpp)
     bool resolve_claim(BuildTask& b);  // free-store service 0x4d5a70 for a claiming build task (galactic_build.cpp)
     void claim_split(const TaskForceRec& t, ObjectHandle u);  // PRE_PATH_SEPERATE of a claimed unit
-    void free_store_admitted(int32_t player, ObjectHandle u);  // On_Unit_Added of an admission (galactic_ai.cpp)
+    void free_store_admitted(int32_t player, ObjectHandle u);  // On_Unit_Added of an admission (galactic_ai_execution.cpp)
     PlanetIndex planet_arg(const lua::AiArg& a) const;
     cmd::RejectReason order(int32_t player, const cmd::EventData& ev, const std::string& what);
     cmd::RejectReason note_order(int32_t player, cmd::RejectReason r, const std::string& what);
@@ -496,7 +496,7 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     // The AI's Is_Planet_Dangerous mask for `player` (GalacticPerception::fill_view on this frame's snapshot); empty
     // (= none) before the first perception update.
     gal::Bitset ai_dangerous(int32_t player) const;
-    // the path finder's node order as a rank per planet row (galactic_ai.cpp); rebuilt lazily (static data).
+    // the path finder's node order as a rank per planet row (galactic_ai_context.cpp); rebuilt lazily (static data).
     std::vector<uint32_t> node_rank;
     std::span<const uint32_t> planet_node_rank();
     // ai_stage_flood's adjacency in that node order, built with node_rank (static data).
@@ -693,7 +693,7 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     bool free_store_move(int32_t script, ObjectHandle unit, const lua::AiArg& destination) override;
     int32_t find_target(int32_t script, const lua::AiFindTargetRequest& r) override;
     int32_t find_stage_area(int32_t, const lua::AiArg& player, const lua::AiArg& target, const lua::AiArg&) override;
-    // the Lua _FindStageArea planet at AI level `level` (galactic_ai.cpp); kInvalidPlanet = nil.
+    // the Lua _FindStageArea planet at AI level `level` (galactic_ai_context.cpp); kInvalidPlanet = nil.
     PlanetIndex lua_stage_area(int32_t player, PlanetIndex target, int level);
     int tf_reachability(int32_t tf) const;  // the task force's plan goal Reachability (0 when unknown)
     lua::AiGlobalValue global_value(std::string_view name) override {
@@ -706,7 +706,7 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
         if (v.kind == lua::AiGlobalValue::Nil) globals.erase(std::string(name));
         else globals[std::string(name)] = v;
     }
-    // --- L1 final (script_remaining.hpp): galactic_ai.cpp ---
+    // --- L1 final (script_remaining.hpp): galactic_ai_free_store.cpp ---
     bool tf_add_unit(int32_t tf, ObjectHandle unit) override;
     int32_t tf_refit(int32_t tf, ObjectHandle planet, double budget) override;
     int32_t best_of(int32_t script, int32_t tf, const std::vector<lua::AiArg>& targets, std::string_view perception) override;
