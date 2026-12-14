@@ -342,7 +342,7 @@ bool App::render_frame() {
         q.color = {0, 0, 0, static_cast<uint8_t>(fade * 255.0f + 0.5f)};
         dialogs.add(ui::kHudLayers - 1, ui::HudList::Alpha, q);
     }
-    info_.build_overlay(dialogs);  // data-chart lines over IDC_DATA_CHART_IMAGE
+    info_ui_.dialogs.build_overlay(dialogs);  // data-chart lines over IDC_DATA_CHART_IMAGE
     if (credits_.active() && !credits_.build(dialogs, *ui_.fonts, *canvas, now_s_, &hud_images_)) end_credits();  // ended
     if (auto& prompt = session_ui_.panels.rename; prompt.active()) prompt.build(dialogs, *ui_.fonts, *canvas, now_s_);
     if (overlay_.shown()) {  // the frame-time overlay, top layer of the dialogs list (under the cursor)
@@ -632,8 +632,8 @@ void App::frame() {
     {  // in-game screens: battle end, retreat, planet info, buy units, story, holocron (P4)
         std::vector<ui::ScreenAction> sacts;
         std::vector<commands::EventData> scmds;
-        screens_.update(controls_.gui_events, sacts, scmds);
-        info_.update(controls_.gui_events, sacts);
+        info_ui_.screens.update(controls_.gui_events, sacts, scmds);
+        info_ui_.dialogs.update(controls_.gui_events, sacts);
         handle_screen_actions(sacts);
         for (commands::EventData& e : scmds) submit(std::move(e));  // e.g. the confirmed Retreat
     }

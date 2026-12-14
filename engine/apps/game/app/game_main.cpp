@@ -460,8 +460,8 @@ bool App::init() {
     gview_.init(gpu_, data_, faction_colors_, render::load_route_line_style(*data_.files));
     apply_camera_tuning();
     // P4 screens / panels / cursor / radar / hotkeys.
-    screens_.init(ui_.gui);
-    info_.init(ui_.gui);
+    info_ui_.screens.init(ui_.gui);
+    info_ui_.dialogs.init(ui_.gui);
     {
         std::vector<uint8_t> xml;
         if (data_.files->read("Data\\XML\\MousePointers.xml", xml)) {
@@ -481,14 +481,13 @@ bool App::init() {
         std::string e;
         radar_.settings.load(*data_.files, &e);
         if (const data::XmlNode& gc = data_.db.constants().element) {
-            ency_cfg_ = ui::tooltip_config_from(gc);  // HUD_GAPS §2.2 delays / fade / min display / layout
+            info_ui_.config = ui::tooltip_config_from(gc);  // HUD_GAPS §2.2 delays / fade / min display / layout
             hud_consts_ = ui::hud_constants_from(gc);  // bar spacing, radar selection colour, prompt colour
             if (ui_.fonts) ui_.fonts->set_defaults(hud_consts_.fonts);  // the GameConstants default fonts
         }
         ui_.galactic_hud.set_constants(hud_consts_);
         ui_.tactical_hud.set_constants(hud_consts_);
         hud_images_ = [this](std::string_view t) { return ui_.pages.resolve(t); };
-        ency_.init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
         std::vector<std::string> names;
         for (ui::HudPanel* p : session_ui_.panels.all())
             for (const std::string& n : p->shell_names()) names.push_back(n);
@@ -561,7 +560,7 @@ int App::run() {
                         audio_.stats().responses, audio_.stats().deaths, audio_.stats().hits, audio_.stats().fires, audio_.stats().scenes);
         std::printf("screens: %" PRIu64 " battle choices, %" PRIu64 " auto-resolve choices, %" PRIu64 " story offers, %" PRIu64
                     " encyclopedia frames, %" PRIu64 " retry boxes, %" PRIu64 " reinforcement drops, holocron %zu chart samples\n",
-                    choices_, auto_resolves_, story_dialogs_, ency_shown_, retry_boxes_, hud_totals_.reinforce_drops, holo_.samples());
+                    choices_, auto_resolves_, story_dialogs_, info_ui_.encyclopedia_shown, retry_boxes_, hud_totals_.reinforce_drops, session_ui_.holocron.samples());
         std::printf("reveal: %" PRIu64 " planet-revealed sfx, %" PRIu64 " moves to unrevealed planets dropped\n", galactic_totals_.reveal_sfx,
                     galactic_totals_.hidden_moves_dropped);
         std::printf("build pads: %" PRIu64 " refused clicks (greyed pads)\n", galactic_totals_.build_refusals);  // ui4 t02

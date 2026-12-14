@@ -120,10 +120,9 @@ void App::open_buy_units(const SessionSpec& spec) {
         if (!start_session(spec)) open_main_menu();
         return;
     }
-    pending_skirmish_ = spec;
-    bought_.clear();
-    buy_ = {};
-    buy_.credits = opt_.smoke == "skirmish" ? 20000 : 10000;  // [smoke] room for a fleet larger than the space unit cap
+    auto& purchase = info_ui_.purchase;
+    purchase = SkirmishPurchase{spec};
+    purchase.list.credits = opt_.smoke == "skirmish" ? 20000 : 10000;  // [smoke] room for a fleet larger than the space unit cap
     const bool land = skirmish_map_is_land(spec.skirmish_map);
     const uint32_t fac = data_.rules.find_faction(spec.skirmish.human_faction);
     game::SkirmishBuyOptions bo;
@@ -141,49 +140,50 @@ void App::open_buy_units(const SessionSpec& spec) {
         e.name = type_label(data_, ui_.text, t);
         e.cost = ti.build_cost;
         e.icon = type_icon(t);
-        buy_.units.push_back(std::move(e));
+        purchase.list.units.push_back(std::move(e));
     }
-    std::printf("skirmish buy list: %zu rows (%s, %s)%s\n", buy_.units.size(), spec.skirmish.human_faction.c_str(), land ? "land" : "space",
+    std::printf("skirmish buy list: %zu rows (%s, %s)%s\n", purchase.list.units.size(), spec.skirmish.human_faction.c_str(), land ? "land" : "space",
                 bo.multiplayer_list_only ? " [mod: Tactical_Buildable_Objects_Multiplayer types only]" : "");
-    if (!info_.show_buy_units(buy_)) {  // no dialog in the script: start with the defaults
+    if (!info_ui_.dialogs.show_buy_units(purchase.list)) {  // no dialog in the script: start with the defaults
         if (!start_session(spec)) open_main_menu();
     }
 }
 
 void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
+    auto& purchase = info_ui_.purchase;
     using K = ui::ScreenAction::Kind;
     for (const ui::ScreenAction& a : acts) {
         switch (a.kind) {
             case K::BuyUnit:
             case K::SellUnit:
-                for (ui::BuyUnitEntry& u : buy_.units)
+                for (ui::BuyUnitEntry& u : purchase.list.units)
                     if (u.type == a.map) {
-                        if (a.kind == K::BuyUnit && game::skirmish_buy_allowed(data_.rules, data_.types, u.type_index, u.owned, buy_.credits)) {
-                            buy_.credits -= u.cost;
+                        if (a.kind == K::BuyUnit && game::skirmish_buy_allowed(data_.rules, data_.types, u.type_index, u.owned, purchase.list.credits)) {
+                            purchase.list.credits -= u.cost;
                             ++u.owned;
-                            ++bought_[u.type];
+                            ++purchase.bought[u.type];
                         } else if (a.kind == K::SellUnit && u.owned > 0) {
-                            buy_.credits += u.cost;
+                            purchase.list.credits += u.cost;
                             --u.owned;
-                            if (--bought_[u.type] == 0) bought_.erase(u.type);
+                            if (--purchase.bought[u.type] == 0) purchase.bought.erase(u.type);
                         }
                     }
-                for (ui::BuyUnitEntry& u : buy_.units) u.can_buy = game::skirmish_buy_allowed(data_.rules, data_.types, u.type_index, u.owned, buy_.credits);
-                info_.set_buy_units(buy_);
+                for (ui::BuyUnitEntry& u : purchase.list.units) u.can_buy = game::skirmish_buy_allowed(data_.rules, data_.types, u.type_index, u.owned, purchase.list.credits);
+                info_ui_.dialogs.set_buy_units(purchase.list);
                 break;
             case K::SellAllUnits:
-                for (ui::BuyUnitEntry& u : buy_.units) {
-                    buy_.credits += static_cast<int64_t>(u.cost) * u.owned;
+                for (ui::BuyUnitEntry& u : purchase.list.units) {
+                    purchase.list.credits += static_cast<int64_t>(u.cost) * u.owned;
                     u.owned = 0;
                     u.can_buy = true;
                 }
-                bought_.clear();
-                info_.set_buy_units(buy_);
+                purchase.bought.clear();
+                info_ui_.dialogs.set_buy_units(purchase.list);
                 break;
             case K::BuyUnitsDone: {
-                SessionSpec s = pending_skirmish_;
+                SessionSpec s = purchase.spec;
                 std::vector<std::string> units;
-                for (const auto& [type, n] : bought_)
+                for (const auto& [type, n] : purchase.bought)
                     for (uint32_t k = 0; k < n; ++k) units.push_back(type);
                 const bool land = skirmish_map_is_land(s.skirmish_map);
                 if (!units.empty()) (land ? s.skirmish.ground_human : s.skirmish.units_human) = units;
@@ -225,7 +225,7 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
                 m.tag = "tutorial_quit";
                 m.caption = txt("TEXT_QUIT_SURE", U"Quit Current Game?");
                 m.buttons = {txt("TEXT_YES", U"Yes"), txt("TEXT_NO", U"No")};
-                screens_.show_message(m);
+                info_ui_.screens.show_message(m);
                 break;
             }
             case K::BattleEndContinue:
@@ -278,7 +278,7 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
                 session_ui_.presenter.set_advisor_all(a.button == 1);
                 break;
             case K::StorySummaryFilter:
-                summary_completed_ = a.button == 1;
+                session_ui_.summary_completed = a.button == 1;
                 session_ui_.summary_entry = 0;    // the tab's first row
                 open_story_summary();  // refill
                 break;
@@ -359,7 +359,7 @@ void App::show_battle_end(bool dialog) {
     if (!dialog) return;  // a linked battle's skip - the story and score bookkeeping above, no screen, no music
     // the dialog's music call (modes 9 / 10; no change when the declare already set that mode).
     audio_.battle_end(info.victory, winner);
-    session_ui_.transition.summary(screens_.show_battle_end(info), false);
+    session_ui_.transition.summary(info_ui_.screens.show_battle_end(info), false);
 }
 
 // GALACTIC_DIALOGS §3.1 step 2: IDD_BATTLE_END_DIALOG after the local player's auto-resolve (pauses: ticks wait for
@@ -418,7 +418,7 @@ void App::show_auto_resolve_end(const galactic::ConflictLogEntry& e) {
         if (f < g->rules().factions.size()) winner = g->rules().factions[f].name;
     }
     audio_.battle_end(info.victory, winner);
-    session_ui_.transition.summary(screens_.show_battle_end(info), true);
+    session_ui_.transition.summary(info_ui_.screens.show_battle_end(info), true);
     if (session_ui_.transition.end_open()) ++auto_results_;
     const bool attacker = e.attacker == me;
     std::printf("auto-resolve end: %s at %s, time 00:00:00, salvage %lld, units lost yours %u ($%lld) / enemy %u ($%lld), "
@@ -494,7 +494,7 @@ void App::save_message(std::u32string caption, const std::string& detail) {
         rest.erase(0, std::min(rest.size(), cut + (cut < rest.size() && rest[cut] == ' ' ? 1u : 0u)));
     }
     m.buttons = {txt("TEXT_BUTTON_OK", U"Okay")};  // retail's English
-    screens_.show_message(m);
+    info_ui_.screens.show_message(m);
 }
 
 // [port-text: retail's English for TEXT_SAVE_FAILED, its stand-in (the key is on the lines that use it)]
@@ -546,7 +546,7 @@ bool App::load_save_file(const std::string& path, const commands::CommandRecordi
         }
         m.lines.push_back(port_text(U"Continuing an outdated save on a newer mod version is not supported."));
         m.buttons = {port_text(U"Load anyway"), txt("TEXT_BUTTON_CANCEL", U"Cancel")};
-        screens_.show_message(m);
+        info_ui_.screens.show_message(m);
         return false;
     }
     if (!s) {
@@ -705,7 +705,7 @@ void App::add_holocron_chapter(const StoryDialogMeta& meta, size_t lines) {
                 meta.popup ? ", popup" : "", meta.sfx ? ", sfx" : "");
     if (meta.popup) {
         session_ui_.summary_auto_open.disarm();
-        summary_completed_ = false;
+        session_ui_.summary_completed = false;
         session_ui_.summary_entry = meta.holocron_id;
         open_story_summary();
         return;
@@ -820,7 +820,7 @@ void App::update_radar() {
 void App::galactic_screens() {
     const galactic::GalacticSim* g = galaxy();
     if (!g) return;
-    holo_.sample(*g);
+    session_ui_.holocron.sample(*g);
     std::vector<StoryMovie> movies;
     std::vector<StoryDialogMeta> meta;
     sync_story_scripts(*session_, data_, session_ui_.story_scripts, session_ui_.story_loads);  // GALACTIC_DIALOGS §2.8: scripts load with their plots
@@ -843,7 +843,7 @@ void App::galactic_screens() {
         // ui ask 11: the talking head (MOVIE looped / MOVIE_ONCE) plays in the dialog's portrait: a GUI image page named
         // after the movie, filled with the movie's frames (StoryDialogInfo::image = that name).
         if (!movies.empty() && i.image.empty()) i.image = movies.front().name;
-        if (info_.show_story(i)) {
+        if (info_ui_.dialogs.show_story(i)) {
             ++story_dialogs_;
             offer = true;
         }
@@ -864,7 +864,7 @@ void App::galactic_screens() {
     // The open story dialog's script clock (wall time, presentation only): lines appear at their WAITs, SFX / DIALOG cues
     // play once.
     std::vector<ui::StoryDialogCue> cues;
-    info_.update_story(now_s_, &cues);
+    info_ui_.dialogs.update_story(now_s_, &cues);
     for (const ui::StoryDialogCue& c : cues) {
         if (c.kind == ui::StoryDialogCue::Kind::Speech) audio_.speech(c.event);
         else audio_.ui(c.event);
@@ -883,7 +883,7 @@ void App::galactic_screens() {
     const bool summary_blocked =
         session_ui_.story_summary_open || story_controls_locked() || ui_.gui.find(ui::dlg::kStory) != nullptr || session_ui_.transition.choosing();
     if (session_ui_.summary_auto_open.step(session_->host().frame(), !session_ui_.holocron_chapters.empty(), summary_blocked)) {
-        summary_completed_ = false;
+        session_ui_.summary_completed = false;
         session_ui_.summary_entry = 0;  // the newest row
         open_story_summary();
         std::printf("holocron: opened at campaign start\n");
@@ -913,8 +913,8 @@ void App::galactic_screens() {
 bool App::end_screen_clear() const {
     // [port] the hint text and the encyclopedia pop-up are tested themselves too, so the hold is the same when the Light_Loop
     // movie cannot open (no FFmpeg Bink decoder): in retail they hold the end screen only through that movie.
-    return screens_.message_dialog().empty() && !full_movie_.playing() && !advisor_movie_.playing() &&
-           !session_ui_.presenter.hint_up(now_s_) && ency_.stage() != ui::EncyclopediaPanel::Stage::Shown;
+    return info_ui_.screens.message_dialog().empty() && !full_movie_.playing() && !advisor_movie_.playing() &&
+           !session_ui_.presenter.hint_up(now_s_) && encyclopedia().stage() != ui::EncyclopediaPanel::Stage::Shown;
 }
 
 // a planet owner's name in the changed-hands line (the faction's Text_ID); [port] no player: "Neutral".
@@ -969,7 +969,7 @@ void App::show_campaign_end(bool victory) {
             if (!art.image.empty()) score.image = std::string(art.image);
         }
     }
-    if (!screens_.show_campaign_score(score)) ctl_.notes.push_back("campaign score dialog missing");
+    if (!info_ui_.screens.show_campaign_score(score)) ctl_.notes.push_back("campaign score dialog missing");
     {  // Music_Event_Strategic_Win / _Lose (mode 16); a lost campaign names the winner as the enemy faction, as
        // the battle end does (the _Vs_Faction row first).
         std::string winner;
@@ -1013,13 +1013,13 @@ void App::next_end_movie() {
 void App::open_holocron(ui::InfoPage page) {
     const galactic::GalacticSim* g = galaxy();
     if (!g) return;
-    ui::DroidLogInfo dl = holo_.droid_log(*session_, data_, ui_.text, session_ui_.droid_rows, session_ui_.droid_row_colors);
+    ui::DroidLogInfo dl = session_ui_.holocron.droid_log(*session_, data_, ui_.text, session_ui_.droid_rows, session_ui_.droid_row_colors);
     dl.hints = session_ui_.presenter.any_advisor();  // HUD_GAPS §10.2: checked when any mode's advisor hints are on
-    info_.set_droid_log(std::move(dl));
-    info_.set_data_chart(holo_.chart(*g, data_, ui_.text));
-    info_.set_tech_tree(holo_.tech_tree(*g, data_, ui_.hud_types, local_player(), false));
-    info_.set_summary(holo_.summary(*g, data_, ui_.text, ui_.hud_types, local_player()));
-    if (!info_.show_info(page)) ctl_.notes.push_back("holocron page missing");
+    info_ui_.dialogs.set_droid_log(std::move(dl));
+    info_ui_.dialogs.set_data_chart(session_ui_.holocron.chart(*g, data_, ui_.text));
+    info_ui_.dialogs.set_tech_tree(session_ui_.holocron.tech_tree(*g, data_, ui_.hud_types, local_player(), false));
+    info_ui_.dialogs.set_summary(session_ui_.holocron.summary(*g, data_, ui_.text, ui_.hud_types, local_player()));
+    if (!info_ui_.dialogs.show_info(page)) ctl_.notes.push_back("holocron page missing");
 }
 
 // GALACTIC_DIALOGS §2.2 / §2.8: IDD_STORY_SUMMARY_DIALOG from the sim's holocron list (holocron_summary): the tab's
@@ -1029,7 +1029,7 @@ void App::open_holocron(ui::InfoPage page) {
 void App::open_story_summary() {
     if (!session_) return;
     sync_story_scripts(*session_, data_, session_ui_.story_scripts, session_ui_.story_loads);
-    HolocronSummaryView v = holocron_summary(*session_, session_ui_.story_scripts, ui_.text, summary_completed_, session_ui_.summary_entry);
+    HolocronSummaryView v = holocron_summary(*session_, session_ui_.story_scripts, ui_.text, session_ui_.summary_completed, session_ui_.summary_entry);
     {  // the running campaign's Show_Completed_Tab
         const data::CampaignDef* c = data_.db.find_campaign(session_->spec().campaign);
         v.info.show_completed_tab = completed_tab_shown(c ? c->raw_value("Show_Completed_Tab") : std::string_view(), c != nullptr);  // ledger: consumes Campaign.Show_Completed_Tab
@@ -1041,7 +1041,7 @@ void App::open_story_summary() {
     if (v.selected_index != SIZE_MAX)
         if (sim::StorySession* story = session_->host().story()) story->mark_holocron_read(v.selected_index);
 #endif
-    if (!info_.show_story_summary(v.info)) {
+    if (!info_ui_.dialogs.show_story_summary(v.info)) {
         ctl_.notes.push_back("story summary dialog missing");
         return;
     }
@@ -1091,7 +1091,7 @@ void App::build_closeup_planet_popup(ui::HudDrawList& dl, const ui::HudCanvas& c
     if (t == objects::kNone || t >= data_.types.size()) return;
     ui::EncyclopediaEntry e = encyclopedia_entry(data_, ui_.text, ui_.hud_types, t);
     planet_popup_state(*g, pi, e);
-    if (ency_.build_pinned(dl, canvas, e, *at, ui_.faction_alt()).x > 0.0f) ++ency_shown_;
+    if (encyclopedia().build_pinned(dl, canvas, e, *at, ui_.faction_alt()).x > 0.0f) ++info_ui_.encyclopedia_shown;
 }
 
 // #1030 (0x2e2910 -> 0x2eb890 / 0x2ec0b0 [H]):
@@ -1216,7 +1216,7 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     auto& panels = session_ui_.panels;
     if (ui_.gui.has_focus()) {
         panels.tooltip_fleet = 0;
-        ency_.update(-1, 0, now_s_);
+        popup().hover(-1, {}, now_s_);
         return;
     }
     const int32_t mx = controls_.world.mouse_x(), my = controls_.world.mouse_y();
@@ -1314,52 +1314,34 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
             }
         }
     }
-    ency_.update(component, object, now_s_);  // every frame: the countdown / fade run on the panel
-    // Remember the hovered object's type so the pop-up of shown_object() still draws while it fades out; keep only the
-    // shown and the hovered subjects.
-    if (object != 0) {
-        bool known = false;
-        for (EncySubject& s : ency_types_)
-            if (s.id == object) {
-                s.type = type;
-                s.price = price;
-                known = true;
-            }
-        if (!known) ency_types_.push_back({object, type, price});
-    }
-    const uint32_t shown = ency_.shown_object();
-    std::erase_if(ency_types_, [&](const EncySubject& s) { return s.id != shown && s.id != object; });
-    if (shown == 0 || ency_.stage() == ui::EncyclopediaPanel::Stage::Hidden) return;
+    const auto subject = popup().hover(component, {object, type, price}, now_s_);
+    const uint32_t shown = subject.id;
+    if (shown == 0) return;
     const ui::HudLayout& layout = screen() == Screen::Battle ? ui_.tactical_hud.layout() : ui_.galactic_hud.layout();
     {  // #727 (0x9db00 [H]): the Droid Log and tech tree dialogs move the pop-up by Droid_Encyclopedia_Offset.
-        const std::string page = info_.info_dialog();
-        ency_.set_holocron_open(page == ui::dlg::kDroidLog || page.starts_with("IDD_TECH_TREE"));
+        const std::string page = info_ui_.dialogs.info_dialog();
+        popup().panel.set_holocron_open(page == ui::dlg::kDroidLog || page.starts_with("IDD_TECH_TREE"));
     }
     const bool weather = screen() == Screen::Galactic && (shown & 0xF0000000u) == kEncyWeatherKey;
     if (screen() == Screen::Galactic && (shown & 0xF0000000u) == kEncyCorruptIconKey) {
         if (const std::optional<ui::EncyclopediaEntry> ce = corruption_icon_entry(shown & 0x0FFFFFFFu))
-            if (ency_.build(dl, canvas, *ce, layout, ui_.faction_alt()).x > 0.0f) ++ency_shown_;
+            if (encyclopedia().build(dl, canvas, *ce, layout, ui_.faction_alt()).x > 0.0f) ++info_ui_.encyclopedia_shown;
         return;
     }
     if ((shown & 0xF0000000u) == kEncyCorruptKey) {
         const size_t i = shown & 0x0FFFFFFFu;
         if (i < panels.corrupt_tips.size() && !panels.corrupt_tips[i].header.empty() &&
-            ency_.build(dl, canvas, panels.corrupt_tips[i], layout, ui_.faction_alt()).x > 0.0f)
-            ++ency_shown_;
+            encyclopedia().build(dl, canvas, panels.corrupt_tips[i], layout, ui_.faction_alt()).x > 0.0f)
+            ++info_ui_.encyclopedia_shown;
         return;
     }
     if (std::optional<ui::EncyclopediaEntry> fleet = screen() == Screen::Galactic && !weather ? fleet_summary_entry(shown) : std::nullopt) {
         if (!summary || object != shown) return;  // a previous stack can still be in the encyclopedia's hold interval
-        if (ency_.build(dl, canvas, *fleet, layout, ui_.faction_alt()).x > 0.0f) ++ency_shown_;
+        if (encyclopedia().build(dl, canvas, *fleet, layout, ui_.faction_alt()).x > 0.0f) ++info_ui_.encyclopedia_shown;
         return;
     }
-    objects::TypeIndex shown_type = objects::kNone;
-    int32_t shown_price = -1;
-    for (const EncySubject& s : ency_types_)
-        if (s.id == shown) {
-            shown_type = s.type;
-            shown_price = s.price;
-        }
+    const auto shown_type = subject.type;
+    const int32_t shown_price = subject.price;
     if (shown_type == objects::kNone) return;
     const bool skirmish_battle = screen() == Screen::Battle && session_ && session_->spec().kind == SessionKind::Skirmish;  // mcx4 t14
     ui::EncyclopediaEntry e = weather ? weather_entry(data_, ui_.text, shown_type)
@@ -1374,7 +1356,7 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
                 planet_popup_state(*g, pi, e);
             }
     // HUD_GAPS §2.2: anchored at the hint bone of the HUD on screen (not the cursor).
-    if (ency_.build(dl, canvas, e, layout, ui_.faction_alt()).x > 0.0f) ++ency_shown_;
+    if (encyclopedia().build(dl, canvas, e, layout, ui_.faction_alt()).x > 0.0f) ++info_ui_.encyclopedia_shown;
 }
 
 const galactic::FleetState* App::find_fleet(uint32_t fleet_id) const {
@@ -1695,23 +1677,23 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
     const auto sync = [&](uint32_t which, bool open, auto rows, auto show, auto set, auto close) {
         if (galactic && dlg && g && dlg->kind == which) {
             if (open && panels.special_shown != dlg->frame) {
-                (info_.*close)();
+                (info_ui_.dialogs.*close)();
                 open = false;
             }
             if (!open) {
-                (info_.*show)(rows());
+                (info_ui_.dialogs.*show)(rows());
                 panels.special_shown = dlg->frame;
             } else {
-                (info_.*set)(rows());
+                (info_ui_.dialogs.*set)(rows());
             }
         } else if (open) {
-            (info_.*close)();
+            (info_ui_.dialogs.*close)();
         }
     };
-    sync(galactic::kSpecialNeutralize, info_.neutralize_open(),
+    sync(galactic::kSpecialNeutralize, info_ui_.dialogs.neutralize_open(),
          [&] { return neutralize_dialog_rows(data_, ui_.text, session_->neutralize_rows(), g->credits(local_player())); },
          &ui::InfoScreens::show_neutralize, &ui::InfoScreens::set_neutralize, &ui::InfoScreens::close_neutralize);
-    sync(galactic::kSpecialSlice, info_.slice_open(),
+    sync(galactic::kSpecialSlice, info_ui_.dialogs.slice_open(),
          [&] { return slice_dialog_rows(*g, data_, ui_.text, local_player(), dlg->planet, dlg->hero_id); }, &ui::InfoScreens::show_slice,
          &ui::InfoScreens::set_slice, &ui::InfoScreens::close_slice);
     SpecialPanelData pd;

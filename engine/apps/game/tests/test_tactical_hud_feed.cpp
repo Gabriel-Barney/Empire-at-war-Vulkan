@@ -545,6 +545,25 @@ void tech_row() {
 
 void battle_view_queries();
 
+void encyclopedia_lifetime() {
+    game::SessionPresentation session;
+    auto& galactic = game::active_encyclopedia(session, false);
+    galactic.hover(-1, {9, 2}, 0.0);
+    CHECK(galactic.hover(-1, {9, 2}, 5.0).id == 9);
+    auto& popup = game::active_encyclopedia(session, true);
+    const game::EncyclopediaSubject pad{17, 4, 600};
+    CHECK(popup.hover(-1, pad, 0.0).id == 0);
+    CHECK(popup.hover(-1, pad, 5.0).price == 600);
+    const auto held = popup.hover(-1, {18, 5}, 5.01);
+    CHECK(held.id == 17 && held.type == 4 && held.price == 600);
+    CHECK(popup.hover(-1, {18, 5}, 10.0).price == -1);
+    CHECK(popup.hover(-1, {}, 10.1).id == 18);
+    session.end_battle();
+    CHECK(!popup.panel.shown_object());
+    CHECK(game::active_encyclopedia(session, false).panel.shown_object() == 9);
+    CHECK(popup.hover(-1, pad, 11.0).id == 0);
+}
+
 void camera_lifetime() {
     game::SessionPresentation session;
     game::CameraPlayback playback;
@@ -584,6 +603,7 @@ void radar_lifetime() {
 }
 
 int main() {
+    encyclopedia_lifetime();
     camera_lifetime();
     radar_lifetime();
     battle_hud();

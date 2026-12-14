@@ -89,6 +89,7 @@ endif()
 if(TARGET alamo_ui_hud)  # OI host: hotkey table + menus (game_controls.hpp)
   target_link_libraries(alamo_game_core PUBLIC alamo_ui_hud)
   target_compile_definitions(alamo_game_core PUBLIC ALAMO_GAME_HAVE_CONTROLS=1)
+  target_sources(alamo_game_core PRIVATE src/info_state.cpp src/game_info.cpp)
   target_sources(alamo_game_core PRIVATE src/radar_feed.cpp)  # radar feeds (radar_feed.hpp)
   target_sources(alamo_game_core PRIVATE src/galactic_hud_feed.cpp src/galactic_panels.cpp)
   target_sources(alamo_game_core PRIVATE src/tactical_hud_feed.cpp src/tactical_hud_state.cpp src/battle_observers.cpp)  # #802 the tactical HUD's battle feed
@@ -427,7 +428,7 @@ function(alamo_game_add_exe)
   set(_dir ${CMAKE_CURRENT_FUNCTION_LIST_DIR})
   add_executable(alamo_game ${_dir}/app/game_main.cpp ${_dir}/app/app_session.cpp ${_dir}/app/app_input.cpp ${_dir}/app/battle_overlays.cpp ${_dir}/app/app_tactical_keys.cpp ${_dir}/app/app_screens.cpp
                            ${_dir}/app/app_hud.cpp ${_dir}/app/app_frame.cpp ${_dir}/app/app_cinematic.cpp ${_dir}/app/app_script.cpp ${_dir}/app/app_script_saveload.cpp ${_dir}/app/app_script_camera.cpp ${_dir}/app/app_benchmark.cpp ${_dir}/app/app_bench_scenario.cpp ${_dir}/app/game_render.cpp ${_dir}/app/game_ui.cpp ${_dir}/app/game_movies.cpp ${_dir}/app/frame_overlay.cpp ${_dir}/app/app_story_present.cpp ${_dir}/app/app_story_camera.cpp ${_dir}/app/app_text_crawl.cpp
-                           ${_dir}/app/game_info.cpp ${_dir}/app/game_display.cpp ${_dir}/app/app_mods.cpp ${_dir}/app/app_bench_menu.cpp ${_dir}/app/app_options.cpp
+                           ${_dir}/app/game_display.cpp ${_dir}/app/app_mods.cpp ${_dir}/app/app_bench_menu.cpp ${_dir}/app/app_options.cpp
                            ${_dir}/app/options_pages.cpp ${_dir}/app/screen_flow.cpp ${_dir}/app/app_probe.cpp)
   # alamo_core first: tools/formats' inline ByteReader vs core's (LNK2005, see alamo_render_app).
   target_link_libraries(alamo_game PRIVATE alamo_core alamo_game_core alamo_render_galactic alamo_render_sim alamo_ui_draw alamo_ui_hud

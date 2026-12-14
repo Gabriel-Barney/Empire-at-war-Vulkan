@@ -43,7 +43,7 @@ Underworld), where each exists. No other faction is ever charted, so Neutral, Hu
 ## Port
 
 - `game::holocron_chart_players` (`engine/apps/game/src/hud_feeds.cpp`) is the rule. `Holocron::sample`
-  (`engine/apps/game/app/game_info.cpp`) samples only those players.
+  (`engine/apps/game/src/game_info.cpp`) samples only those players.
 - Not ported:
   - The multiplayer filter. The port has no galactic multiplayer (DECISIONS.md "Multiplayer code removed").
   - The fewer-than-2-samples early return.

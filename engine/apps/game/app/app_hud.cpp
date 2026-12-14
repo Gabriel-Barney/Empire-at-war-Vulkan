@@ -74,7 +74,7 @@ bool App::local_benefits_from_corruption(const galactic::GalacticSim& g) const {
 void App::set_planet_map(bool open) {
     // §1.1 condition 2: no FoC ability dialog (corruption, sabotage, black market / slice, hack) open. A refused open does
     // nothing (no sound, no text).
-    const bool dialog = session_ui_.panels.special_open() || info_.slice_open();
+    const bool dialog = session_ui_.panels.special_open() || info_ui_.dialogs.slice_open();
     if (open && (screen() != Screen::Galactic || session_ui_.planet_map_open || dialog || !gview_.camera().zoomed() ||
                  !planet_map_allowed(galaxy(), session_ui_.selected_planet, local_player()))) return;
     session_ui_.planet_map_open = open;
@@ -223,7 +223,7 @@ bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
     info.place = !skirmish || place.type != galactic::kNoIndex;  // 0x8f6c0: no battle planet, no fill (the rc's text stays; TR's map-only skirmishes)
     info.begin_button = !session_->spec().attract;  // OI host: the attract demo starts as soon as it is loaded
     const ui::LoadScreenKind kind = ui::battle_load_screen(mission, skirmish, space);  // legacy docs/re/UI.md §5.1 "Which dialog"
-    screens_.close_planet_info();  // GALACTIC_DIALOGS §9.4: IDD_PLANET_INFO never survives into a battle
+    info_ui_.screens.close_planet_info();  // GALACTIC_DIALOGS §9.4: IDD_PLANET_INFO never survives into a battle
     ui_.load.set_progress_source([this] { return bview_.active() ? bview_.load_progress() : 0.0f; });
     if (!ui_.load.open(ui_.gui, kind, info)) return false;
     audio_.music(MusicScene::LoadScreen, local_faction());

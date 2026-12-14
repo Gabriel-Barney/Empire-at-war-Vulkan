@@ -12,6 +12,7 @@
 #include "alamo/game/battle_transition.hpp"
 #include "alamo/game/galactic_panels.hpp"
 #include "alamo/game/hud_feeds.hpp"
+#include "alamo/game/info_state.hpp"
 #include "alamo/game/radar_feed.hpp"
 #include "alamo/game/story_playback.hpp"
 #include "alamo/game/story_present.hpp"
@@ -60,12 +61,16 @@ struct BattlePresentation {
     std::vector<uint32_t> autofire_seen;  // local objects already given their default autofire (sorted)
     bool tsw_pressed = false;
     BattleCamera camera;
+    Encyclopedia encyclopedia;
     std::string intro_movie_line;
     bool interface_hidden = false;    // ToggleInterface key (byte 0x140b3069b)
 };
 
 struct SessionPresentation {
     GalacticPanels panels;
+    Holocron holocron;
+    bool summary_completed = false;
+    Encyclopedia encyclopedia;
     BattlePresentation battle;
     StoryPresenter presenter;
     StoryPlayback playback;
@@ -113,8 +118,18 @@ struct SessionPresentation {
     double last_approach_s = -1e9;              // wall clock of the last enemy-approach announcement
     size_t corruption_speech_seen = 0;  // CampaignBattles::corruption_speech read position (reset per session)
 
+    void set_tooltip_config(const ui::TooltipConfig& config) {
+        encyclopedia.panel.set_config(config);
+        battle.encyclopedia.panel.set_config(config);
+        for (auto* p : panels.all()) p->set_tooltip_config(config);
+    }
+
     void end_battle() { battle = BattlePresentation{}; }
     void end_session() { *this = SessionPresentation{}; }
 };
+
+inline auto& active_encyclopedia(auto& session, bool in_battle) {
+    return in_battle ? session.battle.encyclopedia : session.encyclopedia;
+}
 
 }  // namespace alamo::game

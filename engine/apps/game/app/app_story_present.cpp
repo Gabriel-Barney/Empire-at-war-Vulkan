@@ -133,7 +133,7 @@ void App::story_present_frame() {
     // advisor slot, the Light_Loop an encyclopedia pop-up keeps open), except the Light_Loop held for the text that just
     // ended: retail closes it and opens it again in the frame the next text starts. [port] the pop-up holds the queue also
     // when that movie cannot open.
-    const bool popup = ency_.stage() == ui::EncyclopediaPanel::Stage::Shown;
+    const bool popup = encyclopedia().stage() == ui::EncyclopediaPanel::Stage::Shown;
     const bool bink = full_movie_.playing() || (advisor_movie_.playing() && !light_loop_held());
     const bool blocked = bink || popup || session_ui_.planet_map_open || session_ui_.presenter.cinematic_mode() || story_hides_hud();
     session_ui_.presenter.config().subtitles = options_.audio.subtitles;  // IDC_USE_MOVIE_SUBTITLES gates the Subtitle channel (1.1)
@@ -142,17 +142,17 @@ void App::story_present_frame() {
     // ACTIVATE_RETRY_DIALOG as a reward (5.4): the same IDD_RETRY_DIALOG as the Lua call. USE_RETRY_DIALOG only marks the end-of-battle
     // choice (retail reads it in the battle-end flow, which the port's defeat path already routes to this dialog); HIDE_AUTORESOLVE
     // has no reader in retail (5.3), so the flag is kept and nothing reads it.
-    if (session_ui_.presenter.take_retry_request() && screens_.show_retry()) ++retry_boxes_;
+    if (session_ui_.presenter.take_retry_request() && info_ui_.screens.show_retry()) ++retry_boxes_;
     for (uint32_t n = session_ui_.presenter.take_text_hint_sounds(); n > 0; --n) audio_.ui("GUI_Text_Hint_SFX");  // 1.1: the HINT channel's sound
     if (const std::optional<bool> od = session_ui_.presenter.take_objective_display()) session_ui_.battle.hud.show_objectives(*od);  // 5.5: one shared byte
     story_advisor_frame();
     // TUTORIAL_DIALOG (4): IDD_TUTORIAL_DIALOG with the localized text; a dialog already up ignores the next one.
     for (const StoryTutorialDialog& d : session_ui_.presenter.take_dialogs()) {
-        if (info_.tutorial_open()) continue;
+        if (info_ui_.dialogs.tutorial_open()) continue;
         std::u32string text;
         if (const std::u16string* s = ui_.text.find(d.text_id)) text = ui::utf16_to_utf32(*s);
         else text = ui::utf8_to_utf32(d.text_id);  // [port] a missing id shows the id
-        info_.show_tutorial({std::move(text)}, d.continue_button);
+        info_ui_.dialogs.show_tutorial({std::move(text)}, d.continue_button);
     }
     if (session_ui_.presenter.hint_started()) {  // 6.6: Message for the back of the queue, Urgent for a front insert, Hint for the periodic text
         const StoryShownHint* sh = session_ui_.presenter.shown_hint();

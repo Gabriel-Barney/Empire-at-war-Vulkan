@@ -48,7 +48,7 @@ into the row. A queue counts 1 only when it has a head and that string is non-em
 ## Port
 
 - **Open order:** `ui::InfoScreens::show_info` resets the sort to key 1 A→Z on each summary open.
-- **Key 7:** counts a queue only when its head type has an icon (`engine/apps/game/app/game_info.cpp`).
+- **Key 7:** counts a queue only when its head type has an icon (`engine/apps/game/src/game_info.cpp`).
 - **Key 8 and the Upgrades icons (#459):**
   - `galactic::PlanetState::upgrade_objects` holds `{type, owner, frame}`, the third field read as the galactic frame of
     the add [L].

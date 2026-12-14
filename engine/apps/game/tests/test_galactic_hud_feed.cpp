@@ -146,6 +146,15 @@ int main() {
     types[1].icon_name = "ship";
     types[3].icon_name = "trooper";
     ui::TextDatabase text;
+    game::SessionPresentation campaign;
+    campaign.holocron.sample(sim);
+    campaign.holocron.sample(sim);
+    CHECK(campaign.holocron.samples() == 1);
+    const auto chart = campaign.holocron.chart(sim, data, text);
+    CHECK(chart.economy.size() == 2 && chart.military.size() == 2 && chart.planets.size() == 2);
+    campaign.end_session();
+    CHECK(campaign.holocron.chart(sim, data, text).economy.empty());
+
     ui::HudConstants constants;
     game::GalacticHudFeed feed(data, types, text, constants);
     game::GalacticHudView view;

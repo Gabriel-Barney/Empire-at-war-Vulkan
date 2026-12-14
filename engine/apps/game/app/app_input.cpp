@@ -598,7 +598,7 @@ void App::route_commands(std::vector<commands::EventData>& cmds, std::span<const
                 continue;
             }
             if (route == game::RetreatRoute::Confirm) {
-                screens_.show_retreat_confirm();
+                info_ui_.screens.show_retreat_confirm();
                 continue;
             }
         }
@@ -672,13 +672,13 @@ void App::host_request(const game::host_req::CameraJump& r) {
 }
 void App::host_request(const game::host_req::OpenPlanetInfo& r) {  // GALACTIC_DIALOGS §9: the organiser's planet_info -> IDD_PLANET_INFO
     // Single instance: a click while it is open does nothing (the first planet is kept). No pause, no §6.3 gates.
-    if (screens_.planet_info_open()) return;
+    if (info_ui_.screens.planet_info_open()) return;
     const galactic::GalacticSim* g = galaxy();
     const PlanetIndex row = g ? planet_index(*g, r.planet) : kInvalidPlanet;
     if (row == kInvalidPlanet) return;
     ui::PlanetInfoData d = planet_info_data(*g, row);
     d.planet = r.planet;
-    if (!screens_.show_planet_info(d)) ctl_.notes.push_back("planet info dialog missing");
+    if (!info_ui_.screens.show_planet_info(d)) ctl_.notes.push_back("planet info dialog missing");
 }
 void App::host_request(const game::host_req::BeginReinforcement& r) {  // the drop point is the next left click in the world
     std::optional<sim::LiveBattleReadView> rv;
@@ -1381,17 +1381,16 @@ void App::apply_camera_tuning() {
     if (bview_.active()) bview_.camera().set_tuning(option_tuning(bview_.camera().tuning()));
 }
 void App::apply_tooltip_config() {
-    ency_cfg_.delay_tooltips = options_.gameplay.delay_tooltips;  // IDC_DELAY_TOOLTIPS -> Long_Encyclopedia_Delay
-    ency_.set_config(ency_cfg_);
+    info_ui_.config.delay_tooltips = options_.gameplay.delay_tooltips;  // IDC_DELAY_TOOLTIPS -> Long_Encyclopedia_Delay
+    session_ui_.set_tooltip_config(info_ui_.config);
     // The same GameConstants delays (Tooltip_Delay, ...) for the component tooltips of both HUDs and the shell panels.
-    ui_.galactic_hud.set_tooltip_config(ency_cfg_);
-    ui_.tactical_hud.set_tooltip_config(ency_cfg_);
-    for (ui::HudPanel* p : session_ui_.panels.all()) p->set_tooltip_config(ency_cfg_);
+    ui_.galactic_hud.set_tooltip_config(info_ui_.config);
+    ui_.tactical_hud.set_tooltip_config(info_ui_.config);
 }
 void App::run_pending_menu_action() {
     if (!pending_menu_) return;
     const ui::MenuAction a = *std::exchange(pending_menu_, std::nullopt);
-    if (a.kind == ui::MenuAction::Kind::LoadGame && !screens_.message_dialog().empty()) screens_.close(screens_.message_dialog());
+    if (a.kind == ui::MenuAction::Kind::LoadGame && !info_ui_.screens.message_dialog().empty()) info_ui_.screens.close(info_ui_.screens.message_dialog());
     pending_menu_now_ = true;
     handle_menu_actions({a});
     pending_menu_now_ = false;
@@ -1481,7 +1480,7 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
                     m.tag = "loading";
                     m.small = true;
                     m.caption = txt("TEXT_SAVELOAD_LOADING_MSG", U"Loading...");
-                    screens_.show_message(m);
+                    info_ui_.screens.show_message(m);
                     pending_menu_ = a;
                     break;
                 }

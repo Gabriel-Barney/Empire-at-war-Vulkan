@@ -323,7 +323,7 @@ void App::lua_presentation() {
     };
     events.stop_movies = [this] { stop_movies(); };
     events.message = [this](const auto& e) { story_present_lua(e); };
-    events.retry = [this] { if (screens_.show_retry()) ++retry_boxes_; };
+    events.retry = [this] { if (info_ui_.screens.show_retry()) ++retry_boxes_; };
     const auto scene = story_scene();
     for (const auto& e : log->events()) story_.dispatch(session_ui_.playback, e, scene, events);
     audio_.apply_presentation(log->events(), &session_ui_.playback.audio_cursor());
@@ -705,13 +705,14 @@ void App::session_started(const std::vector<std::string>& diag) {
         session_->set_playthrough(new_playthrough_id(now), now);
     }
     apply_gameplay_options();  // the session start reset the game speed indices (legacy docs/re/MAIN_LOOP.md §1.5)
-    holo_.reset();
+    session_ui_.encyclopedia.panel.init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
+    session_ui_.encyclopedia.panel.set_config(info_ui_.config);
     auto& panels = session_ui_.panels;
     panels.feed = std::make_unique<game::GalacticHudFeed>(data_, ui_.hud_types, ui_.text, hud_consts_);
     for (ui::HudPanel* p : panels.all()) {
         p->init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
         p->set_sfx_hook([this](std::string_view ev, int32_t) { audio_.ui(ev); });
-        p->set_tooltip_config(ency_cfg_);
+        p->set_tooltip_config(info_ui_.config);
     }
     resize_panels();
     hologram_reset();  // #331
@@ -813,6 +814,8 @@ void App::end_session() {
 void App::begin_battle(bool from_save) {
     const auto b = sim::live_battle_view(session_->battle());
     session_ui_.end_battle();
+    session_ui_.battle.encyclopedia.panel.init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
+    session_ui_.battle.encyclopedia.panel.set_config(info_ui_.config);
     ++battles_seen_;
     if (b) session_ui_.battle.observers.seed_reserves(*b, local_player());
     battle_overlays_.reset(data_);
