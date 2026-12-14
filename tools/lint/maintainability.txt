@@ -4,8 +4,8 @@ includers tactical_battle.hpp 11
 lines engine/ai/src/galactic_ai.cpp 3612
 lines engine/ai/src/galactic_ai_tokens.cpp 2955
 lines engine/ai/tactical/src/tactical_ai.cpp 6086
-lines engine/apps/game/app/app_input.cpp 1628
-lines engine/apps/game/app/app_screens.cpp 1773
+lines engine/apps/game/app/app_input.cpp 1612
+lines engine/apps/game/app/app_screens.cpp 1735
 lines engine/apps/game/app/app_script.cpp 2913
 lines engine/apps/game/src/game_audio_host.cpp 2036
 lines engine/apps/game/src/game_session.cpp 1701
@@ -36,11 +36,11 @@ lines engine/tactical/movement/src/movement_system.cpp 2621
 lines engine/tactical/movement/src/movement_system_part2.cpp 2820
 lines engine/tactical/movement/src/movement_system_part3.cpp 2484
 lines engine/tactical/movement/src/space_path.cpp 2030
-lines engine/ui/src/galactic_hud.cpp 2383
+lines engine/ui/src/galactic_hud.cpp 2382
 lines engine/ui/src/gui_dialog.cpp 2065
 lines engine/ui/src/tactical_hud.cpp 2150
 members AbilitySystem 28
-members App 191
+members App 161
 members BattleAi 52
 members CampaignBattles 45
 members CombatSystem 76

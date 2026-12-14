@@ -572,7 +572,7 @@ void App::story_ui_step() {
         v.planet = session_ui_.selected_planet;
         v.zoomed = gview_.camera().zoomed();
         v.zoom_planet = session_ui_.zoom_planet;
-        if (const SpecialDialog* d = session_->special_dialog(); d && d->kind == galactic::kSpecialCorruption && corruption_.open())
+        if (const SpecialDialog* d = session_->special_dialog(); d && d->kind == galactic::kSpecialCorruption && session_ui_.panels.corruption.open())
             v.corruption_planet = d->planet_id;
         if (const SpecialDialog* d = session_->special_dialog()) v.special_kind = d->kind;
         if (const ui::GalacticDrag& drag = ui_.galactic_hud.drag(); drag.active) v.drag = drag.fleet_index == -1 ? 2 : 1;
@@ -595,7 +595,6 @@ void App::shutdown() {
     session_.reset();
     gview_.destroy();
     ui_.shutdown(gpu_);
-    panel_drawer_.destroy(gpu_.renderer);
     targets_.destroy(gpu_.alloc);
     gpu_.shutdown();
     sc_.shutdown();
@@ -671,7 +670,7 @@ bool App::enter_session(std::unique_ptr<GameSession> next, std::string path, con
     // SFXEvent_GUI_Start_Campaign once it has started.
     if (spec.kind == SessionKind::Campaign && !spec.attract && galaxy()) {
         audio_.faction_sfx("SFXEvent_GUI_Start_Campaign");
-        ++announcements_;
+        ++galactic_totals_.announcements;
         session_ui_.summary_auto_open.arm();  // [port: Gabriel] the mission holocron opens with the first chapter (galactic_screens)
     }
     return true;
@@ -720,7 +719,14 @@ void App::session_started(const std::vector<std::string>& diag) {
     }
     apply_gameplay_options();  // the session start reset the game speed indices (legacy docs/re/MAIN_LOOP.md §1.5)
     holo_.reset();
-    galactic_feed_.reset();
+    auto& panels = session_ui_.panels;
+    panels.feed = std::make_unique<game::GalacticHudFeed>(data_, ui_.hud_types, ui_.text, hud_consts_);
+    for (ui::HudPanel* p : panels.all()) {
+        p->init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
+        p->set_sfx_hook([this](std::string_view ev, int32_t) { audio_.ui(ev); });
+        p->set_tooltip_config(ency_cfg_);
+    }
+    resize_panels();
     hologram_reset();  // #331
     // every save carries the presenter (game chunk v2); a story session reads it back in story_reward_step, a
     // loaded game without a story here.
@@ -796,7 +802,6 @@ void App::stop_intro_movie() {
 
 void App::end_session() {
     stop_intro_movie();
-    pending_renames_.clear();
     if (bview_.active()) bview_.stop(gpu_);
     cinematic_reset();  // #564: the battle cam, its engine loop and the TSW shot end with the session
     if (ui_.load.is_open()) ui_.load.close();
@@ -813,6 +818,7 @@ void App::end_session() {
     }
     story_.cancel_load();  // #1014: a loaded game's fade / bars not yet restored go with it
     session_.reset();
+    ui_.galactic_hud.cancel_drag();  // a held press belongs to the outgoing fleet roster
     session_ui_.end_session();
     ui_.front.set_in_game(false);
 }

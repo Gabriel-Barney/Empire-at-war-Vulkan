@@ -586,7 +586,7 @@ void App::battle_cam_input(ui::InputFrame& raw) {
     const ui::KeySet prev = cine_.cam_prev_down;
     cine_.cam_prev_down = down;
     if (screen() != Screen::Battle || !session_ || !bview_.active() || !battle() || ui_.gui.has_focus() || cine_.shot.active() ||
-        rename_.active())  // the rename prompt takes the keyboard
+        session_ui_.panels.rename.active())  // the rename prompt takes the keyboard
         return;
     const BattleCamGates g = battle_cam_gates();
     const BattleCamPicks p = battle_cam_picks();

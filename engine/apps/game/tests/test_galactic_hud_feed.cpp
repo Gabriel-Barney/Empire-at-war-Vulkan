@@ -1,5 +1,7 @@
 // The Galactic HUD from a simulation without a renderer or game data.
 #include "alamo/game/galactic_hud_feed.hpp"
+#include "alamo/game/presentation_lifetime.hpp"
+#include "alamo/ui/hud_font.hpp"
 
 #include <cstdio>
 
@@ -8,7 +10,85 @@ using namespace alamo::galactic;
 
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #expr); return 1; } } while (false)
 
+static int fleet_drop() {
+    // A world drag ends over a revealed planet. The local selection and the two
+    // commands must agree before any HUD action reads the selection.
+    game::SessionPresentation session;
+    auto& panels = session.panels;
+    ui::PickSphere fleet, planet;
+    fleet.id = 7;
+    fleet.owner = 0;
+    fleet.kind = ui::PickKind::Fleet;
+    fleet.radius = 5;
+    planet.id = 42;
+    planet.kind = ui::PickKind::Planet;
+    planet.center.x = 100;
+    planet.radius = 10;
+    const ui::PickSphere items[]{fleet, planet};
+    game::GalacticPickInput drag;
+    drag.items = items;
+    drag.fleet_planet = [](uint32_t) { return 1u; };
+    drag.move_target = [](uint32_t id) { return id == 42; };
+    ui::InputState input;
+    ui::InputFrame mouse;
+    mouse.buttons_down = mouse.buttons_pressed = ui::button_bit(ui::Button::Left);
+    input.update(mouse);
+    mouse.buttons_pressed = 0;
+    mouse.mouse_x = 100;
+    input.update(mouse);
+    drag.left = input.button(ui::Button::Left);
+    CHECK(drag.left.dragging && !game::galactic_pick(drag).drag_move);
+    mouse.buttons_down = 0;
+    mouse.buttons_released = ui::button_bit(ui::Button::Left);
+    input.update(mouse);
+    drag.left = input.button(ui::Button::Left);
+    drag.drag_from = {{static_cast<float>(drag.left.drag.x0), 0, 50}, {0, 0, -1}, 100};
+    drag.drag_to = {{static_cast<float>(drag.left.drag.x1), 0, 50}, {0, 0, -1}, 100};
+    const auto drop = game::galactic_pick(drag);
+    const auto orders = game::GalacticPanels::world_orders(session.orders, drop);
+    CHECK(session.orders.selection() == std::vector<uint32_t>{7});
+    CHECK(orders.size() == 2 && orders[0] == commands::ev::select({7}) &&
+          orders[1] == commands::ev::move_object_to_object(7, 42));
+    mouse.buttons_released = 0;
+    input.update(mouse);
+    drag.left = input.button(ui::Button::Left);
+    CHECK(game::GalacticPanels::world_orders(session.orders, game::galactic_pick(drag)).empty());
+
+    // Only a drop that issued an order gets a sound. A session change cancels a drag.
+    using Cue = game::GalacticPanels::DragCue;
+    CHECK(panels.drag_cue(true, false) == Cue::Start);
+    CHECK(panels.drag_cue(true, false) == Cue::None);
+    CHECK(panels.drag_cue(false, true) == Cue::Drop);
+    CHECK(panels.drag_cue(true, false) == Cue::Start);
+    CHECK(panels.drag_cue(false, false) == Cue::None);
+    CHECK(panels.drag_cue(true, false) == Cue::Start);
+    session.end_session();
+    CHECK(panels.drag_cue(false, true) == Cue::None);
+    return 0;
+}
+
+static int special_panels() {
+    ui::ComponentTable table;
+    ui::TextureAtlas atlas;
+    auto raster = ui::make_box_rasterizer();
+    ui::FontCache fonts(*raster);
+    game::SessionPresentation session;
+    auto& panels = session.panels;
+    for (auto* panel : panels.all()) panel->init(table, atlas, fonts);
+    panels.build_special({}, kSpecialBlackMarket, 42, {});
+    CHECK(panels.market.open() && panels.special_open());
+    panels.build_special({}, kSpecialCorruption, 42, {});
+    CHECK(!panels.market.open() && panels.corruption.open());
+    session.end_battle();
+    CHECK(panels.corruption.open());
+    session.end_session();
+    CHECK(!panels.special_open());
+    return 0;
+}
+
 int main() {
+    CHECK(special_panels() == 0);
+    CHECK(fleet_drop() == 0);
     game::GameData data;
     auto& rules = data.rules;
     rules.factions.resize(3);

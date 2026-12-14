@@ -20,12 +20,17 @@ ui::InputFrame App::idle_frame() const {
 void App::resize_ui() {
     const GameViewRect v = view();
     ui_.resize(v.width, v.height, ui_scale_);
+    resize_panels();
+}
+
+void App::resize_panels() {
+    const GameViewRect v = view();
     // The side panels (hero / market / slice / sabotage / corruption / hack) follow the same canvas; their shells re-anchor.
     const float s = static_cast<float>(ui_scale_) / 100.0f;
-    for (ui::HudPanel* p : panels()) {
+    for (ui::HudPanel* p : session_ui_.panels.all()) {
         p->set_ui_scale(s);
         p->resize(v.width, v.height);
-        if (panel_shells_ok_) panel_shells_.apply(p->layout());
+        if (ui_.panel_shells_ok) ui_.panel_shells.apply(p->layout());
     }
 }
 
@@ -347,7 +352,7 @@ bool App::render_frame() {
     }
     info_.build_overlay(dialogs);  // data-chart lines over IDC_DATA_CHART_IMAGE
     if (credits_.active() && !credits_.build(dialogs, *ui_.fonts, *canvas, now_s_, &hud_images_)) end_credits();  // ended
-    if (rename_.active()) rename_.build(dialogs, *ui_.fonts, *canvas, now_s_);  // [port] fleet / ship rename prompt
+    if (auto& prompt = session_ui_.panels.rename; prompt.active()) prompt.build(dialogs, *ui_.fonts, *canvas, now_s_);
     if (overlay_.shown()) {  // the frame-time overlay, top layer of the dialogs list (under the cursor)
         overlay_.read_ticks();
         overlay_.build(dialogs, *canvas, *ui_.fonts);
@@ -355,7 +360,7 @@ bool App::render_frame() {
     ui::HudDrawList cursor_list;
     if (!bench_active()) update_cursor(cursor_list);  // BM2a: no cursor
     if (drawer) drawer->make_resident(gpu_.renderer);
-    if (panel_shells_ok_) panel_drawer_.make_resident(gpu_.renderer);
+    if (ui_.panel_shells_ok) ui_.panel_drawer.make_resident(gpu_.renderer);
     // Radar event models (tactical HUD only): uploaded the first time a ping names them, drawn at the Models2 step.
     std::span<const ui::HudModelDraw> radar_models;
     if (ui_.radar_models_ok && battle_hud && !galactic) {
@@ -387,11 +392,11 @@ bool App::render_frame() {
                      drawer->draw(gpu_.renderer, *f, c, *canvas, *shells, *layout, step.first, &s1);
                      shell_stats.pending_pipeline += s1.pending_pipeline;
                  }
-                 if (step.kind == ui::HudStepKind::ShellModels && panel_shells_ok_ && !panel_lists.empty()) {
-                     for (ui::HudPanel* p : panels())
+                 if (step.kind == ui::HudStepKind::ShellModels && ui_.panel_shells_ok && !panel_lists.empty()) {
+                     for (ui::HudPanel* p : session_ui_.panels.all())
                          if (p->open()) {
                              render::DrawStats s2;
-                             panel_drawer_.draw(gpu_.renderer, *f, c, p->canvas(), panel_shells_, p->layout(), step.first, &s2);
+                             ui_.panel_drawer.draw(gpu_.renderer, *f, c, p->canvas(), ui_.panel_shells, p->layout(), step.first, &s2);
                          }
                  }
              },
@@ -560,22 +565,23 @@ void App::frame() {
     // [port: Gabriel] The fleet / ship rename prompt takes the keyboard while open (typed text, Backspace, Enter, Esc): no
     // key reaches the camera, the hotkeys, the dialogs or the pause menu. It closes when its screen does (galactic for
     // fleets and ships, the battle for a fleet group, #176).
-    if (rename_.active()) {
-        if (screen() != (rename_.fleet_group() ? Screen::Battle : Screen::Galactic) || !session_ || ui_.gui.has_focus()) {
-            rename_.close();
+    auto& prompt = session_ui_.panels.rename;
+    if (prompt.active()) {
+        if (screen() != (prompt.fleet_group() ? Screen::Battle : Screen::Galactic) || !session_ || ui_.gui.has_focus()) {
+            prompt.close();
         } else {
             const ui::RenamePrompt::Result r =
-                rename_.update(typed, raw.keys_pressed.test(ui::vk::kBack), raw.keys_pressed.test(ui::vk::kReturn),
+                prompt.update(typed, raw.keys_pressed.test(ui::vk::kBack), raw.keys_pressed.test(ui::vk::kReturn),
                                raw.keys_pressed.test(ui::vk::kEscape));
-            if (r == ui::RenamePrompt::Result::Submit && rename_.fleet_group()) {
-                submit(commands::fleet_order::rename(static_cast<uint16_t>(rename_.object()), rename_.utf8()), false);
+            if (r == ui::RenamePrompt::Result::Submit && prompt.fleet_group()) {
+                submit(commands::fleet_order::rename(static_cast<uint16_t>(prompt.object()), prompt.utf8()), false);
             } else if (r == ui::RenamePrompt::Result::Submit) {
-                const std::string raw_name = rename_.utf8();
-                const uint32_t object = rename_.object();
+                const std::string raw_name = prompt.utf8();
+                const uint32_t object = prompt.object();
                 const commands::SubmitResult queued = submit(commands::rename_object_event(object, raw_name), false);
                 std::string name;
                 if (queued.ok() && commands::normalize_object_name(raw_name, name))
-                    pending_renames_[object] = {queued.scheduled_tick, std::move(name)};
+                    session_ui_.panels.pending_rename(object, queued.scheduled_tick, std::move(name));
             }
             typed.clear();
             raw.keys_pressed = {};
@@ -592,7 +598,7 @@ void App::frame() {
     hooks.targeting_active = [this] { return screen() == Screen::Battle && session_ui_.battle.targeting.picks().is(game::WorldPick::Ability) && !paused_ && !ui_.gui.has_focus(); };
     // HUD hit test: open panels first, then the galactic / tactical HUD (hud_panels.hpp host wiring).
     auto panel_hit = [this](int32_t x, int32_t y) {
-        for (ui::HudPanel* p : panels())
+        for (ui::HudPanel* p : session_ui_.panels.all())
             if (p->open())
                 if (const int32_t c = p->hit_test(x, y); c >= 0) return c;
         return -1;
@@ -768,10 +774,7 @@ void App::frame() {
         }
     }
     const auto render0 = Clock::now();
-    if (session_ && !pending_renames_.empty()) {
-        const uint64_t frame = session_->host().frame();
-        std::erase_if(pending_renames_, [frame](const auto& rename) { return rename.second.tick <= frame; });
-    }
+    if (session_) session_ui_.panels.expire_renames(session_->host().frame());
     const bool rendered = render_frame();
     ft_.render = static_cast<float>(ms_since(render0));
     if (!rendered) {

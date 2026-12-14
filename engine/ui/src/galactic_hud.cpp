@@ -1524,8 +1524,7 @@ void GalacticHud::drag_update(const RoutedInput& routed, std::vector<commands::E
                         pops_.push_back({u, drag_.fleet, now_});
                 }
             }
-            press_component_ = -1;
-            drag_ = {};
+            cancel_drag();
         }
     }
     if (press_component_ >= 0 && !drag_.active && routed.owner[static_cast<size_t>(Button::Left)] == PointerTarget::Hud &&

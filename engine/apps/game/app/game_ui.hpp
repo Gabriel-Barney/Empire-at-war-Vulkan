@@ -60,6 +60,10 @@ public:
     ui::GalacticHud galactic_hud;
     ui::TacticalHud tactical_hud;
     TacticalHudConfig tactical_config;
+    ui::ShellSet panel_shells;
+    ui::ShellDrawer panel_drawer;
+    bool panel_shells_ok = false;
+    bool map_shell_open = false;  // HUD_GAPS §4.2: visibility applied to the advanced planet map shell
     ui::ShellSet galactic_shells, tactical_shells;
     ui::ShellDrawer galactic_drawer, tactical_drawer;
     bool galactic_shells_ok = false, tactical_shells_ok = false;

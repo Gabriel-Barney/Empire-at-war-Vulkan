@@ -490,23 +490,15 @@ bool App::init() {
         hud_images_ = [this](std::string_view t) { return ui_.pages.resolve(t); };
         ency_.init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
         std::vector<std::string> names;
-        for (ui::HudPanel* p : panels()) {
-            p->init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
-            p->set_sfx_hook([this](std::string_view ev, int32_t) { audio_.ui(ev); });
+        for (ui::HudPanel* p : session_ui_.panels.all())
             for (const std::string& n : p->shell_names()) names.push_back(n);
-        }
-        apply_tooltip_config();  // encyclopedia, both HUDs and the panels (after the panels' init)
+        apply_tooltip_config();
         std::vector<std::string> missing;
-        panel_shells_.load(ui_.components, [this](std::string_view n) { return gpu_.cache->model(n); }, names, &missing);
+        ui_.panel_shells.load(ui_.components, [this](std::string_view n) { return gpu_.cache->model(n); }, names, &missing);
         const render::TextureSource tex = [this](std::string_view n, assets::TextureRole role) { return gpu_.cache->texture(n, role); };
-        panel_shells_ok_ = !panel_shells_.empty() && panel_drawer_.upload(gpu_.renderer, panel_shells_, tex, &e);
-        panel_drawer_.wait_uploads(gpu_.up);
-        for (const ui::ShellSet::Shell& s : panel_shells_.shells()) panel_shells_.set_visible(s.component, false);
-        for (ui::HudPanel* p : panels()) {
-            p->set_ui_scale(static_cast<float>(ui_scale_) / 100.0f);
-            p->resize(view().width, view().height);
-            panel_shells_.apply(p->layout());
-        }
+        ui_.panel_shells_ok = !ui_.panel_shells.empty() && ui_.panel_drawer.upload(gpu_.renderer, ui_.panel_shells, tex, &e);
+        ui_.panel_drawer.wait_uploads(gpu_.up);
+        for (const ui::ShellSet::Shell& s : ui_.panel_shells.shells()) ui_.panel_shells.set_visible(s.component, false);
     }
     // the tick profiler (wall clock; the sim only writes it) and the frame-time overlay.
     if (opt_.profile) {
@@ -570,13 +562,13 @@ int App::run() {
         std::printf("screens: %" PRIu64 " battle choices, %" PRIu64 " auto-resolve choices, %" PRIu64 " story offers, %" PRIu64
                     " encyclopedia frames, %" PRIu64 " retry boxes, %" PRIu64 " reinforcement drops, holocron %zu chart samples\n",
                     choices_, auto_resolves_, story_dialogs_, ency_shown_, retry_boxes_, hud_totals_.reinforce_drops, holo_.samples());
-        std::printf("reveal: %" PRIu64 " planet-revealed sfx, %" PRIu64 " moves to unrevealed planets dropped\n", reveal_sfx_,
-                    hidden_moves_dropped_);
-        std::printf("build pads: %" PRIu64 " refused clicks (greyed pads)\n", build_refusals_);  // ui4 t02
-        std::printf("announcer: %" PRIu64 " galactic announcements\n", announcements_);       // ui4 t08
+        std::printf("reveal: %" PRIu64 " planet-revealed sfx, %" PRIu64 " moves to unrevealed planets dropped\n", galactic_totals_.reveal_sfx,
+                    galactic_totals_.hidden_moves_dropped);
+        std::printf("build pads: %" PRIu64 " refused clicks (greyed pads)\n", galactic_totals_.build_refusals);  // ui4 t02
+        std::printf("announcer: %" PRIu64 " galactic announcements\n", galactic_totals_.announcements);       // ui4 t08
         std::printf("hud feeds: %" PRIu64 " reticle frames, %" PRIu64 " reticle orders, %" PRIu64 " Lua GUI calls, %zu galactic heroes, "
                     "reticle table %zu, buy bar hidden %" PRIu64 " frames (builder behind the camera)\n",
-                    hud_totals_.reticle_frames, hud_totals_.reticle_orders, gui_calls_applied_, galactic_heroes_.size(),
+                    hud_totals_.reticle_frames, hud_totals_.reticle_orders, gui_calls_applied_, session_ui_.panels.galactic_hero_count,
                     ui_.tactical_config.reticles.size(), hud_totals_.buy_bar_hidden);
         std::printf("move acks: %" PRIu64 " (%" PRIu64 " particles spawned, %" PRIu64 " normal acks killed by a double click)\n",
                     hud_totals_.move_acks, hud_totals_.move_acks_drawn, hud_totals_.move_ack_kills);
@@ -595,8 +587,8 @@ int App::run() {
             std::printf("P4 specials: %" PRIu64 " activations, %" PRIu64 " dialogs, %" PRIu64 " errors, %" PRIu64 " purchases, %" PRIu64
                         " sabotages, %" PRIu64 " hacks, %" PRIu64 " slices (%" PRIu64 " ok), %" PRIu64 " unlocks, %" PRIu64
                         " respawns scheduled / %" PRIu64 " done, %" PRIu64 " SFX, %" PRIu64 " messages\n",
-                        activations_, ss.dialogs, ss.errors, ss.purchases, ss.sabotages, ss.hacks, ss.slices, ss.slice_successes,
-                        ss.types_unlocked, ss.respawns_scheduled, ss.respawned, special_sfx_, special_msgs_);
+                        galactic_totals_.activations, ss.dialogs, ss.errors, ss.purchases, ss.sabotages, ss.hacks, ss.slices, ss.slice_successes,
+                        ss.types_unlocked, ss.respawns_scheduled, ss.respawned, galactic_totals_.special_sfx, galactic_totals_.special_msgs);
             std::printf("OI host: %" PRIu64 " ticks under the cinematic rate lock, %" PRIu64 " fast-forward toggles, %" PRIu64
                         " attract demos, %" PRIu64 " audio flag changes\n",
                         session_->rate_lock_ticks(), fast_toggles_, attract_runs_, audio_.stats().flag_changes);

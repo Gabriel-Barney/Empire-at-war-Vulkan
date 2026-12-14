@@ -205,7 +205,7 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
                 if (session_) session_->close_special_dialog();
                 break;
             // #71 t01: SpecialAbility kind 2 (REMAINING_GAPS 1.3.1); [port] a refused pick closes the panel. (The smoke's
-            // panel_preview_ is a black-market preview: it never opens this dialog, so no preview check here.)
+            // black-market preview never opens this dialog, so no preview check here.)
             case K::Slice:
                 session_ui_.story_ui.generic("slice");
                 session_ui_.story_ui.generic("slice_slot");  // 0x3e4450: the slot-bar form of the pick [M]  // STY1 t03 (0xf5d10 / 0x3e4450): the option was picked
@@ -1218,8 +1218,9 @@ std::optional<ui::EncyclopediaEntry> App::corruption_icon_entry(uint32_t planet_
 
 void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     build_closeup_planet_popup(dl, canvas);
+    auto& panels = session_ui_.panels;
     if (ui_.gui.has_focus()) {
-        tooltip_trigger_fleet_ = 0;
+        panels.tooltip_fleet = 0;
         ency_.update(-1, 0, now_s_);
         return;
     }
@@ -1276,23 +1277,23 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     if (summary) object = stack_land ? (kEncyLandKey | stack_fleet) : stack_fleet;
     {
         const uint32_t key = stack_fleet == 0 ? 0u : (stack_fleet ^ (stack_land ? 0x80000000u : 0u));
-        if (key != 0 && key != tooltip_trigger_fleet_) session_ui_.story_ui.generic(stack_land ? "land_tooltip" : "fleet_tooltip");
-        tooltip_trigger_fleet_ = key;
+        if (key != 0 && key != panels.tooltip_fleet) session_ui_.story_ui.generic(stack_land ? "land_tooltip" : "fleet_tooltip");
+        panels.tooltip_fleet = key;
     }
     if (type == objects::kNone && !summary) object = 0;
     int32_t component = -1;
     // FIXPASS_GALACTIC §2.2 hover: a good hero slot shows its hero's pop-up.
-    if (hero_panel_.open() && hero_panel_.hover_component() >= 0 && hero_panel_.hover_hero() != 0)
-        for (const auto& [id, t] : hero_types_)
-            if (id == hero_panel_.hover_hero()) {
-                component = hero_panel_.hover_component();
+    if (panels.heroes.open() && panels.heroes.hover_component() >= 0 && panels.heroes.hover_hero() != 0)
+        for (const auto& [id, t] : panels.hero_types)
+            if (id == panels.heroes.hover_hero()) {
+                component = panels.heroes.hover_component();
                 object = id;
                 type = t;
             }
     // #724 (0x2e0c20 [H]): a hovered corruption choice button (corrupt_button_icon_a/b/c) shows its choice's pop-up.
-    if (component < 0 && corruption_.open() && corruption_.hover_component() >= 0) {
-        component = corruption_.hover_component();
-        object = kEncyCorruptKey | static_cast<uint32_t>(corruption_.hover_option());
+    if (component < 0 && panels.corruption.open() && panels.corruption.hover_component() >= 0) {
+        component = panels.corruption.hover_component();
+        object = kEncyCorruptKey | static_cast<uint32_t>(panels.corruption.hover_option());
         type = objects::kNone;
     }
     // ui4 t07 (HUD_GAPS §2.2): a hovered build pad or queue hologram shows its type's pop-up (keyed kEncyTypeKey | type: it
@@ -1347,8 +1348,8 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     }
     if ((shown & 0xF0000000u) == kEncyCorruptKey) {
         const size_t i = shown & 0x0FFFFFFFu;
-        if (i < corrupt_tips_.size() && !corrupt_tips_[i].header.empty() &&
-            ency_.build(dl, canvas, corrupt_tips_[i], layout, ui_.faction_alt()).x > 0.0f)
+        if (i < panels.corrupt_tips.size() && !panels.corrupt_tips[i].header.empty() &&
+            ency_.build(dl, canvas, panels.corrupt_tips[i], layout, ui_.faction_alt()).x > 0.0f)
             ++ency_shown_;
         return;
     }
@@ -1568,7 +1569,8 @@ void App::update_cursor(ui::HudDrawList& dl) {
         c.drop_on_fleet = d.over_fleet;
         c.drop_on_planet = d.over_planet >= 0;
         c.drop_valid = d.valid;
-        if (const uint32_t target = galactic_feed_.planet_id(d.over_planet); target && session_ && !session_->move_target_revealed(target))
+        if (const uint32_t target = session_ui_.panels.feed ? session_ui_.panels.feed->planet_id(d.over_planet) : 0;
+            target && session_ && !session_->move_target_revealed(target))
             c.drop_valid = false;  // GRC 1.1: an unrevealed planet is no drop target
     } else if (screen() == Screen::Battle) {
         const auto drag = bview_.camera().drag();
@@ -1626,18 +1628,16 @@ void App::update_cursor(ui::HudDrawList& dl) {
 
 // Panels of the current screen into `lists` (one draw list per open panel; their shells follow open()).
 void App::build_panels(std::vector<ui::HudDrawList>& lists) {
-    const ui::Vec2f cur{static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())};
-    auto frame_of = [&](ui::PanelFrame& f, bool open) {
-        f.open = open;
-        f.faction_alt = ui_.faction_alt();
-        f.shells_loaded = panel_shells_ok_;
-        f.time = now_s_;
-        f.cursor_px = cur;
-        f.dialog_has_focus = ui_.gui.has_focus();
-    };
+    auto& panels = session_ui_.panels;
+    ui::HeroPanelFrame hf;
+    hf.faction_alt = ui_.faction_alt();
+    hf.shells_loaded = ui_.panel_shells_ok;
+    hf.time = now_s_;
+    hf.cursor_px = {static_cast<float>(input_.mouse_x()), static_cast<float>(input_.mouse_y())};
+    hf.dialog_has_focus = ui_.gui.has_focus();
     // Hero roster (battle): the local player's named heroes on the map, and the types with Show_Hero_Head.
     std::vector<ui::HeroEntry> heroes;
-    hero_types_.clear();
+    panels.hero_types.clear();
     if (screen() == Screen::Battle && bview_.active())
         for (const render::SnapshotObject& o : bview_.frame().objects)
             if (o.owner == local_player() && o.type < data_.types.size() && heroes.size() < 11 &&
@@ -1656,32 +1656,30 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
                         c != tactical::combat::kNoObject)
                         e.container = static_cast<uint32_t>(c);
                 e.tooltip = type_label(data_, ui_.text, o.type);
-                hero_types_.emplace_back(e.object, o.type);
+                panels.hero_types.emplace_back(e.object, o.type);
                 heroes.push_back(e);
             }
     // HUD_GAPS §3.2: the galactic roster (good set) every frame - the local player's named heroes on the map, then the
     // ones being built / awaiting respawn, max 11.
     if (screen() == Screen::Galactic)
         if (const galactic::GalacticSim* gs = galaxy()) {
-            const std::vector<uint32_t> sel = session_ui_.orders.selection();
-            galactic_heroes_ = galactic_hero_entries(
+            heroes = galactic_hero_entries(
                 *gs, local_player(),
-                [this](uint32_t t) { return type_icon(t); }, sel, 11,
-                [this](uint32_t t) { return galactic_feed_.type_ranking(t); });
-            for (ui::HeroEntry& e : galactic_heroes_)
+                [this](uint32_t t) { return type_icon(t); }, session_ui_.orders.selection(), 11,
+                [this](uint32_t t) { return session_ui_.panels.feed->type_ranking(t); });
+            for (ui::HeroEntry& e : heroes)
                 if (const objects::TypeIndex t = data_.types.resolve_name(e.type_name); t != objects::kNone) {
                     e.tooltip = type_label(data_, ui_.text, t);
-                    if (e.object != 0 && e.object != commands::kNoObject) hero_types_.emplace_back(e.object, t);
+                    if (e.object != 0 && e.object != commands::kNoObject) panels.hero_types.emplace_back(e.object, t);
                 }
-            heroes = galactic_heroes_;
+            panels.galactic_hero_count = heroes.size();
         }
-    ui::HeroPanelFrame hf;
-    frame_of(hf, !heroes.empty());
+    hf.open = !heroes.empty();
     // FIXPASS_GALACTIC §2.1: the good bar is the local player's own (self / allied heroes), whatever the faction.
     hf.good = true;
     hf.tactical = screen() == Screen::Battle;
     hf.heroes = heroes;
-    hero_panel_.build(hf);
+    panels.heroes.build(hf);
     const bool galactic = screen() == Screen::Galactic;
     // P4 host: the open special dialog (GameSession::special_dialog, else the smoke's preview) feeds its panel from the
     // GalacticSim getters (game_info.cpp special_panel).
@@ -1691,9 +1689,9 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
     PlanetIndex pi = kInvalidPlanet;
     uint32_t planet_id = commands::kNoObject, hero_id = 0;
     if (g && kind) {
-        planet_id = dlg ? dlg->planet_id : preview_planet_;
+        planet_id = dlg ? dlg->planet_id : panels.preview_planet;
         hero_id = dlg ? dlg->hero_id : 0;
-        pi = dlg ? dlg->planet : planet_index(*g, preview_planet_);
+        pi = dlg ? dlg->planet : planet_index(*g, panels.preview_planet);
     }
     // #71 t08 / t01: the Neutralize_Hero and slice picks are GUI dialogs (IDD_NEUTRALIZE_HERO_DIALOG, IDD_SLICE_DIALOG), not
     // HUD panels. Each is open while the session's dialog of its kind is; a new one (another frame) is shown afresh, and the
@@ -1701,13 +1699,13 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
     // and the *Cancelled kinds.
     const auto sync = [&](uint32_t which, bool open, auto rows, auto show, auto set, auto close) {
         if (galactic && dlg && g && dlg->kind == which) {
-            if (open && special_shown_ != dlg->frame) {
+            if (open && panels.special_shown != dlg->frame) {
                 (info_.*close)();
                 open = false;
             }
             if (!open) {
                 (info_.*show)(rows());
-                special_shown_ = dlg->frame;
+                panels.special_shown = dlg->frame;
             } else {
                 (info_.*set)(rows());
             }
@@ -1723,49 +1721,13 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
          &ui::InfoScreens::set_slice, &ui::InfoScreens::close_slice);
     SpecialPanelData pd;
     if (g && pi != kInvalidPlanet) pd = special_panel(*g, data_, ui_.text, ui_.hud_types, local_player(), kind, pi, hero_id);
-    const bool show = galactic && pi != kInvalidPlanet;
-    ui::BlackMarketFrame mf;
-    frame_of(mf, show && kind == galactic::kSpecialBlackMarket);
-    mf.planet = planet_id;
-    mf.title = pd.title;
-    mf.subtitle = pd.subtitle;
-    mf.tech_label = pd.market_tech;
-    mf.slots_label = pd.market_slots;
-    mf.purchased_label = pd.market_purchased;
-    mf.items = pd.market;
-    market_.build(mf);
-    ui::SabotageFrame sf;
-    frame_of(sf, show && kind == galactic::kSpecialSabotage);
-    sf.planet = planet_id;
-    sf.subtitle = pd.sabotage_building;  // #318: bm_title stays empty
-    sf.steal_text = pd.sabotage_description;
-    sf.targets = pd.sabotage;
-    sabotage_.build(sf);
-    ui::CorruptionFrame cf;
-    frame_of(cf, show && kind == galactic::kSpecialCorruption);
-    cf.planet = planet_id;
-    cf.planet_title = pd.title;        // #318 (0x1403c6eb0 [H]): TEXT_CORRUPTION_TITLE, then the planet's name
-    cf.planet_subtitle = pd.subtitle;  // the defiler lines stay empty in choice mode
-    cf.requirement_label = pd.corruption_requirement;
-    cf.options = pd.corruption;  // P4 host: requirement n/m rows, enabled by corruption_requirements (all four checks)
-    corrupt_tips_.clear();
-    for (const ui::CorruptionOption& o : pd.corruption) corrupt_tips_.push_back(o.tooltip);
-    corruption_.build(cf);
-    ui::HackFrame kf;
-    frame_of(kf, show && kind == galactic::kSpecialHack);
-    kf.planet = planet_id;
-    kf.target = pd.hack_target;
-    kf.title = pd.title;
-    kf.cost = pd.hack_cost;
-    kf.lines = pd.hack_lines;
-    kf.enabled = pd.hack_enabled;
-    hack_.build(kf);
+    panels.build_special(hf, galactic && pi != kInvalidPlanet ? kind : 0, planet_id, pd);
     // Panels may share a shell (market / slice): hide every panel shell, then show the open panels' active ones.
-    for (ui::HudPanel* p : panels())
+    for (ui::HudPanel* p : panels.all())
         for (const int32_t s : p->shells())
-            if (s >= 0) panel_shells_.set_visible(static_cast<uint32_t>(s), false);
-    for (ui::HudPanel* p : panels()) {
-        if (const int32_t s = p->active_shell(); s >= 0) panel_shells_.set_visible(static_cast<uint32_t>(s), true);
+            if (s >= 0) ui_.panel_shells.set_visible(static_cast<uint32_t>(s), false);
+    for (ui::HudPanel* p : panels.all()) {
+        if (const int32_t s = p->active_shell(); s >= 0) ui_.panel_shells.set_visible(static_cast<uint32_t>(s), true);
         if (p->open()) lists.push_back(p->draw_list());
     }
 }
