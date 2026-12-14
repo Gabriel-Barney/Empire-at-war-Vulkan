@@ -47,7 +47,16 @@ endif()
 # Stage 2: the tactical AI mode on the A2 framework (contexts, goal hooks, free stores, plans / task forces on
 # the Lua bridge): alamo_ai_tactical_world (needs A2's alamo_ai_lua and engine/lua).
 if(TARGET alamo_ai_lua)
-  add_library(alamo_ai_tactical_world STATIC src/tactical_ai.cpp)
+  add_library(alamo_ai_tactical_world STATIC
+    src/tactical_ai.cpp
+    src/tactical_ai_player.cpp
+    src/tactical_ai_free_store.cpp
+    src/tactical_ai_production.cpp
+    src/tactical_ai_plans.cpp
+    src/tactical_ai_statuses.cpp
+    src/tactical_ai_orders.cpp
+    src/tactical_ai_queries.cpp
+    src/tactical_ai_save.cpp)
   add_library(alamo::ai_tactical_world ALIAS alamo_ai_tactical_world)
   target_link_libraries(alamo_ai_tactical_world PUBLIC alamo_ai_tactical alamo_ai_lua alamo_ai alamo_lua alamo_objects
                                                        alamo_commands alamo_data alamo_engine_flags PRIVATE alamo_lua_vm
