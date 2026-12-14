@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "alamo/game/game_data.hpp"
+#include "alamo/game/galactic_panels.hpp"
 #include "alamo/game/presentation_lifetime.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/hud_feeds.hpp"
@@ -113,28 +114,6 @@ struct HolocronSummaryView {
 HolocronSummaryView holocron_summary(const GameSession& s, const StoryDialogCache& cache, const ui::TextDatabase& text, bool completed,
                                      uint64_t selected_id);
 
-// P4 host: rows of the FoC galactic special panels for an open dialog (GameSession::special_dialog), from the GalacticSim
-// getters (galactic special_systems.hpp; legacy docs/re/P4_SIM_SYSTEMS.md). `kind` = galactic::kSpecial*; `hero_id` = the dialog's
-// buyer / saboteur / defiler / hacker (0: none, e.g. a preview).
-//   black market  bm_offers in item-table order (max 5 shown): name / description / icon from BlackMarketItems.xml, price,
-//                 enabled = affordable and not purchased [port], tech icon by the item's faction (0 Rebel, 1 Empire)
-//   sabotage      sabotage_targets rows (cost >= 1), enabled = affordable
-//   corruption    corruption_choices (slot order): cost, the requirement rows "n/m" of corruption_requirements (missions,
-//                 units, planets) and the mission map line, enabled = all four checks (P4 5.2: the dialog's rule)
-//   hack          hack_find_super_weapon target, Hack_Super_Weapon_Cost, enabled = a target and the credits
-struct SpecialPanelData {
-    std::u32string title, subtitle, hero;
-    std::vector<ui::BlackMarketItem> market;
-    std::u32string market_tech, market_slots, market_purchased;  // the black market's static labels (#318)
-    std::vector<ui::SabotageTarget> sabotage;
-    std::u32string sabotage_building, sabotage_description;  // the sabotage shell's texts (#318)
-    std::vector<ui::CorruptionOption> corruption;
-    std::u32string corruption_requirement;  // TEXT_CORRUPTION_REQUIREMENT (#318)
-    uint32_t hack_target = 0;
-    std::u32string hack_cost;
-    std::vector<std::u32string> hack_lines;
-    bool hack_enabled = false;
-};
 // #724: the GameConstants corruption lists (CorruptionChoiceArt, every list filled).
 CorruptionChoiceArt corruption_art(const GameData& d);
 SpecialPanelData special_panel(const galactic::GalacticSim& g, const GameData& d, const ui::TextDatabase& text,

@@ -14,13 +14,6 @@ ui::AdvisorMovieFrame App::advisor_movie_frame() const {
             {static_cast<float>(cb[0]), static_cast<float>(cb[1])}};
 }
 
-std::string_view App::displayed_object_name(const galactic::GalacticSim& g, objects::ObjectHandle object) const {
-    if (g.store().alive(object))
-        if (auto pending = pending_renames_.find(static_cast<uint32_t>(g.store().id(object))); pending != pending_renames_.end())
-            return pending->second.name;
-    return g.object_name(object);
-}
-
 // the owner faction's colour from the Factions.xml table (render::load_faction_colors), not a guess: text = true
 // -> <Display_Font_Color> (planet labels / Planet Info name: GALACTIC_DIALOGS §9.2 [H] reads faction +0xb8..+0xc4;
 // that the map labels use it too is [M]), else <Color> (pancake secondary colour, ring / selection tint). An unowned
@@ -81,12 +74,12 @@ bool App::local_benefits_from_corruption(const galactic::GalacticSim& g) const {
 void App::set_planet_map(bool open) {
     // §1.1 condition 2: no FoC ability dialog (corruption, sabotage, black market / slice, hack) open. A refused open does
     // nothing (no sound, no text).
-    const bool dialog = corruption_.open() || sabotage_.open() || market_.open() || hack_.open() || info_.slice_open();
+    const bool dialog = session_ui_.panels.special_open() || info_.slice_open();
     if (open && (screen() != Screen::Galactic || session_ui_.planet_map_open || dialog || !gview_.camera().zoomed() ||
                  !planet_map_allowed(galaxy(), session_ui_.selected_planet, local_player()))) return;
     session_ui_.planet_map_open = open;
     session_ui_.planet_map_planet = open ? session_ui_.selected_planet : 0u;
-    galactic_feed_.close_map();
+    if (session_ui_.panels.feed) session_ui_.panels.feed->close_map();
 }
 
 // GALACTIC_DIALOGS §9.2: IDD_PLANET_INFO from the planet TYPE (static XML text); no live sim state and no
@@ -281,7 +274,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     view.hero_filter = (ui_.galactic_hud.filter_bits() & ui::kFilterHero) != 0;
     view.conflicts = session_ && session_->battles() ? &session_->battles()->conflicts() : nullptr;
     view.palette = [this, g](int32_t owner, ui::Rgba8 fallback) { return faction_rgba(*g, owner, false, fallback); };
-    view.name = [this, g](objects::ObjectHandle object) { return displayed_object_name(*g, object); };
+    view.name = [this, g](objects::ObjectHandle object) { return session_ui_.panels.displayed_object_name(*g, object); };
     std::vector<game::GalacticHudPlanet> shown;
     shown.reserve(gview_.frame().planets.size());
     auto to8 = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
@@ -295,7 +288,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     view.zoomed = gview_.camera().zoomed();
     view.pause_requested = session_ && session_->pause_requested();
     if (session_ && session_->paused()) view.paused_orders = session_->pending_orders(local_player());
-    const auto land = galactic_feed_.fill(g, shown, std::move(view), planets, f);
+    const auto land = session_ui_.panels.feed->fill(g, shown, std::move(view), planets, f);
     f.alternate_mouse = session_ui_.orders.alternate_mouse();
     f.faction_alt = ui_.faction_alt();
     f.shells_loaded = ui_.galactic_shells_ok;
@@ -306,11 +299,11 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
             ui_.galactic_shells.set_mesh_alpha(s.component, "land_art_ALT", land.alpha);
         }
     if (f.advanced_map_open) f.planet_map.images = &hud_images_;
-    if (f.advanced_map_open != map_shell_open_) {
-        map_shell_open_ = f.advanced_map_open;
+    if (f.advanced_map_open != ui_.map_shell_open) {
+        ui_.map_shell_open = f.advanced_map_open;
         for (const ui::ShellSet::Shell& s : ui_.galactic_shells.shells())
             if (static_cast<size_t>(s.component) < ui_.components.size() && ui_.components[s.component].name == "map_shell")
-                ui_.galactic_shells.set_visible(s.component, map_shell_open_);
+                ui_.galactic_shells.set_visible(s.component, ui_.map_shell_open);
         ui_.galactic_shells.apply(ui_.galactic_hud.layout());
     }
     // GALACTIC_DIALOGS §1 banner, §2.1 holocron flash, screen text ([port] each line 6 s, the last second fading).
@@ -444,7 +437,7 @@ void App::build_tactical_hud() {
                 const auto gid = view->galactic_unit(static_cast<objects::ObjectId>(id));
                 if (gid == objects::kNoObjectId) return {};
                 const objects::ObjectHandle h = g->store().find(gid);
-                return g->store().alive(h) ? ui::utf8_to_utf32(displayed_object_name(*g, h)) : std::u32string();
+                return g->store().alive(h) ? ui::utf8_to_utf32(session_ui_.panels.displayed_object_name(*g, h)) : std::u32string();
             };
         v.interface_hidden = session_ui_.battle.interface_hidden;
         v.reinforce_selected = session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement);

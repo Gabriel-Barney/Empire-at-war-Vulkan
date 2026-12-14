@@ -556,6 +556,17 @@ void test_closed_while_dragging() {
             CHECK(e.center_px(name).x < 0);  // no hit box
         }
     }
+    // A new campaign can reuse the same component for a different fleet while the button is held.
+    e.hud.cancel_drag();
+    e.frame.organize_open = true;
+    e.build({make_fleet(901, 0, false, 1)}, true);
+    r.world.mouse_x += 10;
+    e.hud.update_input(r, false, false, 1.1, out);
+    CHECK(!e.hud.drag().active);
+    r.owner = {};
+    r.hud = {{HudPointerEvent::Kind::Release, Button::Left, -1, r.world.mouse_x, r.world.mouse_y}};
+    e.hud.update_input(r, false, false, 1.2, out);
+    CHECK(out.empty());
 }
 
 // #75 t06 (retail shell bones): the fleet header sits on its pane's tab right of the "Fleet n" label, scaled to the tab,

@@ -10,6 +10,7 @@
 #include "alamo/game/battle_cam.hpp"
 #include "alamo/game/battle_observers.hpp"
 #include "alamo/game/battle_transition.hpp"
+#include "alamo/game/galactic_panels.hpp"
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/game/radar_feed.hpp"
 #include "alamo/game/story_playback.hpp"
@@ -71,6 +72,7 @@ struct BattlePresentation {
 };
 
 struct SessionPresentation {
+    GalacticPanels panels;
     BattlePresentation battle;
     StoryPresenter presenter;
     StoryPlayback playback;

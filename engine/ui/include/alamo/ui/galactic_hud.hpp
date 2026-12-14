@@ -728,6 +728,11 @@ public:
                       std::vector<HudAction>* actions = nullptr);
     // Fleet drag state (cursor choice: CursorContext::fleet_drag / drop_on_fleet / drop_on_planet / drop_valid).
     const GalacticDrag& drag() const { return drag_; }
+    void cancel_drag() {
+        press_component_ = -1;
+        press_stack_ = {};
+        drag_ = {};
+    }
     // A draggable pad of the last build (cursor CAN_GRAB).
     bool draggable(int32_t component) const;
     // #722 where the dragged pad's icon is drawn (canvas units): the cursor, or the Snap_Location component under it.

@@ -350,7 +350,7 @@ private:
     const std::vector<DisplayMode>& display_mode_list() const override { return display_modes_; }
     uint64_t holocron_updates() const override { return holocron_updates_; }
     size_t holocron_chapters() const override { return session_ui_.holocron_chapters.size(); }
-    bool market_open() const override { return market_.open(); }
+    bool market_open() const override { return session_ui_.panels.market.open(); }
     bool show_battle_end(const ui::BattleEndInfo& info) override { return screens_.show_battle_end(info); }
     void quit() override { flow_.on(ScreenEvent::Quit); }
     const std::vector<ui::HudUnit>& hud_units() const override { return session_ui_.battle.hud.units; }
@@ -379,10 +379,10 @@ private:
     bool full_movie_shown() const override { return full_movie_.has_frame(); }
     uint32_t selected_planet() const override { return session_ui_.selected_planet; }
     void select_planet(uint32_t planet) override { session_ui_.selected_planet = planet; }
-    uint32_t preview_planet() const override { return preview_planet_; }
-    void set_preview_planet(uint32_t planet) override { preview_planet_ = planet; }
-    uint32_t panel_preview() const override { return panel_preview_; }
-    void set_panel_preview(uint32_t panel) override { panel_preview_ = panel; }
+    uint32_t preview_planet() const override { return session_ui_.panels.preview_planet; }
+    void set_preview_planet(uint32_t planet) override { session_ui_.panels.preview_planet = planet; }
+    uint32_t panel_preview() const override { return session_ui_.panels.preview; }
+    void set_panel_preview(uint32_t panel) override { session_ui_.panels.preview = panel; }
     const GameSession* session() const override { return session_.get(); }
     const CrcRegistry* crc_registry() override { return session_ ? &session_->host().crc_registry() : nullptr; }
     std::string check_save() override { return session_ ? session_->check_save() : std::string(); }
@@ -465,14 +465,6 @@ private:
     render::DrawStats draw_stats_;
     // the frame-time overlay and this frame's phase times (wall clock, presentation only).
     FrameOverlay overlay_;
-    // [port: Gabriel, 2026-11-13] fleet / ship rename prompt (HudAction::Rename opens it; app_frame.cpp feeds and draws it).
-    ui::RenamePrompt rename_;
-    struct PendingRename {
-        uint64_t tick = 0;
-        std::string name;
-    };
-    std::map<uint32_t, PendingRename> pending_renames_;
-    std::string_view displayed_object_name(const galactic::GalacticSim& galaxy, objects::ObjectHandle object) const;
     FrameTimes ft_;
     Clock::time_point frame_t0_{};
     uint64_t battles_seen_ = 0;
@@ -514,29 +506,13 @@ private:
     void apply_camera_page();    // FOVs, key bindings and the queue modifier
     void apply_gameplay_page();  // tooltips, camera tuning, gameplay options
     void queue_default_autofire(std::vector<commands::EventData>& cmds);
-    bool map_shell_open_ = false;  // HUD_GAPS §4.2: map_shell shown (advanced planet map)
-    ui::HeroPanel hero_panel_;
-    std::vector<std::pair<uint32_t, objects::TypeIndex>> hero_types_;  // hero bar entries: object -> type (hover pop-up)
     bool story_controls_locked() const;  // the story's Lock_Controls state (FIXPASS_GALACTIC §2.2 gate)
     bool story_keys_swallowed() const;   // #1056: the overlay eats every key but Esc (0x44b3a0, byte 0x140a28c91)
-    ui::BlackMarketPanel market_;
-    ui::SabotagePanel sabotage_;
-    ui::CorruptionPanel corruption_;
-    ui::HackPanel hack_;
-    ui::ShellSet panel_shells_;
-    ui::ShellDrawer panel_drawer_;
-    bool panel_shells_ok_ = false;
-    std::vector<std::pair<uint32_t, uint32_t>> drag_moves_;  // galactic drag-to-move this frame (fleet, planet)
-    game::GalacticHudFeed galactic_feed_{data_, ui_.hud_types, ui_.text, hud_consts_};
-    uint64_t hidden_moves_dropped_ = 0, reveal_sfx_ = 0;
+    game::GalacticHudTotals galactic_totals_;
     game::TacticalHudTotals hud_totals_;
     ui::GuiImageResolver hud_images_;
-    std::vector<ui::HeroEntry> galactic_heroes_;
     uint64_t gui_calls_applied_ = 0;
     uint64_t refused_ = 0;                                   // commands the session refused (submit)
-    bool fleet_drag_active_ = false;      // galactic HUD fleet drag of the last frame (drag / drop sounds)
-    uint32_t drag_route_fleet_ = 0, drag_route_target_ = 0;  // the cached route's fleet / target planet ids
-    std::vector<PlanetIndex> drag_route_;                    // its planets (fleet_drag_route)
     SessionSpec pending_skirmish_;        // skirmish waiting for the buy-units screen
     ui::BuyUnitsState buy_;
     std::map<std::string, uint32_t> bought_;  // type -> count (skirmish purchases)
@@ -549,6 +525,7 @@ private:
     // [port: Gabriel] Options > Video > UI Scale in percent (live play: the profile's, 100 at first start); 0 in scripted /
     // smoke / benchmark runs, which keep the original fitted UI so their captures do not depend on the window size.
     int32_t ui_scale_ = 0;
+    void resize_panels();
     void resize_ui();  // the GUI, both HUDs and the side panels to the game area at ui_scale_
     // [port: Gabriel 2026-12-08] Options > Video > Widescreen: off (the default in live play) keeps the game in a 4:3 area
     // centred in a wider window, black bars at the sides; on, or any scripted / smoke / benchmark run, fills the window.
@@ -708,18 +685,9 @@ private:
     std::optional<ui::EncyclopediaEntry> corruption_icon_entry(uint32_t planet_id) const;
     ui::Rgba8 corrupt_side_rgba(const galactic::GalacticSim& g) const;
     static std::u32string ency_text(const ui::TextDatabase& text, std::string_view id);
-    std::vector<ui::EncyclopediaEntry> corrupt_tips_;
-    // P4 host: the FoC galactic panels follow GameSession::special_dialog() (opened by a SpecialDialog event of the local
-    // player); panel_preview_ = a presentation-only black-market preview of the smoke (no sim dialog, clicks ignored).
     uint32_t panel_kind() const;
-    uint32_t panel_preview_ = 0;
-    uint64_t special_shown_ = 0;  // #71 t08 / t01: the SpecialDialog::frame of the pick dialog on screen
-    uint32_t preview_planet_ = 0;
-    uint64_t special_sfx_ = 0, special_msgs_ = 0, activations_ = 0;
     void galactic_message(std::string_view id);  // a message-callback text as a white screen-text line
     void announcer_feedback();                   // ui4 t08
-    uint64_t announcements_ = 0;                 // announcer events played
-    uint64_t build_refusals_ = 0;  // clicks on greyed galactic build pads (negative feedback)
     // #471: the fleet / land tooltip summary of a hovered stack (key: a fleet's id, or kEncyLandKey | a planet's id).
     // Above every object id the sim hands out (ids count up from 1) and apart from the build pads' 0xE0000000 type keys.
     static constexpr uint32_t kEncyLandKey = 0xD0000000u;
@@ -766,7 +734,6 @@ private:
     // the one camera that skips the audio fog test (#327 t01).
     bool presentation_cinematic() const;
     void special_feedback();
-    std::vector<ui::HudPanel*> panels() { return {&hero_panel_, &market_, &sabotage_, &corruption_, &hack_}; }
     void handle_screen_actions(const std::vector<ui::ScreenAction>& acts);
     void handle_hud_actions(const std::vector<ui::HudAction>& acts);
     // #803: the host state game::plan_hud_action reads, and the host requests it returns.
@@ -848,7 +815,6 @@ private:
     void build_panels(std::vector<ui::HudDrawList>& lists);
     void update_cursor(ui::HudDrawList& dl);
     ui::CreditsRoll credits_;            // the front end's credits roll (ShowCredits)
-    uint32_t tooltip_trigger_fleet_ = 0;  // the fleet / land stack whose fleet_tooltip / land_tooltip fired last
     void show_credits();
     void end_credits();          // the roll ended or was skipped: stops the Credits movie, back to the main menu
     bool credits_movie_ = false;  // the Credits movie behind the roll is open

@@ -305,6 +305,7 @@ void GameUi::shutdown(GpuCore& gpu) {
     galactic_drawer.destroy(gpu.renderer);
     tactical_drawer.destroy(gpu.renderer);
     radar_drawer.destroy(gpu.renderer);
+    panel_drawer.destroy(gpu.renderer);
 }
 
 }  // namespace alamo::game
