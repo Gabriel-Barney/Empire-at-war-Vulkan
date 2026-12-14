@@ -211,7 +211,7 @@ public:
     bool read(ByteReader& r);
 
 private:
-    // the fields after the world section, for save_io::Out (write) and save_io::Hash (hash). battle_ai.cpp.
+    // the fields after the world section, for save_io::Out (write) and save_io::Hash (hash). battle_ai_save.cpp.
     template <class A>
     void visit_saved(A& a) const;
 

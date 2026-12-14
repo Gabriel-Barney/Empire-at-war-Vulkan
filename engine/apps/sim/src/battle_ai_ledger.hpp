@@ -5,7 +5,7 @@
 //   DERIVED(member, "why")   recomputed from saved state, a per-type cache, scratch, or a diagnostic counter;
 //   CHECKED(member, "why")   not restored, but write() / read() read it.
 // tools/lint/check_battle_ledger.py (ctest alamo_sim_battle_ledger_lint) checks it against
-// battle_ai.hpp and the bodies of write / read / hash / visit_saved in battle_ai.cpp. write() and hash() walk the saved
+// battle_ai.hpp and the bodies of write / read / hash / visit_saved in battle_ai_save.cpp. write() and hash() walk the saved
 // fields through one list (visit_saved), so a field the save gains enters the CRC unless it is marked save_only.
 // Order: the declaration order in battle_ai.hpp. Read by the lint only (not compiled).
 #pragma once

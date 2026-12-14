@@ -4,7 +4,6 @@ includers tactical_battle.hpp 11
 lines engine/ai/src/galactic_ai_tokens.cpp 2955
 lines engine/apps/headless/main.cpp 1512
 lines engine/apps/headless/skirmish_run.cpp 1587
-lines engine/apps/sim/src/battle_ai.cpp 3225
 lines engine/apps/sim/src/battle_catalog.cpp 1665
 lines engine/apps/sim/src/campaign_battles.cpp 2144
 lines engine/galactic/include/alamo/galactic/campaign.hpp 1778
