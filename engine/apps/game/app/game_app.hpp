@@ -68,8 +68,8 @@
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/render/png.hpp"
 #include "alamo/sim/battle_read_view.hpp"
-#include "app_probe.hpp"
-#include "screen_flow.hpp"
+#include "alamo/game/app_probe.hpp"
+#include "alamo/game/screen_flow.hpp"
 #include "alamo/data/xml.hpp"
 #include "alamo/galactic/victory.hpp"     // Int-verify: campaign end
 #include "alamo/sim/campaign_battles.hpp"  // Int-final: corruption command
@@ -114,22 +114,6 @@ namespace alamo_game_app {
 using namespace alamo;
 using namespace alamo::game;
 using Clock = std::chrono::steady_clock;
-
-inline std::string env_or_empty(const char* name) {
-#ifdef _MSC_VER
-    char* v = nullptr;
-    size_t len = 0;
-    std::string out;
-    if (_dupenv_s(&v, &len, name) == 0 && v) {
-        out = v;
-        std::free(v);
-    }
-    return out;
-#else
-    const char* v = std::getenv(name);
-    return v ? std::string(v) : std::string();
-#endif
-}
 
 inline double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 inline uint64_t final_crc(const CrcLog& log) { return log.records.empty() ? 0 : log.records.back().combined; }
@@ -298,10 +282,14 @@ private:
     std::vector<ProbeUnit> battle_units() const override;
     const sim::BattleStats* battle_stats() const override;
     void menu_action(const ui::MenuAction& action) override;
-    ScriptControl& control() override { return ctl_; }
+    ScriptControl& control() override { return script_.control; }
     uint64_t frames() const override { return frames_; }
     double now_s() const override { return now_s_; }
-    const GameUi& ui() const override { return ui_; }
+    bool story_open() const override { return ui_.gui.find(ui::dlg::kStory) != nullptr; }
+    void close_story() override { ui_.gui.close(ui::dlg::kStory); }
+    ProbeUi ui() const override {
+        return {ui_.gui, ui_.front, ui_.load, ui_.galactic_hud, ui_.tactical_hud, ui_.components, ui_.text, ui_.hud_types, ui_.hotkeys};
+    }
     bool scroll_list_to(const std::string& dialog, const std::string& control, int32_t row) override;
     bool set_selected_row(const std::string& dialog, const std::string& control, int32_t row) override;
     bool menu_paused() const override { return paused_; }
@@ -316,7 +304,7 @@ private:
     }
     uint64_t encyclopedia_shown() const override { return info_ui_.encyclopedia_shown; }
     const std::vector<ui::GalacticScreenText>& screen_text() const override { return session_ui_.screen_text; }
-    const std::vector<DisplayMode>& display_mode_list() const override { return display_modes_; }
+    size_t display_mode_count() const override { return display_modes_.size(); }
     uint64_t holocron_updates() const override { return holocron_updates_; }
     size_t holocron_chapters() const override { return session_ui_.holocron_chapters.size(); }
     bool market_open() const override { return session_ui_.panels.market.open(); }
@@ -340,11 +328,20 @@ private:
     const std::vector<ui::HudOrderQueue>& queues() const override { return session_ui_.battle.hud.feed().queues(); }
     uint32_t width() const override { return targets_.width; }
     uint32_t height() const override { return targets_.height; }
-    const BattleView& battle_view() const override { return bview_; }
+    bool battle_active() const override { return bview_.active(); }
+    bool space() const override { return bview_.space(); }
+    const terrain::Terrain* land_terrain() const override;
+    std::vector<DrawnUnit> drawn_units() const override;
+    ProbeBattleStats battle_draw_stats() const override;
+    ui::CameraParams battle_params() const override { return bview_.camera_params(width(), height()); }
     ui::TacticalCameraController& battle_camera() override { return bview_.camera(); }
-    const GalacticView& galactic_view() const override { return gview_; }
+    ui::CameraParams galactic_params() const override { return gview_.camera_params(width(), height()); }
+    std::vector<ui::PickSphere> pick_items() const override { return gview_.pick_items(); }
+    bool galactic_settled() const override { return gview_.settled(); }
+    std::vector<DrawnPlanet> drawn_planets() const override;
+    std::optional<Vec3> moving_fleet() const override;
     ui::GalacticCameraController& galactic_camera() override { return gview_.camera(); }
-    const render::DrawStats& draw_stats() const override { return draw_stats_; }
+    ProbeDrawStats draw_stats() const override { return {draw_stats_.draws, draw_stats_.pending_pipeline, draw_stats_.translation_pending}; }
     bool full_movie_shown() const override { return full_movie_.has_frame(); }
     uint32_t selected_planet() const override { return session_ui_.selected_planet; }
     void select_planet(uint32_t planet) override { session_ui_.selected_planet = planet; }
@@ -356,7 +353,7 @@ private:
     const CrcRegistry* crc_registry() override { return session_ ? &session_->host().crc_registry() : nullptr; }
     std::string check_save() override { return session_ ? session_->check_save() : std::string(); }
     const GameData& data() const override { return data_; }
-    const Options& options() const override { return opt_; }
+    SmokeOptions options() const override { return {opt_.smoke, opt_.png_dir, opt_.fleet_groups}; }
     const std::string& saves_dir() const override { return saves_dir_; }
     uint64_t saves_written() const override { return saves_written_; }
     uint64_t saves_loaded() const override { return saves_loaded_; }
@@ -382,12 +379,7 @@ private:
     game::TargetingContext targeting_context(std::optional<sim::LiveBattleReadView>& rv) const;
     void take_targeting(const game::TargetingResult& r, std::vector<commands::EventData>* cmds = nullptr);
     void strike_toggle(game::WorldPick strike);  // b_special_weapon / hotkey 22 (land) / pb_switch
-    std::vector<ScriptStep> script_;
-    size_t script_step_ = 0;
-    uint32_t step_frames_ = 0;
-    // the script run's notes, ok / failed flags, presentation holds and screenshot request (app_probe.hpp, #154)
-    ScriptControl ctl_;
-    uint32_t story_dialog_frames_ = 0;
+    SmokeDriver script_;
     bool paused_ = false;     // pause menu
     // N1 / t09: saved games (save_games.hpp; the Save / Load dialogs, MenuAction SaveGame / LoadGame / DeleteSave).
     std::string saves_dir_;

@@ -1,14 +1,28 @@
-// alamo_game App: the scripted smoke steps shared by app_script.cpp (skirmish / land / campaign smokes) and
-// app_script_saveload.cpp (the save / load menus smoke, --smoke saveload).
+// Command builders shared by the smoke programs. Only app_script.hpp is needed by the host.
 #pragma once
-#include <functional>
-#include <string>
-#include <vector>
+#include <algorithm>
+#include <cmath>
+#include <cinttypes>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <set>
 
-#include "app_probe.hpp"  // #154: the steps see the game only through AppProbe
+#include "alamo/core/ascii.hpp"
+#include "alamo/game/app_script.hpp"
+#include "alamo/game/game_info.hpp"
+#include "alamo/game/host_text.hpp"
+#include "alamo/game/world_pick.hpp"
+#include "alamo/sim/battle_read_view.hpp"
+#include "alamo/sim/battle_stats.hpp"
+#include "alamo/ui/hotkeys.hpp"
+#include "alamo/ui/orders.hpp"
 
-namespace alamo_game_app::script {
+namespace alamo_game_app {
+using namespace alamo;
+using namespace alamo::game;
 
+namespace script {
 // A click as three frames: move, press, release (InputState: a click without a drag); true once done.
 struct ClickState {
     int phase = 0;
@@ -49,8 +63,32 @@ void add_camera_playtest_steps(std::vector<ScriptStep>& s, const std::string& pr
 // --smoke saveload (app_script_saveload.cpp): the steps after the main menu is shown.
 void add_saveload_steps(std::vector<ScriptStep>& s);
 
-// The steps of smoke `opt.smoke` (skirmish, land, campaign, saveload), built at start; `probe` is the running game
-// (read at build time only for the campaign menu rows).
-std::vector<ScriptStep> make_script(const Options& opt, AppProbe& probe);
-
-}  // namespace alamo_game_app::script
+bool staging_has_game_types(AppProbe& a);
+ScriptStep step_select_game_type(int32_t type);
+void add_holocron_day_steps(std::vector<ScriptStep>& s);
+void add_pause_steps(std::vector<ScriptStep>& s, std::string shot = {});
+ScriptStep step_encyclopedia(std::string name);
+ScriptStep step_unit_tooltip(std::string file);
+ScriptStep step_victory_screen(std::string file);
+void add_fleet_group_steps(std::vector<ScriptStep>& s, const std::string& prefix);
+void add_control_group_steps(std::vector<ScriptStep>& s);
+ScriptStep step_skirmish_faction();
+ScriptStep step_select_all(std::shared_ptr<bool> none = nullptr);
+ScriptStep step_attack_enemy(const std::shared_ptr<bool>& no_enemy, bool shift = false);
+bool smoke_unit_moves(AppProbe& a, const std::string& type);
+void gate_steps(std::vector<ScriptStep>& s, size_t from, const std::shared_ptr<bool>& skip);
+void gate_battle_over(std::vector<ScriptStep>& s, size_t from);
+ScriptStep step_move_ground(bool shift = false);
+ScriptStep step_drag_box(std::string file);
+ScriptStep step_combat(bool land);
+ScriptStep step_voice_playtest(uint32_t frames);
+ScriptStep step_reinforce();
+ScriptStep step_reinforce_hover(std::string file);
+ScriptStep step_ability_pick();
+ScriptStep step_zoom_light(std::string file);
+ScriptStep step_fleet_slots(std::string sel_file, std::string drag_file);
+ScriptStep step_galactic_invade(std::shared_ptr<bool> skip);
+ScriptStep answer_ai_attacks(ScriptStep inner);
+ScriptStep step_galactic_move(bool drag);
+}  // namespace script
+}  // namespace alamo_game_app

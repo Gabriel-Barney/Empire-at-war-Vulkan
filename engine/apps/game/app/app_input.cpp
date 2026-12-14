@@ -455,8 +455,8 @@ game::SimGateInput App::sim_gate_input() const {
     game::SimGateInput in;
     in.screen = static_cast<game::SimGateInput::Screen>(screen());
     in.session = session_ != nullptr;
-    in.probe_hold = ctl_.hold_sim;
-    in.script_hold = ctl_.script_hold;
+    in.probe_hold = script_.control.hold_sim;
+    in.script_hold = script_.control.script_hold;
     in.paused = paused_;
     in.battle_end_open = session_ui_.transition.end_open();
     in.story_summary_open = session_ui_.story_summary_open;
@@ -678,7 +678,7 @@ void App::host_request(const game::host_req::OpenPlanetInfo& r) {  // GALACTIC_D
     if (row == kInvalidPlanet) return;
     ui::PlanetInfoData d = planet_info_data(*g, row);
     d.planet = r.planet;
-    if (!info_ui_.screens.show_planet_info(d)) ctl_.notes.push_back("planet info dialog missing");
+    if (!info_ui_.screens.show_planet_info(d)) control().notes.push_back("planet info dialog missing");
 }
 void App::host_request(const game::host_req::BeginReinforcement& r) {  // the drop point is the next left click in the world
     std::optional<sim::LiveBattleReadView> rv;
@@ -1415,7 +1415,7 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
                 c.difficulty = a.difficulty;
                 c.game_options = game::CampaignOptionsPage::session_options(a.game_options);  // ui1 t06
                 if (!start_session(make_session_spec(c, session_options()))) {
-                    ctl_.notes.push_back("campaign " + a.campaign + " did not start");
+                    control().notes.push_back("campaign " + a.campaign + " did not start");
                     open_main_menu();
                 }
                 break;

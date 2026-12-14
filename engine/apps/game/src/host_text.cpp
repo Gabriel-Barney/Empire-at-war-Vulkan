@@ -1,6 +1,7 @@
 // #137 [port]: UTF-8 host strings (host_text.hpp).
 #include "alamo/game/host_text.hpp"
 
+#include <cstdlib>
 #include <string>
 
 #include "alamo/core/host_fs.hpp"
@@ -8,6 +9,22 @@
 namespace alamo::game {
 
 namespace fs = std::filesystem;
+
+std::string env_or_empty(const char* name) {
+#ifdef _MSC_VER
+    char* v = nullptr;
+    size_t len = 0;
+    std::string out;
+    if (_dupenv_s(&v, &len, name) == 0 && v) {
+        out = v;
+        std::free(v);
+    }
+    return out;
+#else
+    const char* v = std::getenv(name);
+    return v ? std::string(v) : std::string();
+#endif
+}
 
 std::string env_utf8(const char* name) { return host_env_utf8(name); }  // #338: core host_fs
 

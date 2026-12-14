@@ -188,7 +188,7 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
                 const bool land = skirmish_map_is_land(s.skirmish_map);
                 if (!units.empty()) (land ? s.skirmish.ground_human : s.skirmish.units_human) = units;
                 if (!start_session(s)) {
-                    ctl_.notes.push_back("skirmish on " + s.skirmish_map + " did not start");
+                    control().notes.push_back("skirmish on " + s.skirmish_map + " did not start");
                     open_main_menu();
                 }
                 break;
@@ -556,7 +556,7 @@ bool App::load_save_file(const std::string& path, const commands::CommandRecordi
     }
     if (s->loaded_with_different_data()) {  // D3: the session is marked; bugs in it are not port bugs
         std::printf("saves: %s loaded with different data (not supported)\n", path.c_str());
-        ctl_.notes.push_back("loaded with different data: " + path + " (continuing an outdated save on a newer mod version is not supported)");
+        control().notes.push_back("loaded with different data: " + path + " (continuing an outdated save on a newer mod version is not supported)");
     }
     return enter_session(std::move(s), path, replay);
 }
@@ -969,7 +969,7 @@ void App::show_campaign_end(bool victory) {
             if (!art.image.empty()) score.image = std::string(art.image);
         }
     }
-    if (!info_ui_.screens.show_campaign_score(score)) ctl_.notes.push_back("campaign score dialog missing");
+    if (!info_ui_.screens.show_campaign_score(score)) control().notes.push_back("campaign score dialog missing");
     {  // Music_Event_Strategic_Win / _Lose (mode 16); a lost campaign names the winner as the enemy faction, as
        // the battle end does (the _Vs_Faction row first).
         std::string winner;
@@ -1004,7 +1004,7 @@ void App::next_end_movie() {
         const game::CampaignEndMovie m = std::move(session_ui_.end_movies.front());
         session_ui_.end_movies.erase(session_ui_.end_movies.begin());
         std::string err;
-        if (!full_movie_.open(data_, audio_, m.name, m.loop, &err)) ctl_.notes.push_back("campaign end movie " + m.name + ": " + err);
+        if (!full_movie_.open(data_, audio_, m.name, m.loop, &err)) control().notes.push_back("campaign end movie " + m.name + ": " + err);
     }
 }
 
@@ -1019,7 +1019,7 @@ void App::open_holocron(ui::InfoPage page) {
     info_ui_.dialogs.set_data_chart(session_ui_.holocron.chart(*g, data_, ui_.text));
     info_ui_.dialogs.set_tech_tree(session_ui_.holocron.tech_tree(*g, data_, ui_.hud_types, local_player(), false));
     info_ui_.dialogs.set_summary(session_ui_.holocron.summary(*g, data_, ui_.text, ui_.hud_types, local_player()));
-    if (!info_ui_.dialogs.show_info(page)) ctl_.notes.push_back("holocron page missing");
+    if (!info_ui_.dialogs.show_info(page)) control().notes.push_back("holocron page missing");
 }
 
 // GALACTIC_DIALOGS §2.2 / §2.8: IDD_STORY_SUMMARY_DIALOG from the sim's holocron list (holocron_summary): the tab's
@@ -1042,7 +1042,7 @@ void App::open_story_summary() {
         if (sim::StorySession* story = session_->host().story()) story->mark_holocron_read(v.selected_index);
 #endif
     if (!info_ui_.dialogs.show_story_summary(v.info)) {
-        ctl_.notes.push_back("story summary dialog missing");
+        control().notes.push_back("story summary dialog missing");
         return;
     }
     session_ui_.holocron_flash = false;

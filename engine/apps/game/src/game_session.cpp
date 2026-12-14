@@ -1,5 +1,4 @@
 ﻿#include "alamo/game/game_session.hpp"
-
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>
@@ -13,6 +12,7 @@
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/economy.hpp"
 #include "alamo/sim/battle_ai.hpp"
+#include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/l1_loaders.hpp"  // skirmish_option_defaults
 #include "alamo/sim/save_session.hpp"
 #include "alamo/sim/session_assembly.hpp"
@@ -1506,7 +1506,7 @@ SaveMeta GameSession::save_meta(std::string name, int64_t saved_at) const {
         if (campaign && period > 0) m.week = static_cast<uint32_t>(frame / period) + 1u;
         // A skirmish is its battle: its clock is the battle's (0:00 while the fleet is still on its way), not the galaxy's.
         if (!campaign) {
-            const sim::TacticalBattle* b = battle();
+            const auto b = sim::live_battle_view(battle());
             m.game_seconds = b ? b->frame() / 30u : 0u;
         }
     }
@@ -1629,7 +1629,7 @@ bool GameSession::start_from_save(const SaveFile& save, std::string* err, const 
     // #912: the cohesion preference is not in the "game" chunk; a loaded battle holds the local player's setting, so
     // after_tick does not send the default back to it.
     if (local_player_ >= 0)
-        if (const sim::TacticalBattle* b = battle()) fleet_cohesion_ = b->fleet_cohesion(static_cast<uint8_t>(local_player_));
+        if (const auto b = sim::live_battle_view(battle())) fleet_cohesion_ = b->fleet_cohesion(static_cast<uint8_t>(local_player_));
     load_point_ = {save.tick, commands::save_digest(save.encode())};
     if (replay) {
         if (!host_->replay_after_load(replay, load_point_, &e)) return fail("replay: " + e);

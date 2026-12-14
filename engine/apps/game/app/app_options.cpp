@@ -173,18 +173,18 @@ void App::show_credits() {
     std::vector<uint8_t> bytes;
     const std::string lang = ui_.text.language.empty() ? std::string("ENGLISH") : ui_.text.language;
     if (!data_.files->read(ui::credits_path(lang), bytes) && !data_.files->read(ui::credits_path("ENGLISH"), bytes)) {
-        ctl_.notes.push_back("credits: no CreditsText DAT");
+        control().notes.push_back("credits: no CreditsText DAT");
         return;
     }
     std::vector<ui::CreditsLine> lines;
     if (!ui::parse_credits(bytes, lines) || lines.empty()) {
-        ctl_.notes.push_back("credits: CreditsText DAT not readable");
+        control().notes.push_back("credits: CreditsText DAT not readable");
         return;
     }
     ui_.gui.close_all();
     std::string err;
     credits_movie_ = full_movie_.open(data_, audio_, "Credits", true, &err);
-    if (!credits_movie_) ctl_.notes.push_back("credits: no Credits movie (" + err + ")");
+    if (!credits_movie_) control().notes.push_back("credits: no Credits movie (" + err + ")");
     credits_.start(std::move(lines), ui::credits_style(data_.db.constants()), now_s_, !credits_movie_);
 }
 

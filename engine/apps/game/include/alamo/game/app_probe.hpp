@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -23,19 +24,22 @@
 #include "alamo/ui/hud_panels.hpp"
 #include "alamo/ui/input.hpp"
 #include "alamo/ui/targeting.hpp"
-#include "game_display.hpp"  // DisplayMode
-#include "game_ui.hpp"
-#include "screen_flow.hpp"   // Screen
+#include "alamo/game/script_driver.hpp"
+#include "alamo/game/screen_flow.hpp"
+#include "alamo/ui/camera.hpp"
+#include "alamo/ui/galactic_hud.hpp"
+#include "alamo/ui/load_screen.hpp"
+#include "alamo/ui/tactical_hud.hpp"
 
+namespace alamo::terrain {
+struct Terrain;
+}
 namespace alamo::sim {
 struct BattleStats;
 class TacticalBattle;
 }
 namespace alamo::game {
 class GameSession;
-}
-namespace alamo::render {
-struct DrawStats;
 }
 namespace alamo::ui {
 struct WorldPickTests;
@@ -53,28 +57,52 @@ struct ProbeUnit {
     bool fights = false;  // the combat system has it
 };
 
-// The script run's bookkeeping. The App owns it: its step runner, PNG readback, bench PNGs and screenshot hotkey read
-// and write it too; the script reaches it through AppProbe::control().
-struct ScriptControl {
-    std::vector<std::string> notes;  // printed at the end of the run
-    bool smoke_ok = true;            // false: the run reports failure at its end
-    bool failed = false;             // the script cannot go on: the run stops
-    std::string shot_path;           // set: the next rendered frame is read back into this PNG
-    bool shot_done = false;
-    bool hold_sim = false;      // presentation-only pause (screenshots settle; never changes what the sim computes)
-    bool hold_release = false;  // hold_sim ends before the NEXT script step runs (that step keeps its frame's ticks)
-    bool script_hold = false;   // the same for a whole stretch of script steps (step_shot leaves it alone)
+class AppProbe;
+using ScriptControl = alamo::game::ScriptControl;
+using SmokeDriver = alamo::game::ScriptDriver<AppProbe>;
+using ScriptStep = SmokeDriver::Step;
+
+struct SmokeOptions {
+    const std::string& smoke;
+    const std::string& png_dir;
+    bool fleet_groups;
 };
 
-struct Options;  // game_app.hpp: the command line
+// Only the UI and snapshot fields used by smoke commands cross the host boundary.
+struct ProbeUi {
+    const alamo::ui::GuiManager& gui;
+    const alamo::ui::FrontEnd& front;
+    const alamo::ui::LoadScreen& load;
+    const alamo::ui::GalacticHud& galactic_hud;
+    const alamo::ui::TacticalHud& tactical_hud;
+    const alamo::ui::ComponentTable& components;
+    const alamo::ui::TextDatabase& text;
+    const std::vector<alamo::ui::HudTypeInfo>& hud_types;
+    const alamo::ui::HotkeyTable& hotkeys;
+};
 
-class AppProbe;
-// One scripted step: fills the frame's input (or leaves it idle) and returns true when done. Steps run in order; a step
-// sees the running game only through the probe.
-struct ScriptStep {
-    std::string name;
-    std::function<bool(AppProbe&, alamo::ui::InputFrame&)> run;
-    uint32_t timeout_frames = 3600;
+struct DrawnUnit {
+    alamo::objects::ObjectId id;
+    alamo::objects::TypeIndex type;
+    int32_t owner;
+    alamo::Vec3 position, facing;
+    bool dying;
+};
+
+struct DrawnPlanet {
+    alamo::objects::ObjectId id;
+    alamo::objects::TypeIndex type;
+    alamo::Vec3 position;
+    bool fogged;
+};
+
+struct ProbeDrawStats {
+    uint32_t draws, pending_pipeline, translation_pending;
+};
+
+struct ProbeBattleStats {
+    uint32_t corpses, lasers_peak, model_projectiles_peak;
+    uint64_t decals;
 };
 
 class AppProbe {
@@ -101,8 +129,10 @@ public:
     virtual double now_s() const = 0;     // wall seconds since start (the presentation clock)
 
     // ---- screen and dialogs ----
+    virtual bool story_open() const = 0;
+    virtual void close_story() = 0;
     virtual Screen screen() const = 0;
-    virtual const alamo::game::GameUi& ui() const = 0;  // the dialogs, HUDs, text and the HUD type table as drawn
+    virtual ProbeUi ui() const = 0;  // the dialogs, HUDs, text and the HUD type table as drawn
     // Scrolls list `control` of the open dialog `dialog` so row `row` is visible (false: no such dialog).
     virtual bool scroll_list_to(const std::string& dialog, const std::string& control, int32_t row) = 0;
     // Sets the selected row of list / combo `control` of the open dialog `dialog` (no click; false: no such control).
@@ -118,7 +148,7 @@ public:
     virtual const alamo::ui::EncyclopediaPanel& encyclopedia() const = 0;
     virtual uint64_t encyclopedia_shown() const = 0;                   // encyclopedia pop-ups shown so far
     virtual const std::vector<alamo::ui::GalacticScreenText>& screen_text() const = 0;  // this frame's galactic text feed
-    virtual const std::vector<alamo::game::DisplayMode>& display_mode_list() const = 0;
+    virtual size_t display_mode_count() const = 0;
     virtual uint64_t holocron_updates() const = 0;
     virtual size_t holocron_chapters() const = 0;  // story chapters the holocron lists
     virtual bool market_open() const = 0;          // the black market panel
@@ -152,11 +182,20 @@ public:
     // ---- views and cameras (what is drawn: the script aims its clicks at the drawn frame) ----
     virtual uint32_t width() const = 0;  // the render target size
     virtual uint32_t height() const = 0;
-    virtual const alamo::game::BattleView& battle_view() const = 0;
+    virtual bool battle_active() const = 0;
+    virtual bool space() const = 0;
+    virtual const alamo::terrain::Terrain* land_terrain() const = 0;
+    virtual std::vector<DrawnUnit> drawn_units() const = 0;
+    virtual ProbeBattleStats battle_draw_stats() const = 0;
+    virtual alamo::ui::CameraParams battle_params() const = 0;
     virtual alamo::ui::TacticalCameraController& battle_camera() = 0;
-    virtual const alamo::game::GalacticView& galactic_view() const = 0;
+    virtual alamo::ui::CameraParams galactic_params() const = 0;
+    virtual std::vector<alamo::ui::PickSphere> pick_items() const = 0;
+    virtual bool galactic_settled() const = 0;
+    virtual std::vector<DrawnPlanet> drawn_planets() const = 0;
+    virtual std::optional<alamo::Vec3> moving_fleet() const = 0;
     virtual alamo::ui::GalacticCameraController& galactic_camera() = 0;
-    virtual const alamo::render::DrawStats& draw_stats() const = 0;
+    virtual ProbeDrawStats draw_stats() const = 0;
     virtual bool present_settled() const = 0;  // models, textures and pipelines of the shown frame are all in
     virtual const alamo::ui::WorldPickTests* world_pick_tests() = 0;  // the tactical world pick's tests (null: no battle)
     virtual bool full_movie_shown() const = 0;  // the full-screen movie slot has a frame
@@ -174,7 +213,7 @@ public:
     virtual int32_t local_player() const = 0;
     virtual const alamo::sim::TacticalBattle* battle() const = 0;  // null without a battle
     virtual const alamo::game::GameData& data() const = 0;
-    virtual const Options& options() const = 0;
+    virtual SmokeOptions options() const = 0;
     virtual const std::string& saves_dir() const = 0;
     virtual uint64_t saves_written() const = 0;
     virtual uint64_t saves_loaded() const = 0;
