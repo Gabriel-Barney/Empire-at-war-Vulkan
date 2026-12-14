@@ -89,6 +89,27 @@ std::vector<uint8_t> shell_mesh_hidden(const ShellModelInfo& info, int32_t alt) 
     return out;
 }
 
+// Retail 0x3e3a20 sets the terrain's Diffuse alpha directly. The shell draw multiplies
+// by visibility instead, so start at full alpha even on TR boards authored at zero.
+// Keep the model cache untouched and preserve the material's lighting channels.
+static std::shared_ptr<const assets::ModelAsset> prepare_land_art(std::shared_ptr<const assets::ModelAsset> model) {
+    std::shared_ptr<assets::ModelAsset> copy;
+    for (size_t i = 0; i < model->submeshes.size(); ++i) {
+        const auto& sub = model->submeshes[i];
+        if (sub.mesh >= model->meshes.size()) continue;
+        const auto& name = model->meshes[sub.mesh].name;
+        if (!ascii_istarts_with(name, "land_art_ALT") || shell_alt_index(name) < 0) continue;
+        const auto& params = sub.material.params;
+        for (size_t j = 0; j < params.size(); ++j) {
+            const auto& p = params[j];
+            if (p.type != assets::ParamType::Float4 || !ascii_iequals(p.name, "Diffuse") || p.value.w == 1.0f) continue;
+            if (!copy) copy = std::make_shared<assets::ModelAsset>(*model);
+            copy->submeshes[i].material.params[j].value.w = 1.0f;
+        }
+    }
+    return copy ? copy : model;
+}
+
 size_t ShellSet::load(const ComponentTable& table, const ModelLoader& loader, std::span<const std::string> names,
                       std::vector<std::string>* missing) {
     shells_.clear();
@@ -111,7 +132,7 @@ size_t ShellSet::load(const ComponentTable& table, const ModelLoader& loader, st
         s.model_name = c.model_name;
         s.dialog_scene = data::parse_flag_char(c.raw_value("DIALOG_SCENE"));
         s.info = shell_model_info(*model);
-        s.model = std::move(model);
+        s.model = prepare_land_art(std::move(model));
         s.mesh_hidden = shell_mesh_hidden(s.info, s.alt);
         shells_.push_back(std::move(s));
     }

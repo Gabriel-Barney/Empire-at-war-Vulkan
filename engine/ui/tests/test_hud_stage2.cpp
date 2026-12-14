@@ -296,6 +296,32 @@ std::shared_ptr<assets::ModelAsset> synthetic_shell() {
     return m;
 }
 
+void test_garrison_board_opacity() {
+    // TR's land_art_ALT0 has a transparent Diffuse. Retail sets its alpha at runtime.
+    auto model = synthetic_shell();
+    model->meshes[3].name = "land_art_ALT0";
+    assets::MaterialParam diffuse;
+    diffuse.name = "Diffuse";
+    diffuse.type = assets::ParamType::Float4;
+    diffuse.value = {0.2f, 0.3f, 0.4f, 0.0f};
+    for (uint32_t mesh : {3u, 4u}) {
+        auto& sub = model->submeshes.emplace_back();
+        sub.mesh = mesh;
+        sub.material.params.push_back(diffuse);
+    }
+    ShellSet set;
+    CHECK2(set.load(stage2_table(), [&](std::string_view) { return model; }) == 1);
+    if (set.shells().empty()) return;
+    const auto& shell = set.shells().front();
+    const auto& parts = shell.model->submeshes;
+    const auto& color = parts[0].material.params.front().value;
+    CHECK2(color.w == 1.0f && color.x == 0.2f && color.y == 0.3f && color.z == 0.4f);
+    CHECK2(parts[1].material.params.front().value.w == 0.0f);
+    CHECK2(model->submeshes[0].material.params.front().value.w == 0.0f);
+    set.set_mesh_alpha(shell.component, "land_art_ALT", 0.25f);
+    CHECK2(shell.mask_main.size() > 3 && shell.mask_faded.size() > 3 && shell.mask_main[3] && !shell.mask_faded[3] && shell.fade_alpha == 0.25f);
+}
+
 void test_shell_models() {
     CHECK2(shell_alt_index("Empire_Faceplate_ALT0") == 0 && shell_alt_index("b_Help_Droid_Rebel_alt1") == 1 &&
            shell_alt_index("x_ALT12") == 12 && shell_alt_index("a_ALT") == -1 && shell_alt_index("a_ALTx") == -1 &&
@@ -3296,6 +3322,7 @@ void test_tactical_stage2() {
 int run_stage2_tests() {
 #ifdef ALAMO_UI_HAVE_ASSETS
     test_shell_models();
+    test_garrison_board_opacity();
     test_shell_pick();
 #ifdef ALAMO_UI_HAVE_VFS
     test_real_shell();

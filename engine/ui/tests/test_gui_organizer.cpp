@@ -32,7 +32,9 @@ std::string organizer_xml(bool shell = false) {
         x += "<CommandBarComponent Name=\"" + name +
              "\"><Type>TextButton</Type><Blank_Texture_Name>i_frame.tga</Blank_Texture_Name>"
              "<Selected_Texture_Name>i_selected.tga</Selected_Texture_Name>"
-             "<Mouse_Over_Texture_Name>i_over.tga</Mouse_Over_Texture_Name><Drag_And_Drop>True</Drag_And_Drop></CommandBarComponent>\n";
+             "<Mouse_Over_Texture_Name>i_over.tga</Mouse_Over_Texture_Name><Drag_And_Drop>True</Drag_And_Drop>";
+        if (name.starts_with("Pad_")) x += "<Tooltip_Text>TEST_FREE_CELL</Tooltip_Text>";
+        x += "</CommandBarComponent>\n";
     };
     for (int n = 1; n <= 3; ++n) {
         add("q" + std::to_string(n) + "_fleet");
@@ -234,6 +236,14 @@ void test_garrison() {
     }
     GalacticHud::PadSubject ps;
     CHECK(e.hud.pad_subject(e.id("Pad_01"), ps) && ps.object == 502);
+    // Hovering an occupied pad shows the unit, without "Open Base Garrison Slot".
+    RoutedInput hover;
+    hover.hover_component = e.id("Pad_00");
+    std::vector<commands::EventData> out;
+    e.hud.update_input(hover, false, false, 0.0, out);
+    e.frame.time = 5.0;
+    e.build({}, true);
+    CHECK(!e.hud.stats().tooltip && e.hud.pad_subject(hover.hover_component, ps) && ps.object == 501);
     const auto clicks = e.click("Pad_00");
     CHECK(clicks.size() == 1 && clicks[0].as<hud_act::GalacticSelect>() &&
           clicks[0].as<hud_act::GalacticSelect>()->ids == std::vector<uint32_t>{501});
