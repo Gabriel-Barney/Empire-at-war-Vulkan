@@ -74,6 +74,7 @@ public:
         close_map();
     }
     int32_t type_ranking(uint32_t type) const;
+    std::string representative_icon(std::span<const objects::ObjectHandle> units) const;
 
 private:
     bool unit_selected(uint32_t object) const;
@@ -112,7 +113,6 @@ private:
     std::string_view displayed_object_name(const galactic::GalacticSim& g, objects::ObjectHandle h) const {
         return view_.name ? view_.name(h) : g.object_name(h);
     }
-    std::string representative_icon(std::span<const objects::ObjectHandle> units, bool hero_filter = false) const;
     void planet_status(const galactic::GalacticSim& g, PlanetIndex row, ui::GalacticPlanetInfo& out) const;  // ui4 t03
     void planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::GalacticPlanetInfo& out, uint32_t vis_mask,
                       std::span<const uint32_t> orbit_fleets) const;

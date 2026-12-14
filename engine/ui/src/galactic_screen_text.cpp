@@ -1,5 +1,6 @@
 #include "alamo/ui/galactic_hud.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 #include "alamo/ui/hud_font.hpp"
@@ -25,6 +26,10 @@ StoryTextLook story_text_look(const ComponentTable& table, FontCache& fonts, con
         // The 1440p TR briefing breaks at the unscaled width. Apply Scale only when drawing each row.
         if (text->scale > 0) look.style.scale = text->scale;
     }
+    // #1597: retail advances by whole pixels per row. At 1440p ten 11-unit
+    // advances span 210 pixels, including blank lines in the planet details.
+    const float px = canvas.units_per_pixel_y;
+    look.line_step = std::max(1.0f, std::round(look.line_step / px)) * px;
     return look;
 }
 

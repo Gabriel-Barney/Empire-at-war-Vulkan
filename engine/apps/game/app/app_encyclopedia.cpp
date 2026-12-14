@@ -339,6 +339,10 @@ std::optional<ui::EncyclopediaEntry> App::fleet_summary_entry(uint32_t key) cons
         all_stealth = !units.empty() && std::all_of(units.begin(), units.end(), [g](objects::ObjectHandle h) { return g->hidden(h); });
     }
     if (units.empty() || owner < 0 || static_cast<size_t>(owner) >= g->players().size()) return std::nullopt;
+    ui::EncyclopediaEntry e;
+    if (known && !land && session_ui_.panels.feed) e.representative_icon = session_ui_.panels.feed->representative_icon(units);
+    // 0x2efb40 groups by type key. Use load order as on the reinforcement pad.
+    if (!land) std::stable_sort(units.begin(), units.end(), [&st](auto a, auto b) { return st.type(a) < st.type(b); });
     std::vector<objects::TypeIndex> types;
     std::vector<game::FleetTooltipGroup> groups;
     for (const objects::ObjectHandle h : units) {
@@ -364,7 +368,6 @@ std::optional<ui::EncyclopediaEntry> App::fleet_summary_entry(uint32_t key) cons
         const std::u16string* t = ui_.text.find(k);
         return t ? ui::gui_unescape(ui::utf16_to_utf32(*t)) : ui::utf8_to_utf32(k);
     };
-    ui::EncyclopediaEntry e;
     e.header = text(s.title);
     e.population = s.total;
     e.icon = "fleet_stacks_0" + std::to_string(ui::fleet_stack_layers(static_cast<uint32_t>(units.size()))) + ".tga";

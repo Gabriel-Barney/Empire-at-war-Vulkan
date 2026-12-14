@@ -2703,6 +2703,7 @@ void test_reinforcement_tray() {
         <CommandBarComponent Name="r_close"><Type>TextButton</Type><Icon_Texture_Name>close.tga</Icon_Texture_Name></CommandBarComponent>
         <CommandBarComponent Name="r_0000"><Type>TextButton</Type><Base_Layer>6</Base_Layer>
             <Drag_And_Drop>True</Drag_And_Drop>
+            <Disabled_Darken>True</Disabled_Darken>
             <Mouse_Over_Texture_Name>frame.tga</Mouse_Over_Texture_Name>
             <Font_Name>EmpireAtWar-Medium</Font_Name><Font_Point_Size>6</Font_Point_Size>
             <Text_Offset>14 -17</Text_Offset></CommandBarComponent>
@@ -2739,11 +2740,16 @@ void test_reinforcement_tray() {
     frame.world.view = top_view2(1024, 768);
     frame.command_buttons.present = true;
     const int32_t ci = table.find("r_close");
+    const HudWing wing{U"FIGHTERS", U"F2", 1, {123}, false};
+    frame.wings = {&wing, 1};
+    hud.build(frame, {}, {});
+    CHECK2(hud.stats().wings == 1);
     CHECK2(hud.toggle_reinforce_list(true) == TacticalHud::ReinforceListToggle::Opened);
     for (const auto [count, y] : {std::pair{1u, 186}, {4u, 186}, {5u, 232}, {9u, 278}, {13u, 324}, {20u, 370}, {0u, 186}}) {
         frame.providers.reinforcements = [count](std::vector<HudReinforcement>& out) { out.resize(count); };
         hud.build(frame, {}, {});
         CHECK2(hud.hit_test(96, y) == ci);
+        CHECK2(hud.stats().wings == 0);
         CHECK2(hud.hit_test(96, y == 370 ? 186 : 370) != ci);
         const auto& p = hud.layout().placement(static_cast<uint32_t>(ci));
         CHECK2(near2(p.center.y, 384.0f - static_cast<float>(y)) && near2(p.rect_center.y, p.center.y));
@@ -2777,6 +2783,15 @@ void test_reinforcement_tray() {
         CHECK2(q.min.x > at.x && q.max.y < at.y);  // lower right of the pad
         count_top = std::max(count_top, q.max.y);
     }
+    // Cargo stays at full brightness but has no space reinforcement command.
+    frame.providers.reinforcements = [](std::vector<HudReinforcement>& out) {
+        auto& cargo = out.emplace_back();
+        cargo.icon = "ship.tga";
+        cargo.available = false;
+    };
+    hud.build(frame, {}, {});
+    const auto cargo = hud.draw_list().items(6, HudList::Alpha);
+    CHECK2(cargo.size() == 1 && cargo[0].color.r == 255 && !hud.draggable_reinforcement(slot));
     frame.providers.reinforcements = [](std::vector<HudReinforcement>& out) {
         auto& r = out.emplace_back();
         r.count = 2;

@@ -37,7 +37,7 @@ int32_t GalacticHudFeed::type_ranking(uint32_t type) const {
 // tactical health (Tactical_Health; a hero needs >=, a non-hero >); with the hero filter (b_filters3) on, the hero with the
 // lowest Ranking_In_Category wins (GalacticHud::filter_bits fed back as view_.hero_filter); transports'
 // cargo is already in the fleet contents.
-std::string GalacticHudFeed::representative_icon(std::span<const objects::ObjectHandle> units, bool hero_filter) const {
+std::string GalacticHudFeed::representative_icon(std::span<const objects::ObjectHandle> units) const {
     const galactic::GalacticSim* g = galaxy_;
     if (!g) return {};
     const objects::ObjectStore& st = g->store();
@@ -62,7 +62,7 @@ std::string GalacticHudFeed::representative_icon(std::span<const objects::Object
             }
         }
     }
-    const objects::TypeIndex pick = hero_filter && hero != objects::kNone ? hero : best;
+    const objects::TypeIndex pick = view_.hero_filter && hero != objects::kNone ? hero : best;
     return pick == objects::kNone ? std::string() : types_[pick].icon_name;
 }
 
@@ -148,7 +148,7 @@ void GalacticHudFeed::planet_icons(const galactic::GalacticSim& g, PlanetIndex r
         s.owner_color = color(owner);  // §1.4 secondary colour (white when the table has none)
         s.units = contents ? static_cast<uint32_t>(live.size()) : 1u;
         s.count = std::clamp<uint32_t>(s.units, 1, 5);
-        if (contents || most_powerful) s.icon = representative_icon(live, view_.hero_filter);  // b_filters3
+        if (contents || most_powerful) s.icon = representative_icon(live);  // b_filters3
         // ui4 t03 g_enemy_hero: a seen enemy hero in orbit too [port] (Icon_Alternate 1 = i_icon_empire_hero).
         if (contents && !friendly(owner) && out.enemy_hero < 0)
             for (const objects::ObjectHandle m : live)
@@ -240,7 +240,7 @@ void GalacticHudFeed::planet_icons(const galactic::GalacticSim& g, PlanetIndex r
             std::vector<objects::ObjectHandle> units;
             for (const objects::ObjectHandle h : ps.surface)
                 if (st.alive(h) && st.owner(h) == owner) units.push_back(h);
-            s.icon = representative_icon(units, view_.hero_filter);
+            s.icon = representative_icon(units);
         }
         out.stacks.push_back(std::move(s));
     }

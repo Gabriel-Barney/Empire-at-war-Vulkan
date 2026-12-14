@@ -197,28 +197,33 @@ std::vector<ui::HudReinforcement> reinforcement_pad(const sim::BattleReadView& b
                                                     std::span<const ui::HudTypeInfo> hud_types) {
     std::vector<ui::HudReinforcement> out;
     std::vector<uint32_t> types;  // the entries' types, parallel to out
-    for (const sim::BattleReadView::Reserve& r : b.reserves(v.local_player)) {
-        const bool available = reinforce_available(&b, v, r.galactic_id);  // the unit cap / retreat / hold gate of order_reinforce
-        const auto it = std::find(types.begin(), types.end(), r.type);
+    const auto add = [&](uint32_t type, uint32_t unit, bool available) {
+        const auto it = std::find(types.begin(), types.end(), type);
         if (it != types.end()) {
             ui::HudReinforcement& e = out[static_cast<size_t>(it - types.begin())];
             ++e.count;
             if (available && !e.available) {
-                e.unit = static_cast<uint32_t>(r.galactic_id);
+                e.unit = unit;
                 e.available = true;
             }
-            continue;
+            return;
         }
         ui::HudReinforcement e;
-        e.unit = static_cast<uint32_t>(r.galactic_id);
-        e.icon = r.type < hud_types.size() ? hud_types[r.type].icon_name : std::string();
+        e.unit = unit;
+        e.icon = type < hud_types.size() ? hud_types[type].icon_name : std::string();
         e.count = 1;
         e.available = available;
         out.push_back(std::move(e));
-        types.push_back(r.type);
-    }
+        types.push_back(type);
+    };
+    for (const auto& r : b.reserves(v.local_player))
+        add(r.type, static_cast<uint32_t>(r.galactic_id), reinforce_available(&b, v, r.galactic_id));
     if (v.fleet_groups_option && b.fleet_groups_enabled())
         for (ui::HudReinforcement& e : out) e.group = reserve_group_label(b, v.local_player, static_cast<objects::ObjectId>(e.unit));  // #645
+    // Cargo has no tactical unit id, drop command or fleet group. Use only spare slots.
+    for (const uint32_t type : v.orbit_cargo_types)
+        if (out.size() < ui::kReinforceRows * ui::kReinforceColumns || std::find(types.begin(), types.end(), type) != types.end())
+            add(type, 0, false);
     std::vector<size_t> order(out.size());
     for (size_t i = 0; i < order.size(); ++i) order[i] = i;
     std::stable_sort(order.begin(), order.end(), [&](size_t x, size_t y) { return types[x] < types[y]; });
@@ -477,8 +482,7 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
     // Reinforcement pad: the local player's undeployed reserves (the view's reserves, const read between ticks), one entry
     // per type (reinforcement_pad).
     const std::span<const ui::HudTypeInfo> htypes = v.hud_types;
-    const TacticalHudView view = v;  // the providers run inside this frame's TacticalHud::build
-    hf.providers.reinforcements = [b, view, htypes](std::vector<ui::HudReinforcement>& out) {
+    hf.providers.reinforcements = [b, view = v, htypes](std::vector<ui::HudReinforcement>& out) {
         if (!b) return;
         out = reinforcement_pad(*b, view, htypes);
     };

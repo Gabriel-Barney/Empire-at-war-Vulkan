@@ -76,6 +76,7 @@ struct TacticalHudView {
     bool interface_hidden = false;
     bool objectives_hidden = false;
     bool reinforce_selected = false;   // a reinforcement drop point is being picked
+    std::vector<uint32_t> orbit_cargo_types;  // local ground cargo shown in the space tray, outside the tactical pool
     bool beacon_ready = false;         // no beacon placed within BeaconPlaceDelay
     bool beacon_selected = false;      // the beacon point is being picked
     bool movie_mode = false;
