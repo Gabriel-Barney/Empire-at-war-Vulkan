@@ -1,5 +1,6 @@
 #pragma once
 #include <map>
+#include <set>
 
 #include "alamo/game/session_spec.hpp"
 #include "alamo/ui/gui_info_screens.hpp"
@@ -42,6 +43,7 @@ struct InfoState {
     ui::InfoScreens dialogs;
     SkirmishPurchase purchase;
     ui::TooltipConfig config;
+    std::set<int32_t> story_flashed;  // components whose runtime flash the presenter set
     uint64_t encyclopedia_shown = 0;
 };
 

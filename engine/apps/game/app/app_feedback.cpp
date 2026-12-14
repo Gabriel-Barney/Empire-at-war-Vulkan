@@ -31,18 +31,18 @@ void App::corruption_speech_feedback() {
         // mode's External Hologram, when the planet's ENABLE_GALACTIC_CORRUPTION_HOLOGRAM flag is on; a pair already
         // pending or running refuses it.
         if (!session_ui_.presenter.corruption_hologram(data_.types.name(static_cast<objects::TypeIndex>(t)))) continue;
-        (void)hologram_.offer(GameAudioHost::corruption_speech_event(slots, n.type, kind), GameAudioHost::corruption_bink(slots, n.type, kind));
+        (void)advisor_.hologram.offer(GameAudioHost::corruption_speech_event(slots, n.type, kind), GameAudioHost::corruption_bink(slots, n.type, kind));
     }
 }
 
 void App::hologram_reset() {
-    if (!hologram_movie_.empty() && advisor_movie_.playing() && ascii_iequals(advisor_movie_.name(), hologram_movie_)) {
+    if (!advisor_.hologram_movie.empty() && advisor_movie_.playing() && ascii_iequals(advisor_movie_.name(), advisor_.hologram_movie)) {
         advisor_movie_.stop(audio_);
         gpu_.hud.clear_image_page(kAdvisorPage);
     }
-    hologram_.reset();
-    hologram_ticket_ = 0;
-    hologram_movie_.clear();
+    advisor_.hologram.reset();
+    advisor_.hologram_ticket = 0;
+    advisor_.hologram_movie.clear();
 }
 
 // #331 the galactic mode's frame update 0x3639d0 (external_hologram.hpp): only on the galactic screen. Start queues the
@@ -52,26 +52,26 @@ void App::hologram_reset() {
 void App::hologram_step() {
     if (!session_ || screen() != Screen::Galactic) return;
     using A = game::ExternalHologram::Action::Kind;
-    const game::ExternalHologram::Action a = hologram_.update(audio_.current_speech(), audio_.speech_pending(hologram_ticket_),
+    const game::ExternalHologram::Action a = advisor_.hologram.update(audio_.current_speech(), audio_.speech_pending(advisor_.hologram_ticket),
                                                               ui_.gui.has_focus());
     if (a.kind == A::Start) {
-        hologram_ticket_ = audio_.hologram_speech(a.speech);
+        advisor_.hologram_ticket = audio_.hologram_speech(a.speech);
         std::string err;
-        if (story_movie_) {
+        if (advisor_.story_playing()) {
             // the story's talking head stays
         } else if (open_advisor_movie(a.bink, true, &err)) {
-            light_loop_ = false;  // the hologram owns the advisor slot now
-            hologram_movie_ = a.bink;
+            advisor_.light_loop = false;  // the hologram owns the advisor slot now
+            advisor_.hologram_movie = a.bink;
         } else {
             std::fprintf(stderr, "corruption hologram %s: %s\n", a.bink.c_str(), err.c_str());
         }
     } else if (a.kind == A::Stop) {
-        hologram_ticket_ = 0;
-        if (!hologram_movie_.empty() && advisor_movie_.playing() && ascii_iequals(advisor_movie_.name(), hologram_movie_)) {
+        advisor_.hologram_ticket = 0;
+        if (!advisor_.hologram_movie.empty() && advisor_movie_.playing() && ascii_iequals(advisor_movie_.name(), advisor_.hologram_movie)) {
             advisor_movie_.stop(audio_);  // 0x30ac40
             gpu_.hud.clear_image_page(kAdvisorPage);
         }
-        hologram_movie_.clear();
+        advisor_.hologram_movie.clear();
     }
 }
 
@@ -93,7 +93,7 @@ void App::special_feedback() {
             const objects::TypeIndex hero_type = static_cast<objects::TypeIndex>(a.type);
             const std::string& ability = g->special_def(a.ability).name;
             if (audio_.galactic_ability_effect(data_.types, hero_type, ability, static_cast<uint64_t>(a.hero), planet, p.position) != 0)
-                ++galactic_totals_.special_sfx;
+                ++totals_.galactic.special_sfx;
             // #331 its lights and particles (galactic_ability_fx.hpp). The user's light runs on the hero, which the
             // galactic map does not draw (an orbiting hero is a HUD button), so only the planet's shows. [port] tier 3:
             // the hero has no galactic model or position of its own in the port; its particle plays at the planet it
@@ -129,32 +129,32 @@ void App::special_feedback() {
                 if (local && e.other_player == 1) {
                     audio_.faction_sfx("SFXEvent_New_Construction_Options_Available");
                     audio_.faction_sfx("SFXEvent_Slice_Success");
-                    ++galactic_totals_.special_sfx;
+                    ++totals_.galactic.special_sfx;
                 }
                 break;
             case K::GalacticSabotage:
                 if (local) {
                     audio_.faction_sfx("SFXEvent_Sabotage_Success");
-                    ++galactic_totals_.special_sfx;
+                    ++totals_.galactic.special_sfx;
                 }
                 break;
             case K::SuperWeaponHacked:
                 if (local) {
                     audio_.faction_sfx("SFXEvent_Hack_Success");
-                    ++galactic_totals_.special_sfx;
+                    ++totals_.galactic.special_sfx;
                 }
                 break;
             case K::HeroRespawned:
                 if (local && e.type < data_.types.size()) {
                     audio_.ui(data_.types.get_string(static_cast<objects::TypeIndex>(e.type), "SFXEvent_Hero_Respawned"));
-                    ++galactic_totals_.special_sfx;
+                    ++totals_.galactic.special_sfx;
                 }
                 break;
             case K::SabotageVigilance:  // TEXT_SABOTAGE_FAILURE_VIGILANCE to the saboteur's owner, _PREVENTED_ to the planet's
                 if (local || e.other_player == local_player()) {
                     // the message callback (P4 §2.7.1) as an urgent advisor line.
                     galactic_message(local ? "TEXT_SABOTAGE_FAILURE_VIGILANCE" : "TEXT_SABOTAGE_PREVENTED_VIGILANCE");
-                    ++galactic_totals_.special_msgs;
+                    ++totals_.galactic.special_msgs;
                 }
                 break;
             case K::TypeUnlocked:  // REMAINING_GAPS 1.4 / 1.5: the local player's new construction options (one SFX per batch)
@@ -163,7 +163,7 @@ void App::special_feedback() {
                                 e.value == 1 ? "tech sweep" : e.value == 2 ? "slice" : e.value == 4 ? "corruption" : "story / Lua");
                     if (!unlock_sfx) {
                         audio_.faction_sfx("SFXEvent_New_Construction_Options_Available");
-                        ++galactic_totals_.special_sfx;
+                        ++totals_.galactic.special_sfx;
                         unlock_sfx = true;
                     }
                 }
@@ -179,14 +179,14 @@ void App::special_feedback() {
                                 id ? ", message " : "", id ? id : "");
                     if (id) {
                         galactic_message(id);  // an urgent advisor line
-                        ++galactic_totals_.special_msgs;
+                        ++totals_.galactic.special_msgs;
                     }
                     if (local && e.value == 0) {
                         audio_.faction_sfx("SFXEvent_Slice_Success");
-                        ++galactic_totals_.special_sfx;
+                        ++totals_.galactic.special_sfx;
                     } else if (local) {  // ui4 t05 [port]: every failed outcome (captured, lost effort, cheated, vigilance)
                         audio_.faction_sfx("SFXEvent_Slice_Failure");
-                        ++galactic_totals_.special_sfx;
+                        ++totals_.galactic.special_sfx;
                     }
                 }
                 break;
@@ -231,7 +231,7 @@ void App::announcer_feedback() {
         const bool approach = e.kind == K::FleetDeparted;
         if (const char* tag = galactic_announcement(*g, e, me); tag && !(approach && now_s_ - session_ui_.last_approach_s < 5.0)) {
             audio_.faction_sfx(tag);
-            ++galactic_totals_.announcements;
+            ++totals_.galactic.announcements;
             if (approach) {
                 session_ui_.last_approach_s = now_s_;
                 const std::u16string* t = ui_.text.find("TEXT_ENEMY_FLEET_APPROACHING_LOCATION");
@@ -292,7 +292,7 @@ void App::announcer_feedback() {
         const int32_t used = g->population_used(me);
         if (session_ui_.prev_pop_used > 0 && used > session_ui_.prev_pop_used && g->population_capacity(me) <= used) {
             audio_.faction_sfx("SFXEvent_Strategic_Pop_Cap_Reached");
-            ++galactic_totals_.announcements;
+            ++totals_.galactic.announcements;
         }
         session_ui_.prev_pop_used = used;
     }

@@ -61,7 +61,7 @@ void App::story_present_setup() {
     StoryPresenter::Colors colors;  // the screen-text colours (STORY_PRESENTATION_REWARDS §1.1)
     load_story_colors(data_.db.constants().element, colors);
     session_ui_.presenter.set_colors(colors);
-    advisor_hints_mode_ = 255;  // #149: the clock itself is the presenter's (reset with it, restored from a save)
+    advisor_.hints_mode = 255;  // #149: the clock itself is the presenter's (reset with it, restored from a save)
     h.type_name = [this](std::string_view type) -> std::u32string {
         const uint32_t t = data_.rules.find_type(type);
         if (t == 0xFFFFFFFFu) return {};
@@ -119,11 +119,11 @@ void App::story_advisor_frame() {
     }
     const uint32_t tick = session_ui_.presenter.advisor_step(mode, frame, static_cast<double>(dt_), session_->paused());
     if (mode == 255) return;
-    if (mode != advisor_hints_mode_) {  // the mode's faction hint list (after a load too)
-        advisor_hints_ = faction_advisor_hints(data_.db, local_faction(), mode);
-        advisor_hints_mode_ = mode;
+    if (mode != advisor_.hints_mode) {  // the mode's faction hint list (after a load too)
+        advisor_.hints = faction_advisor_hints(data_.db, local_faction(), mode);
+        advisor_.hints_mode = mode;
     }
-    session_ui_.presenter.tick_advisor(mode, tick, advisor_hints_);
+    session_ui_.presenter.tick_advisor(mode, tick, advisor_.hints);
 }
 
 void App::story_present_frame() {
@@ -136,13 +136,13 @@ void App::story_present_frame() {
     const bool popup = encyclopedia().stage() == ui::EncyclopediaPanel::Stage::Shown;
     const bool bink = full_movie_.playing() || (advisor_movie_.playing() && !light_loop_held());
     const bool blocked = bink || popup || session_ui_.planet_map_open || session_ui_.presenter.cinematic_mode() || story_hides_hud();
-    session_ui_.presenter.config().subtitles = options_.audio.subtitles;  // IDC_USE_MOVIE_SUBTITLES gates the Subtitle channel (1.1)
+    session_ui_.presenter.config().subtitles = menu_.options.audio.subtitles;  // IDC_USE_MOVIE_SUBTITLES gates the Subtitle channel (1.1)
     session_ui_.presenter.update(now_s_, blocked);
     light_loop_step(popup);
     // ACTIVATE_RETRY_DIALOG as a reward (5.4): the same IDD_RETRY_DIALOG as the Lua call. USE_RETRY_DIALOG only marks the end-of-battle
     // choice (retail reads it in the battle-end flow, which the port's defeat path already routes to this dialog); HIDE_AUTORESOLVE
     // has no reader in retail (5.3), so the flag is kept and nothing reads it.
-    if (session_ui_.presenter.take_retry_request() && info_ui_.screens.show_retry()) ++retry_boxes_;
+    if (session_ui_.presenter.take_retry_request() && info_ui_.screens.show_retry()) ++totals_.retry_boxes;
     for (uint32_t n = session_ui_.presenter.take_text_hint_sounds(); n > 0; --n) audio_.ui("GUI_Text_Hint_SFX");  // 1.1: the HINT channel's sound
     if (const std::optional<bool> od = session_ui_.presenter.take_objective_display()) session_ui_.battle.hud.show_objectives(*od);  // 5.5: one shared byte
     story_advisor_frame();
@@ -180,24 +180,24 @@ void App::story_present_frame() {
 
 // q6 t36 (Q6_T27 §3, 0x140305c40 [H]): while a hint text or an encyclopedia pop-up is up and no other movie is open, the
 // HUD plays Light_Loop looping on the advisor slot; when both are gone it closes it. The slot is shared with the story's
-// talking heads: one of those replaces it (light_loop_ is cleared where they open).
-bool App::light_loop_held() const { return light_loop_ && advisor_movie_.playing() && ascii_iequals(advisor_movie_.name(), "Light_Loop"); }
+// talking heads: one of those replaces it (advisor_.light_loop is cleared where they open).
+bool App::light_loop_held() const { return advisor_.light_loop && advisor_movie_.playing() && ascii_iequals(advisor_movie_.name(), "Light_Loop"); }
 
 void App::light_loop_step(bool popup) {
-    if (light_loop_ && !light_loop_held()) light_loop_ = false;  // stopped elsewhere (session end, benchmark)
+    if (advisor_.light_loop && !light_loop_held()) advisor_.light_loop = false;  // stopped elsewhere (session end, benchmark)
     const bool want = session_ui_.presenter.hint_up(now_s_) || popup;
-    if (want && !light_loop_ && !light_loop_failed_ && !advisor_movie_.playing() && !full_movie_.playing() && !story_movie_) {
+    if (want && !advisor_.light_loop && !advisor_.light_loop_failed && !advisor_movie_.playing() && !full_movie_.playing() && !advisor_.story_playing()) {
         std::string err;
         if (open_advisor_movie("Light_Loop", true, &err)) {
-            light_loop_ = true;
+            advisor_.light_loop = true;
         } else {
-            light_loop_failed_ = true;  // once per run: no retry every frame
+            advisor_.light_loop_failed = true;  // once per run: no retry every frame
             std::fprintf(stderr, "advisor movie Light_Loop: %s\n", err.c_str());
         }
-    } else if (!want && light_loop_) {
+    } else if (!want && advisor_.light_loop) {
         advisor_movie_.stop(audio_);
         gpu_.hud.clear_image_page(kAdvisorPage);
-        light_loop_ = false;
+        advisor_.light_loop = false;
     }
 }
 
@@ -425,9 +425,9 @@ void App::story_component_flash(ui::HudDrawList& dl, const ui::HudCanvas& canvas
             ui::frame_rect(dl, kPointerLayer, pl.center, {std::max(pl.size.x, 24.0f) + 6.0f, std::max(pl.size.y, 24.0f) + 6.0f},
                            ui::Rgba8{255, 255, 80, 40}, kFlashColor);
     }
-    for (const int32_t idx : story_flashed_)
+    for (const int32_t idx : info_ui_.story_flashed)
         if (!active.contains(idx)) buttons.state(static_cast<uint32_t>(idx)).flash = false;
-    story_flashed_ = std::move(active);
+    info_ui_.story_flashed = std::move(active);
 }
 
 void App::build_story_pointers(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {

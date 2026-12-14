@@ -36,7 +36,7 @@ ui::Rgba8 App::faction_rgba(const galactic::GalacticSim& g, int32_t player, bool
 
 bool App::simplified_colors_now() const {
     if (!session_ || local_player() < 0) return false;  // 0x33e340 [H]: only with a local player
-    if (options_.gameplay.simplified_colors) return true;
+    if (menu_.options.gameplay.simplified_colors) return true;
 #ifdef ALAMO_SIM_HAVE_STORY
     if (const sim::StorySession* story = session_->host().story()) {  // local_player+0x3c0 (SET_TUTORIAL_PLAYER 0x456970) [H]
             const std::vector<int32_t>& marked = story->tutorial().marked_players;
@@ -420,7 +420,7 @@ void App::build_tactical_hud() {
         v.selection = sel;
         v.controls_locked = story_controls_locked();
         v.fleet_groups_option = session_ && session_->spec().fleet_groups;
-        v.show_path_lines = options_.camera.show_path_lines;
+        v.show_path_lines = menu_.options.camera.show_path_lines;
         v.ground = !bview_.space() && bview_.scene() ? &bview_.scene()->map() : nullptr;
         v.now_s = now_s_;
         v.types = &data_.types;
@@ -448,7 +448,7 @@ void App::build_tactical_hud() {
         if (bview_.space() && battle()) space_weapon(v.space_weapon_icon, v.space_weapon_ready);
         v.tsw_pressed = session_ui_.battle.tsw_pressed;
         hud.step(view, galaxy(), tm ? &tm->primary() : nullptr, std::move(v), hf, std::move(objectives), groups);
-        if (hud.feed().buy_bar_behind_camera()) ++hud_totals_.buy_bar_hidden;
+        if (hud.feed().buy_bar_behind_camera()) ++totals_.tactical.buy_bar_hidden;
         battle_overlays_.waypoints(hf, bview_.draws_waypoint_lines());
     }
     // Pause look, radar picture (fog of war).
@@ -540,7 +540,7 @@ void App::build_tactical_hud() {
     }
     ui_.tactical_hud.build(hf, units, ui_.hud_types);
     if (ui_.tactical_hud.palette_closed()) observers.palette(0);
-    if (ui_.tactical_hud.stats().reticles > 0) ++hud_totals_.reticle_frames;
+    if (ui_.tactical_hud.stats().reticles > 0) ++totals_.tactical.reticle_frames;
 }
 
 // HUD_GAPS §1.1 / §2.2: the hovered unit = the world pick 0x36600 (pick_world with world_pick_tests(), the

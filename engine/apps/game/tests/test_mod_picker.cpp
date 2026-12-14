@@ -12,6 +12,7 @@
 
 #include "alamo/game/mod_check.hpp"
 #include "alamo/game/mod_picker.hpp"
+#include "alamo/game/mod_picker_state.hpp"
 #include "alamo/game/mod_resolve.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/vfs/install_locations.hpp"
@@ -70,6 +71,27 @@ void test_args() {
           "\"C:\\Program Files\\a.exe\" plain \"\" \"say \\\"hi\\\"\" \"C:\\dir with space\\\\\" a\\\\b");
 }
 
+void test_active_row() {
+    game::ModPicker picker;
+    alamo::vfs::ModDescriptor mod;
+    mod.kind = alamo::vfs::ModKind::Workshop;
+    mod.id = "100";
+    mod.root = "workshop/100";
+    picker.catalog.mods.push_back(mod);
+    mod.variant = "stack";
+    mod.dependencies.push_back({1u, "200", ""});
+    picker.catalog.mods.push_back(mod);
+    alamo::vfs::ModDescriptor parent;
+    parent.kind = alamo::vfs::ModKind::Workshop;
+    parent.id = "200";
+    parent.root = "workshop/200";
+    picker.catalog.mods.push_back(parent);
+    CHECK(picker.active_row({"--hidden"}) == "");
+    CHECK(picker.active_row({"STEAMMOD=100", "STEAMMOD=200"}) == "100:stack");
+    CHECK(picker.active_row({"STEAMMOD=100", "STEAMMOD=300"}) == "100");
+    CHECK(!picker.active_row({"STEAMMOD=300"}));
+}
+
 void test_report(const std::string& fixture, const std::string& foc) {
     const std::vector<alamo::vfs::ModDescriptor> mods = picker_rows(foc, {fixture + "/steamlib"});
     if (mods.size() != 4) return;
@@ -86,6 +108,22 @@ void test_report(const std::string& fixture, const std::string& foc) {
     opt.workshop_libraries = {fixture + "/steamlib"};
     const game::ModCheckReport sub = game::check_mod_data(foc, {mods[3].arg()}, opt);
     CHECK((game::mod_launch_args(mods[3], &sub) == std::vector<std::string>{"MODPATH=Mods\\FixtureSub", "MODPATH=Mods\\FixtureMod"}));
+    game::ModPicker picker;
+    picker.catalog.mods = mods;
+    const auto key = mods[3].catalog_key();
+    CHECK(picker.launch_args(key) == game::mod_launch_args(mods[3], nullptr));
+    picker.remember(key, sub);
+    CHECK(picker.launch_args(key) == game::mod_launch_args(mods[3], &sub));
+    game::ModCheckReport refused;
+    refused.base_eaw = true;
+    picker.remember(key, refused);
+    CHECK(!picker.launch_args(key));
+    refused.base_eaw = false;
+    refused.resolved = refused.stack.base_eaw = true;
+    picker.remember(key, refused);
+    CHECK(!picker.launch_args(key));
+    picker.remember("", plain);
+    CHECK(picker.launch_args("") == std::vector<std::string>{});
     const std::vector<std::string> ss = game::mod_report_summary(sub);
     CHECK(has_line(ss, "Submod of FixtureMod (Mods folder): it has 2 of 2 missing files"));
     CHECK(has_line(ss, "Launch stacks it on MODPATH=Mods\\FixtureMod"));
@@ -183,6 +221,7 @@ int main(int argc, char** argv) {
     const std::string fixture = argv[1], foc = fixture + "/corruption";
     test_list(fixture, foc);
     test_args();
+    test_active_row();
     test_report(fixture, foc);
     test_installed_rows();
     test_hint_agrees(fixture, foc);

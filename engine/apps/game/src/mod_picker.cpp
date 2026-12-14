@@ -2,12 +2,14 @@
 #include "alamo/game/mod_picker.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <utility>
 
 #include "alamo/core/ascii.hpp"
-#include "alamo/game/mod_check.hpp"
+#include "alamo/core/hash.hpp"
+#include "alamo/game/mod_picker_state.hpp"
 #include "alamo/game/mod_resolve.hpp"
 #include "alamo/vfs/install_locations.hpp"
 #include "alamo/vfs/mod_registry.hpp"
@@ -25,7 +27,72 @@ std::string fmt(const char* f, unsigned long long a, unsigned long long b = 0, u
     return buf;
 }
 
+bool refuses_launch(const ModCheckReport& r) {
+    return r.base_eaw || (r.resolved && r.stack.base_eaw);
+}
+
 }  // namespace
+
+std::optional<std::string> ModPicker::active_row(const std::vector<std::string>& args) const {
+    std::vector<std::string> run;
+    for (const auto& arg : args)
+        if (vfs::is_mod_arg(arg)) run.push_back(normalize_name(arg));
+    if (run.empty()) return std::string{};
+
+    // Variants share the first folder. Prefer the exact stack, falling back to the first matching folder.
+    std::optional<std::string> first;
+    for (const auto& mod : catalog.mods) {
+        if (normalize_name(mod.arg()) != run.front()) continue;
+        const auto key = mod.catalog_key();
+        if (!first) first = key;
+        auto stack = vfs::resolve(catalog, std::vector<std::string>{key}).launch_args();
+        for (auto& arg : stack) arg = normalize_name(arg);
+        if (stack == run) return key;
+    }
+    return first;
+}
+
+void ModPicker::check(const std::string& id) {
+    if (checked_.contains(id)) return;
+    if (running_.valid()) {
+        if (id != current_) next_ = id;
+        return;
+    }
+    current_ = id;
+    ModCheckOptions options;
+    options.workshop_libraries = workshop_libraries;
+    options.shader_compile = false;  // skip the runtime DXC compile inside the running game
+    std::printf("mods: checking %s\n", id.empty() ? "the base game" : id.c_str());
+    // The in-process worker owns its inputs, including the catalog key of the selected variant.
+    running_ = std::async(std::launch::async, [root = game_root, id, options] { return check_picked_mod(root, id, options); });
+}
+
+std::optional<ModPicker::Result> ModPicker::poll() {
+    if (!running_.valid() || running_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return std::nullopt;
+    Result result{current_, running_.get()};
+    remember(result.id, result.report);
+    if (auto next = std::exchange(next_, std::nullopt)) check(*next);
+    return result;
+}
+
+void ModPicker::remember(const std::string& id, const ModCheckReport& report) {
+    auto& args = checked_[id];
+    args.clear();
+    if (id.empty()) return;
+    const auto* row = catalog.find_key(id);
+    if (row) args = mod_launch_args(*row, &report);
+    if (args.empty() && !refuses_launch(report)) args.push_back(row ? row->arg() : id);
+}
+
+std::optional<std::vector<std::string>> ModPicker::launch_args(const std::string& id) const {
+    if (id.empty()) return std::vector<std::string>{};
+    if (const auto it = checked_.find(id); it != checked_.end()) {
+        if (it->second.empty()) return std::nullopt;
+        return it->second;
+    }
+    const auto* row = catalog.find_key(id);
+    return std::vector<std::string>{row ? row->arg() : id};
+}
 
 std::vector<std::string> relaunch_args(std::span<const std::string> args, std::span<const std::string> mod_args) {
     std::vector<std::string> out;
@@ -36,7 +103,7 @@ std::vector<std::string> relaunch_args(std::span<const std::string> args, std::s
 }
 
 std::vector<std::string> mod_launch_args(const vfs::ModDescriptor& mod, const ModCheckReport* report) {
-    if (report && (report->base_eaw || (report->resolved && report->stack.base_eaw))) return {};  // D1: refused
+    if (report && refuses_launch(*report)) return {};  // D1: refused
     if (report && report->resolved) return report->stack.launch_args();  // the one resolver's list
     if (report && report->submod.likely && !report->submod.stacked_args.empty()) {
         std::vector<std::string> out;
@@ -68,7 +135,7 @@ ModCheckReport check_picked_mod(const std::string& game, const std::string& pick
 std::vector<std::string> mod_report_summary(const ModCheckReport& r) {
     std::vector<std::string> out;
     const size_t errors = r.error_count(), warnings = r.warning_count();
-    if (r.base_eaw || (r.resolved && r.stack.base_eaw)) {  // D1
+    if (refuses_launch(r)) {  // D1
         for (const std::string& e : r.resolved ? r.stack.errors : std::vector<std::string>{r.error})
             if (e.find(vfs::kBaseEawRefusal) != std::string::npos) out.push_back("Refused (FoC mods only): " + e);
         return out;

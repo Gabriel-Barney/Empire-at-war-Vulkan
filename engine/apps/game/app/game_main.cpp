@@ -22,6 +22,7 @@
 //                   (3 = kExitDifferentData: refused only because the save's game data / mods differ).
 // Game data: --game DIR or ALAMO_FOC_DATA (the FoC "corruption" folder).
 #include "game_app.hpp"
+#include "app_mods.hpp"
 #include "alamo/game/app_script.hpp"  // script::make_script
 #include "alamo/sim/battle_ai.hpp"
 #include <algorithm>
@@ -104,7 +105,7 @@ bool App::init() {
             std::fprintf(stderr, "game_path.txt not written (%s): the game folder is searched for on every start\n",
                          found.save_error.c_str());
     }
-    game_root_ = root;
+    mods_.game_root = root;
     const auto t0 = Clock::now();
     std::string err;
     if (!load_game_data(root, opt_.game_args, data_, &err)) {
@@ -137,21 +138,20 @@ bool App::init() {
     std::printf("device %s, validation %s%s\n", ctx_.caps().name.c_str(), ctx_.validation_enabled() ? "on" : "off", strict ? " (required)" : "");
     // [port] the saved video options: present mode, frame cap, advanced video (the resolution below).
     // BM2a: a benchmark run reads no video options file (its preset sets everything, bench_apply_video).
-    video_profile_path_ = bench_active()                 ? std::string()
+    display_.profile_path = bench_active()                 ? std::string()
                           : !opt_.video_options.empty() ? opt_.video_options
                           : live_input()                ? default_video_profile_path()
                                                         : std::string();
-    have_video_profile_ = load_video_profile(video_profile_path_, video_profile_);
-    detail_options_ = live_input() || have_video_profile_;
-    if (have_video_profile_) {
+    display_.have_profile = load_video_profile(display_.profile_path, display_.profile);
+    display_.detail_options = live_input() || display_.have_profile;
+    if (display_.have_profile) {
         if (!opt_.mode_set)
-            opt_.mode = !video_profile_.vsync ? rhi::PresentMode::Immediate
-                        : video_profile_.vsync_mode == ui::VsyncMode::Mailbox ? rhi::PresentMode::Mailbox : rhi::PresentMode::Fifo;
-        if (!opt_.frame_cap_set) opt_.frame_cap = video_profile_.frame_cap;
-        window_mode_ = video_profile_.window_mode;
-        sync_detail(video_profile_);  // t43
-        adv_video_ = video_profile_.advanced;
-        std::printf("video options: %s\n", video_profile_path_.c_str());
+            opt_.mode = !display_.profile.vsync ? rhi::PresentMode::Immediate
+                        : display_.profile.vsync_mode == ui::VsyncMode::Mailbox ? rhi::PresentMode::Mailbox : rhi::PresentMode::Fifo;
+        if (!opt_.frame_cap_set) opt_.frame_cap = display_.profile.frame_cap;
+        display_.window_mode = display_.profile.window_mode;
+        sync_detail(display_.profile);  // t43
+        std::printf("video options: %s\n", display_.profile_path.c_str());
     }
     if (bench_active()) bench_apply_video();
     rhi::SwapchainDesc sd;
@@ -160,10 +160,10 @@ bool App::init() {
     sd.width = win_.width();
     sd.height = win_.height();
     sd.mode = opt_.mode;
-    sd.exclusive_fullscreen = window_mode_ == ui::WindowMode::Fullscreen;  // [port: Gabriel 2026-11-13]
+    sd.exclusive_fullscreen = display_.window_mode == ui::WindowMode::Fullscreen;  // [port: Gabriel 2026-11-13]
     if (!sc_.init(ctx_, sd)) return false;
-    vsync_mode_ = opt_.mode == rhi::PresentMode::Mailbox ? ui::VsyncMode::Mailbox : ui::VsyncMode::Fifo;
-    if (have_video_profile_ && !opt_.mode_set) vsync_mode_ = video_profile_.vsync_mode;  // kept while v-sync is off
+    display_.vsync_mode = opt_.mode == rhi::PresentMode::Mailbox ? ui::VsyncMode::Mailbox : ui::VsyncMode::Fifo;
+    if (display_.have_profile && !opt_.mode_set) display_.vsync_mode = display_.profile.vsync_mode;  // kept while v-sync is off
     update_display_rate(true);
     std::printf("present modes: mailbox %s, immediate %s\n", sc_.supports(rhi::PresentMode::Mailbox) ? "yes" : "no",
                 sc_.supports(rhi::PresentMode::Immediate) ? "yes" : "no");
@@ -171,12 +171,12 @@ bool App::init() {
         std::fprintf(stderr, "%s\n", err.c_str());
         return false;
     }
-    widescreen_ = !live_input() || video_profile_.widescreen;  // scripted / smoke / benchmark runs fill the window
+    display_.widescreen = !live_input() || display_.profile.widescreen;  // scripted / smoke / benchmark runs fill the window
     if (const GameViewRect gv = view(); !targets_.create(gpu_.alloc, gpu_.ring.frames_in_flight(), gv.width, gv.height)) return false;
-    gpu_.renderer.set_anisotropy(static_cast<uint32_t>(adv_video_.anisotropy));
+    gpu_.renderer.set_anisotropy(static_cast<uint32_t>(display_.profile.advanced.anisotropy));
     // Menus: skirmish maps from the data, audio volumes from the host.
     ui::MenuProviders mp;
-    options_.bind(mp);
+    menu_.options.bind(mp);
     // Skirmish maps (legacy docs/re/UI.md section 9): the catalog of Data\Art\Maps, Data\CustomMaps and the mod folders' maps, read once;
     // the front end filters the rows of the Official / Custom tab. Without a single catalog row the name lists stand in:
     // space maps, then land maps, each sorted by name (game_data.hpp; no map moved to the front). kept,
@@ -278,46 +278,46 @@ bool App::init() {
     // Video options: the primary display's modes (the current window size selected, else the largest mode under it); the
     // display mode list picks fullscreen (exclusive when the driver offers it) / borderless / windowed; v-sync = a FIFO or Mailbox present mode (the port's
     // V-sync mode combo picks which; off = Immediate), plus the port's frame rate cap and display line.
-    display_modes_ = display_modes(win_.native_handle());
-    if (live_input()) ui_scale_ = video_profile_.ui_scale;  // 100 % without a profile
-    if (have_video_profile_ && live_input() && ((video_profile_.mode.width && video_profile_.mode.height) || !windowed())) {  // the saved mode
-        DisplayMode m = video_profile_.mode;  // full screen without a stored mode: the display's largest mode
-        if ((!m.width || !m.height) && !display_modes_.empty()) m = display_modes_.back();
+    display_.modes = display_modes(win_.native_handle());
+    if (live_input()) display_.ui_scale = display_.profile.ui_scale;  // 100 % without a profile
+    if (display_.have_profile && live_input() && ((display_.profile.mode.width && display_.profile.mode.height) || !windowed())) {  // the saved mode
+        DisplayMode m = display_.profile.mode;  // full screen without a stored mode: the display's largest mode
+        if ((!m.width || !m.height) && !display_.modes.empty()) m = display_.modes.back();
         apply_display(m);
         update_display_rate(true);
     }
     mp.video = [this] {
-        ui::VideoSettings v = video_profile_.menu_settings();
-        for (const DisplayMode& m : display_modes_) v.resolutions.push_back(ui::utf8_to_utf32(display_mode_label(m)));
-        v.resolution = display_mode_index(display_modes_, win_.width(), win_.height(), refresh_hz_);
-        v.window_mode = window_mode_;
-        v.ui_scale = ui_scale_ > 0 ? ui_scale_ : video_profile_.ui_scale;
-        v.widescreen = widescreen_;
+        ui::VideoSettings v = display_.profile.menu_settings();
+        for (const DisplayMode& m : display_.modes) v.resolutions.push_back(ui::utf8_to_utf32(display_mode_label(m)));
+        v.resolution = display_mode_index(display_.modes, win_.width(), win_.height(), display_.refresh_hz);
+        v.window_mode = display_.window_mode;
+        v.ui_scale = display_.ui_scale > 0 ? display_.ui_scale : display_.profile.ui_scale;
+        v.widescreen = display_.widescreen;
         v.vsync = opt_.mode != rhi::PresentMode::Immediate;
-        v.vsync_mode = vsync_mode_;
+        v.vsync_mode = display_.vsync_mode;
         v.mailbox_available = sc_.supports(rhi::PresentMode::Mailbox);
         v.frame_cap = opt_.frame_cap;
         const VkPresentModeKHR pm = sc_.present_mode();
         // [port-text-begin: the port's display line, shown as a port string]
         const char* used = pm == VK_PRESENT_MODE_MAILBOX_KHR ? "Mailbox" : pm == VK_PRESENT_MODE_IMMEDIATE_KHR ? "No V-sync" : "FIFO";
-        v.display_info = ui::utf8_to_utf32((refresh_hz_ ? std::to_string(refresh_hz_) + " Hz, " : std::string()) + used +
+        v.display_info = ui::utf8_to_utf32((display_.refresh_hz ? std::to_string(display_.refresh_hz) + " Hz, " : std::string()) + used +
                                          (sc_.exclusive() ? ", Exclusive" : "") +
-                                         (limiter_.fps() ? ", " + std::to_string(limiter_.fps()) + " fps cap" : std::string()));
+                                         (display_.limiter.fps() ? ", " + std::to_string(display_.limiter.fps()) + " fps cap" : std::string()));
         // [port-text-end]
         v.device = ui::utf8_to_utf32(ctx_.caps().name);
         return v;
     };
-    mp.advanced_video = [this] { return adv_video_; };
+    mp.advanced_video = [this] { return display_.profile.advanced; };
     // ui5 t12 (legacy docs/re/AUDIO.md §3.4): a caption whose text is missing or "[TBL]" does not show (nor replace the one on screen).
     full_movie_.set_caption_filter([this](std::string_view id) {
         const std::u16string* t = ui_.text.find(id);
         return t != nullptr && *t != u"[TBL]";
     });
     // N1 / t09: the Save / Load dialogs' list (newest first), the Save dialog's blocker and the overwrite question.
-    saves_dir_ = !opt_.saves_dir.empty()                          ? opt_.saves_dir
+    menu_.saves.directory = !opt_.saves_dir.empty()                          ? opt_.saves_dir
                  : !opt_.smoke.empty() && !opt_.png_dir.empty() ? opt_.png_dir + "/saves"
                                                                 : default_saves_dir();
-    std::printf("saves: %s\n", saves_dir_.empty() ? "(no folder: %LOCALAPPDATA% unset)" : saves_dir_.c_str());
+    std::printf("saves: %s\n", menu_.saves.directory.empty() ? "(no folder: %LOCALAPPDATA% unset)" : menu_.saves.directory.c_str());
     mp.saves = [this] {
         std::vector<ui::SaveGameInfo> v;
         // #75 t01: older metadata can omit the suffix or name a texture absent from this installation.
@@ -339,7 +339,7 @@ bool App::init() {
         };
         // #308: the rows' words through the text path (no retail key; pseudo-localised under ALAMO_PSEUDO_LOC)
         const SaveRowWords row_words{ui::utf32_to_utf8(port_text(U"(unnamed)")), ui::utf32_to_utf8(port_text(U"Week "))};
-        for (const SaveEntry& e : list_saves(saves_dir_)) {
+        for (const SaveEntry& e : list_saves(menu_.saves.directory)) {
             ui::SaveGameInfo i;
             i.name = e.name;
             if (!e.readable) {  // top level, so the player can still delete it
@@ -381,13 +381,13 @@ bool App::init() {
         return v;
     };
     mp.save_blocker = [this] {
-        if (saves_dir_.empty()) return port_text(U"No saved games folder (%LOCALAPPDATA% is not set)");
+        if (menu_.saves.directory.empty()) return port_text(U"No saved games folder (%LOCALAPPDATA% is not set)");
         if (!session_ || demo_session()) return port_text(U"No game is running");
         return port_text(ui::utf8_to_utf32(session_->check_save()));  // the session's reason, in English
     };
-    mp.save_exists = [this](const std::string& name) { return game::save_exists(saves_dir_, name); };
+    mp.save_exists = [this](const std::string& name) { return game::save_exists(menu_.saves.directory, name); };
     mp.skirmish_maps = [map_rows] { return map_rows; };
-    if (!opt_.bench.active()) init_mod_picker(mp);  // the Mods button (scripted runs open it, never Launch)
+    if (!opt_.bench.active()) init_mod_picker(mods_, mp, opt_.game_args);  // the Mods button (scripted runs open it, never Launch)
     if (!opt_.bench.active()) init_bench_menu(mp);  // #160 the Benchmark button (scripted runs open it, never Run)
     // the staging faction list from the data (Is_Playable, non-neutral, FactionFiles.xml order), not built-in names.
     for (const galactic::FactionRules& f : data_.rules.factions)
@@ -410,7 +410,7 @@ bool App::init() {
     // OI host: the hotkey table's defaults (W A S D movement, arrows / numpad yaw-pitch-roll, Pause) and the queue
     // modifier drive the camera / order bindings from the first frame (before: ui::Bindings' own defaults until the
     // controls dialog was accepted).
-    sync_control_bindings(ui_.hotkeys, options_.camera, ui_.bindings);
+    sync_control_bindings(ui_.hotkeys, menu_.options.camera, ui_.bindings);
     driver_.attract.set_config(load_attract_config(data_.db.constants()));
     driver_.saliency = game::load_saliency_weights(data_.db.constants());
     {
@@ -525,7 +525,7 @@ int App::run() {
         }
         frame();
         update_display_rate(false);
-        limiter_.wait();  // [port: Gabriel] frame rate cap (live play only)
+        display_.limiter.wait();  // [port: Gabriel] frame rate cap (live play only)
         if (opt_.frames >= 0 && static_cast<long>(frames_) >= opt_.frames) break;
         if (!script_.empty() && script_.done()) break;
         if (bench_active() && bench_done()) break;
@@ -549,7 +549,7 @@ int App::run() {
     if (!script_.empty()) {
         const bool finished = script_.done() && !script_.control.failed;
         std::printf("smoke %s: %zu / %zu steps, %" PRIu64 " frames, %" PRIu64 " battles, galactic AI orders %" PRIu64 "\n", opt_.smoke.c_str(),
-                    script_.index(), script_.size(), frames_, battles_seen_, session_ ? session_->galactic_ai_orders() : 0);
+                    script_.index(), script_.size(), frames_, totals_.battles, session_ ? session_->galactic_ai_orders() : 0);
         print_upscaler_line();  // #107 / #108: the upscaler the run drew with
         if (session_)
             std::printf("session: %" PRIu64 " ticks, orders routed %" PRIu64 " (moves %" PRIu64 ", attacks %" PRIu64 ", rejected %" PRIu64
@@ -560,17 +560,17 @@ int App::run() {
                         audio_.stats().responses, audio_.stats().deaths, audio_.stats().hits, audio_.stats().fires, audio_.stats().scenes);
         std::printf("screens: %" PRIu64 " battle choices, %" PRIu64 " auto-resolve choices, %" PRIu64 " story offers, %" PRIu64
                     " encyclopedia frames, %" PRIu64 " retry boxes, %" PRIu64 " reinforcement drops, holocron %zu chart samples\n",
-                    choices_, auto_resolves_, story_dialogs_, info_ui_.encyclopedia_shown, retry_boxes_, hud_totals_.reinforce_drops, session_ui_.holocron.samples());
-        std::printf("reveal: %" PRIu64 " planet-revealed sfx, %" PRIu64 " moves to unrevealed planets dropped\n", galactic_totals_.reveal_sfx,
-                    galactic_totals_.hidden_moves_dropped);
-        std::printf("build pads: %" PRIu64 " refused clicks (greyed pads)\n", galactic_totals_.build_refusals);  // ui4 t02
-        std::printf("announcer: %" PRIu64 " galactic announcements\n", galactic_totals_.announcements);       // ui4 t08
+                    totals_.choices, totals_.auto_resolves, totals_.story_dialogs, info_ui_.encyclopedia_shown, totals_.retry_boxes, totals_.tactical.reinforce_drops, session_ui_.holocron.samples());
+        std::printf("reveal: %" PRIu64 " planet-revealed sfx, %" PRIu64 " moves to unrevealed planets dropped\n", totals_.galactic.reveal_sfx,
+                    totals_.galactic.hidden_moves_dropped);
+        std::printf("build pads: %" PRIu64 " refused clicks (greyed pads)\n", totals_.galactic.build_refusals);  // ui4 t02
+        std::printf("announcer: %" PRIu64 " galactic announcements\n", totals_.galactic.announcements);       // ui4 t08
         std::printf("hud feeds: %" PRIu64 " reticle frames, %" PRIu64 " reticle orders, %" PRIu64 " Lua GUI calls, %zu galactic heroes, "
                     "reticle table %zu, buy bar hidden %" PRIu64 " frames (builder behind the camera)\n",
-                    hud_totals_.reticle_frames, hud_totals_.reticle_orders, gui_calls_applied_, session_ui_.panels.galactic_hero_count,
-                    ui_.tactical_config.reticles.size(), hud_totals_.buy_bar_hidden);
+                    totals_.tactical.reticle_frames, totals_.tactical.reticle_orders, totals_.gui_calls_applied, session_ui_.panels.galactic_hero_count,
+                    ui_.tactical_config.reticles.size(), totals_.tactical.buy_bar_hidden);
         std::printf("move acks: %" PRIu64 " (%" PRIu64 " particles spawned, %" PRIu64 " normal acks killed by a double click)\n",
-                    hud_totals_.move_acks, hud_totals_.move_acks_drawn, hud_totals_.move_ack_kills);
+                    totals_.tactical.move_acks, totals_.tactical.move_acks_drawn, totals_.tactical.move_ack_kills);
         // OI host: the camera / controls decisions hold on the tables the run used (scripts never rebind).
         for (const std::string& v : check_control_decisions(ui_.hotkeys, ui_.bindings)) {
             std::fprintf(stderr, "controls: %s\n", v.c_str());
@@ -581,20 +581,20 @@ int App::run() {
             const SpecialStats& ss = session_->special_stats();
             std::printf("P4 host: %" PRIu64 " auto-resolve results, %" PRIu64 " story cues (%" PRIu64 " speech); withdraw %" PRIu64 " (%" PRIu64
                         " accepted, %" PRIu64 " dropped), battle auto-resolve %" PRIu64 " (%" PRIu64 " refused)\n",
-                        auto_results_, story_cues_, audio_.stats().speech, ps.withdraw, ps.withdraw_accepted, ps.withdraw_dropped,
+                        totals_.auto_results, totals_.story_cues, audio_.stats().speech, ps.withdraw, ps.withdraw_accepted, ps.withdraw_dropped,
                         ps.tactical_auto_resolve, ps.tactical_auto_resolve_refused);
             std::printf("P4 specials: %" PRIu64 " activations, %" PRIu64 " dialogs, %" PRIu64 " errors, %" PRIu64 " purchases, %" PRIu64
                         " sabotages, %" PRIu64 " hacks, %" PRIu64 " slices (%" PRIu64 " ok), %" PRIu64 " unlocks, %" PRIu64
                         " respawns scheduled / %" PRIu64 " done, %" PRIu64 " SFX, %" PRIu64 " messages\n",
-                        galactic_totals_.activations, ss.dialogs, ss.errors, ss.purchases, ss.sabotages, ss.hacks, ss.slices, ss.slice_successes,
-                        ss.types_unlocked, ss.respawns_scheduled, ss.respawned, galactic_totals_.special_sfx, galactic_totals_.special_msgs);
+                        totals_.galactic.activations, ss.dialogs, ss.errors, ss.purchases, ss.sabotages, ss.hacks, ss.slices, ss.slice_successes,
+                        ss.types_unlocked, ss.respawns_scheduled, ss.respawned, totals_.galactic.special_sfx, totals_.galactic.special_msgs);
             std::printf("OI host: %" PRIu64 " ticks under the cinematic rate lock, %" PRIu64 " fast-forward toggles, %" PRIu64
                         " attract demos, %" PRIu64 " audio flag changes\n",
-                        session_->rate_lock_ticks(), fast_toggles_, driver_.attract_runs, audio_.stats().flag_changes);
+                        session_->rate_lock_ticks(), totals_.fast_toggles, driver_.attract_runs, audio_.stats().flag_changes);
             std::printf("story UI: %" PRIu64 " raised, %" PRIu64 " sent, %" PRIu64 " applied, %" PRIu64 " dropped; reward media: %" PRIu64
                         " movies, %" PRIu64 " speeches\n",
-                        session_ui_.story_ui.raised_total(), story_ui_sent_, ps.story_ui, ps.story_ui_dropped, reward_movies_,
-                        reward_speeches_);  // L1/S4 wave 1
+                        session_ui_.story_ui.raised_total(), totals_.story_ui_sent, ps.story_ui, ps.story_ui_dropped, totals_.reward_movies,
+                        totals_.reward_speeches);  // L1/S4 wave 1
         }
         for (const std::string& n : control().notes) std::printf("note: %s\n", n.c_str());
         const bool crc = finished && crc_check();
