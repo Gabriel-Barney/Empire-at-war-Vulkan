@@ -31,6 +31,7 @@ std::string organizer_xml(bool shell = false) {
     auto add = [&](const std::string& name) {
         x += "<CommandBarComponent Name=\"" + name +
              "\"><Type>TextButton</Type><Blank_Texture_Name>i_frame.tga</Blank_Texture_Name>"
+             "<Selected_Texture_Name>i_selected.tga</Selected_Texture_Name>"
              "<Mouse_Over_Texture_Name>i_over.tga</Mouse_Over_Texture_Name><Drag_And_Drop>True</Drag_And_Drop></CommandBarComponent>\n";
     };
     for (int n = 1; n <= 3; ++n) {
@@ -71,6 +72,7 @@ struct Env {
         atlas.texture_width = atlas.texture_height = 128;
         atlas.add({"i_frame.tga", 0, 0, 40, 40, true});
         atlas.add({"i_over.tga", 0, 64, 30, 30, true});
+        atlas.add({"i_selected.tga", 32, 64, 30, 30, true});
         atlas.add({"i_emblem.tga", 40, 0, 32, 32, true});
         atlas.add({"i_stealth.tga", 72, 0, 20, 20, true});
         atlas.add({"i_raid.tga", 92, 0, 20, 20, true});
@@ -122,6 +124,15 @@ struct Env {
     }
     int32_t id(const std::string& name) const { return table.find(name); }
     static std::string pad_name(int pane, int pad) { return "q" + std::to_string(pane + 1) + "_000" + std::to_string(pad + 1); }
+    bool frame_at(const std::string& name, uint32_t layer, float u) const {
+        const auto px = center_px(name);
+        const auto center = hud.canvas().pixel_to_canvas(px.x, px.y);
+        for (const auto& q : hud.draw_list().items(layer, HudList::Additive))
+            if (std::fabs(q.uv0.x - u) < 0.01f && std::fabs(q.uv0.y - 0.5f) < 0.01f &&
+                std::fabs(0.5f * (q.min.x + q.max.x) - center.x) < 0.01f &&
+                std::fabs(0.5f * (q.min.y + q.max.y) - center.y) < 0.01f) return true;
+        return false;
+    }
     bool hidden(const std::string& name) {
         const ButtonRuntime* r = hud.buttons().find_state(static_cast<uint32_t>(id(name)));
         return r == nullptr || r->hidden;
@@ -223,6 +234,14 @@ void test_garrison() {
     }
     GalacticHud::PadSubject ps;
     CHECK(e.hud.pad_subject(e.id("Pad_01"), ps) && ps.object == 502);
+    const auto clicks = e.click("Pad_00");
+    CHECK(clicks.size() == 1 && clicks[0].as<hud_act::GalacticSelect>() &&
+          clicks[0].as<hud_act::GalacticSelect>()->ids == std::vector<uint32_t>{501});
+    CHECK(e.click("Pad_01").empty() && e.hidden("Pad_02"));
+    garrison[0].selected = true;
+    e.build({}, true);
+    CHECK(e.frame_at("Pad_00", 2, 0.25f));
+    garrison[0].selected = false;
     e.build({make_fleet(900, 0, false, 1)}, true);
     bool valid = false;
     const std::vector<commands::EventData> o = e.drag("Pad_00", "q1_0001", &valid);
@@ -403,6 +422,7 @@ void test_stacks() {
     unit(9002, "i_900_1.tga", 8);
     unit(9003, "i_900_0.tga", 7);
     unit(9004, "i_900_0.tga", 7);
+    f.units.back().selected = true;  // any member highlights the shared pad
     unit(9005, "i_900_1.tga", kNoSlotType);
     unit(9006, "i_900_1.tga", kNoSlotType);
     e.build({f}, true);
@@ -410,6 +430,8 @@ void test_stacks() {
     CHECK(e.hud.stats().fleet_slots == 3);
     auto text = [&](int pad) { return e.hud.buttons().find_state(static_cast<uint32_t>(e.id(e.pad_name(0, pad))))->text; };
     CHECK(text(0) == U"3" && text(1).empty() && text(2).empty());
+    CHECK(e.frame_at("q1_0001", 0, 0.25f));
+    CHECK(!e.frame_at("q1_0002", 0, 0.25f));
     // Clicking a stack selects all its members; dragging it takes its first unit only.
     const std::vector<HudAction> a = e.click("q1_0001");
     CHECK(a.size() == 1 && a[0].as<hud_act::GalacticSelect>() &&
@@ -440,6 +462,21 @@ void test_hover_frame() {
         CHECK(count(HudList::Alpha) == icons);
         CHECK(count(HudList::Additive) == (ci == -1 ? 0u : 1u));
     }
+    // Moving off a selected unit leaves its frame over the portrait until deselection.
+    GalacticFleet fleet = make_fleet(900, 0, false, 2);
+    fleet.units.front().selected = true;
+    e.build({fleet}, true);
+    CHECK(count(HudList::Alpha) == icons && count(HudList::Additive) == 1);
+    RoutedInput move;
+    move.hover_component = e.id("q1_0002");
+    e.hud.update_input(move, false, false, 1.1, out);
+    e.hud.build(e.frame);
+    CHECK(count(HudList::Alpha) == icons && e.frame_at("q1_0001", 0, 0.25f) && e.frame_at("q1_0002", 0, 0.0f));
+    move.hover_component = -1;
+    e.hud.update_input(move, false, false, 1.2, out);
+    fleet.units.front().selected = false;
+    e.build({fleet}, true);
+    CHECK(count(HudList::Alpha) == icons && count(HudList::Additive) == 0);
 }
 
 // legacy docs/re/UI.md §7.3: a drop on an empty pane makes a new fleet, on a pad of an occupied pane it merges.

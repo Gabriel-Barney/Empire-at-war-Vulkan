@@ -210,6 +210,27 @@ int main() {
     CHECK(frame.organize_open && frame.planets[0].selected && frame.structure_slots == 4);
     CHECK(frame.garrison_shown && frame.garrison_known && frame.garrison.size() == 1);
     CHECK(frame.garrison.front().icon == "trooper" && !frame.garrison.front().foreign);
+    CHECK(!frame.garrison.front().selected);
+    // #1598: the selection can change while the campaign is paused on this planet.
+    const auto fleet_id = view.selected_fleet;
+    const auto* home_fleet = game::fleet_by_id(sim, fleet_id);
+    CHECK(home_fleet && home_fleet->contents.size() == 2);
+    const auto second = static_cast<uint32_t>(store.id(home_fleet->contents.back()));
+    view.selected_fleet = stranded;
+    view.selection = {stranded, second};
+    feed.fill(&sim, shown, view, planets, frame);
+    CHECK(frame.garrison.front().selected);
+    std::vector<ui::GalacticFleet> panes;
+    frame.providers.fleets(view.selected_planet, panes);
+    CHECK(panes.size() == 1 && panes.front().units.size() == 2);
+    CHECK(!panes.front().units.front().selected && panes.front().units.back().selected);
+    view.selection.clear();
+    view.selected_fleet = fleet_id;
+    feed.fill(&sim, shown, view, planets, frame);
+    CHECK(!frame.garrison.front().selected);
+    panes.clear();
+    frame.providers.fleets(view.selected_planet, panes);
+    CHECK(panes.size() == 1 && panes.front().units.size() == 2 && !panes.front().units.back().selected);
     CHECK(frame.credits == static_cast<int64_t>(sim.credits(0)) && frame.day == sim.galactic_day());
     ui::GalacticSpecialAbility row;
     CHECK(frame.providers.drag_special_ability(view.selected_fleet, view.selected_planet, row));
@@ -274,5 +295,16 @@ int main() {
     view.selected_fleet = 0;
     feed.fill(&sim, shown, view, planets, frame);
     CHECK(frame.slot_sources.empty() && !frame.show_fleet_slots);
+    // #1600: allied fleets have separate buttons even without enemy fleet-count visibility.
+    sim.set_relation(0, 1, Relation::Ally);
+    CHECK(sim.spawn_unit(1, 2, 4));
+    feed.reset();
+    feed.fill(&sim, shown, view, planets, frame);
+    CHECK(!sim.can_see_planet_info(0, 2, GalacticSim::PlanetInfo::NumFleets));
+    CHECK(planets[2].stacks.size() == 2 && planets[2].stacks[0].fleet != planets[2].stacks[1].fleet);
+    for (const auto& stack : planets[2].stacks) {
+        const auto* ally = game::fleet_by_id(sim, stack.fleet);
+        CHECK(ally && stack.units == 1 && game::fleet_preview_units(sim, 0, *ally) == ally->contents);
+    }
     return 0;
 }

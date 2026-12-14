@@ -496,20 +496,37 @@ void test_anim_hack_drag() {
             if (h.component == gpf) CHECK(std::fabs(h.max.x - h.min.x - 36.0f) < 0.01f && std::fabs(h.max.y - h.min.y - 45.0f) < 0.01f);
         }
         CHECK(fleet_px.size() == 2 && land_px.x >= 0 && hud.draggable(gpf) && !hud.draggable(gpl));
+        // #1600: a HUD control covering a stack owns the hover, even at the same pixel.
+        bool is_land = false;
+        CHECK(hud.stack_under(gpf, fleet_px[0].x, fleet_px[0].y, is_land) == 990 && !is_land);
+        CHECK(hud.stack_under(gpf, fleet_px[1].x, fleet_px[1].y, is_land) == 960 && !is_land);
+        CHECK(hud.stack_under(ft.find("q1_0001"), fleet_px[1].x, fleet_px[1].y, is_land) == 0);
+        CHECK(hud.stack_under(gpl, land_px.x, land_px.y, is_land) == 970 && is_land);
+        CHECK(hud.stack_under(-1, land_px.x, land_px.y, is_land) == 0 && !is_land);
         // Right presses on these buttons go to the world (planet picking / right-click move); left presses stay on the HUD.
         CHECK(!hud.takes_button(gpf, Button::Right) && !hud.takes_button(gpl, Button::Right) && hud.takes_button(gpf, Button::Left) &&
               hud.takes_button(ft.find("q1_0001"), Button::Right));
         {
             InputRouter router;
             RouteHooks hooks;
-            hooks.hud_hit = [&](int32_t, int32_t) { return gpl; };
+            hooks.hud_hit = [&](int32_t x, int32_t y) { return hud.hit_test(x, y); };
             hooks.hud_takes = [&](int32_t c, Button b) { return hud.takes_button(c, b); };
             InputFrame raw;
             raw.width = 1024;
             raw.height = 768;
+            raw.mouse_inside = true;
+            RoutedInput ro;
+            auto hover = [&](Vec2f px) {
+                raw.mouse_x = static_cast<int32_t>(px.x);
+                raw.mouse_y = static_cast<int32_t>(px.y);
+                router.route(raw, hooks, ro);
+                return hud.stack_under(ro.hover_component, px.x, px.y, is_land);
+            };
+            CHECK(hover(fleet_px[1]) == 960);
+            CHECK(hover({0, 0}) == 0);
+            CHECK(hover(land_px) == 970);
             raw.buttons_down = button_bit(Button::Right);
             raw.buttons_pressed = button_bit(Button::Right);
-            RoutedInput ro;
             router.route(raw, hooks, ro);
             CHECK(ro.owner[static_cast<size_t>(Button::Right)] == PointerTarget::World && (ro.world.buttons_pressed & button_bit(Button::Right)) &&
                   ro.hud.empty());

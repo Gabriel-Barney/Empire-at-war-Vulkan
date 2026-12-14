@@ -737,9 +737,8 @@ public:
     bool draggable(int32_t component) const;
     // #722 where the dragged pad's icon is drawn (canvas units): the cursor, or the Snap_Location component under it.
     Vec2f drag_icon_position() const;
-    // the g_planet_fleet / g_planet_land_forces button under pixel (px, py) of the last build: its fleet id (0 =
-    // none or an empty slot) and whether it is the land-forces button.
-    uint32_t stack_under(float px, float py, bool& land) const;
+    // Resolve the routed hover to a fleet or land stack. A covered or empty slot has no preview.
+    uint32_t stack_under(int32_t component, float px, float py, bool& land) const;
     // #1030 (0x2f0af0 [H]): the planet whose map weather icon (g_weather, b_filters2) is under pixel (px, py) in the last
     // build, 0 = none. Its pop-up is the weather's: icon, Encyclopedia_Weather_Name, Encyclopedia_Weather_Info.
     uint32_t weather_under(float px, float py) const;
