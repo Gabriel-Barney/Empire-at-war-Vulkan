@@ -2827,6 +2827,9 @@ void test_galactic_hud() {
             CHECK(galactic_resource_row_fit(-446.0f, 400.0f, -328.0f, 50.0f, -297.0f, -223.0f, 600.0f, 4.0f).tech == 0.5f);
         }
         CHECK(h2.stats().radar_blips == 2 && h2.stats().radar_view);
+        std::vector<GalacticPlanetInfo> wide_planets(g.planets.begin(), g.planets.end());
+        wide_planets[0].position = {1500.0f, 0.0f, 0.0f};
+        wide_planets[1].position = {-500.0f, 0.0f, 0.0f};
         {  // #575 (0x3d1260): retail's fixed +-380 x +-460 extent, whatever the planets' spread, for the blips and the click
             const GalacticRadarFit fx = galactic_radar_fit(g.planets);
             CHECK(fx.half_x == 380.0f && fx.half_y == 460.0f);
@@ -2840,10 +2843,7 @@ void test_galactic_hud() {
                                         Button::Left, a));  // no planets: no mapping
             // [port] a galaxy past the extent (Thrawn's Revenge): centred on the planets' box and widened in the 380 : 460
             // shape until every planet is inside 95% of the round radar, so every planet keeps its blip.
-            std::vector<GalacticPlanetInfo> moved(g.planets.begin(), g.planets.end());
-            moved[0].position = {1500.0f, 0.0f, 0.0f};
-            moved[1].position = {-500.0f, 0.0f, 0.0f};
-            const GalacticRadarFit wide = galactic_radar_fit(moved);
+            const GalacticRadarFit wide = galactic_radar_fit(wide_planets);
             CHECK(wide.center.x == 500.0f && wide.center.y == 0.0f && std::fabs(wide.half_x - 1000.0f / 0.95f) < 1e-2f &&
                   std::fabs(wide.half_y / wide.half_x - 460.0f / 380.0f) < 1e-5f && wide.shows(1500.0f, 0.0f) && wide.shows(-500.0f, 0.0f));
             const Vec2f mid = wide.to_canvas({10.0f, 20.0f}, {200.0f, 100.0f}, 500.0f, 0.0f);
@@ -2851,7 +2851,7 @@ void test_galactic_hud() {
             const Vec2f back = wide.to_world({10.0f, 20.0f}, {200.0f, 100.0f}, wide.to_canvas({10.0f, 20.0f}, {200.0f, 100.0f}, 1200.0f, -300.0f));
             CHECK(std::fabs(back.x - 1200.0f) < 1e-2f && std::fabs(back.y + 300.0f) < 1e-2f);
             GalacticHudFrame far = g;
-            far.planets = moved;
+            far.planets = wide_planets;
             h2.build(far);
             CHECK(h2.stats().radar_blips == 2);
             h2.build(g);
@@ -2900,15 +2900,25 @@ void test_galactic_hud() {
             skinned.shells_loaded = true;
             h2.build(skinned);
             CHECK(h2.stats().radar_backdrop);  // other shells do not supply a radar
+            TextureAtlas radar_atlas = atlas;
             GalacticHud with_bar;
-            with_bar.init(table, atlas, fonts, &td);
+            with_bar.init(table, radar_atlas, fonts, &td);
             ShellBone radar;
             radar.name = "radar_galactic";
             with_bar.layout().set_shell_bones(static_cast<uint32_t>(table.find("i_main_commandbar")), {radar});
             with_bar.resize(1024, 768);
             with_bar.build(skinned);
             CHECK(!with_bar.stats().radar_backdrop && with_bar.draw_list().items(0, HudList::Opaque).empty());
-            CHECK(with_bar.stats().radar_blips > 0);
+            CHECK(with_bar.stats().radar_blips > 0 && with_bar.stats().radar_view);
+            // #1599: a wide galaxy on a loaded radar without a viewport sprite.
+            // Retail leaves the faceplate and blips visible without a drawn box.
+            skinned.planets = wide_planets;
+            with_bar.build(skinned);
+            CHECK(with_bar.stats().radar_blips == 2 && !with_bar.stats().radar_backdrop);
+            CHECK(!with_bar.stats().radar_view);
+            radar_atlas.add({"i_radar_view.tga", 0, 0, 75, 75, true});
+            with_bar.build(skinned);
+            CHECK(with_bar.stats().radar_view);
             h2.build(g);
         }
         // Day pips (HUD_GAPS §4): hidden without a cycle fraction; 10 pips, 0..k blue, pip k flashing.
