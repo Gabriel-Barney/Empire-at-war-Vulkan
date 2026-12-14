@@ -1,4 +1,4 @@
-// test_ai_galactic: main() (tests live in test_ai_galactic_partN.cpp, shared code in test_ai_galactic_common.hpp).
+// test_ai_galactic: main() (tests live in the topic files, shared code in test_ai_galactic_common.hpp).
 #include "test_ai_galactic_common.hpp"
 
 

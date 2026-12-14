@@ -1,4 +1,3 @@
-// Part 1 of test_movement_gaps (split by position; see test_movement_gaps_common.hpp).
 #include "test_movement_gaps_common.hpp"
 
 #include "alamo/tactical/movement/formation_stack.hpp"

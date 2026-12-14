@@ -1,4 +1,3 @@
-// Part 1 of test_combat (split by position; see test_combat_common.hpp).
 #include "alamo/test/engagement_fns.hpp"
 #include "test_combat_common.hpp"
 

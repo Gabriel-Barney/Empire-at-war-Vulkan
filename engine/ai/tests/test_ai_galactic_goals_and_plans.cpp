@@ -1,4 +1,3 @@
-// Part 1 of test_ai_galactic (split by position; see test_ai_galactic_common.hpp).
 #include <alamo/test/galaxy_setup_builder.hpp>
 #include "test_ai_galactic_common.hpp"
 

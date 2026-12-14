@@ -270,7 +270,7 @@ constexpr std::string_view kGalacticHints[] = {"CHOKEPOINT", "OFFENSEDELAYGROUND
 // key and lifetime from its row: cached() with token_spec() for a literal path, a compile error when the path has no
 // row, or spec_of() for a matched runtime path) and by the signal 0xE recompute (the rows with a fog mask), so a cache
 // key or a fog mask is written once. GalacticSimTokenResolver::dispatches() runs the handlers themselves, and the registry
-// test (tests/test_ai_galactic_part1.cpp test_token_registry) checks the two agree path by path in both directions; the
+// test (test_token_registry) checks the two agree path by path in both directions; the
 // fogged-leaf test checks that evaluating each fogged path fills the cache entry its row names.
 //   key       the leaf cache key (AI_GALACTIC_TOKENS §9.9; Force: the EnemyForce side's, key_f the FriendlyForce side's);
 //             empty = not cached by this resolver (lifetime 0, or a delegating path)

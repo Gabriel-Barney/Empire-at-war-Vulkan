@@ -26,6 +26,7 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/tactical/movement/movement_system.hpp"
+#include "alamo/test/land_battle.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
 
@@ -1712,12 +1713,8 @@ static void test_collision_system() {
     // whose sample along its escape direction is more than 40 + 40 from the other's centre, 5 behind it, is 84.8). The
     // record is Resolving while it walks and gone when the path is popped.
     {
-        MovementSystem s{MovementConfig{}};
-        PassabilityGrid g;
-        g.init(40, 40);
-        s.set_grid(std::move(g));
-        s.add_unit(land_unit(1, {400.0f, 400.0f}, 7, 1.0f, 40.0f, kUccVehicle));
-        s.add_unit(land_unit(2, {405.0f, 400.0f}, 7, 1.0f, 40.0f, kUccVehicle));
+        auto s = test::land_battle(40, 40, {land_unit(1, {400.0f, 400.0f}, 7, 1.0f, 40.0f, kUccVehicle),
+                                            land_unit(2, {405.0f, 400.0f}, 7, 1.0f, 40.0f, kUccVehicle)});
         SimRng rng(1);
         s.tick(0, rng);
         // mov1 t08 (BKR1 Q1 / Q6 [H]): detection runs at the end of the driver, so the record waits in state 0 for the next
@@ -1767,12 +1764,8 @@ static void test_collision_system() {
     // s78n t18 (MOVEMENT 5.4.1): a MovingVsStopped record lives across frames in its state - Path Around while the mover
     // holds the detour made for it - and ends by its state: once the mover is stopped (no path left) it is Resolved.
     {
-        MovementSystem s{MovementConfig{}};
-        PassabilityGrid g;
-        g.init(60, 40);
-        s.set_grid(std::move(g));
-        s.add_unit(land_unit(1, cell_center(5, 20), 7, 1.5f, 18.0f, kUccVehicle));
-        s.add_unit(land_unit(2, cell_center(12, 20), 7, 1.5f, 18.0f, kUccVehicle));  // parked on the line
+        auto s = test::land_battle(60, 40, {land_unit(1, cell_center(5, 20), 7, 1.5f, 18.0f, kUccVehicle),
+                                            land_unit(2, cell_center(12, 20), 7, 1.5f, 18.0f, kUccVehicle)});  // parked on the line
         SimRng rng(2);
         MoveOrder o;
         o.units = {1};
@@ -1801,12 +1794,8 @@ static void test_collision_system() {
     {
         MovementConfig cfg;
         cfg.constants.dynamic_land_complexity_quota = 0;
-        MovementSystem s(cfg);
-        PassabilityGrid g;
-        g.init(60, 40);
-        s.set_grid(std::move(g));
-        s.add_unit(land_unit(1, cell_center(5, 20), 7, 1.5f, 18.0f, kUccVehicle));
-        s.add_unit(land_unit(2, cell_center(30, 20), 7, 1.5f, 18.0f, kUccVehicle));
+        auto s = test::land_battle(60, 40, {land_unit(1, cell_center(5, 20), 7, 1.5f, 18.0f, kUccVehicle),
+                                            land_unit(2, cell_center(30, 20), 7, 1.5f, 18.0f, kUccVehicle)}, cfg);
         SimRng rng(3);
         MoveOrder o;
         o.units = {1};

@@ -1,5 +1,5 @@
 #pragma once
-// Split out of test_movement_gaps.cpp: shared includes, types and helpers; the tests live in test_movement_gaps_partN.cpp.
+// Split out of test_movement_gaps.cpp: shared includes, types and helpers; the tests live in the topic files.
 // alamo_tactical_movement_gaps_tests (no framework; non-zero exit on failure).
 // legacy docs/re/REMAINING_GAPS.md §4.1-4.7: corridor squeeze, threat mode (space ops 25-32, land region cost), and the
 // jetpack, flying, bike, land-bomber and fighter locomotors; determinism of a mixed scenario across 1 / 4 / N threads
@@ -62,7 +62,7 @@ void test_bomber();
 void test_fighter_space();
 void test_fighter_guard();
 void test_fighter_formation_stack();
-void test_formation_stack_rules();  // #488 (test_movement_gaps_part1.cpp)
+void test_formation_stack_rules();  // #488 (test_movement_gaps_locomotors.cpp)
 CrcLog mixed_run(const ParallelFor& pf);
 
 // Golden digest of the final record (written by MSVC). S7 collision layer (2026-10-29): moved (the

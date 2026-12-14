@@ -68,6 +68,7 @@
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/sim/ship_names.hpp"
+#include "alamo/test/galaxy_setup_builder.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/galactic_dummies.hpp"
 
@@ -867,17 +868,14 @@ SpecialIds special_setup(game::GameSession& s) {
     if (!gs) return ids;
     const PlanetIndex p = game::kSkirmishBattlePlanet;
     const int32_t human = s.local_player(), ai = gs->planets()[p].owner;
-    auto spawn = [&](int32_t player, const char* type) {
-        const objects::ObjectHandle h = gs->spawn_unit(player, p, gs->rules().find_type(type));
-        return gs->store().exists(h) ? static_cast<uint32_t>(gs->store().id(h)) : 0u;
-    };
+    test::PlanetForces forces(*gs, p);
     gs->set_corruption(p, 6, ai);  // Corruption_Black_Market
-    ids.cantina = spawn(ai, "GS_Cantina");
-    ids.death_star = spawn(ai, "GS_DeathStar");
-    ids.smuggler = spawn(human, "GS_Smuggler");
-    ids.saboteur = spawn(human, "GS_Saboteur");
-    ids.slicer = spawn(human, "GS_Slicer");
-    ids.r2 = spawn(human, "GS_R2");
+    ids.cantina = forces.spawn(ai, "GS_Cantina");
+    ids.death_star = forces.spawn(ai, "GS_DeathStar");
+    ids.smuggler = forces.spawn(human, "GS_Smuggler");
+    ids.saboteur = forces.spawn(human, "GS_Saboteur");
+    ids.slicer = forces.spawn(human, "GS_Slicer");
+    ids.r2 = forces.spawn(human, "GS_R2");
     gs->add_credits(human, 100000.0f, false);
     ids.planet = static_cast<uint32_t>(gs->store().id(gs->planets()[p].object));
     return ids;
@@ -897,12 +895,9 @@ NeutralizeIds neutralize_setup(game::GameSession& s) {
     if (!gs) return ids;
     const PlanetIndex p = game::kSkirmishBattlePlanet;
     const int32_t me = s.local_player(), ai = gs->planets()[p].owner;
-    auto spawn = [&](int32_t player, const char* type) {
-        const objects::ObjectHandle h = gs->spawn_unit(player, p, gs->rules().find_type(type));
-        return gs->store().exists(h) ? static_cast<uint32_t>(gs->store().id(h)) : 0u;
-    };
-    ids.mark = spawn(ai, "GS_Mark");
-    ids.hunter = spawn(me, "GS_Hunter");
+    test::PlanetForces forces(*gs, p);
+    ids.mark = forces.spawn(ai, "GS_Mark");
+    ids.hunter = forces.spawn(me, "GS_Hunter");
     gs->add_credits(me, 100000.0f, false);
     // A candidate must be visible (galab §7.1: the planet's fleet-contents information); spawn_unit gives no arrival
     // presence, so the human gets the fleet-contents bit (0x40, 0x50b3f0) of the planet directly.

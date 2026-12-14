@@ -1,5 +1,5 @@
 #pragma once
-// Split out of test_ai_galactic.cpp: shared includes, types and helpers; the tests live in test_ai_galactic_partN.cpp.
+// Split out of test_ai_galactic.cpp: shared includes, types and helpers; the tests live in the topic files.
 // A2 tests: AI framework rules (cadence, quota, desire, plan pick, solver, templates, budget, commit) and the
 // galactic AI on the Lua bridge: a synthetic AI-vs-AI campaign (no game data; per-frame CRCs identical for
 // 1/2/4/15 threads, golden tests/golden/ai_galactic_synthetic_crc.txt) and, with ALAMO_FOC_DATA, the shipped

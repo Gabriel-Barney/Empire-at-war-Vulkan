@@ -1,4 +1,4 @@
-// test_battles_ai: part 3 - cmb1 (land Auto_Engage, land scan range, land Order_Attack issue semantics; BKR1_RE_ANSWERS Q2 /
+// cmb1 (land Auto_Engage, land scan range, land Order_Attack issue semantics; BKR1_RE_ANSWERS Q2 /
 // Q8 [H], FIGHTER_FLYING §4.10 A / §4.11 B / E [H]).
 #include "test_battles_ai_common.hpp"
 

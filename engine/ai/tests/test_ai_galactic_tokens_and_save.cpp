@@ -1,4 +1,3 @@
-// Part 3 of test_ai_galactic (split by position; see test_ai_galactic_common.hpp).
 #include <alamo/test/galaxy_setup_builder.hpp>
 #include "test_ai_galactic_common.hpp"
 #include "galactic_ai_records.hpp"  // StatusRec and its field list (#119, #145)

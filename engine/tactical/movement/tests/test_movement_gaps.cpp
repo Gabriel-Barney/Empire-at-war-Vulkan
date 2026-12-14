@@ -1,4 +1,4 @@
-// test_movement_gaps: main() (tests live in test_movement_gaps_partN.cpp, shared code in test_movement_gaps_common.hpp).
+// test_movement_gaps: main() (tests live in the topic files, shared code in test_movement_gaps_common.hpp).
 #include "test_movement_gaps_common.hpp"
 
 
