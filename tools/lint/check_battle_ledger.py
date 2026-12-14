@@ -185,7 +185,7 @@ TYPE_SYNTAX = ("decltype", "alignas", "noexcept", "sizeof", "alignof")
 
 
 def cut_init(p):
-    """A declarator without its initializer: the text before the first top-level `=` (not `==`, `<=`, ...) or `{`."""
+    """A declarator without a bit-field width or initializer: the text before the first top-level `=` (not `==`, `<=`, ...) or `{`."""
     depth = 0
     for k, c in enumerate(p):
         if c in "<([":
@@ -194,6 +194,8 @@ def cut_init(p):
             depth -= 1
         elif depth == 0 and c == "{":
             return p[:k]
+        elif depth == 0 and c == ":" and p[k - 1] != ":" and p[k + 1:k + 2] != ":":
+            return p[:k]  # bit-field width
         elif depth == 0 and c == "=" and (k == 0 or p[k - 1] not in "=<>!") and p[k + 1:k + 2] != "=":
             return p[:k]
     return p
@@ -233,14 +235,14 @@ def declarator_name(p):
     return m.group(1) if m and m.group(1) != "operator" else None
 
 
-def battle_header(path):
+def class_header(path):
     """Read the same documented member declarations as the compiler, including inline chunk writers."""
     header = Path(path)
 
     def topic(match):
-        return (header.parent / "battle" / match.group(1)).read_text(encoding="utf-8")
+        return (header.parent / match.group(1)).read_text(encoding="utf-8")
 
-    return re.sub(r'^#include "alamo/sim/battle/(\w+\.inl)"$', topic,
+    return re.sub(r'^#include "(?:alamo/[\w/]+/)?(\w+/\w+\.inl)"$', topic,
                   header.read_text(encoding="utf-8"), flags=re.MULTILINE)
 
 
@@ -249,6 +251,10 @@ def data_members(header_text, cls="TacticalBattle", declarations=None):
     body = class_body(text, cls)
     if body is None:
         return None
+    return body_members(body, declarations)
+
+
+def body_members(body, declarations=None):
     names = []
     for raw in top_statements(body):
         s = raw
@@ -617,7 +623,7 @@ TABLE = [
           ENG + "apps/sim/src/story_session_ledger.hpp", [ENG + "apps/sim/src"],
           save=[r"write\w*"], read=[r"read\w*"], hash_fns=[r"hash\w*", "register_crc"]),
     Entry("StoryModel", ENG + "lua/include/alamo/lua/story_model.hpp",
-          ENG + "lua/src/story_model_ledger.hpp", [ENG + "lua/src/story_model.cpp"],
+          ENG + "lua/src/story_model_ledger.hpp", [ENG + "lua/src/story_state.cpp"],
           save=["write"], read=["read"], hash_fns=[r"hash\w*", "register_crc"]),
     Entry("CampaignBattles", ENG + "apps/sim/include/alamo/sim/campaign_battles.hpp",
           ENG + "apps/sim/src/campaign_battles_ledger.hpp", [ENG + "apps/sim/src"],
@@ -920,7 +926,7 @@ def run_entry(entry, header_override=None):
     for p in (entry.header, entry.ledger):
         if not os.path.isfile(os.path.join(ROOT, p)):
             return [f"{p} is missing"], 2
-    header = header_override if header_override is not None else read_text(entry.header)
+    header = header_override if header_override is not None else class_header(Path(ROOT) / entry.header)
     return check_generic(entry, header, read_text(entry.ledger), source_texts(entry)), 0
 
 
@@ -1008,10 +1014,13 @@ def selftest_planted():
         base, code = run_entry(entry)
         if code:
             raise AssertionError(base)
-        got, _ = run_entry(entry, plant(read_text(entry.header), entry.cls))
+        header = class_header(Path(ROOT) / entry.header)
+        # Topics declare methods and types. Keep storage and construction order in the class header.
+        assert data_members(header, entry.cls) == data_members(read_text(entry.header), entry.cls), entry.cls
+        got, _ = run_entry(entry, plant(header, entry.cls))
         new = [x for x in got if x not in base]
         assert len(new) == 1 and "planted_member_ is missing" in new[0], (entry.cls, new)
-    hb = battle_header(HEADER)
+    hb = class_header(HEADER)
     # Keep construction order visible in one place. A topic may declare methods and types, never storage.
     assert data_members(hb) == data_members(Path(HEADER).read_text(encoding="utf-8"))
     with open(LEDGER, encoding="utf-8") as f:
@@ -1208,7 +1217,7 @@ def main(argv):
             if not os.path.isfile(p):
                 print(f"battle ledger: {os.path.relpath(p, ROOT)} is missing")
                 return 2
-        header = battle_header(HEADER)
+        header = class_header(HEADER)
         with open(LEDGER, encoding="utf-8") as f:
             ledger = f.read()
         with open(SAVE, encoding="utf-8") as f:
