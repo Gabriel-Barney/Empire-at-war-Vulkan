@@ -1,4 +1,7 @@
 #pragma once
+#include <algorithm>
+#include <cmath>
+#include <optional>
 #include <set>
 #include <utility>
 
@@ -52,9 +55,30 @@ struct CinematicView {
     std::set<objects::ObjectId> glory_seen;
     uint32_t glory_frame = 0;
     bool glory_any = false;
-    double entry_left = 0.0;  // #1490: space battle opening letterboxed fly-in remaining seconds
+    static constexpr double kEntrySeconds = 5.5;
+    double entry_left = 0.0;
+    objects::ObjectId entry_ship = objects::kNoObjectId;
+    std::optional<ui::Vec3> entry_position;
     SpaceFocusLatch space_focus_latch;
     bool focus_selection_requested = false;
+
+    bool apply_entry(ui::CameraParams& cp, const ui::Vec3* arrival = nullptr) {
+        if (entry_left <= 0.0) return false;
+        const float f = static_cast<float>(std::clamp(entry_left / kEntrySeconds, 0.0, 1.0));
+        const float ease = f * f * (3.0f - 2.0f * f);
+        // #1611: the Eiattu opening pulls back from a low view. The first full view
+        // of the cruiser is about twice its width at handoff. Follow the incoming hull
+        // partway so it enters the shot before it reaches its tactical position.
+        if (arrival) entry_position = *arrival;  // fade from the last sample if the hull disappears
+        if (entry_position) cp.target = cp.target + (*entry_position - cp.target) * (0.75f * ease);
+        cp.distance *= 1.0f - 0.5f * ease;
+        cp.orbit_pitch *= 1.0f - 0.8f * ease;
+        // The listener and explicit look-at path use the eye rather than the orbit.
+        const float xy = cp.distance * std::cos(cp.orbit_pitch);
+        cp.eye = {cp.target.x + xy * std::cos(cp.orbit_yaw), cp.target.y + xy * std::sin(cp.orbit_yaw),
+                  cp.target.z + cp.distance * std::sin(cp.orbit_pitch)};
+        return true;
+    }
 
     bool active() const { return shot.active() || cam.active() || entry_left > 0.0; }
     void lose_focus() {

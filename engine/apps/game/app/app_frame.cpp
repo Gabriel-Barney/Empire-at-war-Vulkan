@@ -637,7 +637,19 @@ void App::frame() {
                 const auto b = sim::live_battle_view(battle());
                 const bool linked_battle = b && b->battle_request()->linked;
                 if (camera_.enabled && bview_.space() && !linked_battle && !story_hides_hud()) {
-                    cine().entry_left = 5.5;
+                    cine().entry_left = game::CinematicView::kEntrySeconds;
+                    cine().entry_ship = objects::kNoObjectId;
+                    cine().entry_position.reset();
+                    if (b && session_->spec().kind == game::SessionKind::Campaign && b->battle_request()->info.attacker == local_player()) {
+                        for (size_t i = 0; i < b->combat_unit_count(); ++i) {
+                            const auto id = b->combat_unit_at(i);
+                            if (b->combat_owner(id) != local_player()) continue;
+                            const auto mover = b->movement(id);
+                            if (!mover || mover->max_speed <= 0.0f || mover->locomotor == tactical::movement::LocomotorKind::Fighter) continue;
+                            cine().entry_ship = id;
+                            break;
+                        }
+                    }
                     cine().letterbox.slide_in();
                 }
             }
