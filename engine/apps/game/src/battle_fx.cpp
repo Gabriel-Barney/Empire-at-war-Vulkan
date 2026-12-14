@@ -236,11 +236,8 @@ bool cinematic_shake(CameraShake& shake, bool cinematic_active, bool battle_mode
     return shake.start(explosion_shake(jitter, distance, rng.range(0, 100)), clock, kCinematicFps);  // #143: false when refused
 }
 
-void camera_axes(const Vec3& eye, const Vec3& look, float roll_deg, Vec3& right, Vec3& up) {
-    const Vec3 f = normalized(look - eye);
-    right = normalized(tactical::cross(f, Vec3{0.0f, 0.0f, 1.0f}));
-    if (tactical::dot(right, right) == 0.0f) right = {1.0f, 0.0f, 0.0f};  // looking straight up / down
-    up = tactical::cross(right, f);
+namespace {
+void roll_axes(float roll_deg, Vec3& right, Vec3& up) {
     if (roll_deg != 0.0f) {  // about the view axis [M: sign of 0x22d600's roll]
         const float r = roll_deg * (3.14159265358979f / 180.0f);
         const float c = std::cos(r), s = std::sin(r);
@@ -250,13 +247,40 @@ void camera_axes(const Vec3& eye, const Vec3& look, float roll_deg, Vec3& right,
     }
 }
 
-CinematicPose apply_shake(const Vec3& pos, const Vec3& look, float roll_deg, const CameraShake& shake, int32_t clock, float alpha) {
+// Close to vertical, use the last up direction instead of amplifying tiny
+// horizontal movements into large turns. On exit keep the nearer of the
+// two world-aligned orientations until the next cut.
+void unrolled_axes(const Vec3& forward, Vec3 previous_up, Vec3& right, Vec3& up) {
+    constexpr float near_vertical = 0.9998f;  // within about one degree
+    if (std::abs(forward.z) > near_vertical && tactical::dot(previous_up, previous_up) > 0.0f)
+        right = normalized(tactical::cross(forward, previous_up));
+    else
+        right = normalized(tactical::cross(forward, Vec3{0, 0, 1}));
+    if (tactical::dot(right, right) == 0.0f) right = {1, 0, 0};
+    up = tactical::cross(right, forward);
+    if (tactical::dot(up, previous_up) < 0.0f) {
+        right = right * -1.0f;
+        up = up * -1.0f;
+    }
+}
+}  // namespace
+
+void camera_axes(const Vec3& eye, const Vec3& look, float roll_deg, Vec3& right, Vec3& up) {
+    unrolled_axes(normalized(look - eye), {}, right, up);
+    roll_axes(roll_deg, right, up);
+}
+
+CinematicPose apply_shake(const Vec3& pos, const Vec3& look, float roll_deg, const CameraShake& shake, int32_t clock,
+                          float alpha, Vec3* flyby_up) {
     CinematicPose p;
     p.eye = pos;
     p.look = look;
     p.roll_deg = roll_deg;
     Vec3 right, up;
-    camera_axes(pos, look, roll_deg, right, up);
+    const Vec3 d = normalized(look - pos);
+    unrolled_axes(d, flyby_up ? *flyby_up : Vec3{}, right, up);
+    if (flyby_up) *flyby_up = up;
+    roll_axes(roll_deg, right, up);
     if (!shake.empty()) {
         CameraShake::Sample s = shake.evaluate(clock, right, up);
         if (clock > 0 && alpha < 1.0f) {
@@ -264,11 +288,18 @@ CinematicPose apply_shake(const Vec3& pos, const Vec3& look, float roll_deg, con
             s.offset = previous.offset * (1.0f - alpha) + s.offset * alpha;
             s.roll_deg = previous.roll_deg * (1.0f - alpha) + s.roll_deg * alpha;
         }
-        const Vec3 d = normalized(look - pos);
         p.eye = pos + s.offset * 0.1f;
         p.look = pos + d * 1000.0f + s.offset;
         p.roll_deg = roll_deg + s.roll_deg;
-        camera_axes(p.eye, p.look, p.roll_deg, right, up);
+        // Keep handheld shake in the shot's frame without feeding it back into the next sample.
+        if (flyby_up) {
+            const Vec3 forward = normalized(p.look - p.eye);
+            right = normalized(tactical::cross(forward, *flyby_up));
+            up = tactical::cross(right, forward);
+            roll_axes(p.roll_deg, right, up);
+        } else {
+            camera_axes(p.eye, p.look, p.roll_deg, right, up);
+        }
     }
     p.up = up;
     return p;

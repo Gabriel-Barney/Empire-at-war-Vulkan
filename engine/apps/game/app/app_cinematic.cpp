@@ -524,6 +524,7 @@ void App::battle_cam_sync() {
         cine().cam_start = b ? b->frame() : 0;
         cine().cam_clock = 0;
         cine().clearance_z = 0.0f;
+        cine().flyby_up = {};
         // #564 0x4ab780: the handheld noise restarts with each shot (every tracker cleared first), at shot clock 0.
         cine().shake.reset();  // 0x4a7a90: every shot start clears the trackers
         if (const BattleCamShot& s = cine().cam.shot(); s.handheld)
@@ -760,7 +761,7 @@ bool App::battle_cam_camera(ui::CameraParams& cp) {
     // #572 0x49cd00 [H]: the roll keys (degrees), plus the shake's roll.
     float roll = cine().cam.shot_roll(c);
     if (c > 0 && alpha < 1.0f) roll = cine().cam.shot_roll(c - 1) * (1.0f - alpha) + roll * alpha;
-    const CinematicPose pose = apply_shake(eye, look, roll, cine().shake, c, alpha);
+    const CinematicPose pose = apply_shake(eye, look, roll, cine().shake, c, alpha, demo ? &cine().flyby_up : nullptr);
     cp.eye = pose.eye;
     cp.target = pose.look;
     cp.up = pose.up;

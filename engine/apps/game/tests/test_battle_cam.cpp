@@ -320,6 +320,55 @@ void test_polish() {
     CHECK(near(mid.look, (first.look + last.look) * 0.5f));
 }
 
+// #1628 Orinda. The camera passes directly under a ship during the first shot after wrap.
+void test_flyby_vertical() {
+    const V3 target{-103.62f, 2256.18f, 0};
+    V3 up{};
+    const auto sample = [&](float y, float roll = 0.0f) {
+        return apply_shake({target.x, y, -2932.05f}, target, roll, {}, 50, 1.0f, &up).up;
+    };
+    const V3 before = sample(2255.36f);
+    CHECK(near(before, {0, -1, 0}));
+    CHECK(near(sample(target.y), before));
+    CHECK(near(sample(2257.25f), before));
+    CHECK(near(sample(2257.25f, 90), {-1, 0, 0}));
+    CHECK(near(sample(2257.25f), before));
+    up = {};
+    CHECK(near(sample(2257.25f), {0, 1, 0}));
+
+    // Looking down along X exercises a different horizontal axis at the pole.
+    up = {};
+    CameraShake shake;
+    CHECK(shake.start(handheld_shake(kHandheldFrames), 0, kHandheldFrames));
+    V3 previous_up{1, 0, 0};
+    for (float x : {-1.0f, 0.0f, 1.0f}) {
+        const V3 eye{x, 0, 3000};
+        CHECK(near(apply_shake(eye, {}, 0, {}, 150, 1, &up).up, {1, 0, 0}));
+        const auto shaken = apply_shake(eye, {}, 0, shake, 159, 1, &up);
+        CHECK(near(shaken.up, previous_up));
+        CHECK(near(shaken.up, apply_shake(eye, {}, 0, shake, 159, 1, &up).up));
+        previous_up = shaken.up;
+    }
+
+    // The same near miss skips over the pole at 60 Hz and samples its closest point at 144 Hz.
+    const auto pass = [](int rate) {
+        V3 axis{};
+        for (int i = 0; i <= rate / 12; ++i) {
+            const V3 eye{0.25f, 120.0f * static_cast<float>(i) / static_cast<float>(rate) - 5.0f, 3000};
+            const V3 last = axis;
+            apply_shake(eye, {}, 0, {}, 0, 1, &axis);
+            if (i) CHECK(near(axis, last));
+        }
+        return axis;
+    };
+    CHECK(near(pass(60), pass(144)));
+
+    // A horizontal turn through 180 degrees has no roll.
+    up = {};
+    for (float y : {-1.0f, 1.0f})
+        CHECK(near(apply_shake({}, {0, y, 0}, 0, {}, 0, 1, &up).up, {0, 0, 1}));
+}
+
 // #568: the ranking (0x520df0), the pick (0x2cd0d0 with the +0x368 alternation), the templates and the chain.
 SaliencyFeatures feat(float power = 0.0f, float health = 0.0f, float x = 0.0f) {
     SaliencyFeatures f;
@@ -1785,6 +1834,7 @@ int main() {
     test_follow_dispatch();
     test_menu_flyby();
     test_flyby_subject_loss();
+    test_flyby_vertical();
     test_interesting_chain();
     test_toggle_and_smoothing();
     test_bombing_run();
