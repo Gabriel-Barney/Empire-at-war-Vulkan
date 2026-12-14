@@ -249,6 +249,7 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     special_border_.assign(24, -1);
     queue_component_.assign(kTacticalQueueSlots, -1);
     reinforce_component_.clear();
+    pad_ = {};
     for (int i = 0; i < 48; ++i) {
         const auto s = static_cast<size_t>(i);
         slot_component_[s] = find_fmt(table, "s_select_%02d", i);
@@ -281,7 +282,6 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     beacon_t_ = table.find("b_beacon_t");
     camera_t_ = table.find("b_camera_t");
     reinforce_counter_ = table.find("reinforcement_counter");
-    reinforce_list_open_ = false;
     garrison_respawn_ = table.find("garrison_respawn_counter");
     sell_ = table.find("tactical_sell");
     palette_button_ = table.find("cs_ability_button");
@@ -294,7 +294,6 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     r_pop_text_ = table.find("r_pop_text");
     reinforce_shell_ = table.find("i_main_reinforce");
     r_close_ = table.find("r_close");
-    reinforce_alt_ = 0;
     for (int i = 0; i < 6; ++i) order_button_[i] = find_fmt(table, "c_button%02d", i);
     pause_ = table.find("b_play_pause_t");
     pause_g_ = table.find("b_play_pause");
@@ -539,6 +538,9 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
     auto act = [&](HudAction a) {
         if (actions) actions->push_back(std::move(a));
     };
+    // Capture the unit once. A stack can change its first reserve before mouse-up.
+    const uint32_t held_reserve = pad_.dragged;
+    if (routed.owner[static_cast<size_t>(Button::Left)] != PointerTarget::Hud) pad_.dragged = 0;
     // Radar camera (legacy docs/re/UI.md §1.7; #1054 the radar's handlers 0xa1b8a8 -> 0x2fdce0 [H]): the left press jumps
     // the camera to the pressed point (0x346850), the left release over the radar to the release point (0x346880), even
     // within one frame; while held, nothing follows the cursor until it is more than kRadarDragPixels from the press
@@ -552,6 +554,7 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
     for (const HudPointerEvent& e : routed.hud) {
         if (e.button != Button::Left) continue;
         if (e.kind == HudPointerEvent::Kind::Press) {
+            if (buttons_.pressed() == e.component) press_reinforcement(e.component, actions);
             radar_press_ = radar_ >= 0 && e.component == radar_;
             radar_drag_ = false;
             radar_press_x_ = e.x;
@@ -674,10 +677,11 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
             break;
         }
         if (handled) continue;
-        for (const ReinforceSlot& r : reinforce_slots_) {
+        for (const ReinforceSlot& r : pad_.slots) {
             if (r.component != k.component) continue;
             handled = true;
-            if (k.button == Button::Left && r.entry.available) act(begin_reinforcement_action(k.component, c.name, r.entry));
+            if (k.button == Button::Left && r.entry.available && !held_reserve)
+                act(begin_reinforcement_action(k.component, c.name, r.entry));
             if (k.button == Button::Right && !r.entry.group.empty()) act(reinforcement_group_action(k.component, c.name, r.entry));
             break;
         }
@@ -690,7 +694,7 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
             continue;
         }
         if (k.component == r_close_ && k.button == Button::Left) {  // #1485: Close button on i_main_reinforce
-            reinforce_list_open_ = false;
+            pad_.open = false;
             continue;
         }
         if (k.component == retreat_ && k.button == Button::Left) {
@@ -997,7 +1001,7 @@ void TacticalHud::build_radar(const TacticalHudFrame& f, std::span<const HudUnit
         // the blip colour at alpha 100, 2 x radius world units across, turned with the blip's facing.
         if (t && !t->radar_range_icon.empty()) {
             const bool allied = u.owner >= 0 && !hostile && !(f.radar_neutral && f.radar_neutral(u.owner));
-            const float r = radar_range_radius(u, *t, allied, reinforce_list_open_);
+            const float r = radar_range_radius(u, *t, allied, pad_.open);
             const float wx = f.map_max_x - f.map_min_x, wy = f.map_max_y - f.map_min_y;
             if (r > 0.0f && wx > 0.0f && wy > 0.0f) {
                 const Vec2f sz{2.0f * r * radar_view_.size.x / wx, 2.0f * r * radar_view_.size.y / wy};
@@ -1712,10 +1716,10 @@ void TacticalHud::apply_command_buttons(const HudCommandButtons& s) {
     const bool pop = s.pop_used >= 0 && s.pop_cap >= 0;
     if (pop) std::snprintf(n, sizeof n, "%d/%d", s.pop_used, s.pop_cap);
     // #463: the pop count sits on the reinforcement list (0x2e5580 fills r_pop_text when it opens).
-    text(r_pop_text_, pop && reinforce_list_open_, pop ? ascii32(n) : std::u32string());
-    text(r_pop_icon_, pop && reinforce_list_open_, {});
+    text(r_pop_text_, pop && pad_.open, pop ? ascii32(n) : std::u32string());
+    text(r_pop_icon_, pop && pad_.open, {});
     // #1485 (0x316260 [H]): Close button at the bottom of i_main_reinforce.
-    text(r_close_, reinforce_list_open_, reinforce_list_open_ ? text_or(text_, "TEXT_BUTTON_CLOSE") : std::u32string());
+    text(r_close_, pad_.open, pad_.open ? text_or(text_, "TEXT_BUTTON_CLOSE") : std::u32string());
 }
 
 namespace {

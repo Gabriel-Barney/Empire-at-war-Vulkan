@@ -375,7 +375,7 @@ void App::host_request(const game::host_req::OpenPlanetInfo& r) {  // GALACTIC_D
     d.planet = r.planet;
     if (!info_ui_.screens.show_planet_info(d)) control().notes.push_back("planet info dialog missing");
 }
-void App::host_request(const game::host_req::BeginReinforcement& r) {  // the drop point is the next left click in the world
+void App::host_request(const game::host_req::BeginReinforcement& r) {  // a pad drag or the next world click
     std::optional<sim::LiveBattleReadView> rv;
     take_targeting(session_ui_.battle.targeting.begin_drop(targeting_context(rv), r.reserve));
 }
@@ -758,11 +758,21 @@ void App::battle_input() {
     if (controls_.world.key_pressed(ui::vk::kEscape) && controls_.routed.keys_to_world) cancel_picks();
     std::optional<sim::LiveBattleReadView> pick_view;
     const auto pick_ctx = targeting_context(pick_view);
-    const game::TargetingInput pick_input{
+    game::TargetingInput pick_input{
         ui::pixel_ray(ctx.view, controls_.world.mouse_x(), controls_.world.mouse_y()),
         game::pick_click(controls_.world.button(ui::Button::Left).click, controls_.world.button(ui::Button::Right).click,
                          controls_.world.button(ui::Button::Right).in_double_press),
         ctx.ground_height, world_blocked};
+    // The HUD owns the pad press, so the world input has no corresponding release.
+    const auto& left = controls_.target.button(ui::Button::Left);
+    const uint32_t reserve = ui_.tactical_hud.dragged_reinforcement();
+    if (reserve && left.released && reserve == session_ui_.battle.targeting.picks().reinforcement_unit()) {
+        const bool blocked = !controls_.world.frame().mouse_inside || ui_.gui.has_focus() || over_tactical_ui();
+        if (left.drag_ended || !blocked) {
+            pick_input.released_reserve = reserve;
+            if (blocked) pick_input.click = game::PickClick::Cancel;
+        }
+    }
     game::BattleInputQueries reads;
     auto& queries = reads.target;
     queries.position = [st](objects::ObjectId user) -> std::optional<Vec3> {

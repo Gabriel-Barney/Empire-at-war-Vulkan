@@ -88,6 +88,7 @@ struct TargetingInput {
     PickClick click = PickClick::None;
     std::function<float(float, float)> ground_height;  // land terrain height; empty: no ground (no strike point)
     bool world_blocked = false;                         // a linked battle's input block: no world input this frame
+    uint32_t released_reserve = 0;                     // a HUD-owned drag ended, without a world click
 };
 
 struct SpaceAim {
@@ -138,6 +139,7 @@ public:
     void toggle_aim(const TargetingContext& ctx, SpaceAim aim, bool hotkey);
     TargetingResult update_world(const TargetingContext& ctx, const TargetingInput& in, const TargetingQueries& q);
     const std::optional<TargetBlob>& drop_blob() const { return drop_blob_; }
+    bool drop_valid() const { return picks_.is(WorldPick::Reinforcement) && drop_valid_; }
 
     // A strike's toggle (`strike` = BombingRun or Bombardment; anything else does nothing).
     TargetingResult toggle_strike(WorldPick strike, const TargetingContext& ctx);
@@ -157,6 +159,7 @@ private:
     void preview_ability(const TargetingContext& ctx, const TargetingInput& in, const TargetingQueries& q);
     std::vector<TargetBlob> rings_;
     std::optional<TargetBlob> drop_blob_;
+    bool drop_valid_ = false;
     WorldPicks picks_;
     std::optional<TargetBlob> strike_blob_;
 };

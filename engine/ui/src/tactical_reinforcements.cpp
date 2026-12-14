@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "alamo/data/values.hpp"
 #include "alamo/ui/hud_font.hpp"
 #include "ui_strings.hpp"
 
@@ -16,24 +17,36 @@ HudAction begin_reinforcement_action(int32_t component, const std::string& name,
     return HudAction(hud_act::BeginReinforcement{r.unit}, component, name);
 }
 
+void TacticalHud::press_reinforcement(int32_t component, std::vector<HudAction>* actions) {
+    if (!pad_.open || !actions) return;
+    for (const ReinforceSlot& slot : pad_.slots) {
+        if (slot.component != component || !slot.entry.available) continue;
+        const auto& button = (*table_)[static_cast<size_t>(component)];
+        if (!data::parse_flag_char(button.raw_value("DRAG_AND_DROP"))) return;
+        pad_.dragged = slot.entry.unit;
+        actions->push_back(begin_reinforcement_action(component, button.name, slot.entry));
+        return;
+    }
+}
+
 TacticalHud::ReinforceListToggle TacticalHud::toggle_reinforce_list(bool allowed) {
     // 0x2e5580 [H]: a shown i_main_reinforce is hidden (vf +0x78(1)); a hidden one is shown when the mode allows it.
-    if (reinforce_list_open_) {
-        reinforce_list_open_ = false;
+    if (pad_.open) {
+        pad_.open = false;
         return ReinforceListToggle::Closed;
     }
     if (!allowed) return ReinforceListToggle::Refused;
-    reinforce_list_open_ = true;
+    pad_.open = true;
     return ReinforceListToggle::Opened;
 }
 
 void TacticalHud::build_reinforcements(const TacticalHudFrame& f) {
-    reinforce_slots_.clear();
-    if (!f.providers.reinforcements || !reinforce_list_open_) return;  // #463: the pad is drawn only while the list is open
+    pad_.slots.clear();
+    if (!f.providers.reinforcements || !pad_.open) return;  // #463: the pad is drawn only while the list is open
     std::vector<HudReinforcement> entries;
     f.providers.reinforcements(entries);
     // #1485 (0x316260 [H]): reinforcement_window_ALT0..4 selects min((n - 1) / 4, 4) rows of 4.
-    reinforce_alt_ = entries.empty() ? 0 : std::min<int32_t>(static_cast<int32_t>((entries.size() - 1) / kReinforceColumns), kReinforceRows - 1);
+    pad_.alt = entries.empty() ? 0 : std::min<int32_t>(static_cast<int32_t>((entries.size() - 1) / kReinforceColumns), kReinforceRows - 1);
     for (size_t i = 0; i < entries.size() && i < reinforce_component_.size(); ++i) {
         const int32_t ci = reinforce_component_[i];
         if (ci < 0) continue;
@@ -65,7 +78,7 @@ void TacticalHud::build_reinforcements(const TacticalHudFrame& f) {
                 add_text(dl_, layer_of(c, p), HudList::Text, *fonts_, canvas_, e.group, {at.x, at.y - 0.5f * size.y - 4.0f}, st);
             }
         }
-        reinforce_slots_.push_back({ci, e});
+        pad_.slots.push_back({ci, e});
         ++stats_.reinforcements;
     }
 }
