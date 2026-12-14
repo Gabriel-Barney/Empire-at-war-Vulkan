@@ -587,11 +587,12 @@ class AiEntry(Entry):
 ENG = "engine/"
 TACTICAL_SRC = ENG + "ai/tactical/src/"
 GALACTIC_SRC = ENG + "ai/src/"
+TACTICAL_WALKS = [TACTICAL_SRC + "tactical_ai_save.cpp"]
 GALACTIC_WALKS = [GALACTIC_SRC + "galactic_ai.cpp", GALACTIC_SRC + "galactic_ai_save.cpp"]
 TABLE = [
-    AiEntry("TacticalAiWorld", TACTICAL_SRC + "tactical_ai.cpp", TACTICAL_SRC + "tactical_ai_ledger.hpp", [],
+    AiEntry("TacticalAiWorld", TACTICAL_SRC + "tactical_ai_impl.hpp", TACTICAL_SRC + "tactical_ai_ledger.hpp", TACTICAL_WALKS,
             relink=("host", "w", "relink_types", "saved_type_count", "saved_types_digest", "saved_types_remapped")),
-    AiEntry("TacticalAiWorld", TACTICAL_SRC + "tactical_ai.cpp", TACTICAL_SRC + "player_ai_ledger.hpp", [],
+    AiEntry("TacticalAiWorld", TACTICAL_SRC + "tactical_ai_impl.hpp", TACTICAL_SRC + "player_ai_ledger.hpp", TACTICAL_WALKS,
             player="tactical"),
     AiEntry("GalacticAiWorld", GALACTIC_SRC + "galactic_ai_impl.hpp", GALACTIC_SRC + "galactic_ai_ledger.hpp",
             GALACTIC_WALKS),
