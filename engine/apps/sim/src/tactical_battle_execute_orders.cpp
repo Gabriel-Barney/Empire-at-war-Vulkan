@@ -337,18 +337,26 @@ void TacticalBattle::attack_approach(TacticalMode& mode, const Unit& u, Vec3 tp,
     const bool fighter = goal != objects::kNoObjectId && space_ && movement_->has_unit(u.id) &&
                          movement_->view(u.id).locomotor == mv::LocomotorKind::Fighter;
     // #1407 (Service_Space 0x633ae0, 1099271-1099352 [H]): out of range (slot 44 "in max range" false, or slot 45 "too
-    // close" true; [port] R only, no extent) the ship gets a kind-3 block whose re-plan (0x417520 type 2 [H]) sends it to
+    // close" true) the ship gets a kind-3 block whose re-plan (0x417520 type 2 [H]) sends it to
     // 0x59caa0(start radius 0) around the target's point: the free spot next to the target. No weapon-range stop on the
     // way (SimpleSpace and the space formation plan have none [M]). [port] the target's position stands for 0x583930's
     // lead-predicted point. Fighters keep the interim 70% / 80% rule (their attack runs are FighterFormation's).
-    if (!fighter && space_ && d > range) {
+    if (!fighter && space_) {
+        // #1612: refresh modifiers before the read-only range test on a direct order.
+        // Team re-picks and ships without a targeting range keep the distance fallback.
+        if (!replan && combat_->attack_range(u.id) > 0.0f) {
+            const auto hit = combat_->can_hit(u.id, target);
+            if (hit == tc::CanHit::Yes || hit == tc::CanHit::LineBlocked) return;
+        } else if (d <= range) {
+            return;
+        }
         mv::MoveOrder o;
         o.units = {u.id};
         o.destination = {std::clamp(tp.x, bb.min.x, bb.max.x), std::clamp(tp.y, bb.min.y, bb.max.y)};
         o.search_from_goal = true;
         o.skip_destination_check = true;
         movement_->move(o, rng, frame_);
-    } else if ((fighter || !space_) && d > 0.8f * range) {
+    } else if (d > 0.8f * range) {
         const float k = (d - 0.7f * range) / d;
         mv::MoveOrder o;
         o.units = {u.id};

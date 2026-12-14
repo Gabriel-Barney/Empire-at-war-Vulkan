@@ -812,6 +812,97 @@ void test_space_attack_closes_1407() {
     CHECK(ordered && goal_ok && arrived);
 }
 
+// #1612, #1658: the attack order and the weapons must agree after a range change.
+// Compare a single ship and a mixed group against the same hull after the arrivals.
+CrcLog run_space_attack_ranges(uint32_t workers, bool group) {
+    namespace tc = tactical::combat;
+    FighterBattle fb;
+    const auto hull = [](std::string xml) {
+        xml.insert(xml.find("<Custom_Soft_Footprint_Radius>60"),
+                   "<Custom_Hard_XExtent>120</Custom_Hard_XExtent><Custom_Hard_YExtent>120</Custom_Hard_YExtent>"
+                   "<Scale_Factor>0.5</Scale_Factor>");
+        return xml;
+    };
+    if (!start_fighter_battle(fb, false, true, workers, 0, {}, {.types = hull})) return {};
+    const auto carrier = type_of(*fb.d, "S10_Carrier"), frigate = type_of(*fb.d, "S10_Frigate");
+    for (int i = 0; i < 600; ++i) {
+        fb.host->tick_once();
+        TacticalBattle* b = fb.battles->battle();
+        TacticalMode* tm = fb.host->tactical();
+        if (!b || !tm || b->frame() < 200) continue;
+        const auto& st = tm->primary();
+        auto find = [&](int owner, uint32_t type) {
+            for (auto h : st.owned_by(owner))
+                if (st.alive(h) && st.type(h) == type) return st.id(h);
+            return objects::kNoObjectId;
+        };
+        const auto ship = find(0, carrier), escort = find(0, frigate), enemy = find(1, frigate);
+        const auto corvette = find(0, type_of(*fb.d, "S10_Corvette"));
+        if (ship == objects::kNoObjectId || enemy == objects::kNoObjectId) break;
+        if (group && (escort == objects::kNoObjectId || corvette == objects::kNoObjectId)) break;
+        auto& combat = const_cast<tc::CombatSystem&>(b->combat());
+        const Vec3 ep = st.position(st.find(enemy));
+        const float side = ep.x - 1800.0f > tm->bounds().min.x ? -1.0f : 1.0f;
+        auto place = [&](objects::ObjectId id, float distance) {
+            CHECK(b->teleport(*tm, id, {ep.x + side * distance, ep.y, ep.z}, {-side, 0, 0}));
+            combat.make_invulnerable(id, 10000, b->frame());
+        };
+        // Keep the target alive while the escort fires during the approach.
+        combat.make_invulnerable(enemy, 10000, b->frame());
+        place(ship, 1200.0f);
+        combat.unit_modifiers(ship)->insert(tc::ModList::FireRange, 1, -0.5f, tc::kPermanent);
+        std::vector<objects::ObjectId> ships{ship};
+        if (group) {
+            place(escort, 1600.0f);
+            combat.unit_modifiers(escort)->insert(tc::ModList::FireRange, 2, 0.5f, tc::kPermanent);
+            ships.push_back(escort);
+            // The unmodified third ship reaches the near edge of the frigate (1400 + 60).
+            place(corvette, 1460.0f);
+            ships.push_back(corvette);
+        }
+        CHECK(b->order_attack(*tm, 0, ships, enemy, fb.host->random().synced()) == commands::RejectReason::None);
+        CHECK(combat.can_hit(ship, enemy) == tc::CanHit::OutOfMaxRange);
+        CHECK(b->movement().view(ship).has_goal);
+        if (group) {
+            CHECK(combat.can_hit(escort, enemy) == tc::CanHit::Yes);
+            CHECK(!b->movement().view(escort).has_goal);
+            CHECK(combat.can_hit(corvette, enemy) == tc::CanHit::Yes);
+            CHECK(!b->movement().view(corvette).has_goal);
+            place(corvette, 1461.0f);
+            const objects::ObjectId one[] = {corvette};
+            CHECK(b->order_attack(*tm, 0, one, enemy, fb.host->random().synced()) == commands::RejectReason::None);
+            CHECK(combat.can_hit(corvette, enemy) == tc::CanHit::OutOfMaxRange);
+            CHECK(b->movement().view(corvette).has_goal);
+        }
+        bool closed = false, fired = false;
+        for (int tick = 1; tick <= 500 && !fired; ++tick) {
+            fb.host->tick_once();
+            if (fb.battles->battle() != b || !st.alive(st.find(enemy)) || !st.alive(st.find(ship))) break;
+            const Vec3 pos = st.position(st.find(ship));
+            closed = closed || std::fabs(pos.x - ep.x) < 1100.0f;
+            for (const auto& shot : combat.shot_events())
+                if (shot.shooter == ship && shot.target == enemy) fired = true;
+            if (fired) {
+                const Vec3 target = st.position(st.find(enemy));
+                std::printf("  #1612 group %d workers %u first shot +%d, distance %.1f\n", group, workers, tick,
+                            std::hypot(pos.x - target.x, pos.y - target.y));
+            }
+        }
+        CHECK(closed && fired);
+        return fb.host->crc_log();
+    }
+    CHECK(false);
+    return {};
+}
+
+void test_space_attack_ranges() {
+    for (bool group : {false, true}) {
+        const auto serial = run_space_attack_ranges(0, group);
+        const auto parallel = run_space_attack_ranges(2, group);
+        CHECK(!serial.records.empty() && !first_divergence(serial, parallel).diverged);
+    }
+}
+
 // #1480: the ships carry no Custom_Soft_Footprint_Radius and no UnitCollisionClass, only a Space_Obstacle_Radius of 300 (as
 // Thrawn's Revenge capitals have neither tag and are sized by their models: 0x397780 -> 0x373b30 reads the soft radius,
 // else Space_Obstacle_Radius, else the model's half extent). The port's UnitCollisionClass stand-in gave every one of them
@@ -1904,6 +1995,7 @@ int main(int argc, char** argv) {
     test_escort_waypoint();
     test_escort_attack_in_range();
     test_space_attack_closes_1407();
+    test_space_attack_ranges();
     test_space_attack_hull_clear_1480();
     test_ai_fighter_blocks();  // s78f t10
     test_fighter_station_dies();
