@@ -23,6 +23,10 @@ bool benefits_from_corruption(const galactic::GalacticSim& g, int32_t me) {
     return fx < g.rules().factions.size() && g.rules().factions[fx].benefits_from_corruption;
 }
 
+bool GalacticHudFeed::unit_selected(uint32_t object) const {
+    return std::find(view_.selection.begin(), view_.selection.end(), object) != view_.selection.end();
+}
+
 int32_t GalacticHudFeed::type_ranking(uint32_t type) const {
     return type < data_.types.size() ? data_.types.get_int(static_cast<objects::TypeIndex>(type), "Ranking_In_Category") : 0;
 }
@@ -513,6 +517,7 @@ GalacticHudFeed::LandArt GalacticHudFeed::selected_panel(const galactic::Galacti
                     ui::GalacticFleetSlot gs;
                     gs.object = static_cast<uint32_t>(st.id(uh));
                     gs.foreign = st.owner(uh) != view_.local_player;  // 0x3e3a20: only own units drag from the board
+                    gs.selected = f.garrison_known && !gs.foreign && unit_selected(gs.object);
                     const objects::TypeIndex t = st.type(uh);
                     gs.icon = t < types_.size() ? types_[t].icon_name : std::string();
                     hud_garrison_.push_back(std::move(gs));
@@ -680,9 +685,10 @@ void GalacticHudFeed::providers(ui::GalacticHudFrame& f, std::shared_ptr<const P
                     continue;
                 }
                 const objects::TypeIndex t = st.type(m);
-                gf.units.push_back({static_cast<uint32_t>(st.id(m)), t < types->size() ? (*types)[t].icon_name : std::string(), 1, false, t,
+                const auto id = static_cast<uint32_t>(st.id(m));
+                gf.units.push_back({id, t < types->size() ? (*types)[t].icon_name : std::string(), 1, !gf.enemy && unit_selected(id), t,
                                     ui::utf8_to_utf32(displayed_object_name(*gs, m)), gs->pathfinder(m),
-                                    otypes->has_behavior(t, objects::BehaviorSet::Space, objects::beh::TacticalSuperWeapon)});
+                                    t < otypes->size() && otypes->has_behavior(t, objects::BehaviorSet::Space, objects::beh::TacticalSuperWeapon)});
             }
             if (gf.units.empty() || gf.fleet == 0 || (!own && all_stealth)) continue;
             // The map stack's badges (planet_icons): stealth when every unit is hidden, else raid by the conflict rule.

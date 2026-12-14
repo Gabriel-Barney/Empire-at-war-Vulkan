@@ -76,6 +76,7 @@ public:
     int32_t type_ranking(uint32_t type) const;
 
 private:
+    bool unit_selected(uint32_t object) const;
     void fill_planets(const galactic::GalacticSim* g, std::span<const GalacticHudPlanet> shown,
                       std::vector<ui::GalacticPlanetInfo>& planets, ui::GalacticHudFrame& f);
     LandArt selected_panel(const galactic::GalacticSim* g, ui::GalacticHudFrame& f);
