@@ -1,4 +1,3 @@
-// Part 3 of test_combat (split by position; see test_combat_common.hpp).
 #include "test_combat_common.hpp"
 
 namespace bo3split {

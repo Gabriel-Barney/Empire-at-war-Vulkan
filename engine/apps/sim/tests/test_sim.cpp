@@ -50,6 +50,7 @@
 #include "alamo/sim/sim_anim.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/vfs.hpp"
+#include "alamo/test/galaxy_setup_builder.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/objects/type_remap.hpp"
 #include "save_io.hpp"
@@ -1149,24 +1150,15 @@ static GalacticRules rules() {
 
 static GalacticSetup setup() {
     GalacticSetup s;
-    GalaxyMap& m = s.map;
-    m.campaign_name = "StoryTest";
-    const char* names[] = {"Core", "A", "B", "C", "D"};
-    const Vec3 pos[] = {{500, 500, 0}, {0, 0, 0}, {60, 0, 0}, {120, 0, 0}, {60, 80, 0}};
-    for (uint32_t i = 0; i < 5; ++i) {
-        m.planets.add(names[i]);
-        m.planets.position[i] = pos[i];
-        m.planets.flags[i] = i == 0 ? 0u : static_cast<uint32_t>(kPlanetHasPlanetBehavior);
-    }
-    auto route = [&m](const char* n, PlanetIndex a, PlanetIndex b) {
-        const uint32_t r = m.routes.add(n);
-        m.routes.point_a[r] = a;
-        m.routes.point_b[r] = b;
-        m.routes.hs_speed_factor[r] = 8.0f;
-    };
-    route("A_B", rA, rB);
-    route("B_C", rB, rC);
-    route("B_D", rB, rD);
+    test::GalaxySetupBuilder galaxy(s, "StoryTest");
+    galaxy.planet("Core", {500, 500, 0}, 0);
+    galaxy.planet("A", {0, 0, 0});
+    galaxy.planet("B", {60, 0, 0});
+    galaxy.planet("C", {120, 0, 0});
+    galaxy.planet("D", {60, 80, 0});
+    galaxy.route("A_B", rA, rB, 8.0f);
+    galaxy.route("B_C", rB, rC, 8.0f);
+    galaxy.route("B_D", rB, rD, 8.0f);
     s.planet_type = {kNoIndex, tPA, tPB, tPC, tPD};
     PlayerSetup e;
     e.faction = 0;
@@ -1180,7 +1172,8 @@ static GalacticSetup setup() {
     PlayerSetup n;
     n.faction = 2;
     s.players = {e, u, n};
-    s.forces = {{pEmpire, rA, tSB1}, {pEmpire, rA, tBarracks}, {pUnder, rD, tCorvette}, {pUnder, rD, tInfantry}};
+    galaxy.forces(pEmpire, rA, {tSB1, tBarracks});
+    galaxy.forces(pUnder, rD, {tCorvette, tInfantry});
     return s;
 }
 

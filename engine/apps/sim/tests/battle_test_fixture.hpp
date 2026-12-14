@@ -1054,9 +1054,11 @@ inline galactic::GalacticSetup make_setup(const Data& d, bool land) {
     const uint32_t fr = type_of(d, "S10_Frigate"), co = type_of(d, "S10_Corvette"), sb = type_of(d, "S10_Star_Base_1"),
                    sq = type_of(d, "S10_Squad");
     if (!land) {
-        s.forces = {{0, 1, fr}, {0, 1, co}, {0, 1, sb}, {1, 2, fr}, {1, 2, fr}, {1, 2, co}, {1, 2, co}, {1, 2, co}, {1, 2, co}};
+        galaxy.forces(0, 1, {fr, co, sb});
+        galaxy.forces(1, 2, {fr, fr, co, co, co, co});
     } else {
-        s.forces = {{0, 1, sq}, {1, 2, fr}, {1, 2, sq}, {1, 2, sq}};
+        galaxy.forces(0, 1, {sq});
+        galaxy.forces(1, 2, {fr, sq, sq});
     }
     return s;
 }
@@ -1289,14 +1291,25 @@ struct CampaignRunOptions {
     BattleSettings settings{};
 };
 
+inline SimConfig campaign_sim_config() {
+    SimConfig cfg;
+    cfg.seed = 2026;
+    cfg.players = 4;
+    return cfg;
+}
+
+inline bool load_space_b(const std::string& name, terrain::MapData& map) {
+    if (name != "S10_Space_B") return false;
+    map = space_map();
+    return true;
+}
+
 inline Run run_campaign(const Data& d, const CampaignRunOptions& options) {
     Run out;
     StateHasher fog_acc;
     bool fog_refog_set = false;
     jobs::JobSystem js(jobs::JobSystemConfig{options.workers});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d.types, js, cfg);
     galactic::GalacticSim* gs = host.start_galactic(d.rules, make_setup(d, options.land));
     CHECK(gs != nullptr);

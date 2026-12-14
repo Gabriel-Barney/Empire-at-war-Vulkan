@@ -12,6 +12,7 @@
 
 #include <set>
 
+#include "alamo/test/battle_map_builder.hpp"
 #include "battle_test_fixture.hpp"
 #include "alamo/sim/battle_ai.hpp"
 #include "alamo/sim/battle_handoff.hpp"
@@ -177,9 +178,7 @@ std::string queue_golden_path() { return testdata_path("battle_queue_golden.crc"
 QueueRun run_orders(const Data& d, int32_t workers, uint64_t ticks) {
     QueueRun out;
     jobs::JobSystem js(jobs::JobSystemConfig{workers});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d.types, js, cfg);
     galactic::GalacticSim* gs = host.start_galactic(d.rules, make_setup(d, false));
     CHECK(gs != nullptr);
@@ -188,13 +187,7 @@ QueueRun run_orders(const Data& d, int32_t workers, uint64_t ticks) {
     opt.conflict.human_choice = galactic::BattleChoice::Fight;
     opt.battle.max_frames = 6000;
     opt.battle.skip_human_units = true;
-    CampaignBattles battles(host, d.crules, *d.catalog,
-                            [](const std::string& name, terrain::MapData& m) {
-                                if (name != "S10_Space_B") return false;
-                                m = space_map();
-                                return true;
-                            },
-                            opt);
+    CampaignBattles battles(host, d.crules, *d.catalog, load_space_b, opt);
     CHECK(battles.attach(nullptr));
     const std::vector<uint32_t> uf = gs->fleets_at(2, 1);
     if (!uf.empty()) CHECK(gs->move_fleet(1, uf[0], 1) == commands::RejectReason::None);
@@ -388,9 +381,7 @@ struct SetupRun {
 SetupRun run_setup_battle(const Data& d, uint8_t ready_player, int32_t workers) {
     SetupRun out;
     jobs::JobSystem js(jobs::JobSystemConfig{workers});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d.types, js, cfg);
     galactic::GalacticSim* gs = host.start_galactic(d.rules, make_setup(d, true));
     CHECK(gs != nullptr);
@@ -1338,9 +1329,7 @@ AnimRun run_anim_campaign(const Data& d, bool land, int32_t workers, uint64_t ti
     const auto ship = anim_model({{anim::kAnimIdle, {1, 60}}});
     const auto wreck = anim_model({{anim::kAnimDie, {1, 30}}});
     jobs::JobSystem js(jobs::JobSystemConfig{workers});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d.types, js, cfg);
     SimAnimation animation(d.types, *d.files);
     animation.set_model(d.types.resolve_name("S10_Trooper"), objects::ModeKind::Land, trooper.get());
@@ -1478,9 +1467,7 @@ void test_attack_idle_clip_order() {
     const auto trooper = anim_model({{anim::kAnimIdle, {2, 30}}, {anim::kAnimMove, {1, 24}}, {anim::kAnimWalkMove, {1, 24}},
                                      {anim::kAnimAttack, {1, 12}}, {anim::kAnimAttackIdle, {1, 20}}, {anim::kAnimDie, {2, 45}}});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d->types, js, cfg);
     SimAnimation animation(d->types, *d->files);
     const objects::TypeIndex trooper_t = d->types.resolve_name("S10_Trooper");
@@ -1579,9 +1566,7 @@ void test_presence_idle(float small_range = 0.0f, float relax_seconds = 0.0f) {
                                      {anim::kAnimAttack, {1, 12}}, {anim::kAnimAttackIdle, {1, 20}}, {anim::kAnimDie, {2, 45}},
                                      {78, {1, 20}}});  // 78 = Celebrate
     jobs::JobSystem js(jobs::JobSystemConfig{0});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d->types, js, cfg);
     SimAnimation animation(d->types, *d->files);
     const objects::TypeIndex trooper_t = d->types.resolve_name("S10_Trooper");
@@ -1818,9 +1803,7 @@ CloneRun run_clone_campaign(const Data& d, bool anim_service, bool wreck, int32_
     CloneRun out;
     const auto wreck_model = anim_model({{anim::kAnimDie, {1, 30}}});
     jobs::JobSystem js(jobs::JobSystemConfig{workers});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d.types, js, cfg);
     SimAnimation animation(d.types, *d.files);
     if (wreck) animation.set_model(d.types.resolve_name("S10_Frigate_Death_Clone"), objects::ModeKind::Space, wreck_model.get());
@@ -1846,13 +1829,7 @@ CloneRun run_clone_campaign(const Data& d, bool anim_service, bool wreck, int32_
             if (out.life.emplace(id, std::make_pair(out.end_frame, out.end_frame)).second) out.type[id] = static_cast<uint32_t>(st.type(h));
         }
     };
-    CampaignBattles battles(host, d.crules, *d.catalog,
-                            [](const std::string& name, terrain::MapData& m) {
-                                if (name != "S10_Space_B") return false;
-                                m = space_map();
-                                return true;
-                            },
-                            opt);
+    CampaignBattles battles(host, d.crules, *d.catalog, load_space_b, opt);
     CHECK(battles.attach(nullptr));
     const std::vector<uint32_t> uf = gs->fleets_at(2, 1);
     if (!uf.empty()) CHECK(gs->move_fleet(1, uf[0], 1) == commands::RejectReason::None);
@@ -1945,9 +1922,7 @@ struct BmRun {
 BmRun run_bm_campaign(const Data& d, bool bought, int32_t workers, uint64_t ticks) {
     BmRun out;
     jobs::JobSystem js(jobs::JobSystemConfig{workers});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d.types, js, cfg);
     galactic::GalacticSim* gs = host.start_galactic(d.rules, make_setup(d, false));
     CHECK(gs != nullptr);
@@ -1956,13 +1931,7 @@ BmRun run_bm_campaign(const Data& d, bool bought, int32_t workers, uint64_t tick
     CampaignBattleOptions opt;
     opt.conflict.human_choice = galactic::BattleChoice::Fight;
     opt.battle.max_frames = 6000;
-    CampaignBattles battles(host, d.crules, *d.catalog,
-                            [](const std::string& name, terrain::MapData& m) {
-                                if (name != "S10_Space_B") return false;
-                                m = space_map();
-                                return true;
-                            },
-                            opt);
+    CampaignBattles battles(host, d.crules, *d.catalog, load_space_b, opt);
     std::vector<std::string> diag;
     CHECK(battles.attach(&diag));
     const std::vector<uint32_t> uf = gs->fleets_at(2, 1);
@@ -2017,9 +1986,7 @@ void test_black_market_battle() {
         o.unit_abilities = {listed, unlisted, plain};
         ad.objects.push_back(o);
         jobs::JobSystem js(jobs::JobSystemConfig{0});
-        SimConfig cfg;
-        cfg.seed = 2026;
-        cfg.players = 4;
+        SimConfig cfg = campaign_sim_config();
         SimHost host(d->types, js, cfg);
         galactic::GalacticSim* gs = host.start_galactic(d->rules, make_setup(*d, false));
         CHECK(gs != nullptr);
@@ -2137,9 +2104,7 @@ void test_bt_pass(const Data& d) {
         CHECK(map_candidate_source(mem, lister)().size() == 3);
     }
     jobs::JobSystem js(jobs::JobSystemConfig{0});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d.types, js, cfg);
     galactic::GalacticSim* gs = host.start_galactic(d.rules, make_setup(d, true));
     CHECK(gs != nullptr);
@@ -2204,6 +2169,23 @@ void test_bt_pass(const Data& d) {
 }
 // --- end battle host ---
 
+bool load_capture_map(const std::string& name, terrain::MapData& m) {
+    if (name != "S10_Land_B") return false;
+    m = land_map();
+    test::BattleMapBuilder map(m);
+    map.place("Defending Forces Position", 900.0f, 900.0f, 2);
+    map.place("Attacker Entry Position", 300.0f, 300.0f, 2);
+    map.place("S4_Post", 480.0f, 540.0f, 2);  // Neutral, where the attackers gather
+    return true;
+}
+
+galactic::GalacticSetup underworld_first_setup(const Data& d) {
+    galactic::GalacticSetup setup = make_setup(d, true);
+    std::swap(setup.players[0], setup.players[1]);
+    for (galactic::StartingForce& f : setup.forces) f.player = f.player == 0 ? 1 : f.player == 1 ? 0 : f.player;
+    return setup;
+}
+
 // --- S10 map owners [probe 2026-10-29] (REMAINING_GAPS §3.3): a .ted owner is a faction index resolved to that faction's
 // player; natives without a player -> the Hostile player; a playable faction without a player -> dropped. The attacker
 // that owns no reinforcement point gets the Neutral one nearest its Attacker Entry marker. The galaxy's player order
@@ -2211,13 +2193,9 @@ void test_bt_pass(const Data& d) {
 // defends, Neutral (2) = player 2, Hostile (faction 3) = player 3. ---
 void test_map_owners(const Data& d) {
     jobs::JobSystem js(jobs::JobSystemConfig{0});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d.types, js, cfg);
-    galactic::GalacticSetup setup = make_setup(d, true);
-    std::swap(setup.players[0], setup.players[1]);
-    for (galactic::StartingForce& f : setup.forces) f.player = f.player == 0 ? 1 : f.player == 1 ? 0 : f.player;
+    galactic::GalacticSetup setup = underworld_first_setup(d);
     galactic::PlayerSetup hostile;
     hostile.faction = d.rules.find_faction("Hostile");
     CHECK(hostile.faction == 3u && d.rules.find_faction("S10_Natives") == 4u && d.rules.find_faction("S10_Absent") == 5u);
@@ -2232,25 +2210,18 @@ void test_map_owners(const Data& d) {
                             [](const std::string& name, terrain::MapData& m) {
                                 if (name != "S10_Land_B") return false;
                                 m = land_map();
-                                auto place = [&m](const char* type, float x, float y, uint32_t raw) {
-                                    terrain::ObjectPlacement p;
-                                    p.type_crc = name_crc(type);
-                                    p.owner = raw;
-                                    p.position[0] = x;
-                                    p.position[1] = y;
-                                    m.objects.push_back(p);
-                                };
-                                place("Defending Forces Position", 900.0f, 900.0f, 2);
-                                place("Attacker Entry Position", 300.0f, 300.0f, 2);
-                                place("S4_RPoint", 1500.0f, 1500.0f, 2);  // far Neutral point: stays Neutral
-                                place("S4_RPoint", 330.0f, 320.0f, 2);    // nearest the entry: the attacker's landing point
-                                place("S4_Post", 600.0f, 1800.0f, 0);     // Empire -> player 1
-                                place("S4_Post", 700.0f, 1800.0f, 1);     // Underworld -> player 0 = attacker: branched-map discard (§3.1 item 4)
-                                place("S4_Post", 800.0f, 1800.0f, 4);     // native faction, no player -> Hostile (3)
-                                place("S4_Post", 900.0f, 1800.0f, 5);     // playable faction without a player -> dropped
-                                place("S4_Post", 1000.0f, 1800.0f, 3);    // Hostile -> player 3
-                                place("S4_Post", 1100.0f, 1800.0f, 9);    // no such faction -> dropped
-                                place("S4_Beacon", 1200.0f, 1800.0f, 1);  // attacker, MARKER in <Behavior>: kept (#70 t02)
+                                test::BattleMapBuilder map(m);
+                                map.place("Defending Forces Position", 900.0f, 900.0f, 2);
+                                map.place("Attacker Entry Position", 300.0f, 300.0f, 2);
+                                map.place("S4_RPoint", 1500.0f, 1500.0f, 2);  // far Neutral point: stays Neutral
+                                map.place("S4_RPoint", 330.0f, 320.0f, 2);    // nearest the entry: the attacker's landing point
+                                map.place("S4_Post", 600.0f, 1800.0f, 0);     // Empire -> player 1
+                                map.place("S4_Post", 700.0f, 1800.0f, 1);     // Underworld -> player 0 = attacker: branched-map discard (§3.1 item 4)
+                                map.place("S4_Post", 800.0f, 1800.0f, 4);     // native faction, no player -> Hostile (3)
+                                map.place("S4_Post", 900.0f, 1800.0f, 5);     // playable faction without a player -> dropped
+                                map.place("S4_Post", 1000.0f, 1800.0f, 3);    // Hostile -> player 3
+                                map.place("S4_Post", 1100.0f, 1800.0f, 9);    // no such faction -> dropped
+                                map.place("S4_Beacon", 1200.0f, 1800.0f, 1);  // attacker, MARKER in <Behavior>: kept (#70 t02)
                                 return true;
                             },
                             opt);
@@ -2319,13 +2290,9 @@ void test_map_owners(const Data& d) {
 // normal battle) wins nothing. Without BattleConfig::control_point_domination the timer never arms.
 void test_control_point_domination(const Data& d, bool domination) {
     jobs::JobSystem js(jobs::JobSystemConfig{0});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d.types, js, cfg);
-    galactic::GalacticSetup setup = make_setup(d, true);
-    std::swap(setup.players[0], setup.players[1]);
-    for (galactic::StartingForce& f : setup.forces) f.player = f.player == 0 ? 1 : f.player == 1 ? 0 : f.player;
+    galactic::GalacticSetup setup = underworld_first_setup(d);
     galactic::GalacticSim* gs = host.start_galactic(d.rules, std::move(setup));
     CHECK(gs != nullptr);
     if (!gs) return;
@@ -2334,24 +2301,7 @@ void test_control_point_domination(const Data& d, bool domination) {
     opt.battle.max_frames = 4000;
     opt.battle.land_capture_countdown = 0.0f;  // the fixture has no Land_Capture_Allowed_Countdown_Seconds
     opt.battle.control_point_domination = domination;
-    CampaignBattles battles(host, d.crules, *d.catalog,
-                            [](const std::string& name, terrain::MapData& m) {
-                                if (name != "S10_Land_B") return false;
-                                m = land_map();
-                                auto place = [&m](const char* type, float x, float y, uint32_t raw) {
-                                    terrain::ObjectPlacement p;
-                                    p.type_crc = name_crc(type);
-                                    p.owner = raw;
-                                    p.position[0] = x;
-                                    p.position[1] = y;
-                                    m.objects.push_back(p);
-                                };
-                                place("Defending Forces Position", 900.0f, 900.0f, 2);
-                                place("Attacker Entry Position", 300.0f, 300.0f, 2);
-                                place("S4_Post", 480.0f, 540.0f, 2);  // Neutral, where the attackers gather
-                                return true;
-                            },
-                            opt);
+    CampaignBattles battles(host, d.crules, *d.catalog, load_capture_map, opt);
     CHECK(battles.attach(nullptr));
     std::vector<objects::ObjectHandle> up;
     for (objects::ObjectHandle h : gs->planets()[2].surface)
@@ -2411,17 +2361,13 @@ void test_control_point_domination(const Data& d, bool domination) {
 #ifdef ALAMO_SIM_HAVE_ANIM
 uint64_t run_capture_streams(const Data& d, uint32_t streams, uint32_t workers, tactical::services::RunMode run_mode, uint32_t& plays) {
     jobs::JobSystem js(jobs::JobSystemConfig{static_cast<int32_t>(workers)});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d.types, js, cfg);
     const auto model = synth_model("S128_POST", {{anim::kAnimIdle, 30u}, {anim::kAnimIdle, 30u}, {0x4b, 30u}, {0x4b, 30u}});
     SimAnimation animation(d.types, *d.files);
     animation.set_model(d.types.resolve_name("S4_Post"), objects::ModeKind::Land, model.get());
     animation.attach(host, false);
-    galactic::GalacticSetup setup = make_setup(d, true);
-    std::swap(setup.players[0], setup.players[1]);
-    for (galactic::StartingForce& f : setup.forces) f.player = f.player == 0 ? 1 : f.player == 1 ? 0 : f.player;
+    galactic::GalacticSetup setup = underworld_first_setup(d);
     galactic::GalacticSim* gs = host.start_galactic(d.rules, std::move(setup));
     StateHasher all;
     plays = 0;
@@ -2433,24 +2379,7 @@ uint64_t run_capture_streams(const Data& d, uint32_t streams, uint32_t workers, 
         opt.battle.settings.streams = streams;
         opt.battle.settings.mode = run_mode;
         opt.animation = &animation;
-        CampaignBattles battles(host, d.crules, *d.catalog,
-                                [](const std::string& name, terrain::MapData& m) {
-                                    if (name != "S10_Land_B") return false;
-                                    m = land_map();
-                                    auto place = [&m](const char* type, float x, float y, uint32_t raw) {
-                                        terrain::ObjectPlacement p;
-                                        p.type_crc = name_crc(type);
-                                        p.owner = raw;
-                                        p.position[0] = x;
-                                        p.position[1] = y;
-                                        m.objects.push_back(p);
-                                    };
-                                    place("Defending Forces Position", 900.0f, 900.0f, 2);
-                                    place("Attacker Entry Position", 300.0f, 300.0f, 2);
-                                    place("S4_Post", 480.0f, 540.0f, 2);
-                                    return true;
-                                },
-                                opt);
+        CampaignBattles battles(host, d.crules, *d.catalog, load_capture_map, opt);
         CHECK(battles.attach(nullptr));
         std::vector<objects::ObjectHandle> up;
         for (objects::ObjectHandle h : gs->planets()[2].surface)
@@ -2548,18 +2477,11 @@ std::map<int, int32_t> campaign_battle_posts(const Data& d, bool drop_hostile) {
                             [](const std::string& name, terrain::MapData& m) {
                                 if (name != "S10_Land_B") return false;
                                 m = land_map();
-                                auto place = [&m](const char* type, float x, float y, uint32_t raw) {
-                                    terrain::ObjectPlacement p;
-                                    p.type_crc = name_crc(type);
-                                    p.owner = raw;
-                                    p.position[0] = x;
-                                    p.position[1] = y;
-                                    m.objects.push_back(p);
-                                };
-                                place("S4_Post", 600.0f, 1800.0f, 0);   // Empire (defender) -> player 0
-                                place("S4_Post", 700.0f, 1800.0f, 1);   // Underworld (attacker): branched-map discard
-                                place("S4_Post", 800.0f, 1800.0f, 4);   // native faction: its own player 4
-                                place("S4_Post", 1000.0f, 1800.0f, 3);  // Hostile
+                                test::BattleMapBuilder map(m);
+                                map.place("S4_Post", 600.0f, 1800.0f, 0);   // Empire (defender) -> player 0
+                                map.place("S4_Post", 700.0f, 1800.0f, 1);   // Underworld (attacker): branched-map discard
+                                map.place("S4_Post", 800.0f, 1800.0f, 4);   // native faction: its own player 4
+                                map.place("S4_Post", 1000.0f, 1800.0f, 3);  // Hostile
                                 return true;
                             },
                             opt);
@@ -2658,9 +2580,7 @@ void test_campaign_hostile(const Data& d) {
 void test_land_upgrade_production_done() {
     auto d = make_data({.prod = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d->types, js, cfg);
     galactic::GalacticSim* gs = host.start_galactic(d->rules, make_setup(*d, true));
     CHECK(gs != nullptr);
@@ -2748,9 +2668,7 @@ void test_standin_slots() {
     for (const bool space : {false, true}) {
         auto d = make_data();
         jobs::JobSystem js(jobs::JobSystemConfig{0});
-        SimConfig cfg;
-        cfg.seed = 2026;
-        cfg.players = 4;
+        SimConfig cfg = campaign_sim_config();
         SimHost host(d->types, js, cfg);
         galactic::GalacticSim* gs = host.start_galactic(d->rules, make_setup(*d, !space));
         CHECK(gs != nullptr);
@@ -2823,9 +2741,7 @@ std::string garrison_upgrade_patch(std::string t) {
 size_t skirmish_garrison_upgrade_run(bool despawn) {
     auto d = make_data({.prod = true}, {.types = garrison_upgrade_patch});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d->types, js, cfg);
     galactic::GalacticSim* gs = host.start_galactic(d->rules, make_setup(*d, true));
     CHECK(gs != nullptr);
@@ -2911,9 +2827,7 @@ void test_skirmish_garrison_upgrade() {
 void test_skirmish_redelivery() {
     auto d = make_data({.prod = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d->types, js, cfg);
     galactic::GalacticSim* gs = host.start_galactic(d->rules, make_setup(*d, true));
     CHECK(gs != nullptr);
@@ -3010,9 +2924,7 @@ void test_skirmish_redelivery() {
 void test_station_production(float build_mult = 1.0f) {
     auto d = make_data({.prod = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d->types, js, cfg);
     galactic::GalacticSim* gs = host.start_galactic(d->rules, make_setup(*d, false));
     CHECK(gs != nullptr);
@@ -3100,9 +3012,7 @@ void test_station_production(float build_mult = 1.0f) {
 void test_campaign_station_production(bool corrupted, bool cancel = false) {
     auto d = make_data({.prod = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d->types, js, cfg);
     galactic::GalacticSim* gs = host.start_galactic(d->rules, make_setup(*d, false));
     CHECK(gs != nullptr);
@@ -3186,9 +3096,7 @@ void test_campaign_station_production(bool corrupted, bool cancel = false) {
 void test_production_check_rest() {
     auto d = make_data({.prod = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d->types, js, cfg);
     galactic::GalacticSim* gs = host.start_galactic(d->rules, make_setup(*d, false));
     CHECK(gs != nullptr);
@@ -3251,9 +3159,7 @@ void test_production_check_rest() {
 void test_campaign_upgrade_persist(bool sandbox) {
     auto d = make_data({.prod = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d->types, js, cfg);
     galactic::GalacticSim* gs = host.start_galactic(d->rules, make_setup(*d, false));
     CHECK(gs != nullptr);
@@ -3331,9 +3237,7 @@ void test_campaign_upgrade_persist(bool sandbox) {
 void test_campaign_ai_build_facts() {
     auto d = make_data({.prod = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d->types, js, cfg);
     galactic::GalacticSim* gs = host.start_galactic(d->rules, make_setup(*d, false));
     CHECK(gs != nullptr);
@@ -3436,9 +3340,7 @@ struct NoFollowIssuer final : AiOrderIssuer {
 void test_production_cancel_refund(bool ai) {
     auto d = make_data({.prod = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d->types, js, cfg);
     galactic::GalacticSim* gs = host.start_galactic(d->rules, make_setup(*d, false));
     CHECK(gs != nullptr);
@@ -3541,9 +3443,7 @@ void test_production_cancel_refund(bool ai) {
 void test_tactical_tech_upgrade() {
     auto d = make_data({.prod = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d->types, js, cfg);
     galactic::GalacticSim* gs = host.start_galactic(d->rules, make_setup(*d, false));
     CHECK(gs != nullptr);
@@ -3662,9 +3562,7 @@ void test_tactical_tech_upgrade() {
 void test_battle_dropping_presentation() {
     auto d = make_data({.prod = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d->types, js, cfg);
     galactic::GalacticSim* gs = host.start_galactic(d->rules, make_setup(*d, false));
     CHECK(gs != nullptr);
@@ -3739,9 +3637,7 @@ struct GateRun {
 GateRun run_gate(const Data& d, bool skirmish) {
     GateRun out;
     jobs::JobSystem js(jobs::JobSystemConfig{0});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d.types, js, cfg);
     galactic::GalacticSim* gs = host.start_galactic(d.rules, make_setup(d, false));
     CHECK(gs != nullptr);
@@ -3751,13 +3647,7 @@ GateRun run_gate(const Data& d, bool skirmish) {
     opt.battle.max_frames = 300;
     opt.battle.order_interval = 0;  // no stand-in orders
     opt.battle.skirmish = skirmish;
-    CampaignBattles battles(host, d.crules, *d.catalog,
-                            [](const std::string& name, terrain::MapData& m) {
-                                if (name != "S10_Space_B") return false;
-                                m = space_map();
-                                return true;
-                            },
-                            opt);
+    CampaignBattles battles(host, d.crules, *d.catalog, load_space_b, opt);
     CHECK(battles.attach(nullptr));
     const std::vector<uint32_t> uf = gs->fleets_at(2, 1);
     CHECK(!uf.empty());
@@ -3983,9 +3873,7 @@ struct MonitorRun {
 MonitorRun run_monitor(const Data& d, bool story_victory, int32_t workers) {
     MonitorRun out;
     jobs::JobSystem js(jobs::JobSystemConfig{workers});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d.types, js, cfg);
     galactic::GalacticSim* gs = host.start_galactic(d.rules, make_setup(d, false));
     CHECK(gs != nullptr);
@@ -3993,13 +3881,7 @@ MonitorRun run_monitor(const Data& d, bool story_victory, int32_t workers) {
     CampaignBattleOptions opt;
     opt.conflict.human_choice = galactic::BattleChoice::Fight;
     opt.battle.max_frames = 0;  // no time limit: only the monitor ends the battle
-    CampaignBattles battles(host, d.crules, *d.catalog,
-                            [](const std::string& name, terrain::MapData& m) {
-                                if (name != "S10_Space_B") return false;
-                                m = space_map();
-                                return true;
-                            },
-                            opt);
+    CampaignBattles battles(host, d.crules, *d.catalog, load_space_b, opt);
     CHECK(battles.attach(nullptr));
     const std::vector<uint32_t> uf = gs->fleets_at(2, 1);
     if (!uf.empty()) CHECK(gs->move_fleet(1, uf[0], 1) == commands::RejectReason::None);
@@ -4156,9 +4038,7 @@ void test_oi_objects_scheduling() {
 void test_remote_bomb_marker() {
     auto d = make_data({.bomb = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d->types, js, cfg);
     galactic::GalacticSim* gs = host.start_galactic(d->rules, make_setup(*d, true));
     CHECK(gs != nullptr);
@@ -4251,9 +4131,7 @@ void test_runtime_obstacles(bool space) {
     namespace mv = tactical::movement;
     auto d = make_data({.obstacle = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d->types, js, cfg);
     galactic::GalacticSim* gs = host.start_galactic(d->rules, make_setup(*d, !space));
     CHECK(gs != nullptr);
@@ -4514,9 +4392,7 @@ void test_galactic_upgrade_spawns() {
     {
         auto d = make_data({}, {.types = galab_upgrade_types});
         jobs::JobSystem js(jobs::JobSystemConfig{0});
-        SimConfig cfg;
-        cfg.seed = 2026;
-        cfg.players = 4;
+        SimConfig cfg = campaign_sim_config();
         SimHost host(d->types, js, cfg);
         galactic::GalacticSim* gs = host.start_galactic(d->rules, make_setup(*d, false));
         CHECK(gs != nullptr);
@@ -4590,9 +4466,7 @@ void test_corruption_upgrade_spawns() {
     {
         auto d = make_data({}, {.types = corruption_upgrade_types});
         jobs::JobSystem js(jobs::JobSystemConfig{0});
-        SimConfig cfg;
-        cfg.seed = 2026;
-        cfg.players = 4;
+        SimConfig cfg = campaign_sim_config();
         SimHost host(d->types, js, cfg);
         galactic::GalacticSetup setup = make_setup(*d, false);
         setup.corruption_level_override = {{type_of(*d, "S10_B"), 1}};
@@ -4700,9 +4574,7 @@ FlagshipRun flagship_run(const Data& d, const FlagshipCase& k) {
     const bool on = k.on, kill_lead = k.kill_lead, retreat = k.retreat, to_end = k.to_end || k.kill_fleet, jump_death = k.jump_death;
     FlagshipRun out;
     jobs::JobSystem js(jobs::JobSystemConfig{0});
-    SimConfig cfg;
-    cfg.seed = 2026;
-    cfg.players = 4;
+    SimConfig cfg = campaign_sim_config();
     SimHost host(d.types, js, cfg);
     galactic::GalacticSim* gs = host.start_galactic(d.rules, make_setup(d, false));
     CHECK(gs != nullptr);
@@ -4711,13 +4583,7 @@ FlagshipRun flagship_run(const Data& d, const FlagshipCase& k) {
     opt.conflict.human_choice = galactic::BattleChoice::Fight;
     opt.conflict.attach_to_flagship = on;
     opt.battle.max_frames = retreat ? 6000 : 600;  // a retreat runs to its jump-out
-    CampaignBattles battles(host, d.crules, *d.catalog,
-                            [](const std::string& name, terrain::MapData& m) {
-                                if (name != "S10_Space_B") return false;
-                                m = space_map();
-                                return true;
-                            },
-                            opt);
+    CampaignBattles battles(host, d.crules, *d.catalog, load_space_b, opt);
     std::vector<std::string> diag;
     CHECK(battles.attach(&diag));
     const uint32_t team = type_of(d, "S10_Hero_Team"), hero = type_of(d, "S10_Hero"), co = type_of(d, "S10_Corvette");

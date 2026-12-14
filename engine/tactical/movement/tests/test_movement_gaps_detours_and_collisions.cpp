@@ -1,4 +1,3 @@
-// Part 3 of test_movement_gaps (split by position; see test_movement_gaps_common.hpp).
 #include "alamo/test/engagement_fns.hpp"
 #include "test_movement_gaps_common.hpp"
 

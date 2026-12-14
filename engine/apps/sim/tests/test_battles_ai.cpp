@@ -1,4 +1,4 @@
-// test_battles_ai: main() (tests live in test_battles_ai_partN.cpp, shared code in test_battles_ai_common.hpp).
+// test_battles_ai: main() (tests live in the topic files, shared code in test_battles_ai_common.hpp).
 #include "test_battles_ai_common.hpp"
 
 

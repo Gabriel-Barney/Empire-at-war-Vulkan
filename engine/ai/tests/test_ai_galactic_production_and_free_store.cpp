@@ -1,4 +1,3 @@
-// Part 2 of test_ai_galactic (split by position; see test_ai_galactic_common.hpp).
 #include "test_ai_galactic_common.hpp"
 #include "galactic_ai_impl.hpp"  // PlanetBuildQueue (#196)
 

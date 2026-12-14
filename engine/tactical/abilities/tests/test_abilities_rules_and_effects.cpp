@@ -1,4 +1,3 @@
-// Part 1 of test_abilities (split by position; see test_abilities_common.hpp).
 #include "test_abilities_common.hpp"
 
 namespace bo3split {

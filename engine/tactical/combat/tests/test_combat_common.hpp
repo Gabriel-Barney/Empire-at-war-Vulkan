@@ -1,5 +1,5 @@
 #pragma once
-// Split out of test_combat.cpp: shared includes, types and helpers; the tests live in test_combat_partN.cpp.
+// Split out of test_combat.cpp: shared includes, types and helpers; the tests live in the topic files.
 // S8 combat tests: hand-computed reference formulas (legacy docs/re/TACTICAL_COMBAT.md 2-4, incl. the four
 // disassembly-verified rules), modifier stacking, priority sets, damage pipeline, a scripted
 // 2-sided space engagement whose per-tick CRC log must be identical for 1/4/N threads and match the

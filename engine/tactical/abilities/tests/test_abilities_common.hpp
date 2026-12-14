@@ -1,5 +1,5 @@
 #pragma once
-// Split out of test_abilities.cpp: shared includes, types and helpers; the tests live in test_abilities_partN.cpp.
+// Split out of test_abilities.cpp: shared includes, types and helpers; the tests live in the topic files.
 // S9 tests: hardpoints & abilities (legacy docs/re/ABILITIES_HARDPOINTS.md). Hand-computed checks per rule,
 // a scripted space battle with abilities and hardpoint kills (CRC log identical for 1/4/N threads,
 // golden file written by MSVC), a per-tick allocation count and FoC data checks.

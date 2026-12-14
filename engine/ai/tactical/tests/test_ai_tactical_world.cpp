@@ -44,6 +44,7 @@
 #include "../src/free_store_unit.hpp"
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
+#include "alamo/test/battle_units.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/test/thread_parallel_for.hpp"
 
@@ -911,6 +912,25 @@ public:
         if (type != tPad) dt_.enable(u.id, u.max_hp, 0.0f);
         return u.id;
     }
+    int32_t spawn_skirmish() {
+        const int32_t station = spawn(0, tStation, -3500.0f, 0.0f);
+        test::deploy_units(*this, 0, {{tFrigate, -3000.0f, -200.0f}, {tCorvette, -3000.0f, 200.0f}, {tCorvette, -2900.0f, 0.0f}});
+        test::deploy_units(*this, 1, {{tStation, 3500.0f, 0.0f}, {tFrigate, 3000.0f, 0.0f},
+                                      {tFrigate, 3000.0f, 300.0f}, {tCorvette, 2900.0f, -300.0f}});
+        pad_ = spawn(0, tPad, 0.0f, 2500.0f);  // Empire pad (Friendly_Build_Pad of Syn_Build)
+        return station;
+    }
+
+    void add_skirmish_pools() {
+        add_pool(0, 1001, tCorvette, 1.0f);
+        add_pool(0, 1002, tFrigate, 2.0f);
+        add_pool(0, 1003, tCorvette, 1.0f);
+        add_pool(0, 1004, tCorvette, 1.0f);  // A2 tactical: enough pool units for the escort plan too
+        add_pool(0, 1005, tFrigate, 2.0f);
+        add_pool(1, 2001, tCorvette, 1.0f);
+        add_pool(1, 2002, tFrigate, 2.0f);
+    }
+
     void add_pool(int32_t player, int32_t key, int32_t type, float pop) { pool_[player].push_back({key, type, pop, 1}); }
     void enable_production(int32_t builder) {  // variant 2: player 0 buys corvettes at `builder`
         produce_ = true;
@@ -1590,25 +1610,10 @@ RunResult run(int32_t frames, int32_t difficulty0, int variant = 0, std::vector<
     host.ring_test = variant == 4;  // refixf t06
     host.base_alive = !g_no_starbase;  // skm1 t03
     // Player 0 (Empire) at -x, player 1 (Rebel) at +x; a pad; pools.
-    const int32_t station0 = host.spawn(0, tStation, -3500.0f, 0.0f);
-    host.spawn(0, tFrigate, -3000.0f, -200.0f);
-    host.spawn(0, tCorvette, -3000.0f, 200.0f);
-    host.spawn(0, tCorvette, -2900.0f, 0.0f);
-    host.spawn(1, tStation, 3500.0f, 0.0f);
-    host.spawn(1, tFrigate, 3000.0f, 0.0f);
-    host.spawn(1, tFrigate, 3000.0f, 300.0f);
-    host.spawn(1, tCorvette, 2900.0f, -300.0f);
-    host.pad_ = host.spawn(0, tPad, 0.0f, 2500.0f);  // A2 tactical: an Empire pad (Friendly_Build_Pad of Syn_Build)
+    const int32_t station0 = host.spawn_skirmish();
     if (variant == 2) host.enable_production(station0);
-    if (!g_land || g_landing > 0) {  // no reinforcement pool in the land run (the task forces take the free-store units)
-        host.add_pool(0, 1001, tCorvette, 1.0f);
-        host.add_pool(0, 1002, tFrigate, 2.0f);
-        host.add_pool(0, 1003, tCorvette, 1.0f);
-        host.add_pool(0, 1004, tCorvette, 1.0f);  // A2 tactical: enough pool units for the escort plan too
-        host.add_pool(0, 1005, tFrigate, 2.0f);
-        host.add_pool(1, 2001, tCorvette, 1.0f);
-        host.add_pool(1, 2002, tFrigate, 2.0f);
-    }
+    // No reinforcement pool in the land run (the task forces take the free-store units).
+    if (!g_land || g_landing > 0) host.add_skirmish_pools();
     TacticalAiConfig cfg;
     cfg.mode = g_land ? TacticalMode::Land : TacticalMode::Space;
     cfg.players = {{0, "SynEmpire", difficulty0}, {1, "SynRebel", 1}};
@@ -2721,7 +2726,8 @@ struct SaveSession {
             return files.list(g.substr(0, g.find('*')));
         });
         if (probe == SaveProbe::None) {
-            spawn_skirmish();
+            host.spawn_skirmish();
+            host.add_skirmish_pools();
         } else {
             host.record_commands = true;
             cfg.amortize_ai = amortize;
@@ -2778,24 +2784,6 @@ function MainForce_Thread()
 end
 )");
         }
-    }
-    void spawn_skirmish() {
-        host.spawn(0, tStation, -3500.0f, 0.0f);
-        host.spawn(0, tFrigate, -3000.0f, -200.0f);
-        host.spawn(0, tCorvette, -3000.0f, 200.0f);
-        host.spawn(0, tCorvette, -2900.0f, 0.0f);
-        host.spawn(1, tStation, 3500.0f, 0.0f);
-        host.spawn(1, tFrigate, 3000.0f, 0.0f);
-        host.spawn(1, tFrigate, 3000.0f, 300.0f);
-        host.spawn(1, tCorvette, 2900.0f, -300.0f);
-        host.pad_ = host.spawn(0, tPad, 0.0f, 2500.0f);
-        host.add_pool(0, 1001, tCorvette, 1.0f);
-        host.add_pool(0, 1002, tFrigate, 2.0f);
-        host.add_pool(0, 1003, tCorvette, 1.0f);
-        host.add_pool(0, 1004, tCorvette, 1.0f);
-        host.add_pool(0, 1005, tFrigate, 2.0f);
-        host.add_pool(1, 2001, tCorvette, 1.0f);
-        host.add_pool(1, 2002, tFrigate, 2.0f);
     }
     ~SaveSession() {
         if (world) world->end_battle();

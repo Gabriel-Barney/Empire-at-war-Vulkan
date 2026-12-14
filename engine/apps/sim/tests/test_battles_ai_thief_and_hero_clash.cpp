@@ -1,4 +1,3 @@
-// Part 2 of test_battles_ai (split by position; see test_battles_ai_common.hpp).
 #include "test_battles_ai_common.hpp"
 #include "tactical_battle_test_access.hpp"  // ref3 t06
 

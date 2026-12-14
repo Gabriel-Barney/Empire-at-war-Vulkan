@@ -1,4 +1,4 @@
-// test_combat: main() (tests live in test_combat_partN.cpp, shared code in test_combat_common.hpp).
+// test_combat: main() (tests live in the topic files, shared code in test_combat_common.hpp).
 #include "test_combat_common.hpp"
 
 void* operator new(std::size_t n) {

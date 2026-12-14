@@ -1,5 +1,5 @@
 #pragma once
-// Split out of test_battles_ai.cpp: shared includes, types and helpers; the tests live in test_battles_ai_partN.cpp.
+// Split out of test_battles_ai.cpp: shared includes, types and helpers; the tests live in the topic files.
 // alamo_sim_battle_ai_tests: S10 battle transitions, host side (legacy docs/re/BATTLE_TRANSITIONS.md): the tactical AI in battles (BattleAi orders, find team, land drop, constants), land teams, landing objects.
 // Split out of test_battles.cpp; the fixture (synthetic data, maps, run_campaign) is battle_test_fixture.hpp.
 
@@ -224,7 +224,7 @@ void test_battle_ai_land_drop(const Data& d);
 void test_tactical_ai_constants_load();
 void test_battle_ai_credit_notify(const Data& d, bool skirmish);  // #222
 #endif
-// t03 (test_battles_ai_part3.cpp): land Auto_Engage, the land scan range while moving, land Order_Attack issue
+// t03 (test_battles_ai_land_auto_engage.cpp): land Auto_Engage, the land scan range while moving, land Order_Attack issue
 void test_land_auto_engage();
 
 }  // namespace
