@@ -6,7 +6,7 @@
 
 #include "alamo/core/dmath.hpp"
 #include "alamo/objects/game_object_types.hpp"
-#include "alamo/sim/tactical_battle.hpp"
+#include "tactical_battle_common.hpp"
 #ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/anim/anim_state.hpp"
 #include "alamo/anim/anim_types.hpp"
@@ -14,9 +14,6 @@
 #endif
 
 namespace alamo::sim {
-
-namespace tc = alamo::tactical::combat;
-namespace mv = alamo::tactical::movement;
 
 namespace {
 

@@ -13,17 +13,13 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/type_fields.hpp"
 #include "alamo/sim/l1_loaders.hpp"
-#include "alamo/sim/tactical_battle.hpp"
+#include "tactical_battle_common.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"  // #128 Weapons stream
 #ifdef ALAMO_SIM_HAVE_ANIM
 #include "alamo/sim/sim_anim.hpp"
 #endif
 
 namespace alamo::sim {
-
-namespace tc = alamo::tactical::combat;
-namespace ta = alamo::tactical::abilities;
-namespace mv = alamo::tactical::movement;
 
 namespace {
 

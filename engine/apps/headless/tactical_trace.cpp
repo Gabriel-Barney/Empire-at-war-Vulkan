@@ -11,7 +11,8 @@
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/game_modes.hpp"
-#include "alamo/sim/tactical_battle.hpp"
+#include "alamo/sim/battle_read_view.hpp"
+#include "alamo/sim/battle_stats.hpp"
 
 namespace {
 
@@ -33,8 +34,8 @@ void PortTacticalTrace::sample(const alamo::sim::TacticalMode& tm, const alamo::
                                const alamo::galactic::GalacticSim& gs, const Sample& s) {
     const alamo::objects::ObjectStore& store = tm.primary();
     const alamo::objects::GameObjectTypes& types = tm.types();
-    const auto& combat = tb.combat();
-    const uint32_t mframe = tb.stats().frames;
+    const alamo::sim::LiveBattleReadView view(tb);
+    const uint32_t mframe = view.stats().frames;
     if (last_key_ < 0) {
         out_ << "start " << s.global_frame << ' ' << s.mode_type << ' ' << mframe << ' ' << hex8(s.rng_state) << '\n';
     }
@@ -65,10 +66,10 @@ void PortTacticalTrace::sample(const alamo::sim::TacticalMode& tm, const alamo::
         const alamo::objects::ObjectId oid = store.id(o.h);
         bool dead = false;
         float health = store.health(o.h);
-        if (combat.has_unit(oid)) {
+        if (view.has_combat_unit(oid)) {
             combat_ids_.insert(o.id);
-            dead = !combat.alive(oid);
-            health = dead ? 0.0f : combat.health(oid);
+            dead = !view.combat_alive(oid);
+            health = dead ? 0.0f : view.health(oid);
         } else if (combat_ids_.count(o.id)) {  // removed from combat, the store object not yet gone
             dead = true;
             health = 0.0f;
@@ -122,7 +123,7 @@ void PortTacticalTrace::sample(const alamo::sim::TacticalMode& tm, const alamo::
                   static_cast<unsigned long long>(s.global_frame), n_live, sum, alamo::parity_rng_crc(s.rng_state),
                   static_cast<unsigned long long>(hr.digest()), static_cast<unsigned long long>(ho.digest()));
     out_ << head;
-    if (!shot_ && combat.stats().shots > 0) {
+    if (!shot_ && view.combat_shots() > 0) {
         shot_ = true;
         out_ << "M first_shot_frame " << mframe << '\n';
     }

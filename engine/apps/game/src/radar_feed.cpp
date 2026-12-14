@@ -6,6 +6,7 @@
 #include "alamo/core/ascii.hpp"
 #include "alamo/data/values.hpp"
 #include "alamo/sim/battle_read_view.hpp"
+#include "alamo/sim/battle_records.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
 #ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/story_model.hpp"
@@ -104,12 +105,11 @@ void RadarFeed::gravity(std::span<const RadarGravityNote> changes, const ui::Rad
     }
 }
 
-std::vector<RadarGravityNote> RadarFeed::gravity_notes(const sim::TacticalBattle& battle, const objects::ObjectStore& store) {
+std::vector<RadarGravityNote> RadarFeed::gravity_notes(const sim::LiveBattleReadView& rv, const objects::ObjectStore& store) {
     std::vector<RadarGravityNote> notes;
     const auto at = [&](objects::ObjectHandle h, objects::ObjectId id, bool on) {
         return RadarGravityNote{id, on, store.position(h).x, store.position(h).y};
     };
-    const sim::LiveBattleReadView rv(battle);  // #811
     if (!gravity_synced_) {
         // [port] the first tick after reset() (a new battle, or a load): the generators already under power raise their
         // event, since the feed's held events are not saved and the battle's first tick is not fed (begin_battle).
@@ -119,7 +119,7 @@ std::vector<RadarGravityNote> RadarFeed::gravity_notes(const sim::TacticalBattle
             if (h && store.alive(h) && rv.gravity_field_on(store.id(h))) notes.push_back(at(h, store.id(h), true));
         }
     }
-    for (const sim::TacticalBattle::GravityPowerEvent& e : battle.records().gravity_power_changes()) {
+    for (const sim::BattleRecords::GravityPowerEvent& e : rv.tick_records()->gravity_power_changes()) {
         const objects::ObjectHandle h = store.find(e.generator);
         if (store.exists(h)) {
             notes.push_back(at(h, e.generator, e.on));
@@ -146,12 +146,12 @@ void RadarFeed::battle_tick(const sim::TacticalBattle& battle, const objects::Ob
         RadarDeathNote n;
         n.x = store.position(h).x;
         n.y = store.position(h).y;
-        n.visible = !battle.fog_object_hidden(local_player, static_cast<objects::ObjectId>(d.id), false);
+        n.visible = !rv.fog_object_hidden(local_player, static_cast<objects::ObjectId>(d.id), false);
         n.visible_on_radar = t >= hud_types.size() || hud_types[t].visible_on_radar;
         deaths_now.push_back(n);
     }
     deaths(deaths_now, settings, events);
-    gravity(gravity_notes(battle, store), settings, events);
+    gravity(gravity_notes(rv, store), settings, events);
     if (rv.capture_points_enabled()) {
         std::vector<RadarCapturePointNote> pts;
         for (size_t i = 0; i < rv.capture_point_count(); ++i) {
@@ -165,7 +165,7 @@ void RadarFeed::battle_tick(const sim::TacticalBattle& battle, const objects::Ob
             n.progress = rv.capture_progress(id);
             n.x = store.position(h).x;
             n.y = store.position(h).y;
-            n.visible = !battle.fog_object_hidden(local_player, id, false);
+            n.visible = !rv.fog_object_hidden(local_player, id, false);
             const objects::TypeIndex t = store.type(h);
             if (t < types.size()) n.begin_event = std::string(data::trim(types.get_string(t, "Begin_Control_Transition_Radar_Event")));
             pts.push_back(std::move(n));

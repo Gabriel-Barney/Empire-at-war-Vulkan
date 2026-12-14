@@ -1,6 +1,6 @@
 #pragma once
 // Shared battle implementation helpers and the CombatHooks adapter.
-#include "alamo/sim/tactical_battle.hpp"
+#include "tactical_battle_common.hpp"
 #include "alamo/core/sim_crc.hpp"
 
 #include <algorithm>
@@ -30,10 +30,6 @@
 
 namespace alamo::sim {
 
-namespace tc = alamo::tactical::combat;
-namespace ta = alamo::tactical::abilities;
-namespace mv = alamo::tactical::movement;
-namespace cmd = alamo::commands;
 using galactic::kNoPlayer;
 
 namespace bo3split {

@@ -40,6 +40,7 @@
 #include "alamo/render/bombard_flash.hpp"
 #include "alamo/render/weather_fx.hpp"  // vis1 t01 weather emitter / lightning / fog plane
 #include "alamo/rhi/rhi.hpp"
+#include "alamo/sim/battle_records.hpp"
 #include "alamo/ui/camera.hpp"
 #include "alamo/ui/hud_renderer.hpp"
 #include "alamo/ui/picking.hpp"
@@ -55,6 +56,10 @@
 #include "alamo/render/particles/particle_sim.hpp"
 #include "alamo/render/particles/particle_sim_attach.hpp"
 #endif
+
+namespace alamo::sim {
+class BattleReadView;
+}
 
 namespace alamo::game {
 
@@ -278,7 +283,7 @@ public:
     uint32_t hover() const { return hover_; }
     // #314 (docs/re/BOMBARD_FLASH.md): after each sim tick: steps the bombardment lights around the camera's look-at
     // (0x52aa50), then adds this tick's new ones (0x52a110; life = 30 fps x seconds, truncated).
-    void bombard_tick(std::span<const sim::TacticalBattle::BombardFlashEvent> shots);
+    void bombard_tick(std::span<const sim::BattleRecords::BombardFlashEvent> shots);
     // ui2 t08 (legacy docs/re/STORY_PRESENTATION_LUA.md 4.1 / 4.2): the story script's Play_Lightning_Effect bolts of this frame (extra beams
     // drawn with the ability beams, lightning only) and its Enable_Fog / Enable_Distance_Fog switches (scene fog off when either
     // is false; the environment's own setting decides otherwise). Presentation only.
@@ -312,7 +317,7 @@ private:
     // S8 t31 (legacy docs/re/TACTICAL_COMBAT.md "Charge-up"): the charging lobbing units' Lobbing_Superweapon_Chargeup_Particle on
     // Lobbing_Superweapon_Chargeup_Particle_Bone_Name as attached effects (percent kEffectLobChargeup): the fill's host
     // effects (render::SnapshotFill::host_effects). Drops the cues whose order is gone or charged.
-    std::vector<render::SnapshotEffect> lob_chargeup_effects(const sim::TacticalBattle& battle);
+    std::vector<render::SnapshotEffect> lob_chargeup_effects(const sim::BattleReadView& view);
 
     GpuCore* gpu_ = nullptr;
     const objects::GameObjectTypes* types_ = nullptr;  // the lobbing XML tags

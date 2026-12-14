@@ -26,18 +26,13 @@
 #ifdef ALAMO_SIM_HAVE_AI_TACTICAL
 #include "alamo/ai/tactical/threat_grid.hpp"
 #endif
-#include "alamo/sim/tactical_battle.hpp"
+#include "tactical_battle_common.hpp"
 #include "alamo/tactical/movement/space_avoid.hpp"
 #include "alamo/tactical/movement/special_locomotors.hpp"
 #include "alamo/tactical/movement/ted_grid.hpp"
 #include "alamo/tactical/movement/unit_params.hpp"
 
 namespace alamo::sim {
-
-namespace tc = alamo::tactical::combat;
-namespace mv = alamo::tactical::movement;
-namespace cmd = alamo::commands;
-namespace ta = alamo::tactical::abilities;
 
 namespace bo3split {
 

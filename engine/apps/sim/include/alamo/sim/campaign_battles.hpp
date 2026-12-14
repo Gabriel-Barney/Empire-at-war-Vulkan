@@ -32,9 +32,9 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/sim/battle_catalog.hpp"
+#include "alamo/sim/battle_host.hpp"
 #include "alamo/sim/l1_loaders.hpp"  // the L1 loaders (alamo_sim_battle)
 #include "alamo/sim/sim_host.hpp"
-#include "alamo/sim/tactical_battle.hpp"
 #include "alamo/terrain/ted.hpp"
 #ifdef ALAMO_SIM_HAVE_STORY
 #include <map>
@@ -59,7 +59,14 @@ namespace alamo::lua {
 class ObjectBridge;
 }  // namespace alamo::lua
 
+namespace alamo::tactical::combat {
+struct WeatherData;
+struct HeroClashData;
+}
+
 namespace alamo::sim {
+class TacticalBattle;
+class SimAnimation;
 
 class BattleAi;
 struct TacticalAiSetup;
@@ -85,11 +92,11 @@ struct CampaignBattleOptions {
     std::vector<float> retreat_flight_increments;  // Space_Retreat_Flight_Move_Increment (load_retreat_flight_increments)
     // GameConstants of the L1 systems (load_l1_constants; defaults = the shipped FoC values [port]) and the tactical
     // weather tables (tactical::combat::load_weather_data; null = no weather).
-    TacticalBattle::L1Constants l1_constants;
+    BattleL1::L1Constants l1_constants;
     std::shared_ptr<const tactical::combat::WeatherData> weather;
     // HEROCLASH.XML (tactical::combat::load_hero_clash_data; null = no hero clashes).
     std::shared_ptr<const tactical::combat::HeroClashData> hero_clash;
-    std::vector<TacticalBattle::L1Faction> l1_factions;  // Bombardment_* faction data (load_l1_factions)
+    std::vector<BattleL1::L1Faction> l1_factions;  // Bombardment_* faction data (load_l1_factions)
     // --- end L1 systems ---
     // --- battle host (BT pass): S10 seams the session fills (all optional; unset = unchanged behaviour) ---
     // (the BT §1.4 step 2 story block is no longer a seam: attach() always installs the gate, which reads
@@ -186,7 +193,7 @@ public:
     bool end_cinematic_hidden(objects::ObjectId id) const;
     const std::vector<std::string>& log() const { return log_; }  // one summary per tactical battle / refusal
     // Playtest QA D1 / V1: TacticalBattle::unit_losses() of the last tactical battle that ended (presentation, not saved).
-    std::span<const TacticalBattle::RemovalRecord> last_battle_losses() const { return last_losses_; }
+    std::span<const BattleHostState::RemovalRecord> last_battle_losses() const { return last_losses_; }
     // the last tactical battle that ended (presentation, not saved): the winner after an auto-resolve from
     // tactical, its length in frames (30 per second), space / land, the planet and the two sides.
     struct LastBattleEnd {
@@ -393,7 +400,7 @@ private:
     galactic::BattleRequest pending_req_;
     terrain::MapData pending_map_;
     std::vector<std::string> log_;
-    std::vector<TacticalBattle::RemovalRecord> last_losses_;
+    std::vector<BattleHostState::RemovalRecord> last_losses_;
     LastBattleEnd last_end_;  // ui3 t05 (presentation)
     uint32_t fought_ = 0;
     // AI_GALACTIC_TOKENS §9.4: the pad persistence records live on the planets (GalacticSim::built_objects, galactic save);

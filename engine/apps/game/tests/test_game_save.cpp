@@ -31,6 +31,7 @@
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/save_games.hpp"
+#include "alamo/sim/tactical_battle.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;

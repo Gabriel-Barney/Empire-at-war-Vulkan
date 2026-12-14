@@ -1,5 +1,8 @@
 // #810: LiveBattleReadView, the battle read view over a running TacticalBattle. Each query forwards to one const read.
 #include "alamo/sim/battle_read_view.hpp"
+
+#include <algorithm>
+
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 
@@ -30,6 +33,59 @@ std::vector<FleetGroups::LockedMove> LiveBattleReadView::fleet_move_preview(cons
     return b_->fleet_move_preview(mode, player, units, x, y, facing);
 }
 uint32_t LiveBattleReadView::frame() const { return b_->frame(); }
+const BattleStats& LiveBattleReadView::stats() const { return b_->stats(); }
+bool LiveBattleReadView::combat_alive(ObjectId id) const { return b_->combat().alive(id); }
+uint64_t LiveBattleReadView::combat_shots() const { return b_->combat().stats().shots; }
+bool LiveBattleReadView::finished() const { return b_->finished(); }
+bool LiveBattleReadView::end_hold_active() const { return b_->end_hold_active(); }
+uint32_t LiveBattleReadView::end_hold_frames_left() const { return b_->end_hold_frames_left(); }
+int32_t LiveBattleReadView::retreat_refusal(int32_t player) const { return b_->retreat_refusal(player); }
+int32_t LiveBattleReadView::retreating_player() const { return b_->retreating_player(); }
+float LiveBattleReadView::retreat_seconds_left() const { return b_->retreat_seconds_left(); }
+int32_t LiveBattleReadView::control_point_timer() const { return b_->control_point_timer(); }
+int32_t LiveBattleReadView::control_point_leader() const { return b_->control_point_leader(); }
+objects::ObjectId LiveBattleReadView::lead_object() const { return b_->lead_object(); }
+objects::ObjectId LiveBattleReadView::galactic_unit(ObjectId id) const {
+    const auto units = b_->units();
+    const auto it = std::lower_bound(units.begin(), units.end(), id,
+                                     [](const TacticalBattle::Unit& u, ObjectId key) { return u.id < key; });
+    const auto participants = b_->participants();
+    if (it == units.end() || it->id != id || it->participant >= participants.size()) return objects::kNoObjectId;
+    const auto& part = participants[it->participant];
+    return part.built || part.map ? objects::kNoObjectId : part.galactic_id;
+}
+std::span<const presentation::StationUpgrade> LiveBattleReadView::station_upgrades() const { return b_->station_upgrades(); }
+bool LiveBattleReadView::engine_moving(float speed) const { return b_->engine_moving(speed); }
+
+const terrain::MapData& LiveBattleReadView::map() const { return b_->map(); }
+uint32_t LiveBattleReadView::terrain_type() const { return b_->terrain_type(); }
+uint32_t LiveBattleReadView::environment_index() const { return b_->environment_index(); }
+const tactical::combat::WeatherData* LiveBattleReadView::weather_data() const { return b_->weather_data(); }
+Vec3 LiveBattleReadView::start_look_at(const TacticalMode& mode, int32_t player) const { return b_->start_look_at(mode, player); }
+int32_t LiveBattleReadView::world_clip_type(ObjectId id) const { return b_->world_clip_type(id); }
+bool LiveBattleReadView::bombing_run_in_progress(int32_t player) const { return b_->bombing_run_in_progress(player); }
+bool LiveBattleReadView::bombing_run_camera(int32_t player, presentation::BombingRunCamera& out) const {
+    return b_->bombing_run_camera(player, out);
+}
+bool LiveBattleReadView::fog_type_hidden(int32_t player, objects::TypeIndex type, int32_t owner, const Vec3& position, bool force) const {
+    return b_->fog_type_hidden(player, type, owner, position, force);
+}
+bool LiveBattleReadView::fog_setup_phase() const { return b_->fog_setup_phase(); }
+const tactical::fog::FogGrid* LiveBattleReadView::fog_grid(int32_t player) const { return b_->fog() ? b_->fog()->grid(player) : nullptr; }
+
+bool LiveBattleReadView::can_garrison(ObjectId unit, ObjectId holder) const { return b_->can_garrison(unit, holder); }
+bool LiveBattleReadView::sw_can_target(const TacticalMode& mode, ObjectId weapon, ObjectId target) const {
+    return b_->sw_can_target(mode, weapon, target);
+}
+bool LiveBattleReadView::tsw_planet_ok() const { return b_->tsw_planet_ok(); }
+LandDropShape LiveBattleReadView::land_drop_shape(uint32_t company_type) const { return b_->land_drop_shape(company_type); }
+float LiveBattleReadView::player_drop_yaw(int32_t player) const { return b_->player_drop_yaw(player); }
+bool LiveBattleReadView::setup_drop_clear(const TacticalMode& mode, ObjectId unit, float x, float y) const {
+    return b_->setup_drop_clear(mode, unit, x, y);
+}
+bool LiveBattleReadView::reinforce_point_ok(const TacticalMode& mode, int32_t player, ObjectId galactic_id, float x, float y) const {
+    return b_->reinforce_point_ok(mode, player, galactic_id, x, y);
+}
 
 std::vector<BattleReadView::IconLink> LiveBattleReadView::icon_links() const { return b_->icon_links(); }
 BattleReadView::UnitHudStatus LiveBattleReadView::unit_hud_status(ObjectId id) const { return b_->unit_hud_status(id); }

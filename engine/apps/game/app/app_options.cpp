@@ -129,7 +129,7 @@ objects::ObjectId App::space_weapon(int32_t& icon, float& readiness, int32_t* po
             if (!store.exists(h)) continue;
             ic = std::clamp(data_.types.get_int(store.type(h), "Special_Weapon_Index"), 0, 2);
             pt = special_weapon_pointer_index(data_.types.get_int(store.type(h), "Special_Weapon_Target_Action_Index"));
-            r = rv.special_weapon_readiness(id, tb->frame());
+            r = rv.special_weapon_readiness(id, rv.frame());
         } else if (const float sr = rv.station_weapon_readiness(id); sr >= 0.0f) {
             ic = 2;
             r = sr;

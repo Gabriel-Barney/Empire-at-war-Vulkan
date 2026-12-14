@@ -15,7 +15,7 @@
 #include "alamo/data/values.hpp"
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
-#include "alamo/sim/tactical_battle.hpp"
+#include "tactical_battle_common.hpp"
 #include "alamo/tactical/movement/space_avoid.hpp"
 #include "alamo/tactical/movement/special_locomotors.hpp"
 #include "alamo/tactical/movement/unit_params.hpp"
@@ -26,9 +26,6 @@
 
 namespace alamo::sim {
 
-namespace tc = alamo::tactical::combat;
-namespace ta = alamo::tactical::abilities;
-namespace mv = alamo::tactical::movement;
 namespace tg = alamo::tactical::garrison;
 
 namespace {

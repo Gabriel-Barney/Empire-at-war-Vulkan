@@ -17,7 +17,7 @@ constexpr const char* kStationMarker = "Space Station Position";  // MARKERS.XML
 }
 
 // Fire (0x42a200) -> 0x2ccf30 -> 0x4a5ef0(controller, mode, TSW, dummy, 1) + cinematic mode on (0x49b1a0).
-void App::tsw_shot_begin(const TswCue& c, const sim::TacticalBattle& b, const objects::ObjectStore& st) {
+void App::tsw_shot_begin(const TswCue& c, const sim::BattleReadView& b, const objects::ObjectStore& st) {
     // [port] In_Game_Cinematics false: no shot (the original would hold it at frame 0 until input ends it [L]).
     if (!cine_.enabled || !bview_.active()) return;
     if (c.target == objects::kNoObjectId) return;  // 0x4a5ef0 fails without a dummy: no camera move at all
@@ -61,7 +61,7 @@ void App::tsw_shot_begin(const TswCue& c, const sim::TacticalBattle& b, const ob
 }
 
 // TSW state 9: 0x2cdbb0(controller, dummy, the chosen Death_Explosions type, fixed = 1).
-void App::tsw_shake(const TswCue& c, const sim::TacticalBattle& b) {
+void App::tsw_shake(const TswCue& c, const sim::BattleReadView& b) {
     // §11.1 gate (cinematic_shake): only while the cinematic runs (a battle = land / space mode).
     const objects::TypeIndex ex = tsw_explosion_type(data_.types, c.type, c.pick);
     if (ex == objects::kNone) return;  // no Death_Explosions entry: no explosion, no shake (§11.3)
@@ -121,7 +121,7 @@ void App::cinematic_step() {
     if (screen() == Screen::Battle) glory_death_path();  // #572: every frame, so a clone counts once, as it appears
     if (cine_.cam.active()) battle_cam_step();
     if (!cine_.shot.active()) return;
-    const sim::TacticalBattle* b = battle();
+    const auto b = sim::live_battle_view(battle());
     if (!b || !bview_.active()) {
         cinematic_reset();
         return;
@@ -137,7 +137,7 @@ void App::cinematic_step() {
 // after the frame's Lua ops (lua_presentation) - the hand-over timer on the battle frame, the scripts' lock
 // (Lock_Controls on, cinematic camera or mode on) for the P11 block. No battle: nothing held.
 std::optional<game::StoryOverlay::Link> App::story_link() {
-    const sim::TacticalBattle* b = battle();
+    const auto b = sim::live_battle_view(battle());
     if (!b) return std::nullopt;
     bool locked = false;
 #ifdef ALAMO_SIM_HAVE_STORY
@@ -291,9 +291,9 @@ BattleCamPicks App::battle_cam_picks() {
     };
     // 0x4a4ac0 on the land clash list (clash_list).
     p.clash = [this](uint64_t after, BattleCamShot& out) {
-        const sim::TacticalBattle* b = battle();
+        const auto b = sim::live_battle_view(battle());
         if (!b || bview_.space()) return false;  // space and galactic have no clash list (vf +0x210 = null)
-        const std::vector<ClashEntry> list = clash_list(sim::LiveBattleReadView(*b));
+        const std::vector<ClashEntry> list = clash_list(*b);
         if (list.empty()) return false;
         size_t pick = 0;
         for (size_t i = 0; i < list.size(); ++i)
@@ -314,9 +314,9 @@ BattleCamPicks App::battle_cam_picks() {
     p.interesting = [this](bool first, BattleCamShot& out) { return interesting_object_shot(first, out); };
     // #563 0x49f370: the local player's land bombing run (the sim's presentation query).
     p.bombing_run = [this](BattleCamShot& out) {
-        const sim::TacticalBattle* b = battle();
+        const auto b = sim::live_battle_view(battle());
         if (!b || bview_.space()) return false;  // mode type 1 only
-        sim::TacticalBattle::BombingRunCamera c;
+        sim::presentation::BombingRunCamera c;
         if (!b->bombing_run_camera(local_player(), c)) return false;
         BombingRunView v;
         v.bomber = static_cast<uint32_t>(c.bomber);
@@ -353,8 +353,8 @@ bool App::interesting_object_shot(bool first, BattleCamShot& out) {
         const objects::ObjectHandle h = st.find(id);
         return st.alive(h) && st.has_behavior(h, bt);
     };
-    const auto flying = [b](objects::TypeIndex t) {  // FlyingLocomotorBehaviorClass: the mode's locomotor token
-        return ascii_iequals(b->locomotor_token(static_cast<uint32_t>(t)), "FLYING_LOCOMOTOR");
+    const auto flying = [&rv](objects::TypeIndex t) {  // FlyingLocomotorBehaviorClass: the mode's locomotor token
+        return ascii_iequals(rv.locomotor_token(static_cast<uint32_t>(t)), "FLYING_LOCOMOTOR");
     };
     const objects::EnumConverter& cats = data_.types.enums().get(objects::EnumId::GameObjectCategory);
     const uint64_t wall = static_cast<uint64_t>(cats.lookup("Wall").value_or(0x800000));
@@ -478,7 +478,7 @@ GloryLoader App::glory_loader() const {
 // gates, the cursor re-baseline and +0x34a are not modelled; the first glory shot of a battle is not gated (+0x3a0's
 // start value is not traced [M]).
 void App::glory_death_path() {
-    const sim::TacticalBattle* b = battle();
+    const auto b = sim::live_battle_view(battle());
     if (!b || !bview_.active()) return;
     for (const render::SnapshotObject& o : bview_.frame().objects) {
         if ((o.flags & render::kSnapDeathClone) == 0 || !cine_.glory_seen.insert(o.id).second) continue;
@@ -533,7 +533,7 @@ void App::battle_cam_sync() {
     cine_.cam_on = on;
     if (on && cine_.cam.serial() != cine_.cam_serial) {
         cine_.cam_serial = cine_.cam.serial();
-        const sim::TacticalBattle* b = battle();
+        const auto b = sim::live_battle_view(battle());
         cine_.cam_start = b ? b->frame() : 0;
         cine_.cam_clock = 0;
         cine_.clearance_z = 0.0f;
@@ -640,13 +640,13 @@ void App::battle_cam_input(ui::InputFrame& raw) {
 }
 
 void App::battle_cam_step() {
-    const sim::TacticalBattle* b = battle();
+    const auto b = sim::live_battle_view(battle());
     if (!b || !bview_.active()) {
         cinematic_reset();
         return;
     }
     if (const uint64_t clash = cine_.cam.shot().clash; clash != 0) {  // 0x2cbc40: the framed clash ended
-        const std::vector<ClashEntry> list = clash_list(sim::LiveBattleReadView(*b));
+        const std::vector<ClashEntry> list = clash_list(*b);
         if (std::none_of(list.begin(), list.end(), [clash](const ClashEntry& e) { return e.key == clash; }))
             cine_.cam.clash_ended(battle_cam_picks());
     }

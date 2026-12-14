@@ -5,7 +5,7 @@
 
 #include "alamo/core/ascii.hpp"
 #include "alamo/sim/battle_read_view.hpp"
-#include "alamo/sim/tactical_battle.hpp"
+#include "alamo/sim/battle_records.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
 #ifdef ALAMO_GAME_HAVE_AUDIO
 #include "alamo/audio/audio_system.hpp"
@@ -534,11 +534,11 @@ void GameAudioHost::object_events(const sim::TacticalBattle& battle, const objec
     // reinforcement held in hyperspace (LINK_TACTICAL Param9 = 2) is logged only after the script's Resume_Hyperspace_In
     // clears the hold (TacticalBattle::arrival_held; L1_S4_REMAINING §3.4, 0x543570):
     // binding-consumer: Resume_Hyperspace_In (legacy docs/re/MCX6_T05_CINEMATIC_BINDINGS.md §6)
-    const std::span<const sim::TacticalBattle::HyperspaceSfx> log = battle.records().hyperspace_sfx();
+    const std::span<const sim::BattleRecords::HyperspaceSfx> log = rv.tick_records()->hyperspace_sfx();
     if (log.size() < hyperspace_seen_) hyperspace_seen_ = 0;
     for (; hyperspace_seen_ < log.size(); ++hyperspace_seen_) {
-        const sim::TacticalBattle::HyperspaceSfx& r = log[hyperspace_seen_];
-        if (r.kind == sim::TacticalBattle::HyperspaceSfx::Kind::Arrive) {
+        const sim::BattleRecords::HyperspaceSfx& r = log[hyperspace_seen_];
+        if (r.kind == sim::BattleRecords::HyperspaceSfx::Kind::Arrive) {
             const std::string_view fac = r.owner >= 0 && static_cast<size_t>(r.owner) < player_factions.size()
                                              ? std::string_view(player_factions[static_cast<size_t>(r.owner)]) : std::string_view();
             hyperspace_arrival(static_cast<uint64_t>(r.id), fac, r.position);

@@ -376,11 +376,12 @@ void App::build_tactical_hud() {
         const std::u16string* s = l.key.empty() ? nullptr : ui_.text.find(l.key);
         hf.planet_name = s ? ui::utf16_to_utf32(*s) : ui::utf8_to_utf32(l.fallback);
     } else if (const galactic::GalacticSim* g = galaxy())
-        if (const sim::TacticalBattle* b = session_->battle(); b && b->request().info.planet < g->planets().size()) {
-            const uint32_t pt = display_planet_type(*g, b->request().info.planet);
-            hf.planet_name = pt != g->planets()[b->request().info.planet].type && pt < data_.types.size()
+        if (const auto b = sim::live_battle_view(session_->battle()); b && b->battle_request()->info.planet < g->planets().size()) {
+            const auto planet = b->battle_request()->info.planet;
+            const uint32_t pt = display_planet_type(*g, planet);
+            hf.planet_name = pt != g->planets()[planet].type && pt < data_.types.size()
                                  ? type_label(data_, ui_.text, static_cast<objects::TypeIndex>(pt))
-                                 : planet_label(data_, ui_.text, *g, b->request().info.planet);
+                                 : planet_label(data_, ui_.text, *g, planet);
         }
     // ui pass 2: the mission objectives box - the story's objectives, else the skirmish win condition: ui3 t07 the retail
     // TEXT_TACTICAL_PRIMARY_SPACE_ATTACK / _LAND_ATTACK (the HUD numbers the lines itself).
@@ -467,15 +468,9 @@ void App::build_tactical_hud() {
         // [port: Gabriel 2026-12-04] #157: an object's galactic unit (its battle participant's) name, the player's own
         // (pending renames included). A company's members share its name.
         if (const sim::TacticalBattle* nb = battle(); nb && galaxy())
-            v.unit_name = [this, nb, g = galaxy()](uint32_t id) -> std::u32string {
-                const std::span<const sim::TacticalBattle::Unit> us = nb->units();
-                const auto it = std::lower_bound(us.begin(), us.end(), static_cast<objects::ObjectId>(id),
-                                                 [](const sim::TacticalBattle::Unit& u, objects::ObjectId k) { return u.id < k; });
-                if (it == us.end() || it->id != static_cast<objects::ObjectId>(id) || it->participant >= nb->participants().size())
-                    return {};
-                const sim::TacticalBattle::Participant& part = nb->participants()[it->participant];
-                if (part.built || part.map || part.galactic_id == objects::kNoObjectId) return {};  // no galactic unit
-                const objects::ObjectId gid = part.galactic_id;
+            v.unit_name = [this, view = sim::LiveBattleReadView(*nb), g = galaxy()](uint32_t id) -> std::u32string {
+                const auto gid = view.galactic_unit(static_cast<objects::ObjectId>(id));
+                if (gid == objects::kNoObjectId) return {};
                 const objects::ObjectHandle h = g->store().find(gid);
                 return g->store().alive(h) ? ui::utf8_to_utf32(displayed_object_name(*g, h)) : std::u32string();
             };

@@ -1,5 +1,6 @@
 // A1 stage 2 (owner: A1 agent): CampaignBattles' tactical AI hookup (campaign_battles.hpp, battle_ai.hpp).
 #include "alamo/sim/campaign_battles.hpp"
+#include "alamo/sim/battle_read_view.hpp"
 
 #include "alamo/core/profile.hpp"
 #include "alamo/jobs/job_system.hpp"  // #109: the plan prebuild's background jobs
@@ -32,7 +33,7 @@ void CampaignBattles::ai_begin(SimHost& host, GameMode& mode) {
     ai_ = std::make_unique<BattleAi>(*battle_, static_cast<TacticalMode&>(mode), host, *opt_.tactical_ai);
     std::vector<std::string> diag;
     if (!ai_->start(&diag, ahead.get())) {
-        log_.push_back("tactical AI: no AI participant in " + battle_->request().map);
+        log_.push_back("tactical AI: no AI participant in " + LiveBattleReadView(*battle_).battle_request()->map);
         ai_.reset();
     }
     for (std::string& d : diag) log_.push_back("tactical AI: " + d);
@@ -51,7 +52,7 @@ void CampaignBattles::ai_update() {
 void CampaignBattles::ai_end() {
     if (!ai_) return;
     ai_->end();
-    ai_log_.push_back(battle_ ? battle_->request().map + ": " + ai_->summary() : ai_->summary());
+    ai_log_.push_back(battle_ ? LiveBattleReadView(*battle_).battle_request()->map + ": " + ai_->summary() : ai_->summary());
     for (const std::string& e : ai_->world().lua_errors()) ai_log_.push_back("  lua: " + e);
     for (const ai::tactical::TacticalAiDecision& d : ai_->world().decision_log())
         ai_log_.push_back("  " + std::to_string(d.frame) + " p" + std::to_string(d.player) + " " + d.text);

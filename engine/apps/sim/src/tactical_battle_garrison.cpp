@@ -18,7 +18,7 @@
 //   * an owner change of a non-combat object (capture point / placed host) = ObjectStore::set_owner + TreeSet::set_owner;
 //     battle units go through change_owner();
 //   * a host without a garrison behaviour that dies kills its occupants (CombatSystem::kill_unit, no killer credit).
-#include "alamo/sim/tactical_battle.hpp"
+#include "tactical_battle_common.hpp"
 #include "alamo/core/frames.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"  // #128
@@ -39,12 +39,7 @@
 
 namespace alamo::sim {
 
-namespace cmd = alamo::commands;
-
-
 namespace tg = alamo::tactical::garrison;
-namespace tc = alamo::tactical::combat;
-namespace mv = alamo::tactical::movement;
 
 namespace {
 constexpr int32_t kS4RangeCategory = 0x53344752;  // own stacking category ("S4GR")

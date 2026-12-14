@@ -9,7 +9,7 @@
 #include "alamo/core/frames.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/l1_loaders.hpp"
-#include "alamo/sim/tactical_battle.hpp"
+#include "tactical_battle_common.hpp"
 
 namespace alamo::sim {
 

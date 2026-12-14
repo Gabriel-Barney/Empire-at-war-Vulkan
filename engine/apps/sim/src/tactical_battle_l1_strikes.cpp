@@ -16,12 +16,10 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/type_fields.hpp"
 #include "alamo/sim/l1_loaders.hpp"
-#include "alamo/sim/tactical_battle.hpp"
+#include "tactical_battle_common.hpp"
 #include "alamo/tactical/services/stream_rng.hpp"  // #128 Weapons stream
 
 namespace alamo::sim {
-
-namespace tc = alamo::tactical::combat;
 
 namespace {
 
@@ -55,8 +53,8 @@ constexpr float kBomberAltitude = 150.0f;  // [port] flight height over the grou
 
 // ---- data ----
 
-TacticalBattle::L1Constants load_l1_constants(const data::GameConstants& gc) {
-    TacticalBattle::L1Constants k;
+BattleL1::L1Constants load_l1_constants(const data::GameConstants& gc) {
+    BattleL1::L1Constants k;
     k.asteroid_field_damage = gc.get_float("Asteroid_Field_Damage", k.asteroid_field_damage);
     k.asteroid_field_damage_rate = gc.get_float("Asteroid_Field_Damage_Rate", k.asteroid_field_damage_rate);
     k.max_bombing_run_interval = gc.get_float("Max_Bombing_Run_Interval_Seconds", k.max_bombing_run_interval);
@@ -112,12 +110,12 @@ TacticalBattle::L1Constants load_l1_constants(const data::GameConstants& gc) {
     return k;
 }
 
-std::vector<TacticalBattle::L1Faction> load_l1_factions(const galactic::GalacticRules& rules) {
-    std::vector<TacticalBattle::L1Faction> out(rules.factions.size());
+std::vector<BattleL1::L1Faction> load_l1_factions(const galactic::GalacticRules& rules) {
+    std::vector<BattleL1::L1Faction> out(rules.factions.size());
     for (const galactic::FactionRules& n : rules.factions) {  // every definition, list order
         const uint32_t fi = rules.find_faction(n.name);
         if (fi >= out.size()) continue;
-        TacticalBattle::L1Faction& f = out[fi];
+        BattleL1::L1Faction& f = out[fi];
         f.playable = n.is_playable;
         f.skirmish_land_bomber = std::string(n.xml_text("Skirmish_Land_Bomber"));
         if (const std::string v = n.xml_list("Bombardment_Required_Orbital_Ships"); !v.empty()) f.bombard_ships = split_names(v);

@@ -2,6 +2,7 @@
 
 #include <optional>
 
+#include "alamo/sim/battle_visuals_state.hpp"
 #include "alamo/sim/campaign_battles.hpp"
 
 namespace alamo::sim {
@@ -24,14 +25,14 @@ struct BattleStartInputs {
     static ModeKind mode_for(const galactic::BattleRequest& request);
     ModeKind kind() const { return mode_for(request); }
     std::unique_ptr<TacticalBattle> create(const ParallelFor& pf) const;
-    void services(TacticalBattle& battle, const CampaignBattleOptions& options, TacticalBattle::BackgroundStart background) const;
+    void services(TacticalBattle& battle, const CampaignBattleOptions& options, BattleVisuals::BackgroundStart background) const;
     void bind_galaxy(TacticalBattle& battle);
 };
 
 // The conflict info is consumed before pop releases the owning battle.
 struct BattleOutcome {
     galactic::BattleResult result;
-    std::vector<TacticalBattle::RemovalRecord> losses;
+    std::vector<BattleHostState::RemovalRecord> losses;
     const galactic::ConflictInfo& conflict;
     uint32_t frames;
     std::vector<int64_t> bounty;
@@ -47,7 +48,7 @@ struct BattleEndActions {
 };
 
 struct BattleWriteback {
-    std::vector<TacticalBattle::RemovalRecord>& losses;
+    std::vector<BattleHostState::RemovalRecord>& losses;
     CampaignBattles::LastBattleEnd& end;
     bool& fog_active;
     bool& fog_render;

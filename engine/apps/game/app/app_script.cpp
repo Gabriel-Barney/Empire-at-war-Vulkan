@@ -2,7 +2,7 @@
 // (app_script_saveload.cpp) are declared in app_script.hpp.
 #include "app_script.hpp"
 #include "game_app.hpp"  // the types the steps use (Options, the UI and game headers); App itself is private
-
+#include "alamo/sim/battle_stats.hpp"
 
 namespace alamo_game_app {
 
@@ -417,9 +417,9 @@ void add_fleet_group_steps(std::vector<ScriptStep>& s, const std::string& prefix
                           100};
     };
     const auto own_group = [](AppProbe& a) -> const sim::FleetGroup* {
-        const sim::TacticalBattle* b = a.battle();
+        const auto b = sim::live_battle_view(a.battle());
         if (!b) return nullptr;
-        for (const sim::FleetGroup& g : sim::LiveBattleReadView(*b).fleet_groups())
+        for (const sim::FleetGroup& g : b->fleet_groups())
             if (static_cast<int32_t>(g.owner) == a.local_player()) return &g;
         return nullptr;
     };
@@ -670,7 +670,7 @@ ScriptStep step_encyclopedia(std::string name) {
                             const float r = pt->sphere ? pt->sphere(*target_id, c) : 0.0f;
                             std::printf("script:   aimed object %u: precise %d (t %.1f), override sphere %.1f, skipped %d\n",
                                         *target_id, static_cast<int>(po), t, r, pt->skip && pt->skip(*target_id) ? 1 : 0);
-                            if (const sim::TacticalBattle* b = a.session() ? a.session()->battle() : nullptr) {
+                            if (const auto b = sim::live_battle_view(a.session() ? a.session()->battle() : nullptr)) {
                                 const objects::ObjectId box = b->contained_by(static_cast<objects::ObjectId>(*target_id));
                                 std::string box_type = "-";
                                 for (const ui::HudUnit& u : a.hud_units())
@@ -1431,7 +1431,7 @@ ScriptStep step_reinforce() {
     };
     auto st = std::make_shared<State>();
     return {"reinforcement drop", [st](AppProbe& a, ui::InputFrame& f) {
-                const sim::TacticalBattle* b = a.session() ? a.session()->battle() : nullptr;
+                const auto b = sim::live_battle_view(a.session() ? a.session()->battle() : nullptr);
                 if (!b || a.screen() != Screen::Battle || !a.battle_view().active()) {
                     if (st->n > 0) a.control().notes.push_back("reinforcement: the battle ended before a drop deployed");
                     return st->n > 0;
@@ -2106,7 +2106,7 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
         auto tick0 = std::make_shared<uint64_t>(0);
         s.push_back(step_wait("attract demo drawn under the menu", [tick0](AppProbe& a) {
             if (!a.demo_session()) return true;  // failed above
-            const sim::TacticalBattle* b = a.session()->battle();
+            const auto b = sim::live_battle_view(a.session()->battle());
             const bool drawn = a.screen() == Screen::Menu && a.battle_view().active() && b && a.draw_stats().draws > 0 &&
                                a.ui().gui.find("IDD_MAIN_MENU_DIALOG") && a.ui().tactical_hud.stats().quads == 0;
             if (drawn) {
@@ -2125,13 +2125,13 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
             };
             auto st = std::make_shared<Orient>();
             s.push_back(step_wait("attract hull heading vs travel", [st](AppProbe& a) {
-                const sim::TacticalBattle* b = a.demo_session() ? a.session()->battle() : nullptr;
+                const auto b = sim::live_battle_view(a.demo_session() ? a.session()->battle() : nullptr);
                 if (!b) return true;  // the demo did not start (noted above)
                 const std::vector<render::SnapshotObject>& objs = a.battle_view().frame().objects;
                 if (st->pos.empty()) {
                     st->t0 = b->frame();
                     for (const render::SnapshotObject& o : objs)
-                        if (o.owner >= 0 && sim::LiveBattleReadView(*b).has_combat_unit(o.id)) st->pos[o.id] = {o.position.x, o.position.y};
+                        if (o.owner >= 0 && b->has_combat_unit(o.id)) st->pos[o.id] = {o.position.x, o.position.y};
                     return false;
                 }
                 if (b->frame() < st->t0 + 114) return false;
@@ -2184,7 +2184,7 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
             auto shot_tick = std::make_shared<uint64_t>(0);
             for (int k = 0; k < 4; ++k) {
                 s.push_back(step_wait("attract camera cut", [shot_tick, k](AppProbe& a) {
-                    const sim::TacticalBattle* b = a.demo_session() ? a.session()->battle() : nullptr;
+                    const auto b = sim::live_battle_view(a.demo_session() ? a.session()->battle() : nullptr);
                     if (!b) return true;
                     if (k == 0) a.reset_demo_stats();
                     if (k == 0 || b->frame() >= *shot_tick + 45) {
@@ -2195,7 +2195,7 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
                     return false;
                 }, 1200));
                 s.push_back(step_wait("attract camera shot runs", [shot_tick](AppProbe& a) {
-                    const sim::TacticalBattle* b = a.demo_session() ? a.session()->battle() : nullptr;
+                    const auto b = sim::live_battle_view(a.demo_session() ? a.session()->battle() : nullptr);
                     return !b || b->frame() >= *shot_tick + 44;
                 }, 1200));
                 s.push_back(step_shot("game_attract_cam_" + std::to_string(k) + ".png"));
@@ -2207,10 +2207,10 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
                             a.demo_side_view() ? "side view" : "first stand-in", st.frames, st.target_nose_on, st.longest_run, st.hulls_nose_on, st.hulls);
                 // a demo map without combat units (Thrawn's Revenge's End_Demo_Attract_* place only props) has
                 // nothing to follow: noted, not a failure. Vanilla demos always follow a hull (frames > 0).
-                const sim::TacticalBattle* b = a.session()->battle();
+                const auto b = sim::live_battle_view(a.session()->battle());
                 bool any_unit = false;
                 for (const render::SnapshotObject& o : a.battle_view().frame().objects)
-                    if (b && o.owner >= 0 && sim::LiveBattleReadView(*b).has_combat_unit(o.id)) any_unit = true;
+                    if (b && o.owner >= 0 && b->has_combat_unit(o.id)) any_unit = true;
                 if (st.frames == 0 && !any_unit) {
                     a.control().notes.push_back("attract demo: no combat unit on the demo map, camera check skipped");
                 } else if (st.frames == 0 || st.target_nose_on * 4 > st.frames) {
@@ -2221,12 +2221,12 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
             }));
         }
         s.push_back(step_wait("attract demo ticks under the menu", [tick0](AppProbe& a) {
-            const sim::TacticalBattle* b = a.demo_session() ? a.session()->battle() : nullptr;
+            const auto b = sim::live_battle_view(a.demo_session() ? a.session()->battle() : nullptr);
             return !b || b->frame() >= *tick0 + 30;
         }, 600));
         s.push_back(step_click_control("IDD_MAIN_MENU_DIALOG", "IDC_MAIN_MENU_SINGLE_PLAYER_GAMES"));
         s.push_back(step_wait("attract demo runs under the single-player dialog", [tick0](AppProbe& a) {
-            const sim::TacticalBattle* b = a.demo_session() ? a.session()->battle() : nullptr;
+            const auto b = sim::live_battle_view(a.demo_session() ? a.session()->battle() : nullptr);
             if (!b) {
                 a.control().notes.push_back("attract demo stopped by the menu input");
                 a.control().smoke_ok = false;
@@ -2251,7 +2251,7 @@ std::vector<ScriptStep> script::make_script(const Options& opt, AppProbe& probe)
             // golden run is unchanged.
             for (const uint32_t at : {10u, 31u, 36u, 42u, 60u, 100u, 160u}) {
                 s.push_back(step_wait("arrival frame " + std::to_string(at), [at](AppProbe& a) {
-                    const sim::TacticalBattle* b = a.session() ? a.session()->battle() : nullptr;
+                    const auto b = sim::live_battle_view(a.session() ? a.session()->battle() : nullptr);
                     return !b || b->frame() >= at;
                 }, 2000));
                 s.push_back(step_shot(prefix + "_arrival_" + std::to_string(at) + ".png"));

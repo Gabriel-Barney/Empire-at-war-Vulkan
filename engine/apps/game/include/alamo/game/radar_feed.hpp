@@ -39,7 +39,6 @@
 
 #include "alamo/objects/game_object_types_fwd.hpp"
 #include "alamo/objects/object_store.hpp"
-#include "alamo/sim/tactical_battle.hpp"
 #include "alamo/tactical/abilities/space_fields.hpp"
 #include "alamo/tactical/movement/passability.hpp"
 #include "alamo/terrain/ted.hpp"
@@ -51,6 +50,11 @@ namespace lua {
 class StoryModel;
 }
 }  // namespace alamo
+
+namespace alamo::sim {
+class TacticalBattle;
+class LiveBattleReadView;
+}
 
 namespace alamo::game {
 
@@ -120,7 +124,7 @@ private:
     std::map<objects::ObjectId, uint32_t> gravity_events_;  // generator -> its Interdict_Activated (obj +0x200; ordered)
     bool gravity_synced_ = false;  // the generators already powered at the battle's start were read
     // This tick's power changes as notes (plus, after reset(), every powered generator; plus the gone generators' offs).
-    std::vector<RadarGravityNote> gravity_notes(const sim::TacticalBattle& battle, const objects::ObjectStore& store);
+    std::vector<RadarGravityNote> gravity_notes(const sim::LiveBattleReadView& rv, const objects::ObjectStore& store);
     uint64_t death_pings_ = 0, transition_pings_ = 0;
 };
 

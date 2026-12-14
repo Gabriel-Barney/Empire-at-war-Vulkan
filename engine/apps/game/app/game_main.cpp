@@ -40,7 +40,7 @@
 #include "alamo/game/save_export.hpp"
 #include "alamo/render/galactic/galactic_snapshot.hpp"
 #include "alamo/sim/l1_loaders.hpp"  // skirmish_option_defaults
-#include "alamo/sim/tactical_battle.hpp"
+#include "alamo/sim/battle_read_view.hpp"
 
 namespace alamo_game_app {
 
@@ -451,7 +451,7 @@ bool App::init() {
     if (!audio_.init(data_, opt_.audio, opt_.seed ^ 0xA0D10u, &err)) std::fprintf(stderr, "audio: %s (continuing without)\n", err.c_str());
     // #50 t08 gate 9: a positional start's parent object hidden by the running battle's fog (none outside a battle).
     audio_.set_fog_test([this](uint64_t object) {
-        const sim::TacticalBattle* b = session_ ? session_->battle() : nullptr;
+        const auto b = sim::live_battle_view(session_ ? session_->battle() : nullptr);
         return b && b->fog_object_hidden(local_player(), static_cast<objects::ObjectId>(object), false);
     });
     // [port] the newest few thousand events only (GameAudioHost::set_log_limit); ALAMO_AUDIO_LOG=<file> (#49 / #379 playtests by

@@ -13,7 +13,7 @@
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
-#include "alamo/sim/tactical_battle.hpp"
+#include "tactical_battle_common.hpp"
 
 namespace alamo::sim {
 

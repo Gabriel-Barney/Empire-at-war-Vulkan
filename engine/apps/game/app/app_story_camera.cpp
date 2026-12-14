@@ -4,14 +4,14 @@
 namespace alamo_game_app {
 
 uint32_t App::story_frame() const {
-    const sim::TacticalBattle* b = battle();
+    const auto b = sim::live_battle_view(battle());
     return b ? static_cast<uint32_t>(b->frame()) : 0u;
 }
 
 // The mode's game seconds (the SCROLL_CAMERA mover's clock, 0x44a3f0: mode frame / 30): the battle's frames in a battle,
 // else the host's.
 double App::story_game_seconds() const {
-    if (const sim::TacticalBattle* b = battle()) return static_cast<double>(b->frame()) / ScriptCamera::kFps;
+    if (const auto b = sim::live_battle_view(battle())) return static_cast<double>(b->frame()) / ScriptCamera::kFps;
     return session_ ? static_cast<double>(session_->host().frame()) / ScriptCamera::kFps : 0.0;
 }
 

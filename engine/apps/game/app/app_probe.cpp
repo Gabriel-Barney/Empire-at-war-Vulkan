@@ -37,7 +37,7 @@ std::vector<ProbeUnit> App::battle_units() const {
 
 const sim::BattleStats* App::battle_stats() const {
     const sim::TacticalBattle* b = battle();
-    return b ? &b->stats() : nullptr;
+    return b ? &sim::LiveBattleReadView(*b).stats() : nullptr;
 }
 
 void App::menu_action(const ui::MenuAction& action) { handle_menu_actions({action}); }
