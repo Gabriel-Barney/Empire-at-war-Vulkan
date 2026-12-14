@@ -879,8 +879,23 @@ static void test_spawn_and_state(const Db& db) {
         s.bridge.take_damage = nullptr;
     }
     CHECK(contains(run_stop(vm, "t1.Take_Damage('a')"), "Take_Damage -- invalid type for parameter 1.  Expected number."));
+    int invulnerability_changes = 0;
+    s.bridge.invulnerable_changed = [&](objects::ObjectHandle, bool) { ++invulnerability_changes; };
+    for (const std::string method : {"Make_Invulnerable", "Set_Cannot_Be_Killed", "Prevent_All_Fire", "Prevent_Opportunity_Fire",
+                                     "Suspend_Locomotor", "Set_In_Limbo", "Set_Check_Contested_Space", "Disable_Capture"}) {
+        const std::string message = "SCRIPT ERROR: GameObjectWrapper::" + method +
+                                    " -- invalid number of parameters. Expected 1, got 2.";
+        CHECK(run_stop(vm, "t1." + method + "(true, 5)") == message + "\n");
+    }
+    CHECK(invulnerability_changes == 0);
     CHECK(contains(run_stop(vm, "t1.Make_Invulnerable(1)"), "Make_Invulnerable -- invalid type for parameter 1. Expected boolean."));
     CHECK(contains(run_stop(vm, "t1.Make_Invulnerable()"), "Make_Invulnerable -- invalid number of parameters. Expected 1, got 0."));
+    CHECK(invulnerability_changes == 0);
+    CHECK(run(vm, "t1.Make_Invulnerable(false)") == "" && invulnerability_changes == 1);
+    s.bridge.invulnerable_changed = nullptr;
+    // Free-store queries check only a minimum count. Exercise the extra arguments with live objects.
+    set_free_store_global(vm, 1, true);
+    CHECK(run_stop(vm, "FreeStore.Is_Unit_In_Transit(t1, 2) FreeStore.Is_Unit_Safe(t1, 2) FreeStore.Move_Object(t1, t2, 3)") == "");
     // Script flags land in the bridge state.
     // (A suspended locomotor is not part of the movement lock, A1_READINGS §28.9; Can_Move is false for either.)
     CHECK(run(vm, "t1.Hide(true) t1.Set_Selectable(false) t1.Prevent_AI_Usage(true) t1.Prevent_All_Fire(true) "

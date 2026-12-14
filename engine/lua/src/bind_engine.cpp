@@ -219,6 +219,8 @@ int m_thread_kill_all(Call& c) {
 }
 
 int m_thread_is_active(Call& c) {
+    if (c.nargs != 1)
+        return c.script_error_stop("LuaCreateThread::Is_Thread_Active -- invalid number of parameters. Expected 1, got %d.", c.nargs);
     const auto it = c.vm->threads.find(thread_arg(c));
     return push_bool(c, it != c.vm->threads.end() && !it->second.killed);
 }

@@ -419,6 +419,8 @@ static void test_threads() {
     {  // a script error (the stop flag), so in a VM of its own to keep this one's threads
         LuaVm v2(LuaHost{});
         CHECK(stopped(v2, "Create_Thread('NoSuchFunction')", "LuaCreateThread"));
+        CHECK(stopped(v2, "Thread.Is_Thread_Active(0, 1)",
+                      "LuaCreateThread::Is_Thread_Active -- invalid number of parameters. Expected 1, got 2."));
     }
     vm.service_threads();
     CHECK(gstr(vm, "trace") == "A1(0) B1(1) ");
