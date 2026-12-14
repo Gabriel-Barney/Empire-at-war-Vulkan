@@ -16,14 +16,7 @@ lines engine/shaderxlat/src/translate.cpp 1701
 lines engine/tactical/abilities/src/ability_behaviors.cpp 1661
 lines engine/tactical/abilities/src/ability_classes.cpp 2300
 lines engine/tactical/abilities/src/ability_system.cpp 2694
-lines engine/tactical/combat/include/alamo/tactical/combat/combat_system.hpp 2507
-lines engine/tactical/combat/src/combat_system.cpp 2933
-lines engine/tactical/combat/src/combat_system_part2.cpp 2619
-lines engine/tactical/movement/include/alamo/tactical/movement/movement_system.hpp 2014
-lines engine/tactical/movement/src/movement_system.cpp 2621
-lines engine/tactical/movement/src/movement_system_part2.cpp 2820
-lines engine/tactical/movement/src/movement_system_part3.cpp 2484
-lines engine/tactical/movement/src/space_path.cpp 2030
+lines engine/tactical/movement/include/alamo/tactical/movement/movement_system.hpp 1836
 lines engine/ui/src/galactic_hud.cpp 2382
 lines engine/ui/src/gui_dialog.cpp 2065
 lines engine/ui/src/tactical_hud.cpp 2150

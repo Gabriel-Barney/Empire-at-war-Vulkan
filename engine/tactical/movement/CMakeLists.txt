@@ -21,8 +21,16 @@ add_library(alamo_tactical_movement STATIC
   src/formation.cpp
   src/unit_params.cpp
   src/movement_system.cpp
-  src/movement_system_part2.cpp  # split by position, shared code in movement_system_internal.hpp
-  src/movement_system_part3.cpp
+  src/movement_system_orders.cpp
+  src/movement_system_land.cpp
+  src/movement_system_collisions.cpp
+  src/movement_system_obstacles.cpp
+  src/movement_system_passing.cpp
+  src/movement_system_space.cpp
+  src/movement_system_turns.cpp
+  src/movement_system_fighters.cpp
+  src/movement_system_hash.cpp
+  src/space_occupancy.cpp
   src/hyperspace.cpp  # L1 systems
   src/corridor.cpp            # REMAINING_GAPS 4.1
   src/special_locomotors.cpp  # REMAINING_GAPS 4.3-4.7 (pure rules)
