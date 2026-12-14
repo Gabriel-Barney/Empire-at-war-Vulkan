@@ -706,8 +706,12 @@ the by-position parts are replaced by topic files as their topics move (#1690, #
 definitions only: no function body changes in the moving commits, and behaviour, goldens and CRCs do not change. For
 a class's state, the topic's members move with its code into a value the class owns ("Maintainability roadmap:
 exception to the current focus"). Why the change: the parts kept every file under a size limit but left one member set
-behind them, so a change to one topic still read and rebuilt all of them. Outside that roadmap's tickets, a file that
-grows too large is still split by position.
+behind them, so a change to one topic still read and rebuilt all of them. The rule for other tickets remained a split by
+position until #1705.
+
+Amended 2026-12-14 (#1705, final step of #1680). The size check in `landing` now rejects numbered `_partN`
+sources. Split by topic using the same rules for helpers and definition moves above. See
+[Size and coupling budgets](DEVELOPMENT.md#size-and-coupling-budgets) for the fixed limits.
 
 ## alamo_game runs at above-normal process priority
 

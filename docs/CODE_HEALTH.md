@@ -7,6 +7,25 @@ and [the land battle AI fixture](https://github.com/Gabriel-Barney/Empire-at-war
 Both improve the evidence used to investigate parity problems. They can land independently. The remaining
 entries are proposals. The issue tracker owns live status once an item has a ticket.
 
+## Maintainability roadmap
+
+[Issue #1680](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/issues/1680) measured production engine
+C++ at `82cf5ee4`. The same measures at #1705 meet the roadmap targets.
+
+| Measure | Start | #1705 | Limit |
+| --- | ---: | ---: | ---: |
+| Files over 3,000 lines | 8 | 0 | 0 |
+| Files over 1,500 lines | 44 | 9 | 9 |
+| Largest header in lines | 3,857 | 983 | 999 |
+| `TacticalBattle` fields | 240 | 58 | 59 |
+| `App` fields | 306 | 48 | 59 |
+| Direct includers of `tactical_battle.hpp` | 36 | 11 | 11 |
+| Numbered `_partN` sources | 7 | 0 | 0 |
+
+The largest header is `movement_system.hpp` and the largest source is `galactic_hud.cpp` at 2,382 lines.
+The [baseline](../tools/lint/maintainability.txt) gives the reason for each of the nine source exceptions.
+[The check in landing](DEVELOPMENT.md#size-and-coupling-budgets) also keeps lower counts from growing back.
+
 ## Preplanning
 
 The audit covers the engine, UI, headless tools, launcher, tests and build scripts. The workflow change touches

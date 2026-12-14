@@ -92,10 +92,15 @@ time, with every step declared `Behaviour: none` and checked against the stored 
 The tier-3 parts of this run under a narrow exception to the current focus
 (`docs/DECISIONS.md "Testable seams in apps/sim: exception to the current focus"`).
 
-The follow-on is the maintainability roadmap (issue
-[#1680](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/issues/1680), 2026-12-12): state moves to owners inside
-`TacticalBattle` and out of `App`, the by-position part files become topic files, and a ratchet in `landing` stops the
-numbers growing back (`docs/DECISIONS.md "Maintainability roadmap: exception to the current focus"`).
+The [maintainability roadmap](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/issues/1680) moved state
+to owners inside `TacticalBattle` and out of `App`. The class headers keep storage in construction order.
+Topic includes inside a class declare methods and nested types. The save ledger reads the expanded declarations
+and checks that the includes introduce no storage.
+
+At #1705, `TacticalBattle` has 58 fields and 11 direct includers, and `App` has 48 fields and 18 direct
+includers. The largest production engine header has 983 lines. Nine files exceed 1,500 lines, none exceeds
+3,000 and there are no numbered `_partN` sources. The [measurements](CODE_HEALTH.md#maintainability-roadmap)
+and [limits enforced in landing](DEVELOPMENT.md#size-and-coupling-budgets) cover first-party engine C++.
 
 ## Benchmark and live-play modes
 

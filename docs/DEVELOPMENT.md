@@ -158,14 +158,18 @@ Landing a change:
 
 ### Size and coupling budgets
 
-`dev.cmd check` and `landing` run `alamo_core_maintainability_lint` and its self-test. A report such as
-`members App: measured 307, budget 306` means the host gained a field. Move the state to its owner or reduce
-the count in the same change. The other measures count physical lines in first-party engine C++ files over
-1,500 lines and distinct files directly including `game_app.hpp` or `tactical_battle.hpp`. Test, fixture,
-generated and third-party directories are outside the scan. A new file has a 1,500-line
-budget. The class list uses the save ledger's member parser and adds the game host. When registering
-a new ledger class, add its initial measured member count to the baseline for review. A missing class budget
-defaults to zero, so `--update` cannot silently grant one.
+`dev.cmd check` and `landing` run `alamo_core_maintainability_lint` and its self-test. They scan first-party
+engine C++ outside test, fixture, generated and third-party directories. New sources have a 1,500-line budget.
+Up to nine existing sources can exceed it with a reason on each baseline entry and a ceiling of 3,000 lines.
+Headers (including `.inl` files) must stay under 1,000 lines. Use topic names for splits. Numbered `_partN` files
+fail the check even in tests.
+
+New named classes and structs have a 59-field budget. The check uses the save ledger's parser, counts nested
+types separately and tracks larger existing types by file and name. Ledger owners and `App` keep their own
+budgets even below 59. A missing owner budget defaults to zero. Register a new ledger owner with its
+measured count in the baseline for review. For example, `members App: measured 49, budget 48` means the host gained a field.
+Move the state to its owner or reduce the count in the same change. The check also counts distinct files
+directly including `game_app.hpp` or `tactical_battle.hpp`. The latter has a hard limit of 11.
 
 When a count drops, run `python -I tools/lint/check_maintainability.py --update` from the root and commit
 the lower limits in `tools/lint/maintainability.txt`. Files that shrink to 1,500 lines or less leave the list.
