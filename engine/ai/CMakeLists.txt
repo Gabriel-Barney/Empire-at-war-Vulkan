@@ -66,8 +66,21 @@ alamo_label_slow(alamo_ai_tests_tr_seed_roles)
 if(TARGET alamo_lua AND TARGET alamo_lua_vm AND TARGET alamo_galactic_sim)
   add_library(alamo_ai_lua STATIC src/ai_lua_runtime.cpp)
   target_link_libraries(alamo_ai_lua PUBLIC alamo_ai alamo_lua alamo_engine_flags PRIVATE alamo_lua_vm)
-  add_library(alamo_ai_galactic STATIC src/galactic_ai_tokens.cpp src/galactic_ai.cpp src/galactic_pp.cpp src/galactic_build.cpp
-                                       src/galactic_ai_save.cpp)
+  add_library(alamo_ai_galactic STATIC
+    src/galactic_ai_tokens.cpp
+    src/galactic_ai.cpp
+    src/galactic_ai_context.cpp
+    src/galactic_ai_task_forces.cpp
+    src/galactic_ai_markup.cpp
+    src/galactic_ai_player.cpp
+    src/galactic_ai_plans.cpp
+    src/galactic_ai_execution.cpp
+    src/galactic_ai_free_store.cpp
+    src/galactic_ai_paths.cpp
+    src/galactic_ai_data.cpp
+    src/galactic_pp.cpp
+    src/galactic_build.cpp
+    src/galactic_ai_save.cpp)
   target_link_libraries(alamo_ai_galactic PUBLIC alamo_ai_lua alamo_ai alamo_galactic_sim alamo_lua alamo_objects
                                                  alamo_commands alamo_data alamo_engine_flags PRIVATE alamo_lua_vm)
   add_executable(alamo_ai_galactic_tests tests/test_ai_galactic.cpp tests/test_ai_galactic_part1.cpp tests/test_ai_galactic_part2.cpp tests/test_ai_galactic_part3.cpp)
