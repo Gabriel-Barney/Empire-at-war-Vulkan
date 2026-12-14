@@ -244,8 +244,8 @@ struct GalacticSpecialAbility {
     std::string icon;           // icon over the frame ("" = Icon_Alternate_Texture_Name[faction]: the faction symbol)
 };
 struct GalacticProviders {
-    // Zero source uses the current selection. A drag names the unit or fleet instead.
-    std::function<bool(uint32_t source, uint32_t planet)> fleet_destination;
+    // An empty drag uses the current selection. A map button can drag several fleets as one.
+    std::function<bool(std::span<const uint32_t> drag, uint32_t planet)> fleet_destination;
     std::function<void(uint32_t planet, std::vector<GalacticBuildOption>& out)> build_options;
     std::function<void(std::vector<HudQueueEntry>& out)> build_queue;
     // Organiser (legacy docs/re/UI.md §7): every fleet in orbit at the planet that the local player may see (own, allied, or visible and
@@ -890,6 +890,7 @@ private:
         int32_t layers = 0;
         Rgba8 tint{};  // GalacticPlanetStack::owner_color
         std::string icon;
+        GalacticDropTarget target() const { return {GalacticDropTarget::Kind::Slot, fleet, enemy, false, planet, slot}; }
     };
     std::vector<StackHit> stack_hits_;
     struct WeatherHit {
@@ -911,7 +912,6 @@ private:
     std::vector<GalacticOrganiserDrag> slot_sources_;
     Button slot_order_button_ = Button::Right;
     Rgba8 empty_slot_color_{255, 255, 255, 255};  // GalacticHudFrame::empty_slot_color
-    bool slot_drop(const StackHit& sh, std::vector<commands::EventData>* out);  // false: nothing to do
     std::vector<int32_t> fleet_header_;  // q{n}_fleet
     // #75 t06 [port]: retail parks the q{n}_fleet bones below the screen (y -606 .. -815 in both organiser models), so the
     // header is drawn on the pane's tab, right of its "Fleet n" label: the label's right edge and centre line (canvas units),

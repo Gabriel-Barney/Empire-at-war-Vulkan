@@ -669,7 +669,7 @@ void test_anim_hack_drag() {
         gf.show_fleet_slots = true;
         hud.build(gf);
         CHECK(hud.stats().fleet_slots_shown && hud.stats().empty_slots == 1 + 3);
-        gf.providers.fleet_destination = [](uint32_t source, uint32_t planet) { return source == 0 && planet == 100; };
+        gf.providers.fleet_destination = [](std::span<const uint32_t> drag, uint32_t planet) { return drag.empty() && planet == 100; };
         hud.build(gf);
         CHECK(hud.stats().empty_slots == 1);
         gf.providers.fleet_destination = {};
@@ -850,10 +850,15 @@ void test_anim_hack_drag() {
         gf.slot_sources.clear();
         gf.alternate_mouse = false;
         hud.build(gf);
+        gf.providers.fleet_destination = [](std::span<const uint32_t> drag, uint32_t planet) {
+            return planet == 100 || (drag.size() == 3 && drag[0] == 960 && drag[1] == 962 && drag[2] == 963);
+        };
         so = drag_map(slot_px(0, 0), slot_px(1, 1), &valid);  // Zone 1 to another planet's empty slot
         CHECK(valid && so.size() == 4 && so[0] == m962 && so[1] == m963 &&
               so[2] == fleet_management_event(commands::kFleetSlot, 100, 960, kNone, 101, 1) &&
               so[3] == commands::ev::move_object_to_object(960, 101));
+        CHECK(hud.stats().empty_slots == 1);  // the drag ended, no selection can reach the other planet
+        gf.providers.fleet_destination = {};
         so = drag_map(slot_px(0, 0), slot_px(0, 2), &valid);  // onto its own planet's empty slot
         CHECK(valid && so.size() == 3 && so[0] == m962 && so[1] == m963 &&
               so[2] == fleet_management_event(commands::kFleetSlot, 100, 960, kNone, commands::kNoObject, 2));
@@ -1026,7 +1031,14 @@ void test_anim_hack_drag() {
             };
             const int32_t fc = table.find(from);
             const int32_t oc = onto.empty() ? -1 : table.find(onto);
-            const Vec2f p = px(from), q = onto.empty() ? Vec2f{1000.0f, 10.0f} : px(onto);
+            Vec2f q = onto.empty() ? Vec2f{1000.0f, 10.0f} : px(onto);
+            const Vec2f p = px(from);
+            if (onto == "g_planet_fleet") {
+                float x = 0, y = 0;
+                CHECK(project(g.view, planets[0].position, x, y));
+                const Vec2f at = h.canvas().pixel_to_canvas(x, y);
+                q = h.canvas().canvas_to_pixel(at.x, at.y + 47);
+            }
             std::vector<commands::EventData> out;
             RoutedInput r;
             r.world.mouse_x = static_cast<int32_t>(p.x);
@@ -1056,11 +1068,22 @@ void test_anim_hack_drag() {
         };
         using commands::kFleetMerge;
         // The Stackable pad onto fleet 950: with Ctrl both units merge, in stack order; without, the first only.
-        o = run(st, "q1_0001", "q2_0001", true);
-        CHECK(o.size() == 2 && o[0] == fleet_management_event(kFleetMerge, 950, 900, 901) &&
-              o[1] == fleet_management_event(kFleetMerge, 950, 900, 903));
+        const auto both = run(st, "q1_0001", "q2_0001", true);
+        CHECK(both.size() == 2 && both[0] == fleet_management_event(kFleetMerge, 950, 900, 901) &&
+              both[1] == fleet_management_event(kFleetMerge, 950, 900, 903));
         o = run(st, "q1_0001", "q2_0001", false);
         CHECK(o.size() == 1 && o[0] == fleet_management_event(kFleetMerge, 950, 900, 901));
+        // #1610: dropping on the same fleet's map slot must preserve the Ctrl stack too.
+        GalacticPlanetStack destination;
+        destination.slot = 1;
+        destination.fleet = 950;
+        destination.units = 1;
+        planets[0].stacks = {destination};
+        g.show_fleet_slots = true;
+        CHECK(run(st, "q1_0001", "g_planet_fleet", false) == o);
+        CHECK(run(st, "q1_0001", "g_planet_fleet", true) == both);
+        g.show_fleet_slots = false;
+        planets[0].stacks.clear();
         // A pad that is not Stackable moves one unit, Ctrl or not.
         o = run(st, "q1_0002", "q2_0001", true);
         CHECK(o.size() == 1 && o[0] == fleet_management_event(kFleetMerge, 950, 900, 902));
