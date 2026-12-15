@@ -139,6 +139,20 @@ void test_mod(const std::string& foc) {
         // its default, and a tag the base sets once has no range).
         CHECK(r.audit.value_census.size() == 1 && r.audit.value_census[0].tag == "Walker_Acceleration_Magic_Number" &&
               r.audit.value_census[0].kind == "base_unused" && icontains(r.audit.value_census[0].file, "ModObjects.xml"));
+        // the ledger tags the mod's own files set (audit.tags_set, the reader-site family's input): Mod_Corvette's, citing
+        // the mod's file; not Fires_Forward = No, the default.
+        const auto set = [&](const char* tag) {
+            return std::find_if(r.audit.tags_set.begin(), r.audit.tags_set.end(),
+                                [&](const alamo::game::TagSet& t) { return t.cls == "GameObjectType" && t.tag == tag; });
+        };
+        for (const char* tag : {"Tactical_Health", "Build_Cost_Credits", "Walker_Acceleration_Magic_Number", "Ignore_For_Reoptimization"}) {
+            const auto it = set(tag);
+            CHECK(it != r.audit.tags_set.end() && icontains(it->first_file, "ModObjects.xml"));
+        }
+        CHECK(set("Tactical_Health") != r.audit.tags_set.end() && set("Tactical_Health")->uses == 2);  // the base frigate's too
+        CHECK(set("Walker_Acceleration_Magic_Number") != r.audit.tags_set.end() && set("Walker_Acceleration_Magic_Number")->state == "stored");
+        CHECK(set("Fires_Forward") == r.audit.tags_set.end());
+        CHECK(contains(js, "\"tags_set\": ["));
         CHECK(contains(js, "\"result\": \"ok\""));
         CHECK(contains(js, "\"errors\": 0"));
         CHECK(contains(js, "\"added\": 5"));

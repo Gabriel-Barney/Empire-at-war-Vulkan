@@ -46,6 +46,14 @@ if(ALAMO_LINT_PYTHON)
   add_test(NAME alamo_objects_tag_ledger_lint_selftest
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/lint/check_tag_ledger.py --selftest)
   set_tests_properties(alamo_objects_tag_ledger_lint alamo_objects_tag_ledger_lint_selftest PROPERTIES TIMEOUT 120)
+  # retail reader sites of the descriptor fields (docs/re/field_reader_sites.tsv, generated from the Ghidra export by
+  # tools/gen_reader_sites.py; docs/MODS.md "Audit"): the rules on a hand-made disassembly, and the committed table
+  # still matching the descriptor rows.
+  add_test(NAME alamo_objects_reader_sites_selftest
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_reader_sites.py --selftest)
+  add_test(NAME alamo_objects_reader_sites_check
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_reader_sites.py --check)
+  set_tests_properties(alamo_objects_reader_sites_selftest alamo_objects_reader_sites_check PROPERTIES TIMEOUT 60)
   # string tag reads in sim code may only go down (tools/lint/tag_reads_baseline.txt; read through type_tags.hpp)
   add_test(NAME alamo_objects_tag_reads_lint COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/lint/check_tag_reads.py)
   add_test(NAME alamo_objects_tag_reads_lint_selftest

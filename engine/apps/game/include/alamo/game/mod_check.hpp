@@ -292,13 +292,23 @@ struct ValueCensusFinding {
     std::string type, file;       // the type that sets mod_value, and its file (game-relative)
     uint32_t line = 0;
 };
+// A ledger row the mod's own files set to a non-default value (docs/MODS.md "Audit", reader sites).
+struct TagSet {
+    std::string cls;         // ledger class
+    std::string tag;         // ledger spelling
+    std::string state;       // ledger state ("consumed", "stored", "retail_unused", ...)
+    uint32_t uses = 0;       // elements setting it (base and mod files)
+    uint32_t entries = 0;    // distinct entries setting it
+    std::string first_file;  // the first mod file setting it
+};
 // The audit families: where the port may differ from retail in meaning, not in what loads. Diagnostics only.
 struct ModAudit {
     bool ran = false;          // a mod is mounted and the audit was not switched off
     size_t files_scanned = 0;  // the mod's own .xml and .lua files (loose and in its MEGs)
-    std::vector<QuirkComment> quirk_comments;  // by file, then line
+    std::vector<QuirkComment> quirk_comments;      // by file, then line
     std::vector<ValueCensusFinding> value_census;  // by class, then tag
-    std::vector<std::string> check_errors;     // an audit family that threw (not errors, not grade.check_errors)
+    std::vector<TagSet> tags_set;                  // by class, then tag (lower case)
+    std::vector<std::string> check_errors;         // an audit family that threw (not errors, not grade.check_errors)
 };
 
 struct ModCheckReport {

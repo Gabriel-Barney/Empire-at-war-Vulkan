@@ -31,6 +31,8 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 CORPUS = os.path.join(ROOT, "tools", "modcorpus", "corpus.json")
+READER_TABLE = os.path.join(ROOT, "docs", "re", "field_reader_sites.tsv")
+OBJECT_TOOLS = os.path.join(ROOT, "engine", "objects", "tools")
 SCHEMA, VERSION = "alamo.mod_audit", 1
 MD_FINDINGS = 40  # per family in audit.md; audit.json holds all
 
@@ -39,7 +41,31 @@ MD_FINDINGS = 40  # per family in audit.md; audit.json holds all
 QUIRK_WEIGHT = {"engine": 5, "workaround": 4, "hardcoded": 4, "failure": 3, "constraint": 2}
 
 
-def quirk_family(report: dict) -> dict:
+class Context:
+    """What the families read besides the load report, loaded on first use: retail's reader table and the port's
+    consumer files per (class, tag lower) (the tag ledger's scan of the engine source). Tests pass their own."""
+
+    def __init__(self, reader_table: str = READER_TABLE, consumers: dict | None = None):
+        self.reader_table_path, self._table, self._consumers = reader_table, None, consumers
+
+    def reader_table(self) -> dict:
+        if self._table is None:
+            sys.path.insert(0, OBJECT_TOOLS)
+            import gen_reader_sites  # noqa: E402
+            with open(self.reader_table_path, encoding="utf-8") as f:
+                self._table = gen_reader_sites.parse_table(f.read())
+        return self._table
+
+    def consumers(self) -> dict:
+        if self._consumers is None:
+            sys.path.insert(0, OBJECT_TOOLS)
+            import gen_tag_ledger  # noqa: E402
+            settled = frozenset(gen_tag_ledger.retail_unused_keys()) | frozenset(gen_tag_ledger.out_of_scope_keys())
+            self._consumers = gen_tag_ledger.find_consumers(gen_tag_ledger.schema_rows(), settled)[0]
+        return self._consumers
+
+
+def quirk_family(report: dict, ctx: Context) -> dict:
     audit = report.get("audit") or {}
     if not audit.get("ran"):
         return {"family": "quirk_comments", "title": "Quirk comments", "measured": False,
@@ -81,7 +107,7 @@ def census_text(v: dict) -> str:
     return f'{where}: {base}{extra} [{v["state"] or "no ledger row"}]'
 
 
-def census_family(report: dict) -> dict:
+def census_family(report: dict, ctx: Context | None = None) -> dict:
     audit = report.get("audit") or {}
     if not audit.get("ran") or "value_census" not in audit:
         return {"family": "value_census", "title": "Value census", "measured": False,
@@ -97,12 +123,61 @@ def census_family(report: dict) -> dict:
             "findings": findings}
 
 
-# One function per family: report -> {family, title, measured, summary, findings [{weight, file, line, kind, text, ...}]}.
-FAMILIES = (quirk_family, census_family)
+READS_MORE = 3   # retail reader functions from which a gap to the port's consumer files is worth a look
+GAPS = ("unread", "stored")
 
 
-def build_audit(report: dict, name: str) -> dict:
-    families = [family(report) for family in FAMILIES]
+def reader_family(report: dict, ctx: Context) -> dict:
+    """The tags the mod sets, against retail's reader table (gen_reader_sites.py) and the port's consumer files."""
+    audit = report.get("audit") or {}
+    family = {"family": "reader_sites", "title": "Retail reader sites", "measured": False, "findings": []}
+    if not audit.get("ran") or "tags_set" not in audit:
+        family["summary"] = "not measured: the report lists no tags the mod sets"
+        return family
+    if not os.path.isfile(ctx.reader_table_path):
+        family["summary"] = f"not measured: no reader table ({os.path.relpath(ctx.reader_table_path, ROOT)})"
+        return family
+    table, consumers = ctx.reader_table(), ctx.consumers()
+    findings, attributable = [], 0
+    for t in audit["tags_set"]:
+        row = table.get((t["class"], t["tag"].lower()))
+        if not row or row["attribution"] != "attributable":
+            continue
+        attributable += 1
+        readers, files = row["readers"], len(consumers.get((t["class"], t["tag"].lower()), ()))
+        name, sites = f'{t["class"]}.{t["tag"]}', ", ".join(row["reader_rvas"][:4]) or "none"
+        base = {"file": t["first_file"], "line": 0, "tag": name, "retail_readers": readers, "port_files": files}
+        if t["state"] == "retail_unused" and row["h"]:
+            findings.append({**base, "weight": 8, "kind": "re_conflict",
+                             "text": f"{name} is settled as retail-unused, yet {row['h']} retail functions read it with high "
+                                     f"confidence ({sites}): check the docs/re answer"})
+        elif t["state"] in CONSUMED and readers >= READS_MORE and readers >= 2 * max(files, 1):
+            findings.append({**base, "weight": 3 + min(readers / max(files, 1), 20) / 4, "kind": "retail_reads_more",
+                             "text": f"{name}: retail reads it in {readers} functions ({sites}), the port in {files} files; "
+                                     f"set {t['uses']} times (base and mod files)"})
+        elif t["state"] in CONSUMED and readers == 0 and row["l"] == 0 and row["addr"] == 0 and row["absence"] == "ok":
+            findings.append({**base, "weight": 2, "kind": "port_reads_unread",
+                             "text": f"{name}: the port reads it ({files} files) but no retail function reads it or takes its "
+                                     f"address outside the parser, constructor and copy: an effect retail may not have"})
+        elif t["state"] in GAPS and readers == 0 and row["l"] == 0 and row["addr"] == 0 and row["absence"] == "ok":
+            findings.append({**base, "weight": 1, "kind": "gap_retail_unread",
+                             "text": f"{name} ({t['state']}, an honour gap) has no retail reader either: a candidate for "
+                                     f"retail-unused once docs/re confirms"})
+    findings.sort(key=lambda f: (-f["weight"], f["tag"]))
+    family.update(measured=True, findings=findings,
+                  summary=f"{len(findings)} of {len(audit['tags_set'])} tags the mod sets differ from retail's readers "
+                          f"({attributable} attributable in the reader table)")
+    return family
+
+
+# One function per family: (report, Context) -> {family, title, measured, summary, findings [{weight, file, line, kind,
+# text, ...}]}; line 0 = the finding names a file, not a line.
+FAMILIES = (quirk_family, census_family, reader_family)
+
+
+def build_audit(report: dict, name: str, ctx: Context | None = None) -> dict:
+    ctx = ctx or Context()
+    families = [family(report, ctx) for family in FAMILIES]
     return {"schema": SCHEMA, "version": VERSION, "name": name, "game": report.get("game", ""), "args": report.get("args", []),
             "mods": [{"key": m.get("key", ""), "name": m.get("name", ""), "version": m.get("version", "")}
                      for m in report.get("mods", [])],
@@ -124,7 +199,8 @@ def markdown(audit: dict) -> str:
             continue
         lines += ["", f'## {f["title"]}', ""]
         for x in f["findings"][:MD_FINDINGS]:
-            lines.append(f'- **{x["kind"]}** `{x["file"]}({x["line"]})`: {x["text"]}')
+            where = f'{x["file"]}({x["line"]})' if x["line"] else x["file"]
+            lines.append(f'- **{x["kind"]}** `{where}`: {x["text"]}')
         if len(f["findings"]) > MD_FINDINGS:
             lines.append(f'- ... {len(f["findings"]) - MD_FINDINGS} more in audit.json')
     return "\n".join(lines) + "\n"
@@ -196,14 +272,19 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
                   {"file": "A.XML", "line": 4, "kind": "constraint", "phrase": "must be", "text": "must be 1"},
                   {"file": "B.LUA", "line": 9, "kind": "engine", "phrase": "engine bug", "text": "engine bug here"},
                   {"file": "C.XML", "line": 2, "kind": "constraint", "phrase": "must not", "text": "must not be 0"}]}}
-    audit = build_audit(report, default_name(report))
+    no_tables = Context(reader_table=os.path.join(ROOT, "no such table.tsv"), consumers={})
+    audit = build_audit(report, default_name(report), no_tables)
     family = audit["families"][0]
     assert audit["schema"] == SCHEMA and audit["name"] == "M_od" and audit["finding_count"] == 3
     assert [(x["file"], x["line"]) for x in family["findings"]] == [("B.LUA", 9), ("A.XML", 4), ("C.XML", 2)], family
     assert "| Quirk comments | 3 |" in markdown(audit) and "**engine** `B.LUA(9)`: engine bug here" in markdown(audit)
-    unmeasured = build_audit({"audit": {"ran": False}}, "base")["families"][0]
-    assert not unmeasured["measured"] and "not measured" in markdown(build_audit({}, "base"))
-    failed = build_audit({"audit": {"ran": True, "check_errors": ["quirk comments: exception: x"]}}, "base")
+    unmeasured = build_audit({"audit": {"ran": False}}, "base", no_tables)["families"]
+    assert not any(f["measured"] for f in unmeasured) and "not measured" in markdown(build_audit({}, "base", no_tables))
+    assert "lists no tags" in audit["families"][2]["summary"] and not audit["families"][2]["measured"]
+    no_table = build_audit({"audit": {"ran": True, "tags_set": []}}, "base", no_tables)["families"][2]
+    assert "no reader table" in no_table["summary"] and not no_table["measured"], no_table
+    selftest_readers()
+    failed = build_audit({"audit": {"ran": True, "check_errors": ["quirk comments: exception: x"]}}, "base", no_tables)
     assert "**Audit checks that failed:** quirk comments: exception: x" in markdown(failed)
     assert setup_name("1125571106") == "Thrawn_s_Revenge" and setup_name("no such setup") is None
     census = census_selftest()
@@ -215,19 +296,47 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
         game = os.path.join(os.path.abspath(fixture), "corruption")  # a relative MODPATH is relative to the game folder
         report = run_mod_check(exe, game, ["MODPATH=" + os.path.join(game, "Mods", "FixtureMod")], out)
         assert report is not None
-        write_audit(build_audit(report, default_name(report)), out)
+        fixture_table = os.path.join(HERE, "testdata", "reader_sites_fixture.tsv")
+        write_audit(build_audit(report, default_name(report), Context(reader_table=fixture_table)), out)
         with open(os.path.join(out, "audit.json"), encoding="utf-8") as f:
-            found = json.load(f)["families"][0]["findings"]
+            families = json.load(f)["families"]
+        found = families[0]["findings"]
         assert [x["kind"] for x in found] == ["workaround", "constraint"], found  # the fixture's two, heaviest first
-        with open(os.path.join(out, "audit.json"), encoding="utf-8") as f:
-            census = json.load(f)["families"][1]["findings"]
+        census = families[1]["findings"]
         assert [(x["tag"], x["kind"]) for x in census] == [("Walker_Acceleration_Magic_Number", "base_unused")], census
+        # the fixture's test table: Tactical_Health read in 40 retail functions (the port's real consumer files are
+        # far fewer), Walker_Acceleration_Magic_Number (stored) in none; Build_Cost_Credits not attributable.
+        readers = {x["tag"]: x["kind"] for x in families[2]["findings"]}
+        assert readers == {"GameObjectType.Tactical_Health": "retail_reads_more",
+                           "GameObjectType.Walker_Acceleration_Magic_Number": "gap_retail_unread"}, families[2]
         with open(os.path.join(out, "audit.md"), encoding="utf-8") as f:
             md = f.read()
         assert "# Mod audit: FixtureMod" in md and "| Quirk comments | 2 |" in md and "## Quirk comments" in md, md
         assert "| Value census | 1 |" in md and "## Value census" in md, md
     print("run_audit selftest: OK")
     return 0
+
+
+def selftest_readers() -> None:
+    """The reader-site rules on a canned report, table and consumer map."""
+    tags = [("Three", "consumed", 3, 1), ("Close", "consumed", 3, 2), ("Unused", "retail_unused", 2, 0),
+            ("Nobody", "consumed", 0, 2), ("Gap", "stored", 0, 0), ("GapRead", "stored", 5, 0), ("Shared", "consumed", 9, 0)]
+    report = {"audit": {"ran": True, "tags_set": [
+        {"class": "C", "tag": t, "state": s, "uses": 1, "entries": 1, "first_file": "X.XML"} for t, s, _, _ in tags]}}
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "table.tsv")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("owner\ttag\toffset\tattribution\treaders\th\tm\tl\twrites\taddr\tabsence\treader_rvas\n")
+            for t, _, readers, _ in tags:
+                attribution = "shared" if t == "Shared" else "attributable"
+                f.write(f"C\t{t}\t0x1000\t{attribution}\t{readers}\t{readers}\t0\t0\t0\t0\tok\t{'0x10H' if readers else ''}\n")
+        ctx = Context(reader_table=path, consumers={("C", t.lower()): {f"f{i}" for i in range(n)} for t, _, _, n in tags})
+        family = reader_family(report, ctx)
+    kinds = {x["tag"]: x["kind"] for x in family["findings"]}
+    assert kinds == {"C.Three": "retail_reads_more", "C.Unused": "re_conflict", "C.Nobody": "port_reads_unread",
+                     "C.Gap": "gap_retail_unread"}, kinds  # Close: 3 < 2 x 2; GapRead: a gap retail reads; Shared: not attributable
+    assert family["findings"][0]["kind"] == "re_conflict" and "6 of 7" not in family["summary"]
+    assert family["summary"].startswith("4 of 7 tags") and "(6 attributable" in family["summary"], family["summary"]
 
 
 def main() -> int:

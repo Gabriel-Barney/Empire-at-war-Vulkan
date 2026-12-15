@@ -232,7 +232,8 @@ std::string format_mod_report(const ModCheckReport& r, bool verbose) {
     }
     if (r.audit.ran) {
         const size_t limit = verbose ? SIZE_MAX : 20;
-        append(s, "== audit (info): %zu quirk comments in %zu mod files\n", r.audit.quirk_comments.size(), r.audit.files_scanned);
+        append(s, "== audit (info): %zu quirk comments in %zu mod files; the mod sets %zu ledger tags\n", r.audit.quirk_comments.size(),
+               r.audit.files_scanned, r.audit.tags_set.size());
         for (size_t i = 0; i < r.audit.quirk_comments.size() && i < limit; ++i) {
             const QuirkComment& q = r.audit.quirk_comments[i];
             append(s, "    %-10s %s(%u): %.160s\n", q.kind.c_str(), q.file.c_str(), q.line, q.text.c_str());

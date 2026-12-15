@@ -44,29 +44,18 @@ bool object_type_owner(std::string_view owner) {
 
 namespace {
 
-struct GapAcc {
-    HonourGap g;
-    std::set<std::string> entries;
-};
-using GapMap = std::map<std::pair<std::string, std::string>, GapAcc>;  // (class, tag lower): sorted, deterministic
-
-void note_gap(GapMap& m, const objects::TagLedgerRow& row, const std::string& entry, const std::string& file, bool in_mod) {
-    GapAcc& a = m[{std::string(row.cls), ascii_lower(row.tag)}];
-    if (a.g.uses++ == 0) {
-        a.g.cls = std::string(row.cls);
-        a.g.tag = std::string(row.tag);
-        a.g.state = objects::to_string(row.state);
-        a.g.first_file = file;
-        a.g.tier = row.tier;
-        a.g.base_uses = row.base_uses;
-        a.g.spec = std::string(row.spec);
+void note_use(TagUses& m, const objects::TagLedgerRow& row, const std::string& entry, const std::string& file, bool in_mod) {
+    TagUse& u = m[{std::string(row.cls), ascii_lower(row.tag)}];
+    if (u.uses++ == 0) {
+        u.row = &row;
+        u.first_file = file;
     }
-    if (in_mod && !a.g.in_mod) a.g.first_file = file;  // a mod's finding cites the mod's file
-    a.g.in_mod = a.g.in_mod || in_mod;
-    a.entries.insert(entry);
+    if (in_mod && !u.in_mod) u.first_file = file;  // a mod's finding cites the mod's file
+    u.in_mod = u.in_mod || in_mod;
+    u.entries.insert(entry);
 }
 
-void honour_gaps_object_types(const GameData& d, GapMap& m) {
+void uses_object_types(const GameData& d, TagUses& m, LedgerFilter keep) {
     const objects::ObjectTypeDatabase& db = d.raw;
     const objects::FieldColumns& f = db.fields();
     const auto& files = db.files();
@@ -82,7 +71,7 @@ void honour_gaps_object_types(const GameData& d, GapMap& m) {
         if (!looked[sr]) {
             looked[sr] = 1;
             const objects::TagLedgerRow* row = objects::find_tag_ledger(rows[sr].owner, rows[sr].tag);
-            ledger[sr] = row && objects::is_honour_gap(row->state) ? row : nullptr;
+            ledger[sr] = row && keep(*row) ? row : nullptr;
         }
         const objects::TagLedgerRow* row = ledger[sr];
         if (!row) continue;
@@ -96,11 +85,11 @@ void honour_gaps_object_types(const GameData& d, GapMap& m) {
         const uint32_t fi = db.types().file[t];
         if (fi >= files.size()) continue;
         if (file_in_mod[fi] < 0) file_in_mod[fi] = static_cast<int8_t>(d.vfs && in_mod_layer(*d.vfs, files[fi].path) ? 1 : 0);
-        note_gap(m, *row, "type#" + std::to_string(t), files[fi].path, file_in_mod[fi] != 0);
+        note_use(m, *row, "type#" + std::to_string(t), files[fi].path, file_in_mod[fi] != 0);
     }
 }
 
-void honour_gaps_databases(const GameData& d, GapMap& m) {
+void uses_databases(const GameData& d, TagUses& m, LedgerFilter keep) {
     std::vector<uint8_t> bytes;
     for (const XmlDatabase& db : xml_databases()) {
         for (const std::string& path : database_files(d, db)) {
@@ -112,8 +101,8 @@ void honour_gaps_databases(const GameData& d, GapMap& m) {
                 for (const std::string_view owner : db.owners) {
                     const objects::TagLedgerRow* row = objects::find_tag_ledger(owner, c.name());
                     if (!row) continue;  // the first owner that lists the tag decides
-                    if (objects::is_honour_gap(row->state) && !default_value(c.text_trimmed(), row->code, {}))
-                        note_gap(m, *row, path + "#" + std::to_string(e.index()), path, in_mod);
+                    if (keep(*row) && !default_value(c.text_trimmed(), row->code, {}))
+                        note_use(m, *row, path + "#" + std::to_string(e.index()), path, in_mod);
                     break;
                 }
             }
@@ -123,19 +112,48 @@ void honour_gaps_databases(const GameData& d, GapMap& m) {
 
 }  // namespace
 
+TagUses tag_uses(const GameData& d, LedgerFilter keep) {
+    TagUses m;
+    uses_object_types(d, m, keep);
+    if (d.files) uses_databases(d, m, keep);
+    return m;
+}
+
 void check_honour_gaps(const GameData& d, ModCheckReport& r) {
-    GapMap m;
-    honour_gaps_object_types(d, m);
-    if (d.files) honour_gaps_databases(d, m);
-    for (auto& [key, a] : m) {
-        a.g.entries = static_cast<uint32_t>(a.entries.size());
-        r.honour_gaps.push_back(std::move(a.g));
+    for (const auto& [key, u] : tag_uses(d, [](const objects::TagLedgerRow& row) { return objects::is_honour_gap(row.state); })) {
+        HonourGap g;
+        g.cls = std::string(u.row->cls);
+        g.tag = std::string(u.row->tag);
+        g.state = objects::to_string(u.row->state);
+        g.uses = u.uses;
+        g.entries = static_cast<uint32_t>(u.entries.size());
+        g.first_file = u.first_file;
+        g.in_mod = u.in_mod;
+        g.tier = u.row->tier;
+        g.base_uses = u.row->base_uses;
+        g.spec = std::string(u.row->spec);
+        r.honour_gaps.push_back(std::move(g));
     }
     std::stable_sort(r.honour_gaps.begin(), r.honour_gaps.end(), [](const HonourGap& a, const HonourGap& b) {
         if (a.uses != b.uses) return a.uses > b.uses;
         if (a.cls != b.cls) return a.cls < b.cls;
         return a.tag < b.tag;
     });
+}
+
+// Every ledger row the mod's own files set (the audit's reader-site family joins them with retail's reader table).
+void list_tags_set(const GameData& d, ModCheckReport& r) {
+    for (const auto& [key, u] : tag_uses(d, [](const objects::TagLedgerRow&) { return true; })) {
+        if (!u.in_mod) continue;
+        TagSet t;
+        t.cls = std::string(u.row->cls);
+        t.tag = std::string(u.row->tag);
+        t.state = objects::to_string(u.row->state);
+        t.uses = u.uses;
+        t.entries = static_cast<uint32_t>(u.entries.size());
+        t.first_file = u.first_file;
+        r.audit.tags_set.push_back(std::move(t));
+    }
 }
 
 }  // namespace alamo::game::mod_check_detail
