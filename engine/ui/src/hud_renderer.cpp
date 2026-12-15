@@ -75,10 +75,11 @@ bool HudRenderer::create_pipelines() {
     const std::vector<uint32_t> vs = rhi::spirv_from_bytes(std::span<const uint8_t>(g_hud_vs, sizeof g_hud_vs));
     const std::vector<uint32_t> ps = rhi::spirv_from_bytes(std::span<const uint8_t>(g_hud_ps, sizeof g_hud_ps));
     const rhi::VertexBinding vb{0, sizeof(HudVertex), false};
-    const rhi::VertexAttribute attrs[3] = {
+    const rhi::VertexAttribute attrs[] = {
         {0, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(HudVertex, x)},
         {1, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(HudVertex, u)},
         {2, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(HudVertex, color)},
+        {3, 0, VK_FORMAT_R32_SFLOAT, offsetof(HudVertex, gradient_scale)},
     };
     const VkFormat colors[1] = {desc_.color_format};
     // One pipeline per HUD-list effect (STRATEGIC_GAPS §7.2): 0 PrimOpaque, 1 PrimAdditive, 2 PrimAlpha, 3 PrimModulate.

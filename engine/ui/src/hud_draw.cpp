@@ -27,7 +27,7 @@ HudVertex corner(const HudQuad& q, float tx, float ty) {  // tx: 0 left .. 1 rig
         v.color = pack_rgba({mix(q.color.r, q.color_bottom.r), mix(q.color.g, q.color_bottom.g), mix(q.color.b, q.color_bottom.b),
                              mix(q.color.a, q.color_bottom.a)});
     }
-    v.page = q.page;
+    v.gradient_scale = q.base_mip_only ? 0.0f : 1.0f;
     return v;
 }
 
@@ -164,7 +164,7 @@ uint64_t HudDrawList::digest() const {
             for (const HudQuad& q : v) {
                 const float f[9] = {q.min.x, q.min.y, q.max.x, q.max.y, q.uv0.x, q.uv0.y, q.uv1.x, q.uv1.y, q.fill};
                 h = fnv1a64(f, sizeof f, h);
-                const uint32_t c = pack_rgba(q.color), pb = q.page;
+                const uint32_t c = pack_rgba(q.color), pb = q.page | (static_cast<uint32_t>(q.base_mip_only) << 16);
                 h = fnv1a64(&c, sizeof c, h);
                 h = fnv1a64(&pb, sizeof pb, h);
                 if (q.gradient) {
@@ -194,8 +194,10 @@ bool atlas_uv(const TextureAtlas& atlas, const AtlasEntry& e, Vec2f& uv0, Vec2f&
 
 namespace {
 bool atlas_quad(HudDrawList& dl, uint32_t layer, HudList list, const TextureAtlas& atlas, std::string_view texture,
-                Vec2f center, Vec2f size, float scale, float fraction, Rgba8 color, Vec2f fallback_size, float fill) {
+                Vec2f center, Vec2f size, float scale, float fraction, Rgba8 color, Vec2f fallback_size, float fill,
+                bool base_mip_only = false) {
     HudQuad q;
+    q.base_mip_only = base_mip_only;
     q.color = color;
     q.fill = fill;
     const AtlasEntry* e = texture.empty() ? nullptr : atlas.find(texture);
@@ -222,6 +224,11 @@ bool atlas_quad(HudDrawList& dl, uint32_t layer, HudList list, const TextureAtla
 bool add_atlas_quad(HudDrawList& dl, uint32_t layer, HudList list, const TextureAtlas& atlas, std::string_view texture,
                     Vec2f center, Vec2f size, float scale, Rgba8 color, Vec2f fallback_size, float fill) {
     return atlas_quad(dl, layer, list, atlas, texture, center, size, scale, 1.0f, color, fallback_size, fill);
+}
+
+bool add_atlas_frame(HudDrawList& dl, uint32_t layer, HudList list, const TextureAtlas& atlas, std::string_view texture,
+                     Vec2f center, Vec2f size, Rgba8 color) {
+    return atlas_quad(dl, layer, list, atlas, texture, center, size, 1.0f, 1.0f, color, {}, 100.0f, true);
 }
 
 bool add_atlas_quad_turned(HudDrawList& dl, uint32_t layer, HudList list, const TextureAtlas& atlas, std::string_view texture,

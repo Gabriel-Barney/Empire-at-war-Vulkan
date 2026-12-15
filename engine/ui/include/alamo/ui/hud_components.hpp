@@ -86,6 +86,7 @@ struct CommandBarComponent {
     // Every tag as written (upper-case tag -> trimmed text), for fields not modelled above.
     std::map<std::string, std::string> raw;
     std::string_view raw_value(std::string_view tag) const;
+    bool selected_additive() const;
 };
 
 class ComponentTable {

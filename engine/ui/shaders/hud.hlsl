@@ -18,12 +18,14 @@ struct VSIn {
     [[vk::location(0)]] float2 pos : POSITION;
     [[vk::location(1)]] float2 uv : TEXCOORD0;
     [[vk::location(2)]] float4 col : COLOR0;
+    [[vk::location(3)]] float gradient_scale : TEXCOORD1;
 };
 
 struct VSOut {
     float4 pos : SV_Position;
     float2 uv : TEXCOORD0;
     float4 col : COLOR0;
+    nointerpolation float gradient_scale : TEXCOORD1;
 };
 
 VSOut VSMain(VSIn i) {
@@ -31,11 +33,13 @@ VSOut VSMain(VSIn i) {
     o.pos = float4(i.pos * PC.xform.xy + PC.xform.zw, 0.0, 1.0);
     o.uv = i.uv;
     o.col = i.col;
+    o.gradient_scale = i.gradient_scale;
     return o;
 }
 
 float4 PSMain(VSOut i) : SV_Target0 {
-    const float4 t = Pages[PC.page].Sample(Smp, i.uv);
+    // A zero gradient keeps thin frames on mip zero without splitting adjacent atlas draws.
+    const float4 t = Pages[PC.page].SampleGrad(Smp, i.uv, ddx(i.uv) * i.gradient_scale, ddy(i.uv) * i.gradient_scale);
     if (PC.mode == 1u) return saturate(t + i.col);  // PrimModulate: the blend multiplies the target by this
     return t * i.col;
 }
