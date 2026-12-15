@@ -194,6 +194,22 @@ struct SteerShip {
 
 void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
     const MovementConstants& k = cfg_.constants;
+    // #1653: SimpleSpace banks against the signed change in heading (0x624c10).
+    // The stopped state 0x16 levels at the full roll rate (0x626420).
+    const auto bank = [](Unit& u, float next_yaw) {
+        const float limit = u.sp.bank_turn_angle;
+        float step = u.sp.roll_rate;
+        if (limit <= 0.0f || step <= 0.0f) return;
+        float& roll = u.sm.lean;
+        float target = 0.0f;
+        if ((u.following || u.turning) && u.lp.turn_rate > 0.0f) {
+            roll = wrap_deg(roll);
+            const float turn = wrap_deg(next_yaw - u.m.yaw);
+            target = -limit * std::clamp(2.0f * turn / u.lp.turn_rate, -1.0f, 1.0f);
+            step *= std::clamp(std::fabs(target - roll) / limit, 0.1f, 1.0f);
+        }
+        roll += std::clamp(target - roll, -step, step);
+    };
     const auto finish_flight = [&](Unit& u) {
         u.following = false;
         u.m.speed = 0.0f;
@@ -511,6 +527,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
         for (size_t i = 0; i < units_.size(); ++i) {
             Unit& u = units_[i];
             if (is_fighter(u) || u.d.no_locomotor) continue;
+            bank(u, pose[i].heading);
             if (u.following) {
                 u.m.next = next_wp[i];
                 u.m.pos = pose[i].pos;
@@ -660,6 +677,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
         for (uint32_t i = b; i < e; ++i) {
             Unit& u = units_[i];
             if (is_fighter(u)) continue;  // FIGHTER_FLYING: serial pass below
+            float heading = u.m.yaw;
             if (u.following) {
                 // S10-int: playback time runs at the speed factor (lag += factor - 1 per frame; 0 at factor 1).
                 // [port] #157: a ship of a tight group plays no further than its group's pace allows.
@@ -667,15 +685,17 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                 u.path_lag += rate - 1.0f;
                 pose[i] = eval_space_path(u.wps, static_cast<float>(frame - u.path_start + 1) + u.path_lag);
                 u.m.pos = pose[i].pos;
-                u.m.yaw = wrap_deg(pose[i].heading);
+                heading = wrap_deg(pose[i].heading);
                 u.m.speed = pose[i].speed * rate;
             } else if (u.turning) {
                 const float t = u.turn_frames > 0
                                     ? std::min(1.0f, static_cast<float>(frame - u.turn_start + 1) / static_cast<float>(u.turn_frames))
                                     : 1.0f;
-                u.m.yaw = wrap_deg(u.turn_from + wrap_deg(u.turn_to - u.turn_from) * t);
+                heading = wrap_deg(u.turn_from + wrap_deg(u.turn_to - u.turn_from) * t);
                 pose[i].done = t >= 1.0f;
             }
+            if (!u.d.no_locomotor) bank(u, heading);
+            u.m.yaw = heading;
         }
     });
     for (size_t i = 0; i < units_.size(); ++i) {

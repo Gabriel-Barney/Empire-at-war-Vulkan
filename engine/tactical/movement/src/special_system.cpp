@@ -712,7 +712,7 @@ float MovementSystem::clearance_query(ObjectId flyer, FlyVec3 from, FlyVec3 to, 
 void MovementSystem::hash_special(StateHasher& h) const {
     uint32_t count = 0;
     const auto listed = [](const Unit& u) {
-        return u.d.locomotor != LocomotorKind::Default || u.threat != kThreatOff || u.on_secondary;
+        return u.d.locomotor != LocomotorKind::Default || u.threat != kThreatOff || u.on_secondary || u.sm.lean != 0.0f;
     };
     for (const Unit& u : units_)
         if (listed(u)) ++count;
