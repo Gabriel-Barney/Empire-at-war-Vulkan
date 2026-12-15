@@ -944,3 +944,16 @@ if(TARGET alamo_headless AND TARGET alamo_game_core)
   endif()
 endif()
 # --- end bm2c t02 ---
+# #1670 vanilla as a mod (docs/MODS.md "Vanilla as a mod"): the base data exported by alamo_mod_check --export-base and
+# mounted as a mod, loose and as a mod MEG, must give the base game's CRC log. The synthetic space skirmish always; with
+# ALAMO_FOC_DATA also FoC's space and land skirmish and galactic campaign (tests/test_suites.txt retail companion). The
+# synthetic run writes the %TEMP% folder of the other synthetic skirmish runs: never at the same time.
+find_program(ALAMO_LINT_PYTHON NAMES python PATHS ${PROJECT_SOURCE_DIR}/toolchain/venv/Scripts NO_DEFAULT_PATH)
+find_program(ALAMO_LINT_PYTHON NAMES python python3)
+if(TARGET alamo_headless AND TARGET alamo_mod_check AND TARGET alamo_ai_tactical_world AND ALAMO_LINT_PYTHON)
+  add_test(NAME alamo_modaudit_vanilla_as_mod
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/modaudit/vanilla_as_mod.py
+                   --headless $<TARGET_FILE:alamo_headless> --mod-check $<TARGET_FILE:alamo_mod_check>
+                   --out ${CMAKE_CURRENT_BINARY_DIR}/vanilla_as_mod --skirmish-ticks 3000 --galactic-ticks 9000)
+  set_tests_properties(alamo_modaudit_vanilla_as_mod PROPERTIES TIMEOUT 3600 RESOURCE_LOCK alamo_a1_skirmish_ai)
+endif()

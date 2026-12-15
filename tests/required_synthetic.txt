@@ -149,6 +149,7 @@ alamo_lua_tests
 alamo_materials_tests
 alamo_mod_check_fixture
 alamo_modaudit_tests
+alamo_modaudit_vanilla_as_mod
 alamo_modcorpus_tests
 alamo_nightly_record_selftest
 alamo_objects_reader_sites_check
