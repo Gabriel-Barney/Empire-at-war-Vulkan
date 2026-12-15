@@ -339,7 +339,7 @@ private:
 // encyclopedia_back: Blank_Texture_Name at `back_color`, Icon_Alternate_Texture_Name[faction_alt] the frame.
 // [inferred, base-game captures C3_*tooltip*] the frame textures are filled light-blue rectangles (empire: soft rim,
 // rebel: flat, translucent), so the frame goes UNDER the back and kTooltipFrameMargin larger on every side: only a rim
-// shows. A missing back texture draws a flat dark box (e_background's colour). Both quads on the Alpha list, frame first.
+// shows. Additive frames use a soft underlay and narrow outline. Missing back art falls back to a flat dark box.
 inline constexpr float kTooltipFrameMargin = 6.0f;  // canvas units (the captures' 8 px rim at 1080p)
 void add_tooltip_box(HudDrawList& dl, uint32_t layer, const TextureAtlas& atlas, const CommandBarComponent* back,
                      int32_t faction_alt, Vec2f center, Vec2f size, Rgba8 back_color);

@@ -139,6 +139,28 @@ void test_encyclopedia_fade_anchor() {
                         static_cast<double>(at.y), static_cast<double>(sz.x), static_cast<double>(sz.y));
             CHECK(near(back.min.x, at.x) && near(back.min.y, at.y) && near(back.max.x - back.min.x, 262.0f) && back.color.a == 255);  // opaque: nothing of the world shows through
         }
+        // #1780: an additive frame belongs behind the stats, with only a narrow alpha outline.
+        ComponentTable glow = env.table;
+        const auto doc = data::XmlDocument::parse(std::string_view(R"(<CommandBarComponents>
+          <CommandBarComponent Name="encyclopedia_back"><Type>TextButton</Type><Size>340 14</Size>
+            <Blank_Texture_Name>e_background.tga</Blank_Texture_Name>
+            <Icon_Alternate_Texture_Name>i_tooltip_rebel_frame.tga</Icon_Alternate_Texture_Name>
+            <Base_Layer>9</Base_Layer><Lower_Effect_Additive>True</Lower_Effect_Additive>
+          </CommandBarComponent></CommandBarComponents>)"), "glow.xml");
+        glow.parse(doc.root());
+        EncyclopediaPanel card;
+        card.init(glow, env.atlas, env.fonts);
+        card.update(-1, 9, 0.0);
+        card.update(-1, 9, 0.875);
+        HudDrawList box;
+        card.build(box, cv, e, layout);
+        const auto& rim = box.items(8, HudList::Additive);
+        const auto& body = box.items(9, HudList::Alpha);
+        CHECK(rim.size() == 1 && body.size() >= 2);
+        if (rim.size() == 1 && body.size() >= 2) {
+            CHECK(near(rim[0].max.x - body[1].max.x, 4.0f) && rim[0].color.r == 17 && rim[0].color.a == 255);
+            CHECK(near(body[0].max.x - body[1].max.x, 0.5f) && body[1].color.a == 128);
+        }
         // The cursor plays no part: the same frame twice is identical.
         HudDrawList dl2;
         enc.build(dl2, cv, e, layout);

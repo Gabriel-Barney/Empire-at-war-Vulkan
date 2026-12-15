@@ -33,7 +33,9 @@ public:
     MovieSlot& operator=(const MovieSlot&) = delete;
 
     // Opens Data\Art\Movies\Binked\<name>.BIK (any case). `loop` restarts it at the end. False + err.
-    bool open(const GameData& data, GameAudioHost& audio, std::string_view name, bool loop, std::string* err = nullptr);
+    enum class Lookup { NameOrFile, Registered };
+    bool open(const GameData& data, GameAudioHost& audio, std::string_view name, bool loop, std::string* err = nullptr,
+              Lookup lookup = Lookup::NameOrFile);
     void stop(GameAudioHost& audio);  // the audio stream is stopped before the player goes away
     // Advances by dt and uploads a new frame to `page` (HudRenderer::set_image_rgba). False once finished / stopped.
     bool update(double dt, ui::HudRenderer& hud, uint16_t page);

@@ -686,9 +686,17 @@ bool TooltipState::draw_text(HudDrawList& dl, const TextureAtlas& atlas, FontCac
 
 void add_tooltip_box(HudDrawList& dl, uint32_t layer, const TextureAtlas& atlas, const CommandBarComponent* back,
                      int32_t faction_alt, Vec2f center, Vec2f size, Rgba8 back_color) {
-    if (const std::string* fr = back ? pick(back->icon_alternate_texture, faction_alt) : nullptr)
-        add_atlas_quad(dl, layer, HudList::Alpha, atlas, *fr, center,
-                       {size.x + 2.0f * kTooltipFrameMargin, size.y + 2.0f * kTooltipFrameMargin}, 1.0f, Rgba8{});
+    if (const std::string* fr = back ? pick(back->icon_alternate_texture, faction_alt) : nullptr) {
+        const auto expanded = [size](float margin) { return Vec2f{size.x + 2 * margin, size.y + 2 * margin}; };
+        float outline = kTooltipFrameMargin;
+        if (back->lower_effect_additive && layer > 0) {
+            // #1780 [measured]: at 1440p the outer 7 px add 23 gray levels
+            // (171 × 34/255). PrimAdditive adds RGB directly, ignoring alpha.
+            add_atlas_quad(dl, layer - 1, HudList::Additive, atlas, *fr, center, expanded(4.0f), 1.0f, Rgba8{34, 34, 34, 255});
+            outline = 0.5f;
+        }
+        add_atlas_quad(dl, layer, HudList::Alpha, atlas, *fr, center, expanded(outline), 1.0f, Rgba8{});
+    }
     const std::string* bt = back ? pick(back->blank_texture, 0) : nullptr;
     if (!bt || !add_atlas_quad(dl, layer, HudList::Alpha, atlas, *bt, center, size, 1.0f, back_color))
         add_atlas_quad(dl, layer, HudList::Alpha, atlas, {}, center, {}, 1.0f, Rgba8{22, 33, 73, back_color.a}, size);

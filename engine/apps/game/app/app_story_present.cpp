@@ -156,7 +156,7 @@ void App::light_loop_step(bool popup) {
     const bool want = session_ui_.presenter.hint_up(now_s_) || popup;
     if (want && !advisor_.light_loop && !advisor_.light_loop_failed && !advisor_movie_.playing() && !full_movie_.playing() && !advisor_.story_playing()) {
         std::string err;
-        if (open_advisor_movie("Light_Loop", true, &err)) {
+        if (open_advisor_movie("Light_Loop", true, &err, MovieSlot::Lookup::Registered)) {
             advisor_.light_loop = true;
         } else {
             advisor_.light_loop_failed = true;  // once per run: no retry every frame

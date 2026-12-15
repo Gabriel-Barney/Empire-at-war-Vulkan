@@ -175,6 +175,17 @@ void test_captions() {
     const alamo::data::XmlDocument doc = alamo::data::XmlDocument::parse(bytes, "Movies.xml");
     const std::vector<alamo::video::MovieEntry> db = alamo::video::parse_movies(doc.root());
     check(db.size() == 2 && db[0].captions.size() == 2 && db[1].captions.empty(), "Movies.xml captions parsed");
+    // #1780: an inherited file or a different registration with the same file stem cannot enable the advisor effect.
+    const auto* alias = alamo::video::find_movie(db, "w");
+    check(alias && alamo::video::movie_file(alias, "w", true).empty(), "automatic effect needs its own movie name");
+    check(alamo::video::movie_file(nullptr, "Light_Loop", true).empty(), "absent advisor loop stays off");
+    check(alamo::video::movie_file(nullptr, "Light_Loop", false) == "Data\\Art\\Movies\\Binked\\Light_Loop.BIK",
+          "explicit playback still accepts loose files");
+    check(alias && alamo::video::movie_file(alias, "wIn", true) == alias->file, "registered loop follows the XML path");
+    alamo::video::MovieEntry blank;
+    blank.name = "Light_Loop";
+    check(alamo::video::movie_file(&blank, blank.name, true).empty() && alamo::video::movie_file(&blank, blank.name, false).empty(),
+          "empty movie registration never falls back to a loose file");
     if (db.size() == 2 && db[0].captions.size() == 2) {
         const MovieCaption& a = db[0].captions[0];
         const MovieCaption& z = db[0].captions[1];

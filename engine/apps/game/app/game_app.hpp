@@ -477,7 +477,7 @@ private:
     std::u32string faction_label(int32_t player) const;
     // mcx4 t14 (legacy docs/re/AUDIO.md §9.7 step 5): the intro speech line whose Tactical_Intro_Command_Bar_Movie_Name holds the
     // advisor slot ("" none); intro_movie_speech_done ends the movie when that line ends.
-    bool open_advisor_movie(std::string_view name, bool loop, std::string* err);
+    bool open_advisor_movie(std::string_view name, bool loop, std::string* err, MovieSlot::Lookup lookup = MovieSlot::Lookup::NameOrFile);
     void stop_intro_movie();
     void intro_movie_speech_done(const std::string& event);
     // L1/S4 wave 1 (story_ui.hpp): the local player's UI notifications for the story (StorySession::notify_ui through the

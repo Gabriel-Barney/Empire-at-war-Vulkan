@@ -779,9 +779,9 @@ void App::session_started(const std::vector<std::string>& diag) {
     if (session_->in_battle()) begin_battle(session_->loaded());
 }
 
-bool App::open_advisor_movie(std::string_view name, bool loop, std::string* err) {
+bool App::open_advisor_movie(std::string_view name, bool loop, std::string* err, MovieSlot::Lookup lookup) {
     session_ui_.battle.intro_movie_line.clear();  // MovieSlot::open stops the previous movie even if opening fails
-    return advisor_movie_.open(data_, audio_, name, loop, err);
+    return advisor_movie_.open(data_, audio_, name, loop, err, lookup);
 }
 
 void App::stop_intro_movie() {
