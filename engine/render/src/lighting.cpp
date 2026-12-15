@@ -1,5 +1,6 @@
 #include "alamo/render/lighting.hpp"
 
+#include "alamo/core/ascii.hpp"
 #include "alamo/terrain/ted.hpp"
 
 #include <algorithm>
@@ -46,7 +47,7 @@ Lighting Lighting::from_environment(const Environment& e, bool space) {
     l.fog_start = e.fog_start;
     l.fog_end = e.fog_end;
     for (int k = 0; k < 2; ++k) {
-        l.skydome[k] = e.skydome[k];
+        l.skydome[k] = ascii_trim(e.skydome[k]);
         l.skydome_scale[k] = e.skydome_scale[k];
         l.skydome_angle[k][0] = e.skydome_angle_deg[k][0];
         l.skydome_angle[k][1] = e.skydome_angle_deg[k][1];

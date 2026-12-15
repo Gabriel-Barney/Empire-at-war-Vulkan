@@ -177,6 +177,8 @@ public:
     // `land_environment` (land only): the map's environment name (Temperate, Arctic, ...) for Land_Terrain_Model_Mapping.
     void build(const objects::GameObjectTypes& types, objects::ModeKind mode, const GameTypeResolver* resolver = nullptr,
                std::string_view land_environment = {});
+    // MapScene draws the load-time sky with the map's angles. Omit those models from the store snapshot.
+    void omit_skydomes(std::span<const std::string> names);
     size_t size() const { return info_.size(); }
     const SnapshotTypeInfo& operator[](objects::TypeIndex t) const { return info_[t]; }
     bool valid(objects::TypeIndex t) const { return t < info_.size(); }

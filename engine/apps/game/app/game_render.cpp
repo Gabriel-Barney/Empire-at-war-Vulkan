@@ -524,6 +524,7 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
         scene_.reset();
         return false;
     }
+    if (space_) table_.omit_skydomes(scene_->lighting().skydome);
     ropt = render::RecordOptions{};
     ropt.threads = gpu.js->worker_count();
     scene_->apply(ropt);
