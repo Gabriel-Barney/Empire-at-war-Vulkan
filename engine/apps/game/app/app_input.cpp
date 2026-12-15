@@ -172,6 +172,8 @@ game::SimGateInput App::sim_gate_input() const {
 void App::step_sim() {
     const game::SimGateInput start = sim_gate_input();
     const game::SimTickPlan plan = game::sim_tick_plan(start);
+    const bool campaign = plan.schedule == game::SimSchedule::Realtime && screen() == Screen::Galactic;
+    if (!campaign) display_.campaign.reset();
     switch (plan.schedule) {
         case game::SimSchedule::Hold: return;
         case game::SimSchedule::FastRun:  // the demo's / a skirmish's hidden galaxy runs fast until the battle is pushed
@@ -185,6 +187,7 @@ void App::step_sim() {
         case game::SimSchedule::Realtime: break;
     }
     const auto now = static_cast<uint32_t>(ms_since(t0_));
+    if (campaign && !display_.campaign.begin(now)) return;
     if (session_->loop_iteration(now)) {
         if (demo_session()) driver_.demo.tick_start = now_s_;
         post_tick();

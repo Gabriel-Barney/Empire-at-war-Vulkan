@@ -794,9 +794,41 @@ void profiles_outside_ansi() {
     CHECK(game::load_options_profile(op, o2) && o2.gameplay.difficulty == 2 && o2.audio.master == 0.5f);
     restore();
 }
+void campaign_poll_timer() {
+    game::CampaignPollSchedule polls;
+    CHECK(polls.begin(100, false) && polls.after_present(100) == 0);
+    CHECK(polls.begin(101, false) && polls.after_present(101) == 3);
+    CHECK(!polls.begin(102, true) && polls.after_present(102) == 0);
+    CHECK(!polls.begin(103, false));  // early signal or no timer available
+    CHECK(polls.begin(104, false) && polls.after_present(105) == 0);
+    CHECK(polls.begin(106, false) && polls.after_present(106) == 3);
+    CHECK(!polls.begin(109, true) && polls.after_present(109) == 0);
+    CHECK(polls.begin(112, false) && polls.after_present(112) == 0);
+
+    game::CampaignPollTimer clock;
+    CHECK(clock.begin(100));
+    clock.after_present(100);
+    CHECK(clock.begin(101));
+    clock.after_present(101);  // three milliseconds remain
+    CHECK(!clock.begin(102));
+    clock.after_present(102);  // display only
+    CHECK(!clock.begin(103));
+    CHECK(clock.begin(99));  // a regressing clock clears the wait
+    clock.after_present(100);
+    CHECK(clock.begin(101));
+    clock.after_present(101);
+    clock.reset();  // pause / new session
+    CHECK(clock.begin(102));
+    clock.after_present(102);
+    CHECK(clock.begin(111));
+    clock.after_present(115);  // a slow display has already consumed the budget
+    CHECK(clock.begin(116));
+}
+
 }  // namespace
 
 int main() {
+    campaign_poll_timer();
     labels_and_index();
     collapse_rates();
     real_modes();

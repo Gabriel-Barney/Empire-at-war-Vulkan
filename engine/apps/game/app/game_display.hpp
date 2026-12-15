@@ -201,6 +201,35 @@ bool set_window_client_size(void* hwnd, uint32_t w, uint32_t h, bool borderless 
 // Refresh rate (Hz) of the monitor showing the window `hwnd` (HWND): its current display mode's frequency; 0 when unknown
 // (the query fails, or the driver reports the hardware default as 0 / 1).
 uint32_t monitor_refresh_hz(void* hwnd);
+// [port] DECISIONS "Graphics and display": retain FoC's post-present wait for tier 1 campaign
+// timing while input and drawing continue at the user's selected frame rate, including uncapped.
+class CampaignPollSchedule {
+public:
+    bool begin(uint32_t now_ms, bool timer_pending);
+    uint32_t after_present(uint32_t now_ms);
+
+private:
+    uint32_t previous_ms_ = 0, delay_ms_ = 0;
+    bool polled_ = false;
+};
+
+class CampaignPollTimer {
+public:
+    CampaignPollTimer() = default;
+    ~CampaignPollTimer();
+    CampaignPollTimer(const CampaignPollTimer&) = delete;
+    CampaignPollTimer& operator=(const CampaignPollTimer&) = delete;
+
+    void reset();
+    bool begin(uint32_t now_ms);
+    void after_present(uint32_t now_ms);
+
+private:
+    CampaignPollSchedule schedule_;
+    bool armed_ = false;
+    void* timer_ = nullptr;  // HANDLE
+};
+
 // Frame rate cap [port: Gabriel]: wait() once per frame (after present) holds the loop to `fps` frames per second. Each
 // frame's deadline is the last one plus the period, so the rate holds without drift; a frame that misses its deadline
 // starts a new schedule (no catch-up burst). It sleeps on a high-resolution waitable timer up to ~1 ms before the
@@ -250,6 +279,7 @@ struct DisplayState {
 
     ui::VsyncMode vsync_mode = ui::VsyncMode::Fifo;
     FrameLimiter limiter;
+    CampaignPollTimer campaign;
     uint32_t refresh_hz = 0;
     uint64_t refresh_checked_frame = 0;
 

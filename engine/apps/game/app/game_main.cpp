@@ -526,6 +526,7 @@ int App::run() {
         frame();
         update_display_rate(false);
         display_.limiter.wait();  // [port: Gabriel] frame rate cap (live play only)
+        display_.campaign.after_present(static_cast<uint32_t>(ms_since(t0_)));
         if (opt_.frames >= 0 && static_cast<long>(frames_) >= opt_.frames) break;
         if (!script_.empty() && script_.done()) break;
         if (bench_active() && bench_done()) break;
