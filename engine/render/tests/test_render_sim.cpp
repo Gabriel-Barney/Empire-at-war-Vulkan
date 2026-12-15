@@ -30,6 +30,7 @@
 #include "alamo/data/game_database.hpp"
 #include "alamo/jobs/crc_recorder.hpp"
 #include "alamo/jobs/job_system.hpp"
+#include "alamo/render/lighting.hpp"
 #include "alamo/render/png.hpp"
 #include "alamo/render/sim_session.hpp"
 #include "alamo/render/sim_snapshot.hpp"
@@ -48,6 +49,7 @@
 #endif
 #include "alamo/rhi/rhi.hpp"
 #include "alamo/terrain/placement.hpp"
+#include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/render/test/gpu.hpp"
@@ -468,6 +470,16 @@ static void test_synthetic(const render::SyntheticSimWorld& w) {
     const objects::TypeIndex frig = w.types.resolve_name("Sim_Frigate"), corv = w.types.resolve_name("Sim_Corvette"),
                              mark = w.types.resolve_name("Sim_Marker");
     CHECK(table[frig].model == render::kSyntheticModel && table[corv].model == render::kSyntheticModel && table[mark].model.empty());
+    // #1653: the environment draws its secondary sky even when the mod gives the object no SKY_DOME behavior.
+    const auto nebula = w.types.resolve_name("Sim_Nebula"), planet = w.types.resolve_name("Sim_Planet");
+    CHECK(table.valid(nebula) && table[nebula].model == render::kSyntheticModel);
+    terrain::Environment environment;
+    environment.skydome[1] = " sim_nebula ";
+    const auto lighting = render::Lighting::from_environment(environment, true);
+    CHECK(lighting.skydome[1] == "sim_nebula");
+    table.omit_skydomes(lighting.skydome);
+    CHECK(table.valid(nebula) && table[nebula].model.empty());
+    CHECK(table.valid(planet) && table[planet].in_background && table[planet].model == render::kSyntheticModel);
     CHECK(table[frig].scale == 60.0f && table[corv].scale == 40.0f && table[frig].lod_bias == 4.0f && table[frig].max_health == 1200.0f);
     {   // set_owner_colours replaces owner % 9 for the owners it lists
         uint8_t idx = 0;

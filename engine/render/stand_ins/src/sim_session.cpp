@@ -107,6 +107,8 @@ std::unique_ptr<SyntheticSimWorld> make_synthetic_sim_world(const std::string& d
                    " <SpaceUnit Name=\"Sim_Asteroid\">" + model + "<Tactical_Health>50</Tactical_Health><Scale_Factor>90</Scale_Factor>\n"
                    "  <Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living></SpaceUnit>\n"
                    " <SpaceUnit Name=\"Sim_Marker\"><Tactical_Health>1</Tactical_Health></SpaceUnit>\n"
+                   " <Prop Name=\"Sim_Nebula\">" + model + "<Behavior/><In_Background>Yes</In_Background></Prop>\n"
+                   " <SpaceSecondarySkydome Name=\"Sim_Planet\">" + model + "<In_Background>Yes</In_Background></SpaceSecondarySkydome>\n"
                    "</RenderSimTest>\n");
     if (!ok) {
         if (error) *error = "cannot write the synthetic types under " + dir;

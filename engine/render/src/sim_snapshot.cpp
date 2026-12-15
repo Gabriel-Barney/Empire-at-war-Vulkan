@@ -363,6 +363,14 @@ void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mo
     std::stable_sort(by_name_.begin(), by_name_.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
 }
 
+void SnapshotTypeTable::omit_skydomes(std::span<const std::string> names) {
+    // #1653: TR's secondary dome lacks SKY_DOME. Its store transform has no tilt.
+    for (const std::string& name : names) {
+        const TypeIndex t = find(name);
+        if (valid(t)) info_[t].model.clear();
+    }
+}
+
 TypeIndex SnapshotTypeTable::find(std::string_view name) const {
     const std::string key = ascii_upper(name);
     const auto it = std::lower_bound(by_name_.begin(), by_name_.end(), key, [](const auto& e, const std::string& k) { return e.first < k; });
