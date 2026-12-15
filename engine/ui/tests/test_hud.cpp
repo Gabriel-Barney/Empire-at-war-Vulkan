@@ -2780,6 +2780,120 @@ void test_world_unit_icon_markers() {
             CHECK(r.frame_own && !r.bar && !r.flag && wh.stats().unit_icons == 1);
         }
     }
+    // #1781: the authored grab bar is tinted by owner, with an independent hover or selected frame.
+    const auto frame_doc = data::XmlDocument::parse(R"(<CommandBarComponents>
+      <CommandBarComponent Name="st_grab_bar"><Type>TextButton</Type>
+        <Blank_Texture_Name>corners.tga</Blank_Texture_Name><Color>255 255 255 210</Color>
+        <Mouse_Over_Texture_Name>over.tga</Mouse_Over_Texture_Name>
+        <Selected_Texture_Name>selected.tga</Selected_Texture_Name>
+      </CommandBarComponent>
+    </CommandBarComponents>)", "grab.xml");
+    ComponentTable frames;
+    frames.parse(frame_doc.root());
+    wh.bind(frames);
+    const Seen fallback = run(u);
+    CHECK(fallback.frame_own);  // missing art keeps the old frame
+    {
+        const auto valid = atlas;
+        atlas.add({"corners.tga", 80, 0, 0, 24, true});
+        CHECK(run(u).frame_own);
+        atlas = valid;
+    }
+    atlas.add({"corners.tga", 80, 0, 24, 24, true});
+    atlas.add({"over.tga", 112, 0, 24, 24, true});
+    {
+        HudUnit selected = u;
+        selected.selected = true;
+        CHECK(run(selected).frame_selected);  // blank present but selected tile missing
+    }
+    atlas.add({"selected.tga", 144, 0, 24, 24, true});
+    for (const std::string flag : {"Selected_Alpha", "Swap_Texture"}) {
+        const auto alpha_doc = data::XmlDocument::parse(
+            "<CommandBarComponents><CommandBarComponent Name=\"st_grab_bar\"><Type>TextButton</Type>"
+            "<Blank_Texture_Name>corners.tga</Blank_Texture_Name><Selected_Texture_Name>selected.tga</Selected_Texture_Name>"
+            "<" + flag + ">Yes</" + flag + "></CommandBarComponent></CommandBarComponents>", "alpha.xml");
+        ComponentTable alpha;
+        alpha.parse(alpha_doc.root());
+        wh.bind(alpha);
+        HudDrawList dl;
+        HudUnit selected = u;
+        selected.selected = true;
+        wh.build(ctx, std::span<const HudUnit>(&selected, 1), types, atlas, fonts, dl, nullptr);
+        bool found = false;
+        for (const auto& q : dl.items(0, HudList::Alpha))
+            if (q.page == kHudPageAtlas && std::fabs(q.uv0.x * 256.0f - 144.0f) < 1.0f) found = true;
+        CHECK(found);
+        wh.bind(frames);
+    }
+    auto check_frame = [&](const HudUnit& unit, int state_x) {
+        HudDrawList dl;
+        wh.build(ctx, std::span<const HudUnit>(&unit, 1), types, atlas, fonts, dl, nullptr);
+        auto tile = [](const HudQuad& q, int left) {
+            return q.page == kHudPageAtlas && std::fabs(q.uv0.x * 256.0f - static_cast<float>(left)) < 1.0f;
+        };
+        int corners = 0, overlays = 0;
+        for (const HudQuad& q : dl.items(0, HudList::Alpha)) {
+            CHECK(q.base_mip_only == tile(q, 80));
+            if (tile(q, 80)) {
+                CHECK(near(q.max.x - q.min.x, 24.0f, 1e-3f));
+                CHECK(near(q.min.y, fallback.centre.y - s * 0.5f, 1e-3f));
+                Rgba8 tint = unit.team_color;
+                tint.a = 210;
+                CHECK(q.color == tint);
+                ++corners;
+            }
+            CHECK(q.color != ctx.unit_icon_own && q.color != ctx.unit_icon_hostile && q.color != ctx.unit_icon_selected);
+        }
+        for (const HudQuad& q : dl.items(0, HudList::Additive)) {
+            if (!tile(q, 112) && !tile(q, 144)) continue;
+            CHECK(q.base_mip_only);
+            CHECK(tile(q, state_x) && q.color == Rgba8{});
+            ++overlays;
+        }
+        CHECK(corners == 1 && overlays == (state_x ? 1 : 0));
+        std::vector<HudVertex> vertices;
+        std::vector<uint32_t> indices;
+        std::vector<HudDrawList::Batch> batches;
+        dl.build_geometry(0, HudList::Alpha, vertices, indices, batches);
+        size_t base_mip_vertices = 0;
+        for (const auto& v : vertices)
+            if (v.gradient_scale == 0.0f) ++base_mip_vertices;
+        CHECK(base_mip_vertices == 4 && vertices.size() > base_mip_vertices);
+    };
+    u.team_color = {239, 139, 9, 255};
+    check_frame(u, 0);
+    ctx.icon_cursor = fallback.centre;
+    check_frame(u, 112);
+    {
+        HudUnit pair[] = {u, u};
+        pair[0].id = 42;
+        pair[0].position.x += 2.0f;
+        HudDrawList dl;
+        wh.build(ctx, pair, types, atlas, fonts, dl, nullptr);
+        const auto& over = dl.items(0, HudList::Additive);
+        CHECK(over.size() == 1);
+        if (!over.empty()) CHECK(near(0.5f * (over.front().min.x + over.front().max.x), fallback.centre.x, 1e-3f));
+    }
+    ctx.icon_cursor.reset();
+    check_frame(u, 0);
+    u.hovered = true;
+    check_frame(u, 0);  // a world pick alone cannot light a portrait under the UI
+    ctx.icon_cursor = fallback.centre;
+    check_frame(u, 112);
+    u.selected = true;
+    check_frame(u, 144);
+    u.hovered = false;
+    ctx.icon_cursor.reset();
+    check_frame(u, 144);
+    u.selected = false;
+    check_frame(u, 0);
+    u.owner = 5;
+    u.team_color = {243, 243, 243, 255};
+    check_frame(u, 0);
+    ctx.icon_cursor = fallback.centre;
+    check_frame(u, 112);
+    u.type = 1;
+    CHECK(run(u).frame_hostile);
 }
 
 int main() {

@@ -25,6 +25,44 @@ const std::string* pick(const std::vector<std::string>& v, size_t i) {
     return &v[std::min(i, v.size() - 1)];
 }
 
+// A single cursor can overlap several squadron frames. Prefer the closest portrait centre.
+struct IconHover {
+    Vec2f centre{};
+    float size = 0.0f, distance_sq = 0.0f;
+    bool selected = false;
+
+    void consider(const std::optional<Vec2f>& cursor, Vec2f c, float s, const HudUnit& u) {
+        if (!cursor) return;
+        const float dx = cursor->x - c.x, dy = cursor->y - c.y;
+        if (std::fabs(dx) > s * 0.5f || std::fabs(dy) > s * 0.5f) return;
+        const float distance = dx * dx + dy * dy;
+        if (size == 0.0f || distance < distance_sq) *this = {c, s, distance, u.selected};
+    }
+};
+
+// #1781 (0x311ab0, 0x34e280): only the blank is owner-tinted. The state art goes over the portrait.
+void draw_unit_icon(HudDrawList& dl, const TextureAtlas& atlas, const WorldHudContext& ctx, const HudUnit& u,
+                    std::string_view icon, Vec2f c, float s, const CommandBarComponent* grab, bool enemy, IconHover& hover) {
+    Rgba8 tint = u.team_color;
+    if (grab) tint.a = grab->color.a;
+    const bool framed = grab && add_atlas_frame(dl, 0, HudList::Alpha, atlas, grab->blank_texture.front(), c, {s, s}, tint);
+    if (!framed) add_atlas_quad(dl, 0, HudList::Alpha, atlas, {}, c, {}, 1.0f, Rgba8{0, 0, 0, 160}, {s, s});
+    add_atlas_quad(dl, 0, HudList::Alpha, atlas, icon, c, {s - 4.0f, s - 4.0f}, 1.0f, Rgba8{});
+    if (framed) {
+        hover.consider(ctx.icon_cursor, c, s, u);
+        if (!u.selected) return;
+        const auto* state = pick(grab->selected_texture, 0);
+        const HudList list = grab->selected_additive() ? HudList::Additive : HudList::Alpha;
+        if (state && add_atlas_frame(dl, 0, list, atlas, *state, c, {s, s})) return;
+    }
+    const Rgba8 fc = u.selected ? ctx.unit_icon_selected : enemy ? ctx.unit_icon_hostile : ctx.unit_icon_own;
+    const float e = 1.0f;  // border width (canvas units)
+    add_atlas_quad(dl, 0, HudList::Alpha, atlas, {}, {c.x, c.y + 0.5f * s - 0.5f * e}, {}, 1.0f, fc, {s, e});
+    add_atlas_quad(dl, 0, HudList::Alpha, atlas, {}, {c.x, c.y - 0.5f * s + 0.5f * e}, {}, 1.0f, fc, {s, e});
+    add_atlas_quad(dl, 0, HudList::Alpha, atlas, {}, {c.x - 0.5f * s + 0.5f * e, c.y}, {}, 1.0f, fc, {e, s});
+    add_atlas_quad(dl, 0, HudList::Alpha, atlas, {}, {c.x + 0.5f * s - 0.5f * e, c.y}, {}, 1.0f, fc, {e, s});
+}
+
 }  // namespace
 
 BracketSize bracket_size(const HudTypeInfo& t, bool land) {
@@ -90,7 +128,7 @@ bool record_anchor(const View& v, const HudUnit& u, const HudTypeInfo& t, UnitSc
     return true;
 }
 
-bool unit_icon_centre(const WorldHudContext& ctx, const HudCanvas& cv, const HudUnit& u, const HudTypeInfo& t, Vec2f& centre) {
+bool unit_icon_centre(const WorldHudContext& ctx, const HudCanvas& cv, const HudUnit& u, const HudTypeInfo& t, float size, Vec2f& centre) {
     HudUnit marker = u;
     if (u.icon_anchored) marker.position = u.icon_anchor;
     const UnitScreenBounds ib = unit_screen_bounds(ctx.view, marker, t);
@@ -101,7 +139,7 @@ bool unit_icon_centre(const WorldHudContext& ctx, const HudCanvas& cv, const Hud
         centre = cv.pixel_to_canvas(sx, sy);
         return true;
     }
-    const float lift_px = ib.radius_px + ctx.health_bar_spacing_px + 0.5f * ctx.unit_icon_size / cv.units_per_pixel_y + 4.0f;
+    const float lift_px = ib.radius_px + ctx.health_bar_spacing_px + 0.5f * size / cv.units_per_pixel_y + 4.0f;
     centre = cv.pixel_to_canvas(ib.cx, ib.cy - lift_px);
     return true;
 }
@@ -165,6 +203,7 @@ void WorldHud::bind(const ComponentTable& table) {
     bribed_ = table.find("bribed_icon");
     bomb_ = table.find("remote_bomb_icon");
     garrison_flag_ = table.find("st_garrison_icon");
+    grab_bar_ = table.find("st_grab_bar");
     garrison_slot_ = table.find("garrison_slot_icon");
     ability_icon_ = table.find("st_ability_icon");
     weather_icon_ = table.find("lt_weather_icon");
@@ -489,6 +528,11 @@ void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units,
         for (size_t k = 0; k < 2; ++k)
             if (t.ability_icon[k].empty()) t.ability_icon[k] = u.ability_icon[k];
     }
+    const auto* grab = !ctx.land && grab_bar_ >= 0 && table_ ? &(*table_)[static_cast<size_t>(grab_bar_)] : nullptr;
+    const auto* blank = grab ? pick(grab->blank_texture, 0) : nullptr;
+    const auto* tile = blank ? atlas.find(*blank) : nullptr;
+    const float frame_size = tile && tile->height ? static_cast<float>(tile->width) * grab->scale : 0.0f;
+    IconHover hover;
     for (const HudUnit& u : units) {
         const HudTypeInfo& t = u.type < types.size() ? types[u.type] : kNoType;
         // Selection circle (3D): selected, owned by the local player [port: allies not shown], not while targeting
@@ -542,16 +586,10 @@ void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units,
             (ctx.land ? land_unit_icon(u, t) : space_unit_icon(t))) {
             const float icon_health = u.icon_anchored ? u.icon_health : u.health;  // a squadron's icon: the squadron's
             Vec2f c;
-            if (unit_icon_centre(ctx, cv, u, t, c)) {
-                const float s = ctx.unit_icon_size;
-                const Rgba8 fc = u.selected ? ctx.unit_icon_selected : hostile(u.owner) ? ctx.unit_icon_hostile : ctx.unit_icon_own;
-                add_atlas_quad(dl, 0, HudList::Alpha, atlas, {}, c, {}, 1.0f, Rgba8{0, 0, 0, 160}, {s, s});
-                add_atlas_quad(dl, 0, HudList::Alpha, atlas, t.icon_name, c, {s - 4.0f, s - 4.0f}, 1.0f, Rgba8{});
-                const float e = 1.0f;  // border width (canvas units)
-                add_atlas_quad(dl, 0, HudList::Alpha, atlas, {}, {c.x, c.y + 0.5f * s - 0.5f * e}, {}, 1.0f, fc, {s, e});
-                add_atlas_quad(dl, 0, HudList::Alpha, atlas, {}, {c.x, c.y - 0.5f * s + 0.5f * e}, {}, 1.0f, fc, {s, e});
-                add_atlas_quad(dl, 0, HudList::Alpha, atlas, {}, {c.x - 0.5f * s + 0.5f * e, c.y}, {}, 1.0f, fc, {e, s});
-                add_atlas_quad(dl, 0, HudList::Alpha, atlas, {}, {c.x + 0.5f * s - 0.5f * e, c.y}, {}, 1.0f, fc, {e, s});
+            const bool framed = t.squadron_member && frame_size > 4.0f && std::isfinite(frame_size);
+            const float s = framed ? frame_size : ctx.unit_icon_size;
+            if (unit_icon_centre(ctx, cv, u, t, s, c)) {
+                draw_unit_icon(dl, atlas, ctx, u, t.icon_name, c, s, framed ? grab : nullptr, hostile(u.owner), hover);
                 // #1148: only a squadron's icon carries a bar (the squadron's), with the start-force flag (st_garrison_icon,
                 // own and allied) at its right end; a ship's icon on its hull has none (retail-422-byss-enemy-hover-zoom [M]).
                 if (t.squadron_member) {
@@ -611,6 +649,9 @@ void WorldHud::build(const WorldHudContext& ctx, std::span<const HudUnit> units,
         ++stats_.brackets;
         if (!boxed) status_record(ctx, u, t, b, false, hostile(u.owner), stealth_hidden, atlas, fonts, dl);
     }
+    if (grab && hover.size > 0.0f && !hover.selected)
+        if (const auto* state = pick(grab->mouse_over_texture, 0))
+            add_atlas_frame(dl, 0, HudList::Additive, atlas, *state, hover.centre, {hover.size, hover.size});
     // #1057 (0x31de70 [H]): one record per squad, at its TEAM container.
     for (TeamRecord& r : teams) {
         if (!r.u.selected && !r.u.hovered) continue;

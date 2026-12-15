@@ -86,13 +86,14 @@ struct HudQuad {
     // plain quad: `fill` is ignored.
     bool has_corners = false;
     std::array<Vec2f, 4> corners{};
+    bool base_mip_only = false;  // preserve thin atlas artwork under minification
 };
 
 struct HudVertex {
     float x = 0, y = 0;  // canvas units
     float u = 0, v = 0;
     uint32_t color = 0;  // R | G << 8 | B << 16 | A << 24 (VK_FORMAT_R8G8B8A8_UNORM)
-    uint32_t page = 0;
+    float gradient_scale = 1.0f;  // page is uniform per batch, filtering can vary per quad
 };
 static_assert(sizeof(HudVertex) == 24);
 inline uint32_t pack_rgba(Rgba8 c) {
@@ -187,6 +188,9 @@ using GuiImageResolver = std::function<GuiImage(std::string_view texture)>;
 // list's (Alpha for ordinary art, Additive for additive art).
 bool add_atlas_quad(HudDrawList& dl, uint32_t layer, HudList list, const TextureAtlas& atlas, std::string_view texture,
                     Vec2f center, Vec2f size, float scale, Rgba8 color, Vec2f fallback_size = {}, float fill = 100.0f);
+// Bilinear at the original resolution, even when the frame is drawn smaller than its atlas tile.
+bool add_atlas_frame(HudDrawList& dl, uint32_t layer, HudList list, const TextureAtlas& atlas, std::string_view texture,
+                     Vec2f center, Vec2f size, Rgba8 color = {});
 // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q12, radar quad builder 0x26ba90): add_atlas_quad with the quad turned
 // counter-clockwise by `radians` about `center` (canvas +Y up; 0 = unturned) and, with `uv_quarter_cw`, the UVs shifted
 // one corner so the texture shows a quarter turn clockwise inside the quad (its top along the quad's right edge).

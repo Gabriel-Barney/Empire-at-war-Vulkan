@@ -144,6 +144,10 @@ uint32_t rd32(const uint8_t* p) {
 
 }  // namespace
 
+bool CommandBarComponent::selected_additive() const {
+    return !selected_alpha && !data::parse_flag_char(raw_value("SWAP_TEXTURE"));
+}
+
 std::string_view CommandBarComponent::raw_value(std::string_view tag) const {
     const auto it = raw.find(ascii_upper(tag));
     return it == raw.end() ? std::string_view{} : std::string_view(it->second);

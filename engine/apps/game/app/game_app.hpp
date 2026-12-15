@@ -772,7 +772,7 @@ private:
     void build_tactical_hud();
     bool over_tactical_ui();
     bool selection_can_repair() const;
-    void tactical_hover(const ui::TacticalHudFrame& hf, const sim::BattleReadView* space_battle);
+    void tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* space_battle);
     std::optional<game::ReticleHit> battle_reticle(const ui::OrderContext& ctx);
     bool present_settled() const override;
     int32_t local_player() const override { return session_ ? session_->local_player() : 0; }
