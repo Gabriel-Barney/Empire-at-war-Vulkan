@@ -1901,13 +1901,7 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
                                 ? std::clamp(static_cast<float>(c.value - c.range_min) / static_cast<float>(c.range_max - c.range_min),
                                              0.0f, 1.0f)
                                 : 0.0f;
-            if (image(skin_->texture(dn, id, "Progress_Bar_Middle_Off")).valid) {
-                three_piece(dl, layer, d, id, "Progress_Bar_Left", "Progress_Bar_Middle_Off", "Progress_Bar_Right", r);
-                three_piece(dl, layer, d, id, "", "Progress_Bar_Middle_On", "", r, t);
-            } else if (style_.fallback_art) {
-                fill(dl, layer, r, {30, 34, 42, 230});
-                fill(dl, layer, {{r.min.x + 1, r.min.y + 1}, {r.min.x + 1 + (r.width() - 2) * t, r.max.y - 1}}, {80, 170, 255, 255});
-            }
+            progress_bar(dl, layer, d, id, r, t);
             break;
         }
         case GuiGadgetType::CustomImage:

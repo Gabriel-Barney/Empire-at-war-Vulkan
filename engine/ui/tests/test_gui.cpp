@@ -284,6 +284,10 @@ const char* kSkinXml = R"(<?xml version="1.0" encoding="utf-8"?>
       <Button_Middle_Mouse_Over>i_dialogue_button_large_middle_mouse_over.tga</Button_Middle_Mouse_Over>
       <Check_On>i_dialogue_check_on.tga</Check_On>
       <Radio_On>compact.tga</Radio_On>
+      <Progress_Bar_Left>bar_left.tga</Progress_Bar_Left>
+      <Progress_Bar_Right>bar_right.tga</Progress_Bar_Right>
+      <Progress_Bar_Middle_Off>bar_empty.tga</Progress_Bar_Middle_Off>
+      <Progress_Bar_Middle_On>bar_full.tga</Progress_Bar_Middle_On>
     </Default>
     <!-- override -->
     <IDC_RADIO_CUSTOM_HARD><Radio_On>wide.tga</Radio_On></IDC_RADIO_CUSTOM_HARD>
@@ -343,6 +347,10 @@ TextureAtlas gui_atlas() {
     a.add({"i_test_small_frame_left.tga", 168, 0, 2, 18, true});
     a.add({"compact.tga", 176, 0, 16, 16, true});
     a.add({"wide.tga", 70, 64, 175, 23, true});
+    a.add({"bar_left.tga", 0, 96, 2, 15, true});
+    a.add({"bar_right.tga", 2, 96, 2, 15, true});
+    a.add({"bar_empty.tga", 4, 96, 17, 15, true});
+    a.add({"bar_full.tga", 21, 96, 17, 15, true});
     return a;
 }
 
@@ -1695,8 +1703,35 @@ void test_menus() {
     }
 }
 
+// #1782: the solo bar at 1080p fits fifty 17-pixel tiles between its two caps.
+void check_loading_bar(Env& env, const GuiDialog& d, int lit) {
+    const GuiRect r = d.control_rect(static_cast<size_t>(d.find("IDC_PROGRESS_SOLO")));
+    HudDrawList dl;
+    env.gui.build(dl, env.now);
+    int caps = 0, tiles = 0;
+    float x = r.min.x + 2.0f * d.stretch_x();
+    for (uint32_t l = 0; l < kHudLayers; ++l) {
+        for (const HudQuad& q : dl.items(l, HudList::Alpha)) {
+            if (q.uv0.y != 96.0f / 256.0f) continue;
+            CHECK(q.max.y == r.max.y && q.min.y == r.max.y - 15.0f);
+            if (q.uv0.x < 4.0f / 256.0f) {
+                ++caps;
+                CHECK(std::fabs(q.max.x - q.min.x - 2.0f * d.stretch_x()) < 0.001f);
+            } else {
+                CHECK(std::fabs(q.min.x - x) < 0.001f);
+                x = q.max.x;
+                CHECK(q.uv0.x == (tiles < lit ? 21.0f : 4.0f) / 256.0f);
+                ++tiles;
+            }
+        }
+    }
+    CHECK(caps == 2 && tiles == 50);
+    CHECK(std::fabs(x - (r.max.x - 2.0f * d.stretch_x())) < 0.001f);
+}
+
 void test_load_screen() {
     Env env;
+    env.gui.resize(1920, 1080);
     LoadScreen ls;
     LoadScreenInfo info;
     info.planet_name = U"Kuat";
@@ -1762,9 +1797,11 @@ void test_load_screen() {
     CHECK(d && !d->get("IDC_PROGRESS0")->visible && !d->get("IDC_PROGRESS1")->visible && !d->get("IDC_PLAYER_NAME_0")->visible &&
           !d->get("IDC_PLAYER_NAME_1")->visible && d->get("IDC_PROGRESS_SOLO")->visible && d->get("IDC_PLANET_ICON")->image == "i_planet_kuat.tga");
     std::vector<LoadScreenEvent> out;
-    progress = 0.4f;
+    check_loading_bar(env, *d, 0);
+    progress = 0.45f;
     ls.update({}, out);
-    CHECK(out.empty() && ls.loading() && d->get("IDC_PROGRESS_SOLO")->value == 40);
+    CHECK(out.empty() && ls.loading() && d->get("IDC_PROGRESS_SOLO")->value == 45);
+    check_loading_bar(env, *d, 23);
     // While loading, a click where Begin will be does nothing.
     auto ev = env.click(*d, "IDC_BEGIN_BUTTON");
     ls.update(ev, out);
@@ -1773,6 +1810,7 @@ void test_load_screen() {
     progress = 1.0f;
     ls.update({}, out);
     CHECK(out.size() == 1 && out[0].kind == LoadScreenEvent::Kind::Ready && ls.ready());
+    check_loading_bar(env, *d, 50);
     CHECK(d->get("IDC_BEGIN_BUTTON")->visible && d->focus_index() == d->find("IDC_BEGIN_BUTTON"));
     CHECK(env.sfx.size() == 1 && env.sfx[0] == kLoadScreenReadySfx);
     out.clear();
