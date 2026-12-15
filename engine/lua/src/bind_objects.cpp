@@ -228,6 +228,15 @@ bool parse_filter_string(Call& c, std::string_view s, ObjectFilter& f) {
     return false;
 }
 
+// 0x388faa / 0x3abc3f: creation and explicit teleport add the created or moving object's layer.
+// The host stores and moves the resulting position without applying the adjustment again.
+Vec3 space_layer_position(Call& c, TypeIndex type, Vec3 pos) {
+    const auto* ty = types(c);
+    if (store(c)->mode() == objects::ModeKind::Space && ty && type < ty->size())
+        pos.z += ty->get(type, objects::tags::Layer_Z_Adjust);
+    return pos;
+}
+
 // Representative type 0x3973b0: the host's (ObjectBridge::representative_type), else the store type.
 TypeIndex representative_type(Call& c, const ObjectBridge* b, ObjectHandle h) {
     if (b && b->representative_type) {

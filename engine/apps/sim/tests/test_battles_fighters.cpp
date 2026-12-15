@@ -1277,7 +1277,8 @@ void test_fleet_placement_campaign() {
         CHECK(p != std::string::npos);
         if (p != std::string::npos) t.replace(p, from.size(), "<Behavior>SELECTABLE, ABILITY_COUNTDOWN, REVEAL</Behavior>");
     }
-    insert_after("<SpaceUnit Name=\"S10_Corvette\">", "<Ship_Class>corvette</Ship_Class>");
+    insert_after("<SpaceUnit Name=\"S10_Frigate\">", "<Layer_Z_Adjust>-170</Layer_Z_Adjust>");
+    insert_after("<SpaceUnit Name=\"S10_Corvette\">", "<Ship_Class>corvette</Ship_Class><Layer_Z_Adjust>0</Layer_Z_Adjust>");
     insert_after("<SpaceUnit Name=\"S10_TIE\">", "<Ship_Class>fighter</Ship_Class>");
     insert_after("<Squadron Name=\"S10_TIE_Squadron\">", "<Squadron_Offsets>0, 0, 0, 40, -30, 0, -40, -30, 0</Squadron_Offsets>");
     insert_after("<Team Name=\"Team\">", "<SpaceBehavior>TEAM_LOCOMOTOR</SpaceBehavior>");
@@ -1379,6 +1380,8 @@ void test_fleet_placement_campaign() {
                 const Vec3 f = st.facing(h);
                 for (const TacticalBattle::ArrivalRec& r : b->arrivals())  // #1171: an arriving ship's spot
                     if (r.container == 0xFFFFFFFFu && r.started && r.id == st.id(h)) p = r.target;
+                if (ty == fr) CHECK(p.z == -170.0f);
+                if (ty == co) CHECK(p.z == 0.0f);
                 const float dx = p.x - at.x, dy = p.y - at.y;
                 if (dx * dx + dy * dy < 1200.0f * 1200.0f) ++near_own;
                 if (std::fabs(f.x - (def ? -1.0f : 1.0f)) < 1.0e-3f && std::fabs(f.y) < 1.0e-3f) ++faced;
