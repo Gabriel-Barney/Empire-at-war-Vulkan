@@ -100,8 +100,9 @@ struct TacPp {
 
     explicit TacPp(const TacticalPpInput& i) : in(i), def(*i.def), types(*i.types) {
         free_unit_types.reserve(in.free_units.size());
-        for (const PpFreeUnit& u : in.free_units)
-            if (!u.reserved) free_unit_types.insert(u.type);
+        // #1778: a reservation blocks selection of that unit, but the type remains
+        // in the free store (0x4d3570). A separate reinforcement can still fill the slot.
+        for (const PpFreeUnit& u : in.free_units) free_unit_types.insert(u.type);
     }
 
     const PerceptionType* ti(int32_t t) const { return t >= 0 && static_cast<size_t>(t) < types.size() ? &types[static_cast<size_t>(t)] : nullptr; }

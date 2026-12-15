@@ -1970,6 +1970,28 @@ void test_potential_plan() {
         in.pop_used = 4.5f;  // room for one unit is 1.0 > 0.5
         CHECK(!solve_tactical_pp(in, r));
     }
+    // #1778: a captured type stays in the free store while another plan holds its only deployed ship.
+    // A separate reserve of that type can still be requested if it fits.
+    {
+        PpFixture f;
+        f.types[0].affiliation = {"Rebel"};
+        f.types[0].population = 33.0f;
+        f.plan({{"MainForce", "Frigate = 1,1"}});
+        TacticalPpInput in = f.input(TacticalMode::Space);
+        in.pool = {{2001, 0, 33.0f, 1, -1, false, 1, false}};
+        in.pop_cap = 300.0f;
+        in.pop_used = 263.0f;
+        TacticalPpResult r;
+        CHECK(!solve_tactical_pp(in, r));
+        in.free_units = {{13, 0, {}, 1.0f, true}};
+        CHECK(solve_tactical_pp(in, r));
+        CHECK(r.picks.size() == 1 && r.picks.front().source == PpSource::Reinforcement && r.picks.front().ref == 2001);
+        in.pop_used = 270.0f;
+        CHECK(!solve_tactical_pp(in, r));
+        in.pop_used = 263.0f;
+        in.pool.front().reserved = true;
+        CHECK(!solve_tactical_pp(in, r));
+    }
     // 2. A company entry serves count(E) selections of its member type in one TF, charged once; minimum not met fails;
     //    Setup C draws one int per candidate with >= 2 teams.
     {
