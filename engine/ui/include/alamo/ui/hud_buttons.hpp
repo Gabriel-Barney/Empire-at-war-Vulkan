@@ -114,6 +114,8 @@ struct ButtonClick {
 class HudButtons {
 public:
     void bind(const ComponentTable& table) { table_ = &table; }
+    // Both fast-forward buttons display the effective speed, even when it changes without a click.
+    void set_fast_forward(bool fast) { fast_forward_ = fast; }
     // #698 Associated_Text (component type +0x3c0): retail's component creation (0x349a20 [H]) looks a non-empty key up in
     // the text table and makes it the component's text. Gives every bound component with one that text (localised by
     // `text`; the key itself without a table or an entry, as the HUDs' other keyed texts). HUD code may replace it later.
@@ -167,6 +169,7 @@ private:
     };
     mutable std::map<uint32_t, IconFade> fades_;
     HudSfxHook sfx_;
+    bool fast_forward_ = false;
     int32_t hover_ = -1, pressed_ = -1;
     double hover_since_ = 0.0;
 };

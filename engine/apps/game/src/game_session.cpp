@@ -1020,8 +1020,7 @@ void GameSession::sync_rate_lock(sim::SimHost& h) {
             if (const lua::PresentationLog* log = st->presentation()) {
                 lock = log->state().cinematic_rate_lock();
                 // binding-consumer: Cancel_Fast_Forward (0x6aa1e0 -> HUD 0x2f4a80: fast mode back to normal speed, the
-                // fast-forward button reset; legacy docs/re/MCX6_T05_CINEMATIC_BINDINGS.md §5). [port] The port's b_fast_forward has
-                // no pressed state to reset.
+                // fast-forward button reset; legacy docs/re/MCX6_T05_CINEMATIC_BINDINGS.md §5). The HUD reads the effective speed each frame.
                 if (!log->state().fast_forward && h.pacing().fast()) h.pacing().set_fast(false);  // Lua Cancel_Fast_Forward
             }
 #endif

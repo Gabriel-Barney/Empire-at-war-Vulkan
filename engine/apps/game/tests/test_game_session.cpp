@@ -558,6 +558,8 @@ bool live_run(const game::GameData& data, const game::SessionSpec& spec, command
     }
 #ifdef ALAMO_GAME_HAVE_UI
     // Pause / resume through the command stream: once the pause entry drained, no tick runs until the resume.
+    s.set_fast_forward(true);
+    CHECK(s.fast_forward_active());
     CHECK(s.set_paused(true));
     for (int i = 0; i < 3; ++i) s.tick();
     CHECK(s.paused());
@@ -565,6 +567,7 @@ bool live_run(const game::GameData& data, const game::SessionSpec& spec, command
     for (int i = 0; i < 10; ++i) CHECK(!s.tick());
     CHECK(s.host().frame() == paused_at);
     CHECK(s.set_paused(false) && !s.paused());
+    CHECK(!s.fast_forward_active());
     for (int i = 0; i < 3; ++i) s.tick();
     CHECK(s.pause_events() == 2);
     std::printf("pause: paused at frame %" PRIu64 ", resumed\n", paused_at);
@@ -1736,6 +1739,7 @@ void rate_lock_test(const game::GameData& data, const game::SessionSpec& spec) {
             s.tick();
             const bool locked = lock && s.host().frame() >= kFrom && s.host().frame() < kTo;
             if (s.cinematic_rate_lock() != locked) pacing_ok = false;
+            if (s.fast_forward_active() == locked) pacing_ok = false;
             if (s.host().pacing().rate() != (locked ? sim::kCinematicRate : sim::kFastModeRate)) pacing_ok = false;
         }
         if (lock) CHECK(s.rate_lock_ticks() == kTo - kFrom);

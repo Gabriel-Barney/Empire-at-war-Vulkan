@@ -7,6 +7,7 @@
 #include "alamo/data/xml.hpp"
 #include "alamo/data/xml_values.hpp"
 #include "alamo/ui/gui_dialog.hpp"
+#include "alamo/ui/hud_action.hpp"
 #include "alamo/ui/hud_font.hpp"
 #include "ui_strings.hpp"
 
@@ -61,6 +62,28 @@ Rgba8 with_alpha(Rgba8 c, float a) {
 Rgba8 mul(Rgba8 a, Rgba8 b) {
     auto m = [](uint8_t x, uint8_t y) { return static_cast<uint8_t>((static_cast<uint32_t>(x) * y + 127u) / 255u); };
     return {m(a.r, b.r), m(a.g, b.g), m(a.b, b.b), m(a.a, b.a)};
+}
+
+// FoC's 24 x 37 pressed button still shows two arrows. Keep its bevel and fit three copies
+// of the left arrow (pixels [4,12) x [9,28)) into the original 16-pixel-wide symbol.
+void draw_fast_arrows(HudDrawList& dl, uint32_t layer, const TextureAtlas& atlas, const AtlasEntry& art,
+                      Vec2f center, float scale, Rgba8 tint) {
+    const float w = static_cast<float>(atlas.texture_width), h = static_cast<float>(atlas.texture_height);
+    if (w <= 0 || h <= 0) return;
+    HudQuad arrow;
+    arrow.page = kHudPageAtlas;
+    arrow.color = tint;
+    arrow.base_mip_only = true;
+    const float x = static_cast<float>(art.x), y = static_cast<float>(art.y);
+    arrow.uv0 = {(x + 4) / w, (y + 9) / h};
+    arrow.uv1 = {(x + 12) / w, (y + 28) / h};
+    const float step = 16.0f * scale / 3;
+    for (int i = 0; i < 3; ++i) {
+        const float left = center.x - 8 * scale + static_cast<float>(i) * step;
+        arrow.min = {left, center.y - 9.5f * scale};
+        arrow.max = {left + step, center.y + 9.5f * scale};
+        dl.add(layer, HudList::Alpha, arrow);
+    }
 }
 
 }  // namespace
@@ -162,11 +185,13 @@ void HudButtons::update(int32_t hover, std::span<const HudPointerEvent> events, 
         if (!enabled(e.component)) continue;
         const CommandBarComponent& c = (*table_)[static_cast<size_t>(e.component)];
         if (e.button == Button::Left) {
-            if (c.toggle) {
-                ButtonRuntime& r = runtime_[static_cast<uint32_t>(e.component)];
-                r.selected = !r.selected;
-            } else if (c.tab && !c.group.empty()) {
-                select_tab(static_cast<uint32_t>(e.component));
+            if (!is_fast_forward_button(c.name)) {
+                if (c.toggle) {
+                    ButtonRuntime& r = runtime_[static_cast<uint32_t>(e.component)];
+                    r.selected = !r.selected;
+                } else if (c.tab && !c.group.empty()) {
+                    select_tab(static_cast<uint32_t>(e.component));
+                }
             }
             if (sfx_ && !c.click_sfx.empty()) sfx_(c.click_sfx, e.component);
         } else if (e.button == Button::Right) {
@@ -203,12 +228,14 @@ void HudButtons::select_tab(uint32_t component) {
 
 ButtonVisual HudButtons::visual(uint32_t component) const {
     const ButtonRuntime* r = find_state(component);
-    const bool dis = r ? r->disabled : (table_ && component < table_->size() && (*table_)[component].disabled);
-    if (dis) return ButtonVisual::Disabled;
-    if (pressed_ == static_cast<int32_t>(component) && hover_ == static_cast<int32_t>(component)) return ButtonVisual::Pressed;
-    if (r && r->selected) return ButtonVisual::Selected;
-    if (hover_ == static_cast<int32_t>(component)) return ButtonVisual::MouseOver;
-    return ButtonVisual::Normal;
+    const CommandBarComponent* c = table_ && component < table_->size() ? &(*table_)[component] : nullptr;
+    if (r ? r->disabled : c && c->disabled) return ButtonVisual::Disabled;
+    const auto id = static_cast<int32_t>(component);
+    const bool speed_button = c && is_fast_forward_button(c->name);
+    // Pressed uses the same art as Selected. A held click has not changed the speed yet.
+    if (!speed_button && pressed_ == id && hover_ == id) return ButtonVisual::Pressed;
+    if (speed_button ? fast_forward_ : r && r->selected) return ButtonVisual::Selected;
+    return hover_ == id ? ButtonVisual::MouseOver : ButtonVisual::Normal;
 }
 
 void collect_story_gui_clicks(std::span<const HudPointerEvent> events, const ComponentTable& table,
@@ -355,6 +382,9 @@ Vec2f HudButtons::draw(HudDrawList& dl, const TextureAtlas& atlas, FontCache* fo
     if (state_tex)
         add_atlas_quad(dl, layer, state_list_kind, atlas, *state_tex,
                        replaces ? icon_at : offset_up(center, state_off), {}, sc, base);
+    if (vis == ButtonVisual::Selected && atlas.base_command_bar && is_fast_forward_button(c.name) &&
+        state_entry && state_entry->width == 24 && state_entry->height == 37)
+        draw_fast_arrows(dl, layer, atlas, *state_entry, replaces ? icon_at : center, sc, base);
     // Flash.
     if (r.flash)
         if (const std::string* fl = pick(c.flash_texture, alt))

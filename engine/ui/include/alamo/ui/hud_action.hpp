@@ -43,6 +43,11 @@ enum class CommandButton : uint8_t {
 // menu names exact, as the host compared them before #803).
 CommandButton command_button_of(std::string_view component_name);
 
+// The speed indicator and click dispatch must recognise the same command-bar components.
+inline bool is_fast_forward_button(std::string_view name) {
+    return name == "b_fast_forward" || name == "b_fast_forward_t";
+}
+
 namespace hud_act {
 struct ButtonPress {  // a game button (CommandButton)
     CommandButton id = CommandButton::Other;

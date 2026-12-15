@@ -1496,6 +1496,9 @@ void test_controls() {
         fa.texture_width = fa.texture_height = 64;
         fa.add({"i_big.tga", 0, 0, 30, 30, true});
         fa.add({"i_frame.tga", 0, 0, 40, 40, true});
+        fa.add({"i_button_command_bar_ff.tga", 0, 0, 24, 37, true});
+        fa.add({"i_button_command_bar_ff_press.tga", 40, 0, 24, 37, true});
+        fa.add({"i_button_command_bar_ff_pressed.tga", 32, 0, 30, 30, true});
         auto raster = make_box_rasterizer();
         FontCache fonts(*raster);
         auto click = [](auto& hud, int32_t ci, std::vector<commands::EventData>& out) {
@@ -1525,6 +1528,46 @@ void test_controls() {
         out.clear();
         click(t, ft.find("b_play_pause_t"), out);
         CHECK(out.size() == 1 && out[0] == pause_event(true));
+        // Fast forward can end without a second click, for example on pause or a scripted cancellation.
+        auto check_speed = [&](auto& hud, int32_t id) {
+            const auto button = static_cast<uint32_t>(id);
+            auto& buttons = hud.buttons();
+            RoutedInput held;
+            held.hover_component = id;
+            held.hud = {{HudPointerEvent::Kind::Press, Button::Left, id}};
+            hud.update_input(held, false, false, 1.0, out);
+            CHECK(buttons.visual(button) == ButtonVisual::MouseOver);
+            click(hud, id, out);
+            CHECK(buttons.visual(button) == ButtonVisual::MouseOver);
+            buttons.set_fast_forward(true);
+            CHECK(buttons.visual(button) == ButtonVisual::Selected);
+            buttons.set_fast_forward(false);
+            CHECK(buttons.visual(button) == ButtonVisual::MouseOver);
+            click(hud, id, out);
+            buttons.set_fast_forward(true);
+            CHECK(buttons.visual(button) == ButtonVisual::Selected);
+        };
+        gf.paused = false;
+        fa.base_command_bar = true;
+        check_speed(g, ft.find("b_fast_forward"));
+        g.build(gf);
+        auto count_art = [](const HudDrawList& list, float left, float right) {
+            int count = 0;
+            for (uint32_t layer = 0; layer < kHudLayers; ++layer)
+                for (const HudQuad& q : list.items(layer, HudList::Alpha))
+                    if (q.page == kHudPageAtlas && q.uv0.x == left / 64 && q.uv1.x == right / 64) ++count;
+            return count;
+        };
+        // FoC has two arrows on both textures. The fast icon repeats one arrow three times.
+        CHECK(count_art(g.draw_list(), 44, 52) == 3);
+        // A replacement atlas can reuse the name and dimensions for different art.
+        fa.base_command_bar = false;
+        g.build(gf);
+        CHECK(count_art(g.draw_list(), 44, 52) == 0 && count_art(g.draw_list(), 40, 64) == 1);
+        check_speed(t, ft.find("b_fast_forward_t"));
+        t.build(tf, {}, {});
+        // A mod's dedicated three-arrow texture stays intact.
+        CHECK(count_art(t.draw_list(), 32, 62) == 1);
         // Queue markers through the tactical HUD frame.
         TacticalCameraController cam;
         tf.world.view = make_view(cam.params(4.0f / 3.0f), 1024, 768);
