@@ -81,18 +81,22 @@ struct CinematicView {
             const float f = static_cast<float>(std::clamp(remaining, 0.0, 1.0));
             return f * f * (3.0f - 2.0f * f);
         };
-        const float ease = ease_out(entry_left / entry_duration());
-        if (arrival) entry_position = *arrival;  // fade from the last sample if the hull disappears
-        if (entry_position) cp.target = cp.target + (*entry_position - cp.target) * (0.9f * ease);
         if (entry_ship != objects::kNoObjectId) {
-            // #1611: the hull passes below the frame before the horizon rises.
-            // The close pass lasts about 1.5 s. The pitch settles before the pullback.
-            const float close = ease_out(entry_left / 3.5);
-            const float low = ease_out((entry_left - 2.0) / 2.25);
-            cp.distance *= 1.0f - 0.7f * close;
+            if (arrival) entry_position = *arrival;  // fade from the last sample if the hull disappears
+            // The first pass dives toward the hull, then releases the moving focus during the pullback.
+            const float approach = ease_out((entry_left - 4.1) / 0.9);
+            const float track = ease_out((entry_left - 1.3) / 1.65);
+            if (entry_position) cp.target = cp.target + (*entry_position - cp.target) * (track * (0.92f - 0.36f * approach));
+            // #1611: the horizon rises first. The second framing holds for the last
+            // 1.3 seconds, then the HUD cuts to the normal outer zoom.
+            const float low = ease_out((entry_left - 2.25) / 1.75);
+            const float lift = ease_out((entry_left - 1.95) / 1.20);
+            cp.distance *= 1.0f - 0.70f * track + 0.42f * approach;
             cp.orbit_pitch *= 1.0f - low;
-            cp.target.z += 0.45f * cp.distance * close;
+            cp.target.z += (0.35f - 0.45f * approach) * cp.distance * lift;
+            cp.fov_x = 2.0f * std::atan(std::tan(cp.fov_x * 0.5f) * (0.73f + 0.27f * track));
         } else {
+            const float ease = ease_out(entry_left / entry_duration());
             cp.distance *= 1.0f - 0.5f * ease;
             cp.orbit_pitch *= 1.0f - 0.8f * ease;
         }
