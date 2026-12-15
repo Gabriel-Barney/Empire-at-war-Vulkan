@@ -175,6 +175,12 @@ void test_logic() {
     scales.clear();
     fg.regulate(info, take);
     CHECK(near(scales[11], 0.4f, 0.02f));
+    // If the slowest member reaches its slot first, the others still obey the formation cap.
+    w.units[10].has_goal = false;
+    w.units[10].pos = fg.groups()[0].members[0].goal;
+    scales.clear();
+    fg.regulate(info, take);
+    CHECK(scales.count(12) && near(scales[12], 0.6f));
     // arrived (no goals): the move ends, slots unchanged
     const mv::V2 slot_before = fg.groups()[0].members[1].slot;
     for (auto& [id, u] : w.units) u.has_goal = false;

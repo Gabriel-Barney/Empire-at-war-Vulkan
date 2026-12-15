@@ -315,6 +315,78 @@ PaceRun pace_run(bool tight, const float (&turns)[3], V2 dest, Before before) {
     return out;
 }
 
+// #1778: a Strike Cruiser in the Kuat opening gets its speed bonus before the move.
+// An unrelated formation must not change the speed of a loose ship.
+void test_cruise_speed(bool steering, bool other_group) {
+    auto cfg = space_cfg();
+    cfg.space_steering = steering;
+    cfg.constants.space_speed_multiplier = 1.0f;
+    MovementSystem sys{cfg};
+    fleet(sys);
+    SimRng rng(7);
+    if (other_group) {
+        MoveOrder group;
+        group.units = {10, 12};
+        group.destination = {-3000.0f, 0.0f};
+        group.flags = kMoveFlagPlayerOrder;
+        group.cohesion_tight = true;
+        sys.move(group, rng, 0);
+    }
+    CHECK(sys.set_speed_factor(11, 1.18f));
+    order(sys, {11}, false, rng);
+    uint32_t frame = 0;
+    auto travel = [&] {
+        const V2 start = sys.view(11).pos;
+        for (int i = 0; i < 100; ++i) sys.tick(frame++, rng);
+        return distance(start, sys.view(11).pos);
+    };
+    travel();  // finish acceleration
+    if (other_group) CHECK(sys.view(10).cohesion_group != 0);
+    // Frigate 11 normally moves 3 units per frame.
+    CHECK(std::abs(travel() - 354.0f) < 0.1f);
+    CHECK(std::abs(sys.view(11).speed - 3.54f) < 0.01f);
+    CHECK(sys.set_speed_factor(11, 0.5f));
+    travel();
+    CHECK(std::abs(travel() - 150.0f) < 0.1f);
+    CHECK(std::abs(sys.view(11).speed - 1.5f) < 0.01f);
+}
+
+void test_drift_speed() {
+    auto cfg = space_cfg();
+    cfg.constants.should_use_space_idle_movement = true;
+    cfg.constants.idle_movement_frames = 30.0f;
+    cfg.constants.space_idle_movement_speed = 6.0f;
+    MovementSystem sys{cfg};
+    fleet(sys);
+    SimRng rng(7);
+    order(sys, {10}, false, rng);
+    uint32_t f = 0;
+    while (f < 6000 && sys.view(10).has_goal) sys.tick(f++, rng);
+    CHECK(sys.set_speed_factor(10, 0.5f));
+    while (f < 6100 && !sys.view(10).has_goal) sys.tick(f++, rng);
+    CHECK(sys.view(10).has_goal);
+    sys.tick(f++, rng);
+    CHECK(sys.set_speed_factor(10, 1.0f));
+    sys.tick(f, rng);
+    CHECK(std::abs(sys.view(10).speed - 6.0f) < 0.05f);
+}
+
+void test_capped_cruise(float initial_factor) {
+    auto cfg = space_cfg();
+    cfg.constants.space_speed_multiplier = 1.0f;
+    MovementSystem sys{cfg};
+    fleet(sys);
+    SimRng rng(7);
+    CHECK(sys.set_speed_factor(12, initial_factor));
+    order(sys, {10, 12}, true, rng);
+    for (uint32_t f = 0; f < 150; ++f) sys.tick(f, rng);
+    // Ship 10 sets the cap at 2. Ship 12 can meet it before and after its modifier expires.
+    CHECK(std::abs(sys.view(12).speed - 2.0f) < 0.05f);
+    CHECK(sys.set_speed_factor(12, 1.0f));
+    sys.tick(150, rng);
+    CHECK(std::abs(sys.view(12).speed - 2.0f) < 0.05f);
+}
+
 void test_speed_factor_pace() {
     // #157 (backlog b0254): ship 12 flies at speed factor 0.5 from frame 20 (an ability, damaged engines). Loose, it
     // falls far behind; tight, the rest keep pace with it and the fleet still arrives.
@@ -427,6 +499,11 @@ int main() {
     test_speed_factor_pace();  // #157
     test_slot_waits();         // #157
     test_pace_hash_and_save();  // #157
+    test_drift_speed();
+    test_capped_cruise(0.5f);
+    test_capped_cruise(1.18f);
+    for (bool steering : {false, true})
+        for (bool other_group : {false, true}) test_cruise_speed(steering, other_group);
     test_threads();
     if (g_fail) {
         std::printf("FAILED: %d\n", g_fail);

@@ -29,17 +29,17 @@ void MovementSystem::cohesion_pace(std::vector<float>& advance) const {
         else it->second = std::min(it->second, p);
     }
     if (least.empty()) return;
-    advance.resize(units_.size());
+    // Only the extra hold belongs here. Each movement mode applies its own speed.
+    advance.assign(units_.size(), 1.0f);
     for (size_t i = 0; i < units_.size(); ++i) {
         const Unit& u = units_[i];
-        advance[i] = u.speed_factor;
         if (u.cohesion_group == 0 || !u.following || is_fighter(u)) continue;
         auto it = std::find_if(least.begin(), least.end(), [&](const auto& g) { return g.first == u.cohesion_group; });
         if (it == least.end()) continue;
         const float lead = kCohesionLeadFrames * std::min(u.lp.max_speed, u.cohesion_speed);
         if (!(lead > 0.0f)) continue;
         const float ahead = (progress(u) - it->second) * span(u);  // world units ahead of the group's progress
-        advance[i] = u.speed_factor * std::clamp(2.0f - ahead / lead, 0.0f, 1.0f);
+        advance[i] = std::clamp(2.0f - ahead / lead, 0.0f, 1.0f);
     }
 }
 

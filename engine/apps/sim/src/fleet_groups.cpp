@@ -375,9 +375,11 @@ void FleetGroups::regulate(const InfoFn& info, const std::function<void(objects:
         for (const FleetMember& m : g.members) {
             infos.push_back(m.moving ? info(m.id) : FleetUnitInfo{});
             const FleetUnitInfo& u = infos.back();
-            if (!m.moving || !u.valid || !u.has_goal) continue;
-            any_goal = true;
+            if (!m.moving || !u.valid) continue;
+            // A member already in its slot still sets the group's speed limit.
             if (u.max_speed > 0.0f && u.max_speed < slowest) slowest = u.max_speed;
+            if (!u.has_goal) continue;
+            any_goal = true;
             const float p = progress(m, u);
             if (p < p_min) p_min = p;
         }
