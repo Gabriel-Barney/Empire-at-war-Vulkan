@@ -39,6 +39,7 @@
     DERIVED(deployment_.deploy_unload, "scratch inside one call or tick") \
     DERIVED(deployment_.drop_face, "scratch inside one call or tick") \
     SAVED(deployment_.landings, state, hashed) \
+    SAVED(deployment_.cancelled_reinforcements, state, hashed) \
     DERIVED(records_, "#823: the outbound records (BattleRecords): the records of the last tick for the host, cleared or trimmed at the next tick start, and the presentation records since its last drain") \
     REBUILT(visuals_.emit_presentation, "ref2 t02: host switch, armed again by the host after a load (GameSession)") \
     SAVED(retreat_.side, state, hashed) \

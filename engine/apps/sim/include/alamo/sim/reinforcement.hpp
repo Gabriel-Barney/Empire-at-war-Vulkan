@@ -254,6 +254,10 @@ struct ReinforcementArrival {
     bool started = false;
     bool hide35 = false;  // a reinforcing ship (vf82(1), +0x2b2): hidden to frame 35, not by the 7000 test
 
+    // Cinematic state 0x2c can have a negative timer, including the ordinary fleet sentinels.
+    bool cinematic = false;
+    bool reveal_suspended = false;
+
     static constexpr int32_t kState5 = -2, kState4 = -1;
     enum class Step { Wait, Move, Finish };
 
@@ -263,6 +267,12 @@ struct ReinforcementArrival {
     }
 
     Step advance(bool held, auto draw, auto position_ship) {
+        if (cinematic) {  // 0x6269f0: no fleet draw or hold, REVEAL only suspends on an update below 25.
+            ++timer;
+            if (timer < 25) reveal_suspended = true;
+            if (timer >= 120) reveal_suspended = false;
+            return timer >= 150 ? Step::Finish : Step::Move;
+        }
         if (timer == kState5) {  // 0x627590: the start point, then state 4
             start(position_ship);
             timer = kState4;
@@ -272,8 +282,10 @@ struct ReinforcementArrival {
         constexpr float kF = 0.5f;
         if (timer == kState4) timer = std::clamp(draw() + 5 * static_cast<int32_t>(4.0f * kF), 0, 24);
         if (!started) start(position_ship);  // a record from an older state: start where it is
+        if (!held) ++timer;
+        reveal_suspended = timer >= 1 && timer < 120;
         if (held) return Step::Wait;
-        return ++timer > 149 ? Step::Finish : Step::Move;
+        return timer >= 150 ? Step::Finish : Step::Move;
     }
 };
 

@@ -57,6 +57,9 @@ struct ScriptMovementHooks {
     // Start_Cinematic_Space_Retreat -> (unit, delay, false). False = not such a unit. Unset: Hyperspace_Away keeps its
     // Lua order on the direct path; the space retreat line-up happens, nobody jumps (logged).
     std::function<bool(objects::ObjectHandle unit, int32_t delay_frames, bool keep_parent_link)> hyperspace_out_link;
+    std::function<bool(objects::ObjectHandle unit)> cancel_hyperspace;
+    std::function<bool(objects::ObjectHandle unit)> cinematic_arrival;
+    std::function<bool(objects::ObjectHandle unit, int32_t delay_frames)> cinematic_hyperspace_in;
     // Resume_Hyperspace_In() (0x543570) clears the reinforcement hyperspace hold 0x140b27d5f (LINK_TACTICAL
     // P9 == 2, L1_S4_REMAINING §3.4). Unset: only the presentation event is recorded.
     std::function<void()> resume_hyperspace_in;

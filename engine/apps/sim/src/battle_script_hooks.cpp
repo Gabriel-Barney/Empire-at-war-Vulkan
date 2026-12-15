@@ -60,6 +60,9 @@ constexpr BattleScriptHookRow kTable[] = {
     {"ScriptMovementHooks.face_immediate",              B, N, B},
     {"ScriptMovementHooks.movement_first_lock",         B, N, B},
     {"ScriptMovementHooks.hyperspace_out_link",         B, N, B},
+    {"ScriptMovementHooks.cancel_hyperspace",           B, N, N, kR},
+    {"ScriptMovementHooks.cinematic_arrival",           B, N, N, kR},
+    {"ScriptMovementHooks.cinematic_hyperspace_in",     B, N, N, kR},
     {"ScriptMovementHooks.resume_hyperspace_in",        H, N, N, kR},
     {"ScriptMovementHooks.retreat_increment_frames",    B, N, B},
     {"ScriptMovementHooks.move_to",                     B, N, H},
@@ -342,6 +345,23 @@ void wire_battle_script_hooks(BattleVm vm, BattleScriptHookSource source, const 
         k.movement_first_lock = [src](objects::ObjectHandle u) {
             TacticalBattle* bt = src->battle();
             if (TacticalMode* tm = src->mode(); bt && tm) bt->script_first_lock(*tm, src->id_of(u));
+        };
+    if (wired("ScriptMovementHooks.cancel_hyperspace"))
+        k.cancel_hyperspace = [src](objects::ObjectHandle u) {
+            TacticalBattle* bt = src->battle();
+            TacticalMode* tm = src->mode();
+            return bt && tm && bt->cancel_hyperspace(*tm, src->id_of(u));
+        };
+    if (wired("ScriptMovementHooks.cinematic_arrival"))
+        k.cinematic_arrival = [src](objects::ObjectHandle u) {
+            TacticalBattle* bt = src->battle();
+            return bt && bt->cinematic_arrival(src->id_of(u));
+        };
+    if (wired("ScriptMovementHooks.cinematic_hyperspace_in"))
+        k.cinematic_hyperspace_in = [src](objects::ObjectHandle u, int32_t delay) {
+            TacticalBattle* bt = src->battle();
+            TacticalMode* tm = src->mode();
+            return bt && tm && bt->cinematic_hyperspace_in(*tm, src->id_of(u), delay);
         };
     // Hyperspace_Away / Start_Cinematic_Space_Retreat
     if (wired("ScriptMovementHooks.hyperspace_out_link"))

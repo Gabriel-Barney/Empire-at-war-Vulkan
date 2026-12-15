@@ -802,6 +802,170 @@ void test_arrival_hold() {
     CHECK(declared && pool_after > 0 && decided == R::NotAllowed);
 }
 
+// #1778: the TR object script cancels the original flight, reads its destination synchronously,
+// changes layer and starts a cinematic flight even on a defender which had no arrival.
+void test_scripted_arrival(int32_t workers) {
+    WorldPatches patches;
+    patches.types = [](std::string xml) {
+        const std::string from = "<SpaceBehavior>STARSHIP_LOCOMOTOR</SpaceBehavior>";
+        xml.replace(xml.find(from), from.size(), "<SpaceBehavior>SIMPLE_SPACE_LOCOMOTOR</SpaceBehavior><Lua_Script>Entry</Lua_Script>"
+                                                 "<Space_FOW_Reveal_Range>1500</Space_FOW_Reveal_Range>");
+        const std::string behavior = "<Behavior>SELECTABLE, ABILITY_COUNTDOWN</Behavior>";
+        xml.replace(xml.find(behavior), behavior.size(), "<Behavior>SELECTABLE, ABILITY_COUNTDOWN, REVEAL</Behavior>");
+        return xml;
+    };
+    patches.data_extra = [](const std::filesystem::path& root) {
+        write_file(root / "Data/Scripts/GameObject/Entry.lua", R"(
+function Base_Definitions() ServiceRate = 0 end
+function main()
+    if Get_Game_Mode() ~= "Space" then return end
+    Object.Cancel_Hyperspace()
+    local x,y,z = Object.Get_Position().Get_XYZ()
+    Object.Hide(true)
+    Object.Teleport(Create_Position(x,y,z-120))
+    Object.Cinematic_Hyperspace_In(1)
+end
+)");
+    };
+    const char* const prefix = g_temp_prefix;
+    g_temp_prefix = "alamo_sim_battle_story_tests_entry";
+    const auto dp = make_data({}, patches);
+    g_temp_prefix = prefix;
+    const Data& d = *dp;
+    jobs::JobSystem js(jobs::JobSystemConfig{workers});
+    SimConfig cfg;
+    cfg.seed = 2026;
+    cfg.players = 4;
+    cfg.object_scripts = true;
+    SimHost host(d.types, js, cfg);
+    host.set_object_script_files(d.files.get());
+    auto* gs = host.start_galactic(d.rules, make_setup(d, false));
+    CHECK(gs);
+    if (!gs) return;
+    CampaignBattleOptions opt;
+    opt.conflict.human_choice = galactic::BattleChoice::Fight;
+    opt.battle.fog = true;
+    CampaignBattles battles(host, d.crules, *d.catalog, [](const std::string& name, terrain::MapData& m) {
+        if (name != "S10_Space_B") return false;
+        m = space_map();
+        return true;
+    }, opt);
+    CHECK(battles.attach(nullptr));
+    for (const auto f : gs->fleets_at(2, 1)) CHECK(gs->move_fleet(1, f, 1) == commands::RejectReason::None);
+    for (int i = 0; i < 2500 && (!battles.battle() || !battles.battle()->frame()); ++i) host.tick_once();
+    auto* b = battles.battle();
+    auto* tm = host.tactical();
+    CHECK(b && tm);
+    if (!b || !tm) return;
+    b->set_arrival_hold([] { return true; });
+    auto& st = tm->primary();
+    const auto frigate = type_of(d, "S10_Frigate");
+    bool defender = false, attacker = false;
+    for (const auto& r : b->arrivals()) {
+        const auto h = st.find(r.id);
+        if (st.type(h) != frigate) continue;
+        CHECK(r.timer == 25 && r.target.z == -120.0f);
+        defender |= st.owner(h) == 0;
+        attacker |= st.owner(h) == 1;
+    }
+    CHECK(defender && attacker);
+    // Wait for the opening frigates to reveal the drop area.
+    for (int i = 0; i < 126; ++i) host.tick_once();
+    objects::ObjectId reserve = objects::kNoObjectId;
+    CHECK(b->add_built_reserve(0, frigate, reserve));
+    using R = commands::RejectReason;
+    const auto bb = tm->bounds();
+    R result = R::InvalidPosition;
+    for (float y = bb.min.y + 200; y < bb.max.y && result == R::InvalidPosition; y += 250)
+        for (float x = bb.min.x + 200; x < bb.max.x && result == R::InvalidPosition; x += 250)
+            result = b->order_reinforce(*tm, 0, reserve, x, y, host.random().synced());
+    CHECK(result == R::None);
+    if (result != R::None || b->arrivals().empty()) return;
+    const auto dropped = b->arrivals().back();
+    const auto h = st.find(dropped.id);
+    CHECK(dropped.reinforce >= 0 && dropped.hide35);
+    const auto completions = [&] {
+        int count = 0;
+        for (const auto& rec : b->records().landings_unloaded())
+            if (rec.galactic_id == reserve && rec.units.size() == 1 && rec.units[0] == dropped.id) ++count;
+        return count;
+    };
+    CHECK(completions() == 0);
+    const auto remaining = [&] {
+        const Vec3 p = st.position(h);
+        return std::hypot(p.x - dropped.target.x, p.y - dropped.target.y);
+    };
+    CHECK(std::fabs(remaining() - 10803.76f) < 0.05f);
+    if (workers == 0) {
+        // Save between cancellation and delivery. Reload the pre-cancel state first to empty the pending list.
+        ByteWriter before, after;
+        b->write_part(TacticalBattle::SavePart::State, before);
+        CHECK(b->cancel_hyperspace(*tm, dropped.id));
+        CHECK(remaining() < 0.01f && completions() == 0);
+        b->write_part(TacticalBattle::SavePart::State, after);
+        for (auto* w : {&before, &after}) {
+            ByteReader reader(w->bytes());
+            CHECK(b->read_part(TacticalBattle::SavePart::State, reader));
+            b->finalize_load();
+        }
+    }
+    for (int step = 1; step <= 126; ++step) {
+        host.tick_once();
+        CHECK(completions() == (step == 1 ? 1 : 0));
+        if (step == 1) {
+            CHECK(std::fabs(remaining() - 10053.76f) < 0.05f);
+            CHECK(!(b->combat().flags(dropped.id) & tactical::combat::kUnitInvulnerable));
+            CHECK(std::any_of(b->arrivals().begin(), b->arrivals().end(), [&](const auto& r) {
+                return r.id == dropped.id && r.composes && r.cinematic && r.timer == 25;
+            }));
+        }
+        if (step == 6) {
+            ByteWriter w;
+            b->write_part(TacticalBattle::SavePart::State, w);
+            ByteReader reader(w.bytes());
+            CHECK(b->read_part(TacticalBattle::SavePart::State, reader));
+            b->finalize_load();
+        }
+        if (step == 1 || step == 5 || step == 6 || step == 126) {
+            CHECK(b->arrival_hidden(dropped.id) == (step < 6));
+            CHECK(!b->arrival_reveal_suspended(dropped.id));
+            CHECK(st.position(h).z == dropped.target.z - 120.0f);
+        }
+        if (step == 20 || step == 21 || step == 126) {
+            int sounds = 0;
+            for (const auto& e : b->records().hyperspace_sfx()) sounds += e.id == dropped.id;
+            CHECK(sounds == (step >= 21 ? 1 : 0));
+        }
+    }
+    CHECK(completions() == 0 && !b->movement_locked(dropped.id));
+    CHECK(remaining() < 0.01f && b->arrivals().empty());
+    for (const int delay : {26, 27, 30}) {
+        const auto before = st.position(h);
+        CHECK(b->cinematic_hyperspace_in(*tm, dropped.id, delay));
+        CHECK(!b->arrival_reveal_suspended(dropped.id));
+        for (int i = 1; i < delay; ++i) host.tick_once();
+        CHECK(b->movement_locked(dropped.id));
+        CHECK(b->arrival_reveal_suspended(dropped.id));
+        CHECK(std::fabs(remaining() - 10803.76f) < 0.05f);
+        host.tick_once();
+        CHECK(std::fabs(remaining() - 10053.76f) < 0.05f);
+        if (delay == 30) {
+            for (int timer = 26; timer < 120; ++timer) host.tick_once();
+            CHECK(b->arrival_reveal_suspended(dropped.id));
+            host.tick_once();
+            CHECK(!b->arrival_reveal_suspended(dropped.id));
+        }
+        CHECK(b->cancel_hyperspace(*tm, dropped.id));
+        CHECK(!b->movement_locked(dropped.id) && !b->arrival_reveal_suspended(dropped.id));
+        const auto restored = st.position(h);
+        CHECK(before.x == restored.x && before.y == restored.y && before.z == restored.z && completions() == 0);
+    }
+    CHECK(b->hyperspace_out(dropped.id, 1, true));
+    CHECK(!b->cancel_hyperspace(*tm, dropped.id));
+    CHECK(b->hyperspace().departing(dropped.id));
+    CHECK(!b->cinematic_hyperspace_in(*tm, dropped.id, 1));
+}
+
 void test_story_victory_rewards(const Data& d) {
     const StoryRewardRun r = run_story_rewards(d);
     std::printf("  story rewards: held %d / %d at start, monitor hold %d, resumed at %u, declared 0x%x for %d (silent %d) at %u, "
@@ -815,6 +979,8 @@ void test_story_victory_rewards(const Data& d) {
     CHECK(r.summary.find("winner Underworld, victory 16, retreated Empire") != std::string::npos);
     CHECK(r.log.find("Unable to find faction Nobody to force victory") != std::string::npos);
     test_arrival_hold();
+    test_scripted_arrival(0);
+    test_scripted_arrival(4);
 }
 
 // the galactic plot set's ENABLE_VICTORY / VICTORY act on the galactic monitor (GalacticSim::victory_hold,
@@ -943,7 +1109,7 @@ void test_story_block_host(const Data& d) {
 
 // #815: one wiring of the battle script hooks. Wired with no battle (no hook runs; only the slots are set), each VM gets
 // exactly its column of battle_script_hook_table(), and the table keeps today's sets: 56 hooks for story and AI VMs alike,
-// 10 more for the story VMs, 6 more with object scripts (opportunity_fire_changed among them, which the AI VMs also get),
+// 13 more for the story VMs, 6 more with object scripts (opportunity_fire_changed among them, which the AI VMs also get),
 // order_finished for the AI VMs only (the fog library adds 3 rows: 2 for both, 1 story-only).
 // The table records why each story or object-script hook missing from AI VMs is absent.
 void test_battle_script_hook_table() {
@@ -1013,7 +1179,7 @@ void test_battle_script_hook_table() {
             if (!listed) std::printf("  %s: wired, not in the table\n", q.c_str());
             CHECK(listed);
         }
-        const size_t want_count = vm == BattleVm::Story ? 66 + kFog : vm == BattleVm::ObjectScripts ? 72 + kFog : 62 + (kFog ? 2 : 0);
+        const size_t want_count = vm == BattleVm::Story ? 69 + kFog : vm == BattleVm::ObjectScripts ? 75 + kFog : 62 + (kFog ? 2 : 0);
         std::printf("  %s VMs: %zu hooks\n", vm == BattleVm::Story ? "story" : vm == BattleVm::ObjectScripts ? "object-script" : "AI", wired);
         CHECK(wired == want_count);
     }
@@ -1027,6 +1193,8 @@ void test_battle_script_hook_table() {
     const std::string_view no_ai_caller[] = {"ObjectBridge.invulnerable_changed", "ScriptCombatHooks.can_garrison_fire",
                                              "ObjectBridge.anim_frame", "ObjectBridge.has_model", "ObjectBridge.prevent_ai_usage",
                                              "ObjectBridge.spawn_facing", "ScriptMovementHooks.resume_hyperspace_in",
+                                             "ScriptMovementHooks.cancel_hyperspace", "ScriptMovementHooks.cinematic_hyperspace_in",
+                                             "ScriptMovementHooks.cinematic_arrival",
                                              "ObjectBridge.spawn_from_pool",  // #1175
                                              "ObjectBridge.reinforce", "ObjectBridge.reinforcement_done"};  // #1174
     for (const std::string_view h : no_ai_caller) {
@@ -1044,7 +1212,7 @@ void test_battle_script_hook_table() {
         if (gap != !row.ai_unwired_reason.empty()) std::printf("  %.*s: reason %s\n", static_cast<int>(row.name.size()), row.name.data(), gap ? "missing" : "on a wired row");
         CHECK(gap == !row.ai_unwired_reason.empty());
     }
-    CHECK(story_not_ai == 12);  // the ten above, fog globals and the direct AI perception binding
+    CHECK(story_not_ai == 15);  // the thirteen above, fog globals and the direct AI perception binding
     CHECK(battle_script_hook_wire(BattleVm::Ai, "ScriptMovementHooks.move_to") == HookWire::host);
     CHECK(battle_script_hook_wire(BattleVm::Story, "ScriptMovementHooks.move_to") == HookWire::battle);
     CHECK(battle_script_hook_wire(BattleVm::Story, "ObjectBridge.no_such_hook") == HookWire::none);

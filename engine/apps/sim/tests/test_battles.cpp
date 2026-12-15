@@ -4659,7 +4659,7 @@ FlagshipRun flagship_run(const Data& d, const FlagshipCase& k) {
             out.stale_refused = !b->read_part(TacticalBattle::SavePart::State, rs);
             out.stale_refused = out.stale_refused && warnings.size() == 1 && warnings[0].find("battle.state") != std::string::npos &&
                                 warnings[0].find("save version 34;") != std::string::npos &&
-                                warnings[0].find("reads only version 35") != std::string::npos;
+                                warnings[0].find("reads only version 36") != std::string::npos;
             // #961: the module parts read only version 3 (1 and 2 were read before): each part stamped with them is refused
             // before anything is read, and the warning names the part's chunk and the version.
             out.parts_old_refused = true;

@@ -962,6 +962,29 @@ static void test_spawn_and_state(const Db& db) {
     CHECK(s.bridge.state(2).hidden && gnum(vm, "pf") == 1.0 && gnum(vm, "sel") == 0.0 && gnum(vm, "mv") == 0.0);
     // the hyperspace-in arrival shows the model again, ending a Lua hide (the EAW-Remake's arriving ships).
     CHECK(run(vm, "t2.Cinematic_Hyperspace_In(1)") == "" && !s.bridge.state(2).hidden && s.bridge.state(1).hidden);
+    CHECK(run(vm, "Hide_Object(t2, 1)") == "" && s.bridge.state(2).hidden);
+    {
+        PresentationLog log;
+        attach_presentation(vm, &log);
+        ScriptHooks hooks;
+        bool flying = false;
+        hooks.cinematic_hyperspace_in = [&](objects::ObjectHandle, int32_t delay) { return flying = delay == 2; };
+        hooks.cinematic_arrival = [&](objects::ObjectHandle) { return flying; };
+        hooks.cancel_hyperspace = [&](objects::ObjectHandle) {
+            const bool cancelled = flying;
+            flying = false;
+            return cancelled;
+        };
+        s.bridge.script_hooks = &hooks;
+        CHECK(run(vm, "t2.Cinematic_Hyperspace_In(1) t2.Cancel_Hyperspace()") == "");
+        CHECK(s.bridge.state(2).hidden && log.events().empty());
+        CHECK(run(vm, "t2.Cinematic_Hyperspace_In(1.5) mv = t2.Can_Move() and 1 or 0") == "");
+        CHECK(!s.bridge.state(2).hidden && log.events().empty() && gnum(vm, "mv") == 0.0);
+        CHECK(run(vm, "t2.Hide(true) t2.Cancel_Hyperspace() mv = t2.Can_Move() and 1 or 0") == "");
+        CHECK(!s.bridge.state(2).hidden && gnum(vm, "mv") == 1.0);
+        s.bridge.script_hooks = nullptr;
+        attach_presentation(vm, nullptr);
+    }
     CHECK(run(vm, "Hide_Object(t2, 1)") == "" && s.bridge.state(2).hidden);  // hidden again for the no-bridge check below
     CHECK(run(vm, "t1.Override_Max_Speed(false) t1.Unlock_Current_Orders()") == "" && s.bridge.state(1).max_speed_override < 0.0f &&
           !s.bridge.state(1).orders_locked);
