@@ -507,9 +507,10 @@ struct World {
     SimRng rng{0x5150u};
     GalacticSim sim{rules, store, rng};
     std::unique_ptr<ConflictManager> cm;
-    World(std::vector<StartingForce> forces, bool empire_human, bool route_bc = true, bool story_campaign = false) {
+    World(std::vector<StartingForce> forces, bool empire_human, bool route_bc = true, bool story_campaign = false)
+        : World(make_setup(std::move(forces), empire_human, route_bc), story_campaign) {}
+    explicit World(GalacticSetup setup, bool story_campaign = false) {
         std::vector<std::string> diag;
-        GalacticSetup setup = make_setup(std::move(forces), empire_human, route_bc);
         setup.story_campaign = story_campaign;
         CHECK(sim.start(setup, &diag));
         sim.set_emit_events(true);
@@ -1041,6 +1042,97 @@ void test_respawn_tied_to_structure() {
     CHECK(w.sim.respawns_pending(rB).empty());
     CHECK(w.store.alive(w.sim.spawn_unit(pEmpire, rB, tBarracks)));
     CHECK(w.sim.schedule_hero_respawn(hero, rB, 10.0f) && w.sim.respawns_pending(rB).size() == 1);  // 2 > 1
+}
+
+// Check orbit contents inside the hook, before the manager can deduplicate requests or merge fleets.
+void test_conflict_gather_order() {
+    struct Probe final : ConflictHooks {
+        explicit Probe(GalacticSim& s) : sim(s) {}
+        GalacticSim& sim;
+        int calls = 0;
+        void on_space_conflict(PlanetIndex planet, int32_t attacker) override {
+            ++calls;
+            CHECK(planet == rB && attacker == pUnder);
+            CHECK(sim.fleets_at(rB, pUnder).size() == 2);
+        }
+        bool on_invade(int32_t, PlanetIndex, std::span<const objects::ObjectHandle>) override { return false; }
+        void on_service_tail() override {}
+    };
+    for (bool hostile : {false, true}) {
+        World w({{pEmpire, rB, hostile ? tFrigate : tBarracks}, {pUnder, rC, tFrigate}, {pUnder, rA, tCorvette}}, true);
+        Probe probe(w.sim);
+        w.sim.set_conflict_hooks(&probe);
+        const uint32_t lead = w.fleet(rC, pUnder);
+        const uint32_t tail = w.fleet(rA, pUnder);
+        if (lead == kNoFleet || tail == kNoFleet) {
+            CHECK(false);
+            continue;
+        }
+        CHECK(w.sim.move_fleet(pUnder, lead, rB) == commands::RejectReason::None);
+        for (int i = 0; i < 2000 && w.sim.fleets()[lead].position.x > 70.0f; ++i) w.sim.update();
+        CHECK(w.sim.move_fleet(pUnder, tail, rB) == commands::RejectReason::None);
+        for (int i = 0; i < 2000 && w.sim.fleets()[lead].moving; ++i) w.sim.update();
+        CHECK(w.sim.fleets()[tail].moving == !hostile);
+        for (int i = 0; i < 2000; ++i) w.sim.update();
+        CHECK(probe.calls == (hostile ? 1 : 0));
+        CHECK(w.sim.fleets_at(rB, pUnder).size() == 2);
+        w.sim.set_conflict_hooks(nullptr);
+    }
+}
+
+// #1617: the first conflict collects fleets targeting B before constructing the roster.
+// None of the trailing forces is near B when the first ship arrives.
+void test_conflict_gathers_incoming() {
+    enum class Route { Attack, Defend, ThirdParty, EarlierHop, PassingThrough, Revisit, Hidden };
+    for (const auto route : {Route::Attack, Route::Defend, Route::ThirdParty, Route::EarlierHop,
+                             Route::PassingThrough, Route::Revisit, Route::Hidden}) {
+        const int32_t owner = route == Route::Defend ? pEmpire : route == Route::ThirdParty ? pNeutral : pUnder;
+        auto setup = make_setup({{pEmpire, rB, tFrigate}, {pEmpire, rB, tBarracks}, {pUnder, rC, tFrigate}, {owner, rA, tCorvette}}, true);
+        if (route == Route::EarlierHop) alamo::test::GalaxySetupBuilder(setup, "S10").route("A_C", rA, rC);
+        World w(std::move(setup));
+        w.cm->config().human_choice = BattleChoice::Fight;
+        BattleRequest got;
+        int started = 0;
+        w.cm->start_battle = [&](const BattleRequest& request) {
+            got = request;
+            ++started;
+            return true;
+        };
+        const uint32_t lead = w.fleet(rC, pUnder);
+        const uint32_t tail = w.fleet(rA, owner);
+        CHECK(lead != kNoFleet && tail != kNoFleet);
+        if (lead == kNoFleet || tail == kNoFleet) continue;
+        CHECK(w.sim.move_fleet(pUnder, lead, rB) == commands::RejectReason::None);
+        for (int i = 0; i < 2000 && w.sim.fleets()[lead].position.x > 70.0f; ++i) w.sim.update();
+        CHECK(w.sim.fleets()[lead].moving);
+        std::vector<PlanetIndex> path{rA, rB};
+        if (route == Route::EarlierHop) path.insert(path.begin() + 1, rC);
+        if (route == Route::PassingThrough || route == Route::Revisit) path.push_back(rC);
+        if (route == Route::Revisit) path.push_back(rB);
+        if (route == Route::Hidden)
+            for (auto unit : w.sim.fleets()[tail].contents) w.sim.set_galactic_stealth(unit, true);
+        CHECK(w.sim.move_fleet_path(owner, tail, path) == commands::RejectReason::None);
+        for (int i = 0; i < 2000 && !started; ++i) w.sim.update();
+        CHECK(started == 1 && got.info.planet == rB && got.forces.size() == 2);
+        if (got.forces.size() != 2) continue;
+        const bool attacks = route == Route::Attack || route == Route::Revisit || route == Route::Hidden;
+        const bool joins = attacks || route == Route::Defend;
+        const auto& f = w.sim.fleets()[tail];
+        CHECK(f.moving != joins);
+        CHECK(got.forces[0].start.size() == (route == Route::Defend ? 2u : 1u));
+        CHECK(got.forces[1].start.size() == (attacks ? 2u : 1u));
+        if (joins) {
+            CHECK(f.planet == rB && f.hop_speed == 0.0f && f.path.empty() && f.path_index == 0);
+            CHECK(f.position.x == 60.0f && w.store.position(f.object).x == 60.0f);
+        }
+        int arrivals = 0;
+        for (const auto& ev : w.sim.events())
+            if (ev.kind == GalacticEventKind::FleetArrived && ev.fleet == tail) {
+                CHECK(ev.planet == rB && ev.other_planet == rA && ev.value == kArriveFinal);
+                ++arrivals;
+            }
+        CHECK(arrivals == (route == Route::Hidden ? 1 : 0));
+    }
 }
 
 void test_human_fight() {
@@ -2141,6 +2233,8 @@ int main() {
     test_respawn_tied_to_structure();
     test_auto_resolve_rules();
     test_auto_resolve_one_shot();  // #193
+    test_conflict_gather_order();
+    test_conflict_gathers_incoming();
     std::printf("force split\n");
     test_force_split();
     test_space_reserve_groups();
