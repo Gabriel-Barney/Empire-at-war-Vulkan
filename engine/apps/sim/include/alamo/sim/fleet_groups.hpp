@@ -18,16 +18,12 @@
 // x its start distance, exceeds straggler_distance is slowed by 1 - (lead - D) / D, floored at min_leader_scale. A move
 // ends when no member has a movement goal left; the slots stay as they were.
 //
-// Phase 3 (#173; maintainer decision 2026-11-24: groups are made fresh each battle, never carried on the galactic fleet):
-// when a human player's units spawn from a galactic fleet - the opening fleet at the battle start, a reinforcement when
-// it arrives - they join that player's group of the same galactic fleet (`FleetGroup::fleet`), or a new one when there
-// is none or it is full (join_spawned). A unit from no galactic fleet (a pad build, a map object, a land structure)
-// stays ungrouped. A joining member's slot is its offset from the group's current centre in the group's frame, so the
-// other members' slots and a running move are untouched.
+// #173: the opening human fleet forms fresh groups by galactic fleet each battle. Units from the same fleet join
+// an existing group with space, keeping the other members' slots and any running move intact. Pad builds, map objects
+// and land structures stay independent.
 //
-// #645: before calling a reinforcement in, its owner may pick the group it joins (AssignReserve): one of their groups, no
-// group, or back to the rule above. The pick is kept by the reserve's galactic id until the reserve spawns; a picked group
-// that is gone (dissolved, merged away) or full by then falls back to the rule above. Saved and hashed with the groups.
+// #1774: reinforcements arrive ungrouped. Legacy AssignReserve commands and saves (#645) still carry picks keyed by
+// galactic id. They are saved and hashed until the final unload clears them.
 //
 // Determinism (rule 3): groups in a vector in creation order, members ascending by id, every loop in that order, the math
 // is + - * / sqrt and alamo::dmath; ids are issued from a counter and never reused within a battle.
@@ -112,11 +108,6 @@ public:
     commands::RejectReason assign_reserve(uint8_t player, uint32_t reserve, uint16_t group);
     // The pick for `reserve`, kAssignDefault when none.
     uint16_t reserve_assignment(uint32_t reserve) const;
-    // #645: units of `reserve` arrived for `player` from galactic fleet `fleet`: its pick applies (no group, or the
-    // picked group while it is the player's with room), else join_spawned's rule. `last`: the reserve's final arrival
-    // (a land landing unloads in steps, each calling this); the pick is used up then, so every step follows it.
-    void join_reserve(uint8_t player, uint32_t reserve, uint32_t fleet, std::span<const objects::ObjectId> units, const InfoFn& info,
-                      bool last = true);
     struct ReserveAssignment {
         uint32_t reserve = 0;
         uint8_t owner = 0;

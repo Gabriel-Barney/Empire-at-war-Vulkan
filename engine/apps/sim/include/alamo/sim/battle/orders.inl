@@ -54,11 +54,6 @@
     void enable_fleet_groups(bool on) { fleet_state_.enabled = on; }
     bool fleet_groups_enabled() const { return fleet_state_.enabled; }
     const FleetGroups& fleet_groups() const { return fleet_state_.groups; }
-    // #645 (presentation read): the group `player`'s reserve `reserve` would join if it arrived now: its pick (a group id,
-    // commands::kAssignNoGroup), else the galactic-fleet rule's result: the player's oldest group of the reserve's
-    // galactic fleet with room, else kAssignDefault (a new group) while the player has room for one, else kAssignNoGroup
-    // (also with no galactic fleet, or not the player's reserve). `picked` says which.
-    uint16_t fleet_reserve_group(int32_t player, objects::ObjectId reserve, bool& picked) const;
     // A kFleetGroupSubtype payload for `player`, applied to the player's live movable battle units in `selection`.
     commands::RejectReason fleet_group_command(TacticalMode& mode, uint8_t player, std::span<const uint8_t> data,
                                                std::span<const objects::ObjectId> selection);

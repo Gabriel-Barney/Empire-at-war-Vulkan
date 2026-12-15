@@ -337,17 +337,12 @@ void test_join_spawned() {
           warnings[1].find("reads only version 3") != std::string::npos);
 }
 
-// #645: a reserve's pick. Picking a group of the player's, no group, or the default; another player's group is refused;
-// the pick decides where the arriving units go (the picked group, none, or the galactic-fleet rule when the group is
-// gone), is used up, and is saved and hashed.
+// #645: legacy picks still validate ownership and round-trip in saves. The session test covers arrival.
 void test_reserve_assignment() {
     World w;
     w.add(10, 0.0f, 0.0f, 3.0f);
     w.add(11, 100.0f, 0.0f, 3.0f);
     w.add(30, 0.0f, 0.0f, 3.0f, 1);
-    w.add(40, 50.0f, 0.0f, 3.0f);
-    w.add(41, 60.0f, 0.0f, 3.0f);
-    w.add(42, 70.0f, 0.0f, 3.0f);
     const FleetGroups::InfoFn info = w.fn();
     FleetGroups fg;
     const objects::ObjectId mine[] = {10, 11};
@@ -369,31 +364,6 @@ void test_reserve_assignment() {
     FleetGroups back;
     ByteReader br(bw.bytes());
     CHECK(back.read(br) && digest_of(back) == digest_of(fg) && back.reserve_assignment(500) == g0 && back.reserve_assignment(501) == 0);
-    // arrivals: reserve 500 -> the picked group (not a new group of fleet 9); 501 -> no group; 503 (no pick) -> fleet 9's rule
-    const objects::ObjectId a[] = {40}, b[] = {41}, c[] = {42};
-    fg.join_reserve(0, 500, 9, a, info);
-    CHECK(fg.group_of(40) && fg.group_of(40)->id == g0 && fg.reserve_assignment(500) == cmd::kAssignDefault);
-    fg.join_reserve(0, 501, 9, b, info);
-    CHECK(!fg.group_of(41) && fg.reserve_assignments().empty());
-    fg.join_reserve(0, 503, 9, c, info);
-    CHECK(fg.group_of(42) && fg.group_of(42)->fleet == 9);
-    // a picked group that is gone by the arrival: the galactic-fleet rule
-    w.add(43, 80.0f, 0.0f, 3.0f);
-    CHECK(fg.assign_reserve(0, 504, g0) == cmd::RejectReason::None);
-    const objects::ObjectId sel[] = {10};
-    CHECK(fg.apply(0, op(Op::Dissolve), sel, info) == cmd::RejectReason::None);
-    const objects::ObjectId d[] = {43};
-    fg.join_reserve(0, 504, 9, d, w.fn());
-    CHECK(fg.group_of(43) && fg.group_of(43)->fleet == 9);
-    // a land landing unloads in steps: every step follows the pick, the last one uses it up
-    w.add(44, 90.0f, 0.0f, 3.0f);
-    w.add(45, 95.0f, 0.0f, 3.0f);
-    const objects::ObjectId e1[] = {44}, e2[] = {45};
-    CHECK(fg.assign_reserve(0, 505, cmd::kAssignNoGroup) == cmd::RejectReason::None);
-    fg.join_reserve(0, 505, 9, e1, w.fn(), false);
-    CHECK(!fg.group_of(44) && fg.reserve_assignment(505) == cmd::kAssignNoGroup);
-    fg.join_reserve(0, 505, 9, e2, w.fn(), true);
-    CHECK(!fg.group_of(45) && fg.reserve_assignment(505) == cmd::kAssignDefault);
 }
 
 // #177: Merge folds the player's groups with a selected unit into the oldest (lowest id), which keeps its id, name and
@@ -605,15 +575,9 @@ FleetRun run_fleet_battle(const Data& d, int32_t workers, bool on) {
                     as.reserve = static_cast<uint32_t>(res.front().galactic_id);
                     CHECK(b->fleet_group_command(*tm, 0, data(as), {}) == R::None &&
                           b->fleet_groups().reserve_assignment(as.reserve) == as.group);
-                    bool picked = false;  // the pad label's source: the pick
-                    CHECK(b->fleet_reserve_group(0, res.front().galactic_id, picked) == as.group && picked);
                     as.group = cmd::kAssignDefault;
                     CHECK(b->fleet_group_command(*tm, 0, data(as), {}) == R::None);
-                    // no pick: the galactic-fleet rule's result, never "a new group" for a reserve outside a fleet
-                    const uint16_t rule = b->fleet_reserve_group(0, res.front().galactic_id, picked);
-                    CHECK(!picked && (rule == cmd::kAssignNoGroup || rule == cmd::kAssignDefault ||
-                                      b->fleet_groups().group(rule) != nullptr));
-                    CHECK(b->fleet_reserve_group(0, objects::kNoObjectId, picked) == cmd::kAssignNoGroup && !picked);
+                    CHECK(b->fleet_groups().reserve_assignment(as.reserve) == cmd::kAssignDefault);
                 }
             }
             slowest = 3.0e38f;

@@ -185,32 +185,6 @@ uint16_t FleetGroups::reserve_assignment(uint32_t reserve) const {
     return at != assigned_.end() && at->reserve == reserve ? at->group : commands::kAssignDefault;
 }
 
-void FleetGroups::join_reserve(uint8_t player, uint32_t reserve, uint32_t fleet, std::span<const objects::ObjectId> units,
-                               const InfoFn& info, bool last) {
-    const auto at = std::lower_bound(assigned_.begin(), assigned_.end(), reserve,
-                                     [](const ReserveAssignment& a, uint32_t r) { return a.reserve < r; });
-    if (at == assigned_.end() || at->reserve != reserve || at->owner != player) {
-        join_spawned(player, fleet, units, info);
-        return;
-    }
-    const uint16_t pick = at->group;
-    if (last) assigned_.erase(at);
-    if (pick == commands::kAssignNoGroup) return;
-    FleetGroup* g = find(pick);
-    if (!g || g->owner != player) {  // gone since the pick: the galactic-fleet rule
-        join_spawned(player, fleet, units, info);
-        return;
-    }
-    std::vector<objects::ObjectId> rest;
-    for (const objects::ObjectId id : sorted_unique(units)) {
-        const FleetUnitInfo u = info(id);
-        if (!u.valid || u.owner != static_cast<int32_t>(player) || group_of(id)) continue;
-        if (g->members.size() < kMaxMembers) add_joiner(*g, id, u, info);
-        else rest.push_back(id);  // full: the rest take the galactic-fleet rule
-    }
-    if (!rest.empty()) join_spawned(player, fleet, rest, info);
-}
-
 R FleetGroups::apply(uint8_t player, const commands::FleetGroupCommand& c, std::span<const objects::ObjectId> units,
                      const InfoFn& info) {
     using Op = commands::FleetGroupOp;

@@ -119,9 +119,6 @@ commands::RejectReason LiveBattleReadView::reinforce_block(int32_t player, Objec
 bool LiveBattleReadView::fleet_groups_enabled() const { return b_->fleet_groups_enabled(); }
 std::span<const FleetGroup> LiveBattleReadView::fleet_groups() const { return b_->fleet_groups().groups(); }
 const FleetGroup* LiveBattleReadView::fleet_group(uint16_t id) const { return b_->fleet_groups().group(id); }
-uint16_t LiveBattleReadView::fleet_reserve_group(int32_t player, ObjectId reserve, bool& picked) const {
-    return b_->fleet_reserve_group(player, reserve, picked);
-}
 
 bool LiveBattleReadView::production_enabled() const { return b_->production_enabled(); }
 std::vector<BattleReadView::BuildOptionInfo> LiveBattleReadView::station_build_options(const objects::ObjectStore& st, int32_t player,

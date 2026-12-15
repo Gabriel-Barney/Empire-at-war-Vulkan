@@ -9,10 +9,6 @@
 
 namespace alamo::ui {
 
-HudAction reinforcement_group_action(int32_t component, const std::string& name, const HudReinforcement& r) {
-    return HudAction(hud_act::ReinforcementGroup{r.unit}, component, name);
-}
-
 HudAction begin_reinforcement_action(int32_t component, const std::string& name, const HudReinforcement& r) {
     return HudAction(hud_act::BeginReinforcement{r.unit}, component, name);
 }
@@ -88,22 +84,6 @@ void TacticalHud::build_reinforcements(const TacticalHudFrame& f) {
                                          f.faction_alt, f.time, static_cast<int32_t>(layer) - c.base_layer, HudButtons::Caption::OffsetYUp);
         const Vec2f pad_center = p.size.x > 0 ? p.rect_center : p.center;
         hit(ci, layer, pad_center, size);
-        if (!e.group.empty() && fonts_) {  // #645 opt-in group label
-            HudTextStyle st;
-            st.font = font_of(ci, 6.0f);
-            if (st.font >= 0) {
-                st.color = Rgba8{220, 220, 220, 255};
-                st.outline = true;
-                st.align = TextAlign::Center;
-                // Stay inside the pad and leave the bottom third for the count.
-                const float width = std::max(1.0f, size.x - 4.0f);
-                const float height = std::max(1.0f, size.y * 2.0f / 3.0f - 2.0f);
-                const float text_height = measure_text_block(*fonts_, canvas_, e.group, width, st).height;
-                if (text_height > height) st.scale = height / text_height;
-                add_text_block(dl_, layer, HudList::Text, *fonts_, canvas_, e.group,
-                               {pad_center.x, pad_center.y + 0.5f * size.y - 2.0f}, width, st);
-            }
-        }
         pad_.slots.push_back({ci, e});
         ++stats_.reinforcements;
     }

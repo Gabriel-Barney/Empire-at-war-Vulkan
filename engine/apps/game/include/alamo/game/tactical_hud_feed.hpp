@@ -8,7 +8,6 @@
 //                          bar and build queue, the order buttons (HUD_GAPS §5), the land bombing-run / space special
 //                          weapon button (§9), the bombardment and TSW switches (#717 / #718), the squadron wings, the
 //                          fleet groups and the command buttons (b_retreat, b_reinforcement, beacon, movie mode).
-//   reserve_group_label    #645: the reinforcement pad's fleet group label of a reserve.
 //   reinforcement_pad      #1483: the reinforcement pad entries, one per reserve type (0x316260).
 //
 // The host keeps what needs the renderer, the window or the text database: the camera view, the cursor and drag box, the
@@ -87,8 +86,6 @@ struct TacticalHudView {
     bool tsw_pressed = false;
 };
 
-// #645: "No group", "New group", the group's name or "Group N"; "Auto: " before it unless the player picked it.
-std::u32string reserve_group_label(const sim::BattleReadView& b, int32_t local_player, objects::ObjectId reserve);
 // #1483 (0x316260 [H]): the reinforcement pad - one entry per type of the local player's reserves (count = its reserves,
 // shown "xN"), types ascending; `unit` = the first of them that may come in now, else the first; available when any may.
 std::vector<ui::HudReinforcement> reinforcement_pad(const sim::BattleReadView& b, const TacticalHudView& v,

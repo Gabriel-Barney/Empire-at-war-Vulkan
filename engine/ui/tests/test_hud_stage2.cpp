@@ -2776,12 +2776,9 @@ void test_reinforcement_tray() {
     CHECK2(corners.size() == 1 && near2(corners[0].uv0.x, 50.0f / 256.0f));
     const auto caption = hud.draw_list().items(6, HudList::Text);
     CHECK2(!caption.empty());
-    const size_t count_quads = caption.size();
     const Vec2f at = hud.layout().placement(static_cast<uint32_t>(slot)).rect_center;
-    float count_top = at.y - pad.half_size.y;
     for (const HudQuad& q : caption) {
         CHECK2(q.min.x > at.x && q.max.y < at.y);  // lower right of the pad
-        count_top = std::max(count_top, q.max.y);
     }
     // Cargo stays at full brightness but has no space reinforcement command.
     frame.providers.reinforcements = [](std::vector<HudReinforcement>& out) {
@@ -2792,19 +2789,6 @@ void test_reinforcement_tray() {
     hud.build(frame, {}, {});
     const auto cargo = hud.draw_list().items(6, HudList::Alpha);
     CHECK2(cargo.size() == 1 && cargo[0].color.r == 255 && !hud.draggable_reinforcement(slot));
-    frame.providers.reinforcements = [](std::vector<HudReinforcement>& out) {
-        auto& r = out.emplace_back();
-        r.count = 2;
-        r.group = U"Auto: New group";
-    };
-    hud.build(frame, {}, {});
-    const auto combined = hud.draw_list().items(6, HudList::Text);
-    CHECK2(combined.size() > count_quads);
-    for (size_t i = count_quads; i < combined.size(); ++i) {
-        const HudQuad& q = combined[i];
-        CHECK2(q.min.x >= at.x - pad.half_size.x && q.max.x <= at.x + pad.half_size.x &&
-               q.min.y > count_top && q.max.y <= at.y + pad.half_size.y);
-    }
     frame.providers.reinforcements = [](std::vector<HudReinforcement>& out) {
         out.emplace_back().unit = 555;
         out.emplace_back().unit = 556;
@@ -2879,7 +2863,6 @@ void test_tactical_stage2() {
         HudReinforcement r;
         r.unit = 555;
         r.icon = "i_icon_unit.tga";
-        r.group = U"Auto: Group 1";  // #645 fleet groups on
         out.push_back(r);
     };
     RadarEvents pings;
@@ -3181,8 +3164,8 @@ void test_tactical_stage2() {
     {
         CHECK2(hud.reinforce_list_open());  // #463: opened above
         auto [cmds, acts] = click("r_0000", Button::Left);
-        CHECK2(cmds.empty() && acts.size() == 1 && acts[0].kind() == HudAction::Kind::BeginReinforcement &&
-               acts[0].as<hud_act::BeginReinforcement>()->reserve == 555);
+        // Press and release in one frame never arm the next world click.
+        CHECK2(cmds.empty() && acts.empty() && !hud.dragged_reinforcement());
         // #1603: the pad owns the entire drag. The router never clicks the world on release.
         InputRouter router;
         RouteHooks hooks;
@@ -3208,10 +3191,9 @@ void test_tactical_stage2() {
         acts.clear();
         hud.update_input(ri, false, false, 3.1, cmds, &acts);
         CHECK2(cmds.empty() && acts.empty() && !hud.dragged_reinforcement() && hud.reinforce_list_open());
-        // #645: a right click asks for the next group choice of that reserve
+        // #1774: right click has no reserve action, even when fleet groups are enabled.
         auto [rc, ra] = click("r_0000", Button::Right);
-        CHECK2(rc.empty() && ra.size() == 1 && ra[0].kind() == HudAction::Kind::ReinforcementGroup &&
-               ra[0].as<hud_act::ReinforcementGroup>()->reserve == 555);
+        CHECK2(rc.empty() && ra.empty() && !hud.dragged_reinforcement());
         const commands::EventData re = reinforce_event(555, {10, 20, 0});
         CHECK2(re.type() == commands::EventType::Reinforce && re.u("unit") == 555 && re.valid());
     }

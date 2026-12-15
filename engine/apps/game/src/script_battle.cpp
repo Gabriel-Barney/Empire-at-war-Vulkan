@@ -1,5 +1,7 @@
 #include "script_steps.hpp"
 
+#include <algorithm>
+
 namespace alamo_game_app::script {
 
 constexpr int kNoEnemyFrames = 450;
@@ -612,16 +614,12 @@ ScriptStep step_voice_playtest(uint32_t frames) {
             frames + 600};
 }
 
-// Battle (P4 host): a reinforcement from the pad - the pad's BeginReinforcement action for the first reserve, then a left
-// click in the world at the screen centre (the camera is on the local units) = the drop point -> Reinforce in the command
-// stream. A drop the cap refuses (QueueFull) is repeated every 90 frames until one deployed or 900 frames passed (the
-// battle may end first). Without reserves: a note after 60 frames.
+// Battle (P4 host): drag the first available portrait to the screen centre, retrying every 90 frames.
 ScriptStep step_reinforce() {
     struct State {
         int phase = 0;
         uint32_t n = 0, next = 0;
         uint64_t rejected0 = 0;
-        ClickState click;
     };
     auto st = std::make_shared<State>();
     return {"reinforcement drop", [st](AppProbe& a, ui::InputFrame& f) {
@@ -656,17 +654,37 @@ ScriptStep step_reinforce() {
                     // [port: Gabriel, 2026-11-13] with 12-fighter squadrons the starting fleet can fill the space cap, so
                     // the pad refuses the pick itself (reinforce_available: QueueFull) and no drop is ever clicked: the
                     // same answer as a refused drop.
-                    if (st->n > 60 && a.reinforce_drops() == 0 && !a.reinforce_available(pool[0].galactic_id)) {
+                    if (st->n > 60 && a.reinforce_drops() == 0 && std::none_of(pool.begin(), pool.end(), [&](const auto& r) {
+                            return a.reinforce_available(r.galactic_id);
+                        })) {
                         std::printf("script: reinforcement drop answered: pick refused (cap full)\n");
                         return true;
                     }
-                    ui::HudAction act(ui::hud_act::BeginReinforcement{static_cast<uint32_t>(pool[0].galactic_id)});
-                    a.hud_actions({act});
-                    st->phase = 1;
+                    auto& hud = a.ui().tactical_hud;
+                    if (!hud.reinforce_list_open()) {
+                        a.hud_actions({ui::HudAction(ui::hud_act::ButtonPress{ui::CommandButton::Reinforcement})});
+                        return false;
+                    }
+                    for (const auto& hit : hud.hit_boxes()) {
+                        if (!hud.draggable_reinforcement(hit.component)) continue;
+                        const auto px = hud.canvas().canvas_to_pixel(0.5f * (hit.min.x + hit.max.x), 0.5f * (hit.min.y + hit.max.y));
+                        f.mouse_inside = true;
+                        f.mouse_x = static_cast<int32_t>(px.x);
+                        f.mouse_y = static_cast<int32_t>(px.y);
+                        f.buttons_pressed = f.buttons_down = ui::button_bit(ui::Button::Left);
+                        st->phase = 1;
+                        break;
+                    }
                     return false;
                 }
-                if (click_at(st->click, f, static_cast<int32_t>(a.width() / 2), static_cast<int32_t>(a.height() / 2), ui::Button::Left)) {
-                    st->click = {};
+                f.mouse_inside = true;
+                f.mouse_x = static_cast<int32_t>(a.width() / 2);
+                f.mouse_y = static_cast<int32_t>(a.height() / 2);
+                if (st->phase == 1) {
+                    f.buttons_down = ui::button_bit(ui::Button::Left);
+                    st->phase = 2;
+                } else {
+                    f.buttons_released = ui::button_bit(ui::Button::Left);
                     st->phase = 0;
                     st->next = st->n + 90;
                 }

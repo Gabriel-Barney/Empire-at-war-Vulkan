@@ -9,7 +9,7 @@ lines engine/lua/src/vm_persist.cpp 1658 # Heap traversal and reconstruction mus
 lines engine/shaderxlat/src/translate.cpp 1701 # The opcode emitters share register and control flow state for one shader.
 lines engine/ui/src/galactic_hud.cpp 2382 # Panel construction and input routing share the same per-frame control layout.
 lines engine/ui/src/gui_dialog.cpp 2010 # Control input and drawing share the dialog geometry and scroll state.
-lines engine/ui/src/tactical_hud.cpp 2092 # Command buttons, panels and fleet tabs are built from the same tactical frame.
+lines engine/ui/src/tactical_hud.cpp 2083 # Command buttons, panels and fleet tabs are built from the same tactical frame.
 members AbilitySystem 28
 members App 48
 members BattleAi 52

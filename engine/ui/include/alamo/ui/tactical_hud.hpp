@@ -151,10 +151,6 @@ struct HudReinforcement {
     std::string icon;
     uint32_t count = 1;         // #1483: the entry's reserves (one entry per type, 0x316260), drawn "xN" past one
     bool available = true;
-    // [port] #645 (fleet groups on): the fleet group the reserve joins on arrival, as a short label inside the pad (the
-    // pick, else what the galactic-fleet rule gives); empty with fleet groups off. A right click on the pad asks the host
-    // for the next choice (HudAction::ReinforcementGroup).
-    std::u32string group;
 };
 struct HudProviders {
     std::function<void(const SelectedGroup& group, std::vector<HudAbility>& out)> abilities;
@@ -774,8 +770,6 @@ commands::EventData fleet_button_event(bool merge);
 HudAction tactical_buy_action(int32_t component, const std::string& name, uint32_t builder, const HudBuildOption& o, bool shift,
                               bool ctrl);
 HudAction begin_reinforcement_action(int32_t component, const std::string& name, const HudReinforcement& r);
-// #645: the right click on a reinforcement pad (fleet groups on): HudAction::ReinforcementGroup for `r`.
-HudAction reinforcement_group_action(int32_t component, const std::string& name, const HudReinforcement& r);
 // [port] #587 a command-bar button's state under the Lua GUI_Component_Visibility / _Enable overrides (mods; ButtonRuntime
 // script_visible / script_enabled, -1 = none): the override when the script set one, else the feed's.
 inline bool script_hidden(int8_t script_visible, bool feed_hidden) { return script_visible >= 0 ? script_visible == 0 : feed_hidden; }

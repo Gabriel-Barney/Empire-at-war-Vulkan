@@ -113,11 +113,6 @@ public:
     std::vector<IconLink> icons;                       // ascending unit id
     std::vector<sim::FleetGroup> groups;                    // creation order
     bool groups_on = false;
-    struct ReserveGroup {
-        uint16_t group = commands::kAssignDefault;
-        bool picked = false;  // the player's pick (else the galactic-fleet rule's group)
-    };
-    std::map<ObjectId, ReserveGroup> reserve_group;  // absent: kAssignDefault, not picked
     std::map<ObjectId, commands::RejectReason> reinforce_refusals;
     bool production_on = false;
     ObjectId tsw = objects::kNoObjectId;
@@ -287,11 +282,6 @@ public:
         for (const sim::FleetGroup& g : groups)
             if (g.id == id) return &g;
         return nullptr;
-    }
-    uint16_t fleet_reserve_group(int32_t, ObjectId reserve, bool& picked) const override {
-        const auto it = reserve_group.find(reserve);
-        picked = it != reserve_group.end() && it->second.picked;
-        return it == reserve_group.end() ? commands::kAssignDefault : it->second.group;
     }
     bool production_enabled() const override { return production_on; }
     std::vector<BuildOptionInfo> station_build_options(const objects::ObjectStore&, int32_t, ObjectId builder) const override {
