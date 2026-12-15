@@ -121,6 +121,8 @@ enum class AbilityEventKind : uint8_t {
 };
 // The last AbilityEventKind: the save reader accepts kinds up to it (keep it the enum's last entry).
 inline constexpr AbilityEventKind kLastAbilityEventKind = AbilityEventKind::StealthRevealed;
+// The enumerator's name ("Activated", "EffectOn", ...); "" out of range. Run coverage (#1666).
+const char* ability_event_kind_name(AbilityEventKind k);
 
 // StopOrder `value` (MOVEMENT §4.7.2 / §4.7.5): a plain stop; the stop-and-hold 0x3a9880 (leave every
 // coordinator, then the adopt 0x39bcb0: one FormationClass ctor draw; DEPLOY 0x3a1ce0 since skai t19); a stop followed

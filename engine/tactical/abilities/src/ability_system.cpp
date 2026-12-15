@@ -2,9 +2,11 @@
 #include "alamo/tactical/abilities/x86_int.hpp"
 
 #include <algorithm>
+#include <iterator>
 
 #include "alamo/core/dmath.hpp"
 #include "alamo/core/log.hpp"
+#include "alamo/core/run_coverage.hpp"
 
 namespace alamo::tactical::abilities {
 
@@ -395,6 +397,51 @@ void AbilitySystem::deactivate_early(Obj& o, uint32_t t, uint32_t frame) {
         event(AbilityEventKind::Ready, static_cast<uint8_t>(t), o.id, kNoObject, frame);
 }
 
+const char* ability_event_kind_name(AbilityEventKind k) {
+    static constexpr const char* kNames[] = {
+        "Activated",
+        "Deactivated",
+        "Ready",
+        "Ended",
+        "Unhandled",
+        "TargetIssued",
+        "PendingFired",
+        "Immobilised",
+        "Released",
+        "InterdictOn",
+        "InterdictOff",
+        "StealthOn",
+        "StealthBroken",
+        "StealthDetected",
+        "EffectOn",
+        "Zap",
+        "Redirected",
+        "Blocked",
+        "EnginesOffline",
+        "SelfDamage",
+        "SpawnObject",
+        "MoveOrder",
+        "StopOrder",
+        "OwnerChanged",
+        "Deployed",
+        "MineTriggered",
+        "Stunned",
+        "EnginesOnline",
+        "RemoveSilently",
+        "MarkerTossed",
+        "BribeRefused",
+        "Lured",
+        "GravityFieldPower",
+        "GravitySlow",
+        "TrooperReleased",
+        "BribeApplied",
+        "StealthRevealed",
+    };
+    static_assert(std::size(kNames) == static_cast<size_t>(kLastAbilityEventKind) + 1);
+    const auto i = static_cast<size_t>(k);
+    return i < std::size(kNames) ? kNames[i] : "";
+}
+
 void AbilitySystem::event(AbilityEventKind k, uint8_t type, ObjectId id, ObjectId target, uint32_t frame) {
     AbilityEvent e;
     e.kind = k;
@@ -403,6 +450,11 @@ void AbilitySystem::event(AbilityEventKind k, uint8_t type, ObjectId id, ObjectI
     e.target = target;
     e.frame = frame;
     events_.push_back(e);
+    if (coverage::Recorder* rec = coverage::recorder()) {  // #1666 run coverage (observational)
+        const Obj* o = obj(id);
+        rec->count(coverage::Table::Abilities, o ? std::string_view(desc(*o).name) : std::string_view("<none>"),
+                   ability_type_info(type).name, ability_event_kind_name(k));
+    }
     if (k == AbilityEventKind::EffectOn) {  // the presentation copy (never read by the sim)
         if (!activations_.empty() && activations_.front().frame + kVisualKeepFrames < frame)
             std::erase_if(activations_, [frame](const AbilityActivation& v) { return v.frame + kVisualKeepFrames < frame; });

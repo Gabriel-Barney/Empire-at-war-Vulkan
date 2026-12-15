@@ -1,3 +1,4 @@
+#include "alamo/core/run_coverage.hpp"
 #include "combat_system_internal.hpp"
 
 namespace alamo::tactical::combat {
@@ -760,6 +761,7 @@ bool CombatSystem::fire_hardpoint(Unit& u, Hardpoint& h, uint32_t frame, SimRng&
     const float damage = (hd.projectile_damage > 0.0f ? hd.projectile_damage : pd.damage) * dscale;
     const uint16_t dtype = hd.damage_type != kNoTypeId ? hd.damage_type : pd.damage_type;
     spawn(u, pd, static_cast<uint32_t>(proj), damage, dtype, muzzle, aim, &t, thp, range, frame);
+    if (coverage::Recorder* rec = coverage::recorder()) rec->count(coverage::Table::Weapons, ud.name, hd.name);  // #1666
     // mcx4 t10 (MCX4_T10_RE_ANSWERS §3): Projectile_Appearance_Delay_Frames holds the new shot until frame + delay (the
     // projectile service and the sweep skip a projectile while its launch frame >= the frame).
     if (hd.projectile_appearance_delay_frames > 0)
@@ -925,6 +927,7 @@ void CombatSystem::fire_unit_weapon(Unit& u, uint32_t frame, SimRng& rng) {
     }
     spawn(u, pd, static_cast<uint32_t>(proj), pd.damage * dscale, pd.damage_type, muzzle, aim, tp, thp, range, frame,
           lob ? &sol : nullptr, q);
+    if (coverage::Recorder* rec = coverage::recorder()) rec->count(coverage::Table::Weapons, ud.name, coverage::kUnitWeapon);
     // mcx4 t03 (LOB_SOLVER §5.3): with Fires_Forward the aim 0x54a270 yields the shooter's own orientation as the facing F,
     // so the shot leaves along the unit's facing (a grenade keeps the solver's pitch and speed on that heading); the aim
     // point above still sets FireAtPosition and the travel limit. [port] Units have no pitch or roll: the facing is level.
@@ -1226,6 +1229,7 @@ void CombatSystem::spawn(const Unit& shooter, const ProjectileDesc& pd, uint32_t
         add_rocket(p, aim, muzzle);
     }
     projectiles_.push_back(p);
+    if (coverage::Recorder* rec = coverage::recorder()) rec->count(coverage::Table::Projectiles, pd.name);  // #1666
 }
 
 }  // namespace alamo::tactical::combat

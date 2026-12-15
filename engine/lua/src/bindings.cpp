@@ -485,6 +485,10 @@ int invoke(lua_State* L, const Invocation& inv, char* err, size_t cap) noexcept 
         std::snprintf(err, cap, "%s: no engine calls while the script is built ahead", inv.label);
         return -1;
     }
+    if (detail::ScriptCoverage* cov = inv.vm->coverage.get()) {  // #1666 run coverage
+        if (inv.counter < cov->rows.size()) ++cov->rows[inv.counter];
+        else ++cov->extra[inv.label];
+    }
     const StoreSwap swap(inv.vm, inv.self);
     Call c{L, inv.vm, inv.self, inv.first, inv.nargs};
     if (gate_fails(*inv.vm, inv.gate)) {

@@ -27,6 +27,7 @@ int main(int argc, char** argv) {
     test_x86_timers();
     test_parse();
     test_modes();
+    test_run_coverage();  // #1666
     test_gates();
     test_squad();
     test_black_market_gate();

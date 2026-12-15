@@ -457,6 +457,14 @@ if(_alamo_sim)
     alamo_add_worker_count_check(alamo_headless_skirmish_ai_synthetic_ai_lane REFERENCE
         COMMAND alamo_headless --skirmish-ai synthetic --quiet --ai-lane
         TIMEOUT 600 PROPERTIES RESOURCE_LOCK alamo_a1_skirmish_ai)  # the synthetic data folder, as the other synthetic runs
+    # #1666 --audit-out: the same runs with the run coverage document at 0 and 4 workers match the 0-worker CRC log above
+    # and give the same document, which holds a known script line, binding, type, weapon and projectile
+    # (headless/check_audit_out.cmake).
+    add_test(NAME alamo_headless_audit_out
+             COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:alamo_headless> -DGOLDEN=${alamo_headless_skirmish_ai_synthetic_ai_lane_CRC}
+                     -DOUT=${CMAKE_CURRENT_BINARY_DIR}/audit_out -P ${CMAKE_CURRENT_SOURCE_DIR}/headless/check_audit_out.cmake)
+    set_tests_properties(alamo_headless_audit_out PROPERTIES TIMEOUT 600 RESOURCE_LOCK alamo_a1_skirmish_ai
+                         FIXTURES_REQUIRED alamo_headless_skirmish_ai_synthetic_ai_lane_w0)
     # skai: the skirmish host on _MP_SPACE_GEONOSIS with an idle human Empire (the retail Geonosis trace's setup): stations
     # from the team markers, both slots' default squadrons, MP_Default_Credits, the per-frame station income; skipped without ALAMO_FOC_DATA.
     add_test(NAME alamo_headless_skirmish_ai_geonosis

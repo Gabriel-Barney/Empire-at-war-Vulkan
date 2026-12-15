@@ -8,13 +8,18 @@
 //   * no hook is left on the state afterwards: the VM still saves (vm_persist refuses a state with a debug hook);
 //   * a host callback called through protected_call from inside a running script counts against that run's budget, so
 //     an endless loop calling a well-behaved guarded callback stops; a Lua pcall around the spent budget does not keep
-//     the loop going either.
+//     the loop going either;
+//   * #1666: with a run coverage Recording in scope the same hook also counts lines: a runaway stops at the same count,
+//     no hook is left, the executed lines and the binding calls are recorded, and a chunk from the compiled-chunk cache
+//     keeps its line numbers.
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <set>
 #include <string>
 
 #include "alamo/core/bytes.hpp"
+#include "alamo/core/run_coverage.hpp"
 #include "alamo/lua/lua_vm.hpp"
 #include "alamo/test/support.hpp"
 
@@ -149,12 +154,64 @@ void test_nested() {
     g_nested_vm = nullptr;
 }
 
+namespace cov = alamo::coverage;
+
+void test_coverage() {
+    // The budget counts the same instructions with the line events on: the runaway stops at the same place.
+    double plain_spins = 0;
+    {
+        auto vm = make_vm(100'000);
+        CHECK(vm->run("spins = 0 function Forever() while true do spins = spins + 1 end end", "cov_plain"));
+        vm->create_thread("Forever");
+        vm->service_threads();
+        plain_spins = number(*vm, "spins");
+    }
+    cov::Tables t;
+    {
+        cov::Recording rec;
+        auto vm = make_vm(100'000);
+        CHECK(vm->run("spins = 0\nfunction Forever()\n  while true do\n    spins = spins + 1\n  end\nend\n", "cov_runaway"));
+        const int32_t bad = vm->create_thread("Forever");
+        vm->service_threads();
+        CHECK(!vm->thread_active(bad) && vm->runaway_count() == 1 && number(*vm, "spins") == plain_spins);
+        std::string err;
+        CHECK(!vm->run("local n = 0\nwhile true do\n  n = n + 1\nend\n", "cov_chunk_loop", &err) && contains(err, "script_runaway"));
+        CHECK(vm->run("a = GetCurrentTime()\nb = 2\n\nc = 3\n", "cov_lines"));
+        lua_State* L = vm->state();
+        CHECK(lua_gethook(L) == nullptr);
+        alamo::ByteWriter w;
+        vm->write(w);
+        CHECK(vm->save_error().empty());
+        t = rec.snapshot();
+    }
+    CHECK(cov::recorder() == nullptr);
+    CHECK((t.lines["cov_runaway"] == std::set<uint32_t>{1, 2, 3, 4, 6}));
+    CHECK((t.lines["cov_chunk_loop"] == std::set<uint32_t>{1, 2, 3}));
+    CHECK((t.lines["cov_lines"] == std::set<uint32_t>{1, 2, 4}));
+    const auto& calls = t.counts[static_cast<size_t>(cov::Table::Bindings)];
+    const auto now = calls.find({"GetCurrentTime", "", ""});
+    CHECK(now != calls.end() && now->second == 1);
+
+    // The compiled-chunk cache: a cache hit has the miss's line numbers.
+    const bool was = LuaVm::set_chunk_cache_enabled(true);
+    std::set<uint32_t> lines[2];
+    for (std::set<uint32_t>& l : lines) {
+        cov::Recording rec;
+        auto vm = make_vm(100'000);
+        CHECK(vm->run("x = 1\nfunction G()\n  return 2\nend\ny = G()\n", "cov_cached"));
+        l = rec.snapshot().lines["cov_cached"];
+    }
+    LuaVm::set_chunk_cache_enabled(was);
+    CHECK((lines[0] == std::set<uint32_t>{1, 2, 3, 4, 5}) && lines[1] == lines[0]);
+}
+
 }  // namespace
 
 int main() {
     test_threads();
     test_host_calls();
     test_nested();
+    test_coverage();  // #1666
     std::printf(g_fail ? "alamo_lua_runaway_tests: %d FAILED\n" : "alamo_lua_runaway_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;
 }

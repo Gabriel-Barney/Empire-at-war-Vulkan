@@ -14,6 +14,7 @@
 #include "alamo/core/crc_table_order.hpp"
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/hash.hpp"
+#include "alamo/core/run_coverage.hpp"
 #include "alamo/data/xml.hpp"
 #include "alamo/lua/lua_vm.hpp"
 
@@ -610,6 +611,8 @@ bool StoryModel::fire(uint32_t p, uint32_t e, bool forced) {
     f.reward_type = plots_[p].events[e].reward_type;
     f.reward_params = plots_[p].events[e].reward_params;
     fired_.push_back(std::move(f));
+    if (coverage::Recorder* rec = coverage::recorder())  // #1666 run coverage (observational)
+        rec->count(coverage::Table::StoryEvents, plots_[p].name, name, plots_[p].events[e].type);
     call_script(p, name);
     {
         StoryEventState& st = plots_[p].state[e];
@@ -712,6 +715,7 @@ std::vector<std::string_view> StoryModel::reward_names() {
 void StoryModel::apply_reward(uint32_t p, uint32_t e) {
     const std::string type = plots_[p].events[e].reward_type;
     if (type.empty()) return;
+    if (coverage::Recorder* rec = coverage::recorder()) rec->count(coverage::Table::Rewards, type);  // #1666
     const std::vector<StoryParam> rp = plots_[p].events[e].reward_params;
     for (const RewardHandler& h : reward_handlers())
         if (h.name == type) {

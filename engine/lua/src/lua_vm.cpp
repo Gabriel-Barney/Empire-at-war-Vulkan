@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <set>
 #include <span>
 
 #include <lualib.h>
@@ -16,6 +17,7 @@
 #include "alamo/objects/type_remap.hpp"
 #include "vm_internal.hpp"
 
+#include "ldebug.h"  // luaG_inithooks (run coverage)
 #include "ldo.h"     // luaD_rawrunprotected (finalize_for_close)
 #include "lfunc.h"   // luaF_close
 #include "lgc.h"     // patched internal headers (lua_src): alamo_luaC_collect, alamo_lua_gc_hook
@@ -245,7 +247,47 @@ void runaway_hook(lua_State* L, lua_Debug* ar) {
     lua_sethook(L, runaway_hook, LUA_MASKCOUNT, 1);
     luaL_error(L, "%s: the script ran its instruction budget without yielding and was stopped", kRunawayTag.data());
 }
+
+// #1666: the coverage target of the entry that armed the hook on this thread (each VM runs on its owner thread only).
+thread_local ScriptCoverage* t_coverage = nullptr;
+
+// The combined hook with coverage on: line events are counted, the budget's count event goes to runaway_hook.
+void coverage_hook(lua_State* L, lua_Debug* ar) {
+    if (ar->event != LUA_HOOKLINE) return runaway_hook(L, ar);
+    if (t_coverage && lua_getinfo(L, "S", ar)) t_coverage->line(ar->source, ar->currentline);
+}
 }  // namespace
+
+std::string binding_label(const BindingInfo& row) {
+    return row.kind == BindingKind::Global ? std::string(row.name) : std::string(row.cls) + "." + row.name;
+}
+
+void fill_coverage(const ScriptCoverage& c, coverage::Tables& t) {
+    for (const auto& [name, executed] : c.lines) {
+        std::set<uint32_t>& to = t.lines[name];
+        for (size_t i = 0; i < executed.size(); ++i)
+            if (executed[i]) to.insert(static_cast<uint32_t>(i));
+    }
+    auto& calls = t.counts[static_cast<size_t>(coverage::Table::Bindings)];
+    const auto table = binding_table();
+    for (size_t i = 0; i < c.rows.size() && i < table.size(); ++i)
+        if (c.rows[i] != 0) calls[{binding_label(table[i]), "", ""}] += c.rows[i];
+    for (const auto& [label, n] : c.extra) calls[{label, "", ""}] += n;
+}
+
+void ScriptCoverage::line(const char* source, int at) {
+    if (!source || at <= 0) return;
+    const char* name = source[0] == '@' ? source + 1 : source;  // "@path": a file chunk
+    if (!last_name || std::strcmp(name, last_name->c_str()) != 0) {  // by value: a freed name's address can be reused
+        auto it = lines.find(std::string_view(name));
+        if (it == lines.end()) it = lines.emplace(std::string(name), std::vector<uint8_t>{}).first;
+        last_name = &it->first;
+        last_lines = &it->second;
+    }
+    const auto i = static_cast<size_t>(at);
+    if (last_lines->size() <= i) last_lines->resize(i + 1, 0);
+    (*last_lines)[i] = 1;
+}
 
 double slow_call_ms() {
     static const double ms = [] {
@@ -296,11 +338,20 @@ void log_slow_call(const SlowCallTimer& t, std::string_view what) {
     }
 }
 
-BudgetSave arm_script_budget(lua_State* L, int budget) {
-    BudgetSave saved{lua_gethook(L), lua_gethookmask(L), lua_gethookcount(L), false};
+BudgetSave arm_script_budget(lua_State* L, int budget, ScriptCoverage* coverage) {
+    BudgetSave saved{lua_gethook(L), lua_gethookmask(L), lua_gethookcount(L), false, t_coverage};
     // A nested entry on a state whose budget is already armed (a host call made from inside a running script) counts
     // against the outer budget: re-arming would give the outer run a fresh budget after every nested call.
-    if (budget > 0 && saved.hook != runaway_hook) {
+    if (saved.hook == runaway_hook || saved.hook == coverage_hook) return saved;
+    // #1666: with coverage the hook also takes line events. The count part keeps the budget: Lua decrements the count on
+    // every instruction either way. A coroutine the script makes itself starts without a hook (Lua 5.0
+    // luaE_newthread), so its lines are not counted, as it gets no budget either.
+    if (coverage) {
+        lua_sethook(L, coverage_hook, LUA_MASKLINE | (budget > 0 ? LUA_MASKCOUNT : 0), budget > 0 ? budget : 0);
+        luaG_inithooks(L);  // else the first instruction's line event is spent initialising the hook (lvm.c traceexec)
+        t_coverage = coverage;
+        saved.armed = true;
+    } else if (budget > 0) {
         lua_sethook(L, runaway_hook, LUA_MASKCOUNT, budget);
         saved.armed = true;
     }
@@ -308,7 +359,9 @@ BudgetSave arm_script_budget(lua_State* L, int budget) {
 }
 
 void restore_script_budget(lua_State* L, const BudgetSave& saved) {
-    if (saved.armed) lua_sethook(L, saved.hook, saved.mask, saved.count);
+    if (!saved.armed) return;
+    lua_sethook(L, saved.hook, saved.mask, saved.count);
+    t_coverage = saved.coverage;
 }
 
 }  // namespace detail
@@ -369,6 +422,13 @@ LuaVm::LuaVm(const LuaHost& host_in, LuaVmOptions options_in)
     vm.host = host_in;
     vm.options = std::move(options_in);
     vm.unbound.assign(binding_table().size(), 0);
+    if (coverage::recorder()) {  // #1666 run coverage
+        if ((vm.coverage_recorder = coverage::shared_recorder())) {
+            vm.coverage = std::make_unique<detail::ScriptCoverage>();
+            vm.coverage->rows.assign(binding_table().size(), 0);
+            vm.coverage_recorder->attach(&vm, [&vm](coverage::Tables& t) { detail::fill_coverage(*vm.coverage, t); });
+        }
+    }
     lua_State* L = lua_open();
     if (!L) {
         std::fprintf(stderr, "alamo lua: cannot create a Lua state\n");
@@ -396,6 +456,7 @@ LuaVm::LuaVm(const LuaHost& host_in, LuaVmOptions options_in)
 }
 
 LuaVm::~LuaVm() {
+    if (impl_ && impl_->coverage_recorder) impl_->coverage_recorder->detach(impl_.get());
     if (impl_ && impl_->L) lua_close(impl_->L);
 }
 
@@ -548,7 +609,7 @@ size_t LuaVm::service_threads() {
         const int nargs = t.started ? 0 : t.nargs;
         t.started = true;
         vm.current_thread = id;
-        const detail::BudgetSave saved = detail::arm_script_budget(t.co, vm.options.script_budget);  // per resume
+        const detail::BudgetSave saved = detail::arm_script_budget(t.co, vm.options.script_budget, vm.coverage.get());  // per resume
         if (detail::slow_call_ms() > 0) (void)detail::binding_time_report(0);  // this resume's bindings only
         const detail::SlowCallTimer slow;
         const int st = lua_resume(t.co, nargs);
@@ -708,7 +769,7 @@ uint32_t LuaVm::runaway_count() const {
 
 int LuaVm::protected_call(lua_State* L, int nargs, int nresults) {
     check_owner();
-    const detail::BudgetSave saved = detail::arm_script_budget(L, impl_->options.script_budget);
+    const detail::BudgetSave saved = detail::arm_script_budget(L, impl_->options.script_budget, impl_->coverage.get());
     const int st = lua_pcall(L, nargs, nresults, 0);
     detail::restore_script_budget(L, saved);
     if (st != 0) {
@@ -726,8 +787,7 @@ std::vector<UnboundHit> LuaVm::unbound_hits() const {
         if (impl_->unbound[i] == 0) continue;
         UnboundHit h;
         h.count = impl_->unbound[i];
-        h.name = table[i].kind == BindingKind::Global ? std::string(table[i].name)
-                                                      : std::string(table[i].cls) + "." + table[i].name;
+        h.name = detail::binding_label(table[i]);
         out.push_back(std::move(h));
     }
     std::sort(out.begin(), out.end(), [](const UnboundHit& a, const UnboundHit& b) { return a.name < b.name; });

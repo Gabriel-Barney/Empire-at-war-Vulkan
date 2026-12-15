@@ -395,6 +395,7 @@ C++ tools; each starts with `schema` and `version`, and the versioning rule abov
 | `alamo.game_flags` | 1 | `alamo_game --list-flags --json` (`print_flag_list` over `kGameFlags`, then the benchmark parsers' `benchmark_flags()` and `bench_new_flags()`): `flags` [{`flag`, `value`, `one_of`, `positive`}] | Command Center (`launch.rs`) |
 | `alamo.effect_audit` | 1 | `alamo_effect_audit --json` | tools |
 | `alamo.mod_audit` | 1 | `tools/modaudit/run_audit.py` ("Audit") | a reader; `audit.md` beside it is its summary |
+| `alamo.run_coverage` | 1 | `alamo_headless --skirmish-ai ... --audit-out FILE` or `--economy --galactic-ai ... --audit-out FILE` (`alamo/core/run_coverage.hpp`, its own writer; "Run coverage") | tools |
 
 ### The mod picker
 
@@ -734,6 +735,35 @@ table's header counts the attributable rows; `gen_reader_sites.py --check` (synt
 longer matches the descriptor rows or `Ignore_For_Reoptimization` (0x22d8, retail-unused in `docs/re/unused_fields.md`)
 gains a reader. The fixture runs against the hand-made `tools/modaudit/testdata/reader_sites_fixture.tsv` with pinned
 port consumer files, never the retail table.
+
+### Run coverage
+
+`alamo_headless --audit-out FILE` (with `--skirmish-ai` or `--economy --galactic-ai`) writes what the run exercised
+as the `alamo.run_coverage` document, version 1, when the process ends. It covers every run of the invocation: with
+`--check-workers` the counts are the sums of the worker counts' runs (the corpus runner gives one worker count per run).
+
+| Key | Contents |
+|---|---|
+| `schema`, `version`, `run` | `"alamo.run_coverage"`, `1`, the run (`"skirmish-ai synthetic"`, `"galactic-ai <campaign>"`) |
+| `scripts` | [{`path`, `lines`}]: every Lua chunk that ran (the chunk name without `@`) and its executed line numbers, ascending |
+| `bindings` | [{`name`, `count`}]: calls per engine binding (`Name` or `Class.Name`, as `unbound_hits`), including unbound and extra names |
+| `objects_created` | [{`mode`, `type`, `count`}]: objects created per mode (`galactic`, `land`, `space`) and type (`<none>`: no type) |
+| `ability_events` | [{`type`, `ability`, `event`, `count`}]: ability events per object type, unit-ability type and event (`Activated`, `EffectOn`, ...) |
+| `weapon_fires` | [{`type`, `weapon`, `count`}]: shots per object type and hardpoint (`<unit weapon>`: a WeaponBehavior shot) |
+| `projectiles` | [{`type`, `count`}]: projectiles spawned per projectile type |
+| `story_events` | [{`plot`, `event`, `event_type`, `count`}]: story events fired |
+| `story_rewards` | [{`type`, `count`}]: story rewards applied per reward type |
+
+Every list is sorted by its key fields, so equal runs give equal files. The counters are observational
+(docs/SIMULATION.md "Determinism rules"): not hashed, not saved, never read by sim logic, and off without the switch
+(one pointer test per counting site). Counts are sums and lines are sets, so the document is the same at every worker
+count, with or without the AI lane. Line coverage shares the one Lua hook of the runaway budget
+("Fault containment and the no-abort rule"): with coverage on, the hook takes line events as well as the budget's
+count, which still stops a script that never yields at the same instruction. A coroutine a script makes with
+`coroutine.create` runs without the hook (Lua 5.0 gives a new thread none), so its lines are not listed. Each line
+event reserves Lua stack, so a Lua stack can grow sooner with the switch than without; `alamo_headless_audit_out`
+checks that the synthetic skirmish's CRCs do not move, but a run of a mod with the switch is not proof of its CRCs
+without it.
 
 ### Determinism with mods
 

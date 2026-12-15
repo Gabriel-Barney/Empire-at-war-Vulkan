@@ -11,13 +11,11 @@
 //                  the same frame)
 //
 // Q1 replay / CRC (see legacy docs/PHASE4.md Q1, alamo/core/sim_crc.hpp, alamo/commands/recording.hpp):
-//   alamo_headless --replay STREAM [--workers N] [--frames N] [--crc-out FILE] [--golden FILE]
-//                                  [--check-workers]
-//       Runs the synthetic galaxy described by the stream header (seed, ticks, meta planets/ais/
-//       latency) applying its commands, records one CRC record per tick (systems galaxy.graph,
-//       commands, rng, ai.state, fleet_orders). --golden compares against a stored CRC file and
-//       reports the first diverging tick + system; --check-workers runs every worker count in
-//       0/1/4/N and requires identical CRC sequences.
+//   alamo_headless --replay STREAM [--workers N] [--frames N] [--crc-out FILE] [--golden FILE] [--check-workers]
+//       Runs the synthetic galaxy described by the stream header (seed, ticks, meta planets/ais/latency) applying its
+//       commands, records one CRC record per tick (systems galaxy.graph, commands, rng, ai.state, fleet_orders). --golden
+//       compares against a stored CRC file and reports the first diverging tick + system; --check-workers runs every
+//       worker count in 0/1/4/N and requires identical CRC sequences.
 //   alamo_headless --record-stream FILE [--seed S] [--frames N] [--synthetic P] [--ais K] [--latency F]
 //       Writes a random (seeded, deterministic) command stream for replays/tests.
 //   alamo_headless --compare EXPECTED.crc ACTUAL.crc
@@ -123,14 +121,12 @@
 //   alamo_headless --bench-make SCENARIO.abench --save-session KIND [...] --bench-save-at T --ticks K [--bench-every N]
 //   alamo_headless --bench-regen SCENARIO.abench    (remake with the manifest's recorded arguments)
 //
-// --data takes a loose folder containing Data\XML (e.g. extracted foc_data_text.zip). --game uses
-// the real VFS (loose dirs + MEGs + EaW fallback). AI inputs come from S2 perception (engine/ai):
-// a campaign's starting-state snapshot (--data/--game) or a synthetic snapshot (synthetic galaxies,
-// replays), perturbed every 180 frames until S3 drives it; "ai.perception" is in the CRC log.
-// Each AI recomputes its all-pairs matrix every 90 frames (Q11 cadence: first at creation,
-// staggered by slot) and
-// issues fleet A* requests every frame. The run prints a checksum over everything the AIs read;
-// it must be identical for any worker count.
+// --data takes a loose folder containing Data\XML (e.g. extracted foc_data_text.zip). --game uses the real VFS (loose dirs +
+// MEGs + EaW fallback). AI inputs come from S2 perception (engine/ai): a campaign's starting-state snapshot (--data/--game)
+// or a synthetic snapshot (synthetic galaxies, replays), perturbed every 180 frames until S3 drives it; "ai.perception" is
+// in the CRC log. Each AI recomputes its all-pairs matrix every 90 frames (Q11 cadence: first at creation, staggered by
+// slot) and issues fleet A* requests every frame. The run prints a checksum over everything the AIs read; it must be
+// identical for any worker count. --audit-out FILE (--skirmish-ai, --galactic-ai): the run coverage (audit_out.hpp).
 #include "alamo/crash/crash_handler.hpp"
 
 #include <algorithm>
@@ -185,6 +181,7 @@
 #include "alamo/vfs/mod_environment.hpp"
 #include "alamo/vfs/steam_workshop.hpp"
 #include "alamo/vfs/vfs.hpp"
+#include "audit_out.hpp"  // #1666 --audit-out
 #include "crc_out.hpp"  // header-only (core): the --crc-checkpoint options parse without the sim too
 #ifdef ALAMO_HEADLESS_HAVE_SIM
 #include "ai_run.hpp"  // A2
@@ -810,6 +807,7 @@ int usage() {
                  "       alamo_headless --compare EXPECTED.crc ACTUAL.crc\n"
                  "       alamo_headless --crc-convert IN.crc OUT.crc [--crc-checkpoint N] [--crc-keep T,T,...]\n"
                  "       (any run with --crc-out FILE also takes --crc-checkpoint N [--crc-keep T,T,...]: write the checkpoint log)\n"
+                 "       (--skirmish-ai and --galactic-ai runs also take --audit-out FILE: the alamo.run_coverage document)\n"
                  "       alamo_headless --map NAME [--game DIR] [--ticks N] [--workers W] [--seed S] [--no-ai] [--realtime]\n"
                  "                      [--record-orders FILE | --replay FILE] [--crc-out FILE] [--golden FILE] [--check-workers]\n"
                  "       alamo_headless --economy | --story (--game DIR | --data DIR) [--campaign NAME] [--ticks N] [--workers W]\n"
@@ -1020,6 +1018,7 @@ static int headless_main(int argc, char** argv) {
         else if (a == "--quiet") opt.quiet = true;
         else if (a == "--replay") opt.replay = next();
         else if (a == "--crc-out") opt.crc_out = next();
+        else if (a == "--audit-out") alamo_headless::audit_out_path() = next();  // #1666
         else if (a == "--golden") opt.golden = next();
         else if (a == "--crc-checkpoint") alamo_headless::crc_out_spec().checkpoint = static_cast<uint32_t>(std::strtoul(next().c_str(), nullptr, 10));
         else if (a == "--crc-keep") alamo_headless::crc_out_spec().add_keep(next());
@@ -1231,6 +1230,7 @@ static int headless_main(int argc, char** argv) {
     }
     if (!opt.map.empty() || opt.economy || opt.story || !opt.skirmish_ai.empty()) {
 #ifdef ALAMO_HEADLESS_HAVE_SIM
+        const alamo_headless::AuditOut audit(opt.skirmish_ai.empty() ? "galactic-ai " + opt.campaign : "skirmish-ai " + opt.skirmish_ai);
         MapRunOptions m;
         m.map = (opt.economy || opt.story) ? opt.campaign : opt.map;
         m.game_dir = opt.game_dir;

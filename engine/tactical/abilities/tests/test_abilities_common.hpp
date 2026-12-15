@@ -171,6 +171,7 @@ struct ModeWorld : World {
     }
 };
 void test_modes();
+void test_run_coverage();
 void test_gates();
 void test_squad();
 uint64_t ability_hash(const AbilitySystem& a);
