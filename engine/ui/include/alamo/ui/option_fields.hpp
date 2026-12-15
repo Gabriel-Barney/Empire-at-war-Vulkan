@@ -2,6 +2,8 @@
 
 #include "alamo/ui/gui_menus.hpp"
 
+#include <algorithm>
+
 namespace alamo::ui::option {
 
 // The profile writes each group in declaration order. Controls also use the
@@ -16,10 +18,20 @@ struct Field {
     constexpr const Value& operator()(const Page& page) const { return page.*field; }
 };
 
-inline constexpr Field<GameplaySettings, int32_t> kGameplaySliders[] = {
-    {"game_speed", "IDC_GAME_SPEED_SLIDER", &GameplaySettings::game_speed},
-    {"strategic_speed", "IDC_STRATEGIC_GAME_SPEED_SLIDER", &GameplaySettings::strategic_speed},
-    {"scroll_speed", "IDC_SCROLL_SPEED_SLIDER", &GameplaySettings::scroll_speed},
+// Profiles store percentages. Speed controls have five positions, scroll has 101.
+inline constexpr int32_t kSpeedStep = 25;
+inline constexpr int32_t slider_position(int32_t percent, int32_t step) {
+    return (std::clamp(percent, 0, 100) + step / 2) / step;
+}
+
+struct GameplaySlider : Field<GameplaySettings, int32_t> {
+    int32_t step;
+};
+
+inline constexpr GameplaySlider kGameplaySliders[] = {
+    {{"game_speed", "IDC_GAME_SPEED_SLIDER", &GameplaySettings::game_speed}, kSpeedStep},
+    {{"strategic_speed", "IDC_STRATEGIC_GAME_SPEED_SLIDER", &GameplaySettings::strategic_speed}, kSpeedStep},
+    {{"scroll_speed", "IDC_SCROLL_SPEED_SLIDER", &GameplaySettings::scroll_speed}, 1},
 };
 // #467 / #473: the old ask_autoresolve and abilities_autofire keys had
 // different meanings or defaults. Do not carry them forward.

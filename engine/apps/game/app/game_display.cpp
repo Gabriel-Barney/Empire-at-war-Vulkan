@@ -557,8 +557,7 @@ bool save_options_profile(const std::string& path, const OptionsProfile& p) {
 }
 
 uint32_t game_speed_index(int32_t slider) {
-    // The nearest of the five positions 0, 25, 50, 75, 100.
-    return static_cast<uint32_t>((std::clamp(slider, 0, 100) + 12) / 25);
+    return static_cast<uint32_t>(ui::option::slider_position(slider, ui::option::kSpeedStep));
 }
 
 namespace {

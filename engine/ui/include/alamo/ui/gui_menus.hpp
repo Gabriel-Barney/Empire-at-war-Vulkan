@@ -767,6 +767,7 @@ private:
         void event(FrontEnd& host, const GuiEvent& e, std::vector<MenuAction>& out) override;
 
         AudioVolumes audio_before_;
+        GameplaySettings gameplay_before_;
     } options_;
 
     struct Mods final : Screen {
