@@ -7,6 +7,7 @@
 //   mode: i32 frame, pause, last_cycle_frame, next_cycle_frame, cycle_counter; bool linked_battle_pending;
 //         i32 neutral_player, local_player; bool auto_reveal, reveal_sfx, initial_build_locks (cu15: a constant true
 //         placeholder, ignored on read; the locks are always on), emit_events, slot_choices
+//   u32 live attachments, then {i32 parent, i32 original owner, i32 expiry frame} in creation order
 //   players (player order): PlayerState field by field + f32 last_income
 //   u32 relation count (0 or P x P) + u8 each
 //   planets (row order): bool is_planet + u32 type (checked against the session), then every other PlanetState field
@@ -65,8 +66,9 @@ namespace {
 // index...} ascending; v16 (#191): + the objects' paid costs {u32 count, {i32 ObjectId, f32 credits}...} id-ascending;
 // v17 (#515): + last, the fleet-lead units {u32 count, i32 ObjectId...} ascending, live objects only; v18 (#1239): + last,
 // per player (player order) the capture-bonus planet types {u32 count, u32 type...} in list order.
+// v19 (#1616): + live particle attachments before the player records.
 // Only the current version is read (docs/DECISIONS.md "Save versions: only the current one until 1.0").
-constexpr uint32_t kGalacticSaveVersion = 18;
+constexpr uint32_t kGalacticSaveVersion = 19;
 // ConflictManager versions: v2: BattleRequest::linked; v3: BattleRequest::sandbox (q6); v4: ArCombatant::strength_bonus;
 // v5: ArCombatant::spawned / shot (#193); v6: ArCombatant::planet (#558); v7: BattleForces::flagship_contents (#758: per
 // force, the units then their flagships). Only the current version is read.
@@ -124,8 +126,14 @@ void GalacticSim::write(ByteWriter& w) const {
     w.boolean(linked_battle_pending_);
     w.i32(neutral_player_).i32(reveal_.local_player);
     w.boolean(reveal_.auto_reveal).boolean(reveal_.sfx).boolean(true).boolean(emit_events_).boolean(slot_choices_);
+    records::Writer rec(w, st);
+    uint32_t particles = 0;
+    for (const auto& p : records_.particles)
+        if (st.alive(st.find(p.parent))) ++particles;
+    w.u32(particles);
+    for (const auto& p : records_.particles)
+        if (st.alive(st.find(p.parent))) records::visit(rec, p);
 
-    records::Writer rec(w, st);  // the records' fields from one list (galactic_records.hpp)
     for (size_t i = 0; i < players_.size(); ++i) {
         records::visit(rec, players_[i]);
         w.f32(i < last_income_.size() ? last_income_[i] : 0.0f);
@@ -243,9 +251,16 @@ bool GalacticSim::read(ByteReader& r) {
     const bool emit = r.boolean(), slot_choices = r.boolean();
     if (!r.ok() || pause < 0 || !player_ok(neutral) || !player_ok(local)) return false;
 
+    records::Reader rec(r, st);
+    uint32_t n_particles = 0;
+    if (!r.count(n_particles, 12)) return false;
+    std::vector<GalacticObjectRecords::Particle> particles(n_particles);
+    for (auto& p : particles) {
+        records::visit(rec, p);
+        if (!r.ok() || !st.alive(st.find(p.parent)) || p.owner < 0 || p.owner >= P || p.expires <= frame) return false;
+    }
     std::vector<PlayerState> players(np);
     std::vector<float> last_income(np, 0.0f);
-    records::Reader rec(r, st);
     for (uint32_t i = 0; i < np; ++i) {
         PlayerState& p = players[i];
         records::visit(rec, p);
@@ -563,6 +578,7 @@ bool GalacticSim::read(ByteReader& r) {
     fleets_ = std::move(fleets);
     records_.company_survivors = std::move(survivors);
     records_.paid_costs = std::move(paid);
+    records_.particles = std::move(particles);
     records_.pathfinders = std::move(leads);
     records_.stealthed = std::move(stealthed);
     records_.ground_shy = std::move(ground_shy);

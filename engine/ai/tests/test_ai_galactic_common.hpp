@@ -711,6 +711,7 @@ function MainForce_Thread()
   while MainForce.Get_Force_Count() < 2 do Sleep(1) end
   GlobalValue.Set("ls_ready", 1)
   BlockOnCommand(st)
+  GlobalValue.Set("ls_done", 1)
   while true do Sleep(1) end
 end
 function MainForce_Production_Failed(tf, t)

@@ -1,8 +1,8 @@
 // Binding family: camera, cinematics, fades, fog, audio and UI (L1 stage 2).
 //
 // Every binding here records a PresentationEvent (sim frame + arguments) into the VM's
-// PresentationLog and updates PresentationState (alamo/lua/presentation.hpp). None of them reads or
-// writes sim state, draws random numbers or changes anything a sim CRC hashes.
+// PresentationLog and updates PresentationState (alamo/lua/presentation.hpp). Attached galactic
+// particles also affect the owner's free-store count.
 // Argument contracts and messages: legacy docs/re/LUA_API.md "Binding map" (the original's own strings).
 // Behaviour the docs do not give is marked [inferred].
 // Exception: Promote_To_Space_Cinematic_Layer moves the object (ScriptMovementHooks::teleport); likewise (mcx6)
@@ -20,6 +20,10 @@
 #include "alamo/lua/script_gaps.hpp"
 #include "alamo/objects/behaviors.hpp"
 #include "alamo/objects/game_object_types.hpp"
+#if ALAMO_LUA_PLAYERS
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/lua/players.hpp"
+#endif
 #include "vm_internal.hpp"
 
 namespace alamo::lua {
@@ -612,8 +616,8 @@ int m_stop_sfx_event(Call& c) { return object_sfx(c, "Stop_SFX_Event", Presentat
 
 // ---------------------------------------------------------------- object effects (L1 stage 3)
 //
-// Visual only: recorded for R1 (visibility of sub-objects / emitters) and R4 (particles); none of them
-// touches sim state. [inferred] Hide_Sub_Object's float: non-zero hides.
+// Recorded for R1 (visibility of sub-objects / emitters) and R4 (particles).
+// [inferred] Hide_Sub_Object's float: non-zero hides.
 
 int g_hide_sub_object(Call& c) {
     if (c.nargs != 3)
@@ -668,13 +672,22 @@ int m_attach_particle_effect(Call& c) {
     // its Is_Decoration says), owned by the parent's owner, at the parent's position and facing, attached to the parent (it
     // dies with it; a PARTICLE type's Particle_Lifetime_Frames ends it on time); the call returns it. [port] It draws at its
     // own position (the bone only placed the render attachment): the render request is kept only when no object was made.
-    // [port] A PARTICLE type stays a render request (no object): the store has no lifetime service for a Lua-made object.
+    // [port] The render request still draws a PARTICLE. The galaxy tracks its lifetime independently of rendering.
     objects::ObjectStore* st = c.vm->host.store;
     const objects::ObjectHandle parent = detail::object_handle(*c.self);
     objects::ObjectHandle made{};
-    if (st && st->alive(parent) && r.type >= 0 && types &&
-        !types->has_behavior(static_cast<objects::TypeIndex>(r.type), objects::BehaviorSet::Union, objects::beh::Particle))
-        made = detail::spawn_attached_effect(c, parent, static_cast<objects::TypeIndex>(r.type), st->owner(parent), 0.0f, false);
+    if (st && st->alive(parent) && r.type >= 0 && types) {
+        const auto type = static_cast<objects::TypeIndex>(r.type);
+        if (!types->has_behavior(type, objects::BehaviorSet::Union, objects::beh::Particle)) {
+            made = detail::spawn_attached_effect(c, parent, type, st->owner(parent), 0.0f, false);
+        }
+#if ALAMO_LUA_PLAYERS
+        else if (LuaPlayerWorld* world = c.vm->owner ? player_world(*c.vm->owner) : nullptr) {
+            if (auto* sim = world->galactic(); sim && &sim->store() == st)
+                sim->attach_particle(parent, types->get(type, objects::tags::Particle_Lifetime_Frames));
+        }
+#endif
+    }
     if (!made) {
         log_of(c).record_particle_effect(std::move(r));
         return 0;

@@ -309,12 +309,7 @@ void GalacticAiWorld::Impl::claim_units(int32_t player) {
         prune_tf(tf);
         tf_fleet_object(tf);  // the 0x10 handling of TF +0x120 at a fixed point of the service (bkg2 b0097)
         if (std::find(lost_tfs.begin(), lost_tfs.end(), id) != lost_tfs.end()) continue;
-        bool pending = false;
-        for (const int32_t b : tf.builds) {
-            const auto bit = builds.find(b);
-            pending = pending || (bit != builds.end() && (bit->second.state == BuildState::Queued || bit->second.state == BuildState::Producing));
-        }
-        if (tf.had_units && tf.units.empty() && !pending && !tf.no_units_sent) {
+        if (tf.had_units && tf.units.empty() && !builds_pending(tf) && !tf.no_units_sent) {
             tf.no_units_sent = true;
             empty.push_back(id);
         }
@@ -345,6 +340,15 @@ void GalacticAiWorld::Impl::service_statuses(int32_t player) {
         s = (s->second.finished && plans.find(s->second.plan) == plans.end()) ? statuses.erase(s) : std::next(s);
 }
 
+bool GalacticAiWorld::Impl::builds_pending(const TaskForceRec& tf) const {
+    for (const int32_t id : tf.builds) {
+        const auto it = builds.find(id);
+        if (it != builds.end() && (it->second.state == BuildState::Queued || it->second.state == BuildState::Producing))
+            return true;
+    }
+    return false;
+}
+
 // One FSM step; returns true when it changed state and may step again this service.
 bool GalacticAiWorld::Impl::step_status(StatusRec& s) {
     auto finish = [&s](bool ok) {
@@ -366,11 +370,10 @@ bool GalacticAiWorld::Impl::step_status(StatusRec& s) {
             if (tit == tfs.end()) return finish(false);
             TaskForceRec& tf = tit->second;
             prune_tf(tf);
-            for (const int32_t b : tf.builds) {
-                const auto bit = builds.find(b);
-                if (bit != builds.end() && (bit->second.state == BuildState::Queued || bit->second.state == BuildState::Producing))
-                    return false;  // still producing (no time-out, Â§2.3)
-            }
+            // Q2F_T09_RE_ANSWERS Q2.4–5: only synchronized assembly holds ready units at their origins.
+            // Ordinary tasks travel independently and wait for the other builds at the staging planet.
+            const bool pending = builds_pending(tf);
+            if (pending && (tf.sync || tf.stage < 0 || tf.units.empty())) return false;
             if (tf.units.empty()) return finish(false);
             if (tf.stage < 0) return finish(true);
             const auto stage = static_cast<PlanetIndex>(tf.stage);
@@ -499,12 +502,13 @@ bool GalacticAiWorld::Impl::step_status(StatusRec& s) {
                         tf_launch(tf, at, u, movable_tf_fleet_at(tf, at));
                     } else if (f == gal::kNoFleet && unit_jumps(u)) {
                         tf_launch(tf, at, u, kAloneFleet);  // it carries itself (its own transport)
-                    } else if (f != gal::kNoFleet || !any_movable) {
+                    } else if (f != gal::kNoFleet || (!any_movable && !pending)) {
                         drop.push_back(u);  // stuck in a fleet without hyperspace, or no ship to fetch it [port]
                     }
                 } else if (!sim.fleets()[f].moving && std::find(busy.begin(), busy.end(), f) == busy.end()) {
                     if (tf.sync) tf_elect(tf, f);  // a sync departure without a split: PRODUCTION_END -> Add_Force
-                    if (!move_to_stage(tf.player, f, stage)) return finish(false);  // pathing to the destination failed
+                    // A failed route cannot complete Produce_Force while peers are still building.
+                    if (!move_to_stage(tf.player, f, stage) && !pending) return finish(false);
                 }
             }
             if (!drop.empty()) {
@@ -514,7 +518,7 @@ bool GalacticAiWorld::Impl::step_status(StatusRec& s) {
             }
             // WAIT_FOR_ALL (0xf) is a barrier over every build task of the TF (Q2F_T09_RE_ANSWERS Q2.5, A2K_T08_RE_ANSWERS
             // Q2.3 step 4) [H]: nothing below runs before every member is at the stage (bkg2 b0101).
-            if (!all_there) return false;  // [H] no time-out in the build FSM
+            if (pending || !all_there) return false;  // [H] no time-out in the build FSM
             // (galactic) TRANSPORTS_TO_ORBIT (0x13) [H state; M name]: a member landed on the stage's surface (a claimed
             // free-store unit: GROUND_UNIT_PRODUCTION) is launched (op 4) and formed (op 0) into a NEW fleet; its signal 5
             // elects the FleetObject while it is null (0x649be0, BKG1_RE_ANSWERS 1.1). Not while the stage is blockaded

@@ -195,6 +195,8 @@ struct Galaxy {
                   "<GroundInfantry Name=\"Crew_T\"><CategoryMask>Infantry</CategoryMask></GroundInfantry>\n"
                   "<HeroCompany Name=\"Smuggler_Team_T\"><Company_Units>Smuggler_T, Crew_T, Smuggler_T</Company_Units>"
                   "<Company_Transport_Unit>Frigate_T</Company_Transport_Unit></HeroCompany>\n"
+                  "<Particle Name=\"Influence_T\"><Behavior>PARTICLE</Behavior>"
+                  "<Particle_Lifetime_Frames>2</Particle_Lifetime_Frames></Particle>\n"
                   // a unit with UNIT_AI (Set_Prefer_Ground_Over_Space refuses objects without it).
                   "<GroundInfantry Name=\"Ai_Trooper_T\"><Behavior>UNIT_AI</Behavior><CategoryMask>Infantry</CategoryMask>"
                   "</GroundInfantry>\n"
@@ -866,6 +868,41 @@ void test_prefer_ground_over_space() {
     CHECK(run(vm, "AT.Set_Prefer_Ground_Over_Space(false)") == "" && !sim.prefer_ground_over_space(at));
     run(vm, "Tr.Set_Prefer_Ground_Over_Space(false)");
     CHECK(last_message_has(vm, "missing Unit_AI behavior") && sim.prefer_ground_over_space(tr));
+}
+
+void test_galactic_particle_count() {
+    Galaxy g({{0, 0, "Frigate_T"}});
+    auto& sim = *g.sim;
+    LuaVm vm(g.host());
+    attach_player_world(vm, &g.world);
+    CHECK(sim.planets()[0].owner == 0);
+    vm.set_object_global("P", g.planet(0));
+    StateHasher before, after;
+    sim.hash_state(before);
+    CHECK(run(vm, "P.Attach_Particle_Effect('Influence_T')") == "");
+    sim.hash_state(after);
+    CHECK(before.digest() != after.digest());
+    CHECK(sim.attached_particle_count(0) == 1 && sim.attached_particle_count(1) == 0);
+    sim.push_pause();
+    sim.update();
+    sim.pop_pause();
+    sim.update();
+    CHECK(sim.attached_particle_count(0) == 1);
+    CHECK(run(vm, "P.Attach_Particle_Effect(Find_Object_Type('Influence_T'), 'Bone_A')") == "");
+    CHECK(sim.attached_particle_count(0) == 2);
+    sim.update();
+    CHECK(sim.attached_particle_count(0) == 1);
+    sim.update();
+    CHECK(sim.attached_particle_count(0) == 0);
+
+    const auto fleets = sim.fleets_at(0, 0);
+    CHECK(!fleets.empty());
+    if (fleets.empty()) return;
+    const auto ship = sim.fleets()[fleets.front()].contents.front();
+    sim.attach_particle(ship, 10);
+    CHECK(sim.attached_particle_count(0) == 1);
+    CHECK(sim.destroy_object(ship));
+    CHECK(sim.attached_particle_count(0) == 0);
 }
 
 void test_galactic_ops() {
@@ -1690,6 +1727,7 @@ int main() {
     test_setup_players();
     test_galactic_ops();
     test_prefer_ground_over_space();  // cu8f t04b
+    test_galactic_particle_count();
     const BindingCoverage cov = binding_coverage();
     std::printf("  coverage: globals implemented %u/%u, methods implemented %u/%u, RE call sites %llu/%llu\n",
                 cov.globals_implemented, cov.globals, cov.methods_implemented, cov.methods,

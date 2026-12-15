@@ -323,6 +323,13 @@ private:
     const std::vector<FleetState>* fleets_;
 };
 
+template <class Ar, Of<GalacticObjectRecords::Particle> R>
+void visit(Ar& ar, R& p) {
+    ar.i32(p.parent);
+    ar.i32(p.owner);
+    ar.i32(p.expires);
+}
+
 // ---- PlayerState: the CRC reads the identity, the account and the tech fields; the purchase / lock lists, the
 // tutorial flags, the corruption counts, the max tech level and the build counts are saved only (hash_oi /
 // hash_diplomacy hash some of them in their own sections, once touched). GalacticSim::write adds last_income after it;

@@ -12,8 +12,13 @@ void GalacticSim::hash_state(StateHasher& h) const {
     h.i32(last_cycle_frame_);
     h.i32(next_cycle_frame_);
     h.i32(cycle_counter_);
-    // the records' CRC fields from the save's field lists (galactic_records.hpp), in the CRC's historical order.
     records::Hasher rec(h, *store_, &fleets_);
+    for (const auto& p : records_.particles) {
+        if (!store_->alive(store_->find(p.parent))) continue;
+        h.u32(0x50525431u);  // PRT1
+        records::visit(rec, p);
+    }
+    // the records' CRC fields from the save's field lists (galactic_records.hpp), in the CRC's historical order.
     h.u32(static_cast<uint32_t>(players_.size()));
     for (const PlayerState& p : players_) records::visit(rec, p);
     h.u32(static_cast<uint32_t>(planets_.size()));

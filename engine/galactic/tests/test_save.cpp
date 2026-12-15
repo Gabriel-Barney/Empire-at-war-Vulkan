@@ -831,7 +831,8 @@ void test_synthetic() {
     // paid once per player.
     // #1392: a pay-as-you-go head finishes one service after its timer runs out (0x498f70): the galactic digest moves.
     // #1778: space battle requests record the starting ships in deployment order.
-    sc.pin = 0x966c8fe188f313b1ull;
+    // #1616: galactic v19 adds the attached-particle count to the save.
+    sc.pin = 0xbeba015433f4b5c9ull;
     run_scenario(sc);
 }
 
@@ -1054,26 +1055,40 @@ void test_queue_phases() {
         CHECK(o.start(setup));
         store3 = store;
         ids3.set_next(ids.next());
-        CHECK(bytes.size() > 16 && bytes[0] == 18 && bytes[bytes.size() - 1] == 0);
+        CHECK(bytes.size() > 16 && bytes[0] == 19 && bytes[bytes.size() - 1] == 0);
         {
             std::vector<std::string> warnings;
             log::set_sink([&warnings](log::Level level, std::string_view channel, std::string_view message) {
                 if (level == log::Level::Warn && channel == "save") warnings.emplace_back(message);
             });
-            for (uint8_t v = 1; v < 18; ++v) {
+            for (uint8_t v = 1; v < 19; ++v) {
                 std::vector<uint8_t> older = bytes;
                 older[0] = v;
                 ByteReader orr(older);
                 CHECK(!o.read(orr));
             }
             log::set_sink(nullptr);
-            CHECK(warnings.size() == 17);
+            CHECK(warnings.size() == 18);
             CHECK(!warnings.empty() && warnings.back().find("galactic.state") != std::string::npos &&
-                  warnings.back().find("save version 17") != std::string::npos &&
-                  warnings.back().find("reads only version 18") != std::string::npos);
+                  warnings.back().find("save version 18") != std::string::npos &&
+                  warnings.back().find("reads only version 19") != std::string::npos);
         }
         ByteReader rcur(bytes);
         CHECK(o.read(rcur) && sim_bytes(o) == bytes);
+        c.attach_particle(c.planets()[rA].object, 2);
+        const int32_t effect_owner = c.planets()[rA].owner;
+        const auto attached = sim_bytes(c);
+        o.attach_particle(o.planets()[rA].object, 3);
+        CHECK(sim_hash(o) != sim_hash(c));
+        ByteReader with_effect(attached);
+        CHECK(o.read(with_effect) && o.attached_particle_count(effect_owner) == 1 && sim_bytes(o) == attached);
+        CHECK(sim_hash(o) == sim_hash(c));
+        o.update();
+        CHECK(o.attached_particle_count(effect_owner) == 1);
+        o.update();
+        CHECK(o.attached_particle_count(effect_owner) == 0);
+        ByteReader original(bytes);
+        CHECK(o.read(original));
 
         // The last four sections are each one u32 count, 0 here: the upgrade objects (#459), the cleared fleets (#456),
         // the paid costs (#191), the fleet leads (#515). A v17 image with `words` in place of the section `back` counts from
@@ -1313,7 +1328,8 @@ void test_foc() {
     // #1239: galactic save v18 (each player's paid capture-bonus planet types); the capture bonus is paid once per type.
     // #1392: a pay-as-you-go head finishes on the tick its cached remaining reaches 0 (0x498f70), one tick sooner.
     // #1412: a departed generic hero (the Underworld saboteur) is not queued for respawn (0x48eb10).
-    sc.pin = 0x62f882437fc22953ull;  // FoC data
+    // #1616: galactic v19 adds the attached-particle count to the save.
+    sc.pin = 0x9a81bb82093805ffull;  // FoC data
     run_scenario(sc);
 }
 

@@ -130,8 +130,15 @@ struct StructureSlot {
     int32_t marker = -1;
 };
 
-// The per-object side tables (the original keeps each on the object). Every table is ObjectId-ascending.
+// The per-object side tables (the original keeps each on the object). ObjectId-ascending unless noted.
 struct GalacticObjectRecords {
+    // #1616: one admission per attached particle in creation order, including duplicates. [saved v19, hashed]
+    struct Particle {
+        objects::ObjectId parent;
+        int32_t owner;
+        int32_t expires;
+    };
+    std::vector<Particle> particles;
     // mcx4 t22: a surviving company's member types (ObjectId, members). [saved v12, hashed]
     std::vector<std::pair<int32_t, std::vector<uint32_t>>> company_survivors;
     // #191: the credits paid for an object (ObjectId, credits); non-zero only. [saved v16, hashed]
