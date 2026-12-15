@@ -10,6 +10,7 @@
 #include <alamo/test/galaxy_setup_builder.hpp>
 #include <algorithm>
 #include <cstdio>
+#include <iterator>
 #include <memory>
 #include <span>
 #include <string>
@@ -586,10 +587,12 @@ void test_space_reserve_groups() {
     w.cm->split_space_forces(pEmpire, units, f);
     const std::vector<objects::ObjectHandle> held = {units[3], units[4], units[5], units[8]};
     CHECK(f.reserve == held);
-    std::vector<objects::ObjectHandle> deployed;
-    for (auto h : units)
-        if (std::find(held.begin(), held.end(), h) == held.end()) deployed.push_back(h);
-    CHECK(f.start == deployed);
+    // Kuat's tactical creation order, indexed by the parent ship in orbit.
+    // Each pass appends to the fleet, including the second destroyer and last carrier in C.
+    const size_t deployed[] = {0, 2, 22, 7, 13, 9, 18, 21, 20, 19, 1, 12, 11, 17, 16, 15, 14, 6, 10};
+    CHECK(f.start.size() == std::size(deployed));
+    for (size_t i = 0; i < f.start.size() && i < std::size(deployed); ++i)
+        CHECK(f.start[i] == units[deployed[i]]);
 
     // A repeated name must not lose the units belonging to a different type index.
     w.rules.types[4].name = w.rules.types[3].name;
@@ -620,6 +623,8 @@ void test_force_split() {
     // Reserve: the first Frigate only.
     CHECK(f.start.size() == 8 && f.reserve.size() == 1);
     CHECK(!f.reserve.empty() && f.reserve[0] == units[0]);
+    // Squadron holders keep their slots among the deployed units.
+    CHECK(f.start.size() == 8 && f.start[0] == units[1] && f.start[5] == units[6]);
     // Smaller cap: 3 -> containers 2 (cap 1), pass A: Frigate (2) does not fit, Corvette fits (cap 0).
     c.factions[0].space_unit_cap = 3.0f;
     w.cm->split_space_forces(pEmpire, units, f);
