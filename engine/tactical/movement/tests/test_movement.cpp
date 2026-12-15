@@ -2584,6 +2584,46 @@ static void test_space_special_submit() {
     }
 }
 
+// #1612: the nearest legal velocity can be zero where two parked ships' avoidance
+// circles meet. The route ahead is open to the right of the nearer frigate.
+static void test_space_steering_corner() {
+    MovementConfig cfg;
+    cfg.mode = MoveMode::Space;
+    cfg.space_steering = true;
+    MovementSystem sys(cfg);
+    sys.space().set_box({-5000.0f, -5000.0f}, {5000.0f, 5000.0f});
+    auto add = [&](ObjectId id, V2 pos, float radius) {
+        UnitDesc ship;
+        ship.id = id;
+        ship.pos = pos;
+        ship.yaw_deg = -68.67f;
+        ship.max_speed = 3.5f;
+        ship.turn_rate = 0.45f;
+        ship.radius = radius;
+        ship.space_layer = kLayerFrigate;
+        CHECK(sys.add_unit(ship));
+    };
+    add(1, {}, 309.48f);
+    const V2 frigate{60.21f, 507.59f}, capital{-507.26f, 406.27f};
+    add(2, frigate, 177.3f);
+    add(3, capital, 309.48f);
+    SimRng rng(3);
+    MoveOrder move;
+    move.units = {1};
+    move.destination = {40.0f, 2000.0f};
+    sys.move(move, rng, 0);
+    float clearance = 1.0e9f;
+    for (uint32_t frame = 0; frame < 1800 && !sys.view(1).arrived; ++frame) {
+        sys.tick(frame, rng, serial_for);
+        const V2 pos = sys.view(1).pos;
+        clearance = std::min(clearance, length(pos - frigate) - (309.48f + 177.3f));
+        clearance = std::min(clearance, length(pos - capital) - 2.0f * 309.48f);
+    }
+    CHECK(sys.view(1).arrived && length(sys.view(1).pos - move.destination) < 16.0f);
+    CHECK(clearance >= 0.0f);
+    CHECK(sys.view(2).pos == frigate && sys.view(3).pos == capital);
+}
+
 static void test_space_arrival() {
     for (bool steering : {false, true}) {
         const auto arrive = [steering](float facing, float rate, float expected) {
@@ -4506,6 +4546,7 @@ int main() {
     test_space();
     test_space_special_submit();  // #1242
     test_space_index();
+    test_space_steering_corner();
     test_space_arrival();
     test_space_group();
     test_oi_land();  // OI tactical

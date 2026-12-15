@@ -277,9 +277,10 @@ bool MovementSystem::locomotor_moving(ObjectId id) const {
 }
 
 bool MovementSystem::turning_in_place(ObjectId id) const {
-    // vf +0x1b0 0x42cd30, the turning half of unit_moving
+    // vf +0x1b0 0x42cd30, the turning half of unit_moving. Space ships use
+    // a timed turn rather than a walk state when aiming without translating.
     const Unit* u = unit_ptr(id);
-    return u && u->speed_factor > 0.0f && !u->d.no_locomotor && in_place_turn(*u);
+    return u && u->speed_factor > 0.0f && !u->d.no_locomotor && (u->turning || in_place_turn(*u));
 }
 
 namespace bo3split {
