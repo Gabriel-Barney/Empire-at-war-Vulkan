@@ -44,7 +44,7 @@ bool App::story_present_restore() {
     const std::optional<std::vector<uint8_t>> saved = session_ ? session_->take_loaded_presentation() : std::nullopt;
     if (!saved) return false;
     ByteReader r(*saved);
-    if (session_ui_.presenter.read(r, now_s_) && r.done()) return true;
+    if (session_ui_.presenter.read(r, now_s_) && ui_.galactic_hud.read_fleet_order(r)) return true;
     std::printf("saves: the story presentation state did not read; the lasting rewards are fed again\n");
     session_ui_.presenter.reset();
     return false;

@@ -489,6 +489,77 @@ void test_hover_frame() {
     CHECK(count(HudList::Alpha) == icons && count(HudList::Additive) == 0);
 }
 
+// #1775: empty pads in the same fleet hold a stack's display position across a panel rebuild.
+void test_reorder() {
+    Env e;
+    auto a = make_fleet(900, 0, false, 2);
+    a.units.front().type = 17;
+    a.units.push_back({9003, "i_900_0.tga", 1, false, 17});
+    a.units.push_back({9004, "i_900_0.tga", 1, false, 17});
+    a.units.back().lead = true;
+    const auto b = make_fleet(901, 1, false, 1), c = make_fleet(902, 2, false, 1);
+    e.build({a, b, c}, true);
+    for (int pane = 0; pane < 3; ++pane) {
+        bool valid = false;
+        const auto out = e.drag(e.pad_name(pane, 0), e.pad_name(pane, 2), &valid);
+        CHECK(valid && out.empty());
+    }
+    e.build({}, true);
+    e.build({a, b, c}, true);
+    CHECK(e.icon(0, 0).empty() && e.icon(0, 1) == "i_900_1.tga" && e.icon(0, 2) == "i_900_0.tga");
+    CHECK(e.icon(1, 0).empty() && e.icon(1, 2) == "i_901_0.tga");
+    CHECK(e.icon(2, 0).empty() && e.icon(2, 2) == "i_902_0.tga");
+    CHECK(!e.hidden("q1_0000") && e.filled(0) == 2);
+    alamo::ByteWriter saved;
+    e.hud.write_fleet_order(saved);
+    Env loaded;
+    alamo::ByteReader r(saved.bytes());
+    CHECK(loaded.hud.read_fleet_order(r) && r.done());
+    a.units.erase(a.units.begin());  // one member transferred to another fleet
+    loaded.build({a, b, c}, true);
+    CHECK(loaded.icon(0, 0).empty() && loaded.icon(0, 2) == "i_900_0.tga");
+    CHECK(loaded.icon(1, 2) == "i_901_0.tga" && loaded.icon(2, 2) == "i_902_0.tga");
+    alamo::ByteReader truncated(std::span(saved.bytes()).first(saved.size() - 1));
+    CHECK(!loaded.hud.read_fleet_order(truncated));
+    alamo::ByteReader legacy({});
+    CHECK(loaded.hud.read_fleet_order(legacy));
+    loaded.build({a, b, c}, true);
+    CHECK(loaded.icon(1, 0) == "i_901_0.tga");
+    bool valid = true;
+    CHECK(e.drag("q1_0003", "q1_0002", &valid).empty() && !valid);
+    const auto acts = e.click("q1_0003");
+    CHECK(acts.size() == 1 && acts[0].as<hud_act::GalacticSelect>() &&
+          acts[0].as<hud_act::GalacticSelect>()->ids == std::vector<uint32_t>({9001, 9003}));
+    const auto transfer = e.drag("q1_0003", "q2_0003", &valid);
+    CHECK(valid && transfer.size() == 1 && transfer[0] == fleet_management_event(commands::kFleetMerge, 901, 900, 9001));
+    // A lead returning to its old stack must not override a more recent move.
+    auto regroup = make_fleet(900, 0, false, 2);
+    regroup.units.front().type = 17;
+    regroup.units.front().lead = true;
+    regroup.units.push_back({9003, "i_900_0.tga", 1, false, 17});
+    e.build({regroup, b, c}, true);
+    CHECK(e.drag("q1_0003", "q1_0001", &valid).empty() && valid);
+    regroup.units.front().lead = false;
+    e.build({regroup, b, c}, true);
+    CHECK(e.icon(0, 0) == "i_900_0.tga" && e.icon(0, 2).empty());
+    // A deliberate transfer to an empty pad in a different fleet retains the target position.
+    CHECK(e.drag("q1_0001", "q2_0002", &valid).size() == 1 && valid);
+    auto received = b;
+    received.units.push_back(regroup.units.front());
+    regroup.units.erase(regroup.units.begin());
+    e.build({regroup, received, c}, true);
+    CHECK(e.icon(1, 0).empty() && e.icon(1, 1) == "i_900_0.tga" && e.icon(1, 2) == "i_901_0.tga");
+    // A pending or rejected merge keeps the source in its chosen position.
+    CHECK(e.drag("q3_0003", "q2_0001", &valid).size() == 1 && valid);
+    CHECK(e.icon(2, 0).empty() && e.icon(2, 2) == "i_902_0.tga");
+    // A singleton can fall back to a free neighbour without displacing the occupied target.
+    Env single;
+    single.build({make_fleet(900, 0, false, 2)}, true);
+    CHECK(single.drag("q1_0002", "q1_0003", &valid).empty() && valid);
+    CHECK(single.drag("q1_0003", "q1_0001", &valid).empty() && valid);
+    CHECK(single.icon(0, 0) == "i_900_0.tga" && single.icon(0, 1) == "i_900_1.tga" && single.icon(0, 2).empty());
+}
+
 // legacy docs/re/UI.md §7.3: a drop on an empty pane makes a new fleet, on a pad of an occupied pane it merges.
 void test_empty_pads() {
     Env e;
@@ -502,11 +573,12 @@ void test_empty_pads() {
     CHECK(valid && o.size() == 1 && o[0] == want);
     // The empty pads are gone again after the drop.
     CHECK(e.hidden("q3_0001") && e.hidden("q1_0003"));
-    // A drop on an empty pad of an occupied pane merges into that pane's fleet; of its own fleet it does nothing.
+    // A different fleet merges. Inside the source pane only the display position changes.
     o = e.drag("q2_0001", "q1_0003", &valid);
     CHECK(valid && o.size() == 1 && o[0] == fleet_management_event(commands::kFleetMerge, 900, 901, 9011));
     o = e.drag("q1_0001", "q1_0003", &valid);
-    CHECK(!valid && o.empty());
+    CHECK(valid && o.empty());
+    CHECK(e.hidden("q1_0001") && e.icon(0, 1) == "i_900_1.tga" && e.icon(0, 2) == "i_900_0.tga");
     // The whole fleet (its header) dropped on an empty pane changes its slot (op 8).
     o = e.drag("q2_fleet", "q3_0002", &valid);
     CHECK(valid && o.size() == 1 && o[0] == fleet_management_event(commands::kFleetSlot, 100, 901, commands::kNoObject, commands::kNoObject, 2));
@@ -779,6 +851,7 @@ int main() {
     test_header_pad();
     test_stacks();
     test_empty_pads();
+    test_reorder();
     test_empty_pads_foreign_orbit();
     test_orbit_local_rule();
     test_closed();

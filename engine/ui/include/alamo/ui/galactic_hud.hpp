@@ -37,11 +37,13 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <span>
 #include <string>
 #include <vector>
 
 #include "alamo/commands/command.hpp"
+#include "alamo/core/bytes.hpp"
 #include "alamo/ui/command_bar.hpp"
 #include "alamo/ui/hud_canvas.hpp"
 #include "alamo/ui/hud_components.hpp"
@@ -734,6 +736,10 @@ public:
                       std::vector<HudAction>* actions = nullptr);
     // Fleet drag state (cursor choice: CursorContext::fleet_drag / drop_on_fleet / drop_on_planet / drop_valid).
     const GalacticDrag& drag() const { return drag_; }
+    // #1775: ordinary pad positions are local to the campaign. Only lead changes enter the simulation.
+    void clear_fleet_order() { organiser_.order.clear(); }
+    void write_fleet_order(ByteWriter& w) const;
+    bool read_fleet_order(ByteReader& r);
     void cancel_drag() {
         press_component_ = -1;
         press_stack_ = {};
@@ -768,8 +774,7 @@ public:
 
 private:
     void drag_update(const RoutedInput& routed, std::vector<commands::EventData>& out, bool& dropped, std::vector<HudAction>* actions);
-    // What releasing the dragged item over drag_.over_component at drag_.cursor_px does: appends the commands to `out` and
-    // returns true when there are any. out = nullptr is a dry run (no commands), which is what drag_.valid (the drop
+    // Returns true for a valid drop, including a local reorder. out = nullptr is a dry run, which is what drag_.valid (the drop
     // highlight and cursor) is: the highlight can never disagree with the drop. `actions` takes a drop's HudAction (#455).
     bool drop(std::vector<commands::EventData>* out, std::vector<HudAction>* actions = nullptr);
     int32_t planet_at(float px, float py) const;
@@ -854,7 +859,21 @@ private:
     std::vector<int32_t> build_pad_, create_, queue_, land_;
     std::vector<int32_t> structure_pad_;  // #1068 Planet_structure_00..08 (-1 = absent)
     std::vector<int32_t> garrison_pad_;   // #1083 Pad_00..09 (-1 = absent)
-    std::vector<std::vector<int32_t>> fleet_;  // [fleet][slot] unit pads q{n}_0001 .. q{n}_0406 (legacy docs/re/UI.md §7.2)
+    // A transfer can be pending or rejected. Reserve a destination without losing the source position.
+    using FleetOrder = std::map<std::pair<uint32_t, uint32_t>, uint32_t>;  // (fleet, unit) -> pad
+    struct FleetStack {
+        const GalacticFleet* fleet = nullptr;
+        GalacticFleetSlot slot;
+        std::vector<uint32_t> members;
+    };
+    struct FleetLayout {
+        std::vector<FleetStack> arrange(std::span<const GalacticFleet* const> fleets, const GalacticFleet* lead_fleet,
+                                        const GalacticFleetSlot* lead, size_t count) const;
+        std::vector<std::vector<int32_t>> pads;  // q{n}_0001 .. q{n}_0406, grouped by pane
+        FleetOrder order;
+    };
+    FleetLayout organiser_;
+
     std::vector<int32_t> pathfinder_;          // [fleet] the header pad q{n}_0000 (legacy docs/re/UI.md §7.4), -1 if absent
     std::vector<uint32_t> pane_leads_[3];      // #515: every lead unit of the pane's own fleets (cleared by a header-pad drop)
     bool lead_drop(int32_t over_component, std::vector<commands::EventData>* out) const;  // #515: a drop on a header pad
@@ -877,6 +896,8 @@ private:
         uint8_t map_tag = 0;           // a planet-map build pad's tag (GalacticMapPad::tag)
         int32_t map_marker = -1;       // a planet-map pad's marker id (GalacticMapPad::marker)
     };
+    bool reorder_stack(const PadSlot& target, bool commit);
+    void remember_transfer(const PadSlot& target, const GalacticOrganiserDrag& source);
     // [port: Gabriel] double click on an own organiser pad -> HudAction::Rename
     int32_t last_pad_click_ = -1;
     double last_pad_click_time_ = -1.0;

@@ -194,7 +194,7 @@ void GalacticHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     create_.clear();
     queue_.clear();
     land_.clear();
-    fleet_.assign(3, {});
+    organiser_.pads.assign(3, {});
     for (int k = 0; k < 80; ++k)
         if (const int32_t i = find_fmt(table, "build_pad%02d", k); i >= 0) build_pad_.push_back(i);
     for (int k = 0; k < 48; ++k)
@@ -220,7 +220,7 @@ void GalacticHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
                 const int32_t i = table.find(n);
                 if (i < 0) continue;
                 if (r == 0 && c == 0) pathfinder_[static_cast<size_t>(fl)] = i;  // legacy docs/re/UI.md §7.4: the header pad is no unit pad
-                else fleet_[static_cast<size_t>(fl)].push_back(i);
+                else organiser_.pads[static_cast<size_t>(fl)].push_back(i);
             }
     // the planet map's components (map_shell = planetary_mode.alo).
     map_window_ = f("map_window");
@@ -257,7 +257,7 @@ void GalacticHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     // over the planet's base layout). Slot_00 is retail's lone-hero ability slot, shown only while a pane pad holding one hero
     // is dragged (docs/re/GALACTIC_ABILITY_ROWS.md, 0x3e8890); space_Pad_1 / space_Pad_02 have no traced driver.
     for (const char* n : {"Slot_00", "space_Pad_1", "space_Pad_02"}) mark(f(n));
-    for (const auto& v : fleet_)
+    for (const auto& v : organiser_.pads)
         for (int32_t i : v) mark(i);
     for (int32_t i : pathfinder_) mark(i);
     for (int32_t i : garrison_pad_) mark(i);
@@ -1010,15 +1010,15 @@ void GalacticHud::build_fleets(const GalacticHudFrame& f) {
     // #767 [port] (tier 1, presentation: docs/SIMULATION.md "Parity tiers") a move not seen on a pad within 5 s expires.
     std::erase_if(pops_, [&f](const PadPop& p) { return f.time - p.since > 5.0; });
     if (!stats_.organize_shown) {
-        for (size_t fl = 0; fl < fleet_.size(); ++fl) {
-            for (const int32_t ci : fleet_[fl]) hide(ci);
+        for (size_t fl = 0; fl < organiser_.pads.size(); ++fl) {
+            for (const int32_t ci : organiser_.pads[fl]) hide(ci);
             if (fl < fleet_header_.size()) hide(fleet_header_[fl]);
             if (fl < fleet_badge_.size()) hide(fleet_badge_[fl]);
             if (fl < pathfinder_.size()) hide(pathfinder_[fl]);
         }
     }
-    for (size_t fl = 0; stats_.organize_shown && fl < fleet_.size() && fl < kPanes; ++fl) {  // all three panes always while open: the frames and tabs are shell geometry (§7.1)
-        const std::vector<int32_t>& slots = fleet_[fl];
+    for (size_t fl = 0; stats_.organize_shown && fl < organiser_.pads.size() && fl < kPanes; ++fl) {  // all three panes always while open: the frames and tabs are shell geometry (§7.1)
+        const std::vector<int32_t>& slots = organiser_.pads[fl];
         const std::vector<const GalacticFleet*>& in_pane = panes[fl];
         const GalacticFleet* fd = in_pane.empty() ? nullptr : in_pane.front();
         const auto fi = static_cast<int32_t>(fl);
@@ -1111,35 +1111,20 @@ void GalacticHud::build_fleets(const GalacticHudFrame& f) {
                 pads_.back().no_lead = lead && lead->no_lead;
             }
         }
-        // legacy docs/re/UI.md §7.2: the pane's units, grouped per fleet and type into stacks (one pad each, the count as text), fill the unit
-        // pads upward, fleet after fleet; further stacks are not drawn. Dragging a stack takes its first unit.
-        struct Stack {
-            const GalacticFleet* fleet;
-            GalacticFleetSlot slot;  // the first unit, count summed
-            std::vector<uint32_t> members;
-        };
-        std::vector<Stack> stacks;
-        std::vector<GalacticUnitStack> of_fleet;
-        for (const GalacticFleet* gf : in_pane) {
-            of_fleet.clear();
-            galactic_unit_stacks(gf->units, lead_fleet == gf ? lead : nullptr, of_fleet);  // #515: the lead is on the header pad
-            for (GalacticUnitStack& s : of_fleet) stacks.push_back({gf, std::move(s.slot), std::move(s.members)});
-        }
-        size_t next = 0;
-        for (const Stack& st : stacks) {
-            if (next >= slots.size()) break;
-            if (draw_slot(slots[next], st.slot, st.fleet->enemy ? std::vector<uint32_t>{} : st.members, fi, st.fleet->fleet, st.slot.object,
-                          st.fleet->enemy))
-                ++stats_.fleet_slots;
-            ++next;
-        }
+        // Reserve the player's positions before filling the gaps in fleet order. A lead has its own pad.
+        const auto order = organiser_.arrange(in_pane, lead_fleet, lead, slots.size());
         // legacy docs/re/UI.md §7.3: the pads without a stack show (empty, as drop targets) only while something is dragged.
         // #1151 (0x3e1ca0, 0x3e29e3 [H]): in the foreign-orbit layout pane 0 (q1, the other players' fleets) hides its empty
         // pads even then; the own-orbit layout (0x3e2dd1..0x3e2e7d) shows them on all three panes.
         const bool empty_targets = drag_.active && (orbit_local || fl != 0);
-        for (; next < slots.size(); ++next) {
-            if (empty_targets) draw_slot(slots[next], GalacticFleetSlot{}, {}, fi, pane_fleet, 0, pane_foreign, true);
-            else buttons_.state(static_cast<uint32_t>(slots[next])).hidden = true;
+        for (size_t i = 0; i < slots.size(); ++i) {
+            const auto& st = order[i];
+            if (st.fleet) {
+                if (draw_slot(slots[i], st.slot, st.fleet->enemy ? std::vector<uint32_t>{} : st.members, fi,
+                              st.fleet->fleet, st.slot.object, st.fleet->enemy))
+                    ++stats_.fleet_slots;
+            } else if (empty_targets) draw_slot(slots[i], GalacticFleetSlot{}, {}, fi, pane_fleet, 0, pane_foreign, true);
+            else hide(slots[i]);
         }
     }
     for (size_t k = 0; k < land_.size() && !map_open_; ++k) {  // the planet map owns land_fleet_NN while open
@@ -1600,9 +1585,14 @@ bool GalacticHud::drop(std::vector<commands::EventData>* out, std::vector<HudAct
     using Target = GalacticDropTarget;
     if (over && over->fleet_index >= 0) {  // onto a fleet pad
         if (over->lead_pad) return lead_drop(over->component, out);  // #515
+        if (!over->foreign && drag_.fleet != 0 && drag_.fleet_index == over->fleet_index &&
+            (over->empty || over->fleet == drag_.fleet))
+            return reorder_stack(*over, out != nullptr);
         // an empty pane k: a new fleet in slot k (legacy docs/re/UI.md §7.2, §7.3)
         if (!over->foreign && over->empty && over->fleet == 0) return selected_id_ != 0 && galactic_slot_drop(source, pane_hit(*over).target(), selected_id_, out);
-        return galactic_organiser_drop(source, Target{Target::Kind::Fleet, over->fleet, over->foreign}, selected_id_, out);
+        if (!galactic_organiser_drop(source, Target{Target::Kind::Fleet, over->fleet, over->foreign}, selected_id_, out)) return false;
+        if (out && over->empty && source.from_fleet && source.unit != 0) remember_transfer(*over, source);
+        return true;
     }
     if (over) return galactic_organiser_drop(source, Target{Target::Kind::LandForces}, selected_id_, out);  // the land forces
     if (drag_.over_component >= 0 && drag_.over_component == planet_fleet_) {  // onto a fleet slot
