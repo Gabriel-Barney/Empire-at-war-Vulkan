@@ -1637,8 +1637,10 @@ void CampaignBattles::story_bridge_begin(SimHost& host, GameMode& mode) {
     if (GalacticMode* g = host.galactic_mode(); g && g->sim()) {
         const objects::ObjectStore& gst = g->sim()->store();
         if (gst.exists(pending_req_.starbase)) story_base_ids_.push_back(gst.id(pending_req_.starbase));
-        for (const objects::ObjectHandle sh : pending_req_.structures)
-            if (gst.exists(sh)) story_base_ids_.push_back(gst.id(sh));
+        if (pending_req_.info.kind == galactic::ConflictKind::Land) {
+            for (const objects::ObjectHandle sh : pending_req_.structures)
+                if (gst.exists(sh)) story_base_ids_.push_back(gst.id(sh));
+        }
     }
     story_fog_begin();  // fog follow-up
     if (scripts) {  // q6: the object-script VMs share this bridge

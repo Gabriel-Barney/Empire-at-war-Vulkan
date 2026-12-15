@@ -74,6 +74,7 @@ void TacticalBattle::deploy(TacticalMode& mode, uint32_t pi, SimRng& rng, uint32
         const bool lead_sw = space_ && bt_.has_lead_marker() && !P.reserve && bt_.lead_object() == objects::kNoObjectId && bt_is_super_weapon(t);
         if (spot < P.spots.size()) {  // §3.2: the marker chosen for the starbase / structure / step-3 type
             pos = P.spots[spot].first;
+            if (space_ && (P.starbase || P.structure)) pos.z += md.layer_z;
             face = P.spots[spot].second;
             ++spot;
         } else if (P.starbase) {

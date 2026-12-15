@@ -1292,6 +1292,67 @@ void test_p4_set_retreating() {
     }
 }
 
+// #1777: the planet holds one list for both families. The map chooses which matching structures have markers.
+void test_structure_handoff() {
+    for (bool space : {false, true}) {
+        for (bool orbital : {false, true}) {
+            std::vector<StartingForce> forces = {{pEmpire, rB, tBarracks}, {pEmpire, rB, tInfantry}};
+            if (space) {
+                forces.push_back({pEmpire, rB, tSB1});
+                forces.push_back({pUnder, rC, tFrigate});
+            } else {
+                forces.push_back({pUnder, rB, tInfantry});
+            }
+            World w(std::move(forces), true);
+            auto& type = w.rules.types[tBarracks];
+            type.dummy = orbital ? kDummyOrbitalStructure : kDummyGroundStructure;
+            type.ai_combat_power = 0.0f;
+            BattleRequest got;
+            w.cm->config().human_choice = BattleChoice::Fight;
+            w.cm->start_battle = [&](const BattleRequest& r) {
+                got = r;
+                return true;
+            };
+            if (space) {
+                w.arrive_at_b();
+            } else {
+                std::vector<ObjectHandle> invaders;
+                for (auto h : w.sim.planets()[rB].surface)
+                    if (w.store.owner(h) == pUnder) invaders.push_back(h);
+                CHECK(w.sim.launch_units(pUnder, rB, invaders) == commands::RejectReason::None);
+                CHECK(w.sim.invade(pUnder, rB, invaders) == commands::RejectReason::None);
+                w.sim.update();
+            }
+            CHECK(w.cm->battle_active());
+            const auto& planet = w.sim.planets()[rB];
+            CHECK(planet.structures.size() == 1);
+            CHECK(space == w.store.alive(got.starbase));
+            if (!space || orbital) CHECK(got.structures == planet.structures);
+            else CHECK(got.structures.empty());
+        }
+    }
+    // Linked missions can pit a different defender against the player. Plain maps have no planet snapshot.
+    for (bool sandbox : {false, true}) {
+        World w({{pEmpire, rB, tBarracks}, {pEmpire, rB, tSB1}, {pUnder, rB, tFrigate}}, true);
+        w.rules.types[tBarracks].dummy = kDummyOrbitalStructure;
+        BattleRequest got;
+        w.cm->start_battle = [&](const BattleRequest& r) {
+            got = r;
+            return true;
+        };
+        ConflictManager::LinkedBattle b;
+        b.kind = ConflictKind::Space;
+        b.planet = rB;
+        b.attacker = pEmpire;
+        b.defender = pUnder;
+        b.map = "M";
+        b.sandbox = sandbox;
+        CHECK(w.cm->start_linked(b) && w.cm->battle_active());
+        CHECK(w.store.alive(got.starbase) == sandbox);
+        CHECK(got.structures.size() == (sandbox ? 1u : 0u));
+    }
+}
+
 // #1492: TR stores secondary stations alongside surface buildings and zero-power orbital markers.
 void test_orbital_auto_resolve() {
     auto run = [](uint8_t dummy, float power, int32_t expected_winner, int expected_rolls) {
@@ -2070,6 +2131,7 @@ int main() {
     test_p4_set_retreating();  // P4 sim
     test_cargo_losses();       // BT §4.4 loss records for carried units
     test_auto_resolve_bounty();  // a2m r2
+    test_structure_handoff();
     test_orbital_auto_resolve();
     test_p4_resolve_battle();  // P4 sim
     std::printf("oi transitions\n");
