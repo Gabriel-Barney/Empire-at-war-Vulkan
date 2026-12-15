@@ -51,7 +51,7 @@ std::vector<std::pair<int64_t, std::string>> parse_frame_list(std::string_view t
 }
 }  // namespace
 
-bool MovieSlot::open(const GameData& data, GameAudioHost& audio, std::string_view name, bool loop, std::string* err) {
+bool MovieSlot::open(const GameData& data, GameAudioHost& audio, std::string_view name, bool loop, std::string* err, Lookup lookup) {
     stop(audio);
     if (!video::ffmpeg_available(err)) return false;
     audio::AudioSystem* sys = audio.system();
@@ -102,11 +102,11 @@ bool MovieSlot::open(const GameData& data, GameAudioHost& audio, std::string_vie
             }
         }
     }
-    if (have_entry && entry.file.empty()) {
-        if (err) *err = "Movies.xml entry has no Movie_File";
+    const auto path = video::movie_file(have_entry ? &entry : nullptr, name, lookup == Lookup::Registered);
+    if (path.empty()) {
+        if (err) *err = "Movies.xml has no playable entry for " + std::string(name);
         return false;
     }
-    const std::string path = have_entry ? entry.file : "Data\\Art\\Movies\\Binked\\" + std::string(name) + ".BIK";
     video::OpenOptions oo = video::open_options_for(entry, video::PixelFormat::Rgba8, sys ? 0 : -1);
     auto dec = video::BinkDecoder::open(*data.files, path, oo, err);
     if (!dec) return false;
@@ -246,7 +246,7 @@ bool movies_available(std::string* err) {
     if (err) *err = "built without engine/video";
     return false;
 }
-bool MovieSlot::open(const GameData&, GameAudioHost&, std::string_view, bool, std::string* err) {
+bool MovieSlot::open(const GameData&, GameAudioHost&, std::string_view, bool, std::string* err, Lookup) {
     if (err) *err = "built without engine/video";
     return false;
 }

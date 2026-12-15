@@ -337,7 +337,7 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
     const Vec2f center{tl.x + 0.5f * width, tl.y - 0.5f * height};
     // Background + faction frame.
     // [inferred] base-game captures (C3_*tooltip*): the inside is e_background at full opacity (22 33 73), nothing shows
-    // through, whatever encyclopedia_back's Color alpha 128 / Lower_Effect_Additive are for (no lower effect texture here).
+    // through. Lower_Effect_Additive applies to the frame under the body.
     Rgba8 bc = back && back->has_color ? back->color : Rgba8{};
     bc.a = 255;
     add_tooltip_box(dl, layer, *atlas_, back, faction_alt, center, {width, height}, bc);
@@ -492,15 +492,17 @@ Vec2f EncyclopediaPanel::build_at(HudDrawList& out, const HudCanvas& cv, const E
         side(tl.x + width - kEncFrameW, e.weak, e.weak_label, wb, kEncWeak);
     }
     const float fade = std::clamp(alpha_, 0.0f, 1.0f);
-    auto scale = [fade](Rgba8 c) {
-        c.a = static_cast<uint8_t>(std::lround(static_cast<float>(c.a) * fade));
+    auto scale = [fade](Rgba8 c, HudList list) {
+        const auto dim = [fade](uint8_t v) { return static_cast<uint8_t>(std::lround(static_cast<float>(v) * fade)); };
+        if (list == HudList::Additive) return Rgba8{dim(c.r), dim(c.g), dim(c.b), c.a};
+        c.a = dim(c.a);
         return c;
     };
     for (uint32_t l = 0; l < kHudLayers; ++l)
         for (uint32_t li = 0; li < kHudSubLists; ++li)
             for (HudQuad q : scratch.items(l, static_cast<HudList>(li))) {
-                q.color = scale(q.color);
-                q.color_bottom = scale(q.color_bottom);
+                q.color = scale(q.color, static_cast<HudList>(li));
+                q.color_bottom = scale(q.color_bottom, static_cast<HudList>(li));
                 out.add(l, static_cast<HudList>(li), q);
             }
     return {width, height};

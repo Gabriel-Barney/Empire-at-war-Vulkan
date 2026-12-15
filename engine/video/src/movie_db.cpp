@@ -96,6 +96,11 @@ const MovieEntry* find_movie(const std::vector<MovieEntry>& movies, std::string_
     return by_file;
 }
 
+std::string movie_file(const MovieEntry* entry, std::string_view name, bool require_registration) {
+    if (require_registration && (!entry || !ascii_iequals(entry->name, name))) return {};
+    return entry ? entry->file : "Data\\Art\\Movies\\Binked\\" + std::string(name) + ".BIK";
+}
+
 // ---- StarWars3DTextCrawl.xml ----------------------------------------------------------------------------
 
 namespace {

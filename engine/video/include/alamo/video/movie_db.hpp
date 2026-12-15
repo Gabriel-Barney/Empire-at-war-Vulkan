@@ -21,6 +21,8 @@ std::vector<MovieEntry> parse_movies(const data::XmlNode& movies_root);
 // By Name (ASCII case-insensitive), else by the Movie_File's base name without extension (the host opens movies by
 // file name, e.g. "pirate_loop2"); nullptr if none.
 const MovieEntry* find_movie(const std::vector<MovieEntry>& movies, std::string_view name_or_file);
+// Automatic HUD effects need a named entry. Explicit playback also accepts file stems and loose Bink files.
+std::string movie_file(const MovieEntry* entry, std::string_view name, bool require_registration);
 
 // one <TextScroll name> of Data\XML\StarWars3DTextCrawl.xml (the 3D story text crawl: Star_Wars_Intro,
 // Star_Wars_Intro_Underworld, Underworld_Prolog_Text ...), fields of the Data_Specifications table (xml_field_tables.md
