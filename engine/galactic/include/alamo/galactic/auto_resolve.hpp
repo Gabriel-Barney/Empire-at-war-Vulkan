@@ -40,7 +40,8 @@
 //   survival (4.4.6)  per side, side 0 then side 1 (0x60b930 [H], #193), until the list is empty: pick
 //                     the first combatant that is or carries a named hero or has the always-die behaviour
 //                     (0x5f), else index = synced RNG int(0, n - 1) (one draw per pick); loser Super units
-//                     survive free unless the enemy has a Super-weapon killer; starbases drop to the
+//                     survive free unless the enemy has a Super-weapon killer. Losing planets forfeit
+//                     their bases without charge (#1617). Winning starbases drop to the
 //                     highest level whose P x allowance <= budget (destroyed if none), budget -= P(level);
 //                     #193: before a starbase or unit test, budget -= the combatant's spawned pieces (floored at 0,
 //                     whether it survives or not, 0x60a140 [H]);
@@ -125,7 +126,7 @@ struct ArCombatant {
     int32_t owner = -1;
     std::vector<ArPiece> pieces;  // #193: the own piece (a type with members: their summed P and combined categories)
     // #193 (0x60b0d0 / 0x60a140 [H]): Starting_Spawned_Units at the owner's tech level, one count x P(member) piece per
-    // entry: in the strength vector, and charged against the budget before the survival test.
+    // entry: in the strength vector, and charged before an affordability test. A losing base skips that test.
     std::vector<ArPiece> spawned;
     // #193 (0x60d2a0 [H]): the combatant's one shot in the exchange of fire: the first spawned entry at the P of one
     // member, else the representative type (a type with members: their summed P and categories [M]).

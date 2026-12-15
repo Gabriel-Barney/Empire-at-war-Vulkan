@@ -320,15 +320,37 @@ void test_auto_resolve_rules() {
         // k = 4 carried units: m = round(0.667 x 4) = 3 non-hero survivors; the hero always survives.
         CHECK(r.cargo_survives[0] == 1 && r.cargo_survives[1] == 1 && r.cargo_survives[2] == 1 && r.cargo_survives[3] == 1);
         CHECK(r.retreating == 0);
-        // Retreat flagged: loser budget uses 0.65. The starbase falls to the highest affordable level.
+        // Cargo triggered retreat, so the losing side uses retreat attrition.
         const double b = r.budget[0];
         CHECK(b == r.rem[0][1] + (r.vec[0][1] - r.rem[0][1]) * (1.0 - static_cast<double>(0.65f)));
-        const uint32_t sbt = r.starbase_type[2];
-        if (600.0 * static_cast<double>(k.attrition_allowance) <= b) CHECK(sbt == 12u || !r.survives[2]);
-        else if (300.0 * static_cast<double>(k.attrition_allowance) <= b) CHECK(sbt == 11u || !r.survives[2]);
+        CHECK(!r.survives[2] && r.starbase_type[2] == kNoIndex);
         in.cargo.resize(1);  // k = 1 -> m = 0
         const AutoResolveResult one = auto_resolve(in, ct, k, rng);
         CHECK(one.cargo_survives[0] == 0);
+
+        // Resolve the losing base first, with enough budget for the full level. Its hangar
+        // must not consume the retreating ship's allowance.
+        AutoResolveConstants generous = k;
+        generous.loser_attrition = 0.0f;
+        generous.tactical_multiplier = 0.25f;
+        in.from_tactical = true;
+        in.combatants[2].hero = true;
+        in.combatants[2].spawned.push_back(unit(0, 400.0f, kCatFighter).shot);
+        const AutoResolveResult lost = auto_resolve(in, ct, generous, rng);
+        CHECK(lost.loser == 0 && lost.budget[0] == 275);  // 1100 / 4 covers the base at 1/3, not the 400 hangar
+        CHECK(!lost.survives[2] && lost.starbase_type[2] == kNoIndex);
+        CHECK(lost.survives[0]);
+
+        in.from_tactical = false;
+        // A winning base still falls to the highest level its side can afford.
+        in.cargo.clear();
+        sb.starbase.push_back({10u, 100.0f});  // the weakest-survivor fallback would choose this level
+        in.combatants = {sb, unit(1, 50.0f, kCatCapital)};
+        AutoResolveConstants limited = k;
+        limited.attrition_allowance = 1.0f;
+        const AutoResolveResult win = auto_resolve(in, ct, limited, rng);
+        CHECK(win.winner == 0 && win.budget[0] >= 300 && win.budget[0] < 600);
+        CHECK(win.survives[0] && win.starbase_type[0] == 11u);
     }
 }
 
@@ -1077,6 +1099,40 @@ void test_conflict_gather_order() {
         CHECK(probe.calls == (hostile ? 1 : 0));
         CHECK(w.sim.fleets_at(rB, pUnder).size() == 2);
         w.sim.set_conflict_hooks(nullptr);
+    }
+}
+
+// #1617: a victorious fleet must be able to land without fighting the primary base again.
+void test_defeated_starbase_removed() {
+    enum class Structure { Ground, Orbital, Captured };
+    for (auto kind : {Structure::Ground, Structure::Orbital, Structure::Captured}) {
+        const bool orbital = kind != Structure::Ground;
+        World w({{pEmpire, rB, tSB1}, {pEmpire, rB, tBarracks}, {pEmpire, rB, tInfantry},
+                 {pUnder, rC, tFrigate}, {pUnder, rC, tFrigate}}, false);
+        w.crules.auto_resolve.loser_attrition = 0.0f;
+        w.rules.types[tBarracks].dummy = orbital ? kDummyOrbitalStructure : kDummyGroundStructure;
+        const auto& planet = w.sim.planets()[rB];
+        const auto base = planet.starbase;
+        CHECK(w.store.alive(base) && planet.structures.size() == 1);
+        if (kind == Structure::Captured && !planet.structures.empty()) {
+            // A zero-power marker does not roll. It still belongs to the planet's orbital list.
+            w.rules.types[tBarracks].ai_combat_power = 0.0f;
+            CHECK(w.store.set_owner(planet.structures.front(), pUnder));
+        }
+        w.arrive_at_b();
+        const auto& log = w.cm->log();
+        CHECK(log.size() == 1 && log.front().winner == pUnder);
+        CHECK(!log.empty() && log.front().defender_losses == (kind == Structure::Orbital ? 2u : 1u));
+        CHECK(!log.empty() && log.front().attacker_losses == (kind == Structure::Captured ? 1u : 0u));
+        CHECK(!w.store.alive(base) && planet.starbase_level == 0);
+        CHECK(planet.structures.empty() == orbital);
+        CHECK(planet.surface.size() == 1 && w.store.owner(planet.surface.front()) == pEmpire);
+        w.sim.update();  // recompute control after removal of the captured structure
+        CHECK(planet.owner == pEmpire);
+        int cleared = 0;
+        for (const auto& ev : w.sim.events())
+            if (ev.kind == GalacticEventKind::StarbaseLevelChanged && ev.planet == rB && ev.value == 0) ++cleared;
+        CHECK(cleared == 1);
     }
 }
 
@@ -2233,6 +2289,7 @@ int main() {
     test_respawn_tied_to_structure();
     test_auto_resolve_rules();
     test_auto_resolve_one_shot();  // #193
+    test_defeated_starbase_removed();
     test_conflict_gather_order();
     test_conflict_gathers_incoming();
     std::printf("force split\n");
