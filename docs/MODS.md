@@ -605,7 +605,7 @@ counts it holds for); a count check that comes from a table or a macro is stated
 (null: no bound), `check`} where the count test was read in the decompile because the message is stale ("Expected 8
 parameters" over a test `count < 8`). `alamo_lua_binding_arity_tests` (synthetic suite)
 asserts that every implemented binding with a retail count has the same range in the port or an entry in an
-allowed-difference list that may only shrink (#1710: bindings that check no count where retail does). `tools/lint/check_tag_ledger.py` keeps the table in step with the
+allowed-difference list that may only shrink (empty since #1710 gave the port retail's count checks). `tools/lint/check_tag_ledger.py` keeps the table in step with the
 code.
 
 ### Story ledger
