@@ -581,7 +581,7 @@ tc::UnitDesc BattleCatalog::unit_desc(uint32_t t, BuildState& s) const {
     u.shield_refresh_rate = ty.get(t, objects::tags::Shield_Refresh_Rate);
     u.armor_type = damage_.armor_index(ascii_trim(ty.get(t, objects::tags::Armor_Type)));
     u.shield_armor_type = damage_.armor_index(ascii_trim(ty.get(t, objects::tags::Shield_Armor_Type)));
-    u.radius = tactical::movement::unit_radius_from_type(ty, t);
+    u.radius = s.model_mode == 1 ? space_unit_radius(t) : tactical::movement::unit_radius_from_type(ty, t);
     u.max_attack_distance = ty.columns().targeting_max_attack_distance[t];
     // mcx4 t10 (MCX4_T10_RE_ANSWERS §8 [H]): Deployed_Max_Attack_Distance_Multiplier (ctor 1.0 when the tag is absent).
     if (!ty.get_string(t, objects::tags::Deployed_Max_Attack_Distance_Multiplier).empty())
@@ -1353,14 +1353,6 @@ const tactical::movement::AvoidModel* BattleCatalog::avoid_model(uint32_t type, 
 #endif
 }
 
-bool BattleCatalog::space_model_half_extents(uint32_t type, float& half_x, float& half_y) const {
-    const tactical::movement::AvoidModel* m = avoid_model(type, true);
-    if (!m) return false;
-    half_x = m->bound_h.x;
-    half_y = m->bound_h.y;
-    return true;
-}
-
 int32_t BattleCatalog::ModelInfo::find(std::string_view bone) const {
     const std::string_view key = ascii_trim(bone);
     for (size_t i = 0; i < bones.size(); ++i)
@@ -1387,15 +1379,6 @@ const BattleCatalog::ModelInfo* BattleCatalog::model_info(uint32_t type, bool sp
     (void)type, (void)space, (void)fallback;
     return nullptr;
 #endif
-}
-
-bool BattleCatalog::model_half_extents(uint32_t type, float& half_x, float& half_y, float& height_z) const {
-    const ModelInfo* m = model_info(type, false, true);
-    if (!m || !m->has_bounds) return false;
-    half_x = 0.5f * (m->max[0] - m->min[0]);  // [M] half of the box size (the stamp centres it on the object)
-    half_y = 0.5f * (m->max[1] - m->min[1]);
-    height_z = m->max[2] - m->min[2];
-    return true;
 }
 
 void BattleCatalog::preload_models(std::span<const uint32_t> types, bool space, const ParallelFor& pf) const {

@@ -187,6 +187,8 @@ public:
     // S7 t07 (MOVEMENT §2.2 model-extent fallback, SpaceObstacleHooks): half x / y of avoid_model(type, space = true)'s
     // collision bound (1 / 1 when the model has no collision mesh); false without model data.
     bool space_model_half_extents(uint32_t type, float& half_x, float& half_y) const;
+    // Shared by space movement and combat (0x397780).
+    float space_unit_radius(uint32_t type) const;
     // loads the model data of `types` that is not cached yet (avoid_model(type, space); on land also
     // model_info(type, false, true), the stamp extents) on `pf`, one job per type, so a battle's first tick does not read
     // the files one type after another. Same entries as the lazy loads (same files -> same answer): only the time moves.

@@ -3,7 +3,7 @@ includers game_app.hpp 18
 includers tactical_battle.hpp 11
 lines engine/apps/headless/main.cpp 1512 # The command parser and mode dispatch share the private headless options.
 lines engine/apps/headless/skirmish_run.cpp 1587 # The skirmish runner owns the fixture through the final AI outcome checks.
-lines engine/apps/sim/src/battle_catalog.cpp 1665 # Table construction and model lookups share the private battle build state.
+lines engine/apps/sim/src/battle_catalog.cpp 1648 # Table construction and model lookups share the private battle build state.
 lines engine/apps/sim/src/campaign_battles.cpp 2144 # The campaign transition and its save and restore paths share the pending battle.
 lines engine/lua/src/vm_persist.cpp 1658 # Heap traversal and reconstruction must agree on object IDs and record order.
 lines engine/shaderxlat/src/translate.cpp 1701 # The opcode emitters share register and control flow state for one shader.

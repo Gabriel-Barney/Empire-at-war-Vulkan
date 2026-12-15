@@ -193,6 +193,76 @@ void test_corvette_fire_ranges() {
     CHECK(fired(1750, 300, 0, false) == 3);
 }
 
+// #1658: TR Dreadnaught versus the forward hardpoint on a much larger ship.
+// The muzzle, target hardpoint and hull centre need not be in range together.
+void test_offset_fire_range() {
+    struct Muzzle : CombatHooks {
+        bool fire_bones(ObjectId, uint32_t, Vec3& a, Vec3& b) override {
+            a.x += 25.0f;
+            b = a;
+            return true;
+        }
+    };
+    enum class Aim { Ordered, Nearest, Bone, Animated };
+    auto fires = [](bool parallel, float centre, float offset, Aim aim = Aim::Ordered) {
+        World w;
+        w.data.projectiles.emplace_back();
+        w.data.projectiles[0].max_speed = 10.0f;
+        HardpointDesc gun, point;
+        gun.kind = HardpointKind::WeaponLaser;
+        gun.health = point.health = 100.0f;
+        gun.projectile = 0;
+        gun.fire_range = 3550.0f;
+        gun.min_recharge = gun.max_recharge = 0.2f;
+        gun.bone_a = {65.0f, 0, 0};
+        point.kind = HardpointKind::Engine;
+        point.targetable = point.destroyable = true;
+        point.attach_offset = {offset, 0, 0};
+        w.data.hardpoints = {gun, point};
+        UnitDesc ship, target;
+        ship.tactical_health = target.tactical_health = 10000.0f;
+        ship.max_attack_distance = 4000.0f;
+        ship.hardpoints = {0};
+        if (aim == Aim::Bone) target.target_bones = {point.attach_offset};
+        else if (aim != Aim::Animated) target.hardpoints = {1};
+        target.radius = 15.0f;
+        const auto source = push_unit(w.data, ship), dest = push_unit(w.data, target);
+        CombatConfig cfg;
+        cfg.parallel_units = parallel;
+        Muzzle muzzle;
+        w.make(cfg);
+        if (aim == Aim::Animated) w.sys->set_hooks(&muzzle);
+        w.add(1, source, 0, Vec3{});
+        w.add(2, dest, 1, Vec3{centre, 0, 0});
+        w.sys->order_attack(1, 2, aim == Aim::Ordered ? 0 : -1);
+        auto volley = [&] {
+            for (int frame = 0; frame < 60; ++frame) {
+                w.tick();
+                if (!w.sys->shot_events().empty()) return true;
+            }
+            return false;
+        };
+        const bool fired = volley();
+        if (fired) {
+            w.sys->set_position(2, Vec3{centre + 1000.0f, 0, 0});
+            CHECK(!volley());
+            w.sys->set_position(2, Vec3{centre, 0, 0});
+            CHECK(volley());
+        }
+        return fired;
+    };
+    for (bool parallel : {false, true}) {
+        CHECK(fires(parallel, 3640.0f, 0.0f, Aim::Animated));  // 3575 at rest, 3550 when animated
+        CHECK(fires(parallel, 4046.0f, -528.0f));  // 3453 from the muzzle
+        CHECK(fires(parallel, 4046.0f, -528.0f, Aim::Nearest));
+        CHECK(fires(parallel, 4046.0f, -528.0f, Aim::Bone));
+        CHECK(!fires(parallel, 4158.0f, -528.0f, Aim::Bone));  // no unit weapon, so 0x383f70 omits radius
+        CHECK(fires(parallel, 4158.0f, -528.0f));  // exactly range + radius
+        CHECK(!fires(parallel, 4159.0f, -528.0f));
+        CHECK(!fires(parallel, 3500.0f, 528.0f));  // centre in range, hardpoint beyond
+    }
+}
+
 // Hardpoint disabled flag (hp +0x6e): Update_Weapon returns before the cooldown countdown and Fire_At (TACTICAL_COMBAT
 // 3.1 step 1); a repair to max health clears it (TACTICAL_GAPS §1.12 step 4). Repair-capable = DUMMY_STAR_BASE.
 void test_hardpoint_disabled() {

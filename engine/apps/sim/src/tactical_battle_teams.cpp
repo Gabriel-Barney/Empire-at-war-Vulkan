@@ -155,16 +155,8 @@ void TacticalBattle::mv_type_extents(tactical::movement::UnitDesc& d, uint32_t t
     d.type_hx = hx;
     d.type_hy = hy;
     if (space_) {
-        // #1480 (0x397780 -> 0x373b30 [H]): a space mover's radius - its occupancy disc, the free-spot clearance of
-        // 0x59caa0 (x OccupationRadiusCoefficientSpace) - is Scale_Factor x the soft radius, else Space_Obstacle_Radius,
-        // else the larger half extent of its space model. The UnitCollisionClass table gave every ship without a soft
-        // radius 15, so a ship attacking a capital closed to a "free" spot inside its hull. [port] no radius tag and no
-        // model data (no art): the table value stays (retail would read 0).
-        mv::SpaceObstacleHooks hooks;
         const BattleCatalog* cat = catalog_;
-        hooks.model_half_extents = [cat](uint32_t t, float& x, float& y) { return cat->space_model_half_extents(t, x, y); };
-        const float r = mv::space_type_radius(catalog_->types(), type, &hooks);
-        if (r > 0.0f) d.radius = r;
+        d.radius = cat->space_unit_radius(type);
         // #1605: a demo's soft occupancy radius can be much smaller than the drawn hull.
         if (space_demo()) {
             if (const mv::AvoidModel* model = cat->avoid_model(type, true)) {
