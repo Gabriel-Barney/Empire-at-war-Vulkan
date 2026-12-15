@@ -465,7 +465,8 @@ private:
     void frame16(HudDrawList& dl, uint32_t layer, const GuiDialog& d) const;
     void frame9(HudDrawList& dl, uint32_t layer, const GuiDialog& d, std::string_view control, GuiRect r, bool background) const;
     void three_piece(HudDrawList& dl, uint32_t layer, const GuiDialog& d, std::string_view control, std::string_view left,
-                     std::string_view middle, std::string_view right, GuiRect r, float fraction = 1.0f) const;
+                     std::string_view middle, std::string_view right, GuiRect r) const;
+    void progress_bar(HudDrawList& dl, uint32_t layer, const GuiDialog& d, std::string_view control, GuiRect r, float fraction) const;
     void draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& d, size_t i, double now) const;
     void draw_text(HudDrawList& dl, uint32_t layer, const GuiDialog& d, size_t i, std::u32string_view text, GuiRect r,
                    TextAlign align, bool wrap, bool vcenter, bool disabled = false, const Rgba8* color = nullptr) const;
