@@ -265,16 +265,39 @@ void test_space_entry() {
     CHECK(view.apply_entry(rising, &origin));
     CHECK(rising.distance > arrival.distance && rising.orbit_pitch > arrival.orbit_pitch);
     CHECK(near(rising.eye, eye(rising)));
+    // The retail fly-in holds its second framing from 3.7 s until the HUD returns at 5 s.
+    auto hold = camera.params(16.0f / 9.0f);
+    view.entry_left = 1.25;
+    CHECK(view.apply_entry(hold, &origin));
+    auto late = camera.params(16.0f / 9.0f);
+    view.entry_left = 0.25;
+    CHECK(view.apply_entry(late, &origin));
+    CHECK(near(hold.distance, late.distance) && near(hold.eye, late.eye));
+    // The hull stays larger than at handoff while the planet fills the background.
+    const auto normal = camera.params(16.0f / 9.0f);
+    CHECK(hold.fov_x < normal.fov_x && near(hold.fov_x, late.fov_x));
+    const float scale = hold.distance * std::tan(hold.fov_x * 0.5f) / (normal.distance * std::tan(normal.fov_x * 0.5f));
+    CHECK(scale > 0.70f && scale < 0.77f);
+    CHECK(near(hold.target.z, origin.z));
     const V3 arriving{1050, 70, 20};
     auto tracked = start;
     view.entry_left = CinematicView::kArrivalSeconds;
-    CHECK(view.apply_entry(tracked, &arriving) && near(tracked.target.x, 950));
+    CHECK(view.apply_entry(tracked, &arriving));
+    CHECK(tracked.target.z < arrival.target.z);
+    CHECK(tracked.target.x > start.target.x && tracked.target.x < arriving.x);
+    auto flyby = start;
+    view.entry_left = 3.5;
+    CHECK(view.apply_entry(flyby, &arriving) && near(flyby.target.x, 970));
+    CHECK(tracked.distance > flyby.distance);
     view.entry_left = CinematicView::kArrivalSeconds / 2;
     auto mid = start;
     CHECK(view.apply_entry(mid, &arriving));
-    CHECK(near(mid.target.x, 500) && near(mid.eye, eye(mid)));
+    CHECK(mid.target.x > start.target.x && mid.target.x < arriving.x && near(mid.eye, eye(mid)));
     auto lost = start;
     CHECK(view.apply_entry(lost) && near(lost.target, mid.target) && near(lost.eye, mid.eye));
+    view.entry_left = 1.1;
+    auto settled = start;
+    CHECK(view.apply_entry(settled, &arriving) && near(settled.target, start.target));
     view.begin_entry(camera, alamo::objects::kNoObjectId);
     CHECK(!view.entry_position && view.entry_left == 5.5);
     auto first = start;
@@ -294,10 +317,18 @@ void test_space_entry() {
                 view.entry_left = view.entry_duration() - static_cast<double>(i) / hz;
                 auto p = start;
                 CHECK(view.apply_entry(p, tracking ? &arriving : nullptr) == (i < frames));
-                if (i > 0) CHECK(p.distance >= prev.distance && p.orbit_pitch >= prev.orbit_pitch);
+                if (i > 0 && i < frames) {
+                    if (tracking && view.entry_left > 3.8) CHECK(p.distance <= prev.distance);
+                    else CHECK(p.distance >= prev.distance);
+                    CHECK(p.orbit_pitch >= prev.orbit_pitch);
+                }
                 CHECK(near(p.eye, eye(p)) && near(p.orbit_yaw, start.orbit_yaw));
                 if (!tracking) CHECK(near(p.target, start.target));
-                if (i == frames) CHECK(near(prev.distance, start.distance, 1.0f) && near(prev.target, start.target, 1.0f));
+                if (i == frames) {
+                    CHECK(near(prev.distance, start.distance, 1.0f));
+                    if (tracking) CHECK(prev.fov_x < start.fov_x);
+                    CHECK(near(prev.target, start.target, 1.0f));
+                }
                 prev = p;
             }
             CHECK(near(prev.eye, start.eye) && near(prev.distance, start.distance));
