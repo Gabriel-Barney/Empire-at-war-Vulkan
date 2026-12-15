@@ -16,6 +16,7 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/log.hpp"
+#include "alamo/core/run_coverage.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/lua/ai_bridge.hpp"  // reset_script_threads
 #include "alamo/lua/bindings.hpp"
@@ -128,6 +129,26 @@ static void run_synthetic(StoryModel& m, std::string* trace) {
     mark = m.fired().size();
     m.story_event("FORCE");
     *trace += "force:" + fired_names(m, mark) + "\n";
+}
+
+// #1666 run coverage: every fired event is counted by (plot, event, event type) and every reward applied by its type.
+static void test_run_coverage() {
+    StoryModel m;
+    std::string trace;
+    coverage::Tables t;
+    {
+        coverage::Recording rec;
+        run_synthetic(m, &trace);
+        t = rec.snapshot();
+    }
+    const auto& events = t.counts[static_cast<size_t>(coverage::Table::StoryEvents)];
+    const auto& rewards = t.counts[static_cast<size_t>(coverage::Table::Rewards)];
+    uint64_t total = 0;
+    for (const auto& [k, n] : events) total += n;
+    CHECK(total == m.fired().size());
+    const auto obj_add = events.find({m.plot(0).name, "Obj_Add", m.plot(0).events[m.find_event(0, "Obj_Add")].type});
+    CHECK(obj_add != events.end() && obj_add->second == 2);  // fired again after the branch reset
+    CHECK(rewards.count({"DISABLE_STORY_EVENT", "", ""}) == 1 && rewards.count({"LINK_TACTICAL", "", ""}) == 1);
 }
 
 static void test_synthetic() {
@@ -1622,6 +1643,7 @@ int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Warn);
     test_synthetic();
+    test_run_coverage();  // #1666
     test_story_rules();
     test_battle_composition_rules();  // mcx6 t03
     test_enter_family_rules();        // mcx6 t03

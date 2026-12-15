@@ -1,4 +1,7 @@
 #include "test_abilities_common.hpp"
+#include "alamo/core/run_coverage.hpp"
+
+#include <tuple>
 
 namespace bo3split {
 
@@ -266,6 +269,23 @@ void test_modes() {
     CHECK(a.is_active(1, kSpoilerLock));
     CHECK(a.set_unit_ability_mode(ship, kSpoilerLock, false, w.frame) == 1);
     CHECK(!a.is_active(1, kSpoilerLock) && a.can_activate(1, kSpoilerLock, true, true, w.frame));
+}
+
+// #1666 run coverage: every ability event is counted by (object type, ability type, event).
+void test_run_coverage() {
+    ModeWorld w;
+    coverage::Tables t;
+    {
+        coverage::Recording rec;
+        const ObjectId ship[] = {1};
+        CHECK(w.ab->set_unit_ability_mode(ship, kDefend, true, w.frame) == 1);
+        t = rec.snapshot();
+    }
+    const auto& events = t.counts[static_cast<size_t>(coverage::Table::Abilities)];
+    bool activated = false;
+    for (const auto& [k, n] : events)
+        activated = activated || (std::get<1>(k) == ability_type_info(kDefend).name && std::get<2>(k) == "Activated" && n == 1);
+    CHECK(activated);
 }
 }  // namespace bo3split
 

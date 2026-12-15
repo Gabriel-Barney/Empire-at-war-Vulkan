@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <random>
+#include <set>
 #include <span>
 #include <string>
 
@@ -21,6 +22,7 @@
 #include "alamo/core/x86_int.hpp"
 #include "alamo/core/frames.hpp"
 #include "alamo/core/utf8.hpp"
+#include "alamo/core/run_coverage.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -231,6 +233,41 @@ void test_frames() {
     CHECK(frames_ceil(2147483647.5) == INT32_MIN && frames_trunc(2147483647.5) == INT32_MAX);  // ceil leaves the range
 }
 
+// #1666: run coverage counts only while a Recording is in scope; a live source is read by snapshot() and added once
+// more by detach(); the document lists its tables in key order.
+void test_run_coverage() {
+    namespace cov = alamo::coverage;
+    CHECK(cov::recorder() == nullptr);
+    {
+        cov::Recording rec;
+        CHECK(cov::recorder() != nullptr && cov::shared_recorder().get() == cov::recorder());
+        cov::recorder()->count(cov::Table::Weapons, "X_Wing", "HP_Laser");
+        cov::recorder()->count(cov::Table::Weapons, "X_Wing", "HP_Laser");
+        cov::recorder()->count(cov::Table::Created, "space", "A\"B");
+        int live = 3;
+        cov::recorder()->attach(&live, [&live](cov::Tables& t) {
+            t.lines["s.lua"].insert(static_cast<uint32_t>(live));
+            ++t.counts[static_cast<size_t>(cov::Table::Bindings)][{"Find_Object_Type", "", ""}];
+        });
+        const cov::Tables a = rec.snapshot();
+        CHECK((a.counts[static_cast<size_t>(cov::Table::Weapons)].at({"X_Wing", "HP_Laser", ""}) == 2));
+        CHECK(a.lines.at("s.lua") == std::set<uint32_t>{3});
+        live = 7;
+        cov::recorder()->detach(&live);
+        live = 9;  // detached: no longer read
+        const cov::Tables b = rec.snapshot();
+        CHECK((b.lines.at("s.lua") == std::set<uint32_t>{7}));
+        CHECK((b.counts[static_cast<size_t>(cov::Table::Bindings)].at({"Find_Object_Type", "", ""}) == 1));
+        const std::string j = cov::to_json(b, "test");
+        CHECK(j.find("\"schema\": \"alamo.run_coverage\"") != std::string::npos);
+        CHECK(j.find("{\"path\": \"s.lua\", \"lines\": [7]}") != std::string::npos);
+        CHECK(j.find("{\"type\": \"X_Wing\", \"weapon\": \"HP_Laser\", \"count\": 2}") != std::string::npos);
+        CHECK(j.find("{\"mode\": \"space\", \"type\": \"A\\\"B\", \"count\": 1}") != std::string::npos);
+        CHECK(j.find("\"story_rewards\": []") != std::string::npos);
+    }
+    CHECK(cov::recorder() == nullptr && cov::shared_recorder() == nullptr);
+}
+
 void test_utf8() {  // #138: the shared well-formedness rule (core/utf8.hpp)
     using alamo::utf8_sequence;
     using alamo::utf8_valid;
@@ -259,6 +296,7 @@ int main() {
     test_x86_int();
     test_frames();
     test_utf8();
+    test_run_coverage();  // #1666
     // CRC-32/IEEE check value.
     CHECK(alamo::crc32("123456789", 9) == 0xCBF43926u);
     CHECK(alamo::name_crc("data/xml/planets.xml") == alamo::name_crc("DATA\\XML\\PLANETS.XML"));

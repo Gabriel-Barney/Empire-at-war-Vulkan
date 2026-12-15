@@ -2,6 +2,7 @@
 #include "alamo/objects/object_store.hpp"
 
 #include "alamo/objects/type_remap.hpp"
+#include "alamo/core/run_coverage.hpp"
 #include "alamo/core/sim_crc.hpp"
 
 #include <algorithm>
@@ -162,6 +163,9 @@ ObjectHandle ObjectStore::create(const SpawnParams& p) {
         by_owner_[o].push_back(h);
     }
     if (on_created) on_created(*this, h);  // q6 object scripts (host attach hook)
+    if (coverage::Recorder* rec = coverage::recorder())  // #1666 run coverage (observational)
+        rec->count(coverage::Table::Created, mode_ == ModeKind::Galactic ? "galactic" : mode_ == ModeKind::Land ? "land" : "space",
+                   typed ? types_->name(p.type) : std::string_view("<none>"));
     return h;
 }
 

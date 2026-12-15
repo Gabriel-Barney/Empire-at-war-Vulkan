@@ -27,6 +27,7 @@
 
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/profile.hpp"
+#include "alamo/core/run_coverage.hpp"
 #include "alamo/lua/ai_tactical_bridge.hpp"
 #include "alamo/lua/bindings.hpp"
 #include "alamo/lua/lua_vm.hpp"
@@ -93,13 +94,33 @@ void log_slow_call(const SlowCallTimer& t, std::string_view what);
 // nested in a run on the same state (its budget already armed) does not re-arm: it counts against the outer budget. Once
 // a budget is spent the hook raises on every further instruction of that state until the arming entry restores it.
 inline constexpr std::string_view kRunawayTag = "script_runaway";
+
+// #1666 run coverage (alamo/core/run_coverage.hpp) of one VM, made when a coverage Recording is in scope at the VM's
+// construction: the lines its scripts executed and its binding calls. Only the VM's owner thread writes it.
+struct ScriptCoverage {
+    std::map<std::string, std::vector<uint8_t>, std::less<>> lines;  // chunk name -> executed[line]
+    const std::string* last_name = nullptr;  // the line hook's last chunk: most lines follow one of the same chunk
+    std::vector<uint8_t>* last_lines = nullptr;
+    std::vector<uint64_t> rows;                         // calls per binding row (binding_table())
+    std::map<std::string, uint64_t, std::less<>> extra;  // calls of bindings without a row, by label
+    void line(const char* source, int line);
+};
+
+void fill_coverage(const ScriptCoverage& c, coverage::Tables& t);
+// "Name" for a global binding row, "Class.Name" for a method row (the unbound_hits / coverage spelling)
+std::string binding_label(const BindingInfo& row);
+
+// With coverage on, the hook also takes line events (one combined hook: a state has one) and counts them into
+// `coverage` until the entry that armed it restores.
 struct BudgetSave {
     lua_Hook hook = nullptr;
     int mask = 0;
     int count = 0;
     bool armed = false;  // this entry armed the budget (restore puts the saved hook back)
+    ScriptCoverage* coverage = nullptr;  // the line hook's target before this entry armed
 };
-BudgetSave arm_script_budget(lua_State* L, int budget);  // budget <= 0: nothing armed
+// budget <= 0 and no coverage: nothing armed
+BudgetSave arm_script_budget(lua_State* L, int budget, ScriptCoverage* coverage);
 void restore_script_budget(lua_State* L, const BudgetSave& saved);
 inline bool is_runaway_error(std::string_view message) { return message.find(kRunawayTag) != std::string_view::npos; }
 
@@ -269,6 +290,9 @@ struct LuaVm::Impl {
     uint32_t runaways = 0;          // runs stopped by options.script_budget
     std::vector<uint32_t> unbound;  // per binding row (binding_table())
     uint64_t unbound_total = 0;
+    // #1666: null unless a coverage Recording was in scope when the VM was made; outside the Lua state (not saved)
+    std::unique_ptr<detail::ScriptCoverage> coverage;
+    std::shared_ptr<alamo::coverage::Recorder> coverage_recorder;
     // #109: LuaVm::set_bindings_blocked, and the binding calls it refused.
     bool bindings_blocked = false;
     uint64_t blocked_calls = 0;

@@ -4,7 +4,7 @@ includers tactical_battle.hpp 11
 lines engine/apps/headless/main.cpp 1512 # The command parser and mode dispatch share the private headless options.
 lines engine/apps/headless/skirmish_run.cpp 1587 # The skirmish runner owns the fixture through the final AI outcome checks.
 lines engine/apps/sim/src/battle_catalog.cpp 1648 # Table construction and model lookups share the private battle build state.
-lines engine/apps/sim/src/campaign_battles.cpp 2144 # The campaign transition and its save and restore paths share the pending battle.
+lines engine/apps/sim/src/campaign_battles.cpp 2143 # The campaign transition and its save and restore paths share the pending battle.
 lines engine/lua/src/vm_persist.cpp 1658 # Heap traversal and reconstruction must agree on object IDs and record order.
 lines engine/shaderxlat/src/translate.cpp 1701 # The opcode emitters share register and control flow state for one shader.
 lines engine/ui/src/galactic_hud.cpp 2368 # Panel construction and input routing share the same per-frame control layout.
@@ -26,7 +26,7 @@ members TacticalAiWorld::Impl 70
 members TacticalBattle 58
 members ai::PlayerAi 14
 members engine/apps/game/app/game_render.hpp BattleView 65
-members engine/apps/game/include/alamo/game/game_audio_host.hpp GameAudioHost 70
+members engine/apps/game/include/alamo/game/game_audio_host.hpp GameAudioHost 69
 members engine/apps/game/include/alamo/game/game_audio_host.hpp GameAudioStats 60
 members engine/apps/game/include/alamo/game/game_session.hpp GameSession 65
 members engine/apps/headless/main.cpp Options 91

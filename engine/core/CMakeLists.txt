@@ -18,6 +18,7 @@ add_library(alamo_core STATIC
   # mod compatibility issue sink (docs/MODS.md "Fault containment and the no-abort rule"; diagnostics only, never read by sim logic).
   src/compat_issue.cpp
   src/type_remap.cpp  # #144: saved type indices read through a name map (Load anyway)
+  src/run_coverage.cpp  # #1666: alamo_headless --audit-out counters (never read by sim logic)
 )
 add_library(alamo::core ALIAS alamo_core)
 target_include_directories(alamo_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
