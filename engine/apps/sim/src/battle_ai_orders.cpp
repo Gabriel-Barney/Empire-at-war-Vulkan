@@ -80,12 +80,8 @@ void BattleAi::follow_service() {
         const Vec3 tp = st.position(th);
         const float dx = tp.x - f.gx, dy = tp.y - f.gy;
         if (f.kind == FollowKind::SpaceAttack && b_->is_space()) {
-            // #1529 [port] (Tier 2 behavioral parity): space non-fighter Attack_Target follow. Retail's space
-            // formation block re-paths out-of-range attack targets; here we hold while already in weapon range and
-            // re-path when out of range and either the target moved past R or the ship has stopped.
-            bool moving = false;
-            if (!b_->space_attack_chase_needed(st, f.units.front(), tp, moving)) continue;
-            if (moving && dx * dx + dy * dy <= f.r * f.r) continue;
+            b_->plan_space_attack(*mode_, f.units, f.target, host_->random().synced(), TacticalBattle::SpaceAttackPlan::Follow);
+            continue;
         } else if (dx * dx + dy * dy <= f.r * f.r) {
             continue;
         }

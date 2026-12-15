@@ -311,6 +311,7 @@ bool start_fighter_battle(FighterBattle& fb, bool fog, bool carrier = false, uin
     galactic::GalacticSetup gsetup = make_setup(*fb.d, false);
     gsetup.forces.push_back({0, 1, type_of(*fb.d, "S10_TIE_Squadron")});
     if (carrier) gsetup.forces.push_back({0, 1, type_of(*fb.d, "S10_Carrier")});  // S7 t24
+    if (carrier && scripted_ai) gsetup.forces.push_back({1, 2, type_of(*fb.d, "S10_Carrier")});
     for (uint32_t i = 0; i < reserves; ++i) gsetup.forces.push_back({1, 2, type_of(*fb.d, "S10_Corvette")});
     fb.gs = fb.host->start_galactic(fb.d->rules, gsetup);
     CHECK(fb.gs != nullptr);
@@ -1765,7 +1766,7 @@ std::pair<uint32_t, bool> hangar_launch_events(const char* type = "S10_TIE", con
 }
 }  // namespace
 
-// #1657: the carrier uses an object script in place of SPAWN_SQUADRON. Its owner is human.
+// #1657: both a human and an AI carrier use object scripts in place of SPAWN_SQUADRON.
 CrcLog run_scripted_carrier(uint32_t workers, bool ai_lane) {
     ai::AiDefinitions defs;
     defs.add_players("<AIPlayerType><Name>AI_Player_Underworld</Name></AIPlayerType>", "CarrierPlayer.xml");
@@ -1803,6 +1804,9 @@ CrcLog run_scripted_carrier(uint32_t workers, bool ai_lane) {
 function Base_Definitions() ServiceRate = 0 end
 function main()
     if Get_Game_Mode() ~= "Space" then return end
+    -- TR Multilayer runs before FighterSpawn. A missing free store on the
+    -- first AI frame must not terminate the carrier's script.
+    Object.Prevent_AI_Usage(false)
     -- Like a timer-driven launch, query after the first tactical update.
     for i=1,3 do coroutine.yield(true) end
     local owner = Object.Get_Owner()
@@ -1831,10 +1835,16 @@ end
         const auto* b = fb.battles->battle();
         if (!b) continue;
         const auto frame = b->frame();
+        // Isolate the reserve timer from damage to the launch platforms.
+        if (frame == 15) {
+            auto& cs = const_cast<tactical::combat::CombatSystem&>(b->combat());
+            for (const auto& u : b->units())
+                if (u.alive && u.type == type_of(*fb.d, "S10_Carrier")) cs.make_invulnerable(u.id, 1000000, frame);
+        }
         if (frame == 15 || frame == 430 || frame == 500 || frame == 1000) {
             const auto alive = std::count_if(b->units().begin(), b->units().end(),
                                              [bomber](const auto& u) { return u.alive && u.type == bomber; });
-            CHECK(alive == ((frame == 15 || frame == 500) ? 2 : 0));
+            CHECK(alive == ((frame == 15 || frame == 500) ? 4 : 0));
             if (frame == 1000) break;
             if (alive) {
                 auto& cs = const_cast<tactical::combat::CombatSystem&>(b->combat());
@@ -1850,9 +1860,13 @@ end
     CHECK(fb.host->global_values()->get("Launched").number == 1);
     if (!battle) return {};
     const uint32_t fighter = type_of(*fb.d, "S10_TIE");
-    // Three fighters deploy with the fleet. Three more must come out of the scripted carrier.
-    CHECK(std::count_if(battle->units().begin(), battle->units().end(),
-                        [fighter](const auto& u) { return u.alive && u.type == fighter; }) == 6);
+    // Three deploy with the human fleet. Each scripted carrier launches three.
+    for (int owner : {0, 1}) {
+        const auto total = std::count_if(battle->units().begin(), battle->units().end(), [&](const auto& u) {
+            return u.alive && u.type == fighter && fb.host->tactical()->primary().owner(u.h) == owner;
+        });
+        CHECK(total == (owner == 0 ? 6 : 3));
+    }
     return fb.host->crc_log();
 }
 

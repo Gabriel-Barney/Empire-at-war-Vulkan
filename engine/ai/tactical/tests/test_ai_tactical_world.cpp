@@ -4276,8 +4276,18 @@ void test_attack_positioning_save() {
 // admission, and a save taken in between keeps that pending id: after the load the AI still leaves the unit alone.
 void test_prevent_ai_usage_save() {
     SaveSession a(0);
+    // #1657: a TR object's first Prevent_AI_Usage(false) must leave the
+    // script alive to schedule its fighter waves before the first AI update.
+    const auto initial = a.ai_bytes();
+    CHECK(a.world->prevent_ai_answer(0) == lua::PreventAiResult::NoFreeStore);
+    CHECK(a.world->prevent_ai_usage(0, 0, false) == lua::PreventAiResult::NoFreeStore);
+    CHECK(a.world->prevent_ai_usage(0, 0, true) == lua::PreventAiResult::NoFreeStore);
+    CHECK(a.world->prevent_ai_answer(-1) == lua::PreventAiResult::NoAiPlayer);
+    CHECK(a.ai_bytes() == initial);
+    a.step(1);
+    CHECK(a.world->prevent_ai_answer(0) == lua::PreventAiResult::Done);
     const int32_t save_at = 30 * 10;
-    for (int32_t f = 1; f <= save_at; ++f) a.step(f);
+    for (int32_t f = 2; f <= save_at; ++f) a.step(f);
     const int32_t unit = a.host.spawn(0, tCorvette, -2800.0f, 400.0f);  // not perceived before the next update
     CHECK(a.world->prevent_ai_usage(unit, 0, true) == lua::PreventAiResult::Done);
     const size_t fs_at_save = a.world->free_store_size(0);

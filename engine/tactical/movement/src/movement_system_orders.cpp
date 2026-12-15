@@ -901,6 +901,9 @@ void MovementSystem::move_space(const MoveOrder& order, const std::vector<uint32
         u.cohesion_group = fighter ? 0u : group;
     }
     std::vector<ReservedSpot> reserved;
+    for (const auto id : order.retained_goals)
+        if (const Unit* held = unit_ptr(id); held && held->has_goal)
+            reserved.push_back({held->goal, held->d.radius * k.occupation_radius_coefficient_space});
     if (!(order.flags & kMoveFlagSkipValidation)) space_.build_index(tick_pf_, static_cast<float>(frame));
     V2 dest = order.destination;
     if (space_.has_box()) {
@@ -917,10 +920,11 @@ void MovementSystem::move_space(const MoveOrder& order, const std::vector<uint32
             uint32_t n = 0;
             for (const Slot& s : layout_formation(mem, f, fwd, k)) {  // the attack-range key
                 Unit& u = units_[idx[s.member]];
-                V2 target = slot_world(dest, fwd, s);
+                const auto point = order.attack_points.find(u.d.id);
+                V2 target = point == order.attack_points.end() ? slot_world(dest, fwd, s) : point->second;
                 if (!(order.flags & kMoveFlagSkipValidation))
                     target = find_space_destination(space_, k, target, u.m.pos, u.d.radius, u.d.space_layer, u.d.id, frame, reserved,
-                                                    order.search_from_goal ? 0.0f : -1.0f);  // #1407
+                                                    order.search_from_goal || point != order.attack_points.end() ? 0.0f : -1.0f);  // #1407
                 reserved.push_back({target, u.d.radius * k.occupation_radius_coefficient_space});
                 u.goal = target;
                 u.has_goal = true;

@@ -104,7 +104,7 @@ public:  // #817 BattleAi host interface
     objects::ObjectId attack_lead(objects::ObjectId mover);
 private:
     void space_attack_service(TacticalMode& mode, SimRng& rng);
-    void move_to_attack_point(TacticalMode& mode, const Unit& u, objects::ObjectId target, Vec3 tp, float reach, SimRng& rng);
+    tactical::movement::V2 space_attack_point(TacticalMode& mode, const Unit& u, objects::ObjectId target, Vec3 tp, float reach);
     // Ships hold in range or approach a firing position. Fighters keep their
     // object formation. Land team re-picks retain the existing attack slot.
     void attack_approach(TacticalMode& mode, const Unit& u, Vec3 tp, SimRng& rng, objects::ObjectId goal = objects::kNoObjectId,

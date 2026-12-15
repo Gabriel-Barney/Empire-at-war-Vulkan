@@ -100,9 +100,7 @@ void TacticalBattle::team_attack_service(TacticalMode& mode, SimRng& rng) {
         combat_->order_attack(u->id, m, -1);
         if (r.goal) combat_->set_attack_goal(u->id, m, -1);
         r.member = m;
-        const int32_t player = st.owner(u->h);
-        if (space_ && r.goal && player >= 0 && galaxy_ && static_cast<size_t>(player) < galaxy_->players().size() &&
-            galaxy_->players()[static_cast<size_t>(player)].human && movement_->has_unit(u->id) &&
+        if (space_ && r.goal && movement_->has_unit(u->id) &&
             movement_->view(u->id).locomotor != mv::LocomotorKind::Fighter) {
             // A replacement member is a fresh firing position, including an in-range hold.
             bool hidden = false, stealthed = false;
@@ -113,7 +111,8 @@ void TacticalBattle::team_attack_service(TacticalMode& mode, SimRng& rng) {
             const Vec3 tp = st.position(unit_by_id(m)->h);
             if (!movement_locked(u->id) && !movement_->fighter_squad(ct->id))
                 fighter_order(std::span<const objects::ObjectId>(&u->id, 1), 0, tp, m);
-            attack_approach(mode, *u, tp, rng, objects::kNoObjectId, m, true);  // land - a re-plan (slot kept)
+            const auto goal = space_ ? (movement_->fighter_squad(ct->id) ? ct->id : m) : objects::kNoObjectId;
+            attack_approach(mode, *u, tp, rng, goal, m, true);  // land - a re-plan (slot kept)
         }
         return true;
     };

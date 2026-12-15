@@ -160,8 +160,9 @@ void test_space_defender_attack_follow(const Data& d) {
                 const auto id = st.id(h);
                 const auto ty = static_cast<uint32_t>(st.type(h));
                 if (b->movement().has_unit(id)) {
-                    if (ty == type_of(d, "S10_Frigate") && st.owner(h) == 0 && defender == objects::kNoObjectId) defender = id;
-                    if (ty == type_of(d, "S10_Frigate") && st.owner(h) == 1 && enemy == objects::kNoObjectId) enemy = id;
+                    // Only the AI follow can replan for player 1.
+                    if (ty == type_of(d, "S10_Frigate") && st.owner(h) == 1 && defender == objects::kNoObjectId) defender = id;
+                    if (ty == type_of(d, "S10_Frigate") && st.owner(h) == 0 && enemy == objects::kNoObjectId) enemy = id;
                 } else if (st.owner(h) == 0 && b->combat().has_unit(id) && immobile == objects::kNoObjectId) {
                     immobile = id;
                 }
@@ -170,22 +171,25 @@ void test_space_defender_attack_follow(const Data& d) {
             if (defender == objects::kNoObjectId || enemy == objects::kNoObjectId) break;
             def_start = st.position(st.find(defender));
             ai = std::make_unique<BattleAi>(*b, *tm, host, setup);
-            CHECK(ai->execute(0, commands::ev::attack(static_cast<uint32_t>(enemy), {static_cast<uint32_t>(defender)})) == R::None);
+            CHECK(ai->execute(1, commands::ev::attack(static_cast<uint32_t>(enemy), {static_cast<uint32_t>(defender)})) == R::None);
             const auto v0 = b->movement().view(defender);
             init_goal = v0.has_goal ? Vec3{v0.goal.x, v0.goal.y, 0.0f} : def_start;
+            // #1776: the initial approach and any follow should leave room to fire.
+            const Vec3 target = st.position(st.find(enemy));
+            CHECK(v0.has_goal && std::hypot(init_goal.x - target.x, init_goal.y - target.y) > 1000.0f);
             // Immobile defense control: if an immobile player-0 combat unit is present, Attack_Target must not move it.
             if (immobile != objects::kNoObjectId) {
                 immobile_start = st.position(st.find(immobile));
-                (void)ai->execute(0, commands::ev::attack(static_cast<uint32_t>(enemy), {static_cast<uint32_t>(immobile)}));
-                bool imm_moving = true;
-                CHECK(!b->space_attack_chase_needed(st, immobile, st.position(st.find(enemy)), imm_moving));
+                (void)ai->execute(0, commands::ev::attack(static_cast<uint32_t>(defender), {static_cast<uint32_t>(immobile)}));
+                b->plan_space_attack(*tm, std::span{&immobile, 1}, defender, host.random().synced(), TacticalBattle::SpaceAttackPlan::Follow);
+                CHECK(!b->movement().has_unit(immobile));
             }
             // Enemy retreats far from its initial position so follow_service() must re-path the defender's goal.
             const Vec3 ep = st.position(st.find(enemy));
             const float rx = ep.x < 0.0f ? -1800.0f : 1800.0f;
             const float ry = ep.y < 0.0f ? -1800.0f : 1800.0f;
             const objects::ObjectId one_e[] = {enemy};
-            CHECK(b->order_move(*tm, 1, one_e, rx, ry, host.random().synced()) == R::None);
+            CHECK(b->order_move(*tm, 0, one_e, rx, ry, host.random().synced()) == R::None);
             moved_away = true;
         }
         if (ai && defender != objects::kNoObjectId && enemy != objects::kNoObjectId) {
@@ -206,6 +210,7 @@ void test_space_defender_attack_follow(const Data& d) {
             const float old_goal_err = std::hypot(ep.x - init_goal.x, ep.y - init_goal.y);
             const float new_goal_err = v.has_goal ? std::hypot(ep.x - v.goal.x, ep.y - v.goal.y) : old_goal_err;
             if (moved_away && !repathed && b->frame() >= 120 && disp > 40.0f && goal_shift > 100.0f && new_goal_err < old_goal_err) {
+                CHECK(new_goal_err > 1000.0f);
                 repathed = true;
                 // Intentional hold: AI Stop drops the attack follow and halts the defender.
                 std::vector<uint8_t> stop_payload(lua::kLuaOrderPayloadBytes, 0);
@@ -215,7 +220,7 @@ void test_space_defender_attack_follow(const Data& d) {
                 stop_payload[2] = static_cast<uint8_t>((du >> 16) & 0xFFu);
                 stop_payload[3] = static_cast<uint8_t>((du >> 24) & 0xFFu);
                 const uint32_t stop_sub = lua::kLuaOrderSubtype + static_cast<uint32_t>(lua::LuaOrder::Stop);
-                CHECK(ai->execute(0, commands::ev::port_extension(stop_sub, stop_payload)) == R::None);
+                CHECK(ai->execute(1, commands::ev::port_extension(stop_sub, stop_payload)) == R::None);
                 stop_frame = b->frame();
                 stop_pos = dp;
             }
@@ -605,6 +610,15 @@ void test_neutral_attack_move() {
         CHECK(tf_neutral == R::None && tf_moved && atk_neutral == R::InvalidTarget && human_neutral == R::InvalidTarget && goals_neutral);
         CHECK(own_neutral == R::None && moved && goals_own);
         CHECK(tf_enemy == R::None && goals_enemy);
+        // #1776: the task force reserves distinct firing positions.
+        std::vector<Vec3> endpoints;
+        for (const auto ship : attackers) {
+            if (b->ai_fighter(ship)) continue;
+            const auto approach = b->movement().view(ship);
+            CHECK(approach.has_goal && std::hypot(approach.goal.x - sp.x, approach.goal.y - sp.y) > 1000.0f);
+            for (const auto& p : endpoints) CHECK(std::hypot(approach.goal.x - p.x, approach.goal.y - p.y) > 30.0f);
+            endpoints.push_back({approach.goal.x, approach.goal.y, 0.0f});
+        }
     }
     CHECK(done);
 }

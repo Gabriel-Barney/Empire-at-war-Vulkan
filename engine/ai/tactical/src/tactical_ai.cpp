@@ -521,7 +521,10 @@ float TacticalAiWorld::point_danger_from(std::span<const std::pair<uint32_t, flo
 lua::PreventAiResult TacticalAiWorld::prevent_ai_answer(int32_t player) const {  // as prevent_ai_usage
     const PlayerAi* pa = impl_->player_ai(player);
     if (!pa) return lua::PreventAiResult::NoAiPlayer;
-    return pa->ctx.initialised() ? lua::PreventAiResult::Done : lua::PreventAiResult::NotInitialised;
+    // #1657: FoC 0x57ec40 checks the execution system before its free store.
+    // A configured player has the system at setup, but gets its store on first
+    // service (0x526120). Warn and let early object scripts keep running.
+    return pa->ctx.initialised() ? lua::PreventAiResult::Done : lua::PreventAiResult::NoFreeStore;
 }
 
 bool TacticalAiWorld::evaluate_object(std::string_view name, int32_t player, objects::ObjectHandle object, double& value) {

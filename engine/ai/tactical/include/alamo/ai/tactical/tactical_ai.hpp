@@ -425,7 +425,7 @@ public:
     // §5.1, the TF-release path: no On_Unit_Added). Not sticky: a later admission path puts the object back. [port] the
     // original admits an object at its creation, before its script runs; an object this world has not perceived yet is
     // therefore skipped once by its first admission instead. NoAiPlayer: the owner has no tactical AI here (a human, a
-    // neutral player); NotInitialised: its AI has not had its first service.
+    // neutral player); NoFreeStore: its AI has not had its first service.
     lua::PreventAiResult prevent_ai_usage(int32_t id, int32_t owner, bool on);
 
     // skm2 t01 (SKIRMISH_SETUP 1.1: Set_Difficulty 0x4b0dc0 from the Gameplay options Accept): the AI player keeps its state
@@ -469,7 +469,7 @@ public:
     float point_danger(int32_t player, float x, float y) const;
     // #633 (AI lane): the threat grid's danger layers for a published copy (TacticalPerceptionGrid::danger_layers) and
     // point danger answered from such a copy; the answer prevent_ai_usage gives for an object of `player` (NoAiPlayer,
-    // NotInitialised or Done). Serial, between jobs.
+    // NoFreeStore or Done). Serial, between jobs.
     void danger_layers(std::vector<std::pair<uint32_t, float>>& out) const;
     float point_danger_from(std::span<const std::pair<uint32_t, float>> layers, int32_t player, float x, float y) const;
     lua::PreventAiResult prevent_ai_answer(int32_t player) const;
