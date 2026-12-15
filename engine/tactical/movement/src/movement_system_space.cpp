@@ -524,6 +524,18 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
         ALAMO_PROFILE_STEP(steps, "mov.space.fighters");
         return;
     }
+    // Timed paths play at the ratio of modified to normal cruise speed. A cap or
+    // drift minimum can absorb all or part of a modifier, including when it expires.
+    const auto cruise = [&](const Unit& u, float speed) {
+        speed = std::min(speed, u.cohesion_speed);
+        return u.idle_drift ? std::max(speed, k.space_idle_movement_speed) : speed;
+    };
+    const auto playback_rate = [&](const Unit& u) {
+        const float factor = u.speed_factor;
+        if (factor == 1.0f || !(factor > 0.0f) || (!u.idle_drift && !u.cohesion_group)) return factor;
+        const float normal = cruise(u, u.lp.max_speed / factor);
+        return normal > 0.0f ? cruise(u, u.lp.max_speed) / normal : factor;
+    };
     std::vector<uint32_t> req;
     for (uint32_t i = 0; i < units_.size(); ++i)
         if (units_[i].need_path && frame >= units_[i].start_frame) req.push_back(i);
@@ -544,8 +556,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
             q.start = u.m.pos;
             q.goal = u.goal;
             q.start_heading = u.m.yaw;
-            q.speed = std::min(u.lp.max_speed, u.cohesion_speed);  // [port] fleet cohesion cap (3e38: none)
-            if (u.idle_drift) q.speed = std::max(q.speed, k.space_idle_movement_speed);  // #714: the getters' minimum
+            q.speed = cruise(u, u.lp.max_speed);
             q.turn_rate = u.lp.turn_rate;
             q.radius = u.d.radius;
             q.layer = u.d.space_layer;
@@ -616,6 +627,16 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
             // #1242: the path submit 0x53a900 drops a Use_Special_Submit_Rules object's record (0x539470)
             if (u.d.special_submit) space_.clear_track(u.d.id);
             else space_.set_track(u.d.id, u.d.space_layer, u.d.radius, frame, u.wps);
+            // #1778: the planner used the current speed factor. Keep those times for occupancy,
+            // but play the path at the live factor, which can change in flight. Inverse scaling
+            // of waypoint speeds preserves the Hermite tangents (speed times duration).
+            const float rate = playback_rate(u);
+            if (!is_fighter(u) && rate > 0.0f && rate != 1.0f) {
+                for (SpaceWaypoint& wp : u.wps) {
+                    wp.time *= rate;
+                    wp.speed /= rate;
+                }
+            }
         }
         ALAMO_PROFILE_STEP(steps, "mov.space.plan");
     }
@@ -629,11 +650,12 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
             if (u.following) {
                 // S10-int: playback time runs at the speed factor (lag += factor - 1 per frame; 0 at factor 1).
                 // [port] #157: a ship of a tight group plays no further than its group's pace allows.
-                u.path_lag += (advance.empty() ? u.speed_factor : advance[i]) - 1.0f;
+                const float rate = playback_rate(u) * (advance.empty() ? 1.0f : advance[i]);
+                u.path_lag += rate - 1.0f;
                 pose[i] = eval_space_path(u.wps, static_cast<float>(frame - u.path_start + 1) + u.path_lag);
                 u.m.pos = pose[i].pos;
                 u.m.yaw = wrap_deg(pose[i].heading);
-                u.m.speed = pose[i].speed;
+                u.m.speed = pose[i].speed * rate;
             } else if (u.turning) {
                 const float t = u.turn_frames > 0
                                     ? std::min(1.0f, static_cast<float>(frame - u.turn_start + 1) / static_cast<float>(u.turn_frames))
