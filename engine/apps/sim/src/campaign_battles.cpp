@@ -1595,6 +1595,9 @@ void CampaignBattles::story_bridge_begin(SimHost& host, GameMode& mode) {
         slots.fog = &story_fog_;
 #endif
         wire_battle_script_hooks(scripts ? BattleVm::ObjectScripts : BattleVm::Story, std::move(src), slots);
+        // Attract maps place hulls and issue scripted flybys on their own schedule. Keep their
+        // presentation-only entry so a second flight cannot cross those reserved positions.
+        if (battle_->space_demo()) story_hooks_.cinematic_hyperspace_in = {};
     }
     b.pipeline = &host.pipeline();
     // S7 t31 (AI_TACTICAL §7.3.3): signal 0xb of every host reaches the story VMs' Activate_Ability blocks (the unit, and its
