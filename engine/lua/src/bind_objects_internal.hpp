@@ -113,6 +113,7 @@ const Ud* player_arg(Call& c, int i);
 bool is_enemy(Call& c, int32_t a, int32_t b);
 bool parse_filter_string(Call& c, std::string_view s, ObjectFilter& f);
 TypeIndex representative_type(Call& c, const ObjectBridge* b, ObjectHandle h);
+Vec3 space_layer_position(Call& c, TypeIndex type, Vec3 pos);
 bool type_filters_pass(const objects::GameObjectTypes& ty, const ObjectFilter& f, TypeIndex rep);
 
 std::vector<uint8_t> type_abilities(Call& c, TypeIndex t);

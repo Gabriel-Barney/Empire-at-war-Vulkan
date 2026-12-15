@@ -102,6 +102,11 @@ int m_take_damage(Call& c) {
     return 0;
 }
 
+static Vec3 teleport_position(Call& c, ObjectHandle self, Vec3 pos) {
+    if (store(c)->mode() != objects::ModeKind::Space) return pos;
+    return space_layer_position(c, representative_type(c, bridge(c), self), pos);
+}
+
 int m_teleport(Call& c) {
     if (c.nargs != 1) return c.script_error_stop("GameObjectWrapper::Teleport -- invalid number of parameters. Expected 1, got %d.", c.nargs);
     Vec3 p{};
@@ -112,6 +117,7 @@ int m_teleport(Call& c) {
     // trees) takes it, the facing kept; otherwise the store position alone.
     objects::ObjectStore* st = store(c);
     const ObjectHandle self = self_object(c);
+    p = teleport_position(c, self, p);
     if (const ObjectBridge* b = bridge(c); b && b->script_hooks && b->script_hooks->teleport) {
         b->script_hooks->teleport(self, p, st->facing(self));
         return 0;
@@ -138,7 +144,7 @@ int m_teleport_and_face(Call& c) {
     objects::ObjectStore* st = store(c);
     const ObjectHandle self = self_object(c);
     const ObjectHandle th = detail::object_handle(*t);
-    const Vec3 to = st->position(th);
+    const Vec3 to = teleport_position(c, self, st->position(th));
     const Vec3 face = st->facing(th);
     if (const ObjectBridge* b = bridge(c); b && b->script_hooks && b->script_hooks->teleport) {
         b->script_hooks->teleport(self, to, face);

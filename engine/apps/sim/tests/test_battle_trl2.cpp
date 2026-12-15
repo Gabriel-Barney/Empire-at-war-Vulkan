@@ -94,8 +94,8 @@ bool drop_reserve(TacticalBattle& b, TacticalMode& tm, SimHost& host) {
 // runs after every host tick once the battle exists; it returns false to stop. Stand-in orders off.
 template <class F>
 void space_battle(Data& d, uint32_t max_frames, F per_tick, float retreat_countdown,
-                  const std::vector<galactic::StartingForce>& extra = {}, const char* backdrop = nullptr) {
-    jobs::JobSystem js(jobs::JobSystemConfig{0});
+                  const std::vector<galactic::StartingForce>& extra = {}, const char* backdrop = nullptr, int32_t workers = 0) {
+    jobs::JobSystem js(jobs::JobSystemConfig{workers});
     SimConfig cfg;
     cfg.seed = 2026;
     cfg.players = 4;
@@ -1281,6 +1281,84 @@ void test_empty_side_human() {
     CHECK(s.pool_before > 0 && s.pool_after < s.pool_before);
 }
 
+// #1778: the last orbiting defender can enter once, even if the order is repeated during or after its arrival.
+std::string layered_fleet(std::string t) {
+    const std::string from = "<SpaceBehavior>STARSHIP_LOCOMOTOR</SpaceBehavior>";
+    const auto pos = t.find(from);
+    CHECK(pos != std::string::npos);
+    if (pos != std::string::npos)
+        t.replace(pos, from.size(), "<SpaceBehavior>SIMPLE_SPACE_LOCOMOTOR</SpaceBehavior><Layer_Z_Adjust>-170</Layer_Z_Adjust>");
+    return t;
+}
+
+void test_space_reserve_consumption(int32_t workers) {
+    using R = commands::RejectReason;
+    g_temp_prefix = "alamo_sim_trl2_tests_space_reserve";
+    auto d = make_data({.landing = true}, {.types = layered_fleet});
+    const uint32_t corvette = type_of(*d, "S10_Corvette");
+    const std::vector<galactic::StartingForce> extra(4, {0, 1, corvette});
+    objects::ObjectId key = objects::kNoObjectId;
+    Vec3 at{};
+    bool verified = false;
+    g_skip_human = true;
+    space_battle(
+        *d, 200,
+        [&](TacticalBattle& b, TacticalMode& tm, SimHost& host) {
+            if (b.frame() == 1) {
+                const auto pool = b.reserves(0);
+                CHECK(pool.size() == 1);
+                if (pool.size() != 1) return false;
+                key = pool.front().galactic_id;
+                CHECK(b.reinforce_block(0, key) == R::QueueFull);
+                CHECK(b.order_reinforce(tm, 0, key, 0, 0, host.random().synced()) == R::QueueFull);
+                for (const auto& u : b.units())
+                    if (u.alive && u.side == 0 && u.type == corvette) {
+                        (void)b.script_damage(tm, u.id, 1.0e9f, false);
+                        break;
+                    }
+            }
+            if (b.frame() != 2 && b.frame() != 157) return true;
+            if (b.frame() == 2) {
+                CHECK(b.reinforce_block(0, key) == R::None);
+                CHECK(b.order_reinforce(tm, 0, key, 1.0e6f, 0, host.random().synced()) == R::InvalidPosition);
+                CHECK(b.reserves(0).size() == 1);
+                const auto& box = tm.bounds();
+                bool found = false;
+                for (float y = box.min.y + 200; y < box.max.y && !found; y += 250)
+                    for (float x = box.min.x + 200; x < box.max.x; x += 250)
+                        if (b.reinforce_point_ok(tm, 0, key, x, y)) {
+                            at = {x, y, 0};
+                            found = true;
+                            break;
+                        }
+                CHECK(found);
+                CHECK(b.order_reinforce(tm, 0, key, at.x, at.y, host.random().synced()) == R::None);
+            }
+            CHECK(b.reinforce_block(0, key) == R::InvalidUnit);
+            CHECK(b.order_reinforce(tm, 0, key, at.x, at.y, host.random().synced()) == R::InvalidUnit);
+            CHECK(b.reserves(0).empty());
+            CHECK(b.population_used(0) == 6.0f);
+            size_t hulls = 0, flights = 0;
+            for (const auto& u : b.units()) {
+                if (!u.alive || b.participants()[u.participant].galactic_id != key) continue;
+                ++hulls;
+                CHECK(tm.primary().position(u.h).z == -170.0f);
+                for (const auto& r : b.arrivals())
+                    if (r.id == u.id) {
+                        ++flights;
+                        CHECK(r.started && r.target.z == -170.0f);
+                    }
+            }
+            CHECK(hulls == 1);
+            CHECK(flights == (b.frame() == 2 ? 1u : 0u));
+            verified = b.frame() == 157;
+            return !verified;
+        },
+        0.0f, extra, nullptr, workers);
+    g_skip_human = false;
+    CHECK(verified);
+}
+
 // #1175 (SpawnFromReinforcePoolClass::Lua_Call 0x6aa200; ObjectBridge::spawn_from_pool): Spawn_From_Reinforcement_Pool takes
 // player 1's S10_Squad reserve out of the pool. Before, the story bridge left the hook unset and the binding spawned the
 // type like Spawn_Unit, so the reserve stayed in the pool and the HUD pad / Reinforce could bring the same squad in again.
@@ -1470,6 +1548,8 @@ int main() {
     test_land_reinforce_cap();
     std::printf("#1170: the empty-side auto-deploy is the stand-in's\n");
     test_empty_side_human();
+    test_space_reserve_consumption(0);
+    test_space_reserve_consumption(4);
     std::printf("#1175: Spawn_From_Reinforcement_Pool takes the reserve out of the pool\n");
     test_spawn_from_pool();
     std::printf("#1174: Lua Reinforce_Unit host\n");

@@ -167,6 +167,8 @@ struct Db {
                    "<GroundVehicle Name=\"Cost_Unit\"><Tactical_Build_Cost_Campaign>300</Tactical_Build_Cost_Campaign>"
                    "<Tactical_Build_Cost_Multiplayer>900</Tactical_Build_Cost_Multiplayer></GroundVehicle>\n"
                    "<GroundCompany Name=\"Hero_Co\"><Company_Units>Hero_Ship</Company_Units></GroundCompany>\n"
+                   "<SpaceUnit Name=\"Layered_Ship\"><Layer_Z_Adjust>-170</Layer_Z_Adjust></SpaceUnit>\n"
+                   "<DummyStructure Name=\"Layer_Point\"><Layer_Z_Adjust>60</Layer_Z_Adjust></DummyStructure>\n"
                    "<SpaceUnit Name=\"SW_Ship\"><Is_Special_Weapon_In_Space>Yes</Is_Special_Weapon_In_Space></SpaceUnit>\n"
                    "<Squadron Name=\"SW_Squadron\"><Squadron_Units>SW_Ship, Tank</Squadron_Units></Squadron>\n"
                    "<GroundInfantry Name=\"G_Trooper\"><Behavior>GARRISON_UNIT</Behavior><Garrison_Value>1</Garrison_Value>"
@@ -644,6 +646,43 @@ static void test_queries(const Db& db) {
                   "a4 = tank.Has_Ability('SPRINT') and 1 or 0 r1 = t1.Is_Ability_Ready('SPRINT') and 1 or 0") == "");
     CHECK(gnum(vm, "a1") == 1.0 && gnum(vm, "a2") == 1.0 && gnum(vm, "a3") == 0.0 && gnum(vm, "a4") == 0.0 && gnum(vm, "r1") == 1.0);
     CHECK(contains(run_stop(vm, "t1.Has_Ability(1)"), "GameObjectWrapper::Has_Ability -- invalid type for ability 1. Expected string."));
+}
+
+// #1611: TR's Multilayer spawns a temporary object at a ship's position, then teleports the ship to it.
+static void test_space_layers(const Db& db) {
+    for (auto mode : {objects::ModeKind::Space, objects::ModeKind::Land}) {
+        Scene s(db, mode);
+        LuaVm& vm = *s.vm;
+        CHECK(run(vm, "ship = Spawn_Unit(Find_Object_Type('Layered_Ship'), Create_Position(20,30,10), p1)[1] "
+                      "x,y,initial = ship.Get_Position().Get_XYZ() "
+                      "dummy = Spawn_Unit(Find_Object_Type('Layer_Point'), ship.Get_Position(), p1)[1] "
+                      "x,y,target = dummy.Get_Position().Get_XYZ() "
+                      "ship.Teleport(dummy) "
+                      "x,y,final = ship.Get_Position().Get_XYZ()") == "");
+        const bool space = mode == objects::ModeKind::Space;
+        CHECK(gnum(vm, "initial") == (space ? -160.0 : 10.0));
+        CHECK(gnum(vm, "target") == (space ? -100.0 : 10.0));
+        CHECK(gnum(vm, "final") == (space ? -270.0 : 10.0));
+        CHECK(gnum(vm, "x") == 20.0 && gnum(vm, "y") == 30.0);
+        CHECK(run(vm, "marker = Create_Generic_Object('Layer_Point', Create_Position(3,4,5), p1) "
+                      "x,y,point = marker.Get_Position().Get_XYZ() "
+                      "ship.Teleport_And_Face(marker) "
+                      "x,y,faced = ship.Get_Position().Get_XYZ()") == "");
+        CHECK(gnum(vm, "point") == (space ? 65.0 : 5.0));
+        CHECK(gnum(vm, "faced") == (space ? -105.0 : 5.0));
+        CHECK(gnum(vm, "x") == 3.0 && gnum(vm, "y") == 4.0);
+        int lookups = 0;
+        s.bridge.representative_type = [&](objects::ObjectHandle) {
+            ++lookups;
+            return db.t("Layer_Point");
+        };
+        CHECK(run(vm, "ship.Teleport(Create_Position(7,8,9)) x,y,moved = ship.Get_Position().Get_XYZ() "
+                      "ship.Teleport_And_Face(marker) x,y,turned = ship.Get_Position().Get_XYZ()") == "");
+        CHECK(lookups == (space ? 2 : 0));
+        CHECK(gnum(vm, "moved") == (space ? 69.0 : 9.0));
+        CHECK(gnum(vm, "turned") == (space ? 125.0 : 5.0));
+        s.bridge.representative_type = nullptr;
+    }
 }
 
 // s78h t05 (TACTICAL_COMBAT §3.1.1): tactical Spawn_Unit faces the unit from its spawn point toward the world
@@ -1657,6 +1696,7 @@ int main() {
     test_stage3(db);
     test_spawn_and_state(db);
     test_spawn_unit_facing(db);
+    test_space_layers(db);
     test_other_spawn_facing(db);
     test_dead_handles(db);
     test_binding_error_model(db);

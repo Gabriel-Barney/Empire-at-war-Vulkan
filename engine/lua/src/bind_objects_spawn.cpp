@@ -80,6 +80,7 @@ ObjectHandle spawn(Call& c, TypeIndex type, int32_t owner, Vec3 pos, ObjectHandl
         const ObjectHandle made = b->spawn(sp, ScriptSpawn::Company);
         if (made || b->battle_lifecycle) return made;  // a battle's refusal is final
     }
+    sp.position = space_layer_position(c, type, sp.position);
     const ObjectHandle h = create(sp, single);
     if (!h) return h;
     if (company && types(c)) {
