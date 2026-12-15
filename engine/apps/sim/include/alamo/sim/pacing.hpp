@@ -24,6 +24,14 @@ inline constexpr uint32_t kSimTicksPerSecond = 30;  // sim step 1/30 s, independ
 // limit: data FPSCAP= option default (render-rate cap, >= 15)
 inline constexpr uint32_t kDefaultFpsCap = 200;     // FPSCAP= default (render-rate cap, >= 15)
 
+// FoC x64 (Global.c 64068-85) samples at present, before sleeping. The next elapsed interval includes that wait.
+constexpr uint32_t present_delay_ms(uint32_t previous, uint32_t now, uint32_t cap = kDefaultFpsCap) {
+    if (previous == 0 || now < previous) return 0;
+    const uint32_t period = 1000u / (cap < 15u ? 15u : cap);
+    const uint32_t elapsed = now - previous;
+    return period > 1 && elapsed < period - 1 ? period - 1 - elapsed : 0;
+}
+
 class FrameSynchronizer {
 public:
     // FS reset (Start_Game on an empty stack): rates 30, speed indices 2, pause/fast/step clear.

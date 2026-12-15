@@ -504,7 +504,6 @@ private:
     void scoring_release(std::string_view why);
     void scoring_note(std::string_view what);
     uint32_t last_present_ms_ = 0;
-    bool have_present_ = false;
     // N1 save / load
     SessionDescriptor session_;
     std::vector<SaveParticipant> participants_;

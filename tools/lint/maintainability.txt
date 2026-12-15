@@ -30,7 +30,7 @@ members engine/apps/game/include/alamo/game/game_audio_host.hpp GameAudioHost 70
 members engine/apps/game/include/alamo/game/game_audio_host.hpp GameAudioStats 60
 members engine/apps/game/include/alamo/game/game_session.hpp GameSession 65
 members engine/apps/headless/main.cpp Options 91
-members engine/apps/sim/include/alamo/sim/sim_host.hpp SimHost 63
+members engine/apps/sim/include/alamo/sim/sim_host.hpp SimHost 62
 members engine/galactic/include/alamo/galactic/galactic_rules.hpp TypeInfo 74
 members engine/galactic/include/alamo/galactic/special_data.hpp SpecialAbilityDef 63
 members engine/render/include/alamo/render/sim_snapshot.hpp SnapshotTypeInfo 60

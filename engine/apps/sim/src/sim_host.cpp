@@ -180,6 +180,7 @@ GameMode& SimHost::start_game(ModeKind kind) {
         global_values_.clear();                // Int-final: the session-wide table too
 #endif
         pacing_.reset();
+        last_present_ms_ = 0;
         random_.seed_session(cfg_.seed);
         // #1470: single-player Lua uses ranged Free_Random for generated fleets. Derive a separate
         // stream after replay_from has supplied the session seed. A nested battle continues both.
@@ -796,8 +797,6 @@ bool SimHost::loop_iteration(uint32_t now_ms) {
 uint64_t SimHost::run_realtime(uint64_t ticks, const std::function<uint32_t()>& now_ms,
                                const std::function<void(uint32_t)>& sleep_ms, uint32_t fps_cap,
                                const std::function<void()>& after_tick) {
-    const uint32_t cap = fps_cap < 15u ? 15u : fps_cap;
-    const uint32_t target = 1000u / cap - 1u;  // FPS cap: floor(1000 / limit) - 1 ms
     uint64_t done = 0;
     while (done < ticks && !modes_.empty()) {
         if (loop_iteration(now_ms())) {
@@ -805,9 +804,9 @@ uint64_t SimHost::run_realtime(uint64_t ticks, const std::function<uint32_t()>& 
             if (after_tick) after_tick();
         }
         const uint32_t t = now_ms();
-        if (have_present_ && t - last_present_ms_ < target) sleep_ms(target - (t - last_present_ms_));
-        last_present_ms_ = now_ms();
-        have_present_ = true;
+        const uint32_t delay = present_delay_ms(last_present_ms_, t, fps_cap);
+        last_present_ms_ = t;
+        if (delay) sleep_ms(delay);
     }
     return done;
 }

@@ -147,6 +147,10 @@ static void test_save_io_type_fields() {
 }
 
 static void test_pacing() {
+    CHECK(present_delay_ms(0, 1) == 0 && present_delay_ms(100, 99) == 0);
+    CHECK(present_delay_ms(100, 100) == 4 && present_delay_ms(100, 104) == 0);
+    CHECK(present_delay_ms(100, 101, 0) == 64 && present_delay_ms(100, 101, 2000) == 0);
+
     FrameSynchronizer fs;
     CHECK(!fs.pace(0));  // stopped until a mode starts
     fs.reset();
@@ -251,6 +255,28 @@ static terrain::MapData make_synthetic_map() {
 }
 
 // ------------------------------------------------------------------------------------- mode stack
+static void test_realtime_polls(const World& w) {
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    SimHost host(w.types, js, {});
+    host.start_game(ModeKind::Galactic);
+    // One sample on entry and one after presenting. The next poll includes the previous wait.
+    const uint32_t clock[] = {100, 100, 101, 101, 105, 105, 106, 106, 136, 136};
+    size_t sample = 0;
+    auto now = [&] { return sample < std::size(clock) ? clock[sample++] : 200u; };
+    std::vector<uint32_t> waits;
+    auto wait = [&](uint32_t ms) { waits.push_back(ms); };
+    CHECK(host.run_realtime(2, now, wait, kDefaultFpsCap) == 2);
+    CHECK(waits == std::vector<uint32_t>({3, 3}));
+    CHECK(host.frame() == 2);
+
+    // A cap above the clock's resolution must never ask the host to sleep for days.
+    waits.clear();
+    sample = 0;
+    CHECK(host.start_game(ModeKind::Space).frame() == 0);
+    CHECK(host.run_realtime(1, now, wait, 2000) == 1);
+    CHECK(waits.empty());
+}
+
 static void test_mode_stack(const World& w) {
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
@@ -4216,6 +4242,7 @@ int main(int argc, char** argv) {
         std::printf(g_fail ? "alamo_sim_tests: %d failure(s)\n" : "alamo_sim_tests: OK (story only)\n", g_fail);
         return g_fail ? 1 : 0;
     }
+    test_realtime_polls(*world);
     test_mode_stack(*world);
     test_tick_order(*world);
     test_crc_cadence(*world);

@@ -16,6 +16,7 @@
 
 #include "alamo/game/host_text.hpp"
 #include "alamo/render/renderer.hpp"
+#include "alamo/sim/pacing.hpp"
 
 #include <windows.h>
 
@@ -317,6 +318,47 @@ int64_t now_ns() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 }  // namespace
+
+bool CampaignPollSchedule::begin(uint32_t now_ms, bool timer_pending) {
+    if (now_ms < previous_ms_) *this = {};
+    polled_ = !delay_ms_ || (!timer_pending && now_ms - previous_ms_ >= delay_ms_);
+    return polled_;
+}
+
+uint32_t CampaignPollSchedule::after_present(uint32_t now_ms) {
+    if (!polled_) return 0;  // intervening renders must not postpone the next poll
+    polled_ = false;
+    delay_ms_ = sim::present_delay_ms(previous_ms_, now_ms);
+    previous_ms_ = now_ms;
+    return delay_ms_;
+}
+
+CampaignPollTimer::~CampaignPollTimer() {
+    if (timer_) CloseHandle(static_cast<HANDLE>(timer_));
+}
+
+void CampaignPollTimer::reset() {
+    schedule_ = {};
+    armed_ = false;
+}
+
+bool CampaignPollTimer::begin(uint32_t now_ms) {
+    armed_ = armed_ && WaitForSingleObject(static_cast<HANDLE>(timer_), 0) == WAIT_TIMEOUT;
+    if (!schedule_.begin(now_ms, armed_)) return false;
+    armed_ = false;
+    return true;
+}
+
+void CampaignPollTimer::after_present(uint32_t now_ms) {
+    const uint32_t delay = schedule_.after_present(now_ms);
+    if (!delay) return;
+
+    // Standard scheduler granularity like FoC's Sleep. If unavailable, begin still checks elapsed time.
+    if (!timer_) timer_ = CreateWaitableTimerW(nullptr, FALSE, nullptr);
+    LARGE_INTEGER due{};
+    due.QuadPart = -10'000LL * delay;  // relative, in 100 ns units
+    armed_ = timer_ && SetWaitableTimer(static_cast<HANDLE>(timer_), &due, 0, nullptr, nullptr, FALSE);
+}
 
 FrameLimiter::FrameLimiter() {
     timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
