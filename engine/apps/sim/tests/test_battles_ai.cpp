@@ -91,6 +91,7 @@ int main(int argc, char** argv) {
     test_battle_ai_orders(*d);
     std::printf("#1529: space defender Attack_Target follows moving enemy and respects Stop hold\n");
     test_space_defender_attack_follow(*d);
+    test_campaign_defender_ai();
     std::printf("refixf t02: SPACE_OBSTACLE station as a static entry, per-unit Lua orders as one group move\n");
     test_space_obstacle_orders();
     test_neutral_attack_move();  // S7 t29 / t30

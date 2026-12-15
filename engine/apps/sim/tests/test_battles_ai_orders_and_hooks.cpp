@@ -1,8 +1,115 @@
 #include "test_battles_ai_common.hpp"
 #include "tactical_battle_test_access.hpp"  // ref3 t06
 
+#include <optional>
+
 namespace bo3split {
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+namespace {
+CrcLog run_campaign_defender(const Data& d, int32_t workers, bool lane) {
+    jobs::JobSystem js(jobs::JobSystemConfig{workers});
+    SimHost host(d.types, js, campaign_sim_config());
+    auto galaxy = make_setup(d, false);
+    galaxy.players[0].human = false;
+    galaxy.players[0].ai = true;
+    galaxy.players[1].human = true;
+    galaxy.players[1].ai = false;
+    auto* gs = host.start_galactic(d.rules, galaxy);
+    CHECK(gs);
+    if (!gs) return {};
+    ai::AiDefinitions defs;
+    defs.add_players("<AIPlayerType><Name>None</Name><SpaceFreeStoreScript>Defend</SpaceFreeStoreScript></AIPlayerType>", "None.xml");
+    ai::EquationSet eqs;
+    auto setup = std::make_shared<TacticalAiSetup>();
+    setup->defs = &defs;
+    setup->equations = &eqs;
+    setup->files = d.files.get();
+    setup->ai_lane = lane;
+    setup->campaign_ai_types = {"None"};
+    CampaignBattleOptions opt;
+    opt.tactical_ai = setup;
+    CHECK(default_tactical_ai_type(0, *gs).empty());
+    CHECK(default_tactical_ai_type(1, *gs, "None").empty());
+    CHECK(default_tactical_ai_type(2, *gs, "None").empty());
+    opt.conflict.human_choice = galactic::BattleChoice::Fight;
+    opt.battle.order_interval = 0;
+    CampaignBattles battles(host, d.crules, *d.catalog, load_space_b, opt);
+    CHECK(battles.attach(nullptr));
+    const auto fleets = gs->fleets_at(2, 1);
+    CHECK(!fleets.empty());
+    if (fleets.empty()) return {};
+    const PlanetIndex route[] = {2, 1};
+    CHECK(gs->move_fleet_path(1, fleets.front(), route) == commands::RejectReason::None);
+    const auto frigate = type_of(d, "S10_Frigate");
+    const auto corvette = type_of(d, "S10_Corvette");
+    const auto station = type_of(d, "S10_Star_Base_1");
+    bool ordered = false, moved = false;
+    bool engaged = false;
+    std::optional<Vec3> start, gunship_start, station_start;
+    for (int tick = 0; tick < 2000; ++tick) {
+        host.tick_once();
+        auto* b = battles.battle();
+        if (!b || !host.tactical()) continue;
+        const auto& st = host.tactical()->primary();
+        for (const auto& u : b->units()) {
+            if (!u.alive || st.owner(u.h) != 0) continue;
+            const auto pos = st.position(u.h);
+            if (u.type == station || u.type == corvette) {
+                auto& origin = u.type == station ? station_start : gunship_start;
+                if (!origin) origin = pos;
+                CHECK(std::hypot(pos.x - origin->x, pos.y - origin->y) < 1.0f);
+                if (u.type == corvette) engaged |= b->combat().current_target(u.id) != tc::kNoObject;
+                continue;
+            }
+            if (u.type != frigate) continue;
+            if (!start) start = pos;
+            ordered |= b->movement().view(u.id).has_goal;
+            moved |= std::abs(pos.x - start->x) + std::abs(pos.y - start->y) > 10.0f;
+        }
+        if (b->frame() >= 350) break;
+    }
+    CHECK(start.has_value());
+    CHECK(station_start.has_value());
+    CHECK(engaged);
+    CHECK(battles.tactical_ai());
+    CHECK(ordered);
+    CHECK(moved);
+    return host.crc_log();
+}
+}  // namespace
+
+void test_campaign_defender_ai() {
+    WorldPatches patches;
+    patches.types = [](std::string xml) {
+        // The corvette can already engage across this map. Only the frigate must close.
+        xml.insert(xml.find("<CategoryMask>Corvette</CategoryMask>"),
+                   "<Targeting_Max_Attack_Distance>12000</Targeting_Max_Attack_Distance>");
+        return xml;
+    };
+    patches.data_extra = [](const fs::path& root) {
+        write_file(root / "Data/Scripts/FreeStore/Defend.lua", R"(
+function Base_Definitions() ServiceRate = 1 UnitServiceRate = 1 end
+function main() end
+function On_Unit_Service(unit)
+    if unit.Has_Active_Orders() then return end
+    for _,enemy in pairs(Find_All_Objects_Of_Type(Find_Player("Underworld"))) do
+        unit.Attack_Target(enemy)
+        return
+    end
+end
+)");
+    };
+    auto d = make_data({}, patches);
+    auto& faction = d->rules.factions[d->rules.find_faction("Empire")];
+    faction.is_playable = false;
+    faction.basic_ai = "Unused";
+    for (bool lane : {false, true}) {
+        const CrcLog serial = run_campaign_defender(*d, 0, lane);
+        CHECK(!serial.records.empty());
+        CHECK(!first_divergence(serial, run_campaign_defender(*d, 2, lane)).diverged);
+    }
+}
+
 void test_space_defender_attack_follow(const Data& d) {
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg;
