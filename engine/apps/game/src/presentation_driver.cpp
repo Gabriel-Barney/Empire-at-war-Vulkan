@@ -130,11 +130,14 @@ void PresentationDriver::clear_fades() {
     background_ = Background::Clear;
 }
 
-double PresentationDriver::fade_alpha(double now, bool demo_session, uint64_t frame) {
+double PresentationDriver::fade_alpha(double now, bool demo_session, uint64_t frame, bool ready) {
     if (!demo_session) fade_ = Fade::Off;
     if (fade_ == Fade::Off) return 0.0;
     if (fade_ == Fade::Waiting) {
-        if (frame < 4) return 1.0;
+        // #1608: the opening fleet can spawn after the first four ticks. Allow up to
+        // two seconds for the camera and assets so a missing shot cannot hide the menu.
+        if (fade_start_ < 0.0) fade_start_ = now;
+        if ((frame < 4 || !ready) && now - fade_start_ < 2.0) return 1.0;
         fade_ = Fade::Fading;
         fade_start_ = now;
     }

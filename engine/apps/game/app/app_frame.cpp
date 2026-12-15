@@ -316,10 +316,13 @@ bool App::render_frame() {
         dialogs.add(layer, ui::HudList::Alpha, q);
     };
     std::string backdrop;
+    bool demo_ready = false;
+    uint64_t demo_frame = 0;
     if (screen() == Screen::Menu && demo_session()) {
         const auto demo = sim::live_battle_view(session_->battle());
-        const bool ready = demo && camera_ready && present_settled();
-        const double cover = driver_.background_alpha(now_s_, ready ? demo->frame() : 0);
+        if (demo) demo_frame = demo->frame();
+        demo_ready = demo && camera_ready && present_settled();
+        const double cover = driver_.background_alpha(now_s_, demo_ready ? demo_frame : 0);
         // [port] docs/DECISIONS.md "Menu battle transitions": keep the logo above the fade.
         black(0, battle_view ? cover : 1.0);
         backdrop = ui_.gui.backdrop();
@@ -337,10 +340,8 @@ bool App::render_frame() {
     }
     ui_.gui.build(dialogs, now_s_);
     if (!backdrop.empty()) ui_.gui.set_backdrop(backdrop);
-    if (driver_.fading()) {  // first main-menu open: black over the menu until the demo ticked 4 frames, then a 2 s fade
-        const auto fb = sim::live_battle_view(demo_session() ? session_->battle() : nullptr);
-        black(ui::kHudLayers - 1, driver_.fade_alpha(now_s_, demo_session(), fb ? fb->frame() : 0));
-    }
+    if (driver_.fading())
+        black(ui::kHudLayers - 1, driver_.fade_alpha(now_s_, demo_session(), demo_frame, demo_ready));
     // Playtest QA D1: the end-of-battle hold ends in a fade to black over its last 2 s [port]
     if (const auto hb = sim::live_battle_view(battle()); hb && hb->end_hold_active())
         black(ui::kHudLayers - 1, 1.0f - std::min(static_cast<float>(hb->end_hold_frames_left()) / 60.0f, 1.0f));

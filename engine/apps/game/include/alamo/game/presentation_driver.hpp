@@ -96,11 +96,11 @@ struct PresentationDriver {
 
     // First main-menu open (legacy docs/re/MAIN_MENU_BACKGROUND.md §2 step 6).
     bool fading() const { return fade_ != Fade::Off; }
-    double fade_alpha(double now, bool demo_session, uint64_t frame);
+    double fade_alpha(double now, bool demo_session, uint64_t frame, bool ready);
 
 private:
     enum class Fade { Off, Waiting, Fading } fade_ = Fade::Off;
-    double fade_start_ = 0.0;
+    double fade_start_ = -1.0;
     enum class Background { Clear, Out, Covered, Warming, In } background_ = Background::Clear;
     double background_start_ = 0.0;
     AttractController::Request schedule(double now, AttractController::Request request);
