@@ -287,40 +287,18 @@ void TacticalBattle::fleet_join_spawned(const TacticalMode& mode, uint32_t pi, s
     if (P.built || P.map || P.owner < 0 || P.owner > 255) return;
     const auto& players = galaxy_->players();
     if (static_cast<size_t>(P.owner) >= players.size() || !players[static_cast<size_t>(P.owner)].human) return;
-    const uint32_t fleet = galaxy_->fleet_containing(P.galactic);  // kNoFleet: only a pick (#645) groups the units
+    const auto player = static_cast<uint8_t>(P.owner);
+    if (P.reserve) {
+        // #1774: drop-ins stay independent. Retire any legacy assignment after the last unload.
+        if (last) fleet_state_.groups.assign_reserve(player, static_cast<uint32_t>(P.galactic_id), cmd::kAssignDefault);
+        return;
+    }
+    const uint32_t fleet = galaxy_->fleet_containing(P.galactic);
     std::vector<objects::ObjectId> ids;
     for (size_t i = first; i < units_.size(); ++i)
         if (units_[i].participant == pi && units_[i].movable) ids.push_back(units_[i].id);
     const objects::ObjectStore& st = mode.primary();
-    // #645: a reserve's pick (AssignReserve) before the galactic-fleet rule.
-    fleet_state_.groups.join_reserve(static_cast<uint8_t>(P.owner), static_cast<uint32_t>(P.galactic_id), fleet, ids,
-                                     [this, &st](objects::ObjectId id) { return fleet_unit_info(st, id); }, last);
-}
-
-uint16_t TacticalBattle::fleet_reserve_group(int32_t player, objects::ObjectId reserve, bool& picked) const {
-    const uint16_t pick = fleet_state_.groups.reserve_assignment(static_cast<uint32_t>(reserve));
-    picked = pick != cmd::kAssignDefault;
-    if (picked) {
-        const FleetGroup* g = fleet_state_.groups.group(pick);
-        if (pick == cmd::kAssignNoGroup || (g && g->owner == player && g->members.size() < FleetGroups::kMaxMembers)) return pick;
-        picked = false;  // gone or full since the pick: the rule below applies on arrival
-    }
-    // The galactic-fleet rule (join_spawned): its group with room, else a new group while the player has room for one;
-    // no galactic fleet, or no room, groups nothing (kAssignNoGroup).
-    if (reserve == objects::kNoObjectId) return cmd::kAssignNoGroup;
-    for (const Participant& p : parts_) {
-        if (p.galactic_id != reserve || p.owner != player) continue;
-        const uint32_t fleet = galaxy_->fleet_containing(p.galactic);
-        if (fleet == galactic::kNoFleet) return cmd::kAssignNoGroup;
-        size_t owned = 0;
-        for (const FleetGroup& g : fleet_state_.groups.groups()) {
-            if (g.owner != player) continue;
-            ++owned;
-            if (g.fleet == fleet && g.members.size() < FleetGroups::kMaxMembers) return g.id;
-        }
-        return owned < FleetGroups::kMaxGroupsPerPlayer ? cmd::kAssignDefault : cmd::kAssignNoGroup;
-    }
-    return cmd::kAssignNoGroup;
+    fleet_state_.groups.join_spawned(player, fleet, ids, [this, &st](objects::ObjectId id) { return fleet_unit_info(st, id); });
 }
 
 void TacticalBattle::fleet_tick(const TacticalMode& mode) {

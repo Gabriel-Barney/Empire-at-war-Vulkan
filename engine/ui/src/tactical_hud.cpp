@@ -538,8 +538,6 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
     auto act = [&](HudAction a) {
         if (actions) actions->push_back(std::move(a));
     };
-    // Capture the unit once. A stack can change its first reserve before mouse-up.
-    const uint32_t held_reserve = pad_.dragged;
     if (routed.owner[static_cast<size_t>(Button::Left)] != PointerTarget::Hud) pad_.dragged = 0;
     // Radar camera (legacy docs/re/UI.md §1.7; #1054 the radar's handlers 0xa1b8a8 -> 0x2fdce0 [H]): the left press jumps
     // the camera to the pressed point (0x346850), the left release over the radar to the release point (0x346880), even
@@ -677,12 +675,7 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
             break;
         }
         if (handled) continue;
-        if (const auto* entry = reinforcement_at(k.component)) {
-            if (k.button == Button::Left && entry->available && !held_reserve)
-                act(begin_reinforcement_action(k.component, c.name, *entry));
-            if (k.button == Button::Right && !entry->group.empty()) act(reinforcement_group_action(k.component, c.name, *entry));
-            continue;
-        }
+        if (reinforcement_at(k.component)) continue;  // #1774: only the press starts a drag
         if (k.component == radar_ && radar_view_.valid()) {
             const Vec2f w = radar_view_.to_world(canvas_.pixel_to_canvas(static_cast<float>(k.x) + 0.5f,
                                                                          static_cast<float>(k.y) + 0.5f));

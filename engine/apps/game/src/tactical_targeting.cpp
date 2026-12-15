@@ -212,8 +212,13 @@ TargetingResult TacticalTargeting::update_drop(const TargetingContext& ctx, cons
         return r;
     }
     const bool released = in.released_reserve == unit;
+    // #1774: only releasing this portrait can commit a drop. A later world click ends a stale pick.
     if (in.world_blocked) {
-        if (released) picks_.end();
+        if (in.released_reserve) picks_.end();
+        return r;
+    }
+    if (!released && (in.released_reserve || in.click == PickClick::Confirm)) {
+        picks_.end();
         return r;
     }
     ui::Vec3 p{};
@@ -238,10 +243,8 @@ TargetingResult TacticalTargeting::update_drop(const TargetingContext& ctx, cons
     if (result == PickResult::Refused) {
         r.drop_refused = true;
         r.cues.push_back({});
-        if (released) {
-            picks_.end();
-            return r;
-        }
+        picks_.end();
+        return r;
     }
     if (result != PickResult::Confirmed && (ctx.space || !ctx.faction || !q.drop_half_size)) return r;
     uint32_t type = objects::kNone;

@@ -160,7 +160,6 @@ public:
     virtual bool fleet_groups_enabled() const = 0;
     virtual std::span<const FleetGroup> fleet_groups() const = 0;  // creation order
     virtual const FleetGroup* fleet_group(uint16_t id) const = 0;   // null: none
-    virtual uint16_t fleet_reserve_group(int32_t player, ObjectId reserve, bool& picked) const = 0;
 
     // --- skirmish production ---
     virtual bool production_enabled() const = 0;
@@ -397,7 +396,7 @@ public:
     bool fleet_groups_enabled() const override;
     std::span<const FleetGroup> fleet_groups() const override;
     const FleetGroup* fleet_group(uint16_t id) const override;
-    uint16_t fleet_reserve_group(int32_t player, ObjectId reserve, bool& picked) const override;
+
     bool production_enabled() const override;
     std::vector<BuildOptionInfo> station_build_options(const objects::ObjectStore& st, int32_t player,
                                                        ObjectId builder) const override;

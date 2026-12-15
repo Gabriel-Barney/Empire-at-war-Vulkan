@@ -2,9 +2,7 @@
 #ifdef ALAMO_GAME_HAVE_CONTROLS
 #include <algorithm>
 
-#include "alamo/commands/fleet_group.hpp"
 #include "alamo/galactic/campaign.hpp"
-#include "alamo/sim/battle_read_view.hpp"
 
 namespace alamo::game {
 namespace {
@@ -169,10 +167,6 @@ struct Planner {
     void operator()(const FleetGroupRename& f) {  // [port: Gabriel] right click on a fleet group tab (#176)
         if (f.group > 0 && c.battle) ask(hr::OpenFleetGroupRename{f.group, f.name});
     }
-    void operator()(const ReinforcementGroup& r) {  // [port: Gabriel] #645 right click on a reinforcement pad
-        if (r.reserve && c.battle && c.tactical)
-            if (auto e = next_reserve_group_order(*c.tactical, c.local_player, r.reserve)) send(std::move(*e), false);
-    }
     // #455: a fleet dropped on its own planet's g_special_ability row -> SpecialAbility kind 1 there; the sim's
     // SpecialDialog then opens the panel.
     void operator()(const FleetAbilityDrop& d) { ask(hr::ActivateSpecialFleet{d.fleet, d.planet}); }
@@ -183,20 +177,6 @@ struct Planner {
 };
 
 }  // namespace
-
-std::optional<commands::EventData> next_reserve_group_order(const sim::TacticalBattle& b, int32_t local_player, uint32_t reserve) {
-    const sim::LiveBattleReadView rv(b);  // #811
-    if (!rv.fleet_groups_enabled() || local_player < 0) return std::nullopt;
-    std::vector<uint16_t> order{commands::kAssignDefault};
-    for (const sim::FleetGroup& g : rv.fleet_groups())
-        if (g.owner == static_cast<uint8_t>(local_player)) order.push_back(g.id);
-    order.push_back(commands::kAssignNoGroup);
-    const uint16_t now = rv.fleet_reserve_assignment(reserve);
-    size_t at = 0;
-    for (size_t i = 0; i < order.size(); ++i)
-        if (order[i] == now) at = i;
-    return commands::fleet_order::assign_reserve(order[(at + 1) % order.size()], reserve);
-}
 
 HudActionPlan plan_hud_action(const ui::HudAction& a, const HudActionContext& c) {
     HudActionPlan out;

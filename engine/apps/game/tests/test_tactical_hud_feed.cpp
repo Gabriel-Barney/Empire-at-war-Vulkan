@@ -6,7 +6,7 @@
 //   * command buttons: the reinforcement pad count / gate, the population cap and the retreat dial;
 //   * queue markers and the movement line of a moving unit with a queued move point;
 //   * special weapons: the land bombing run, pb_switch and the Death Star switch;
-//   * fleet groups, the #645 pad group labels and the build queue provider.
+//   * fleet groups, the reinforcement pad and the build queue provider.
 // The live adapter (sim::LiveBattleReadView over a running battle) is covered by alamo_game_session_tests'
 // tactical_hud_feed_test.
 #include <cmath>
@@ -272,7 +272,6 @@ void command_buttons() {
     if (hf.providers.reinforcements) hf.providers.reinforcements(pad);
     // #1483: both reserves are of type 0, so one entry of two; it names 502, the one that may come in
     CHECK(pad.size() == 1 && pad[0].unit == 502 && pad[0].available && pad[0].count == 2);
-    CHECK(pad.size() == 1 && pad[0].group.empty());  // fleet groups off: no group label
     s.view.reinforce_refusals[502] = commands::RejectReason::QueueFull;
     me.retreat_block = 3;
     s.view.retreat_countdown = 0.5f;  // a running retreat's countdown wins over the allowed dial
@@ -372,23 +371,19 @@ void fleet_groups_and_queue() {
     s.view.groups = {a, b};
     StubBattleView::Player& me = s.view.player(kMe);
     me.reserves = {{.galactic_id = 601, .type = 0}, {.galactic_id = 602, .type = 1}, {.galactic_id = 603, .type = 2}};
-    s.view.reserve_group[601] = {.group = 3, .picked = true};
-    s.view.reserve_group[602] = {.group = 9, .picked = false};
-    s.view.reserve_group[603] = {.group = commands::kAssignNoGroup, .picked = true};
     ui::TacticalHudFrame hf = s.frame();
     CHECK(hf.fleet_groups_on && hf.fleet_groups.size() == 1);
     if (hf.fleet_groups.size() == 1) CHECK(hf.fleet_groups[0].id == 3 && hf.fleet_groups[0].name == U"Strike" && hf.fleet_groups[0].members.size() == 2);
     std::vector<ui::HudReinforcement> pad;
     if (hf.providers.reinforcements) hf.providers.reinforcements(pad);
     CHECK(pad.size() == 3);
-    if (pad.size() == 3) CHECK(pad[0].group == U"Strike" && pad[1].group == U"Auto: Group 9" && pad[2].group == U"No group");
-    CHECK(game::reserve_group_label(s.view, kMe, 999) == U"Auto: New group");
-    s.v.fleet_groups_option = false;  // the session option off: no bar and no pad group labels (#1485)
+    if (pad.size() == 3) CHECK(pad[0].unit == 601 && pad[1].unit == 602 && pad[2].unit == 603);
+    s.v.fleet_groups_option = false;
     hf = s.frame();
     CHECK(!hf.fleet_groups_on);
     pad.clear();
     if (hf.providers.reinforcements) hf.providers.reinforcements(pad);
-    CHECK(pad.size() == 3 && pad[0].group.empty() && pad[1].group.empty() && pad[2].group.empty());
+    CHECK(pad.size() == 3);
     // the build queue provider: queue order, index = position among the builder's orders, built fraction
     s.view.production_on = true;
     me.production = {{.builder = 40, .type = 2, .total_frames = 100, .frames_left = 25},
@@ -456,7 +451,7 @@ void reinforcement_pad_by_type() {
     me.reserves.clear();
     hf = s.frame();
     hf.providers.reinforcements(pad);
-    CHECK(pad.size() == 1 && !pad[0].available && pad[0].unit == 0 && pad[0].group.empty());
+    CHECK(pad.size() == 1 && !pad[0].available && pad[0].unit == 0);
     CHECK(!hf.command_buttons.reinforce_enabled);
     // When all twenty slots are needed, cargo cannot crowd a deployable reserve off the tray.
     for (uint32_t i = 0; i < 20; ++i) me.reserves.push_back({.galactic_id = id++, .type = i + 10});

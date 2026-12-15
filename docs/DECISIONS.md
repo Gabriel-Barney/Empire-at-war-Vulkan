@@ -289,15 +289,13 @@ retail behaviour. Design: the claude.ai doc "Fleet groups design" (2026-11-13). 
   slots come from the same plan the order uses (`TacticalBattle::fleet_move_preview`).
 - Hotkeys N (new group), U (ungroup), Y (lock / unlock), slots 163..165. Every fleet group order is one PortExtension
   event (id 63) of subtype `kFleetGroupSubtype`, so the original event catalogue is unchanged.
-- Pre-grouped spawns (phase 3, 2026-11-24 on #173): groups are made fresh each battle and are never carried on the
-  galactic fleet (`galactic.state` is unchanged). A human player's units that spawn from a galactic fleet, the opening
-  fleet at the battle start and each reinforcement as it arrives, join that player's group of the same galactic fleet,
-  or a new one when there is none or it is full. AI players get no automatic groups.
-- Reinforcement group pick (2026-11-26 on #645): before calling a reinforcement in, its owner may pick the group it
-  joins (a right click on its pad cycles the galactic-fleet rule, each of their groups, no group). The pick is one
-  `AssignReserve` fleet group command, saved and hashed with the groups; a picked group that is gone or full by the
-  arrival falls back to the galactic-fleet rule. A landing that unloads in steps follows the pick at every step. The
-  pad's label shows the pick, or with "Auto:" what the galactic-fleet rule would give.
+- Opening fleets (#173, amended by #1774 on 2026-12-14) form fresh groups each battle when the option is on.
+  Human ships in the opening deployment join their galactic fleet's group or start another if it is full. AI players
+  get no automatic groups. Deployed units keep their group controls.
+- Reinforcements (#1774, superseding #645) arrive ungrouped. Drag from an available portrait and release over a
+  valid point. The pad shows stack counts and has no group picker. Existing saves and recordings can still contain
+  `AssignReserve`. The simulation reads and hashes those picks, then clears them on the last unload without
+  assigning the arriving units.
 
 ## Fleet cohesion and names: exception to the current focus
 

@@ -170,23 +170,6 @@ void fill_command_buttons(const sim::BattleReadView* b, const TacticalHudView& v
 
 }  // namespace
 
-std::u32string reserve_group_label(const sim::BattleReadView& b, int32_t local_player, objects::ObjectId reserve) {
-    bool picked = false;
-    const uint16_t g = b.fleet_reserve_group(local_player, reserve, picked);
-    std::string s;
-    if (g == commands::kAssignNoGroup) {
-        s = "No group";
-    } else if (g == commands::kAssignDefault) {
-        s = "New group";
-    } else if (const sim::FleetGroup* fg = b.fleet_group(g); fg && !fg->name.empty()) {
-        s = fg->name;
-    } else {
-        s = "Group " + std::to_string(g);
-    }
-    if (!picked) s = "Auto: " + s;  // the galactic-fleet rule (#173), not a pick
-    return ui::utf8_to_utf32(s);
-}
-
 // #1483 (the reinforcement list fill 0x316260 [H], docs/re/REINFORCE_UNIT.md "The reinforcement list"): one entry per
 // reserve TYPE, not per reserve. Retail counts the local player's reserve objects in a map keyed by type, then fills one
 // r_RRCC button per key with the type's icon and, past one, the count as L"x%d".
@@ -218,8 +201,6 @@ std::vector<ui::HudReinforcement> reinforcement_pad(const sim::BattleReadView& b
     };
     for (const auto& r : b.reserves(v.local_player))
         add(r.type, static_cast<uint32_t>(r.galactic_id), reinforce_available(&b, v, r.galactic_id));
-    if (v.fleet_groups_option && b.fleet_groups_enabled())
-        for (ui::HudReinforcement& e : out) e.group = reserve_group_label(b, v.local_player, static_cast<objects::ObjectId>(e.unit));  // #645
     // Cargo has no tactical unit id, drop command or fleet group. Use only spare slots.
     for (const uint32_t type : v.orbit_cargo_types)
         if (out.size() < ui::kReinforceRows * ui::kReinforceColumns || std::find(types.begin(), types.end(), type) != types.end())

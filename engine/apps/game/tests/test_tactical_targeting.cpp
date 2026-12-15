@@ -271,10 +271,21 @@ void drop_beacon_and_aim() {
     auto& t = b.t;
     auto update = [&](float x, PickClick click) { return t.update_world(ctx, at(x, 2, click), q); };
     t.begin_drop(ctx, 13);
-    auto r = update(-1, PickClick::Confirm);
-    CHECK(r.drop_refused && r.click_used && r.commands.empty() && cues_are(r, {kNegative}));
+    auto r = update(-1, PickClick::None);
+    CHECK(!r.drop_refused && !r.click_used && r.commands.empty());
     CHECK(t.drop_blob() && t.drop_blob()->material == "drop" && near(t.drop_blob()->half_size, 30));
+    // #1774: a later world click cannot stand in for releasing the held portrait.
     r = update(1, PickClick::Confirm);
+    CHECK(!t.picks().any() && !t.drop_blob() && !r.dropped && r.commands.empty());
+    CHECK(update(1, PickClick::Confirm).commands.empty());
+    t.begin_drop(ctx, 13);
+    auto release = at(1, 2);
+    release.released_reserve = 14;
+    r = t.update_world(ctx, release, q);
+    CHECK(!t.picks().any() && r.commands.empty());
+    t.begin_drop(ctx, 13);
+    release.released_reserve = 13;
+    r = t.update_world(ctx, release, q);
     CHECK(!t.picks().any() && !t.drop_blob() && r.dropped && r.commands.size() == 1);
     if (!r.commands.empty()) {
         CHECK(r.commands.front().u("unit") == 13);
@@ -285,8 +296,6 @@ void drop_beacon_and_aim() {
     r = update(1, PickClick::Cancel);
     CHECK(r.click_used && !t.picks().any() && cues_are(r, {faction_cue("Reinforcements_Cancelled_SFXEvent")}));
     t.begin_drop(ctx, 13);
-    auto release = at(1, 2);
-    release.released_reserve = 13;
     for (int i = 0; i < 2; ++i) {
         update(1, PickClick::None);
         CHECK(t.drop_valid());
@@ -300,6 +309,13 @@ void drop_beacon_and_aim() {
     refused.released_reserve = 13;
     r = t.update_world(ctx, refused, q);
     CHECK(!t.drop_valid() && r.drop_refused && !t.picks().any() && r.commands.empty());
+    t.begin_drop(ctx, 13);
+    // Focus loss cancels the pick before the window's synthetic release is routed.
+    update(1, PickClick::None);
+    CHECK(t.drop_valid() && t.drop_blob());
+    t.escape();
+    CHECK(!t.picks().any() && !t.drop_blob());
+    CHECK(t.update_world(ctx, release, q).commands.empty());
     t.begin_drop(ctx, 13);
     release.world_blocked = true;
     r = t.update_world(ctx, release, q);

@@ -59,6 +59,8 @@ void App::sync_exclusive_fullscreen() {
 void App::on_focus_lost() {
     win_.set_cursor_locked(false);
     controls_.router.reset();
+    // Focus loss synthesizes button releases. Never turn one into a reserve drop.
+    if (session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement)) cancel_picks();
     cine().lose_focus();
     if (bview_.active()) bview_.camera().clear_transient_state();
 }

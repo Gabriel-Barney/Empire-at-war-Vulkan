@@ -331,7 +331,6 @@ game::HudActionContext App::hud_action_context() {
     c.local_player = local_player();
     c.selection = session_ui_.orders.selection();
     if (c.view_active) c.objects = session_ui_.battle.hud.objects(bview_.frame().objects);
-    c.tactical = battle();
     c.galaxy = galaxy();
     return c;
 }
@@ -377,7 +376,7 @@ void App::host_request(const game::host_req::OpenPlanetInfo& r) {  // GALACTIC_D
     d.planet = r.planet;
     if (!info_ui_.screens.show_planet_info(d)) control().notes.push_back("planet info dialog missing");
 }
-void App::host_request(const game::host_req::BeginReinforcement& r) {  // a pad drag or the next world click
+void App::host_request(const game::host_req::BeginReinforcement& r) {  // the press on a draggable reserve
     std::optional<sim::LiveBattleReadView> rv;
     take_targeting(session_ui_.battle.targeting.begin_drop(targeting_context(rv), r.reserve));
 }
@@ -770,10 +769,8 @@ void App::battle_input() {
     const uint32_t reserve = ui_.tactical_hud.dragged_reinforcement();
     if (reserve && left.released && reserve == session_ui_.battle.targeting.picks().reinforcement_unit()) {
         const bool blocked = !controls_.world.frame().mouse_inside || ui_.gui.has_focus() || over_tactical_ui();
-        if (left.drag_ended || !blocked) {
-            pick_input.released_reserve = reserve;
-            if (blocked) pick_input.click = game::PickClick::Cancel;
-        }
+        pick_input.released_reserve = reserve;
+        if (blocked || !left.drag_ended) pick_input.click = game::PickClick::Cancel;
     }
     game::BattleInputQueries reads;
     auto& queries = reads.target;

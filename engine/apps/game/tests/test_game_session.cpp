@@ -56,6 +56,7 @@
 #include "alamo/game/radar_feed.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/sim/battle_ai.hpp"
+#include "alamo/sim/battle_read_view.hpp"
 #include "alamo/game/save_export.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/terrain/fow.hpp"
@@ -3288,7 +3289,6 @@ void hud_actions_test(const game::GameData& data, game::SessionSpec spec) {
         CHECK(w && w->wing == 1 && w->add && !w->centre_only && plans_nothing(plan(HudAction(WingSelect{-1}))));
         auto f = only_request<hr::OpenFleetGroupRename>(plan(HudAction(FleetGroupRename{7, "Vanguard"})));
         CHECK(f && f->group == 7 && f->name == "Vanguard" && plans_nothing(plan(HudAction(FleetGroupRename{0, "x"}))));
-        CHECK(plans_nothing(plan(HudAction(ReinforcementGroup{555}))));  // no battle to read
         c.battle = false;
         CHECK(plans_nothing(plan(HudAction(TacticalBuy{777, 41}))) && plans_nothing(plan(HudAction(TacticalCancel{900, 33, 0, 1}))) &&
               plans_nothing(plan(HudAction(HeroSelect{4002}))) && plans_nothing(plan(HudAction(FleetGroupRename{7, "Vanguard"}))));
@@ -3298,7 +3298,9 @@ void hud_actions_test(const game::GameData& data, game::SessionSpec spec) {
     spec.fleet_groups = true;
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     game::GameSession s(data, js, spec);
-    CHECK(s.start(nullptr, nullptr, nullptr));
+    commands::CommandRecording rec;
+    std::vector<std::string> diag;
+    CHECK(game::enter_game_session(s, rec, nullptr, {}, diag));
     if (!s.started() || !s.galaxy()) return;
     home_base_setup(s);
     {
@@ -3363,34 +3365,47 @@ void hud_actions_test(const game::GameData& data, game::SessionSpec spec) {
     CHECK(b->fleet_groups_enabled() && !b->reserves(me).empty());
     if (!b->fleet_groups_enabled() || b->reserves(me).empty()) return;
     const auto reserve = static_cast<uint32_t>(b->reserves(me).front().galactic_id);
-    CHECK(!game::next_reserve_group_order(*b, -1, reserve));
-    // #645: each right click picks the next choice: each of the local player's groups in creation order, no group, then
-    // back to the galactic-fleet rule.
-    std::vector<uint16_t> want;
-    for (const sim::FleetGroup& g : b->fleet_groups().groups())
-        if (g.owner == static_cast<uint8_t>(me)) want.push_back(g.id);
-    want.push_back(commands::kAssignNoGroup);
-    want.push_back(commands::kAssignDefault);
-    game::HudActionContext bc;
-    bc.battle = true;
-    bc.session = true;
-    bc.local_player = me;
-    bc.tactical = b;
-    std::vector<uint16_t> got;
-    CHECK(b->fleet_groups().reserve_assignment(reserve) == commands::kAssignDefault);
-    for (size_t i = 0; i < want.size() + 1 && (got.empty() || got.back() != commands::kAssignDefault); ++i) {
-        const game::HudActionPlan p = game::plan_hud_action(HudAction(ReinforcementGroup{reserve}), bc);
-        CHECK(p.commands.size() == 1 && !p.commands[0].voice && p.requests.empty());  // a fleet group order has no response
-        if (p.commands.size() != 1) break;
-        CHECK(s.submit(p.commands[0].event).ok());
-        for (int k = 0; k < 2; ++k) s.tick();
-        b = s.battle();
-        if (!b) break;
-        bc.tactical = b;
-        got.push_back(b->fleet_groups().reserve_assignment(reserve));
+    // #1774: replay an old group pick and bring in that reserve after a loss frees space.
+    const auto& groups = b->fleet_groups().groups();
+    const auto own = std::find_if(groups.begin(), groups.end(), [me](const auto& g) { return g.owner == me && !g.members.empty(); });
+    CHECK(own != groups.end());
+    if (own == groups.end()) return;
+    const uint16_t picked = own->id;
+    CHECK(s.submit(commands::fleet_order::assign_reserve(picked, reserve)).ok());
+    for (int i = 0; i < 3; ++i) s.tick();
+    CHECK(s.battle() && s.battle()->fleet_groups().reserve_assignment(reserve) == picked);
+    for (int i = 0; i < 2400 && s.battle() && !s.order_stats().reinforcements; ++i) {
+        if (i % 20 == 0) {
+            for (const auto& g : s.battle()->fleet_groups().groups()) {
+                if (g.owner != me || g.members.empty()) continue;
+                const auto id = g.members.front().id;
+                if (!s.battle()->movement().has_unit(id)) continue;
+                const auto pos = s.battle()->movement().view(id).pos;
+                commands::EventData drop(commands::EventType::Reinforce);
+                drop.set("unit", reserve).set_f("x", pos.x).set_f("y", pos.y + 300.0f);
+                CHECK(s.submit(std::move(drop)).ok());
+                break;
+            }
+        }
+        s.tick();
     }
-    CHECK(got == want);
-    std::printf("hud actions: reserve %u cycled through %zu group choice(s)\n", reserve, got.size());
+    CHECK(s.order_stats().reinforcements == 1);
+    const auto view = sim::live_battle_view(s.battle());
+    const auto* mode = s.host().modes().top_tactical();
+    CHECK(view && mode);
+    if (!view || !mode) return;
+    const auto& store = mode->primary();
+    bool found = false;
+    for (auto h : store.all_objects()) {
+        if (!store.alive(h) || view->galactic_unit(store.id(h)) != static_cast<objects::ObjectId>(reserve)) continue;
+        found = true;
+        CHECK(!view->fleet_group_of(store.id(h)));
+    }
+    CHECK(found && view->fleet_reserve_assignment(reserve) == commands::kAssignDefault);
+    RunResult replay;
+    replay_run(data, spec, rec, s.ticks(), 4, replay, nullptr, true);
+    const auto& live = s.host().crc_log();
+    CHECK(!live.records.empty() && live.records.size() == replay.crc.records.size() && !first_divergence(live, replay.crc).diverged);
 }
 
 // HUD_GAPS feeds (hud_feeds.hpp): day pips (§4), hard-point type names / placement (§1), galactic hero roster (§3.2)

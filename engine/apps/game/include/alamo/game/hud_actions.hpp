@@ -9,7 +9,6 @@
 #pragma once
 #ifdef ALAMO_GAME_HAVE_CONTROLS
 #include <cstdint>
-#include <optional>
 #include <span>
 #include <string>
 #include <variant>
@@ -40,7 +39,6 @@ struct HudActionContext {
     int32_t local_player = -1;
     std::span<const uint32_t> selection;  // the synced selection
     std::span<const HudObject> objects;   // the drawn tactical objects (ascending id)
-    const sim::TacticalBattle* tactical = nullptr;
     const galactic::GalacticSim* galaxy = nullptr;
 };
 
@@ -151,11 +149,6 @@ struct HudActionPlan {
 };
 
 HudActionPlan plan_hud_action(const ui::HudAction& a, const HudActionContext& c);
-
-// #645 [port] fleet groups on: the reinforcement pad's right-click choice after the reserve's current one (the
-// galactic-fleet rule, each of the local player's groups in creation order, no group), as an AssignReserve order;
-// nothing without fleet groups.
-std::optional<commands::EventData> next_reserve_group_order(const sim::TacticalBattle& b, int32_t local_player, uint32_t reserve);
 
 }  // namespace alamo::game
 #endif
