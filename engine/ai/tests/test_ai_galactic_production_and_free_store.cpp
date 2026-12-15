@@ -18,13 +18,33 @@ void test_produce_force_stage_launch() {
             blocked.sim->update();
             blocked.world->update_player(0, t, true, false);
             for (const auto& fleet : blocked.sim->fleets())
-                if (fleet.alive && fleet.owner == 0 && fleet.moving && fleet.path.size() > 2 && fleet.path.back() == 2)
-                    crossed = crossed || fleet.path[1] == 1;
+                if (fleet.alive && fleet.owner == 0 && fleet.moving && fleet.from == 0 && fleet.to == 1)
+                    crossed = true;
         }
         bool refused = false;
         for (const AiDecision& decision : blocked.world->decision_log())
             refused = refused || decision.text.find("no staging path") != std::string::npos;
         CHECK(refused && !crossed);
+    }
+    // A corruption faction pays for passing an uncontrolled orbit on a multi-hop order.
+    // Splitting its route would let the hero leave without enough credits.
+    {
+        ParityWorld toll(false, {"A2mStage"}, own_p2, [](gal::GalacticRules& rules) {
+            rules.factions[0].benefits_from_corruption = true;
+            for (auto& type : rules.types) type.cheap_bribe_cost = type.expensive_bribe_cost = 1000000;
+        });
+        bool departed = false;
+        for (int t = 1; t <= 1200; ++t) {
+            toll.sim->update();
+            toll.world->update_player(0, t, true, false);
+            for (const auto& fleet : toll.sim->fleets())
+                if (fleet.moving && fleet.from == 0 && fleet.to == 1) departed = true;
+        }
+        bool refused = false;
+        for (const auto& decision : toll.world->decision_log())
+            if (decision.text.find("order move fleet") != std::string::npos && decision.text.find("cannot afford") != std::string::npos)
+                refused = true;
+        CHECK(refused && !departed);
     }
     ParityWorld pw(false, {"A2mStage"}, own_p2);  // P2 held: Conquer_Planet @P3 stages at P2, where an infantry waits
     lua::GlobalValueStore gv;
@@ -42,12 +62,18 @@ void test_produce_force_stage_launch() {
                 if (pw.store->alive(u) && pw.store->type(u) == pw.hero) hero = u;
     CHECK(static_cast<bool>(hero) && !infantry.empty());
     int32_t frame = 1;
-    auto step = [&pw, &frame]() {
+    bool stopped_at_p1 = false;
+    auto step = [&pw, &frame, &hero, &stopped_at_p1]() {
         pw.sim->update();
+        // #1616: observe the stop before the AI can issue another order.
+        const uint32_t f = pw.sim->fleet_containing(hero);
+        if (f != gal::kNoFleet && pw.sim->fleets()[f].planet == 1 && !pw.sim->fleets()[f].moving)
+            stopped_at_p1 = true;
         pw.world->update_player(0, frame, true, false);
         ++frame;
     };
     while (frame <= 30 * 400 && num("a2m_s_produced") < 0.0) step();
+    CHECK(stopped_at_p1);
     CHECK(num("a2m_s_produced") == 1.0);
     // The claimed infantry is the one in the hero's fleet now.
     const uint32_t hf = pw.sim->fleet_containing(hero);

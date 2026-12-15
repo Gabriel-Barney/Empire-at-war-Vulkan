@@ -478,23 +478,28 @@ bool GalacticAiWorld::Impl::move_fleet(int32_t player, uint32_t fleet, PlanetInd
 // #1617: during assembly, a movement order to a friendly rally point must not use
 // the unrestricted player route through hostile systems. Send the actual waypoints
 // so execution cannot choose the same hostile shortcut again. Move_To keeps its own mode.
-bool GalacticAiWorld::Impl::move_to_stage(int32_t player, uint32_t fleet, PlanetIndex to) {
+bool GalacticAiWorld::Impl::move_to_stage(int32_t player, uint32_t fleet, PlanetIndex to, bool pickup) {
     if (fleet >= sim.fleets().size() || !valid_planet(to)) return false;
     const auto& f = sim.fleets()[fleet];
     if (!f.alive || f.moving || !valid_planet(f.planet)) return false;
     const auto req = gal::PathRequest::for_ai_mode(f.planet, to, sim.hidden(f.object) ? 5 : 2);
     gal::PathScratch scratch;
     std::vector<PlanetIndex> path;
-    if (!gal::find_fleet_path(sim.graph(), sim.player_view(player, true), req, scratch, path) || path.size() < 2) {
+    const auto view = sim.player_view(player, true);
+    if (!gal::find_fleet_path(sim.graph(), view, req, scratch, path) || path.size() < 2) {
         decide(player, "no staging path " + planet_name(f.planet) + " -> " + planet_name(to));
         return false;
     }
+    // MovementBlockStatus requests one hop and checks the route again after arriving
+    // (0x6aedc0, #1616). A pickup order keeps its destination until it reaches its passenger.
+    // Corruption factions need the full route for intermediate orbit tolls.
+    if (!pickup && !view.benefits_from_corruption) path.resize(2);
     std::vector<uint32_t> waypoints;
     for (size_t i = 1; i < path.size(); ++i) waypoints.push_back(static_cast<uint32_t>(store.id(sim.planets()[path[i]].object)));
     const auto id = static_cast<uint32_t>(store.id(f.object));
     cmd::EventData ev(cmd::EventType::MoveThroughObjects);
     ev.set("object", id).set_ids("waypoints", std::move(waypoints));
-    return order(player, ev, "move fleet " + std::to_string(id) + " -> " + planet_name(to)) == cmd::RejectReason::None;
+    return order(player, ev, "move fleet " + std::to_string(id) + " -> " + planet_name(path.back())) == cmd::RejectReason::None;
 }
 
 double GalacticAiWorld::Impl::sync_eta(int32_t player, ObjectHandle u, PlanetIndex from, PlanetIndex to) {
