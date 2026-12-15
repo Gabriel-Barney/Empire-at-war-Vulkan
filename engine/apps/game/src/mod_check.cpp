@@ -97,8 +97,11 @@ ModCheckReport check_mod_data(const std::string& root, const std::vector<std::st
                 r.assets = audit_mod_assets(*d.vfs, ao);
             });
         // the audit keeps its own error list: an audit family that throws does not hold G3 open.
-        if (options.audit) guarded_into(r.audit.check_errors, "quirk comments", [&] { check_quirk_comments(d, r); });
-        if (options.audit) guarded_into(r.audit.check_errors, "value census", [&] { check_value_census(d, r); });
+        if (options.audit) {
+            guarded_into(r.audit.check_errors, "quirk comments", [&] { check_quirk_comments(d, r); });
+            guarded_into(r.audit.check_errors, "value census", [&] { check_value_census(d, r); });
+            if (r.audit.ran) guarded_into(r.audit.check_errors, "tags set", [&] { list_tags_set(d, r); });
+        }
         retail_equivalent_from_checks(r);
         compat_issues_and_grade(r, d.vfs, d.vfs_issues);
         loader_issues(d, r);  // ums4 t07

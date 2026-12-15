@@ -940,6 +940,23 @@ std::string format_mod_report_json(const ModCheckReport& r) {
         j.close('}');
     }
     j.close(']');
+    j.key("tags_set");
+    j.open('[');
+    for (const TagSet& t : r.audit.tags_set) {
+        j.open('{');
+        j.key("class");
+        j.str(t.cls);
+        j.key("tag");
+        j.str(t.tag);
+        j.key("state");
+        j.str(t.state);
+        count(j, "uses", t.uses);
+        count(j, "entries", t.entries);
+        j.key("first_file");
+        j.str(t.first_file);
+        j.close('}');
+    }
+    j.close(']');
     j.strings("check_errors", r.audit.check_errors);
     j.close('}');
     j.close('}');

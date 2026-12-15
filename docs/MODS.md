@@ -372,7 +372,7 @@ without raising `version`. Paths are game-relative and upper case unless noted.
 | `limits` | `limit`, `value`, `needed`: data that hits a guard or a cited retail limit |
 | `assets` | Only with a mod mounted and data loaded: `checked`, `decoded`, `salvaged_count`, `rejected_count`, `retail_equivalent`, `salvaged`, `rejected`, `by_family` |
 | `grade` | `grade` (`"G0"` / `"G1"`), `g3_static`, `blocking`, `check_errors` |
-| `audit` | `ran` (a mod is mounted and `--no-audit` was not given), `files_scanned`, `quirk_comments` [{`file`, `line`, `kind`, `phrase`, `text`}], `value_census` [{`class`, `tag`, `kind`, `state`, `values`, `base_values`, `base_numbers`, `base_min`, `base_max`, `base_shapes`, `base_max_items`, `mod_value`, `mod_items`, `factor`, `type`, `file`, `line`}], `check_errors` (an audit family that threw): see "Audit" |
+| `audit` | `ran` (a mod is mounted and `--no-audit` was not given), `files_scanned`, `quirk_comments` [{`file`, `line`, `kind`, `phrase`, `text`}], `value_census` [{`class`, `tag`, `kind`, `state`, `values`, `base_values`, `base_numbers`, `base_min`, `base_max`, `base_shapes`, `base_max_items`, `mod_value`, `mod_items`, `factor`, `type`, `file`, `line`}], `tags_set` [{`class`, `tag`, `state`, `uses`, `entries`, `first_file`}], `check_errors` (an audit family that threw): see "Audit" |
 | `issues` | Every `alamo::CompatIssue` in first-add order: `kind`, `severity`, `subject`, `source`, `layer` (mod index, `"base"` or `"none"`), `retail_equivalent`, `count`, `detail` |
 
 The keys from `honour_gaps` on never count as errors or warnings; `audit` is also never part of the grade. `issues` also holds the VFS's findings and one
@@ -678,6 +678,7 @@ never an empty list that reads as "nothing found". `--report FILE` audits an exi
 |---|---|---|
 | `quirk_comments` | The load report's `audit.quirk_comments` (`mod_check_quirks.cpp`) | A comment in the mod's own XML or Lua (loose, or in a MEG the mod mounts; only the copy the game reads) that describes engine behaviour the mod relies on |
 | `value_census` | The load report's `audit.value_census` (`mod_check_values.cpp`) | A (class, tag) of retail's descriptor tables whose values in the mod's object types leave what the base game sets |
+| `reader_sites` | The load report's `audit.tags_set`, `docs/re/field_reader_sites.tsv`, the port's consumer files | A tag the mod sets whose retail readers and the port's disagree |
 
 **Quirk comments.** Comments are read from the raw bytes: XML comments, Lua block comments and runs of Lua line
 comments that each start their line, on consecutive lines (one comment). A comment is reported once, under the first phrase of the family's table
@@ -713,6 +714,26 @@ length. A boolean tag is only checked for `base_unused`. The object types are th
 databases (`xml_databases()`) are not compared yet. `run_audit.py` ranks a `base_unused` tag the port consumes (ledger
 `consumed` or `verified`: port code that has never run on data) first, then `overflow`, `shape` and `sign`, then the
 other kinds by `factor`, and a `base_unused` tag the port does not consume last.
+
+**Reader sites.** `audit.tags_set` lists every ledger tag the mod's own files set to a value other than the class
+default (`class`, `tag`, ledger `state`, `uses`, `entries`, `first_file`: the same walk as the honour gaps).
+`docs/re/field_reader_sites.tsv` lists, per descriptor row, the retail functions that read the field, found by its
+member offset in the Ghidra disassembly; `engine/objects/tools/gen_reader_sites.py` generates it where the export is
+(`--export DIR`) and defines its columns and confidence (`H`: the function also touches other large offsets only that
+class has, more of them than of any other class; `M`: an offset of 0x1000 or more alone; `L`: not counted). Parser,
+constructor and copy functions (touching very many offsets, or most of a small class's) and vtable calls are left out. Only offsets no other class shares are attributable (about 1200 of
+2984 rows), and a reader through an absolute address or a helper given the field's address is not seen, so the
+`absence` column says whether "no reader" counts for the row (a scalar of a class the scan sees well). The port's
+consumer files are the tag ledger's source scan. Kinds, heaviest first: `re_conflict` (settled retail-unused, yet
+H readers: recheck the docs/re answer), `retail_reads_more` (consumed or verified in the port, and at least 3 retail readers
+and twice the port's consumer files: an effect the port may be missing), `port_reads_unread` (consumed or verified in
+the port; no retail reader, low-confidence reader or address taken, where absence counts: an effect retail may not
+have), `gap_retail_unread` (an honour gap with no retail reader by the same test). A stored or unread tag that retail
+reads is the honour gaps' business, not repeated here. A finding names the mod's first setting file, with no line. The
+table's header counts the attributable rows; `gen_reader_sites.py --check` (synthetic suite) fails when the table no
+longer matches the descriptor rows or `Ignore_For_Reoptimization` (0x22d8, retail-unused in `docs/re/unused_fields.md`)
+gains a reader. The fixture runs against the hand-made `tools/modaudit/testdata/reader_sites_fixture.tsv` with pinned
+port consumer files, never the retail table.
 
 ### Determinism with mods
 

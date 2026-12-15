@@ -13,12 +13,15 @@
 //   token coverage mod_check_tokens.cpp         token_coverage, retail_equivalent
 //   quirk comments mod_check_quirks.cpp         audit.quirk_comments, audit.files_scanned
 //   value census   mod_check_values.cpp         audit.value_census
+//   tags set       mod_check_honour_gaps.cpp    audit.tags_set (tag_uses, shared with the honour gaps)
 //   grade          mod_check_grade.cpp          retail_equivalent, issues, grade (and loader_diagnostic_file, public)
 // The reports: mod_report_text.cpp (format_mod_report), mod_report_json.cpp (every JSON document, one writer).
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <memory>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -28,6 +31,7 @@
 #include "alamo/core/hash.hpp"  // normalize_name, iequals
 #include "alamo/data/xml.hpp"
 #include "alamo/game/mod_check.hpp"
+#include "alamo/objects/tag_ledger.hpp"
 
 namespace alamo::vfs {
 class Vfs;
@@ -72,6 +76,20 @@ struct XmlDatabase {
     bool walk = false;  // every element with text at any depth below the root is checked; entries = its parents
 };
 
+// A ledger row the data sets to a value other than the class default (mod_check_honour_gaps.cpp): how often, by how
+// many entries (types, factions, ...), and the first setting file (a mod's file when a mod sets it).
+struct TagUse {
+    const objects::TagLedgerRow* row = nullptr;
+    uint32_t uses = 0;
+    std::set<std::string> entries;
+    std::string first_file;
+    bool in_mod = false;  // at least one setting file is in a mod layer
+};
+using TagUses = std::map<std::pair<std::string, std::string>, TagUse>;  // (class, tag lower): sorted, deterministic
+using LedgerFilter = bool (*)(const objects::TagLedgerRow&);
+// Every ledger row `keep` accepts that the object types or the other databases set to a non-default value.
+TagUses tag_uses(const GameData& d, LedgerFilter keep);
+
 // The databases, in report order (mod_check_xml_tags.cpp; the honour-gap check reads the same files).
 std::span<const XmlDatabase> xml_databases();
 
@@ -99,6 +117,7 @@ void check_story(const GameData& d, ModCheckReport& r);                        /
 void check_token_coverage(const GameData& d, ModCheckReport& r);               // token coverage
 void check_quirk_comments(const GameData& d, ModCheckReport& r);               // audit: quirk comments
 void check_value_census(const GameData& d, ModCheckReport& r);                 // audit: value census
+void list_tags_set(const GameData& d, ModCheckReport& r);                      // audit: tags set
 void retail_equivalent_from_checks(ModCheckReport& r);                         // grade
 void compat_issues_and_grade(ModCheckReport& r, const vfs::Vfs* v, const alamo::IssueSink& vfs_issues);  // grade
 void loader_issues(const GameData& d, ModCheckReport& r);                      // grade

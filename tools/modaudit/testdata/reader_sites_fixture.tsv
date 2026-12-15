@@ -1,0 +1,5 @@
+# The reader-site test table of run_audit.py --selftest (format: engine/objects/tools/gen_reader_sites.py). Hand-made, not retail.
+owner	tag	offset	attribution	readers	h	m	l	writes	addr	absence	reader_rvas
+GameObjectType	Tactical_Health	0xdcc	attributable	3	3	0	0	2	0	ok	0x100H,0x200H,0x300H
+GameObjectType	Walker_Acceleration_Magic_Number	0x1d50	attributable	0	0	0	0	0	0	ok	
+GameObjectType	Build_Cost_Credits	0x86c	shared	0	0	0	0	0	0	unknown	
