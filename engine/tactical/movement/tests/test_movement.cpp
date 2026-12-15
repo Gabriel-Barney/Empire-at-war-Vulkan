@@ -2584,6 +2584,73 @@ static void test_space_special_submit() {
     }
 }
 
+// #1653: a turn banks the model without changing the ship's level course.
+static void test_space_bank() {
+    const auto check_turn = [](bool steering, float sign, bool wide = false) {
+        MovementConfig cfg;
+        cfg.mode = MoveMode::Space;
+        cfg.constants.space_speed_multiplier = 1.0f;  // TR
+        cfg.space_steering = steering;
+        MovementSystem sys(cfg);
+        sys.space().set_box({-5000.0f, -5000.0f}, {5000.0f, 5000.0f});
+        UnitDesc ship;
+        ship.id = 1;
+        ship.max_speed = 4.0f;
+        ship.yaw_deg = steering ? sign * 179.99f : 0.0f;  // cross the yaw wrap in steering
+        ship.turn_rate = 0.2f;
+        ship.max_rate_of_roll = wide ? 200.0f : 0.2f;
+        ship.bank_turn_angle = wide ? 200.0f : 20.0f;
+        ship.radius = 20.0f;
+        ship.space_layer = kLayerFrigate;
+        CHECK(sys.add_unit(ship));
+        SimRng rng(3);
+        MoveOrder m;
+        m.units = {1};
+        m.destination = {0.0f, sign * (steering ? -1200.0f : 1200.0f)};
+        sys.move(m, rng, 0);
+        if (wide) {
+            sys.tick(0, rng, serial_for);
+            CHECK(sys.view(1).roll == -200.0f);
+            sys.tick(1, rng, serial_for);
+            CHECK(sys.view(1).roll == -40.0f);  // -200 wraps to +160 before the second step
+            return;
+        }
+        for (uint32_t i = 0; i < 100; ++i) {
+            sys.tick(i, rng, serial_for);
+            const auto pose = sys.view(1);
+            CHECK(pose.pitch == 0.0f && std::fabs(pose.roll) <= 20.0f);
+        }
+        // The timed planner can swing away first. Measure its executed turn.
+        const float direction = steering ? sign : std::copysign(1.0f, sys.view(1).yaw);
+        // At full turn rate the bank approaches 20 degrees by 1% per tick.
+        CHECK(std::fabs(sys.view(1).roll + direction * 12.679f) < 0.02f);
+        ByteWriter save;
+        sys.write(save);
+        MovementSystem resumed(cfg);
+        ByteReader reader(save.bytes());
+        CHECK(resumed.read(reader) && reader.done());
+        CHECK(resumed.view(1).roll == sys.view(1).roll);
+        SimRng saved_rng = rng;
+        for (uint32_t i = 100; i < 296; ++i) {
+            sys.tick(i, rng, serial_for);
+            resumed.tick(i, saved_rng, serial_for);
+            CHECK(resumed.view(1).roll == sys.view(1).roll);
+        }
+        const float bank = resumed.view(1).roll;
+        if (steering) CHECK(std::fabs(bank + sign * 19.338f) < 0.02f);
+        resumed.stop(std::array<ObjectId, 1>{1});
+        resumed.tick(296, saved_rng, serial_for);
+        CHECK(std::fabs(resumed.view(1).roll - (bank - std::copysign(0.2f, bank))) < 0.0001f);
+        for (uint32_t i = 297; i < 400; ++i) resumed.tick(i, saved_rng, serial_for);
+        CHECK(resumed.view(1).roll == 0.0f);
+    };
+    for (bool steering : {true, false}) {
+        check_turn(steering, 1.0f);
+        check_turn(steering, -1.0f);
+    }
+    check_turn(true, 1.0f, true);
+}
+
 // #1612: the nearest legal velocity can be zero where two parked ships' avoidance
 // circles meet. The route ahead is open to the right of the nearer frigate.
 static void test_space_steering_corner() {
@@ -2636,6 +2703,8 @@ static void test_space_arrival() {
             ship.id = 1;
             ship.max_speed = 4.0f;
             ship.turn_rate = rate;
+            ship.max_rate_of_roll = 0.2f;
+            ship.bank_turn_angle = 20.0f;
             ship.radius = 50.0f;
             ship.space_layer = kLayerFrigate;
             ship.space_layer_type = 0;
@@ -2672,6 +2741,11 @@ static void test_space_arrival() {
             const auto v = sys.view(1);
             CHECK(v.arrived && !v.has_goal && v.speed == 0.0f);
             CHECK(std::fabs(v.yaw - expected) < 0.0001f);
+            if (expected != 0.0f) {
+                CHECK(v.roll * expected < 0.0f);
+                for (uint32_t i = 0; i < 12; ++i) sys.tick(f + i, rng, serial_for);
+                CHECK(sys.view(1).roll == 0.0f);
+            }
             CHECK(sys.space().query_point(v.pos, static_cast<float>(f), 10.0f, kLayerFrigate, 2, f) != 0);
             return f;
         };
@@ -3824,7 +3898,7 @@ static CrcLog space_crc_run(const ParallelFor& pf) {
 // s78n t26.2 (MOVEMENT §3.5.2 A / B): the speed controller (End Move T = a, 0x15 restarts), the start turn in place.
 // s78n t26 closing review (FIGHTER_FLYING §7.5 item 4): formation mates side-step by their footprint overlap.
 static constexpr uint64_t kGoldenLand = 0x115781e4407dc80full;  // #334: playable-box edge cells are Obstacle; #282 (MSVC): a 0x15 restart ends its frame; mov2 t01 / t03 / t08 / t09 and review fixes: formation path copies, 3-D recruitment, rejoin tracker, squad re-order at speed; tracker snapshot before the walk; mov1: Starved count, tie-break extent, terrain corners, +0x28c, overtake rank, step 10, SvS kept, tick order; sp6: tree-hash layout (movement / combat / objects hashes); bkm1: lane fallback / stop point, shield-free class, recruitment, stored z, secondary facing; s78p: formation path and lanes; s78n t26 review round 2 (mixed formations, range rank); closing review; t26.4 the move step C; t26.3 the corner pass
-static constexpr uint64_t kGoldenSpace = 0x8fc952146335d9dbull;  // sp6: tree-hash layout (movement / combat / objects hashes)
+static constexpr uint64_t kGoldenSpace = 0x22efab9450ecdd05ull;  // #1653: SimpleSpace roll now contributes to the movement hash
 
 static void test_determinism() {
     const unsigned hw = std::max(2u, std::thread::hardware_concurrency());
@@ -4546,6 +4620,7 @@ int main() {
     test_space();
     test_space_special_submit();  // #1242
     test_space_index();
+    test_space_bank();
     test_space_steering_corner();
     test_space_arrival();
     test_space_group();
