@@ -288,7 +288,8 @@ struct WorldHudContext {
     // #1057 GameConstants Team_Healthbar_Offset (0x2e7fd0 [H]): a team container's status record sits this far x the
     // container type's GUI_Bounds_Scale up the camera from the container (world units).
     float team_healthbar_offset = 20.0f;
-    // [port] unit icons (HudUnit::unit_icon): frame side in canvas units, frame colours. #1148 (retail captures
+    std::optional<Vec2f> icon_cursor;  // canvas position over a squadron portrait, separate from world picking
+    // [port] unit icons (HudUnit::unit_icon): frame side in canvas units, fallback colours. #1148 (retail captures
     // retail-422-space-squad-icons-bars-zoom / -fighters-selected-zoom / -byss-enemy-hover-zoom [M]): an own or allied unit's
     // frame is blue, a hostile one's red, and a selected unit's gold.
     float unit_icon_size = 20.0f;
@@ -328,7 +329,7 @@ bool record_anchor(const View& v, const HudUnit& u, const HudTypeInfo& t, UnitSc
 // Where a unit's world icon sits (canvas units, its centre): a squadron member's centred above the unit's (or, icon_anchored,
 // the squadron's) screen bounds, clear of the health bars; #1148: any other unit's on its hull (the model box's centre,
 // else its position). False when off screen; a unit without an icon gets the place an icon would have.
-bool unit_icon_centre(const WorldHudContext& ctx, const HudCanvas& cv, const HudUnit& u, const HudTypeInfo& t, Vec2f& centre);
+bool unit_icon_centre(const WorldHudContext& ctx, const HudCanvas& cv, const HudUnit& u, const HudTypeInfo& t, float size, Vec2f& centre);
 
 // Hover pick for world tooltips / the encyclopedia pop-up and the hard-point reticles (playtest: "tooltip picking by
 // bounding sphere"): the unit whose bounding sphere (HudUnit::position, radius; <= 0: 10 [port] as the brackets) the
@@ -379,6 +380,7 @@ private:
     int32_t bracket_[3] = {-1, -1, -1}, health_[3] = {-1, -1, -1}, shield_[3] = {-1, -1, -1};
     int32_t power_ = -1, group_ = -1, flytext_ = -1;
     int32_t bribed_ = -1, bomb_ = -1, garrison_flag_ = -1, garrison_slot_ = -1;  // #475
+    int32_t grab_bar_ = -1;
     int32_t ability_icon_ = -1;  // #476 st_ability_icon
     int32_t weather_icon_ = -1;  // #296 lt_weather_icon
     int32_t surface_icon_ = -1;  // #296 surface_mod_icon

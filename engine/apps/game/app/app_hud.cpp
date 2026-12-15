@@ -569,7 +569,7 @@ bool App::over_tactical_ui() {
 // player sees) so the set does not flicker; nothing over the HUD or a dialog. Then the hovered ship's hard-point
 // reticles (§1.2: live targetable ones; destroyed ones get none) with their tint / texture inputs (§1.4 / §1.5) and
 // flash start (§1.3).
-void App::tactical_hover(const ui::TacticalHudFrame& hf, const sim::BattleReadView* space_battle) {
+void App::tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* space_battle) {
     auto& hud = session_ui_.battle.hud;
     const auto& units = hud.units;
     const int32_t mx = controls_.world.mouse_x(), my = controls_.world.mouse_y();
@@ -577,6 +577,7 @@ void App::tactical_hover(const ui::TacticalHudFrame& hf, const sim::BattleReadVi
     uint32_t hover = 0;
     int32_t reticle = -1;
     if (!over_ui && !bench_active()) {  // BM2a: nothing hovered in a benchmark run
+        hf.world.icon_cursor = ui_.tactical_hud.canvas().pixel_to_canvas(hf.cursor_px.x, hf.cursor_px.y);
         reticle = ui::reticle_at(ui_.tactical_hud.canvas(), hf.world.view, ui_.tactical_config.reticles, hud.hardpoints(), static_cast<float>(mx),
                                  static_cast<float>(my), now_s_);
         if (reticle >= 0) hover = hud.hardpoints()[static_cast<size_t>(reticle)].parent;
