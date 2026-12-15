@@ -22,18 +22,19 @@ void ConflictManager::split_space_forces(int32_t player, const std::vector<Objec
     const auto& store = sim_->store();
     const uint32_t f = player >= 0 && static_cast<size_t>(player) < sim_->players().size() ? sim_->players()[static_cast<size_t>(player)].faction : kNoIndex;
     float cap = rules_->faction(f).space_unit_cap;
-    std::vector<uint8_t> start(units.size(), 0);
+    enum class Slot : uint8_t { Reserve, Fixed, Plain };
+    std::vector<Slot> slots(units.size(), Slot::Reserve);
     // Containers (squadron / company holders) take one cap slot each, list order [M: slot = 1].
     std::vector<uint32_t> plain;
     for (uint32_t i = 0; i < units.size(); ++i) {
         const uint32_t t = static_cast<uint32_t>(store.type(units[i]));
         if (rules_->type(t).super_weapon) {  // rule 1 [port: outside the cap split, no cap used]
-            start[i] = 1;
+            slots[i] = Slot::Fixed;
             continue;
         }
         if (!rules_->type(t).members.empty()) {
             if (cap >= 1.0f) {
-                start[i] = 1;
+                slots[i] = Slot::Fixed;
                 cap -= 1.0f;
             }
         } else {
@@ -76,9 +77,12 @@ void ConflictManager::split_space_forces(int32_t player, const std::vector<Objec
         for (uint32_t i : order) ordered.push_back(std::move(groups[i]));
         groups.swap(ordered);
     }
-    auto take = [&start](Group& g) {
-        --g.left;
-        start[g.idx[g.left]] = 1;
+    // #1778: plain ships enter the tactical grid in pick order across all three passes.
+    std::vector<uint32_t> picks;
+    auto take = [&](Group& g) {
+        const uint32_t i = g.idx[--g.left];
+        slots[i] = Slot::Plain;
+        picks.push_back(i);
     };
     // Pass A.
     for (Group& g : groups) {
@@ -110,7 +114,11 @@ void ConflictManager::split_space_forces(int32_t player, const std::vector<Objec
             take(g);
             cap -= static_cast<float>(g.pop);
         }
-    for (uint32_t i = 0; i < units.size(); ++i) (start[i] ? out.start : out.reserve).push_back(units[i]);
+    size_t next = 0;
+    for (uint32_t i = 0; i < units.size(); ++i) {
+        if (slots[i] == Slot::Reserve) out.reserve.push_back(units[i]);
+        else out.start.push_back(units[slots[i] == Slot::Fixed ? i : picks[next++]]);
+    }
 }
 
 // 0x2bd500 rules 2 / 3 (BT §2.3). [port] a forced type / flagship with no matching unit falls through to the next

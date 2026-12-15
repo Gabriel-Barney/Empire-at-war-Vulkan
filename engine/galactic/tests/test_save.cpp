@@ -830,7 +830,8 @@ void test_synthetic() {
     // #1239: galactic save v18 adds each player's paid capture-bonus planet types, and a planet type's capture bonus is
     // paid once per player.
     // #1392: a pay-as-you-go head finishes one service after its timer runs out (0x498f70): the galactic digest moves.
-    sc.pin = 0x02a909394cb69802ull;
+    // #1778: space battle requests record the starting ships in deployment order.
+    sc.pin = 0x966c8fe188f313b1ull;
     run_scenario(sc);
 }
 
