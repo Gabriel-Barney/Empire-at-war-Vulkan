@@ -119,6 +119,9 @@ public:
     RejectReason invade(int32_t player, PlanetIndex planet, std::span<const ObjectHandle> units);
     // Removes a unit, structure, starbase or fleet (battle outcome / story stand-in).
     bool destroy_object(ObjectHandle object);
+    // Lua-attached particles count in the owner's galactic free store but cannot be sent on missions.
+    void attach_particle(ObjectHandle parent, int32_t lifetime);
+    int32_t attached_particle_count(int32_t player) const;
     // mcx4 Q4 (MCX4_GAL2_RE_ANSWERS): an auto-resolve kill - the same removal, with ObjectDestroyed value 1.
     bool destroy_object_auto_resolve(ObjectHandle object);
     // mcx4 t22 (MCX4_RE_ANSWERS_TACTICAL §13 / MCX4_GAL2_RE_ANSWERS Q4: the battle end 0x2b5360 removes the members

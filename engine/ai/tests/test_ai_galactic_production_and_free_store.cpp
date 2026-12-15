@@ -6,6 +6,29 @@
 // so the following Move_To, which moves the FleetObject only, takes it along. Without the launch the infantry would
 // stay on P2's surface and Move_To would leave it behind (the a2l saboteur break: corruption -1 instead of 6).
 void test_produce_force_stage_launch() {
+    const auto costly_passage = [](gal::GalacticRules& rules) {
+        rules.factions[0].benefits_from_corruption = true;
+        for (auto& type : rules.types) type.cheap_bribe_cost = type.expensive_bribe_cost = 1000000;
+    };
+    // Ready ships may stage while the second frigate is being built. Neither a departure nor a blocked
+    // route should unblock the plan while that build is pending.
+    for (const bool blocked : {false, true}) {
+        lua::GlobalValueStore values;
+        ParityWorld assembling(false, {"LossSave"}, own_p2, [&](gal::GalacticRules& rules) {
+            if (blocked) costly_passage(rules);
+            rules.types[tFrigate].build_time_seconds = 90;
+        });
+        assembling.world->set_global_values(&values);
+        assembling.run(1200);
+        CHECK(!assembling.sim->planets()[0].queue[1].empty());
+        CHECK(values.get("ls_ready").number == 1 && values.get("ls_done").kind != lua::AiGlobalValue::Number);
+        bool departed = false, refused = false;
+        for (const auto& f : assembling.sim->fleets())
+            if (f.alive && f.owner == 0 && (f.moving || f.planet == 2)) departed = true;
+        for (const auto& d : assembling.world->decision_log())
+            if (d.text.find("cannot afford") != std::string::npos) refused = true;
+        CHECK(departed != blocked && refused == blocked);
+    }
     // #1617: staging is not an order to attack an enemy system on the way to the rally point.
     {
         ParityWorld blocked(false, {"A2mStage"}, [](gal::GalacticSetup& s) {
@@ -29,10 +52,7 @@ void test_produce_force_stage_launch() {
     // A corruption faction pays for passing an uncontrolled orbit on a multi-hop order.
     // Splitting its route would let the hero leave without enough credits.
     {
-        ParityWorld toll(false, {"A2mStage"}, own_p2, [](gal::GalacticRules& rules) {
-            rules.factions[0].benefits_from_corruption = true;
-            for (auto& type : rules.types) type.cheap_bribe_cost = type.expensive_bribe_cost = 1000000;
-        });
+        ParityWorld toll(false, {"A2mStage"}, own_p2, costly_passage);
         bool departed = false;
         for (int t = 1; t <= 1200; ++t) {
             toll.sim->update();
@@ -2509,6 +2529,30 @@ void test_free_store_path_rules() {
 // starbase at P7) plus a neutral frigate at P3: Move_Object on the AI matrix, re-queried per hop; the orbit check;
 // no fallback; the Friendly_Only Reachable_Target filter and its draw.
 void test_free_store_world() {
+    {
+        auto sample = [](bool attach) {
+            lua::GlobalValueStore values;
+            ParityWorld counts(false, {"MagicSpace"});
+            counts.world.reset();
+            counts.files.add("Data\\Scripts\\FreeStore\\SynFreeStore.lua", std::string(kSynFreeStore) + R"(
+function FreeStoreService()
+  GlobalValue.Set("all", FreeStore.Get_Object_Count())
+  GlobalValue.Set("space", FreeStore.Get_Object_Count(true))
+  GlobalValue.Set("ground", FreeStore.Get_Object_Count(false))
+end
+)");
+            counts.make_world();
+            counts.world->set_global_values(&values);
+            if (attach) counts.sim->attach_particle(counts.sim->planets()[0].object, 400);
+            counts.run(300);
+            const auto all = values.get("all"), space = values.get("space"), ground = values.get("ground");
+            CHECK(space.kind == lua::AiGlobalValue::Number && all.number == space.number + ground.number);
+            return std::tuple{all.number, space.number, ground.number};
+        };
+        const auto [all, space, ground] = sample(false);
+        const auto [with_all, with_space, with_ground] = sample(true);
+        CHECK(with_all == all + 1 && with_space == space + 1 && with_ground == ground);
+    }
     ParityWorld pw(false, {"MagicSpace"}, [](gal::GalacticSetup& s) { s.forces.push_back({2, 3, tFrigate}); });
     pw.run(2);  // first service: the AI path finder exists
     gal::GalacticSim& sim = *pw.sim;
@@ -3009,7 +3053,10 @@ struct LossSaveResult {
 
 LossSaveResult run_loss_save(bool save_and_load) {
     LossSaveResult res;
-    ParityWorld pw(false, {"LossSave"});
+    // Stage at the shipyard so the starting frigate is still in orbit when the planet is lost.
+    ParityWorld pw(false, {"LossSave"}, [](gal::GalacticSetup& setup) {
+        std::erase_if(setup.forces, [](const auto& force) { return force.planet == 1; });
+    });
     lua::GlobalValueStore gv;
     pw.world->set_global_values(&gv);
     auto num = [&gv](const char* n) { const lua::AiGlobalValue v = gv.get(n); return v.kind == lua::AiGlobalValue::Number ? v.number : -1.0; };

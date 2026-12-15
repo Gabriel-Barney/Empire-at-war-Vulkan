@@ -1,6 +1,7 @@
 #include "alamo/galactic/campaign.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 #include "alamo/objects/behaviors.hpp"
@@ -46,6 +47,7 @@ bool GalacticSim::start(const GalacticSetup& setup, std::vector<std::string>* di
     live_fleets_.clear();
     records_.company_survivors.clear();  // mcx4 t22
     records_.paid_costs.clear();         // #191
+    records_.particles.clear();
     records_.pathfinders.clear();        // #515
     fleet_by_slot_.clear();
     planet_by_slot_.clear();
@@ -201,6 +203,25 @@ bool GalacticSim::start(const GalacticSetup& setup, std::vector<std::string>* di
 
 // ---- frame --------------------------------------------------------------------------------------------------
 
+void GalacticSim::attach_particle(ObjectHandle parent, int32_t lifetime) {
+    if (!store_->alive(parent)) return;
+    // A planet's owner lives on the planet row, not its backing object. Capture it at attachment.
+    const PlanetIndex planet = planet_of(parent);
+    const int32_t owner = planet == kInvalidPlanet ? store_->owner(parent) : planets_[planet].owner;
+    if (!valid_player(owner)) return;
+    if (lifetime <= 0) lifetime = 30;  // Same default as the galactic render host.
+    constexpr int32_t last = std::numeric_limits<int32_t>::max();
+    const int32_t expires = frame_ > last - lifetime ? last : frame_ + lifetime;
+    if (expires > frame_) records_.particles.push_back({store_->id(parent), owner, expires});
+}
+
+int32_t GalacticSim::attached_particle_count(int32_t player) const {
+    int32_t count = 0;
+    for (const auto& p : records_.particles)
+        if (p.owner == player && store_->alive(store_->find(p.parent))) ++count;
+    return count;
+}
+
 void GalacticSim::update() {
     sync_starbases();  // no planet keeps a starbase level without its starbase object
     reveal_prestep();  // GRC 1.3: first in the galactic frame, also while paused (step 2 tests the pause)
@@ -276,6 +297,9 @@ void GalacticSim::update() {
     if (frame_ % 30 == 0) victory_tests({VictoryCondition::KillEnemyLeader});
     // 5. T12: the mode frame advances.
     ++frame_;
+    std::erase_if(records_.particles, [this](const auto& p) {
+        return p.expires <= frame_ || !store_->alive(store_->find(p.parent));
+    });
 }
 
 // ---- commands -----------------------------------------------------------------------------------------------

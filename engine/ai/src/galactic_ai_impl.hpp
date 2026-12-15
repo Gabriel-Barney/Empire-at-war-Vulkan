@@ -588,6 +588,7 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     void claim_units(int32_t player);
     void service_statuses(int32_t player);
     bool step_status(StatusRec& s);
+    bool builds_pending(const TaskForceRec& tf) const;
     int32_t new_status(int32_t plan, int32_t tf, StatusKind kind);
     int32_t plan_of_tf(int32_t tf) const {
         const auto it = tfs.find(tf);

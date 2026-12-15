@@ -148,7 +148,9 @@ double GalacticAiWorld::Impl::target_distance(int32_t target, const lua::AiArg& 
 
 int32_t GalacticAiWorld::Impl::free_store_count(int32_t script, int which) {
     const int32_t p = script - kFreeStoreScriptBase;
-    int32_t n = 0;
+    // Retail admits attachments on creation (0x2b3670). Get_Object_Count(true) counts every non-transport
+    // entry (0x4d4690), even particles that are never candidates for a move or a task force.
+    int32_t n = which == 0 ? 0 : sim.attached_particle_count(p);
     for (const ObjectHandle u : free_units(p)) {
         const gal::TypeInfo* t = type_info(store.type(u));
         const bool space = t && space_kind(t->kind);
