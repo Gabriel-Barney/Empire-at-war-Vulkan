@@ -226,6 +226,21 @@ void ConflictManager::auto_finish(const ConflictInfo& head, const ReportLoss& re
             if (sim_->store().exists(ar_objects_[i]))
                 on_survival_roll(ar_in_.combatants[i].owner, static_cast<uint32_t>(sim_->store().type(ar_objects_[i])), r.survives[i] != 0);
     pay_auto_resolve_bounty(head, e);  // a2m r2, before the objects are removed
+    // #558, #1617 (0x60a140): losing a planet's base clears its structures without the
+    // death handler. In space the orbital combatants have already rolled. Only charge
+    // losses still present in the list, and leave the ground garrison alone.
+    const auto clear_structures = [&](int32_t owner) {
+        const auto& store = sim_->store();
+        const auto structures = sim_->planets()[planet].structures;  // destruction erases from the live list
+        for (ObjectHandle h : structures) {
+            if (!store.alive(h)) continue;
+            // 0x4bb4a0 drains the entire orbital list, even if an entry changed hands.
+            if (space ? !is_orbital_structure_type(sim_->rules().types[store.type(h)]) : store.owner(h) != owner) continue;
+            record_loss(store.owner(h), h);
+            if (ar_in_.from_tactical) sim_->destroy_object(h);
+            else sim_->destroy_object_auto_resolve(h);
+        }
+    };
     // Destroyed combatants, starbase level.
     for (size_t i = 0; i < ar_objects_.size(); ++i) {
         const ObjectHandle h = ar_objects_[i];
@@ -235,22 +250,14 @@ void ConflictManager::auto_finish(const ConflictInfo& head, const ReportLoss& re
             // (not the death handler: no bounty, no hero respawn), removed as the battle's other losses are (battle_loss).
             // [port] each counts as a defender loss in the log, as the retail result screen lists them
             // (tools/parity/autoresolve_refs.json; tier 1).
-            if (!r.survives[i]) {
-                std::vector<ObjectHandle> cut;
-                for (ObjectHandle s : sim_->planets()[planet].structures)
-                    if (sim_->store().alive(s) && sim_->store().owner(s) == ar_in_.combatants[i].owner) cut.push_back(s);
-                for (ObjectHandle s : cut) {
-                    record_loss(head.defender, s);
-                    if (ar_in_.from_tactical) sim_->destroy_object(s);
-                    else sim_->destroy_object_auto_resolve(s);
-                }
-            }
+            if (!r.survives[i]) clear_structures(ar_in_.combatants[i].owner);
             continue;
         }
         if (!r.survives[i]) {
             record_loss(ar_in_.combatants[i].owner, h);
             if (is_starbase) {
                 sim_->replace_starbase(planet, kNoIndex);
+                if (ar_in_.combatants[i].owner == r.loser) clear_structures(r.loser);
             } else {
                 // mcx4 t05 (MCX4_RE_ANSWERS_TACTICAL §13): an auto-resolve kill runs Die 0x39bdb0 in galactic mode, whose
                 // step 6 schedules the hero's respawn (0x48eb10, default time, the hero's planet). Q4: the tactical

@@ -401,7 +401,7 @@ AutoResolveResult auto_resolve(const AutoResolveInput& in, const ContrastTable& 
             list.erase(list.begin() + static_cast<std::ptrdiff_t>(pick));
             const ArCombatant& c = in.combatants[ci];
             bool survive = false;
-            // #193 (0x60a140 [H]): the spawned units are charged first, whether the combatant survives or not.
+            // #193 (0x60a140 [H]): when testing affordability, charge spawned units first.
             const auto charge_spawned = [&b, &c] {
                 for (const ArPiece& p : c.spawned) b = std::max(0.0, b - static_cast<double>(p.power));
             };
@@ -409,6 +409,10 @@ AutoResolveResult auto_resolve(const AutoResolveInput& in, const ContrastTable& 
                 survive = !loser;
             } else if (loser && c.super) {
                 survive = !killer[w];
+            } else if (loser && !c.starbase.empty()) {
+                // #1617, 0x60a140: the losing planet clears its base without charging the
+                // retreat budget. Only the winner can downgrade to an affordable level.
+                r.starbase_type[ci] = 0xFFFFFFFFu;
             } else if (!c.starbase.empty()) {
                 charge_spawned();
                 r.starbase_type[ci] = 0xFFFFFFFFu;
