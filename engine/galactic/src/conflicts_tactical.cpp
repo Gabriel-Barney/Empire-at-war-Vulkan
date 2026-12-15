@@ -8,6 +8,8 @@
 
 #include "alamo/galactic/bounty.hpp"
 #include "alamo/core/ascii.hpp"
+#include "alamo/core/crc_table_order.hpp"
+#include "alamo/core/hash.hpp"
 
 namespace alamo::galactic {
 
@@ -57,6 +59,22 @@ void ConflictManager::split_space_forces(int32_t player, const std::vector<Objec
         }
         g->idx.push_back(i);
         g->left = g->idx.size();
+    }
+    // The type table walk determines which groups get the last cap slots.
+    // #1778: at Kuat a carrier precedes the Imperial I even though it appears later in orbit.
+    const auto& types = sim_->rules().types;
+    std::vector<uint32_t> keys;
+    for (const Group& g : groups) {
+        if (g.type >= types.size() || types[g.type].name.empty()) break;
+        keys.push_back(name_crc(types[g.type].name));
+    }
+    const auto order = crc_table_order(keys);
+    // Retain input order if missing names or CRC collisions would drop a distinct type.
+    if (order.size() == groups.size()) {
+        std::vector<Group> ordered;
+        ordered.reserve(groups.size());
+        for (uint32_t i : order) ordered.push_back(std::move(groups[i]));
+        groups.swap(ordered);
     }
     auto take = [&start](Group& g) {
         --g.left;

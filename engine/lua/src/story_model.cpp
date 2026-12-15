@@ -11,6 +11,7 @@
 
 #include "alamo/data/values.hpp"
 #include "alamo/core/ascii.hpp"
+#include "alamo/core/crc_table_order.hpp"
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/hash.hpp"
 #include "alamo/data/xml.hpp"
@@ -23,7 +24,6 @@ namespace alamo::lua {
 namespace {
 
 constexpr uint32_t kNone = 0xFFFFFFFFu;
-constexpr size_t kNpos = static_cast<size_t>(-1);
 // limit: guard [port] cascade / TRIGGER_EVENT recursion depth
 constexpr uint32_t kMaxFireDepth = 256;  // cascade / TRIGGER_EVENT recursion guard [port]
 // limit: retail STORY §4.5 (0x140b3073c, RESET_BRANCH depth 3)
@@ -272,67 +272,6 @@ bool is_string_family(std::string_view t) {
                   "STORY_GALACTIC_SABOTAGE", "STORY_OPEN_CORRUPTION"});
 }
 
-// ---- the original's CRC-keyed hash table order (Â§4.2) ----
-// Bucket of a key: Park-Miller of (crc ^ 0xDEADBEEF) & 0x7FFFFFFF ([M] multiplier 16807, the
-// "minimal standard"), ANDed with the bucket mask.
-uint32_t table_hash(uint32_t crc) {
-    const uint64_t x = (crc ^ 0xDEADBEEFu) & 0x7FFFFFFFu;
-    return static_cast<uint32_t>((x * 16807u) % 0x7FFFFFFFu);
-}
-
-// Item indices in the list order of a table built by inserting keys[i] in index order: 8 buckets,
-// max load 1.0, growth to round_pow2(max(8, n, buckets x8 below 512 / x2 above)) BEFORE the insert that
-// exceeds the load, rehash = stable regroup by bucket (MSVC _Forced_rehash), insert into an empty bucket
-// = append, into a non-empty bucket = ascending key order inside the bucket. Equal keys: first wins.
-std::vector<uint32_t> table_order(const std::vector<uint32_t>& keys, std::vector<bool>* inserted) {
-    struct Node {
-        uint32_t key, item;
-    };
-    std::vector<Node> list;
-    size_t buckets = 8;
-    auto bucket_of = [&buckets](uint32_t key) { return static_cast<size_t>(table_hash(key)) & (buckets - 1); };
-    if (inserted) inserted->assign(keys.size(), false);
-    for (uint32_t i = 0; i < keys.size(); ++i) {
-        bool dup = false;
-        for (const Node& n : list) dup = dup || n.key == keys[i];
-        if (dup) continue;
-        if (list.size() + 1 > buckets) {
-            size_t nb = list.size() + 1 > 8 ? list.size() + 1 : 8;
-            const size_t grown = buckets < 512 ? buckets * 8 : buckets * 2;
-            if (grown > nb) nb = grown;
-            size_t pow2 = 8;
-            while (pow2 < nb) pow2 *= 2;
-            buckets = pow2;
-            std::vector<Node> regrouped;
-            for (const Node& n : list) {
-                const size_t b = bucket_of(n.key);
-                size_t last = kNpos;
-                for (size_t k = 0; k < regrouped.size(); ++k)
-                    if (bucket_of(regrouped[k].key) == b) last = k;
-                if (last == kNpos) regrouped.push_back(n);
-                else regrouped.insert(regrouped.begin() + static_cast<std::ptrdiff_t>(last + 1), n);
-            }
-            list.swap(regrouped);
-        }
-        const size_t b = bucket_of(keys[i]);
-        size_t first = kNpos, end = kNpos, pos = kNpos;
-        for (size_t k = 0; k < list.size(); ++k)
-            if (bucket_of(list[k].key) == b) {
-                if (first == kNpos) first = k;
-                end = k + 1;
-                if (pos == kNpos && list[k].key > keys[i]) pos = k;
-            }
-        const Node node{keys[i], i};
-        if (first == kNpos) list.push_back(node);
-        else list.insert(list.begin() + static_cast<std::ptrdiff_t>(pos != kNpos ? pos : end), node);
-        if (inserted) (*inserted)[i] = true;
-    }
-    std::vector<uint32_t> out;
-    out.reserve(list.size());
-    for (const Node& n : list) out.push_back(n.item);
-    return out;
-}
-
 }  // namespace
 
 // ------------------------------------------------------------------------------------------ loading
@@ -420,7 +359,7 @@ uint32_t StoryModel::add_plot(std::string_view plot_name, std::string_view xml, 
         const std::string k = ascii_upper(d.name);
         keys.push_back(crc32(k.data(), k.size()));
     }
-    plot.walk = table_order(keys, nullptr);
+    plot.walk = crc_table_order(keys);
     std::vector<uint32_t> walk_in_table;
     for (const uint32_t e : plot.walk)
         if (plot.events[e].in_table) walk_in_table.push_back(e);
@@ -463,12 +402,12 @@ void StoryModel::build_plot_order() {
     std::vector<uint32_t> keys;
     keys.reserve(plots_.size());
     for (const StoryPlot& p : plots_) keys.push_back(crc32(p.name.data(), p.name.size()));  // name as written
-    const std::vector<uint32_t> order = table_order(keys, nullptr);
+    const std::vector<uint32_t> order = crc_table_order(keys);
     table_replaced_.resize(plots_.size(), 0);
     for (uint32_t p = 0; p < plots_.size(); ++p) plots_[p].in_table = table_replaced_[p] == 0;
     plot_walk_.clear();
     for (const uint32_t first : order) {
-        uint32_t latest = first;  // the last plot of that key (table_order keeps the first one's place)
+        uint32_t latest = first;  // the last plot of that key (crc_table_order keeps the first one's place)
         for (uint32_t p = first + 1; p < plots_.size(); ++p)
             if (keys[p] == keys[first]) {
                 plots_[latest].in_table = false;
@@ -1331,7 +1270,7 @@ void StoryTable::assign(std::vector<StoryModel*> models) {
         }
     }
     std::vector<uint8_t> replaced(keys.size(), 0);
-    for (const uint32_t first : table_order(keys, nullptr)) {
+    for (const uint32_t first : crc_table_order(keys)) {
         uint32_t latest = first;
         for (uint32_t i = first + 1; i < keys.size(); ++i)
             if (keys[i] == keys[first]) {
