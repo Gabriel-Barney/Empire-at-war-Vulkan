@@ -25,6 +25,9 @@ public:  // #817 BattleAi host interface
     // the distance a ship starts behind its spot (10803.76).
     static float hyperspace_in_speed(int32_t timer);
     static float hyperspace_in_distance();
+    bool cancel_hyperspace(TacticalMode& mode, objects::ObjectId id);
+    bool cinematic_arrival(objects::ObjectId id) const;
+    bool cinematic_hyperspace_in(TacticalMode& mode, objects::ObjectId id, int32_t delay);
     // #1171 (0x626c80 / 0x6269f0 [H]): `id` is hidden by its hyperspace arrival (the model hide switch 0x264c80, as Lua
     // Hide): before frame 25, held, a reinforcing ship before 35, any other while 7000 or more from its spot.
     bool arrival_hidden(objects::ObjectId id) const;

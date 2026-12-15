@@ -523,6 +523,7 @@ bool movement_locked(Call& c, ObjectId id) {
     if (!b) return false;
     const ScriptHooks* hk = b->script_hooks;
     const objects::ObjectStore* st = store(c);
+    if (hk && hk->cinematic_arrival && hk->cinematic_arrival(st->find(id))) return true;
     // the clash's movement lock (HERO_CLASH §3.2); review: while its share is held (a TEAM Unlock releases it).
     if (hk && (hk->hero_clash_locked || hk->in_hero_clash)) {
         const ObjectHandle h = st->find(id);

@@ -377,10 +377,13 @@ int m_hyperspace_away(Call& c) {
     return issue_and_block(c, lua_order(LuaOrder::HyperspaceAway, c.self->id, objects::kNoObjectId, {}, arg));
 }
 
-// Cancel_Hyperspace() (wave 2a): a Lua order on the direct path [inferred: no argument, returns nothing]; the
-// host's locomotor / reinforcement code stops a running hyperspace jump (none modelled yet).
+// 0x574b90: the next Get_Position in this script must already see the restored destination.
 int m_cancel_hyperspace(Call& c) {
-    issue(c, self_object(c), lua_order(LuaOrder::CancelHyperspace, c.self->id, objects::kNoObjectId, {}, 0));
+    if (auto* b = bridge(c); b && b->script_hooks && b->script_hooks->cancel_hyperspace) {
+        if (b->script_hooks->cancel_hyperspace(self_object(c)) && b->find_state(c.self->id))
+            b->state(c.self->id).hidden = false;
+    } else
+        issue(c, self_object(c), lua_order(LuaOrder::CancelHyperspace, c.self->id, objects::kNoObjectId, {}, 0));
     return 0;
 }
 

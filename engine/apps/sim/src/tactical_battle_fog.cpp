@@ -253,7 +253,7 @@ void TacticalBattle::fog_service_sources(const objects::ObjectStore& store) {
     const bool reveal = fog_state_.reveal_beh != objects::kNoBehavior;
     std::vector<objects::ObjectId> suspended;  // #1171: arriving ships whose REVEAL is suspended (sorted)
     for (const ArrivalRec& r : deployment_.arrivals)
-        if (r.container == 0xFFFFFFFFu && r.timer >= 1 && r.timer < 120) suspended.push_back(r.id);  // arrival_reveal_suspended
+        if (r.reveal_suspended) suspended.push_back(r.id);
     std::sort(suspended.begin(), suspended.end());
     if (fog_state_.mode && reveal)  // exactly the units fog_object_of runs for (live, REVEAL): the same entries it would fill
         for (const Unit& u : units_)

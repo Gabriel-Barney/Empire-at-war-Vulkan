@@ -162,6 +162,72 @@ void TacticalBattle::bt_fleet_arrival(TacticalMode& mode, SimRng& rng, const std
     });
 }
 
+namespace {
+auto find_unit_arrival(std::vector<ReinforcementArrival>& arrivals, objects::ObjectId id) {
+    return std::find_if(arrivals.begin(), arrivals.end(), [id](const ReinforcementArrival& r) {
+        return r.id == id && r.container == 0xFFFFFFFFu;
+    });
+}
+
+void release_arrival_shield(tc::CombatSystem* combat, const ReinforcementArrival& r) {
+    if (r.hide35 && r.timer < 35 && combat && combat->has_unit(r.id))
+        combat->set_flag(r.id, tc::kUnitInvulnerable, false);
+}
+}  // namespace
+
+// 0x574b90: restore the destination synchronously and queue the reinforcement signal.
+// Before the first fleet service the ship is still at the placed destination.
+bool TacticalBattle::cancel_hyperspace(TacticalMode& mode, objects::ObjectId id) {
+    if (finished_ || !space_ || l1_.jumps.departing(id)) return false;
+    auto& arrivals = deployment_.arrivals;
+    const auto it = find_unit_arrival(arrivals, id);
+    if (it == arrivals.end()) return false;
+    const Unit* u = unit_by_id(id);
+    const auto& st = mode.primary();
+    if (!u || !u->alive || u->retreated || !st.alive(u->h)) return false;
+    const ArrivalRec r = *it;
+    arrivals.erase(it);
+    if (r.started) (void)teleport(mode, id, r.target, st.facing(u->h));
+    release_arrival_shield(combat_.get(), r);
+    if (r.reinforce >= 0 && std::none_of(arrivals.begin(), arrivals.end(), [&](const ArrivalRec& other) {
+            return other.reinforce == r.reinforce;
+        }))
+        deployment_.cancelled_reinforcements.push_back(static_cast<uint32_t>(r.reinforce));
+    return true;
+}
+
+bool TacticalBattle::cinematic_arrival(objects::ObjectId id) const {
+    return std::any_of(deployment_.arrivals.begin(), deployment_.arrivals.end(),
+                       [id](const ArrivalRec& r) { return r.id == id && r.cinematic; });
+}
+
+// State 0x2c starts at the current transform. TR Multilayer explicitly cancels and teleports first.
+bool TacticalBattle::cinematic_hyperspace_in(TacticalMode& mode, objects::ObjectId id, int32_t delay) {
+    if (finished_ || !space_ || l1_.jumps.departing(id)) return false;
+    const Unit* u = unit_by_id(id);
+    if (!u || !u->alive || u->retreated || !u->movable || !mode.primary().alive(u->h) ||
+        !catalog_->types().get(u->type, objects::tags::Hyperspace)) return false;
+    const std::string_view loco = mv_locomotor_token(u->type);
+    const bool ship = ascii_iequals(loco, "SIMPLE_SPACE_LOCOMOTOR");
+    if (!ship && !ascii_iequals(loco, "FIGHTER_LOCOMOTOR")) return false;
+    if (movement_) (void)movement_->stop_and_leave(id);
+    auto& arrivals = deployment_.arrivals;
+    auto it = find_unit_arrival(arrivals, id);
+    if (it == arrivals.end()) {
+        it = arrivals.emplace(arrivals.end());
+        it->id = id;
+        it->composes = ship && u->container == 0xFFFFFFFFu;
+    }
+    // An entry requested without a prior cancel reuses its waiter, but drops the ordinary hide and shield.
+    release_arrival_shield(combat_.get(), *it);
+    it->hide35 = false;
+    it->reveal_suspended = false;
+    it->cinematic = true;
+    it->timer = 25 - std::max(0, delay);
+    it->start([&] { arrival_start(mode, *it); });
+    return true;
+}
+
 bool TacticalBattle::arrival_locked(objects::ObjectId key) const {
     for (const ArrivalRec& r : deployment_.arrivals)
         if (r.id == key && (r.container != 0xFFFFFFFFu || r.composes)) return true;
@@ -175,6 +241,9 @@ bool TacticalBattle::arrival_locked(objects::ObjectId key) const {
 // composition at this tick's step 10; [port] an order the unit took meanwhile keeps running); a squadron container once
 // none of its members' records is left (finished or gone): the same for its live members (one composition).
 void TacticalBattle::arrival_service(TacticalMode& mode, SimRng& rng) {
+    // Unit scripts may cancel before the tick clears last frame's events. Deliver once, after the clear.
+    for (uint32_t participant : deployment_.cancelled_reinforcements) space_reinforce_arrived(participant);
+    deployment_.cancelled_reinforcements.clear();
     if (deployment_.arrivals.empty()) return;
     const objects::ObjectStore& st = mode.primary();
     const bool held = arrival_held();
@@ -213,8 +282,9 @@ void TacticalBattle::arrival_service(TacticalMode& mode, SimRng& rng) {
         // hyperspace and clears its arrival INVULNERABLE flag (effect 0x4b).
         if (r.timer == 35 && r.hide35 && combat_ && combat_->has_unit(u->id))
             combat_->set_flag(u->id, tc::kUnitInvulnerable, false);
-        // aud1 t05 / #1547 (docs/re/HYPERSPACE_IN.md [H]): arrival sound at timer 35 for SimpleSpace, 45 for fighters.
-        const int32_t sfx_frame = !r.hide35 && ascii_iequals(mv_locomotor_token(u->type), "FIGHTER_LOCOMOTOR") ? 45 : 35;
+        // 0x6269f0: cinematics and fighters sound at 45. Ordinary SimpleSpace uses 35.
+        const bool late_sound = r.cinematic || ascii_iequals(mv_locomotor_token(u->type), "FIGHTER_LOCOMOTOR");
+        const int32_t sfx_frame = late_sound ? 45 : 35;
         if (r.timer == sfx_frame)
             records_.hyperspace_sfx_.push_back({HyperspaceSfx::Kind::Arrive, u->id, u->type, st.owner(u->h), st.position(u->h)});
         // #1171: position += dir x speed[timer] (0x14049d400; 0 below 25).
@@ -254,8 +324,7 @@ void TacticalBattle::arrival_service(TacticalMode& mode, SimRng& rng) {
 // hyperspace arrival from state 4 with the timer at 0 (no draw, unlike the start fleet's vf82(0)); the ship leaves its
 // coordinator (movement-locked) until the finish at the 150th update gives it a new one holding its position, and the
 // finish raises signal 0x19 for the AI's reinforce block (a squadron: from its container after the last fighter).
-// [port] The arrival's hidden / INVULNERABLE window (to timer 35) is not modelled; the 0x19 record names every unit of
-// the participant once none of its arrivals is left (LandingUnload with no landing object).
+// The 0x19 record names every unit of the participant once none of its arrivals is left (LandingUnload with no landing object).
 void TacticalBattle::space_reinforce_arrivals(TacticalMode& mode, size_t first, uint32_t participant) {
     bool any = false;
     std::vector<uint32_t> seen_containers;
@@ -347,7 +416,7 @@ bool TacticalBattle::arrival_hidden(objects::ObjectId id) const {
     if (!space_) return false;
     for (const ArrivalRec& r : deployment_.arrivals) {
         if (r.container != 0xFFFFFFFFu || r.id != id) continue;
-        if (!r.started || r.timer < 25 || arrival_held()) return true;
+        if (!r.started || r.timer < 25 || (!r.cinematic && arrival_held())) return true;
         if (r.hide35) return r.timer < 35;
         if (!l1_.battle_mode()) return false;
         const objects::ObjectStore& st = l1_.battle_mode()->primary();
@@ -362,7 +431,7 @@ bool TacticalBattle::arrival_hidden(objects::ObjectId id) const {
 
 bool TacticalBattle::arrival_reveal_suspended(objects::ObjectId id) const {
     for (const ArrivalRec& r : deployment_.arrivals)
-        if (r.container == 0xFFFFFFFFu && r.id == id) return r.timer >= 1 && r.timer < 120;
+        if (r.id == id) return r.reveal_suspended;
     return false;
 }
 

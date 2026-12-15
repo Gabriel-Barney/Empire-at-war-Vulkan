@@ -138,6 +138,8 @@ void TacticalBattle::script_opportunity_fire(objects::ObjectId id, bool on) {
 }
 
 bool TacticalBattle::movement_locked(objects::ObjectId id) const {
+    // #1778: the cinematic flight owns the locomotor, even while its start is delayed.
+    if (cinematic_arrival(id)) return true;
     if (abilities_ && abilities_->immobilize_count(id) > 0) return true;
     // s78n t06 (HERO_CLASH §3.2): a hero in a clash has its movement orders locked (0x3a8e50(h, 1) with +0x3b4).
     if (hero_clash_locked(id)) return true;

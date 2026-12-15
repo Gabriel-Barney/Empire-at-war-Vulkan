@@ -26,6 +26,7 @@ struct BattleDeployment {
     uint32_t placed[kMaxSides] = {};
     std::function<bool()> arrival_hold;  // story t12
     std::vector<ArrivalRec> arrivals;  // saved (battle state version 11)
+    std::vector<uint32_t> cancelled_reinforcements;  // participant signals pending the next arrival service
 
     bool held(bool space) const { return space && arrival_hold && arrival_hold(); }
 };
