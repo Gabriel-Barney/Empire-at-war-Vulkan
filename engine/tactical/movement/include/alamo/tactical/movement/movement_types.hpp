@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <map>
 #include <vector>
 
 #include "alamo/tactical/movement/common.hpp"
@@ -110,10 +111,12 @@ struct MoveOrder {
     // plain move). mov2 t06 (MOVEMENT §4.2 step 2 [H]): the composition pass still zone-validates the destination per
     // seed (0x50f480, unless kMoveFlagSkipValidation); a failure ends the pass, the validated point is not used.
     bool skip_destination_check = false;
-    // #1407 (0x417520 type 2 -> 0x59caa0, start radius 0 [H]): a space attack approach. The destination is the target's
-    // point and the free-spot search starts on it (find_space_destination start_radius 0), so the ship closes to the
-    // nearest free spot next to the target. Land ignores it.
+    // #1407: start the free-spot search at radius zero (0x59caa0).
     bool search_from_goal = false;
+    // #1776: a space task force reserves its firing positions in one pass.
+    // Hidden and locked members may drop out before formation layout.
+    std::map<ObjectId, V2> attack_points;
+    std::vector<ObjectId> retained_goals;  // reserve unchanged endpoints during a partial re-plan
     // s78n t25.2 (MOVEMENT §4.3.2): the land attack block. With attack.target >= 0 (land) the order is an object goal:
     // no destination check and no single-member shortcut (as skip_destination_check), the attack slots 0x438c10 at a new
     // order and the attack plan (item 6 stop, slot leg, fire trim) per formation. Space ignores it.

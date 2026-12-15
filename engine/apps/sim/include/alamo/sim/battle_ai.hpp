@@ -167,7 +167,7 @@ public:
     commands::RejectReason script_attack_move(uint8_t player, const commands::EventData& ev);
     size_t lane_pending() const { return lane_batch_.size(); }
     // #633: Lua Prevent_AI_Usage on object `id` (CampaignBattles' object-script hook). Lane off: TacticalAiWorld's answer
-    // at once. Lane on: the owner's answer published at collect (no AI player / not initialised / done), and on done
+    // at once. Lane on: the owner's answer published at collect (no AI player / no free store / done), and on done
     // queued for the next AI slot like the other pushes; a delivered push answering otherwise counts in lane_mismatches().
     lua::PreventAiResult prevent_ai_usage(objects::ObjectId id, int32_t owner, bool on);
     // #634: Lua Release_Credits_For_Tactical of the AI VMs (lua::TacticalGalacticContext::release_credits): `live` itself

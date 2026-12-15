@@ -334,34 +334,88 @@ void TacticalBattle::space_attack_service(TacticalMode& mode, SimRng& rng) {
     const auto& st = mode.primary();
     for (const Unit& u : units_) {
         if (!u.movable || !u.alive || u.retreated || static_cast<uint32_t>(u.id) % period != frame_ % period) continue;
-        if (!st.alive(u.h) || !combat_->has_unit(u.id) || (combat_->flags(u.id) & tc::kUnitRetreating) || l1_.departing(u.id)) continue;
+        if (!st.alive(u.h) || !combat_->has_unit(u.id)) continue;
         const auto target = combat_->attack_goal(u.id);
         if (target == tc::kNoObject || !movement_->has_unit(u.id)) continue;
         const auto player = st.owner(u.h);
         if (player < 0 || static_cast<size_t>(player) >= galaxy_->players().size() ||
             !galaxy_->players()[static_cast<size_t>(player)].human) continue;
-        const auto view = movement_->view(u.id);
-        if (view.locomotor == mv::LocomotorKind::Fighter || movement_locked(u.id)) continue;
-        const Unit* t = unit_by_id(target);
-        if (!t || !t->alive || t->retreated || !st.alive(t->h) || !combat_->is_enemy(player, st.owner(t->h))) continue;
-        bool hidden = false, stealthed = false;
-        attack_target_unseen(st, u, target, hidden, stealthed);
-        if (hidden || stealthed) continue;
-        const auto hit = combat_->space_attack_hit_from(u.id, combat_->can_hit_origin(u.id), target);
-        if (hit != tc::CanHit::OutOfMaxRange && hit != tc::CanHit::InsideMinRange) continue;
-        // A turn in place sets has_goal but leaves the old destination in view.goal.
-        // A target inside minimum range may already have crossed the old endpoint.
-        if (hit == tc::CanHit::OutOfMaxRange && view.has_goal && !movement_->turning_in_place(u.id)) {
-            const tactical::Vec3 end{view.goal.x, view.goal.y, view.z};
-            const auto planned = combat_->space_attack_hit_from(u.id, end, target);
-            if (planned == tc::CanHit::Yes || planned == tc::CanHit::LineBlocked) continue;
-        }
-        move_to_attack_point(mode, u, target, st.position(t->h), combat_->attack_range(u.id), rng);
+        plan_space_attack(mode, std::span{&u.id, 1}, target, rng, SpaceAttackPlan::HumanFollow);
     }
 }
 
-void TacticalBattle::move_to_attack_point(TacticalMode& mode, const Unit& u, objects::ObjectId target, Vec3 tp,
-                                          float reach, SimRng& rng) {
+// #1776: a follow keeps its current path if either end covers the target
+// (0x5d55f0). A fresh order instead cancels stale motion when already in range.
+void TacticalBattle::plan_space_attack(TacticalMode& mode, std::span<const objects::ObjectId> ships, objects::ObjectId block,
+                                       SimRng& rng, SpaceAttackPlan plan) {
+    const auto& st = mode.primary();
+    const bool follow = plan == SpaceAttackPlan::Follow || plan == SpaceAttackPlan::HumanFollow;
+    const bool attack_move = plan == SpaceAttackPlan::AttackMove;
+    mv::MoveOrder order;
+    if (attack_move) {
+        const Vec3 tp = st.position(st.find(block));
+        const auto& bounds = mode.bounds();
+        order.destination = {std::clamp(tp.x, bounds.min.x, bounds.max.x), std::clamp(tp.y, bounds.min.y, bounds.max.y)};
+        order.flags = mv::kMoveFlagAttackMove;
+        order.goal_object = block;
+    }
+    order.search_from_goal = !attack_move;
+    order.skip_destination_check = true;
+    for (const auto id : ships) {
+        const Unit* u = unit_by_id(id);
+        if (!u || !u->movable || !u->alive || u->retreated || !st.alive(u->h) || !movement_->has_unit(id) ||
+            movement_locked(id)) continue;
+        const auto view = movement_->view(id);
+        if (!combat_->has_unit(id) || view.locomotor == mv::LocomotorKind::Fighter) {
+            if (attack_move) order.units.push_back(id);
+            continue;
+        }
+        const auto target = combat_->attack_goal(id);
+        const Unit* t = unit_by_id(target);
+        if (!t || !t->alive || t->retreated || !st.alive(t->h)) continue;
+        // A team attack follows the current member, even after the original pick dies.
+        if (target != block && (t->container >= teams_.containers.size() || teams_.containers[t->container].id != block)) continue;
+        if (follow) {
+            if ((combat_->flags(id) & tc::kUnitRetreating) || l1_.departing(id) ||
+                !combat_->is_enemy(st.owner(u->h), st.owner(t->h))) continue;
+            bool hidden = false, stealthed = false;
+            attack_target_unseen(st, *u, target, hidden, stealthed);
+            if (hidden || stealthed) continue;
+        }
+        const Vec3 tp = st.position(t->h);
+        const float reach = combat_->attack_range(id);
+        if (reach <= 0.0f && plan == SpaceAttackPlan::HumanFollow) continue;
+        const auto coverage = [&](tactical::Vec3 from) {
+            if (reach > 0.0f) return combat_->space_attack_hit_from(id, from, target);
+            // Untyped targeting range: keep the direct order's distance fallback on follow.
+            const float dx = tp.x - from.x, dy = tp.y - from.y;
+            const float radius = std::max(u->range, 100.0f);
+            return dx * dx + dy * dy <= radius * radius ? tc::CanHit::Yes : tc::CanHit::OutOfMaxRange;
+        };
+        const auto hit = !follow && reach > 0.0f ? combat_->can_hit(id, target) : coverage(combat_->can_hit_origin(id));
+        const bool moving = follow && view.has_goal && !movement_->turning_in_place(id);
+        bool covered = hit == tc::CanHit::Yes || hit == tc::CanHit::LineBlocked;
+        // A turn in place leaves the old destination in view.goal. Inside
+        // minimum range a target can already have crossed the endpoint.
+        if (moving && hit == tc::CanHit::OutOfMaxRange) {
+            const auto planned = coverage({view.goal.x, view.goal.y, view.z});
+            covered = planned == tc::CanHit::Yes || planned == tc::CanHit::LineBlocked;
+        }
+        if (covered) {
+            if (moving && ships.size() > 1) order.retained_goals.push_back(id);
+            if (!follow && view.has_goal) movement_->stop(std::span{&id, 1});
+            continue;
+        }
+        if (follow && hit != tc::CanHit::OutOfMaxRange && hit != tc::CanHit::InsideMinRange) continue;
+        const auto point = space_attack_point(mode, *u, target, tp, reach);
+        if (!attack_move && order.units.empty()) order.destination = point;
+        order.units.push_back(id);
+        if (attack_move || ships.size() > 1) order.attack_points.emplace(id, point);
+    }
+    if (!order.units.empty()) movement_->move(order, rng, frame_);
+}
+
+mv::V2 TacticalBattle::space_attack_point(TacticalMode& mode, const Unit& u, objects::ObjectId target, Vec3 tp, float reach) {
     const auto& bb = mode.bounds();
     const Vec3 up = mode.primary().position(u.h);
     const float dx = tp.x - up.x, dy = tp.y - up.y, d = dmath::sqrt(dx * dx + dy * dy);
@@ -372,12 +426,7 @@ void TacticalBattle::move_to_attack_point(TacticalMode& mode, const Unit& u, obj
         tp.x -= d > 0.0f ? dx * (offset / d) : offset;
         if (d > 0.0f) tp.y -= dy * (offset / d);
     }
-    mv::MoveOrder o;
-    o.units = {u.id};
-    o.destination = {std::clamp(tp.x, bb.min.x, bb.max.x), std::clamp(tp.y, bb.min.y, bb.max.y)};
-    o.search_from_goal = true;
-    o.skip_destination_check = true;
-    movement_->move(o, rng, frame_);
+    return {std::clamp(tp.x, bb.min.x, bb.max.x), std::clamp(tp.y, bb.min.y, bb.max.y)};
 }
 
 void TacticalBattle::attack_approach(TacticalMode& mode, const Unit& u, Vec3 tp, SimRng& rng, objects::ObjectId goal,
@@ -399,21 +448,7 @@ void TacticalBattle::attack_approach(TacticalMode& mode, const Unit& u, Vec3 tp,
                          movement_->view(u.id).locomotor == mv::LocomotorKind::Fighter;
     // Fighters keep the interim 70% / 80% rule (their attack runs are FighterFormation's).
     if (!fighter && space_) {
-        // #1612: refresh modifiers before the read-only range test on a direct order.
-        // Team re-picks and ships without a targeting range keep the distance fallback.
-        bool in_range = d <= range;
-        const float reach = replan ? 0.0f : combat_->attack_range(u.id);
-        if (reach > 0.0f) {
-            const auto hit = combat_->can_hit(u.id, target);
-            in_range = hit == tc::CanHit::Yes || hit == tc::CanHit::LineBlocked;
-        }
-        if (in_range) {
-            // #1776: the new attack holds this position (0x5d2060). Drop the previous
-            // movement destination without clearing the combat goal we just assigned.
-            if (!replan && movement_->has_goal_of(u.id)) movement_->stop(std::span{&u.id, 1});
-            return;
-        }
-        move_to_attack_point(mode, u, target, tp, reach, rng);
+        plan_space_attack(mode, std::span{&u.id, 1}, target, rng, SpaceAttackPlan::Order);
     } else if (d > 0.8f * range) {
         const float k = (d - 0.7f * range) / d;
         mv::MoveOrder o;

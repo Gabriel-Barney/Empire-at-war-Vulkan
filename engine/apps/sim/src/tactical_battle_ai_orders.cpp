@@ -31,6 +31,12 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
     // (TACTICAL_COMBAT §2.10), where an Is_Neutral player is relation 2 (not enemy)
     const auto hostile = [&](int32_t owner) { return combat_->is_enemy(static_cast<int32_t>(player), owner); };
     // battle host: unit orders resolve through team_units (a unit, or a TEAM container's live members).
+    // #1776: keep the follow keyed to the object block, including a team
+    // whose chosen member can change before the next AI service.
+    const auto ship_attack = [&](const std::vector<objects::ObjectId>& ships, objects::ObjectId block, Vec3 at) {
+        plan_space_attack(mode, ships, block, rng, SpaceAttackPlan::Order);
+        ai.follow_add(ships, block, at.x, at.y, mv::kThreatOff, FollowKind::SpaceAttack);
+    };
     switch (ev.type()) {
         case T::MoveToPositionFacing: {
             const tactical::Aabb& bb = mode.bounds();
@@ -152,21 +158,7 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
                 const objects::ObjectId block = ct && movement_->fighter_squad(ct->id) ? ct->id : tu->id;
                 const objects::ObjectId fobj = ai_fighter(u->id) ? block : objects::kNoObjectId;
                 if (fobj == objects::kNoObjectId) {
-                    // #1407 / #1529 [port] (Tier 2 behavioral parity): a non-fighter ship out of range closes to the
-                    // free spot next to the target and registers a FollowKind::SpaceAttack follow so defenders pursue
-                    // moving targets instead of stalling at the target's initial position.
-                    if (!movement_locked(u->id)) {
-                        if (d > range) {
-                            mv::MoveOrder o;
-                            o.units = {u->id};
-                            const tactical::Aabb& gb = mode.bounds();
-                            o.destination = {std::clamp(tp.x, gb.min.x, gb.max.x), std::clamp(tp.y, gb.min.y, gb.max.y)};
-                            o.search_from_goal = true;
-                            o.skip_destination_check = true;
-                            movement_->move(o, rng, frame_);
-                        }
-                        ai.follow_add({u->id}, tu->id, tp.x, tp.y, mv::kThreatOff, FollowKind::SpaceAttack);
-                    }
+                    if (!movement_locked(u->id)) ship_attack({u->id}, ct ? ct->id : tu->id, tp);
                 } else if (d > 0.8f * range) {
                     const float k = (d - 0.7f * range) / d;
                     // s78n t20 fix (MOVEMENT 4.3.1 item 2): the approach stands for the attack's object-goal block -
@@ -322,6 +314,9 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
             // object follow below leaves it out), and a unit that can already hit it from where it stands takes no path.
             const TacticalBattle::Unit* atu = tw != cmd::kNoObject && tw <= 0x7FFFFFFFu ? unit_by_id(static_cast<objects::ObjectId>(tw)) : nullptr;
             const bool combat_target = atu && atu->alive && !atu->retreated && combat_->has_unit(atu->id);
+            const bool ship_attack_move = space_ && combat_target && order == lua::LuaOrder::AttackMove &&
+                                          object_block && hostile(st.owner(atu->h)) &&
+                                          std::any_of(group.units.begin(), group.units.end(), [&](auto id) { return !ai_fighter(id); });
             // a non-combat object (nonhostile_block set above) is a no-lock attack block as well
             const bool attack_block = !space_ && order == lua::LuaOrder::AttackMove && !point_goal && tw != cmd::kNoObject &&
                                       (combat_target ? (nonhostile_block || hostile(st.owner(atu->h))) : nonhostile_block);
@@ -348,7 +343,7 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
                 for (const objects::ObjectId id : group.units)
                     if (fobj == objects::kNoObjectId || !ai_fighter(id)) fu.push_back(id);
                 ai.follow_add(fu, static_cast<objects::ObjectId>(tw), tp.x, tp.y, tt,
-                              land_guard ? FollowKind::Guard : FollowKind::Default);
+                              ship_attack_move ? FollowKind::SpaceAttack : land_guard ? FollowKind::Guard : FollowKind::Default);
             }
             if (land_guard) {
                 // s78n t25.4 (MOVEMENT §4.3.2 items 1 / 2 / 6 / 7): a land Guard_Target on an object is one movement order
@@ -370,6 +365,15 @@ cmd::RejectReason TacticalBattle::ai_order(TacticalMode& mode, uint8_t player, c
             // mcx4 (MCX4_T10_RE_ANSWERS §13): a Lua Move_To / Attack_Move is a move order (0x4f6b60): Terminate_Effect_On_Move_Command
             for (const objects::ObjectId mid : group.units)
                 if (abilities_) abilities_->move_ordered(mid, frame_);
+            if (ship_attack_move) {
+                // Fighters keep their object block. Ships reserve their own firing
+                // positions in the same formation, including the initial delays.
+                drop_locked(group.units);
+                if (group.units.empty()) return R::None;
+                plan_space_attack(mode, group.units, fobj, rng, SpaceAttackPlan::AttackMove);
+                fighter_order(group.units, fflags, st.position(atu->h), fobj);
+                return R::None;
+            }
             if (group.units.size() == 1) {  // a single unit: unchanged path
                 if (order != lua::LuaOrder::AttackMove) combat_->clear_order(u->id);
                 if (!movement_locked(u->id)) fighter_order(group.units, fflags, Vec3{x, y, 0.0f}, fobj);
@@ -462,21 +466,6 @@ std::vector<objects::ObjectId> TacticalBattle::team_units(const TacticalMode& mo
         break;
     }
     return out;
-}
-
-bool TacticalBattle::space_attack_chase_needed(const objects::ObjectStore& st, objects::ObjectId unit_id, Vec3 target_pos,
-                                               bool& moving_out) const {
-    moving_out = false;
-    const auto it = std::lower_bound(units_.begin(), units_.end(), unit_id,
-                                     [](const Unit& x, objects::ObjectId v) { return x.id < v; });
-    const Unit* u = it != units_.end() && it->id == unit_id ? &*it : nullptr;
-    if (!u || !u->alive || u->retreated || !u->movable || movement_locked(u->id)) return false;
-    const Vec3 up = st.position(u->h);
-    const float dx = target_pos.x - up.x, dy = target_pos.y - up.y;
-    const float range = std::max(u->range, 100.0f);
-    if (dx * dx + dy * dy <= range * range) return false;
-    moving_out = movement_ && movement_->has_unit(u->id) && movement_->view(u->id).has_goal;
-    return true;
 }
 
 void TacticalBattle::ai_follow_move(TacticalMode& mode, const std::vector<objects::ObjectId>& units, Vec3 tp, float threat, SimRng& rng) {
