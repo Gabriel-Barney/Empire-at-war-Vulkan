@@ -540,6 +540,42 @@ struct World {
     }
 };
 
+// TR Bacta War, Kuat. The campaign supplies the same 23 ships in both games. At 300 cap,
+// retail holds three Imperial IIs and one Imperial I, with all four carriers on the field.
+void test_space_reserve_groups() {
+    World w({{pEmpire, rA, tFrigate}}, false);
+    w.crules.factions[pEmpire].space_unit_cap = 300.0f;
+    const char* names[] = {"Carrack_Cruiser", "Lancer_Frigate", "Kendel_Luminous", "Imperial_II_Star_Destroyer",
+                           "Imperial_I_Star_Destroyer", "Ton_Falk_Escort_Carrier", "Strike_Cruiser"};
+    const int32_t costs[] = {6, 3, 65, 40, 33, 9, 7};
+    const uint32_t orbit[] = {0, 1, 2, 3, 3, 3, 3, 3, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 6, 1, 1, 1, 1};
+    std::vector<objects::ObjectHandle> units;
+    for (uint32_t type : orbit) {
+        w.rules.types[type].name = names[type];
+        w.crules.types[type] = {};
+        w.crules.types[type].population = costs[type];
+        objects::SpawnParams sp;
+        sp.owner = pEmpire;
+        sp.type = type;
+        units.push_back(w.store.create(sp));
+    }
+    BattleForces f;
+    w.cm->split_space_forces(pEmpire, units, f);
+    const std::vector<objects::ObjectHandle> held = {units[3], units[4], units[5], units[8]};
+    CHECK(f.reserve == held);
+    std::vector<objects::ObjectHandle> deployed;
+    for (auto h : units)
+        if (std::find(held.begin(), held.end(), h) == held.end()) deployed.push_back(h);
+    CHECK(f.start == deployed);
+
+    // A repeated name must not lose the units belonging to a different type index.
+    w.rules.types[4].name = w.rules.types[3].name;
+    w.cm->split_space_forces(pEmpire, units, f);
+    for (auto h : units) {
+        CHECK(std::count(f.start.begin(), f.start.end(), h) + std::count(f.reserve.begin(), f.reserve.end(), h) == 1);
+    }
+}
+
 void test_force_split() {
     World w({{pEmpire, rA, tFrigate}}, false);
     ConflictRules& c = w.crules;
@@ -2107,6 +2143,7 @@ int main() {
     test_auto_resolve_one_shot();  // #193
     std::printf("force split\n");
     test_force_split();
+    test_space_reserve_groups();
     std::printf("ai auto-resolve\n");
     test_ai_auto_resolve();
     std::printf("human fight\n");

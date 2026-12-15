@@ -34,7 +34,9 @@ engine/apps/headless/save_run.cpp
 engine/apps/headless/port_trace.cpp
 engine/apps/headless/tactical_trace.cpp
 
-# Deterministic math, random streams and the per-tick CRC.
+# Deterministic math, random streams, CRC table traversal and the per-tick CRC.
+engine/core/include/alamo/core/crc_table_order.hpp
+engine/core/src/hash.cpp
 engine/core/include/alamo/core/dmath.hpp
 engine/core/include/alamo/core/frames.hpp
 engine/core/include/alamo/core/sim_*.hpp
