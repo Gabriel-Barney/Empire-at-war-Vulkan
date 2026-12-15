@@ -34,8 +34,15 @@ uint32_t transition_frames(float seconds) {
 
 // ---- reveal --------------------------------------------------------------------------------------------------------
 
+// SET_PLANET_RESTRICTED writes the same inaccessible byte (+0x2e0) that
+// Is_Planet_Revealed checks before auto-reveal. Keep the saved story gate separate.
+bool GalacticSim::is_planet_hidden(PlanetIndex planet) const {
+    return !valid_planet(planet) || !planets_[planet].is_planet || planets_[planet].hidden ||
+           story_.gates.has(planet, StoryGates::kRestricted);
+}
+
 bool GalacticSim::is_planet_revealed(PlanetIndex planet) const {
-    if (!valid_planet(planet) || !planets_[planet].is_planet || planets_[planet].hidden) return false;
+    if (is_planet_hidden(planet)) return false;
     if (reveal_.auto_reveal) return true;
     return planets_[planet].revealed;
 }

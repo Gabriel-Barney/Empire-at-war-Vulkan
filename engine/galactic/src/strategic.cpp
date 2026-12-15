@@ -467,7 +467,7 @@ static bool can_see_planet_owner_impl(const GalacticSim& sim, int32_t player, Pl
     const bool sb_stealth = pt && pt->starbase_stealth, gb_stealth = pt && pt->groundbase_stealth;
     // #1609 [inferred]: a revealed planet on an open campaign map displays ownership
     // even for a local faction with an empty baseline. Keep this out of path and AI masks.
-    if (player == sim.local_player() && sim.planet_auto_reveal() && p.revealed && !p.hidden)
+    if (player == sim.local_player() && sim.planet_auto_reveal() && p.revealed && !sim.is_planet_hidden(planet))
         vis_mask |= kVisPlanetOwnership;
     if (!gb_stealth) {
         if (!sb_stealth && (vis_mask & kVisPlanetOwnership) != 0) return true;

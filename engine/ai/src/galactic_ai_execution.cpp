@@ -450,7 +450,7 @@ bool GalacticAiWorld::Impl::step_status(StatusRec& s) {
                     for (const uint32_t f : tf_fleets(tf)) {
                         if (sim.fleets()[f].moving || !movable_fleet(f) || std::find(busy.begin(), busy.end(), f) != busy.end()) continue;
                         if (std::find(pickup.begin(), pickup.end(), sim.fleets()[f].planet) != pickup.end()) continue;
-                        if (move_to_stage(tf.player, f, p)) busy.push_back(f);
+                        if (move_to_stage(tf.player, f, p, true)) busy.push_back(f);
                         break;
                     }
                 }

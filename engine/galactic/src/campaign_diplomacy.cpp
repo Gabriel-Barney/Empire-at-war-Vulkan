@@ -186,7 +186,7 @@ PlayerView GalacticSim::player_view(int32_t player, bool for_path) const {
         v.unowned_or_neutral.set(i, !valid_player(p.owner) || faction_of(p.owner).is_neutral);
         if (v.has_ai_system) v.ai_perceived_non_neutral.set(i, valid_player(p.owner) && !faction_of(p.owner).is_neutral);
         v.held_by_ally.set(i, allied(player, p.owner) && p.control > 0.0f);  // 0x4ad9f0: relation 0 (self / ally)
-        v.hidden.set(i, p.hidden);
+        v.hidden.set(i, is_planet_hidden(static_cast<PlanetIndex>(i)));
     }
     // GRC 2: the LOCAL player's visibility mask (+0x1a8, the original reads the local mask whatever the mover: quirk kept)
     // bits 0x1 Planet_Ownership and 0x10 Fleet_Presence. No local player: left empty (= all visible).

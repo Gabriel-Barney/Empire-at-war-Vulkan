@@ -622,12 +622,18 @@ void test_fleets() {
         CHECK(base == 8.0f + 20.0f * 0.8f + 50.0f);  // E + B gross x Piracy 0.8 + pool
         CHECK(w.sim.player_income(pUnder, true) == base && w.planet(rB).piracy_pool == 0.0f);
     }
-    {   // Inaccessible planet: turn back to the previous hop and stop there.
+    // Inaccessible at arrival, including a story lock imposed in transit.
+    for (bool lock_in_flight : {false, true}) {
         World w({{pEmpire, rA, tFrigate}});
         w.sim.set_emit_events(true);
-        w.sim.set_hidden(rC, true);
+        if (!lock_in_flight) w.sim.set_hidden(rC, true);
         const uint32_t f = w.fleet(rA, pEmpire);
         CHECK(w.sim.move_fleet_path(pEmpire, f, std::vector<PlanetIndex>{rA, rB, rC}) == RejectReason::None);
+        if (lock_in_flight) {
+            StoryGates gates;
+            gates.set(rC, StoryGates::kRestricted, true);
+            w.sim.set_story_gates(gates);
+        }
         for (int i = 0; i < 2000 && w.fl(f).moving; ++i) {
             CHECK(w.fl(f).planet == kInvalidPlanet);
             w.run(1);
@@ -1823,6 +1829,16 @@ void test_grc_reveal() {
         CHECK(s.is_planet_revealed(rC) && !s.planet_revealed_raw(rC));
         s.reveal_all_planets();
         CHECK(s.planet_revealed_raw(rC) && s.planet_revealed_raw(rD));
+        // #1613: a story restriction takes precedence even on an auto-revealed map.
+        StoryGates gates;
+        gates.set(rC, StoryGates::kRestricted, true);
+        s.set_story_gates(gates);
+        CHECK(!s.is_planet_revealed(rC) && s.planet_revealed_raw(rC));
+        CHECK(!s.player_view(pEmpire, true).is_planet_revealed(rC));
+        CHECK(s.is_planet_revealed(rD));
+        gates.set(rC, StoryGates::kRestricted, false);
+        s.set_story_gates(gates);
+        CHECK(s.is_planet_revealed(rC) && s.player_view(pEmpire, true).is_planet_revealed(rC));
         s.set_hidden(rC, true);
         CHECK(!s.is_planet_revealed(rC) && s.planet_revealed_raw(rC));  // hidden -> false (0x3fa420)
     }

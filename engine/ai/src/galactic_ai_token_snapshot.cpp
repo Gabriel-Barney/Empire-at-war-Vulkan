@@ -101,7 +101,7 @@ GalacticSnapshot snapshot_from_sim(const gal::GalacticSim& sim, bool ai_uses_fog
     s.hidden = galactic::Bitset(planets.size());
     for (size_t i = 0; i < planets.size(); ++i) {
         s.revealed.set(i, sim.planet_revealed_raw(static_cast<PlanetIndex>(i)));
-        s.hidden.set(i, !planets[i].is_planet || planets[i].hidden);  // no data pack / hidden byte +0x2E0
+        s.hidden.set(i, sim.is_planet_hidden(static_cast<PlanetIndex>(i)));
     }
     return s;
 }
