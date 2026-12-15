@@ -654,10 +654,27 @@ void test_demo_driver() {
     using Request = AttractController::Request;
     using Dialogs = AttractController::Dialogs;
     CHECK(driver.open_menu(0.0, false, false) == Request::Start);
-    CHECK(driver.fade_alpha(1.0, true, 3) == 1.0);
-    CHECK(driver.fade_alpha(2.0, true, 4) == 1.0);
-    CHECK(driver.fade_alpha(3.0, true, 5) == 0.5);
-    CHECK(driver.fade_alpha(4.0, true, 6) == 0.0);
+    CHECK(driver.fade_alpha(1.0, true, 3, true) == 1.0);
+    CHECK(driver.fade_alpha(2.0, true, 4, true) == 1.0);
+    CHECK(driver.fade_alpha(3.0, true, 5, true) == 0.5);
+    CHECK(driver.fade_alpha(4.0, true, 6, true) == 0.0);
+
+    // #1608: Orinda spawns its first ships at tick 12. The first shot follows on tick 13.
+    PresentationDriver opening;
+    opening.attract.set_config(driver.attract.config());
+    CHECK(opening.open_menu(0.0, false, false) == Request::Start);
+    CHECK(opening.fade_alpha(0.25, true, 4, false) == 1.0);
+    CHECK(opening.fade_alpha(0.5, true, 12, false) == 1.0);
+    CHECK(opening.fade_alpha(1.0, true, 13, true) == 1.0);
+    CHECK(opening.fade_alpha(2.0, true, 43, false) == 0.5);
+    CHECK(opening.fade_alpha(3.0, true, 73, true) == 0.0);
+
+    PresentationDriver no_shot;
+    no_shot.attract.set_config(driver.attract.config());
+    CHECK(no_shot.open_menu(0.0, false, false) == Request::Start);
+    CHECK(no_shot.fade_alpha(0.5, true, 4, false) == 1.0);
+    CHECK(no_shot.fade_alpha(2.5, true, 64, false) == 1.0);
+    CHECK(no_shot.fade_alpha(4.5, true, 124, false) == 0.0);
     CHECK(driver.step(10.0, 1, 0, false, Dialogs::MainMenu) == Request::None);
     CHECK(driver.step(17.0, 1, 0, false, Dialogs::MainMenu) == Request::None);
     CHECK(driver.step(19.0, 1, 0, false, Dialogs::MainMenu) == Request::None);
@@ -677,7 +694,7 @@ void test_demo_driver() {
     CHECK(driver.attract.map() == "one");
     driver.stop();
     CHECK(driver.open_menu(31.0, false, false) == Request::Start);
-    CHECK(driver.fade_alpha(31.0, true, 0) == 0.0);
+    CHECK(driver.fade_alpha(31.0, true, 0, false) == 0.0);
     CHECK(driver.background_alpha(31.0, 0) == 0.0);
     // An early finish restarts this entry, once, behind the same cover.
     CHECK(driver.step(31.1, 2, 0, false, Dialogs::MainMenu, true) == Request::Start);
@@ -731,7 +748,7 @@ void test_demo_driver() {
     failed.attract.set_config(driver.attract.config());
     CHECK(failed.open_menu(0.0, false, false) == Request::Start);
     failed.clear_fades();
-    CHECK(failed.fade_alpha(0.1, true, 0) == 0.0);
+    CHECK(failed.fade_alpha(0.1, true, 0, false) == 0.0);
     CHECK(failed.step(9.0, 0, 0, false, Dialogs::MainMenu) == Request::None);
     CHECK(failed.background_alpha(9.5, 0) == 1.0);
     CHECK(failed.step(9.6, 0, 0, false, Dialogs::MainMenu) == Request::Next);
