@@ -178,11 +178,14 @@ void TacticalAiWorld::Impl::pp_input(PlayerAi& p, uint32_t plan, const Goal& g, 
             in.target_object = s.t.object_id;
             const PerceptionObject* o = object(s.t.object_id);
             in.target_zone = o && o->zone >= 0 ? o->zone : zone_at(in.target_position);
-            // #1778: 0x5f2820 uses Target.ForceUnnormalized for the main force. Capture values for worker solves.
-            const PerceptionType* t = o ? w.type_of(*o) : nullptr;
-            const uint64_t category = t ? t->category : 0;
-            const double power = o ? o->combat_power : 0.0;
-            in.enemy_strength = [category, power](uint64_t mask) { return (category & mask) != 0 ? power : 0.0; };
+            // #1778: 0x5f2820 uses Target.ForceUnnormalized for the main force.
+            // Capture values for worker solves. Land retains its zone evaluation.
+            if (cfg.mode == TacticalMode::Space) {
+                const PerceptionType* t = o ? w.type_of(*o) : nullptr;
+                const uint64_t category = t ? t->category : 0;
+                const double power = o ? o->combat_power : 0.0;
+                in.enemy_strength = [category, power](uint64_t mask) { return (category & mask) != 0 ? power : 0.0; };
+            }
         } else {
             in.target_zone = s.t.zone;
         }
@@ -325,7 +328,7 @@ void TacticalAiWorld::Impl::pp_input(PlayerAi& p, uint32_t plan, const Goal& g, 
     bool escort_tf = false;
     for (const TaskForceDef& d : in.def->task_forces) escort_tf = escort_tf || d.escort;
     const int32_t excl = in.target_object;
-    const bool area_main = excl < 0;
+    const bool area_main = !in.enemy_strength;
     if (!snapshot) {
         in.can_build_now = [this, builder](int32_t type) { return battle().can_build_now(builder, type); };
         if (area_main)
