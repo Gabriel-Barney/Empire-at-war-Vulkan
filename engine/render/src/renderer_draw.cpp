@@ -1100,13 +1100,14 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
     for (const Item& itm : items) any_shadow = any_shadow || itm.bucket == PhaseBucket::Shadow;
     if (any_shadow) {
         const float m22 = view.proj.m[2][2], m23 = view.proj.m[2][3];
-        // zn / zf back from the 0..1 RH projection: m22 = zf/(zn-zf), m23 = zn*zf/(zn-zf).
-        const float zn = m23 / m22, zf = m23 / (m22 + 1.0f);
-        const float bias = 0.001f * zn;
+        // m22 = far / (near - far), m23 = near * m22. Moving both planes by
+        // -bias * near leaves their difference unchanged. Apply that shift directly
+        // since recovering far divides by zero when the space camera rounds m22 to -1.
+        constexpr float bias = 0.001f;
+        const float near_z = m23 / m22;
         ViewMatrices sv = view;
-        const float n2 = zn - bias, f2 = zf - bias;
-        sv.proj.m[2][2] = f2 / (n2 - f2);
-        sv.proj.m[2][3] = n2 * f2 / (n2 - f2);
+        sv.proj.m[2][2] = m22 - bias * (m22 + 1.0f);
+        sv.proj.m[2][3] = near_z * (1.0f - bias) * sv.proj.m[2][2];
         sv.view_proj = sv.proj * sv.view;
         materials::FrameCB scb;
         frame_constants(sv, kFcbScene, scb);

@@ -1983,13 +1983,14 @@ int run_gpu(const std::string& src_dir) {
                 rr.set_lighting(land);
                 const auto sp = project(v, -1.2f, 0.0f, 0.0f, 512, 512), lp = project(v, 1.6f, 0.0f, 0.0f, 512, 512);
                 int shadowed[3], lit[3];
-                for (int soft = 0; soft < 3; ++soft) {  // 0 hard, 1 soft, 2 shadows off
+                enum class ShadowMode { Hard, Soft, Off };
+                auto check_shadow = [&](const render::ViewMatrices& camera, ShadowMode mode, const char* capture = nullptr) {
                     render::RecordOptions r2;
-                    r2.soft_shadows = soft == 1;
-                    r2.shadows = soft != 2;
+                    r2.soft_shadows = mode == ShadowMode::Soft;
+                    r2.shadows = mode != ShadowMode::Off;
                     r2.bloom_strength = 0.0f;
                     render::DrawStats st;
-                    CHECK(render_settled(g, rr, o, v, {&in, 1}, nullptr, st, render::DrawMode::Lit, r2));
+                    CHECK(render_settled(g, rr, o, camera, {&in, 1}, nullptr, st, render::DrawMode::Lit, r2));
                     CHECK(st.post_pending == 0);
                     const uint8_t* ps = o.px(sp[0], sp[1]);
                     const uint8_t* pl = o.px(lp[0], lp[1]);
@@ -1998,16 +1999,16 @@ int run_gpu(const std::string& src_dir) {
                         lit[ch] = pl[ch];
                     }
                     std::printf("shadow %s: %u volumes, darken %s; shadowed px (%u,%u) = (%d,%d,%d), lit px (%u,%u) = (%d,%d,%d)\n",
-                                soft == 0 ? "hard" : soft == 1 ? "soft" : "off", st.shadow_volumes, st.darkened ? "yes" : "no", sp[0],
+                                !r2.shadows ? "off" : r2.soft_shadows ? "soft" : "hard", st.shadow_volumes, st.darkened ? "yes" : "no", sp[0],
                                 sp[1], shadowed[0], shadowed[1], shadowed[2], lp[0], lp[1], lit[0], lit[1], lit[2]);
                     CHECK(std::abs(lit[0] - 200) <= 2 && std::abs(lit[1] - 200) <= 2);  // lit ground untouched
-                    if (soft < 2) {
-                        CHECK(st.shadow_volumes == 1 && st.darkened && st.soft_shadows == (soft == 1));
+                    if (r2.shadows) {
+                        CHECK(st.shadow_volumes == 1 && st.darkened && st.soft_shadows == r2.soft_shadows);
                         CHECK(std::abs(shadowed[0] - 100) <= 3 && std::abs(shadowed[2] - 100) <= 3);  // 200 x shadow colour 0.5
                     } else {
                         CHECK(std::abs(shadowed[0] - 200) <= 2);
                     }
-                    if (soft == 0) {
+                    if (capture) {
                         Capture c;
                         c.rgba.resize(static_cast<size_t>(512) * 512 * 4);
                         for (size_t i = 0; i < c.rgba.size(); i += 4) {
@@ -2017,9 +2018,17 @@ int run_gpu(const std::string& src_dir) {
                             c.rgba[i + 2] = p[2];
                             c.rgba[i + 3] = 255;
                         }
-                        save("render_shadow_volume_test.png", c);
+                        save(capture, c);
                     }
-                }
+                };
+                check_shadow(v, ShadowMode::Hard, "render_shadow_volume_test.png");
+                check_shadow(v, ShadowMode::Soft);
+                check_shadow(v, ShadowMode::Off);
+                // #1653: the long space camera rounds the depth coefficient to -1.
+                const auto space = render::make_view(cam, 512, 512, 1.0f, 600000000.0f);
+                CHECK(space.proj.m[2][2] == -1.0f);
+                check_shadow(space, ShadowMode::Hard);
+                check_shadow(space, ShadowMode::Soft);
                 g.ring.wait_idle();
                 rr.destroy_model(sg);
                 rr.set_lighting(kuat_light);
