@@ -182,12 +182,9 @@ end
 )";
 // Destroy a unit: free-store units + pool reinforcements, the goal equation re-checked with the AI target, then
 // Attack_Target(Target, "Random") (space: one Get_Int(0, 13) draw).
-// under the retail contrast rules (AI_GALACTIC_TOKENS 9.8a) a typed row that is met no longer scores, so after
-// the first frigate the picks follow the free store / pool scores and a 3-unit team of this synthetic world can miss the
-// untyped enemy total (default tolerance 0.27). Scenarios that need SYNDESTROY to run early with a given force set
-// MinContrastScale = 0.5 (tolerance 2/3): kPlanGroupAttack, kPlanAmbush, and kPlanEmptyTf in test_no_units_remaining_heroes
-// (g_empty_tf_tolerance). kPlanAbility names its frigate and corvette teams instead, which its tests need (frigates fail
-// SPRINT, corvettes activate it); test_landing_wait gives the mock a population cap of 10. Fixture data, not retail.
+// A satisfied contrast row no longer scores (AI_GALACTIC_TOKENS 9.8a). kPlanGroupAttack and kPlanAmbush set
+// MinContrastScale = 0.5 so a three-unit team can meet the untyped total early. Tests requiring specific types
+// (SPRINT and hero survival) name their frigate and corvette teams explicitly.
 const char* kPlanDestroy = R"(
 require("SynAICommands")
 ScriptPoolCount = 2
@@ -912,6 +909,12 @@ public:
         if (type != tPad) dt_.enable(u.id, u.max_hp, 0.0f);
         return u.id;
     }
+    void set_station_contrast(float power) {
+        types_[tStation].combat_power = power;
+        contrast_.rows.front().enemy = "Structure";
+        contrast_.rows.front().enemy_mask = category("Structure");
+    }
+
     int32_t spawn_skirmish() {
         const int32_t station = spawn(0, tStation, -3500.0f, 0.0f);
         test::deploy_units(*this, 0, {{tFrigate, -3000.0f, -200.0f}, {tCorvette, -3000.0f, 200.0f}, {tCorvette, -2900.0f, 0.0f}});
@@ -1542,7 +1545,7 @@ bool g_original_timing = false;  // TacticalAiConfig::stagger / pp_streams off (
 bool g_plan_retest = false;  // TacticalAiConfig::plan_retest (test_plan_retest)
 bool g_log_decisions = true;  // TacticalAiConfig::log_decisions (test_logging_off)
 bool g_no_starbase = false;  // MockHost::base_alive false (test_space_reinforce_needs_starbase)
-bool g_empty_tf_tolerance = false;  // the variant 5 plan with MinContrastScale 0.5 (test_no_units_remaining_heroes)
+bool g_hero_team = false;  // variant 5 requires the frigate and both corvettes
 bool syn_object_types(MemoryFiles& tf, objects::ObjectTypeDatabase& raw, objects::GameObjectTypes& types, bool abilities) {
     const char* names[] = {"Syn_Frigate", "Syn_Corvette", "Syn_Station", "Syn_Pad", "UC_Syn_Turret"};
     std::string xml = "<SpaceUnits>";
@@ -1564,13 +1567,19 @@ RunResult run(int32_t frames, int32_t difficulty0, int variant = 0, std::vector<
     AiDefinitions defs;
     EquationSet eqs;
     syn_data(files, defs, eqs, variant == 3);
+    // Group movement and EvaluateTypeList need a mobile target. A station now qualifies on its own power.
+    for (auto& goal : defs.goals) {
+        if (goal.name != "Syn_Destroy_Unit") continue;
+        if (variant == 4 || variant == 14) goal.application = app::EnemyUnit;
+        if (variant == 15) goal.application = app::EnemyStructure;
+    }
     if (variant == 2) files.add("Data\\Scripts\\AI\\SpaceMode\\SynBuild.lua", kPlanProduce);
     if (variant == 4) files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", kPlanGroupAttack);
     if (variant == 5) {
         std::string plan = kPlanEmptyTf;
-        if (g_empty_tf_tolerance) {  // ref5 t05 (test_no_units_remaining_heroes): MinContrastScale 0.5, see kPlanDestroy
-            const std::string at = "  Category = \"Syn_Destroy_Unit\"\n";
-            plan.insert(plan.find(at) + at.size(), "  MinContrastScale = 0.5\n");
+        if (g_hero_team) {
+            const std::string team = "Frigate | Corvette = 1,3";
+            plan.replace(plan.find(team), team.size(), "Frigate = 1,1\", \"Corvette = 2,2");
         }
         files.add("Data\\Scripts\\AI\\SpaceMode\\SynDestroy.lua", plan);
     }
@@ -1713,6 +1722,32 @@ RunResult run(int32_t frames, int32_t difficulty0, int variant = 0, std::vector<
     out.released = host.released;
     out.calls = host.calls;
     return out;
+}
+
+// #1778: only the station is a target. Nearby frigates affect area strength, but
+// the main force must be sized against the station in both planning modes.
+void test_unit_target_contrast() {
+    const auto force = [](float x, float power) {
+        const RunResult r = run(60, 1, 15, nullptr, false, [=](int32_t f, MockHost& host, TacticalAiWorld&) {
+            if (f != 1) return;
+            host.set_station_contrast(power);
+            host.kill_type(1, tFrigate);
+            host.kill_type(1, tCorvette);
+            for (int i = 0; i < 6; ++i) host.spawn(1, tFrigate, x, 100.0f * static_cast<float>(i));
+        });
+        CHECK(r.errors.empty());
+        for (const std::string& d : r.decisions)
+            if (const auto at = d.find("p0 tf MainForce produce:"); at != std::string::npos) return d.substr(at);
+        return std::string{};
+    };
+    for (bool original : {false, true}) {
+        g_original_timing = original;
+        const auto near_force = force(3300.0f, 2000.0f);
+        CHECK(!near_force.empty());
+        CHECK(near_force == force(0.0f, 2000.0f));
+        CHECK(force(3300.0f, 20000.0f).empty());
+        g_original_timing = false;
+    }
 }
 
 void test_opportunity_and_hijack() {
@@ -3933,14 +3968,12 @@ void test_no_units_remaining_heroes() {
         };
     };
     int32_t k_plain = -1, k_hero = -1;
-    // under the retail contrast rules MainForce at the default tolerance is accepted after the sweep plans took
-    // the corvettes (it holds only the frigate, so no member dies); MinContrastScale 0.5 lets it take all three first.
-    g_empty_tf_tolerance = true;
+    g_hero_team = true;
     const RunResult plain = run(30 * 20, 1, 5, nullptr, false, kill_corvettes(k_plain));
     g_hero_frigate = true;
     const RunResult hero = run(30 * 20, 1, 5, nullptr, false, kill_corvettes(k_hero));
     g_hero_frigate = false;
-    g_empty_tf_tolerance = false;
+    g_hero_team = false;
     int32_t lost_frame = -1;
     for (const std::string& d : hero.decisions)
         if (lost_frame < 0 && d.find("p0 tf MainForce no units remaining") != std::string::npos) lost_frame = decision_frame(d);
@@ -4477,6 +4510,7 @@ int main(int argc, char** argv) {
     scenario("save_load_0", [] { test_save_load(0, 30 * 35, 30 * 120); });  // the golden skirmish (2 plans running at frame 1050)
     scenario("save_load_1", [] { test_save_load(1, 30 * 30, 30 * 60); });   // opportunity-fire subscriptions, HIJACK spawns
     scenario("save_load_3", [] { test_save_load(3, 30 * 40, 30 * 80); });   // Script_ evaluator VMs
+    scenario("unit_target_contrast", test_unit_target_contrast);
     scenario("pp_pending_save", test_pp_pending_save);  // OPT2 t10
     scenario("ai_lane_save", test_ai_lane_save);        // sp3
     scenario("escrow_save", test_escrow_save);          // b0147
