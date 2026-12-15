@@ -178,6 +178,13 @@ chosen_par:
     return true;
 }
 
+// 0x3825b0: keep the named hardpoint if it is live, otherwise use the closest targetable one.
+int32_t CombatSystem::shot_target_hp(const Unit& u, const Hardpoint& h, const Unit& t) const {
+    const int32_t hp = h.target_hp;
+    if (hp >= 0 && static_cast<uint32_t>(hp) < t.hp_count && !hp_dead(hps_[t.hp_begin + static_cast<uint32_t>(hp)])) return hp;
+    return t.hp_count ? closest_hardpoint(t, u.pos, true) : -1;
+}
+
 void CombatSystem::update_weapons_hp_parallel(Unit& u, uint32_t unit_index, uint32_t frame, bool suspended, uint32_t tick_seed,
                                               QueryContext& ctx) {
     auto& pending = pending_hp_fires_[unit_index];
@@ -233,27 +240,24 @@ void CombatSystem::update_weapons_hp_parallel(Unit& u, uint32_t unit_index, uint
                 hd.projectile >= 0 && static_cast<size_t>(hd.projectile) < data_->projectiles.size() &&
                 !(hd.kind == HardpointKind::WeaponSpecial && target_hidden(u.owner, ht->id, true)) &&
                 !(hd.turret && hd.turret_model && !turret_on_target(u, h, ht->pos))) {
-                const Vec3 a = local_to_world(u, hd.bone_a);
-                const Vec3 b = hd.has_bone_b ? local_to_world(u, hd.bone_b) : a;
-                const Vec3 ref = hd.has_bone_b ? (a + b) * 0.5f : a;
-                const float range = fire_range(hd.fire_range, rmult);
-                const float dist_u = distance_xy(ref, ht->pos);
-                if (dist_u <= range + td.radius + 50.0f &&
-                    (hd.fire_min_range <= 0.0f || dist_u + td.radius + 50.0f >= hd.fire_min_range)) {
-                    int32_t thp = h.target_hp;
-                    if (thp >= 0 &&
-                        (static_cast<uint32_t>(thp) >= ht->hp_count || hp_dead(hps_[ht->hp_begin + static_cast<uint32_t>(thp)])))
-                        thp = -1;
-                    if (thp < 0 && ht->hp_count > 0) thp = closest_hardpoint(*ht, u.pos, true);
-                    const Vec3 aim0 =
-                        thp >= 0 ? hp_world(*ht, data_->hardpoints[hps_[ht->hp_begin + static_cast<uint32_t>(thp)].desc]) : ht->pos;
-                    const float dist = distance_xy(ref, aim0);
-                    if (thp < 0 || in_fire_range(dist, hd.fire_min_range, range, td.radius)) {
+                // Only fire_hardpoint can sample animated muzzles and projectile overrides.
+                // Keep those hooks on the simulation thread, outside the parallel pass.
+                if (hooks_) {
+                    can_primary = true;
+                } else {
+                    const Vec3 a = local_to_world(u, hd.bone_a);
+                    const Vec3 ref = hd.has_bone_b ? (a + local_to_world(u, hd.bone_b)) * 0.5f : a;
+                    // #1658: a capital's target point can be hundreds of units nearer than its centre.
+                    const int32_t thp = shot_target_hp(u, h, *ht);
+                    const bool alternate_points = thp < 0 && (ht->hp_count || !td.target_bones.empty());
+                    const Vec3 aim =
+                        thp < 0 ? ht->pos : hp_world(*ht, data_->hardpoints[hps_[ht->hp_begin + static_cast<uint32_t>(thp)].desc]);
+                    const float range = fire_range(hd.fire_range, rmult);
+                    if (alternate_points || in_fire_range(distance_xy(ref, aim), hd.fire_min_range, range, td.radius)) {
                         const ProjectileDesc& pd = data_->projectiles[static_cast<size_t>(hd.projectile)];
-                        if (!(pd.energy_per_shot > 0.0f && has_energy_pool(u) && u.energy < pd.energy_per_shot)) {
-                            const Vec3 aim = lead_point(*ht, ref, aim0, pd.max_speed * static_cast<float>(cfg_.fps));
-                            if (thp < 0 || in_cone(u, h, aim)) can_primary = true;
-                        }
+                        const float speed = pd.max_speed * static_cast<float>(cfg_.fps);
+                        can_primary = !(pd.energy_per_shot > 0.0f && has_energy_pool(u) && u.energy < pd.energy_per_shot) &&
+                                      (thp < 0 || in_cone(u, h, lead_point(*ht, ref, aim, speed)));
                     }
                 }
             }
@@ -678,11 +682,7 @@ bool CombatSystem::fire_hardpoint(Unit& u, Hardpoint& h, uint32_t frame, SimRng&
     if (hd.projectile < 0 || static_cast<size_t>(hd.projectile) >= data_->projectiles.size()) return false;
     // L1 systems: a special-weapon hard point never fires at a target hidden for its owner with force 1.
     if (hd.kind == HardpointKind::WeaponSpecial && target_hidden(u.owner, t.id, true)) return false;
-    // 2. target hardpoint (§2.9 Q2 step 1): dropped when destroyable and dead; none -> the closest live targetable one to
-    //    the shooter, per shot (0x398440 -> 0x394a80(target, pos, 0, 0)).
-    int32_t thp = h.target_hp;
-    if (thp >= 0 && (static_cast<uint32_t>(thp) >= t.hp_count || hp_dead(hps_[t.hp_begin + static_cast<uint32_t>(thp)]))) thp = -1;
-    if (thp < 0 && t.hp_count > 0) thp = closest_hardpoint(t, u.pos, true);
+    const int32_t thp = shot_target_hp(u, h, t);
     // S9: ability projectile override / suppression (ion cannon shot, lucky shot).
     int32_t proj = hd.projectile;
     float dscale = 1.0f;  // OI abilities: Blast state gate / projectile / damage multiplier (REMAINING_GAPS §5.5)

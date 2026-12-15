@@ -66,6 +66,7 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
   if(TARGET alamo_tactical_movement AND TARGET alamo_tactical_combat AND TARGET alamo_tactical_abilities)
     add_library(alamo_sim_battle STATIC
       sim/src/battle_catalog.cpp
+      sim/src/battle_catalog_bounds.cpp
       sim/src/tactical_battle.cpp
       sim/src/tactical_battle_movement_setup.cpp
       sim/src/tactical_battle_deployment.cpp

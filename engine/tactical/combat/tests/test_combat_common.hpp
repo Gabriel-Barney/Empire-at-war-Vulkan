@@ -398,6 +398,7 @@ void test_shield_regen_system();
 void test_hull_hardpoint_coupling();
 void test_choose_target_hardpoint_by_type();
 void test_corvette_fire_ranges();
+void test_offset_fire_range();
 void test_hardpoint_disabled();
 void test_station_upgrade_copy();
 void test_modifier_cache();

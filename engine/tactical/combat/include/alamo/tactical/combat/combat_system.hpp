@@ -618,6 +618,7 @@ private:
     bool ability_type_active(const Unit& u, int32_t type) const;
     int32_t choose_target_hardpoint(const Unit& a, const Unit& t) const;
     int32_t closest_hardpoint(const Unit& t, Vec3 from, bool targetable_only) const;
+    int32_t shot_target_hp(const Unit& u, const Hardpoint& h, const Unit& t) const;
     uint16_t aim_point_count(const Unit& t) const;
 
     // weapons

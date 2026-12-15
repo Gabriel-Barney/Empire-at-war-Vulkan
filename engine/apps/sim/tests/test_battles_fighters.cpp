@@ -1036,6 +1036,8 @@ void test_space_attack_hull_clear_1480() {
         const float sx = ep.x - 3000.0f >= bb.min.x + 100.0f ? ep.x - 3000.0f : ep.x + 3000.0f;
         CHECK(b->teleport(*tm, carrier, Vec3{sx, ep.y, ep.z}, Vec3{1, 0, 0}));
         auto& cs = const_cast<tactical::combat::CombatSystem&>(b->combat());
+        CHECK(cs.target_radius(carrier) == 300.0f);
+        CHECK(cs.target_radius(enemy) == 300.0f);
         cs.make_invulnerable(carrier, 1000000, b->frame());  // this checks where the two end up, not the fight
         cs.make_invulnerable(enemy, 1000000, b->frame());
         CHECK(b->order_attack(*tm, 0, std::span<const objects::ObjectId>(&carrier, 1), enemy, fb.host->random().synced()) == R::None);

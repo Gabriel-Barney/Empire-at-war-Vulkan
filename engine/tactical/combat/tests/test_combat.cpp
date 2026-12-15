@@ -61,6 +61,7 @@ int main(int argc, char** argv) {
     test_shield_regen_system();
     test_hull_hardpoint_coupling();
     test_corvette_fire_ranges();
+    test_offset_fire_range();
     test_hardpoint_disabled();
     test_station_upgrade_copy();
     test_modifier_cache();
