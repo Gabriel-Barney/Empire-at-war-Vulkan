@@ -171,6 +171,7 @@ void make_tactical_ai(const Data& d) {
     ts->ai_lane = false;
     auto tl = std::make_shared<TacticalAiSetup>(*ts);
     tl->ai_lane = true;
+    tl->campaign_ai_types = {"", "AI_Player_Underworld"};
     g_tactical_ai = std::move(ts);
     g_tactical_ai_lane = std::move(tl);
 }
@@ -1539,6 +1540,15 @@ int main(int argc, char** argv) {
             test_first_pass_failure(data_of(f), f, workers);
     test_pad_record_types(*dp, workers);  // #916
     test_tactical_scripts_missing(*d, workers);  // #954
+#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+    // #1779: the same profile from a campaign assignment alone must reproduce
+    // the playable faction's complete checkpoint sequence at every worker count.
+    auto& underworld = d->rules.factions[d->rules.find_faction("Underworld")];
+    underworld.is_playable = false;
+    underworld.basic_ai.clear();
+    for (const Fixture& f : kFixtures)
+        if (f.tactical_ai == 2) CHECK(text.find(test_fixture(*d, f, workers)) != std::string::npos);
+#endif
     if (!out_path.empty()) {
         std::ofstream o(out_path, std::ios::binary | std::ios::trunc);
         o << text;

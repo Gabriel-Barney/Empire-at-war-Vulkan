@@ -345,6 +345,7 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     if (spec_.tactical_ai && d.ai && d.ai->tactical) {
         auto ts = std::make_shared<sim::TacticalAiSetup>(*d.ai->tactical);
+        if (spec_.kind == SessionKind::Campaign) ts->campaign_ai_types = ai_types_;
         ts->difficulty = std::clamp(spec_.difficulty, 0, 2);
         if (spec_.kind == SessionKind::Skirmish)  // each slot's own difficulty
             for (int32_t k = 0; k < skirmish_slot_count(spec_.skirmish); ++k) ts->player_difficulty.push_back(ai_difficulty_of(k));

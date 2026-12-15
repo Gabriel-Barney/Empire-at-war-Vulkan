@@ -598,6 +598,7 @@ public:
             tai_ = std::make_shared<sim::TacticalAiSetup>();
             sim::load_tactical_ai_data(*tai_, *files_, &db_.constants(), lister);  // plans, difficulties, GameConstants
             tai_->defs = &defs_;
+            tai_->campaign_ai_types = ai_types_;
             tai_->equations = &eqs_;
             tai_->files = files_.get();
             ho_.flags.apply_ai(*tai_);  // #1515

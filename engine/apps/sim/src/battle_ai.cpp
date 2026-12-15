@@ -161,12 +161,14 @@ private:
     std::thread thread_;  // last: started once the rest is constructed
 };
 
-std::string default_tactical_ai_type(int32_t player, const galactic::GalacticSim& g) {
+std::string default_tactical_ai_type(int32_t player, const galactic::GalacticSim& g, std::string_view campaign_type) {
     if (player < 0 || static_cast<size_t>(player) >= g.players().size()) return {};
     const galactic::PlayerState& ps = g.players()[static_cast<size_t>(player)];
     if (ps.human || ps.faction >= g.rules().factions.size()) return {};
     const galactic::FactionRules& f = g.rules().factions[ps.faction];
-    if (f.is_neutral || !f.is_playable) return {};
+    if (f.is_neutral) return {};
+    // The campaign has already resolved this name. Even "None" can define tactical scripts.
+    if (!f.is_playable) return std::string(campaign_type);
     if (f.basic_ai.empty() || ai::ai_iequal(f.basic_ai, "None")) return {};
     return f.basic_ai;
 }
@@ -244,7 +246,10 @@ BattleAi::BattleAi(TacticalBattle& battle, TacticalMode& mode, SimHost& host, co
             const auto pi = static_cast<int32_t>(p);
             // a skirmish map battle's slots 2.. take part too.
             const bool participant = pi == cfg.attacker || pi == cfg.defender || (b_->skirmish_map() && b_->skirmish_slot_of(pi) >= 0);
-            const std::string type = !participant ? std::string() : setup.ai_type ? setup.ai_type(pi, g) : default_tactical_ai_type(pi, g);
+            std::string_view campaign_type;
+            if (cfg.campaign && p < setup.campaign_ai_types.size()) campaign_type = setup.campaign_ai_types[p];
+            const std::string type = !participant ? std::string() : setup.ai_type ? setup.ai_type(pi, g)
+                                                                                 : default_tactical_ai_type(pi, g, campaign_type);
             if (!type.empty()) {
                 // skm2 t02 (SKIRMISH_SETUP §1: the slot's difficulty +0x158 -> the player's +0x3bc): the player's own entry,
                 // else the setup's.

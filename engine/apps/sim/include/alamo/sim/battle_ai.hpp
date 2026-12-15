@@ -90,6 +90,9 @@ struct TacticalAiSetup {
     std::vector<std::string> land_plans, space_plans;  // tactical_plan_files per mode
     // AIPlayerType of a battle player ("" = no tactical AI). Default: default_tactical_ai_type.
     std::function<std::string(int32_t player, const galactic::GalacticSim& galaxy)> ai_type;
+    // Resolved campaign assignments from the session descriptor. Battle rebuilds must
+    // see the same assignments even if a story has since switched galactic control.
+    std::vector<std::string> campaign_ai_types;
     int32_t difficulty = 1;  // 0 Easy, 1 Normal, 2 Hard
     // per player index its difficulty (0..2; -1 or missing = `difficulty`): a skirmish slot's own (SKIRMISH_SETUP
     // §1, slot +0x158).
@@ -114,11 +117,9 @@ struct TacticalAiSetup {
     bool amortize_ai = false;
 };
 
-// The AIPlayerType of a non-human, playable, non-neutral player: its faction's Basic_AI (FactionRules::basic_ai, faction
-// +0x378; legacy docs/re/AI_TACTICAL.md "Skirmish slots use Faction.Basic_AI"); "" for none or "None". From the data, not by
-// faction name (FoC's Basic_AI values are the old built-in mapping Empire -> BasicEmpire, Rebel -> BasicRebel,
-// Underworld -> AI_Player_Underworld, so base-FoC battles are unchanged).
-std::string default_tactical_ai_type(int32_t player, const galactic::GalacticSim& galaxy);
+// Playable factions use Basic_AI. A faction unavailable to players needs an
+// explicit campaign AIPlayerType to take part in tactical AI.
+std::string default_tactical_ai_type(int32_t player, const galactic::GalacticSim& galaxy, std::string_view campaign_type = {});
 
 // the session data of the tactical AI, one loader for every battle host (alamo_headless --skirmish-ai and
 // galactic --battles, alamo_game): the tactical_plan_files of both modes (list = the VFS glob lister; empty = the plan
