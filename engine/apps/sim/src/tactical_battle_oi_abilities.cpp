@@ -401,14 +401,14 @@ objects::ObjectHandle TacticalBattle::script_spawn(TacticalMode& mode, const obj
     }
     const uint32_t t = static_cast<uint32_t>(p.type);
     script_add_types(std::span<const uint32_t>(&t, 1));  // a real battle unit, not a prop
-    // [port] #1605 tier 1: a demo's SpawnList can issue several Spawn_Unit calls on one marker. Search
-    // against earlier spawns before registering the ship with movement, combat and the trees.
+    // Spawn_Unit (0x29e960) searches even for one ship. TR places a layer marker at a
+    // reinforcing ship's center, then teleports the ship to the free spot (#1778).
     Vec3 pos = p.position;
-    if (find_space && space_demo() &&
+    if (find_space && space_ &&
         catalog_->types().has_behavior(p.type, objects::BehaviorSet::Union, objects::beh::Locomotor)) {
         std::vector<Vec3> spots;
         const float yaw = dmath::atan2(p.facing.y, p.facing.x) * (180.0f / dmath::kPiF);
-        script_member_spots(mode, std::span<const uint32_t>(&t, 1), pos, yaw, spots);
+        script_member_spots(mode, std::span<const uint32_t>(&t, 1), pos, yaw, spots, catalog_->avoid_model(t, true));
         pos = spots.front();
     }
     // l1_props: a type the tables could not take (no tables) still joins the L1 systems
@@ -564,7 +564,7 @@ bool TacticalBattle::script_invulnerable(objects::ObjectId id, bool on) {
 }
 
 void TacticalBattle::script_member_spots(const TacticalMode& mode, std::span<const uint32_t> members, Vec3 at, float yaw_deg,
-                                         std::vector<Vec3>& out) const {
+                                         std::vector<Vec3>& out, const mv::AvoidModel* placed_model) const {
     out.clear();
     const objects::GameObjectTypes& types = catalog_->types();
     auto has_model = [&](uint32_t t) {
@@ -596,8 +596,13 @@ void TacticalBattle::script_member_spots(const TacticalMode& mode, std::span<con
         // The member's model box (model space, no Scale_Factor). [port] without model data (no art loaded) the type's
         // hard extents (drop_half_extents), so the members still spread instead of all standing on the point.
         FreePlacementBox local;
-        const BattleCatalog::ModelInfo* m = t < types.size() ? catalog_->model_info(t, space_, true) : nullptr;
-        if (m && m->has_bounds) {
+        // Find_Free_Placement (0x2a9670) reads model vf +0x58. A marker without collision
+        // meshes has unit half-extents regardless of its visible geometry or Scale_Factor.
+        if (placed_model) {
+            const auto& c = placed_model->bound_c;
+            const auto& h = placed_model->bound_h;
+            local = {c.x - h.x, c.y - h.y, c.x + h.x, c.y + h.y};
+        } else if (const auto* m = catalog_->model_info(t, space_, true); m && m->has_bounds) {
             local = {m->min[0], m->min[1], m->max[0], m->max[1]};
         } else {
             float hx = 0.0f, hy = 0.0f;

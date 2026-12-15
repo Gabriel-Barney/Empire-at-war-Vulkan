@@ -439,7 +439,7 @@ private:
     // placement ring search (radius 2500, start angle yaw - 45), land candidates on a pure-Clear cell with z := terrain
     // height; each placed member blocks the later ones; no free spot -> `at`.
     void script_member_spots(const TacticalMode& mode, std::span<const uint32_t> members, Vec3 at, float yaw_deg,
-                             std::vector<Vec3>& out) const;
+                             std::vector<Vec3>& out, const tactical::movement::AvoidModel* placed_model = nullptr) const;
     // #709: a land campaign defender's start entry at the next Defending Forces marker (then the anchor), its members at
     // the carrier's Exit_Door (0x2a00b0 [H]); fills parts_[pi].spots.
     void bt_door_layout(const TacticalMode& mode, uint32_t pi, std::span<const size_t> markers, size_t& next);
