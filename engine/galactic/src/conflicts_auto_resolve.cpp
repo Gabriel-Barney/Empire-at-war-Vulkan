@@ -154,6 +154,15 @@ void ConflictManager::auto_setup(const ConflictInfo& head) {
     if (space) {
         for (int32_t p : {head.defender, head.attacker})
             for (ObjectHandle h : orbit_units(head.planet, p)) add(h);
+        // #1492: secondary defenses and shipyards share the structure list with
+        // ground buildings and zero-power campaign markers. The primary base rolls separately.
+        const auto& store = sim_->store();
+        const auto& types = sim_->rules().types;
+        for (ObjectHandle h : planet.structures) {
+            if (!store.alive(h) || (store.owner(h) != head.defender && store.owner(h) != head.attacker)) continue;
+            const auto t = static_cast<uint32_t>(store.type(h));
+            if (t < types.size() && is_orbital_structure_type(types[t]) && types[t].ai_combat_power > 0.0f) add(h);
+        }
         if (sim_->store().alive(planet.starbase) && planet.starbase_level > 0 &&
             (planet.starbase_owner == head.defender || planet.starbase_owner == head.attacker)) {
             ArCombatant c = combatant_of(planet.starbase, true);

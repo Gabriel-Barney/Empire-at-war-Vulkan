@@ -1292,6 +1292,37 @@ void test_p4_set_retreating() {
     }
 }
 
+// #1492: TR stores secondary stations alongside surface buildings and zero-power orbital markers.
+void test_orbital_auto_resolve() {
+    auto run = [](uint8_t dummy, float power, int32_t expected_winner, int expected_rolls) {
+        World w({{pEmpire, rB, tCorvette}, {pEmpire, rB, tBarracks}, {pUnder, rC, tFrigate}, {pUnder, rC, tFrigate}}, true);
+        auto& structure = w.rules.types[tBarracks];
+        structure.dummy = dummy;
+        structure.ai_combat_power = power;
+        w.cm->config().human_choice = BattleChoice::Fight;
+        w.cm->start_battle = [](const BattleRequest&) { return true; };
+        w.arrive_at_b();
+        CHECK(w.cm->battle_active());
+        int rolls = 0, losses = 0;
+        w.cm->on_survival_roll = [&](int32_t owner, uint32_t type, bool) {
+            if (owner == pEmpire && type == tBarracks) ++rolls;
+        };
+        const int32_t winner = w.cm->resolve_battle({}, [&](int32_t owner, uint32_t type) {
+            if (owner == pEmpire && type == tBarracks) ++losses;
+        });
+        CHECK(winner == expected_winner);
+        CHECK(rolls == expected_rolls);
+        CHECK(losses == (winner == pUnder ? expected_rolls : 0));
+        CHECK(w.sim.planets()[rB].structures.empty() == (losses == 1));
+        return w.digest();
+    };
+    const auto first = run(kDummyOrbitalStructure, 200.0f, pUnder, 1);
+    CHECK(first == run(kDummyOrbitalStructure, 200.0f, pUnder, 1));
+    run(kDummyOrbitalStructure, 5000.0f, pEmpire, 1);
+    run(kDummyGroundStructure, 5000.0f, pUnder, 0);
+    run(kDummyOrbitalStructure, 0.0f, pUnder, 0);
+}
+
 // P4 sim: a running tactical battle resolved by auto-resolve (BT §4.5): deaths so far removed, forced, from tactical.
 void test_p4_resolve_battle() {
     World w({{pEmpire, rA, tFrigate}, {pEmpire, rB, tFrigate}, {pEmpire, rB, tCorvette}, {pUnder, rC, tFrigate}}, true);
@@ -2039,6 +2070,7 @@ int main() {
     test_p4_set_retreating();  // P4 sim
     test_cargo_losses();       // BT §4.4 loss records for carried units
     test_auto_resolve_bounty();  // a2m r2
+    test_orbital_auto_resolve();
     test_p4_resolve_battle();  // P4 sim
     std::printf("oi transitions\n");
     test_oi_transitions();  // OI galactic
