@@ -238,17 +238,20 @@ void GalacticSim::arrive(uint32_t fleet) {
     const bool conflict = orbit_conflict(at, f.owner);
     const bool intermediate = f.path_index + 1 < f.path.size();
     const bool pass = intermediate && (!conflict || benefits(f.owner));
-    if (emit_events_) {
+    auto notify = [&](uint32_t index, int32_t reason) {
+        if (!emit_events_) return;
+        const FleetState& arriving = fleets_[index];
         GalacticEvent ev;
         ev.kind = GalacticEventKind::FleetArrived;
-        ev.fleet = fleet;
-        ev.object = static_cast<int32_t>(store_->id(f.object));
-        ev.player = f.owner;
+        ev.fleet = index;
+        ev.object = static_cast<int32_t>(store_->id(arriving.object));
+        ev.player = arriving.owner;
         ev.planet = at;
-        ev.other_planet = prev;
-        ev.value = pass ? kArrivePassThrough : intermediate ? kArriveIntercepted : kArriveFinal;
+        ev.other_planet = arriving.from;
+        ev.value = reason;
         emit(ev);
-    }
+    };
+    notify(fleet, pass ? kArrivePassThrough : intermediate ? kArriveIntercepted : kArriveFinal);
     // 3. intermediate hop: continue unless intercepted; Underworld (benefits from corruption) runs through [H].
     if (pass) {
         ++f.path_index;
@@ -257,21 +260,55 @@ void GalacticSim::arrive(uint32_t fleet) {
     }
     // 4. final hop or stopped (0x56a1e0, A2K_T08_RE_ANSWERS Q1.3) [H]: speed 0, path cleared; the fleet takes a slot of
     // its own and merges only for a requested slot.
-    f.hop_speed = 0.0f;
-    f.path.clear();
-    f.path_index = 0;
+    const auto stop = [](FleetState& fl) {
+        fl.moving = false;
+        fl.hop_speed = 0.0f;
+        fl.path.clear();
+        fl.path_index = 0;
+        fl.want_planet = kInvalidPlanet;
+        fl.want_slot = -1;
+    };
+    const auto auto_slot = [&](uint32_t index) {
+        FleetState& fl = fleets_[index];
+        for (int32_t s : {1, 2, 0})
+            if (slot_occupant(at, fl.owner, s, index) == kNoFleet) {
+                fl.slot = static_cast<int8_t>(s);
+                return;
+            }
+        fl.slot = 0;
+    };
     const int32_t mover = f.owner;
-    // The request (fleet data +0x90, written only by FleetManagement op 8 = the galaxy-map GUI drop, Playtest 3 t07) is
-    // read and reset at every final arrival. AI fleets never request one.
+    // Fleet data +0x90 is set only by a galaxy-map drop (FleetManagement op 8, Playtest 3 t07).
     const int32_t want = f.want_planet == at ? f.want_slot : -1;
-    f.want_planet = kInvalidPlanet;
-    f.want_slot = -1;
-    if (conflict && hooks_.conflicts) hooks_.conflicts->on_space_conflict(at, mover);  // S10: Initiate_Space_Conflict
+    stop(f);
+    if (conflict) {
+        // #1617, 0x569700: gather both owners' fleets whose current and final destinations match,
+        // regardless of distance. Slot -2 ignores merge requests. Only hidden fleets raise another
+        // story entry when 0x4338d0 suppresses conflict initiation.
+        for (const ObjectHandle h : store_->find_all_of_type(store_->type(f.object))) {
+            const uint32_t other = fleet_of(h);
+            if (other == kNoFleet || other == fleet) continue;
+            FleetState& incoming = fleets_[other];
+            if (!incoming.moving || incoming.to != at || incoming.path.empty() || incoming.path.back() != at) continue;
+            if (incoming.owner != mover && incoming.owner != p.owner) continue;
+            incoming.position = p.position;
+            store_->set_position(h, p.position);
+            incoming.planet = at;
+            p.orbit.push_back(other);
+            stop(incoming);
+            auto_slot(other);
+            if (hidden(h)) notify(other, kArriveFinal);
+        }
+        auto_slot(fleet);
+        settle_slots(at);
+        if (hooks_.conflicts) hooks_.conflicts->on_space_conflict(at, mover);
+        return;
+    }
     // Merge partner (no conflict, requested slot 1 or 2 only): the first fleet in orbit order holding that slot (0x3f9370,
     // any owner); merged (0x433dd0) only when it has the same owner. A requested slot 0 is a notification only, and no
     // request or a conflict never merges.
     uint32_t into = kNoFleet;
-    if (!conflict && (want == 1 || want == 2)) {
+    if (want == 1 || want == 2) {
         for (uint32_t g : p.orbit) {
             const FleetState& o = fleets_[g];
             if (g == fleet || !o.alive || o.moving || o.slot != want) continue;
@@ -285,16 +322,7 @@ void GalacticSim::arrive(uint32_t fleet) {
     }
     // Slot (0x3f7d70): a free requested slot when one was asked for [port: Playtest 3 t07]; otherwise the first of
     // 1, 2, 0 that no other fleet of the owner holds there, and slot 0 (shared) when all three are held [H].
-    FleetState& arrived = fleets_[fleet];
-    if (!(want >= 0 && !conflict && place_in_slot(fleet, want))) {
-        int32_t slot = 0;
-        for (const int32_t s : {1, 2, 0})
-            if (slot_occupant(at, mover, s, fleet) == kNoFleet) {
-                slot = s;
-                break;
-            }
-        arrived.slot = static_cast<int8_t>(slot);
-    }
+    if (want < 0 || !place_in_slot(fleet, want)) auto_slot(fleet);
     settle_slots(at);
 }
 
