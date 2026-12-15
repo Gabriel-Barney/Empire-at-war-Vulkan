@@ -52,6 +52,7 @@ add_library(alamo_ui_hud STATIC
   # Lua GUI control consumer.
   src/gui_resource.cpp
   src/gui_dialog.cpp
+  src/gui_pieces.cpp
   src/gui_menus.cpp
   src/menu_skirmish.cpp
   src/menu_saves.cpp
