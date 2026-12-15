@@ -297,15 +297,17 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
         report = run_mod_check(exe, game, ["MODPATH=" + os.path.join(game, "Mods", "FixtureMod")], out)
         assert report is not None
         fixture_table = os.path.join(HERE, "testdata", "reader_sites_fixture.tsv")
-        write_audit(build_audit(report, default_name(report), Context(reader_table=fixture_table)), out)
+        # the port's consumer files pinned (the real scan changes with the port): Tactical_Health in one file
+        consumers = {("GameObjectType", "tactical_health"): {"engine/objects/src/game_object_types.cpp"}}
+        write_audit(build_audit(report, default_name(report), Context(reader_table=fixture_table, consumers=consumers)), out)
         with open(os.path.join(out, "audit.json"), encoding="utf-8") as f:
             families = json.load(f)["families"]
         found = families[0]["findings"]
         assert [x["kind"] for x in found] == ["workaround", "constraint"], found  # the fixture's two, heaviest first
         census = families[1]["findings"]
         assert [(x["tag"], x["kind"]) for x in census] == [("Walker_Acceleration_Magic_Number", "base_unused")], census
-        # the fixture's test table: Tactical_Health read in 40 retail functions (the port's real consumer files are
-        # far fewer), Walker_Acceleration_Magic_Number (stored) in none; Build_Cost_Credits not attributable.
+        # the fixture's test table: Tactical_Health read in 3 retail functions and 1 port file, Walker_Acceleration_Magic_Number
+        # (stored) in none; Build_Cost_Credits not attributable.
         readers = {x["tag"]: x["kind"] for x in families[2]["findings"]}
         assert readers == {"GameObjectType.Tactical_Health": "retail_reads_more",
                            "GameObjectType.Walker_Acceleration_Magic_Number": "gap_retail_unread"}, families[2]
@@ -313,6 +315,7 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
             md = f.read()
         assert "# Mod audit: FixtureMod" in md and "| Quirk comments | 2 |" in md and "## Quirk comments" in md, md
         assert "| Value census | 1 |" in md and "## Value census" in md, md
+        assert "| Retail reader sites | 2 |" in md and "## Retail reader sites" in md, md
     print("run_audit selftest: OK")
     return 0
 

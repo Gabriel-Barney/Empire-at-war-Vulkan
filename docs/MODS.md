@@ -729,7 +729,11 @@ H readers: recheck the docs/re answer), `retail_reads_more` (consumed or verifie
 and twice the port's consumer files: an effect the port may be missing), `port_reads_unread` (consumed or verified in
 the port; no retail reader, low-confidence reader or address taken, where absence counts: an effect retail may not
 have), `gap_retail_unread` (an honour gap with no retail reader by the same test). A stored or unread tag that retail
-reads is the honour gaps' business, not repeated here. A finding names the mod's first setting file, with no line.
+reads is the honour gaps' business, not repeated here. A finding names the mod's first setting file, with no line. The
+table's header counts the attributable rows; `gen_reader_sites.py --check` (synthetic suite) fails when the table no
+longer matches the descriptor rows or `Ignore_For_Reoptimization` (0x22d8, retail-unused in `docs/re/unused_fields.md`)
+gains a reader. The fixture runs against the hand-made `tools/modaudit/testdata/reader_sites_fixture.tsv` with pinned
+port consumer files, never the retail table.
 
 ### Determinism with mods
 

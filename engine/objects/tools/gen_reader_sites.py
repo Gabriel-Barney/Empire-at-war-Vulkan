@@ -226,8 +226,15 @@ def parse_table(text: str) -> dict[tuple[str, str], dict]:
 def check(path: str = OUT) -> int:
     """The committed table against the descriptor rows: a regenerated field schema needs a regenerated table."""
     with open(path, encoding="utf-8") as f:
-        committed = {(r["owner"], r["tag"], int(r["offset"], 16)) for r in table_rows(f.read())}
+        rows = table_rows(f.read())
+    committed = {(r["owner"], r["tag"], int(r["offset"], 16)) for r in rows}
     schema = {(owner, tag, offset) for tag, _, offset, owner, _ in schema_rows()}
+    # docs/re/unused_fields.md: only the type copy reads +0x22d8, so the scan must find no reader of it
+    anchor = [r for r in rows if r["tag"] == "Ignore_For_Reoptimization" and r["offset"] == "0x22d8"]
+    if not anchor or anchor[0]["attribution"] != "attributable" or anchor[0]["readers"] or anchor[0]["l"]:
+        print("gen_reader_sites --check: GameObjectType.Ignore_For_Reoptimization (0x22d8) must be attributable with no "
+              f"reader (docs/re/unused_fields.md): {anchor}")
+        return 1
     if committed == schema:
         print(f"gen_reader_sites --check: OK ({len(schema)} rows)")
         return 0
