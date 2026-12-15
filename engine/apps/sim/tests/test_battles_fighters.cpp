@@ -1809,6 +1809,60 @@ void test_hangar_planet_gates() {
     CHECK(restricted == 3);  // S10_B restricts S10_TIE_Squadron
 }
 
+// #1778: TR places a layer marker at the incoming ship before teleporting the ship to it.
+// In a campaign the second Spawn_Unit must search around the first, even for a single object.
+CrcLog run_campaign_space_spawn(uint32_t workers) {
+    FighterBattle fb;
+    const auto model = [](std::string xml) {
+        xml.insert(xml.find("<Custom_Soft_Footprint_Radius>60"),
+                   "<Space_Model_Name>fixture.alo</Space_Model_Name><Scale_Factor>0.1</Scale_Factor>"
+                   "<Custom_Hard_XExtent>40</Custom_Hard_XExtent><Custom_Hard_YExtent>40</Custom_Hard_YExtent>");
+        return xml;
+    };
+    const auto marker = [](const std::filesystem::path& root) {
+        const auto alo = skeleton_alo({{"Root", {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}}});
+        std::filesystem::create_directories(root / "Data/Art/Models");
+        std::ofstream file(root / "Data/Art/Models/fixture.alo", std::ios::binary);
+        file.write(reinterpret_cast<const char*>(alo.data()), static_cast<std::streamsize>(alo.size()));
+    };
+    if (!start_fighter_battle(fb, false, false, workers, 0, {}, {.types = model, .data_extra = marker})) return {};
+    for (int tick = 0; tick < 600; ++tick) {
+        fb.host->tick_once();
+        TacticalBattle* b = fb.battles->battle();
+        TacticalMode* tm = fb.host->tactical();
+        if (!b || !tm || b->frame() < 200) continue;
+        objects::SpawnParams p;
+        p.type = type_of(*fb.d, "S10_Frigate");
+        p.owner = 0;
+        p.position = {0, 800, 0};
+        p.facing = {1, 0, 0};
+        const auto first = b->script_spawn(*tm, p, true);
+        const auto second = b->script_spawn(*tm, p, true);
+        const auto exact = b->script_spawn(*tm, p);
+        CHECK(first && second && exact);
+        if (!first || !second || !exact) return {};
+        const Vec3 a = tm->primary().position(first);
+        const Vec3 c = tm->primary().position(second);
+        const Vec3 d = tm->primary().position(exact);
+        CHECK(a.x == p.position.x && a.y == p.position.y);
+        CHECK(d.x == a.x && d.y == a.y);
+        const auto box = tm->bounds_of(first);
+        CHECK(c.x < box.min.x || c.x > box.max.x || c.y < box.min.y || c.y > box.max.y);
+        // No collision mesh. The first ring is 1.2 times the unscaled two-unit span.
+        CHECK(std::fabs(std::hypot(c.x - a.x, c.y - a.y) - 2.4f) < 0.01f);
+        fb.host->tick_once();
+        return fb.host->crc_log();
+    }
+    CHECK(false);
+    return {};
+}
+
+void test_campaign_space_spawn() {
+    const auto serial = run_campaign_space_spawn(0);
+    const auto parallel = run_campaign_space_spawn(4);
+    CHECK(!serial.records.empty() && !first_divergence(serial, parallel).diverged);
+}
+
 // #1547 (docs/re/HYPERSPACE_IN.md): space reinforcement drop-in parity:
 // - no premature HyperspaceSfx::Arrive at deploy (frame 0); ship emits once at timer 35, fighter at timer 45;
 // - SimpleSpace reinforcement holds kUnitInvulnerable until timer 35 (when it drops out of hyperspace and appears);
@@ -2017,6 +2071,7 @@ int main(int argc, char** argv) {
     std::printf("trl2 t06: hangar gates of the battle planet (Corruption_Bribery owner faction, Planet_Restricted_Unit_Types)\n");
     test_hangar_planet_gates();
     std::printf("#1547: space reinforcement drop-in parity (invulnerability, SFX timing, squadron composition)\n");
+    test_campaign_space_spawn();
     test_space_reinforce_drop_in(-1200.0f);
     test_space_reinforce_drop_in(-600.0f);
     if (g_fail) {
