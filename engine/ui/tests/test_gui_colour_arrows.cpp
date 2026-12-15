@@ -658,6 +658,21 @@ void test_slider_step_buttons() {
     frame(centre(p.minus), true);
     frame(centre(p.minus), false);
     CHECK(d->get("IDC_GAME_SPEED_SLIDER")->value == 0);
+    // #1616: one click either side of normal speed and a drag back to the midpoint.
+    d->set_range("IDC_GAME_SPEED_SLIDER", 0, 4);
+    d->set_value("IDC_GAME_SPEED_SLIDER", 2);
+    frame(centre(p.minus), true);
+    frame(centre(p.minus), false);
+    CHECK(d->get("IDC_GAME_SPEED_SLIDER")->value == 1);
+    for (int i = 0; i < 2; ++i) {
+        frame(centre(p.plus), true);
+        frame(centre(p.plus), false);
+    }
+    CHECK(d->get("IDC_GAME_SPEED_SLIDER")->value == 3);
+    frame(centre(f.gui.slider_thumb(*d, si)), true);
+    frame(centre(p.track), true);
+    frame(centre(p.track), false);
+    CHECK(d->get("IDC_GAME_SPEED_SLIDER")->value == 2);
     // a vertical slider: no buttons
     CHECK(!f.gui.slider_parts(*d, static_cast<size_t>(d->find("IDC_TEST_VERT_SLIDER"))).buttons);
 }

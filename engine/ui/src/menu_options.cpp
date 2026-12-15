@@ -31,16 +31,22 @@ AudioVolumes FrontEnd::Options::read_audio(const GuiDialog& d) const {
 }
 
 void FrontEnd::Options::fill_gameplay(GuiDialog& d, const GameplaySettings& g) {
-    for (const auto& row : kGameplaySliders) d.set_value(row.id, g.*row.field);
+    gameplay_before_ = g;
+    for (const auto& row : kGameplaySliders) {
+        row(gameplay_before_) = std::clamp(row(g), 0, 100);
+        d.set_range(row.id, 0, 100 / row.step);
+        d.set_value(row.id, slider_position(row(g), row.step));
+    }
     for (const auto& row : kGameplayChecks) d.set_checked(row.id, g.*row.field);
     d.set_checked(kDifficulty.radios[std::clamp(g.*kDifficulty.field, 0, 2)], true);
     // the radios keep their empty .rc captions; IDC_RADIO_BLANK / 2 / 3 next to them carry the difficulty names.
 }
 
 GameplaySettings FrontEnd::Options::read_gameplay(FrontEnd& host, const GuiDialog& d) const {
-    GameplaySettings g;
+    GameplaySettings g = gameplay_before_;
+    // Keep the saved percentage if an older profile opens at the same speed.
     for (const auto& row : kGameplaySliders)
-        if (const auto* c = d.get(row.id)) g.*row.field = c->value;
+        if (const auto* c = d.get(row.id); c && slider_position(row(g), row.step) != c->value) row(g) = c->value * row.step;
     for (const auto& row : kGameplayChecks)
         if (const auto* c = d.get(row.id)) g.*row.field = c->checked;
     g.*kDifficulty.field = host.difficulty_of(d);

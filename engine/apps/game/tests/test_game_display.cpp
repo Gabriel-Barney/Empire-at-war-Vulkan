@@ -166,7 +166,7 @@ void menu_profile_round_trip() {
     DialogScript script;
     std::string rc;
     const auto control = [&](const char* id, bool check) {
-        rc += "CONTROL \"\"," + std::string(id) + (check ? ",\"Button\",BS_AUTOCHECKBOX" : ",\"msctls_trackbar32\",TBS_BOTH");
+        rc += "CONTROL \"\"," + std::string(id) + (check ? ",\"Button\",BS_AUTOCHECKBOX" : ",\"msctls_trackbar32\",TBS_BOTH | WS_TABSTOP");
         rc += ",1,1,40,12\n";
     };
     rc += "IDD_GAMEPLAY_OPTIONS_DIALOG DIALOGEX 0,0,400,400\nBEGIN\n";
@@ -237,15 +237,49 @@ void menu_profile_round_trip() {
 
     // A literal control ID catches descriptor swaps that a no-edit pass cannot.
     click("IDD_MAIN_OPTIONS_DIALOG", "IDC_MAIN_OPTIONS_GAMEPLAY");
-    if (auto* d = gui.top()) d->set_value("IDC_GAME_SPEED_SLIDER", 38);
+    if (auto* d = gui.top()) {
+        const auto* tactical = d->get("IDC_GAME_SPEED_SLIDER");
+        const auto* strategic = d->get("IDC_STRATEGIC_GAME_SPEED_SLIDER");
+        const auto* scroll = d->get("IDC_SCROLL_SPEED_SLIDER");
+        CHECK(tactical && tactical->range_min == 0 && tactical->range_max == 4 && tactical->value == 3);
+        CHECK(strategic && strategic->range_min == 0 && strategic->range_max == 4 && strategic->value == 1);
+        CHECK(scroll && scroll->range_max == 100 && scroll->value == 59);
+        InputFrame left;
+        left.keys_pressed.set(vk::kLeft);
+        std::vector<GuiEvent> events;
+        CHECK(d->focus("IDC_GAME_SPEED_SLIDER"));
+        gui.update(left, {}, 1.0, events);
+        CHECK(d->focus("IDC_STRATEGIC_GAME_SPEED_SLIDER"));
+        gui.update(left, {}, 2.0, events);
+    }
     click(menu.top(), "IDC_BUTTON_ACCEPT");
     CHECK(!actions.empty());
     if (actions.empty()) return;
     CHECK(!p.accept_gameplay(actions.front().gameplay));
     CHECK(game::save_options_profile(path, p));
     auto edited = original_options;
-    edited.replace(edited.find("game_speed=75"), 13, "game_speed=38");
+    edited.replace(edited.find("game_speed=75"), 13, "game_speed=50");
+    edited.replace(edited.find("strategic_speed=25"), 18, "strategic_speed=0");
     CHECK(read(path) == edited);
+
+    // Older profiles can lie between slider stops. Accepting without an edit preserves their values.
+    p.gameplay.game_speed = 38;
+    click("IDD_MAIN_OPTIONS_DIALOG", "IDC_MAIN_OPTIONS_GAMEPLAY");
+    if (auto* d = gui.top()) d->set_value("IDC_GAME_SPEED_SLIDER", 4);
+    click(menu.top(), "IDC_CANCEL_BUTTON");
+    CHECK(actions.empty());
+    const auto untouched = accept("IDC_MAIN_OPTIONS_GAMEPLAY", "IDC_BUTTON_ACCEPT", K::ApplyGameplay).gameplay;
+    CHECK(untouched.game_speed == 38 && untouched.strategic_speed == 0 && untouched.scroll_speed == 59);
+    click("IDD_MAIN_OPTIONS_DIALOG", "IDC_MAIN_OPTIONS_GAMEPLAY");
+    click(menu.top(), "IDC_DEFAULTS_BUTTON");
+    click(menu.top(), "IDC_BUTTON_ACCEPT");
+    CHECK(!actions.empty() && actions.front().gameplay.game_speed == 50 && actions.front().gameplay.strategic_speed == 50);
+
+    p.gameplay.strategic_speed = -1;
+    p.gameplay.scroll_speed = 140;
+    const auto bounded = accept("IDC_MAIN_OPTIONS_GAMEPLAY", "IDC_BUTTON_ACCEPT", K::ApplyGameplay).gameplay;
+    CHECK(bounded.game_speed == 38 && bounded.strategic_speed == 0 && bounded.scroll_speed == 100);
+    p.gameplay = untouched;
 
     auto changed = p.gameplay;
     changed.difficulty = 0;
