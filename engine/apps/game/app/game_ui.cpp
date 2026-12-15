@@ -115,6 +115,8 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
         atlas = ui::TextureAtlas{};
     }
     std::shared_ptr<const assets::TextureAsset> atlas_tex = gpu.cache->texture("MT_CommandBar.tga");
+    std::optional<vfs::Vfs::Resolution> atlas_source;
+    if (data.vfs && atlas_tex && !atlas_tex->is_fallback) atlas_source = data.vfs->resolve(atlas_tex->name);
     if ((!atlas_tex || atlas_tex->is_fallback) && data.vfs) {
         // The copy the cache found did not decode: every copy of each lookup candidate, in lookup order (the cache stops
         // at the first candidate that exists, so a later candidate's first copy, e.g. the base game's .dds behind a
@@ -129,6 +131,7 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
                 if (assets::decode_texture(std::move(bytes), *t, &why)) {
                     report_gui_fallback(c.path.c_str(), "did not decode", where.location);
                     atlas_tex = std::move(t);
+                    atlas_source = where;
                     done = true;
                 }
             }
@@ -141,6 +144,8 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
     }
     atlas.texture_width = atlas_tex->width;
     atlas.texture_height = atlas_tex->height;
+    const vfs::Layer* layer = data.vfs && atlas_source ? data.vfs->layer_of(*atlas_source) : nullptr;
+    atlas.base_command_bar = layer && !layer->from_mod();
     {
         // Retail's text language: the Windows user language through its table, else English (legacy docs/re/UI.md 3.5);
         // a missing MasterTextFile_<LANGUAGE>.DAT falls back to English, a DAT with a bad record keeps the entries

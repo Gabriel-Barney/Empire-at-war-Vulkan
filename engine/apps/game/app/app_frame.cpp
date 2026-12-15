@@ -196,6 +196,9 @@ bool App::render_frame() {
                                   &draw_stats_);
     }
     // HUD + dialogs.
+    const bool fast_forward = session_ && session_->fast_forward_active();
+    ui_.galactic_hud.buttons().set_fast_forward(fast_forward);
+    ui_.tactical_hud.buttons().set_fast_forward(fast_forward);
     ui::HudDrawList hud_list, dialogs;
     const ui::HudCanvas* canvas = &ui_.gui.canvas();
     ui::ShellDrawer* drawer = nullptr;

@@ -133,6 +133,7 @@ public:
     std::span<const AtlasEntry> entries() const { return entries_; }
     // Size of the atlas texture (for UVs); set by the owner of the texture.
     uint32_t texture_width = 1, texture_height = 1;
+    bool base_command_bar = false;  // the loaded atlas image came from the base game
 
 private:
     std::vector<AtlasEntry> entries_;

@@ -16,6 +16,7 @@
 namespace alamo::ui {
 
 CommandButton command_button_of(std::string_view n) {
+    if (is_fast_forward_button(n)) return CommandButton::FastForward;
     struct Entry {
         std::string_view name;
         CommandButton id;
@@ -33,7 +34,6 @@ CommandButton command_button_of(std::string_view n) {
         {"pb_switch", CommandButton::Bombard, true},              {"deathstar_switch", CommandButton::DeathStar, true},
         {"advanced_planetary", CommandButton::AdvancedPlanetary, false}, {"back_button", CommandButton::BackButton, false},
         {"b_zoom_adv_map", CommandButton::ZoomAdvMap, false},     {"b_story_arc_g", CommandButton::StoryArc, false},
-        {"b_fast_forward", CommandButton::FastForward, false},    {"b_fast_forward_t", CommandButton::FastForward, false},
     };
     // [name-ok-end]
     for (const Entry& e : kButtons)

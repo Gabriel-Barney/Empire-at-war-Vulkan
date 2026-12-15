@@ -495,6 +495,10 @@ inline const char* kFleetXml = R"(<CommandBarComponents>
   <CommandBarComponent Name="q2_0001"><Type>TextButton</Type><Blank_Texture_Name>i_frame.tga</Blank_Texture_Name><Drag_And_Drop>True</Drag_And_Drop></CommandBarComponent>
   <CommandBarComponent Name="land_fleet_00"><Type>TextButton</Type><Blank_Texture_Name>i_frame.tga</Blank_Texture_Name><Drag_And_Drop>True</Drag_And_Drop></CommandBarComponent>
   <CommandBarComponent Name="land_fleet_01"><Type>TextButton</Type><Blank_Texture_Name>i_frame.tga</Blank_Texture_Name><Drag_And_Drop>True</Drag_And_Drop></CommandBarComponent>
+  <CommandBarComponent Name="b_fast_forward"><Type>Button</Type><Toggle>True</Toggle>
+    <Icon_Texture_Name>i_button_command_bar_ff.tga</Icon_Texture_Name><Selected_Texture_Name>i_button_command_bar_ff_press.tga</Selected_Texture_Name></CommandBarComponent>
+  <CommandBarComponent Name="b_fast_forward_t"><Type>Button</Type><Toggle>True</Toggle>
+    <Icon_Texture_Name>i_big.tga</Icon_Texture_Name><Selected_Texture_Name>i_button_command_bar_ff_pressed.tga</Selected_Texture_Name></CommandBarComponent>
   <CommandBarComponent Name="b_play_pause"><Type>TextButton</Type><Icon_Texture_Name>i_big.tga</Icon_Texture_Name></CommandBarComponent>
   <CommandBarComponent Name="b_play_pause_t"><Type>TextButton</Type><Icon_Texture_Name>i_big.tga</Icon_Texture_Name></CommandBarComponent>
   <CommandBarComponent Name="g_planet_fleet"><Type>Button</Type><Blank_Texture_Name>fleet_empty.tga fleet_stacks_01.tga</Blank_Texture_Name>

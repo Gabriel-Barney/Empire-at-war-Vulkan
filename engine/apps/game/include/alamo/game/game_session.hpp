@@ -306,6 +306,8 @@ public:
     // clears it. Never changes what a tick computes.
     void set_fast_forward(bool on);
     bool fast_forward() const { return host_ && host_->pacing().fast(); }
+    // A cinematic rate lock can temporarily override the requested fast mode.
+    bool fast_forward_active() const { return host_ && !pause_requested() && host_->pacing().rate() == sim::kFastModeRate; }
     // AI / story state (diagnostics).
     bool galactic_ai_running() const;
     bool story_running() const { return host_ && host_->story() != nullptr; }
