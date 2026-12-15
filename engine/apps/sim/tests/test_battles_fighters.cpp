@@ -745,9 +745,8 @@ void test_escort_attack_in_range() {
     CHECK(squad != objects::kNoObjectId && two && in_range && attack_stack && attack_record);
 }
 
-// #1407 (Service_Space 0x633ae0 -> 0x417520 type 2 -> 0x59caa0, start radius 0): a ship ordered onto an enemy out of its
-// range closes to the free spot next to the target, not to 70% of its range. The carrier (a frigate variant, about 1400
-// range) starts 3000 from the enemy; its goal lands within a few rings of the enemy, on its own side.
+// #1407, #1776: the zero-radius search at 0x59caa0 starts at the offset chosen by
+// 0x5d31e0. With open space, the carrier approaches from its side at 90% of reach.
 void test_space_attack_closes_1407() {
     namespace mv = tactical::movement;
     using R = commands::RejectReason;
@@ -784,8 +783,7 @@ void test_space_attack_closes_1407() {
         carrier_id = carrier;
         const mv::UnitView v = b->movement().view(carrier);
         gd = std::sqrt((v.goal.x - ep.x) * (v.goal.x - ep.x) + (v.goal.y - ep.y) * (v.goal.y - ep.y));
-        // within a few 50-unit rings of the enemy, on the carrier's side (the old rule stopped 0.7 x range ~ 980 short)
-        goal_ok = v.has_goal && gd < 400.0f && (v.goal.x - ep.x) * (sx - ep.x) >= 0.0f;
+        goal_ok = v.has_goal && gd >= 1260.0f && gd <= 1350.0f && (v.goal.x - ep.x) * (sx - ep.x) > 0.0f;
     }
     // then it flies there and arrives (the path ends at the searched spot)
     bool arrived = false, failed = false;
@@ -814,13 +812,19 @@ void test_space_attack_closes_1407() {
 
 // #1612, #1658: the attack order and the weapons must agree after a range change.
 // Compare a single ship and a mixed group against the same hull after the arrivals.
-CrcLog run_space_attack_ranges(uint32_t workers, bool group) {
+enum class AttackBand { Normal, Narrow, WideHull, WideHold, BareHull };
+CrcLog run_space_attack_ranges(uint32_t workers, bool group, bool moving, AttackBand band = AttackBand::Normal) {
     namespace tc = tactical::combat;
     FighterBattle fb;
-    const auto hull = [](std::string xml) {
+    const auto hull = [band](std::string xml) {
+        if (band == AttackBand::Narrow) {
+            xml.insert(xml.find("<Custom_Soft_Footprint_Radius>60"),
+                       "<Targeting_Min_Attack_Distance>650</Targeting_Min_Attack_Distance>");
+        }
+        const std::string extent = band == AttackBand::Normal || band == AttackBand::Narrow ? "120" : "400";
         xml.insert(xml.find("<Custom_Soft_Footprint_Radius>60"),
-                   "<Custom_Hard_XExtent>120</Custom_Hard_XExtent><Custom_Hard_YExtent>120</Custom_Hard_YExtent>"
-                   "<Scale_Factor>0.5</Scale_Factor>");
+                   "<Custom_Hard_XExtent>" + extent + "</Custom_Hard_XExtent><Custom_Hard_YExtent>" + extent +
+                   "</Custom_Hard_YExtent><Scale_Factor>0.5</Scale_Factor>");
         return xml;
     };
     if (!start_fighter_battle(fb, false, true, workers, 0, {}, {.types = hull})) return {};
@@ -847,9 +851,15 @@ CrcLog run_space_attack_ranges(uint32_t workers, bool group) {
             CHECK(b->teleport(*tm, id, {ep.x + side * distance, ep.y, ep.z}, {-side, 0, 0}));
             combat.make_invulnerable(id, 10000, b->frame());
         };
+        if (band == AttackBand::BareHull) {
+            combat.set_hardpoint_health(enemy, 0, 0.0f);
+            combat.set_hardpoint_health(enemy, 1, 0.0f);
+        }
         // Keep the target alive while the escort fires during the approach.
         combat.make_invulnerable(enemy, 10000, b->frame());
-        place(ship, 1200.0f);
+        // At 810 the targeting footprint is in range but the centered hardpoint cannot reach.
+        const bool hold = moving || band == AttackBand::WideHold;
+        place(ship, moving ? 600.0f : (hold ? 810.0f : 1200.0f));
         combat.unit_modifiers(ship)->insert(tc::ModList::FireRange, 1, -0.5f, tc::kPermanent);
         std::vector<objects::ObjectId> ships{ship};
         if (group) {
@@ -860,9 +870,24 @@ CrcLog run_space_attack_ranges(uint32_t workers, bool group) {
             place(corvette, 1460.0f);
             ships.push_back(corvette);
         }
+        if (moving) {
+            // A prior move toward the enemy must not carry an in-range attacker through its target.
+            CHECK(b->order_move(*tm, 0, ships, ep.x, ep.y, fb.host->random().synced()) == commands::RejectReason::None);
+            CHECK(b->movement().view(ship).has_goal);
+        }
         CHECK(b->order_attack(*tm, 0, ships, enemy, fb.host->random().synced()) == commands::RejectReason::None);
-        CHECK(combat.can_hit(ship, enemy) == tc::CanHit::OutOfMaxRange);
-        CHECK(b->movement().view(ship).has_goal);
+        CHECK(combat.can_hit(ship, enemy) == (hold ? tc::CanHit::Yes : tc::CanHit::OutOfMaxRange));
+        CHECK(b->movement().view(ship).has_goal == !hold);
+        CHECK(combat.attack_goal(ship) == enemy);
+        if (!hold) {
+            const auto goal = b->movement().view(ship).goal;
+            // A 60-unit hull extends both limits. Exactly 710 is still inside the minimum.
+            const float distance = std::hypot(goal.x - ep.x, goal.y - ep.y);
+            if (band == AttackBand::Narrow) CHECK(distance > 710.0f && distance <= 730.0f);
+            if (band == AttackBand::Normal) CHECK(std::fabs(distance - 684.0f) < 1.0f);
+            if (band == AttackBand::WideHull) CHECK(distance <= 730.0f);
+            if (band == AttackBand::BareHull) CHECK(distance <= 700.0f);
+        }
         if (group) {
             CHECK(combat.can_hit(escort, enemy) == tc::CanHit::Yes);
             CHECK(!b->movement().view(escort).has_goal);
@@ -875,11 +900,14 @@ CrcLog run_space_attack_ranges(uint32_t workers, bool group) {
             CHECK(b->movement().view(corvette).has_goal);
         }
         bool closed = false, fired = false;
-        for (int tick = 1; tick <= 500 && !fired; ++tick) {
+        float closest = 1200.0f;
+        for (int tick = 1; tick <= (moving ? 180 : 500) && (moving || !fired); ++tick) {
             fb.host->tick_once();
             if (fb.battles->battle() != b || !st.alive(st.find(enemy)) || !st.alive(st.find(ship))) break;
             const Vec3 pos = st.position(st.find(ship));
             closed = closed || std::fabs(pos.x - ep.x) < 1100.0f;
+            closest = std::min(closest, std::fabs(pos.x - ep.x));
+            if (fired) continue;
             for (const auto& shot : combat.shot_events())
                 if (shot.shooter == ship && shot.target == enemy) fired = true;
             if (fired) {
@@ -889,6 +917,58 @@ CrcLog run_space_attack_ranges(uint32_t workers, bool group) {
             }
         }
         CHECK(closed && fired);
+        if (band == AttackBand::Narrow) {
+            // The target crosses the old endpoint. It is now too close even
+            // though the old destination is still in range on its far side.
+            place(ship, 1700.0f);
+            place(enemy, 0.0f);
+            CHECK(b->order_attack(*tm, 0, ships, enemy, fb.host->random().synced()) == commands::RejectReason::None);
+            const auto old = b->movement().view(ship).goal;
+            place(enemy, 1440.0f);
+            CHECK(combat.can_hit(ship, enemy) == tc::CanHit::InsideMinRange);
+            CHECK(combat.can_hit_from(ship, {old.x, old.y, ep.z}, enemy) == tc::CanHit::Yes);
+            for (int tick = 0; tick < 10; ++tick) fb.host->tick_once();
+            CHECK((b->movement().view(ship).goal.x - ep.x) * side > 1700.0f);
+        }
+        if (moving) {
+            CHECK(closest >= 590.0f);
+            // After the initial hold, the target moves out of the carrier's range.
+            // A longer-ranged escort can stay put. No second order is sent.
+            const float y = ep.y + (ep.y + 950.0f < tm->bounds().max.y ? 900.0f : -900.0f);
+            CHECK(b->teleport(*tm, enemy, {ep.x, y, ep.z}, {side, 0, 0}));
+            // A retreat turn temporarily owns movement even if combat still has its order.
+            combat.set_flag(ship, tc::kUnitRetreating, true);
+            for (int tick = 0; tick < 10; ++tick) fb.host->tick_once();
+            CHECK(!b->movement().view(ship).has_goal || b->movement().turning_in_place(ship));
+            combat.set_flag(ship, tc::kUnitRetreating, false);
+            bool pursued = false, engaged_again = false;
+            for (int tick = 1; tick <= 300; ++tick) {
+                fb.host->tick_once();
+                if (fb.battles->battle() != b || !st.alive(st.find(enemy)) || !st.alive(st.find(ship))) break;
+                if (!pursued && b->movement().view(ship).has_goal && !b->movement().turning_in_place(ship)) {
+                    CHECK(tick <= 10 && b->frame() % 10 == static_cast<uint32_t>(ship) % 10);
+                    pursued = true;
+                }
+                if (group) {
+                    // Aiming may turn the escort in place. Its position must hold.
+                    if (b->movement().view(escort).has_goal) CHECK(b->movement().turning_in_place(escort));
+                    const auto p = st.position(st.find(escort));
+                    CHECK(std::hypot(p.x - ep.x - side * 1600.0f, p.y - ep.y) < 1.0f);
+                }
+                for (const auto& shot : combat.shot_events())
+                    if (shot.shooter == ship && shot.target == enemy && tick > 10) engaged_again = true;
+            }
+            CHECK(pursued && engaged_again);
+            CHECK(b->order_stop(*tm, 0, ships) == commands::RejectReason::None);
+            CHECK(combat.attack_goal(ship) == tc::kNoObject);
+            CHECK(b->teleport(*tm, enemy, {ep.x - side * 1200.0f, ep.y, ep.z}, {side, 0, 0}));
+            CHECK(combat.can_hit(ship, enemy) == tc::CanHit::OutOfMaxRange);
+            for (int tick = 0; tick < 20; ++tick) fb.host->tick_once();
+            CHECK(!b->movement().view(ship).has_goal);
+            CHECK(b->order_attack(*tm, 0, ships, enemy, fb.host->random().synced()) == commands::RejectReason::None);
+            CHECK(b->order_facing(*tm, 0, ships, 90.0f, fb.host->random().synced()) == commands::RejectReason::None);
+            CHECK(combat.attack_goal(ship) == tc::kNoObject);
+        }
         return fb.host->crc_log();
     }
     CHECK(false);
@@ -896,10 +976,17 @@ CrcLog run_space_attack_ranges(uint32_t workers, bool group) {
 }
 
 void test_space_attack_ranges() {
-    for (bool group : {false, true}) {
-        const auto serial = run_space_attack_ranges(0, group);
-        const auto parallel = run_space_attack_ranges(2, group);
+    for (const auto band : {AttackBand::Narrow, AttackBand::WideHull, AttackBand::WideHold, AttackBand::BareHull}) {
+        const auto serial = run_space_attack_ranges(0, false, false, band);
+        const auto parallel = run_space_attack_ranges(2, false, false, band);
         CHECK(!serial.records.empty() && !first_divergence(serial, parallel).diverged);
+    }
+    for (bool group : {false, true}) {
+        for (bool moving : {false, true}) {
+            const auto serial = run_space_attack_ranges(0, group, moving);
+            const auto parallel = run_space_attack_ranges(2, group, moving);
+            CHECK(!serial.records.empty() && !first_divergence(serial, parallel).diverged);
+        }
     }
 }
 
@@ -917,10 +1004,8 @@ std::string big_hull_ships(std::string t) {
     return t;
 }
 
-// #1480 (0x633ae0 -> 0x417520 type 2 -> 0x59caa0 [H]): a ship ordered onto an enemy out of its range closes to the free
-// spot next to the target, and that spot is clear of both hulls: 0x59caa0 tests the attacker's radius 0x397780 x
-// OccupationRadiusCoefficientSpace against the occupancy, where the target stands with its own radius. With 300-radius
-// hulls the carrier settles at least 1.2 x 300 + 300 = 660 from the enemy's centre (not 33, inside it).
+// #1480, #1776: 0x59caa0 checks occupancy around the chosen approach point.
+// Track the whole path, including travel after firing starts. Each hull has radius 300.
 void test_space_attack_hull_clear_1480() {
     namespace mv = tactical::movement;
     using R = commands::RejectReason;
@@ -959,6 +1044,8 @@ void test_space_attack_hull_clear_1480() {
     }
     bool arrived = false;
     float d = -1.0f;
+    float closest = 1.0e9f;
+    bool fired = false;
     uint64_t frames = 0;
     for (; frames < 2000 && ordered && !arrived; ++frames) {
         fb.host->tick_once();
@@ -969,12 +1056,15 @@ void test_space_attack_hull_clear_1480() {
         if (!st.alive(st.find(carrier_id)) || !st.alive(st.find(enemy_id)) || !b->movement().has_unit(carrier_id)) break;
         const Vec3 cp = st.position(st.find(carrier_id)), ep = st.position(st.find(enemy_id));
         d = std::sqrt((cp.x - ep.x) * (cp.x - ep.x) + (cp.y - ep.y) * (cp.y - ep.y));
+        closest = std::min(closest, d);
+        for (const auto& shot : b->combat().shot_events())
+            if (shot.shooter == carrier_id && shot.target == enemy_id) fired = true;
         arrived = b->movement().view(carrier_id).arrived;
     }
     std::printf("  #1480 space attack hull clearance: 300-radius hulls, the carrier settles %.0f from the enemy's centre "
                 "(arrived %d after %llu frames; hulls touch below 600)\n",
                 static_cast<double>(d), arrived ? 1 : 0, static_cast<unsigned long long>(frames));
-    CHECK(ordered && arrived && d >= 600.0f);
+    CHECK(ordered && fired && arrived && closest >= 600.0f);
 }
 
 // the AI order paths give the movement layer the same block as the host record. A Lua Guard_Target of the

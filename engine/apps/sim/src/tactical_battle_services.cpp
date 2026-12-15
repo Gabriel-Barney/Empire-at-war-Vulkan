@@ -316,6 +316,7 @@ void TacticalBattle::build_service_graph() {
     // cu8j t01 (MOVEMENT §4.6.2): the movement coordinator update (retail common tick step 10, after the object services):
     // this tick's new coordinators compose their formations (the FormationClass ctor draws, the land stagger draws).
     // Orders given after it (the AI and story services of the host) compose at the next tick's.
+    g.add("space_attack", kAll, kAll, [this] { space_attack_service(*services_.tick.mode, *services_.tick.rng); });
     g.add("coordinators", kAll, kAll, [this] { movement_->coordinator_update(frame_, services_.tick.global_frame, *services_.tick.rng); });
     // 6. victory. The victory monitor (losses since the last tick, countdown, end)
     g.add("victory", kAll, kAll, [this] { check_victory(*services_.tick.mode); });

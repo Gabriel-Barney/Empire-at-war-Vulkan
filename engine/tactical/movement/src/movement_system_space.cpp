@@ -439,6 +439,19 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                     V2 v_orca = v_pref;
                     const uint32_t fail = orca_lp2(lines.data(), line_count, max_spd, v_pref, false, v_orca);
                     if (fail < line_count) orca_lp3(lines.data(), line_count, num_obst, fail, max_spd, v_orca);
+                    // #1612: at the intersection of two parked hulls' exclusion circles
+                    // the closest legal velocity to the desired one can be zero. Try
+                    // tangents in both directions under the same constraints.
+                    if (!cfg_.space_demo && nb >= 2 && !num_obst && fail == line_count &&
+                        !ships[best_n[0].si].moving && !ships[best_n[1].si].moving &&
+                        length_sq(v_orca) < 0.25f * length_sq(v_pref)) {
+                        const V2 side{v_pref.y, -v_pref.x};
+                        for (const V2 preferred : {side, side * -1.0f}) {
+                            V2 candidate{};
+                            if (orca_lp2(lines.data(), line_count, max_spd, preferred, false, candidate) == line_count &&
+                                length_sq(candidate) > length_sq(v_orca)) v_orca = candidate;
+                        }
+                    }
                     // Non-holonomic kinematic clamp: respect turn_rate, accel, decel (stately capital ship motion).
                     float new_yaw = u.m.yaw;
                     float new_spd = 0.0f;

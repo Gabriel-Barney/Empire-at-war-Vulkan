@@ -151,6 +151,9 @@ public:
     // mcx6 t06 (legacy docs/re/LUA_API.md "Task force: Enable_Attack_Positioning", attack position 0x4f5390): the object's 2-D extent
     // (0x3982b0) as the length of its XY footprint half-extents (footprint_extents) [M]; 0 for an unknown id.
     float extent_2d(ObjectId id) const;
+    // Space attack placement before occupancy checks (0x5d31e0). Reach includes current range modifiers.
+    float space_attack_offset(ObjectId attacker, ObjectId target, float reach) const;
+    CanHit space_attack_hit_from(ObjectId attacker, Vec3 from, ObjectId target) const;
     // Order_Attack (0x38d730, §2.8 C) with ordered = 1, as a task-force movement block issues it at order time (path A).
     // False = refused (C step 1: target not an enemy of the unit's owner; stealthed and the unit lacks
     // Target_Stealth_Units; garrisoned or dead) - the caller drops the unit from the move. A unit without any weapon has
@@ -537,6 +540,7 @@ private:
     void set_system_online(Unit& u, uint32_t index, bool online, bool destroyed, uint32_t frame);  // 0x384d00
     float min_health_fraction(const Unit& u) const;
     float base_attack_range(const Unit& u) const;
+    float hardpoint_reach(const Unit& a, const Unit& t) const;
     Vec3 local_to_world(const Unit& u, Vec3 local) const;
     Vec3 hp_world(const Unit& u, const HardpointDesc& hd) const;
     Vec3 velocity(const Unit& u) const;

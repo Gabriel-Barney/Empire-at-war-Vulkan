@@ -109,6 +109,7 @@ cmd::RejectReason TacticalBattle::order_facing(TacticalMode& mode, uint8_t playe
         if (movement_locked(u->id)) continue;  // OI follow-up t03: the refused move path (§28.9 [M])
         raise_order_replaced(u->id);  // S7 t31 [M: as Turn_To_Face 0x581cd0]
         team_attack_drop(std::span<const objects::ObjectId>(&u->id, 1));  // s78n t20 review: the attack block ends too
+        if (space_ && combat_ && combat_->has_unit(u->id)) combat_->set_attack_goal(u->id, tc::kNoObject);
         const Vec3 p = st.position(u->h);
         mv::MoveOrder o;
         o.units = {u->id};

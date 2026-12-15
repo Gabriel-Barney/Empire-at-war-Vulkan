@@ -103,9 +103,10 @@ private:
 public:  // #817 BattleAi host interface
     objects::ObjectId attack_lead(objects::ObjectId mover);
 private:
-    // exec_attack's approach (space): a movable, unlocked unit farther than 80 % of max(range, 100) from `tp` moves to
-    // 70 %. With a `goal` (the order's object block), a fighter's move names it, and in range the fighter still gets a new
-    // formation. On land with a `target` it is land_attack_order for the one unit (`replan` for the TEAM re-pick).
+    void space_attack_service(TacticalMode& mode, SimRng& rng);
+    void move_to_attack_point(TacticalMode& mode, const Unit& u, objects::ObjectId target, Vec3 tp, float reach, SimRng& rng);
+    // Ships hold in range or approach a firing position. Fighters keep their
+    // object formation. Land team re-picks retain the existing attack slot.
     void attack_approach(TacticalMode& mode, const Unit& u, Vec3 tp, SimRng& rng, objects::ObjectId goal = objects::kNoObjectId,
                          objects::ObjectId target = objects::kNoObjectId, bool replan = false);
     commands::RejectReason handle_ability(TacticalMode& mode, uint8_t player, const commands::EventData& ev, SimRng& rng);

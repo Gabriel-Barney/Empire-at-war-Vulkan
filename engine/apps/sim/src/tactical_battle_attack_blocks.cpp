@@ -100,7 +100,16 @@ void TacticalBattle::team_attack_service(TacticalMode& mode, SimRng& rng) {
         combat_->order_attack(u->id, m, -1);
         if (r.goal) combat_->set_attack_goal(u->id, m, -1);
         r.member = m;
-        if (lost) {
+        const int32_t player = st.owner(u->h);
+        if (space_ && r.goal && player >= 0 && galaxy_ && static_cast<size_t>(player) < galaxy_->players().size() &&
+            galaxy_->players()[static_cast<size_t>(player)].human && movement_->has_unit(u->id) &&
+            movement_->view(u->id).locomotor != mv::LocomotorKind::Fighter) {
+            // A replacement member is a fresh firing position, including an in-range hold.
+            bool hidden = false, stealthed = false;
+            attack_target_unseen(st, *u, m, hidden, stealthed);
+            if (!hidden && !stealthed && !(combat_->flags(u->id) & tc::kUnitRetreating) && !l1_.departing(u->id))
+                attack_approach(mode, *u, st.position(unit_by_id(m)->h), rng, m, m);
+        } else if (lost) {
             const Vec3 tp = st.position(unit_by_id(m)->h);
             if (!movement_locked(u->id) && !movement_->fighter_squad(ct->id))
                 fighter_order(std::span<const objects::ObjectId>(&u->id, 1), 0, tp, m);
