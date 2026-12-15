@@ -2692,6 +2692,18 @@ void test_target_applies_revealed() {
     pw.run(2);
     gal::GalacticSim& sim = *pw.sim;
     CHECK(sim.planet_auto_reveal());
+    // #1613: restricting a planet bars offensive plans and friendly production.
+    gal::StoryGates gates;
+    gates.set(7, gal::StoryGates::kRestricted, true);
+    gates.set(1, gal::StoryGates::kRestricted, true);
+    sim.set_story_gates(gates);
+    CHECK(snapshot_from_sim(sim).hidden.test(1));
+    CHECK(applies_pick(pw, "Enemy") == 6);
+    CHECK(applies_pick(pw, "Friendly") == 0);
+    sim.set_story_gates({});
+    CHECK(!snapshot_from_sim(sim).hidden.test(1));
+    CHECK(applies_pick(pw, "Enemy") == 7);
+    CHECK(applies_pick(pw, "Friendly") == 1);
     sim.set_hidden(7, true);
     sim.set_hidden(1, true);
     CHECK(applies_pick(pw, "Enemy") == 6);

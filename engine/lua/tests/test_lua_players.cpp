@@ -408,15 +408,15 @@ void test_players() {
                 ++calls;
                 out.clear();
                 if (!known || player != 1) return false;
-                if (from != to) out = {from, to};  // a direct "hop" the A* would never give; src == dst: unreachable
+                if (from < to) out = {from, to};  // Direct hop forward, unreachable in reverse.
                 return true;
             }
         } stub;
         g.world.attach_ai_paths(&stub);
         CHECK(g.world.ai_paths() == &stub);
         CHECK(run(vm, "sp = Find_Path(und, pa, pc) sn = table.getn(sp) s2 = sp[2].Get_Type().Get_Name() "
-                      "sz = Find_Path(und, pa, pa)") == "");
-        CHECK(stub.calls == 2 && gnum(vm, "sn") == 2.0 && gstr(vm, "s2") == "PLANET_C" && gnil(vm, "sz"));
+                      "sz = table.getn(Find_Path(und, pc, pa))") == "");
+        CHECK(stub.calls == 2 && gnum(vm, "sn") == 2.0 && gstr(vm, "s2") == "PLANET_C" && gnum(vm, "sz") == 0.0);
         CHECK(run(vm, "Find_Path(emp, pa, pc)").find("non-ai players") != std::string::npos && stub.calls == 2);
         stub.known = false;
         CHECK(run(vm, "fp = Find_Path(und, pa, pc) fn2 = table.getn(fp) fm = fp[2].Get_Type().Get_Name()") == "");

@@ -956,15 +956,15 @@ PlanetIndex planet_row(const galactic::GalacticSim* sim, objects::ObjectHandle h
     return (sim && h) ? sim->planet_of(h) : kInvalidPlanet;
 }
 
-// Find_Path(player, from planet, to planet): the planets of the player's path, source first; nil when there
-// is no path. The original (0x69da70) answers from the player's AI execution path finder (legacy docs/re/GALACTIC.md 4 / 5:
+// Find_Path(player, from planet, to planet): the planets of the player's path, source first.
+// The original (0x69da70) answers from the player's AI execution path finder (legacy docs/re/GALACTIC.md 4 / 5:
 // Get_Path on the AI all-pairs matrices; src == dst -> [src, src]) and rejects players without an AI ("can't
 // do this from the point of view of non-ai players"; the test is PlayerState::ai [M]).
 //   * attached ai::AiPathQuery (LuaPlayerWorld::attach_ai_paths) that knows the player: its Get_Path, exact.
 //   * otherwise (no query, or the player has no finder yet): fallback approximation = GalacticSim graph + fleet
 //     A*, all request flags set, with the all-pairs fog rule (GRC 1.1, legacy docs/re/GALACTIC.md 4 step 2): non-human AI
 //     players get the Is_Planet_Revealed gate (auto-reveal honoured, flag 5); the human single-player hop gate
-//     on the raw revealed byte never applies to Lua.
+//     on the raw revealed byte never applies to Lua. Only this fallback returns nil for an unreachable planet.
 int g_find_path(Call& c) {
     if (c.nargs != 3) return c.script_error_stop("Find_Path -- invalid number of parameters. Expected 3, got %d.", c.nargs);
     const LuaPlayerWorld* w = world_of(c.L);
@@ -989,9 +989,10 @@ int g_find_path(Call& c) {
         galactic::PathScratch scratch;
         galactic::PlayerView view = sim->player_view(p);
         if (view.is_human) view.revealed = galactic::Bitset{};  // all-pairs: no fog gate for a human AI player
-        if (!galactic::find_fleet_path(sim->graph(), view, req, scratch, path)) path.clear();
+        if (!galactic::find_fleet_path(sim->graph(), view, req, scratch, path)) return push_nil(c);
     }
-    if (path.empty()) return push_nil(c);
+    // Find_Path (0x69da70) returns a table even when the AI finder has no route.
+    // TR's PathBonusForDistantTargets passes that empty table to Apply_Markup.
     lua_newtable(c.L);
     int n = 0;
     for (const PlanetIndex row : path) {

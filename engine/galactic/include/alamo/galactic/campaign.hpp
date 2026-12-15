@@ -176,6 +176,7 @@ public:
     // The local player = the first human player in player order, pinned at start (kNoPlayer: nothing is revealed by
     // the pre-step). Multiplayer is not modelled (Is_Planet_Revealed would answer true).
     int32_t local_player() const { return reveal_.local_player; }
+    bool is_planet_hidden(PlanetIndex planet) const;
     // Is_Planet_Revealed 0x3fa420 (takes no player: the local player's byte): no planet / hidden -> false;
     // auto-reveal -> true; else the byte.
     bool is_planet_revealed(PlanetIndex planet) const;
