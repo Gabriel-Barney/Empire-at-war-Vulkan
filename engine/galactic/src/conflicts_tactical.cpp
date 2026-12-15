@@ -261,8 +261,13 @@ bool ConflictManager::begin_battle(const ConflictInfo& head, Linked linked, uint
             req.starbase = p.starbase;
     } else {
         req.base_level = sim_->ground_base_level(head.planet);
-        for (ObjectHandle s : p.structures)
-            if (store.alive(s) && store.owner(s) == head.defender) req.structures.push_back(s);
+    }
+    // #1777: space uses the planet's orbital list even when a visiting fleet supplies the defender.
+    // Land resolution still accounts for the defender's entire structure list.
+    for (ObjectHandle s : p.structures) {
+        if (!store.alive(s)) continue;
+        if (space ? is_orbital_structure_type(sim_->rules().types[store.type(s)]) : store.owner(s) == head.defender)
+            req.structures.push_back(s);
     }
     bool ok = true;
     req.map = choose_map(head, req.base_level, &ok);

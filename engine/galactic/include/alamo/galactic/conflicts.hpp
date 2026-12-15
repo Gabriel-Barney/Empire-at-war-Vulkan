@@ -119,7 +119,7 @@ struct BattleRequest {
     int32_t base_level = 0;             // starbase level (space) / ground-base level (land)
     std::vector<BattleForces> forces;   // defender first, then attacker
     ObjectHandle starbase;              // space: the planet's starbase (owned by a participant), else null
-    std::vector<ObjectHandle> structures;  // land: the defender's ground structures
+    std::vector<ObjectHandle> structures;  // space: planet's orbitals, land: defender's structures
     bool land_base_destruction_forces_retreat = false;
     bool space_station_destruction_forces_retreat = false;
     // story t10 (REMAINING_GAPS §3.1 item 4, [M] global 0x140b155d8): a linked battle (LINK_TACTICAL / corruption

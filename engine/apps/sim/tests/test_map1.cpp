@@ -38,6 +38,12 @@ using namespace battle_fixture;
 
 std::string map1_types(std::string t) {
     const std::string add =
+        " <SpecialStructure Name=\"M1_Station\"><Base_Position>Orbital</Base_Position><Tactical_Health>500</Tactical_Health>"
+        "<Layer_Z_Adjust>-150</Layer_Z_Adjust><CategoryMask>Structure</CategoryMask>"
+        "<Behavior>DUMMY_ORBITAL_STRUCTURE, SELECTABLE</Behavior></SpecialStructure>\n"
+        " <SpecialStructure Name=\"M1_Yard\"><Variant_Of_Existing_Type>M1_Station</Variant_Of_Existing_Type></SpecialStructure>\n"
+        " <Marker Name=\"M1_Yard_Position\"><Behavior>MARKER</Behavior>"
+        "<Marker_For_Specific_Object_Type>M1_Yard</Marker_For_Specific_Object_Type></Marker>\n"
         " <SpecialStructure Name=\"M1_Shield\"><Base_Position>In_Base</Base_Position><Tactical_Health>500</Tactical_Health>"
         "<CategoryMask>Structure</CategoryMask><Behavior>SELECTABLE</Behavior></SpecialStructure>\n"
         " <StarBase Name=\"M1_Star_Base_E\"><Variant_Of_Existing_Type>S10_Star_Base_1</Variant_Of_Existing_Type>"
@@ -484,7 +490,11 @@ void test_space(const Data& d) {
     m.objects.push_back(place("Defending Forces Position", 800.0f, 0.0f, 0));
     m.objects.push_back(place("Attacker Entry Position", -2000.0f, 0.0f, 1));
     galactic::GalacticSetup setup = make_setup(d, false);
-    setup.forces = {{0, 1, esc}, {0, 1, sb}, {1, 2, fr}};
+    const auto yard = type_of(d, "M1_Yard"), fort = type_of(d, "M1_Station");
+    m.objects.push_back(place("Orbital Special Structure Position", -350.0f, -500.0f, 0, 63));
+    m.objects.push_back(place("M1_Yard_Position", 1200.0f, 100.0f, 0, 62));
+    m.objects.push_back(place("Orbital Special Structure Position", 350.0f, 500.0f, 0, 61));
+    setup.forces = {{0, 1, esc}, {0, 1, sb}, {1, 2, fr}, {0, 1, yard}, {0, 1, fort}};
     run_map_battle(
         d, false, m, setup,
         [&](galactic::GalacticSim& gs, galactic::BattleRequest& r) {
@@ -497,6 +507,10 @@ void test_space(const Data& d) {
             f1.start = s1;
             r.forces = {f0, f1};
             if (!sbase.empty()) r.starbase = sbase[0];
+            r.structures = galactic_of(gs, yard);
+            const auto defenses = galactic_of(gs, fort);
+            r.structures.insert(r.structures.end(), defenses.begin(), defenses.end());
+            CHECK(r.structures.size() == 2);
             r.base_level = 1;
         },
         [&](galactic::GalacticSim&, TacticalBattle& b, TacticalMode& tm) {
@@ -509,6 +523,14 @@ void test_space(const Data& d) {
                         s.starbase_picked ? 1 : 0, count_of(st, picked, 0), count_of(st, sb, 0), s.escorts, count_of(st, co, 0), f0 ? 1 : 0,
                         static_cast<double>(focus.x), static_cast<double>(focus.y), f1 ? 1 : 0);
             CHECK(s.starbase_picked && count_of(st, picked, 0) == 1 && count_of(st, sb, 0) == 0);
+            // #1777: the yard takes its own marker and the fort takes the last orbital in map order.
+            CHECK(count_of(st, yard, 0) == 1 && count_of(st, fort, 0) == 1);
+            for (auto h : st.all_objects()) {
+                if (!st.alive(h)) continue;
+                const auto pos = st.position(h);
+                if (st.type(h) == yard) CHECK(pos.x == 1200.0f && pos.y == 100.0f && pos.z == -150.0f);
+                if (st.type(h) == fort) CHECK(pos.x == 350.0f && pos.y == 500.0f && pos.z == -150.0f);
+            }
             CHECK(s.escorts == 2 && count_of(st, co, 0) == 2 && count_of(st, esc, 0) == 1);
             CHECK(f0 && focus.x == 1000.0f && focus.y == 0.0f && !f1);
             // #72 t01: the host's start view looks at that focus for the local defender; the attacker (no focus) looks at

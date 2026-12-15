@@ -281,10 +281,10 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
         }
         break;
     }
-    // Structure markers present at all? [port] maps without any keep the formation fallback for the structures.
-    bool structure_markers = false;
+    // Only land uses a formation fallback. An orbital without a marker stays on the campaign map.
+    bool require_markers = space_;
     for (const MapMarker& m : bt_.markers)
-        structure_markers = structure_markers || m.kind == kMkOrbital || m.kind == kMkInBase || m.kind == kMkOutBase || !m.specific.empty();
+        require_markers = require_markers || m.kind == kMkOrbital || m.kind == kMkInBase || m.kind == kMkOutBase || !m.specific.empty();
     // 2. Tactical_Additional_Structure_Type (+0x8d0): a temporary structure of that type for the defender when the planet has
     //    none yet (placed by step 4; the galactic temporary is killed after the placement: no galactic counterpart).
     const size_t n0 = parts_.size();
@@ -338,7 +338,13 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
         for (size_t i = 0; i < mi; ++i) n += bt_.markers[i].kind == bt_.markers[mi].kind ? 1 : 0;
         return n;
     };
-    auto remember = [&](const Participant& p, size_t mi) {
+    auto place_structure = [&](Participant& p, size_t mi) {
+        take(mi, p);
+        if (def >= 0) {
+            p.owner = def;
+            p.side = 0;
+        }
+        bt_.used = true;
         if (!map_state_.slot_memory || !map_state_.slot_memory_write || p.built || p.galactic_id == objects::kNoObjectId) return;
         map_state_.slot_memory->set_structure_slot(p.galactic_id, slot_of(mi), bt_.markers[mi].map_id);
     };
@@ -355,13 +361,19 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
                 return static_cast<int64_t>(i);
         }
         const std::string_view bp = ascii_trim(types.get(p.type, objects::tags::Base_Position));
-        if (iequal_trim(bp, "Orbital")) return first_free(kMkOrbital);
+        if (iequal_trim(bp, "Orbital")) {
+            if (!space_) return first_free(kMkOrbital);
+            // #1777: retail walks the orbital markers newest first (Bakura and Eriadu).
+            for (size_t i = bt_.markers.size(); i > 0; --i)
+                if (!bt_.markers[i - 1].used && bt_.markers[i - 1].kind == kMkOrbital) return static_cast<int64_t>(i - 1);
+            return -1;
+        }
         if (iequal_trim(bp, "In_Base")) return first_free(kMkInBase) >= 0 ? first_free(kMkInBase) : first_free(kMkOutBase);
         if (iequal_trim(bp, "Out_Base")) return first_free(kMkOutBase) >= 0 ? first_free(kMkOutBase) : first_free(kMkInBase);
         return -1;
     };
     std::vector<uint8_t> pass1(parts_.size(), 0);
-    if (structure_markers && map_state_.slot_memory)
+    if (require_markers && map_state_.slot_memory)
         for (size_t pi = 0; pi < parts_.size(); ++pi) {
             Participant& p = parts_[pi];
             if (!p.structure || p.starbase || p.other_type >= 0 || p.built || p.galactic_id == objects::kNoObjectId) continue;
@@ -376,15 +388,11 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
             const bool matched = hit >= 0;
             if (!matched) hit = group_pick(p);  // #70 follow-up: the group cursor, still in pass 1
             if (hit < 0) continue;
-            const size_t i = static_cast<size_t>(hit);
-            take(i, p);
-            p.owner = def >= 0 ? def : p.owner;
-            remember(p, i);
+            place_structure(p, static_cast<size_t>(hit));
             pass1[pi] = 1;
             if (matched) ++map_state_.map_stats.remembered_markers;
-            bt_.used = true;
         }
-    if (structure_markers)
+    if (require_markers)
         for (size_t pi = 0; pi < parts_.size(); ++pi) {
             Participant& p = parts_[pi];
             if (!p.structure || p.starbase || p.other_type >= 0 || (pi < pass1.size() && pass1[pi] != 0)) continue;
@@ -394,10 +402,7 @@ void TacticalBattle::bt_place_forces(TacticalMode& mode, SimRng& rng, const Para
                 p.unplaced = true;
                 continue;
             }
-            take(static_cast<size_t>(pick), p);
-            p.owner = def >= 0 ? def : p.owner;
-            remember(p, static_cast<size_t>(pick));
-            bt_.used = true;
+            place_structure(p, static_cast<size_t>(pick));
         }
     // Deploy: the starbase, then the structures (participant order), then the start forces.
     for (uint32_t i = 0; i < parts_.size(); ++i)
