@@ -204,8 +204,7 @@ bool is_enemy(Call& c, int32_t a, int32_t b) {
 // False: no step takes the string.
 std::optional<int64_t> cached_enum_convert(const objects::EnumConverter& conv, std::string_view s) {
     struct Slot {
-        const objects::EnumConverter* conv = nullptr;
-        const objects::EnumConverter::Entry* entries = nullptr;
+        uint64_t conv = 0;  // EnumConverter::id
         size_t entry_count = 0;
         bool conv_valid = false;
         bool valid = false;
@@ -214,14 +213,13 @@ std::optional<int64_t> cached_enum_convert(const objects::EnumConverter& conv, s
     };
     constexpr size_t kEnumCacheSlots = 256;  // limit: guard (power-of-two direct-mapped enum lookup cache)
     thread_local std::array<Slot, kEnumCacheSlots> cache{};
-    const size_t h = std::hash<std::string_view>{}(s) ^ (reinterpret_cast<uintptr_t>(&conv) >> 4);
+    const size_t h = std::hash<std::string_view>{}(s) ^ conv.id.value();
     Slot& e = cache[h & (kEnumCacheSlots - 1)];
-    if (e.conv == &conv && e.entries == conv.entries.data() && e.entry_count == conv.entries.size() &&
+    if (e.conv == conv.id.value() && e.entry_count == conv.entries.size() &&
         e.conv_valid == conv.valid && e.key == s)
         return e.valid ? std::optional<int64_t>(e.value) : std::nullopt;
     const auto r = conv.convert(s);
-    e.conv = &conv;
-    e.entries = conv.entries.data();
+    e.conv = conv.id.value();
     e.entry_count = conv.entries.size();
     e.conv_valid = conv.valid;
     e.valid = r.has_value();

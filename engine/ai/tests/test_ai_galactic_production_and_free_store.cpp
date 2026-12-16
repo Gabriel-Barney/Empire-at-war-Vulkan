@@ -2717,6 +2717,20 @@ void test_target_applies_owner_bits() {
     sim.reset_relations();
 }
 
+// An equation read between an owner change and the next search (a script's EvaluatePerception, then FindTarget) resets the
+// shared function memo first: the search must still drop its own picks and candidate lists.
+void test_target_search_after_perception() {
+    ParityWorld pw(false, {"MagicSpace"});
+    pw.run(2);
+    CHECK(applies_pick(pw, "Friendly") == 1);
+    CHECK(pw.sim->change_owner(pw.sim->planets()[1].object, 1));
+    EvalContext ctx;
+    ctx.self = 0;
+    ctx.target = 1;
+    CHECK(pw.world->resolver().evaluate_equation(pw.eqs, pw.eqs.find("One"), ctx).ok);
+    CHECK(applies_pick(pw, "Friendly") == 0);
+}
+
 // An allied owner: false for every flag.
 void test_target_applies_allied_owner() {
     ParityWorld pw(false, {"MagicSpace"});

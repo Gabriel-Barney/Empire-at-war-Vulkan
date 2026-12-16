@@ -63,6 +63,8 @@
 #include "ltm.h"
 #include "lzio.h"
 
+#include "vm_heap_sizes.hpp"
+
 namespace alamo::lua::detail {
 
 namespace {
@@ -84,28 +86,6 @@ constexpr uint64_t kMaxHeapBytes = 1ull << 31;
 constexpr int kMaxTableBits = 24;  // ltable.c MAXBITS (int >= 32 bits)
 // limit: guard save decode: Lua stack size not backed by bytes
 constexpr int32_t kMaxStack = 1 << 24;
-
-// ltable.c / lfunc.c size formulas (sizeCclosure / sizeLclosure live in lfunc.c).
-uint64_t table_bytes(int lsizenode, int64_t sizearray) {
-    return sizeof(::Table) + (lsizenode > 0 ? (uint64_t{1} << lsizenode) * sizeof(::Node) : 0u) +
-           static_cast<uint64_t>(sizearray) * sizeof(::TObject);
-}
-uint64_t cclosure_bytes(int n) {
-    return static_cast<uint64_t>(static_cast<int64_t>(sizeof(::CClosure)) + static_cast<int64_t>(sizeof(::TObject)) * (n - 1));
-}
-uint64_t lclosure_bytes(int n) {
-    return static_cast<uint64_t>(static_cast<int64_t>(sizeof(::LClosure)) + static_cast<int64_t>(sizeof(::TObject*)) * (n - 1));
-}
-uint64_t thread_bytes(int64_t stacksize, int64_t size_ci) {
-    return sizeof(::lua_State) + static_cast<uint64_t>(stacksize) * sizeof(::TObject) +
-           static_cast<uint64_t>(size_ci) * sizeof(::CallInfo);
-}
-uint64_t proto_bytes(const int64_t sizes[6]) {  // code, k, p, lineinfo, locvars, upvalues
-    return sizeof(::Proto) + static_cast<uint64_t>(sizes[0]) * sizeof(::Instruction) +
-           static_cast<uint64_t>(sizes[1]) * sizeof(::TObject) + static_cast<uint64_t>(sizes[2]) * sizeof(::Proto*) +
-           static_cast<uint64_t>(sizes[3]) * sizeof(int) + static_cast<uint64_t>(sizes[4]) * sizeof(::LocVar) +
-           static_cast<uint64_t>(sizes[5]) * sizeof(::TString*);
-}
 
 // ================================================================ C function names
 
@@ -1168,9 +1148,14 @@ struct Validator {
                 break;
             case kCClosure:
                 if (o.marked) return fail("bad closure GC bits");
-                if (o.full)
+                if (o.full) {
                     for (const PVal& v : o.vals)
                         if (!value(v)) return false;
+                    // mt_index reads its upvalues unchecked; heaps saved before its method caches have only the first.
+                    if (im.cfns[o.refs[0]] == index_metamethod() &&
+                        (o.nup != kIndexUpvalues || o.vals[1].tag != vTable || o.vals[2].tag != vTable))
+                        return fail("an object method lookup saved by an older build");
+                }
                 bytes += cclosure_bytes(o.nup);
                 break;
             case kUserdata:

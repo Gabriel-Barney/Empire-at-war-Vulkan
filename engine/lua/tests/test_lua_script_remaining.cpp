@@ -295,6 +295,14 @@ static void test_singletons_and_global_value(const Db& db) {
     CHECK(gnum(vm, "n") == 3.0 && gstr(vm, "s") == "txt" && gtrue(vm, "bb") && gnum(vm, "t1") == 1.0 && gstr(vm, "tk") == "v" &&
           gnum(vm, "tx") == 4.0 && gnil(vm, "u"));
     CHECK(process_global_values().size() == 4);
+    // Many string keys (the node part is sized by count, not 2^count) and tables nested to the depth limit (each
+    // open level keeps 2 stack slots, together past the slots a C function is guaranteed).
+    CHECK(run(vm, "local w = {}; for i = 1, 40 do w['k' .. i] = i end; GlobalValue.Set('wide', w); "
+                  "w = GlobalValue.Get('wide'); sum = 0; for k, v in pairs(w) do sum = sum + v end; "
+                  "local d = {leaf = 5}; for i = 1, 14 do d = {sub = d} end; GlobalValue.Set('deep', d); "
+                  "d = GlobalValue.Get('deep'); for i = 1, 14 do d = d.sub end; leaf = d.leaf; "
+                  "GlobalValue.Set('wide', nil); GlobalValue.Set('deep', nil)") == "");
+    CHECK(gnum(vm, "sum") == 820.0 && gnum(vm, "leaf") == 5.0);
     CHECK(run(vm, "GlobalValue.Set('o', GlobalValue)") == "" && last_message_has(vm, "cannot be a Lua User Variable"));
     CHECK(run(vm, "GlobalValue.Set('o', {GlobalValue})") == "" && last_message_has(vm, "cannot be a Lua User Variable"));
     CHECK(run(vm, "GlobalValue.Get(5)") == "" && last_message_has(vm, "Expected string."));

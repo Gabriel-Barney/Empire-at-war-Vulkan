@@ -655,7 +655,7 @@ int mt_index(lua_State* L) {
     lua_pushcclosure(L, method_call, 3);
     if (cacheable) {
         if (inner_idx == 0) {
-            alamo_lua_createtable(L, 0, 2);
+            alamo_lua_createtable(L, 0, 4);
             inner_idx = lua_gettop(L);
             lua_pushvalue(L, 1);
             lua_pushvalue(L, inner_idx);
@@ -741,7 +741,7 @@ void install_metatable(lua_State* L, LuaVm::Impl& vm) {
     lua_rawset(L, -3);
     lua_setmetatable(L, -2);
     lua_newtable(L);
-    lua_pushcclosure(L, mt_index, 3);
+    lua_pushcclosure(L, mt_index, kIndexUpvalues);
     lua_rawset(L, -3);
     const std::pair<const char*, lua_CFunction> fns[] = {
         {"__call", mt_call}, {"__eq", mt_eq}, {"__tostring", mt_tostring}};
@@ -1065,6 +1065,8 @@ void push_player(lua_State* L, LuaVm::Impl& /*vm*/, int32_t player_id) {
     ud.id = player_id;
     push_cached_userdata(L, ud, static_cast<lua_Number>(player_id));
 }
+
+lua_CFunction index_metamethod() { return mt_index; }
 
 // N1: the bound method closures mt_index pushes (a script can keep one, e.g. local f = obj.Get_Position).
 std::span<const NamedCFunction> runtime_cfunctions_bindings() {

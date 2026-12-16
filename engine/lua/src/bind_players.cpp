@@ -580,7 +580,7 @@ int evaluate_perception(Call& c, const LuaPlayerWorld* w, const PerceptionSource
     // limit: guard per-thread equation name cache slots; collisions fall back to EquationSet::find
     constexpr size_t kEqCacheSlots = 128;
     struct EqCacheSlot {
-        const ai::EquationSet* set = nullptr;
+        uint64_t set = 0;  // EquationSet::instance()
         size_t set_size = 0;
         std::string name;
         uint32_t eq = ai::kUnresolved;
@@ -590,12 +590,12 @@ int evaluate_perception(Call& c, const LuaPlayerWorld* w, const PerceptionSource
     for (const char ch : name) nh = (nh ^ static_cast<unsigned char>(ch)) * 1099511628211ull;
     EqCacheSlot& slot = eq_cache[static_cast<size_t>((nh ^ (nh >> 32)) & (kEqCacheSlots - 1))];
     uint32_t eq = ai::kUnresolved;
-    if (slot.set == src.equations && slot.set_size == src.equations->size() && slot.name == name) {
+    if (slot.set == src.equations->instance() && slot.set_size == src.equations->size() && slot.name == name) {
         eq = slot.eq;
     } else {
         eq = src.equations->find(name);
         if (eq != ai::kUnresolved) {
-            slot.set = src.equations;
+            slot.set = src.equations->instance();
             slot.set_size = src.equations->size();
             slot.name.assign(name);
             slot.eq = eq;

@@ -439,9 +439,10 @@ public:
     void function_memo_on(std::span<const uint8_t> random_free) { fmemo_.random_free = random_free; fmemo_.on = true; }
     void function_memo_off() { fmemo_.on = false; }
     void function_memo_clear() const;
-    // Checks (frame, epoch, object-store stamp, galaxy fingerprint); clears FunctionMemo if anything changed.
-    // Returns true when cleared. Serial sim-thread callers only.
-    bool sync_function_memo() const;
+    // Checks (frame, epoch, galaxy_meta_gen); clears FunctionMemo if anything changed. Returns the number of such clears:
+    // a memo kept elsewhere under the same guard is stale when it differs from the number it was filled at (several
+    // callers sync, so only one of them sees the change itself). Serial sim-thread callers only.
+    uint64_t sync_function_memo() const;
     // the number of a leaf parameter key: equal for equal keys, in this process (0 = the empty key); the leaf index's part
     static uint32_t params_id(const std::string& key);
     bool implements(Root root, std::span<const TokenId> path, const TokenTable& tokens) const override;
@@ -630,6 +631,7 @@ private:
         int64_t guard_frame = -1;
         uint64_t guard_epoch = ~uint64_t{0};
         uint64_t guard_meta_gen = ~uint64_t{0};
+        uint64_t guard_clears = 0;
         // Per-frame read-through caches for O(N^3) connectivity, BFS islands, and planet_income_preview.
         // Cleared in function_memo_clear() whenever (frame, epoch, galaxy_meta_gen) advances.
         struct IslandsData {

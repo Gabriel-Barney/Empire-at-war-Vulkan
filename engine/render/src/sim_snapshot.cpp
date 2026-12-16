@@ -125,6 +125,7 @@ std::string land_terrain_model(std::span<const std::string> mapping, std::string
 void SnapshotTypeTable::build(const GameObjectTypes& types, objects::ModeKind mode, const GameTypeResolver* resolver,
                               std::string_view land_environment) {
     mode_ = mode;
+    id_ = {};
     info_.assign(types.size(), {});
     const bool space = mode == objects::ModeKind::Space;
     const MpPalette pal = resolver ? resolver->palette() : default_mp_palette();
@@ -829,18 +830,19 @@ void apply_snapshot_attitude(SimSnapshot& snap, const std::function<bool(ObjectI
 #ifdef ALAMO_SIM_HAVE_BATTLES
 void apply_battle_projectiles(const sim::BattleReadView& battle, SimSnapshot& snap, const SnapshotTypeTable& table) {
     const std::vector<tactical::combat::ProjectileDesc>& descs = battle.combat_data().projectiles;
-    thread_local const void* cached_descs = nullptr;
-    thread_local size_t cached_descs_n = 0;
-    thread_local const void* cached_table = nullptr;
-    thread_local size_t cached_table_n = 0;
+    // Keyed by the names, not the descs' address: the next battle's can get a freed battle's.
+    thread_local std::vector<std::string> cached_names;
+    thread_local uint64_t cached_table = 0;  // SnapshotTypeTable::instance()
     thread_local std::vector<objects::TypeIndex> types;
-    if (cached_descs != descs.data() || cached_descs_n != descs.size() || cached_table != &table || cached_table_n != table.size()) {
+    if (cached_table != table.instance() ||
+        !std::ranges::equal(cached_names, descs, {}, {}, &tactical::combat::ProjectileDesc::name)) {
         types.assign(descs.size(), objects::kNone);
-        for (size_t i = 0; i < descs.size(); ++i) types[i] = table.find(descs[i].name);
-        cached_descs = descs.data();
-        cached_descs_n = descs.size();
-        cached_table = &table;
-        cached_table_n = table.size();
+        cached_names.resize(descs.size());
+        for (size_t i = 0; i < descs.size(); ++i) {
+            types[i] = table.find(descs[i].name);
+            cached_names[i] = descs[i].name;
+        }
+        cached_table = table.instance();
     }
     thread_local std::vector<tactical::combat::ProjectileView> views;
     views.clear();

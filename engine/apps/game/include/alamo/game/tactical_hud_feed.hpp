@@ -119,7 +119,7 @@ private:
     std::vector<ui::Rgba8> selection_colors_;
     const galactic::GalacticSim* selection_colors_galaxy_ = nullptr;
     std::vector<uint8_t> wing_type_cache_;
-    const objects::GameObjectTypes* wing_cached_types_ = nullptr;
+    uint64_t wing_cached_types_ = 0;  // the id of the types' category converter (EnumConverter::id): new with every load
     uint64_t wing_fighter_mask_ = 0x1;
     uint64_t wing_bomber_mask_ = 0x2;
     ui::SidebarInput sidebar_;
