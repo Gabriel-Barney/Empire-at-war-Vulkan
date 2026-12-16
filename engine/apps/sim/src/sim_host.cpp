@@ -705,7 +705,13 @@ bool SimHost::tick_once() {
     if (recorder_->log().records.empty()) recorder_->capture(frame_);  // initial state (after load)
     // T1 Begin_Tick.
     ++frame_;
-    profile::begin_tick(frame_);  // wall-clock profiler; nothing below reads it
+    const GameMode* top_mode = modes_.top();
+    const profile::Mode tick_mode = !top_mode                                   ? profile::Mode::Unknown
+                                  : top_mode->kind() == ModeKind::Galactic      ? profile::Mode::Galactic
+                                  : top_mode->kind() == ModeKind::Space         ? profile::Mode::SpaceBattle
+                                  : top_mode->kind() == ModeKind::Land          ? profile::Mode::LandBattle
+                                                                                : profile::Mode::Unknown;
+    profile::begin_tick(frame_, tick_mode);  // wall-clock profiler; nothing below reads it
     step("T1.begin_tick");
     // T2 scheduled commands due this frame (handler runs inside, in drain order).
     batch_crc_ = 0;

@@ -30,6 +30,12 @@ bool App::activate_special_fleet(uint32_t fleet_id, uint32_t planet_id) {
 }
 
 void App::post_tick() {
+    if (ft_.ticks_ran < 255u) ++ft_.ticks_ran;
+    struct SnapshotTimer {
+        Clock::time_point t0;
+        float& out;
+        ~SnapshotTimer() { out += static_cast<float>(ms_since(t0)); }
+    } snap_timer{Clock::now(), ft_.snapshot};
     audio_.sim_tick();
     audio_.on_events(session_->presentation_events(), data_.types, local_player());  // this tick's events
     if (session_->take_reveal_sfx()) {  // GRC 1.3: a planet was revealed by the galactic pre-step (frame > 0)
@@ -127,6 +133,7 @@ void App::post_tick() {
         // Selection mirror <- the synced selection once the local orders were drained.
         if (session_->host().frame() > session_ui_.last_submit_frame) session_ui_.orders.set_selection(synced_selection());
         std::vector<std::pair<uint64_t, Vec3>> pos;
+        pos.reserve(bview_.frame().objects.size());
         for (const render::SnapshotObject& o : bview_.frame().objects) pos.emplace_back(static_cast<uint64_t>(o.id), o.position);
         audio_.set_object_positions(std::move(pos));
     } else {

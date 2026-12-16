@@ -152,6 +152,53 @@ void test_report() {
     CHECK(!format_report(r).empty());
     CHECK(build_report({}).ticks == 0);
 }
+
+void test_modes_and_timestamps() {
+    CHECK(std::string(mode_name(Mode::Galactic)) == "galactic");
+    CHECK(std::string(mode_name(Mode::SpaceBattle)) == "space");
+    CHECK(std::string(mode_name(Mode::LandBattle)) == "land");
+    CHECK(std::string(mode_name(Mode::Menu)) == "menu/load");
+    CHECK(std::string(mode_name(Mode::Unknown)) == "unknown");
+
+    start(16);
+    CHECK(ring_capacity() == 16);
+    const ZoneId zg = register_zone("test.gal");
+    const ZoneId zs = register_zone("test.space");
+    begin_tick(1, Mode::Galactic);
+    add_zone_ns(zg, 4'000'000);
+    end_tick();
+    begin_tick(2, Mode::SpaceBattle);
+    add_zone_ns(zs, 12'000'000);
+    end_tick();
+    begin_tick(3, Mode::LandBattle);
+    add_zone_ns(zs, 8'000'000);
+    end_tick();
+    stop();
+
+    const auto snap = snapshot();
+    CHECK(snap.size() == 3);
+    CHECK(snap[0].mode == Mode::Galactic && snap[0].start_ns > 0);
+    CHECK(snap[1].mode == Mode::SpaceBattle && snap[1].start_ns >= snap[0].start_ns);
+    CHECK(snap[2].mode == Mode::LandBattle && snap[2].start_ns >= snap[1].start_ns);
+
+    const auto per_mode = build_mode_reports(snap);
+    CHECK(per_mode.size() == 3);
+    CHECK(per_mode[0].mode == Mode::Galactic && per_mode[0].report.ticks == 1 && per_mode[0].report.mode == Mode::Galactic);
+    CHECK(per_mode[1].mode == Mode::SpaceBattle && per_mode[1].report.ticks == 1 && per_mode[1].report.mode == Mode::SpaceBattle);
+    CHECK(per_mode[2].mode == Mode::LandBattle && per_mode[2].report.ticks == 1 && per_mode[2].report.mode == Mode::LandBattle);
+
+    const std::string text = format_mode_reports(snap);
+    CHECK(text.find("=== tick profile: 3 ticks") != std::string::npos);
+    CHECK(text.find("=== tick profile [galactic]: 1 ticks") != std::string::npos);
+    CHECK(text.find("=== tick profile [space]: 1 ticks") != std::string::npos);
+    CHECK(text.find("=== tick profile [land]: 1 ticks") != std::string::npos);
+
+    // Single-mode run labels the header directly without duplicating the section.
+    std::vector<TickRecord> single = {snap[1]};
+    const std::string single_text = format_mode_reports(single);
+    CHECK(single_text.find("=== tick profile [space]: 1 ticks") != std::string::npos);
+    CHECK(single_text.find("=== tick profile: 1 ticks") == std::string::npos);
+}
 }  // namespace
 
 int main() {
@@ -162,6 +209,7 @@ int main() {
     test_ring_wrap();
     test_threads_sum_exactly();
     test_report();
+    test_modes_and_timestamps();
     if (g_fail) {
         std::printf("%d check(s) failed\n", g_fail);
         return 1;

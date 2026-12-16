@@ -43,6 +43,7 @@ struct State {
     int64_t tick_start = 0;
     int64_t lap_at = 0;
     uint64_t frame = 0;
+    Mode mode = Mode::Unknown;
     bool in_tick = false;
     State() {
         for (auto& b : busy) b.store(0, std::memory_order_relaxed);
@@ -64,6 +65,17 @@ uint32_t clamp_u32(int64_t v) {
 }
 
 }  // namespace
+
+const char* mode_name(Mode m) noexcept {
+    switch (m) {
+        case Mode::Galactic: return "galactic";
+        case Mode::SpaceBattle: return "space";
+        case Mode::LandBattle: return "land";
+        case Mode::Menu: return "menu/load";
+        case Mode::Unknown: break;
+    }
+    return "unknown";
+}
 
 ZoneId register_zone(const char* name) {
     ZoneTable& t = zones();
@@ -115,10 +127,11 @@ void stop() {
     st().in_tick = false;
 }
 
-void begin_tick(uint64_t frame) {
+void begin_tick(uint64_t frame, Mode mode) {
     if (!enabled()) return;
     State& s = st();
     s.frame = frame;
+    s.mode = mode;
     s.tick_start = s.lap_at = now_ns();
     s.in_tick = true;
     // Work done between ticks (background jobs, the host's own frame) is not part of this tick.
@@ -145,7 +158,9 @@ void end_tick() {
     TickRecord& r = s.ring[s.closed % s.ring.size()];
     r = TickRecord{};
     r.frame = s.frame;
+    r.start_ns = s.tick_start > 0 ? static_cast<uint64_t>(s.tick_start) : 0ull;
     r.total_ns = clamp_u32(end - s.tick_start);
+    r.mode = s.mode;
     const uint32_t zc = zone_count();
     for (uint32_t z = 0; z < zc; ++z) {
         int64_t sum = 0;
@@ -158,6 +173,7 @@ void end_tick() {
 }
 
 uint64_t ticks_recorded() { return st().closed; }
+uint32_t ring_capacity() { return static_cast<uint32_t>(st().ring.size()); }
 
 std::vector<TickRecord> snapshot(uint32_t max_ticks) {
     State& s = st();
@@ -191,11 +207,15 @@ Report build_report(const std::vector<TickRecord>& ticks, double budget_ms, uint
     std::vector<uint32_t> totals;
     totals.reserve(ticks.size());
     uint64_t sum_total = 0;
+    Mode uniform_mode = ticks[0].mode;
+    bool same_mode = true;
     for (const TickRecord& t : ticks) {
+        if (t.mode != uniform_mode) same_mode = false;
         totals.push_back(t.total_ns);
         sum_total += t.total_ns;
         if (ms(t.total_ns) > budget_ms) ++rep.over_budget;
     }
+    if (same_mode) rep.mode = uniform_mode;
     std::sort(totals.begin(), totals.end());
     rep.mean_ms = ms(sum_total) / static_cast<double>(ticks.size());
     rep.p50_ms = pct(totals, 0.50);
@@ -236,6 +256,7 @@ Report build_report(const std::vector<TickRecord>& ticks, double budget_ms, uint
         const TickRecord& t = ticks[order[n]];
         WorstTick w;
         w.frame = t.frame;
+        w.mode = t.mode;
         w.total_ms = ms(t.total_ns);
         std::vector<std::pair<uint32_t, uint32_t>> zv;  // (ns, zone)
         for (uint32_t z = 0; z < zc; ++z)
@@ -264,7 +285,10 @@ std::string format_report(const Report& r) {
         std::snprintf(buf, sizeof buf, fmt, a...);
         out += buf;
     };
-    add("=== tick profile: %llu ticks\n", static_cast<unsigned long long>(r.ticks));
+    if (r.mode != Mode::Unknown)
+        add("=== tick profile [%s]: %llu ticks\n", mode_name(r.mode), static_cast<unsigned long long>(r.ticks));
+    else
+        add("=== tick profile: %llu ticks\n", static_cast<unsigned long long>(r.ticks));
     if (r.ticks == 0) return out;
     add("tick ms: mean %.3f  p50 %.3f  p99 %.3f  max %.3f  | budget %.2f ms: %llu tick(s) over (%.2f%%)\n", r.mean_ms,
         r.p50_ms, r.p99_ms, r.max_ms, r.budget_ms, static_cast<unsigned long long>(r.over_budget),
@@ -280,9 +304,42 @@ std::string format_report(const Report& r) {
     }
     add("worst %zu ticks:\n", r.worst.size());
     for (const WorstTick& w : r.worst) {
-        add("  frame %-8llu %8.3f ms ", static_cast<unsigned long long>(w.frame), w.total_ms);
+        if (r.mode == Mode::Unknown && w.mode != Mode::Unknown)
+            add("  frame %-8llu [%-9s] %8.3f ms ", static_cast<unsigned long long>(w.frame), mode_name(w.mode), w.total_ms);
+        else
+            add("  frame %-8llu %8.3f ms ", static_cast<unsigned long long>(w.frame), w.total_ms);
         for (const auto& [name, v] : w.top) add(" %s=%.3f", name.c_str(), v);
         out += "\n";
+    }
+    return out;
+}
+
+std::vector<ModeReport> build_mode_reports(const std::vector<TickRecord>& ticks, double budget_ms, uint32_t worst_count) {
+    static constexpr Mode kOrder[] = {Mode::Galactic, Mode::SpaceBattle, Mode::LandBattle, Mode::Menu, Mode::Unknown};
+    std::vector<ModeReport> out;
+    for (Mode m : kOrder) {
+        std::vector<TickRecord> sub;
+        for (const TickRecord& t : ticks)
+            if (t.mode == m) sub.push_back(t);
+        if (sub.empty()) continue;
+        ModeReport mr;
+        mr.mode = m;
+        mr.report = build_report(sub, budget_ms, worst_count);
+        mr.report.mode = m;
+        out.push_back(std::move(mr));
+    }
+    return out;
+}
+
+std::string format_mode_reports(const std::vector<TickRecord>& ticks, double budget_ms, uint32_t worst_count) {
+    const Report overall = build_report(ticks, budget_ms, worst_count);
+    std::string out = format_report(overall);
+    const std::vector<ModeReport> modes = build_mode_reports(ticks, budget_ms, worst_count);
+    if (modes.size() > 1) {
+        for (const ModeReport& mr : modes) {
+            out += "\n";
+            out += format_report(mr.report);
+        }
     }
     return out;
 }

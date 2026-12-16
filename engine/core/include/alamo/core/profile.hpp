@@ -19,13 +19,16 @@
 namespace alamo::profile {
 
 // limit: guard profiler zone registry (code-defined zones; extra -> kNoZone)
-inline constexpr uint32_t kMaxZones = 192;  // sp0 (2026-11-14): 96 -> 192 for the perception / services step zones
+inline constexpr uint32_t kMaxZones = 320;  // 192 -> 320 so attract-battle tactical zones never crowd out galactic AI/Lua zones
 // limit: dynamic profiler accumulators; more threads share slots, never refuses
 inline constexpr uint32_t kMaxThreads = 32;     // accumulator slots; more threads share slots (still correct)
 // limit: dynamic profiler busy slots; higher job slots fold into the last
 inline constexpr uint32_t kMaxBusySlots = 32;   // job-system slots; slot 0 is the sim thread helping while it waits
 using ZoneId = uint16_t;
 inline constexpr ZoneId kNoZone = 0xFFFF;
+
+enum class Mode : uint8_t { Unknown = 0, Galactic = 1, SpaceBattle = 2, LandBattle = 3, Menu = 4 };
+const char* mode_name(Mode m) noexcept;
 
 // Registers a zone name (idempotent: the same name returns the same id). Thread-safe. kNoZone when the table is full.
 ZoneId register_zone(const char* name);
@@ -88,7 +91,9 @@ private:
 // One closed tick. Values saturate at ~4.29 s (uint32 ns).
 struct TickRecord {
     uint64_t frame = 0;
+    uint64_t start_ns = 0;  // monotonic steady_clock ns (timeline / trace export)
     uint32_t total_ns = 0;
+    Mode mode = Mode::Unknown;
     uint32_t zone_ns[kMaxZones] = {};
     uint32_t busy_ns[kMaxBusySlots] = {};
 };
@@ -96,8 +101,8 @@ struct TickRecord {
 // ---- session control (sim thread) ----
 // Allocates the ring (oldest ticks are overwritten) and turns timing on. Calling it again restarts.
 void start(uint32_t ring_ticks = 16384);
-void stop();                       // timing off; the recorded ticks stay readable
-void begin_tick(uint64_t frame);   // no-op when off
+void stop();                                                 // timing off; the recorded ticks stay readable
+void begin_tick(uint64_t frame, Mode mode = Mode::Unknown);  // no-op when off
 void lap_impl(const char* zone);
 // Time since the previous lap / begin_tick goes to `zone` (sim thread only); no-op when off or outside a tick.
 inline void lap(const char* zone) {
@@ -105,6 +110,7 @@ inline void lap(const char* zone) {
 }
 void end_tick();                   // closes the record
 uint64_t ticks_recorded();         // ticks closed since start() (may exceed the ring size)
+uint32_t ring_capacity();          // currently allocated ring size (0 before start)
 // The ring contents, oldest first; at most the newest `max_ticks` (the alamo_game overlay reads only its window).
 // Sim thread, or while no tick runs.
 std::vector<TickRecord> snapshot(uint32_t max_ticks = 0xFFFFFFFFu);
@@ -118,10 +124,12 @@ struct ZoneStat {
 };
 struct WorstTick {
     uint64_t frame = 0;
+    Mode mode = Mode::Unknown;
     double total_ms = 0;
     std::vector<std::pair<std::string, double>> top;  // biggest zones of that tick, ms
 };
 struct Report {
+    Mode mode = Mode::Unknown;      // set when every tick shares one known mode (or per-mode sub-report)
     uint64_t ticks = 0;
     double mean_ms = 0, p50_ms = 0, p99_ms = 0, max_ms = 0;
     double budget_ms = 0;
@@ -130,8 +138,18 @@ struct Report {
     std::vector<WorstTick> worst;   // by total, largest first
     std::vector<double> busy_share; // per job slot: busy time / total tick time (empty slots dropped)
 };
+struct ModeReport {
+    Mode mode = Mode::Unknown;
+    Report report;
+};
 // Builds the report from the ring. budget_ms: the tick length that counts as a spike (default one 30 Hz tick).
 Report build_report(const std::vector<TickRecord>& ticks, double budget_ms = 1000.0 / 30.0, uint32_t worst_count = 20);
 std::string format_report(const Report& r);
+// Per-mode reports (Galactic, SpaceBattle, LandBattle, Menu, Unknown — only non-empty buckets included).
+std::vector<ModeReport> build_mode_reports(const std::vector<TickRecord>& ticks,
+                                           double budget_ms = 1000.0 / 30.0, uint32_t worst_count = 20);
+// Overall report, followed by per-mode breakdowns whenever ticks span more than one mode.
+std::string format_mode_reports(const std::vector<TickRecord>& ticks,
+                                double budget_ms = 1000.0 / 30.0, uint32_t worst_count = 20);
 
 }  // namespace alamo::profile

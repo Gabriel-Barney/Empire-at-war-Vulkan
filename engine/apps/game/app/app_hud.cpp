@@ -343,6 +343,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
 }
 
 void App::build_tactical_hud() {
+    const auto hf0 = Clock::now();
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     const uint32_t w = targets_.width, h = targets_.height;
     auto& hud = session_ui_.battle.hud;
@@ -550,7 +551,10 @@ void App::build_tactical_hud() {
             hf.object_tooltip_health = info.health;
         }
     }
+    ft_.hud_feed += static_cast<float>(ms_since(hf0));
+    const auto hb0 = Clock::now();
     ui_.tactical_hud.build(hf, units, ui_.hud_types);
+    ft_.hud_build += static_cast<float>(ms_since(hb0));
     if (ui_.tactical_hud.palette_closed()) observers.palette(0);
     if (ui_.tactical_hud.stats().reticles > 0) ++totals_.tactical.reticle_frames;
 }
