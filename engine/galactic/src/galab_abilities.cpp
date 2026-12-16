@@ -511,6 +511,7 @@ bool GalacticSim::neutralize_do(int32_t player, PlanetIndex planet, ObjectHandle
         hero_depart(target, planet, c.target_respawn);
     } else {
         p.clear_siphon();  // 0x3ff1f0
+        ++reveal_.meta_gen;
     }
     count_neutralized(player, counted);
     add_credits(player, -price, false);

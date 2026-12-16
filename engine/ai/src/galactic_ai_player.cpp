@@ -103,9 +103,9 @@ PlanetIndex PlayerAi::setup_stage(PlanetIndex target, int level, const TaskForce
 // The AI's remaining galactic population for the solver 0x5f5080 (AI_GALACTIC_3 Â§3.5) [H; M "committed"]: capacity -
 // pop of the galactic free-store units (skipping units at unusable planets) - the population committed by the
 // player's instantiated plans (PP+0x1A8 over the budget's goal structs).
-double GalacticAiWorld::Impl::ai_remaining_pop(int32_t player) const {
+double GalacticAiWorld::Impl::ai_remaining_pop(int32_t player, std::span<const ObjectHandle> fu) const {
     double r = static_cast<double>(sim.population_capacity(player));
-    for (const ObjectHandle u : free_units(player)) {
+    for (const ObjectHandle u : fu) {
         // A2 gal t04: "unusable planet" = not revealed (Is_Planet_Revealed 0x3fa420, A2GAL_READINGS 2.3) [H].
         if (sim.population_skips(player, planet_of_unit(u))) continue;
         r -= pop_of(store.type(u));
@@ -116,6 +116,10 @@ double GalacticAiWorld::Impl::ai_remaining_pop(int32_t player) const {
         if (it != pps.end()) r -= it->second.pop;
     }
     return r;
+}
+
+double GalacticAiWorld::Impl::ai_remaining_pop(int32_t player) const {
+    return ai_remaining_pop(player, free_units(player));
 }
 
 bool PlayerAi::accept(Goal& g) {
@@ -199,13 +203,59 @@ void PlayerAi::budget_weights() {
     // removed) the weight is 0 but the member counts. Negatives -> 0, w / Σw, 1 / members when Σw = 0 (AiBudget).
     const size_t n = w->defs.categories.size();
     std::vector<float> raw(n, 0.0f);
+    struct Entry {
+        int32_t ci = 0;
+        uint32_t eq = kUnresolved;
+        const std::string* name = nullptr;
+        double value = 0.0;
+        uint8_t prepared = 0;
+        uint8_t ok = 0;
+    };
+    std::vector<Entry> entries;
+    entries.reserve(ctx.budget.members().size());
+    std::vector<uint32_t> prep;
     for (const int32_t ci : ctx.budget.members()) {
-        const auto c = static_cast<size_t>(ci);
-        const std::string& eq = ctx.templates.budget_equation(ci);
-        if (eq.empty()) continue;
-        raw[c] = ctx.budget.initialised() ? ctx.budget.weight(ci) : 0.0f;
+        const std::string& eq_name = ctx.templates.budget_equation(ci);
+        if (eq_name.empty()) continue;
+        const uint32_t eq = w->equation(eq_name);
+        Entry e{ci, eq, &eq_name, 0.0, 0, 0};
+        if (w->concurrent_equation(eq)) {
+            e.prepared = 1;
+            prep.push_back(static_cast<uint32_t>(entries.size()));
+        }
+        entries.push_back(e);
+    }
+    // limit: guard (amortize ParallelFor wakeup over budget weight equations)
+    constexpr uint32_t kMinFanOut = 4;
+    if (prep.size() >= kMinFanOut) {
+        w->memo_guard();
+        w->res.function_memo_on(w->random_free());
+        {
+            const GalacticSimTokenResolver::ParallelGuard pguard(w->res);
+            w->cfg.pf(static_cast<uint32_t>(prep.size()), 1, [this, &entries, &prep](uint32_t b, uint32_t e) {
+                for (uint32_t i = b; i < e; ++i) {
+                    Entry& en = entries[prep[i]];
+                    en.ok = w->evaluate_concurrent(player, ctx.opponent, en.eq, -1, en.value) ? 1 : 0;
+                }
+            });
+        }
+        w->res.function_memo_off();
+    } else {
+        for (Entry& en : entries) en.prepared = 0;
+    }
+    for (const Entry& en : entries) {
+        const auto c = static_cast<size_t>(en.ci);
+        raw[c] = ctx.budget.initialised() ? ctx.budget.weight(en.ci) : 0.0f;
         double v = 0.0;
-        if (evaluate(eq, -1, v)) raw[c] = static_cast<float>(v);
+        bool ok = false;
+        if (en.prepared) {
+            w->evaluated_batched(player, ctx.opponent, en.eq, *en.name, -1, en.ok != 0, en.value);
+            ok = en.ok != 0;
+            v = en.value;
+        } else {
+            ok = w->evaluate_id(player, ctx.opponent, en.eq, *en.name, -1, v);
+        }
+        if (ok) raw[c] = static_cast<float>(v);
     }
     if (!ctx.budget.initialised()) ctx.budget.init(raw, w->sim.credits(player));
     else ctx.budget.reweight(raw);
@@ -321,8 +371,20 @@ void PlayerAi::execution_service(int64_t) {
     w->claim_units(player);
     w->service_build_tasks(player);
     w->service_statuses(player);
-    w->auto_land_free_units(player);  // unit hook step 2 (AI_GALACTIC §2.8)
-    w->service_free_store(player);
+    {
+        // Share one O(1) fleet/surface lookup memo across auto_land_free_units and service_free_store (auto-invalidates
+        // whenever store.stamp() or orders changes).
+        GalacticAiWorld::Impl::UnitLocMemo loc_memo;
+        GalacticAiWorld::Impl::UnitLocMemo* const prev_memo = w->unit_loc_memo;
+        w->unit_loc_memo = &loc_memo;
+        struct Reset {
+            GalacticAiWorld::Impl::UnitLocMemo*& slot;
+            GalacticAiWorld::Impl::UnitLocMemo* prev;
+            ~Reset() { slot = prev; }
+        } reset{w->unit_loc_memo, prev_memo};
+        w->auto_land_free_units(player);  // unit hook step 2 (AI_GALACTIC §2.8)
+        w->service_free_store(player);
+    }
     for (size_t i = 0; i < bonuses.size();) {
         const bool added = ctx.goals.give_desire_bonus(bonuses[i].goal_type, bonuses[i].target, bonuses[i].bonus);
         if (added || bonuses[i].deadline <= w->now) {

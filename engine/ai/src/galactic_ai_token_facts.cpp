@@ -119,13 +119,23 @@ double galactic_ai_planet_force(const gal::GalacticSim& sim, std::span<const Gal
             // mask +0x1658 (Capital when 0, Capital from `categories`). The port keeps both families in `structures`:
             // DUMMY_ORBITAL_STRUCTURE (0x60) types are the orbital ones. Vanilla: none of these types has AI_Combat_Power,
             // so this adds 0.
+            uint64_t capital_bit = 0;
+            bool capital_bit_ready = false;
             for (const bool orbital : {false, true})
                 for (const ObjectHandle s : ps.structures) {
                     if (!st.alive(s)) continue;
                     const uint32_t t = static_cast<uint32_t>(st.type(s));
                     if (t >= rules.types.size() || gal::is_orbital_structure_type(rules.types[t]) != orbital) continue;
                     if (!orbital && !(t < types.size() && types[t].special_weapon_space)) continue;
-                    if ((mask & galactic_ai_structure_mask(types, t, categories)) != 0) sum += power(t);
+                    uint64_t sm = t < types.size() ? types[t].garrison_mask : 0u;
+                    if (sm == 0) {
+                        if (!capital_bit_ready) {
+                            capital_bit = ai_category_bit("Capital", categories);
+                            capital_bit_ready = true;
+                        }
+                        sm = capital_bit;
+                    }
+                    if ((mask & sm) != 0) sum += power(t);
                 }
         }
     } else {  // 0x6d95d0

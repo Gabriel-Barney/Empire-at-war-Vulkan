@@ -163,6 +163,7 @@ void GalacticSim::apply_ownership(PlanetIndex planet, int32_t derived) {
         p.initialised = true;
         p.owner = derived;
         p.control = p.target_control;
+        ++reveal_.meta_gen;
         // The Benefits_From_Corruption type-3 start is first_political_corruption, run by start() after the
         // Corruption_Level_Override loop (MCX4_GAL2_RE_ANSWERS Q2).
         return;
@@ -191,7 +192,7 @@ void GalacticSim::apply_ownership(PlanetIndex planet, int32_t derived) {
                                      econ::political_delta(1, m, c.political_control_change_seconds));
     // GE 4.2: dropping from >= 1 to < 1 calls 0x403490 for both queues ([M] "re-checks the head"): no
     // observable effect is modelled yet.
-    (void)before;
+    if (p.control != before) ++reveal_.meta_gen;
 }
 
 void GalacticSim::first_political_corruption(PlanetIndex planet) {
@@ -214,6 +215,7 @@ void GalacticSim::first_political_corruption(PlanetIndex planet) {
 }
 
 void GalacticSim::on_owner_change(PlanetIndex planet, int32_t old_owner) {
+    ++reveal_.meta_gen;
     PlanetState& p = planets_[planet];
     const int32_t now_owner = p.owner;
     p.leaning = now_owner;  // [port] the last applied owner; derive_owner reads it only before the first pass

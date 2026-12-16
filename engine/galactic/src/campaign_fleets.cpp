@@ -171,6 +171,7 @@ void GalacticSim::depart_hop(uint32_t fleet, PlanetIndex from, PlanetIndex to, b
     f.from = from;
     f.to = to;
     f.moving = true;
+    ++reveal_.force_gen;
     if (emit_events_) {
         GalacticEvent ev;
         ev.kind = leave_orbit ? GalacticEventKind::FleetDeparted : GalacticEventKind::FleetBounced;
@@ -225,6 +226,7 @@ void GalacticSim::arrive(uint32_t fleet) {
     const PlanetIndex at = f.to, prev = f.from;
     PlanetState& p = planets_[at];
     f.moving = false;
+    ++reveal_.force_gen;
     // 1. inaccessible planet: turn back to the previous hop and stop there [H].
     if (is_planet_hidden(at) && (!players_[static_cast<size_t>(f.owner)].human || !p.in_battle)) {
         f.path = {at, prev};

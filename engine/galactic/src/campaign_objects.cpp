@@ -33,6 +33,7 @@ ObjectHandle GalacticSim::spawn(int32_t player, PlanetIndex planet, uint32_t typ
 }
 
 bool GalacticSim::create_unit(int32_t player, PlanetIndex planet, uint32_t type) {
+    invalidate_query_memo();
     PlanetState& p = planets_[planet];
     const TypeInfo& t = rules_->types[type];
     switch (t.kind) {
@@ -44,17 +45,32 @@ bool GalacticSim::create_unit(int32_t player, PlanetIndex planet, uint32_t type)
         p.starbase = spawn(player, planet, type, p.object);
         p.starbase_level = t.base_level;
         p.starbase_owner = player;
+        if (records_.unit_planet_hint.size() <= p.starbase.slot())
+            records_.unit_planet_hint.resize(static_cast<size_t>(p.starbase.slot()) + 1, kInvalidPlanet);
+        records_.unit_planet_hint[p.starbase.slot()] = planet;
+        ++reveal_.meta_gen;
         return true;
     }
-    case UnitKind::GroundStructure:
-        p.structures.push_back(spawn(player, planet, type, p.object));
+    case UnitKind::GroundStructure: {
+        const ObjectHandle h = spawn(player, planet, type, p.object);
+        p.structures.push_back(h);
+        if (records_.unit_planet_hint.size() <= h.slot())
+            records_.unit_planet_hint.resize(static_cast<size_t>(h.slot()) + 1, kInvalidPlanet);
+        records_.unit_planet_hint[h.slot()] = planet;
+        ++reveal_.meta_gen;
         return true;
-    case UnitKind::GroundUnit:
+    }
+    case UnitKind::GroundUnit: {
         // OI galactic (SG 1.7): a company with a Company_Transport_Unit is placed as a transport (surface or a new
         // orbit fleet); without one the former surface placement stays [port].
         if (t.company_transport < rules_->types.size()) return place_company(player, planet, type);
-        p.surface.push_back(spawn(player, planet, type, {}));
+        const ObjectHandle h = spawn(player, planet, type, {});
+        p.surface.push_back(h);
+        if (records_.unit_planet_hint.size() <= h.slot())
+            records_.unit_planet_hint.resize(static_cast<size_t>(h.slot()) + 1, kInvalidPlanet);
+        records_.unit_planet_hint[h.slot()] = planet;
         return true;
+    }
     case UnitKind::SpaceUnit:
     case UnitKind::Squadron: {
         // 0x401660 [H] (#1022): every created ship is a "fleet of 1" placed by 0x4338d0 in slot 0, a literal: no join, no
@@ -104,6 +120,11 @@ uint32_t GalacticSim::create_fleet(int32_t player, PlanetIndex planet, int32_t s
 // after the unit leaves.
 void GalacticSim::fleet_member_joined(uint32_t fleet, ObjectHandle unit) {
     if (fleet >= fleets_.size() || !store_->exists(unit)) return;
+    ++reveal_.force_gen;
+    const size_t slot = unit.slot();
+    if (records_.unit_fleet_hint.size() <= slot) records_.unit_fleet_hint.resize(slot + 1, kNoFleet);
+    records_.unit_fleet_hint[slot] = fleet;
+    if (slot < records_.unit_planet_hint.size()) records_.unit_planet_hint[slot] = kInvalidPlanet;
     const uint32_t t = static_cast<uint32_t>(store_->type(unit));
     if (t < rules_->types.size() && rules_->types[t].prevents_story_autoresolve) fleets_[fleet].story_autoresolve_lock = true;
 }
@@ -127,6 +148,7 @@ void GalacticSim::kill_fleet(uint32_t fleet) {
     remove_from_orbit(f.planet, fleet);
     f.alive = false;
     f.moving = false;
+    ++reveal_.force_gen;
     if (const auto it = std::lower_bound(live_fleets_.begin(), live_fleets_.end(), fleet); it != live_fleets_.end() && *it == fleet)
         live_fleets_.erase(it);
     store_->destroy(f.object);
@@ -135,14 +157,41 @@ void GalacticSim::kill_fleet(uint32_t fleet) {
 PlanetIndex GalacticSim::location_of(ObjectHandle object) const {
     const uint32_t fl = fleet_of(object);
     if (fl != kNoFleet) return fleets_[fl].planet;
+    const size_t slot = object.slot();
+    if (slot < records_.unit_planet_hint.size()) {
+        const PlanetIndex pi = records_.unit_planet_hint[slot];
+        if (pi < planets_.size()) {
+            const PlanetState& p = planets_[pi];
+            if (p.starbase == object ||
+                (!p.structures.empty() && std::find(p.structures.begin(), p.structures.end(), object) != p.structures.end()) ||
+                (!p.surface.empty() && std::find(p.surface.begin(), p.surface.end(), object) != p.surface.end()))
+                return pi;
+        }
+    }
+    if (slot < records_.unit_fleet_hint.size()) {
+        const uint32_t hf = records_.unit_fleet_hint[slot];
+        if (hf < fleets_.size() && fleets_[hf].alive &&
+            std::find(fleets_[hf].contents.begin(), fleets_[hf].contents.end(), object) != fleets_[hf].contents.end())
+            return fleets_[hf].planet;
+    }
     for (PlanetIndex i = 0; i < planets_.size(); ++i) {
         const PlanetState& p = planets_[i];
-        if (p.starbase == object || std::find(p.structures.begin(), p.structures.end(), object) != p.structures.end() ||
-            std::find(p.surface.begin(), p.surface.end(), object) != p.surface.end())
+        if (p.starbase == object ||
+            (!p.structures.empty() && std::find(p.structures.begin(), p.structures.end(), object) != p.structures.end()) ||
+            (!p.surface.empty() && std::find(p.surface.begin(), p.surface.end(), object) != p.surface.end())) {
+            if (records_.unit_planet_hint.size() <= slot) records_.unit_planet_hint.resize(slot + 1, kInvalidPlanet);
+            records_.unit_planet_hint[slot] = i;
+            if (slot < records_.unit_fleet_hint.size()) records_.unit_fleet_hint[slot] = kNoFleet;
             return i;
+        }
     }
-    for (const FleetState& f : fleets_)
-        if (f.alive && std::find(f.contents.begin(), f.contents.end(), object) != f.contents.end()) return f.planet;
+    for (const uint32_t fi : live_fleets_)
+        if (std::find(fleets_[fi].contents.begin(), fleets_[fi].contents.end(), object) != fleets_[fi].contents.end()) {
+            if (records_.unit_fleet_hint.size() <= slot) records_.unit_fleet_hint.resize(slot + 1, kNoFleet);
+            records_.unit_fleet_hint[slot] = fi;
+            if (slot < records_.unit_planet_hint.size()) records_.unit_planet_hint[slot] = kInvalidPlanet;
+            return fleets_[fi].planet;
+        }
     return kInvalidPlanet;
 }
 
@@ -234,6 +283,7 @@ bool GalacticSim::destroy_object_auto_resolve(ObjectHandle object) {
 
 bool GalacticSim::destroy_object(ObjectHandle object) {
     if (!store_->alive(object)) return false;
+    invalidate_query_memo();
     auto destroyed = [this](ObjectHandle h, PlanetIndex at, bool fleet) {
         if (!fleet && hooks_.scoring.destroyed && store_->alive(h)) hooks_.scoring.destroyed(h);  // storyb t14
         if (!records_.company_survivors.empty() && store_->exists(h)) {  // mcx4 t22
@@ -268,6 +318,7 @@ bool GalacticSim::destroy_object(ObjectHandle object) {
         if (p.starbase == object) {
             p.starbase = {};
             p.starbase_level = 0;
+            ++reveal_.meta_gen;
             GalacticEvent ev;
             ev.kind = GalacticEventKind::StarbaseLevelChanged;
             ev.player = p.starbase_owner;
@@ -277,7 +328,9 @@ bool GalacticSim::destroy_object(ObjectHandle object) {
             emit(ev);
             p.starbase_owner = kNoPlayer;
         }
+        const size_t before_structures = p.structures.size();
         erase_value(p.structures, object);
+        if (p.structures.size() != before_structures) ++reveal_.meta_gen;
         erase_value(p.surface, object);
     }
     for (uint32_t i = 0; i < fleets_.size(); ++i) {
@@ -350,6 +403,7 @@ RejectReason GalacticSim::invade(int32_t player, PlanetIndex planet, std::span<c
         }
         p.surface.push_back(m);
     }
+    ++reveal_.force_gen;
     GalacticEvent ev;
     ev.kind = GalacticEventKind::UnitsLanded;
     ev.player = player;

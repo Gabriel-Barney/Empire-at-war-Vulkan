@@ -68,14 +68,16 @@ std::vector<GalacticSimTokenResolver::FoggedLeaf> GalacticSimTokenResolver::fogg
 }
 
 bool GalacticSimTokenResolver::cache_holds(std::string_view leaf, int32_t inst, int32_t self) const {
-    std::lock_guard<std::shared_mutex> lock(mu_);
     CacheKey lo;
     lo.leaf = std::string(leaf);
     lo.inst = inst;
     lo.self = self;
     lo.rehash();  // no parameters: the node's first entry or later
-    const auto it = cache_.lower_bound(lo);
-    return it != cache_.end() && it->first.leaf == leaf && it->first.inst == inst && it->first.self == self;
+    CacheShard& sh = cache_.shards[shard_of(lo.leaf_hash)];
+    std::lock_guard<std::mutex> lock(sh.mu);
+    const LeafCache& shard = sh.entries;
+    const auto it = shard.lower_bound(lo);
+    return it != shard.end() && it->first.leaf == leaf && it->first.inst == inst && it->first.self == self;
 }
 
 }  // namespace alamo::ai

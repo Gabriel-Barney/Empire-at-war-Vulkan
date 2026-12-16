@@ -20,6 +20,8 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "alamo/ai/ai_definitions.hpp"
@@ -93,6 +95,10 @@ public:
     std::unique_ptr<lua::LuaVm> blank_vm(const std::string& name);
     // A new instance of `plan` as acquire() makes one when its pool is empty (chunk + Base_Definitions).
     std::unique_ptr<lua::LuaVm> fresh(uint32_t plan, std::string* err = nullptr);
+    // Pre-builds the fresh VMs that upcoming acquire() calls for `plans` will need (beyond each plan's free pool)
+    // in parallel on `pf` when >= 2 fresh VMs are needed. Preserves exact vms_created(), pool contents, and Lua heaps.
+    void prepare_fresh(std::span<const uint32_t> plans, const ParallelFor& pf);
+    void clear_staged();
     // Replaces every pool (one vector per plan, plan order) and the created counter. A null entry stands for this
     // runtime's pristine(plan) VM, which is kept there (and stays pristine); every other VM of the old pools is destroyed.
     // `pristine_from` (indexed by plan, may be shorter): a non-null VM there (legacy_pristine) becomes the plan's
@@ -138,6 +144,7 @@ private:
         std::string name, file, source;
         int32_t pool_count = 1;
         std::vector<std::unique_ptr<lua::LuaVm>> free;
+        std::vector<std::unique_ptr<lua::LuaVm>> staged;  // transient parallel-built fresh VMs, never saved/hashed
         const lua::LuaVm* pristine = nullptr;  // in `free`, or null (cleared when acquired)
         mutable uint64_t digest = 0;           // pristine_digest() cache
         mutable bool digest_known = false;
@@ -224,12 +231,15 @@ public:
     void clear() {
         vms_.clear();
         missing_.clear();
+        fast_vms_.clear();
+        fast_missing_.clear();
     }
     size_t loaded() const { return vms_.size(); }
     // Teardown: moves every loaded VM to the end of `out` (name order) and forgets them (missing kept).
     void take_vms(std::vector<std::unique_ptr<lua::LuaVm>>& out) {
         for (auto& [key, l] : vms_) out.push_back(std::move(l.vm));
         vms_.clear();
+        fast_vms_.clear();
     }
 
     // ---- N1 save / load ----
@@ -242,11 +252,20 @@ public:
     void restore(std::map<std::string, Loaded> vms, std::set<std::string> missing) {
         vms_ = std::move(vms);
         missing_ = std::move(missing);
+        rebuild_index();
     }
 
 private:
+    void rebuild_index() {
+        fast_vms_.clear();
+        fast_missing_.clear();
+        for (auto& [k, l] : vms_) fast_vms_.emplace(k, l.vm.get());
+        for (const std::string& k : missing_) fast_missing_.emplace(k);
+    }
     std::map<std::string, Loaded> vms_;  // upper-cased file name (ordered)
     std::set<std::string> missing_;
+    std::unordered_map<std::string_view, lua::LuaVm*, AsciiIHash, AsciiIEqual> fast_vms_;
+    std::unordered_set<std::string_view, AsciiIHash, AsciiIEqual> fast_missing_;
 };
 
 // The plan files of every folder in load order: list(folder + "*.lua") per kPlanFolders entry, in the lister's order

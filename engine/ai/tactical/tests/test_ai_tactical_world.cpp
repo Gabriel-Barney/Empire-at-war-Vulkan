@@ -2964,10 +2964,10 @@ void test_service_callbacks() {
         CHECK(calls.empty());
         s.step(burst);
         if (sliced) {
-            CHECK((calls == std::vector<int>{1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}));
+            CHECK((calls == std::vector<int>{1, 3, 4}));
             const auto errors = s.world->lua_errors();
             CHECK(errors.size() == 1 && errors[0].find("first failure") != std::string::npos);
-            s.step(burst + 1);
+            for (int extra = 1; extra <= 4; ++extra) s.step(burst + extra);
         }
         CHECK((calls == std::vector<int>{1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}));
         const auto errors = s.world->lua_errors();
@@ -2985,7 +2985,8 @@ std::vector<ServiceTick> service_continuation(SaveProbe probe, SavePoint point, 
     // have produced their frigate and issue an order every planning period (three frames).
     const int burst = units ? (amortize ? 62 : 61) : 73;
     const size_t total = units ? 17 : 3;
-    const size_t batch = amortize ? (units ? 12 : 2) : total;
+    const size_t batch = amortize ? (units ? 4 : 1) : total;
+    const size_t batches = (total + batch - 1) / batch;
     const ParallelFor pf = test::make_thread_parallel_for(workers + 1);
     SaveSession a(0, probe, amortize, pf);
     for (int f = 1; f < burst; ++f) a.step(f);
@@ -2994,10 +2995,12 @@ std::vector<ServiceTick> service_continuation(SaveProbe probe, SavePoint point, 
     CHECK((units ? a.world->free_store_size(0) : a.world->running_plans()) == total);
     check_service_batch(trace.back(), probe, 1, batch);
     const bool drained = point == SavePoint::Drained;
-    const int save_at = burst + (drained ? 1 : 0);
+    const int save_at = burst + (drained ? static_cast<int>(batches - 1) : 0);
     if (drained) {
-        trace.push_back(service_tick(a, save_at));
-        check_service_batch(trace.back(), probe, batch + 1, total - batch);
+        for (size_t b = 1; b < batches; ++b) {
+            trace.push_back(service_tick(a, burst + static_cast<int>(b)));
+            check_service_batch(trace.back(), probe, b * batch + 1, std::min(batch, total - b * batch));
+        }
     }
 
     SaveSession b(0, probe, amortize, pf);
@@ -3011,10 +3014,12 @@ std::vector<ServiceTick> service_continuation(SaveProbe probe, SavePoint point, 
     size_t later = 0;
     for (int f = save_at + 1; f <= end; ++f) {
         auto x = service_tick(a, f), y = service_tick(b, f);
-        if (point == SavePoint::Pending && f == burst + 1)
-            check_service_batch(y, probe, batch + 1, total - batch);
+        if (point == SavePoint::Pending && f > burst && f < burst + static_cast<int>(batches)) {
+            const size_t bi = static_cast<size_t>(f - burst);
+            check_service_batch(y, probe, bi * batch + 1, std::min(batch, total - bi * batch));
+        }
         CHECK(x == y);
-        if (f > burst + 1) later += x.commands.size();
+        if (f >= burst + static_cast<int>(batches)) later += x.commands.size();
         trace.push_back(std::move(x));
     }
     CHECK(later >= total);

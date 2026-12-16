@@ -35,8 +35,37 @@ bool has_param(std::span<const Param> params, std::string_view name);
 bool param_number(std::span<const Param> params, std::string_view name, double& out);
 uint64_t category_mask_of(std::span<const Param> params, const objects::EnumConverter* categories);
 std::string mask_text(uint64_t m);
+struct ParamResolved {
+    bool has_type = false;
+    bool has_faction = false;
+    double only_complete = 0.0;
+    double attenuator = 0.0;
+    double count = 1.0;
+    double level = 1.0;
+    uint64_t faction_mask = 0;
+    std::vector<uint32_t> faction_ids_hi;
+    uint32_t first_faction = gal::kNoIndex;
+    std::vector<uint32_t> type_ids_sorted;
+    std::vector<uint32_t> type_ids_ordered;
+    bool has_type_match(uint32_t t) const noexcept {
+        if (type_ids_sorted.empty()) return false;
+        if (type_ids_sorted.size() <= 8) {
+            for (const uint32_t id : type_ids_sorted)
+                if (id == t) return true;
+            return false;
+        }
+        return std::binary_search(type_ids_sorted.begin(), type_ids_sorted.end(), t);
+    }
+    bool has_faction_id(uint32_t f) const noexcept {
+        if (f == gal::kNoIndex) return false;
+        if (f < 64u) return (faction_mask & (uint64_t{1} << f)) != 0;
+        return std::binary_search(faction_ids_hi.begin(), faction_ids_hi.end(), f);
+    }
+};
+const ParamResolved& param_resolved_memo(std::span<const Param> params, const gal::GalacticRules& rules,
+                                         uint32_t param_uid = 0);
 const std::string& param_key_memo(std::span<const Param> params, bool category_as_mask, const objects::EnumConverter* categories,
-                                  uint32_t* id);
+                                  uint32_t* id = nullptr, uint32_t param_uid = 0);
 
 inline constexpr double kNever = 1.0e18;              // TimeSince* of an event that never happened [H]
 // the GameConstants the tokens normalise by are read from the data (AI_GALACTIC_TOKENS §2 neighbour lists and
@@ -78,6 +107,11 @@ struct GalacticSimTokenResolver::Impl {
 
     // set when a handler finds no branch for the path (dispatches(); nullptr in evaluation).
     bool* unmatched = nullptr;
+    const Param* cur_params_data = nullptr;
+    uint32_t cur_param_uid = 0;
+    uint32_t uid_for(std::span<const Param> params) const noexcept {
+        return params.data() == cur_params_data ? cur_param_uid : 0u;
+    }
 
     Impl(const GalacticSimTokenResolver& res, const EvalContext& c)
         : r(res), ctx(c), sim(*res.sim_), rules(res.sim_->rules()), st(res.sim_->store()), planets(res.sim_->planets()),
@@ -90,42 +124,71 @@ struct GalacticSimTokenResolver::Impl {
     }
 
     // ---- the leaf cache (AI_GALACTIC_TOKENS §9.9 [H]) ----
-    // The node = (leaf, evaluator instance, the system's player); the entry = the parameter set. `force_leaf` /
-    // `force_inst`: the node a 0xE recompute runs for (no lookup, the result is stored and re-stamped).
-    const std::string* force_leaf = nullptr;
-    int32_t force_inst = -1;
+    // The node = (leaf, evaluator instance, the system's player); the entry = the parameter set. `force_node`:
+    // the exact cache node a 0xE recompute runs for (no lookup/key rebuild, the result is stored and re-stamped directly).
+    LeafCache::value_type* force_node = nullptr;
+    bool defer_dirty = false;
+    bool* force_stored = nullptr;
     template <class F>
     bool leaf(std::string_view key, int32_t inst, int32_t life, std::span<const Param> params, F&& compute, double& out) const {
+        if (life != 0 && t_leaf_depth == 0 && t_token_cached) *t_token_cached = true;  // CachedProbe
+        const bool need_lock = r.cache_.locking_needed();
+        if (life != 0 && force_node != nullptr && t_leaf_depth == 0 && force_node->first.self == ctx.self &&
+            force_node->first.leaf == key && force_node->first.inst == inst) {
+            bool computed = false;
+            {
+                ++t_leaf_depth;
+                struct Depth {
+                    ~Depth() { --t_leaf_depth; }
+                } depth;
+                computed = compute(out);
+            }
+            if (!computed) return false;
+            if (!defer_dirty && force_node->second.crc_ready) {
+                CacheShard& csh = r.cache_.shards[GalacticSimTokenResolver::shard_of(force_node->first.leaf_hash)];
+                std::unique_lock<std::mutex> clock(csh.mu, std::defer_lock);
+                if (need_lock) clock.lock();
+                csh.dirty.emplace_back(&force_node->first, &force_node->second);
+            }
+            force_node->second.store(out, r.frame_);
+            if (force_stored) *force_stored = true;
+            return true;
+        }
         std::string pk;  // sp4a: the lookup builds only the parameter key (empty for no parameters); the leaf name is a view
         uint32_t pk_id = 0;  // its number (index_)
-        if (life != 0 && t_leaf_depth == 0 && t_token_cached) *t_token_cached = true;  // CachedProbe
+        size_t ik_hash = 0;  // single hash for both shard selection and flat index probe
         bool absent = false;  // the lookup found no node: a new one is built before the exclusive lock
+        LeafCache::value_type* existing_node = nullptr;
+        IndexShard* existing_ix_sh = nullptr;
+        const uint32_t puid = uid_for(params);
         if (life != 0) {
-            // the memo's key is only valid until the next leaf on this thread (compute() may run one): a hit uses it at
-            // once, a miss copies it below before computing.
-            uint32_t pid = 0;  // the parameter key's number (0: no parameters)
-            const std::string_view memo = params.empty() ? std::string_view() : std::string_view(param_key_memo(params, key.substr(0, 3) == "PF:", r.categories_, &pid));
-            const bool forced = force_leaf != nullptr && *force_leaf == key && force_inst == inst;
-            if (!forced) {
-                bool hit = false;
-                {  // a lookup only reads the cache: shared, so the batched values do not queue on it
-                    std::shared_lock<std::shared_mutex> lock(r.mu_);
-                    const auto ix = r.index_.find(LeafIndexKey{key, inst, ctx.self, pid});
-                    const LeafCache::value_type* node = ix == r.index_.end() ? nullptr : ix->second;
-                    absent = node == nullptr;
-                    if (node && node->second.stamp != 0 &&
-                        (life == kLifeForever ||
-                         static_cast<int64_t>(r.frame_) <= static_cast<int64_t>(node->second.stamp) + static_cast<int64_t>(life) * kAiFps)) {
-                        out = node->second.value;
-                        hit = true;
-                    }
-                }
-                if (hit) {
-                    if (!t_cache_uncounted) r.hits_.fetch_add(1, std::memory_order_relaxed);  // counted callers are serial
-                    return true;
+            uint32_t pid = 0;
+            const std::string_view memo = params.empty()
+                                              ? std::string_view()
+                                              : std::string_view(param_key_memo(params, key.substr(0, 3) == "PF:", r.categories_, &pid, puid));
+            bool hit = false;
+            const LeafIndexKey ik{key, inst, ctx.self, pid};
+            ik_hash = LeafIndexHash{}(ik);
+            IndexShard& ix_sh = r.cache_.index[GalacticSimTokenResolver::index_shard_of(ik_hash)];
+            existing_ix_sh = &ix_sh;
+            {  // 64-way sharded read; serial sim-thread callers skip locking completely
+                std::shared_lock<std::shared_mutex> lock(ix_sh.mu, std::defer_lock);
+                if (need_lock) lock.lock();
+                LeafCache::value_type* node = ix_sh.map.find(ik, ik_hash);
+                absent = node == nullptr;
+                existing_node = node;
+                if (node && node->second.stamp != 0 &&
+                    (life == kLifeForever ||
+                     static_cast<int64_t>(r.frame_) <= static_cast<int64_t>(node->second.stamp) + static_cast<int64_t>(life) * kAiFps)) {
+                    out = node->second.value;
+                    hit = true;
                 }
             }
-            pk.assign(memo);
+            if (hit) {
+                if (!t_cache_uncounted) r.hits_.fetch_add(1, std::memory_order_relaxed);  // counted callers are serial
+                return true;
+            }
+            if (absent) pk.assign(memo);
             pk_id = pid;
         }
         bool computed = false;
@@ -138,34 +201,76 @@ struct GalacticSimTokenResolver::Impl {
         }
         if (!computed) return false;  // failures are never cached
         if (life != 0) {
-            // A new key's node (its strings and parameters) is allocated here, outside the exclusive lock the batched
-            // values share; under the lock it is spliced in (no allocation), or dropped after the lock when another
-            // thread stored the key first.
+            if (existing_node) {
+                std::unique_lock<std::shared_mutex> ilock(existing_ix_sh->mu, std::defer_lock);
+                if (need_lock) ilock.lock();
+                if (existing_node->second.crc_ready) {
+                    CacheShard& csh = r.cache_.shards[GalacticSimTokenResolver::shard_of(existing_node->first.leaf_hash)];
+                    std::unique_lock<std::mutex> clock(csh.mu, std::defer_lock);
+                    if (need_lock) clock.lock();
+                    csh.dirty.emplace_back(&existing_node->first, &existing_node->second);
+                }
+                existing_node->second.store(out, r.frame_);
+                return true;
+            }
+            if (!need_lock) {
+                if (pk.empty() && !params.empty())
+                    pk = param_key_memo(params, key.size() >= 3 && key[0] == 'P' && key[1] == 'F' && key[2] == ':', r.categories_, nullptr, puid);
+                CacheKey ck{std::string(key), inst, ctx.self, std::move(pk)};
+                ck.rehash();
+                CacheShard& csh = r.cache_.shards[GalacticSimTokenResolver::shard_of(ck.leaf_hash)];
+                auto [it, inserted] = csh.entries.try_emplace(std::move(ck));
+                LeafCache::value_type* node = &*it;
+                if (inserted) {
+                    node->second.params.assign(params.begin(), params.end());
+                    node->second.param_uid = puid;
+                    existing_ix_sh->map.emplace(LeafIndexKey{node->first.leaf, inst, ctx.self, pk_id}, ik_hash, node);
+                    csh.crc_digests_valid = false;
+                    csh.dirty.emplace_back(&node->first, &node->second);
+                } else if (node->second.crc_ready) {
+                    csh.dirty.emplace_back(&node->first, &node->second);
+                }
+                node->second.store(out, r.frame_);
+                return true;
+            }
             LeafCache::node_type fresh_node;
             const auto build = [&] {
+                if (pk.empty() && !params.empty())
+                    pk = param_key_memo(params, key.substr(0, 3) == "PF:", r.categories_, nullptr, puid);
                 LeafCache one;
                 CacheKey ck{std::string(key), inst, ctx.self, std::move(pk)};
                 ck.rehash();
                 const auto it = one.try_emplace(std::move(ck)).first;
                 it->second.params.assign(params.begin(), params.end());
+                it->second.param_uid = puid;
                 return one.extract(it);
             };
             if (absent) fresh_node = build();
-            std::lock_guard<std::shared_mutex> lock(r.mu_);
-            // an expired node is stored again in place: the index (complete) finds it without the map's key compares
-            LeafCache::value_type* node = nullptr;
-            bool inserted = false;
-            if (const auto ix = r.index_.find(LeafIndexKey{key, inst, ctx.self, pk_id}); ix != r.index_.end()) {
-                node = ix->second;
+            const LeafIndexKey ik{key, inst, ctx.self, pk_id};
+            IndexShard& ix_sh = *existing_ix_sh;
+            std::unique_lock<std::shared_mutex> ilock(ix_sh.mu);
+            LeafCache::value_type* node = ix_sh.map.find(ik, ik_hash);
+            if (node != nullptr) {
+                if (node->second.crc_ready) {
+                    CacheShard& csh = r.cache_.shards[GalacticSimTokenResolver::shard_of(node->first.leaf_hash)];
+                    std::lock_guard<std::mutex> clock(csh.mu);
+                    csh.dirty.emplace_back(&node->first, &node->second);
+                }
             } else {
                 if (fresh_node.empty()) fresh_node = build();
-                auto res = r.cache_.insert(std::move(fresh_node));
+                CacheShard& csh = r.cache_.shards[GalacticSimTokenResolver::shard_of(fresh_node.key().leaf_hash)];
+                std::lock_guard<std::mutex> clock(csh.mu);
+                auto res = csh.entries.insert(std::move(fresh_node));
                 node = &*res.position;
-                inserted = res.inserted;
-                if (inserted) r.index_.emplace(LeafIndexKey{node->first.leaf, inst, ctx.self, pk_id}, node);
-                else fresh_node = std::move(res.node);  // dropped with the lock released
+                if (res.inserted) {
+                    ix_sh.map.emplace(LeafIndexKey{node->first.leaf, inst, ctx.self, pk_id}, ik_hash, node);
+                    csh.crc_digests_valid = false;
+                    csh.dirty.emplace_back(&node->first, &node->second);
+                } else {
+                    if (node->second.crc_ready) csh.dirty.emplace_back(&node->first, &node->second);
+                    fresh_node = std::move(res.node);  // dropped after locks release
+                }
             }
-            if (inserted || node->second.crc_ready) r.dirty_.emplace_back(&node->first, &node->second);
             node->second.store(out, r.frame_);  // #152: the CRC bytes are rebuilt at the next capture
         }
         return true;
@@ -203,12 +308,6 @@ struct GalacticSimTokenResolver::Impl {
     int32_t budget_key(std::span<const Param> params) const {
         return ai_budget_key(params, r.hooks_.goal_category,
                              [this](std::string_view n) { return ai_category_bit(n, r.categories_); });
-    }
-    bool type_named(uint32_t t, std::span<const std::string_view> names) const {
-        if (t >= rules.types.size()) return false;
-        for (const std::string_view n : names)
-            if (ai_iequal(rules.types[t].name, n)) return true;
-        return false;
     }
     // D+0x230 = the planet type's Special_Structures_Land (+0x92C) (MaxStructureSlots; MaxGroundbaseLevel takes
     // min(5, it) [M: the D path 0x4b7eb0 is unread, the no-D path is type+0x92C]); not the legacy <Max_Ground_Base>
@@ -308,8 +407,58 @@ struct GalacticSimTokenResolver::Impl {
         return value;
     }
 
+    bool graph_cache_valid() const noexcept {
+        return r.fmemo_.guard_frame == sim.frame() && r.fmemo_.guard_epoch == r.epoch_ &&
+               r.fmemo_.guard_meta_gen == sim.galaxy_meta_gen();
+    }
+    double connectivity_at(int32_t player, bool internal, size_t p) const {
+        if (!graph_cache_valid()) return connectivity(player, internal)[p];
+        auto& fm = r.fmemo_;
+        const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(player)) << 1) | (internal ? 1ull : 0ull);
+        const bool need_lock = r.cache_.locking_needed();
+        {
+            std::shared_lock<std::shared_mutex> lock(fm.graph_mu, std::defer_lock);
+            if (need_lock) lock.lock();
+            if (const auto it = fm.connectivity_cache.find(key); it != fm.connectivity_cache.end())
+                return it->second[p];
+        }
+        std::vector<double> vals = connectivity(player, internal);
+        const double res = vals[p];
+        {
+            std::unique_lock<std::shared_mutex> lock(fm.graph_mu, std::defer_lock);
+            if (need_lock) lock.lock();
+            fm.connectivity_cache.try_emplace(key, std::move(vals));
+        }
+        return res;
+    }
+
     // Planet income, read-only (Planet_Income(P, gross = 0) 0x3f68b0 without the side effects) [port].
-    double planet_income(size_t i) const { return static_cast<double>(sim.planet_income_preview(static_cast<PlanetIndex>(i))); }
+    double planet_income(size_t i) const {
+        if (!graph_cache_valid()) return static_cast<double>(sim.planet_income_preview(static_cast<PlanetIndex>(i)));
+        auto& fm = r.fmemo_;
+        const bool need_lock = r.cache_.locking_needed();
+        {
+            std::shared_lock<std::shared_mutex> lock(fm.graph_mu, std::defer_lock);
+            if (need_lock) lock.lock();
+            if (i < fm.planet_income_ready.size() && fm.planet_income_ready[i])
+                return static_cast<double>(fm.planet_income_cache[i]);
+        }
+        const float v = sim.planet_income_preview(static_cast<PlanetIndex>(i));
+        {
+            std::unique_lock<std::shared_mutex> lock(fm.graph_mu, std::defer_lock);
+            if (need_lock) lock.lock();
+            if (fm.planet_income_ready.size() < planets.size()) {
+                fm.planet_income_ready.assign(planets.size(), 0);
+                fm.planet_income_cache.assign(planets.size(), 0.0f);
+            }
+            if (i < fm.planet_income_ready.size()) {
+                fm.planet_income_cache[i] = v;
+                fm.planet_income_ready[i] = 1;
+                fm.planet_income_dirty = true;
+            }
+        }
+        return static_cast<double>(v);
+    }
 
     // Potential income 0x3f83b0 (A2I_TOKENS_RE §1.4) [H]: the planet's income at full political control, in float, in this
     // order: base x black-market multiplier, the force-alignment term (as Planet_Income), the political term at
@@ -352,8 +501,8 @@ struct GalacticSimTokenResolver::Impl {
     // f x u = 0, btime(T, none) = 0, or a non-zero Parameter_Category (default all bits; 0 = no test) that T's
     // CategoryMask does not meet; add (double)(f x u x (cost / btime / 30)) in float.
     bool force_maintenance_unn(size_t p, bool enemy, std::span<const Param> params, double& out) const {
-        const uint64_t cat = category_param(params);
         return cached(token_spec(TokenScope::Force, "MAINTENANCEUNNORMALIZED"), enemy, static_cast<int32_t>(p), params, [&](double& v) {
+            const uint64_t cat = category_param(params);
             v = 0.0;
             for (const uint32_t f : planets[p].orbit) {
                 if (f >= sim.fleets().size()) continue;
@@ -397,9 +546,9 @@ struct GalacticSimTokenResolver::Impl {
         }, out);
     }
     // GroundTotalUnnormalized 0x6d95d0 / SpaceTotalUnnormalized 0x6dbd50 (live; the cache is the caller's).
-    double force_raw(size_t p, bool enemy, bool space, uint64_t cat) const {
-        return galactic_ai_planet_force(sim, r.types_, static_cast<PlanetIndex>(p), ctx.self, enemy, space, cat, r.categories_);
-    }
+    using PlanetForceSummary = GalacticSimTokenResolver::FunctionMemo::PlanetForceSummary;
+    PlanetForceSummary planet_force_summary(size_t p) const;
+    double force_raw(size_t p, bool enemy, bool space, uint64_t cat) const;
     bool force_unn(size_t p, bool enemy, bool space, std::span<const Param> params, double& out) const {
         static constexpr const TokenSpec* kSpec[2] = {&token_spec(TokenScope::Force, "GROUNDTOTALUNNORMALIZED"),
                                                       &token_spec(TokenScope::Force, "SPACETOTALUNNORMALIZED")};
@@ -433,25 +582,38 @@ struct GalacticSimTokenResolver::Impl {
     }
     bool has_force(size_t p, bool enemy, bool space, std::span<const Param> params, double& out) const {
         const TokenSpec& spec = space ? token_spec(TokenScope::Force, "HASSPACEFORCE") : token_spec(TokenScope::Force, "HASGROUNDFORCE");
-        const std::vector<std::string_view> fac = param_texts(params, "Parameter_Faction");
-        auto faction_ok = [&](int32_t owner) {
-            if (fac.empty()) return true;
-            const uint32_t f = valid_player(owner) ? players[static_cast<size_t>(owner)].faction : gal::kNoIndex;
-            for (const std::string_view n : fac)
-                if (f < rules.factions.size() && ai_iequal(rules.factions[f].name, n)) return true;
-            return false;
-        };
         return cached(spec, enemy, static_cast<int32_t>(p), params, [&](double& v) {
+            const ParamResolved& pr = param_resolved_memo(params, rules, uid_for(params));
+            auto faction_ok = [&](int32_t owner) {
+                if (!pr.has_faction) return true;
+                const uint32_t f = valid_player(owner) ? players[static_cast<size_t>(owner)].faction : gal::kNoIndex;
+                return pr.has_faction_id(f);
+            };
+            const PlanetForceSummary sum = planet_force_summary(p);
+            const int32_t single = space ? sum.space_fleet_owner : sum.surface_owner;
+            if (single == -1) {
+                v = 0.0;
+                return true;
+            }
+            if (single >= 0) {
+                v = b2d(side(enemy, single) && faction_ok(single));
+                return true;
+            }
             bool any = false;
             const gal::PlanetState& ps = planets[p];
             if (space) {
                 for (const uint32_t f : ps.orbit)
                     if (f < sim.fleets().size() && sim.fleets()[f].alive && !sim.fleets()[f].moving &&
-                        side(enemy, sim.fleets()[f].owner) && faction_ok(sim.fleets()[f].owner))
+                        side(enemy, sim.fleets()[f].owner) && faction_ok(sim.fleets()[f].owner)) {
                         any = true;
+                        break;
+                    }
             } else {
                 for (const ObjectHandle u : ps.surface)
-                    if (st.alive(u) && side(enemy, st.owner(u)) && faction_ok(st.owner(u))) any = true;
+                    if (st.alive(u) && side(enemy, st.owner(u)) && faction_ok(st.owner(u))) {
+                        any = true;
+                        break;
+                    }
             }
             v = b2d(any);
             return true;
@@ -462,49 +624,25 @@ struct GalacticSimTokenResolver::Impl {
 
     // ---------------- target (planet) ----------------
     int32_t political_player(size_t p) const { return planets[p].owner; }  // TargetPlayerID [M: owner = control record]
-    bool has_structure(size_t p, std::span<const Param> params, bool count, double& out) const {
-        if (!has_param(params, "Parameter_Type")) return false;
-        return cached(count ? token_spec(TokenScope::Target, "STRUCTURECOUNT") : token_spec(TokenScope::Target, "HASSTRUCTURE"), true,
-                      static_cast<int32_t>(p), params, [&](double& v) {
-            const std::vector<std::string_view> names = param_texts(params, "Parameter_Type");  // on a miss only
-            double only_complete = 0.0;
-            param_number(params, "Parameter_Only_Consider_Complete", only_complete);
-            const gal::PlanetState& ps = planets[p];
-            int32_t n = 0;
-            for (const ObjectHandle s : ps.structures) n += st.alive(s) && type_named(st.type(s), names) ? 1 : 0;
-            if (ps.starbase && st.alive(ps.starbase) && type_named(st.type(ps.starbase), names)) ++n;
-            if (only_complete != 1.0)
-                for (const auto& q : ps.queue)
-                    for (size_t i = 0; i < q.size(); ++i)
-                        if ((count || i == 0) && type_named(q[i].type, names)) ++n;
-            v = count ? static_cast<double>(n) : b2d(n > 0);
-            return true;
-        }, out);
-    }
+    bool has_structure(size_t p, std::span<const Param> params, bool count, double& out) const;
     bool has_base_of_level(size_t p, bool ground, std::span<const Param> params, double& out) const {
-        double level = 1.0;
-        param_number(params, "Parameter_Level", level);
-        const auto l = static_cast<int32_t>(level + 0.5);
+        const ParamResolved& pr = param_resolved_memo(params, rules, uid_for(params));
+        const auto l = static_cast<int32_t>(pr.level + 0.5);
         if (l <= 0) return false;
         const int32_t have = ground ? sim.ground_base_level(static_cast<PlanetIndex>(p)) : planets[p].starbase_level;
         out = b2d(have >= l);
         return true;
     }
     bool is_faction(int32_t owner, std::span<const Param> params, double& out) const {
-        if (!has_param(params, "Parameter_Faction")) return false;
+        const ParamResolved& pr = param_resolved_memo(params, rules, uid_for(params));
+        if (!pr.has_faction) return false;
         const uint32_t f = valid_player(owner) ? players[static_cast<size_t>(owner)].faction : gal::kNoIndex;
-        bool is = false;
-        for (const std::string_view n : param_texts(params, "Parameter_Faction"))
-            is = is || (f < rules.factions.size() && ai_iequal(rules.factions[f].name, n));
-        out = b2d(is);
+        out = b2d(pr.has_faction_id(f));
         return true;
     }
     // Island analysis 0x4e4850 for Self [port: hop-count shortest paths]: components of Self's planets over the
     // routes, sizes, and the flags of the planets on the paths between islands.
-    struct Islands {
-        std::vector<int32_t> sizes;  // per island
-        std::vector<uint8_t> connects, largest;
-    };
+    using Islands = GalacticSimTokenResolver::FunctionMemo::IslandsData;
     Islands islands(int32_t self) const {
         Islands is;
         const size_t n = planets.size();
@@ -568,77 +706,66 @@ struct GalacticSimTokenResolver::Impl {
         if (l2 >= 0) mark_path(l1, l2, is.largest);
         return is;
     }
-
-    // P4 ai: BlackMarketAbilitiesAvailable 0x65c280 / BlackMarketMinimumAbilityPrice 0x65e5e0 (AI_GALACTIC_TOKENS rows,
-    // P4_SIM_SYSTEMS §1.7) [H unless marked]. Items = the black-market table (file order) offered on the planet: item
-    // faction unset or the planet owner's faction ([inferred] the offer rule of P4 §1.3); "used" = purchased by the
-    // Parameter_Faction player (the first player of that faction, index order [inferred]; none = nothing purchased).
-    // Available: the planet carries Corruption_Black_Market (6) and some item is not purchased. Minimum price: min over
-    // those items of Base_Cost x (Uncommon_Price_Multiplier when the item's faction lags its tech: P4 §1.3 single-player
-    // rule) + Planet_Black_Market_Modifier; none -> 1e18 + modifier. [port] The tutorial costs are not used here.
-    bool black_market(size_t p, std::span<const Param> params, bool available, double& v) const {
-        uint32_t fac = gal::kNoIndex;
-        for (const std::string_view n : param_texts(params, "Parameter_Faction")) {
-            fac = rules.find_faction(n);
-            if (fac != gal::kNoIndex) break;
+    template <class F>
+    auto with_islands(int32_t self, F&& fn) const {
+        if (!graph_cache_valid()) {
+            const Islands is = islands(self);
+            return fn(is);
         }
-        if (fac == gal::kNoIndex) return false;  // faction parameter absent / unknown [H]
-        int32_t buyer = -1;
-        for (size_t i = 0; i < players.size() && buyer < 0; ++i)
-            if (players[i].faction == fac) buyer = static_cast<int32_t>(i);
-        const gal::PlanetState& ps = planets[p];
-        const gal::SpecialRules& sp = rules.special;
-        const uint32_t owner_fac = valid_player(ps.owner) ? players[static_cast<size_t>(ps.owner)].faction : gal::kNoIndex;
-        const double modifier = static_cast<double>(sp.type(ps.type).black_market_modifier);
-        constexpr int8_t kCorruptionBlackMarket = 6;  // Corruption_Black_Market
-        bool any = false;
-        double best = kNever;
-        for (uint32_t i = 0; i < sp.items.size(); ++i) {
-            const gal::BlackMarketItemDef& it = sp.items[i];
-            if (it.faction != gal::kNoIndex && it.faction != owner_fac) continue;
-            if (buyer >= 0 && sim.bm_has_item(buyer, i)) continue;
-            any = true;
-            float u = 1.0f;
-            if (it.faction != gal::kNoIndex)
-                for (size_t q = 0; q < players.size(); ++q)
-                    if (players[q].faction == it.faction && sim.player_tech(static_cast<int32_t>(q)) < it.tech_level) {
-                        u = it.uncommon_price_multiplier;
-                        break;
-                    }
-            best = std::min(best, static_cast<double>(static_cast<float>(it.base_cost) * u));
+        auto& fm = r.fmemo_;
+        const bool need_lock = r.cache_.locking_needed();
+        {
+            std::shared_lock<std::shared_mutex> lock(fm.graph_mu, std::defer_lock);
+            if (need_lock) lock.lock();
+            if (const auto it = fm.islands_cache.find(self); it != fm.islands_cache.end())
+                return fn(it->second);
         }
-        if (available) {
-            v = b2d(ps.corruption == kCorruptionBlackMarket && any);
-            return true;
+        Islands is = islands(self);
+        auto res = fn(is);
+        {
+            std::unique_lock<std::shared_mutex> lock(fm.graph_mu, std::defer_lock);
+            if (need_lock) lock.lock();
+            fm.islands_cache.try_emplace(self, std::move(is));
         }
-        v = best + modifier;
-        return true;
+        return res;
     }
 
-    bool resolve_target(size_t p, std::string_view k, std::span<const Param> params, double& out) const;
+    // P4 ai: BlackMarketAbilitiesAvailable 0x65c280 / BlackMarketMinimumAbilityPrice 0x65e5e0 (galactic_ai_token_target.cpp).
+    bool black_market(size_t p, std::span<const Param> params, bool available, double& v) const;
+
+    bool resolve_target(size_t p, std::string_view k, std::span<const Param> params, double& out, uint32_t k_hash = 0) const;
 
     // ---------------- players ----------------
-    std::vector<size_t> owned(int32_t pl) const {
-        std::vector<size_t> o;
+    bool ensure_owned_planets() const;
+    template <class F>
+    void for_each_owned(int32_t pl, F&& fn) const {
+        if (valid_player(pl) && ensure_owned_planets()) {
+            for (const PlanetIndex p : r.fmemo_.owned_planets[static_cast<size_t>(pl)]) fn(static_cast<size_t>(p));
+            return;
+        }
         for (size_t i = 0; i < planets.size(); ++i)
-            if (planets[i].is_planet && political_player(i) == pl) o.push_back(i);
-        return o;
+            if (planets[i].is_planet && political_player(i) == pl) fn(i);
     }
     // Player-object walk incl. units in transit (0x2acb70): fleet members, surface units, starbases, structures.
     template <class F>
-    void player_objects(int32_t pl, F&& fn) const {
-        for (const gal::FleetState& f : sim.fleets())
-            if (f.alive && f.owner == pl)
+    void player_objects_until(int32_t pl, F&& fn) const {
+        const auto fleets = sim.fleets();
+        for (const uint32_t fi : sim.live_fleets()) {
+            const gal::FleetState& f = fleets[fi];
+            if (f.owner == pl)
                 for (const ObjectHandle u : f.contents)
-                    if (st.alive(u)) fn(u);
+                    if (st.alive(u) && !fn(u)) return;
+        }
         for (const gal::PlanetState& ps : planets) {
             for (const ObjectHandle u : ps.surface)
-                if (st.alive(u) && st.owner(u) == pl) fn(u);
-            if (ps.starbase && st.alive(ps.starbase) && st.owner(ps.starbase) == pl) fn(ps.starbase);
+                if (st.alive(u) && st.owner(u) == pl && !fn(u)) return;
+            if (ps.starbase && st.alive(ps.starbase) && st.owner(ps.starbase) == pl && !fn(ps.starbase)) return;
             for (const ObjectHandle s : ps.structures)
-                if (st.alive(s) && st.owner(s) == pl) fn(s);
+                if (st.alive(s) && st.owner(s) == pl && !fn(s)) return;
         }
     }
+    template <class F>
+    void player_objects(int32_t pl, F&& fn) const { player_objects_until(pl, [&](ObjectHandle u) { fn(u); return true; }); }
     double player_total(int32_t pl, bool space, uint64_t cat) const {
         double s = 0.0;
         player_objects(pl, [&](ObjectHandle u) {
@@ -673,9 +800,18 @@ struct GalacticSimTokenResolver::Impl {
     template <class F>
     bool count_owned(int32_t pl, F&& fn, int32_t& n) const {
         n = 0;
-        for (const size_t p : owned(pl)) {
+        if (valid_player(pl) && ensure_owned_planets()) {
+            for (const PlanetIndex p : r.fmemo_.owned_planets[static_cast<size_t>(pl)]) {
+                double v = 0.0;
+                if (!fn(static_cast<size_t>(p), v)) return false;
+                if (v > 0.0) ++n;
+            }
+            return true;
+        }
+        for (size_t i = 0; i < planets.size(); ++i) {
+            if (!planets[i].is_planet || political_player(i) != pl) continue;
             double v = 0.0;
-            if (!fn(p, v)) return false;
+            if (!fn(i, v)) return false;
             if (v > 0.0) ++n;
         }
         return true;
@@ -702,8 +838,10 @@ struct GalacticSimTokenResolver::Impl {
         const uint32_t f = players[static_cast<size_t>(pl)].faction;
         const float fm = f < rules.factions.size() ? rules.factions[f].maintenance_cost : 0.0f;
         double s = 0.0;
-        for (const gal::FleetState& fl : sim.fleets()) {
-            if (!fl.alive || fl.owner != pl) continue;
+        const auto fleets = sim.fleets();
+        for (const uint32_t fi : sim.live_fleets()) {
+            const gal::FleetState& fl = fleets[fi];
+            if (fl.owner != pl) continue;
             for (const ObjectHandle u : fl.contents) {
                 if (!st.alive(u)) continue;
                 const uint32_t t = st.type(u);
@@ -721,7 +859,7 @@ struct GalacticSimTokenResolver::Impl {
     }
     double gross_income(int32_t pl) const {
         double s = 0.0;
-        for (const size_t p : owned(pl)) s += planet_income(p);
+        for_each_owned(pl, [&](size_t p) { s += planet_income(p); });
         return s;
     }
     uint32_t next_tech_type(int32_t pl) const {
@@ -737,48 +875,76 @@ struct GalacticSimTokenResolver::Impl {
         return gal::kNoIndex;
     }
 
-    bool resolve_player(int32_t pl, std::string_view k, std::span<const Param> params, double& out) const;
+    bool resolve_player(int32_t pl, std::string_view k, std::span<const Param> params, double& out, uint32_t k_hash = 0) const;
 
     // ---------------- game ----------------
-    bool resolve_game(std::string_view k, std::span<const Param> params, double& out) const {
-        if (k == "AGE") return out = galactic_ai_game_age(static_cast<int32_t>(sim.frame())), true;  // 0x6e1f20, a2m t09 [H]
-        if (k == "TIMELINE") {
-            // #243: 0x6e2140 = the current mode's int +0x9C, the highest tech level (+0x84) over the whole player list
-            // (A2I_T01_FRAME_ORDER §3.1; written by 0x490580 at the end of the common tick 0x3639d0, after the T5 GOM
-            // service; T9 only reads it; the era of TEXT_CURRENT_TIME_ERA). [port] read live: a tech change later in the
-            // same frame (AI, Lua, a story SET_TECH_LEVEL at T9) shows one frame early; tier 1 (HotM parity unmoved).
-            int32_t era = 0;
-            for (const gal::PlayerState& p : sim.players()) era = std::max(era, p.tech_level);
-            return out = static_cast<double>(era), true;
-        }
-        if (k == "ISSETUPPHASE" || k == "ISLANDCONTROLGAME") return out = 0.0, true;
-        if (k == "ISCAMPAIGNGAME") return out = 1.0, true;  // galactic mode
-        if (k == "ISSTORYCAMPAIGN") return out = b2d(r.hooks_.story_campaign), true;
-        // mcx8 t07 InterventionsEnabled (0x6e1fb0, registered by the base Game evaluator 0x6e2170, lifetime 0) [H]: the
-        // global game-settings flags (0x140b154bc): flag 0x20 (advanced options changed) clear -> 1.0, else flag 0x10
-        // (random events) ? 1.0 : 0.0. Never fails. The host folds the two flags into the hook.
-        if (k == "INTERVENTIONSENABLED") return out = b2d(r.hooks_.interventions_enabled), true;
-        if (k == "PLANETSCORRUPTED" || k == "PLANETSCORRUPTEDUNNORMALIZED")
-            return cached_path(TokenScope::Game, k, true, -1, params, [&](double& v) {
-                int32_t n = 0, total = 0;
-                for (const gal::PlanetState& ps : planets) {
-                    if (!ps.is_planet) continue;
-                    ++total;
-                    n += ps.corruption != gal::kCorruptionNone ? 1 : 0;
+    bool resolve_game(std::string_view k, std::span<const Param> params, double& out, uint32_t k_hash = 0) const {
+        const uint32_t kh = k_hash != 0 ? k_hash : token_key_hash(k);
+        switch (kh) {
+            case token_key_hash("AGE"):
+                if (k == "AGE") return out = galactic_ai_game_age(static_cast<int32_t>(sim.frame())), true;  // 0x6e1f20, a2m t09 [H]
+                break;
+            case token_key_hash("TIMELINE"):
+                if (k == "TIMELINE") {
+                    int32_t era = 0;
+                    for (const gal::PlayerState& p : sim.players()) era = std::max(era, p.tech_level);
+                    return out = static_cast<double>(era), true;
                 }
-                v = k == "PLANETSCORRUPTED" ? (total ? static_cast<double>(n) / total : 0.0) : static_cast<double>(n);
-                return true;
-            }, out);
-        for (const bool enemy : {true, false}) {
-            const std::string_view pre = enemy ? "ENEMYFORCE." : "FRIENDLYFORCE.";
-            if (k.substr(0, pre.size()) != pre) continue;
-            const std::string_view leaf_name = k.substr(pre.size());
-            if (!valid_player(ctx.self)) return false;
-            if (leaf_name == "SPACETOTALUNNORMALIZED") return game_force(enemy, true, false, out);
-            if (leaf_name == "GROUNDTOTALUNNORMALIZED") return game_force(enemy, false, false, out);
-            if (leaf_name == "PERTARGETMAXSPACEFORCE") return game_force(enemy, true, true, out);
-            if (leaf_name == "PERTARGETMAXGROUNDFORCE") return game_force(enemy, false, true, out);
-            return no_path();
+                break;
+            case token_key_hash("ISSETUPPHASE"):
+                if (k == "ISSETUPPHASE") return out = 0.0, true;
+                break;
+            case token_key_hash("ISLANDCONTROLGAME"):
+                if (k == "ISLANDCONTROLGAME") return out = 0.0, true;
+                break;
+            case token_key_hash("ISCAMPAIGNGAME"):
+                if (k == "ISCAMPAIGNGAME") return out = 1.0, true;  // galactic mode
+                break;
+            case token_key_hash("ISSTORYCAMPAIGN"):
+                if (k == "ISSTORYCAMPAIGN") return out = b2d(r.hooks_.story_campaign), true;
+                break;
+            case token_key_hash("INTERVENTIONSENABLED"):
+                if (k == "INTERVENTIONSENABLED") return out = b2d(r.hooks_.interventions_enabled), true;
+                break;
+            case token_key_hash("PLANETSCORRUPTED"):
+            case token_key_hash("PLANETSCORRUPTEDUNNORMALIZED"):
+                if (k == "PLANETSCORRUPTED" || k == "PLANETSCORRUPTEDUNNORMALIZED")
+                    return cached_path(TokenScope::Game, k, true, -1, params, [&](double& v) {
+                        int32_t n = 0, total = 0;
+                        for (const gal::PlanetState& ps : planets) {
+                            if (!ps.is_planet) continue;
+                            ++total;
+                            n += ps.corruption != gal::kCorruptionNone ? 1 : 0;
+                        }
+                        v = k == "PLANETSCORRUPTED" ? (total ? static_cast<double>(n) / total : 0.0) : static_cast<double>(n);
+                        return true;
+                    }, out);
+                break;
+            case token_key_hash("ENEMYFORCE.SPACETOTALUNNORMALIZED"):
+                if (k == "ENEMYFORCE.SPACETOTALUNNORMALIZED") return valid_player(ctx.self) && game_force(true, true, false, out);
+                break;
+            case token_key_hash("ENEMYFORCE.GROUNDTOTALUNNORMALIZED"):
+                if (k == "ENEMYFORCE.GROUNDTOTALUNNORMALIZED") return valid_player(ctx.self) && game_force(true, false, false, out);
+                break;
+            case token_key_hash("ENEMYFORCE.PERTARGETMAXSPACEFORCE"):
+                if (k == "ENEMYFORCE.PERTARGETMAXSPACEFORCE") return valid_player(ctx.self) && game_force(true, true, true, out);
+                break;
+            case token_key_hash("ENEMYFORCE.PERTARGETMAXGROUNDFORCE"):
+                if (k == "ENEMYFORCE.PERTARGETMAXGROUNDFORCE") return valid_player(ctx.self) && game_force(true, false, true, out);
+                break;
+            case token_key_hash("FRIENDLYFORCE.SPACETOTALUNNORMALIZED"):
+                if (k == "FRIENDLYFORCE.SPACETOTALUNNORMALIZED") return valid_player(ctx.self) && game_force(false, true, false, out);
+                break;
+            case token_key_hash("FRIENDLYFORCE.GROUNDTOTALUNNORMALIZED"):
+                if (k == "FRIENDLYFORCE.GROUNDTOTALUNNORMALIZED") return valid_player(ctx.self) && game_force(false, false, false, out);
+                break;
+            case token_key_hash("FRIENDLYFORCE.PERTARGETMAXSPACEFORCE"):
+                if (k == "FRIENDLYFORCE.PERTARGETMAXSPACEFORCE") return valid_player(ctx.self) && game_force(false, true, true, out);
+                break;
+            case token_key_hash("FRIENDLYFORCE.PERTARGETMAXGROUNDFORCE"):
+                if (k == "FRIENDLYFORCE.PERTARGETMAXGROUNDFORCE") return valid_player(ctx.self) && game_force(false, false, true, out);
+                break;
+            default: break;
         }
         return no_path();  // ForceVisibility is not registered on the galactic Game [H]
     }

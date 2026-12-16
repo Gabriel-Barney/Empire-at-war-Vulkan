@@ -52,17 +52,26 @@ bool GalacticSim::planet_revealed_raw(PlanetIndex planet) const {
 }
 
 void GalacticSim::set_planet_revealed(PlanetIndex planet, bool revealed) {
-    if (valid_planet(planet) && planets_[planet].is_planet) planets_[planet].revealed = revealed;
+    if (valid_planet(planet) && planets_[planet].is_planet && planets_[planet].revealed != revealed) {
+        planets_[planet].revealed = revealed;
+        ++reveal_.meta_gen;
+    }
 }
 
 void GalacticSim::reveal_planets_of_type(uint32_t planet_type, bool on) {
     for (PlanetState& p : planets_)
-        if (p.is_planet && p.type == planet_type) p.revealed = on;
+        if (p.is_planet && p.type == planet_type && p.revealed != on) {
+            p.revealed = on;
+            ++reveal_.meta_gen;
+        }
 }
 
 void GalacticSim::reveal_all_planets() {
     for (PlanetState& p : planets_)
-        if (p.is_planet) p.revealed = true;
+        if (p.is_planet && !p.revealed) {
+            p.revealed = true;
+            ++reveal_.meta_gen;
+        }
 }
 
 bool GalacticSim::consume_reveal_sfx() {
@@ -75,6 +84,7 @@ bool GalacticSim::reveal_one(PlanetIndex planet) {
     PlanetState& d = planets_[planet];
     if (!d.is_planet || d.revealed) return false;
     d.revealed = true;  // + highlight / visibility refresh (presentation; the masks are not modelled)
+    ++reveal_.meta_gen;
     return true;
 }
 

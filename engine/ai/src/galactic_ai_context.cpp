@@ -208,15 +208,15 @@ bool GalacticAiWorld::Impl::evaluate_id(int32_t self, int32_t opponent, uint32_t
     if (e == kUnresolved) return false;
     EvalContext c = eval_context(self, opponent, target);
     c.rng = &rng.synced();
-    // A Script_-free equation reuses the function values kept under the memos' guard (a Script_ may run Lua, which can
-    // change the galaxy in the middle of the evaluation).
-    const bool memo = concurrent_equation(e);
-    if (memo) {
+    // Enable FunctionMemo even for equations containing Script_ (random_free() already excludes Script_ and Random
+    // sub-equations, and script_evaluate() calls memo_guard() immediately after any Lua evaluator runs).
+    const bool was_memo = res.function_memo_active();
+    if (!was_memo) {
         memo_guard();
         res.function_memo_on(random_free());
     }
     const EvalResult r = ai::evaluate(eqs, e, c, res);
-    if (memo) res.function_memo_off();
+    if (!was_memo) res.function_memo_off();
     count_evaluation(e, fn, r);
     if (!r.ok) return false;
     out = r.value;
@@ -270,32 +270,15 @@ bool GalacticAiWorld::Impl::evaluate_concurrent(int32_t self, int32_t opponent, 
 }
 
 void GalacticAiWorld::Impl::memo_guard() {
-    const uint64_t state = target_memo_fingerprint();
-    if (target_memo_frame == sim.frame() && target_memo_epoch == res.epoch() && target_memo_state == state) return;
-    target_memo.clear();
-    res.function_memo_clear();
-    target_memo_frame = sim.frame();
-    target_memo_epoch = res.epoch();
-    target_memo_state = state;
+    if (res.sync_function_memo()) {
+        target_memo.clear();
+        find_target_memo.clear();
+    }
 }
 
 std::span<const uint8_t> GalacticAiWorld::Impl::random_free() {
     if (eq_random_free.size() != eqs.size()) build_random_free();
     return eq_random_free;
-}
-
-uint64_t GalacticAiWorld::Impl::target_memo_fingerprint() const {
-    uint64_t h = 0xCBF29CE484222325ull;
-    const auto mix = [&h](uint64_t v) { h = (h ^ v) * 0x100000001B3ull; };
-    for (size_t p = 0; p < sim.planets().size(); ++p) {
-        const gal::PlanetState& ps = sim.planets()[p];
-        mix(static_cast<uint32_t>(ps.owner));
-        mix(static_cast<uint32_t>(ps.starbase_level));
-        mix(static_cast<uint32_t>(sim.max_starbase_level(static_cast<PlanetIndex>(p))));
-        mix(sim.surface_accessible(static_cast<PlanetIndex>(p)) ? 1u : 0u);
-    }
-    for (const gal::PlayerState& pl : sim.players()) mix(pl.faction);
-    return h;
 }
 
 bool GalacticAiWorld::Impl::evaluate_concurrent(int32_t self, int32_t opponent, uint32_t e, int32_t target, double& out,
@@ -318,6 +301,25 @@ void GalacticAiWorld::Impl::evaluated_batched(int32_t self, int32_t opponent, ui
     }
     const GalacticSimTokenResolver::Uncounted uncounted;  // the failure again, for its site (a diagnostic only)
     count_evaluation(e, fn, ai::evaluate(eqs, e, eval_context(self, opponent, target), res));
+}
+
+void GalacticAiWorld::Impl::count_evaluation_batch(uint32_t e, const std::string& fn, uint32_t pos_count,
+                                                   uint32_t nonpos_count) {
+    const uint64_t total = static_cast<uint64_t>(pos_count) + static_cast<uint64_t>(nonpos_count);
+    eval_count += static_cast<int64_t>(total);
+    eval_batched += total;
+    if (total == 0) return;
+    if (eval_stat_slots.size() <= e) eval_stat_slots.resize(static_cast<size_t>(e) + 1);
+    EvalStatSlot& slot = eval_stat_slots[e];
+    if (slot.name != fn) slot = EvalStatSlot{fn, nullptr, nullptr};
+    if (pos_count > 0) {
+        if (!slot.pos) slot.pos = &stats[std::string("~ eval pos ") + fn];
+        *slot.pos += pos_count;
+    }
+    if (nonpos_count > 0) {
+        if (!slot.nonpos) slot.nonpos = &stats[std::string("~ eval nonpos ") + fn];
+        *slot.nonpos += nonpos_count;
+    }
 }
 
 void GalacticAiWorld::Impl::count_evaluation(uint32_t e, const std::string& fn, const EvalResult& r) {
@@ -353,7 +355,9 @@ bool GalacticAiWorld::Impl::script_evaluate(const EvalContext& c, std::string_vi
     vm->set_frame(static_cast<uint32_t>(sim.frame()));
     lua::set_player_global(*vm, "PlayerObject", c.self);
     if (c.target >= 0 && valid_planet(static_cast<PlanetIndex>(c.target))) lua::set_ai_target_global(*vm, "Target", c.target);
-    return ScriptEvaluators::evaluate(*vm, name, params, out, errors);
+    const bool ok = ScriptEvaluators::evaluate(*vm, name, params, out, errors);
+    memo_guard();  // invalidate FunctionMemo immediately if the Lua evaluator mutated galaxy state
+    return ok;
 }
 
 std::vector<ObjectHandle> GalacticAiWorld::Impl::player_units(int32_t p) const {
@@ -368,10 +372,30 @@ std::vector<ObjectHandle> GalacticAiWorld::Impl::player_units(int32_t p) const {
     return out;
 }
 
+void GalacticAiWorld::Impl::ensure_unit_loc_memo() const {
+    if (!unit_loc_memo) return;
+    const uint64_t st = store.stamp();
+    if (unit_loc_memo->store_stamp == st && unit_loc_memo->orders_stamp == orders) return;
+    unit_loc_memo->fleet.clear();
+    unit_loc_memo->surface.clear();
+    const auto fleets = sim.fleets();
+    for (uint32_t i = 0; i < fleets.size(); ++i)
+        if (fleets[i].alive)
+            for (const ObjectHandle c : fleets[i].contents) unit_loc_memo->fleet.try_emplace(c.value, i);
+    const auto planets = sim.planets();
+    for (size_t i = 0; i < planets.size(); ++i) {
+        const auto pi = static_cast<PlanetIndex>(i);
+        for (const ObjectHandle u : planets[i].surface) unit_loc_memo->surface.try_emplace(u.value, pi);
+    }
+    unit_loc_memo->store_stamp = st;
+    unit_loc_memo->orders_stamp = orders;
+}
+
 uint32_t GalacticAiWorld::Impl::fleet_of_unit(ObjectHandle u) const {
-    if (fleet_memo && u) {
-        const auto it = fleet_memo->find(u.value);
-        return it == fleet_memo->end() ? gal::kNoFleet : it->second;
+    if (unit_loc_memo && u) {
+        ensure_unit_loc_memo();
+        const auto it = unit_loc_memo->fleet.find(u.value);
+        return it == unit_loc_memo->fleet.end() ? gal::kNoFleet : it->second;
     }
     return u && store.exists(u) ? sim.fleet_containing(u, store.owner(u)) : sim.fleet_containing(u);  // between sim steps
 }
@@ -379,11 +403,11 @@ uint32_t GalacticAiWorld::Impl::fleet_of_unit(ObjectHandle u) const {
 PlanetIndex GalacticAiWorld::Impl::planet_of_unit(ObjectHandle u) const {
     const uint32_t f = fleet_of_unit(u);
     if (f != gal::kNoFleet) return sim.fleets()[f].moving ? kInvalidPlanet : sim.fleets()[f].planet;
-    const auto planets = sim.planets();
-    for (size_t i = 0; i < planets.size(); ++i)
-        if (std::find(planets[i].surface.begin(), planets[i].surface.end(), u) != planets[i].surface.end())
-            return static_cast<PlanetIndex>(i);
-    return kInvalidPlanet;
+    if (unit_loc_memo && u) {
+        const auto it = unit_loc_memo->surface.find(u.value);
+        return it == unit_loc_memo->surface.end() ? kInvalidPlanet : it->second;
+    }
+    return sim.surface_planet_of(u);
 }
 
 bool GalacticAiWorld::Impl::tf_owns(ObjectHandle u) const {

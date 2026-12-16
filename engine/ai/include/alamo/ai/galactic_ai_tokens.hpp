@@ -31,6 +31,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -317,7 +318,7 @@ public:
     // `logic_frame` = the global logic frame (FrameSynchronizer +0, the host frame; it keeps counting while a battle
     // runs), the clock of the player TimeSince*er tokens; < 0 = `frame`. The player conflict stamps (signals 0x11 /
     // 0x13 of AI_GALACTIC_TOKENS §8.2) are taken after it by observe_conflicts.
-    void refresh(int32_t frame, int64_t logic_frame = -1);
+    void refresh(int32_t frame, int64_t logic_frame = -1, const ParallelFor& pf = serial_for);
     void set_hooks(Hooks hooks) {
         hooks_ = std::move(hooks);
         ++epoch_;
@@ -356,6 +357,32 @@ public:
         bool* prev_;
         bool all_ = true;
     };
+    // While one lives on the sim thread, leaf-cache and FunctionMemo lookups skip per-shard locks unless a
+    // ParallelGuard is active inside it. Never construct on a worker thread.
+    class SerialGuard {
+    public:
+        explicit SerialGuard(const GalacticSimTokenResolver& r) : r_(r) { ++r_.cache_.serial_depth; }
+        ~SerialGuard() { --r_.cache_.serial_depth; }
+        SerialGuard(const SerialGuard&) = delete;
+        SerialGuard& operator=(const SerialGuard&) = delete;
+
+    private:
+        const GalacticSimTokenResolver& r_;
+    };
+    // While one lives around a ParallelFor fan-out, per-shard locking is forced on even inside a SerialGuard.
+    class ParallelGuard {
+    public:
+        explicit ParallelGuard(const GalacticSimTokenResolver& r) : r_(r) { r_.enter_parallel(); }
+        ~ParallelGuard() { r_.leave_parallel(); }
+        ParallelGuard(const ParallelGuard&) = delete;
+        ParallelGuard& operator=(const ParallelGuard&) = delete;
+
+    private:
+        const GalacticSimTokenResolver& r_;
+    };
+    void enter_parallel() const noexcept { ++cache_.parallel_depth; }
+    void leave_parallel() const noexcept { --cache_.parallel_depth; }
+    bool function_memo_active() const noexcept { return fmemo_.on; }
     // Changes whenever leaf-cache entries can change other than by a miss: refresh (frame, visibility recomputes, conflict
     // stamps), clear_cache, read, the hooks or the category table.
     uint64_t epoch() const { return epoch_; }
@@ -397,19 +424,24 @@ public:
     uint32_t visible_flags(PlanetIndex planet, int32_t player) const;
 
     bool resolve(const EvalContext& ctx, const TokenRef& token, double& out) const override;
-    // While a function memo is on (a FindTarget batch's fan-out, a Script_-free serial evaluation): a function marked in
-    // `random_free` keeps its value per (function, self, target, enemy, human) when every token under it was a leaf-cache
-    // row or frame-stable (CachedProbe), and gives it back to later evaluations; a counted one is credited the cache
-    // hits re-evaluating it would count. The caller clears it whenever its guard (frame, epoch, galaxy fingerprint)
-    // changes.
+    // While a function memo is on (a FindTarget batch's fan-out, a serial evaluation): a function marked in
+    // `random_free` keeps its value per (function, self, target, enemy, human, location) when every token under it was
+    // a leaf-cache row or frame-stable (CachedProbe), and gives it back to later evaluations; a counted one is credited
+    // the cache hits re-evaluating it would count.
     bool evaluate_function(const EvalContext& ctx, uint32_t ref, FunctionRun run, void* state, double& out) const override;
+    // Evaluates `equation` of `set` with automatic frame-guarded function and top-level memoization (used by
+    // EvaluatePerception in story/AI Lua).
+    EvalResult evaluate_equation(const EquationSet& set, uint32_t equation, const EvalContext& ctx) const override;
     // A run of Target / Location Type.IsType terms (Thrawn's Revenge: up to 363 in one equation) answered from a count per
     // planet type built once for the run: the first term is resolved as usual (its failure, its probe), then each of
     // the others adds 1.0 when it names the planet's type, 0.0 otherwise, in the same order of additions.
     bool resolve_sum(const EvalContext& ctx, const TokenRun& run, double& out, size_t& failed) const override;
     void function_memo_on(std::span<const uint8_t> random_free) { fmemo_.random_free = random_free; fmemo_.on = true; }
     void function_memo_off() { fmemo_.on = false; }
-    void function_memo_clear() { fmemo_.values.clear(); }
+    void function_memo_clear() const;
+    // Checks (frame, epoch, object-store stamp, galaxy fingerprint); clears FunctionMemo if anything changed.
+    // Returns true when cleared. Serial sim-thread callers only.
+    bool sync_function_memo() const;
     // the number of a leaf parameter key: equal for equal keys, in this process (0 = the empty key); the leaf index's part
     static uint32_t params_id(const std::string& key);
     bool implements(Root root, std::span<const TokenId> path, const TokenTable& tokens) const override;
@@ -456,7 +488,7 @@ public:
     // Builds the digests of the entries stored since the last call on `pf`, so hash() only streams them (Thrawn's
     // Revenge: ~12k entries stored between two 64-tick checkpoints, ~10 ms built at once). The world calls it every
     // frame, which spreads the work over the ticks. Optional; same bytes either way.
-    void prepare_hash(const ParallelFor& pf) const;
+    void prepare_hash(const ParallelFor& pf, bool rebuild_dense = true) const;
 
     // One token node's cache entry key (§9.9): the node = (leaf, inst, self), the entry = the parameter set.
     // The order of the cache (and so of the save and the hash): (leaf_hash, leaf, inst, self, params_hash, params). The
@@ -537,13 +569,19 @@ private:
     std::vector<std::vector<uint32_t>> visible_;
     std::vector<std::vector<int32_t>> last_surface_;
     void raise_presence(PlanetIndex planet, int32_t player);  // 0xE with the presence fold's level
+    void visibility_event_body(PlanetIndex planet, int32_t player, uint32_t mask);
+    void refresh_visibility_batch(std::span<const size_t> active_players,
+                                  const std::vector<std::vector<PlanetIndex>>& per_player,
+                                  const ParallelFor& pf);
     struct Entry {
         double value = 0.0;
         int32_t stamp = 0;
         std::vector<Param> params;  // the bindings copy (0x64c840): what the 0xE recompute evaluates with
+        uint32_t param_uid = 0;     // transient AST param span uid for O(1) param_resolved_memo hits (never saved/hashed)
         // #152: the digest of this entry's saved bytes (key + fields), valid when crc_ready. Every store goes through
         // store(), which clears it; not saved (a loaded entry starts without one).
         uint64_t crc_digest = 0;
+        uint32_t dense_index = 0xFFFFFFFFu;  // position in crc_digests_ when crc_digests_valid_
         bool crc_ready = false;
         void store(double v, int32_t frame) {
             value = v;
@@ -555,40 +593,199 @@ private:
     static void build_crc_digest(const CacheKey& k, Entry& e);          // Entry::crc_digest, crc_ready
     struct FunctionMemo {  // evaluate_function's values: not saved, not hashed (a value it gives equals a re-evaluation)
         bool on = false;
-        std::span<const uint8_t> random_free;  // per equation: 1 = no '#' (Op::Random) in it or the functions it calls
-        std::shared_mutex mu;
+        std::span<const uint8_t> random_free;  // per equation: 1 = no '#' / Script_ in it or the functions it calls
+        struct Key {
+            uint32_t ref = 0;
+            int32_t self = -1, target = -1, enemy = -1, human = -1, location = -1;
+            friend bool operator==(const Key&, const Key&) = default;
+        };
+        struct KeyHash {
+            size_t operator()(const Key& k) const noexcept {
+                uint64_t h = (static_cast<uint64_t>(k.ref) << 32) ^ static_cast<uint32_t>(k.target);
+                h ^= (static_cast<uint64_t>(static_cast<uint32_t>(k.self)) << 32) | static_cast<uint32_t>(k.enemy);
+                h ^= ((static_cast<uint64_t>(static_cast<uint32_t>(k.human)) << 32) | static_cast<uint32_t>(k.location)) *
+                     0x9E3779B97F4A7C15ull;
+                h ^= h >> 30;
+                h *= 0xBF58476D1CE4E5B9ull;
+                h ^= h >> 27;
+                h *= 0x94D049BB133111EBull;
+                return static_cast<size_t>(h ^ (h >> 31));
+            }
+        };
         struct Kept {
             double value = 0.0;
             uint64_t leaves = 0;  // its top-level cached leaf reads: the hits a re-evaluation counts (hits_)
         };
-        std::map<std::tuple<uint32_t, int32_t, int32_t, int32_t, int32_t>, Kept> values;
+        static constexpr size_t kMemoShards = 64;  // limit: guard (64-way hash shard for FunctionMemo)
+        struct Shard {
+            std::shared_mutex mu;
+            std::unordered_map<Key, Kept, KeyHash> map;
+        };
+        std::array<Shard, kMemoShards> shards;
+        std::atomic<uint64_t> nonempty_mask{0};
+        // Lazy auto-built random_free / script_free table & frame/galaxy guard for evaluate_equation().
+        const EquationSet* auto_set = nullptr;
+        size_t auto_set_size = 0;
+        std::vector<uint8_t> auto_random_free;
+        int64_t guard_frame = -1;
+        uint64_t guard_epoch = ~uint64_t{0};
+        uint64_t guard_meta_gen = ~uint64_t{0};
+        // Per-frame read-through caches for O(N^3) connectivity, BFS islands, and planet_income_preview.
+        // Cleared in function_memo_clear() whenever (frame, epoch, galaxy_meta_gen) advances.
+        struct IslandsData {
+            std::vector<int32_t> sizes;
+            std::vector<uint8_t> connects, largest;
+        };
+        std::shared_mutex graph_mu;
+        std::unordered_map<uint64_t, std::vector<double>> connectivity_cache;
+        std::unordered_map<int32_t, IslandsData> islands_cache;
+        std::vector<float> planet_income_cache;
+        std::vector<uint8_t> planet_income_ready;
+        bool planet_income_dirty = false;
+        std::vector<std::vector<PlanetIndex>> owned_planets;
+        uint32_t total_planets = 0;
+        std::atomic<bool> owned_planets_ready{false};
+        // Per-frame read-through summary of single-owner planet forces (exact bit-for-bit order with galactic_ai_planet_force).
+        // Guarded by (frame, store_stamp, meta_gen, force_gen, categories) so refresh()/visibility_event(), lua.eval_perc, and
+        // parallel AI passes all share it safely.
+        struct PlanetForceSummary {
+            int32_t space_owner = -1;       // -1 none, >= 0 single owner, -2 multi-owner fallback
+            int32_t ground_owner = -1;      // -1 none, >= 0 single owner, -2 multi-owner fallback
+            int32_t space_fleet_owner = -1; // -1 none, >= 0 single owner, -2 multi-owner fallback
+            int32_t surface_owner = -1;     // -1 none, >= 0 single owner, -2 multi-owner fallback
+            double space_power = 0.0;
+            double ground_power = 0.0;
+            uint8_t ready = 0;
+        };
+        std::shared_mutex force_mu;
+        int64_t force_frame = -1;
+        uint64_t force_store_stamp = ~uint64_t{0};
+        uint64_t force_meta_gen = ~uint64_t{0};
+        uint64_t force_gen = ~uint64_t{0};
+        const objects::EnumConverter* force_categories = nullptr;
+        std::vector<PlanetForceSummary> planet_force_cache;
     };
     mutable FunctionMemo fmemo_;
-    mutable std::shared_mutex mu_;  // shared: leaf-cache lookups (the batched perception values read it from the fan-out)
+    void ensure_auto_random_free(const EquationSet& set) const;
 public:
     using LeafCache = std::map<CacheKey, Entry, CacheLess>;  // sp4a: transparent lookups (CacheLess)
 
 private:
-    mutable LeafCache cache_;
-    // the entries without a digest (stored or inserted since it was built), possibly twice; under mu_.
-    // A node pointer stays valid until clear_cache() or read() replaces the cache, which reset the list.
-    mutable std::vector<std::pair<const CacheKey*, Entry*>> dirty_;
-    // [port] every node of cache_ by (leaf, instance, Self, the parameter key's number): the leaf lookup (Thrawn's
-    // Revenge: ~80k nodes whose keys share long parameter strings, a third of a story script's perception time in the
-    // map's string compares). Complete: a node is added where cache_ gains it (leaf(), read()), so a key it lacks is not
-    // in cache_. The leaf view is the node's own string. Under mu_, as cache_.
+    static constexpr size_t kCacheShards = 64;  // limit: guard (top-6-bit leaf_hash partition; preserves exact CacheLess order)
+    static size_t shard_of(uint64_t leaf_hash) noexcept { return static_cast<size_t>(leaf_hash >> 58); }
+    static size_t index_shard_of(size_t h) noexcept { return (static_cast<uint64_t>(h) >> 58) & (kCacheShards - 1); }
+    struct CacheShard {
+        std::mutex mu;
+        LeafCache entries;
+        // Entries stored or inserted since the last CRC digest build (possibly duplicated); under mu.
+        std::vector<std::pair<const CacheKey*, Entry*>> dirty;
+        // Dense array of this shard's entry digests in exact CacheLess order (rebuilt lazily per shard;
+        // updated in O(1) per dirty entry via Entry::dense_index). Feeds StateHasher::span in ascending shard order.
+        std::vector<uint64_t> crc_digests;
+        bool crc_digests_valid = false;
+    };
+    // [port] every node of shards by (leaf, instance, Self, the parameter key's number), sharded 64-way by hash
+    // so parallel fan-outs never contend on one global mutex. Lock order: index[i].mu -> shards[c].mu.
     struct LeafIndexKey {
         std::string_view leaf;
         int32_t inst = -1;
         int32_t self = -1;
         uint32_t params = 0;
-        friend bool operator==(const LeafIndexKey&, const LeafIndexKey&) = default;
+        bool operator==(const LeafIndexKey& o) const noexcept {
+            return params == o.params && inst == o.inst && self == o.self && leaf == o.leaf;
+        }
     };
     struct LeafIndexHash {
-        size_t operator()(const LeafIndexKey& k) const;
+        size_t operator()(const LeafIndexKey& k) const noexcept {
+            const std::string_view s = k.leaf;
+            const auto load8 = [](const char* p) noexcept {
+                uint64_t v;
+                std::memcpy(&v, p, 8);
+                return v;
+            };
+            uint64_t h = 1469598103934665603ull ^ s.size();
+            if (s.size() >= 8) {
+                h = (h ^ load8(s.data())) * 0x9E3779B97F4A7C15ull;
+                h = (h ^ load8(s.data() + s.size() - 8)) * 0xC2B2AE3D27D4EB4Full;
+            } else {
+                uint64_t v = 0;
+                for (size_t i = 0; i < s.size(); ++i) v |= static_cast<uint64_t>(static_cast<uint8_t>(s[i])) << (8 * i);
+                h = (h ^ v) * 0x9E3779B97F4A7C15ull;
+            }
+            h ^= (static_cast<uint64_t>(static_cast<uint32_t>(k.inst)) << 32) | static_cast<uint32_t>(k.self);
+            h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ull;
+            h ^= static_cast<uint64_t>(k.params);
+            h = (h ^ (h >> 27)) * 0x94D049BB133111EBull;
+            return static_cast<size_t>(h ^ (h >> 31));
+        }
     };
-    mutable std::unordered_map<LeafIndexKey, LeafCache::value_type*, LeafIndexHash> index_;
-    void index_all();  // index_ from cache_ (read())
+    struct LeafIndexMap {
+        struct Slot {
+            size_t hash = 0;
+            LeafCache::value_type* node = nullptr;
+            LeafIndexKey key{};
+        };
+        std::vector<Slot> slots;
+        size_t count = 0;
+
+        void clear() {
+            slots.clear();
+            count = 0;
+        }
+        LeafCache::value_type* find(const LeafIndexKey& k, size_t h) const noexcept {
+            if (slots.empty()) return nullptr;
+            const size_t mask = slots.size() - 1;
+            size_t i = h & mask;
+            for (;;) {
+                const Slot& s = slots[i];
+                if (!s.node) return nullptr;
+                if (s.hash == h && s.key == k) return s.node;
+                i = (i + 1) & mask;
+            }
+        }
+        void emplace(const LeafIndexKey& k, size_t h, LeafCache::value_type* node) {
+            if (slots.empty() || (count + 1) * 2 > slots.size()) grow();
+            const size_t mask = slots.size() - 1;
+            size_t i = h & mask;
+            for (;;) {
+                Slot& s = slots[i];
+                if (!s.node) {
+                    s.hash = h;
+                    s.node = node;
+                    s.key = k;
+                    ++count;
+                    return;
+                }
+                if (s.hash == h && s.key == k) return;
+                i = (i + 1) & mask;
+            }
+        }
+        void grow() {
+            const size_t next_cap = slots.empty() ? 16u : slots.size() * 2u;
+            std::vector<Slot> next(next_cap);
+            const size_t mask = next_cap - 1;
+            for (const Slot& s : slots) {
+                if (!s.node) continue;
+                size_t i = s.hash & mask;
+                while (next[i].node) i = (i + 1) & mask;
+                next[i] = s;
+            }
+            slots = std::move(next);
+        }
+    };
+    struct IndexShard {
+        std::shared_mutex mu;
+        LeafIndexMap map;
+    };
+    struct LeafStore {
+        std::array<CacheShard, kCacheShards> shards;
+        std::array<IndexShard, kCacheShards> index;
+        uint32_t serial_depth = 0;
+        uint32_t parallel_depth = 0;
+        bool locking_needed() const noexcept { return parallel_depth != 0 || serial_depth == 0; }
+    };
+    mutable LeafStore cache_;
+    void index_all();  // cache_.index from cache_.shards (read())
     // counted callers are serial: an atomic so a counted hit takes no exclusive lock (relaxed: the order is theirs)
     mutable std::atomic<uint64_t> hits_{0};
     uint64_t epoch_ = 0;  // epoch()

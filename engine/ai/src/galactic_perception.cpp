@@ -220,10 +220,12 @@ void GalacticPerception::observe(const GalacticSnapshot& s, uint32_t frame) {
             const bool see_ground = s.sees(self, i, kVisMaskGroundUnits);
             if (!see_owner && !see_space && !see_ground) continue;
             double space = 0.0, ground = 0.0;
-            for (const UnitPresence& u : s.units_at(i)) {
-                if (u.owner != kNoPlayer && s.friendly(self, u.owner)) continue;
-                if (u.layer == UnitLayer::Space) space += static_cast<double>(u.combat_power);
-                else ground += static_cast<double>(u.combat_power);
+            if (see_space || see_ground) {
+                for (const UnitPresence& u : s.units_at(i)) {
+                    if (u.owner != kNoPlayer && s.friendly(self, u.owner)) continue;
+                    if (u.layer == UnitLayer::Space) space += static_cast<double>(u.combat_power);
+                    else ground += static_cast<double>(u.combat_power);
+                }
             }
             m.last_seen[i] = frame;  // [port] last sighting of any of the three
             if (see_owner) {
@@ -260,42 +262,52 @@ void GalacticPerception::update(const GalacticSnapshot& s, uint32_t frame, const
 void GalacticPerception::evaluate_player(const GalacticSnapshot& s, PlayerId player, const ParallelFor& pf) {
     PlanetPerception& r = results_[static_cast<size_t>(player)];
     const uint32_t n = planets_;
-    r.space_total.assign(n, 0.0);
-    r.ground_total.assign(n, 0.0);
-    r.space_ok.assign(n, 0);
-    r.ground_ok.assign(n, 0);
-    r.has_space_force.assign(n, 0.0);
-    r.has_space_force_ok.assign(n, 0);
-    r.target_player.assign(n, 0.0);
-    r.target_player_ok.assign(n, 0);
     if (!tracked_[static_cast<size_t>(player)]) {
+        r.space_total.assign(n, 0.0);
+        r.ground_total.assign(n, 0.0);
+        r.space_ok.assign(n, 0);
+        r.ground_ok.assign(n, 0);
+        r.has_space_force.assign(n, 0.0);
+        r.has_space_force_ok.assign(n, 0);
+        r.target_player.assign(n, 0.0);
+        r.target_player_ok.assign(n, 0);
         r.node_value.assign(n, kNoAiNodeWeight);
         r.ground_value.assign(n, kNoAiNodeWeight);
         return;
     }
-    r.node_value.assign(n, 0.0);
-    r.ground_value.assign(n, 0.0);
-    const GalacticTokenResolver resolver(s, memory_);
+    r.space_total.resize(n);
+    r.ground_total.resize(n);
+    r.space_ok.resize(n);
+    r.ground_ok.resize(n);
+    r.has_space_force.resize(n);
+    r.has_space_force_ok.resize(n);
+    r.target_player.resize(n);
+    r.target_player_ok.resize(n);
+    r.node_value.resize(n);
+    r.ground_value.resize(n);
+    const PerceptionMemory& m = memory_[static_cast<size_t>(player)];
+    const size_t seen_n = m.seen.size();
     auto body = [&](uint32_t begin, uint32_t end) {
         for (uint32_t i = begin; i < end; ++i) {
-            EvalContext ctx;
-            ctx.self = player;
-            ctx.target = static_cast<int32_t>(i);
-            const EvalResult sp = ai::evaluate(paths_, path_index_[kSpaceTotal], ctx, resolver);
-            const EvalResult gr = ai::evaluate(paths_, path_index_[kGroundTotal], ctx, resolver);
-            const EvalResult hs = ai::evaluate(paths_, path_index_[kHasSpaceForce], ctx, resolver);
-            const EvalResult tp = ai::evaluate(paths_, path_index_[kTargetPlayerId], ctx, resolver);
-            r.space_total[i] = sp.value;
-            r.space_ok[i] = sp.ok ? 1 : 0;
-            r.ground_total[i] = gr.value;
-            r.ground_ok[i] = gr.ok ? 1 : 0;
-            r.has_space_force[i] = hs.value;
-            r.has_space_force_ok[i] = hs.ok ? 1 : 0;
-            r.target_player[i] = tp.value;
-            r.target_player_ok[i] = tp.ok ? 1 : 0;
+            // Identical to evaluating the four fixed single-token paths against GalacticTokenResolver, without
+            // re-running the general equation AST interpreter 4x per planet per AI player every tick.
+            const bool in_range = static_cast<size_t>(i) < seen_n;
+            const double sp_val = in_range ? m.space_total[i] : 0.0;
+            const double gr_val = in_range ? m.ground_total[i] : 0.0;
+            const double hs_val = in_range && sp_val > 0.0 ? 1.0 : 0.0;
+            const bool tp_ok = in_range && m.seen[i] != 0;
+            const double tp_val = tp_ok ? static_cast<double>(m.owner[i]) : 0.0;
+            r.space_total[i] = sp_val;
+            r.space_ok[i] = in_range ? 1 : 0;
+            r.ground_total[i] = gr_val;
+            r.ground_ok[i] = in_range ? 1 : 0;
+            r.has_space_force[i] = hs_val;
+            r.has_space_force_ok[i] = in_range ? 1 : 0;
+            r.target_player[i] = tp_val;
+            r.target_player_ok[i] = tp_ok ? 1 : 0;
             // 0x5f2430: perception (double) + opposing strength when not held by Self or an ally.
-            double v = sp.ok ? sp.value : 0.0;
-            double g = gr.ok ? gr.value : 0.0;
+            double v = in_range ? sp_val : 0.0;
+            double g = in_range ? gr_val : 0.0;
             if (!s.held_by_ally(i, player)) {
                 v += static_cast<double>(at_or(s.starbase_power, i, 0.0f));
                 for (float f : s.structures_at(i)) g += static_cast<double>(f);

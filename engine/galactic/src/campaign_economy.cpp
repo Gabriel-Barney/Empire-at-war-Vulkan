@@ -96,6 +96,7 @@ float GalacticSim::planet_income(PlanetIndex planet, bool gross) {
     if (!gross && p.siphon_player != kNoPlayer) {
         if (p.corruption == kCorruptionNone && p.siphon_until < now) {  // siphon ended (0x3ff1f0)
             p.clear_siphon();  // 0x3ff1f0 clears the whole record
+            ++reveal_.meta_gen;
         } else {
             siphon = true;
         }

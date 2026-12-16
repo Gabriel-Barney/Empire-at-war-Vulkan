@@ -49,6 +49,8 @@ bool GalacticSim::start(const GalacticSetup& setup, std::vector<std::string>* di
     records_.paid_costs.clear();         // #191
     records_.particles.clear();
     records_.pathfinders.clear();        // #515
+    records_.unit_fleet_hint.clear();
+    records_.unit_planet_hint.clear();
     fleet_by_slot_.clear();
     planet_by_slot_.clear();
     records_.stealthed.clear();  // OI galactic
@@ -198,6 +200,7 @@ bool GalacticSim::start(const GalacticSetup& setup, std::vector<std::string>* di
     // the victory records (setup 0x289a90, per player) once the galaxy is built: the first ownership pass above
     // tests nothing anyway (a planet's first owner assignment never does, Q6_T15 "ELIM C").
     set_victory_rules(setup.victory);
+    ++reveal_.meta_gen;
     return true;
 }
 
@@ -235,7 +238,8 @@ void GalacticSim::update() {
     }
     // 1. Object services, newest registered first; only objects registered before the loop [M].
     const std::span<const ObjectHandle> serviced = store_->serviced();
-    std::vector<ObjectHandle> order(serviced.rbegin(), serviced.rend());
+    thread_local std::vector<ObjectHandle> order;
+    order.assign(serviced.rbegin(), serviced.rend());
     // Owner derivation is pure per planet. When no fleet services after a planet (always the case once the
     // planets are created first), fleets run first and the derivation can fan out; else stay interleaved.
     bool split = true, seen_planet = false;

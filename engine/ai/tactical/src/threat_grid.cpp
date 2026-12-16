@@ -1,6 +1,7 @@
 #include "alamo/ai/tactical/threat_grid.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -727,23 +728,62 @@ void TacticalPerceptionGrid::hash(StateHasher& h) const {
             for (uint32_t c = b; c < e; ++c) put_entries(buf, live_[c]);
         });
     });
+    bool zero_digests_ready = false;
+    uint64_t zero_full_digest = 0;
+    uint64_t zero_tail_digest = 0;
+    const uint32_t cell_blocks = (cells + kCrcBlockItems - 1) / kCrcBlockItems;
+    const uint32_t cell_tail = cells % kCrcBlockItems;
+    auto ensure_zero_digests = [&] {
+        if (zero_digests_ready) return;
+        constexpr size_t kZeroCellBytes = 16;  // 4B threat + 4B snapshot + 4B last_seen + 4B memory count (0)
+        std::array<unsigned char, kCrcBlockItems * kZeroCellBytes> zeros{};
+        {
+            StateHasher bh;
+            bh.bytes(zeros.data(), zeros.size());
+            zero_full_digest = bh.digest();
+        }
+        if (cell_tail != 0) {
+            StateHasher bh;
+            bh.bytes(zeros.data(), static_cast<size_t>(cell_tail) * kZeroCellBytes);
+            zero_tail_digest = bh.digest();
+        }
+        zero_digests_ready = true;
+    };
     for (uint32_t p = 0; p < players_; ++p) {
         const std::vector<float>& threat = threat_[p];
         const std::vector<float>& snapshot = snapshot_[p];
         const std::vector<int32_t>& last_seen = last_seen_[p];
         const std::vector<std::vector<uint32_t>>& memory = memory_[p];
-        hash_blocks(h, cells, [&](StateHasher& bh, uint32_t b, uint32_t e) {
-            block(bh, [&](Buf& buf) {
-                for (uint32_t c = b; c < e; ++c) {
-                    const size_t at = buf.size();
-                    buf.resize(at + 12);
-                    std::memcpy(buf.data() + at, &threat[c], 4);
-                    std::memcpy(buf.data() + at + 4, &snapshot[c], 4);
-                    std::memcpy(buf.data() + at + 8, &last_seen[c], 4);
-                    put_entries(buf, memory[c]);
-                }
+        bool all_zero = true;
+        for (uint32_t c = 0; c < cells; ++c) {
+            if (std::bit_cast<uint32_t>(threat[c]) != 0u || std::bit_cast<uint32_t>(snapshot[c]) != 0u ||
+                last_seen[c] != 0 || !memory[c].empty()) {
+                all_zero = false;
+                break;
+            }
+        }
+        if (all_zero) {
+            // 100% bit-identical to hash_blocks(h, cells, ...) when every cell has (+0.0f, +0.0f, 0, empty).
+            h.u32(cells);
+            if (cell_blocks > 0) {
+                ensure_zero_digests();
+                for (uint32_t blk = 0; blk + 1 < cell_blocks; ++blk) h.u64(zero_full_digest);
+                h.u64(cell_tail != 0 ? zero_tail_digest : zero_full_digest);
+            }
+        } else {
+            hash_blocks(h, cells, [&](StateHasher& bh, uint32_t b, uint32_t e) {
+                block(bh, [&](Buf& buf) {
+                    for (uint32_t c = b; c < e; ++c) {
+                        const size_t at = buf.size();
+                        buf.resize(at + 12);
+                        std::memcpy(buf.data() + at, &threat[c], 4);
+                        std::memcpy(buf.data() + at + 4, &snapshot[c], 4);
+                        std::memcpy(buf.data() + at + 8, &last_seen[c], 4);
+                        put_entries(buf, memory[c]);
+                    }
+                });
             });
-        });
+        }
         h.u32(static_cast<uint32_t>(player_objects_[p].size()));
         h.bytes(player_objects_[p].data(), player_objects_[p].size() * sizeof(int32_t));
     }

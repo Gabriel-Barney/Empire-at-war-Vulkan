@@ -45,6 +45,7 @@
     SAVED(delivery_reach, unhashed) \
     SAVED(unit_reserved, hashed) \
     SAVED(fs_moves, hashed) \
+    DERIVED(fs_unit_batches, "transient free-store unit batch drain queue") \
     SAVED(next_plan, unhashed) \
     SAVED(next_tf, unhashed) \
     SAVED(next_status, unhashed) \
@@ -72,10 +73,9 @@
     REBUILT(alive, "simulation listeners and lifetime token") \
     CHECKED(lua_state, "VM image policy") \
     DERIVED(target_memo, "perception caches") \
-    DERIVED(target_memo_frame, "perception caches") \
-    DERIVED(target_memo_epoch, "perception caches") \
-    DERIVED(target_memo_state, "perception caches") \
-    DERIVED(fleet_memo, "perception caches") \
+    DERIVED(find_target_memo, "perception caches") \
+    DERIVED(unit_loc_memo, "unit location cache") \
+    DERIVED(pp_scratch, "potential-plan scratch and query scan") \
     DERIVED(node_rank, "map and path caches") \
     DERIVED(stage_adj, "map and path caches") \
     SAVED(reclaim, unhashed) \

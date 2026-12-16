@@ -284,7 +284,7 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     lua::LuaPlayerWorld* story_world = nullptr;  // the story session's world, drained each frame (attach_story_world)
     PlanLibrary library;
     std::unique_ptr<PlanScriptRuntime> runtime;
-    std::map<std::string, lua::AiGlobalValue> globals;
+    std::map<std::string, lua::AiGlobalValue, std::less<>> globals;
     lua::GlobalValueStore* gv_store = nullptr;  // Int-final: attached session-wide GlobalValue table (globals unused then)
 
     AiEnableGate gate;
@@ -304,6 +304,11 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     // player's units no task force holds), so a task force taking a unit erases its entry here (off_free_store).
     std::map<objects::ObjectId, int32_t> unit_reserved;
     std::vector<FreeStoreMove> fs_moves;  // pending free-store moves (issue order)
+    struct FreeStoreBatch {
+        std::vector<ObjectHandle> units;
+        size_t next = 0;
+    };
+    std::vector<FreeStoreBatch> fs_unit_batches;  // per-player On_Unit_Service drain queue (when free_store_unit_batch > 0)
     int32_t next_plan = 1, next_tf = 0, next_status = 0, next_pp = 0, next_build = 0, next_queue_id = 0;
     int32_t current_plan = -1;
     int64_t now = 0;
@@ -368,6 +373,9 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     void retire_player(int32_t player);  // ends the player's plans, PotentialPlans and free-store moves
     const gal::TypeInfo* type_info(uint32_t t) const { return t < sim.rules().types.size() ? &sim.rules().types[t] : nullptr; }
     std::string type_name(uint32_t t) const { return t < sim.rules().types.size() ? sim.rules().types[t].name : "?"; }
+    std::string_view type_name_view(uint32_t t) const {
+        return t < sim.rules().types.size() ? std::string_view(sim.rules().types[t].name) : std::string_view("?");
+    }
     // Hyperspace type of a unit TYPE (STRATEGIC_GAPS §1.7, the AIBuildTask travel estimate 0x648e80): a ground company's
     // Company_Transport_Unit, else the type itself (the type form of GalacticSim::travel_type).
     uint32_t travel_type_of(uint32_t t) const {
@@ -382,7 +390,7 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     uint32_t survival_key(uint32_t t) const {
         if (t < tinfo.size() && tinfo[t].company_first != 0xFFFFFFFFu && !tinfo[t].company_first_create_team)
             t = tinfo[t].company_first;
-        return name_crc(type_name(t));
+        return name_crc(type_name_view(t));
     }
     std::string planet_name(PlanetIndex p) const {
         return p < sim.map().planets.name.size() ? sim.map().planets.name[p] : std::string("-");
@@ -394,6 +402,7 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
         return ti ? static_cast<double>(ti->population) : 0.0;
     }
     double ai_remaining_pop(int32_t player) const;  // 0x5f5080 (§3.5)
+    double ai_remaining_pop(int32_t player, std::span<const ObjectHandle> fu) const;
     float power_of(uint32_t t) const {
         const gal::TypeInfo* ti = type_info(t);
         return ti ? ti->ai_combat_power : 0.0f;
@@ -453,25 +462,102 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     // find_target's batched values that may be reused (evaluate_concurrent's `reusable`), per (equation, self, opponent,
     // target), for one frame and resolver epoch: Thrawn's Revenge's free store asks for the same values ~180 times in one
     // tick. Not saved or hashed (a re-evaluation gives the same value and, uncounted, changes nothing).
-    std::map<std::tuple<uint32_t, int32_t, int32_t, int32_t>, double> target_memo;
-    int64_t target_memo_frame = -1;
-    uint64_t target_memo_epoch = 0;
-    uint64_t target_memo_state = 0;  // target_memo_fingerprint() when filled
-    // What the probe's frame-stable uncached tokens read (frame_stable_token): each planet's owner, starbase level,
-    // starbase limit and surface, and the players' factions.
-    uint64_t target_memo_fingerprint() const;
+    struct TargetMemoKey {
+        uint32_t eq = 0;
+        int32_t self = -1, opponent = -1, target = -1;
+        friend bool operator==(const TargetMemoKey&, const TargetMemoKey&) = default;
+    };
+    struct TargetMemoHash {
+        size_t operator()(const TargetMemoKey& k) const noexcept {
+            uint64_t h = (static_cast<uint64_t>(k.eq) << 32) ^ static_cast<uint32_t>(k.target);
+            h ^= (static_cast<uint64_t>(static_cast<uint32_t>(k.self)) << 32) | static_cast<uint32_t>(k.opponent);
+            h ^= h >> 30;
+            h *= 0xBF58476D1CE4E5B9ull;
+            h ^= h >> 27;
+            h *= 0x94D049BB133111EBull;
+            return static_cast<size_t>(h ^ (h >> 31));
+        }
+    };
+    std::unordered_map<TargetMemoKey, double, TargetMemoHash> target_memo;
+    // Per-frame / epoch / galaxy_fingerprint caches for find_target() (cleared by memo_guard()).
+    struct FindTargetMemo {
+        struct ListedKey {
+            int32_t player = -1;
+            PlanetIndex source = kInvalidPlanet;
+            uint32_t flags = 0;
+            uint32_t path_runs = 0;
+            uint8_t reach = 0;
+            uint8_t have_source = 0;
+            friend bool operator==(const ListedKey&, const ListedKey&) = default;
+        };
+        struct ListedHash {
+            size_t operator()(const ListedKey& k) const noexcept {
+                uint64_t h = (static_cast<uint64_t>(static_cast<uint32_t>(k.player)) << 32) ^ static_cast<uint32_t>(k.source);
+                h ^= (static_cast<uint64_t>(k.flags) << 32) | k.path_runs;
+                h ^= (static_cast<uint64_t>(k.reach) << 8) | k.have_source;
+                h ^= h >> 30;
+                h *= 0xBF58476D1CE4E5B9ull;
+                h ^= h >> 27;
+                h *= 0x94D049BB133111EBull;
+                return static_cast<size_t>(h ^ (h >> 31));
+            }
+        };
+        struct PickKey {
+            uint32_t eq = 0;
+            int32_t player = -1;
+            int32_t opponent = -1;
+            PlanetIndex source = kInvalidPlanet;
+            uint32_t flags = 0;
+            uint32_t path_runs = 0;
+            uint8_t reach = 0;
+            uint8_t have_source = 0;
+            friend bool operator==(const PickKey&, const PickKey&) = default;
+        };
+        struct PickHash {
+            size_t operator()(const PickKey& k) const noexcept {
+                uint64_t h = (static_cast<uint64_t>(k.eq) << 32) ^ static_cast<uint32_t>(k.source);
+                h ^= (static_cast<uint64_t>(static_cast<uint32_t>(k.player)) << 32) | static_cast<uint32_t>(k.opponent);
+                h ^= ((static_cast<uint64_t>(k.flags) << 32) | k.path_runs) * 0x9E3779B97F4A7C15ull;
+                h ^= (static_cast<uint64_t>(k.reach) << 8) | k.have_source;
+                h ^= h >> 30;
+                h *= 0xBF58476D1CE4E5B9ull;
+                h ^= h >> 27;
+                h *= 0x94D049BB133111EBull;
+                return static_cast<size_t>(h ^ (h >> 31));
+            }
+        };
+        struct PickResult {
+            int32_t best = -1;
+            uint32_t pos = 0;
+            uint32_t nonpos = 0;
+        };
+        std::unordered_map<ListedKey, std::vector<uint32_t>, ListedHash> listed;
+        std::unordered_map<PickKey, PickResult, PickHash> picks;
+        void clear() {
+            listed.clear();
+            picks.clear();
+        }
+    };
+    FindTargetMemo find_target_memo;
     // evaluate_id's bookkeeping for a batched value (serial, visit order); a failure is evaluated again, uncounted, for
     // its diagnostic site.
     void evaluated_batched(int32_t self, int32_t opponent, uint32_t e, const std::string& fn, int32_t target, bool ok, double value);
+    void count_evaluation_batch(uint32_t e, const std::string& fn, uint32_t pos_count, uint32_t nonpos_count);
     EvalContext eval_context(int32_t self, int32_t opponent, int32_t target) const;
     void count_evaluation(uint32_t e, const std::string& fn, const EvalResult& r);
     bool script_evaluate(const EvalContext& c, std::string_view name, std::span<const Param> params, double& out);
     std::vector<ObjectHandle> player_units(int32_t p) const;
     uint32_t fleet_of_unit(ObjectHandle u) const;
-    // [port] while set: fleet_of_unit's answers (sim.fleet_containing's: the first alive fleet holding the unit), taken
-    // once while no fleet changes (auto_land_free_units, which asks for every free unit; Thrawn's Revenge: hundreds of
-    // fleets). Null: ask the sim.
-    const std::unordered_map<uint64_t, uint32_t>* fleet_memo = nullptr;
+    // [port] while set: O(1) fleet_of_unit + planet_of_unit answers, automatically rebuilt whenever store.stamp() or
+    // orders changes (auto_land_free_units + service_free_store). Null: ask the sim directly.
+    struct UnitLocMemo {
+        uint64_t store_stamp = ~uint64_t{0};
+        uint64_t orders_stamp = ~uint64_t{0};
+        std::unordered_map<uint64_t, uint32_t> fleet;
+        std::unordered_map<uint64_t, PlanetIndex> surface;
+    };
+    mutable UnitLocMemo* unit_loc_memo = nullptr;
+    void ensure_unit_loc_memo() const;
     PlanetIndex planet_of_unit(ObjectHandle u) const;
     bool on_surface(ObjectHandle u) const { return fleet_of_unit(u) == gal::kNoFleet && planet_of_unit(u) != kInvalidPlanet; }
     bool tf_owns(ObjectHandle u) const;
@@ -537,6 +623,22 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     }
 
     // ---- PotentialPlan (galactic_pp.cpp) ----
+    struct PpScratch {
+        std::unique_ptr<gal::GalacticSim::QueryScan> commit_scan;
+        std::vector<uint32_t> type_to_rec;      // type index -> PpRec index during one solve (kNoIndex = absent)
+        std::vector<float> contrast_weights;    // [type * contrast_rows + row], lazily filled per type
+        std::vector<uint8_t> contrast_ready;    // 1 when type's row weights are cached
+        size_t contrast_rows = 0;
+        int32_t prod_player = -1, stage_player = -1, commit_free_player = -1;
+        int64_t prod_frame = -1;
+        uint64_t prod_stamp = ~uint64_t{0}, prod_meta = ~uint64_t{0};
+        uint32_t stage_path_runs = ~uint32_t{0};
+        std::vector<uint8_t> global_buildable;            // 0 unknown, 1 no, 2 yes
+        std::unordered_map<uint64_t, float> build_at;     // (type<<16)|planet -> btime (>=0) or -1
+        std::unordered_map<uint64_t, double> stage_cost;  // (level<<32)|(stage<<16)|from -> cost
+        std::vector<ObjectHandle> commit_free_units;
+    };
+    mutable PpScratch pp_scratch;
     const std::vector<uint32_t>& team_type_list(uint32_t plan, uint32_t tf, uint32_t team);
     // first_solve: Init at proposal (PP+0x104 == 0, FreeStore Setup A ignores +0x30); false = the re-solve at accept.
     bool solve_potential_plan(PlayerAi& pa, uint32_t plan, uint32_t goal_type, int32_t target, PotentialPlanRec& out,
@@ -698,13 +800,23 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
     int tf_reachability(int32_t tf) const;  // the task force's plan goal Reachability (0 when unknown)
     lua::AiGlobalValue global_value(std::string_view name) override {
         if (gv_store) return gv_store->get(name);  // Int-final: the session-wide table
-        const auto it = globals.find(std::string(name));
+        const auto it = globals.find(name);
         return it == globals.end() ? lua::AiGlobalValue{} : it->second;
+    }
+    bool has_global_value_ptr() const override { return true; }
+    const lua::AiGlobalValue* global_value_ptr(std::string_view name) const override {
+        if (gv_store) return gv_store->get_ptr(name);
+        const auto it = globals.find(name);
+        return it == globals.end() ? nullptr : &it->second;
     }
     void set_global_value(std::string_view name, const lua::AiGlobalValue& v) override {
         if (gv_store) return gv_store->set(name, v);  // Int-final
-        if (v.kind == lua::AiGlobalValue::Nil) globals.erase(std::string(name));
-        else globals[std::string(name)] = v;
+        if (v.kind == lua::AiGlobalValue::Nil) {
+            if (const auto it = globals.find(name); it != globals.end()) globals.erase(it);
+        } else {
+            if (const auto it = globals.find(name); it != globals.end()) it->second = v;
+            else globals.emplace(std::string(name), v);
+        }
     }
     // --- L1 final (script_remaining.hpp): galactic_ai_free_store.cpp ---
     bool tf_add_unit(int32_t tf, ObjectHandle unit) override;
@@ -761,10 +873,37 @@ struct PlayerAi final : GoalModeHooks, ContextModeServices {
     // whole level's lists rebuilds hundreds). Outside a slice every rebuild builds its own.
     bool in_slice = false;
     std::optional<gal::PlayerView> slice_view;
-    void slice_begin() override { in_slice = true; }
+    void slice_begin() override {
+        in_slice = true;
+        w->memo_guard();
+        w->res.function_memo_on(w->random_free());
+    }
     void slice_end() override {
+        w->res.function_memo_off();
         in_slice = false;
         slice_view.reset();
+        w->pp_scratch.prod_player = -1;
+    }
+    void commit_begin() override {
+        if (!w->pp_scratch.commit_scan) w->pp_scratch.commit_scan = std::make_unique<gal::GalacticSim::QueryScan>(w->sim);
+        w->pp_scratch.prod_player = -1;
+        w->pp_scratch.commit_free_player = -1;
+    }
+    void commit_end() override {
+        w->pp_scratch.commit_scan.reset();
+        w->pp_scratch.prod_player = -1;
+        w->pp_scratch.commit_free_player = -1;
+    }
+    void batch_begin() override {
+        if (!in_slice) {
+            w->memo_guard();
+            w->res.function_memo_on(w->random_free());
+        }
+        w->res.enter_parallel();
+    }
+    void batch_end() override {
+        w->res.leave_parallel();
+        if (!in_slice) w->res.function_memo_off();
     }
     // Slot 6 (0x664450) with no exclude / include list: level 4 -> the target; level > 5 or an empty list -> none
     // (kInvalidPlanet); else list[0].
@@ -827,8 +966,15 @@ struct PlayerAi final : GoalModeHooks, ContextModeServices {
     void apply_template_budget();  // §9.5 members + reset flag after a template pass
     std::vector<int32_t> category_order() override;
     void queue_production(Goal& g) override;
-    void instantiate(Goal& g) override { g.running = w->instantiate(*this, g); }
+    void prepare_instantiate(std::span<const uint32_t> plans) override {
+        if (w->runtime) w->runtime->prepare_fresh(plans, w->cfg.pf);
+    }
+    void instantiate(Goal& g) override {
+        w->pp_scratch.commit_free_player = -1;
+        g.running = w->instantiate(*this, g);
+    }
     void end_plan(Goal& g, bool by_goal_system) override {
+        w->pp_scratch.commit_free_player = -1;
         if (g.running >= 0) w->end_plan(g.running, by_goal_system);
     }
     void drop_potential_plan(Goal& g) override;

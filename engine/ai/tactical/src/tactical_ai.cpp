@@ -380,9 +380,11 @@ void run_update(TacticalAiWorld::Impl& w, bool lane) {
                 pa->pending_units = {};
                 pa->pending_plans = {};
             }
+            const double prev_last_service = pa->sched.last_service;
             if (w.cfg.amortize_ai && enabled && pa->ctx.initialised()) stagger_clocks(pa->ctx);
             pa->ctx.service(now, enabled, false);
-            if (w.cfg.amortize_ai && enabled) w.drain_amortized(*pa);
+            const bool fs_ran_service = pa->sched.last_service != prev_last_service;
+            if (w.cfg.amortize_ai && enabled) w.drain_amortized(*pa, fs_ran_service);
         }
     // The pipeline posts a diagnostic CommandResult per direct order and nothing subscribes on this bus: drop them here
     // or the queue grows for the whole battle. Sim code never reads it (events.hpp), so no CRC or saved state depends on it.

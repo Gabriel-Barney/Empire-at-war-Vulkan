@@ -55,6 +55,29 @@ RejectReason GalacticSim::can_enqueue(int32_t player, PlanetIndex planet, uint32
     return check_enqueue(player, planet, type, nullptr);
 }
 
+bool GalacticSim::type_globally_buildable(int32_t player, uint32_t type) const {
+    if (!valid_player(player) || type >= rules_->types.size()) return false;
+    const TypeInfo& t = rules_->types[type];
+    if (t.build_cost < 1 || queue_kind_of(t) < 0 || t.cinematic_only) return false;
+    const PlayerState& ps = players_[static_cast<size_t>(player)];
+    if ((t.data_rules || !t.affiliation.empty()) &&
+        std::find(t.affiliation.begin(), t.affiliation.end(), ps.faction) == t.affiliation.end())
+        return false;
+    if (t.dummy == kDummyGroundBase) return false;
+    const bool ground_ok = t.required_ground_base != 0 || is_ground_structure_type(t);
+    const bool space_ok = t.required_star_base != 0 || (is_star_base_type(t) && t.base_level == 1);
+    if (!ground_ok && !space_ok) return false;
+    if (t.advances_tech != 0 && (ps.tech_level != t.tech_level || ps.max_tech_level < t.advances_tech)) return false;
+    if (type_locked(player, type)) return false;
+    if (t.build_initially_locked && !type_unlocked(player, type)) return false;
+    if (t.company_member || t.squadron_member || t.transport_behavior) return false;
+    if (ps.tech_level < t.tech_level) return false;
+    if (t.limit_lifetime == 0 || (t.limit_lifetime > 0 && built_count(player, type) >= t.limit_lifetime)) return false;
+    if (t.limit_current == 0) return false;
+    if (t.limit_current > 0 && live_count(player, type) + queued_count(player, type) >= t.limit_current) return false;
+    return true;
+}
+
 bool GalacticSim::buildable(PlanetIndex planet, int32_t player, uint32_t type) const {
     if (!valid_player(player) || !valid_planet(planet) || type >= rules_->types.size()) return false;
     const TypeInfo& t = rules_->types[type];
@@ -514,6 +537,7 @@ RejectReason GalacticSim::fleet_management(int32_t player, const commands::Event
             for (const ObjectHandle m : moved) planets_[p].surface.push_back(m);
             if (!fleets_[src].alive) break;
         }
+        ++reveal_.force_gen;
         return RejectReason::None;
     }
     case kFleetLaunch: {  // a ground unit of the issuer's planet into the target fleet in orbit (kNoObject: the orbit fleet)

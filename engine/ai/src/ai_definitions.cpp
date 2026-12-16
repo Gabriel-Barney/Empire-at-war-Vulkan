@@ -95,7 +95,7 @@ bool ai_parse_float(std::string_view s, float& out) {
 }
 
 uint32_t parse_application_flags(std::string_view s, bool* ok) {
-    static constexpr std::pair<const char*, uint32_t> kNames[] = {
+    static constexpr std::pair<std::string_view, uint32_t> kNames[] = {
         {"Friendly", app::Friendly},
         {"Enemy", app::Enemy},
         {"Neutral", app::Neutral},  // [name-ok: AIGoalApplicationFlags keyword, not a faction]
@@ -115,12 +115,19 @@ uint32_t parse_application_flags(std::string_view s, bool* ok) {
     };
     uint32_t bits = 0;
     bool good = true;
-    for (const std::string& name : ai_split(s)) {
+    size_t i = 0;
+    while (i < s.size()) {
+        while (i < s.size() && (s[i] == '|' || s[i] == ',' || s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n')) ++i;
+        const size_t start = i;
+        while (i < s.size() && s[i] != '|' && s[i] != ',' && s[i] != ' ' && s[i] != '\t' && s[i] != '\r' && s[i] != '\n') ++i;
+        if (i == start) break;
+        const std::string_view name = s.substr(start, i - start);
         bool found = false;
         for (const auto& [n, b] : kNames)
             if (ai_iequal(name, n)) {
                 bits |= b;
                 found = true;
+                break;
             }
         if (!found) good = false;
     }
