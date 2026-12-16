@@ -14,6 +14,7 @@
 //
 // Presentation only: nothing here feeds the sim, so OS rasteriser differences are allowed.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -156,7 +157,16 @@ private:
     struct Font {
         int32_t raster_id = -1;
         FontMetrics metrics;
-        std::map<char32_t, Glyph> glyphs;  // ordered: deterministic
+        std::array<Glyph, 128> ascii{};
+        std::array<uint8_t, 128> ascii_state{};  // 0 = uncached, 1 = cached, 2 = missing
+        std::map<char32_t, Glyph> glyphs;        // ordered: deterministic (non-ASCII)
+    };
+    struct FastFontKey {
+        std::string upper_face;
+        int32_t px = 0;
+        int32_t stretch_milli = 0;
+        bool bold = false;
+        int32_t id = -1;
     };
     bool pack(uint32_t w, uint32_t h, uint16_t& page, uint32_t& x, uint32_t& y);
 
@@ -164,6 +174,7 @@ private:
     DefaultFonts defaults_;
     uint32_t page_size_;
     std::vector<Font> fonts_;
+    std::vector<FastFontKey> fast_keys_;  // tiny flat scan (zero-alloc lookups)
     std::map<std::tuple<std::string, int32_t, int32_t, bool>, int32_t> by_key_;  // (FACE, px, stretch*1000, bold) -> font
     std::vector<Page> pages_;
     uint64_t generation_ = 0;

@@ -142,6 +142,18 @@ uint32_t rd32(const uint8_t* p) {
            (static_cast<uint32_t>(p[3]) << 24);
 }
 
+std::string_view upper_sv(std::string_view s, char (&buf)[256], std::string& overflow) {
+    if (s.size() <= sizeof(buf)) {
+        for (size_t i = 0; i < s.size(); ++i) {
+            const unsigned char c = static_cast<unsigned char>(s[i]);
+            buf[i] = (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : static_cast<char>(c);
+        }
+        return std::string_view(buf, s.size());
+    }
+    overflow = ascii_upper(s);
+    return overflow;
+}
+
 }  // namespace
 
 bool CommandBarComponent::selected_additive() const {
@@ -149,7 +161,9 @@ bool CommandBarComponent::selected_additive() const {
 }
 
 std::string_view CommandBarComponent::raw_value(std::string_view tag) const {
-    const auto it = raw.find(ascii_upper(tag));
+    char buf[256];
+    std::string overflow;
+    const auto it = raw.find(upper_sv(tag, buf, overflow));
     return it == raw.end() ? std::string_view{} : std::string_view(it->second);
 }
 
@@ -209,7 +223,9 @@ bool ComponentTable::load(const FileProvider& files, std::string* error) {
 }
 
 int32_t ComponentTable::find(std::string_view name) const {
-    const auto it = index_.find(ascii_upper(data::trim(name)));
+    char buf[256];
+    std::string overflow;
+    const auto it = index_.find(upper_sv(data::trim(name), buf, overflow));
     return it == index_.end() ? -1 : static_cast<int32_t>(it->second);
 }
 
@@ -291,9 +307,30 @@ void TextureAtlas::set_alternate_prefix(std::string_view prefix) {
 }
 
 const AtlasEntry* TextureAtlas::find(std::string_view texture_name) const {
-    const std::string key = atlas_key(texture_name);
-    if (!prefix_key_.empty())
-        if (const auto alt = index_.find(prefix_key_ + key); alt != index_.end()) return &entries_[alt->second];
+    std::string_view n = data::trim(texture_name);
+    const size_t slash = n.find_last_of("\\/");
+    if (slash != std::string_view::npos) n = n.substr(slash + 1);
+    const size_t dot = n.find('.');
+    if (dot != std::string_view::npos) n = n.substr(0, dot);
+    char buf[256];
+    std::string overflow;
+    const std::string_view key = upper_sv(n, buf, overflow);
+    if (!prefix_key_.empty()) {
+        char pbuf[256];
+        std::string poverflow;
+        std::string_view pkey;
+        if (prefix_key_.size() + key.size() <= sizeof(pbuf)) {
+            std::memcpy(pbuf, prefix_key_.data(), prefix_key_.size());
+            std::memcpy(pbuf + prefix_key_.size(), key.data(), key.size());
+            pkey = std::string_view(pbuf, prefix_key_.size() + key.size());
+        } else {
+            poverflow.reserve(prefix_key_.size() + key.size());
+            poverflow.append(prefix_key_);
+            poverflow.append(key);
+            pkey = poverflow;
+        }
+        if (const auto alt = index_.find(pkey); alt != index_.end()) return &entries_[alt->second];
+    }
     const auto it = index_.find(key);
     return it == index_.end() ? nullptr : &entries_[it->second];
 }

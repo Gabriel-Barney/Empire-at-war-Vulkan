@@ -393,13 +393,39 @@ bool find_game_font(std::string_view face, GameFont* out) {
     return false;
 }
 
-bool face_is_bold(std::string_view face) { return ascii_upper(face).find("BOLD") != std::string::npos; }
+bool face_is_bold(std::string_view face) {
+    if (face.size() < 4) return false;
+    for (size_t i = 0; i + 4 <= face.size(); ++i) {
+        auto up = [](char ch) -> char {
+            const unsigned char c = static_cast<unsigned char>(ch);
+            return (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : static_cast<char>(c);
+        };
+        if (up(face[i]) == 'B' && up(face[i + 1]) == 'O' && up(face[i + 2]) == 'L' && up(face[i + 3]) == 'D') return true;
+    }
+    return false;
+}
 
 int32_t FontCache::font(std::string_view face, float point_size, uint32_t screen_height, float stretch, bool bold) {
     if (face.empty()) face = kFallbackFontFace;
     const int32_t px = font_pixel_height_int(point_size > 0.0f ? point_size : 8.0f, screen_height);
     bold = bold || face_is_bold(face);
-    const auto key = std::make_tuple(ascii_upper(face), px, static_cast<int32_t>(std::lround(stretch * 1000.0f)), bold);
+    const int32_t stretch_milli = static_cast<int32_t>(std::lround(stretch * 1000.0f));
+    char ubuf[128];
+    std::string uoverflow;
+    std::string_view uface;
+    if (face.size() <= sizeof(ubuf)) {
+        for (size_t i = 0; i < face.size(); ++i) {
+            const unsigned char c = static_cast<unsigned char>(face[i]);
+            ubuf[i] = (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : static_cast<char>(c);
+        }
+        uface = std::string_view(ubuf, face.size());
+    } else {
+        uoverflow = ascii_upper(face);
+        uface = uoverflow;
+    }
+    for (const FastFontKey& fk : fast_keys_)
+        if (fk.px == px && fk.stretch_milli == stretch_milli && fk.bold == bold && fk.upper_face == uface) return fk.id;
+    const auto key = std::make_tuple(std::string(uface), px, stretch_milli, bold);
     const auto it = by_key_.find(key);
     if (it != by_key_.end()) return it->second;
     FontRequest req;
@@ -409,7 +435,7 @@ int32_t FontCache::font(std::string_view face, float point_size, uint32_t screen
     req.stretch = stretch;
     Font f;
     f.raster_id = r_->create_font(req, f.metrics);
-    if (f.raster_id < 0 && ascii_upper(face) != ascii_upper(kFallbackFontFace)) {
+    if (f.raster_id < 0 && uface != ascii_upper(kFallbackFontFace)) {
         req.face = kFallbackFontFace;
         f.raster_id = r_->create_font(req, f.metrics);
     }
@@ -422,6 +448,7 @@ int32_t FontCache::font(std::string_view face, float point_size, uint32_t screen
     fonts_.push_back(std::move(f));
     const auto id = static_cast<int32_t>(fonts_.size() - 1);
     by_key_.emplace(key, id);
+    fast_keys_.push_back({std::string(uface), px, stretch_milli, bold, id});
     return id;
 }
 
@@ -457,12 +484,31 @@ bool FontCache::pack(uint32_t w, uint32_t h, uint16_t& page, uint32_t& x, uint32
 const FontCache::Glyph* FontCache::glyph(int32_t font, char32_t c) {
     if (font < 0 || static_cast<size_t>(font) >= fonts_.size()) return nullptr;
     Font& f = fonts_[static_cast<size_t>(font)];
-    const auto it = f.glyphs.find(c);
-    if (it != f.glyphs.end()) return &it->second;
+    if (c < 128u) {
+        const uint8_t st = f.ascii_state[c];
+        if (st == 1) return &f.ascii[c];
+        if (st == 2) return nullptr;
+    } else {
+        const auto it = f.glyphs.find(c);
+        if (it != f.glyphs.end()) return &it->second;
+    }
     GlyphBitmap bm;
     if (!r_->rasterize(f.raster_id, c, bm)) {
-        if (c == U'?') return nullptr;
-        return glyph(font, U'?');
+        if (c == U'?') {
+            f.ascii_state[U'?'] = 2;
+            return nullptr;
+        }
+        const Glyph* fb = glyph(font, U'?');
+        if (c < 128u) {
+            if (fb) {
+                f.ascii[c] = *fb;
+                f.ascii_state[c] = 1;
+                return &f.ascii[c];
+            }
+            f.ascii_state[c] = 2;
+            return nullptr;
+        }
+        return fb;
     }
     Glyph g;
     g.origin_x = bm.origin_x;
@@ -480,6 +526,11 @@ const FontCache::Glyph* FontCache::glyph(int32_t font, char32_t c) {
             g.width = w;
             g.height = h;
         }
+    }
+    if (c < 128u) {
+        f.ascii[c] = g;
+        f.ascii_state[c] = 1;
+        return &f.ascii[c];
     }
     return &f.glyphs.emplace(c, g).first->second;
 }
@@ -510,6 +561,7 @@ int32_t FontCache::component_font(std::string_view name, float size, FontUse use
 
 void FontCache::clear() {
     fonts_.clear();
+    fast_keys_.clear();
     by_key_.clear();
     pages_.clear();
     ++generation_;

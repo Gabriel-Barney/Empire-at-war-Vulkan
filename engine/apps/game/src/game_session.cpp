@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>
+#include <iterator>
 #include <span>
 #include <string_view>
 
@@ -124,6 +125,14 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     };
     if (started_) return fail("session already started");
     const GameData& d = *data_;
+    // Pre-warm all Lua script bytes in RAM once per Vfs in parallel so mid-game ObjectScript / AI plan / story loads
+    // never stall T5.gmm_update, ai.goals.end_pass, or tac.ai on cold loose mod files (pure read cache; bit-identical).
+    if (d.vfs && js_) {
+        std::vector<std::string> scripts = d.vfs->list("Data\\Scripts\\**.lua");
+        std::vector<std::string> lc = d.vfs->list("Data\\Scripts\\**.lc");
+        scripts.insert(scripts.end(), std::make_move_iterator(lc.begin()), std::make_move_iterator(lc.end()));
+        d.vfs->preload_files(scripts, jobs::make_parallel_for(*js_));
+    }
     // 1. The galaxy.
     if (spec_.kind == SessionKind::Campaign) {
         galactic::CampaignOptions co;

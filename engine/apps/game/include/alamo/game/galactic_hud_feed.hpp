@@ -117,9 +117,15 @@ private:
     void planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::GalacticPlanetInfo& out, uint32_t vis_mask,
                       std::span<const uint32_t> orbit_fleets) const;
     // Presentation-only cache for build_galactic_hud: rebuilt only when the sim tick or HUD filter/selection state changes.
+    struct TypeBuildMeta {
+        uint8_t listed = 0;
+        uint8_t row = 1;
+        uint8_t tab_space = 0;
+        uint8_t tab_land = 0;
+    };
     struct GalacticHudCache {
         const galactic::GalacticSim* sim = nullptr;
-        uint64_t frame = UINT64_MAX;
+        int32_t frame = -1;
         int32_t local_player = -1;
         uint32_t selected_fleet = 0;
         size_t snap_planets = 0;
@@ -128,6 +134,13 @@ private:
         std::vector<ui::GalacticPlanetInfo> planets;
         int64_t income = 0;
         int32_t pop = 0, pop_cap = 0;
+        // Cached build_options per (sim, sim_frame, local_player, planet) when unpaused, plus one-time static type flags.
+        std::vector<TypeBuildMeta> type_build_meta;
+        const galactic::GalacticSim* build_sim = nullptr;
+        int32_t build_frame = -1;
+        int32_t build_player = -1;
+        uint32_t build_planet = 0;
+        std::vector<ui::GalacticBuildOption> build_options;
     } gal_hud_cache_;
     mutable std::vector<std::string> corruption_planet_icons_;  // GameConstants Corruption_Planet_Icon
     mutable bool corruption_icons_loaded_ = false;

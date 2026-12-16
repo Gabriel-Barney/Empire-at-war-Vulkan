@@ -287,7 +287,21 @@ float add_text(HudDrawList& dl, uint32_t layer, HudList list, FontCache& fonts, 
     const float s = style.scale > 0.0f ? style.scale : 1.0f;
     const float upx = canvas.units_per_pixel_x * s * style.width_scale, upy = canvas.units_per_pixel_y * s;
     const float pad = style.char_padding_px;
-    const float width_px = static_cast<float>(fonts.measure(style.font, text)) + pad * static_cast<float>(text.size());
+    // Resolve every glyph once while measuring so emboss/outline passes reuse pointers directly (no repeated lookups).
+    std::array<const FontCache::Glyph*, 256> stack_glyphs;
+    std::vector<const FontCache::Glyph*> heap_glyphs;
+    const FontCache::Glyph** glyphs = stack_glyphs.data();
+    if (text.size() > stack_glyphs.size()) {
+        heap_glyphs.resize(text.size());
+        glyphs = heap_glyphs.data();
+    }
+    int32_t adv_sum = 0;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const FontCache::Glyph* g = fonts.glyph(style.font, text[i]);
+        glyphs[i] = g;
+        if (g) adv_sum += g->advance;
+    }
+    const float width_px = static_cast<float>(adv_sum) + pad * static_cast<float>(text.size());
     const float width = width_px * upx;
     // Top-left of the line box in canvas units (+Y up).
     float left = anchor.x;
@@ -300,20 +314,22 @@ float add_text(HudDrawList& dl, uint32_t layer, HudList list, FontCache& fonts, 
         top = sn.y;
     }
     const float baseline = top - static_cast<float>(m.ascent) * upy;
-    const float page = static_cast<float>(fonts.page_size());
+    const float inv_page = 1.0f / static_cast<float>(fonts.page_size());
+    const size_t n = text.size();
     auto emit = [&](float ox_px, float oy_px, Rgba8 color, bool gradient) {
         float pen = left + ox_px * upx;
-        for (char32_t c : text) {
-            const FontCache::Glyph* g = fonts.glyph(style.font, c);
+        const float oy = oy_px * upy;
+        for (size_t i = 0; i < n; ++i) {
+            const FontCache::Glyph* g = glyphs[i];
             if (!g) continue;
             if (g->width && g->height && g->page < kHudFontPages) {
                 HudQuad q;
                 q.min.x = pen + static_cast<float>(g->origin_x) * upx;
-                q.max.y = baseline + static_cast<float>(g->origin_y) * upy - oy_px * upy;
+                q.max.y = baseline + static_cast<float>(g->origin_y) * upy - oy;
                 q.max.x = q.min.x + static_cast<float>(g->width) * upx;
                 q.min.y = q.max.y - static_cast<float>(g->height) * upy;
-                q.uv0 = {static_cast<float>(g->x) / page, static_cast<float>(g->y) / page};
-                q.uv1 = {static_cast<float>(g->x + g->width) / page, static_cast<float>(g->y + g->height) / page};
+                q.uv0 = {static_cast<float>(g->x) * inv_page, static_cast<float>(g->y) * inv_page};
+                q.uv1 = {static_cast<float>(g->x + g->width) * inv_page, static_cast<float>(g->y + g->height) * inv_page};
                 q.color = color;
                 q.gradient = gradient;
                 q.color_bottom = style.color_bottom;

@@ -157,16 +157,36 @@ void assign_unit_icons(std::span<HudUnit> units, std::span<const UnitIconLink> l
         uint32_t squad = 0;
         size_t unit = 0;
     };
-    std::vector<UnitIconLink> sorted(links.begin(), links.end());
+    if (links.empty()) {
+        for (HudUnit& u : units) {
+            u.unit_icon = false;
+            u.icon_anchored = false;
+        }
+        return;
+    }
+    thread_local std::vector<UnitIconLink> sorted;
+    sorted.assign(links.begin(), links.end());
     std::stable_sort(sorted.begin(), sorted.end(), [](const UnitIconLink& a, const UnitIconLink& b) { return a.unit < b.unit; });
-    std::vector<Member> members;
+    thread_local std::vector<Member> members;
+    members.clear();
     members.reserve(sorted.size());
+    size_t cursor = 0;
+    uint32_t prev_id = 0;
+    bool ascending = true;
     for (size_t i = 0; i < units.size(); ++i) {
+        const uint32_t uid = units[i].id;
         units[i].unit_icon = false;
         units[i].icon_anchored = false;
-        const auto it = std::lower_bound(sorted.begin(), sorted.end(), units[i].id,
-                                         [](const UnitIconLink& l, uint32_t id) { return l.unit < id; });
-        if (it != sorted.end() && it->unit == units[i].id) members.push_back({it->squad, i});
+        if (i > 0 && uid < prev_id) ascending = false;
+        prev_id = uid;
+        if (ascending) {
+            while (cursor < sorted.size() && sorted[cursor].unit < uid) ++cursor;
+            if (cursor < sorted.size() && sorted[cursor].unit == uid) members.push_back({sorted[cursor].squad, i});
+        } else {
+            const auto it = std::lower_bound(sorted.begin(), sorted.end(), uid,
+                                             [](const UnitIconLink& l, uint32_t id) { return l.unit < id; });
+            if (it != sorted.end() && it->unit == uid) members.push_back({it->squad, i});
+        }
     }
     std::stable_sort(members.begin(), members.end(), [](const Member& a, const Member& b) { return a.squad < b.squad; });
     for (size_t first = 0; first < members.size();) {

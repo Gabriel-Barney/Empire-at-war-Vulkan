@@ -115,6 +115,13 @@ private:
     std::vector<ui::HudBuildOption> build_opts_;
     std::vector<ui::HudWing> wings_;
     std::vector<ui::HudFleetGroup> fleet_groups_;
+    std::vector<ui::UnitIconLink> icons_;
+    std::vector<ui::Rgba8> selection_colors_;
+    const galactic::GalacticSim* selection_colors_galaxy_ = nullptr;
+    std::vector<uint8_t> wing_type_cache_;
+    const objects::GameObjectTypes* wing_cached_types_ = nullptr;
+    uint64_t wing_fighter_mask_ = 0x1;
+    uint64_t wing_bomber_mask_ = 0x2;
     ui::SidebarInput sidebar_;
     bool buy_bar_behind_camera_ = false;
     // #296 surface_mod_icon: per unit id the surface last seen under it and the icon string (retail keeps the string on the
