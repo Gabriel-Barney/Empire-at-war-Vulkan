@@ -469,13 +469,6 @@ void GoalSystem::maintenance(int32_t category, int64_t now) {
 }
 
 void GoalSystem::commit(int64_t now) {
-    struct CommitScope {
-        GoalModeHooks* h;
-        explicit CommitScope(GoalModeHooks* x) : h(x) { h->commit_begin(); }
-        ~CommitScope() { h->commit_end(); }
-        CommitScope(const CommitScope&) = delete;
-        CommitScope& operator=(const CommitScope&) = delete;
-    } commit_scope(hooks_);
     ++commits_;
     const size_t ncat = active_.size();
     // 1. Re-evaluate incumbents (no learning terms). Parallelize pure equations via candidate_pf() when available.
@@ -565,6 +558,14 @@ void GoalSystem::commit(int64_t now) {
             }
     }
     // 2. Sort incumbents.
+    // Open commit_begin() (non-thread-safe GalacticSim::QueryScan) only after step 1's parallel incumbent fan-out.
+    struct CommitScope {
+        GoalModeHooks* h;
+        explicit CommitScope(GoalModeHooks* x) : h(x) { h->commit_begin(); }
+        ~CommitScope() { h->commit_end(); }
+        CommitScope(const CommitScope&) = delete;
+        CommitScope& operator=(const CommitScope&) = delete;
+    } commit_scope(hooks_);
     for (auto& cat : active_) sort_by_eff(cat);
     // 3. Category order.
     std::vector<int32_t> order = hooks_->category_order();
