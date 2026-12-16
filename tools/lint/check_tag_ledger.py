@@ -367,6 +367,12 @@ int loop(Call& c) { for (int i = 1; i <= c.nargs; ++i) use(c, i); return exact(c
     if got != want:
         print("selftest: binding call shapes", got)
         return 1
+    copies = gen.call_functions({"a.cpp": ["int push_num(Call& c, double d) { return 1; }"],
+                                 "b.cpp": ["int push_num(Call& c, double d) { return 1; }"],
+                                 "c.cpp": ["int get(Call& c) { if (c.nargs != 1) return c.script_error_stop(\"x\"); return push_num(c, c.number(1)); }"]})
+    if gen.count_shape(copies, "c.cpp", "get") != ({n for n in range(gen.ARGS_PROBE) if n != 1}, 1, True):
+        print("selftest: file-local helper copies", gen.count_shape(copies, "c.cpp", "get"))
+        return 1
     retail = [gen.retail_args(["X -- invalid number of parameters. Expected 2, got %d."]),
               gen.retail_args(["X - Invalid number of parameters - expected 1 or 2, got %d.", "X -- Expected float parameter 3"]),
               gen.retail_args(["X -- invalid number of parameters. Expected at least 3, got %d."]),
