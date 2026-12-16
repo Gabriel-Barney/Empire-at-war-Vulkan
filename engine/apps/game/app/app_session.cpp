@@ -897,6 +897,24 @@ void App::start_battle_view() {
         if (flow_.on(ScreenEvent::LoadScreenDone)) {
             audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
         }
+    } else {
+        // Preload move-ack particles and radar event models during battle load so first right-click / ping never stalls gameplay.
+        bview_.preload_move_acks(ui_.tactical_config.ack_fx);
+        if (ui_.radar_models_ok) {
+            std::vector<ui::HudModelDraw> preload;
+            preload.reserve(radar_.settings.events.size());
+            for (const auto& [name, ev] : radar_.settings.events) {
+                if (ev.model.empty()) continue;
+                ui::HudModelDraw d;
+                d.model = ev.model;
+                preload.push_back(std::move(d));
+            }
+            std::string merr;
+            if (!preload.empty()) {
+                (void)ui_.radar_drawer.prepare(gpu_.renderer, preload, &merr);
+                ui_.radar_drawer.make_resident(gpu_.renderer);
+            }
+        }
     }
     gpu_.renderer.reset_taa_history();  // a new map: nothing to reproject from
     bview_.camera().set_fov_override(menu_.options.tactical_fov_set ? menu_.options.camera.tactical_fov_deg : 0.0f);  // options: tactical FOV (0 = the data's)

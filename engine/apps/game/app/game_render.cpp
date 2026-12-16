@@ -195,8 +195,10 @@ void GalacticView::init(GpuCore& gpu, const GameData& data, std::vector<render::
 #ifdef ALAMO_PARTICLES_HAVE_SIM
     pworld_ = std::make_unique<render::particles::ParticleWorld>(1u << 18);  // [port] capacity: corruption smoke only
     plib_ = std::make_unique<render::particles::ParticleLibrary>(data.files.get());
+    plib_->set_job_system(gpu.js);
     render::particles::ParticleTextureSource tex = [&gpu](std::string_view n) { return gpu.cache->texture(n, assets::TextureRole::Color); };
     if (prender_.init(*gpu.ctx, gpu.alloc, gpu.up, *pworld_, std::move(tex))) {
+        prender_.set_job_system(gpu.js);
         prender_.set_sort_range(render::MapScene::kFar);
         pattach_ = std::make_unique<render::particles::ProxyAttachments>(*pworld_, *plib_);
     } else {
@@ -572,11 +574,13 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
     pworld_ = std::make_unique<render::particles::ParticleWorld>(1u << 21);
     if (gpu.js) pworld_->set_parallel(jobs::make_parallel_for(*gpu.js));  // the systems' steps across the pool
     plib_ = std::make_unique<render::particles::ParticleLibrary>(data.files.get());
+    plib_->set_job_system(gpu.js);
     render::particles::ParticleTextureSource tex = [&gpu](std::string_view n) { return gpu.cache->texture(n, assets::TextureRole::Color); };
     if (!prender_.init(*gpu.ctx, gpu.alloc, gpu.up, *pworld_, std::move(tex))) {
         if (err) *err = "particle renderer init failed";
         return false;
     }
+    prender_.set_job_system(gpu.js);
     prender_.set_sort_range(render::MapScene::kFar);
     // cu8f t05 (CU8F_T03_T05_RE §2.2): the scene wind at map load (land: the active environment's, space: zero); cu8g t03:
     // rewritten by apply_environment after Set_New_Environment.
@@ -634,6 +638,7 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
     }
     // --- R3/R5 render: T6 scene models (hardpoint Model_To_Attach idle clips) ---
     scene_anim_ = std::make_unique<render::SceneModelAnimator>(data.files.get());
+    scene_anim_->set_job_system(gpu.js);
     builder_->set_attachment_pose_source(
         [this](const render::GpuModel& m, uint64_t tick) { return scene_anim_->pose(m, tick); });
     // --- end R3/R5 render ---
@@ -695,11 +700,8 @@ bool BattleView::spawn_move_ack(std::string_view type, ui::Vec3 p, float scale, 
 #ifdef ALAMO_PARTICLES_HAVE_SIM
     if (!pworld_ || !plib_ || type.empty()) return false;
     std::string model(type);  // a particle file name when no type of that name exists
-    for (size_t t = 0; t < table_.size(); ++t)
-        if (ascii_iequals(table_[static_cast<objects::TypeIndex>(t)].name, type)) {
-            model = table_[static_cast<objects::TypeIndex>(t)].model;
-            break;
-        }
+    if (const objects::TypeIndex t = table_.find(type); t != objects::kNone && table_.valid(t))
+        model = table_[t].model;
     if (model.empty()) return false;
     render::particles::SystemPtr def = plib_->get(model);
     if (!def) return false;
@@ -716,6 +718,21 @@ bool BattleView::spawn_move_ack(std::string_view type, ui::Vec3 p, float scale, 
 #else
     (void)type, (void)p, (void)scale, (void)normal;
     return false;
+#endif
+}
+
+void BattleView::preload_move_acks(std::span<const std::string> types) {
+#ifdef ALAMO_PARTICLES_HAVE_SIM
+    if (!plib_) return;
+    for (const std::string& type : types) {
+        if (type.empty()) continue;
+        std::string model(type);
+        if (const objects::TypeIndex t = table_.find(type); t != objects::kNone && table_.valid(t))
+            model = table_[t].model;
+        if (!model.empty()) (void)plib_->get(model);
+    }
+#else
+    (void)types;
 #endif
 }
 

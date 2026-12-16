@@ -379,8 +379,15 @@ bool load_anim_model(const FileProvider& files, std::string_view model, std::str
         ok = skeleton_from_alo(bytes, out.skeleton, error);
     }
     out.has_skeleton = ok;
+    // Skip clip discovery (130+ VFS exists() probes) for 0x900 particle system ALOs when no override is set:
+    // particle files never carry a skeleton or animation clips.
+    const bool is_particle = !ok && bytes.size() >= 8 && bytes[0] == 0x00 && bytes[1] == 0x09 && bytes[2] == 0x00 && bytes[3] == 0x00;
     const std::string base = anim_override.empty() ? model_base_name(model) : model_base_name(anim_override);
-    discover_clips(files, model_dir(model), base, out, cache);
+    if (!is_particle || !anim_override.empty()) {
+        discover_clips(files, model_dir(model), base, out, cache);
+    } else {
+        out.base = base;
+    }
     return ok;
 }
 

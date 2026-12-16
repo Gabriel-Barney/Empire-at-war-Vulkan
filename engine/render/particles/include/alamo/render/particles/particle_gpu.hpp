@@ -19,11 +19,12 @@
 #include <cstdint>
 #include <functional>
 #include <map>
-#include <span>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -33,6 +34,10 @@
 #include "alamo/render/renderer.hpp"
 #include "alamo/render/wind_disturbance.hpp"
 #include "alamo/rhi/rhi.hpp"
+
+namespace alamo::jobs {
+class JobSystem;
+}
 
 namespace alamo::render::particles {
 
@@ -59,6 +64,8 @@ public:
 
     // `world` must outlive the renderer; its packets are recorded from now on (set_record_packets).
     bool init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploader& up, ParticleWorld& world, ParticleTextureSource textures);
+    // Optional job system for background particle texture decode (never blocks prepare() on cold loose-file reads).
+    void set_job_system(jobs::JobSystem* js);
     void shutdown();  // the GPU must be idle
     bool initialized() const { return ctx_ != nullptr; }
 
@@ -112,7 +119,10 @@ private:
     struct GpuTexture {
         rhi::Image image;
         rhi::UploadTicket ticket;
+        uint32_t id = 0;
         bool ok = false;
+        bool ready = false;
+        bool loading = false;
     };
     struct DrawItem {
         uint32_t entry = 0;      // draw table index
@@ -124,10 +134,14 @@ private:
     };
     struct SystemDraw {
         float distance = 0;
-        std::vector<DrawItem> items;
+        uint32_t first_item = 0;
+        uint32_t item_count = 0;
     };
+    struct Scratch;
     // `fallback` (null = the soft dot) when the name is empty, missing or still uploading.
-    const GpuTexture* texture(const std::string& name, const GpuTexture* fallback = nullptr);
+    // `*permanent` (if non-null) is set true once the returned pointer will not change on later frames.
+    const GpuTexture* texture(const std::string& name, const GpuTexture* fallback = nullptr, bool* permanent = nullptr);
+    void upload_texture(GpuTexture& g, const std::string& name, const std::shared_ptr<const assets::TextureAsset>& t);
     static constexpr uint32_t kReactiveKey = 0x100u;  // pipeline key bit: the reactive-mask variant of a mode
     VkPipeline pipeline(uint32_t mode, const SceneHookPass& p, bool reactive = false);
     VkDescriptorSet texture_set(rhi::Frame& frame, const GpuTexture* t, const GpuTexture* bump);
@@ -152,7 +166,7 @@ private:
     GpuTexture flat_bump_;  // missing mode 11 normal maps: n = (0, 0, 1), gloss 0
     BumpLight light_;
     bool bump_specular_ = true;
-    std::map<std::string, std::unique_ptr<GpuTexture>> textures_;
+    std::unordered_map<std::string, std::unique_ptr<GpuTexture>> textures_;
     bool sort_ok_ = false;
     bool enabled_ = true;
     Float3 wind_{0, 0, 0};
@@ -166,7 +180,7 @@ private:
     rhi::Frame* frame_ = nullptr;
     VkDescriptorSet draw_set_ = VK_NULL_HANDLE;
     std::vector<SystemDraw> lists_[5];  // water, transparent, heat, midground, midforeground (#733: non-heat emitters)
-    std::map<std::pair<const GpuTexture*, const GpuTexture*>, VkDescriptorSet> tex_sets_;
+    std::unique_ptr<Scratch> scratch_;  // per-frame reused buffers and O(1) caches (zero steady-state heap churn)
     ParticleFrameStats stats_;
 };
 

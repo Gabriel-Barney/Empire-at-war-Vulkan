@@ -311,10 +311,11 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
     if (catalog_->files()) {
         const TypeCrcIndex& index = catalog_->type_crc_index();
         std::vector<uint32_t> types;
-        types.reserve(map_state_.map.objects.size() + parts_.size());
+        types.reserve(map_state_.map.objects.size() + parts_.size() + tables_state_.types_used.size());
         for (const terrain::ObjectPlacement& pl : map_state_.map.objects)
             if (const objects::TypeIndex t = index.find(pl.type_crc); t != objects::kNone) types.push_back(static_cast<uint32_t>(t));
         for (const Participant& p : parts_) types.push_back(p.type);
+        for (const uint32_t t : tables_state_.types_used) types.push_back(t);
         catalog_->preload_models(types, map_state_.map.is_space(), pf);
     }
 #endif
@@ -587,6 +588,52 @@ void TacticalBattle::setup(TacticalMode& mode, terrain::MapData map, SimRng& rng
             wait();
         }
         map_models->preload_adopt(std::move(*map_models_ahead));
+    }
+    if (map_models && tables_state_.data) {
+        // Preload battle unit types, death clones, breakoff props, and particle/explosion types in parallel at battle
+        // load so mid-battle deaths, hits, and spawns never stall T5.anim with synchronous .ALO/.ALA reads.
+        // SimAnimation::preload preserves exact first-use model stats and CRCs (#109).
+        std::vector<objects::TypeIndex> battle_types;
+        const size_t nt = types.size();
+        auto add_type = [&](int32_t t) {
+            if (t >= 0 && static_cast<size_t>(t) < nt) battle_types.push_back(static_cast<objects::TypeIndex>(t));
+        };
+        auto add_list = [&](objects::TypeIndex dt, const objects::ListTag& tag) {
+            for (const std::string_view n : types.get(dt, tag)) {
+                const objects::TypeIndex idx = types.raw().find(n);
+                if (idx < nt) battle_types.push_back(idx);
+            }
+        };
+        battle_types.reserve(tables_state_.types_used.size() * 4u);
+        for (const uint32_t t : tables_state_.types_used)
+            if (t < nt) battle_types.push_back(static_cast<objects::TypeIndex>(t));
+        for (const tc::UnitDesc& u : tables_state_.data->combat.units)
+            for (const tc::DeathCloneEntry& dc : u.death_clones) {
+                add_type(dc.type);
+                if (dc.type >= 0 && static_cast<size_t>(dc.type) < nt) {
+                    const auto dt = static_cast<objects::TypeIndex>(dc.type);
+                    add_list(dt, objects::tags::Death_Explosions);
+                    add_list(dt, objects::tags::Death_Explosions_End);
+                    add_list(dt, objects::tags::Spin_Away_On_Death_Explosion);
+                }
+            }
+        for (const tc::HardpointDesc& hp : tables_state_.data->combat.hardpoints) {
+            add_type(hp.death_breakoff_type);
+            add_type(hp.death_explosion_type);
+        }
+        for (const BattleTables::UnitVisuals& uv : tables_state_.data->units) {
+            for (const int32_t t : uv.hit) add_type(t);
+            for (const int32_t t : uv.shield_hit) add_type(t);
+            for (const int32_t t : uv.death_explosions) add_type(t);
+        }
+        for (const BattleTables::ProjectileVisuals& pv : tables_state_.data->projectiles) {
+            add_type(pv.detonation);
+            add_type(pv.armor_reduced);
+            add_type(pv.absorbed);
+            add_type(pv.lifetime);
+            add_type(pv.ground);
+        }
+        if (!battle_types.empty()) map_models->preload(battle_types, mode.kind(), pf);
     }
 #endif
     bt_map_load(mode, rng);     // REMAINING_GAPS §3.1: map objects in map order (Map_Load_Spawn_Table draws)

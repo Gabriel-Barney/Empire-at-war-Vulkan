@@ -22,6 +22,9 @@
 
 namespace alamo {
 class FileProvider;
+namespace jobs {
+class JobSystem;
+}
 }
 
 
@@ -183,9 +186,17 @@ std::string system_key(std::string_view name);
 // proxies name nothing, B.3). Reads Data\Art\Models\<NAME>.ALO through the FileProvider. Thread-safe.
 class ParticleLibrary {
 public:
-    explicit ParticleLibrary(const FileProvider* files = nullptr) : files_(files) {}
+    explicit ParticleLibrary(const FileProvider* files = nullptr);
+    ~ParticleLibrary();
+    ParticleLibrary(const ParticleLibrary&) = delete;
+    ParticleLibrary& operator=(const ParticleLibrary&) = delete;
+    // Optional job system for non-blocking background particle ALO loads via get_async().
+    void set_job_system(jobs::JobSystem* js);
     // Null when the name is missing, not a particle file or malformed.
     SystemPtr get(std::string_view name);
+    // Non-blocking lookup when a job system is active: sets `pending = true` and returns null while a background job
+    // loads the file; falls back to synchronous get() when no job system is set (or serial).
+    SystemPtr get_async(std::string_view name, bool& pending);
     // In-memory system (tests, synthetic worlds); replaces a cached entry of that name.
     void add(SystemPtr system);
     struct Stats {
@@ -194,9 +205,12 @@ public:
     Stats stats() const;
 
 private:
+    struct AsyncState;
+    SystemPtr load_and_cache(const std::string& key);
     const FileProvider* files_;
     mutable std::mutex mutex_;
-    std::map<std::string, SystemPtr> cache_;  // upper-case name -> system (null = miss)
+    std::map<std::string, SystemPtr, std::less<>> cache_;  // upper-case name -> system (null = miss)
+    std::unique_ptr<AsyncState> async_;
     Stats stats_;
 };
 

@@ -438,6 +438,7 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
         std::sort(rank_scratch_.begin(), rank_scratch_.end());
         rank_scratch_.erase(std::unique(rank_scratch_.begin(), rank_scratch_.end()), rank_scratch_.end());
         const std::vector<uint64_t>& mat_hashes = rank_scratch_;
+        uint32_t sub_rank = 0;
         for (uint32_t slot : ms.models) {
             ModelMemo& mm = ms.memos[slot];
             for (size_t si = 0; si < mm.model->submeshes.size(); ++si) {
@@ -449,10 +450,12 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
                                                            effect_names.begin());
                 sm.mat_rank = static_cast<uint32_t>(std::lower_bound(mat_hashes.begin(), mat_hashes.end(), g.material_hash) -
                                                     mat_hashes.begin());
+                sm.sub_rank = sub_rank++;
             }
         }
         ms.effect_count = static_cast<uint32_t>(effect_names.size());
         ms.mat_count = static_cast<uint32_t>(mat_hashes.size());
+        ms.sub_count = sub_rank;
         ms.max_passes = max_passes;
         ms.last_models = ms.models;
         ms.ranks_valid = true;
@@ -630,7 +633,7 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
                 const bool lit = (state & kSubLit) != 0;
                 const assets::Submesh& sm = ma.submeshes[g.submesh];
                 Group& gr = out.groups[gi];
-                gr = Group{&in, ii, &g, {}, 0, 0, 0.0f, mm.subs[si].rank, mm.subs[si].mat_rank};
+                gr = Group{&in, ii, &g, {}, 0, 0, 0.0f, mm.subs[si].rank, mm.subs[si].mat_rank, mm.subs[si].sub_rank};
                 gr.world = g.skinned ? in.transform : static_mesh_world(in, ma, bw, sm.attach_bone, view, lighting_.sun.direction);
                 if (g.skinned) {
                     gr.bone_base = bb;
@@ -679,11 +682,14 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
             return b;
         };
         // Unlit stand-ins (no standard effect task) after every effect batch of their bucket (D.1 step 4): rank
-        // size + 1, past the effect ranks 1..size.
+        // size + 1, past the effect ranks 1..size. Within equal (effect, pass, material), group by deterministic
+        // (sub_rank, fading) so identical opaque submeshes collapse into instanced draws.
         const uint64_t unlit_rank = static_cast<uint64_t>(ms.effect_count) + 1u;
-        const uint32_t be = bits_for(unlit_rank), bp = bits_for(ms.max_passes), bm = bits_for(ms.mat_count);
-        const bool packed = be + bp + bm <= 59u;
-        const uint32_t sp = bm, se = bm + bp;  // shifts of the pass and effect-rank fields
+        const uint64_t sub_fading_max = (static_cast<uint64_t>(ms.sub_count) << 1) | 1ull;
+        const uint32_t be = bits_for(unlit_rank), bp = bits_for(ms.max_passes), bm = bits_for(ms.mat_count),
+                       bs = bits_for(sub_fading_max);
+        const bool packed = be + bp + bm + bs <= 59u;
+        const uint32_t sm_shift = bs, sp = bs + bm, se = bs + bm + bp;  // shifts of material, pass and effect-rank fields
         std::vector<SortKey>& keys = sort_keys_;
         keys.resize(out.items.size());
         for_range(desc_.js, par, static_cast<uint32_t>(keys.size()), 1024, [&](uint32_t b, uint32_t e) {
@@ -700,8 +706,10 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
                 const uint64_t pass1 = static_cast<uint32_t>(itm.pass + 1);
                 if (packed) {
                     const uint64_t bucket = static_cast<uint64_t>(itm.bucket) << 60;
-                    keys[i] = {back_to_front ? bucket | (0xFFFFFFFFull - bits)
-                                             : bucket | (wd << 59) | (rank << se) | (pass1 << sp) | gr.mat_rank,
+                    const uint64_t sf = (static_cast<uint64_t>(gr.sub_rank) << 1) | (itm.fading ? 1ull : 0ull);
+                    keys[i] = {back_to_front
+                                   ? bucket | (0xFFFFFFFFull - bits)
+                                   : bucket | (wd << 59) | (rank << se) | (pass1 << sp) | (static_cast<uint64_t>(gr.mat_rank) << sm_shift) | sf,
                                0, i};
                 } else {
                     const uint64_t bucket = static_cast<uint64_t>(itm.bucket) << 56;
@@ -771,9 +779,6 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
         if (items[i].pass >= 0 && groups[items[i].group].g->passes[static_cast<size_t>(items[i].pass)].ff) ff_slot[i] = nff++;
     std::vector<materials::FfDrawData>& ff_tmp = bc.ff_tmp;
     ff_tmp.resize(nff);
-    out.xset0.assign(n, VK_NULL_HANDLE);
-    out.xset1.assign(n, VK_NULL_HANDLE);
-    out.xpush.assign(n, shaderxlat::TranslatedPush{});
     std::atomic<bool> xfail{false};
     float pixel_offset[4];
     translated_pixel_offset(view.width, view.height, pixel_offset);
@@ -781,7 +786,7 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
     // uniforms / sets, one prep per distinct pass in first-use order.
     const uint32_t nslots = desc_.js ? desc_.js->thread_count() : 1u;
     if (bc.palettes.size() < nslots) bc.palettes.resize(nslots);
-    {  // every slot can take the largest palette of the build (which worker gets which group varies per frame)
+    if (bones > 0) {  // every slot can take the largest palette of the build (which worker gets which group varies per frame)
         size_t max_pal = 0;
         for (const Group& gr : groups)
             if (gr.g->skinned)
@@ -797,31 +802,34 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
         }
     }
     EngineFrame ef{};
+    std::vector<uint32_t>& xslot_vs = bc.xslot_vs;
+    std::vector<uint32_t>& xslot_ps = bc.xslot_ps;
+    rhi::UniformAlloc xvs_block, xps_block;
     if (!bc.xts.empty()) {
+        out.xset0.assign(n, VK_NULL_HANDLE);
+        out.xset1.assign(n, VK_NULL_HANDLE);
+        out.xpush.assign(n, shaderxlat::TranslatedPush{});
         engine_frame(view, scene_lights(), ef);  // SH once per build (cached per light set)
         for_range(desc_.js, par, static_cast<uint32_t>(bc.xts.size()), 4, [&](uint32_t b, uint32_t e) {
             const uint32_t thread = par && desc_.js ? desc_.js->current_slot() : 0u;
             for (uint32_t k = b; k < e; ++k)
                 if (!xt_prepare(*bc.xts[k], frame, thread, ef, pixel_offset, out.fog)) xfail = true;
         });
+        // Q3: per-draw register images of the instanced translated form - one storage block per build, slots in item order
+        // (each instanced run's images consecutive: instance k of a run reads image slot(head) + k).
+        xslot_vs.assign(n, UINT32_MAX);
+        xslot_ps.assign(n, UINT32_MAX);
+        uint32_t nxvs = 0, nxps = 0;
+        for (size_t i = 0; i < n && !xfail; ++i) {
+            const Item& it = items[i];
+            if (!it.tp || !it.tp->vs.iface.instanced || !it.xt || !it.xt->ok || it.xt->set0) continue;
+            if (!it.xt->vs_static) xslot_vs[i] = nxvs++;
+            if (!it.xt->ps_static) xslot_ps[i] = nxps++;
+        }
+        if (nxvs) xvs_block = frame.alloc_storage(static_cast<size_t>(nxvs) * sizeof(materials::VSConstants));
+        if (nxps) xps_block = frame.alloc_storage(static_cast<size_t>(nxps) * sizeof(materials::PSConstants));
+        if ((nxvs && !xvs_block) || (nxps && !xps_block)) xfail = true;
     }
-    // Q3: per-draw register images of the instanced translated form - one storage block per build, slots in item order
-    // (each instanced run's images consecutive: instance k of a run reads image slot(head) + k).
-    std::vector<uint32_t>& xslot_vs = bc.xslot_vs;
-    std::vector<uint32_t>& xslot_ps = bc.xslot_ps;
-    xslot_vs.assign(n, UINT32_MAX);
-    xslot_ps.assign(n, UINT32_MAX);
-    uint32_t nxvs = 0, nxps = 0;
-    for (size_t i = 0; i < n && !xfail; ++i) {
-        const Item& it = items[i];
-        if (!it.tp || !it.tp->vs.iface.instanced || !it.xt || !it.xt->ok || it.xt->set0) continue;
-        if (!it.xt->vs_static) xslot_vs[i] = nxvs++;
-        if (!it.xt->ps_static) xslot_ps[i] = nxps++;
-    }
-    rhi::UniformAlloc xvs_block, xps_block;
-    if (nxvs) xvs_block = frame.alloc_storage(static_cast<size_t>(nxvs) * sizeof(materials::VSConstants));
-    if (nxps) xps_block = frame.alloc_storage(static_cast<size_t>(nxps) * sizeof(materials::PSConstants));
-    if ((nxvs && !xvs_block) || (nxps && !xps_block)) xfail = true;
     for_range(desc_.js, par, static_cast<uint32_t>(n), 256, [&](uint32_t b, uint32_t e) {
         for (uint32_t i = b; i < e; ++i) {
             const Item& it = items[i];
@@ -916,7 +924,7 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
                         continue;
                     }
                     EngineParams ep;
-                    translated_draw_params(*gr.inst, g, view, ef, bc.palettes[thread], ep);
+                    translated_draw_params(*gr.inst, g, view, ef, bc.palettes[thread], ep, xt->draw_mask);
                     const DrawLookupCtx ctx{&ep, g.params.get(), gr.inst, g.effect->effect.get(), xt->src.data(), &g};
                     const materials::ParamLookup lookup = draw_lookup(&ctx);
                     xt_images(*xt, *xt->cur, *g.effect->effect, *p.pass, lookup, vsp, psp, static_cast<materials::IntBoolConstants*>(vip),
@@ -960,7 +968,7 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
                         continue;
                     }
                     EngineParams ep;
-                    translated_draw_params(*gr.inst, g, view, ef, bc.palettes[thread], ep);
+                    translated_draw_params(*gr.inst, g, view, ef, bc.palettes[thread], ep, xt->draw_mask);
                     const DrawLookupCtx ctx{&ep, g.params.get(), gr.inst, g.effect->effect.get(), xt->src.data(), &g};
                     const materials::ParamLookup lookup = draw_lookup(&ctx);
                     xt_images(*xt, *xt->cur, *g.effect->effect, *p.pass, lookup, static_cast<materials::VSConstants*>(vsp),
@@ -1141,9 +1149,20 @@ void RendererCore::record_range(VkCommandBuffer cmd, const Built& b, size_t begi
     const VkFormat depth_vk = external_ || ds_format_ == VK_FORMAT_UNDEFINED ? desc_.depth_format : ds_format_;
     const rhi::Format depth_fmt = rhi::from_vk(depth_vk);
     VkPipeline bound = VK_NULL_HANDLE;
-    const materials::DynamicState* dyn_bound = nullptr;
+    bool dyn_set = false;
+    materials::DynamicState dyn_bound{};
     static const materials::DynamicState kDefaultDyn{};
+    const auto dyn_differs = [](const materials::DynamicState& a, const materials::DynamicState& b_st) noexcept {
+        return a.stencil_ref != b_st.stencil_ref || a.stencil_read_mask != b_st.stencil_read_mask ||
+               a.stencil_write_mask != b_st.stencil_write_mask || a.blend_factor != b_st.blend_factor ||
+               a.depth_bias != b_st.depth_bias || a.slope_scaled_depth_bias != b_st.slope_scaled_depth_bias;
+    };
     VkDescriptorSet hot_bound = VK_NULL_HANDLE;  // set 0 of the hot interface currently bound (none after a translated draw)
+    VkPipelineLayout bound_xlayout = VK_NULL_HANDLE;
+    VkDescriptorSet bound_xset0 = VK_NULL_HANDLE, bound_xset1 = VK_NULL_HANDLE;
+    VkBuffer bound_vb = VK_NULL_HANDLE, bound_ib = VK_NULL_HANDLE;
+    VkIndexType bound_ib_type = VK_INDEX_TYPE_UINT16;
+    bool bound_vb_zero = false;
     for (size_t i = begin; i < end;) {
         const Built::Item& it = b.items[i];
         const GpuSubmesh& g = *b.groups[it.group].g;
@@ -1154,18 +1173,43 @@ void RendererCore::record_range(VkCommandBuffer cmd, const Built& b, size_t begi
         if (it.tp) {
             // Track B: StandardLayouts interface, per-draw sets, 64-byte push block, mesh + zero buffer.
             const VkPipelineLayout tl = translated_layout(*it.tp);
-            const VkDescriptorSet xs[2] = {b.xset0[i], b.xset1[i]};
-            fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, tl, 0, 2, xs, 0, nullptr);
-            hot_bound = VK_NULL_HANDLE;
-            const materials::DynamicState* dyn = &g.passes[static_cast<size_t>(it.pass)].pass->dynamic;
-            if (dyn != dyn_bound) {
-                cmd_set_dynamic_state(fn, cmd, *dyn, depth_fmt);
-                dyn_bound = dyn;
+            if (tl != bound_xlayout || hot_bound != VK_NULL_HANDLE) {
+                const VkDescriptorSet xs[2] = {b.xset0[i], b.xset1[i]};
+                fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, tl, 0, 2, xs, 0, nullptr);
+                hot_bound = VK_NULL_HANDLE;
+                bound_xlayout = tl;
+                bound_xset0 = b.xset0[i];
+                bound_xset1 = b.xset1[i];
+            } else if (b.xset0[i] != bound_xset0 && b.xset1[i] != bound_xset1) {
+                const VkDescriptorSet xs[2] = {b.xset0[i], b.xset1[i]};
+                fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, tl, 0, 2, xs, 0, nullptr);
+                bound_xset0 = b.xset0[i];
+                bound_xset1 = b.xset1[i];
+            } else if (b.xset0[i] != bound_xset0) {
+                fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, tl, 0, 1, &b.xset0[i], 0, nullptr);
+                bound_xset0 = b.xset0[i];
+            } else if (b.xset1[i] != bound_xset1) {
+                fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, tl, 1, 1, &b.xset1[i], 0, nullptr);
+                bound_xset1 = b.xset1[i];
             }
-            const VkBuffer vbs[2] = {g.vertices.handle, zero_vb_.handle};
-            const VkDeviceSize offs[2] = {0, 0};
-            fn.vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offs);
-            fn.vkCmdBindIndexBuffer(cmd, g.indices.handle, 0, g.index_type);
+            const materials::DynamicState& dyn = g.passes[static_cast<size_t>(it.pass)].pass->dynamic;
+            if (!dyn_set || dyn_differs(dyn, dyn_bound)) {
+                cmd_set_dynamic_state(fn, cmd, dyn, depth_fmt);
+                dyn_bound = dyn;
+                dyn_set = true;
+            }
+            if (g.vertices.handle != bound_vb || !bound_vb_zero) {
+                const VkBuffer vbs[2] = {g.vertices.handle, zero_vb_.handle};
+                const VkDeviceSize offs[2] = {0, 0};
+                fn.vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offs);
+                bound_vb = g.vertices.handle;
+                bound_vb_zero = true;
+            }
+            if (g.indices.handle != bound_ib || g.index_type != bound_ib_type) {
+                fn.vkCmdBindIndexBuffer(cmd, g.indices.handle, 0, g.index_type);
+                bound_ib = g.indices.handle;
+                bound_ib_type = g.index_type;
+            }
             fn.vkCmdPushConstants(cmd, tl, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                                   sizeof(shaderxlat::TranslatedPush), &b.xpush[i]);
             // Q3: an instanced run of the instanced form (its head's set 0 covers the run's register images).
@@ -1181,15 +1225,26 @@ void RendererCore::record_range(VkCommandBuffer cmd, const Built& b, size_t begi
             const VkDescriptorSet sets[2] = {want, bindless_};
             fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
             hot_bound = want;
+            bound_xlayout = VK_NULL_HANDLE;
+            bound_xset0 = VK_NULL_HANDLE;
+            bound_xset1 = VK_NULL_HANDLE;
         }
-        const materials::DynamicState* dyn = it.pass < 0 ? &kDefaultDyn : &g.passes[static_cast<size_t>(it.pass)].pass->dynamic;
-        if (dyn != dyn_bound) {
-            cmd_set_dynamic_state(fn, cmd, *dyn, depth_fmt);
+        const materials::DynamicState& dyn = it.pass < 0 ? kDefaultDyn : g.passes[static_cast<size_t>(it.pass)].pass->dynamic;
+        if (!dyn_set || dyn_differs(dyn, dyn_bound)) {
+            cmd_set_dynamic_state(fn, cmd, dyn, depth_fmt);
             dyn_bound = dyn;
+            dyn_set = true;
         }
-        const VkDeviceSize zero = 0;
-        fn.vkCmdBindVertexBuffers(cmd, 0, 1, &g.vertices.handle, &zero);
-        fn.vkCmdBindIndexBuffer(cmd, g.indices.handle, 0, g.index_type);
+        if (g.vertices.handle != bound_vb) {
+            const VkDeviceSize zero = 0;
+            fn.vkCmdBindVertexBuffers(cmd, 0, 1, &g.vertices.handle, &zero);
+            bound_vb = g.vertices.handle;
+        }
+        if (g.indices.handle != bound_ib || g.index_type != bound_ib_type) {
+            fn.vkCmdBindIndexBuffer(cmd, g.indices.handle, 0, g.index_type);
+            bound_ib = g.indices.handle;
+            bound_ib_type = g.index_type;
+        }
         materials::PushConstants pc;
         bool fog_off = g.unlit_fog_off;
         if (it.pass >= 0) {
