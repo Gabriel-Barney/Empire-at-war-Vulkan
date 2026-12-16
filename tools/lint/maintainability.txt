@@ -5,7 +5,7 @@ lines engine/apps/headless/main.cpp 1512 # The command parser and mode dispatch 
 lines engine/apps/headless/skirmish_run.cpp 1587 # The skirmish runner owns the fixture through the final AI outcome checks.
 lines engine/apps/sim/src/battle_catalog.cpp 1648 # Table construction and model lookups share the private battle build state.
 lines engine/apps/sim/src/campaign_battles.cpp 2143 # The campaign transition and its save and restore paths share the pending battle.
-lines engine/lua/src/vm_persist.cpp 1658 # Heap traversal and reconstruction must agree on object IDs and record order.
+lines engine/lua/src/vm_persist.cpp 1643 # Heap traversal and reconstruction must agree on object IDs and record order.
 lines engine/shaderxlat/src/translate.cpp 1701 # The opcode emitters share register and control flow state for one shader.
 lines engine/ui/src/galactic_hud.cpp 2360 # Panel construction and input routing share the same per-frame control layout.
 lines engine/ui/src/gui_dialog.cpp 2010 # Control input and drawing share the dialog geometry and scroll state.

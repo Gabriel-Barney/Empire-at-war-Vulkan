@@ -54,6 +54,7 @@
 #include <vector>
 
 #include "alamo/core/file_provider.hpp"
+#include "alamo/core/instance_id.hpp"
 
 namespace alamo {
 class SimRng;
@@ -272,6 +273,7 @@ public:
     uint32_t find(std::string_view name) const;  // kUnresolved if absent
     const Equation& equation(uint32_t i) const { return eq_[i]; }
     size_t size() const { return eq_.size(); }
+    uint64_t instance() const { return id_.value(); }  // for caches of find() (with size())
     TokenTable& tokens() { return tokens_; }
     const TokenTable& tokens() const { return tokens_; }
     // The enum-literal converters add() builds with. Unset: the built-in table. Set it before the first add.
@@ -285,6 +287,7 @@ private:
     std::unordered_set<std::string, AsciiIHash, AsciiIEqual> declared_;         // every name added (the Function_ tokens)
     TokenTable tokens_;
     std::shared_ptr<const EnumLiteralTable> literals_;
+    InstanceId id_;
 };
 
 // Loads `paths` (game-relative, e.g. from Vfs::list(kPerceptionEquationGlob)) in the given order

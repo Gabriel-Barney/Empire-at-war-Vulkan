@@ -270,10 +270,11 @@ bool GalacticAiWorld::Impl::evaluate_concurrent(int32_t self, int32_t opponent, 
 }
 
 void GalacticAiWorld::Impl::memo_guard() {
-    if (res.sync_function_memo()) {
-        target_memo.clear();
-        find_target_memo.clear();
-    }
+    const uint64_t clears = res.sync_function_memo();
+    if (clears == find_target_memo.clears) return;
+    find_target_memo.clears = clears;
+    target_memo.clear();
+    find_target_memo.clear();
 }
 
 std::span<const uint8_t> GalacticAiWorld::Impl::random_free() {

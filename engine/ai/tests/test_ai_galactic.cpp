@@ -96,6 +96,7 @@ int main(int argc, char** argv) {
     test_free_store_world();
     test_target_applies_owner_bits();    // gai1 t02
     test_target_applies_allied_owner();  // gai1 t02
+    test_target_search_after_perception();
     test_target_applies_revealed();      // gai1 t02
     test_target_applies_contested();     // gai1 t02
     test_prefer_ground_auto_land();  // cu8f t04b

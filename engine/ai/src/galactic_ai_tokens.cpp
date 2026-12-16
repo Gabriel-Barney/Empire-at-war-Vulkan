@@ -83,7 +83,7 @@ void GalacticSimTokenResolver::function_memo_clear() const {
     }
 }
 
-bool GalacticSimTokenResolver::sync_function_memo() const {
+uint64_t GalacticSimTokenResolver::sync_function_memo() const {
     // None of frame_stable_token()'s uncached leaves read ObjectStore directly (all mutable state they depend on is
     // covered by galaxy_meta_gen(), frame, or resolver epoch_), so fleet detaches/creates (FreeStore.Move_Object)
     // do not invalidate FunctionMemo mid-tick, while any ownership/structure/queue/relation/stat mutation bumps
@@ -92,12 +92,12 @@ bool GalacticSimTokenResolver::sync_function_memo() const {
     const uint64_t ep = epoch_;
     const uint64_t mg = sim_->galaxy_meta_gen();
     if (fr == fmemo_.guard_frame && ep == fmemo_.guard_epoch && mg == fmemo_.guard_meta_gen)
-        return false;
+        return fmemo_.guard_clears;
     fmemo_.guard_frame = fr;
     fmemo_.guard_epoch = ep;
     fmemo_.guard_meta_gen = mg;
     function_memo_clear();
-    return true;
+    return ++fmemo_.guard_clears;
 }
 
 void GalacticSimTokenResolver::ensure_auto_random_free(const EquationSet& set) const {

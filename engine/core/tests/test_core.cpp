@@ -15,6 +15,7 @@
 #include "alamo/core/type_remap.hpp"
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
+#include "alamo/core/instance_id.hpp"
 #include "alamo/core/galaxy.hpp"
 #include "alamo/core/hash.hpp"
 #include "alamo/core/parallel.hpp"
@@ -447,6 +448,13 @@ int main() {
     uint32_t sum = 0;
     alamo::serial_for(10, 1, [&](uint32_t s, uint32_t e) { for (uint32_t i = s; i < e; ++i) sum += i; });
     CHECK(sum == 45);
+
+    // An InstanceId is never another's: not a copy's source, not the object's before an assignment.
+    alamo::InstanceId id1;
+    const alamo::InstanceId id2 = id1;
+    const uint64_t before = id1.value();
+    id1 = id2;
+    CHECK(before != 0 && id2.value() != before && id1.value() != before && id1.value() != id2.value());
 
     std::printf(g_fail ? "alamo_core_tests: %d failure(s)\n" : "alamo_core_tests: OK\n", g_fail);
     return g_fail ? 1 : 0;

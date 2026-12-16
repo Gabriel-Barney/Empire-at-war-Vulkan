@@ -415,6 +415,10 @@ int g_produce_object(Call& c) {
 
 // ================================================================ GlobalValue (GlobalValueClass extras, §1.5)
 
+// Stack slots one table level of push_value / value_at uses (the table, a key and its value): nested levels pass the
+// LUA_MINSTACK slots a C function is guaranteed.
+constexpr int kValueStack = 3;
+
 void push_value(lua_State* L, const AiGlobalValue& v, int depth = 0) {
     switch (v.kind) {
         case AiGlobalValue::Number: lua_pushnumber(L, v.number); break;
@@ -437,6 +441,10 @@ void push_value(lua_State* L, const AiGlobalValue& v, int depth = 0) {
                     }
                     ++nhash;
                 }
+            }
+            if (!lua_checkstack(L, kValueStack)) {
+                lua_pushnil(L);
+                break;
             }
             alamo_lua_createtable(L, narray, nhash);
             if (depth < 16)
@@ -481,7 +489,7 @@ bool value_at(lua_State* L, int i, AiGlobalValue& v, int depth = 0) {
             v.number = lua_toboolean(L, i) ? 1.0 : 0.0;
             return true;
         case LUA_TTABLE: {
-            if (depth >= 16) return false;
+            if (depth >= 16 || !lua_checkstack(L, kValueStack)) return false;
             v.kind = AiGlobalValue::Table;
             lua_pushnil(L);
             while (lua_next(L, i) != 0) {

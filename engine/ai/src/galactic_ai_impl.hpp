@@ -533,6 +533,7 @@ struct GalacticAiWorld::Impl final : lua::AiScriptHost, lua::ScriptMarkupHost, A
         };
         std::unordered_map<ListedKey, std::vector<uint32_t>, ListedHash> listed;
         std::unordered_map<PickKey, PickResult, PickHash> picks;
+        uint64_t clears = 0;  // sync_function_memo()'s number this memo and target_memo were filled at
         void clear() {
             listed.clear();
             picks.clear();

@@ -11,6 +11,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <span>
 #include <thread>
@@ -549,6 +550,17 @@ void test_perception() {
     CHECK(r2.ok && same_bits(gnum(vm, "v2"), r2.value));
     CHECK(r3.ok && same_bits(gnum(vm, "v3"), r3.value) && before == g.rng.synced());
     CHECK(gnil(vm, "v4") && gnil(vm, "v5"));
+
+    // Another session's equations at a freed set's address, as many of them: a name's cached index is not reused.
+    std::optional<ai::EquationSet> session;
+    session.emplace().add("One", "1");
+    session->add("Two", "2");
+    g.world.set_perception({&*session, &tr}, {&geq, &gres});
+    CHECK(run(vm, "n1 = EvaluatePerception('One', und)") == "" && gnum(vm, "n1") == 1.0f);
+    session.emplace().add("Two", "2");
+    session->add("One", "1");
+    CHECK(run(vm, "n2 = EvaluatePerception('One', und)") == "" && gnum(vm, "n2") == 1.0f);
+    g.world.set_perception({&eq, &tr}, {&geq, &gres});
     CHECK(gnil(vm, "w1") && gnil(vm, "w2"));  // no parent galaxy -> warning, no value (also in a galactic game)
 
     // EvaluatePerception in the galactic context itself: Underworld (AI) sees the Empire frigate at A.

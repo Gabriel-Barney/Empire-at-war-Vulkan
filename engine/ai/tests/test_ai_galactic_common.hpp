@@ -1177,6 +1177,7 @@ void test_free_store_path_rules();
 void test_free_store_world();
 void test_target_applies_owner_bits();    // gai1 t02
 void test_target_applies_allied_owner();  // gai1 t02
+void test_target_search_after_perception();
 void test_target_applies_revealed();      // gai1 t02
 void test_target_applies_contested();     // gai1 t02
 void test_prefer_ground_auto_land();

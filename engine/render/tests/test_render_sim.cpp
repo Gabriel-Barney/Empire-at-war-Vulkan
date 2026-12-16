@@ -785,6 +785,21 @@ static void test_snapshot_fill(const render::SyntheticSimWorld& w) {
     std::printf("  snapshot fill: digest %016" PRIx64 " (separate calls %016" PRIx64 "), presentation %016" PRIx64 " (%016" PRIx64 ")\n",
                 snap.digest(), ref.digest(), presentation_digest(snap), presentation_digest(ref));
 
+    {  // The next battle's tables can get a freed battle's address and size: the types follow the names, not the address.
+        std::vector<tactical::combat::ProjectileDesc>& descs = v.combat_tables.projectiles;
+        descs.resize(1);
+        descs[0].name = std::string(w.types.name(drawable));
+        v.projectiles.resize(1);
+        render::SimSnapshot first, next;
+        render::apply_battle_projectiles(v, first, table);
+        CHECK(first.projectiles.size() == 1 && first.projectiles[0].type == drawable);
+        descs[0].name = "No_Such_Projectile";
+        render::apply_battle_projectiles(v, next, table);
+        CHECK(next.projectiles.size() == 1 && next.projectiles[0].type == objects::kNone);
+        descs.clear();
+        v.projectiles.clear();
+    }
+
     // No battle: the store, the corpses / muzzles / foot plants and the ability events only.
     render::SimSnapshot bare;
     CHECK(render::fill_snapshot(s.host(), nullptr, in, bare));

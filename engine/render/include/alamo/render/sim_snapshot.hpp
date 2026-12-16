@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "alamo/assets/math.hpp"
+#include "alamo/core/instance_id.hpp"
 #include "alamo/core/parallel.hpp"
 #include "alamo/materials/constants.hpp"
 #include "alamo/objects/object_store.hpp"
@@ -180,6 +181,7 @@ public:
     // MapScene draws the load-time sky with the map's angles. Omit those models from the store snapshot.
     void omit_skydomes(std::span<const std::string> names);
     size_t size() const { return info_.size(); }
+    uint64_t instance() const { return id_.value(); }  // new with every build(): for caches of find()
     const SnapshotTypeInfo& operator[](objects::TypeIndex t) const { return info_[t]; }
     bool valid(objects::TypeIndex t) const { return t < info_.size(); }
     objects::ModeKind mode() const { return mode_; }
@@ -292,6 +294,7 @@ public:
 private:
     objects::ModeKind mode_ = objects::ModeKind::Space;
     std::vector<SnapshotTypeInfo> info_;
+    InstanceId id_;
     std::vector<std::pair<std::string, objects::TypeIndex>> by_name_;  // upper-case name, sorted (lookup only)
     std::array<materials::float4, 9> palette_{};
     std::vector<uint8_t> owner_colours_;  // set_owner_colours

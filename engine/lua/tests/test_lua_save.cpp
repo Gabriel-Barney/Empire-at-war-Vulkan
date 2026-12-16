@@ -589,6 +589,45 @@ static int test_cfunction(lua_State* L) {
     return 2;
 }
 
+static void* vm_impl_upvalue(lua_State* L) {  // the VM pointer every engine closure carries first: __call's only upvalue
+    lua_pushstring(L, "LuaWrapperMetaTable");
+    lua_rawget(L, LUA_GLOBALSINDEX);
+    lua_pushstring(L, "__call");
+    lua_rawget(L, -2);
+    CHECK(lua_getupvalue(L, -1, 1) != nullptr);
+    void* p = lua_touserdata(L, -1);
+    lua_pop(L, 3);
+    return p;
+}
+// A heap saved while the wrappers' __index closure had one upvalue (before its method caches): the closure this build runs
+// reads three, so the heap is refused and the VM keeps its state.
+static void test_old_index_closure(const World& w) {
+    GameRandom rng(1, 2);
+    const LuaHost host = w.host(&rng);
+    LuaVm vm(host, options());
+    lua_State* L = vm.state();
+    const int top = lua_gettop(L);
+    lua_pushstring(L, "LuaWrapperMetaTable");
+    lua_rawget(L, LUA_GLOBALSINDEX);
+    CHECK(lua_istable(L, -1));
+    lua_pushstring(L, "__index");
+    lua_pushstring(L, "__index");
+    lua_rawget(L, -3);
+    const lua_CFunction index = lua_tocfunction(L, -1);
+    lua_pop(L, 1);
+    CHECK(index != nullptr);
+    lua_pushlightuserdata(L, vm_impl_upvalue(L));
+    lua_pushcclosure(L, index, 1);
+    lua_rawset(L, -3);
+    lua_settop(L, top);
+    const std::vector<uint8_t> old = save(vm);
+    CHECK(vm.save_error().empty());
+    LuaVm other(host, options());
+    const std::vector<uint8_t> before = save(other);
+    CHECK(!load(other, old));
+    CHECK(save(other) == before);
+}
+
 static void test_unsaveable(const World& w) {
     GameRandom rng(1, 2);
     const LuaHost host = w.host(&rng);
@@ -1037,6 +1076,8 @@ int main() {
     test_twins(w);
     std::printf("corruption\n");
     test_corruption(w, saved);
+    std::printf("old index closure\n");
+    test_old_index_closure(w);
     std::printf("unsaveable\n");
     test_unsaveable(w);
     std::printf("attachments\n");

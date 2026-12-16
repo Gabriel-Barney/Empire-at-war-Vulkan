@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "alamo/core/file_provider.hpp"
+#include "alamo/core/instance_id.hpp"
 
 namespace alamo::objects {
 
@@ -70,6 +71,7 @@ public:
     bool from_file = false;        // dynamic: loaded from Data\XML\Enum (else built-in fallback)
     std::vector<Entry> entries;    // registration order
     std::vector<HashSlot> index_;  // open-addressed O(1) lookup table over `entries`
+    InstanceId id;                 // for caches of conversions (entries are only ever added)
 
     // Registers one entry; false (and the converter is discarded) on a duplicate name, or for a
     // dynamic converter a duplicate value.

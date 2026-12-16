@@ -16,6 +16,7 @@
 // [saved, unhashed] or [rebuilt] (set again by start() / the host with the same setup before read()). The ledger
 // (src/galactic_ledger.hpp) lists the parts; the field kinds are the comments below.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -169,12 +170,19 @@ struct GalacticVictory {
     std::vector<uint8_t> side;           // per player: 0 none, 1 human, 2 AI
 };
 
+// A new campaign's first GalacticReveal::meta_gen. No two campaigns of the process share a generation, so a cache keyed by
+// (sim address, generation) cannot match a later campaign built at a freed one's address.
+inline uint64_t first_meta_gen() {
+    static std::atomic<uint64_t> campaigns{0};
+    return (campaigns.fetch_add(1, std::memory_order_relaxed) + 1) << 32;
+}
+
 // GRC reveal (reveal.cpp; hashed in the "RVC1" tail once non-default).
 struct GalacticReveal {
     int32_t local_player = -1;  // the first human player, pinned at start [saved, hashed]
     bool auto_reveal = true;    // galactic mode +0x340 [saved, hashed]
     bool sfx = false;           // presentation latch [saved, unhashed]
-    uint64_t meta_gen = 1;      // bumped on planet/player meta changes read by AI galaxy_fingerprint [not saved/hashed]
+    uint64_t meta_gen = first_meta_gen();  // bumped on planet/player meta changes read by AI galaxy_fingerprint [not saved/hashed]
     uint64_t force_gen = 1;     // bumped on fleet/surface moves & orbit changes [not saved/hashed]
 };
 

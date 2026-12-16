@@ -68,7 +68,7 @@ ui::HudBombingRunButton space_weapon_button(int32_t icon, int32_t faction_icon, 
 }
 
 void fill_wings(const sim::BattleReadView* b, const TacticalHudView& v, std::vector<ui::HudWing>& wings,
-                std::vector<uint8_t>& type_wing, const objects::GameObjectTypes*& cached_types,
+                std::vector<uint8_t>& type_wing, uint64_t& cached_types,
                 uint64_t& cached_fighter, uint64_t& cached_bomber) {
     wings.assign(2, ui::HudWing{});
     wings[0].label = U"FIGHTERS";
@@ -91,9 +91,9 @@ void fill_wings(const sim::BattleReadView* b, const TacticalHudView& v, std::vec
     squads.clear();
     members.clear();
     squad_of.clear();
-    if (cached_types != &types || type_wing.size() != types.size()) {
-        cached_types = &types;
-        const objects::EnumConverter& cat = types.enums().get(objects::EnumId::GameObjectCategory);
+    const objects::EnumConverter& cat = types.enums().get(objects::EnumId::GameObjectCategory);
+    if (cached_types != cat.id.value() || type_wing.size() != types.size()) {
+        cached_types = cat.id.value();
         cached_fighter = static_cast<uint64_t>(cat.lookup("Fighter").value_or(0x1));
         cached_bomber = static_cast<uint64_t>(cat.lookup("Bomber").value_or(0x2));
         type_wing.assign(types.size(), 3u);

@@ -26,6 +26,7 @@
 #include "alamo/jobs/job_system.hpp"
 #endif
 
+#include <lauxlib.h>
 #include <lua.h>
 
 using namespace alamo;
@@ -343,6 +344,68 @@ static void test_destroy_detached() {
 #endif
 }
 
+// A collection inside luaL_getn / luaL_setn can shrink (move) a stack a deep call grew: the table is read again from the
+// new stack. AddressSanitizer reports the stale read (dev.cmd check --preset asan).
+static void test_getn_stack_shrink() {
+    LuaVm vm(LuaHost{});
+    CHECK(run(vm, "function deep(n) if n == 0 then return 0 end return 1 + deep(n - 1) end") == "");
+    lua_State* L = vm.state();
+    const int top = lua_gettop(L);
+    lua_newtable(L);
+    for (int i = 1; i <= 5; ++i) {
+        lua_pushnumber(L, i);
+        lua_rawseti(L, top + 1, i);
+    }
+    for (const bool set : {false, true}) {
+        lua_setgcthreshold(L, 0);  // collects now; the next collection waits for the block below
+        CHECK(run(vm, "depth = deep(150)") == "" && gnum(vm, "depth") == 150.0);
+        lua_newuserdata(L, size_t{16} << 20);  // past the threshold: the next check collects
+        lua_settop(L, top + 1);
+        const int before = lua_getgccount(L);
+        if (set) luaL_setn(L, top + 1, 3);
+        else CHECK(luaL_getn(L, top + 1) == 5);
+        CHECK(lua_getgccount(L) < before);  // it did collect in there
+    }
+    CHECK(luaL_getn(L, top + 1) == 3);
+    lua_settop(L, top);
+}
+
+// A finalizer that collection runs can grow the registry: the sizes table is looked up again after it.
+static bool g_grow = false;
+static int grow_registry(lua_State* L) {
+    if (!g_grow) return 0;
+    g_grow = false;
+    for (int i = 0; i < 300; ++i) {
+        lua_pushnumber(L, i);
+        luaL_ref(L, LUA_REGISTRYINDEX);
+    }
+    return 0;
+}
+static void test_getn_finalizer() {
+    for (const bool set : {false, true}) {
+        LuaVm vm(LuaHost{});
+        lua_State* L = vm.state();
+        const int top = lua_gettop(L);
+        lua_newtable(L);
+        luaL_setn(L, top + 1, 7);
+        lua_newtable(L);
+        lua_pushstring(L, "__gc");
+        lua_pushcfunction(L, grow_registry);
+        lua_rawset(L, -3);
+        lua_setgcthreshold(L, 0);              // collects now; the next collection waits for the block below
+        lua_newuserdata(L, size_t{16} << 20);  // past the threshold: the next check collects
+        lua_pushvalue(L, -2);
+        lua_setmetatable(L, -2);
+        lua_settop(L, top + 1);
+        g_grow = true;
+        if (set) luaL_setn(L, top + 1, 9);
+        else CHECK(luaL_getn(L, top + 1) == 7);
+        CHECK(!g_grow);  // the finalizer ran in there
+        CHECK(luaL_getn(L, top + 1) == (set ? 9 : 7));
+        lua_settop(L, top);
+    }
+}
+
 int main() {
     log::set_min_level(log::Level::Error);
     test_due();
@@ -351,6 +414,8 @@ int main() {
     test_save_load();
     test_busy();
     test_destroy_detached();
+    test_getn_stack_shrink();
+    test_getn_finalizer();
     if (g_fail) {
         std::printf("alamo_lua_gc_tests: %d failure(s)\n", g_fail);
         return 1;

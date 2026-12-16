@@ -551,6 +551,8 @@ LuaVm::HeapInfo heap_stats(lua_State* L);  // LuaVm::heap_info (reads the patche
 // The persistence name table's aliases ("name=saved name": names of a C function that is saved under another name,
 // e.g. the shared dispatchers, or functions the linker folded together). Diagnostics / tests.
 std::vector<std::string> cfunction_aliases();
+lua_CFunction index_metamethod();  // the wrappers' __index; its closure holds kIndexUpvalues values (bindings.cpp)
+constexpr int kIndexUpvalues = 3;  // the VM, then its weak and strong method cache tables
 
 // A host pointer kept in the VM registry under a string key, as a light userdata (nullptr stores nil: detached). The
 // attach_* functions set it, the families read it back (nullptr when nothing is attached).
