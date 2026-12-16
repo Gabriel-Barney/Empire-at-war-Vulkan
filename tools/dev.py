@@ -36,6 +36,10 @@
                                           (builds missing game/launcher binaries first, or always with --build)
   dev.cmd sync [--no-build] [--preset P]  fast-forward local main to origin/main and rebuild build\\bin\\
                                           (alamo_game, alamo_mod_check, Play.exe and command-center.exe)
+  dev.cmd perf-gate [--preset P] [snapshot] [tools/benchmark/perf_gate.py options]
+                                          time this build's alamo_headless against a base build on the sim-only
+                                          bench scenes in interleaved pairs; fail on a slower tick median / p99 or a
+                                          newly crossed tick budget (needs ALAMO_FOC_DATA; holds every test slot)
   dev.cmd selftest                        this script's own unit tests
 
 check, test and suite run their tests inside one of the machine's test slots (tools\\test_slots.py,
@@ -597,6 +601,26 @@ def cmd_launcher(r: Runner, args: list[str], verb: str, stage: bool = True) -> N
         r.log.write(line + "\n")
 
 
+def cmd_perf_gate(r: Runner, args: list[str]) -> None:
+    """The local timing gate (tools/benchmark/perf_gate.py; docs/DECISIONS.md "Optimizations are guarded"). It holds every
+    test slot, so tests started elsewhere wait instead of skewing the timings."""
+    preset, rest = take_preset(args)
+    py = os.path.join(TOOLCHAIN, "venv", "Scripts", "python.exe")
+    cmd = [py, "-I", os.path.join(ROOT, "tools", "benchmark", "perf_gate.py"), *rest,
+           "--bin", os.path.join(build_dir(preset), "bin")]
+    if rest[:1] == ["snapshot"]:
+        r.run("perf-gate snapshot", cmd)
+        return
+    slots = []
+    try:
+        for _ in range(test_slots.slot_count()):
+            slots.append(test_slots.acquire(f"dev.cmd {subprocess.list2cmdline([r.command, *r.argv])}"))
+        r.run("perf-gate", cmd)
+    finally:
+        for slot in slots:
+            slot.release()
+
+
 def cmd_tr(r: Runner, args: list[str]) -> None:
     script = os.path.join(ROOT, "tools", r.command.replace("-", "_") + ".ps1")
     r.run(r.command, ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, *args])
@@ -975,6 +999,7 @@ COMMANDS = {
     "launcher-test": lambda r, a: cmd_launcher(r, a, "test"),
     "play": cmd_play,
     "sync": cmd_sync,
+    "perf-gate": cmd_perf_gate,
 }
 
 
