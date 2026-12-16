@@ -23,8 +23,14 @@ void GalacticSim::lock_type(int32_t player, uint32_t type, bool locked) {
     if (!valid_player(player)) return;
     std::vector<uint32_t>& v = players_[static_cast<size_t>(player)].locked_types;
     const auto it = std::find(v.begin(), v.end(), type);
-    if (locked && it == v.end()) v.push_back(type);  // 0x27f7c0
-    if (!locked && it != v.end()) v.erase(it);       // 0x286100
+    if (locked && it == v.end()) {
+        v.push_back(type);  // 0x27f7c0
+        ++reveal_.meta_gen;
+    }
+    if (!locked && it != v.end()) {
+        v.erase(it);  // 0x286100
+        ++reveal_.meta_gen;
+    }
 }
 
 bool GalacticSim::type_locked(int32_t player, uint32_t type) const {
@@ -38,6 +44,7 @@ void GalacticSim::unlock_type(int32_t player, uint32_t type, int32_t source) {
     std::vector<uint32_t>& v = players_[static_cast<size_t>(player)].unlocked_types;
     if (std::find(v.begin(), v.end(), type) != v.end()) return;  // 0x27f860: no duplicates
     v.push_back(type);
+    ++reveal_.meta_gen;
     GalacticEvent ev;
     ev.kind = GalacticEventKind::TypeUnlocked;
     ev.player = player;
@@ -56,7 +63,10 @@ void GalacticSim::remove_unlock(int32_t player, uint32_t type) {
     if (!valid_player(player)) return;
     std::vector<uint32_t>& v = players_[static_cast<size_t>(player)].unlocked_types;
     const auto it = std::find(v.begin(), v.end(), type);
-    if (it != v.end()) v.erase(it);
+    if (it != v.end()) {
+        v.erase(it);
+        ++reveal_.meta_gen;
+    }
 }
 
 void GalacticSim::unlock_tech(int32_t player, uint32_t type) {
@@ -208,8 +218,14 @@ void GalacticSim::set_production_disabled(int32_t player, uint32_t type, bool di
     if (!valid_player(player)) return;
     std::vector<uint32_t>& v = players_[static_cast<size_t>(player)].production_disabled;
     const auto it = std::find(v.begin(), v.end(), type);
-    if (disabled && it == v.end()) v.push_back(type);  // 0x27f710
-    if (!disabled && it != v.end()) v.erase(it);       // 0x2860b0
+    if (disabled && it == v.end()) {
+        v.push_back(type);  // 0x27f710
+        ++reveal_.meta_gen;
+    }
+    if (!disabled && it != v.end()) {
+        v.erase(it);  // 0x2860b0
+        ++reveal_.meta_gen;
+    }
 }
 
 bool GalacticSim::production_disabled(int32_t player, uint32_t type) const {
@@ -303,6 +319,7 @@ bool GalacticSim::planet_destroy_impl(PlanetIndex planet, int32_t destroyer, int
     }
     set_corruption(planet, kCorruptionNone, kNoPlayer);  // with notifications
     planets_[planet].destroyed = true;                   // income: Planet_Destroyed_Credit_Value
+    ++reveal_.meta_gen;
     {  // surface objects D +0xe0 (reverse; heroes respawn at the default time)
         const std::vector<ObjectHandle> s = planets_[planet].surface;
         for (size_t k = s.size(); k-- > 0;) remove(s[k]);

@@ -33,6 +33,7 @@ void GalacticSim::set_relation(int32_t a, int32_t b, Relation r) {
     }
     relations_[static_cast<size_t>(a) * n + static_cast<size_t>(b)] = static_cast<uint8_t>(r);
     relations_[static_cast<size_t>(b) * n + static_cast<size_t>(a)] = static_cast<uint8_t>(r);
+    ++reveal_.meta_gen;
 }
 
 bool GalacticSim::allied(int32_t a, int32_t b) const {
@@ -128,6 +129,17 @@ int32_t GalacticSim::ground_base_level(PlanetIndex planet) const {
     // [H], a2m r2), the number of live, finished ground structures (DUMMY_GROUND_STRUCTURE 0x5F, is_ground_structure_type)
     // in the planet's ground-structure list, each counting 1, clamped to 5. Queued structures and orbital structures never
     // count. The original recounts on every add / remove; counting on read gives the same value.
+    if (query_memo_) {
+        auto& cache = query_memo_->ground_base_levels;
+        if (cache.size() != planets_.size()) cache.assign(planets_.size(), int8_t{-1});
+        if (cache[planet] >= 0) return cache[planet];
+        int32_t n = 0;
+        for (ObjectHandle s : planets_[planet].structures)
+            if (store_->alive(s) && is_ground_structure_type(rules_->types[static_cast<size_t>(store_->type(s))])) ++n;
+        const int32_t clamped = std::min(n, 5);
+        cache[planet] = static_cast<int8_t>(clamped);
+        return clamped;
+    }
     int32_t n = 0;
     for (ObjectHandle s : planets_[planet].structures)
         if (store_->alive(s) && is_ground_structure_type(rules_->types[static_cast<size_t>(store_->type(s))])) ++n;

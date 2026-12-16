@@ -194,7 +194,14 @@ public:
     // Batch form of fleet_visible_to_local for every fleet index: identical result, collects revealers once.
     void all_fleet_visible_to_local(std::vector<uint8_t>& out) const;
     bool planet_auto_reveal() const { return reveal_.auto_reveal; }
-    void set_planet_auto_reveal(bool on) { reveal_.auto_reveal = on; }  // story ENABLE_GALACTIC_REVEAL (0x44)
+    void set_planet_auto_reveal(bool on) {
+        if (reveal_.auto_reveal != on) {
+            reveal_.auto_reveal = on;
+            ++reveal_.meta_gen;
+        }
+    }  // story ENABLE_GALACTIC_REVEAL (0x44)
+    uint64_t galaxy_meta_gen() const { return reveal_.meta_gen; }
+    uint64_t galaxy_force_gen() const { return reveal_.force_gen; }
     // Story rewards (GRC 1.5): REVEAL_PLANET (0x33) on every planet of a type (`on` = atoi(Param2) != 0) and
     // REVEAL_ALL_PLANETS (0x39).
     void reveal_planets_of_type(uint32_t planet_type, bool on);
@@ -389,6 +396,7 @@ public:
     bool add_upgrade_object(PlanetIndex planet, int32_t owner, uint32_t type);
     bool remove_upgrade_object(PlanetIndex planet, int32_t owner, uint32_t type);
     std::span<const FleetState> fleets() const { return fleets_; }
+    std::span<const uint32_t> live_fleets() const { return live_fleets_; }
     // [port: Gabriel, 2026-11-13] Fleet and ship names (docs/DECISIONS.md "Fleet and ship names"; retail has none). A name
     // belongs to a fleet object or a unit object (it stays with a unit that changes fleets; a merged-away fleet's name goes
     // with it). Presentation only: no sim system reads a name, so names are saved (galactic.state v7) but not hashed.
@@ -442,6 +450,14 @@ public:
         PlanetIndex at = 0;
         float range = 0.0f;  // the holder type's reach (influence range, its company units' too); <= 0: only `at`
     };
+    // True when `type` passes every planet-independent buildability gate for `player` (subset of build_check steps).
+    bool type_globally_buildable(int32_t player, uint32_t type) const;
+    // O(1) self-validating hint lookup for the planet whose surface list holds `unit` (kInvalidPlanet if none).
+    PlanetIndex surface_planet_of(ObjectHandle unit) const;
+    // Clears any active QueryScan memo in place when the sim mutates underneath an outer scan.
+    void invalidate_query_memo() const {
+        if (query_memo_) query_memo_->clear();
+    }
     struct QueryMemo {
         // per player: the galaxy-wide production ability indices of its holders, each once
         std::vector<std::pair<int32_t, std::vector<uint32_t>>> production;
@@ -465,6 +481,16 @@ public:
         float build_time = 0.0f;
         // per type: its Required_Special_Structures sorted (build_time_for's factory count at every source planet)
         std::unordered_map<uint32_t, std::vector<uint32_t>> sorted_required;
+        // per player: live_count() and queued_count() maps built once per QueryScan instead of per (type, planet)
+        std::vector<std::pair<int32_t, std::unordered_map<uint32_t, int32_t>>> live_counts;
+        std::vector<std::pair<int32_t, std::unordered_map<uint32_t, int32_t>>> queued_counts;
+        // per planet: unique live structure type indices (sorted) + 64-bit bloom filter (build_check step 14)
+        std::vector<std::vector<uint32_t>> planet_structures;
+        std::vector<uint64_t> planet_structure_bloom;
+        std::vector<uint8_t> planet_structures_ready;
+        // per planet: cached ground_base_level() (-1 = uncached)
+        std::vector<int8_t> ground_base_levels;
+        void clear();
     };
     class QueryScan {
     public:
@@ -495,7 +521,10 @@ public:
     // once anything was set; reset_relations() returns to the defaults (and drops the tail).
     Relation relation(int32_t a, int32_t b) const;
     void set_relation(int32_t a, int32_t b, Relation r);
-    void reset_relations() { relations_.clear(); }
+    void reset_relations() {
+        relations_.clear();
+        ++reveal_.meta_gen;
+    }
     bool allied(int32_t a, int32_t b) const;  // relation 0 in the original: self or Ally ("held by me or an ally")
     bool diplomacy_state_default() const;      // relation table and unlocked lists untouched (tail skipped)
     // Planet in the galactic conflict list: impassable for the path finder (legacy docs/re/GALACTIC.md §3 check 4).

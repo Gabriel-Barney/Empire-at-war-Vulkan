@@ -64,7 +64,8 @@ void TacticalAiWorld::Impl::refresh(bool fill) {
     gate.suspend(world.ai_suspended() || (story_world && story_world->ai_suspended()));  // story Suspend_AI
     ALAMO_PROFILE_STEP(steps, "tac.perc.index");
     // Object signals by snapshot comparison (header comment).
-    std::vector<std::pair<int32_t, int32_t>> cur;
+    thread_local std::vector<std::pair<int32_t, int32_t>> cur;
+    cur.clear();
     cur.reserve(w.objects.size());
     for (const PerceptionObject& o : w.objects)
         if (o.alive) cur.emplace_back(o.id, o.owner);
@@ -73,9 +74,11 @@ void TacticalAiWorld::Impl::refresh(bool fill) {
         const auto it = std::lower_bound(v.begin(), v.end(), std::make_pair(id, INT32_MIN));
         return (it != v.end() && it->first == id) ? &*it : nullptr;
     };
-    // removed (ascending id)
+    // removed (ascending id) via linear two-pointer merge on sorted prev & cur.
+    size_t ci = 0;
     for (const auto& [id, owner] : prev) {
-        if (in(cur, id)) continue;
+        while (ci < cur.size() && cur[ci].first < id) ++ci;
+        if (ci < cur.size() && cur[ci].first == id) continue;
         attack_pos.erase(id);  // the data pack goes with the object
         perc.grid().on_object_destroyed(id);
         perc.on_object_destroyed(id);
@@ -116,7 +119,7 @@ void TacticalAiWorld::Impl::refresh(bool fill) {
                 }
         }
     }
-    prev = std::move(cur);
+    prev.swap(cur);
     ALAMO_PROFILE_STEP(steps, "tac.perc.diff");
     // UNIT_AI service (every frame, registration order).
     perc.grid().service_all(w, mode_frame);
@@ -247,8 +250,10 @@ void TacticalAiWorld::Impl::service_free_store(PlayerAi& p) {
     lua::clear_script_logs(vm);
 }
 
-void TacticalAiWorld::Impl::drain_amortized(PlayerAi& p) {
-    if (p.fs_vm && !p.pending_units.ids.empty()) {
+void TacticalAiWorld::Impl::drain_amortized(PlayerAi& p, bool defer_units) {
+    // When FreeStoreService() already ran its Lua pass on this tick, defer the next On_Unit_Service
+    // batch to the following tick so both bursts never stack onto one frame.
+    if (!defer_units && p.fs_vm && !p.pending_units.ids.empty()) {
         ALAMO_PROFILE_SCOPE("ai.execution");
         lua::LuaVm& vm = *p.fs_vm;
         vm.set_time(static_cast<double>(free_store_mode_time(mode_frame)));

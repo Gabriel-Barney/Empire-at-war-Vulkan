@@ -214,7 +214,9 @@ bool GoalSystem::proposal_slice(int64_t now) {
             ALAMO_PROFILE_SCOPE("ai.goals.batch");  // #635: the batched values (any thread), wall clock only
             if (prepared >= kMinFanOut) {
                 ++fan_outs_;
+                hooks_->batch_begin();
                 (*pf)(static_cast<uint32_t>(batch_.size()), 1, values);
+                hooks_->batch_end();
             } else {
                 values(0, static_cast<uint32_t>(batch_.size()));
             }
@@ -467,21 +469,101 @@ void GoalSystem::maintenance(int32_t category, int64_t now) {
 }
 
 void GoalSystem::commit(int64_t now) {
+    struct CommitScope {
+        GoalModeHooks* h;
+        explicit CommitScope(GoalModeHooks* x) : h(x) { h->commit_begin(); }
+        ~CommitScope() { h->commit_end(); }
+        CommitScope(const CommitScope&) = delete;
+        CommitScope& operator=(const CommitScope&) = delete;
+    } commit_scope(hooks_);
     ++commits_;
     const size_t ncat = active_.size();
-    // 1. Re-evaluate incumbents (no learning terms).
-    for (auto& cat : active_)
-        for (Goal& g : cat) {
-            const GoalTypeDef& def = defs_->goals[g.type];
-            const bool ok = g.target < 0 ? def.global() : hooks_->applies(g.target, def.application);
-            if (!ok) continue;
-            double v = 0.0;
-            if (g.source < sources_.size() &&
-                hooks_->evaluate_resolved(sources_[g.source].equation, sources_[g.source].function, g.target, v))
-                g.desire = g.priority = clamp_desire(v);
-            else if (!cfg_.keep_desire_on_failed_eval)
-                g.desire = g.priority = 0.0f;
+    // 1. Re-evaluate incumbents (no learning terms). Parallelize pure equations via candidate_pf() when available.
+    if (const ParallelFor* pf = hooks_->candidate_pf()) {
+        struct SliceScope {
+            GoalModeHooks* h;
+            explicit SliceScope(GoalModeHooks* x) : h(x) { h->slice_begin(); }
+            ~SliceScope() { h->slice_end(); }
+            SliceScope(const SliceScope&) = delete;
+            SliceScope& operator=(const SliceScope&) = delete;
+        } slice_scope(hooks_);
+        struct Incumbent {
+            size_t cat = 0;
+            size_t idx = 0;
+            uint32_t source = 0;
+            int32_t target = -1;
+            double value = 0.0;
+            uint8_t prepared = 0;
+            uint8_t ok = 0;
+        };
+        std::vector<Incumbent> inc;
+        std::vector<uint32_t> prep;
+        for (size_t c = 0; c < ncat; ++c) {
+            auto& cat = active_[c];
+            for (size_t i = 0; i < cat.size(); ++i) {
+                const Goal& g = cat[i];
+                const GoalTypeDef& def = defs_->goals[g.type];
+                const bool ok = g.target < 0 ? def.global() : hooks_->applies(g.target, def.application);
+                if (!ok) continue;
+                Incumbent rec{c, i, g.source, g.target, 0.0, 0, 0};
+                if (g.source < sources_.size() &&
+                    hooks_->prepare_evaluation(sources_[g.source].equation, sources_[g.source].function)) {
+                    rec.prepared = 1;
+                    prep.push_back(static_cast<uint32_t>(inc.size()));
+                }
+                inc.push_back(rec);
+            }
         }
+        // limit: guard (amortize ParallelFor wakeup over incumbent evaluations)
+        constexpr uint32_t kMinFanOut = 6;
+        if (!prep.empty()) {
+            const auto run_inc = [this, &inc, &prep](uint32_t b, uint32_t e) {
+                for (uint32_t k = b; k < e; ++k) {
+                    Incumbent& r = inc[prep[k]];
+                    const GoalSource& s = sources_[r.source];
+                    r.ok = hooks_->evaluate_prepared(s.equation, s.function, r.target, r.value) ? 1 : 0;
+                }
+            };
+            ALAMO_PROFILE_SCOPE("ai.goals.batch");
+            if (prep.size() >= kMinFanOut) {
+                ++fan_outs_;
+                hooks_->batch_begin();
+                (*pf)(static_cast<uint32_t>(prep.size()), 1, run_inc);
+                hooks_->batch_end();
+            } else {
+                run_inc(0, static_cast<uint32_t>(prep.size()));
+            }
+        }
+        for (const Incumbent& r : inc) {
+            Goal& g = active_[r.cat][r.idx];
+            double v = 0.0;
+            bool ok = false;
+            if (r.prepared) {
+                const GoalSource& s = sources_[r.source];
+                hooks_->evaluated(s.equation, s.function, r.target, r.ok != 0, r.value);
+                ok = r.ok != 0;
+                v = r.value;
+            } else if (r.source < sources_.size()) {
+                ALAMO_PROFILE_SCOPE("ai.goals.eval");
+                ok = hooks_->evaluate_resolved(sources_[r.source].equation, sources_[r.source].function, r.target, v);
+            }
+            if (ok) g.desire = g.priority = clamp_desire(v);
+            else if (!cfg_.keep_desire_on_failed_eval) g.desire = g.priority = 0.0f;
+        }
+    } else {
+        for (auto& cat : active_)
+            for (Goal& g : cat) {
+                const GoalTypeDef& def = defs_->goals[g.type];
+                const bool ok = g.target < 0 ? def.global() : hooks_->applies(g.target, def.application);
+                if (!ok) continue;
+                double v = 0.0;
+                if (g.source < sources_.size() &&
+                    hooks_->evaluate_resolved(sources_[g.source].equation, sources_[g.source].function, g.target, v))
+                    g.desire = g.priority = clamp_desire(v);
+                else if (!cfg_.keep_desire_on_failed_eval)
+                    g.desire = g.priority = 0.0f;
+            }
+    }
     // 2. Sort incumbents.
     for (auto& cat : active_) sort_by_eff(cat);
     // 3. Category order.
@@ -509,6 +591,28 @@ void GoalSystem::commit(int64_t now) {
             hooks_->drop_potential_plan(p.back());
             p.pop_back();
         }
+    }
+    // 5b. Pre-stage up to 1 top eligible plan VM per funded category (capped to avoid speculative spikes);
+    //     unused pristine VMs remain staged in PlanScriptRuntime for later players/ticks (never saved/hashed).
+    if (!proposals_blocked()) {
+        // limit: guard (cap speculative parallel VM staging per commit to avoid lua.exec spikes)
+        constexpr size_t kMaxPrestagePlans = 4;
+        std::vector<uint32_t> plans_to_stage;
+        for (const int32_t c : order) {
+            if (plans_to_stage.size() >= kMaxPrestagePlans) break;
+            const auto ci = static_cast<size_t>(c);
+            if (proposed_[ci].empty()) continue;
+            if (hooks_->uses_budget() && !(hooks_->category_credits(c) > 0.0f)) continue;
+            for (const Goal& g : proposed_[ci]) {
+                if (g.plan == kAiNone || !proposable(g.type) || !fundable(g) || !time_ok(g)) continue;
+                const GoalTypeDef& def = defs_->goals[g.type];
+                if (g.target >= 0 && !hooks_->applies(g.target, def.application)) continue;
+                if (cfg_.like_sets ? active_like(g.type, g.target) : find_active(g.type, g.target) != nullptr) continue;
+                plans_to_stage.push_back(g.plan);
+                break;
+            }
+        }
+        if (plans_to_stage.size() >= 2) hooks_->prepare_instantiate(plans_to_stage);
     }
     // 6. Resolve in order, then clear proposals.
     for (const int32_t c : order) resolve(c, now);
@@ -647,6 +751,12 @@ void GoalSystem::resolve(int32_t category, int64_t now) {
         accept_goal(i);
     }
     // 7. Finalize.
+    if (keep.size() >= 2) {
+        std::vector<uint32_t> plans_to_init;
+        for (const Goal& g : keep)
+            if (g.running < 0 && g.state == GoalState::Active && g.plan != kAiNone) plans_to_init.push_back(g.plan);
+        if (plans_to_init.size() >= 2) hooks_->prepare_instantiate(plans_to_init);
+    }
     for (Goal& g : keep) {
         if (g.running < 0 && g.state == GoalState::Active) {
             hooks_->instantiate(g);

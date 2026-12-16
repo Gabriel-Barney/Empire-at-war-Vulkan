@@ -208,6 +208,18 @@ void GalacticSim::collect_player_production(int32_t player, std::vector<uint32_t
             for (ObjectHandle m : f.contents) holder(m);
 }
 
+void GalacticSim::QueryMemo::clear() {
+    production.clear();
+    auto_spy.clear();
+    std::fill(local_ready.begin(), local_ready.end(), uint8_t{0});
+    player_bonus.clear();
+    build_time_key = ~uint64_t{0};
+    live_counts.clear();
+    queued_counts.clear();
+    std::fill(planet_structures_ready.begin(), planet_structures_ready.end(), uint8_t{0});
+    std::fill(ground_base_levels.begin(), ground_base_levels.end(), int8_t{-1});
+}
+
 GalacticSim::QueryScan::QueryScan(const GalacticSim& g) : g_(g) {
     if (!g_.query_memo_) {
         memo_ = std::make_unique<QueryMemo>();
@@ -338,6 +350,8 @@ RejectReason GalacticSim::enqueue(int32_t player, PlanetIndex planet, uint32_t t
     restart_head(e);  // timer starts at the current frame for T [H]
     if (!payg) add_credits(player, -e.cost, false);  // 0x3fff70: notify off (A2K_T10_CREDIT_NOTIFY_RE Q3)
     queue.push_back(e);
+    ++reveal_.meta_gen;
+    invalidate_query_memo();
     emit_production(GalacticEventKind::ProductionBegin, planet, static_cast<uint32_t>(q), e, -1);
     return RejectReason::None;
 }
@@ -350,6 +364,8 @@ RejectReason GalacticSim::cancel(int32_t player, PlanetIndex planet, uint32_t qu
     if (qv[index].player != player) return RejectReason::NotOwner;
     const BuildEntry e = qv[index];
     qv.erase(qv.begin() + static_cast<std::ptrdiff_t>(index));
+    ++reveal_.meta_gen;
+    invalidate_query_memo();
     if (refund)  // through Add_Credits with notify: AI refunds get Credit_Multiplier again (quirk) [H]
         add_credits(e.player, econ::refund_amount(pays_as_you_go(e.player), e.remaining, e.build_time, e.cost), true);
     if (index == 0 && !qv.empty()) restart_head(qv[0]);
@@ -369,6 +385,7 @@ void GalacticSim::reevaluate_queue(PlanetIndex planet, uint32_t queue, int32_t l
         if (required <= level && valid_player(e.player) && prerequisites_met(e.player, planet, t, false)) continue;
         emit_cancel(planet, queue, e, false, false);  // re-evaluation (0x402490 / 0x402660): silent
         qv.erase(qv.begin() + static_cast<std::ptrdiff_t>(i));  // no refund [M]
+        ++reveal_.meta_gen;
         if (i == 0) {
             if (!qv.empty()) restart_head(qv[0]);
             break;  // deleting the head stops the walk [H]
@@ -379,6 +396,8 @@ void GalacticSim::reevaluate_queue(PlanetIndex planet, uint32_t queue, int32_t l
 void GalacticSim::pop_head(PlanetIndex planet, uint32_t queue) {
     auto& qv = planets_[planet].queue[queue];
     qv.erase(qv.begin());
+    ++reveal_.meta_gen;
+    invalidate_query_memo();
     if (!qv.empty()) restart_head(qv[0]);
 }
 

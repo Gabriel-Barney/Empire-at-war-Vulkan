@@ -18,7 +18,7 @@ members CombatSystem 76
 members ConflictManager 29
 members GalacticAiWorld::Impl 78
 members GalacticSim 39
-members GalacticSimTokenResolver 26
+members GalacticSimTokenResolver 23
 members MovementSystem 57
 members StoryModel 28
 members StorySession 57

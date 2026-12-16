@@ -232,6 +232,9 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
         // settings flag; with random events off the token is 0.0 and Disable_Interventions_Template turns interventions off.
         gcfg.interventions_enabled = spec_.interventions_enabled();
         gcfg.ai_uses_fog_galactic = d.db.constants().shared.ai_uses_fog_of_war_galactic.value_or(gcfg.ai_uses_fog_galactic);  // GameConstants::shared (shipped False)
+        // Spread mod FreeStore UnitServiceRate sweeps across AI factions (1.5 s apart) and across execution ticks (32 units/tick).
+        gcfg.free_store_stagger_frames = 45;
+        gcfg.free_store_unit_batch = 32;
         // the type from the data (resolve_ai_type): campaigns read the campaign's AI_Player_Control pairs, a
         // skirmish gives only its AI slot (ps.ai) the faction's Basic_AI (SKIRMISH_SETUP §2.1). Base FoC too.
         const std::vector<std::string>* control = nullptr;

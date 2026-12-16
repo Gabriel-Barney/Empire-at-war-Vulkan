@@ -153,6 +153,9 @@ struct GalacticObjectRecords {
     std::vector<StructureSlot> structure_slots;
     // #515 fleet-lead units (UI record +0x32). [saved v17, hashed in the "PFL1" tail]
     std::vector<int32_t> pathfinders;
+    // [port] Self-validating O(1) containment hints indexed by ObjectHandle::slot() [not saved, not hashed].
+    mutable std::vector<uint32_t> unit_fleet_hint;
+    mutable std::vector<PlanetIndex> unit_planet_hint;
 };
 
 // The galactic victory monitor (victory.cpp; claims in strategic.cpp).
@@ -171,6 +174,8 @@ struct GalacticReveal {
     int32_t local_player = -1;  // the first human player, pinned at start [saved, hashed]
     bool auto_reveal = true;    // galactic mode +0x340 [saved, hashed]
     bool sfx = false;           // presentation latch [saved, unhashed]
+    uint64_t meta_gen = 1;      // bumped on planet/player meta changes read by AI galaxy_fingerprint [not saved/hashed]
+    uint64_t force_gen = 1;     // bumped on fleet/surface moves & orbit changes [not saved/hashed]
 };
 
 // The story's campaign rules and the campaign's auto-resolve rules (story_ops.cpp and the command gates).

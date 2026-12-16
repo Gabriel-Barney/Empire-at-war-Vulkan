@@ -131,7 +131,10 @@
     int32_t victory_hold() const { return victory_.hold; }
     // STY1 lane B: the story's campaign rules (StoryGates). Owned and saved by the story session, which hands every change
     // to the sim; not part of the sim's own save or hash. Default-constructed = nothing refused.
-    void set_story_gates(const StoryGates& gates) { story_.gates = gates; }
+    void set_story_gates(const StoryGates& gates) {
+        story_.gates = gates;
+        ++reveal_.meta_gen;
+    }
     const StoryGates& story_gates() const { return story_.gates; }
     // mcx4 t07 (legacy docs/re/MCX4_RE_ANSWERS_GALACTIC.md Q7.4 / Q7.6): the campaign's auto-resolve rules, read by the conflict
     // manager. campaign_autoresolve_disabled() = the campaign's Is_Autoresolve_Allowed false, the start value of the story

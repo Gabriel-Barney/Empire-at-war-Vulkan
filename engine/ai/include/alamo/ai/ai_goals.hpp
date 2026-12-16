@@ -155,6 +155,7 @@ public:
     virtual void budget_weights() = 0;                 // 0x614590
     virtual std::vector<int32_t> category_order() = 0; // categories by normalised budget weight
     virtual void queue_production(Goal& g) = 0;        // 0x6c0be0
+    virtual void prepare_instantiate(std::span<const uint32_t>) {}  // optional parallel pre-build for >= 2 plans
     virtual void instantiate(Goal& g) = 0;             // Planning 0x6bad60 (sets g.running)
     virtual void end_plan(Goal& g, bool released_by_goal_system) = 0;  // 0x5f6a50 when a plan runs
     virtual void drop_potential_plan(Goal& g) = 0;     // proposals discarded / goal released
@@ -182,6 +183,12 @@ public:
     // answers between the slice's solves. Default: nothing.
     virtual void slice_begin() {}
     virtual void slice_end() {}
+    // brackets GoalSystem::commit() so a mode may share one read-only sim query scan across all re-solves. Default: nothing.
+    virtual void commit_begin() {}
+    virtual void commit_end() {}
+    // brackets a parallel candidate_pf() fan-out (proposal_slice and commit incumbent re-evaluation). Default: nothing.
+    virtual void batch_begin() {}
+    virtual void batch_end() {}
     // OPT2 t10, batched accept (header comment). Default: off, slot 10 runs accept() in place.
     virtual bool accept_batched() { return false; }
     virtual uint32_t accept_latency() { return 0; }  // frames from a slice to its accept_finish() calls

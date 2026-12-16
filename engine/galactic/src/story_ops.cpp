@@ -11,40 +11,149 @@
 
 namespace alamo::galactic {
 
+PlanetIndex GalacticSim::surface_planet_of(ObjectHandle unit) const {
+    if (!unit) return kInvalidPlanet;
+    const size_t slot = unit.slot();
+    if (slot < records_.unit_planet_hint.size()) {
+        const PlanetIndex pi = records_.unit_planet_hint[slot];
+        if (pi < planets_.size() && planets_[pi].is_planet) {
+            const PlanetState& p = planets_[pi];
+            if (!p.surface.empty() && std::find(p.surface.begin(), p.surface.end(), unit) != p.surface.end()) return pi;
+            if (p.starbase == unit ||
+                (!p.structures.empty() && std::find(p.structures.begin(), p.structures.end(), unit) != p.structures.end()))
+                return kInvalidPlanet;
+        }
+    }
+    if (slot < records_.unit_fleet_hint.size()) {
+        const uint32_t hf = records_.unit_fleet_hint[slot];
+        if (hf < fleets_.size() && fleets_[hf].alive &&
+            std::find(fleets_[hf].contents.begin(), fleets_[hf].contents.end(), unit) != fleets_[hf].contents.end())
+            return kInvalidPlanet;
+    }
+    for (PlanetIndex i = 0; i < planets_.size(); ++i)
+        if (!planets_[i].surface.empty() &&
+            std::find(planets_[i].surface.begin(), planets_[i].surface.end(), unit) != planets_[i].surface.end()) {
+            if (records_.unit_planet_hint.size() <= slot) records_.unit_planet_hint.resize(slot + 1, kInvalidPlanet);
+            records_.unit_planet_hint[slot] = i;
+            if (slot < records_.unit_fleet_hint.size()) records_.unit_fleet_hint[slot] = kNoFleet;
+            return i;
+        }
+    return kInvalidPlanet;
+}
+
 uint32_t GalacticSim::fleet_containing(ObjectHandle unit) const {
     if (!unit) return kNoFleet;
+    const size_t slot = unit.slot();
+    if (slot < records_.unit_fleet_hint.size()) {
+        const uint32_t hf = records_.unit_fleet_hint[slot];
+        if (hf < fleets_.size() && fleets_[hf].alive &&
+            std::find(fleets_[hf].contents.begin(), fleets_[hf].contents.end(), unit) != fleets_[hf].contents.end())
+            return hf;
+    }
+    if (slot < records_.unit_planet_hint.size()) {
+        const PlanetIndex pi = records_.unit_planet_hint[slot];
+        if (pi < planets_.size() && planets_[pi].is_planet) {
+            const PlanetState& p = planets_[pi];
+            if (p.starbase == unit ||
+                (!p.structures.empty() && std::find(p.structures.begin(), p.structures.end(), unit) != p.structures.end()) ||
+                (!p.surface.empty() && std::find(p.surface.begin(), p.surface.end(), unit) != p.surface.end()))
+                return kNoFleet;
+        }
+    }
     for (const uint32_t i : live_fleets_)  // the alive fleets in index order: the first that holds the unit
-        if (std::find(fleets_[i].contents.begin(), fleets_[i].contents.end(), unit) != fleets_[i].contents.end()) return i;
+        if (std::find(fleets_[i].contents.begin(), fleets_[i].contents.end(), unit) != fleets_[i].contents.end()) {
+            if (records_.unit_fleet_hint.size() <= slot) records_.unit_fleet_hint.resize(slot + 1, kNoFleet);
+            records_.unit_fleet_hint[slot] = i;
+            if (slot < records_.unit_planet_hint.size()) records_.unit_planet_hint[slot] = kInvalidPlanet;
+            return i;
+        }
     return kNoFleet;
 }
 
 uint32_t GalacticSim::fleet_containing(ObjectHandle unit, int32_t owner) const {
     if (!unit) return kNoFleet;
+    const size_t slot = unit.slot();
+    if (slot < records_.unit_fleet_hint.size()) {
+        const uint32_t hf = records_.unit_fleet_hint[slot];
+        if (hf < fleets_.size() && fleets_[hf].alive &&
+            std::find(fleets_[hf].contents.begin(), fleets_[hf].contents.end(), unit) != fleets_[hf].contents.end())
+            return hf;
+    }
+    if (slot < records_.unit_planet_hint.size()) {
+        const PlanetIndex pi = records_.unit_planet_hint[slot];
+        if (pi < planets_.size() && planets_[pi].is_planet) {
+            const PlanetState& p = planets_[pi];
+            if (p.starbase == unit ||
+                (!p.structures.empty() && std::find(p.structures.begin(), p.structures.end(), unit) != p.structures.end()) ||
+                (!p.surface.empty() && std::find(p.surface.begin(), p.surface.end(), unit) != p.surface.end()))
+                return kNoFleet;
+        }
+    }
     const auto holds = [&](uint32_t i) {
         return std::find(fleets_[i].contents.begin(), fleets_[i].contents.end(), unit) != fleets_[i].contents.end();
     };
+    const auto record = [&](uint32_t i) {
+        if (records_.unit_fleet_hint.size() <= slot) records_.unit_fleet_hint.resize(slot + 1, kNoFleet);
+        records_.unit_fleet_hint[slot] = i;
+        if (slot < records_.unit_planet_hint.size()) records_.unit_planet_hint[slot] = kInvalidPlanet;
+        return i;
+    };
     for (const uint32_t i : live_fleets_)
-        if (fleets_[i].owner == owner && holds(i)) return i;
+        if (fleets_[i].owner == owner && holds(i)) return record(i);
     for (const uint32_t i : live_fleets_)
-        if (fleets_[i].owner != owner && holds(i)) return i;
+        if (fleets_[i].owner != owner && holds(i)) return record(i);
     return kNoFleet;
 }
 
 ObjectHandle GalacticSim::container_of(ObjectHandle object) const {
     if (!store_->exists(object)) return {};
+    if (planet_of(object) != kInvalidPlanet) return store_->container(object);
     const uint32_t own = fleet_of(object);
     if (own != kNoFleet) {  // a fleet: its planet while stationary in orbit
         const FleetState& f = fleets_[own];
         return (!f.moving && valid_planet(f.planet)) ? planets_[f.planet].object : ObjectHandle{};
     }
-    const uint32_t fl = fleet_containing(object);
-    if (fl != kNoFleet) return fleets_[fl].object;
-    for (const PlanetState& p : planets_) {
-        if (!p.is_planet) continue;
-        if (p.starbase == object || std::find(p.structures.begin(), p.structures.end(), object) != p.structures.end() ||
-            std::find(p.surface.begin(), p.surface.end(), object) != p.surface.end())
-            return p.object;
+    auto check_planet = [&](const PlanetState& p) -> bool {
+        return p.starbase == object ||
+               (!p.structures.empty() && std::find(p.structures.begin(), p.structures.end(), object) != p.structures.end()) ||
+               (!p.surface.empty() && std::find(p.surface.begin(), p.surface.end(), object) != p.surface.end());
+    };
+    const size_t slot = object.slot();
+    if (slot < records_.unit_fleet_hint.size()) {
+        const uint32_t hf = records_.unit_fleet_hint[slot];
+        if (hf < fleets_.size() && fleets_[hf].alive &&
+            std::find(fleets_[hf].contents.begin(), fleets_[hf].contents.end(), object) != fleets_[hf].contents.end())
+            return fleets_[hf].object;
     }
+    if (slot < records_.unit_planet_hint.size()) {
+        const PlanetIndex pi = records_.unit_planet_hint[slot];
+        if (pi < planets_.size() && planets_[pi].is_planet && check_planet(planets_[pi])) return planets_[pi].object;
+    }
+    const auto record_planet = [&](PlanetIndex pi) -> ObjectHandle {
+        if (records_.unit_planet_hint.size() <= slot) records_.unit_planet_hint.resize(slot + 1, kInvalidPlanet);
+        records_.unit_planet_hint[slot] = pi;
+        if (slot < records_.unit_fleet_hint.size()) records_.unit_fleet_hint[slot] = kNoFleet;
+        return planets_[pi].object;
+    };
+    const int32_t owner = store_->owner(object);
+    const uint32_t ty = static_cast<uint32_t>(store_->type(object));
+    const bool likely_planet_bound =
+        ty < rules_->types.size() && (is_star_base_type(rules_->types[ty]) || is_ground_structure_type(rules_->types[ty]));
+    if (likely_planet_bound) {
+        for (PlanetIndex pi = 0; pi < planets_.size(); ++pi)
+            if (planets_[pi].is_planet && planets_[pi].owner == owner && check_planet(planets_[pi])) return record_planet(pi);
+        for (PlanetIndex pi = 0; pi < planets_.size(); ++pi)
+            if (planets_[pi].is_planet && planets_[pi].owner != owner && check_planet(planets_[pi])) return record_planet(pi);
+        const uint32_t fl = fleet_containing(object, owner);
+        if (fl != kNoFleet) return fleets_[fl].object;
+        return store_->container(object);
+    }
+    const uint32_t fl = fleet_containing(object, owner);
+    if (fl != kNoFleet) return fleets_[fl].object;
+    for (PlanetIndex pi = 0; pi < planets_.size(); ++pi)
+        if (planets_[pi].is_planet && planets_[pi].owner == owner && check_planet(planets_[pi])) return record_planet(pi);
+    for (PlanetIndex pi = 0; pi < planets_.size(); ++pi)
+        if (planets_[pi].is_planet && planets_[pi].owner != owner && check_planet(planets_[pi])) return record_planet(pi);
     return store_->container(object);
 }
 
@@ -337,7 +446,10 @@ int32_t GalacticSim::max_starbase_level(PlanetIndex planet) const {
 }
 
 void GalacticSim::story_set_base_value(PlanetIndex planet, int32_t value) {
-    if (valid_planet(planet)) planets_[planet].base_value = value;
+    if (valid_planet(planet)) {
+        planets_[planet].base_value = value;
+        ++reveal_.meta_gen;
+    }
 }
 
 int32_t GalacticSim::story_switch_sides(std::string_view faction) {
@@ -356,6 +468,7 @@ int32_t GalacticSim::story_switch_sides(std::string_view faction) {
             reveal_.local_player = i;
             if (!players_[static_cast<size_t>(i)].ai)  // no AI system: the new local player is the only human
                 for (int32_t p = 0; p < n; ++p) players_[static_cast<size_t>(p)].human = p == i;
+            ++reveal_.meta_gen;
             return true;
         }
         return false;  // [port] no switchable player: retail's loop never ends

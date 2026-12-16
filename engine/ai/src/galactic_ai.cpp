@@ -162,8 +162,28 @@ std::unique_ptr<PlayerAi> GalacticAiWorld::Impl::make_player(int32_t player, con
         p.ctx.set_stagger(ordinal, static_cast<int32_t>(w.cfg.players.size()));
     }
     const std::string& fs = type->free_store_script[static_cast<size_t>(AiMode::Galactic)];
-    if (!fs.empty() && w.files)
+    if (!fs.empty() && w.files) {
         p.fs_vm = start_free_store_vm(*w.runtime, *w.files, fs, &w, kFreeStoreScriptBase + player, true, player, {}, diagnostics);
+        if (p.fs_vm && w.cfg.free_store_stagger_frames > 0) {
+            int32_t ordinal = 0;
+            for (const GalacticAiPlayerConfig& o : w.cfg.players) ordinal += o.player < player ? 1 : 0;
+            if (ordinal > 0) {
+                const auto stagger_timer = [&](const char* rate_key, const char* last_key) {
+                    if (lua::global_is_nil(*p.fs_vm, rate_key)) return;
+                    const double rate = lua::global_number(*p.fs_vm, rate_key, 0.0);
+                    const int64_t rate_frames = static_cast<int64_t>(frames_trunc(static_cast<float>(rate) * static_cast<float>(kAiFps)));
+                    if (rate_frames <= 1) return;
+                    const int64_t offset = (static_cast<int64_t>(ordinal) * static_cast<int64_t>(w.cfg.free_store_stagger_frames)) % rate_frames;
+                    if (offset > 0) {
+                        const double phase = static_cast<double>(static_cast<float>(w.sim.frame() + offset) * (1.0f / static_cast<float>(kAiFps)));
+                        lua::set_number_global(*p.fs_vm, last_key, phase);
+                    }
+                };
+                stagger_timer("ServiceRate", "LastService");
+                stagger_timer("UnitServiceRate", "LastUnitService");
+            }
+        }
+    }
     for (const ObjectHandle u : w.player_units(player)) p.known.insert(w.store.id(u));
     for (const gal::PlanetState& ps : w.sim.planets()) {
         if (ps.starbase && w.store.alive(ps.starbase)) p.known.insert(w.store.id(ps.starbase));
@@ -285,6 +305,10 @@ void GalacticAiWorld::Impl::retire_player(int32_t player) {
     }
     fs_moves.erase(std::remove_if(fs_moves.begin(), fs_moves.end(), [player](const FreeStoreMove& m) { return m.player == player; }),
                    fs_moves.end());
+    if (player >= 0 && static_cast<size_t>(player) < fs_unit_batches.size()) {
+        fs_unit_batches[static_cast<size_t>(player)].units.clear();
+        fs_unit_batches[static_cast<size_t>(player)].next = 0;
+    }
 }
 
 bool GalacticAiWorld::set_ai_type(int32_t player, std::string_view type_name, int32_t difficulty,
@@ -353,9 +377,10 @@ void GalacticAiWorld::update_player(int32_t player, int64_t now, bool galactic_o
     if (w.perception_frame != now) {
         ALAMO_PROFILE_SCOPE("ai.gal.frame");  // once-per-frame work (GC, snapshot, perception, story requests)
         w.perception_frame = now;
-        {  // the last frame's stored leaf-cache entries get their CRC digests now, so a checkpoint only streams them
+        {  // the last frame's stored leaf-cache entries get their CRC digests now; dense shard rebuilds wait for hash()
             ALAMO_PROFILE_SCOPE("ai.gal.crc_digests");
-            w.res.prepare_hash(w.cfg.pf);
+            const GalacticSimTokenResolver::SerialGuard serial(w.res);
+            w.res.prepare_hash(w.cfg.pf, false);
         }
         {  // staggered scheduled Lua collections, once per frame before any script of this world runs
             std::vector<lua::LuaVm*> vms;  // free stores by player, plans by id, evaluators by name (saved orders)
@@ -380,8 +405,9 @@ void GalacticAiWorld::update_player(int32_t player, int64_t now, bool galactic_o
         }
         {
             ALAMO_PROFILE_SCOPE("ai.gal.refresh");  // OPT2 t11
-            w.res.refresh(w.sim.frame(), now);
+            w.res.refresh(w.sim.frame(), now, w.cfg.pf);
             // the player conflict stamps (signals 0x11 / 0x13) from the conflict manager's state after T5.
+            const GalacticSimTokenResolver::SerialGuard serial(w.res);
             const gal::ConflictManager* cm = w.conflicts ? w.conflicts : dynamic_cast<const gal::ConflictManager*>(w.sim.conflict_hooks());
             if (cm) w.res.observe_conflicts(*cm, static_cast<int32_t>(now));
         }
@@ -399,7 +425,10 @@ void GalacticAiWorld::update_player(int32_t player, int64_t now, bool galactic_o
     PlayerAi* pa = w.player_ai(player);
     if (!pa || !galactic_on_top) return;
     const bool enabled = w.gate.enabled(AiMode::Galactic) && !w.sim.paused();
-    pa->ctx.service(now, enabled, auto_resolve_busy);
+    {
+        const GalacticSimTokenResolver::SerialGuard serial(w.res);
+        pa->ctx.service(now, enabled, auto_resolve_busy);
+    }
     w.drain_lost_members();
 }
 
@@ -437,6 +466,7 @@ double GalacticAiWorld::survival_ratio(int32_t player, uint32_t type) const {
 void GalacticAiWorld::attach_story(lua::StoryTable* table, lua::StoryModel* model) {
     impl_->story_table = table;
     impl_->story_model = model;
+    if (impl_->runtime) impl_->runtime->clear_staged();
 }
 
 void GalacticAiWorld::attach_story_world(lua::LuaPlayerWorld* world) {
@@ -668,7 +698,7 @@ void GalacticAiWorld::hash(StateHasher& h) const {
     }
     h.u64(w.orders);
     ALAMO_PROFILE_STEP(steps, "crc.ai.goals.globals");
-    w.res.prepare_hash(w.cfg.pf);
+    w.res.prepare_hash(w.cfg.pf, true);
     w.res.hash(h);  // the token resolver's saved state (leaf cache, stamps, observer)
     ALAMO_PROFILE_STEP(steps, "crc.ai.goals.leaf_cache");
 }

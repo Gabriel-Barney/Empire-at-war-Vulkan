@@ -605,15 +605,42 @@ int evaluate_perception(Call& c, const LuaPlayerWorld* w, const PerceptionSource
         c.vm->message("[EvaluatePerception] unknown perception '" + std::string(name) + "'");
         return push_nil(c);
     }
+    // limit: guard (per-player enemy lookup cache slots; >= 64 falls back to enemy_of)
+    constexpr size_t kEnemyCachePlayers = 64;
+    int32_t enemy = -1;
+    if (const galactic::GalacticSim* sim = w->galactic();
+        sim && self >= 0 && static_cast<size_t>(self) < kEnemyCachePlayers) {
+        struct EnemyCache {
+            const galactic::GalacticSim* sim = nullptr;
+            uint64_t meta_gen = ~uint64_t{0};
+            std::array<int32_t, kEnemyCachePlayers> enemy{};
+            std::array<uint8_t, kEnemyCachePlayers> valid{};
+        };
+        thread_local EnemyCache ec;
+        const uint64_t mg = sim->galaxy_meta_gen();
+        if (ec.sim != sim || ec.meta_gen != mg) {
+            ec.sim = sim;
+            ec.meta_gen = mg;
+            ec.valid.fill(0);
+        }
+        const auto su = static_cast<size_t>(self);
+        if (!ec.valid[su]) {
+            ec.enemy[su] = w->enemy_of(self);
+            ec.valid[su] = 1;
+        }
+        enemy = ec.enemy[su];
+    } else {
+        enemy = w->enemy_of(self);
+    }
     ai::EvalContext ctx;
     ctx.self = self;
     ctx.target = target;
     ctx.location = target;
-    ctx.enemy = w->enemy_of(self);
+    ctx.enemy = enemy;
     ctx.human = w->local_player();
     ctx.rng = c.vm->host.rng ? &c.vm->host.rng->synced() : nullptr;  // Script_ evaluators only
     ctx.game_seed = src.game_seed;  // A2 tactical: '#' = own reseeded LCG, 0 synced draws (AI_GALACTIC_3 §7.3)
-    const ai::EvalResult r = ai::evaluate(*src.equations, eq, ctx, *src.resolver);
+    const ai::EvalResult r = src.resolver->evaluate_equation(*src.equations, eq, ctx);
     if (!r.ok) return push_nil(c);
     return push_num(c, r.value);
 }
@@ -674,7 +701,7 @@ int evaluate_in_parent_galaxy(Call& c, const LuaPlayerWorld* w, const TacticalGa
     ctx.human = w->local_player();
     ctx.rng = c.vm->host.rng ? &c.vm->host.rng->synced() : nullptr;  // Script_ evaluators only (as evaluate_perception)
     ctx.game_seed = tg.source.game_seed;
-    const ai::EvalResult r = ai::evaluate(*tg.source.equations, eq, ctx, *tg.source.resolver);
+    const ai::EvalResult r = tg.source.resolver->evaluate_equation(*tg.source.equations, eq, ctx);
     if (!r.ok) return c.script_error_stop("Evaluate_Perception: Error evaluating perception function %s.", std::string(name).c_str());
     return push_num(c, r.value);
 }

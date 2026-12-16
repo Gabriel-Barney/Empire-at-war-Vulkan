@@ -110,13 +110,13 @@ inline std::vector<std::pair<int32_t, int32_t>> pp_buys(const std::vector<Tactic
 }
 
 // limit: dynamic larger groups keep all IDs and dispatch them over multiple ticks
-inline constexpr size_t kUnslicedUnitLimit = 16;
+inline constexpr size_t kUnslicedUnitLimit = 4;
 
-inline uint32_t unit_batch(size_t count) { return static_cast<uint32_t>(std::max<size_t>(12, (count + 7) / 8)); }
+inline uint32_t unit_batch(size_t count) { return static_cast<uint32_t>(std::max<size_t>(4, (count + 23) / 24)); }
 
 inline uint32_t plan_batch(size_t count, const ServiceClock& clock) {
     const auto period = static_cast<size_t>(clock.period());
-    return static_cast<uint32_t>(std::max<size_t>(2, (count + period - 1) / period));
+    return static_cast<uint32_t>(std::max<size_t>(1, (count + period - 1) / period));
 }
 
 // ================================================================ state records (tactical_ai_records.hpp)
@@ -642,7 +642,7 @@ struct TacticalAiWorld::Impl final : lua::AiScriptHost, lua::AiTacticalScriptHos
     // A task force releases `u` (TaskForce vf49 0x5ff610): 0x6c27d0 with the plan's PP `pp` (-1 none), re-admission.
     void release_to_free_store(int32_t player, ObjectHandle u, int32_t pp);
     void service_free_store(PlayerAi& p);
-    void drain_amortized(PlayerAi& p);
+    void drain_amortized(PlayerAi& p, bool defer_units);
     int32_t pp_of_tf(const TfRec& t) const {
         const auto it = plans.find(t.plan);
         return it == plans.end() ? -1 : it->second.pp;

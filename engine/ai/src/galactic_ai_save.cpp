@@ -89,6 +89,10 @@ public:
         h_.u64(v);
         return *this;
     }
+    HashWriter& u64_span(std::span<const uint64_t> s) {
+        h_.span(s);
+        return *this;
+    }
     HashWriter& f64(double v) {
         h_.f64(v);
         return *this;
@@ -358,23 +362,55 @@ void GalacticSimTokenResolver::build_crc_digest(const CacheKey& k, Entry& e) {
     e.crc_ready = true;
 }
 
-void GalacticSimTokenResolver::prepare_hash(const ParallelFor& pf) const {
-    // The entries stored since the last call, taken under the lock; their digests are then built on the fan-out
-    // without it (a nested fan-out must not hold a mutex: job_system.hpp DEADLOCK RULE). The callers run between the
-    // world's evaluations (the frame's start, the hash at the end of a tick), when nothing stores, and each range writes
-    // only its own entries' digests (the list is made unique first).
-    std::vector<std::pair<const CacheKey*, Entry*>> dirty;
-    {
-        std::lock_guard<std::shared_mutex> lock(mu_);
-        dirty.swap(dirty_);
+void GalacticSimTokenResolver::prepare_hash(const ParallelFor& pf, bool rebuild_dense) const {
+    // The entries stored since the last call, gathered across shards; their digests are then built on the fan-out
+    // without holding any mutex (a nested fan-out must not hold a mutex: job_system.hpp DEADLOCK RULE). Callers run
+    // between evaluations on the sim thread when nothing stores, and each range writes only its own entries' digests.
+    thread_local std::vector<std::pair<const CacheKey*, Entry*>> dirty;
+    dirty.clear();
+    const bool need_lock = cache_.locking_needed();
+    for (CacheShard& sh : cache_.shards) {
+        std::unique_lock<std::mutex> lock(sh.mu, std::defer_lock);
+        if (need_lock) lock.lock();
+        if (!sh.dirty.empty()) {
+            dirty.insert(dirty.end(), sh.dirty.begin(), sh.dirty.end());
+            sh.dirty.clear();
+        }
     }
-    if (dirty.empty()) return;
-    std::sort(dirty.begin(), dirty.end());
-    dirty.erase(std::unique(dirty.begin(), dirty.end()), dirty.end());
-    constexpr uint32_t kGrain = 256;  // entries per range: an entry is a few hundred bytes
-    pf(static_cast<uint32_t>(dirty.size()), kGrain, [&dirty](uint32_t b, uint32_t e) {
-        for (uint32_t i = b; i < e; ++i) build_crc_digest(*dirty[i].first, *dirty[i].second);
-    });
+    if (!dirty.empty()) {
+        std::sort(dirty.begin(), dirty.end());
+        dirty.erase(std::unique(dirty.begin(), dirty.end()), dirty.end());
+        constexpr uint32_t kGrain = 256;  // entries per range: an entry is a few hundred bytes
+        auto& d = dirty;
+        pf(static_cast<uint32_t>(d.size()), kGrain, [&d](uint32_t b, uint32_t e) {
+            for (uint32_t i = b; i < e; ++i) build_crc_digest(*d[i].first, *d[i].second);
+        });
+        for (const auto& [kp, ep] : dirty) {
+            CacheShard& sh = cache_.shards[shard_of(kp->leaf_hash)];
+            if (sh.crc_digests_valid && ep->dense_index < sh.crc_digests.size()) sh.crc_digests[ep->dense_index] = ep->crc_digest;
+        }
+    }
+    if (!rebuild_dense) return;
+    std::vector<size_t> invalid_shards;
+    for (size_t s = 0; s < kCacheShards; ++s) {
+        const CacheShard& sh = cache_.shards[s];
+        if (!sh.crc_digests_valid || sh.crc_digests.size() != sh.entries.size()) invalid_shards.push_back(s);
+    }
+    if (!invalid_shards.empty()) {
+        pf(static_cast<uint32_t>(invalid_shards.size()), 1, [this, &invalid_shards](uint32_t b, uint32_t e) {
+            for (uint32_t i = b; i < e; ++i) {
+                CacheShard& sh = cache_.shards[invalid_shards[i]];
+                sh.crc_digests.resize(sh.entries.size());
+                uint32_t idx = 0;
+                for (auto& [k, ent] : sh.entries) {
+                    if (!ent.crc_ready) build_crc_digest(k, ent);
+                    ent.dense_index = idx;
+                    sh.crc_digests[idx++] = ent.crc_digest;
+                }
+                sh.crc_digests_valid = true;
+            }
+        });
+    }
 }
 
 void GalacticSimTokenResolver::hash(StateHasher& h) const {
@@ -395,17 +431,45 @@ void GalacticSimTokenResolver::visit_saved(W& w) const {
         for (const int32_t x : *v) w.i32(x);
     for (const int8_t x : last_corruption_) w.u8(static_cast<uint8_t>(x));
     for (const uint8_t x : last_battle_) w.u8(x);
-    std::lock_guard<std::shared_mutex> lock(mu_);
-    w.u32(static_cast<uint32_t>(cache_.size()));
-    if constexpr (kEntryDigests) dirty_.clear();  // #152: the loop below builds the digests prepare_hash has not
-    for (auto& [k, e] : cache_) {  // cache_ is mutable: the digests are built here, under mu_
-        if constexpr (kEntryDigests) {  // #152: the entry's digest, built once per store (the lock is held)
-            if (!e.crc_ready) build_crc_digest(k, e);
-            w.u64(e.crc_digest);
-        } else if constexpr (kHashing<W>) {  // hash_full: the same digest, formatted again
-            w.u64(entry_digest(k, e));
-        } else {
-            put_cache_entry(w, k, e);
+    size_t total = 0;
+    for (CacheShard& sh : cache_.shards) {
+        std::lock_guard<std::mutex> lock(sh.mu);
+        total += sh.entries.size();
+    }
+    w.u32(static_cast<uint32_t>(total));
+    if constexpr (kEntryDigests) {  // #152: per-shard dense digest caches in exact CacheLess order (top-6-bit leaf_hash)
+        for (CacheShard& sh : cache_.shards) {
+            std::lock_guard<std::mutex> lock(sh.mu);
+            if (!sh.dirty.empty()) {
+                for (const auto& [kp, ep] : sh.dirty) {
+                    if (!ep->crc_ready) build_crc_digest(*kp, *ep);
+                    if (sh.crc_digests_valid && ep->dense_index < sh.crc_digests.size())
+                        sh.crc_digests[ep->dense_index] = ep->crc_digest;
+                }
+                sh.dirty.clear();
+            }
+            if (!sh.crc_digests_valid || sh.crc_digests.size() != sh.entries.size()) {
+                sh.crc_digests.resize(sh.entries.size());
+                uint32_t idx = 0;
+                for (auto& [k, e] : sh.entries) {
+                    if (!e.crc_ready) build_crc_digest(k, e);
+                    e.dense_index = idx;
+                    sh.crc_digests[idx++] = e.crc_digest;
+                }
+                sh.crc_digests_valid = true;
+            }
+            w.u64_span(sh.crc_digests);
+        }
+    } else {
+        for (CacheShard& sh : cache_.shards) {
+            std::lock_guard<std::mutex> lock(sh.mu);
+            for (const auto& [k, e] : sh.entries) {
+                if constexpr (kHashing<W>) {  // hash_full: the same digest, formatted again
+                    w.u64(entry_digest(k, e));
+                } else {
+                    put_cache_entry(w, k, e);
+                }
+            }
         }
     }
     save_only(w, hits_.load(std::memory_order_relaxed));  // a statistic (cache_hits)
@@ -455,7 +519,7 @@ bool GalacticSimTokenResolver::read(ByteReader& r) {
         e = r.u8();
         if (e > 1) r.fail();
     }
-    LeafCache cache;  // sp4a: the resolver's map type (same key order)
+    std::array<LeafCache, kCacheShards> entries;  // sp4a: the resolver's sharded map type (exact CacheLess order)
     const uint32_t nc = save::count(r, 32);
     for (uint32_t i = 0; i < nc && r.ok(); ++i) {
         CacheKey k;
@@ -470,6 +534,7 @@ bool GalacticSimTokenResolver::read(ByteReader& r) {
         e.params.resize(save::count(r, 18));
         for (Param& p : e.params)
             if (!get_param(r, p)) break;
+        LeafCache& cache = entries[shard_of(k.leaf_hash)];
         // the saved order is the cache's; a save from before the hashed order loads too (each key placed in order), a
         // repeated key does not
         if (!cache.empty() && !CacheLess{}(cache.rbegin()->first, k)) {
@@ -530,12 +595,16 @@ bool GalacticSimTokenResolver::read(ByteReader& r) {
     last_battle_ = std::move(battle);
     if (n == 0) neighbours_.clear();  // never refreshed: the next refresh initialises everything
     else build_neighbours();
-    std::lock_guard<std::shared_mutex> lock(mu_);
-    cache_ = std::move(cache);
+    for (size_t s = 0; s < kCacheShards; ++s) {
+        CacheShard& sh = cache_.shards[s];
+        sh.entries.swap(entries[s]);
+        sh.crc_digests.clear();
+        sh.crc_digests_valid = false;
+        sh.dirty.clear();
+        sh.dirty.reserve(sh.entries.size());
+        for (auto& [k, e] : sh.entries) sh.dirty.emplace_back(&k, &e);
+    }
     index_all();  // its nodes were the old cache's
-    dirty_.clear();  // a loaded entry has no digest yet: every one is dirty
-    dirty_.reserve(cache_.size());
-    for (auto& [k, e] : cache_) dirty_.emplace_back(&k, &e);
     hits_.store(hits, std::memory_order_relaxed);
     return true;
 }
@@ -792,7 +861,7 @@ bool GalacticAiWorld::read(ByteReader& r) {
     // ---- Lua world + GlobalValue map ----
     WorldState world;
     if (!r.ok() || !get_world(r, world) || world.states.size() != m.world.states().size()) return false;
-    std::map<std::string, lua::AiGlobalValue> globals;
+    std::map<std::string, lua::AiGlobalValue, std::less<>> globals;
     {
         const uint32_t n = save::count(r, 17);
         for (uint32_t i = 0; i < n && r.ok(); ++i) {
@@ -1127,6 +1196,7 @@ bool GalacticAiWorld::read(ByteReader& r) {
     m.delivery_reach = std::move(delivery_reach);
     m.unit_reserved = std::move(unit_reserved);
     m.fs_moves = std::move(fs_moves);
+    m.fs_unit_batches.clear();
     m.reclaim = std::move(reclaim);
     m.runtime->restore_pools(std::move(pools), static_cast<size_t>(created), std::move(legacy));
     guard.committed = true;

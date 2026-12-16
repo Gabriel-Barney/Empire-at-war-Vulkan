@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <map>
 #include <mutex>
+#include <shared_mutex>
+#include <unordered_map>
 
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/sim_crc.hpp"
@@ -14,24 +16,30 @@ namespace alamo::ai {
 // ---------------------------------------------------------------- Script_ evaluators (AI_GALACTIC_2 §4.4)
 lua::LuaVm* ScriptEvaluators::vm(PlanScriptRuntime& runtime, const FileProvider& files, std::string_view name,
                                  std::vector<std::string>& errors) {
+    if (const auto it = fast_vms_.find(name); it != fast_vms_.end()) return it->second;
+    if (fast_missing_.contains(name)) return nullptr;
     const std::string key = ai_upper_copy(name);
-    auto it = vms_.find(key);
-    if (it != vms_.end()) return it->second.vm.get();
-    if (missing_.count(key)) return nullptr;
-    const std::string path = "Data\\Scripts\\Evaluators\\" +std::string(name) + ".lua";
+    const std::string path = "Data\\Scripts\\Evaluators\\" + std::string(name) + ".lua";
     std::string err;
     std::unique_ptr<lua::LuaVm> v = runtime.make_vm_from_file(files, std::string(name), path, &err);
     if (!v) {
-        missing_.insert(key);
+        const auto [mit, ok] = missing_.insert(key);
+        (void)ok;
+        fast_missing_.emplace(*mit);
         if (!err.empty()) errors.push_back("evaluator " + std::string(name) + ": " + err);
         return nullptr;
     }
-    return vms_.emplace(key, Loaded{std::string(name), std::move(v)}).first->second.vm.get();
+    const auto [vit, ok] = vms_.emplace(key, Loaded{std::string(name), std::move(v)});
+    (void)ok;
+    fast_vms_.emplace(vit->first, vit->second.vm.get());
+    return vit->second.vm.get();
 }
 
 bool ScriptEvaluators::evaluate(lua::LuaVm& vm, std::string_view name, std::span<const Param> params, double& out,
                                 std::vector<std::string>& errors) {
-    std::vector<lua::AiEventArg> args;
+    // Serial sim-thread callers only: reuse the argument vector across calls.
+    thread_local std::vector<lua::AiEventArg> args;
+    args.clear();
     for (const Param& p : params)
         if (ai_iequal(p.name, "Parameter_Script_String")) {
             lua::AiEventArg a;
@@ -57,8 +65,10 @@ bool ScriptEvaluators::evaluate(lua::LuaVm& vm, std::string_view name, std::span
     double v = 0.0;
     const bool ok = lua::call_global_number(vm, "Evaluate", args, v, &err);
     if (!err.empty()) errors.push_back("evaluator " + std::string(name) + ": " + err);
-    std::string err2;
-    lua::call_global_function(vm, "Evaluator_Clean_Up", {}, &err2);
+    if (vm.has_function("Evaluator_Clean_Up")) {
+        std::string err2;
+        lua::call_global_function(vm, "Evaluator_Clean_Up", {}, &err2);
+    }
     lua::clear_script_logs(vm);
     if (ok) out = v;
     return ok;
@@ -109,7 +119,7 @@ class PlanScriptRuntime::ReadCache final : public FileProvider {
 public:
     const FileProvider* wrap(const FileProvider* base) {
         if (!base) return nullptr;
-        std::lock_guard lock(mutex_);
+        std::unique_lock lock(mutex_);
         if (!base_) base_ = base;
         return base_ == base ? this : base;
     }
@@ -117,7 +127,7 @@ public:
         std::shared_ptr<const std::vector<uint8_t>> hit;
         bool known = false;
         {
-            std::lock_guard lock(mutex_);
+            std::shared_lock lock(mutex_);
             if (auto it = files_.find(path); it != files_.end()) {
                 known = true;
                 hit = it->second;
@@ -126,7 +136,7 @@ public:
         if (!known) {
             std::vector<uint8_t> bytes;
             if (base_->read(path, bytes)) hit = std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
-            std::lock_guard lock(mutex_);
+            std::unique_lock lock(mutex_);
             files_.try_emplace(std::string(path), hit);  // a racing job read the same bytes
         }
         if (!hit) {
@@ -140,9 +150,17 @@ public:
     std::string origin(std::string_view path) const override { return base_->origin(path); }
 
 private:
-    mutable std::mutex mutex_;
+    struct PathHash {
+        using is_transparent = void;
+        size_t operator()(std::string_view s) const noexcept { return std::hash<std::string_view>{}(s); }
+    };
+    struct PathEqual {
+        using is_transparent = void;
+        bool operator()(std::string_view a, std::string_view b) const noexcept { return a == b; }
+    };
+    mutable std::shared_mutex mutex_;
     const FileProvider* base_ = nullptr;
-    mutable std::map<std::string, std::shared_ptr<const std::vector<uint8_t>>, std::less<>> files_;  // null = not found
+    mutable std::unordered_map<std::string, std::shared_ptr<const std::vector<uint8_t>>, PathHash, PathEqual> files_;  // null = not found
 };
 
 PlanScriptRuntime::PlanScriptRuntime(VmSetup setup) : setup_(std::move(setup)), read_cache_(std::make_shared<ReadCache>()) {}
@@ -362,7 +380,61 @@ std::unique_ptr<lua::LuaVm> PlanScriptRuntime::acquire(uint32_t plan, std::strin
         }
         return vm;
     }
+    if (!e.staged.empty()) {
+        std::unique_ptr<lua::LuaVm> vm = std::move(e.staged.back());
+        e.staged.pop_back();
+        ++created_;
+        return vm;
+    }
     return fresh(plan, err);
+}
+
+void PlanScriptRuntime::prepare_fresh(std::span<const uint32_t> plans, const ParallelFor& pf) {
+    if (!pf || plans.size() < 2) return;
+    std::vector<uint32_t> need;
+    need.reserve(plans.size());
+    std::unordered_map<uint32_t, size_t> avail;
+    for (const uint32_t plan : plans) {
+        if (plan >= entries_.size()) continue;
+        const Entry& en = entries_[plan];
+        const auto it = avail.try_emplace(plan, en.free.size() + en.staged.size()).first;
+        if (it->second > 0) {
+            --it->second;
+            continue;
+        }
+        need.push_back(plan);
+    }
+    if (need.size() < 2) return;
+    lua::LuaHost base_host = setup_.host ? setup_.host() : lua::LuaHost{};
+    base_host.files = read_cache_->wrap(base_host.files);
+    std::vector<std::unique_ptr<lua::LuaVm>> built(need.size());
+    pf(static_cast<uint32_t>(need.size()), 1, [this, &need, &built, base_host](uint32_t b, uint32_t e) {
+        for (uint32_t i = b; i < e; ++i) {
+            const Entry& en = entries_[need[i]];
+            lua::LuaVmOptions opt;
+            opt.script_name = en.name;
+            auto vm = std::make_unique<lua::LuaVm>(base_host, opt);
+            vm->set_bindings_blocked(true);
+            if (setup_.prepare) setup_.prepare(*vm);
+            std::string ce;
+            if (!vm->run(en.source, en.file, &ce) || vm->blocked_calls() != 0) continue;
+            if (!vm->call("Base_Definitions", &ce) || vm->blocked_calls() != 0) continue;
+            built[i] = std::move(vm);
+        }
+    });
+    // limit: guard (cap cached pristine staged VMs per plan across commits)
+    constexpr size_t kMaxStagedPerPlan = 4;
+    for (size_t i = 0; i < need.size(); ++i) {
+        if (!built[i]) continue;
+        built[i]->claim_ownership();
+        built[i]->set_bindings_blocked(false);
+        if (entries_[need[i]].staged.size() < kMaxStagedPerPlan)
+            entries_[need[i]].staged.push_back(std::move(built[i]));
+    }
+}
+
+void PlanScriptRuntime::clear_staged() {
+    for (Entry& e : entries_) e.staged.clear();
 }
 
 std::unique_ptr<lua::LuaVm> PlanScriptRuntime::fresh(uint32_t plan, std::string* err) {
@@ -390,6 +462,7 @@ std::unique_ptr<lua::LuaVm> PlanScriptRuntime::blank_vm(const std::string& name)
 
 void PlanScriptRuntime::take_vms(std::vector<std::unique_ptr<lua::LuaVm>>& out) {
     for (Entry& e : entries_) {
+        e.staged.clear();
         for (std::unique_ptr<lua::LuaVm>& vm : e.free) out.push_back(std::move(vm));
         e.free.clear();
         e.pristine = nullptr;
@@ -399,6 +472,7 @@ void PlanScriptRuntime::take_vms(std::vector<std::unique_ptr<lua::LuaVm>>& out) 
 
 void PlanScriptRuntime::restore_pools(std::vector<std::vector<std::unique_ptr<lua::LuaVm>>> pools, size_t created,
                                       std::vector<std::unique_ptr<lua::LuaVm>> pristine_from) {
+    clear_staged();
     for (size_t i = 0; i < entries_.size(); ++i) {
         Entry& e = entries_[i];
         std::vector<std::unique_ptr<lua::LuaVm>> next = i < pools.size() ? std::move(pools[i]) : decltype(e.free){};

@@ -580,6 +580,8 @@ bool GalacticSim::read(ByteReader& r) {
     records_.paid_costs = std::move(paid);
     records_.particles = std::move(particles);
     records_.pathfinders = std::move(leads);
+    records_.unit_fleet_hint.clear();
+    records_.unit_planet_hint.clear();
     records_.stealthed = std::move(stealthed);
     records_.ground_shy = std::move(ground_shy);
     victory_.claims = std::move(claims);
@@ -590,6 +592,8 @@ bool GalacticSim::read(ByteReader& r) {
     records_.structure_slots = std::move(slots);
     neutralize_offer_.clear();
     events_ = std::move(events);
+    ++reveal_.meta_gen;
+    ++reveal_.force_gen;
     // Rebuilt caches: store slot -> fleet / planet (creation order, so a reused slot maps to the newest fleet as
     // create_fleet left it), the per-tick owner derivation scratch, the spawn payload latch.
     live_fleets_.clear();
@@ -611,6 +615,7 @@ bool GalacticSim::read(ByteReader& r) {
     }
     derived_.assign(planets_.size(), Derived{});
     last_spawn_ = {};
+    ++reveal_.meta_gen;
     return true;
 }
 

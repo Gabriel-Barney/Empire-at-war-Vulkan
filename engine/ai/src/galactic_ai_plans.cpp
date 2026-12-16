@@ -1,12 +1,14 @@
 #include "galactic_ai_impl.hpp"
 
 #include "alamo/core/frames.hpp"
+#include "alamo/core/profile.hpp"
 
 namespace alamo::ai {
 
 // ================================================================ plans
 
 int32_t GalacticAiWorld::Impl::instantiate(PlayerAi& p, Goal& g) {
+    ALAMO_PROFILE_SCOPE("ai.goals.instantiate");
     const auto ppit = pps.find(g.pp_handle);
     if (g.plan == kAiNone || ppit == pps.end()) return -1;
     std::string err;

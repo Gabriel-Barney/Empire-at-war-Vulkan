@@ -16,7 +16,10 @@ void GalacticSim::set_corruption(PlanetIndex planet, int8_t type, int32_t corrup
     planets_[planet].corruption = type;
     planets_[planet].corrupting_player = type == kCorruptionNone ? kNoPlayer : corrupting_player;
     rebuild_corruption_pairs(planet);
-    if (old != type) corruption_unlocks(planet, old, old_player);
+    if (old != type) {
+        ++reveal_.meta_gen;
+        corruption_unlocks(planet, old, old_player);
+    }
     if (old != type) {
         GalacticEvent ev;
         ev.kind = GalacticEventKind::CorruptionChanged;
@@ -95,13 +98,22 @@ void GalacticSim::autoresolve_exclusion_won(PlanetIndex planet, bool land) {
     if (it != story_.autoresolve_exclusions.end()) story_.autoresolve_exclusions.erase(it);
 }
 void GalacticSim::set_black_market_influence(PlanetIndex planet, bool on) {
-    if (valid_planet(planet)) planets_[planet].black_market_influences = on;
+    if (valid_planet(planet)) {
+        planets_[planet].black_market_influences = on;
+        ++reveal_.meta_gen;
+    }
 }
 void GalacticSim::set_destroyed(PlanetIndex planet, bool destroyed) {
-    if (valid_planet(planet)) planets_[planet].destroyed = destroyed;
+    if (valid_planet(planet)) {
+        planets_[planet].destroyed = destroyed;
+        ++reveal_.meta_gen;
+    }
 }
 void GalacticSim::set_credit_halt(PlanetIndex planet, int32_t until_frame) {
-    if (valid_planet(planet)) planets_[planet].halt_until = std::max(planets_[planet].halt_until, until_frame);
+    if (valid_planet(planet)) {
+        planets_[planet].halt_until = std::max(planets_[planet].halt_until, until_frame);
+        ++reveal_.meta_gen;
+    }
 }
 void GalacticSim::set_siphon(PlanetIndex planet, int32_t player, float fraction, int32_t until_frame) {
     if (!valid_planet(planet)) return;
@@ -110,6 +122,7 @@ void GalacticSim::set_siphon(PlanetIndex planet, int32_t player, float fraction,
     p.siphon_player = player;
     p.siphon_fraction = fraction;
     p.siphon_until = until_frame;
+    ++reveal_.meta_gen;
 }
 void GalacticSim::set_income_limits(PlanetIndex planet, bool has_min, float min_value, bool has_max, float max_value) {
     if (!valid_planet(planet)) return;
@@ -118,6 +131,7 @@ void GalacticSim::set_income_limits(PlanetIndex planet, bool has_min, float min_
     p.min_income = min_value;
     p.max_income_set = has_max;
     p.max_income = max_value;
+    ++reveal_.meta_gen;
 }
 void GalacticSim::add_income_entry(PlanetIndex planet, float value, int32_t expiry) {
     if (!valid_planet(planet)) return;
@@ -126,9 +140,13 @@ void GalacticSim::add_income_entry(PlanetIndex planet, float value, int32_t expi
     e.value = value;
     e.expiry = expiry;
     planets_[planet].income.push_back(e);
+    ++reveal_.meta_gen;
 }
 void GalacticSim::set_hidden(PlanetIndex planet, bool hidden) {
-    if (valid_planet(planet)) planets_[planet].hidden = hidden;
+    if (valid_planet(planet)) {
+        planets_[planet].hidden = hidden;
+        ++reveal_.meta_gen;
+    }
 }
 void GalacticSim::set_tech_level(int32_t player, int32_t level, bool sweep) {
     if (!valid_player(player)) return;
@@ -136,6 +154,7 @@ void GalacticSim::set_tech_level(int32_t player, int32_t level, bool sweep) {
     const int32_t old = ps.tech_level;
     ps.tech_level = std::min(level < 1 ? 0 : level, ps.max_tech_level);
     if (old != ps.tech_level) {
+        ++reveal_.meta_gen;
         GalacticEvent ev;
         ev.kind = GalacticEventKind::TechLevelChanged;
         ev.player = player;
@@ -271,6 +290,7 @@ bool GalacticSim::replace_starbase(PlanetIndex planet, uint32_t type) {
     store_->destroy(p.starbase);
     p.starbase = spawn(owner, planet, type, p.object);
     p.starbase_level = rules_->types[type].base_level;
+    ++reveal_.meta_gen;
     GalacticEvent ev;
     ev.kind = GalacticEventKind::StarbaseLevelChanged;
     ev.player = owner;
@@ -299,6 +319,7 @@ void GalacticSim::sync_starbases() {
         const bool had_level = p.starbase_level != 0;
         p.starbase = {};
         p.starbase_level = 0;
+        ++reveal_.meta_gen;
         if (had_level) {
             GalacticEvent ev;
             ev.kind = GalacticEventKind::StarbaseLevelChanged;
@@ -314,10 +335,13 @@ void GalacticSim::sync_starbases() {
 void GalacticSim::clear_queue(PlanetIndex planet, uint32_t queue) {
     if (!valid_planet(planet) || queue > 1) return;
     auto& qv = planets_[planet].queue[queue];
+    if (qv.empty()) return;
     while (!qv.empty()) {
         emit_cancel(planet, queue, qv.back(), false, false);  // battle-end wipe: silent
         qv.pop_back();
     }
+    ++reveal_.meta_gen;
+    invalidate_query_memo();
 }
 
 // ---- S4 event stream ------------------------------------------------------------------------------------------

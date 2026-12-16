@@ -116,6 +116,12 @@ struct GalacticAiConfig {
     // GameConstants AIUsesFogOfWarGalactic (GC +0x2EC, shipped False). On: the S2 perception's remembered values follow
     // each AI's GRC 2 presence visibility (snapshot_from_sim). The A2 token resolver stays live either way [port].
     bool ai_uses_fog_galactic = false;
+    // Deterministic free-store pacing (0 = vanilla timing: every AI fires together, all free units in one tick).
+    // Non-zero values spread initial LastService / LastUnitService phases across AI players by N frames per ordinal
+    // (modulo the script's rate) and drain each On_Unit_Service sweep across consecutive execution ticks in chunks
+    // of at most M units.
+    uint32_t free_store_stagger_frames = 0;
+    uint32_t free_store_unit_batch = 0;
     // (A2 galactic: terrain, population cap and AI_Uses_Galactic_Pop_Cap come from GalacticSim / GalacticRules.)
 };
 

@@ -42,6 +42,7 @@
 // Evaluation is pure ('#' included) and re-entrant: one EquationSet may be evaluated from many
 // threads at once with per-call EvalContexts.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -69,6 +70,38 @@ inline constexpr TokenId kNoToken = 0xFFFFFFFFu;
 // Interned token names, ASCII case-insensitive. Ids 0..registry_size()-1 are the perception token
 // names the original registers (0x5b43d0, docs/re/xml_tags.md), in a fixed order, so they are
 // constants (registry_token()); names outside the registry get ids after them.
+// Transparent ASCII case-insensitive hash / equality for std::unordered_map<std::string, ...> (zero alloc on find).
+struct AsciiIHash {
+    using is_transparent = void;
+    size_t operator()(std::string_view s) const noexcept {
+        uint64_t h = 1469598103934665603ull;
+        for (const char c : s) {
+            const uint8_t u = (c >= 'a' && c <= 'z') ? static_cast<uint8_t>(c - 'a' + 'A') : static_cast<uint8_t>(c);
+            h = (h ^ u) * 1099511628211ull;
+        }
+        return static_cast<size_t>(h ^ (h >> 32));
+    }
+};
+struct AsciiIEqual {
+    using is_transparent = void;
+    bool operator()(std::string_view a, std::string_view b) const noexcept {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            const char ca = (a[i] >= 'a' && a[i] <= 'z') ? static_cast<char>(a[i] - 'a' + 'A') : a[i];
+            const char cb = (b[i] >= 'a' && b[i] <= 'z') ? static_cast<char>(b[i] - 'a' + 'A') : b[i];
+            if (ca != cb) return false;
+        }
+        return true;
+    }
+};
+
+// FNV-1a 32-bit hash of an upper-case token path key (for O(1) switch dispatch in resolvers).
+inline constexpr uint32_t token_key_hash(std::string_view s) noexcept {
+    uint32_t h = 2166136261u;
+    for (const char c : s) h = (h ^ static_cast<uint8_t>(c)) * 16777619u;
+    return h;
+}
+
 class TokenTable {
 public:
     TokenTable();
@@ -81,7 +114,7 @@ public:
 
 private:
     std::vector<std::string> names_;
-    std::unordered_map<std::string, TokenId> index_;  // upper-cased name -> id (lookup only)
+    std::unordered_map<std::string, TokenId, AsciiIHash, AsciiIEqual> index_;  // case-insensitive name -> id
 };
 
 // Registry id of a registered token name (case-insensitive), kNoToken if it is not registered.
@@ -115,9 +148,9 @@ enum class Op : uint8_t {
 // node's terms. Shared by copies of the expression.
 struct TokenSumCache {
     std::mutex mu;
-    const void* owner = nullptr;  // what `counts` was built for (the resolver's choice); null = not built
+    std::atomic<const void*> owner{nullptr};  // what `counts` was built for (the resolver's choice); null = not built
     size_t owner_size = 0;
-    std::vector<uint32_t> counts;
+    std::unique_ptr<std::atomic<uint32_t>[]> counts;
 };
 
 // Flat expression tree; nodes_[root()] is the top. Children always precede their parent.
@@ -128,11 +161,13 @@ struct ExprNode {
     double number = 0.0;      // Number
     uint32_t path_begin = 0, path_len = 0;    // Token: into Expression::path
     uint32_t param_begin = 0, param_count = 0;  // Token/Function/Script: into Expression::params
+    uint32_t param_uid = 0;   // immutable AST parameter span id (0 = dynamic / none)
     uint32_t ref = 0;         // Function: equation index after link (kUnresolved before / if missing)
     std::string name;         // Function: equation name; Script: script name
     // Token, sp4a (S7) [port]: the path as one upper-case dotted key ("ENEMYFORCE.SPACETOTALUNNORMALIZED"), built once by the
     // parser and handed to the resolver as TokenRef::key. Empty for a node not made by the parser.
     std::string path_key;
+    uint32_t path_key_hash = 0;  // token_key_hash(path_key), built once by the parser
     // TokenSum [port, same values]: the left-deep run "a + T1 + T2 + ... + Tn" (n >= 2, every T a Token node of one root
     // and path) folded at load (fold_token_sums): a is evaluated, then the terms are added left to right, as the Add
     // nodes did. The terms are Expression::sums[sum_begin, sum_begin + sum_count); the Add and Token nodes stay in
@@ -207,6 +242,7 @@ bool precedence_sensitive(std::string_view text);
 
 struct Equation {
     std::string name;    // element name as written
+    uint32_t name_crc = 0;  // precomputed crc32(name) for Evaluator::reseed
     std::string file;    // source file
     uint32_t line = 0;
     std::string text;    // expression text (trimmed)
@@ -245,8 +281,8 @@ public:
 
 private:
     std::vector<Equation> eq_;
-    std::unordered_map<std::string, uint32_t> index_;  // upper-cased name -> first definition
-    std::unordered_set<std::string> declared_;         // every upper-cased name added (the Function_ tokens)
+    std::unordered_map<std::string, uint32_t, AsciiIHash, AsciiIEqual> index_;  // case-insensitive name -> first definition
+    std::unordered_set<std::string, AsciiIHash, AsciiIEqual> declared_;         // every name added (the Function_ tokens)
     TokenTable tokens_;
     std::shared_ptr<const EnumLiteralTable> literals_;
 };
@@ -283,7 +319,11 @@ struct TokenRef {
     // sp4a (S7): ExprNode::path_key when the parser built one (the path's names upper-cased, joined by '.'); empty = the
     // resolver builds it from `path` if it needs it.
     std::string_view key;
+    uint32_t key_hash = 0;  // token_key_hash(key) when non-empty
+    uint32_t param_uid = 0;  // ExprNode::param_uid for immutable AST parameter spans (0 = dynamic / none)
 };
+
+struct EvalResult;
 
 // Resolves token leaves (the exe's *PerceptualEvaluatorClass family). Must be thread-safe for
 // concurrent const calls.
@@ -334,6 +374,9 @@ public:
         }
         return true;
     }
+    // Evaluates equation `equation` of `set` in `ctx`. Default: ai::evaluate(set, equation, ctx, *this).
+    // A resolver may wrap this with its own function/top-level memo (GalacticSimTokenResolver for EvaluatePerception).
+    virtual EvalResult evaluate_equation(const EquationSet& set, uint32_t equation, const EvalContext& ctx) const;
 };
 
 enum class EvalError : uint8_t { None, Token, Function, Script, Recursion, Random, Empty, DivideByZero, Clamp };  // last two: A2 galactic

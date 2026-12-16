@@ -456,6 +456,7 @@ private:
                 if (!n.path_key.empty()) n.path_key += '.';
                 n.path_key += ascii_upper(tokens_.name(out_.path[n.path_begin + i]));
             }
+            n.path_key_hash = token_key_hash(n.path_key);
         } else if (ascii_istarts_with(head, "Function_") || ascii_istarts_with(head, "Script_")) {
             const bool fn = ascii_istarts_with(head, "Function_");
             n.op = fn ? Op::Function : Op::Script;
@@ -481,6 +482,12 @@ private:
                 }
             }
             n.param_count = static_cast<uint32_t>(out_.params.size()) - n.param_begin;
+            if (n.param_count > 0) {
+                static std::atomic<uint32_t> s_next_param_uid{1};
+                uint32_t uid = s_next_param_uid.fetch_add(1, std::memory_order_relaxed);
+                if (uid == 0) uid = s_next_param_uid.fetch_add(1, std::memory_order_relaxed);
+                n.param_uid = uid;
+            }
         }
         out = push(std::move(n));
         return true;
@@ -560,9 +567,8 @@ struct Evaluator {
     uint32_t rnd = 0;  // A2 tactical: the '#' LCG state (AI_GALACTIC_3 §7.3)
 
     // A2 tactical: 0x5f11a0, before every equation evaluation (32-bit wrap).
-    void reseed(std::string_view name) {
+    void reseed_crc(uint32_t name_crc) noexcept {
         const uint32_t self = static_cast<uint32_t>(ctx.self < 0 ? 0 : ctx.self);
-        const uint32_t name_crc = name.empty() ? 0u : crc32(name.data(), name.size());
         rnd = ctx.game_seed + (self * 131u + 0x123456FBu) + name_crc + ctx.target_name_crc;
     }
     // A2 tactical: 0x5f1150 - single precision, lo = min(a, b), hi = max(a, b).
@@ -600,6 +606,8 @@ struct Evaluator {
                 t.params = std::span<const Param>(x.params).subspan(n.param_begin, n.param_count);
                 t.tokens = &set.tokens();
                 t.key = n.path_key;
+                t.key_hash = n.path_key_hash;
+                t.param_uid = n.param_uid;
                 if (!resolver.resolve(ctx, t, out)) return fail(EvalError::Token, x, i);
                 return true;
             }
@@ -608,7 +616,7 @@ struct Evaluator {
                 if (depth + 1 >= kMaxDepth) return fail(EvalError::Recursion, x, i);
                 const Equation& e = set.equation(n.ref);
                 if (!e.parsed || e.expr.empty()) return fail(EvalError::Function, x, i);
-                reseed(e.name);  // A2 tactical: the inner Evaluate reseeds the shared '#' state [M]
+                reseed_crc(e.name_crc);  // A2 tactical: the inner Evaluate reseeds the shared '#' state [M]
                 struct Call {
                     Evaluator* ev;
                     const Expression* x;
@@ -697,17 +705,16 @@ TokenTable::TokenTable() {
 }
 
 TokenId TokenTable::intern(std::string_view name) {
-    std::string key = ascii_upper(name);
-    const auto it = index_.find(key);
+    const auto it = index_.find(name);
     if (it != index_.end()) return it->second;
     const auto id = static_cast<TokenId>(names_.size());
     names_.emplace_back(name);
-    index_.emplace(std::move(key), id);
+    index_.emplace(ascii_upper(name), id);
     return id;
 }
 
 TokenId TokenTable::find(std::string_view name) const {
-    const auto it = index_.find(ascii_upper(name));
+    const auto it = index_.find(name);
     return it == index_.end() ? kNoToken : it->second;
 }
 
@@ -770,7 +777,13 @@ TokenRef TokenResolver::TokenRun::term(size_t i) const {
     r.params = std::span<const Param>(x->params).subspan(t.param_begin, t.param_count);
     r.tokens = tokens;
     r.key = t.path_key;
+    r.key_hash = t.path_key_hash;
+    r.param_uid = t.param_uid;
     return r;
+}
+
+EvalResult TokenResolver::evaluate_equation(const EquationSet& set, uint32_t equation, const EvalContext& ctx) const {
+    return evaluate(set, equation, ctx, *this);
 }
 
 void fold_token_sums(Expression& x) {
@@ -820,6 +833,7 @@ bool precedence_sensitive(std::string_view text) {
 uint32_t EquationSet::add(std::string_view name, std::string_view text, LoadReport* report) {
     Equation e;
     e.name = std::string(name);
+    e.name_crc = name.empty() ? 0u : crc32(name.data(), name.size());
     e.text = std::string(ascii_trim(text));
     std::string key = ascii_upper(name);
     declared_.insert(key);  // a Function_ token even when the equation fails to build or is a duplicate
@@ -886,10 +900,10 @@ void EquationSet::link(LoadReport* report) {
         Equation& e = eq_[i];
         if (!e.parsed) continue;
         for (const ExprNode& n : e.expr.nodes) {
-            if (n.op != Op::Function || declared_.count(ascii_upper(n.name))) continue;
+            if (n.op != Op::Function || declared_.contains(n.name)) continue;
             e.parsed = false;
             e.error = {0, "Invalid perceptual token (Function_" + n.name + ") while trying to parse an equation!"};
-            const auto it = index_.find(ascii_upper(e.name));
+            const auto it = index_.find(e.name);
             if (it != index_.end() && it->second == i) index_.erase(it);
             if (report) {
                 ++report->parse_errors;
@@ -913,7 +927,7 @@ void EquationSet::link(LoadReport* report) {
 }
 
 uint32_t EquationSet::find(std::string_view name) const {
-    const auto it = index_.find(ascii_upper(name));
+    const auto it = index_.find(name);
     return it == index_.end() ? kUnresolved : it->second;
 }
 
@@ -957,7 +971,7 @@ EvalResult evaluate(const EquationSet& set, const Expression& expr, const EvalCo
         return r;
     }
     Evaluator ev{set, ctx, resolver};
-    ev.reseed({});  // A2 tactical: an anonymous expression (no equation name: CRC part 0)
+    ev.reseed_crc(0u);  // A2 tactical: an anonymous expression (no equation name: CRC part 0)
     r.ok = ev.eval(expr, expr.root, 0, r.value);
     r.error = ev.error;
     r.fail_expr = ev.fail_expr;
@@ -978,7 +992,7 @@ EvalResult evaluate(const EquationSet& set, uint32_t equation, const EvalContext
         return r;
     }
     Evaluator ev{set, ctx, resolver};
-    ev.reseed(e.name);  // A2 tactical: 0x5f11a0 before the evaluation (AI_GALACTIC_3 §7.3)
+    ev.reseed_crc(e.name_crc);  // A2 tactical: 0x5f11a0 before the evaluation (AI_GALACTIC_3 §7.3)
     r.ok = ev.eval(e.expr, e.expr.root, 0, r.value);
     r.error = ev.error;
     r.fail_expr = ev.fail_expr;

@@ -86,7 +86,11 @@ bool GalacticSim::place_company(int32_t player, PlanetIndex planet, uint32_t typ
     const bool stealthed = special().type(type).galactic_stealth;
     const bool force_orbit = orbit_member && (stealthed || !hostile_visible_in_orbit(planet, player));  // [M]
     if (accessible && room && !force_orbit) {
-        p.surface.push_back(spawn(player, planet, type, {}));
+        const ObjectHandle h = spawn(player, planet, type, {});
+        p.surface.push_back(h);
+        if (records_.unit_planet_hint.size() <= h.slot())
+            records_.unit_planet_hint.resize(static_cast<size_t>(h.slot()) + 1, kInvalidPlanet);
+        records_.unit_planet_hint[h.slot()] = planet;
         return true;
     }
     const ObjectHandle h = spawn(player, planet, type, {});  // the transport first, then its fleet
@@ -111,6 +115,22 @@ int32_t GalacticSim::company_orbit_slot(PlanetIndex planet, ObjectHandle transpo
 // ---- SG 1.3: buildability --------------------------------------------------------------------------------------------------
 
 int32_t GalacticSim::queued_count(int32_t player, uint32_t type) const {
+    if (query_memo_) {
+        QueryMemo& m = *query_memo_;
+        auto pl = std::find_if(m.queued_counts.begin(), m.queued_counts.end(),
+                               [player](const auto& e) { return e.first == player; });
+        if (pl == m.queued_counts.end()) {
+            m.queued_counts.emplace_back(player, std::unordered_map<uint32_t, int32_t>{});
+            auto& counts = m.queued_counts.back().second;
+            for (const PlanetState& p : planets_)
+                for (const auto& q : p.queue)
+                    for (const BuildEntry& e : q)
+                        if (e.player == player) ++counts[e.type];
+            pl = m.queued_counts.end() - 1;
+        }
+        const auto it = pl->second.find(type);
+        return it == pl->second.end() ? 0 : it->second;
+    }
     int32_t n = 0;
     for (const PlanetState& p : planets_)
         for (const auto& q : p.queue)
@@ -143,6 +163,37 @@ int32_t GalacticSim::built_count(int32_t player, uint32_t type) const {
 
 int32_t GalacticSim::live_count(int32_t player, uint32_t type) const {
     if (!valid_player(player)) return 0;
+    if (query_memo_) {
+        QueryMemo& m = *query_memo_;
+        auto pl = std::find_if(m.live_counts.begin(), m.live_counts.end(),
+                               [player](const auto& e) { return e.first == player; });
+        if (pl == m.live_counts.end()) {
+            m.live_counts.emplace_back(player, std::unordered_map<uint32_t, int32_t>{});
+            auto& counts = m.live_counts.back().second;
+            for (ObjectHandle h : store_->all_objects()) {
+                if (!store_->alive(h) || store_->owner(h) != player) continue;
+                const uint32_t t = static_cast<uint32_t>(store_->type(h));
+                ++counts[t];
+                if (t < rules_->types.size() && !rules_->types[t].company_units.empty()) {
+                    const auto members = company_members(h);
+                    for (size_t i = 0; i < members.size(); ++i) {
+                        const uint32_t mem = members[i];
+                        if (mem == t) continue;
+                        bool seen = false;
+                        for (size_t j = 0; j < i; ++j)
+                            if (members[j] == mem) {
+                                seen = true;
+                                break;
+                            }
+                        if (!seen) ++counts[mem];
+                    }
+                }
+            }
+            pl = m.live_counts.end() - 1;
+        }
+        const auto it = pl->second.find(type);
+        return it == pl->second.end() ? 0 : it->second;
+    }
     int32_t n = 0;
     for (ObjectHandle h : store_->all_objects()) {
         if (!store_->alive(h) || store_->owner(h) != player) continue;
@@ -158,7 +209,10 @@ int32_t GalacticSim::max_tech_level(int32_t player) const {
 }
 
 void GalacticSim::set_max_tech_level(int32_t player, int32_t level) {
-    if (valid_player(player)) players_[static_cast<size_t>(player)].max_tech_level = level;
+    if (valid_player(player) && players_[static_cast<size_t>(player)].max_tech_level != level) {
+        players_[static_cast<size_t>(player)].max_tech_level = level;
+        ++reveal_.meta_gen;
+    }
 }
 
 BuildCheck GalacticSim::build_check(int32_t player, PlanetIndex planet, uint32_t type, bool check_credits, bool cost_last) const {
@@ -207,11 +261,43 @@ BuildCheck GalacticSim::build_check(int32_t player, PlanetIndex planet, uint32_t
     if (space_ok && p.starbase_owner != kNoPlayer && p.starbase_owner != player) return fail(13);
     // 14. Required_Special_Structures OR chains, on this planet (any chain member present; unresolvable passes).
     // the planet's live structure types, read once (Thrawn's Revenge: OR chains of dozens of yards per type)
+    const std::vector<uint32_t>* cached_here = nullptr;
+    uint64_t cached_bloom = 0;
+    if (query_memo_ && ((t.data_rules || !t.required_special_groups.empty()) ? !t.required_special_groups.empty()
+                                                                             : !t.required_special_structures.empty())) {
+        QueryMemo& m = *query_memo_;
+        if (m.planet_structures_ready.size() != planets_.size()) {
+            m.planet_structures_ready.assign(planets_.size(), 0);
+            m.planet_structures.assign(planets_.size(), {});
+            m.planet_structure_bloom.assign(planets_.size(), 0);
+        }
+        if (!m.planet_structures_ready[planet]) {
+            auto& dst = m.planet_structures[planet];
+            dst.clear();
+            uint64_t bloom = 0;
+            for (ObjectHandle s : p.structures) {
+                if (!store_->alive(s)) continue;
+                const auto st = static_cast<uint32_t>(store_->type(s));
+                bloom |= uint64_t{1} << (st & 63u);
+                dst.push_back(st);
+            }
+            std::sort(dst.begin(), dst.end());
+            dst.erase(std::unique(dst.begin(), dst.end()), dst.end());
+            m.planet_structure_bloom[planet] = bloom;
+            m.planet_structures_ready[planet] = 1;
+        }
+        cached_here = &m.planet_structures[planet];
+        cached_bloom = m.planet_structure_bloom[planet];
+    }
     std::array<uint32_t, 32> here{};
     size_t n_here = 0;
     bool here_ready = false, here_all = true;
     const auto present = [&](uint32_t req) {
         if (req == kNoIndex) return true;
+        if (cached_here) {
+            if ((cached_bloom & (uint64_t{1} << (req & 63u))) == 0) return false;
+            return std::binary_search(cached_here->begin(), cached_here->end(), req);
+        }
         if (!here_ready) {
             here_ready = true;
             for (ObjectHandle s : p.structures)

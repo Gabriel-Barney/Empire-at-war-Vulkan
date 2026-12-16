@@ -252,7 +252,8 @@ void GalacticAiWorld::Impl::claim_units(int32_t player) {
         const uint32_t type = store.type(u);
         // Signals 3 / 4 of the producing planet (0x53c4f0): the AI build task with the matching production
         // (planet, type, earliest queue id) claims the new object.
-        const PlanetIndex at = sim.planet_of(sim.container_of(u)) != kInvalidPlanet ? sim.planet_of(sim.container_of(u)) : planet_of_unit(u);
+        const PlanetIndex cp = sim.planet_of(sim.container_of(u));
+        const PlanetIndex at = cp != kInvalidPlanet ? cp : planet_of_unit(u);
         BuildTask* match = nullptr;
         for (auto& [bid, b] : builds)
             if (b.state == BuildState::Producing && b.player == player && b.type == type && b.producing_at == at &&

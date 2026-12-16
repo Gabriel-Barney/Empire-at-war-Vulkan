@@ -278,7 +278,7 @@ void TacticalAiWorld::Impl::service_plans(int32_t player) {
     std::vector<int32_t> ids;
     for (const auto& [id, pi] : plans)
         if (pi.player == player && !pi.ended) ids.push_back(id);
-    if (cfg.amortize_ai && ids.size() > 2) {
+    if (cfg.amortize_ai && ids.size() > 1) {
         if (PlayerAi* pa = player_ai(player)) {
             // The last snapshot is not drained yet: keep draining it. Replacing it would restart at the front, and the
             // plans at its back would never run.
