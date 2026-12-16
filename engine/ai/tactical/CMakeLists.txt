@@ -67,6 +67,9 @@ if(TARGET alamo_ai_lua)
                              "ALAMO_AI_TACTICAL_GOLDEN_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/tests/golden\"")
   add_test(NAME alamo_ai_tactical_world_tests COMMAND alamo_ai_tactical_world_tests)
   set_tests_properties(alamo_ai_tactical_world_tests PROPERTIES TIMEOUT 600 COST 34)
+  # ASan (#1834): 34 s plain, 293 s alone on 16 cores, 346 s on the 4-core nightly runner; over 600 s there when four
+  # ran at once.
+  alamo_asan_test_limits(alamo_ai_tactical_world_tests TIMEOUT 900 RUN_SERIAL)
 
   # the world's state records and their one field list each (src/tactical_ai_records.hpp, not installed):
   # round trip, CRC byte order pin, per-field coverage of the save and the CRC.

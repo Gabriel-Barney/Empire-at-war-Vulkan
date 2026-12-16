@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -157,7 +158,8 @@ struct SessionPresentation {
     }
 
     void end_battle() { battle = BattlePresentation{}; }
-    void end_session() { *this = SessionPresentation{}; }
+    // The fresh state is built on the heap: as a temporary it would put about 18 KB on the caller's stack (C6262).
+    void end_session() { *this = std::move(*std::make_unique<SessionPresentation>()); }
 };
 
 inline auto& active_encyclopedia(auto& session, bool in_battle) {

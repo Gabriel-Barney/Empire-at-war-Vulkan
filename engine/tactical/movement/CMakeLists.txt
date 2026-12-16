@@ -116,6 +116,9 @@ add_executable(alamo_tactical_movement_avoid_index_tests tests/test_space_avoid_
 target_link_libraries(alamo_tactical_movement_avoid_index_tests PRIVATE alamo_tactical_movement alamo_test_support)
 add_test(NAME alamo_tactical_movement_avoid_index_tests COMMAND alamo_tactical_movement_avoid_index_tests)
 set_tests_properties(alamo_tactical_movement_avoid_index_tests PROPERTIES TIMEOUT 120)
+# ASan (#1834): the every-triangle reference loop takes 2.4 s plain, 86 s alone on 16 cores, 109 s on the 4-core
+# nightly runner and over 120 s there four at a time.
+alamo_asan_test_limits(alamo_tactical_movement_avoid_index_tests TIMEOUT 360)
 # bkm1 (2026-11-12): the retail rules of backlog group bkm1 (formation class, lanes, 3-D brake lengths, secondary facing).
 add_executable(alamo_tactical_movement_bkm_tests tests/test_movement_bkm.cpp)
 target_link_libraries(alamo_tactical_movement_bkm_tests PRIVATE alamo_tactical_movement Threads::Threads alamo_test_support)

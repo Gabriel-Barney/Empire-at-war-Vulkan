@@ -10,6 +10,10 @@ of an incremental build are complete. A finding is keyed by warning code, source
 dropped), not by line, so unrelated edits do not churn the baseline; the price is that fixing one finding while adding
 another of the same code in the same function goes unnoticed. Logs of sources no longer in build.ninja are ignored, a
 log that does not parse fails, and no logs at all fails (the build did not run /analyze). Standard library only.
+
+C6262 (a function's frame passes 16 KB) is not reported in test sources (a path with a tests/ folder): a synthetic test
+builds whole sessions and battles as locals on the main thread's 1 MB stack, the warning followed every test that grew,
+and it kept the baseline from holding still (#1834). Engine and tool code still report it.
 """
 
 from __future__ import annotations
@@ -29,6 +33,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASELINE = os.path.join(ROOT, "tests", "analyze_baseline.txt")
 
 Key = tuple[str, str, str]  # (C<code>, repository-relative path, function)
+
+
+def _large_test_frame(code: str, rel: str) -> bool:
+    """A finding left out of the report (see the module docstring): C6262 in test sources."""
+    return code == "C6262" and "tests" in rel.split("/")[:-1]
 
 
 def _function(name: str) -> str:
@@ -86,6 +95,8 @@ def collect(build_dir: str, root: str = ROOT) -> tuple[collections.Counter, dict
                     continue  # toolchain and SDK headers
                 rel = os.path.relpath(full, root).replace("\\", "/")
                 code, line = "C" + d.findtext("DEFECTCODE", "?"), sfa.findtext("LINE", "?")
+                if _large_test_frame(code, rel):
+                    continue
                 func = _function(d.findtext("FUNCTION", ""))
                 ident = (code, rel, line, func, d.findtext("DESCRIPTION", ""))
                 if ident in seen:
@@ -189,6 +200,15 @@ class _Tests(unittest.TestCase):
                                                          ("C6262", "engine/x/h.hpp", "g"): 1}))
             self.assertEqual(logs, 3)
             self.assertIn("engine/x/a.cpp(20): C6011: desc", where[("C6011", "engine/x/a.cpp", "f::<lambda>::()")])
+
+    def test_large_frames_in_test_sources_are_not_reported(self):
+        with tempfile.TemporaryDirectory() as root:
+            tests = os.path.join(root, "engine", "x", "tests") + os.sep
+            src = os.path.join(root, "engine", "x", "src") + os.sep
+            bdir = self.build(root, {"t.cpp": [(tests, "t.cpp", 1, 6262, "big"), (tests, "t.cpp", 2, 6011, "f"),
+                                               (src, "s.cpp", 3, 6262, "big")]})
+            found, _, _ = collect(bdir, root)
+            self.assertEqual(set(found), {("C6011", "engine/x/tests/t.cpp", "f"), ("C6262", "engine/x/src/s.cpp", "big")})
 
     def test_stale_logs_of_sources_no_longer_built_are_ignored(self):
         with tempfile.TemporaryDirectory() as root:

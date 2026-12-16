@@ -181,6 +181,7 @@ static void test_constants_and_styles() {
     CHECK(lib2.load(bytes_of(lx)) && lib2.size() == 1);
     const render::LightningStyle* ls = lib2.find("LEECH_SHIELDS");
     CHECK(ls && ls->bolts == 4 && ls->width_min == 0.5f && ls->displace[0] == 0.3f && ls->color_start[2] == 235 && ls->update_all);
+    if (!ls) return;
     CHECK(ls->texture_repeat == 0.0f && ls->texture_scroll == 0.0f);  // #732: absent -> stretched, still
     // ledger: verifies LightningEffect.Texture_Repeat
     // ledger: verifies LightningEffect.Texture_Scroll
