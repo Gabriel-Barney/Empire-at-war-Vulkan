@@ -155,10 +155,11 @@ struct Options {
     // N1 / t09: --saves-dir DIR = where the Save / Load dialogs keep saves (default: %LOCALAPPDATA%\alamo\Saves; smoke
     // runs: <png-dir>\saves).
     std::string saves_dir;
-    // --frame-overlay (F11 toggles it in live play); --profile [--profile-out FILE] [--profile-budget MS]: the
-    // tick profiler + per-phase frame times for the whole run, printed at exit (frame_overlay.hpp).
+    // --frame-overlay (F11 toggles it, Shift+F11 starts/stops a live capture); --profile [--profile-out FILE]
+    // [--profile-trace FILE] [--profile-budget MS]: tick profiler + per-mode frame/GPU report and Perfetto trace (frame_overlay.hpp).
     bool frame_overlay = false, profile = false;
     std::string profile_out;
+    std::string profile_trace;
     double profile_budget = 1000.0 / 30.0;
     uint32_t crc_every = 0;  // --crc-every N: hash the sim every N ticks (0 = the mode's default; smoke: every tick)
     // BM2a: --benchmark realtime|fixed and the --bench-* flags (benchmark.hpp; app_benchmark.cpp). size_set: --width /
@@ -175,7 +176,7 @@ inline int usage() {
                  "                  [--workers N] [--priority above|normal] [--frames N] [--battle-max-frames N] [--cache-dir DIR] [--mailbox|--immediate]\n"
                  "                  [--frame-cap N|display] [--video-options FILE] [--saves-dir DIR] [--bench-scenes DIR]\n"
                  "                  [--movie NAME]... [--no-intro] [--attract] [--smoke skirmish|land|campaign|saveload --png-dir DIR] [MODPATH=..]\n"
-                 "                  [--frame-overlay] [--profile] [--profile-out FILE] [--profile-budget MS] [FALLBACKPATH=..]\n"
+                 "                  [--frame-overlay] [--profile] [--profile-out FILE] [--profile-trace FILE] [--profile-budget MS] [FALLBACKPATH=..]\n"
                  "       alamo_game --benchmark realtime|fixed --bench-save FILE [--bench-preset NAME] [--bench-ticks N]\n"
                  "                  [--bench-frames-per-tick K] [--bench-settle N] [--bench-max-unsettled N] [--bench-report FILE]\n"
                  "                  [--bench-crc-out FILE] [--bench-png-dir DIR --bench-png-every N] [--bench-no-verify]\n"
@@ -704,6 +705,13 @@ private:
     void bench_gpu_end(VkCommandBuffer cmd);                   // render_frame, before the submit: "frame" closes
     void bench_gpu_counted(bool counted);                      // bench_frame_end: whether this frame's slot counts
     void bench_scenario_end(BenchReport& r);  // bench_finish: GPU stats, fingerprint check, --bench-make output
+    // ---- live play profiling: mode tag, GPU timestamps outside benchmarks, Shift+F11 windowed capture (app_frame.cpp) ----
+    profile::Mode current_profile_mode() const;
+    rhi::GpuTimer* live_gpu_timer();
+    void live_gpu_begin(rhi::Frame& f, VkCommandBuffer cmd);
+    void live_gpu_end(VkCommandBuffer cmd);
+    void live_gpu_flush();
+    void toggle_profile_capture();
 
     bool init();
     void shutdown();

@@ -100,6 +100,13 @@ public:
     const GameData* data = nullptr;
 };
 
+// Presentation-only scene counters sampled by the frame-time profiler (frame_overlay.hpp).
+struct ProfileSceneStats {
+    uint32_t units = 0;           // tactical objects or galactic planets + fleets
+    uint32_t particles = 0;       // live particle count
+    uint32_t pending_assets = 0;  // models / terrain / water / particle textures still streaming
+};
+
 // ---- galactic map -------------------------------------------------------------------------------------------
 class GalacticView {
 public:
@@ -147,6 +154,7 @@ public:
     uint32_t fleet_planet_id(uint32_t fleet_id) const;
     float planet_radius(objects::TypeIndex t) const;
     bool settled() const;
+    ProfileSceneStats profile_stats() const;
     // Planet portraits ("planet_portrait:<type>" image pages: Planet Info IDC_PLANET_ICON, the battle load screen's
     // planet icon). Own GalacticModels so they also render while the galaxy is not drawn (battle load). Frame thread,
     // after Uploader::record_acquires and outside any render pass.
@@ -270,6 +278,7 @@ public:
     bool bone_world(const render::SnapshotObject& o, std::string_view name, assets::Mat3x4& out);
     float load_progress() const;
     bool settled(const render::DrawStats& ds) const;
+    ProfileSceneStats profile_stats() const;
 
     ui::TacticalCameraController& camera() { return camera_; }
     ui::CameraParams camera_params(uint32_t w, uint32_t h) const;

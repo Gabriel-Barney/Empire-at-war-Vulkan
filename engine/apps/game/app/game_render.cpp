@@ -473,6 +473,17 @@ uint32_t GalacticView::fleet_planet_id(uint32_t fleet_id) const {
 
 bool GalacticView::settled() const { return models_ && models_->all_finished(); }
 
+ProfileSceneStats GalacticView::profile_stats() const {
+    ProfileSceneStats s;
+    s.units = static_cast<uint32_t>(frame_.planets.size() + frame_.fleets.size());
+#ifdef ALAMO_PARTICLES_HAVE_SIM
+    if (pworld_) s.particles = pworld_->stats().live_particles;
+    if (prender_.initialized()) s.pending_assets += prender_.last_stats().textures_pending;
+#endif
+    if (!settled()) s.pending_assets += 1u;
+    return s;
+}
+
 // ------------------------------------------------------------------------------------------------ battle
 bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& session, uint32_t width, uint32_t height, std::string* err) {
     gpu_ = &gpu;
@@ -1241,6 +1252,25 @@ bool BattleView::settled(const render::DrawStats& ds) const {
 #endif
     return scene_->ready() && ws.terrain_pending == 0 && ws.water_pending == 0 && ws.decorations.pending == 0 && (!models_ || models_->all_finished()) &&
            fx && ds.pending_pipeline == 0 && ds.translation_pending == 0 && ds.post_pending == 0;
+}
+
+ProfileSceneStats BattleView::profile_stats() const {
+    ProfileSceneStats s;
+    s.units = static_cast<uint32_t>(composer_.frame.objects.size());
+    if (scene_) {
+        const auto& ws = scene_->world().stats();
+        s.pending_assets += ws.terrain_pending + ws.water_pending + ws.decorations.pending;
+        if (!scene_->ready()) s.pending_assets += 1u;
+    }
+    if (models_) {
+        const uint32_t done = models_->ready() + models_->failed();
+        if (models_->requested() > done) s.pending_assets += models_->requested() - done;
+    }
+#ifdef ALAMO_PARTICLES_HAVE_SIM
+    if (pworld_) s.particles = pworld_->stats().live_particles;
+    if (prender_.initialized()) s.pending_assets += prender_.last_stats().textures_pending;
+#endif
+    return s;
 }
 
 }  // namespace alamo::game

@@ -68,6 +68,9 @@ void App::queue_default_autofire(std::vector<commands::EventData>& cmds) {
     const sim::TacticalBattle* tb = battle();
     const int32_t me = local_player();
     if (!tm || !tb || me < 0 || static_cast<uint32_t>(me) >= tm->trees().player_count()) return;
+    const uint64_t stamp = tm->primary().stamp();
+    if (stamp == session_ui_.battle.autofire_stamp) return;
+    session_ui_.battle.autofire_stamp = stamp;
     tactical::QueryContext qc;
     const tactical::Aabb all{{-1e9f, -1e9f, -1e9f}, {1e9f, 1e9f, 1e9f}};
     std::vector<uint32_t> fresh;
@@ -110,6 +113,15 @@ objects::ObjectId App::space_weapon(int32_t& icon, float& readiness, int32_t* po
     const sim::TacticalBattle* tb = session_ ? session_->battle() : nullptr;
     const int32_t me = local_player();
     if (!tm || !tb || !bview_.space() || me < 0 || static_cast<uint32_t>(me) >= tm->trees().player_count()) return objects::kNoObjectId;
+    const uint64_t frame = tm->frame();
+    auto& cache = session_ui_.battle.space_weapon_cache;
+    if (cache.frame == frame && cache.player == me && cache.skip_stations == skip_stations) {
+        icon = cache.icon;
+        readiness = cache.readiness;
+        if (pointer) *pointer = cache.pointer;
+        if (station) *station = cache.station;
+        return cache.id;
+    }
     tactical::QueryContext qc;
     const tactical::Aabb all{{-1e9f, -1e9f, -1e9f}, {1e9f, 1e9f, 1e9f}};
     std::vector<uint32_t> ids;
@@ -144,6 +156,14 @@ objects::ObjectId App::space_weapon(int32_t& icon, float& readiness, int32_t* po
             if (station) *station = st;
         }
     }
+    cache.frame = frame;
+    cache.player = me;
+    cache.skip_stations = skip_stations;
+    cache.id = best;
+    cache.icon = icon;
+    cache.readiness = readiness;
+    cache.pointer = pointer ? *pointer : 0;
+    cache.station = station ? *station : false;
     return best;
 }
 

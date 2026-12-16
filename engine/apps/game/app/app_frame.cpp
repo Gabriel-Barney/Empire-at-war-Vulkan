@@ -1,8 +1,114 @@
 // alamo_game App: render, frame and the presentation on/off check (split from game_main.cpp).
+#include <ctime>
+#include <filesystem>
+
 #include "game_app.hpp"
 #include "app_mods.hpp"
+#include "alamo/core/bytes.hpp"  // write_text_file
 
 namespace alamo_game_app {
+
+namespace {
+
+std::vector<GpuScopeSample> copy_gpu_scopes(const rhi::GpuTimer& timer) {
+    std::vector<GpuScopeSample> out;
+    out.reserve(timer.results().size());
+    for (const rhi::GpuTimerResult& r : timer.results()) out.push_back({r.name, static_cast<float>(r.ms)});
+    return out;
+}
+
+std::string profile_captures_dir(const std::string& profile_out) {
+    if (!profile_out.empty()) {
+        const std::filesystem::path parent = host_path(profile_out).parent_path();
+        if (!parent.empty()) return host_utf8(parent);
+    }
+    const std::string la = env_utf8("LOCALAPPDATA");
+    std::error_code ec;
+    const std::filesystem::path dir = !la.empty() ? host_path(la) / "alamo" / "Profiles"
+                                                  : std::filesystem::temp_directory_path(ec) / "alamo_profiles";
+    return host_utf8(dir);
+}
+
+}  // namespace
+
+profile::Mode App::current_profile_mode() const {
+    if (screen() == Screen::Galactic && gview_.attached()) return profile::Mode::Galactic;
+    if (screen() == Screen::Battle && bview_.active())
+        return bview_.space() ? profile::Mode::SpaceBattle : profile::Mode::LandBattle;
+    return profile::Mode::Menu;
+}
+
+rhi::GpuTimer* App::live_gpu_timer() {
+    return !bench_active() && overlay_.want_gpu_timer() && overlay_.gpu_on() && gpu_.timer.enabled() ? &gpu_.timer : nullptr;
+}
+
+void App::live_gpu_begin(rhi::Frame& f, VkCommandBuffer cmd) {
+    overlay_.set_gpu_frame_scope(UINT32_MAX);
+    if (!overlay_.want_gpu_timer()) return;
+    if (!overlay_.gpu_tried()) {
+        const uint32_t slots = gpu_.ring.frames_in_flight();
+        const bool ok = gpu_.timer.init(ctx_, slots, 64);
+        overlay_.set_gpu_init(ok, slots);
+        if (!ok) std::printf("profile: no GPU timestamps on this queue (no GPU pass timings)\n");
+    }
+    if (!overlay_.gpu_on()) return;
+    const uint32_t slot = f.slot();
+    gpu_.timer.begin_frame(cmd, slot);
+    if (overlay_.gpu_slot_valid(slot)) overlay_.record_gpu_slot(slot, copy_gpu_scopes(gpu_.timer));
+    overlay_.mark_gpu_slot(slot, frames_, ft_.start_ns, current_profile_mode());
+    overlay_.set_gpu_frame_scope(gpu_.timer.begin_scope(cmd, "frame"));
+}
+
+void App::live_gpu_end(VkCommandBuffer cmd) {
+    const uint32_t scope = overlay_.gpu_frame_scope();
+    if (overlay_.gpu_on() && scope != UINT32_MAX) gpu_.timer.end_scope(cmd, scope);
+    overlay_.set_gpu_frame_scope(UINT32_MAX);
+}
+
+void App::live_gpu_flush() {
+    if (!overlay_.gpu_on() || !gpu_.timer.enabled()) return;
+    gpu_.ring.wait_idle();
+    const uint32_t n = overlay_.gpu_slot_count();
+    for (uint32_t slot = 0; slot < n; ++slot) {
+        if (!overlay_.gpu_slot_valid(slot) || !gpu_.timer.collect(slot)) continue;
+        overlay_.record_gpu_slot(slot, copy_gpu_scopes(gpu_.timer));
+    }
+}
+
+void App::toggle_profile_capture() {
+    if (!overlay_.capturing()) {
+        overlay_.begin_capture(now_s_);
+        std::printf("profile: live capture started (press Shift+F11 to stop and save)\n");
+        return;
+    }
+    const FrameOverlay::CaptureData cap = overlay_.end_capture(now_s_, opt_.profile);
+    const std::string dir = profile_captures_dir(opt_.profile_out);
+    std::error_code ec;
+    std::filesystem::create_directories(host_path(dir), ec);
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    localtime_s(&local, &now);
+    char stem[64];
+    std::snprintf(stem, sizeof stem, "profile_%04d%02d%02d_%02d%02d%02d", local.tm_year + 1900, local.tm_mon + 1,
+                  local.tm_mday, local.tm_hour, local.tm_min, local.tm_sec);
+    const std::filesystem::path base = host_path(dir) / stem;
+    const std::string txt_path = host_utf8(std::filesystem::path(base).concat(".txt"));
+    const std::string trace_path = host_utf8(std::filesystem::path(base).concat(".trace.json"));
+    const std::string report_text =
+        FrameOverlay::format_frame_report(cap.frames, cap.gpu, opt_.profile_budget) + "\n" +
+        profile::format_mode_reports(cap.ticks, opt_.profile_budget);
+    const std::string trace_json = FrameOverlay::format_chrome_trace(cap.frames, cap.gpu, cap.ticks);
+    const bool ok_txt = !txt_path.empty() && write_text_file(txt_path, report_text);
+    const bool ok_trace = !trace_path.empty() && write_text_file(trace_path, trace_json);
+    if (ok_txt && ok_trace) {
+        std::printf("profile: captured %.1f s (%zu frames, %zu ticks, %zu GPU frames)\n  report: %s\n  trace:  %s\n",
+                    cap.duration_s, cap.frames.size(), cap.ticks.size(), cap.gpu.size(), txt_path.c_str(), trace_path.c_str());
+        overlay_.set_status(std::string("saved ") + stem + ".{txt,trace.json}", now_s_ + 6.0);
+    } else {
+        std::fprintf(stderr, "profile: capture write failed (%s / %s)\n", txt_path.c_str(), trace_path.c_str());
+        overlay_.set_status("profile save failed (see console)", now_s_ + 6.0);
+    }
+}
 
 // The frame input of a script step that does nothing (no keys, the cursor centred, no edge scrolling).
 ui::InputFrame App::idle_frame() const {
@@ -58,6 +164,7 @@ bool App::render_frame() {
         return true;
     }
     if (bview_.active()) {
+        const auto pf0 = Clock::now();
         // Selection circles and paths come from the last HUD build. The grid must reach the fog upload before acquire.
         game::BattleOverlayInput in;
         in.battle = screen() == Screen::Battle;
@@ -69,13 +176,16 @@ bool App::render_frame() {
             in.selection = synced_selection();
         }
         bview_.pre_frame(battle_overlays_.frame(session_ui_.battle.targeting, hud_consts_, std::move(in), now_s_));
+        ft_.pre_frame += static_cast<float>(ms_since(pf0));
     }
     const auto wait0 = Clock::now();
     rhi::Frame* f = gpu_.ring.begin_frame();
     if (!f) return false;
     uint32_t image = 0;
     const rhi::SwapchainStatus as = sc_.acquire(f->acquire_semaphore(), image);
-    ft_.wait += static_cast<float>(ms_since(wait0));
+    const float acq_ms = static_cast<float>(ms_since(wait0));
+    ft_.wait_acquire += acq_ms;
+    ft_.wait += acq_ms;
     if (as == rhi::SwapchainStatus::OutOfDate || as == rhi::SwapchainStatus::Minimized || as == rhi::SwapchainStatus::Error) {
         gpu_.ring.end_frame(*f);
         gpu_.ring.wait_idle();
@@ -84,11 +194,13 @@ bool App::render_frame() {
     }
     VkCommandBuffer cmd = f->cmd();
     if (bench_active()) bench_gpu_begin(*f, cmd);  // GPU timer scopes (the slot's last results, "frame" opens)
+    else live_gpu_begin(*f, cmd);
     const rhi::DeviceFns& fn = ctx_.vkd();
     const rhi::AcquireResult acq = gpu_.up.record_acquires(cmd);
     gpu_.renderer.set_time(static_cast<float>(now_s_));
     gview_.record_portraits(*f, cmd);  // planet portraits: before the main pass
-    ui_.upload_pages(gpu_, gview_.portraits());
+    const double page_budget = (screen() == Screen::Battle || screen() == Screen::Galactic) && !ui_.load.is_open() ? 1.5 : 0.0;
+    ui_.upload_pages(gpu_, gview_.portraits(), page_budget);
     const FrameTargets::Slot& slot = targets_.slots[f->slot() % targets_.slots.size()];
     const uint32_t w = targets_.width, h = targets_.height;
     render::PassTarget pt;
@@ -137,7 +249,7 @@ bool App::render_frame() {
     }
     // [port: Gabriel] Render Scale (Advanced video): the share of the window's pixels the galactic / battle scene is drawn with.
     gro.render_scale = bro.render_scale = render_scale_value(display_.profile.advanced.render_scale);
-    gro.gpu_timer = bro.gpu_timer = bench_gpu_timer();  // the renderer's scopes (null outside a benchmark)
+    gro.gpu_timer = bro.gpu_timer = bench_active() ? bench_gpu_timer() : live_gpu_timer();  // renderer GPU pass scopes
     if (galactic) {
         ui::CameraParams cp = gview_.camera_params(w, h);
         bench_camera(cp, 1, w, h);  // a scenario's scripted camera
@@ -158,9 +270,15 @@ bool App::render_frame() {
         ft_.prepare += static_cast<float>(ms_since(prep0));
         gview_.use_scene(gpu_);
         const auto wr0 = Clock::now();
+        render::DrawTiming rdt{};
         ok = gpu_.renderer.render(*f, cmd, pt, ui::to_view_matrices(cp, w, h), gview_.main, render::DrawMode::Lit, gro, &draw_stats_,
-                                  nullptr, gview_.background);
+                                  &rdt, gview_.background);
         ft_.world_render += static_cast<float>(ms_since(wr0));
+        ft_.render_cull += static_cast<float>(rdt.cull_ms);
+        ft_.render_sort += static_cast<float>(rdt.sort_ms);
+        ft_.render_fill += static_cast<float>(rdt.fill_ms);
+        ft_.render_record += static_cast<float>(std::max(0.0, rdt.record_ms - rdt.post_ms));
+        ft_.render_post += static_cast<float>(rdt.post_ms);
     } else if (battle_view) {
         const auto prep0 = Clock::now();
         cine().render_alpha = render_alpha();
@@ -174,8 +292,10 @@ bool App::render_frame() {
         const float env_scale = display_.detail_options ? environment_fade_scale(display_.profile.advanced.environment) : 1.0f;  // Environment detail [M]
         gpu_.renderer.set_object_fade(cp.fade_begin * env_scale, cp.fade_end * env_scale);
         for (int i = 0; i < 4; ++i) pt.clear[i] = bview_.clear_color(i);
+        const auto wr0 = Clock::now();
+        render::DrawTiming rdt{};
         ok = gpu_.renderer.render(*f, cmd, pt, ui::to_view_matrices(cp, w, h), bview_.main, render::DrawMode::Lit, bro, &draw_stats_,
-                                  nullptr, bview_.sky);
+                                  &rdt, bview_.sky);
         // #66 FrameEffectAlpha over the world, before the HUD (0x25fb30 runs before the GUI draw 0x28c520).
         const uint32_t changes = bview_.camera().overview_changes();
         if (changes > session_ui_.battle.camera.overview_seen) gpu_.frame_fade.request();
@@ -186,6 +306,12 @@ bool App::render_frame() {
                                             rhi::ImageState::TransferSrc, rhi::ImageState::TransferSrc, fs.alpha, fs.capture) &&
             fs.capture)
             gpu_.frame_fade.capture_failed();
+        ft_.world_render += static_cast<float>(ms_since(wr0));
+        ft_.render_cull += static_cast<float>(rdt.cull_ms);
+        ft_.render_sort += static_cast<float>(rdt.sort_ms);
+        ft_.render_fill += static_cast<float>(rdt.fill_ms);
+        ft_.render_record += static_cast<float>(std::max(0.0, rdt.record_ms - rdt.post_ms));
+        ft_.render_post += static_cast<float>(rdt.post_ms);
     } else {
         render::RecordOptions ro;
         ro.shadows = false;
@@ -351,9 +477,9 @@ bool App::render_frame() {
     info_ui_.dialogs.build_overlay(dialogs);  // data-chart lines over IDC_DATA_CHART_IMAGE
     if (menu_.credits.active() && !menu_.credits.build(dialogs, *ui_.fonts, *canvas, now_s_, &hud_images_)) end_credits();  // ended
     if (auto& prompt = session_ui_.panels.rename; prompt.active()) prompt.build(dialogs, *ui_.fonts, *canvas, now_s_);
-    if (overlay_.shown()) {  // the frame-time overlay, top layer of the dialogs list (under the cursor)
-        overlay_.read_ticks();
-        overlay_.build(dialogs, *canvas, *ui_.fonts);
+    if (overlay_.visible(now_s_)) {  // the frame-time overlay / capture badge, top layer of the dialogs list (under the cursor)
+        if (overlay_.shown()) overlay_.read_ticks();
+        overlay_.build(dialogs, *canvas, *ui_.fonts, now_s_);
     }
     ui::HudDrawList cursor_list;
     if (!bench_active()) update_cursor(cursor_list);  // BM2a: no cursor
@@ -376,6 +502,8 @@ bool App::render_frame() {
     ht.extent = {w, h};
     ht.before = ht.after = rhi::ImageState::TransferSrc;
     render::DrawStats shell_stats{};
+    rhi::GpuTimer* hud_gpu_timer = live_gpu_timer();
+    const uint32_t hud_gpu_scope = hud_gpu_timer ? hud_gpu_timer->begin_scope(cmd, "hud") : UINT32_MAX;
     const auto hr0 = Clock::now();
     ok = gpu_.hud.record(
              *f, cmd, ht, *canvas, hud_list, ui_.fonts.get(),
@@ -400,6 +528,7 @@ bool App::render_frame() {
              },
              nullptr, &dialogs, controls_.cursor_ok && !bench_active() ? &cursor_list : nullptr) &&
          ok;
+    if (hud_gpu_timer && hud_gpu_scope != UINT32_MAX) hud_gpu_timer->end_scope(cmd, hud_gpu_scope);
     ft_.hud_record += static_cast<float>(ms_since(hr0));
     draw_stats_.pending_pipeline += shell_stats.pending_pipeline;
     // Options > Video > Gamma over the finished frame (world + HUD), 50 = identity (t11).
@@ -447,6 +576,7 @@ bool App::render_frame() {
     if (acq.wait_value) waits[nw++] = rhi::semaphore_info(gpu_.up.timeline(), acq.wait_value, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
     const VkSemaphoreSubmitInfo signal = rhi::semaphore_info(sc_.render_finished(image), 0, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
     if (bench_active()) bench_gpu_end(cmd);  // "frame" closes (world, HUD, gamma, present blit, readback)
+    else live_gpu_end(cmd);
     rhi::FrameSubmit fs;
     fs.waits = {waits, nw};
     fs.signals = {&signal, 1};
@@ -454,7 +584,9 @@ bool App::render_frame() {
     driver_.bench.drawn = true;
     const auto wait1 = Clock::now();
     const rhi::SwapchainStatus ps = sc_.present(image);
-    ft_.wait += static_cast<float>(ms_since(wait1));
+    const float pres_ms = static_cast<float>(ms_since(wait1));
+    ft_.wait_present += pres_ms;
+    ft_.wait += pres_ms;
     if (ps == rhi::SwapchainStatus::OutOfDate || ps == rhi::SwapchainStatus::Suboptimal || as == rhi::SwapchainStatus::Suboptimal) {
         gpu_.ring.wait_idle();
         sc_.recreate(win_.width(), win_.height());
@@ -489,6 +621,8 @@ void App::frame() {
             if (bench_active()) bench_sample(ft_);  // BM2a: the frame just closed, when it was a measured one
         }
         ft_ = {};
+        ft_.frame_index = frames_;
+        ft_.start_ns = profile::now_ns();
         frame_t0_ = start;
     }
     // Scripted runs are frame-driven (30 frames per presentation second): camera smoothing, double-tap windows and
@@ -505,6 +639,7 @@ void App::frame() {
         rebuild_targets();
     }
     // 1. Input (script frames replace the window in smoke runs).
+    auto input0 = Clock::now();
     ui::InputFrame raw;
     if (!script_.empty()) {
         raw = idle_frame();
@@ -540,10 +675,14 @@ void App::frame() {
             raw.mouse_x = static_cast<int32_t>(std::clamp<int64_t>(x, 0, static_cast<int64_t>(v.width) - 1));
         }
     }
-    if (raw.keys_pressed.test(kVkF11)) {  // the frame-time overlay; the key is not passed on
-        overlay_.set_shown(!overlay_.shown(), opt_.profile);
+    if (raw.keys_pressed.test(kVkF11)) {  // F11 toggles the frame-time overlay; Shift+F11 toggles a live capture window
+        const auto f11_0 = Clock::now();
+        const bool shift = raw.keys_down.test(ui::vk::kShift) || raw.keys_down.test(0xA0) || raw.keys_down.test(0xA1);
+        if (shift && !bench_active()) toggle_profile_capture();
+        else overlay_.set_shown(!overlay_.shown(), opt_.profile);
         raw.keys_pressed.set(kVkF11, false);
         raw.keys_down.set(kVkF11, false);
+        input0 += (Clock::now() - f11_0);  // exclude profiler capture write I/O from gameplay input timing
     }
     cinematic_input(raw);  // the cinematic controller takes the mouse first (legacy docs/re/TSW_PLANET_DESTROY.md §11.2)
     std::u32string typed = printable(win_.take_text());
@@ -696,6 +835,7 @@ void App::frame() {
                                   !ui_.gui.has_focus() && !cinematic_hides_cursor() && bview_.active() &&
                                   bview_.camera().wants_cursor_lock();
     win_.set_cursor_locked(want_cursor_lock);
+    ft_.input = static_cast<float>(ms_since(input0));
     // 3. Sim, then the story's presentation ops (movies, audio) of the ticks just run; Lua movies advance.
     session_ui_.transition.start_pending(*this);  // the load screen is already up
     game::StoryOverlay::Frame story_frame_ops;
@@ -766,6 +906,7 @@ void App::frame() {
     }
     end_load_intro_frame();
     if (bench_active()) bench_frame_end();
+    const auto audio0 = Clock::now();
     const bool cinematic = presentation_cinematic() || cine().shot.active();  // OI host: Lua / TSW cinematic camera -> listener rules
     const bool fog_skip = presentation_cinematic();  // #327 t01: the Lua camera (state 4) only, not the TSW shot (state 3)
     if (screen() == Screen::Galactic) {
@@ -784,12 +925,34 @@ void App::frame() {
     // BM2a: in a benchmark the audio clock runs on the sim (1/30 s per tick that ran this frame) and a speech's end is
     // taken now, before any later tick, so its STORY_SPEECH_DONE goes in before the next tick in every run.
     audio_.update(bench_active() ? (driver_.bench.ticked ? 1.0f / 30.0f : 0.0f) : dt_);
+    ft_.audio = static_cast<float>(ms_since(audio0));
     if (bench_active() && session_ && !demo_session()) {
         for (const std::string& e : audio_.take_speech_done()) {
             session_ui_.story_ui.speech_done(e);
             intro_movie_speech_done(e);
         }
         for (const sim::StoryUiNotification& n : session_ui_.story_ui.take()) driver_.bench.story_pending.push_back(n);
+    }
+    // Stamp frame-end mode and scene / streaming counters for per-mode reports and hitch diagnostics.
+    ft_.mode = current_profile_mode();
+    ft_.sim_tick = session_ ? session_->host().frame() : 0;
+    ft_.draws = draw_stats_.draws;
+    ft_.draw_calls = draw_stats_.draw_calls;
+    ft_.instanced_calls = draw_stats_.instanced_calls;
+    ft_.hook_interleaved = draw_stats_.hook_interleaved;
+    ft_.instances = draw_stats_.instances;
+    ft_.pending_pso = draw_stats_.pending_pipeline + draw_stats_.translation_pending + draw_stats_.post_pending;
+    ft_.settled = present_settled();
+    if (ft_.mode == profile::Mode::Galactic) {
+        const ProfileSceneStats ps = gview_.profile_stats();
+        ft_.units = ps.units;
+        ft_.particles = ps.particles;
+        ft_.pending_assets = ps.pending_assets;
+    } else if (ft_.mode == profile::Mode::SpaceBattle || ft_.mode == profile::Mode::LandBattle) {
+        const ProfileSceneStats ps = bview_.profile_stats();
+        ft_.units = ps.units;
+        ft_.particles = ps.particles;
+        ft_.pending_assets = ps.pending_assets;
     }
     ++frames_;
     if (frames_ % 60 == 0 && !opt_.hidden) {

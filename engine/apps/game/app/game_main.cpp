@@ -125,12 +125,25 @@ bool App::init() {
     if (bench_active()) bench_apply_window();  // BM2a: the preset's window size, present mode and frame cap
     // [name-ok: the window title (the game's name), not a faction] [port-text: the window title, not in-game text]
     if (!win_.create({"Alamo - Empire at War", opt_.width, opt_.height, true, !opt_.hidden})) return false;
-    const bool strict = render::setup_validation_env(ALAMO_RENDER_SOURCE_DIR);
+    // Vulkan validation layers add heavy per-draw CPU overhead (~5-10x in command recording). Keep them strictly on for
+    // --smoke runs (which assert 0 validation messages) and when ALAMO_VK_VALIDATION=1 is set; disable by default in
+    // live play and benchmarks so gameplay and timings run at native Vulkan speed.
+    const std::string val_env = env_or_empty("ALAMO_VK_VALIDATION");
+    const bool want_validation =
+        !val_env.empty() ? (val_env != "0" && !ascii_iequals(val_env, "off") && !ascii_iequals(val_env, "false"))
+                         : !opt_.smoke.empty();
+    bool strict = false;
+    if (want_validation) {
+        strict = render::setup_validation_env(ALAMO_RENDER_SOURCE_DIR);
+    } else {
+        const char* dis = std::getenv("VK_LOADER_LAYERS_DISABLE");
+        if (!dis || !*dis) _putenv_s("VK_LOADER_LAYERS_DISABLE", "~implicit~");
+    }
     rhi::ContextDesc cd;
     cd.app_name = "alamo_game";
     cd.presentation = true;
     cd.upscaler_features = true;  // [port] FSR upscaling (the Anti-aliasing list's FSR rows): the ML upscaler's device features
-    cd.validation = strict ? rhi::Validation::Required : rhi::Validation::IfAvailable;
+    cd.validation = !want_validation ? rhi::Validation::Off : strict ? rhi::Validation::Required : rhi::Validation::IfAvailable;
     if (!ctx_.init(cd)) {
         std::fprintf(stderr, "no suitable Vulkan 1.3 device%s\n", strict ? " (or the validation layer failed to load)" : "");
         return false;
@@ -532,13 +545,27 @@ int App::run() {
         if (bench_active() && bench_done()) break;
         if (script_.empty() && screen() == Screen::Menu && !ui_.gui.top() && controls_.world.key_pressed(ui::vk::kEscape)) break;
     }
+    if (!bench_active() && (overlay_.capturing() || opt_.profile) && frame_t0_ != Clock::time_point{}) {
+        ft_.frame = static_cast<float>(ms_since(frame_t0_));
+        overlay_.add_frame(ft_);
+        frame_t0_ = {};
+    }
+    if (!bench_active() && overlay_.capturing()) {
+        live_gpu_flush();
+        toggle_profile_capture();
+    }
     if (profile::enabled()) {
         profile::stop();  // the CRC check's replays below are not part of the run
         if (opt_.profile) {
-            const std::string text = overlay_.report() + profile::format_report(profile::build_report(profile::snapshot(), opt_.profile_budget));
+            if (!bench_active()) live_gpu_flush();
+            const std::vector<profile::TickRecord> ticks = profile::snapshot();
+            const std::string text =
+                overlay_.report(opt_.profile_budget) + "\n" + profile::format_mode_reports(ticks, opt_.profile_budget);
             std::printf("%s", text.c_str());
             if (!opt_.profile_out.empty() && !write_text_file(opt_.profile_out, text))  // #137: a UTF-8 path
                 std::fprintf(stderr, "cannot write %s\n", opt_.profile_out.c_str());
+            if (!opt_.profile_trace.empty() && !write_text_file(opt_.profile_trace, overlay_.chrome_trace(ticks)))
+                std::fprintf(stderr, "cannot write %s\n", opt_.profile_trace.c_str());
         }
     }
     if (const std::string path = env_or_empty("ALAMO_AUDIO_LOG"); !path.empty()) {  // #49 / #379: the whole audio event log
@@ -776,6 +803,7 @@ static const GameFlag kGameFlags[] = {
     {"--profile", false, "", false, [](FT& t, const GF&, FV) { t.opt.profile = true; return true; }},
     {"--profile-out", true, "", false, [](FT& t, const GF&, FV v) { t.opt.profile = true, t.opt.profile_out = v; return true; }},
     {"--profile-budget", true, "", false, [](FT& t, const GF&, FV v) { t.opt.profile_budget = std::strtod(v.c_str(), nullptr); return true; }},
+    {"--profile-trace", true, "", false, [](FT& t, const GF&, FV v) { t.opt.profile = true, t.opt.profile_trace = v; return true; }},
     {"--crc-every", true, "", false, [](FT& t, const GF&, FV v) { t.opt.crc_every = static_cast<uint32_t>(std::strtoul(v.c_str(), nullptr, 10)); return true; }},
     // bm2 / bm3: read before the loop (load_bench_scenario_arg, bench_regen_prepare); the loop only skips the value.
     {"--bench-scenario", true, "", false, [](FT&, const GF&, FV) { return true; }},

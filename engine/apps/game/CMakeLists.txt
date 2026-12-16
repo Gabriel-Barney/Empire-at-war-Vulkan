@@ -486,6 +486,11 @@ function(alamo_game_add_exe)
   add_executable(alamo_game_battle_overlay_tests ${_dir}/tests/test_battle_overlays.cpp ${_dir}/app/battle_overlays.cpp)
   target_link_libraries(alamo_game_battle_overlay_tests PRIVATE alamo_core alamo_game_core alamo_render_sim alamo_ui_hud alamo_engine_flags alamo_test_support)
   add_test(NAME alamo_game_battle_overlay_tests COMMAND alamo_game_battle_overlay_tests)
+  # Frame-time overlay, per-mode frame/GPU reporting, hitch analysis, live capture, and Perfetto trace export (headless).
+  add_executable(alamo_game_frame_overlay_tests ${_dir}/tests/test_frame_overlay.cpp ${_dir}/app/frame_overlay.cpp)
+  target_link_libraries(alamo_game_frame_overlay_tests PRIVATE alamo_core alamo_ui_hud alamo_engine_flags alamo_test_support)
+  add_test(NAME alamo_game_frame_overlay_tests COMMAND alamo_game_frame_overlay_tests)
+  set_tests_properties(alamo_game_frame_overlay_tests PROPERTIES TIMEOUT 60)
   # [port] video options helpers (game_display.cpp): mode list text, selection, options file, detail options mapping.
   add_executable(alamo_game_display_tests ${_dir}/tests/test_game_display.cpp ${_dir}/app/game_display.cpp ${_dir}/app/options_pages.cpp)
   target_link_libraries(alamo_game_display_tests PRIVATE alamo_core alamo_game_core alamo_render_sim alamo_ui_hud alamo_engine_flags alamo_test_support)

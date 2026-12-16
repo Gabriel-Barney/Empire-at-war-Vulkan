@@ -1,10 +1,11 @@
-// alamo_game OPT1 t07: the in-game frame-time overlay (--frame-overlay; F11 toggles it). Top right: the last sim ticks'
-// wall time from the tick profiler ring (engine/core profile.hpp) as bars against the budget lines (16.7 ms = the p99
-// target, 33.3 ms = one tick at 30 ticks/s), the window's p50 / p99 / max, the worst tick's biggest zone; under it the
-// host's own frames as stacked bars (sim step, render, GPU / swapchain wait, the rest of the frame).
+// alamo_game OPT1 t07: the in-game frame-time overlay (--frame-overlay; F11 toggles it, Shift+F11 starts/stops a live
+// capture window). Top right: current mode + capture state, the last sim ticks' wall time from the tick profiler ring
+// (engine/core profile.hpp) as bars against the budget lines (16.7 ms = the p99 target, 33.3 ms = one tick at 30 ticks/s),
+// the window's p50 / p99 / max, the worst tick's biggest zone; under it the host's own frames as stacked bars (sim step,
+// render, GPU / swapchain wait, the rest of the frame), live GPU pass times, and scene / streaming counters.
 //
-// Presentation only (rule 3): the values are wall clock and go to the screen and the console, never to the sim, the
-// command stream or the CRC. read_ticks() reads the profiler ring, so it runs while no tick is in flight.
+// Presentation only (rule 3): the values are wall clock and go to the screen and the console / profile dumps, never to
+// the sim, the command stream or the CRC. read_ticks() reads the profiler ring, so it runs while no tick is in flight.
 #pragma once
 #include <cstdint>
 #include <deque>
@@ -20,30 +21,108 @@ class FontCache;
 
 namespace alamo_game_app {
 
+struct GpuScopeSample {
+    std::string name;
+    float ms = 0.0f;
+};
+
+struct GpuFrameRecord {
+    uint64_t frame_index = 0;
+    int64_t start_ns = 0;
+    alamo::profile::Mode mode = alamo::profile::Mode::Menu;
+    std::vector<GpuScopeSample> scopes;
+};
+
 struct FrameTimes {  // one host frame, ms
-    float frame = 0;         // frame start to the next frame start (includes the frame cap and the window pump)
-    float sim = 0;           // step_sim: ticks + post-tick snapshot captures
-    float prepare = 0;       // world view prepare (interpolation, instances, particles) wherever it ran
-    float world_render = 0;  // gpu_.renderer.render
-    float hud_feed = 0;      // build_galactic_hud / build_tactical_hud
-    float hud_build = 0;     // ui_.galactic_hud.build
-    float hud_record = 0;    // gpu_.hud.record
-    float render = 0;        // render_frame
-    float wait = 0;          // inside render_frame: frame-slot fence + swapchain acquire + present
+    uint64_t frame_index = 0;  // App::frames_
+    uint64_t sim_tick = 0;     // session_->host().frame() at frame end (0 without session)
+    int64_t start_ns = 0;      // monotonic steady_clock ns at frame start (timeline / trace export)
+    alamo::profile::Mode mode = alamo::profile::Mode::Menu;
+    float frame = 0;           // frame start to the next frame start (includes the frame cap and the window pump)
+    float input = 0;           // input capture, UI routing, dialogs, galactic / battle input and picking
+    float sim = 0;             // step_sim: ticks + post-tick snapshot captures
+    float snapshot = 0;        // inside sim: post_tick (snapshot capture, audio battle tick, observers)
+    float pre_frame = 0;       // inside render_frame: bview_.pre_frame (FOW texture upload, overlays)
+    float prepare = 0;         // world view prepare (interpolation, instances, particles) wherever it ran
+    float world_render = 0;    // gpu_.renderer.render (galactic and tactical)
+    float render_cull = 0;     // inside world_render: DrawTiming::cull_ms
+    float render_sort = 0;     // inside world_render: DrawTiming::sort_ms
+    float render_fill = 0;     // inside world_render: DrawTiming::fill_ms
+    float render_record = 0;   // inside world_render: DrawTiming::record_ms (excl. post)
+    float render_post = 0;     // inside world_render: DrawTiming::post_ms
+    float hud_feed = 0;        // build_galactic_hud / build_tactical_hud feed step
+    float hud_build = 0;       // ui_.galactic_hud.build / ui_.tactical_hud.build
+    float hud_record = 0;      // gpu_.hud.record
+    float render = 0;          // render_frame total
+    float audio = 0;           // listener + audio_flags + audio_.update
+    float wait = 0;            // inside render_frame: frame-slot fence + swapchain acquire + present (+ readback)
+    float wait_acquire = 0;    // inside wait: FrameRing::begin_frame fence + swapchain acquire
+    float wait_present = 0;    // inside wait: swapchain present
+    float gpu_frame = -1.0f;   // GPU "frame" scope once its slot finishes (< 0: unavailable)
+    // Scene / hitch context captured at frame close.
+    uint32_t draws = 0;
+    uint32_t draw_calls = 0;
+    uint32_t instanced_calls = 0;
+    uint32_t hook_interleaved = 0;
+    uint32_t instances = 0;
+    uint32_t units = 0;           // tactical snapshot objects or galactic planets + fleets
+    uint32_t particles = 0;       // live particle count
+    uint32_t pending_pso = 0;     // pending pipelines + shader translations + post passes
+    uint32_t pending_assets = 0;  // models / terrain / water / particle textures still streaming
+    uint8_t ticks_ran = 0;        // sim ticks executed during this frame
+    bool settled = true;          // present_settled() at frame end
 };
 
 class FrameOverlay {
 public:
     static constexpr uint32_t kTicks = 120, kFrames = 120;
 
+    struct CaptureData {
+        std::vector<FrameTimes> frames;
+        std::vector<GpuFrameRecord> gpu;
+        std::vector<alamo::profile::TickRecord> ticks;
+        double duration_s = 0.0;
+    };
+
     bool shown() const { return shown_; }
-    // On: starts the profiler when nothing else did (a small ring); off: stops it again unless `keep` (--profile).
+    bool logging() const { return log_; }
+    bool capturing() const { return capturing_; }
+    // True when either the full overlay, the live capture badge, or a recent status toast should be drawn.
+    bool visible(double now_s) const { return shown_ || capturing_ || (!status_.empty() && now_s <= status_until_); }
+    // On: starts the profiler when nothing else did; off: stops it again unless `keep_profiler` (--profile) or capturing.
     void set_shown(bool on, bool keep_profiler);
     void set_log(bool on) { log_ = on; }  // --profile: keep every frame for report()
     void add_frame(const FrameTimes& t);
     void read_ticks();  // the profiler's ticks closed since the last call (main thread, no tick in flight)
-    void build(alamo::ui::HudDrawList& dl, const alamo::ui::HudCanvas& canvas, alamo::ui::FontCache& fonts) const;
-    std::string report() const;  // --profile: per-phase frame ms over the logged frames
+    void build(alamo::ui::HudDrawList& dl, const alamo::ui::HudCanvas& canvas, alamo::ui::FontCache& fonts, double now_s = 0.0) const;
+
+    // Live capture window (Shift+F11): records frames, GPU passes, and ticks between begin_capture() and end_capture().
+    void begin_capture(double now_s);
+    CaptureData end_capture(double now_s, bool keep_profiler);
+    void set_status(std::string msg, double until_s);
+
+    // Live GPU timer bookkeeping (App drives rhi::GpuTimer using these slots so FrameOverlay stays Vulkan-free).
+    bool want_gpu_timer() const { return shown_ || log_ || capturing_; }
+    bool gpu_tried() const { return gpu_.tried; }
+    bool gpu_on() const { return gpu_.on; }
+    void set_gpu_init(bool on, uint32_t slots);
+    uint32_t gpu_frame_scope() const { return gpu_.frame_scope; }
+    void set_gpu_frame_scope(uint32_t scope) { gpu_.frame_scope = scope; }
+    uint32_t gpu_slot_count() const { return static_cast<uint32_t>(gpu_.slots.size()); }
+    bool gpu_slot_valid(uint32_t slot) const { return slot < gpu_.slots.size() && gpu_.slots[slot].valid; }
+    void mark_gpu_slot(uint32_t slot, uint64_t frame_index, int64_t start_ns, alamo::profile::Mode mode);
+    void record_gpu_slot(uint32_t slot, const std::vector<GpuScopeSample>& scopes);
+
+    // Reports & Chrome Trace / Perfetto JSON export.
+    std::string report(double hitch_ms = 1000.0 / 30.0, uint32_t worst_count = 20) const;
+    std::string chrome_trace(const std::vector<alamo::profile::TickRecord>& ticks) const;
+    static std::string format_frame_report(const std::vector<FrameTimes>& frames, const std::vector<GpuFrameRecord>& gpu,
+                                           double hitch_ms = 1000.0 / 30.0, uint32_t worst_count = 20);
+    static std::string format_chrome_trace(const std::vector<FrameTimes>& frames, const std::vector<GpuFrameRecord>& gpu,
+                                           const std::vector<alamo::profile::TickRecord>& ticks);
+
+    const std::vector<FrameTimes>& logged_frames() const { return log_frames_; }
+    const std::vector<GpuFrameRecord>& logged_gpu() const { return log_gpu_; }
 
 private:
     struct Tick {
@@ -51,11 +130,34 @@ private:
         uint32_t total_ns = 0, worst_ns = 0;
         alamo::profile::ZoneId worst = alamo::profile::kNoZone;
     };
-    bool shown_ = false, started_profiler_ = false, log_ = false;
+    struct GpuSlotMeta {
+        bool valid = false;
+        uint64_t frame_index = 0;
+        int64_t start_ns = 0;
+        alamo::profile::Mode mode = alamo::profile::Mode::Menu;
+    };
+    struct GpuTrack {
+        bool tried = false;
+        bool on = false;
+        uint32_t frame_scope = UINT32_MAX;
+        std::vector<GpuSlotMeta> slots;
+        std::vector<GpuScopeSample> last_scopes;
+        float last_frame_ms = -1.0f;
+    };
+
+    bool shown_ = false, started_profiler_ = false, log_ = false, capturing_ = false;
     uint64_t seen_ = 0;
+    uint64_t capture_start_tick_ = 0;
+    double capture_start_s_ = 0.0;
+    std::string status_;
+    double status_until_ = 0.0;
+    GpuTrack gpu_;
     std::deque<Tick> ticks_;
     std::deque<FrameTimes> frames_;
     std::vector<FrameTimes> log_frames_;
+    std::vector<GpuFrameRecord> log_gpu_;
+    std::vector<FrameTimes> capture_frames_;
+    std::vector<GpuFrameRecord> capture_gpu_;
 };
 
 }  // namespace alamo_game_app
