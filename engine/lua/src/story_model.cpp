@@ -289,6 +289,7 @@ uint32_t StoryModel::add_plot(std::string_view plot_name, std::string_view xml, 
     }
     StoryPlot plot;
     plot.name = std::string(plot_name);
+    plot.name_crc = crc32(plot.name.data(), plot.name.size());
     plot.lua_script = std::string(ascii_trim(lua_script));
     plot.active = active;
     std::vector<std::vector<std::string>> prereq_text;  // per event: one string per <Prereq>
@@ -365,7 +366,13 @@ uint32_t StoryModel::add_plot(std::string_view plot_name, std::string_view xml, 
     for (const uint32_t e : plot.walk)
         if (plot.events[e].in_table) walk_in_table.push_back(e);
     plot.walk.swap(walk_in_table);
-    for (const uint32_t e : plot.walk) plot.walk_by_type[plot.events[e].type].push_back(e);
+    for (const uint32_t e : plot.walk) {
+        const StoryEventDef& d = plot.events[e];
+        plot.walk_by_type[d.type].push_back(e);
+        if (!d.branch.empty()) plot.walk_by_branch[d.branch].push_back(e);
+        if (d.inactive_delay > 0.0) plot.walk_inactive.push_back(e);
+        if (d.timeout > 0.0) plot.walk_timeout.push_back(e);
+    }
     // Prereq groups (Compute_Dependants 0x452d70): names resolve inside this plot; unknown names are
     // dropped from their group; dependants are appended in table-walk order.
     for (const uint32_t e : plot.walk) {
@@ -473,13 +480,20 @@ bool StoryModel::load_plots(const FileProvider& files, std::string_view plots_fi
 uint32_t StoryModel::find_plot(std::string_view name) const {
     const uint32_t key = crc32(name.data(), name.size());
     for (const uint32_t p : plot_walk_)
-        if (crc32(plots_[p].name.data(), plots_[p].name.size()) == key) return p;
+        if (plots_[p].name_crc == key) return p;
     return kNone;
 }
 
 uint32_t StoryModel::find_event(uint32_t plot, std::string_view name) const {
     if (plot >= plots_.size()) return kNone;
-    const auto it = plots_[plot].by_name.find(ascii_upper(ascii_trim(name)));
+    const std::string_view trimmed = ascii_trim(name);
+    if (trimmed.size() <= 128) {
+        char buf[128];
+        for (size_t i = 0; i < trimmed.size(); ++i) buf[i] = ascii_to_upper(trimmed[i]);
+        const auto it = plots_[plot].by_name.find(std::string_view(buf, trimmed.size()));
+        return it == plots_[plot].by_name.end() ? kNone : it->second;
+    }
+    const auto it = plots_[plot].by_name.find(ascii_upper(trimmed));
     return it == plots_[plot].by_name.end() ? kNone : it->second;
 }
 
@@ -642,12 +656,14 @@ bool StoryModel::fire(uint32_t p, uint32_t e, bool forced) {
         dialog_log_.push_back(d);
         holocron_->push_log(std::move(d));
     }
-    // Dependants (copy: rewards never change definitions, but stay safe).
-    const std::vector<uint32_t> deps = plots_[p].events[e].dependants;
-    for (const uint32_t d : deps) {
-        const StoryEventState& ds = plots_[p].state[d];
-        if (ds.armed || ds.fired || !prereqs_hold(p, d)) continue;
-        arm(p, d);
+    // Dependants (copy: rewards never change definitions, but stay safe; skip alloc when empty).
+    if (!plots_[p].events[e].dependants.empty()) {
+        const std::vector<uint32_t> deps = plots_[p].events[e].dependants;
+        for (const uint32_t d : deps) {
+            const StoryEventState& ds = plots_[p].state[d];
+            if (ds.armed || ds.fired || !prereqs_hold(p, d)) continue;
+            arm(p, d);
+        }
     }
     if (plots_[p].events[e].perpetual) {
         StoryEventState& st = plots_[p].state[e];
@@ -713,43 +729,38 @@ std::vector<std::string_view> StoryModel::reward_names() {
 }
 
 void StoryModel::apply_reward(uint32_t p, uint32_t e) {
+    if (plots_[p].events[e].reward_type.empty()) return;
     const std::string type = plots_[p].events[e].reward_type;
-    if (type.empty()) return;
     if (coverage::Recorder* rec = coverage::recorder()) rec->count(coverage::Table::Rewards, type);  // #1666
     const std::vector<StoryParam> rp = plots_[p].events[e].reward_params;
-    for (const RewardHandler& h : reward_handlers())
-        if (h.name == type) {
-            (this->*h.fn)(p, e, type, rp);
-            return;
-        }
+    static const auto kDispatch = [] {
+        std::unordered_map<std::string_view, decltype(RewardHandler::fn)> m;
+        for (const RewardHandler& h : reward_handlers()) m.emplace(h.name, h.fn);
+        return m;
+    }();
+    if (const auto it = kDispatch.find(type); it != kDispatch.end()) return (this->*it->second)(p, e, type, rp);
     if (on_reward) on_reward(p, e, type, rp);
 }
-
 void StoryModel::reward_set_flag(uint32_t /*p*/, uint32_t /*e*/, const std::string& /*type*/, const std::vector<StoryParam>& rp) {
     const std::string p1(text_at(rp, 0)), p2(text_at(rp, 1));
     if (!p2.empty()) (*flags_)[ascii_upper(p1)] = parse_int(p2, 0);
 }
-
 void StoryModel::reward_increment_flag(uint32_t /*p*/, uint32_t /*e*/, const std::string& /*type*/, const std::vector<StoryParam>& rp) {
     const std::string p1(text_at(rp, 0)), p2(text_at(rp, 1));
     const auto it = flags_->find(ascii_upper(p1));
     if (!p2.empty() && it != flags_->end()) it->second += parse_int(p2, 0);  // undefined: nothing
 }
-
 void StoryModel::reward_add_objective(uint32_t /*p*/, uint32_t /*e*/, const std::string& /*type*/, const std::vector<StoryParam>& rp) {
     add_objective(text_at(rp, 0), false);
 }
-
 // OBJECTIVE_COMPLETE / OBJECTIVE_FAILED
 void StoryModel::reward_objective_state(uint32_t /*p*/, uint32_t /*e*/, const std::string& type, const std::vector<StoryParam>& rp) {
     if (StoryObjective* o = find_objective(text_at(rp, 0)))
         o->state = type == "OBJECTIVE_COMPLETE" ? StoryObjectiveState::Complete : StoryObjectiveState::Failed;
 }
-
 void StoryModel::reward_update_objective(uint32_t /*p*/, uint32_t /*e*/, const std::string& /*type*/, const std::vector<StoryParam>& rp) {
     if (StoryObjective* o = find_objective(text_at(rp, 0))) o->text = std::string(text_at(rp, 1));
 }
-
 void StoryModel::reward_remove_objective(uint32_t /*p*/, uint32_t /*e*/, const std::string& /*type*/, const std::vector<StoryParam>& rp) {
     const std::string_view p1 = text_at(rp, 0);
     for (size_t i = 0; i < objectives_.size(); ++i)
@@ -758,9 +769,7 @@ void StoryModel::reward_remove_objective(uint32_t /*p*/, uint32_t /*e*/, const s
             break;
         }
 }
-
-void StoryModel::reward_remove_all_objectives(uint32_t /*p*/, uint32_t /*e*/, const std::string& /*type*/,
-                                              const std::vector<StoryParam>& /*rp*/) {
+void StoryModel::reward_remove_all_objectives(uint32_t /*p*/, uint32_t /*e*/, const std::string& /*type*/, const std::vector<StoryParam>& /*rp*/) {
     objectives_.clear();
 }
 
@@ -786,17 +795,17 @@ void StoryModel::reward_reset_branch(uint32_t p, uint32_t /*e*/, const std::stri
     const std::string p1(text_at(rp, 0)), p2(text_at(rp, 1));
     if (reset_depth_ >= kMaxResetDepth || p1.empty()) return;  // "Event resets itself over and over forever"
     ++reset_depth_;
-    const std::vector<uint32_t> walk = plots_[p].walk;
-    for (const uint32_t ev : walk)
-        if (plots_[p].events[ev].branch == p1) {  // exact, case-sensitive
+    if (const auto bit = plots_[p].walk_by_branch.find(p1); bit != plots_[p].walk_by_branch.end()) {
+        const std::vector<uint32_t> walk = bit->second;
+        for (const uint32_t ev : walk) {
             plots_[p].state[ev].fired = false;
             reset_event(p, ev);
         }
-    for (const uint32_t ev : walk) {
-        if (plots_[p].events[ev].branch != p1) continue;
-        const StoryEventState& st = plots_[p].state[ev];
-        if (st.armed || st.fired || !plots_[p].events[ev].has_prereq_tags || !prereqs_hold(p, ev)) continue;
-        arm(p, ev);
+        for (const uint32_t ev : walk) {
+            const StoryEventState& st = plots_[p].state[ev];
+            if (st.armed || st.fired || !plots_[p].events[ev].has_prereq_tags || !prereqs_hold(p, ev)) continue;
+            arm(p, ev);
+        }
     }
     if (!p2.empty()) {
         const uint32_t ev = find_event(p, p2);
@@ -809,8 +818,8 @@ void StoryModel::reward_disable_branch(uint32_t p, uint32_t /*e*/, const std::st
     const std::string p1(text_at(rp, 0)), p2(text_at(rp, 1));
     if (p1.empty() || p2.empty()) return;  // logged and ignored by the original
     const bool disable = parse_int(p2, 0) != 0;
-    for (size_t i = 0; i < plots_[p].events.size(); ++i)
-        if (plots_[p].events[i].branch == p1) plots_[p].state[i].enabled = !disable;  // [M] exact compare
+    if (const auto bit = plots_[p].walk_by_branch.find(p1); bit != plots_[p].walk_by_branch.end())
+        for (const uint32_t ev : bit->second) plots_[p].state[ev].enabled = !disable;
 }
 
 void StoryModel::reward_disable_story_event(uint32_t p, uint32_t /*e*/, const std::string& /*type*/, const std::vector<StoryParam>& rp) {
@@ -1121,10 +1130,51 @@ const std::vector<uint32_t>& StoryModel::walk_of(uint32_t p, std::string_view ty
     return it == plots_[p].walk_by_type.end() ? none : it->second;
 }
 
+void StoryModel::ensure_ai_notif_index(uint32_t p) const {
+    const StoryPlot& plot = plots_[p];
+    if (!plot.ai_notif_dirty) return;
+    plot.ai_notif_by_name.clear();
+    for (const uint32_t e : walk_of(p, "STORY_AI_NOTIFICATION")) {
+        std::string_view s = text_at(plot.events[e].event_params, 1);
+        while (!s.empty()) {
+            while (!s.empty() && is_sep(s.front())) s.remove_prefix(1);
+            size_t len = 0;
+            while (len < s.size() && !is_sep(s[len])) ++len;
+            if (len) {
+                auto& list = plot.ai_notif_by_name[ascii_upper(s.substr(0, len))];
+                if (list.empty() || list.back() != e) list.push_back(e);
+            }
+            s.remove_prefix(len);
+        }
+    }
+    plot.ai_notif_dirty = false;
+}
+
 void StoryModel::dispatch_in(uint32_t p, const std::string& type, const StoryNotification& n) {
     if (p >= plots_.size() || !plots_[p].active || !plots_[p].in_table) return;
-    // the walk's events of this type, in walk order (a copy: a fire may rebuild the plot's lists)
-    const std::vector<uint32_t> walk = walk_of(p, type);
+    const std::vector<uint32_t>* src = nullptr;
+    if (type == "STORY_AI_NOTIFICATION") {
+        ensure_ai_notif_index(p);
+        const auto& idx = plots_[p].ai_notif_by_name;
+        if (idx.empty()) return;
+        const auto it = idx.find(n.name);
+        if (it == idx.end()) return;
+        src = &it->second;
+    } else {
+        src = &walk_of(p, type);
+        if (src->empty()) return;
+    }
+    constexpr size_t kSmallWalk = 8;  // limit: guard (stack buffer for small StoryModel walks; > 8 uses heap)
+    uint32_t small_buf[kSmallWalk];
+    std::vector<uint32_t> big_walk;
+    std::span<const uint32_t> walk;
+    if (src->size() <= kSmallWalk) {
+        std::copy(src->begin(), src->end(), small_buf);
+        walk = std::span<const uint32_t>(small_buf, src->size());
+    } else {
+        big_walk = *src;
+        walk = big_walk;
+    }
     for (const uint32_t e : walk) {
         if (plots_[p].events[e].type != type || !gated(p, e)) continue;
         if (!evaluate(p, e, type, n)) continue;
@@ -1169,6 +1219,7 @@ uint32_t StoryModel::replace_placeholder(std::string_view placeholder_upper, std
                 if (out == before) continue;
                 if (changes) changes->push_back({p, e, false, i, before});
                 text = std::move(out);
+                plots_[p].ai_notif_dirty = true;
             }
             // The base 0x45db20: Reward_Param1..3, whole text.
             for (uint32_t i = 0; i < ev.reward_params.size() && i < 3; ++i) {
@@ -1188,7 +1239,10 @@ void StoryModel::undo_changes(const std::vector<ParamChange>& changes) {
         if (it->plot >= plots_.size() || it->event >= plots_[it->plot].events.size()) continue;
         StoryEventDef& ev = plots_[it->plot].events[it->event];
         std::vector<StoryParam>& list = it->reward ? ev.reward_params : ev.event_params;
-        if (it->index < list.size()) list[it->index].text = it->before;
+        if (it->index < list.size()) {
+            list[it->index].text = it->before;
+            if (!it->reward) plots_[it->plot].ai_notif_dirty = true;
+        }
     }
 }
 
@@ -1300,8 +1354,7 @@ uint32_t StoryTable::set_of(const StoryModel* m) const {
 StoryTable::PlotRef StoryTable::find_plot(std::string_view name) const {
     const uint32_t key = crc32(name.data(), name.size());  // as passed: case and path kept (§2.1)
     for (const PlotRef& r : order_) {
-        const std::string& n = models_[r.set]->plot(r.plot).name;
-        if (crc32(n.data(), n.size()) == key) return r;
+        if (models_[r.set]->plot(r.plot).name_crc == key) return r;
     }
     return {};
 }
@@ -1344,7 +1397,9 @@ uint32_t StoryModel::poll(std::string_view type_in, const std::function<bool(con
     const size_t before = fired_.size();
     for (const uint32_t p : plot_walk_) {
         if (!plots_[p].active) continue;
-        const std::vector<uint32_t> walk = walk_of(p, type);
+        const std::vector<uint32_t>& ref = walk_of(p, type);
+        if (ref.empty()) continue;
+        const std::vector<uint32_t> walk = ref;
         for (const uint32_t e : walk) {
             if (plots_[p].events[e].type != type || !gated(p, e)) continue;
             if (match(plots_[p].events[e])) fire(p, e);
@@ -1364,7 +1419,9 @@ void StoryModel::set_clock(uint32_t frame, double seconds, bool paused) {
 void StoryModel::service_elapsed() {
     for (const uint32_t p : plot_walk_) {
         if (!plots_[p].active) continue;
-        const std::vector<uint32_t> walk = walk_of(p, "STORY_ELAPSED");
+        const std::vector<uint32_t>& ref = walk_of(p, "STORY_ELAPSED");
+        if (ref.empty()) continue;
+        const std::vector<uint32_t> walk = ref;
         for (const uint32_t e : walk) {
             if (plots_[p].events[e].type != "STORY_ELAPSED" || !gated(p, e)) continue;
             if (tick_timer(plots_[p].state[e], parse_float(text_at(plots_[p].events[e].event_params, 0), 0.0))) fire(p, e);
@@ -1374,37 +1431,39 @@ void StoryModel::service_elapsed() {
 
 void StoryModel::service_plot(uint32_t p) {
     if (p >= plots_.size() || !plots_[p].active) return;
-    const std::vector<uint32_t> walk = plots_[p].walk;
-    // Inactivity timers (0x52e7b0, Â§4.4).
-    for (const uint32_t e : walk) {
-        const StoryEventDef& def = plots_[p].events[e];
-        if (def.inactive_delay <= 0.0 || !gated(p, e)) continue;
-        StoryEventState& st = plots_[p].state[e];
-        if (st.inactive_start < 0.0) st.inactive_start = time_;
-        else if (time_ - st.inactive_start >= def.inactive_delay) fire(p, e, true);
+    // Inactivity timers (0x52e7b0, §4.4): only visit events with inactive_delay > 0 (copy guards against RANDOM_STORY).
+    if (!plots_[p].walk_inactive.empty()) {
+        const std::vector<uint32_t> walk = plots_[p].walk_inactive;
+        for (const uint32_t e : walk) {
+            const StoryEventDef& def = plots_[p].events[e];
+            if (def.inactive_delay <= 0.0 || !gated(p, e)) continue;
+            StoryEventState& st = plots_[p].state[e];
+            if (st.inactive_start < 0.0) st.inactive_start = time_;
+            else if (time_ - st.inactive_start >= def.inactive_delay) fire(p, e, true);
+        }
     }
-    // STORY_FLAG poll (0x52e730).
-    for (const uint32_t e : walk) {
-        const StoryEventDef& def = plots_[p].events[e];
-        if (def.type != "STORY_FLAG" || !gated(p, e)) continue;
-        const std::string_view op_text = text_at(def.event_params, 2);
-        const int32_t op = op_text.empty() ? 3 : enum_value(op_text);  // ctor default EQUAL_TO
-        const double value = static_cast<double>(parse_int(text_at(def.event_params, 1), 0));
-        for (const std::string& name : name_list(text_at(def.event_params, 0))) {
-            const auto it = flags_->find(name);
-            if (it == flags_->end()) continue;  // undefined flag: skipped
-            if (compare(static_cast<double>(it->second), op, value)) {
-                fire(p, e);
-                break;
+    // STORY_FLAG poll (0x52e730): only visit STORY_FLAG events.
+    if (const std::vector<uint32_t>& flag_ref = walk_of(p, "STORY_FLAG"); !flag_ref.empty()) {
+        const std::vector<uint32_t> walk = flag_ref;
+        for (const uint32_t e : walk) {
+            const StoryEventDef& def = plots_[p].events[e];
+            if (def.type != "STORY_FLAG" || !gated(p, e)) continue;
+            const std::string_view op_text = text_at(def.event_params, 2);
+            const int32_t op = op_text.empty() ? 3 : enum_value(op_text);  // ctor default EQUAL_TO
+            const double value = static_cast<double>(parse_int(text_at(def.event_params, 1), 0));
+            for (const std::string& name : name_list(text_at(def.event_params, 0))) {
+                const auto it = flags_->find(name);
+                if (it == flags_->end()) continue;  // undefined flag: skipped
+                if (compare(static_cast<double>(it->second), op, value)) {
+                    fire(p, e);
+                    break;
+                }
             }
         }
     }
     // Timeouts (legacy docs/re/STORY.md §8 item 4 [M]): an expired Timeout is cancelled and fires nothing; the event stays
-    // armed for its own trigger. Retail evidence: in the two hands-off UM01 runs the mission's 50 SPEECH_DONE events armed
-    // by Underworld_A01M01_Begin reach their 60 s default together; firing them there takes the plot script's one pending
-    // state slot (PGStoryMode Story_Event_Trigger) in the frame a dialog line ends, so CINE_Start_Mission_B waits for ever,
-    // while retail's cinematic runs on (Tyber at frame 3303, the landing spawns at 5361).
-    for (const uint32_t e : walk) {
+    // armed for its own trigger. Never calls fire(), so plots_ cannot reallocate and walk_timeout needs no copy.
+    for (const uint32_t e : plots_[p].walk_timeout) {
         if (!gated(p, e)) continue;
         StoryEventState& st = plots_[p].state[e];
         if (st.timeout_at >= 0.0 && time_ >= st.timeout_at) st.timeout_at = -1.0;
@@ -1414,7 +1473,9 @@ void StoryModel::service_plot(uint32_t p) {
 void StoryModel::service_objective_timeouts() {
     for (const uint32_t p : plot_walk_) {
         if (!plots_[p].active) continue;
-        const std::vector<uint32_t> walk = walk_of(p, "STORY_OBJECTIVE_TIMEOUT");
+        const std::vector<uint32_t>& ref = walk_of(p, "STORY_OBJECTIVE_TIMEOUT");
+        if (ref.empty()) continue;
+        const std::vector<uint32_t> walk = ref;
         for (const uint32_t e : walk) {
             if (plots_[p].events[e].type != "STORY_OBJECTIVE_TIMEOUT" || !gated(p, e)) continue;
             if (tick_timer(plots_[p].state[e], parse_float(text_at(plots_[p].events[e].event_params, 0), 0.0))) fire(p, e);

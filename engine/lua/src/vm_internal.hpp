@@ -17,6 +17,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -24,6 +25,8 @@
 // C++ linkage - no extern "C".
 #include <lauxlib.h>
 #include <lua.h>
+
+LUA_API void alamo_lua_createtable(lua_State* L, int narray, int nrec);  // CMakeLists.txt patch on lapi.c
 
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/profile.hpp"
@@ -36,6 +39,13 @@
 namespace alamo::lua {
 
 struct AiArg;  // ai_bridge.hpp
+class AiScriptHost;
+class GlobalValueStore;
+class LuaPlayerWorld;
+class ObjectBridge;
+class ScriptWrapperHost;
+class StoryModel;
+class StoryTable;
 
 namespace detail {
 
@@ -246,6 +256,7 @@ enum class DeadRule : uint8_t {
 struct MethodSlot {
     uint32_t row = kNoBinding;  // binding row, kNoBinding for extra (implemented-only) methods
     uint32_t cls = kNoClass;    // owner
+    uint32_t name_offset = 0;   // byte offset of method name inside `label`
     ImplFn fn = nullptr;        // nullptr = unbound stub
     std::string label;          // "GameObjectWrapper.Get_Position"
     ModeGate gate = ModeGate::None;
@@ -310,6 +321,40 @@ struct LuaVm::Impl {
     // #918: the log of a VM with neither an attached log nor a host one (presentation_of), made on first use. Outside
     // the Lua state, so not in the saved image (nothing reads it but presentation(vm)).
     std::unique_ptr<PresentationLog> own_presentation;
+    // Direct mirrors of registry host attachments (kept in sync by attach_* and LuaVm::read) so hot bindings
+    // avoid hashing registry key strings on every call. Never saved independently (registry stays authoritative).
+    struct AttachedHosts {
+        ObjectBridge* objects = nullptr;
+        LuaPlayerWorld* players = nullptr;
+        AiScriptHost* ai = nullptr;
+        AiTacticalScriptHost* ai_tactical = nullptr;
+        GlobalValueStore* global_values = nullptr;
+        ScriptWrapperHost* script_host = nullptr;
+        StoryModel* story = nullptr;
+        StoryTable* story_table = nullptr;
+        int32_t ai_script_id = -1;
+    };
+    AttachedHosts attached;
+    // Stamp-validated lookup indices for FindPlanet / Find_First_Object / Find_All_Objects_Of_Type / Get_All_Planets
+    // (rebuilt lazily when store or store->stamp() moves; vectors stay in canonical newest-first order).
+    struct QueryEntry {
+        objects::ObjectHandle h{};
+        uint32_t member = objects::kNone;
+    };
+    struct QueryCache {
+        const void* store = nullptr;
+        uint64_t stamp = 0;
+        const void* rep_bridge = nullptr;
+        bool rep_has_hook = false;
+        bool own_seen = false;
+        bool own_built = false;
+        bool rep_built = false;
+        bool planets_built = false;
+        std::unordered_map<uint32_t, QueryEntry> first_own_type;
+        std::unordered_map<uint32_t, std::vector<QueryEntry>> by_rep_type;
+        std::vector<objects::ObjectHandle> planets;
+    };
+    QueryCache query_cache;
 
     void message(std::string line);
     void kill_thread(int32_t id);  // marks; removal happens in reap()
@@ -364,6 +409,11 @@ struct Call {
 //            (class, key), kept for the VM's lifetime (their entities live as long as the session).
 // Value wrappers (PositionWrapper, BlockingStatus, created instances) are new userdata per call.
 void push_object(lua_State* L, LuaVm::Impl& vm, objects::ObjectHandle h);
+// Fast batch path for Find_All_Objects_Of_Type / Get_All_Planets: fetch the object-cache table once, then push
+// wrappers through it without re-probing LUA_REGISTRYINDEX on each object.
+void push_object_cache_table(lua_State* L, const LuaVm::Impl& vm);
+void push_object_in_cache(lua_State* L, LuaVm::Impl& vm, objects::ObjectHandle h, int cache_idx);
+void push_member_view_in_cache(lua_State* L, LuaVm::Impl& vm, objects::ObjectHandle h, uint32_t index, int cache_idx);
 // storyb t16 [port]: the store's objects a Lua search walks - all but the map decorations (objects::kFlagMapDecoration),
 // which retail keeps in the secondary store no search reads. Store order / newest first, as the store's own lists.
 std::vector<objects::ObjectHandle> script_objects(const objects::ObjectStore& st);

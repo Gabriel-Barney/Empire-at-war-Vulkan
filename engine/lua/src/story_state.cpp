@@ -473,6 +473,7 @@ bool StoryModel::read(ByteReader& r) {
                 return false;
         }
         if (!get_strs(r, plot.pending_script_triggers)) return false;
+        plot.ai_notif_dirty = true;
     }
     std::vector<StoryFired> fired;
     if (!get_count(r, n)) return false;

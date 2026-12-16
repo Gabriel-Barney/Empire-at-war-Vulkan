@@ -149,10 +149,13 @@ int m_is_category(Call& c) {
     if (!c.is_string(1)) return c.script_error_stop("GameObjectWrapper::Is_Category -- parameter 1 is not a valid string.");
     const objects::GameObjectTypes* ty = types(c);
     if (!ty) return push_bool(c, false);
-    const auto m = ty->enums().get(objects::EnumId::GameObjectCategory).convert(c.string(1));
-    if (!m) return c.script_error_stop("GameObjectWrapper::Is_Category -- unrecognized category %s.", std::string(c.string(1)).c_str());
+    const std::string_view arg = c.string(1);
+    const auto m = cached_enum_convert(ty->enums().get(objects::EnumId::GameObjectCategory), arg);
+    if (!m) return c.script_error_stop("GameObjectWrapper::Is_Category -- unrecognized category %s.", std::string(arg).c_str());
     const TypeIndex rep = representative_type(c, bridge(c), self_object(c));
-    return push_bool(c, (ty->get(rep, objects::tags::CategoryMask) & static_cast<uint64_t>(*m)) != 0);
+    const auto& masks = ty->columns().category_mask;
+    const uint64_t mask = rep < masks.size() ? masks[rep] : 0u;
+    return push_bool(c, (mask & static_cast<uint64_t>(*m)) != 0);
 }
 
 int m_has_property(Call& c) {
@@ -161,9 +164,12 @@ int m_has_property(Call& c) {
     if (!c.is_string(1)) return c.script_error_stop("GameObjectWrapper::Has_Property -- invalid type for parameter 1. Expected string.");
     const objects::GameObjectTypes* ty = types(c);
     if (!ty) return push_bool(c, false);
-    const auto m = ty->enums().get(objects::EnumId::GameObjectProperties).convert(c.string(1));
+    const auto m = cached_enum_convert(ty->enums().get(objects::EnumId::GameObjectProperties), c.string(1));
     if (!m || *m == 0) return push_bool(c, false);
-    return push_bool(c, (ty->get(store(c)->type(self_object(c)), objects::tags::Property_Flags) & static_cast<uint64_t>(*m)) != 0);
+    const TypeIndex t = store(c)->type(self_object(c));
+    const auto& props = ty->columns().property_flags;
+    const uint64_t mask = t < props.size() ? props[t] : 0u;
+    return push_bool(c, (mask & static_cast<uint64_t>(*m)) != 0);
 }
 
 // Get_Game_Scoring_Type() (legacy docs/re/MCX8_BINDINGS_OBJECTS.md §Get_Game_Scoring_Type) [H], first hit: a TEAM container's
@@ -426,7 +432,10 @@ int m_get_space_station(Call& c) {
     };
     ObjectHandle best{};
     int32_t best_owner = 0;
-    for (const ObjectHandle h : detail::script_objects_newest_first(*st)) {
+    const std::span<const ObjectHandle> all = st->all_objects();
+    for (size_t k = all.size(); k-- > 0;) {
+        const ObjectHandle h = all[k];
+        if ((st->flags(h) & objects::kFlagMapDecoration) != 0) continue;
         if (!st->active(h) || !st->has_behavior(h, kStarBase) || st->has_behavior(h, kCapturePoint)) continue;
         const int32_t owner = st->owner(h);
         if (!allied(owner) || (best && owner >= best_owner)) continue;

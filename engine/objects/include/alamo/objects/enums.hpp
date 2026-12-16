@@ -59,12 +59,17 @@ public:
         std::string name;  // normalised (trimmed, upper-cased)
         int64_t value = 0;
     };
+    struct HashSlot {
+        uint64_t hash = 0;  // 0 = empty slot; valid hashes are non-zero
+        uint32_t index = 0;
+    };
     std::string_view enum_name;  // e.g. "GameObjectCategoryType"
     bool bitfield = false;
     bool dynamic = false;
     bool valid = false;            // false: absent or discarded -> every conversion fails
     bool from_file = false;        // dynamic: loaded from Data\XML\Enum (else built-in fallback)
     std::vector<Entry> entries;    // registration order
+    std::vector<HashSlot> index_;  // open-addressed O(1) lookup table over `entries`
 
     // Registers one entry; false (and the converter is discarded) on a duplicate name, or for a
     // dynamic converter a duplicate value.

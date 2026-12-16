@@ -10,6 +10,7 @@
 #if defined(ALAMO_LUA_PLAYERS)
 
 #include <algorithm>
+#include <array>
 #include <string>
 #include <utility>
 #include <vector>
@@ -48,9 +49,13 @@ LuaPlayerWorld* world_of(lua_State* L) { return detail::registry_ptr<LuaPlayerWo
 
 void attach_player_world(LuaVm& vm, LuaPlayerWorld* world) {
     detail::set_registry_ptr(vm.state(), kWorldKey, world);
+    if (LuaVm::Impl* impl = vm.raw_impl()) impl->attached.players = world;
 }
 
-LuaPlayerWorld* player_world(LuaVm& vm) { return world_of(vm.state()); }
+LuaPlayerWorld* player_world(LuaVm& vm) {
+    if (LuaVm::Impl* impl = vm.raw_impl()) return impl->attached.players;
+    return world_of(vm.state());
+}
 
 // ================================================================ bindings
 
@@ -85,7 +90,7 @@ uint32_t cls_distribution() {
 
 // The world, when the receiver is a valid player of it.
 LuaPlayerWorld* self_world(Call& c) {
-    LuaPlayerWorld* w = world_of(c.L);
+    LuaPlayerWorld* w = c.vm->attached.players;
     return (w && w->valid(c.self->id)) ? w : nullptr;
 }
 // q6 t11 (legacy docs/re/LUA_API.md "Dead or null wrappers"): a PlayerWrapper without a player (+0x28 null; here: no player world, or
@@ -189,14 +194,14 @@ int array_length(lua_State* L, int index) {
 int g_find_player(Call& c) {
     if (c.nargs != 1) return c.script_error_stop("Find_Player -- invalid number of parameters. Expected 1, got %d.", c.nargs);
     if (!c.is_string(1)) return c.script_error_stop("Find_Player -- invalid type for parameter 1. Expected string.");
-    const LuaPlayerWorld* w = world_of(c.L);
+    const LuaPlayerWorld* w = c.vm->attached.players;
     if (!w) return push_nil(c);
     const std::string_view name = c.string(1);
     // q6 t11 (legacy docs/re/LUA_API.md "Lookups"): a name that is not a faction is a script error; a faction without a player is nil.
     const bool local = ascii_iequals(name, "local");
-    if (!local && w->faction_known(name) == 0)
-        return c.script_error_stop("Find_Player -- unknown faction %s.", std::string(name).c_str());
     const int32_t p = local ? w->local_player() : w->find_faction_player(name);
+    if (!local && p < 0 && w->faction_known(name) == 0)
+        return c.script_error_stop("Find_Player -- unknown faction %s.", std::string(name).c_str());
     if (!w->valid(p)) return push_nil(c);
     detail::push_player(c.L, *c.vm, p);
     return 1;
@@ -464,13 +469,13 @@ int m_enable_advisor_hints(Call& c) {
 int g_suspend_ai(Call& c) {
     if (c.nargs < 1) return c.script_error_stop("LuaSuspendAI -- Expected float parameter 1");
     if (!c.is_number(1)) return c.script_error_stop("LuaSuspendAI -- Invalid parameter 1, expected a float");
-    if (LuaPlayerWorld* w = world_of(c.L)) w->set_ai_suspended(c.number(1) != 0.0);
+    if (LuaPlayerWorld* w = c.vm->attached.players) w->set_ai_suspended(c.number(1) != 0.0);
     return 0;
 }
 
 int g_purge_goals(Call& c) {
     if (c.nargs != 1) return c.script_error_stop("Purge_Goals -- invalid number of parameters. Expected 1, got %d.", c.nargs);
-    LuaPlayerWorld* w = world_of(c.L);
+    LuaPlayerWorld* w = c.vm->attached.players;
     const int32_t p = player_arg(c, 1, w);
     if (p < 0) return c.script_error_stop("Purge_Goals -- invalid type for parameter 1. Expected a player.");
     w->purge_goal_requests.push_back(p);
@@ -485,7 +490,7 @@ int g_give_desire_bonus(Call& c) {
     // q6 t11 (legacy docs/re/LUA_API.md "Count messages that are stale"): the code takes exactly 5 (the message says 4).
     if (c.nargs != 5)
         return c.script_error_stop("Give_Desire_Bonus : invalid number of parameters. Expected 4, got %d.", c.nargs);
-    LuaPlayerWorld* w = world_of(c.L);
+    LuaPlayerWorld* w = c.vm->attached.players;
     const int32_t p = player_arg(c, 1, w);
     if (p < 0) return c.script_error_stop("Give_Desire_Bonus : invalid type for parameter 1. Expected player.");
     if (!c.is_string(2)) return c.script_error_stop("Give_Desire_Bonus : invalid type for parameter 2. Expected string.");
@@ -524,7 +529,7 @@ int m_budget_flush_category(Call& c) {
     if (c.nargs != 1)
         return c.script_error_stop("BudgetWrapper::Flush_Category -- Invalid number of parameters. Expected 1, got %d.", c.nargs);
     if (!c.is_string(1)) return c.script_error_stop("BudgetWrapper::Flush_Category -- invalid type for parameter 1. Expected string");
-    LuaPlayerWorld* w = world_of(c.L);
+    LuaPlayerWorld* w = c.vm->attached.players;
     if (!w) return 0;
     if (w->goal_category_known && !w->goal_category_known(c.string(1))) {
         const std::string cat(c.string(1));
@@ -572,7 +577,30 @@ bool perception_target(Call& c, const LuaPlayerWorld* w, int i, int32_t& out) {
 int evaluate_perception(Call& c, const LuaPlayerWorld* w, const PerceptionSource& src, std::string_view name,
                         int32_t self, int32_t target) {
     if (!src.equations || !src.resolver) return push_nil(c);
-    const uint32_t eq = src.equations->find(name);
+    // limit: guard per-thread equation name cache slots; collisions fall back to EquationSet::find
+    constexpr size_t kEqCacheSlots = 128;
+    struct EqCacheSlot {
+        const ai::EquationSet* set = nullptr;
+        size_t set_size = 0;
+        std::string name;
+        uint32_t eq = ai::kUnresolved;
+    };
+    thread_local std::array<EqCacheSlot, kEqCacheSlots> eq_cache;
+    uint64_t nh = 1469598103934665603ull;
+    for (const char ch : name) nh = (nh ^ static_cast<unsigned char>(ch)) * 1099511628211ull;
+    EqCacheSlot& slot = eq_cache[static_cast<size_t>((nh ^ (nh >> 32)) & (kEqCacheSlots - 1))];
+    uint32_t eq = ai::kUnresolved;
+    if (slot.set == src.equations && slot.set_size == src.equations->size() && slot.name == name) {
+        eq = slot.eq;
+    } else {
+        eq = src.equations->find(name);
+        if (eq != ai::kUnresolved) {
+            slot.set = src.equations;
+            slot.set_size = src.equations->size();
+            slot.name.assign(name);
+            slot.eq = eq;
+        }
+    }
     if (eq == ai::kUnresolved) {
         c.vm->message("[EvaluatePerception] unknown perception '" + std::string(name) + "'");
         return push_nil(c);
@@ -595,30 +623,31 @@ int g_evaluate_perception(Call& c) {
     if (c.nargs != 2 && c.nargs != 3)
         return c.script_error_stop("Evaluate_Perception: Invalid number of parameters. Expected 2 or 3, got %d.", c.nargs);
     if (!c.is_string(1)) return c.script_error_stop("Evaluate_Perception: Invalid parameter type for parameter 1. Expected string.");
+    const std::string_view name = c.string(1);
     // OI lua (A1 ask 2): with a tactical AI host attached (the tactical AI VMs) the tactical context evaluates it and
     // the target may be an AITargetLocationWrapper or a task force (replaces the EvaluatePerception shim).
     if (const Ud* pl = c.userdata(2, detail::cls_player())) {
-        const int r = detail::tactical_evaluate_perception(c, c.string(1), pl->id, c.nargs == 3 ? 3 : 0);
+        const int r = detail::tactical_evaluate_perception(c, name, pl->id, c.nargs == 3 ? 3 : 0);
         if (r != -2) return r;
     }
-    const LuaPlayerWorld* w = world_of(c.L);
+    const LuaPlayerWorld* w = c.vm->attached.players;
     const int32_t p = player_arg(c, 2, w);
     if (p < 0) return c.script_error_stop("Evaluate_Perception: Invalid parameter type for parameter 2. Expected player object.");
     // The shared player world can still hold the galaxy's resolver during a battle.
     // Resolve a tactical object before converting it to a galactic target.
-    if (c.nargs == 3 && c.vm->owner) {
-        const ObjectBridge* b = attached_object_bridge(*c.vm->owner);
+    if (c.nargs == 3) {
+        const ObjectBridge* b = c.vm->attached.objects;
         if (b && b->evaluate_object) {
             if (const auto object = object_arg(c, 3)) {
                 double value = 0.0;
-                return b->evaluate_object(c.string(1), p, object, value) ? push_num(c, value) : push_nil(c);
+                return b->evaluate_object(name, p, object, value) ? push_num(c, value) : push_nil(c);
             }
         }
     }
     int32_t target = -1;
     if (c.nargs == 3 && !perception_target(c, w, 3, target))
         return c.script_error_stop("Evaluate_Perception: Invalid parameter type for parameter 3. Expected AI target or game object.");
-    return evaluate_perception(c, w, w->perception(), c.string(1), p, target);
+    return evaluate_perception(c, w, w->perception(), name, p, target);
 }
 
 // 0x69e1b0 in a tactical mode with a parent galaxy (players.hpp TacticalGalacticContext, A1_READINGS §38).
@@ -627,9 +656,10 @@ int evaluate_in_parent_galaxy(Call& c, const LuaPlayerWorld* w, const TacticalGa
         return c.script_error_stop("Evaluate_In_Galactic_Context: Invalid number of parameters.  Expected 2, got %d.", c.nargs);
     if (!c.is_string(1))
         return c.script_error_stop("Evaluate_In_Galactic_Context: Invalid parameter type for parameter 1. Expected string.");
-    const std::string name(c.string(1));
+    const std::string_view name = c.string(1);
     const uint32_t eq = tg.source.equations ? tg.source.equations->find(name) : ai::kUnresolved;
-    if (eq == ai::kUnresolved) return c.script_error_stop("Evaluate_In_Galactic_Context: Unrecognised perception function %s.", name.c_str());
+    if (eq == ai::kUnresolved)
+        return c.script_error_stop("Evaluate_In_Galactic_Context: Unrecognised perception function %s.", std::string(name).c_str());
     const int32_t p = player_arg(c, 2, w);
     if (p < 0)
         return c.script_error_stop("Evaluate_In_Galactic_Context: Invalid parameter type for parameter 2.  Expected player object.");
@@ -645,7 +675,7 @@ int evaluate_in_parent_galaxy(Call& c, const LuaPlayerWorld* w, const TacticalGa
     ctx.rng = c.vm->host.rng ? &c.vm->host.rng->synced() : nullptr;  // Script_ evaluators only (as evaluate_perception)
     ctx.game_seed = tg.source.game_seed;
     const ai::EvalResult r = ai::evaluate(*tg.source.equations, eq, ctx, *tg.source.resolver);
-    if (!r.ok) return c.script_error_stop("Evaluate_Perception: Error evaluating perception function %s.", name.c_str());
+    if (!r.ok) return c.script_error_stop("Evaluate_Perception: Error evaluating perception function %s.", std::string(name).c_str());
     return push_num(c, r.value);
 }
 
@@ -653,7 +683,8 @@ int evaluate_in_parent_galaxy(Call& c, const LuaPlayerWorld* w, const TacticalGa
 // spawned from a campaign (a parent galaxy, set by the battle host: evaluate_in_parent_galaxy) evaluates; without one -
 // every plain galactic game included - the original warns and returns nothing, before any argument check.
 int g_evaluate_in_galactic_context(Call& c) {
-    if (const LuaPlayerWorld* tw = world_of(c.L); tw && tw->tactical_galactic()) return evaluate_in_parent_galaxy(c, tw, *tw->tactical_galactic());
+    if (const LuaPlayerWorld* tw = c.vm->attached.players; tw && tw->tactical_galactic())
+        return evaluate_in_parent_galaxy(c, tw, *tw->tactical_galactic());
     return c.script_warning("Evaluate_In_Galactic_Context: This function may only be used in tactical games spawned from campaign mode.");
 }
 
@@ -754,7 +785,7 @@ int m_list_parse(Call& c) {
 // a properties entry, only the target's own game object is tested (when it is an enemy unit).
 int g_evaluate_type_list(Call& c) {
     if (c.nargs != 3) return c.script_error_stop("Evaluate_Type_List: Invalid number of parameters. Expected 3, got %d.", c.nargs);
-    const LuaPlayerWorld* w = world_of(c.L);
+    const LuaPlayerWorld* w = c.vm->attached.players;
     const int32_t self = player_arg(c, 1, w);
     if (self < 0)
         return c.script_error_stop("Evaluate_Type_List: Invalid parameter type for parameter 1. Expected Player Wrapper.");
@@ -834,7 +865,7 @@ int g_evaluate_type_list(Call& c) {
             }
         }
     }
-    lua_newtable(c.L);
+    alamo_lua_createtable(c.L, static_cast<int>(found.size()), 0);
     for (size_t i = 0; i < found.size(); ++i) {
         lua_pushboolean(c.L, found[i] ? 1 : 0);
         lua_rawseti(c.L, -2, static_cast<int>(i + 1));
@@ -925,7 +956,7 @@ int m_dist_sample(Call& c) {
 int m_type_is_build_locked(Call& c) {
     if (c.nargs != 1)
         return c.script_error_stop("GameObjectTypeWrapper::Is_Build_Locked -- invalid number of parameters. Expected 1, got %d.", c.nargs);
-    const LuaPlayerWorld* w = world_of(c.L);
+    const LuaPlayerWorld* w = c.vm->attached.players;
     const int32_t p = player_arg(c, 1, w);
     if (!c.userdata(1, detail::cls_player()))
         return c.script_error_stop("GameObjectTypeWrapper::Is_Build_Locked -- invalid type for parameter 1. Expected player");
@@ -941,10 +972,18 @@ int m_type_is_affiliated_with(Call& c) {
         return c.script_error_stop("GameObjectTypeWrapper::Is_Affiliated_With -- invalid number of parameters. Expected 1, got %d.", c.nargs);
     if (!c.userdata(1, detail::cls_player()))
         return c.script_error_stop("GameObjectTypeWrapper::Is_Affiliated_With -- invalid type for parameter 1. Expected player");
-    const LuaPlayerWorld* w = world_of(c.L);
+    const LuaPlayerWorld* w = c.vm->attached.players;
     const int32_t p = player_arg(c, 1, w);
     const objects::GameObjectTypes* ty = c.vm->host.types;
     if (p < 0 || !ty || c.self->value >= ty->raw().type_count()) return push_bool(c, false);
+    if (const galactic::GalacticSim* sim = w->galactic();
+        sim && static_cast<size_t>(p) < sim->players().size() && c.self->value < sim->rules().types.size()) {
+        const uint32_t f = sim->players()[static_cast<size_t>(p)].faction;
+        if (f != galactic::kNoIndex) {
+            const auto& aff = sim->rules().types[static_cast<size_t>(c.self->value)].affiliation;
+            return push_bool(c, std::find(aff.begin(), aff.end(), f) != aff.end());
+        }
+    }
     const std::string faction = w->faction_name(p);
     for (const std::string_view a : ty->raw().get_list(static_cast<objects::TypeIndex>(c.self->value), objects::tags::Affiliation.tag))
         if (ascii_iequals(a, faction)) return push_bool(c, true);
@@ -967,7 +1006,7 @@ PlanetIndex planet_row(const galactic::GalacticSim* sim, objects::ObjectHandle h
 //     on the raw revealed byte never applies to Lua. Only this fallback returns nil for an unreachable planet.
 int g_find_path(Call& c) {
     if (c.nargs != 3) return c.script_error_stop("Find_Path -- invalid number of parameters. Expected 3, got %d.", c.nargs);
-    const LuaPlayerWorld* w = world_of(c.L);
+    const LuaPlayerWorld* w = c.vm->attached.players;
     const galactic::GalacticSim* sim = galactic_of(c, w);
     const PlanetIndex a = planet_row(sim, object_arg(c, 2));
     const PlanetIndex b = planet_row(sim, object_arg(c, 3));
@@ -993,12 +1032,19 @@ int g_find_path(Call& c) {
     }
     // Find_Path (0x69da70) returns a table even when the AI finder has no route.
     // TR's PathBonusForDistantTargets passes that empty table to Apply_Markup.
-    lua_newtable(c.L);
-    int n = 0;
-    for (const PlanetIndex row : path) {
-        if (row >= sim->planets().size()) continue;
-        detail::push_object(c.L, *c.vm, sim->planets()[row].object);
-        lua_rawseti(c.L, -2, ++n);
+    alamo_lua_createtable(c.L, static_cast<int>(path.size()), 0);
+    if (!path.empty()) {
+        const int tbl = lua_gettop(c.L);
+        detail::push_object_cache_table(c.L, *c.vm);
+        const int cache = lua_gettop(c.L);
+        int n = 0;
+        const auto planets = sim->planets();
+        for (const PlanetIndex row : path) {
+            if (row >= planets.size()) continue;
+            detail::push_object_in_cache(c.L, *c.vm, planets[row].object, cache);
+            lua_rawseti(c.L, tbl, ++n);
+        }
+        lua_pop(c.L, 1);
     }
     return 1;
 }
@@ -1006,7 +1052,7 @@ int g_find_path(Call& c) {
 // GetCurrentTime.Galactic_Time() (legacy docs/re/MCX8_BINDINGS_PLAYERS_STORY.md "LuaGetTime.Galactic_Time") [H]: the galactic mode's
 // frame x the float seconds-per-frame (1/30), multiplied in float and widened; nothing without a galactic mode.
 int m_galactic_time(Call& c) {
-    const LuaPlayerWorld* w = world_of(c.L);
+    const LuaPlayerWorld* w = c.vm->attached.players;
     const galactic::GalacticSim* sim = w ? w->galactic() : nullptr;
     if (!sim) return 0;
     return push_num(c, static_cast<double>(static_cast<float>(sim->frame()) * (1.0f / 30.0f)));
@@ -1014,7 +1060,7 @@ int m_galactic_time(Call& c) {
 
 // Planet facts (GameObjectWrapper on a galactic planet object): starbase level, corruption, destroyed.
 const galactic::PlanetState* self_planet(Call& c) {
-    const galactic::GalacticSim* sim = galactic_of(c, world_of(c.L));
+    const galactic::GalacticSim* sim = galactic_of(c, c.vm->attached.players);
     const PlanetIndex row = planet_row(sim, detail::object_handle(*c.self));
     return row == kInvalidPlanet ? nullptr : &sim->planets()[row];
 }
@@ -1035,7 +1081,7 @@ int m_is_planet_destroyed(Call& c) {
 
 // Mutable sim for the direct Lua operations (Assemble_Fleet): galactic scripts only.
 galactic::GalacticSim* galactic_mut(Call& c) {
-    LuaPlayerWorld* w = world_of(c.L);
+    LuaPlayerWorld* w = c.vm->attached.players;
     galactic::GalacticSim* sim = w ? w->galactic() : nullptr;
     return (sim && c.vm->host.store == &sim->store()) ? sim : nullptr;
 }
@@ -1076,7 +1122,7 @@ int g_assemble_fleet(Call& c) {
 // Returns nothing.
 int m_invade(Call& c) {
     if (c.nargs != 0) return c.script_error_stop("GameObjectWrapper::Invade -- invalid number of parameters. Expected 0, got %d.", c.nargs);
-    LuaPlayerWorld* w = world_of(c.L);
+    LuaPlayerWorld* w = c.vm->attached.players;
     const galactic::GalacticSim* sim = galactic_of(c, w);
     if (!sim) return 0;
     auto warn = [&c](const std::string& what) { c.vm->message("SCRIPT WARNING: GameObjectWrapper::Invade -- " + what); };
@@ -1116,7 +1162,7 @@ int m_invade(Call& c) {
     }
     if (ids.empty() || issuer < 0 || issuer >= commands::kMaxPlayerSlots) return 0;  // 0x48ff50 keeps none: silently
 #if ALAMO_LUA_HAVE_COMMANDS
-    ObjectBridge* b = attached_object_bridge(*c.vm->owner);
+    ObjectBridge* b = c.vm->attached.objects;
     if (!b) return 0;
     ++b->orders_issued;
     if (!b->pipeline) return 0;
@@ -1134,7 +1180,7 @@ constexpr int32_t kMaxBaseLevel = 5;
 int wait_for_base(Call& c, bool starbase) {
     const char* who = starbase ? "WaitForStarbase" : "WaitForGroundbase";
     if (c.nargs != 2) return c.script_error_stop("WaitForGroundBase : Invalid number of parameters: %d should be 2.", c.nargs);  // (sic, both)
-    const galactic::GalacticSim* sim = galactic_of(c, world_of(c.L));
+    const galactic::GalacticSim* sim = galactic_of(c, c.vm->attached.players);
     const objects::ObjectHandle planet = object_arg(c, 1);
     if (!c.userdata(1, detail::cls_game_object()) || (sim && planet_row(sim, planet) == kInvalidPlanet))
         return c.script_error_stop("%s : Invalid type for parameter 1. Expected planet game object.", who);
@@ -1156,7 +1202,7 @@ int g_wait_for_groundbase(Call& c) { return wait_for_base(c, false); }
 // Next base type of a planet [inferred]: the first type (type index order) of the base kind whose Base_Level
 // is the planet's current level + 1 and whose Affiliation names the planet owner's faction (or is empty).
 int next_base_type(Call& c, objects::ObjectHandle planet, bool starbase) {
-    const galactic::GalacticSim* sim = galactic_of(c, world_of(c.L));
+    const galactic::GalacticSim* sim = galactic_of(c, c.vm->attached.players);
     const PlanetIndex row = planet_row(sim, planet);
     if (row == kInvalidPlanet) return push_nil(c);
     const galactic::PlanetState& p = sim->planets()[row];
@@ -1179,7 +1225,7 @@ int next_base_type(Call& c, objects::ObjectHandle planet, bool starbase) {
 int g_get_next_base_type(Call& c, bool starbase) {
     const char* who = starbase ? "GetNextStarbaseType" : "GetNextGroundbaseType";
     if (c.nargs != 1) return c.script_error_stop("%s : invalid number of parameters. Expected 1, got %d.", who, c.nargs);
-    const galactic::GalacticSim* sim = galactic_of(c, world_of(c.L));
+    const galactic::GalacticSim* sim = galactic_of(c, c.vm->attached.players);
     const objects::ObjectHandle planet = object_arg(c, 1);
     if (!c.userdata(1, detail::cls_game_object()) || (sim && planet_row(sim, planet) == kInvalidPlanet))
         return c.script_error_stop("%s : invalid parameter type. Expected planet game object.", who);
@@ -1194,7 +1240,7 @@ int m_get_next_starbase_type(Call& c) { return next_base_type(c, detail::object_
 // destroyed is not tested). An object that is not a planet is a script error (its type name), no value; a PLANET object
 // without galactic planet data is false.
 int m_get_is_planet_ai_usable(Call& c) {
-    const galactic::GalacticSim* sim = galactic_of(c, world_of(c.L));
+    const galactic::GalacticSim* sim = galactic_of(c, c.vm->attached.players);
     const objects::ObjectHandle self = detail::object_handle(*c.self);
     const PlanetIndex row = planet_row(sim, self);
     if (row != kInvalidPlanet) return push_bool(c, sim->is_planet_revealed(row));
@@ -1215,7 +1261,7 @@ int m_can_land_on_planet(Call& c) {
         return c.script_error_stop("GameObjectWrapper::Can_Land_On_Planet -- invalid number of parameters. Expected 1, got %d.", c.nargs);
     if (!c.userdata(1, detail::cls_game_object()))
         return c.script_error_stop("GameObjectWrapper::Can_Land_On_Planet -- invalid type for parameter 1. Expected game object.");
-    const galactic::GalacticSim* sim = galactic_of(c, world_of(c.L));
+    const galactic::GalacticSim* sim = galactic_of(c, c.vm->attached.players);
     const PlanetIndex row = planet_row(sim, object_arg(c, 1));
     if (row == kInvalidPlanet) return push_bool(c, false);
     const galactic::PlanetState& p = sim->planets()[row];
@@ -1302,7 +1348,7 @@ std::span<const detail::ImplEntry> detail::impl_players() { return kImpl; }
 // WaitForStarbase / WaitForGroundbase blocks: finished when the planet (by object id) reaches the level, or
 // when it is gone / the script has no galactic sim (nothing to wait for).
 bool detail::galactic_block_finished(Call& c) {
-    const galactic::GalacticSim* sim = galactic_of(c, world_of(c.L));
+    const galactic::GalacticSim* sim = galactic_of(c, c.vm->attached.players);
     if (!sim) return true;
     const PlanetIndex row = planet_row(sim, sim->store().find(c.self->id));
     if (row == kInvalidPlanet) return true;
@@ -1368,7 +1414,7 @@ void detail::galactic_trigger(Call& c, const std::vector<std::pair<objects::Obje
 }
 
 bool detail::black_market_allows(Call& c, int32_t player, std::string_view ability_name, bool must_be_bought) {
-    const LuaPlayerWorld* w = world_of(c.L);
+    const LuaPlayerWorld* w = c.vm->attached.players;
     const galactic::GalacticSim* sim = w ? w->galactic() : nullptr;
     if (!sim || !must_be_bought) return true;
     return sim->bm_allows_unit_ability(player, galactic::special_name_crc(ability_name), true);
@@ -1383,7 +1429,7 @@ objects::ObjectHandle detail::galactic_spawn_unit(Call& c, uint32_t type, int32_
 }
 
 bool detail::galactic_container_of(Call& c, objects::ObjectHandle object, objects::ObjectHandle& out) {
-    const galactic::GalacticSim* sim = galactic_of(c, world_of(c.L));
+    const galactic::GalacticSim* sim = galactic_of(c, c.vm->attached.players);
     if (!sim) return false;
     out = sim->container_of(object);
     return true;

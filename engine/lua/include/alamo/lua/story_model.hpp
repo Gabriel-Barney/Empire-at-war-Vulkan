@@ -44,7 +44,10 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
+
+#include "alamo/core/ascii.hpp"
 
 namespace alamo {
 class FileProvider;
@@ -233,8 +236,22 @@ struct StoryEventState {
     uint32_t lua_edits = 0;  // Set_Event_Parameter / Set_Reward_* / dialog edits (hashed with the params)
 };
 
+struct StoryNameHash {
+    using is_transparent = void;
+    size_t operator()(std::string_view s) const noexcept {
+        uint64_t h = 1469598103934665603ull;
+        for (const char c : s) h = (h ^ static_cast<unsigned char>(ascii_to_upper(c))) * 1099511628211ull;
+        return static_cast<size_t>(h ^ (h >> 32));
+    }
+};
+struct StoryNameEqual {
+    using is_transparent = void;
+    bool operator()(std::string_view a, std::string_view b) const noexcept { return ascii_iequals(a, b); }
+};
+
 struct StoryPlot {
     std::string name;        // file name as listed, e.g. "Story_Campaign_Underworld.xml"
+    uint32_t name_crc = 0;   // precomputed crc32(name) for O(1) find_plot comparisons
     std::string lua_script;  // <Lua_Script> paired with this plot ("" = none)
     bool active = false;     // false = suspended
     // q6 t03 (legacy docs/re/STORY.md §2.1): false when a later-loaded plot of the same file name (same model, or a later model of the
@@ -242,11 +259,18 @@ struct StoryPlot {
     bool in_table = true;
     std::vector<StoryEventDef> events;
     std::vector<StoryEventState> state;
-    std::map<std::string, uint32_t> by_name;  // upper-case event name -> index (first definition)
-    std::vector<uint32_t> walk;               // event indices in the original's table order
+    std::map<std::string, uint32_t, std::less<>> by_name;  // upper-case event name -> index (first definition)
+    std::vector<uint32_t> walk;                            // event indices in the original's table order
     // [port] `walk` split by event type (each list in walk order): a dispatch visits only the events of its type
     // (Thrawn's Revenge: thousands of events, ~60 us a Story_Event when every one was compared).
     std::map<std::string, std::vector<uint32_t>, std::less<>> walk_by_type;
+    // [port] `walk` split by exact case-sensitive branch name for O(branch size) RESET_BRANCH / DISABLE_BRANCH.
+    std::unordered_map<std::string, std::vector<uint32_t>> walk_by_branch;
+    // [port] lazy O(1) index of STORY_AI_NOTIFICATION events by Event_Param2 name, in walk order (rebuilt when dirty).
+    mutable std::unordered_map<std::string, std::vector<uint32_t>, StoryNameHash, StoryNameEqual> ai_notif_by_name;
+    mutable bool ai_notif_dirty = true;
+    std::vector<uint32_t> walk_inactive;  // walk subset with inactive_delay > 0
+    std::vector<uint32_t> walk_timeout;   // walk subset with timeout > 0
     std::vector<std::string> pending_script_triggers;  // fired names not delivered (no VM attached)
 };
 
@@ -525,6 +549,7 @@ private:
     void reward_story_goal_completed(uint32_t p, uint32_t e, const std::string& type, const std::vector<StoryParam>& rp);
     void call_script(uint32_t p, const std::string& name);
     void build_plot_order();
+    void ensure_ai_notif_index(uint32_t p) const;
     StoryObjective* find_objective(std::string_view text);
 
     std::vector<StoryPlot> plots_;

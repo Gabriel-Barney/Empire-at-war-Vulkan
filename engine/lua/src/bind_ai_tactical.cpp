@@ -21,17 +21,10 @@ using detail::Call;
 using detail::Ud;
 
 const char kTacticalHostKey[] = "alamo.ai.tactical.host";
-const char kScriptKey[] = "alamo.ai.script";  // bind_ai.cpp: the calling script id (shared registry key)
 
 AiTacticalScriptHost* host_of(lua_State* L) { return detail::registry_ptr<AiTacticalScriptHost>(L, kTacticalHostKey); }
-
-int32_t script_of(lua_State* L) {
-    lua_pushstring(L, kScriptKey);
-    lua_rawget(L, LUA_REGISTRYINDEX);
-    const int32_t id = lua_type(L, -1) == LUA_TNUMBER ? detail::to_int(lua_tonumber(L, -1)) : -1;
-    lua_pop(L, 1);
-    return id;
-}
+AiTacticalScriptHost* host_of(const Call& c) { return c.vm->attached.ai_tactical; }
+int32_t script_of(const Call& c) { return c.vm->attached.ai_script_id; }
 
 uint32_t cls(const char* name) { return detail::class_id(name); }
 void push_position(lua_State* L, float x, float y, float z) { detail::push_position(L, Vec3{x, y, z}); }
@@ -101,7 +94,7 @@ int tf_order(Call& c, AiTacticalOrder order, const char* name) {
     bool flag = false;
     for (int i = 2; i <= c.nargs; ++i)
         if (is_bool(c, i)) flag = lua_toboolean(c.L, c.idx(i)) != 0;
-    AiTacticalScriptHost* h = host_of(c.L);
+    AiTacticalScriptHost* h = host_of(c);
     if (!h) return push_nil(c);
     if (order == AiTacticalOrder::GuardTarget) note_order_caller(c, *h);
     return push_status(c, h->tf_tactical_order(c.self->id, order, a, p, number, flag));
@@ -158,7 +151,7 @@ int m_prepare_ambush(Call& c) {
     if (!c.is_number(3) || !(c.number(3) > 0.0)) return c.script_error_stop("Parameter 3 is not a positive number");
     if (!c.is_number(4)) return c.script_error_stop("Parameter 4 is not a number");
     const bool zone_path = is_land && c.nargs == 5 && is_bool(c, 5) && lua_toboolean(c.L, c.idx(5)) != 0;
-    AiTacticalScriptHost* h = host_of(c.L);
+    AiTacticalScriptHost* h = host_of(c);
     if (!h) return push_nil(c);
     std::string name;
     const int32_t st = h->tf_prepare_ambush(c.self->id, a, direction, c.number(3), c.number(4), zone_path, &name);
@@ -184,7 +177,7 @@ int m_tf_attack_target(Call& c) {
         return c.script_error_stop("%s::Attack_Target -- only unit targets may be attacked; use Move_To instead.", tf_class_name(c));
     std::string hp;
     if (c.is_string(2)) hp = std::string(c.string(2));
-    AiTacticalScriptHost* h = host_of(c.L);
+    AiTacticalScriptHost* h = host_of(c);
     if (!h) return push_nil(c);
     note_order_caller(c, *h);
     return push_status(c, h->tf_attack_target(c.self->id, a, hp));
@@ -198,7 +191,7 @@ int m_reinforce(Call& c) {
     arg_of(c, 1, a, p);
     if (!a.present && !p.present) return c.script_error_stop("%s::Reinforce -- invalid target parameter.", tf_class_name(c));
     const double wait = c.is_number(2) ? c.number(2) : -1.0;
-    AiTacticalScriptHost* h = host_of(c.L);
+    AiTacticalScriptHost* h = host_of(c);
     if (!h) return push_nil(c);
     const int32_t s = h->tf_reinforce(c.self->id, a, p, wait);
     if (s == -2) {
@@ -213,7 +206,7 @@ int m_reinforce(Call& c) {
 }
 
 int m_build_all(Call& c) {
-    AiTacticalScriptHost* h = host_of(c.L);
+    AiTacticalScriptHost* h = host_of(c);
     return push_status(c, h ? h->tf_build_all(c.self->id) : -1);
 }
 
@@ -224,12 +217,12 @@ int m_tf_build(Call& c) {
     AiArg pad;
     AiPoint p;
     arg_of(c, 2, pad, p);
-    AiTacticalScriptHost* h = host_of(c.L);
+    AiTacticalScriptHost* h = host_of(c);
     return push_status(c, h ? h->tf_build(c.self->id, c.string(1), pad) : -1);
 }
 
 int m_reserved_pads(Call& c) {
-    AiTacticalScriptHost* h = host_of(c.L);
+    AiTacticalScriptHost* h = host_of(c);
     std::vector<objects::ObjectHandle> pads;
     if (h) pads = h->tf_reserved_pads(c.self->id);
     lua_newtable(c.L);
@@ -246,15 +239,15 @@ int m_reserved_pads(Call& c) {
 }
 
 int m_withdraw(Call& c) {
-    AiTacticalScriptHost* h = host_of(c.L);
+    AiTacticalScriptHost* h = host_of(c);
     return push_bool(c, h && h->tf_withdraw(c.self->id));
 }
 int m_threat_max(Call& c) {
-    AiTacticalScriptHost* h = host_of(c.L);
+    AiTacticalScriptHost* h = host_of(c);
     return push_num(c, h ? h->tf_self_threat(c.self->id, false) : 0.0);
 }
 int m_threat_sum(Call& c) {
-    AiTacticalScriptHost* h = host_of(c.L);
+    AiTacticalScriptHost* h = host_of(c);
     return push_num(c, h ? h->tf_self_threat(c.self->id, true) : 0.0);
 }
 int m_distance(Call& c) {
@@ -263,7 +256,7 @@ int m_distance(Call& c) {
     AiPoint p;
     arg_of(c, 1, a, p);
     if (!a.present && !p.present) return c.script_error_stop("%s::Get_Distance -- invalid parameter 1.", tf_class_name(c));
-    AiTacticalScriptHost* h = host_of(c.L);
+    AiTacticalScriptHost* h = host_of(c);
     const double d = h ? h->tf_distance(c.self->id, a, p) : -1.0;
     return d < 0.0 ? push_nil(c) : push_num(c, d);
 }
@@ -277,7 +270,7 @@ int m_tf_set_targeting_priorities(Call& c) {
     if (c.nargs == 2 && !c.is_string(2)) return c.script_error_stop("Set_Targeting_Priorities -- invalid type for parameter 2. Expected string.");
     AiScriptHost* ai = c.vm && c.vm->owner ? ai_host(*c.vm->owner) : nullptr;
     if (ai) detail::task_force_set_targeting_priorities(c, ai->tf_units(c.self->id));
-    if (AiTacticalScriptHost* h = host_of(c.L)) h->tf_set_targeting_priorities(c.self->id, c.string(1));
+    if (AiTacticalScriptHost* h = host_of(c)) h->tf_set_targeting_priorities(c.self->id, c.string(1));
     return 0;
 }
 int m_noop(Call&) { return 0; }
@@ -290,12 +283,12 @@ int m_enable_attack_positioning(Call& c) {
     if (c.nargs != 1)
         return c.script_error_stop("Enable_Attack_Positioning - Invalid number of parameters.  Expected 1, got %d", c.nargs);
     if (!is_bool(c, 1)) return c.script_error_stop("Enable_Attack_Positioning - Invalid type for parameter 1.  Expected boolean.");
-    if (AiTacticalScriptHost* h = host_of(c.L)) h->tf_enable_attack_positioning(c.self->id, lua_toboolean(c.L, c.idx(1)) != 0);
+    if (AiTacticalScriptHost* h = host_of(c)) h->tf_enable_attack_positioning(c.self->id, lua_toboolean(c.L, c.idx(1)) != 0);
     return 0;
 }
 // Release_Reinforcements() (0x6e8a70, land and space): arguments ignored, no error path, no return value.
 int m_release_reinforcements(Call& c) {
-    if (AiTacticalScriptHost* h = host_of(c.L)) h->tf_release_reinforcements(c.self->id);
+    if (AiTacticalScriptHost* h = host_of(c)) h->tf_release_reinforcements(c.self->id);
     return 0;
 }
 
@@ -320,8 +313,8 @@ int g_find_deadly_enemy(Call& c) {
         if (pa.player < 0) return c.script_error_stop("FindDeadlyEnemy -- invalid type for parameter 3. Expected player.");
         player = pa.player;
     }
-    AiTacticalScriptHost* h = host_of(c.L);
-    return push_object(c, h ? h->find_deadly_enemy(script_of(c.L), a, radius, player) : objects::ObjectHandle{});
+    AiTacticalScriptHost* h = host_of(c);
+    return push_object(c, h ? h->find_deadly_enemy(script_of(c), a, radius, player) : objects::ObjectHandle{});
 }
 
 // Get_Most_Defended_Position(source, player) (§6.4): exactly 2 arguments; no result -> the 1e18 position.
@@ -335,9 +328,9 @@ int g_most_defended_position(Call& c) {
     AiPoint pp;
     arg_of(c, 2, pa, pp);
     if (pa.player < 0) return c.script_error_stop("Get_Most_Defended_Position -- invalid type for parameter 2. Expected player.");
-    AiTacticalScriptHost* h = host_of(c.L);
+    AiTacticalScriptHost* h = host_of(c);
     AiPoint out;
-    if (!h || !h->most_defended_position(script_of(c.L), a, p, pa.player, out)) {
+    if (!h || !h->most_defended_position(script_of(c), a, p, pa.player, out)) {
         constexpr float kNone = 1.0e18f;
         push_position(c.L, kNone, kNone, kNone);
         return 1;
@@ -355,7 +348,7 @@ int g_project_by_unit_range(Call& c) {
     arg_of(c, 2, a, p);
     if (!u.object) return c.script_error_stop("Project_By_Unit_Range -- invalid type for parameter 1. Expected a game object.");
     if (!a.present && !p.present) return c.script_error_stop("Project_By_Unit_Range -- invalid type for parameter 2.");
-    AiTacticalScriptHost* h = host_of(c.L);
+    AiTacticalScriptHost* h = host_of(c);
     AiPoint out;
     if (!h || !h->project_by_unit_range(u.object, a, p, out)) return push_nil(c);
     push_position(c.L, out.x, out.y, out.z);
@@ -369,7 +362,7 @@ int m_is_good_against(Call& c) {
     arg_of(c, 1, a, p);
     if (!a.object) return c.script_error_stop("GameObjectWrapper::Is_Good_Against -- invalid type for parameter 1. Expected a game object.");
     if (!detail::object_alive(*c.vm, *c.self)) return c.script_error_stop("GameObjectWrapper::Is_Good_Against -- this object is dead!");
-    AiTacticalScriptHost* h = host_of(c.L);
+    AiTacticalScriptHost* h = host_of(c);
     return push_bool(c, h && h->is_good_against(detail::object_handle(*c.self), a.object) == 1);
 }
 
@@ -452,31 +445,35 @@ std::span<const detail::ImplEntry> detail::impl_ai_tactical() { return kImpl; }
 // OI lua (A1 ask 2): the players family's EvaluatePerception forwards here while a tactical host is attached (what the
 // EvaluatePerception shim did in the AI VMs). -2 = no tactical host (the caller keeps its own path).
 int detail::tactical_evaluate_perception(Call& c, std::string_view name, int32_t player, int target_index) {
-    AiTacticalScriptHost* h = host_of(c.L);
+    AiTacticalScriptHost* h = c.vm->attached.ai_tactical;
     if (!h) return -2;
     AiArg t;
     AiPoint p;
     if (target_index > 0) arg_of(c, target_index, t, p);
     double v = 0.0;
-    if (!h->evaluate_perception(script_of(c.L), name, player, t, v)) return push_nil(c);
+    if (!h->evaluate_perception(c.vm->attached.ai_script_id, name, player, t, v)) return push_nil(c);
     return push_num(c, v);
 }
 
 int detail::tactical_evaluate_type_list(Call& c, int32_t player, int target_index,
                                         const std::vector<AiTacticalScriptHost::TypeListQuery>& entries, std::vector<uint8_t>& out) {
-    AiTacticalScriptHost* h = host_of(c.L);
+    AiTacticalScriptHost* h = c.vm->attached.ai_tactical;
     if (!h) return -2;
     AiArg t;
     AiPoint p;
     arg_of(c, target_index, t, p);
-    const int r = h->evaluate_type_list(script_of(c.L), player, t, entries, out);
+    const int r = h->evaluate_type_list(c.vm->attached.ai_script_id, player, t, entries, out);
     return r == -2 ? -2 : (r != 0 && out.size() == entries.size() ? 1 : 0);
 }
 
 void attach_ai_tactical_host(LuaVm& vm, AiTacticalScriptHost* host) {
     detail::set_registry_ptr(vm.state(), kTacticalHostKey, host);
+    if (LuaVm::Impl* impl = vm.raw_impl()) impl->attached.ai_tactical = host;
 }
 
-AiTacticalScriptHost* ai_tactical_host(LuaVm& vm) { return host_of(vm.state()); }
+AiTacticalScriptHost* ai_tactical_host(LuaVm& vm) {
+    if (LuaVm::Impl* impl = vm.raw_impl()) return impl->attached.ai_tactical;
+    return host_of(vm.state());
+}
 
 }  // namespace alamo::lua

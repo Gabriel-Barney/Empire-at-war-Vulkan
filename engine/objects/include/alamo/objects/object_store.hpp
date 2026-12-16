@@ -294,6 +294,9 @@ public:
     // removed or loaded, or changes owner or flags (dead included). Equal stamps of one store = those unchanged, so a
     // reader may keep what it derived from them (Find_Nearest's candidate list). Never saved or hashed.
     uint64_t stamp() const { return stamp_; }
+    // Like stamp(), but unchanged by set_owner() (and empty flush()): caches that only depend on object existence,
+    // types, behaviors, flags, and carried_type (Lua QueryCache) stay valid across owner changes and quiet ticks.
+    uint64_t structural_stamp() const { return structural_stamp_; }
     std::span<const ObjectHandle> serviced() const { return serviced_; }
     std::vector<ObjectHandle> objects_newest_first() const;
     // active() objects of `type` (dying / removing death clones skipped), newest first. Not the Lua
@@ -382,6 +385,7 @@ private:
     std::vector<ObjectHandle> all_, serviced_;
     static uint64_t next_stamp();
     uint64_t stamp_ = next_stamp();
+    uint64_t structural_stamp_ = stamp_;
     std::vector<std::vector<ObjectHandle>> by_owner_;  // index owner + 1 (owner -1 -> 0)
     std::array<BehaviorTable, kBehaviorTypeCount> tables_;
     std::unordered_map<ObjectId, uint32_t> by_id_;  // lookup only, never iterated

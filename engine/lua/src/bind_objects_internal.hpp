@@ -112,6 +112,7 @@ bool type_matches(Call& c, ObjectHandle h, std::string_view name);
 const Ud* player_arg(Call& c, int i);
 bool is_enemy(Call& c, int32_t a, int32_t b);
 bool parse_filter_string(Call& c, std::string_view s, ObjectFilter& f);
+std::optional<int64_t> cached_enum_convert(const objects::EnumConverter& conv, std::string_view s);
 TypeIndex representative_type(Call& c, const ObjectBridge* b, ObjectHandle h);
 Vec3 space_layer_position(Call& c, TypeIndex type, Vec3 pos);
 bool type_filters_pass(const objects::GameObjectTypes& ty, const ObjectFilter& f, TypeIndex rep);

@@ -248,6 +248,7 @@ public:
     void finalize_for_close();
 
     struct Impl;
+    Impl* raw_impl() noexcept { return impl_.get(); }
 
 private:
     friend PresentationLog& presentation(LuaVm& vm);  // presentation.hpp: the VM's own log lives in the Impl

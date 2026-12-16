@@ -108,6 +108,15 @@ int m_type_get_name(Call& c) {
         lua_pushlstring(c.L, n.data(), n.size());
         return 1;
     }
+    if (n.size() <= 256) {
+        char buf[256];
+        for (size_t i = 0; i < n.size(); ++i) {
+            const char ch = n[i];
+            buf[i] = (ch >= 'a' && ch <= 'z') ? static_cast<char>(ch - ('a' - 'A')) : ch;
+        }
+        lua_pushlstring(c.L, buf, n.size());
+        return 1;
+    }
     const std::string up = ascii_upper(n);
     lua_pushlstring(c.L, up.data(), up.size());
     return 1;

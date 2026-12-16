@@ -851,6 +851,12 @@ bool GameObjectTypes::build(const ObjectTypeDatabase& raw, const FileProvider* p
     icol(c.tech_level, I.tech);
     icol(c.score_cost_credits, I.score);
     icol(c.population_value, I.population);
+    c.category_mask.resize(n);
+    c.property_flags.resize(n);
+    for (TypeIndex t = 0; t < n; ++t) {
+        c.category_mask[t] = effective(t, I.category_mask).mask;
+        c.property_flags[t] = effective(t, I.property_flags).mask;
+    }
     diag_ = nullptr;
     return true;
 }

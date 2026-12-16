@@ -45,13 +45,13 @@ uint32_t cls_script_wrapper() {
     return c;
 }
 
-ObjectBridge* bridge(Call& c) { return c.vm->owner ? attached_object_bridge(*c.vm->owner) : nullptr; }
+ObjectBridge* bridge(Call& c) { return c.vm->attached.objects; }
 ScriptHooks* hooks(Call& c) {
     ObjectBridge* b = bridge(c);
     return b ? b->script_hooks : nullptr;
 }
-AiScriptHost* ai(Call& c) { return c.vm->owner ? ai_host(*c.vm->owner) : nullptr; }
-AiTacticalScriptHost* ai_tactical(Call& c) { return c.vm->owner ? ai_tactical_host(*c.vm->owner) : nullptr; }
+AiScriptHost* ai(Call& c) { return c.vm->attached.ai; }
+AiTacticalScriptHost* ai_tactical(Call& c) { return c.vm->attached.ai_tactical; }
 int32_t script_id(lua_State* L) {
     lua_pushstring(L, kAiScriptKey);
     lua_rawget(L, LUA_REGISTRYINDEX);
@@ -405,7 +405,7 @@ int g_produce_object(Call& c) {
         return c.script_error_stop("ProduceObjectClass::Function_Call -- Invalid parameter, Player: %s, Object: %s, Planet: %s",
                             player ? "Ok" : "Invalid", valid_type(c, t) ? "Ok" : "Invalid", planet_ok ? "Ok" : "Invalid");
 #if ALAMO_LUA_PLAYERS
-    LuaPlayerWorld* w = c.vm->owner ? player_world(*c.vm->owner) : nullptr;
+    LuaPlayerWorld* w = c.vm->attached.players;
     galactic::GalacticSim* sim = w ? w->galactic() : nullptr;
     if (sim && sim->enqueue(player->id, sim->planet_of(detail::object_handle(*planet)), t) == commands::RejectReason::None)
         return push_finished_block(c);
@@ -420,16 +420,44 @@ void push_value(lua_State* L, const AiGlobalValue& v, int depth = 0) {
         case AiGlobalValue::Number: lua_pushnumber(L, v.number); break;
         case AiGlobalValue::String: lua_pushlstring(L, v.text.data(), v.text.size()); break;
         case AiGlobalValue::Boolean: lua_pushboolean(L, v.number != 0.0 ? 1 : 0); break;
-        case AiGlobalValue::Table:
-            lua_newtable(L);
+        case AiGlobalValue::Table: {
+            const size_t n = std::min(v.keys.size(), v.values.size());
+            int narray = 0;
+            int nhash = 0;
+            if (depth < 16) {
+                for (size_t i = 0; i < n; ++i) {
+                    const AiGlobalValue& k = v.keys[i];
+                    if (k.kind == AiGlobalValue::Nil) continue;
+                    if (k.kind == AiGlobalValue::Number) {
+                        const double d = k.number;
+                        if (d >= 1.0 && d <= static_cast<double>(n) && static_cast<double>(static_cast<int>(d)) == d) {
+                            ++narray;
+                            continue;
+                        }
+                    }
+                    ++nhash;
+                }
+            }
+            alamo_lua_createtable(L, narray, nhash);
             if (depth < 16)
-                for (size_t i = 0; i < v.keys.size() && i < v.values.size(); ++i) {
-                    push_value(L, v.keys[i], depth + 1);
+                for (size_t i = 0; i < n; ++i) {
+                    const AiGlobalValue& k = v.keys[i];
+                    if (k.kind == AiGlobalValue::Nil) continue;
+                    if (k.kind == AiGlobalValue::Number) {
+                        const double d = k.number;
+                        if (d >= 1.0 && d <= static_cast<double>(narray) && static_cast<double>(static_cast<int>(d)) == d) {
+                            push_value(L, v.values[i], depth + 1);
+                            lua_rawseti(L, -2, static_cast<int>(d));
+                            continue;
+                        }
+                    }
+                    push_value(L, k, depth + 1);
                     push_value(L, v.values[i], depth + 1);
                     if (lua_isnil(L, -2)) lua_pop(L, 2);
                     else lua_rawset(L, -3);
                 }
             break;
+        }
         default: lua_pushnil(L); break;
     }
 }
@@ -471,18 +499,27 @@ bool value_at(lua_State* L, int i, AiGlobalValue& v, int depth = 0) {
         default: return false;
     }
 }
-GlobalValueStore* gv_store(lua_State* L) { return detail::registry_ptr<GlobalValueStore>(L, kGlobalValueStoreKey); }
 // GlobalValue.Get(name): exactly 1 string; the stored value, nothing when unknown.
 int m_gv_get(Call& c) {
     if (c.nargs != 1) return c.script_error_stop("GlobalValue::Get -- invalid number of parameters. Expected 1, got %d.", c.nargs);
     if (!c.is_string(1)) return c.script_error_stop("GlobalValue::Get -- invalid type for parameter 1. Expected string.");
     const std::string_view name = c.string(1);
-    AiGlobalValue v;
-    if (GlobalValueStore* s = gv_store(c.L)) v = s->get(name);
-    else if (AiScriptHost* h = ai(c)) v = h->global_value(name);
-    else v = process_global_values().get(name);
-    if (v.kind == AiGlobalValue::Nil) return 0;
-    push_value(c.L, v);
+    const AiGlobalValue* vp = nullptr;
+    AiGlobalValue copy;
+    if (const GlobalValueStore* s = c.vm->attached.global_values) {
+        vp = s->get_ptr(name);
+    } else if (AiScriptHost* h = ai(c)) {
+        if (h->has_global_value_ptr()) {
+            vp = h->global_value_ptr(name);
+        } else {
+            copy = h->global_value(name);
+            vp = &copy;
+        }
+    } else {
+        vp = process_global_values().get_ptr(name);
+    }
+    if (!vp || vp->kind == AiGlobalValue::Nil) return 0;
+    push_value(c.L, *vp);
     return 1;
 }
 // GlobalValue.Set(name, value): exactly 2 args, name a string; userdata refused; nil erases.
@@ -492,9 +529,9 @@ int m_gv_set(Call& c) {
     const std::string_view name = c.string(1);
     AiGlobalValue v;
     if (!value_at(c.L, c.idx(2), v)) return c.script_error_stop("GlobalValue::Set -- value cannot be a Lua User Variable");
-    if (GlobalValueStore* s = gv_store(c.L)) s->set(name, v);
+    if (GlobalValueStore* s = c.vm->attached.global_values) s->set(name, std::move(v));
     else if (AiScriptHost* h = ai(c)) h->set_global_value(name, v);
-    else process_global_values().set(name, v);
+    else process_global_values().set(name, std::move(v));
     return 0;
 }
 
@@ -791,7 +828,7 @@ int m_best_of(Call& c) {
         }
     }
     AiScriptHost* h = ai(c);
-    const int32_t best = h ? h->best_of(script_id(c.L), tf.task_force, targets, perception) : -1;
+    const int32_t best = h ? h->best_of(c.vm->attached.ai_script_id, tf.task_force, targets, perception) : -1;
     if (best < 0 || static_cast<size_t>(best) >= index.size()) return 0;
     lua_rawgeti(c.L, t, index[static_cast<size_t>(best)]);
     return 1;
@@ -799,9 +836,8 @@ int m_best_of(Call& c) {
 
 // ================================================================ LuaScriptWrapper
 
-ScriptWrapperHost* script_host(lua_State* L) { return detail::registry_ptr<ScriptWrapperHost>(L, kScriptWrapperHostKey); }
 LuaVm* target_vm(Call& c) {
-    ScriptWrapperHost* h = script_host(c.L);
+    ScriptWrapperHost* h = c.vm->attached.script_host;
     LuaVm* vm = h ? h->script_vm(c.self->id) : nullptr;
     return (vm && vm != c.vm->owner && vm->on_owner_thread()) ? vm : nullptr;
 }
@@ -831,7 +867,7 @@ void copy_value(lua_State* from, LuaVm::Impl& from_vm, int from_index, lua_State
             const auto* ud = static_cast<const Ud*>(lua_touserdata(from, from_index));
             if (!ud || ud->cls == detail::kNoClass) break;
             if (ud->cls == detail::cls_script()) {
-                ScriptWrapperHost* h = script_host(from);
+                ScriptWrapperHost* h = from_vm.attached.script_host;
                 const int32_t id = h && from_vm.owner ? h->script_id(*from_vm.owner) : -1;
                 if (id < 0) break;
                 push_script_wrapper(to, id);
@@ -1083,13 +1119,25 @@ AiGlobalValue GlobalValueStore::get(std::string_view name) const {
     const auto it = values_.find(name);
     return it == values_.end() ? AiGlobalValue{} : it->second;
 }
+const AiGlobalValue* GlobalValueStore::get_ptr(std::string_view name) const {
+    const auto it = values_.find(name);
+    return it == values_.end() ? nullptr : &it->second;
+}
 void GlobalValueStore::set(std::string_view name, const AiGlobalValue& v) {
     if (v.kind == AiGlobalValue::Nil) {
-        const auto it = values_.find(name);
-        if (it != values_.end()) values_.erase(it);
+        if (const auto it = values_.find(name); it != values_.end()) values_.erase(it);
         return;
     }
-    values_[std::string(name)] = v;
+    if (const auto it = values_.find(name); it != values_.end()) it->second = v;
+    else values_.emplace(std::string(name), v);
+}
+void GlobalValueStore::set(std::string_view name, AiGlobalValue&& v) {
+    if (v.kind == AiGlobalValue::Nil) {
+        if (const auto it = values_.find(name); it != values_.end()) values_.erase(it);
+        return;
+    }
+    if (const auto it = values_.find(name); it != values_.end()) it->second = std::move(v);
+    else values_.emplace(std::string(name), std::move(v));
 }
 void hash_global_value(StateHasher& h, const AiGlobalValue& v) {
     h.u8(static_cast<uint8_t>(v.kind));
@@ -1103,10 +1151,14 @@ void hash_global_value(StateHasher& h, const AiGlobalValue& v) {
     }
 }
 void GlobalValueStore::hash(StateHasher& h) const {
-    h.u32(static_cast<uint32_t>(values_.size()));
-    for (const auto& [name, v] : values_) {
-        h.str(name);
-        hash_global_value(h, v);
+    std::vector<const std::pair<const std::string, AiGlobalValue>*> ordered;
+    ordered.reserve(values_.size());
+    for (const auto& kv : values_) ordered.push_back(&kv);
+    std::sort(ordered.begin(), ordered.end(), [](const auto* a, const auto* b) { return a->first < b->first; });
+    h.u32(static_cast<uint32_t>(ordered.size()));
+    for (const auto* kv : ordered) {
+        h.str(kv->first);
+        hash_global_value(h, kv->second);
     }
 }
 
@@ -1155,15 +1207,19 @@ bool read_value(ByteReader& r, AiGlobalValue& v, int depth) {
 
 // Save format: u32 version (1), u32 count, then per entry (name order) the name and the value.
 void GlobalValueStore::write(ByteWriter& w) const {
+    std::vector<const std::pair<const std::string, AiGlobalValue>*> ordered;
+    ordered.reserve(values_.size());
+    for (const auto& kv : values_) ordered.push_back(&kv);
+    std::sort(ordered.begin(), ordered.end(), [](const auto* a, const auto* b) { return a->first < b->first; });
     w.u32(1);
-    w.u32(static_cast<uint32_t>(values_.size()));
-    for (const auto& [name, v] : values_) {
-        write_str(w, name);
-        write_value(w, v);
+    w.u32(static_cast<uint32_t>(ordered.size()));
+    for (const auto* kv : ordered) {
+        write_str(w, kv->first);
+        write_value(w, kv->second);
     }
 }
 bool GlobalValueStore::read(ByteReader& r) {
-    std::map<std::string, AiGlobalValue, std::less<>> in;
+    std::unordered_map<std::string, AiGlobalValue, NameHash, NameEqual> in;
     if (r.u32() != 1 || !r.ok()) return false;
     const uint32_t n = r.u32();
     if (!r.ok()) return false;
@@ -1171,7 +1227,7 @@ bool GlobalValueStore::read(ByteReader& r) {
         std::string name;
         AiGlobalValue v;
         if (!read_str(r, name) || !read_value(r, v, 0)) return false;
-        in[name] = std::move(v);
+        in[std::move(name)] = std::move(v);
     }
     values_ = std::move(in);
     return true;
@@ -1184,10 +1240,12 @@ GlobalValueStore& process_global_values() {
 
 void attach_global_values(LuaVm& vm, GlobalValueStore* s) {
     detail::set_registry_ptr(vm.state(), kGlobalValueStoreKey, s);
+    if (LuaVm::Impl* impl = vm.raw_impl()) impl->attached.global_values = s;
 }
 
 void attach_script_wrapper_host(LuaVm& vm, ScriptWrapperHost* host) {
     detail::set_registry_ptr(vm.state(), kScriptWrapperHostKey, host);
+    if (LuaVm::Impl* impl = vm.raw_impl()) impl->attached.script_host = host;
 }
 
 void set_script_wrapper_global(LuaVm& vm, std::string_view name, int32_t id) {

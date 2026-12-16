@@ -11,6 +11,10 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "vm_internal.hpp"
 
+#include "lobject.h"
+#include "lstate.h"
+#include "ltable.h"
+
 namespace alamo::lua {
 
 namespace {
@@ -128,6 +132,9 @@ struct Registry {
     std::vector<detail::ImplFn> global_fn;  // per table row (globals only)
     std::vector<detail::ModeGate> global_gate;  // per table row (globals only)
     std::map<std::string, uint32_t, std::less<>> global_rows;
+    // Classes whose wrappers are pinned in VM registry caches / globals for the VM's lifetime: their bound-method
+    // closures can safely live in a strong cache so GC cycles don't wipe and reallocate hot method closures.
+    std::vector<uint8_t> pinned_class;
     uint32_t user_var = detail::kNoClass;
 
     Registry() {
@@ -169,6 +176,16 @@ struct Registry {
         for (uint32_t cls = 0; cls < classes.size(); ++cls)
             for (uint32_t c = cls; c != detail::kNoClass && c < classes.size(); c = parent[c])
                 for (const auto& [name, slot] : methods_by_class[c]) resolved_by_class[cls].emplace(name, slot);  // nearest first
+        pinned_class.assign(classes.size(), 0);
+        // Pin only low-cardinality / singleton wrapper classes in the strong method cache (upvalue 3). High-cardinality
+        // wrappers (GameObjectWrapper, GameObjectTypeWrapper, AITargetLocationWrapper, StoryEventWrapper) stay in the
+        // weak ("kv") cache (upvalue 2) so transient wrappers do not inflate Lua 5.0's stop-the-world GC mark graph.
+        static constexpr std::string_view kPinnedClasses[] = {
+            "PlayerWrapper",          "LuaScriptClass",         "StoryPlotWrapper",      "TaskForceClass",
+            "GalacticTaskForceClass", "SpaceTaskForceClass",    "LandTaskForceClass",    "GalacticFreeStoreClass",
+            "AIFreeStoreClass",       "BudgetWrapper"};
+        for (const std::string_view pc : kPinnedClasses)
+            if (const uint32_t cid = id(pc); cid != detail::kNoClass) pinned_class[cid] = 1;
     }
     uint32_t id(std::string_view c) const {
         const auto it = std::lower_bound(classes.begin(), classes.end(), c);
@@ -183,6 +200,7 @@ struct Registry {
         detail::MethodSlot s;
         s.row = row;
         s.cls = cls;
+        s.name_offset = static_cast<uint32_t>(classes[cls].size() + 1);
         s.fn = fn;
         s.label = classes[cls] + "." + std::string(name);
         for (const auto& [label, gate] : kMethodGates)
@@ -368,9 +386,11 @@ int Call::script_warning(const char* fmt, ...) {
 }
 
 const Ud* Call::userdata(int i, uint32_t cls) const {
-    if (!has(i) || lua_type(L, idx(i)) != LUA_TUSERDATA) return nullptr;
-    const auto* ud = static_cast<const Ud*>(lua_touserdata(L, idx(i)));
-    return (ud && ud->cls == cls) ? ud : nullptr;
+    if (!has(i)) return nullptr;
+    const ::TObject* o = L->base + (idx(i) - 1);
+    if (o >= L->top || !ttisuserdata(o) || uvalue(o)->uv.len != sizeof(Ud)) return nullptr;
+    const auto* ud = static_cast<const Ud*>(static_cast<const void*>(uvalue(o) + 1));
+    return ud->cls == cls ? ud : nullptr;
 }
 
 objects::ObjectHandle object_handle(const Ud& ud) { return objects::ObjectHandle{ud.value}; }
@@ -387,7 +407,7 @@ namespace {
 
 // The parent mode's store (Get_Parent_Mode_Object wrappers): the attached ObjectBridge's parent_store.
 objects::ObjectStore* parent_store_of(LuaVm::Impl& vm) {
-    const ObjectBridge* b = vm.owner ? attached_object_bridge(*vm.owner) : nullptr;
+    const ObjectBridge* b = vm.attached.objects;
     return b ? b->parent_store : nullptr;
 }
 
@@ -446,15 +466,22 @@ struct StoreSwap {
     LuaVm::Impl* vm;
     objects::ObjectStore* store;
     int32_t tag;
-    StoreSwap(LuaVm::Impl* v, const Ud* self) : vm(v), store(v->host.store), tag(v->store_tag) {
-        if (self && self->cls == cls_game_object() && store_tag_of(*self) == kParentStoreTag && v->store_tag != kParentStoreTag) {
+    bool swapped;
+    StoreSwap(LuaVm::Impl* v, const Ud* self) : vm(v), store(nullptr), tag(0), swapped(false) {
+        if (self && (self->reserved & kParentStoreTag) != 0 && self->cls == cls_game_object() &&
+            store_tag_of(*self) == kParentStoreTag && v->store_tag != kParentStoreTag) {
+            store = v->host.store;
+            tag = v->store_tag;
             v->host.store = parent_store_of(*v);
             v->store_tag = kParentStoreTag;
+            swapped = true;
         }
     }
     ~StoreSwap() {
-        vm->host.store = store;
-        vm->store_tag = tag;
+        if (swapped) {
+            vm->host.store = store;
+            vm->store_tag = tag;
+        }
     }
     StoreSwap(const StoreSwap&) = delete;
     StoreSwap& operator=(const StoreSwap&) = delete;
@@ -523,7 +550,8 @@ int invoke(lua_State* L, const Invocation& inv, char* err, size_t cap) noexcept 
         return -1;
     }
     try {
-        if (slow_call_ms() <= 0) return inv.fn(c);
+        static const bool kTiming = slow_call_ms() > 0;
+        if (!kTiming) return inv.fn(c);
         const int64_t t0 = profile::now_ns();
         const int n = inv.fn(c);
         note_binding_time(inv.label, profile::now_ns() - t0);
@@ -539,13 +567,15 @@ int invoke(lua_State* L, const Invocation& inv, char* err, size_t cap) noexcept 
 // __call(ud, ...): engine globals.
 int mt_call(lua_State* L) {
     char err[640];
-    err[0] = 0;
-    LuaVm::Impl* vm = vm_of(L);
-    const auto* ud = static_cast<const Ud*>(lua_touserdata(L, 1));
+    const ::CClosure* cl = &ci_func(L->ci)->c;
+    auto* vm = static_cast<LuaVm::Impl*>(pvalue(&cl->upvalue[0]));
+    const Ud* ud = (L->top > L->base && ttisuserdata(L->base) && uvalue(L->base)->uv.len == sizeof(Ud))
+                       ? static_cast<const Ud*>(static_cast<const void*>(uvalue(L->base) + 1))
+                       : nullptr;
     if (!ud || ud->binding == kNoBinding) return raise(L, "this engine object is not callable");
     const char* name = binding_table()[ud->binding].name;
     const Invocation inv{vm,   ud,    global_impl(ud->binding), ud->binding, name, global_gate(ud->binding),
-                         false, DeadRule::Silent, name, 2, lua_gettop(L) - 1};
+                         false, DeadRule::Silent, name, 2, static_cast<int>(L->top - L->base) - 1};
     const int n = invoke(L, inv, err, sizeof err);
     if (n < 0) return raise(L, err);
     return n;
@@ -554,46 +584,103 @@ int mt_call(lua_State* L) {
 // Bound method closure: upvalues (vm, receiver, slot).
 int method_call(lua_State* L) {
     char err[640];
-    err[0] = 0;
-    LuaVm::Impl* vm = vm_of(L);
-    const auto* ud = static_cast<const Ud*>(lua_touserdata(L, lua_upvalueindex(2)));
-    const uint32_t slot = static_cast<uint32_t>(lua_tonumber(L, lua_upvalueindex(3)));
-    const MethodSlot& s = method_slots()[slot];
-    const char* name = s.label.c_str() + class_names()[s.cls].size() + 1;
+    const ::CClosure* cl = &ci_func(L->ci)->c;
+    auto* vm = static_cast<LuaVm::Impl*>(pvalue(&cl->upvalue[0]));
+    const auto* ud = static_cast<const Ud*>(static_cast<const void*>(uvalue(&cl->upvalue[1]) + 1));
+    const auto slot = static_cast<uint32_t>(nvalue(&cl->upvalue[2]));
+    static const MethodSlot* const kSlots = method_slots().data();
+    static const uint32_t kGameObjCls = cls_game_object();
+    const MethodSlot& s = kSlots[slot];
+    const char* name = s.label.c_str() + s.name_offset;
     // the gate and the dead-wrapper rule of the slot (kMethodGates / kDeadRules above). The receiver's class
     // decides whether the dead rule applies (a GameObjectWrapper); the slot's class only names the rule.
-    const bool object = ud->cls == cls_game_object();
+    const bool object = ud->cls == kGameObjCls;
     // An extra (implemented-only) method is never unbound, so it has no counter.
-    const Invocation inv{vm, ud, s.fn, s.row, s.label.c_str(), s.gate, object, s.dead, name, 1, lua_gettop(L)};
+    const Invocation inv{vm, ud, s.fn, s.row, s.label.c_str(), s.gate, object, s.dead, name, 1, static_cast<int>(L->top - L->base)};
     const int n = invoke(L, inv, err, sizeof err);
     if (n < 0) return raise(L, err);
     return n;
 }
 
 // __index(ud, key): a closure bound to the receiver, or nil.
+// Upvalue 1 = &vm, upvalue 2 = weak ("kv") bound-method cache (transient wrappers), upvalue 3 = strong bound-method
+// cache (wrappers permanently pinned in VM registry caches / globals). Strong caching prevents GC cycles from wiping
+// hot dot-call closures on planets/units/players/globals, cutting both post-GC re-allocation churn and GC pressure.
 int mt_index(lua_State* L) {
-    const auto* ud = static_cast<const Ud*>(lua_touserdata(L, 1));
-    if (!ud || lua_type(L, 2) != LUA_TSTRING) {
-        lua_pushnil(L);
+    if (L->top - L->base < 2 || !ttisuserdata(L->base) || uvalue(L->base)->uv.len != sizeof(Ud) || !ttisstring(L->base + 1)) {
+        setnilvalue(L->top);
+        L->top++;
         return 1;
     }
-    const uint32_t slot = find_method(ud->cls, std::string_view(lua_tostring(L, 2), lua_strlen(L, 2)));
+    const ::TObject* arg1 = L->base;
+    const ::TObject* arg2 = L->base + 1;
+    const auto* ud = static_cast<const Ud*>(static_cast<const void*>(uvalue(arg1) + 1));
+    ::TString* ts = tsvalue(arg2);
+    static const uint32_t kPosCls = cls_position();
+    static const Registry& r = reg();
+    const bool cacheable = ud->cls != kPosCls;
+    const bool pinned = ud->binding != kNoBinding || (ud->cls < r.pinned_class.size() && r.pinned_class[ud->cls] != 0);
+    const int cache_uv = pinned ? lua_upvalueindex(3) : lua_upvalueindex(2);
+    const ::TObject* inner_val = nullptr;
+    if (cacheable) {
+        const ::CClosure* cl = &ci_func(L->ci)->c;
+        ::Table* outer = hvalue(&cl->upvalue[pinned ? 2 : 1]);
+        inner_val = luaH_get(outer, arg1);
+        if (ttistable(inner_val)) {
+            const ::TObject* fn_val = luaH_getstr(hvalue(inner_val), ts);
+            if (ttisfunction(fn_val)) {
+                setobj2s(L->top, fn_val);
+                L->top++;
+                return 1;
+            }
+        } else {
+            inner_val = nullptr;
+        }
+    }
+    const uint32_t slot = find_method(ud->cls, std::string_view(getstr(ts), ts->tsv.len));
     if (slot == kNoBinding) {
-        lua_pushnil(L);
+        setnilvalue(L->top);
+        L->top++;
         return 1;
+    }
+    int inner_idx = 0;
+    if (inner_val) {
+        setobj2s(L->top, inner_val);
+        L->top++;
+        inner_idx = static_cast<int>(L->top - L->base);
     }
     lua_pushvalue(L, lua_upvalueindex(1));
     lua_pushvalue(L, 1);
     lua_pushnumber(L, static_cast<lua_Number>(slot));
     lua_pushcclosure(L, method_call, 3);
+    if (cacheable) {
+        if (inner_idx == 0) {
+            alamo_lua_createtable(L, 0, 2);
+            inner_idx = lua_gettop(L);
+            lua_pushvalue(L, 1);
+            lua_pushvalue(L, inner_idx);
+            lua_rawset(L, cache_uv);
+            // Closure is right below inner_idx; move inner_idx below closure so closure stays on top.
+            lua_insert(L, inner_idx - 1);
+            inner_idx = inner_idx - 1;
+        }
+        lua_pushvalue(L, 2);
+        lua_pushvalue(L, -2);
+        lua_rawset(L, inner_idx);
+    }
     return 1;
 }
 
 int mt_eq(lua_State* L) {
-    const auto* a = static_cast<const Ud*>(lua_touserdata(L, 1));
-    const auto* b = static_cast<const Ud*>(lua_touserdata(L, 2));
-    lua_pushboolean(L, a && b && a->cls == b->cls && a->binding == b->binding && a->value == b->value &&
-                           a->id == b->id && a->reserved == b->reserved);
+    bool eq = false;
+    if (L->top - L->base >= 2 && ttisuserdata(L->base) && ttisuserdata(L->base + 1) &&
+        uvalue(L->base)->uv.len == sizeof(Ud) && uvalue(L->base + 1)->uv.len == sizeof(Ud)) {
+        const auto* a = static_cast<const Ud*>(static_cast<const void*>(uvalue(L->base) + 1));
+        const auto* b = static_cast<const Ud*>(static_cast<const void*>(uvalue(L->base + 1) + 1));
+        eq = a->cls == b->cls && a->binding == b->binding && a->value == b->value && a->id == b->id && a->reserved == b->reserved;
+    }
+    setbvalue(L->top, eq ? 1 : 0);
+    L->top++;
     return 1;
 }
 
@@ -643,8 +730,21 @@ void push_registry_table(lua_State* L, const char* key) {
 
 void install_metatable(lua_State* L, LuaVm::Impl& vm) {
     lua_newtable(L);
+    // __index carries a weak ("kv") cache (upvalue 2) for transient wrappers and a strong cache (upvalue 3)
+    // for registry-pinned wrappers so GC cycles don't wipe hot dot-call closures.
+    lua_pushstring(L, "__index");
+    lua_pushlightuserdata(L, &vm);
+    lua_newtable(L);
+    lua_newtable(L);
+    lua_pushstring(L, "__mode");
+    lua_pushstring(L, "kv");
+    lua_rawset(L, -3);
+    lua_setmetatable(L, -2);
+    lua_newtable(L);
+    lua_pushcclosure(L, mt_index, 3);
+    lua_rawset(L, -3);
     const std::pair<const char*, lua_CFunction> fns[] = {
-        {"__index", mt_index}, {"__call", mt_call}, {"__eq", mt_eq}, {"__tostring", mt_tostring}};
+        {"__call", mt_call}, {"__eq", mt_eq}, {"__tostring", mt_tostring}};
     for (const auto& [name, fn] : fns) {
         lua_pushstring(L, name);
         lua_pushlightuserdata(L, &vm);
@@ -698,8 +798,14 @@ void install_globals(lua_State* L, LuaVm::Impl& /*vm*/, bool with_script) {
     // A reinstall (with_script false: an object script instance taken again from the pool) keeps a global that still
     // holds the same engine userdata (payload and metatable): putting a new one there changes nothing a script can see,
     // and TR's story spawns attach hundreds of instances a tick.
-    if (!with_script) push_registry_table(L, kMetaKey);
+    push_registry_table(L, kMetaKey);
     const int meta = lua_gettop(L);
+    const auto push_ud_meta = [L, meta](const Ud& ud) {
+        void* mem = lua_newuserdata(L, sizeof(Ud));
+        std::memcpy(mem, &ud, sizeof(Ud));
+        lua_pushvalue(L, meta);
+        lua_setmetatable(L, -2);
+    };
     // A reinstall reads the names from a registry array (made at this VM's first reinstall): no name is hashed and
     // looked up in the string table again.
     int names = 0;
@@ -741,7 +847,7 @@ void install_globals(lua_State* L, LuaVm::Impl& /*vm*/, bool with_script) {
                 continue;
             }
         }
-        push_engine_userdata(L, ud);
+        push_ud_meta(ud);
         lua_rawset(L, LUA_GLOBALSINDEX);
     }
     if (!with_script) {
@@ -751,30 +857,40 @@ void install_globals(lua_State* L, LuaVm::Impl& /*vm*/, bool with_script) {
     Ud script;
     script.cls = cls_script();
     lua_pushstring(L, "Script");
-    push_engine_userdata(L, script);
+    push_ud_meta(script);
     lua_rawset(L, LUA_GLOBALSINDEX);
+    lua_pop(L, 1);  // the metatable table
 }
 
 namespace {
 
 // Pushes the cached wrapper for `key` in the cache table on top of the stack (which is replaced by
 // the wrapper), creating it from `ud` when absent or stale (same key, different payload).
-void push_cached_in_top(lua_State* L, lua_Number key, const Ud& ud) {
-    lua_pushnumber(L, key);
-    lua_rawget(L, -2);
-    if (lua_type(L, -1) == LUA_TUSERDATA) {
-        const auto* old = static_cast<const Ud*>(lua_touserdata(L, -1));
-        if (old->cls == ud.cls && old->binding == ud.binding && old->value == ud.value && old->id == ud.id) {
-            lua_remove(L, -2);
-            return;
+void push_cached_in_cache(lua_State* L, int cache_idx, lua_Number key, const Ud& ud) {
+    const ::TObject* tbl_obj = cache_idx > 0 ? (L->base + (cache_idx - 1)) : (L->top + cache_idx);
+    if (ttistable(tbl_obj)) {
+        ::TObject k;
+        setnvalue(&k, key);
+        const ::TObject* v = luaH_get(hvalue(tbl_obj), &k);
+        if (ttisuserdata(v)) {
+            const auto* old = static_cast<const Ud*>(static_cast<const void*>(uvalue(v) + 1));
+            if (old->cls == ud.cls && old->binding == ud.binding && old->value == ud.value && old->id == ud.id) {
+                setobj2s(L->top, v);
+                L->top++;
+                return;
+            }
         }
     }
-    lua_pop(L, 1);
     push_engine_userdata(L, ud);
     lua_pushnumber(L, key);
     lua_pushvalue(L, -2);
-    lua_rawset(L, -4);
-    lua_remove(L, -2);
+    lua_rawset(L, cache_idx);
+}
+
+void push_cached_in_top(lua_State* L, lua_Number key, const Ud& ud) {
+    const int cache_idx = lua_gettop(L);
+    push_cached_in_cache(L, cache_idx, key, ud);
+    lua_remove(L, cache_idx);
 }
 
 void push_cached(lua_State* L, const char* cache_key, lua_Number key, const Ud& ud) {
@@ -811,6 +927,24 @@ std::vector<objects::ObjectHandle> script_objects_newest_first(const objects::Ob
                              [&st](objects::ObjectHandle h) { return (st.flags(h) & objects::kFlagMapDecoration) != 0; }),
               out.end());
     return out;
+}
+
+void push_object_cache_table(lua_State* L, const LuaVm::Impl& vm) {
+    push_registry_table(L, vm.store_tag == kParentStoreTag ? kObjCacheParentKey : kObjCacheKey);
+}
+
+void push_object_in_cache(lua_State* L, LuaVm::Impl& vm, objects::ObjectHandle h, int cache_idx) {
+    const objects::ObjectStore* st = vm.host.store;
+    if (!st || !h || !st->exists(h)) {
+        lua_pushnil(L);
+        return;
+    }
+    Ud ud;
+    ud.cls = cls_game_object();
+    ud.value = h.value;
+    ud.id = st->id(h);
+    ud.reserved = vm.store_tag;
+    push_cached_in_cache(L, cache_idx, static_cast<lua_Number>(ud.id), ud);
 }
 
 void push_object(lua_State* L, LuaVm::Impl& vm, objects::ObjectHandle h) {
@@ -850,6 +984,20 @@ lua_Number object_cache_key(const Ud& ud) {
     const auto index = static_cast<lua_Number>(member_index(ud));
     if (member_index(ud) < 256u) return -(id * 256.0 + index + 1.0);  // < 2^40 + 256
     return -(1099511627776.0 + id * 65536.0 + index);                 // 2^40 + ... < 2^49: exact
+}
+
+void push_member_view_in_cache(lua_State* L, LuaVm::Impl& vm, objects::ObjectHandle h, uint32_t index, int cache_idx) {
+    const objects::ObjectStore* st = vm.host.store;
+    if (!st || !h || !st->exists(h) || index >= kMaxMemberViews) {
+        lua_pushnil(L);
+        return;
+    }
+    Ud ud;
+    ud.cls = cls_game_object();
+    ud.value = h.value;
+    ud.id = st->id(h);
+    ud.reserved = vm.store_tag | kMemberViewFlag | static_cast<int32_t>(index << 16);
+    push_cached_in_cache(L, cache_idx, object_cache_key(ud), ud);
 }
 
 void push_member_view(lua_State* L, LuaVm::Impl& vm, objects::ObjectHandle h, uint32_t index) {
@@ -937,6 +1085,8 @@ void LuaVm::rebind_host(const LuaHost& host_in) {
     const bool moved = impl_->host.store != host_in.store;
     impl_->host = host_in;
     if (!moved) return;
+    impl_->query_cache.store = nullptr;
+    impl_->nearest_store = nullptr;
     lua_State* L = impl_->L;
     for (const char* key : {detail::kObjCacheKey, detail::kObjCacheParentKey}) {
         lua_pushstring(L, key);

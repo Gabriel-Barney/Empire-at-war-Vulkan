@@ -28,35 +28,10 @@ using detail::Ud;
 
 const char kHostKey[] = "alamo.ai.host";
 const char kScriptKey[] = "alamo.ai.script";
-const char kMetaKey[] = "alamo.meta";  // bindings.cpp: the shared wrapper metatable
 
 AiScriptHost* host_of(lua_State* L) { return detail::registry_ptr<AiScriptHost>(L, kHostKey); }
-
-int32_t script_of(lua_State* L) {
-    lua_pushstring(L, kScriptKey);
-    lua_rawget(L, LUA_REGISTRYINDEX);
-    const int32_t id = lua_type(L, -1) == LUA_TNUMBER ? detail::to_int(lua_tonumber(L, -1)) : -1;
-    lua_pop(L, 1);
-    return id;
-}
-
-// The VM's Impl from the shared metatable's __index closure (upvalue 1 = &Impl, bindings.cpp).
-LuaVm::Impl* impl_of(lua_State* L) {
-    lua_pushstring(L, kMetaKey);
-    lua_rawget(L, LUA_REGISTRYINDEX);
-    LuaVm::Impl* vm = nullptr;
-    if (lua_type(L, -1) == LUA_TTABLE) {
-        lua_pushstring(L, "__index");
-        lua_rawget(L, -2);
-        if (lua_type(L, -1) == LUA_TFUNCTION && lua_getupvalue(L, -1, 1)) {
-            if (lua_type(L, -1) == LUA_TLIGHTUSERDATA) vm = static_cast<LuaVm::Impl*>(lua_touserdata(L, -1));
-            lua_pop(L, 1);
-        }
-        lua_pop(L, 1);
-    }
-    lua_pop(L, 1);
-    return vm;
-}
+AiScriptHost* host_of(const Call& c) { return c.vm->attached.ai; }
+int32_t script_of(const Call& c) { return c.vm->attached.ai_script_id; }
 
 uint32_t cls(const char* name) { return detail::class_id(name); }
 uint32_t cls_status() {
@@ -136,16 +111,16 @@ objects::ObjectHandle object_arg(Call& c, int i) {
 // ---------------------------------------------------------------- task forces
 
 int m_tf_is_valid(Call& c) {
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     return push_bool(c, h && h->tf_valid(c.self->id));
 }
 int m_tf_force_count(Call& c) {
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     return push_num(c, h ? h->tf_force_count(c.self->id) : 0);
 }
 int tf_flag(Call& c, AiTfFlag flag, const char* name) {
     if (c.nargs < 1 || !is_bool(c, 1)) return c.script_error_stop("TaskForceClass::%s -- expected a boolean parameter.", name);
-    if (AiScriptHost* h = host_of(c.L)) h->tf_set_flag(c.self->id, flag, to_bool(c, 1));
+    if (AiScriptHost* h = host_of(c)) h->tf_set_flag(c.self->id, flag, to_bool(c, 1));
     return 0;
 }
 int tf_exact_flag(Call& c, AiTfFlag flag, const char* name) {
@@ -157,11 +132,11 @@ int m_tf_set_removable(Call& c) { return tf_flag(c, AiTfFlag::Removable, "Set_As
 int m_tf_test_target_contrast(Call& c) { return tf_exact_flag(c, AiTfFlag::TestTargetContrast, "Test_Target_Contrast"); }
 // Block_Goal_Proposal / Unblock_Goal_Proposal: arguments not analysed (legacy docs/re/AI_GALACTIC.md open item 9).
 int m_tf_block_goal_proposal(Call& c) {
-    if (AiScriptHost* h = host_of(c.L)) h->tf_set_flag(c.self->id, AiTfFlag::BlockGoalProposal, true);
+    if (AiScriptHost* h = host_of(c)) h->tf_set_flag(c.self->id, AiTfFlag::BlockGoalProposal, true);
     return 0;
 }
 int m_tf_unblock_goal_proposal(Call& c) {
-    if (AiScriptHost* h = host_of(c.L)) h->tf_set_flag(c.self->id, AiTfFlag::BlockGoalProposal, false);
+    if (AiScriptHost* h = host_of(c)) h->tf_set_flag(c.self->id, AiTfFlag::BlockGoalProposal, false);
     return 0;
 }
 // 0x5fe240 (A2M_T04_RE_ANSWERS Q4.1) [H]: a Lua nil counts as a present argument. Argument 1, when present,
@@ -180,23 +155,23 @@ int m_tf_produce_force(Call& c) {
         if (!is_bool(c, 2)) return c.script_error_stop("TaskForceClass::Prioduce_Force -- invalid type for parameter 2.  Expected bool");
         sync = to_bool(c, 2);
     }
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     if (!h) return push_nil(c);
     const int32_t status = h->tf_produce_force(c.self->id, stage, sync);
     if (status == kAiNotAPlanet) return c.script_error_stop(kNotPlanet);
     return push_status(c, status);
 }
 int m_tf_get_stage(Call& c) {
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     push_target(c.L, h ? h->tf_get_stage(c.self->id) : -1);
     return 1;
 }
 int m_tf_all_on_free_store(Call& c) {
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     return push_bool(c, h && h->tf_all_on_free_store(c.self->id));
 }
 int tf_order(Call& c, AiTfOrder order, bool needs_arg, const char* name) {
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     const AiArg a = arg(c, 1);
     if (needs_arg && !a.present) return c.script_error_stop("TaskForceClass::%s -- invalid target parameter.", name);
     if (!h) return push_nil(c);
@@ -223,7 +198,7 @@ int m_tf_force_test_space_conflict(Call& c) {
 // values (L1P4_LUA_GAPS 1.2 item 4: the host's status id is dropped). Other task forces: the host gets the
 // name, the on flag and the target (AiScriptHost::tf_activate_ability).
 int m_tf_activate_ability(Call& c) {
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     if (!h) return c.self->cls == cls_tf(AiTaskForceKind::Galactic) ? 0 : push_nil(c);
     const bool named = c.is_string(1);
     const std::string name = named ? std::string(c.string(1)) : std::string();
@@ -250,7 +225,7 @@ int m_tf_activate_ability(Call& c) {
     return push_status(c, h->tf_activate_ability_units(c.self->id, name, on, target, results));
 }
 int m_tf_is_raid_capable(Call& c) {
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     return push_bool(c, h && h->tf_is_raid_capable(c.self->id));
 }
 int m_tf_release_forces(Call& c) {
@@ -258,7 +233,7 @@ int m_tf_release_forces(Call& c) {
     if (!c.is_number(1)) return c.script_error_stop("TaskForceClass::Release_Forces -- expected a number parameter.");
     const double f = c.number(1);
     if (f < 0.0 || f > 1.0) return c.script_error_stop("TaskForceClass::Release_Forces -- fraction must be in [0, 1].");
-    if (AiScriptHost* h = host_of(c.L)) h->tf_release_forces(c.self->id, f);
+    if (AiScriptHost* h = host_of(c)) h->tf_release_forces(c.self->id, f);
     return 0;
 }
 int m_tf_release_unit(Call& c) {
@@ -266,27 +241,33 @@ int m_tf_release_unit(Call& c) {
         return c.script_error_stop("TaskForceClass::Release_Unit -- invalid number of parameters. Expected 1, got %d.", c.nargs);
     const objects::ObjectHandle u = object_arg(c, 1);
     if (!u) return c.script_error_stop("TaskForceClass::Release_Unit -- invalid unit parameter.");
-    if (AiScriptHost* h = host_of(c.L)) h->tf_release_unit(c.self->id, u);
+    if (AiScriptHost* h = host_of(c)) h->tf_release_unit(c.self->id, u);
     return 0;
 }
 int m_tf_get_unit_table(Call& c) {
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     std::vector<objects::ObjectHandle> units;
     if (h) units = h->tf_units(c.self->id);
-    lua_newtable(c.L);
-    int n = 0;
-    for (const objects::ObjectHandle u : units) {
-        detail::push_object(c.L, *c.vm, u);
-        if (lua_isnil(c.L, -1)) {
-            lua_pop(c.L, 1);
-            continue;
+    alamo_lua_createtable(c.L, static_cast<int>(units.size()), 0);
+    if (!units.empty()) {
+        const int tbl = lua_gettop(c.L);
+        detail::push_object_cache_table(c.L, *c.vm);
+        const int cache = lua_gettop(c.L);
+        int n = 0;
+        for (const objects::ObjectHandle u : units) {
+            detail::push_object_in_cache(c.L, *c.vm, u, cache);
+            if (lua_isnil(c.L, -1)) {
+                lua_pop(c.L, 1);
+                continue;
+            }
+            lua_rawseti(c.L, tbl, ++n);
         }
-        lua_rawseti(c.L, -2, ++n);
+        lua_pop(c.L, 1);
     }
     return 1;
 }
 int m_tf_goal_type_name(Call& c) {
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     const std::string s = h ? h->tf_goal_type_name(c.self->id) : std::string();
     lua_pushlstring(c.L, s.data(), s.size());
     return 1;
@@ -304,7 +285,7 @@ int m_tf_collect_all_free_units(Call& c) {
         if (!m) return c.script_error_stop("TaskForceClass::Collect_All_Free_Units -- unrecognized game object category %s.", std::string(c.string(1)).c_str());
         mask = static_cast<uint64_t>(*m);
     }
-    if (AiScriptHost* h = host_of(c.L)) h->tf_collect_free_units(c.self->id, mask);
+    if (AiScriptHost* h = host_of(c)) h->tf_collect_free_units(c.self->id, mask);
     return 0;
 }
 int m_not_pool_safe(Call& c) { return push_bool(c, false); }
@@ -312,11 +293,11 @@ int m_not_pool_safe(Call& c) { return push_bool(c, false); }
 // ---------------------------------------------------------------- blocking statuses
 
 int m_status_is_finished(Call& c) {
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     return push_bool(c, !h || h->status_finished(c.self->id));
 }
 int m_status_result(Call& c) {
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     const AiStatusResult r = h ? h->status_result(c.self->id) : AiStatusResult::Nil;
     if (r == AiStatusResult::Nil) return push_nil(c);
     return push_bool(c, r == AiStatusResult::True);
@@ -325,11 +306,11 @@ int m_status_result(Call& c) {
 // ---------------------------------------------------------------- AI targets
 
 int m_target_is_valid(Call& c) {
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     return push_bool(c, h && h->target_valid(c.self->id));
 }
 int m_target_game_object(Call& c) {
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     if (!h) return push_nil(c);
     detail::push_object(c.L, *c.vm, h->target_object(c.self->id));
     return 1;
@@ -337,7 +318,7 @@ int m_target_game_object(Call& c) {
 int m_target_distance(Call& c) {
     if (c.nargs != 1)
         return c.script_error_stop("AITargetLocationWrapper::Get_Distance -- invalid number of parameters. Expceted 1, got %d.", c.nargs);
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     const AiArg other = arg(c, 1);
     if (!other.present) return c.script_error_stop("AITargetLocationWrapper::Get_Distance -- invalid parameter 1.");
     const double d = h ? h->target_distance(c.self->id, other) : -1.0;
@@ -360,7 +341,7 @@ int budget_query(Call& c, AiBudgetOp op, int expected, const char* name) {
         if (!c.is_string(2)) return c.script_error_stop("BudgetWrapper::%s -- invalid type for parameter 2. Expected string.", name);
         type = std::string(c.string(2));
     }
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     return push_num(c, h ? h->budget_op(c.self->id, op, amount, type) : 0.0);
 }
 int m_budget_allocate(Call& c) { return budget_query(c, AiBudgetOp::Allocate, 1, "Allocate_Resources"); }
@@ -378,7 +359,7 @@ int budget_wait(Call& c, AiBudgetOp op, const char* name) {
     if (c.nargs != 1)
         return c.script_error_stop("BudgetWrapper::%s -- Invalid number of parameters: %d should be 1.", name, c.nargs);
     if (!c.is_number(1)) return c.script_error_stop("BudgetWrapper::%s -- invalid type for parameter 1. Expected number.", name);
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     return push_status(c, h ? h->budget_wait(c.self->id, op, c.number(1)) : -1);
 }
 int m_budget_wait_spendable(Call& c) { return budget_wait(c, AiBudgetOp::WaitSpendable, "Wait_For_Spendable_Resources"); }
@@ -391,20 +372,20 @@ int m_budget_wait_unallocated(Call& c) {
 int m_fs_object_count(Call& c) {
     int which = -1;
     if (c.nargs >= 1 && is_bool(c, 1)) which = to_bool(c, 1) ? 1 : 0;
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     return push_num(c, h ? h->free_store_count(c.self->id, which) : 0);
 }
 int m_fs_has(Call& c) {
     if (c.nargs < 1)
         return c.script_error_stop("AIFreeStoreClass::Is_Object_On_Free_Store -- Only %d parameters provided, needed 1", c.nargs);
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     const objects::ObjectHandle u = object_arg(c, 1);
     return push_bool(c, h && u && h->free_store_has(c.self->id, u));
 }
 int m_fs_in_transit(Call& c) {
     if (c.nargs < 1)
         return c.script_error_stop("GalacticFreeStoreClass::Is_Unit_In_Transit -- Only %d parameters provided, needed 1", c.nargs);
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     const objects::ObjectHandle u = object_arg(c, 1);
     if (!u) return c.script_error_stop("GalacticFreeStoreClass::Is_Unit_In_Transit -- invalid unit parameter.");
     return push_bool(c, h && h->unit_in_transit(u));
@@ -412,7 +393,7 @@ int m_fs_in_transit(Call& c) {
 int m_fs_safe(Call& c) {
     if (c.nargs < 1)
         return c.script_error_stop("GalacticFreeStoreClass::Lua_Is_Unit_Safe -- Only %d parameters provided, needed 1", c.nargs);
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     const objects::ObjectHandle u = object_arg(c, 1);
     if (!u) return c.script_error_stop("GalacticFreeStoreClass::Is_Unit_Safe -- invalid unit parameter.");
     return push_bool(c, !h || h->unit_safe(u));
@@ -420,7 +401,7 @@ int m_fs_safe(Call& c) {
 int m_fs_move_object(Call& c) {
     if (c.nargs < 2)
         return c.script_error_stop("GalacticFreeStoreClass::Move_To -- Only %d parameters provided, needed 2", c.nargs);
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     const objects::ObjectHandle u = object_arg(c, 1);
     const AiArg dest = arg(c, 2);
     if (!u || !dest.present) return c.script_error_stop("GalacticFreeStoreClass::Move_Object -- invalid parameters.");
@@ -444,8 +425,8 @@ int g_find_target(Call& c) {
     r.application = string_arg(c, 3);
     if (c.is_number(4)) r.probability = c.number(4);
     if (c.is_number(5)) r.max_distance = c.number(5);
-    AiScriptHost* h = host_of(c.L);
-    const int32_t t = h ? h->find_target(script_of(c.L), r) : -1;
+    AiScriptHost* h = host_of(c);
+    const int32_t t = h ? h->find_target(script_of(c), r) : -1;
     // A1 (tiny marked fix): a unit target is returned as its game object (legacy docs/re/AI_TACTICAL.md 6.1).
     if (h && t >= 0)
         if (const objects::ObjectHandle o = h->find_target_object(t)) {
@@ -468,8 +449,8 @@ int m_reachable_target(Call& c) {
     if (c.is_number(5)) r.probability = c.number(5);
     r.relative = arg(c, 6);
     if (c.is_number(7)) r.max_distance = c.number(7);
-    AiScriptHost* h = host_of(c.L);
-    push_target(c.L, h ? h->find_target(script_of(c.L), r) : -1);
+    AiScriptHost* h = host_of(c);
+    push_target(c.L, h ? h->find_target(script_of(c), r) : -1);
     return 1;
 }
 // _FindStageArea(player, target [, taskforce]) (legacy docs/re/MCX8_BINDINGS_PLAYERS_STORY.md "_FindStageArea") [H]: the first
@@ -481,8 +462,8 @@ int g_find_stage_area(Call& c) {
     if (player.player < 0) return c.script_error_stop("FindStageAreaClass -- Expected a player object for parameter 1");
     if (!target.object && target.target < 0)
         return c.script_error_stop("FindStageAreaClass -- Expected a AITargetLocationWrapper/GameObjectWrapper for parameter 2");
-    AiScriptHost* h = host_of(c.L);
-    const int32_t t = h ? h->find_stage_area(script_of(c.L), player, target, arg(c, 3)) : -1;
+    AiScriptHost* h = host_of(c);
+    const int32_t t = h ? h->find_stage_area(script_of(c), player, target, arg(c, 3)) : -1;
     if (t < 0) return push_nil(c);
     if (target.target >= 0) {
         push_target(c.L, t);
@@ -672,7 +653,7 @@ int detail::ai_wrapper_object(Call& c, int i, objects::ObjectHandle& out) {
     if (!c.has(i) || lua_type(c.L, c.idx(i)) != LUA_TUSERDATA) return 0;
     const auto* ud = static_cast<const Ud*>(lua_touserdata(c.L, c.idx(i)));
     if (!ud || (ud->cls != cls_target() && !is_task_force_class(ud->cls))) return 0;
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     const objects::ObjectStore* st = c.vm->host.store;
     if (!h || !st) return 1;
     if (ud->cls == cls_target()) {
@@ -694,7 +675,7 @@ bool detail::ai_target_position(Call& c, int i, Vec3& out) {
     if (!c.has(i) || lua_type(c.L, c.idx(i)) != LUA_TUSERDATA) return false;
     const auto* ud = static_cast<const Ud*>(lua_touserdata(c.L, c.idx(i)));
     if (!ud || ud->cls != cls_target()) return false;
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     return h && h->target_valid(ud->id) && h->target_position(ud->id, out);
 }
 
@@ -704,7 +685,7 @@ detail::AiTargetArg detail::ai_target_arg(Call& c, int i) {
     const auto* ud = static_cast<const Ud*>(lua_touserdata(c.L, c.idx(i)));
     if (!ud || ud->cls != cls_target()) return a;
     a.is_target = true;
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     const objects::ObjectStore* st = c.vm->host.store;
     if (!h || !st || !h->target_valid(ud->id)) {
         a.dead = true;
@@ -726,8 +707,8 @@ detail::AiTargetArg detail::ai_target_arg(Call& c, int i) {
 
 int detail::ai_give_desire_bonus(Call& c, int32_t player, std::string_view goal, objects::ObjectHandle target, double bonus,
                                  double seconds) {
-    AiScriptHost* h = host_of(c.L);
-    const int32_t status = h ? h->give_desire_bonus(script_of(c.L), player, goal, target, bonus, seconds) : -1;
+    AiScriptHost* h = host_of(c);
+    const int32_t status = h ? h->give_desire_bonus(script_of(c), player, goal, target, bonus, seconds) : -1;
     if (status < 0) return 0;
     return push_status(c, status);
 }
@@ -737,7 +718,7 @@ bool detail::ai_task_force_units(Call& c, int i, std::vector<objects::ObjectHand
     if (!c.has(i) || lua_type(c.L, c.idx(i)) != LUA_TUSERDATA) return false;
     const auto* ud = static_cast<const Ud*>(lua_touserdata(c.L, c.idx(i)));
     if (!ud || !is_task_force_class(ud->cls)) return false;
-    AiScriptHost* h = host_of(c.L);
+    AiScriptHost* h = host_of(c);
     const objects::ObjectStore* st = c.vm->host.store;
     if (!h || !st) return true;
     for (const objects::ObjectHandle u : h->tf_units(ud->id))
@@ -753,12 +734,22 @@ void attach_ai_host(LuaVm& vm, AiScriptHost* host, int32_t script_id) {
     lua_pushstring(L, kScriptKey);
     lua_pushnumber(L, script_id);
     lua_rawset(L, LUA_REGISTRYINDEX);
+    if (LuaVm::Impl* impl = vm.raw_impl()) {
+        impl->attached.ai = host;
+        impl->attached.ai_script_id = script_id;
+    }
     if (host) install_global_value_table(vm);
 }
 
-AiScriptHost* ai_host(LuaVm& vm) { return host_of(vm.state()); }
+AiScriptHost* ai_host(LuaVm& vm) {
+    if (LuaVm::Impl* impl = vm.raw_impl()) return impl->attached.ai;
+    return host_of(vm.state());
+}
 
-void rebind_ai_host(LuaVm& vm, AiScriptHost* host) { detail::set_registry_ptr(vm.state(), kHostKey, host); }
+void rebind_ai_host(LuaVm& vm, AiScriptHost* host) {
+    detail::set_registry_ptr(vm.state(), kHostKey, host);
+    if (LuaVm::Impl* impl = vm.raw_impl()) impl->attached.ai = host;
+}
 
 // L1 final: GlobalValue is the engine userdata of its binding row (class GlobalValueClass, methods Get / Set), as
 // install_globals creates it; this re-installs it (after a script or Flush_G replaced the global).
@@ -807,7 +798,7 @@ void set_free_store_global(LuaVm& vm, int32_t script_id, bool galactic) {
 
 void set_player_global(LuaVm& vm, std::string_view name, int32_t player) {
     lua_State* L = vm.state();
-    LuaVm::Impl* impl = impl_of(L);
+    LuaVm::Impl* impl = vm.raw_impl();
     if (player < 0 || !impl)
         lua_pushnil(L);
     else
@@ -849,7 +840,7 @@ bool dispatch_task_force_event(LuaVm& vm, int32_t tf, AiTaskForceKind kind, std:
                                std::string_view event, const std::vector<AiEventArg>& args, bool queued,
                                std::string* err, bool coalesce) {
     lua_State* L = vm.state();
-    LuaVm::Impl* impl = impl_of(L);
+    LuaVm::Impl* impl = vm.raw_impl();
     if (!impl || impl->exit_requested) return false;
     const int top = lua_gettop(L);
     const std::string tag = coalesce ? std::to_string(tf) + ":" + std::string(event) : std::string();
@@ -891,7 +882,7 @@ bool dispatch_task_force_event(LuaVm& vm, int32_t tf, AiTaskForceKind kind, std:
 
 bool call_global_function(LuaVm& vm, std::string_view name, const std::vector<AiEventArg>& args, std::string* err) {
     lua_State* L = vm.state();
-    LuaVm::Impl* impl = impl_of(L);
+    LuaVm::Impl* impl = vm.raw_impl();
     if (!impl) return false;
     const int top = lua_gettop(L);
     if (!push_global_function(L, name)) return false;
@@ -909,10 +900,38 @@ bool call_global_function(LuaVm& vm, std::string_view name, const std::vector<Ai
     return ok;
 }
 
+void call_global_object_batch(LuaVm& vm, std::string_view name, std::span<const objects::ObjectHandle> objs,
+                              std::vector<std::string>& errors, std::string_view err_prefix) {
+    if (objs.empty()) return;
+    lua_State* L = vm.state();
+    LuaVm::Impl* impl = vm.raw_impl();
+    if (!impl) return;
+    const int top = lua_gettop(L);
+    if (!push_global_function(L, name)) return;
+    const int fn_idx = lua_gettop(L);
+    detail::push_object_cache_table(L, *impl);
+    const int cache_idx = lua_gettop(L);
+    const detail::ExecZone zone;  // single lua.exec scope for the batch
+    for (const objects::ObjectHandle h : objs) {
+        lua_pushvalue(L, fn_idx);
+        if (h) detail::push_object_in_cache(L, *impl, h, cache_idx);
+        else lua_pushnil(L);
+        const detail::SlowCallTimer slow;
+        const int st = vm.protected_call(L, 1, 0);
+        detail::log_slow_call(slow, name);
+        if (st != 0) {
+            const char* m = lua_tostring(L, -1);
+            errors.push_back(std::string(err_prefix) + (m ? m : "error"));
+        }
+        lua_settop(L, cache_idx);
+    }
+    lua_settop(L, top);
+}
+
 bool call_global_number(LuaVm& vm, std::string_view name, const std::vector<AiEventArg>& args, double& out,
                         std::string* err) {
     lua_State* L = vm.state();
-    LuaVm::Impl* impl = impl_of(L);
+    LuaVm::Impl* impl = vm.raw_impl();
     if (!impl) return false;
     const int top = lua_gettop(L);
     if (!push_global_function(L, name)) return false;
@@ -935,7 +954,7 @@ bool call_global_number(LuaVm& vm, std::string_view name, const std::vector<AiEv
 bool call_global_value(LuaVm& vm, std::string_view name, const std::vector<AiEventArg>& args, double& number, std::string& text,
                        bool& is_number, std::string* err) {
     lua_State* L = vm.state();
-    LuaVm::Impl* impl = impl_of(L);
+    LuaVm::Impl* impl = vm.raw_impl();
     if (!impl) return false;
     const int top = lua_gettop(L);
     if (!push_global_function(L, name)) return false;
@@ -961,8 +980,7 @@ bool call_global_value(LuaVm& vm, std::string_view name, const std::vector<AiEve
 }
 
 void reset_script_threads(LuaVm& vm) {
-    lua_State* L = vm.state();
-    LuaVm::Impl* impl = impl_of(L);
+    LuaVm::Impl* impl = vm.raw_impl();
     if (!impl) return;
     for (auto& [id, t] : impl->threads) t.killed = true;
     impl->reap();
@@ -970,8 +988,7 @@ void reset_script_threads(LuaVm& vm) {
 }
 
 void clear_script_logs(LuaVm& vm) {
-    lua_State* L = vm.state();
-    LuaVm::Impl* impl = impl_of(L);
+    LuaVm::Impl* impl = vm.raw_impl();
     if (!impl) return;
     impl->messages.clear();
     impl->errors.clear();
