@@ -850,7 +850,7 @@ private:
     std::map<int64_t, uint8_t> base_shield_state_;            // mcx4 t13 batch I: generator -> 1 on / 2 off (lookup only)
     bool unit_room_ = true;                                   // mcx4 t13 batch J: last tick's unit_room [M: starts true]
     std::vector<uint8_t> strike_avail_;                       // mcx4 t13 batch M: per player bit 0 bombard, bit 1 bombing run
-    std::set<int64_t> sighted_;                               // mcx4 t13 batch N: units seen by the local player (lookup only)
+    std::unordered_set<int64_t> sighted_;                     // mcx4 t13 batch N: units seen by the local player (lookup only)
     std::set<int32_t> spotted_types_;                         // types whose Unit_Type_Spotted line played
     bool enemy_spotted_done_ = false;                         // SFXEvent_Enemy_Spotted played this battle
     std::map<int64_t, int32_t> land_damage_stage_;            // mcx4 t13 batch O: object -> last stage (lookup only)
@@ -874,7 +874,7 @@ private:
         float yaw = 0.0f, elevation = 0.0f;
         bool playing = false;
     };
-    std::map<int64_t, TurretTurn> turret_turn_;               // unit -> last turret pose (lookup only)
+    std::unordered_map<int64_t, TurretTurn> turret_turn_;     // unit -> last turret pose (lookup only)
     struct AbilityLoop {
         std::string event;
         uint64_t target = 0;  // the target the loop also runs on (0 none)
@@ -888,7 +888,7 @@ private:
     std::unique_ptr<audio::GameAudio> game_;
     SimRng rng_;  // FREE: presentation only
     std::vector<std::string> speech_done_;  // ended speech events not taken yet
-    std::map<objects::TypeIndex, std::unique_ptr<audio::UnitSounds>> sounds_;  // lookup only
+    std::unordered_map<objects::TypeIndex, std::unique_ptr<audio::UnitSounds>> sounds_;  // lookup only
     uint8_t base_behaviors_[4] = {0, 0, 0, 0};  // behaviour ids (land 2, space 2), resolved on first use
     bool base_behaviors_ready_ = false;
     std::vector<std::string> player_factions_;  // set_player_factions
