@@ -368,7 +368,6 @@ galactic::GalacticSetup make_galaxy(const Session& s, uint32_t planet_type, cons
     return g;
 }
 
-// With a mod argument (tools/modaudit/vanilla_as_mod.py) the written folder is opened as the game, the mods over it.
 bool synthetic_session(Session& s, const std::vector<std::string>& game_args, std::vector<std::string>& diag) {
     const fs::path root = fs::temp_directory_path() / "alamo_a1_skirmish_ai";
     std::error_code ec;
@@ -393,11 +392,8 @@ bool synthetic_session(Session& s, const std::vector<std::string>& game_args, st
     write_file(root / "Data/Scripts/AI/SpaceMode/SkirmishDestroy.lua", kPlanDestroy);
     write_file(root / "Data/Scripts/AI/SpaceMode/SkirmishSweep.lua", kPlanSweep);
     write_file(root / "Data/Scripts/FreeStore/SkirmishFreeStore.lua", kFreeStore);
-    IssueSink issues;
-    game::OpenedGameData g = game_args.empty() ? game::OpenedGameData{} : game::open_game_data(path_to_utf8(root), game_args, issues, {.eaw_root = std::string()});
-    if (!game_args.empty() && !g.ok()) return diag.push_back(g.error), false;
-    s.files = g.ok() ? std::unique_ptr<FileProvider>(std::move(g.env)) : std::make_unique<DirectoryProvider>(path_to_utf8(root));
-    if (!load_game(s, diag)) return false;
+    s.files = open_folder_files(path_to_utf8(root), game_args, diag);
+    if (!s.files || !load_game(s, diag)) return false;
     s.defs.add_goals(kGoals, "goals.xml");
     s.defs.link();
     s.defs.add_function_set("SkirmishSpaceSet", kSet, "SkirmishSpaceSet.xml");

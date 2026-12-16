@@ -53,6 +53,16 @@ std::unique_ptr<alamo::vfs::ModEnvironment> open_game(const std::string& game_di
 
 }  // namespace
 
+std::unique_ptr<alamo::FileProvider> open_folder_files(const std::string& root, const std::vector<std::string>& args,
+                                                       std::vector<std::string>& diag) {
+    if (args.empty()) return std::make_unique<alamo::DirectoryProvider>(root);
+    alamo::IssueSink issues;
+    alamo::game::OpenedGameData opened = alamo::game::open_game_data(root, args, issues, {.eaw_root = std::string()});
+    if (opened.ok()) return std::move(opened.env);
+    diag.push_back(opened.error);
+    return nullptr;
+}
+
 int economy_run(const MapRunOptions& opt, const std::string& data_dir) {
     using namespace alamo;
     std::unique_ptr<FileProvider> files;
