@@ -134,22 +134,66 @@ uint64_t scan_hex_u64(std::string_view s) {
     return v;
 }
 
+namespace {
+
+inline char ascii_to_upper_fast(char c) noexcept {
+    return (c >= 'a' && c <= 'z') ? static_cast<char>(c - ('a' - 'A')) : c;
+}
+
+inline uint64_t enum_upper_hash(std::string_view s) noexcept {
+    uint64_t h = 1469598103934665603ull;
+    for (const char c : s) h = (h ^ static_cast<uint8_t>(ascii_to_upper_fast(c))) * 1099511628211ull;
+    return h == 0 ? 1ull : h;
+}
+
+inline bool enum_equals_upper(std::string_view raw, std::string_view upper_entry) noexcept {
+    if (raw.size() != upper_entry.size()) return false;
+    for (size_t i = 0; i < raw.size(); ++i)
+        if (ascii_to_upper_fast(raw[i]) != upper_entry[i]) return false;
+    return true;
+}
+
+}  // namespace
+
 bool EnumConverter::add(std::string_view name, int64_t value) {
     std::string n = normalize_enum_name(name);
     for (const Entry& e : entries)
         if (e.name == n || (dynamic && e.value == value)) {
             valid = false;
+            index_.clear();
             return false;
         }
     entries.push_back({std::move(n), value});
+    // Rebuild open-addressed index table (add() only runs during startup with <= 64 entries).
+    size_t cap = 16;
+    while (cap < entries.size() * 2) cap <<= 1;
+    index_.assign(cap, HashSlot{});
+    const size_t mask = cap - 1;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        const uint64_t h = enum_upper_hash(entries[i].name);
+        size_t slot = static_cast<size_t>(h) & mask;
+        while (index_[slot].hash != 0) slot = (slot + 1) & mask;
+        index_[slot] = {h, static_cast<uint32_t>(i)};
+    }
     return true;
 }
 
 std::optional<int64_t> EnumConverter::lookup(std::string_view name) const {
-    if (!valid) return std::nullopt;
-    const std::string n = normalize_enum_name(name);
+    if (!valid || entries.empty()) return std::nullopt;
+    const std::string_view trimmed = ascii_trim(name);
+    if (!index_.empty()) {
+        const uint64_t h = enum_upper_hash(trimmed);
+        const size_t mask = index_.size() - 1;
+        size_t slot = static_cast<size_t>(h) & mask;
+        for (;;) {
+            const HashSlot& s = index_[slot];
+            if (s.hash == 0) return std::nullopt;
+            if (s.hash == h && enum_equals_upper(trimmed, entries[s.index].name)) return entries[s.index].value;
+            slot = (slot + 1) & mask;
+        }
+    }
     for (const Entry& e : entries)
-        if (e.name == n) return e.value;
+        if (enum_equals_upper(trimmed, e.name)) return e.value;
     return std::nullopt;
 }
 

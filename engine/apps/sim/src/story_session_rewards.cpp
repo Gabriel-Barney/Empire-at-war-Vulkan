@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <iterator>
+#include <unordered_map>
 
 #include "alamo/commands/pipeline.hpp"  // INVADE_PLANET
 #include "alamo/core/sim_rng.hpp"
@@ -176,11 +177,15 @@ void StorySession::apply_reward(Set& s, const std::string& type, const std::vect
         const lua::StoryNotification* fn = s.model.firing_notification();
         reward_firing_planet_ = fn ? fn->planet : std::string();
     }
-    for (const RewardHandler& h : reward_handlers())
-        if (h.name == type) {
-            (this->*h.fn)(s, type, params);
-            return;
-        }
+    static const auto kDispatch = [] {
+        std::unordered_map<std::string_view, void (StorySession::*)(Set&, const std::string&, const std::vector<std::string>&)> m;
+        for (const RewardHandler& h : reward_handlers()) m.emplace(h.name, h.fn);
+        return m;
+    }();
+    if (const auto it = kDispatch.find(type); it != kDispatch.end()) {
+        (this->*it->second)(s, type, params);
+        return;
+    }
     if (const StoryRewardRow* row = find_story_reward(type); row && row->owner == StoryRewardOwner::Session) {
         note("reward " + type + " has no handler");  // the coverage table says the session owns it: a table / handler mismatch
     } else if (row && row->owner == StoryRewardOwner::Missing) {

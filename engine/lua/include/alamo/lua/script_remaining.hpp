@@ -41,6 +41,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "alamo/lua/ai_bridge.hpp"
@@ -83,7 +84,9 @@ struct RemainingObjectState {
 class GlobalValueStore {
 public:
     AiGlobalValue get(std::string_view name) const;  // Nil when unknown
+    const AiGlobalValue* get_ptr(std::string_view name) const;  // nullptr when unknown (zero-copy)
     void set(std::string_view name, const AiGlobalValue& v);  // Nil erases
+    void set(std::string_view name, AiGlobalValue&& v);       // move overload (avoids table deep copy)
     size_t size() const { return values_.size(); }
     void clear() { values_.clear(); }                 // game teardown / new game
     void hash(StateHasher& h) const;                  // name order
@@ -91,7 +94,15 @@ public:
     bool read(ByteReader& r);                         // load (replaces the contents)
 
 private:
-    std::map<std::string, AiGlobalValue, std::less<>> values_;
+    struct NameHash {
+        using is_transparent = void;
+        size_t operator()(std::string_view s) const noexcept { return std::hash<std::string_view>{}(s); }
+    };
+    struct NameEqual {
+        using is_transparent = void;
+        bool operator()(std::string_view a, std::string_view b) const noexcept { return a == b; }
+    };
+    std::unordered_map<std::string, AiGlobalValue, NameHash, NameEqual> values_;
 };
 // Hash layout of one value: kind (u8), number (f64), text (str); a Table adds its entry count and each key / value.
 void hash_global_value(StateHasher& h, const AiGlobalValue& v);

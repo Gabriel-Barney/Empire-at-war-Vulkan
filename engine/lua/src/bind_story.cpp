@@ -25,7 +25,7 @@ const char kStoryGroupKey[] = "alamo.story.group";  // the StoryTable (attach_st
 constexpr uint32_t kNone = 0xFFFFFFFFu;
 
 StoryModel* story(lua_State* L) { return detail::registry_ptr<StoryModel>(L, kStoryKey); }
-StoryModel* story(Call& c) { return story(c.L); }
+StoryModel* story(Call& c) { return c.vm->attached.story; }
 
 uint32_t cls_plot() {
     static const uint32_t c = detail::class_id("StoryPlotWrapper");
@@ -41,13 +41,13 @@ using detail::push_bool;  // vm_internal.hpp
 
 // q6 t03 (legacy docs/re/STORY.md §2.4): the story manager's plot table - every player's plot set of the VM's game mode
 // (attach_story_table; nullptr = the VM's own model is the whole table).
-StoryTable* story_table(lua_State* L) { return detail::registry_ptr<StoryTable>(L, kStoryGroupKey); }
+StoryTable* story_table(Call& c) { return c.vm->attached.story_table; }
 // The model a plot / event wrapper refers to: Ud::reserved = 0 the VM's own model (attach_story), k > 0 the table's
 // model k - 1 (a plot of another player's plot set found by Get_Story_Plot; the same slots as the q6 t03 plot group,
 // so saved wrappers keep their meaning). nullptr when that model is gone.
 StoryModel* model_of(Call& c, int32_t slot) {
     if (slot == 0) return story(c);
-    const StoryTable* t = story_table(c.L);
+    const StoryTable* t = story_table(c);
     return (t && slot > 0) ? t->model(static_cast<size_t>(slot) - 1) : nullptr;
 }
 StoryModel* self_model(Call& c) { return model_of(c, c.self->reserved); }
@@ -102,7 +102,7 @@ objects::TypeIndex representative_type(Call& c, const detail::Ud& o) {
     if (!c.vm->host.store || !c.vm->host.types) return objects::kNone;
     const objects::ObjectHandle h = detail::object_handle(o);
     objects::TypeIndex t = objects::kNone;
-    if (const ObjectBridge* b = c.vm->owner ? attached_object_bridge(*c.vm->owner) : nullptr; b && b->representative_type)
+    if (const ObjectBridge* b = c.vm->attached.objects; b && b->representative_type)
         t = b->representative_type(h);
     if (t == objects::kNone) t = c.vm->host.store->type(h);
     return t < c.vm->host.types->raw().type_count() ? t : objects::kNone;
@@ -140,13 +140,13 @@ int g_story_event(Call& c) {
         no_story(c, "Story_Event");
         return 0;
     }
-    std::string type_name;
+    std::string_view type_name;
     const bool alive = obj && detail::object_alive(*c.vm, *obj);
     if (alive && c.vm->host.types) {
         const objects::TypeIndex t = c.vm->host.store->type(detail::object_handle(*obj));
-        if (t < c.vm->host.types->raw().type_count()) type_name = std::string(c.vm->host.types->name(t));
+        if (t < c.vm->host.types->raw().type_count()) type_name = c.vm->host.types->name(t);
     }
-    if (StoryTable* t = story_table(c.L); t && t->set_count() != 0) t->story_event(c.string(1), type_name, alive);
+    if (StoryTable* t = story_table(c); t && t->set_count() != 0) t->story_event(c.string(1), type_name, alive);
     else m->story_event(c.string(1), type_name, alive);
     return 0;
 }
@@ -160,7 +160,7 @@ int g_get_story_plot(Call& c) {
     if (!c.is_string(1)) return c.script_error_stop("Get_Story_Plot -- invalid type for parameter 1. Expected string.");
     const StoryModel* m = story(c);
     const std::string_view name = c.string(1);
-    if (const StoryTable* t = story_table(c.L); t && t->set_count() != 0) {
+    if (const StoryTable* t = story_table(c); t && t->set_count() != 0) {
         const StoryTable::PlotRef r = t->find_plot(name);
         if (r.valid()) {
             const StoryModel* owner = t->model(r.set);
@@ -415,6 +415,7 @@ int m_event_set_event_parameter(Call& c) {
     StoryParam* slot = param_slot(self_event(c).event_params, detail::to_int(c.number(1) + 0.5));
     if (!slot) return 0;
     *slot = StoryParam::of_text(list);
+    self_model(c)->plot(static_cast<uint32_t>(c.self->id)).ai_notif_dirty = true;
     StoryEventState& st = self_event_state(c);
     st.countdowns.clear();
     ++st.lua_edits;
@@ -563,12 +564,17 @@ std::span<const detail::ImplEntry> detail::impl_story() { return kImpl; }
 
 void attach_story(LuaVm& vm, StoryModel* model) {
     detail::set_registry_ptr(vm.state(), kStoryKey, model);
+    if (LuaVm::Impl* impl = vm.raw_impl()) impl->attached.story = model;
 }
 
-StoryModel* attached_story(LuaVm& vm) { return story(vm.state()); }
+StoryModel* attached_story(LuaVm& vm) {
+    if (LuaVm::Impl* impl = vm.raw_impl()) return impl->attached.story;
+    return story(vm.state());
+}
 
 void attach_story_table(LuaVm& vm, StoryTable* table) {
     detail::set_registry_ptr(vm.state(), kStoryGroupKey, table);
+    if (LuaVm::Impl* impl = vm.raw_impl()) impl->attached.story_table = table;
 }
 
 }  // namespace alamo::lua

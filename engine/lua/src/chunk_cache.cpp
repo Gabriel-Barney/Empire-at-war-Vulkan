@@ -41,9 +41,18 @@ struct Entry {
     std::string bytecode;  // lua_dump of the parsed main function
 };
 
+struct StringHash {
+    using is_transparent = void;
+    size_t operator()(std::string_view s) const noexcept { return std::hash<std::string_view>{}(s); }
+};
+struct StringEqual {
+    using is_transparent = void;
+    bool operator()(std::string_view a, std::string_view b) const noexcept { return a == b; }
+};
+
 struct Cache {
     std::shared_mutex m;
-    std::unordered_map<std::string, std::vector<std::shared_ptr<const Entry>>> by_name;  // chunk name -> its sources
+    std::unordered_map<std::string, std::vector<std::shared_ptr<const Entry>>, StringHash, StringEqual> by_name;  // chunk name -> its sources
     size_t bytes = 0;
 };
 
@@ -81,7 +90,7 @@ int write_dump(lua_State*, const void* p, size_t size, void* ud) {
 std::shared_ptr<const Entry> find(std::string_view source, const char* chunk_name) {
     Cache& c = cache();
     std::shared_lock lock(c.m);
-    auto it = c.by_name.find(chunk_name);
+    auto it = c.by_name.find(std::string_view(chunk_name));
     if (it == c.by_name.end()) return nullptr;
     for (const std::shared_ptr<const Entry>& e : it->second)
         if (e->source.size() == source.size() && std::memcmp(e->source.data(), source.data(), source.size()) == 0) return e;
@@ -92,7 +101,9 @@ void insert(std::string_view source, const char* chunk_name, std::string bytecod
     Cache& c = cache();
     std::unique_lock lock(c.m);
     if (c.bytes + source.size() + bytecode.size() > kCacheCap) return;
-    std::vector<std::shared_ptr<const Entry>>& list = c.by_name[chunk_name];
+    auto it = c.by_name.find(std::string_view(chunk_name));
+    if (it == c.by_name.end()) it = c.by_name.emplace(std::string(chunk_name), std::vector<std::shared_ptr<const Entry>>{}).first;
+    std::vector<std::shared_ptr<const Entry>>& list = it->second;
     for (const std::shared_ptr<const Entry>& e : list)
         if (e->source == source) return;  // another thread parsed it first (the same bytes)
     auto e = std::make_shared<Entry>();

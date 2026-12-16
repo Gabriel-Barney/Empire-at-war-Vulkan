@@ -40,11 +40,17 @@ void collect_heroes(Call& c, ObjectHandle h, std::vector<ObjectHandle>& out, uin
 }
 
 int push_object_table(Call& c, const std::vector<ObjectHandle>& v) {
-    lua_newtable(c.L);
-    int n = 0;
-    for (const ObjectHandle h : v) {
-        detail::push_object(c.L, *c.vm, h);
-        lua_rawseti(c.L, -2, ++n);
+    alamo_lua_createtable(c.L, static_cast<int>(v.size()), 0);
+    if (!v.empty()) {
+        const int tbl = lua_gettop(c.L);
+        detail::push_object_cache_table(c.L, *c.vm);
+        const int cache = lua_gettop(c.L);
+        int n = 0;
+        for (const ObjectHandle h : v) {
+            detail::push_object_in_cache(c.L, *c.vm, h, cache);
+            lua_rawseti(c.L, tbl, ++n);
+        }
+        lua_pop(c.L, 1);
     }
     return 1;
 }
@@ -105,7 +111,7 @@ int m_can_garrison(Call& c) {
     if (host_owner >= 0 && host_owner != owner && is_enemy(c, owner, host_owner)) {
         bool neutral = false;
 #if ALAMO_LUA_PLAYERS
-        const LuaPlayerWorld* world = c.vm->owner ? player_world(*c.vm->owner) : nullptr;
+        const LuaPlayerWorld* world = c.vm->attached.players;
         neutral = world && world->is_neutral(host_owner);
 #endif
         if (!neutral) return push_bool(c, false);

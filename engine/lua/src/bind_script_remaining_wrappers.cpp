@@ -9,7 +9,7 @@ namespace remaining_bindings {
 // ================================================================ GameObjectWrapper
 
 #if ALAMO_LUA_PLAYERS
-LuaPlayerWorld* players(Call& c) { return c.vm->owner ? player_world(*c.vm->owner) : nullptr; }
+LuaPlayerWorld* players(Call& c) { return c.vm->attached.players; }
 #endif
 // The faction name of a player (players world), "" when unknown.
 std::string faction_of(Call& c, int32_t player) {

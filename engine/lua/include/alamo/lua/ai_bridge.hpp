@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -145,6 +146,9 @@ public:
         return -1;
     }
     virtual AiGlobalValue global_value(std::string_view name) = 0;
+    // Zero-copy read path for GlobalValue.Get (avoids deep-copying nested tables on every lookup).
+    virtual bool has_global_value_ptr() const { return false; }
+    virtual const AiGlobalValue* global_value_ptr(std::string_view /*name*/) const { return nullptr; }
     virtual void set_global_value(std::string_view name, const AiGlobalValue& value) = 0;
 
     // ---- L1 final (script_remaining.hpp). Defaults = "not available": hosts override what they support ----
@@ -258,6 +262,10 @@ bool dispatch_task_force_event(LuaVm& vm, int32_t tf, AiTaskForceKind kind, std:
 // Calls the global function `name` with args (protected, not as a thread). False when missing / on error.
 bool call_global_function(LuaVm& vm, std::string_view name, const std::vector<AiEventArg>& args,
                           std::string* err = nullptr);
+// Calls global function `name(obj)` for each object in `objs` without repeating the global lookup, object-cache
+// fetch, or per-call vector allocation (used by free-store On_Unit_Service bursts). Errors append `err_prefix + msg`.
+void call_global_object_batch(LuaVm& vm, std::string_view name, std::span<const objects::ObjectHandle> objs,
+                              std::vector<std::string>& errors, std::string_view err_prefix);
 // A2 stage 2 (Script_ perception references): calls `name` with args and returns its result; true only when
 // the call succeeded and the first result is a Lua number.
 bool call_global_number(LuaVm& vm, std::string_view name, const std::vector<AiEventArg>& args, double& out,

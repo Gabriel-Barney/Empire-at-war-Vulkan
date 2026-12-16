@@ -13,10 +13,11 @@
 namespace alamo::jobs {
 namespace {
 
-// sp1 (J2): how long a thread spins (with _mm_pause) before it sleeps. A waiter (the sim thread in a fork) spins a few
-// microseconds; an idle worker a little longer, so the next fork of the same tick finds it awake. Wall clock only.
-constexpr int64_t kWaitSpinNs = 5'000;
-constexpr int64_t kWorkerSpinNs = 30'000;
+// sp1 (J2): how long a thread spins (with _mm_pause) before it sleeps. A waiter (the sim thread in a fork) spins long
+// enough to catch typical worker chunks without kernel sleep/wake jitter; an idle worker spins across consecutive forks
+// within a tick so the next phase finds it hot (still zero CPU burn during idle frame time). Wall clock only.
+constexpr int64_t kWaitSpinNs = 150'000;
+constexpr int64_t kWorkerSpinNs = 400'000;
 constexpr uint32_t kPausesPerCheck = 16;
 // limit: guard worker-count config bound (threads, not game data)
 constexpr uint32_t kMaxWorkers = 256;

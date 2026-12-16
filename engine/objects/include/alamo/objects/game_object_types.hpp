@@ -235,6 +235,7 @@ public:
             targeting_max_attack_distance, land_fow_reveal_range, space_fow_reveal_range;
         std::vector<int32_t> build_cost_credits, build_time_seconds, tech_level, score_cost_credits,
             population_value;
+        std::vector<uint64_t> category_mask, property_flags;
     };
     const Columns& columns() const { return cols_; }
 

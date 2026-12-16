@@ -40,7 +40,7 @@ uint32_t cls_blocking() {
     return c;
 }
 
-ObjectBridge* bridge(Call& c) { return detail::registry_ptr<ObjectBridge>(c.L, kBridgeKey); }
+ObjectBridge* bridge(Call& c) { return c.vm->attached.objects; }
 
 objects::ObjectStore* store(Call& c) { return c.vm->host.store; }
 const objects::GameObjectTypes* types(Call& c) { return c.vm->host.types; }
@@ -202,17 +202,45 @@ bool is_enemy(Call& c, int32_t a, int32_t b) {
 // case-insensitive, first definition of a name). The bitfields split on '|', space, ',', tab and LF, every token must
 // be known (case-insensitive), and an all-delimiter string is mask 0 (EnumConverter::convert, same rules as the loader).
 // False: no step takes the string.
+std::optional<int64_t> cached_enum_convert(const objects::EnumConverter& conv, std::string_view s) {
+    struct Slot {
+        const objects::EnumConverter* conv = nullptr;
+        const objects::EnumConverter::Entry* entries = nullptr;
+        size_t entry_count = 0;
+        bool conv_valid = false;
+        bool valid = false;
+        int64_t value = 0;
+        std::string key;
+    };
+    constexpr size_t kEnumCacheSlots = 256;  // limit: guard (power-of-two direct-mapped enum lookup cache)
+    thread_local std::array<Slot, kEnumCacheSlots> cache{};
+    const size_t h = std::hash<std::string_view>{}(s) ^ (reinterpret_cast<uintptr_t>(&conv) >> 4);
+    Slot& e = cache[h & (kEnumCacheSlots - 1)];
+    if (e.conv == &conv && e.entries == conv.entries.data() && e.entry_count == conv.entries.size() &&
+        e.conv_valid == conv.valid && e.key == s)
+        return e.valid ? std::optional<int64_t>(e.value) : std::nullopt;
+    const auto r = conv.convert(s);
+    e.conv = &conv;
+    e.entries = conv.entries.data();
+    e.entry_count = conv.entries.size();
+    e.conv_valid = conv.valid;
+    e.valid = r.has_value();
+    e.value = r.value_or(0);
+    e.key.assign(s);
+    return r;
+}
+
 bool parse_filter_string(Call& c, std::string_view s, ObjectFilter& f) {
     const objects::GameObjectTypes* ty = types(c);
     if (!ty) return false;
     if (!f.have_props)
-        if (const auto m = ty->enums().get(objects::EnumId::GameObjectProperties).convert(s)) {
+        if (const auto m = cached_enum_convert(ty->enums().get(objects::EnumId::GameObjectProperties), s)) {
             f.have_props = true;
             f.props = static_cast<uint64_t>(*m);
             return true;
         }
     if (!f.have_cat)
-        if (const auto m = ty->enums().get(objects::EnumId::GameObjectCategory).convert(s)) {
+        if (const auto m = cached_enum_convert(ty->enums().get(objects::EnumId::GameObjectCategory), s)) {
             f.have_cat = true;
             f.cat = static_cast<uint64_t>(*m);
             return true;
@@ -250,9 +278,10 @@ TypeIndex representative_type(Call& c, const ObjectBridge* b, ObjectHandle h) {
 bool type_filters_pass(const objects::GameObjectTypes& ty, const ObjectFilter& f, TypeIndex rep) {
     if (f.have_type && rep != f.type) return false;
     if (!f.have_props && !f.have_cat) return true;
-    if (rep >= ty.raw().type_count()) return false;
-    if (f.have_props && (f.props & ty.get(rep, objects::tags::Property_Flags)) == 0) return false;
-    if (f.have_cat && (f.cat & ty.get(rep, objects::tags::CategoryMask)) == 0) return false;
+    const auto& cols = ty.columns();
+    if (rep >= cols.category_mask.size()) return false;
+    if (f.have_props && (f.props & cols.property_flags[rep]) == 0) return false;
+    if (f.have_cat && (f.cat & cols.category_mask[rep]) == 0) return false;
     return true;
 }
 
@@ -678,8 +707,15 @@ void ObjectBridge::set_sub_object_hidden(ObjectId id, const std::string& mesh_up
 
 void attach_object_bridge(LuaVm& vm, ObjectBridge* bridge) {
     detail::set_registry_ptr(vm.state(), kBridgeKey, bridge);
+    if (LuaVm::Impl* impl = vm.raw_impl()) {
+        if (impl->attached.objects != bridge) impl->query_cache.store = nullptr;
+        impl->attached.objects = bridge;
+    }
 }
 
-ObjectBridge* attached_object_bridge(LuaVm& vm) { return detail::registry_ptr<ObjectBridge>(vm.state(), kBridgeKey); }
+ObjectBridge* attached_object_bridge(LuaVm& vm) {
+    if (LuaVm::Impl* impl = vm.raw_impl()) return impl->attached.objects;
+    return detail::registry_ptr<ObjectBridge>(vm.state(), kBridgeKey);
+}
 
 }  // namespace alamo::lua

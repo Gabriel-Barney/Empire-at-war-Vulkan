@@ -902,6 +902,24 @@ bool read_vm_body(LuaVm::Impl& vm, ByteReader& r) {
     vm.store_tag = 0;
     vm.save_error.clear();
     vm.touched = true;
+    vm.query_cache.store = nullptr;
+    vm.nearest_store = nullptr;
+    // Read "alamo.ai.script" from the registry without lua_pushstring() so we never intern a new string into
+    // non-AI VMs on load (which would grow their serialized string table and shift GC thresholds).
+    vm.attached.ai_script_id = -1;
+    lua_pushnil(vm.L);
+    while (lua_next(vm.L, LUA_REGISTRYINDEX) != 0) {
+        if (lua_type(vm.L, -2) == LUA_TSTRING) {
+            const size_t len = lua_strlen(vm.L, -2);
+            const char* key = lua_tostring(vm.L, -2);
+            if (len == 15 && std::memcmp(key, "alamo.ai.script", 15) == 0 && lua_type(vm.L, -1) == LUA_TNUMBER) {
+                vm.attached.ai_script_id = detail::to_int(lua_tonumber(vm.L, -1));
+                lua_pop(vm.L, 2);
+                break;
+            }
+        }
+        lua_pop(vm.L, 1);
+    }
     lua_close(old);
     if (objects::active_type_remap()) detail::rekey_type_cache(vm.L);  // #144
     return true;

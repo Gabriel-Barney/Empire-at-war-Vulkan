@@ -3,6 +3,7 @@
 #if defined(ALAMO_LUA_PLAYERS)
 #include "alamo/lua/players.hpp"
 
+#include <algorithm>
 #include <utility>
 
 #include "alamo/core/ascii.hpp"
@@ -114,8 +115,18 @@ void LuaPlayerWorld::set_tech_level(int32_t p, int32_t level) {
 }
 
 int32_t LuaPlayerWorld::find_faction_player(std::string_view faction) const {
+    if (sim_) {
+        const auto players = sim_->players();
+        const auto& factions = sim_->rules().factions;
+        const size_t n = std::min(state_.size(), players.size());
+        for (size_t p = 0; p < n; ++p) {
+            const uint32_t f = players[p].faction;
+            if (f < factions.size() && ascii_iequals(factions[f].name, faction)) return static_cast<int32_t>(p);
+        }
+        return -1;
+    }
     for (size_t p = 0; p < state_.size(); ++p)
-        if (ascii_iequals(faction_name(static_cast<int32_t>(p)), faction)) return static_cast<int32_t>(p);
+        if (ascii_iequals(state_[p].setup.faction, faction)) return static_cast<int32_t>(p);
     return -1;
 }
 

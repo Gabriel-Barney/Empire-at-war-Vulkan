@@ -21,7 +21,10 @@ int g_find_hint(Call& c) {
     const objects::ObjectStore* st = store(c);
     const ObjectBridge* b = bridge(c);
     if (!st || !b) return push_nil(c);
-    for (const ObjectHandle h : detail::script_objects_newest_first(*st)) {
+    const std::span<const ObjectHandle> all = st->all_objects();
+    for (size_t k = all.size(); k-- > 0;) {
+        const ObjectHandle h = all[k];
+        if ((st->flags(h) & objects::kFlagMapDecoration) != 0) continue;
         if (!st->active(h) || !st->has_behavior(h, objects::beh::Hint) || !type_matches(c, h, t.name)) continue;
         if (!hint.empty()) {
             const std::string_view oh = hint_of(*b, *st, h);
@@ -40,20 +43,60 @@ int g_find_all_with_hint(Call& c) {
         return c.script_error_stop("Find_All_Objects_With_Hint -- invalid number of parameters. Expected 1, got %d.", c.nargs);
     if (!c.is_string(1)) return c.script_error_stop("Find_All_Objects_With_Hint -- invalid type for parameter 1. Expected string.");
     const std::string_view hint = c.string(1);
-    lua_newtable(c.L);
     const objects::ObjectStore* st = store(c);
     const ObjectBridge* b = bridge(c);
-    if (!st || !b) return 1;
-    int n = 0;
-    for (const ObjectHandle h : detail::script_objects_newest_first(*st)) {
+    if (!st || !b) {
+        lua_newtable(c.L);
+        return 1;
+    }
+    thread_local std::vector<ObjectHandle> hits;
+    hits.clear();
+    const std::span<const ObjectHandle> all = st->all_objects();
+    for (size_t k = all.size(); k-- > 0;) {
+        const ObjectHandle h = all[k];
+        if ((st->flags(h) & objects::kFlagMapDecoration) != 0) continue;
         if (!st->active(h) || !st->has_behavior(h, objects::beh::Hint)) continue;
         const std::string_view oh = hint_of(*b, *st, h);
         if (oh.empty() || !ascii_iequals(oh, hint)) continue;
-        detail::push_object(c.L, *c.vm, h);
-        lua_rawseti(c.L, -2, ++n);
+        hits.push_back(h);
+    }
+    alamo_lua_createtable(c.L, static_cast<int>(hits.size()), 0);
+    if (!hits.empty()) {
+        detail::push_object_cache_table(c.L, *c.vm);
+        const int cache_idx = lua_gettop(c.L);
+        const int table_idx = cache_idx - 1;
+        for (size_t i = 0; i < hits.size(); ++i) {
+            detail::push_object_in_cache(c.L, *c.vm, hits[i], cache_idx);
+            lua_rawseti(c.L, table_idx, static_cast<int>(i + 1));
+        }
+        lua_pop(c.L, 1);
     }
     return 1;
 }
+
+namespace {
+
+// Ensures LuaVm::Impl::query_cache matches (st, st->structural_stamp()). Owner changes and empty flushes keep it warm.
+LuaVm::Impl::QueryCache& sync_query_cache(LuaVm::Impl& vm, const objects::ObjectStore* st) {
+    LuaVm::Impl::QueryCache& q = vm.query_cache;
+    const uint64_t stamp = st->structural_stamp();
+    if (q.store != st || q.stamp != stamp) {
+        q.store = st;
+        q.stamp = stamp;
+        q.rep_bridge = nullptr;
+        q.rep_has_hook = false;
+        q.own_seen = false;
+        q.own_built = false;
+        q.rep_built = false;
+        q.planets_built = false;
+        q.first_own_type.clear();
+        q.by_rep_type.clear();
+        q.planets.clear();
+    }
+    return q;
+}
+
+}  // namespace
 
 // Find_All_Objects_Of_Type(filter, [filter, ...]) (0x540b20). Arguments in any order: a PlayerWrapper
 // sets the owner filter (a later one replaces it), a GameObjectTypeWrapper the type filter (a second type is an
@@ -87,29 +130,72 @@ int g_find_all_objects_of_type(Call& c) {
         }
     }
     if (!f.any()) return c.script_error_stop("FindAllObjectsOfType -- Invalid parameters.  You must pass a filter.");
-    lua_newtable(c.L);
     const objects::ObjectStore* st = store(c);
-    if (!st || !ty) return 1;
+    if (!st || !ty) {
+        lua_newtable(c.L);
+        return 1;
+    }
     const ObjectBridge* b = bridge(c);
     const bool members = st->mode() == objects::ModeKind::Galactic;
-    int n = 0;
-    // The newest-first walk (script_objects_newest_first) without its copy: pushing wrappers does not change the store.
-    const std::span<const ObjectHandle> all = st->all_objects();
-    for (size_t k = all.size(); k-- > 0;) {
-        const ObjectHandle h = all[k];
-        if ((st->flags(h) & objects::kFlagMapDecoration) != 0 || !st->alive(h)) continue;  // [port] killed, not yet flushed
-        if (f.have_owner && st->owner(h) != f.owner) continue;
-        if (type_filters_pass(*ty, f, representative_type(c, b, h))) {
-            detail::push_object(c.L, *c.vm, h);
-            lua_rawseti(c.L, -2, ++n);
+    thread_local std::vector<LuaVm::Impl::QueryEntry> hits;
+    hits.clear();
+    if (f.have_type) {
+        // Fast path: stamp-validated newest-first index by representative type (O(matches) instead of O(all objects)).
+        if (type_filters_pass(*ty, f, f.type)) {
+            LuaVm::Impl::QueryCache& q = sync_query_cache(*c.vm, st);
+            const bool has_rep_hook = b && static_cast<bool>(b->representative_type);
+            if (!q.rep_built || q.rep_bridge != b || q.rep_has_hook != has_rep_hook) {
+                q.rep_built = true;
+                q.rep_bridge = b;
+                q.rep_has_hook = has_rep_hook;
+                q.by_rep_type.clear();
+                const std::span<const ObjectHandle> all = st->all_objects();
+                for (size_t k = all.size(); k-- > 0;) {
+                    const ObjectHandle h = all[k];
+                    if ((st->flags(h) & objects::kFlagMapDecoration) != 0 || !st->alive(h)) continue;
+                    const TypeIndex rep = representative_type(c, b, h);
+                    if (rep != objects::kNone) q.by_rep_type[rep].push_back({h, objects::kNone});
+                    if (!members) continue;
+                    const std::span<const TypeIndex> refs = ty->company_unit_refs(st->type(h));
+                    for (uint32_t i = 0; i < refs.size(); ++i)
+                        if (refs[i] != objects::kNone) q.by_rep_type[refs[i]].push_back({h, i});
+                }
+            }
+            if (const auto it = q.by_rep_type.find(f.type); it != q.by_rep_type.end()) {
+                for (const auto& e : it->second) {
+                    if (f.have_owner && st->owner(e.h) != f.owner) continue;
+                    hits.push_back(e);
+                }
+            }
         }
-        if (!members) continue;
-        const std::span<const TypeIndex> refs = ty->company_unit_refs(st->type(h));
-        for (uint32_t i = 0; i < refs.size(); ++i) {
-            if (refs[i] == objects::kNone || !type_filters_pass(*ty, f, refs[i])) continue;
-            detail::push_member_view(c.L, *c.vm, h, i);
-            lua_rawseti(c.L, -2, ++n);
+    } else {
+        // The newest-first walk (script_objects_newest_first) without its copy: pushing wrappers does not change the store.
+        const std::span<const ObjectHandle> all = st->all_objects();
+        for (size_t k = all.size(); k-- > 0;) {
+            const ObjectHandle h = all[k];
+            if ((st->flags(h) & objects::kFlagMapDecoration) != 0 || !st->alive(h)) continue;  // [port] killed, not yet flushed
+            if (f.have_owner && st->owner(h) != f.owner) continue;
+            if (type_filters_pass(*ty, f, representative_type(c, b, h))) hits.push_back({h, objects::kNone});
+            if (!members) continue;
+            const std::span<const TypeIndex> refs = ty->company_unit_refs(st->type(h));
+            for (uint32_t i = 0; i < refs.size(); ++i) {
+                if (refs[i] == objects::kNone || !type_filters_pass(*ty, f, refs[i])) continue;
+                hits.push_back({h, i});
+            }
         }
+    }
+    alamo_lua_createtable(c.L, static_cast<int>(hits.size()), 0);
+    if (!hits.empty()) {
+        detail::push_object_cache_table(c.L, *c.vm);
+        const int cache_idx = lua_gettop(c.L);
+        const int table_idx = cache_idx - 1;
+        for (size_t i = 0; i < hits.size(); ++i) {
+            const auto& e = hits[i];
+            if (e.member == objects::kNone) detail::push_object_in_cache(c.L, *c.vm, e.h, cache_idx);
+            else detail::push_member_view_in_cache(c.L, *c.vm, e.h, e.member, cache_idx);
+            lua_rawseti(c.L, table_idx, static_cast<int>(i + 1));
+        }
+        lua_pop(c.L, 1);
     }
     return 1;
 }
@@ -130,38 +216,79 @@ int find_first(Call& c) {
     if (!st || !ty) return push_nil(c);
     const TypeIndex t = ty->raw().find(c.string(1));
     if (t == objects::kNone) return push_nil(c);
-    const bool members = st->mode() == objects::ModeKind::Galactic;
-    const std::span<const ObjectHandle> all = st->all_objects();  // newest first, as Find_All_Objects_Of_Type
-    for (size_t k = all.size(); k-- > 0;) {
-        const ObjectHandle h = all[k];
-        if ((st->flags(h) & objects::kFlagMapDecoration) != 0 || !st->alive(h)) continue;
-        if (st->type(h) == t) {
-            detail::push_object(c.L, *c.vm, h);
-            return 1;
-        }
-        if (!members) continue;
-        const std::span<const TypeIndex> refs = ty->company_unit_refs(st->type(h));
-        for (uint32_t i = 0; i < refs.size(); ++i)
-            if (refs[i] == t) {
-                detail::push_member_view(c.L, *c.vm, h, i);
-                return 1;
+    LuaVm::Impl::QueryCache& q = sync_query_cache(*c.vm, st);
+    if (!q.own_built) {
+        const bool members = st->mode() == objects::ModeKind::Galactic;
+        const std::span<const ObjectHandle> all = st->all_objects();  // newest first, as Find_All_Objects_Of_Type
+        if (!q.own_seen) {
+            // Defer building the full hash map until a 2nd lookup at the same structural_stamp (avoids O(N) map rebuild
+            // thrashing inside Spawn_Unit / Destroy_Object + single FindPlanet loops).
+            q.own_seen = true;
+            for (size_t k = all.size(); k-- > 0;) {
+                const ObjectHandle h = all[k];
+                if ((st->flags(h) & objects::kFlagMapDecoration) != 0 || !st->alive(h)) continue;
+                if (st->type(h) == t) {
+                    detail::push_object(c.L, *c.vm, h);
+                    return 1;
+                }
+                if (!members) continue;
+                const std::span<const TypeIndex> refs = ty->company_unit_refs(st->type(h));
+                for (uint32_t i = 0; i < refs.size(); ++i)
+                    if (refs[i] == t) {
+                        detail::push_member_view(c.L, *c.vm, h, i);
+                        return 1;
+                    }
             }
+            return push_nil(c);
+        }
+        q.own_built = true;
+        for (size_t k = all.size(); k-- > 0;) {
+            const ObjectHandle h = all[k];
+            if ((st->flags(h) & objects::kFlagMapDecoration) != 0 || !st->alive(h)) continue;
+            q.first_own_type.try_emplace(st->type(h), LuaVm::Impl::QueryEntry{h, objects::kNone});
+            if (!members) continue;
+            const std::span<const TypeIndex> refs = ty->company_unit_refs(st->type(h));
+            for (uint32_t i = 0; i < refs.size(); ++i)
+                if (refs[i] != objects::kNone) q.first_own_type.try_emplace(refs[i], LuaVm::Impl::QueryEntry{h, i});
+        }
     }
-    return push_nil(c);
+    const auto it = q.first_own_type.find(t);
+    if (it == q.first_own_type.end()) return push_nil(c);
+    if (it->second.member == objects::kNone) detail::push_object(c.L, *c.vm, it->second.h);
+    else detail::push_member_view(c.L, *c.vm, it->second.h, it->second.member);
+    return 1;
 }
 int g_find_first_object(Call& c) { return find_first(c); }
 int g_find_planet(Call& c) { return find_first(c); }
 
 // FindPlanet.Get_All_Planets(): every live object with a PLANET behaviour, newest first [inferred order].
 int m_get_all_planets(Call& c) {
-    lua_newtable(c.L);
     const objects::ObjectStore* st = store(c);
-    if (!st) return 1;
-    int n = 0;
-    for (const ObjectHandle h : detail::script_objects_newest_first(*st)) {
-        if (!st->active(h) || !st->has_behavior(h, objects::beh::Planet)) continue;
-        detail::push_object(c.L, *c.vm, h);
-        lua_rawseti(c.L, -2, ++n);
+    if (!st) {
+        lua_newtable(c.L);
+        return 1;
+    }
+    LuaVm::Impl::QueryCache& q = sync_query_cache(*c.vm, st);
+    if (!q.planets_built) {
+        q.planets_built = true;
+        const std::span<const ObjectHandle> all = st->all_objects();
+        for (size_t k = all.size(); k-- > 0;) {
+            const ObjectHandle h = all[k];
+            if ((st->flags(h) & objects::kFlagMapDecoration) != 0) continue;
+            if (!st->active(h) || !st->has_behavior(h, objects::beh::Planet)) continue;
+            q.planets.push_back(h);
+        }
+    }
+    alamo_lua_createtable(c.L, static_cast<int>(q.planets.size()), 0);
+    if (!q.planets.empty()) {
+        detail::push_object_cache_table(c.L, *c.vm);
+        const int cache_idx = lua_gettop(c.L);
+        const int table_idx = cache_idx - 1;
+        for (size_t i = 0; i < q.planets.size(); ++i) {
+            detail::push_object_in_cache(c.L, *c.vm, q.planets[i], cache_idx);
+            lua_rawseti(c.L, table_idx, static_cast<int>(i + 1));
+        }
+        lua_pop(c.L, 1);
     }
     return 1;
 }
