@@ -54,6 +54,8 @@ if(TARGET alamo_galactic_sim)
 endif()
 add_test(NAME alamo_ai_tests COMMAND alamo_ai_tests)
 set_tests_properties(alamo_ai_tests PROPERTIES TIMEOUT 120)
+# ASan (#1834): 3.6 s plain, 27 s alone on 16 cores, 50 s on the 4-core nightly runner; over 120 s there four at a time.
+alamo_asan_test_limits(alamo_ai_tests TIMEOUT 300)
 # q6: galactic seed roles over Thrawn's Revenge (skips without the mod next to the Steam FoC install / ALAMO_TR_DATA).
 add_test(NAME alamo_ai_tests_tr_seed_roles COMMAND alamo_ai_tests --tr-seed-roles)
 set_tests_properties(alamo_ai_tests_tr_seed_roles PROPERTIES TIMEOUT 300)

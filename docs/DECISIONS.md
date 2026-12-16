@@ -82,10 +82,14 @@ which kept clang 20 as a nightly second compiler.
   locally; `landing` does not require it yet (Gabriel, 2026-11-21, #10 decision 3). `/analyze` findings are not
   compiler errors (`/analyze:WX-`): the first full run (2026-11-21) had 319 (241 of them C6262 stack size, mostly in
   tests), so the baseline holds them as debt to work down and only a new finding fails;
-  `tests/analyze_baseline.txt` is the current list. Third-party code is out of scope through
+  `tests/analyze_baseline.txt` is the current list. C6262 is not reported in test sources (a path with a `tests`
+  folder): synthetic tests build sessions and battles as locals, each growing test re-raised it and the baseline drifted
+  within days (#1834, 2026-12-16, one of the options that issue offered). Engine and tool code still report it; for
+  test frames the ASan run is the remaining check. Third-party code is out of scope through
   `/analyze:external-` and the repository-path filter. The same workflow runs `dev.cmd check --preset asan`: the
   synthetic suite built with `/fsanitize=address` and PDBs, without the tests labelled `no_asan` (deliberate crashes
-  that ASan would intercept); any ASan report fails it.
+  that ASan would intercept); any ASan report fails it. A test that ASan slows far past its plain limit gets an ASan-only
+  limit (`alamo_asan_test_limits`, with its measured times), never a higher global one (#1834).
 - **Limits.** Compiler portability is not promised. Undefined behaviour and races are caught only by the MSVC checks,
   the tests and review, so code that converts out-of-range values keeps using the defined helpers
   (`alamo/core/x86_int.hpp`, `alamo/core/frames.hpp`).

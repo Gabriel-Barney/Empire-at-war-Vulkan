@@ -525,6 +525,7 @@ void test_placement() {
     CHECK(std::fabs(logo.min.x - (-374.0f)) < 0.01f);  // left of the column
     GuiDialog* qc = env.gui.open("IDD_DIALOG_BOX_QUIT_CONFIRM");
     CHECK(qc && qc->origin() == (Vec2f{-169.0f, 72.0f}));  // centred (337 x 144)
+    if (!qc) return;
     // Widescreen: canvas widens to 1365.3 units, the column moves to the screen's right edge (base 20.jpg), units stay
     // 768 tall; the Petroglyph hotspot follows the stretched backdrop (GALAXY_MAP_PRESENTATION §5: 4:3 x x 1365.3 / 1024).
     env.gui.resize(1920, 1080);

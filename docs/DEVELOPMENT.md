@@ -140,7 +140,9 @@ Nightly and local checks:
 - `.github/workflows/nightly.yml` runs the MSVC AddressSanitizer check (`dev.cmd check --preset asan`, build folder
   `build-asan` with up to four tests at a time) and the MSVC `/analyze` check (`dev.cmd check --preset analyze`, build
   folder `build-analyze\`) every night and on demand. A finding missing from `tests\analyze_baseline.txt` fails it,
-  and the issue "Nightly checks: last passing" records each check's last passing date and commit.
+  and the issue "Nightly checks: last passing" records each check's last passing date and commit. C6262 (a frame over
+  16 KB) is not reported in test sources (`tools\analyze_report.py`). A test that ASan slows far past its plain
+  limit gets its own ASan limit through `alamo_asan_test_limits` (`engine\CMakeLists.txt`), never a higher global one.
 - Retail, Vulkan and trace checks stay local (`docs\DECISIONS.md` "Retail and GPU evidence is a recorded local run").
 
 Landing a change:

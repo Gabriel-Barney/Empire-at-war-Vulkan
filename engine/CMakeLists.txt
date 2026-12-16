@@ -198,6 +198,25 @@ function(alamo_add_worker_count_check name)
   set(${name}_CRC ${_crc} PARENT_SCOPE)
 endfunction()
 
+# A test's limits in the AddressSanitizer build only (the nightly asan preset, ALAMO_ASAN): for the few tests ASan slows
+# far past its usual 2-3x (a brute-force reference loop, whole battles), so the plain build keeps its own limit (#1834).
+# RUN_SERIAL is for a long test that runs its own worker threads: the nightly runs four tests at once on a four-core
+# runner, where such a test and its neighbours each took about twice as long as alone. State the measured times at the
+# call.
+#   alamo_asan_test_limits(<test> TIMEOUT <seconds> [RUN_SERIAL])
+function(alamo_asan_test_limits test)
+  cmake_parse_arguments(PARSE_ARGV 1 _al "RUN_SERIAL" "TIMEOUT" "")
+  if(NOT _al_TIMEOUT)
+    message(FATAL_ERROR "alamo_asan_test_limits(${test}): TIMEOUT is required")
+  endif()
+  if(ALAMO_ASAN)
+    set_tests_properties(${test} PROPERTIES TIMEOUT ${_al_TIMEOUT})
+    if(_al_RUN_SERIAL)
+      set_tests_properties(${test} PROPERTIES RUN_SERIAL ON)
+    endif()
+  endif()
+endfunction()
+
 # Test support (CU4). Not in ALAMO_ENGINE_MODULES (a cached list), so existing build trees get it too.
 add_subdirectory(test_support)
 

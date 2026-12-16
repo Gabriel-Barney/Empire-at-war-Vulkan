@@ -374,7 +374,10 @@ ScriptStep step_loaded(std::string where, uint64_t loads, const Mark* m) {
 // The load step itself: the sim is held (presentation only) from the click to the check, so the loaded state is
 // compared before its first tick.
 void load_selected(std::vector<ScriptStep>& s, const char* dialog, const std::string& where, uint64_t loads, const Mark* m) {
-    s.push_back(step_wait("hold the sim for the load check", [](AppProbe& a) { return a.control().script_hold = true; }, 10));
+    s.push_back(step_wait("hold the sim for the load check", [](AppProbe& a) {
+                     a.control().script_hold = true;
+                     return true;
+                 }, 10));
     s.push_back(step_click_control(dialog, "IDC_LOAD_GAME_BUTTON"));
     s.push_back(step_loaded(where, loads, m));
 }

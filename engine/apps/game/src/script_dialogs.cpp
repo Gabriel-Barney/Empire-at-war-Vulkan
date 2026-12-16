@@ -244,7 +244,10 @@ void add_holocron_day_steps(std::vector<ScriptStep>& s) {
                                          top ? std::string(top->name()).c_str() : "-");
                              std::fflush(stdout);
                          }
-                         if (a.story_summary_open() && a.ui().gui.find(ui::dlg::kStorySummary)) return *popup = true;
+                         if (a.story_summary_open() && a.ui().gui.find(ui::dlg::kStorySummary)) {
+                             *popup = true;
+                             return true;
+                         }
                          if (a.choice_open()) {
                              a.hud_actions({ui::HudAction(ui::hud_act::BattleAutoResolve{})});
                              return false;
@@ -635,7 +638,7 @@ ScriptStep step_victory_screen(std::string file) {
                     ui::BattleEndUnit u;
                     u.name = names[i].first;
                     u.icon = a.ui().hud_types[names[i].second].icon_name;
-                    u.count = i % 2 ? 12 : 1;
+                    u.count = i % 2 != 0 ? 12 : 1;
                     (i < 14 ? info.your_losses : info.enemy_losses).push_back(std::move(u));
                 }
                 if (!a.show_battle_end(info)) a.control().notes.push_back("victory screen: dialog missing");

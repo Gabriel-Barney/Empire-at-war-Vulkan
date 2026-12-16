@@ -196,6 +196,9 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
       add_test(NAME alamo_sim_battle_service_modes_${_b} COMMAND alamo_sim_battle_tests --service-modes ${_b})
       # Seed CTest's scheduling estimate on fresh runners (about 41 s each on Windows CI).
       set_tests_properties(alamo_sim_battle_service_modes_${_b} PROPERTIES TIMEOUT 600 COST 41)
+      # ASan (#1834): 41 s plain; space 275 s / land 230 s alone on 16 cores, 335 s / 319 s on the 4-core nightly
+      # runner; over 600 s there when four ran at once.
+      alamo_asan_test_limits(alamo_sim_battle_service_modes_${_b} TIMEOUT 900 RUN_SERIAL)
     endforeach()
     target_sources(alamo_sim_battle_ai_tests PRIVATE
       sim/tests/test_battles_ai_orders_and_hooks.cpp

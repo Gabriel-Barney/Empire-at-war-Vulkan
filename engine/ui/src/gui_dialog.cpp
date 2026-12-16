@@ -1335,7 +1335,7 @@ GuiRect GuiManager::slider_thumb(const GuiDialog& d, size_t i) const {
     // Dial_Tab scaled as the track is (Dial_Middle drawn at the control's height when taller), stretched horizontally with
     // the dialog (d.stretch_x()) in widescreen so it stays proportional to the stretched slider bar.
     Vec2f ts{std::min(r.width(), 6.0f * d.stretch_x()), r.height()};
-    if (tab.valid && tab.size.y > 0.0f) {
+    if (skin_ && tab.valid && tab.size.y > 0.0f) {
         const GuiImage mid = image(skin_->texture(d.name(), c.id(), "Dial_Middle"));
         const float ref = mid.valid && mid.size.y > 0.0f ? mid.size.y : tab.size.y;
         const float s = std::min({1.0f, r.height() / ref, r.height() / tab.size.y});
