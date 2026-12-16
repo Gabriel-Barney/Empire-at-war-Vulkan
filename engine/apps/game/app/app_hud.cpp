@@ -26,7 +26,7 @@ ui::Rgba8 App::faction_rgba(const galactic::GalacticSim& g, int32_t player, bool
     materials::float4 c;
     const std::string_view name = rules.factions[fi].name;
     if (!(text ? render::faction_text_color(faction_colors_, name, c) : render::faction_map_color(faction_colors_, name, c))) return fallback;
-    if (!text && player >= 0) {  // #468: <Color> goes through the 0x33e340 lookup; Display_Font_Color does not
+    if (!text && player >= 0 && simplified_colors_now()) {  // #468: <Color> goes through the 0x33e340 lookup; Display_Font_Color does not
         const auto simple = render::simplified_owner_colors(g, local_player(), simplified_colors());
         if (static_cast<size_t>(player) < simple.size() && simple[static_cast<size_t>(player)]) c = *simple[static_cast<size_t>(player)];
     }
@@ -480,12 +480,16 @@ void App::build_tactical_hud() {
     observers.age_radar(dt_);
     battle_overlays_.regions(view, objs, local_player(), !bview_.space(),
                              ui_.tactical_hud.reinforce_list_open(), session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement), now_s_);
-    if (view) {
-        observers.capture_changes(*view, drawn, local_player(), radar_.settings, [this](uint32_t type) {
-            if (type >= data_.types.size()) return std::string{};
-            // ledger: consumes GameObjectType.End_Control_Transition_Radar_Event
-            return std::string(ascii_trim(data_.types.get_string(type, "End_Control_Transition_Radar_Event")));
-        });
+    if (view && tm) {
+        const uint64_t f = tm->frame();
+        if (session_ui_.battle.observers_change_frame != f) {
+            session_ui_.battle.observers_change_frame = f;
+            observers.capture_changes(*view, drawn, local_player(), radar_.settings, [this](uint32_t type) {
+                if (type >= data_.types.size()) return std::string{};
+                // ledger: consumes GameObjectType.End_Control_Transition_Radar_Event
+                return std::string(ascii_trim(data_.types.get_string(type, "End_Control_Transition_Radar_Event")));
+            });
+        }
     }
     observers.fill(view, tm ? &tm->primary() : nullptr, local_player(),
                    [this](objects::TypeIndex type) { return type_label(data_, ui_.text, type); }, hf);
@@ -585,21 +589,38 @@ void App::tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* sp
             // Only objects with an encyclopedia identity (a HUD type with an Icon_Name): props such as the space
             // backdrops (Forest_Backdrop_Large: a huge bounding sphere owned by the neutral player) are never hovered.
             // [port] The candidates are those HUD units (owned, with an icon) among the world pick's tree candidates.
-            std::vector<uint32_t> pickable;
-            pickable.reserve(units.size());
-            for (const ui::HudUnit& u : units)
-                if (u.owner >= 0 && u.type < ui_.hud_types.size() && !ui_.hud_types[u.type].icon_name.empty()) pickable.push_back(u.id);
-            std::sort(pickable.begin(), pickable.end());
+            // `units` is already sorted in ascending id order, so binary-search it directly with zero heap allocation.
             const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
-            if (const ui::WorldPickTests* base = tm ? world_pick_tests() : nullptr) {
+            auto& hc = session_ui_.battle.hover_cache;
+            const ui::CameraParams cp = bview_.camera_params(targets_.width, targets_.height);
+            const Vec3 eye{cp.eye.x, cp.eye.y, cp.eye.z};
+            const Vec3 look{cp.target.x, cp.target.y, cp.target.z};
+            const uint64_t f = tm ? tm->frame() : ~uint64_t{0};
+            const bool same_ray = tm && hc.frame == f && hc.mx == mx && hc.my == my &&
+                                  hc.eye.x == eye.x && hc.eye.y == eye.y && hc.eye.z == eye.z &&
+                                  hc.look.x == look.x && hc.look.y == look.y && hc.look.z == look.z;
+            if (same_ray) {
+                hover = hc.hover;
+            } else if (const ui::WorldPickTests* base = tm ? world_pick_tests() : nullptr) {
+                const auto& hud_types = ui_.hud_types;
                 ui::WorldPickTests tests = *base;
-                tests.skip = [&pickable, inner = base->skip](uint32_t id) {
-                    return !std::binary_search(pickable.begin(), pickable.end(), id) || (inner && inner(id));
+                tests.skip = [&units, &hud_types, inner = base->skip](uint32_t id) {
+                    const auto it = std::lower_bound(units.begin(), units.end(), id,
+                                                     [](const ui::HudUnit& u, uint32_t k) { return u.id < k; });
+                    const bool pickable = it != units.end() && it->id == id && it->owner >= 0 &&
+                                          it->type < hud_types.size() && !hud_types[it->type].icon_name.empty();
+                    return !pickable || (inner && inner(id));
                 };
                 tactical::QueryContext qc;
                 if (const auto hit = ui::pick_world(tm->trees().all(), hf.world.view, ui::pixel_ray(hf.world.view, mx, my),
                                                     tactical::kSkipDead, qc, &tests))
                     hover = hit->id;
+                hc.frame = f;
+                hc.mx = mx;
+                hc.my = my;
+                hc.eye = eye;
+                hc.look = look;
+                hc.hover = hover;
             }
         }
     }

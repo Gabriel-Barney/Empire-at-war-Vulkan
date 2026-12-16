@@ -67,7 +67,9 @@ ui::HudBombingRunButton space_weapon_button(int32_t icon, int32_t faction_icon, 
     return b;
 }
 
-void fill_wings(const sim::BattleReadView* b, const TacticalHudView& v, std::vector<ui::HudWing>& wings) {
+void fill_wings(const sim::BattleReadView* b, const TacticalHudView& v, std::vector<ui::HudWing>& wings,
+                std::vector<uint8_t>& type_wing, const objects::GameObjectTypes*& cached_types,
+                uint64_t& cached_fighter, uint64_t& cached_bomber) {
     wings.assign(2, ui::HudWing{});
     wings[0].label = U"FIGHTERS";
     wings[0].hotkey = U"F2";
@@ -75,11 +77,9 @@ void fill_wings(const sim::BattleReadView* b, const TacticalHudView& v, std::vec
     wings[1].hotkey = U"F3";
     if (!b || !v.view_active || !v.types) return;
     const objects::GameObjectTypes& types = *v.types;
-    const objects::EnumConverter& cat = types.enums().get(objects::EnumId::GameObjectCategory);
-    const auto fighter = static_cast<uint64_t>(cat.lookup("Fighter").value_or(0x1));
-    const auto bomber = static_cast<uint64_t>(cat.lookup("Bomber").value_or(0x2));
     // Squads in first-seen order (ascending member id), each with its members in that order: one flat list of
-    // (squad, unit) pairs, stably grouped by squad below (no vector per squad). A type's wing is looked up once.
+    // (squad, unit) pairs, stably grouped by squad below (no vector per squad). A type's wing is cached on the
+    // feed across frames for the active immutable GameObjectTypes table.
     struct Squad {
         objects::ObjectId lead = objects::kNoObjectId;
         size_t wing = 0;
@@ -88,11 +88,18 @@ void fill_wings(const sim::BattleReadView* b, const TacticalHudView& v, std::vec
     thread_local std::vector<Squad> squads;
     thread_local std::vector<std::pair<uint32_t, uint32_t>> members;  // (squad index, unit id)
     thread_local std::unordered_map<objects::ObjectId, uint32_t> squad_of;
-    thread_local std::vector<uint8_t> type_wing;  // per type: 0 / 1 = the wing, 2 = none, 3 = not looked up yet
     squads.clear();
     members.clear();
     squad_of.clear();
-    type_wing.assign(types.size(), 3u);
+    if (cached_types != &types || type_wing.size() != types.size()) {
+        cached_types = &types;
+        const objects::EnumConverter& cat = types.enums().get(objects::EnumId::GameObjectCategory);
+        cached_fighter = static_cast<uint64_t>(cat.lookup("Fighter").value_or(0x1));
+        cached_bomber = static_cast<uint64_t>(cat.lookup("Bomber").value_or(0x2));
+        type_wing.assign(types.size(), 3u);
+    }
+    const uint64_t fighter = cached_fighter;
+    const uint64_t bomber = cached_bomber;
     for (const sim::BattleReadView::IconLink& l : b->icon_links()) {
         const HudObject* o = object_of(v.objects, static_cast<uint32_t>(l.unit));
         if (!o || o->owner != v.local_player) continue;
@@ -127,7 +134,8 @@ void fill_wings(const sim::BattleReadView* b, const TacticalHudView& v, std::vec
         if (w.ids.size() + s.count <= ui::OrderTranslator::kMaxSelect)
             for (uint32_t k = s.first; k < s.first + s.count; ++k) w.ids.push_back(members[k].second);
     }
-    std::vector<uint32_t> sel(v.selection.begin(), v.selection.end());
+    thread_local std::vector<uint32_t> sel;
+    sel.assign(v.selection.begin(), v.selection.end());
     std::sort(sel.begin(), sel.end());
     for (ui::HudWing& w : wings) {
         std::sort(w.ids.begin(), w.ids.end());
@@ -243,14 +251,24 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
         };
     // #731 0x3c1f90 / 0x3c19c0 [H]: the selection and highlight blobs take the owner faction's Selection_Blob_RGBA (FoC
     // 0,255,0,255; Hutts 255,128,0,255). Retail's network-game player colour branch (0x28af60) does not apply here.
-    if (g)
-        hf.world.selection_color = [g](int32_t owner) {
-            ui::Rgba8 c{255, 255, 255, 255};
-            if (owner < 0 || static_cast<size_t>(owner) >= g->players().size()) return c;
-            const uint32_t f = g->players()[static_cast<size_t>(owner)].faction;
-            if (f < g->rules().factions.size()) ui::parse_rgba8(g->rules().factions[f].xml_text("Selection_Blob_RGBA"), c);
-            return c;
+    if (g) {
+        const auto& players = g->players();
+        if (selection_colors_galaxy_ != g || selection_colors_.size() != players.size()) {
+            const auto& factions = g->rules().factions;
+            selection_colors_.resize(players.size());
+            for (size_t pi = 0; pi < players.size(); ++pi) {
+                ui::Rgba8 c{255, 255, 255, 255};
+                const uint32_t f = players[pi].faction;
+                if (f < factions.size()) ui::parse_rgba8(factions[f].xml_text("Selection_Blob_RGBA"), c);
+                selection_colors_[pi] = c;
+            }
+            selection_colors_galaxy_ = g;
+        }
+        hf.world.selection_color = [colors = &selection_colors_](int32_t owner) {
+            if (owner < 0 || static_cast<size_t>(owner) >= colors->size()) return ui::Rgba8{255, 255, 255, 255};
+            return (*colors)[static_cast<size_t>(owner)];
         };
+    }
     if (g) {
         hf.credits = static_cast<int64_t>(g->credits(me));
         // ui ask 7: tech level and population (used / space unit cap); the host adds the planet name.
@@ -264,10 +282,12 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
         }
     }
     if (b) {
-        std::vector<ui::UnitIconLink> icons;  // QA U7: one marker per squadron, at its centre
-        for (const sim::BattleReadView::IconLink& l : b->icon_links())
-            icons.push_back({static_cast<uint32_t>(l.unit), static_cast<uint32_t>(l.squad)});
-        ui::assign_unit_icons(units, icons);
+        icons_.clear();  // QA U7: one marker per squadron, at its centre
+        const auto links = b->icon_links();
+        icons_.reserve(links.size());
+        for (const sim::BattleReadView::IconLink& l : links)
+            icons_.push_back({static_cast<uint32_t>(l.unit), static_cast<uint32_t>(l.squad)});
+        ui::assign_unit_icons(units, icons_);
         // #1081: a member's TEAM container, from the store (it has no model, so no snapshot record): WorldHud draws the
         // squad's one selection blob from it. #1057: every member, selected or not, so the squad's one status record has
         // all its members' health.
@@ -550,7 +570,7 @@ void TacticalHudFeed::fill(const sim::BattleReadView* b, const galactic::Galacti
             hf.bombing_run = space_weapon_button(v.space_weapon_icon, v.faction_icon, b->special_weapons_allowed(me), v.controls_locked,
                                                  v.space_weapon_ready);
     }
-    fill_wings(b, v, wings_);  // [port: Gabriel] squadron wing buttons
+    fill_wings(b, v, wings_, wing_type_cache_, wing_cached_types_, wing_fighter_mask_, wing_bomber_mask_);  // [port: Gabriel] squadron wing buttons
     hf.wings = wings_;
     // [port: Gabriel, 2026-11-22, #174] Fleet groups: the local player's groups (creation order) for the selected-unit
     // bar, only while fleet groups are on in this session and battle.

@@ -70,6 +70,27 @@ struct BattlePresentation {
     std::u32string win_banner;  // mcx4 t14 (0x365150): from victory declaration until battle end
     ui::Rgba8 win_banner_color{};
     std::vector<uint32_t> autofire_seen;  // local objects already given their default autofire (sorted)
+    uint64_t autofire_stamp = 0;          // ObjectStore::stamp() when autofire_seen was last checked
+    uint64_t observers_change_frame = ~uint64_t{0};  // TacticalMode::frame() when capture_changes last ran
+    struct SpaceWeaponCache {
+        uint64_t frame = ~uint64_t{0};
+        int32_t player = -2;
+        bool skip_stations = false;
+        objects::ObjectId id = objects::kNoObjectId;
+        int32_t icon = -1;
+        float readiness = 0.0f;
+        int32_t pointer = 0;
+        bool station = false;
+    };
+    mutable SpaceWeaponCache space_weapon_cache;
+    struct HoverPickCache {
+        uint64_t frame = ~uint64_t{0};
+        int32_t mx = -1, my = -1;
+        Vec3 eye{};
+        Vec3 look{};
+        uint32_t hover = 0;
+    };
+    HoverPickCache hover_cache;
     bool tsw_pressed = false;
     BattleCamera camera;
     Encyclopedia encyclopedia;

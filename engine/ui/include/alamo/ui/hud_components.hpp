@@ -84,7 +84,7 @@ struct CommandBarComponent {
     bool blink_fade = false;
     Vec2f mouse_over_offset{}, disabled_offset{}, upper_effect_offset{}, lower_effect_offset{};
     // Every tag as written (upper-case tag -> trimmed text), for fields not modelled above.
-    std::map<std::string, std::string> raw;
+    std::map<std::string, std::string, std::less<>> raw;
     std::string_view raw_value(std::string_view tag) const;
     bool selected_additive() const;
 };
@@ -110,7 +110,7 @@ public:
 
 private:
     std::vector<CommandBarComponent> items_;
-    std::map<std::string, uint32_t> index_;  // upper-cased name -> index (lookup only)
+    std::map<std::string, uint32_t, std::less<>> index_;  // upper-cased name -> index (lookup only)
 };
 
 // ---- MTD atlas (legacy docs/formats/SPEC.md §5): u32 count, then count x { char name[64]; u32 x, y, w, h; u8 alpha } (81 bytes).
@@ -137,7 +137,7 @@ public:
 
 private:
     std::vector<AtlasEntry> entries_;
-    std::map<std::string, uint32_t> index_;
+    std::map<std::string, uint32_t, std::less<>> index_;
     std::string prefix_key_;  // upper-cased Alternate_Icon_Prefix, "" = none
 };
 std::string atlas_key(std::string_view texture_name);  // upper-case, no directory, no extension

@@ -464,6 +464,36 @@ void GalacticHud::build_labels(const GalacticHudFrame& f) {
     const Vec2f cursor = canvas_.pixel_to_canvas(f.cursor_px.x + 0.5f, f.cursor_px.y + 0.5f);
     std::vector<uint32_t> dragged;
     if (drag_.active) dragged = stack_ids(drag_.unit ? drag_.unit : drag_.fleet, drag_.merged_fleets);
+    const uint32_t filters = filter_bits();
+    const bool f_credit = (filters & kFilterCredit) != 0, f_level = (filters & kFilterBaseLevel) != 0,
+               f_weather = (filters & kFilterAbilityWeather) != 0;
+    const float value_dy = value_ >= 0 ? (*table_)[static_cast<size_t>(value_)].offset.y : -11.0f;
+    const CommandBarComponent *const ring_c = comp(ring_), *const name_c = comp(name_);
+    const CommandBarComponent *const value_c = f_credit ? comp(value_) : nullptr, *const corr_text_c = comp(corruption_text_);
+    const std::string* const ring_tex = ring_c ? pick(ring_c->icon_texture, 0) : nullptr;
+    int32_t name_fonts[4] = {-1, -1, -1, -1}, name_font_default = -1;
+    if (name_c && fonts_) {
+        const float sc = name_c->scale > 0.0f ? name_c->scale : 1.0f;
+        const uint32_t fh = canvas_.font_height();
+        if (sc != 1.0f) name_font_default = fonts_->component_font(name_c->font_name, name_c->font_point_size * sc, FontUse::Text, fh);
+        for (int lc = 0; lc < 4; ++lc) {
+            const std::string alt = alternate_font_entry(name_c->alternate_font_name, lc);
+            name_fonts[lc] = !alt.empty() ? fonts_->component_font(alt, name_c->font_point_size * sc, FontUse::Button, fh) : name_font_default;
+        }
+    }
+    struct PipInfo { const CommandBarComponent* c = nullptr; const std::string* tex = nullptr; float w = 6.0f; Vec2f offset{}; };
+    auto make_pip = [&](int32_t ci) -> PipInfo {
+        const CommandBarComponent* c = f_level ? comp(ci) : nullptr;
+        if (!c) return {};
+        const std::string* t = c->icon_alternate_texture.empty() ? pick(c->icon_texture, 0) : pick(c->icon_alternate_texture, 0);
+        const AtlasEntry* e = t ? atlas_->find(*t) : nullptr;
+        return {c, t, e ? static_cast<float>(e->width) : 6.0f, up(c->default_offset)};
+    };
+    const PipInfo space_pip = make_pip(space_pips_), ground_pip = make_pip(ground_pips_);
+    Vec2f pen_off = conflict_ >= 0 ? up(comp(conflict_)->offset) : Vec2f{30, -16};
+    if (f_credit) pen_off.y += value_dy;
+    if (f_level && ground_icon_ >= 0) pen_off.y += up(comp(ground_icon_)->default_offset).y;
+    std::u32string upper;
     for (size_t pi = 0; pi < f.planets.size(); ++pi) {
         const GalacticPlanetInfo& p = f.planets[pi];
         if (!p.visible) continue;
@@ -474,62 +504,40 @@ void GalacticHud::build_labels(const GalacticHudFrame& f) {
             continue;
         const Vec2f at = canvas_.pixel_to_canvas(sx, sy);
         ++stats_.labels;
-        // g_planet_ring round every planet, fogged too (C2_galactic_silent.png, ui_005_gc_running.png [H screenshot]): the
-        // ellipse is this atlas art at its own size, so all planets get the same one whatever their size or distance. The
-        // data says "Only alpha is used to color rings": colour = the name's; 173 / 255 fits both captures on green, blue and
-        // grey rings [H screenshot, measured]. Selected planets are marked by the render selection model (§3), not here.
-        if (const CommandBarComponent* c = comp(ring_))
-            if (const std::string* t = pick(c->icon_texture, 0)) {
-                const Rgba8 rc{p.owner_color.r, p.owner_color.g, p.owner_color.b, 173};
-                if (add_atlas_quad(dl_, 0, HudList::Alpha, *atlas_, *t, at, {}, c->scale, with_alpha(rc, alpha))) ++stats_.planet_rings;
-            }
-        // Projected planet radius (canvas units) for the icons inside / around the planet.
-        float rad = 30.0f;
-        {
-            float rx = 0, ry = 0;
-            const Vec3 edge{p.position.x + f.view.right.x * p.radius, p.position.y + f.view.right.y * p.radius,
-                            p.position.z + f.view.right.z * p.radius};
-            if (project(f.view, edge, rx, ry)) rad = std::max(4.0f, std::hypot(rx - sx, ry - sy) * canvas_.units_per_pixel_x);
+        // g_planet_ring round every planet, fogged too (alpha 173/255, owner colour).
+        if (ring_tex) {
+            const Rgba8 rc{p.owner_color.r, p.owner_color.g, p.owner_color.b, 173};
+            if (add_atlas_quad(dl_, 0, HudList::Alpha, *atlas_, *ring_tex, at, {}, ring_c->scale, with_alpha(rc, alpha))) ++stats_.planet_rings;
         }
-        if (const CommandBarComponent* c = comp(name_)) {
-            const Vec2f o = up(c->offset);
-            std::u32string upper = p.name;  // [port: original screenshot] names in capitals
+        float rad = 30.0f;
+        if (float rx = 0, ry = 0; project(f.view, {p.position.x + f.view.right.x * p.radius, p.position.y + f.view.right.y * p.radius,
+                                                   p.position.z + f.view.right.z * p.radius}, rx, ry))
+            rad = std::max(4.0f, std::hypot(rx - sx, ry - sy) * canvas_.units_per_pixel_x);
+        if (name_c) {
+            const Vec2f o = up(name_c->offset);
+            upper.assign(p.name);
             for (char32_t& ch : upper)
                 if (ch >= U'a' && ch <= U'z') ch = static_cast<char32_t>(ch - U'a' + U'A');
-            // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q2): the size class's Alternate_Font_Name entry (FoC Medium / Medium /
-            // Bold) at the component's own point size; out of range keeps Font_Name.
-            // The component's Scale applies to its text (0x3492e0 / 0x34c8e0 [H], as button_text_style): FoC's 1.0,
-            // Thrawn's Revenge's 0.8.
-            const float scale = c->scale > 0.0f ? c->scale : 1.0f;
-            const std::string alt = alternate_font_entry(c->alternate_font_name, p.label_class);
-            const int32_t lf = !fonts_ ? -1
-                               : !alt.empty() ? fonts_->component_font(alt, c->font_point_size * scale, FontUse::Button, canvas_.font_height())
-                               : scale != 1.0f ? fonts_->component_font(c->font_name, c->font_point_size * scale, FontUse::Text, canvas_.font_height())
-                                               : -1;
+            int32_t lf = (fonts_ && p.label_class >= 0 && p.label_class < 4) ? name_fonts[p.label_class] : name_font_default;
+            if (fonts_ && (p.label_class < 0 || p.label_class >= 4)) {
+                const float sc = name_c->scale > 0.0f ? name_c->scale : 1.0f;
+                if (const std::string alt = alternate_font_entry(name_c->alternate_font_name, p.label_class); !alt.empty())
+                    lf = fonts_->component_font(alt, name_c->font_point_size * sc, FontUse::Button, canvas_.font_height());
+            }
             text_at(name_, upper, {at.x + o.x, at.y + o.y}, 0, alpha, &p.owner_color, false, lf);
         }
-        if (!p.fogged) {
-            // [port: original screenshot] garrison icon inside the planet (0.8 x radius square).
-            if (!p.garrison_icon.empty()) {
-                const float s = 0.8f * rad;
-                add_atlas_quad(dl_, 0, HudList::Alpha, *atlas_, p.garrison_icon, at, {s, s}, 1.0f, with_alpha(Rgba8{}, alpha), {s, s});
-                ++stats_.garrison_icons;
-            }
+        if (!p.fogged && !p.garrison_icon.empty()) {
+            const float s = 0.8f * rad;
+            add_atlas_quad(dl_, 0, HudList::Alpha, *atlas_, p.garrison_icon, at, {s, s}, 1.0f, with_alpha(Rgba8{}, alpha), {s, s});
+            ++stats_.garrison_icons;
         }
         const auto& reachable = f.providers.fleet_destination;
         build_planet_stacks(p, at, alpha, cursor, slots_shown_ && (!reachable || reachable(dragged, p.planet)));
-        const uint32_t filters = filter_bits();
-        const bool f_credit = (filters & kFilterCredit) != 0, f_level = (filters & kFilterBaseLevel) != 0,
-                   f_weather = (filters & kFilterAbilityWeather) != 0;
-        const float value_dy = value_ >= 0 ? (*table_)[static_cast<size_t>(value_)].offset.y : -11.0f;
-        // §1.7 (0x3ea1b0): b_filters0 shows "+N" (owner colour); the only credit read-out on the map.
-        if (const CommandBarComponent* c = comp(value_); c && p.credits >= 0 && f_credit) {
-            const Vec2f o = up(c->offset);
+        if (value_c && p.credits >= 0) {
+            const Vec2f o = up(value_c->offset);
             text_at(value_, U"+" + num32(p.credits), {at.x + o.x, at.y + o.y}, 0, alpha, &p.owner_color);
             ++stats_.planet_values;
         }
-        // §1.7: b_filters2 shows the weather (g_weather, Offset -20 -31) and ability (g_planet_ability, Offset 0 -34) icons;
-        // no visibility gate.
         if (f_weather)
             for (auto [ci, tex, n] : {std::tuple{weather_, &p.weather_icon, &stats_.weather_icons}, std::tuple{ability_, &p.ability_icon, &stats_.ability_icons}}) {
                 const CommandBarComponent* c = comp(ci);
@@ -543,40 +551,24 @@ void GalacticHud::build_labels(const GalacticHudFrame& f) {
                     }
                 }
             }
-        // §1.7: g_corruption_text (Offset 30 15) whenever a corruption transition runs.
-        if (const CommandBarComponent* c = comp(corruption_text_); c && !p.corruption_text.empty()) {
-            const Vec2f o = up(c->offset);
+        if (corr_text_c && !p.corruption_text.empty()) {
+            const Vec2f o = up(corr_text_c->offset);
             text_at(corruption_text_, p.corruption_text, {at.x + o.x, at.y + o.y}, 0, alpha);
             ++stats_.corruption_texts;
         }
-        // §1.7 (0x3db950): the level pip rows, only with b_filters1. Pip i < max is drawn, in the owner colour while i < the
-        // level, else at half intensity; the row starts at the pips' Default_Offset (space 34 -13, ground 34 -26), one pip
-        // width per step, lowered by the value text's Offset y while b_filters0 is on.
         if (f_level)
-            for (auto [ci, level, max] : {std::tuple{space_pips_, p.starbase_info ? std::max(0, p.space_level) : 0, p.space_max},
-                                          std::tuple{ground_pips_, p.groundbase_info ? std::max(0, p.ground_level) : 0, p.ground_max}}) {
-                const CommandBarComponent* c = comp(ci);
-                if (!c || max <= 0) continue;
-                const std::string* t = c->icon_alternate_texture.empty() ? pick(c->icon_texture, 0) : pick(c->icon_alternate_texture, 0);
-                if (!t) continue;
-                const AtlasEntry* e = atlas_->find(*t);
-                const float w = e ? static_cast<float>(e->width) : 6.0f;
-                const Vec2f o = up(c->default_offset);
-                const float y = at.y + o.y + (f_credit ? value_dy : 0.0f);
+            for (auto [pip, level, max] : {std::tuple{&space_pip, p.starbase_info ? std::max(0, p.space_level) : 0, p.space_max},
+                                           std::tuple{&ground_pip, p.groundbase_info ? std::max(0, p.ground_level) : 0, p.ground_max}}) {
+                if (!pip->c || !pip->tex || max <= 0) continue;
+                const float y = at.y + pip->offset.y + (f_credit ? value_dy : 0.0f);
                 const Rgba8 full = p.owner_color;
                 const Rgba8 half{static_cast<uint8_t>(full.r / 2), static_cast<uint8_t>(full.g / 2), static_cast<uint8_t>(full.b / 2), full.a};
                 for (int32_t i = 0; i < max; ++i)
-                    if (add_atlas_quad(dl_, 0, HudList::Alpha, *atlas_, *t, {at.x + o.x + w * static_cast<float>(i), y}, {}, c->scale,
-                                       with_alpha(i < level ? full : half, alpha)))
+                    if (add_atlas_quad(dl_, 0, HudList::Alpha, *atlas_, *pip->tex, {at.x + pip->offset.x + pip->w * static_cast<float>(i), y}, {},
+                                       pip->c->scale, with_alpha(i < level ? full : half, alpha)))
                         ++stats_.level_pips;
             }
-        // §1.7 status row (0x3dbc00): from g_conflict's Offset, lowered by the value text's Offset y with b_filters0 and
-        // g_ground_icon's Default_Offset y with b_filters1; the visible icons left to right, each centred half its width
-        // on, the pen moving by its width.
-        Vec2f pen = conflict_ >= 0 ? up(comp(conflict_)->offset) : Vec2f{30, -16};
-        if (f_credit) pen.y += value_dy;
-        if (f_level && ground_icon_ >= 0) pen.y += up(comp(ground_icon_)->default_offset).y;
-        pen = {at.x + pen.x, at.y + pen.y};
+        Vec2f pen{at.x + pen_off.x, at.y + pen_off.y};
         auto icon = [&](int32_t ci, bool on, int32_t alt, const std::string* tex = nullptr) {
             const CommandBarComponent* c = comp(ci);
             if (!c || !on) return;

@@ -1,6 +1,7 @@
 ﻿#include "game_ui.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -282,7 +283,9 @@ void GameUi::resize(uint32_t w, uint32_t h, int32_t ui_scale_pct) {
     tactical_hud.layout().update(tactical_hud.canvas(), components);
 }
 
-void GameUi::upload_pages(GpuCore& gpu, render::PlanetPortraits* portraits) {
+void GameUi::upload_pages(GpuCore& gpu, render::PlanetPortraits* portraits, double budget_ms) {
+    const auto t0 = budget_ms > 0.0 ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    uint32_t disk_loaded = 0;
     for (ui::GuiImagePages::Entry& e : pages.entries()) {
         if (e.width != 0 || e.failed) continue;
         if (render::is_planet_portrait_name(e.name)) {  // rendered planet model (pending for a few frames)
@@ -300,7 +303,12 @@ void GameUi::upload_pages(GpuCore& gpu, render::PlanetPortraits* portraits) {
             else pages.set_failed(e.page);
             continue;
         }
+        if (budget_ms > 0.0 && disk_loaded > 0) {
+            const double elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            if (elapsed >= budget_ms) break;
+        }
         const auto tex = gpu.cache->texture(e.name);
+        ++disk_loaded;
         if (!tex || tex->is_fallback || !gpu.hud.set_image_page(e.page, *tex)) pages.set_failed(e.page);
         else pages.set_loaded(e.page, tex->width, tex->height);
     }

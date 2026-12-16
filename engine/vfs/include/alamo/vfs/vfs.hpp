@@ -41,6 +41,7 @@
 #include <vector>
 
 #include "alamo/core/file_provider.hpp"
+#include "alamo/core/parallel.hpp"
 
 namespace alamo::meg {
 class Archive;
@@ -142,6 +143,9 @@ public:
     bool read(std::string_view path, std::vector<uint8_t>& out) const override;
     bool exists(std::string_view path) const override;
     std::string origin(std::string_view path) const override;  // Resolution::location or ""
+    // Pre-reads the given logical paths into an in-memory byte cache (via `pf`) so later read() calls serve directly
+    // from RAM without host disk I/O (e.g. cold loose mod Lua scripts). Skips paths already cached; pure read cache.
+    size_t preload_files(std::span<const std::string> paths, const ParallelFor& pf = serial_for);
 
     std::optional<Resolution> resolve(std::string_view path) const;
     // The n-th copy of `path` in resolution order: n = 0 is what read() returns, n = 1 the copy the next

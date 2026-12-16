@@ -712,33 +712,57 @@ void GalacticHudFeed::providers(ui::GalacticHudFrame& f, std::shared_ptr<const P
     f.providers.build_options = [this, types, otypes = &data_.types, paused](uint32_t planet, std::vector<ui::GalacticBuildOption>& out) {
         const galactic::GalacticSim* gs = galaxy_;
         if (!gs) return;
+        const int32_t gframe = gs->frame();
+        if (!paused && gal_hud_cache_.build_sim == gs && gal_hud_cache_.build_frame == gframe &&
+            gal_hud_cache_.build_player == view_.local_player && gal_hud_cache_.build_planet == planet) {
+            out = gal_hud_cache_.build_options;
+            return;
+        }
         const PlanetIndex pi = planet_index(*gs, planet);
         if (pi == kInvalidPlanet) return;
+        // Precompute static Build_Tab_* / GUI_Row metadata once per GameObjectTypes (avoids ~720 XML tag lookups per rebuild).
+        auto& meta = gal_hud_cache_.type_build_meta;
+        if (meta.size() != otypes->size()) {
+            meta.resize(otypes->size());
+            for (size_t i = 0; i < otypes->size(); ++i) {
+                const auto t = static_cast<objects::TypeIndex>(i);
+                TypeBuildMeta& m = meta[i];
+                m.listed = game::galactic_build_listed([otypes, t](std::string_view tag) { return otypes->get_bool(t, tag); }) ? uint8_t{1} : uint8_t{0};
+                m.row = otypes->get_int(t, "GUI_Row") == 0 ? uint8_t{0} : uint8_t{1};
+                m.tab_space = (otypes->get_bool(t, "Build_Tab_Space_Units") || otypes->get_bool(t, "Build_Tab_Space_Station")) ? uint8_t{1} : uint8_t{0};
+                m.tab_land = (otypes->get_bool(t, "Build_Tab_Land_Units") || otypes->get_bool(t, "Build_Tab_Special_Structures") ||
+                              otypes->get_bool(t, "Build_Tab_Outpost"))
+                                 ? uint8_t{1}
+                                 : uint8_t{0};
+            }
+        }
         out = galactic_build_options(*gs, view_.local_player, pi,
                                      [types](uint32_t t) { return t < types->size() ? (*types)[t].icon_name : std::string(); });
         if (paused) apply_paused_production(*paused, *gs, view_.local_player, pi, out);  // #1125
         // mcx4 t14 (§5.1.1 step 1): a type with no Build_Tab_* flag is never listed.
-        std::erase_if(out, [otypes](const ui::GalacticBuildOption& o) {
-            const auto t = static_cast<objects::TypeIndex>(o.type_index);
-            return o.type_index >= otypes->size() ||
-                   !game::galactic_build_listed([otypes, t](std::string_view tag) { return otypes->get_bool(t, tag); });
+        std::erase_if(out, [&meta](const ui::GalacticBuildOption& o) {
+            return o.type_index >= meta.size() || !meta[o.type_index].listed;
         });
         for (ui::GalacticBuildOption& o : out) {
-            const auto t = static_cast<objects::TypeIndex>(o.type_index);
-            o.row = otypes->get_int(t, "GUI_Row") == 0 ? 0 : 1;
+            const TypeBuildMeta& m = meta[o.type_index];
+            o.row = m.row;
             // #1474: honor explicit Build_Tab_* flags so mods that gate ships with Required_Special_Structures
             // (Required_Star_Base_Level 0 -> fixup's required_ground_base 1) keep space units on the space tab.
-            const bool tab_space = otypes->get_bool(t, "Build_Tab_Space_Units") || otypes->get_bool(t, "Build_Tab_Space_Station");
-            const bool tab_land = otypes->get_bool(t, "Build_Tab_Land_Units") ||
-                                  otypes->get_bool(t, "Build_Tab_Special_Structures") || otypes->get_bool(t, "Build_Tab_Outpost");
-            if (tab_space && !tab_land) o.space = true;
-            else if (tab_land && !tab_space) o.space = false;
+            if (m.tab_space && !m.tab_land) o.space = true;
+            else if (m.tab_land && !m.tab_space) o.space = false;
         }
         // #1474: structures before units, ascending cost (matches retail build tray ordering).
         std::stable_sort(out.begin(), out.end(), [](const ui::GalacticBuildOption& a, const ui::GalacticBuildOption& b) {
             if (a.structure != b.structure) return a.structure;
             return a.cost < b.cost;
         });
+        if (!paused) {
+            gal_hud_cache_.build_sim = gs;
+            gal_hud_cache_.build_frame = gframe;
+            gal_hud_cache_.build_player = view_.local_player;
+            gal_hud_cache_.build_planet = planet;
+            gal_hud_cache_.build_options = out;
+        }
     };
     // GALACTIC_DIALOGS §5.2: the selected planet's build queues (the local player's entries, head first): space queue on
     // queue00..04, ground queue on queue05..09 (HudQueueEntry::land); the head's timer gives the dial. A click cancels
@@ -844,7 +868,7 @@ void GalacticHudFeed::fill_planets(const galactic::GalacticSim* g, std::span<con
                                    std::vector<ui::GalacticPlanetInfo>& planets, ui::GalacticHudFrame& f) {
     const bool simp_colors = view_.simplified_colors;
     const uint32_t sel_fleet = view_.selected_fleet;
-    const uint64_t gframe = g ? g->frame() : UINT64_MAX;
+    const int32_t gframe = g ? g->frame() : -1;
     const int32_t me = view_.local_player;
     const size_t snap_n = shown.size();
     const bool cache_hit = g && gal_hud_cache_.sim == g && gal_hud_cache_.frame == gframe && gal_hud_cache_.local_player == me &&

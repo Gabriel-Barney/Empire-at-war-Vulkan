@@ -4,8 +4,11 @@
 #include "alamo/vfs/steam_workshop.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
+#include <mutex>
 #include <set>
+#include <shared_mutex>
 #include <unordered_map>
 #include <utility>
 
@@ -303,6 +306,9 @@ struct Vfs::Impl {
     alamo::IssueSink* issues = nullptr;  // create() only
     std::vector<std::string> warnings;
     std::vector<Vfs::MegIssue> meg_issues;  // mcx3 t04
+    mutable std::shared_mutex preloaded_mu;
+    std::atomic<bool> has_preloaded{false};
+    std::unordered_map<std::string, std::vector<uint8_t>> preloaded;
 
     void warn(std::string msg) {
         log::warnf(kLogChannel, "%s", msg.c_str());
@@ -689,11 +695,60 @@ std::vector<std::string> Vfs::layer_files(const Layer& layer) const {
 
 bool Vfs::read(std::string_view path, std::vector<uint8_t>& out) const {
     out.clear();
+    const std::string norm = normalize_path(path);
+    if (impl_->has_preloaded.load(std::memory_order_acquire)) {
+        std::shared_lock<std::shared_mutex> lk(impl_->preloaded_mu);
+        const auto it = impl_->preloaded.find(norm);
+        if (it != impl_->preloaded.end()) {
+            out = it->second;
+            return true;
+        }
+    }
     Hit h;
-    if (!impl_->find(normalize_path(path), h)) return false;
+    if (!impl_->find(norm, h)) return false;
     const bool ok = h.archive ? h.archive->read(*h.entry, out) : read_host_file(*h.host, out);
     if (!ok) out.clear();
     return ok;
+}
+
+size_t Vfs::preload_files(std::span<const std::string> paths, const ParallelFor& pf) {
+    if (paths.empty()) return 0;
+    std::vector<std::string> todo;
+    todo.reserve(paths.size());
+    {
+        std::shared_lock<std::shared_mutex> lk(impl_->preloaded_mu);
+        for (const std::string& p : paths) {
+            std::string norm = normalize_path(p);
+            if (impl_->preloaded.find(norm) == impl_->preloaded.end()) todo.push_back(std::move(norm));
+        }
+    }
+    if (todo.empty()) return 0;
+    std::sort(todo.begin(), todo.end());
+    todo.erase(std::unique(todo.begin(), todo.end()), todo.end());
+    struct Loaded {
+        bool ok = false;
+        std::vector<uint8_t> bytes;
+    };
+    std::vector<Loaded> loaded(todo.size());
+    pf(static_cast<uint32_t>(todo.size()), 1, [this, &todo, &loaded](uint32_t b, uint32_t e) {
+        for (uint32_t i = b; i < e; ++i) {
+            Hit h;
+            if (!impl_->find(todo[i], h)) continue;
+            const bool ok = h.archive ? h.archive->read(*h.entry, loaded[i].bytes) : read_host_file(*h.host, loaded[i].bytes);
+            if (ok) loaded[i].ok = true;
+            else loaded[i].bytes.clear();
+        }
+    });
+    size_t added = 0;
+    {
+        std::lock_guard<std::shared_mutex> lk(impl_->preloaded_mu);
+        for (size_t i = 0; i < todo.size(); ++i) {
+            if (!loaded[i].ok) continue;
+            if (impl_->preloaded.try_emplace(std::move(todo[i]), std::move(loaded[i].bytes)).second) ++added;
+        }
+    }
+    if (added > 0) impl_->has_preloaded.store(true, std::memory_order_release);
+    return added;
 }
 
 bool Vfs::read_nth(std::string_view path, size_t n, std::vector<uint8_t>& out, Resolution* where) const {
