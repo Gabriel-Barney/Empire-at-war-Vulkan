@@ -591,6 +591,15 @@ uint32_t GameAudioHost::death_clone_ends(const objects::ObjectStore& store, cons
         // ledger: consumes GameObjectType.Death_SFXEvent_End_Die
         if (game_->unit_death(static_cast<uint64_t>(id), sounds(types, c.type).death_end, c.position) != 0) ++n;
     };
+    if (death_clones_.empty() && death_clones_ended_.empty()) {
+        bool any_clone = false;
+        for (const objects::ObjectHandle h : store.all_objects())
+            if ((store.flags(h) & objects::kFlagDeathClone) == objects::kFlagDeathClone) {
+                any_clone = true;
+                break;
+            }
+        if (!any_clone) return 0;
+    }
     std::map<objects::ObjectId, DeathClone> living;
     std::set<objects::ObjectId> ended;
     for (const objects::ObjectHandle h : store.all_objects()) {
@@ -641,34 +650,36 @@ void GameAudioHost::cue_lines(const sim::LiveBattleReadView& rv, const objects::
     // Health warnings (MCX4_T13_RE_ANSWERS "GameObjectType.SFXEvent_Health_Low_Warning family"): one line per hit that
     // crosses a threshold. The tick's damage events are replayed in order from the health before the tick (the health now
     // plus every hull loss of the tick). [port] a killing hit plays none [L]; 2D.
-    std::map<tcb::ObjectId, float> lost;  // victim -> hull lost this tick (lookup by id; presentation only)
-    for (const tcb::DamageEvent& d : rv.damage_events()) lost[d.victim] += std::max(0.0f, d.hull_lost);
-    std::map<tcb::ObjectId, float> running;
-    for (const tcb::DamageEvent& d : rv.damage_events()) {
-        if (d.hull_lost <= 0.0f || d.killed) continue;
-        const float max_h = rv.max_health(d.victim);
-        if (!(max_h > 0.0f)) continue;
-        auto [it, fresh] = running.try_emplace(d.victim, 0.0f);
-        if (fresh) it->second = rv.health(d.victim) + lost[d.victim];
-        const float before = it->second, after = before - d.hull_lost;
-        it->second = after;
-        // The attacker: the source object, or for a projectile its shooter (this tick's hit on the victim).
-        int64_t attacker = static_cast<int64_t>(d.source);
-        if (d.source_is_projectile)
-            for (const tcb::HitEvent& h : rv.hit_events())
-                if (h.victim == d.victim && h.shooter != tcb::kNoObject) attacker = static_cast<int64_t>(h.shooter);
-        const bool local_victim = local_player >= 0 && owner_of(static_cast<int64_t>(d.victim)) == local_player;
-        const bool local_attacker = local_player >= 0 && d.source_owner == local_player;
-        const std::string_view tag = health_warning_tag(before / max_h, after / max_h, health_low_, health_critical_, local_victim,
-                                                        local_attacker);
-        if (tag.empty()) continue;
-        const objects::TypeIndex t = local_victim ? type_of(static_cast<int64_t>(d.victim)) : type_of(attacker);
-        // ledger: consumes GameObjectType.SFXEvent_Health_Low_Warning
-        // ledger: consumes GameObjectType.SFXEvent_Health_Critical_Warning
-        const std::string_view ev = t != objects::kNone ? types.get_string(t, tag) : std::string_view();
-        // ledger: consumes GameObjectType.SFXEvent_Enemy_Damaged_Health_Low_Warning
-        // ledger: consumes GameObjectType.SFXEvent_Enemy_Damaged_Health_Critical_Warning
-        if (!ev.empty() && game_->gui_sfx(ev)) ++stats_.health_warnings;
+    if (!rv.damage_events().empty()) {
+        std::map<tcb::ObjectId, float> lost;  // victim -> hull lost this tick (lookup by id; presentation only)
+        for (const tcb::DamageEvent& d : rv.damage_events()) lost[d.victim] += std::max(0.0f, d.hull_lost);
+        std::map<tcb::ObjectId, float> running;
+        for (const tcb::DamageEvent& d : rv.damage_events()) {
+            if (d.hull_lost <= 0.0f || d.killed) continue;
+            const float max_h = rv.max_health(d.victim);
+            if (!(max_h > 0.0f)) continue;
+            auto [it, fresh] = running.try_emplace(d.victim, 0.0f);
+            if (fresh) it->second = rv.health(d.victim) + lost[d.victim];
+            const float before = it->second, after = before - d.hull_lost;
+            it->second = after;
+            // The attacker: the source object, or for a projectile its shooter (this tick's hit on the victim).
+            int64_t attacker = static_cast<int64_t>(d.source);
+            if (d.source_is_projectile)
+                for (const tcb::HitEvent& h : rv.hit_events())
+                    if (h.victim == d.victim && h.shooter != tcb::kNoObject) attacker = static_cast<int64_t>(h.shooter);
+            const bool local_victim = local_player >= 0 && owner_of(static_cast<int64_t>(d.victim)) == local_player;
+            const bool local_attacker = local_player >= 0 && d.source_owner == local_player;
+            const std::string_view tag = health_warning_tag(before / max_h, after / max_h, health_low_, health_critical_, local_victim,
+                                                            local_attacker);
+            if (tag.empty()) continue;
+            const objects::TypeIndex t = local_victim ? type_of(static_cast<int64_t>(d.victim)) : type_of(attacker);
+            // ledger: consumes GameObjectType.SFXEvent_Health_Low_Warning
+            // ledger: consumes GameObjectType.SFXEvent_Health_Critical_Warning
+            const std::string_view ev = t != objects::kNone ? types.get_string(t, tag) : std::string_view();
+            // ledger: consumes GameObjectType.SFXEvent_Enemy_Damaged_Health_Low_Warning
+            // ledger: consumes GameObjectType.SFXEvent_Enemy_Damaged_Health_Critical_Warning
+            if (!ev.empty() && game_->gui_sfx(ev)) ++stats_.health_warnings;
+        }
     }
     // Tactical production lines: ref2 t02, on_events (the battle reports begin / cancel / complete as presentation events).
     // Battle won / lost HUD line (MCX4_T13_RE_ANSWERS "Faction.SFXEvent_HUD_Won_Land_Battle family"): once, on the tick the

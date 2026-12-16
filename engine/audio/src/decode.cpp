@@ -93,6 +93,12 @@ bool decode_audio(std::span<const uint8_t> bytes, PcmBuffer& out, std::string* e
     }
     out.channels = ch;
     out.sample_rate = rate;
+    // Pre-reserve for WAV (O(1) header length) to avoid repeated growth copies; skip for MP3 (length requires a full scan).
+    if (sniff_container(bytes) == Container::Wav) {
+        ma_uint64 len = 0;
+        if (ma_decoder_get_length_in_pcm_frames(&d.dec, &len) == MA_SUCCESS && len > 0 && len < (1ull << 28))
+            out.samples.reserve(static_cast<size_t>(len) * ch);
+    }
     // Read in chunks: MP3 length needs a scan anyway, and WAV lengths are exact.
     constexpr ma_uint64 kChunk = 16384;
     std::vector<float> chunk(static_cast<size_t>(kChunk) * ch);
