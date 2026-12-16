@@ -4,9 +4,11 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <unordered_map>
 
 #include "alamo/core/log.hpp"
+#include "alamo/jobs/job_system.hpp"
 #include "alamo/render/convert.hpp"
 #include "alamo/render/frustum.hpp"
 #include "alamo/render/particles/particle_bump.hpp"
@@ -149,7 +151,63 @@ VkDescriptorBufferInfo range_of(const rhi::UniformAlloc& a) { return {a.buffer, 
 
 }  // namespace
 
-ParticleRenderer::ParticleRenderer() = default;
+struct ParticleRenderer::Scratch {
+    struct Pending {
+        uint32_t bucket = 0;
+        float distance = 0.0f;
+        uint32_t first_item = 0;
+        uint32_t item_count = 0;
+    };
+    struct PipeKey {
+        VkFormat color = VK_FORMAT_UNDEFINED;
+        VkFormat depth = VK_FORMAT_UNDEFINED;
+        VkFormat stencil = VK_FORMAT_UNDEFINED;
+        VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+        bool reactive = false;
+        bool operator==(const PipeKey& o) const = default;
+    };
+    struct PipeSlot {
+        PipeKey key{};
+        VkPipeline pipes[5] = {};
+    };
+    struct PendingTex {
+        std::string name;
+        GpuTexture* target = nullptr;
+        std::shared_ptr<const assets::TextureAsset> asset;
+    };
+    struct DescRef {
+        const EmitterDef* def = nullptr;
+        const DescGpu* cached = nullptr;
+    };
+    struct SystemCache {
+        std::weak_ptr<const SystemDef> alive;
+        std::vector<DescGpu> descs;
+        std::vector<const GpuTexture*> color_tex;
+        std::vector<const GpuTexture*> bump_tex;
+    };
+    jobs::JobSystem* js = nullptr;
+    std::mutex tex_mutex;
+    jobs::JobCounter tex_inflight;
+    std::vector<PendingTex> tex_ready;
+    std::vector<PendingTex> tex_drain;
+    std::unordered_map<const SystemDef*, SystemCache> sys_cache;
+    std::unordered_map<const EmitterDef*, uint32_t> desc_index;
+    std::vector<DescRef> desc_list;
+    std::vector<EmitterGpu> draw_table;
+    std::vector<DrawItem> draw_items;
+    std::vector<DrawItem> sys_main, sys_heat;
+    std::vector<Pending> pend;
+    std::vector<uint32_t> sort_entries;
+    std::vector<float> wind_records;
+    std::vector<EmitterGpu> ems;
+    std::vector<uint32_t> groups;
+    uint32_t next_tex_id = 1;  // 0 reserved for default_tex_
+    std::vector<VkDescriptorSet> flat_tex_sets;  // O(1) by GpuTexture::id when bump == &flat_bump_
+    std::vector<std::pair<std::pair<const GpuTexture*, const GpuTexture*>, VkDescriptorSet>> bump_tex_sets;
+    std::vector<PipeSlot> pipe_slots;  // tiny list of (format/samples/reactive) -> VkPipeline[5]
+};
+
+ParticleRenderer::ParticleRenderer() : scratch_(std::make_unique<Scratch>()) {}
 ParticleRenderer::~ParticleRenderer() { shutdown(); }
 
 bool ParticleRenderer::create_layouts() {
@@ -268,7 +326,14 @@ bool ParticleRenderer::init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploa
     return true;
 }
 
+void ParticleRenderer::set_job_system(jobs::JobSystem* js) {
+    if (!scratch_) return;
+    if (scratch_->js && !scratch_->tex_inflight.done()) scratch_->js->wait(scratch_->tex_inflight);
+    scratch_->js = js;
+}
+
 void ParticleRenderer::shutdown() {
+    if (scratch_ && scratch_->js && !scratch_->tex_inflight.done()) scratch_->js->wait(scratch_->tex_inflight);
     if (!ctx_) return;
     const rhi::DeviceFns& fn = ctx_->vkd();
     const VkDevice dev = ctx_->device();
@@ -307,7 +372,27 @@ void ParticleRenderer::shutdown() {
     samplers_.shutdown();
     if (world_) world_->set_record_packets(false);
     for (auto& l : lists_) l.clear();
-    tex_sets_.clear();
+    if (scratch_) {
+        scratch_->tex_ready.clear();
+        scratch_->tex_drain.clear();
+        scratch_->sys_cache.clear();
+        scratch_->js = nullptr;
+        scratch_->desc_index.clear();
+        scratch_->desc_list.clear();
+        scratch_->draw_table.clear();
+        scratch_->draw_items.clear();
+        scratch_->sys_main.clear();
+        scratch_->sys_heat.clear();
+        scratch_->pend.clear();
+        scratch_->sort_entries.clear();
+        scratch_->wind_records.clear();
+        scratch_->ems.clear();
+        scratch_->groups.clear();
+        scratch_->flat_tex_sets.clear();
+        scratch_->bump_tex_sets.clear();
+        scratch_->pipe_slots.clear();
+        scratch_->next_tex_id = 1;
+    }
     ctx_ = nullptr;
     world_ = nullptr;
 }
@@ -333,49 +418,92 @@ bool ParticleRenderer::set_terrain(std::span<const float> heights, uint32_t widt
     return true;
 }
 
-const ParticleRenderer::GpuTexture* ParticleRenderer::texture(const std::string& name, const GpuTexture* fallback) {
+void ParticleRenderer::upload_texture(GpuTexture& g, const std::string& name, const std::shared_ptr<const assets::TextureAsset>& t) {
+    rhi::Swizzle sw = rhi::Swizzle::Identity;
+    const rhi::Format f = t ? to_rhi_format(t->format) : rhi::Format::Undefined;
+    const bool usable = t && !t->is_fallback && f != rhi::Format::Undefined && !t->cubemap && t->layers == 1 && t->mip_levels > 0 &&
+                        t->levels.size() == t->mip_levels && to_rhi_swizzle(t->swizzle, sw) &&
+                        (!rhi::format_info(f).compressed || ctx_->caps().texture_bc);
+    if (usable) {
+        rhi::ImageDesc d;
+        d.format = f;
+        d.width = t->width;
+        d.height = t->height;
+        d.mips = t->mip_levels;
+        d.swizzle = sw;
+        d.name = name.c_str();
+        if (alloc_->create_image(d, g.image)) {
+            std::vector<rhi::SubresourceData> subs;
+            subs.reserve(t->levels.size());
+            for (const assets::TextureLevel& l : t->levels) subs.push_back({l.mip, l.layer, t->level_bytes(l)});
+            g.ticket = up_->upload_image(g.image, subs, rhi::ImageState::ShaderRead);
+            g.ok = static_cast<bool>(g.ticket);
+        }
+    }
+    if (!g.ok) log::warnf("particles", "texture %s missing / unusable: built-in texture used", name.c_str());
+}
+
+const ParticleRenderer::GpuTexture* ParticleRenderer::texture(const std::string& name, const GpuTexture* fallback, bool* permanent) {
     if (!fallback) fallback = &default_tex_;
-    if (name.empty() || !source_) return fallback;
+    if (name.empty() || !source_) {
+        if (permanent) *permanent = true;
+        return fallback;
+    }
     auto [it, inserted] = textures_.try_emplace(name);
     if (inserted) {
         it->second = std::make_unique<GpuTexture>();
         GpuTexture& g = *it->second;
-        const std::shared_ptr<const assets::TextureAsset> t = source_(name);
-        rhi::Swizzle sw = rhi::Swizzle::Identity;
-        const rhi::Format f = t ? to_rhi_format(t->format) : rhi::Format::Undefined;
-        const bool usable = t && !t->is_fallback && f != rhi::Format::Undefined && !t->cubemap && t->layers == 1 && t->mip_levels > 0 &&
-                            t->levels.size() == t->mip_levels && to_rhi_swizzle(t->swizzle, sw) &&
-                            (!rhi::format_info(f).compressed || ctx_->caps().texture_bc);
-        if (usable) {
-            rhi::ImageDesc d;
-            d.format = f;
-            d.width = t->width;
-            d.height = t->height;
-            d.mips = t->mip_levels;
-            d.swizzle = sw;
-            d.name = name.c_str();
-            if (alloc_->create_image(d, g.image)) {
-                std::vector<rhi::SubresourceData> subs;
-                for (const assets::TextureLevel& l : t->levels) subs.push_back({l.mip, l.layer, t->level_bytes(l)});
-                g.ticket = up_->upload_image(g.image, subs, rhi::ImageState::ShaderRead);
-                g.ok = static_cast<bool>(g.ticket);
-            }
+        g.id = scratch_->next_tex_id++;
+        if (scratch_->js && !scratch_->js->serial()) {
+            g.loading = true;
+            Scratch* sc_ptr = scratch_.get();
+            GpuTexture* target = &g;
+            ParticleTextureSource src = source_;
+            std::string tex_name = name;
+            sc_ptr->js->spawn(
+                sc_ptr->tex_inflight,
+                [sc_ptr, target, src = std::move(src), tex_name = std::move(tex_name)]() mutable {
+                    std::shared_ptr<const assets::TextureAsset> asset = src(tex_name);
+                    std::lock_guard<std::mutex> lk(sc_ptr->tex_mutex);
+                    sc_ptr->tex_ready.push_back({std::move(tex_name), target, std::move(asset)});
+                },
+                jobs::Priority::Background);
+        } else {
+            upload_texture(g, name, source_(name));
         }
-        if (!g.ok) log::warnf("particles", "texture %s missing / unusable: built-in texture used", name.c_str());
     }
-    const GpuTexture& g = *it->second;
-    if (!g.ok) return fallback;
-    if (!up_->ready(g.ticket)) {
+    GpuTexture& g = *it->second;
+    if (g.loading) {
         ++stats_.textures_pending;
+        if (permanent) *permanent = false;
         return fallback;
     }
+    if (!g.ok) {
+        if (permanent) *permanent = true;
+        return fallback;
+    }
+    if (!g.ready) {
+        if (!up_->ready(g.ticket)) {
+            ++stats_.textures_pending;
+            if (permanent) *permanent = false;
+            return fallback;
+        }
+        g.ready = true;
+    }
+    if (permanent) *permanent = true;
     return &g;
 }
 
 VkDescriptorSet ParticleRenderer::texture_set(rhi::Frame& frame, const GpuTexture* t, const GpuTexture* bump) {
-    const auto key = std::make_pair(t, bump);
-    auto it = tex_sets_.find(key);
-    if (it != tex_sets_.end()) return it->second;
+    Scratch& sc = *scratch_;
+    const bool flat_bump = bump == &flat_bump_;
+    if (flat_bump) {
+        if (t->id < sc.flat_tex_sets.size() && sc.flat_tex_sets[t->id] != VK_NULL_HANDLE) return sc.flat_tex_sets[t->id];
+    } else {
+        const auto key = std::make_pair(t, bump);
+        for (const auto& kv : sc.bump_tex_sets)
+            if (kv.first == key) return kv.second;
+    }
     const VkDescriptorSet s = frame.descriptors(0).allocate(set1_);
     if (s) {
         const VkSampler smp = samplers_.get(rhi::SamplerKey::linear_clamp());
@@ -392,15 +520,44 @@ VkDescriptorSet ParticleRenderer::texture_set(rhi::Frame& frame, const GpuTextur
         }
         ctx_->vkd().vkUpdateDescriptorSets(ctx_->device(), 2, w, 0, nullptr);
     }
-    tex_sets_.emplace(key, s);
+    if (flat_bump) {
+        if (t->id >= sc.flat_tex_sets.size()) sc.flat_tex_sets.resize(static_cast<size_t>(t->id) + 1u, VK_NULL_HANDLE);
+        sc.flat_tex_sets[t->id] = s;
+    } else {
+        sc.bump_tex_sets.emplace_back(std::make_pair(t, bump), s);
+    }
     return s;
 }
 
 VkPipeline ParticleRenderer::pipeline(uint32_t mode, const SceneHookPass& p, bool reactive) {
+    Scratch& sc = *scratch_;
+    if (mode < 5u) {
+        const Scratch::PipeKey pk{p.color_format, p.depth_format, p.stencil_format, p.samples, reactive};
+        for (const Scratch::PipeSlot& slot : sc.pipe_slots)
+            if (slot.key == pk && slot.pipes[mode] != VK_NULL_HANDLE) return slot.pipes[mode];
+    }
     const uint32_t key_mode = reactive ? mode | kReactiveKey : mode;
     const auto key = std::make_tuple(key_mode, p.color_format, p.depth_format, p.stencil_format, p.samples);
     auto it = gfx_.find(key);
-    if (it != gfx_.end()) return it->second;
+    if (it != gfx_.end()) {
+        if (mode < 5u && it->second != VK_NULL_HANDLE) {
+            const Scratch::PipeKey pk{p.color_format, p.depth_format, p.stencil_format, p.samples, reactive};
+            bool stored = false;
+            for (Scratch::PipeSlot& slot : sc.pipe_slots)
+                if (slot.key == pk) {
+                    slot.pipes[mode] = it->second;
+                    stored = true;
+                    break;
+                }
+            if (!stored) {
+                Scratch::PipeSlot slot{};
+                slot.key = pk;
+                slot.pipes[mode] = it->second;
+                sc.pipe_slots.push_back(slot);
+            }
+        }
+        return it->second;
+    }
     const std::vector<uint32_t> vs = rhi::spirv_from_bytes(std::span<const uint8_t>(g_particles_vs, sizeof g_particles_vs));
     const std::vector<uint32_t> fs =
         reactive ? rhi::spirv_from_bytes(std::span<const uint8_t>(g_particles_ps_reactive, sizeof g_particles_ps_reactive))
@@ -457,26 +614,59 @@ VkPipeline ParticleRenderer::pipeline(uint32_t mode, const SceneHookPass& p, boo
     const VkPipeline pl = cache_.create_graphics(d);
     if (!pl) log::errorf("particles", "draw pipeline (mode %u) failed", mode);
     gfx_.emplace(key, pl);
+    if (mode < 5u && pl != VK_NULL_HANDLE) {
+        const Scratch::PipeKey pk{p.color_format, p.depth_format, p.stencil_format, p.samples, reactive};
+        bool stored = false;
+        for (Scratch::PipeSlot& slot : sc.pipe_slots)
+            if (slot.key == pk) {
+                slot.pipes[mode] = pl;
+                stored = true;
+                break;
+            }
+        if (!stored) {
+            Scratch::PipeSlot slot{};
+            slot.key = pk;
+            slot.pipes[mode] = pl;
+            sc.pipe_slots.push_back(slot);
+        }
+    }
     return pl;
 }
 
 void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view) {
+    Scratch& sc = *scratch_;
     for (auto& l : lists_) l.clear();
-    tex_sets_.clear();
+    sc.flat_tex_sets.assign(sc.next_tex_id, VK_NULL_HANDLE);
+    sc.bump_tex_sets.clear();
     draw_set_ = VK_NULL_HANDLE;
     frame_ = &frame;
     stats_ = ParticleFrameStats{};
     if (!ctx_ || !world_) return;
+    // Drain textures decoded asynchronously by background jobs and kick off GPU uploads on the render thread.
+    {
+        std::lock_guard<std::mutex> lk(sc.tex_mutex);
+        if (!sc.tex_ready.empty()) sc.tex_drain.swap(sc.tex_ready);
+    }
+    if (!sc.tex_drain.empty()) {
+        for (Scratch::PendingTex& pt : sc.tex_drain) {
+            upload_texture(*pt.target, pt.name, pt.asset);
+            pt.target->loading = false;
+        }
+        sc.tex_drain.clear();
+    }
     const rhi::DeviceFns& fn = ctx_->vkd();
     std::vector<UpdatePacket> packets = world_->take_packets();
     stats_.packets = static_cast<uint32_t>(packets.size());
 
     // Descriptor tables of this frame: one DescGpu per distinct emitter definition.
-    std::unordered_map<const EmitterDef*, uint32_t> desc_index;
-    std::vector<const EmitterDef*> desc_list;
-    auto desc_of = [&](const EmitterDef* e) {
+    auto& desc_index = sc.desc_index;
+    auto& desc_list = sc.desc_list;
+    desc_index.clear();
+    desc_list.clear();
+    auto desc_of = [&](const EmitterDef* e, const DescGpu* cached) {
         auto [it, inserted] = desc_index.try_emplace(e, static_cast<uint32_t>(desc_list.size()));
-        if (inserted) desc_list.push_back(e);
+        if (inserted) desc_list.push_back({e, cached});
+        else if (cached && !desc_list[it->second].cached) desc_list[it->second].cached = cached;
         return it->second;
     };
     // Camera.
@@ -517,15 +707,14 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
     }
 
     // ---- Draw list (B.5): visible systems with parent fade > 0.01, AABB vs frustum, back-to-front.
-    std::vector<EmitterGpu> draw_table;
-    struct Pending {
-        uint32_t bucket;
-        float distance;
-        std::vector<DrawItem> items;
-        std::vector<const EmitterDef*> defs;
-    };
-    std::vector<Pending> pend;
-    std::vector<uint32_t> sort_entries;
+    auto& draw_table = sc.draw_table;
+    auto& draw_items = sc.draw_items;
+    auto& pend = sc.pend;
+    auto& sort_entries = sc.sort_entries;
+    draw_table.clear();
+    draw_items.clear();
+    pend.clear();
+    sort_entries.clear();
     const Frustum fr = frustum_of(view.view_proj);
     world_->draw_bounds(draw_bounds_);  // every candidate's box, across the workers
     world_->for_each([&](uint32_t index, const SystemState& s) {
@@ -554,13 +743,29 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
                                    : s.layer == static_cast<uint8_t>(SceneLayer::Midforeground) ? 4u
                                    : s.water                                                    ? 0u
                                                                                                 : 1u;
-        Pending heat{2u, dist, {}, {}}, main{main_list, dist, {}, {}};
+        sc.sys_main.clear();
+        sc.sys_heat.clear();
+        Scratch::SystemCache* sys_c = nullptr;
+        if (s.def) {
+            auto& entry = sc.sys_cache[s.def.get()];
+            if (entry.alive.expired() || entry.descs.size() != s.def->emitters.size()) {
+                entry.alive = s.def;
+                const size_t n = s.def->emitters.size();
+                entry.descs.resize(n);
+                for (size_t i = 0; i < n; ++i) entry.descs[i] = desc_gpu(s.def->emitters[i]);
+                entry.color_tex.assign(n, nullptr);
+                entry.bump_tex.assign(n, nullptr);
+            }
+            sys_c = &entry;
+        }
         for (const EmitterState& e : s.emitters) {  // file order
             if (e.live == 0 || e.base == UINT32_MAX || !e.def->enabled) continue;
+            const size_t ei = e.def->index;
+            const bool cached_ok = sys_c && ei < sys_c->descs.size() && e.def == &s.def->emitters[ei];
             EmitterGpu g{};
             g.info[0] = e.base;
             g.info[1] = e.pool;
-            g.info[2] = desc_of(e.def);
+            g.info[2] = desc_of(e.def, cached_ok ? &sys_c->descs[ei] : nullptr);
             const bool sorted = sort_ok_ && e.def->sorted() && !e.def->heat;
             g.info[3] = sorted ? kESorted : 0u;
             g.link[0] = -1;
@@ -576,23 +781,47 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
             di.entry = entry;
             di.pool = e.pool;
             di.mode = particle_draw_mode(*e.def);  // heat: PrimAlpha (SPEC 0x3B); 11: the lit bump draw
-            di.tex = texture(e.def->color_texture);
-            di.bump = di.mode == kDrawBump ? texture(e.def->bump_texture, &flat_bump_) : &flat_bump_;
+            if (cached_ok && sys_c->color_tex[ei]) {
+                di.tex = sys_c->color_tex[ei];
+            } else {
+                bool perm = false;
+                di.tex = texture(e.def->color_texture, nullptr, &perm);
+                if (cached_ok && perm) sys_c->color_tex[ei] = di.tex;
+            }
+            if (di.mode == kDrawBump) {
+                if (cached_ok && sys_c->bump_tex[ei]) {
+                    di.bump = sys_c->bump_tex[ei];
+                } else {
+                    bool perm = false;
+                    di.bump = texture(e.def->bump_texture, &flat_bump_, &perm);
+                    if (cached_ok && perm) sys_c->bump_tex[ei] = di.bump;
+                }
+            } else {
+                di.bump = &flat_bump_;
+            }
             di.reactive = particle_reactive(*e.def);
             if (di.mode == kDrawBump) ++stats_.bump_emitters;
-            (e.def->heat ? heat : main).items.push_back(di);
+            (e.def->heat ? sc.sys_heat : sc.sys_main).push_back(di);
             ++stats_.emitters_drawn;
         }
         ++stats_.systems_drawn;
-        if (!main.items.empty()) pend.push_back(std::move(main));
-        if (!heat.items.empty()) pend.push_back(std::move(heat));
+        if (!sc.sys_main.empty()) {
+            const auto first = static_cast<uint32_t>(draw_items.size());
+            draw_items.insert(draw_items.end(), sc.sys_main.begin(), sc.sys_main.end());
+            pend.push_back({main_list, dist, first, static_cast<uint32_t>(sc.sys_main.size())});
+        }
+        if (!sc.sys_heat.empty()) {
+            const auto first = static_cast<uint32_t>(draw_items.size());
+            draw_items.insert(draw_items.end(), sc.sys_heat.begin(), sc.sys_heat.end());
+            pend.push_back({2u, dist, first, static_cast<uint32_t>(sc.sys_heat.size())});
+        }
     });
     // Back-to-front per renderable; ties keep creation order (stable).
-    std::stable_sort(pend.begin(), pend.end(), [](const Pending& a, const Pending& b) { return a.distance > b.distance; });
-    for (Pending& p : pend) lists_[p.bucket].push_back(SystemDraw{p.distance, std::move(p.items)});
+    std::stable_sort(pend.begin(), pend.end(), [](const Scratch::Pending& a, const Scratch::Pending& b) { return a.distance > b.distance; });
+    for (const Scratch::Pending& p : pend) lists_[p.bucket].push_back(SystemDraw{p.distance, p.first_item, p.item_count});
     // Packets reference descriptors too.
     for (const UpdatePacket& p : packets)
-        for (const PacketEmitter& e : p.emitters) (void)desc_of(e.def);
+        for (const PacketEmitter& e : p.emitters) (void)desc_of(e.def, nullptr);
 
     if (desc_list.empty() && packets.empty()) return;
     // ---- Upload the descriptor table.
@@ -603,11 +832,16 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
         return;
     }
     for (size_t i = 0; i < desc_list.size(); ++i) {
-        const DescGpu g = desc_gpu(*desc_list[i]);
-        std::memcpy(static_cast<uint8_t*>(da.ptr) + i * sizeof(DescGpu), &g, sizeof g);
+        if (desc_list[i].cached) {
+            std::memcpy(static_cast<uint8_t*>(da.ptr) + i * sizeof(DescGpu), desc_list[i].cached, sizeof(DescGpu));
+        } else {
+            const DescGpu g = desc_gpu(*desc_list[i].def);
+            std::memcpy(static_cast<uint8_t*>(da.ptr) + i * sizeof(DescGpu), &g, sizeof g);
+        }
     }
     // #733 the wind disturbance records (binding 9), 3 float4 each; a 16-byte dummy without records.
-    std::vector<float> wind_records(std::max<size_t>(disturbances_.size() * 12, 4), 0.0f);
+    auto& wind_records = sc.wind_records;
+    wind_records.assign(std::max<size_t>(disturbances_.size() * 12, 4), 0.0f);
     for (size_t i = 0; i < disturbances_.size(); ++i) {
         const WindDisturbance& r = disturbances_[i];
         float* q = &wind_records[i * 12];
@@ -666,10 +900,12 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
     };
     const uint32_t empty16[4] = {0, 0, 0, 0};
     // ---- Packets in order: clears, CSUpdate, CSSpawn.
+    auto& ems = sc.ems;
+    auto& groups = sc.groups;
     for (const UpdatePacket& p : packets) {
-        std::vector<EmitterGpu> ems;
+        ems.clear();
         ems.reserve(p.emitters.size());
-        std::vector<uint32_t> groups;  // (entry, first) pairs or (first particle, count) pairs
+        groups.clear();  // (entry, first) pairs or (first particle, count) pairs
         for (const ClearRange& c : p.clears)
             for (uint32_t o = 0; o < c.count; o += 64) {
                 groups.push_back(c.base + o);
@@ -681,7 +917,7 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
             EmitterGpu g{};
             g.info[0] = pe.base;
             g.info[1] = pe.pool;
-            g.info[2] = desc_of(pe.def);
+            g.info[2] = desc_of(pe.def, nullptr);
             g.info[3] = pe.parent_base >= 0 ? kEParent : 0u;
             g.link[0] = pe.parent_base;
             g.link[1] = static_cast<int32_t>(pe.base);
@@ -812,9 +1048,11 @@ uint32_t ParticleRenderer::draw_reactive(const SceneHookPass& p) {
     uint32_t draws = 0;
     VkPipeline bound = VK_NULL_HANDLE;
     VkDescriptorSet bound_tex = VK_NULL_HANDLE;
+    const auto& all_items = scratch_->draw_items;
     for (const int li : {0, 1}) {
         for (const SystemDraw& s : lists_[li]) {
-            for (const DrawItem& d : s.items) {
+            for (uint32_t di = 0; di < s.item_count; ++di) {
+                const DrawItem& d = all_items[s.first_item + di];
                 if (!d.reactive) continue;
                 const VkPipeline pl = pipeline(d.mode, p, true);
                 if (!pl) continue;
@@ -823,12 +1061,11 @@ uint32_t ParticleRenderer::draw_reactive(const SceneHookPass& p) {
                     const VkRect2D sc{{0, 0}, {p.width, p.height}};
                     fn.vkCmdSetViewport(cmd, 0, 1, &vp);
                     fn.vkCmdSetScissor(cmd, 0, 1, &sc);
+                    fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &draw_set_, 0, nullptr);
                 }
                 if (pl != bound) {
                     fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pl);
-                    fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &draw_set_, 0, nullptr);
                     bound = pl;
-                    bound_tex = VK_NULL_HANDLE;
                 }
                 const VkDescriptorSet ts = texture_set(*p.frame, d.tex, d.bump);
                 if (!ts) continue;
@@ -861,26 +1098,31 @@ void ParticleRenderer::draw_range(const SceneHookPass& p, uint32_t begin, uint32
     if (begin >= end) return;
     const rhi::DeviceFns& fn = ctx_->vkd();
     const VkCommandBuffer cmd = p.cmd;
-    // Viewport with negative height (camera.hpp: D3D clip-space Y up).
-    VkViewport vp{0.0f, static_cast<float>(p.height), static_cast<float>(p.width), -static_cast<float>(p.height), 0.0f, 1.0f};
-    VkRect2D sc{{0, 0}, {p.width, p.height}};
-    fn.vkCmdSetViewport(cmd, 0, 1, &vp);
-    fn.vkCmdSetScissor(cmd, 0, 1, &sc);
+    bool state_bound = false;
     VkPipeline bound = VK_NULL_HANDLE;
     VkDescriptorSet bound_tex = VK_NULL_HANDLE;
+    const auto& all_items = scratch_->draw_items;
     for (uint32_t si = begin; si < end; ++si) {
         const SystemDraw& s = lists_[li][si];
-        for (const DrawItem& d : s.items) {
+        for (uint32_t di = 0; di < s.item_count; ++di) {
+            const DrawItem& d = all_items[s.first_item + di];
             const VkPipeline pl = pipeline(d.mode, p);
             if (!pl) continue;
-            if (pl != bound) {
-                fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pl);
-                fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &draw_set_, 0, nullptr);
-                bound = pl;
-                bound_tex = VK_NULL_HANDLE;
-            }
             const VkDescriptorSet ts = texture_set(*p.frame, d.tex, d.bump);
             if (!ts) continue;
+            if (!state_bound) {
+                // Viewport with negative height (camera.hpp: D3D clip-space Y up); set 0 is shared by all 5 particle pipelines.
+                const VkViewport vp{0.0f, static_cast<float>(p.height), static_cast<float>(p.width), -static_cast<float>(p.height), 0.0f, 1.0f};
+                const VkRect2D sc{{0, 0}, {p.width, p.height}};
+                fn.vkCmdSetViewport(cmd, 0, 1, &vp);
+                fn.vkCmdSetScissor(cmd, 0, 1, &sc);
+                fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &draw_set_, 0, nullptr);
+                state_bound = true;
+            }
+            if (pl != bound) {
+                fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pl);
+                bound = pl;
+            }
             if (ts != bound_tex) {
                 fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 1, 1, &ts, 0, nullptr);
                 bound_tex = ts;

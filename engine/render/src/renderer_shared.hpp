@@ -71,12 +71,13 @@ Mat3x4 static_mesh_world(const Instance& inst, const assets::ModelAsset& ma, std
     const ViewMatrices& view, const Float3& sun);
 uint64_t xlat_key_of(const materials::ResolvedPass& pass, bool instanced);
 void distance_fade_vals(float begin, float end, float& x, float& y);
-void make_engine_draw(const Mat3x4& world3, const Instance& inst, const ViewMatrices& v, const EngineFrame& f, EngineParams& e);
+void make_engine_draw(const Mat3x4& world3, const Instance& inst, const ViewMatrices& v, const EngineFrame& f, EngineParams& e,
+    uint64_t draw_mask = ~0ull);
 Src param_src(const fx::Parameter& p);
 bool engine_write(const EngineParams& e, const materials::ParamStore* store, const fx::Parameter& p, std::span<float> out, Src src);
 materials::ParamLookup draw_lookup(const DrawLookupCtx* c);
 void translated_draw_params(const Instance& inst, const GpuSubmesh& g, const ViewMatrices& view, const EngineFrame& f,
-    std::vector<Mat3x4>& pal, EngineParams& e);
+    std::vector<Mat3x4>& pal, EngineParams& e, uint64_t draw_mask = ~0ull);
 void xt_analyse(RendererCore::XTemplate& t, const fx::Effect& fxe, const materials::ResolvedPass& rp);
 void mask_frame(const EngineFrame& f, uint64_t mask, EngineFrame& out);
 void xt_fill_slot(const RendererCore::XTemplate& t, RendererCore::XTemplate::Slot& s, const EngineFrame& masked, const fx::Effect& fxe,

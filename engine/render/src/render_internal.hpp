@@ -133,6 +133,7 @@ struct RendererCore::XTemplate {
     bool ib_draw = false;                  // int / bool constants per draw
     bool vs_static = false, ps_static = false;  // no per-draw part at all
     uint64_t frame_mask = 0;  // EngineFrame inputs the per-material part reads (bit = renderer.cpp Src)
+    uint64_t draw_mask = ~0ull;  // EngineParams inputs the per-draw part reads (bit = renderer.cpp Src)
     std::vector<uint8_t> src;  // per effect parameter: its value source (renderer.cpp src_code)
     const materials::ParamStore* params = nullptr;  // the material values the images were built from
     // Frame-dependent images for up to two frame inputs (e.g. a view used by two builds of one frame).
@@ -166,6 +167,7 @@ struct RendererCore::Built {
         float depth_key;
         uint32_t rank;      // effect rank for the opaque sort (D.1 creation order, then name)
         uint32_t mat_rank;  // material-hash rank (same order as GpuSubmesh::material_hash)
+        uint32_t sub_rank;  // deterministic submesh rank within the build's models (groups identical submeshes for instancing)
     };
     struct Item {
         uint32_t group;
@@ -255,6 +257,7 @@ struct RendererCore::BuildCache {
         bool translating = false, no_translation = false;
         uint32_t rank = 0;      // effect rank (D.1) among the build's models
         uint32_t mat_rank = 0;  // rank of GpuSubmesh::material_hash among the build's models
+        uint32_t sub_rank = 0;  // dense deterministic submesh index among the build's models
     };
     struct ModelMemo {
         const GpuModel* model = nullptr;
@@ -269,7 +272,7 @@ struct RendererCore::BuildCache {
         PtrIndex index;                  // GpuModel* -> memos
         std::vector<ModelMemo> memos;
         std::vector<uint32_t> models, last_models;  // memo slots of this / the previous build, first-appearance order
-        uint32_t effect_count = 0, mat_count = 0, max_passes = 0;
+        uint32_t effect_count = 0, mat_count = 0, sub_count = 0, max_passes = 0;
         bool ranks_valid = false;
     };
     static constexpr int kSets = 64;  // Lit/Unlit x scene/external render pass x mirrored x background (build_sky) x coverage alpha

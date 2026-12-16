@@ -14,11 +14,20 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/render/renderer.hpp"
 
+namespace alamo::jobs {
+class JobSystem;
+}
+
 namespace alamo::render {
 
 class SceneModelAnimator {
 public:
-    explicit SceneModelAnimator(const FileProvider* files) : files_(files) {}
+    explicit SceneModelAnimator(const FileProvider* files);
+    ~SceneModelAnimator();
+    SceneModelAnimator(const SceneModelAnimator&) = delete;
+    SceneModelAnimator& operator=(const SceneModelAnimator&) = delete;
+    // Optional job system to load attachment idle clips on background threads instead of stalling BattleView::prepare.
+    void set_job_system(jobs::JobSystem* js);
     // Model-space pose (per skeleton bone) of `model`'s idle clip at sim tick `tick`; empty when the model has no idle
     // clip, the clip does not bind (bones != ALA bones + 1) or the build has no engine/anim. The span stays valid until
     // pose() is asked for the same model at another tick (instances of one model in a frame share it).
@@ -36,8 +45,10 @@ private:
         uint64_t tick = ~uint64_t{0};
         std::vector<Mat3x4> world;
     };
+    struct AsyncState;
     const FileProvider* files_;
     std::map<uint64_t, Entry> entries_;  // by GpuModel::uid (lookup only)
+    std::unique_ptr<AsyncState> async_;
 };
 
 }  // namespace alamo::render

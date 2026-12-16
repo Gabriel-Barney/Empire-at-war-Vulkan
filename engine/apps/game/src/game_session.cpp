@@ -561,6 +561,15 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     game_part.read = [this](ByteReader& r) { return read_game_state(r); };
     host_->add_save_participant(std::move(game_part));
     if (!spec_.attract) describe_session();
+#ifdef ALAMO_SIM_HAVE_ANIM
+    // Preload galactic animation models in parallel at campaign start so spawning new units/structures/heroes mid-campaign
+    // never stalls T5.anim with cold loose-file .ALO/.ALA reads. Preserves exact first-use stats and CRCs (#109).
+    if (anim_ && js_ && spec_.kind == SessionKind::Campaign) {
+        std::vector<objects::TypeIndex> gal_types(d.types.size());
+        for (size_t i = 0; i < d.types.size(); ++i) gal_types[i] = static_cast<objects::TypeIndex>(i);
+        anim_->preload(gal_types, objects::ModeKind::Galactic, jobs::make_parallel_for(*js_));
+    }
+#endif
     started_ = true;
     return true;
 }

@@ -5,12 +5,14 @@
 #include <cmath>
 #include <cstring>
 #include <exception>
+#include <set>
 
 #include "alamo/assets/model.hpp"
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/file_provider.hpp"
 #include "alamo/formats/alo.hpp"
 #include "alamo/formats/particle.hpp"
+#include "alamo/jobs/job_system.hpp"
 
 namespace alamo::render::particles {
 
@@ -328,13 +330,46 @@ std::string system_key(std::string_view name) {
     return key;
 }
 
-SystemPtr ParticleLibrary::get(std::string_view name) {
-    const std::string key = system_key(name);
-    {
-        std::lock_guard<std::mutex> l(mutex_);
-        const auto it = cache_.find(key);
-        if (it != cache_.end()) return it->second;
+struct ParticleLibrary::AsyncState {
+    jobs::JobSystem* js = nullptr;
+    jobs::JobCounter inflight;
+    std::set<std::string, std::less<>> loading;  // protected by ParticleLibrary::mutex_
+};
+
+ParticleLibrary::ParticleLibrary(const FileProvider* files) : files_(files) {}
+
+ParticleLibrary::~ParticleLibrary() {
+    if (async_ && async_->js && !async_->inflight.done()) async_->js->wait(async_->inflight);
+}
+
+void ParticleLibrary::set_job_system(jobs::JobSystem* js) {
+    if (async_ && async_->js && !async_->inflight.done()) async_->js->wait(async_->inflight);
+    if (!js) {
+        if (async_) async_->js = nullptr;
+        return;
     }
+    if (!async_) async_ = std::make_unique<AsyncState>();
+    async_->js = js;
+}
+
+namespace {
+// Stack-backed system_key helper to avoid heap allocations on every cache hit.
+std::string_view system_key_sv(std::string_view name, char (&buf)[256], std::string& fallback) {
+    if (name.size() <= sizeof(buf)) {
+        for (size_t i = 0; i < name.size(); ++i) {
+            const unsigned char c = static_cast<unsigned char>(name[i]);
+            buf[i] = (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : static_cast<char>(c);
+        }
+        size_t n = name.size();
+        if (n > 4 && buf[n - 4] == '.' && buf[n - 3] == 'A' && buf[n - 2] == 'L' && buf[n - 1] == 'O') n -= 4;
+        return std::string_view(buf, n);
+    }
+    fallback = system_key(name);
+    return fallback;
+}
+}  // namespace
+
+SystemPtr ParticleLibrary::load_and_cache(const std::string& key) {
     SystemPtr result;
     int outcome = 0;  // 0 missing, 1 loaded, 2 not particle, 3 malformed
     std::vector<uint8_t> bytes;
@@ -359,7 +394,51 @@ SystemPtr ParticleLibrary::get(std::string_view name) {
         else if (outcome == 2) ++stats_.not_particle;
         else ++stats_.malformed;
     }
+    if (async_) async_->loading.erase(key);
     return it->second;
+}
+
+SystemPtr ParticleLibrary::get(std::string_view name) {
+    char buf[256];
+    std::string fallback;
+    const std::string_view key_sv = system_key_sv(name, buf, fallback);
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        const auto it = cache_.find(key_sv);
+        if (it != cache_.end()) return it->second;
+    }
+    return load_and_cache(std::string(key_sv));
+}
+
+SystemPtr ParticleLibrary::get_async(std::string_view name, bool& pending) {
+    pending = false;
+    char buf[256];
+    std::string fallback;
+    const std::string_view key_sv = system_key_sv(name, buf, fallback);
+    jobs::JobSystem* js = nullptr;
+    bool need_spawn = false;
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        const auto it = cache_.find(key_sv);
+        if (it != cache_.end()) return it->second;
+        js = async_ ? async_->js : nullptr;
+        if (js && !js->serial() && files_ && !key_sv.empty()) {
+            pending = true;
+            if (async_->loading.find(key_sv) == async_->loading.end()) {
+                async_->loading.emplace(key_sv);
+                need_spawn = true;
+            }
+        }
+    }
+    if (!pending) return load_and_cache(std::string(key_sv));
+    if (need_spawn) {
+        std::string key(key_sv);
+        js->spawn(
+            async_->inflight,
+            [this, key = std::move(key)]() { (void)load_and_cache(key); },
+            jobs::Priority::Background);
+    }
+    return nullptr;
 }
 
 void ParticleLibrary::add(SystemPtr system) {

@@ -81,6 +81,7 @@ private:
     struct Owner {
         uint64_t model_uid = 0;
         std::vector<ProxySys> systems;
+        std::vector<uint32_t> pending_proxies;  // proxies waiting on async ParticleLibrary loads
         uint64_t seen = 0;
     };
     void release_owner(Owner& o);

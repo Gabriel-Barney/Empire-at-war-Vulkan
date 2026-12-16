@@ -426,8 +426,17 @@ bool ParticleWorld::step_system(SystemState& s, float d, UpdatePacket* pkt) {
     const Float3 p0 = s.prev.translation(), p1 = s.cur.translation();
     s.velocity = {(p1.x - p0.x) / d, (p1.y - p0.y) / d, (p1.z - p0.z) / d};
     s.time += d;
-    // Packet entries: one per emitter with a GPU range.
-    std::vector<int32_t> pidx(s.emitters.size(), -1);
+    // Packet entries: one per emitter with a GPU range (stack buffer avoids per-system heap alloc for <= 16 emitters).
+    constexpr size_t kInlineEmitters = 16;
+    int32_t pidx_inline[kInlineEmitters];
+    std::vector<int32_t> pidx_heap;
+    int32_t* pidx = pidx_inline;
+    if (s.emitters.size() > kInlineEmitters) {
+        pidx_heap.assign(s.emitters.size(), -1);
+        pidx = pidx_heap.data();
+    } else {
+        for (size_t i = 0; i < s.emitters.size(); ++i) pidx[i] = -1;
+    }
     if (pkt) {
         for (size_t i = 0; i < s.emitters.size(); ++i) {
             const EmitterState& e = s.emitters[i];

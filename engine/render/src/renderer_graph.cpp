@@ -783,10 +783,11 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     };
 
     // Chunks of a range for secondaries (contiguous, inside each bucket).
+    const size_t min_chunk = std::max<uint32_t>(opts.min_draws_per_chunk, 1);
     auto record_pass = [&](size_t begin, size_t end, const float* clear_color, bool clear_depth) -> bool {
+        if (!clear_color && !clear_depth && end <= begin) return true;
         std::vector<std::pair<size_t, size_t>>& chunks = chunks_;
         chunks.clear();
-        const size_t min_chunk = std::max<uint32_t>(opts.min_draws_per_chunk, 1);
         if (opts.threads > 1 && desc_.js && end - begin >= 2 * min_chunk) {
             for (size_t s = begin; s < end;) {
                 size_t e = s;
@@ -998,57 +999,92 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         world_draw_water_tracks(frame, primary, view, W, H);  // decoration type 5 right after the water
         fn.vkCmdEndRendering(primary);
     }
+    // 4. Water .. Bloom buckets (Transparent back-to-front). Coalesce inline mesh runs, hook runs (particles),
+    //    and lasers / beams into one dynamic rendering pass on `scene` (closing it only when a non-interleaved mesh
+    //    range is large enough to fan out across secondary command buffers).
+    bool inline_open = false, vp_dirty = false;
+    auto open_inline = [&]() {
+        if (inline_open) return;
+        begin_target(fn, primary, scene, depth, nullptr, false, false);
+        inline_open = true;
+        vp_dirty = false;
+    };
+    auto close_inline = [&]() {
+        if (!inline_open) return;
+        fn.vkCmdEndRendering(primary);
+        inline_open = vp_dirty = false;
+    };
+    auto fail_inline = [&]() { close_inline(); return fail_scene(); };
+    auto record_step4 = [&](size_t begin, size_t end) -> bool {
+        if (end <= begin) return true;
+        if (opts.threads > 1 && desc_.js && end - begin >= 2 * min_chunk) {
+            close_inline();
+            return record_pass(begin, end, nullptr, false);
+        }
+        open_inline();
+        record_range(primary, b, begin, end, W, H, vp_dirty);
+        vp_dirty = false;
+        return true;
+    };
+    auto hook_step4 = [&](PhaseBucket bucket, uint32_t range_begin = 0, uint32_t range_end = UINT32_MAX) {
+        open_inline();
+        hook_pass(bucket, false, range_begin, range_end);
+        vp_dirty = true;
+    };
     // Laser projectiles (legacy docs/re/PROJECTILE_NEBULA_DRAW.md 1): one PrimAdditive batch per kind at the end of the Transparent
     // bucket [port: where the original's single flush task sorts among the bucket's tasks is not traced].
     auto laser_pass = [&]() {
         if ((lasers_.empty() && !beams_active_) || mode != DrawMode::Lit) return;
-        begin_target(fn, primary, scene, depth, nullptr, false, false);
+        open_inline();
+        if (vp_dirty) {
+            const VkViewport vp{0.0f, static_cast<float>(H), static_cast<float>(W), -static_cast<float>(H), 0.0f, 1.0f};
+            const VkRect2D sc{{0, 0}, {W, H}};
+            fn.vkCmdSetViewport(primary, 0, 1, &vp);
+            fn.vkCmdSetScissor(primary, 0, 1, &sc);
+            vp_dirty = false;
+        }
         if (!lasers_.empty()) draw_lasers(frame, primary, view, st);
         if (beams_active_) draw_beams(frame, primary, view, st);  // ability beams: additive ribbons / dots / lightning (bucket 8)
-        fn.vkCmdEndRendering(primary);
     };
-    // 4. Water .. Bloom buckets (Transparent back-to-front). R4: the hook's Water / Transparent draws follow the
-    //    bucket's mesh items (their own pass each, so the mesh passes may still use secondaries).
     if (hook && (hook->has(PhaseBucket::Water) || hook->has(PhaseBucket::Transparent))) {
         const size_t tb0 = bucket_begin(b.items, PhaseBucket::Transparent), l0 = bucket_begin(b.items, PhaseBucket::Lasers);
-        if (!record_pass(s1, tb0, nullptr, false)) return fail_scene();
-        if (hook->has(PhaseBucket::Water)) hook_pass(PhaseBucket::Water, true);
+        if (!record_step4(s1, tb0)) return fail_inline();
+        if (hook->has(PhaseBucket::Water)) hook_step4(PhaseBucket::Water);
         const uint32_t nh = hook->has(PhaseBucket::Transparent) ? hook->draw_count(PhaseBucket::Transparent) : 0u;
         if (nh == 0) {
-            if (!record_pass(tb0, l0, nullptr, false)) return fail_scene();
-            if (hook->has(PhaseBucket::Transparent)) hook_pass(PhaseBucket::Transparent, true);
+            if (!record_step4(tb0, l0)) return fail_inline();
+            if (hook->has(PhaseBucket::Transparent)) hook_step4(PhaseBucket::Transparent);
         } else {
             // R4 B.5: bucket 8 back-to-front per renderable - the hook's systems merged with the mesh items by squared
             // camera distance (both lists already far to near; equal distances: meshes first [port]).
             const auto mesh_d = [&](size_t idx) { return b.groups[b.items[idx].group].depth_key; };
             const auto hook_d = [&](uint32_t k) { return hook->draw_distance(PhaseBucket::Transparent, k); };
-            size_t i = tb0;
-            uint32_t k = 0;
-            while (i < l0 || k < nh) {
-                if (k < nh && (i >= l0 || hook_d(k) > mesh_d(i))) {
-                    uint32_t k2 = k + 1;
+            for (size_t i = tb0, k = 0; i < l0 || k < nh;) {
+                if (k < nh && (i >= l0 || hook_d(static_cast<uint32_t>(k)) > mesh_d(i))) {
+                    uint32_t k2 = static_cast<uint32_t>(k) + 1u;
                     while (k2 < nh && (i >= l0 || hook_d(k2) > mesh_d(i))) ++k2;
-                    hook_pass(PhaseBucket::Transparent, true, k, k2);
-                    st.hook_interleaved += k2 - k < nh ? 1u : 0u;
+                    hook_step4(PhaseBucket::Transparent, static_cast<uint32_t>(k), k2);
+                    st.hook_interleaved += k2 - static_cast<uint32_t>(k) < nh ? 1u : 0u;
                     k = k2;
                 } else {
                     size_t i2 = i + 1;
-                    while (i2 < l0 && !(k < nh && hook_d(k) > mesh_d(i2))) ++i2;
-                    if (!record_pass(i, i2, nullptr, false)) return fail_scene();
+                    while (i2 < l0 && !(k < nh && hook_d(static_cast<uint32_t>(k)) > mesh_d(i2))) ++i2;
+                    if (!record_step4(i, i2)) return fail_inline();
                     i = i2;
                 }
             }
         }
         laser_pass();
-        if (!record_pass(l0, h0, nullptr, false)) return fail_scene();
+        if (!record_step4(l0, h0)) return fail_inline();
     } else if ((lasers_.empty() && !beams_active_) || mode != DrawMode::Lit) {
-        if (!record_pass(s1, h0, nullptr, false)) return fail_scene();
+        if (!record_step4(s1, h0)) return fail_inline();
     } else {
         const size_t l0 = bucket_begin(b.items, PhaseBucket::Lasers);
-        if (!record_pass(s1, l0, nullptr, false)) return fail_scene();
+        if (!record_step4(s1, l0)) return fail_inline();
         laser_pass();
-        if (!record_pass(l0, h0, nullptr, false)) return fail_scene();
+        if (!record_step4(l0, h0)) return fail_inline();
     }
+    close_inline();
     count_items(b, s1, h0, st);
     if (gt) gt->end_scope(primary, scene_scope);
     // [port] MSAA: the finished scene (colour average, depth sample 0) into the single-sample target of the post chain.

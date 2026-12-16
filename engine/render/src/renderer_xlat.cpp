@@ -195,29 +195,47 @@ Mat4 general_inverse(const Mat4& a) {  // affine inverse is enough for every eng
     return a.inverse_affine();
 }
 
-void make_engine_draw(const Mat3x4& world3, const Instance& inst, const ViewMatrices& v, const EngineFrame& f, EngineParams& e) {
+void make_engine_draw(const Mat3x4& world3, const Instance& inst, const ViewMatrices& v, const EngineFrame& f, EngineParams& e,
+                      uint64_t draw_mask) {
     e.f = &f;
-    const Mat4 world = Mat4::from(world3);
-    const Mat4 world_view = v.view * world;
-    const Mat4 world_inv = general_inverse(world);
-    Mat4 world_inv_t;
-    for (int r = 0; r < 4; ++r)
-        for (int c = 0; c < 4; ++c) world_inv_t.m[r][c] = world_inv.m[c][r];
-    to_d3dx(world, e.world);
-    to_d3dx(world_view, e.world_view);
-    to_d3dx(v.view_proj * world, e.wvp);
-    to_d3dx(world_inv, e.world_inv);
-    to_d3dx(world_inv_t, e.world_inv_t);
-    to_d3dx(general_inverse(world_view), e.world_view_inv);
-    const Float4 eo = world_inv * Float4{v.eye.x, v.eye.y, v.eye.z, 1.0f};
-    const float eye_obj[4] = {eo.x, eo.y, eo.z, 1.0f};
-    std::copy(eye_obj, eye_obj + 4, e.eye_obj);
-    const float ls[4] = {inst.light_scale.x, inst.light_scale.y, inst.light_scale.z, inst.light_scale.w};
-    std::copy(ls, ls + 4, e.light_scale);
-    const Float4 lo = world_inv * Float4{f.l0_vec[0], f.l0_vec[1], f.l0_vec[2], 0.0f};
-    const float lol = std::sqrt(lo.x * lo.x + lo.y * lo.y + lo.z * lo.z);
-    const float l0obj[4] = {lol > 0 ? lo.x / lol : 0.0f, lol > 0 ? lo.y / lol : 0.0f, lol > 0 ? lo.z / lol : 1.0f, 0.0f};
-    std::copy(l0obj, l0obj + 4, e.l0_obj);
+    auto has = [draw_mask](Src s) { return ((draw_mask >> static_cast<unsigned>(s)) & 1u) != 0u; };
+    const bool need_world = has(Src::World);
+    const bool need_wv = has(Src::WorldView) || has(Src::WorldViewInv);
+    const bool need_wvp = has(Src::Wvp);
+    const bool need_winv = has(Src::WorldInv) || has(Src::WorldInvT) || has(Src::EyeObj) || has(Src::L0Obj);
+    const Mat4 world = (need_world || need_wv || need_wvp || need_winv) ? Mat4::from(world3) : Mat4{};
+    if (need_world) to_d3dx(world, e.world);
+    if (need_wv) {
+        const Mat4 world_view = v.view * world;
+        if (has(Src::WorldView)) to_d3dx(world_view, e.world_view);
+        if (has(Src::WorldViewInv)) to_d3dx(general_inverse(world_view), e.world_view_inv);
+    }
+    if (need_wvp) to_d3dx(v.view_proj * world, e.wvp);
+    if (need_winv) {
+        const Mat4 world_inv = general_inverse(world);
+        if (has(Src::WorldInv)) to_d3dx(world_inv, e.world_inv);
+        if (has(Src::WorldInvT)) {
+            Mat4 world_inv_t;
+            for (int r = 0; r < 4; ++r)
+                for (int c = 0; c < 4; ++c) world_inv_t.m[r][c] = world_inv.m[c][r];
+            to_d3dx(world_inv_t, e.world_inv_t);
+        }
+        if (has(Src::EyeObj)) {
+            const Float4 eo = world_inv * Float4{v.eye.x, v.eye.y, v.eye.z, 1.0f};
+            const float eye_obj[4] = {eo.x, eo.y, eo.z, 1.0f};
+            std::copy(eye_obj, eye_obj + 4, e.eye_obj);
+        }
+        if (has(Src::L0Obj)) {
+            const Float4 lo = world_inv * Float4{f.l0_vec[0], f.l0_vec[1], f.l0_vec[2], 0.0f};
+            const float lol = std::sqrt(lo.x * lo.x + lo.y * lo.y + lo.z * lo.z);
+            const float l0obj[4] = {lol > 0 ? lo.x / lol : 0.0f, lol > 0 ? lo.y / lol : 0.0f, lol > 0 ? lo.z / lol : 1.0f, 0.0f};
+            std::copy(l0obj, l0obj + 4, e.l0_obj);
+        }
+    }
+    if (has(Src::LightScale)) {
+        const float ls[4] = {inst.light_scale.x, inst.light_scale.y, inst.light_scale.z, inst.light_scale.w};
+        std::copy(ls, ls + 4, e.light_scale);
+    }
 }
 
 void write_matrix(const fx::Parameter& p, const float (&m)[16], std::span<float> out) {
@@ -395,18 +413,18 @@ materials::ParamLookup draw_lookup(const DrawLookupCtx* c) {
 // World / palette of a translated draw (skinned effects: WORLD = identity and a world-space palette, legacy docs/re/RENDER.md 4)
 // into e (palette storage in `pal`).
 void translated_draw_params(const Instance& inst, const GpuSubmesh& g, const ViewMatrices& view, const EngineFrame& f,
-                            std::vector<Mat3x4>& pal, EngineParams& e) {
+                            std::vector<Mat3x4>& pal, EngineParams& e, uint64_t draw_mask) {
     const assets::ModelAsset& ma = *inst.model->asset;
     const assets::Submesh& sm = ma.submeshes[g.submesh];
     const std::span<const Mat3x4> bw = inst.bone_world.empty() ? std::span<const Mat3x4>(ma.skeleton.bind_world) : inst.bone_world;
     const Mat3x4 world = g.skinned ? Mat3x4{} : static_mesh_world(inst, ma, bw, sm.attach_bone, view, {f.l0_vec[0], f.l0_vec[1], f.l0_vec[2]});
     pal.clear();
-    if (g.skinned && !sm.bone_palette.empty()) {
+    if (g.skinned && !sm.bone_palette.empty() && ((draw_mask >> static_cast<unsigned>(Src::Skin)) & 1u) != 0u) {
         pal.assign(sm.bone_palette.size(), Mat3x4{});
         if (bw.size() == ma.skeleton.size()) assets::compute_skin_palette(ma.skeleton, bw, sm.bone_palette, pal);
         for (Mat3x4& m : pal) m = inst.transform * m;
     }
-    make_engine_draw(world, inst, view, f, e);
+    make_engine_draw(world, inst, view, f, e, draw_mask);
     e.palette = pal;
 }
 
@@ -473,8 +491,11 @@ void xt_analyse(RendererCore::XTemplate& t, const fx::Effect& fxe, const materia
     // constant that is not per draw. A frame that changes only other inputs (e.g. TIME for a pass that does not
     // read it) reuses the images.
     t.frame_mask = 0;
+    t.draw_mask = 0;
     auto add = [&](const fx::Parameter& p) {
-        if (!draw_param(p)) t.frame_mask |= 1ull << static_cast<unsigned>(param_src(p));
+        const uint64_t bit = 1ull << static_cast<unsigned>(param_src(p));
+        if (!draw_param(p)) t.frame_mask |= bit;
+        else t.draw_mask |= bit;
     };
     for (const materials::RegisterFilePlan* plan : {&*rp.vs_plan, &*rp.ps_plan}) {
         for (const auto* list : {&plan->floats, &plan->ints, &plan->bools})
@@ -484,7 +505,10 @@ void xt_analyse(RendererCore::XTemplate& t, const fx::Effect& fxe, const materia
             for (const materials::FxlcInput& in : plan->preshader->inputs)
                 if (const fx::Parameter* p = fxe.findParameter(in.name)) add(*p);
     }
-    if (t.bump || t.full) t.frame_mask = ~0ull;
+    if (t.bump || t.full) {
+        t.frame_mask = ~0ull;
+        t.draw_mask = ~0ull;
+    }
 }
 
 // The fields of `f` the sources in `mask` read; the others zero.
@@ -673,7 +697,7 @@ bool RendererCore::translated_constants_cached(const Instance& inst, const GpuSu
     xt_fill_slot(t, *slot, masked, fxe, *p.pass, g.params.get(), vs_ib || ps_ib);
     std::vector<Mat3x4> palette;
     EngineParams e;
-    translated_draw_params(inst, g, view, f, palette, e);
+    translated_draw_params(inst, g, view, f, palette, e, t.draw_mask);
     const DrawLookupCtx ctx{&e, g.params.get(), &inst, nullptr, nullptr, &g};
     const materials::ParamLookup lookup = draw_lookup(&ctx);
     xt_images(t, *slot, fxe, *p.pass, lookup, &vs, &ps, vs_ib, ps_ib);

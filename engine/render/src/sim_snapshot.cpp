@@ -1,6 +1,8 @@
 #include "alamo/render/sim_snapshot.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <bit>
 #include <cctype>
 #include <charconv>
 #include <cmath>
@@ -622,13 +624,18 @@ void build_snapshot(const objects::ObjectStore& store, uint64_t tick, uint64_t m
     const auto n = static_cast<uint32_t>(all.size());
     const bool space = store.mode() == objects::ModeKind::Space;
     // Pass 1 (parallel, per-index outputs): every store object's record and whether it is kept.
-    std::vector<SnapshotObject> tmp(n);
-    std::vector<uint8_t> keep(n, 0);
-    pf(n, std::max(1u, options.grain), [&](uint32_t begin, uint32_t end) {
+    thread_local std::vector<SnapshotObject> tmp;
+    thread_local std::vector<uint8_t> keep;
+    tmp.resize(n);
+    keep.assign(n, 0);
+    SnapshotObject* const tmp_ptr = tmp.data();
+    uint8_t* const keep_ptr = keep.data();
+    pf(n, std::max(1u, options.grain), [&, tmp_ptr, keep_ptr](uint32_t begin, uint32_t end) {
         for (uint32_t i = begin; i < end; ++i) {
             const ObjectHandle h = all[i];
             if (!store.exists(h)) continue;
-            SnapshotObject& o = tmp[i];
+            SnapshotObject& o = tmp_ptr[i];
+            o = SnapshotObject{};
             o.id = store.id(h);
             o.type = store.type(h);
             o.owner = store.owner(h);
@@ -649,10 +656,11 @@ void build_snapshot(const objects::ObjectStore& store, uint64_t tick, uint64_t m
                 if (space && ti.in_background) o.flags = static_cast<uint8_t>(o.flags | kSnapBackground);
                 o.hardpoint_count = static_cast<uint32_t>(ti.hardpoint_crcs.size());
             }
-            keep[i] = (!options.drawable_only || (o.flags & kSnapDrawable) != 0) ? 1 : 0;
+            keep_ptr[i] = (!options.drawable_only || (o.flags & kSnapDrawable) != 0) ? 1 : 0;
         }
     });
     // Pass 2 (ordered commit): compaction in store order, then ascending id (ids are unique).
+    out.objects.reserve(n);
     for (uint32_t i = 0; i < n; ++i)
         if (keep[i]) out.objects.push_back(tmp[i]);
     std::sort(out.objects.begin(), out.objects.end(), [](const SnapshotObject& a, const SnapshotObject& b) { return a.id < b.id; });
@@ -716,9 +724,10 @@ void set_snapshot_ability_events(SimSnapshot& snap, const SimSnapshot* prev) {
         }
         const uint64_t before[2] = {p ? p->ability_bits[0] : 0u, p ? p->ability_bits[1] : 0u};
         for (uint32_t w = 0; w < 2; ++w) {
-            const uint64_t changed = before[w] ^ o.ability_bits[w];
-            for (uint32_t b = 0; b < 64; ++b) {
-                if (!((changed >> b) & 1u)) continue;
+            uint64_t changed = before[w] ^ o.ability_bits[w];
+            while (changed != 0) {
+                const auto b = static_cast<uint32_t>(std::countr_zero(changed));
+                changed &= changed - 1;
                 const bool on = ((o.ability_bits[w] >> b) & 1u) != 0;
                 snap.ability_events.push_back({o.id, static_cast<uint8_t>(w * 64 + b), on ? SnapshotAbilityKind::Activated : SnapshotAbilityKind::Deactivated});
             }
@@ -820,9 +829,21 @@ void apply_snapshot_attitude(SimSnapshot& snap, const std::function<bool(ObjectI
 #ifdef ALAMO_SIM_HAVE_BATTLES
 void apply_battle_projectiles(const sim::BattleReadView& battle, SimSnapshot& snap, const SnapshotTypeTable& table) {
     const std::vector<tactical::combat::ProjectileDesc>& descs = battle.combat_data().projectiles;
-    std::vector<objects::TypeIndex> types(descs.size(), objects::kNone);
-    for (size_t i = 0; i < descs.size(); ++i) types[i] = table.find(descs[i].name);
-    std::vector<tactical::combat::ProjectileView> views;
+    thread_local const void* cached_descs = nullptr;
+    thread_local size_t cached_descs_n = 0;
+    thread_local const void* cached_table = nullptr;
+    thread_local size_t cached_table_n = 0;
+    thread_local std::vector<objects::TypeIndex> types;
+    if (cached_descs != descs.data() || cached_descs_n != descs.size() || cached_table != &table || cached_table_n != table.size()) {
+        types.assign(descs.size(), objects::kNone);
+        for (size_t i = 0; i < descs.size(); ++i) types[i] = table.find(descs[i].name);
+        cached_descs = descs.data();
+        cached_descs_n = descs.size();
+        cached_table = &table;
+        cached_table_n = table.size();
+    }
+    thread_local std::vector<tactical::combat::ProjectileView> views;
+    views.clear();
     views.reserve(battle.projectile_count());
     // trl2 t08 (MCX4_T10_RE_ANSWERS §3): a shot held by Projectile_Appearance_Delay_Frames (spawn frame after this one) is
     // hidden until it appears (0x39d6a0 on the new projectile [M: hides the model]).
@@ -843,28 +864,81 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
     battle.weakness_marks(marks);
     const bool space = battle.is_space();
     const auto fields = space ? battle.space_fields() : std::span<const tactical::abilities::SpaceField>{};
-    const auto per_object = [&](SnapshotObject& o) {
+    // #728: turret poses written into disjoint per-object slices in parallel; kept only when at least one is non-zero.
+    thread_local std::vector<float> turret_tmp;
+    const size_t hp_total = snap.hardpoint_destroyed.size();
+    turret_tmp.assign(hp_total * 2, 0.0f);
+    float* const turret_ptr = turret_tmp.data();
+    const size_t turret_len = turret_tmp.size();
+    std::atomic<uint8_t> any_turret{0};
+    const uint32_t battle_frame = battle.frame();
+    const auto per_object = [&, turret_ptr, turret_len](SnapshotObject& o) {
+        const bool corpse = (o.flags & kSnapCorpse) != 0;
         const auto look = battle.object_look(o.id);
         if (look.shield >= 0) o.shield_fraction = look.shield;
         if (look.shield_down) o.shield_look |= kShieldLookDown;
         if (look.base_state != 0)  // #733 BASE_SHIELD generator pack (Set_State 0x56b540 [H])
             o.shield_look = static_cast<uint8_t>(o.shield_look | kShieldLookBase | (look.base_state == 1 ? kShieldLookBaseOn : 0) |
                                                  (look.upgraded ? kShieldLookUpgraded : 0));
-        if (!(o.flags & kSnapCorpse) && look.max_health > 0) {
+        if (!corpse && look.max_health > 0) {
             o.health = look.health;
             o.health_fraction = std::clamp(o.health / look.max_health, 0.0f, 1.0f);
             if (table && table->valid(o.type)) o.alt = damage_alt_index((*table)[o.type], o.health_fraction);
         }
-        o.weakness_marked = std::binary_search(marks.begin(), marks.end(), o.id);
+        o.weakness_marked = !marks.empty() && std::binary_search(marks.begin(), marks.end(), o.id);
         o.bribed = look.bribed;
         o.ability_bits[0] = look.ability_bits[0];
         o.ability_bits[1] = look.ability_bits[1];
         if (look.stealth_applied) o.flags = static_cast<uint8_t>(o.flags | kSnapStealthMeshes);
         else if (look.stealth_broken) o.stealth_time = kStealthBreakFade;
 
+        // Hardpoint destroyed flags and turret poses (disjoint [o.hardpoint_first, +o.hardpoint_count) per object).
+        if (o.hardpoint_count > 0 && battle.hardpoint_count(o.id) == o.hardpoint_count) {
+            bool local_turret = false;
+            for (uint32_t k = 0; k < o.hardpoint_count; ++k) {
+                snap.hardpoint_destroyed[o.hardpoint_first + k] = battle.hardpoint_destroyed(o.id, k) ? 1 : 0;
+                float pitch = 0.0f, yaw = 0.0f;
+                if (battle.turret_pose(o.id, k, pitch, yaw) && (pitch != 0.0f || yaw != 0.0f)) {
+                    const size_t ti = (static_cast<size_t>(o.hardpoint_first) + k) * 2;
+                    if (ti + 1 < turret_len) {
+                        turret_ptr[ti] = pitch;
+                        turret_ptr[ti + 1] = yaw;
+                        local_turret = true;
+                    }
+                }
+            }
+            if (local_turret) any_turret.store(1, std::memory_order_relaxed);
+        }
+
+        // Single movement_view lookup shared by turret pose (#728) and space engine glow.
+        const bool has_mv = battle.has_movement(o.id);
+        tactical::movement::UnitView mv{};
+        if (has_mv) mv = battle.movement_view(o.id);
+
+        if (!corpse) {
+            float r = 0.0f, p = 0.0f;
+            if (battle.unit_attitude(o.id, r, p)) {
+                o.roll = std::isfinite(r) ? r : 0.0f;
+                o.pitch = std::isfinite(p) ? p : 0.0f;
+            }
+            if (has_mv) {
+                o.turret_pitch = std::isfinite(mv.turret_elevation) ? mv.turret_elevation : 0.0f;
+                o.turret_yaw = std::isfinite(mv.turret_yaw) ? mv.turret_yaw : 0.0f;
+            }
+            const float h = battle.holster_draw(o.id);
+            o.holster = std::isfinite(h) ? h : -1.0f;
+            sim::MapPlacementPose mp;
+            if (battle.map_placement_pose(o.id, mp)) {
+                o.tilt_x = finite(mp.tilt_x) ? mp.tilt_x : 0.0f;
+                o.tilt_y = finite(mp.tilt_y) ? mp.tilt_y : 0.0f;
+            }
+        } else {
+            o.holster = -1.0f;
+        }
+
         if (!space) return;
         // #734 0x437b60 [H]: a combat unit in a nebula field other than itself.
-        if (look.combat_unit && !(o.flags & kSnapCorpse)) {
+        if (look.combat_unit && !corpse) {
             for (const tactical::abilities::SpaceField& f : fields) {
                 if ((f.kinds & tactical::abilities::kFieldNebula) == 0 || f.id == o.id) continue;
                 const float dx = o.position.x - f.x, dy = o.position.y - f.y;
@@ -876,19 +950,20 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
         }
         // BKX1_RENDER_RE §1.2: engine glow on SimpleSpace locomotors.
         const int32_t on = battle.engines_online(o.id);
-        if (on < 0 || !battle.has_movement(o.id)) return;
-        const tactical::movement::UnitView v = battle.movement_view(o.id);
-        if (v.locomotor == tactical::movement::LocomotorKind::Fighter) return;
+        if (on < 0 || !has_mv) return;
+        if (mv.locomotor == tactical::movement::LocomotorKind::Fighter) return;
         if (!engine_glow_locomotor(battle.locomotor_token(static_cast<uint32_t>(o.type)))) return;  // #76 t01
         o.engine_flags = static_cast<uint8_t>(kEngineGlowUnit | (on == 0 ? kEngineGlowOff : 0) |
                                               (look.ion_stunned ? kEngineGlowIonStun : 0));
         const uint32_t re = battle.engine_reenable_frame(o.id);
-        o.engine_timer_frames = on == 0 && re > battle.frame() ? re - battle.frame() : 0u;
-        o.engine_speed_ratio = v.max_speed > 0.0f ? v.speed / v.max_speed : 0.0f;
+        o.engine_timer_frames = on == 0 && re > battle_frame ? re - battle_frame : 0u;
+        o.engine_speed_ratio = mv.max_speed > 0.0f ? mv.speed / mv.max_speed : 0.0f;
     };
     pf(static_cast<uint32_t>(snap.objects.size()), 64, [&](uint32_t b, uint32_t e) {
         for (uint32_t i = b; i < e; ++i) per_object(snap.objects[i]);
     });
+    if (any_turret.load(std::memory_order_relaxed)) snap.hardpoint_turret.assign(turret_tmp.begin(), turret_tmp.end());
+    else snap.hardpoint_turret.clear();
     // R4: Particle_Effect of active unit abilities (resolved through the type table).
     if (table) {
         for (const SnapshotObject& o : snap.objects) {
@@ -901,53 +976,19 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
                 std::string asset(particle);
                 const objects::TypeIndex ti = table->find(asset);
                 if (ti != objects::kNone && table->valid(ti) && !(*table)[ti].model.empty()) asset = (*table)[ti].model;
-                fx.push_back({o.id, std::move(asset), static_cast<uint8_t>(kEffectAbilityBase + t), battle.frame()});
+                fx.push_back({o.id, std::move(asset), static_cast<uint8_t>(kEffectAbilityBase + t), battle_frame});
             }
         }
     }
     set_snapshot_effects(snap, fx);
     std::vector<SnapshotHardpointEvent> hp;
-    {
-        apply_hardpoint_source(
-            snap, [&battle](ObjectId id) { return battle.hardpoint_count(id); },
-            [&battle](ObjectId id, uint32_t k) { return battle.hardpoint_destroyed(id, k); });
-        for (const tactical::combat::HardpointEvent& e : battle.hardpoint_events()) hp.push_back({e.owner, e.index});
-        // #728: the turret pose of each hardpoint (same matching rule); the vector stays empty while none is turned.
-        snap.hardpoint_turret.clear();
-        for (const SnapshotObject& o : snap.objects) {
-            if (o.hardpoint_count == 0 || battle.hardpoint_count(o.id) != o.hardpoint_count) continue;
-            for (uint32_t k = 0; k < o.hardpoint_count; ++k) {
-                float pitch = 0.0f, yaw = 0.0f;
-                if (!battle.turret_pose(o.id, k, pitch, yaw) || (pitch == 0.0f && yaw == 0.0f)) continue;
-                if (snap.hardpoint_turret.empty()) snap.hardpoint_turret.assign(snap.hardpoint_destroyed.size() * 2, 0.0f);
-                const size_t i = (static_cast<size_t>(o.hardpoint_first) + k) * 2;
-                if (i + 1 < snap.hardpoint_turret.size()) {
-                    snap.hardpoint_turret[i] = pitch;
-                    snap.hardpoint_turret[i + 1] = yaw;
-                }
-            }
-        }
-        // Only objects whose hardpoint list matches the combat one (apply_hardpoint_source's rule).
-        std::erase_if(hp, [&](const SnapshotHardpointEvent& e) {
-            const SnapshotObject* o = snap.find(e.id);
-            return !o || battle.hardpoint_count(e.id) != o->hardpoint_count;
-        });
-    }
+    for (const tactical::combat::HardpointEvent& e : battle.hardpoint_events()) hp.push_back({e.owner, e.index});
+    // Only objects whose hardpoint list matches the combat one (apply_hardpoint_source's rule).
+    std::erase_if(hp, [&](const SnapshotHardpointEvent& e) {
+        const SnapshotObject* o = snap.find(e.id);
+        return !o || battle.hardpoint_count(e.id) != o->hardpoint_count;
+    });
     set_snapshot_hardpoint_events(snap, hp);
-    // fighter / flyer roll and pitch (bike lean) from the movement system.
-    apply_snapshot_attitude(snap, [&battle](ObjectId id, float& r, float& p) { return battle.unit_attitude(id, r, p); });
-    // #728: the TURRET's current elevation / yaw (S8 t24 turret motion) for the type's turret / barrel bones.
-    for (SnapshotObject& o : snap.objects) {
-        if ((o.flags & kSnapCorpse) != 0 || !battle.has_movement(o.id)) continue;
-        const tactical::movement::UnitView mv = battle.movement_view(o.id);
-        o.turret_pitch = std::isfinite(mv.turret_elevation) ? mv.turret_elevation : 0.0f;
-        o.turret_yaw = std::isfinite(mv.turret_yaw) ? mv.turret_yaw : 0.0f;
-    }
-    for (SnapshotObject& o : snap.objects) {  // #728 HOLSTER_WEAPON bone
-        const float h = (o.flags & kSnapCorpse) != 0 ? -1.0f : battle.holster_draw(o.id);
-        o.holster = std::isfinite(h) ? h : -1.0f;
-    }
-    apply_battle_placements(battle, snap);  // #335 map placement tilt
     apply_battle_beams(battle, snap, beam_styles);  // R5 ability beams
 }
 

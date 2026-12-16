@@ -63,7 +63,8 @@ SimAttachStats sync_sim_frame(ProxyAttachments& attach, const InterpolatedFrame&
     }
     auto type_system = [&](objects::TypeIndex t, const SnapshotTypeInfo& ti) -> SystemPtr {
         if (type_stamp[t] != stamp) {
-            type_fx[t] = attach.library().get(ti.model);
+            bool pending = false;
+            type_fx[t] = attach.library().get_async(ti.model, pending);
             type_stamp[t] = stamp;
         }
         return type_fx[t];
@@ -107,9 +108,10 @@ SimAttachStats sync_sim_frame(ProxyAttachments& attach, const InterpolatedFrame&
         if (it == frame.objects.end() || it->id != e.id) continue;
         Gate g;
         if (!gate(*it, g, false)) continue;
-        SystemPtr fx = attach.library().get(e.asset);
+        bool pending = false;
+        SystemPtr fx = attach.library().get_async(e.asset, pending);
         if (!fx) {
-            ++st.attached_missing;
+            if (!pending) ++st.attached_missing;
             continue;
         }
         Mat3x4 xf = object_transform(*it, g.ti ? g.ti->scale : 1.0f);
@@ -193,9 +195,10 @@ SimAttachStats sync_sim_frame(ProxyAttachments& attach, const InterpolatedFrame&
                 xf = object_transform(at, w.facing, 1.0f);
             }
         }
-        SystemPtr fx = attach.library().get(w.asset);
+        bool pending = false;
+        SystemPtr fx = attach.library().get_async(w.asset, pending);
         if (!fx) {
-            ++st.world_missing;
+            if (!pending) ++st.world_missing;
             continue;
         }
         attach.sync_effect(world_effect_key(w.key), std::move(fx), xf, fade, visible, w.intensity);

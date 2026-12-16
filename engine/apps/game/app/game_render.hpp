@@ -310,6 +310,7 @@ public:
     // `p` scaled by `scale` (GUI_Move_Acknowledge_Scale_Land / _Space). `normal`: a GUI_Move_Command_Ack_Effect object (the
     // kind a double-click kills). False when nothing was spawned (unknown type, no particle renderer).
     bool spawn_move_ack(std::string_view type, ui::Vec3 p, float scale, bool normal);
+    void preload_move_acks(std::span<const std::string> types);
     // The nearest live normal move ack to `p` (no radius) is removed silently (hidden, no linger). False when none.
     bool kill_nearest_move_ack(ui::Vec3 p);
 

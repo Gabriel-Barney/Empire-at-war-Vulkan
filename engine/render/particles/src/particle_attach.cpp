@@ -80,6 +80,7 @@ void ProxyAttachments::release_owner(Owner& o) {
             ++stats_.released;
         }
     o.systems.clear();
+    o.pending_proxies.clear();
 }
 
 void ProxyAttachments::sync(uint64_t key, const Instance& inst, bool water, int alt) {
@@ -90,31 +91,45 @@ void ProxyAttachments::sync(uint64_t key, const Instance& inst, bool water, int 
     o.seen = generation_;
     ++stats_.owners;
     if (!fresh && o.model_uid != inst.model->uid) release_owner(o);  // the owner's model changed
+    auto try_attach_proxy = [&](uint32_t p, bool& pending) {
+        const ProxyName pn = parse_proxy_name(m.proxies[p].name);
+        SystemPtr def = lib_->get_async(pn.base, pending);
+        if (pending || !def) return;
+        ProxySys s;
+        s.proxy = p;
+        s.bone = m.proxies[p].bone;
+        s.alt = pn.alt;
+        s.lod = pn.lod;
+        const Mat3x4 t = attachment_transform(m, inst.transform, inst.bone_world, static_cast<int32_t>(s.bone));
+        SpawnMeshPtr mesh;
+        Mat3x4 mw;
+        if (needs_mesh(*def)) {
+            uint32_t sub = 0;
+            mesh = parent_mesh(m, s.bone, &sub);
+            if (mesh) {
+                s.mesh_sub = sub;
+                mw = mesh_space(m, inst, sub);
+            }
+        }
+        s.h = world_->create(std::move(def), t, std::move(mesh), mw);
+        o.systems.push_back(s);
+    };
     if (fresh || o.model_uid != inst.model->uid) {
         o.model_uid = inst.model->uid;
+        o.pending_proxies.clear();
         for (uint32_t p = 0; p < m.proxies.size(); ++p) {
-            const ProxyName pn = parse_proxy_name(m.proxies[p].name);
-            SystemPtr def = lib_->get(pn.base);
-            if (!def) continue;
-            ProxySys s;
-            s.proxy = p;
-            s.bone = m.proxies[p].bone;
-            s.alt = pn.alt;
-            s.lod = pn.lod;
-            const Mat3x4 t = attachment_transform(m, inst.transform, inst.bone_world, static_cast<int32_t>(s.bone));
-            SpawnMeshPtr mesh;
-            Mat3x4 mw;
-            if (needs_mesh(*def)) {
-                uint32_t sub = 0;
-                mesh = parent_mesh(m, s.bone, &sub);
-                if (mesh) {
-                    s.mesh_sub = sub;
-                    mw = mesh_space(m, inst, sub);
-                }
-            }
-            s.h = world_->create(std::move(def), t, std::move(mesh), mw);
-            o.systems.push_back(s);
+            bool pending = false;
+            try_attach_proxy(p, pending);
+            if (pending) o.pending_proxies.push_back(p);
         }
+    } else if (!o.pending_proxies.empty()) {
+        size_t keep = 0;
+        for (const uint32_t p : o.pending_proxies) {
+            bool pending = false;
+            if (p < m.proxies.size()) try_attach_proxy(p, pending);
+            if (pending) o.pending_proxies[keep++] = p;
+        }
+        o.pending_proxies.resize(keep);
     }
     stats_.proxies += static_cast<uint32_t>(m.proxies.size());
     const size_t meshes = m.meshes.size();
