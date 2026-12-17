@@ -250,7 +250,14 @@ public:
     // Cached modifier value r of `list` for a unit (owner player set + own set), refreshed at the
     // start of each tick and on demand when stale.
     float modifier(ObjectId id, ModList list);
-    float mod_multiplier(ObjectId id, ModKind kind);
+    float mod_multiplier(ObjectId id, ModKind kind) const;
+    // Read-only diagnostics (the directed sweep, docs/MODS.md "Directed sweep"): the modifier r of `list` as Fire_At and
+    // Take_Damage read it (the cache, not refreshed: unlike modifier()), and Fire_At's fire-rate factor F. 0 / 1 for an
+    // unknown unit.
+    float modifier_cached(ObjectId id, ModList list) const;
+    float fire_rate_of(ObjectId id) const;
+    // Take_Damage's diminishing-firepower factor `secs` seconds after the victim's last hit (1 without the spline).
+    float diminishing_at(float secs) const;
     // s78h t03 (TACTICAL_COMBAT §4.4 "Who the squad leader is"): the value 0x398010 returns for a TEAM container, keyed
     // by the container id (`damage_team`: `team` on land, the squadron id in space). The container's own product when
     // that is != 1 (only when the container is a combat unit; the port's containers have no abilities, so 1.0), else

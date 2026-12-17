@@ -55,9 +55,10 @@ struct Args {
     bool scripts = false;  // --sweep-scripts (#1858): every scripted type of the battle kind, not the unit groups
 };
 
-// ---- synthetic data: a box space map, two sides and five ship types. Planted: SWP_Dud_Frigate's only weapon is out of
+// ---- synthetic data: a box space map, two sides and six ship types. Planted: SWP_Dud_Frigate's only weapon is out of
 // reach of any target (Fire_Range_Distance 1), so it never fires; SWP_Stalled_Frigate is too slow to leave its spot; the
-// unarmed, untargetable SWP_Spawner_Dummy is as slow, but SELF_DESTRUCT is its only ability, so its class skips moving ----
+// unarmed, untargetable SWP_Spawner_Dummy is as slow, but SELF_DESTRUCT is its only ability, so its class skips moving;
+// SWP_Misread_Corvette is a plain corvette whose Max_Speed the sweep reads at half (SweepLimits::misread_type) ----
 const char* kTypes = R"(<SWP>
  <Planet Name="SWP_Planet"><Behavior>PLANET</Behavior><Terrain>Temperate</Terrain></Planet>
  <Projectile Name="SWP_Laser_Proj"><Max_Speed>40</Max_Speed><Projectile_Damage>120</Projectile_Damage>
@@ -74,6 +75,7 @@ const char* kTypes = R"(<SWP>
   <HardPoints>HP_SWP_Laser_B</HardPoints><Custom_Soft_Footprint_Radius>30</Custom_Soft_Footprint_Radius></SpaceUnit>
  <SpaceUnit Name="SWP_Dud_Frigate"><Variant_Of_Existing_Type>SWP_Frigate</Variant_Of_Existing_Type>
   <HardPoints>HP_SWP_Dud</HardPoints></SpaceUnit>
+ <SpaceUnit Name="SWP_Misread_Corvette"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type></SpaceUnit>
  <SpaceUnit Name="SWP_Stalled_Frigate"><Variant_Of_Existing_Type>SWP_Frigate</Variant_Of_Existing_Type>
   <Max_Speed>0.001</Max_Speed></SpaceUnit>
  <SpaceUnit Name="SWP_Spawner_Dummy"><Behavior>DUMMY_STARSHIP</Behavior><Victory_Relevant>No</Victory_Relevant>
@@ -413,13 +415,28 @@ std::string json_strings(const std::vector<std::string>& v) {
 }
 
 // One type's entry of the alamo.sweep document, on one line.
+std::string json_number(double v) {
+    char buf[48];
+    std::snprintf(buf, sizeof buf, "%.3f", v);
+    return buf;
+}
+
+// A measured value: null when it was not measured.
+std::string measure_json(const sim::SweepMeasure& m) {
+    if (m.measured < 0.0) return "null";
+    return "{\"measured\": " + json_number(m.measured) + ", \"expected\": " + json_number(m.expected) +
+           (m.least < 0.0 ? std::string() : ", \"least\": " + json_number(m.least)) + "}";
+}
+
 std::string result_json(const sim::SweepResult& r) {
     std::string o = "{\"type\": " + json_string(r.type) + ", \"classes\": " + json_strings(r.classes) + ", \"skipped\": " +
                     json_strings(r.skipped) + ", \"fielded\": " + std::to_string(r.fielded) + ", \"moved\": " +
-                    (r.moved < 0 ? "null" : r.moved ? "true" : "false") + ", \"stuck\": " + (r.stuck ? "true" : "false") + ", \"weapons\": [";
+                    (r.moved < 0 ? "null" : r.moved ? "true" : "false") + ", \"stuck\": " + (r.stuck ? "true" : "false") + ", \"speed\": " +
+                    measure_json(r.speed) + ", \"weapons\": [";
     for (size_t i = 0; i < r.weapons.size(); ++i)
         o += (i ? ", " : "") + std::string("{\"type\": ") + json_string(r.weapons[i].type) + ", \"weapon\": " + json_string(r.weapons[i].weapon) +
-             ", \"shots\": " + std::to_string(r.weapons[i].shots) + "}";
+             ", \"shots\": " + std::to_string(r.weapons[i].shots) + ", \"shot_damage\": " + measure_json(r.weapons[i].damage) +
+             ", \"interval\": " + measure_json(r.weapons[i].interval) + ", \"range\": " + measure_json(r.weapons[i].range) + "}";
     o += "], \"abilities\": [";
     for (size_t i = 0; i < r.abilities.size(); ++i)
         o += (i ? ", " : "") + std::string("{\"ability\": ") + json_string(r.abilities[i].ability) + ", \"used\": " +
@@ -520,6 +537,10 @@ int run(const Args& a) {
     uint32_t in_battle = 0;  // groups fielded in the current battle
     sim::SweepLimits lim;
     lim.group = a.group;
+    if (d.synthetic) {  // the planted misread (SweepLimits::misread_type): the sweep reads its Max_Speed at half
+        lim.misread_type = "SWP_Misread_Corvette";
+        lim.misread_speed_scale = 0.5f;
+    }
     std::vector<std::string> entries;
     size_t failed = 0;
     for (const auto& [type, company] : types) {

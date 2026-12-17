@@ -20,6 +20,17 @@ struct SweepLimits {
     uint32_t attack_frames = 900;   // the attack window (left early once every weapon fired, damage was dealt and every
                                     // ability was used, or after 300 frames once only abilities are missing)
     uint32_t kill_frames = 60;      // after the kill, for the deaths to be processed
+    // Test only (the synthetic sweep's planted misread): the step reads this type's Max_Speed times `misread_speed_scale`,
+    // as a port that misread the tag would, so its measured speed disagrees with the data. Empty: none.
+    std::string misread_type;
+    float misread_speed_scale = 1.0f;
+};
+
+// A measured value and what the data predicts for it through the port's formula code (docs/MODS.md "Directed sweep",
+// its measured values table). measured < 0: not measured. expected is the most the data allows; least, where the data allows a
+// range, the least the measurement should reach (< 0: none).
+struct SweepMeasure {
+    double measured = -1.0, expected = -1.0, least = -1.0;
 };
 
 // What one group did. Weapons and abilities are named as alamo.run_coverage names them: the shooter's type, then the
@@ -27,6 +38,9 @@ struct SweepLimits {
 struct SweepWeapon {
     std::string type, weapon;
     uint64_t shots = 0;
+    SweepMeasure damage;    // the hit that came closest to (or went furthest over) the most the formulas give it
+    SweepMeasure interval;  // frames: the gap between two shots of one hardpoint that fell furthest under the formula's least
+    SweepMeasure range;     // the shot fired furthest beyond (or closest to) the range test's limit: distance, limit
 };
 struct SweepAbility {
     std::string ability;
@@ -35,13 +49,16 @@ struct SweepAbility {
 struct SweepResult {
     std::string type;
     // What the group's member types are meant to do, from their data (docs/MODS.md "Directed sweep"), in this order:
-    // "self_destruct" (no weapon, and SELF_DESTRUCT its only ability: dummies and spawners), "immobile" (a locomotor and no speed), "unarmed" (no
-    // weapon), "untargetable" (Is_Valid_Target No, or immune to damage). None: an ordinary unit.
+    // "self_destruct" (no weapon, and SELF_DESTRUCT its only ability: dummies and spawners), "immobile" (a locomotor and
+    // no speed), "unarmed" (no weapon), "untargetable" (Is_Valid_Target No, or immune to damage). None: an ordinary unit.
     std::vector<std::string> classes;
     std::vector<std::string> skipped;  // the invariants the classes do not apply, in invariant order
     uint32_t fielded = 0;    // battle units the group's spawn created (company and squadron members)
     int8_t moved = -1;       // -1: no member can move; 0: a mover did not move; 1: every mover moved
     bool stuck = false;      // a mover stopped short of its goal and made no progress for SweepLimits::stall_frames
+    // world units per frame: the movers' centre's best 15-frame average on the move, against the fastest mover's top
+    // speed from its data
+    SweepMeasure speed;
     std::vector<SweepWeapon> weapons;  // every weapon the members have, in member type then weapon order
     std::vector<SweepAbility> abilities;
     double damage = 0;       // damage the group's shots dealt to enemies (after multipliers)
@@ -50,8 +67,9 @@ struct SweepResult {
     uint64_t lua_errors = 0; // object script errors raised while the group was fielded
     std::vector<std::string> lua_texts;  // the first 3 of their distinct texts (object ids stripped), in text order
     std::string error;       // an exception thrown by the step (the battle may be unusable afterwards)
-    std::vector<std::string> failed;  // the invariants that failed: created, moved, stuck, fired:<type>/<weapon>,
-                                      // damage, destroyed, finite, lua, ability:<name>, exception (never a skipped one)
+    std::vector<std::string> failed;  // the invariants that failed: created, moved, stuck, speed, fired:<type>/<weapon>,
+                                      // shot_damage: / fire_rate: / range:<type>/<weapon>, damage, destroyed, finite, lua,
+                                      // ability:<name>, exception (never a skipped one)
 };
 
 // Readies the running battle for a sweep: holds it open (a victory hold: losing every unit does not end it) and removes

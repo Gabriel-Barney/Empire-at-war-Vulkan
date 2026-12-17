@@ -40,6 +40,8 @@ SWEEP_SCHEMA = "alamo.sweep"
 # brings the process down or cannot be fielded weighs most; one that never fired a weapon or dealt damage next.
 INVARIANTS = (("crash", "process ended", 5), ("exception", "exception", 5), ("created", "not created", 5),
               ("finite", "non-finite position", 5), ("fired", "weapon never fired", 4), ("damage", "no damage dealt", 4),
+              ("shot_damage", "shot damage off its data", 4), ("fire_rate", "fires faster than its data", 4),
+              ("range", "fires beyond its range", 4), ("speed", "speed off its data", 3),
               ("destroyed", "survived the kill", 4), ("moved", "did not move", 3), ("stuck", "stuck", 3),
               ("lua", "Lua errors", 3), ("ability", "ability not used", 3))
 WEIGHT = {k: w for k, _, w in INVARIANTS}
@@ -57,6 +59,21 @@ SCRIPT_WEIGHT = dict({name: w for _, name, w in SCRIPT_STAGES}, thread=3, messag
 def invariant(failed: str) -> str:
     """"fired:TYPE/WEAPON" -> "fired"."""
     return failed.split(":", 1)[0]
+
+
+MEASURES = {"speed": None, "shot_damage": "shot_damage", "fire_rate": "interval", "range": "range"}
+
+
+def measured_text(t: dict, failed: str) -> str:
+    """#1866: a failed measured invariant with its values, "speed (measured 6, data 3)"; else `failed`."""
+    k = invariant(failed)
+    if k not in MEASURES:
+        return failed
+    m = t.get("speed")
+    if MEASURES[k]:
+        name = failed.split(":", 1)[1] if ":" in failed else ""
+        m = next((w.get(MEASURES[k]) for w in t.get("weapons", []) if f'{w["type"]}/{w["weapon"]}' == name), None)
+    return f'{failed} (measured {m["measured"]:g}, data {m["expected"]:g})' if m else failed
 
 
 def load_documents(paths: list[str]) -> list[dict]:
@@ -170,7 +187,7 @@ def sweep_family(report: dict, sweeps: Sweeps) -> dict:
             if not names:
                 continue
             file, line = where.get(t["type"].upper(), ("", 0))
-            text = "; ".join(failed) + (f' ({t["error"]})' if t.get("error") else "") \
+            text = "; ".join(measured_text(t, f) for f in failed) + (f' ({t["error"]})' if t.get("error") else "") \
                 + (f' Lua: {" | ".join(t["lua_texts"])}' if t.get("lua_texts") else "")
             findings.append({"weight": max(WEIGHT.get(k, 1) for k in names), "kind": names[0], "file": file, "line": line,
                              "name": t["type"], "sweep": doc.get("kind", ""), "failed": failed, "text": f'{t["type"]} ({doc.get("kind")}): {text}'})
@@ -325,8 +342,11 @@ def selftest(exe: str | None, out: str | None) -> int:
         assert rc == 0 and os.path.isfile(path), rc
         got = sweep_family({}, Sweeps.from_paths([path]))
         assert [(x["name"], x["kind"]) for x in got["findings"]] == [
-            ("SWP_Corvette", "crash"), ("SWP_Dud_Frigate", "fired"), ("SWP_Stalled_Frigate", "moved")], got
-        assert got["figures"]["types"] == 5, got
+            ("SWP_Corvette", "crash"), ("SWP_Dud_Frigate", "fired"), ("SWP_Misread_Corvette", "speed"),
+            ("SWP_Stalled_Frigate", "moved")], got
+        misread = next(x for x in got["findings"] if x["name"] == "SWP_Misread_Corvette")
+        assert "speed (measured " in misread["text"] and ", data 3)" in misread["text"], misread
+        assert got["figures"]["types"] == 6, got
         # #1865: the killed first run wrote no run coverage; its resume wrote what it ran (SWP_Dud_Frigate, after the crash)
         assert not os.path.exists(coverage_path(path, 0)), path
         resumed = load_coverage(coverage_path(path, 1))

@@ -777,9 +777,19 @@ float CombatSystem::modifier(ObjectId id, ModList list) {
     return mod_r(*u, list);
 }
 
-float CombatSystem::mod_multiplier(ObjectId id, ModKind kind) {
+float CombatSystem::mod_multiplier(ObjectId id, ModKind kind) const {
     const Unit* u = unit(id);
     return u ? mult(*u, kind) : 1.0f;
+}
+
+float CombatSystem::modifier_cached(ObjectId id, ModList list) const {
+    const Unit* u = unit(id);
+    return u ? mod_r(*u, list) : 0.0f;
+}
+
+float CombatSystem::fire_rate_of(ObjectId id) const {
+    const Unit* u = unit(id);
+    return u ? fire_rate(*u) : 1.0f;
 }
 
 }  // namespace alamo::tactical::combat
