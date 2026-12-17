@@ -178,8 +178,9 @@ def selftest(exe: str | None, out: str | None) -> int:
         rc = sweep(exe, "synthetic", path, ["--workers", "4"], exit_at="SWP_Corvette", log=lambda s: None)
         assert rc == 0 and os.path.isfile(path), rc
         got = sweep_family({}, Sweeps.from_paths([out]))
-        assert [(x["name"], x["kind"]) for x in got["findings"]] == [("SWP_Corvette", "crash"), ("SWP_Dud_Frigate", "fired")], got
-        assert got["figures"]["types"] == 3, got
+        assert [(x["name"], x["kind"]) for x in got["findings"]] == [
+            ("SWP_Corvette", "crash"), ("SWP_Dud_Frigate", "fired"), ("SWP_Stalled_Frigate", "moved")], got
+        assert got["figures"]["types"] == 5, got
     print("sweep selftest: OK")
     return 0
 

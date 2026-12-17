@@ -48,8 +48,9 @@ struct Args {
     bool resume = false, quiet = false;
 };
 
-// ---- synthetic data: a box space map, two sides and three ship types; SWP_Dud_Frigate's only weapon is out of reach of
-// any target (Fire_Range_Distance 1), so it never fires ----
+// ---- synthetic data: a box space map, two sides and five ship types. Planted: SWP_Dud_Frigate's only weapon is out of
+// reach of any target (Fire_Range_Distance 1), so it never fires; SWP_Stalled_Frigate is too slow to leave its spot; the
+// unarmed, untargetable SWP_Spawner_Dummy is as slow, but SELF_DESTRUCT is its only ability, so its class skips moving ----
 const char* kTypes = R"(<SWP>
  <Planet Name="SWP_Planet"><Behavior>PLANET</Behavior><Terrain>Temperate</Terrain></Planet>
  <Projectile Name="SWP_Laser_Proj"><Max_Speed>40</Max_Speed><Projectile_Damage>120</Projectile_Damage>
@@ -66,6 +67,16 @@ const char* kTypes = R"(<SWP>
   <HardPoints>HP_SWP_Laser_B</HardPoints><Custom_Soft_Footprint_Radius>30</Custom_Soft_Footprint_Radius></SpaceUnit>
  <SpaceUnit Name="SWP_Dud_Frigate"><Variant_Of_Existing_Type>SWP_Frigate</Variant_Of_Existing_Type>
   <HardPoints>HP_SWP_Dud</HardPoints></SpaceUnit>
+ <SpaceUnit Name="SWP_Stalled_Frigate"><Variant_Of_Existing_Type>SWP_Frigate</Variant_Of_Existing_Type>
+  <Max_Speed>0.001</Max_Speed></SpaceUnit>
+ <SpaceUnit Name="SWP_Spawner_Dummy"><Behavior>DUMMY_STARSHIP</Behavior><Victory_Relevant>No</Victory_Relevant>
+  <Tactical_Health>100</Tactical_Health><Max_Speed>0.001</Max_Speed><Max_Rate_Of_Turn>2.0</Max_Rate_Of_Turn>
+  <CategoryMask>Corvette</CategoryMask><Armor_Type>Armor_Ship</Armor_Type><Is_Valid_Target>No</Is_Valid_Target>
+  <Behavior>SELECTABLE</Behavior><SpaceBehavior>STARSHIP_LOCOMOTOR</SpaceBehavior>
+  <Custom_Soft_Footprint_Radius>30</Custom_Soft_Footprint_Radius>
+  <Unit_Abilities_Data SubObjectList="Yes"><Unit_Ability><Type>SELF_DESTRUCT</Type><Expiration_Seconds>600</Expiration_Seconds>
+   <Recharge_Seconds>600</Recharge_Seconds></Unit_Ability></Unit_Abilities_Data>
+ </SpaceUnit>
 </SWP>
 )";
 const char* kHardpoints = R"(<HardPoints>
@@ -324,9 +335,16 @@ std::string json_string(std::string_view s) {
     return o + "\"";
 }
 
+std::string json_strings(const std::vector<std::string>& v) {
+    std::string o = "[";
+    for (size_t i = 0; i < v.size(); ++i) o += (i ? ", " : "") + json_string(v[i]);
+    return o + "]";
+}
+
 // One type's entry of the alamo.sweep document, on one line.
 std::string result_json(const sim::SweepResult& r) {
-    std::string o = "{\"type\": " + json_string(r.type) + ", \"fielded\": " + std::to_string(r.fielded) + ", \"moved\": " +
+    std::string o = "{\"type\": " + json_string(r.type) + ", \"classes\": " + json_strings(r.classes) + ", \"skipped\": " +
+                    json_strings(r.skipped) + ", \"fielded\": " + std::to_string(r.fielded) + ", \"moved\": " +
                     (r.moved < 0 ? "null" : r.moved ? "true" : "false") + ", \"stuck\": " + (r.stuck ? "true" : "false") + ", \"weapons\": [";
     for (size_t i = 0; i < r.weapons.size(); ++i)
         o += (i ? ", " : "") + std::string("{\"type\": ") + json_string(r.weapons[i].type) + ", \"weapon\": " + json_string(r.weapons[i].weapon) +
@@ -338,11 +356,9 @@ std::string result_json(const sim::SweepResult& r) {
     char dmg[48];
     std::snprintf(dmg, sizeof dmg, "%.1f", r.damage);
     o += std::string("], \"damage\": ") + dmg + ", \"survivors\": " + std::to_string(r.survivors) + ", \"non_finite\": " +
-         (r.non_finite ? "true" : "false") + ", \"lua_errors\": " + std::to_string(r.lua_errors) + ", \"lua_texts\": [";
-    for (size_t i = 0; i < r.lua_texts.size(); ++i) o += (i ? ", " : "") + json_string(r.lua_texts[i]);
-    o += "], \"error\": " + json_string(r.error) + ", \"failed\": [";
-    for (size_t i = 0; i < r.failed.size(); ++i) o += (i ? ", " : "") + json_string(r.failed[i]);
-    return o + "]}";
+         (r.non_finite ? "true" : "false") + ", \"lua_errors\": " + std::to_string(r.lua_errors) + ", \"lua_texts\": " +
+         json_strings(r.lua_texts);
+    return o + ", \"error\": " + json_string(r.error) + ", \"failed\": " + json_strings(r.failed) + "}";
 }
 
 std::string crash_json(const std::string& type) {
