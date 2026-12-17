@@ -96,7 +96,7 @@ Even after the seams added in `#810`–`#823` and `#882`, `TacticalBattle` remai
 
 **Caveats / constraints:**
 - Most of `TacticalBattle` is hashed, saved simulation state (`tests/simulation_paths.txt`), so any refactor must preserve CRC logs (`Behaviour: none`, checked by `#795`).
-- **Not covered by the current exception.** `docs/DECISIONS.md` "Testable seams in apps/sim: exception to the current focus" names its tickets (`#810`–`#823`, `#825`–`#827`). Extracting garrison, fog, `bt_*` or `l1_*`, or retiring `TacticalBattleTestAccess`, is tier-3 work outside that list and needs a new decision under "Current focus: parity tiers 1 and 2 only".
+- **Not covered by the current exception.** `docs/DECISIONS.md` "Testable seams in apps/sim" names its tickets (`#810`–`#823`, `#825`–`#827`). Extracting garrison, fog, `bt_*` or `l1_*`, or retiring `TacticalBattleTestAccess`, is tier-3 work outside that list and needs a new decision under "Current focus lifted".
 - `docs/DECISIONS.md` "Big-file splits are by position, with named-namespace helpers" and "Build speed" rule out cosmetic file re-splitting or include-diet work done solely for compile speed.
 
 ---
