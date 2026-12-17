@@ -887,6 +887,8 @@ any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod argument
 | `finite` | a member's position was not finite after a tick |
 | `lua` | an object script raised a Lua error while the group was fielded |
 | `ability:<name>` | an ability was neither accepted as a command nor raised a use event (one with `Active_By_Default` counts as used: the battle switches it on at spawn) |
+| `ability_effect:<name>/<stat>` | an ability that went on changed a member's multiplier of that kind by other than its bonus (below) |
+| `ability_duration:<name>` / `ability_recharge:<name>` | an ability lasted, or recharged, more than a frame off its data (below) |
 | `exception` | the step threw; the next group starts a new battle |
 | `crash` | the process ended while the group was fielded (below) |
 
@@ -919,9 +921,27 @@ group with `LUCKY_SHOT` lands hits at that ability's `CAUSE_DAMAGE` multiplier, 
 it has no `range` or `interval`; a hard point a type lists more than once has no `interval`. On Forces of Corruption
 (2026-12-17, `_MP_SPACE_KUAT` and `_MP_LAND_UTAPAU`, 330 types) no measured value fails.
 
+**Ability measurements** (#1867). After every tick the sweep reads each member's abilities by state (on, the countdown;
+the battle consumes the ability events inside its tick) and holds what they did against the ability's record (the port's
+reading of `Unit_Abilities_Data`) through the port's ability code:
+
+| Measure | Measured | Expected | Fails when |
+|---|---|---|---|
+| `stats` (`change` per `Mod_Multiplier` kind) | when the ability goes on, the member's `Mod_Multiplier` of each kind its record gives a bonus (`SPEED`, `CAUSE_DAMAGE`, `TAKE_DAMAGE`, `FIRE_RATE`, ...), after over before | the record's bonus | more than 0.1 % off |
+| `duration` | frames from going on to going off when its countdown ran to the end | `Countdown::start_active` of `Expiration_Seconds` (frames = int(FPS x seconds)) | more than one frame off |
+| `recharge` | frames from running out to its countdown back at 0 | `Countdown::start_recharge` of `Recharge_Seconds` x (1 + list 9 of its own modifier set) | more than one frame off |
+
+A stat is measured only when no other ability of the member switched that tick, and only for the type's first two
+`Unit_Abilities_Data` entries: the game reads `Mod_Multiplier` from those alone (`AbilitySystem::sync_combat`), so a bonus
+on a later entry has no effect by design, and `LUCKY_SHOT`'s bonus applies to one hit, not the multiplier. An ability
+switched off early (stealth broken, the kill step) has no duration or recharge, and one whose type has no
+`ABILITY_COUNTDOWN` behaviour never runs out. The attack window waits for an ability that runs out or recharges inside
+its 900 frames. Modifier-list bonuses (from specials and upgrades) are not unit ability bonuses and are not measured
+here. On Forces of Corruption (2026-12-17, the same maps) no ability measurement fails.
+
 `--sweep-out FILE` writes the `alamo.sweep` document: `schema`, `version`, `run`, `kind`, `map`, `types`
 [{`type`, `classes`, `skipped` (the invariants its classes skip, in table order), `fielded`, `moved` (`null`: nothing can move), `stuck`, `speed`, `weapons` [{`type`, `weapon`, `shots`, `shot_damage`, `interval`, `range`}],
-`abilities` [{`ability`, `used`}], `damage`, `survivors`, `non_finite`, `lua_errors`, `lua_texts` (the first three distinct error texts, object ids stripped), `error`, `failed`}], in type
+`abilities` [{`ability`, `used`, `duration`, `recharge`, `stats` [{`stat`, `change`}]}], `damage`, `survivors`, `non_finite`, `lua_errors`, `lua_texts` (the first three distinct error texts, object ids stripped), `error`, `failed`}], in type
 order. A measured value is `null` when it was not measured, else {`measured`, `expected`} and, for `shot_damage`,
 `least` when the data gives one. It holds no timing or worker count, and the sweep is the only thing in its battle, so every worker count writes
 the same bytes. `FILE.progress` records each group before it is fielded and its result after; `--sweep-resume` keeps
@@ -932,10 +952,12 @@ setup) takes the setup's stack as `alamo_mod_check --resolve` resolves it, its m
 `land_map` when the stack mounts it, else the first skirmish map of the kind as the corpus runner picks one: the Official
 tab first, the mod's own maps first) and, without `--out`, writes `space.sweep.json` / `land.sweep.json`
 (`space.scripts.sweep.json` with `--scripts`) to the setup's newest corpus folder (`<corpus root>/<date>/<setup>/`,
-today's when there is none), where `run_audit.py --setup` reads it. `--sweep synthetic` sweeps six ships on a box map:
+today's when there is none), where `run_audit.py --setup` reads it. `--sweep synthetic` sweeps eight ships on a box map:
 `SWP_Dud_Frigate` has a weapon that can never reach a target, `SWP_Stalled_Frigate` is too slow to leave its spot,
 `SWP_Spawner_Dummy`, as slow, is a `self_destruct` dummy and the sweep reads `SWP_Misread_Corvette`'s `Max_Speed` at half
-(a test-only misread, as a port that misread the tag would), so it fails `speed` (ctest `alamo_headless_sweep`, which also crashes a sweep on
+(a test-only misread, as a port that misread the tag would), so it fails `speed`; `SWP_Turbo_Corvette`'s `TURBO` (x1.5
+`SPEED` for 2 s, 3 s recharge) passes its ability measurements and `SWP_Misread_Turbo_Corvette`, whose `TURBO` the
+sweep reads with half its bonus and duration, fails `ability_effect` and `ability_duration` (ctest `alamo_headless_sweep`, which also crashes a sweep on
 purpose with `--sweep-exit-at NAME` and resumes it). The sweep findings are leads like the other families: a weapon an ability
 switches on, or one that only fires at a target class the mirror group is not, fails `fired` without a fault.
 

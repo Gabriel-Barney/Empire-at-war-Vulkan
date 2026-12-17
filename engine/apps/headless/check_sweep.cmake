@@ -3,7 +3,9 @@
 # 2. The document lists every synthetic type; the planted SWP_Dud_Frigate fails "fired" for its only weapon and "damage",
 #    SWP_Stalled_Frigate (too slow) fails "moved" and "stuck", the as slow SWP_Spawner_Dummy is classed "self_destruct",
 #    "unarmed", "untargetable" and skips those checks, SWP_Misread_Corvette (its Max_Speed read at half, #1866) fails
-#    "speed"; the other types fail nothing, so every measured value of theirs is within its data.
+#    "speed", SWP_Misread_Turbo_Corvette (its TURBO's bonus and duration read at half, #1867) fails "ability_effect" and
+#    "ability_duration"; the other types fail nothing, so every measured value of theirs (SWP_Turbo_Corvette's TURBO
+#    included) is within its data.
 # 3. A run that ends while SWP_Corvette is fielded (--sweep-exit-at, as a crash) and its --sweep-resume give a document
 #    with SWP_Corvette failed "crash" and the types after it swept.
 # 4. #1858: the scripted-object sweep (--sweep-scripts) at 0 and 4 workers writes the same document; the planted
@@ -58,7 +60,9 @@ function(list_of doc type key out)
 endfunction()
 
 set(_expected "SWP_Frigate=" "SWP_Corvette=" "SWP_Dud_Frigate=fired:SWP_Dud_Frigate/HP_SWP_Dud,damage"
-              "SWP_Misread_Corvette=speed" "SWP_Stalled_Frigate=moved,stuck" "SWP_Spawner_Dummy=")
+              "SWP_Misread_Corvette=speed" "SWP_Turbo_Corvette="
+              "SWP_Misread_Turbo_Corvette=ability_effect:TURBO/SPEED,ability_duration:TURBO"
+              "SWP_Stalled_Frigate=moved,stuck" "SWP_Spawner_Dummy=")
 foreach(_pair ${_expected})
   string(FIND "${_pair}" "=" _eq)
   string(SUBSTRING "${_pair}" 0 ${_eq} _type)

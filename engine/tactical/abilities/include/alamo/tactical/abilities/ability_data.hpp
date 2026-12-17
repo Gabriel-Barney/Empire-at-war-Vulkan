@@ -378,6 +378,8 @@ inline constexpr uint32_t kSaberThrowDelay = 7;
 
 // "WEAPON_DELAY_MULTIPLIER" / "Weapon_Delay" -> 1..12, 0 unknown (case-insensitive, suffix optional).
 uint8_t mod_kind_from_name(std::string_view name);
+// 1..12 -> "WEAPON_DELAY" .. "TARGET_TAKE_DAMAGE" (no suffix), "" otherwise.
+const char* mod_kind_name(uint8_t kind);
 // "ALLOW_TARGET_DIMINISHING_FIREPOWER" -> 3 (1 WEAPONS_ENABLED[_FLAG], 2 CAN_BE_SQUASHED [M]), 0 unknown.
 uint8_t mod_flag_from_name(std::string_view name);
 // "Transport | Corvette" via the resolver; "All" = every bit.
