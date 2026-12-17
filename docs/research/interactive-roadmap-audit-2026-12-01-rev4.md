@@ -2,7 +2,7 @@
 
 **Audited:** 2026-12-01 against `Gabriel-Barney/Empire-at-war-Vulkan` (`origin/main` at `d7582f05`, live GitHub snapshot of 516 issues: 109 open, 407 closed / 36 closed `not_planned`).  
 **Scope:** [flow.json](../roadmap/flow.json), [index.html](../roadmap/index.html), [roadmap_flow.py](../../tools/roadmap_flow.py), [DECISIONS.md](../DECISIONS.md), all 516 GitHub issues, live [check_tag_ledger.py](../../tools/lint/check_tag_ledger.py) gaps, [corpus.json](../../tools/modcorpus/corpus.json), and recent `git log` commits.  
-**Self-contained:** Supersedes rev1, [rev2](interactive-roadmap-audit-2026-12-01-rev2.md) and [rev3](interactive-roadmap-audit-2026-12-01-rev3.md).
+**Self-contained:** Supersedes rev1, rev2 and rev3, which were working drafts and are not kept.
 **Verification:** rev3 reported every number and finding as verified. An independent second pass on 2026-12-01 confirmed the scorecard counts, Findings 1 to 5, the `#711`/`#716`/`#879` items, and the `index.html` and `flow.json` line citations. It did **not** repeat four things, which rest on rev3's check alone: the "22 of 25" count in Finding 11, the per-issue table in Finding 6, the path list in Finding 12, and the claim that `#717`/`#718` document an `App` test boundary.
 
 ## What changed from revision 3

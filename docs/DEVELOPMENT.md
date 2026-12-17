@@ -205,7 +205,7 @@ The roadmap page is https://gabriel-barney.github.io/Empire-at-war-Vulkan/docs/r
 - **A downloaded copy:** `index.html` opened from disk works too, since it reads everything from the GitHub API.
 - **Without network:** to view the page locally, serve the folder with `python -m http.server` and add `?issues=<file>` to read a saved copy of the issue list (the page source says how to make one). Unsigned GitHub reads are limited to 60 an hour per address, and reading every issue takes one request per 100 issues and pull requests. So the page reuses its last read for five minutes, then reads only the issues changed since (usually one request), and reads everything again once a day. When GitHub refuses a read, the page shows its last copy under a red notice that says when it was read.
 
-The old roadmap store (`Empire-Vulkan-Brenach`) is no longer updated. Its open items became issues #44–#163 (`tools\roadmap_import.py`).
+The old roadmap store (`Empire-Vulkan-Brenach`) is no longer updated. Its open items became issues #44–#163 (imported in #32).
 
 ## Game data
 

@@ -2,8 +2,8 @@
 (Q2TRACE 1 reader, metrics, production queue, Lua probe output) and the port's outputs (ALAMO_CRC 1 log, --ai-log).
 
 Until ref3 they lived in the Q2 probe kit (tools/probe_mod/q2_traces/analysis/q2_parity.py and q2trace.py) and
-parity_harness.py reached into the kit for them. Now this module is the seam: parity_harness.py, story_battle.py,
-tools/analysis/a2g_port_vs_retail.py and the kit (q2_parity.py's comparison, q2trace.py) import it. Standard library only.
+parity_harness.py reached into the kit for them. Now this module is the seam: parity_harness.py, story_battle.py
+and the kit (q2_parity.py's comparison, q2trace.py) import it. Standard library only.
 
 Metric dicts: empty_metrics() names every key; trace_metrics / queue_metrics / lua_metrics fill the retail side,
 port_metrics the port side, both keyed by tick = mode frame (q2_parity.py's docstring has the field list).
