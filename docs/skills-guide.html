@@ -1,0 +1,781 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project skills · Empire at War Vulkan</title>
+<style>
+:root {
+  color-scheme:dark;
+  --bg:#080e18; --surface:#101927; --line:#263347; --ink:#f2f6fc; --soft:#aab9cc;
+  --aqua:#65e5ec; --mono:Consolas,"Courier New",monospace;
+}
+* {box-sizing:border-box}
+body {margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Segoe UI",system-ui,sans-serif}
+button,input,textarea,select {font:inherit;color:inherit}
+button,select,summary {cursor:pointer}
+button,a,summary {transition:background-color .15s,color .15s,border-color .15s}
+button,a {display:inline-flex;align-items:center;justify-content:center;gap:8px}
+button {border:1px solid transparent;background:none;padding:0;border-radius:8px;font-weight:550}
+button:hover,summary:hover {color:white;background:#ffffff0a}
+a {color:var(--aqua);text-decoration:none}
+a:hover {text-decoration:underline}
+:focus-visible {outline:2px solid white;outline-offset:3px}
+h1,h2,h3,p {margin:0}
+h1,h2,h3 {line-height:1.15;font-weight:620}
+svg {width:18px;height:18px;flex:none;vertical-align:middle}
+.wrap {width:min(1410px,92%);margin:auto}
+.bar,.brand,.tools,.switch,.row,.progress,.search,footer,.related {display:flex;align-items:center}
+.bar,footer,.row {justify-content:space-between;gap:12px}
+header {border-bottom:1px solid var(--line);background:#0a101bec}
+.bar {height:68px}
+.brand {gap:12px;font-size:17px;font-weight:630;letter-spacing:-.4px}
+.brand svg {height:36px;width:36px;color:var(--aqua)}
+.brand span {font:600 11px var(--mono);color:var(--aqua);letter-spacing:2px;border-left:1px solid #3c475a;padding:3px 0 3px 14px}
+.tools {gap:12px}
+.outline,.switch,.search,select {border:1px solid #2c3a4f;border-radius:9px;background:#101926}
+.switch {padding:3px;gap:2px;background:#0b1320}
+.switch button {height:32px;padding:0 14px;color:var(--soft);font-size:13px;border-radius:6px}
+.switch [aria-pressed=true] {background:#253347;color:white;box-shadow:0 1px 4px #0003}
+.outline {min-height:40px;padding:0 14px}
+.outline:hover,select:hover {background:#1a283a;border-color:#455872}
+.icon {width:36px;height:36px;color:var(--soft)}
+#help svg {width:21px;height:21px}
+.hero {position:relative;isolation:isolate;overflow:hidden;background:radial-gradient(ellipse at 72% 115%,#173a5a,transparent 62%),#0a1322;border-bottom:1px solid var(--line)}
+#sky {position:absolute;inset:0 0 0 auto;height:100%;width:max(100%,1050px);z-index:-2}
+.hero::after {content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#0a1221 0%,#0a1221ab 30%,transparent 68%)}
+.hero .wrap {padding:29px 0 30px}
+h1 {font-size:clamp(38px,3.7vw,54px);letter-spacing:-.045em}
+.hero p {margin:7px 0 20px;color:#c1cfe0;font-size:15px}
+.progress {gap:14px;color:#bdcbda;font-size:13px}
+.progress b {color:var(--ink);font-size:14px}
+#meter {display:flex;gap:3px;width:218px}
+#meter i {height:7px;flex:1;background:#334359;border-radius:1px}
+#meter .filled {background:var(--aqua)}
+main {padding:24px 0}
+.workspace {display:grid;grid-template-columns:minmax(0,1fr) clamp(336px,28vw,394px);gap:22px;align-items:start}
+.toolbar {margin-bottom:16px;gap:10px}
+.search {flex:1;min-width:0;gap:10px;padding:0 13px;height:42px;color:var(--soft)}
+.search:focus-within {border-color:var(--aqua)}
+input {width:100%;min-width:0;border:0;background:none;color:white}
+input:focus-visible {outline:0}
+input::placeholder,textarea::placeholder {color:#899ab1}
+kbd {font:13px var(--mono);border:1px solid #344258;padding:1px 6px;border-radius:4px}
+select {height:42px;padding:0 10px;font-size:13px}
+#view button {height:34px;padding:0 12px}
+#view button[aria-pressed=true] {color:var(--aqua);background:#17323f}
+.panel,dialog {border:1px solid var(--line);background:var(--surface);border-radius:16px;overflow:hidden}
+#board {background-color:#0d1624;background-image:radial-gradient(#36486763 .8px,transparent .9px);background-size:18px 18px}
+.lane {--tone:var(--aqua);display:grid;grid-template-columns:14% 1fr;align-items:center;min-height:109px;padding:12px 12px 12px 24px}
+.lane+.lane {border-top:1px solid #233045}
+.lane h3 {font-size:16px;letter-spacing:-.25px;color:var(--tone)}
+.eyebrow,.lane small {font:600 11px/1.4 var(--mono);letter-spacing:1.5px;text-transform:uppercase;color:var(--tone,var(--soft))}
+.lane small {display:block;opacity:.8;margin-bottom:5px}
+.track {display:grid;grid-auto-flow:column;grid-auto-columns:1fr;align-items:start}
+.node {position:relative;flex-direction:column;justify-content:flex-start;gap:9px;font-size:13px;line-height:1.25;color:#dce6f4;padding:5px 1px;isolation:isolate;border:0}
+.node:hover {background:none}
+.orb {width:45px;height:45px;display:grid;place-items:center;position:relative;border:1px solid color-mix(in srgb,var(--tone) 55%,#192434);border-radius:50%;background:color-mix(in srgb,var(--tone) 8%,#101927);color:var(--tone);transition:.15s}
+.orb svg {width:22px;height:22px}
+.node:not(:last-child)::before,.node:not(:last-child)::after {content:"";position:absolute;top:27px;left:50%;height:1px;width:100%;background:color-mix(in srgb,var(--tone) 36%,#121e2d);z-index:-1;pointer-events:none}
+.node:not(:last-child)::after {width:5px;height:5px;left:calc(100% - 3px);top:25px;transform:rotate(45deg);background:color-mix(in srgb,var(--tone) 66%,#121e2d)}
+.node:hover .orb,.node[aria-pressed=true] .orb {border-color:var(--tone);box-shadow:0 0 0 4px #102131,0 0 0 5px color-mix(in srgb,var(--tone) 55%,transparent),0 0 24px color-mix(in srgb,var(--tone) 24%,transparent)}
+.node[aria-pressed=true] .orb {background:var(--tone);color:#0c1928}
+.node[aria-pressed=true],.node:hover {color:var(--tone)}
+.badge {position:absolute;top:-5px;right:-5px;display:grid;place-items:center;width:18px;height:18px;background:#80edc7;border:2px solid #101927;border-radius:50%;color:#0a1521}
+.badge svg {width:11px;height:11px;stroke-width:3}
+.badge.star {left:-5px;color:#ffce72;background:#101927}
+.star svg,#favorite[aria-pressed=true] svg {fill:currentColor}
+#favorite[aria-pressed=true] {color:#ffce72}
+#board.list {background:var(--surface)}
+.list .lane {display:block;padding:0}
+.list .lane h3 {display:flex;gap:8px;align-items:center;background:#0d1624;padding:12px 18px;font-size:14px}
+.list .lane small {margin:0}
+.list .track {display:block}
+.entry {width:100%;text-align:left;justify-content:start;gap:16px;border:0;border-top:1px solid var(--line);border-radius:0;padding:13px 20px}
+.entry .orb {flex:none;width:36px;height:36px}
+.entry .orb svg {width:18px;height:18px}
+.entry .badge svg {width:11px;height:11px}
+.entry[aria-pressed=true] {background:#1b2b3c;color:var(--tone)}
+.entry code {font:12px var(--mono);color:var(--soft);overflow-wrap:anywhere;display:block;margin-top:2px}
+.entry>svg {margin-left:auto;color:var(--soft)}
+.empty {padding:54px 16px;text-align:center;color:var(--soft)}
+.empty button {margin-top:14px}
+#detail {position:sticky;top:14px;background:linear-gradient(145deg,color-mix(in srgb,var(--tone) 7%,#101927),#101927 34%)}
+.inner {padding:23px}
+#detail .eyebrow {display:flex;align-items:center;gap:10px}
+#detail .eyebrow svg {width:23px;height:23px}
+#detail h2 {font-size:29px;letter-spacing:-.7px;margin-top:9px}
+#detail p,dialog p {color:#becbdc;line-height:1.55;margin-top:9px}
+.policy {display:flex;align-items:center;gap:7px;color:var(--soft);font-size:12px;margin:14px 0 20px}
+.policy svg {width:15px;height:15px}
+.prompt {border:1px solid #304155;border-radius:9px;background:#0a121f;overflow:hidden}
+.prompt .row {padding:12px 14px 0;align-items:start}
+code {font:14px/1.5 var(--mono);overflow-wrap:anywhere;color:var(--tone)}
+#command {margin:-6px -6px 0 0;width:30px;height:30px;flex:none}
+#detail .example {margin:3px 14px 14px;font-size:13px;line-height:1.45}
+.actions {display:flex;gap:9px;margin:12px 0 22px}
+.actions button {flex:1;font-size:13px;white-space:nowrap}
+.primary {background:var(--aqua);color:#071825;min-height:41px;font-weight:650;padding:0 12px}
+.primary:hover {background:#98f7ff;color:#071825}
+#tried[aria-pressed=true] {border-color:#64daba;color:#8df5d2;background:#14312e}
+.section {border-top:1px solid var(--line);padding-top:18px;margin-top:18px}
+h3,summary {font-size:14px;font-weight:620}
+.related {gap:8px;flex-wrap:wrap;margin-top:12px}
+.related button {border:1px solid #33445a;padding:6px 10px;font-size:12px;color:#dce6f5}
+.related svg,footer svg,a svg {width:14px;height:14px}
+summary {display:flex;align-items:center;gap:8px;list-style:none}
+summary::-webkit-details-marker {display:none}
+summary svg:last-child {margin-left:auto}
+details[open] summary svg:last-child {transform:rotate(180deg)}
+textarea {width:100%;min-height:92px;resize:vertical;background:#0a121f;border:1px solid #354762;border-radius:8px;padding:12px;margin-top:12px}
+.source {margin-top:18px;font-size:13px;color:var(--soft)}
+footer {padding:18px 0;color:#93a5be;font-size:12px;flex-wrap:wrap}
+footer span {display:inline-flex;align-items:center;gap:7px}
+footer a {color:inherit}
+#warning {color:#ffd184;background:#312518;padding:8px;text-align:center}
+dialog {color:var(--ink);padding:26px;width:min(450px,92vw);overflow:auto;box-shadow:0 18px 80px #0009}
+dialog::backdrop {background:#030812c9}
+dialog h2 {font-size:22px}
+dialog strong {color:white}
+dialog .actions {margin:20px 0 0}
+#toast {position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#e4fafe;color:#0b1927;padding:10px 18px;border-radius:9px;box-shadow:0 5px 30px #0005;z-index:5}
+#toast {pointer-events:none}
+#toast:empty,[hidden] {display:none!important}
+@media(max-width:1150px) {
+  .wrap {width:95%}
+  .workspace {gap:14px;grid-template-columns:minmax(0,1fr) 316px}
+  .lane {padding-left:14px;padding-right:6px}
+  .node {font-size:12px}
+  .lane h3 {font-size:14px}
+  .inner {padding:18px}
+  .actions button {padding:0 7px}
+  #view button {padding:0 8px}
+  #view span {display:none}
+}
+@media(max-width:960px) {
+  .wrap {width:92%}
+  .workspace {display:block}
+  #detail {display:none;position:fixed;inset:auto 0 0;width:min(540px,100%);margin:auto;max-height:90dvh;overflow:auto;z-index:3;box-shadow:0 0 0 100vmax #030812b8;border-radius:16px 16px 0 0}
+  body.inspecting {overflow:hidden}
+  .inspecting #detail {display:block}
+  .inner {padding:22px}
+  .hero::after {background:linear-gradient(90deg,#0a1221 5%,#0a1221a6 62%,transparent)}
+  .hero p {max-width:62%}
+  .node {font-size:13px}
+}
+@media(min-width:961px) {#close {display:none}}
+@media(max-width:710px) {
+  .bar {height:auto;flex-wrap:wrap;padding:13px 0;gap:10px}
+  .brand {width:100%;font-size:16px}
+  .brand svg {width:29px;height:29px}
+  .bar .tools {width:100%;gap:6px}
+  #client {margin-right:auto}
+  .switch button,.bar .outline {padding:0 9px}
+  .hero .wrap {padding:22px 0}
+  .hero p {max-width:80%;font-size:14px}
+  #sky {right:-115px}
+  .toolbar {flex-wrap:wrap;gap:8px}
+  .search {flex-basis:100%}
+  .toolbar select {flex:auto;min-width:0;padding:0 4px}
+  .lane {grid-template-columns:100%;gap:14px;padding:16px 6px}
+  .lane h3 {display:flex;align-items:center;gap:9px;padding-left:10px}
+  .lane small {margin:0}
+  .node {font-size:12px}
+  .node span:last-child {max-width:100%;overflow-wrap:anywhere}
+  .track {grid-auto-columns:minmax(0,1fr)}
+  .orb {width:39px;height:39px}
+  .orb svg {width:19px;height:19px}
+  .node:not(:last-child)::before {top:24px}
+  .node:not(:last-child)::after {top:22px}
+  .badge svg {width:11px;height:11px}
+  #meter {width:46%}
+  main {padding-top:16px}
+}
+@media(max-width:400px) {
+  .switch button,.bar .outline {padding:0 6px;font-size:12px}
+  .inner {padding:16px}
+  .node {font-size:11px}
+  .toolbar select {font-size:12px}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <div class="brand">
+      <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
+        <circle cx="20" cy="20" r="14.5" stroke="currentColor" stroke-width="1.4" stroke-dasharray="19 3.78" transform="rotate(8 20 20)"/>
+        <path d="M20 0l4 16 16 4-16 4-4 16-4-16L0 20l16-4z" fill="currentColor"/>
+        <path d="M9 9l11 7 11-7-7 11 7 11-11-7-11 7 7-11z" fill="currentColor"/>
+        <circle cx="20" cy="20" r="3.6" fill="#09101c"/>
+      </svg>
+      Empire at War <span>VULKAN</span>
+    </div>
+    <div class="tools">
+      <div class="switch" id="client" role="group" aria-label="Command format">
+        <button value="codex">Codex</button><button value="claude">Claude Code</button>
+      </div>
+      <button class="outline" id="data" data-icon="database">My data</button>
+      <button class="icon" id="help" data-icon="help" aria-label="How to use this guide" title="How to use this guide"></button>
+    </div>
+  </div>
+</header>
+<div id="warning" role="alert" hidden>Browser storage unavailable. Export your data before leaving this page.</div>
+<div class="hero">
+  <canvas id="sky" width="2200" height="320" aria-hidden="true"></canvas>
+  <div class="wrap">
+    <h1>Project skills</h1>
+    <p>Explore the workflow, copy prompts, and track the skills you’ve tried.</p>
+    <div class="progress"><div id="meter" aria-hidden="true"></div><span id="count" aria-live="polite"></span></div>
+  </div>
+</div>
+<main class="wrap">
+  <div class="workspace">
+    <section aria-label="Skill directory" id="directory">
+      <div class="tools toolbar">
+        <label class="search" data-icon="search">
+          <input id="search" type="search" placeholder="Search skills…" autocomplete="off" aria-label="Search skills"><kbd>/</kbd>
+        </label>
+        <select id="stage" aria-label="Workflow stage"><option value="">All stages</option></select>
+        <select id="filter" aria-label="Filter skills">
+          <option value="">All skills</option><option value="favorite">Favorites</option><option value="tried">Tried</option>
+          <option value="new">Untried</option><option value="note">With notes</option>
+          <option value="user">User only</option><option value="model">Agent or user</option>
+        </select>
+        <div class="switch" id="view" role="group" aria-label="Directory view">
+          <button value="map" data-icon="map" aria-label="Map" title="Map"><span>Map</span></button>
+          <button value="list" data-icon="list" aria-label="List" title="List"><span>List</span></button>
+        </div>
+      </div>
+      <div id="board" class="panel"></div>
+    </section>
+    <aside id="detail" class="panel" aria-label="Skill details"></aside>
+  </div>
+  <footer>
+    <span id="matches" role="status"></span>
+    <span data-icon="save" id="storage">Saved in this browser</span>
+  </footer>
+</main>
+<dialog id="popup" aria-labelledby="popupTitle">
+  <div class="row"><h2 id="popupTitle"></h2><button class="icon" id="dismiss" aria-label="Close" data-icon="x"></button></div>
+  <div id="message"></div>
+</dialog>
+<div id="toast" role="status"></div>
+<script>
+"use strict";
+// The IDs and start policies follow workflow/skills/manifest.json. Stages and related skills are browsing aids.
+// Pin the two additional source links until the code-health skills are available on main.
+const codeHealth = "https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/blob/58a510c6012039581facd357f40b9b62ab280b8d/";
+const stages = [
+  ["Explore","#62e4f2"], ["Plan","#ba9aff"], ["Build","#60e0b2"],
+  ["Deliver","#ffbf73"], ["Improve","#ff91ae"]
+];
+const skills = [
+  {id:"triage", name:"Triage", stage:0, icon:"inbox", policy:"user",
+    when:"Start here when a GitHub issue or external pull request needs a decision.",
+    result:"Check the evidence, assign a category and status, and prepare a brief for the next person or agent.",
+    prompt:"Show me which open issues need my attention and recommend the next step for each.",
+    related:["diagnosing-bugs","to-spec","implement"]},
+  {id:"research", name:"Research", stage:0, icon:"search", policy:"model",
+    when:"A design choice depends on facts you can verify in primary sources.",
+    result:"A background agent gathers evidence and saves a Markdown report with citations in the repository.",
+    prompt:"Check the Vulkan specification for swapchain resize requirements and document your sources.",
+    related:["prototype","wayfinder","to-spec"]},
+  {id:"grilling", name:"Grilling", stage:0, icon:"chat", policy:"model",
+    when:"You have an idea and want to find assumptions that could break it.",
+    result:"Work through the open decisions in rounds, with a recommended answer for each question.",
+    prompt:"Challenge my plan for configurable autosaves. Ask about the decisions we can settle first.",
+    related:["grill-with-docs","domain-modeling","to-spec"]},
+  {id:"prototype", name:"Prototype", stage:0, icon:"flask", policy:"model",
+    when:"You need to see an interaction or try a state transition before committing to a design.",
+    result:"Build a throwaway HTML model with guided cases or compare several UI variations.",
+    prompt:"Prototype the launcher’s mod selection flow so I can compare three layouts.",
+    related:["research","grilling","to-spec"]},
+  {id:"wayfinder", name:"Wayfinder", stage:1, icon:"compass", policy:"user",
+    when:"The work spans multiple sessions and key decisions are still open.",
+    result:"Map the destination and dependent decisions on GitHub. Revisit the map to resolve one open question at a time.",
+    prompt:"Map the decisions needed for cross-version save compatibility in 1.0, starting with the scope.",
+    related:["research","grill-with-docs","to-spec"]},
+  {id:"grill-with-docs", name:"Grill with Docs", stage:1, icon:"book", policy:"user",
+    when:"A design discussion should leave a record of the terms and decisions you agree on.",
+    result:"Combine questioning with domain modeling. Record settled terms in the glossary and offer enduring decisions for Gabriel’s approval.",
+    prompt:"Walk me through mod load order and capture the terms and decisions we agree on.",
+    related:["grilling","domain-modeling","to-spec"]},
+  {id:"domain-modeling", name:"Domain Modeling", stage:1, icon:"graph", policy:"model",
+    when:"The same word means different things across the codebase or a design rule needs a permanent home.",
+    result:"Clarify terms in GLOSSARY.md and propose significant trade-offs for docs/DECISIONS.md.",
+    prompt:"Check how we use “scenario” and “campaign” and help me settle glossary definitions.",
+    related:["grill-with-docs","codebase-design","to-spec"]},
+  {id:"to-spec", name:"To Spec", stage:1, icon:"doc", policy:"user",
+    when:"You’ve settled the direction and want to turn the conversation into a specification.",
+    result:"Check the issue’s preplanning record, resolve open decisions, confirm test boundaries, and publish the spec on GitHub.",
+    prompt:"Turn our discussion into a spec. Check preplanning and confirm how we’ll test it before publishing.",
+    related:["grill-with-docs","to-tickets","implement"]},
+  {id:"to-tickets", name:"To Tickets", stage:1, icon:"ticket", policy:"model",
+    when:"A plan is clear enough to split into independently verifiable pieces.",
+    result:"Check preplanning, propose blocking links and batches, then publish the approved tickets in dependency order.",
+    prompt:"Split our plan into end-to-end tickets. Show me blockers and proposed batches before publishing.",
+    related:["to-spec","implement","pr"]},
+  {id:"codebase-design", name:"Codebase Design", stage:2, icon:"layers", policy:"model",
+    when:"You’re deciding where a module should hide complexity or expose behavior for testing.",
+    result:"Use the project’s design vocabulary to compare interfaces and identify where tests can observe behavior.",
+    prompt:"Compare public interfaces for the save loader. Which one makes compatibility easiest to test?",
+    related:["improve-codebase-architecture","tdd","implement"]},
+  {id:"implement", name:"Implement", stage:2, icon:"code", policy:"model",
+    when:"A clear brief, approved spec, or unblocked ticket is ready to build.",
+    result:"Implement and test the change, run dev.cmd check, review the diff, and commit. Work through a batch in blocking order.",
+    prompt:"Implement the agreed change, verify it with dev.cmd check, and review the result.",
+    related:["tdd","diagnosing-bugs","deslop","code-review"]},
+  {id:"tdd", name:"TDD", stage:2, icon:"cycle", policy:"model",
+    when:"You want to build a feature or fix a bug with test-driven development.",
+    result:"Agree on a public test boundary. Write one failing test, make it pass with the smallest change, then repeat.",
+    prompt:"Help me agree on a test boundary for save loading, then add one failing case and make it pass.",
+    related:["codebase-design","implement","code-review"]},
+  {id:"diagnosing-bugs", name:"Diagnosing Bugs", stage:2, icon:"bug", policy:"model",
+    when:"A test fails, a simulation diverges, or a change causes a performance regression.",
+    result:"Reproduce the failure in a small loop, test hypotheses, and verify the fix with a regression test.",
+    prompt:"Diagnose the first failure in the latest dev.cmd check log. Find a minimal reproduction before changing code.",
+    related:["triage","tdd","implement"]},
+  {id:"deslop", name:"Deslop", stage:2, icon:"eraser", policy:"model", codeHealth:true,
+    when:"Use this before final checks to clean up the current change.",
+    result:"Remove redundant code or stale comments only when behavior is proven unchanged. Preserve validation and retail evidence. In review mode, report findings without editing.",
+    prompt:"Clean up my current diff. Explain why each removal is safe and which test covers it.",
+    related:["implement","tdd","thermo-nuclear-code-quality-review"]},
+  {id:"code-review", name:"Code Review", stage:3, icon:"review", policy:"model",
+    when:"You want a second look at a branch, pull request, or set of commits.",
+    result:"Two reviewers compare the diff with project standards and the original brief separately. Supply a base branch or commit.",
+    prompt:"Review this branch against main for both project standards and the linked issue’s requirements.",
+    related:["implement","thermo-nuclear-code-quality-review","pr","suite-record"]},
+  {id:"thermo-nuclear-code-quality-review", name:"Code Quality Review", short:"Quality Review", stage:3, icon:"structure", policy:"model", codeHealth:true,
+    when:"Use this read-only structural review to find repeated decisions or duplicated state in a diff, subsystem, or explicit repository audit.",
+    result:"Rank simplifications by benefit, effort, and regression risk. Each finding includes evidence and a test that could disprove it.",
+    prompt:"Review this branch against main for structural issues. Rank proven simplifications and suggest tests. Leave files unchanged.",
+    related:["code-review","deslop","improve-codebase-architecture"]},
+  {id:"pr", name:"Pull Request", stage:3, icon:"pr", policy:"model",
+    when:"You’re ready to explain a change to reviewers.",
+    result:"Draft a pull request body with a compact summary, issue links, test evidence, and the risks of merging.",
+    prompt:"Draft a PR description for this branch with issue links, before and after evidence, and merge risks.",
+    related:["code-review","suite-record","handoff"]},
+  {id:"suite-record", name:"Suite Record", stage:3, icon:"clipboard", policy:"user",
+    when:"A pull request touches tests that depend on game data, Vulkan, or traces.",
+    result:"Classify the tests, run the needed local suites at the PR’s current commit, and add results and skip reasons to its evidence table.",
+    prompt:"Classify this PR’s tests, run the required local suites at its head, and record the evidence on the PR.",
+    related:["pr","code-review","diagnosing-bugs"]},
+  {id:"handoff", name:"Handoff", stage:3, icon:"send", policy:"user",
+    when:"A new session or another agent needs to continue your work.",
+    result:"Save a redacted handoff in the OS temporary folder with references, next steps, and suggested skills. Sharing on GitHub requires your go-ahead.",
+    prompt:"Prepare a private handoff for the next session focused on remaining tests and open decisions.",
+    related:["implement","wayfinder","retro"]},
+  {id:"retro", name:"Retro", stage:4, icon:"history", policy:"user",
+    when:"You’ve finished a session and want the next one to go more smoothly.",
+    result:"Review session evidence and prioritize changes to project guidance, checks, or tools that would prevent repeated friction.",
+    prompt:"Review this session and rank the changes that would save the most effort next time.",
+    related:["writing-for-agents","improve-codebase-architecture","handoff"]},
+  {id:"improve-codebase-architecture", name:"Improve Codebase Architecture", short:"Architecture", stage:4, icon:"boxes", policy:"user",
+    when:"A subsystem is hard to change, navigate, or test.",
+    result:"Scan for modules that could hide more complexity, compare options in an HTML report, then discuss the most useful refactor.",
+    prompt:"Look for architectural friction in the launcher and show the best opportunities in a visual report.",
+    related:["codebase-design","grilling","to-tickets"]},
+  {id:"writing-for-agents", name:"Writing for Agents", stage:4, icon:"pen", policy:"model",
+    when:"You’re revising a skill, AGENTS.md, CLAUDE.md, or another document an agent follows.",
+    result:"Make triggers, steps, and completion criteria explicit. Edit project skill sources under workflow/skills/ and regenerate both clients.",
+    prompt:"Review our agent instructions for ambiguous steps and suggest more precise wording.",
+    related:["retro","setup-matt-pocock-skills","domain-modeling"]},
+  {id:"setup-matt-pocock-skills", name:"Setup Matt Pocock Skills", short:"Skill Setup", stage:4, icon:"settings", policy:"user",
+    when:"The repository already has a tracker and labels. Revisit setup only when changing those conventions.",
+    result:"Update the existing tracker or label guidance in docs/agents/ and keep project decisions in docs/DECISIONS.md.",
+    prompt:"Review the existing triage label configuration with me before we change any names.",
+    related:["triage","writing-for-agents","domain-modeling"]}
+];
+
+const paths = {
+  eraser:"M3 14l11-11a2 2 0 0 1 3 0l4 4a2 2 0 0 1 0 3L10 21H8l-5-5a1.5 1.5 0 0 1 0-2z M8 9l8 8 M10 21h11",
+  structure:"M3 3h7v6H3z M14 3h7v6h-7z M12 12v-1 M6 9v3h11V9 M16 17a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M15 20l3 3",
+  inbox:"M3 14l3-10h12l3 10v6H3z M3 14h5l2 3h4l2-3h5 M9 8h6 M8 11h8",
+  search:"M18 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M16 15.5l5 5",
+  chat:"M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-9l-6 4v-4H3V5z M8 9h8 M8 13h5",
+  flask:"M9 3h6 M10 3v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3 M8 14h8",
+  compass:"M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0 M16.5 7.5l-3 6-6 3 3-6z",
+  book:"M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14",
+  graph:"M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4 M6 16v-4h12v4",
+  doc:"M5 3h9l5 5v13H5z M14 3v6h5 M9 13h6 M9 17h5",
+  ticket:"M3 5h18v5a2 2 0 0 0 0 4v5H3v-5a2 2 0 0 0 0-4z M15 8v1 M15 12v1 M15 16v1",
+  layers:"M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5",
+  code:"M7 7l-5 5 5 5 M17 7l5 5-5 5 M14 4l-4 16",
+  cycle:"M3 11a9 9 0 0 1 16-5l2 3 M21 4v5h-5 M21 13A9 9 0 0 1 5 18l-2-3 M3 20v-5h5 M9 12l2 2 4-4",
+  bug:"M6 13a6 6 0 0 1 12 0v2a6 6 0 0 1-12 0z M9 8V6a3 3 0 0 1 6 0v2 M12 13v8 M3 6l4 4 M21 6l-4 4 M2 14h4 M18 14h4 M3 20l4-3 M21 20l-4-3",
+  review:"M2 12Q12-4 22 12 12 28 2 12z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+  pr:"M5 8v8 M7 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M7 19a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M20 19a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M18 16V9q0-4-4-4h-3l3 3 M11 5l3-3",
+  clipboard:"M9 5H5v16h14V5h-4 M9 3h6v4H9z M8 14l3 3 5-6",
+  send:"M3 10l18-7-7 18-3-8z M11 13L21 3",
+  history:"M3 4v6h6 M3 10a9 9 0 1 1 1 7 M12 7v5l4 2",
+  boxes:"M12 2l5 3v6l5 3v5l-5 3-5-3-5 3-5-3v-5l5-3V5z M7 5l5 3 5-3 M12 8v6l-5-3 M12 14l5-3 M2 14l5 3 5-3 5 3 5-3 M7 17v5 M12 14v5 M17 17v5",
+  pen:"M4 16L17 3l4 4L8 20l-5 1z M14 6l4 4 M4 16l4 4",
+  settings:"M3 6h4m4 0h10 M3 12h10m4 0h4 M3 18h4m4 0h10 M11 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M17 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M11 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+  save:"M5 3h12l4 4v14H3V3z M8 3v6h8V3 M8 21v-7h8v7",
+  database:"M3 6a9 3 0 1 0 18 0 9 3 0 1 0-18 0 M3 6v12a9 3 0 0 0 18 0V6 M3 12a9 3 0 0 0 18 0",
+  help:"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M9 9a3 3 0 1 1 4 3q-1 .5-1 2 M12 17v.2",
+  map:"M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2z M9 3v16 M15 5v16",
+  list:"M8 6h13 M8 12h13 M8 18h13 M3 6h1 M3 12h1 M3 18h1",
+  star:"M12 2l3 6.4 7 1-5 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5-5 7-1z",
+  check:"M4 12l5 5 11-11",
+  circle:"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M8 12l3 3 5-6",
+  user:"M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2",
+  copy:"M9 9h12v12H9z M15 5V3H3v12h2",
+  external:"M14 3h7v7 M21 3L10 14 M10 4H4v16h16v-6",
+  down:"M6 9l6 6 6-6",right:"M9 6l6 6-6 6",x:"M6 6l12 12 M6 18L18 6"
+};
+function icon(name) {
+  return '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[name]+'"/></svg>';
+}
+const $ = id => document.getElementById(id);
+const byId = id => skills.find(s => s.id === id);
+const small = matchMedia("(max-width:960px)");
+const key = "eaw.skills.v1";
+const blank = () => ({tried:false, favorite:false, note:""});
+let records = {}, client = "codex", view = "map", current = skills[0];
+let timer;
+function toast(text) {
+  clearTimeout(timer);
+  $("toast").textContent = text;
+  timer = setTimeout(() => $("toast").textContent = "", 2600);
+}
+function storageWarning() {
+  $("warning").hidden = false;
+  $("storage").textContent = "Session only";
+}
+function savePreferences() {
+  try {
+    localStorage.setItem(key+".preferences",JSON.stringify({client,view,selected:current?.id}));
+  } catch { storageWarning(); }
+}
+// Merge a single edit into the latest backup so another tab's notes survive.
+function saveProgress(id,field) {
+  try {
+    const raw = localStorage.getItem(key);
+    const data = id && raw ? validate(JSON.parse(raw)) : records;
+    if (id) data[id][field] = records[id][field];
+    localStorage.setItem(key,JSON.stringify(data));
+  } catch { storageWarning(); }
+}
+function validate(data) {
+  if (!data || typeof data !== "object" || !skills.some(s => Object.hasOwn(data,s.id))) throw Error();
+  const clean = {};
+  for (const {id} of skills) {
+    const item = Object.hasOwn(data,id) ? data[id] : blank();
+    if (typeof item?.tried !== "boolean" || typeof item.favorite !== "boolean" ||
+        typeof item.note !== "string" || item.note.length > 5000) throw Error();
+    clean[id] = {tried:item.tried, favorite:item.favorite, note:item.note};
+  }
+  return clean;
+}
+for (const skill of skills) records[skill.id] = blank();
+try {
+  const saved = localStorage.getItem(key);
+  if (saved) records = validate(JSON.parse(saved));
+  const raw = localStorage.getItem(key+".preferences");
+  if (raw) {
+    const data = JSON.parse(raw);
+    if (data.client === "claude") client = "claude";
+    if (data.view === "list") view = "list";
+    current = byId(data.selected) || current;
+  }
+} catch { storageWarning(); }
+window.addEventListener("storage", event => {
+  if (event.key !== key || !event.newValue) return;
+  const editing = document.activeElement === $("note");
+  const open = $("notes")?.open;
+  const previous = current;
+  try {
+    const updates = validate(JSON.parse(localStorage.getItem(key)));
+    for (const s of skills) Object.assign(records[s.id],updates[s.id]);
+  } catch { storageWarning(); return; }
+  if (editing && !matches(current)) resetFilters();
+  drawBoard();
+  if (editing) {
+    if ($("note").value !== records[current.id].note) $("note").value = records[current.id].note;
+    return;
+  }
+  drawDetail();
+  if (current && current === previous) $("notes").open = open;
+});
+
+function command(skill) {
+  return (client === "codex" ? "$" : "/") + "eaw-" + skill.id;
+}
+function matches(skill) {
+  const item = records[skill.id];
+  const filter = $("filter").value;
+  if ($("stage").value && +$("stage").value !== skill.stage) return false;
+  if (filter && !({tried:item.tried, new:!item.tried, favorite:item.favorite,
+      note:item.note.trim(), user:skill.policy === "user", model:skill.policy === "model"})[filter]) return false;
+  const terms = $("search").value.toLowerCase().trim().replace(/^[$/]/,"").split(/\s+/);
+  const haystack = [skill.name,skill.short,command(skill),skill.when,skill.result,skill.prompt,item.note,stages[skill.stage][0]].join(" ").toLowerCase();
+  return terms.every(t => haystack.includes(t));
+}
+function node(s) {
+  const item = records[s.id];
+  const badges = (item.tried ? '<span class="badge">'+icon("check")+'</span>' : "") +
+    (item.favorite ? '<span class="badge star">'+icon("star")+'</span>' : "");
+  const label = s.name + (item.tried ? ", tried" : "") + (item.favorite ? ", favorite" : "");
+  return '<button class="'+(view === "map" ? "node" : "entry")+'" data-skill="'+s.id+
+    '" aria-pressed="'+(s === current)+'" aria-label="'+label+'" title="'+command(s)+'">'+
+    '<span class="orb">'+icon(s.icon)+badges+'</span>'+
+    (view === "map" ? '<span>'+(s.short || s.name)+'</span>' :
+      '<span>'+s.name+'<code>'+command(s)+'</code></span>'+icon("right"))+'</button>';
+}
+function drawBoard() {
+  const visible = skills.filter(matches);
+  if (!visible.includes(current)) current = visible[0];
+  const count = skills.filter(s => records[s.id].tried).length;
+  $("count").innerHTML = '<b>'+count+' of '+skills.length+'</b> skills tried';
+  $("meter").innerHTML = skills.map((_,i) => '<i class="'+(i<count?"filled":"")+'"></i>').join("");
+  $("matches").textContent = "Showing "+visible.length+" of "+skills.length+" skills";
+  $("board").classList.toggle("list",view === "list");
+  $("board").innerHTML = stages.map(([name,tone],i) => {
+    const group = visible.filter(s => s.stage === i);
+    if (!group.length) return "";
+    return '<section class="lane" style="--tone:'+tone+'"><h3><small>0'+(i+1)+'</small>'+name+
+      '</h3><div class="track">'+group.map(node).join("")+'</div></section>';
+  }).join("") || '<div class="empty">No skills match these filters.<br><button class="outline" id="reset">Clear filters</button></div>';
+  for (const button of document.querySelectorAll(".switch button")) {
+    button.setAttribute("aria-pressed", button.value === client || button.value === view);
+  }
+}
+
+async function copy(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Copied to clipboard");
+  } catch {
+    popup("Copy manually",'<p>Select the text below and copy it to your clipboard.</p><textarea id="manual" readonly></textarea>');
+    $("manual").value = text;
+    $("manual").select();
+  }
+}
+function drawDetail() {
+  const detail = $("detail");
+  const s = current;
+  detail.hidden = !s;
+  if (!s) { closeDetail(); detail.replaceChildren(); return; }
+  const item = records[s.id];
+  const [stage,tone] = stages[s.stage];
+  detail.style.setProperty("--tone",tone);
+  const source = client === "codex" ? ".agents" : ".claude";
+  const sourceRoot = s.codeHealth ? codeHealth : "../";
+  detail.innerHTML =
+    '<div class="inner"><div class="row"><span class="eyebrow">'+icon(s.icon)+stage+'</span>'+
+    '<div class="tools"><button id="favorite" class="icon" aria-label="Favorite" title="Favorite" aria-pressed="'+item.favorite+'">'+icon("star")+'</button>'+
+    '<button id="close" class="icon" aria-label="Close details">'+icon("x")+'</button></div></div>'+
+    '<h2>'+s.name+'</h2><p>'+s.when+' '+s.result+'</p>'+
+    (s.codeHealth ? '<p>Available on <code>codex/code-health</code></p>' : '')+
+    '<div class="policy">'+icon("user")+(s.policy === "user" ? "Only you can start this skill" : "You or the agent can start this skill")+'</div>'+
+    '<div class="prompt"><div class="row"><code>'+command(s)+'</code>'+
+    '<button class="icon" id="command" title="Copy command only" aria-label="Copy command only">'+icon("copy")+'</button></div>'+
+    '<p class="example">'+s.prompt+'</p></div>'+
+    '<div class="actions"><button id="copy" class="primary">'+icon("copy")+'Copy prompt</button>'+
+    '<button class="outline" id="tried" aria-pressed="'+item.tried+'">'+icon("circle")+(item.tried?"Tried":"Mark as tried")+'</button></div>'+
+    '<div class="section"><h3>Related skills</h3><div class="related">'+s.related.map(id =>
+      '<button data-skill="'+id+'">'+(byId(id).short || byId(id).name)+icon("right")+'</button>').join("")+'</div></div>'+
+    '<details class="section" id="notes"><summary>'+icon("pen")+'My notes<span id="hasNote"></span>'+icon("down")+'</summary>'+
+    '<textarea id="note" maxlength="5000" placeholder="What worked? What should you try next?" aria-label="My notes for '+s.name+'"></textarea></details>'+
+    '<a class="source" href="'+sourceRoot+source+'/skills/eaw-'+s.id+'/SKILL.md" target="_blank" rel="noopener">Open SKILL.md'+(s.codeHealth?' on GitHub':'')+' '+icon("external")+'</a></div>';
+  $("note").value = item.note;
+  $("hasNote").textContent = item.note.trim() ? "•" : "";
+  $("note").oninput = event => {
+    item.note = event.target.value;
+    $("hasNote").textContent = item.note.trim() ? "•" : "";
+    saveProgress(s.id,"note");
+  };
+  $("note").onchange = () => {
+    if (!matches(s)) { resetFilters(); drawBoard(); }
+  };
+  $("command").onclick = () => copy(command(s));
+  $("copy").onclick = () => copy(command(s)+" "+s.prompt);
+  $("close").onclick = closeDetail;
+  for (const field of ["favorite","tried"]) {
+    $(field).onclick = () => {
+      item[field] = !item[field];
+      const open = $("notes").open;
+      drawBoard();
+      drawDetail();
+      saveProgress(s.id,field);
+      if (current) {
+        $("notes").open = open && s === current;
+        $(field).focus({preventScroll:true});
+      }
+      toast(s.name + (field === "favorite" ? (item.favorite?" added to favorites":" removed from favorites") :
+        (item.tried?" marked as tried":" marked as untried")));
+    };
+  }
+}
+function resetFilters() {
+  for (const id of ["stage","filter","search"]) $(id).value = "";
+}
+function refresh() { drawBoard(); drawDetail(); }
+function closeDetail() {
+  if (!document.body.classList.contains("inspecting")) return;
+  document.body.classList.remove("inspecting");
+  for (const el of document.querySelectorAll("header,.hero,#directory,footer")) el.inert = false;
+  document.querySelector('#board [aria-pressed=true]')?.focus({preventScroll:true});
+}
+function selectSkill(skill) {
+  if (!matches(skill)) resetFilters();
+  current = skill;
+  refresh();
+  savePreferences();
+  $("detail").scrollTop = 0;
+  if (small.matches) {
+    document.body.classList.add("inspecting");
+    for (const el of document.querySelectorAll("header,.hero,#directory,footer")) el.inert = true;
+    $("close").focus({preventScroll:true});
+  } else {
+    document.querySelector('#board [aria-pressed=true]').focus({preventScroll:true});
+    if ($("detail").getBoundingClientRect().top < 0) $("detail").scrollIntoView();
+  }
+}
+small.onchange = closeDetail;
+document.addEventListener("click",event => {
+  const target = event.target.closest("[data-skill]");
+  if (target) selectSkill(byId(target.dataset.skill));
+  else if (event.target.id === "reset") { resetFilters(); refresh(); $("search").focus(); }
+  else if (!$("popup").open && !event.composedPath().includes($("detail"))) closeDetail();
+});
+document.addEventListener("keydown",event => {
+  if ($("popup").open) return;
+  if (event.key === "Escape") closeDetail();
+  if (event.key === "/" && !event.ctrlKey && !event.altKey && !event.metaKey &&
+      !event.target.matches("input,textarea,select") && !$("directory").inert) {
+    event.preventDefault();
+    $("search").focus();
+  }
+});
+for (const button of document.querySelectorAll(".switch button")) {
+  button.onclick = () => {
+    if (button.parentElement.id === "client") client = button.value;
+    else view = button.value;
+    refresh();
+    savePreferences();
+  };
+}
+for (const [i,stage] of stages.entries()) $("stage").add(new Option(stage[0],i));
+for (const id of ["search","stage","filter"]) $(id).oninput = refresh;
+for (const el of document.querySelectorAll("[data-icon]")) el.insertAdjacentHTML("afterbegin",icon(el.dataset.icon));
+
+function popup(title,content) {
+  $("popupTitle").textContent = title;
+  $("message").innerHTML = content;
+  $("popup").showModal();
+}
+$("dismiss").onclick = () => $("popup").close();
+$("help").onclick = () => popup("Using the guide",
+  "<p><strong>Choose a skill.</strong> Lines group skills by purpose. You can start anywhere. Try Triage for incoming issues, To Spec for a settled idea, To Tickets for a plan, or Implement for a clear brief.</p>"+
+  "<p><strong>Pick your client.</strong> Use $ in Codex or / in Claude Code. Copy the full prompt or just the command, then adapt it in your session. Copying runs nothing.</p>"+
+  "<p><strong>Keep track.</strong> Star favorites, mark skills as tried, and add private notes. Press / to search by name, task, command, or note.</p>"+
+  '<p>This guide covers the <a href="../workflow/skills/manifest.json" target="_blank" rel="noopener">project manifest</a> plus Deslop and Code Quality Review from <a href="'+codeHealth+'workflow/skills/manifest.json" target="_blank" rel="noopener">codex/code-health</a>. Those two source links open on GitHub.</p>');
+$("data").onclick = () => {
+  popup("My data",
+    "<p>Favorites, tried skills, and notes are stored in this browser. Export a JSON backup before moving the file, switching browsers, or clearing site data.</p>"+
+    '<div class="actions"><button class="primary" id="export">Export backup</button><button class="outline" id="import">Import backup</button></div>'+
+    '<input id="file" type="file" accept=".json,application/json" hidden><p id="feedback" role="status"></p>');
+  $("export").onclick = () => {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([JSON.stringify({format:key,records},null,2)],{type:"application/json"}));
+    link.download = "eaw-skills-backup.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href),10000);
+  };
+  $("import").onclick = () => $("file").click();
+  $("file").onchange = async event => {
+    const file = event.target.files[0];
+    if (!file) return;
+    event.target.value = "";
+    const feedback = $("feedback");
+    try {
+      if (file.size > 1000000) throw Error();
+      const data = JSON.parse(await file.text());
+      if (data.format !== key) throw Error();
+      const next = validate(data.records);
+      if (!feedback.isConnected || !confirm("Replace your current progress, favorites, and notes with this backup?")) return;
+      records = next;
+      resetFilters();
+      refresh();
+      saveProgress();
+      $("popup").close();
+      toast("Backup restored");
+    } catch { feedback.textContent = "Choose a valid JSON backup exported by this guide."; }
+  };
+};
+refresh();
+
+// Paint the star field once. A fixed seed keeps the same horizon on every visit.
+function paintSky() {
+  const canvas = $("sky"), ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const {width:w,height:h} = canvas;
+  let seed = 708;
+  function random() {
+    seed = (Math.imul(seed,1664525)+1013904223) >>> 0;
+    return seed/4294967296;
+  }
+  for (let i=0; i<1200; i++) {
+    const x=random()*w, y=random()*h, r=random()**5*1.8+.45;
+    ctx.fillStyle="rgba(199,226,255,"+(random()*.8+.1)+")";
+    ctx.fillRect(x,y,r,r);
+    if (r>2.15) {
+      ctx.fillRect(x-4,y+.65,10,.7);
+      ctx.fillRect(x+.65,y-4,.7,10);
+    }
+  }
+  const values = Float32Array.from({length:65536},random);
+  function noise(x,y) {
+    const ix=Math.floor(x), iy=Math.floor(y);
+    const tx=x-ix, ty=y-iy;
+    const a=tx*tx*(3-2*tx), b=ty*ty*(3-2*ty);
+    const i=(ix+iy*256)&65535;
+    return (values[i]*(1-a)+values[(i+1)&65535]*a)*(1-b) +
+      (values[(i+256)&65535]*(1-a)+values[(i+257)&65535]*a)*b;
+  }
+  function planet(cx,cy,r) {
+    const data=ctx.getImageData(0,0,w,h), pixels=data.data;
+    for (let y=0;y<h;y++) {
+      for (let x=Math.max(0,cx-r-180);x<Math.min(w,cx+r+180);x++) {
+        const u=(x-cx)/r, v=(y-cy)/r, d=Math.sqrt(u*u+v*v);
+        const i=4*(x+y*w), light=Math.max(0,-.83*u-.61*v);
+        if (d>1) {
+          const glow=Math.exp((1-d)*r/35)*light;
+          if (glow>.01 && pixels[i+3]<glow*175) {
+            pixels[i]=38; pixels[i+1]=134; pixels[i+2]=240; pixels[i+3]=glow*175;
+          }
+          continue;
+        }
+        const z=Math.sqrt(1-d*d);
+        const a=18*u+z*4+30,b=v*32+z*11+u*4;
+        const bend=noise(a,b)*1.7;
+        let cloud=0;
+        for(let j=1;j<=64;j*=2) cloud+=(noise((a+bend)*j,(b+bend)*j)-.5)/Math.sqrt(j);
+        const sun=Math.max(0,light-.92*z);
+        const surface=sun*(.49+cloud*.6+random()*.14);
+        const rim=Math.exp((d-1)*r/14)*light, edge=Math.exp((d-1)*r/3)*light;
+        pixels[i]=7+surface*87+rim*49+edge*154;
+        pixels[i+1]=15+surface*151+rim*95+edge*156;
+        pixels[i+2]=31+surface*205+rim*131+edge*149;
+        pixels[i+3]=255;
+      }
+    }
+    ctx.putImageData(data,0,0);
+  }
+  planet(1290,133,38);
+  planet(1840,617,576);
+  ctx.lineWidth=1.2;
+  ctx.strokeStyle="#93dfff65";
+  for(const radius of [183,212]) {
+    ctx.beginPath();
+    ctx.ellipse(1770,77,810,radius,-.34,0,Math.PI*2);
+    ctx.stroke();
+  }
+}
+paintSky();
+</script>
+</body>
+</html>
