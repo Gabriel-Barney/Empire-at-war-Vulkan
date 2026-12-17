@@ -248,20 +248,28 @@ def run_once(cmd: list[str], progress: str, stall: float) -> tuple[int, str]:
         return p.returncode, log_file.read()
 
 
+def coverage_path(out: str, attempt: int) -> str:
+    """#1865: the alamo.run_coverage document of one run of the sweep, beside its document (OUT without .json, then
+    .coverage.json; a resumed run's .resume<N>.coverage.json), where the run coverage family reads *.coverage.json."""
+    base = out[:-5] if out.lower().endswith(".json") else out
+    return f"{base}.coverage.json" if attempt == 0 else f"{base}.resume{attempt}.coverage.json"
+
+
 def sweep(exe: str, kind: str, out: str, extra: list[str], exit_at: str | None = None, log=print, stall: float = 900.0) -> int:
     """alamo_headless --sweep KIND --sweep-out OUT, resumed after each early end (a crash, or no progress for `stall`
-    seconds). `exit_at` (tests) ends the first run while that type is fielded. Returns the last run's exit code (0: the
-    document is written)."""
+    seconds). `exit_at` (tests) ends the first run while that type is fielded. Each run writes its run coverage
+    (coverage_path; a run that ends early writes none). Returns the last run's exit code (0: the document is written)."""
     progress = out + ".progress"
-    if os.path.exists(progress):
-        os.remove(progress)
+    for stale in [progress] + glob.glob(glob.escape(coverage_path(out, 0)[:-len(".coverage.json")]) + "*.coverage.json"):
+        if os.path.exists(stale):
+            os.remove(stale)
     cmd = [os.path.abspath(exe), "--sweep", kind, "--sweep-out", out, "--quiet"] + extra
-    rc, text = run_once(cmd + (["--sweep-exit-at", exit_at] if exit_at else []), progress, stall)
+    rc, text = run_once(cmd + ["--audit-out", coverage_path(out, 0)] + (["--sweep-exit-at", exit_at] if exit_at else []), progress, stall)
     for attempt in range(10000):  # each early end costs one type: bounded by the types
         if rc in (0, 2) or not os.path.exists(progress):
             break
         log(f"sweep {kind}: the run ended early (exit {rc}); resuming ({attempt + 1})")
-        rc, text = run_once(cmd + ["--sweep-resume"], progress, stall)
+        rc, text = run_once(cmd + ["--sweep-resume", "--audit-out", coverage_path(out, attempt + 1)], progress, stall)
     for line in [x for x in text.splitlines() if x.startswith("sweep ") or "error" in x.lower()][-3:]:
         log(line)
     return rc
@@ -319,6 +327,11 @@ def selftest(exe: str | None, out: str | None) -> int:
         assert [(x["name"], x["kind"]) for x in got["findings"]] == [
             ("SWP_Corvette", "crash"), ("SWP_Dud_Frigate", "fired"), ("SWP_Stalled_Frigate", "moved")], got
         assert got["figures"]["types"] == 5, got
+        # #1865: the killed first run wrote no run coverage; its resume wrote what it ran (SWP_Dud_Frigate, after the crash)
+        assert not os.path.exists(coverage_path(path, 0)), path
+        resumed = load_coverage(coverage_path(path, 1))
+        assert resumed["schema"] == "alamo.run_coverage" and {"mode": "space", "type": "SWP_Dud_Frigate"} in [
+            {k: c[k] for k in ("mode", "type")} for c in resumed["objects_created"]], resumed["objects_created"]
         # #1858: the scripted-object sweep of the synthetic markers. SWP_Scoring_Reader's top level reads a GlobalValue the
         # scoring script set: while #1855 is open the loader runs it before the session's GlobalValues are attached and it
         # fails to load (the planted finding; once #1855 is fixed it loads and this list loses its entry).
@@ -331,6 +344,8 @@ def selftest(exe: str | None, out: str | None) -> int:
             ("SWP_Scoring_Reader", ["load"], ["SWP_Scoring_Reader"]),
             ("SWP_Resume_Error", ["thread"], ["SWP_Resume_Error"])], got["findings"]
         assert got["figures"]["scripts"]["scripted_types"] == 5 and "got nil" in got["findings"][1]["text"], got
+        ran = load_coverage(coverage_path(scripts, 0))  # #1865: the scripts the sweep ran are in its run coverage
+        assert any(x["path"].endswith("SWP_Clean.lua") for x in ran["scripts"]), ran["scripts"]
         # #1864: --sweep-types takes NAME, PREFIX*, *SUFFIX and *INFIX*; a pattern that names no type is an error
         picked = os.path.join(out, "picked.sweep.json")
         rc = sweep(exe, "synthetic", picked, ["--sweep-scripts", "--sweep-types", "*error_b,*SCORING*,SWP_Clean"], log=lambda s: None)
@@ -344,6 +359,11 @@ def selftest(exe: str | None, out: str | None) -> int:
     setup_selftest()
     print("sweep selftest: OK")
     return 0
+
+
+def load_coverage(path: str) -> dict:
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
 
 
 def setup_selftest() -> None:

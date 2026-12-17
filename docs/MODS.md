@@ -395,7 +395,7 @@ C++ tools; each starts with `schema` and `version`, and the versioning rule abov
 | `alamo.game_flags` | 1 | `alamo_game --list-flags --json` (`print_flag_list` over `kGameFlags`, then the benchmark parsers' `benchmark_flags()` and `bench_new_flags()`): `flags` [{`flag`, `value`, `one_of`, `positive`}] | Command Center (`launch.rs`) |
 | `alamo.effect_audit` | 1 | `alamo_effect_audit --json` | tools |
 | `alamo.mod_audit` | 1 | `tools/modaudit/run_audit.py` ("Audit") | a reader; `audit.md` beside it is its summary |
-| `alamo.run_coverage` | 1 | `alamo_headless --skirmish-ai ... --audit-out FILE` or `--economy --galactic-ai ... --audit-out FILE` (`alamo/core/run_coverage.hpp`, its own writer; "Run coverage") | tools |
+| `alamo.run_coverage` | 1 | `alamo_headless --skirmish-ai ... --audit-out FILE`, `--economy --galactic-ai ... --audit-out FILE` or `--sweep ... --audit-out FILE` (`alamo/core/run_coverage.hpp`, its own writer; "Run coverage") | tools |
 | `alamo.sweep` | 2 | `alamo_headless --sweep space\|land\|synthetic [--sweep-scripts] --sweep-out FILE` (`headless/sweep_run.cpp`, its own writer; "Directed sweep") | the audit's `sweep` family |
 
 ### The mod picker
@@ -699,7 +699,7 @@ never an empty list that reads as "nothing found". `--report FILE` audits an exi
 | `value_census` | The load report's `audit.value_census` (`mod_check_values.cpp`) | A (class, tag) of retail's descriptor tables whose values in the mod's object types leave what the base game sets |
 | `reader_sites` | The load report's `audit.tags_set`, `docs/re/field_reader_sites.tsv`, the port's consumer files | A tag the mod sets whose retail readers and the port's disagree |
 | `call_shapes` | The load report's `audit.call_shapes` (`mod_check_call_shapes.cpp`) | A call of an engine binding in the mod's own Lua whose argument count, `.` / `:` or use of the value the port treats differently from retail's argument contract |
-| `run_coverage` | The load report's `audit.run_inventory` (`mod_check_inventory.cpp`), the corpus runs' `alamo.run_coverage` documents | The mod's own content no run reached: a script never loaded, a function or a run of code lines never executed, a binding the scripts call never called, a unit type never fielded, a projectile never spawned, an ability never used (switched on, a targeted one issued or applied, or its effect on), a hardpoint never fired, a story event never fired |
+| `run_coverage` | The load report's `audit.run_inventory` (`mod_check_inventory.cpp`), the `alamo.run_coverage` documents of the corpus runs and the directed sweeps | The mod's own content no run reached: a script never loaded, a function or a run of code lines never executed, a binding the scripts call never called, a unit type never fielded, a projectile never spawned, an ability never used (switched on, a targeted one issued or applied, or its effect on), a hardpoint never fired, a story event never fired |
 | `sweep` | The `alamo.sweep` documents of a directed sweep (`--sweep FILE\|DIR`; `--setup`: `*.sweep.json` in the setup's newest corpus folder that has one) | A unit type that failed an invariant of the sweep; an object-script error the scripted-object sweep raised, once per distinct text with the scripts and types that raised it ("Directed sweep") |
 
 **Quirk comments.** Comments are read from the raw bytes: XML comments, Lua block comments and runs of Lua line
@@ -808,9 +808,15 @@ is "not measured", never a figure of zero. The fixture's coverage comes from the
 
 ### Run coverage
 
-`alamo_headless --audit-out FILE` (with `--skirmish-ai` or `--economy --galactic-ai`) writes what the run exercised
-as the `alamo.run_coverage` document, version 1, when the process ends. It covers every run of the invocation: with
-`--check-workers` the counts are the sums of the worker counts' runs (the corpus runner gives one worker count per run).
+`alamo_headless --audit-out FILE` (with `--skirmish-ai`, `--economy --galactic-ai` or `--sweep`) writes what the run
+exercised as the `alamo.run_coverage` document, version 1, when the process ends. It covers every run of the
+invocation: with `--check-workers` the counts are the sums of the worker counts' runs (the corpus runner gives one
+worker count per run). The sources the audit merges are the corpus runs (`run_corpus.py`, `<run>.coverage.json` beside
+each run's log) and the directed sweeps (#1865): `sweep.py` gives every run of a sweep `--audit-out`, so
+`<kind>[.scripts].sweep.coverage.json` lies beside the sweep document (a run resumed after an early end writes
+`.resume<N>.coverage.json`; a run that ended early writes none, so what it ran before the end is not counted). A sweep
+fields every unit type and uses every ability, so "reached" then counts what the sweep exercised (`run` is
+`"sweep <kind> [scripts ]<map>"`).
 
 | Key | Contents |
 |---|---|
