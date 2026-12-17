@@ -149,6 +149,7 @@ private:
         std::set<uint32_t> descs;
         for (const ObjectId id : group_) descs.insert(b.combat().desc_index(id));
         std::set<uint8_t> abilities;
+        std::set<uint8_t> on_at_spawn;  // Active_By_Default: the battle switched it on when the member spawned
         for (const uint32_t d : descs) {
             if (d >= data.units.size()) continue;
             const tc::UnitDesc& u = data.units[d];
@@ -158,11 +159,14 @@ private:
             if (u.weapon_projectile >= 0 || !u.weapon_projectiles.empty()) weapon_slot(u.name, kUnitWeapon, r);
             if (d < b.tables().abilities.objects.size())
                 for (const ta::UnitAbilityRecord& a : b.tables().abilities.objects[d].unit_abilities)
-                    if (a.type != 0) abilities.insert(a.type);
+                    if (a.type != 0) {
+                        abilities.insert(a.type);
+                        if (a.active_by_default) on_at_spawn.insert(a.type);
+                    }
         }
         for (const uint8_t a : abilities) {
             ability_index_[a] = r.abilities.size();
-            r.abilities.push_back({ta::ability_type_info(a).name, false});
+            r.abilities.push_back({ta::ability_type_info(a).name, on_at_spawn.count(a) != 0});
         }
     }
 
@@ -355,19 +359,33 @@ private:
 
 }  // namespace
 
-bool sweep_prepare_battle(SimHost& host, CampaignBattles& battles, uint8_t player, uint8_t enemy) {
+namespace {
+
+// Removes every live unit of the two sides: the map's own before the first group, and after each group whatever it left
+// behind (spawned squadrons, deployed troopers, destruction survivors), so the next group meets an empty field.
+bool clear_sides(SimHost& host, CampaignBattles& battles, uint8_t player, uint8_t enemy) {
     TacticalBattle* b = battles.battle();
     TacticalMode* mode = host.tactical();
     if (!b || !mode) return false;
-    b->reward_enable_victory(true, 0);
     objects::ObjectStore& store = mode->primary();
-    std::vector<ObjectId> map_units;
+    std::vector<ObjectId> left;
     for (const TacticalBattle::Unit& u : b->units())
         if (const objects::ObjectHandle h = store.find(u.id); u.alive && h && (store.owner(h) == player || store.owner(h) == enemy))
-            map_units.push_back(u.id);
-    for (const ObjectId id : map_units)
+            left.push_back(u.id);
+    for (const ObjectId id : left)
         if (const objects::ObjectHandle h = store.find(id)) b->script_despawn(*mode, h);
-    host.tick_once();
+    if (!left.empty()) host.tick_once();
+    return true;
+}
+
+}  // namespace
+
+bool sweep_prepare_battle(SimHost& host, CampaignBattles& battles, uint8_t player, uint8_t enemy, uint32_t warmup_frames) {
+    TacticalBattle* b = battles.battle();
+    if (!b || !host.tactical()) return false;
+    b->reward_enable_victory(true, 0);
+    clear_sides(host, battles, player, enemy);
+    for (uint32_t f = 0; f < warmup_frames; ++f) host.tick_once();
     return true;
 }
 
@@ -382,6 +400,7 @@ SweepResult sweep_group(SimHost& host, CampaignBattles& battles, uint32_t type, 
         r.error = "unknown exception";
     }
     if (!r.error.empty()) r.failed.push_back("exception");
+    else clear_sides(host, battles, player, enemy);
     return r;
 }
 

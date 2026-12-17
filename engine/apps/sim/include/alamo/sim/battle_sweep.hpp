@@ -50,11 +50,15 @@ struct SweepResult {
 };
 
 // Readies the running battle for a sweep: holds it open (a victory hold: losing every unit does not end it) and removes
-// the map's units of `player` and `enemy`. False without a battle.
-bool sweep_prepare_battle(SimHost& host, CampaignBattles& battles, uint8_t player = 0, uint8_t enemy = 1);
+// the map's units of `player` and `enemy`, then runs `warmup_frames` frames: a land group ordered to move in the first
+// frames of a battle keeps its goal without moving (on Thrawn's Revenge's _MP_LAND_BLOOD_GULCH 68 of 150 types did),
+// which would report every first group as stuck. False without a battle.
+bool sweep_prepare_battle(SimHost& host, CampaignBattles& battles, uint8_t player = 0, uint8_t enemy = 1,
+                          uint32_t warmup_frames = 300);
 
 // One step. `type` is an objects TypeIndex; `company`: spawn it as a company / squadron (its members). The target group
 // is `target` (same rules) of player `enemy`. Ticks `host`. Fills `failed`; never throws (an exception is `error`).
+// Afterwards every live unit of both sides is removed, including what the group spawned or left behind.
 SweepResult sweep_group(SimHost& host, CampaignBattles& battles, uint32_t type, bool company, uint32_t target, bool target_company,
                         const SweepLimits& limits, uint8_t player = 0, uint8_t enemy = 1);
 

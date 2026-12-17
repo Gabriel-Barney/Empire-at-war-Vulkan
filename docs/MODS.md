@@ -828,7 +828,7 @@ sweeps the galactic `SpaceUnit` and `Squadron` types, land the `GroundUnit` type
 any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod arguments, `--map` (default `_MP_SPACE_KUAT` /
 `_MP_LAND_UTAPAU`), the first two playable factions or `--factions A,B`; `--sweep-types NAME,PREFIX*` and
 `--sweep-limit N` narrow it. A battle fields `--sweep-batch N` groups (default 25), then the next group starts a new one
-(a battle that has fielded thousands of units slows down); the map's own units of both sides are removed first. Per group the sweep:
+(a battle that has fielded thousands of units slows down); the map's own units of both sides are removed first and the battle runs 300 frames before the first group (a land group ordered to move in a battle's first frames keeps its goal without moving). Per group the sweep:
 
 1. spawns it for player 0 left of the playable box's middle and orders a short move;
 2. spawns a group of the same type for player 1 in front of it at 0.7 of its range, orders an attack on it, and uses
@@ -837,7 +837,8 @@ any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod argument
    are missing;
 3. while a weapon has not fired (a hardpoint whose fire cone faces another way), moves the target group behind the
    group, then to its left and right, with a new target group when the last one is dead;
-4. deals every member and target damage it cannot survive and removes what is left.
+4. deals every member and target damage it cannot survive, then removes every live unit of both sides (what the group
+   spawned or left behind included).
 
 | Invariant | Fails when |
 |---|---|
@@ -849,7 +850,7 @@ any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod argument
 | `destroyed` | a member survived the kill step |
 | `finite` | a member's position was not finite after a tick |
 | `lua` | an object script raised a Lua error while the group was fielded |
-| `ability:<name>` | an ability was neither accepted as a command nor raised a use event |
+| `ability:<name>` | an ability was neither accepted as a command nor raised a use event (one with `Active_By_Default` counts as used: the battle switches it on at spawn) |
 | `exception` | the step threw; the next group starts a new battle |
 | `crash` | the process ended while the group was fielded (below) |
 
