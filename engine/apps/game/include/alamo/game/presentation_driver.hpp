@@ -69,7 +69,8 @@ struct BenchScenarioState {
 };
 
 struct DemoCamera {
-    double tick_start = -1.0;
+    void restart();
+    void begin_tick(double now);
     float interpolation(double now, uint32_t period_ms) const;
     double shot_start = -1.0;
     uint32_t shots = 0;
@@ -77,6 +78,10 @@ struct DemoCamera {
     bool side_view = true;
     float yaw = 0.0f;
     DemoCamStats stats;
+
+private:
+    double tick_start_ = -1.0;
+    double interval_ms_ = 0.0;
 };
 
 struct PresentationDriver {

@@ -5,11 +5,25 @@
 
 namespace alamo::game {
 
+void DemoCamera::restart() {
+    tick_start_ = shot_start = -1.0;
+}
+
 // [port] #1608 tier 1: sample both snapshots and camera keys at frame start.
 // A slow tick shortens the next completion interval without changing the pace.
+void DemoCamera::begin_tick(double now) {
+    interval_ms_ = tick_start_ < 0.0 ? 0.0 : (now - tick_start_) * 1000.0;
+    tick_start_ = now;
+}
+
 float DemoCamera::interpolation(double now, uint32_t period_ms) const {
-    if (tick_start < 0.0 || !period_ms) return 1.0f;
-    return static_cast<float>(std::clamp((now - tick_start) * 1000.0 / period_ms, 0.0, 1.0));
+    if (tick_start_ < 0.0 || !period_ms) return 1.0f;
+    // If a draw just missed the deadline, starting at zero would repeat nearly
+    // the same pose. Advance by the late fraction of the last interval and still
+    // reach the next deadline. Ignore timer rounding and gaps of a full extra tick.
+    const bool late = interval_ms_ >= period_ms + 1.0 && interval_ms_ < 2.0 * period_ms;
+    const double remaining_ms = period_ms - (now - tick_start_) * 1000.0;
+    return static_cast<float>(std::clamp(1.0 - remaining_ms / (late ? interval_ms_ : period_ms), 0.0, 1.0));
 }
 
 const BenchMenuScene* BenchSceneQueue::begin(std::string_view id, std::vector<BenchMenuScene> scenes) {

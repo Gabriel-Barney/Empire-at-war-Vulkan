@@ -76,8 +76,7 @@ bool App::start_attract_map() {
         c.map = m;
         if (start_session(make_session_spec(c, session_options()))) {
             ++driver_.attract_runs;
-            driver_.demo.tick_start = -1.0;
-            driver_.demo.shot_start = -1.0;
+            driver_.demo.restart();
             audio_flags();
             std::printf("attract: demo on %s (start %" PRIu64 ")\n", m.c_str(), driver_.attract.starts());
             return true;
