@@ -110,7 +110,11 @@ AttractController::Request PresentationDriver::step(double now, int32_t x, int32
     last_mouse_x_ = x;
     last_mouse_y_ = y;
     using Request = AttractController::Request;
-    if (background_ == Background::Clear && !finished) return schedule(now, attract.update(now, input || moved, dialogs));
+    if (!finished && (background_ == Background::Clear || background_ == Background::Warming)) {
+        const Request request = attract.update(now, input || moved, dialogs);
+        // If this map never got a camera, the next deadline can load directly under black.
+        return background_ == Background::Warming ? request : schedule(now, request);
+    }
     attract.update_idle(now, input || moved);
     if (!finished && background_ != Background::Covered) return Request::None;
     // An early finish already removed the battle view. Reuse any scheduled

@@ -47,7 +47,9 @@ void App::post_tick() {
     corruption_speech_feedback();  // #62 t05
     if (session_->in_battle()) {
         if (!bview_.active()) {
-            begin_battle();
+            // Let the menu present and process input between the hidden
+            // galaxy's battle push and the new map's GPU upload.
+            if (!demo_session() || !driver_.warming()) begin_battle();
             return;
         }
         sync_simplified_colors();  // #468
@@ -177,6 +179,10 @@ game::SimGateInput App::sim_gate_input() const {
 }
 
 void App::step_sim() {
+    if (demo_session() && driver_.warming() && session_->in_battle() && !bview_.active()) {
+        begin_battle();  // a failed view clears the fade, so this runs only once
+        return;
+    }
     const game::SimGateInput start = sim_gate_input();
     const game::SimTickPlan plan = game::sim_tick_plan(start);
     const bool campaign = plan.schedule == game::SimSchedule::Realtime && screen() == Screen::Galactic;

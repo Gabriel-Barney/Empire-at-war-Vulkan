@@ -1165,13 +1165,61 @@ CinematicPose sample_battle_shot(const BattleCamShot& shot, const KeyAnchors& an
     return {prev_eye * (1.0f - alpha) + eye * alpha, prev_look * (1.0f - alpha) + look * alpha};
 }
 
+// [port] #1628, tier 1 (menu playback and test_flyby_turn): smooth abrupt
+// clearance and heading changes only on menu flybys. Leave authored travel intact.
+CinematicPose FlybyPath::sample(int32_t clock, float alpha, Vec3 eye, Vec3 look, Vec3 clearance) {
+    if (clock != clock_) {
+        const bool first = clock_ < 0 || clock < clock_;
+        if (!first) {
+            // Losing a hull can release the entire clearance offset at once.
+            // Limit the correction to 900 units/s without slowing a wide orbit.
+            constexpr float max_step = 900.0f / kCinematicFps;
+            const Vec3 delta = clearance - current_.clearance;
+            const float step = length(delta);
+            if (step > max_step) clearance = current_.clearance + delta * (max_step / step);
+        }
+        const Vec3 aim = look - (eye + clearance);
+        const float distance = length(aim);
+        Vec3 forward = first ? Vec3{0, 1, 0} : current_.forward;
+        if (distance > 0.001f) forward = aim * (1.0f / distance);
+        if (!first) {
+            // A target entering from hyperspace can cross the camera in one tick.
+            // Turn on the unit sphere, independent of the target's range.
+            constexpr float max_turn = 90.0f * kDegToRad / kCinematicFps;
+            const Vec3 from = current_.forward;
+            const float cosine = tactical::dot(from, forward);
+            if (cosine < std::cos(max_turn)) {
+                Vec3 tangent = forward - from * cosine;
+                if (length(tangent) < 0.001f)
+                    tangent = tactical::cross(from, std::abs(from.z) < 0.9f ? Vec3{0, 0, 1} : Vec3{1, 0, 0});
+                forward = from * std::cos(max_turn) + tangent * (std::sin(max_turn) / length(tangent));
+            }
+        }
+        previous_ = middle_;
+        middle_ = current_;
+        current_ = {eye, clearance, forward, std::max(1.0f, distance)};
+        if (first) previous_ = middle_ = current_;
+        clock_ = clock;
+    }
+    // Quadratic B-spline. Adjacent intervals share the midpoint and tangent
+    // at each join. Only the sample fraction changes on repeated draws.
+    const float a = 0.5f * (1.0f - alpha) * (1.0f - alpha);
+    const float c = 0.5f * alpha * alpha;
+    const float b = 1.0f - a - c;
+    const Vec3 travel = middle_.eye + (current_.eye - middle_.eye) * alpha;
+    const Vec3 position = travel + previous_.clearance * a + middle_.clearance * b + current_.clearance * c;
+    const Vec3 direction = previous_.forward * a + middle_.forward * b + current_.forward * c;
+    const float range = previous_.distance * a + middle_.distance * b + current_.distance * c;
+    return {position, position + direction * (range / length(direction))};
+}
+
 float battle_cam_far_clip(bool space, float tactical_far) {
     // #1606: a long space flyby can frame a fleet beyond the stock cinematic range.
     return space ? std::max(10000.0f, tactical_far) : 10000.0f;
 }
 
 tactical::Vec3 clear_space_battle_cam_eye(tactical::Vec3 eye, std::span<const HullClearanceObject> objects, float margin,
-                                         float previous_z) {
+                                         std::optional<float> previous_z) {
     const float pad = margin > 0.0f ? margin : 0.0f;
     const auto radius = [pad](const HullClearanceObject& obj) {
         if (!obj.drawable || obj.background || obj.hidden_or_inactive || !obj.combat_unit) return 0.0f;
@@ -1196,9 +1244,9 @@ tactical::Vec3 clear_space_battle_cam_eye(tactical::Vec3 eye, std::span<const Hu
         }
         if (!moved) return eye;
     }
-    // Opposing normals can cycle forever. At fixed XY leave the overlapping spheres
-    // on the previous frame's side so crossing Z=0 doesn't flip a trapped camera.
-    const float side = (previous_z != 0.0f ? previous_z : eye.z) < 0.0f ? -1.0f : 1.0f;
+    // Opposing normals can cycle forever. Pick the previous eye's side of the
+    // first obstructing hull and keep moving that way through the overlap.
+    float side = 0.0f;
     float pass_z;
     do {
         pass_z = eye.z;
@@ -1206,8 +1254,9 @@ tactical::Vec3 clear_space_battle_cam_eye(tactical::Vec3 eye, std::span<const Hu
             const float r = radius(obj);
             const Vec3 delta = eye - obj.position;
             const float h2 = r * r - delta.x * delta.x - delta.y * delta.y;
-            if (h2 > delta.z * delta.z)
-                eye.z = obj.position.z + side * (std::sqrt(h2) + slack);
+            if (h2 <= delta.z * delta.z) continue;
+            if (side == 0.0f) side = previous_z.value_or(eye.z) < obj.position.z ? -1.0f : 1.0f;
+            eye.z = obj.position.z + side * (std::sqrt(h2) + slack);
         }
     } while (side * (eye.z - pass_z) > 0.0f);
     return eye;

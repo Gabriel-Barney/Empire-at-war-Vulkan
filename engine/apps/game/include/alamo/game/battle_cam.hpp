@@ -470,6 +470,20 @@ struct SpaceFocusLatch {
     void reset() { consumed_key = -1; }
 };
 
+// One menu shot. Inputs are tactical tick endpoints, alpha is the ship interpolation fraction.
+class FlybyPath {
+public:
+    CinematicPose sample(int32_t clock, float alpha, tactical::Vec3 eye, tactical::Vec3 look, tactical::Vec3 clearance = {});
+
+private:
+    struct Point {
+        tactical::Vec3 eye, clearance, forward;
+        float distance = 0.0f;
+    };
+    int32_t clock_ = -1;
+    Point previous_, middle_, current_;
+};
+
 // [port] #1466 / #1543: keep a space BattleCam / main-menu flyby eye clear of live drawn combat-unit hulls (ships and
 // stations) while ignoring background scenery (skydomes / auroras / planets with In_Background, whose radii can exceed
 // 80k and would otherwise eject the camera outside the skybox past zfar), non-drawn / hidden / dying / corpse /
@@ -483,7 +497,7 @@ struct HullClearanceObject {
     bool combat_unit = false;
 };
 tactical::Vec3 clear_space_battle_cam_eye(tactical::Vec3 eye, std::span<const HullClearanceObject> objects,
-                                         float margin = 16.0f, float previous_z = 0.0f);
+                                         float margin = 16.0f, std::optional<float> previous_z = std::nullopt);
 float battle_cam_far_clip(bool space, float tactical_far);
 
 }  // namespace alamo::game

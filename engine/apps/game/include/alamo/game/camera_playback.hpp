@@ -46,7 +46,8 @@ struct CinematicView {
     uint32_t cam_start = 0;        // tactical frame of that shot's start (shot clock 0)
     int32_t cam_clock = 0;         // its shot clock at the frame being drawn
     float render_alpha = 1.0f;    // same sample as the rendered ships
-    float clearance_z = 0.0f;      // previous clear eye height within this shot
+    std::optional<float> clearance_z;  // previous clear eye height within this shot
+    FlybyPath flyby;
     ui::Vec3 flyby_up{};       // unrolled screen up within this menu shot
     InterestingState interesting;  // #568 +0x360 / +0x368 / +0x370
     objects::ObjectId engine_object = objects::kNoObjectId;  // +0x318: the object whose engine loop plays (#564)

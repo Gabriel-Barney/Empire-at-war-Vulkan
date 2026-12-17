@@ -897,7 +897,7 @@ void App::start_battle_view() {
         if (flow_.on(ScreenEvent::LoadScreenDone)) {
             audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
         }
-    } else {
+    } else if (!demo_session()) {
         // Preload move-ack particles and radar event models during battle load so first right-click / ping never stalls gameplay.
         bview_.preload_move_acks(ui_.tactical_config.ack_fx);
         if (ui_.radar_models_ok) {
@@ -930,7 +930,7 @@ void App::start_battle_view() {
     }
     audio_.battle_reset();
     cinematic_reset();  // refixf t05
-    build_radar_terrain();  // #69 t04: snapshot passability before the first simulation tick
+    if (!demo_session()) build_radar_terrain();  // #69 t04: snapshot passability before the first simulation tick
 }
 
 void App::stop_battle_view() {

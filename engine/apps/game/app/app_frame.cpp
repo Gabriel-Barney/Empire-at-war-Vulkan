@@ -453,7 +453,7 @@ bool App::render_frame() {
         demo_ready = demo && camera_ready && present_settled();
         const double cover = driver_.background_alpha(now_s_, demo_ready ? demo_frame : 0);
         // [port] docs/DECISIONS.md "Menu battle transitions": keep the logo above the fade.
-        black(0, battle_view ? cover : 1.0);
+        black(0, battle_view && camera_ready ? cover : 1.0);
         backdrop = ui_.gui.backdrop();
         ui_.gui.set_backdrop({});
         if (const ui::GuiImage img = ui_.gui.image(backdrop); img.valid) {
@@ -713,8 +713,6 @@ void App::frame() {
             raw.keys_down = {};
         }
     }
-    // OI host: attract demo (idle clock, idle pause, map cycle); input reaches the menus as usual.
-    attract_step(raw);
     // 2. Routing: overlay -> dialogs -> HUD -> world.
     ui::RouteHooks hooks;
     hooks.dialog_hit = [this](int32_t x, int32_t y) { return ui_.gui.hit(x, y); };
@@ -761,6 +759,8 @@ void App::frame() {
     std::vector<ui::MenuAction> acts;
     ui_.front.update(controls_.gui_events, raw, acts);
     handle_menu_actions(acts);
+    // Give menu actions priority over loading the next background.
+    const bool started_demo = attract_step(raw);
     poll_mod_check(mods_, ui_.front, ui_.text.language);  // a finished mod load report goes to the picker
     {  // in-game screens: battle end, retreat, planet info, buy units, story, holocron (P4)
         std::vector<ui::ScreenAction> sacts;
@@ -839,10 +839,10 @@ void App::frame() {
     // 3. Sim, then the story's presentation ops (movies, audio) of the ticks just run; Lua movies advance.
     session_ui_.transition.start_pending(*this);  // the load screen is already up
     game::StoryOverlay::Frame story_frame_ops;
-    story_frame_ops.simulation = [this] {
+    story_frame_ops.simulation = [this, started_demo] {
         {
             const auto sim0 = Clock::now();
-            step_sim();
+            if (!started_demo || !demo_session()) step_sim();
             ft_.sim = static_cast<float>(ms_since(sim0));
         }
         cinematic_step();  // shot clock from the tactical frame, timer end, letterbox slide

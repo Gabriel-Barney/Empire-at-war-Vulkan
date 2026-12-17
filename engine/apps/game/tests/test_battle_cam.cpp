@@ -1030,6 +1030,57 @@ void test_menu_flyby() {
     for (size_t i = 0; i < slow.size(); ++i) CHECK(near(slow[i], fast[i]));
 }
 
+// A newly visible target can move the look key across the sky in one tick.
+// The listener and the renderer must see the same turn, even between ticks.
+void test_flyby_turn() {
+    const auto track = [](int hz) {
+        FlybyPath path;
+        std::vector<CinematicPose> checkpoints;
+        float heading = 0.0f;
+        V3 previous{};
+        for (int i = 0; i <= hz * 2; ++i) {
+            const int tick = 1 + i * 30 / hz;
+            const float alpha = static_cast<float>(i * 30 % hz) / static_cast<float>(hz);
+            const V3 eye{static_cast<float>(tick - 1), 0.0f, 0.0f};
+            const V3 look = eye + (tick < 5 ? V3{100.0f, 0.0f, 0.0f} : V3{0.0f, 6000.0f, 0.0f});
+            const auto pose = path.sample(tick, alpha, eye, look);
+            const auto repeat = path.sample(tick, alpha, eye, look);
+            CHECK(near(pose.eye, repeat.eye) && near(pose.look, repeat.look));
+            const V3 delta = pose.look - pose.eye;
+            const float angle = std::atan2(delta.y, delta.x);
+            CHECK(angle >= heading - 0.0001f && angle - heading < 1.7f / static_cast<float>(hz));
+            CHECK(pose.eye.x >= previous.x && pose.eye.x - previous.x < 30.1f / static_cast<float>(hz));
+            previous = pose.eye;
+            heading = angle;
+            if (i % (hz / 12) == 0) checkpoints.push_back(pose);
+        }
+        CHECK(heading > 1.57f && previous.x > 58.0f);
+        return checkpoints;
+    };
+    const auto slow = track(60), fast = track(144);
+    CHECK(slow.size() == fast.size());
+    for (size_t i = 0; i < slow.size(); ++i) {
+        CHECK(near(slow[i].eye, fast[i].eye));
+        CHECK(near(slow[i].look, fast[i].look));
+    }
+    // A departing hull on Bilbringi released a 147-unit clearance push in one tick.
+    FlybyPath release;
+    float x = 147.0f;
+    for (int tick = 0; tick <= 10; ++tick) {
+        const auto sample = release.sample(tick, 1.0f, {}, {0, 500, 0}, {tick == 0 ? 147.0f : 0.0f, 0, 0});
+        CHECK(sample.eye.x <= x && x - sample.eye.x <= 30.0f);
+        x = sample.eye.x;
+    }
+    CHECK(x == 0.0f);
+
+    // Orinda's wide orbit travels 80 units per tick without a hull push.
+    FlybyPath orbit;
+    for (int tick = 0; tick <= 100; ++tick) {
+        const auto sample = orbit.sample(tick, 1.0f, {80.0f * static_cast<float>(tick), 0, 0}, {0, 6000, 0});
+        CHECK(near(sample.eye.x, 80.0f * static_cast<float>(tick)));
+    }
+}
+
 // A drawn snapshot can lose the subject before the next tactical tick ends the shot.
 void test_flyby_subject_loss() {
     World w;
@@ -1858,6 +1909,30 @@ void test_space_hull_clearance() {
     const V3 below = clear_space_battle_cam_eye({150.0f, 200.0f, -0.01f}, overlap);
     const V3 above = clear_space_battle_cam_eye({150.0f, 200.0f, 0.01f}, overlap, 16.0f, below.z);
     CHECK(below.z < 0.0f && near(below, above, 1.0f));
+    // TR Orinda: the camera is above both hulls, but still below world zero.
+    auto fleet = overlap;
+    for (auto& ship : fleet) ship.position.z -= 690.0f;
+    const V3 high = clear_space_battle_cam_eye({150.0f, 200.0f, 0.01f}, overlap);
+    const V3 shifted = clear_space_battle_cam_eye({150.0f, 200.0f, -690.01f}, fleet, 16.0f, high.z - 690.0f);
+    CHECK(near(shifted, high - V3{0, 0, 690}, 1.0f));
+    // A hull crossing the camera needs the final projection even between
+    // ticks. Keep the view outside the ship and follow it without a snap.
+    FlybyPath crossing;
+    V3 last{};
+    for (int tick = 0; tick <= 10; ++tick) {
+        auto ship = with_ship.back();
+        ship.position = {160.0f - 10.0f * static_cast<float>(tick), 0, 0};
+        const std::span hull(&ship, 1);
+        const V3 push = clear_space_battle_cam_eye({}, hull);
+        for (float alpha : {0.0f, 0.5f, 1.0f}) {
+            const auto pose = crossing.sample(tick, alpha, {}, {0, 100, 0}, push);
+            ship.position.x = 160.0f - 10.0f * (static_cast<float>(tick) - 1.0f + alpha);
+            const V3 drawn = clear_space_battle_cam_eye(pose.eye, hull);
+            CHECK(ship.position.x - drawn.x >= 136.0f);
+            CHECK(drawn.x <= last.x && last.x - drawn.x <= 5.01f);
+            last = drawn;
+        }
+    }
     for (int order = 0; order < 2; ++order) {
         for (float z : {-10.0f, 0.0f, 10.0f}) {
             const V3 clear = clear_space_battle_cam_eye({150.0f, 200.0f, z}, overlap);
@@ -1941,6 +2016,7 @@ int main() {
     test_fighter_chase();
     test_follow_dispatch();
     test_menu_flyby();
+    test_flyby_turn();
     test_flyby_subject_loss();
     test_flyby_vertical();
     test_interesting_chain();
