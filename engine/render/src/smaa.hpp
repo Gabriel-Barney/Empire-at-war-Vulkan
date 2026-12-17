@@ -23,8 +23,12 @@ public:
     SmaaPass(const SmaaPass&) = delete;
     SmaaPass& operator=(const SmaaPass&) = delete;
 
-    bool init(rhi::Context& ctx, rhi::Allocator& alloc);
+    // `cache`: the renderer's built-in pipeline cache (RendererCore::builtin_.cache), outliving the pass.
+    bool init(rhi::Context& ctx, rhi::Allocator& alloc, const rhi::PipelineCache& cache);
     void shutdown();  // GPU idle
+    // #1887 Builds the pipelines record() would build first for these formats (RendererCore's warm-up job, before the
+    // render thread adopts the pass). False when one could not be created (logged).
+    bool warm(VkFormat scene_format) { return blend_pipeline(scene_format) != VK_NULL_HANDLE; }
     // Records outside rendering. `scene` colour (any tracked state) is anti-aliased in place and left as a colour
     // attachment; `scratch` (same extent and format as the scene colour) receives a copy of it first. False (scene
     // untouched) when the sizes differ or a target, descriptor set, lookup texture or pipeline is missing.
@@ -33,13 +37,14 @@ public:
 private:
     struct Push;
     VkPipeline pipeline(int which, VkFormat color_format);  // 0 edges, 1 weights, 2 blend
+    VkPipeline blend_pipeline(VkFormat format);  // cached per scene colour format
     bool ensure_targets(VkExtent2D ext);
     bool ensure_lookup(const rhi::DeviceFns& fn, VkCommandBuffer cmd);
     void write_sets(VkImageView scratch_view);
 
     rhi::Context* ctx_ = nullptr;
     rhi::Allocator* alloc_ = nullptr;
-    rhi::PipelineCache cache_;
+    const rhi::PipelineCache* cache_ = nullptr;
     rhi::SamplerCache samplers_;
     rhi::DescriptorAllocator pool_;  // three long-lived sets (rewritten only when a view changes)
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;

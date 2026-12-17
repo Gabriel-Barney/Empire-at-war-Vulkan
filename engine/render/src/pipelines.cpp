@@ -526,6 +526,12 @@ std::filesystem::path default_pipeline_cache_dir() {
     return std::filesystem::temp_directory_path() / "alamo" / "render";
 }
 
+std::filesystem::path builtin_pipeline_cache_path(const std::filesystem::path& dir, const rhi::DeviceCaps& caps) {
+    char name[64];
+    std::snprintf(name, sizeof name, "alamo_builtin_%04x_%04x.vkcache", caps.vendor_id, caps.device_id);
+    return alamo::long_path(dir / name);  // \\?\ on Windows, as PipelineManager::cache_path()
+}
+
 // ------------------------------------------------------------------------------ manager
 
 namespace {

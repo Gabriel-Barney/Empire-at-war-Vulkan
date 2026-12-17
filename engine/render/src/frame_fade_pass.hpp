@@ -15,8 +15,12 @@ public:
     FrameFadePass(const FrameFadePass&) = delete;
     FrameFadePass& operator=(const FrameFadePass&) = delete;
 
-    bool init(rhi::Context& ctx, rhi::Allocator& alloc);
+    // `cache`: the renderer's built-in pipeline cache (RendererCore::builtin_.cache), outliving the pass.
+    bool init(rhi::Context& ctx, rhi::Allocator& alloc, const rhi::PipelineCache& cache);
     void shutdown();  // GPU idle
+    // #1887 Builds the pipelines record() would build first for these formats (RendererCore's warm-up job, before the
+    // render thread adopts the pass). False when one could not be created (logged).
+    bool warm(VkFormat format) { return ensure_pipeline(format); }
     // `color` (view `view`, `format`, `extent`) is in `state` and is left in `after`. alpha > 0 draws the captured scene
     // over it (nothing when there is none of this size / format); capture then copies the result into the captured
     // scene. False when a requested part could not be recorded (no pipeline, descriptor or image).
@@ -30,7 +34,7 @@ private:
 
     rhi::Context* ctx_ = nullptr;
     rhi::Allocator* alloc_ = nullptr;
-    rhi::PipelineCache cache_;
+    const rhi::PipelineCache* cache_ = nullptr;
     rhi::SamplerCache samplers_;
     VkDescriptorSetLayout set_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;

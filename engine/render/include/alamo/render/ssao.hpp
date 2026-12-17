@@ -39,8 +39,12 @@ public:
     SsaoPass(const SsaoPass&) = delete;
     SsaoPass& operator=(const SsaoPass&) = delete;
 
-    bool init(rhi::Context& ctx, rhi::Allocator& alloc);
+    // `cache`: the renderer's built-in pipeline cache (RendererCore::builtin_.cache), outliving the pass.
+    bool init(rhi::Context& ctx, rhi::Allocator& alloc, const rhi::PipelineCache& cache);
     void shutdown();  // caller makes sure the GPU is idle
+    // #1887 Builds the pipelines record() would build first for these formats (RendererCore's warm-up job, before the
+    // render thread adopts the pass). False when one could not be created (logged).
+    bool warm(VkFormat color_format, VkSampleCountFlagBits samples) { return apply_pipeline(color_format, samples) != VK_NULL_HANDLE; }
     // Records outside rendering: `depth_src` depth -> DepthRead (left there; the next scene pass transitions it back),
     // AO + blur into the half-res targets (recreated on a size change), then the multiply into the colour of `scene`
     // (color_format = its format, `samples` its sample count; [port] MSAA: a multisampled scene with its resolved depth in
@@ -53,9 +57,10 @@ public:
 private:
     struct Push;
     VkPipeline pipeline(int which, VkFormat color_format, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT);  // 0 AO, 1 blur, 2 apply
+    VkPipeline apply_pipeline(VkFormat color_format, VkSampleCountFlagBits samples);  // cached per format / sample count
     rhi::Context* ctx_ = nullptr;
     rhi::Allocator* alloc_ = nullptr;
-    rhi::PipelineCache cache_;
+    const rhi::PipelineCache* cache_ = nullptr;
     rhi::SamplerCache samplers_;
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;

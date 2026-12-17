@@ -85,8 +85,9 @@ uint32_t Renderer::textures_resident() const { return core_->textures_resident()
 uint32_t Renderer::texture_slot_high_water() const { return core_->texture_slot_high_water(); }
 uint32_t Renderer::texture_slots_pending() const { return core_->texture_slots_pending(); }
 
-void Renderer::wait_pipelines() { core_->pipelines().wait_idle(); }
+void Renderer::wait_pipelines() { core_->wait_pipelines(); }
 PipelineManager::Stats Renderer::pipeline_stats() const { return core_->pipelines().stats(); }
+const rhi::PipelineCache& Renderer::builtin_pipelines() const { return core_->builtin_pipelines(); }
 bool Renderer::dxc_available() const { return core_->dxc_available(); }
 const std::string& Renderer::dxc_status() const { return core_->dxc_status(); }
 void Renderer::wait_translations() { core_->wait_translations(); }

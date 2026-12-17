@@ -22,10 +22,11 @@ struct SmaaPass::Push {
     float metrics[4];  // 1 / width, 1 / height, width, height
 };
 
-bool SmaaPass::init(rhi::Context& ctx, rhi::Allocator& alloc) {
+bool SmaaPass::init(rhi::Context& ctx, rhi::Allocator& alloc, const rhi::PipelineCache& cache) {
     shutdown();
     ctx_ = &ctx;
     alloc_ = &alloc;
+    cache_ = &cache;
     samplers_.init(ctx);
     const rhi::DeviceFns& fn = ctx.vkd();
     VkDescriptorSetLayoutBinding b[5]{};
@@ -46,7 +47,7 @@ bool SmaaPass::init(rhi::Context& ctx, rhi::Allocator& alloc) {
     ratios.sampled_images = 9;
     ratios.samplers = 6;
     ratios.max_pools = 1;
-    if (!cache_.init(ctx) || !pool_.init(ctx, ratios) ||
+    if (!pool_.init(ctx, ratios) ||
         fn.vkCreateDescriptorSetLayout(ctx.device(), &ci, nullptr, &set_layout_) != VK_SUCCESS) {
         log::errorf("render", "smaa: layout creation failed");
         shutdown();
@@ -92,7 +93,7 @@ void SmaaPass::shutdown() {
         if (staging_) alloc_->destroy(staging_);
     }
     lookup_ready_ = lookup_failed_ = false;
-    cache_.shutdown(false);
+    cache_ = nullptr;
     samplers_.shutdown();
     ctx_ = nullptr;
     alloc_ = nullptr;
@@ -115,7 +116,7 @@ VkPipeline SmaaPass::pipeline(int which, VkFormat color_format) {
     d.color_formats = std::span<const VkFormat>(&color_format, 1);
     d.layout = layout_;
     d.name = kName[which];
-    return cache_.create_graphics(d);
+    return cache_->create_graphics(d);
 }
 
 bool SmaaPass::ensure_targets(VkExtent2D ext) {
@@ -215,6 +216,18 @@ void SmaaPass::write_sets(VkImageView scratch_view) {
     set_views_[2] = weights_.color().view;
 }
 
+VkPipeline SmaaPass::blend_pipeline(VkFormat format) {
+    for (const Blend& bl : blend_)
+        if (bl.format == format) return bl.pipe;
+    const VkPipeline blend = pipeline(2, format);
+    if (!blend) {
+        log::errorf("render", "smaa: blend pipeline (format %d) failed", static_cast<int>(format));
+        return VK_NULL_HANDLE;
+    }
+    blend_.push_back({format, blend});
+    return blend;
+}
+
 bool SmaaPass::record(VkCommandBuffer cmd, rhi::RenderTarget& scene, rhi::RenderTarget& scratch) {
     if (!ctx_ || !layout_ || !scene.has_color() || !scratch.has_color()) return false;
     const VkExtent2D ext = scene.extent();
@@ -222,18 +235,8 @@ bool SmaaPass::record(VkCommandBuffer cmd, rhi::RenderTarget& scene, rhi::Render
         scratch.color().format != scene.color().format)
         return false;
     const rhi::DeviceFns& fn = ctx_->vkd();
-    const VkFormat format = scene.color().vk_format();
-    VkPipeline blend = VK_NULL_HANDLE;
-    for (const Blend& bl : blend_)
-        if (bl.format == format) blend = bl.pipe;
-    if (!blend) {
-        blend = pipeline(2, format);
-        if (!blend) {
-            log::errorf("render", "smaa: blend pipeline (format %d) failed", static_cast<int>(format));
-            return false;
-        }
-        blend_.push_back({format, blend});
-    }
+    const VkPipeline blend = blend_pipeline(scene.color().vk_format());
+    if (!blend) return false;
     if (!ensure_targets(ext) || !ensure_lookup(fn, cmd)) return false;
     if (set_views_[0] != scratch.color().view || set_views_[1] != edges_.color().view ||
         set_views_[2] != weights_.color().view) {

@@ -55,8 +55,15 @@ public:
     TaaPass& operator=(const TaaPass&) = delete;
 
     // `hot_set0`: the renderer's set-0 layout (FrameCB, DrawData, materials, bones, FF) the velocity pass binds.
-    bool init(rhi::Context& ctx, rhi::Allocator& alloc, VkDescriptorSetLayout hot_set0);
+    // `cache`: the renderer's built-in pipeline cache (RendererCore::builtin_.cache), outliving the pass.
+    bool init(rhi::Context& ctx, rhi::Allocator& alloc, const rhi::PipelineCache& cache, VkDescriptorSetLayout hot_set0);
     void shutdown();  // GPU idle
+    // #1887 Builds the resolve / sharpen / depth-history pipelines for the scene colour format, the velocity pipelines for
+    // the scene depth format and FSR's motion pipeline (so a switch to an upscaler does not compile either) on
+    // RendererCore's warm-up job, before the render thread adopts the pass. False when one could not be created (logged).
+    bool warm(VkFormat scene_color, VkFormat scene_depth) {
+        return ensure_pipelines(scene_color) && ensure_velocity_pipelines(scene_depth) && ensure_motion_pipeline();
+    }
     void reset() {  // the next frame starts over: no history, no object motion, jitter cycle from its first point
         history_valid_ = false;
         motion_.clear();
@@ -124,7 +131,7 @@ private:
 
     rhi::Context* ctx_ = nullptr;
     rhi::Allocator* alloc_ = nullptr;
-    rhi::PipelineCache cache_;
+    const rhi::PipelineCache* cache_ = nullptr;
     rhi::SamplerCache samplers_;
     VkDescriptorSetLayout set_resolve_ = VK_NULL_HANDLE, set_sharpen_ = VK_NULL_HANDLE, hot_set0_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout set_motion_ = VK_NULL_HANDLE;  // FSR motion pass: scene depth, velocity

@@ -22,12 +22,12 @@ static_assert(sizeof(Push) == 32);
 constexpr VkShaderStageFlags kPushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;  // VS declares the block too
 }  // namespace
 
-bool GammaPass::init(rhi::Context& ctx, rhi::Allocator& alloc) {
+bool GammaPass::init(rhi::Context& ctx, rhi::Allocator& alloc, const rhi::PipelineCache& cache) {
     shutdown();
     ctx_ = &ctx;
     alloc_ = &alloc;
+    cache_ = &cache;
     samplers_.init(ctx);
-    if (!cache_.init(ctx)) return false;
     set_ = detail::create_sampled_image_layout(ctx);
     if (!set_) return false;
     layout_ = rhi::create_pipeline_layout(ctx, {&set_, 1}, sizeof(Push), kPushStages);
@@ -50,7 +50,7 @@ void GammaPass::shutdown() {
     set_ = VK_NULL_HANDLE;
     scratch_.shutdown();
     scratch_format_ = VK_FORMAT_UNDEFINED;
-    cache_.shutdown(false);
+    cache_ = nullptr;
     samplers_.shutdown();
     ctx_ = nullptr;
     alloc_ = nullptr;
@@ -73,7 +73,7 @@ bool GammaPass::ensure_pipeline(VkFormat format) {
     d.color_formats = {&format, 1};
     d.layout = layout_;
     d.name = "render.gamma";
-    pipeline_ = cache_.create_graphics(d);
+    pipeline_ = cache_->create_graphics(d);
     pipeline_format_ = pipeline_ ? format : VK_FORMAT_UNDEFINED;
     if (!pipeline_) log::errorf("render", "gamma pipeline could not be created");
     return pipeline_ != VK_NULL_HANDLE;
@@ -160,9 +160,10 @@ bool RendererCore::apply_gamma(rhi::Frame& frame, VkCommandBuffer cmd, VkImage c
                            rhi::ImageState state, rhi::ImageState after, float gamma) {
     if (!(gamma >= 0.25f && gamma <= 4.0f) || std::fabs(gamma - 1.0f) < 1e-3f) return true;  // identity: nothing to do
     if (!ctx_) return false;
+    if (!gamma_ && builtin_.warm) gamma_ = builtin_.warm->gamma.take();
     if (!gamma_) {
         gamma_ = std::make_unique<GammaPass>();
-        if (!gamma_->init(*ctx_, *alloc_)) {
+        if (!gamma_->init(*ctx_, *alloc_, builtin_.cache)) {
             log::errorf("render", "gamma could not be initialised; frames are presented without it");
             gamma_.reset();
             return false;

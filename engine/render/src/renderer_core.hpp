@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "alamo/jobs/job_system.hpp"
 #include "alamo/render/renderer.hpp"
 
 namespace alamo::render {
@@ -35,6 +36,33 @@ class GammaPass;        // gamma.hpp: [port] output gamma
 class FrameFadePass;    // frame_fade_pass.hpp: #66 FrameEffectAlpha
 class FsrPass;          // fsr.hpp: [port] FSR upscaling
 class XessPass;         // xess.hpp: [port] XeSS upscaling
+
+// #1887 A built-in pass built on the job system at init (renderer.cpp start_pass_warmup). The job writes `pass`; the
+// render thread takes it once the job is done, never waiting for it.
+template <class Pass>
+struct WarmPass {
+    std::unique_ptr<Pass> pass;  // empty after a failed build: first use builds (and logs) as without warm-up
+    jobs::JobCounter job;
+    std::unique_ptr<Pass> take() { return job.done() ? std::move(pass) : nullptr; }
+};
+
+// #1887 RendererCore's gamma, frame fade, TAA, SMAA and SSAO passes, built at init on the job system at the renderer's
+// formats; each is taken on first use when its job has finished, else built there as before.
+struct WarmPasses {
+    WarmPass<GammaPass> gamma;
+    WarmPass<FrameFadePass> frame_fade;
+    WarmPass<TaaPass> taa;
+    WarmPass<SmaaPass> smaa;
+    WarmPass<SsaoPass> ssao;
+    void wait(jobs::JobSystem& js);  // every job finished (shutdown, wait_pipelines)
+};
+
+// #1887 What RendererCore keeps for its built-in passes (unlit, gamma, frame fade, TAA, SMAA, SSAO): one VkPipelineCache,
+// saved as builtin_pipeline_cache_path() in RendererDesc::pipeline_cache_dir, and the passes warmed at init.
+struct BuiltinPipelines {
+    rhi::PipelineCache cache;
+    std::unique_ptr<WarmPasses> warm;  // null without a job system
+};
 
 // One recorded draw, for comparing draw lists across thread counts (RendererCore::last_draw_list).
 struct DrawListEntry {
@@ -67,6 +95,8 @@ public:
     const Lighting& lighting() const { return lighting_; }
     PipelineManager& pipelines() { return psos_; }
     const PipelineManager& pipelines() const { return psos_; }
+    const rhi::PipelineCache& builtin_pipelines() const { return builtin_.cache; }
+    void wait_pipelines();  // material pipeline jobs and the built-in pass warm-up
     // [port] Anisotropic filtering (the video options' setting). 0 / 1 = off (the default: every sampler keeps
     // its material / engine state exactly), else 2..16, clamped to 16 and the device limit. Samplers of meshes,
     // terrain, water and decorations with linear minification use max(their own level, this); point-filtered,
@@ -373,7 +403,7 @@ private:
     uint32_t aniso_cap() const;                    // device limit (1 without samplerAnisotropy)
     bool write_engine_samplers(uint32_t level);  // the EngineSampler array of bindless_
     void latch_anisotropy(const rhi::Frame& frame);
-    rhi::PipelineCache unlit_cache_;
+    BuiltinPipelines builtin_;
     PipelineManager psos_;
     rhi::DescriptorAllocator bindless_alloc_;
     VkDescriptorSet bindless_ = VK_NULL_HANDLE;

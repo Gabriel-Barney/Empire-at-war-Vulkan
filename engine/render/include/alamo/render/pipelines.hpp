@@ -146,6 +146,9 @@ void cmd_set_dynamic_state(const rhi::DeviceFns& fn, VkCommandBuffer cmd, const 
                            rhi::Format depth_format);
 
 std::filesystem::path default_pipeline_cache_dir();
+// #1887 <dir>\alamo_builtin_<vendor>_<device>.vkcache: the VkPipelineCache of the renderer's built-in passes, beside the
+// material files (rhi::PipelineCache starts empty when the device or the pipeline-cache UUID differ).
+std::filesystem::path builtin_pipeline_cache_path(const std::filesystem::path& dir, const rhi::DeviceCaps& caps);
 
 // Builds the description of a translated key (renderer: looks the TranslatedProgram up). Called on
 // pipeline-creation jobs; must be thread-safe.
