@@ -48,6 +48,7 @@ struct TaaMover {
 
 class TaaPass {
 public:
+    static SceneHookPass reactive_pass(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, const ViewMatrices& view);
     TaaPass() = default;
     ~TaaPass() { shutdown(); }
     TaaPass(const TaaPass&) = delete;

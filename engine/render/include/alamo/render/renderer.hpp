@@ -332,6 +332,7 @@ struct RecordOptions {
     // particles drew, the TAA resolve takes the current frame and FSR / XeSS get it as their reactive / responsive mask.
     // false: the mask stays cleared (the look before #1374). No effect when neither TAA nor an upscaler runs.
     bool taa_reactive = true;
+    bool warm_scene_hook = false;  // prepare draw pipelines even when no systems are visible
     // [port] BM2b: this frame's TAA step (jitter index, history, object motion) may be taken back with
     // Renderer::discard_taa_frame() before the next render() - the benchmark's fixed-frames mode draws an unsettled frame
     // again and must not let it into the history. The frame itself is drawn exactly as without the flag.
@@ -413,7 +414,7 @@ enum class DrawMode : uint8_t { Lit, Unlit };
 
 struct DrawStats {
     uint32_t draws = 0, lit_draws = 0, ff_draws = 0, unlit_draws = 0;
-    uint32_t pending_pipeline = 0;   // submeshes drawn unlit while their pipelines are created
+    uint32_t pending_pipeline = 0;   // submeshes waiting on pipelines and scene hook passes still warming
     uint32_t no_effect = 0, untranslated = 0, layout_mismatch = 0, not_drawn = 0;
     uint32_t skinned_draws = 0, transparent_draws = 0, materials = 0;
     uint32_t instances = 0, culled = 0;
@@ -474,6 +475,9 @@ public:
     virtual void scene_fog(bool /*enabled*/, const assets::Float3& /*color*/, float /*fog_x*/, float /*fog_y*/) {}
     // Scene lighting of the frame (render() calls it before prepare; particle blend mode 11 reads light 0 and the fill).
     virtual void scene_lighting(const Lighting& /*lighting*/) {}
+    // Compile for the actual scene attachments before visibility determines the first draw.
+    // Return false while compiling so the host can keep the scene covered.
+    virtual bool warm_pipelines(const SceneHookPass& /*pass*/, bool /*reactive*/) { return true; }
     virtual void prepare(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view) = 0;
     virtual bool has(PhaseBucket bucket) const = 0;
     virtual void draw(const SceneHookPass& pass) = 0;

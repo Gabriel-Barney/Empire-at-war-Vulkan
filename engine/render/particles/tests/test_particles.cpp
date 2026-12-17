@@ -892,7 +892,8 @@ struct Gpu : render::test::GpuCore {
 
 using Offscreen = render::test::OffscreenColorOnly;  // alamo/render/offscreen.hpp
 
-static bool frame(Gpu& g, Offscreen& o, const render::ViewMatrices& vm, std::span<const render::Instance> inst, render::RecordOptions ro) {
+static bool frame(Gpu& g, Offscreen& o, const render::ViewMatrices& vm, std::span<const render::Instance> inst,
+                  render::RecordOptions ro, render::DrawStats* stats = nullptr) {
     rhi::Frame* f = g.ring.begin_frame();
     if (!f) return false;
     VkCommandBuffer cmd = f->cmd();
@@ -906,8 +907,7 @@ static bool frame(Gpu& g, Offscreen& o, const render::ViewMatrices& vm, std::spa
     pt.clear[1] = 0.02f;
     pt.clear[2] = 0.06f;
     pt.color_after = rhi::ImageState::TransferSrc;
-    render::DrawStats st;
-    const bool drawn = g.renderer.render(*f, cmd, pt, vm, inst, render::DrawMode::Unlit, ro, &st);
+    const bool drawn = g.renderer.render(*f, cmd, pt, vm, inst, render::DrawMode::Unlit, ro, stats);
     VkBufferImageCopy copy{};
     copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     copy.imageExtent = {o.w, o.h, 1};
@@ -1026,6 +1026,25 @@ static void test_reactive_mask(Gpu& g, Offscreen& o, ParticleWorld& world, Parti
     std::printf("gpu: #1374 reactive mask: %s\n", g_fail ? "FAILED" : "ok");
 }
 
+// Both the scene and the reactive pass must be ready before BattleView::settled can reveal a menu battle.
+static void test_hook_readiness(Gpu& g, Offscreen& o, const render::ViewMatrices& vm, const render::RecordOptions& warm) {
+    struct Hook final : render::SceneHook {
+        bool scene_ready = false, mask_ready = false;
+        bool warm_pipelines(const render::SceneHookPass&, bool reactive) override { return reactive ? mask_ready : scene_ready; }
+        void prepare(rhi::Frame&, VkCommandBuffer, const render::ViewMatrices&) override {}
+        bool has(render::PhaseBucket) const override { return false; }
+        void draw(const render::SceneHookPass&) override {}
+    } hook;
+    g.renderer.set_scene_hook(&hook);
+    render::DrawStats stats;
+    CHECK(frame(g, o, vm, {}, warm, &stats) && stats.pending_pipeline == 2);
+    hook.scene_ready = true;
+    CHECK(frame(g, o, vm, {}, warm, &stats) && stats.pending_pipeline == 1);
+    hook.mask_ready = true;
+    CHECK(frame(g, o, vm, {}, warm, &stats) && stats.pending_pipeline == 0);
+    g.renderer.set_scene_hook(nullptr);
+}
+
 static void test_gpu(const std::string& src_dir) {
     const bool strict = render::setup_validation_env(src_dir);
     {
@@ -1091,15 +1110,6 @@ static void test_gpu(const std::string& src_dir) {
     Offscreen o;
     CHECK(o.create(g, 640, 360));
     if (pinit) {
-        g.renderer.set_scene_hook(&pr);
-        const std::vector<SystemPtr> syn = synthetic_systems();
-        std::vector<ParticleWorld::Handle> hs;
-        for (size_t i = 0; i < syn.size(); ++i) {
-            assets::Mat3x4 t;
-            t.m[0][3] = (static_cast<float>(i) - 2.0f) * 45.0f;
-            hs.push_back(world.create(syn[i], t));
-        }
-        world.set_water(hs[1], true);  // smoke in bucket 7
         render::OrbitCamera cam;
         cam.target = {0, 0, 15};
         cam.yaw = 1.5707963f;
@@ -1109,6 +1119,40 @@ static void test_gpu(const std::string& src_dir) {
         render::RecordOptions ro;
         ro.post = false;
         ro.shadows = false;
+        // A covered menu frame can have no particles. A later camera cut must not compile the first visible draws.
+        render::RecordOptions warm = ro;
+        warm.warm_scene_hook = true;
+        warm.taa = true;
+        test_hook_readiness(g, o, vm, warm);
+        g.renderer.set_scene_hook(&pr);
+        {
+            jobs::JobSystem js(jobs::JobSystemConfig{2});
+            pr.set_job_system(&js);
+            CHECK(frame(g, o, vm, {}, warm));
+            pr.set_job_system(nullptr);
+            const auto jobs_run = js.executed_per_slot();
+            CHECK(std::any_of(jobs_run.begin(), jobs_run.end(), [](uint64_t count) { return count > 0; }));
+            // The demo requests warm-up on every frame, including menu re-entry without a fade.
+            pr.set_job_system(&js);
+            CHECK(frame(g, o, vm, {}, warm));
+            pr.set_job_system(nullptr);
+            CHECK(js.executed_per_slot() == jobs_run);
+        }
+        CHECK(pr.last_stats().draw_calls == 0);
+        if (g.renderer.msaa_samples(4) == 4) {
+            warm.taa = false;
+            warm.msaa = 4;
+            CHECK(frame(g, o, vm, {}, warm));
+        }
+        const auto warmed = pr.pipeline_stats();
+        const std::vector<SystemPtr> syn = synthetic_systems();
+        std::vector<ParticleWorld::Handle> hs;
+        for (size_t i = 0; i < syn.size(); ++i) {
+            assets::Mat3x4 t;
+            t.m[0][3] = (static_cast<float>(i) - 2.0f) * 45.0f;
+            hs.push_back(world.create(syn[i], t));
+        }
+        world.set_water(hs[1], true);  // smoke in bucket 7
         bool ok = true;
         uint32_t max_draws = 0, sorted = 0, water = 0;
         for (int f = 0; f < 45; ++f) {
@@ -1264,8 +1308,21 @@ static void test_gpu(const std::string& src_dir) {
                 t.m[2][3] = 15.0f;
                 bh[k] = world.create(s, t);
             }
-            bool bok = true;
-            for (int f = 0; f < 20; ++f) {
+            // The texture jobs must submit all four new images before another prepare() can drain them.
+            auto uploads = [&] {
+                g.ctx.wait_idle();
+                uint64_t value = 0;
+                CHECK(g.ctx.vkd().vkGetSemaphoreCounterValue(g.ctx.device(), g.up.timeline(), &value) == VK_SUCCESS);
+                return value;
+            };
+            const uint64_t before = uploads();
+            jobs::JobSystem js(jobs::JobSystemConfig{2});
+            pr.set_job_system(&js);
+            world.update(ParticleWorld::tick_delta(1));
+            bool bok = frame(g, o, vm, {}, ro);
+            pr.set_job_system(nullptr);
+            CHECK(uploads() >= before + 4);
+            for (int f = 1; f < 20; ++f) {
                 world.update(ParticleWorld::tick_delta(1));
                 bok = frame(g, o, vm, {}, ro) && bok;
             }
@@ -1562,6 +1619,8 @@ static void test_gpu(const std::string& src_dir) {
             CHECK(std::fabs(shift[0]) < 0.1f * best && shift[1] > 0.3f * best);
         }
         test_reactive_mask(g, o, world, pr, ro);
+        CHECK(pr.pipeline_stats().failed == 0);
+        CHECK(pr.pipeline_stats().created == warmed.created);
         g.renderer.set_scene_hook(nullptr);
     }
     g.ring.wait_idle();

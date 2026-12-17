@@ -18,12 +18,10 @@
 #pragma once
 #include <cstdint>
 #include <functional>
-#include <map>
 #include <memory>
 #include <span>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -64,7 +62,7 @@ public:
 
     // `world` must outlive the renderer; its packets are recorded from now on (set_record_packets).
     bool init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploader& up, ParticleWorld& world, ParticleTextureSource textures);
-    // Optional job system for background particle texture decode (never blocks prepare() on cold loose-file reads).
+    // Optional job system for warming pipelines, decoding textures and submitting uploads.
     void set_job_system(jobs::JobSystem* js);
     void shutdown();  // the GPU must be idle
     bool initialized() const { return ctx_ != nullptr; }
@@ -100,6 +98,7 @@ public:
     void set_sort_range(float r) { sort_range_ = r; }
     bool sort_supported() const { return sort_ok_; }
 
+    bool warm_pipelines(const SceneHookPass& pass, bool reactive) override;
     void prepare(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view) override;
     bool has(PhaseBucket bucket) const override;
     bool has_layer(SceneLayer layer) const override;  // #733 systems with SystemState::layer
@@ -113,6 +112,7 @@ public:
     // left out (other targets / depth). Off (set_enabled(false)): nothing.
     uint32_t draw_reactive(const SceneHookPass& pass) override;
 
+    rhi::PipelineCacheStats pipeline_stats() const { return cache_.stats(); }
     const ParticleFrameStats& last_stats() const { return stats_; }
 
 private:
@@ -142,7 +142,6 @@ private:
     // `*permanent` (if non-null) is set true once the returned pointer will not change on later frames.
     const GpuTexture* texture(const std::string& name, const GpuTexture* fallback = nullptr, bool* permanent = nullptr);
     void upload_texture(GpuTexture& g, const std::string& name, const std::shared_ptr<const assets::TextureAsset>& t);
-    static constexpr uint32_t kReactiveKey = 0x100u;  // pipeline key bit: the reactive-mask variant of a mode
     VkPipeline pipeline(uint32_t mode, const SceneHookPass& p, bool reactive = false);
     VkDescriptorSet texture_set(rhi::Frame& frame, const GpuTexture* t, const GpuTexture* bump);
     bool create_layouts();
@@ -157,7 +156,6 @@ private:
     VkDescriptorSetLayout set0_ = VK_NULL_HANDLE, set1_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkPipeline cs_update_ = VK_NULL_HANDLE, cs_spawn_ = VK_NULL_HANDLE, cs_sort_ = VK_NULL_HANDLE, cs_clear_ = VK_NULL_HANDLE;
-    std::map<std::tuple<uint32_t, VkFormat, VkFormat, VkFormat, VkSampleCountFlagBits>, VkPipeline> gfx_;
     rhi::Buffer particles_, order_, death_;
     rhi::Buffer heights_;  // terrain heights (binding 8; a 16-byte dummy without terrain)
     float ground_[4] = {0, 0, 1, 0};  // grid width, height, spacing, enabled

@@ -755,7 +755,23 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     const size_t h0 = bucket_begin(b.items, PhaseBucket::Heat);
     // R4 scene hook (particles): compute before any pass; draws after the Water / Transparent / Heat mesh items.
     SceneHook* const hook = scene_hook_;
+    SceneHookPass scene_pass;
     if (hook) {
+        scene_pass.frame = &frame;
+        scene_pass.cmd = primary;
+        scene_pass.view = &view;
+        scene_pass.color_format = desc_.color_format;
+        scene_pass.depth_format = depth ? scene.depth().vk_format() : VK_FORMAT_UNDEFINED;
+        scene_pass.stencil_format = depth && (scene.depth().aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ? scene.depth().vk_format() : VK_FORMAT_UNDEFINED;
+        scene_pass.samples = static_cast<VkSampleCountFlagBits>(msaa_);
+        scene_pass.width = W;
+        scene_pass.height = H;
+        if (opts.warm_scene_hook) {
+            if (!hook->warm_pipelines(scene_pass, false)) ++st.pending_pipeline;
+            if ((opts.taa || fsr_on) && taa_ && opts.taa_reactive &&
+                !hook->warm_pipelines(TaaPass::reactive_pass(frame, primary, out, view), true))
+                ++st.pending_pipeline;
+        }
         float fx = 0.0f, fy = 1.0f;
         const bool fog_on = mode == DrawMode::Lit && scene_fog_vals(lighting_, fx, fy);
         hook->scene_fog(fog_on, lighting_.fog_color, fx, fy);
@@ -765,17 +781,8 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     const bool hook_heat = hook && hook->has(PhaseBucket::Heat);
     const bool heat_on = opts.post && !opts.galactic && (h0 < b.items.size() || hook_heat);
     auto hook_pass = [&](PhaseBucket bucket, bool open_pass, uint32_t range_begin = 0, uint32_t range_end = UINT32_MAX) {
-        SceneHookPass hp;
-        hp.frame = &frame;
-        hp.cmd = primary;
-        hp.view = &view;
+        SceneHookPass hp = scene_pass;
         hp.bucket = bucket;
-        hp.color_format = desc_.color_format;
-        hp.depth_format = depth ? scene.depth().vk_format() : VK_FORMAT_UNDEFINED;
-        hp.stencil_format = depth && (scene.depth().aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ? scene.depth().vk_format() : VK_FORMAT_UNDEFINED;
-        hp.samples = static_cast<VkSampleCountFlagBits>(msaa_);
-        hp.width = W;
-        hp.height = H;
         if (open_pass) begin_target(fn, primary, scene, depth, nullptr, false, false);
         if (range_begin == 0 && range_end == UINT32_MAX) hook->draw(hp);
         else hook->draw_range(hp, range_begin, range_end);
@@ -896,18 +903,8 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         for (const SceneLayer layer : {SceneLayer::Midground, SceneLayer::Midforeground}) {
             if (!hook->has_layer(layer)) continue;
             begin_target(fn, primary, scene, depth, cleared ? nullptr : clear, true, false);
-            SceneHookPass hp;
-            hp.frame = &frame;
-            hp.cmd = primary;
-            hp.view = &view;
-            hp.bucket = PhaseBucket::Transparent;
+            SceneHookPass hp = scene_pass;
             hp.layer = layer;
-            hp.color_format = desc_.color_format;
-            hp.depth_format = depth ? scene.depth().vk_format() : VK_FORMAT_UNDEFINED;
-            hp.stencil_format = depth && (scene.depth().aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ? scene.depth().vk_format() : VK_FORMAT_UNDEFINED;
-            hp.samples = static_cast<VkSampleCountFlagBits>(msaa_);
-            hp.width = W;
-            hp.height = H;
             hook->draw(hp);
             fn.vkCmdEndRendering(primary);
             cleared = true;

@@ -286,6 +286,7 @@ bool App::render_frame() {
         ft_.prepare += static_cast<float>(ms_since(prep0));
         bview_.use_scene(gpu_);
         ui::CameraParams cp = bview_.camera_params(w, h);
+        bro.warm_scene_hook = demo_session();
         bro.tactical_overview = !bro.space && bview_.camera().overview_level() > 0;
         camera_ready = cinematic_camera(cp) || driver_.demo.shot_start >= 0.0;
         bench_camera(cp, 2, w, h);  // a scenario's scripted camera replaces the drawn view in a benchmark run
