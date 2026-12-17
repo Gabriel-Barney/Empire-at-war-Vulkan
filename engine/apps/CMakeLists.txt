@@ -445,14 +445,17 @@ if(_alamo_sim)
   # reference. ---
   target_sources(alamo_headless PRIVATE headless/skirmish_run.cpp headless/tactical_trace.cpp)
   # #1668 --sweep (headless/sweep_run.hpp): the synthetic sweep at 0 / 4 workers, its planted type whose weapon never
-  # fires, a crash attributed to the group being fielded and (#1858) the scripted-object sweep's planted script errors
-  # (headless/check_sweep.cmake); then a FoC space and land sweep of a few types, skipped (exit 0) without ALAMO_FOC_DATA.
+  # fires, a crash attributed to the group being fielded, (#1858) the scripted-object sweep's planted script errors and
+  # (#1869) the synthetic story sweep (headless/check_sweep.cmake); then a FoC space and land sweep of a few types and a
+  # story sweep of the first campaign's first events, skipped (exit 0) without ALAMO_FOC_DATA.
   add_test(NAME alamo_headless_sweep
            COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:alamo_headless> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/sweep
                    -P ${CMAKE_CURRENT_SOURCE_DIR}/headless/check_sweep.cmake)
   add_test(NAME alamo_headless_sweep_foc_space COMMAND alamo_headless --sweep space --sweep-limit 8 --workers 4 --quiet)
   add_test(NAME alamo_headless_sweep_foc_land COMMAND alamo_headless --sweep land --sweep-limit 8 --workers 4 --quiet)
-  set_tests_properties(alamo_headless_sweep alamo_headless_sweep_foc_space alamo_headless_sweep_foc_land PROPERTIES TIMEOUT 600)
+  add_test(NAME alamo_headless_sweep_foc_story COMMAND alamo_headless --sweep story --sweep-limit 40 --workers 4 --quiet)
+  set_tests_properties(alamo_headless_sweep alamo_headless_sweep_foc_space alamo_headless_sweep_foc_land alamo_headless_sweep_foc_story
+                       PROPERTIES TIMEOUT 600)
   target_link_libraries(alamo_headless PRIVATE alamo_game_rules)  # AI types, default forces, map planet type
   if(TARGET alamo_ai_tactical_world)
     add_test(NAME alamo_headless_skirmish_ai_synthetic

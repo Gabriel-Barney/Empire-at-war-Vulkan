@@ -33,9 +33,23 @@
 #include "alamo/sim/campaign_battles.hpp"
 #include "alamo/sim/session_assembly.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/sim/story_rewards.hpp"
+#include "alamo/sim/story_session.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/mod_environment.hpp"
 #include "audit_out.hpp"
+#ifdef ALAMO_SIM_HAVE_STORY
+#include "alamo/lua/story_model.hpp"
+#endif
+#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI)
+#include "alamo/ai/ai_definitions.hpp"
+#include "alamo/ai/ai_lua_runtime.hpp"
+#include "alamo/ai/galactic_ai.hpp"
+#include "alamo/ai/perception_equations.hpp"
+#include "alamo/game/difficulty_rules.hpp"
+#include "alamo/sim/galactic_ai_wiring.hpp"
+#include "alamo/vfs/vfs.hpp"
+#endif
 #include "speech_frames.hpp"
 
 namespace {
@@ -110,6 +124,35 @@ const char* kScripts[][2] = {
      "function Base_Definitions()\n  ServiceRate = 1\nend\nfunction main()\n  local t = nil\n  return t.first\nend\n"},
     {"GameObject/SWP_Clean.lua", "function Base_Definitions()\n  ServiceRate = 1\nend\nfunction main()\nend\n"},
 };
+// #1869: the synthetic story (--sweep story-synthetic): one plot set for player 0, one plot with a script. The events wait
+// on a flag nothing sets, so only the sweep fires them. Planted: SWP_Story_Disabler's reward disables SWP_Story_Disabled
+// (it does not fire), SWP_Story_Lua_Error's Story_Event_Trigger fails, SWP_Story_Bad_Planet's REVEAL_PLANET names no
+// planet, SWP_Story_Unknown_Reward's reward has no row in the story reward table; SWP_Story_Credits is clean.
+const char* kStoryPlots = R"(<Story_Mode_Plots>
+ <Lua_Script>SWP_Story</Lua_Script>
+ <Active_Plot>SWP_Story.xml</Active_Plot>
+</Story_Mode_Plots>
+)";
+const char* kStoryPlot = R"(<Story>
+ <Event Name="SWP_Story_Credits"><Event_Type>STORY_FLAG</Event_Type><Event_Param1>SWP_NEVER</Event_Param1>
+  <Event_Param2>1</Event_Param2><Reward_Type>CREDITS</Reward_Type><Reward_Param1>100</Reward_Param1></Event>
+ <Event Name="SWP_Story_Disabler"><Event_Type>STORY_FLAG</Event_Type><Event_Param1>SWP_NEVER</Event_Param1>
+  <Event_Param2>1</Event_Param2><Reward_Type>DISABLE_STORY_EVENT</Reward_Type><Reward_Param1>SWP_Story_Disabled</Reward_Param1>
+  <Reward_Param2>1</Reward_Param2></Event>
+ <Event Name="SWP_Story_Disabled"><Event_Type>STORY_FLAG</Event_Type><Event_Param1>SWP_NEVER</Event_Param1>
+  <Event_Param2>1</Event_Param2><Reward_Type>CREDITS</Reward_Type><Reward_Param1>100</Reward_Param1></Event>
+ <Event Name="SWP_Story_Lua_Error"><Event_Type>STORY_FLAG</Event_Type><Event_Param1>SWP_NEVER</Event_Param1>
+  <Event_Param2>1</Event_Param2></Event>
+ <Event Name="SWP_Story_Bad_Planet"><Event_Type>STORY_FLAG</Event_Type><Event_Param1>SWP_NEVER</Event_Param1>
+  <Event_Param2>1</Event_Param2><Reward_Type>REVEAL_PLANET</Reward_Type><Reward_Param1>SWP_No_Such_Planet</Reward_Param1>
+  <Reward_Param2>1</Reward_Param2></Event>
+ <Event Name="SWP_Story_Unknown_Reward"><Event_Type>STORY_FLAG</Event_Type><Event_Param1>SWP_NEVER</Event_Param1>
+  <Event_Param2>1</Event_Param2><Reward_Type>SWP_NO_SUCH_REWARD</Reward_Type></Event>
+</Story>
+)";
+const char* kStoryScript =
+    "function Base_Definitions()\n  ServiceRate = 0.2\nend\nfunction main()\nend\n"
+    "function Story_Event_Trigger(name)\n  if name == \"SWP_Story_Lua_Error\" then\n    local t = nil\n    return t.missing\n  end\nend\n";
 const char* kHardpoints = R"(<HardPoints>
  <HardPoint Name="HP_SWP_Laser_A"><Type>HARD_POINT_WEAPON_LASER</Type><Health>150</Health>
   <Is_Targetable>Yes</Is_Targetable><Is_Destroyable>Yes</Is_Destroyable>
@@ -141,6 +184,8 @@ struct Data {
     terrain::MapData map;
     std::string map_name;
     bool land = false, synthetic = false;
+    bool story = false;  // #1869: --sweep story / story-synthetic
+    const vfs::Vfs* vfs = nullptr;  // the game data's VFS (null: the synthetic data)
 };
 
 void write_file(const fs::path& p, const std::string& s) {
@@ -157,6 +202,9 @@ bool synthetic_files(Data& d) {
     write_file(x / "SWPTypes.xml", kTypes);
     write_file(x / "SWPScripted.xml", kScriptTypes);
     for (const auto& [file, text] : kScripts) write_file(root / "Data/Scripts" / file, text);
+    write_file(x / "SWP_Story_Plots.xml", kStoryPlots);
+    write_file(x / "SWP_Story.xml", kStoryPlot);
+    write_file(root / "Data/Scripts/Story/SWP_Story.lua", kStoryScript);
     write_file(x / "HardPointDataFiles.xml", "<Hard_Point_Files><File>SWPHardPoints.xml</File></Hard_Point_Files>\n");
     write_file(x / "SWPHardPoints.xml", kHardpoints);
     write_file(x / "FactionFiles.xml", "<FactionFiles><File>SWPFactions.xml</File></FactionFiles>\n");
@@ -230,7 +278,8 @@ bool make_galaxy(Data& d, const Args& a, std::string& err) {
 }
 
 bool load(Data& d, const Args& a, std::string& err, bool& skipped) {
-    d.synthetic = a.kind == "synthetic";
+    d.synthetic = a.kind == "synthetic" || a.kind == "story-synthetic";
+    d.story = a.kind == "story" || a.kind == "story-synthetic";
     d.land = a.kind == "land";
     if (d.synthetic) synthetic_files(d);
     else {
@@ -246,6 +295,7 @@ bool load(Data& d, const Args& a, std::string& err, bool& skipped) {
             err = opened.error;
             return false;
         }
+        d.vfs = &opened.env->vfs();
         d.files = std::move(opened.env);
     }
     std::vector<std::string> diag;
@@ -253,6 +303,7 @@ bool load(Data& d, const Args& a, std::string& err, bool& skipped) {
         err = "game data not loaded" + (diag.empty() ? std::string() : ": " + diag.front());
         return false;
     }
+    if (d.story) return !d.synthetic || make_galaxy(d, a, err);  // a story sweep fights no battle: the campaigns' galaxies
     if (!d.synthetic) {
         d.map_name = !a.map.empty() ? a.map : d.land ? "_MP_LAND_UTAPAU" : "_MP_SPACE_KUAT";
         std::string map_err;
@@ -495,6 +546,374 @@ struct Progress {
     }
 };
 
+#ifdef ALAMO_SIM_HAVE_STORY
+// ---- #1869 the story sweep ----
+
+// Frames ticked after each fire: past the plot scripts' default ServiceRate (0.2 s, 6 frames at 30 a second), so the
+// plot's script has been serviced and its state machine has reacted to the event.
+constexpr uint32_t kStoryTicks = 8;
+
+// The plots files a campaign names (its <side>_Story_Name fields and the files of its Story_Name pairs, upper case),
+// read without a galaxy: a campaign whose files an earlier campaign already loaded is not started.
+std::vector<std::string> campaign_plot_files(const data::CampaignDef& c) {
+    std::vector<std::string> out;
+    for (const auto& [tag, value] : c.raw) {
+        const std::string_view v = ascii_trim(value);
+        if (v.empty()) continue;
+        if (ascii_iends_with(tag, "_Story_Name")) out.push_back(ascii_upper(v));
+        if (!ascii_iequals(tag, "Story_Name")) continue;
+        size_t item = 0;
+        for (size_t at = 0; at <= v.size(); ++item) {
+            const size_t comma = std::min(v.find(',', at), v.size());
+            if (item % 2 == 1) out.push_back(ascii_upper(ascii_trim(v.substr(at, comma - at))));
+            at = comma + 1;
+        }
+    }
+    return out;
+}
+
+// What the port does with a reward (sim/story_rewards.hpp): none (no reward), applied (the story session or model
+// applies it), ui (the game host's presentation only), other (applied elsewhere), ignored (retail ignores it too), missing
+// (retail applies it, the port does not yet), unknown (no row: retail's dispatcher ignores it too).
+std::string reward_effect(std::string_view reward) {
+    if (reward.empty() || ascii_iequals(reward, "NONE")) return "none";
+    const sim::StoryRewardRow* row = sim::find_story_reward(reward);
+    if (!row) return "unknown";
+    switch (row->owner) {
+        case sim::StoryRewardOwner::Session:
+        case sim::StoryRewardOwner::Model: return "applied";
+        case sim::StoryRewardOwner::Ui: return "ui";
+        case sim::StoryRewardOwner::Other: return "other";
+        case sim::StoryRewardOwner::Retail: return "ignored";
+        case sim::StoryRewardOwner::Missing: return "missing";
+    }
+    return "unknown";
+}
+
+struct StoryEventEntry {
+    std::string campaign, plot, event, event_type, reward, effect, skipped, error;
+    bool fired = false;
+    std::vector<std::string> errors, failed;
+};
+
+// One event's entry of the document's `events`, on one line.
+std::string story_event_json(const StoryEventEntry& e) {
+    return "{\"campaign\": " + json_string(e.campaign) + ", \"plot\": " + json_string(e.plot) + ", \"event\": " + json_string(e.event) +
+           ", \"event_type\": " + json_string(e.event_type) + ", \"reward\": " + json_string(e.reward) + ", \"effect\": " +
+           json_string(e.effect) + ", \"fired\": " + (e.fired ? "true" : "false") + ", \"skipped\": " + json_string(e.skipped) +
+           ", \"errors\": " + json_strings(e.errors) + ", \"error\": " + json_string(e.error) + ", \"failed\": " + json_strings(e.failed) + "}";
+}
+
+// A plot's file name without its folder, upper case (an event swept in one campaign is not fired again in another).
+std::string plot_base(std::string_view plot) {
+    const size_t slash = plot.find_last_of("\\/");
+    return ascii_upper(slash == std::string_view::npos ? plot : plot.substr(slash + 1));
+}
+
+// The galactic AI's data, loaded once: the sweep's campaigns run their AI players, as alamo_headless --galactic-ai --story
+// does, because the plot scripts read it (EvaluatePerception: Thrawn's Revenge's VictoryHandler every service). Data
+// without AI definitions (the synthetic story), or a build without the galactic AI, runs without one.
+struct StoryAi {
+    bool loaded = false;
+#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI)
+    ai::AiDefinitions defs;
+    ai::EquationSet equations;
+    std::vector<std::string> plan_files;
+    std::vector<ai::GalacticAiDifficulty> difficulties;
+    std::vector<ai::GalacticAiTypeInfo> type_info;
+    std::map<std::string, std::string> basic_ai;
+#endif
+
+    void load(const Data& d) {
+#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI)
+        if (!d.vfs) return;
+        const vfs::Vfs* files = d.vfs;
+        const auto lister = [files](std::string_view g) { return files->list(g); };
+        if (!(loaded = ai::load_ai_definitions(*files, ai::list_ai_data(lister), defs))) return;
+        ai::load_equation_files(*files, files->list(ai::kPerceptionEquationGlob), equations);
+        plan_files = ai::list_plan_files(lister);
+        difficulties = ai::load_ai_difficulties(*files);
+        type_info = ai::make_galactic_ai_type_info(d.types);
+        basic_ai = ai::load_faction_basic_ai(d.rules.factions);
+#else
+        (void)d;
+#endif
+    }
+};
+
+// A campaign's story session: the campaign's galaxy (the synthetic story: the synthetic galaxy), its plot sets, its AI
+// players at Normal (every faction the campaign gives an AI type, the open slot its faction's Basic_AI, as
+// --galactic-ai) and the battles glue resolving every conflict; started with sim::assemble_session.
+struct StorySweepSession {
+#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI)
+    sim::GalacticAiWiring galactic_ai;  // before the host: the host's CRC registry captures the AI world
+#endif
+    std::unique_ptr<sim::SimHost> host;
+    std::unique_ptr<sim::CampaignBattles> battles;
+    std::vector<sim::StoryPlotSet> sets;
+
+    bool start(Data& d, jobs::JobSystem& js, const Args& a, const data::CampaignDef* c, const StoryAi& story_ai, std::string& err) {
+        battles.reset();
+        host.reset();
+#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI)
+        galactic_ai.reset();  // after the host that read it
+#endif
+        std::vector<std::string> diag;
+        if (c) d.setup = galactic::build_campaign_setup(d.db, d.rules, c->name, {}, &diag);
+        sim::SessionOptions so;
+        so.config.seed = a.seed;
+        so.config.players = sim::session_players(d.setup.players.size());
+        if (const auto scoring = d.db.constants().get("Game_Scoring_Script_Name")) {  // the mod's GlobalValues (MOD_ID ...)
+            so.scoring_files = d.files.get();
+            so.scoring_script = std::string(*scoring);
+        }
+        so.scoring_campaign = c ? c->name : std::string("SWP_Story");
+        so.story = true;
+        so.story_before_battles = true;
+        so.battle.conflict.human_choice = galactic::BattleChoice::AutoResolve;
+        so.battle.tactical = false;
+        so.map_loader = [](const std::string&, terrain::MapData&) { return false; };
+#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI)
+        if (const StoryAi* ai_in = &story_ai; ai_in->loaded) {
+            constexpr int32_t kNormal = 1;
+            sim::GalacticAiStart& ga = so.galactic_ai_start;
+            ga.types = &d.types;
+            ga.files = d.files.get();
+            ga.defs = &ai_in->defs;
+            ga.equations = &ai_in->equations;
+            ga.type_info = &ai_in->type_info;
+            ga.plan_files = &ai_in->plan_files;
+            ga.config.difficulties = ai_in->difficulties;
+            ga.config.contrast = &d.crules.contrast;
+            ga.config.ai_uses_fog_galactic = d.db.constants().shared.ai_uses_fog_of_war_galactic.value_or(ga.config.ai_uses_fog_galactic);
+            const std::vector<std::string> no_pairs;
+            if (c)
+                for (const std::string_view v : c->raw_values("Markup_Filename")) ga.config.markup_files.emplace_back(v);
+            for (size_t p = 0; p < d.setup.players.size(); ++p) {
+                galactic::PlayerSetup& ps = d.setup.players[p];
+                ga.controlled_players.push_back(static_cast<int32_t>(p));
+                const bool neutral = ps.faction < d.rules.factions.size() && d.rules.factions[ps.faction].is_neutral;
+                const std::string fac = ps.faction < d.rules.factions.size() ? d.rules.factions[ps.faction].name : std::string();
+                const std::string type = ai::campaign_ai_type(c ? c->ai_player_control : no_pairs, ai_in->basic_ai, fac, ps.named);
+                const ai::AiPlayerTypeDef* def = type.empty() ? nullptr : ai_in->defs.find_player(type);
+                if (!def || neutral) continue;
+                ps.human = false;
+                ps.ai = true;
+                ps.difficulty = game::difficulty_row(d.rules, &def->difficulty, kNormal);
+                ga.config.players.push_back({static_cast<int32_t>(p), type, kNormal});
+            }
+            ga.config.stagger = true;
+            ga.story_perception = true;
+            so.galactic_ai = true;
+        }
+#else
+        (void)story_ai;
+#endif
+        sim::SessionHooks hooks;
+        hooks.story = [&](galactic::GalacticSim& g, sim::StoryStart& st) {
+            st.plot_sets = c ? sim::campaign_plot_sets(*c, g) : std::vector<sim::StoryPlotSet>{{0, "SWP_Story_Plots.xml"}};
+            sets = st.plot_sets;
+            return !sets.empty();
+        };
+        sim::SessionParts parts;
+        parts.host = &host;
+        parts.battles = &battles;
+#if defined(ALAMO_HEADLESS_HAVE_GALACTIC_AI)
+        parts.galactic_ai = &galactic_ai;
+#endif
+        sim::SessionInputs in;
+        in.types = &d.types;
+        in.js = &js;
+        in.rules = &d.rules;
+        in.setup = &d.setup;
+        in.crules = &d.crules;
+        in.catalog = d.catalog.get();
+        in.files = d.files.get();
+        diag.clear();
+        const sim::SessionResult r = sim::assemble_session(parts, in, so, hooks, &diag);
+        if (r.ok() && !host->story() && sets.empty()) return true;  // the campaign names no plots file
+        if (!r.ok() || !host->story()) {
+            err = (r.failed == sim::SessionResult::Failed::Story ? "story not started" : "session not assembled") +
+                  (r.failed_diag_first < diag.size() ? ": " + diag[r.failed_diag_first] : diag.empty() ? std::string() : ": " + diag.back());
+            return false;
+        }
+        return true;
+    }
+};
+
+// The new story messages since `from`, without their frame.
+std::vector<std::string> story_messages(const sim::StorySession* story, size_t from) {
+    std::vector<std::string> out;
+    for (size_t i = from; story && i < story->lua_messages().size(); ++i) {
+        std::string_view m = story->lua_messages()[i];
+        const size_t space = m.find(' ');
+        if (space != std::string_view::npos && m.substr(0, space).find_first_not_of("0123456789") == std::string_view::npos) m.remove_prefix(space + 1);
+        out.emplace_back(m);
+    }
+    return out;
+}
+
+// --sweep story / story-synthetic: every event of every plot of the campaigns' plot sets fired once (StorySession::
+// sweep_fire), each followed by kStoryTicks frames; an event already swept in an earlier campaign (the same plot file
+// name and event name) is not fired again.
+int story_sweep(Data& d, const Args& a) {
+    std::vector<const data::CampaignDef*> campaigns;
+    if (d.synthetic) campaigns.push_back(nullptr);
+    for (const data::CampaignDef& c : d.db.campaigns())
+        if (!d.synthetic && (a.map.empty() || ascii_iequals(c.name, a.map))) campaigns.push_back(&c);
+    if (campaigns.empty()) {
+        std::fprintf(stderr, "sweep story: %s\n", a.map.empty() ? "the data has no campaign" : ("--map " + a.map + " names no campaign").c_str());
+        return 2;
+    }
+    Progress progress;
+    progress.crash = [](const std::string& key) {
+        StoryEventEntry e;
+        std::vector<std::string> part;
+        std::stringstream ss(key);
+        for (std::string t; std::getline(ss, t, '|');) part.push_back(t);
+        if (part.size() == 4) {
+            e.campaign = part[1];
+            e.plot = part[2];
+            e.event = part[3];
+        }
+        e.error = "the process ended while the event fired";
+        e.failed = {"crash"};
+        return story_event_json(e);
+    };
+    const std::string progress_path = a.out.empty() ? std::string() : a.out + ".progress";
+    if (!progress_path.empty()) {
+        if (a.resume) progress.read(progress_path);
+        progress.out.open(path_from_host_string(progress_path), a.resume ? std::ios::binary | std::ios::app : std::ios::binary | std::ios::trunc);
+        for (const auto& [key, entry] : progress.done)  // a crash found by this resume is recorded once
+            if (entry.find("\"crash\"") != std::string::npos) progress.note("done\t" + key + "\t" + entry);
+    }
+    // Progress keys: "event|CAMPAIGN|PLOT|EVENT" (an event swept), "campaign|CAMPAIGN" (a campaign started), "file|FILE"
+    // (a plots file whose campaign was swept to the end: a later campaign that names only such files is not started).
+    std::set<std::string> files_done;
+    std::set<std::string> swept;  // "PLOT|EVENT" (plot_base, event name upper case)
+    for (const auto& [key, entry] : progress.done) {
+        if (key.rfind("file|", 0) == 0) files_done.insert(key.substr(5));
+        if (key.rfind("event|", 0) != 0) continue;
+        const size_t plot = key.find('|', 6), event = plot == std::string::npos ? plot : key.find('|', plot + 1);
+        if (event != std::string::npos) swept.insert(plot_base(key.substr(plot + 1, event - plot - 1)) + "|" + ascii_upper(key.substr(event + 1)));
+    }
+    std::map<std::string, std::string> results = progress.done;
+    auto record = [&](const std::string& key, const std::string& entry) {
+        progress.note("done\t" + key + "\t" + entry);
+        results[key] = entry;
+    };
+    // #1865 --audit-out: what this process fired and ran, as the alamo.run_coverage document (written when it goes)
+    const std::string run_name = "sweep " + a.kind + (a.map.empty() ? std::string() : " " + a.map);
+    const alamo_headless::AuditOut coverage(run_name);
+    jobs::JobSystem js(jobs::JobSystemConfig{a.workers});
+    StoryAi story_ai;
+    story_ai.load(d);
+    uint32_t fired_now = 0;
+    for (const data::CampaignDef* c : campaigns) {
+        if (a.limit && fired_now >= a.limit) break;
+        const std::string name = c ? c->name : std::string("SWP_Story");
+        if (c) {
+            const std::vector<std::string> files = campaign_plot_files(*c);
+            if (std::all_of(files.begin(), files.end(), [&](const std::string& f) { return files_done.count(f) != 0; })) continue;
+        }
+        StorySweepSession session;
+        std::string err;
+        bool live = session.start(d, js, a, c, story_ai, err);
+        record("campaign|" + name, "{\"campaign\": " + json_string(name) + ", \"error\": " + json_string(err) + "}");
+        if (!live) {
+            if (!a.quiet) std::printf("  %s: %s\n", name.c_str(), err.c_str());
+            continue;
+        }
+        // the events of the plot sets, in set, plot and event order (the indices of a fresh session of the campaign)
+        struct Ev {
+            size_t set;
+            uint32_t plot, event;
+        };
+        std::vector<Ev> events;
+        const sim::StorySession* first = session.host->story();
+        for (size_t si = 0; first && si < first->plot_set_count(); ++si) {
+            const lua::StoryModel& m = first->model(si);
+            for (uint32_t p = 0; p < m.plot_count(); ++p)
+                for (uint32_t e = 0; e < m.plot(p).events.size(); ++e) events.push_back({si, p, e});
+        }
+        for (const Ev& ev : events) {
+            if (a.limit && fired_now >= a.limit) break;
+            if (!live && !(live = session.start(d, js, a, c, story_ai, err))) break;  // a reward ended the campaign: a fresh session
+            sim::StorySession& story = *session.host->story();
+            const lua::StoryPlot& plot = story.model(ev.set).plot(ev.plot);
+            const lua::StoryEventDef& def = plot.events[ev.event];
+            if (!swept.insert(plot_base(plot.name) + "|" + ascii_upper(def.name)).second) continue;
+            const std::string key = "event|" + name + "|" + plot.name + "|" + def.name;
+            StoryEventEntry entry;
+            entry.campaign = name;
+            entry.plot = plot.name;
+            entry.event = def.name;
+            entry.event_type = def.type;
+            entry.reward = def.reward_type;
+            entry.effect = reward_effect(def.reward_type);
+            const lua::StoryEventState& st = plot.state[ev.event];
+            const bool disabled = !st.enabled;
+            const size_t before = story.lua_messages().size();
+            progress.note("begin\t" + key);
+            if (ascii_iequals(def.name, a.exit_at)) std::_Exit(70);  // --sweep-exit-at: as a crash while the event fires
+            try {
+                entry.fired = story.sweep_fire(ev.set, ev.plot, ev.event);
+                for (uint32_t t = 0; t < kStoryTicks && session.host->story(); ++t) session.host->tick_once();
+            } catch (const std::exception& x) {
+                entry.error = x.what();
+                entry.failed.push_back("exception");
+            }
+            ++fired_now;
+            const sim::StorySession* after = session.host->story();
+            entry.errors = story_messages(after, before);
+            if (!entry.fired)
+                entry.skipped = disabled ? "disabled when its turn came (an earlier event's reward, or its plot's start)"
+                                         : def.inactive_delay > 0.0 ? "has an Inactive_Delay: fires only after that long without input"
+                                                                    : "did not fire";
+            if (!entry.failed.empty() || !after) live = false;
+            record(key, story_event_json(entry));
+            if (!a.quiet && (!entry.errors.empty() || !entry.failed.empty()))
+                std::printf("  %s / %s: %zu message(s)%s\n", plot.name.c_str(), def.name.c_str(), entry.errors.size(),
+                            entry.failed.empty() ? "" : " FAILED");
+        }
+        if (live && (!a.limit || fired_now < a.limit))
+            for (const sim::StoryPlotSet& set : session.sets)
+                if (files_done.insert(ascii_upper(set.plots_file)).second) record("file|" + ascii_upper(set.plots_file), "{}");
+    }
+    std::vector<std::string> events, campaign_entries;
+    size_t fired = 0, with_errors = 0;
+    for (const auto& [key, entry] : results) {
+        if (key.rfind("campaign|", 0) == 0) campaign_entries.push_back(entry);
+        if (key.rfind("event|", 0) != 0) continue;
+        events.push_back(entry);
+        fired += entry.find("\"fired\": true") != std::string::npos;
+        with_errors += entry.find("\"errors\": []") == std::string::npos || entry.find("\"failed\": []") == std::string::npos;
+    }
+    std::printf("sweep %s: %zu campaigns started, %zu events, %zu fired, %zu with errors\n", a.kind.c_str(), campaign_entries.size(),
+                events.size(), fired, with_errors);
+    if (a.out.empty()) return 0;
+    const auto list = [](const std::vector<std::string>& v) {
+        std::string o = "[";
+        for (size_t i = 0; i < v.size(); ++i) o += (i ? ",\n    " : "\n    ") + v[i];
+        return o + (v.empty() ? "]" : "\n  ]");
+    };
+    const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": 3,\n  \"run\": " + json_string(run_name) + ",\n  \"kind\": " +
+                            json_string(a.kind) + ",\n  \"map\": " + json_string(a.map) + ",\n  \"types\": [],\n  \"scripts\": [],\n  \"campaigns\": " +
+                            list(campaign_entries) + ",\n  \"events\": " + list(events) + "\n}\n";
+    std::ofstream out(path_from_host_string(a.out), std::ios::binary);
+    out << doc;
+    if (!out.flush()) {
+        std::fprintf(stderr, "--sweep-out: cannot write %s\n", a.out.c_str());
+        return 2;
+    }
+    progress.out.close();
+    std::error_code ec;
+    fs::remove(path_from_host_string(progress_path), ec);
+    std::printf("wrote %s\n", a.out.c_str());
+    return 0;
+}
+#endif
+
 int run(const Args& a) {
     Data d;
     std::string err;
@@ -506,6 +925,14 @@ int run(const Args& a) {
         }
         std::fprintf(stderr, "sweep %s: %s\n", a.kind.c_str(), err.c_str());
         return 2;
+    }
+    if (d.story) {
+#ifdef ALAMO_SIM_HAVE_STORY
+        return story_sweep(d, a);
+#else
+        std::fprintf(stderr, "sweep %s: this build has no story session (engine/lua)\n", a.kind.c_str());
+        return 2;
+#endif
     }
     const std::vector<std::pair<uint32_t, bool>> types = sweep_types(d, a, err);
     if (!err.empty()) {
@@ -594,10 +1021,10 @@ int run(const Args& a) {
         for (size_t i = 0; mine && i < entries.size(); ++i) o += (i ? ",\n    " : "\n    ") + entries[i];
         return o + (mine && !entries.empty() ? "\n  ]" : "]");
     };
-    const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": 2,\n  \"run\": " +
+    const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": 3,\n  \"run\": " +
                             json_string("sweep " + a.kind + (a.scripts ? " scripts " : " ") + d.map_name) + ",\n  \"kind\": " +
                             json_string(a.kind) + ",\n  \"map\": " + json_string(d.map_name) + ",\n  \"types\": " + list(!a.scripts) +
-                            ",\n  \"scripts\": " + list(a.scripts) + "\n}\n";
+                            ",\n  \"scripts\": " + list(a.scripts) + ",\n  \"campaigns\": [],\n  \"events\": []\n}\n";
     std::ofstream out(path_from_host_string(a.out), std::ios::binary);
     out << doc;
     if (!out.flush()) {
@@ -643,8 +1070,12 @@ int sweep_main(int argc, char** argv) {
             return 2;
         }
     }
-    if (a.kind != "space" && a.kind != "land" && a.kind != "synthetic") {
-        std::fprintf(stderr, "--sweep space|land|synthetic (sweep_run.hpp)\n");
+    if (a.kind != "space" && a.kind != "land" && a.kind != "synthetic" && a.kind != "story" && a.kind != "story-synthetic") {
+        std::fprintf(stderr, "--sweep space|land|synthetic|story|story-synthetic (sweep_run.hpp)\n");
+        return 2;
+    }
+    if ((a.kind == "story" || a.kind == "story-synthetic") && (a.scripts || !a.types.empty())) {
+        std::fprintf(stderr, "--sweep %s takes no --sweep-scripts or --sweep-types (--map CAMPAIGN picks one campaign)\n", a.kind.c_str());
         return 2;
     }
     if (a.resume && a.out.empty()) {

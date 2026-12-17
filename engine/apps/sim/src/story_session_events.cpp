@@ -70,6 +70,13 @@ bool StorySession::esc_goes_to_story() const {
     return p.camera == lua::CameraMode::Cinematic && !movie_playing;
 }
 
+bool StorySession::sweep_fire(size_t set, uint32_t plot, uint32_t event) {
+    if (set >= sets_.size()) return false;
+    const bool fired = sets_[set]->model.trigger_event(plot, event);
+    collect(set, "sweep");
+    return fired;
+}
+
 uint32_t StorySession::handle_esc() {
     uint32_t calls = 0;
     auto offer = [&](Set& s) {

@@ -1,4 +1,4 @@
-// alamo_headless --sweep space|land|synthetic (#1668, docs/MODS.md "Directed sweep"): every unit type the data defines for
+// alamo_headless --sweep space|land|synthetic|story|story-synthetic (#1668, docs/MODS.md "Directed sweep"): every unit type the data defines for
 // one battle kind, fielded group by group in held-open map battles (alamo/sim/battle_sweep.hpp). No tactical AI and no
 // stand-in orders: the sweep gives every order.
 //   space: the galactic SpaceUnit and Squadron types (a squadron is one group); land: the GroundUnit types (a company is
@@ -10,6 +10,10 @@
 // kind (battle_script_sweep.hpp; space and land share the types that are neither), spawned for 30 frames so its script
 // loads, runs Base_Definitions and is resumed once through the session's object-script host, the scoring script having
 // run first; each type's object-script errors are recorded. synthetic has five scripted markers with planted errors.
+// story (#1869): every event of the plot sets of the data's campaigns fired once (StorySession::sweep_fire) in a session
+//          of its campaign with the AI players and the scoring script, each fire followed by 8 frames; a campaign whose
+//          plots files an earlier one swept is not started, an event an earlier campaign swept is not fired again;
+//          --map CAMPAIGN for one. story-synthetic: one synthetic plot with planted Lua and reward errors.
 // Options: --workers N, --seed S, --sweep-types NAME,PREFIX*,*SUFFIX,*INFIX*,... (case-insensitive; a
 // pattern that names no type of the sweep is an error), --sweep-limit N, --sweep-group N,
 // --sweep-batch N (a fresh battle every N groups, default 25: a battle that has fielded thousands of units slows down),

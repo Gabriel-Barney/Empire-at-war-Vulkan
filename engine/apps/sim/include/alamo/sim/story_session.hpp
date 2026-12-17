@@ -469,6 +469,11 @@ public:
     // run at that tick's T9, as in retail.
     bool esc_goes_to_story() const;
     uint32_t handle_esc();
+    // #1869 (the directed story sweep, alamo_headless --sweep story): fires event `event` of plot `plot` of plot set `set`
+    // as the host fire does (lua::StoryModel::trigger_event: whatever its armed / fired state; not when disabled or
+    // waiting out an Inactive_Delay), with its Story_Event_Trigger, reward and dependants, then logs what fired (via=sweep)
+    // and the fire's Lua errors at once. The game never calls it. False when the event did not fire.
+    bool sweep_fire(size_t set, uint32_t plot, uint32_t event);
     // Tactical notification (battle host, sim thread): names / owners resolved now from the battle's store,
     // queued and routed at the next service. Ignored without an attached battle.
     void notify_tactical(const TacticalStoryNotification& n);
