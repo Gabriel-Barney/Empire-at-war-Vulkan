@@ -398,7 +398,8 @@ void test_shipped_data() {
 }
 
 // The audit's quirk comments (docs/MODS.md "Audit"): only the mod's own XML and Lua, loose or in a MEG the mod mounts; a
-// comment is found by its phrase on word boundaries, wherever the file's strings and commented-out markup leave it.
+// comment is found by its phrase on word boundaries, wherever the file's strings and commented-out markup leave it. API
+// documentation comments and definition stubs are skipped.
 void test_quirk_comments() {
     const fs::path root = fs::temp_directory_path() / "alamo_game_mod_check_quirks";
     std::error_code ec;
@@ -422,7 +423,18 @@ void test_quirk_comments() {
                "-- work\n"
                "-- around for the engine.\n"
                "local c = 1 --[[ block: hardcoded\n"
-               "in the exe ]] local d = 2\n");
+               "in the exe ]] local d = 2\n"
+               "---@param name string must be an XML faction name (API documentation, not a quirk)\n"
+               "---@return boolean\n"
+               "local function f(name) end\n"
+               "-- @param object crashes if nil (Petroglyph's doc style)\n");
+    // definition stubs: a file of empty declarations for an editor, and a script outside every script root, which the
+    // game never loads; neither is scanned.
+    write_file(mod / "Data/Scripts/Library/Defs.lua", "-- workaround: the engine's functions, for completion\n"
+                                                      "local GameObject = {}\n"
+                                                      "function GameObject.Get_Owner() end\n"
+                                                      "function Find_Player(name, ...)\nend;\n");
+    write_file(mod / "Data/Scripts/eaw-types-emmyluadoc.lua", "-- hack: never loaded\nprint(1)\n");
     // a file the mod replaces: the comment the base game's copy already has is not the mod's.
     write_file(foc / "Data/XML/Shared.xml", "<S><!-- a hack the base game ships --></S>\n");
     write_file(mod / "Data/XML/Shared.xml", "<S><!-- a hack the base game ships -->\n<!-- a hack the mod adds --></S>\n");

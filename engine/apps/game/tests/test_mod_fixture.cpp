@@ -125,8 +125,8 @@ void test_mod(const std::string& foc) {
                            [](const alamo::game::HonourGap& g) { return g.tag == "Fires_Forward" || g.tag == "Ignore_For_Reoptimization"; }));
         CHECK(!r.grade.g3_static && !r.grade.blocking.empty());
         CHECK(r.issues.find(alamo::IssueKind::HonourGap, "GameObjectType.Walker_Acceleration_Magic_Number", gap != r.honour_gaps.end() ? gap->first_file : "") != nullptr);
-        // the audit's quirk comments (docs/MODS.md "Audit"): the two the mod's files carry, not its plain comment and not
-        // the base game's.
+        // the audit's quirk comments (docs/MODS.md "Audit"): the two the mod's files carry, not its plain comment, not its
+        // API doc comment (Mod_Story.lua's EmmyLua annotations) and not the base game's.
         CHECK(r.audit.ran && r.audit.quirk_comments.size() == 2);
         if (r.audit.quirk_comments.size() == 2) {
             const auto& in_lua = r.audit.quirk_comments[0];
