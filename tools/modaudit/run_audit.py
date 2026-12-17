@@ -41,6 +41,9 @@ import sweep  # noqa: E402
 
 CORPUS = os.path.join(ROOT, "tools", "modcorpus", "corpus.json")
 READER_TABLE = os.path.join(ROOT, "docs", "re", "field_reader_sites.tsv")
+SETTLED = os.path.join(HERE, "settled.json")  # the settled-verdict ledger (docs/MODS.md "Audit": settled verdicts)
+SETTLED_SCHEMA = "alamo.audit_settled"
+VERDICTS = ("port_bug", "matches_retail", "mod_side")
 OBJECT_TOOLS = os.path.join(ROOT, "engine", "objects", "tools")
 SCHEMA, VERSION = "alamo.mod_audit", 1
 MD_FINDINGS = 40  # per family in audit.md; audit.json holds all
@@ -56,8 +59,10 @@ class Context:
     consumer files per (class, tag lower) (the tag ledger's scan of the engine source). Tests pass their own."""
 
     def __init__(self, reader_table: str = READER_TABLE, consumers: dict | None = None,
-                 coverage: run_coverage.Coverage | None = None, sweeps: sweep.Sweeps | None = None):
+                 coverage: run_coverage.Coverage | None = None, sweeps: sweep.Sweeps | None = None,
+                 settled: list[dict] | None = None):
         self.reader_table_path, self._table, self._consumers = reader_table, None, consumers
+        self._settled = settled  # the ledger's entries (None: tools/modaudit/settled.json)
         self.coverage = coverage or run_coverage.Coverage()  # the run coverage documents (none: not measured)
         self.sweeps = sweeps or sweep.Sweeps()  # the directed sweep documents (none: not measured)
 
@@ -68,6 +73,11 @@ class Context:
             with open(self.reader_table_path, encoding="utf-8") as f:
                 self._table = gen_reader_sites.parse_table(f.read())
         return self._table
+
+    def settled(self) -> list[dict]:
+        if self._settled is None:
+            self._settled = load_settled(SETTLED)
+        return self._settled
 
     def consumers(self) -> dict:
         if self._consumers is None:
@@ -330,24 +340,105 @@ def group_findings(family: dict) -> dict:
         if g["count"] > 1:
             n = len(g["subjects"])
             shown = ", ".join(g["subjects"][:SHOWN_SUBJECTS]) + (f" and {n - SHOWN_SUBJECTS} more" if n > SHOWN_SUBJECTS else "")
+            g["lead_text"] = g["text"]  # the heaviest member's own text (the ledger's and the corpus's subject)
             g["text"] = f'{g["text"]} [{g["count"]} findings with this cause, {n} subjects: {shown}]'
     if family["family"] == "sweep":
         out.sort(key=lambda x: (SWEEP_TIER.get(x["kind"], 2), -x["weight"], -x["count"]))
     return dict(family, findings=out, subject_count=sum(x["count"] for x in out))
 
 
+def load_settled(path: str) -> list[dict]:
+    """The ledger's entries, checked: a malformed entry stops the audit (ValueError naming it)."""
+    with open(path, encoding="utf-8") as f:
+        doc = json.load(f)
+    if doc.get("schema") != SETTLED_SCHEMA or doc.get("version") != 1:
+        raise ValueError(f"{path}: not an {SETTLED_SCHEMA} version 1 document")
+    known = ("sweep", "run_coverage", "call_shapes", "value_census", "reader_sites", "quirk_comments")  # FAMILIES' names
+    for i, e in enumerate(doc.get("entries", [])):
+        where = f'{path}: entry {i + 1} ({e.get("subject", "?")})'
+        missing = [k for k in ("family", "subject", "verdict", "evidence", "date") if not e.get(k)]
+        if missing:
+            raise ValueError(f"{where}: no {', '.join(missing)}")
+        if e["family"] not in known:
+            raise ValueError(f'{where}: family {e["family"]} is not one of {", ".join(known)}')
+        if e["verdict"] not in VERDICTS:
+            raise ValueError(f'{where}: verdict {e["verdict"]} is not one of {", ".join(VERDICTS)}')
+        if (e["verdict"] == "port_bug") != isinstance(e.get("issue"), int):
+            raise ValueError(f"{where}: a port_bug entry, and only one, names its issue number")
+        if e.get("match", "exact") not in ("exact", "contains"):
+            raise ValueError(f'{where}: match {e["match"]} is not exact or contains')
+    return doc.get("entries", [])
+
+
+def finding_subject(family: str, x: dict) -> str:
+    """What a ledger entry's `subject` is compared with: the (class, tag) as Class.Tag, the binding, the unreached
+    content's name, the error text of a sweep finding (else its type), a comment's text."""
+    if family == "value_census":
+        return f'{x["class"]}.{x["tag"]}'
+    if family == "reader_sites":
+        return x["tag"]
+    if family == "call_shapes":
+        return x["binding"]
+    if family == "sweep":
+        return x.get("error") or x.get("name", "")
+    if family == "run_coverage":
+        return x.get("name") or x["file"]
+    return x.get("lead_text", x["text"]).removeprefix("(script nothing loads) ")  # the comment, as the mod wrote it
+
+
+def settles(e: dict, family: str, x: dict, setup: str | None) -> bool:
+    """A mod_side verdict is about the mods it was reached on: it settles findings of its own setups only."""
+    if e["family"] != family or e.get("kind", x["kind"]) != x["kind"]:
+        return False
+    if e["verdict"] == "mod_side" and setup not in e.get("setups", []):
+        return False
+    subject = finding_subject(family, x)
+    if e.get("match") == "contains":
+        return norm_text(e["subject"]).lower() in norm_text(subject).lower()
+    return e["subject"].lower() == subject.lower()
+
+
+def apply_settled(families: list[dict], entries: list[dict], setup: str | None) -> list[dict]:
+    """Ledger verdicts on the grouped findings: a matches_retail or mod_side finding leaves the ranked list for the
+    family's `settled`; a port_bug one stays, with its issue. Returns the stale entries: those the audit of a setup they
+    name, with their family measured, matched no finding of."""
+    used = set()
+    for f in families:
+        ranked, settled = [], []
+        for x in f["findings"]:
+            i = next((i for i, e in enumerate(entries) if settles(e, f["family"], x, setup)), None)
+            if i is None:
+                ranked.append(x)
+                continue
+            used.add(i)
+            e = entries[i]
+            x = dict(x, settled={k: e[k] for k in ("verdict", "issue", "evidence", "date") if k in e})
+            if e["verdict"] == "port_bug":
+                ranked.append(dict(x, text=f'{x["text"]} (port bug #{e["issue"]})', lead_text=x.get("lead_text", x["text"])))
+            else:
+                settled.append(x)
+        f["findings"], f["settled"] = ranked, settled
+    measured = {f["family"] for f in families if f["measured"]}
+    return [e for i, e in enumerate(entries)
+            if i not in used and setup and setup in e.get("setups", []) and e["family"] in measured]
+
+
 def family_of(audit: dict, name: str) -> dict:
     return next(f for f in audit["families"] if f["family"] == name)
 
 
-def build_audit(report: dict, name: str, ctx: Context | None = None) -> dict:
+def build_audit(report: dict, name: str, ctx: Context | None = None, setup: str | None = None) -> dict:
+    """`setup`: the corpus key audited, for the ledger's stale entries (None: none is reported stale)."""
     ctx = ctx or Context()
     families = [group_findings(family(report, ctx)) for family in FAMILIES]
+    stale = apply_settled(families, ctx.settled(), setup)
     return {"schema": SCHEMA, "version": VERSION, "name": name, "game": report.get("game", ""), "args": report.get("args", []),
             "mods": [{"key": m.get("key", ""), "name": m.get("name", ""), "version": m.get("version", "")}
                      for m in report.get("mods", [])],
             "finding_count": sum(len(f["findings"]) for f in families),
             "subject_count": sum(f["subject_count"] for f in families),
+            "settled_count": sum(len(f["settled"]) for f in families),
+            "stale_verdicts": stale,
             "check_errors": (report.get("audit") or {}).get("check_errors", []),
             "families": families}
 
@@ -371,6 +462,18 @@ def markdown(audit: dict) -> str:
             lines.append(f'- **{x["kind"]}** `{where}`: {x["text"]}')
         if len(f["findings"]) > MD_FINDINGS:
             lines.append(f'- ... {len(f["findings"]) - MD_FINDINGS} more in audit.json')
+    if audit["settled_count"]:
+        lines += ["", "## Settled", "", "Findings the ledger (tools/modaudit/settled.json) settles; they are not ranked above.", ""]
+        for f in audit["families"]:
+            for x in f["settled"]:
+                where = f'{x["file"]}({x["line"]})' if x["line"] else x["file"]
+                lines.append(f'- {f["title"]}: **{x["settled"]["verdict"]}** `{where}`: {x["text"]} '
+                             f'({x["settled"]["date"]}: {x["settled"]["evidence"]})')
+    if audit["stale_verdicts"]:
+        lines += ["", "## Stale ledger entries", "",
+                  "Entries for this setup that no finding matches any more: the cause is gone, or the entry needs updating.", ""]
+        for e in audit["stale_verdicts"]:
+            lines.append(f'- {e["family"]} {e.get("kind", "any kind")} `{e["subject"]}`: {e["verdict"]} ({e["date"]})')
     return "\n".join(lines) + "\n"
 
 
@@ -448,6 +551,7 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
     assert "| Quirk comments | 3 |" in markdown(audit) and "**engine** `B.LUA(9)`: engine bug here" in markdown(audit)
     selftest_quirks(report, no_tables)
     selftest_grouping()
+    selftest_settled()
     unmeasured = build_audit({"audit": {"ran": False}}, "base", no_tables)["families"]
     assert not any(f["measured"] for f in unmeasured) and "not measured" in markdown(build_audit({}, "base", no_tables))
     assert "lists no tags" in family_of(audit, "reader_sites")["summary"] and not family_of(audit, "reader_sites")["measured"]
@@ -555,6 +659,45 @@ def selftest_grouping() -> None:
     assert [(x["binding"], x["count"], x["weight"]) for x in shapes["findings"]] == [("S", 2, 3)], shapes  # the indexed one leads
     assert [(x["file"], x["count"], x["subjects"]) for x in quirks["findings"]] == [("A.LUA", 2, ["A.LUA(4)", "B.LUA(8)"])], quirks
     assert audit["finding_count"] == 6 and audit["subject_count"] == 9, (audit["finding_count"], audit["subject_count"])
+
+
+def selftest_settled() -> None:
+    """#1868: a settled finding leaves the ranked list, a port bug keeps its rank with its issue, an entry of the
+    audited setup that matches nothing is stale, and the checked-in ledger is well formed."""
+    report = {"audit": {"ran": True, "quirk_comments": [
+        {"file": "A.LUA", "line": 4, "kind": "failure", "phrase": "crash", "text": "Find_Player on a missing faction crashes"},
+        {"file": "B.LUA", "line": 8, "kind": "engine", "phrase": "engine bug", "text": "an engine bug nobody checked"}],
+        "call_shapes": {"ran": True, "scripts": 1, "engine_calls": 2, "findings": [
+            {"file": "A.LUA", "line": 3, "kind": "no_result", "binding": "S", "args": 0, "retail": "unknown", "use": "used", "text": "s"}]}}}
+    day = {"evidence": "e", "date": "2026-12-17", "setups": ["1"]}
+    ledger = [dict(day, family="quirk_comments", subject="find_player ON A MISSING", match="contains", verdict="mod_side"),
+              dict(day, family="call_shapes", kind="no_result", subject="S", verdict="port_bug", issue=7),
+              dict(day, family="quirk_comments", subject="a comment the mod dropped", verdict="matches_retail"),
+              dict(day, family="sweep", subject="x", verdict="matches_retail")]  # sweep not measured: never stale
+    ctx = Context(reader_table=os.path.join(ROOT, "no such table.tsv"), consumers={}, settled=ledger)
+    audit = build_audit(report, "settled", ctx, setup="1")
+    quirks, shapes = family_of(audit, "quirk_comments"), family_of(audit, "call_shapes")
+    assert [x["file"] for x in quirks["findings"]] == ["B.LUA"] and quirks["settled"][0]["settled"]["verdict"] == "mod_side", quirks
+    assert shapes["findings"][0]["text"] == "s (port bug #7)" and shapes["findings"][0]["settled"]["issue"] == 7, shapes
+    assert [e["subject"] for e in audit["stale_verdicts"]] == ["a comment the mod dropped"], audit["stale_verdicts"]
+    assert audit["finding_count"] == 2 and audit["settled_count"] == 1, audit
+    md = markdown(audit)
+    assert "## Settled" in md and "**mod_side** `A.LUA(4)`" in md and "## Stale ledger entries" in md, md
+    other = build_audit(report, "other", ctx, setup="2")
+    assert other["stale_verdicts"] == [] and other["settled_count"] == 0, other  # another setup: neither stale nor mod_side
+    bad = os.path.join(tempfile.mkdtemp(prefix="run_audit_settled_"), "settled.json")
+    for entry, why in ((dict(day, family="sweep", subject="x", verdict="port_bug"), "names its issue number"),
+                       (dict(day, family="nope", subject="x", verdict="mod_side"), "family nope"),
+                       (dict(day, family="sweep", subject="x", verdict="fine"), "verdict fine")):
+        with open(bad, "w", encoding="utf-8") as f:
+            json.dump({"schema": SETTLED_SCHEMA, "version": 1, "entries": [entry]}, f)
+        try:
+            load_settled(bad)
+            raise AssertionError(f"accepted {entry}")
+        except ValueError as e:
+            assert why in str(e), e
+    shutil.rmtree(os.path.dirname(bad))
+    assert load_settled(SETTLED), "the checked-in ledger has entries"
 
 
 def selftest_quirks(report: dict, ctx: Context) -> None:
@@ -703,13 +846,19 @@ def main() -> int:
         sweeps = sweep.Sweeps.from_corpus(a.corpus_root, re.sub(r"[^A-Za-z0-9_.-]", "_", a.setup))
     else:
         sweeps = None
-    audit = build_audit(report, name, Context(coverage=coverage, sweeps=sweeps))
+    try:
+        audit = build_audit(report, name, Context(coverage=coverage, sweeps=sweeps), a.setup)
+    except ValueError as e:  # a malformed ledger entry
+        print(f"run_audit: {e}", file=sys.stderr)
+        return 2
     write_audit(audit, out)
     for f in audit["families"]:
         print(f'{f["title"]}: {f["summary"]}')
     for error in audit["check_errors"]:
         print(f"run_audit: an audit check failed: {error}", file=sys.stderr)
-    print(f"run_audit: {audit['finding_count']} findings -> {os.path.join(out, 'audit.md')}")
+    for e in audit["stale_verdicts"]:
+        print(f'run_audit: stale ledger entry: {e["family"]} {e["subject"]}', file=sys.stderr)
+    print(f"run_audit: {audit['finding_count']} findings, {audit['settled_count']} settled -> {os.path.join(out, 'audit.md')}")
     return 0
 
 

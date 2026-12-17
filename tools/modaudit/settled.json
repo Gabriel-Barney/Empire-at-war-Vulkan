@@ -1,0 +1,339 @@
+{
+ "schema": "alamo.audit_settled",
+ "version": 1,
+ "about": "Settled verdicts of the mod audit (docs/MODS.md \"Audit\": settled verdicts). run_audit.py applies them to every mod.",
+ "entries": [
+  {
+   "family": "value_census",
+   "kind": "base_unused",
+   "subject": "GameObjectType.Starting_Spawned_Units_Tech_1",
+   "verdict": "matches_retail",
+   "evidence": "Hangar tech_slot picks the highest non-empty slot <= tech, none above 5 (HangarSystem::build, 0x594b30); auto-resolve does the same (0x60b0d0); land SPAWN_SQUADRON spawners are found by the Union behaviour test",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "value_census",
+   "kind": "base_unused",
+   "subject": "GameObjectType.Starting_Spawned_Units_Tech_2",
+   "verdict": "matches_retail",
+   "evidence": "Hangar tech_slot picks the highest non-empty slot <= tech, none above 5 (HangarSystem::build, 0x594b30); auto-resolve does the same (0x60b0d0); land SPAWN_SQUADRON spawners are found by the Union behaviour test",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "value_census",
+   "kind": "base_unused",
+   "subject": "GameObjectType.Starting_Spawned_Units_Tech_3",
+   "verdict": "matches_retail",
+   "evidence": "Hangar tech_slot picks the highest non-empty slot <= tech, none above 5 (HangarSystem::build, 0x594b30); auto-resolve does the same (0x60b0d0); land SPAWN_SQUADRON spawners are found by the Union behaviour test",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "value_census",
+   "kind": "base_unused",
+   "subject": "GameObjectType.Reserve_Spawned_Units_Tech_1",
+   "verdict": "matches_retail",
+   "evidence": "Hangar tech_slot picks the highest non-empty slot <= tech, none above 5 (HangarSystem::build, 0x594b30); auto-resolve does the same (0x60b0d0); land SPAWN_SQUADRON spawners are found by the Union behaviour test",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "value_census",
+   "kind": "base_unused",
+   "subject": "GameObjectType.Reserve_Spawned_Units_Tech_2",
+   "verdict": "matches_retail",
+   "evidence": "Hangar tech_slot picks the highest non-empty slot <= tech, none above 5 (HangarSystem::build, 0x594b30); auto-resolve does the same (0x60b0d0); land SPAWN_SQUADRON spawners are found by the Union behaviour test",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "value_census",
+   "kind": "base_unused",
+   "subject": "GameObjectType.Reserve_Spawned_Units_Tech_3",
+   "verdict": "matches_retail",
+   "evidence": "Hangar tech_slot picks the highest non-empty slot <= tech, none above 5 (HangarSystem::build, 0x594b30); auto-resolve does the same (0x60b0d0); land SPAWN_SQUADRON spawners are found by the Union behaviour test",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "value_census",
+   "kind": "base_unused",
+   "subject": "GameObjectType.Is_Sellable",
+   "verdict": "matches_retail",
+   "evidence": "No sell path checks it; retail's galactic sell executor 0x5327a0 does not either (docs/re/GALACTIC_SELL.md). A future galactic sell UI must honour it",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "value_census",
+   "kind": "base_unused",
+   "subject": "GameObjectType.Space_Or_Garrison_Category",
+   "verdict": "matches_retail",
+   "evidence": "Same field as Garrison_Category (+0x1658); TR sets it only on space types",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "value_census",
+   "kind": "base_unused",
+   "subject": "GameObjectType.Planet_Restricted_Unit_Categories",
+   "verdict": "matches_retail",
+   "evidence": "planet_restricts is checked on build, reinforcement, hangar, Lua and AI paths",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "value_census",
+   "kind": "base_unused",
+   "subject": "GameObjectType.Projectile_Blast_Area_Max_Victims",
+   "verdict": "matches_retail",
+   "evidence": "Read as an int (1.0 -> 1), the cap applied on hit",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "value_census",
+   "kind": "base_unused",
+   "subject": "GameObjectType.Always_Side_With_Defender",
+   "verdict": "matches_retail",
+   "evidence": "Handled with RE citations (0x3952e0, 0x397160)",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "value_census",
+   "kind": "base_unused",
+   "subject": "GameObjectType.Always_Side_With_Invader",
+   "verdict": "matches_retail",
+   "evidence": "Handled with RE citations (0x3952e0, 0x397160)",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "value_census",
+   "kind": "base_unused",
+   "subject": "GameObjectType.MoveAttackWhileStopped",
+   "verdict": "matches_retail",
+   "evidence": "Handled with RE citations (0x3952e0, 0x397160)",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "value_census",
+   "kind": "base_unused",
+   "subject": "Ability_Base.Excluded_Unit_Categories",
+   "verdict": "matches_retail",
+   "evidence": "Handled with RE citations (0x3952e0, 0x397160)",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "value_census",
+   "kind": "range",
+   "subject": "GameObjectType.Maintenance_Cost",
+   "verdict": "matches_retail",
+   "evidence": "Only the AI token MaintenanceUnnormalized reads it (0x669420 / 0x6dabc0), linear with no clamp",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "value_census",
+   "kind": "range",
+   "subject": "GameObjectType.Projectile_Ion_Stun_Shot_Rate_Reduction_Percent",
+   "verdict": "matches_retail",
+   "evidence": "The FireRate modifier list floors at -0.99, so the unit effectively stops firing",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "value_census",
+   "kind": "sign",
+   "subject": "Combat_Bonus_Ability.Shield_Bonus_Percentage",
+   "verdict": "matches_retail",
+   "evidence": "Applied unclamped, then limited by the modifier list's minimum",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "value_census",
+   "kind": "sign",
+   "subject": "Combat_Bonus_Ability.Damage_Bonus_Percentage",
+   "verdict": "matches_retail",
+   "evidence": "Applied unclamped, then limited by the modifier list's minimum",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "value_census",
+   "kind": "sign",
+   "subject": "Combat_Bonus_Ability.Movement_Speed_Bonus_Percentage",
+   "verdict": "matches_retail",
+   "evidence": "Applied unclamped, then limited by the modifier list's minimum",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "value_census",
+   "kind": "sign",
+   "subject": "GameObjectType.Build_Limit_Current_For_All_Allies",
+   "verdict": "matches_retail",
+   "evidence": "-1 is no limit (a `limit > 0` test)",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "value_census",
+   "kind": "sign",
+   "subject": "Reduce_Production_Price_Ability.Price_Reduction_Percentage",
+   "verdict": "matches_retail",
+   "evidence": "Retail clamps cited in special_rules.cpp (0x6ffae0 / 0x70c260, 0x709b50)",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "value_census",
+   "kind": "sign",
+   "subject": "Planet_Income_Bonus_Ability.Percentage_Income_Modifier",
+   "verdict": "matches_retail",
+   "evidence": "Retail clamp cited in galab_abilities.cpp (0x281960)",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "value_census",
+   "kind": "range",
+   "subject": "Unit_Ability.Expiration_Seconds",
+   "verdict": "matches_retail",
+   "evidence": "Converted to frames with trunc_i32, no overflow",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "reader_sites",
+   "kind": "retail_reads_more",
+   "subject": "GameObjectType.Autonomous_Move_Extension_Vs_Attacker",
+   "verdict": "matches_retail",
+   "evidence": "Consumed with RE; the retail counts were inflated by UI functions (#1862)",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "reader_sites",
+   "kind": "retail_reads_more",
+   "subject": "GameObjectType.Out_Of_Combat_Defense_Adjustment",
+   "verdict": "matches_retail",
+   "evidence": "Consumed with RE; the retail counts were inflated by UI functions (#1862)",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "quirk_comments",
+   "subject": "TACTICAL_UNDER_CONSTRUCTION does not work as a Land_Behavior",
+   "match": "contains",
+   "verdict": "mod_side",
+   "evidence": "An inherited vanilla comment; TR declares it under <Behavior>",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "quirk_comments",
+   "subject": "Setting a global to nil directly doesn't work",
+   "match": "contains",
+   "verdict": "matches_retail",
+   "evidence": "GlobalValue.Set with nil erases",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "quirk_comments",
+   "subject": "calling Find_Player() on a nonexistent faction crashes",
+   "match": "contains",
+   "verdict": "mod_side",
+   "evidence": "TR's scripts avoid it",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "quirk_comments",
+   "subject": "If the planet isn't owned, spawning a capital first doesn't work",
+   "match": "contains",
+   "verdict": "mod_side",
+   "evidence": "TR's scripts avoid it",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  },
+  {
+   "family": "sweep",
+   "kind": "lua",
+   "subject": "ModContentLoader.lua:153: bad argument ## to `lower' (string expected, got nil)",
+   "match": "contains",
+   "verdict": "port_bug",
+   "issue": 1855,
+   "evidence": "Object scripts run their top level before the session GlobalValue table is attached, so GlobalValue.Get(\"MOD_ID\") is nil (object_scripts.cpp ObjectScriptHost::load)",
+   "date": "2026-12-17",
+   "setups": [
+    "1125571106"
+   ]
+  }
+ ]
+}
