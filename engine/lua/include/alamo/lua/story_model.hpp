@@ -352,8 +352,6 @@ public:
     // Dispatches a game notification of `type` (e.g. "STORY_CONQUER") to every armed, unfired, enabled
     // event of that type in the active plots. Returns the number of events fired (cascades included).
     uint32_t dispatch(std::string_view type, const StoryNotification& n);
-    // The same for one plot (StoryTable walks for the dispatches that reach every player's plots).
-    uint32_t dispatch_plot(uint32_t plot, std::string_view type, const StoryNotification& n);
     // Lua Story_Event(name [, object]): STORY_AI_NOTIFICATION (`object_type` = the object's type name). This model's
     // plots only; with a StoryTable, Lua goes through StoryTable::story_event (every player's plots).
     uint32_t story_event(std::string_view name, std::string_view object_type = {}, bool has_object = false);

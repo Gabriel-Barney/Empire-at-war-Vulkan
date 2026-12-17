@@ -479,12 +479,6 @@ bool CompiledExpression::compile(const Expression& e, const fx::Effect& effect, 
     return true;
 }
 
-bool CompiledExpression::depends_on(Source s) const {
-    for (const auto& b : bindings_)
-        if (b.source == s) return true;
-    return false;
-}
-
 void CompiledExpression::run(const ExprInputs& in, std::span<float4> out) const {
     std::array<float, kMaxFxlcRegisters * 4> ir;
     std::array<float, kMaxFxlcRegisters * 4> tr;

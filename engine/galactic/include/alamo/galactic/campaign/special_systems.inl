@@ -20,10 +20,6 @@
     // schedule_hero_respawn then despawn (0x48cf20: removed without a death event).
     bool hero_depart(ObjectHandle hero, PlanetIndex planet, float seconds);
     std::span<const RespawnEntry> respawns_pending(PlanetIndex planet) const;
-    // mcx4 t09 (legacy docs/re/MCX4_T09_RE_ANSWERS.md Q6, 0x3d2020): the galaxy-map ability button a unit shows over a planet
-    // (activated_ability_slot_of in special_data.hpp). A planet with the story kNoAbilities gate (0x4470b0) shows none;
-    // a fleet is looked through only when it holds exactly one unit.
-    ActivatedAbilitySlot activated_ability_slot(ObjectHandle unit, PlanetIndex planet) const;
     // Black market (P4 1).
     int32_t player_tech(int32_t player) const;
     std::vector<BlackMarketOffer> bm_offers(int32_t player, PlanetIndex planet, ObjectHandle hero = {}) const;

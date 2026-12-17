@@ -1470,7 +1470,6 @@ std::shared_ptr<SkirmishSaveData> skirmish_save_load(const std::string& kind, co
     return d;
 }
 
-const objects::GameObjectTypes& skirmish_save_types(const SkirmishSaveData& d) { return d.s.types; }
 uint64_t skirmish_save_fingerprint(const SkirmishSaveData& d) { return d.fingerprint; }
 std::string skirmish_save_map(const SkirmishSaveData& d) { return d.s.map; }
 
@@ -1567,16 +1566,13 @@ int skirmish_ai_run(const MapRunOptions&, const std::string&, const std::string&
     return 2;
 }
 // --- N1 stage 2 (owner: n2-host): no tactical AI in this build ---
-struct SkirmishSaveData {
-    alamo::objects::GameObjectTypes types;
-};
+struct SkirmishSaveData {};
 std::shared_ptr<SkirmishSaveData> skirmish_save_load(const std::string&, const std::string&, const std::vector<std::string>&,
                                                      const std::string&, bool& skipped, std::string& err) {
     skipped = true;
     err = "this build has no tactical AI (engine/ai/tactical + engine/lua)";
     return nullptr;
 }
-const alamo::objects::GameObjectTypes& skirmish_save_types(const SkirmishSaveData& d) { return d.types; }
 uint64_t skirmish_save_fingerprint(const SkirmishSaveData&) { return 0; }
 std::string skirmish_save_map(const SkirmishSaveData&) { return {}; }
 bool skirmish_save_start(const SkirmishSaveData&, const alamo::sim::SessionParts&, alamo::jobs::JobSystem&, const alamo::sim::SimConfig&, bool,

@@ -54,6 +54,5 @@ struct StoryEventRow {
 };
 std::span<const StoryEventRow> story_event_table();
 const StoryEventRow* find_story_event(std::string_view name);  // case-insensitive
-std::string_view story_event_state_name(StoryEventState state);  // "full", "partial", "retail-dropped"
 
 }  // namespace alamo::sim

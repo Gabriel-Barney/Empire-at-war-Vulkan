@@ -22,12 +22,12 @@ ScriptStep step_wait(std::string name, std::function<bool(AppProbe&)> cond, uint
     return {std::move(name), [cond = std::move(cond)](AppProbe& a, ui::InputFrame&) { return cond(a); }, timeout};
 }
 
-// Clicks a control of `dialog` once it is the top dialog: at its centre, or (`first_row`) 6 px above its bottom edge in
-// canvas units, the first row of a list (the skirmish staging game type list: row 0 = Land). One body for both.
-ScriptStep step_click_in(std::string name, std::string dialog, std::string control, bool first_row) {
+// Clicks a control of `dialog` at its centre once it is the top dialog.
+ScriptStep step_click_control(std::string dialog, std::string control) {
+    std::string name = "click " + dialog + "/" + control;
     auto st = std::make_shared<ClickState>();
     auto px = std::make_shared<std::pair<int32_t, int32_t>>(0, 0);
-    return {std::move(name), [st, px, dialog, control, first_row](AppProbe& a, ui::InputFrame& f) {
+    return {std::move(name), [st, px, dialog, control](AppProbe& a, ui::InputFrame& f) {
                 if (st->phase > 0) return click_at(*st, f, px->first, px->second, ui::Button::Left);  // the dialog may close on release
                 const ui::GuiDialog* d = a.ui().gui.find(dialog);
                 if (!d || d != a.ui().gui.top()) return false;  // wait for the dialog
@@ -38,22 +38,11 @@ ScriptStep step_click_in(std::string name, std::string dialog, std::string contr
                     return true;
                 }
                 const ui::GuiRect r = d->control_rect(static_cast<size_t>(i));
-                const float y = first_row ? r.max.y - 6.0f : 0.5f * (r.min.y + r.max.y);
-                const ui::Vec2f p = a.ui().gui.canvas().canvas_to_pixel(0.5f * (r.min.x + r.max.x), y);
+                const ui::Vec2f p = a.ui().gui.canvas().canvas_to_pixel(0.5f * (r.min.x + r.max.x), 0.5f * (r.min.y + r.max.y));
                 *px = {static_cast<int32_t>(p.x), static_cast<int32_t>(p.y)};
                 return click_at(*st, f, px->first, px->second, ui::Button::Left);
             },
             600};
-}
-
-ScriptStep step_click_control(std::string dialog, std::string control) {
-    std::string name = "click " + dialog + "/" + control;
-    return step_click_in(std::move(name), std::move(dialog), std::move(control), false);
-}
-
-ScriptStep step_click_first_row(std::string dialog, std::string control) {
-    std::string name = "click first row of " + dialog + "/" + control;
-    return step_click_in(std::move(name), std::move(dialog), std::move(control), true);
 }
 
 // Selects list row `row` like a player: click the first row (selects + focuses the list), then Down until it is reached.

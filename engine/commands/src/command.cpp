@@ -59,14 +59,6 @@ EventData& EventData::set_ids(std::string_view field, std::vector<uint32_t> v) {
     values_[i].ids = std::move(v);
     return *this;
 }
-EventData& EventData::set_str(std::string_view field, std::string v) {
-    values_[index(field)].bytes = std::move(v);
-    return *this;
-}
-EventData& EventData::set_wstr(std::string_view field, std::u16string v) {
-    values_[index(field)].wide = std::move(v);
-    return *this;
-}
 
 EventData& EventData::set_bytes(std::string_view field, std::span<const uint8_t> v) {
     std::string& s = values_[index(field)].bytes;

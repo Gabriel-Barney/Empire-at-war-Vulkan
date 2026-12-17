@@ -310,7 +310,6 @@ namespace detail {
 
 const std::vector<std::string>& class_names() { return reg().classes; }
 uint32_t class_id(std::string_view cls) { return reg().id(cls); }
-uint32_t parent_class(uint32_t cls) { return cls < reg().parent.size() ? reg().parent[cls] : kNoClass; }
 const std::vector<MethodSlot>& method_slots() { return reg().slots; }
 
 uint32_t find_method(uint32_t cls, std::string_view name) {
@@ -918,14 +917,6 @@ std::vector<objects::ObjectHandle> script_objects(const objects::ObjectStore& st
     out.reserve(st.all_objects().size());
     for (const objects::ObjectHandle h : st.all_objects())
         if ((st.flags(h) & objects::kFlagMapDecoration) == 0) out.push_back(h);
-    return out;
-}
-
-std::vector<objects::ObjectHandle> script_objects_newest_first(const objects::ObjectStore& st) {
-    std::vector<objects::ObjectHandle> out = st.objects_newest_first();
-    out.erase(std::remove_if(out.begin(), out.end(),
-                             [&st](objects::ObjectHandle h) { return (st.flags(h) & objects::kFlagMapDecoration) != 0; }),
-              out.end());
     return out;
 }
 

@@ -113,7 +113,6 @@ public:
     // Writes min(out.size(), output_registers) registers; registers the code does not write keep
     // the caller's values (D3DX evaluates into the state's current value).
     void run(const ExprInputs& in, std::span<float4> out) const;
-    bool depends_on(Source s) const;
     bool dynamic() const { return !bindings_.empty(); }
     const Expression& expression() const { return expr_; }
 

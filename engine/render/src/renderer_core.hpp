@@ -184,7 +184,6 @@ public:
     // #734 WaypointLineTextureName ("": kWaypointLineTexture)
     void set_waypoint_texture(std::string name) { waypoint_texture_ = name.empty() ? std::string(kWaypointLineTexture) : std::move(name); }
     const std::string& waypoint_texture() const { return waypoint_texture_; }
-    const WaypointLineGeometry& last_waypoint_geometry() const;
     bool beams_ready() const;  // effect and pipeline inputs ready (textures load on demand)
     void release_beams();      // drops the beam pass, its textures and buffers (GPU idle); set_beams then does nothing until init_beams
     const BeamGeometry& last_beam_geometry() const;

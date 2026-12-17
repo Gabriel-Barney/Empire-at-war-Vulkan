@@ -169,7 +169,7 @@ int g_find_all_objects_of_type(Call& c) {
             }
         }
     } else {
-        // The newest-first walk (script_objects_newest_first) without its copy: pushing wrappers does not change the store.
+        // Newest first, map decorations skipped (as script_objects), without a copy: pushing wrappers does not change the store.
         const std::span<const ObjectHandle> all = st->all_objects();
         for (size_t k = all.size(); k-- > 0;) {
             const ObjectHandle h = all[k];
@@ -373,7 +373,7 @@ int g_find_nearest(Call& c) {
     ObjectHandle best{};
     int32_t best_owner = 0;
     double best_d = 0.0;
-    // script_objects_newest_first's objects that pass the tests no argument changes (not a map decoration, active,
+    // The store's objects that pass the tests no argument changes (not a map decoration, active,
     // owned, in the AI owner list, UNIT_AI), newest first: kept per VM while the store's stamp holds (those facts are
     // then unchanged), so a call walks only them, in the same order, through the remaining tests.
     LuaVm::Impl& vmi = *c.vm;

@@ -277,12 +277,10 @@ public:
     bool set_ability_autofire(ObjectId id, uint8_t type, bool on);
     // 0x48d5e0: the map entry when set, else true for AI-controlled (non-human) owners.
     bool autofire_on(ObjectId id, uint8_t type) const;
-    // Retreat permission (0x282750 / 0x2825e0, §1.5): true while some interdict / Retreat_Prevention entry targets the
-    // player (the original returns the entry's reason code +0x38 [M]). TacticalBattle refuses the player's
-    // retreat (and the auto-resolve stop) while it holds.
-    bool retreat_blocked(int32_t player) const;
-    // mcx4 t13 (presentation read; MCX4_PRES_RE_ANSWERS_2 Q4): the kind of the first list entry that blocks `player`'s
-    // retreat: 0 interdict (refusal code 3), 1 Retreat_Prevention (code 4), -1 none.
+    // Retreat permission (0x282750 / 0x2825e0, §1.5; mcx4 t13, MCX4_PRES_RE_ANSWERS_2 Q4): the kind of the first
+    // interdict / Retreat_Prevention entry that targets `player`: 0 interdict (refusal code 3), 1 Retreat_Prevention
+    // (code 4), -1 none. TacticalBattle refuses the player's retreat (and the auto-resolve stop) while one holds (the
+    // original returns the entry's reason code +0x38 [M]).
     int32_t retreat_block_kind(int32_t player) const;
     // Command 45 RepairHardpointEvent (§1.12): adds `player` as a repairer of the hardpoint (CombatSystem).
     bool repair_hardpoint(ObjectId id, uint32_t hp, int32_t player);

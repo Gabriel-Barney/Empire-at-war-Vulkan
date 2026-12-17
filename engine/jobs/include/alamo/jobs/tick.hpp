@@ -170,7 +170,6 @@ public:
 
     // Deferred results synced (published if due) at the start of every tick, in track order.
     void track(DeferredBase& d);
-    void untrack(DeferredBase& d);
 
     // Run exactly one tick for frame(), then increment frame(). If a system throws, the
     // exception propagates and frame() is not incremented.

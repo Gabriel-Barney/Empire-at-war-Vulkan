@@ -143,7 +143,7 @@ public:
     GalacticAiWorld(const GalacticAiWorld&) = delete;
     GalacticAiWorld& operator=(const GalacticAiWorld&) = delete;
 
-    // Loads every plan script (kPlanFolders order, sorted within a folder [port]) and the free-store
+    // Loads every plan script (kPlanFolders order, the lister's order within a folder) and the free-store
     // scripts. Plan files are listed by `list` (Vfs::list) or given directly. False when no plan loaded.
     bool load_plans(const std::vector<std::string>& plan_files, std::vector<std::string>* diagnostics = nullptr);
     // Creates the AI players' galactic contexts (call after load_plans).

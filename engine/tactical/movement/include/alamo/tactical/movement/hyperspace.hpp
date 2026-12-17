@@ -93,7 +93,7 @@ public:
     void destroy(ObjectId id, uint32_t frame);
     // Disable for `seconds` (< 0: indefinitely) from `frame`.
     void disable(ObjectId id, float seconds, uint32_t frame);
-    // Enable (script): on unless destroyed.
+    // Enable: on unless destroyed.
     void enable(ObjectId id, uint32_t frame);
     // Engine hardpoint repaired to max (0x393980 -> 0x554640): when the engines are off, online := 1, permanent := 0,
     // timer := -1 and EngineEvent::On (signal 0x17); when already on (or unknown: no locomotor entry), nothing.

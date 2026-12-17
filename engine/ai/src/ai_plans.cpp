@@ -23,11 +23,6 @@ uint32_t PlanLibrary::find(std::string_view name) const {
     return kAiNone;
 }
 
-void sort_plan_files(std::vector<std::string>& paths) {
-    std::sort(paths.begin(), paths.end(),
-              [](const std::string& a, const std::string& b) { return ai_upper_copy(a) < ai_upper_copy(b); });
-}
-
 namespace {
 
 bool parse_int(std::string_view s, int32_t& out) {

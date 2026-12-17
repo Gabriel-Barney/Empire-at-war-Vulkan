@@ -503,12 +503,6 @@ void TacticalBattle::energy_drain_engines(objects::ObjectId id, float seconds) {
     if (hg_engine_unit(*u)) engine_loops_.timed_disable(id, frame_);
 }
 
-bool TacticalBattle::enable_engines(objects::ObjectId id) {
-    if (engines_online(id) < 0) return false;
-    l1_.engines.enable(id, frame_);
-    return true;
-}
-
 void TacticalBattle::l1_engines_destroyed(objects::ObjectId id) {
     l1_.engines.destroy(id, frame_);
     l1_.used = true;

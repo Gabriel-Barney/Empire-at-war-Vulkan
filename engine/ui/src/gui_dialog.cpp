@@ -682,11 +682,6 @@ bool GuiManager::list_row_point(const GuiDialog& d, std::string_view control, in
     return true;
 }
 
-void GuiManager::trim_dialog_height(GuiDialog& d, float units) {
-    d.height_trim_ = std::max(0.0f, units);
-    place(d);
-}
-
 bool GuiManager::scroll_to_end(GuiDialog& d, std::string_view control) {
     const int32_t i = d.find(control);
     if (i < 0 || static_cast<size_t>(i) >= d.controls_.size()) return false;

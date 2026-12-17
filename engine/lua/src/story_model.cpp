@@ -1263,14 +1263,6 @@ uint32_t StoryModel::dispatch(std::string_view type_in, const StoryNotification&
     return static_cast<uint32_t>(fired_.size() - before);
 }
 
-uint32_t StoryModel::dispatch_plot(uint32_t plot, std::string_view type_in, const StoryNotification& n) {
-    const std::string type = dispatched_type(type_in);
-    if (type.empty()) return 0;
-    const size_t before = fired_.size();
-    dispatch_in(plot, type, n);
-    return static_cast<uint32_t>(fired_.size() - before);
-}
-
 uint32_t StoryModel::story_event(std::string_view name, std::string_view object_type, bool has_object) {
     return dispatch("STORY_AI_NOTIFICATION", ai_notification(name, object_type, has_object));
 }

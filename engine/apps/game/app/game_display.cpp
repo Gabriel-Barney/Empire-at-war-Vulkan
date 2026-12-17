@@ -298,11 +298,6 @@ bool size_window_on_monitor(HWND wnd, uint32_t w, uint32_t h, bool borderless, H
 }
 }  // namespace
 
-bool set_window_client_size(void* hwnd, uint32_t w, uint32_t h, bool borderless) {
-    const HWND wnd = static_cast<HWND>(hwnd);
-    return wnd && size_window_on_monitor(wnd, w, h, borderless, MonitorFromWindow(wnd, MONITOR_DEFAULTTONEAREST));
-}
-
 uint32_t monitor_refresh_hz(void* hwnd) {
     MONITORINFOEXW mi{};
     mi.cbSize = sizeof mi;

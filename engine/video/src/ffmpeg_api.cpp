@@ -81,7 +81,6 @@ struct State {
     bool tried = false;
     bool ok = false;
     std::string err;
-    std::string dir;  // set_ffmpeg_dir
     Api api;
 };
 
@@ -95,7 +94,7 @@ bool load(State& s) {
     std::vector<std::filesystem::path> dirs;
     const auto ed = exe_dir();
     if (!ed.empty()) dirs.push_back(ed);
-    const std::string fallback = s.dir.empty() ? std::string(ALAMO_VIDEO_FFMPEG_DEFAULT_DIR) : s.dir;
+    const std::string fallback = ALAMO_VIDEO_FFMPEG_DEFAULT_DIR;
     if (!fallback.empty()) dirs.push_back(alamo::path_from_utf8(fallback));
 
     Handle handles[3] = {nullptr, nullptr, nullptr};
@@ -177,12 +176,6 @@ std::string ff_error(int code) {
 }
 
 }  // namespace detail
-
-void set_ffmpeg_dir(std::string dir_utf8) {
-    auto& s = detail::state();
-    std::lock_guard<std::mutex> lk(s.mx);
-    if (!s.tried) s.dir = std::move(dir_utf8);
-}
 
 bool ffmpeg_available(std::string* err) { return detail::api(err) != nullptr; }
 

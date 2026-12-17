@@ -235,7 +235,6 @@ bool object_fogged_for(Call& c, int32_t player, objects::ObjectHandle h, bool fo
 // Class registry (sorted names; ids are indices). Built once from the binding table.
 const std::vector<std::string>& class_names();
 uint32_t class_id(std::string_view cls);
-uint32_t parent_class(uint32_t cls);  // kNoClass at the root (LuaUserVar)
 
 // q6 t11 (legacy docs/re/LUA_API.md "Mode gates", "Dead or null wrappers"): what the dispatcher checks before the implementation runs.
 // The mode gate is tested first (an error), then the dead-wrapper rule of a GameObjectWrapper method.
@@ -415,9 +414,8 @@ void push_object_cache_table(lua_State* L, const LuaVm::Impl& vm);
 void push_object_in_cache(lua_State* L, LuaVm::Impl& vm, objects::ObjectHandle h, int cache_idx);
 void push_member_view_in_cache(lua_State* L, LuaVm::Impl& vm, objects::ObjectHandle h, uint32_t index, int cache_idx);
 // storyb t16 [port]: the store's objects a Lua search walks - all but the map decorations (objects::kFlagMapDecoration),
-// which retail keeps in the secondary store no search reads. Store order / newest first, as the store's own lists.
+// which retail keeps in the secondary store no search reads. In store order.
 std::vector<objects::ObjectHandle> script_objects(const objects::ObjectStore& st);
-std::vector<objects::ObjectHandle> script_objects_newest_first(const objects::ObjectStore& st);
 // L1/S4 wave 2b: the wrapper of object `h` of the parent mode's store (ObjectBridge::parent_store; nil without
 // one). Its methods run on that store (the dispatcher swaps LuaVm::Impl::host.store, kParentStoreTag).
 void push_parent_object(lua_State* L, LuaVm::Impl& vm, objects::ObjectHandle h);

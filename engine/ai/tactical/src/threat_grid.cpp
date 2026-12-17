@@ -231,10 +231,6 @@ float TacticalPerceptionGrid::entry_power(const PerceptionObject& o, const Entry
     return 0.0f;
 }
 
-float TacticalPerceptionGrid::entry_power_now(const PerceptionWorld& w, const PerceptionObject& o, const Entry& e) const {
-    return hard_point_power(w, o, e.hard_point);
-}
-
 void TacticalPerceptionGrid::add_entry(const PerceptionWorld& w, const PerceptionObject& o, uint32_t ei,
                                        std::span<const PerceptionHardPoint> hps) {
     Entry& e = entries_[ei];

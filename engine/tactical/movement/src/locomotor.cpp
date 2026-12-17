@@ -10,13 +10,6 @@
 
 namespace alamo::tactical::movement {
 
-float remaining_length(const LandMotion& m) {
-    if (m.next >= m.path.size()) return 0.0f;
-    float l = distance(m.pos, m.path[m.next]);
-    for (size_t i = m.next + 1; i < m.path.size(); ++i) l += distance(m.path[i - 1], m.path[i]);
-    return l;
-}
-
 WalkSpeedOut walk_speed(const WalkSpeedIn& in) {
     WalkSpeedOut o;
     const float v = in.v;

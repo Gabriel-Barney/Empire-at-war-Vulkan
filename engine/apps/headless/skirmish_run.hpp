@@ -61,7 +61,6 @@ struct SkirmishSaveRun {
 std::shared_ptr<SkirmishSaveData> skirmish_save_load(const std::string& kind, const std::string& game_dir,
                                                      const std::vector<std::string>& game_args, const std::string& map,
                                                      bool& skipped, std::string& err);
-const alamo::objects::GameObjectTypes& skirmish_save_types(const SkirmishSaveData& d);
 uint64_t skirmish_save_fingerprint(const SkirmishSaveData& d);
 std::string skirmish_save_map(const SkirmishSaveData& d);
 // The session goes into `parts` (host, battles glue and, with `anim`, the animation; sim::assemble_session).

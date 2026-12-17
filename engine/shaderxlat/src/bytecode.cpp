@@ -532,10 +532,6 @@ const char* usage_name(Usage u) {
     return i < sizeof(k) / sizeof(k[0]) ? k[i] : "UNKNOWN";
 }
 
-uint32_t Program::version_token() const {
-    return (is_vs() ? 0xFFFE0000u : 0xFFFF0000u) | (static_cast<uint32_t>(major) << 8) | minor;
-}
-
 std::string Program::profile() const {
     std::string s = is_vs() ? "vs_" : "ps_";
     s += static_cast<char>('0' + major);

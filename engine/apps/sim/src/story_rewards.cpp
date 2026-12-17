@@ -386,15 +386,6 @@ const StoryEventRow* find_story_event(std::string_view name) {
     return nullptr;
 }
 
-std::string_view story_event_state_name(StoryEventState state) {
-    switch (state) {
-    case StoryEventState::Full: return "full";
-    case StoryEventState::Partial: return "partial";
-    case StoryEventState::Retail: return "retail-dropped";
-    }
-    return "?";
-}
-
 std::span<const StoryRewardRow> story_reward_table() { return kRewards; }
 
 const StoryRewardRow* find_story_reward(std::string_view name) {

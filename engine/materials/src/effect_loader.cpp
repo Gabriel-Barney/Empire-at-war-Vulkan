@@ -106,10 +106,6 @@ bool pass_has_program(const ResolvedPass& p) {
     return p.restore_only || p.program_status == ProgramStatus::Translated || (p.program_status == ProgramStatus::Ok && p.program.vs);
 }
 
-size_t MaterialEffect::draw_pass_count() const {
-    return static_cast<size_t>(std::count_if(passes.begin(), passes.end(), [](const ResolvedPass& p) { return !p.restore_only; }));
-}
-
 ResolvedPass resolve_pass(const fx::Effect& e, int technique, int pass_index, const DeviceState& baseline,
                           const LoadOptions& options, std::string_view effect_name, VertexLayout layout) {
     const fx::Pass& pass = e.techniques[static_cast<size_t>(technique)].passes[static_cast<size_t>(pass_index)];

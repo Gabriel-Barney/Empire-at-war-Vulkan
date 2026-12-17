@@ -158,8 +158,6 @@ struct MaterialEffect {
     // missing name passed to load_or_default() that this shipped effect stands in for ("" = none).
     std::string remapped_from;
 
-    // Draw passes (restore_only skipped).
-    size_t draw_pass_count() const;
     bool is_default_effect() const { return fallback != EffectFallback::None; }
     // D.2: the effect's _ALAMO_VERTEX_TYPE overrides the ALO submesh vertex format at load (the
     // records are re-packed into this layout, e.g. Planet.fx -> NU2U3U3 with T = B = 0). Returns

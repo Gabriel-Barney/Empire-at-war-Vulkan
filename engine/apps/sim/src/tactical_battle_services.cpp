@@ -77,7 +77,6 @@ void TacticalBattle::set_service_check(bool on) {
     };
 }
 
-uint64_t TacticalBattle::service_violations() const { return services_.violations(); }
 uint64_t TacticalBattle::service_violations_total() { return g_violations_total.load(); }
 
 uint64_t TacticalBattle::service_digest(uint32_t c) const {

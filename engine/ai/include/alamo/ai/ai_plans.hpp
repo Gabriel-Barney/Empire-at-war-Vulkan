@@ -77,8 +77,6 @@ struct PlanLibrary {
 inline constexpr const char* kPlanFolders[] = {"Data\\Scripts\\AI\\", "Data\\Scripts\\AI\\SpaceMode\\",
                                                "Data\\Scripts\\AI\\LandMode\\", "Data\\Scripts\\AI\\StoryArc\\",
                                                "Data\\Scripts\\Interventions\\"};
-// [port] Within a folder files are loaded in byte order of their upper-cased names (Vfs::list order).
-void sort_plan_files(std::vector<std::string>& paths);
 
 // Find_Plan_For_Goal's pick (0x6bae50, §1.9.2): weights = success ratio + 1.0 accumulated in float in
 // candidate order; ONE synced draw r = range_float(0, total) [M: hi = total, open item 2], then the first

@@ -2,7 +2,7 @@
     // Retreat coordinator request (§3.4 vf9): false when not a participant, not yet allowed, already retreating or
     // prevented by an interdict / Retreat_Prevention entry.
     bool request_retreat(int32_t player);
-    // the ability check of the request (AbilitySystem::retreat_blocked, TACTICAL_GAPS §1.5); in space
+    // the ability check of the request (AbilitySystem::retreat_block_kind, TACTICAL_GAPS §1.5); in space
     // also while the player owns a live TACTICAL_SUPER_WEAPON battle unit (legacy docs/re/CU8F_T01_T02_T07_RE.md §3.2).
     bool retreat_prevented(int32_t player) const;
     // ui3 t03 (BATTLE_TRANSITIONS §3.4 vf9 reasons, presentation read): 0 = request_retreat(player) would start a retreat;

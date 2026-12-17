@@ -43,7 +43,7 @@ int32_t display_mode_index(const std::vector<DisplayMode>& modes, uint32_t w, ui
 // monitor is switched to the mode's refresh rate (and, for a mode that does not fit the work area - the window then
 // covers the monitor borderless - to the mode's resolution) with a temporary ChangeDisplaySettingsEx (CDS_FULLSCREEN:
 // Windows restores the user's mode when the process ends; restore_display_mode() does it at once), then the window's
-// client area is resized (set_window_client_size). A rate the monitor does not offer at its current resolution leaves
+// client area is resized. A rate the monitor does not offer at its current resolution leaves
 // the rate alone. `log` gets one line describing what changed. False when the window resize failed.
 // UI5 t01 / [port: Gabriel 2026-11-13] `mode` (Options > Video > Display Mode):
 //   Windowed   - as above;
@@ -192,12 +192,6 @@ void enable_dpi_awareness();
 // taking their timeslices; under a fully loaded CPU this halved the benchmark scenes' frame p99 (docs/DECISIONS.md "alamo_game runs at above-normal process priority").
 // false restores NORMAL. No-op when the call is refused. Never read by sim code (scheduling only, no effect on results).
 void set_process_priority(bool above);
-// Resizes the window `hwnd` (HWND) so its client area is w x h; false when the call fails. A framed window that fits
-// the work area of its monitor stays framed (kept on screen); a size that does not fit (e.g. the display's own
-// resolution) becomes a borderless window covering that monitor, at most the monitor's size [port: the original
-// switches to fullscreen]. A later size that fits restores the frame. The window's WM_SIZE then reaches the host's
-// resize path (Window::take_resized).
-bool set_window_client_size(void* hwnd, uint32_t w, uint32_t h, bool borderless = false);
 // Refresh rate (Hz) of the monitor showing the window `hwnd` (HWND): its current display mode's frequency; 0 when unknown
 // (the query fails, or the driver reports the hardware default as 0 / 1).
 uint32_t monitor_refresh_hz(void* hwnd);
