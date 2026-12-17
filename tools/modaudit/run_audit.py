@@ -12,6 +12,10 @@
   --coverage FILE|DIR (repeatable) gives the run coverage documents (alamo_headless --audit-out; a folder is searched for
       *.coverage.json) instead of the corpus sweep's; --sweep FILE|DIR (repeatable) the directed sweep documents
       (sweep.py; a folder is searched for *.sweep.json), with --setup by default the ones in its newest corpus folder
+  python -I tools/modaudit/run_audit.py --all [--game DIR] [--corpus-root DIR]
+      every installed setup (alamo_mod_check --list-mods, as the corpus runner finds them), each audited as --setup
+      into build/modaudit/<name>/, then build/modaudit/corpus.md and corpus.json: per root-cause signature the setups
+      that have it, leads several mods share first; a setup whose audit fails is listed with the reason
   python -I tools/modaudit/run_audit.py --selftest [--mod-check EXE --fixture DIR --out DIR]
       the ranking on a canned report; with the exe, also the synthetic mod fixture end to end
 
@@ -512,6 +516,125 @@ def default_name(report: dict) -> str:
     return safe_name((mods[0].get("name") or mods[0].get("key") or "mod") if mods else "base")
 
 
+CORPUS_SCHEMA = "alamo.mod_audit_corpus"
+CORPUS_MD_SIGNATURES = 60  # limit: signatures corpus.md lists (corpus.json holds all)
+
+
+def installed_setups(exe: str, game: str, out: str) -> list[dict]:
+    """The installed setups with data, as run_corpus.py discovers them: [{key, arg, name}]."""
+    listed = os.path.join(out, "mod_list.json")
+    if os.path.exists(listed):
+        os.remove(listed)
+    with open(os.path.join(out, "mod_list.txt"), "w", encoding="utf-8", errors="replace") as log:
+        code = subprocess.run([os.path.abspath(exe), "--game", game, "--list-mods", "--json", listed], stdout=log,
+                              stderr=subprocess.STDOUT).returncode
+    if code != 0 or not os.path.isfile(listed):
+        raise RuntimeError(f"alamo_mod_check --list-mods failed (exit {code}); see {os.path.join(out, 'mod_list.txt')}")
+    with open(listed, encoding="utf-8") as f:
+        mods = json.load(f)["mods"]
+    return [{"key": m["key"], "arg": "STEAMMOD=" + m["key"] if m["kind"] == "workshop" else m["arg"], "name": m.get("name") or m["key"]}
+            for m in mods if m.get("has_data")]
+
+
+def audit_setup(setup: dict, exe: str, game: str, corpus_root: str, root: str, settled: list[dict]) -> dict:
+    """One setup of --all: its audit written to <root>/<name>/, as --setup writes it (an earlier audit there is removed
+    first, so a failure leaves none). Raises on failure."""
+    name = setup_name(setup["key"]) or safe_name(setup["name"])
+    out = os.path.join(root, name)
+    for f in ("audit.json", "audit.md"):
+        if os.path.exists(os.path.join(out, f)):
+            os.remove(os.path.join(out, f))
+    report = run_mod_check(exe, game, ["--resolve", setup["arg"]], out)
+    if report is None:
+        raise RuntimeError(f"alamo_mod_check wrote no report (see {os.path.join(out, 'check.txt')})")
+    folder = sweep.setup_folder(setup["key"])
+    ctx = Context(coverage=run_coverage.Coverage.from_corpus(corpus_root, folder), sweeps=sweep.Sweeps.from_corpus(corpus_root, folder),
+                  settled=settled)
+    audit = build_audit(report, name, ctx, setup["key"])
+    write_audit(audit, out)
+    return audit
+
+
+def corpus_summary(results: list[dict]) -> dict:
+    """results [{key, name, audit | why}] -> the alamo.mod_audit_corpus document: the setups, and per signature
+    (family, kind, subject) the setups with a ranked finding of it, those several setups share first, then by weight."""
+    sigs: dict = {}
+    setups = []
+    for r in results:
+        audit = r.get("audit")
+        entry = {"key": r["key"], "name": r["name"], "status": "ok" if audit else "failed"}
+        if not audit:
+            setups.append(dict(entry, why=r["why"]))
+            continue
+        setups.append(dict(entry, finding_count=audit["finding_count"], settled_count=audit["settled_count"],
+                           stale=len(audit["stale_verdicts"])))
+        for f in audit["families"]:
+            for x in f["findings"]:
+                key = (f["family"], x["kind"], norm_text(finding_subject(f["family"], x)))
+                g = sigs.setdefault(key, {"family": key[0], "kind": key[1], "subject": key[2], "weight": 0, "findings": 0,
+                                          "setups": [], "example": ""})
+                g["weight"] = max(g["weight"], x["weight"])
+                g["findings"] += x.get("count", 1)
+                if r["key"] not in g["setups"]:
+                    g["setups"].append(r["key"])
+                    g["example"] = g["example"] or f'{r["name"]}: {x["text"]}'
+    order = {f: i for i, f in enumerate(("sweep", "run_coverage", "call_shapes", "value_census", "reader_sites", "quirk_comments"))}
+    ranked = sorted(sigs.values(), key=lambda g: (-len(g["setups"]), order[g["family"]], -g["weight"], -g["findings"], g["subject"]))
+    return {"schema": CORPUS_SCHEMA, "version": 1, "setups": setups, "signatures": ranked}
+
+
+def cell(text: str) -> str:
+    """Text for a Markdown table cell."""
+    return text.replace("|", "\\|")
+
+
+def corpus_markdown(doc: dict) -> str:
+    ok = [x for x in doc["setups"] if x["status"] == "ok"]
+    failed = [x for x in doc["setups"] if x["status"] != "ok"]
+    shared = [g for g in doc["signatures"] if len(g["setups"]) > 1]
+    lines = ["# Mod audit: corpus", "",
+             f"{len(ok)} setups audited, {len(failed)} failed; {len(doc['signatures'])} root-cause signatures, {len(shared)} "
+             "of them in more than one setup (listed first). Each setup's own audit.md is in build/modaudit/<name>/ "
+             '(docs/MODS.md "Audit": corpus mode).', "",
+             "| Setup | Findings | Settled | Stale ledger entries |", "|---|---|---|---|"]
+    lines += [f'| {cell(x["name"])} (`{x["key"]}`) | {x["finding_count"]} | {x["settled_count"]} | {x["stale"]} |' for x in ok]
+    if failed:
+        lines += ["", "**Audits that failed:**", ""] + [f'- {x["name"]} (`{x["key"]}`): {x["why"]}' for x in failed]
+    lines += ["", "## Signatures", "", "| Setups | Family | Kind | Subject | Weight | Findings |", "|---|---|---|---|---|---|"]
+    for g in doc["signatures"][:CORPUS_MD_SIGNATURES]:
+        subject = cell(g["subject"][:120])
+        lines.append(f'| {len(g["setups"])} | {g["family"]} | {g["kind"]} | `{subject}` | {g["weight"]:.3g} | {g["findings"]} |')
+    if len(doc["signatures"]) > CORPUS_MD_SIGNATURES:
+        lines.append(f'\n... {len(doc["signatures"]) - CORPUS_MD_SIGNATURES} more in corpus.json')
+    return "\n".join(lines) + "\n"
+
+
+def run_all(exe: str, game: str, corpus_root: str, root: str) -> int:
+    os.makedirs(root, exist_ok=True)
+    try:  # a malformed ledger or no mod list stops the run: every setup would fail the same way
+        settled = load_settled(SETTLED)
+        setups = installed_setups(exe, game, root)
+    except (OSError, ValueError, RuntimeError, KeyError) as e:
+        print(f"run_audit --all: {e}", file=sys.stderr)
+        return 2
+    results = []
+    for i, setup in enumerate(setups, 1):
+        print(f"run_audit --all: [{i}/{len(setups)}] {setup['key']} ({setup['name']})", flush=True)
+        try:
+            results.append(dict(setup, audit=audit_setup(setup, exe, game, corpus_root, root, settled)))
+        except Exception as e:  # noqa: BLE001 - one setup's failure (an odd report included) is listed; the rest go on
+            results.append(dict(setup, why=f"{type(e).__name__}: {e}"))
+    doc = corpus_summary(results)
+    with open(os.path.join(root, "corpus.json"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(doc, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    with open(os.path.join(root, "corpus.md"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(corpus_markdown(doc))
+    print(f"run_audit --all: {len(setups)} setups, {sum(1 for x in doc['setups'] if x['status'] != 'ok')} failed -> "
+          f"{os.path.join(root, 'corpus.md')}")
+    return 0
+
+
 def setup_name(key: str) -> str | None:
     """The corpus name of a setup (tools/modcorpus/corpus.json), or None."""
     try:
@@ -552,6 +675,7 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
     selftest_quirks(report, no_tables)
     selftest_grouping()
     selftest_settled()
+    selftest_corpus()
     unmeasured = build_audit({"audit": {"ran": False}}, "base", no_tables)["families"]
     assert not any(f["measured"] for f in unmeasured) and "not measured" in markdown(build_audit({}, "base", no_tables))
     assert "lists no tags" in family_of(audit, "reader_sites")["summary"] and not family_of(audit, "reader_sites")["measured"]
@@ -700,6 +824,24 @@ def selftest_settled() -> None:
     assert load_settled(SETTLED), "the checked-in ledger has entries"
 
 
+def selftest_corpus() -> None:
+    """#1870: a signature two setups share ranks above one setup's, and a failed setup is listed with its reason."""
+    def audit(*findings):
+        fam = {"family": "value_census", "title": "Value census", "measured": True, "summary": "", "settled": [],
+               "findings": [dict(x, file="F", line=1, text=x["tag"], count=1) for x in findings]}
+        return {"finding_count": len(findings), "settled_count": 0, "stale_verdicts": [], "families": [fam]}
+    heavy = {"weight": 5, "kind": "range", "class": "C", "tag": "Heavy"}
+    shared = {"weight": 2, "kind": "range", "class": "C", "tag": "Shared"}
+    doc = corpus_summary([{"key": "1", "name": "One | HD", "audit": audit(heavy, shared)},
+                          {"key": "2", "name": "Two", "audit": audit(dict(shared, weight=3))},
+                          {"key": "3", "name": "Three", "why": "RuntimeError: alamo_mod_check wrote no report"}])
+    assert [(g["subject"], g["setups"], g["weight"]) for g in doc["signatures"]] == [
+        ("C.Shared", ["1", "2"], 3), ("C.Heavy", ["1"], 5)], doc["signatures"]
+    md = corpus_markdown(doc)
+    assert "2 setups audited, 1 failed" in md and "- Three (`3`): RuntimeError: alamo_mod_check wrote no report" in md, md
+    assert md.index("C.Shared") < md.index("C.Heavy") and "| One \\| HD (`1`) | 2 |" in md, md
+
+
 def selftest_quirks(report: dict, ctx: Context) -> None:
     """A comment in a script no entry script names and no run loaded ranks below every comment in a loaded one."""
     unused = dict(report, lua={"unused_scripts": [{"path": "B.LUA"}]})
@@ -792,6 +934,7 @@ def main() -> int:
     ap.add_argument("--mod-check", help="alamo_mod_check executable (default: build/bin)")
     ap.add_argument("--game", default=os.environ.get("ALAMO_FOC_DATA", ""), help="the FoC folder (default: ALAMO_FOC_DATA)")
     ap.add_argument("--setup", help="a corpus setup key (run_corpus.py --list): its stack, resolved")
+    ap.add_argument("--all", action="store_true", help="every installed setup, and build/modaudit/corpus.md")
     ap.add_argument("--report", help="an existing alamo.mod_report JSON document")
     ap.add_argument("--coverage", action="append", default=[],
                     help="an alamo.run_coverage document or a folder of *.coverage.json (repeatable; default with --setup: "
@@ -809,6 +952,12 @@ def main() -> int:
     a = ap.parse_args()
     if a.selftest:
         return selftest(a.mod_check, a.fixture, a.out)
+    if a.all:
+        if not a.game:
+            print("run_audit: --all needs --game (or ALAMO_FOC_DATA)", file=sys.stderr)
+            return 2
+        return run_all(a.mod_check or os.path.join(ROOT, "build", "bin", "alamo_mod_check.exe"), a.game, a.corpus_root,
+                       a.out or os.path.join(ROOT, "build", "modaudit"))
     if a.report:
         with open(a.report, encoding="utf-8") as f:
             report = json.load(f)
