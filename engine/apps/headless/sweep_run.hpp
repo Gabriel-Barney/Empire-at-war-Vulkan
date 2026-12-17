@@ -1,0 +1,18 @@
+// alamo_headless --sweep space|land|synthetic (#1668, docs/MODS.md "Directed sweep"): every unit type the data defines for
+// one battle kind, fielded group by group in held-open map battles (alamo/sim/battle_sweep.hpp). No tactical AI and no
+// stand-in orders: the sweep gives every order.
+//   space: the galactic SpaceUnit and Squadron types (a squadron is one group); land: the GroundUnit types (a company is
+//          one group). --game DIR (or ALAMO_FOC_DATA) with MODPATH= / STEAMMOD= arguments; --map NAME (default
+//          _MP_SPACE_KUAT / _MP_LAND_UTAPAU); the first two playable factions, or --factions A,B.
+//   synthetic: space data written to a temporary folder, with one planted type whose weapon never fires.
+// Options: --workers N, --seed S, --sweep-types NAME,PREFIX*,... (case-insensitive), --sweep-limit N, --sweep-group N,
+// --sweep-batch N (a fresh battle every N groups, default 25: a battle that has fielded thousands of units slows down),
+// --sweep-out FILE (the alamo.sweep document), --sweep-resume, --sweep-exit-at NAME, --quiet.
+// With --sweep-out, FILE.progress records each group before it is fielded and its result after. --sweep-resume reads it:
+// the finished types are kept, a type that was begun and never finished is recorded as failed "crash", and the sweep goes
+// on after it. --sweep-exit-at NAME ends the process at once while NAME is fielded, as a crash would (the test of that).
+// The document holds no timing or worker count: every worker count writes the same bytes.
+#pragma once
+
+// argv[1] is "--sweep". Exit 0 when the sweep finished (failed invariants are findings, not errors), 2 on a setup error.
+int sweep_main(int argc, char** argv);

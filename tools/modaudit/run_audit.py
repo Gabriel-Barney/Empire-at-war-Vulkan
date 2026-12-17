@@ -10,7 +10,8 @@
   python -I tools/modaudit/run_audit.py --report REPORT.json [--out DIR] [--name NAME]
       audit an alamo.mod_report document that already exists
   --coverage FILE|DIR (repeatable) gives the run coverage documents (alamo_headless --audit-out; a folder is searched for
-      *.coverage.json) instead of the corpus sweep's
+      *.coverage.json) instead of the corpus sweep's; --sweep FILE|DIR (repeatable) the directed sweep documents
+      (sweep.py; a folder is searched for *.sweep.json), with --setup by default the ones in its newest corpus folder
   python -I tools/modaudit/run_audit.py --selftest [--mod-check EXE --fixture DIR --out DIR]
       the ranking on a canned report; with the exe, also the synthetic mod fixture end to end
 
@@ -35,6 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import run_coverage  # noqa: E402
+import sweep  # noqa: E402
 
 CORPUS = os.path.join(ROOT, "tools", "modcorpus", "corpus.json")
 READER_TABLE = os.path.join(ROOT, "docs", "re", "field_reader_sites.tsv")
@@ -52,9 +54,10 @@ class Context:
     consumer files per (class, tag lower) (the tag ledger's scan of the engine source). Tests pass their own."""
 
     def __init__(self, reader_table: str = READER_TABLE, consumers: dict | None = None,
-                 coverage: run_coverage.Coverage | None = None):
+                 coverage: run_coverage.Coverage | None = None, sweeps: sweep.Sweeps | None = None):
         self.reader_table_path, self._table, self._consumers = reader_table, None, consumers
         self.coverage = coverage or run_coverage.Coverage()  # the run coverage documents (none: not measured)
+        self.sweeps = sweeps or sweep.Sweeps()  # the directed sweep documents (none: not measured)
 
     def reader_table(self) -> dict:
         if self._table is None:
@@ -208,9 +211,13 @@ def coverage_family(report: dict, ctx: Context) -> dict:
     return run_coverage.coverage_family(report, ctx.coverage)
 
 
+def sweep_family(report: dict, ctx: Context) -> dict:
+    return sweep.sweep_family(report, ctx.sweeps)
+
+
 # One function per family: (report, Context) -> {family, title, measured, summary, findings [{weight, file, line, kind,
 # text, ...}]}; line 0 = the finding names a file, not a line.
-FAMILIES = (quirk_family, census_family, reader_family, call_shapes_family, coverage_family)
+FAMILIES = (quirk_family, census_family, reader_family, call_shapes_family, coverage_family, sweep_family)
 
 
 def build_audit(report: dict, name: str, ctx: Context | None = None) -> dict:
@@ -326,6 +333,7 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
     assert "**Audit checks that failed:** quirk comments: exception: x" in markdown(failed)
     assert setup_name("1125571106") == "Thrawn_s_Revenge" and setup_name("no such setup") is None
     selftest_coverage()
+    sweep.selftest(None, None)
     census = census_selftest()
     assert [(x["tag"], x["weight"]) for x in census["findings"]] == [
         ("Shield_Points", 5), ("Max_Speed", 2), ("Tactical_Health", 2), ("Ignore_Me", 1)], census
@@ -380,6 +388,7 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
         found = build_audit(checks, default_name(checks), no_tables)["families"][3]["findings"]
         assert [(x["kind"], x["binding"], x["line"]) for x in found] == [("no_result", "Game_Message", 18),
                                                                          ("rejected", "Add_Objective", 17)], found
+        assert not families[5]["measured"] and "no sweep document" in families[5]["summary"], families[5]
         assert "functions run 1 / 2" in md and "unit types fielded 1 / 2" in md and "## Run coverage" in md, md
     print("run_audit selftest: OK")
     return 0
@@ -467,6 +476,9 @@ def main() -> int:
     ap.add_argument("--coverage", action="append", default=[],
                     help="an alamo.run_coverage document or a folder of *.coverage.json (repeatable; default with --setup: "
                          "the setup's newest corpus sweep)")
+    ap.add_argument("--sweep", action="append", default=[],
+                    help="an alamo.sweep document or a folder of *.sweep.json (repeatable; default with --setup: the "
+                         "setup's newest corpus folder that has one)")
     ap.add_argument("--corpus-root", default=os.path.join(ROOT, "logs", "modcorpus"),
                     help="the corpus runner's out root, for --setup's coverage documents")
     ap.add_argument("--out", help="output folder (default: build/modaudit/<name>)")
@@ -508,7 +520,13 @@ def main() -> int:
         coverage = run_coverage.Coverage.from_corpus(a.corpus_root, re.sub(r"[^A-Za-z0-9_.-]", "_", a.setup))
     else:
         coverage = None
-    audit = build_audit(report, name, Context(coverage=coverage))
+    if a.sweep:
+        sweeps = sweep.Sweeps.from_paths(a.sweep)
+    elif a.setup:
+        sweeps = sweep.Sweeps.from_corpus(a.corpus_root, re.sub(r"[^A-Za-z0-9_.-]", "_", a.setup))
+    else:
+        sweeps = None
+    audit = build_audit(report, name, Context(coverage=coverage, sweeps=sweeps))
     write_audit(audit, out)
     for f in audit["families"]:
         print(f'{f["title"]}: {f["summary"]}')

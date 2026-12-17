@@ -1,0 +1,65 @@
+// #1668 (docs/MODS.md "Directed sweep"): one step of alamo_headless --sweep. It fields a group of one unit type in a
+// running battle against a target group, orders a move and an attack, uses every unit ability the type has, then destroys
+// both groups and records what happened against the sweep's invariants. Every step goes through the battle's own
+// script-spawn, order, command and damage paths. The step reads the battle after each tick and keeps nothing in it, so
+// a sweep step never changes how other code runs: the sweep is the only thing in its battle.
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace alamo::sim {
+
+class SimHost;
+class CampaignBattles;
+
+struct SweepLimits {
+    uint32_t group = 3;             // members fielded for a type that is not a company or squadron (one of those is the group)
+    uint32_t move_frames = 450;     // the move order's time limit
+    uint32_t stall_frames = 150;    // a mover short of its goal that makes no progress this long is stuck
+    uint32_t attack_frames = 900;   // the attack window (left early once every weapon fired, damage was dealt and every
+                                    // ability was used, or after 300 frames once only abilities are missing)
+    uint32_t kill_frames = 60;      // after the kill, for the deaths to be processed
+};
+
+// What one group did. Weapons and abilities are named as alamo.run_coverage names them: the shooter's type, then the
+// hardpoint or "<unit weapon>"; the ability type's name.
+struct SweepWeapon {
+    std::string type, weapon;
+    uint64_t shots = 0;
+};
+struct SweepAbility {
+    std::string ability;
+    bool used = false;  // the command was accepted or the ability raised a use event (run_coverage's USED events)
+};
+struct SweepResult {
+    std::string type;
+    uint32_t fielded = 0;    // battle units the group's spawn created (company and squadron members)
+    int8_t moved = -1;       // -1: no member can move; 0: a mover did not move; 1: every mover moved
+    bool stuck = false;      // a mover stopped short of its goal and made no progress for SweepLimits::stall_frames
+    std::vector<SweepWeapon> weapons;  // every weapon the members have, in member type then weapon order
+    std::vector<SweepAbility> abilities;
+    double damage = 0;       // damage the group's shots dealt to enemies (after multipliers)
+    uint32_t survivors = 0;  // members still alive after the kill step
+    bool non_finite = false; // a member's position was not finite at the end of a tick
+    uint64_t lua_errors = 0; // object script errors raised while the group was fielded
+    std::vector<std::string> lua_texts;  // the first 3 of their distinct texts (object ids stripped), in text order
+    std::string error;       // an exception thrown by the step (the battle may be unusable afterwards)
+    std::vector<std::string> failed;  // the invariants that failed: created, moved, stuck, fired:<type>/<weapon>,
+                                      // damage, destroyed, finite, lua, ability:<name>, exception
+};
+
+// Readies the running battle for a sweep: holds it open (a victory hold: losing every unit does not end it) and removes
+// the map's units of `player` and `enemy`, then runs `warmup_frames` frames: a land group ordered to move in the first
+// frames of a battle keeps its goal without moving (on Thrawn's Revenge's _MP_LAND_BLOOD_GULCH 68 of 150 types did),
+// which would report every first group as stuck. False without a battle.
+bool sweep_prepare_battle(SimHost& host, CampaignBattles& battles, uint8_t player = 0, uint8_t enemy = 1,
+                          uint32_t warmup_frames = 300);
+
+// One step. `type` is an objects TypeIndex; `company`: spawn it as a company / squadron (its members). The target group
+// is `target` (same rules) of player `enemy`. Ticks `host`. Fills `failed`; never throws (an exception is `error`).
+// Afterwards every live unit of both sides is removed, including what the group spawned or left behind.
+SweepResult sweep_group(SimHost& host, CampaignBattles& battles, uint32_t type, bool company, uint32_t target, bool target_company,
+                        const SweepLimits& limits, uint8_t player = 0, uint8_t enemy = 1);
+
+}  // namespace alamo::sim
