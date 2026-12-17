@@ -749,14 +749,21 @@ default (`class`, `tag`, ledger `state`, `uses`, `entries`, `first_file`: the sa
 `docs/re/field_reader_sites.tsv` lists, per descriptor row, the retail functions that read the field, found by its
 member offset in the Ghidra disassembly; `engine/objects/tools/gen_reader_sites.py` generates it where the export is
 (`--export DIR`) and defines its columns and confidence (`H`: the function also touches other large offsets only that
-class has, more of them than of any other class; `M`: an offset of 0x1000 or more alone; `L`: not counted). Parser,
-constructor and copy functions (touching very many offsets, or most of a small class's) and vtable calls are left out. Only offsets no other class shares are attributable (about 1200 of
+class has, more of them than of any other class; `M`: an offset of 0x1000 or more alone; `L`). `readers` counts only the
+`H` functions, the ones that act on the field; `M` and `L` are listed, not counted. Parser, constructor and copy
+functions (touching very many offsets, or most of a small class's) and vtable calls are left out, and so are two more
+kinds, listed at the table's end as `# excluded <rva> <reason>` so the exclusions can be reviewed: a **wide** function,
+which touches 6 or more attributable offsets of 2 or more classes (one function acting on one class touches that class's
+fields; offsets of several classes at that breadth are displacements of a larger unrelated structure that happen to
+match: UI, dump and tooltip functions, such as the galactic tooltip builder 0x2e0c20), and a **UI** function, whose RVA
+the port's sources cite in more UI files (`engine/ui`, `engine/apps/game/app`, and the game's HUD, panel, presentation,
+tooltip and menu files) than other engine files. Only offsets no other class shares are attributable (about 1200 of
 2984 rows), and a reader through an absolute address or a helper given the field's address is not seen, so the
 `absence` column says whether "no reader" counts for the row (a scalar of a class the scan sees well). The port's
 consumer files are the tag ledger's source scan. Kinds, heaviest first: `re_conflict` (settled retail-unused, yet
-H readers: recheck the docs/re answer), `retail_reads_more` (consumed or verified in the port, and at least 3 retail readers
+H readers: recheck the docs/re answer), `retail_reads_more` (consumed or verified in the port, and at least 3 retail `H` readers
 and twice the port's consumer files: an effect the port may be missing), `port_reads_unread` (consumed or verified in
-the port; no retail reader, low-confidence reader or address taken, where absence counts: an effect retail may not
+the port; no retail reader of any confidence or address taken, where absence counts: an effect retail may not
 have), `gap_retail_unread` (an honour gap with no retail reader by the same test). A stored or unread tag that retail
 reads is the honour gaps' business, not repeated here. A finding names the mod's first setting file, with no line. The
 table's header counts the attributable rows; `gen_reader_sites.py --check` (synthetic suite) fails when the table no
