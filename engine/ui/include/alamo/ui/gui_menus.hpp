@@ -277,7 +277,7 @@ struct CameraSettings {
     // only draws the line of a queued waypoint path (legacy docs/re/UI.md 1.5).
     bool show_path_lines = false;
     // [port: Gabriel, 2026-11-22, #175] IDC_PORT_FLEET_GROUPS: fleet groups in the tactical battles of games started
-    // afterwards (docs/DECISIONS.md "Fleet groups: exception to the current focus"). Off by default.
+    // afterwards (docs/DECISIONS.md "Fleet groups"). Off by default.
     bool fleet_groups = false;
     // [port] Tactical camera rework (docs/camera-rework-proposal-v2.md): Current Controls is the rollout default;
     // Tactical 360 is opt-in, with its own LMB + RMB chord-orbit toggle (never conflicting with retail Gameplay Options).

@@ -85,7 +85,7 @@ inline constexpr uint16_t kSelectAll = 10, kSelectLike = 11, kNextUnit = 12, kPr
                           kPause = 153, kYawLeft = 154, kYawRight = 155, kPitchUp = 156, kPitchDown = 157, kRollLeft = 158,
                           kRollRight = 159, kZoomIn = 160, kZoomOut = 161,
                           kFleetCohesion = 162,  // [port: Gabriel 2026-11-13] fleet cohesion toggle (O)
-                          // [port] fleet groups (docs/DECISIONS.md "Fleet groups: exception to the current focus")
+                          // [port] fleet groups (docs/DECISIONS.md "Fleet groups")
                           kFleetCreate = 163, kFleetUngroup = 164, kFleetLock = 165,
                           // [port: Gabriel] (docs/DECISIONS.md "Camera and controls", #1526): rebindable galactic map FOV zoom
                           kGalacticMapZoomIn = 166, kGalacticMapZoomOut = 167,

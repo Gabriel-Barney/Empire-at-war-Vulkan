@@ -145,7 +145,7 @@ struct Options {
     // #1498 / #1515: live play (no --smoke, no benchmark): space steering, parallel combat and AI amortization on for
     // every session (GameData::battle_settings, the tactical AI setup's amortize_ai)
     bool live_play_modes = false;
-    bool fleet_groups = false;  // [port] --fleet-groups: fleet groups in tactical battles (docs/DECISIONS.md "Fleet groups: exception to the current focus")
+    bool fleet_groups = false;  // [port] --fleet-groups: fleet groups in tactical battles (docs/DECISIONS.md "Fleet groups")
     rhi::PresentMode mode = rhi::PresentMode::Fifo;
     int32_t frame_cap = 0;  // --frame-cap N|display (0 none, -1 = ui::kFrameCapDisplay, the display's refresh rate)
     bool mode_set = false, frame_cap_set = false;  // --mailbox / --immediate / --frame-cap given: they win over the video options file

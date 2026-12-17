@@ -7,7 +7,7 @@
 //                       -> CampaignBattles (+ attach) -> [story] -> galactic AI. Every step a host had is an option here
 //                       ("Headless and AI defaults" in docs/DECISIONS.md stay explicit choices of each host), and a host's
 //                       own steps run at named hook points between them, so each host keeps its construction and hook
-//                       order (docs/DECISIONS.md "Testable seams in apps/sim: exception to the current focus").
+//                       order (docs/DECISIONS.md "Testable seams in apps/sim").
 //
 // The session's objects go into the host's own slots (SessionParts), so each host keeps its member and destruction order:
 // the galactic AI before the SimHost, the animation before the battles glue that points at it, the battles glue last.

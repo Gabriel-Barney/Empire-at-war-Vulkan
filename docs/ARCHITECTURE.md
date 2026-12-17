@@ -89,8 +89,7 @@ time, with every step declared `Behaviour: none` and checked against the stored 
 | A4 Inside `TacticalBattle` | One unit-removal function, building a battle in a test without a whole campaign, hangar glue behind an interface | Done |
 | A5 Later | Splitting `GalacticSim` inside, galactic AI scenario tests, upscaler-neutral names, launcher page state | Done |
 
-The tier-3 parts of this run under a narrow exception to the current focus
-(`docs/DECISIONS.md "Testable seams in apps/sim: exception to the current focus"`).
+The tier-3 parts follow `docs/DECISIONS.md "Testable seams in apps/sim"`.
 
 The [maintainability roadmap](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/issues/1680) moved state
 to owners inside `TacticalBattle` and out of `App`. The class headers keep storage in construction order.

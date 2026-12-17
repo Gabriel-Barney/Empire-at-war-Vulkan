@@ -12,7 +12,7 @@
 //
 // The steps keep the order every host had; the options name what differs between hosts. Nothing here reads or writes
 // sim state beyond what the hosts did themselves
-// (docs/DECISIONS.md "Testable seams in apps/sim: exception to the current focus").
+// (docs/DECISIONS.md "Testable seams in apps/sim").
 #pragma once
 #include <cstddef>
 #include <cstdint>

@@ -208,7 +208,7 @@ cmd::RejectReason TacticalBattle::order_stop(TacticalMode& mode, uint8_t player,
     return R::None;
 }
 
-// ---- [port] fleet groups (fleet_groups.hpp; docs/DECISIONS.md "Fleet groups: exception to the current focus") ----
+// ---- [port] fleet groups (fleet_groups.hpp; docs/DECISIONS.md "Fleet groups") ----
 
 FleetUnitInfo TacticalBattle::fleet_unit_info(const objects::ObjectStore& store, objects::ObjectId id) const {
     FleetUnitInfo out;

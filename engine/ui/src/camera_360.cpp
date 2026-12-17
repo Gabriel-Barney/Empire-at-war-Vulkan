@@ -16,7 +16,7 @@ namespace alamo::ui {
 using namespace camera_detail;
 
 // ---- Tactical 360 helpers ----
-// [port: Gabriel] docs/DECISIONS.md "Tactical camera: exception to the current focus" (opt-in mode, v1 scope).
+// [port: Gabriel] docs/DECISIONS.md "Tactical camera v1 scope" (opt-in mode).
 float TacticalCameraController::strategic_distance_min() const {
     return std::max(c_.distance_min, c_.near_clip * 2.0f);
 }
@@ -417,7 +417,7 @@ void TacticalCameraController::step_360(float dt) {
         const Vec3 arm = q_forward(q_) * -1.0f;
         bool needs_lift = false;
         // [port: Gabriel] land keeps full yaw and roll; only the arm shortens to stay clear of the terrain
-        // (docs/DECISIONS.md "Tactical camera: exception to the current focus", its Land roll row).
+        // (docs/DECISIONS.md "Tactical camera v1 scope", its Land roll row).
         const float target_arm = spring_arm_clear_dist(height_, look_, arm, d_req, d_min, c_.min_height_above_terrain, needs_lift);
         if (!spring_arm_active_) {
             spring_arm_dist_ = std::min(d_req, target_arm);

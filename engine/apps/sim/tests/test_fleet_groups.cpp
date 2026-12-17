@@ -1,4 +1,4 @@
-// [port] Fleet groups, phase 1 (sim/fleet_groups.hpp; docs/DECISIONS.md "Fleet groups: exception to the current focus").
+// [port] Fleet groups, phase 1 (sim/fleet_groups.hpp; docs/DECISIONS.md "Fleet groups").
 //   * the command payloads round-trip and malformed ones are refused;
 //   * FleetGroups on a fake world: create / lock / slots, the locked-move plan, the slowest-member cap and the straggler
 //     wait, interrupt, prune (deaths, owner change), remove / dissolve / rename rules, the group cap, save round trip;
