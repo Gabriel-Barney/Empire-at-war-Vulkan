@@ -322,6 +322,46 @@ void RendererCore::latch_anisotropy(const rhi::Frame& frame) {
     if (write_engine_samplers(aniso_)) aniso_engine_ = aniso_;
 }
 
+namespace {
+template <class Pass, class Build>
+void warm_pass(jobs::JobSystem& js, WarmPass<Pass>& w, Build build) {
+    js.spawn(
+        w.job,
+        [&w, build] {
+            try {
+                auto p = std::make_unique<Pass>();
+                if (build(*p)) w.pass = std::move(p);
+            } catch (...) {  // e.g. bad_alloc: never rethrown by WarmPasses::wait() in ~RendererCore; first use builds it
+            }
+        },
+        jobs::Priority::Background);
+}
+
+// #1887 The passes at the formats render() / the apply_* hooks use: the scene and the presented frame in `color`, the
+// scene depth-stencil `depth`, SSAO applied at one sample. Their pipelines land in `cache`. Null without a job system.
+std::unique_ptr<WarmPasses> start_pass_warmup(jobs::JobSystem* js, rhi::Context& ctx, rhi::Allocator& alloc,
+                                              const rhi::PipelineCache& cache, VkFormat color, VkFormat depth,
+                                              VkDescriptorSetLayout hot_set0) {
+    if (!js || js->serial()) return nullptr;  // as PipelineManager: no job system, no background creation
+    auto warm = std::make_unique<WarmPasses>();
+    warm_pass(*js, warm->gamma, [&ctx, &alloc, &cache, color](GammaPass& p) { return p.init(ctx, alloc, cache) && p.warm(color); });
+    warm_pass(*js, warm->frame_fade,
+              [&ctx, &alloc, &cache, color](FrameFadePass& p) { return p.init(ctx, alloc, cache) && p.warm(color); });
+    warm_pass(*js, warm->taa, [&ctx, &alloc, &cache, color, depth, hot_set0](TaaPass& p) {
+        return p.init(ctx, alloc, cache, hot_set0) && p.warm(color, depth);
+    });
+    warm_pass(*js, warm->smaa, [&ctx, &alloc, &cache, color](SmaaPass& p) { return p.init(ctx, alloc, cache) && p.warm(color); });
+    warm_pass(*js, warm->ssao, [&ctx, &alloc, &cache, color](SsaoPass& p) {
+        return p.init(ctx, alloc, cache) && p.warm(color, VK_SAMPLE_COUNT_1_BIT);
+    });
+    return warm;
+}
+}  // namespace
+
+void WarmPasses::wait(jobs::JobSystem& js) {
+    for (jobs::JobCounter* c : {&gamma.job, &frame_fade.job, &taa.job, &smaa.job, &ssao.job}) js.wait(*c);
+}
+
 bool RendererCore::init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploader& up, const RendererDesc& desc) {
     shutdown();
     ctx_ = &ctx;
@@ -340,7 +380,6 @@ bool RendererCore::init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploader&
     layout_ = hot_.create_pipeline_layout(rhi::kHotPushBytes);
     if (!layout_) return false;
     samplers_.init(ctx);
-    if (!unlit_cache_.init(ctx)) return false;
     if (!bindless_alloc_.init(ctx, hot_.bindless_pool_ratios(1))) return false;
     bindless_ = bindless_alloc_.allocate(hot_.textures());
     if (!bindless_) return false;
@@ -438,13 +477,27 @@ bool RendererCore::init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploader&
         }
         return pipeline_desc_from_translated(k, *tp, translated_layout(*tp), b, err);
     };
-    if (!psos_.init(ctx, pd)) return false;
-    return create_unlit_pipelines();
+    if (!psos_.init(ctx, pd)) return false;  // creates pipeline_cache_dir
+    // #1887 Built-in passes: one saved cache beside the material one (kept apart so pipeline_stats() stays materials only).
+    if (!builtin_.cache.init(ctx, desc.pipeline_cache_dir.empty() ? std::filesystem::path()
+                                                                  : builtin_pipeline_cache_path(desc.pipeline_cache_dir, ctx.caps())))
+        return false;
+    if (!create_unlit_pipelines()) return false;
+    builtin_.warm = start_pass_warmup(desc.js, ctx, alloc, builtin_.cache, desc.color_format,
+                              ds_format_ != VK_FORMAT_UNDEFINED ? ds_format_ : desc.depth_format, hot_.buffers());
+    return true;
+}
+
+void RendererCore::wait_pipelines() {
+    if (builtin_.warm) builtin_.warm->wait(*desc_.js);
+    psos_.wait_idle();
 }
 
 void RendererCore::shutdown() {
     if (!ctx_) return;
     wait_translations();
+    if (builtin_.warm) builtin_.warm->wait(*desc_.js);
+    builtin_.warm.reset();  // passes never taken (GPU idle: nothing recorded with them)
     bc_.reset();  // memo: pipeline / program handles of this device
     for (auto& b : built_) b.reset();
     ssao_.reset();  // [port] SSAO pipelines + targets
@@ -516,7 +569,7 @@ void RendererCore::shutdown() {
     }
     bindless_alloc_.shutdown();
     bindless_ = VK_NULL_HANDLE;
-    unlit_cache_.shutdown(false);
+    builtin_.cache.shutdown(true);  // saves it when pipeline_cache_dir was given
     samplers_.shutdown();
     hot_.shutdown();
     ctx_ = nullptr;
@@ -604,7 +657,7 @@ bool RendererCore::create_unlit_pipelines() {
             d.layout = layout_;
             d.name = "render.unlit";
             VkPipeline& slot = set == 0 ? unlit_[skinned][b] : set == 1 ? unlit_int_[skinned][b] : unlit_ms_[skinned][b];
-            slot = unlit_cache_.create_graphics(d);
+            slot = builtin_.cache.create_graphics(d);
             if (!slot) return false;
         }
     }

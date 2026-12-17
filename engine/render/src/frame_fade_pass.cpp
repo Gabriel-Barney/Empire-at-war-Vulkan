@@ -20,12 +20,12 @@ static_assert(sizeof(Push) == 32);
 constexpr VkShaderStageFlags kPushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 }  // namespace
 
-bool FrameFadePass::init(rhi::Context& ctx, rhi::Allocator& alloc) {
+bool FrameFadePass::init(rhi::Context& ctx, rhi::Allocator& alloc, const rhi::PipelineCache& cache) {
     shutdown();
     ctx_ = &ctx;
     alloc_ = &alloc;
+    cache_ = &cache;
     samplers_.init(ctx);
-    if (!cache_.init(ctx)) return false;
     set_ = detail::create_sampled_image_layout(ctx);
     if (!set_) return false;
     layout_ = rhi::create_pipeline_layout(ctx, {&set_, 1}, sizeof(Push), kPushStages);
@@ -49,7 +49,7 @@ void FrameFadePass::shutdown() {
     prev_.shutdown();
     prev_format_ = VK_FORMAT_UNDEFINED;
     prev_valid_ = false;
-    cache_.shutdown(false);
+    cache_ = nullptr;
     samplers_.shutdown();
     ctx_ = nullptr;
     alloc_ = nullptr;
@@ -76,7 +76,7 @@ bool FrameFadePass::ensure_pipeline(VkFormat format) {
     d.color_formats = {&format, 1};
     d.layout = layout_;
     d.name = "render.frame_fade";
-    pipeline_ = cache_.create_graphics(d);
+    pipeline_ = cache_->create_graphics(d);
     pipeline_format_ = pipeline_ ? format : VK_FORMAT_UNDEFINED;
     if (!pipeline_) log::errorf("render", "frame fade pipeline could not be created");
     return pipeline_ != VK_NULL_HANDLE;
@@ -182,9 +182,10 @@ bool RendererCore::apply_frame_fade(rhi::Frame& frame, VkCommandBuffer cmd, VkIm
                                     VkExtent2D extent, rhi::ImageState state, rhi::ImageState after, float alpha, bool capture) {
     if (!(alpha > 0.0f) && !capture) return true;  // nothing to do
     if (!ctx_) return false;
+    if (!frame_fade_ && builtin_.warm) frame_fade_ = builtin_.warm->frame_fade.take();
     if (!frame_fade_) {
         frame_fade_ = std::make_unique<FrameFadePass>();
-        if (!frame_fade_->init(*ctx_, *alloc_)) {
+        if (!frame_fade_->init(*ctx_, *alloc_, builtin_.cache)) {
             log::errorf("render", "frame fade could not be initialised; frames are drawn without it");
             frame_fade_.reset();
             return false;

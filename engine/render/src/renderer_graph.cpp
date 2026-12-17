@@ -980,14 +980,15 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     //     mirrored or coverage-alpha renders. Depth is left sampled; the next pass makes it an attachment again.
     if (opts.ambient_occlusion && opts.ao_strength > 0.0f && depth && !opts.galactic && !opts.space && !opts.mirrored &&
         !opts.coverage_alpha) {
+        if (!ssao_ && builtin_.warm) ssao_ = builtin_.warm->ssao.take();
         if (!ssao_) {
             ssao_ = std::make_unique<SsaoPass>();
-            ssao_->init(*ctx_, *alloc_);  // a failure is logged once; record() then does nothing
+            ssao_->init(*ctx_, *alloc_, builtin_.cache);  // a failure is logged once; record() then does nothing
         }
         // [port] MSAA: the AO reads the resolved depth (sample 0) and multiplies into the multisampled colour.
         if (msaa) resolve_into(fn, primary, scene, nullptr, &out);
-        ssao_->record(frame, primary, scene, out, desc_.color_format, static_cast<VkSampleCountFlagBits>(msaa_), view,
-                      opts.ao_strength, opts.ao_radius, 1.0f, gt);
+        st.ssao = ssao_->record(frame, primary, scene, out, desc_.color_format, static_cast<VkSampleCountFlagBits>(msaa_), view,
+                                opts.ao_strength, opts.ao_radius, 1.0f, gt);
     }
     // 3b. Water patches (bucket 7, the water render task before the bucket's mesh draws).
     if (world_on) {
@@ -1255,9 +1256,10 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         if (gt) gt->end_scope(primary, taa_scope);
     }
     if (opts.smaa && !fsr_on) {  // [port] SMAA 1x on the finished frame (smaa.hpp; not on FSR frames); SceneTexture is free again here
+        if (!smaa_ && builtin_.warm) smaa_ = builtin_.warm->smaa.take();
         if (!smaa_) {
             smaa_ = std::make_unique<SmaaPass>();
-            smaa_->init(*ctx_, *alloc_);  // a failure is logged once; record() then does nothing
+            smaa_->init(*ctx_, *alloc_, builtin_.cache);  // a failure is logged once; record() then does nothing
         }
         const uint32_t smaa_scope = gt ? gt->begin_scope(primary, "smaa") : 0u;
         st.smaa = smaa_->record(primary, out, tg_.scene_tex);

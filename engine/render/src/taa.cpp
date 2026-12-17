@@ -175,13 +175,13 @@ constexpr VkShaderStageFlags kPushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADE
 
 // ------------------------------------------------------------------------------------------- GPU pass
 
-bool TaaPass::init(rhi::Context& ctx, rhi::Allocator& alloc, VkDescriptorSetLayout hot_set0) {
+bool TaaPass::init(rhi::Context& ctx, rhi::Allocator& alloc, const rhi::PipelineCache& cache, VkDescriptorSetLayout hot_set0) {
     shutdown();
     ctx_ = &ctx;
     alloc_ = &alloc;
     hot_set0_ = hot_set0;
+    cache_ = &cache;
     samplers_.init(ctx);
-    if (!cache_.init(ctx)) return false;
     const rhi::DeviceFns& fn = ctx.vkd();
     // resolve: scene colour, scene depth, colour history, depth history, velocity, reactive mask (#1374)
     std::array<VkDescriptorSetLayoutBinding, 6> b{};
@@ -240,7 +240,7 @@ void TaaPass::shutdown() {
     upscale_motion_.shutdown();
     upscale_depth_.shutdown();
     reactive_.shutdown();
-    cache_.shutdown(false);
+    cache_ = nullptr;
     samplers_.shutdown();
     ctx_ = nullptr;
     alloc_ = nullptr;
@@ -265,7 +265,7 @@ bool TaaPass::ensure_pipelines(VkFormat scene_format) {
         d.color_formats = {&format, 1};
         d.layout = layout;
         d.name = name;
-        return cache_.create_graphics(d);
+        return cache_->create_graphics(d);
     };
     resolve_ = make(ps_r, "PSResolve", kHistoryFormat, layout_resolve_, "render.taa_resolve");
     sharpen_ = make(ps_s, "PSSharpen", scene_format, layout_sharpen_, "render.taa_sharpen");
@@ -308,7 +308,7 @@ bool TaaPass::ensure_velocity_pipelines(VkFormat depth_format) {
         d.depth_format = depth_format;
         d.layout = layout_velocity_;
         d.name = k == 0 ? "render.taa_velocity" : "render.taa_velocity_skin";
-        velocity_pipe_[k] = cache_.create_graphics(d);
+        velocity_pipe_[k] = cache_->create_graphics(d);
     }
     velocity_depth_format_ = depth_format;
     if (!velocity_pipe_[0] || !velocity_pipe_[1]) {
@@ -719,7 +719,7 @@ bool TaaPass::ensure_motion_pipeline() {
     d.color_formats = {formats, 2};
     d.layout = layout_motion_;
     d.name = "render.upscale_motion";
-    motion_pipe_ = cache_.create_graphics(d);
+    motion_pipe_ = cache_->create_graphics(d);
     if (!motion_pipe_) log::errorf("render", "FSR motion-vector pipeline could not be created");
     return motion_pipe_ != VK_NULL_HANDLE;
 }
@@ -822,9 +822,10 @@ ViewMatrices RendererCore::taa_begin(const ViewMatrices& view, const RecordOptio
         if (taa_) taa_->reset();  // the history is stale once a frame went without it (mode switch)
         return view;
     }
+    if (!taa_ && builtin_.warm) taa_ = builtin_.warm->taa.take();
     if (!taa_) {
         taa_ = std::make_unique<TaaPass>();
-        if (!taa_->init(*ctx_, *alloc_, hot_.buffers())) {
+        if (!taa_->init(*ctx_, *alloc_, builtin_.cache, hot_.buffers())) {
             log::errorf("render", "TAA could not be initialised; frames render without it");
             taa_.reset();
             return view;

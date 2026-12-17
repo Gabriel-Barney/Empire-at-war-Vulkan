@@ -450,6 +450,7 @@ struct DrawStats {
     bool xess = false;  // [port] the same with XeSS (RecordOptions::upscaler = Upscaler::Xess)
     uint32_t render_width = 0, render_height = 0;  // the scene's size this frame (the caller's size without FSR)
     bool smaa = false;        // [port] SMAA (RecordOptions::smaa) ran
+    bool ssao = false;        // [port] SSAO (RecordOptions::ambient_occlusion) was applied
     uint32_t msaa = 1;        // [port] samples the scene was drawn with (RecordOptions::msaa after the device clamp)
 };
 
@@ -665,8 +666,11 @@ public:
     uint32_t texture_slots_pending() const;
 
     // ---- Pipelines and track B (translated passes): waits and diagnostics.
-    void wait_pipelines();  // blocks until every queued pipeline creation finished
+    void wait_pipelines();  // blocks until every queued pipeline creation finished (built-in pass warm-up included)
     PipelineManager::Stats pipeline_stats() const;
+    // #1887 The VkPipelineCache of the built-in passes (unlit, gamma, frame fade, TAA, SMAA, SSAO), apart from the
+    // material one: saved as builtin_pipeline_cache_path() in RendererDesc::pipeline_cache_dir.
+    const rhi::PipelineCache& builtin_pipelines() const;
     bool dxc_available() const;
     const std::string& dxc_status() const;
     void wait_translations();  // blocks until every queued translation job finished

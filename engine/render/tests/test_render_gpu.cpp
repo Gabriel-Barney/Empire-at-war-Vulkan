@@ -13,11 +13,13 @@ namespace test_render_t {
 template<class Pass>
 void test_pass_init(Gpu& g) {
     Pass pass;
+    rhi::PipelineCache cache;
+    CHECK(cache.init(g.ctx));
     auto& fn = const_cast<rhi::DeviceFns&>(g.ctx.vkd());
     const auto fail_init = [&](auto& create) {
         const auto original = create;
         create = [](VkDevice, const auto*, const VkAllocationCallbacks*, auto*) { return VK_ERROR_OUT_OF_HOST_MEMORY; };
-        const bool ok = pass.init(g.ctx, g.alloc);
+        const bool ok = pass.init(g.ctx, g.alloc, cache);
         create = original;
         CHECK(!ok);
         pass.shutdown();
@@ -25,8 +27,8 @@ void test_pass_init(Gpu& g) {
     fail_init(fn.vkCreateDescriptorSetLayout);
     fail_init(fn.vkCreatePipelineLayout);
     pass.shutdown();
-    CHECK(pass.init(g.ctx, g.alloc));
-    CHECK(pass.init(g.ctx, g.alloc));
+    CHECK(pass.init(g.ctx, g.alloc, cache));
+    CHECK(pass.init(g.ctx, g.alloc, cache));
 }
 
 int run_gpu(const std::string& src_dir) {
@@ -466,14 +468,83 @@ int run_gpu(const std::string& src_dir) {
             };
             render::PipelineManager::Stats first, second;
             once(first);
-            size_t vkcache_files = 0;  // the .vkcache (rhi::PipelineCache, read_host_file) lands in the long dir too
+            size_t vkcache_files = 0;  // the .vkcache files (rhi::PipelineCache, read_host_file) land in the long dir too:
             for (const std::filesystem::path& cp : alamo::list_directory(long_dir, lec)) vkcache_files += cp.extension() == ".vkcache" ? 1u : 0u;
-            CHECK(vkcache_files == 1);
+            CHECK(vkcache_files == 2);  // materials + built-in passes (#1887)
             once(second);
             std::printf("pso cache in a %zu-character dir: first %u ready / %u reloaded, second %u reloaded (cache %s)\n",
                         long_dir.native().size(), first.ready, first.reloaded, second.reloaded, second.cache_loaded ? "loaded" : "missing");
             CHECK(first.reloaded == 0 && first.ready == 2 && second.reloaded == 2 && second.cache_loaded);
             CHECK(alamo::remove_all_long(root, lec) > 0 && !lec);
+        }
+        // ---- #1887 built-in pass pipelines: built on the job system at init, so the first frame with TAA, SMAA, SSAO,
+        //      frame fade and gamma compiles none on the render thread; their cache is saved and reloaded.
+        {
+            const std::filesystem::path dir = std::filesystem::temp_directory_path() / "alamo_render_builtin_pso";
+            std::error_code dec;
+            std::filesystem::remove_all(dir, dec);
+            auto run = [&](bool& loaded) {
+                jobs::JobSystem js;
+                render::Renderer r;
+                render::RendererDesc bd;
+                bd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
+                bd.depth_format = VK_FORMAT_D32_SFLOAT;
+                bd.js = &js;
+                bd.pipeline_cache_dir = dir;
+                CHECK(r.init(g.ctx, g.alloc, g.up, bd));
+                loaded = r.builtin_pipelines().loaded_from_disk();
+                r.wait_pipelines();
+                const rhi::PipelineCacheStats warm = r.builtin_pipelines().stats();
+                const uint64_t warmed = warm.created;
+                Offscreen o;
+                CHECK(o.create(g, 64, 64));
+                render::OrbitCamera cam;
+                cam.distance = 5.0f;
+                const render::ViewMatrices vm = render::make_view(cam, 64, 64);
+                render::RecordOptions ro;
+                ro.taa = ro.smaa = ro.ambient_occlusion = true;
+                render::DrawStats st;
+                rhi::Frame* f = g.ring.begin_frame();
+                CHECK(f != nullptr);
+                if (f) {
+                    VkCommandBuffer cmd = f->cmd();
+                    render::PassTarget pt;
+                    pt.color = o.color.handle;
+                    pt.color_view = o.color.view;
+                    pt.depth = o.depth.handle;
+                    pt.depth_view = o.depth.view;
+                    pt.extent = {o.w, o.h};
+                    pt.color_after = rhi::ImageState::TransferSrc;
+                    CHECK(r.render(*f, cmd, pt, vm, {}, render::DrawMode::Lit, ro, &st));
+                    CHECK(r.apply_frame_fade(*f, cmd, o.color.handle, o.color.view, bd.color_format, pt.extent,
+                                             rhi::ImageState::TransferSrc, rhi::ImageState::TransferSrc, 0.0f, true));
+                    CHECK(r.apply_frame_fade(*f, cmd, o.color.handle, o.color.view, bd.color_format, pt.extent,
+                                             rhi::ImageState::TransferSrc, rhi::ImageState::TransferSrc, 0.5f, false));
+                    CHECK(r.apply_gamma(*f, cmd, o.color.handle, o.color.view, bd.color_format, pt.extent,
+                                        rhi::ImageState::TransferSrc, rhi::ImageState::TransferSrc, 2.2f));
+                    CHECK(g.ring.end_frame(*f, {}));
+                    g.ring.wait_idle();
+                }
+                const uint64_t after = r.builtin_pipelines().stats().created;
+                std::printf("built-in pipelines: %llu built at init (%.2f ms summed, %llu cache hits), %llu by the first post frame "
+                            "(cache %s)\n",
+                            static_cast<unsigned long long>(warmed), warm.total_ms, static_cast<unsigned long long>(warm.hits),
+                            static_cast<unsigned long long>(after - warmed), loaded ? "loaded" : "empty");
+                CHECK(st.taa && st.smaa && st.ssao);
+                CHECK(warmed > 0 && after == warmed);
+                o.destroy(g);
+                r.shutdown();  // saves the built-in VkPipelineCache next to the material one
+            };
+            bool first_loaded = true, second_loaded = false;
+            run(first_loaded);
+            CHECK(!first_loaded);
+            size_t builtin_files = 0;
+            for (const std::filesystem::path& p : alamo::list_directory(dir, dec))
+                builtin_files += p.filename().string().starts_with("alamo_builtin_") && p.extension() == ".vkcache" ? 1u : 0u;
+            CHECK(builtin_files == 1);
+            run(second_loaded);
+            CHECK(second_loaded);
+            std::filesystem::remove_all(dir, dec);
         }
         // ---- (d) scene fog and (e) background objects, through render()'s frame graph.
         {

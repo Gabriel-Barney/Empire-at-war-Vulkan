@@ -65,10 +65,11 @@ struct SsaoPass::Push {
 
 SsaoPass::~SsaoPass() { shutdown(); }
 
-bool SsaoPass::init(rhi::Context& ctx, rhi::Allocator& alloc) {
+bool SsaoPass::init(rhi::Context& ctx, rhi::Allocator& alloc, const rhi::PipelineCache& cache) {
     shutdown();
     ctx_ = &ctx;
     alloc_ = &alloc;
+    cache_ = &cache;
     samplers_.init(ctx);
     const rhi::DeviceFns& fn = ctx.vkd();
     VkDescriptorSetLayoutBinding b[2]{};
@@ -81,7 +82,7 @@ bool SsaoPass::init(rhi::Context& ctx, rhi::Allocator& alloc) {
     auto ci = rhi::vk_struct<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
     ci.bindingCount = 2;
     ci.pBindings = b;
-    if (!cache_.init(ctx) || fn.vkCreateDescriptorSetLayout(ctx.device(), &ci, nullptr, &set_layout_) != VK_SUCCESS) {
+    if (fn.vkCreateDescriptorSetLayout(ctx.device(), &ci, nullptr, &set_layout_) != VK_SUCCESS) {
         log::errorf("render", "ssao: layout creation failed");
         shutdown();
         return false;
@@ -115,7 +116,7 @@ void SsaoPass::shutdown() {
     ao_a_.shutdown();
     ao_b_.shutdown();
     targets_ = false;
-    cache_.shutdown(false);
+    cache_ = nullptr;
     samplers_.shutdown();
     ctx_ = nullptr;
     alloc_ = nullptr;
@@ -148,7 +149,20 @@ VkPipeline SsaoPass::pipeline(int which, VkFormat color_format, VkSampleCountFla
     d.samples = samples;
     d.layout = layout_;
     d.name = kName[which];
-    return cache_.create_graphics(d);
+    return cache_->create_graphics(d);
+}
+
+VkPipeline SsaoPass::apply_pipeline(VkFormat color_format, VkSampleCountFlagBits samples) {
+    for (const Apply& a : apply_)
+        if (a.format == color_format && a.samples == samples) return a.pipe;
+    const VkPipeline apply = pipeline(2, color_format, samples);
+    if (!apply) {
+        log::errorf("render", "ssao: apply pipeline (format %d, %d samples) failed", static_cast<int>(color_format),
+                    static_cast<int>(samples));
+        return VK_NULL_HANDLE;
+    }
+    apply_.push_back({color_format, samples, apply});
+    return apply;
 }
 
 bool SsaoPass::record(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, rhi::RenderTarget& depth_src,
@@ -156,19 +170,8 @@ bool SsaoPass::record(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget&
                       float depth_empty, rhi::GpuTimer* timer) {
     if (!ctx_ || !depth_src.has_depth() || !scene.has_color() || strength <= 0.0f || radius <= 0.0f) return false;
     const rhi::DeviceFns& fn = ctx_->vkd();
-    // Apply pipeline for this colour format and sample count.
-    VkPipeline apply = VK_NULL_HANDLE;
-    for (const Apply& a : apply_)
-        if (a.format == color_format && a.samples == samples) apply = a.pipe;
-    if (!apply) {
-        apply = pipeline(2, color_format, samples);
-        if (!apply) {
-            log::errorf("render", "ssao: apply pipeline (format %d, %d samples) failed", static_cast<int>(color_format),
-                        static_cast<int>(samples));
-            return false;
-        }
-        apply_.push_back({color_format, samples, apply});
-    }
+    const VkPipeline apply = apply_pipeline(color_format, samples);
+    if (!apply) return false;
     // Half-res targets following the scene size.
     const VkExtent2D ext = depth_src.extent();
     if (!targets_) {
