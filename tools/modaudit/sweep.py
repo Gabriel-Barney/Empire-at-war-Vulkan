@@ -124,7 +124,7 @@ def script_findings(docs: list[dict]) -> tuple[list[dict], dict, str]:
                 k = "crash" if "crash" in failed else "exception"
                 broken += 1
                 findings.append({"weight": WEIGHT[k], "kind": k, "file": "", "line": 0, "name": t["type"], "sweep": doc.get("kind", ""),
-                                 "failed": failed, "text": f'{t["type"]} (script {t.get("script", "")}, {doc.get("kind")}): {k}'
+                                 "failed": failed, "error": t.get("error", ""), "text": f'{t["type"]} (script {t.get("script", "")}, {doc.get("kind")}): {k}'
                                  + (f' ({t["error"]})' if t.get("error") else "")})
             if not t.get("created", True):
                 not_created.append(t["type"])
@@ -141,7 +141,7 @@ def script_findings(docs: list[dict]) -> tuple[list[dict], dict, str]:
         shown = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
         findings.append({"weight": max(SCRIPT_WEIGHT[s] for s in g["stages"]), "kind": "script", "file": where[1] if where else "",
                          "line": int(where[2]) if where else 0, "name": scripts[0], "sweep": ", ".join(sorted(g["sweeps"])),
-                         "scripts": scripts, "types": names, "stages": sorted(g["stages"]), "count": len(names),
+                         "scripts": scripts, "types": names, "stages": sorted(g["stages"]), "count": len(names), "error": text,
                          "text": f'{text} ({", ".join(sorted(g["stages"]))}; {len(names)} type(s), script(s) {", ".join(scripts)}): {shown}'})
     hit = {n for g in groups.values() for n in g["types"]}
     figures = {"scripted_types": len(types), "script_errors": len(groups), "types_with_errors": len(hit),
@@ -173,7 +173,8 @@ def sweep_family(report: dict, sweeps: Sweeps) -> dict:
             text = "; ".join(failed) + (f' ({t["error"]})' if t.get("error") else "") \
                 + (f' Lua: {" | ".join(t["lua_texts"])}' if t.get("lua_texts") else "")
             findings.append({"weight": max(WEIGHT.get(k, 1) for k in names), "kind": names[0], "file": file, "line": line,
-                             "name": t["type"], "sweep": doc.get("kind", ""), "failed": failed, "text": f'{t["type"]} ({doc.get("kind")}): {text}'})
+                             "name": t["type"], "sweep": doc.get("kind", ""), "failed": failed, "error": t.get("error", ""),
+                             "lua": t.get("lua_texts") or [], "text": f'{t["type"]} ({doc.get("kind")}): {text}'})
     failed_types = len(findings)
     scripted, script_figures, script_summary = script_findings(sweeps.docs)
     findings += scripted
