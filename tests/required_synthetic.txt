@@ -140,6 +140,7 @@ alamo_lua_gc_tests
 alamo_lua_objects_tests
 alamo_lua_players_tests
 alamo_lua_presentation_tests
+alamo_lua_retail_returns_selftest
 alamo_lua_runaway_tests
 alamo_lua_save_tests
 alamo_lua_script_gaps_tests

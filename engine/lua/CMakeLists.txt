@@ -450,3 +450,14 @@ if(TARGET alamo_jobs)
   target_link_libraries(alamo_lua_gc_tests PRIVATE alamo_jobs)
   target_compile_definitions(alamo_lua_gc_tests PRIVATE ALAMO_LUA_HAVE_JOBS=1)
 endif()
+
+# retail return counts of the bindings (docs/re/lua_api.json `returns`, read from the Ghidra decompile by
+# tools/gen_retail_returns.py; docs/MODS.md "Binding effect ledger"): the rules on a hand-made decompile. The table and the binding
+# ledger stay in step through gen_bindings.py's render (alamo_objects_tag_ledger_lint).
+find_program(ALAMO_LINT_PYTHON NAMES python PATHS ${PROJECT_SOURCE_DIR}/toolchain/venv/Scripts NO_DEFAULT_PATH)
+find_program(ALAMO_LINT_PYTHON NAMES python python3)
+if(ALAMO_LINT_PYTHON)
+  add_test(NAME alamo_lua_retail_returns_selftest
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_retail_returns.py --selftest)
+  set_tests_properties(alamo_lua_retail_returns_selftest PROPERTIES TIMEOUT 60)
+endif()
