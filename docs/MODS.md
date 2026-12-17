@@ -852,7 +852,11 @@ any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod argument
 | `created` | the spawn made no battle unit |
 | `moved` | a member that can move did not leave its spot |
 | `stuck` | a member kept its move goal without changing place for 150 frames |
+| `speed` | the group moved faster than its fastest member's data allows (below) |
 | `fired:<type>/<weapon>` | a weapon of a member never fired (the hardpoint, or `<unit weapon>`, as `alamo.run_coverage` names it) |
+| `shot_damage:<type>/<weapon>` | a hit of the weapon's projectile was above what its data and multipliers allow, or none reached half the least (below) |
+| `fire_rate:<type>/<weapon>` | the weapon fired twice closer together than its recharge allows (below) |
+| `range:<type>/<weapon>` | the weapon fired beyond its range (below) |
 | `damage` | the group has weapons and dealt no damage to an enemy |
 | `destroyed` | a member survived the kill step |
 | `finite` | a member's position was not finite after a tick |
@@ -872,17 +876,37 @@ in several classes; one in none is an ordinary unit and gets every check.
 | `unarmed` | no weapon | `fired`, `damage` |
 | `untargetable` | every member has `Is_Valid_Target` No or is immune to damage | `destroyed` |
 
+**Measured values** (#1866). The sweep also measures how fast the group moves, how hard its weapons hit, how often and
+how far they fire, and holds each against what the data predicts through the port's own formula code
+(`tactical/combat/formulas.hpp`, the movement system's speed chain), never a second copy of a formula. The checks are
+one-sided where the battle can only lower a value (a weapon with no target fires late, cover and diminishing firepower
+lower a hit), so a lead is a value the data cannot produce.
+
+| Measure | Measured | Expected from the data | Fails when |
+|---|---|---|---|
+| `speed` | the best 15-frame average speed of the movers' centre while every one has its move goal (the members' pushes on each other cancel; a group still slowing from its hyperspace arrival is measured from its first frame at or under the expected speed) | the fastest member's `Max_Speed` from the type database x the mode's `Object_Max_Speed_Multiplier_Land` / `_Space` x its speed factor at that frame (an aura can change it on the move), or a land team member's team speed (its team's slowest raw `Max_Speed` x the multiplier x the container's factor), the largest over the move | measured > expected x 1.05 (no lower bound: a slow-accelerating capital ship does not reach its speed on a 600-unit move) |
+| `shot_damage` | each hit (Take_Damage `after_multipliers`, before shields and armour) of a projectile the weapon fires; the hit that came closest to (or furthest over) the most | most: the weapon's `Projectile_Damage` override (else the projectile's) or its blast damage, whichever is larger, x the shooter's `CAUSE_DAMAGE` and the victim's `TAKE_DAMAGE` multipliers x `damage_multiplier` of their damage and defense lists x the largest diminishing-firepower factor the spline gives; least: the direct damage at the first-hit factor, none for a projectile with a blast (a blast hit falls off and is split over the victim's hard points) | measured > most x 1.02, or measured < least x 0.5 |
+| `fire_rate` (`interval`) | in frames, the gap between two shots of one hard point instance | the least recharge the formulas give at the earlier shot's W and F: `hp_full_recharge` at `Fire_Min_Recharge_Seconds`, or `hp_pulse_recharge` inside a burst | measured < expected - 1 |
+| `range` | the XY distance from where the shot's projectile set off to the target's centre | `fire_range` (`Fire_Range_Distance` x (1 + list 8)) + 2 x the target's radius (the range test's term and an aim point on the hull) + one frame of the projectile's flight | measured > expected x 1.02 |
+
+A special weapon (`HARD_POINT_WEAPON_SPECIAL`) fires only charged, at its Blast ability's `Damage_Multiplier`, and a
+group with `LUCKY_SHOT` lands hits at that ability's `CAUSE_DAMAGE` multiplier, so neither has `shot_damage`; a unit weapon has no range test at fire time (LOB_SOLVER section 8 item 22) and a random recharge, so
+it has no `range` or `interval`; a hard point a type lists more than once has no `interval`. On Forces of Corruption
+(2026-12-17, `_MP_SPACE_KUAT` and `_MP_LAND_UTAPAU`, 330 types) no measured value fails.
+
 `--sweep-out FILE` writes the `alamo.sweep` document: `schema`, `version`, `run`, `kind`, `map`, `types`
-[{`type`, `classes`, `skipped` (the invariants its classes skip, in table order), `fielded`, `moved` (`null`: nothing can move), `stuck`, `weapons` [{`type`, `weapon`, `shots`}],
+[{`type`, `classes`, `skipped` (the invariants its classes skip, in table order), `fielded`, `moved` (`null`: nothing can move), `stuck`, `speed`, `weapons` [{`type`, `weapon`, `shots`, `shot_damage`, `interval`, `range`}],
 `abilities` [{`ability`, `used`}], `damage`, `survivors`, `non_finite`, `lua_errors`, `lua_texts` (the first three distinct error texts, object ids stripped), `error`, `failed`}], in type
-order. It holds no timing or worker count, and the sweep is the only thing in its battle, so every worker count writes
+order. A measured value is `null` when it was not measured, else {`measured`, `expected`} and, for `shot_damage`,
+`least` when the data gives one. It holds no timing or worker count, and the sweep is the only thing in its battle, so every worker count writes
 the same bytes. `FILE.progress` records each group before it is fielded and its result after; `--sweep-resume` keeps
 the finished types, records a type begun and never finished as failed `crash`, and goes on after it.
 `python -I tools/modaudit/sweep.py --kind space|land --out FILE <mod args>` runs the sweep and resumes it after each
 early end (a crash, or no progress for `--stall` seconds, 900 by default: the run is killed); put the documents in the setup's corpus folder as `space.sweep.json` and `land.sweep.json` for
-`run_audit.py --setup`. `--sweep synthetic` sweeps five ships on a box map: `SWP_Dud_Frigate` has a weapon that can
-never reach a target, `SWP_Stalled_Frigate` is too slow to leave its spot and `SWP_Spawner_Dummy`, as slow, is a
-`self_destruct` dummy (ctest `alamo_headless_sweep`, which also crashes a sweep on purpose with `--sweep-exit-at NAME` and resumes
+`run_audit.py --setup`. `--sweep synthetic` sweeps six ships on a box map: `SWP_Dud_Frigate` has a weapon that can
+never reach a target, `SWP_Stalled_Frigate` is too slow to leave its spot, `SWP_Spawner_Dummy`, as slow, is a
+`self_destruct` dummy and the sweep reads `SWP_Misread_Corvette`'s `Max_Speed` at half (a test-only misread, as a port
+that misread the tag would), so it fails `speed` (ctest `alamo_headless_sweep`, which also crashes a sweep on purpose with `--sweep-exit-at NAME` and resumes
 it). The sweep findings are leads like the other families: a weapon an ability
 switches on, or one that only fires at a target class the mirror group is not, fails `fired` without a fault.
 

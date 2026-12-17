@@ -168,6 +168,8 @@ public:
 
     MoveMode mode() const { return cfg_.mode; }
     const MovementConstants& constants() const { return cfg_.constants; }
+    // Object_Max_Speed_Multiplier_Land / _Space of the configured mode (read-only: the directed sweep's expected speed).
+    float speed_multiplier() const { return mode_mult(); }
     const MovementClassTable& classes() const { return cfg_.classes; }
 
     // ---- land world

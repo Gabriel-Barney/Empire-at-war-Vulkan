@@ -8,10 +8,12 @@ namespace alamo::tactical::combat {
 // ================================================================================================
 
 float CombatSystem::diminishing(uint32_t frame, const Unit& v) const {
-    const auto& c = cfg_.diminishing_firepower;
-    if (c.empty()) return 1.0f;
     // First hit: 999999 frames (TACTICAL_GAPS 3.3) -> past the last point.
-    const float secs = static_cast<float>(v.ever_hit ? frame - v.last_hit_frame : 999999u) / static_cast<float>(cfg_.fps);
+    return diminishing_at(static_cast<float>(v.ever_hit ? frame - v.last_hit_frame : 999999u) / static_cast<float>(cfg_.fps));
+}
+
+float CombatSystem::diminishing_at(float secs) const {
+    if (cfg_.diminishing_firepower.empty()) return 1.0f;
     // OI tactical: natural cubic spline (vf2 0x2c84b0): first x_k > x; none -> last y; k = 0 -> first y.
     const size_t m = dim_x_.size();
     const size_t k = static_cast<size_t>(std::upper_bound(dim_x_.begin(), dim_x_.end(), secs) - dim_x_.begin());
