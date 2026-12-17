@@ -59,6 +59,7 @@ add_library(alamo_game_core STATIC
   src/mod_check_quirks.cpp
   src/mod_check_values.cpp
   src/mod_check_call_shapes.cpp
+  src/mod_check_inventory.cpp
   src/mod_check_grade.cpp
   src/mod_report_text.cpp
   src/mod_report_json.cpp     # every JSON document alamo_mod_check writes, one writer

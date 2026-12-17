@@ -1,0 +1,18 @@
+{
+  "schema": "alamo.run_coverage",
+  "version": 1,
+  "run": "canned: mod_fixture FixtureMod (tools/modaudit/run_audit.py --selftest)",
+  "scripts": [
+    {"path": "Data\\Scripts\\Library\\FixtureLib.lua", "lines": [2,5,6,7,9,11]},
+    {"path": "Data\\Scripts\\Story\\Mod_Story.lua", "lines": [3,4,5,6]}
+  ],
+  "bindings": [],
+  "objects_created": [
+    {"mode": "space", "type": "Mod_Corvette", "count": 2}
+  ],
+  "ability_events": [],
+  "weapon_fires": [],
+  "projectiles": [],
+  "story_events": [],
+  "story_rewards": []
+}

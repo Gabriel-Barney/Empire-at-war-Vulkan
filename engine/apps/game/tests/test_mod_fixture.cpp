@@ -77,7 +77,7 @@ void test_mod(const std::string& foc) {
         CHECK(r.mod_dirs.size() == 1 && contains(r.mod_dirs[0], "FixtureMod"));
         CHECK(r.counts.factions == 3);      // + Mod_Alliance
         CHECK(r.counts.planets == 3);       // + Mod_Prime
-        CHECK(r.counts.object_types == 5);  // + Mod_Prime, Mod_Corvette
+        CHECK(r.counts.object_types == 6);  // + Mod_Prime, Mod_Corvette, Mod_Unfielded_Frigate
         CHECK(r.counts.campaigns == 2);     // + Mod_GC
         CHECK(r.campaigns_checked == 2);
         CHECK(r.lua_scripts == 3);          // FixtureLib once (the mod's copy), Base_Story, Mod_Story
@@ -153,12 +153,29 @@ void test_mod(const std::string& foc) {
         CHECK(set("Walker_Acceleration_Magic_Number") != r.audit.tags_set.end() && set("Walker_Acceleration_Magic_Number")->state == "stored");
         CHECK(set("Fires_Forward") == r.audit.tags_set.end());
         CHECK(contains(js, "\"tags_set\": ["));
+        // the run inventory (audit.run_inventory, the run coverage family's input): the mod's scripts with their functions
+        // and code lines, its unit types, not the base game's.
+        const alamo::game::RunInventory& inv = r.audit.inventory;
+        CHECK(inv.ran && inv.scripts.size() == 2);  // FixtureLib (the mod's copy), Mod_Story
+        const auto lib = std::find_if(inv.scripts.begin(), inv.scripts.end(),
+                                      [](const alamo::game::InventoryScript& s) { return icontains(s.file, "FixtureLib.lua"); });
+        CHECK(lib != inv.scripts.end() && lib->functions.size() == 3);
+        if (lib != inv.scripts.end() && lib->functions.size() == 3) {
+            CHECK(lib->functions[0].line == 0 && lib->functions[0].name == "(main chunk)");
+            CHECK(lib->functions[1].line == 5 && lib->functions[1].name == "Fixture_Lib_Reached");
+            CHECK(lib->functions[2].line == 9 && lib->functions[2].name == "Fixture_Lib_Never_Called");
+            CHECK((lib->functions[2].lines == std::vector<uint32_t>{10, 11}));
+        }
+        std::vector<std::string> unit_types;
+        for (const alamo::game::InventoryType& t : inv.types) unit_types.push_back(t.name);
+        CHECK((unit_types == std::vector<std::string>{"Mod_Corvette", "Mod_Unfielded_Frigate"}));
+        CHECK(contains(js, "\"run_inventory\": {") && contains(js, "\"name\": \"Fixture_Lib_Never_Called\""));
         CHECK(contains(js, "\"result\": \"ok\""));
         CHECK(contains(js, "\"errors\": 0"));
         CHECK(contains(js, "\"added\": 5"));
         CHECK(contains(js, "\"replaced\": 4"));
         CHECK(contains(js, "\"factions\": 3"));
-        CHECK(contains(js, "\"object_types\": 5"));
+        CHECK(contains(js, "\"object_types\": 6"));
         CHECK(contains(js, "\"missing_files\": []"));
         CHECK(contains(js, "\"unknown_xml_tags\": []"));
         CHECK(contains(js, "\"compile_errors\": []"));
@@ -370,7 +387,7 @@ void test_submod(const std::string& fixture, const std::string& foc) {
     CHECK(stacked.loaded && stacked.error_count() == 0);
     CHECK(stacked.missing_files.empty());
     CHECK(stacked.submod.missing == 0 && !stacked.submod.likely);
-    CHECK(stacked.counts.object_types == 6);  // base 3 + Mod_Prime, Mod_Corvette + Sub_Frigate
+    CHECK(stacked.counts.object_types == 7);  // base 3 + Mod_Prime, Mod_Corvette, Mod_Unfielded_Frigate + Sub_Frigate
     if (g_fail) std::fputs(alamo::game::format_mod_report(stacked, true).c_str(), stdout);
 }
 

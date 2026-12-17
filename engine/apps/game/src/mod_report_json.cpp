@@ -86,6 +86,17 @@ public:
         for (size_t i = begin; i < end; ++i) str(v[i]);
         close(']');
     }
+    // key: [the numbers v] on one line (long line lists)
+    void numbers_inline(std::string_view k, const std::vector<uint32_t>& v) {
+        key(k);
+        sep();
+        out.push_back('[');
+        for (size_t i = 0; i < v.size(); ++i) {
+            if (i) out.push_back(',');
+            out += std::to_string(v[i]);
+        }
+        out.push_back(']');
+    }
 
 private:
     void newline() {
@@ -138,6 +149,83 @@ void lua_issues(Json& j, std::string_view k, const std::vector<LuaIssue>& v, Lua
 void count(Json& j, std::string_view k, uint64_t v) {
     j.key(k);
     j.num(v);
+}
+
+// audit.run_inventory (docs/MODS.md "Audit", run coverage).
+void write_run_inventory(Json& j, const RunInventory& inv) {
+    j.key("run_inventory");
+    j.open('{');
+    j.key("ran");
+    j.boolean(inv.ran);
+    j.key("scripts");
+    j.open('[');
+    for (const InventoryScript& s : inv.scripts) {
+        j.open('{');
+        j.key("file");
+        j.str(s.file);
+        j.key("functions");
+        j.open('[');
+        for (const InventoryFunction& f : s.functions) {
+            j.open('{');
+            count(j, "line", f.line);
+            j.key("name");
+            j.str(f.name);
+            j.numbers_inline("lines", f.lines);
+            j.close('}');
+        }
+        j.close(']');
+        j.close('}');
+    }
+    j.close(']');
+    j.key("calls");
+    j.open('[');
+    for (const InventoryCall& c : inv.calls) {
+        j.open('{');
+        j.key("name");
+        j.str(c.name);
+        j.key("method");
+        j.boolean(c.method);
+        count(j, "sites", c.sites);
+        j.key("file");
+        j.str(c.file);
+        count(j, "line", c.line);
+        j.close('}');
+    }
+    j.close(']');
+    j.key("types");
+    j.open('[');
+    for (const InventoryType& t : inv.types) {
+        j.open('{');
+        j.key("name");
+        j.str(t.name);
+        j.key("element");
+        j.str(t.element);
+        j.key("kind");
+        j.str(t.kind);
+        j.key("file");
+        j.str(t.file);
+        count(j, "line", t.line);
+        count(j, "refs", t.refs);
+        j.strings("abilities", t.abilities);
+        j.strings("hardpoints", t.hardpoints);
+        j.close('}');
+    }
+    j.close(']');
+    j.key("story_events");
+    j.open('[');
+    for (const InventoryStoryEvent& e : inv.story_events) {
+        j.open('{');
+        j.key("plot");
+        j.str(e.plot);
+        j.key("event");
+        j.str(e.event);
+        j.key("file");
+        j.str(e.file);
+        count(j, "line", e.line);
+        j.close('}');
+    }
+    j.close(']');
+    j.close('}');
 }
 
 }  // namespace
@@ -986,6 +1074,7 @@ std::string format_mod_report_json(const ModCheckReport& r) {
     }
     j.close(']');
     j.close('}');
+    write_run_inventory(j, r.audit.inventory);
     j.strings("check_errors", r.audit.check_errors);
     j.close('}');
     j.close('}');
