@@ -492,6 +492,37 @@ bool LuaVm::compile(std::string_view chunk, std::string_view chunk_name, std::st
     return true;
 }
 
+namespace {
+void list_functions(const Proto* p, std::vector<ChunkFunction>& out) {
+    ChunkFunction f;
+    f.line = static_cast<uint32_t>(p->lineDefined);
+    for (int i = 0; i < p->sizelineinfo; ++i)
+        if (p->lineinfo[i] > 0) f.lines.push_back(static_cast<uint32_t>(p->lineinfo[i]));
+    std::sort(f.lines.begin(), f.lines.end());
+    f.lines.erase(std::unique(f.lines.begin(), f.lines.end()), f.lines.end());
+    out.push_back(std::move(f));
+    for (int i = 0; i < p->sizep; ++i) list_functions(p->p[i], out);
+}
+}  // namespace
+
+bool LuaVm::compile_functions(std::string_view chunk, std::string_view chunk_name, std::vector<ChunkFunction>& out,
+                              std::string* err) {
+    check_owner();
+    out.clear();
+    lua_State* L = impl_->L;
+    std::string_view data = chunk;
+    const std::string name = "@" + std::string(chunk_name);
+    if (lua_load(L, reader_chunk, &data, name.c_str()) != 0) {
+        if (err) *err = lua_tostring(L, -1) ? lua_tostring(L, -1) : "load error";
+        lua_pop(L, 1);
+        return false;
+    }
+    list_functions(clvalue(L->top - 1)->l.p, out);
+    lua_pop(L, 1);
+    std::stable_sort(out.begin() + 1, out.end(), [](const ChunkFunction& a, const ChunkFunction& b) { return a.line < b.line; });
+    return true;
+}
+
 bool LuaVm::run(std::string_view chunk, std::string_view chunk_name, std::string* err) {
     check_owner();
     const detail::ExecZone zone;

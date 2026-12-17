@@ -98,6 +98,14 @@ struct UnboundHit {
     uint32_t count = 0;
 };
 
+// #1667 (docs/MODS.md "Audit", run coverage): one function of a compiled chunk, the main chunk first, then the nested
+// functions by the line their `function` keyword is on: that line (0 for the main chunk) and the lines it has code on,
+// the lines a line hook can report (none for stripped bytecode).
+struct ChunkFunction {
+    uint32_t line = 0;
+    std::vector<uint32_t> lines;  // ascending, each once
+};
+
 class LuaVm {
 public:
     explicit LuaVm(const LuaHost& host, LuaVmOptions options = {});
@@ -117,6 +125,9 @@ public:
     // Compiles a chunk (source or Lua 5.0 bytecode, detected by the "\033Lua" signature) without
     // running it. False + *err on a syntax error / bad bytecode.
     bool compile(std::string_view chunk, std::string_view chunk_name, std::string* err = nullptr);
+    // compile() that lists the chunk's functions (ChunkFunction).
+    bool compile_functions(std::string_view chunk, std::string_view chunk_name, std::vector<ChunkFunction>& out,
+                           std::string* err = nullptr);
     // Compiles and runs a chunk.
     bool run(std::string_view chunk, std::string_view chunk_name, std::string* err = nullptr);
     // Loads Data\Scripts\<root>\<name>.lua/.lc through the host FileProvider and runs it once

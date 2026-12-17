@@ -324,6 +324,46 @@ struct CallShapes {
     std::vector<CallShapeFinding> findings;  // by file, then line
 };
 
+// The run inventory (docs/MODS.md "Audit", run coverage): the mod's own content a headless run can reach. The audit
+// compares it with the alamo.run_coverage documents of the setup's corpus runs.
+struct InventoryFunction {
+    uint32_t line = 0;            // of its `function` keyword; 0 = the main chunk
+    std::string name;             // as the source names it, "(main chunk)" or "(anonymous)"
+    std::vector<uint32_t> lines;  // the lines it has code on (a line hook reports them), ascending
+};
+struct InventoryScript {
+    std::string file;                          // game-relative, as the VFS lists it
+    std::vector<InventoryFunction> functions;  // the main chunk first, then by line
+};
+struct InventoryCall {        // an engine binding the mod's scripts call
+    std::string name;         // the Lua name
+    bool method = false;      // called as obj:Name
+    uint32_t sites = 0;       // call sites in the mod's scripts
+    std::string file;         // the first script calling it
+    uint32_t line = 0;        // its first call line there (0: not found as text)
+};
+struct InventoryType {
+    std::string name, element;            // the type, its XML element
+    std::string kind;                     // "unit", "projectile" or "hardpoint"
+    std::string file;                     // the defining file
+    uint32_t line = 0;
+    uint32_t refs = 0;                    // values of the mod's types naming it
+    std::vector<std::string> abilities;   // unit: its Unit_Abilities_Data types, upper case
+    std::vector<std::string> hardpoints;  // unit: its HardPoints
+};
+struct InventoryStoryEvent {
+    std::string plot;   // the story file's name, upper case
+    std::string event;  // the Event's Name
+    std::string file;
+    uint32_t line = 0;
+};
+struct RunInventory {
+    bool ran = false;
+    std::vector<InventoryScript> scripts;               // VFS list order
+    std::vector<InventoryCall> calls;                   // most call sites first
+    std::vector<InventoryType> types;                   // type database order
+    std::vector<InventoryStoryEvent> story_events;      // by file, then document order
+};
 // The audit families: where the port may differ from retail in meaning, not in what loads. Diagnostics only.
 struct ModAudit {
     bool ran = false;          // a mod is mounted and the audit was not switched off
@@ -332,6 +372,7 @@ struct ModAudit {
     std::vector<ValueCensusFinding> value_census;  // by class, then tag
     std::vector<TagSet> tags_set;                  // by class, then tag (lower case)
     CallShapes call_shapes;
+    RunInventory inventory;                        // the report's `audit.run_inventory`
     std::vector<std::string> check_errors;         // an audit family that threw (not errors, not grade.check_errors)
 };
 

@@ -102,6 +102,7 @@ ModCheckReport check_mod_data(const std::string& root, const std::vector<std::st
             guarded_into(r.audit.check_errors, "value census", [&] { check_value_census(d, r); });
             if (r.audit.ran) guarded_into(r.audit.check_errors, "tags set", [&] { list_tags_set(d, r); });
             guarded_into(r.audit.check_errors, "call shapes", [&] { check_call_shapes(d, r); });
+            if (r.audit.ran) guarded_into(r.audit.check_errors, "run inventory", [&] { list_run_inventory(d, r); });
         }
         retail_equivalent_from_checks(r);
         compat_issues_and_grade(r, d.vfs, d.vfs_issues);

@@ -12,6 +12,10 @@
    must exit 1 and print the grade drop with the mod and the first new blocker; --write-md must fill the marked block.
 5. The baseline and the cache: a rerun reuses every result and fails again (the baseline keeps the accepted grades) until
    --accept-drops records the drop; a workshop item without a Data folder is graded G0 "nothing to mount".
+6. Run coverage (#1667): a check,runs sweep of the fixture passes --audit-out to its runs (the fixture's one campaign
+   run stops early, but writes its document) and keeps the documents in the setup's folder; a cache hit copies them into
+   the new day's folder, and is a miss once the cache's copy is gone; the audit's run coverage family finds them, and
+   reports a check-only sweep as "not measured".
 
   python -I tools/modcorpus/test_corpus.py --bin <tree>/bin --work <scratch folder>
 """
@@ -28,8 +32,10 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(ROOT, "tools", "modaudit"))
 import grade  # noqa: E402
 import run_corpus  # noqa: E402
+import run_coverage  # noqa: E402
 
 TESTDATA = os.path.join(ROOT, "engine", "apps", "game", "testdata")
 
@@ -68,6 +74,38 @@ def sweep(args: list[str]) -> tuple[int, str]:
 def load(path: str) -> dict:
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+def test_coverage(bin_dir: str, work: str, fixture: str, nosteam: str) -> None:
+    out = os.path.join(work, "coverage")
+    args = ["--bin", bin_dir, "--stages", "check,runs", "--corpus", os.path.join(work, "none.json"), "--galactic-ticks", "30",
+            "--game", os.path.join(fixture, "corruption"), "--steam-root", nosteam, "--out-root", out, "--only", "FixtureMod"]
+    doc = "galactic.coverage.json"
+
+    def setup_folder(date: str) -> str:
+        return os.path.join(out, date, "FixtureMod")
+
+    rc, text = sweep(args + ["--date", "2000-01-01"])
+    got = sorted(f for f in os.listdir(setup_folder("2000-01-01")) if f.endswith(".coverage.json")) if rc == 0 else []
+    check("coverage: the runs write their documents", rc == 0 and got == [doc], text[-2000:] + str(got))
+    cov = run_coverage.Coverage.from_corpus(out, "FixtureMod")
+    check("coverage: the audit finds the newest sweep's", len(cov.docs) == 1 and cov.source == setup_folder("2000-01-01"),
+          f"{cov.source} {cov.why}")
+    rc, text = sweep(args + ["--date", "2000-01-02"])
+    check("coverage: a cache hit copies the documents", rc == 0 and "FixtureMod: cached (" in text
+          and os.path.isfile(os.path.join(setup_folder("2000-01-02"), doc)), text[-2000:])
+    caches = [f for f in os.listdir(os.path.join(out, "cache")) if f.endswith("_coverage")]
+    for c in caches:
+        os.remove(os.path.join(out, "cache", c, doc))
+    rc, text = sweep(args + ["--date", "2000-01-03"])
+    check("coverage: a cache without the documents is a miss", len(caches) == 1 and rc == 0 and "FixtureMod: cached (" not in text
+          and os.path.isfile(os.path.join(setup_folder("2000-01-03"), doc)), text[-2000:] + str(caches))
+    # a sweep without the runs stage: the setup's newest folder has no document, so coverage is not measured (never zero)
+    rc, text = sweep([a if a != "check,runs" else "check" for a in args] + ["--date", "2000-01-04"])
+    report = load(os.path.join(setup_folder("2000-01-04"), "report.json")) if rc == 0 else {}
+    family = run_coverage.coverage_family(report, run_coverage.Coverage.from_corpus(out, "FixtureMod"))
+    check("coverage: a check-only sweep is not measured", rc == 0 and not family["measured"]
+          and "without the runs stage" in family["summary"], text[-2000:] + str(family))
 
 
 def main() -> int:
@@ -169,6 +207,8 @@ def main() -> int:
     mods = load(os.path.join(work, "nodata", "2000-01-01", "matrix.json"))["mods"] if rc == 0 else {}
     e = mods.get("900000002", {}).get("grade", {})
     check("no Data: graded G0", (e.get("grade"), e.get("blocking")) == ("G0", ["no Data folder: nothing to mount"]), str(e))
+
+    test_coverage(a.bin, work, fixture, nosteam)
 
     print(f"modcorpus tests: {'FAILED, ' + str(fails) + ' check(s)' if fails else 'ok'}")
     return 1 if fails else 0

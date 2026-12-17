@@ -372,7 +372,7 @@ without raising `version`. Paths are game-relative and upper case unless noted.
 | `limits` | `limit`, `value`, `needed`: data that hits a guard or a cited retail limit |
 | `assets` | Only with a mod mounted and data loaded: `checked`, `decoded`, `salvaged_count`, `rejected_count`, `retail_equivalent`, `salvaged`, `rejected`, `by_family` |
 | `grade` | `grade` (`"G0"` / `"G1"`), `g3_static`, `blocking`, `check_errors` |
-| `audit` | `ran` (a mod is mounted and `--no-audit` was not given), `files_scanned`, `quirk_comments` [{`file`, `line`, `kind`, `phrase`, `text`}], `value_census` [{`class`, `tag`, `kind`, `state`, `values`, `base_values`, `base_numbers`, `base_min`, `base_max`, `base_shapes`, `base_max_items`, `mod_value`, `mod_items`, `factor`, `type`, `file`, `line`}], `tags_set` [{`class`, `tag`, `state`, `uses`, `entries`, `first_file`}], `call_shapes` {`ran`, `scripts`, `engine_calls`, `findings` [{`file`, `line`, `kind`, `binding`, `args`, `retail`, `use`, `text`}]}, `check_errors` (an audit family that threw): see "Audit" |
+| `audit` | `ran` (a mod is mounted and `--no-audit` was not given), `files_scanned`, `quirk_comments` [{`file`, `line`, `kind`, `phrase`, `text`}], `value_census` [{`class`, `tag`, `kind`, `state`, `values`, `base_values`, `base_numbers`, `base_min`, `base_max`, `base_shapes`, `base_max_items`, `mod_value`, `mod_items`, `factor`, `type`, `file`, `line`}], `tags_set` [{`class`, `tag`, `state`, `uses`, `entries`, `first_file`}], `call_shapes` {`ran`, `scripts`, `engine_calls`, `findings` [{`file`, `line`, `kind`, `binding`, `args`, `retail`, `use`, `text`}]}, `run_inventory` {`ran`, `scripts` [{`file`, `functions` [{`line`, `name`, `lines`}]}], `calls` [{`name`, `method`, `sites`, `file`, `line`}], `types` [{`name`, `element`, `kind`, `file`, `line`, `refs`, `abilities`, `hardpoints`}], `story_events` [{`plot`, `event`, `file`, `line`}]}, `check_errors` (an audit family that threw): see "Audit" |
 | `issues` | Every `alamo::CompatIssue` in first-add order: `kind`, `severity`, `subject`, `source`, `layer` (mod index, `"base"` or `"none"`), `retail_equivalent`, `count`, `detail` |
 
 The keys from `honour_gaps` on never count as errors or warnings; `audit` is also never part of the grade. `issues` also holds the VFS's findings and one
@@ -674,7 +674,9 @@ blocks G3.
   `alamo_mod_check --list-mods`, and per setup (cached while the content hash and build are unchanged) runs the load
   report, the space and land skirmishes on workers 0 and 4 with `--compare`, one galactic campaign, and the hidden
   smokes (`--stages check,runs,smokes`; `--asan` adds sanitizer runs; the opt-in `parity` stage adds the G4 check).
-  Results go to `logs/modcorpus/<date>/`. It exits non-zero when a grade drops against the baseline and names the first
+  Results go to `logs/modcorpus/<date>/`. Every normal run is given `--audit-out` and leaves its run coverage document
+  (`<run>.coverage.json`, "Run coverage") in the setup's folder; a cached result keeps a copy beside it in `cache\`,
+  copies it into the new day's folder on a hit, and counts as a miss when the copy is gone. It exits non-zero when a grade drops against the baseline and names the first
   new blocker. `--list` prints the detected set.
 
 ### Audit
@@ -696,6 +698,7 @@ never an empty list that reads as "nothing found". `--report FILE` audits an exi
 | `value_census` | The load report's `audit.value_census` (`mod_check_values.cpp`) | A (class, tag) of retail's descriptor tables whose values in the mod's object types leave what the base game sets |
 | `reader_sites` | The load report's `audit.tags_set`, `docs/re/field_reader_sites.tsv`, the port's consumer files | A tag the mod sets whose retail readers and the port's disagree |
 | `call_shapes` | The load report's `audit.call_shapes` (`mod_check_call_shapes.cpp`) | A call of an engine binding in the mod's own Lua whose argument count, `.` / `:` or use of the value the port treats differently from retail's argument contract |
+| `run_coverage` | The load report's `audit.run_inventory` (`mod_check_inventory.cpp`), the corpus runs' `alamo.run_coverage` documents | The mod's own content no run reached: a script never loaded, a function or a run of code lines never executed, a binding the scripts call never called, a unit type never fielded, a projectile never spawned, an ability never used (switched on, a targeted one issued or applied, or its effect on), a hardpoint never fired, a story event never fired |
 
 **Quirk comments.** Comments are read from the raw bytes: XML comments, Lua block comments and runs of Lua line
 comments that each start their line, on consecutive lines (one comment). A comment is reported once, under the first phrase of the family's table
@@ -767,6 +770,23 @@ returns nothing) or `range_differs` (once per binding the mod calls, at its firs
 retail's). The audit weighs `rejected` that retail accepts and `retail_rejects` most, then `ignored`, then `rejected`
 with no retail count and an indexed `no_result`, then `rejected` that retail rejects too, then an assigned or tested
 `no_result` (`use`: `dropped`, `used` or `indexed`) and `range_differs`.
+
+**Run coverage in the audit.** `audit.run_inventory` lists what a run of the mod can reach, from the mod's own files
+(loose, or in a MEG the mod mounts; only the copy the game reads): each Lua script with its functions (the line of the
+`function` keyword, the name the source gives it, the lines it has code on from the compiled chunk's line info: the
+lines a line hook reports), the engine bindings its scripts call (call sites, first file and line), its unit types
+(with their abilities and hardpoints), projectile types and hardpoints that fire a projectile (each with `refs`, the
+values of the mod's types naming it), and its story events. The family merges the setup's coverage documents (`--setup`:
+the newest `<corpus root>/<date>/<setup>/` folder; `--coverage FILE|DIR`: those) and gives a reached / total figure per
+kind (`figures`, and the summary). Unreached items are listed heaviest first, then by how much of the mod depends on
+them (code lines, call sites, references, the unit types that have the ability or hardpoint): a script never loaded and
+a unit type never fielded weigh 5, a function 4, an ability 4, a binding or a projectile or hardpoint 3, a run of code
+lines in a function that ran 2, a story event 2. A function is judged on the lines only it has code on: Lua 5.0 puts the
+closure that creates it on the line of its `end`, in the enclosing function, so a line two functions share says nothing
+and a function without a line of its own is left out. A script that never loaded is one finding, not one per function.
+Without an inventory, or with no coverage document (a setup swept without the `runs` stage, or never swept), the family
+is "not measured", never a figure of zero. The fixture's coverage comes from the canned
+`tools/modaudit/testdata/fixture.coverage.json` (the fixture has no skirmish map or AI, so no run reaches anything).
 
 ### Run coverage
 

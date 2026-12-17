@@ -11,4 +11,7 @@
     <Walker_Acceleration_Magic_Number>1.5</Walker_Acceleration_Magic_Number>
     <Fires_Forward>No</Fires_Forward>
   </SpaceUnit>
+  <SpaceUnit Name="Mod_Unfielded_Frigate">
+    <Affiliation>Mod_Alliance</Affiliation>
+  </SpaceUnit>
 </ModObjects>

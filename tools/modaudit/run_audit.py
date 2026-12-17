@@ -3,11 +3,14 @@
 
   python -I tools/modaudit/run_audit.py [--mod-check EXE] [--game DIR] [--out DIR] [--name NAME] <mod args>
       run alamo_mod_check on the mod (MODPATH= / STEAMMOD= arguments, as the game takes them) and audit its report
-  python -I tools/modaudit/run_audit.py --setup KEY [--game DIR] [--out DIR]
+  python -I tools/modaudit/run_audit.py --setup KEY [--game DIR] [--out DIR] [--corpus-root DIR]
       the same for one corpus setup (a key of `run_corpus.py --list`, e.g. 1125571106 or 2083545253:subA): its stack is
-      resolved as the corpus runner resolves it (alamo_mod_check --resolve)
+      resolved as the corpus runner resolves it (alamo_mod_check --resolve), and the run coverage documents of the
+      setup's newest corpus sweep (<corpus-root>/<date>/<setup>/, default logs/modcorpus) give the run coverage family
   python -I tools/modaudit/run_audit.py --report REPORT.json [--out DIR] [--name NAME]
       audit an alamo.mod_report document that already exists
+  --coverage FILE|DIR (repeatable) gives the run coverage documents (alamo_headless --audit-out; a folder is searched for
+      *.coverage.json) instead of the corpus sweep's
   python -I tools/modaudit/run_audit.py --selftest [--mod-check EXE --fixture DIR --out DIR]
       the ranking on a canned report; with the exe, also the synthetic mod fixture end to end
 
@@ -30,6 +33,9 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import run_coverage  # noqa: E402
+
 CORPUS = os.path.join(ROOT, "tools", "modcorpus", "corpus.json")
 READER_TABLE = os.path.join(ROOT, "docs", "re", "field_reader_sites.tsv")
 OBJECT_TOOLS = os.path.join(ROOT, "engine", "objects", "tools")
@@ -45,8 +51,10 @@ class Context:
     """What the families read besides the load report, loaded on first use: retail's reader table and the port's
     consumer files per (class, tag lower) (the tag ledger's scan of the engine source). Tests pass their own."""
 
-    def __init__(self, reader_table: str = READER_TABLE, consumers: dict | None = None):
+    def __init__(self, reader_table: str = READER_TABLE, consumers: dict | None = None,
+                 coverage: run_coverage.Coverage | None = None):
         self.reader_table_path, self._table, self._consumers = reader_table, None, consumers
+        self.coverage = coverage or run_coverage.Coverage()  # the run coverage documents (none: not measured)
 
     def reader_table(self) -> dict:
         if self._table is None:
@@ -196,9 +204,13 @@ def reader_family(report: dict, ctx: Context) -> dict:
     return family
 
 
+def coverage_family(report: dict, ctx: Context) -> dict:
+    return run_coverage.coverage_family(report, ctx.coverage)
+
+
 # One function per family: (report, Context) -> {family, title, measured, summary, findings [{weight, file, line, kind,
 # text, ...}]}; line 0 = the finding names a file, not a line.
-FAMILIES = (quirk_family, census_family, reader_family, call_shapes_family)
+FAMILIES = (quirk_family, census_family, reader_family, call_shapes_family, coverage_family)
 
 
 def build_audit(report: dict, name: str, ctx: Context | None = None) -> dict:
@@ -313,6 +325,7 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
     failed = build_audit({"audit": {"ran": True, "check_errors": ["quirk comments: exception: x"]}}, "base", no_tables)
     assert "**Audit checks that failed:** quirk comments: exception: x" in markdown(failed)
     assert setup_name("1125571106") == "Thrawn_s_Revenge" and setup_name("no such setup") is None
+    selftest_coverage()
     census = census_selftest()
     assert [(x["tag"], x["weight"]) for x in census["findings"]] == [
         ("Shield_Points", 5), ("Max_Speed", 2), ("Tactical_Health", 2), ("Ignore_Me", 1)], census
@@ -334,7 +347,9 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
         fixture_table = os.path.join(HERE, "testdata", "reader_sites_fixture.tsv")
         # the port's consumer files pinned (the real scan changes with the port): Tactical_Health in one file
         consumers = {("GameObjectType", "tactical_health"): {"engine/objects/src/game_object_types.cpp"}}
-        write_audit(build_audit(report, default_name(report), Context(reader_table=fixture_table, consumers=consumers)), out)
+        canned = run_coverage.Coverage.from_paths([os.path.join(HERE, "testdata", "fixture.coverage.json")])
+        write_audit(build_audit(report, default_name(report), Context(reader_table=fixture_table, consumers=consumers,
+                                                                       coverage=canned)), out)
         with open(os.path.join(out, "audit.json"), encoding="utf-8") as f:
             families = json.load(f)["families"]
         found = families[0]["findings"]
@@ -346,6 +361,15 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
         readers = {x["tag"]: x["kind"] for x in families[2]["findings"]}
         assert readers == {"GameObjectType.Tactical_Health": "retail_reads_more",
                            "GameObjectType.Walker_Acceleration_Magic_Number": "gap_retail_unread"}, families[2]
+        # run coverage against the canned document (the fixture runs no skirmish): the planted never-called function and
+        # never-fielded type, not the function and type the document reached
+        cov = families[4]
+        unreached = {(x["kind"], x.get("name")) for x in cov["findings"]}
+        assert cov["measured"] and ("function", "Fixture_Lib_Never_Called") in unreached, cov
+        assert ("unit_type", "Mod_Unfielded_Frigate") in unreached, cov
+        assert not {("function", "Fixture_Lib_Reached"), ("unit_type", "Mod_Corvette"), ("script", None)} & unreached, cov
+        assert cov["figures"]["function"] == {"reached": 1, "total": 2} and cov["figures"]["unit_type"] == {"reached": 1, "total": 2}, cov
+        assert cov["figures"]["script"] == {"reached": 2, "total": 2}, cov
         with open(os.path.join(out, "audit.md"), encoding="utf-8") as f:
             md = f.read()
         assert "# Mod audit: FixtureMod" in md and "| Quirk comments | 2 |" in md and "## Quirk comments" in md, md
@@ -356,8 +380,60 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
         found = build_audit(checks, default_name(checks), no_tables)["families"][3]["findings"]
         assert [(x["kind"], x["binding"], x["line"]) for x in found] == [("no_result", "Game_Message", 18),
                                                                          ("rejected", "Add_Objective", 17)], found
+        assert "functions run 1 / 2" in md and "unit types fielded 1 / 2" in md and "## Run coverage" in md, md
     print("run_audit selftest: OK")
     return 0
+
+
+def selftest_coverage() -> None:
+    """The run coverage family on a canned inventory and documents: not measured without either, reached / total per
+    kind, unreached items heaviest first, a line two functions share left out."""
+    inv = {"ran": True, "scripts": [
+        {"file": "DATA\\SCRIPTS\\A.LUA", "functions": [
+            {"line": 0, "name": "(main chunk)", "lines": [1, 4, 8]},
+            {"line": 2, "name": "Ran", "lines": [3, 4]},
+            {"line": 5, "name": "Partly", "lines": [6, 7, 8]},  # 8: the main chunk's closure line
+            {"line": 9, "name": "OneLine", "lines": [9]}]},
+        {"file": "DATA\\SCRIPTS\\NEVER.LUA", "functions": [
+            {"line": 0, "name": "(main chunk)", "lines": [1]}, {"line": 2, "name": "F", "lines": [3]}]}],
+        "calls": [{"name": "Find_First_Object", "method": False, "sites": 4, "file": "DATA\\SCRIPTS\\A.LUA", "line": 3},
+                  {"name": "Activate_Ability", "method": True, "sites": 2, "file": "DATA\\SCRIPTS\\A.LUA", "line": 6}],
+        "types": [{"name": "Fielded", "element": "SpaceUnit", "kind": "unit", "file": "U.XML", "line": 2, "refs": 0,
+                   "abilities": ["SPOILER"], "hardpoints": ["HP_A"]},
+                  {"name": "Idle", "element": "SpaceUnit", "kind": "unit", "file": "U.XML", "line": 9, "refs": 3,
+                   "abilities": ["SPOILER"], "hardpoints": []},
+                  {"name": "Bolt", "element": "Projectile", "kind": "projectile", "file": "P.XML", "line": 1, "refs": 2,
+                   "abilities": [], "hardpoints": []},
+                  {"name": "HP_A", "element": "HardPoint", "kind": "hardpoint", "file": "H.XML", "line": 1, "refs": 1,
+                   "abilities": [], "hardpoints": []}],
+        "story_events": [{"plot": "STORY_A.XML", "event": "Start", "file": "S.XML", "line": 2},
+                         {"plot": "STORY_A.XML", "event": "Never", "file": "S.XML", "line": 5}]}
+    doc = {"schema": run_coverage.COVERAGE_SCHEMA, "scripts": [{"path": "Data\\Scripts\\a.lua", "lines": [1, 3, 4, 6, 8]}],
+           "bindings": [{"name": "Find_First_Object", "count": 9}], "objects_created": [{"mode": "space", "type": "FIELDED", "count": 1}],
+           "ability_events": [{"type": "FIELDED", "ability": "SPOILER", "event": "Ready", "count": 1}],
+           "weapon_fires": [{"type": "FIELDED", "weapon": "HP_A", "count": 5}], "projectiles": [{"type": "Bolt", "count": 5}],
+           "story_events": [{"plot": "Story_A.xml", "event": "Start", "event_type": "STORY_ELAPSED", "count": 1}]}
+    report = {"audit": {"ran": True, "run_inventory": inv}}
+    family = run_coverage.coverage_family(report, run_coverage.Coverage([doc], "canned"))
+    figures = {k: (v["reached"], v["total"]) for k, v in family["figures"].items()}
+    assert figures == {"script": (1, 2), "function": (2, 4), "lines": (5, 9), "binding": (1, 2), "unit_type": (1, 2),
+                       "projectile": (1, 1), "ability": (0, 1), "hardpoint": (1, 1), "story_event": (1, 2)}, figures
+    found = [(x["kind"], x.get("name")) for x in family["findings"]]
+    assert found == [("script", None), ("unit_type", "Idle"), ("function", "OneLine"), ("ability", "SPOILER"),
+                     ("binding", "Activate_Ability"), ("lines", "Partly"), ("story_event", "Never")], found
+    assert family["findings"][5]["text"] == "lines 7-7 of Partly never ran (1 code lines)", family["findings"][5]
+    assert "functions run 2 / 4" in family["summary"] and family["summary"].startswith("1 run(s) from canned: "), family
+    # not measured, never zero: no inventory, no documents, a sweep without the runs stage
+    assert not run_coverage.coverage_family({"audit": {"ran": True}}, run_coverage.Coverage([doc]))["measured"]
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "2000-01-01", "KEY"))
+        with open(os.path.join(d, "2000-01-01", "KEY", "report.json"), "w", encoding="utf-8") as f:
+            f.write("{}")
+        checked_only = run_coverage.coverage_family(report, run_coverage.Coverage.from_corpus(d, "KEY"))
+        never_swept = run_coverage.coverage_family(report, run_coverage.Coverage.from_corpus(d, "OTHER"))
+    for fam in (checked_only, never_swept):
+        assert not fam["measured"] and fam["summary"].startswith("not measured: ") and "figures" not in fam, fam
+    assert "without the runs stage" in checked_only["summary"] and "no corpus sweep" in never_swept["summary"]
 
 
 def selftest_readers() -> None:
@@ -388,6 +464,11 @@ def main() -> int:
     ap.add_argument("--game", default=os.environ.get("ALAMO_FOC_DATA", ""), help="the FoC folder (default: ALAMO_FOC_DATA)")
     ap.add_argument("--setup", help="a corpus setup key (run_corpus.py --list): its stack, resolved")
     ap.add_argument("--report", help="an existing alamo.mod_report JSON document")
+    ap.add_argument("--coverage", action="append", default=[],
+                    help="an alamo.run_coverage document or a folder of *.coverage.json (repeatable; default with --setup: "
+                         "the setup's newest corpus sweep)")
+    ap.add_argument("--corpus-root", default=os.path.join(ROOT, "logs", "modcorpus"),
+                    help="the corpus runner's out root, for --setup's coverage documents")
     ap.add_argument("--out", help="output folder (default: build/modaudit/<name>)")
     ap.add_argument("--name", help="the audit's name (default: the setup's corpus name or the first mounted mod's)")
     ap.add_argument("--selftest", action="store_true")
@@ -421,7 +502,13 @@ def main() -> int:
             for f in ("report.json", "check.txt"):
                 shutil.move(os.path.join(staging, f), os.path.join(out, f))
             os.rmdir(staging)
-    audit = build_audit(report, name)
+    if a.coverage:
+        coverage = run_coverage.Coverage.from_paths(a.coverage)
+    elif a.setup:  # the folder run_corpus.py writes the setup's per-run files to (its setup_file)
+        coverage = run_coverage.Coverage.from_corpus(a.corpus_root, re.sub(r"[^A-Za-z0-9_.-]", "_", a.setup))
+    else:
+        coverage = None
+    audit = build_audit(report, name, Context(coverage=coverage))
     write_audit(audit, out)
     for f in audit["families"]:
         print(f'{f["title"]}: {f["summary"]}')

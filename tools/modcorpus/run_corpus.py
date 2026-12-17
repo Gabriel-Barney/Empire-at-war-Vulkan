@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -18,8 +19,9 @@ sys.path.insert(0, HERE)
 import grade as gr  # noqa: E402
 
 
-RUNNER_VERSION = 1  # bump when a stage's commands or parsing change (invalidates the cache)
+RUNNER_VERSION = 2  # bump when a stage's commands or parsing change (invalidates the cache); 2: --audit-out
 MD_BEGIN, MD_END = "<!-- modcorpus:begin -->", "<!-- modcorpus:end -->"
+COVERAGE_SUFFIX = ".coverage.json"  # a run's alamo.run_coverage document (alamo_headless --audit-out), beside its log
 
 SKIRMISH_RE = re.compile(r"skirmish-ai \S+ workers (\d+): (\d+) ticks \(([\d.]+) ms\), AI orders (\d+) rejected (\d+), (\d+) decisions, "
                          r"(\d+) Lua errors, final CRC ([0-9a-f]+)")
@@ -208,6 +210,12 @@ class Runner:
         return summary, rep
 
     # -- ii. runs
+    @staticmethod
+    def audit_out(d: str, run: str, prefix: str) -> list[str]:
+        """The run coverage switch (#1667, docs/MODS.md "Run coverage"): every normal run writes <run>.coverage.json, which
+        the audit's run coverage family reads (tools/modaudit). Not the sanitizer runs: they repeat the normal ones."""
+        return [] if prefix else ["--audit-out", os.path.join(d, run + COVERAGE_SUFFIX)]
+
     def skirmish(self, exe: str, kind: str, mp: str | None, args: list[str], s: dict, d: str, workers: tuple, prefix: str,
                  timeout: float) -> dict:
         if not mp:
@@ -218,7 +226,7 @@ class Runner:
         for w in workers:
             crc = os.path.join(d, f"{prefix}{kind}_w{w}.crc")
             cmd = [exe, "--game", self.a.game, "--skirmish-ai", "skirmish", "--map", mp, "--ticks", str(ticks), "--workers", str(w),
-                   "--crc-out", crc] + list(s.get("skirmish_args", [])) + args
+                   "--crc-out", crc] + self.audit_out(d, f"{prefix}{kind}_w{w}", prefix) + list(s.get("skirmish_args", [])) + args
             r = run(cmd, os.path.join(d, f"{prefix}{kind}_w{w}.txt"), timeout, self.env)
             one = {"exit": r["exit"], "seconds": r["seconds"]}
             if r["timed_out"]:
@@ -265,7 +273,8 @@ class Runner:
         if not camp:
             return {"status": "n/a", "why": "no campaign with planets"}
         cmd = [exe, "--game", self.a.game, "--economy", "--galactic-ai", "--story", "--scoring", "--object-scripts", "--campaign", camp,
-               "--ticks", str(self.a.galactic_ticks), "--workers", "4"] + list(s.get("galactic_args", [])) + args
+               "--ticks", str(self.a.galactic_ticks), "--workers", "4"] + self.audit_out(d, f"{prefix}galactic", prefix) \
+            + list(s.get("galactic_args", [])) + args
         r = run(cmd, os.path.join(d, f"{prefix}galactic.txt"), timeout, self.env)
         res: dict = {"campaign": camp, "ticks": self.a.galactic_ticks, "exit": r["exit"], "seconds": r["seconds"]}
         if r["timed_out"]:
@@ -401,6 +410,9 @@ class Runner:
         key = m["key"]
         d = os.path.join(self.day, setup_file(key))
         os.makedirs(d, exist_ok=True)
+        for f in os.listdir(d):  # a rerun on the same date: no coverage document of an earlier sweep stays
+            if f.endswith(COVERAGE_SUFFIX):
+                os.remove(os.path.join(d, f))
         opts = {"v": RUNNER_VERSION, "stages": self.a.stages, "ticks": [self.a.space_ticks, self.a.land_ticks, self.a.galactic_ticks],
                 "asan": self.a.asan, "settings": self.corpus.get("mods", {}), "game": self.a.game}
         okey = hashlib.sha1(json.dumps(opts, sort_keys=True).encode()).hexdigest()[:16]
@@ -409,7 +421,8 @@ class Runner:
             with open(cache_path, encoding="utf-8") as f:
                 c = json.load(f)
             if c.get("build") == build and c.get("options") == okey and c.get("hashes") and all(
-                    registry.get(k, {}).get("content_hash") == h for k, h in c["hashes"].items()):
+                    registry.get(k, {}).get("content_hash") == h for k, h in c["hashes"].items()) \
+                    and restore_coverage(cache_path, c["result"].get("coverage", []), d):
                 res = c["result"]
                 res["cached"] = True
                 res["grade"] = gr.grade(res, merged_settings(self.corpus, key, res.get("stack") or [key])["accept"])  # current rules
@@ -452,6 +465,7 @@ class Runner:
                 log(f"  {key}: parity {res['parity'].get('status')} {res['parity'].get('scenario', '')}")
             else:
                 res["parity"] = {"status": "not run", "error": "below G3"}
+        res["coverage"] = sorted(f for f in os.listdir(d) if f.endswith(COVERAGE_SUFFIX))  # the runs' documents
         res["grade"] = gr.grade(res, s["accept"])
         res["seconds"] = round(time.monotonic() - t0, 1)
         hashes = {k: registry[k]["content_hash"] for k in res["stack"] if k in registry}
@@ -459,9 +473,36 @@ class Runner:
                      + ([res["parity"]] if res.get("parity") else []) if v.get("status") in ("timeout", "skipped")]
         if hashes and "tool_error" not in summary and not transient:  # a timeout / skip / tool failure is run again next time
             os.makedirs(self.cache_dir, exist_ok=True)
+            keep_coverage(cache_path, res["coverage"], d)
             with open(cache_path, "w", encoding="utf-8") as f:
                 json.dump({"build": build, "options": okey, "hashes": hashes, "date": self.a.date, "result": res}, f, indent=1)
         return res
+
+
+def coverage_cache_dir(cache_path: str) -> str:
+    """Where a cached result keeps its runs' coverage documents: beside the result, named after it."""
+    return os.path.splitext(cache_path)[0] + "_coverage"
+
+
+def keep_coverage(cache_path: str, files: list[str], d: str) -> None:
+    keep = coverage_cache_dir(cache_path)
+    if os.path.isdir(keep):
+        shutil.rmtree(keep)
+    if files:
+        os.makedirs(keep)
+        for f in files:
+            shutil.copy2(os.path.join(d, f), os.path.join(keep, f))
+
+
+def restore_coverage(cache_path: str, files: list[str], d: str) -> bool:
+    """Copies a cached result's coverage documents into the day's setup folder `d`; False (a cache miss: the runs are
+    made again) when one is gone."""
+    keep = coverage_cache_dir(cache_path)
+    if not all(os.path.isfile(os.path.join(keep, f)) for f in files):
+        return False
+    for f in files:
+        shutil.copy2(os.path.join(keep, f), os.path.join(d, f))
+    return True
 
 
 # ------------------------------------------------------------------------------------------------------------ the matrix
