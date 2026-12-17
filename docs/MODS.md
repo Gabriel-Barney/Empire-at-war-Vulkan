@@ -747,6 +747,18 @@ finding has been checked and the check would hold for any mod that sets the same
 needs a retail run. A malformed entry stops the audit (exit 2) naming it; `run_audit.py --selftest` loads the ledger.
 The seed is the Thrawn's Revenge review of 2026-12-17 (#1857).
 
+**Corpus mode** (#1870). `python -I tools/modaudit/run_audit.py --all` audits every installed setup with data, as the
+corpus runner discovers them (`alamo_mod_check --list-mods`), each as `--setup` would (its run coverage and sweep
+documents from its newest folder under `--corpus-root`, the ledger applied, stale entries of that setup listed), into
+`build/modaudit/<name>/` (`--out` changes the root), then writes `corpus.json` (`alamo.mod_audit_corpus` version 1:
+`setups` [{`key`, `name`, `status` (`ok` or `failed`), `finding_count`, `settled_count`, `stale`, or `why`}],
+`signatures` [{`family`, `kind`, `subject`, `weight` (the heaviest), `findings`, `setups`, `example`}]) and
+`corpus.md`. A signature is the family, the kind and the ledger's subject of a ranked finding (settled ones are left
+out); the signatures several setups share come first, by how many, then the family order above, the weight and the
+number of findings: a behaviour many mods rely on is a stronger lead than one mod's oddity. A setup whose audit fails
+(no load report, an unreadable document) is listed under "Audits that failed" with the reason and keeps no audit of an
+earlier run, and the others go on; a malformed ledger or a failed mod list stops the run (exit 2) before any setup.
+
 **Quirk comments.** Comments are read from the raw bytes: XML comments, Lua block comments and runs of Lua line
 comments that each start their line, on consecutive lines (one comment). A comment is reported once, under the first phrase of the family's table
 it contains on word boundaries, so `hack` does not match `shack`. The table lists the kinds heaviest first, and the
