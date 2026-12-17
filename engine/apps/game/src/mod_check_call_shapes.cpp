@@ -22,6 +22,12 @@
 namespace alamo::game::mod_check_detail {
 
 #ifdef ALAMO_GAME_HAVE_LUA_VM
+bool under_script_root(std::string_view path) {
+    return std::any_of(lua::script_roots().begin(), lua::script_roots().end(), [&](std::string_view root) {
+        return path.size() > root.size() && iequals(path.substr(0, root.size()), root);
+    });
+}
+
 namespace {
 
 std::string key_of(const lua::BindingInfo& b) {
@@ -31,14 +37,6 @@ std::string key_of(const lua::BindingInfo& b) {
 std::string range_text(lua::ArgRange r) {
     if (r.max == lua::kArgsAny) return std::to_string(r.min) + " or more";
     return r.min == r.max ? std::to_string(r.min) : std::to_string(r.min) + " to " + std::to_string(r.max);
-}
-
-// A script the game can load: under one of the script roots (lua::script_roots()). The EmmyLua stubs some mods ship in
-// Data\Scripts itself, which declare every binding as a function, are not.
-bool under_script_root(std::string_view path) {
-    return std::any_of(lua::script_roots().begin(), lua::script_roots().end(), [&](std::string_view root) {
-        return path.size() > root.size() && iequals(path.substr(0, root.size()), root);
-    });
 }
 
 bool from_mod(const vfs::Vfs& v, const std::string& path) {

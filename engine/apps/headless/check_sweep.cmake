@@ -5,6 +5,9 @@
 #    "unarmed", "untargetable" and skips those checks; the other types fail nothing.
 # 3. A run that ends while SWP_Corvette is fielded (--sweep-exit-at, as a crash) and its --sweep-resume give a document
 #    with SWP_Corvette failed "crash" and the types after it swept.
+# 4. #1858: the scripted-object sweep (--sweep-scripts) at 0 and 4 workers writes the same document; the planted
+#    markers fail "lua" (SWP_Scoring_Reader's load while #1855 is open, SWP_Base_Error's Base_Definitions for both types
+#    that share it, SWP_Resume_Error's first resume) and SWP_Clean fails nothing.
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")
 foreach(_w 0 4)
@@ -24,19 +27,24 @@ if(NOT _schema STREQUAL "alamo.sweep")
   message(FATAL_ERROR "document schema is ${_schema}, not alamo.sweep")
 endif()
 
-# The key `key` (a list of strings) of `type` in `doc`, joined with ",".
+# The key `key` (a list of strings) of `type` in `doc`'s list `entries` (default types), joined with ","; "missing" when
+# the document does not list it.
 function(list_of doc type key out)
-  string(JSON _n LENGTH "${doc}" types)
+  set(_entries types)
+  if(ARGC GREATER 4)
+    set(_entries "${ARGV4}")
+  endif()
+  string(JSON _n LENGTH "${doc}" ${_entries})
   math(EXPR _last "${_n} - 1")
   foreach(_i RANGE ${_last})
-    string(JSON _t GET "${doc}" types ${_i} type)
+    string(JSON _t GET "${doc}" ${_entries} ${_i} type)
     if(_t STREQUAL type)
-      string(JSON _k LENGTH "${doc}" types ${_i} ${key})
+      string(JSON _k LENGTH "${doc}" ${_entries} ${_i} ${key})
       set(_list "")
       if(_k GREATER 0)
         math(EXPR _klast "${_k} - 1")
         foreach(_j RANGE ${_klast})
-          string(JSON _f GET "${doc}" types ${_i} ${key} ${_j})
+          string(JSON _f GET "${doc}" ${_entries} ${_i} ${key} ${_j})
           list(APPEND _list "${_f}")
         endforeach()
       endif()
@@ -102,4 +110,26 @@ endforeach()
 if(EXISTS "${OUT}/crash.json.progress")
   message(FATAL_ERROR "the finished sweep left its progress file")
 endif()
-message(STATUS "alamo_headless --sweep: 0 / 4 workers identical, planted dud and stalled ship found, spawner dummy classed, crash attributed")
+
+foreach(_w 0 4)
+  execute_process(COMMAND "${EXE}" --sweep synthetic --sweep-scripts --quiet --workers ${_w} --sweep-out "${OUT}/scripts_w${_w}.json"
+                  RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+  if(NOT _rc EQUAL 0)
+    message(FATAL_ERROR "alamo_headless --sweep synthetic --sweep-scripts at ${_w} workers failed (exit ${_rc}):\n${_out}${_err}")
+  endif()
+  file(READ "${OUT}/scripts_w${_w}.json" _scripts${_w})
+endforeach()
+if(NOT _scripts0 STREQUAL _scripts4)
+  message(FATAL_ERROR "the scripted-object sweep documents of 0 and 4 workers differ: ${OUT}")
+endif()
+foreach(_pair "SWP_Scoring_Reader=lua" "SWP_Base_Error_A=lua" "SWP_Base_Error_B=lua" "SWP_Resume_Error=lua" "SWP_Clean=")
+  string(FIND "${_pair}" "=" _eq)
+  string(SUBSTRING "${_pair}" 0 ${_eq} _type)
+  math(EXPR _rest "${_eq} + 1")
+  string(SUBSTRING "${_pair}" ${_rest} -1 _want)
+  list_of("${_scripts0}" ${_type} failed _got scripts)
+  if(NOT _got STREQUAL _want)
+    message(FATAL_ERROR "scripted-object sweep, ${_type}: failed invariants '${_got}', expected '${_want}'")
+  endif()
+endforeach()
+message(STATUS "alamo_headless --sweep: 0 / 4 workers identical, planted dud and stalled ship found, spawner dummy classed, crash attributed, planted script errors found")

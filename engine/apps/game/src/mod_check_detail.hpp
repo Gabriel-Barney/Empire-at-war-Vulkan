@@ -56,6 +56,12 @@ bool default_value(std::string_view text, uint8_t code, std::string_view def);
 // True for the descriptor segment owners whose fields objects::type_field_defaults() covers. mod_check_honour_gaps.cpp.
 bool object_type_owner(std::string_view owner);
 
+#ifdef ALAMO_GAME_HAVE_LUA_VM
+// True for a script the game can load: under one of the script roots (lua::script_roots()). The EmmyLua stubs some mods
+// ship in Data\Scripts itself, which declare every binding as a function, are not. mod_check_call_shapes.cpp.
+bool under_script_root(std::string_view path);
+#endif
+
 // "MeshGloss.fx" / "Data\Art\Shaders\MESHGLOSS.FXO" -> "MESHGLOSS" (the form ShaderIssue::effect has; also a script's
 // upper-case base name). mod_check_shaders.cpp.
 std::string effect_base(std::string_view name);

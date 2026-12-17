@@ -144,6 +144,78 @@ void flatten(std::string_view s, const Comment& c, std::string& flat, std::vecto
     }
 }
 
+// EmmyLua annotations (and the `@param` / `@return` / `@since` of the base game's own doc comments): a comment that has
+// one is API documentation for an editor, never a note on engine behaviour.
+constexpr std::string_view kDocTags[] = {"param",   "return", "public",  "private",    "protected", "package", "class",
+                                         "field",   "type",   "alias",   "overload",   "generic",   "vararg",  "see",
+                                         "meta",    "module", "enum",    "deprecated", "nodiscard", "async",   "since"};
+
+bool api_doc(std::string_view lower) {
+    for (size_t at = lower.find('@'); at != std::string_view::npos; at = lower.find('@', at + 1)) {
+        if (at > 0 && lower[at - 1] != ' ') continue;
+        size_t end = at + 1;
+        while (end < lower.size() && word(lower[end])) ++end;
+        const std::string_view tag = lower.substr(at + 1, end - at - 1);
+        if (std::find(std::begin(kDocTags), std::end(kDocTags), tag) != std::end(kDocTags)) return true;
+    }
+    return false;
+}
+
+// A definition stub: Lua whose code only declares names for an editor's completion (an EmmyLua stub such as Thrawn's
+// Revenge's eaw-types-emmyluadoc.lua): empty functions `[local] function A.b(x, ...) end` and empty tables
+// `[local] A = {}`, at least one function, nothing else.
+bool definition_stub(std::string_view s) {
+    std::vector<std::string_view> tokens;  // names, "...", and single punctuation characters; comments dropped
+    for (size_t i = 0; i < s.size();) {
+        if (blank(s[i])) {
+            ++i;
+        } else if (s.substr(i, 4) == "--[[") {
+            i = long_bracket_end(s, i + 2) + 2;
+        } else if (s.substr(i, 2) == "--") {
+            i = std::min(s.find('\n', i), s.size());
+        } else if (word(s[i])) {
+            const size_t b = i;
+            while (i < s.size() && word(s[i])) ++i;
+            tokens.push_back(s.substr(b, i - b));
+        } else {
+            const size_t n = s.substr(i, 3) == "..." ? 3 : 1;
+            tokens.push_back(s.substr(i, n));
+            i += n;
+        }
+    }
+    size_t i = 0, functions = 0;
+    const auto take = [&](std::string_view t) {
+        if (i >= tokens.size() || tokens[i] != t) return false;
+        ++i;
+        return true;
+    };
+    const auto name = [&] {
+        if (i >= tokens.size() || !word(tokens[i][0])) return false;
+        ++i;
+        return true;
+    };
+    const auto dotted = [&] {  // A, A.b or A:b
+        if (!name()) return false;
+        while (take(".") || take(":"))
+            if (!name()) return false;
+        return true;
+    };
+    while (i < tokens.size()) {
+        take("local");
+        if (take("function")) {
+            if (!dotted() || !take("(")) return false;
+            while (!take(")"))
+                if (!name() && !take(",") && !take("...")) return false;
+            if (!take("end")) return false;
+            ++functions;
+        } else if (!dotted() || !take("=") || !take("{") || !take("}")) {
+            return false;
+        }
+        take(";");
+    }
+    return functions > 0;
+}
+
 // The first table phrase `lower` holds on word boundaries; its offset in `where`.
 const Phrase* find_phrase(std::string_view lower, size_t& where) {
     for (const Phrase& p : kPhrases)
@@ -187,7 +259,7 @@ void scan_file(const std::string& path, std::string_view text, bool lua, const s
         lower = ascii_lower(flat);
         size_t where = 0;
         const Phrase* p = find_phrase(lower, where);
-        if (!p) continue;
+        if (!p || (lua && api_doc(lower))) continue;
         line += static_cast<size_t>(std::count(text.begin() + static_cast<std::ptrdiff_t>(counted), text.begin() + static_cast<std::ptrdiff_t>(at[where]), '\n'));
         counted = at[where];
         QuirkComment q;
@@ -214,9 +286,13 @@ void check_quirk_comments(const GameData& d, ModCheckReport& r) {
             const bool lua = has_extension(path, ".lua");
             if (!lua && !has_extension(path, ".xml")) continue;
             if (!seen.insert(path).second) continue;
+#ifdef ALAMO_GAME_HAVE_LUA_VM
+            if (lua && !under_script_root(path)) continue;  // a script the game never loads: an editor's stub
+#endif
             const auto res = v.resolve(path);  // the copy the game reads; a base file that wins is not the mod's
             const vfs::Layer* winner = res ? v.layer_of(*res) : nullptr;
             if (!winner || !winner->from_mod() || !v.read(path, bytes)) continue;
+            if (lua && definition_stub(as_text(bytes))) continue;
             ++r.audit.files_scanned;
             std::set<std::string> inherited;
             const std::vector<vfs::Vfs::Resolution> copies = v.resolve_all(path);

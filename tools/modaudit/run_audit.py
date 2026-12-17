@@ -45,8 +45,9 @@ SCHEMA, VERSION = "alamo.mod_audit", 1
 MD_FINDINGS = 40  # per family in audit.md; audit.json holds all
 
 # Quirk comments: how directly the comment kind speaks about retail's behaviour (mod_check_quirks.cpp orders its phrase
-# table the same way).
+# table the same way). A comment in a script nothing loads weighs a tenth: below every comment in a loaded file.
 QUIRK_WEIGHT = {"engine": 5, "workaround": 4, "hardcoded": 4, "failure": 3, "constraint": 2}
+UNLOADED_SCALE = 0.1
 
 
 class Context:
@@ -81,13 +82,26 @@ def quirk_family(report: dict, ctx: Context) -> dict:
     if not audit.get("ran"):
         return {"family": "quirk_comments", "title": "Quirk comments", "measured": False,
                 "summary": "not measured: the report has no audit section for a mounted mod", "findings": []}
-    findings = [{"weight": QUIRK_WEIGHT.get(q["kind"], 1), "file": q["file"], "line": q["line"], "kind": q["kind"],
-                 "phrase": q["phrase"], "text": q["text"]} for q in audit.get("quirk_comments", [])]
+    unloaded = unloaded_scripts(report, ctx)
+    findings = []
+    for q in audit.get("quirk_comments", []):
+        loaded = run_coverage.norm(q["file"]) not in unloaded
+        findings.append({"weight": QUIRK_WEIGHT.get(q["kind"], 1) * (1 if loaded else UNLOADED_SCALE), "file": q["file"],
+                         "line": q["line"], "kind": q["kind"], "phrase": q["phrase"], "loaded": loaded,
+                         "text": q["text"] if loaded else "(script nothing loads) " + q["text"]})
     findings.sort(key=lambda f: -f["weight"])  # stable: the report's file and line order within a weight
+    idle = sum(1 for f in findings if not f["loaded"])
     return {"family": "quirk_comments", "title": "Quirk comments", "measured": True,
             "summary": f'{len(findings)} comments in {audit.get("files_scanned", 0)} mod files describe engine behaviour '
-                       "the mod relies on",
+                       "the mod relies on" + (f"; {idle} of them in a script nothing loads, ranked last" if idle else ""),
             "findings": findings}
+
+
+def unloaded_scripts(report: dict, ctx: Context) -> set[str]:
+    """The scripts (run_coverage.norm) no entry script loads (the load report's lua.unused_scripts: nothing names them)
+    and no run loaded (the run coverage documents)."""
+    unused = {run_coverage.norm(e["path"]) for e in (report.get("lua") or {}).get("unused_scripts", [])}
+    return unused - run_coverage.Reached(ctx.coverage.docs).lines.keys()
 
 
 # Call shapes: a count the port rejects weighs most when retail's count accepts it, then one the port runs where retail
@@ -323,6 +337,7 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
     assert audit["schema"] == SCHEMA and audit["name"] == "M_od" and audit["finding_count"] == 3
     assert [(x["file"], x["line"]) for x in family["findings"]] == [("B.LUA", 9), ("A.XML", 4), ("C.XML", 2)], family
     assert "| Quirk comments | 3 |" in markdown(audit) and "**engine** `B.LUA(9)`: engine bug here" in markdown(audit)
+    selftest_quirks(report, no_tables)
     unmeasured = build_audit({"audit": {"ran": False}}, "base", no_tables)["families"]
     assert not any(f["measured"] for f in unmeasured) and "not measured" in markdown(build_audit({}, "base", no_tables))
     assert "lists no tags" in audit["families"][2]["summary"] and not audit["families"][2]["measured"]
@@ -392,6 +407,17 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
         assert "functions run 1 / 2" in md and "unit types fielded 1 / 2" in md and "## Run coverage" in md, md
     print("run_audit selftest: OK")
     return 0
+
+
+def selftest_quirks(report: dict, ctx: Context) -> None:
+    """A comment in a script no entry script names and no run loaded ranks below every comment in a loaded one."""
+    unused = dict(report, lua={"unused_scripts": [{"path": "B.LUA"}]})
+    family = quirk_family(unused, ctx)
+    assert [(x["file"], x["loaded"]) for x in family["findings"]] == [("A.XML", True), ("C.XML", True), ("B.LUA", False)], family
+    assert "1 of them in a script nothing loads" in family["summary"], family["summary"]
+    ran = Context(reader_table=ctx.reader_table_path, consumers={}, coverage=run_coverage.Coverage(
+        [{"schema": run_coverage.COVERAGE_SCHEMA, "scripts": [{"path": "b.lua", "lines": [1]}]}]))
+    assert quirk_family(unused, ran)["findings"][0]["file"] == "B.LUA"  # a run loaded it
 
 
 def selftest_coverage() -> None:

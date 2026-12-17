@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Mod audit family "sweep" and its driver (docs/MODS.md "Directed sweep"): what a directed sweep of every unit type found.
+"""Mod audit family "sweep" and its driver (docs/MODS.md "Directed sweep"): what a directed sweep of every unit type,
+and of every scripted object type, found.
 
-  python -I tools/modaudit/sweep.py --kind space|land [--exe EXE] [--game DIR] [--map NAME] [--types A,B*] [--limit N]
-                                    [--workers N] --out FILE <mod args>
+  python -I tools/modaudit/sweep.py --kind space|land [--scripts] [--exe EXE] [--game DIR] [--map NAME] [--types A,B*]
+                                    [--limit N] [--workers N] --out FILE <mod args>
       runs alamo_headless --sweep with --sweep-out FILE and, when the process ends early (a crash while a group was
       fielded, or no progress for --stall seconds: it is killed), again with --sweep-resume: that type is recorded as
-      failed "crash" and the sweep goes on after it
+      failed "crash" and the sweep goes on after it. --scripts sweeps the scripted object types (--sweep-scripts)
   python -I tools/modaudit/sweep.py --selftest [--exe EXE --out DIR]
       the family on canned documents; with the exe, the synthetic sweep end to end through a crash and its resume
 
 The audit (run_audit.py) reads the alamo.sweep documents from --sweep FILE|DIR, or with --setup from the setup's newest
 corpus folder (*.sweep.json). Each type with a failed invariant is one finding; its weight is its heaviest invariant's.
+Each distinct object-script error of a scripted-object sweep is one finding, with the scripts and types that raised it.
 """
 from __future__ import annotations
 
@@ -35,6 +37,14 @@ INVARIANTS = (("crash", "process ended", 5), ("exception", "exception", 5), ("cr
               ("lua", "Lua errors", 3), ("ability", "ability not used", 3))
 WEIGHT = {k: w for k, _, w in INVARIANTS}
 ORDER = {k: i for i, (k, _, _) in enumerate(INVARIANTS)}
+# #1858: an object-script error as ObjectScriptHost::error_counts keys it, "<script>: <stage>: <text>". A script that does
+# not load or whose Base_Definitions fails runs without its behaviour (weight 4); a thread error or a SCRIPT ERROR message
+# (no stage) stops part of it (3); the release's Flush_G / Base_Definitions only matter for a pooled instance's next use (2).
+SCRIPT_STAGES = (("load", "load", 4), ("Base_Definitions", "Base_Definitions", 4), ("type # Base_Definitions", "Base_Definitions", 4),
+                 ("Base_Definitions (release)", "release", 2), ("Flush_G", "release", 2))
+SCRIPT_STAGE_RE = re.compile(r"(?P<script>[^:]+): (?:(?P<stage>" + "|".join(re.escape(k) for k, _, _ in SCRIPT_STAGES)
+                             + r")|thread error: thread # \([^)]*\)): (?P<text>.*)", re.S)
+SCRIPT_WEIGHT = dict({name: w for _, name, w in SCRIPT_STAGES}, thread=3, message=3)
 
 
 def invariant(failed: str) -> str:
@@ -82,6 +92,58 @@ class Sweeps:
         return cls(why=f"no *.sweep.json of the setup under {out_root} (sweep.py --out <corpus folder>/space.sweep.json)")
 
 
+def script_error(key: str) -> tuple[str, str, str]:
+    """An object-script error key -> (script, stage, text): stage is load, Base_Definitions, release, thread (a thread's
+    runtime error) or message (a SCRIPT ERROR line)."""
+    m = SCRIPT_STAGE_RE.fullmatch(key)
+    if m:
+        stage = next((name for k, name, _ in SCRIPT_STAGES if k == m["stage"]), "thread")
+        return m["script"], stage, m["text"]
+    script, _, text = key.partition(": ")
+    return script, "message", text
+
+
+def script_findings(docs: list[dict]) -> tuple[list[dict], dict, str]:
+    """#1858: the scripted-object entries of the documents -> (findings, figures, summary part). One finding per distinct
+    error text (any script, any stage, any sweep), naming the scripts and the types that raised it; one per type that
+    crashed the process or threw."""
+    groups: dict[str, dict] = {}
+    findings, types, broken, not_created = [], set(), 0, []
+    for doc in docs:
+        for t in doc.get("scripts") or []:
+            types.add(t["type"])
+            failed = t.get("failed") or []
+            if "crash" in failed or "exception" in failed:
+                k = "crash" if "crash" in failed else "exception"
+                broken += 1
+                findings.append({"weight": WEIGHT[k], "kind": k, "file": "", "line": 0, "name": t["type"], "sweep": doc.get("kind", ""),
+                                 "failed": failed, "text": f'{t["type"]} (script {t.get("script", "")}, {doc.get("kind")}): {k}'
+                                 + (f' ({t["error"]})' if t.get("error") else "")})
+            if not t.get("created", True):
+                not_created.append(t["type"])
+            for key in t.get("errors") or []:
+                script, stage, text = script_error(key)
+                g = groups.setdefault(text, {"scripts": set(), "types": set(), "stages": set(), "sweeps": set()})
+                g["scripts"].add(script)
+                g["types"].add(t["type"])
+                g["stages"].add(stage)
+                g["sweeps"].add(doc.get("kind", ""))
+    for text, g in groups.items():
+        where = re.match(r"(.+?\.lua):(\d+):", text, re.I)
+        scripts, names = sorted(g["scripts"], key=str.upper), sorted(g["types"], key=str.upper)
+        shown = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
+        findings.append({"weight": max(SCRIPT_WEIGHT[s] for s in g["stages"]), "kind": "script", "file": where[1] if where else "",
+                         "line": int(where[2]) if where else 0, "name": scripts[0], "sweep": ", ".join(sorted(g["sweeps"])),
+                         "scripts": scripts, "types": names, "stages": sorted(g["stages"]), "count": len(names),
+                         "text": f'{text} ({", ".join(sorted(g["stages"]))}; {len(names)} type(s), script(s) {", ".join(scripts)}): {shown}'})
+    hit = {n for g in groups.values() for n in g["types"]}
+    figures = {"scripted_types": len(types), "script_errors": len(groups), "types_with_errors": len(hit),
+               "not_created": len(not_created), "crashed": broken}
+    summary = (f"{len(types)} scripted types, {len(groups)} distinct script errors in {len(hit)} types"
+               + (f", {broken} crashed or threw" if broken else "") + (f", {len(not_created)} not created" if not_created else ""))
+    return findings, figures, summary
+
+
 def sweep_family(report: dict, sweeps: Sweeps) -> dict:
     family = {"family": "sweep", "title": "Directed sweep", "measured": bool(sweeps.docs), "findings": []}
     if not sweeps.docs:
@@ -91,7 +153,7 @@ def sweep_family(report: dict, sweeps: Sweeps) -> dict:
     counts = {k: 0 for k, _, _ in INVARIANTS}
     findings, swept, kinds = [], 0, []
     for doc in sweeps.docs:
-        kinds.append(doc.get("kind", "?"))
+        kinds.append(doc.get("kind", "?") + (" scripts" if doc.get("scripts") else ""))
         for t in doc.get("types", []):
             swept += 1
             failed = t.get("failed") or []
@@ -105,11 +167,18 @@ def sweep_family(report: dict, sweeps: Sweeps) -> dict:
                 + (f' Lua: {" | ".join(t["lua_texts"])}' if t.get("lua_texts") else "")
             findings.append({"weight": max(WEIGHT.get(k, 1) for k in names), "kind": names[0], "file": file, "line": line,
                              "name": t["type"], "sweep": doc.get("kind", ""), "failed": failed, "text": f'{t["type"]} ({doc.get("kind")}): {text}'})
-    findings.sort(key=lambda x: (-x["weight"], ORDER.get(x["kind"], len(ORDER)), x["name"]))
+    failed_types = len(findings)
+    scripted, script_figures, script_summary = script_findings(sweeps.docs)
+    findings += scripted
+    findings.sort(key=lambda x: (-x["weight"], ORDER.get(x["kind"], len(ORDER)), -x.get("count", 0), x["name"]))
     parts = [f"{n} {title}" for (k, title, _), n in ((i, counts[i[0]]) for i in INVARIANTS) if n]
     summary = (f"{len(sweeps.docs)} sweep(s) ({', '.join(kinds)}) from {sweeps.source or 'given documents'}: {swept} types, "
-               f"{len(findings)} with failed invariants" + (": " + ", ".join(parts) if parts else ""))
-    return dict(family, summary=summary, figures={"types": swept, "failed": len(findings), "invariants": counts}, findings=findings)
+               f"{failed_types} with failed invariants" + (": " + ", ".join(parts) if parts else "")
+               + (f"; {script_summary}" if script_figures["scripted_types"] else ""))
+    figures = {"types": swept, "failed": failed_types, "invariants": counts}
+    if script_figures["scripted_types"]:
+        figures["scripts"] = script_figures
+    return dict(family, summary=summary, figures=figures, findings=findings)
 
 
 # ------------------------------------------------------------------------------------------------------------ the driver
@@ -169,6 +238,30 @@ def selftest(exe: str | None, out: str | None) -> int:
     assert "4 types, 3 with failed invariants: 1 process ended, 1 weapon never fired, 1 no damage dealt, 1 stuck" in fam["summary"]
     none = sweep_family(report, Sweeps())
     assert not none["measured"] and not none["findings"] and "no sweep document" in none["summary"], none
+    # #1858: one finding per distinct script error, whatever script, stage or sweep raised it
+    lower = "Data\\Scripts\\Library\\Loader.lua:153: bad argument ## to `lower' (string expected, got nil)"
+    scripted = {"schema": SWEEP_SCHEMA, "kind": "space", "types": [], "scripts": [
+        {"type": "Hero_A", "script": "Survivor", "created": True, "errors": [f"Survivor: load: {lower}"], "failed": ["lua"]},
+        {"type": "Pirate", "script": "Pirate", "created": True, "errors": [f"Pirate: load: {lower}"], "failed": ["lua"]},
+        {"type": "Spawner", "script": "Spawner", "created": True, "failed": ["lua"], "errors": [
+            "Spawner: SCRIPT ERROR: LuaSpawnUnitCommandClass -- Invalid parameter for player.",
+            "Spawner: thread error: thread # (main): Data\\Scripts\\GameObject\\Spawner.lua:9: attempt to call nil"]},
+        {"type": "Quiet", "script": "Quiet", "created": True, "errors": [], "failed": []},
+        {"type": "Boom2", "script": "Boom2", "created": False, "errors": [], "failed": ["crash"], "error": "ended"}]}
+    land = {"schema": SWEEP_SCHEMA, "kind": "land", "types": [], "scripts": [
+        {"type": "Hero_B", "script": "Survivor", "created": True, "failed": ["lua"], "errors": [
+            f"Survivor: load: {lower}", "Survivor: Base_Definitions (release): Data\\Scripts\\GameObject\\Survivor.lua:4: x"]}]}
+    fam = sweep_family(report, Sweeps([scripted, land], "canned"))
+    got = [(x["kind"], x["weight"], x.get("count"), x["file"], x["line"]) for x in fam["findings"]]
+    assert got == [("crash", 5, None, "", 0), ("script", 4, 3, "Data\\Scripts\\Library\\Loader.lua", 153),
+                   ("script", 3, 1, "", 0), ("script", 3, 1, "Data\\Scripts\\GameObject\\Spawner.lua", 9),
+                   ("script", 2, 1, "Data\\Scripts\\GameObject\\Survivor.lua", 4)], got
+    loader = fam["findings"][1]
+    assert (loader["scripts"], loader["types"], loader["stages"], loader["sweep"]) == (
+        ["Pirate", "Survivor"], ["Hero_A", "Hero_B", "Pirate"], ["load"], "land, space"), loader
+    assert fam["figures"]["scripts"] == {"scripted_types": 6, "script_errors": 4, "types_with_errors": 4, "not_created": 1,
+                                         "crashed": 1}, fam["figures"]
+    assert "6 scripted types, 4 distinct script errors in 4 types, 1 crashed or threw, 1 not created" in fam["summary"], fam
     if exe:
         assert out, "--selftest with --exe needs --out"
         os.makedirs(out, exist_ok=True)
@@ -177,10 +270,22 @@ def selftest(exe: str | None, out: str | None) -> int:
             os.remove(path)
         rc = sweep(exe, "synthetic", path, ["--workers", "4"], exit_at="SWP_Corvette", log=lambda s: None)
         assert rc == 0 and os.path.isfile(path), rc
-        got = sweep_family({}, Sweeps.from_paths([out]))
+        got = sweep_family({}, Sweeps.from_paths([path]))
         assert [(x["name"], x["kind"]) for x in got["findings"]] == [
             ("SWP_Corvette", "crash"), ("SWP_Dud_Frigate", "fired"), ("SWP_Stalled_Frigate", "moved")], got
         assert got["figures"]["types"] == 5, got
+        # #1858: the scripted-object sweep of the synthetic markers. SWP_Scoring_Reader's top level reads a GlobalValue the
+        # scoring script set: while #1855 is open the loader runs it before the session's GlobalValues are attached and it
+        # fails to load (the planted finding; once #1855 is fixed it loads and this list loses its entry).
+        scripts = os.path.join(out, "synthetic.scripts.sweep.json")
+        rc = sweep(exe, "synthetic", scripts, ["--workers", "4", "--sweep-scripts"], log=lambda s: None)
+        assert rc == 0 and os.path.isfile(scripts), rc
+        got = sweep_family({}, Sweeps.from_paths([scripts]))
+        assert [(x["name"], x["stages"], x["types"]) for x in got["findings"]] == [
+            ("SWP_Base_Error", ["Base_Definitions", "release"], ["SWP_Base_Error_A", "SWP_Base_Error_B"]),
+            ("SWP_Scoring_Reader", ["load"], ["SWP_Scoring_Reader"]),
+            ("SWP_Resume_Error", ["thread"], ["SWP_Resume_Error"])], got["findings"]
+        assert got["figures"]["scripts"]["scripted_types"] == 5 and "got nil" in got["findings"][1]["text"], got
     print("sweep selftest: OK")
     return 0
 
@@ -188,6 +293,7 @@ def selftest(exe: str | None, out: str | None) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--kind", choices=("space", "land", "synthetic"))
+    ap.add_argument("--scripts", action="store_true", help="sweep the scripted object types (--sweep-scripts)")
     ap.add_argument("--exe", default=os.path.join(ROOT, "build", "bin", "alamo_headless.exe"))
     ap.add_argument("--game", default=os.environ.get("ALAMO_FOC_DATA", ""))
     ap.add_argument("--map")
@@ -206,7 +312,7 @@ def main() -> int:
         ap.error("--kind and --out are needed")
     extra = ["--workers", str(a.workers)] + (["--game", a.game] if a.game else []) + (["--map", a.map] if a.map else []) \
         + (["--factions", a.factions] if a.factions else []) + (["--sweep-types", a.types] if a.types else []) \
-        + (["--sweep-limit", str(a.limit)] if a.limit else []) + list(a.mod_args)
+        + (["--sweep-limit", str(a.limit)] if a.limit else []) + (["--sweep-scripts"] if a.scripts else []) + list(a.mod_args)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     return sweep(a.exe, a.kind, a.out, extra, stall=a.stall)
 

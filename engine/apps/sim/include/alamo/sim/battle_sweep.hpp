@@ -61,6 +61,11 @@ struct SweepResult {
 bool sweep_prepare_battle(SimHost& host, CampaignBattles& battles, uint8_t player = 0, uint8_t enemy = 1,
                           uint32_t warmup_frames = 300);
 
+// Removes every live unit of `player` and `enemy` (the map's own, or what a group spawned or left behind: squadrons,
+// deployed troopers, destruction survivors) and ticks once when there was any, so the next group meets an empty field.
+// False without a battle.
+bool sweep_clear_sides(SimHost& host, CampaignBattles& battles, uint8_t player = 0, uint8_t enemy = 1);
+
 // One step. `type` is an objects TypeIndex; `company`: spawn it as a company / squadron (its members). The target group
 // is `target` (same rules) of player `enemy`. Ticks `host`. Fills `failed`; never throws (an exception is `error`).
 // Afterwards every live unit of both sides is removed, including what the group spawned or left behind.

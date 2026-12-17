@@ -6,6 +6,10 @@
 //          _MP_SPACE_KUAT / _MP_LAND_UTAPAU); the first two playable factions, or --factions A,B.
 //   synthetic: space data written to a temporary folder, with planted types: a weapon that never fires, a ship too slow
 //          to move, and a dummy as slow whose class skips the movement checks.
+// --sweep-scripts (#1858): instead of the unit groups, one object of each type with a Lua_Script that fits the battle
+// kind (battle_script_sweep.hpp; space and land share the types that are neither), spawned for 30 frames so its script
+// loads, runs Base_Definitions and is resumed once through the session's object-script host, the scoring script having
+// run first; each type's object-script errors are recorded. synthetic has five scripted markers with planted errors.
 // Options: --workers N, --seed S, --sweep-types NAME,PREFIX*,... (case-insensitive), --sweep-limit N, --sweep-group N,
 // --sweep-batch N (a fresh battle every N groups, default 25: a battle that has fielded thousands of units slows down),
 // --sweep-out FILE (the alamo.sweep document), --sweep-resume, --sweep-exit-at NAME, --quiet.
