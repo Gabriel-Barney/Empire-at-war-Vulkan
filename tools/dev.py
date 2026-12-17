@@ -530,7 +530,9 @@ def stage_command_center(bdir: str, root: str = ROOT) -> str:
     dest = os.path.join(bdir, "bin", "command-center.exe")
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     try:
-        # A running Command Center holds its executable open on Windows.
+        # A running Command Center holds its executable open on Windows. filecmp caches results by size and
+        # mtime, which can miss a same-size rebuild written within one timestamp tick.
+        filecmp.clear_cache()
         if os.path.isfile(dest) and filecmp.cmp(src, dest, shallow=False):
             return dest
         shutil.copy2(src, dest)
@@ -1290,8 +1292,11 @@ class _Tests(unittest.TestCase):
             os.utime(dest, (1000000000, 1000000000))
             self.assertEqual(stage_command_center(bdir, root=d), dest)
             self.assertEqual(os.stat(dest).st_mtime, 1000000000)
+            src_times = os.stat(src).st_atime_ns, os.stat(src).st_mtime_ns
             with open(src, "wb") as f:
                 f.write(b"cc-change")
+            # A same-size rebuild inside one timestamp tick: the copy must still see the new bytes.
+            os.utime(src, ns=src_times)
             stage_command_center(bdir, root=d)
             with open(dest, "rb") as f:
                 self.assertEqual(f.read(), b"cc-change")
