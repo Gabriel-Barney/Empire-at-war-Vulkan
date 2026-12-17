@@ -1058,6 +1058,19 @@ changes" asks for needs the Q2 reference runs, which are not on this machine.
 Revisit when #95 closes: then switch one service per change, each with its own 12-seed distribution A/B against the
 synced path and retail, as docs/SIMULATION.md "Flag-gated tier-2 changes" describes.
 
+## Space attack turns
+
+Gabriel, 2026-12-17 (#1836).
+
+Prevent repeated circling and unnecessary reversals even when they occur in retail Thrawn's Revenge.
+Live space steering may slow a ship to reach a tight final waypoint. When both broadsides have equal
+firepower and beat the bow, use the one that needs less turning. Keep retail's choice on an exact tie
+in turning distance.
+
+A slow-turning ship could keep missing its waypoint while firing. Comparing one broadside with the bow
+could also send it the long way around. This is a deliberate tier-1 change to order response. Weapon
+power, range and target selection keep their rules, though the approach can change when shots land.
+
 ## Space re-plan bursts spread over 8 ticks
 
 Gabriel, 2026-12-10 (PR #1497, taking the recommended option): an exception to "Performance goal"'s harness-before-switch

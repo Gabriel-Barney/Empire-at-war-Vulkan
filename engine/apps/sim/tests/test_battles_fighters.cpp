@@ -811,6 +811,12 @@ void test_space_attack_closes_1407() {
     CHECK(ordered && goal_ok && arrived);
 }
 
+objects::ObjectId live_ship(const objects::ObjectStore& st, int owner, uint32_t type) {
+    for (auto h : st.owned_by(owner))
+        if (st.alive(h) && st.type(h) == type) return st.id(h);
+    return objects::kNoObjectId;
+}
+
 // #1612, #1658: the attack order and the weapons must agree after a range change.
 // Compare a single ship and a mixed group against the same hull after the arrivals.
 enum class AttackBand { Normal, Narrow, WideHull, WideHold, BareHull };
@@ -836,13 +842,8 @@ CrcLog run_space_attack_ranges(uint32_t workers, bool group, bool moving, Attack
         TacticalMode* tm = fb.host->tactical();
         if (!b || !tm || b->frame() < 200) continue;
         const auto& st = tm->primary();
-        auto find = [&](int owner, uint32_t type) {
-            for (auto h : st.owned_by(owner))
-                if (st.alive(h) && st.type(h) == type) return st.id(h);
-            return objects::kNoObjectId;
-        };
-        const auto ship = find(0, carrier), escort = find(0, frigate), enemy = find(1, frigate);
-        const auto corvette = find(0, type_of(*fb.d, "S10_Corvette"));
+        const auto ship = live_ship(st, 0, carrier), escort = live_ship(st, 0, frigate), enemy = live_ship(st, 1, frigate);
+        const auto corvette = live_ship(st, 0, type_of(*fb.d, "S10_Corvette"));
         if (ship == objects::kNoObjectId || enemy == objects::kNoObjectId) break;
         if (group && (escort == objects::kNoObjectId || corvette == objects::kNoObjectId)) break;
         auto& combat = const_cast<tc::CombatSystem&>(b->combat());
@@ -988,6 +989,78 @@ void test_space_attack_ranges() {
             const auto parallel = run_space_attack_ranges(2, group, moving);
             CHECK(!serial.records.empty() && !first_divergence(serial, parallel).diverged);
         }
+    }
+}
+
+// #1836: a slow-turning carrier starts broadside to an enemy just outside weapon range.
+// The attack waypoint used to stay inside its turning circle indefinitely, even while it fired.
+CrcLog run_hardpoint_approach(uint32_t workers, bool moving) {
+    namespace tc = tactical::combat;
+    FighterBattle fb;
+    const auto slow_carrier = [](std::string xml) {
+        xml.insert(xml.find("<HardPoints>HP_S10_Laser_A, HP_S10_Bay"),
+                   "<Max_Speed>3.15</Max_Speed><Max_Rate_Of_Turn>0.4</Max_Rate_Of_Turn>"
+                   "<OverrideAcceleration>0.15</OverrideAcceleration><OverrideDeceleration>0.3</OverrideDeceleration>");
+        return xml;
+    };
+    if (!start_fighter_battle(fb, false, true, workers, 0, {.space_steering = true, .parallel_combat = true},
+                              {.types = slow_carrier})) return {};
+    for (int i = 0; i < 600; ++i) {
+        fb.host->tick_once();
+        TacticalBattle* b = fb.battles->battle();
+        TacticalMode* tm = fb.host->tactical();
+        if (!b || !tm || b->frame() < 200) continue;
+        const auto& st = tm->primary();
+        const auto ship = live_ship(st, 0, type_of(*fb.d, "S10_Carrier")), enemy = live_ship(st, 1, type_of(*fb.d, "S10_Frigate"));
+        if (ship == objects::kNoObjectId || enemy == objects::kNoObjectId) break;
+        const Vec3 ep = st.position(st.find(enemy));
+        CHECK(b->teleport(*tm, ship, {ep.x - 1450.0f, ep.y, ep.z}, {0, 1, 0}));
+        auto& combat = const_cast<tc::CombatSystem&>(b->combat());
+        combat.make_invulnerable(ship, 10000, b->frame());
+        combat.make_invulnerable(enemy, 10000, b->frame());
+        auto& rng = fb.host->random().synced();
+        if (moving) {
+            const objects::ObjectId ids[] = {ship};
+            CHECK(b->order_move(*tm, 0, ids, ep.x, ep.y, rng) == commands::RejectReason::None);
+            for (int j = 0; j < 25; ++j) fb.host->tick_once();
+        }
+        CHECK((b->movement().view(ship).speed > 0.0f) == moving);
+        CHECK(combat.can_hit(ship, enemy) == tc::CanHit::OutOfMaxRange);
+        auto attack = commands::ev::attack(static_cast<uint32_t>(enemy), {static_cast<uint32_t>(ship)});
+        attack.set("ref2", 1u + static_cast<uint32_t>(tc::HardpointKind::WeaponLaser));
+        CHECK(b->apply_order(*tm, 0, attack, {}, rng, nullptr) == commands::RejectReason::None);
+        CHECK(combat.ordered_hardpoint(ship) == 0 && b->movement().view(ship).has_goal);
+
+        float yaw = b->movement().view(ship).yaw, turn = 0.0f;
+        bool fired_at_rest = false;
+        for (int tick = 0; tick < 1000; ++tick) {
+            if (tick == 800) {
+                CHECK(fired_at_rest && combat.ordered_hardpoint(ship) == 0);
+                combat.set_hardpoint_health(enemy, 0, 0.0f);
+                fired_at_rest = false;
+            }
+            fb.host->tick_once();
+            if (fb.battles->battle() != b) return {};
+            const auto v = b->movement().view(ship);
+            turn += std::fabs(std::remainder(v.yaw - yaw, 360.0f));
+            yaw = v.yaw;
+            if (v.has_goal || v.speed > 0.0f || b->movement().turning_in_place(ship)) continue;
+            for (const auto& shot : combat.shot_events())
+                if (shot.shooter == ship && shot.target == enemy) fired_at_rest = true;
+        }
+        CHECK(turn < 360.0f && fired_at_rest);
+        CHECK(!b->movement().view(ship).has_goal && combat.can_hit(ship, enemy) == tc::CanHit::Yes);
+        CHECK(combat.ordered_hardpoint(ship) == 1);
+        return fb.host->crc_log();
+    }
+    return {};
+}
+
+void test_hardpoint_approach() {
+    for (bool moving : {false, true}) {
+        const auto serial = run_hardpoint_approach(0, moving);
+        const auto parallel = run_hardpoint_approach(2, moving);
+        CHECK(!serial.records.empty() && !parallel.records.empty() && !first_divergence(serial, parallel).diverged);
     }
 }
 
@@ -2159,6 +2232,7 @@ int main(int argc, char** argv) {
     test_escort_attack_in_range();
     test_space_attack_closes_1407();
     test_space_attack_ranges();
+    test_hardpoint_approach();
     test_space_attack_hull_clear_1480();
     test_ai_fighter_blocks();  // s78f t10
     test_fighter_station_dies();

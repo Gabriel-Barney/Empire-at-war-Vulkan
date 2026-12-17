@@ -2691,6 +2691,28 @@ static void test_space_steering_corner() {
     CHECK(sys.view(2).pos == frigate && sys.view(3).pos == capital);
 }
 
+// #1836: a modded ship can need less than 0.001 units/tick to turn onto a close final waypoint.
+static void test_space_slow_approach() {
+    MovementConfig cfg;
+    cfg.mode = MoveMode::Space;
+    cfg.space_steering = true;
+    MovementSystem sys(cfg);
+    sys.space().set_box({-5000.0f, -5000.0f}, {5000.0f, 5000.0f});
+    UnitDesc ship;
+    ship.id = 1;
+    ship.max_speed = 4.0f;
+    ship.turn_rate = 0.005f;
+    ship.space_layer = kLayerFrigate;
+    CHECK(sys.add_unit(ship));
+    SimRng rng(3);
+    MoveOrder move;
+    move.units = {1};
+    move.destination = {0, 16};
+    sys.move(move, rng, 0);
+    sys.tick(0, rng, serial_for);
+    CHECK(sys.view(1).yaw > 0.0f);
+}
+
 static void test_space_arrival() {
     for (bool steering : {false, true}) {
         const auto arrive = [steering](float facing, float rate, float expected) {
@@ -4622,6 +4644,7 @@ int main() {
     test_space_index();
     test_space_bank();
     test_space_steering_corner();
+    test_space_slow_approach();
     test_space_arrival();
     test_space_group();
     test_oi_land();  // OI tactical

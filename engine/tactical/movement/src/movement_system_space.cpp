@@ -377,13 +377,21 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                         pose[i] = SpacePose{u.m.pos + dir_from_deg(u.m.yaw) * ns, u.m.yaw, ns, false};
                         continue;
                     }
+                    const V2 forward = dir_from_deg(u.m.yaw);
                     float des_spd = max_spd;
                     if (final_leg) {
                         const float v_brake = std::sqrt(2.0f * decel * dist);
                         des_spd = std::min(max_spd, std::max(v_brake, max_spd * 0.25f));
+                        // [port: Gabriel] docs/DECISIONS.md "Space attack turns" (#1836).
+                        // Even the alignment speed floor can keep a slow-turning ship orbiting.
+                        // Before avoidance, cap speed at turn rate times the radius of the circle
+                        // tangent to our heading through the goal (distance squared / twice the lateral offset).
+                        const float lateral = std::fabs(cross(forward, to_tgt));
+                        if (u.lp.turn_rate > 0.0f && lateral > 0.0f)
+                            des_spd = std::min(des_spd, u.lp.turn_rate * kDegToRad * dist * dist / (2.0f * lateral));
                     }
                     const V2 v_pref = dist > 1.0e-4f ? to_tgt * (des_spd / dist) : V2{};
-                    const V2 self_vel = dir_from_deg(u.m.yaw) * u.m.speed;
+                    const V2 self_vel = forward * u.m.speed;
                     constexpr float kTauShip = 45.0f;
                     constexpr float kTauObs = 30.0f;
                     std::array<OrcaLine, 24> lines{};
@@ -472,7 +480,8 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                     float new_yaw = u.m.yaw;
                     float new_spd = 0.0f;
                     const float orca_spd = length(v_orca);
-                    if (orca_spd > 1.0e-3f) {
+                    // A tight turn can deliberately request less than the avoidance noise threshold.
+                    if (orca_spd > 1.0e-3f || (orca_spd > 0.0f && v_orca == v_pref)) {
                         const float des_yaw = heading_deg(v_orca);
                         // #1481: TurnInPlaceSlowdown* applies only to turn-in-place, not normal flight steering.
                         const float max_turn = u.lp.turn_rate > 0.0f ? u.lp.turn_rate : 360.0f;
