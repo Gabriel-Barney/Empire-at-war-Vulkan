@@ -98,8 +98,8 @@ def quirk_family(report: dict, ctx: Context) -> dict:
 
 
 def unloaded_scripts(report: dict, ctx: Context) -> set[str]:
-    """The scripts (run_coverage.norm) no entry script loads (the load report's lua.unused_scripts: nothing names them)
-    and no run loaded (the run coverage documents)."""
+    """The scripts (run_coverage.norm) nothing loads: the load report's lua.unused_scripts (the main chunk fails on a
+    require no layer has, and no data names the script) that no run loaded (the run coverage documents)."""
     unused = {run_coverage.norm(e["path"]) for e in (report.get("lua") or {}).get("unused_scripts", [])}
     return unused - run_coverage.Reached(ctx.coverage.docs).lines.keys()
 

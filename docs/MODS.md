@@ -713,10 +713,12 @@ that replaces a base file keeps the original's comments). `line` is the line of 
 is skipped: a Lua comment with an EmmyLua annotation (`@param`, `@return`, `@public`, `@class`, `@field`, `@type`, ...,
 and the `@since` of the base game's own doc comments) is a description of a function for an editor, doc text around the
 annotations included. So are definition stubs: a Lua file outside every script root (the game never loads it, like the
-`eaw-*-emmyluadoc.lua` files some mods ship in `Data\Scripts`), and one whose code only declares empty functions
-(`function A.b(x) end`) and empty tables (`A = {}`). `run_audit.py` ranks a comment in a script nothing loads (the load
-report's `lua.unused_scripts`, which no data names or script requires, and no run coverage document lists) below every
-comment in a loaded file (`loaded: false`, a tenth of its kind's weight).
+`eaw-*-emmyluadoc.lua` files some mods ship in `Data\Scripts`), and one the mod adds whose code only declares empty
+functions (`function A.b(x) end`), empty tables (`A = {}`) and at most a final `return A` (a base script the mod empties
+this way is still the game's, and its notes are scanned). `run_audit.py` ranks a comment in a script nothing loads below
+every comment in a loaded file (`loaded: false`, a tenth of its kind's weight): a script of the load report's
+`lua.unused_scripts` (its main chunk fails on a `require` no layer has, and no data names it) that no run coverage
+document lists. An orphan script whose main chunk runs cleanly is not told apart yet.
 
 **Value census.** The census compares the values of the object types the mod's own files define (the copy the game
 reads comes from a mod, loose or in a MEG it mounts) with every value the base game's object types set for the same
