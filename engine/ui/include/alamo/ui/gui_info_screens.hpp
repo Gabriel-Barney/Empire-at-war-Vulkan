@@ -68,6 +68,8 @@ struct NeutralizeHeroRow {
     std::u32string name;
     int32_t price = 0;
     bool enabled = true;  // can be picked (eligible, affordable)
+    std::string icon;
+    bool prompt_body = false;  // second entry of a scripted title/body pair
 };
 // #71 t01: one IDD_SLICE_DIALOG row. [port] the row reads "name  price  n%" (retail's row text is not recovered).
 struct SliceDialogRow {
@@ -269,8 +271,9 @@ private:
     // #71 t08 / t01: a sorted list dialog with a pick and a Cancel button (IDD_NEUTRALIZE_HERO_DIALOG, IDD_SLICE_DIALOG).
     struct PickRow {
         int32_t id = -1;  // what the pick reports (ScreenAction::button)
-        std::u32string name, text;
+        std::u32string name, details;
         bool enabled = true;
+        std::string icon;
     };
     struct PickList {
         const char* dialog;
@@ -280,9 +283,10 @@ private:
         ScreenAction::Kind pick_kind, cancel_kind;
         std::vector<PickRow> rows;  // the open dialog's rows, in list order
     };
-    bool show_pick(PickList& p, std::vector<PickRow> rows);
+    bool show_pick(PickList& p, std::vector<PickRow> rows, bool prompt = false);
     void set_pick(PickList& p, std::span<const PickRow> rows);
     void fill_pick(const PickList& p, GuiDialog& d) const;
+    bool requires_answer(const PickList& p, const GuiDialog& d) const;
     const PickRow* pick_selected(const PickList& p, const GuiDialog& d) const;
     PickList* pick_list(std::string_view dialog);
     static std::vector<PickRow> pick_rows(std::span<const NeutralizeHeroRow> rows);

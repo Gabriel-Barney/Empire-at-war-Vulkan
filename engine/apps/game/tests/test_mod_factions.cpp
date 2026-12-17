@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -31,6 +32,7 @@
 #include "alamo/game/game_audio_host.hpp"
 #endif
 #include "alamo/game/game_session.hpp"
+#include "alamo/sim/story_session.hpp"
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/tactical/movement/collision.hpp"
 #include "alamo/tactical/movement/space_avoid.hpp"
@@ -705,11 +707,99 @@ void test_shipped_data() {
 #endif
 }
 
+// #1624 / #1626 / #1627: the menu starts a one-planet loader. Its Lua script chooses
+// the real campaign and passes the difficulty on to it through LOAD_CAMPAIGN.
+void test_fotr_start(const game::GameData& data, const char* loader, size_t pick, int32_t difficulty,
+                     const char* expected, const char* faction, const char* opponent, size_t planets) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::SessionSpec spec;
+    spec.campaign = loader;
+    spec.difficulty = difficulty;
+    {
+        game::GameSession start(data, js, spec);
+        CHECK(start.start());
+        if (!start.started()) return;
+        for (int i = 0; i < 180 && !start.special_dialog(); ++i) start.tick();
+        CHECK(start.neutralize_rows().size() == 6);
+        CHECK(start.pause_for_story());
+        CHECK(start.special_dialog() && start.special_dialog()->resume_on_pick);
+        start.tick();
+        CHECK(start.paused() && start.neutralize_hero(pick));
+        CHECK(!start.pause_requested());
+        auto* story = start.host().story();
+        CHECK(story);
+        if (!story) return;
+        std::optional<sim::StoryLoadCampaign> load;
+        for (int i = 0; i < 120 && !load; ++i) {
+            start.tick();
+            load = story->take_load_campaign();
+        }
+        CHECK(load && load->difficulty == difficulty);
+        if (!load) return;
+        const auto* target = game::load_campaign_target(data, load->name, load->side);
+        CHECK(target && ascii_iequals(target->name, expected) && ascii_iequals(target->starting_active_player, faction));
+        if (!target) return;
+        spec.campaign = target->name;
+        spec.difficulty = load->difficulty;
+    }
+    game::GameSession session(data, js, spec);
+    CHECK(session.start());
+    const auto* g = session.galaxy();
+    CHECK(g && session.story_running());
+    if (!g) return;
+    const int32_t human = session.local_player(), ai = g->player_of_faction(opponent);
+    CHECK(human == g->player_of_faction(faction) && g->credits(human) == 10000.0f);
+    CHECK(g->planets().size() == planets);
+    for (int i = 0; i < 600; ++i) session.tick();
+    const auto* row = g->ai_difficulty(ai);
+    std::printf("FotR %s: %zu planets, credits %.0f, %zu fleets, %llu unlocks, opponent %s\n", expected, g->planets().size(),
+                static_cast<double>(g->credits(human)), g->fleets().size(), static_cast<unsigned long long>(session.special_stats().types_unlocked),
+                row ? row->name.c_str() : "(none)");
+    CHECK(row && ascii_iequals(row->name, game::difficulty_name(difficulty)));
+    CHECK(session.ticks() == 600 && session.special_stats().types_unlocked > 0);
+    CHECK(std::any_of(g->fleets().begin(), g->fleets().end(), [human](const auto& f) { return f.alive && f.owner == human; }));
+    // Queue an affordable build through the normal recorded order path.
+    for (PlanetIndex p = 0; p < g->planets().size(); ++p) {
+        if (g->planets()[p].owner != human) continue;
+        for (const uint32_t type : g->buildable(p, human)) {
+            if (g->queue_kind(type) < 0 || g->can_enqueue(human, p, type) != commands::RejectReason::None) continue;
+            const auto q = static_cast<uint32_t>(g->queue_kind(type));
+            const size_t before = g->queue_of(p, q).size();
+            const auto planet = static_cast<uint32_t>(g->store().id(g->planets()[p].object));
+            CHECK(session.submit(commands::ev::production(static_cast<uint16_t>(type), planet)).ok());
+            CHECK(session.tick() && g->queue_of(p, q).size() == before + 1);
+            return;
+        }
+    }
+    CHECK(false);  // no production available
+}
+
+void test_fotr() {
+    const char* foc = std::getenv("ALAMO_FOC_DATA");
+    if (!foc) return;
+    const char* mod = std::getenv("ALAMO_FOTR_DATA");
+    const fs::path path = mod ? fs::path(mod) : fs::path(foc).parent_path().parent_path().parent_path() / "workshop/content/32470/1976399102";
+    if (!fs::is_directory(path / "Data/XML")) {
+        std::printf("FotR: skipped (mod not found)\n");
+        return;
+    }
+    game::GameData data;
+    std::string err;
+    if (!game::load_game_data(foc, {"MODPATH=" + path.string()}, data, &err)) {
+        std::printf("FotR load: %s\n", err.c_str());
+        ++g_fail;
+        return;
+    }
+    test_fotr_start(data, "Known_Galaxy_Small_Republic", 5, 2, "Known_Galaxy_Small_Era_5_Empire", "Empire", "Rebel", 92);
+    test_fotr_start(data, "CloneWars_Small_CIS", 2, 0, "Clone_Wars_Small_Era_2_Rebel", "Rebel", "Empire", 81);
+}
+
 }  // namespace
 
 int main() {
     test_synthetic();
     test_shipped_data();
+    test_fotr();
     test_buy_list_synthetic();  // q6
     test_shipped_lists_and_flybys();    // q6
     std::printf(g_fail ? "alamo_game_mod_faction_tests: %d FAILED\n" : "alamo_game_mod_faction_tests: OK\n", g_fail);

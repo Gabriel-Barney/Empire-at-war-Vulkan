@@ -103,14 +103,14 @@ void InfoScreens::set_buy_units(const BuyUnitsState& s) {
 // ---- #71 t08 / t01: the pick lists (Neutralize_Hero, slice) ---------------------------------------------------------
 std::vector<InfoScreens::PickRow> InfoScreens::pick_rows(std::span<const NeutralizeHeroRow> rows) {
     std::vector<PickRow> out;
-    for (const NeutralizeHeroRow& r : rows) out.push_back({r.candidate, r.name, r.name + U"  " + num32(r.price), r.enabled});  // [port] row text
+    for (const NeutralizeHeroRow& r : rows) out.push_back({r.candidate, r.name, num32(r.price), r.enabled, r.icon});
     return out;
 }
 std::vector<InfoScreens::PickRow> InfoScreens::pick_rows(std::span<const SliceDialogRow> rows) {
     std::vector<PickRow> out;
     for (const SliceDialogRow& r : rows)  // [port] row text
         out.push_back({static_cast<int32_t>(r.type), r.name,
-                       r.name + U"  " + num32(r.price) + U"  " + num32(static_cast<int64_t>(std::lround(r.chance * 100.0f))) + U"%",
+                       num32(r.price) + U"  " + num32(static_cast<int64_t>(std::lround(r.chance * 100.0f))) + U"%",
                        r.enabled});
     return out;
 }
@@ -126,23 +126,39 @@ const InfoScreens::PickRow* InfoScreens::pick_selected(const PickList& p, const 
     return l && l->selected >= 0 && static_cast<size_t>(l->selected) < p.rows.size() ? &p.rows[static_cast<size_t>(l->selected)] : nullptr;
 }
 
+bool InfoScreens::requires_answer(const PickList& p, const GuiDialog& d) const {
+    const GuiControl* list = d.get(p.list);
+    return list && list->choice_grid && std::any_of(p.rows.begin(), p.rows.end(), [](const PickRow& r) { return r.enabled; });
+}
+
 void InfoScreens::fill_pick(const PickList& p, GuiDialog& d) const {
     const GuiControl* l = d.get(p.list);
     std::vector<std::u32string> items;
-    for (const PickRow& r : p.rows) items.push_back(r.text);
-    // [port] the first row is selected when the dialog opens (retail's initial selection is not recovered).
-    const int32_t sel = l && l->selected >= 0 && static_cast<size_t>(l->selected) < items.size() ? l->selected : (items.empty() ? -1 : 0);
+    const bool grid = l && l->choice_grid;
+    for (const PickRow& r : p.rows) items.push_back(r.name + (grid ? U"\n$ " : U"  ") + r.details);
+    // A prompt starts without a selection. Only the explicit pick commits it.
+    const bool selected = l && l->selected >= 0 && static_cast<size_t>(l->selected) < items.size();
+    const int32_t sel = selected ? l->selected : (items.empty() || grid ? -1 : 0);
     d.set_items(p.list, std::move(items), sel);
     const PickRow* r = pick_selected(p, d);
     d.enable(p.pick, r && r->enabled);
+    if (grid) d.show(p.cancel, !requires_answer(p, d));
 }
 
-bool InfoScreens::show_pick(PickList& p, std::vector<PickRow> rows) {
+bool InfoScreens::show_pick(PickList& p, std::vector<PickRow> rows, bool prompt) {
     if (!gui_ || gui_->find(p.dialog)) return false;
     GuiDialog* d = gui_->open(p.dialog);
     if (!d) return false;
-    // The RC's listbox has LBS_SORT: the rows in name order (stable, so equal names keep the host's order).
-    std::stable_sort(rows.begin(), rows.end(), [](const PickRow& a, const PickRow& b) { return row_text_less(a.name, b.name); });
+    GuiControl* list = d->get(p.list);
+    if (prompt && list && !d->get(p.pick)) {
+        d->set_text("IDC_STATIC", rows[1].name);
+        list->text = rows[0].name;
+        list->choice_grid = true;
+        rows.erase(rows.begin(), rows.begin() + 2);
+        for (const PickRow& r : rows) list->item_icons.push_back(r.icon);
+    } else {
+        std::stable_sort(rows.begin(), rows.end(), [](const PickRow& a, const PickRow& b) { return row_text_less(a.name, b.name); });
+    }
     p.rows = std::move(rows);
     d->set_items(p.list, {}, -1);
     fill_pick(p, *d);
@@ -155,13 +171,15 @@ void InfoScreens::set_pick(PickList& p, std::span<const PickRow> rows) {
     for (PickRow& r : p.rows)
         for (const PickRow& n : rows)
             if (n.id == r.id) {
-                r.text = n.text;
+                r.details = n.details;
                 r.enabled = n.enabled;
             }
     fill_pick(p, *d);
 }
 
-bool InfoScreens::show_neutralize(std::span<const NeutralizeHeroRow> rows) { return show_pick(neutralize_, pick_rows(rows)); }
+bool InfoScreens::show_neutralize(std::span<const NeutralizeHeroRow> rows) {
+    return show_pick(neutralize_, pick_rows(rows), rows.size() > 2 && rows[1].prompt_body);
+}
 void InfoScreens::set_neutralize(std::span<const NeutralizeHeroRow> rows) { set_pick(neutralize_, pick_rows(rows)); }
 void InfoScreens::close_neutralize() {
     if (gui_) gui_->close(dlg::kNeutralizeHero);
@@ -550,7 +568,7 @@ void InfoScreens::on_click(const GuiEvent& e, std::vector<ScreenAction>& out) {
             a.button = r->id;
             gui_->close(n);
             out.push_back(std::move(a));
-        } else if (is(p->cancel)) {
+        } else if (is(p->cancel) && !requires_answer(*p, *d)) {
             gui_->close(n);
             out.push_back(act(p->cancel_kind));
         }
@@ -620,7 +638,9 @@ void InfoScreens::on_change(const GuiEvent& e, std::vector<ScreenAction>& out) {
     GuiDialog* d = gui_->find(n);
     if (!d) return;
     if (const PickList* p = pick_list(n); p && is(p->list)) {
-        if (e.kind == GuiEvent::Kind::DoubleClicked && e.value >= 0 && static_cast<size_t>(e.value) < p->rows.size() &&
+        const GuiControl* list = d->get(p->list);
+        const bool direct = e.kind == GuiEvent::Kind::RowClicked && list && list->choice_grid;
+        if ((direct || e.kind == GuiEvent::Kind::DoubleClicked) && e.value >= 0 && static_cast<size_t>(e.value) < p->rows.size() &&
             p->rows[static_cast<size_t>(e.value)].enabled) {
             ScreenAction a = act(p->pick_kind);
             a.button = p->rows[static_cast<size_t>(e.value)].id;
@@ -706,6 +726,9 @@ void InfoScreens::update(std::span<const GuiEvent> events, std::vector<ScreenAct
     for (const GuiEvent& e : events) {
         switch (e.kind) {
             case GuiEvent::Kind::Clicked: on_click(e, out); break;
+            case GuiEvent::Kind::RowClicked:
+                if (pick_list(e.dialog)) on_change(e, out);
+                break;
             case GuiEvent::Kind::Checked:
             case GuiEvent::Kind::SelectionChanged:
             case GuiEvent::Kind::DoubleClicked:
@@ -723,6 +746,8 @@ void InfoScreens::update(std::span<const GuiEvent> events, std::vector<ScreenAct
                     gui_->close(e.dialog);
                     out.push_back(act(ScreenAction::Kind::TutorialClosed));
                 } else if (const PickList* p = pick_list(e.dialog)) {
+                    const GuiDialog* d = gui_->find(e.dialog);
+                    if (d && requires_answer(*p, *d)) break;
                     gui_->close(e.dialog);
                     out.push_back(act(p->cancel_kind));
                 } else if (iequals(e.dialog, dlg::kStorySummary)) {

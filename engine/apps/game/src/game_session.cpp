@@ -8,6 +8,7 @@
 #include <string_view>
 
 #include "alamo/commands/fleet_group.hpp"
+#include "alamo/core/ascii.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/game/battle_orders.hpp"
 #include "alamo/game/story_ui.hpp"
@@ -586,11 +587,18 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     return true;
 }
 
+bool GameSession::pause_for_story() {
+    if (!set_paused(true)) return false;
+    if (scripted_prompt(*data_, neutralize_rows())) dialog_.resume_on_pick = true;
+    return true;
+}
+
 bool GameSession::set_paused(bool pause) {
 #ifdef ALAMO_GAME_HAVE_UI
     if (!host_ || pause == (paused_ || pause_pending_)) return false;
     set_fast_forward(false);  // OI host: every pause / unpause clears fast mode (legacy docs/re/MAIN_LOOP.md §1.5)
     if (!pause) {
+        dialog_.resume_on_pick = false;
         paused_ = pause_pending_ = false;  // ticks resume now; the resume entry drains on the next tick (stream record)
         return submit(ui::pause_event(false)).ok();
     }
@@ -805,9 +813,15 @@ bool GameSession::story_esc() {
 }
 
 // --- P4 host: galactic special abilities (SpecialAbility 13) and their dialogs ---
+void GameSession::close_special_dialog() {
+    dialog_open_ = false;
+    // The story can only receive a submitted answer once the command drains on a running tick.
+    if (dialog_.resume_on_pick) set_paused(false);
+}
+
 bool GameSession::submit_special(commands::EventData ev) {
     if (!host_ || !submit(std::move(ev)).ok()) return false;
-    dialog_open_ = false;
+    close_special_dialog();
     return true;
 }
 
@@ -887,6 +901,12 @@ const std::vector<galactic::NeutralizeCandidate>& GameSession::neutralize_rows()
 }
 
 bool neutralize_row_enabled(const galactic::NeutralizeCandidate& c, float credits) { return c.eligible && c.price() <= credits; }
+
+// GenericPopup spawns a caption (possibly overridden), then <event>_BODY, then the choices.
+bool scripted_prompt(const GameData& data, std::span<const galactic::NeutralizeCandidate> rows) {
+    return rows.size() > 2 && rows[1].type < data.rules.types.size() &&
+           ascii_iends_with(data.rules.types[rows[1].type].name, "_BODY");
+}
 
 bool GameSession::neutralize_hero(size_t row) {
     const galactic::GalacticSim* g = galaxy();
@@ -1164,7 +1184,7 @@ commands::RejectReason GameSession::port_event(uint8_t player, const commands::E
     bool p = false;
     if (!ui::read_pause_event(ev, p)) return R::Unhandled;
     if (!local) return R::NotAllowed;
-    if (p && !replay_) paused_ = true;
+    if (!replay_) paused_ = p;  // a choice may resume before the queued pause has drained
     ++pause_events_;
     return R::None;
 #else

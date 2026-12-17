@@ -170,8 +170,10 @@ void App::story_camera_commands(const game::StoryOverlay::Scene& scene) {
                 if (gal && gview_.camera().zoomed()) gview_.camera().zoom_out();
                 break;
             case K::PauseGame:
-            case K::PauseGalactic:
                 if (session_ && !session_->pause_requested()) toggle_pause();
+                break;
+            case K::PauseGalactic:
+                if (session_ && session_->pause_for_story()) controls_.hotkeys.set_paused(true);
                 break;
             case K::UnpauseGalactic:
                 if (session_ && session_->pause_requested()) toggle_pause();

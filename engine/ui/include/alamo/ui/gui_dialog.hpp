@@ -124,6 +124,7 @@ struct GuiControl {
     GuiGadgetType type = GuiGadgetType::Unknown;
     bool visible = true, enabled = true;
     bool checked = false;              // check box / radio
+    int32_t label_for = -1;            // static caption that shares a radio button hit target
     std::u32string text;               // caption (resolved) / edit text
     int32_t value = 0, range_min = 0, range_max = 100;  // slider / progress
     std::vector<std::u32string> items; // list / combo
@@ -139,6 +140,7 @@ struct GuiControl {
     // no icon, the text keeps its place) in a square one row high, item_indent[k] row-heights in from the left edge. The
     // saved games tree (FrontEnd) uses them.
     std::vector<std::string> item_icons;
+    bool choice_grid = false;  // two-column list of icon choices, with text above them
     std::vector<uint8_t> item_indent;
     int32_t selected = -1;             // list / combo selection
     int32_t top = 0;                   // first visible list row
@@ -464,6 +466,7 @@ private:
     void fill(HudDrawList& dl, uint32_t layer, GuiRect r, Rgba8 color) const;
     void frame16(HudDrawList& dl, uint32_t layer, const GuiDialog& d) const;
     void frame9(HudDrawList& dl, uint32_t layer, const GuiDialog& d, std::string_view control, GuiRect r, bool background) const;
+    bool compact_radio(HudDrawList& dl, uint32_t layer, const GuiDialog& d, const GuiControl& c, std::string_view state, GuiRect r) const;
     void three_piece(HudDrawList& dl, uint32_t layer, const GuiDialog& d, std::string_view control, std::string_view left,
                      std::string_view middle, std::string_view right, GuiRect r) const;
     void progress_bar(HudDrawList& dl, uint32_t layer, const GuiDialog& d, std::string_view control, GuiRect r, float fraction) const;

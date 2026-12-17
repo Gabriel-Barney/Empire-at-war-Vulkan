@@ -24,6 +24,15 @@ bool hover_sound(GuiGadgetType t) {
     return clickable(t) || t == GuiGadgetType::ComboBox || t == GuiGadgetType::TrackbarSlider;
 }
 
+// Scripted choices share one layout for painting, picking and scripted input.
+GuiRect choice_cell(GuiRect r, size_t count, size_t index) {
+    const float w = r.width() * 0.36f;
+    const float h = std::min(48.0f, r.height() * 0.65f / static_cast<float>((count + 1) / 2));
+    const float x = r.min.x + r.width() * 0.5f + (index % 2 == 0 ? -w : 0.0f);
+    const float y = r.min.y + r.height() * 0.14f + h * static_cast<float>((count + 1) / 2 - index / 2);
+    return {{x, y - h}, {x + w, y}};
+}
+
 constexpr uint32_t kPopupLayer = 12;
 constexpr float kScrollWidth = 12.0f;  // [port] list scroll bar column width (canvas units) when no texture size
 constexpr float kFieldInset = 5.0f;    // [port] QA D8 / D10: left padding of edit and closed combo text (canvas units)
@@ -206,6 +215,8 @@ int32_t GuiDialog::control_at(Vec2f p) const {
     for (size_t k = controls_.size(); k-- > 0;) {
         const GuiControl& c = controls_[k];
         if (!c.visible || c.type == GuiGadgetType::Frame || c.type == GuiGadgetType::Unknown) continue;
+        if (c.label_for >= 0 && controls_[static_cast<size_t>(c.label_for)].visible && control_rect(k).contains(p))
+            return c.label_for;
         if (c.type == GuiGadgetType::Text || c.type == GuiGadgetType::ProgressBar || c.type == GuiGadgetType::CustomImage)
             continue;  // [port] passive gadgets never take the pointer
         GuiRect r = control_rect(k);
@@ -655,6 +666,11 @@ bool GuiManager::list_row_point(const GuiDialog& d, std::string_view control, in
     const GuiControl& c = d.controls_[static_cast<size_t>(i)];
     if (c.type != GuiGadgetType::ListBox || row < 0 || row >= static_cast<int32_t>(c.items.size())) return false;
     const size_t ui = static_cast<size_t>(i);
+    if (c.choice_grid) {
+        const GuiRect cell = choice_cell(d.control_rect(ui), c.items.size(), static_cast<size_t>(row));
+        out = {cell.min.x + cell.width() * 0.5f, cell.min.y + cell.height() * 0.5f};
+        return true;
+    }
     if (row < c.top || row >= c.top + visible_rows(d, ui)) return false;
     // the inverse of the press hit test in update(): row = top + (r.max.y - 2 - y) / row height
     const GuiRect r = d.control_rect(ui);
@@ -866,6 +882,8 @@ void GuiManager::key_input(GuiDialog& d, const InputFrame& raw, std::u32string_v
             GuiEvent e = make_event(GuiEvent::Kind::Submitted, d, d.focus_);
             e.text = f->text;
             ev.push_back(std::move(e));
+        } else if (f && f->choice_grid && f->selected >= 0) {
+            ev.push_back(make_event(GuiEvent::Kind::RowClicked, d, d.focus_, f->selected));
         } else if (f && f->type == GuiGadgetType::ComboBox && f->open) {
             f->open = false;
         } else if (f && f->type == GuiGadgetType::PushButton) {
@@ -988,8 +1006,10 @@ void GuiManager::key_input(GuiDialog& d, const InputFrame& raw, std::u32string_v
         case GuiGadgetType::ListBox:
         case GuiGadgetType::ComboBox: {
             int32_t step = 0;
-            if (k.test(vk::kUp)) step = -1;
-            if (k.test(vk::kDown)) step = 1;
+            if (k.test(vk::kUp)) step = f->choice_grid ? -2 : -1;
+            if (k.test(vk::kDown)) step = f->choice_grid ? 2 : 1;
+            if (f->choice_grid && k.test(vk::kLeft)) step = -1;
+            if (f->choice_grid && k.test(vk::kRight)) step = 1;
             if (f->type == GuiGadgetType::ListBox || f->open) {
                 if (k.test(vk::kPageUp)) step = -scroll_rows(d, fi);
                 if (k.test(vk::kPageDown)) step = scroll_rows(d, fi);
@@ -1194,6 +1214,15 @@ void GuiManager::update(const InputFrame& raw, const RoutedInput& routed, double
                         edit_keep_caret_visible(*target, i);
                         break;
                     case GuiGadgetType::ListBox: {
+                        if (c.choice_grid) {
+                            for (size_t k = 0; k < c.items.size(); ++k)
+                                if (choice_cell(r, c.items.size(), k).contains(cursor_)) {
+                                    list_select(*target, i, static_cast<int32_t>(k), events);
+                                    events.push_back(make_event(GuiEvent::Kind::RowClicked, *target, hc, static_cast<int32_t>(k)));
+                                    break;
+                                }
+                            break;
+                        }
                         const ScrollBar sb = scroll_bar(*target, i);
                         const bool has_vscroll = c.def && c.def->has_style("WS_VSCROLL");
                         if (const ScrollPart part = scroll_part_at(sb, cursor_); part != ScrollPart::None) {
@@ -1449,84 +1478,6 @@ void GuiManager::fill(HudDrawList& dl, uint32_t layer, GuiRect r, Rgba8 color) c
     dl.add(layer, HudList::Alpha, q);
 }
 
-void GuiManager::frame16(HudDrawList& dl, uint32_t layer, const GuiDialog& d) const {
-    const std::string_view dn = d.name();
-    auto tex = [&](std::string_view key) { return skin_->texture(dn, {}, key); };
-    auto size = [&](std::string_view key) {
-        const GuiImage im = image(tex(key));
-        return im.valid ? im.size : Vec2f{};
-    };
-    const GuiRect r = d.rect();
-    const std::string_view bg = tex("Frame_Background");
-    if (!bg.empty() && gui_full_screen_art(image(bg))) {  // the centred base area, stretched as the dialog; no frame pieces
-        quad(dl, layer, bg, full_screen_art_rect(d));
-        return;
-    }
-    if (!bg.empty() && !quad(dl, layer, bg, r) && style_.fallback_art) fill(dl, layer, r, style_.fallback_background);
-    const Vec2f tl = size("Frame_Top_Left"), tr = size("Frame_Top_Right"), br = size("Frame_Bottom_Right"),
-                bl = size("Frame_Bottom_Left");
-    quad(dl, layer, tex("Frame_Top_Left"), {{r.min.x, r.max.y - tl.y}, {r.min.x + tl.x, r.max.y}});
-    quad(dl, layer, tex("Frame_Top_Right"), {{r.max.x - tr.x, r.max.y - tr.y}, {r.max.x, r.max.y}});
-    quad(dl, layer, tex("Frame_Bottom_Right"), {{r.max.x - br.x, r.min.y}, {r.max.x, r.min.y + br.y}});
-    quad(dl, layer, tex("Frame_Bottom_Left"), {{r.min.x, r.min.y}, {r.min.x + bl.x, r.min.y + bl.y}});
-    // Top edge: transition pieces next to the corners, the edge stretched between [port].
-    {
-        const Vec2f a = size("Frame_Top_Transition_Left"), b = size("Frame_Top_Transition_Right"), m = size("Frame_Top");
-        const float x0 = r.min.x + tl.x, x1 = r.max.x - tr.x;
-        quad(dl, layer, tex("Frame_Top_Transition_Left"), {{x0, r.max.y - a.y}, {x0 + a.x, r.max.y}});
-        quad(dl, layer, tex("Frame_Top_Transition_Right"), {{x1 - b.x, r.max.y - b.y}, {x1, r.max.y}});
-        quad(dl, layer, tex("Frame_Top"), {{x0 + a.x, r.max.y - m.y}, {x1 - b.x, r.max.y}});
-    }
-    {
-        const Vec2f a = size("Frame_Bottom_Transition_Left"), b = size("Frame_Bottom_Transition_Right"),
-                    m = size("Frame_Bottom");
-        const float x0 = r.min.x + bl.x, x1 = r.max.x - br.x;
-        quad(dl, layer, tex("Frame_Bottom_Transition_Left"), {{x0, r.min.y}, {x0 + a.x, r.min.y + a.y}});
-        quad(dl, layer, tex("Frame_Bottom_Transition_Right"), {{x1 - b.x, r.min.y}, {x1, r.min.y + b.y}});
-        quad(dl, layer, tex("Frame_Bottom"), {{x0 + a.x, r.min.y}, {x1 - b.x, r.min.y + m.y}});
-    }
-    {
-        const Vec2f a = size("Frame_Left_Transition_Top"), b = size("Frame_Left_Transition_Bottom"), m = size("Frame_Left");
-        const float y1 = r.max.y - tl.y, y0 = r.min.y + bl.y;
-        quad(dl, layer, tex("Frame_Left_Transition_Top"), {{r.min.x, y1 - a.y}, {r.min.x + a.x, y1}});
-        quad(dl, layer, tex("Frame_Left_Transition_Bottom"), {{r.min.x, y0}, {r.min.x + b.x, y0 + b.y}});
-        quad(dl, layer, tex("Frame_Left"), {{r.min.x, y0 + b.y}, {r.min.x + m.x, y1 - a.y}});
-    }
-    {
-        const Vec2f a = size("Frame_Right_Transition_Top"), b = size("Frame_Right_Transition_Bottom"),
-                    m = size("Frame_Right");
-        const float y1 = r.max.y - tr.y, y0 = r.min.y + br.y;
-        quad(dl, layer, tex("Frame_Right_Transition_Top"), {{r.max.x - a.x, y1 - a.y}, {r.max.x, y1}});
-        quad(dl, layer, tex("Frame_Right_Transition_Bottom"), {{r.max.x - b.x, y0}, {r.max.x, y0 + b.y}});
-        quad(dl, layer, tex("Frame_Right"), {{r.max.x - m.x, y0 + b.y}, {r.max.x, y1 - a.y}});
-    }
-}
-
-void GuiManager::frame9(HudDrawList& dl, uint32_t layer, const GuiDialog& d, std::string_view control, GuiRect r,
-                        bool background) const {
-    const std::string_view dn = d.name();
-    auto tex = [&](std::string_view key) { return skin_->texture(dn, control, key); };
-    auto size = [&](std::string_view key) {
-        const GuiImage im = image(tex(key));
-        return im.valid ? im.size : Vec2f{};
-    };
-    if (background) {
-        const std::string_view bg = tex("Small_Frame_Background");
-        if (!quad(dl, layer, bg, r) && style_.fallback_art) fill(dl, layer, r, {10, 12, 18, 200});
-    }
-    const Vec2f tl = size("Small_Frame_Top_Left"), tr = size("Small_Frame_Top_Right"), br = size("Small_Frame_Bottom_Right"),
-                bl = size("Small_Frame_Bottom_Left"), t = size("Small_Frame_Top"), b = size("Small_Frame_Bottom"),
-                l = size("Small_Frame_Left"), rr = size("Small_Frame_Right");
-    quad(dl, layer, tex("Small_Frame_Top_Left"), {{r.min.x, r.max.y - tl.y}, {r.min.x + tl.x, r.max.y}});
-    quad(dl, layer, tex("Small_Frame_Top_Right"), {{r.max.x - tr.x, r.max.y - tr.y}, {r.max.x, r.max.y}});
-    quad(dl, layer, tex("Small_Frame_Bottom_Right"), {{r.max.x - br.x, r.min.y}, {r.max.x, r.min.y + br.y}});
-    quad(dl, layer, tex("Small_Frame_Bottom_Left"), {{r.min.x, r.min.y}, {r.min.x + bl.x, r.min.y + bl.y}});
-    quad(dl, layer, tex("Small_Frame_Top"), {{r.min.x + tl.x, r.max.y - t.y}, {r.max.x - tr.x, r.max.y}});
-    quad(dl, layer, tex("Small_Frame_Bottom"), {{r.min.x + bl.x, r.min.y}, {r.max.x - br.x, r.min.y + b.y}});
-    quad(dl, layer, tex("Small_Frame_Left"), {{r.min.x, r.min.y + bl.y}, {r.min.x + l.x, r.max.y - tl.y}});
-    quad(dl, layer, tex("Small_Frame_Right"), {{r.max.x - rr.x, r.min.y + br.y}, {r.max.x, r.max.y - tr.y}});
-}
-
 void GuiManager::draw_text(HudDrawList& dl, uint32_t layer, const GuiDialog& d, size_t i, std::u32string_view text,
                            GuiRect r, TextAlign align, bool wrap, bool vcenter, bool disabled, const Rgba8* color) const {
     if (text.empty() || !fonts_) return;
@@ -1641,12 +1592,8 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
                 const std::string_view on = skin_->texture(dn, id, "Radio_On");
                 if (on != skin_->texture("", "", "Radio_On") && image(on).valid) {
                     const std::string_view k = c.checked ? "Radio_On" : (hot || focused) ? "Radio_Mouse_Over" : "Radio_Off";
-                    // #1541: Age of Legends keeps the wide difficulty skin but gives the radio a square beside
-                    // a separate label. Use the skin's standard radio there so the indicator stays visible.
-                    const Vec2f size = image(on).size;
-                    const bool compact = c.type == GuiGadgetType::RadioButton && c.text.empty() &&
-                                         c.def->w <= c.def->h && size.x > 2.0f * size.y;
-                    if (!(compact && quad(dl, layer, skin_->texture("", "", k), r)) &&
+                    const bool compact = c.type == GuiGadgetType::RadioButton && c.text.empty() && c.def->w <= c.def->h;
+                    if (!(compact && compact_radio(dl, layer, d, c, k, r)) &&
                         !quad(dl, layer, skin_->texture(dn, id, k), r)) quad(dl, layer, on, r);
                     draw_text(dl, layer, d, i, c.text, r, TextAlign::Center, false, true, !c.enabled);
                     break;
@@ -1775,6 +1722,20 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
             break;
         }
         case GuiGadgetType::ListBox: {
+            if (c.choice_grid) {
+                draw_text(dl, layer, d, i, c.text, {{r.min.x, r.max.y - r.height() * 0.2f}, r.max}, TextAlign::Center, true, true);
+                for (size_t k = 0; k < c.items.size(); ++k) {
+                    GuiRect cell = choice_cell(r, c.items.size(), k);
+                    if ((hot && cell.contains(cursor_)) || (focused && c.selected == static_cast<int32_t>(k)))
+                        fill(dl, layer, cell, style_.selection);
+                    const float size = cell.height();
+                    if (k < c.item_icons.size() && quad(dl, layer, c.item_icons[k], {cell.min, {cell.min.x + size, cell.max.y}}))
+                        cell.min.x += size;
+                    cell.min.x += 3.0f;
+                    draw_text(dl, layer, d, i, c.items[k], cell, TextAlign::Left, false, true);
+                }
+                break;
+            }
             const float rh = row_height(d, i);
             const int32_t vis = visible_rows(d, i);
             const ScrollBar sb = scroll_bar(d, i);

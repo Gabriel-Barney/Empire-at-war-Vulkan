@@ -8,6 +8,7 @@
 #include <tuple>
 
 #include "alamo/core/ascii.hpp"
+#include "alamo/data/values.hpp"
 #include "alamo/ui/gui_menus.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/conflicts.hpp"
@@ -579,9 +580,14 @@ std::vector<ui::NeutralizeHeroRow> neutralize_dialog_rows(const GameData& d, con
         const galactic::NeutralizeCandidate& c = rows[i];
         ui::NeutralizeHeroRow r;
         r.candidate = static_cast<int32_t>(i);
-        r.name = c.type < d.types.size() ? type_label(d, text, static_cast<objects::TypeIndex>(c.type)) : std::u32string();
+        if (c.type < d.types.size()) {
+            const auto type = static_cast<objects::TypeIndex>(c.type);
+            r.name = type_label(d, text, type);
+            r.icon = data::trim(d.types.get_string(type, "Icon_Name"));
+        }
         r.price = static_cast<int32_t>(std::lround(c.price()));
         r.enabled = neutralize_row_enabled(c, credits);
+        r.prompt_body = i == 1 && scripted_prompt(d, rows);
         out.push_back(std::move(r));
     }
     return out;

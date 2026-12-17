@@ -114,6 +114,7 @@ struct SpecialDialog {
     uint32_t planet_id = 0, hero_id = 0;  // galactic object ids (the hero = slicer / buyer / saboteur / defiler / hacker)
     float respawn_seconds = 0.0f;         // black market / slice: the R the apply drew (dequantized q5; 0 = default respawn)
     uint64_t frame = 0;                   // host frame of the event
+    bool resume_on_pick = false;           // story paused for this dialog, not a player pause
 };
 struct SpecialStats {
     uint64_t dialogs = 0, errors = 0, purchases = 0, sabotages = 0, vigilance = 0, hacks = 0, planets_destroyed = 0,
@@ -132,6 +133,7 @@ bool black_market_row_enabled(const galactic::BlackMarketOffer& o, float credits
 // #71 t08: a Neutralize_Hero panel row can be picked when the candidate is eligible and its price fits the credits - the
 // rows the AI may draw (0x2814d0, legacy docs/re/GALAB_ABILITIES_RE.md §7.5) and the executor's own checks [M].
 bool neutralize_row_enabled(const galactic::NeutralizeCandidate& c, float credits);
+bool scripted_prompt(const GameData& data, std::span<const galactic::NeutralizeCandidate> rows);
 
 class GameSession {
 public:
@@ -155,6 +157,7 @@ public:
     commands::SubmitResult submit(commands::EventData ev);
     // Pause / resume (a command-stream entry; see game_session.cpp). True when the request was submitted.
     bool set_paused(bool pause);
+    bool pause_for_story();
     bool paused() const { return paused_; }
     // #1125: `player`'s orders in the command scheduler, not applied yet (drain order). While paused they wait for the
     // first tick after unpause (no tick runs while paused); the HUD previews them (game::paused_production).
@@ -266,7 +269,7 @@ public:
     // close_special_dialog (nothing sent). False when nothing was submitted.
     bool activate_special(uint32_t unit_id, uint32_t planet_id);
     const SpecialDialog* special_dialog() const { return dialog_open_ ? &dialog_ : nullptr; }
-    void close_special_dialog() { dialog_open_ = false; }
+    void close_special_dialog();
     bool slice_tech(uint32_t type);
     bool buy_black_market(uint32_t item);
     bool sabotage_structure(uint32_t structure_id);

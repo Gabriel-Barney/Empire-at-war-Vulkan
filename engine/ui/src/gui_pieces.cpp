@@ -21,6 +21,101 @@ bool GuiManager::quad(HudDrawList& dl, uint32_t layer, std::string_view tex, Gui
     return image_quad(dl, layer, image(tex), r, color);
 }
 
+// A compact radio with a separate label uses just the leading square of a wide on/off strip.
+// Keep the standard radio fallback for incomplete skins (#1541).
+bool GuiManager::compact_radio(HudDrawList& dl, uint32_t layer, const GuiDialog& d, const GuiControl& c,
+                               std::string_view state, GuiRect r) const {
+    const auto piece = [&](std::string_view key) { return image(skin_->texture(d.name(), c.id(), key)); };
+    const auto wide = [](const GuiImage& im) { return im.valid && im.size.x > 2.0f * im.size.y; };
+    if (!wide(piece("Radio_On"))) return false;
+    const GuiImage off = piece("Radio_Off");
+    if (wide(off)) {
+        GuiImage icon = piece(state);
+        if (!wide(icon)) icon = off;
+        icon.uv1.x = icon.uv0.x + (icon.uv1.x - icon.uv0.x) * icon.size.y / icon.size.x;
+        return image_quad(dl, layer, icon, r);
+    }
+    return quad(dl, layer, skin_->texture("", "", state), r);
+}
+
+void GuiManager::frame16(HudDrawList& dl, uint32_t layer, const GuiDialog& d) const {
+    const std::string_view dn = d.name();
+    auto tex = [&](std::string_view key) { return skin_->texture(dn, {}, key); };
+    auto size = [&](std::string_view key) {
+        const GuiImage im = image(tex(key));
+        return im.valid ? im.size : Vec2f{};
+    };
+    const GuiRect r = d.rect();
+    const std::string_view bg = tex("Frame_Background");
+    if (!bg.empty() && gui_full_screen_art(image(bg))) {  // the centred base area, stretched as the dialog; no frame pieces
+        quad(dl, layer, bg, full_screen_art_rect(d));
+        return;
+    }
+    if (!bg.empty() && !quad(dl, layer, bg, r) && style_.fallback_art) fill(dl, layer, r, style_.fallback_background);
+    const Vec2f tl = size("Frame_Top_Left"), tr = size("Frame_Top_Right"), br = size("Frame_Bottom_Right"),
+                bl = size("Frame_Bottom_Left");
+    quad(dl, layer, tex("Frame_Top_Left"), {{r.min.x, r.max.y - tl.y}, {r.min.x + tl.x, r.max.y}});
+    quad(dl, layer, tex("Frame_Top_Right"), {{r.max.x - tr.x, r.max.y - tr.y}, {r.max.x, r.max.y}});
+    quad(dl, layer, tex("Frame_Bottom_Right"), {{r.max.x - br.x, r.min.y}, {r.max.x, r.min.y + br.y}});
+    quad(dl, layer, tex("Frame_Bottom_Left"), {{r.min.x, r.min.y}, {r.min.x + bl.x, r.min.y + bl.y}});
+    // Top edge: transition pieces next to the corners, the edge stretched between [port].
+    {
+        const Vec2f a = size("Frame_Top_Transition_Left"), b = size("Frame_Top_Transition_Right"), m = size("Frame_Top");
+        const float x0 = r.min.x + tl.x, x1 = r.max.x - tr.x;
+        quad(dl, layer, tex("Frame_Top_Transition_Left"), {{x0, r.max.y - a.y}, {x0 + a.x, r.max.y}});
+        quad(dl, layer, tex("Frame_Top_Transition_Right"), {{x1 - b.x, r.max.y - b.y}, {x1, r.max.y}});
+        quad(dl, layer, tex("Frame_Top"), {{x0 + a.x, r.max.y - m.y}, {x1 - b.x, r.max.y}});
+    }
+    {
+        const Vec2f a = size("Frame_Bottom_Transition_Left"), b = size("Frame_Bottom_Transition_Right"),
+                    m = size("Frame_Bottom");
+        const float x0 = r.min.x + bl.x, x1 = r.max.x - br.x;
+        quad(dl, layer, tex("Frame_Bottom_Transition_Left"), {{x0, r.min.y}, {x0 + a.x, r.min.y + a.y}});
+        quad(dl, layer, tex("Frame_Bottom_Transition_Right"), {{x1 - b.x, r.min.y}, {x1, r.min.y + b.y}});
+        quad(dl, layer, tex("Frame_Bottom"), {{x0 + a.x, r.min.y}, {x1 - b.x, r.min.y + m.y}});
+    }
+    {
+        const Vec2f a = size("Frame_Left_Transition_Top"), b = size("Frame_Left_Transition_Bottom"), m = size("Frame_Left");
+        const float y1 = r.max.y - tl.y, y0 = r.min.y + bl.y;
+        quad(dl, layer, tex("Frame_Left_Transition_Top"), {{r.min.x, y1 - a.y}, {r.min.x + a.x, y1}});
+        quad(dl, layer, tex("Frame_Left_Transition_Bottom"), {{r.min.x, y0}, {r.min.x + b.x, y0 + b.y}});
+        quad(dl, layer, tex("Frame_Left"), {{r.min.x, y0 + b.y}, {r.min.x + m.x, y1 - a.y}});
+    }
+    {
+        const Vec2f a = size("Frame_Right_Transition_Top"), b = size("Frame_Right_Transition_Bottom"),
+                    m = size("Frame_Right");
+        const float y1 = r.max.y - tr.y, y0 = r.min.y + br.y;
+        quad(dl, layer, tex("Frame_Right_Transition_Top"), {{r.max.x - a.x, y1 - a.y}, {r.max.x, y1}});
+        quad(dl, layer, tex("Frame_Right_Transition_Bottom"), {{r.max.x - b.x, y0}, {r.max.x, y0 + b.y}});
+        quad(dl, layer, tex("Frame_Right"), {{r.max.x - m.x, y0 + b.y}, {r.max.x, y1 - a.y}});
+    }
+}
+
+void GuiManager::frame9(HudDrawList& dl, uint32_t layer, const GuiDialog& d, std::string_view control, GuiRect r,
+                        bool background) const {
+    const std::string_view dn = d.name();
+    auto tex = [&](std::string_view key) { return skin_->texture(dn, control, key); };
+    auto size = [&](std::string_view key) {
+        const GuiImage im = image(tex(key));
+        return im.valid ? im.size : Vec2f{};
+    };
+    if (background) {
+        const std::string_view bg = tex("Small_Frame_Background");
+        if (!quad(dl, layer, bg, r) && style_.fallback_art) fill(dl, layer, r, {10, 12, 18, 200});
+    }
+    const Vec2f tl = size("Small_Frame_Top_Left"), tr = size("Small_Frame_Top_Right"), br = size("Small_Frame_Bottom_Right"),
+                bl = size("Small_Frame_Bottom_Left"), t = size("Small_Frame_Top"), b = size("Small_Frame_Bottom"),
+                l = size("Small_Frame_Left"), rr = size("Small_Frame_Right");
+    quad(dl, layer, tex("Small_Frame_Top_Left"), {{r.min.x, r.max.y - tl.y}, {r.min.x + tl.x, r.max.y}});
+    quad(dl, layer, tex("Small_Frame_Top_Right"), {{r.max.x - tr.x, r.max.y - tr.y}, {r.max.x, r.max.y}});
+    quad(dl, layer, tex("Small_Frame_Bottom_Right"), {{r.max.x - br.x, r.min.y}, {r.max.x, r.min.y + br.y}});
+    quad(dl, layer, tex("Small_Frame_Bottom_Left"), {{r.min.x, r.min.y}, {r.min.x + bl.x, r.min.y + bl.y}});
+    quad(dl, layer, tex("Small_Frame_Top"), {{r.min.x + tl.x, r.max.y - t.y}, {r.max.x - tr.x, r.max.y}});
+    quad(dl, layer, tex("Small_Frame_Bottom"), {{r.min.x + bl.x, r.min.y}, {r.max.x - br.x, r.min.y + b.y}});
+    quad(dl, layer, tex("Small_Frame_Left"), {{r.min.x, r.min.y + bl.y}, {r.min.x + l.x, r.max.y - tl.y}});
+    quad(dl, layer, tex("Small_Frame_Right"), {{r.max.x - rr.x, r.min.y + br.y}, {r.max.x, r.max.y - tr.y}});
+}
+
 void GuiManager::three_piece(HudDrawList& dl, uint32_t layer, const GuiDialog& d, std::string_view control,
                              std::string_view left, std::string_view middle, std::string_view right, GuiRect r) const {
     const std::string_view dn = d.name();

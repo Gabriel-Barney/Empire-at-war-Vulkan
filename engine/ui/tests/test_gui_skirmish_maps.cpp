@@ -672,6 +672,10 @@ BEGIN
     PUSHBUTTON      "x",IDC_SELECT_CUSTOM_MAPS,32,39,285,24
     LISTBOX         IDC_STAGING_MAP_LIST,18,68,380,327,LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP
     COMBOBOX        IDC_FACTION_COMBO,410,68,150,128,CBS_DROPDOWNLIST | WS_TABSTOP
+    CONTROL         "",IDC_RADIO_CUSTOM_HARD,"Button",BS_AUTORADIOBUTTON | BS_PUSHLIKE,410,200,25,25
+    CONTROL         "",IDC_RADIO_CUSTOM_EASY,"Button",BS_AUTORADIOBUTTON | BS_PUSHLIKE,410,160,25,25
+    CONTROL         "",IDC_RADIO_CUSTOM_MEDIUM,"Button",BS_AUTORADIOBUTTON | BS_PUSHLIKE,410,180,25,25
+    LTEXT           "Admiral",IDC_DIFFICULTY3,435,200,115,20
 END
 
 IDD_CAMPAIGN_ADVANCED_OPTIONS_DIALOG DIALOGEX 0, 0, 400, 300
@@ -707,6 +711,10 @@ END
     set.set = "Set_Short";
     set.factions = {{"GC_Short", "Empire", 2, 3}};
     menu.custom.push_back(set);
+    set.custom = false;
+    set.set = "Loader";
+    set.factions = {{"GC_Loader", "Empire"}};
+    menu.custom.push_back(set);
     MenuProviders p;
     p.tech_adjustment = [](std::string_view f) { return f == "Rebel" ? 1 : 0; };  // FoC: Rebel +1
     p.game_option_defaults.start_tech = 1;
@@ -717,12 +725,10 @@ END
     const auto click = [&](const char* dialog, const char* control) {
         fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Clicked, dialog, control)}, InputFrame{}, acts);
     };
-    env.gui.open(kCustom);
+    click(kSingle, "IDC_CUSTOM_CAMPAIGN_BUTTON");
     GuiDialog* staging = env.gui.find(kCustom);
     CHECK(staging != nullptr);
     if (!staging) return;
-    staging->set_items("IDC_STAGING_MAP_LIST", {U"Set_Custom", U"Set_Short"}, 0);
-    staging->set_items("IDC_FACTION_COMBO", {U"Empire", U"Rebel"}, 0);
     // #1032 (retail capture retail-1032-gc-setup-dialog.jpg [M]): Official Maps shows, Custom Maps shows greyed out when
     // there are no custom maps (the port has none).
     fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kCustom, "IDC_STAGING_MAP_LIST", 0)}, InputFrame{}, acts);
@@ -795,6 +801,24 @@ END
     click(kCustom, "IDC_PLAY_BUTTON");
     CHECK(acts.size() == 1u && acts[0].campaign == "GC_Short" && acts[0].faction == "Empire" && !acts[0].game_options.set);
 
+    // A scripted loader supplies its own start-year choice after Play. Previous slider overrides must not leak in.
+    click(kCustom, "IDC_SELECT_OPTIONS");
+    fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::ValueChanged, kOptions, "IDC_SKIRMISH_CREDITS_SLIDER", 4)}, InputFrame{}, acts);
+    click(kOptions, "IDC_BUTTON_ACCEPT");
+    staging->set_selected("IDC_STAGING_MAP_LIST", 2);
+    fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kCustom, "IDC_STAGING_MAP_LIST", 2)}, InputFrame{}, acts);
+    CHECK(!staging->get("IDC_SELECT_OPTIONS")->visible);
+    CHECK(staging->get("IDC_RADIO_CUSTOM_MEDIUM")->checked);
+    for (const char* radio : {"IDC_DIFFICULTY3", "IDC_RADIO_CUSTOM_EASY"}) {
+        acts.clear();
+        fe.update(env.click(kCustom, radio), InputFrame{}, acts);
+        click(kCustom, "IDC_PLAY_BUTTON");
+        CHECK(acts.size() == 1 && acts.front().campaign == "GC_Loader" && !acts.front().game_options.set &&
+              acts.front().difficulty == (std::string_view(radio) == "IDC_DIFFICULTY3" ? 2 : 0));
+    }
+    staging->set_selected("IDC_STAGING_MAP_LIST", 1);
+    fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kCustom, "IDC_STAGING_MAP_LIST", 1)}, InputFrame{}, acts);
+    CHECK(staging->get("IDC_SELECT_OPTIONS")->visible);
     // A stale second faction from the larger set is invalid, unlike no selection.
     staging->set_items("IDC_FACTION_COMBO", {U"Empire", U"Rebel"}, 1);
     click(kCustom, "IDC_SELECT_OPTIONS");
