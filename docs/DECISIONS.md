@@ -101,7 +101,7 @@ which kept clang 20 as a nightly second compiler.
 
 ## No C-runtime math in sim code
 
-Gabriel, 2026-11-29. Was listed under "Side goals deferred" as "a C-runtime math ban in sim folders"; it is a
+Gabriel, 2026-11-29. Was listed among the deferred side goals as "a C-runtime math ban in sim folders"; it is a
 determinism rule, not a speed goal.
 
 Sim code (`tests/simulation_paths.txt`) does not call CRT transcendentals (`sin`, `cos`, `pow`, `exp`, `log`, `atan2`
@@ -376,9 +376,8 @@ Revisit if players who try Tactical 360 prefer it as the first camera, or once C
 Gabriel, 2026-12-17. Replaces "Current focus: parity tiers 1 and 2 only" (2026-11-10).
 
 Work is no longer limited to tier-1 and tier-2 parity, and tier-3 work (internals, performance, port-only features)
-needs no named exception. The sections that were exceptions to the focus keep their scope and conditions. "Side goals
-deferred" still stands. Why: the rule no longer steered the work (Gabriel: "it doesn't seem like it's doing anything
-that helps us anymore").
+needs no named exception. The sections that were exceptions to the focus keep their scope and conditions. Why: the rule no longer
+steered the work (Gabriel: "it doesn't seem like it's doing anything that helps us anymore").
 
 ## Graphics and display
 
@@ -471,18 +470,16 @@ code in `engine/`, fixes are general mechanisms, and base FoC does not move: bas
 Why: mod compatibility is a stated goal (`docs/MODS.md`), and a format only mods use can never come up as tier-1 or
 tier-2 parity work.
 
-## Side goals deferred
+## Side goals deferral lifted
 
-Gabriel, 2026-11-06.
+Gabriel, 2026-12-17. Replaces "Side goals deferred" (2026-11-06).
 
-These side goals are off the plan until the core game and mod compatibility are complete: first-launch shader
-precompile, loading and build speed (per-map preload, LTO / PGO, a performance regression gate), CPU efficiency (job
-system rework, scratch arenas, parallel AI scoring), GPU efficiency (half-resolution
-particles, cheaper water) and graphics fidelity. Why: performance goals were already met with wide margins (worst tick
-p99 2.2 ms against a 16.7 ms budget). It is a deferral, not a ban: no one starts any of it without a new decision here.
-The definitions are in `legacy docs/DEFERRED_SIDE_GOALS.md`. The repeatable benchmark side goal (fixed saves, recorded
-orders, scripted camera, per-tick CRCs; `tools/benchmark`) is not deferred. Parallel AI scoring that is part of the
-parallel sim redesign (P0-P7, "Performance goal") is excepted from this deferral (Gabriel, 2026-11-22).
+The side goals are no longer deferred: first-launch shader precompile, loading and build speed (per-map preload, LTO /
+PGO, a performance regression gate), CPU efficiency (job system rework, scratch arenas, parallel AI scoring), GPU
+efficiency (half-resolution particles, cheaper water) and graphics fidelity are ordinary work and need no decision
+here to start. Why: the deferral rested on the performance goals being met with wide margins, which the 2026-12-08
+tick goal in "Performance goal" superseded, and its CPU-efficiency and loading items had been landing since (#1828,
+#1830, #1831).
 
 ## Galactic ability rows
 
