@@ -21,10 +21,6 @@ void TickScheduler::track(DeferredBase& d) {
     if (std::find(tracked_.begin(), tracked_.end(), &d) == tracked_.end()) tracked_.push_back(&d);
 }
 
-void TickScheduler::untrack(DeferredBase& d) {
-    tracked_.erase(std::remove(tracked_.begin(), tracked_.end(), &d), tracked_.end());
-}
-
 void TickScheduler::step() {
     const TickContext ctx{frame_, fixed_dt(), *js_};
     profile::begin_tick(frame_);

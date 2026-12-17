@@ -41,14 +41,6 @@ uint32_t GalacticSimTokenResolver::visible_flags(PlanetIndex planet, int32_t pla
     return planet < v.size() ? v[planet] : 0u;
 }
 
-void GalacticSimTokenResolver::raise_presence(PlanetIndex planet, int32_t player) {
-    // The presence fold 0x3fd080 (GRC 2.3-2.4) signals the player's presence level: -1 when it owns the planet, else its
-    // faction default | 0x71 (own fleet in orbit) | 0x191 (own surface unit). Only players with an AI system.
-    const auto players = sim_->players();
-    if (player < 0 || static_cast<size_t>(player) >= players.size() || !players[static_cast<size_t>(player)].ai) return;
-    visibility_event(planet, player, sim_->visibility_presence(planet, player));
-}
-
 void GalacticSimTokenResolver::visibility_event(PlanetIndex planet, int32_t player, uint32_t mask) {
     ++epoch_;  // CachedProbe: entries may change here
     const auto planets = sim_->planets();

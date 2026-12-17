@@ -92,11 +92,6 @@ const BeamGeometry& RendererCore::last_beam_geometry() const {
     return beams_ ? beams_->geo : kEmpty;
 }
 
-const WaypointLineGeometry& RendererCore::last_waypoint_geometry() const {
-    static const WaypointLineGeometry kEmpty;
-    return beams_ ? beams_->wgeo : kEmpty;
-}
-
 void RendererCore::set_beams(std::span<const BeamInstance> beams, uint64_t tick) {
     if (!beams_) {
         beams_active_ = false;

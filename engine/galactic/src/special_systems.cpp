@@ -355,19 +355,6 @@ bool GalacticSim::schedule_hero_respawn(ObjectHandle hero, PlanetIndex planet, f
     return true;
 }
 
-ActivatedAbilitySlot GalacticSim::activated_ability_slot(ObjectHandle unit, PlanetIndex planet) const {
-    ActivatedAbilitySlot out;
-    if (!store_->alive(unit) || !valid_planet(planet)) return out;
-    if (planet < story_.gates.planet.size() && (story_.gates.planet[planet] & StoryGates::kNoAbilities) != 0) return out;
-    // 0x2e6fe0 recurses into a fleet of exactly one unit; a larger fleet never matches.
-    if (const uint32_t f = fleet_of(unit); f != kNoFleet) {
-        if (fleets_[f].contents.size() != 1) return out;
-        unit = fleets_[f].contents[0];
-        if (!store_->alive(unit)) return out;
-    }
-    return activated_ability_slot_of(special(), static_cast<uint32_t>(store_->type(unit)));
-}
-
 ActivatedAbilitySlot activated_ability_slot_of(const SpecialRules& sp, uint32_t type) {
     ActivatedAbilitySlot out;
     const TypeSpecial& ts = sp.type(type);

@@ -289,7 +289,6 @@ private:
     void add_entry(const PerceptionWorld& w, const PerceptionObject& o, uint32_t ei, std::span<const PerceptionHardPoint> hps);
     void remove_entry(uint32_t ei);
     float entry_power(const PerceptionObject& o, const Entry& e, std::span<const PerceptionHardPoint> hps) const;
-    float entry_power_now(const PerceptionWorld& w, const PerceptionObject& o, const Entry& e) const;
     bool fog_test(const PerceptionWorld& w, int32_t player, int32_t id) const;  // 0x35f470 force = 0
     void footprint(float gx, float gy, float r, int32_t& c0, int32_t& c1, int32_t& r0, int32_t& r1) const;
     bool owner_passes(const PerceptionWorld& w, const PerceptionObject& o, const GridQuery& q) const;

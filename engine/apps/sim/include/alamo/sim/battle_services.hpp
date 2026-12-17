@@ -34,7 +34,6 @@ struct BattleServices {
 
     bool uses_stream(uint32_t stream) const { return (streams & (1u << stream)) != 0; }
     bool needs_graph(const TacticalBattle* battle) const { return !graph || owner != battle; }
-    uint64_t violations() const { return checker ? checker->violations : 0; }
 };
 
 }  // namespace alamo::sim

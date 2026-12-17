@@ -258,11 +258,6 @@ const anim::AnimWorld* SimAnimation::find_world(const GameMode& mode) const {
     return w ? w->world.get() : nullptr;
 }
 
-const anim::AnimWorld* SimAnimation::find_secondary_world(const GameMode& mode) const {
-    const ModeWorld* w = find_mode_world(mode);
-    return w ? w->secondary.get() : nullptr;
-}
-
 anim::AnimBehaviors& SimAnimation::behaviors(const GameMode& mode) { return *mode_world(mode).behaviors; }
 
 const anim::AnimBehaviors* SimAnimation::find_behaviors(const GameMode& mode) const {

@@ -246,9 +246,6 @@ public:
     const anim::AnimEventMap& event_map();
     void set_event_map(anim::AnimEventMap map);
 
-    // Secondary (local, cosmetic) store animation: free RNG, never hashed (§A.8).
-    const anim::AnimWorld* find_secondary_world(const GameMode& mode) const;
-
     // One service (what the hook runs): prune, sync the top mode, behaviours, advance it.
     void service(SimHost& host);
     void hash(const SimHost& host, StateHasher& h) const;

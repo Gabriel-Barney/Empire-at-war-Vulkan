@@ -301,7 +301,7 @@ struct SpecialRules {
     std::string sabotage_particle;             // Sabotage_Particle_Effect (presentation)
     std::vector<std::string> activated_black_market, activated_sabotage, activated_corrupt, activated_hack;
     // mcx4 t09 (MCX4_T09_RE_ANSWERS Q6): the other six Activated_*_Ability_Names lists, read only by the galaxy-map
-    // ability button (GalacticSim::activated_ability_slot).
+    // ability button (activated_ability_slot_of).
     std::vector<std::string> activated_slice, activated_neutralize_hero, activated_siphon_credits, activated_system_spy,
         activated_destroy_planet, activated_remove_corruption;
 

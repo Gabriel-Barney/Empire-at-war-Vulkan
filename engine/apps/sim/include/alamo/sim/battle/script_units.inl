@@ -10,14 +10,13 @@
     int32_t engines_online(objects::ObjectId id) const;
     // #76 t01: the type's active *_LOCOMOTOR behaviour token in this battle's mode (empty: none). Read-only.
     std::string_view locomotor_token(uint32_t type) const { return mv_locomotor_token(type); }
-    // Locomotor_Set_Engines: disable for `seconds` (< 0 indefinitely); enable_engines = repair (not after destruction).
+    // Locomotor_Set_Engines: disable for `seconds` (< 0 indefinitely).
     bool disable_engines(objects::ObjectId id, float seconds);
     // cu8f t02 (legacy docs/re/CU8F_T01_T02_T07_RE.md §2.4): the energy-pool path (CombatHooks::engines_drained, inside Take_Damage). With
     // a locomotor: the timed disable (as disable_engines: expiry = max(old, now + int(30 t)), only while the engines are on
     // or a timed disable runs) and the current move stopped; then the moving, then the idle engine loop off (engine-loop
     // units). [port] the stop does not check the last waypoint's flag 0x10 [M]; signal 0x16 is not modelled.
     void energy_drain_engines(objects::ObjectId id, float seconds);
-    bool enable_engines(objects::ObjectId id);
     // max(terrain height, water height) at (x, y) on land maps; space: -3e38 (no ground).
     float ground_height(float x, float y) const;
     // Frame count of clip `anim` (index 0) of the object's model in this mode (sim animation); 0 = unknown.

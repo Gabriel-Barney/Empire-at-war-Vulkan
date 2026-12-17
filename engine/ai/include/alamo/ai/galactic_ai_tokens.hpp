@@ -569,7 +569,6 @@ private:
     // (sorted), from which landings are found.
     std::vector<std::vector<uint32_t>> visible_;
     std::vector<std::vector<int32_t>> last_surface_;
-    void raise_presence(PlanetIndex planet, int32_t player);  // 0xE with the presence fold's level
     void visibility_event_body(PlanetIndex planet, int32_t player, uint32_t mask);
     void refresh_visibility_batch(std::span<const size_t> active_players,
                                   const std::vector<std::vector<PlanetIndex>>& per_player,

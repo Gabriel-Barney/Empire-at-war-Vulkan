@@ -1,8 +1,8 @@
 // AI framework, Lua side (library alamo_ai_lua): plan-script loading and the script pool
 // (legacy docs/re/AI_GALACTIC.md §1.9.1, §1.9.4). Shared by the galactic AI and the tactical AI (A1).
 //
-// LOADING (0x4e7e30 / 0x4e7170) [H]: every *.lua of the plan folders (kPlanFolders order; [port] sorted by
-// name within a folder) is run in a fresh VM; then PlanDefinitionLoad = true and Base_Definitions() (PGAICommands:
+// LOADING (0x4e7e30 / 0x4e7170) [H]: every *.lua of the plan folders (kPlanFolders order; within a folder in the
+// lister's order, list_plan_files) is run in a fresh VM; then PlanDefinitionLoad = true and Base_Definitions() (PGAICommands:
 // defaults, Set_Contrast_Values(), Definitions()); the definition globals are read (read_plan_definition).
 // The plan name is the file base name. A plan whose Category names no known goal type is discarded.
 //

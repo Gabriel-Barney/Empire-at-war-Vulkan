@@ -192,9 +192,6 @@ WalkSpeedOut walk_speed(const WalkSpeedIn& in);
 // n: mu = cross(l0 - pos, d) / (d . n), X = l0 + mu (-n.y, n.x), D = |pos - X| (2-D). d . n = 0: 3e38 (no line ahead).
 float line_distance_along(V2 pos, V2 d, V2 l0, V2 n);
 
-// Remaining path length from pos through path[next..].
-float remaining_length(const LandMotion& m);
-
 // Extras of one walk (MOVEMENT §3.5.2 C, §5.4.1 "How Walk combines"):
 //   jiggle      - the formation jiggle offset (data pack +0x12c / +0x130, §3.5 step 6): on a formation path its side
 //                 component enters the lane term e (the slot's side offset is 0: [port] the member's path already leads to

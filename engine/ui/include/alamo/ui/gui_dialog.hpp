@@ -234,8 +234,7 @@ public:
     GuiRect rect() const;
     GuiRect control_rect(size_t i) const;
     float stretch_x() const { return stretch_x_; }  // .rc x units to canvas units (GuiManager::place)
-    // Dialog height in canvas units: the .rc height less GuiManager::trim_dialog_height.
-    float height() const { return static_cast<float>(def_->h) - height_trim_; }
+    float height() const { return static_cast<float>(def_->h); }  // canvas units
     // Topmost visible control at a canvas point, -1 if none.
     int32_t control_at(Vec2f p) const;
 
@@ -245,7 +244,6 @@ private:
     GuiOpenOptions opt_;
     std::vector<GuiControl> controls_;
     Vec2f origin_{};
-    float height_trim_ = 0.0f;
     // [port: Gabriel 2026-12-08] retail draws its 1024 x 768 dialog space across the whole screen: on a canvas wider than 4:3
     // every x and width is stretched by (canvas aspect) / (4:3), with or without its Widescreen box (glyphs are not).
     float stretch_x_ = 1.0f;
@@ -383,8 +381,6 @@ public:
     // The canvas point a mouse press on list row `row` of `control` hits (the row's centre, left of the scroll column),
     // false when there is no such list box or the row is not visible (scroll it into view first). Scripted input uses it.
     bool list_row_point(const GuiDialog& d, std::string_view control, int32_t row, Vec2f& out) const;
-    // [port] Takes `units` off the dialog's bottom edge and centres it again (controls keep their .rc positions).
-    void trim_dialog_height(GuiDialog& d, float units);
     // [port] word-wraps a list box's items to its text width (the control's font; the scroll column is reserved):
     // an item wider than the list becomes several rows (its text / swatch colour repeated). Win32 list boxes do not
     // wrap; the story dialog's paragraphs (one item per paragraph) would otherwise run out of the dialog. False when

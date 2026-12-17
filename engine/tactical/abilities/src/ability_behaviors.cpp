@@ -309,12 +309,6 @@ void AbilitySystem::order_cancel(ObjectId id, uint32_t frame) {
 // queries
 // ================================================================================================
 
-bool AbilitySystem::retreat_blocked(int32_t player) const {
-    for (const SourceEntry& e : source_entries_)
-        if (e.player == player && e.kind <= 1) return true;
-    return false;
-}
-
 int32_t AbilitySystem::retreat_block_kind(int32_t player) const {
     for (const SourceEntry& e : source_entries_)
         if (e.player == player && e.kind <= 1) return e.kind;

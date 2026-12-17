@@ -124,7 +124,6 @@ struct Program {
     bool is_vs() const { return type == ShaderType::Vertex; }
     // ps_1_0 .. ps_1_4
     bool ps1() const { return is_ps() && major == 1; }
-    uint32_t version_token() const;
     std::string profile() const;     // "vs_1_1", "ps_2_0", "vs_2_x" ...
 };
 

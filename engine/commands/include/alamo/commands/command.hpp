@@ -82,8 +82,6 @@ public:
     EventData& set(std::string_view field, uint32_t v);
     EventData& set_f(std::string_view field, float v);  // quantizes
     EventData& set_ids(std::string_view field, std::vector<uint32_t> v);  // CountedIds also sets the count
-    EventData& set_str(std::string_view field, std::string v);
-    EventData& set_wstr(std::string_view field, std::u16string v);
     // Opaque / Str as raw bytes.
     EventData& set_bytes(std::string_view field, std::span<const uint8_t> v);
     std::span<const uint8_t> bytes_view(std::string_view field) const;

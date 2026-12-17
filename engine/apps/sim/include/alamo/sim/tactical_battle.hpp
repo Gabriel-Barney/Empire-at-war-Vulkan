@@ -932,7 +932,6 @@ private:
 public:
     void set_service_mode(tactical::services::RunMode m) { services_.mode = m; }
     void set_service_check(bool on);
-    uint64_t service_violations() const;
     static uint64_t service_violations_total();  // every battle of the process (tests)
     const tactical::services::ServiceGraph* service_graph() const { return services_.graph.get(); }
 

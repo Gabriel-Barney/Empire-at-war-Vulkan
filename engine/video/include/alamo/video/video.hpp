@@ -5,7 +5,7 @@
 // demuxer, libavutil. The three DLLs (avutil-60, avcodec-62, avformat-62) are loaded at RUNTIME
 // (LoadLibrary / dlopen), so nothing links against FFmpeg and the engine builds with any of the three
 // compilers; the DLLs must sit next to the exe (CMake: alamo_video_copy_ffmpeg_dlls(<target>)) or in the
-// folder given to set_ffmpeg_dir() / the build-time default (toolchain\ffmpeg-8.1.3\bin).
+// build-time default folder (toolchain\ffmpeg-8.1.3\bin).
 //
 // Data flow: the whole .bik is read through a FileProvider (the VFS: movies live in Data\Art\Movies\Binked,
 // inside MOVIES.MEG) and demuxed from memory. Video frames come out as RGBA8 (or raw YUV420P planes) in a
@@ -37,9 +37,6 @@ class FileProvider;
 namespace alamo::video {
 
 // ---- FFmpeg runtime ----------------------------------------------------------------------------------
-// Folder the FFmpeg DLLs are loaded from when they are not next to the executable. Call before the first
-// load (later calls have no effect once loaded). "" restores the build-time default.
-void set_ffmpeg_dir(std::string dir_utf8);
 // Loads the DLLs once (thread-safe). False + *err when missing or when a required export is absent.
 bool ffmpeg_available(std::string* err = nullptr);
 // "FFmpeg 8.1.3, avcodec 62.x.y, avformat 62.x.y, avutil 60.x.y, LGPL version 2.1 or later" ("" if not loaded).
