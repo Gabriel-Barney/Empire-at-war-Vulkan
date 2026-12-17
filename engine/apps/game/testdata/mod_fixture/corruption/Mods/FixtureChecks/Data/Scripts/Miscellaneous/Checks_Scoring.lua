@@ -11,9 +11,13 @@ function Checks_Compare(a, b)
     return a.Get_AI_Power_Vs_Unit(b)
 end
 
--- The audit's call shapes (docs/MODS.md "Audit"): Add_Objective takes 2 arguments, and Game_Message returns nothing;
--- never run.
+-- The audit's call shapes (docs/MODS.md "Audit"): Add_Objective takes 2 arguments; Event_Object_In_Range returns a value
+-- in retail and nothing in the port, Stop the reverse; Game_Message returns nothing in both; never run.
 function Checks_Shapes()
     Add_Objective("TEXT_CHECKS_OBJECTIVE", false, 3)
+    local unit = Find_First_Object("CHECKS_UNIT")
+    if unit.Event_Object_In_Range(Checks_Compare, 100) then
+        return unit.Stop()
+    end
     return Game_Message("TEXT_CHECKS_MESSAGE").Text
 end

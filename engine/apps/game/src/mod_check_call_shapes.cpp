@@ -68,6 +68,17 @@ std::string retail_on(const std::vector<const lua::BindingInfo*>& rows, uint32_t
     return accepts ? "accepts" : rejects ? "rejects" : "unknown";
 }
 
+// Retail's result over every row (lua_api.json `returns`): "none" when every row returns no value, "returns" when every
+// row returns one or more, else "unknown".
+std::string retail_result(const std::vector<const lua::BindingInfo*>& rows) {
+    bool none = true, some = true;
+    for (const lua::BindingInfo* b : rows) {
+        if (b->retail_returns == lua::kRetailReturnsUnknown) return "unknown";
+        (b->retail_returns ? none : some) = false;
+    }
+    return none ? "none" : some ? "returns" : "unknown";
+}
+
 struct Shape {
     std::string file;
     lua::CallSite site;
@@ -109,10 +120,16 @@ void judge(CallShapes& out, const Shape& s, const std::vector<const lua::Binding
                     ", retail's count admits " + std::to_string(n) + receiver_note);
         }
     }
-    if (c.use != lua::CallUse::Discarded && std::none_of(rows.begin(), rows.end(), [](const auto* b) { return b->returns; }))
-        add(out, s, "no_result", binding, n, "unknown",
-            std::string("the value of ") + binding + " is " + (c.use == lua::CallUse::Indexed ? "indexed or called" : "used") +
-                "; the port binding returns nothing (nil)");
+    if (c.use == lua::CallUse::Discarded) return;
+    const std::string retail = retail_result(rows);
+    const std::string value = std::string("the value of ") + binding + " is " +
+                              (c.use == lua::CallUse::Indexed ? "indexed or called" : "used");
+    if (std::none_of(rows.begin(), rows.end(), [](const auto* b) { return b->returns; }) && retail != "none")
+        add(out, s, "no_result", binding, n, retail,
+            value + "; the port binding returns nothing (nil), " +
+                (retail == "returns" ? "retail's returns a value" : "retail's return count is not recovered"));
+    else if (std::all_of(rows.begin(), rows.end(), [](const auto* b) { return b->returns; }) && retail == "none")
+        add(out, s, "extra_result", binding, n, retail, value + "; the port binding returns a value, retail's returns nothing (nil)");
 }
 
 }  // namespace

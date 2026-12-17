@@ -607,7 +607,12 @@ counts it holds for); a count check that comes from a table or a macro is stated
 <Name or Class.Name> <min> <max or any>`. Retail's range comes from the count messages of `docs/re/lua_api.json`'s
 `arg_contract` ("Expected 2, got %d", "Expected 1 or 2", "at least 3"), or from an entry's `arg_count` {`min`, `max`
 (null: no bound), `check`} where the count test was read in the decompile because the message is stale ("Expected 8
-parameters" over a test `count < 8`). `alamo_lua_binding_arity_tests` (synthetic suite)
+parameters" over a test `count < 8`). Retail's return count is each entry's `returns` in `docs/re/lua_api.json`: the
+values the implementing function's fullest path pushes into its result table, read from the decompile by
+`engine/lua/tools/gen_retail_returns.py --export DIR` (its docstring states the rules; `--selftest` runs in the
+synthetic suite), or `null` with `returns_note` saying why it is not recovered (no implementing function, or a returned
+value the reading does not follow). `gen_bindings.py` refuses an entry with neither, so the table and the binding
+ledger stay in step (`BindingInfo::retail_returns`, 127 = unknown). `alamo_lua_binding_arity_tests` (synthetic suite)
 asserts that every implemented binding with a retail count has the same range in the port or an entry in an
 allowed-difference list that may only shrink (empty since #1710 gave the port retail's count checks). `tools/lint/check_tag_ledger.py` keeps the table in step with the
 code.
@@ -783,11 +788,16 @@ receiver), and a finding needs all of them to agree; a name a loadable script de
 is the script's own and is skipped. Against the binding table's call shapes ("Binding effect ledger"), `kind` is
 `rejected` (the port rejects the count; `retail` says whether retail's count `accepts` or `rejects` it, or is
 `unknown`), `retail_rejects` (the port runs a count retail's test rejects: retail stops the script), `ignored` (the port
-reads fewer arguments than passed where retail's count admits them), `no_result` (the value is used and the port binding
-returns nothing) or `range_differs` (once per binding the mod calls, at its first call: the port's range differs from
-retail's). The audit weighs `rejected` that retail accepts and `retail_rejects` most, then `ignored`, then `rejected`
-with no retail count and an indexed `no_result`, then `rejected` that retail rejects too, then an assigned or tested
-`no_result` (`use`: `dropped`, `used` or `indexed`) and `range_differs`.
+reads fewer arguments than passed where retail's count admits them), `no_result` (the value is used, the port binding
+returns nothing, and retail's returns a value, `retail`: `returns`, or its count is not recovered, `unknown`),
+`extra_result` (the value is used, the port binding returns one and retail's returns nothing: `retail`: `none`; retail
+hands the script nil) or `range_differs` (once per binding the mod calls, at its first call: the port's range differs
+from retail's). Retail's result is the binding's `returns` in `docs/re/lua_api.json` ("Binding effect ledger"); a
+binding both return nothing from, such as `FogOfWar.Reveal_All` (0x6a5b00), is no finding. The audit weighs `rejected`
+that retail accepts, `retail_rejects` and an indexed `no_result` retail returns most, then `ignored`, a used `no_result`
+retail returns and an indexed `extra_result`, then `rejected` with no retail count and an indexed `no_result` with no
+retail count, then `rejected` that retail rejects too and a used `extra_result`, then a used `no_result` with no retail
+count (`use`: `dropped`, `used` or `indexed`) and `range_differs`.
 
 **Run coverage in the audit.** `audit.run_inventory` lists what a run of the mod can reach, from the mod's own files
 (loose, or in a MEG the mod mounts; only the copy the game reads): each Lua script with its functions (the line of the

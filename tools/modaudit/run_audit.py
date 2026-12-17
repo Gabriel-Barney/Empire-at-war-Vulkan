@@ -105,15 +105,21 @@ def unloaded_scripts(report: dict, ctx: Context) -> set[str]:
 
 
 # Call shapes: a count the port rejects weighs most when retail's count accepts it, then one the port runs where retail
-# stops the script; an argument the port ignores that retail's count admits next; then an indexed value the port never
-# returns, a count retail rejects too, and last an assigned or tested nil and a binding whose ranges differ.
+# stops the script, and a value retail returns that the port's nil makes the script index; an argument the port ignores
+# that retail's count admits next, with a used value retail returns and the port does not, and an indexed value the
+# port returns where retail's nil stops the script; then an indexed nil with no retail count, a count retail rejects too
+# and a used value retail lacks; last a used nil with no retail count and a binding whose ranges differ.
 CALL_SHAPE_WEIGHT = {("rejected", "accepts"): 5, ("retail_rejects", "rejects"): 5, ("ignored", "accepts"): 4,
-                     ("rejected", "unknown"): 3, ("no_result", "indexed"): 3, ("rejected", "rejects"): 2, ("no_result", "used"): 1,
-                     ("range_differs", "differs"): 1}
+                     ("rejected", "unknown"): 3, ("rejected", "rejects"): 2, ("range_differs", "differs"): 1}
+RESULT_WEIGHT = {("no_result", "returns", "indexed"): 5, ("no_result", "returns", "used"): 4,
+                 ("extra_result", "none", "indexed"): 4, ("no_result", "unknown", "indexed"): 3,
+                 ("extra_result", "none", "used"): 2, ("no_result", "unknown", "used"): 1}
 
 
 def call_shape_weight(c: dict) -> int:
-    return CALL_SHAPE_WEIGHT.get((c["kind"], c["use"] if c["kind"] == "no_result" else c["retail"]), 1)
+    if c["kind"] in ("no_result", "extra_result"):
+        return RESULT_WEIGHT.get((c["kind"], c["retail"], c["use"]), 1)
+    return CALL_SHAPE_WEIGHT.get((c["kind"], c["retail"]), 1)
 
 
 def call_shapes_family(report: dict, ctx: Context | None = None) -> dict:
@@ -357,11 +363,13 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
         {"file": "A.LUA", "line": 3, "kind": "range_differs", "binding": "X", "args": 0, "retail": "differs", "use": "dropped", "text": "x"},
         {"file": "A.LUA", "line": 5, "kind": "rejected", "binding": "Y", "args": 2, "retail": "rejects", "use": "dropped", "text": "y"},
         {"file": "A.LUA", "line": 7, "kind": "no_result", "binding": "N", "args": 1, "retail": "unknown", "use": "indexed", "text": "n"},
+        {"file": "A.LUA", "line": 8, "kind": "no_result", "binding": "R", "args": 1, "retail": "returns", "use": "used", "text": "r"},
+        {"file": "A.LUA", "line": 9, "kind": "extra_result", "binding": "E", "args": 0, "retail": "none", "use": "used", "text": "e"},
         {"file": "B.LUA", "line": 1, "kind": "rejected", "binding": "Z", "args": 3, "retail": "accepts", "use": "used", "text": "z"}]}}},
         "base", no_tables)
     shapes = shaped["families"][3]
-    assert shapes["measured"] and [x["binding"] for x in shapes["findings"]] == ["Z", "N", "Y", "X"], shapes
-    assert "| Call shapes | 4 | 4 of 9 engine calls in 2 mod scripts" in markdown(shaped)
+    assert shapes["measured"] and [x["binding"] for x in shapes["findings"]] == ["Z", "R", "N", "Y", "E", "X"], shapes
+    assert "| Call shapes | 6 | 6 of 9 engine calls in 2 mod scripts" in markdown(shaped)
     if exe:
         assert fixture and out, "--selftest with --mod-check needs --fixture and --out"
         game = os.path.join(os.path.abspath(fixture), "corruption")  # a relative MODPATH is relative to the game folder
@@ -401,8 +409,9 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
         checks = run_mod_check(exe, game, ["MODPATH=" + os.path.join(game, "Mods", "FixtureChecks")], os.path.join(out, "checks"))
         assert checks is not None
         found = build_audit(checks, default_name(checks), no_tables)["families"][3]["findings"]
-        assert [(x["kind"], x["binding"], x["line"]) for x in found] == [("no_result", "Game_Message", 18),
-                                                                         ("rejected", "Add_Objective", 17)], found
+        assert [(x["kind"], x["binding"], x["line"]) for x in found] == [
+            ("no_result", "GameObjectWrapper.Event_Object_In_Range", 19), ("rejected", "Add_Objective", 17),
+            ("extra_result", "GameObjectWrapper.Stop", 20)], found
         assert not families[5]["measured"] and "no sweep document" in families[5]["summary"], families[5]
         assert "functions run 1 / 2" in md and "unit types fielded 1 / 2" in md and "## Run coverage" in md, md
     print("run_audit selftest: OK")

@@ -320,16 +320,20 @@ void test_compat_checks(const std::string& foc) {
     CHECK(r.grade.grade == "G1" && !r.grade.g3_static);
     const std::string js = alamo::game::format_mod_report_json(r);
     CHECK(contains(js, "\"CHECKS_NO_SUCH_REWARD\""));
-    // the audit's call shapes (docs/MODS.md "Audit"): Checks_Scoring.lua's extra argument and indexed nothing.
+    // the audit's call shapes (docs/MODS.md "Audit"): Checks_Scoring.lua's extra argument, the tested value retail's
+    // Event_Object_In_Range returns and the port's does not, and the returned value of the port's Stop that retail's
+    // lacks; not Game_Message's indexed nothing (retail returns nothing either).
     const alamo::game::CallShapes& shapes = r.audit.call_shapes;
-    CHECK(shapes.ran && shapes.scripts == 3 && shapes.findings.size() == 2);
-    if (shapes.findings.size() == 2) {
+    CHECK(shapes.ran && shapes.scripts == 3 && shapes.findings.size() == 3);
+    if (shapes.findings.size() == 3) {
         const auto& extra = shapes.findings[0];
         const auto& nothing = shapes.findings[1];
+        const auto& more = shapes.findings[2];
         CHECK(icontains(extra.file, "Checks_Scoring.lua") && extra.line == 17 && extra.kind == "rejected");
-        CHECK(extra.binding == "Add_Objective" && extra.args == 3 && extra.retail == "rejects");
-        CHECK(nothing.file == extra.file && nothing.line == 18 && nothing.kind == "no_result" && nothing.binding == "Game_Message");
-        CHECK(extra.use == "dropped" && nothing.use == "indexed");
+        CHECK(extra.binding == "Add_Objective" && extra.args == 3 && extra.retail == "rejects" && extra.use == "dropped");
+        CHECK(nothing.file == extra.file && nothing.line == 19 && nothing.kind == "no_result" && nothing.retail == "returns");
+        CHECK(nothing.binding == "GameObjectWrapper.Event_Object_In_Range" && nothing.use == "used");
+        CHECK(more.line == 20 && more.kind == "extra_result" && more.binding == "GameObjectWrapper.Stop" && more.retail == "none");
     }
     for (const auto& f : shapes.findings) std::printf("  call shape: %s(%u) %s %s\n", f.file.c_str(), f.line, f.kind.c_str(), f.text.c_str());
     CHECK(contains(js, "\"call_shapes\": {") && contains(js, "\"kind\": \"no_result\""));
