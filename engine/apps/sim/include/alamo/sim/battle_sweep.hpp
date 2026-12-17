@@ -34,6 +34,11 @@ struct SweepAbility {
 };
 struct SweepResult {
     std::string type;
+    // What the group's member types are meant to do, from their data (docs/MODS.md "Directed sweep"), in this order:
+    // "self_destruct" (no weapon, and SELF_DESTRUCT its only ability: dummies and spawners), "immobile" (a locomotor and no speed), "unarmed" (no
+    // weapon), "untargetable" (Is_Valid_Target No, or immune to damage). None: an ordinary unit.
+    std::vector<std::string> classes;
+    std::vector<std::string> skipped;  // the invariants the classes do not apply, in invariant order
     uint32_t fielded = 0;    // battle units the group's spawn created (company and squadron members)
     int8_t moved = -1;       // -1: no member can move; 0: a mover did not move; 1: every mover moved
     bool stuck = false;      // a mover stopped short of its goal and made no progress for SweepLimits::stall_frames
@@ -46,7 +51,7 @@ struct SweepResult {
     std::vector<std::string> lua_texts;  // the first 3 of their distinct texts (object ids stripped), in text order
     std::string error;       // an exception thrown by the step (the battle may be unusable afterwards)
     std::vector<std::string> failed;  // the invariants that failed: created, moved, stuck, fired:<type>/<weapon>,
-                                      // damage, destroyed, finite, lua, ability:<name>, exception
+                                      // damage, destroyed, finite, lua, ability:<name>, exception (never a skipped one)
 };
 
 // Readies the running battle for a sweep: holds it open (a victory hold: losing every unit does not end it) and removes

@@ -1,7 +1,8 @@
 # ctest driver of alamo_headless_sweep (#1668, sweep_run.hpp). -D EXE, OUT (a folder).
 # 1. The synthetic sweep at 0 and 4 workers writes the same alamo.sweep document.
 # 2. The document lists every synthetic type; the planted SWP_Dud_Frigate fails "fired" for its only weapon and "damage",
-#    the other types fail nothing.
+#    SWP_Stalled_Frigate (too slow) fails "moved" and "stuck", the as slow SWP_Spawner_Dummy is classed "self_destruct",
+#    "unarmed", "untargetable" and skips those checks; the other types fail nothing.
 # 3. A run that ends while SWP_Corvette is fielded (--sweep-exit-at, as a crash) and its --sweep-resume give a document
 #    with SWP_Corvette failed "crash" and the types after it swept.
 # 4. #1858: the scripted-object sweep (--sweep-scripts) at 0 and 4 workers writes the same document; the planted
@@ -26,25 +27,24 @@ if(NOT _schema STREQUAL "alamo.sweep")
   message(FATAL_ERROR "document schema is ${_schema}, not alamo.sweep")
 endif()
 
-# The failed invariants of `type` in `doc`'s list `entries` (default types), joined with ","; "missing" when the
-# document does not list it.
-function(failed_of doc type out)
+# The key `key` (a list of strings) of `type` in `doc`'s list `entries` (default types), joined with ","; "missing" when
+# the document does not list it.
+function(list_of doc type key out)
   set(_entries types)
-  if(ARGC GREATER 3)
-    set(_entries "${ARGV3}")
+  if(ARGC GREATER 4)
+    set(_entries "${ARGV4}")
   endif()
-  set(${out} "missing" PARENT_SCOPE)
   string(JSON _n LENGTH "${doc}" ${_entries})
   math(EXPR _last "${_n} - 1")
   foreach(_i RANGE ${_last})
     string(JSON _t GET "${doc}" ${_entries} ${_i} type)
     if(_t STREQUAL type)
-      string(JSON _k LENGTH "${doc}" ${_entries} ${_i} failed)
+      string(JSON _k LENGTH "${doc}" ${_entries} ${_i} ${key})
       set(_list "")
       if(_k GREATER 0)
         math(EXPR _klast "${_k} - 1")
         foreach(_j RANGE ${_klast})
-          string(JSON _f GET "${doc}" ${_entries} ${_i} failed ${_j})
+          string(JSON _f GET "${doc}" ${_entries} ${_i} ${key} ${_j})
           list(APPEND _list "${_f}")
         endforeach()
       endif()
@@ -53,16 +53,35 @@ function(failed_of doc type out)
       return()
     endif()
   endforeach()
+  set(${out} "missing" PARENT_SCOPE)
 endfunction()
 
-foreach(_pair "SWP_Frigate=" "SWP_Corvette=" "SWP_Dud_Frigate=fired:SWP_Dud_Frigate/HP_SWP_Dud,damage")
+set(_expected "SWP_Frigate=" "SWP_Corvette=" "SWP_Dud_Frigate=fired:SWP_Dud_Frigate/HP_SWP_Dud,damage"
+              "SWP_Stalled_Frigate=moved,stuck" "SWP_Spawner_Dummy=")
+foreach(_pair ${_expected})
   string(FIND "${_pair}" "=" _eq)
   string(SUBSTRING "${_pair}" 0 ${_eq} _type)
   math(EXPR _rest "${_eq} + 1")
   string(SUBSTRING "${_pair}" ${_rest} -1 _want)
-  failed_of("${_doc0}" ${_type} _got)
+  list_of("${_doc0}" ${_type} failed _got)
   if(NOT _got STREQUAL _want)
     message(FATAL_ERROR "${_type}: failed invariants '${_got}', expected '${_want}'")
+  endif()
+endforeach()
+
+foreach(_want "SWP_Spawner_Dummy|classes|self_destruct,unarmed,untargetable" "SWP_Spawner_Dummy|skipped|moved,stuck,fired,damage,destroyed"
+              "SWP_Stalled_Frigate|classes|" "SWP_Stalled_Frigate|skipped|")
+  string(REPLACE "|" ";" _parts "${_want}")
+  list(GET _parts 0 _type)
+  list(GET _parts 1 _key)
+  list(LENGTH _parts _np)
+  set(_value "")
+  if(_np GREATER 2)
+    list(GET _parts 2 _value)
+  endif()
+  list_of("${_doc0}" ${_type} ${_key} _got)
+  if(NOT _got STREQUAL _value)
+    message(FATAL_ERROR "${_type}: ${_key} '${_got}', expected '${_value}'")
   endif()
 endforeach()
 
@@ -77,12 +96,13 @@ if(NOT _rc EQUAL 0)
   message(FATAL_ERROR "--sweep-resume failed (exit ${_rc}):\n${_out}${_err}")
 endif()
 file(READ "${OUT}/crash.json" _crash)
-foreach(_pair "SWP_Frigate=" "SWP_Corvette=crash" "SWP_Dud_Frigate=fired:SWP_Dud_Frigate/HP_SWP_Dud,damage")
+list(TRANSFORM _expected REPLACE "^SWP_Corvette=$" "SWP_Corvette=crash")
+foreach(_pair ${_expected})
   string(FIND "${_pair}" "=" _eq)
   string(SUBSTRING "${_pair}" 0 ${_eq} _type)
   math(EXPR _rest "${_eq} + 1")
   string(SUBSTRING "${_pair}" ${_rest} -1 _want)
-  failed_of("${_crash}" ${_type} _got)
+  list_of("${_crash}" ${_type} failed _got)
   if(NOT _got STREQUAL _want)
     message(FATAL_ERROR "after the resume, ${_type}: failed invariants '${_got}', expected '${_want}'")
   endif()
@@ -107,9 +127,9 @@ foreach(_pair "SWP_Scoring_Reader=lua" "SWP_Base_Error_A=lua" "SWP_Base_Error_B=
   string(SUBSTRING "${_pair}" 0 ${_eq} _type)
   math(EXPR _rest "${_eq} + 1")
   string(SUBSTRING "${_pair}" ${_rest} -1 _want)
-  failed_of("${_scripts0}" ${_type} _got scripts)
+  list_of("${_scripts0}" ${_type} failed _got scripts)
   if(NOT _got STREQUAL _want)
     message(FATAL_ERROR "scripted-object sweep, ${_type}: failed invariants '${_got}', expected '${_want}'")
   endif()
 endforeach()
-message(STATUS "alamo_headless --sweep: 0 / 4 workers identical, planted dud found, crash attributed, planted script errors found")
+message(STATUS "alamo_headless --sweep: 0 / 4 workers identical, planted dud and stalled ship found, spawner dummy classed, crash attributed, planted script errors found")

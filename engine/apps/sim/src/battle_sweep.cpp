@@ -60,6 +60,7 @@ public:
         group_ = spawn(type, company, base(), player_);
         r.fielded = static_cast<uint32_t>(group_.size());
         expected(r);
+        classify(r);
         tick(r);
         if (!group_.empty()) {
             move(r);
@@ -168,6 +169,39 @@ private:
             ability_index_[a] = r.abilities.size();
             r.abilities.push_back({ta::ability_type_info(a).name, on_at_spawn.count(a) != 0});
         }
+    }
+
+    // SweepResult::classes from the members' data (combat, ability and movement tables), and the invariants they skip.
+    void classify(SweepResult& r) {
+        if (group_.empty()) return;
+        TacticalBattle& b = *battle();
+        const tc::CombatData& data = b.combat().data();
+        const bool unarmed = r.weapons.empty();
+        const bool self_destruct_only = !ability_index_.empty() &&
+            std::all_of(ability_index_.begin(), ability_index_.end(), [](const auto& a) { return a.first == ta::kSelfDestruct; });
+        const std::vector<ObjectId> ids = movers();
+        const bool immobile = !ids.empty() && std::all_of(ids.begin(), ids.end(), [&](ObjectId id) {
+            return !(b.movement().view(id).max_speed > 0.0f);
+        });
+        const objects::GameObjectTypes& types = mode()->types();
+        const bool untargetable = std::all_of(group_.begin(), group_.end(), [&](ObjectId id) {
+            const uint32_t d = b.combat().desc_index(id);
+            if (d >= data.units.size()) return false;
+            const int32_t t = data.units[d].object_type;
+            return data.units[d].immune_to_damage ||
+                   (t >= 0 && static_cast<size_t>(t) < types.size() && !types.get(static_cast<uint32_t>(t), objects::tags::Is_Valid_Target));
+        });
+        if (unarmed && self_destruct_only) r.classes.push_back("self_destruct");
+        if (immobile) r.classes.push_back("immobile");
+        if (unarmed) r.classes.push_back("unarmed");
+        if (untargetable) r.classes.push_back("untargetable");
+        if ((unarmed && self_destruct_only) || immobile) r.skipped = {"moved", "stuck"};
+        if (unarmed) r.skipped.insert(r.skipped.end(), {"fired", "damage"});
+        if (untargetable) r.skipped.push_back("destroyed");
+    }
+
+    bool skipped(const SweepResult& r, std::string_view invariant) const {
+        return std::find(r.skipped.begin(), r.skipped.end(), invariant) != r.skipped.end();
     }
 
     size_t weapon_slot(std::string_view type, std::string_view weapon, SweepResult& r) {
@@ -334,12 +368,12 @@ private:
 
     void judge(SweepResult& r) {
         if (r.fielded == 0) r.failed.push_back("created");
-        if (r.moved == 0) r.failed.push_back("moved");
-        if (r.stuck) r.failed.push_back("stuck");
+        if (r.moved == 0 && !skipped(r, "moved")) r.failed.push_back("moved");
+        if (r.stuck && !skipped(r, "stuck")) r.failed.push_back("stuck");
         for (const SweepWeapon& w : r.weapons)
             if (w.shots == 0) r.failed.push_back("fired:" + w.type + "/" + w.weapon);
         if (r.fielded && !r.weapons.empty() && r.damage <= 0.0) r.failed.push_back("damage");
-        if (r.fielded && r.survivors) r.failed.push_back("destroyed");
+        if (r.fielded && r.survivors && !skipped(r, "destroyed")) r.failed.push_back("destroyed");
         if (r.non_finite) r.failed.push_back("finite");
         if (r.lua_errors) r.failed.push_back("lua");
         for (const SweepAbility& a : r.abilities)

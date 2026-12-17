@@ -271,8 +271,9 @@ def selftest(exe: str | None, out: str | None) -> int:
         rc = sweep(exe, "synthetic", path, ["--workers", "4"], exit_at="SWP_Corvette", log=lambda s: None)
         assert rc == 0 and os.path.isfile(path), rc
         got = sweep_family({}, Sweeps.from_paths([path]))
-        assert [(x["name"], x["kind"]) for x in got["findings"]] == [("SWP_Corvette", "crash"), ("SWP_Dud_Frigate", "fired")], got
-        assert got["figures"]["types"] == 3, got
+        assert [(x["name"], x["kind"]) for x in got["findings"]] == [
+            ("SWP_Corvette", "crash"), ("SWP_Dud_Frigate", "fired"), ("SWP_Stalled_Frigate", "moved")], got
+        assert got["figures"]["types"] == 5, got
         # #1858: the scripted-object sweep of the synthetic markers. SWP_Scoring_Reader's top level reads a GlobalValue the
         # scoring script set: while #1855 is open the loader runs it before the session's GlobalValues are attached and it
         # fails to load (the planted finding; once #1855 is fixed it loads and this list loses its entry).

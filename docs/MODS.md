@@ -861,17 +861,29 @@ any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod argument
 | `exception` | the step threw; the next group starts a new battle |
 | `crash` | the process ended while the group was fielded (below) |
 
+Before it judges a group, the sweep sorts it by what its member types are meant to do, from their data (the battle's
+combat, ability and movement tables, never the type's name), and skips the invariants that do not fit. A group can be
+in several classes; one in none is an ordinary unit and gets every check.
+
+| Class | The members' data | Skipped |
+|---|---|---|
+| `self_destruct` | no weapon, and SELF_DESTRUCT is the only unit ability (dummies and spawners such as Thrawn's Revenge's GroundWar formations) | `moved`, `stuck` |
+| `immobile` | a locomotor and a max speed of 0 (markers and layer dummies) | `moved`, `stuck` |
+| `unarmed` | no weapon | `fired`, `damage` |
+| `untargetable` | every member has `Is_Valid_Target` No or is immune to damage | `destroyed` |
+
 `--sweep-out FILE` writes the `alamo.sweep` document: `schema`, `version`, `run`, `kind`, `map`, `types`
-[{`type`, `fielded`, `moved` (`null`: nothing can move), `stuck`, `weapons` [{`type`, `weapon`, `shots`}],
+[{`type`, `classes`, `skipped` (the invariants its classes skip, in table order), `fielded`, `moved` (`null`: nothing can move), `stuck`, `weapons` [{`type`, `weapon`, `shots`}],
 `abilities` [{`ability`, `used`}], `damage`, `survivors`, `non_finite`, `lua_errors`, `lua_texts` (the first three distinct error texts, object ids stripped), `error`, `failed`}], in type
 order. It holds no timing or worker count, and the sweep is the only thing in its battle, so every worker count writes
 the same bytes. `FILE.progress` records each group before it is fielded and its result after; `--sweep-resume` keeps
 the finished types, records a type begun and never finished as failed `crash`, and goes on after it.
 `python -I tools/modaudit/sweep.py --kind space|land --out FILE <mod args>` runs the sweep and resumes it after each
 early end (a crash, or no progress for `--stall` seconds, 900 by default: the run is killed); put the documents in the setup's corpus folder as `space.sweep.json` and `land.sweep.json` for
-`run_audit.py --setup`. `--sweep synthetic` sweeps three ships on a box map, one of them (`SWP_Dud_Frigate`) with a
-weapon that can never reach a target (ctest `alamo_headless_sweep`, which also crashes a sweep on purpose with
-`--sweep-exit-at NAME` and resumes it). The sweep findings are leads like the other families: a weapon an ability
+`run_audit.py --setup`. `--sweep synthetic` sweeps five ships on a box map: `SWP_Dud_Frigate` has a weapon that can
+never reach a target, `SWP_Stalled_Frigate` is too slow to leave its spot and `SWP_Spawner_Dummy`, as slow, is a
+`self_destruct` dummy (ctest `alamo_headless_sweep`, which also crashes a sweep on purpose with `--sweep-exit-at NAME` and resumes
+it). The sweep findings are leads like the other families: a weapon an ability
 switches on, or one that only fires at a target class the mirror group is not, fails `fired` without a fault.
 
 **Scripted objects.** `--sweep-scripts` (`sweep.py --scripts`) sweeps the scripted object types instead of the unit
