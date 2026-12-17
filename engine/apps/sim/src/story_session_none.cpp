@@ -45,6 +45,7 @@ bool StorySession::start(const StoryStart&, std::vector<std::string>* diagnostic
     return false;
 }
 void StorySession::service(uint64_t, double) {}
+bool StorySession::sweep_fire(size_t, uint32_t, uint32_t) { return false; }
 double StorySession::t9_seconds(uint64_t mode_frame) {
     return static_cast<double>(static_cast<float>(mode_frame) * (1.0f / 30.0f));
 }

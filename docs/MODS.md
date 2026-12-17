@@ -396,7 +396,7 @@ C++ tools; each starts with `schema` and `version`, and the versioning rule abov
 | `alamo.effect_audit` | 1 | `alamo_effect_audit --json` | tools |
 | `alamo.mod_audit` | 1 | `tools/modaudit/run_audit.py` ("Audit") | a reader; `audit.md` beside it is its summary |
 | `alamo.run_coverage` | 1 | `alamo_headless --skirmish-ai ... --audit-out FILE`, `--economy --galactic-ai ... --audit-out FILE` or `--sweep ... --audit-out FILE` (`alamo/core/run_coverage.hpp`, its own writer; "Run coverage") | tools |
-| `alamo.sweep` | 2 | `alamo_headless --sweep space\|land\|synthetic [--sweep-scripts] --sweep-out FILE` (`headless/sweep_run.cpp`, its own writer; "Directed sweep") | the audit's `sweep` family |
+| `alamo.sweep` | 3 | `alamo_headless --sweep space\|land\|synthetic\|story\|story-synthetic [--sweep-scripts] --sweep-out FILE` (`headless/sweep_run.cpp`, its own writer; "Directed sweep") | the audit's `sweep` family |
 
 ### The mod picker
 
@@ -700,7 +700,7 @@ never an empty list that reads as "nothing found". `--report FILE` audits an exi
 | `reader_sites` | The load report's `audit.tags_set`, `docs/re/field_reader_sites.tsv`, the port's consumer files | A tag the mod sets whose retail readers and the port's disagree |
 | `call_shapes` | The load report's `audit.call_shapes` (`mod_check_call_shapes.cpp`) | A call of an engine binding in the mod's own Lua whose argument count, `.` / `:` or use of the value the port treats differently from retail's argument contract |
 | `run_coverage` | The load report's `audit.run_inventory` (`mod_check_inventory.cpp`), the `alamo.run_coverage` documents of the corpus runs and the directed sweeps | The mod's own content no run reached: a script never loaded, a function or a run of code lines never executed, a binding the scripts call never called, a unit type never fielded, a projectile never spawned, an ability never used (switched on, a targeted one issued or applied, or its effect on), a hardpoint never fired, a story event never fired |
-| `sweep` | The `alamo.sweep` documents of a directed sweep (`--sweep FILE\|DIR`; `--setup`: `*.sweep.json` in the setup's newest corpus folder that has one) | A unit type that failed an invariant of the sweep; an object-script error the scripted-object sweep raised, once per distinct text with the scripts and types that raised it ("Directed sweep") |
+| `sweep` | The `alamo.sweep` documents of a directed sweep (`--sweep FILE\|DIR`; `--setup`: `*.sweep.json` in the setup's newest corpus folder that has one) | A unit type that failed an invariant of the sweep; an object-script error the scripted-object sweep raised, once per distinct text with the scripts and types that raised it; a story sweep's Lua and reward errors, campaigns whose story did not start and the events it could not drive ("Directed sweep") |
 
 **Quirk comments.** Comments are read from the raw bytes: XML comments, Lua block comments and runs of Lua line
 comments that each start their line, on consecutive lines (one comment). A comment is reported once, under the first phrase of the family's table
@@ -930,6 +930,34 @@ while #1855 is open), two types sharing a script whose `Base_Definitions` fails,
 resume, and a clean one (`alamo_headless_sweep`, `alamo_modaudit_sweep_tests`). A script that expects a player, a map
 object or a story its battle does not have fails here without a fault: on Thrawn's Revenge (2026-12-17) the main-menu
 battle controllers and the instant-action spawners do.
+
+**Story.** `--sweep story` (`sweep.py --kind story`, #1869) fires every story event of the mod's campaigns once. The
+campaign runs that the corpus makes play one campaign for a few thousand frames, so they fire few of a mod's events
+(Thrawn's Revenge: 47 of 2270); the story sweep fires each event directly, skipping its trigger (decision on #1869:
+fire through the story system; a pass that satisfies the triggers the port implements is a follow-up). For each
+campaign in data order (`--map CAMPAIGN` for one), unless every plots file it names was swept with an earlier one, it
+starts a session as `--galactic-ai --story` does: the campaign's galaxy, its plot sets, its AI players at Normal (the
+plot scripts read the AI's perception), the scoring script, every conflict auto-resolved. Then every event of every plot
+of its plot sets, in set, plot and event order, unless an earlier campaign swept an event of that name in a plot file of
+that name, is fired as the host fire does (`StorySession::sweep_fire`: whatever its armed or fired state; its
+`Story_Event_Trigger`, reward and dependants) and followed by 8 frames, so the plot's script is serviced and its state
+machine reacts. A reward that ends the campaign gives the next event a fresh session. `--sweep-limit N` stops after N
+events; `--sweep-exit-at EVENT` and `--sweep-resume` work per event. The document's `campaigns` lists [{`campaign`,
+`error`}] the campaigns started (`error`: why the session or its story did not start) and `events` the events swept
+[{`campaign`, `plot`, `event`, `event_type`, `reward`, `effect` (`none`, `applied` by the story session or model, `ui`
+only, `other`, `ignored` as retail does, `missing` in the port, `unknown`: `alamo/sim/story_rewards.hpp`), `fired`,
+`skipped` (why it did not fire: disabled when its turn came, or an `Inactive_Delay`), `errors` (the story's messages
+from the fire to the end of its frames, frame stripped), `error`, `failed` (`crash`, `exception`)}], in campaign, plot
+and event name order; the unit sweeps' `campaigns` and `events` are empty. The audit makes one finding per distinct
+error text: a plot script's Lua error weighs 3 (its file and line), a failed reward 2 (an event fired out of turn can
+lack the parameters its script sets before firing it), a campaign whose story did not start 4, an event that crashed
+or threw 5; at weight 1 it lists each event that did not fire and each plot of the load report's inventory that no
+started campaign loads (a tactical plot set: a battle loads it). `--sweep story-synthetic` sweeps one synthetic plot
+with a script: a Lua error in `Story_Event_Trigger`, a reward that names no planet, a reward the port does not know,
+an event an earlier reward disables, and a clean one (`alamo_headless_sweep`, `alamo_modaudit_sweep_tests`). On
+Thrawn's Revenge (2026-12-17, 14 s) it started 23 campaigns and fired 1955 events (run coverage: 1956 of 2270 with the
+corpus runs, 47 without); the 298 events of the inventory it did not reach are its tactical plot sets and the Caamas
+Crisis plots, whose campaigns' story does not start (#1884).
 
 ### Determinism with mods
 

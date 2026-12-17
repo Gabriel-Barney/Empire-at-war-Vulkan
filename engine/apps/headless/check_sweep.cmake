@@ -8,6 +8,8 @@
 # 4. #1858: the scripted-object sweep (--sweep-scripts) at 0 and 4 workers writes the same document; the planted
 #    markers fail "lua" (SWP_Scoring_Reader's load while #1855 is open, SWP_Base_Error's Base_Definitions for both types
 #    that share it, SWP_Resume_Error's first resume) and SWP_Clean fails nothing.
+# 5. #1869: the synthetic story sweep (--sweep story-synthetic) at 0 and 4 workers writes the same document; every event
+#    but SWP_Story_Disabled (an earlier event's reward disabled it) fires.
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")
 foreach(_w 0 4)
@@ -132,4 +134,28 @@ foreach(_pair "SWP_Scoring_Reader=lua" "SWP_Base_Error_A=lua" "SWP_Base_Error_B=
     message(FATAL_ERROR "scripted-object sweep, ${_type}: failed invariants '${_got}', expected '${_want}'")
   endif()
 endforeach()
-message(STATUS "alamo_headless --sweep: 0 / 4 workers identical, planted dud and stalled ship found, spawner dummy classed, crash attributed, planted script errors found")
+foreach(_w 0 4)
+  execute_process(COMMAND "${EXE}" --sweep story-synthetic --quiet --workers ${_w} --sweep-out "${OUT}/story_w${_w}.json"
+                  RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+  if(NOT _rc EQUAL 0)
+    message(FATAL_ERROR "alamo_headless --sweep story-synthetic at ${_w} workers failed (exit ${_rc}):\n${_out}${_err}")
+  endif()
+  file(READ "${OUT}/story_w${_w}.json" _story${_w})
+endforeach()
+if(NOT _story0 STREQUAL _story4)
+  message(FATAL_ERROR "the story sweep documents of 0 and 4 workers differ: ${OUT}")
+endif()
+string(JSON _n LENGTH "${_story0}" events)
+set(_not_fired "")
+math(EXPR _last "${_n} - 1")
+foreach(_i RANGE ${_last})
+  string(JSON _fired GET "${_story0}" events ${_i} fired)
+  if(NOT _fired)
+    string(JSON _e GET "${_story0}" events ${_i} event)
+    list(APPEND _not_fired "${_e}")
+  endif()
+endforeach()
+if(NOT _n EQUAL 6 OR NOT _not_fired STREQUAL "SWP_Story_Disabled")
+  message(FATAL_ERROR "story sweep: ${_n} events, not fired '${_not_fired}'; expected 6 and 'SWP_Story_Disabled'")
+endif()
+message(STATUS "alamo_headless --sweep: 0 / 4 workers identical, planted dud and stalled ship found, spawner dummy classed, crash attributed, planted script errors found, synthetic story swept")
