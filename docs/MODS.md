@@ -709,7 +709,14 @@ audit ranks them in the same order: `engine` ("engine bug", "in the engine", "va
 `hardcoded`, `failure` (crash, desync, "does not work", "buggy"), `constraint` ("must be", "do not change", "or the
 game ..."). Phrases that match most comments in real mods are left out ("bug", "the engine", "must have"). An XML comment whose text starts with `<` is
 commented-out markup and is skipped, and so is a comment the base game's copy of the same file already has (a mod
-that replaces a base file keeps the original's comments). `line` is the line of the matched phrase.
+that replaces a base file keeps the original's comments). `line` is the line of the matched phrase. API documentation
+is skipped: a Lua comment with an EmmyLua annotation (`@param`, `@return`, `@public`, `@class`, `@field`, `@type`, ...,
+and the `@since` of the base game's own doc comments) is a description of a function for an editor, doc text around the
+annotations included. So are definition stubs: a Lua file outside every script root (the game never loads it, like the
+`eaw-*-emmyluadoc.lua` files some mods ship in `Data\Scripts`), and one whose code only declares empty functions
+(`function A.b(x) end`) and empty tables (`A = {}`). `run_audit.py` ranks a comment in a script nothing loads (the load
+report's `lua.unused_scripts`, which no data names or script requires, and no run coverage document lists) below every
+comment in a loaded file (`loaded: false`, a tenth of its kind's weight).
 
 **Value census.** The census compares the values of the object types the mod's own files define (the copy the game
 reads comes from a mod, loose or in a MEG it mounts) with every value the base game's object types set for the same
