@@ -69,10 +69,12 @@ struct Args {
     bool scripts = false;  // --sweep-scripts (#1858): every scripted type of the battle kind, not the unit groups
 };
 
-// ---- synthetic data: a box space map, two sides and six ship types. Planted: SWP_Dud_Frigate's only weapon is out of
+// ---- synthetic data: a box space map, two sides and eight ship types. Planted: SWP_Dud_Frigate's only weapon is out of
 // reach of any target (Fire_Range_Distance 1), so it never fires; SWP_Stalled_Frigate is too slow to leave its spot; the
 // unarmed, untargetable SWP_Spawner_Dummy is as slow, but SELF_DESTRUCT is its only ability, so its class skips moving;
-// SWP_Misread_Corvette is a plain corvette whose Max_Speed the sweep reads at half (SweepLimits::misread_type) ----
+// SWP_Misread_Corvette is a plain corvette whose Max_Speed the sweep reads at half (SweepLimits::misread_type);
+// SWP_Turbo_Corvette's TURBO (x1.5 SPEED for 2 s, 3 s recharge) is measured, and SWP_Misread_Turbo_Corvette's, the same
+// ability, is read with half its bonus and duration (SweepLimits::misread_ability_type) ----
 const char* kTypes = R"(<SWP>
  <Planet Name="SWP_Planet"><Behavior>PLANET</Behavior><Terrain>Temperate</Terrain></Planet>
  <Projectile Name="SWP_Laser_Proj"><Max_Speed>40</Max_Speed><Projectile_Damage>120</Projectile_Damage>
@@ -90,6 +92,12 @@ const char* kTypes = R"(<SWP>
  <SpaceUnit Name="SWP_Dud_Frigate"><Variant_Of_Existing_Type>SWP_Frigate</Variant_Of_Existing_Type>
   <HardPoints>HP_SWP_Dud</HardPoints></SpaceUnit>
  <SpaceUnit Name="SWP_Misread_Corvette"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type></SpaceUnit>
+ <SpaceUnit Name="SWP_Turbo_Corvette"><Variant_Of_Existing_Type>SWP_Corvette</Variant_Of_Existing_Type>
+  <Behavior>DUMMY_STARSHIP, SELECTABLE, DAMAGE_TRACKING, ABILITY_COUNTDOWN</Behavior>
+  <Unit_Abilities_Data SubObjectList="Yes"><Unit_Ability><Type>TURBO</Type><Expiration_Seconds>2</Expiration_Seconds>
+   <Recharge_Seconds>3</Recharge_Seconds><Mod_Multiplier>SPEED_MULTIPLIER, 1.5</Mod_Multiplier></Unit_Ability></Unit_Abilities_Data>
+ </SpaceUnit>
+ <SpaceUnit Name="SWP_Misread_Turbo_Corvette"><Variant_Of_Existing_Type>SWP_Turbo_Corvette</Variant_Of_Existing_Type></SpaceUnit>
  <SpaceUnit Name="SWP_Stalled_Frigate"><Variant_Of_Existing_Type>SWP_Frigate</Variant_Of_Existing_Type>
   <Max_Speed>0.001</Max_Speed></SpaceUnit>
  <SpaceUnit Name="SWP_Spawner_Dummy"><Behavior>DUMMY_STARSHIP</Behavior><Victory_Relevant>No</Victory_Relevant>
@@ -489,9 +497,14 @@ std::string result_json(const sim::SweepResult& r) {
              ", \"shots\": " + std::to_string(r.weapons[i].shots) + ", \"shot_damage\": " + measure_json(r.weapons[i].damage) +
              ", \"interval\": " + measure_json(r.weapons[i].interval) + ", \"range\": " + measure_json(r.weapons[i].range) + "}";
     o += "], \"abilities\": [";
-    for (size_t i = 0; i < r.abilities.size(); ++i)
-        o += (i ? ", " : "") + std::string("{\"ability\": ") + json_string(r.abilities[i].ability) + ", \"used\": " +
-             (r.abilities[i].used ? "true" : "false") + "}";
+    for (size_t i = 0; i < r.abilities.size(); ++i) {
+        const sim::SweepAbility& a = r.abilities[i];
+        o += (i ? ", " : "") + std::string("{\"ability\": ") + json_string(a.ability) + ", \"used\": " + (a.used ? "true" : "false") +
+             ", \"duration\": " + measure_json(a.duration) + ", \"recharge\": " + measure_json(a.recharge) + ", \"stats\": [";
+        for (size_t k = 0; k < a.stats.size(); ++k)
+            o += (k ? ", " : "") + std::string("{\"stat\": ") + json_string(a.stats[k].stat) + ", \"change\": " + measure_json(a.stats[k].change) + "}";
+        o += "]}";
+    }
     char dmg[48];
     std::snprintf(dmg, sizeof dmg, "%.1f", r.damage);
     o += std::string("], \"damage\": ") + dmg + ", \"survivors\": " + std::to_string(r.survivors) + ", \"non_finite\": " +
@@ -964,9 +977,10 @@ int run(const Args& a) {
     uint32_t in_battle = 0;  // groups fielded in the current battle
     sim::SweepLimits lim;
     lim.group = a.group;
-    if (d.synthetic) {  // the planted misread (SweepLimits::misread_type): the sweep reads its Max_Speed at half
+    if (d.synthetic) {  // the planted misreads (SweepLimits::misread_type): the sweep reads their data at half
         lim.misread_type = "SWP_Misread_Corvette";
-        lim.misread_speed_scale = 0.5f;
+        lim.misread_ability_type = "SWP_Misread_Turbo_Corvette";
+        lim.misread_scale = 0.5f;
     }
     std::vector<std::string> entries;
     size_t failed = 0;

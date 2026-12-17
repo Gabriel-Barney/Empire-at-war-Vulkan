@@ -374,6 +374,12 @@ uint8_t mod_kind_from_name(std::string_view name) {
     return 0;
 }
 
+const char* mod_kind_name(uint8_t kind) {
+    for (const KindName& k : kKinds)
+        if (k.kind == kind) return k.name;
+    return "";
+}
+
 uint8_t mod_flag_from_name(std::string_view name) {
     name = data::trim(name);
     for (const KindName& k : kFlags)

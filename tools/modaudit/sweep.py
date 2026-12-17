@@ -48,7 +48,9 @@ INVARIANTS = (("crash", "process ended", 5), ("exception", "exception", 5), ("cr
               ("shot_damage", "shot damage off its data", 4), ("fire_rate", "fires faster than its data", 4),
               ("range", "fires beyond its range", 4), ("speed", "speed off its data", 3),
               ("destroyed", "survived the kill", 4), ("moved", "did not move", 3), ("stuck", "stuck", 3),
-              ("lua", "Lua errors", 3), ("ability", "ability not used", 3))
+              ("lua", "Lua errors", 3), ("ability", "ability not used", 3),
+              ("ability_effect", "ability effect off its data", 3), ("ability_duration", "ability duration off its data", 3),
+              ("ability_recharge", "ability recharge off its data", 3))
 WEIGHT = {k: w for k, _, w in INVARIANTS}
 ORDER = {k: i for i, (k, _, _) in enumerate(INVARIANTS)}
 # #1858: an object-script error as ObjectScriptHost::error_counts keys it, "<script>: <stage>: <text>". A script that does
@@ -67,17 +69,24 @@ def invariant(failed: str) -> str:
 
 
 MEASURES = {"speed": None, "shot_damage": "shot_damage", "fire_rate": "interval", "range": "range"}
+ABILITY_MEASURES = {"ability_duration": "duration", "ability_recharge": "recharge"}
 
 
 def measured_text(t: dict, failed: str) -> str:
-    """#1866: a failed measured invariant with its values, "speed (measured 6, data 3)"; else `failed`."""
+    """#1866 / #1867: a failed measured invariant with its values, "speed (measured 6, data 3)"; else `failed`."""
     k = invariant(failed)
-    if k not in MEASURES:
+    name = failed.split(":", 1)[1] if ":" in failed else ""
+    if k in MEASURES:
+        m = t.get("speed")
+        if MEASURES[k]:
+            m = next((w.get(MEASURES[k]) for w in t.get("weapons", []) if f'{w["type"]}/{w["weapon"]}' == name), None)
+    elif k in ABILITY_MEASURES or k == "ability_effect":
+        ability, _, stat = name.partition("/")
+        a = next((a for a in t.get("abilities", []) if a["ability"] == ability), {})
+        m = a.get(ABILITY_MEASURES[k]) if k in ABILITY_MEASURES else \
+            next((x["change"] for x in a.get("stats", []) if x["stat"] == stat), None)
+    else:
         return failed
-    m = t.get("speed")
-    if MEASURES[k]:
-        name = failed.split(":", 1)[1] if ":" in failed else ""
-        m = next((w.get(MEASURES[k]) for w in t.get("weapons", []) if f'{w["type"]}/{w["weapon"]}' == name), None)
     return f'{failed} (measured {m["measured"]:g}, data {m["expected"]:g})' if m else failed
 
 
@@ -476,10 +485,13 @@ def selftest(exe: str | None, out: str | None) -> int:
         got = sweep_family({}, Sweeps.from_paths([path]))
         assert [(x["name"], x["kind"]) for x in got["findings"]] == [
             ("SWP_Corvette", "crash"), ("SWP_Dud_Frigate", "fired"), ("SWP_Misread_Corvette", "speed"),
-            ("SWP_Stalled_Frigate", "moved")], got
+            ("SWP_Stalled_Frigate", "moved"), ("SWP_Misread_Turbo_Corvette", "ability_effect")], got
         misread = next(x for x in got["findings"] if x["name"] == "SWP_Misread_Corvette")
         assert "speed (measured " in misread["text"] and ", data 3)" in misread["text"], misread
-        assert got["figures"]["types"] == 6, got
+        turbo = next(x for x in got["findings"] if x["name"] == "SWP_Misread_Turbo_Corvette")
+        assert turbo["failed"] == ["ability_effect:TURBO/SPEED", "ability_duration:TURBO"], turbo
+        assert "SPEED (measured 1.5, data 0.75)" in turbo["text"] and "TURBO (measured 59, data 30)" in turbo["text"], turbo
+        assert got["figures"]["types"] == 8, got
         # #1865: the killed first run wrote no run coverage; its resume wrote what it ran (SWP_Dud_Frigate, after the crash)
         assert not os.path.exists(coverage_path(path, 0)), path
         resumed = load_coverage(coverage_path(path, 1))

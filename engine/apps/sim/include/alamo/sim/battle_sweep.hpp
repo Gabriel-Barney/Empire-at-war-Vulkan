@@ -20,10 +20,11 @@ struct SweepLimits {
     uint32_t attack_frames = 900;   // the attack window (left early once every weapon fired, damage was dealt and every
                                     // ability was used, or after 300 frames once only abilities are missing)
     uint32_t kill_frames = 60;      // after the kill, for the deaths to be processed
-    // Test only (the synthetic sweep's planted misread): the step reads this type's Max_Speed times `misread_speed_scale`,
-    // as a port that misread the tag would, so its measured speed disagrees with the data. Empty: none.
-    std::string misread_type;
-    float misread_speed_scale = 1.0f;
+    // Test only (the synthetic sweep's planted misreads): the step reads `misread_type`'s Max_Speed, and the
+    // Expiration_Seconds and Mod_Multiplier bonuses of `misread_ability_type`'s abilities, times `misread_scale`, as a
+    // port that misread the tag would, so what it measures disagrees with the data. Empty: none.
+    std::string misread_type, misread_ability_type;
+    float misread_scale = 1.0f;
 };
 
 // A measured value and what the data predicts for it through the port's formula code (docs/MODS.md "Directed sweep",
@@ -42,9 +43,18 @@ struct SweepWeapon {
     SweepMeasure interval;  // frames: the gap between two shots of one hardpoint that fell furthest under the formula's least
     SweepMeasure range;     // the shot fired furthest beyond (or closest to) the range test's limit: distance, limit
 };
+// #1867: what an ability did to a member's Mod_Multiplier of one kind when it went on: the multiplier after over before,
+// against the ability's bonus for that kind.
+struct SweepAbilityStat {
+    std::string stat;  // the kind as the data names it ("SPEED", "CAUSE_DAMAGE", ...)
+    SweepMeasure change;
+};
 struct SweepAbility {
     std::string ability;
     bool used = false;  // the command was accepted or the ability raised a use event (run_coverage's USED events)
+    SweepMeasure duration;  // frames: on until it ran out, against Expiration_Seconds through the countdown
+    SweepMeasure recharge;  // frames: from running out (or going off) to recharged, against Recharge_Seconds x (1 + list 9)
+    std::vector<SweepAbilityStat> stats;  // in kind order
 };
 struct SweepResult {
     std::string type;
@@ -69,7 +79,8 @@ struct SweepResult {
     std::string error;       // an exception thrown by the step (the battle may be unusable afterwards)
     std::vector<std::string> failed;  // the invariants that failed: created, moved, stuck, speed, fired:<type>/<weapon>,
                                       // shot_damage: / fire_rate: / range:<type>/<weapon>, damage, destroyed, finite, lua,
-                                      // ability:<name>, exception (never a skipped one)
+                                      // ability:<name>, ability_effect:<name>/<stat>, ability_duration: /
+                                      // ability_recharge:<name>, exception (never a skipped one)
 };
 
 // Readies the running battle for a sweep: holds it open (a victory hold: losing every unit does not end it) and removes

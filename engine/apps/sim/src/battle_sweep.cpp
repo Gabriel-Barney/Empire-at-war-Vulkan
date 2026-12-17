@@ -2,6 +2,7 @@
 #include "alamo/sim/battle_sweep.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <exception>
 #include <iterator>
@@ -20,8 +21,10 @@
 #include "alamo/sim/object_scripts.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/tactical/combat/formulas.hpp"
+#include "alamo/tactical/abilities/ability_data.hpp"
 #include "alamo/tactical/abilities/ability_host.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
+#include "alamo/tactical/abilities/countdown.hpp"
 #include "tactical_battle_common.hpp"
 
 namespace alamo::sim {
@@ -51,6 +54,8 @@ constexpr double kDamageOver = 0.02;  // a hit above its shot's damage x multipl
 constexpr double kDamageUnder = 0.5;  // no hit reached half of it
 constexpr double kIntervalFrames = 1; // two shots closer than the recharge formulas allow, beyond one frame of rounding
 constexpr double kRangeOver = 0.02;   // a shot beyond the range test's limit
+constexpr double kAbilityFrames = 1;  // an ability's duration or recharge off its countdown's by more than a frame
+constexpr double kAbilityStat = 0.001;  // a member's multiplier changed by other than the ability's bonus (float rounding)
 
 class Step {
 public:
@@ -278,6 +283,7 @@ private:
             }
         ++frame_;
         read_ability_events(r);
+        measure_abilities(r);
         for (const ObjectId id : group_)
             if (alive(id) && !finite(position(id))) r.non_finite = true;
         return true;
@@ -364,6 +370,102 @@ private:
         return dim_peak_;
     }
 
+    // #1867: each member's abilities after a tick, by state rather than events (the battle consumes the ability events
+    // inside its tick). An ability that went on: each Mod_Multiplier kind its data gives a bonus, the member's multiplier
+    // after over the one before, when no other ability of the member changed that tick and the ability is in one of the
+    // type's first two Unit_Abilities_Data entries (the only ones Mod_Multiplier reads, AbilitySystem::sync_combat). One
+    // that went off once its countdown ran to the end: the frames it was on, against Expiration_Seconds through
+    // Countdown::start_active. Then the frames until its countdown is back to 0, against Recharge_Seconds x (1 + list 9 of
+    // its own modifier set) through Countdown::start_recharge.
+    void measure_abilities(SweepResult& r) {
+        TacticalBattle& b = *battle();
+        const ta::AbilitySystem& ab = b.abilities();
+        const tc::CombatSystem& c = b.combat();
+        const objects::GameObjectTypes& types = mode()->types();
+        const uint32_t fps = ab.config().fps;
+        for (const ObjectId id : group_) {
+            if (!alive(id)) continue;
+            Multipliers now{};
+            for (uint32_t k = 0; k < tc::kModKindCount; ++k) now[k] = c.mod_multiplier(id, static_cast<tc::ModKind>(k + 1));
+            const auto before = mults_.find(id);
+            uint32_t switched = 0;
+            for (const auto& [type, index] : ability_index_)
+                if (ab.has_ability(id, type) && ab.is_active(id, type) != tracks_[{id, type}].active) ++switched;
+            const uint32_t d = c.desc_index(id);
+            const int32_t t = d < c.data().units.size() ? c.data().units[d].object_type : -1;
+            const bool misread = !lim_.misread_ability_type.empty() && t >= 0 && static_cast<size_t>(t) < types.size() &&
+                                 types.name(static_cast<uint32_t>(t)) == lim_.misread_ability_type;
+            const float scale = misread ? lim_.misread_scale : 1.0f;
+            for (const auto& [type, index] : ability_index_) {
+                const ta::UnitAbilityRecord* rec = ab.record(id, type);
+                if (!rec || !ab.has_ability(id, type)) continue;
+                SweepAbility& a = r.abilities[index];
+                AbilityTrack& tr = tracks_[{id, type}];
+                const bool on = ab.is_active(id, type);
+                if (on && !tr.active) {
+                    tr.on = frame_;
+                    tr.off = -1;
+                    if (switched == 1 && before != mults_.end() && in_slot(d, type) && type != ta::kLuckyShot)
+                        for (uint32_t k = 0; k < tc::kModKindCount; ++k)
+                            if (rec->combat.mult[k] != 1.0f && before->second[k] != 0.0f)
+                                ability_stat(a, ta::mod_kind_name(static_cast<uint8_t>(k + 1)), now[k] / before->second[k],
+                                             static_cast<double>(rec->combat.mult[k]) * scale);
+                }
+                if (on) {
+                    tr.ran_out = ab.countdown_phase(id, type) == 1 && ab.countdown_counter(id, type) + 1 >= ab.countdown_maximum(id, type);
+                } else if (tr.active && tr.ran_out) {  // not one switched off early (its recharge is cut short too)
+                    tr.off = frame_;
+                    ta::Countdown cd;
+                    if (cd.start_active(type, rec->expiration_seconds * scale, fps)) keep_frames(a.duration, frame_ - tr.on, cd.maximum[type]);
+                }
+                if (!on && tr.off >= 0 && ab.countdown_counter(id, type) < 1) {
+                    ta::Countdown cd;
+                    const tc::ModifierSet* own = c.modifiers_of(id);
+                    const float r9 = own ? tc::reduce_list(nullptr, own, tc::ModList::AbilityRecharge) : 0.0f;
+                    if (cd.start_recharge(type, rec->recharge_seconds, r9, fps)) keep_frames(a.recharge, frame_ - tr.off, cd.maximum[type]);
+                    tr.off = -1;
+                }
+                tr.active = on;
+            }
+            mults_[id] = now;
+        }
+    }
+
+    // Whether an ability of a member that is on (until its countdown ends) or recharging ends within `left` frames.
+    bool ability_due(uint32_t left) const {
+        const ta::AbilitySystem& ab = battles_.battle()->abilities();
+        for (const auto& [key, tr] : tracks_) {
+            if (!tr.active && tr.off < 0) continue;
+            const int32_t counter = ab.countdown_counter(key.first, key.second);
+            const int32_t rest = tr.active ? (ab.countdown_phase(key.first, key.second) == 1 ? ab.countdown_maximum(key.first, key.second) - counter : -1)
+                                           : counter;
+            if (rest >= 0 && static_cast<uint32_t>(rest) < left) return true;
+        }
+        return false;
+    }
+
+    // Whether `type` is one of the first two Unit_Abilities_Data entries of member desc `d`.
+    bool in_slot(uint32_t d, uint8_t type) {
+        const auto& objects = battle()->tables().abilities.objects;
+        if (d >= objects.size()) return false;
+        const auto& list = objects[d].unit_abilities;
+        for (size_t s = 0; s < std::min<size_t>(2, list.size()); ++s)
+            if (list[s].type == type) return true;
+        return false;
+    }
+
+    // A measured ability value keeps the sample furthest from its expected one.
+    static void keep_frames(SweepMeasure& m, int64_t measured, int32_t expected) {
+        const double off = std::abs(static_cast<double>(measured) - expected);
+        if (m.measured < 0.0 || off > std::abs(m.measured - m.expected)) m = {static_cast<double>(measured), static_cast<double>(expected)};
+    }
+    static void ability_stat(SweepAbility& a, const char* stat, double measured, double expected) {
+        auto it = std::find_if(a.stats.begin(), a.stats.end(), [&](const SweepAbilityStat& x) { return x.stat == stat; });
+        if (it == a.stats.end()) it = a.stats.insert(a.stats.end(), {stat, {}});
+        SweepMeasure& m = it->change;
+        if (m.measured < 0.0 || std::abs(measured / expected - 1.0) > std::abs(m.measured / m.expected - 1.0)) m = {measured, expected};
+    }
+
     void read_ability_events(SweepResult& r) {
         const std::set<ObjectId> mine(group_.begin(), group_.end());
         for (const ta::AbilityEvent& e : battle()->abilities().events())
@@ -438,7 +540,7 @@ private:
             const int32_t t = d < c.data().units.size() ? c.data().units[d].object_type : -1;
             if (t < 0 || static_cast<size_t>(t) >= types.size()) continue;
             float raw = types.get(static_cast<uint32_t>(t), objects::tags::Max_Speed);
-            if (!lim_.misread_type.empty() && types.name(static_cast<uint32_t>(t)) == lim_.misread_type) raw *= lim_.misread_speed_scale;
+            if (!lim_.misread_type.empty() && types.name(static_cast<uint32_t>(t)) == lim_.misread_type) raw *= lim_.misread_scale;
             const double v = static_cast<double>(std::max(raw, 0.0f) * m.speed_multiplier() * m.speed_factor(id));
             const float team = m.view(id).team_speed;
             r.speed.expected = std::max({r.speed.expected, v, team < 1.0e30f ? static_cast<double>(team) : 0.0});
@@ -489,7 +591,8 @@ private:
             for (uint32_t f = 1; f <= frames && tick(r); ++f) {
                 const bool used = std::all_of(r.abilities.begin(), r.abilities.end(), [](const SweepAbility& a) { return a.used; });
                 const bool done = all_fired(r) && (r.weapons.empty() || r.damage > 0.0);
-                if ((f >= 30 && done && used) || (f >= 300 && done)) return;  // an ability unused for 10 s stays unused
+                // an ability unused for 10 s stays unused; one being measured that ends inside the window is waited for
+                if (((f >= 30 && done && used) || (f >= 300 && done)) && !ability_due(frames - f)) return;
                 if (std::none_of(group_.begin(), group_.end(), [&](ObjectId id) { return alive(id); })) return;
                 if (std::none_of(foes.begin(), foes.end(), [&](ObjectId id) { return alive(id); })) break;
             }
@@ -552,6 +655,15 @@ private:
         if (r.lua_errors) r.failed.push_back("lua");
         for (const SweepAbility& a : r.abilities)
             if (!a.used) r.failed.push_back("ability:" + a.ability);
+        for (const SweepAbility& a : r.abilities) {
+            for (const SweepAbilityStat& x : a.stats)
+                if (x.change.measured >= 0.0 && std::abs(x.change.measured / x.change.expected - 1.0) > kAbilityStat)
+                    r.failed.push_back("ability_effect:" + a.ability + "/" + x.stat);
+            if (a.duration.measured >= 0.0 && std::abs(a.duration.measured - a.duration.expected) > kAbilityFrames)
+                r.failed.push_back("ability_duration:" + a.ability);
+            if (a.recharge.measured >= 0.0 && std::abs(a.recharge.measured - a.recharge.expected) > kAbilityFrames)
+                r.failed.push_back("ability_recharge:" + a.ability);
+        }
     }
 
     SimHost& host_;
@@ -579,6 +691,15 @@ private:
     };
     std::map<size_t, Best> best_;  // per weapon slot: the ratio of the sample each SweepMeasure keeps
     uint32_t frame_ = 0;           // ticks since the group spawned
+    using Multipliers = std::array<float, tc::kModKindCount>;
+    std::map<ObjectId, Multipliers> mults_;  // each member's Mod_Multipliers after the last tick
+    struct AbilityTrack {
+        bool active = false;
+        bool ran_out = false;  // on, and its countdown reached the end this tick
+        uint32_t on = 0;       // frame_ it went on
+        int64_t off = -1;      // frame_ it went off, while its recharge is measured; -1 none
+    };
+    std::map<std::pair<ObjectId, uint8_t>, AbilityTrack> tracks_;
     float dim_peak_ = 0.0f;        // diminishing_peak(), once read
 };
 
