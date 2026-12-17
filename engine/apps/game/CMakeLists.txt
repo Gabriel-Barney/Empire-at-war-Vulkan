@@ -396,7 +396,7 @@ if(ALAMO_GOLDEN_PYTHON)
                    --out ${CMAKE_CURRENT_BINARY_DIR}/modaudit_tests)
   set_tests_properties(alamo_modaudit_tests PROPERTIES TIMEOUT 120)
   # the directed sweep's audit family (tools/modaudit/sweep.py) on canned documents, then sweep.py driving the synthetic
-  # sweep through a crash (alamo_headless --sweep-exit-at) and its resume.
+  # sweep through a crash (alamo_headless --sweep-exit-at) and its resume, and the synthetic scripted-object sweep (#1858).
   if(TARGET alamo_headless)
     add_test(NAME alamo_modaudit_sweep_tests
              COMMAND ${ALAMO_GOLDEN_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/modaudit/sweep.py --selftest

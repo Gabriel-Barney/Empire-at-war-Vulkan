@@ -135,7 +135,8 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
       target_sources(alamo_sim_battle PRIVATE sim/src/battle_script_hooks.cpp)
     endif()
     add_library(alamo_sim_campaign STATIC sim/src/campaign_battles.cpp sim/src/battle_handoff.cpp
-      sim/src/battle_sweep.cpp)  # #1668 one step of alamo_headless --sweep
+      sim/src/battle_sweep.cpp          # #1668 one step of alamo_headless --sweep
+      sim/src/battle_script_sweep.cpp)  # #1858 one step of alamo_headless --sweep KIND --sweep-scripts
     target_link_libraries(alamo_sim_campaign PUBLIC alamo_sim_battle)
     list(APPEND _alamo_sim_libs alamo_sim_battle alamo_sim_campaign)
     target_link_libraries(alamo_sim INTERFACE alamo_sim_campaign)
@@ -444,8 +445,8 @@ if(_alamo_sim)
   # reference. ---
   target_sources(alamo_headless PRIVATE headless/skirmish_run.cpp headless/tactical_trace.cpp)
   # #1668 --sweep (headless/sweep_run.hpp): the synthetic sweep at 0 / 4 workers, its planted type whose weapon never
-  # fires and a crash attributed to the group being fielded (headless/check_sweep.cmake); then a FoC space and land
-  # sweep of a few types, skipped (exit 0) without ALAMO_FOC_DATA.
+  # fires, a crash attributed to the group being fielded and (#1858) the scripted-object sweep's planted script errors
+  # (headless/check_sweep.cmake); then a FoC space and land sweep of a few types, skipped (exit 0) without ALAMO_FOC_DATA.
   add_test(NAME alamo_headless_sweep
            COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:alamo_headless> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/sweep
                    -P ${CMAKE_CURRENT_SOURCE_DIR}/headless/check_sweep.cmake)

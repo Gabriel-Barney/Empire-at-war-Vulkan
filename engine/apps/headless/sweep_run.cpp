@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -27,6 +28,7 @@
 #include "alamo/jobs/jobs.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/sim/battle_script_sweep.hpp"
 #include "alamo/sim/battle_sweep.hpp"
 #include "alamo/sim/campaign_battles.hpp"
 #include "alamo/sim/session_assembly.hpp"
@@ -40,12 +42,16 @@ namespace {
 using namespace alamo;
 namespace fs = std::filesystem;
 
+// #1858: frames a scripted object is fielded: its script's first resume is the first service after the spawn.
+constexpr uint32_t kScriptFrames = 30;
+
 struct Args {
     std::string kind, game_dir, map, factions, out, exit_at;
     std::vector<std::string> game_args, types;
     int32_t workers = 0;
     uint32_t seed = 1, limit = 0, group = 3, batch = 25;
     bool resume = false, quiet = false;
+    bool scripts = false;  // --sweep-scripts (#1858): every scripted type of the battle kind, not the unit groups
 };
 
 // ---- synthetic data: a box space map, two sides and three ship types; SWP_Dud_Frigate's only weapon is out of reach of
@@ -68,6 +74,28 @@ const char* kTypes = R"(<SWP>
   <HardPoints>HP_SWP_Dud</HardPoints></SpaceUnit>
 </SWP>
 )";
+// #1858: scripted markers for --sweep synthetic --sweep-scripts, the scoring script that sets SWP_MOD_ID and their scripts.
+// SWP_Scoring_Reader's top level reads SWP_MOD_ID as TR's ModContentLoader reads MOD_ID: before #1855 is fixed the
+// top level does not see the session's GlobalValues and fails. SWP_Base_Error's Base_Definitions fails (two types share
+// it), SWP_Resume_Error's main thread fails at its first resume, SWP_Clean raises nothing.
+const char* kScriptTypes = R"(<SWPScripted>
+ <Marker Name="SWP_Scoring_Reader"><Lua_Script>SWP_Scoring_Reader</Lua_Script></Marker>
+ <Marker Name="SWP_Base_Error_A"><Lua_Script>SWP_Base_Error</Lua_Script></Marker>
+ <Marker Name="SWP_Base_Error_B"><Lua_Script>SWP_Base_Error</Lua_Script></Marker>
+ <Marker Name="SWP_Resume_Error"><Lua_Script>SWP_Resume_Error</Lua_Script></Marker>
+ <Marker Name="SWP_Clean"><Lua_Script>SWP_Clean</Lua_Script></Marker>
+</SWPScripted>
+)";
+const char* kScripts[][2] = {
+    {"Miscellaneous/SWP_Scoring.lua", "function Base_Definitions()\n  GlobalValue.Set(\"SWP_MOD_ID\", \"SWP\")\nend\n"},
+    {"GameObject/SWP_Scoring_Reader.lua",
+     "local mod_id = GlobalValue.Get(\"SWP_MOD_ID\")\nMOD = string.lower(mod_id)\nfunction Base_Definitions()\n  ServiceRate = 1\nend\n"
+     "function main()\nend\n"},
+    {"GameObject/SWP_Base_Error.lua", "function Base_Definitions()\n  local t = nil\n  ServiceRate = t.rate\nend\n"},
+    {"GameObject/SWP_Resume_Error.lua",
+     "function Base_Definitions()\n  ServiceRate = 1\nend\nfunction main()\n  local t = nil\n  return t.first\nend\n"},
+    {"GameObject/SWP_Clean.lua", "function Base_Definitions()\n  ServiceRate = 1\nend\nfunction main()\nend\n"},
+};
 const char* kHardpoints = R"(<HardPoints>
  <HardPoint Name="HP_SWP_Laser_A"><Type>HARD_POINT_WEAPON_LASER</Type><Health>150</Health>
   <Is_Targetable>Yes</Is_Targetable><Is_Destroyable>Yes</Is_Destroyable>
@@ -111,8 +139,10 @@ bool synthetic_files(Data& d) {
     std::error_code ec;
     remove_all_long(root, ec);
     const fs::path x = root / "Data/XML";
-    write_file(x / "GameObjectFiles.xml", "<GameObjectFiles><File>SWPTypes.xml</File></GameObjectFiles>\n");
+    write_file(x / "GameObjectFiles.xml", "<GameObjectFiles><File>SWPTypes.xml</File><File>SWPScripted.xml</File></GameObjectFiles>\n");
     write_file(x / "SWPTypes.xml", kTypes);
+    write_file(x / "SWPScripted.xml", kScriptTypes);
+    for (const auto& [file, text] : kScripts) write_file(root / "Data/Scripts" / file, text);
     write_file(x / "HardPointDataFiles.xml", "<Hard_Point_Files><File>SWPHardPoints.xml</File></Hard_Point_Files>\n");
     write_file(x / "SWPHardPoints.xml", kHardpoints);
     write_file(x / "FactionFiles.xml", "<FactionFiles><File>SWPFactions.xml</File></FactionFiles>\n");
@@ -120,7 +150,8 @@ bool synthetic_files(Data& d) {
     write_file(x / "TradeRouteFiles.xml", "<TradeRouteFiles></TradeRouteFiles>\n");
     write_file(x / "CampaignFiles.xml", "<CampaignFiles></CampaignFiles>\n");
     write_file(x / "GameConstants.xml", "<GameConstants>\n <Damage_Types>Damage_Default, Damage_Laser</Damage_Types>\n"
-                                        " <Armor_Types>Armor_Default, Armor_Ship</Armor_Types>\n</GameConstants>\n");
+                                        " <Armor_Types>Armor_Default, Armor_Ship</Armor_Types>\n"
+                                        " <Game_Scoring_Script_Name>SWP_Scoring</Game_Scoring_Script_Name>\n</GameConstants>\n");
     d.files = std::make_unique<DirectoryProvider>(path_to_utf8(root));
     d.map.space.present = true;
     d.map.playable.present = d.map.playable.has_outer_box = true;
@@ -219,23 +250,55 @@ bool load(Data& d, const Args& a, std::string& err, bool& skipped) {
     return make_galaxy(d, a, err);
 }
 
+// --sweep-types: no patterns, or one that names the type (NAME or PREFIX*, case-insensitive).
+bool wanted(const Args& a, std::string_view name) {
+    if (a.types.empty()) return true;
+    for (const std::string& p : a.types) {
+        const bool prefix = !p.empty() && p.back() == '*';
+        const std::string_view s = prefix ? std::string_view(p).substr(0, p.size() - 1) : std::string_view(p);
+        if (prefix ? name.size() >= s.size() && ascii_iequals(name.substr(0, s.size()), s) : ascii_iequals(name, s)) return true;
+    }
+    return false;
+}
+
 // The types of the sweep, in type order: {type, company}.
 std::vector<std::pair<uint32_t, bool>> sweep_types(const Data& d, const Args& a) {
-    const auto wanted = [&](std::string_view name) {
-        if (a.types.empty()) return true;
-        for (const std::string& p : a.types) {
-            const bool prefix = !p.empty() && p.back() == '*';
-            const std::string_view s = prefix ? std::string_view(p).substr(0, p.size() - 1) : std::string_view(p);
-            if (prefix ? name.size() >= s.size() && ascii_iequals(name.substr(0, s.size()), s) : ascii_iequals(name, s)) return true;
-        }
-        return false;
-    };
     std::vector<std::pair<uint32_t, bool>> out;
     for (uint32_t t = 0; t < d.rules.types.size() && t < d.types.size(); ++t) {
         const galactic::TypeInfo& ti = d.rules.types[t];
         const bool fits = d.land ? ti.kind == galactic::UnitKind::GroundUnit
                                  : ti.kind == galactic::UnitKind::SpaceUnit || ti.kind == galactic::UnitKind::Squadron;
-        if (!fits || !wanted(ti.name)) continue;
+        if (!fits || !wanted(a, ti.name)) continue;
+        out.emplace_back(t, !ti.company_units.empty());
+        if (a.limit && out.size() >= a.limit) break;
+    }
+    return out;
+}
+
+// #1858: the Lua_Script of type `t` ("" none), as the object-script host trims it (".lua" optional).
+std::string script_of(const Data& d, uint32_t t) {
+    std::string_view n = ascii_trim(d.types.get(t, objects::tags::Lua_Script));
+    if (n.size() > 4 && ascii_iends_with(n, ".lua")) n.remove_suffix(4);
+    return std::string(n);
+}
+
+// #1858: the scripted types of the battle kind, in type order: {type, company}. Land takes the galactic GroundUnit and
+// GroundStructure types and a type with a LandBehavior and no SpaceBehavior; space the SpaceUnit, Squadron and StarBase
+// types and a type with a SpaceBehavior and no LandBehavior; a type that is neither (a marker, a prop, an upgrade) is
+// swept in both.
+std::vector<std::pair<uint32_t, bool>> script_types(const Data& d, const Args& a) {
+    using galactic::UnitKind;
+    std::vector<std::pair<uint32_t, bool>> out;
+    for (uint32_t t = 0; t < d.rules.types.size() && t < d.types.size(); ++t) {
+        const galactic::TypeInfo& ti = d.rules.types[t];
+        if (script_of(d, t).empty() || !wanted(a, ti.name)) continue;
+        const bool land_behavior = !d.types.get(t, objects::tags::LandBehavior).empty();
+        const bool space_behavior = !d.types.get(t, objects::tags::SpaceBehavior).empty();
+        const bool land = ti.kind == UnitKind::GroundUnit || ti.kind == UnitKind::GroundStructure ||
+                          (ti.kind == UnitKind::Other && land_behavior && !space_behavior);
+        const bool space = ti.kind == UnitKind::SpaceUnit || ti.kind == UnitKind::Squadron || ti.kind == UnitKind::StarBase ||
+                           (ti.kind == UnitKind::Other && space_behavior && !land_behavior);
+        if (d.land ? space : land) continue;
         out.emplace_back(t, !ti.company_units.empty());
         if (a.limit && out.size() >= a.limit) break;
     }
@@ -253,13 +316,11 @@ struct Session {
         sim::SessionOptions so;
         so.config.seed = a.seed;
         so.config.players = 4;
-        so.config.object_scripts = !d.synthetic;  // object scripts' Lua errors are counted per group
-        if (!d.synthetic) {
-            so.object_script_files = d.files.get();
-            if (const auto scoring = d.db.constants().get("Game_Scoring_Script_Name")) {  // the mod's GlobalValues (MOD_ID ...)
-                so.scoring_files = d.files.get();
-                so.scoring_script = std::string(*scoring);
-            }
+        so.config.object_scripts = true;  // object scripts' Lua errors are counted per group
+        so.object_script_files = d.files.get();
+        if (const auto scoring = d.db.constants().get("Game_Scoring_Script_Name")) {  // the mod's GlobalValues (MOD_ID ...)
+            so.scoring_files = d.files.get();
+            so.scoring_script = std::string(*scoring);
         }
         sim::CampaignBattleOptions& bo = so.battle;
         bo.conflict.human_choice = galactic::BattleChoice::Fight;
@@ -353,10 +414,24 @@ std::string crash_json(const std::string& type) {
     return result_json(r);
 }
 
+std::string json_strings(const std::vector<std::string>& v) {
+    std::string o = "[";
+    for (size_t i = 0; i < v.size(); ++i) o += (i ? ", " : "") + json_string(v[i]);
+    return o + "]";
+}
+
+// #1858: one scripted type's entry of the document's `scripts`, on one line.
+std::string script_json(const sim::ScriptSweepResult& r) {
+    return "{\"type\": " + json_string(r.type) + ", \"script\": " + json_string(r.script) + ", \"created\": " +
+           (r.created ? "true" : "false") + ", \"attached\": " + (r.attached ? "true" : "false") + ", \"errors\": " +
+           json_strings(r.errors) + ", \"error\": " + json_string(r.error) + ", \"failed\": " + json_strings(r.failed) + "}";
+}
+
 // FILE.progress: "begin\tTYPE" before a group, "done\tTYPE\tJSON" after it.
 struct Progress {
     std::map<std::string, std::string> done;  // type -> its entry
     std::ofstream out;
+    std::function<std::string(const std::string&)> crash = crash_json;  // the entry of a type begun and never finished
 
     void read(const std::string& path) {
         std::ifstream in(path_from_host_string(path), std::ios::binary);
@@ -367,14 +442,14 @@ struct Progress {
             const size_t t2 = line.find('\t', t1 + 1);
             const std::string what = line.substr(0, t1), type = line.substr(t1 + 1, t2 == std::string::npos ? std::string::npos : t2 - t1 - 1);
             if (what == "begin") {
-                if (!begun.empty()) done[begun] = crash_json(begun);
+                if (!begun.empty()) done[begun] = crash(begun);
                 begun = type;
             } else if (what == "done" && t2 != std::string::npos) {
                 done[type] = line.substr(t2 + 1);
                 if (begun == type) begun.clear();
             }
         }
-        if (!begun.empty()) done[begun] = crash_json(begun);
+        if (!begun.empty()) done[begun] = crash(begun);
     }
     void note(const std::string& line) {
         if (!out.is_open()) return;
@@ -395,8 +470,17 @@ int run(const Args& a) {
         std::fprintf(stderr, "sweep %s: %s\n", a.kind.c_str(), err.c_str());
         return 2;
     }
-    const std::vector<std::pair<uint32_t, bool>> types = sweep_types(d, a);
+    const std::vector<std::pair<uint32_t, bool>> types = a.scripts ? script_types(d, a) : sweep_types(d, a);
     Progress progress;
+    if (a.scripts)
+        progress.crash = [&d](const std::string& type) {
+            sim::ScriptSweepResult r;
+            r.type = type;
+            if (const uint32_t t = d.rules.find_type(type); t != galactic::kNoIndex) r.script = script_of(d, t);
+            r.error = "the process ended while the object was fielded";
+            r.failed = {"crash"};
+            return script_json(r);
+        };
     const std::string progress_path = a.out.empty() ? std::string() : a.out + ".progress";
     if (!progress_path.empty()) {
         if (a.resume) progress.read(progress_path);
@@ -429,25 +513,44 @@ int run(const Args& a) {
         ++in_battle;
         progress.note("begin\t" + name);
         if (ascii_iequals(name, a.exit_at)) std::_Exit(70);  // --sweep-exit-at: as a crash while the group is fielded
-        sim::SweepResult r = sim::sweep_group(*session.host, *session.battles, type, company, type, company, lim);
-        r.type = name;
-        if (!r.error.empty() || !session.battles->battle()) live = false;  // the next group starts a fresh battle
-        const std::string entry = result_json(r);
+        std::string entry, error;
+        std::vector<std::string> failures;
+        if (a.scripts) {
+            sim::ScriptSweepResult r = sim::sweep_script(*session.host, *session.battles, type, company, kScriptFrames);
+            r.type = name;
+            r.script = script_of(d, type);
+            entry = script_json(r);
+            error = r.error;
+            failures = r.failed;
+        } else {
+            sim::SweepResult r = sim::sweep_group(*session.host, *session.battles, type, company, type, company, lim);
+            r.type = name;
+            entry = result_json(r);
+            error = r.error;
+            failures = r.failed;
+        }
+        if (!error.empty() || !session.battles->battle()) live = false;  // the next group starts a fresh battle
         progress.note("done\t" + name + "\t" + entry);
         entries.push_back(entry);
-        failed += !r.failed.empty();
+        failed += !failures.empty();
         if (!a.quiet) {
             std::string f;
-            for (const std::string& s : r.failed) f += (f.empty() ? "" : ", ") + s;
+            for (const std::string& s : failures) f += (f.empty() ? "" : ", ") + s;
             std::printf("  %s: %s\n", name.c_str(), f.empty() ? "ok" : ("FAILED " + f).c_str());
         }
     }
-    std::printf("sweep %s on %s: %zu types, %zu with failed invariants\n", a.kind.c_str(), d.map_name.c_str(), entries.size(), failed);
+    std::printf("sweep %s%s on %s: %zu types, %zu with failed invariants\n", a.kind.c_str(), a.scripts ? " scripts" : "",
+                d.map_name.c_str(), entries.size(), failed);
     if (a.out.empty()) return 0;
-    std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": 1,\n  \"run\": " + json_string("sweep " + a.kind + " " + d.map_name) +
-                      ",\n  \"kind\": " + json_string(a.kind) + ",\n  \"map\": " + json_string(d.map_name) + ",\n  \"types\": [";
-    for (size_t i = 0; i < entries.size(); ++i) doc += (i ? ",\n    " : "\n    ") + entries[i];
-    doc += entries.empty() ? "]\n}\n" : "\n  ]\n}\n";
+    const auto list = [&](bool mine) {
+        std::string o = "[";
+        for (size_t i = 0; mine && i < entries.size(); ++i) o += (i ? ",\n    " : "\n    ") + entries[i];
+        return o + (mine && !entries.empty() ? "\n  ]" : "]");
+    };
+    const std::string doc = "{\n  \"schema\": \"alamo.sweep\",\n  \"version\": 2,\n  \"run\": " +
+                            json_string("sweep " + a.kind + (a.scripts ? " scripts " : " ") + d.map_name) + ",\n  \"kind\": " +
+                            json_string(a.kind) + ",\n  \"map\": " + json_string(d.map_name) + ",\n  \"types\": " + list(!a.scripts) +
+                            ",\n  \"scripts\": " + list(a.scripts) + "\n}\n";
     std::ofstream out(path_from_host_string(a.out), std::ios::binary);
     out << doc;
     if (!out.flush()) {
@@ -480,6 +583,7 @@ int sweep_main(int argc, char** argv) {
         else if (s == "--sweep-batch") a.batch = std::max<uint32_t>(1, static_cast<uint32_t>(std::strtoul(next().c_str(), nullptr, 10)));
         else if (s == "--sweep-exit-at") a.exit_at = next();
         else if (s == "--sweep-resume") a.resume = true;
+        else if (s == "--sweep-scripts") a.scripts = true;
         else if (s == "--quiet") a.quiet = true;
         else if (s == "--sweep-types") {
             std::stringstream ss(next());
