@@ -570,6 +570,9 @@ bool live_run(const game::GameData& data, const game::SessionSpec& spec, command
     CHECK(!s.fast_forward_active());
     for (int i = 0; i < 3; ++i) s.tick();
     CHECK(s.pause_events() == 2);
+    // A prompt may be answered before the pause command has drained.
+    CHECK(s.pause_for_story() && s.set_paused(false));
+    CHECK(s.tick() && s.tick() && !s.pause_requested() && s.pause_events() == 4);
     std::printf("pause: paused at frame %" PRIu64 ", resumed\n", paused_at);
 #endif
     // Queueable actions (shift+click): a hard point attack, then a queued move behind it; they run in order.
@@ -938,8 +941,16 @@ bool neutralize_run(const game::GameData& data, const game::SessionSpec& spec, c
     CHECK(rows[0].object == static_cast<int32_t>(mark) && rows[0].eligible && rows[0].price() == 1200.0f);
     CHECK(game::neutralize_row_enabled(rows[0], 1200.0f) && !game::neutralize_row_enabled(rows[0], 1199.0f));
     const float price = rows[0].price(), c0 = gs->credits(me);
-    CHECK(!s.neutralize_hero(1) && s.special_dialog());  // not a row: nothing sent, the panel stays open
+    CHECK(s.set_paused(true));
+    CHECK(!s.pause_for_story());  // a story cannot claim a player pause
+    CHECK(s.set_paused(false));
+    CHECK(s.pause_for_story());
+    run(2);
+    CHECK(s.paused());
+    CHECK(!s.neutralize_hero(1) && s.paused() && s.special_dialog());  // not a row: nothing sent, the panel stays open
     CHECK(s.neutralize_hero(0) && !s.special_dialog() && s.neutralize_rows().empty());
+    CHECK(s.pause_requested());  // ordinary hero picks do not own a coincident story pause
+    CHECK(s.set_paused(false));
     run(2);
     std::printf("neutralize: target alive %d, hunter alive %d, credits %.3f -> %.3f\n", alive(mark) ? 1 : 0, alive(hunter) ? 1 : 0, c0,
                 gs->credits(me));

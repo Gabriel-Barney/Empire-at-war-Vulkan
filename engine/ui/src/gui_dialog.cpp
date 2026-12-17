@@ -24,6 +24,15 @@ bool hover_sound(GuiGadgetType t) {
     return clickable(t) || t == GuiGadgetType::ComboBox || t == GuiGadgetType::TrackbarSlider;
 }
 
+// Scripted choices share one layout for painting, picking and scripted input.
+GuiRect choice_cell(GuiRect r, size_t count, size_t index) {
+    const float w = r.width() * 0.36f;
+    const float h = std::min(48.0f, r.height() * 0.65f / static_cast<float>((count + 1) / 2));
+    const float x = r.min.x + r.width() * 0.5f + (index % 2 == 0 ? -w : 0.0f);
+    const float y = r.min.y + r.height() * 0.14f + h * static_cast<float>((count + 1) / 2 - index / 2);
+    return {{x, y - h}, {x + w, y}};
+}
+
 constexpr uint32_t kPopupLayer = 12;
 constexpr float kScrollWidth = 12.0f;  // [port] list scroll bar column width (canvas units) when no texture size
 constexpr float kFieldInset = 5.0f;    // [port] QA D8 / D10: left padding of edit and closed combo text (canvas units)
@@ -206,6 +215,8 @@ int32_t GuiDialog::control_at(Vec2f p) const {
     for (size_t k = controls_.size(); k-- > 0;) {
         const GuiControl& c = controls_[k];
         if (!c.visible || c.type == GuiGadgetType::Frame || c.type == GuiGadgetType::Unknown) continue;
+        if (c.label_for >= 0 && controls_[static_cast<size_t>(c.label_for)].visible && control_rect(k).contains(p))
+            return c.label_for;
         if (c.type == GuiGadgetType::Text || c.type == GuiGadgetType::ProgressBar || c.type == GuiGadgetType::CustomImage)
             continue;  // [port] passive gadgets never take the pointer
         GuiRect r = control_rect(k);
@@ -655,6 +666,11 @@ bool GuiManager::list_row_point(const GuiDialog& d, std::string_view control, in
     const GuiControl& c = d.controls_[static_cast<size_t>(i)];
     if (c.type != GuiGadgetType::ListBox || row < 0 || row >= static_cast<int32_t>(c.items.size())) return false;
     const size_t ui = static_cast<size_t>(i);
+    if (c.choice_grid) {
+        const GuiRect cell = choice_cell(d.control_rect(ui), c.items.size(), static_cast<size_t>(row));
+        out = {cell.min.x + cell.width() * 0.5f, cell.min.y + cell.height() * 0.5f};
+        return true;
+    }
     if (row < c.top || row >= c.top + visible_rows(d, ui)) return false;
     // the inverse of the press hit test in update(): row = top + (r.max.y - 2 - y) / row height
     const GuiRect r = d.control_rect(ui);
@@ -866,6 +882,8 @@ void GuiManager::key_input(GuiDialog& d, const InputFrame& raw, std::u32string_v
             GuiEvent e = make_event(GuiEvent::Kind::Submitted, d, d.focus_);
             e.text = f->text;
             ev.push_back(std::move(e));
+        } else if (f && f->choice_grid && f->selected >= 0) {
+            ev.push_back(make_event(GuiEvent::Kind::RowClicked, d, d.focus_, f->selected));
         } else if (f && f->type == GuiGadgetType::ComboBox && f->open) {
             f->open = false;
         } else if (f && f->type == GuiGadgetType::PushButton) {
@@ -988,8 +1006,10 @@ void GuiManager::key_input(GuiDialog& d, const InputFrame& raw, std::u32string_v
         case GuiGadgetType::ListBox:
         case GuiGadgetType::ComboBox: {
             int32_t step = 0;
-            if (k.test(vk::kUp)) step = -1;
-            if (k.test(vk::kDown)) step = 1;
+            if (k.test(vk::kUp)) step = f->choice_grid ? -2 : -1;
+            if (k.test(vk::kDown)) step = f->choice_grid ? 2 : 1;
+            if (f->choice_grid && k.test(vk::kLeft)) step = -1;
+            if (f->choice_grid && k.test(vk::kRight)) step = 1;
             if (f->type == GuiGadgetType::ListBox || f->open) {
                 if (k.test(vk::kPageUp)) step = -scroll_rows(d, fi);
                 if (k.test(vk::kPageDown)) step = scroll_rows(d, fi);
@@ -1194,6 +1214,15 @@ void GuiManager::update(const InputFrame& raw, const RoutedInput& routed, double
                         edit_keep_caret_visible(*target, i);
                         break;
                     case GuiGadgetType::ListBox: {
+                        if (c.choice_grid) {
+                            for (size_t k = 0; k < c.items.size(); ++k)
+                                if (choice_cell(r, c.items.size(), k).contains(cursor_)) {
+                                    list_select(*target, i, static_cast<int32_t>(k), events);
+                                    events.push_back(make_event(GuiEvent::Kind::RowClicked, *target, hc, static_cast<int32_t>(k)));
+                                    break;
+                                }
+                            break;
+                        }
                         const ScrollBar sb = scroll_bar(*target, i);
                         const bool has_vscroll = c.def && c.def->has_style("WS_VSCROLL");
                         if (const ScrollPart part = scroll_part_at(sb, cursor_); part != ScrollPart::None) {
@@ -1563,12 +1592,8 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
                 const std::string_view on = skin_->texture(dn, id, "Radio_On");
                 if (on != skin_->texture("", "", "Radio_On") && image(on).valid) {
                     const std::string_view k = c.checked ? "Radio_On" : (hot || focused) ? "Radio_Mouse_Over" : "Radio_Off";
-                    // #1541: Age of Legends keeps the wide difficulty skin but gives the radio a square beside
-                    // a separate label. Use the skin's standard radio there so the indicator stays visible.
-                    const Vec2f size = image(on).size;
-                    const bool compact = c.type == GuiGadgetType::RadioButton && c.text.empty() &&
-                                         c.def->w <= c.def->h && size.x > 2.0f * size.y;
-                    if (!(compact && quad(dl, layer, skin_->texture("", "", k), r)) &&
+                    const bool compact = c.type == GuiGadgetType::RadioButton && c.text.empty() && c.def->w <= c.def->h;
+                    if (!(compact && compact_radio(dl, layer, d, c, k, r)) &&
                         !quad(dl, layer, skin_->texture(dn, id, k), r)) quad(dl, layer, on, r);
                     draw_text(dl, layer, d, i, c.text, r, TextAlign::Center, false, true, !c.enabled);
                     break;
@@ -1697,6 +1722,20 @@ void GuiManager::draw_control(HudDrawList& dl, uint32_t layer, const GuiDialog& 
             break;
         }
         case GuiGadgetType::ListBox: {
+            if (c.choice_grid) {
+                draw_text(dl, layer, d, i, c.text, {{r.min.x, r.max.y - r.height() * 0.2f}, r.max}, TextAlign::Center, true, true);
+                for (size_t k = 0; k < c.items.size(); ++k) {
+                    GuiRect cell = choice_cell(r, c.items.size(), k);
+                    if ((hot && cell.contains(cursor_)) || (focused && c.selected == static_cast<int32_t>(k)))
+                        fill(dl, layer, cell, style_.selection);
+                    const float size = cell.height();
+                    if (k < c.item_icons.size() && quad(dl, layer, c.item_icons[k], {cell.min, {cell.min.x + size, cell.max.y}}))
+                        cell.min.x += size;
+                    cell.min.x += 3.0f;
+                    draw_text(dl, layer, d, i, c.items[k], cell, TextAlign::Left, false, true);
+                }
+                break;
+            }
             const float rh = row_height(d, i);
             const int32_t vis = visible_rows(d, i);
             const ScrollBar sb = scroll_bar(d, i);

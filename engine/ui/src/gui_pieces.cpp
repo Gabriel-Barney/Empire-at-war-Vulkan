@@ -21,6 +21,23 @@ bool GuiManager::quad(HudDrawList& dl, uint32_t layer, std::string_view tex, Gui
     return image_quad(dl, layer, image(tex), r, color);
 }
 
+// A compact radio with a separate label uses just the leading square of a wide on/off strip.
+// Keep the standard radio fallback for incomplete skins (#1541).
+bool GuiManager::compact_radio(HudDrawList& dl, uint32_t layer, const GuiDialog& d, const GuiControl& c,
+                               std::string_view state, GuiRect r) const {
+    const auto piece = [&](std::string_view key) { return image(skin_->texture(d.name(), c.id(), key)); };
+    const auto wide = [](const GuiImage& im) { return im.valid && im.size.x > 2.0f * im.size.y; };
+    if (!wide(piece("Radio_On"))) return false;
+    const GuiImage off = piece("Radio_Off");
+    if (wide(off)) {
+        GuiImage icon = piece(state);
+        if (!wide(icon)) icon = off;
+        icon.uv1.x = icon.uv0.x + (icon.uv1.x - icon.uv0.x) * icon.size.y / icon.size.x;
+        return image_quad(dl, layer, icon, r);
+    }
+    return quad(dl, layer, skin_->texture("", "", state), r);
+}
+
 void GuiManager::frame16(HudDrawList& dl, uint32_t layer, const GuiDialog& d) const {
     const std::string_view dn = d.name();
     auto tex = [&](std::string_view key) { return skin_->texture(dn, {}, key); };

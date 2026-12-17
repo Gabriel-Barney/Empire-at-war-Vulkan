@@ -14,6 +14,7 @@ inline constexpr const char* kMainCampaign = "IDD_MAIN_CAMPAIGN_DIALOG";
 // [name-ok-begin: retail hard-code, docs/re/SINGLE_PLAYER_DIALOGS.md 0xc5250 [H] (the campaign IDC_MAIN_CAMPAIGN_START starts)]
 inline constexpr const char* kMainCampaignName = "Full_Story_Campaign_Underworld";
 // [name-ok-end]
+inline constexpr const char* kCustomDifficulty[] = {"IDC_RADIO_CUSTOM_EASY", "IDC_RADIO_CUSTOM_MEDIUM", "IDC_RADIO_CUSTOM_HARD"};
 inline constexpr const char* kCustomStaging = "IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG";
 inline constexpr const char* kAdvanced = "IDD_CAMPAIGN_ADVANCED_OPTIONS_DIALOG";
 inline constexpr const char* kSkirmishAdvanced = "IDD_INTERNET_STAGING_DIALOG_ADVANCED_SKIRMISH_OPTIONS";  // skm1 t02 (0xea8d0)

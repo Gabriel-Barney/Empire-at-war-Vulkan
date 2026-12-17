@@ -840,6 +840,56 @@ void test_info_screens() {
         is.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Cancel, dlg::kTutorial, "", 0)}, acts);
         CHECK(acts.size() == 3 && acts[2].kind == ScreenAction::Kind::TutorialClosed && !is.tutorial_open());
     }
+    // A buttonless story prompt supplies a title, instructions and choices in script order.
+    {
+        Env popup;
+        popup.script.merge(R"RC(
+IDD_NEUTRALIZE_HERO_DIALOG DIALOGEX 0, 0, 414, 295
+STYLE DS_CENTER | WS_POPUP
+BEGIN
+    LISTBOX IDC_NEUTRALIZE_HERO_LISTBOX,17,42,390,208,LBS_SORT | WS_VSCROLL | WS_TABSTOP
+    LTEXT "",IDC_STATIC,17,15,390,20
+    PUSHBUTTON "Cancel",IDC_NEUTRALIZE_HERO_CANCEL_BUTTON,17,260,80,22
+END
+)RC");
+        InfoScreens prompt;
+        prompt.init(popup.gui);
+        std::vector<NeutralizeHeroRow> rows = {{0, U"Choose your starting year", 1, true}, {1, U"Year Selector", 1, true, {}, true},
+            {2, U"22 BBY", 1, true}, {3, U"21 BBY", 1, true}, {4, U"20 BBY", 1, true}, {5, U"19 BBY", 1, true}};
+        CHECK(prompt.show_neutralize(rows));
+        prompt.set_neutralize(rows);
+        GuiDialog* dialog = popup.gui.find(dlg::kNeutralizeHero);
+        if (!dialog) return;
+        const char* list = "IDC_NEUTRALIZE_HERO_LISTBOX";
+        const GuiControl* choices = dialog->get(list);
+        CHECK(choices && choices->selected == -1 && choices->items.size() == 4);
+        CHECK(dialog->get("IDC_STATIC") && dialog->get("IDC_STATIC")->text == U"Year Selector");
+        CHECK(choices && choices->text == U"Choose your starting year" && !choices->items.empty() &&
+              choices->items.front().starts_with(U"22 BBY") && choices->items.back().starts_with(U"19 BBY"));
+        Vec2f first{}, last{};
+        CHECK(popup.gui.list_row_point(*dialog, list, 0, first) && popup.gui.list_row_point(*dialog, list, 3, last));
+        CHECK(first.x < last.x && first.y > last.y);
+        acts.clear();
+        prompt.update(std::vector<GuiEvent>{event(GuiEvent::Kind::Cancel, dlg::kNeutralizeHero, "", 0)}, acts);
+        const auto cancel = event(GuiEvent::Kind::Clicked, dlg::kNeutralizeHero, "IDC_NEUTRALIZE_HERO_CANCEL_BUTTON", 0);
+        prompt.update(std::vector<GuiEvent>{cancel}, acts);
+        CHECK(acts.empty() && prompt.neutralize_open());
+        prompt.update(popup.frame(popup.gui.canvas().canvas_to_pixel(last.x, last.y), true), acts);
+        CHECK(acts.size() == 1 && acts.front().kind == ScreenAction::Kind::NeutralizeHero &&
+              acts.front().button == 5 && !prompt.neutralize_open());
+        acts.clear();
+        for (auto& row : rows) row.enabled = false;
+        CHECK(prompt.show_neutralize(rows));
+        prompt.update(std::vector<GuiEvent>{cancel}, acts);
+        CHECK(acts.size() == 1 && acts.front().kind == ScreenAction::Kind::NeutralizeHeroCancelled && !prompt.neutralize_open());
+        rows[1].prompt_body = false;
+        rows[0].enabled = true;
+        CHECK(prompt.show_neutralize(rows));
+        acts.clear();
+        prompt.update(std::vector<GuiEvent>{event(GuiEvent::Kind::RowClicked, dlg::kNeutralizeHero, list, 0)}, acts);
+        CHECK(acts.empty() && prompt.neutralize_open());
+        prompt.close_neutralize();
+    }
     // #71 t08: IDD_NEUTRALIZE_HERO_DIALOG (GUIDIALOGS.RC, legacy docs/re/GALAB_ABILITIES_RE.md §7.5) - the rows sorted by
     // name (LBS_SORT), [port] "name  price"; Neutralize only for a pickable row -> NeutralizeHero{button = candidate};
     // Cancel / Esc -> NeutralizeHeroCancelled; one instance.

@@ -207,6 +207,7 @@ BEGIN
     LISTBOX         IDC_W_LIST,10,100,200,100,WS_VSCROLL | WS_TABSTOP
     EDITTEXT        IDC_W_EDIT,220,10,60,16,ES_AUTOHSCROLL
     EDITTEXT        IDC_W_EDIT_FIXED,220,40,60,16
+    CONTROL         "",IDC_RADIO_CUSTOM_MEDIUM,"Button",BS_AUTORADIOBUTTON | BS_PUSHLIKE,252,100,25,25
     CONTROL         "",IDC_RADIO_CUSTOM_HARD,"Button",BS_AUTORADIOBUTTON | BS_PUSHLIKE,220,100,25,25
     CONTROL         "",IDC_RADIO_CUSTOM_EASY,"Button",BS_AUTORADIOBUTTON | BS_PUSHLIKE,220,135,175,23
     LTEXT           "",IDC_CAMPAIGN_DESCRIPTION,10,210,200,30
@@ -290,6 +291,7 @@ const char* kSkinXml = R"(<?xml version="1.0" encoding="utf-8"?>
       <Progress_Bar_Middle_On>bar_full.tga</Progress_Bar_Middle_On>
     </Default>
     <!-- override -->
+    <IDC_RADIO_CUSTOM_MEDIUM><Radio_On>wide.tga</Radio_On><Radio_Off>off.tga</Radio_Off></IDC_RADIO_CUSTOM_MEDIUM>
     <IDC_RADIO_CUSTOM_HARD><Radio_On>wide.tga</Radio_On></IDC_RADIO_CUSTOM_HARD>
     <IDC_RADIO_CUSTOM_EASY><Radio_On>wide.tga</Radio_On></IDC_RADIO_CUSTOM_EASY>
     <IDD_MAIN_MENU_DIALOG>
@@ -347,6 +349,7 @@ TextureAtlas gui_atlas() {
     a.add({"i_test_small_frame_left.tga", 168, 0, 2, 18, true});
     a.add({"compact.tga", 176, 0, 16, 16, true});
     a.add({"wide.tga", 70, 64, 175, 23, true});
+    a.add({"off.tga", 77, 90, 175, 23, true});
     a.add({"bar_left.tga", 0, 96, 2, 15, true});
     a.add({"bar_right.tga", 2, 96, 2, 15, true});
     a.add({"bar_empty.tga", 4, 96, 17, 15, true});
@@ -894,7 +897,16 @@ void test_widgets_ui5() {
             if (e && q.page == kHudPageAtlas && std::fabs(q.uv0.x - static_cast<float>(e->x) / 256.0f) < 1e-4f) return true;
         return false;
     };
-    // #1541 Age of Legends uses a square radio with the same wide skin as the base campaign button.
+    // #1624 The wide strip has a square indicator on the left and transparent space for a label.
+    env.click(*d, "IDC_RADIO_CUSTOM_MEDIUM");
+    HudDrawList radios;
+    env.gui.build(radios, env.now);
+    bool cropped = false;
+    for (const HudQuad& q : radios.items(0, HudList::Alpha))
+        if (q.page == kHudPageAtlas && q.uv0.x == 70.0f / 256 && q.uv0.y == 64.0f / 256)
+            cropped |= q.uv1.x == 93.0f / 256;
+    CHECK(cropped);
+    // A skin missing its own off state keeps the compact fallback (#1541).
     env.click(*d, "IDC_RADIO_CUSTOM_HARD");
     CHECK(d->get("IDC_RADIO_CUSTOM_HARD")->checked && has_tex("compact.tga", 0));
     env.gui.resize(1280, 720);

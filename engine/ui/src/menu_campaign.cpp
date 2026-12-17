@@ -67,6 +67,8 @@ void FrontEnd::Campaign::fill_custom_staging(FrontEnd& host, GuiDialog& d) {
     const GuiControl* fc = d.get("IDC_FACTION_COMBO");
     const int32_t fsel = fc && fc->selected >= 0 && static_cast<size_t>(fc->selected) < factions.size() ? fc->selected : 0;
     d.set_items("IDC_FACTION_COMBO", std::move(factions), fsel);
+    // Scripted loaders supply their own options (for example a year prompt after Start Game).
+    d.show("IDC_SELECT_OPTIONS", s && s->custom);
     d.set_text("IDC_CAMPAIGN_DESCRIPTION", s ? host.text(s->description_text) : std::u32string());
     // #1032 (retail capture retail-1032-gc-setup-dialog.jpg [M]): Custom Maps shows under Official Maps, greyed out when
     // there are no custom maps. [port] The port lists no user-made galactic maps, so it is always greyed out.
@@ -178,10 +180,13 @@ void FrontEnd::Campaign::setup(FrontEnd& host, GuiDialog& d) {
         d.set_checked("IDC_RADIO_MEDIUM", true);  // difficulty 1
         main_campaign_started_ = false;
     } else if (ascii_iequals(n, kCustomStaging)) {
-        d.set_checked("IDC_RADIO_CUSTOM_MEDIUM", true);
+        d.set_checked(kCustomDifficulty[1], true);
+        constexpr const char* labels[] = {"IDC_DIFFICULTY1", "IDC_DIFFICULTY2", "IDC_DIFFICULTY3"};
         for (int32_t i = 0; i < 3; ++i) {
-            const char* labels[3] = {"IDC_DIFFICULTY1", "IDC_DIFFICULTY2", "IDC_DIFFICULTY3"};
-            d.set_text(labels[i], host.text(kDifficultyKeys[i]));
+            if (GuiControl* label = d.get(labels[i])) {
+                label->text = host.text(kDifficultyKeys[i]);
+                label->label_for = d.find(kCustomDifficulty[i]);
+            }
         }
         fill_custom_staging(host, d);
     } else if (ascii_iequals(n, kAdvanced)) {  // the accepted values, else the defaults
@@ -255,8 +260,9 @@ void FrontEnd::Campaign::event(FrontEnd& host, const GuiEvent& e, std::vector<Me
                 const size_t index = fc && fc->selected >= 0 ? static_cast<size_t>(fc->selected) : 0;
                 return index < factions.size() ? &factions[index] : nullptr;
             };
+            const auto* options = d->get("IDC_SELECT_OPTIONS");
             if (is("IDC_CANCEL_BUTTON")) host.go(kSingle);
-            else if (is("IDC_SELECT_OPTIONS")) {
+            else if (is("IDC_SELECT_OPTIONS") && options && options->visible) {
                 // the tech slider range of the selected campaign and faction (MCX5_RE_ANSWERS Q3.1).
                 tech_range_ = TechSliderRange{};
                 if (const CampaignChoice* choice = selected_campaign())
@@ -268,7 +274,7 @@ void FrontEnd::Campaign::event(FrontEnd& host, const GuiEvent& e, std::vector<Me
                     a.campaign = choice->campaign;
                     a.faction = choice->faction;
                     a.difficulty = host.difficulty_of(*d);
-                    a.game_options = game_options_;  // the advanced options (set = false: the campaign's)
+                    if (options && options->visible) a.game_options = game_options_;
                     game_options_.set = false;       // retail clears flag 0x20 after the campaign start's copy
                     out.push_back(std::move(a));
                 }
