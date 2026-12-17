@@ -35,6 +35,7 @@
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/mod_environment.hpp"
+#include "audit_out.hpp"
 #include "speech_frames.hpp"
 
 namespace {
@@ -263,29 +264,22 @@ bool load(Data& d, const Args& a, std::string& err, bool& skipped) {
     return make_galaxy(d, a, err);
 }
 
-// --sweep-types: no patterns, or one that names the type (NAME or PREFIX*, case-insensitive).
-bool wanted(const Args& a, std::string_view name) {
-    if (a.types.empty()) return true;
-    for (const std::string& p : a.types) {
-        const bool prefix = !p.empty() && p.back() == '*';
-        const std::string_view s = prefix ? std::string_view(p).substr(0, p.size() - 1) : std::string_view(p);
-        if (prefix ? name.size() >= s.size() && ascii_iequals(name.substr(0, s.size()), s) : ascii_iequals(name, s)) return true;
-    }
-    return false;
+// A --sweep-types pattern (case-insensitive): NAME, PREFIX*, *SUFFIX or *INFIX*.
+bool pattern_matches(std::string_view p, std::string_view name) {
+    const bool head = !p.empty() && p.front() == '*';
+    if (head) p.remove_prefix(1);
+    const bool tail = !p.empty() && p.back() == '*';
+    if (tail) p.remove_suffix(1);
+    if (head && tail) return ascii_icontains(name, p);
+    if (head) return ascii_iends_with(name, p);
+    if (tail) return ascii_istarts_with(name, p);
+    return ascii_iequals(name, p);
 }
 
-// The types of the sweep, in type order: {type, company}.
-std::vector<std::pair<uint32_t, bool>> sweep_types(const Data& d, const Args& a) {
-    std::vector<std::pair<uint32_t, bool>> out;
-    for (uint32_t t = 0; t < d.rules.types.size() && t < d.types.size(); ++t) {
-        const galactic::TypeInfo& ti = d.rules.types[t];
-        const bool fits = d.land ? ti.kind == galactic::UnitKind::GroundUnit
-                                 : ti.kind == galactic::UnitKind::SpaceUnit || ti.kind == galactic::UnitKind::Squadron;
-        if (!fits || !wanted(a, ti.name)) continue;
-        out.emplace_back(t, !ti.company_units.empty());
-        if (a.limit && out.size() >= a.limit) break;
-    }
-    return out;
+// A unit type of the battle kind: space the galactic SpaceUnit and Squadron types, land the GroundUnit types.
+bool unit_fits(const Data& d, uint32_t t) {
+    const galactic::UnitKind k = d.rules.types[t].kind;
+    return d.land ? k == galactic::UnitKind::GroundUnit : k == galactic::UnitKind::SpaceUnit || k == galactic::UnitKind::Squadron;
 }
 
 // #1858: the Lua_Script of type `t` ("" none), as the object-script host trims it (".lua" optional).
@@ -295,26 +289,42 @@ std::string script_of(const Data& d, uint32_t t) {
     return std::string(n);
 }
 
-// #1858: the scripted types of the battle kind, in type order: {type, company}. Land takes the galactic GroundUnit and
-// GroundStructure types and a type with a LandBehavior and no SpaceBehavior; space the SpaceUnit, Squadron and StarBase
-// types and a type with a SpaceBehavior and no LandBehavior; a type that is neither (a marker, a prop, an upgrade) is
-// swept in both.
-std::vector<std::pair<uint32_t, bool>> script_types(const Data& d, const Args& a) {
+// #1858: a scripted type of the battle kind. Land takes the galactic GroundUnit and GroundStructure types and a type with
+// a LandBehavior and no SpaceBehavior; space the SpaceUnit, Squadron and StarBase types and a type with a SpaceBehavior
+// and no LandBehavior; a type that is neither (a marker, a prop, an upgrade) fits both.
+bool script_fits(const Data& d, uint32_t t) {
     using galactic::UnitKind;
+    if (script_of(d, t).empty()) return false;
+    const UnitKind k = d.rules.types[t].kind;
+    const bool land_behavior = !d.types.get(t, objects::tags::LandBehavior).empty();
+    const bool space_behavior = !d.types.get(t, objects::tags::SpaceBehavior).empty();
+    const bool land = k == UnitKind::GroundUnit || k == UnitKind::GroundStructure || (k == UnitKind::Other && land_behavior && !space_behavior);
+    const bool space = k == UnitKind::SpaceUnit || k == UnitKind::Squadron || k == UnitKind::StarBase ||
+                       (k == UnitKind::Other && space_behavior && !land_behavior);
+    return !(d.land ? space : land);
+}
+
+// The types of the sweep (the scripted types with --sweep-scripts), in type order: {type, company}. A --sweep-types
+// pattern that names none of them is an error (`err`), not an empty sweep; --sweep-limit applies after the patterns.
+std::vector<std::pair<uint32_t, bool>> sweep_types(const Data& d, const Args& a, std::string& err) {
     std::vector<std::pair<uint32_t, bool>> out;
+    std::vector<uint8_t> matched(a.types.size(), 0);
     for (uint32_t t = 0; t < d.rules.types.size() && t < d.types.size(); ++t) {
+        if (!(a.scripts ? script_fits(d, t) : unit_fits(d, t))) continue;
         const galactic::TypeInfo& ti = d.rules.types[t];
-        if (script_of(d, t).empty() || !wanted(a, ti.name)) continue;
-        const bool land_behavior = !d.types.get(t, objects::tags::LandBehavior).empty();
-        const bool space_behavior = !d.types.get(t, objects::tags::SpaceBehavior).empty();
-        const bool land = ti.kind == UnitKind::GroundUnit || ti.kind == UnitKind::GroundStructure ||
-                          (ti.kind == UnitKind::Other && land_behavior && !space_behavior);
-        const bool space = ti.kind == UnitKind::SpaceUnit || ti.kind == UnitKind::Squadron || ti.kind == UnitKind::StarBase ||
-                           (ti.kind == UnitKind::Other && space_behavior && !land_behavior);
-        if (d.land ? space : land) continue;
-        out.emplace_back(t, !ti.company_units.empty());
-        if (a.limit && out.size() >= a.limit) break;
+        bool wanted = a.types.empty();
+        for (size_t i = 0; i < a.types.size(); ++i)
+            if (pattern_matches(a.types[i], ti.name)) {
+                matched[i] = 1;
+                wanted = true;
+            }
+        if (wanted && (!a.limit || out.size() < a.limit)) out.emplace_back(t, !ti.company_units.empty());
     }
+    for (size_t i = 0; i < a.types.size(); ++i)
+        if (!matched[i]) {
+            err = "--sweep-types " + a.types[i] + " names no " + (a.scripts ? "scripted " : "") + (d.land ? "land" : "space") + " type";
+            break;
+        }
     return out;
 }
 
@@ -497,7 +507,11 @@ int run(const Args& a) {
         std::fprintf(stderr, "sweep %s: %s\n", a.kind.c_str(), err.c_str());
         return 2;
     }
-    const std::vector<std::pair<uint32_t, bool>> types = a.scripts ? script_types(d, a) : sweep_types(d, a);
+    const std::vector<std::pair<uint32_t, bool>> types = sweep_types(d, a, err);
+    if (!err.empty()) {
+        std::fprintf(stderr, "sweep %s: %s\n", a.kind.c_str(), err.c_str());
+        return 2;
+    }
     Progress progress;
     if (a.scripts)
         progress.crash = [&d](const std::string& type) {
@@ -515,6 +529,8 @@ int run(const Args& a) {
         for (const auto& [type, entry] : progress.done)  // a crash found by this resume is recorded once
             if (entry.find("\"crash\"") != std::string::npos) progress.note("done\t" + type + "\t" + entry);
     }
+    // #1865 --audit-out: what this process's groups ran, as the alamo.run_coverage document (written when it goes)
+    const alamo_headless::AuditOut coverage("sweep " + a.kind + (a.scripts ? " scripts " : " ") + d.map_name);
     jobs::JobSystem js(jobs::JobSystemConfig{a.workers});
     Session session;
     bool live = false;
@@ -615,6 +631,7 @@ int sweep_main(int argc, char** argv) {
         else if (s == "--sweep-exit-at") a.exit_at = next();
         else if (s == "--sweep-resume") a.resume = true;
         else if (s == "--sweep-scripts") a.scripts = true;
+        else if (s == "--audit-out") alamo_headless::audit_out_path() = next();
         else if (s == "--quiet") a.quiet = true;
         else if (s == "--sweep-types") {
             std::stringstream ss(next());

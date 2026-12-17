@@ -10,9 +10,11 @@
 // kind (battle_script_sweep.hpp; space and land share the types that are neither), spawned for 30 frames so its script
 // loads, runs Base_Definitions and is resumed once through the session's object-script host, the scoring script having
 // run first; each type's object-script errors are recorded. synthetic has five scripted markers with planted errors.
-// Options: --workers N, --seed S, --sweep-types NAME,PREFIX*,... (case-insensitive), --sweep-limit N, --sweep-group N,
+// Options: --workers N, --seed S, --sweep-types NAME,PREFIX*,*SUFFIX,*INFIX*,... (case-insensitive; a
+// pattern that names no type of the sweep is an error), --sweep-limit N, --sweep-group N,
 // --sweep-batch N (a fresh battle every N groups, default 25: a battle that has fielded thousands of units slows down),
-// --sweep-out FILE (the alamo.sweep document), --sweep-resume, --sweep-exit-at NAME, --quiet.
+// --sweep-out FILE (the alamo.sweep document), --sweep-resume, --sweep-exit-at NAME, --quiet, --audit-out FILE (#1865:
+// the alamo.run_coverage document of what this process ran, audit_out.hpp; a resumed run's covers only its own groups).
 // With --sweep-out, FILE.progress records each group before it is fielded and its result after. --sweep-resume reads it:
 // the finished types are kept, a type that was begun and never finished is recorded as failed "crash", and the sweep goes
 // on after it. --sweep-exit-at NAME ends the process at once while NAME is fielded, as a crash would (the test of that).

@@ -395,7 +395,7 @@ C++ tools; each starts with `schema` and `version`, and the versioning rule abov
 | `alamo.game_flags` | 1 | `alamo_game --list-flags --json` (`print_flag_list` over `kGameFlags`, then the benchmark parsers' `benchmark_flags()` and `bench_new_flags()`): `flags` [{`flag`, `value`, `one_of`, `positive`}] | Command Center (`launch.rs`) |
 | `alamo.effect_audit` | 1 | `alamo_effect_audit --json` | tools |
 | `alamo.mod_audit` | 1 | `tools/modaudit/run_audit.py` ("Audit") | a reader; `audit.md` beside it is its summary |
-| `alamo.run_coverage` | 1 | `alamo_headless --skirmish-ai ... --audit-out FILE` or `--economy --galactic-ai ... --audit-out FILE` (`alamo/core/run_coverage.hpp`, its own writer; "Run coverage") | tools |
+| `alamo.run_coverage` | 1 | `alamo_headless --skirmish-ai ... --audit-out FILE`, `--economy --galactic-ai ... --audit-out FILE` or `--sweep ... --audit-out FILE` (`alamo/core/run_coverage.hpp`, its own writer; "Run coverage") | tools |
 | `alamo.sweep` | 2 | `alamo_headless --sweep space\|land\|synthetic [--sweep-scripts] --sweep-out FILE` (`headless/sweep_run.cpp`, its own writer; "Directed sweep") | the audit's `sweep` family |
 
 ### The mod picker
@@ -699,7 +699,7 @@ never an empty list that reads as "nothing found". `--report FILE` audits an exi
 | `value_census` | The load report's `audit.value_census` (`mod_check_values.cpp`) | A (class, tag) of retail's descriptor tables whose values in the mod's object types leave what the base game sets |
 | `reader_sites` | The load report's `audit.tags_set`, `docs/re/field_reader_sites.tsv`, the port's consumer files | A tag the mod sets whose retail readers and the port's disagree |
 | `call_shapes` | The load report's `audit.call_shapes` (`mod_check_call_shapes.cpp`) | A call of an engine binding in the mod's own Lua whose argument count, `.` / `:` or use of the value the port treats differently from retail's argument contract |
-| `run_coverage` | The load report's `audit.run_inventory` (`mod_check_inventory.cpp`), the corpus runs' `alamo.run_coverage` documents | The mod's own content no run reached: a script never loaded, a function or a run of code lines never executed, a binding the scripts call never called, a unit type never fielded, a projectile never spawned, an ability never used (switched on, a targeted one issued or applied, or its effect on), a hardpoint never fired, a story event never fired |
+| `run_coverage` | The load report's `audit.run_inventory` (`mod_check_inventory.cpp`), the `alamo.run_coverage` documents of the corpus runs and the directed sweeps | The mod's own content no run reached: a script never loaded, a function or a run of code lines never executed, a binding the scripts call never called, a unit type never fielded, a projectile never spawned, an ability never used (switched on, a targeted one issued or applied, or its effect on), a hardpoint never fired, a story event never fired |
 | `sweep` | The `alamo.sweep` documents of a directed sweep (`--sweep FILE\|DIR`; `--setup`: `*.sweep.json` in the setup's newest corpus folder that has one) | A unit type that failed an invariant of the sweep; an object-script error the scripted-object sweep raised, once per distinct text with the scripts and types that raised it ("Directed sweep") |
 
 **Quirk comments.** Comments are read from the raw bytes: XML comments, Lua block comments and runs of Lua line
@@ -713,10 +713,12 @@ that replaces a base file keeps the original's comments). `line` is the line of 
 is skipped: a Lua comment with an EmmyLua annotation (`@param`, `@return`, `@public`, `@class`, `@field`, `@type`, ...,
 and the `@since` of the base game's own doc comments) is a description of a function for an editor, doc text around the
 annotations included. So are definition stubs: a Lua file outside every script root (the game never loads it, like the
-`eaw-*-emmyluadoc.lua` files some mods ship in `Data\Scripts`), and one whose code only declares empty functions
-(`function A.b(x) end`) and empty tables (`A = {}`). `run_audit.py` ranks a comment in a script nothing loads (the load
-report's `lua.unused_scripts`, which no data names or script requires, and no run coverage document lists) below every
-comment in a loaded file (`loaded: false`, a tenth of its kind's weight).
+`eaw-*-emmyluadoc.lua` files some mods ship in `Data\Scripts`), and one the mod adds whose code only declares empty
+functions (`function A.b(x) end`), empty tables (`A = {}`) and at most a final `return A` (a base script the mod empties
+this way is still the game's, and its notes are scanned). `run_audit.py` ranks a comment in a script nothing loads below
+every comment in a loaded file (`loaded: false`, a tenth of its kind's weight): a script of the load report's
+`lua.unused_scripts` (its main chunk fails on a `require` no layer has, and no data names it) that no run coverage
+document lists. An orphan script whose main chunk runs cleanly is not told apart yet.
 
 **Value census.** The census compares the values of the object types the mod's own files define (the copy the game
 reads comes from a mod, loose or in a MEG it mounts) with every value the base game's object types set for the same
@@ -749,14 +751,21 @@ default (`class`, `tag`, ledger `state`, `uses`, `entries`, `first_file`: the sa
 `docs/re/field_reader_sites.tsv` lists, per descriptor row, the retail functions that read the field, found by its
 member offset in the Ghidra disassembly; `engine/objects/tools/gen_reader_sites.py` generates it where the export is
 (`--export DIR`) and defines its columns and confidence (`H`: the function also touches other large offsets only that
-class has, more of them than of any other class; `M`: an offset of 0x1000 or more alone; `L`: not counted). Parser,
-constructor and copy functions (touching very many offsets, or most of a small class's) and vtable calls are left out. Only offsets no other class shares are attributable (about 1200 of
+class has, more of them than of any other class; `M`: an offset of 0x1000 or more alone; `L`). `readers` counts only the
+`H` functions, the ones that act on the field; `M` and `L` are listed, not counted. Parser, constructor and copy
+functions (touching very many offsets, or most of a small class's) and vtable calls are left out, and so are two more
+kinds, listed at the table's end as `# excluded <rva> <reason>` so the exclusions can be reviewed: a **wide** function,
+which touches 6 or more attributable offsets of 2 or more classes (one function acting on one class touches that class's
+fields; offsets of several classes at that breadth are displacements of a larger unrelated structure that happen to
+match: UI, dump and tooltip functions, such as the galactic tooltip builder 0x2e0c20), and a **UI** function, whose RVA
+the port's sources cite in more UI files (`engine/ui`, `engine/apps/game/app`, and the game's HUD, panel, presentation,
+tooltip and menu files) than other engine files. Only offsets no other class shares are attributable (about 1200 of
 2984 rows), and a reader through an absolute address or a helper given the field's address is not seen, so the
 `absence` column says whether "no reader" counts for the row (a scalar of a class the scan sees well). The port's
 consumer files are the tag ledger's source scan. Kinds, heaviest first: `re_conflict` (settled retail-unused, yet
-H readers: recheck the docs/re answer), `retail_reads_more` (consumed or verified in the port, and at least 3 retail readers
+H readers: recheck the docs/re answer), `retail_reads_more` (consumed or verified in the port, and at least 3 retail `H` readers
 and twice the port's consumer files: an effect the port may be missing), `port_reads_unread` (consumed or verified in
-the port; no retail reader, low-confidence reader or address taken, where absence counts: an effect retail may not
+the port; no retail reader of any confidence or address taken, where absence counts: an effect retail may not
 have), `gap_retail_unread` (an honour gap with no retail reader by the same test). A stored or unread tag that retail
 reads is the honour gaps' business, not repeated here. A finding names the mod's first setting file, with no line. The
 table's header counts the attributable rows; `gen_reader_sites.py --check` (synthetic suite) fails when the table no
@@ -799,9 +808,15 @@ is "not measured", never a figure of zero. The fixture's coverage comes from the
 
 ### Run coverage
 
-`alamo_headless --audit-out FILE` (with `--skirmish-ai` or `--economy --galactic-ai`) writes what the run exercised
-as the `alamo.run_coverage` document, version 1, when the process ends. It covers every run of the invocation: with
-`--check-workers` the counts are the sums of the worker counts' runs (the corpus runner gives one worker count per run).
+`alamo_headless --audit-out FILE` (with `--skirmish-ai`, `--economy --galactic-ai` or `--sweep`) writes what the run
+exercised as the `alamo.run_coverage` document, version 1, when the process ends. It covers every run of the
+invocation: with `--check-workers` the counts are the sums of the worker counts' runs (the corpus runner gives one
+worker count per run). The sources the audit merges are the corpus runs (`run_corpus.py`, `<run>.coverage.json` beside
+each run's log) and the directed sweeps (#1865): `sweep.py` gives every run of a sweep `--audit-out`, so
+`<kind>[.scripts].sweep.coverage.json` lies beside the sweep document (a run resumed after an early end writes
+`.resume<N>.coverage.json`; a run that ended early writes none, so what it ran before the end is not counted). A sweep
+fields every unit type and uses every ability, so "reached" then counts what the sweep exercised (`run` is
+`"sweep <kind> [scripts ]<map>"`).
 
 | Key | Contents |
 |---|---|
@@ -833,8 +848,8 @@ map battle held open (a victory hold, no time limit) with no tactical AI and no 
 order through the battle's own script spawn, order, command and damage paths (`alamo/sim/battle_sweep.hpp`). Space
 sweeps the galactic `SpaceUnit` and `Squadron` types, land the `GroundUnit` types; a company or squadron is one group,
 any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod arguments, `--map` (default `_MP_SPACE_KUAT` /
-`_MP_LAND_UTAPAU`), the first two playable factions or `--factions A,B`; `--sweep-types NAME,PREFIX*` and
-`--sweep-limit N` narrow it. A battle fields `--sweep-batch N` groups (default 25), then the next group starts a new one
+`_MP_LAND_UTAPAU`), the first two playable factions or `--factions A,B`; `--sweep-types NAME,PREFIX*,*SUFFIX,*INFIX*`
+(case-insensitive; a pattern that names no type of the sweep is an error, exit 2) and `--sweep-limit N` narrow it. A battle fields `--sweep-batch N` groups (default 25), then the next group starts a new one
 (a battle that has fielded thousands of units slows down); the map's own units of both sides are removed first and the battle runs 300 frames before the first group (a land group ordered to move in a battle's first frames keeps its goal without moving). Per group the sweep:
 
 1. spawns it for player 0 left of the playable box's middle and orders a short move;
@@ -902,12 +917,16 @@ order. A measured value is `null` when it was not measured, else {`measured`, `e
 the same bytes. `FILE.progress` records each group before it is fielded and its result after; `--sweep-resume` keeps
 the finished types, records a type begun and never finished as failed `crash`, and goes on after it.
 `python -I tools/modaudit/sweep.py --kind space|land --out FILE <mod args>` runs the sweep and resumes it after each
-early end (a crash, or no progress for `--stall` seconds, 900 by default: the run is killed); put the documents in the setup's corpus folder as `space.sweep.json` and `land.sweep.json` for
-`run_audit.py --setup`. `--sweep synthetic` sweeps six ships on a box map: `SWP_Dud_Frigate` has a weapon that can
-never reach a target, `SWP_Stalled_Frigate` is too slow to leave its spot, `SWP_Spawner_Dummy`, as slow, is a
-`self_destruct` dummy and the sweep reads `SWP_Misread_Corvette`'s `Max_Speed` at half (a test-only misread, as a port
-that misread the tag would), so it fails `speed` (ctest `alamo_headless_sweep`, which also crashes a sweep on purpose with `--sweep-exit-at NAME` and resumes
-it). The sweep findings are leads like the other families: a weapon an ability
+early end (a crash, or no progress for `--stall` seconds, 900 by default: the run is killed). `--setup KEY` (a corpus
+setup) takes the setup's stack as `alamo_mod_check --resolve` resolves it, its map (the corpus entry's `space_map` /
+`land_map` when the stack mounts it, else the first skirmish map of the kind as the corpus runner picks one: the Official
+tab first, the mod's own maps first) and, without `--out`, writes `space.sweep.json` / `land.sweep.json`
+(`space.scripts.sweep.json` with `--scripts`) to the setup's newest corpus folder (`<corpus root>/<date>/<setup>/`,
+today's when there is none), where `run_audit.py --setup` reads it. `--sweep synthetic` sweeps six ships on a box map:
+`SWP_Dud_Frigate` has a weapon that can never reach a target, `SWP_Stalled_Frigate` is too slow to leave its spot,
+`SWP_Spawner_Dummy`, as slow, is a `self_destruct` dummy and the sweep reads `SWP_Misread_Corvette`'s `Max_Speed` at half
+(a test-only misread, as a port that misread the tag would), so it fails `speed` (ctest `alamo_headless_sweep`, which also crashes a sweep on
+purpose with `--sweep-exit-at NAME` and resumes it). The sweep findings are leads like the other families: a weapon an ability
 switches on, or one that only fires at a target class the mirror group is not, fails `fired` without a fault.
 
 **Scripted objects.** `--sweep-scripts` (`sweep.py --scripts`) sweeps the scripted object types instead of the unit
