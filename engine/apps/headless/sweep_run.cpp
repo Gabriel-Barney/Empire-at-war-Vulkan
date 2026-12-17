@@ -35,6 +35,7 @@
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/vfs/mod_environment.hpp"
+#include "audit_out.hpp"
 #include "speech_frames.hpp"
 
 namespace {
@@ -511,6 +512,8 @@ int run(const Args& a) {
         for (const auto& [type, entry] : progress.done)  // a crash found by this resume is recorded once
             if (entry.find("\"crash\"") != std::string::npos) progress.note("done\t" + type + "\t" + entry);
     }
+    // #1865 --audit-out: what this process's groups ran, as the alamo.run_coverage document (written when it goes)
+    const alamo_headless::AuditOut coverage("sweep " + a.kind + (a.scripts ? " scripts " : " ") + d.map_name);
     jobs::JobSystem js(jobs::JobSystemConfig{a.workers});
     Session session;
     bool live = false;
@@ -607,6 +610,7 @@ int sweep_main(int argc, char** argv) {
         else if (s == "--sweep-exit-at") a.exit_at = next();
         else if (s == "--sweep-resume") a.resume = true;
         else if (s == "--sweep-scripts") a.scripts = true;
+        else if (s == "--audit-out") alamo_headless::audit_out_path() = next();
         else if (s == "--quiet") a.quiet = true;
         else if (s == "--sweep-types") {
             std::stringstream ss(next());
