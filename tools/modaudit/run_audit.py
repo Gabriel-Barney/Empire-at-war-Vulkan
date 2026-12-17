@@ -264,7 +264,7 @@ def split_lua(x: dict) -> list[dict]:
     for key in lua:
         script, stage, text = sweep.script_error(key)
         where = re.match(r"(.+?\.lua):(\d+):", text, re.I)
-        out.append({"weight": sweep.WEIGHT["lua"], "kind": "lua", "file": where[1] if where else x["file"],
+        out.append({"weight": sweep.SCRIPT_WEIGHT.get(stage, sweep.WEIGHT["lua"]), "kind": "lua", "file": where[1] if where else x["file"],
                     "line": int(where[2]) if where else x["line"], "name": x["name"], "sweep": x.get("sweep", ""),
                     "error": text, "text": f'{text} ({stage}): {x["name"]} ({x.get("sweep", "")}, script {script})'})
     rest = [f for f in x.get("failed", []) if sweep.invariant(f) != "lua"]
@@ -287,8 +287,8 @@ def signature(family: str, x: dict) -> tuple | None:
         return (kind, norm_text(x["error"])) if x.get("error") else None
     if family == "call_shapes":
         return (kind, x["binding"], x["retail"])
-    if family == "run_coverage":
-        return (kind, x["name"]) if kind in ("function", "lines", "story_event") and x.get("name") else None
+    if family == "run_coverage":  # the runs of code lines of one function in one file
+        return (kind, x["file"], x["name"]) if kind == "lines" and x.get("name") else None
     if family == "quirk_comments":
         return (kind, norm_text(x["text"]).lower())
     if family in ("value_census", "reader_sites"):
@@ -297,8 +297,8 @@ def signature(family: str, x: dict) -> tuple | None:
 
 
 def subject(x: dict) -> str:
-    """What one member of a group names: its type, function or event, else its file and line."""
-    if x.get("name"):
+    """What one member of a group names: its type or binding, else its file and line."""
+    if x.get("name") and x["kind"] != "lines":
         return x["name"]
     return f'{x["file"]}({x["line"]})' if x["line"] else x["file"]
 
@@ -306,11 +306,12 @@ def subject(x: dict) -> str:
 def group_findings(family: dict) -> dict:
     """Findings that share a signature become the heaviest of them with `count` (members, 1 alone) and `subjects`
     (each member's subject, heaviest first). A group stands where its heaviest member stood; within the sweep the
-    tiers of SWEEP_TIER lead."""
+    tiers of SWEEP_TIER lead, then the weight, then the larger group."""
     findings = family["findings"]
     if family["family"] == "sweep":
         findings = [y for x in findings for y in split_lua(x)]
-        findings.sort(key=lambda x: (SWEEP_TIER.get(x["kind"], 2), -x["weight"], x["name"].upper()))
+        findings.sort(key=lambda x: (SWEEP_TIER.get(x["kind"], 2), -x["weight"], sweep.ORDER.get(x["kind"], len(sweep.ORDER)),
+                                     x["name"].upper()))
     groups: dict = {}
     out = []
     for x in findings:
@@ -321,12 +322,12 @@ def group_findings(family: dict) -> dict:
             out.append(g)
             if key is not None:
                 groups[key] = g
-        g["count"] += x.get("count", 1)  # a sweep script finding already counts its types
-        for name in x.get("types") or [subject(x)]:
+        g["count"] += 1
+        for name in x.get("types") or [subject(x)]:  # a sweep script finding names its types
             if name not in g["subjects"]:
                 g["subjects"].append(name)
     for g in out:
-        if len(g["subjects"]) > 1 and g["count"] > 1:
+        if g["count"] > 1:
             n = len(g["subjects"])
             shown = ", ".join(g["subjects"][:SHOWN_SUBJECTS]) + (f" and {n - SHOWN_SUBJECTS} more" if n > SHOWN_SUBJECTS else "")
             g["text"] = f'{g["text"]} [{g["count"]} findings with this cause, {n} subjects: {shown}]'
@@ -548,6 +549,7 @@ def selftest_grouping() -> None:
         ("lua", 2, ["A", "B"]), ("crash", 1, ["C"]), ("fired", 1, ["D"]), ("moved", 1, ["B"])], swept["findings"]
     first = swept["findings"][0]
     assert (first["file"], first["line"]) == ("Data\\Scripts\\Lib.lua", 153) and "2 subjects: A, B]" in first["text"], first
+    assert first["weight"] == sweep.SCRIPT_WEIGHT["load"], first  # a load error weighs as the scripted sweep's does
     assert swept["subject_count"] == 5 and "| Directed sweep | 4 (5 before grouping) |" in md, md
     shapes, quirks = family_of(audit, "call_shapes"), family_of(audit, "quirk_comments")
     assert [(x["binding"], x["count"], x["weight"]) for x in shapes["findings"]] == [("S", 2, 3)], shapes  # the indexed one leads

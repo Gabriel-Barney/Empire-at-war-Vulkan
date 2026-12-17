@@ -714,16 +714,17 @@ bottom up: the families that run the mod first, the directed sweep (`sweep`) the
 bug (on Thrawn's Revenge, 2026-12-17, the one port bug came from the sweep, and no static finding was one). Within a
 family findings are ranked by `weight`, 1 to 5, set per kind in the family's paragraph below. Within the sweep the
 tiers lead whatever the weight: Lua and load errors (`lua`, the object-script errors of a swept unit type, and
-`script`) first, then a type that crashed, threw, was not created or left the map, then the other invariants. Findings
-of one family that share a root-cause signature become one finding: the heaviest stands where it ranked, with `count`
-(the findings it stands for; 1 alone) and `subjects` (what each names: its type, binding, function or event, else its
-file and line), and its text ends with the count and the first 8 subjects. The signatures: the same error text with
-addresses folded, without the script and stage that raised it (a sweep's Lua and load errors; a crash's or an
-exception's message); the same binding, kind and retail result (`call_shapes`); the same function or story event name
-and kind (`run_coverage`: a function, a run of its code lines, an event; copies of one plan's function in many plans are
-one); the same comment text and kind (`quirk_comments`); the same (class, tag) (`value_census`, `reader_sites`, already
-one finding each). A swept type with Lua errors and other failed invariants gives one finding per Lua error and one for
-the rest. `subject_count` sums `count` (the findings before grouping); `audit.md` shows it beside a family's count when
+`script`) first, then a type that crashed, threw, was not created or left the map, then the other invariants, each
+tier by weight, then the larger group. Findings of one family that share a root-cause signature become one finding:
+the heaviest stands where it ranked, with `count` (the findings it stands for; 1 alone) and `subjects` (what each
+names: its type or binding, else its file and line; a sweep `script` finding its types), and when `count` is above 1
+its text ends with the count and the first 8 subjects. The signatures: the same error text with addresses folded,
+without the script and stage that raised it (a sweep's Lua and load errors, the error message of any other failed
+invariant that has one); the same binding, kind and retail result (`call_shapes`); the runs of code lines one function
+of one file never ran (`run_coverage`; same-named functions of different scripts stay apart); the same comment text and
+kind (`quirk_comments`); the same (class, tag) (`value_census`, `reader_sites`, already one finding each). A swept
+type with Lua errors and other failed invariants gives one finding per Lua error (weighted by its stage, as a `script`
+finding is) and one for the rest. `subject_count` sums `count` (the findings before grouping); `audit.md` shows it beside a family's count when
 the two differ. On Thrawn's Revenge the 28 types whose scripts fail at `ModContentLoader.lua:153` (#1855) are one finding.
 
 **Quirk comments.** Comments are read from the raw bytes: XML comments, Lua block comments and runs of Lua line
