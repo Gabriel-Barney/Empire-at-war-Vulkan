@@ -49,6 +49,19 @@ NAME = re.compile(r"^(?:\([^()]*\)\s*)?([A-Za-z_]\w*)$")
 TAIL = re.compile(r"^\s*FUN_(14[0-9a-f]{7})\([^;]*\);\s*(?:return;|\}\s*\Z)", re.M)
 
 
+def whole_call(expr: str) -> re.Match | None:
+    """The CALL match of an expression that is one call and nothing after it (`FUN_x(a) == 0` is not)."""
+    m = CALL.match(expr)
+    if not m:
+        return None
+    depth = 0
+    for i in range(m.end() - 1, len(expr)):
+        depth += {"(": 1, ")": -1}.get(expr[i], 0)
+        if depth == 0:
+            return m if not expr[i + 1:].strip() else None
+    return None
+
+
 def split_functions(text: str) -> dict[str, str]:
     """Function address (lower-case hex, as the headers write it) -> its decompiled text, comments removed."""
     heads = list(HEADER.finditer(text))
@@ -65,7 +78,7 @@ class Counter:
         body = self.functions.get(address)
         if body is None:
             return None, f"no function 0x{int(address, 16) - IMAGE_BASE:x} in the decompile"
-        if re.search(r"^void\s", body.split("{", 1)[0], re.M):
+        if re.search(r"^void\s+(?!\*)", body.split("{", 1)[0], re.M):  # not `void *`, a pointer
             most = 0
             for callee in TAIL.findall(body, body.index("{")):
                 n, why = self.callee(callee, depth)
@@ -77,7 +90,7 @@ class Counter:
         for expr in (e.strip() for e in RETURN.findall(body)):
             if not expr or ZERO.match(expr):
                 continue
-            call, name = CALL.match(expr), NAME.match(expr)
+            call, name = whole_call(expr), NAME.match(expr)
             if call:
                 n, why = self.callee(call[1], depth)
             elif name:
@@ -90,8 +103,10 @@ class Counter:
         return most, ""
 
     def variable(self, body: str, var: str, depth: int) -> tuple[int | None, str]:
+        """A returned variable: the most of the whole calls assigned to it (Ghidra reuses a variable for other values
+        too, a member read or a copy, on paths that end elsewhere: those are not followed)."""
         v = re.escape(var)
-        sources = set(re.findall(rf"\b{v} = (?:\([^()]*\))?FUN_(14[0-9a-f]{{7}})\(", body))
+        sources = {c[1] for c in (whole_call(e.strip()) for e in re.findall(rf"(?<![\w.>*])\b{v} = ([^;]*);", body)) if c}
         if not sources:
             if re.search(rf"\b{v} = ", body) and not re.search(rf"\b{v} = (?!(?:\([^()]*\))?(?:0|0x0);)", body):
                 return 0, ""  # only ever set to 0
@@ -230,6 +245,16 @@ longlong * FUN_140007000(longlong param_1)
   FUN_140144900(plVar3 + 2,puVar5,&local_res8);
   return plVar3;
 }
+/* Address: 140008000 */
+/* Function: FUN_140008000 */
+void * FUN_140008000(longlong param_1)
+{
+  if (a) {
+    return FUN_140001000(param_1) == 0;
+  }
+  pvVar1 = *(void **)(param_1 + 8);
+  return pvVar1;
+}
 """
 
 
@@ -243,6 +268,8 @@ def selftest() -> int:
     assert c.count("140005000") == (0, "")
     assert c.count("140006000") == (None, "returns *(undefined8 *)(param_1 + 0x60)"), c.count("140006000")
     assert c.count("140007000") == (1, ""), c.count("140007000")  # a table made on each branch counts once
+    # `void *` returns a pointer (not a void tail-calling function), and a compared call's value is not the call's
+    assert c.count("140008000") == (None, "returns FUN_140001000(param_1) == 0"), c.count("140008000")
     assert c.count("140009000")[0] is None and "no function 0x9000" in c.count("140009000")[1]
     api = [{"name": "A", "impl_rva": "0x1000"}, {"name": "B", "impl_rva": None, "impl_note": "no call slot"}]
     assert annotate(api, c) == {3: 1, None: 1}

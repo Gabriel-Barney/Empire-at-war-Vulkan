@@ -47,11 +47,13 @@ struct BindingInfo {
     BindingKind kind;
     // Call shapes (docs/MODS.md "Audit"), found from the code by gen_bindings.py (an annotation "binding-args:" where the
     // count check is data-driven): the counts the port does not reject, the highest argument it reads (kArgsAny: a
-    // variable one, or not traced) and whether it returns a value. Unbound rows keep the defaults. Read by the audit
-    // only; they sit in the padding after `kind`, so the rows the VM reads per call keep their size.
+    // variable one, or not traced), whether it returns a value (true when not traced) and whether the generator traced
+    // the binding's code at all. Unbound rows keep the defaults. Read by the audit only; they sit in the padding after
+    // `kind`, so the rows the VM reads per call keep their size.
     ArgRange args;
     uint8_t args_read = kArgsAny;
-    bool returns = true;
+    bool returns : 1 = true;
+    bool traced : 1 = false;
     // retail's range, from the argument-count messages of lua_api.json's arg_contract; meaningful when retail_known.
     ArgRange retail_args;
     uint8_t retail_known : 1 = 0;

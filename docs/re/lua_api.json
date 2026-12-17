@@ -3691,8 +3691,7 @@
     "Find_Best_Of -- invalid type for parameter 2. Expected table of targets.",
     "Find_Best_Of -- invalid type for parameter 3. Expected string."
    ],
-   "returns": null,
-   "returns_note": "returns plVar8, not a call's result"
+   "returns": 1
   },
   {
    "kind": "method",
@@ -4360,7 +4359,7 @@
     "GameObjectWrapper::Can_Garrison -- invalid type for parameter 1. Expected game object or AI target."
    ],
    "returns": null,
-   "returns_note": "returns *(undefined8 *)(*(longlong *)(param_1 + 0x20) + (longlong)pa"
+   "returns_note": "returns *(undefined8 *)(lVar1 + 0x50)"
   },
   {
    "kind": "method",
@@ -4863,8 +4862,7 @@
    "impl_rva": "0x577890",
    "impl_ghidra_name": "GameObjectWrapper::Lua_Get_All_Projectile_Types",
    "arg_contract": [],
-   "returns": null,
-   "returns_note": "returns **(undefined8 **)(param_1 + 0x10)"
+   "returns": 1
   },
   {
    "kind": "method",
@@ -4883,7 +4881,7 @@
    "impl_ghidra_name": "GameObjectWrapper::Lua_Get_Attack_Target",
    "arg_contract": [],
    "returns": null,
-   "returns_note": "returns *(undefined8 *)(puVar5 + 0x28)"
+   "returns_note": "returns lVar1, not a call's result"
   },
   {
    "kind": "method",
@@ -5436,7 +5434,7 @@
    "impl_ghidra_name": "GameObjectWrapper::Lua_Has_Active_Orders",
    "arg_contract": [],
    "returns": null,
-   "returns_note": "returns *(undefined8 *)(puVar5 + 0x28)"
+   "returns_note": "returns lVar1, not a call's result"
   },
   {
    "kind": "method",
@@ -5456,7 +5454,7 @@
    "impl_ghidra_name": "GameObjectWrapper::Lua_Has_Attack_Target",
    "arg_contract": [],
    "returns": null,
-   "returns_note": "returns *(undefined8 *)(puVar5 + 0x28)"
+   "returns_note": "returns lVar1, not a call's result"
   },
   {
    "kind": "method",
@@ -7440,7 +7438,8 @@
     "LuaScriptWrapper::Call_Function -- invalid number of parameters. Expected at least 1, got %d.",
     "LuaScriptWrapper::Call_Function -- invalid type for parameter 1. Expected string."
    ],
-   "returns": 1
+   "returns": null,
+   "returns_note": "returns lVar6, not a call's result"
   },
   {
    "kind": "method",

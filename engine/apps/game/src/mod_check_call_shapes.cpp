@@ -128,7 +128,7 @@ void judge(CallShapes& out, const Shape& s, const std::vector<const lua::Binding
         add(out, s, "no_result", binding, n, retail,
             value + "; the port binding returns nothing (nil), " +
                 (retail == "returns" ? "retail's returns a value" : "retail's return count is not recovered"));
-    else if (std::all_of(rows.begin(), rows.end(), [](const auto* b) { return b->returns; }) && retail == "none")
+    else if (std::all_of(rows.begin(), rows.end(), [](const auto* b) { return b->traced && b->returns; }) && retail == "none")
         add(out, s, "extra_result", binding, n, retail, value + "; the port binding returns a value, retail's returns nothing (nil)");
 }
 
