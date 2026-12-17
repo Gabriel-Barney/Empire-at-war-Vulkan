@@ -636,16 +636,37 @@ void test_demo_interpolation() {
     CHECK(demo.interpolation(132.0, 33) == 1.0f);
     // #1608: Bilbringi. The previous tick took 49 ms between completions.
     // The following tick starts on time, even if its predecessor finished late.
-    demo.tick_start = 132.0955120;
+    demo.begin_tick(132.0955120);
     const float a = demo.interpolation(132.1212172, 33);
     const float b = demo.interpolation(132.1250993, 33);
     CHECK(a > 0.77f && a < 0.78f && b > 0.89f && b < 0.90f);
-    demo.tick_start = 132.1289684;
-    CHECK(demo.interpolation(demo.tick_start, 33) == 0.0f);
+    demo.begin_tick(132.1289684);
+    CHECK(demo.interpolation(132.1289684, 33) == 0.0f);
     CHECK(1.0f - b < 0.13f);
     CHECK(demo.interpolation(132.1289684 + 0.0055, 33) > 0.16f);
     CHECK(demo.interpolation(132.1289684 + 0.0055, 16) > 0.34f);
     CHECK(demo.interpolation(132.3, 33) == 1.0f);
+
+    // Orinda at 120 Hz. The last draw of tick 303 just missed the pacing deadline.
+    // Destroyer 21 advanced only 0.012 ticks in 8.9 ms, then 0.264 in 8.7 ms.
+    DemoCamera orinda;
+    orinda.begin_tick(17.467141);
+    const float before = orinda.interpolation(17.499732, 33);
+    orinda.begin_tick(17.508613);
+    const float at_tick = orinda.interpolation(17.508613, 33);
+    const float after = orinda.interpolation(17.517333, 33);
+    CHECK(1.0f + at_tick - before > 0.18f && 1.0f + at_tick - before < 0.30f);
+    CHECK(after - at_tick > 0.18f && after - at_tick < 0.30f);
+    CHECK(orinda.interpolation(17.541614, 33) == 1.0f);
+
+    // Don't carry a stall or the old map's timing into a fresh pair.
+    orinda.begin_tick(18.0);
+    CHECK(orinda.interpolation(18.0, 33) == 0.0f);
+    orinda.shot_start = 18.0;
+    orinda.restart();
+    CHECK(orinda.shot_start < 0.0 && orinda.interpolation(18.02, 33) == 1.0f);
+    orinda.begin_tick(18.042);
+    CHECK(orinda.interpolation(18.042, 33) == 0.0f);
 }
 
 void test_demo_driver() {

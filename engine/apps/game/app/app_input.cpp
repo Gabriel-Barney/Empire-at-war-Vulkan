@@ -202,7 +202,7 @@ void App::step_sim() {
     const auto now = static_cast<uint32_t>(ms_since(t0_));
     if (campaign && !display_.campaign.begin(now)) return;
     if (session_->loop_iteration(now)) {
-        if (demo_session()) driver_.demo.tick_start = now_s_;
+        if (demo_session()) driver_.demo.begin_tick(now_s_);
         post_tick();
         // #1481: stamp after sim tick + snapshot capture so render_alpha() starts at 0 rather than T_sim / period
         // (avoids forward jump on tick frames followed by clamp-at-1.0 stall until the next tick).
