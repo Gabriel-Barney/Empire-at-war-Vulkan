@@ -198,8 +198,7 @@ bool App::cinematic_camera(ui::CameraParams& cp) {
 }
 
 // ---- shared shot inputs ----------------------------------------------------------------------------------------------
-const render::SnapshotObject* App::drawn_object(objects::ObjectId id, ObjectFrame* frame) const {
-    const std::vector<render::SnapshotObject>& objs = bview_.frame().objects;  // ascending id
+static const render::SnapshotObject* camera_object(std::span<const render::SnapshotObject> objs, objects::ObjectId id, ObjectFrame* frame) {
     const auto it = std::lower_bound(objs.begin(), objs.end(), id,
                                      [](const render::SnapshotObject& o, objects::ObjectId v) { return o.id < v; });
     if (it == objs.end() || it->id != id) return nullptr;
@@ -210,6 +209,10 @@ const render::SnapshotObject* App::drawn_object(objects::ObjectId id, ObjectFram
         for (int j = 0; j < 3; ++j) frame->axis[j] = {m.m[0][j], m.m[1][j], m.m[2][j]};
     }
     return &*it;
+}
+
+const render::SnapshotObject* App::drawn_object(objects::ObjectId id, ObjectFrame* frame) const {
+    return camera_object(bview_.frame().objects, id, frame);
 }
 
 // E: [M] the render model's box (model path; the world AABB 0x3982b0 without a model) x Scale_Factor. [port] no model
@@ -519,7 +522,8 @@ void App::battle_cam_sync() {
         const auto b = sim::live_battle_view(battle());
         cine().cam_start = b ? b->frame() : 0;
         cine().cam_clock = 0;
-        cine().clearance_z = 0.0f;
+        cine().clearance_z.reset();
+        cine().flyby = {};
         cine().flyby_up = {};
         // #564 0x4ab780: the handheld noise restarts with each shot (every tracker cleared first), at shot clock 0.
         cine().shake.reset();  // 0x4a7a90: every shot start clears the trackers
@@ -687,37 +691,41 @@ bool App::battle_cam_camera(ui::CameraParams& cp) {
     const bool demo = demo_session();
     const BattleCamShot& s = cine().cam.shot();
     const int32_t c = cine().cam_clock;
+    // Feed the smoothing and look predictor one consistent pose per tick. Sampling
+    // the first interpolated draw instead makes their history depend on render rate.
+    const auto snapshot = demo ? bview_.latest_snapshot() : nullptr;
+    const auto& subjects = snapshot ? snapshot->objects : bview_.frame().objects;
     KeyAnchors an{};
-    if (const auto* o = drawn_object(static_cast<objects::ObjectId>(s.target), &an.first)) {
+    if (const auto* o = camera_object(subjects, static_cast<objects::ObjectId>(s.target), &an.first)) {
         an.z_first = shot_z_adjust(o->type);
         an.hardpoint = an.first;  // [port] #571 tier 1: an unknown hardpoint falls back to the object
         if (s.hardpoint >= 0) (void)hardpoint_frame(*o, s.hardpoint, an.first, an.hardpoint);
     }
     if (s.second != 0) {
-        if (const auto* o = drawn_object(static_cast<objects::ObjectId>(s.second), &an.second))
+        if (const auto* o = camera_object(subjects, static_cast<objects::ObjectId>(s.second), &an.second))
             an.z_second = shot_z_adjust(o->type);
     }
     if (!cine().cam.resolve_anchors(an, demo)) return false;
     const float alpha = demo ? cine().render_alpha : 1.0f;
-    const CinematicPose keys = sample_battle_shot(s, an, c, alpha);
+    const CinematicPose keys = sample_battle_shot(s, an, c, 1.0f);
     ui::Vec3 keyed = keys.eye;
     // #564 (+0x315 [H]): on land, with the sticky clamp set, the eye keeps over the ground; before the smoothing.
     if (!bview_.space() && cine().cam.terrain_clamp() && bview_.scene()) {
         const terrain::MapData* m = &bview_.scene()->map();
         keyed = terrain_clamped_eye(keyed, [m](float x, float y) { return m->terrain.sample_height(x, y); });
     }
-    const float sample_time = c > 0 ? static_cast<float>(c - 1) + alpha : 0.0f;
-    ui::Vec3 eye = cine().cam.smooth_eye(keyed, sample_time, demo);
+    ui::Vec3 eye = cine().cam.smooth_eye(keyed, static_cast<float>(c), demo);
     // [port] #1466 / #1543: keep space BattleCam / main-menu flyby eye clear of live drawn combat-unit hulls so shots
     // never clip inside Star Destroyer hulls or rear engines, without letting background scenery (skydomes / auroras
     // like Space_Aurora_Brown_02, flags kSnapBackground) or non-combat props eject the camera outside the skybox.
-    if (bview_.space()) {
+    const auto clear_eye = [&](ui::Vec3 position, std::span<const render::SnapshotObject> units) {
+        if (!bview_.space()) return position;
         if (const sim::TacticalBattle* b = battle()) {
             const sim::LiveBattleReadView rv(*b);
             constexpr uint8_t kInactive = render::kSnapDying | render::kSnapFogHidden | render::kSnapCorpse | render::kSnapContained;
             std::vector<HullClearanceObject> hulls;
-            hulls.reserve(bview_.frame().objects.size());
-            for (const render::SnapshotObject& obj : bview_.frame().objects) {
+            hulls.reserve(units.size());
+            for (const render::SnapshotObject& obj : units) {
                 ui::Vec3 he = bview_.type_half_extents(obj.type);
                 if (!(he.x > 0.0f) || !(he.y > 0.0f) || !(he.z > 0.0f)) {
                     const float tr = bview_.type_radius(obj.type);
@@ -732,10 +740,13 @@ bool App::battle_cam_camera(ui::CameraParams& cp) {
                     .combat_unit = rv.has_combat_unit(obj.id),
                 });
             }
-            eye = clear_space_battle_cam_eye(eye, hulls, 16.0f, cine().clearance_z);
-            cine().clearance_z = eye.z;
+            return clear_space_battle_cam_eye(position, hulls, 16.0f, cine().clearance_z);
         }
-    }
+        return position;
+    };
+    const ui::Vec3 unblocked = eye;
+    eye = clear_eye(eye, subjects);
+    cine().clearance_z = eye.z;
     // #571 0x49bdf0: fit the zoom target. [port] #1606 tier 1: during a flyby the
     // clearance push can move the camera far from its keys. Use the drawn distance
     // to the target so the fit follows the view, even for an off-centre look key.
@@ -744,7 +755,7 @@ bool App::battle_cam_camera(ui::CameraParams& cp) {
     ui::Vec3 dl = keys.look - keys.eye;
     if (const uint32_t zt = cine().cam.fov().target(); zt != 0) {
         ObjectFrame target;
-        if (const auto* oz = drawn_object(static_cast<objects::ObjectId>(zt), &target)) {
+        if (const auto* oz = camera_object(subjects, static_cast<objects::ObjectId>(zt), &target)) {
             const ui::Vec3 e = shot_half_extents(oz->type);
             radius = std::sqrt(tactical::dot(e, e));
             if (demo && bview_.space()) dl = target.position - eye;
@@ -753,7 +764,13 @@ bool App::battle_cam_camera(ui::CameraParams& cp) {
     const float fov = cine().cam.shot_fov(c, f0, radius, std::sqrt(tactical::dot(dl, dl)), alpha);
     if (fov != f0)
         cp.fov_x = ui::tactical_fov_x(fov, static_cast<float>(targets_.width) / static_cast<float>(std::max(1u, targets_.height)));
-    const ui::Vec3 look = cine().cam.filter_look(keys.look, c, alpha);  // #671 0x4a96d0, after the smoothing
+    ui::Vec3 look = cine().cam.filter_look(keys.look, c);  // #671 0x4a96d0, after the smoothing
+    if (demo) {
+        const auto sample = cine().flyby.sample(c, alpha, unblocked, look, eye - unblocked);
+        // A curve between two clear endpoints can graze a moving hull.
+        eye = clear_eye(sample.eye, bview_.frame().objects);
+        look = eye + (sample.look - sample.eye);
+    }
     // #572 0x49cd00 [H]: the roll keys (degrees), plus the shake's roll.
     float roll = cine().cam.shot_roll(c);
     if (c > 0 && alpha < 1.0f) roll = cine().cam.shot_roll(c - 1) * (1.0f - alpha) + roll * alpha;

@@ -283,6 +283,7 @@ public:
     ui::TacticalCameraController& camera() { return camera_; }
     ui::CameraParams camera_params(uint32_t w, uint32_t h) const;
     const render::InterpolatedFrame& frame() const { return composer_.frame; }
+    std::shared_ptr<const render::SimSnapshot> latest_snapshot() const { return buffer_.latest().curr; }
     const render::SnapshotTypeTable& table() const { return table_; }
     // #468: SnapshotTypeTable::set_owner_display_colors (presentation only).
     void set_owner_display_colors(std::vector<std::optional<materials::float4>> c) { table_.set_owner_display_colors(std::move(c)); }

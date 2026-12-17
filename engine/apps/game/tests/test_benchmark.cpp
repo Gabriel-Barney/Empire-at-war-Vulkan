@@ -742,6 +742,20 @@ void test_demo_driver() {
     CHECK(stalled.attract.starts() == 2);
     CHECK(stalled.background_alpha(14.1, 64) == 0.0);
 
+    // A running battle with no usable camera stays covered until the next
+    // deadline. Skip the outgoing fade since nothing was revealed.
+    PresentationDriver unready;
+    unready.attract.set_config(driver.attract.config());
+    CHECK(unready.open_menu(0.0, false, false) == Request::Start);
+    CHECK(unready.step(9.0, 0, 0, false, Dialogs::MainMenu) == Request::None);
+    CHECK(unready.background_alpha(9.5, 90) == 1.0);
+    CHECK(unready.step(9.6, 0, 0, false, Dialogs::MainMenu) == Request::Next);
+    CHECK(unready.background_alpha(10.0, 0) == 1.0);
+    CHECK(unready.step(12.0, 0, 0, false, Dialogs::MainMenu) == Request::Next);
+    CHECK(unready.attract.map() == "one" && unready.attract.starts() == 3);
+    CHECK(unready.background_alpha(12.1, 4) == 1.0);
+    CHECK(unready.background_alpha(13.1, 34) == 0.5);
+
     // A failed map never reaches frame four. Both the opening and the
     // timed switch must expose the controls and keep the next deadline.
     PresentationDriver failed;
