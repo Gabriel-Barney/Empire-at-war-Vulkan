@@ -68,7 +68,7 @@ Applied whole-project using the `eaw-code-review` discipline: **Standards** (doc
    - **Code:** `tools/lint/check_sim_math.cmake` (lines 15–64) and `engine/core/CMakeLists.txt` (lines 66–70) actively enforce the CRT transcendental ban across 12 sim modules as CTest `alamo_sim_math_lint`.
 
 4. **`docs/roadmap/flow.json` stale progress notes:**
-   - `docs/roadmap/flow.json` (`FLEETG`, line 180) states `"phase 1 done (fg1); phases 2-3 in the backlog"`, contradicting `docs/DECISIONS.md` "Fleet groups: exception to the current focus" and live code (`fleet_groups.cpp`, `app_hud.cpp`, `tactical_hud.cpp`), which shipped phases 2–3 (merge/split, world visuals, pre-grouped spawns #173, reinforcement pick #645).
+   - `docs/roadmap/flow.json` (`FLEETG`, line 180) states `"phase 1 done (fg1); phases 2-3 in the backlog"`, contradicting `docs/DECISIONS.md` "Fleet groups" and live code (`fleet_groups.cpp`, `app_hud.cpp`, `tactical_hud.cpp`), which shipped phases 2–3 (merge/split, world visuals, pre-grouped spawns #173, reinforcement pick #645).
    - `docs/roadmap/flow.json` (`MCX1`, line 350), `engine/apps/game/include/alamo/game/mod_check.hpp` (lines 38, 43, 191), and `tools/modcorpus/grade.py` (line 4) still say load report **v4**, while `docs/MODS.md` "Load report (alamo.mod_report)" and `engine/apps/game/src/mod_report_json.cpp` (line 3) are **v5**.
    - `side6` (`ARCH0`–`ARCH4`): verified unstarted (`BattleReadView`, `TacticalHudFeed`, and automated `Behaviour: none` CRC checks in `landing_gate.py` do not exist yet).
 

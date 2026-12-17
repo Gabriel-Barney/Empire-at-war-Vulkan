@@ -117,7 +117,7 @@ constexpr HotkeySlotInfo kSlots[kHotkeySlots] = {
     // 162 [port: Gabriel 2026-11-13] fleet cohesion toggle (space battles: tight = the fleet flies at its slowest ship's
     // speed); the host acts on the event (GameSession::toggle_fleet_cohesion).
     {"FleetCohesion", HK::Interface, {K('O'), N}},
-    // 163..165 [port] fleet groups (docs/DECISIONS.md "Fleet groups: exception to the current focus"): N new group, U ungroup,
+    // 163..165 [port] fleet groups (docs/DECISIONS.md "Fleet groups"): N new group, U ungroup,
     // Y lock / unlock (G, L and O are Guard, Waypoint and FleetCohesion; Ctrl+Y is Select All).
     {"FleetGroupCreate", HK::Order, {K('N'), N}}, {"FleetGroupUngroup", HK::Order, {K('U'), N}},
     {"FleetGroupLock", HK::Order, {K('Y'), N}},

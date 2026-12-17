@@ -58,7 +58,7 @@ struct SelectedGroup {
 // with a name (HudUnit::name) group by type and name, so a named ship has its own portrait.
 std::vector<SelectedGroup> group_selection(std::span<const HudUnit> units, size_t max_groups = 48);
 
-// [port: Gabriel] Fleet groups (docs/DECISIONS.md "Fleet groups: exception to the current focus"): one of the local
+// [port: Gabriel] Fleet groups (docs/DECISIONS.md "Fleet groups"): one of the local
 // player's groups, host feed per frame while fleet groups are on (#174).
 struct HudFleetGroup {
     uint16_t id = 0;                // shown as the group's number

@@ -34,7 +34,7 @@ The audit identifies two further causes. Loading a battle runs setup before appl
 
 Scope any tactical AI check to the types that own the data. The public world holds an `impl_` pointer. Checking that member alone cannot detect an omission inside `Impl` or `PlayerAi`. Several AI records already use one field list across writing, reading and hashing, and `TacticalBattle::state_io` already shares part of the battle read/write walk. Inspect these mechanisms before designing another ledger or codec. [Tactical AI records and archives](../../engine/ai/tactical/src/tactical_save_io.hpp) · [Battle state I/O](../../engine/apps/sim/src/tactical_battle_save.cpp)
 
-**Decision boundary.** The standing focus permits fixes for save corruption at any tier. The parent issue calls for a separate decision on its broader harness and load-order phases. Propose the field-check pilot and any wider rollout with their scope and reproduced failure identified. [Standing decisions](../DECISIONS.md#current-focus-parity-tiers-1-and-2-only) · [Save audit #909](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/issues/909)
+**Decision boundary.** The standing focus permits fixes for save corruption at any tier. The parent issue calls for a separate decision on its broader harness and load-order phases. Propose the field-check pilot and any wider rollout with their scope and reproduced failure identified. [Standing decisions](../DECISIONS.md#current-focus-lifted) · [Save audit #909](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/issues/909)
 
 ## 2. First refactor — galactic fleet picking and drag-to-move
 
@@ -52,7 +52,7 @@ The fix is about 35 lines in `App::galactic_input` (`app_input.cpp` lines 882–
 | Drag an owned fleet to a different revealed planet, including a drop on a fleet orbiting it | Emit `Select` for the source fleet followed by `MoveObjectToObject` targeting the destination planet. |
 | Drag to an unrevealed destination, back to the source planet, or from a foreign fleet | The drag emits no move command. |
 
-**Verification and follow-up.** Exercise the extracted rule in hosted synthetic tests and check the command sequence and timing through a local campaign smoke recording. The headless CRC check cannot exercise the live input loop. If simulation-path files are touched, the repository's `Behaviour: none` check also applies. The tactical precedent served tier 1. Confirm that this galactic playtest case meets the same focus criterion. This slice is deliberately small: it tests whether moving galactic host rules into the library is as cheap as it was on the tactical side. If it is, the next candidates are the rest of the galactic input rules in the same function (planet selection, the wheel zoom steps, the story's planet-selection lock) and then galactic HUD assembly in `app_hud.cpp`, each taken when a specific rule would gain comparable coverage. [Testable seams decision](../DECISIONS.md#testable-seams-in-appssim-exception-to-the-current-focus)
+**Verification and follow-up.** Exercise the extracted rule in hosted synthetic tests and check the command sequence and timing through a local campaign smoke recording. The headless CRC check cannot exercise the live input loop. If simulation-path files are touched, the repository's `Behaviour: none` check also applies. The tactical precedent served tier 1. Confirm that this galactic playtest case meets the same focus criterion. This slice is deliberately small: it tests whether moving galactic host rules into the library is as cheap as it was on the tactical side. If it is, the next candidates are the rest of the galactic input rules in the same function (planet selection, the wheel zoom steps, the story's planet-selection lock) and then galactic HUD assembly in `app_hud.cpp`, each taken when a specific rule would gain comparable coverage. [Testable seams decision](../DECISIONS.md#testable-seams-in-appssim)
 
 The measurements below explain why the host is worth revisiting. Win32/Vulkan lifecycle, frame pacing and the interactive smoke driver have executable responsibilities. `AppProbe` still supports those smoke scripts.
 
@@ -96,7 +96,7 @@ Even after the seams added in `#810`–`#823` and `#882`, `TacticalBattle` remai
 
 **Caveats / constraints:**
 - Most of `TacticalBattle` is hashed, saved simulation state (`tests/simulation_paths.txt`), so any refactor must preserve CRC logs (`Behaviour: none`, checked by `#795`).
-- **Not covered by the current exception.** `docs/DECISIONS.md` "Testable seams in apps/sim: exception to the current focus" names its tickets (`#810`–`#823`, `#825`–`#827`). Extracting garrison, fog, `bt_*` or `l1_*`, or retiring `TacticalBattleTestAccess`, is tier-3 work outside that list and needs a new decision under "Current focus: parity tiers 1 and 2 only".
+- **Not covered by the current exception.** `docs/DECISIONS.md` "Testable seams in apps/sim" names its tickets (`#810`–`#823`, `#825`–`#827`). Extracting garrison, fog, `bt_*` or `l1_*`, or retiring `TacticalBattleTestAccess`, is tier-3 work outside that list and needs a new decision under "Current focus lifted".
 - `docs/DECISIONS.md` "Big-file splits are by position, with named-namespace helpers" and "Build speed" rule out cosmetic file re-splitting or include-diet work done solely for compile speed.
 
 ---

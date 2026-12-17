@@ -1,4 +1,4 @@
-// [port] Fleet groups, phase 1 (docs/DECISIONS.md "Fleet groups: exception to the current focus", Gabriel 2026-11-13;
+// [port] Fleet groups, phase 1 (docs/DECISIONS.md "Fleet groups", Gabriel 2026-11-13;
 // design: the claude.ai doc "Fleet groups design"). Not retail; off by default (TacticalBattle::enable_fleet_groups). With
 // the switch off no group can exist, so nothing here reaches the tick CRC or a save.
 //

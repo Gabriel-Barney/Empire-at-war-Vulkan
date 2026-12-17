@@ -33,9 +33,8 @@ only guidance and generated skills. It leaves public interfaces, simulation, sav
 steps unchanged. The [preplanning record](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/issues/1619#issuecomment-7654772324)
 covers both initial tickets. No open decisions block those two.
 
-The [current focus](DECISIONS.md#current-focus-parity-tiers-1-and-2-only) still applies. Pair an opportunistic
-cleanup with relevant parity work only when it directly helps that change. Defer independent internal refactors
-until a named exception covers them or Gabriel changes the focus. [Reinforcement ownership](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/issues/1577)
+Pair an opportunistic cleanup with a change only when it directly helps that change. Give an independent
+internal refactor its own ticket. [Reinforcement ownership](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/issues/1577)
 already has a ticket. Reuse it for that work.
 
 ## Ranked backlog

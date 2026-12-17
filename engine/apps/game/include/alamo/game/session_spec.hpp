@@ -85,7 +85,7 @@ struct SessionSpec {
     // carries it too). interventions_enabled() = the galactic AI's Game.InterventionsEnabled.
     bool interventions_off = false;
     bool interventions_enabled() const { return !interventions_off && (!game_options || random_events); }
-    // [port] fleet groups (docs/DECISIONS.md "Fleet groups: exception to the current focus"): off = retail. Copied into
+    // [port] fleet groups (docs/DECISIONS.md "Fleet groups"): off = retail. Copied into
     // CampaignBattleOptions::fleet_groups; the HUD hotkeys send fleet group commands only while it is on.
     bool fleet_groups = false;
 };

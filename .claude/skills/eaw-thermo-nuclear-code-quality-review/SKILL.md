@@ -27,7 +27,7 @@ files crossing 1,000 lines as leads. Inspect actual paths before making claims. 
   Identify what becomes impossible to get wrong. Reject extra indirection that only relocates complexity.
 - Compare apparently identical paths for differences in defaults, ordering, failure, ownership and lifetime.
   Keep independent test oracles. A repeated constant with a retail citation may be evidence worth preserving.
-- Apply `docs/DECISIONS.md` including current focus and "Big-file splits are by position, with named-namespace
+- Apply `docs/DECISIONS.md` including "Big-file splits are by position, with named-namespace
   helpers". Size alone never warrants a finding. Check `docs/SIMULATION.md` and `docs/MODS.md` where relevant.
   Preserve worker-count determinism, RNG and tick order, CRCs, save layout, retail behaviour and data-driven
   loading. Require evidence for parallelism and hot-path changes.

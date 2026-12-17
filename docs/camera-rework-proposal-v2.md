@@ -76,9 +76,9 @@ Run `dev.cmd check` for every implementation change, and run the relevant local 
 
 ## Decisions for review
 
-- Approve a tactical-camera focus exception under `docs/DECISIONS.md "Current focus: parity tiers 1 and 2 only"` for the v1 scope above.
+- Approve a tactical-camera focus exception under `docs/DECISIONS.md "Current focus lifted"` for the v1 scope above.
 - Approve **Current Controls** as the initial rollout default, with **Tactical 360** as opt-in and `Ctrl + MMB` used for orbit during steps 2–3 before promoting **`LMB + RMB` orbit + `MMB` grab-pan** to the **Tactical 360** default after step 4 playtesting.
 - Confirm whether **Land** keeps full 360-degree roll (within terrain clearance) as specified above, matching `docs/DECISIONS.md "Camera and controls"`.
 - Decide after land and space playtesting whether to make **Tactical 360** the default for new profiles.
 
-References: `docs/DECISIONS.md "Camera and controls"`, `docs/DECISIONS.md "Current focus: parity tiers 1 and 2 only"`.
+References: `docs/DECISIONS.md "Camera and controls"`, `docs/DECISIONS.md "Current focus lifted"`.

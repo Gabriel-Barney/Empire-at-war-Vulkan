@@ -262,9 +262,9 @@ at twice that lead. So a speed factor on one ship (an ability, disabled engines)
 while a slow-turning ship comes about. An immobilised ship (speed factor 0) does not hold the group, and an arrived or
 stopped ship leaves it.
 
-## Fleet groups: exception to the current focus
+## Fleet groups
 
-Gabriel, 2026-11-13. A named exception to "Current focus: parity tiers 1 and 2 only".
+Gabriel, 2026-11-13.
 
 Fleet groups (Total War: Warhammer 3 style persistent unit groups in tactical battles) are built although they are not
 retail behaviour. Design: the claude.ai doc "Fleet groups design" (2026-11-13). Rules:
@@ -301,9 +301,9 @@ retail behaviour. Design: the claude.ai doc "Fleet groups design" (2026-11-13). 
   `AssignReserve`. The simulation reads and hashes those picks, then clears them on the last unload without
   assigning the arriving units.
 
-## Fleet cohesion and names: exception to the current focus
+## Fleet cohesion and names follow-ups
 
-Gabriel, 2026-12-04 (#157). A named exception to "Current focus: parity tiers 1 and 2 only".
+Gabriel, 2026-12-04 (#157).
 
 The last port-feature follow-ups of "Fleet cohesion" and "Fleet and ship names" are built: cohesion's speed-factor
 pace, slot-keeping waits, the clickable HUD line and the saved preference; names on the galaxy map and in battles. Both
@@ -332,19 +332,19 @@ trackball style (#1211), the HUD gets no compass or pivot overlay beyond the rad
 (#1212), and zooming out to the overview keeps the player's roll and pitch, with Backslash and End to level it (#1213).
 
 Why: the land and space playtests turned up nothing that any of them would fix (the one defect, the land orbit snap at
-the terrain, was fixed in the orbit itself). None of them is retail behaviour, and the camera exception covers the v1
-scope only, while the focus is tier-1 and tier-2 parity.
+the terrain, was fixed in the orbit itself). None of them is retail behaviour, and "Tactical camera v1 scope" covers
+the v1 scope only.
 
 Revisit any of them on a player's report that Tactical 360 needs it; the galactic camera also once Classic Retail
 (#1185) is verified.
 
-## Tactical camera: exception to the current focus
+## Tactical camera v1 scope
 
-Gabriel, 2026-12-05 (#1178). A named exception to "Current focus: parity tiers 1 and 2 only", for the v1 scope of
+Gabriel, 2026-12-05 (#1178). The v1 scope of
 `docs/camera-rework-proposal-v2.md` (tactical land and space battles). Marked `[port: Gabriel]` in code.
 
 - **Scope:** the Tactical 360 mode (quaternion orbit, MMB grab-pan, continuous strategic zoom, selection focus, terrain
-  clearance, radar footprint, `LMB + RMB` chord orbit) and its tests, fixes and refactors are in focus. The galactic
+  clearance, radar footprint, `LMB + RMB` chord orbit) and its tests, fixes and refactors are covered. The galactic
   camera, manual space altitude, trackball orbit styles, HUD compass / pivot overlays and auto-level on zoom-out stay
   deferred until the playtests (#1181, #1182) are in; each needs its own decision.
 - **Rollout:** decided after the playtests; see "Tactical camera rollout" below.
@@ -371,17 +371,14 @@ a person, and Classic Retail (#1185) is not verified yet.
 
 Revisit if players who try Tactical 360 prefer it as the first camera, or once Classic Retail is verified.
 
-## Current focus: parity tiers 1 and 2 only
+## Current focus lifted
 
-Gabriel, 2026-11-10, until he lifts it.
+Gabriel, 2026-12-17. Replaces "Current focus: parity tiers 1 and 2 only" (2026-11-10).
 
-Work goes to tier-1 and tier-2 parity (tiers defined in `docs/SIMULATION.md`). Tier-3 work (internals, performance,
-port-only features) is not started unless a section here names it as an exception, as "Fleet groups: exception to the
-current focus", "Fleet cohesion and names: exception to the current focus", "Tactical camera: exception to the current focus", "Mod support: exception to the current focus", "Testable seams in apps/sim: exception to the
-current focus", "Maintainability roadmap: exception to the current focus", "Save system hardening: exception to the current focus", "FSR upscaling", "XeSS upscaling" and the parallel
-simulation redesign in "Performance goal" (steps P0-P7 only) do. A crash, hang or save corruption is always fixed regardless of tier. Work without a
-tier (tools, harness, UI) is done when it serves tier-1 or tier-2 work. Lifting the focus is
-Gabriel's call.
+Work is no longer limited to tier-1 and tier-2 parity, and tier-3 work (internals, performance, port-only features)
+needs no named exception. The sections that were exceptions to the focus keep their scope and conditions. "Side goals
+deferred" still stands. Why: the rule no longer steered the work (Gabriel: "it doesn't seem like it's doing anything
+that helps us anymore").
 
 ## Graphics and display
 
@@ -463,16 +460,16 @@ Ultra Perf. (3x); the render size is the
 runtime's `xessGetOptimalInputResolution`. `[port]` choices: the same inputs and jitter sequence as FSR, and the
 display-referred 8-bit colour passed as LDR input (exposure 1), since the frame graph has no HDR scene colour.
 
-## Mod support: exception to the current focus
+## Mod support
 
-Gabriel, 2026-11-25. A named exception to "Current focus: parity tiers 1 and 2 only".
+Gabriel, 2026-11-25.
 
-Work whose only users are mods is in focus: data formats and tags that no vanilla map or file uses but mods do (for
+Work whose only users are mods is wanted: data formats and tags that no vanilla map or file uses but mods do (for
 example the old map environment format 0x100/0 and /1, #329 / #577), the mod corpus and differential checks (#78, #79),
 and the mod tooling (mod golden fingerprints, #349). The rules in `docs/MODS.md` still bind it. There is no mod-specific
 code in `engine/`, fixes are general mechanisms, and base FoC does not move: base-FoC goldens stay byte-identical.
 Why: mod compatibility is a stated goal (`docs/MODS.md`), and a format only mods use can never come up as tier-1 or
-tier-2 parity work, so without this exception it would never be in focus.
+tier-2 parity work.
 
 ## Side goals deferred
 
@@ -485,8 +482,7 @@ particles, cheaper water) and graphics fidelity. Why: performance goals were alr
 p99 2.2 ms against a 16.7 ms budget). It is a deferral, not a ban: no one starts any of it without a new decision here.
 The definitions are in `legacy docs/DEFERRED_SIDE_GOALS.md`. The repeatable benchmark side goal (fixed saves, recorded
 orders, scripted camera, per-tick CRCs; `tools/benchmark`) is not deferred. Parallel AI scoring that is part of the
-parallel sim redesign (P0-P7, "Performance goal") is excepted from this deferral (Gabriel, 2026-11-22): the later focus
-exception there wins.
+parallel sim redesign (P0-P7, "Performance goal") is excepted from this deferral (Gabriel, 2026-11-22).
 
 ## Galactic ability rows
 
@@ -576,7 +572,7 @@ stutters even though the sim keeps time. The 33.3 ms limit stays the hard limit 
 Use the cores better and keep large game or AI updates off single ticks (budget: tick p99 below 16.7 ms and no tick above 33.3 ms, `docs/SIMULATION.md`): measure
 first, then move long AI and pathing work to background jobs applied a fixed number of ticks later, parallelise serial
 per-object passes, budget Lua GC. Results must stay identical for any worker count (`docs/SIMULATION.md`). The parallel
-sim redesign (`docs/SIMULATION.md` "Parallel simulation design"; steps P0-P7 of `legacy docs/SIM_PARALLEL_DESIGN.md`, an exception to the current focus since 2026-11-14)
+sim redesign (`docs/SIMULATION.md` "Parallel simulation design"; steps P0-P7 of `legacy docs/SIM_PARALLEL_DESIGN.md`)
 lands every step that moves AI decisions or random draws behind a config flag defaulting to the old path; the default is
 switched in its own commit only after the parity harness shows the new path inside the old path's distribution.
 
@@ -590,8 +586,8 @@ logs with no live reads (#636), and its outcome A/B passes (96 seeds of `geonosi
 
 Why: #100's own bar for the switch is a `land_battle` tick median at least 20 % below lane off, and the threaded lane
 is 11 % below (1.792 against 2.016 ms, #637). What is left on the sim thread is the capture (`tac.ai.capture`, about
-0.44 ms a tick). The switch also moves every battle's AI timing by k_ai ticks away from retail's, while the current focus
-is tier-1 and tier-2 parity. Speed alone, at 11 %, does not pay for that.
+0.44 ms a tick). The switch also moves every battle's AI timing by k_ai ticks away from retail's, against tier-1 and
+tier-2 parity. Speed alone, at 11 %, does not pay for that.
 
 Revisit if the capture cost comes down far enough to meet the 20 % bar (the candidates are on #100: the production
 facts, the per-tick snapshot store copy), or if a tick budget (`docs/SIMULATION.md`) is missed with the lane off.
@@ -720,8 +716,8 @@ That does not make topic a way to split an existing file (Gabriel, 2026-12-01; #
 Amended 2026-12-12 (Gabriel, #1680): an existing file may be split by topic under the maintainability roadmap, and
 the by-position parts are replaced by topic files as their topics move (#1690, #1698 to #1703). A topic split moves
 definitions only: no function body changes in the moving commits, and behaviour, goldens and CRCs do not change. For
-a class's state, the topic's members move with its code into a value the class owns ("Maintainability roadmap:
-exception to the current focus"). Why the change: the parts kept every file under a size limit but left one member set
+a class's state, the topic's members move with its code into a value the class owns ("Maintainability
+roadmap"). Why the change: the parts kept every file under a size limit but left one member set
 behind them, so a change to one topic still read and rebuilt all of them. The rule for other tickets remained a split by
 position until #1705.
 
@@ -778,8 +774,7 @@ Gabriel, 2026-11-22 ("Import everything"; GitHub Pages for the roadmap page).
 
 All open work of the old roadmap store became GitHub issues (#44-#163), and the store is no longer updated. The roadmap
 page (docs/DEVELOPMENT.md "Roadmap") draws the flowchart from `docs/roadmap/flow.json` and reads the issues live, joining them to
-boxes through `roadmap:<box>` labels; it is published with GitHub Pages. Importing an item does not put it in focus:
-"Current focus: parity tiers 1 and 2 only" still decides what is worked on.
+boxes through `roadmap:<box>` labels; it is published with GitHub Pages.
 
 Amended 2026-12-05 (Gabriel: the roadmap should update itself when work completes, without a landing for each change):
 the chart moved from `docs/roadmap/flow.json` into the open issue labelled `roadmap-chart`, which the page reads with
@@ -825,27 +820,25 @@ three.
 Why: scripts and saves need retail's creation-order ids, while the engine needs references that fail safely after a
 removal.
 
-## Testable seams in apps/sim: exception to the current focus
+## Testable seams in apps/sim
 
-Gabriel, 2026-11-28 (#794, recorded by #809). A named exception to "Current focus: parity tiers 1 and 2 only".
+Gabriel, 2026-11-28 (#794, recorded by #809).
 
-Tier-3 work that gives `apps/sim` testable seams may proceed while the current focus stands: a battle read view for
+Tier-3 work that gives `apps/sim` testable seams: a battle read view for
 presentation, one wiring of the script hooks, one session assembly, one unit-removal function, building a battle in a
 test without the whole session, and hangar glue behind its own interface. It covers the tier-3 tickets of phases 2 to 4
 of the architecture roadmap (#794): #810, #811, #812, #815, #817, #818, #820, #821, #822, #823; and #825, #826, #827 once
 each has the decision #794 asks for. Two conditions bind every pull request under it:
 
 - **`Behaviour: none` only.** The pull request declares `Behaviour: none` and keeps every CRC log byte-identical. A
-  change that needs any other `Behaviour:` line is not covered and waits for the focus to lift, or for its own
-  exception.
+  change that needs any other `Behaviour:` line is not covered.
 - **The behaviour check must pass** (#795, landed 2026-11-29: the synthetic scenarios' checkpoint CRC logs compared
   with the stored references in `landing`), so `Behaviour: none` is verified for those scenarios, not just declared.
 
 Extended on 2026-11-30, on the same two conditions, to #882 and to the same kind of seam outside `apps/sim`: #828
 (`engine/ai`), #829 and #888 (`engine/galactic`) (Gabriel, 2026-12-01). Every ticket named here is closed. #827 was
 answered during the A4 run (keep `BattleHooks`), ratified by Gabriel, 2026-12-01. #830 and #831 of the same batch were
-renderer and launcher work with no tier and are not part of this exception. Further seam work, #879 included, needs a
-new line here naming its tickets.
+renderer and launcher work with no tier and are not part of this exception.
 
 Extended on 2026-12-11 to #1515, on the same two conditions (Gabriel, 2026-12-11): the battle settings travel as values
 (`BattleConfig::settings`, a `BattleSettings`; the AI lane and amortization on `TacticalAiSetup`) instead of the
@@ -856,20 +849,16 @@ Extended on 2026-12-12 to #1581, the shared campaign battle start and result wri
 
 Extended on 2026-12-12 to #1579, the battle read view's presentation values. Both conditions above apply.
 
-Moving the tactical HUD and host rules out of the game host `App` into the library the synthetic tests link (phase 1,
-#802 to #806) is harness work that serves tier 1, and needs no exception: "Work without a tier (tools, harness, UI) is
-done when it serves tier-1 or tier-2 work".
-
 Why: the hot spots the 2026-11-28 audit found (`App`, `sim::TacticalBattle`, the hand-kept save / hash / hook lists) are
 where tier-1 fixes keep landing, and today much of that code is reachable only through the game executable or a full
 session. Seams that change no behaviour make the tier-1 and tier-2 work cheaper to verify; the behaviour check makes
 "no behaviour" a checked fact rather than a claim.
 
-## Maintainability roadmap: exception to the current focus
+## Maintainability roadmap
 
-Gabriel, 2026-12-12 (#1680, recorded by #1681). A named exception to "Current focus: parity tiers 1 and 2 only".
+Gabriel, 2026-12-12 (#1680, recorded by #1681).
 
-Tier-3 work that moves state to owners and files to topics may proceed while the current focus stands: a size and
+Tier-3 work that moves state to owners and files to topics: a size and
 coupling ratchet in `landing`, component state inside `sim::TacticalBattle`, fewer includers of its header, topic files
 for the largest sources, and shared test builders. It covers #1682 to #1691 and #1698 to #1705, and the open follow-ups
 of the architecture roadmap on the simulation side: #1577, #1672, #1673, #1678. Three conditions bind every
@@ -885,7 +874,7 @@ hash functions keep naming the fields in the same order, and the save ledger tra
 changes a save version.
 
 The game host tickets (#1671, #1674 to #1677, #1692 to #1697) move state out of `App` into the library the synthetic
-tests link. That is harness work that serves tier 1 and needs no exception, as phase 1 of #794 did not.
+tests link. The conditions above do not bind them.
 
 The simulation-side tickets run in one lane: they pass through the same few files and pull requests land squashed.
 
@@ -894,9 +883,9 @@ Why: on 2026-12-12 `TacticalBattle` had 240 data members behind a 3,857-line hea
 commits a month. The seams of #794 made the hot spots testable; they did not make them smaller. Target numbers are in
 #1680.
 
-## Save system hardening: exception to the current focus
+## Save system hardening
 
-Gabriel, 2026-11-30 (#909). A named exception to "Current focus: parity tiers 1 and 2 only".
+Gabriel, 2026-11-30 (#909).
 
 The tier-3 phases of the save system audit may proceed: Phase 1 (checks that name the chunk: a save, load and save
 again before any tick compared chunk by chunk; a delayed comparison of a loaded run against one never saved; a ledger

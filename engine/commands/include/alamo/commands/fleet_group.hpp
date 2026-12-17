@@ -1,4 +1,4 @@
-// [port] Fleet groups (docs/DECISIONS.md "Fleet groups: exception to the current focus", Gabriel 2026-11-13): persistent,
+// [port] Fleet groups (docs/DECISIONS.md "Fleet groups", Gabriel 2026-11-13): persistent,
 // player-made unit groups in tactical battles. Not retail: every fleet group order is one PortExtension event (id 63) of
 // subtype kFleetGroupSubtype, so the original event catalogue is unchanged.
 //

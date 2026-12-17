@@ -48,9 +48,9 @@
     commands::RejectReason order_move_to_object(TacticalMode& mode, uint8_t player, std::span<const objects::ObjectId> units,
                                                 objects::ObjectId target, SimRng& rng, bool attack_move = false, bool queued = false);
     commands::RejectReason order_stop(TacticalMode& mode, uint8_t player, std::span<const objects::ObjectId> units);
-    // ---- [port] Fleet groups, phase 1 (sim/fleet_groups.hpp; docs/DECISIONS.md "Fleet groups: exception to the
-    // current focus"). Off by default: while off, fleet_group_command is NotAllowed, fleet_order_move passes every unit through
-    // (`rest`) and nothing reaches the CRC or a save. The host enables it before the first tick (CampaignBattles).
+    // ---- [port] Fleet groups, phase 1 (sim/fleet_groups.hpp; docs/DECISIONS.md "Fleet groups"). Off by default: while
+    // off, fleet_group_command is NotAllowed, fleet_order_move passes every unit through (`rest`) and nothing reaches the
+    // CRC or a save. The host enables it before the first tick (CampaignBattles).
     void enable_fleet_groups(bool on) { fleet_state_.enabled = on; }
     bool fleet_groups_enabled() const { return fleet_state_.enabled; }
     const FleetGroups& fleet_groups() const { return fleet_state_.groups; }
