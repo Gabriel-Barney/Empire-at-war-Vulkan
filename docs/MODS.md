@@ -842,8 +842,8 @@ map battle held open (a victory hold, no time limit) with no tactical AI and no 
 order through the battle's own script spawn, order, command and damage paths (`alamo/sim/battle_sweep.hpp`). Space
 sweeps the galactic `SpaceUnit` and `Squadron` types, land the `GroundUnit` types; a company or squadron is one group,
 any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod arguments, `--map` (default `_MP_SPACE_KUAT` /
-`_MP_LAND_UTAPAU`), the first two playable factions or `--factions A,B`; `--sweep-types NAME,PREFIX*` and
-`--sweep-limit N` narrow it. A battle fields `--sweep-batch N` groups (default 25), then the next group starts a new one
+`_MP_LAND_UTAPAU`), the first two playable factions or `--factions A,B`; `--sweep-types NAME,PREFIX*,*SUFFIX,*INFIX*`
+(case-insensitive; a pattern that names no type of the sweep is an error, exit 2) and `--sweep-limit N` narrow it. A battle fields `--sweep-batch N` groups (default 25), then the next group starts a new one
 (a battle that has fielded thousands of units slows down); the map's own units of both sides are removed first and the battle runs 300 frames before the first group (a land group ordered to move in a battle's first frames keeps its goal without moving). Per group the sweep:
 
 1. spawns it for player 0 left of the playable box's middle and orders a short move;
@@ -888,11 +888,15 @@ order. It holds no timing or worker count, and the sweep is the only thing in it
 the same bytes. `FILE.progress` records each group before it is fielded and its result after; `--sweep-resume` keeps
 the finished types, records a type begun and never finished as failed `crash`, and goes on after it.
 `python -I tools/modaudit/sweep.py --kind space|land --out FILE <mod args>` runs the sweep and resumes it after each
-early end (a crash, or no progress for `--stall` seconds, 900 by default: the run is killed); put the documents in the setup's corpus folder as `space.sweep.json` and `land.sweep.json` for
-`run_audit.py --setup`. `--sweep synthetic` sweeps five ships on a box map: `SWP_Dud_Frigate` has a weapon that can
-never reach a target, `SWP_Stalled_Frigate` is too slow to leave its spot and `SWP_Spawner_Dummy`, as slow, is a
-`self_destruct` dummy (ctest `alamo_headless_sweep`, which also crashes a sweep on purpose with `--sweep-exit-at NAME` and resumes
-it). The sweep findings are leads like the other families: a weapon an ability
+early end (a crash, or no progress for `--stall` seconds, 900 by default: the run is killed). `--setup KEY` (a corpus
+setup) takes the setup's stack as `alamo_mod_check --resolve` resolves it, its map (the corpus entry's `space_map` /
+`land_map` when the stack mounts it, else the first skirmish map of the kind as the corpus runner picks one: the Official
+tab first, the mod's own maps first) and, without `--out`, writes `space.sweep.json` / `land.sweep.json`
+(`space.scripts.sweep.json` with `--scripts`) to the setup's newest corpus folder (`<corpus root>/<date>/<setup>/`,
+today's when there is none), where `run_audit.py --setup` reads it. `--sweep synthetic` sweeps five ships on a box map:
+`SWP_Dud_Frigate` has a weapon that can never reach a target, `SWP_Stalled_Frigate` is too slow to leave its spot and
+`SWP_Spawner_Dummy`, as slow, is a `self_destruct` dummy (ctest `alamo_headless_sweep`, which also crashes a sweep on
+purpose with `--sweep-exit-at NAME` and resumes it). The sweep findings are leads like the other families: a weapon an ability
 switches on, or one that only fires at a target class the mirror group is not, fails `fired` without a fault.
 
 **Scripted objects.** `--sweep-scripts` (`sweep.py --scripts`) sweeps the scripted object types instead of the unit

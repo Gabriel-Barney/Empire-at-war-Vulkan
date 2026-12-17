@@ -2,11 +2,16 @@
 """Mod audit family "sweep" and its driver (docs/MODS.md "Directed sweep"): what a directed sweep of every unit type,
 and of every scripted object type, found.
 
-  python -I tools/modaudit/sweep.py --kind space|land [--scripts] [--exe EXE] [--game DIR] [--map NAME] [--types A,B*]
-                                    [--limit N] [--workers N] --out FILE <mod args>
+  python -I tools/modaudit/sweep.py --kind space|land [--scripts] [--exe EXE] [--game DIR] [--map NAME]
+                                    [--types A,B*,*C,*D*] [--limit N] [--workers N] --out FILE <mod args>
       runs alamo_headless --sweep with --sweep-out FILE and, when the process ends early (a crash while a group was
       fielded, or no progress for --stall seconds: it is killed), again with --sweep-resume: that type is recorded as
       failed "crash" and the sweep goes on after it. --scripts sweeps the scripted object types (--sweep-scripts)
+  python -I tools/modaudit/sweep.py --kind space|land --setup KEY [--corpus-root DIR] [--mod-check EXE] [...]
+      the same for one corpus setup (a key of run_corpus.py --list): its stack resolved by alamo_mod_check, its corpus
+      map (corpus.json space_map / land_map, else the first skirmish map of the kind the stack mounts, as the corpus
+      runner picks) and, without --out, <kind>[.scripts].sweep.json in its newest corpus folder (<corpus-root>/<date>/
+      <setup>/, today's when there is none), where run_audit.py --setup reads it
   python -I tools/modaudit/sweep.py --selftest [--exe EXE --out DIR]
       the family on canned documents; with the exe, the synthetic sweep end to end through a crash and its resume
 
@@ -17,6 +22,7 @@ Each distinct object-script error of a scripted-object sweep is one finding, wit
 from __future__ import annotations
 
 import argparse
+import datetime
 import glob
 import json
 import os
@@ -28,6 +34,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
+CORPUS = os.path.join(ROOT, "tools", "modcorpus", "corpus.json")
 SWEEP_SCHEMA = "alamo.sweep"
 # The invariants (sweep_run / battle_sweep.hpp) in report order: (invariant, title, weight of a finding). A type that
 # brings the process down or cannot be fielded weighs most; one that never fired a weapon or dealt damage next.
@@ -183,6 +190,44 @@ def sweep_family(report: dict, sweeps: Sweeps) -> dict:
 
 # ------------------------------------------------------------------------------------------------------------ the driver
 
+def setup_folder(key: str) -> str:
+    """A setup's folder name in the corpus runner's out root (run_corpus.py setup_file)."""
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", key)
+
+
+def corpus_folder(out_root: str, key: str, today: str) -> str:
+    """The setup's newest corpus folder (<out_root>/<date>/<setup>/), else today's: where run_audit.py --setup looks."""
+    dates = sorted((d for d in os.listdir(out_root) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d)), reverse=True) \
+        if os.path.isdir(out_root) else []
+    for date in dates:
+        if os.path.isdir(os.path.join(out_root, date, setup_folder(key))):
+            return os.path.join(out_root, date, setup_folder(key))
+    return os.path.join(out_root, today, setup_folder(key))
+
+
+def setup_plan(key: str, kind: str, report: dict, corpus: dict) -> tuple[list[str], str | None]:
+    """A setup's mod arguments (its resolved stack) and the map of `kind`: the corpus entry's <kind>_map when the stack
+    mounts it, else the corpus runner's pick (the Official tab first, the mod's own maps first)."""
+    if os.path.join(ROOT, "tools", "modcorpus") not in sys.path:
+        sys.path.insert(0, os.path.join(ROOT, "tools", "modcorpus"))
+    import run_corpus  # noqa: E402  (the corpus runner's own map choice and settings merge)
+    stack = report.get("stack") or {}
+    settings = run_corpus.merged_settings(corpus, key, [m.get("key") for m in stack.get("mods", [])] or [key])
+    return stack.get("args") or ["STEAMMOD=" + key], run_corpus.Runner.pick_map(report, kind, settings.get(kind + "_map"))
+
+
+def check_report(mod_check: str, game: str, key: str) -> dict:
+    """The setup's load report (alamo_mod_check --resolve --json STEAMMOD=KEY, as run_audit.py --setup runs it)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "report.json")
+        r = subprocess.run([mod_check, "--game", game, "--resolve", "--json", path, "STEAMMOD=" + key],
+                           capture_output=True, text=True, errors="replace")
+        if r.returncode not in (0, 1) or not os.path.isfile(path):
+            raise SystemExit(f"sweep: alamo_mod_check failed for setup {key} (exit {r.returncode}): {(r.stdout + r.stderr)[-400:]}")
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return json.load(f)
+
+
 def run_once(cmd: list[str], progress: str, stall: float) -> tuple[int, str]:
     """One alamo_headless run; killed (exit -1) when its progress file has not changed for `stall` seconds: a group that
     hangs is ended like one that crashes."""
@@ -286,8 +331,38 @@ def selftest(exe: str | None, out: str | None) -> int:
             ("SWP_Scoring_Reader", ["load"], ["SWP_Scoring_Reader"]),
             ("SWP_Resume_Error", ["thread"], ["SWP_Resume_Error"])], got["findings"]
         assert got["figures"]["scripts"]["scripted_types"] == 5 and "got nil" in got["findings"][1]["text"], got
+        # #1864: --sweep-types takes NAME, PREFIX*, *SUFFIX and *INFIX*; a pattern that names no type is an error
+        picked = os.path.join(out, "picked.sweep.json")
+        rc = sweep(exe, "synthetic", picked, ["--sweep-scripts", "--sweep-types", "*error_b,*SCORING*,SWP_Clean"], log=lambda s: None)
+        with open(picked, encoding="utf-8") as f:
+            names = [t["type"] for t in json.load(f)["scripts"]]
+        assert rc == 0 and names == ["SWP_Scoring_Reader", "SWP_Base_Error_B", "SWP_Clean"], (rc, names)
+        os.remove(picked)
+        lines: list[str] = []
+        rc = sweep(exe, "synthetic", picked, ["--sweep-scripts", "--sweep-types", "SWP_Base*,*Boarding_Shuttle"], log=lines.append)
+        assert rc == 2 and not os.path.exists(picked) and any("*Boarding_Shuttle names no scripted space type" in x for x in lines), (rc, lines)
+    setup_selftest()
     print("sweep selftest: OK")
     return 0
+
+
+def setup_selftest() -> None:
+    """#1864: --setup's map choice, mod arguments and output folder on a canned report and corpus."""
+    report = {"stack": {"args": ["STEAMMOD=1", "STEAMMOD=2"], "mods": [{"key": "2"}, {"key": "1"}]}, "content": {"skirmish_maps": [
+        {"map": "_MP_SPACE_CUSTOM", "kind": "space", "in_mod": True, "custom": True},
+        {"map": "_MP_SPACE_KUAT", "kind": "space", "in_mod": False, "custom": False},
+        {"map": "_MP_SPACE_FIERY", "kind": "space", "in_mod": True, "custom": False},
+        {"map": "_MP_LAND_BLOOD_GULCH", "kind": "land", "in_mod": True, "custom": False}]}}
+    corpus = {"mods": {"1": {"space_map": "_MP_SPACE_KUAT", "land_map": "_MP_LAND_NOT_MOUNTED"}}}
+    assert setup_plan("2", "space", report, corpus) == (["STEAMMOD=1", "STEAMMOD=2"], "_MP_SPACE_KUAT")  # the base mod's entry
+    assert setup_plan("2", "land", report, corpus)[1] == "_MP_LAND_BLOOD_GULCH"  # a corpus map the stack lacks: the pick
+    assert setup_plan("3", "space", {"content": report["content"]}, {})[1] == "_MP_SPACE_FIERY"  # Official tab, mod's own
+    assert setup_plan("3", "space", {}, {}) == (["STEAMMOD=3"], None)
+    with tempfile.TemporaryDirectory() as root:
+        assert corpus_folder(root, "1:a b", "2026-12-17") == os.path.join(root, "2026-12-17", "1_a_b")
+        for date in ("2026-12-01", "2026-12-09", "2026-12-12"):
+            os.makedirs(os.path.join(root, date, "1_a_b" if date != "2026-12-12" else "other"))
+        assert corpus_folder(root, "1:a b", "2026-12-17") == os.path.join(root, "2026-12-09", "1_a_b")
 
 
 def main() -> int:
@@ -298,21 +373,38 @@ def main() -> int:
     ap.add_argument("--game", default=os.environ.get("ALAMO_FOC_DATA", ""))
     ap.add_argument("--map")
     ap.add_argument("--factions")
-    ap.add_argument("--types", help="NAME,PREFIX*,... (case-insensitive)")
+    ap.add_argument("--types", help="NAME,PREFIX*,*SUFFIX,*INFIX*,... (case-insensitive; a pattern that names no type is an error)")
     ap.add_argument("--limit", type=int)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--stall", type=float, default=900.0, help="seconds without progress before a run is killed")
-    ap.add_argument("--out", help="the alamo.sweep document (with --selftest: a folder)")
+    ap.add_argument("--out", help="the alamo.sweep document (with --selftest: a folder; with --setup: default the setup's corpus folder)")
+    ap.add_argument("--setup", help="a corpus setup key (run_corpus.py --list): its stack, corpus map and corpus folder")
+    ap.add_argument("--corpus-root", default=os.path.join(ROOT, "logs", "modcorpus"), help="the corpus runner's out root")
+    ap.add_argument("--mod-check", help="alamo_mod_check.exe for --setup (default: beside --exe)")
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("mod_args", nargs="*", help="MODPATH=... / STEAMMOD=... arguments")
     a = ap.parse_args()
     if a.selftest:
         return selftest(a.exe if os.path.isfile(a.exe) and a.out else None, a.out)
-    if not a.kind or not a.out:
-        ap.error("--kind and --out are needed")
+    if not a.kind or not (a.out or a.setup):
+        ap.error("--kind and --out (or --setup) are needed")
+    mod_args = list(a.mod_args)
+    if a.setup:
+        if a.kind == "synthetic" or mod_args or not a.game:
+            ap.error("--setup takes --kind space|land, --game (or ALAMO_FOC_DATA) and no mod arguments")
+        with open(CORPUS, encoding="utf-8") as f:
+            corpus = json.load(f)
+        report = check_report(a.mod_check or os.path.join(os.path.dirname(os.path.abspath(a.exe)), "alamo_mod_check.exe"), a.game, a.setup)
+        mod_args, picked = setup_plan(a.setup, a.kind, report, corpus)
+        a.map = a.map or picked
+        if not a.map:
+            ap.error(f"setup {a.setup} mounts no {a.kind} skirmish map: give --map")
+        a.out = a.out or os.path.join(corpus_folder(a.corpus_root, a.setup, datetime.date.today().isoformat()),
+                                      f'{a.kind}{".scripts" if a.scripts else ""}.sweep.json')
+        print(f"sweep {a.kind}: setup {a.setup} ({' '.join(mod_args)}) on {a.map} -> {a.out}")
     extra = ["--workers", str(a.workers)] + (["--game", a.game] if a.game else []) + (["--map", a.map] if a.map else []) \
         + (["--factions", a.factions] if a.factions else []) + (["--sweep-types", a.types] if a.types else []) \
-        + (["--sweep-limit", str(a.limit)] if a.limit else []) + (["--sweep-scripts"] if a.scripts else []) + list(a.mod_args)
+        + (["--sweep-limit", str(a.limit)] if a.limit else []) + (["--sweep-scripts"] if a.scripts else []) + mod_args
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     return sweep(a.exe, a.kind, a.out, extra, stall=a.stall)
 
