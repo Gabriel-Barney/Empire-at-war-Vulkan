@@ -287,7 +287,8 @@ private:
             const uint32_t frames = phase == 0 ? lim_.attack_frames : lim_.attack_frames / 2;
             for (uint32_t f = 1; f <= frames && tick(r); ++f) {
                 const bool used = std::all_of(r.abilities.begin(), r.abilities.end(), [](const SweepAbility& a) { return a.used; });
-                if (f >= 30 && all_fired(r) && used && r.damage > 0.0) return;
+                const bool done = all_fired(r) && (r.weapons.empty() || r.damage > 0.0);
+                if ((f >= 30 && done && used) || (f >= 300 && done)) return;  // an ability unused for 10 s stays unused
                 if (std::none_of(group_.begin(), group_.end(), [&](ObjectId id) { return alive(id); })) return;
                 if (std::none_of(foes.begin(), foes.end(), [&](ObjectId id) { return alive(id); })) break;
             }

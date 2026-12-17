@@ -832,7 +832,9 @@ any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod argument
 
 1. spawns it for player 0 left of the playable box's middle and orders a short move;
 2. spawns a group of the same type for player 1 in front of it at 0.7 of its range, orders an attack on it, and uses
-   every unit ability the group's types have (switched on, or used on the target when it cannot be switched on);
+   every unit ability the group's types have (switched on, or used on the target when it cannot be switched on), for up
+   to 900 frames: less once every weapon fired and dealt damage and every ability was used, 300 once only abilities
+   are missing;
 3. while a weapon has not fired (a hardpoint whose fire cone faces another way), moves the target group behind the
    group, then to its left and right, with a new target group when the last one is dead;
 4. deals every member and target damage it cannot survive and removes what is left.

@@ -18,7 +18,7 @@ struct SweepLimits {
     uint32_t move_frames = 450;     // the move order's time limit
     uint32_t stall_frames = 150;    // a mover short of its goal that makes no progress this long is stuck
     uint32_t attack_frames = 900;   // the attack window (left early once every weapon fired, damage was dealt and every
-                                    // ability was used)
+                                    // ability was used, or after 300 frames once only abilities are missing)
     uint32_t kill_frames = 60;      // after the kill, for the deaths to be processed
 };
 
