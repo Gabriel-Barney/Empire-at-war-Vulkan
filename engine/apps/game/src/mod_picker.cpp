@@ -62,6 +62,7 @@ void ModPicker::check(const std::string& id) {
     ModCheckOptions options;
     options.workshop_libraries = workshop_libraries;
     options.shader_compile = false;  // skip the runtime DXC compile inside the running game
+    options.audit = false;           // nothing in the game reads the audit families (alamo_mod_check, run_audit.py do)
     std::printf("mods: checking %s\n", id.empty() ? "the base game" : id.c_str());
     // The in-process worker owns its inputs, including the catalog key of the selected variant.
     running_ = std::async(std::launch::async, [root = game_root, id, options] { return check_picked_mod(root, id, options); });

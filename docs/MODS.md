@@ -372,7 +372,7 @@ without raising `version`. Paths are game-relative and upper case unless noted.
 | `limits` | `limit`, `value`, `needed`: data that hits a guard or a cited retail limit |
 | `assets` | Only with a mod mounted and data loaded: `checked`, `decoded`, `salvaged_count`, `rejected_count`, `retail_equivalent`, `salvaged`, `rejected`, `by_family` |
 | `grade` | `grade` (`"G0"` / `"G1"`), `g3_static`, `blocking`, `check_errors` |
-| `audit` | `ran` (a mod is mounted and `--no-audit` was not given), `files_scanned`, `quirk_comments` [{`file`, `line`, `kind`, `phrase`, `text`}], `value_census` [{`class`, `tag`, `kind`, `state`, `values`, `base_values`, `base_numbers`, `base_min`, `base_max`, `base_shapes`, `base_max_items`, `mod_value`, `mod_items`, `factor`, `type`, `file`, `line`}], `tags_set` [{`class`, `tag`, `state`, `uses`, `entries`, `first_file`}], `check_errors` (an audit family that threw): see "Audit" |
+| `audit` | `ran` (a mod is mounted and `--no-audit` was not given), `files_scanned`, `quirk_comments` [{`file`, `line`, `kind`, `phrase`, `text`}], `value_census` [{`class`, `tag`, `kind`, `state`, `values`, `base_values`, `base_numbers`, `base_min`, `base_max`, `base_shapes`, `base_max_items`, `mod_value`, `mod_items`, `factor`, `type`, `file`, `line`}], `tags_set` [{`class`, `tag`, `state`, `uses`, `entries`, `first_file`}], `call_shapes` {`ran`, `scripts`, `engine_calls`, `findings` [{`file`, `line`, `kind`, `binding`, `args`, `retail`, `use`, `text`}]}, `check_errors` (an audit family that threw): see "Audit" |
 | `issues` | Every `alamo::CompatIssue` in first-add order: `kind`, `severity`, `subject`, `source`, `layer` (mod index, `"base"` or `"none"`), `retail_equivalent`, `count`, `detail` |
 
 The keys from `honour_gaps` on never count as errors or warnings; `audit` is also never part of the grade. `issues` also holds the VFS's findings and one
@@ -599,6 +599,18 @@ A test asserts that every `recorded` binding has a consumer in `alamo_game` (an 
 headless-invisible), and the list of gaps may only shrink. The report's `bindings.unconsumed` lists calls a mod makes
 to `recorded`-without-consumer, `noop-gap` or `partial` bindings.
 
+Each row also carries its call shape, for the audit's call shapes: the argument counts the port accepts, the highest
+argument it reads and whether it returns a value, found from the implementing function and the `Call&` helpers it passes
+its call to (an `if` that tests only the count and starts with a script error, a warning or `return 0` rejects the
+counts it holds for); a count check that comes from a table or a macro is stated by an annotation `// binding-args:
+<Name or Class.Name> <min> <max or any>`. Retail's range comes from the count messages of `docs/re/lua_api.json`'s
+`arg_contract` ("Expected 2, got %d", "Expected 1 or 2", "at least 3"), or from an entry's `arg_count` {`min`, `max`
+(null: no bound), `check`} where the count test was read in the decompile because the message is stale ("Expected 8
+parameters" over a test `count < 8`). `alamo_lua_binding_arity_tests` (synthetic suite)
+asserts that every implemented binding with a retail count has the same range in the port or an entry in an
+allowed-difference list that may only shrink (empty since #1710 gave the port retail's count checks). `tools/lint/check_tag_ledger.py` keeps the table in step with the
+code.
+
 ### Story ledger
 
 Story event and reward types have the same kind of table (`engine/apps/sim/include/alamo/sim/story_rewards.hpp`:
@@ -683,6 +695,7 @@ never an empty list that reads as "nothing found". `--report FILE` audits an exi
 | `quirk_comments` | The load report's `audit.quirk_comments` (`mod_check_quirks.cpp`) | A comment in the mod's own XML or Lua (loose, or in a MEG the mod mounts; only the copy the game reads) that describes engine behaviour the mod relies on |
 | `value_census` | The load report's `audit.value_census` (`mod_check_values.cpp`) | A (class, tag) of retail's descriptor tables whose values in the mod's object types leave what the base game sets |
 | `reader_sites` | The load report's `audit.tags_set`, `docs/re/field_reader_sites.tsv`, the port's consumer files | A tag the mod sets whose retail readers and the port's disagree |
+| `call_shapes` | The load report's `audit.call_shapes` (`mod_check_call_shapes.cpp`) | A call of an engine binding in the mod's own Lua whose argument count, `.` / `:` or use of the value the port treats differently from retail's argument contract |
 
 **Quirk comments.** Comments are read from the raw bytes: XML comments, Lua block comments and runs of Lua line
 comments that each start their line, on consecutive lines (one comment). A comment is reported once, under the first phrase of the family's table
@@ -738,6 +751,22 @@ table's header counts the attributable rows; `gen_reader_sites.py --check` (synt
 longer matches the descriptor rows or `Ignore_For_Reoptimization` (0x22d8, retail-unused in `docs/re/unused_fields.md`)
 gains a reader. The fixture runs against the hand-made `tools/modaudit/testdata/reader_sites_fixture.tsv` with pinned
 port consumer files, never the retail table.
+
+**Call shapes.** `audit.call_shapes` (`mod_check_call_shapes.cpp`) reads every call the mod's own scripts (the copy
+the game reads, under a script root, so an EmmyLua stub in `Data\Scripts` itself does not count) make of an implemented
+engine binding, from the Lua static scan: the arguments written (the string and table call forms pass one; a last
+argument that is a call or `...` makes the count variable and no count finding is made), `.` or `:` (a `:` call passes
+the receiver as argument 1, in retail and in the port alike: retail's methods take dot calls) and whether the value is
+dropped, used or indexed / called. A method is matched by name on every class that has it (the scan does not know the
+receiver), and a finding needs all of them to agree; a name a loadable script defines as a global function or a field
+is the script's own and is skipped. Against the binding table's call shapes ("Binding effect ledger"), `kind` is
+`rejected` (the port rejects the count; `retail` says whether retail's count `accepts` or `rejects` it, or is
+`unknown`), `retail_rejects` (the port runs a count retail's test rejects: retail stops the script), `ignored` (the port
+reads fewer arguments than passed where retail's count admits them), `no_result` (the value is used and the port binding
+returns nothing) or `range_differs` (once per binding the mod calls, at its first call: the port's range differs from
+retail's). The audit weighs `rejected` that retail accepts and `retail_rejects` most, then `ignored`, then `rejected`
+with no retail count and an indexed `no_result`, then `rejected` that retail rejects too, then an assigned or tested
+`no_result` (`use`: `dropped`, `used` or `indexed`) and `range_differs`.
 
 ### Run coverage
 

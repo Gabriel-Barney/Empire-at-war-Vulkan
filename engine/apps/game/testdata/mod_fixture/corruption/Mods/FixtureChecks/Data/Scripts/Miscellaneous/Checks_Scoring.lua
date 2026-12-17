@@ -10,3 +10,10 @@ end
 function Checks_Compare(a, b)
     return a.Get_AI_Power_Vs_Unit(b)
 end
+
+-- The audit's call shapes (docs/MODS.md "Audit"): Add_Objective takes 2 arguments, and Game_Message returns nothing;
+-- never run.
+function Checks_Shapes()
+    Add_Objective("TEXT_CHECKS_OBJECTIVE", false, 3)
+    return Game_Message("TEXT_CHECKS_MESSAGE").Text
+end

@@ -248,6 +248,16 @@ std::string format_mod_report(const ModCheckReport& r, bool verbose) {
         }
         if (r.audit.value_census.size() > limit)
             append(s, "    ... %zu more (--verbose lists all)\n", r.audit.value_census.size() - limit);
+        const CallShapes& shapes = r.audit.call_shapes;
+        if (shapes.ran) {
+            append(s, "== audit (info): %zu call shapes in %zu engine calls of %zu mod scripts\n", shapes.findings.size(),
+                   shapes.engine_calls, shapes.scripts);
+            for (size_t i = 0; i < shapes.findings.size() && i < limit; ++i) {
+                const CallShapeFinding& f = shapes.findings[i];
+                append(s, "    %-13s %s(%u): %.160s\n", f.kind.c_str(), f.file.c_str(), f.line, f.text.c_str());
+            }
+            if (shapes.findings.size() > limit) append(s, "    ... %zu more (--verbose lists all)\n", shapes.findings.size() - limit);
+        }
         if (!r.audit.check_errors.empty()) {
             append(s, "audit checks that failed: %zu\n", r.audit.check_errors.size());
             append_list(s, r.audit.check_errors, 0, r.audit.check_errors.size(), true);

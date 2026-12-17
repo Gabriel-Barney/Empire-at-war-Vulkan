@@ -635,6 +635,73 @@ static void test_static_scan() {
     CHECK(rep.find("Find_Player") != std::string::npos);
 }
 
+// Call shapes (docs/MODS.md "Audit"): argument counts, receivers and result use per call site, with lines.
+static void test_static_scan_call_sites() {
+    ScriptScan scan;
+    scan.collect_sites = true;
+    scan_script(R"lua(-- Comment_Call(1, 2)
+--[[ Block_Call()
+]] local s = "String_Call(1)"
+A(B(1), 2, C "x")
+local u = D{1, 2}.field
+E(F(), ...)
+obj:Method(1, (G(2)))
+p.Get_Name().Upper()
+if H() then I() end
+x = J():K(1)[2]
+L.M = function() end
+function N.O(a, b) end
+P(Q.R(1, 2), [[long
+string]]) string.format("%d", 1)
+S(1)
+local t = (T(2))
+U(V())
+W(1, a + X(2), obj:Y())
+)lua",
+                scan);
+    struct Want {
+        const char* name;
+        uint32_t line, args;
+        bool variable;
+        char receiver;
+        CallUse use;
+    };
+    const Want want[] = {
+        {"A", 4, 3, true, 0, CallUse::Discarded},   {"B", 4, 1, false, 0, CallUse::Used},
+        {"C", 4, 1, false, 0, CallUse::Used},       {"D", 5, 1, false, 0, CallUse::Indexed},
+        {"E", 6, 2, true, 0, CallUse::Discarded},   {"F", 6, 0, false, 0, CallUse::Used},
+        {"Method", 7, 2, false, ':', CallUse::Discarded}, {"G", 7, 1, false, 0, CallUse::Used},
+        {"Get_Name", 8, 0, false, '.', CallUse::Indexed}, {"Upper", 8, 0, false, '.', CallUse::Discarded},
+        {"H", 9, 0, false, 0, CallUse::Used},       {"I", 9, 0, false, 0, CallUse::Discarded},
+        {"J", 10, 0, false, 0, CallUse::Indexed},   {"K", 10, 1, false, ':', CallUse::Indexed},
+        {"P", 13, 2, false, 0, CallUse::Discarded}, {"R", 13, 2, false, '.', CallUse::Used},
+        {"S", 15, 1, false, 0, CallUse::Discarded}, {"T", 16, 1, false, 0, CallUse::Used},
+        {"U", 17, 1, true, 0, CallUse::Discarded},  {"V", 17, 0, false, 0, CallUse::Used},
+        {"W", 18, 3, true, 0, CallUse::Discarded},  {"X", 18, 1, false, 0, CallUse::Used},
+        {"Y", 18, 0, false, ':', CallUse::Used},
+    };
+    ScriptScan one;
+    one.collect_sites = true;
+    scan_script("A(1, a + B(2))\nC(\"s\" .. D(3))", one);  // a call inside an expression is one value
+    CHECK(one.sites.size() == 4 && !one.sites[0].variable && one.sites[0].args == 2 && !one.sites[2].variable);
+    CHECK(scan.sites.size() == std::size(want));
+    for (size_t n = 0; n < scan.sites.size() && n < std::size(want); ++n) {
+        const CallSite& s = scan.sites[n];
+        const Want& w = want[n];
+        const bool ok = s.name == w.name && s.line == w.line && s.args == w.args && s.variable == w.variable &&
+                        s.receiver == w.receiver && s.use == w.use;
+        if (!ok)
+            std::printf("call site %zu: %s line %u args %u variable %d receiver %c use %d\n", n, s.name.c_str(), s.line, s.args,
+                        s.variable, s.receiver ? s.receiver : '-', static_cast<int>(s.use));
+        CHECK(ok);
+    }
+    CHECK((scan.defined_fields == std::set<std::string>{"M", "O"}));
+    CHECK(scan.global_calls.at("A") == 1 && scan.library_calls.at("string.format") == 1);  // the call counts are as before
+    ScriptScan plain;
+    scan_script("A(1)", plain);
+    CHECK(plain.sites.empty() && plain.global_calls.at("A") == 1);  // sites only on request
+}
+
 // ------------------------------------------------------------------------------------------
 // mcx6 t07 (legacy docs/re/LUA_API.md "Script lookup and require"): LUA_PATH order and stock 5.0.2 require.
 
@@ -917,6 +984,7 @@ int main() {
     test_objects();
     test_owner_thread();
     test_static_scan();
+    test_static_scan_call_sites();
     test_script_lookup_and_require();
     test_chunk_cache();
     test_shipped_scripts("ALAMO_FOC_DATA", "foc");

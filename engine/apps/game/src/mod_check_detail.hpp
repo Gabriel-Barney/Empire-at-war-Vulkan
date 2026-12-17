@@ -14,6 +14,7 @@
 //   quirk comments mod_check_quirks.cpp         audit.quirk_comments, audit.files_scanned
 //   value census   mod_check_values.cpp         audit.value_census
 //   tags set       mod_check_honour_gaps.cpp    audit.tags_set (tag_uses, shared with the honour gaps)
+//   call shapes    mod_check_call_shapes.cpp    audit.call_shapes
 //   grade          mod_check_grade.cpp          retail_equivalent, issues, grade (and loader_diagnostic_file, public)
 // The reports: mod_report_text.cpp (format_mod_report), mod_report_json.cpp (every JSON document, one writer).
 #pragma once
@@ -118,6 +119,7 @@ void check_token_coverage(const GameData& d, ModCheckReport& r);               /
 void check_quirk_comments(const GameData& d, ModCheckReport& r);               // audit: quirk comments
 void check_value_census(const GameData& d, ModCheckReport& r);                 // audit: value census
 void list_tags_set(const GameData& d, ModCheckReport& r);                      // audit: tags set
+void check_call_shapes(const GameData& d, ModCheckReport& r);                  // audit: call shapes
 void retail_equivalent_from_checks(ModCheckReport& r);                         // grade
 void compat_issues_and_grade(ModCheckReport& r, const vfs::Vfs* v, const alamo::IssueSink& vfs_issues);  // grade
 void loader_issues(const GameData& d, ModCheckReport& r);                      // grade

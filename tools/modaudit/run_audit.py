@@ -79,6 +79,32 @@ def quirk_family(report: dict, ctx: Context) -> dict:
             "findings": findings}
 
 
+# Call shapes: a count the port rejects weighs most when retail's count accepts it, then one the port runs where retail
+# stops the script; an argument the port ignores that retail's count admits next; then an indexed value the port never
+# returns, a count retail rejects too, and last an assigned or tested nil and a binding whose ranges differ.
+CALL_SHAPE_WEIGHT = {("rejected", "accepts"): 5, ("retail_rejects", "rejects"): 5, ("ignored", "accepts"): 4,
+                     ("rejected", "unknown"): 3, ("no_result", "indexed"): 3, ("rejected", "rejects"): 2, ("no_result", "used"): 1,
+                     ("range_differs", "differs"): 1}
+
+
+def call_shape_weight(c: dict) -> int:
+    return CALL_SHAPE_WEIGHT.get((c["kind"], c["use"] if c["kind"] == "no_result" else c["retail"]), 1)
+
+
+def call_shapes_family(report: dict, ctx: Context | None = None) -> dict:
+    shapes = (report.get("audit") or {}).get("call_shapes") or {}
+    if not shapes.get("ran"):
+        return {"family": "call_shapes", "title": "Call shapes", "measured": False,
+                "summary": "not measured: the report has no call shapes for a mounted mod", "findings": []}
+    findings = [{"weight": call_shape_weight(c), "file": c["file"], "line": c["line"], "kind": c["kind"], "binding": c["binding"],
+                 "args": c["args"], "retail": c["retail"], "use": c["use"], "text": c["text"]} for c in shapes.get("findings", [])]
+    findings.sort(key=lambda f: -f["weight"])
+    return {"family": "call_shapes", "title": "Call shapes", "measured": True,
+            "summary": f'{len(findings)} of {shapes.get("engine_calls", 0)} engine calls in {shapes.get("scripts", 0)} mod scripts '
+                       "have a shape the port and retail's argument contract may treat differently",
+            "findings": findings}
+
+
 # Value census: a tag the base game never sets that the port consumes first (the port's code for it has never run on
 # data), then how far the value is from anything the base game exercises; within a weight, the larger factor first.
 CENSUS_WEIGHT = {"overflow": 4, "shape": 3, "sign": 3, "zero": 2, "list_length": 2, "range": 2}
@@ -172,7 +198,7 @@ def reader_family(report: dict, ctx: Context) -> dict:
 
 # One function per family: (report, Context) -> {family, title, measured, summary, findings [{weight, file, line, kind,
 # text, ...}]}; line 0 = the finding names a file, not a line.
-FAMILIES = (quirk_family, census_family, reader_family)
+FAMILIES = (quirk_family, census_family, reader_family, call_shapes_family)
 
 
 def build_audit(report: dict, name: str, ctx: Context | None = None) -> dict:
@@ -291,6 +317,15 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
     assert [(x["tag"], x["weight"]) for x in census["findings"]] == [
         ("Shield_Points", 5), ("Max_Speed", 2), ("Tactical_Health", 2), ("Ignore_Me", 1)], census
     assert census["findings"][1]["text"] == "GameObjectType.Max_Speed = 40 on U on U: base 1 .. 4 over 9 values (x10) [consumed]"
+    shaped = build_audit({"audit": {"ran": True, "call_shapes": {"ran": True, "scripts": 2, "engine_calls": 9, "findings": [
+        {"file": "A.LUA", "line": 3, "kind": "range_differs", "binding": "X", "args": 0, "retail": "differs", "use": "dropped", "text": "x"},
+        {"file": "A.LUA", "line": 5, "kind": "rejected", "binding": "Y", "args": 2, "retail": "rejects", "use": "dropped", "text": "y"},
+        {"file": "A.LUA", "line": 7, "kind": "no_result", "binding": "N", "args": 1, "retail": "unknown", "use": "indexed", "text": "n"},
+        {"file": "B.LUA", "line": 1, "kind": "rejected", "binding": "Z", "args": 3, "retail": "accepts", "use": "used", "text": "z"}]}}},
+        "base", no_tables)
+    shapes = shaped["families"][3]
+    assert shapes["measured"] and [x["binding"] for x in shapes["findings"]] == ["Z", "N", "Y", "X"], shapes
+    assert "| Call shapes | 4 | 4 of 9 engine calls in 2 mod scripts" in markdown(shaped)
     if exe:
         assert fixture and out, "--selftest with --mod-check needs --fixture and --out"
         game = os.path.join(os.path.abspath(fixture), "corruption")  # a relative MODPATH is relative to the game folder
@@ -316,6 +351,11 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
         assert "# Mod audit: FixtureMod" in md and "| Quirk comments | 2 |" in md and "## Quirk comments" in md, md
         assert "| Value census | 1 |" in md and "## Value census" in md, md
         assert "| Retail reader sites | 2 |" in md and "## Retail reader sites" in md, md
+        checks = run_mod_check(exe, game, ["MODPATH=" + os.path.join(game, "Mods", "FixtureChecks")], os.path.join(out, "checks"))
+        assert checks is not None
+        found = build_audit(checks, default_name(checks), no_tables)["families"][3]["findings"]
+        assert [(x["kind"], x["binding"], x["line"]) for x in found] == [("no_result", "Game_Message", 18),
+                                                                         ("rejected", "Add_Objective", 17)], found
     print("run_audit selftest: OK")
     return 0
 

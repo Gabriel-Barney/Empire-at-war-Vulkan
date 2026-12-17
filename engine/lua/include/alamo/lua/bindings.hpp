@@ -33,8 +33,27 @@ enum class BindingKind : uint8_t { Global, Method };
 enum class BindingEffect : uint8_t { Full, Recorded, NoopRetail, NoopGap, Partial };
 const char* to_string(BindingEffect e);  // "full", "recorded", "noop-retail", "noop-gap", "partial"
 
+// An accepted argument count range. A method's count is its Lua arguments: `obj.M(a)` passes 1, `obj:M(a)` 2 (the
+// receiver first), in retail and in the port alike.
+inline constexpr uint8_t kArgsAny = 255;  // no upper bound / not known
+struct ArgRange {
+    uint8_t min = 0, max = kArgsAny;
+    bool accepts(uint32_t n) const { return n >= min && (max == kArgsAny || n <= max); }
+    bool operator==(const ArgRange&) const = default;
+};
+
 struct BindingInfo {
     BindingKind kind;
+    // Call shapes (docs/MODS.md "Audit"), found from the code by gen_bindings.py (an annotation "binding-args:" where the
+    // count check is data-driven): the counts the port does not reject, the highest argument it reads (kArgsAny: a
+    // variable one, or not traced) and whether it returns a value. Unbound rows keep the defaults. Read by the audit
+    // only; they sit in the padding after `kind`, so the rows the VM reads per call keep their size.
+    ArgRange args;
+    uint8_t args_read = kArgsAny;
+    bool returns = true;
+    // retail's range, from the argument-count messages of lua_api.json's arg_contract; meaningful when retail_known.
+    ArgRange retail_args;
+    bool retail_known = false;
     const char* cls;   // Method: owner wrapper class. Global: implementing class ("" if unknown).
     const char* name;  // Lua name
     uint32_t calls;    // call sites in the RE corpora (vanilla FoC + TR 3.3), for prioritising
@@ -44,6 +63,7 @@ struct BindingInfo {
     // ScriptHooks, script_hooks.hpp), found from the code by gen_bindings.py; "" = none.
     const char* hooks = "";
 };
+static_assert(sizeof(void*) != 8 || sizeof(BindingInfo) == 48, "the call shapes fit the padding after kind");
 // A binding whose call may not get retail's effect in alamo_game: Recorded with no consumer, NoopGap or Partial (the load
 // report's bindings.unconsumed, issue kind binding_unconsumed).
 bool binding_effect_gap(const BindingInfo& b);

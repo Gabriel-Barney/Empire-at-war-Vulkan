@@ -957,6 +957,35 @@ std::string format_mod_report_json(const ModCheckReport& r) {
         j.close('}');
     }
     j.close(']');
+    const CallShapes& shapes = r.audit.call_shapes;
+    j.key("call_shapes");
+    j.open('{');
+    j.key("ran");
+    j.boolean(shapes.ran);
+    count(j, "scripts", shapes.scripts);
+    count(j, "engine_calls", shapes.engine_calls);
+    j.key("findings");
+    j.open('[');
+    for (const CallShapeFinding& f : shapes.findings) {
+        j.open('{');
+        j.key("file");
+        j.str(f.file);
+        count(j, "line", f.line);
+        j.key("kind");
+        j.str(f.kind);
+        j.key("binding");
+        j.str(f.binding);
+        count(j, "args", f.args);
+        j.key("retail");
+        j.str(f.retail);
+        j.key("use");
+        j.str(f.use);
+        j.key("text");
+        j.str(f.text);
+        j.close('}');
+    }
+    j.close(']');
+    j.close('}');
     j.strings("check_errors", r.audit.check_errors);
     j.close('}');
     j.close('}');

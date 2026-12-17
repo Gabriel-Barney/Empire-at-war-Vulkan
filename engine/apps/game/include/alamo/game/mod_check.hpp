@@ -301,6 +301,29 @@ struct TagSet {
     uint32_t entries = 0;    // distinct entries setting it
     std::string first_file;  // the first mod file setting it
 };
+// A call of an engine binding in the mod's own Lua whose shape the port and retail may treat differently (docs/MODS.md
+// "Audit": call shapes).
+struct CallShapeFinding {
+    std::string file;     // game-relative, upper case
+    uint32_t line = 0;
+    // "rejected": the port rejects the argument count; "retail_rejects": the port runs a count retail's test rejects;
+    // "ignored": the port reads fewer arguments than the call passes and retail's count admits; "no_result": the call's
+    // value is used, the port binding returns nothing; "range_differs": the
+    // first call of a binding whose port range differs from retail's (the line of that call)
+    std::string kind;
+    std::string binding;  // "Name", "Class.Name", or "Name" alone for a method several classes have
+    uint32_t args = 0;    // the arguments passed (a ':' call's receiver included); 0 for range_differs
+    std::string retail;   // on that count: "accepts", "rejects" or "unknown" (no count message); "differs" for range_differs
+    std::string use;      // the call's value: "dropped", "used" (assigned, passed, returned, tested) or "indexed" (or called)
+    std::string text;     // one line for a reader
+};
+struct CallShapes {
+    bool ran = false;           // the Lua static scan ran (a build with the Lua VM)
+    size_t scripts = 0;         // the mod's own .lua files under Data\Scripts
+    size_t engine_calls = 0;    // their calls of implemented engine bindings
+    std::vector<CallShapeFinding> findings;  // by file, then line
+};
+
 // The audit families: where the port may differ from retail in meaning, not in what loads. Diagnostics only.
 struct ModAudit {
     bool ran = false;          // a mod is mounted and the audit was not switched off
@@ -308,6 +331,7 @@ struct ModAudit {
     std::vector<QuirkComment> quirk_comments;      // by file, then line
     std::vector<ValueCensusFinding> value_census;  // by class, then tag
     std::vector<TagSet> tags_set;                  // by class, then tag (lower case)
+    CallShapes call_shapes;
     std::vector<std::string> check_errors;         // an audit family that threw (not errors, not grade.check_errors)
 };
 
