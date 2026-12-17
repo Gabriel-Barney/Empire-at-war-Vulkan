@@ -713,10 +713,12 @@ that replaces a base file keeps the original's comments). `line` is the line of 
 is skipped: a Lua comment with an EmmyLua annotation (`@param`, `@return`, `@public`, `@class`, `@field`, `@type`, ...,
 and the `@since` of the base game's own doc comments) is a description of a function for an editor, doc text around the
 annotations included. So are definition stubs: a Lua file outside every script root (the game never loads it, like the
-`eaw-*-emmyluadoc.lua` files some mods ship in `Data\Scripts`), and one whose code only declares empty functions
-(`function A.b(x) end`) and empty tables (`A = {}`). `run_audit.py` ranks a comment in a script nothing loads (the load
-report's `lua.unused_scripts`, which no data names or script requires, and no run coverage document lists) below every
-comment in a loaded file (`loaded: false`, a tenth of its kind's weight).
+`eaw-*-emmyluadoc.lua` files some mods ship in `Data\Scripts`), and one the mod adds whose code only declares empty
+functions (`function A.b(x) end`), empty tables (`A = {}`) and at most a final `return A` (a base script the mod empties
+this way is still the game's, and its notes are scanned). `run_audit.py` ranks a comment in a script nothing loads below
+every comment in a loaded file (`loaded: false`, a tenth of its kind's weight): a script of the load report's
+`lua.unused_scripts` (its main chunk fails on a `require` no layer has, and no data names it) that no run coverage
+document lists. An orphan script whose main chunk runs cleanly is not told apart yet.
 
 **Value census.** The census compares the values of the object types the mod's own files define (the copy the game
 reads comes from a mod, loose or in a MEG it mounts) with every value the base game's object types set for the same
@@ -861,8 +863,19 @@ any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod argument
 | `exception` | the step threw; the next group starts a new battle |
 | `crash` | the process ended while the group was fielded (below) |
 
+Before it judges a group, the sweep sorts it by what its member types are meant to do, from their data (the battle's
+combat, ability and movement tables, never the type's name), and skips the invariants that do not fit. A group can be
+in several classes; one in none is an ordinary unit and gets every check.
+
+| Class | The members' data | Skipped |
+|---|---|---|
+| `self_destruct` | no weapon, and SELF_DESTRUCT is the only unit ability (dummies and spawners such as Thrawn's Revenge's GroundWar formations) | `moved`, `stuck` |
+| `immobile` | a locomotor and a max speed of 0 (markers and layer dummies) | `moved`, `stuck` |
+| `unarmed` | no weapon | `fired`, `damage` |
+| `untargetable` | every member has `Is_Valid_Target` No or is immune to damage | `destroyed` |
+
 `--sweep-out FILE` writes the `alamo.sweep` document: `schema`, `version`, `run`, `kind`, `map`, `types`
-[{`type`, `fielded`, `moved` (`null`: nothing can move), `stuck`, `weapons` [{`type`, `weapon`, `shots`}],
+[{`type`, `classes`, `skipped` (the invariants its classes skip, in table order), `fielded`, `moved` (`null`: nothing can move), `stuck`, `weapons` [{`type`, `weapon`, `shots`}],
 `abilities` [{`ability`, `used`}], `damage`, `survivors`, `non_finite`, `lua_errors`, `lua_texts` (the first three distinct error texts, object ids stripped), `error`, `failed`}], in type
 order. It holds no timing or worker count, and the sweep is the only thing in its battle, so every worker count writes
 the same bytes. `FILE.progress` records each group before it is fielded and its result after; `--sweep-resume` keeps
@@ -873,9 +886,10 @@ setup) takes the setup's stack as `alamo_mod_check --resolve` resolves it, its m
 `land_map` when the stack mounts it, else the first skirmish map of the kind as the corpus runner picks one: the Official
 tab first, the mod's own maps first) and, without `--out`, writes `space.sweep.json` / `land.sweep.json`
 (`space.scripts.sweep.json` with `--scripts`) to the setup's newest corpus folder (`<corpus root>/<date>/<setup>/`,
-today's when there is none), where `run_audit.py --setup` reads it. `--sweep synthetic` sweeps three ships on a box map, one of them (`SWP_Dud_Frigate`) with a
-weapon that can never reach a target (ctest `alamo_headless_sweep`, which also crashes a sweep on purpose with
-`--sweep-exit-at NAME` and resumes it). The sweep findings are leads like the other families: a weapon an ability
+today's when there is none), where `run_audit.py --setup` reads it. `--sweep synthetic` sweeps five ships on a box map:
+`SWP_Dud_Frigate` has a weapon that can never reach a target, `SWP_Stalled_Frigate` is too slow to leave its spot and
+`SWP_Spawner_Dummy`, as slow, is a `self_destruct` dummy (ctest `alamo_headless_sweep`, which also crashes a sweep on
+purpose with `--sweep-exit-at NAME` and resumes it). The sweep findings are leads like the other families: a weapon an ability
 switches on, or one that only fires at a target class the mirror group is not, fails `fired` without a fault.
 
 **Scripted objects.** `--sweep-scripts` (`sweep.py --scripts`) sweeps the scripted object types instead of the unit

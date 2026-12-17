@@ -163,9 +163,10 @@ bool api_doc(std::string_view lower) {
 
 // A definition stub: Lua whose code only declares names for an editor's completion (an EmmyLua stub such as Thrawn's
 // Revenge's eaw-types-emmyluadoc.lua): empty functions `[local] function A.b(x, ...) end` and empty tables
-// `[local] A = {}`, at least one function, nothing else.
+// `[local] A = {}`, at least one function, and at most a final `return A`.
 bool definition_stub(std::string_view s) {
     std::vector<std::string_view> tokens;  // names, "...", and single punctuation characters; comments dropped
+    if (s.substr(0, 3) == "\xEF\xBB\xBF") s.remove_prefix(3);  // a UTF-8 byte order mark
     for (size_t i = 0; i < s.size();) {
         if (blank(s[i])) {
             ++i;
@@ -201,6 +202,7 @@ bool definition_stub(std::string_view s) {
         return true;
     };
     while (i < tokens.size()) {
+        if (take("return")) return name() && i == tokens.size() && functions > 0;  // a module stub returns its table
         take("local");
         if (take("function")) {
             if (!dotted() || !take("(")) return false;
@@ -292,16 +294,17 @@ void check_quirk_comments(const GameData& d, ModCheckReport& r) {
             const auto res = v.resolve(path);  // the copy the game reads; a base file that wins is not the mod's
             const vfs::Layer* winner = res ? v.layer_of(*res) : nullptr;
             if (!winner || !winner->from_mod() || !v.read(path, bytes)) continue;
-            if (lua && definition_stub(as_text(bytes))) continue;
+            size_t base_copy = 0;  // the first copy below the mods (0: the base game has none)
+            const std::vector<vfs::Vfs::Resolution> copies = v.resolve_all(path);
+            for (size_t n = 1; n < copies.size() && !base_copy; ++n) {
+                const vfs::Layer* below = v.layer_of(copies[n]);
+                if (below && !below->from_mod()) base_copy = n;
+            }
+            // a stub the mod adds; a base script the mod empties is the game's script, and its notes may be quirks
+            if (lua && !base_copy && definition_stub(as_text(bytes))) continue;
             ++r.audit.files_scanned;
             std::set<std::string> inherited;
-            const std::vector<vfs::Vfs::Resolution> copies = v.resolve_all(path);
-            for (size_t n = 1; n < copies.size(); ++n) {  // the first copy below the mods
-                const vfs::Layer* below = v.layer_of(copies[n]);
-                if (!below || below->from_mod()) continue;
-                if (v.read_nth(path, n, base_bytes)) inherited = comment_texts(as_text(base_bytes), lua);
-                break;
-            }
+            if (base_copy && v.read_nth(path, base_copy, base_bytes)) inherited = comment_texts(as_text(base_bytes), lua);
             scan_file(path, as_text(bytes), lua, inherited, r.audit.quirk_comments);
         }
     }

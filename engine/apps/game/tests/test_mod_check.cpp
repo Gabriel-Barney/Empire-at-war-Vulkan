@@ -433,7 +433,10 @@ void test_quirk_comments() {
     write_file(mod / "Data/Scripts/Library/Defs.lua", "-- workaround: the engine's functions, for completion\n"
                                                       "local GameObject = {}\n"
                                                       "function GameObject.Get_Owner() end\n"
-                                                      "function Find_Player(name, ...)\nend;\n");
+                                                      "function Find_Player(name, ...)\nend;\nreturn GameObject\n");
+    // a base script the mod empties is still the game's: its note is a quirk comment
+    write_file(foc / "Data/Scripts/AI/Plan.lua", "function Definitions() Category = \"X\" end\n");
+    write_file(mod / "Data/Scripts/AI/Plan.lua", "-- emptied: the engine crashes when this plan runs\nfunction Definitions() end\n");
     write_file(mod / "Data/Scripts/eaw-types-emmyluadoc.lua", "-- hack: never loaded\nprint(1)\n");
     // a file the mod replaces: the comment the base game's copy already has is not the mod's.
     write_file(foc / "Data/XML/Shared.xml", "<S><!-- a hack the base game ships --></S>\n");
@@ -442,21 +445,22 @@ void test_quirk_comments() {
     alamo::test::write_meg(mod / "Data/Packed.meg", {{"DATA\\XML\\PACKED.XML", "<P>\n\n<!-- desync if changed -->\n</P>\n"},
                                                      {"DATA\\ART\\NOTE.TXT", "-- hack"}});
     const ModCheckReport r = alamo::game::check_mod_data(foc.string(), {"MODPATH=" + mod.string()});
-    CHECK(r.loaded && r.audit.ran && r.audit.files_scanned == 5);  // MegaFiles.xml, Notes.xml, Shared.xml, Notes.lua, PACKED.XML
+    CHECK(r.loaded && r.audit.ran && r.audit.files_scanned == 6);  // MegaFiles.xml, Notes.xml, Shared.xml, Notes.lua, Plan.lua, PACKED.XML
     const auto& q = r.audit.quirk_comments;
-    CHECK(q.size() == 5);
-    if (q.size() == 5) {
-        CHECK(q[0].file == "DATA\\SCRIPTS\\STORY\\NOTES.LUA" && q[0].line == 6 && q[0].kind == "workaround" && q[0].phrase == "work around");
-        CHECK(q[0].text == "This is needed as a work around for the engine.");
-        CHECK(q[1].file == q[0].file && q[1].line == 8 && q[1].kind == "hardcoded" && q[1].text == "block: hardcoded in the exe");
-        CHECK(q[2].file == "DATA\\XML\\NOTES.XML" && q[2].line == 5 && q[2].kind == "failure" && q[2].phrase == "crashes");
-        CHECK(q[3].file == "DATA\\XML\\PACKED.XML" && q[3].line == 3 && q[3].phrase == "desync");
-        CHECK(q[4].file == "DATA\\XML\\SHARED.XML" && q[4].line == 2 && q[4].text == "a hack the mod adds");
+    CHECK(q.size() == 6);
+    if (q.size() == 6) {
+        CHECK(q[0].file == "DATA\\SCRIPTS\\AI\\PLAN.LUA" && q[0].line == 1 && q[0].kind == "failure" && q[0].phrase == "crashes");
+        CHECK(q[1].file == "DATA\\SCRIPTS\\STORY\\NOTES.LUA" && q[1].line == 6 && q[1].kind == "workaround" && q[1].phrase == "work around");
+        CHECK(q[1].text == "This is needed as a work around for the engine.");
+        CHECK(q[2].file == q[1].file && q[2].line == 8 && q[2].kind == "hardcoded" && q[2].text == "block: hardcoded in the exe");
+        CHECK(q[3].file == "DATA\\XML\\NOTES.XML" && q[3].line == 5 && q[3].kind == "failure" && q[3].phrase == "crashes");
+        CHECK(q[4].file == "DATA\\XML\\PACKED.XML" && q[4].line == 3 && q[4].phrase == "desync");
+        CHECK(q[5].file == "DATA\\XML\\SHARED.XML" && q[5].line == 2 && q[5].text == "a hack the mod adds");
     }
     const size_t errors = r.error_count(), warnings = r.warning_count();
     const std::string js = alamo::game::format_mod_report_json(r);
     CHECK(js.find("\"audit\": {") != std::string::npos && js.find("\"phrase\": \"desync\"") != std::string::npos);
-    CHECK(alamo::game::format_mod_report(r).find("== audit (info): 5 quirk comments in 5 mod files") != std::string::npos);
+    CHECK(alamo::game::format_mod_report(r).find("== audit (info): 6 quirk comments in 6 mod files") != std::string::npos);
 
     alamo::game::ModCheckOptions off;
     off.audit = false;
