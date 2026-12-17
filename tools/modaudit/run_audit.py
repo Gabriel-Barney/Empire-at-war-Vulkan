@@ -340,6 +340,7 @@ def group_findings(family: dict) -> dict:
         if g["count"] > 1:
             n = len(g["subjects"])
             shown = ", ".join(g["subjects"][:SHOWN_SUBJECTS]) + (f" and {n - SHOWN_SUBJECTS} more" if n > SHOWN_SUBJECTS else "")
+            g["lead_text"] = g["text"]  # the heaviest member's own text (the ledger's and the corpus's subject)
             g["text"] = f'{g["text"]} [{g["count"]} findings with this cause, {n} subjects: {shown}]'
     if family["family"] == "sweep":
         out.sort(key=lambda x: (SWEEP_TIER.get(x["kind"], 2), -x["weight"], -x["count"]))
@@ -382,11 +383,14 @@ def finding_subject(family: str, x: dict) -> str:
         return x.get("error") or x.get("name", "")
     if family == "run_coverage":
         return x.get("name") or x["file"]
-    return x["text"]
+    return x.get("lead_text", x["text"]).removeprefix("(script nothing loads) ")  # the comment, as the mod wrote it
 
 
-def settles(e: dict, family: str, x: dict) -> bool:
+def settles(e: dict, family: str, x: dict, setup: str | None) -> bool:
+    """A mod_side verdict is about the mods it was reached on: it settles findings of its own setups only."""
     if e["family"] != family or e.get("kind", x["kind"]) != x["kind"]:
+        return False
+    if e["verdict"] == "mod_side" and setup not in e.get("setups", []):
         return False
     subject = finding_subject(family, x)
     if e.get("match") == "contains":
@@ -402,7 +406,7 @@ def apply_settled(families: list[dict], entries: list[dict], setup: str | None) 
     for f in families:
         ranked, settled = [], []
         for x in f["findings"]:
-            i = next((i for i, e in enumerate(entries) if settles(e, f["family"], x)), None)
+            i = next((i for i, e in enumerate(entries) if settles(e, f["family"], x, setup)), None)
             if i is None:
                 ranked.append(x)
                 continue
@@ -410,7 +414,7 @@ def apply_settled(families: list[dict], entries: list[dict], setup: str | None) 
             e = entries[i]
             x = dict(x, settled={k: e[k] for k in ("verdict", "issue", "evidence", "date") if k in e})
             if e["verdict"] == "port_bug":
-                ranked.append(dict(x, text=f'{x["text"]} (port bug #{e["issue"]})'))
+                ranked.append(dict(x, text=f'{x["text"]} (port bug #{e["issue"]})', lead_text=x.get("lead_text", x["text"])))
             else:
                 settled.append(x)
         f["findings"], f["settled"] = ranked, settled
@@ -679,7 +683,8 @@ def selftest_settled() -> None:
     assert audit["finding_count"] == 2 and audit["settled_count"] == 1, audit
     md = markdown(audit)
     assert "## Settled" in md and "**mod_side** `A.LUA(4)`" in md and "## Stale ledger entries" in md, md
-    assert build_audit(report, "other", ctx, setup="2")["stale_verdicts"] == []  # another setup: the entry is not its
+    other = build_audit(report, "other", ctx, setup="2")
+    assert other["stale_verdicts"] == [] and other["settled_count"] == 0, other  # another setup: neither stale nor mod_side
     bad = os.path.join(tempfile.mkdtemp(prefix="run_audit_settled_"), "settled.json")
     for entry, why in ((dict(day, family="sweep", subject="x", verdict="port_bug"), "names its issue number"),
                        (dict(day, family="nope", subject="x", verdict="mod_side"), "family nope"),

@@ -734,8 +734,11 @@ findings someone has checked against the port and docs/re, so no audit of any mo
 (an RVA, a docs/re section, a file and line: why the verdict holds), `date` and `setups` (the corpus keys the verdict
 was reached on). The subject is compared, case ignored, with the finding's (class, tag) as `Class.Tag` (`value_census`,
 `reader_sites`), its binding (`call_shapes`), the unreached content's name (`run_coverage`), its error text, else its
-type (`sweep`), or its comment text (`quirk_comments`); `contains` matches a part of it, spacing folded, for error and
-comment text. A finding a `matches_retail` or `mod_side` entry matches leaves the ranked list for its family's
+type (`sweep`), or its comment text (`quirk_comments`, as the mod wrote it: without a group's count or the unloaded
+prefix); `contains` matches a part of it, spacing folded, for error and comment text. A `matches_retail` or `port_bug`
+verdict is about the port and applies to every mod; a `mod_side` verdict is about the mods it was reached on and
+settles findings only in the audit of a setup it names. A finding a `matches_retail` or `mod_side` entry matches leaves
+the ranked list for its family's
 `settled` list and the "Settled" section at the end of `audit.md`, with the entry's verdict, date and evidence. A
 `port_bug` finding keeps its rank and gains "(port bug #N)". An entry that names the audited setup (`--setup`) in
 `setups` and matches no finding of a family the audit measured is listed in `stale_verdicts` and "Stale ledger
