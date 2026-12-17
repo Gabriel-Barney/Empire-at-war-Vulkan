@@ -17,7 +17,8 @@
 
 Writes <out>/audit.json (schema alamo.mod_audit) and <out>/audit.md, beside the load report (report.json) and the check's
 output (check.txt) when the tool ran the check. --out defaults to build/modaudit/<name>, <name> being --name, the
-setup's corpus name, or the first mounted mod's name. Each family lists its findings heaviest first. A family the inputs
+setup's corpus name, or the first mounted mod's name. The families that run the mod come first; each lists its findings
+heaviest first, those that share a root cause as one (docs/MODS.md "Audit": order and grouping). A family the inputs
 do not cover is "measured": false, never an empty list. The findings are leads for a reader: they change no grade.
 Exit codes: 0 written, 2 usage or no usable report.
 """
@@ -236,17 +237,117 @@ def sweep_family(report: dict, ctx: Context) -> dict:
 
 
 # One function per family: (report, Context) -> {family, title, measured, summary, findings [{weight, file, line, kind,
-# text, ...}]}; line 0 = the finding names a file, not a line.
-FAMILIES = (quirk_family, census_family, reader_family, call_shapes_family, coverage_family, sweep_family)
+# text, ...}]}; line 0 = the finding names a file, not a line. In the order audit.json and audit.md list them: the
+# families that ran the mod first (the directed sweep found the one real bug of #1857's TR audit), then the static ones,
+# the call shapes (a call site whose result or count differs from retail's) before the value census, the reader sites
+# and the quirk comments (none of whose TR findings was a port bug).
+FAMILIES = (sweep_family, coverage_family, call_shapes_family, census_family, reader_family, quirk_family)
+
+# The directed sweep's tiers (#1860): Lua and load errors, then a type that crashed, threw, was not created or left the
+# map, then the other invariants.
+SWEEP_TIER = {"lua": 0, "script": 0, "crash": 1, "exception": 1, "created": 1, "finite": 1}
+SHOWN_SUBJECTS = 8  # limit: subjects a grouped finding's text names (audit.json lists them all)
+
+
+def norm_text(text: str) -> str:
+    """Error or comment text with addresses and spacing that vary between occurrences folded."""
+    return " ".join(re.sub(r"0x[0-9a-fA-F]+", "0x#", text).split())
+
+
+def split_lua(x: dict) -> list[dict]:
+    """A swept type's finding -> one finding per object-script error it raised (a signature of its own), and the
+    type's other failed invariants, if any, as the type's finding."""
+    lua = x.get("lua") or []
+    if not lua:
+        return [x]
+    out = []
+    for key in lua:
+        script, stage, text = sweep.script_error(key)
+        where = re.match(r"(.+?\.lua):(\d+):", text, re.I)
+        out.append({"weight": sweep.SCRIPT_WEIGHT.get(stage, sweep.WEIGHT["lua"]), "kind": "lua", "file": where[1] if where else x["file"],
+                    "line": int(where[2]) if where else x["line"], "name": x["name"], "sweep": x.get("sweep", ""),
+                    "error": text, "text": f'{text} ({stage}): {x["name"]} ({x.get("sweep", "")}, script {script})'})
+    rest = [f for f in x.get("failed", []) if sweep.invariant(f) != "lua"]
+    if rest:
+        names = sorted({sweep.invariant(f) for f in rest}, key=lambda k: sweep.ORDER.get(k, len(sweep.ORDER)))
+        out.append(dict(x, weight=max(sweep.WEIGHT.get(k, 1) for k in names), kind=names[0], failed=rest, lua=[],
+                        text=f'{x["name"]} ({x.get("sweep", "")}): ' + "; ".join(rest)
+                        + (f' ({x["error"]})' if x.get("error") else "")))
+    return out
+
+
+def signature(family: str, x: dict) -> tuple | None:
+    """The root cause a finding shares with others of its family, or None (the finding stands alone): the same error
+    text (a sweep's Lua and load errors, a crash's message), the same binding, the same unreached function or event,
+    the same comment, the same (class, tag)."""
+    kind = x["kind"]
+    if family == "sweep":
+        if kind in ("lua", "script"):
+            return ("lua", norm_text(x.get("error", "")))
+        return (kind, norm_text(x["error"])) if x.get("error") else None
+    if family == "call_shapes":
+        return (kind, x["binding"], x["retail"])
+    if family == "run_coverage":  # the runs of code lines of one function in one file
+        return (kind, x["file"], x["name"]) if kind == "lines" and x.get("name") else None
+    if family == "quirk_comments":
+        return (kind, norm_text(x["text"]).lower())
+    if family in ("value_census", "reader_sites"):
+        return (kind, x.get("class", ""), x["tag"])
+    return None
+
+
+def subject(x: dict) -> str:
+    """What one member of a group names: its type or binding, else its file and line."""
+    if x.get("name") and x["kind"] != "lines":
+        return x["name"]
+    return f'{x["file"]}({x["line"]})' if x["line"] else x["file"]
+
+
+def group_findings(family: dict) -> dict:
+    """Findings that share a signature become the heaviest of them with `count` (members, 1 alone) and `subjects`
+    (each member's subject, heaviest first). A group stands where its heaviest member stood; within the sweep the
+    tiers of SWEEP_TIER lead, then the weight, then the larger group."""
+    findings = family["findings"]
+    if family["family"] == "sweep":
+        findings = [y for x in findings for y in split_lua(x)]
+        findings.sort(key=lambda x: (SWEEP_TIER.get(x["kind"], 2), -x["weight"], sweep.ORDER.get(x["kind"], len(sweep.ORDER)),
+                                     x["name"].upper()))
+    groups: dict = {}
+    out = []
+    for x in findings:
+        key = signature(family["family"], x)
+        g = groups.get(key) if key is not None else None
+        if g is None:
+            g = dict(x, count=0, subjects=[])
+            out.append(g)
+            if key is not None:
+                groups[key] = g
+        g["count"] += 1
+        for name in x.get("types") or [subject(x)]:  # a sweep script finding names its types
+            if name not in g["subjects"]:
+                g["subjects"].append(name)
+    for g in out:
+        if g["count"] > 1:
+            n = len(g["subjects"])
+            shown = ", ".join(g["subjects"][:SHOWN_SUBJECTS]) + (f" and {n - SHOWN_SUBJECTS} more" if n > SHOWN_SUBJECTS else "")
+            g["text"] = f'{g["text"]} [{g["count"]} findings with this cause, {n} subjects: {shown}]'
+    if family["family"] == "sweep":
+        out.sort(key=lambda x: (SWEEP_TIER.get(x["kind"], 2), -x["weight"], -x["count"]))
+    return dict(family, findings=out, subject_count=sum(x["count"] for x in out))
+
+
+def family_of(audit: dict, name: str) -> dict:
+    return next(f for f in audit["families"] if f["family"] == name)
 
 
 def build_audit(report: dict, name: str, ctx: Context | None = None) -> dict:
     ctx = ctx or Context()
-    families = [family(report, ctx) for family in FAMILIES]
+    families = [group_findings(family(report, ctx)) for family in FAMILIES]
     return {"schema": SCHEMA, "version": VERSION, "name": name, "game": report.get("game", ""), "args": report.get("args", []),
             "mods": [{"key": m.get("key", ""), "name": m.get("name", ""), "version": m.get("version", "")}
                      for m in report.get("mods", [])],
             "finding_count": sum(len(f["findings"]) for f in families),
+            "subject_count": sum(f["subject_count"] for f in families),
             "check_errors": (report.get("audit") or {}).get("check_errors", []),
             "families": families}
 
@@ -256,7 +357,9 @@ def markdown(audit: dict) -> str:
              "Leads where the port may differ from retail in meaning. They change no grade (docs/MODS.md \"Audit\").", "",
              "| Family | Findings | Summary |", "|---|---|---|"]
     for f in audit["families"]:
-        lines.append(f'| {f["title"]} | {len(f["findings"]) if f["measured"] else "not measured"} | {f["summary"]} |')
+        n = len(f["findings"])
+        shown = (f"{n} ({f['subject_count']} before grouping)" if f["subject_count"] != n else str(n)) if f["measured"] else "not measured"
+        lines.append(f'| {f["title"]} | {shown} | {f["summary"]} |')
     if audit["check_errors"]:
         lines += ["", "**Audit checks that failed:** " + "; ".join(audit["check_errors"])]
     for f in audit["families"]:
@@ -339,15 +442,16 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
                   {"file": "C.XML", "line": 2, "kind": "constraint", "phrase": "must not", "text": "must not be 0"}]}}
     no_tables = Context(reader_table=os.path.join(ROOT, "no such table.tsv"), consumers={})
     audit = build_audit(report, default_name(report), no_tables)
-    family = audit["families"][0]
+    family = family_of(audit, "quirk_comments")
     assert audit["schema"] == SCHEMA and audit["name"] == "M_od" and audit["finding_count"] == 3
     assert [(x["file"], x["line"]) for x in family["findings"]] == [("B.LUA", 9), ("A.XML", 4), ("C.XML", 2)], family
     assert "| Quirk comments | 3 |" in markdown(audit) and "**engine** `B.LUA(9)`: engine bug here" in markdown(audit)
     selftest_quirks(report, no_tables)
+    selftest_grouping()
     unmeasured = build_audit({"audit": {"ran": False}}, "base", no_tables)["families"]
     assert not any(f["measured"] for f in unmeasured) and "not measured" in markdown(build_audit({}, "base", no_tables))
-    assert "lists no tags" in audit["families"][2]["summary"] and not audit["families"][2]["measured"]
-    no_table = build_audit({"audit": {"ran": True, "tags_set": []}}, "base", no_tables)["families"][2]
+    assert "lists no tags" in family_of(audit, "reader_sites")["summary"] and not family_of(audit, "reader_sites")["measured"]
+    no_table = family_of(build_audit({"audit": {"ran": True, "tags_set": []}}, "base", no_tables), "reader_sites")
     assert "no reader table" in no_table["summary"] and not no_table["measured"], no_table
     selftest_readers()
     failed = build_audit({"audit": {"ran": True, "check_errors": ["quirk comments: exception: x"]}}, "base", no_tables)
@@ -367,7 +471,7 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
         {"file": "A.LUA", "line": 9, "kind": "extra_result", "binding": "E", "args": 0, "retail": "none", "use": "used", "text": "e"},
         {"file": "B.LUA", "line": 1, "kind": "rejected", "binding": "Z", "args": 3, "retail": "accepts", "use": "used", "text": "z"}]}}},
         "base", no_tables)
-    shapes = shaped["families"][3]
+    shapes = family_of(shaped, "call_shapes")
     assert shapes["measured"] and [x["binding"] for x in shapes["findings"]] == ["Z", "R", "N", "Y", "E", "X"], shapes
     assert "| Call shapes | 6 | 6 of 9 engine calls in 2 mod scripts" in markdown(shaped)
     if exe:
@@ -383,18 +487,19 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
                                                                        coverage=canned)), out)
         with open(os.path.join(out, "audit.json"), encoding="utf-8") as f:
             families = json.load(f)["families"]
-        found = families[0]["findings"]
+        by_name = {f["family"]: f for f in families}
+        found = by_name["quirk_comments"]["findings"]
         assert [x["kind"] for x in found] == ["workaround", "constraint"], found  # the fixture's two, heaviest first
-        census = families[1]["findings"]
+        census = by_name["value_census"]["findings"]
         assert [(x["tag"], x["kind"]) for x in census] == [("Walker_Acceleration_Magic_Number", "base_unused")], census
         # the fixture's test table: Tactical_Health read in 3 retail functions and 1 port file, Walker_Acceleration_Magic_Number
         # (stored) in none; Build_Cost_Credits not attributable.
-        readers = {x["tag"]: x["kind"] for x in families[2]["findings"]}
+        readers = {x["tag"]: x["kind"] for x in by_name["reader_sites"]["findings"]}
         assert readers == {"GameObjectType.Tactical_Health": "retail_reads_more",
-                           "GameObjectType.Walker_Acceleration_Magic_Number": "gap_retail_unread"}, families[2]
+                           "GameObjectType.Walker_Acceleration_Magic_Number": "gap_retail_unread"}, by_name["reader_sites"]
         # run coverage against the canned document (the fixture runs no skirmish): the planted never-called function and
         # never-fielded type, not the function and type the document reached
-        cov = families[4]
+        cov = by_name["run_coverage"]
         unreached = {(x["kind"], x.get("name")) for x in cov["findings"]}
         assert cov["measured"] and ("function", "Fixture_Lib_Never_Called") in unreached, cov
         assert ("unit_type", "Mod_Unfielded_Frigate") in unreached, cov
@@ -408,14 +513,48 @@ def selftest(exe: str | None, fixture: str | None, out: str | None) -> int:
         assert "| Retail reader sites | 2 |" in md and "## Retail reader sites" in md, md
         checks = run_mod_check(exe, game, ["MODPATH=" + os.path.join(game, "Mods", "FixtureChecks")], os.path.join(out, "checks"))
         assert checks is not None
-        found = build_audit(checks, default_name(checks), no_tables)["families"][3]["findings"]
+        found = family_of(build_audit(checks, default_name(checks), no_tables), "call_shapes")["findings"]
         assert [(x["kind"], x["binding"], x["line"]) for x in found] == [
             ("no_result", "GameObjectWrapper.Event_Object_In_Range", 19), ("rejected", "Add_Objective", 17),
             ("extra_result", "GameObjectWrapper.Stop", 20)], found
-        assert not families[5]["measured"] and "no sweep document" in families[5]["summary"], families[5]
+        assert not by_name["sweep"]["measured"] and "no sweep document" in by_name["sweep"]["summary"], by_name["sweep"]
         assert "functions run 1 / 2" in md and "unit types fielded 1 / 2" in md and "## Run coverage" in md, md
     print("run_audit selftest: OK")
     return 0
+
+
+def selftest_grouping() -> None:
+    """#1860: findings with one cause become one, and the families run the mod first."""
+    lua = "Data\\Scripts\\Lib.lua:153: bad argument ## to `lower' (string expected, got nil)"
+    doc = {"schema": sweep.SWEEP_SCHEMA, "kind": "space", "types": [
+        {"type": "A", "failed": ["lua"], "error": "", "lua_texts": [f"Script_One: load: {lua}"]},
+        {"type": "B", "failed": ["moved", "lua"], "error": "", "lua_texts": [f"Script_Two: load: {lua}"]},
+        {"type": "C", "failed": ["crash"], "error": "the process ended at 0x1234"},
+        {"type": "D", "failed": ["fired:D/HP_1"], "error": ""}]}
+    report = {"audit": {"ran": True, "quirk_comments": [
+        {"file": "A.LUA", "line": 4, "kind": "failure", "phrase": "crash", "text": "this  crashes the game"},
+        {"file": "B.LUA", "line": 8, "kind": "failure", "phrase": "crash", "text": "this crashes the game"}],
+        "call_shapes": {"ran": True, "scripts": 2, "engine_calls": 4, "findings": [
+            {"file": "A.LUA", "line": 3, "kind": "no_result", "binding": "S", "args": 0, "retail": "unknown", "use": "used", "text": "s"},
+            {"file": "B.LUA", "line": 5, "kind": "no_result", "binding": "S", "args": 0, "retail": "unknown", "use": "indexed", "text": "s"}]}}}
+    ctx = Context(reader_table=os.path.join(ROOT, "no such table.tsv"), consumers={}, sweeps=sweep.Sweeps([doc], "canned"))
+    audit = build_audit(report, "grouped", ctx)
+    assert [f["family"] for f in audit["families"]] == ["sweep", "run_coverage", "call_shapes", "value_census", "reader_sites",
+                                                        "quirk_comments"], [f["family"] for f in audit["families"]]
+    md = markdown(audit)
+    assert md.index("| Directed sweep |") < md.index("| Run coverage |") < md.index("| Call shapes |") < md.index("| Quirk comments |")
+    swept = family_of(audit, "sweep")
+    # the Lua error of two scripts is one finding naming both types, ahead of the crash; B's other invariant stays B's
+    assert [(x["kind"], x["count"], x["subjects"]) for x in swept["findings"]] == [
+        ("lua", 2, ["A", "B"]), ("crash", 1, ["C"]), ("fired", 1, ["D"]), ("moved", 1, ["B"])], swept["findings"]
+    first = swept["findings"][0]
+    assert (first["file"], first["line"]) == ("Data\\Scripts\\Lib.lua", 153) and "2 subjects: A, B]" in first["text"], first
+    assert first["weight"] == sweep.SCRIPT_WEIGHT["load"], first  # a load error weighs as the scripted sweep's does
+    assert swept["subject_count"] == 5 and "| Directed sweep | 4 (5 before grouping) |" in md, md
+    shapes, quirks = family_of(audit, "call_shapes"), family_of(audit, "quirk_comments")
+    assert [(x["binding"], x["count"], x["weight"]) for x in shapes["findings"]] == [("S", 2, 3)], shapes  # the indexed one leads
+    assert [(x["file"], x["count"], x["subjects"]) for x in quirks["findings"]] == [("A.LUA", 2, ["A.LUA(4)", "B.LUA(8)"])], quirks
+    assert audit["finding_count"] == 6 and audit["subject_count"] == 9, (audit["finding_count"], audit["subject_count"])
 
 
 def selftest_quirks(report: dict, ctx: Context) -> None:

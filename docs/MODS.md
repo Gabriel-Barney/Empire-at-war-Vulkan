@@ -693,8 +693,9 @@ reader, ranked; they are never errors or warnings and never part of a grade.
 
 `python -I tools/modaudit/run_audit.py --setup <corpus key>` (or the mod arguments, `MODPATH=` / `STEAMMOD=`) runs
 `alamo_mod_check` on the setup and writes `build/modaudit/<name>/audit.json` (`alamo.mod_audit`: `name`, `game`,
-`args`, `mods`, `finding_count`, `check_errors`, `families` [{`family`, `title`, `measured`, `summary`, `findings`
-[{`weight`, `file`, `line`, `kind`, `text`, ...}]}]) and `audit.md`, beside the load report it read. `<name>` is
+`args`, `mods`, `finding_count`, `subject_count`, `check_errors`, `families` [{`family`, `title`, `measured`,
+`summary`, `subject_count`, `findings` [{`weight`, `file`, `line`, `kind`, `text`, `count`, `subjects`, ...}]}]) and
+`audit.md`, beside the load report it read. `<name>` is
 `--name`, the setup's corpus name or the first mounted mod's. A family whose input is missing has `measured: false`,
 never an empty list that reads as "nothing found". `--report FILE` audits an existing load report.
 
@@ -706,6 +707,25 @@ never an empty list that reads as "nothing found". `--report FILE` audits an exi
 | `call_shapes` | The load report's `audit.call_shapes` (`mod_check_call_shapes.cpp`) | A call of an engine binding in the mod's own Lua whose argument count, `.` / `:` or use of the value the port treats differently from retail's argument contract |
 | `run_coverage` | The load report's `audit.run_inventory` (`mod_check_inventory.cpp`), the `alamo.run_coverage` documents of the corpus runs and the directed sweeps | The mod's own content no run reached: a script never loaded, a function or a run of code lines never executed, a binding the scripts call never called, a unit type never fielded, a projectile never spawned, an ability never used (switched on, a targeted one issued or applied, or its effect on), a hardpoint never fired, a story event never fired |
 | `sweep` | The `alamo.sweep` documents of a directed sweep (`--sweep FILE\|DIR`; `--setup`: `*.sweep.json` in the setup's newest corpus folder that has one) | A unit type that failed an invariant of the sweep; an object-script error the scripted-object sweep raised, once per distinct text with the scripts and types that raised it; a story sweep's Lua and reward errors, campaigns whose story did not start and the events it could not drive ("Directed sweep") |
+
+**Order and grouping** (#1860). `audit.json` and `audit.md` list the families in the order of the table above, read
+bottom up: the families that run the mod first, the directed sweep (`sweep`) then `run_coverage`, then the static ones,
+`call_shapes`, `value_census`, `reader_sites` and `quirk_comments`, by how often their findings have been the port's
+bug (on Thrawn's Revenge, 2026-12-17, the one port bug came from the sweep, and no static finding was one). Within a
+family findings are ranked by `weight`, 1 to 5, set per kind in the family's paragraph below. Within the sweep the
+tiers lead whatever the weight: Lua and load errors (`lua`, the object-script errors of a swept unit type, and
+`script`) first, then a type that crashed, threw, was not created or left the map, then the other invariants, each
+tier by weight, then the larger group. Findings of one family that share a root-cause signature become one finding:
+the heaviest stands where it ranked, with `count` (the findings it stands for; 1 alone) and `subjects` (what each
+names: its type or binding, else its file and line; a sweep `script` finding its types), and when `count` is above 1
+its text ends with the count and the first 8 subjects. The signatures: the same error text with addresses folded,
+without the script and stage that raised it (a sweep's Lua and load errors, the error message of any other failed
+invariant that has one); the same binding, kind and retail result (`call_shapes`); the runs of code lines one function
+of one file never ran (`run_coverage`; same-named functions of different scripts stay apart); the same comment text and
+kind (`quirk_comments`); the same (class, tag) (`value_census`, `reader_sites`, already one finding each). A swept
+type with Lua errors and other failed invariants gives one finding per Lua error (weighted by its stage, as a `script`
+finding is) and one for the rest. `subject_count` sums `count` (the findings before grouping); `audit.md` shows it beside a family's count when
+the two differ. On Thrawn's Revenge the 28 types whose scripts fail at `ModContentLoader.lua:153` (#1855) are one finding.
 
 **Quirk comments.** Comments are read from the raw bytes: XML comments, Lua block comments and runs of Lua line
 comments that each start their line, on consecutive lines (one comment). A comment is reported once, under the first phrase of the family's table
