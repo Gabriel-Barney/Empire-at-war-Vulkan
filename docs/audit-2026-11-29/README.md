@@ -87,9 +87,9 @@ Should we create the root glossary file with the 17 canonical pure-domain terms 
 **Recommendation:** Yes — create the root glossary with those pure-domain definitions (zero implementation details) so names are checked against it during upcoming architecture work.
 
 ### Q4 — Record undocumented ADRs & reconcile `dmath` in `docs/DECISIONS.md`
-Should we add concise `docs/DECISIONS.md` sections for the 4 undocumented architectural trade-offs (`shaderxlat` + runtime DXC, `VK_NO_PROTOTYPES` dynamic loading, `dmath` CRT math ban retained for cross-Windows/CPU MSVC determinism — removing the contradiction in `docs/DECISIONS.md` "Side goals deferred", and dual `ObjectHandle`/`ObjectId` deferred-flush `ObjectStore`)?
+Should we add concise `docs/DECISIONS.md` sections for the 4 undocumented architectural trade-offs (`shaderxlat` + runtime DXC, `VK_NO_PROTOTYPES` dynamic loading, `dmath` CRT math ban retained for cross-Windows/CPU MSVC determinism — removing the contradiction in `docs/DECISIONS.md` "Side goals deferral lifted", and dual `ObjectHandle`/`ObjectId` deferred-flush `ObjectStore`)?
 
-**Recommendation:** Yes — draft and add those 4 concise sections and update `docs/DECISIONS.md` "Side goals deferred" to remove the `dmath` contradiction.
+**Recommendation:** Yes — draft and add those 4 concise sections and update `docs/DECISIONS.md` "Side goals deferral lifted" to remove the `dmath` contradiction.
 
 ### Q5 — Remaining multiplayer code on disk
 For the leftover MP code (`load_screen.cpp` peer-progress flow, `game_session.cpp` `withdraw()`, `fleet_path.hpp`, and `galactic_perception.hpp` `multiplayer` flag), should we delete the UI/session/path remnants now while keeping the serialized `ai_save.cpp` byte as a constant `0` (mirroring the `.acmd`/N1 rule in `docs/DECISIONS.md` "Multiplayer code removed") so existing saves and goldens stay byte-identical?

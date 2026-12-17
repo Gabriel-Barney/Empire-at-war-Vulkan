@@ -64,7 +64,7 @@ Applied whole-project using the `eaw-code-review` discipline: **Standards** (doc
    - **Spec B & Code:** `README.md` "Internal packages" states "`fxc.exe`, `d3dcompiler_47.dll` and Command Center are never in it" (while citing that same DECISIONS.md section), and `tools/dev.py` (line 522) hard-forbids them via `NEVER_PACKAGED`. Meanwhile `engine/materials/tools/fx_compile.cpp` (line 84) cites removed legacy script `tools/testbuild/package_testbuild.py`.
 
 3. **CRT math ban marked "deferred" while actively enforced:**
-   - **Spec:** `docs/DECISIONS.md` "Side goals deferred" lists *"a C-runtime math ban in sim folders"* as deferred off the plan.
+   - **Spec:** `docs/DECISIONS.md` "Side goals deferral lifted" lists *"a C-runtime math ban in sim folders"* as deferred off the plan.
    - **Code:** `tools/lint/check_sim_math.cmake` (lines 15–64) and `engine/core/CMakeLists.txt` (lines 66–70) actively enforce the CRT transcendental ban across 12 sim modules as CTest `alamo_sim_math_lint`.
 
 4. **`docs/roadmap/flow.json` stale progress notes:**
