@@ -396,7 +396,7 @@ C++ tools; each starts with `schema` and `version`, and the versioning rule abov
 | `alamo.effect_audit` | 1 | `alamo_effect_audit --json` | tools |
 | `alamo.mod_audit` | 1 | `tools/modaudit/run_audit.py` ("Audit") | a reader; `audit.md` beside it is its summary |
 | `alamo.run_coverage` | 1 | `alamo_headless --skirmish-ai ... --audit-out FILE` or `--economy --galactic-ai ... --audit-out FILE` (`alamo/core/run_coverage.hpp`, its own writer; "Run coverage") | tools |
-| `alamo.sweep` | 1 | `alamo_headless --sweep space\|land\|synthetic --sweep-out FILE` (`headless/sweep_run.cpp`, its own writer; "Directed sweep") | the audit's `sweep` family |
+| `alamo.sweep` | 2 | `alamo_headless --sweep space\|land\|synthetic [--sweep-scripts] --sweep-out FILE` (`headless/sweep_run.cpp`, its own writer; "Directed sweep") | the audit's `sweep` family |
 
 ### The mod picker
 
@@ -700,7 +700,7 @@ never an empty list that reads as "nothing found". `--report FILE` audits an exi
 | `reader_sites` | The load report's `audit.tags_set`, `docs/re/field_reader_sites.tsv`, the port's consumer files | A tag the mod sets whose retail readers and the port's disagree |
 | `call_shapes` | The load report's `audit.call_shapes` (`mod_check_call_shapes.cpp`) | A call of an engine binding in the mod's own Lua whose argument count, `.` / `:` or use of the value the port treats differently from retail's argument contract |
 | `run_coverage` | The load report's `audit.run_inventory` (`mod_check_inventory.cpp`), the corpus runs' `alamo.run_coverage` documents | The mod's own content no run reached: a script never loaded, a function or a run of code lines never executed, a binding the scripts call never called, a unit type never fielded, a projectile never spawned, an ability never used (switched on, a targeted one issued or applied, or its effect on), a hardpoint never fired, a story event never fired |
-| `sweep` | The `alamo.sweep` documents of a directed sweep (`--sweep FILE\|DIR`; `--setup`: `*.sweep.json` in the setup's newest corpus folder that has one) | A unit type that failed an invariant of the sweep ("Directed sweep") |
+| `sweep` | The `alamo.sweep` documents of a directed sweep (`--sweep FILE\|DIR`; `--setup`: `*.sweep.json` in the setup's newest corpus folder that has one) | A unit type that failed an invariant of the sweep; an object-script error the scripted-object sweep raised, once per distinct text with the scripts and types that raised it ("Directed sweep") |
 
 **Quirk comments.** Comments are read from the raw bytes: XML comments, Lua block comments and runs of Lua line
 comments that each start their line, on consecutive lines (one comment). A comment is reported once, under the first phrase of the family's table
@@ -866,6 +866,32 @@ early end (a crash, or no progress for `--stall` seconds, 900 by default: the ru
 weapon that can never reach a target (ctest `alamo_headless_sweep`, which also crashes a sweep on purpose with
 `--sweep-exit-at NAME` and resumes it). The sweep findings are leads like the other families: a weapon an ability
 switches on, or one that only fires at a target class the mirror group is not, fails `fired` without a fault.
+
+**Scripted objects.** `--sweep-scripts` (`sweep.py --scripts`) sweeps the scripted object types instead of the unit
+groups (#1858, `alamo/sim/battle_script_sweep.hpp`). The load report runs each script's main chunk alone, with no
+session, so a script that depends on the order in which the game's own loader runs it looks fine there; this sweep runs
+every script through the session's object-script host, in a session set up as the game sets one up (the
+`Game_Scoring_Script_Name` script has run, so its GlobalValues are set). Each type with a `Lua_Script` is one step:
+land takes the galactic `GroundUnit` and `GroundStructure` types and a type with a `LandBehavior` and no
+`SpaceBehavior`; space the `SpaceUnit`, `Squadron` and `StarBase` types and a type with a `SpaceBehavior` and no
+`LandBehavior`; a type that is neither (a marker, a prop, an upgrade) is swept in both. The step spawns one object of
+the type for player 0 in the middle of the playable box through the battle's script spawn (a company type as a company),
+so its script attaches as a spawn's does (top level, `Base_Definitions`, the `main` thread), runs 30 frames (the first
+service resumes the script), then removes it and every live unit of both sides and runs one more frame (the release's
+`Flush_G` and `Base_Definitions`). Every object-script error raised meanwhile is the type's, under the name of the
+script that raised it (the scripts of what the object spawned included). The invariants are `created` (the spawn made
+no object), `lua` (an object-script error), `exception` and `crash`. The document's `scripts` lists the steps
+[{`type`, `script`, `created`, `attached` (the object holds its script), `errors` (each distinct error text as
+`<script>: <stage>: <text>`, object ids stripped, in text order), `error`, `failed`}]; a unit sweep's `scripts` and a
+scripted-object sweep's `types` are empty. The audit makes one finding per distinct error text, whichever script, stage
+or sweep raised it, with its file and line, the scripts and the types (`count`): a script that does not load or whose
+`Base_Definitions` fails weighs 4, a thread error or a `SCRIPT ERROR` message 3, an error of the release only 2; a type
+that crashed the process or threw is one finding of its own. `--sweep synthetic --sweep-scripts` sweeps five scripted
+markers: `SWP_Scoring_Reader`, whose top level reads a GlobalValue the synthetic scoring script sets (it fails to load
+while #1855 is open), two types sharing a script whose `Base_Definitions` fails, one whose `main` fails at its first
+resume, and a clean one (`alamo_headless_sweep`, `alamo_modaudit_sweep_tests`). A script that expects a player, a map
+object or a story its battle does not have fails here without a fault: on Thrawn's Revenge (2026-12-17) the main-menu
+battle controllers and the instant-action spawners do.
 
 ### Determinism with mods
 

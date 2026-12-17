@@ -359,11 +359,7 @@ private:
 
 }  // namespace
 
-namespace {
-
-// Removes every live unit of the two sides: the map's own before the first group, and after each group whatever it left
-// behind (spawned squadrons, deployed troopers, destruction survivors), so the next group meets an empty field.
-bool clear_sides(SimHost& host, CampaignBattles& battles, uint8_t player, uint8_t enemy) {
+bool sweep_clear_sides(SimHost& host, CampaignBattles& battles, uint8_t player, uint8_t enemy) {
     TacticalBattle* b = battles.battle();
     TacticalMode* mode = host.tactical();
     if (!b || !mode) return false;
@@ -378,13 +374,11 @@ bool clear_sides(SimHost& host, CampaignBattles& battles, uint8_t player, uint8_
     return true;
 }
 
-}  // namespace
-
 bool sweep_prepare_battle(SimHost& host, CampaignBattles& battles, uint8_t player, uint8_t enemy, uint32_t warmup_frames) {
     TacticalBattle* b = battles.battle();
     if (!b || !host.tactical()) return false;
     b->reward_enable_victory(true, 0);
-    clear_sides(host, battles, player, enemy);
+    sweep_clear_sides(host, battles, player, enemy);
     for (uint32_t f = 0; f < warmup_frames; ++f) host.tick_once();
     return true;
 }
@@ -400,7 +394,7 @@ SweepResult sweep_group(SimHost& host, CampaignBattles& battles, uint32_t type, 
         r.error = "unknown exception";
     }
     if (!r.error.empty()) r.failed.push_back("exception");
-    else clear_sides(host, battles, player, enemy);
+    else sweep_clear_sides(host, battles, player, enemy);
     return r;
 }
 
