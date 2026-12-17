@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <mutex>
 #include <unordered_map>
 
@@ -168,12 +169,12 @@ struct ParticleRenderer::Scratch {
     };
     struct PipeSlot {
         PipeKey key{};
-        VkPipeline pipes[5] = {};
-    };
-    struct PendingTex {
-        std::string name;
-        GpuTexture* target = nullptr;
-        std::shared_ptr<const assets::TextureAsset> asset;
+        VkPipeline pipes[kDrawBump + 1] = {};
+        bool attempted[kDrawBump + 1] = {};
+        bool warming_started = false;
+        jobs::JobCounter compiling;
+
+        VkPipeline get(ParticleRenderer& renderer, uint32_t mode);
     };
     struct DescRef {
         const EmitterDef* def = nullptr;
@@ -188,8 +189,7 @@ struct ParticleRenderer::Scratch {
     jobs::JobSystem* js = nullptr;
     std::mutex tex_mutex;
     jobs::JobCounter tex_inflight;
-    std::vector<PendingTex> tex_ready;
-    std::vector<PendingTex> tex_drain;
+    std::vector<GpuTexture*> tex_ready;
     std::unordered_map<const SystemDef*, SystemCache> sys_cache;
     std::unordered_map<const EmitterDef*, uint32_t> desc_index;
     std::vector<DescRef> desc_list;
@@ -204,7 +204,16 @@ struct ParticleRenderer::Scratch {
     uint32_t next_tex_id = 1;  // 0 reserved for default_tex_
     std::vector<VkDescriptorSet> flat_tex_sets;  // O(1) by GpuTexture::id when bump == &flat_bump_
     std::vector<std::pair<std::pair<const GpuTexture*, const GpuTexture*>, VkDescriptorSet>> bump_tex_sets;
-    std::vector<PipeSlot> pipe_slots;  // tiny list of (format/samples/reactive) -> VkPipeline[5]
+    std::deque<PipeSlot> pipe_slots;  // a warm-up job keeps its slot while other attachment formats are added
+
+    PipeSlot& slot(const SceneHookPass& pass, bool reactive) {
+        const PipeKey key{pass.color_format, pass.depth_format, pass.stencil_format, pass.samples, reactive};
+        for (PipeSlot& s : pipe_slots)
+            if (s.key == key) return s;
+        PipeSlot& s = pipe_slots.emplace_back();
+        s.key = key;
+        return s;
+    }
 };
 
 ParticleRenderer::ParticleRenderer() : scratch_(std::make_unique<Scratch>()) {}
@@ -328,18 +337,22 @@ bool ParticleRenderer::init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploa
 
 void ParticleRenderer::set_job_system(jobs::JobSystem* js) {
     if (!scratch_) return;
-    if (scratch_->js && !scratch_->tex_inflight.done()) scratch_->js->wait(scratch_->tex_inflight);
+    if (scratch_->js) {
+        if (!scratch_->tex_inflight.done()) scratch_->js->wait(scratch_->tex_inflight);
+        for (auto& slot : scratch_->pipe_slots)
+            if (!slot.compiling.done()) scratch_->js->wait(slot.compiling);
+    }
     scratch_->js = js;
 }
 
 void ParticleRenderer::shutdown() {
-    if (scratch_ && scratch_->js && !scratch_->tex_inflight.done()) scratch_->js->wait(scratch_->tex_inflight);
+    set_job_system(nullptr);
     if (!ctx_) return;
     const rhi::DeviceFns& fn = ctx_->vkd();
     const VkDevice dev = ctx_->device();
-    for (auto& [k, p] : gfx_)
-        if (p) fn.vkDestroyPipeline(dev, p, nullptr);
-    gfx_.clear();
+    for (const auto& slot : scratch_->pipe_slots)
+        for (VkPipeline p : slot.pipes)
+            if (p) fn.vkDestroyPipeline(dev, p, nullptr);
     for (VkPipeline* p : {&cs_update_, &cs_spawn_, &cs_sort_, &cs_clear_}) {
         if (*p) fn.vkDestroyPipeline(dev, *p, nullptr);
         *p = VK_NULL_HANDLE;
@@ -374,9 +387,7 @@ void ParticleRenderer::shutdown() {
     for (auto& l : lists_) l.clear();
     if (scratch_) {
         scratch_->tex_ready.clear();
-        scratch_->tex_drain.clear();
         scratch_->sys_cache.clear();
-        scratch_->js = nullptr;
         scratch_->desc_index.clear();
         scratch_->desc_list.clear();
         scratch_->draw_table.clear();
@@ -462,10 +473,10 @@ const ParticleRenderer::GpuTexture* ParticleRenderer::texture(const std::string&
             std::string tex_name = name;
             sc_ptr->js->spawn(
                 sc_ptr->tex_inflight,
-                [sc_ptr, target, src = std::move(src), tex_name = std::move(tex_name)]() mutable {
-                    std::shared_ptr<const assets::TextureAsset> asset = src(tex_name);
+                [this, sc_ptr, target, src = std::move(src), tex_name = std::move(tex_name)] {
+                    upload_texture(*target, tex_name, src(tex_name));
                     std::lock_guard<std::mutex> lk(sc_ptr->tex_mutex);
-                    sc_ptr->tex_ready.push_back({std::move(tex_name), target, std::move(asset)});
+                    sc_ptr->tex_ready.push_back(target);
                 },
                 jobs::Priority::Background);
         } else {
@@ -529,35 +540,32 @@ VkDescriptorSet ParticleRenderer::texture_set(rhi::Frame& frame, const GpuTextur
     return s;
 }
 
+bool ParticleRenderer::warm_pipelines(const SceneHookPass& pass, bool reactive) {
+    auto& slot = scratch_->slot(pass, reactive);
+    if (!slot.warming_started) {
+        slot.warming_started = true;
+        auto build = [this, &slot] {
+            // The reactive pass shares one blend/depth state. Push still carries the emitter's original mode.
+            const uint32_t last = slot.key.reactive ? kDrawOpaque : kDrawBump;
+            for (uint32_t mode = 0; mode <= last; ++mode) slot.get(*this, mode);
+        };
+        if (scratch_->js && !scratch_->js->serial()) scratch_->js->spawn(slot.compiling, build, jobs::Priority::Background);
+        else build();
+    }
+    return slot.compiling.done();
+}
+
 VkPipeline ParticleRenderer::pipeline(uint32_t mode, const SceneHookPass& p, bool reactive) {
-    Scratch& sc = *scratch_;
-    if (mode < 5u) {
-        const Scratch::PipeKey pk{p.color_format, p.depth_format, p.stencil_format, p.samples, reactive};
-        for (const Scratch::PipeSlot& slot : sc.pipe_slots)
-            if (slot.key == pk && slot.pipes[mode] != VK_NULL_HANDLE) return slot.pipes[mode];
-    }
-    const uint32_t key_mode = reactive ? mode | kReactiveKey : mode;
-    const auto key = std::make_tuple(key_mode, p.color_format, p.depth_format, p.stencil_format, p.samples);
-    auto it = gfx_.find(key);
-    if (it != gfx_.end()) {
-        if (mode < 5u && it->second != VK_NULL_HANDLE) {
-            const Scratch::PipeKey pk{p.color_format, p.depth_format, p.stencil_format, p.samples, reactive};
-            bool stored = false;
-            for (Scratch::PipeSlot& slot : sc.pipe_slots)
-                if (slot.key == pk) {
-                    slot.pipes[mode] = it->second;
-                    stored = true;
-                    break;
-                }
-            if (!stored) {
-                Scratch::PipeSlot slot{};
-                slot.key = pk;
-                slot.pipes[mode] = it->second;
-                sc.pipe_slots.push_back(slot);
-            }
-        }
-        return it->second;
-    }
+    auto& slot = scratch_->slot(p, reactive);
+    if (!slot.compiling.done()) return VK_NULL_HANDLE;
+    return slot.get(*this, reactive ? kDrawOpaque : mode);
+}
+
+VkPipeline ParticleRenderer::Scratch::PipeSlot::get(ParticleRenderer& renderer, uint32_t mode) {
+    if (mode > kDrawBump) return VK_NULL_HANDLE;
+    if (attempted[mode]) return pipes[mode];
+    attempted[mode] = true;
+    const bool reactive = key.reactive;
     const std::vector<uint32_t> vs = rhi::spirv_from_bytes(std::span<const uint8_t>(g_particles_vs, sizeof g_particles_vs));
     const std::vector<uint32_t> fs =
         reactive ? rhi::spirv_from_bytes(std::span<const uint8_t>(g_particles_ps_reactive, sizeof g_particles_ps_reactive))
@@ -568,7 +576,7 @@ VkPipeline ParticleRenderer::pipeline(uint32_t mode, const SceneHookPass& p, boo
     d.vs_entry = "VSMain";
     d.fs_entry = reactive ? "PSReactive" : "PSMain";
     d.raster.cull = VK_CULL_MODE_NONE;
-    d.depth.depth_test = p.depth_format != VK_FORMAT_UNDEFINED;
+    d.depth.depth_test = key.depth != VK_FORMAT_UNDEFINED;
     // Opaque (0) and the bump draw (PrimParticleBumpAlpha t1 / t2: ZWRITEENABLE 1) write depth; the reactive mask never does.
     d.depth.depth_write = !reactive && (mode == kDrawOpaque || mode == kDrawBump) && d.depth.depth_test;
     d.depth.depth_op = VK_COMPARE_OP_LESS_OR_EQUAL;
@@ -604,32 +612,15 @@ VkPipeline ParticleRenderer::pipeline(uint32_t mode, const SceneHookPass& p, boo
         d.blend.alpha_op = VK_BLEND_OP_MAX;
         d.blend.write_mask = VK_COLOR_COMPONENT_R_BIT;
     }
-    const VkFormat color = p.color_format;
-    d.color_formats = std::span<const VkFormat>(&color, 1);
-    d.depth_format = p.depth_format;
-    d.stencil_format = p.stencil_format;
-    d.samples = p.samples;
-    d.layout = layout_;
+    d.color_formats = std::span<const VkFormat>(&key.color, 1);
+    d.depth_format = key.depth;
+    d.stencil_format = key.stencil;
+    d.samples = key.samples;
+    d.layout = renderer.layout_;
     d.name = reactive ? "particles.reactive" : "particles.draw";
-    const VkPipeline pl = cache_.create_graphics(d);
+    const VkPipeline pl = renderer.cache_.create_graphics(d);
     if (!pl) log::errorf("particles", "draw pipeline (mode %u) failed", mode);
-    gfx_.emplace(key, pl);
-    if (mode < 5u && pl != VK_NULL_HANDLE) {
-        const Scratch::PipeKey pk{p.color_format, p.depth_format, p.stencil_format, p.samples, reactive};
-        bool stored = false;
-        for (Scratch::PipeSlot& slot : sc.pipe_slots)
-            if (slot.key == pk) {
-                slot.pipes[mode] = pl;
-                stored = true;
-                break;
-            }
-        if (!stored) {
-            Scratch::PipeSlot slot{};
-            slot.key = pk;
-            slot.pipes[mode] = pl;
-            sc.pipe_slots.push_back(slot);
-        }
-    }
+    pipes[mode] = pl;
     return pl;
 }
 
@@ -642,17 +633,11 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
     frame_ = &frame;
     stats_ = ParticleFrameStats{};
     if (!ctx_ || !world_) return;
-    // Drain textures decoded asynchronously by background jobs and kick off GPU uploads on the render thread.
+    // Workers own the image and ticket until publication. texture() checks ready() before sampling.
     {
         std::lock_guard<std::mutex> lk(sc.tex_mutex);
-        if (!sc.tex_ready.empty()) sc.tex_drain.swap(sc.tex_ready);
-    }
-    if (!sc.tex_drain.empty()) {
-        for (Scratch::PendingTex& pt : sc.tex_drain) {
-            upload_texture(*pt.target, pt.name, pt.asset);
-            pt.target->loading = false;
-        }
-        sc.tex_drain.clear();
+        for (GpuTexture* t : sc.tex_ready) t->loading = false;
+        sc.tex_ready.clear();
     }
     const rhi::DeviceFns& fn = ctx_->vkd();
     std::vector<UpdatePacket> packets = world_->take_packets();

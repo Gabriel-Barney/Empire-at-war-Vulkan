@@ -506,6 +506,18 @@ bool TaaPass::ensure_reactive(VkExtent2D ext) {
     return true;
 }
 
+SceneHookPass TaaPass::reactive_pass(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, const ViewMatrices& view) {
+    SceneHookPass hp;
+    hp.frame = &frame;
+    hp.cmd = cmd;
+    hp.view = &view;
+    hp.color_format = kReactiveFormat;
+    hp.depth_format = scene.depth().vk_format();
+    hp.width = scene.extent().width;
+    hp.height = scene.extent().height;
+    return hp;
+}
+
 // #1374 the reactive mask: R8 cleared to 0, then the hook's reactive draws, depth-tested against the finished scene depth
 // (read-only attachment, as the velocity pass). Every frame, so a mask from an earlier frame never leaks in.
 bool TaaPass::record_reactive(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, SceneHook* hook,
@@ -532,19 +544,7 @@ bool TaaPass::record_reactive(rhi::Frame& frame, VkCommandBuffer cmd, rhi::Rende
     ri.pColorAttachments = &ca;
     ri.pDepthAttachment = &da;
     fn.vkCmdBeginRendering(cmd, &ri);
-    if (hook && view) {
-        SceneHookPass hp;
-        hp.frame = &frame;
-        hp.cmd = cmd;
-        hp.view = view;
-        hp.bucket = PhaseBucket::Transparent;
-        hp.color_format = kReactiveFormat;
-        hp.depth_format = scene.depth().vk_format();
-        hp.samples = VK_SAMPLE_COUNT_1_BIT;
-        hp.width = scene.extent().width;
-        hp.height = scene.extent().height;
-        last_reactive_ = hook->draw_reactive(hp);
-    }
+    if (hook && view) last_reactive_ = hook->draw_reactive(reactive_pass(frame, cmd, scene, *view));
     fn.vkCmdEndRendering(cmd);
     reactive_.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
     return true;
