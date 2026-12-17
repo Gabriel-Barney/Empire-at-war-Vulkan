@@ -13,6 +13,7 @@
 
 #include "alamo/commands/command.hpp"
 #include "alamo/core/dmath.hpp"
+#include "alamo/core/frames.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/campaign_battles.hpp"
@@ -43,7 +44,7 @@ float dist2d(Vec3 a, Vec3 b) { return dmath::hypot(a.x - b.x, a.y - b.y); }
 
 constexpr float kNeverHit = 1.0e6f;  // seconds since the last hit, for a victim never hit (the spline's last point)
 
-// The tolerances of the measured values (docs/MODS.md "Directed sweep", "Measured values").
+// The tolerances of the measured values (docs/MODS.md "Directed sweep", its measured values table).
 constexpr double kSpeedOver = 0.05;   // faster than the fastest member's data by more than this fraction (no lower
                                       // bound: a slow-accelerating capital ship does not reach its speed on the move)
 constexpr double kDamageOver = 0.02;  // a hit above its shot's damage x multipliers
@@ -357,9 +358,9 @@ private:
         const tc::CombatSystem& c = battle()->combat();
         const auto& pts = c.config().diminishing_firepower;
         const float fps = static_cast<float>(c.config().fps);
-        const uint32_t frames = pts.empty() ? 0u : static_cast<uint32_t>(std::max(pts.back().first, 0.0f) * fps) + 1;
+        const int32_t frames = pts.empty() ? 0 : frames_trunc(std::max(pts.back().first, 0.0f) * fps) + 1;
         dim_peak_ = c.diminishing_at(kNeverHit);
-        for (uint32_t f = 0; f <= frames; ++f) dim_peak_ = std::max(dim_peak_, c.diminishing_at(static_cast<float>(f) / fps));
+        for (int32_t f = 0; f <= frames; ++f) dim_peak_ = std::max(dim_peak_, c.diminishing_at(static_cast<float>(f) / fps));
         return dim_peak_;
     }
 

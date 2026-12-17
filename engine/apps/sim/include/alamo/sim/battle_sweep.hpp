@@ -27,7 +27,7 @@ struct SweepLimits {
 };
 
 // A measured value and what the data predicts for it through the port's formula code (docs/MODS.md "Directed sweep",
-// "Measured values"). measured < 0: not measured. expected is the most the data allows; least, where the data allows a
+// its measured values table). measured < 0: not measured. expected is the most the data allows; least, where the data allows a
 // range, the least the measurement should reach (< 0: none).
 struct SweepMeasure {
     double measured = -1.0, expected = -1.0, least = -1.0;
