@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <mutex>
 #include <unordered_map>
 
+#include "alamo/core/host_fs.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/jobs/job_system.hpp"
 #include "alamo/render/convert.hpp"
@@ -248,8 +250,14 @@ bool ParticleRenderer::create_layouts() {
     return layout_ != VK_NULL_HANDLE;
 }
 
+std::filesystem::path particle_pipeline_cache_path(const std::filesystem::path& dir, const rhi::DeviceCaps& caps) {
+    char name[64];
+    std::snprintf(name, sizeof name, "alamo_particles_%04x_%04x.vkcache", caps.vendor_id, caps.device_id);
+    return alamo::long_path(dir / name);  // \\?\ on Windows, as render::builtin_pipeline_cache_path()
+}
+
 bool ParticleRenderer::init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploader& up, ParticleWorld& world,
-                            ParticleTextureSource textures) {
+                            ParticleTextureSource textures, const std::filesystem::path& pipeline_cache_dir) {
     shutdown();
     ctx_ = &ctx;
     alloc_ = &alloc;
@@ -258,7 +266,9 @@ bool ParticleRenderer::init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploa
     source_ = std::move(textures);
     capacity_ = world.gpu_capacity();
     samplers_.init(ctx);
-    if (!cache_.init(ctx) || !create_layouts()) {
+    const std::filesystem::path cache_file =
+        pipeline_cache_dir.empty() ? std::filesystem::path() : particle_pipeline_cache_path(pipeline_cache_dir, ctx.caps());
+    if (!cache_.init(ctx, cache_file) || !create_layouts()) {
         log::errorf("particles", "pipeline layout creation failed");
         shutdown();
         return false;
@@ -381,7 +391,7 @@ void ParticleRenderer::shutdown() {
     for (rhi::Buffer* b : {&particles_, &order_, &death_, &heights_})
         if (*b) alloc_->destroy(*b);
     ground_[3] = 0.0f;
-    cache_.shutdown(false);
+    cache_.shutdown(true);  // saves it when init was given a pipeline_cache_dir (draw pipeline jobs waited above)
     samplers_.shutdown();
     if (world_) world_->set_record_packets(false);
     for (auto& l : lists_) l.clear();

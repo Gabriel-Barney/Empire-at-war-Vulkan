@@ -312,7 +312,7 @@ int run_showcase(const Opt& opt) {
     ParticleRenderer pr;
     ParticleTextureSource tex;
     if (cache) tex = [&](std::string_view n) { return cache->texture(n, assets::TextureRole::Color); };
-    if (!pr.init(g.ctx, g.alloc, g.up, world, tex)) {
+    if (!pr.init(g.ctx, g.alloc, g.up, world, tex, g.renderer.pipeline_cache_dir())) {
         g.shutdown(pr);
         return 1;
     }
@@ -419,7 +419,8 @@ int run_map(const Opt& opt) {
     ParticleRenderer pr;
     ParticleLibrary lib(files.get());
     if (!scene.load(*files, opt.map, &resolver, jobs::make_parallel_for(js), &err) || !scene.start(g.renderer, *streamer, cache, {}, &err) ||
-        !pr.init(g.ctx, g.alloc, g.up, world, [&](std::string_view n) { return cache.texture(n, assets::TextureRole::Color); })) {
+        !pr.init(g.ctx, g.alloc, g.up, world, [&](std::string_view n) { return cache.texture(n, assets::TextureRole::Color); },
+                 g.renderer.pipeline_cache_dir())) {
         std::fprintf(stderr, "--map %s: %s\n", opt.map.c_str(), err.c_str());
         g.ring.wait_idle();
         scene.stop(g.renderer);
@@ -537,7 +538,7 @@ int run_sim_check(const Opt& opt) {
     ParticleWorld world(1u << 20);
     world.set_detail(opt.detail);
     ParticleRenderer pr;
-    if (!pr.init(g.ctx, g.alloc, g.up, world, nullptr)) {
+    if (!pr.init(g.ctx, g.alloc, g.up, world, nullptr, g.renderer.pipeline_cache_dir())) {
         g.renderer.destroy_model(model);
         g.shutdown(pr);
         return 1;

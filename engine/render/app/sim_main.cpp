@@ -358,7 +358,7 @@ public:
             plib_ = std::make_unique<render::particles::ParticleLibrary>(world_.files.get());
             tex = [this](std::string_view n) { return cache_->texture(n, assets::TextureRole::Color); };
         }
-        if (!prender_.init(ctx_, alloc, up, *pworld_, std::move(tex))) {
+        if (!prender_.init(ctx_, alloc, up, *pworld_, std::move(tex), renderer.pipeline_cache_dir())) {
             std::fprintf(stderr, "particle renderer init failed\n");
             return false;
         }

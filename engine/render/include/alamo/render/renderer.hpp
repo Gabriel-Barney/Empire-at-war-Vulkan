@@ -671,6 +671,9 @@ public:
     // #1887 The VkPipelineCache of the built-in passes (unlit, gamma, frame fade, TAA, SMAA, SSAO), apart from the
     // material one: saved as builtin_pipeline_cache_path() in RendererDesc::pipeline_cache_dir.
     const rhi::PipelineCache& builtin_pipelines() const;
+    // RendererDesc::pipeline_cache_dir as given to init (empty: no persistence), for the hosts' other pipeline caches
+    // (#1894 the particle renderer's).
+    const std::filesystem::path& pipeline_cache_dir() const;
     bool dxc_available() const;
     const std::string& dxc_status() const;
     void wait_translations();  // blocks until every queued translation job finished

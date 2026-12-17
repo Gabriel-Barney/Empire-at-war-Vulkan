@@ -17,6 +17,7 @@
 // GPU particle buffers persist across frames; per-frame data goes through the frame ring (alloc_storage / uniform).
 #pragma once
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <span>
@@ -42,6 +43,11 @@ namespace alamo::render::particles {
 // Colour texture by (directory-less, upper-case) name; null = missing (the built-in soft dot is used).
 using ParticleTextureSource = std::function<std::shared_ptr<const assets::TextureAsset>(std::string_view name)>;
 
+// #1894 <dir>\alamo_particles_<vendor>_<device>.vkcache: the VkPipelineCache of the particle renderer (compute and draw
+// pipelines), beside the renderer's (render::default_pipeline_cache_dir()); its own file so pipeline_stats() counts particle
+// pipelines only.
+std::filesystem::path particle_pipeline_cache_path(const std::filesystem::path& dir, const rhi::DeviceCaps& caps);
+
 struct ParticleFrameStats {
     uint32_t packets = 0, updates = 0, spawns = 0, update_groups = 0;
     uint32_t systems = 0, systems_drawn = 0, systems_culled = 0, systems_hidden = 0;
@@ -60,8 +66,11 @@ public:
     ParticleRenderer(const ParticleRenderer&) = delete;
     ParticleRenderer& operator=(const ParticleRenderer&) = delete;
 
-    // `world` must outlive the renderer; its packets are recorded from now on (set_record_packets).
-    bool init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploader& up, ParticleWorld& world, ParticleTextureSource textures);
+    // `world` must outlive the renderer; its packets are recorded from now on (set_record_packets). #1894 `pipeline_cache_dir`
+    // (hosts pass Renderer::pipeline_cache_dir()): the pipeline cache is loaded from particle_pipeline_cache_path() there and
+    // saved at shutdown(); empty: in memory only.
+    bool init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploader& up, ParticleWorld& world, ParticleTextureSource textures,
+              const std::filesystem::path& pipeline_cache_dir = {});
     // Optional job system for warming pipelines, decoding textures and submitting uploads.
     void set_job_system(jobs::JobSystem* js);
     void shutdown();  // the GPU must be idle
@@ -113,6 +122,7 @@ public:
     uint32_t draw_reactive(const SceneHookPass& pass) override;
 
     rhi::PipelineCacheStats pipeline_stats() const { return cache_.stats(); }
+    bool pipeline_cache_loaded() const { return cache_.loaded_from_disk(); }  // #1894 init found a usable saved cache
     const ParticleFrameStats& last_stats() const { return stats_; }
 
 private:
