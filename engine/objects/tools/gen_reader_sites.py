@@ -16,15 +16,24 @@ TEST / COMISS ...), a write (the target of a MOV / CVT / STOS family store), a r
 other instruction), or an address (LEA). Functions that touch BULK or more distinct descriptor offsets are the parser,
 constructor, copy and destructor of a class and are left out, and so is a function touching BULK_SHARE or more of the
 attributable offsets of a class too small to reach BULK. An indirect CALL / JMP through a displacement is a vtable slot
-and never counts. A reading function's confidence:
+and never counts. Two more kinds of function are left out and listed at the table's end (`# excluded <rva> <reason>`,
+those that would otherwise read an attributable row), so the exclusions can be reviewed:
+
+  wide  it touches WIDE_OFFSETS or more attributable offsets that belong to WIDE_OWNERS or more owners: one function
+        acting on one class touches that class's fields, so offsets of several classes at that breadth are
+        displacements of some larger unrelated structure that happen to match (UI, dump and tooltip functions)
+  ui    the port's sources cite its RVA as UI code: in more UI source files (engine/ui, engine/apps/game/app, and the
+        game's HUD, panel, presentation, tooltip and menu files) than other engine source files (tests not counted)
+
+A reading function's confidence:
 
   H  it also touches another offset >= 0x400 that only the same owner has, and no other owner has more such offsets
      in the function (the base register is most likely that class; registers are not tracked)
   M  no such evidence, but the offset is >= 0x1000
   L  neither: an unrelated structure with the same displacement is as likely (listed, never counted as a reader)
 
-`readers` counts the H and M functions. `absence` says whether "no reader" means something for the row: "ok" when the
-field is a scalar (bool, int, float: read in place, not through a helper given its address) and its owner shows a
+`readers` counts the H functions only: the functions that act on the field. `absence` says whether "no reader" means
+something for the row: "ok" when the field is a scalar (bool, int, float: read in place, not through a helper given its address) and its owner shows a
 reader for at least half its attributable rows (a global such as GameConstants is read through absolute addresses, a
 sub-object through its own pointer: the scan sees neither), else "unknown". The table is generated on a machine that has the export and committed: the
 audit reads only the table. A difference from a docs/re answer (a retail-unused tag with H readers, ...) is a lead for
@@ -58,12 +67,17 @@ MIN_OFFSET = 0x100   # limit: guard smaller displacements are not attributable
 CO_OFFSET = 0x400    # limit: guard an offset this large and unique to one owner is evidence of that class
 M_OFFSET = 0x1000    # limit: guard an attributable offset this large is a medium-confidence reader on its own
 LISTED = 12          # limit: guard reader RVAs listed per row (the counts are complete)
+WIDE_OFFSETS = 6     # limit: guard attributable offsets, of WIDE_OWNERS or more owners, that make a function wide
+WIDE_OWNERS = 2      # limit: guard owners among a function's attributable offsets for the wide rule
 OBSERVED = 0.5       # limit: guard share of an owner's attributable rows with a reader that makes its absences count
 SCALARS = ("bool", "int", "float")
 
 ROW = re.compile(r'\{"([^"]*)", (0x[0-9a-fA-F]+), (0x[0-9a-fA-F]+), "([^"]*)", (\d+), "([^"]*)"')
 OPERAND = re.compile(r"\[[A-Z0-9]+ \+ 0x([0-9a-f]+)\]")
 STORES = ("MOV", "CVT", "STOS")
+UI_DIRS = ("engine/ui/", "engine/apps/game/app/")
+UI_NAME = re.compile(r"hud|panel|present|overlay|tooltip|encyclopedia|radar|info_state|game_info|summary|picker|menu")
+CITED = re.compile(r"\b0x([0-9a-f]{5,6})\b")
 COMPARES = {"CMP", "TEST", "COMISS", "COMISD", "UCOMISS", "UCOMISD", "BT", "PUSH"}
 
 
@@ -129,11 +143,53 @@ def owner_evidence(offsets: set[int], offset: int, owner: str, unique: dict[int,
     return per_owner[owner] > 0 and per_owner[owner] == max(per_owner.values())
 
 
-def build_table(rows, hits, touched) -> list[dict]:
+def unique_owners(rows) -> dict[int, str]:
+    """Offset -> owner, for the offsets only one owner has."""
     owners = collections.defaultdict(set)
     for _, _, offset, owner, _ in rows:
         owners[offset].add(owner)
-    unique = {o: next(iter(w)) for o, w in owners.items() if len(w) == 1}
+    return {o: next(iter(w)) for o, w in owners.items() if len(w) == 1}
+
+
+def ui_functions(root: str = ROOT) -> dict[str, str]:
+    """Function address (as the disassembly's headers write it) -> a UI source file citing it: the RVAs cited in more UI
+    source files than other engine source files."""
+    ui, other, first = collections.Counter(), collections.Counter(), {}
+    for folder, dirs, files in os.walk(os.path.join(root, "engine")):
+        dirs[:] = [d for d in dirs if d != "tests"]
+        for name in files:
+            if not name.endswith((".cpp", ".hpp", ".h", ".inc")):
+                continue
+            path = os.path.join(folder, name)
+            rel = os.path.relpath(path, root).replace("\\", "/")
+            is_ui = rel.startswith(UI_DIRS) or (rel.startswith("engine/apps/game/") and UI_NAME.search(name) is not None)
+            with open(path, encoding="utf-8", errors="replace") as f:
+                cited = {int(m[1], 16) for m in CITED.finditer(f.read())}
+            for r in cited:
+                (ui if is_ui else other)[r] += 1
+                if is_ui:
+                    first.setdefault(r, rel)
+    return {f"{IMAGE_BASE + r:x}": first[r] for r in ui if ui[r] > other[r]}
+
+
+def excluded_functions(rows, touched, ui: dict[str, str]) -> dict[str, str]:
+    """Function -> why it is left out (wide, or ui), for the functions the bulk rule keeps."""
+    unique = unique_owners(rows)
+    out = {}
+    for f, offs in touched.items():
+        if len(offs) >= BULK:
+            continue
+        per_owner = collections.Counter(unique[o] for o in offs if o >= MIN_OFFSET and o in unique)
+        if len(per_owner) >= WIDE_OWNERS and sum(per_owner.values()) >= WIDE_OFFSETS:
+            out[f] = "wide: " + ", ".join(f"{owner} {n}" for owner, n in sorted(per_owner.items()))
+        elif f in ui:
+            out[f] = "ui: " + ui[f]
+    return out
+
+
+def build_table(rows, hits, touched, excluded: dict[str, str] | None = None) -> list[dict]:
+    excluded = excluded or {}
+    unique = unique_owners(rows)
     owned = collections.Counter(unique.values())
     bulk = {f for f, offs in touched.items() if len(offs) >= BULK}
     # a class too small to reach BULK: a function touching most of its own offsets is its parser / constructor / copy
@@ -151,7 +207,7 @@ def build_table(rows, hits, touched) -> list[dict]:
         else:
             kinds = collections.defaultdict(set)
             for (function, kind), _ in hits.get(offset, {}).items():
-                if function not in bulk and (function, owner) not in small_bulk:
+                if function not in bulk and (function, owner) not in small_bulk and function not in excluded:
                     kinds[kind].add(function)
             graded = []
             for function in sorted(kinds["read"] | kinds["rmw"]):
@@ -160,7 +216,7 @@ def build_table(rows, hits, touched) -> list[dict]:
                 row[grade.lower()] += 1
                 if grade != "L":
                     graded.append((grade, function))
-            row["readers"] = row["h"] + row["m"]
+            row["readers"] = row["h"]
             row["writes"] = len(kinds["write"] | kinds["rmw"])
             row["addr"] = len(kinds["addr"])
             row["rvas"] = [f"{rva(f)}{g}" for g, f in sorted(graded)[:LISTED]]
@@ -179,21 +235,23 @@ def build_table(rows, hits, touched) -> list[dict]:
 HEADER = ("owner", "tag", "offset", "attribution", "readers", "h", "m", "l", "writes", "addr", "absence", "reader_rvas")
 
 
-def render(table: list[dict], source: str) -> str:
+def render(table: list[dict], source: str, excluded: dict[str, str] | None = None) -> str:
     counts = collections.Counter(r["attribution"] for r in table)
     read = sum(1 for r in table if r["attribution"] == "attributable" and r["readers"])
     lines = [
         "# GENERATED by engine/objects/tools/gen_reader_sites.py (its docstring defines every column); do not edit.",
         f"# Source: the Ghidra export {source} (disassembly.asm). RVAs are relative to 0x{IMAGE_BASE:x};",
         "# a reader RVA ends in its confidence (H: the function also touches another offset only this owner has; M: a",
-        "# large offset alone). readers = H + M functions; l = low-confidence functions, not counted; writes and addr",
-        "# count functions; parser / constructor / copy functions are left out.",
+        "# large offset alone). readers = H functions; m and l are listed, not counted; writes and addr count functions;",
+        "# parser / constructor / copy functions are left out, and so are the wide and UI functions listed at the end.",
         f"# {len(table)} rows: {counts['attributable']} attributable ({read} with a reader), {counts['shared']} shared"
         f" offsets, {counts['small']} below 0x{MIN_OFFSET:x}: the last two are not attributable from the disassembly.",
         "\t".join(HEADER)]
     for r in table:
         lines.append("\t".join([r["owner"], r["tag"], f"0x{r['offset']:x}", r["attribution"], str(r["readers"]), str(r["h"]),
                                 str(r["m"]), str(r["l"]), str(r["writes"]), str(r["addr"]), r["absence"], ",".join(r["rvas"])]))
+    for f, why in sorted((excluded or {}).items(), key=lambda kv: int(kv[0], 16)):
+        lines.append(f"# excluded\t{rva(f)}\t{why}")
     return "\n".join(lines) + "\n"
 
 
@@ -246,14 +304,22 @@ def check(path: str = OUT) -> int:
     return 1
 
 
+def listed_exclusions(rows, hits, excluded: dict[str, str]) -> dict[str, str]:
+    """The excluded functions that read or update an attributable row: the ones whose exclusion changes a count."""
+    unique = unique_owners(rows)
+    readers = {f for o, c in hits.items() if o >= MIN_OFFSET and o in unique for f, kind in c if kind in ("read", "rmw")}
+    return {f: why for f, why in excluded.items() if f in readers}
+
+
 def generate(export: str, out: str) -> int:
     asm = os.path.join(export, "disassembly.asm")
     rows = schema_rows()
     with open(asm, encoding="latin-1") as f:
         hits, touched = scan(f, {o for _, _, o, _, _ in rows})
-    table = build_table(rows, hits, touched)
+    excluded = excluded_functions(rows, touched, ui_functions())
+    table = build_table(rows, hits, touched, excluded)
     with open(out, "w", encoding="utf-8", newline="\n") as f:
-        f.write(render(table, os.path.basename(os.path.normpath(export))))
+        f.write(render(table, os.path.basename(os.path.normpath(export)), listed_exclusions(rows, hits, excluded)))
     attributable = [r for r in table if r["attribution"] == "attributable"]
     print(f"gen_reader_sites: {len(table)} rows, {len(attributable)} attributable, "
           f"{sum(1 for r in attributable if r['readers'])} with a reader -> {out}")
@@ -286,6 +352,16 @@ SELFTEST_ASM = """
 ; ==== FUN_140007000 @ 140007000
 140007000  00  MOV EAX,dword ptr [RCX + 0x5000]
 140007004  00  MOV EAX,dword ptr [RCX + 0x5004]
+; ==== FUN_140008000 @ 140008000
+140008000  00  MOV EAX,dword ptr [RCX + 0x86c]
+140008004  00  MOV EAX,dword ptr [RCX + 0x1d50]
+140008008  00  MOV EAX,dword ptr [RCX + 0x2124]
+14000800c  00  MOV EAX,dword ptr [RCX + 0x1f00]
+140008010  00  MOV EAX,dword ptr [RCX + 0x4100]
+140008014  00  MOV EAX,dword ptr [RCX + 0x4104]
+; ==== FUN_140009000 @ 140009000
+140009000  00  MOV EAX,dword ptr [RDX + 0x86c]
+140009004  00  MOV EAX,dword ptr [RDX + 0x1d50]
 ; ==== FUN_140003000 @ 140003000
 140003000  00  MOV EAX,dword ptr [RSI + 0x200]
 140003004  00  MOV EAX,dword ptr [RSI + 0x18]
@@ -303,7 +379,12 @@ def selftest() -> int:
             ("Name", 0x17, 0x1f00, "GameObjectType", "name/string")] + [
             (f"Hp{i}", 0x6, 0x5000 + 4 * i, "HardPoint", "int") for i in range(6)]
     hits, touched = scan(SELFTEST_ASM.splitlines(), {o for _, _, o, _, _ in rows})
-    t = {r["tag"]: r for r in build_table(rows, hits, touched)}
+    # FUN_8000 touches 6 attributable offsets of 2 owners (wide); FUN_9000 is cited as UI code; both would read Cost
+    excluded = excluded_functions(rows, touched, {"140009000": "engine/ui/src/x.cpp"})
+    assert excluded == {"140008000": "wide: GameConstants 2, GameObjectType 4", "140009000": "ui: engine/ui/src/x.cpp"}, excluded
+    t = {r["tag"]: r for r in build_table(rows, hits, touched, excluded)}
+    assert t["Cost"]["h"] == 1 and t["Cost"]["rvas"] == ["0x1000H"], t["Cost"]
+    assert "# excluded\t0x8000\twide: GameConstants 2, GameObjectType 4" in render([], "s", listed_exclusions(rows, hits, excluded))
     # the line before the first header is no function's; FUN_5000's CALL is a vtable slot, its SETNZ a write;
     # FUN_6000 touches 5 of HardPoint's 6 offsets (its bulk function), FUN_7000 2 of them (a reader).
     assert t["Cost"]["readers"] == 1 and t["Pop"]["writes"] == 2, (t["Cost"], t["Pop"])
@@ -314,6 +395,7 @@ def selftest() -> int:
     # FUN_4000 reads 0x2124 among two GameConstants-only offsets: GameConstants dominates, so 0x2124 there is M (>= 0x1000),
     # while K1 / K2 are H (each has the other as evidence).
     assert t["Pop"]["m"] == 1 and t["K1"]["h"] == 1 and t["K2"]["h"] == 1, (t["Pop"], t["K1"])
+    assert t["Pop"]["readers"] == 1, t["Pop"]  # readers counts H only: FUN_4000's M read is listed, not counted
     # 0x200 alone in FUN_3000 (0x18 is below CO_OFFSET): L, not counted; FUN_2000's ADD is a read-modify-write that has
     # FUN_2000's 0x2124 as evidence.
     assert t["Low"]["l"] == 1 and t["Low"]["h"] == 1 and t["Low"]["readers"] == 1 and t["Low"]["writes"] == 1, t["Low"]
@@ -332,7 +414,10 @@ def selftest() -> int:
         generate(d, out)
         with open(out, encoding="utf-8") as f:
             real = parse_table(f.read())
-        assert real[("GameObjectType", "walker_acceleration_magic_number")]["readers"] == 1, "0x1d50 is Walker_Acceleration_Magic_Number"
+        # 0x1d50 is Walker_Acceleration_Magic_Number. Against the real rows FUN_8000 is not wide (0x4100 / 0x4104 are no
+        # GameConstants offsets there) and no source cites 0x9000 as UI code: all three functions read it.
+        walker = real[("GameObjectType", "walker_acceleration_magic_number")]
+        assert walker["reader_rvas"] == ["0x1000H", "0x8000H", "0x9000H"], walker
     print("gen_reader_sites selftest: OK")
     return 0
 

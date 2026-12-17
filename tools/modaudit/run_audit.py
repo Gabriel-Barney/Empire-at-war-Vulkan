@@ -174,7 +174,7 @@ def census_family(report: dict, ctx: Context | None = None) -> dict:
             "findings": findings}
 
 
-READS_MORE = 3   # retail reader functions from which a gap to the port's consumer files is worth a look
+READS_MORE = 3   # retail reader functions (H: gen_reader_sites.py) from which a gap to the port's consumer files is worth a look
 GAPS = ("unread", "stored")
 
 
@@ -204,13 +204,13 @@ def reader_family(report: dict, ctx: Context) -> dict:
                                      f"confidence ({sites}): check the docs/re answer"})
         elif t["state"] in CONSUMED and readers >= READS_MORE and readers >= 2 * max(files, 1):
             findings.append({**base, "weight": 3 + min(readers / max(files, 1), 20) / 4, "kind": "retail_reads_more",
-                             "text": f"{name}: retail reads it in {readers} functions ({sites}), the port in {files} files; "
+                             "text": f"{name}: retail reads it in {readers} functions with high confidence ({sites}), the port in {files} files; "
                                      f"set {t['uses']} times (base and mod files)"})
-        elif t["state"] in CONSUMED and readers == 0 and row["l"] == 0 and row["addr"] == 0 and row["absence"] == "ok":
+        elif t["state"] in CONSUMED and readers == 0 and row["m"] == 0 and row["l"] == 0 and row["addr"] == 0 and row["absence"] == "ok":
             findings.append({**base, "weight": 2, "kind": "port_reads_unread",
                              "text": f"{name}: the port reads it ({files} files) but no retail function reads it or takes its "
                                      f"address outside the parser, constructor and copy: an effect retail may not have"})
-        elif t["state"] in GAPS and readers == 0 and row["l"] == 0 and row["addr"] == 0 and row["absence"] == "ok":
+        elif t["state"] in GAPS and readers == 0 and row["m"] == 0 and row["l"] == 0 and row["addr"] == 0 and row["absence"] == "ok":
             findings.append({**base, "weight": 1, "kind": "gap_retail_unread",
                              "text": f"{name} ({t['state']}, an honour gap) has no retail reader either: a candidate for "
                                      f"retail-unused once docs/re confirms"})
@@ -474,7 +474,8 @@ def selftest_coverage() -> None:
 def selftest_readers() -> None:
     """The reader-site rules on a canned report, table and consumer map."""
     tags = [("Three", "consumed", 3, 1), ("Close", "consumed", 3, 2), ("Unused", "retail_unused", 2, 0),
-            ("Nobody", "consumed", 0, 2), ("Gap", "stored", 0, 0), ("GapRead", "stored", 5, 0), ("Shared", "consumed", 9, 0)]
+            ("Nobody", "consumed", 0, 2), ("Gap", "stored", 0, 0), ("GapRead", "stored", 5, 0), ("Shared", "consumed", 9, 0),
+            ("MidOnly", "consumed", 0, 2)]
     report = {"audit": {"ran": True, "tags_set": [
         {"class": "C", "tag": t, "state": s, "uses": 1, "entries": 1, "first_file": "X.XML"} for t, s, _, _ in tags]}}
     with tempfile.TemporaryDirectory() as d:
@@ -483,14 +484,16 @@ def selftest_readers() -> None:
             f.write("owner\ttag\toffset\tattribution\treaders\th\tm\tl\twrites\taddr\tabsence\treader_rvas\n")
             for t, _, readers, _ in tags:
                 attribution = "shared" if t == "Shared" else "attributable"
-                f.write(f"C\t{t}\t0x1000\t{attribution}\t{readers}\t{readers}\t0\t0\t0\t0\tok\t{'0x10H' if readers else ''}\n")
+                m = 2 if t == "MidOnly" else 0  # medium-confidence readers: listed, not counted, yet not "no reader"
+                f.write(f"C\t{t}\t0x1000\t{attribution}\t{readers}\t{readers}\t{m}\t0\t0\t0\tok\t{'0x10H' if readers else ''}\n")
         ctx = Context(reader_table=path, consumers={("C", t.lower()): {f"f{i}" for i in range(n)} for t, _, _, n in tags})
         family = reader_family(report, ctx)
     kinds = {x["tag"]: x["kind"] for x in family["findings"]}
     assert kinds == {"C.Three": "retail_reads_more", "C.Unused": "re_conflict", "C.Nobody": "port_reads_unread",
-                     "C.Gap": "gap_retail_unread"}, kinds  # Close: 3 < 2 x 2; GapRead: a gap retail reads; Shared: not attributable
-    assert family["findings"][0]["kind"] == "re_conflict" and "6 of 7" not in family["summary"]
-    assert family["summary"].startswith("4 of 7 tags") and "(6 attributable" in family["summary"], family["summary"]
+                     "C.Gap": "gap_retail_unread"}, kinds  # Close: 3 < 2 x 2; GapRead: a gap retail reads; Shared: not
+    # attributable; MidOnly: only medium-confidence readers, which still say retail reads it
+    assert family["findings"][0]["kind"] == "re_conflict"
+    assert family["summary"].startswith("4 of 8 tags") and "(7 attributable" in family["summary"], family["summary"]
 
 
 def main() -> int:
