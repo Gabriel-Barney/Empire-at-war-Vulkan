@@ -1045,6 +1045,46 @@ static void test_hook_readiness(Gpu& g, Offscreen& o, const render::ViewMatrices
     g.renderer.set_scene_hook(nullptr);
 }
 
+// #1894 the saved pipeline cache: a renderer given a folder writes particle_pipeline_cache_path() there at shutdown (its
+// compute pipelines and the draw pipelines warmed for the frame's passes); the next init in that folder loads it and builds
+// the same pipelines from it.
+static void test_saved_pipeline_cache(Gpu& g, Offscreen& o, const render::ViewMatrices& vm, const render::RecordOptions& warm) {
+    const fs::path dir = fs::temp_directory_path() / "alamo_render_particles_tests_pso";
+    std::error_code ec;
+    remove_all_long(dir, ec);
+    const fs::path file = particle_pipeline_cache_path(dir, g.ctx.caps());
+    ParticleWorld world(1u << 12);
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    rhi::PipelineCacheStats runs[2];
+    bool loaded[2] = {true, false};
+    for (int run = 0; run < 2; ++run) {
+        ParticleRenderer pr;
+        const bool ok = pr.init(g.ctx, g.alloc, g.up, world, nullptr, dir);
+        CHECK(ok);
+        if (!ok) break;
+        loaded[run] = pr.pipeline_cache_loaded();
+        g.renderer.set_scene_hook(&pr);
+        pr.set_job_system(&js);
+        CHECK(frame(g, o, vm, {}, warm));
+        pr.set_job_system(nullptr);  // waits for the draw pipeline jobs
+        g.renderer.set_scene_hook(nullptr);
+        runs[run] = pr.pipeline_stats();
+        g.ring.wait_idle();
+        pr.shutdown();
+        std::vector<uint8_t> bytes;
+        CHECK(read_host_file(file, bytes) && bytes.size() > rhi::kPipelineCacheFileHeader);
+    }
+    std::printf("gpu: saved pipeline cache - run 1: %llu built (%llu cache hits, %.2f ms), run 2: %llu built (%llu cache hits, %.2f ms, "
+                "cache %s)\n",
+                static_cast<unsigned long long>(runs[0].created), static_cast<unsigned long long>(runs[0].hits), runs[0].total_ms,
+                static_cast<unsigned long long>(runs[1].created), static_cast<unsigned long long>(runs[1].hits), runs[1].total_ms,
+                loaded[1] ? "loaded" : "empty");
+    CHECK(!loaded[0] && loaded[1]);
+    CHECK(runs[0].created > 4 && runs[1].created == runs[0].created);  // the compute pipelines and the warmed draw ones
+    CHECK(runs[0].failed == 0 && runs[1].failed == 0);
+    remove_all_long(dir, ec);
+}
+
 static void test_gpu(const std::string& src_dir) {
     const bool strict = render::setup_validation_env(src_dir);
     {
@@ -1622,6 +1662,7 @@ static void test_gpu(const std::string& src_dir) {
         CHECK(pr.pipeline_stats().failed == 0);
         CHECK(pr.pipeline_stats().created == warmed.created);
         g.renderer.set_scene_hook(nullptr);
+        test_saved_pipeline_cache(g, o, vm, warm);
     }
     g.ring.wait_idle();
     pr.shutdown();

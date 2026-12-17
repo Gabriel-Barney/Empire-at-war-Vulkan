@@ -96,6 +96,7 @@ public:
     PipelineManager& pipelines() { return psos_; }
     const PipelineManager& pipelines() const { return psos_; }
     const rhi::PipelineCache& builtin_pipelines() const { return builtin_.cache; }
+    const std::filesystem::path& pipeline_cache_dir() const { return desc_.pipeline_cache_dir; }
     void wait_pipelines();  // material pipeline jobs and the built-in pass warm-up
     // [port] Anisotropic filtering (the video options' setting). 0 / 1 = off (the default: every sampler keeps
     // its material / engine state exactly), else 2..16, clamped to 16 and the device limit. Samplers of meshes,

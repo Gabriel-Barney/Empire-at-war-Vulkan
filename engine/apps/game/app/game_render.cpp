@@ -197,7 +197,7 @@ void GalacticView::init(GpuCore& gpu, const GameData& data, std::vector<render::
     plib_ = std::make_unique<render::particles::ParticleLibrary>(data.files.get());
     plib_->set_job_system(gpu.js);
     render::particles::ParticleTextureSource tex = [&gpu](std::string_view n) { return gpu.cache->texture(n, assets::TextureRole::Color); };
-    if (prender_.init(*gpu.ctx, gpu.alloc, gpu.up, *pworld_, std::move(tex))) {
+    if (prender_.init(*gpu.ctx, gpu.alloc, gpu.up, *pworld_, std::move(tex), gpu.renderer.pipeline_cache_dir())) {
         prender_.set_job_system(gpu.js);
         prender_.set_sort_range(render::MapScene::kFar);
         pattach_ = std::make_unique<render::particles::ProxyAttachments>(*pworld_, *plib_);
@@ -587,7 +587,7 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
     plib_ = std::make_unique<render::particles::ParticleLibrary>(data.files.get());
     plib_->set_job_system(gpu.js);
     render::particles::ParticleTextureSource tex = [&gpu](std::string_view n) { return gpu.cache->texture(n, assets::TextureRole::Color); };
-    if (!prender_.init(*gpu.ctx, gpu.alloc, gpu.up, *pworld_, std::move(tex))) {
+    if (!prender_.init(*gpu.ctx, gpu.alloc, gpu.up, *pworld_, std::move(tex), gpu.renderer.pipeline_cache_dir())) {
         if (err) *err = "particle renderer init failed";
         return false;
     }
