@@ -693,9 +693,9 @@ reader, ranked; they are never errors or warnings and never part of a grade.
 
 `python -I tools/modaudit/run_audit.py --setup <corpus key>` (or the mod arguments, `MODPATH=` / `STEAMMOD=`) runs
 `alamo_mod_check` on the setup and writes `build/modaudit/<name>/audit.json` (`alamo.mod_audit`: `name`, `game`,
-`args`, `mods`, `finding_count`, `subject_count`, `check_errors`, `families` [{`family`, `title`, `measured`,
-`summary`, `subject_count`, `findings` [{`weight`, `file`, `line`, `kind`, `text`, `count`, `subjects`, ...}]}]) and
-`audit.md`, beside the load report it read. `<name>` is
+`args`, `mods`, `finding_count`, `subject_count`, `settled_count`, `stale_verdicts`, `check_errors`, `families`
+[{`family`, `title`, `measured`, `summary`, `subject_count`, `findings` [{`weight`, `file`, `line`, `kind`, `text`,
+`count`, `subjects`, `settled`, ...}], `settled`}]) and `audit.md`, beside the load report it read. `<name>` is
 `--name`, the setup's corpus name or the first mounted mod's. A family whose input is missing has `measured: false`,
 never an empty list that reads as "nothing found". `--report FILE` audits an existing load report.
 
@@ -726,6 +726,23 @@ kind (`quirk_comments`); the same (class, tag) (`value_census`, `reader_sites`, 
 type with Lua errors and other failed invariants gives one finding per Lua error (weighted by its stage, as a `script`
 finding is) and one for the rest. `subject_count` sums `count` (the findings before grouping); `audit.md` shows it beside a family's count when
 the two differ. On Thrawn's Revenge the 28 types whose scripts fail at `ModContentLoader.lua:153` (#1855) are one finding.
+
+**Settled verdicts** (#1868). `tools/modaudit/settled.json` (`alamo.audit_settled` version 1, `entries`) records
+findings someone has checked against the port and docs/re, so no audit of any mod ranks them again. An entry:
+`family`, `kind` (optional: any kind), `subject`, `match` (`exact`, the default, or `contains`), `verdict`
+(`matches_retail`, `mod_side` or `port_bug`), `issue` (a port bug's issue number, and only a port bug's), `evidence`
+(an RVA, a docs/re section, a file and line: why the verdict holds), `date` and `setups` (the corpus keys the verdict
+was reached on). The subject is compared, case ignored, with the finding's (class, tag) as `Class.Tag` (`value_census`,
+`reader_sites`), its binding (`call_shapes`), the unreached content's name (`run_coverage`), its error text, else its
+type (`sweep`), or its comment text (`quirk_comments`); `contains` matches a part of it, spacing folded, for error and
+comment text. A finding a `matches_retail` or `mod_side` entry matches leaves the ranked list for its family's
+`settled` list and the "Settled" section at the end of `audit.md`, with the entry's verdict, date and evidence. A
+`port_bug` finding keeps its rank and gains "(port bug #N)". An entry that names the audited setup (`--setup`) in
+`setups` and matches no finding of a family the audit measured is listed in `stale_verdicts` and "Stale ledger
+entries": the cause is gone (the bug is fixed, the mod changed) or the entry needs updating. Add an entry when a
+finding has been checked and the check would hold for any mod that sets the same thing; leave it out while a verdict
+needs a retail run. A malformed entry stops the audit (exit 2) naming it; `run_audit.py --selftest` loads the ledger.
+The seed is the Thrawn's Revenge review of 2026-12-17 (#1857).
 
 **Quirk comments.** Comments are read from the raw bytes: XML comments, Lua block comments and runs of Lua line
 comments that each start their line, on consecutive lines (one comment). A comment is reported once, under the first phrase of the family's table
