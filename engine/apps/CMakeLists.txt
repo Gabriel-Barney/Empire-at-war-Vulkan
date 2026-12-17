@@ -134,7 +134,8 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
     if(TARGET alamo_lua AND TARGET alamo_lua_vm)  # #815: one wiring of the battle script hooks (story, object-script, AI VMs)
       target_sources(alamo_sim_battle PRIVATE sim/src/battle_script_hooks.cpp)
     endif()
-    add_library(alamo_sim_campaign STATIC sim/src/campaign_battles.cpp sim/src/battle_handoff.cpp)
+    add_library(alamo_sim_campaign STATIC sim/src/campaign_battles.cpp sim/src/battle_handoff.cpp
+      sim/src/battle_sweep.cpp)  # #1668 one step of alamo_headless --sweep
     target_link_libraries(alamo_sim_campaign PUBLIC alamo_sim_battle)
     list(APPEND _alamo_sim_libs alamo_sim_battle alamo_sim_campaign)
     target_link_libraries(alamo_sim INTERFACE alamo_sim_campaign)
@@ -363,7 +364,7 @@ endif()
 # With alamo_sim: --map NAME --ticks N runs a tactical map through the G0 host.
 add_subdirectory(game/open)  # open_game_data (alamo_game_open), linked by alamo_headless and alamo_game_core
 add_subdirectory(crash)  # [port] crash minidumps (alamo_crash), linked by alamo_headless and alamo_game
-add_executable(alamo_headless headless/main.cpp)
+add_executable(alamo_headless headless/main.cpp headless/sweep_run.cpp)  # sweep_run: #1668 --sweep
 # alamo_core first: tools/formats defines its own alamo::ByteReader (inline members) that clashes with
 # core's out-of-line one when MSVC pulls formats' COMDATs first (LNK2005, an ODR issue outside apps).
 target_link_libraries(alamo_headless PRIVATE alamo_core alamo_vfs alamo_data alamo_jobs alamo_galactic alamo_commands
@@ -442,6 +443,15 @@ if(_alamo_sim)
   # synthetic battles' behaviour check (alamo_headless_skirmish_ai_synthetic_ai_lane REFERENCE); foc has no stored
   # reference. ---
   target_sources(alamo_headless PRIVATE headless/skirmish_run.cpp headless/tactical_trace.cpp)
+  # #1668 --sweep (headless/sweep_run.hpp): the synthetic sweep at 0 / 4 workers, its planted type whose weapon never
+  # fires and a crash attributed to the group being fielded (headless/check_sweep.cmake); then a FoC space and land
+  # sweep of a few types, skipped (exit 0) without ALAMO_FOC_DATA.
+  add_test(NAME alamo_headless_sweep
+           COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:alamo_headless> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/sweep
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/headless/check_sweep.cmake)
+  add_test(NAME alamo_headless_sweep_foc_space COMMAND alamo_headless --sweep space --sweep-limit 8 --workers 4 --quiet)
+  add_test(NAME alamo_headless_sweep_foc_land COMMAND alamo_headless --sweep land --sweep-limit 8 --workers 4 --quiet)
+  set_tests_properties(alamo_headless_sweep alamo_headless_sweep_foc_space alamo_headless_sweep_foc_land PROPERTIES TIMEOUT 600)
   target_link_libraries(alamo_headless PRIVATE alamo_game_rules)  # AI types, default forces, map planet type
   if(TARGET alamo_ai_tactical_world)
     add_test(NAME alamo_headless_skirmish_ai_synthetic

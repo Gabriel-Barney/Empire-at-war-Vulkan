@@ -75,6 +75,8 @@ alamo_headless_save_hotm_scheduled       retail
 alamo_headless_skirmish_ai_slots_land    retail
 alamo_headless_skirmish_ai_slots_space   retail
 alamo_headless_story_esc                 retail
+alamo_headless_sweep_foc_land            retail
+alamo_headless_sweep_foc_space           retail
 parity_autoresolve                       retail
 
 # --- alamo_render.exe checks that need a device to do anything: vulkan only ---------------------------------------

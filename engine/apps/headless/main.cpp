@@ -6,9 +6,8 @@
 //   alamo_headless --data <dir> --all             run every campaign, summary table
 //   alamo_headless --synthetic N [...]            N-planet random galaxy (mod-scale stress)
 //   alamo_headless --selfcheck                    synthetic run at 0/1/4/N workers, per-tick CRCs must match
-//   --latency F    AI all-pairs recomputes run as background jobs published F frames after the kick (OPT2 t02:
-//                  default galactic::kDefaultAllPairsLatency = 15; 0 = the original timing, computed and read on
-//                  the same frame)
+//   --latency F    AI all-pairs recomputes run as background jobs published F frames after the kick (OPT2 t02: default
+//                  galactic::kDefaultAllPairsLatency = 15; 0 = the original timing, computed and read on the same frame)
 //
 // Q1 replay / CRC (see legacy docs/PHASE4.md Q1, alamo/core/sim_crc.hpp, alamo/commands/recording.hpp):
 //   alamo_headless --replay STREAM [--workers N] [--frames N] [--crc-out FILE] [--golden FILE] [--check-workers]
@@ -31,14 +30,12 @@
 //       same rule in Python and a ctest checks they agree byte for byte).
 //
 // G0 / S5 tactical host (engine/apps/sim; legacy docs/PHASE4.md S5/G0):
-//   alamo_headless --map NAME [--game DIR] [--ticks N] [--workers W] [--seed S] [--no-ai] [--realtime]
+//   alamo_headless --map NAME [--game DIR] [--ticks N] [--workers W] [--seed S] [--no-ai] [--realtime] [--check-workers]
 //                  [--record-orders FILE.acmd | --replay FILE.acmd] [--crc-out FILE] [--golden FILE]
-//                  [--check-workers]
-//       Spawns the map's objects (types from GameObjectFiles.xml, .ted placements) into a land or
-//       space mode and runs N ticks (as fast as possible, or paced at 30 ticks/s with --realtime) with
-//       seeded stand-in player orders (scheduled, recorded with --record-orders) and AI stand-ins
-//       (execute_direct); --replay applies a recorded stream instead. Prints every tick's CRC and the
-//       final CRC. --game defaults to ALAMO_FOC_DATA.
+//       Spawns the map's objects (types from GameObjectFiles.xml, .ted placements) into a land or space mode and runs N ticks
+//       (as fast as possible, or paced at 30 ticks/s with --realtime) with seeded stand-in player orders (scheduled, recorded
+//       with --record-orders) and AI stand-ins (execute_direct); --replay applies a recorded stream instead. Prints every
+//       tick's CRC and the final CRC. --game defaults to ALAMO_FOC_DATA.
 //   alamo_headless --economy (--game DIR | --data DIR) [--campaign NAME] [--ticks N] [--workers W] [--seed S]
 //                  [--check-workers] [--crc-out FILE] [--golden FILE]
 //       A galactic campaign through the G0 host with the S3 economy (GalacticSim) as the galactic
@@ -183,6 +180,7 @@
 #include "alamo/vfs/vfs.hpp"
 #include "audit_out.hpp"  // #1666 --audit-out
 #include "crc_out.hpp"  // header-only (core): the --crc-checkpoint options parse without the sim too
+#include "sweep_run.hpp"  // #1668 --sweep (a stub without the sim)
 #ifdef ALAMO_HEADLESS_HAVE_SIM
 #include "ai_run.hpp"  // A2
 #include "skirmish_run.hpp"  // A1 stage 2
@@ -808,6 +806,7 @@ int usage() {
                  "       alamo_headless --crc-convert IN.crc OUT.crc [--crc-checkpoint N] [--crc-keep T,T,...]\n"
                  "       (any run with --crc-out FILE also takes --crc-checkpoint N [--crc-keep T,T,...]: write the checkpoint log)\n"
                  "       (--skirmish-ai and --galactic-ai runs also take --audit-out FILE: the alamo.run_coverage document)\n"
+                 "       alamo_headless --sweep space|land|synthetic [--game DIR] [--map NAME] [--sweep-out FILE] [...] (sweep_run.hpp)\n"
                  "       alamo_headless --map NAME [--game DIR] [--ticks N] [--workers W] [--seed S] [--no-ai] [--realtime]\n"
                  "                      [--record-orders FILE | --replay FILE] [--crc-out FILE] [--golden FILE] [--check-workers]\n"
                  "       alamo_headless --economy | --story (--game DIR | --data DIR) [--campaign NAME] [--ticks N] [--workers W]\n"
@@ -993,6 +992,7 @@ int replay_mode(const Options& opt) {
 }  // namespace
 
 static int headless_main(int argc, char** argv) {
+    if (argc > 1 && std::string_view(argv[1]) == "--sweep") return sweep_main(argc, argv);  // #1668 directed sweep
     Options opt;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];

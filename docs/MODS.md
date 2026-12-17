@@ -396,6 +396,7 @@ C++ tools; each starts with `schema` and `version`, and the versioning rule abov
 | `alamo.effect_audit` | 1 | `alamo_effect_audit --json` | tools |
 | `alamo.mod_audit` | 1 | `tools/modaudit/run_audit.py` ("Audit") | a reader; `audit.md` beside it is its summary |
 | `alamo.run_coverage` | 1 | `alamo_headless --skirmish-ai ... --audit-out FILE` or `--economy --galactic-ai ... --audit-out FILE` (`alamo/core/run_coverage.hpp`, its own writer; "Run coverage") | tools |
+| `alamo.sweep` | 1 | `alamo_headless --sweep space\|land\|synthetic --sweep-out FILE` (`headless/sweep_run.cpp`, its own writer; "Directed sweep") | the audit's `sweep` family |
 
 ### The mod picker
 
@@ -699,6 +700,7 @@ never an empty list that reads as "nothing found". `--report FILE` audits an exi
 | `reader_sites` | The load report's `audit.tags_set`, `docs/re/field_reader_sites.tsv`, the port's consumer files | A tag the mod sets whose retail readers and the port's disagree |
 | `call_shapes` | The load report's `audit.call_shapes` (`mod_check_call_shapes.cpp`) | A call of an engine binding in the mod's own Lua whose argument count, `.` / `:` or use of the value the port treats differently from retail's argument contract |
 | `run_coverage` | The load report's `audit.run_inventory` (`mod_check_inventory.cpp`), the corpus runs' `alamo.run_coverage` documents | The mod's own content no run reached: a script never loaded, a function or a run of code lines never executed, a binding the scripts call never called, a unit type never fielded, a projectile never spawned, an ability never used (switched on, a targeted one issued or applied, or its effect on), a hardpoint never fired, a story event never fired |
+| `sweep` | The `alamo.sweep` documents of a directed sweep (`--sweep FILE\|DIR`; `--setup`: `*.sweep.json` in the setup's newest corpus folder that has one) | A unit type that failed an invariant of the sweep ("Directed sweep") |
 
 **Quirk comments.** Comments are read from the raw bytes: XML comments, Lua block comments and runs of Lua line
 comments that each start their line, on consecutive lines (one comment). A comment is reported once, under the first phrase of the family's table
@@ -816,6 +818,51 @@ count, which still stops a script that never yields at the same instruction. A c
 event reserves Lua stack, so a Lua stack can grow sooner with the switch than without; `alamo_headless_audit_out`
 checks that the synthetic skirmish's CRCs do not move, but a run of a mod with the switch is not proof of its CRCs
 without it.
+
+### Directed sweep
+
+`alamo_headless --sweep space|land` fields every unit type of the data for one battle kind, a group at a time, in a
+map battle held open (a victory hold, no time limit) with no tactical AI and no stand-in orders: the sweep gives every
+order through the battle's own script spawn, order, command and damage paths (`alamo/sim/battle_sweep.hpp`). Space
+sweeps the galactic `SpaceUnit` and `Squadron` types, land the `GroundUnit` types; a company or squadron is one group,
+any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod arguments, `--map` (default `_MP_SPACE_KUAT` /
+`_MP_LAND_UTAPAU`), the first two playable factions or `--factions A,B`; `--sweep-types NAME,PREFIX*` and
+`--sweep-limit N` narrow it. A battle fields `--sweep-batch N` groups (default 25), then the next group starts a new one
+(a battle that has fielded thousands of units slows down); the map's own units of both sides are removed first. Per group the sweep:
+
+1. spawns it for player 0 left of the playable box's middle and orders a short move;
+2. spawns a group of the same type for player 1 in front of it at 0.7 of its range, orders an attack on it, and uses
+   every unit ability the group's types have (switched on, or used on the target when it cannot be switched on);
+3. while a weapon has not fired (a hardpoint whose fire cone faces another way), moves the target group behind the
+   group, then to its left and right, with a new target group when the last one is dead;
+4. deals every member and target damage it cannot survive and removes what is left.
+
+| Invariant | Fails when |
+|---|---|
+| `created` | the spawn made no battle unit |
+| `moved` | a member that can move did not leave its spot |
+| `stuck` | a member kept its move goal without changing place for 150 frames |
+| `fired:<type>/<weapon>` | a weapon of a member never fired (the hardpoint, or `<unit weapon>`, as `alamo.run_coverage` names it) |
+| `damage` | the group has weapons and dealt no damage to an enemy |
+| `destroyed` | a member survived the kill step |
+| `finite` | a member's position was not finite after a tick |
+| `lua` | an object script raised a Lua error while the group was fielded |
+| `ability:<name>` | an ability was neither accepted as a command nor raised a use event |
+| `exception` | the step threw; the next group starts a new battle |
+| `crash` | the process ended while the group was fielded (below) |
+
+`--sweep-out FILE` writes the `alamo.sweep` document: `schema`, `version`, `run`, `kind`, `map`, `types`
+[{`type`, `fielded`, `moved` (`null`: nothing can move), `stuck`, `weapons` [{`type`, `weapon`, `shots`}],
+`abilities` [{`ability`, `used`}], `damage`, `survivors`, `non_finite`, `lua_errors`, `lua_texts` (the first three distinct error texts, object ids stripped), `error`, `failed`}], in type
+order. It holds no timing or worker count, and the sweep is the only thing in its battle, so every worker count writes
+the same bytes. `FILE.progress` records each group before it is fielded and its result after; `--sweep-resume` keeps
+the finished types, records a type begun and never finished as failed `crash`, and goes on after it.
+`python -I tools/modaudit/sweep.py --kind space|land --out FILE <mod args>` runs the sweep and resumes it after each
+early end (a crash, or no progress for `--stall` seconds, 900 by default: the run is killed); put the documents in the setup's corpus folder as `space.sweep.json` and `land.sweep.json` for
+`run_audit.py --setup`. `--sweep synthetic` sweeps three ships on a box map, one of them (`SWP_Dud_Frigate`) with a
+weapon that can never reach a target (ctest `alamo_headless_sweep`, which also crashes a sweep on purpose with
+`--sweep-exit-at NAME` and resumes it). The sweep findings are leads like the other families: a weapon an ability
+switches on, or one that only fires at a target class the mirror group is not, fails `fired` without a fault.
 
 ### Determinism with mods
 

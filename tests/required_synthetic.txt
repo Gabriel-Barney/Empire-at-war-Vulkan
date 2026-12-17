@@ -124,6 +124,7 @@ alamo_headless_skirmish_ai_synthetic_amortize
 alamo_headless_skirmish_outcome_crc
 alamo_headless_skirmish_plan_retest
 alamo_headless_skirmish_trace
+alamo_headless_sweep
 alamo_headless_unicode_paths
 alamo_injected_compile_failure
 alamo_injected_quarantine
@@ -149,6 +150,7 @@ alamo_lua_tactical_tests
 alamo_lua_tests
 alamo_materials_tests
 alamo_mod_check_fixture
+alamo_modaudit_sweep_tests
 alamo_modaudit_tests
 alamo_modaudit_vanilla_as_mod
 alamo_modcorpus_tests

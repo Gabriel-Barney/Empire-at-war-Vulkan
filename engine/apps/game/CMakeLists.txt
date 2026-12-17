@@ -395,6 +395,14 @@ if(ALAMO_GOLDEN_PYTHON)
                    --mod-check $<TARGET_FILE:alamo_mod_check> --fixture ${CMAKE_CURRENT_SOURCE_DIR}/testdata/mod_fixture
                    --out ${CMAKE_CURRENT_BINARY_DIR}/modaudit_tests)
   set_tests_properties(alamo_modaudit_tests PROPERTIES TIMEOUT 120)
+  # the directed sweep's audit family (tools/modaudit/sweep.py) on canned documents, then sweep.py driving the synthetic
+  # sweep through a crash (alamo_headless --sweep-exit-at) and its resume.
+  if(TARGET alamo_headless)
+    add_test(NAME alamo_modaudit_sweep_tests
+             COMMAND ${ALAMO_GOLDEN_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/modaudit/sweep.py --selftest
+                     --exe $<TARGET_FILE:alamo_headless> --out ${CMAKE_CURRENT_BINARY_DIR}/modaudit_sweep_tests)
+    set_tests_properties(alamo_modaudit_sweep_tests PROPERTIES TIMEOUT 300)
+  endif()
 endif()
 
 # the mod picker's data side (mod_picker.hpp) on the same read-only fixture (the rows are catalog rows).
