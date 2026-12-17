@@ -44,6 +44,8 @@ alamo_lua_save_tests                     synthetic retail
 alamo_lua_story_tests                    synthetic retail
 alamo_lua_tests                          synthetic retail:foc,eaw
 alamo_materials_tests                    synthetic retail
+# #1670 vanilla as a mod: the synthetic skirmish always, FoC's space / land skirmish and galactic campaign with the data.
+alamo_modaudit_vanilla_as_mod            synthetic retail
 alamo_objects_tests                      synthetic retail:foc,eaw
 alamo_shaderxlat_tests                   synthetic retail:foc,eaw
 alamo_sim_battle_tests                   synthetic retail

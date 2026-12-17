@@ -418,6 +418,9 @@ behaves as base FoC. Add a row in the same change that adds such a rule.
 | Rule | Where | Why |
 |---|---|---|
 | The skirmish buy list also requires a type to be named in some type's `Tactical_Buildable_Objects_Multiplayer` (`SkirmishBuyOptions::multiplayer_list_only`) | `engine/apps/game/rules/skirmish_rules.cpp`, set in `app_screens.cpp` | Mods list option, marker and layer types as buildable; this interim rule drops them |
+| The skirmish buy screen is skipped: the slots start with the mod's default forces | `app_screens.cpp` (`App::open_buy_units`) | The buy screen is a vanilla-only port feature (the buy screen entry of docs/DECISIONS.md); retail and Thrawn's Revenge have none |
+
+Both rules are in `alamo_game`'s front end; no headless run reaches them, so the vanilla-as-mod check below sees neither.
 
 ## Compatibility target
 
@@ -776,6 +779,35 @@ never uses (delays of 99999999999 seconds); sim code converts them with x86 rang
 `alamo/core/frames.hpp`; `tools/lint/check_frame_casts.py` enforces it outside `engine/core`), and
 `tools/conformance/limit_mods.py` checks the CRC logs agree across worker counts on such data. All other rules are in
 `docs/SIMULATION.md`.
+
+### Vanilla as a mod
+
+A metamorphic check of the mod layer (#1670): the base game's own data mounted as a mod must give the base game's CRC
+log. `python -I tools/modaudit/vanilla_as_mod.py --headless <alamo_headless> --mod-check <alamo_mod_check> --out DIR`
+runs each headless run on the base data, exports that data with `alamo_mod_check --game G --export-base DIR`
+(`Data\XML` and `Data\Scripts` as the mod-less VFS reads them: FoC loose files and every mounted MEG), mounts the
+export with `MODPATH=` and runs it again, then compares the CRC logs (`alamo_headless --compare`, first differing tick
+and system). The runs: the synthetic space skirmish (`--skirmish-ai synthetic`, which opens its written folder through
+the VFS when it is given a mod argument), and with `ALAMO_FOC_DATA` FoC's space skirmish (`_MP_SPACE_GEONOSIS`), land
+skirmish (`_MP_LAND_UTAPAU`), both 3000 ticks with Empire and Rebel AI, and the Heart of the Maw galactic campaign
+(9000 ticks, economy, galactic AI, story, scoring, object scripts). CTest `alamo_modaudit_vanilla_as_mod` (synthetic,
+with a retail companion).
+
+| Variant | The mod | Expected |
+|---|---|---|
+| `loose` | The export, loose | Equal, or the listing-order difference below |
+| `unlisted` | `loose` without `Data\XML\AI\` and `Data\Scripts\AI\` | Equal |
+| `meg` | The export in one mod MEG, listed last in the mod's own `MegaFiles.xml` after the base list's entries | Equal |
+| `planted` | Synthetic only: `loose` with one unit's health changed | Different (the mod really mounted) |
+
+**Listing order (legitimate).** The AI goals, goal functions, players, templates and perceptual equations
+(`Data\XML\AI\...`) and the tactical plans (`Data\Scripts\AI\...`) load in the order of a directory listing, and
+retail's listing (`Vfs::list`) gives a mod's loose files first, in byte order, before the base game's MEG records in
+stored (CRC) order. Loose copies of those files therefore load in another order, which changes the AI's goal and plan
+order: in retail as in the port. On FoC the `loose` runs differ at tick 1 or 2 (`ai.goals` in the galactic run,
+`battle.ai` in the skirmishes). The check accounts for it only while `unlisted` (the same mod without those folders)
+matches the same run, so every other file still has to resolve exactly; a mod MEG keeps the base order (its records come
+after the base MEG's, so each name is listed where the base lists it) and must match.
 
 ### Saves, mod versions and the launcher
 

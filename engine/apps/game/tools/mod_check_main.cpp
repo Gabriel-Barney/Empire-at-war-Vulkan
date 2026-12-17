@@ -22,12 +22,16 @@
 //   key) as alamo.mod_catalog JSON; --conflicts writes which mod wins each shared file of the given load order (the
 //   VFS's lookup, MEG records included) as alamo.mod_conflicts JSON. Both to --json FILE|- (default stdout) and stop.
 //   --mod-dir DIR (repeatable) adds a user mod folder (one mod, or a folder of mods); --no-hash skips content hashes.
+//   --export-base DIR writes the base game's Data\XML and Data\Scripts trees as the VFS resolves them without a mod (FoC
+//   loose files and every mounted MEG) under DIR\Data, loose, and stops: the "vanilla as a mod" check mounts DIR as a
+//   mod (tools/modaudit/vanilla_as_mod.py, docs/MODS.md "Vanilla as a mod").
 //   Without --game or ALAMO_FOC_DATA, --list searches the Steam libraries for the game (vfs::find_install).
 //   Exit 0: no errors (warnings allowed), 1: errors, 2: usage.
 //   Example (a Steam workshop mod):
 //     alamo_mod_check --game "...\corruption" STEAMMOD=1125571106 --json report.json
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <utility>
@@ -48,6 +52,8 @@
 #include "alamo/game/mod_check.hpp"
 #include "alamo/game/mod_resolve.hpp"
 #include "alamo/game/mod_conflicts.hpp"
+#include "alamo/game/open_game_data.hpp"
+#include "alamo/vfs/vfs.hpp"
 #include "alamo/vfs/install_locations.hpp"
 #include "alamo/vfs/mod_registry.hpp"
 #include "alamo/vfs/steam_workshop.hpp"
@@ -60,7 +66,7 @@ int usage() {
                  "                       [--verbose] [--no-campaigns] [--no-lua] [--no-lua-run] [--no-files] [--no-xml-tags]\n"
                  "                       [--no-submod] [--no-shaders] [--no-dxc] [--no-fx-prebuild] [--no-assets] [--no-audit] [--strict]\n"
                  "                       [--corpus-cache DIR] [--resolve | --resolve-only] [--list-mods]\n"
-                 "                       [--list | --conflicts] [--mod-dir DIR] [--no-hash]\n");
+                 "                       [--list | --conflicts] [--mod-dir DIR] [--no-hash] [--export-base DIR]\n");
     return 2;
 }
 
@@ -72,6 +78,43 @@ bool write_file(const std::string& path, const std::string& text) {  // path: UT
     }
     f.write(text.data(), static_cast<std::streamsize>(text.size()));
     return static_cast<bool>(f);
+}
+
+// --export-base: the base game's XML and scripts, each file as the mod-less VFS reads it, written loose under out\Data.
+int export_base(const std::string& game, const std::string& out) {
+    alamo::IssueSink issues;
+    const alamo::game::OpenedGameData opened = alamo::game::open_game_data(game, {}, issues);
+    if (!opened.ok()) {
+        std::fprintf(stderr, "export-base: %s\n", opened.error.c_str());
+        return 1;
+    }
+    const alamo::vfs::Vfs& v = opened.env->vfs();
+    constexpr uint32_t kBaseLayers = alamo::vfs::Vfs::kLayerBase | alamo::vfs::Vfs::kLayerMeg;
+    size_t files = 0;
+    std::vector<uint8_t> bytes;
+    for (const char* glob : {"Data\\XML\\**", "Data\\Scripts\\**"}) {
+        for (const std::string& name : v.list(glob, kBaseLayers)) {
+            if (!v.read(name, bytes)) {
+                std::fprintf(stderr, "export-base: cannot read %s\n", name.c_str());
+                return 1;
+            }
+            std::string rel = name;
+            for (char& c : rel)
+                if (c == '\\') c = '/';
+            const std::filesystem::path dst = alamo::path_from_utf8(out) / alamo::path_from_utf8(rel);
+            std::error_code ec;
+            std::filesystem::create_directories(dst.parent_path(), ec);
+            std::ofstream f(dst, std::ios::binary);
+            f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            if (!f) {
+                std::fprintf(stderr, "export-base: cannot write %s\n", alamo::path_to_utf8(dst).c_str());
+                return 1;
+            }
+            ++files;
+        }
+    }
+    std::printf("export-base: %zu files from %s\n", files, opened.root.c_str());
+    return 0;
 }
 
 // The arguments as UTF-8, which every path string of the vfs is: on Windows from the wide command line, so a folder name
@@ -106,6 +149,7 @@ int main(int raw_argc, char** raw_argv) {
     std::vector<std::string> args;
     bool verbose = false, resolve = false, resolve_only = false, list_mods = false, list = false, conflicts = false, hash = true;
     std::vector<std::string> mod_dirs;
+    std::string export_dir;
     alamo::game::ModCheckOptions opt;
     for (size_t i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -120,6 +164,7 @@ int main(int raw_argc, char** raw_argv) {
         else if (a == "--conflicts") conflicts = true;
         else if (a == "--no-hash") hash = false;
         else if (a == "--mod-dir" && i + 1 < argc) mod_dirs.emplace_back(argv[++i]);
+        else if (a == "--export-base" && i + 1 < argc) export_dir = argv[++i];
         else if (a == "--no-campaigns") opt.campaigns = false;
         else if (a == "--no-lua") opt.lua = false;
         else if (a == "--no-lua-run") opt.lua_run = false;
@@ -161,6 +206,7 @@ int main(int raw_argc, char** raw_argv) {
         return 0;
     }
     if (game.empty()) return usage();
+    if (!export_dir.empty()) return args.empty() ? export_base(game, export_dir) : usage();
     if (list_mods) {
         alamo::vfs::InstallLocations where;  // the FoC folder as given, the install's Steam libraries, no extra mod folders
         where.foc = game;

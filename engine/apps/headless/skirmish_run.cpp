@@ -368,7 +368,7 @@ galactic::GalacticSetup make_galaxy(const Session& s, uint32_t planet_type, cons
     return g;
 }
 
-bool synthetic_session(Session& s, std::vector<std::string>& diag) {
+bool synthetic_session(Session& s, const std::vector<std::string>& game_args, std::vector<std::string>& diag) {
     const fs::path root = fs::temp_directory_path() / "alamo_a1_skirmish_ai";
     std::error_code ec;
     remove_all_long(root, ec);
@@ -392,8 +392,8 @@ bool synthetic_session(Session& s, std::vector<std::string>& diag) {
     write_file(root / "Data/Scripts/AI/SpaceMode/SkirmishDestroy.lua", kPlanDestroy);
     write_file(root / "Data/Scripts/AI/SpaceMode/SkirmishSweep.lua", kPlanSweep);
     write_file(root / "Data/Scripts/FreeStore/SkirmishFreeStore.lua", kFreeStore);
-    s.files = std::make_unique<DirectoryProvider>(path_to_utf8(root));
-    if (!load_game(s, diag)) return false;
+    s.files = open_folder_files(path_to_utf8(root), game_args, diag);
+    if (!s.files || !load_game(s, diag)) return false;
     s.defs.add_goals(kGoals, "goals.xml");
     s.defs.link();
     s.defs.add_function_set("SkirmishSpaceSet", kSet, "SkirmishSpaceSet.xml");
@@ -788,7 +788,7 @@ int skirmish_ai_run(const MapRunOptions& opt, const std::string& kind, const std
     const bool ok = host  ? skirmish_host_session(s, opt, diag, skipped, kind)
                     : foc ? foc_session(s, opt, diag, skipped, kind == "foc-land-campaign", kind == "foc-station", false,
                                         kind == "foc-fleet" ? kFleetScale : 1)
-                          : synthetic_session(s, diag);
+                          : synthetic_session(s, opt.game_args, diag);
     if (skipped) {
         std::printf("skirmish-ai %s: ALAMO_FOC_DATA / --game not set: skipped\n", kind.c_str());
         return 0;
@@ -1423,7 +1423,7 @@ std::shared_ptr<SkirmishSaveData> skirmish_save_load(const std::string& kind, co
     mo.map = map;
     const bool ok = foc ? foc_session(s, mo, diag, skipped, kind == "foc-land" || kind == "foc-land-campaign" || army, false,
                                       kind == "foc-land" || army, kind == "foc-fleet" ? kFleetScale : army4 ? kArmyStressScale : army ? kArmyScale : 1)
-                        : synthetic_session(s, diag);
+                        : synthetic_session(s, game_args, diag);
     if (skipped) {
         err = "ALAMO_FOC_DATA / --game not set";
         return nullptr;

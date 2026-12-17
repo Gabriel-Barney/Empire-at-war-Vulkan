@@ -1,10 +1,15 @@
 // alamo_headless --map: a tactical map through the G0 host (engine/apps/sim).
 #pragma once
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "battle_flags.hpp"
+
+namespace alamo {
+class FileProvider;
+}
 
 struct MapRunOptions {
     std::string map;           // e.g. _MP_SPACE_KUAT
@@ -60,6 +65,11 @@ struct MapRunOptions {
 };
 
 int map_run(const MapRunOptions& opt);
+// A folder the run wrote (the synthetic skirmish) as the game's files: a DirectoryProvider, or with VFS arguments `args`
+// (MODPATH= ..., tools/modaudit/vanilla_as_mod.py) the folder opened as the game with the mods over it, no EaW base.
+// nullptr after adding the VFS error to `diag`.
+std::unique_ptr<alamo::FileProvider> open_folder_files(const std::string& root, const std::vector<std::string>& args,
+                                                       std::vector<std::string>& diag);
 // --economy: a galactic campaign (opt.map = campaign name, empty = first) through the G0 host with the
 // S3 economy (GalacticSim) as the galactic mode tick; game data from opt.game_dir (VFS) or data_dir.
 int economy_run(const MapRunOptions& opt, const std::string& data_dir);
