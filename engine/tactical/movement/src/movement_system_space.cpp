@@ -382,7 +382,8 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                     if (final_leg) {
                         const float v_brake = std::sqrt(2.0f * decel * dist);
                         des_spd = std::min(max_spd, std::max(v_brake, max_spd * 0.25f));
-                        // #1836: even the alignment speed floor can keep a slow-turning ship orbiting.
+                        // [port: Gabriel] docs/DECISIONS.md "Space attack turns" (#1836).
+                        // Even the alignment speed floor can keep a slow-turning ship orbiting.
                         // Before avoidance, cap speed at turn rate times the radius of the circle
                         // tangent to our heading through the goal (distance squared / twice the lateral offset).
                         const float lateral = std::fabs(cross(forward, to_tgt));

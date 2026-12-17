@@ -552,8 +552,6 @@ void CombatSystem::space_auto_rotate(Unit& u, const Unit& t, ObjectId tid, uint3
     //  - and the yaw from the unit to the aim point (the target's position, or its targeted hardpoint's bone 0x396ce0)
     //    differs from the unit's yaw by more than 10 degrees (0x20b100 / 0x20b6d0 on the two orientations).
     // Then TD +0x140 := 1 [port: no reader found, not kept] and the locomotor's vf +0x218 turns it in place to that yaw.
-    // [port] For a unit with hardpoints the UNIT_AI behaviour (0x12, 0x4f5800) adds a broadside offset of 0 / +90 / -90
-    // from three per-object values (+0x108 +0x3c / +0x40 / +0x44 [L]); the port adds 0 (the head-on case).
     if (!hooks_ || !desc_of(u).has_locomotor || (u.flags & kUnitMoving)) return;
     const bool ordered = u.ordered_target != kNoObject && u.ordered_target == tid;
     if (!cfg_.auto_rotate_space_targeting && !ordered && u.hp_count != 0) return;
@@ -571,8 +569,7 @@ void CombatSystem::space_auto_rotate(Unit& u, const Unit& t, ObjectId tid, uint3
 
 float CombatSystem::broadside_offset(const Unit& u, float d) const {
     // #1205, UNIT_AI 0x4f5800 (decompiled.c 882400 [H]): no hard points -> 0. Else the side sums of 0x4f4c60 (AIDataPack
-    // obj +0x108: FORWARD +0x3c, LEFT +0x40, RIGHT +0x44): +90 when RIGHT beats FORWARD; -90 when LEFT beats the best so
-    // far, or ties it after +90 was picked and |wrap(90 - d)| < |wrap(d)| (d = bearing - yaw). Forward wins its ties.
+    // obj +0x108: FORWARD +0x3c, LEFT +0x40, RIGHT +0x44) select the strongest battery. Forward wins its ties.
     // 0x4f4c60 (882033 [H]): each weapon hard point (kinds 5..9; [port] not out, with a fire projectile: retail tests a
     // live hard point, +0x6e clear and the weapon's +0x47 flag [L]) adds its value hp +0x88 to every side whose axis lies
     // in its Fire_Cone_Width / 2 around the fire bone's yaw a (relative to the unit): FORWARD cos a >= c, RIGHT
@@ -606,13 +603,12 @@ float CombatSystem::broadside_offset(const Unit& u, float d) const {
         if (m & 2u) right += wp;
         if (m & 4u) left += wp;
     }
-    float off = 0.0f, best = fwd;
-    if (fwd < right) {
-        off = 90.0f;
-        best = right;
-    }
-    if (best < left || (left == best && off != 0.0f && abs_f(wrap_deg(90.0f - d)) < abs_f(wrap_deg(d)))) off = -90.0f;
-    return off;
+    if (fwd >= left && fwd >= right) return 0.0f;
+    if (left != right) return left > right ? -90.0f : 90.0f;
+    // [port: Gabriel] docs/DECISIONS.md "Space attack turns" (#1836). Retail compares the left turn
+    // with the bow. Use the nearer side of the hull instead (d = wrapped bearing minus yaw).
+    // Keep retail's right battery dead ahead and left battery directly astern.
+    return d > 0.0f || d == -180.0f ? -90.0f : 90.0f;
 }
 
 void CombatSystem::face_toward(Unit& u, Vec3 p, float max_step) {

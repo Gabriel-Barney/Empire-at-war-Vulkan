@@ -2053,9 +2053,9 @@ void test_space_auto_rotate() {
 //  B two to the left: LEFT wins -> -90: the bearing already puts the target there (error 0): no turn;
 //  C forward only: 0 -> it turns its bow to 90;
 //  D A's battery without UNIT_AI: the bow (90);
-//  E one right, one left (a tie, d = 90): |wrap(90 - 90)| < |90| -> -90: no turn.
+//  E one right, one left (a tie, d = 90): already on the left broadside, no turn.
 void test_space_broadside_offset() {
-    const auto first_turn = [](std::vector<float> fire_yaws, bool unit_ai) {
+    const auto first_turn = [](std::vector<float> fire_yaws, bool unit_ai, Vec3 target = {0, 100, 0}) {
         World w;
         TurnHooks h;
         ProjectileDesc p;
@@ -2092,13 +2092,29 @@ void test_space_broadside_offset() {
         w.make(cfg);
         w.sys->set_hooks(&h);
         w.add(1, sd, 0, Vec3{0, 0, 0});
-        w.add(2, td, 1, Vec3{0, 100, 0});
+        w.add(2, td, 1, target);
         for (int i = 0; i < 10 && h.turns.empty(); ++i) w.tick();
-        return h.turns.empty() ? 999.0f : h.turns[0].second;
+        if (h.turns.empty()) return 999.0f;
+        // Feed the settled heading back through combat. The same target must not provoke a turn back.
+        const float yaw = h.turns.front().second;
+        const float radians = yaw * (dmath::kPiF / 180.0f);
+        w.sys->set_facing(1, {dmath::cos(radians), dmath::sin(radians), 0});
+        for (int i = 0; i < 60; ++i) w.tick();
+        CHECK(w.sys->current_target(1) == 2 && h.turns.size() == 1);
+        return yaw;
     };
     const float a = first_turn({-90.0f, -90.0f, 0.0f}, true), b = first_turn({90.0f, 90.0f, 0.0f}, true),
                 c = first_turn({0.0f}, true), dd = first_turn({-90.0f, -90.0f, 0.0f}, false), e = first_turn({-90.0f, 90.0f}, true);
     std::printf("#1205 broadside: right %.1f, left %.1f, forward %.1f, no UNIT_AI %.1f, tie %.1f\n", a, b, c, dd, e);
     CHECK(std::fabs(a - 180.0f) < 1e-3f && b == 999.0f && std::fabs(c - 90.0f) < 1e-3f && std::fabs(dd - 90.0f) < 1e-3f && e == 999.0f);
+
+    // #1836: keep the original choice dead ahead and astern. Otherwise take the shorter turn.
+    CHECK_F(first_turn({-90.0f, 90.0f}, true, {100, 0, 0}), 90.0f);
+    CHECK_F(first_turn({-90.0f, 90.0f}, true, {-100, 0, 0}), 90.0f);
+    for (Vec3 target : {Vec3{100, 50, 0}, Vec3{-100, -50, 0}}) {
+        const float turn = first_turn({-90.0f, 90.0f}, true, target);
+        const float mirror = first_turn({-90.0f, 90.0f}, true, {target.x, -target.y, 0});
+        CHECK(std::fabs(turn + 63.435f) < 0.01f && std::fabs(mirror - 63.435f) < 0.01f);
+    }
 }
 }  // namespace bo3split
