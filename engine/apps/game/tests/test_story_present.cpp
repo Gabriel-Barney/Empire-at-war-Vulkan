@@ -38,6 +38,7 @@
 #include "alamo/sim/story_rewards.hpp"
 #include "alamo/test/galactic_dummies.hpp"
 #include "alamo/test/support.hpp"
+#include "campaign_special_cases_1938.hpp"
 
 using namespace alamo;
 
@@ -1863,5 +1864,6 @@ int main() {
     story_presentation_batch_copy_1926();  // #1926 (13a)
     story_feedback_router_timing_and_session_1926();  // #1926 (13a)
     story_presentation_batch_and_media_gate_1927();  // #1927 (13b)
+    campaign_special_1938::run_campaign_special_cases_1938();  // #1938 (19b)
     return alamo::test::report("alamo_game_story_present_tests");
 }
