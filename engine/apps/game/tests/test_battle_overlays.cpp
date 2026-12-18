@@ -324,5 +324,75 @@ int main() {
         test_ordered_battle_notices_05b();
 
     test_space_reinforce_pause_toggle();
+
+    // #1914 (05c)
+    {
+        game::BattleOverlays local_ov;
+        struct Pending {
+            uint64_t req_id = 0;
+            commands::EventData ev;
+            std::vector<uint8_t> bytes;
+            bool refuse = false;
+        };
+        constexpr size_t kInboxLimit = 2;
+        std::vector<Pending> deferred;
+        std::vector<uint32_t> local_sel;
+        uint64_t latest_sel_req = 0;
+        uint64_t next_req = 1;
+        uint32_t voice_requests = 0;
+
+        auto encode = [](const commands::EventData& ev) {
+            std::vector<uint8_t> b;
+            commands::encode_payload(ev, b);
+            return b;
+        };
+        auto submit_held = [&](commands::EventData ev, bool voice, double now, bool refuse = false) -> uint64_t {
+            const std::vector<uint8_t> before = encode(ev);
+            if (ev.type() == commands::EventType::Select) {
+                local_sel = ev.ids("ids");
+                latest_sel_req = next_req;
+            }
+            if (voice) ++voice_requests;
+            local_ov.on_local_order(ev, now);
+            CHECK(encode(ev) == before);  // local feedback never alters command bytes
+            const uint64_t id = next_req++;
+            if (deferred.size() < kInboxLimit) deferred.push_back({id, std::move(ev), before, refuse});
+            return id;
+        };
+
+        // Single-click Select with admission held: rapid flash + 1 voice request fire on input frame t=10.0.
+        const uint64_t req1 = submit_held(commands::ev::select({7, 9}), /*voice=*/true, 10.0);
+        const auto& f10 = local_ov.frame(picks, hud, {.battle = true, .selection_visible = true, .selection = local_sel}, 10.0);
+        CHECK(f10.pulses.contains(7) && f10.pulses.at(7).start == 10.0 && f10.pulses.at(7).repeats == 3);
+        CHECK(f10.pulses.contains(9) && f10.pulses.at(9).start == 10.0 && f10.pulses.at(9).repeats == 3);
+        CHECK(voice_requests == 1);
+
+        // Double-click Select (voice == false): rapid flash still fires on input frame, voice suppressed.
+        const uint64_t req2 = submit_held(commands::ev::select({11}), /*voice=*/false, 10.05, /*refuse=*/true);
+        const auto& f1005 = local_ov.frame(picks, hud, {.battle = true, .selection_visible = true, .selection = local_sel}, 10.05);
+        CHECK(f1005.pulses.contains(11) && f1005.pulses.at(11).start == 10.05);
+        CHECK(voice_requests == 1);
+
+        // Full inbox (3rd order exceeds kInboxLimit=2): newer selection {15} flashes on input frame, inbox refuses.
+        const uint64_t req3 = submit_held(commands::ev::select({15}), /*voice=*/true, 10.10);
+        CHECK(deferred.size() == kInboxLimit && req3 == latest_sel_req && voice_requests == 2);
+
+        // Advance time past rapid flash expiry (t=11.0), then drain deferred acknowledgements / refusals:
+        // NO replay of rapid flash or voice, and late ack of req1 must not overwrite newer local selection {15}.
+        (void)local_ov.frame(picks, hud, {.battle = true, .selection_visible = true, .selection = local_sel}, 11.0);
+        for (const Pending& p : deferred) {
+            CHECK(encode(p.ev) == p.bytes);
+            if (!p.refuse && p.req_id == latest_sel_req && p.ev.type() == commands::EventType::Select)
+                local_sel = p.ev.ids("ids");
+        }
+        (void)req1;
+        (void)req2;
+        deferred.clear();
+        const auto& f11 = local_ov.frame(picks, hud, {.battle = true, .selection_visible = true, .selection = local_sel}, 11.0);
+        CHECK(f11.pulses.empty());
+        CHECK(voice_requests == 2);
+        CHECK(local_sel.size() == 1 && local_sel.front() == 15);
+    }
+
     return test::report("alamo_game_battle_overlay_tests");
 }

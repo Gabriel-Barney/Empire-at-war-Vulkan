@@ -246,23 +246,30 @@ std::vector<uint32_t> App::synced_selection() const {
     return v;
 }
 
-// Unit responses (legacy docs/re/AUDIO.md 3.3; #805): GameAudioHost::respond picks the units, the speaker and the line.
+// Unit responses (legacy docs/re/AUDIO.md 3.3; #805 / #1914 05c): GameAudioHost::respond picks the units, the speaker
+// and the line. In tactical battles, reads ONLY immutable CopiedOrderFacts published alongside the battle view plus
+// current local modifiers (never live ObjectStore or TacticalBattle reads).
 void App::respond(const commands::EventData& ev) {
     if (!session_) return;
-    const sim::GameMode* top = session_->host().modes().top();
-    if (!top) return;
     GameAudioHost::OrderWorld world;
-    world.store = &top->primary();
-    world.tactical = top->tactical();
     world.local_player = local_player();
     world.selection = session_ui_.orders.selection();
     world.take_click_added = [this] { return session_ui_.orders.take_click_added(); };
     world.alt = controls_.world.alt();
     world.shift = controls_.world.shift();
-    std::optional<sim::LiveBattleReadView> battle;  // #811 respond's battle reads
-    if (world.tactical)
-        if (const sim::TacticalBattle* b = session_->battle()) battle.emplace(*b);
-    world.battle = battle ? &*battle : nullptr;
+    if (screen() == Screen::Battle || bview_.active()) {
+        const auto pub = bview_.latest_publication();
+        const auto facts = pub ? published_order_facts(*pub) : nullptr;
+        if (!facts) return;
+        world.tactical = true;
+        world.copied = facts.get();
+        audio_.respond(data_.types, ev, world);
+        return;
+    }
+    const sim::GameMode* top = session_->host().modes().top();
+    if (!top) return;
+    world.store = &top->primary();
+    world.tactical = top->tactical();
     world.galaxy = session_->galaxy();
     audio_.respond(data_.types, ev, world);
 }
@@ -270,10 +277,9 @@ void App::respond(const commands::EventData& ev) {
 commands::SubmitResult App::submit(commands::EventData ev, bool voice) {
     if (!session_) return {commands::RejectReason::NotScheduled};
     if (voice) respond(ev);  // UiOrder::voice false: the double-click order replays no unit response (spec §1.4)
-    // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q10, click path 0x37250): the selected objects flash (rapid GUI flash). [port] every
-    // local Select order in battle (click, double click, box); retail's box path was not traced.
-    if (ev.type() == commands::EventType::Select && screen() == Screen::Battle)
-        for (const uint32_t id : ev.ids("ids")) battle_overlays_.rapid_flash(id, now_s_);
+    // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q10, click path 0x37250): the selected objects flash (rapid GUI flash) on the
+    // input frame, never replayed on scheduler acknowledgement (#1914 05c).
+    if (screen() == Screen::Battle) battle_overlays_.on_local_order(ev, now_s_);
     const std::string name(ev.def().name);
     std::string detail;  // galactic moves: which fleet / planet / player (the reason alone hid the playtest failure)
     if (ev.type() == commands::EventType::MoveObjectToObject)

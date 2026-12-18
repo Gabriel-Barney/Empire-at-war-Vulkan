@@ -29,6 +29,7 @@ add_library(alamo_game_core STATIC
   src/game_audio_host_objects.cpp
   src/game_audio_host_intro.cpp
   src/game_audio_host_orders.cpp   # #805: respond, a local order's unit response
+  src/order_feedback.cpp           # #1914 (05c): copied tactical order-feedback facts
   src/battle_fx.cpp
   src/galactic_ability_fx.cpp  # #331 the galactic ability activation's lights and particles
   src/external_hologram.cpp    # #331 the corruption talking head (the galactic mode's External Hologram)

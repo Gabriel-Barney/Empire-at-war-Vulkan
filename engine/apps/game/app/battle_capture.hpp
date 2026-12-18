@@ -13,6 +13,7 @@
 
 #include "alamo/game/battle_fx.hpp"
 #include "alamo/game/game_session.hpp"
+#include "alamo/game/order_feedback.hpp"
 #include "alamo/game/script_cinematics.hpp"
 #include "alamo/game/tactical_hud_feed.hpp"
 #include "alamo/jobs/job_system.hpp"
@@ -115,6 +116,11 @@ private:
 // Typed accessor for the copied HUD values published inside PublishedSnapshot::hud_payload.
 inline std::shared_ptr<const TacticalHudCopy> published_hud_copy(const render::PublishedSnapshot& pub) {
     return std::static_pointer_cast<const TacticalHudCopy>(pub.hud_payload);
+}
+
+// #1914 (05c): typed accessor for copied tactical order-feedback facts published alongside the snapshot.
+inline std::shared_ptr<const CopiedOrderFacts> published_order_facts(const render::PublishedSnapshot& pub) {
+    return std::static_pointer_cast<const CopiedOrderFacts>(pub.order_facts_payload);
 }
 
 }  // namespace alamo::game

@@ -88,6 +88,8 @@ struct PublishedSnapshot {
     std::shared_ptr<const BeamStyleTable> beam_styles;
     // Host-owned immutable HUD copy published atomically alongside poses and timing without coupling alamo_render_sim to UI.
     std::shared_ptr<const void> hud_payload;
+    // #1914 (05c): host-owned immutable copied order-feedback facts published alongside poses and HUD copy.
+    std::shared_ptr<const void> order_facts_payload;
     // #1906: immutable battle appearance inputs (poses, sub-mesh visibility, flame proxies, emitters, weather, fog flags).
     std::shared_ptr<const PublishedAppearance> appearance;
     // #1917 (07a): immutable space reinforcement overlay inputs (grid geometry + non-allied prevention circles).

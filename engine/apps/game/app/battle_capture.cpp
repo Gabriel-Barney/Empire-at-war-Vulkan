@@ -281,16 +281,30 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
     }
 #endif
 
+    std::shared_ptr<const CopiedOrderFacts> order_facts;
+    size_t order_facts_bytes = 0;
+    if (tactical && types_) {
+        if (const sim::TacticalMode* tm = host.modes().top_tactical()) {
+            std::span<const objects::ObjectId> sel;
+            if (local_player_ >= 0 && static_cast<uint32_t>(local_player_) < host.players())
+                sel = host.selection(static_cast<uint8_t>(local_player_));
+            auto facts = std::make_shared<CopiedOrderFacts>(capture_order_facts(
+                tm->primary(), view ? &*view : nullptr, *types_, local_player_, sel, snap->tick, generation_, mode_instance_));
+            order_facts_bytes = facts->retained_bytes();
+            order_facts = std::move(facts);
+        }
+    }
+
     const uint64_t completed_ns = input.completed_ns ? input.completed_ns : steady_now_ns();
     const double copy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    const size_t copy_bytes =
-        render::snapshot_bytes(*snap) + render::appearance_bytes(*appearance) + reinforce_bytes + hud_bytes;
+    const size_t copy_bytes = render::snapshot_bytes(*snap) + render::appearance_bytes(*appearance) + reinforce_bytes + hud_bytes + order_facts_bytes;
 
     auto pub = std::make_shared<render::PublishedSnapshot>();
     pub->snapshot = snap;
     pub->table = std::move(table);
     pub->beam_styles = std::move(beam_styles);
     pub->hud_payload = std::move(hud_payload);
+    pub->order_facts_payload = std::move(order_facts);
     pub->appearance = std::move(appearance);
     pub->reinforce_overlay = std::move(reinforce_overlay);
     pub->timing.generation = generation_;
