@@ -26,6 +26,10 @@
 
 namespace alamo::game {
 
+class GameSession;
+// Submit the human fleet's select and attack-move orders to the normal command pipeline.
+bool bench_order_engage(GameSession& session, std::string* err);
+
 struct BenchNewSave {
     std::string out;                  // --bench-new-save FILE ("" = not requested)
     std::string map;                  // --bench-map (a _MP_SPACE_* or _MP_LAND_* skirmish map)
@@ -39,6 +43,7 @@ struct BenchNewSave {
     uint64_t save_after = 300;        // --bench-save-after T: ticks after the battle (or campaign) started
     uint32_t seed = 1;                // --bench-seed S
     bool maps = false;                // --bench-maps
+    bool live_space = false;          // recipe only, a second AI fleet on the opposing team
     bool active() const { return !out.empty() || maps; }
 };
 
@@ -55,7 +60,7 @@ bool make_bench_save(const GameData& data, jobs::JobSystem& js, const BenchNewSa
 // --bench-regen S.abench (a `host game` scenario whose `make` line holds the --bench-new-save arguments, without the output file):
 // makes the session again as the manifest says and writes it next to the manifest as <name>.regen.alsv (*tmp_save). The exe then runs
 // `--bench-make S --bench-save <that file>` (the scenario's own settings and camera) and deletes the file. False + *err.
-bool bench_regen_save(const GameData& data, jobs::JobSystem& js, const std::string& manifest, std::string* tmp_save, std::string* summary,
+bool bench_regen_save(GameData& data, jobs::JobSystem& js, const std::string& manifest, std::string* tmp_save, std::string* summary,
                       std::string* err);
 
 // --bench-maps: the listing, one line per map, in the skirmish list's order (space maps, then land maps).

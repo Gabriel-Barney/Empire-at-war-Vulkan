@@ -53,7 +53,9 @@ void App::post_tick() {
             return;
         }
         sync_simplified_colors();  // #468
+        const auto capture_start = Clock::now();
         bview_.capture(*session_);
+        ft_.battle_capture += static_cast<float>(ms_since(capture_start));
         if (const sim::TacticalBattle* b = session_->battle()) {
             const objects::ObjectStore& st = session_->host().modes().top_tactical()->primary();
             const game::GameSession* gs = session_.get();

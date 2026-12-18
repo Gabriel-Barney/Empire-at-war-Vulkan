@@ -589,6 +589,7 @@ bool App::render_frame() {
     ft_.wait_present += pres_ms;
     ft_.wait += pres_ms;
     if (ps == rhi::SwapchainStatus::OutOfDate || ps == rhi::SwapchainStatus::Suboptimal || as == rhi::SwapchainStatus::Suboptimal) {
+        if (bench_live_space() && bench_measuring()) bench_fail("swapchain changed during live_space measurement");
         gpu_.ring.wait_idle();
         sc_.recreate(win_.width(), win_.height());
     } else if (ps == rhi::SwapchainStatus::Error) {
@@ -635,6 +636,7 @@ void App::frame() {
     run_pending_menu_action();  // #318 t03: last frame's campaign start / save load, now that its frame was shown
     if (win_.take_activation_changed()) on_activation_changed();  // [port] alt-tab out of / back into Fullscreen
     if (win_.take_resized() && win_.width() > 0 && win_.height() > 0) {
+        if (bench_live_space() && bench_measuring()) bench_fail("window resized during live_space measurement");
         gpu_.ring.wait_idle();
         sc_.recreate(win_.width(), win_.height());
         rebuild_targets();

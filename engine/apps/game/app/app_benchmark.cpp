@@ -24,9 +24,11 @@
 //   presentation on/off check (crc_check: the save replayed with the run's recorded commands gives the same CRC log).
 #include <filesystem>
 #include <map>
+#include <sstream>
 
 #include "game_app.hpp"
 #include "alamo/core/bytes.hpp"  // write_text_file
+#include "alamo/sim/battle_ai.hpp"
 
 namespace alamo_game_app {
 
@@ -84,6 +86,36 @@ bool App::bench_start() {
         driver_.scenario.not_comparable = opt_.bench.scenario_data && !opt_.bench.make;
         bench_fail(std::string(driver_.scenario.not_comparable ? "scenario changed, not comparable: " : "") + "the save " + opt_.bench.save + " did not load");
         return true;  // init succeeded: run() writes the failed report
+    }
+    if (bench_live_space()) {
+        bool ready = false;
+#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
+        const auto* ai = session_->battles() ? session_->battles()->tactical_ai() : nullptr;
+        const auto* mode = session_->host().modes().top_tactical();
+        ready = mode && mode->kind() == objects::ModeKind::Space && ai && ai->controls(1) && ai->controls(2) &&
+                data_.battle_settings.space_steering && data_.battle_settings.parallel_combat &&
+                data_.ai && data_.ai->tactical && data_.ai->tactical->amortize_ai && !ai->world().ai_lane();
+#endif
+        if (!ready) {
+            bench_fail("live_space requires two tactical AIs in space with live settings and the AI lane off");
+            return true;
+        }
+        if (opt_.profile) {
+            // Keep the lane-only columns visible at zero in the inline reference.
+            profile::register_zone("tac.ai.capture");
+            profile::register_zone("tac.ai.collect");
+        }
+        std::printf("live_space: seed %u, AI 1+2, steering on, parallel combat on, amortization on, lane off, "
+                    "workers %u, background %u, crc every %u, profile %d\n", session_->spec().seed, js_->worker_count(),
+                    js_->background_worker_count(), session_->host().crc_cadence(), opt_.profile);
+        if (opt_.bench.make) {
+            std::string err;
+            if (!bench_order_engage(*session_, &err)) bench_fail(err);
+        } else {
+            // Session entry normally copies the replay. Record what the scheduler actually drains instead.
+            recording_ = {};
+            session_->record_to(&recording_);
+        }
     }
     driver_.bench.retry_boxes = totals_.retry_boxes;
     if (session_->pause_requested()) {  // a game saved paused: the benchmark runs it
@@ -266,6 +298,7 @@ void App::bench_frame_end() {
         if (gpu_.renderer.discard_taa_frame()) ++b.taa_discarded;
     }
     bench_trace();  // BM3
+    ft_.benchmark_sample = b.counted;
     bench_gpu_counted(b.counted);  // this frame's GPU timer scopes count only when the frame does
     if (b.counted) b.t_progress = Clock::now();
     else if (ms_since(b.t_progress) > kStallLimitMs) bench_fail("no measured frame for 60 s at tick " + std::to_string(session_->host().frame()));
@@ -274,6 +307,36 @@ void App::bench_frame_end() {
         b.wall = ms_since(b.t_start) / 1000.0;
         b.phase = P::Done;
     }
+}
+
+// Write after the GPU ring has drained. Collect the heavy tick profile in a separate diagnostic run.
+bool App::bench_write_samples() const {
+    const std::string& path = opt_.bench.report;
+    std::ostringstream frames;
+    frames << "frame,tick,ticked,wall,wait,acquire,present,sim,post_tick,capture,pre_frame,prepare,world,draw_build,cull,sort,fill,record,"
+              "post,hud_feed,hud_build,hud_record,audio,gpu,draws,units,pending_assets\n";
+    for (const FrameTimes& f : overlay_.logged_frames()) {
+        if (!f.benchmark_sample) continue;
+        frames << f.frame_index << ',' << f.sim_tick << ',' << unsigned(f.ticks_ran) << ',' << f.frame << ',' << f.wait << ','
+               << f.wait_acquire << ',' << f.wait_present << ',' << f.sim << ',' << f.snapshot << ',' << f.battle_capture << ','
+               << f.pre_frame << ',' << f.prepare << ',' << f.world_render << ',' << (f.render_cull + f.render_sort + f.render_fill)
+               << ',' << f.render_cull << ',' << f.render_sort << ','
+               << f.render_fill << ',' << f.render_record << ',' << f.render_post << ',' << f.hud_feed << ',' << f.hud_build << ','
+               << f.hud_record << ',' << f.audio << ',' << f.gpu_frame << ',' << f.draws << ',' << f.units << ',' << f.pending_assets << '\n';
+    }
+    if (!write_text_file(path + ".frames.csv", frames.str()) || !recording_.save(path + ".acmd")) return false;
+    if (!opt_.profile) return true;
+    std::ostringstream ticks;
+    ticks << "tick,total_ns";
+    const auto zones = profile::zone_count();
+    for (profile::ZoneId z = 0; z < zones; ++z) ticks << ',' << profile::zone_name(z);
+    ticks << '\n';
+    for (const auto& t : profile::snapshot()) {
+        ticks << t.frame << ',' << t.total_ns;
+        for (profile::ZoneId z = 0; z < zones; ++z) ticks << ',' << t.zone_ns[z];
+        ticks << '\n';
+    }
+    return write_text_file(path + ".ticks.csv", ticks.str());
 }
 
 int App::bench_finish() {
@@ -319,8 +382,19 @@ int App::bench_finish() {
         r.final_crc = final_crc(session_->host().crc_log());
         if (!opt_.bench.crc_out.empty()) {
             std::string e;
-            if (!session_->host().crc_log().save(opt_.bench.crc_out, &e)) std::fprintf(stderr, "benchmark: CRC log: %s\n", e.c_str());
+            if (!session_->host().crc_log().save(opt_.bench.crc_out, &e)) {
+                std::fprintf(stderr, "benchmark: CRC log: %s\n", e.c_str());
+                if (bench_live_space() && !b.failed) {
+                    b.failed = true;
+                    b.error = "cannot write live_space CRC log: " + e;
+                }
+            }
         }
+    }
+    if (!b.failed && bench_live_space() && (!recording_.command_count() ||
+        (!opt_.bench.make && recording_.to_bytes() != driver_.scenario.orders.to_bytes()))) {
+        b.failed = true;
+        b.error = "live_space: missing or mismatched admitted orders";
     }
     if (!b.failed && opt_.bench.verify && session_) {  // (a cancelled run is failed: no replay)
         r.presentation_check = crc_check() ? "match" : "diverged";

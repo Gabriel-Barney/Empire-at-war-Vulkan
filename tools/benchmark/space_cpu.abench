@@ -1,0 +1,13 @@
+ALAMO_BENCH 2
+name space_cpu
+description Kuat, 96 ships per slot, two allied Rebel AIs against the Empire
+make --bench-map _MP_SPACE_KUAT --bench-human Empire --bench-ai Rebel --bench-ships 96 --bench-save-after 1600 --bench-seed 1
+ticks 360
+host game
+mode realtime
+live_space 1
+preset bm-low
+camera 0 -1400 -1050 0 60 42 4300
+camera 120 -800 -650 0 115 32 3100
+camera 240 -300 -100 0 165 24 2700
+camera 360 0 200 0 220 40 3700

@@ -111,6 +111,7 @@ alamo_ui_gui_draw_tests                  synthetic vulkan retail+vulkan
 
 # --- Needs the game exe on real data with a window --------------------------------------------------------------
 alamo_game_bench_stale_scene             retail+vulkan
+alamo_game_bench_live_space              retail+vulkan
 
 # --- Synthetic entries whose names the families below would otherwise match (the first matching line wins) --------
 alamo_game_bench_scenario_headless       synthetic

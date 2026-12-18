@@ -112,13 +112,7 @@ bool App::init() {
         std::fprintf(stderr, "game data: %s\n", err.c_str());
         return false;
     }
-    if (opt_.live_play_modes) {  // #1515: every session's battles and tactical AI (main() decides)
-        data_.battle_settings.space_steering = true;
-        data_.battle_settings.parallel_combat = true;
-#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
-        if (data_.ai && data_.ai->tactical) data_.ai->tactical->amortize_ai = true;
-#endif
-    }
+    if (opt_.live_play_modes) data_.enable_live_play_modes();
     std::printf("data: %zu object types, %zu factions, %zu campaigns in %.0f ms\n", data_.types.size(), data_.rules.factions.size(),
                 data_.db.campaigns().size(), ms_since(t0));
     js_ = std::make_unique<jobs::JobSystem>(jobs::JobSystemConfig{opt_.workers});
@@ -545,6 +539,11 @@ int App::run() {
         if (bench_active() && bench_done()) break;
         if (script_.empty() && screen() == Screen::Menu && !ui_.gui.top() && controls_.world.key_pressed(ui::vk::kEscape)) break;
     }
+    if (bench_live_space() && driver_.bench.counted) {
+        ft_.frame = static_cast<float>(ms_since(frame_t0_));
+        overlay_.add_frame(ft_);
+        bench_sample(ft_);  // close before formatting the profile
+    }
     if (!bench_active() && (overlay_.capturing() || opt_.profile) && frame_t0_ != Clock::time_point{}) {
         ft_.frame = static_cast<float>(ms_since(frame_t0_));
         overlay_.add_frame(ft_);
@@ -554,26 +553,26 @@ int App::run() {
         live_gpu_flush();
         toggle_profile_capture();
     }
-    if (profile::enabled()) {
-        profile::stop();  // the CRC check's replays below are not part of the run
-        if (opt_.profile) {
-            if (!bench_active()) live_gpu_flush();
-            const std::vector<profile::TickRecord> ticks = profile::snapshot();
-            const std::string text =
-                overlay_.report(opt_.profile_budget) + "\n" + profile::format_mode_reports(ticks, opt_.profile_budget);
-            std::printf("%s", text.c_str());
-            if (!opt_.profile_out.empty() && !write_text_file(opt_.profile_out, text))  // #137: a UTF-8 path
-                std::fprintf(stderr, "cannot write %s\n", opt_.profile_out.c_str());
-            if (!opt_.profile_trace.empty() && !write_text_file(opt_.profile_trace, overlay_.chrome_trace(ticks)))
-                std::fprintf(stderr, "cannot write %s\n", opt_.profile_trace.c_str());
-        }
+    const bool profiling = profile::enabled();
+    if (profiling) profile::stop();  // the CRC check's replays below are not part of the run
+    int rc = bench_live_space() ? bench_finish() : 0;  // drain the measured GPU slots before formatting the profile
+    if (profiling && opt_.profile) {
+        if (!bench_active()) live_gpu_flush();
+        const std::vector<profile::TickRecord> ticks = profile::snapshot();
+        const std::string text =
+            overlay_.report(opt_.profile_budget) + "\n" + profile::format_mode_reports(ticks, opt_.profile_budget);
+        std::printf("%s", text.c_str());
+        if (!opt_.profile_out.empty() && !write_text_file(opt_.profile_out, text))  // #137: a UTF-8 path
+            std::fprintf(stderr, "cannot write %s\n", opt_.profile_out.c_str());
+        if (!opt_.profile_trace.empty() && !write_text_file(opt_.profile_trace, overlay_.chrome_trace(ticks)))
+            std::fprintf(stderr, "cannot write %s\n", opt_.profile_trace.c_str());
     }
     if (const std::string path = env_or_empty("ALAMO_AUDIO_LOG"); !path.empty()) {  // #49 / #379: the whole audio event log
         const alamo::audio::AudioSystem* as = audio_.system();
         if (!as || !write_text_file(path, as->log_text())) std::fprintf(stderr, "cannot write the audio log %s\n", path.c_str());
         else std::printf("audio log: %zu events written to %s\n", as->log().size(), path.c_str());
     }
-    int rc = bench_active() ? bench_finish() : 0;
+    if (bench_active() && !bench_live_space()) rc = bench_finish();
     if (!script_.empty()) {
         const bool finished = script_.done() && !script_.control.failed;
         std::printf("smoke %s: %zu / %zu steps, %" PRIu64 " frames, %" PRIu64 " battles, galactic AI orders %" PRIu64 "\n", opt_.smoke.c_str(),
@@ -972,9 +971,9 @@ int main(int argc, char** argv) {
     if (opt.crc_every > 0) alamo::sim::SimHost::set_default_crc_cadence(opt.crc_every);
     // Enable high-throughput deterministic simulation modes by default for live play (non-smoke, non-benchmark):
     // 2D static/threat navgrid + ORCA space steering, parallel hardpoint combat with per-unit counter RNG, and
-    // deterministic FreeStore/plan AI amortization. Smoke and benchmark runs keep retail-exact defaults.
+    // deterministic FreeStore/plan AI amortization. Only live_space recipes opt in among benchmarks.
     // App::init gives them to every session through its GameData (#1515).
-    opt.live_play_modes = opt.smoke.empty() && !opt.bench.active();
+    opt.live_play_modes = opt.smoke.empty() && (!opt.bench.active() || (opt.bench.scenario_data && opt.bench.scenario_data->live_space));
     const bool above = opt.priority >= 0 ? opt.priority == 1 : opt.smoke.empty();
     set_process_priority(above);
     // SIMP sp1 (design 4.1): no power throttling of the process; the sim thread (this one) one priority step up with the

@@ -609,6 +609,7 @@ BattleAi::WorldCounts BattleAi::world_counts() const {
 void BattleAi::lane_sync() { lane_join(); }
 
 void BattleAi::lane_collect() {
+    ALAMO_PROFILE_SCOPE("tac.ai.collect");
     lane_join();  // #636
     if (!lane_job_.pending) return;
     lane_job_.pending = false;

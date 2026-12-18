@@ -570,6 +570,13 @@ function(alamo_game_add_exe)
   # second run forcing every 3rd settled frame to be redrawn: still identical PNGs (the redraws leave the TAA history).
   set(_bench_out ${_smoke_out}/bench)
   file(MAKE_DIRECTORY ${_bench_out})
+  if(ALAMO_BENCH_PYTHON)
+    add_test(NAME alamo_game_bench_live_space
+             COMMAND ${ALAMO_BENCH_PYTHON} -B -I ${PROJECT_SOURCE_DIR}/tools/benchmark/test_space_reference.py
+                     --replay $<TARGET_FILE:alamo_game> ${_bench_out}/live_space)
+    set_tests_properties(alamo_game_bench_live_space PROPERTIES TIMEOUT 600)
+    alamo_label_slow(alamo_game_bench_live_space)
+  endif()
   foreach(_case fixed:smoke_battle:fixed:0 fixed_galactic:smoke_main:fixed:0 realtime:smoke_main:realtime:0
                 fixed_taa:smoke_battle:fixed:1)
     string(REPLACE ":" ";" _parts ${_case})
