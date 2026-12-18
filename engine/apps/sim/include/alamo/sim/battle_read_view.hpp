@@ -317,6 +317,7 @@ public:
     virtual bool fog_object_hidden(int32_t player, ObjectId id, bool force) const = 0;
     virtual bool pad_hidden(int32_t player, ObjectId id) const = 0;  // #1240 TacticalBattle::pad_hidden
     virtual bool fog_reinforce_overlay(int32_t player, std::vector<uint8_t>& out) const = 0;
+    virtual bool fog_reinforce_source(int32_t player, tactical::fog::ReinforceOverlaySource& out) const = 0;
 
 private:
     virtual const tactical::abilities::UnitAbilityRecord* ability_record(ObjectId id, uint8_t ability) const = 0;  // null: none
@@ -523,6 +524,7 @@ public:
     bool fog_object_hidden(int32_t player, ObjectId id, bool force) const override;
     bool pad_hidden(int32_t player, ObjectId id) const override;
     bool fog_reinforce_overlay(int32_t player, std::vector<uint8_t>& out) const override;
+    bool fog_reinforce_source(int32_t player, tactical::fog::ReinforceOverlaySource& out) const override;
 
 private:
     const tactical::abilities::UnitAbilityRecord* ability_record(ObjectId id, uint8_t ability) const override;

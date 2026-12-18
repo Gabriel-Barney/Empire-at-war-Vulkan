@@ -10,6 +10,7 @@
 //     real data (ALAMO_FOC_DATA): _MP_LAND_ENDOR with a sim FogOfWar grid, scorch decals and a unit track,
 //     PNGs written to the build directory (r5_endor_fog.png, r5_endor_nofog.png, r5_endor_decals.png)
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -30,6 +31,8 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/render/blob_shadows.hpp"
 #include "alamo/render/fog_view.hpp"
+#include "alamo/render/reinforce_mask.hpp"
+#include "alamo/render/snapshot_exchange.hpp"
 #include "alamo/render/lod.hpp"
 #include "alamo/render/map_scene.hpp"
 #include "alamo/render/pipelines.hpp"
@@ -211,6 +214,271 @@ static void test_fog_sim_grid() {
     render::InterpolatedFrame f;
     render::interpolate(nullptr, s, 1.0f, render::InterpMode::Original, f);
     CHECK(f.fog == s.fog);
+}
+
+// #1917 (07a): owner-captured PublishedReinforceOverlay + main-thread ReinforceMaskCache parity, lifecycle & cost.
+static void test_reinforce_mask_cache() {
+    namespace fw = tactical::fog;
+
+    // Independent reference oracle: iterates every cell and evaluates FogGrid::cell_centre + FogOfWar::reinforce_sample.
+    auto ref_sample = [](const fw::FogOfWar& fog, int32_t player, std::span<const fw::PreventionCircle> raw,
+                         std::vector<uint8_t>& out) -> bool {
+        out.clear();
+        const fw::FogGrid* g = fog.started() ? fog.grid(player) : nullptr;
+        if (!g) return false;
+        out.resize(g->cells());
+        for (uint32_t i = 0; i < g->cells(); ++i) {
+            float x = 0.0f, y = 0.0f;
+            g->cell_centre(i, x, y);
+            out[i] = fog.reinforce_sample(player, x, y, raw);
+        }
+        return true;
+    };
+
+    // 1. Alliances & out-of-range owner fallback + top-row orientation + exact-radius strict '<' boundary.
+    fw::FogOfWar fog;
+    fw::FogSetup setup;
+    setup.mode = fw::FogMode::Space;
+    setup.box = {0.0f, 0.0f, 1000.0f, 800.0f};  // 10 x 8 cells of 100 x 100
+    setup.constants.desired_space_cell_size = 100.0f;
+    setup.players = {{0, true, true}, {1, true, false}, {2, true, false}, {3, false, false}};
+    fog.start(setup);
+    fog.set_relation(0, 1, 0);  // player 1 is allied with 0
+    fog.set_relation(0, 2, 1);  // player 2 is enemy of 0
+
+    // Cell centres: col c -> x = 50 + 100*c, row r -> y = 750 - 100*r (row 0 = max-y edge).
+    // Exact boundary tests:
+    //   * enemy at (250, 450) [col 2, row 3] radius 100: (350, 450) is at distance == 100 (allowed: strict <),
+    //     (250, 450) is at distance 0 (blocked).
+    //   * enemy at (150, 550) [col 1, row 2] radius 500: (450, 150) [col 4, row 6] is at exact 3-4-5 distance 500 (allowed).
+    const std::vector<fw::PreventionCircle> initial_circles = {
+        {0, 550.0f, 350.0f, 400.0f},    // self (allied) -> must NOT be published
+        {1, 650.0f, 250.0f, 400.0f},    // ally -> must NOT be published
+        {2, 250.0f, 450.0f, 100.0f},    // enemy, exact 100-unit boundary
+        {-1, 50.0f, 750.0f, 40.0f},     // negative out-of-range owner -> non-allied (top-row col 0, row 0)
+        {99, 950.0f, 50.0f, 40.0f},     // high out-of-range owner -> non-allied (bottom-row col 9, row 7)
+        {2, 150.0f, 550.0f, 500.0f},    // enemy, exact 3-4-5 right triangle boundary at (450, 150)
+    };
+    const auto ov0 = render::capture_reinforce_overlay(fog, 0, initial_circles);
+    CHECK(ov0 && ov0->valid && ov0->local_player == 0 && ov0->width == 10 && ov0->height == 8);
+    CHECK(ov0->circles.size() == 4);  // owners 0 and 1 filtered out; owners 2, -1, 99, 2 kept
+
+    // Out-of-range owner equality fallback: player 99 is allied with owner 99 (p == owner), enemy of all others.
+    {
+        std::vector<fw::ReinforceBlockerCircle> filtered99;
+        fog.filter_reinforce_circles(99, initial_circles, filtered99);
+        CHECK(filtered99.size() == 5);  // owner 99 excluded, all other 5 included
+    }
+
+    render::ReinforceMaskCache cache;
+    // Hidden tick must NOT build or allocate a rasterized mask.
+    CHECK(!cache.update(1, 1, ov0.get(), false));
+    CHECK(!cache.has_mask() && cache.stats().rebuilds == 0 && cache.stats().hidden_skips == 1);
+
+    // Visible open builds the mask and matches both FogOfWar::reinforce_overlay and the per-cell oracle bit-for-bit.
+    CHECK(cache.update(1, 1, ov0.get(), true));
+    CHECK(cache.has_mask() && cache.stats().rebuilds == 1 && cache.stats().hits == 0);
+    std::vector<uint8_t> ref_mask, fog_mask;
+    CHECK(ref_sample(fog, 0, initial_circles, ref_mask));
+    CHECK(fog.reinforce_overlay(0, initial_circles, fog_mask));
+    CHECK(cache.mask().size() == ref_mask.size());
+    CHECK(std::equal(cache.mask().begin(), cache.mask().end(), ref_mask.begin(), ref_mask.end()));
+    CHECK(fog_mask == ref_mask);
+
+    // Verify top-row orientation and exact-radius strict '<' points directly.
+    CHECK(cache.mask()[0 * 10 + 0] == 0);      // (50, 750) top-left blocked by owner -1
+    CHECK(cache.mask()[7 * 10 + 9] == 0);      // (950, 50) bottom-right blocked by owner 99
+    CHECK(cache.mask()[7 * 10 + 0] == 0xFF);   // (50, 50) bottom-left clear
+    CHECK(cache.mask()[0 * 10 + 9] == 0xFF);   // (950, 750) top-right clear
+    CHECK(cache.mask()[6 * 10 + 4] == 0xFF);   // (450, 150): exact 3-4-5 distance 500 == radius -> strict '<' allows it!
+
+    // Also verify single-circle exact-radius boundary (distance == 100 vs nextafter > 100).
+    {
+        const std::vector<fw::PreventionCircle> exact_r = {{2, 250.0f, 450.0f, 100.0f}};
+        const auto ov_eq = render::capture_reinforce_overlay(fog, 0, exact_r);
+        render::ReinforceMaskCache c_eq;
+        CHECK(c_eq.update(1, 1, ov_eq.get(), true));
+        CHECK(c_eq.mask()[3 * 10 + 2] == 0);     // centre (250, 450): dist 0 < 100 -> blocked
+        CHECK(c_eq.mask()[3 * 10 + 3] == 0xFF);  // neighbour (350, 450): dist == 100 -> allowed (strict <)
+        CHECK(c_eq.mask()[2 * 10 + 2] == 0xFF);  // neighbour (250, 550): dist == 100 -> allowed
+        const std::vector<fw::PreventionCircle> eps_r = {{2, 250.0f, 450.0f, std::nextafter(100.0f, 101.0f)}};
+        const auto ov_eps = render::capture_reinforce_overlay(fog, 0, eps_r);
+        CHECK(c_eq.update(1, 1, ov_eps.get(), true));
+        CHECK(c_eq.mask()[3 * 10 + 3] == 0);  // dist 100 < nextafter(100) -> blocked
+        CHECK(c_eq.mask()[2 * 10 + 2] == 0);
+        std::vector<uint8_t> eps_ref;
+        CHECK(ref_sample(fog, 0, eps_r, eps_ref));
+        CHECK(std::equal(c_eq.mask().begin(), c_eq.mask().end(), eps_ref.begin(), eps_ref.end()));
+    }
+
+    // 2. Paused off -> on -> off -> on (zero ticks elapsed!): cached redraw & re-open hit cache with zero rebuilds.
+    const uint64_t rebuilds_before_pause = cache.stats().rebuilds;
+    CHECK(cache.update(1, 1, ov0.get(), true));  // cached redraw
+    CHECK(cache.stats().rebuilds == rebuilds_before_pause && cache.stats().hits == 1);
+    CHECK(!cache.update(1, 1, ov0.get(), false));  // toggle off while paused
+    CHECK(cache.stats().rebuilds == rebuilds_before_pause);
+    CHECK(cache.update(1, 1, ov0.get(), true));  // toggle back on while paused -> cache hit!
+    CHECK(cache.stats().rebuilds == rebuilds_before_pause && cache.stats().hits == 2);
+    CHECK(std::equal(cache.mask().begin(), cache.mask().end(), ref_mask.begin(), ref_mask.end()));
+
+    // Verify FogRenderer integration on paused toggle (base FogFrameInput has empty reinforce!).
+    auto base_fog = render::fog_frame_input(fog.render_view(0));
+    CHECK(base_fog && base_fog->reinforce.empty());
+    render::FogRenderer fr;
+    fr.set_space_reinforce(false);
+    CHECK(fr.build(cache.fog_input_for(*base_fog, false), true) && !fr.stats().reinforce_sampled);
+    fr.set_space_reinforce(true);
+    CHECK(fr.build(cache.fog_input_for(*base_fog, true), true) && fr.stats().reinforce_sampled);
+    fr.set_space_reinforce(false);
+    CHECK(fr.build(cache.fog_input_for(*base_fog, false), true) && !fr.stats().reinforce_sampled);
+
+    // 3. Zero circles (valid == true, circles.empty()) vs unavailable grid (valid == false).
+    const std::vector<fw::PreventionCircle> only_allies = {{0, 150.0f, 150.0f, 200.0f}, {1, 250.0f, 250.0f, 200.0f}};
+    const auto ov_zero = render::capture_reinforce_overlay(fog, 0, only_allies);
+    CHECK(ov_zero && ov_zero->valid && ov_zero->circles.empty());
+    CHECK(cache.update(1, 1, ov_zero.get(), true));
+    CHECK(cache.has_mask() && cache.mask().size() == 80);
+    CHECK(std::all_of(cache.mask().begin(), cache.mask().end(), [](uint8_t v) { return v == 0xFF; }));
+    fr.set_space_reinforce(true);
+    CHECK(fr.build(cache.fog_input_for(*base_fog, true), true) && fr.stats().reinforce_sampled);
+
+    const auto ov_unavail = render::capture_reinforce_overlay(fog, 3, initial_circles);  // player 3 has no grid
+    CHECK(ov_unavail && !ov_unavail->valid && ov_unavail->circles.empty());
+    CHECK(!cache.update(1, 1, ov_unavail.get(), true));
+    CHECK(!cache.has_mask() && cache.mask().empty());
+    CHECK(fr.build(cache.fog_input_for(*base_fog, true), true) && !fr.stats().reinforce_sampled);
+
+    // 4. Unit movement, spawn, flush, ownership/alliance changes, new grids, and session/load changes.
+    std::vector<fw::PreventionCircle> dyn = {{2, 250.0f, 450.0f, 150.0f}};
+    auto check_dyn = [&](uint64_t gen, uint64_t mode, int32_t player, bool expect_rebuild) {
+        const uint64_t prev_rebuilds = cache.stats().rebuilds;
+        const auto ov = render::capture_reinforce_overlay(fog, player, dyn);
+        CHECK(ov && ov->valid);
+        CHECK(cache.update(gen, mode, ov.get(), true));
+        CHECK((cache.stats().rebuilds == prev_rebuilds + 1) == expect_rebuild);
+        CHECK(ref_sample(fog, player, dyn, ref_mask));
+        CHECK(cache.mask().size() == ref_mask.size());
+        CHECK(std::equal(cache.mask().begin(), cache.mask().end(), ref_mask.begin(), ref_mask.end()));
+    };
+    check_dyn(1, 1, 0, true);                  // baseline after unavailable
+    check_dyn(1, 1, 0, false);                 // unchanged -> cache hit
+    dyn[0].x += 50.0f;                         // unit movement
+    check_dyn(1, 1, 0, true);
+    dyn.push_back({2, 750.0f, 650.0f, 200.0f});  // spawn
+    check_dyn(1, 1, 0, true);
+    dyn.erase(dyn.begin());                    // flush
+    check_dyn(1, 1, 0, true);
+    dyn[0].owner = 1;                          // ownership change to allied player 1 -> excluded
+    check_dyn(1, 1, 0, true);
+    fog.set_relation(0, 1, 1);                 // alliance change: player 1 becomes enemy -> included
+    check_dyn(1, 1, 0, true);
+    fog.set_relation(0, 1, 0);                 // alliance restored -> excluded again
+    check_dyn(1, 1, 0, true);
+    check_dyn(2, 1, 0, true);                  // session generation change (save/load)
+    check_dyn(2, 2, 0, true);                  // mode_instance change (new battle)
+    check_dyn(2, 2, 2, true);                  // local_player change
+    // New grid geometry (different box & cell size).
+    fw::FogSetup setup2 = setup;
+    setup2.box = {-200.0f, -100.0f, 1000.0f, 900.0f};
+    setup2.constants.desired_space_cell_size = 120.0f;
+    fog.start(setup2);
+    check_dyn(2, 2, 0, true);
+
+    // 5. Dense synthetic space battle benchmark (128x128 grid, 64 non-allied + 32 allied = 96 prevention circles).
+    fw::FogOfWar dense_fog;
+    fw::FogSetup dense_setup;
+    dense_setup.mode = fw::FogMode::Space;
+    dense_setup.box = {-6400.0f, -6400.0f, 6400.0f, 6400.0f};
+    dense_setup.constants.desired_space_cell_size = 100.0f;  // exact 128 x 128
+    dense_setup.players = {{0, true, true}, {1, true, false}, {2, true, false}};
+    dense_fog.start(dense_setup);
+    dense_fog.set_relation(0, 1, 0);
+    dense_fog.set_relation(0, 2, 1);
+
+    std::vector<fw::PreventionCircle> dense_circles;
+    dense_circles.reserve(96);
+    for (int i = 0; i < 64; ++i) {
+        const float cx = -5600.0f + static_cast<float>((i % 8) * 1600) + static_cast<float>((i * 37) % 190 - 95);
+        const float cy = -5600.0f + static_cast<float>((i / 8) * 1600) + static_cast<float>((i * 53) % 190 - 95);
+        const float rad = 300.0f + static_cast<float>((i % 7) * 90);
+        dense_circles.push_back({2, cx, cy, rad});
+    }
+    for (int i = 0; i < 32; ++i) {
+        const float cx = -5000.0f + static_cast<float>((i % 8) * 1400);
+        const float cy = -4500.0f + static_cast<float>((i / 8) * 2800);
+        dense_circles.push_back({i % 2 == 0 ? 0 : 1, cx, cy, 450.0f});
+    }
+
+    const auto dense_ov = render::capture_reinforce_overlay(dense_fog, 0, dense_circles);
+    CHECK(dense_ov && dense_ov->valid && dense_ov->width == 128 && dense_ov->height == 128 && dense_ov->circles.size() == 64);
+    render::ReinforceMaskCache dense_cache;
+    CHECK(dense_cache.update(1, 1, dense_ov.get(), true));
+    CHECK(ref_sample(dense_fog, 0, dense_circles, ref_mask));
+    CHECK(dense_cache.mask().size() == 128u * 128u);
+    CHECK(std::equal(dense_cache.mask().begin(), dense_cache.mask().end(), ref_mask.begin(), ref_mask.end()));
+
+    auto percentile = [](std::vector<double>& v, double p) -> double {
+        std::sort(v.begin(), v.end());
+        const size_t idx = std::min(v.size() - 1, static_cast<size_t>(p * static_cast<double>(v.size())));
+        return v[idx];
+    };
+    constexpr int kSamples = 200;
+    std::vector<double> owner_us, first_open_us, cached_us, invalidation_us;
+    owner_us.reserve(kSamples);
+    first_open_us.reserve(kSamples);
+    cached_us.reserve(kSamples);
+    invalidation_us.reserve(kSamples);
+
+    for (int i = 0; i < kSamples; ++i) {
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto ov = render::capture_reinforce_overlay(dense_fog, 0, dense_circles);
+        const auto t1 = std::chrono::steady_clock::now();
+        owner_us.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+        CHECK(ov->circles.size() == 64);
+    }
+    for (int i = 0; i < kSamples; ++i) {
+        render::ReinforceMaskCache cold;
+        const auto t0 = std::chrono::steady_clock::now();
+        const bool ok = cold.update(1, 1, dense_ov.get(), true);
+        const auto t1 = std::chrono::steady_clock::now();
+        first_open_us.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+        CHECK(ok && cold.stats().rebuilds == 1);
+    }
+    for (int i = 0; i < kSamples; ++i) {
+        const auto t0 = std::chrono::steady_clock::now();
+        const bool ok = dense_cache.update(1, 1, dense_ov.get(), true);
+        const auto t1 = std::chrono::steady_clock::now();
+        cached_us.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+        CHECK(ok);
+    }
+    CHECK(dense_cache.stats().rebuilds == 1 && dense_cache.stats().hits == static_cast<uint64_t>(kSamples));
+
+    std::vector<fw::PreventionCircle> moved = dense_circles;
+    for (int i = 0; i < kSamples; ++i) {
+        moved[static_cast<size_t>(i % 64)].x += 12.5f;
+        const auto ov_m = render::capture_reinforce_overlay(dense_fog, 0, moved);
+        const auto t0 = std::chrono::steady_clock::now();
+        const bool ok = dense_cache.update(1, 1, ov_m.get(), true);
+        const auto t1 = std::chrono::steady_clock::now();
+        invalidation_us.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+        CHECK(ok);
+    }
+    CHECK(dense_cache.stats().rebuilds == 1 + static_cast<uint64_t>(kSamples));
+
+    const size_t published_bytes = render::reinforce_overlay_bytes(*dense_ov);
+    const size_t legacy_grid_bytes = sizeof(render::FogFrameInput) + 3u * (128u * 128u);  // state+fade+reinforce copy
+    std::printf(
+        "reinforce mask cache (128x128, 64 non-allied / 96 total circles): OK\n"
+        "  bytes_published=%zu (vs legacy_fog_recopy=%zu)\n"
+        "  owner_scan_copy_us: p50=%.2f p99=%.2f\n"
+        "  first_open_us:      p50=%.2f p99=%.2f\n"
+        "  cached_redraw_us:   p50=%.2f p99=%.2f\n"
+        "  invalidation_us:    p50=%.2f p99=%.2f\n",
+        published_bytes, legacy_grid_bytes,
+        percentile(owner_us, 0.50), percentile(owner_us, 0.99),
+        percentile(first_open_us, 0.50), percentile(first_open_us, 0.99),
+        percentile(cached_us, 0.50), percentile(cached_us, 0.99),
+        percentile(invalidation_us, 0.50), percentile(invalidation_us, 0.99));
 }
 #endif
 
@@ -2891,6 +3159,7 @@ int main() {
     test_fog_rules();
 #ifdef ALAMO_R5_HAVE_FOG
     test_fog_sim_grid();
+    test_reinforce_mask_cache();
 #endif
     test_snapshot_plumbing();
     test_oi_snapshot();

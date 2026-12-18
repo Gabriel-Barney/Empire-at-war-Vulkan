@@ -158,6 +158,36 @@ struct PreventionCircle {
     float x = 0.0f, y = 0.0f, radius = 0.0f;
 };
 
+// A pre-filtered non-allied prevention circle ready for overlay rasterization (strict < against radius_sq).
+struct ReinforceBlockerCircle {
+    float x = 0.0f, y = 0.0f, radius = 0.0f, radius_sq = 0.0f;
+    bool operator==(const ReinforceBlockerCircle&) const = default;
+};
+
+// Local player's grid geometry and non-allied prevention circles captured on the simulation owner.
+struct ReinforceOverlaySource {
+    bool valid = false;  // false = no grid available; true with empty circles = valid grid with zero blockers
+    int32_t player = -1;
+    int32_t width = 0, height = 0;
+    FogBox box{};
+    float cell_w = 0.0f, cell_h = 0.0f;
+    std::vector<ReinforceBlockerCircle> circles;
+};
+
+// SpaceReinforceFOWSampler point test over pre-filtered non-allied circles (2-D, strict <, compared squared).
+inline uint8_t reinforce_sample_filtered(float x, float y, std::span<const ReinforceBlockerCircle> blockers) {
+    for (const ReinforceBlockerCircle& c : blockers) {
+        const float dx = x - c.x, dy = y - c.y;
+        if (dx * dx + dy * dy < c.radius_sq) return 0;
+    }
+    return 0xFF;
+}
+
+// Rasterizes pre-filtered non-allied prevention circles onto a W x H grid (row 0 = max-y edge, matching
+// FogGrid::cell_centre and FogOfWar::reinforce_overlay bit-for-bit). False (out emptied) on invalid geometry.
+bool build_reinforce_overlay_mask(int32_t width, int32_t height, const FogBox& box, float cell_w, float cell_h,
+                                  std::span<const ReinforceBlockerCircle> blockers, std::vector<uint8_t>& out);
+
 class FogOfWar {
 public:
     void start(const FogSetup& setup);
@@ -273,6 +303,9 @@ public:
     // SpaceReinforceFOWSampler vf0 0x4d92d0(mode, p, pos): 0 when a NON-ALLIED circle covers pos (2-D, strict <,
     // compared squared), else 0xFF. Render only (palette 3, SpaceReinforceFOWColor).
     uint8_t reinforce_sample(int32_t p, float x, float y, std::span<const PreventionCircle> circles) const;
+    // Filters `circles` to those not allied with `p` (exact FogOfWar::allied rule, including out-of-range fallback).
+    void filter_reinforce_circles(int32_t p, std::span<const PreventionCircle> circles,
+                                  std::vector<ReinforceBlockerCircle>& out) const;
     // The sampler at every cell centre of p's grid (W x H, row 0 = max-y edge, like state()); false (out
     // emptied) when p has no grid.
     bool reinforce_overlay(int32_t p, std::span<const PreventionCircle> circles, std::vector<uint8_t>& out) const;

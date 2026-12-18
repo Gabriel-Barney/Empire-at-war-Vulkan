@@ -7,6 +7,7 @@
 
 #include "alamo/lua/presentation.hpp"
 #include "alamo/render/map_scene.hpp"
+#include "alamo/render/reinforce_mask.hpp"
 #include "alamo/render/snapshot_fill.hpp"
 #ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
 #include "alamo/render/anim/anim_pose_cache.hpp"
@@ -155,7 +156,9 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
     in.prev = prev_snapshot_.get();
     in.local_player = local_player_;
     in.draw_fog = session.view_draws_fog();
-    in.fog_reinforce = space_ && input.fog_reinforce;
+    // #1917 (07a): reinforcement overlay mask is built and cached on main from PublishedReinforceOverlay so hidden
+    // ticks never rasterize or re-copy a full fog-grid mask on the simulation owner.
+    in.fog_reinforce = false;
     in.script_hidden = [&session](objects::ObjectId id) { return session.script_hidden(id); };
     std::vector<render::SnapshotEffect> lob_fx, lua_fx;
     if (view && tactical) lob_fx = lob_chargeup_effects(*view, *table);
@@ -195,6 +198,15 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
     in.target_poses = &target_poses;
     in.types = types_;
     if (!render::fill_snapshot(host, view ? &*view : nullptr, in, *snap, pf)) return out;
+
+    // #1917 (07a): capture the local player's grid geometry and non-allied prevention circles on every space tick
+    // so main can toggle the reinforcement overlay immediately even while paused (zero ticks).
+    std::shared_ptr<const render::PublishedReinforceOverlay> reinforce_overlay;
+    size_t reinforce_bytes = 0;
+    if (space_ && view && in.draw_fog) {
+        reinforce_overlay = render::capture_reinforce_overlay(*view, local_player_);
+        if (reinforce_overlay) reinforce_bytes = render::reinforce_overlay_bytes(*reinforce_overlay);
+    }
 
     if (animated) {
         out.corpses_added = static_cast<uint32_t>(corpses.size());
@@ -271,7 +283,8 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
 
     const uint64_t completed_ns = input.completed_ns ? input.completed_ns : steady_now_ns();
     const double copy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    const size_t copy_bytes = render::snapshot_bytes(*snap) + render::appearance_bytes(*appearance) + hud_bytes;
+    const size_t copy_bytes =
+        render::snapshot_bytes(*snap) + render::appearance_bytes(*appearance) + reinforce_bytes + hud_bytes;
 
     auto pub = std::make_shared<render::PublishedSnapshot>();
     pub->snapshot = snap;
@@ -279,6 +292,7 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
     pub->beam_styles = std::move(beam_styles);
     pub->hud_payload = std::move(hud_payload);
     pub->appearance = std::move(appearance);
+    pub->reinforce_overlay = std::move(reinforce_overlay);
     pub->timing.generation = generation_;
     pub->timing.mode_instance = mode_instance_;
     pub->timing.tick = snap->tick;

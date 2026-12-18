@@ -179,6 +179,8 @@ public:
     std::vector<std::pair<int32_t, int32_t>> fog_allies;  // (player, owner) pairs, either order; a player is its own ally
     bool reinforce_on = false;
     std::vector<uint8_t> reinforce_cells;
+    bool reinforce_source_on = false;
+    tactical::fog::ReinforceOverlaySource reinforce_source;
 
     Player& player(int32_t p) { return players[p]; }
     Unit& unit(ObjectId id) { return units[id]; }
@@ -378,6 +380,16 @@ public:
         if (!reinforce_on) return false;
         out = reinforce_cells;
         return true;
+    }
+    bool fog_reinforce_source(int32_t player, tactical::fog::ReinforceOverlaySource& out) const override {
+        if (!reinforce_source_on) {
+            out = {};
+            out.player = player;
+            return false;
+        }
+        out = reinforce_source;
+        if (out.player < 0) out.player = player;
+        return out.valid;
     }
 
     // #811

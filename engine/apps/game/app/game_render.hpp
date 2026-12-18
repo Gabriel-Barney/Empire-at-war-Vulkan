@@ -24,6 +24,7 @@
 #include "alamo/render/beams.hpp"       // R5 ability beams
 #include "alamo/render/blob_shadows.hpp"  // vis1 t02 object blob shadows
 #include "alamo/render/fog_view.hpp"
+#include "alamo/render/reinforce_mask.hpp"
 #include "alamo/render/galactic/galactic_snapshot.hpp"
 #include "alamo/render/galactic/galactic_view.hpp"
 #include "alamo/render/galactic/planet_portrait.hpp"
@@ -361,7 +362,7 @@ public:
     // #998 (legacy docs/re/STORY_PRESENTATION_LUA.md 2.1 / 2.7): the Lua cinematic camera clears the FOW render option: no
     // fog-of-war overlay while `hidden` (the fogged objects stay hidden). Re-applied at the next pre_frame.
     void set_fow_render_hidden(bool hidden) {
-        if (hidden != fow_render_hidden_) fog_tick_ = ~uint64_t{0};
+        if (hidden != fow_render_hidden_) reinforce_overlay_.sync.reset();
         fow_render_hidden_ = hidden;
     }
     const render::FogRenderer& fog() const { return fog_; }
@@ -460,7 +461,12 @@ private:
     render::BeamBoneFn beam_bone_;        // bone world positions (HP_trac_bone, hardpoint / muzzle bones)
     bool beams_on_ = false;               // the renderer's beam pass is initialised for this battle
     render::LaserConstants laser_k_;      // GameConstants Laser_Beam / Kite_Z_Scale_Factor
-    uint64_t last_tick_ = 0, fog_tick_ = ~uint64_t{0};
+    uint64_t last_tick_ = 0;
+    struct ReinforceOverlayState {
+        render::FogSyncKey sync;
+        render::ReinforceMaskCache mask;
+        void reset() { sync.reset(); mask.reset(); }
+    } reinforce_overlay_;
     BattleCaptureInput make_capture_input() const;
     void record_capture_stats(const BattleCaptureOutput& res);
 

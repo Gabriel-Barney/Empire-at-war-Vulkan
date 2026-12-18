@@ -1,6 +1,13 @@
-// #1514. Drive ticks and frames independently. No GPU or game data.
+// #1514, #1917. Drive ticks and frames independently. No GPU or game data.
+#include <algorithm>
+#include <vector>
+
 #include "../app/battle_overlays.hpp"
 #include "alamo/game/battle_notice_batch.hpp"
+#include "alamo/render/fog_view.hpp"
+#include "alamo/render/reinforce_mask.hpp"
+#include "alamo/render/snapshot_exchange.hpp"
+#include "alamo/tactical/fog/fog_of_war.hpp"
 #include "alamo/test/stub_battle_view.hpp"
 #include "alamo/test/support.hpp"
 
@@ -124,6 +131,157 @@ static void test_ordered_battle_notices_05b() {
         CHECK(pumped.size() == 3);
     }
 }
+static void test_space_reinforce_pause_toggle() {
+    namespace fw = tactical::fog;
+    game::BattleOverlays state;
+    game::TacticalTargeting picks;
+    test::StubBattleView battle;
+    ui::HudConstants hud;
+    hud.space_reinforce_feedback_only_while_dragging = true;
+
+    // Build a real space FogOfWar grid and configure StubBattleView::fog_reinforce_source from it.
+    fw::FogOfWar fog;
+    fw::FogSetup setup;
+    setup.mode = fw::FogMode::Space;
+    setup.box = {0.0f, 0.0f, 800.0f, 600.0f};  // 8 x 6 cells of 100 x 100
+    setup.constants.desired_space_cell_size = 100.0f;
+    setup.players = {{0, true, true}, {1, true, false}, {2, true, false}};
+    fog.start(setup);
+    fog.set_relation(0, 1, 0);  // allied
+    fog.set_relation(0, 2, 1);  // enemy
+
+    std::vector<fw::PreventionCircle> raw = {
+        {0, 150.0f, 450.0f, 200.0f},   // self (allied)
+        {1, 250.0f, 350.0f, 200.0f},   // ally
+        {2, 450.0f, 250.0f, 150.0f},   // enemy blocker
+        {-1, 50.0f, 550.0f, 40.0f},    // out-of-range neutral -> non-allied (top row)
+    };
+    auto sync_stub_source = [&](bool available, int32_t player) {
+        battle.reinforce_source_on = available;
+        battle.reinforce_source = {};
+        if (!available) return;
+        const fw::FogGrid* g = fog.grid(player);
+        if (!g) return;
+        battle.reinforce_source.valid = true;
+        battle.reinforce_source.player = player;
+        battle.reinforce_source.width = g->width();
+        battle.reinforce_source.height = g->height();
+        battle.reinforce_source.box = g->box();
+        battle.reinforce_source.cell_w = g->cell_w();
+        battle.reinforce_source.cell_h = g->cell_h();
+        fog.filter_reinforce_circles(player, raw, battle.reinforce_source.circles);
+    };
+
+    render::SnapshotExchange exchange;
+    auto publish_tick = [&](uint64_t gen, uint64_t mode, uint64_t tick, int32_t player) {
+        auto snap = std::make_shared<render::SimSnapshot>();
+        snap->tick = tick;
+        snap->mode = objects::ModeKind::Space;
+        snap->fog = render::fog_frame_input(fog.render_view(player));
+        CHECK(snap->fog && snap->fog->reinforce.empty());  // hidden ticks never copy a full reinforce mask
+
+        render::PublishedSnapshot pub;
+        pub.snapshot = snap;
+        pub.reinforce_overlay = render::capture_reinforce_overlay(battle, player);
+        pub.timing.generation = gen;
+        pub.timing.mode_instance = mode;
+        pub.timing.tick = tick;
+        exchange.publish(std::move(pub));
+    };
+
+    // Mirrors BattleView::set_space_reinforcement_overlay + BattleView::pre_frame (CPU side).
+    render::FogRenderer fog_renderer;
+    render::FogSyncKey fog_sync;
+    render::ReinforceMaskCache reinforce_mask;
+    uint64_t fog_builds = 0;
+    auto pre_frame_step = [&](const game::BattleOverlayFrame& ov) {
+        if (fog_renderer.space_reinforce() != ov.space_reinforcement) {
+            fog_renderer.set_space_reinforce(ov.space_reinforcement);
+            fog_sync.reset();
+        }
+        const auto held = exchange.acquire();
+        const auto p = held.snapshots();
+        if (!p.curr) return;
+        const auto& timing = held.curr->timing;
+        if (fog_sync.matches(timing.generation, timing.mode_instance, p.curr->tick, held.published)) return;
+        fog_sync.set(timing.generation, timing.mode_instance, p.curr->tick, held.published);
+        if (p.curr->fog) {
+            const bool want = fog_renderer.space_reinforce();
+            reinforce_mask.update(timing.generation, timing.mode_instance, held.curr->reinforce_overlay.get(), want);
+            CHECK(fog_renderer.build(reinforce_mask.fog_input_for(*p.curr->fog, want), true));
+            ++fog_builds;
+        }
+    };
+
+    // Tick 1 published while overlay is OFF.
+    sync_stub_source(true, 0);
+    publish_tick(1, 1, 1, 0);
+    const auto& f0 = state.frame(picks, hud, {.battle = true, .space = true}, 10.0);
+    CHECK(!f0.space_reinforcement);
+    pre_frame_step(f0);
+    CHECK(!fog_renderer.stats().reinforce_sampled);
+    CHECK(reinforce_mask.stats().rebuilds == 0 && reinforce_mask.stats().hidden_skips == 1);
+    CHECK(fog_builds == 1);
+
+    // Pause simulation (ZERO ticks elapsed! exchange.published() stays 1): toggle OFF -> ON -> redraw -> OFF -> ON.
+    const uint64_t pub_before_pause = exchange.published();
+    game::TargetingContext ctx;
+    ctx.view = &battle;
+    ctx.player = 0;
+    picks.begin_drop(ctx, 13);
+    const auto& f_on1 = state.frame(picks, hud, {.battle = true, .space = true}, 10.1);
+    CHECK(f_on1.space_reinforcement);
+    pre_frame_step(f_on1);
+    CHECK(exchange.published() == pub_before_pause);  // zero ticks!
+    CHECK(fog_renderer.stats().reinforce_sampled);
+    CHECK(reinforce_mask.stats().rebuilds == 1 && reinforce_mask.stats().hits == 0);
+    CHECK(fog_builds == 2);
+
+    // Exact cell-for-cell agreement with FogOfWar::reinforce_overlay.
+    std::vector<uint8_t> expected;
+    CHECK(fog.reinforce_overlay(0, raw, expected));
+    CHECK(reinforce_mask.mask().size() == expected.size());
+    CHECK(std::equal(reinforce_mask.mask().begin(), reinforce_mask.mask().end(), expected.begin(), expected.end()));
+
+    // Second draw frame while still paused and visible: FogSyncKey skips work completely.
+    pre_frame_step(f_on1);
+    CHECK(fog_builds == 2 && reinforce_mask.stats().rebuilds == 1);
+
+    // Toggle ON -> OFF while paused (still zero ticks!): regular fog restored immediately.
+    picks.escape();
+    const auto& f_off = state.frame(picks, hud, {.battle = true, .space = true}, 10.2);
+    CHECK(!f_off.space_reinforcement);
+    pre_frame_step(f_off);
+    CHECK(exchange.published() == pub_before_pause);
+    CHECK(!fog_renderer.stats().reinforce_sampled);
+    CHECK(fog_builds == 3 && reinforce_mask.stats().rebuilds == 1);
+
+    // Toggle OFF -> ON again while STILL paused: cache HIT (zero rasterization!), accurate mask shown immediately.
+    picks.begin_drop(ctx, 13);
+    const auto& f_on2 = state.frame(picks, hud, {.battle = true, .space = true}, 10.3);
+    CHECK(f_on2.space_reinforcement);
+    pre_frame_step(f_on2);
+    CHECK(exchange.published() == pub_before_pause);
+    CHECK(fog_renderer.stats().reinforce_sampled);
+    CHECK(reinforce_mask.stats().rebuilds == 1 && reinforce_mask.stats().hits == 1);
+    CHECK(std::equal(reinforce_mask.mask().begin(), reinforce_mask.mask().end(), expected.begin(), expected.end()));
+
+    // Tick 2 with zero blockers (valid == true, circles.empty()) -> all cells 0xFF, reinforce_sampled == true.
+    raw.clear();
+    sync_stub_source(true, 0);
+    publish_tick(1, 1, 2, 0);
+    pre_frame_step(f_on2);
+    CHECK(fog_renderer.stats().reinforce_sampled);
+    CHECK(reinforce_mask.has_mask() && reinforce_mask.stats().rebuilds == 2);
+    CHECK(std::all_of(reinforce_mask.mask().begin(), reinforce_mask.mask().end(), [](uint8_t v) { return v == 0xFF; }));
+
+    // Tick 3 with unavailable grid (valid == false) -> no stale mask, falls back to normal fog.
+    sync_stub_source(false, 0);
+    publish_tick(1, 1, 3, 0);
+    pre_frame_step(f_on2);
+    CHECK(!reinforce_mask.has_mask() && !fog_renderer.stats().reinforce_sampled);
+}
+
 int main() {
     game::BattleOverlays state;
     game::TacticalTargeting picks;
@@ -164,5 +322,7 @@ int main() {
     const auto& clear = state.frame(picks, hud, {.battle = true, .space = true}, 5);
     CHECK(!clear.space_reinforcement && clear.heal_selection.empty());
         test_ordered_battle_notices_05b();
+
+    test_space_reinforce_pause_toggle();
     return test::report("alamo_game_battle_overlay_tests");
 }

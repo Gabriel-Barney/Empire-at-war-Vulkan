@@ -23,6 +23,7 @@
 namespace alamo::render {
 
 class BeamStyleTable;
+struct PublishedReinforceOverlay;
 
 // Estimated owned heap bytes of a SimSnapshot (excluding shared static/game data).
 size_t snapshot_bytes(const SimSnapshot& s);
@@ -89,6 +90,8 @@ struct PublishedSnapshot {
     std::shared_ptr<const void> hud_payload;
     // #1906: immutable battle appearance inputs (poses, sub-mesh visibility, flame proxies, emitters, weather, fog flags).
     std::shared_ptr<const PublishedAppearance> appearance;
+    // #1917 (07a): immutable space reinforcement overlay inputs (grid geometry + non-allied prevention circles).
+    std::shared_ptr<const PublishedReinforceOverlay> reinforce_overlay;
     SnapshotTiming timing;
     uint64_t event_cursor = 0;  // highest committed event sequence visible with this publication
     size_t copy_bytes = 0;      // snapshot_bytes + appearance_bytes + HUD bytes copied for this tick

@@ -586,6 +586,34 @@ bool TacticalBattle::fog_reinforce_overlay(int32_t player, std::vector<uint8_t>&
     return fog_state_.system.reinforce_overlay(player, c, out);
 }
 
+bool TacticalBattle::fog_reinforce_source(int32_t player, fw::ReinforceOverlaySource& out) const {
+    out = {};
+    out.player = player;
+    if (!fog_state_.enabled || !fog_state_.system.started()) return false;
+    const fw::FogGrid* g = fog_state_.system.grid(player);
+    if (!g) return false;
+    out.valid = true;
+    out.width = g->width();
+    out.height = g->height();
+    out.box = g->box();
+    out.cell_w = g->cell_w();
+    out.cell_h = g->cell_h();
+    if (!fog_state_.mode) return true;
+    const objects::ObjectStore& store = fog_state_.mode->primary();
+    const objects::GameObjectTypes& types = catalog_->types();
+    for (const objects::ObjectHandle h : store.all_objects()) {
+        if (!store.exists(h)) continue;
+        const objects::TypeIndex t = store.type(h);
+        if (t >= types.size()) continue;
+        const float r = types.get(t, objects::tags::Reinforcement_Prevention_Radius);
+        if (!(r > 0.0f)) continue;
+        if (fog_state_.system.allied(player, store.owner(h))) continue;
+        const Vec3 p = store.position(h);
+        out.circles.push_back({p.x, p.y, r, r * r});
+    }
+    return true;
+}
+
 bool TacticalBattle::fog_reinforce_point_ok(int32_t player, float x, float y) const {
     if (!fog_state_.enabled) return true;
     const std::vector<fw::PreventionCircle> c = fog_prevention_circles();

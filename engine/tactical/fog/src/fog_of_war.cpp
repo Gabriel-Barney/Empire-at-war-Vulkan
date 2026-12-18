@@ -553,6 +553,67 @@ bool FogOfWar::setup_end_due(uint32_t frame) const {
 
 // ---- space reinforcement sampler -----------------------------------------------------------------------------
 
+bool build_reinforce_overlay_mask(int32_t width, int32_t height, const FogBox& box, float cell_w, float cell_h,
+                                  std::span<const ReinforceBlockerCircle> blockers, std::vector<uint8_t>& out) {
+    out.clear();
+    if (width <= 0 || height <= 0 || width > kMaxCellsPerAxis || height > kMaxCellsPerAxis) return false;
+    if (!std::isfinite(box.x0) || !std::isfinite(box.y0) || !std::isfinite(box.x1) || !std::isfinite(box.y1) ||
+        !std::isfinite(cell_w) || !std::isfinite(cell_h)) {
+        return false;
+    }
+    if (!(box.x1 > box.x0) || !(box.y1 > box.y0) || !(cell_w > 0.0f) || !(cell_h > 0.0f)) return false;
+    const size_t total = static_cast<size_t>(width) * static_cast<size_t>(height);
+    out.assign(total, 0xFF);
+    if (blockers.empty()) return true;
+
+    const double inv_cw = 1.0 / static_cast<double>(cell_w);
+    const double inv_ch = 1.0 / static_cast<double>(cell_h);
+    const double bx0 = static_cast<double>(box.x0);
+    const double by1 = static_cast<double>(box.y1);
+    for (const ReinforceBlockerCircle& c : blockers) {
+        if (!(c.radius_sq > 0.0f)) continue;  // 0, negative, or NaN radius_sq can never satisfy dx*dx + dy*dy < radius_sq
+        if (std::isnan(c.x) || std::isnan(c.y)) continue;
+        int32_t col_min = 0, col_max = width - 1;
+        int32_t row_min = 0, row_max = height - 1;
+        const double abs_r = std::fabs(static_cast<double>(c.radius));
+        if (std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(abs_r)) {
+            const double c0 = std::floor((static_cast<double>(c.x) - abs_r - bx0) * inv_cw) - 1.0;
+            const double c1 = std::ceil((static_cast<double>(c.x) + abs_r - bx0) * inv_cw) + 1.0;
+            const double r0 = std::floor((by1 - (static_cast<double>(c.y) + abs_r)) * inv_ch) - 1.0;
+            const double r1 = std::ceil((by1 - (static_cast<double>(c.y) - abs_r)) * inv_ch) + 1.0;
+            if (c1 < 0.0 || c0 > static_cast<double>(width - 1) || r1 < 0.0 || r0 > static_cast<double>(height - 1)) continue;
+            col_min = static_cast<int32_t>(std::clamp(c0, 0.0, static_cast<double>(width - 1)));
+            col_max = static_cast<int32_t>(std::clamp(c1, 0.0, static_cast<double>(width - 1)));
+            row_min = static_cast<int32_t>(std::clamp(r0, 0.0, static_cast<double>(height - 1)));
+            row_max = static_cast<int32_t>(std::clamp(r1, 0.0, static_cast<double>(height - 1)));
+        }
+        for (int32_t row = row_min; row <= row_max; ++row) {
+            float dummy_x = 0.0f, y = 0.0f;
+            fog_cell_centre_xy(box, 0u, static_cast<uint32_t>(row), cell_w, cell_h, dummy_x, y);
+            const float dy = y - c.y;
+            const float dy_sq = dy * dy;
+            if (!(dy_sq < c.radius_sq)) continue;
+            uint8_t* row_ptr = out.data() + static_cast<size_t>(row) * static_cast<size_t>(width);
+            for (int32_t col = col_min; col <= col_max; ++col) {
+                float x = 0.0f, dummy_y = 0.0f;
+                fog_cell_centre_xy(box, static_cast<uint32_t>(col), static_cast<uint32_t>(row), cell_w, cell_h, x, dummy_y);
+                const float dx = x - c.x;
+                if (dx * dx + dy_sq < c.radius_sq) row_ptr[col] = 0;
+            }
+        }
+    }
+    return true;
+}
+
+void FogOfWar::filter_reinforce_circles(int32_t p, std::span<const PreventionCircle> circles,
+                                        std::vector<ReinforceBlockerCircle>& out) const {
+    out.clear();
+    for (const PreventionCircle& c : circles) {
+        if (allied(p, c.owner)) continue;
+        out.push_back({c.x, c.y, c.radius, c.radius * c.radius});
+    }
+}
+
 uint8_t FogOfWar::reinforce_sample(int32_t p, float x, float y, std::span<const PreventionCircle> circles) const {
     for (const PreventionCircle& c : circles) {
         if (allied(p, c.owner)) continue;
@@ -566,13 +627,10 @@ bool FogOfWar::reinforce_overlay(int32_t p, std::span<const PreventionCircle> ci
     out.clear();
     const FogGrid* g = grid(p);
     if (!started_ || !g) return false;
-    out.resize(g->cells());
-    for (uint32_t i = 0; i < g->cells(); ++i) {
-        float x = 0.0f, y = 0.0f;
-        g->cell_centre(i, x, y);
-        out[i] = reinforce_sample(p, x, y, circles);
-    }
-    return true;
+    std::vector<ReinforceBlockerCircle> blockers;
+    blockers.reserve(circles.size());
+    filter_reinforce_circles(p, circles, blockers);
+    return build_reinforce_overlay_mask(g->width(), g->height(), g->box(), g->cell_w(), g->cell_h(), blockers, out);
 }
 
 bool FogOfWar::reinforce_point_ok(int32_t p, float x, float y, std::span<const PreventionCircle> circles) const {

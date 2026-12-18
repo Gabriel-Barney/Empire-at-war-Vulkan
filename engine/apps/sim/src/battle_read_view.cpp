@@ -292,6 +292,9 @@ bool LiveBattleReadView::fog_object_hidden(int32_t player, ObjectId id, bool for
 bool LiveBattleReadView::fog_reinforce_overlay(int32_t player, std::vector<uint8_t>& out) const {
     return b_->fog_reinforce_overlay(player, out);
 }
+bool LiveBattleReadView::fog_reinforce_source(int32_t player, tactical::fog::ReinforceOverlaySource& out) const {
+    return b_->fog_reinforce_source(player, out);
+}
 
 namespace ab = tactical::abilities;
 
