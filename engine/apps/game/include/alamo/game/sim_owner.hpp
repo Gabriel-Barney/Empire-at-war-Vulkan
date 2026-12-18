@@ -26,6 +26,7 @@
 
 namespace alamo::game {
 
+class CampaignPollChannel;
 class MediaGateFence;
 
 struct SimOwnerTiming {
@@ -89,8 +90,9 @@ struct SimOwnerConfig {
     uint64_t hold_tick = 0;              // > 0: hold before this 1-based tick for hold_ms
     uint32_t hold_ms = 0;
     MediaGateFence* media_gate = nullptr;  // #1927 (13b): optional tick-gating media fence
+    CampaignPollChannel* campaign_poll = nullptr;  // #1937 (19a.1): optional campaign poll-driven pacing channel
     uint64_t session_generation = 1;
-    uint64_t mode_instance = 1;
+    uint64_t mode_instance = 1;            // 0 => follow session->active_mode_instance() dynamically (always dynamic when campaign_poll != nullptr)
     bool allow_isolated_profile = false; // #1924: allow isolated per-workload profiling (#1918) while running
 };
 
@@ -114,6 +116,9 @@ public:
 
     // Dynamically holds or releases ticking on the owner thread (always woken by request_stop()).
     void set_tick_hold(bool held);
+
+    // Out-of-band wake for pacing / campaign-poll waits (safe to call from any thread).
+    void wake();
 
     // Queues a callback to run on the owner thread at the next safe point outside SimOwner::mu_.
     // Returns false (without invoking on_cancel) if op is empty or the owner is stopped/stopping.

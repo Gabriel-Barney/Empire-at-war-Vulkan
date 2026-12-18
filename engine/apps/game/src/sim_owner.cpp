@@ -1,4 +1,5 @@
 #include "alamo/game/sim_owner.hpp"
+#include "alamo/game/campaign_poll.hpp"
 #include "alamo/game/media_gate.hpp"
 
 #include <algorithm>
@@ -88,6 +89,10 @@ bool SimOwner::start(SimOwnerConfig cfg, SimOwnerHooks hooks, std::string* err) 
         loaded_save_ = {};
     }
 
+    if (cfg_.campaign_poll) {
+        cfg_.campaign_poll->set_wake_callback([this] { wake(); });
+    }
+
     thread_ = std::thread([this] { thread_main(); });
 
     bool ok = false;
@@ -140,6 +145,15 @@ void SimOwner::set_tick_hold(bool held) {
     {
         std::lock_guard<std::mutex> lk(mu_);
         tick_hold_flag_ = held;
+        signal_wake_locked();
+    }
+    cv_.notify_all();
+}
+
+void SimOwner::wake() {
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        signal_wake_locked();
     }
     cv_.notify_all();
 }
@@ -317,8 +331,14 @@ void SimOwner::join() {
         request_stop();
         thread_.join();
     }
-    std::lock_guard<std::mutex> lk(mu_);
-    cfg_.media_gate = nullptr;
+    CampaignPollChannel* poll = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        cfg_.media_gate = nullptr;
+        poll = cfg_.campaign_poll;
+        cfg_.campaign_poll = nullptr;
+    }
+    if (poll) poll->set_wake_callback({});
 }
 
 std::shared_ptr<const SimOwnerPublication> SimOwner::pop_publication() {
@@ -508,6 +528,13 @@ void SimOwner::thread_main() {
         }
     }
 
+    bool prev_in_battle = session->in_battle();
+    uint64_t active_mode = session->active_mode_instance();
+    bool pending_mode_discontinuity = false;
+    if (cfg_.campaign_poll) {
+        cfg_.campaign_poll->set_active_epoch(cfg_.session_generation, static_cast<uint32_t>(active_mode));
+    }
+
     const auto run_initial_capture = [&](std::string& cap_err_out) -> bool {
         auto pub = std::make_shared<SimOwnerPublication>();
         pub->discontinuity = true;
@@ -614,6 +641,22 @@ void SimOwner::thread_main() {
     uint32_t last_rt_ms = 0;
     int64_t next_scheduled_ns = 0;
     const auto stop_pred = [this]() { return stop_requested_.load(std::memory_order_acquire); };
+    const auto sync_mode_transition = [&]() {
+        const bool now_in_battle = session->in_battle();
+        const uint64_t now_mode = session->active_mode_instance();
+        if (now_in_battle == prev_in_battle && now_mode == active_mode) return;
+        prev_in_battle = now_in_battle;
+        active_mode = now_mode;
+        have_rt_tick = false;
+        pending_mode_discontinuity = true;
+        if (cfg_.campaign_poll) {
+            cfg_.campaign_poll->set_active_epoch(cfg_.session_generation, static_cast<uint32_t>(now_mode));
+        }
+        if (cfg_.media_gate) {
+            cfg_.media_gate->retire_mode(cfg_.session_generation, now_mode);
+        }
+    };
+    sync_mode_transition();
 
     while (!init_capture_failed && !stop_requested_.load(std::memory_order_acquire)) {
         if (cfg_.max_ticks > 0 && ticks >= cfg_.max_ticks) {
@@ -629,8 +672,12 @@ void SimOwner::thread_main() {
         }
 
         drain_pending_ops(*session);
+        sync_mode_transition();
         if (stop_requested_.load(std::memory_order_acquire)) break;
-        service_park_if_requested(*session, have_rt_tick);
+        if (service_park_if_requested(*session, have_rt_tick)) {
+            sync_mode_transition();
+            if (cfg_.campaign_poll) cfg_.campaign_poll->reset_schedule();
+        }
         if (stop_requested_.load(std::memory_order_acquire)) break;
 
         const uint64_t next_tick = ticks + 1;
@@ -694,16 +741,28 @@ void SimOwner::thread_main() {
 
         // #1927 (13b): wait on any active tick-gating media fence and admit reserved feedback before the next tick.
         if (cfg_.media_gate) {
-            const uint64_t gate_mode = cfg_.mode_instance != 0 ? cfg_.mode_instance : session->active_mode_instance();
+            const uint64_t gate_mode = (cfg_.campaign_poll != nullptr || cfg_.mode_instance == 0)
+                                           ? session->active_mode_instance()
+                                           : cfg_.mode_instance;
             if (cfg_.media_gate->has_active_gate(cfg_.session_generation, gate_mode) &&
                 !stop_requested_.load(std::memory_order_acquire)) {
                 was_held = true;
                 holding_tick_.store(true, std::memory_order_release);
                 bool gate_cancelled = false;
+                bool mode_changed_in_gate = false;
                 while (!stop_requested_.load(std::memory_order_acquire)) {
                     drain_pending_ops(*session);
-                    service_park_if_requested(*session, have_rt_tick);
+                    sync_mode_transition();
+                    if (service_park_if_requested(*session, have_rt_tick)) {
+                        sync_mode_transition();
+                        if (cfg_.campaign_poll) cfg_.campaign_poll->reset_schedule();
+                    }
                     if (stop_requested_.load(std::memory_order_acquire)) break;
+                    if ((cfg_.campaign_poll != nullptr || cfg_.mode_instance == 0) &&
+                        session->active_mode_instance() != gate_mode) {
+                        mode_changed_in_gate = true;
+                        break;
+                    }
                     const MediaGateWaitResult wr =
                         cfg_.media_gate->wait_until_clear(cfg_.session_generation, gate_mode, 50);
                     if (wr == MediaGateWaitResult::Clear) break;
@@ -713,6 +772,7 @@ void SimOwner::thread_main() {
                     }
                 }
                 holding_tick_.store(false, std::memory_order_release);
+                if (mode_changed_in_gate) continue;
                 if (gate_cancelled || stop_requested_.load(std::memory_order_acquire)) break;
             }
             if (cfg_.media_gate->cancel_requested()) break;
@@ -725,10 +785,55 @@ void SimOwner::thread_main() {
             }
         }
 
-        // Real-time pacing wait (30 Hz wall-clock matching FrameSynchronizer::period_ms()).
+        // Campaign poll-driven pacing (#1937 19a.1) when in galactic campaign, or tactical 30 Hz WaitableTimer pacing.
         uint32_t now_ms = 0;
         int64_t scheduled_ns = profile::now_ns();
-        if (cfg_.realtime_pacing) {
+        bool use_campaign_poll = (cfg_.campaign_poll != nullptr && !session->in_battle());
+        PollDecision poll_decision{};
+        if (use_campaign_poll) {
+            bool fired_pacing_hook = false;
+            while (!stop_requested_.load(std::memory_order_acquire)) {
+                drain_pending_ops(*session);
+                sync_mode_transition();
+                if (stop_requested_.load(std::memory_order_acquire)) break;
+                if (service_park_if_requested(*session, have_rt_tick)) {
+                    sync_mode_transition();
+                    if (cfg_.campaign_poll) cfg_.campaign_poll->reset_schedule();
+                    if (stop_requested_.load(std::memory_order_acquire)) break;
+                }
+                if (session->in_battle()) {
+                    use_campaign_poll = false;
+                    break;
+                }
+                {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    if (tick_hold_flag_) break;
+                }
+                if (cfg_.media_gate &&
+                    cfg_.media_gate->has_active_gate(cfg_.session_generation, session->active_mode_instance())) {
+                    break;
+                }
+                poll_decision = cfg_.campaign_poll->drain_next_decision();
+                if (poll_decision.should_tick) {
+                    now_ms = poll_decision.tick_now_ms;
+                    scheduled_ns = profile::now_ns();
+                    break;
+                }
+                if (!fired_pacing_hook && hooks_.on_pacing_wait) {
+                    fired_pacing_hook = true;
+                    hooks_.on_pacing_wait(next_tick);
+                }
+                std::unique_lock<std::mutex> lk(mu_);
+                cv_.wait_for(lk, std::chrono::milliseconds(50), [this] {
+                    return stop_requested_.load(std::memory_order_acquire) || !pending_ops_.empty() ||
+                           park_requested_ || tick_hold_flag_ ||
+                           (cfg_.campaign_poll && cfg_.campaign_poll->has_pending());
+                });
+            }
+            if (stop_requested_.load(std::memory_order_acquire)) break;
+            if (use_campaign_poll && !poll_decision.should_tick) continue;
+        }
+        if (!use_campaign_poll && cfg_.realtime_pacing) {
             int64_t t0 = 0;
             {
                 std::lock_guard<std::mutex> lk(mu_);
@@ -802,8 +907,13 @@ void SimOwner::thread_main() {
         }
 
         const int64_t t_start = profile::now_ns();
-        const bool ticked = cfg_.realtime_pacing ? session->loop_iteration(now_ms) : session->tick();
+        const bool ticked = (use_campaign_poll || cfg_.realtime_pacing) ? session->loop_iteration(now_ms) : session->tick();
+        if (use_campaign_poll && cfg_.campaign_poll) {
+            cfg_.campaign_poll->record_tick_outcome(poll_decision.frame_id, ticked);
+        }
         if (!ticked) {
+            sync_mode_transition();
+            if (use_campaign_poll) continue;
             if (cfg_.realtime_pacing) {
                 // Paused or pacing not yet due; sleep briefly on cv so stop/ops/park wake immediately.
                 std::unique_lock<std::mutex> lk(mu_);
@@ -820,9 +930,10 @@ void SimOwner::thread_main() {
         }
 
         const int64_t t_logic = profile::now_ns();
+        sync_mode_transition();
         ++ticks;
         ++seq;
-        if (cfg_.realtime_pacing) {
+        if (!use_campaign_poll && cfg_.realtime_pacing) {
             have_rt_tick = true;
             last_rt_ms = now_ms;
             int64_t t0 = 0;
@@ -845,6 +956,8 @@ void SimOwner::thread_main() {
         }
 
         auto pub = std::make_shared<SimOwnerPublication>();
+        pub->discontinuity = pending_mode_discontinuity;
+        pending_mode_discontinuity = false;
         pub->timing.sequence = seq;
         pub->timing.tick = ticks;
         pub->timing.sim_frame = session->host().frame();
