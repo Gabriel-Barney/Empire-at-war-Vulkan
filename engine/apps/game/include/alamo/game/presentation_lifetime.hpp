@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "alamo/game/camera_playback.hpp"
+#include "alamo/game/command_admission.hpp"
 #include "alamo/game/battle_observers.hpp"
 #include "alamo/game/battle_transition.hpp"
 #include "alamo/game/galactic_panels.hpp"
@@ -108,6 +109,7 @@ struct SessionPresentation {
     StoryPresenter presenter;
     StoryPlayback playback;
     ui::OrderTranslator orders;
+    AdmissionHost admission;  // #1915 (06): correlated command/control admission & selection reconciliation
     uint64_t last_submit_frame = 0;
     // #295: the HUD init 0x3d3200 clears the Home key cache on a new game and on a load.
     uint32_t home_planet = 0;    // its cached planet (HUD +0xf80), a planet object id; 0 = not found yet

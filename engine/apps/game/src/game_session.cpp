@@ -595,21 +595,38 @@ bool GameSession::pause_for_story() {
     return true;
 }
 
-bool GameSession::set_paused(bool pause) {
+commands::SubmitResult GameSession::submit_pause(bool pause) {
 #ifdef ALAMO_GAME_HAVE_UI
-    if (!host_ || pause == (paused_ || pause_pending_)) return false;
+    if (!host_ || pause == (paused_ || pause_pending_)) return {commands::RejectReason::NotAllowed};
     set_fast_forward(false);  // OI host: every pause / unpause clears fast mode (legacy docs/re/MAIN_LOOP.md §1.5)
     if (!pause) {
         dialog_.resume_on_pick = false;
         paused_ = pause_pending_ = false;  // ticks resume now; the resume entry drains on the next tick (stream record)
-        return submit(ui::pause_event(false)).ok();
+        return submit(ui::pause_event(false));
     }
-    pause_pending_ = submit(ui::pause_event(true)).ok();
-    return pause_pending_;
+    const commands::SubmitResult r = submit(ui::pause_event(true));
+    pause_pending_ = r.ok();
+    return r;
 #else
     (void)pause;
-    return false;
+    return {commands::RejectReason::NotAllowed};
 #endif
+}
+
+bool GameSession::set_paused(bool pause) { return submit_pause(pause).ok(); }
+
+bool GameSession::single_step_tick() {
+    if (!host_ || replay_ || !paused_) return false;
+    if (!host_->tick_once()) return false;
+    ++ticks_;
+    after_tick();
+    return true;
+}
+
+uint64_t GameSession::active_mode_instance() const {
+    if (!started_ || !host_) return 0;
+    const uint64_t battle_seq = battles_ ? static_cast<uint64_t>(battles_->battles_fought()) + 1u : 1u;
+    return in_battle() ? (battle_seq * 2u + 1u) : (battle_seq * 2u);
 }
 
 std::vector<commands::EventData> GameSession::pending_orders(int32_t player) const {
@@ -798,12 +815,15 @@ void GameSession::apply_ai_difficulty(int32_t difficulty) {
     describe_session();
 }
 
-bool GameSession::set_fleet_cohesion(bool tight) {
+commands::SubmitResult GameSession::submit_fleet_cohesion(bool tight) {
     fleet_cohesion_ = tight;
-    if (!host_ || replay_ || !battle()) return false;
-    fleet_cohesion_sent_ = submit(fleet_cohesion_event(tight)).ok();
-    return fleet_cohesion_sent_;
+    if (!host_ || replay_ || !battle()) return {commands::RejectReason::NotAllowed};
+    const commands::SubmitResult r = submit(fleet_cohesion_event(tight));
+    fleet_cohesion_sent_ = r.ok();
+    return r;
 }
+
+bool GameSession::set_fleet_cohesion(bool tight) { return submit_fleet_cohesion(tight).ok(); }
 // L1/S4 wave 1: story UI notification through the command stream (port_event applies it).
 bool GameSession::notify_story_ui(const sim::StoryUiNotification& n) {
     return host_ && host_->story() && submit(story_ui_event(n)).ok();

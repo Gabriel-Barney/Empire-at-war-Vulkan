@@ -8,6 +8,8 @@
 // Host-side presentation and command routing only: nothing here reads or writes sim state.
 #pragma once
 #include <cstdint>
+#include <functional>
+#include <optional>
 
 namespace alamo::game {
 
@@ -85,5 +87,59 @@ struct RetreatState {
     bool dialog_open = false;        // IDD_RETREAT_DIALOG is up
 };
 RetreatRoute route_retreat(const RetreatState& s);
+
+// #1915 (06): scripted-clock poll controller. Services queued controls during pause or holds, clears the resume hold
+// BEFORE its Resume command drains, supports single-step while paused, advances AT MOST ONE tick per poll, and covers
+// timer fallback plus cinematic / menu holds.
+struct SimPollResult {
+    SimHold hold = SimHold::None;
+    uint32_t controls_serviced = 0;
+    bool resume_hold_cleared = false;
+    bool ticked = false;
+    bool single_stepped = false;
+    bool used_timer_fallback = false;
+    uint64_t tick_after = 0;
+};
+
+class SimGatePoller {
+public:
+    struct ControlPollState {
+        bool paused = false;
+        bool resume_cleared = false;
+        bool single_step = false;
+        uint32_t serviced = 0;
+        std::optional<SimHold> gate_override;
+    };
+
+    explicit SimGatePoller(uint32_t period_ms = 33, uint32_t fallback_period_ms = 33);
+
+    void reset(uint32_t period_ms = 33);
+    void set_period_ms(uint32_t period_ms);
+    void set_timer_fallback(bool enabled, uint32_t fallback_period_ms = 33);
+    void set_cinematic_hold(bool held) { cinematic_hold_ = held; }
+    void set_menu_hold(bool held) { menu_hold_ = held; }
+    bool paused() const { return paused_; }
+    bool cinematic_hold() const { return cinematic_hold_; }
+    bool menu_hold() const { return menu_hold_; }
+    SimHold active_hold(const SimGateInput& in) const;
+
+    SimPollResult poll(uint32_t now_ms, const SimGateInput& base_input,
+                       const std::function<ControlPollState()>& service_controls,
+                       const std::function<bool(uint64_t& tick_after)>& run_one_tick);
+
+private:
+    uint32_t period_ms_ = 33;
+    uint32_t fallback_period_ms_ = 33;
+    bool timer_fallback_ = false;
+    bool paused_ = false;
+    bool cinematic_hold_ = false;
+    bool menu_hold_ = false;
+    bool have_last_tick_ms_ = false;
+    uint32_t last_tick_ms_ = 0;
+    bool have_last_poll_ms_ = false;
+    uint32_t last_poll_ms_ = 0;
+    uint32_t fallback_accum_ms_ = 0;
+    uint64_t tick_count_ = 0;
+};
 
 }  // namespace alamo::game

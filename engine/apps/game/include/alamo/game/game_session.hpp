@@ -156,12 +156,18 @@ public:
     void set_story_text_lookup(std::function<bool(std::string_view id, std::string& out)> fn);
 
     bool tick();
+    // #1915 (06): advances exactly one tick while paused (preserving paused_ == true afterward). False if not paused or replay.
+    bool single_step_tick();
     bool loop_iteration(uint32_t now_ms);
     commands::SubmitResult submit(commands::EventData ev);
     // Pause / resume (a command-stream entry; see game_session.cpp). True when the request was submitted.
     bool set_paused(bool pause);
+    commands::SubmitResult submit_pause(bool pause);
     bool pause_for_story();
     bool paused() const { return paused_; }
+    bool replay_active() const { return replay_; }
+    // Deterministic active mode instance id (changes on every galactic <-> battle transition and each new battle).
+    uint64_t active_mode_instance() const;
     // #1125: `player`'s orders in the command scheduler, not applied yet (drain order). While paused they wait for the
     // first tick after unpause (no tick runs while paused); the HUD previews them (game::paused_production).
     std::vector<commands::EventData> pending_orders(int32_t player) const;
@@ -243,6 +249,7 @@ public:
     // while it differs there (after_tick), so it lasts across battles. Not saved [port]: a new session starts loose; a
     // session loaded in a battle takes it from the loaded battle (#912).
     bool set_fleet_cohesion(bool tight);
+    commands::SubmitResult submit_fleet_cohesion(bool tight);
     bool toggle_fleet_cohesion() { return set_fleet_cohesion(!fleet_cohesion_); }
     // skm2 t01 (SKIRMISH_SETUP 1.1): the Gameplay options difficulty radio accepted during the game: sends kAiDifficultySubtype
     // (0..2). At the command phase the session difficulty (SessionSpec::difficulty, every skirmish slot's too) becomes d and

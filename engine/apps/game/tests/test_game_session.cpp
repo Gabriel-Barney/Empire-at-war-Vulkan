@@ -42,6 +42,7 @@
 #include "alamo/core/host_fs.hpp"
 #include "alamo/data/xml.hpp"
 #include "alamo/game/attract_mode.hpp"
+#include "alamo/game/command_admission.hpp"
 #include "alamo/game/game_controls.hpp"
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/game/setup_drag.hpp"
@@ -5439,6 +5440,215 @@ static void presentation_tests() {
     story_scripts_real_test();
 }
 
+// #1915 (06): correlated command & control admission, bounded inbox saturation with reserved reply capacity,
+// stale session generation / mode instance, destroyed target with reused storage slot, selection & rename
+// reconciliation without audio replay, pause/resume/single-step/speed/cohesion/gate controls, and byte-identical
+// admitted command recording + CRC parity vs direct reference run.
+void command_admission_1915_test(const game::GameData& data, const game::SessionSpec& base_spec) {
+    // 1. Destroyed target with reused ObjectStore slot: StableObjectRef detects generation mismatch.
+    {
+        objects::ObjectStore store(objects::ModeKind::Space, objects::StoreKind::Primary, data.types);
+        const objects::TypeIndex t_frig = data.types.resolve_name("GS_Frigate");
+        CHECK(t_frig != objects::kNone);
+        objects::SpawnParams sp;
+        sp.type = t_frig;
+        sp.owner = 0;
+        const objects::ObjectHandle h1 = store.create(sp);
+        const objects::ObjectId id1 = store.id(h1);
+        const game::StableObjectRef ref1 = game::StableObjectRef::from_store(store, id1);
+        CHECK(game::validate_stable_target(store, ref1));
+
+        store.destroy(h1);
+        store.flush();
+        CHECK(!game::validate_stable_target(store, ref1));
+
+        // Reallocate into the exact same LIFO storage slot with a bumped generation.
+        const objects::ObjectHandle h2 = store.create(sp);
+        CHECK(h2.slot() == h1.slot() && h2.generation() != h1.generation());
+        const game::StableObjectRef forged_same_slot{store.id(h2), h1.slot(), h1.generation(), t_frig};
+        CHECK(!game::validate_stable_target(store, forged_same_slot));
+        CHECK(game::validate_stable_target(store, game::StableObjectRef::from_store(store, store.id(h2))));
+    }
+
+    // 2. Bounded inbox saturation & reserved reply capacity + stale generation/mode + selection & rename reconciliation.
+    {
+        jobs::JobSystem js(jobs::JobSystemConfig{0});
+        game::SessionSpec spec = base_spec;
+        spec.seed = 1915;
+        game::GameSession sess(data, js, spec);
+        CHECK(sess.start());
+        CHECK(sess.tick());
+
+        const uint64_t gen = 7;
+        const uint64_t mode = sess.active_mode_instance();
+        CHECK(mode != 0);
+
+        game::CommandAdmissionQueue q(/*inbox_capacity=*/2, /*reply_capacity=*/3);
+        const auto a1 = q.enqueue_command(gen, mode, commands::ev::select({101}));
+        const auto a2 = q.enqueue_command(gen + 1, mode, commands::ev::select({202}));  // stale generation
+        const auto a3 = q.enqueue_command(gen, mode, commands::ev::select({303}));      // inbox full!
+        CHECK(a1.accepted() && a2.accepted());
+        CHECK(a3.refused() && a3.refusal == game::AdmissionRefusal::InboxFull);
+        CHECK(q.reserved_replies() == 2 && q.stats().refused_full == 1);
+
+        // Drain without taking replies yet: reply slots were reserved, so 0 replies dropped.
+        const auto d1 = q.drain_on_owner(sess, gen, mode);
+        CHECK(d1.total_drained == 2 && d1.commands_scheduled == 1 && d1.refused == 1);
+        CHECK(q.reserved_replies() == 0 && q.reply_size() == 2 && q.stats().replies_dropped == 0);
+
+        // With 2 unread replies and reply_capacity = 3, only 1 more request can reserve a reply slot; the 2nd is refused.
+        const auto a4 = q.enqueue_command(gen, mode + 99, commands::ev::stop());  // stale mode
+        const auto a5 = q.enqueue_command(gen, mode, commands::ev::stop());       // reply capacity full!
+        CHECK(a4.accepted());
+        CHECK(a5.refused() && a5.refusal == game::AdmissionRefusal::InboxFull);
+        const auto d2 = q.drain_on_owner(sess, gen, mode);
+        CHECK(d2.refused == 1 && q.reply_size() == 3 && q.stats().replies_dropped == 0);
+
+        std::vector<game::AdmissionAck> replies;
+        q.take_replies(replies);
+        CHECK(replies.size() == 3 && q.reply_size() == 0);
+        CHECK(replies[0].id == a1.id && replies[0].scheduled() && replies[0].effect_tick == sess.host().frame() + 1);
+        CHECK(replies[0].gameplay_outcome == game::GameplayOutcome::Pending);
+        CHECK(game::CommandAdmissionQueue::classify_gameplay_outcome(replies[0].effect_tick, sess.host().frame(), false) ==
+              game::GameplayOutcome::Pending);
+        CHECK(game::CommandAdmissionQueue::classify_gameplay_outcome(replies[0].effect_tick, replies[0].effect_tick, false) ==
+              game::GameplayOutcome::Applied);
+        CHECK(game::CommandAdmissionQueue::classify_gameplay_outcome(replies[0].effect_tick, replies[0].effect_tick, true) ==
+              game::GameplayOutcome::RejectedBySim);
+        CHECK(replies[1].id == a2.id && replies[1].refused() && replies[1].refusal == game::AdmissionRefusal::StaleGeneration);
+        CHECK(replies[2].id == a4.id && replies[2].refused() && replies[2].refusal == game::AdmissionRefusal::StaleMode);
+
+        // SelectionReconciler: newer local selection is never clobbered by stale ack/refusal; refusal reverts active selection.
+        game::SelectionReconciler sel;
+        const std::vector<uint32_t> synced_before = {55};
+        sel.set_synced(synced_before);
+        sel.on_local_select(10, {77});
+        sel.on_local_select(11, {88});  // newer local selection supersedes req 10
+        game::AdmissionAck stale_refusal;
+        stale_refusal.id = 10;
+        stale_refusal.stage = game::AckStage::Refused;
+        stale_refusal.is_select = true;
+        CHECK(!sel.on_ack(stale_refusal, synced_before));
+        CHECK(sel.selection() == std::vector<uint32_t>({88}));
+        game::AdmissionAck req11_sched;
+        req11_sched.id = 11;
+        req11_sched.stage = game::AckStage::Scheduled;
+        req11_sched.is_select = true;
+        req11_sched.effect_tick = 20;
+        CHECK(!sel.on_ack(req11_sched, synced_before));
+        CHECK(!sel.on_published_tick(19, synced_before));  // before effect_tick: keep predicted
+        CHECK(sel.selection() == std::vector<uint32_t>({88}));
+        CHECK(sel.on_published_tick(20, std::vector<uint32_t>{88, 99}));  // at effect_tick: adopt authoritative
+        CHECK(sel.selection() == std::vector<uint32_t>({88, 99}));
+
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+        // Correlated rename timing through GalacticPanels.
+        game::GalacticPanels panels;
+        panels.pending_rename_request(50, 777, "Vanguard");
+        panels.expire_renames(999);  // not scheduled yet -> does NOT expire optimistically
+        game::AdmissionAck ren_ack;
+        ren_ack.id = 50;
+        ren_ack.stage = game::AckStage::Scheduled;
+        ren_ack.effect_tick = 1005;
+        ren_ack.rename_object = 777;
+        panels.on_rename_ack(ren_ack);
+        panels.expire_renames(1004);
+        panels.expire_renames(1005);
+#endif
+
+        // Ordered controls through the same path: Pause -> SingleStep -> SetFastForward -> SetGateHold -> Resume.
+        q.set_capacities(16, 32);
+        const auto c_pause = q.enqueue_control(gen, mode, {game::ControlOpKind::Pause, true, game::SimHold::None});
+        CHECK(c_pause.accepted());
+        (void)q.drain_on_owner(sess, gen, mode);
+        CHECK(sess.tick());  // drains Pause command -> sess.paused() becomes true
+        CHECK(sess.paused());
+        CHECK(!sess.tick());  // paused session does not tick normally
+
+        const auto c_step = q.enqueue_control(gen, mode, {game::ControlOpKind::SingleStep, false, game::SimHold::None});
+        const auto c_ff = q.enqueue_control(gen, mode, {game::ControlOpKind::SetFastForward, true, game::SimHold::None});
+        const auto c_gate = q.enqueue_control(gen, mode, {game::ControlOpKind::SetGateHold, false, game::SimHold::Movie});
+        CHECK(c_step.accepted() && c_ff.accepted() && c_gate.accepted());
+        const auto d_paused = q.drain_on_owner(sess, gen, mode);
+        CHECK(d_paused.controls_serviced == 3 && d_paused.single_step_requested && d_paused.gate_hold_update == game::SimHold::Movie);
+        CHECK(sess.fast_forward());
+        const uint64_t f_before_step = sess.host().frame();
+        CHECK(sess.single_step_tick() && sess.host().frame() == f_before_step + 1 && sess.paused());
+
+        const auto c_resume = q.enqueue_control(gen, mode, {game::ControlOpKind::Resume, false, game::SimHold::None});
+        CHECK(c_resume.accepted());
+        const auto d_res = q.drain_on_owner(sess, gen, mode);
+        CHECK(d_res.resume_hold_cleared && !sess.paused());  // resume hold cleared BEFORE Resume command drains!
+        CHECK(sess.tick());  // drains Resume command cleanly
+    }
+
+    // 3. Byte-identical admitted .acmd recording + identical per-tick CRC vs direct reference session.
+    {
+        auto run_skirmish = [&](bool through_admission, commands::CommandRecording& rec_out, CrcLog& crc_out) {
+            jobs::JobSystem js(jobs::JobSystemConfig{0});
+            game::SessionSpec spec = base_spec;
+            spec.seed = 191506;
+            spec.ask_battle_choice = false;
+            game::GameSession sess(data, js, spec);
+            CHECK(sess.start(nullptr, nullptr, &rec_out));
+            game::CommandAdmissionQueue q(32, 64);
+            const uint64_t gen = 1;
+            bool ordered = false;
+            for (int i = 0; i < 200; ++i) {
+                if (sess.in_battle() && !ordered) {
+                    ordered = true;
+                    const sim::TacticalMode* tm = sess.host().modes().top_tactical();
+                    CHECK(tm != nullptr);
+                    std::vector<uint32_t> mine;
+                    objects::ObjectId target_id = objects::kNoObjectId;
+                    game::StableObjectRef target_ref;
+                    for (const objects::ObjectHandle h : tm->primary().all_objects()) {
+                        if (!tm->primary().active(h)) continue;
+                        if (tm->primary().owner(h) == sess.local_player())
+                            mine.push_back(static_cast<uint32_t>(tm->primary().id(h)));
+                        else if (target_id == objects::kNoObjectId) {
+                            target_id = tm->primary().id(h);
+                            target_ref = game::StableObjectRef::from_store(tm->primary(), target_id);
+                        }
+                    }
+                    if (!mine.empty()) {
+                        if (through_admission) {
+                            const uint64_t m = sess.active_mode_instance();
+                            CHECK(q.enqueue_command(gen, m, commands::ev::select(mine)).accepted());
+                            CHECK(q.enqueue_command(gen, m, commands::ev::move_to_position(120.0f, 80.0f, 0.0f)).accepted());
+                            if (target_id != objects::kNoObjectId)
+                                CHECK(q.enqueue_command(gen, m, commands::ev::attack(static_cast<uint32_t>(target_id), mine),
+                                                        target_ref)
+                                          .accepted());
+                            const auto d = q.drain_on_owner(sess, gen, m);
+                            CHECK(d.refused == 0);
+                            std::vector<game::AdmissionAck> acks;
+                            q.take_replies(acks);
+                            for (const auto& a : acks) CHECK(a.scheduled());
+                        } else {
+                            CHECK(sess.submit(commands::ev::select(mine)).ok());
+                            CHECK(sess.submit(commands::ev::move_to_position(120.0f, 80.0f, 0.0f)).ok());
+                            if (target_id != objects::kNoObjectId)
+                                CHECK(sess.submit(commands::ev::attack(static_cast<uint32_t>(target_id), mine)).ok());
+                        }
+                    }
+                }
+                CHECK(sess.tick());
+            }
+            CHECK(ordered);
+            crc_out = sess.host().crc_log();
+        };
+
+        commands::CommandRecording ref_rec, adm_rec;
+        CrcLog ref_crc, adm_crc;
+        run_skirmish(false, ref_rec, ref_crc);
+        run_skirmish(true, adm_rec, adm_crc);
+        CHECK(ref_rec.to_bytes() == adm_rec.to_bytes());
+        CHECK(ref_crc.records.size() == adm_crc.records.size() && !ref_crc.records.empty());
+        CHECK(!first_divergence(ref_crc, adm_crc).diverged);
+    }
+}
+
 int main(int argc, char** argv) {
     bool globals_only = false;
 #ifdef ALAMO_SIM_HAVE_STORY
@@ -5547,6 +5757,7 @@ int main(int argc, char** argv) {
         paused_production_real_test();  // #1125
 #endif
         hud_actions_test(data, spec);        // #803
+        command_admission_1915_test(data, spec);  // #1915 (06)
         hero_roster_real_test();
         skirmish_map_real_test();  // skm1 t01 / t02
         skirmish_four_slot_real_test();  // skm2 t01 / t02

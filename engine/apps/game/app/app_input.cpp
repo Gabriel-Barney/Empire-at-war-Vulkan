@@ -210,27 +210,49 @@ void App::step_sim() {
         begin_battle();  // a failed view clears the fade, so this runs only once
         return;
     }
+    // #1915 (06): always service queued controls/commands first (including while paused or held by a gate).
+    if (session_) drain_and_reconcile_admission();
     const game::SimGateInput start = sim_gate_input();
     const game::SimTickPlan plan = game::sim_tick_plan(start);
+    if (session_ && plan.hold != session_ui_.admission.active_gate_hold) {
+        submit_control({game::ControlOpKind::SetGateHold, false, plan.hold});
+    }
+    auto after_tick_reconcile = [this] {
+        post_tick();
+        if (session_->in_battle() &&
+            session_ui_.admission.selection.on_published_tick(session_->host().frame(), synced_selection()))
+            session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
+        session_ui_.last_submit_frame = session_ui_.admission.selection.pending() ? UINT64_MAX : 0;
+    };
     const bool campaign = plan.schedule == game::SimSchedule::Realtime && screen() == Screen::Galactic;
     if (!campaign) display_.campaign.reset();
     switch (plan.schedule) {
-        case game::SimSchedule::Hold: return;
+        case game::SimSchedule::Hold:
+            if (session_ && session_ui_.admission.single_step_pending && plan.hold == game::SimHold::None) {
+                session_ui_.admission.single_step_pending = false;
+                if (session_->single_step_tick()) after_tick_reconcile();
+            }
+            return;
         case game::SimSchedule::FastRun:  // the demo's / a skirmish's hidden galaxy runs fast until the battle is pushed
         case game::SimSchedule::Smoke:    // a battle start / end ends the frame's ticks (the presentation catches up)
             for (int i = 0; i < plan.max_ticks && game::sim_keeps_ticking(plan, start, sim_gate_input()); ++i)
-                if (session_->tick()) post_tick();
+                if (session_->tick()) after_tick_reconcile();
             return;
         case game::SimSchedule::Benchmark:  // BM2a: the benchmark's own schedule (app_benchmark.cpp)
             bench_step_sim();
             return;
         case game::SimSchedule::Realtime: break;
     }
+    if (session_ && session_ui_.admission.single_step_pending) {
+        session_ui_.admission.single_step_pending = false;
+        if (session_->single_step_tick()) after_tick_reconcile();
+        return;
+    }
     const auto now = static_cast<uint32_t>(ms_since(t0_));
     if (campaign && !display_.campaign.begin(now)) return;
     if (session_->loop_iteration(now)) {
         if (demo_session()) driver_.demo.begin_tick(now_s_);
-        post_tick();
+        after_tick_reconcile();
         // #1481: stamp after sim tick + snapshot capture so render_alpha() starts at 0 rather than T_sim / period
         // (avoids forward jump on tick frames followed by clamp-at-1.0 stall until the next tick).
         prev_tick_ms_ = last_tick_ms_;
@@ -274,8 +296,60 @@ void App::respond(const commands::EventData& ev) {
     audio_.respond(data_.types, ev, world);
 }
 
-commands::SubmitResult App::submit(commands::EventData ev, bool voice) {
-    if (!session_) return {commands::RejectReason::NotScheduled};
+void App::drain_and_reconcile_admission() {
+    if (!session_) return;
+    const auto summary = session_ui_.admission.queue().drain_on_owner(
+        *session_, session_ui_.admission.session_generation, session_->active_mode_instance());
+    if (summary.gate_hold_update) session_ui_.admission.active_gate_hold = *summary.gate_hold_update;
+    if (summary.single_step_requested) session_ui_.admission.single_step_pending = true;
+    std::vector<game::AdmissionAck> replies;
+    session_ui_.admission.queue().take_replies(replies);
+    if (replies.empty()) return;
+    const std::vector<uint32_t> synced = synced_selection();
+    for (const game::AdmissionAck& ack : replies) {
+        session_ui_.panels.on_rename_ack(ack);
+        if (session_ui_.admission.selection.on_ack(ack, synced))
+            session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
+    }
+    session_ui_.last_submit_frame = session_ui_.admission.selection.pending() ? UINT64_MAX : 0;
+}
+
+game::AdmissionAck App::submit_control(game::ControlRequest ctrl) {
+    game::AdmissionAck out;
+    if (!session_) {
+        out.stage = game::AckStage::Refused;
+        out.refusal = game::AdmissionRefusal::NoSession;
+        return out;
+    }
+    const game::AdmissionAck accepted = session_ui_.admission.queue().enqueue_control(
+        session_ui_.admission.session_generation, session_->active_mode_instance(), ctrl);
+    if (accepted.refused()) return accepted;
+    const auto summary = session_ui_.admission.queue().drain_on_owner(
+        *session_, session_ui_.admission.session_generation, session_->active_mode_instance());
+    if (summary.gate_hold_update) session_ui_.admission.active_gate_hold = *summary.gate_hold_update;
+    if (summary.single_step_requested) session_ui_.admission.single_step_pending = true;
+    std::vector<game::AdmissionAck> replies;
+    session_ui_.admission.queue().take_replies(replies);
+    const std::vector<uint32_t> synced = synced_selection();
+    for (const game::AdmissionAck& ack : replies) {
+        session_ui_.panels.on_rename_ack(ack);
+        if (session_ui_.admission.selection.on_ack(ack, synced))
+            session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
+        if (ack.id == accepted.id) out = ack;
+    }
+    return out;
+}
+
+game::AdmissionAck App::submit_correlated(commands::EventData ev, bool voice,
+                                          std::optional<game::StableObjectRef> target,
+                                          uint32_t rename_object, std::string rename_name) {
+    game::AdmissionAck out;
+    if (!session_) {
+        out.stage = game::AckStage::Refused;
+        out.refusal = game::AdmissionRefusal::NoSession;
+        out.reject_reason = commands::RejectReason::NotScheduled;
+        return out;
+    }
     if (voice) respond(ev);  // UiOrder::voice false: the double-click order replays no unit response (spec §1.4)
     // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q10, click path 0x37250): the selected objects flash (rapid GUI flash) on the
     // input frame, never replayed on scheduler acknowledgement (#1914 05c).
@@ -285,14 +359,53 @@ commands::SubmitResult App::submit(commands::EventData ev, bool voice) {
     if (ev.type() == commands::EventType::MoveObjectToObject)
         detail = " (object " + std::to_string(ev.u("object")) + " -> target " + std::to_string(ev.u("target")) + ", player " +
                  std::to_string(local_player()) + ")";
-    const commands::SubmitResult r = session_->submit(std::move(ev));
-    if (!r.ok()) {
-        std::fprintf(stderr, "submit %s refused: %s%s\n", name.c_str(), std::string(commands::reject_reason_name(r.status)).c_str(), detail.c_str());
+    const bool is_select = ev.type() == commands::EventType::Select;
+    std::vector<uint32_t> predicted_sel;
+    if (is_select) predicted_sel = ev.ids("ids");
+
+    const game::AdmissionAck accepted = session_ui_.admission.queue().enqueue_command(
+        session_ui_.admission.session_generation, session_->active_mode_instance(), std::move(ev), target, predicted_sel,
+        rename_object, rename_name);
+    if (accepted.refused()) {
+        std::fprintf(stderr, "submit %s refused: %s%s\n", name.c_str(), game::admission_refusal_name(accepted.refusal), detail.c_str());
+        ++totals_.refused;
+        return accepted;
+    }
+    if (is_select) {
+        session_ui_.admission.selection.on_local_select(accepted.id, std::move(predicted_sel));
+        session_ui_.last_submit_frame = UINT64_MAX;
+    }
+    if (rename_object != 0) session_ui_.panels.pending_rename_request(accepted.id, rename_object, std::move(rename_name));
+
+    const auto summary = session_ui_.admission.queue().drain_on_owner(
+        *session_, session_ui_.admission.session_generation, session_->active_mode_instance());
+    if (summary.gate_hold_update) session_ui_.admission.active_gate_hold = *summary.gate_hold_update;
+    if (summary.single_step_requested) session_ui_.admission.single_step_pending = true;
+    std::vector<game::AdmissionAck> replies;
+    session_ui_.admission.queue().take_replies(replies);
+    const std::vector<uint32_t> synced = synced_selection();
+    for (const game::AdmissionAck& ack : replies) {
+        session_ui_.panels.on_rename_ack(ack);
+        if (session_ui_.admission.selection.on_ack(ack, synced))
+            session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
+        if (ack.id == accepted.id) out = ack;
+    }
+    if (out.refused()) {
+        const char* why = out.refusal == game::AdmissionRefusal::SchedulerRejected
+                              ? commands::reject_reason_name(out.reject_reason).data()
+                              : game::admission_refusal_name(out.refusal);
+        std::fprintf(stderr, "submit %s refused: %s%s\n", name.c_str(), why, detail.c_str());
         ++totals_.refused;
     }
     if (std::getenv("ALAMO_GAME_TRACE")) std::printf("trace: submit %s at tick %" PRIu64 "\n", name.c_str(), session_->host().frame());
-    session_ui_.last_submit_frame = session_->host().frame() + 1;
-    return r;
+    session_ui_.last_submit_frame = session_ui_.admission.selection.pending() ? UINT64_MAX : 0;
+    return out;
+}
+
+commands::SubmitResult App::submit(commands::EventData ev, bool voice) {
+    const game::AdmissionAck ack = submit_correlated(std::move(ev), voice);
+    if (ack.scheduled()) return {commands::RejectReason::None, ack.effect_tick, ack.sequence};
+    return {ack.reject_reason != commands::RejectReason::None ? ack.reject_reason : commands::RejectReason::NotAllowed, 0, 0};
 }
 
 // Commands of this frame (translator, HUD, hotkeys, panels, screens) -> the session. Pause entries toggle the pause
@@ -359,7 +472,8 @@ void App::route_commands(std::vector<commands::EventData>& cmds, std::span<const
 void App::toggle_pause() {
     if (!session_) return;
     const bool want = !session_->pause_requested();
-    if (session_->set_paused(want)) {
+    const game::ControlOpKind op = want ? game::ControlOpKind::Pause : game::ControlOpKind::Resume;
+    if (submit_control({op, want, game::SimHold::None}).scheduled()) {
         controls_.hotkeys.set_paused(want);
         std::printf("pause: %s at tick %" PRIu64 "\n", want ? "requested" : "resumed", session_->host().frame());
     }
@@ -441,7 +555,7 @@ void App::host_request(const game::host_req::SelectWing& r) { select_wing(r.wing
 void App::host_request(const game::host_req::ToggleFleetCohesion&) { toggle_fleet_cohesion(); }
 void App::toggle_fleet_cohesion() {
     if (!session_ || !bview_.space()) return;
-    session_->toggle_fleet_cohesion();
+    submit_control({game::ControlOpKind::SetFleetCohesion, !session_->fleet_cohesion(), game::SimHold::None});
     if (menu_.options.camera.fleet_cohesion == session_->fleet_cohesion()) return;
     menu_.options.camera.fleet_cohesion = session_->fleet_cohesion();
     save_game_options();
@@ -507,7 +621,8 @@ void App::host_request(const game::host_req::RadarClickDone&) {  // #1048 (see h
 }
 void App::host_request(const game::host_req::OpenStorySummary&) { open_story_summary(); }
 void App::host_request(const game::host_req::ToggleFastForward&) {
-    session_->set_fast_forward(!session_->fast_forward());
+    if (!session_) return;
+    submit_control({game::ControlOpKind::SetFastForward, !session_->fast_forward(), game::SimHold::None});
     ++totals_.fast_toggles;
 }
 void App::host_request(const game::host_req::ActivateSpecialFleet& r) { activate_special_fleet(r.fleet, r.planet); }

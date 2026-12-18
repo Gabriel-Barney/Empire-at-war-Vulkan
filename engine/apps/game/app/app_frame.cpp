@@ -711,10 +711,10 @@ void App::frame() {
             } else if (r == ui::RenamePrompt::Result::Submit) {
                 const std::string raw_name = prompt.utf8();
                 const uint32_t object = prompt.object();
-                const commands::SubmitResult queued = submit(commands::rename_object_event(object, raw_name), false);
                 std::string name;
-                if (queued.ok() && commands::normalize_object_name(raw_name, name))
-                    session_ui_.panels.pending_rename(object, queued.scheduled_tick, std::move(name));
+                const bool have_name = commands::normalize_object_name(raw_name, name);
+                submit_correlated(commands::rename_object_event(object, raw_name), false, std::nullopt,
+                                  have_name ? object : 0u, have_name ? std::move(name) : std::string());
             }
             typed.clear();
             raw.keys_pressed = {};

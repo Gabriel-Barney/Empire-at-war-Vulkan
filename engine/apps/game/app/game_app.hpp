@@ -636,6 +636,12 @@ private:
     void host_request(const game::host_req::Corrupt& r);
     // `voice`: per cmds entry, 0 = no unit voice response (the double-click order, UiOrder::voice); missing entries = 1.
     void route_commands(std::vector<commands::EventData>& cmds, std::span<const uint8_t> voice = {});
+    // #1915 (06): correlated command/control admission & acknowledgement reconciliation.
+    game::AdmissionAck submit_correlated(commands::EventData ev, bool voice,
+                                         std::optional<game::StableObjectRef> target = std::nullopt,
+                                         uint32_t rename_object = 0, std::string rename_name = {});
+    game::AdmissionAck submit_control(game::ControlRequest ctrl);
+    void drain_and_reconcile_admission();
     void toggle_pause();
     void open_buy_units(const SessionSpec& spec);
     // A land skirmish map? Its catalog kind (mini 01) when the map is cataloged, else the old name rule ("_LAND" in the name).

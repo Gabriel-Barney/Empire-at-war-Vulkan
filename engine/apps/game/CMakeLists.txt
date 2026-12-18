@@ -77,6 +77,7 @@ add_library(alamo_game_core STATIC
   src/save_export.cpp
   src/screen_flow.cpp
   src/sim_gate.cpp            # #806 the sim-tick gate and the retreat routing
+  src/command_admission.cpp   # #1915 (06): correlated command/control admission and selection reconciliation
   src/sim_owner.cpp           # #1909/#1910 dedicated simulation owner and bounded exchange
 )
 target_include_directories(alamo_game_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
