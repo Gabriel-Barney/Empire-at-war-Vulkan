@@ -35,6 +35,7 @@
 #include "alamo/data/game_database.hpp"
 #include "alamo/jobs/crc_recorder.hpp"
 #include "alamo/jobs/job_system.hpp"
+#include "alamo/jobs/scratch.hpp"
 #include "alamo/render/lighting.hpp"
 #include "alamo/render/png.hpp"
 #include "alamo/render/sim_session.hpp"
@@ -975,7 +976,31 @@ static void test_skin_palettes(Gpu& g, Offscreen& o) {
         grid[i].bone_world = {&poses[i], 1};
     }
     render::DrawStats parallel, serial;
+    // Keep a second slot-zero caller inside nested work throughout palette fill and recording.
+    jobs::JobSystem simulation(jobs::JobSystemConfig{1, false, false});
+    std::latch active(1), drawn(1);
+    bool intact = false;
+    std::thread owner([&] {
+        jobs::ScratchScope scope;
+        auto* marker = scope.arena().alloc_array<uint32_t>(1);
+        *marker = 81;
+        jobs::JobCounter outer;
+        simulation.spawn(outer, [&] {
+            jobs::JobCounter inner;
+            simulation.spawn(inner, [&] {
+                active.count_down();
+                drawn.wait();
+            });
+            simulation.wait(inner);
+        });
+        simulation.wait(outer);
+        intact = simulation.current_slot() == 0 && *marker == 81;
+    });
+    active.wait();
     CHECK(render_frame(g, o, vm, grid, quad, parallel));
+    drawn.count_down();
+    owner.join();
+    CHECK(intact);
     CHECK(parallel.skinned_draws == grid.size());
     // Bottom row at 512x512. Each sample is inside its posed quad and outside the bind pose.
     CHECK(test_render_t::rgb_close(o.px(31, 496), 255, 255, 0));

@@ -539,6 +539,7 @@ void RendererCore::shutdown() {
     for (auto& f : fx_post_) f.reset();
     {
         std::lock_guard<std::mutex> lock(xlat_mutex_);
+        if (xlat_counter_) StreamTrace::retire(StreamKind::Shader, *xlat_counter_);
         xlat_.clear();
     }
     xlat_counter_.reset();

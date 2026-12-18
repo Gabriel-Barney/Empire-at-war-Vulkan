@@ -51,6 +51,21 @@ const HudObject* find_object(std::span<const HudObject> objects, uint32_t id) {
 }
 
 bool same_position(ui::Vec3 a, ui::Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+
+int8_t group_for(const TacticalHudView& view, const Unit& unit) {
+    if (!view.control_group) return -1;
+    if (unit.team) {
+        const int8_t group = view.control_group(unit.team);
+        if (group >= 0) return group;
+    }
+    return view.control_group(unit.id);
+}
+
+std::u32string name_for(const TacticalHudView& view, const Unit& unit) {
+    if (unit.selected && unit.owner == view.local_player && unit.owner >= 0 && view.unit_name)
+        return view.unit_name(unit.id);
+    return {};
+}
 }  // namespace
 
 struct TacticalHudCopy::Data {
@@ -80,11 +95,16 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
         data_->storage.bytes += sizeof(Data);
     } else {
         data_->storage.bytes = 0;
-        // The world stays put while paused, but a different selection or hover needs fresh status.
+        // Local input and the displayed units can change while the simulation is paused.
         if (data_->tick == tick && data_->me == view.local_player && data_->land == !view.space &&
             data_->buttons.controls_locked == view.controls_locked && std::ranges::equal(data_->selection, view.selection) &&
-            std::ranges::equal(data_->units, drawn, [](const Unit& x, const ui::HudUnit& u) {
-                return x.id == u.id && x.selected == u.selected && x.hovered == u.hovered && same_position(x.position, u.position);
+            std::ranges::equal(data_->units, drawn, [&view](const Unit& x, const ui::HudUnit& u) {
+                return x.id == u.id && x.type == u.type && x.owner == u.owner && x.health == u.health &&
+                       x.selected == u.selected && x.hovered == u.hovered && same_position(x.position, u.position) &&
+                       x.contained == u.contained && x.background == u.background && x.shield_on == u.shield_on &&
+                       x.jammed == u.jammed && x.stealth == u.stealthed && x.script == u.script_hidden &&
+                       x.fog == u.fog_hidden && x.ghost == u.fog_ghost && x.group == group_for(view, x) &&
+                       std::u32string_view(x.name) == name_for(view, x);
             })) return false;
     }
     Data& d = *data_;
@@ -123,9 +143,7 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
         x.ghost = u.fog_ghost;
         const auto id = static_cast<objects::ObjectId>(x.id);
         x.shield_on = u.shield_on;
-        x.group = view.control_group ? view.control_group(x.id) : int8_t{-1};
-        x.name.clear();
-        if (x.selected && x.owner == d.me && d.me >= 0 && view.unit_name) x.name = view.unit_name(x.id);
+        x.name = name_for(view, x);
         x.team = x.team_type = 0;
         x.team_position = {};
         if (store && !u.contained) {
@@ -137,11 +155,10 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
                     x.team_type = store->type(h);
                     const auto p = store->position(h);
                     x.team_position = {p.x, p.y, p.z};
-                    const int8_t group = view.control_group ? view.control_group(x.team) : int8_t{-1};
-                    if (group >= 0) x.group = group;
                 }
             }
         }
+        x.group = group_for(view, x);
         if (!x.selected && !x.hovered) continue;
         x.shield = -1;
         if (b.has_combat_unit(id)) {

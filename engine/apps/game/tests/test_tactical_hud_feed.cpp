@@ -539,6 +539,12 @@ void copied_hud_ticks() {
     CHECK(sample.bytes > 0);
     draw(1, true);
     CHECK(sample.bytes == 0 && sample.ms == 0);
+    s.v.control_group = [](uint32_t) -> int8_t { return 3; };
+    draw(1, true);
+    s.v.unit_name = [](uint32_t) { return U"Renamed while paused"; };
+    draw(1, true);
+    draw(1, true);
+    CHECK(sample.bytes == 0 && sample.ms == 0);
     draw(1, false);  // a selection change while paused must refresh the copied UI
     draw(1, true);
     draw(2, true);
@@ -605,6 +611,11 @@ void team_containers() {
     s.v.control_group = [](uint32_t id) -> int8_t { return id == 11 ? int8_t{2} : int8_t{-1}; };
     s.feed.fill(&s.view, nullptr, &store, s.v, s.units, hf);
     CHECK(s.units[0].control_group == -1 && s.units[1].control_group == 2 && s.units[2].control_group == -1);
+    ui::TacticalHudFrame previous;
+    reader.fill(copy, s.consts, previous);
+    CHECK(reader.units[0].control_group == 4);
+    CHECK(copy.capture(1, s.view, &store, s.v, s.units));
+    CHECK(reader.matches(copy, s.units, hf, s.consts));
     s.v.control_group = {};
     {  // #1121 (0x2ddac0 / 0x3976f0 [H]): a selected or hovered unit with shields gets its shield fraction; one without
        // shields, or not shown, keeps no shield bar.
@@ -628,7 +639,7 @@ void team_containers() {
     s.feed.fill(&s.view, nullptr, &store, s.v, s.units, hf);
     CHECK(s.units[0].team == 0);
     reader.fill(copy, s.consts, hf);
-    CHECK(reader.units[0].team == static_cast<uint32_t>(team) && reader.units[0].control_group == 4);
+    CHECK(reader.units[0].team == static_cast<uint32_t>(team) && reader.units[1].control_group == 2);
     CHECK(copy.capture(2, s.view, &store, s.v, s.units));
     reader.fill(copy, s.consts, hf);
     CHECK(reader.units[0].team == 0);

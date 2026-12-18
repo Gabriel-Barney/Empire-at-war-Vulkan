@@ -41,7 +41,8 @@ still a single-owner facility. No concurrent standalone Lua execution is assumed
 
 The three-caller test crosses two barriers while the slot-zero scratch markers are live. The Vulkan test
 checks owner identity, rejects a second claimant and checks every slot is clear after recording.
-The palette and descriptor paths take the same exclusive claim. The Vulkan fixture spans three 64-group
+The palette and descriptor paths take the same exclusive claim. A second slot-zero caller holds a scratch
+marker across nested waits during GPU recording. The Vulkan fixture spans three 64-group
 palette chunks with 144 skinned quads. It checks two pixels moved by the bone poses and compares the
 whole readback against serial recording. Renderer entry itself stays single-owner.
 
@@ -79,6 +80,8 @@ With `--bench-stream-trace`, `stream_complete` logs queue delay, CPU work time, 
 own cache results. Optional lookups can fail. The model trace follows each entry from request through
 failure or GPU residency to retirement. `ModelStreamer::destroy_all` drains jobs before destroying models.
 The runner rejects an outstanding request, a repeated terminal transition or a result after retirement.
+The review build also tags particle and shader results with their job counter and checks that each
+result precedes destruction of its cache. The original ten timed pairs did not enable detailed tracing.
 Each cold replay uses a new process and cache. No session replacement during rendering is exercised here.
 
 ## Reproducing the two Debug cases

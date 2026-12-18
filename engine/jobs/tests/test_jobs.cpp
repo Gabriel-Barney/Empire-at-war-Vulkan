@@ -1326,6 +1326,12 @@ static void test_pool_plan() {
         t.cpus.insert(t.cpus.end(), e.begin(), e.end());
         const PoolPlan p = plan_pool(t);
         CHECK(p.hybrid && p.cores == 2 && p.workers == 3);
+        for (bool split : {false, true}) {
+            const auto budget = frame_workers(t, 2, -1, split, 12);
+            CHECK(!p.fits_foreground(budget.simulation, 2 + budget.render));
+            CHECK(budget.background == 8 && p.fits_background(budget.background));
+            CHECK(!p.fits_background(budget.background + 1));
+        }
         CHECK(p.background_cores == 8 && p.background_cpu_set_ids.size() == 8 && p.background_cpu_set_ids[0] == 260);
     }
     {

@@ -54,6 +54,10 @@ struct PoolPlan {
     // processor each (the lowest-numbered sibling), ascending; empty when not hybrid.
     uint32_t background_cores = 0;
     std::vector<uint32_t> background_cpu_set_ids;
+    bool fits_foreground(uint32_t count, uint32_t reserved) const {
+        return count > 0 && count <= threads && reserved <= threads - count;
+    }
+    bool fits_background(uint32_t count) const { return count > 0 && count <= background_cpu_set_ids.size(); }
     std::string describe() const;
 };
 

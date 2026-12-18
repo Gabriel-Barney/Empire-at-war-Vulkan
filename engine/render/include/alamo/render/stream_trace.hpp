@@ -49,6 +49,11 @@ public:
         if (active_) ++active_->counts_[static_cast<unsigned>(kind)].synchronous;
     }
 
+    static void retire(StreamKind kind, const jobs::JobCounter& counter) {
+        if (active_ && active_->details_)
+            std::printf("stream_retire %s %p\n", names_[static_cast<unsigned>(kind)], static_cast<const void*>(&counter));
+    }
+
     template<class F>
     static void queue(StreamKind kind, jobs::JobSystem& js, jobs::JobCounter& counter, F work) {
         StreamTrace* trace = active_;
@@ -56,13 +61,15 @@ public:
         const unsigned i = static_cast<unsigned>(kind);
         const unsigned id = ++trace->counts_[i].queued;
         const auto sent = trace->details_ ? Clock::now() : Clock::time_point{};
-        js.spawn(counter, [trace, i, id, sent, &js, work = std::move(work)]() mutable {
+        js.spawn(counter, [trace, i, id, sent, &js, &counter, work = std::move(work)]() mutable {
             const auto begin = trace->details_ ? Clock::now() : Clock::time_point{};
             // Shader translation and particle lookup publish the result in the job itself.
             // Models have a separate renderer-side residency transition.
             if constexpr (std::is_same_v<std::invoke_result_t<F&>, bool>) {
                 const bool ready = work();
-                if (trace->details_) std::printf("stream_result %s %u %s\n", names_[i], id, ready ? "ready" : "failed");
+                if (trace->details_)
+                    std::printf("stream_result %s %u %s owner %p\n", names_[i], id, ready ? "ready" : "failed",
+                                static_cast<void*>(&counter));
             } else work();
             auto& c = trace->counts_[i];
             ++c.completed;

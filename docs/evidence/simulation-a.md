@@ -6,7 +6,7 @@ both 10% and the 2.1804% calibration noise. Keep the serial preparation policy f
 feasibility experiment. No additional policy search or 20-pair extension was triggered.
 
 **Actual inline performance got worse.** With both simulation and frame preparation on the caller,
-the serial policy and copied HUD cost a median paired **0.3685 ms (4.26%)** at p99. The estimate
+the serial policy and copied HUD cost a median paired **0.3685 ms (4.255%)** at p99. The estimate
 assumes simulation and capture can leave that frame without new contention, synchronization or
 publication costs. Real overlap still needs a separate experiment. Live play stays inline.
 
@@ -62,7 +62,8 @@ Copy storage requested 5,724,088 bytes per 300-tick run. Across all 3,000 measur
 and maximum 187,736. These are allocation requests for owned storage, excluding transient
 live-view query results and the verification reader. They do not measure peak memory.
 The timer includes those queries. An unchanged paused capture reuses storage. Changing the
-selection or hover refreshes the affected view even on the same tick.
+selection or hover refreshes the affected view even on the same tick. Review also added same-tick
+invalidation for control groups, names and changes to drawn units.
 
 ## Recorded configuration
 
@@ -132,7 +133,7 @@ measuring. The commands below assume the recording lives under `build/space-refe
 
 ```powershell
 .\dev.cmd build alamo_game
-python -I tools/benchmark/measure_frame_costs.py build/space-reference build/decision-a
+python -I -B tools/benchmark/measure_frame_costs.py build/space-reference build/decision-a
 ```
 
 The [runner](../../tools/benchmark/measure_frame_costs.py) checks data and scenario hashes and stages

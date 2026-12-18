@@ -24,7 +24,6 @@ constexpr uint32_t kPausesPerCheck = 16;
 constexpr uint32_t kMaxWorkers = 256;
 constexpr uint64_t kNoFail = ~uint64_t{0};
 constexpr size_t kSites = 256;           // sp1: direct-mapped call-site table
-constexpr uint32_t kReservedThreads = 2;  // sp1: the sim thread and the AI thread are not workers
 // Placeholder target of an idle pooled loop state's RangeRef (never called).
 struct NoopRange {
     void operator()(uint32_t, uint32_t) const noexcept {}
@@ -160,14 +159,13 @@ JobSystem::JobSystem(JobSystemConfig config) {
                                                           : 0u;
         bg_workers_ = std::min(want, kMaxWorkers);
     }
-    bg_pinned_ = bg_workers_ > 0 && config.cpu_sets && cpu_sets_allowed() &&
-                 bg_workers_ <= plan.background_cpu_set_ids.size();
+    const bool use_cpu_sets = config.cpu_sets && cpu_sets_allowed();
+    bg_pinned_ = use_cpu_sets && plan.fits_background(bg_workers_);
+    pinned_ = use_cpu_sets && plan.fits_foreground(workers_, config.reserved_threads);
     bg_cap_ = workers_ == 0 ? 0u : std::max(1u, workers_ / 2u);
     inline_small_ = config.inline_small;
     estimate_clock_ = config.estimate_clock ? config.estimate_clock : &profile::now_ns;
     sites_ = std::make_unique<SiteCost[]>(kSites);
-    pinned_ = workers_ > 0 && config.cpu_sets && cpu_sets_allowed() && plan.threads > 0 &&
-              workers_ + kReservedThreads <= plan.threads;
     if (workers_ > 0) {
         // Pre-warm the loop-state pool: up to 4 nested loops per thread at once never allocate, so a steady-state frame
         // does not either (render's zero-allocation checks); deeper or more concurrent nesting grows it on demand.

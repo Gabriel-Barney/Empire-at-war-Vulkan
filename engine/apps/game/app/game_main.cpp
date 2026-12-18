@@ -123,11 +123,11 @@ bool App::init() {
         const auto plan = jobs::frame_workers(topology, opt_.reservations, opt_.workers, split, std::thread::hardware_concurrency());
         config.workers = static_cast<int32_t>(plan.simulation);
         config.background_workers = split ? 0 : static_cast<int32_t>(plan.background);
-        config.cpu_sets = plan.simulation + plan.render + opt_.reservations <= jobs::machine_pool().threads;
+        config.reserved_threads = opt_.reservations + plan.render;
         if (split) {
             jobs::JobSystemConfig draw{static_cast<int32_t>(plan.render)};
             draw.background_workers = static_cast<int32_t>(plan.background);
-            draw.cpu_sets = config.cpu_sets;
+            draw.reserved_threads = opt_.reservations + plan.simulation;
             gpu_.render_pool = std::make_unique<jobs::JobSystem>(draw);
         }
         std::printf("allocation requested=%d background=%s reserved=%u simulation=%u render=%u background_workers=%u owner %s\n",

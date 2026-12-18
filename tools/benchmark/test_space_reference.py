@@ -52,11 +52,15 @@ class ReferenceTests(unittest.TestCase):
 
     def test_cold_completion_cannot_outlive_its_model(self):
         trace = ("stream_model A request at_us 1\nstream_model A ready at_us 2\nstream_model A retire at_us 3\n"
-                 "stream_result shader 1 ready\nstream_result particle 1 ready\n")
+                 "stream_result shader 1 ready owner B\nstream_result particle 1 ready owner C\n"
+                 "stream_retire shader B\nstream_retire particle C\n")
         loads = dict(shader=[1], model=[1], particle=[1])
         self.assertEqual(costs.residency(trace, loads)["model"], 1)
         for bad in (trace.replace("A ready", "A failed"), trace + "stream_model A ready at_us 4\n",
-                    trace.replace("retire", "request"), trace.replace("particle 1 ready", "particle 1 failed")):
+                    trace.replace("retire", "request"), trace.replace("particle 1 ready", "particle 1 failed"),
+                    trace.replace("stream_retire shader B\n", ""), trace.replace("owner C", "owner D"),
+                    "stream_retire particle C\n" + trace,
+                    "stream_retire particle C\n" + trace.replace("stream_retire particle C\n", "")):
             with self.assertRaises(ValueError):
                 costs.residency(bad, loads)
 

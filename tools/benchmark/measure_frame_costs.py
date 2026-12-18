@@ -75,10 +75,16 @@ def residency(text, loads):
     if live:
         raise ValueError("unretired models")
     for kind in ("particle", "shader"):
-        rows = re.findall(rf"stream_result {kind} (\d+) (ready|failed)", text)
-        if sorted(int(n) for n, _ in rows) != list(range(1, loads[kind][0] + 1)):
+        rows = list(re.finditer(rf"stream_result {kind} (\d+) (ready|failed) owner (\S+)", text))
+        retired = {}
+        for event in re.finditer(rf"stream_retire {kind} (\S+)", text):
+            if event[1] in retired:
+                raise ValueError(f"ambiguous {kind} cache lifetime")
+            retired[event[1]] = event.start()
+        if (sorted(int(m[1]) for m in rows) != list(range(1, loads[kind][0] + 1))
+                or any(m.start() >= retired.get(m[3], -1) for m in rows)):
             raise ValueError(f"invalid {kind} completions")
-        results[kind] = [state for _, state in rows]
+        results[kind] = [m[2] for m in rows]
     for kind, states in results.items():
         if len(states) != loads[kind][0] or "ready" not in states or "loading" in states:
             raise ValueError(f"incomplete {kind} residency")

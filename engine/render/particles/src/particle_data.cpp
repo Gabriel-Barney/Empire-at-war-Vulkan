@@ -340,6 +340,7 @@ ParticleLibrary::ParticleLibrary(const FileProvider* files) : files_(files) {}
 
 ParticleLibrary::~ParticleLibrary() {
     if (async_ && async_->js && !async_->inflight.done()) StreamTrace::wait(StreamKind::Particle, *async_->js, async_->inflight);
+    if (async_) StreamTrace::retire(StreamKind::Particle, async_->inflight);
 }
 
 void ParticleLibrary::set_job_system(jobs::JobSystem* js) {

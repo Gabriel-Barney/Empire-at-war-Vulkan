@@ -134,6 +134,8 @@ struct JobSystemConfig {
     // automatic pool), else none, so an explicit worker count never depends on the host CPU; 0: none. Never in serial
     // mode. They are kept on the E-cores when `cpu_sets` allows and they fit.
     int32_t background_workers = -1;
+    // Other foreground threads sharing the CPU set (simulation and AI by default).
+    uint32_t reserved_threads = 2;
 };
 
 // sp1 tuning (wall clock only; nothing the sim reads depends on them).
