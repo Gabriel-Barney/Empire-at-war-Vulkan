@@ -1,4 +1,5 @@
 #include "alamo/jobs/job_system.hpp"
+#include <cstdio>
 
 #include <immintrin.h>  // _mm_pause
 
@@ -187,6 +188,12 @@ JobSystem::JobSystem(JobSystemConfig config) {
     log::debugf("jobs", "job system started: %u worker(s)%s%s, %u background-only%s", workers_,
                 workers_ ? "" : " (serial mode)", pinned_ ? ", on the pool's cores" : "", bg_workers_,
                 bg_pinned_ ? " on the E-cores" : "");
+}
+
+void JobSystem::report_workers(const char* pool) {
+    for (uint32_t i = 0; i < threads_.size(); ++i)
+        std::printf("worker %s slot=%u %s %s\n", pool, i + 1, i < workers_ ? "foreground" : "background",
+                    thread_schedule(&threads_[i]).c_str());
 }
 
 JobSystem::~JobSystem() {

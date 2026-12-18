@@ -280,7 +280,7 @@ constexpr uint64_t motion_key(uint32_t kind, uint64_t id, uint32_t slot = 0) {
 // bucket of the sorted draw list is split into contiguous chunks of at least min_draws_per_chunk
 // draws (at most `threads` per bucket), each recorded into a secondary command buffer on a job-system
 // worker (Frame::secondary(current_slot) - the FrameRing needs recording_threads >= JobSystem::
-// thread_count()), then executed in order from the primary. Output is identical for any setting.
+// slot_count()), then executed in order from the primary. Output is identical for any setting.
 struct RecordOptions {
     uint32_t threads = 1;
     uint32_t min_draws_per_chunk = 128;

@@ -9,7 +9,7 @@
 #include <string_view>
 #include <utility>
 
-#include "alamo/jobs/job_system.hpp"
+#include "alamo/render/stream_trace.hpp"
 #ifdef ALAMO_RENDER_HAVE_ANIM
 #include "alamo/anim/anim_state.hpp"
 #include "alamo/anim/clip.hpp"
@@ -59,11 +59,11 @@ struct SceneModelAnimator::AsyncState {
 SceneModelAnimator::SceneModelAnimator(const FileProvider* files) : files_(files) {}
 
 SceneModelAnimator::~SceneModelAnimator() {
-    if (async_ && async_->js && !async_->inflight.done()) async_->js->wait(async_->inflight);
+    if (async_ && async_->js && !async_->inflight.done()) StreamTrace::wait(StreamKind::Animation, *async_->js, async_->inflight);
 }
 
 void SceneModelAnimator::set_job_system(jobs::JobSystem* js) {
-    if (async_ && async_->js && !async_->inflight.done()) async_->js->wait(async_->inflight);
+    if (async_ && async_->js && !async_->inflight.done()) StreamTrace::wait(StreamKind::Animation, *async_->js, async_->inflight);
     if (!js) {
         if (async_) async_->js = nullptr;
         return;
@@ -113,7 +113,7 @@ std::span<const Mat3x4> SceneModelAnimator::pose(const GpuModel& model, uint64_t
                 const FileProvider* files = files_;
                 std::shared_ptr<const assets::ModelAsset> asset = model.asset;
                 const uint64_t uid = model.uid;
-                st->js->spawn(
+                StreamTrace::queue(StreamKind::Animation, *st->js,
                     st->inflight,
                     [st, files, asset = std::move(asset), path, uid]() {
                         std::shared_ptr<const void> bound = load_bound_idle(files, *asset, path);
@@ -121,9 +121,9 @@ std::span<const Mat3x4> SceneModelAnimator::pose(const GpuModel& model, uint64_t
                         std::lock_guard<std::mutex> lk(st->mutex);
                         st->ready.emplace_back(uid, std::move(bound));
                         st->has_ready.store(true, std::memory_order_release);
-                    },
-                    jobs::Priority::Background);
+                    });
             } else {
+                StreamTrace::synchronous(StreamKind::Animation);
                 e.clip = load_bound_idle(files_, *model.asset, path);
             }
         }

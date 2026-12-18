@@ -42,6 +42,9 @@ struct FrameTimes {  // one host frame, ms
     float input = 0;           // input capture, UI routing, dialogs, galactic / battle input and picking
     float sim = 0;             // step_sim: ticks + post-tick snapshot captures
     float snapshot = 0;        // inside sim: post_tick (snapshot capture, audio battle tick, observers)
+    float logic = 0;           // successful GameSession::loop_iteration only
+    float hud_copy = 0;        // included in hud_feed
+    uint64_t hud_bytes = 0;    // storage allocated by the copy this tick
     float battle_capture = 0;  // BattleView::capture only, inside snapshot
     float pre_frame = 0;       // inside render_frame: bview_.pre_frame (FOW texture upload, overlays)
     float prepare = 0;         // world view prepare (interpolation, instances, particles) wherever it ran

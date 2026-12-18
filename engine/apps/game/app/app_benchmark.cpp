@@ -105,9 +105,12 @@ bool App::bench_start() {
             profile::register_zone("tac.ai.capture");
             profile::register_zone("tac.ai.collect");
         }
+        js_->report_workers(gpu_.render_pool ? "simulation" : "shared");
+        if (gpu_.render_pool) gpu_.render_pool->report_workers("render");
+        const uint32_t render_workers = gpu_.render_pool ? gpu_.render_pool->worker_count() : 0;
         std::printf("live_space: seed %u, AI 1+2, steering on, parallel combat on, amortization on, lane off, "
-                    "workers %u, background %u, crc every %u, profile %d\n", session_->spec().seed, js_->worker_count(),
-                    js_->background_worker_count(), session_->host().crc_cadence(), opt_.profile);
+                    "workers %u, background %u, crc every %u, profile %d\n", session_->spec().seed, js_->worker_count() + render_workers,
+                    gpu_.js->background_worker_count(), session_->host().crc_cadence(), opt_.profile);
         if (opt_.bench.make) {
             std::string err;
             if (!bench_order_engage(*session_, &err)) bench_fail(err);
@@ -177,7 +180,9 @@ void App::bench_step_sim() {
     if (driver_.bench.rt_ticks >= opt_.bench.ticks) return;
     const auto now = static_cast<uint32_t>(ms_since(t0_));
     flush_story();  // the host frame stays put until a tick, so "now" and "just before the next tick" are the same
+    const auto start = Clock::now();
     if (session_->loop_iteration(now)) {
+        ft_.logic = static_cast<float>(ms_since(start));
         prev_tick_ms_ = last_tick_ms_;
         last_tick_ms_ = now;
         ++driver_.bench.rt_ticks;
@@ -283,6 +288,11 @@ void App::bench_frame_end() {
             if (bench_fixed()) gpu_.renderer.reset_taa_history();
             b.t_start = b.t_progress = Clock::now();
             b.load_ms = ms_since(b.t_load);
+            if (bench_live_space()) {
+                std::printf("frame_policy: %s, draw threads %u, particle steps %s, scene pose inline, streaming %s\n",
+                            opt_.frame_policy.c_str(), bview_.ropt.threads, gpu_.serial_frames ? "inline" : "pool",
+                            gpu_.js->serial() ? "inline" : "background");
+            }
             std::printf("benchmark: measuring from tick %" PRIu64 " (%s) after %" PRIu64 " warm-up frames, %.1f s\n", b.start_tick,
                         screen_name(screen()), b.warmup_frames, ms_since(b.t_load) / 1000.0);
         } else if (ms_since(b.t_load) > kSettleLimitMs) {
@@ -314,7 +324,7 @@ bool App::bench_write_samples() const {
     const std::string& path = opt_.bench.report;
     std::ostringstream frames;
     frames << "frame,tick,ticked,wall,wait,acquire,present,sim,post_tick,capture,pre_frame,prepare,world,draw_build,cull,sort,fill,record,"
-              "post,hud_feed,hud_build,hud_record,audio,gpu,draws,units,pending_assets\n";
+              "post,hud_feed,hud_build,hud_record,audio,gpu,draws,units,pending_assets,logic,hud_copy,hud_bytes\n";
     for (const FrameTimes& f : overlay_.logged_frames()) {
         if (!f.benchmark_sample) continue;
         frames << f.frame_index << ',' << f.sim_tick << ',' << unsigned(f.ticks_ran) << ',' << f.frame << ',' << f.wait << ','
@@ -322,7 +332,7 @@ bool App::bench_write_samples() const {
                << f.pre_frame << ',' << f.prepare << ',' << f.world_render << ',' << (f.render_cull + f.render_sort + f.render_fill)
                << ',' << f.render_cull << ',' << f.render_sort << ','
                << f.render_fill << ',' << f.render_record << ',' << f.render_post << ',' << f.hud_feed << ',' << f.hud_build << ','
-               << f.hud_record << ',' << f.audio << ',' << f.gpu_frame << ',' << f.draws << ',' << f.units << ',' << f.pending_assets << '\n';
+               << f.hud_record << ',' << f.audio << ',' << f.gpu_frame << ',' << f.draws << ',' << f.units << ',' << f.pending_assets << ',' << f.logic << ',' << f.hud_copy << ',' << f.hud_bytes << '\n';
     }
     if (!write_text_file(path + ".frames.csv", frames.str()) || !recording_.save(path + ".acmd")) return false;
     if (!opt_.profile) return true;

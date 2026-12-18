@@ -93,6 +93,7 @@ add_library(alamo_render STATIC
   src/renderer_xlat.cpp
   src/renderer_draw.cpp
   src/renderer_graph.cpp
+  src/model_streamer.cpp
   src/lasers.cpp
   src/lens_flares.cpp
   src/light_sources.cpp

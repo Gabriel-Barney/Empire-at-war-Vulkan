@@ -22,6 +22,7 @@
 //                   (3 = kExitDifferentData: refused only because the save's game data / mods differ).
 // Game data: --game DIR or ALAMO_FOC_DATA (the FoC "corruption" folder).
 #include "game_app.hpp"
+#include "alamo/render/stream_trace.hpp"
 #include "app_mods.hpp"
 #include "alamo/game/app_script.hpp"  // script::make_script
 #include "alamo/sim/battle_ai.hpp"
@@ -115,7 +116,25 @@ bool App::init() {
     if (opt_.live_play_modes) data_.enable_live_play_modes();
     std::printf("data: %zu object types, %zu factions, %zu campaigns in %.0f ms\n", data_.types.size(), data_.rules.factions.size(),
                 data_.db.campaigns().size(), ms_since(t0));
-    js_ = std::make_unique<jobs::JobSystem>(jobs::JobSystemConfig{opt_.workers});
+    jobs::JobSystemConfig config{opt_.workers};
+    if (bench_live_space()) {
+        const bool split = opt_.frame_policy != "shared";
+        const auto topology = jobs::read_cpu_topology();
+        const auto plan = jobs::frame_workers(topology, opt_.reservations, opt_.workers, split, std::thread::hardware_concurrency());
+        config.workers = static_cast<int32_t>(plan.simulation);
+        config.background_workers = split ? 0 : static_cast<int32_t>(plan.background);
+        config.cpu_sets = plan.simulation + plan.render + opt_.reservations <= jobs::machine_pool().threads;
+        if (split) {
+            jobs::JobSystemConfig draw{static_cast<int32_t>(plan.render)};
+            draw.background_workers = static_cast<int32_t>(plan.background);
+            draw.cpu_sets = config.cpu_sets;
+            gpu_.render_pool = std::make_unique<jobs::JobSystem>(draw);
+        }
+        std::printf("allocation requested=%d background=%s reserved=%u simulation=%u render=%u background_workers=%u owner %s\n",
+                    opt_.workers, opt_.workers < 0 ? "auto" : "0", opt_.reservations, plan.simulation, plan.render,
+                    plan.background, jobs::thread_schedule().c_str());
+    }
+    js_ = std::make_unique<jobs::JobSystem>(config);
     if (bench_active()) bench_apply_window();  // BM2a: the preset's window size, present mode and frame cap
     // [name-ok: the window title (the game's name), not a faction] [port-text: the window title, not in-game text]
     if (!win_.create({"Alamo - Empire at War", opt_.width, opt_.height, true, !opt_.hidden})) return false;
@@ -174,6 +193,7 @@ bool App::init() {
     update_display_rate(true);
     std::printf("present modes: mailbox %s, immediate %s\n", sc_.supports(rhi::PresentMode::Mailbox) ? "yes" : "no",
                 sc_.supports(rhi::PresentMode::Immediate) ? "yes" : "no");
+    gpu_.serial_frames = opt_.frame_policy == "serial";
     if (!gpu_.init(ctx_, data_, *js_, opt_.cache_dir, &err)) {
         std::fprintf(stderr, "%s\n", err.c_str());
         return false;
@@ -808,6 +828,11 @@ static const GameFlag kGameFlags[] = {
     {"--bench-scenario", true, "", false, [](FT&, const GF&, FV) { return true; }},
     {"--bench-make", true, "", false, [](FT&, const GF&, FV) { return true; }},
     {"--bench-regen", true, "", false, [](FT&, const GF&, FV) { return true; }},
+    {"--bench-frame-policy", true, "shared|serial|isolated", false,
+     [](FT& t, const GF& f, FV v) { t.opt.frame_policy = v; return one_of_index(f, v) >= 0; }},
+    {"--bench-reservations", true, "2|3", false,
+     [](FT& t, const GF& f, FV v) { t.opt.reservations = to_u32(v); return one_of_index(f, v) >= 0; }},
+    {"--bench-stream-trace", false, "", false, [](FT& t, const GF&, FV) { t.opt.stream_trace = true; return true; }},
     {"--bench-scenes", true, "", false, [](FT& t, const GF&, FV v) { t.opt.bench_scenes = v; return true; }},  // #160 the menu's scenes folder
     {"--export-save", true, "", false, [](FT& t, const GF&, FV v) { t.export_in = v; return true; }},  // launcher support (save_export.hpp)
     {"--out", true, "", false, [](FT& t, const GF&, FV v) { t.export_out = v; return true; }},
@@ -936,6 +961,8 @@ int main(int argc, char** argv) {
     if (opt.bench_new.active()) return bench_new_main(opt);  // no window, no renderer
     if (opt.width == 0 || opt.height == 0) return usage();
     if (!opt.smoke.empty() && one_of_index(*find_game_flag("--smoke"), opt.smoke) < 0) return usage();
+    if ((opt.frame_policy != "shared" || opt.stream_trace || opt.reservations != 2) && !(opt.bench.scenario_data && opt.bench.scenario_data->live_space))
+        return usage();
     if (opt.bench.active()) {  // BM2a: no smoke script, intro, attract demo or frame-time overlay in a benchmark run
         if (const std::string why = check_benchmark_options(opt.bench); !why.empty() || !opt.smoke.empty()) {
             std::fprintf(stderr, "benchmark: %s\n", why.empty() ? "--benchmark and --smoke do not mix" : why.c_str());
@@ -980,8 +1007,10 @@ int main(int argc, char** argv) {
     // above-normal process. Wall clock only.
     (void)alamo::jobs::disable_power_throttling();
     if (above) (void)alamo::jobs::raise_current_thread_priority();
-    App app(std::move(opt));
-    const int rc = app.run();
+    alamo::render::StreamTrace trace;
+    if (opt.bench.scenario_data && opt.bench.scenario_data->live_space) trace.start(opt.stream_trace);
+    const int rc = App(std::move(opt)).run();
+    trace.finish();
     remove_host_file(regen_save);  // --bench-regen's temporary save
     return rc;
 }

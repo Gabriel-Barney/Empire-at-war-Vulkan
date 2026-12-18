@@ -96,11 +96,12 @@ void FrameTargets::destroy(rhi::Allocator& a) {
 bool GpuCore::init(rhi::Context& c, const GameData& d, jobs::JobSystem& j, const std::string& cache_dir, std::string* err) {
     ctx = &c;
     data = &d;
-    js = &j;
+    simulation = &j;
+    js = render_pool ? render_pool.get() : &j;
     rhi::FrameRingDesc fd;
     fd.frames_in_flight = 2;
     fd.uniform_bytes = 128ull << 20;
-    fd.recording_threads = render::ring_recording_threads(1, j.thread_count());
+    fd.recording_threads = render::ring_recording_threads(1, js->slot_count());
     if (!alloc.init(c) || !up.init(c, alloc) || !ring.init(c, alloc, fd)) {
         if (err) *err = "rhi init failed";
         return false;
@@ -121,7 +122,7 @@ bool GpuCore::init(rhi::Context& c, const GameData& d, jobs::JobSystem& j, const
     render::RendererDesc rd;
     rd.color_format = kColorFormat;
     rd.depth_format = kDepthFormat;
-    rd.js = &j;
+    rd.js = js;
     rd.effects = effects.get();
     rd.pipeline_cache_dir = cache_dir.empty() ? render::default_pipeline_cache_dir() : path_from_utf8(cache_dir);
     if (!cache_dir.empty()) rd.shader_cache_dir = path_from_utf8(cache_dir) / "shaders";
@@ -141,7 +142,7 @@ bool GpuCore::init(rhi::Context& c, const GameData& d, jobs::JobSystem& j, const
         return false;
     }
     cache = std::make_unique<assets::AssetCache>(*d.files, effects->model_load_options());
-    streamer = std::make_unique<render::ModelStreamer>(renderer, *cache, j);
+    streamer = std::make_unique<render::ModelStreamer>(renderer, *cache, *js);
     resolver = std::make_unique<render::GameTypeResolver>(d.db);
     if (!resolver->load_render_xml(*d.files)) std::fprintf(stderr, "hardpoint XML not found: damage decals use the name rule\n");
     return true;
@@ -183,7 +184,7 @@ void GalacticView::init(GpuCore& gpu, const GameData& data, std::vector<render::
     portrait_models_ = std::make_unique<render::GalacticModels>(gpu.renderer, gpu.streamer.get(), gpu.cache.get(), data.files.get());
     portraits_ = std::make_unique<render::PlanetPortraits>(gpu.renderer, gpu.alloc, gpu.ring, *portrait_models_, types_);
     portraits_->set_scene(render::load_planet_scene_constants(game_constants(data)));  // #1246
-    ropt.threads = gpu.js->worker_count();
+    ropt.threads = gpu.serial_frames ? 1 : gpu.js->worker_count();
     ropt.space = true;     // background list = the galactic background scene
     ropt.galactic = true;  // no bloom / heat
     ropt.shadows = false;
@@ -253,7 +254,7 @@ void GalacticView::attach(const galactic::GalacticSim& sim, int32_t local_player
 
 void GalacticView::capture(const sim::SimHost& host) {
     auto snap = std::make_shared<render::GalacticSnapshot>();
-    if (!render::capture_galactic_snapshot(host, types_, palette_, *snap, jobs::make_parallel_for(*gpu_->js))) return;
+    if (!render::capture_galactic_snapshot(host, types_, palette_, *snap, jobs::make_parallel_for(*gpu_->simulation))) return;
     // Fog globes: planets the local player has not revealed (PlayerView) draw fogged.
     if (const galactic::GalacticSim* g = render::find_galactic_sim(host)) {
         render::apply_galactic_fog(*g, local_, *snap);
@@ -539,7 +540,7 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
     }
     if (space_) table_.omit_skydomes(scene_->lighting().skydome);
     ropt = render::RecordOptions{};
-    ropt.threads = gpu.js->worker_count();
+    ropt.threads = gpu.serial_frames ? 1 : gpu.js->worker_count();
     scene_->apply(ropt);
     // weather presentation state and the blob shadows' material table (the scene's ShadowBlobMaterials).
     weather_ = {};
@@ -583,7 +584,7 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
     });
 #ifdef ALAMO_PARTICLES_HAVE_SIM
     pworld_ = std::make_unique<render::particles::ParticleWorld>(1u << 21);
-    if (gpu.js) pworld_->set_parallel(jobs::make_parallel_for(*gpu.js));  // the systems' steps across the pool
+    if (!gpu.serial_frames && gpu.js) pworld_->set_parallel(jobs::make_parallel_for(*gpu.js));  // the systems' steps across the pool
     plib_ = std::make_unique<render::particles::ParticleLibrary>(data.files.get());
     plib_->set_job_system(gpu.js);
     render::particles::ParticleTextureSource tex = [&gpu](std::string_view n) { return gpu.cache->texture(n, assets::TextureRole::Color); };
@@ -841,7 +842,7 @@ std::vector<render::SnapshotEffect> BattleView::lob_chargeup_effects(const sim::
 void BattleView::capture(const GameSession& session) {
     const sim::SimHost& host = session.host();
     auto snap = std::make_shared<render::SimSnapshot>();
-    const ParallelFor pf = jobs::make_parallel_for(*gpu_->js);
+    const ParallelFor pf = jobs::make_parallel_for(*gpu_->simulation);
     const auto view = sim::live_battle_view(session.battle());
     if (view) {  // every tick's cues, also when no snapshot is made
         const auto& rv = *view;

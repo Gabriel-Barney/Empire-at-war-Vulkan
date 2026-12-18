@@ -84,6 +84,9 @@ class GpuCore {
 public:
     bool init(rhi::Context& ctx, const GameData& data, jobs::JobSystem& js, const std::string& cache_dir, std::string* err);
     void shutdown();
+    // Declared before renderer users so their final waits run before pool shutdown.
+    std::unique_ptr<jobs::JobSystem> render_pool;
+    jobs::JobSystem* simulation = nullptr;
     rhi::Context* ctx = nullptr;
     rhi::Allocator alloc;
     rhi::Uploader up;
@@ -97,6 +100,7 @@ public:
     std::unique_ptr<render::ModelStreamer> streamer;
     std::unique_ptr<render::GameTypeResolver> resolver;
     jobs::JobSystem* js = nullptr;
+    bool serial_frames = false;  // frame work only, never disables streaming
     const GameData* data = nullptr;
 };
 

@@ -12,7 +12,7 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/formats/alo.hpp"
 #include "alamo/formats/particle.hpp"
-#include "alamo/jobs/job_system.hpp"
+#include "alamo/render/stream_trace.hpp"
 
 namespace alamo::render::particles {
 
@@ -339,11 +339,11 @@ struct ParticleLibrary::AsyncState {
 ParticleLibrary::ParticleLibrary(const FileProvider* files) : files_(files) {}
 
 ParticleLibrary::~ParticleLibrary() {
-    if (async_ && async_->js && !async_->inflight.done()) async_->js->wait(async_->inflight);
+    if (async_ && async_->js && !async_->inflight.done()) StreamTrace::wait(StreamKind::Particle, *async_->js, async_->inflight);
 }
 
 void ParticleLibrary::set_job_system(jobs::JobSystem* js) {
-    if (async_ && async_->js && !async_->inflight.done()) async_->js->wait(async_->inflight);
+    if (async_ && async_->js && !async_->inflight.done()) StreamTrace::wait(StreamKind::Particle, *async_->js, async_->inflight);
     if (!js) {
         if (async_) async_->js = nullptr;
         return;
@@ -430,13 +430,15 @@ SystemPtr ParticleLibrary::get_async(std::string_view name, bool& pending) {
             }
         }
     }
-    if (!pending) return load_and_cache(std::string(key_sv));
+    if (!pending) {
+        if (files_ && !key_sv.empty()) StreamTrace::synchronous(StreamKind::Particle);
+        return load_and_cache(std::string(key_sv));
+    }
     if (need_spawn) {
         std::string key(key_sv);
-        js->spawn(
+        StreamTrace::queue(StreamKind::Particle, *js,
             async_->inflight,
-            [this, key = std::move(key)]() { (void)load_and_cache(key); },
-            jobs::Priority::Background);
+            [this, key = std::move(key)]() { return load_and_cache(key) != nullptr; });
     }
     return nullptr;
 }

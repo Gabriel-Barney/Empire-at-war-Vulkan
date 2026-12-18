@@ -188,6 +188,7 @@ public:
     uint32_t current_slot() const noexcept;
     // sp1: whether the workers were kept on the pool's cores (JobSystemConfig::cpu_sets and the pool fits).
     bool pinned() const noexcept { return pinned_; }
+    void report_workers(const char* pool);  // benchmark only, after startup
     // sp1 diagnostics / tests: parallel_for calls that ran inline because their estimated work was small.
     uint64_t inline_forks() const noexcept { return inline_forks_.load(std::memory_order_relaxed); }
     // Jobs executed per slot since construction (diagnostics / tests): slot 0, the workers, then the background-only

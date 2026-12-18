@@ -1,4 +1,5 @@
 #include "alamo/rhi/frame.hpp"
+#include <stdexcept>
 
 #include <algorithm>
 #include <vector>
@@ -7,6 +8,17 @@
 #include "alamo/rhi/context.hpp"
 
 namespace alamo::rhi {
+
+Frame::Writer::Writer(std::atomic<std::thread::id>& owner) : owner_(owner) {
+    std::thread::id empty;
+    if (!owner_.compare_exchange_strong(empty, std::this_thread::get_id()))
+        throw std::logic_error("overlapping frame slot writers");
+}
+
+Frame::Writer Frame::claim_writer(uint32_t slot) {
+    if (slot >= threads_.size()) throw std::out_of_range("frame writer slot");
+    return Writer(writers_[slot]);
+}
 
 VkCommandBuffer Frame::next(ThreadPools& t, bool secondary) {
     std::vector<VkCommandBuffer>& list = secondary ? t.secondaries : t.primaries;
@@ -98,6 +110,7 @@ bool FrameRing::init(Context& ctx, Allocator& alloc, const FrameRingDesc& desc) 
         f->uniform_align_ = std::max<VkDeviceSize>(ctx.caps().min_uniform_buffer_offset_alignment, 16);
         f->storage_align_ = std::max(f->uniform_align_, ctx.caps().min_storage_buffer_offset_alignment);
         f->threads_.resize(threads);
+        f->writers_ = std::make_unique<std::atomic<std::thread::id>[]>(threads);
         for (auto& t : f->threads_) {
             auto pci = vk_struct<VkCommandPoolCreateInfo>(VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO);
             pci.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
@@ -170,7 +183,9 @@ Frame* FrameRing::begin_frame() {
     Frame& f = *frames_[static_cast<size_t>(number % frames_.size())];
     if (f.submitted_value_ && !timeline_.wait(f.submitted_value_)) return nullptr;
     const DeviceFns& fn = ctx_->vkd();
-    for (auto& t : f.threads_) {
+    for (uint32_t i = 0; i < f.threads_.size(); ++i) {
+        if (f.writer(i) != std::thread::id{}) throw std::logic_error("frame reset before writer release");
+        auto& t = f.threads_[i];
         fn.vkResetCommandPool(ctx_->device(), t.pool, 0);
         t.used_primaries = t.used_secondaries = 0;
         t.descriptors.reset();

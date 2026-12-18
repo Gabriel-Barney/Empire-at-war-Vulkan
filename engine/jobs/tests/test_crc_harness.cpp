@@ -2,9 +2,13 @@
 // engine allows (per-index parallel_for, ordered parallel_reduce, map + ordered commit with RNG
 // draws, Deferred background results, dmath) must give bit-identical CRC sequences for 0/1/4/N
 // workers, and the compare must pinpoint an injected divergence.
+#include <atomic>
 #include <cstdio>
+#include <latch>
 #include <memory>
+#include <stop_token>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "alamo/core/dmath.hpp"
@@ -146,6 +150,30 @@ int main() {
     const auto counts = determinism_worker_counts();
     CHECK(counts.size() >= 3 && counts[0] == 0 && counts[1] == 1 && counts[2] == 4);
     const alamo::CrcLog ref = run(0, kTicks, false);
+    // A renderer blocked on a cold upload cannot prevent simulation capture or
+    // pollute its CRC. The renderer then drains the same nested work at shutdown.
+    for (int32_t workers : {0, 1, 4}) {
+        std::latch entered(1), release(1);
+        JobCounter load;
+        std::atomic<uint32_t> work{};
+        JobSystem pool(JobSystemConfig{workers, false, false});
+        std::jthread renderer([&](std::stop_token stop) {
+            std::stop_callback unblock(stop, [&] { release.count_down(); });
+            pool.spawn(load, [&] {
+                entered.count_down();
+                release.wait();
+                pool.parallel_for(24, 1, [&](uint32_t first, uint32_t last) { work += last - first; });
+            }, Priority::Background);
+            pool.wait(load);
+        });
+        entered.wait();
+        const auto simulation = run(workers, kTicks, true);
+        CHECK(!load.done() && work == 0);
+        renderer.request_stop();
+        renderer.join();
+        CHECK(load.done() && work == 24);
+        CHECK(!alamo::first_divergence(ref, simulation).diverged);
+    }
     CHECK(ref.records.size() == kTicks && ref.systems.size() == 4);
     CHECK(ref.records.front().tick == 0 && ref.records.back().tick == kTicks - 1);
     for (bool pc : {false, true}) {  // OPT3 t07 helper: every count against the first (0 workers)

@@ -137,6 +137,9 @@ struct Options {
     uint32_t seed = 1;
     bool seed_given = false;  // --seed: every new game uses `seed` (else each draws its own: gal1 t05)
     int32_t workers = -1;
+    std::string frame_policy = "shared";  // live_space only
+    bool stream_trace = false;
+    uint32_t reservations = 2;
     // --priority above|normal: process priority class (game_display.hpp set_process_priority). Unset: above, except
     // --smoke runs (tests that share the machine with builds stay at normal).
     int8_t priority = -1;  // -1 default, 0 normal, 1 above

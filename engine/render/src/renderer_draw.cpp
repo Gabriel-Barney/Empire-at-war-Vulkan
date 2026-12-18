@@ -784,7 +784,7 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
     translated_pixel_offset(view.width, view.height, pixel_offset);
     // Translated passes: their register-image templates (built once per frame inputs) and the per-build shared
     // uniforms / sets, one prep per distinct pass in first-use order.
-    const uint32_t nslots = desc_.js ? desc_.js->thread_count() : 1u;
+    const uint32_t nslots = desc_.js ? desc_.js->slot_count() : 1u;
     if (bc.palettes.size() < nslots) bc.palettes.resize(nslots);
     if (bones > 0) {  // every slot can take the largest palette of the build (which worker gets which group varies per frame)
         size_t max_pal = 0;
@@ -812,6 +812,7 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
         engine_frame(view, scene_lights(), ef);  // SH once per build (cached per light set)
         for_range(desc_.js, par, static_cast<uint32_t>(bc.xts.size()), 4, [&](uint32_t b, uint32_t e) {
             const uint32_t thread = par && desc_.js ? desc_.js->current_slot() : 0u;
+            auto lease = frame.claim_writer(thread);
             for (uint32_t k = b; k < e; ++k)
                 if (!xt_prepare(*bc.xts[k], frame, thread, ef, pixel_offset, out.fog)) xfail = true;
         });
@@ -831,6 +832,8 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
         if ((nxvs && !xvs_block) || (nxps && !xps_block)) xfail = true;
     }
     for_range(desc_.js, par, static_cast<uint32_t>(n), 256, [&](uint32_t b, uint32_t e) {
+        const uint32_t thread = par && desc_.js ? desc_.js->current_slot() : 0u;
+        auto lease = frame.claim_writer(thread);
         for (uint32_t i = b; i < e; ++i) {
             const Item& it = items[i];
             const Group& gr = groups[it.group];
@@ -897,7 +900,6 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
                 const GpuPass& p = g.passes[static_cast<size_t>(it.pass)];
                 const materials::TranslatedProgram& tp = *it.tp;
                 const bool ib = tp.vs_int_bool || tp.ps_int_bool;
-                const uint32_t thread = par && desc_.js ? desc_.js->current_slot() : 0u;
                 VkDescriptorSet s0 = xt->set0;
                 shaderxlat::TranslatedPush push = xt->push;
                 if (!s0 && tp.vs.iface.instanced) {
@@ -1051,7 +1053,9 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
 
     auto* bone_data = static_cast<materials::BoneMatrix*>(ba.ptr);
     for_range(desc_.js, par, static_cast<uint32_t>(groups.size()), 64, [&](uint32_t b, uint32_t e) {
-        std::vector<Mat3x4>& palette = bc.palettes[par && desc_.js ? desc_.js->current_slot() : 0u];
+        const uint32_t thread = par && desc_.js ? desc_.js->current_slot() : 0u;
+        auto lease = frame.claim_writer(thread);
+        std::vector<Mat3x4>& palette = bc.palettes[thread];
         for (uint32_t gi = b; gi < e; ++gi) {
             const Group& gr = groups[gi];
             if (!gr.g->skinned) continue;

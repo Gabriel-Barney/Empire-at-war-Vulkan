@@ -69,13 +69,15 @@ def summarize(path, report):
             "tick_median": median(f["sim"] - f["post_tick"] for f in measured if f["ticked"])}
 
 
-def run(out, game, scene, label, binary, *, make=False, validate=False, profile=False, gpu=False, workers=None):
+def run(out, game, scene, label, binary, *, make=False, validate=False, profile=False, gpu=False, workers=None,
+        extra=(), cache=None):
     name = out / (label + ".json")
     log = out / (label + ".log")
     cadence = 1 if validate else 64
-    cmd = [binary, "--hidden", "--game", game, "--cache-dir", out / "cache",
+    cmd = [binary, "--hidden", "--game", game, "--cache-dir", cache or out / "cache",
            "--bench-regen" if make else "--bench-scenario", scene, "--bench-report", name,
            "--bench-crc-out", out / (label + ".crc"), "--crc-every", str(cadence), "--bench-settle", "60"]
+    cmd.extend(extra)
     if workers is not None:
         cmd += ["--workers", str(workers)]
     if profile:
@@ -83,17 +85,20 @@ def run(out, game, scene, label, binary, *, make=False, validate=False, profile=
     if gpu:
         cmd += ["--bench-preset", "bm-ultra", "--width", "7680", "--height", "2100"]
     print(label, flush=True)
-    with log.open("wb") as stream:
+    # A worker warning on stderr can otherwise split a buffered stdout record in the middle.
+    diagnostics = out / (label + ".stderr")
+    with log.open("wb") as stream, diagnostics.open("wb") as errors:
         stream.write((subprocess.list2cmdline(cmd) + "\n").encode())
         stream.flush()
-        subprocess.run(cmd, stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=600,
+        subprocess.run(cmd, stdout=stream, stderr=errors, check=True, timeout=600,
                        env=dict(os.environ, ALAMO_VK_VALIDATION=str(int(validate))))
     text = log.read_text(encoding="utf-8", errors="replace")
+    text += "\n" + diagnostics.read_text(encoding="utf-8", errors="replace")
     validation = "on" if validate else "off"
     settings = re.search(r"live_space: seed 1, AI 1\+2, steering on, parallel combat on, amortization on, lane off, "
-                         rf"workers ([1-9]\d*), background (\d+), crc every {cadence}, profile {int(profile)}", text)
+                         rf"workers (\d+), background (\d+), crc every {cadence}, profile {int(profile)}", text)
     report = json.loads(name.read_bytes())
-    if (not settings or (workers is not None and int(settings[1]) != workers)
+    if (not settings or (not validate and settings[1] == "0") or (workers is not None and int(settings[1]) != workers)
             or "EaW install not found" in text or f", validation {validation}" not in text
             or f"validation: {validation}, 0 errors, 0 warnings" not in text
             or report["result"] != "ok" or report["mode"] != "realtime" or report["screen"] != "battle"

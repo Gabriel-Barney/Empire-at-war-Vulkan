@@ -168,6 +168,37 @@ PoolPlan plan_pool(const CpuTopology& topo, uint32_t reserved) {
     return p;
 }
 
+FrameWorkers frame_workers(const CpuTopology& topology, uint32_t reserved, int32_t request, bool split, uint32_t hardware_threads) {
+    const PoolPlan plan = plan_pool(topology, reserved);
+    // Keep the production fallback (hardware threads minus one) at two reservations.
+    const uint32_t held = reserved ? reserved - 1 : 0;
+    const uint32_t automatic = plan.cores ? plan.workers : hardware_threads > held ? hardware_threads - held : 1;
+    const uint32_t total = std::min(256u, request < 0 ? automatic : static_cast<uint32_t>(request));
+    const uint32_t render = split && total ? std::max(1u, total / 3) : 0;
+    return {total - render, render, request < 0 ? std::min(256u, plan.background_cores) : 0};
+}
+
+std::string thread_schedule(std::thread* worker) {
+#ifdef _WIN32
+    HANDLE thread = worker ? worker->native_handle() : GetCurrentThread();
+    std::string result = "priority=" + std::to_string(GetThreadPriority(thread)) + " cpu_sets=";
+    ULONG count = 0;
+    if (!GetThreadSelectedCpuSets(thread, nullptr, 0, &count) && GetLastError() != ERROR_INSUFFICIENT_BUFFER)
+        return result + "unknown";
+    if (!count) return result + "default";
+    std::vector<ULONG> ids(count);
+    if (!GetThreadSelectedCpuSets(thread, ids.data(), count, &count)) return result + "unknown";
+    for (ULONG i = 0; i < count; ++i) {
+        if (i) result += ',';
+        result += std::to_string(ids[i]);
+    }
+    return result;
+#else
+    (void)worker;
+    return "priority=unknown cpu_sets=unknown";
+#endif
+}
+
 const PoolPlan& machine_pool() {
     static const PoolPlan plan = [] {
         PoolPlan p = plan_pool(read_cpu_topology());
