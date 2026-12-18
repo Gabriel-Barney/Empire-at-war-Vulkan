@@ -31,14 +31,19 @@
 #ifdef ALAMO_GAME_HAVE_CONTROLS
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "alamo/commands/command.hpp"
 #include "alamo/core/galaxy.hpp"
+#include "alamo/game/command_admission.hpp"
 #include "alamo/game/pick_mode.hpp"
+#include "alamo/game/world_pick.hpp"
 #include "alamo/ui/hud_buttons.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/tactical/geometry.hpp"
@@ -163,6 +168,110 @@ private:
     WorldPicks picks_;
     std::optional<TargetBlob> strike_blob_;
 };
+
+// #1916 (07): pure fleet formation preview slot computed from copied PublishedPickView facts (no live sim reads,
+// preserves fleet locks without restoring retired persistent Fleet Groups UI #1773).
+struct FormationPreviewSlot {
+    uint32_t unit_id = 0;
+    Vec3 position{};
+    float facing_rad = 0.0f;
+    bool locked = false;
+};
+
+// Computes pure formation preview destinations for `selection` at `destination` / `facing_rad` from copied unit and
+// formation facts (using `displayed_poses` when provided so previews match the displayed battle view).
+std::vector<FormationPreviewSlot> compute_formation_preview(const PublishedPickView& view,
+                                                            std::span<const DisplayedPose> displayed_poses,
+                                                            std::span<const uint32_t> selection, Vec3 destination,
+                                                            std::optional<float> facing_rad = std::nullopt);
+
+// #1916 (07): tagged async preview query channel that coalesces ONLY superseded queries of the same kind and discards
+// outdated replies by tag, session generation, or mode instance.
+enum class PreviewKind : uint8_t {
+    FormationMove = 0,
+    DragMove = 1,
+    ReinforcementDrop = 2,
+    BuildPlacement = 3,
+    TargetCheck = 4,
+};
+
+struct PreviewQuery {
+    uint64_t tag = 0;
+    uint64_t session_generation = 0;
+    uint64_t mode_instance = 0;
+    PreviewKind kind = PreviewKind::FormationMove;
+    uint32_t subject_id = 0;
+    std::optional<StableObjectRef> target_ref;
+    Vec3 point{};
+    std::optional<float> facing_rad;
+    std::vector<uint32_t> selection;
+};
+
+struct PreviewReply {
+    uint64_t tag = 0;
+    uint64_t session_generation = 0;
+    uint64_t mode_instance = 0;
+    PreviewKind kind = PreviewKind::FormationMove;
+    bool valid = false;
+    bool target_missing = false;
+    Vec3 point{};
+    std::vector<FormationPreviewSlot> formation_slots;
+};
+
+struct PreviewChannelStats {
+    uint64_t submitted = 0;
+    uint64_t coalesced = 0;
+    uint64_t replies_accepted = 0;
+    uint64_t replies_discarded = 0;
+};
+
+class PreviewQueryChannel {
+public:
+    // Submits a preview query, assigning a monotonic tag. Coalesces ONLY an unserviced superseded query of the same
+    // PreviewKind + (session_generation, mode_instance); distinct kinds are never coalesced.
+    uint64_t submit(PreviewQuery query);
+    // Owner drains all pending non-superseded queries in submission order.
+    std::vector<PreviewQuery> take_pending();
+    // Owner posts a reply for a serviced query.
+    void post_reply(PreviewReply reply);
+    // Presentation polls the newest valid reply for `kind`, discarding any reply from an older tag, generation, or mode.
+    std::optional<PreviewReply> poll_latest(PreviewKind kind, uint64_t active_generation, uint64_t active_mode_instance);
+    void reset();
+    PreviewChannelStats stats() const;
+
+private:
+    mutable std::mutex mu_;
+    uint64_t next_tag_ = 1;
+    std::vector<PreviewQuery> pending_;
+    std::vector<PreviewReply> replies_;
+    std::unordered_map<uint8_t, uint64_t> latest_delivered_tag_;
+    PreviewChannelStats stats_;
+};
+
+// #1916 (07): commit-time validation of a previewed order against current authoritative state (disappeared target,
+// hidden/removed target, reused storage slot, reinforcement/build placement, drag-move).
+enum class CommitCheckReason : uint8_t {
+    Ok = 0,
+    StaleGeneration,
+    StaleMode,
+    TargetMissing,
+    TargetHidden,
+    TargetSlotReused,
+    PlacementInvalid,
+};
+
+struct CommitValidationResult {
+    CommitCheckReason reason = CommitCheckReason::Ok;
+    bool ok() const noexcept { return reason == CommitCheckReason::Ok; }
+};
+
+CommitValidationResult validate_commit_against_view(const objects::ObjectStore& store,
+                                                    const sim::BattleReadView* battle, int32_t local_player,
+                                                    uint64_t active_generation, uint64_t active_mode_instance,
+                                                    uint64_t req_generation, uint64_t req_mode_instance,
+                                                    const std::optional<StableObjectRef>& target_ref,
+                                                    const std::function<bool(objects::ObjectId)>& script_hidden = {},
+                                                    const std::function<bool()>& placement_ok = {});
 
 }  // namespace alamo::game
 #endif

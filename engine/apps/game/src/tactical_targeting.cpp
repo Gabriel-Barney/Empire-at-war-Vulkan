@@ -1,6 +1,10 @@
 // #1511 the tactical targeting module (tactical_targeting.hpp).
 #include "alamo/game/tactical_targeting.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
 #include "alamo/game/hud_feeds.hpp"
 #include "alamo/core/ascii.hpp"
 #include "alamo/sim/battle_read_view.hpp"
@@ -308,6 +312,183 @@ void TacticalTargeting::reset() {
     rings_.clear();
     strike_blob_.reset();
     drop_blob_.reset();
+}
+
+std::vector<FormationPreviewSlot> compute_formation_preview(const PublishedPickView& view,
+                                                            std::span<const DisplayedPose> displayed_poses,
+                                                            std::span<const uint32_t> selection, Vec3 destination,
+                                                            std::optional<float> facing_rad) {
+    struct Entry {
+        const PublishedPickObject* obj = nullptr;
+        Vec3 pos{};
+        bool locked = false;
+    };
+    std::vector<Entry> entries;
+    entries.reserve(selection.size());
+    for (const uint32_t id : selection) {
+        const PublishedPickObject* o = view.find(id);
+        if (!o || !o->alive || !o->active) continue;
+        Vec3 p = o->position;
+        for (const DisplayedPose& dp : displayed_poses) {
+            if (dp.id == id) {
+                p = dp.position;
+                break;
+            }
+        }
+        entries.push_back({o, p, view.fleet_groups_enabled && o->fleet_group_id != 0 && o->fleet_group_locked});
+    }
+    std::vector<FormationPreviewSlot> out;
+    if (entries.empty()) return out;
+
+    double cx = 0.0, cy = 0.0;
+    for (const Entry& e : entries) {
+        cx += e.pos.x;
+        cy += e.pos.y;
+    }
+    cx /= static_cast<double>(entries.size());
+    cy /= static_cast<double>(entries.size());
+
+    const float dx = destination.x - static_cast<float>(cx);
+    const float dy = destination.y - static_cast<float>(cy);
+    const float heading = facing_rad ? *facing_rad : (std::hypot(dx, dy) > 1e-4f ? std::atan2(dy, dx) : 0.0f);
+    const float ca = std::cos(heading), sa = std::sin(heading);
+
+    out.reserve(entries.size());
+    for (size_t i = 0; i < entries.size(); ++i) {
+        const Entry& e = entries[i];
+        FormationPreviewSlot slot;
+        slot.unit_id = e.obj->id;
+        slot.facing_rad = heading;
+        slot.locked = e.locked;
+        if (e.locked) {
+            // Preserve rigid copied formation offsets rotated into the target heading for locked fleet groups.
+            const float ox = e.obj->formation_offset_x;
+            const float oy = e.obj->formation_offset_y;
+            slot.position = {destination.x + ox * ca - oy * sa, destination.y + ox * sa + oy * ca, destination.z};
+        } else {
+            // Preserve relative displayed offset around centroid without restoring persistent Fleet Groups UI.
+            const float ox = e.pos.x - static_cast<float>(cx);
+            const float oy = e.pos.y - static_cast<float>(cy);
+            slot.position = {destination.x + ox, destination.y + oy, destination.z};
+        }
+        out.push_back(slot);
+    }
+    return out;
+}
+
+uint64_t PreviewQueryChannel::submit(PreviewQuery query) {
+    std::lock_guard<std::mutex> lk(mu_);
+    const uint64_t tag = next_tag_++;
+    query.tag = tag;
+    ++stats_.submitted;
+    // Coalesce ONLY superseded unserviced queries of the exact same PreviewKind + generation + mode_instance.
+    for (PreviewQuery& existing : pending_) {
+        if (existing.kind == query.kind && existing.session_generation == query.session_generation &&
+            existing.mode_instance == query.mode_instance) {
+            existing = std::move(query);
+            ++stats_.coalesced;
+            return tag;
+        }
+    }
+    pending_.push_back(std::move(query));
+    return tag;
+}
+
+std::vector<PreviewQuery> PreviewQueryChannel::take_pending() {
+    std::lock_guard<std::mutex> lk(mu_);
+    std::vector<PreviewQuery> out;
+    out.swap(pending_);
+    return out;
+}
+
+void PreviewQueryChannel::post_reply(PreviewReply reply) {
+    std::lock_guard<std::mutex> lk(mu_);
+    replies_.push_back(std::move(reply));
+}
+
+std::optional<PreviewReply> PreviewQueryChannel::poll_latest(PreviewKind kind, uint64_t active_generation,
+                                                             uint64_t active_mode_instance) {
+    std::lock_guard<std::mutex> lk(mu_);
+    const uint8_t key = static_cast<uint8_t>(kind);
+    uint64_t& high_water = latest_delivered_tag_[key];
+    std::optional<PreviewReply> best;
+    std::vector<PreviewReply> keep;
+    keep.reserve(replies_.size());
+    for (PreviewReply& r : replies_) {
+        if (r.kind != kind) {
+            keep.push_back(std::move(r));
+            continue;
+        }
+        // Discard replies from any prior session generation, prior mode instance, or superseded tag.
+        if (r.session_generation != active_generation || r.mode_instance != active_mode_instance || r.tag <= high_water) {
+            ++stats_.replies_discarded;
+            continue;
+        }
+        if (best) {
+            if (r.tag > best->tag) {
+                ++stats_.replies_discarded;
+                best = std::move(r);
+            } else {
+                ++stats_.replies_discarded;
+            }
+        } else {
+            best = std::move(r);
+        }
+    }
+    replies_.swap(keep);
+    if (best) {
+        high_water = best->tag;
+        ++stats_.replies_accepted;
+    }
+    return best;
+}
+
+void PreviewQueryChannel::reset() {
+    std::lock_guard<std::mutex> lk(mu_);
+    pending_.clear();
+    replies_.clear();
+    latest_delivered_tag_.clear();
+    stats_ = {};
+}
+
+PreviewChannelStats PreviewQueryChannel::stats() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return stats_;
+}
+
+CommitValidationResult validate_commit_against_view(const objects::ObjectStore& store,
+                                                    const sim::BattleReadView* battle, int32_t local_player,
+                                                    uint64_t active_generation, uint64_t active_mode_instance,
+                                                    uint64_t req_generation, uint64_t req_mode_instance,
+                                                    const std::optional<StableObjectRef>& target_ref,
+                                                    const std::function<bool(objects::ObjectId)>& script_hidden,
+                                                    const std::function<bool()>& placement_ok) {
+    if (req_generation != 0 && req_generation != active_generation) return {CommitCheckReason::StaleGeneration};
+    if (req_mode_instance != 0 && req_mode_instance != active_mode_instance) return {CommitCheckReason::StaleMode};
+    if (target_ref && target_ref->valid()) {
+        const objects::ObjectHandle h = store.find(target_ref->id);
+        if (!store.active(h)) return {CommitCheckReason::TargetMissing};
+        if (target_ref->creation_gen != 0 &&
+            (h.slot() != target_ref->slot || h.generation() != target_ref->creation_gen))
+            return {CommitCheckReason::TargetSlotReused};
+        if (target_ref->type != objects::kNone && store.type(h) != target_ref->type)
+            return {CommitCheckReason::TargetSlotReused};
+        if (script_hidden && script_hidden(target_ref->id)) return {CommitCheckReason::TargetHidden};
+        if (battle) {
+            if (battle->contained_by(target_ref->id) != objects::kNoObjectId) return {CommitCheckReason::TargetHidden};
+            const int32_t owner = store.owner(h);
+            const bool enemy = local_player >= 0 && owner >= 0 && owner != local_player &&
+                               battle->is_enemy(local_player, owner);
+            if (enemy) {
+                if (battle->has_fog() && battle->fog_object_hidden(local_player, target_ref->id, false))
+                    return {CommitCheckReason::TargetHidden};
+                if (battle->ability_active(target_ref->id, tactical::abilities::kStealth))
+                    return {CommitCheckReason::TargetHidden};
+            }
+        }
+    }
+    if (placement_ok && !placement_ok()) return {CommitCheckReason::PlacementInvalid};
+    return {CommitCheckReason::Ok};
 }
 
 }  // namespace alamo::game

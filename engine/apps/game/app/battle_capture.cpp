@@ -283,6 +283,10 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
 
     std::shared_ptr<const CopiedOrderFacts> order_facts;
     size_t order_facts_bytes = 0;
+#ifdef ALAMO_GAME_HAVE_UI
+    std::shared_ptr<const PublishedPickView> pick_view;
+    size_t pick_view_bytes = 0;
+#endif
     if (tactical && types_) {
         if (const sim::TacticalMode* tm = host.modes().top_tactical()) {
             std::span<const objects::ObjectId> sel;
@@ -292,12 +296,32 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
                 tm->primary(), view ? &*view : nullptr, *types_, local_player_, sel, snap->tick, generation_, mode_instance_));
             order_facts_bytes = facts->retained_bytes();
             order_facts = std::move(facts);
+#ifdef ALAMO_GAME_HAVE_UI
+            std::array<std::vector<uint32_t>, 10> cgroups;
+            if (local_player_ >= 0 && static_cast<uint32_t>(local_player_) < host.players()) {
+                for (uint8_t g = 0; g < 10; ++g) {
+                    const auto& ids = host.control_group(static_cast<uint8_t>(local_player_), g);
+                    cgroups[g].reserve(ids.size());
+                    for (const objects::ObjectId oid : ids) cgroups[g].push_back(static_cast<uint32_t>(oid));
+                }
+            }
+            const std::vector<float> radii = mouse_sphere_radii(*types_);
+            auto pv = std::make_shared<PublishedPickView>(capture_pick_view(
+                *tm, view ? &*view : nullptr, *types_, radii, local_player_,
+                [&session](objects::ObjectId id) { return session.script_hidden(id); }, snap->tick, generation_,
+                mode_instance_, &cgroups));
+            pick_view_bytes = pv->retained_bytes();
+            pick_view = std::move(pv);
+#endif
         }
     }
 
     const uint64_t completed_ns = input.completed_ns ? input.completed_ns : steady_now_ns();
     const double copy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    const size_t copy_bytes = render::snapshot_bytes(*snap) + render::appearance_bytes(*appearance) + reinforce_bytes + hud_bytes + order_facts_bytes;
+    size_t copy_bytes = render::snapshot_bytes(*snap) + render::appearance_bytes(*appearance) + reinforce_bytes + hud_bytes + order_facts_bytes;
+#ifdef ALAMO_GAME_HAVE_UI
+    copy_bytes += pick_view_bytes;
+#endif
 
     auto pub = std::make_shared<render::PublishedSnapshot>();
     pub->snapshot = snap;
@@ -305,6 +329,9 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
     pub->beam_styles = std::move(beam_styles);
     pub->hud_payload = std::move(hud_payload);
     pub->order_facts_payload = std::move(order_facts);
+#ifdef ALAMO_GAME_HAVE_UI
+    pub->pick_view_payload = std::move(pick_view);
+#endif
     pub->appearance = std::move(appearance);
     pub->reinforce_overlay = std::move(reinforce_overlay);
     pub->timing.generation = generation_;

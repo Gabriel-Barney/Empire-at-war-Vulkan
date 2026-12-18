@@ -840,6 +840,14 @@ void App::galactic_input() {
 const ui::WorldPickTests* App::world_pick_tests() {
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     if (!tm) return nullptr;
+    // #1916 (07): pick against immutable PublishedPickView using the displayed interpolated poses when available.
+    if (const auto pub = bview_.latest_publication()) {
+        if (const auto pv = published_pick_view(*pub)) {
+            const auto poses = displayed_poses_from_objects(bview_.frame().objects);
+            session_ui_.battle.pick_tests = game::displayed_pick_tests(*pv, poses, tm);
+            return &session_ui_.battle.pick_tests;
+        }
+    }
     if (controls_.pick_radii.size() != data_.types.size()) controls_.pick_radii = game::mouse_sphere_radii(data_.types);
     const game::GameSession* gs = session_.get();
     session_ui_.battle.pick_tests = game::tactical_pick_tests(*tm, session_->battle(), controls_.pick_radii,

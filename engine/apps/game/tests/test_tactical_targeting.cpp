@@ -10,6 +10,8 @@
 #include "alamo/galactic/economy.hpp"
 #include "alamo/game/battle_input.hpp"
 #include "alamo/game/game_input.hpp"
+#include "alamo/objects/game_object_types.hpp"
+#include "alamo/objects/object_types.hpp"
 #include "alamo/ui/camera.hpp"
 #include "alamo/test/stub_battle_view.hpp"
 #include "alamo/test/support.hpp"
@@ -463,10 +465,150 @@ void battle_clicks() {
     const auto range = router.finish(tail, translator, hud, result.commands, actions);
     CHECK((sequence == std::vector<int>{1, 2, 3}) && range.commands_begin == 1 && !range.sold);
 }
+
+// #1916 (07): pure fleet formation preview from copied PublishedPickView + displayed poses, tagged async preview
+// query channel (coalesces ONLY superseded queries of the same kind, discards outdated replies from prior mode or
+// generation), and commit-time validation (disappeared target, hidden/removed target, reused storage slot, drag-move,
+// fleet locks, reinforcement & build placement).
+void displayed_preview_and_commit_validation_1916() {
+    ::alamo::test::section("displayed preview, async query channel & commit validation (#1916)");
+
+    // 1. Pure formation preview from copied PublishedPickView + displayed interpolated poses (locked vs unlocked).
+    game::PublishedPickView pv;
+    pv.tick = 40;
+    pv.generation = 3;
+    pv.mode_instance = 9;
+    pv.local_player = 0;
+    pv.space = true;
+    pv.fleet_groups_enabled = true;
+
+    game::PublishedPickObject u1;
+    u1.id = 10;
+    u1.owner = 0;
+    u1.alive = u1.active = u1.selectable = true;
+    u1.position = {0.0f, 0.0f, 0.0f};
+    u1.fleet_group_id = 1;
+    u1.fleet_group_locked = true;
+    u1.formation_offset_x = 0.0f;
+    u1.formation_offset_y = 50.0f;
+
+    game::PublishedPickObject u2 = u1;
+    u2.id = 20;
+    u2.position = {0.0f, -100.0f, 0.0f};
+    u2.formation_offset_x = 0.0f;
+    u2.formation_offset_y = -50.0f;
+    pv.objects = {u1, u2};
+
+    const std::vector<game::DisplayedPose> poses = {
+        {10, {10.0f, 50.0f, 0.0f}, 0.0f, true},
+        {20, {10.0f, -50.0f, 0.0f}, 0.0f, true},
+    };
+    const std::vector<uint32_t> sel = {10, 20};
+    // Facing +90 deg (pi/2): locked formation offsets (0, +50) -> (-50, 0) and (0, -50) -> (+50, 0) around destination (500, 500).
+    constexpr float kHalfPi = 1.57079632679f;
+    const auto locked_slots = game::compute_formation_preview(pv, poses, sel, {500.0f, 500.0f, 0.0f}, kHalfPi);
+    CHECK(locked_slots.size() == 2);
+    if (locked_slots.size() == 2) {
+        CHECK(locked_slots[0].unit_id == 10 && locked_slots[0].locked);
+        CHECK(near(locked_slots[0].position.x, 450.0f) && near(locked_slots[0].position.y, 500.0f));
+        CHECK(locked_slots[1].unit_id == 20 && locked_slots[1].locked);
+        CHECK(near(locked_slots[1].position.x, 550.0f) && near(locked_slots[1].position.y, 500.0f));
+    }
+
+    // Unlocked units keep their displayed relative offset (0, +-50) around destination without rotating rigidly.
+    pv.objects[0].fleet_group_locked = false;
+    pv.objects[1].fleet_group_locked = false;
+    const auto unlocked_slots = game::compute_formation_preview(pv, poses, sel, {500.0f, 500.0f, 0.0f}, kHalfPi);
+    CHECK(unlocked_slots.size() == 2 && !unlocked_slots[0].locked && !unlocked_slots[1].locked);
+    if (unlocked_slots.size() == 2) {
+        CHECK(near(unlocked_slots[0].position.x, 500.0f) && near(unlocked_slots[0].position.y, 550.0f));
+        CHECK(near(unlocked_slots[1].position.x, 500.0f) && near(unlocked_slots[1].position.y, 450.0f));
+    }
+
+    // 2. Tagged async PreviewQueryChannel: coalesces ONLY superseded queries of the same kind, discards outdated replies.
+    game::PreviewQueryChannel ch;
+    const uint64_t q_drag1 = ch.submit({0, 3, 9, game::PreviewKind::DragMove, 10, std::nullopt, {10.0f, 0.0f, 0.0f}, std::nullopt, sel});
+    const uint64_t q_drop = ch.submit({0, 3, 9, game::PreviewKind::ReinforcementDrop, 13, std::nullopt, {20.0f, 0.0f, 0.0f}, std::nullopt, {}});
+    const uint64_t q_build = ch.submit({0, 3, 9, game::PreviewKind::BuildPlacement, 44, std::nullopt, {30.0f, 0.0f, 0.0f}, std::nullopt, {}});
+    const uint64_t q_drag2 = ch.submit({0, 3, 9, game::PreviewKind::DragMove, 10, std::nullopt, {99.0f, 0.0f, 0.0f}, std::nullopt, sel});
+    CHECK(q_drag2 > q_drag1 && ch.stats().coalesced == 1);
+
+    const auto pending = ch.take_pending();
+    // DragMove coalesced to q_drag2; ReinforcementDrop and BuildPlacement were NOT coalesced!
+    CHECK(pending.size() == 3);
+    CHECK(pending[0].kind == game::PreviewKind::DragMove && pending[0].tag == q_drag2 && near(pending[0].point.x, 99.0f));
+    CHECK(pending[1].kind == game::PreviewKind::ReinforcementDrop && pending[1].tag == q_drop);
+    CHECK(pending[2].kind == game::PreviewKind::BuildPlacement && pending[2].tag == q_build);
+
+    // Delayed reply from a PRIOR mode (mode_instance 8) or PRIOR generation (gen 2) is discarded!
+    ch.post_reply({q_drag2, /*gen=*/3, /*mode=*/8, game::PreviewKind::DragMove, true, false, {99.0f, 0.0f, 0.0f}, {}});
+    ch.post_reply({q_drag2, /*gen=*/2, /*mode=*/9, game::PreviewKind::DragMove, true, false, {99.0f, 0.0f, 0.0f}, {}});
+    CHECK(!ch.poll_latest(game::PreviewKind::DragMove, /*gen=*/3, /*mode=*/9).has_value());
+    CHECK(ch.stats().replies_discarded == 2 && ch.stats().replies_accepted == 0);
+
+    // Fresh reply accepted; then an older-tag delayed reply arriving afterward is discarded!
+    ch.post_reply({q_drag2, 3, 9, game::PreviewKind::DragMove, true, false, {99.0f, 0.0f, 0.0f}, locked_slots});
+    const auto got = ch.poll_latest(game::PreviewKind::DragMove, 3, 9);
+    CHECK(got.has_value() && got->tag == q_drag2 && got->valid && got->formation_slots.size() == 2);
+    ch.post_reply({q_drag1, 3, 9, game::PreviewKind::DragMove, true, false, {10.0f, 0.0f, 0.0f}, {}});
+    CHECK(!ch.poll_latest(game::PreviewKind::DragMove, 3, 9).has_value());
+    CHECK(ch.stats().replies_accepted == 1 && ch.stats().replies_discarded == 3);
+
+    // 3. Commit-time validation against current authoritative rules: disappeared target, hidden target, reused slot, placement.
+    alamo::objects::GameObjectTypes empty_types;
+    alamo::objects::ObjectStore store(alamo::objects::ModeKind::Space, alamo::objects::StoreKind::Primary, empty_types);
+    alamo::objects::SpawnParams sp;
+    sp.type = 0;
+    sp.owner = 2;  // enemy relative to local player 0
+    const alamo::objects::ObjectHandle h_target = store.create(sp);
+    const alamo::objects::ObjectId tid = store.id(h_target);
+    const game::StableObjectRef ref_target = game::StableObjectRef::from_handle(tid, h_target, 0);
+
+    StubBattleView view;
+    view.fog_on = true;
+    view.enemies.push_back({0, 2});
+    view.unit(tid).fog_hidden = false;
+
+    // Valid target & valid placement -> Ok.
+    CHECK(game::validate_commit_against_view(store, &view, 0, 3, 9, 3, 9, ref_target, {}, [] { return true; }).ok());
+    // Invalid build/reinforcement placement -> PlacementInvalid.
+    CHECK(game::validate_commit_against_view(store, &view, 0, 3, 9, 3, 9, std::nullopt, {}, [] { return false; }).reason ==
+          game::CommitCheckReason::PlacementInvalid);
+    // Prior mode / generation -> StaleMode / StaleGeneration.
+    CHECK(game::validate_commit_against_view(store, &view, 0, 3, 9, 3, 8, ref_target).reason ==
+          game::CommitCheckReason::StaleMode);
+    CHECK(game::validate_commit_against_view(store, &view, 0, 3, 9, 2, 9, ref_target).reason ==
+          game::CommitCheckReason::StaleGeneration);
+    // Target becomes fog-hidden, stealthed, or script-hidden between preview and commit -> TargetHidden.
+    view.unit(tid).fog_hidden = true;
+    CHECK(game::validate_commit_against_view(store, &view, 0, 3, 9, 3, 9, ref_target).reason ==
+          game::CommitCheckReason::TargetHidden);
+    view.unit(tid).fog_hidden = false;
+    view.unit(tid).active.insert(alamo::tactical::abilities::kStealth);
+    CHECK(game::validate_commit_against_view(store, &view, 0, 3, 9, 3, 9, ref_target).reason ==
+          game::CommitCheckReason::TargetHidden);
+    view.unit(tid).active.clear();
+    CHECK(game::validate_commit_against_view(store, &view, 0, 3, 9, 3, 9, ref_target,
+                                             [tid](alamo::objects::ObjectId id) { return id == tid; })
+              .reason == game::CommitCheckReason::TargetHidden);
+    // Target disappears between preview and commit -> TargetMissing.
+    store.destroy(h_target);
+    store.flush();
+    CHECK(game::validate_commit_against_view(store, &view, 0, 3, 9, 3, 9, ref_target).reason ==
+          game::CommitCheckReason::TargetMissing);
+    // Reused storage slot (same slot, new generation!) -> TargetSlotReused.
+    const alamo::objects::ObjectHandle h_reused = store.create(sp);
+    CHECK(h_reused.slot() == h_target.slot() && h_reused.generation() != h_target.generation());
+    view.unit(store.id(h_reused)).fog_hidden = false;
+    const game::StableObjectRef forged{store.id(h_reused), h_target.slot(), h_target.generation(), 0};
+    CHECK(game::validate_commit_against_view(store, &view, 0, 3, 9, 3, 9, forged).reason ==
+          game::CommitCheckReason::TargetSlotReused);
+}
 }  // namespace
 
 int main() {
     battle_clicks();
+    displayed_preview_and_commit_validation_1916();  // #1916 (07)
     ability_preview();
     drop_beacon_and_aim();
     bombing_run_confirm_refuse();
