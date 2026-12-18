@@ -1,5 +1,6 @@
 // LuaVm: state setup (libraries, overrides, engine globals), loading, script threads.
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -413,8 +414,28 @@ int32_t LuaVm::Impl::start_thread(lua_State* from, int fn_index, int args_first,
 
 // ---------------------------------------------------------------- LuaVm
 
+namespace {
+std::atomic<uint64_t> g_next_vm_id{1};
+std::atomic<uint64_t> g_live_vms{0};
+std::atomic<LuaVmTraceHook> g_trace_hook{nullptr};
+
+void emit_vm_trace(uint64_t id, std::thread::id owner, LuaVmTraceEvent ev, bool finalized) noexcept {
+    if (const LuaVmTraceHook hook = g_trace_hook.load(std::memory_order_acquire))
+        hook(LuaVmTraceRecord{id, std::this_thread::get_id(), owner, ev, finalized});
+}
+}  // namespace
+
+LuaVmTraceHook set_lua_vm_trace_hook(LuaVmTraceHook hook) noexcept {
+    return g_trace_hook.exchange(hook, std::memory_order_acq_rel);
+}
+
+uint64_t live_lua_vm_count() noexcept { return g_live_vms.load(std::memory_order_acquire); }
+
 LuaVm::LuaVm(const LuaHost& host_in, LuaVmOptions options_in)
-    : impl_(std::make_unique<Impl>()), owner_(std::this_thread::get_id()) {
+    : impl_(std::make_unique<Impl>()),
+      owner_(std::this_thread::get_id()),
+      id_(g_next_vm_id.fetch_add(1, std::memory_order_relaxed)) {
+    g_live_vms.fetch_add(1, std::memory_order_relaxed);
     static const bool gc_hooked = (alamo_lua_gc_hook = gc_hook, true);  // once, before any VM exists
     (void)gc_hooked;
     Impl& vm = *impl_;
@@ -453,17 +474,27 @@ LuaVm::LuaVm(const LuaHost& host_in, LuaVmOptions options_in)
     detail::install_metatable(L, vm);
     detail::install_globals(L, vm);
     lua_settop(L, 0);
+    emit_vm_trace(id_, owner_, LuaVmTraceEvent::Created, false);
 }
 
 LuaVm::~LuaVm() {
+    const bool finalized = impl_ && impl_->finalized_for_close;
+    emit_vm_trace(id_, owner_, LuaVmTraceEvent::Closed, finalized);
 #ifndef NDEBUG
-    if (impl_ && impl_->L && !impl_->finalized_for_close) check_owner();
+    if (impl_ && impl_->L && !finalized) check_owner();
 #endif
     if (impl_ && impl_->coverage_recorder) impl_->coverage_recorder->detach(impl_.get());
     if (impl_ && impl_->L) lua_close(impl_->L);
+    g_live_vms.fetch_sub(1, std::memory_order_release);
+}
+
+void LuaVm::claim_ownership() {
+    owner_ = std::this_thread::get_id();
+    emit_vm_trace(id_, owner_, LuaVmTraceEvent::Claimed, impl_ && impl_->finalized_for_close);
 }
 
 void LuaVm::check_owner() const {
+    emit_vm_trace(id_, owner_, LuaVmTraceEvent::Call, impl_ && impl_->finalized_for_close);
     if (!on_owner_thread()) {
         std::fprintf(stderr, "alamo lua: LuaVm used from a thread that does not own it\n");
         std::abort();
@@ -1026,6 +1057,7 @@ void LuaVm::finalize_for_close() {
     for (GCObject* o = G(L)->rootudata; o != nullptr; o = o->gch.next)
         gcotou(o)->uv.marked = static_cast<lu_byte>(gcotou(o)->uv.marked & ~(1u << 1));
     impl_->finalized_for_close = true;
+    emit_vm_trace(id_, owner_, LuaVmTraceEvent::Finalized, true);
 }
 
 int LuaVm::resolve_method(std::string_view cls, std::string_view name) const {
