@@ -80,6 +80,7 @@ struct SimOwnerConfig {
     uint64_t max_ticks = 0;              // 0 = run until request_stop()
     bool realtime_pacing = false;        // true = 30 Hz wall-clock pacing; false = immediate ticks
     bool start_paused = false;           // true = pause after initial capture until begin_run()
+    bool skip_initial_capture = false;   // true = defer seq 0 capture until trigger_initial_capture()
     size_t queue_capacity = 2;           // bounded publication queue (>= 1)
     bool block_when_full = false;        // true = producer blocks until space or stop; false = drop oldest queued
     uint64_t hold_tick = 0;              // > 0: hold before this 1-based tick for hold_ms
@@ -97,6 +98,9 @@ public:
     // Disables shared tick profiling, spawns the owner thread, starts/restores GameSession and publishes seq 0.
     // Returns false (with *err populated and owner thread already joined) on startup/restore/initial-capture failure.
     bool start(SimOwnerConfig cfg, SimOwnerHooks hooks = {}, std::string* err = nullptr);
+
+    // Runs a single seq-0 capture on the owner thread while parked at start_paused (used when tables are built on main).
+    bool trigger_initial_capture(std::string* err = nullptr);
 
     // Releases the start_paused gate and sets the monotonic wall-clock origin (0 => profile::now_ns()).
     void begin_run(int64_t t0_ns = 0);
@@ -144,10 +148,15 @@ private:
     std::condition_variable cv_;
     std::atomic<bool> stop_requested_{false};
     std::atomic<bool> holding_tick_{false};
+    void* stop_event_ = nullptr;  // Win32 manual-reset event for out-of-band wake of high-res pacing waits
 
     bool startup_done_ = false;
     bool startup_ok_ = false;
     bool run_released_ = false;
+    bool initial_capture_requested_ = false;
+    bool initial_capture_done_ = false;
+    bool initial_capture_ok_ = true;
+    std::string initial_capture_err_;
     bool tick_hold_flag_ = false;
     bool running_ = false;
     bool completed_ = false;

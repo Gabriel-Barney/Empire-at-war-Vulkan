@@ -1,6 +1,9 @@
 #include "alamo/game/sim_owner.hpp"
 
 #include <algorithm>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include <chrono>
 
 #include "alamo/core/profile.hpp"
@@ -13,7 +16,15 @@ namespace {
 double ns_to_ms(int64_t ns) noexcept { return static_cast<double>(ns) / 1e6; }
 }  // namespace
 
-SimOwner::~SimOwner() { join(); }
+SimOwner::~SimOwner() {
+    join();
+#ifdef _WIN32
+    if (stop_event_) {
+        CloseHandle(static_cast<HANDLE>(stop_event_));
+        stop_event_ = nullptr;
+    }
+#endif
+}
 
 bool SimOwner::start(SimOwnerConfig cfg, SimOwnerHooks hooks, std::string* err) {
     join();
@@ -36,10 +47,18 @@ bool SimOwner::start(SimOwnerConfig cfg, SimOwnerHooks hooks, std::string* err) 
         cfg_ = std::move(cfg);
         hooks_ = std::move(hooks);
         stop_requested_.store(false, std::memory_order_release);
+#ifdef _WIN32
+        if (!stop_event_) stop_event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (stop_event_) ResetEvent(static_cast<HANDLE>(stop_event_));
+#endif
         holding_tick_.store(false, std::memory_order_release);
         startup_done_ = false;
         startup_ok_ = false;
         run_released_ = !cfg_.start_paused;
+        initial_capture_requested_ = false;
+        initial_capture_done_ = !cfg_.skip_initial_capture;
+        initial_capture_ok_ = true;
+        initial_capture_err_.clear();
         tick_hold_flag_ = false;
         running_ = true;
         completed_ = false;
@@ -74,6 +93,27 @@ bool SimOwner::start(SimOwnerConfig cfg, SimOwnerHooks hooks, std::string* err) 
     return true;
 }
 
+bool SimOwner::trigger_initial_capture(std::string* err) {
+    std::unique_lock<std::mutex> lk(mu_);
+    if (!running_ || failed_ || stop_requested_.load(std::memory_order_acquire)) {
+        if (err) *err = error_.empty() ? "SimOwner: not running" : error_;
+        return false;
+    }
+    initial_capture_requested_ = true;
+    initial_capture_done_ = false;
+    initial_capture_ok_ = false;
+    initial_capture_err_.clear();
+    cv_.notify_all();
+    cv_.wait(lk, [this] {
+        return initial_capture_done_ || !running_ || stop_requested_.load(std::memory_order_acquire);
+    });
+    if (!initial_capture_ok_) {
+        if (err) *err = initial_capture_err_.empty() ? error_ : initial_capture_err_;
+        return false;
+    }
+    return true;
+}
+
 void SimOwner::begin_run(int64_t t0_ns) {
     {
         std::lock_guard<std::mutex> lk(mu_);
@@ -95,6 +135,9 @@ void SimOwner::request_stop() {
     {
         std::lock_guard<std::mutex> lk(mu_);
         stop_requested_.store(true, std::memory_order_release);
+#ifdef _WIN32
+        if (stop_event_) SetEvent(static_cast<HANDLE>(stop_event_));
+#endif
         tick_hold_flag_ = false;
         run_released_ = true;
     }
@@ -279,8 +322,7 @@ void SimOwner::thread_main() {
         }
     }
 
-    // 2. Initial capture (seq 0) before exposing startup completion so main can settle/draw immediately.
-    {
+    const auto run_initial_capture = [&](std::string& cap_err_out) -> bool {
         auto pub = std::make_shared<SimOwnerPublication>();
         pub->discontinuity = true;
         pub->timing.sequence = 0;
@@ -290,20 +332,26 @@ void SimOwner::thread_main() {
         pub->timing.scheduled_ns = pub->timing.start_ns;
         pub->timing.logic_end_ns = pub->timing.start_ns;
         if (hooks_.capture_fn) {
-            std::string cap_err;
             size_t cap_bytes = 0;
             std::shared_ptr<const void> payload;
-            if (!hooks_.capture_fn(*session, *cfg_.sim_js, 0, payload, cap_bytes, cap_err)) {
-                session.reset();
-                fail_startup(cap_err.empty() ? "SimOwner: initial capture failed" : std::move(cap_err));
-                return;
-            }
+            if (!hooks_.capture_fn(*session, *cfg_.sim_js, 0, payload, cap_bytes, cap_err_out)) return false;
             pub->payload = std::move(payload);
             pub->timing.copy_bytes = cap_bytes;
         }
         pub->timing.capture_end_ns = profile::now_ns();
         pub->timing.capture_ms = ns_to_ms(pub->timing.capture_end_ns - pub->timing.logic_end_ns);
         publish_locked_or_wait(std::move(pub), true);
+        return true;
+    };
+
+    // 2. Initial capture (seq 0) before exposing startup completion unless deferred until view tables are built.
+    if (!cfg_.skip_initial_capture) {
+        std::string cap_err;
+        if (!run_initial_capture(cap_err)) {
+            session.reset();
+            fail_startup(cap_err.empty() ? "SimOwner: initial capture failed" : std::move(cap_err));
+            return;
+        }
     }
 
     {
@@ -314,13 +362,48 @@ void SimOwner::thread_main() {
         cv_.notify_all();
     }
 
-    // 3. Optional start_paused gate (e.g. benchmark 60-frame settling phase).
-    {
-        std::unique_lock<std::mutex> lk(mu_);
-        cv_.wait(lk, [this] { return run_released_ || stop_requested_.load(std::memory_order_acquire); });
+    // 3. Optional start_paused gate (e.g. benchmark 60-frame settling phase), servicing deferred initial capture.
+    while (!stop_requested_.load(std::memory_order_acquire)) {
+        bool do_init_cap = false;
+        {
+            std::unique_lock<std::mutex> lk(mu_);
+            cv_.wait(lk, [this] {
+                return run_released_ || initial_capture_requested_ || stop_requested_.load(std::memory_order_acquire);
+            });
+            if (stop_requested_.load(std::memory_order_acquire)) break;
+            if (initial_capture_requested_) {
+                initial_capture_requested_ = false;
+                do_init_cap = true;
+            } else if (run_released_) {
+                break;
+            }
+        }
+        if (do_init_cap) {
+            std::string cap_err;
+            const bool ok = run_initial_capture(cap_err);
+            std::lock_guard<std::mutex> lk(mu_);
+            initial_capture_ok_ = ok;
+            initial_capture_err_ = cap_err;
+            initial_capture_done_ = true;
+            if (!ok) {
+                error_ = cap_err.empty() ? "SimOwner: deferred initial capture failed" : cap_err;
+                failed_ = true;
+            }
+            cv_.notify_all();
+            if (!ok) break;
+        }
     }
 
     // 4. Simulation tick loop.
+#ifdef _WIN32
+    struct ScopedTimer {
+        HANDLE h = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        ~ScopedTimer() {
+            if (h) CloseHandle(h);
+        }
+    } pacing_timer_guard;
+    HANDLE pacing_timer = pacing_timer_guard.h;
+#endif
     uint64_t ticks = 0;
     uint64_t seq = 0;
     bool have_rt_tick = false;
@@ -402,6 +485,23 @@ void SimOwner::thread_main() {
                         fired_pacing_hook = true;
                         hooks_.on_pacing_wait(next_tick);
                     }
+                    const int64_t target_ns = t0 + static_cast<int64_t>(last_rt_ms + period) * 1'000'000;
+                    const int64_t rem_ns = target_ns - cur_ns;
+#ifdef _WIN32
+                    if (pacing_timer && stop_event_ && rem_ns > 500'000) {
+                        LARGE_INTEGER due{};
+                        due.QuadPart = -((rem_ns - 250'000) / 100);  // relative 100 ns units
+                        if (SetWaitableTimer(static_cast<HANDLE>(pacing_timer), &due, 0, nullptr, nullptr, FALSE)) {
+                            HANDLE handles[2] = {static_cast<HANDLE>(stop_event_), static_cast<HANDLE>(pacing_timer)};
+                            WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+                            continue;
+                        }
+                    }
+                    if (rem_ns > 0 && rem_ns <= 500'000) {
+                        std::this_thread::yield();
+                        continue;
+                    }
+#endif
                     const uint32_t wait_ms = period - elapsed;
                     std::unique_lock<std::mutex> lk(mu_);
                     cv_.wait_for(lk, std::chrono::milliseconds(wait_ms),
@@ -498,6 +598,7 @@ void SimOwner::thread_main() {
 
     // 5. Snapshot final CRC log and destroy GameSession strictly on the owner thread
     //    (joins AI + detached GC and closes all Lua VMs on their owner thread).
+    session->host().capture_crc_now();
     crc_log_ = session->host().crc_log();
     const uint64_t end_frame = session->host().frame();
     session.reset();

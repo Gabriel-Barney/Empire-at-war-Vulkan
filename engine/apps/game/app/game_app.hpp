@@ -138,6 +138,10 @@ struct Options {
     bool seed_given = false;  // --seed: every new game uses `seed` (else each draws its own: gal1 t05)
     int32_t workers = -1;
     std::string frame_policy = "shared";  // live_space only
+    bool bench_reduced = false;         // #1910 (11a): omit HUD draw & audio, retain HUD copy
+    std::string sim_owner = "inline";   // #1910 (11a): inline|dedicated
+    uint64_t bench_hold_tick = 0;       // #1910 (11a): hold before 1-based tick N
+    uint32_t bench_hold_ms = 0;         // #1910 (11a): hold duration in ms
     bool stream_trace = false;
     uint32_t reservations = 2;
     // --priority above|normal: process priority class (game_display.hpp set_process_priority). Unset: above, except
@@ -679,6 +683,7 @@ private:
 
     // ---- BM2a benchmark mode (app_benchmark.cpp, benchmark.hpp) ----
     bool bench_active() const { return opt_.bench.active(); }
+    bool bench_dedicated() const { return bench_active() && opt_.sim_owner == "dedicated"; }
     bool bench_fixed() const { return opt_.bench.fixed(); }
     bool bench_live_space() const { return opt_.bench.scenario_data && opt_.bench.scenario_data->live_space; }
     bool bench_write_samples() const;

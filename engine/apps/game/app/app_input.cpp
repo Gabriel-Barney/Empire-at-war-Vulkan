@@ -1,5 +1,6 @@
 // alamo_game App: special systems, sim stepping, command routing, HUD / galactic / battle / menu input (split from game_main.cpp).
 #include "game_app.hpp"
+#include "bench_threaded.hpp"
 #include "app_mods.hpp"
 #include "options_pages.hpp"  // the game setup pages
 #include "alamo/data/values.hpp"  // data::trim
@@ -36,6 +37,26 @@ void App::post_tick() {
         float& out;
         ~SnapshotTimer() { out += static_cast<float>(ms_since(t0)); }
     } snap_timer{Clock::now(), ft_.snapshot};
+    if (opt_.bench_reduced) {
+        if (session_->in_battle()) {
+            if (!bview_.active()) {
+                begin_battle();
+                return;
+            }
+            const auto capture_start = Clock::now();
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+            std::vector<uint32_t> sel;
+            const TacticalHudView hv = build_reduced_tactical_hud_view(*session_, hud_consts_, sel);
+            const BattleCaptureOutput res = bview_.capture_with_hud(*session_, hv);
+            ft_.hud_copy = static_cast<float>(res.hud_copy_ms);
+            ft_.hud_bytes = static_cast<uint32_t>(res.hud_alloc_bytes);
+#else
+            bview_.capture(*session_);
+#endif
+            ft_.battle_capture += static_cast<float>(ms_since(capture_start));
+        }
+        return;
+    }
     audio_.sim_tick();
     audio_.on_events(session_->presentation_events(), data_.types, local_player());  // this tick's events
     if (session_->take_reveal_sfx()) {  // GRC 1.3: a planet was revealed by the galactic pre-step (frame > 0)
@@ -181,6 +202,10 @@ game::SimGateInput App::sim_gate_input() const {
 }
 
 void App::step_sim() {
+    if (bench_dedicated()) {
+        bench_step_sim();
+        return;
+    }
     if (demo_session() && driver_.warming() && session_->in_battle() && !bview_.active()) {
         begin_battle();  // a failed view clears the fade, so this runs only once
         return;

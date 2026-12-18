@@ -60,6 +60,10 @@ struct BattleCaptureOutput {
     bool fog = false;
     size_t copy_bytes = 0;
     double copy_ms = 0.0;
+    double hud_copy_ms = 0.0;
+    size_t hud_alloc_bytes = 0;
+    size_t hud_retained_bytes = 0;
+    std::shared_ptr<const render::PublishedSnapshot> snapshot;
 };
 
 class BattleCapture {
@@ -76,6 +80,9 @@ public:
     // immutable PublishedSnapshot into `exchange`.
     BattleCaptureOutput capture(const GameSession& session, jobs::JobSystem& sim_js, render::SnapshotExchange& exchange,
                                 const BattleCaptureInput& input);
+    // Builds an immutable PublishedSnapshot (returned in out.snapshot) without touching a BattleView's SnapshotExchange.
+    BattleCaptureOutput capture_detached(const GameSession& session, jobs::JobSystem& sim_js,
+                                         const BattleCaptureInput& input);
 
 private:
     std::vector<render::SnapshotEffect> lob_chargeup_effects(const sim::BattleReadView& rv,

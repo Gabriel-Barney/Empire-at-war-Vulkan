@@ -247,7 +247,23 @@ struct BattleOverlayFrame;
 class BattleView {
 public:
     // Loads the battle's map scene (terrain / water / sky; placements off - the battle's objects replace them).
+    // #1910 (11a): immutable setup facts extracted on the simulation owner so BattleView can start without reading GameSession.
+    struct StartInfo {
+        int32_t local_player = 0;
+        bool space = true;
+        uint32_t terrain_env_count = 0;
+        uint32_t env_wanted = 0;
+        std::string map;
+        std::vector<uint8_t> skirmish_colors;
+        std::vector<uint32_t> owner_factions;
+        tactical::Aabb bounds{};
+        Vec3 start_look_at{};
+    };
+    static bool capture_start_info(const GameSession& session, StartInfo& out, std::string* err = nullptr);
+
     bool start(GpuCore& gpu, const GameData& data, const GameSession& session, uint32_t width, uint32_t height, std::string* err);
+    bool start_from_info(GpuCore& gpu, const GameData& data, const StartInfo& info, uint32_t width, uint32_t height,
+                         std::string* err = nullptr, std::span<const uint8_t> land_material = {});
     void stop(GpuCore& gpu);
     bool active() const { return scene_ != nullptr; }
     // Particle detail option (0..1, ANIM_PARTICLES B.4): active slots of every emitter (presentation only).
@@ -273,6 +289,17 @@ public:
     // snapshot's fog texture (WorldRenderer::finish_fow_upload).
     void set_blocking_models(bool on) { blocking_models_ = on; }
     void capture(const GameSession& session);  // after every battle tick (const reads)
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    // #1910 (11a): inline reduced capture that retains the TacticalHudCopy cost alongside BattleCapture.
+    BattleCaptureOutput capture_with_hud(const GameSession& session, const TacticalHudView& hud_view);
+#endif
+    // Accepts an immutable publication built on a dedicated simulation owner thread.
+    void accept_published(const BattleCaptureOutput& res);
+    std::shared_ptr<const render::SnapshotTypeTable> pinned_table() const { return table_; }
+    std::shared_ptr<const render::BeamStyleTable> pinned_beam_styles() const { return beam_styles_; }
+    int32_t local_player() const { return local_; }
+    const std::string& status_bones() const { return status_bones_; }
+    const render::TargetPoseConstants& target_poses() const { return target_poses_; }
     void pre_frame(const BattleOverlayFrame& overlays);  // before begin_frame (fog uploads)
     void prepare(GpuCore& gpu, float alpha);
     void use_scene(GpuCore& gpu);

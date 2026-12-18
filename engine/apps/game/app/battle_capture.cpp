@@ -93,6 +93,13 @@ std::vector<render::SnapshotEffect> BattleCapture::lob_chargeup_effects(const si
 
 BattleCaptureOutput BattleCapture::capture(const GameSession& session, jobs::JobSystem& sim_js,
                                            render::SnapshotExchange& exchange, const BattleCaptureInput& input) {
+    BattleCaptureOutput out = capture_detached(session, sim_js, input);
+    if (out.published && out.snapshot) out.event_cursor = exchange.publish(*out.snapshot, input.events);
+    return out;
+}
+
+BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, jobs::JobSystem& sim_js,
+                                                    const BattleCaptureInput& input) {
     BattleCaptureOutput out;
     const auto t0 = std::chrono::steady_clock::now();
 
@@ -228,13 +235,35 @@ BattleCaptureOutput BattleCapture::capture(const GameSession& session, jobs::Job
     std::shared_ptr<const void> hud_payload;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     if (view && input.hud_view) {
+        const auto hud_t0 = std::chrono::steady_clock::now();
         const sim::TacticalMode* tm = host.modes().top_tactical();
         const objects::ObjectStore* store = tm ? &tm->primary() : nullptr;
-        const bool changed = hud_scratch_.capture(snap->tick, *view, store, *input.hud_view, input.hud_drawn);
+        std::vector<ui::HudUnit> snap_drawn;
+        std::span<const ui::HudUnit> drawn = input.hud_drawn;
+        if (drawn.empty()) {
+            snap_drawn.reserve(snap->objects.size());
+            for (const render::SnapshotObject& o : snap->objects) {
+                ui::HudUnit u;
+                u.id = static_cast<uint32_t>(o.id);
+                u.type = o.type;
+                u.owner = o.owner;
+                u.position = {o.position.x, o.position.y, o.position.z};
+                u.health = o.health_fraction;
+                u.fog_hidden = (o.flags & render::kSnapFogHidden) != 0;
+                u.contained = (o.flags & render::kSnapContained) != 0;
+                u.background = (o.flags & render::kSnapBackground) != 0;
+                snap_drawn.push_back(u);
+            }
+            drawn = snap_drawn;
+        }
+        const bool changed = hud_scratch_.capture(snap->tick, *view, store, *input.hud_view, drawn);
         if (changed || !last_hud_) {
             last_hud_ = hud_scratch_.clone_immutable();
             hud_bytes = last_hud_->retained_bytes();
         }
+        out.hud_copy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - hud_t0).count();
+        out.hud_alloc_bytes = hud_scratch_.allocated_bytes();
+        out.hud_retained_bytes = last_hud_ ? last_hud_->retained_bytes() : 0;
         hud_payload = last_hud_;
     }
 #endif
@@ -243,22 +272,22 @@ BattleCaptureOutput BattleCapture::capture(const GameSession& session, jobs::Job
     const double copy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     const size_t copy_bytes = render::snapshot_bytes(*snap) + render::appearance_bytes(*appearance) + hud_bytes;
 
-    render::PublishedSnapshot pub;
-    pub.snapshot = snap;
-    pub.table = std::move(table);
-    pub.beam_styles = std::move(beam_styles);
-    pub.hud_payload = std::move(hud_payload);
-    pub.appearance = std::move(appearance);
-    pub.timing.generation = generation_;
-    pub.timing.mode_instance = mode_instance_;
-    pub.timing.tick = snap->tick;
-    pub.timing.completed_ns = completed_ns;
-    pub.timing.prior_completed_ns = input.discontinuity ? 0 : prior_completed_ns_;
-    pub.timing.period_ms = host.pacing().period_ms();
-    pub.timing.paused = session.paused();
-    pub.timing.discontinuity = input.discontinuity || !prev_snapshot_;
-    pub.copy_bytes = copy_bytes;
-    pub.copy_ms = copy_ms;
+    auto pub = std::make_shared<render::PublishedSnapshot>();
+    pub->snapshot = snap;
+    pub->table = std::move(table);
+    pub->beam_styles = std::move(beam_styles);
+    pub->hud_payload = std::move(hud_payload);
+    pub->appearance = std::move(appearance);
+    pub->timing.generation = generation_;
+    pub->timing.mode_instance = mode_instance_;
+    pub->timing.tick = snap->tick;
+    pub->timing.completed_ns = completed_ns;
+    pub->timing.prior_completed_ns = input.discontinuity ? 0 : prior_completed_ns_;
+    pub->timing.period_ms = host.pacing().period_ms();
+    pub->timing.paused = session.paused();
+    pub->timing.discontinuity = input.discontinuity || !prev_snapshot_;
+    pub->copy_bytes = copy_bytes;
+    pub->copy_ms = copy_ms;
 
     out.published = true;
     out.tick = snap->tick;
@@ -267,10 +296,10 @@ BattleCaptureOutput BattleCapture::capture(const GameSession& session, jobs::Job
     out.fog = snap->fog != nullptr;
     out.copy_bytes = copy_bytes;
     out.copy_ms = copy_ms;
+    out.snapshot = std::move(pub);
 
     prev_snapshot_ = snap;
     prior_completed_ns_ = completed_ns;
-    out.event_cursor = exchange.publish(std::move(pub), input.events);
     return out;
 }
 

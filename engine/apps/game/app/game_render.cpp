@@ -475,10 +475,7 @@ ProfileSceneStats GalacticView::profile_stats() const {
 }
 
 // ------------------------------------------------------------------------------------------------ battle
-bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& session, uint32_t width, uint32_t height, std::string* err) {
-    gpu_ = &gpu;
-    types_ = &data.types;
-    local_ = session.local_player();
+bool BattleView::capture_start_info(const GameSession& session, StartInfo& out, std::string* err) {
     const sim::TacticalBattle* b = session.battle();
     const sim::TacticalMode* tm = session.host().modes().top_tactical();
     if (!b || !tm) {
@@ -486,22 +483,49 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
         return false;
     }
     const sim::LiveBattleReadView view(*b);
-    space_ = tm->kind() == objects::ModeKind::Space;
+    out = {};
+    out.local_player = session.local_player();
+    out.space = tm->kind() == objects::ModeKind::Space;
+    out.terrain_env_count = view.map().info.counts[4];
+    out.env_wanted = view.environment_index();
+    out.skirmish_colors = session.spec().kind == SessionKind::Skirmish ? session.spec().skirmish.colors : std::vector<uint8_t>{};
+    if (const auto* galaxy = session.galaxy()) {
+        for (const auto& player : galaxy->players()) out.owner_factions.push_back(player.faction);
+    }
+    out.map = session.spec().kind == SessionKind::Skirmish ? session.spec().skirmish_map : view.battle_request()->map;
+    out.bounds = tm->bounds();
+    out.start_look_at = view.start_look_at(*tm, out.local_player);
+    return true;
+}
+
+bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& session, uint32_t width, uint32_t height, std::string* err) {
+    StartInfo info;
+    if (!capture_start_info(session, info, err)) return false;
+    std::span<const uint8_t> land_mat;
+    if (!info.space && session.battle()) {
+        const sim::LiveBattleReadView view(*session.battle());
+        land_mat = view.map().terrain.material;
+    }
+    return start_from_info(gpu, data, info, width, height, err, land_mat);
+}
+
+bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const StartInfo& info, uint32_t width, uint32_t height,
+                                 std::string* err, std::span<const uint8_t> land_material) {
+    gpu_ = &gpu;
+    types_ = &data.types;
+    local_ = info.local_player;
+    space_ = info.space;
     auto mutable_table = std::make_shared<render::SnapshotTypeTable>();
     {  // #733 Land_Terrain_Model_Mapping: the map's environment (TerrainType, map info count 4: Temperate .. Urban)
         static constexpr const char* kEnv[] = {"Temperate", "Arctic", "Desert", "Forest", "Swamp", "Volcanic", "Urban"};
-        const uint32_t e = view.map().info.counts[4];
+        const uint32_t e = info.terrain_env_count;
         const std::string_view env = !space_ && e < std::size(kEnv) ? std::string_view(kEnv[e]) : std::string_view();
         mutable_table->build(data.types, space_ ? objects::ModeKind::Space : objects::ModeKind::Land, gpu.resolver.get(), env);
     }
-    mutable_table->set_owner_colours(session.spec().kind == SessionKind::Skirmish ? session.spec().skirmish.colors : std::vector<uint8_t>{});  // p4uia t02
-    const auto* galaxy = session.galaxy();
-    std::vector<uint32_t> factions;
-    if (galaxy) {
-        for (const auto& player : galaxy->players()) factions.push_back(player.faction);
-        mutable_table->set_owner_factions(factions);
-    }
-    const std::string map = session.spec().kind == SessionKind::Skirmish ? session.spec().skirmish_map : view.battle_request()->map;
+    mutable_table->set_owner_colours(info.skirmish_colors);  // p4uia t02
+    const std::vector<uint32_t>& factions = info.owner_factions;
+    if (!factions.empty()) mutable_table->set_owner_factions(factions);
+    const std::string& map = info.map;
     scene_ = std::make_unique<render::MapScene>();
     scene_->set_objects_enabled(false);  // the battle's objects replace the placements
     scene_->set_runtime_decals_enabled(!space_);
@@ -509,12 +533,12 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
     bool ok = scene_->load(*data.files, map, gpu.resolver.get(), jobs::make_parallel_for(*gpu.js), &e);
     // #1344: the battle's map load repainted its terrain copy (TERRAIN_TEXTURE_MODIFICATION, 0x1341e0); the scene takes
     // those bytes before start() uploads the terrain, so the patches show the repaint from the first frame.
-    if (ok && !space_ && !scene_->apply_terrain_material(view.map().terrain.material, jobs::make_parallel_for(*gpu.js), &e) &&
+    if (ok && !space_ && !land_material.empty() && !scene_->apply_terrain_material(land_material, jobs::make_parallel_for(*gpu.js), &e) &&
         !e.empty())
         ok = false;
     // cu8g t02 (CU8G_T02_ENV_PICK_RE §1 / §2): the battle's environment (the map-load pick; a loaded save: the map's start
     // index) before start(), which applies its lighting, clouds and skydomes.
-    env_wanted_ = view.environment_index();
+    env_wanted_ = info.env_wanted;
     if (ok) scene_->set_environment(env_wanted_);
     if (!ok || !scene_->start(gpu.renderer, *gpu.streamer, *gpu.cache, {}, &e)) {
         if (err) *err = "battle map " + map + ": " + e;
@@ -524,9 +548,9 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
     if (space_) mutable_table->omit_skydomes(scene_->lighting().skydome);
     table_ = std::move(mutable_table);
     builder_ = std::make_unique<render::SimInstanceBuilder>(*table_, gpu.resolver.get());
-    composer_.configure(*builder_, data.db.constants(), factions, [galaxy](uint32_t index, std::string_view tag) {
-        if (!galaxy || index >= galaxy->rules().factions.size()) return std::string_view{};
-        return galaxy->rules().factions[index].xml_text(tag);
+    composer_.configure(*builder_, data.db.constants(), factions, [&data](uint32_t index, std::string_view tag) {
+        if (index >= data.rules.factions.size()) return std::string_view{};
+        return data.rules.factions[index].xml_text(tag);
     });
     ropt = render::RecordOptions{};
     ropt.threads = gpu.serial_frames ? 1 : gpu.js->worker_count();
@@ -658,7 +682,7 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
                                                                         : ui::land_mode_defaults(),
                                                uc.tactical);
         camera_.set_land_mode(!space_);  // #297: the view-dependent look-at bound and the terrain clearance
-        const tactical::Aabb& bb = tm->bounds();
+        const tactical::Aabb& bb = info.bounds;
         if (bb.max.x - bb.min.x < 1.0e5f) camera_.set_bounds({bb.min.x, bb.min.y, bb.max.x, bb.max.y});
         if (!space_) {  // land: the look-at follows the terrain (P1)
             const terrain::MapData* m = &scene_->map();
@@ -669,8 +693,7 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
         float home[3] = {0.0f, 0.0f, 0.0f};
         (void)terrain::raw_f32x3(scene_->map().playable.raw, 0x03, home);
         camera_.set_home({home[0], home[1], home[2]});
-        const Vec3 look = view.start_look_at(*tm, local_);
-        camera_.set_look_at({look.x, look.y, look.z});
+        camera_.set_look_at({info.start_look_at.x, info.start_look_at.y, info.start_look_at.z});
     }
     // Selection circles (legacy docs/re/UI.md 1.3): the ShadowBlobMaterials table; each blob's model is uploaded on first use
     // (selection_model). Fallback for an unknown / empty name: the first Selection* material, else entry 0.
@@ -847,6 +870,47 @@ void BattleView::capture(const GameSession& session) {
     in.fow_render_hidden = fow_render_hidden_;
     const BattleCaptureOutput res = capture_->capture(session, *gpu_->simulation, exchange_, in);
     if (!res.published) return;
+    stats_.corpses += res.corpses_added;
+    stats_.muzzles += res.muzzles;
+    if (captured_any_ && res.tick > last_tick_) pending_ticks_ += static_cast<uint32_t>(res.tick - last_tick_);
+    captured_any_ = true;
+    last_tick_ = res.tick;
+    stats_.objects = res.objects;
+    stats_.effects = res.effects;
+    stats_.fog = res.fog;
+    stats_.last_copy_bytes = res.copy_bytes;
+    stats_.last_copy_ms = res.copy_ms;
+}
+
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+BattleCaptureOutput BattleView::capture_with_hud(const GameSession& session, const TacticalHudView& hud_view) {
+    BattleCaptureOutput res;
+    if (!capture_ || !gpu_ || !gpu_->simulation) return res;
+    BattleCaptureInput in;
+    in.fog_reinforce = space_ && fog_.space_reinforce();
+    in.fog_master = fog_master_;
+    in.fog_distance = fog_distance_;
+    in.fow_render_hidden = fow_render_hidden_;
+    in.hud_view = &hud_view;
+    res = capture_->capture(session, *gpu_->simulation, exchange_, in);
+    if (!res.published) return res;
+    stats_.corpses += res.corpses_added;
+    stats_.muzzles += res.muzzles;
+    if (captured_any_ && res.tick > last_tick_) pending_ticks_ += static_cast<uint32_t>(res.tick - last_tick_);
+    captured_any_ = true;
+    last_tick_ = res.tick;
+    stats_.objects = res.objects;
+    stats_.effects = res.effects;
+    stats_.fog = res.fog;
+    stats_.last_copy_bytes = res.copy_bytes;
+    stats_.last_copy_ms = res.copy_ms;
+    return res;
+}
+#endif
+
+void BattleView::accept_published(const BattleCaptureOutput& res) {
+    if (!res.published || !res.snapshot) return;
+    exchange_.publish(*res.snapshot);
     stats_.corpses += res.corpses_added;
     stats_.muzzles += res.muzzles;
     if (captured_any_ && res.tick > last_tick_) pending_ticks_ += static_cast<uint32_t>(res.tick - last_tick_);

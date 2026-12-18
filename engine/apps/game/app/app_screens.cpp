@@ -87,8 +87,8 @@ void App::on_activation_changed() {
 float App::render_alpha() {
     if (bench_fixed()) return bench_alpha();  // BM2a: (counted frame within the tick + 1) / frames per tick
     // BM2a: a real-time benchmark interpolates like live play.
-    if ((!live_input() && !bench_active()) || !session_) return 1.0f;
-    const uint32_t pace = session_->host().pacing().period_ms();
+    if ((!live_input() && !bench_active()) || (!session_ && !bench_dedicated())) return 1.0f;
+    const uint32_t pace = session_ ? session_->host().pacing().period_ms() : 33u;
     if (demo_session() && !bench_active()) return driver_.demo.interpolation(now_s_, pace);
     if (last_tick_ms_ == prev_tick_ms_) return 1.0f;
     const uint32_t period = std::clamp(last_tick_ms_ - prev_tick_ms_, pace, 2u * pace);
