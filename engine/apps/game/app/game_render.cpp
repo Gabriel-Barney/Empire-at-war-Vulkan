@@ -13,19 +13,8 @@
 #include "alamo/game/mod_check.hpp"  // prebuild_mod_effects
 #include "alamo/render/galactic/galactic_view_options.hpp"
 #include "alamo/render/pipelines.hpp"
-#include "alamo/render/snapshot_fill.hpp"  // #812 the one snapshot fill
-#include "alamo/sim/battle_read_view.hpp"  // #812 the fill reads the battle through the view
-#include "alamo/tactical/abilities/ability_system.hpp"  // #1294 spent_flame
+#include "alamo/sim/battle_read_view.hpp"
 #include "alamo/ui/render_bridge.hpp"
-#ifdef ALAMO_SIM_HAVE_ANIM
-#include "alamo/sim/sim_anim.hpp"
-#endif
-// --- OI render: Lua Attach_Particle_Effect requests (story VMs) ---
-#ifdef ALAMO_SIM_HAVE_STORY
-#include "alamo/lua/presentation.hpp"
-#include "alamo/sim/story_session.hpp"
-#endif
-// --- end OI render ---
 
 namespace alamo::game {
 
@@ -552,35 +541,32 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
     composer_.shadows.set_materials(scene_->blob_materials());
     composer_.shadow_blobs.clear();
     models_ = std::make_unique<render::StreamedSimModels>(*table_, *gpu.streamer);
+    // #1906 (04a): all appearance callbacks read strictly from active_appearance_ (pinned from the held
+    // PublishedSnapshot for this frame) — zero callbacks retain GameSession, TacticalBattle or AnimWorld.
+    active_appearance_.reset();
 #ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
     pose_fn_ = [this](objects::ObjectId id, const render::GpuModel& m) {
-        if (!m.asset) return std::span<const render::Mat3x4>{};
-        return poses_.pose(id, m.asset->skeleton.size());
+        if (!m.asset || !active_appearance_ || !active_appearance_->anim_poses) return std::span<const render::Mat3x4>{};
+        return static_cast<const render::AnimPoseCache*>(active_appearance_->anim_poses.get())
+            ->pose(id, m.asset->skeleton.size());
     };
     builder_->set_pose_source(pose_fn_);
     builder_->set_visibility_source([this](objects::ObjectId id, const render::GpuModel& m) {
-        if (!m.asset) return std::span<const uint8_t>{};
-        return poses_.visibility(id, m.asset->skeleton.size());
+        if (!m.asset || !active_appearance_ || !active_appearance_->anim_poses) return std::span<const uint8_t>{};
+        return static_cast<const render::AnimPoseCache*>(active_appearance_->anim_poses.get())
+            ->visibility(id, m.asset->skeleton.size());
     });
 #endif
-    // mcx6 t04 (binding-consumer: Hide_Sub_Object): the sub-meshes Lua hid on an object (the app's session outlives the view).
-    builder_->set_hidden_mesh_source([s = &session](objects::ObjectId id) { return s->hidden_sub_objects(id); });
-    // #1294 (0x7061b0 [H]): a Personal_Flame_Thrower whose flaming stopped hides its Flame_Emitter_Model_Name proxy.
-    builder_->set_hidden_proxy_source([s = &session](objects::ObjectId id) -> std::string_view {
-        const sim::TacticalBattle* b = s->battle();
-        if (!b) return {};
-        const sim::LiveBattleReadView rv(*b);
-        // the world's clip: FLAME_ATTACK (0x2d) still playing after the flaming stopped
-        const tactical::abilities::SpecialAbilityDesc* d = rv.world_clip_type(id) == 0x2d ? rv.spent_flame(id) : nullptr;
-        // ledger: consumes Personal_Flame_Thrower_Ability.Flame_Emitter_Model_Name
-        return d ? std::string_view(d->flame_emitter_model_name) : std::string_view{};
+    builder_->set_hidden_mesh_source([this](objects::ObjectId id) -> std::span<const std::string> {
+        return active_appearance_ ? active_appearance_->hidden_sub_objects(id) : std::span<const std::string>{};
     });
-    // mcx6 t05 (binding-consumer: GameObjectWrapper.Show_Emitter): the particle groups the story script showed / hid.
-    emitter_groups_.clear();
+    builder_->set_hidden_proxy_source([this](objects::ObjectId id) -> std::string_view {
+        return active_appearance_ ? active_appearance_->hidden_proxy(id) : std::string_view{};
+    });
     builder_->set_emitter_source([this](objects::ObjectId id) {
-        const auto it = emitter_groups_.find(id);
-        if (it == emitter_groups_.end()) return render::SimInstanceBuilder::EmitterOverride{};
-        return render::SimInstanceBuilder::EmitterOverride{it->second.show, it->second.hide};
+        if (!active_appearance_) return render::SimInstanceBuilder::EmitterOverride{};
+        const auto ov = active_appearance_->emitter_override(id);
+        return render::SimInstanceBuilder::EmitterOverride{ov.show, ov.hide};
     });
 #ifdef ALAMO_PARTICLES_HAVE_SIM
     pworld_ = std::make_unique<render::particles::ParticleWorld>(1u << 21);
@@ -843,6 +829,7 @@ void BattleView::stop(GpuCore& gpu) {
     scene_.reset();
     models_.reset();
     builder_.reset();
+    active_appearance_.reset();
     active_frame_ = {};
     exchange_.clear();
     composer_ = {};
@@ -855,24 +842,16 @@ void BattleView::capture(const GameSession& session) {
     if (!capture_ || !gpu_ || !gpu_->simulation) return;
     BattleCaptureInput in;
     in.fog_reinforce = space_ && fog_.space_reinforce();
+    in.fog_master = fog_master_;
+    in.fog_distance = fog_distance_;
+    in.fow_render_hidden = fow_render_hidden_;
     const BattleCaptureOutput res = capture_->capture(session, *gpu_->simulation, exchange_, in);
-    env_wanted_ = res.env_wanted;
-    weather_ = res.weather;
-    if (res.has_emitter_groups) emitter_groups_ = res.emitter_groups;
     if (!res.published) return;
     stats_.corpses += res.corpses_added;
     stats_.muzzles += res.muzzles;
     if (captured_any_ && res.tick > last_tick_) pending_ticks_ += static_cast<uint32_t>(res.tick - last_tick_);
     captured_any_ = true;
     last_tick_ = res.tick;
-#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
-    const anim::AnimWorld* world = nullptr;
-#ifdef ALAMO_SIM_HAVE_ANIM
-    if (const sim::SimAnimation* a = session.animation())
-        if (const sim::GameMode* top = session.host().modes().top()) world = a->find_world(*top);
-#endif
-    poses_.update(world, jobs::make_parallel_for(*gpu_->simulation));
-#endif
     stats_.objects = res.objects;
     stats_.effects = res.effects;
     stats_.fog = res.fog;
@@ -886,6 +865,11 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
     sky.clear();
     bg_.clear();
     const render::SnapshotExchange::Pair held = active_frame_.curr ? active_frame_ : exchange_.acquire();
+    active_appearance_ = held.curr ? held.curr->appearance : nullptr;
+    if (active_appearance_) {
+        env_wanted_ = active_appearance_->environment_index;
+        weather_ = active_appearance_->weather;
+    }
     const render::SnapshotBuffer::Pair p = held.snapshots();
     if (p.curr && scene_) {
         const render::SnapshotTypeTable& tbl = held.curr && held.curr->table ? *held.curr->table : *table_;
@@ -1070,10 +1054,16 @@ void BattleView::pre_frame(const BattleOverlayFrame& overlays) {
     set_waypoint_lines(overlays.paths);
     if (!scene_) return;
     active_frame_ = exchange_.acquire();
+    active_appearance_ = active_frame_.curr ? active_frame_.curr->appearance : nullptr;
+    if (active_appearance_) {
+        env_wanted_ = active_appearance_->environment_index;
+        weather_ = active_appearance_->weather;
+    }
     const render::SnapshotBuffer::Pair p = active_frame_.snapshots();
     if (!p.curr || p.curr->tick == fog_tick_) return;  // once per new snapshot
     fog_tick_ = p.curr->tick;
-    if (p.curr->fog && !fow_render_hidden_) fog_.update(scene_->world(), *p.curr->fog, space_);
+    const bool fow_hidden = fow_render_hidden_ || (active_appearance_ && active_appearance_->fow_render_hidden);
+    if (p.curr->fog && !fow_hidden) fog_.update(scene_->world(), *p.curr->fog, space_);
     else if (fog_.active()) fog_.update(scene_->world(), render::FogFrameInput{}, space_);
     if (blocking_models_) scene_->world().finish_fow_upload();  // scripted runs: this snapshot's fog draws this frame
     stats_.fog_drawn = fog_.active();
@@ -1127,7 +1117,13 @@ bool BattleView::bone_world(const render::SnapshotObject& o, std::string_view na
     if (bone < 0) return false;
     std::span<const assets::Mat3x4> pose;
 #ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
-    pose = poses_.pose(o.id, m->asset->skeleton.size());
+    auto app = active_appearance_;
+    if (!app) {
+        const auto latest = exchange_.acquire();
+        app = latest.curr ? latest.curr->appearance : nullptr;
+    }
+    if (app && app->anim_poses)
+        pose = static_cast<const render::AnimPoseCache*>(app->anim_poses.get())->pose(o.id, m->asset->skeleton.size());
 #endif
     out = render::attachment_transform(*m->asset, render::object_transform(o, (*table_)[o.type].scale), pose, bone);
     return true;
@@ -1147,7 +1143,8 @@ void BattleView::use_scene(GpuCore& gpu) {
     render::apply_fog_plane_alpha(lit, weather_.active ? weather_.fog_alpha : 0.0f);  // vis1 t01 (WEATHER_VISUALS §3)
     lit.flash = lightning_.light();                                                  // vis1 t01 (§2)
     lit.bombard = bombard_.lights();                                                 // #314
-    lit.fog_enabled = lit.fog_enabled && fog_master_ && fog_distance_;  // Enable_Fog / Enable_Distance_Fog (false = no fog)
+    const bool pub_fog_ok = !active_appearance_ || (active_appearance_->fog_master && active_appearance_->fog_distance);
+    lit.fog_enabled = lit.fog_enabled && fog_master_ && fog_distance_ && pub_fog_ok;  // Enable_Fog / Enable_Distance_Fog
     gpu.renderer.set_lighting(lit);
     gpu.renderer.set_world(&scene_->world());
 #ifdef ALAMO_PARTICLES_HAVE_SIM

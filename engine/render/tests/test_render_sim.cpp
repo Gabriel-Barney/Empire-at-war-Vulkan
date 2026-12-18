@@ -1737,6 +1737,162 @@ static void test_published_snapshot_exchange(const render::SyntheticSimWorld& w)
 }
 #endif
 
+#ifdef ALAMO_SIM_HAVE_BATTLES
+// #1906 (04a): pose inputs, sub-mesh visibility, flame proxies, emitter overrides, weather and fog data captured
+// into PublishedAppearance leave the next draw bit-identical even after the session, battle view and exchange are destroyed.
+static void test_appearance_after_session_teardown(const render::SyntheticSimWorld& w) {
+    // Build a tiny synthetic model with 2 meshes (one hideable by Lua Hide_Sub_Object) and 2 particle proxies
+    // (one hideable by spent flame proxy, one controlled by Show_Emitter group bit).
+    auto asset = std::make_shared<assets::ModelAsset>();
+    asset->name = "TEST_APPEARANCE.ALO";
+    asset->skeleton.names = {"Root"};
+    asset->skeleton.parents = {-1};
+    asset->skeleton.visible = {1};
+    asset->skeleton.bind_local = {assets::Mat3x4::identity()};
+    asset->skeleton.finalize();
+    asset->meshes.resize(2);
+    asset->meshes[0].name = "Hull";
+    asset->meshes[1].name = "Turret_Hide";
+    asset->proxies.resize(2);
+    asset->proxies[0].name = "P_Flame_Proxy";
+    asset->proxies[0].bone = 0;
+    asset->proxies[1].name = "pgw_smoke";
+    asset->proxies[1].bone = 0;
+    render::GpuModel fake_model;
+    fake_model.asset = asset;
+
+    struct FakeModels final : render::SimModelSource {
+        const render::GpuModel* m = nullptr;
+        const render::GpuModel* type_model(objects::TypeIndex) override { return m; }
+        const render::GpuModel* named_model(const std::string&) override { return m; }
+    };
+    FakeModels models;
+    models.m = &fake_model;
+
+    render::SnapshotExchange::Pair held;
+    std::vector<render::Instance> inst_before, bg_before;
+    render::SimInstanceStats stats_before{};
+    std::vector<uint8_t> mask_before;
+
+    {
+        auto sim_js = std::make_unique<jobs::JobSystem>(jobs::JobSystemConfig{2});
+        auto session = std::make_unique<render::SimSession>(w.types, *sim_js, w.map, *w.index);
+        auto table = std::make_shared<render::SnapshotTypeTable>();
+        table->build(w.types, objects::ModeKind::Space);
+        auto beams = std::make_shared<render::BeamStyleTable>();
+        render::BeamConstants bc;
+        beams->build(w.types, bc);
+
+        session->host().tick_once();
+        auto snap = std::make_shared<render::SimSnapshot>();
+        auto bv = std::make_unique<test::StubBattleView>();
+        bv->space = true;
+        bv->fog_on = true;
+        bv->fog_view.valid = true;
+        bv->fog_view.width = 2;
+        bv->fog_view.height = 2;
+        bv->fog_view.box = {-100.0f, -100.0f, 100.0f, 100.0f};
+        bv->fog_view.cell_w = 100.0f;
+        bv->fog_view.cell_h = 100.0f;
+        const std::vector<uint8_t> fstate{0, 2, 1, 2};
+        const std::vector<uint8_t> ffade{0, 255, 128, 255};
+        bv->fog_view.state = fstate;
+        bv->fog_view.fade = ffade;
+
+        render::SnapshotFill fill;
+        fill.table = table.get();
+        fill.beam_styles = beams.get();
+        fill.local_player = 0;
+        fill.draw_fog = true;
+        CHECK(render::fill_snapshot(session->host(), bv.get(), fill, *snap, jobs::make_parallel_for(*sim_js)));
+        CHECK(snap->objects.size() >= 3 && snap->fog != nullptr);
+        if (snap->objects.size() < 3) return;
+
+        auto app = std::make_shared<render::PublishedAppearance>();
+        app->hidden_meshes[snap->objects[0].id] = {"Turret_Hide"};
+        app->hidden_proxies[snap->objects[1].id] = "P_Flame_Proxy";
+        app->emitter_overrides[snap->objects[2].id] = render::PublishedEmitterOverride{0x0u, 0x08u};
+        app->environment_index = 2;
+        app->weather.active = true;
+        app->weather.emitter = "Rain_Heavy";
+        app->weather.emitter_intensity = 0.75f;
+        app->weather.lightning = 0.4f;
+        app->weather.fog_alpha = 0.3f;
+        app->fog_master = true;
+        app->fog_distance = false;
+        app->fow_render_hidden = false;
+        CHECK(render::appearance_bytes(*app) > sizeof(render::PublishedAppearance));
+
+        render::PublishedSnapshot pub;
+        pub.snapshot = snap;
+        pub.table = table;
+        pub.beam_styles = beams;
+        pub.appearance = app;
+        pub.timing.generation = 1;
+        pub.timing.mode_instance = 1;
+        pub.timing.tick = snap->tick;
+        pub.timing.discontinuity = true;
+        pub.copy_bytes = render::snapshot_bytes(*snap) + render::appearance_bytes(*app);
+
+        auto exchange = std::make_unique<render::SnapshotExchange>();
+        exchange->publish(std::move(pub));
+        held = exchange->acquire();
+
+        // Build draw instances BEFORE destroying the session, battle view and exchange.
+        render::InterpolatedFrame frame;
+        render::interpolate(nullptr, *held.curr->snapshot, 1.0f, render::InterpMode::Original, frame);
+        render::SimInstanceBuilder builder(*held.curr->table);
+        const auto appearance = held.curr->appearance;
+        builder.set_hidden_mesh_source([appearance](objects::ObjectId id) { return appearance->hidden_sub_objects(id); });
+        builder.set_hidden_proxy_source([appearance](objects::ObjectId id) { return appearance->hidden_proxy(id); });
+        builder.set_emitter_source([appearance](objects::ObjectId id) {
+            const auto ov = appearance->emitter_override(id);
+            return render::SimInstanceBuilder::EmitterOverride{ov.show, ov.hide};
+        });
+        builder.build(frame, models, inst_before, bg_before, &stats_before);
+        const auto m = builder.mesh_mask(snap->objects[0].id);
+        mask_before.assign(m.begin(), m.end());
+        CHECK(stats_before.script_hidden_meshes >= 1);
+        CHECK(stats_before.hidden_proxies >= 1);
+        CHECK(stats_before.script_emitters >= 1);
+        // Session, StubBattleView, JobSystem and SnapshotExchange are all destroyed leaving this scope!
+    }
+
+    // Draw again from the held publication AFTER complete session teardown.
+    CHECK(held.curr && held.curr->snapshot && held.curr->table && held.curr->appearance);
+    render::InterpolatedFrame frame_after;
+    render::interpolate(nullptr, *held.curr->snapshot, 1.0f, render::InterpMode::Original, frame_after);
+    render::SimInstanceBuilder builder_after(*held.curr->table);
+    const auto appearance = held.curr->appearance;
+    builder_after.set_hidden_mesh_source([appearance](objects::ObjectId id) { return appearance->hidden_sub_objects(id); });
+    builder_after.set_hidden_proxy_source([appearance](objects::ObjectId id) { return appearance->hidden_proxy(id); });
+    builder_after.set_emitter_source([appearance](objects::ObjectId id) {
+        const auto ov = appearance->emitter_override(id);
+        return render::SimInstanceBuilder::EmitterOverride{ov.show, ov.hide};
+    });
+    std::vector<render::Instance> inst_after, bg_after;
+    render::SimInstanceStats stats_after{};
+    builder_after.build(frame_after, models, inst_after, bg_after, &stats_after);
+    const auto m_after = builder_after.mesh_mask(held.curr->snapshot->objects[0].id);
+    const std::vector<uint8_t> mask_after(m_after.begin(), m_after.end());
+
+    CHECK(inst_after.size() == inst_before.size() && bg_after.size() == bg_before.size());
+    CHECK(stats_after.drawn == stats_before.drawn &&
+          stats_after.script_hidden_meshes == stats_before.script_hidden_meshes &&
+          stats_after.hidden_proxies == stats_before.hidden_proxies &&
+          stats_after.script_emitters == stats_before.script_emitters);
+    CHECK(mask_after == mask_before && !mask_after.empty());
+    for (size_t i = 0; i < inst_before.size() && i < inst_after.size(); ++i) {
+        CHECK(inst_after[i].model == inst_before[i].model);
+        CHECK(inst_after[i].alt == inst_before[i].alt);
+        CHECK(std::memcmp(&inst_after[i].transform, &inst_before[i].transform, sizeof(inst_before[i].transform)) == 0);
+    }
+    CHECK(appearance->environment_index == 2 && appearance->weather.active && appearance->weather.emitter == "Rain_Heavy");
+    CHECK(appearance->fog_master && !appearance->fog_distance && !appearance->fow_render_hidden);
+    CHECK(held.curr->snapshot->fog && held.curr->snapshot->fog->state == std::vector<uint8_t>({0, 2, 1, 2}));
+}
+#endif
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
@@ -1767,7 +1923,8 @@ int main() {
         test_instances(*world);
 #ifdef ALAMO_SIM_HAVE_BATTLES
         test_snapshot_fill(*world);
-        test_published_snapshot_exchange(*world);  // #1905
+        test_published_snapshot_exchange(*world);          // #1905
+        test_appearance_after_session_teardown(*world);    // #1906
 #endif
         test_projectiles(*world);
         test_gpu(*world, src_dir);

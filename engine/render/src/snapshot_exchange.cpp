@@ -17,6 +17,36 @@ size_t fog_bytes(const FogFrameInput* fog) {
 }
 }  // namespace
 
+std::span<const std::string> PublishedAppearance::hidden_sub_objects(objects::ObjectId id) const {
+    const auto it = hidden_meshes.find(id);
+    return it != hidden_meshes.end() ? std::span<const std::string>(it->second) : std::span<const std::string>();
+}
+
+std::string_view PublishedAppearance::hidden_proxy(objects::ObjectId id) const {
+    const auto it = hidden_proxies.find(id);
+    return it != hidden_proxies.end() ? std::string_view(it->second) : std::string_view{};
+}
+
+PublishedEmitterOverride PublishedAppearance::emitter_override(objects::ObjectId id) const {
+    const auto it = emitter_overrides.find(id);
+    return it != emitter_overrides.end() ? it->second : PublishedEmitterOverride{};
+}
+
+size_t appearance_bytes(const PublishedAppearance& a) {
+    size_t n = sizeof(PublishedAppearance) + a.weather.emitter.size() + a.anim_pose_bytes;
+    for (const auto& [id, names] : a.hidden_meshes) {
+        (void)id;
+        n += sizeof(objects::ObjectId) + sizeof(std::vector<std::string>);
+        for (const std::string& s : names) n += sizeof(std::string) + s.size();
+    }
+    for (const auto& [id, proxy] : a.hidden_proxies) {
+        (void)id;
+        n += sizeof(objects::ObjectId) + sizeof(std::string) + proxy.size();
+    }
+    n += a.emitter_overrides.size() * (sizeof(objects::ObjectId) + sizeof(PublishedEmitterOverride));
+    return n;
+}
+
 size_t snapshot_bytes(const SimSnapshot& s) {
     size_t n = sizeof(SimSnapshot);
     n += vec_bytes(s.objects);

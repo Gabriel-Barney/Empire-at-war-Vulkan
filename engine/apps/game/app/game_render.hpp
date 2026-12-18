@@ -355,9 +355,8 @@ private:
     // the battle's active environment at the last capture (TacticalBattle::environment_index); prepare()
     // re-applies it on the scene (MapScene::set_environment) and the particle wind when it changed.
     uint32_t env_wanted_ = 0;
-    // the story's Show_Emitter state at the last capture (lua::PresentationState::emitters as particle group bits,
-    // game::emitter_overrides); the builder's emitter source reads it.
-    std::map<objects::ObjectId, game::EmitterGroups> emitter_groups_;
+    // #1906: immutable appearance inputs pinned from active_frame_.curr for the whole frame (never borrows GameSession).
+    std::shared_ptr<const render::PublishedAppearance> active_appearance_;
     std::vector<render::BeamInstance> script_beams_;  // ui2 t08
     std::vector<render::WaypointLine> waypoint_lines_;  // #319
     render::BattleFrameComposer composer_;
@@ -398,9 +397,6 @@ private:
     std::unique_ptr<render::SimDecorations> decorations_;
     std::unique_ptr<render::SceneModelAnimator> scene_anim_;  // R3/R5 render: Model_To_Attach idle clips (T6)
     render::SimInstanceBuilder::PoseSource pose_fn_;
-#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
-    render::AnimPoseCache poses_;
-#endif
 #ifdef ALAMO_PARTICLES_HAVE_SIM
     std::unique_ptr<render::particles::ParticleWorld> pworld_;
     std::unique_ptr<render::particles::ParticleLibrary> plib_;

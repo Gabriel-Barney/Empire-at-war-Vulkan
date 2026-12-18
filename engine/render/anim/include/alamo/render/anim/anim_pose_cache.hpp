@@ -36,6 +36,11 @@ public:
     // empty when every bone is visible (nothing to hide). For SimInstanceBuilder::set_visibility_source.
     std::span<const uint8_t> visibility(objects::ObjectId id, size_t bones) const;
     const AnimPoseStats& stats() const { return stats_; }
+    size_t byte_size() const {
+        return sizeof(*this) + data_.size() * sizeof(assets::Mat3x4) + visible_.size() + any_hidden_.size() +
+               offset_.size() * sizeof(uint32_t) + count_.size() * sizeof(uint32_t) +
+               ids_.size() * sizeof(objects::ObjectId);
+    }
 
 private:
     std::vector<assets::Mat3x4> data_;

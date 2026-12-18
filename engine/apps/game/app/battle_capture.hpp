@@ -37,6 +37,9 @@ struct BattleCaptureConfig {
 
 struct BattleCaptureInput {
     bool fog_reinforce = false;
+    bool fog_master = true;
+    bool fog_distance = true;
+    bool fow_render_hidden = false;
     bool discontinuity = false;
     uint64_t completed_ns = 0;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
@@ -57,10 +60,6 @@ struct BattleCaptureOutput {
     bool fog = false;
     size_t copy_bytes = 0;
     double copy_ms = 0.0;
-    uint32_t env_wanted = 0;
-    render::WeatherView weather;
-    bool has_emitter_groups = false;
-    std::map<objects::ObjectId, game::EmitterGroups> emitter_groups;
 };
 
 class BattleCapture {

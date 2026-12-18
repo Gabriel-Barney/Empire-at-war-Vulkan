@@ -8,7 +8,11 @@
 #include "alamo/lua/presentation.hpp"
 #include "alamo/render/map_scene.hpp"
 #include "alamo/render/snapshot_fill.hpp"
+#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
+#include "alamo/render/anim/anim_pose_cache.hpp"
+#endif
 #include "alamo/sim/battle_read_view.hpp"
+#include "alamo/tactical/abilities/ability_types.hpp"
 #include "alamo/sim/battle_records.hpp"
 #include "alamo/sim/story_session.hpp"
 #include "alamo/sim/sim_host.hpp"
@@ -107,6 +111,10 @@ BattleCaptureOutput BattleCapture::capture(const GameSession& session, jobs::Job
 
     const sim::SimHost& host = session.host();
     auto snap = std::make_shared<render::SimSnapshot>();
+    auto appearance = std::make_shared<render::PublishedAppearance>();
+    appearance->fog_master = input.fog_master;
+    appearance->fog_distance = input.fog_distance;
+    appearance->fow_render_hidden = input.fow_render_hidden;
     const ParallelFor pf = jobs::make_parallel_for(sim_js);
     const auto view = sim::live_battle_view(session.battle());
     if (view) {  // every tick's cues, also when no snapshot is made
@@ -115,10 +123,10 @@ BattleCaptureOutput BattleCapture::capture(const GameSession& session, jobs::Job
             track_lob_chargeups(lob_chargeups_, tsw_cues(rv.tick_records()->special_weapon_events(), tm->primary()));
         // binding-consumer: Set_New_Environment
         // binding-consumer: Set_Cinematic_Environment
-        out.env_wanted = rv.environment_index();
+        appearance->environment_index = rv.environment_index();
         render::WeatherView w;
         if (!space_) {
-            const terrain::Environment* env = render::active_environment(rv.map(), out.env_wanted);
+            const terrain::Environment* env = render::active_environment(rv.map(), appearance->environment_index);
             if (env) w.lightning = env->lightning_intensity;
             if (rv.weather_active()) {  // #811
                 w.active = true;
@@ -130,7 +138,7 @@ BattleCaptureOutput BattleCapture::capture(const GameSession& session, jobs::Job
                         w.emitter = sc->emitter;
             }
         }
-        out.weather = std::move(w);
+        appearance->weather = std::move(w);
     }
 
     const bool tactical = host.modes().top_tactical() != nullptr;
@@ -151,8 +159,8 @@ BattleCaptureOutput BattleCapture::capture(const GameSession& session, jobs::Job
         if (const sim::StorySession* story = host.story())
             if (const sim::TacticalMode* tm = host.modes().top_tactical())
                 if (const lua::PresentationLog* log = const_cast<sim::StorySession*>(story)->presentation()) {
-                    out.has_emitter_groups = true;
-                    out.emitter_groups = game::emitter_overrides(log->state().emitters);  // Show_Emitter
+                    for (const auto& [id, groups] : game::emitter_overrides(log->state().emitters))
+                        appearance->emitter_overrides.emplace(id, render::PublishedEmitterOverride{groups.show, groups.hide});
                     const uint64_t since = host.frame() >= tm->frame() ? host.frame() - tm->frame() : 0;
                     lua_fx = render::snapshot_lua_effects(log->particle_effects(), *table, since);
                 }
@@ -187,6 +195,35 @@ BattleCaptureOutput BattleCapture::capture(const GameSession& session, jobs::Job
         out.muzzles = snap->muzzles.size();
     }
 
+    // #1906 (04a): capture sub-mesh visibility, spent flame proxies and evaluated animation poses into the immutable
+    // PublishedAppearance so presentation never retains callbacks into GameSession or AnimWorld.
+    for (const render::SnapshotObject& o : snap->objects) {
+        // binding-consumer: Hide_Sub_Object
+        if (const auto hidden = session.hidden_sub_objects(o.id); !hidden.empty())
+            appearance->hidden_meshes.emplace(o.id, std::vector<std::string>(hidden.begin(), hidden.end()));
+        if (view) {
+            // #1294 (0x7061b0 [H]): FLAME_ATTACK (0x2d) still playing after the flaming stopped hides its emitter proxy.
+            // ledger: consumes Personal_Flame_Thrower_Ability.Flame_Emitter_Model_Name
+            const tactical::abilities::SpecialAbilityDesc* d =
+                view->world_clip_type(o.id) == 0x2d ? view->spent_flame(o.id) : nullptr;
+            if (d && !d->flame_emitter_model_name.empty())
+                appearance->hidden_proxies.emplace(o.id, d->flame_emitter_model_name);
+        }
+    }
+#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
+    const anim::AnimWorld* world = nullptr;
+#ifdef ALAMO_SIM_HAVE_ANIM
+    if (const sim::SimAnimation* a = session.animation())
+        if (const sim::GameMode* top = host.modes().top()) world = a->find_world(*top);
+#endif
+    if (world) {
+        auto poses = std::make_shared<render::AnimPoseCache>();
+        poses->update(world, pf);
+        appearance->anim_pose_bytes = poses->byte_size();
+        appearance->anim_poses = std::move(poses);
+    }
+#endif
+
     size_t hud_bytes = 0;
     std::shared_ptr<const void> hud_payload;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
@@ -204,13 +241,14 @@ BattleCaptureOutput BattleCapture::capture(const GameSession& session, jobs::Job
 
     const uint64_t completed_ns = input.completed_ns ? input.completed_ns : steady_now_ns();
     const double copy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    const size_t copy_bytes = render::snapshot_bytes(*snap) + hud_bytes;
+    const size_t copy_bytes = render::snapshot_bytes(*snap) + render::appearance_bytes(*appearance) + hud_bytes;
 
     render::PublishedSnapshot pub;
     pub.snapshot = snap;
     pub.table = std::move(table);
     pub.beam_styles = std::move(beam_styles);
     pub.hud_payload = std::move(hud_payload);
+    pub.appearance = std::move(appearance);
     pub.timing.generation = generation_;
     pub.timing.mode_instance = mode_instance_;
     pub.timing.tick = snap->tick;
