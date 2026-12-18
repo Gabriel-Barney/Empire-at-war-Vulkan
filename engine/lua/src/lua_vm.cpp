@@ -435,7 +435,6 @@ LuaVm::LuaVm(const LuaHost& host_in, LuaVmOptions options_in)
     : impl_(std::make_unique<Impl>()),
       owner_(std::this_thread::get_id()),
       id_(g_next_vm_id.fetch_add(1, std::memory_order_relaxed)) {
-    g_live_vms.fetch_add(1, std::memory_order_relaxed);
     static const bool gc_hooked = (alamo_lua_gc_hook = gc_hook, true);  // once, before any VM exists
     (void)gc_hooked;
     Impl& vm = *impl_;
@@ -474,29 +473,47 @@ LuaVm::LuaVm(const LuaHost& host_in, LuaVmOptions options_in)
     detail::install_metatable(L, vm);
     detail::install_globals(L, vm);
     lua_settop(L, 0);
+    g_live_vms.fetch_add(1, std::memory_order_relaxed);
     emit_vm_trace(id_, owner_, LuaVmTraceEvent::Created, false);
 }
 
 LuaVm::~LuaVm() {
     const bool finalized = impl_ && impl_->finalized_for_close;
 #ifndef NDEBUG
-    if (impl_ && impl_->L && !finalized) check_owner();
+    if (impl_ && impl_->L && !finalized && !on_owner_thread()) {
+        emit_vm_trace(id_, owner_, LuaVmTraceEvent::Closed, finalized);
+        std::fprintf(stderr, "alamo lua: LuaVm destroyed from a thread that does not own it\n");
+        std::abort();
+    }
 #endif
     emit_vm_trace(id_, owner_, LuaVmTraceEvent::Closed, finalized);
     if (impl_ && impl_->coverage_recorder) impl_->coverage_recorder->detach(impl_.get());
-    if (impl_ && impl_->L) lua_close(impl_->L);
+    if (impl_ && impl_->L) {
+        lua_close(impl_->L);
+        impl_->L = nullptr;
+    }
     g_live_vms.fetch_sub(1, std::memory_order_release);
 }
 
 void LuaVm::claim_ownership() {
+    const bool finalized = impl_ && impl_->finalized_for_close;
     owner_ = std::this_thread::get_id();
-    emit_vm_trace(id_, owner_, LuaVmTraceEvent::Claimed, impl_ && impl_->finalized_for_close);
+    emit_vm_trace(id_, owner_, LuaVmTraceEvent::Claimed, finalized);
+    if (finalized) {
+        std::fprintf(stderr, "alamo lua: LuaVm claimed after finalize_for_close()\n");
+        std::abort();
+    }
 }
 
 void LuaVm::check_owner() const {
-    emit_vm_trace(id_, owner_, LuaVmTraceEvent::Call, impl_ && impl_->finalized_for_close);
+    const bool finalized = impl_ && impl_->finalized_for_close;
+    emit_vm_trace(id_, owner_, LuaVmTraceEvent::Call, finalized);
     if (!on_owner_thread()) {
         std::fprintf(stderr, "alamo lua: LuaVm used from a thread that does not own it\n");
+        std::abort();
+    }
+    if (finalized) {
+        std::fprintf(stderr, "alamo lua: LuaVm used after finalize_for_close()\n");
         std::abort();
     }
 }
@@ -1021,6 +1038,10 @@ bool LuaVm::gc_busy() const {
 }
 
 void LuaVm::collect_detached(uint32_t threshold_percent) {  // no check_owner(): see the header
+    if (impl_ && impl_->finalized_for_close) {
+        std::fprintf(stderr, "alamo lua: LuaVm collected after finalize_for_close()\n");
+        std::abort();
+    }
     lua_State* L = impl_->L;
     t_gc_scheduled = true;
     alamo_luaC_collect(L, 0);
