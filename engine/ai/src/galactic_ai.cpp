@@ -69,6 +69,7 @@ bool GalacticAiWorld::Impl::galactic_object_script_live(objects::ObjectHandle u)
             h.store = &store;
             h.types = types;
             h.rng = &scratch;
+            h.fallback_values = cfg.fallback_values;
             h.campaign = true;
             h.files = files;
             lua::LuaVmOptions opt;

@@ -258,7 +258,8 @@ size_t PlanScriptRuntime::load(const FileProvider& files, const std::vector<std:
 namespace {
 bool same_host(const lua::LuaHost& a, const lua::LuaHost& b) {
     return a.store == b.store && a.types == b.types && a.rng == b.rng && a.multiplayer == b.multiplayer &&
-           a.campaign == b.campaign && a.files == b.files && a.presentation == b.presentation;
+           a.campaign == b.campaign && a.files == b.files && a.presentation == b.presentation &&
+           a.fallback_values == b.fallback_values;
 }
 }  // namespace
 

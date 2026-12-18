@@ -86,6 +86,10 @@ int main(int argc, char** argv) {
     }
     auto d = make_data();
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+    if (argc == 2 && std::string_view(argv[1]) == "--owner-change") {
+        test_battle_ai_orders(*d);
+        return g_fail ? 1 : 0;
+    }
     test_lane_host_writes(*d);
     std::printf("OI host: BattleAi MoveToObject, hijack_unit, AI Change_Owner\n");
     test_battle_ai_orders(*d);

@@ -4036,6 +4036,88 @@ void save_files_test() {
     remove_all_long(udir, ec);
 }
 
+// A rejected replacement must leave both sections of the current game's globals intact.
+#ifdef ALAMO_SIM_HAVE_STORY
+void replacement_globals_test(const game::GameData& data, const game::SessionSpec& initial) {
+    auto spec = std::make_unique<game::SessionSpec>(initial);
+    spec->animation = false;
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    auto current = std::make_unique<game::GameSession>(data, js, *spec);
+    CHECK(current->start(nullptr, nullptr, nullptr));
+    if (!current->started()) return;
+    for (int i = 0; i < 20; ++i) current->tick();
+    lua::AiGlobalValue value;
+    value.kind = lua::AiGlobalValue::Number;
+    value.number = 17;
+    current->host().global_values()->set("same", value);
+    value.number = 41;
+    current->host().fallback_values()->set("same", value);
+    value.number = 99;
+    lua::process_global_values().set("same", value);
+    const auto save = [](game::GameSession& session) {
+        SaveFile f;
+        std::string why;
+        CHECK(session.save(f, session.save_meta("globals", 1), &why));
+        return f;
+    };
+    const SaveFile image = save(*current);
+    // The survivor has changed since the save, so a replacement writing the old values would be visible.
+    std::string why;
+    lua::LuaHost live_host;
+    live_host.fallback_values = current->host().fallback_values();
+    lua::LuaVm live(live_host);
+    CHECK(live.run("assert(GlobalValue.Get('same') == 41); GlobalValue.Set('same', 42)", "live", &why));
+    lua::attach_global_values(live, current->host().global_values());
+    CHECK(live.run("assert(GlobalValue.Get('same') == 17); GlobalValue.Set('same', 18)", "live", &why));
+    const SaveFile survivor = save(*current);
+    const auto same_globals = [&](game::GameSession& session, const SaveFile& expected) {
+        const SaveFile actual = save(session);
+        CHECK(actual.find("globals") && expected.find("globals") &&
+              actual.find("globals")->version == expected.find("globals")->version &&
+              actual.find("globals")->data == expected.find("globals")->data);
+    };
+    const auto check_survivor = [&] {
+        CHECK(live.run("assert(GlobalValue.Get('same') == 18)", "live", &why));
+        lua::attach_global_values(live, nullptr);
+        CHECK(live.run("assert(GlobalValue.Get('same') == 42)", "live", &why));
+        lua::attach_global_values(live, current->host().global_values());
+        CHECK(lua::process_global_values().get("same").number == 99);
+        same_globals(*current, survivor);
+    };
+    // The game participant reads after the host has restored both globals sections.
+    for (const char* chunk : {"globals", "game"}) {
+        SaveFile bad = image;
+        ByteWriter truncated;
+        truncated.u32(1);
+        CHECK(image.find(chunk) && bad.replace(chunk, image.find(chunk)->version, truncated));
+        auto replacement = std::make_unique<game::GameSession>(data, js, *spec);
+        CHECK(!replacement->start_from_save(bad, &why));
+        const auto& report = replacement->load_report();
+        CHECK(std::find(report.failed.begin(), report.failed.end(), chunk) != report.failed.end());
+        if (std::string_view(chunk) == "game")
+            CHECK(std::find(report.loaded.begin(), report.loaded.end(), "globals") != report.loaded.end());
+        replacement.reset();
+        check_survivor();
+    }
+    auto loaded = std::make_unique<game::GameSession>(data, js, *spec);
+    CHECK(loaded->start_from_save(image, &why));
+    if (!loaded->loaded()) return;
+    same_globals(*loaded, image);
+    lua::LuaHost host;
+    host.fallback_values = loaded->host().fallback_values();
+    lua::LuaVm vm(host);
+    CHECK(vm.run("assert(GlobalValue.Get('same') == 41); GlobalValue.Set('same', 0)", "replacement", &why));
+    lua::attach_global_values(vm, loaded->host().global_values());
+    CHECK(vm.run("assert(GlobalValue.Get('same') == 17); GlobalValue.Set('same', nil)", "replacement", &why));
+    CHECK(vm.run("assert(GlobalValue.Get('same') == nil)", "replacement", &why));
+    lua::attach_global_values(vm, nullptr);
+    CHECK(vm.run("assert(GlobalValue.Get('same') == 0); GlobalValue.Set('same', nil); assert(GlobalValue.Get('same') == nil)",
+                 "replacement", &why));
+    check_survivor();
+    lua::process_global_values().clear();
+}
+#endif
+
 // A skirmish saved through the menus' path (save_game) on the galactic map, loaded into a new session: the load continues
 // the saving run bit for bit; another seed / fleet / a non-game save / a corrupt file / a system without a save are
 // refused with a reason.
@@ -5074,7 +5156,7 @@ static void different_data_save_test(const std::string& data_dir, game::SessionS
     remove_all_long(saves, ec);
 }
 
-int main() {
+static void presentation_tests() {
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     test_presentation_lifetime();
 #endif
@@ -5108,14 +5190,28 @@ int main() {
     holocron_summary_test();  // q6 t14
     completed_tab_shown_test();  // mcx4 t14
     story_scripts_real_test();
+}
+
+int main(int argc, char** argv) {
+    bool globals_only = false;
+#ifdef ALAMO_SIM_HAVE_STORY
+    globals_only = argc == 2 && std::string_view(argv[1]) == "--replacement-globals";
+#else
+    (void)argv;
+#endif
+    if (argc > 1 && !globals_only) return 2;
+    if (!globals_only) presentation_tests();
     game::GameData data;
     std::string err;
     const std::string dir = make_data();
     CHECK(game::load_game_data_dir(dir, data, &err));
     if (!err.empty()) std::printf("data: %s\n", err.c_str());
-    if (g_fail == 0) {
-        const auto map = space_map();
-        const game::SessionSpec spec = spec_for(map);
+    const auto map = space_map();
+    const game::SessionSpec spec = spec_for(map);
+#ifdef ALAMO_SIM_HAVE_STORY
+    if (!g_fail) replacement_globals_test(data, spec);
+#endif
+    if (!g_fail && !globals_only) {
         presentation_merge_test(data, spec);  // #327 t04
         commands::CommandRecording rec;
         RunResult live;

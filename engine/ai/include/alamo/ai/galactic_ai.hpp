@@ -116,6 +116,7 @@ struct GalacticAiConfig {
     // GameConstants AIUsesFogOfWarGalactic (GC +0x2EC, shipped False). On: the S2 perception's remembered values follow
     // each AI's GRC 2 presence visibility (snapshot_from_sim). The A2 token resolver stays live either way [port].
     bool ai_uses_fog_galactic = false;
+    lua::GlobalValueStore* fallback_values = nullptr;  // object probes have no AI attachment
     // Deterministic free-store pacing (0 = vanilla timing: every AI fires together, all free units in one tick).
     // Non-zero values spread initial LastService / LastUnitService phases across AI players by N frames per ordinal
     // (modulo the script's rate) and drain each On_Unit_Service sweep across consecutive execution ticks in chunks

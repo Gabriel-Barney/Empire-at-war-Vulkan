@@ -309,7 +309,7 @@ static void test_singletons_and_global_value(const Db& db) {
     CHECK(run(vm, "GlobalValue.Get()") == "" && last_message_has(vm, "Expected 1, got 0"));
     CHECK(run(vm, "GlobalValue.Set('x')") == "" && last_message_has(vm, "Expected 2, got 1"));
     CHECK(run(vm, "GlobalValue.Set('n', nil); n = GlobalValue.Get('n')") == "" && gnil(vm, "n") && process_global_values().size() == 3);
-    // Shared by every VM of the process.
+    // Standalone VMs share the process fallback.
     Env other(db, objects::ModeKind::Land);
     CHECK(run(*other.vm, "s2 = GlobalValue.Get('s')") == "" && gstr(*other.vm, "s2") == "txt");
     // Save / load (name order) and the hash.
@@ -339,6 +339,30 @@ static void test_singletons_and_global_value(const Db& db) {
     install_global_value_table(vm);
     CHECK(run(vm, "q2 = GlobalValue.Get('q')") == "" && gnum(vm, "q2") == 2.0);
     attach_ai_host(vm, nullptr, -1);
+    GlobalValueStore fallback, second;
+    CHECK(run(vm, "GlobalValue.Set('same', 1)") == "");
+    vm.host().fallback_values = &second;
+    CHECK(run(vm, "GlobalValue.Set('same', 2)") == "");
+    vm.host().fallback_values = &fallback;
+    CHECK(run(vm, "GlobalValue.Set('same', 3)") == "");
+    attach_ai_host(vm, &ai, 1);
+    CHECK(run(vm, "absent = GlobalValue.Get('same'); GlobalValue.Set('same', 4)") == "" && gnil(vm, "absent"));
+    attach_global_values(vm, &gv);
+    CHECK(run(vm, "absent = GlobalValue.Get('same'); GlobalValue.Set('same', 5)") == "" && gnil(vm, "absent"));
+    const auto check_delete = [&](double expected) {
+        CHECK(run(vm, "before = GlobalValue.Get('same'); GlobalValue.Set('same', 10); overwritten = GlobalValue.Get('same'); "
+                      "GlobalValue.Set('same', nil); after = GlobalValue.Get('same')") == "");
+        CHECK(gnum(vm, "before") == expected && gnum(vm, "overwritten") == 10 && gnil(vm, "after"));
+    };
+    check_delete(5);
+    attach_global_values(vm, nullptr);
+    check_delete(4);
+    attach_ai_host(vm, nullptr, -1);
+    check_delete(3);
+    vm.host().fallback_values = &second;
+    check_delete(2);
+    vm.host().fallback_values = nullptr;
+    check_delete(1);
     process_global_values().clear();
 }
 

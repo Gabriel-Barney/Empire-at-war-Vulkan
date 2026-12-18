@@ -276,6 +276,7 @@ std::unique_ptr<ObjectScriptHost::Instance> ObjectScriptHost::load(StoreScripts&
     host.files = files_;
     host.campaign = campaign_;
     host.presentation = presentation_log();  // #918
+    host.fallback_values = fallback_;
     lua::LuaVmOptions opt;
     opt.script_name = name;
     opt.upper_type_names = true;  // OBJECT_SCRIPTS §6.1 step 4
@@ -772,6 +773,7 @@ bool ObjectScriptHost::read(ByteReader& r, std::string* err) {
         host.files = files_;
         host.campaign = campaign_;
         host.presentation = presentation_log();  // #918
+        host.fallback_values = fallback_;
         lua::LuaVmOptions opt;
         opt.script_name = name;
         opt.upper_type_names = true;

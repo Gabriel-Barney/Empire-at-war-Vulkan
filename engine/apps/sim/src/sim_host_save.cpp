@@ -8,7 +8,7 @@
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/core/log.hpp"
 #ifdef ALAMO_SIM_HAVE_STORY
-#include "alamo/lua/script_remaining.hpp"  // GlobalValueStore, process_global_values
+#include "alamo/lua/script_remaining.hpp"  // GlobalValueStore
 #include "alamo/lua/script_save.hpp"       // the GameScoring script block
 #include "alamo/objects/type_remap.hpp"
 #if defined(ALAMO_LUA_PLAYERS)
@@ -311,8 +311,8 @@ void SimHost::write_globals(ByteWriter& w) const {
     w.u32(kChunkVersion);
 #ifdef ALAMO_SIM_HAVE_STORY
     w.boolean(true);
-    put_section(w, [this](ByteWriter& sub) { global_values_.write(sub); });
-    put_section(w, [](ByteWriter& sub) { lua::process_global_values().write(sub); });  // VMs without a session table
+    put_section(w, [this](ByteWriter& sub) { globals_.attached.write(sub); });
+    put_section(w, [this](ByteWriter& sub) { globals_.fallback.write(sub); });  // VMs without a session table
 #else
     w.boolean(false);
 #endif
@@ -324,12 +324,12 @@ bool SimHost::read_globals(ByteReader& r) {
 #ifdef ALAMO_SIM_HAVE_STORY
     if (!r.ok() || !has) return false;
     // Parsed into scratch tables first: the chunk loads both or neither.
-    lua::GlobalValueStore session, process;
+    lua::GlobalValueStore session, fallback;
     if (!get_section(r, [&session](ByteReader& sub) { return session.read(sub); })) return false;
-    if (!get_section(r, [&process](ByteReader& sub) { return process.read(sub); })) return false;
+    if (!get_section(r, [&fallback](ByteReader& sub) { return fallback.read(sub); })) return false;
     if (!r.done()) return false;
-    global_values_ = std::move(session);
-    lua::process_global_values() = std::move(process);
+    globals_.attached = std::move(session);
+    globals_.fallback = std::move(fallback);
     return true;
 #else
     return r.ok() && !has && r.done();

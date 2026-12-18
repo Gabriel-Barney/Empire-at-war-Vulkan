@@ -52,7 +52,7 @@ SimHost::SimHost(const objects::GameObjectTypes& types, jobs::JobSystem& js, Sim
     if (cfg_.object_scripts) {  // q6: game-object Lua scripts (object_scripts.hpp)
         object_scripts_ = std::make_unique<ObjectScriptHost>(random_);
 #ifdef ALAMO_SIM_HAVE_STORY
-        object_scripts_->set_global_values(&global_values_);
+        object_scripts_->set_global_values(&globals_.attached, &globals_.fallback);
 #endif
     }
     make_pipeline(cfg_.scheduler);
@@ -109,7 +109,7 @@ void SimHost::register_crc() {
         h.u32(depth);
         for (uint32_t i = depth; i-- > 0;) modes_.at(i).hash(h);  // bottom -> top
 #ifdef ALAMO_SIM_HAVE_STORY
-        if (global_values_.size() != 0) global_values_.hash(h);  // Int-final: the session GlobalValue table, once used
+        if (globals_.attached.size() != 0) globals_.attached.hash(h);  // Int-final: the session GlobalValue table, once used
 #endif
     });
     registry_.add("objects", [this](StateHasher& h) {
@@ -176,8 +176,8 @@ GameMode& SimHost::start_game(ModeKind kind) {
         }
         session_used_ = true;
 #ifdef ALAMO_SIM_HAVE_STORY
-        lua::process_global_values().clear();  // L1 bindings: GlobalValue is cleared for a new game (L1_S4_REMAINING §1.5)
-        global_values_.clear();                // Int-final: the session-wide table too
+        globals_.fallback.clear();  // L1 bindings: GlobalValue is cleared for a new game (L1_S4_REMAINING §1.5)
+        globals_.attached.clear();                // Int-final: the session-wide table too
 #endif
         pacing_.reset();
         last_present_ms_ = 0;
@@ -260,7 +260,7 @@ void SimHost::create_scoring(GameMode& m) {
     lua::LuaVmOptions opt;
     opt.script_name = scoring_name_;
     auto vm = std::make_unique<lua::LuaVm>(host, opt);
-    lua::attach_global_values(*vm, &global_values_);
+    lua::attach_global_values(*vm, &globals_.attached);
     std::string err;
     if (!vm->require(scoring_name_, &err)) note("require: " + err);
     else if (vm->has_function("Base_Definitions") && !vm->call("Base_Definitions", &err)) note("Base_Definitions: " + err);
@@ -550,7 +550,15 @@ void SimHost::scoring_deliver_events() {
 
 lua::GlobalValueStore* SimHost::global_values() {  // Int-final
 #ifdef ALAMO_SIM_HAVE_STORY
-    return &global_values_;
+    return &globals_.attached;
+#else
+    return nullptr;
+#endif
+}
+
+lua::GlobalValueStore* SimHost::fallback_values() {
+#ifdef ALAMO_SIM_HAVE_STORY
+    return &globals_.fallback;
 #else
     return nullptr;
 #endif
