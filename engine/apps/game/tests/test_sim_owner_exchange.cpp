@@ -18,6 +18,7 @@
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/profile.hpp"
 #include "alamo/game/command_admission.hpp"
+#include "alamo/game/media_gate.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/sim_owner.hpp"
 #include "alamo/jobs/job_system.hpp"
@@ -733,6 +734,94 @@ void test_sim_owner_minimized_and_saturated_admission_cancel(const Fixture& f) {
     CHECK(ps_latest && ps_latest->snapshot && ps_latest->appearance);
 }
 
+// #1927 (13b): Live SimOwner thread honours MediaGateFence, drains reserved feedback before the next tick even when
+// the normal CommandAdmissionQueue is saturated, and wakes immediately on request_stop() while main is stalled.
+void test_sim_owner_media_gate_fence_and_cancel_1927(const Fixture& f) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::MediaGateFence fence;
+    constexpr uint64_t kGen = 7;
+    constexpr uint64_t kMode = 1;
+
+    const auto wait_for_cond = [](const auto& pred, int timeout_ms) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+        while (!pred()) {
+            if (std::chrono::steady_clock::now() >= deadline) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return true;
+    };
+
+    // Open a pausing movie gate before tick 1.
+    const game::MediaGateOpId op1 = fence.open_gate(game::MediaGateRequest::pausing_movie(kGen, kMode, 0, "Intro_Gate_Movie"));
+    CHECK(op1 != game::kNoMediaGateOpId);
+
+    // Saturate a normal player-order inbox to prove MediaGateFence does not depend on normal inbox capacity.
+    game::CommandAdmissionQueue normal_inbox(2, 4);
+    for (int i = 0; i < 2; ++i) {
+        const game::AdmissionAck a = normal_inbox.enqueue_command(kGen, kMode, commands::ev::stop());
+        CHECK(a.accepted());
+    }
+    CHECK(normal_inbox.enqueue_command(kGen, kMode, commands::ev::stop()).refusal == game::AdmissionRefusal::InboxFull);
+
+    game::SimOwnerConfig cfg;
+    cfg.data = &f.data;
+    cfg.sim_js = &js;
+    cfg.spec = f.spec;
+    cfg.max_ticks = 4;
+    cfg.queue_capacity = 4;
+    cfg.media_gate = &fence;
+    cfg.session_generation = kGen;
+    cfg.mode_instance = kMode;
+
+    game::SimOwnerHooks hooks;
+    hooks.capture_fn = [&](const game::GameSession& s, jobs::JobSystem&, uint64_t seq,
+                           std::shared_ptr<const void>& out_payload, size_t& out_bytes, std::string&) {
+        auto pub = make_pub(f, s, seq);
+        out_bytes = pub->copy_bytes;
+        out_payload = pub;
+        return true;
+    };
+
+    game::SimOwner owner;
+    std::string err;
+    CHECK(owner.start(cfg, hooks, &err));
+    if (!err.empty()) std::printf("  media_gate start err: %s\n", err.c_str());
+
+    // Owner should block on op1 before tick 1 while holding_tick() is true.
+    CHECK(wait_for_cond([&] { return owner.is_holding_tick(); }, 2000));
+    CHECK(owner.ticks_completed() == 0);
+
+    // Ack without required feedback must be rejected and keep owner held.
+    CHECK(fence.acknowledge(op1, kGen, kMode) == game::MediaGateAckStatus::MissingRequiredFeedback);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK(owner.ticks_completed() == 0);
+
+    // Supply reserved STORY_MOVIE_DONE and ack while normal_inbox is still 100% saturated!
+    CHECK(fence.supply_feedback_and_ack(op1, kGen, kMode, game::make_movie_done_feedback("Intro_Gate_Movie")) ==
+          game::MediaGateAckStatus::Acknowledged);
+
+    // Owner now unblocks, drains reserved feedback, and completes all 4 ticks cleanly.
+    CHECK(wait_for_cond([&] { return owner.completed(); }, 3000));
+    owner.join();
+    CHECK(!owner.failed());
+    CHECK(owner.ticks_completed() == 4);
+    CHECK(fence.stats().feedback_reserved_delivered == 1);
+
+    // Second run: open a blocking speech gate, stall main, and verify request_stop() wakes owner immediately.
+    fence.reset();
+    const game::MediaGateOpId op2 = fence.open_gate(game::MediaGateRequest::blocking_speech(kGen, kMode, 0, "Stalled_Speech"));
+    CHECK(op2 != game::kNoMediaGateOpId);
+    game::SimOwner owner2;
+    CHECK(owner2.start(cfg, hooks, &err));
+    CHECK(wait_for_cond([&] { return owner2.is_holding_tick(); }, 2000));
+    const auto t0 = std::chrono::steady_clock::now();
+    owner2.request_stop();
+    owner2.join();
+    const auto stop_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(stop_ms < 500);
+    CHECK(!owner2.failed() && owner2.ticks_completed() == 0);
+}
 }  // namespace
 
 int main() {
@@ -748,6 +837,7 @@ int main() {
         test_admission_bounded_requests_bytes_and_reply_retention(f);
         test_admission_gameplay_feedback_no_overtaking_and_cancel(f);
         test_sim_owner_minimized_and_saturated_admission_cancel(f);
+        test_sim_owner_media_gate_fence_and_cancel_1927(f);
     }
     std::error_code ec;
     remove_all_long(f.root, ec);

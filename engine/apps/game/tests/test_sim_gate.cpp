@@ -3,10 +3,19 @@
 //   * the schedules once nothing holds: the attract demo's and the session load's fast run, the benchmark, the smoke's
 //     fixed counts, the wall clock; when a fast run / smoke frame stops early;
 //   * the Retreat routing: cancel, refuse, confirm (the dialog), and the command as it is with the dialog open.
+#include <atomic>
+#include <chrono>
 #include <cstdio>
+#include <string>
 #include <string_view>
+#include <thread>
+#include <vector>
 
+#include "alamo/commands/command.hpp"
+#include "alamo/game/command_admission.hpp"
+#include "alamo/game/media_gate.hpp"
 #include "alamo/game/sim_gate.hpp"
+#include "alamo/game/story_ui.hpp"
 #include "alamo/test/support.hpp"
 
 using ::alamo::test::g_fail;
@@ -274,12 +283,406 @@ void scripted_clock_and_controls_1915() {
     CHECK(r.ticked && r.used_timer_fallback && sim_tick == 6);
 }
 
+// #1927 (Simulation 13b): PausingMovie gates the next tick until STORY_MOVIE_DONE feedback is supplied AND acked.
+void media_gate_pausing_movie_1927() {
+    game::SimGatePoller poller(33, 33);
+    game::MediaGateFence fence;
+    const game::SimGateInput base = running();
+    constexpr uint64_t kGen = 1;
+    constexpr uint64_t kMode = 1;
+
+    uint64_t sim_tick = 0;
+    bool fast_forward = false;
+    bool pending_ff = false;
+    std::vector<std::string> timeline;
+    std::vector<alamo::sim::StoryUiNotification> admitted_notifications;
+
+    auto admit = [&](const game::MediaGateFeedback& fb) {
+        alamo::sim::StoryUiNotification n;
+        CHECK(game::read_story_ui_event(fb.event, n));
+        admitted_notifications.push_back(n);
+        timeline.push_back("feedback:" + n.name);
+    };
+    auto service = [&]() -> game::SimGatePoller::ControlPollState {
+        game::SimGatePoller::ControlPollState cs;
+        if (pending_ff) {
+            pending_ff = false;
+            fast_forward = !fast_forward;
+            ++cs.serviced;
+        }
+        return cs;
+    };
+    auto step_one = [&](uint64_t& after) -> bool {
+        ++sim_tick;
+        after = sim_tick;
+        timeline.push_back("tick:" + std::to_string(sim_tick));
+        return true;
+    };
+
+    // Baseline tick advances normally before any media gate opens.
+    auto r = game::poll_with_media_gate(poller, fence, kGen, kMode, 0, base, admit, service, step_one);
+    CHECK(!r.held_by_media_gate && r.poll.ticked && sim_tick == 1);
+
+    // Open PausingMovie gate on tick 1.
+    const game::MediaGateOpId movie_op =
+        fence.open_gate(game::MediaGateRequest::pausing_movie(kGen, kMode, sim_tick, "Intro_Movie"));
+    CHECK(movie_op != game::kNoMediaGateOpId);
+    CHECK(fence.has_active_gate(kGen, kMode) && fence.active_gate_count() == 1);
+    const auto active = fence.active_gates();
+    CHECK(active.size() == 1 && active[0].op_id == movie_op && active[0].kind == game::MediaGateKind::PausingMovie &&
+          active[0].requires_feedback && !active[0].feedback_supplied);
+
+    // Attempting to acknowledge without STORY_MOVIE_DONE feedback MUST fail and keep the gate open.
+    CHECK(fence.acknowledge(movie_op, kGen, kMode) == game::MediaGateAckStatus::MissingRequiredFeedback);
+    CHECK(fence.has_active_gate(kGen, kMode) && fence.stats().rejected_missing_feedback == 1);
+
+    // Controlled clock advances +100 ms: tick stays held (SimHold::Movie), while controls are STILL serviced.
+    pending_ff = true;
+    r = game::poll_with_media_gate(poller, fence, kGen, kMode, 100, base, admit, service, step_one);
+    CHECK(r.held_by_media_gate && r.poll.hold == SimHold::Movie && !r.poll.ticked && sim_tick == 1);
+    CHECK(r.poll.controls_serviced == 1 && fast_forward);
+
+    // Supply STORY_MOVIE_DONE feedback first; gate still holds until explicit ack.
+    CHECK(fence.supply_feedback(movie_op, kGen, kMode, game::make_movie_done_feedback("Intro_Movie")));
+    CHECK(fence.has_active_gate(kGen, kMode));
+    CHECK(fence.acknowledge(movie_op, kGen, kMode) == game::MediaGateAckStatus::Acknowledged);
+    CHECK(!fence.has_active_gate(kGen, kMode) && fence.active_gate_count() == 0);
+
+    // Next poll drains STORY_MOVIE_DONE and admits it BEFORE advancing tick 2.
+    r = game::poll_with_media_gate(poller, fence, kGen, kMode, 133, base, admit, service, step_one);
+    CHECK(!r.held_by_media_gate && r.reserved_feedback_drained == 1 && r.poll.ticked && sim_tick == 2);
+    CHECK(admitted_notifications.size() == 1 &&
+          admitted_notifications[0].kind == alamo::sim::StoryUiEvent::MovieDone &&
+          admitted_notifications[0].name == "Intro_Movie" && !admitted_notifications[0].tactical);
+    CHECK(timeline.size() == 3 && timeline[0] == "tick:1" && timeline[1] == "feedback:Intro_Movie" &&
+          timeline[2] == "tick:2");
+    CHECK(fence.stats().gates_opened == 1 && fence.stats().gates_acknowledged == 1 &&
+          fence.stats().feedback_reserved_delivered == 1);
+}
+
+// #1927 (Simulation 13b): CinematicRateLock holds until acknowledged, then advances at the locked cinematic period.
+void media_gate_cinematic_rate_lock_1927() {
+    constexpr uint32_t kFastPeriodMs = 8;
+    game::SimGatePoller poller(kFastPeriodMs, kFastPeriodMs);
+    game::MediaGateFence fence;
+    const game::SimGateInput base = running();
+    constexpr uint64_t kGen = 2;
+    constexpr uint64_t kMode = 1;
+    uint64_t sim_tick = 0;
+
+    auto step_one = [&](uint64_t& after) -> bool {
+        ++sim_tick;
+        after = sim_tick;
+        return true;
+    };
+
+    // Fast-forward ticks at 8 ms period before rate lock.
+    auto r = game::poll_with_media_gate(poller, fence, kGen, kMode, 0, base, nullptr, nullptr, step_one);
+    CHECK(r.poll.ticked && sim_tick == 1);
+    r = game::poll_with_media_gate(poller, fence, kGen, kMode, 8, base, nullptr, nullptr, step_one);
+    CHECK(r.poll.ticked && sim_tick == 2);
+
+    // Open CinematicRateLock activation gate (no gameplay feedback required; ack confirms rate lock applied).
+    const game::MediaGateOpId lock_op =
+        fence.open_gate(game::MediaGateRequest::cinematic_rate_lock(kGen, kMode, sim_tick, true, "CineLockOn"));
+    CHECK(lock_op != game::kNoMediaGateOpId && fence.has_active_gate(kGen, kMode));
+
+    // Held until acknowledged, even across a +50 ms jump.
+    r = game::poll_with_media_gate(poller, fence, kGen, kMode, 58, base, nullptr, nullptr, step_one);
+    CHECK(r.held_by_media_gate && r.poll.hold == SimHold::Movie && !r.poll.ticked && sim_tick == 2);
+    CHECK(!fence.cinematic_rate_locked());
+
+    // Acknowledge rate lock -> fence reflects locked state; poller adopts locked 33 ms period.
+    CHECK(fence.acknowledge(lock_op, kGen, kMode) == game::MediaGateAckStatus::Acknowledged);
+    CHECK(fence.cinematic_rate_locked() && !fence.has_active_gate(kGen, kMode));
+    poller.set_period_ms(fence.cinematic_rate_locked() ? game::kCinematicRateLockPeriodMs : kFastPeriodMs);
+
+    r = game::poll_with_media_gate(poller, fence, kGen, kMode, 60, base, nullptr, nullptr, step_one);
+    CHECK(!r.held_by_media_gate && r.cinematic_rate_locked && r.poll.ticked && sim_tick == 3);
+    // +10 ms would tick under fast period (8 ms), but MUST NOT tick under locked 33 ms cinematic period.
+    r = game::poll_with_media_gate(poller, fence, kGen, kMode, 70, base, nullptr, nullptr, step_one);
+    CHECK(!r.poll.ticked && sim_tick == 3);
+    // +33 ms advances cleanly at the locked cinematic period.
+    r = game::poll_with_media_gate(poller, fence, kGen, kMode, 93, base, nullptr, nullptr, step_one);
+    CHECK(r.poll.ticked && sim_tick == 4);
+
+    // Release gate holds until ack, then unlocks back to fast period.
+    const game::MediaGateOpId unlock_op =
+        fence.open_gate(game::MediaGateRequest::cinematic_rate_lock(kGen, kMode, sim_tick, false, "CineLockOff"));
+    CHECK(unlock_op != game::kNoMediaGateOpId);
+    r = game::poll_with_media_gate(poller, fence, kGen, kMode, 130, base, nullptr, nullptr, step_one);
+    CHECK(r.held_by_media_gate && !r.poll.ticked && sim_tick == 4);
+    CHECK(fence.acknowledge(unlock_op, kGen, kMode) == game::MediaGateAckStatus::Acknowledged);
+    CHECK(!fence.cinematic_rate_locked());
+    poller.set_period_ms(fence.cinematic_rate_locked() ? game::kCinematicRateLockPeriodMs : kFastPeriodMs);
+    r = game::poll_with_media_gate(poller, fence, kGen, kMode, 138, base, nullptr, nullptr, step_one);
+    CHECK(r.poll.ticked && sim_tick == 5);
+    // +8 ms ticks again immediately under the restored fast period.
+    r = game::poll_with_media_gate(poller, fence, kGen, kMode, 146, base, nullptr, nullptr, step_one);
+    CHECK(r.poll.ticked && sim_tick == 6);
+}
+
+// #1927 (Simulation 13b): BlockingSpeech supplies STORY_SPEECH_DONE before ack; multi-gate feedback drains in op-id FIFO.
+void media_gate_blocking_speech_1927() {
+    game::SimGatePoller poller(33, 33);
+    game::MediaGateFence fence;
+    const game::SimGateInput base = running();
+    constexpr uint64_t kGen = 1;
+    constexpr uint64_t kMode = 2;
+    uint64_t sim_tick = 0;
+    std::vector<game::MediaGateOpId> drained_ids;
+    std::vector<alamo::sim::StoryUiNotification> drained_notes;
+
+    auto admit = [&](const game::MediaGateFeedback& fb) {
+        drained_ids.push_back(fb.op_id);
+        alamo::sim::StoryUiNotification n;
+        CHECK(game::read_story_ui_event(fb.event, n));
+        drained_notes.push_back(n);
+    };
+    auto step_one = [&](uint64_t& after) -> bool {
+        CHECK(drained_notes.size() == 2);  // both feedbacks MUST be admitted before tick advances
+        ++sim_tick;
+        after = sim_tick;
+        return true;
+    };
+
+    const game::MediaGateOpId sp1 =
+        fence.open_gate(game::MediaGateRequest::blocking_speech(kGen, kMode, 0, "Speech_First"));
+    const game::MediaGateOpId sp2 =
+        fence.open_gate(game::MediaGateRequest::blocking_speech(kGen, kMode, 0, "Speech_Second"));
+    CHECK(sp1 < sp2 && fence.active_gate_count() == 2 && fence.stats().peak_active_gates == 2);
+
+    // Ack without STORY_SPEECH_DONE is refused and keeps both gates holding.
+    CHECK(fence.acknowledge(sp1, kGen, kMode) == game::MediaGateAckStatus::MissingRequiredFeedback);
+    auto r = game::poll_with_media_gate(poller, fence, kGen, kMode, 0, base, admit, nullptr, step_one);
+    CHECK(r.held_by_media_gate && r.poll.hold == SimHold::Movie && !r.poll.ticked && sim_tick == 0);
+
+    // Complete sp2 while sp1 remains open: sp2 feedback drains, tick stays held until sp1 completes.
+    CHECK(fence.supply_feedback_and_ack(sp2, kGen, kMode, game::make_speech_done_feedback("Speech_Second", true)) ==
+          game::MediaGateAckStatus::Acknowledged);
+    CHECK(fence.has_active_gate(kGen, kMode));
+    r = game::poll_with_media_gate(poller, fence, kGen, kMode, 33, base, admit, nullptr, step_one);
+    CHECK(r.held_by_media_gate && !r.poll.ticked && sim_tick == 0);
+    CHECK(drained_ids.size() == 1 && drained_ids[0] == sp2);
+
+    // Out-of-order completions drained in one batch still deliver in strict ascending op-id FIFO order.
+    drained_ids.clear();
+    drained_notes.clear();
+    const game::MediaGateOpId sp3 =
+        fence.open_gate(game::MediaGateRequest::blocking_speech(kGen, kMode, 0, "Speech_Third"));
+    CHECK(fence.supply_feedback_and_ack(sp3, kGen, kMode, game::make_speech_done_feedback("Speech_Third", false)) ==
+          game::MediaGateAckStatus::Acknowledged);
+    CHECK(fence.supply_feedback_and_ack(sp1, kGen, kMode, game::make_speech_done_feedback("Speech_First", true)) ==
+          game::MediaGateAckStatus::Acknowledged);
+    CHECK(!fence.has_active_gate(kGen, kMode));
+
+    r = game::poll_with_media_gate(poller, fence, kGen, kMode, 66, base, admit, nullptr, step_one);
+    CHECK(!r.held_by_media_gate && r.reserved_feedback_drained == 2 && r.poll.ticked && sim_tick == 1);
+    CHECK(drained_ids.size() == 2 && drained_ids[0] == sp1 && drained_ids[1] == sp3);
+    CHECK(drained_notes[0].kind == alamo::sim::StoryUiEvent::SpeechDone && drained_notes[0].name == "Speech_First" &&
+          drained_notes[0].tactical);
+    CHECK(drained_notes[1].kind == alamo::sim::StoryUiEvent::SpeechDone && drained_notes[1].name == "Speech_Third" &&
+          !drained_notes[1].tactical);
+}
+
+// #1927 (Simulation 13b): Saturated normal CommandAdmissionQueue inbox cannot block reserved media feedback or acks.
+void media_gate_full_normal_inbox_1927() {
+    game::CommandAdmissionQueue normal_inbox(2, 4);
+    game::MediaGateFence fence;
+    game::SimGatePoller poller(33, 33);
+    const game::SimGateInput base = running();
+    constexpr uint64_t kGen = 1;
+    constexpr uint64_t kMode = 1;
+
+    // 100% saturate the normal player-order inbox.
+    CHECK(normal_inbox.enqueue_command(kGen, kMode, alamo::commands::ev::stop()).accepted());
+    CHECK(normal_inbox.enqueue_command(kGen, kMode, alamo::commands::ev::stop()).accepted());
+    const auto overflow = normal_inbox.enqueue_command(kGen, kMode, alamo::commands::ev::stop());
+    CHECK(overflow.refused() && overflow.refusal == game::AdmissionRefusal::InboxFull);
+    CHECK(normal_inbox.inbox_size() == normal_inbox.inbox_capacity());
+
+    // Open a PausingMovie gate while the normal inbox is completely full.
+    const game::MediaGateOpId op =
+        fence.open_gate(game::MediaGateRequest::pausing_movie(kGen, kMode, 0, "FullInbox_Movie"));
+    CHECK(op != game::kNoMediaGateOpId && fence.has_active_gate(kGen, kMode));
+
+    // Reserved channel accepts STORY_MOVIE_DONE + ack with zero deadlock while normal_inbox stays 100% full.
+    CHECK(fence.supply_feedback_and_ack(op, kGen, kMode, game::make_movie_done_feedback("FullInbox_Movie")) ==
+          game::MediaGateAckStatus::Acknowledged);
+    CHECK(normal_inbox.inbox_size() == 2);  // untouched and still 100% full
+
+    uint64_t sim_tick = 0;
+    uint32_t feedback_admitted = 0;
+    auto admit = [&](const game::MediaGateFeedback& fb) {
+        alamo::sim::StoryUiNotification n;
+        CHECK(game::read_story_ui_event(fb.event, n) && n.kind == alamo::sim::StoryUiEvent::MovieDone &&
+              n.name == "FullInbox_Movie");
+        ++feedback_admitted;
+    };
+    auto step_one = [&](uint64_t& after) -> bool {
+        CHECK(feedback_admitted == 1);
+        ++sim_tick;
+        after = sim_tick;
+        return true;
+    };
+
+    const auto r = game::poll_with_media_gate(poller, fence, kGen, kMode, 0, base, admit, nullptr, step_one);
+    CHECK(!r.held_by_media_gate && r.reserved_feedback_drained == 1 && r.poll.ticked && sim_tick == 1);
+    CHECK(normal_inbox.inbox_size() == 2);
+}
+
+// #1927 (Simulation 13b): Stalled main thread never hangs owner wait on out-of-band cancellation or mode retirement.
+void media_gate_stalled_main_and_cancel_1927() {
+    game::MediaGateFence fence;
+    constexpr uint64_t kGen = 1;
+    constexpr uint64_t kMode = 1;
+
+    const game::MediaGateOpId op =
+        fence.open_gate(game::MediaGateRequest::pausing_movie(kGen, kMode, 5, "Stalled_Movie"));
+    CHECK(op != game::kNoMediaGateOpId);
+
+    // 0 ms timeout reports TimedOut immediately while main is stalled.
+    CHECK(fence.wait_until_clear(kGen, kMode, 0) == game::MediaGateWaitResult::TimedOut);
+
+    // Spawn an owner thread waiting up to 10 s while main is completely stalled; request_cancel() wakes it immediately.
+    std::atomic<bool> waiting{false};
+    game::MediaGateWaitResult result = game::MediaGateWaitResult::TimedOut;
+    const auto t0 = std::chrono::steady_clock::now();
+    std::thread owner([&]() {
+        waiting.store(true, std::memory_order_release);
+        result = fence.wait_until_clear(kGen, kMode, 10000);
+    });
+    while (!waiting.load(std::memory_order_acquire)) std::this_thread::yield();
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    fence.request_cancel();
+    owner.join();
+    const auto elapsed_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+
+    CHECK(result == game::MediaGateWaitResult::Cancelled);
+    CHECK(fence.cancel_requested() && fence.stats().cancelled_waits == 1);
+    CHECK(elapsed_ms < 2000);
+    CHECK(fence.open_gate(game::MediaGateRequest::pausing_movie(kGen, kMode, 6, "AfterCancel")) ==
+          game::kNoMediaGateOpId);
+    CHECK(fence.acknowledge(op, kGen, kMode) == game::MediaGateAckStatus::Cancelled);
+
+    // Clearing cancel and verifying retire_mode wakes a stalled waiter immediately.
+    fence.clear_cancel();
+    CHECK(!fence.cancel_requested());
+    std::atomic<bool> waiting2{false};
+    game::MediaGateWaitResult result2 = game::MediaGateWaitResult::TimedOut;
+    std::thread owner2([&]() {
+        waiting2.store(true, std::memory_order_release);
+        result2 = fence.wait_until_clear(kGen, kMode, 10000);
+    });
+    while (!waiting2.load(std::memory_order_acquire)) std::this_thread::yield();
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    fence.retire_mode(kGen + 1, 1);
+    owner2.join();
+    CHECK(result2 == game::MediaGateWaitResult::GenerationRetired);
+    CHECK(fence.active_gate_count() == 0);
+}
+
+// #1927 (Simulation 13b): Stale generation, stale mode, unknown op ID, and duplicate completions are ignored safely.
+void media_gate_stale_and_duplicate_1927() {
+    game::MediaGateFence fence;
+    constexpr uint64_t kGen = 3;
+    constexpr uint64_t kMode = 2;
+
+    const game::MediaGateOpId op1 =
+        fence.open_gate(game::MediaGateRequest::pausing_movie(kGen, kMode, 10, "Movie_A"));
+    CHECK(op1 != game::kNoMediaGateOpId);
+
+    // Wrong generation and wrong mode acks are rejected as stale and leave the gate open.
+    CHECK(fence.acknowledge(op1, kGen - 1, kMode) == game::MediaGateAckStatus::StaleGeneration);
+    CHECK(fence.acknowledge(op1, kGen, kMode + 1) == game::MediaGateAckStatus::StaleMode);
+    CHECK(!fence.supply_feedback(op1, kGen - 1, kMode, game::make_movie_done_feedback("Movie_A")));
+    CHECK(!fence.supply_feedback(op1, kGen, kMode + 1, game::make_movie_done_feedback("Movie_A")));
+    CHECK(fence.has_active_gate(kGen, kMode));
+
+    // Unknown op ID is ignored cleanly.
+    CHECK(fence.acknowledge(99999, kGen, kMode) == game::MediaGateAckStatus::UnknownOrDuplicate);
+    CHECK(!fence.supply_feedback(99999, kGen, kMode, game::make_movie_done_feedback("Ghost")));
+
+    // Duplicate feedback supply for the same active op is ignored; only 1 reserved feedback is stored.
+    CHECK(fence.supply_feedback(op1, kGen, kMode, game::make_movie_done_feedback("Movie_A")));
+    CHECK(!fence.supply_feedback(op1, kGen, kMode, game::make_movie_done_feedback("Movie_A")));
+    CHECK(fence.pending_reserved_feedback_count() == 1);
+
+    // Real ack succeeds, then duplicate ack for already-completed op1 is ignored safely.
+    CHECK(fence.acknowledge(op1, kGen, kMode) == game::MediaGateAckStatus::Acknowledged);
+    CHECK(fence.acknowledge(op1, kGen, kMode) == game::MediaGateAckStatus::UnknownOrDuplicate);
+    CHECK(!fence.supply_feedback(op1, kGen, kMode, game::make_movie_done_feedback("Movie_A")));
+
+    // Mode retirement discards pending old-epoch gates and turns late opens/acks into stale_ignored.
+    const game::MediaGateOpId op2 =
+        fence.open_gate(game::MediaGateRequest::blocking_speech(kGen, kMode, 11, "Speech_Old"));
+    CHECK(op2 != game::kNoMediaGateOpId);
+    fence.retire_mode(kGen + 1, 1);
+    CHECK(fence.active_gate_count() == 0 && fence.pending_reserved_feedback_count() == 0);
+    CHECK(fence.acknowledge(op2, kGen, kMode) == game::MediaGateAckStatus::StaleGeneration);
+    CHECK(fence.acknowledge(op2, kGen + 1, kMode) == game::MediaGateAckStatus::StaleMode);
+    CHECK(fence.open_gate(game::MediaGateRequest::pausing_movie(kGen, kMode, 12, "LateOpen")) ==
+          game::kNoMediaGateOpId);
+
+    const game::MediaGateStats st = fence.stats();
+    CHECK(st.gates_opened == 2 && st.gates_acknowledged == 1);
+    CHECK(st.stale_ignored == 7);      // 2 wrong-gen/mode acks + 2 wrong-gen/mode fb + 2 post-retire acks + 1 stale open
+    CHECK(st.duplicate_ignored == 5);  // unknown ack + unknown fb + dup fb + dup ack + post-ack fb
+    CHECK(std::string_view(game::media_gate_kind_name(game::MediaGateKind::PausingMovie)) == "pausing_movie");
+    CHECK(std::string_view(game::media_gate_ack_status_name(game::MediaGateAckStatus::MissingRequiredFeedback)) ==
+          "missing_required_feedback");
+    CHECK(std::string_view(game::media_gate_wait_result_name(game::MediaGateWaitResult::GenerationRetired)) ==
+          "generation_retired");
+}
+
+// #1927 (Simulation 13b): Presentation-only media never registers in MediaGateFence and never stalls simulation ticks.
+void media_gate_presentation_only_non_blocking_1927() {
+    game::SimGatePoller poller(33, 33);
+    game::MediaGateFence fence;
+    const game::SimGateInput base = running();
+    constexpr uint64_t kGen = 1;
+    constexpr uint64_t kMode = 1;
+    uint64_t sim_tick = 0;
+
+    // Collect presentation-only reward cues (SFX, non-pausing advisor head, stop advisor head).
+    std::vector<game::StoryMediaCue> cues;
+    game::story_reward_media("SFX", {"SFX_UI_Click"}, cues);
+    game::story_reward_media("COMMANDBAR_MOVIE", {"Admiral_Loop", "1"}, cues);
+    game::story_reward_media("STOP_COMMANDBAR_MOVIE", {}, cues);
+    CHECK(cues.size() == 3);
+
+    // Presentation-only cues never open gates on MediaGateFence.
+    CHECK(fence.active_gate_count() == 0 && !fence.has_active_gate(kGen, kMode));
+
+    auto step_one = [&](uint64_t& after) -> bool {
+        ++sim_tick;
+        after = sim_tick;
+        return true;
+    };
+
+    // Every controlled clock period advances unimpeded with zero holds.
+    for (uint32_t i = 0; i < 5; ++i) {
+        const auto r = game::poll_with_media_gate(poller, fence, kGen, kMode, i * 33u, base, nullptr, nullptr, step_one);
+        CHECK(!r.held_by_media_gate && r.poll.hold == SimHold::None && r.poll.ticked);
+        CHECK(r.poll.tick_after == static_cast<uint64_t>(i + 1));
+    }
+    CHECK(sim_tick == 5 && fence.stats().gates_opened == 0);
+}
+
 }  // namespace
 
 int main() {
     holds();
     schedules();
     retreat();
-    scripted_clock_and_controls_1915();  // #1915 (06)
+    scripted_clock_and_controls_1915();                 // #1915 (06)
+    media_gate_pausing_movie_1927();                    // #1927 (13b)
+    media_gate_cinematic_rate_lock_1927();              // #1927 (13b)
+    media_gate_blocking_speech_1927();                  // #1927 (13b)
+    media_gate_full_normal_inbox_1927();                // #1927 (13b)
+    media_gate_stalled_main_and_cancel_1927();          // #1927 (13b)
+    media_gate_stale_and_duplicate_1927();              // #1927 (13b)
+    media_gate_presentation_only_non_blocking_1927();   // #1927 (13b)
     return ::alamo::test::report("alamo_game_sim_gate_tests");
 }

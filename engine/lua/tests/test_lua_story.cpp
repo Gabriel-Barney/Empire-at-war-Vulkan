@@ -21,6 +21,7 @@
 #include "alamo/lua/ai_bridge.hpp"  // reset_script_threads
 #include "alamo/lua/bindings.hpp"
 #include "alamo/lua/lua_vm.hpp"
+#include "alamo/lua/presentation.hpp"
 #include "alamo/lua/story_model.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_store.hpp"
@@ -1712,6 +1713,82 @@ static void test_immutable_text_source() {
     CHECK(pinned_model.plot(0).events[0].dialog == ref_model.plot(0).events[0].dialog);
 }
 
+
+// #1926 (Simulation 13a): Verify lua-layer story reward/presentation callback timing, cinematic_rate_lock,
+// delayed STORY_MOVIE_DONE / STORY_SPEECH_DONE dispatch frames, duplicate non-perpetual vs perpetual firing
+// semantics, and isolated Story_Handle_Esc execution per plot VM.
+static void test_story_callback_timing_and_dedup_1926() {
+    const char* const kTimingPlot =
+        "<Story>\n"
+        " <Event Name=\"Boot\"><Event_Type>STORY_ELAPSED</Event_Type><Event_Param1>0</Event_Param1>"
+        "<Reward_Type>START_MOVIE</Reward_Type><Reward_Param1>Intro_1926</Reward_Param1></Event>\n"
+        " <Event Name=\"AfterMovie\"><Event_Type>STORY_MOVIE_DONE</Event_Type><Event_Param1>Intro_1926</Event_Param1>"
+        "<Prereq>Boot</Prereq><Reward_Type>MULTIMEDIA</Reward_Type><Reward_Param1>TEXT_LINE_1</Reward_Param1>"
+        "<Reward_Param8>Speech_1926</Reward_Param8></Event>\n"
+        " <Event Name=\"AfterSpeech\"><Event_Type>STORY_SPEECH_DONE</Event_Type><Event_Param1>Speech_1926</Event_Param1>"
+        "<Prereq>AfterMovie</Prereq><Reward_Type>SCREEN_TEXT</Reward_Type><Reward_Param1>TEXT_DONE</Reward_Param1></Event>\n"
+        " <Event Name=\"PerpetualGeneric\"><Event_Type>STORY_GENERIC</Event_Type><Event_Param1>Continue_Tutorial</Event_Param1>"
+        "<Perpetual>True</Perpetual><Reward_Type>INCREMENT_FLAG</Reward_Type><Reward_Param1>GenCount</Reward_Param1>"
+        "<Reward_Param2>1</Reward_Param2></Event>\n"
+        "</Story>\n";
+
+    StoryModel m;
+    std::string err;
+    CHECK(m.add_plot("Timing_1926.xml", kTimingPlot, true, {}, &err) == 0);
+    m.update(0, 0.0);  // first T9 arms prereq-less ELAPSED 0 (0x454980)
+    m.update(1, StoryModel::t9_seconds(1, 1.0f / 30.0f));
+    CHECK(m.fired().size() == 1 && m.fired()[0].event_name == "Boot" && m.fired()[0].frame == 1);
+    CHECK(m.fired()[0].reward_type == "START_MOVIE" && m.fired()[0].reward_params[0].text == "Intro_1926");
+
+    // Delayed STORY_MOVIE_DONE arriving at frame 10 stamps fired frame == 10; duplicate trigger does not refire.
+    const StoryParam mov[] = {StoryParam::of_text("Intro_1926")};
+    m.set_clock(10, StoryModel::t9_seconds(10, 1.0f / 30.0f));
+    CHECK(m.push_trigger("STORY_MOVIE_DONE", mov) == 1);
+    CHECK(m.fired().size() == 2 && m.fired()[1].event_name == "AfterMovie" && m.fired()[1].frame == 10);
+    CHECK(m.fired()[1].sequence == 1 && m.fired()[1].reward_type == "MULTIMEDIA");
+    CHECK(m.push_trigger("STORY_MOVIE_DONE", mov) == 0);
+    CHECK(m.fired().size() == 2);
+
+    // Delayed STORY_SPEECH_DONE arriving at frame 25 stamps fired frame == 25.
+    const StoryParam sp[] = {StoryParam::of_text("Speech_1926")};
+    m.set_clock(25, StoryModel::t9_seconds(25, 1.0f / 30.0f));
+    CHECK(m.push_trigger("STORY_SPEECH_DONE", sp) == 1);
+    CHECK(m.fired().size() == 3 && m.fired()[2].event_name == "AfterSpeech" && m.fired()[2].frame == 25);
+    CHECK(m.push_trigger("STORY_SPEECH_DONE", sp) == 0);
+
+    // Perpetual STORY_GENERIC fires on every trigger (upstream StoryFeedbackRouter guards duplicate op_keys).
+    m.set_flag("GenCount", 0);
+    const StoryParam gen[] = {StoryParam::of_text("Continue_Tutorial")};
+    CHECK(m.push_trigger("STORY_GENERIC", gen) == 1 && m.flag("GenCount") == 1);
+    CHECK(m.push_trigger("STORY_GENERIC", gen) == 1 && m.flag("GenCount") == 2);
+
+    // PresentationLog cinematic_rate_lock and isolated Story_Handle_Esc per VM/generation.
+    PresentationLog plog;
+    LuaVm vm_gen1(LuaHost{});
+    LuaVm vm_gen2(LuaHost{});
+    attach_presentation(vm_gen1, &plog);
+    attach_story(vm_gen1, &m);
+    vm_gen1.set_frame(30);
+    CHECK(run(vm_gen1,
+              "esc_calls = 0\n"
+              "function Story_Handle_Esc()\n"
+              "  esc_calls = esc_calls + 1\n"
+              "  End_Cinematic_Mode()\n"
+              "end\n"
+              "Start_Cinematic_Mode()\n"
+              "Game_Message('TEXT_LINE_1')\n") == "");
+    CHECK(plog.state().cinematic_rate_lock());
+    CHECK(plog.events().size() == 2 && plog.events()[0].op == PresentationOp::StartCinematicMode &&
+          plog.events()[1].op == PresentationOp::GameMessage);
+
+    CHECK(run(vm_gen2, "esc_calls = 0\nfunction Story_Handle_Esc() esc_calls = esc_calls + 1 end\n") == "");
+    vm_gen1.set_frame(32);
+    CHECK(run(vm_gen1, "Story_Handle_Esc()") == "");
+    CHECK(!plog.state().cinematic_rate_lock());
+    CHECK(gstr(vm_gen1, "esc_calls") == "1" && gstr(vm_gen2, "esc_calls") == "0");
+    attach_presentation(vm_gen1, nullptr);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Warn);
@@ -1727,6 +1804,7 @@ int main() {
     test_story_table();      // q6 t03
     test_dialog_setters();   // q6 t03
     test_immutable_text_source();  // #1908
+    test_story_callback_timing_and_dedup_1926();  // #1926 (13a)
     test_holocron();         // q6 t14
     test_prereqs_elapsed_perpetual();
     test_exact_params();

@@ -10,6 +10,8 @@
 
 #include "alamo/game/camera_playback.hpp"
 #include "alamo/game/command_admission.hpp"
+#include "alamo/game/media_gate.hpp"
+#include "alamo/game/story_feedback.hpp"
 #include "alamo/game/battle_audio_batch.hpp"
 #include "alamo/game/battle_notice_batch.hpp"
 #include "alamo/game/battle_observers.hpp"
@@ -116,6 +118,16 @@ struct SessionPresentation {
     StoryPlayback playback;
     ui::OrderTranslator orders;
     AdmissionHost admission;  // #1915 (06): correlated command/control admission & selection reconciliation
+    std::unique_ptr<StoryFeedbackRouter> story_feedback_ptr = std::make_unique<StoryFeedbackRouter>();  // #1926 (13a)
+    std::unique_ptr<MediaGateFence> media_gate_ptr = std::make_unique<MediaGateFence>();                // #1927 (13b)
+    StoryFeedbackRouter& story_feedback() {
+        if (!story_feedback_ptr) story_feedback_ptr = std::make_unique<StoryFeedbackRouter>();
+        return *story_feedback_ptr;
+    }
+    MediaGateFence& media_gate() {
+        if (!media_gate_ptr) media_gate_ptr = std::make_unique<MediaGateFence>();
+        return *media_gate_ptr;
+    }
     uint64_t last_submit_frame = 0;
     // #295: the HUD init 0x3d3200 clears the Home key cache on a new game and on a load.
     uint32_t home_planet = 0;    // its cached planet (HUD +0xf80), a planet object id; 0 = not found yet
