@@ -72,6 +72,7 @@
 #include "alamo/sim/battle_ai.hpp"
 #include "alamo/core/save_compare.hpp"  // #943: saves compared chunk by chunk
 #include "alamo/lua/story_model.hpp"  // #420: the story fixture's plot readout
+#include "campaign_transition_save_fixtures.hpp"  // #1937 (19a.3) / #1938 (19b): campaign transition save/continue fixtures
 
 #include <bit>
 #include <sstream>
@@ -1522,6 +1523,7 @@ int main(int argc, char** argv) {
                    "  while true do services = services + 1\n"
                    "    if services == 20 then Story_Event('TAC_PING') end\n"
                    "    coroutine.yield(true) end end\n");
+        campaign_save_fixtures::write_campaign_transition_story_files(d->root);
         g_story_files = std::make_unique<DirectoryProvider>(path_to_utf8(d->root));
     }
     std::string text;
@@ -1540,6 +1542,15 @@ int main(int argc, char** argv) {
             test_first_pass_failure(data_of(f), f, workers);
     test_pad_record_types(*dp, workers);  // #916
     test_tactical_scripts_missing(*d, workers);  // #954
+    std::printf("19a.3 / 19b: campaign transition save-and-continue fixtures (%u workers)\n", workers);
+    const std::string ct_crc = campaign_save_fixtures::run_all_campaign_transition_fixtures(*d, *dg, *g_story_files, workers);
+    if (workers > 0) {
+        const std::string ct_crc_w0 = campaign_save_fixtures::run_all_campaign_transition_fixtures(*d, *dg, *g_story_files, 0);
+        if (ct_crc != ct_crc_w0) {
+            std::printf("  19a.3 / 19b: campaign transition CRCs differ between 0 and %u workers\n", workers);
+            CHECK(false);
+        }
+    }
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
     // #1779: the same profile from a campaign assignment alone must reproduce
     // the playable faction's complete checkpoint sequence at every worker count.

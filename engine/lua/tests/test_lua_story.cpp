@@ -30,6 +30,7 @@
 #ifdef ALAMO_LUA_HAVE_VFS
 #include "alamo/vfs/vfs.hpp"
 #endif
+#include "retail_campaign_1938.hpp"
 
 #include <lua.h>
 
@@ -1815,6 +1816,7 @@ int main() {
     test_coverage();
     test_foc_campaigns();
     test_tr_campaign_plots();  // q6 t03
+    retail_campaign_1938::test_retail_foc_and_tr_transitions_1938();  // #1938 (19b)
     if (g_fail) {
         std::printf("alamo_lua_story_tests: %d FAILED\n", g_fail);
         return 1;
