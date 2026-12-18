@@ -1,7 +1,7 @@
 # Rendered space reference for #1898
 
 This calibration measures variation between two identical builds of the inline game. It establishes a baseline
-for [#1899](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/issues/1899). Decision A still needs serial
+for [#1899](https://github.com/Gabriel-Barney/Empire-at-war-Vulkan/issues/1899). [Decision A](simulation-a.md) adds serial
 frame preparation and the copied HUD cost.
 
 ## Reproduce the recording

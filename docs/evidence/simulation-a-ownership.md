@@ -80,3 +80,20 @@ own cache results. Optional lookups can fail. The model trace follows each entry
 failure or GPU residency to retirement. `ModelStreamer::destroy_all` drains jobs before destroying models.
 The runner rejects an outstanding request, a repeated terminal transition or a result after retirement.
 Each cold replay uses a new process and cache. No session replacement during rendering is exercised here.
+
+## Reproducing the two Debug cases
+
+After building `alamo_game_session_tests` and `alamo_sim_battle_ai_tests` with
+`dev.cmd build --preset debug <target>`, run the two cases independently.
+
+```powershell
+.\build\debug\bin\alamo_game_session_tests.exe --replacement-globals
+.\build\debug\bin\alamo_sim_battle_ai_tests.exe --owner-change
+```
+
+Both switches select cases that the corresponding full executables also run. The first uses synthetic
+data and zero workers. The second reproduces a service checker assertion at frame 4, just after an AI
+changes a corvette's owner. A read of the speed modifier refreshes a per-unit combat cache that is part
+of the serialized combat state. The speed service must declare that write. The previous attack block
+and following fleet service already write all components, so the correction preserves phase ordering.
+The test enables write checking on the affected tick even in Release. Both focused Debug cases passed.
