@@ -317,6 +317,7 @@ struct LuaVm::Impl {
     int32_t store_tag = 0;
     std::string save_error;  // N1: why the last LuaVm::write could not save ("" = it saved)
     bool touched = false;    // LuaVm::fresh() is !touched
+    bool finalized_for_close = false;  // #1907: owner finalized all userdata; lua_close only frees memory
     // #918: the log of a VM with neither an attached log nor a host one (presentation_of), made on first use. Outside
     // the Lua state, so not in the saved image (nothing reads it but presentation(vm)).
     std::unique_ptr<PresentationLog> own_presentation;

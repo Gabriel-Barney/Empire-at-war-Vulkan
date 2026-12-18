@@ -456,6 +456,9 @@ LuaVm::LuaVm(const LuaHost& host_in, LuaVmOptions options_in)
 }
 
 LuaVm::~LuaVm() {
+#ifndef NDEBUG
+    if (impl_ && impl_->L && !impl_->finalized_for_close) check_owner();
+#endif
     if (impl_ && impl_->coverage_recorder) impl_->coverage_recorder->detach(impl_.get());
     if (impl_ && impl_->L) lua_close(impl_->L);
 }
@@ -1022,6 +1025,7 @@ void LuaVm::finalize_for_close() {
     // whichever thread, runs no Lua code either.
     for (GCObject* o = G(L)->rootudata; o != nullptr; o = o->gch.next)
         gcotou(o)->uv.marked = static_cast<lu_byte>(gcotou(o)->uv.marked & ~(1u << 1));
+    impl_->finalized_for_close = true;
 }
 
 int LuaVm::resolve_method(std::string_view cls, std::string_view name) const {
