@@ -178,6 +178,9 @@ public:
     VkPipeline get(const materials::PsoKey& key);
     bool failed(const materials::PsoKey& key) const;
     void wait_idle();  // blocks until every requested pipeline finished (tools / tests)
+    void set_scene_generation(uint64_t gen) { scene_gen_.store(gen, std::memory_order_release); }
+    uint64_t scene_generation() const { return scene_gen_.load(std::memory_order_acquire); }
+    uint64_t retire_scene_generation() { return scene_gen_.fetch_add(1, std::memory_order_acq_rel) + 1; }
 
     struct Stats {
         uint32_t keys = 0, ready = 0, failed = 0, pending = 0;
@@ -199,6 +202,7 @@ private:
     struct Entry {
         materials::PsoKey key;
         std::atomic<int> state{0};  // 0 pending, 1 ready, 2 failed
+        std::atomic<uint64_t> scene_gen{1};
         VkPipeline pipeline = VK_NULL_HANDLE;
     };
     void create(Entry& e);
@@ -212,6 +216,7 @@ private:
     mutable std::mutex mutex_;
     std::unordered_map<materials::PsoKey, std::unique_ptr<Entry>> map_;
     std::vector<materials::PsoKey> deferred_;  // reloaded translated keys not requested yet (kept on save)
+    std::atomic<uint64_t> scene_gen_{1};
     std::unique_ptr<jobs::JobCounter> counter_;
     Stats stats_;
 };

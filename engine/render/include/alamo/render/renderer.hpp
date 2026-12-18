@@ -661,6 +661,8 @@ public:
     // current value; collect_released() (called by draw()/render() after begin_frame, or by the caller) retires them.
     void set_frame_ring(const rhi::FrameRing* ring);
     uint32_t collect_released();  // returns slots retired; destroys the images whose slots retired
+    uint64_t scene_generation() const;
+    uint64_t retire_scene_generation();
     uint32_t textures_resident() const;
     uint32_t texture_slot_high_water() const;
     uint32_t texture_slots_pending() const;

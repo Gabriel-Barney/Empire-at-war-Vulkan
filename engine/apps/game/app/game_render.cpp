@@ -902,6 +902,11 @@ void BattleView::stop(GpuCore& gpu) {
     composer_.shadow_blobs.clear();
     gpu.ring.wait_idle();
     gpu.ctx->wait_idle();
+    // #1932 (15b): retire streaming/scene generations before tearing down battle resources so late
+    // background completions from the outgoing battle are discarded cleanly.
+    gpu.renderer.retire_scene_generation();
+    if (gpu.streamer) gpu.streamer->retire_generation();
+    if (scene_anim_) scene_anim_->retire_generation();
     gpu.renderer.set_scene_hook(nullptr);
 #ifdef ALAMO_PARTICLES_HAVE_SIM
     if (pattach_) pattach_->clear();
@@ -936,6 +941,7 @@ void BattleView::stop(GpuCore& gpu) {
     main.clear();
     sky.clear();
     bg_.clear();
+    gpu.renderer.collect_released();
 }
 
 BattleCaptureInput BattleView::make_capture_input(bool capture_full_hud) const {

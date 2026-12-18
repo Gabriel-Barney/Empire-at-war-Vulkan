@@ -81,6 +81,7 @@ alamo_game_host_reads_lint
 alamo_game_host_reads_lint_selftest
 alamo_game_host_text_tests
 alamo_game_list_flags
+alamo_game_live_skirmish_lifecycle_tests
 alamo_game_lua_audio_tests
 alamo_game_mod_check_tests
 alamo_game_mod_faction_tests

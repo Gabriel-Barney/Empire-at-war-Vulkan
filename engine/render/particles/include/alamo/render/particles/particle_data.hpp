@@ -10,6 +10,7 @@
 // Render particles are purely visual (B.6): nothing here is read by the simulation.
 #pragma once
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -192,6 +193,11 @@ public:
     ParticleLibrary& operator=(const ParticleLibrary&) = delete;
     // Optional job system for non-blocking background particle ALO loads via get_async().
     void set_job_system(jobs::JobSystem* js);
+    // Increments the streaming generation so queued/in-flight loads from prior generations are rejected
+    // before reading, parsing, or inserting into cache_.
+    uint64_t retire_generation();
+    uint64_t generation() const { return generation_.load(std::memory_order_acquire); }
+    uint64_t stale_completions_rejected() const { return stale_completions_rejected_.load(std::memory_order_acquire); }
     // Null when the name is missing, not a particle file or malformed.
     SystemPtr get(std::string_view name);
     // Non-blocking lookup when a job system is active: sets `pending = true` and returns null while a background job
@@ -206,8 +212,10 @@ public:
 
 private:
     struct AsyncState;
-    SystemPtr load_and_cache(const std::string& key);
+    SystemPtr load_and_cache(const std::string& key, uint64_t job_gen);
     const FileProvider* files_;
+    std::atomic<uint64_t> generation_{1};
+    std::atomic<uint64_t> stale_completions_rejected_{0};
     mutable std::mutex mutex_;
     std::map<std::string, SystemPtr, std::less<>> cache_;  // upper-case name -> system (null = miss)
     std::unique_ptr<AsyncState> async_;
