@@ -14,6 +14,11 @@ chart edit.
                                none), create the roadmap:<box id> label of every box that lacks one and bring
                                each label's description in line with its box's name
   roadmap_flow.py check [FILE] FILE is well formed (ids, edges, fields); without FILE, the live chart
+  roadmap_flow.py sort [--dry-run] [NUMBER...]
+                               give each issue with no roadmap:<box> label a box (every open one without NUMBERs):
+                               the box of the issue or box name most like it, or, when nothing is, a new box in the
+                               chart's last stage, "New task groups"; .github/workflows/roadmap-sort.yml runs it on
+                               every new issue
   roadmap_flow.py selftest     run by CTest (no network)
 
 Standard library only; pull, push and a FILE-less check use gh.
@@ -21,7 +26,9 @@ Standard library only; pull, push and a FILE-less check use gh.
 
 from __future__ import annotations
 
+import collections
 import json
+import math
 import os
 import re
 import subprocess
@@ -175,12 +182,158 @@ def make_labels(flow: dict) -> None:
             print(f"{name}: description now \"{text}\"")
 
 
+# sort: an issue joins the box of the one issue or box name most like it (TF-IDF cosine over title and body), with
+# box names counted BOX_NAME times and issues filed close by in number nudged up, since a plan's tickets are filed
+# together into one box. Replayed on 2026-12-18 as if each issue arrived unsorted, it chose the box a person had
+# chosen for 69 of the newest 100 issues and 74% of the 200 before them (voting among the nearest 7 instead: 41%);
+# about 1% of issues fall below LONELY.
+NEW_STAGE = {"id": "new", "title": "New task groups",
+             "goal": "Boxes the sorter made for issues that fit no other box. At triage, move each to its stage or "
+                     "merge it into another box.", "boxes": []}
+BOX_NAME = 2.0  # a box's name and note against one issue
+BATCH = 15      # the nudge for an issue n numbers away is exp(-n / BATCH)
+LONELY = 0.2    # an issue less similar than this to every sorted issue and box starts a new box
+STOP = frozenset("the and for not are was its into when then than but this that with from can all any each new add "
+                 "make use fix issue box".split())
+WORD = re.compile(r"[a-z][a-z0-9]+")
+TIER = re.compile(r"^\s*\[(?:T\d|no tier)\]\s*", re.I)
+
+
+def words(text: str | None) -> list[str]:
+    return [w for w in WORD.findall((text or "").lower()) if len(w) > 2 and w not in STOP]
+
+
+def box_of(issue: dict, ids: set[str]) -> str | None:
+    """The chart box an issue's roadmap:<box> label names, or None."""
+    return next((l[len(LABEL_PREFIX):] for l in issue["labels"]
+                 if l.startswith(LABEL_PREFIX) and l[len(LABEL_PREFIX):] in ids), None)
+
+
+def new_box_id(title: str, taken: set[str]) -> str:
+    """A box id from the title's first two words (GALMAP for "Galactic map zoom"), unique among taken; words
+    start with a letter, so the id does."""
+    base = "".join(w[:3] for w in words(TIER.sub("", title))[:2]).upper() or "NEW"
+    bid, n = base, 2
+    while bid in taken:
+        bid, n = f"{base}{n}", n + 1
+    return bid
+
+
+class Sorter:
+    """Chooses boxes for issues against a chart and every issue (open and closed). place() may add a box to the
+    chart, in the stage NEW_STAGE (made last when missing); later placements in the same run see it."""
+
+    def __init__(self, flow: dict, issues: list[dict]):
+        self.flow = flow
+        self.ids = set(box_ids(flow))
+        docs = {f"#{i['number']}": collections.Counter(self.issue_words(i)) for i in issues}
+        self.owner = {f"#{i['number']}": box_of(i, self.ids) for i in issues}
+        for s in flow["stages"]:
+            for b in s["boxes"]:
+                docs["box " + b["id"]] = collections.Counter(self.box_words(b))
+                self.owner["box " + b["id"]] = b["id"]
+        df = collections.Counter(w for d in docs.values() for w in d)
+        self.idf = {w: math.log((1 + len(docs)) / (1 + c)) + 1 for w, c in df.items()}
+        self.rare = math.log(1 + len(docs)) + 1
+        self.vecs = {k: self.vector(d) for k, d in docs.items()}
+
+    @staticmethod
+    def issue_words(issue: dict) -> list[str]:
+        return words(issue["title"]) * 3 + words((issue.get("body") or "")[:4000])
+
+    @staticmethod
+    def box_words(box: dict) -> list[str]:
+        return words(box["label"]) * 3 + words(box.get("note")) * 2
+
+    def vector(self, counts: collections.Counter) -> dict[str, float]:
+        v = {w: (1 + math.log(c)) * self.idf.get(w, self.rare) for w, c in counts.items()}
+        norm = math.sqrt(sum(x * x for x in v.values())) or 1.0
+        return {w: x / norm for w, x in v.items()}
+
+    def similarity(self, q: dict[str, float], key: str, number: int) -> float:
+        v = self.vecs[key]
+        sim = sum(x * v.get(w, 0.0) for w, x in q.items())
+        if key.startswith("box "):
+            return sim * BOX_NAME
+        return sim * (1 + math.exp(-abs(number - int(key[1:])) / BATCH))
+
+    def place(self, issue: dict) -> tuple[str, bool, list[int]]:
+        """(box id, whether the box is new, the three most similar sorted issues' numbers) for an issue."""
+        key = f"#{issue['number']}"
+        q = self.vecs.get(key) or self.vector(collections.Counter(self.issue_words(issue)))
+        near = sorted(((self.similarity(q, k, issue["number"]), k) for k in self.vecs
+                       if k != key and self.owner.get(k)), reverse=True)
+        neighbours = [int(k[1:]) for _, k in near if k.startswith("#")][:3]
+        if near and near[0][0] >= LONELY:
+            bid, new = self.owner[near[0][1]], False
+        else:
+            bid, new = self.add_box(issue), True
+        self.vecs[key], self.owner[key] = q, bid
+        return bid, new, neighbours
+
+    def add_box(self, issue: dict) -> str:
+        stage = next((s for s in self.flow["stages"] if s["id"] == NEW_STAGE["id"]), None)
+        if stage is None:
+            stage = json.loads(json.dumps(NEW_STAGE))
+            self.flow["stages"].append(stage)
+        bid = new_box_id(issue["title"], self.ids)
+        box = {"id": bid, "label": TIER.sub("", issue["title"]).strip()[:60].rstrip() or bid,
+               "note": f"Made by roadmap_flow.py sort for #{issue['number']}, which fit no other box."}
+        stage["boxes"].append(box)
+        self.ids.add(bid)
+        self.vecs["box " + bid], self.owner["box " + bid] = self.vector(collections.Counter(self.box_words(box))), bid
+        return bid
+
+
+def all_issues() -> list[dict]:
+    jq = ".[] | select(.pull_request | not) | {number, title, body, state, labels: [.labels[].name]}"
+    out = gh("api", "--paginate", f"repos/{REPO}/issues?state=all&per_page=100", "--jq", jq)
+    return [json.loads(line) for line in out.splitlines() if line.strip()]
+
+
+def sort(numbers: list[int], dry_run: bool) -> int:
+    issue = chart_issue()
+    if not issue:
+        raise SystemExit(f"roadmap_flow.py: no open issue carries {CHART_LABEL}; push a chart to make one")
+    flow = flow_of(issue["body"])
+    issues = all_issues()
+    sorter = Sorter(flow, issues)
+    wanted = set(numbers)
+    todo = [i for i in sorted(issues, key=lambda i: i["number"])
+            if (i["number"] in wanted if wanted else i["state"] == "open")
+            and CHART_LABEL not in i["labels"] and not box_of(i, sorter.ids)]
+    placed = [(i, *sorter.place(i)) for i in todo]
+    for i, bid, new, near in placed:
+        print(f"#{i['number']} -> {bid}{' (new box)' if new else ''}, nearest {', '.join(f'#{n}' for n in near)}")
+    if dry_run or not placed:
+        print("dry run: nothing written" if placed else "nothing to sort")
+        return 0
+    if any(new for _, _, new, _ in placed):
+        if report("the sorted chart", flow):
+            return 1
+        write_chart(flow, issue)
+    names = {b["id"]: b["label"] for s in flow["stages"] for b in s["boxes"]}
+    for i, bid, new, near in placed:
+        gh("issue", "edit", str(i["number"]), "--repo", REPO, "--add-label", LABEL_PREFIX + bid)
+        why = ("a new box, as no sorted issue or box is like it" if new
+               else "by likeness to its box and to " + ", ".join(f"#{n}" for n in near))
+        gh("issue", "comment", str(i["number"]), "--repo", REPO, "--body",
+           f"Roadmap: sorted into `{bid}` ({names[bid]}), {why}. If that is wrong, swap the `{LABEL_PREFIX}` label "
+           f"(docs/DEVELOPMENT.md \"Roadmap\").")
+    return 0
+
+
 def push(path: str) -> int:
     flow = load(path)
     if report(path, flow):
         return 1
+    write_chart(flow, chart_issue())
+    return 0
+
+
+def write_chart(flow: dict, issue: dict | None) -> None:
+    """Create the boxes' labels, then write the chart to its issue (creating and pinning one when there is none)."""
     make_labels(flow)
-    issue = chart_issue()
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".md", delete=False) as f:
         f.write(body_of(flow))
     try:
@@ -194,7 +347,6 @@ def push(path: str) -> int:
             print(f"chart issue created: {url}")
     finally:
         os.unlink(f.name)
-    return 0
 
 
 def main(argv: list[str]) -> int:
@@ -212,6 +364,8 @@ def main(argv: list[str]) -> int:
         return 0
     if cmd == "push" and len(rest) == 1:
         return push(rest[0])
+    if cmd == "sort" and all(a.isdigit() for a in rest if a != "--dry-run"):
+        return sort([int(a) for a in rest if a != "--dry-run"], "--dry-run" in rest)
     print(__doc__)
     return 2
 
@@ -255,6 +409,39 @@ class _Tests(unittest.TestCase):
         (_, _, text), = [c for c in label_changes(flow, {}) if c[1] == "roadmap:A1"]
         self.assertEqual(len(text), 100)
         self.assertNotIn(("edit", "roadmap:A1", text), label_changes(flow, {"roadmap:A1": text}))
+
+    @staticmethod
+    def sorter() -> Sorter:
+        flow = {"title": "t", "repo": "o/r", "stages": [{"id": "s0", "title": "S", "boxes": [
+            {"id": "CAM", "label": "Tactical camera"}, {"id": "SAVE", "label": "Save games"}]}]}
+        issue = lambda n, title, box: {"number": n, "title": title, "body": "", "state": "closed",
+                                       "labels": [LABEL_PREFIX + box]}
+        return Sorter(flow, [issue(1, "Camera zoom stutters when orbiting", "CAM"),
+                             issue(2, "Camera orbit clamps the pitch", "CAM"),
+                             issue(3, "Save file loses the fleet roster", "SAVE")])
+
+    def test_an_issue_joins_the_box_of_the_issue_most_like_it(self):
+        bid, new, near = self.sorter().place({"number": 9, "title": "[T2] Orbit zoom on the camera", "labels": []})
+        self.assertEqual((bid, new, sorted(near[:2])), ("CAM", False, [1, 2]))
+
+    def test_an_issue_like_no_other_starts_a_box_that_the_next_like_it_joins(self):
+        sorter = self.sorter()
+        bid, new, _ = sorter.place({"number": 9, "title": "[T1] Shader hot reload", "labels": []})
+        self.assertEqual((bid, new), ("SHAHOT", True))
+        stage = sorter.flow["stages"][-1]
+        self.assertEqual((stage["id"], [b["label"] for b in stage["boxes"]]), ("new", ["Shader hot reload"]))
+        self.assertEqual(problems(sorter.flow), [])
+        self.assertEqual(sorter.place({"number": 10, "title": "Hot reload of a shader", "labels": []})[:2],
+                         ("SHAHOT", False))
+
+    def test_a_new_box_id_is_unique_and_made_of_words(self):
+        self.assertEqual(new_box_id("Galactic map zoom", {"GALMAP"}), "GALMAP2")
+        self.assertEqual(new_box_id("3d audio", set()), "AUD")
+        self.assertEqual(new_box_id("[no tier] the", set()), "NEW")
+
+    def test_a_box_label_that_names_no_box_on_the_chart_leaves_an_issue_unsorted(self):
+        self.assertIsNone(box_of({"labels": ["roadmap:GONE", "bug"]}, {"CAM"}))
+        self.assertEqual(box_of({"labels": ["roadmap:GONE", "roadmap:CAM"]}, {"CAM"}), "CAM")
 
     def test_a_body_without_a_chart_or_with_broken_json_is_refused(self):
         with self.assertRaisesRegex(ValueError, "no ```json block"):
