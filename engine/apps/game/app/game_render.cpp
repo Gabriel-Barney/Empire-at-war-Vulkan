@@ -713,6 +713,7 @@ bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const Start
     (void)width;
     (void)height;
     exchange_.clear();
+    effect_cursor_.reset();
     active_frame_ = {};
     BattleCaptureConfig cap_cfg;
     cap_cfg.table = table_;
@@ -855,6 +856,7 @@ void BattleView::stop(GpuCore& gpu) {
     active_appearance_.reset();
     active_frame_ = {};
     exchange_.clear();
+    effect_cursor_.reset();
     composer_ = {};
     main.clear();
     sky.clear();
@@ -903,8 +905,12 @@ BattleCaptureOutput BattleView::capture_with_hud(const GameSession& session, con
 
 void BattleView::accept_published(const BattleCaptureOutput& res) {
     if (!res.published || !res.snapshot) return;
-    exchange_.publish(*res.snapshot);
+    exchange_.publish(*res.snapshot, res.events);
     record_capture_stats(res);
+}
+
+void BattleView::drain_minimized() {
+    (void)effect_cursor_.drain_without_draw(exchange_, /*acknowledge=*/true);
 }
 
 void BattleView::prepare(GpuCore& gpu, float alpha) {
@@ -924,6 +930,9 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
         const render::BeamStyleTable& beams_tbl =
             held.curr && held.curr->beam_styles ? *held.curr->beam_styles : *beam_styles_;
         composer_.sample(p, alpha);  // alpha 1 = the current snapshot (Original)
+        // #1911 (04b): consume ordered one-tick transient effects strictly up to the acquired cursor.
+        const render::ConsumedTransientEffects consumed_fx = effect_cursor_.consume(exchange_, held.event_cursor, /*acknowledge=*/true);
+        render::apply_transient_effects_to_frame(composer_.frame, consumed_fx);
 #ifdef ALAMO_PARTICLES_HAVE_SIM
         // #733 WIND_DISTURBANCE: the latest tick's records push the particles of 0x31 + 0x44 emitters.
         if (prender_.initialized()) prender_.set_wind_disturbances(render::wind_disturbances(p.prev.get(), *p.curr, tbl));
@@ -961,7 +970,8 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
             render::particles::sync_sim_frame(*pattach_, composer_.frame, tbl, *models_, *builder_, pose_fn_ ? &pose_fn_ : nullptr, &popt_,
                                               world);
             sync_weather_emitter();  // before the update that spawns its particles
-            pworld_->update(render::particles::ParticleWorld::tick_delta(pending_ticks_));
+            const uint32_t p_steps = effect_cursor_.consumed_cursor() > 0 ? effect_cursor_.take_particle_steps() : pending_ticks_;
+            pworld_->update(render::particles::ParticleWorld::tick_delta(p_steps));
             pending_ticks_ = 0;
             stats_.particles_spawned = pworld_->stats().spawned;
         }

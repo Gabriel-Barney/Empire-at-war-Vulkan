@@ -19,6 +19,7 @@
 #include "alamo/render/ability_fx.hpp"
 #include "alamo/render/sim_beams.hpp"
 #include "alamo/render/snapshot_exchange.hpp"
+#include "alamo/render/transient_effects.hpp"
 #include "alamo/render/weather_fx.hpp"
 
 namespace alamo::game {
@@ -64,6 +65,7 @@ struct BattleCaptureOutput {
     size_t hud_alloc_bytes = 0;
     size_t hud_retained_bytes = 0;
     std::shared_ptr<const render::PublishedSnapshot> snapshot;
+    std::vector<render::SnapshotEvent> events;  // #1911 (04b): ordered per-tick events committed on publish
 };
 
 class BattleCapture {

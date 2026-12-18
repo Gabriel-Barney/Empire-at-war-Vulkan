@@ -94,7 +94,7 @@ std::vector<render::SnapshotEffect> BattleCapture::lob_chargeup_effects(const si
 BattleCaptureOutput BattleCapture::capture(const GameSession& session, jobs::JobSystem& sim_js,
                                            render::SnapshotExchange& exchange, const BattleCaptureInput& input) {
     BattleCaptureOutput out = capture_detached(session, sim_js, input);
-    if (out.published && out.snapshot) out.event_cursor = exchange.publish(*out.snapshot, input.events);
+    if (out.published && out.snapshot) out.event_cursor = exchange.publish(*out.snapshot, out.events);
     return out;
 }
 
@@ -297,6 +297,11 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
     out.fog = snap->fog != nullptr;
     out.copy_bytes = copy_bytes;
     out.copy_ms = copy_ms;
+    const uint32_t tick_steps = (!input.discontinuity && prev_snapshot_ && snap->tick > prev_snapshot_->tick)
+                                    ? static_cast<uint32_t>(snap->tick - prev_snapshot_->tick)
+                                    : 0u;
+    out.events = input.events;
+    out.events.push_back(render::make_transient_effect_event(*snap, snap->tick, tick_steps));
     out.snapshot = std::move(pub);
 
     prev_snapshot_ = snap;

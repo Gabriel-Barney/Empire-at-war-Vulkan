@@ -240,7 +240,7 @@ size_t SnapshotExchange::retained_bytes() const {
     size_t n = 0;
     if (pair_.prev) n += pair_.prev->copy_bytes;
     if (pair_.curr && pair_.curr != pair_.prev) n += pair_.curr->copy_bytes;
-    for (const SnapshotEvent& ev : events_) n += sizeof(SnapshotEvent) + ev.payload.size();
+    for (const SnapshotEvent& ev : events_) n += sizeof(SnapshotEvent) + ev.payload.size() + ev.data_bytes;
     return n;
 }
 

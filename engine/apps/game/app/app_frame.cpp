@@ -161,6 +161,7 @@ bool App::present_settled() const {
 bool App::render_frame() {
     driver_.bench.drawn = false;  // BM2a: set once this frame is submitted
     if (!sc_.valid() || win_.minimized()) {
+        if (bview_.active()) bview_.drain_minimized();
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
         return true;
     }

@@ -46,6 +46,7 @@
 #include "alamo/render/ability_fx.hpp"     // #812
 #include "alamo/render/hardpoints.hpp"     // kEngineGlow*
 #include "alamo/render/snapshot_exchange.hpp"
+#include "alamo/render/transient_effects.hpp"
 #ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
 #include "alamo/render/anim/anim_pose_cache.hpp"
 #endif
@@ -1978,6 +1979,223 @@ static void test_appearance_after_session_teardown(const render::SyntheticSimWor
 }
 #endif
 
+
+// #1911 (04b): One-tick effects (zaps, ability changes, hardpoint events, muzzles, foot plants, world effects)
+// and accumulated particle steps survive skipped renders, repeated frames, and minimized windows without duplicates.
+static void test_ordered_transient_effects_04b() {
+    auto build_tick_snapshot = [](uint64_t tick, const render::SimSnapshot* prev) {
+        auto snap = std::make_shared<render::SimSnapshot>();
+        snap->tick = tick;
+        render::SnapshotObject unit;
+        unit.id = 42;
+        unit.type = 1;
+        unit.owner = 0;
+        unit.position = {static_cast<float>(tick) * 10.0f, 0.0f, 0.0f};
+        unit.facing = {1.0f, 0.0f, 0.0f};
+        // Ability bit 3 active on ticks 1..2, stealth on at tick 3..5.
+        if (tick == 1 || tick == 2) unit.ability_bits[0] = (uint64_t{1} << 3);
+        if (tick >= 3 && tick <= 5) unit.flags |= render::kSnapStealthMeshes;
+        snap->objects.push_back(unit);
+
+        // Compute ability changes strictly from consecutive captures (prev -> snap).
+        render::set_snapshot_ability_events(*snap, prev);
+
+        // Continuous tractor beam present every tick (must survive repeated frames).
+        render::SnapshotBeam tractor;
+        tractor.owner = 42;
+        tractor.kind = render::kBeamTractor;
+        tractor.frame = static_cast<uint32_t>(tick);
+        snap->beams.push_back(tractor);
+
+        // One-tick transient effects on specific ticks.
+        if (tick == 1) {
+            render::SnapshotBeam zap;
+            zap.owner = 42;
+            zap.kind = render::kBeamLaserZap;
+            zap.frame = 1;
+            snap->beams.push_back(zap);
+        }
+        if (tick == 2) {
+            snap->hardpoint_events.push_back({42, 0});
+        }
+        if (tick == 3) {
+            snap->muzzles.push_back({42, "MUZZLE_00", -1, 3});
+            snap->foot_plants.push_back({42, 0, {10.0f, 0.0f, 0.0f}, "FOOT_L"});
+            snap->world_effects.push_back({1001, "FX_SHIELD_PEN", objects::kNoObjectId, {10.0f, 20.0f, 0.0f}});
+        }
+        if (tick == 5) {
+            render::SnapshotBeam zap;
+            zap.owner = 42;
+            zap.kind = render::kBeamLaserZap;
+            zap.frame = 5;
+            snap->beams.push_back(zap);
+        }
+        if (tick == 7) {
+            render::SnapshotBeam zap;
+            zap.owner = 42;
+            zap.kind = render::kBeamLaserZap;
+            zap.frame = 7;
+            snap->beams.push_back(zap);
+        }
+        return snap;
+    };
+
+    struct Trace {
+        uint32_t particle_steps = 0;
+        std::vector<uint32_t> zap_frames;
+        std::vector<uint8_t> ability_kinds;
+        std::vector<uint32_t> hardpoint_indices;
+        std::vector<std::string> muzzles;
+        std::vector<std::string> foot_plants;
+        std::vector<std::string> world_effects;
+    };
+
+    auto record = [](Trace& t, const render::ConsumedTransientEffects& c, uint32_t steps) {
+        t.particle_steps += steps;
+        for (const auto& z : c.zaps) t.zap_frames.push_back(z.frame);
+        for (const auto& a : c.ability_events) t.ability_kinds.push_back(static_cast<uint8_t>(a.kind));
+        for (const auto& h : c.hardpoint_events) t.hardpoint_indices.push_back(h.index);
+        for (const auto& m : c.muzzles) t.muzzles.push_back(m.bone);
+        for (const auto& f : c.foot_plants) t.foot_plants.push_back(f.trigger);
+        for (const auto& w : c.world_effects) t.world_effects.push_back(w.asset);
+    };
+
+    auto publish_tick = [&](render::SnapshotExchange& ex, std::shared_ptr<const render::SimSnapshot>& prev,
+                            uint64_t tick) {
+        auto snap = build_tick_snapshot(tick, prev.get());
+        const uint32_t steps = prev ? static_cast<uint32_t>(tick - prev->tick) : 0u;
+        render::PublishedSnapshot pub;
+        pub.snapshot = snap;
+        pub.timing.generation = 1;
+        pub.timing.mode_instance = 1;
+        pub.timing.tick = tick;
+        pub.timing.discontinuity = !prev;
+        std::vector<render::SnapshotEvent> evs;
+        evs.push_back(render::make_transient_effect_event(*snap, tick, steps));
+        ex.publish(std::move(pub), std::move(evs));
+        prev = snap;
+    };
+
+    // 1. Inline reference: draw after every single tick (0..7).
+    Trace inline_trace;
+    {
+        render::SnapshotExchange ex;
+        render::TransientEffectCursor cursor;
+        std::shared_ptr<const render::SimSnapshot> prev;
+        for (uint64_t t = 0; t <= 7; ++t) {
+            publish_tick(ex, prev, t);
+            const auto pair = ex.acquire();
+            const auto consumed = cursor.consume(ex, pair.event_cursor);
+            render::InterpolatedFrame frame;
+            render::interpolate(pair.prev ? pair.prev->snapshot.get() : nullptr, *pair.curr->snapshot, 1.0f, render::InterpMode::Smooth, frame);
+            render::apply_transient_effects_to_frame(frame, consumed);
+            record(inline_trace, consumed, cursor.take_particle_steps());
+        }
+    }
+    CHECK(inline_trace.particle_steps == 7);
+    CHECK(inline_trace.zap_frames == std::vector<uint32_t>({1, 5, 7}));
+    CHECK(inline_trace.hardpoint_indices == std::vector<uint32_t>({0}));
+    CHECK(inline_trace.muzzles == std::vector<std::string>({"MUZZLE_00"}));
+    CHECK(inline_trace.foot_plants == std::vector<std::string>({"FOOT_L"}));
+    CHECK(inline_trace.world_effects == std::vector<std::string>({"FX_SHIELD_PEN"}));
+    // Ability transitions: tick1 Activated, tick3 Deactivated + StealthOn, tick6 StealthOff.
+    CHECK(inline_trace.ability_kinds == std::vector<uint8_t>({
+        static_cast<uint8_t>(render::SnapshotAbilityKind::Activated),
+        static_cast<uint8_t>(render::SnapshotAbilityKind::Deactivated),
+        static_cast<uint8_t>(render::SnapshotAbilityKind::StealthOn),
+        static_cast<uint8_t>(render::SnapshotAbilityKind::StealthOff),
+    }));
+
+    // 2. Skipped draws (3-tick render gap) + repeated draw frame: must match inline trace identically!
+    Trace skipped_trace;
+    {
+        render::SnapshotExchange ex;
+        render::TransientEffectCursor cursor;
+        std::shared_ptr<const render::SimSnapshot> prev;
+        publish_tick(ex, prev, 0);
+        {
+            const auto p0 = ex.acquire();
+            const auto c0 = cursor.consume(ex, p0.event_cursor);
+            record(skipped_trace, c0, cursor.take_particle_steps());
+        }
+        // Three-tick render gap: ticks 1, 2, 3 execute before a single draw.
+        publish_tick(ex, prev, 1);
+        publish_tick(ex, prev, 2);
+        publish_tick(ex, prev, 3);
+        const auto p3 = ex.acquire();
+        const auto c3 = cursor.consume(ex, p3.event_cursor);
+        render::InterpolatedFrame f3;
+        render::interpolate(p3.prev ? p3.prev->snapshot.get() : nullptr, *p3.curr->snapshot, 1.0f, render::InterpMode::Smooth, f3);
+        render::apply_transient_effects_to_frame(f3, c3);
+        // One-tick effects from ticks 1, 2 and 3 all present once, plus continuous tractor beam.
+        CHECK(f3.beams.size() == 2);  // tractor + tick-1 zap
+        CHECK(f3.hardpoint_events.size() == 1);
+        CHECK(f3.muzzles.size() == 1);
+        CHECK(f3.foot_plants.size() == 1);
+        CHECK(f3.world_effects.size() == 1);
+        record(skipped_trace, c3, cursor.take_particle_steps());
+
+        // Repeated draw frame at tick 3: ZERO duplicate transient effects, ZERO extra particle steps, tractor kept!
+        const auto p3_rep = ex.acquire();
+        const auto c3_rep = cursor.consume(ex, p3_rep.event_cursor);
+        CHECK(c3_rep.empty());
+        CHECK(cursor.take_particle_steps() == 0);
+        render::InterpolatedFrame f3_rep;
+        render::interpolate(p3_rep.prev ? p3_rep.prev->snapshot.get() : nullptr, *p3_rep.curr->snapshot, 1.0f, render::InterpMode::Smooth, f3_rep);
+        render::apply_transient_effects_to_frame(f3_rep, c3_rep);
+        CHECK(f3_rep.beams.size() == 1 && f3_rep.beams[0].kind == render::kBeamTractor);
+        CHECK(f3_rep.hardpoint_events.empty() && f3_rep.muzzles.empty() && f3_rep.foot_plants.empty() &&
+              f3_rep.ability_events.empty() && f3_rep.world_effects.empty());
+
+        // Another gap: ticks 4, 5, 6, 7 then draw.
+        publish_tick(ex, prev, 4);
+        publish_tick(ex, prev, 5);
+        publish_tick(ex, prev, 6);
+        publish_tick(ex, prev, 7);
+        const auto p7 = ex.acquire();
+        const auto c7 = cursor.consume(ex, p7.event_cursor);
+        record(skipped_trace, c7, cursor.take_particle_steps());
+    }
+    CHECK(skipped_trace.particle_steps == inline_trace.particle_steps);
+    CHECK(skipped_trace.zap_frames == inline_trace.zap_frames);
+    CHECK(skipped_trace.ability_kinds == inline_trace.ability_kinds);
+    CHECK(skipped_trace.hardpoint_indices == inline_trace.hardpoint_indices);
+    CHECK(skipped_trace.muzzles == inline_trace.muzzles);
+    CHECK(skipped_trace.foot_plants == inline_trace.foot_plants);
+    CHECK(skipped_trace.world_effects == inline_trace.world_effects);
+
+    // 3. Minimized window: drain_without_draw drains pending events, preserves accumulated particle steps,
+    //    and prevents replaying old bursts when drawing resumes.
+    {
+        render::SnapshotExchange ex;
+        render::TransientEffectCursor cursor;
+        std::shared_ptr<const render::SimSnapshot> prev;
+        publish_tick(ex, prev, 0);
+        (void)cursor.consume(ex, ex.acquire().event_cursor);
+        (void)cursor.take_particle_steps();
+
+        publish_tick(ex, prev, 1);
+        publish_tick(ex, prev, 2);
+        publish_tick(ex, prev, 3);
+        const uint32_t drained_steps = cursor.drain_without_draw(ex);
+        CHECK(drained_steps == 3);
+        CHECK(ex.pending_event_count() == 0);
+        CHECK(cursor.pending_particle_steps() == 3);
+
+        // Resume drawing at tick 3: no stale transient bursts replayed, accumulated particle steps preserved!
+        const auto p_res = ex.acquire();
+        const auto c_res = cursor.consume(ex, p_res.event_cursor);
+        CHECK(c_res.empty());
+        CHECK(cursor.take_particle_steps() == 3);
+
+        // Next tick 4 runs normally.
+        publish_tick(ex, prev, 4);
+        const auto p4 = ex.acquire();
+        const auto c4 = cursor.consume(ex, p4.event_cursor);
+        CHECK(c4.particle_steps == 1);
+        CHECK(cursor.take_particle_steps() == 1);
+    }
+}
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
@@ -1996,6 +2214,7 @@ int main() {
     test_battle_turret();
 #endif
     test_billboards();
+    test_ordered_transient_effects_04b();
     test_camera_aligned_billboards_follow_the_camera();
     std::string err;
     const fs::path dir = fs::temp_directory_path() / "alamo_render_sim_tests";

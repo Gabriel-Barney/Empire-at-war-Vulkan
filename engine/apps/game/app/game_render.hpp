@@ -35,6 +35,7 @@
 #include "alamo/render/sim_decorations.hpp"
 #include "alamo/render/sim_snapshot.hpp"
 #include "alamo/render/snapshot_exchange.hpp"
+#include "alamo/render/transient_effects.hpp"
 #include "battle_capture.hpp"
 #include "alamo/render/sim_view.hpp"
 #include "alamo/render/battle_frame.hpp"
@@ -295,6 +296,9 @@ public:
 #endif
     // Accepts an immutable publication built on a dedicated simulation owner thread.
     void accept_published(const BattleCaptureOutput& res);
+    // #1911 (04b): drains pending transient events while minimized, preserving accumulated particle steps.
+    void drain_minimized();
+    render::SnapshotExchange& exchange() { return exchange_; }
     std::shared_ptr<const render::SnapshotTypeTable> pinned_table() const { return table_; }
     std::shared_ptr<const render::BeamStyleTable> pinned_beam_styles() const { return beam_styles_; }
     int32_t local_player() const { return local_; }
@@ -408,6 +412,7 @@ private:
     std::shared_ptr<const render::SnapshotTypeTable> table_ = std::make_shared<render::SnapshotTypeTable>();
     render::SnapshotExchange exchange_;
     render::SnapshotExchange::Pair active_frame_;
+    render::TransientEffectCursor effect_cursor_;
     std::unique_ptr<render::MapScene> scene_;
     std::unique_ptr<render::StreamedSimModels> models_;
     std::unique_ptr<render::SimInstanceBuilder> builder_;
