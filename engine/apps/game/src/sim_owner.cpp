@@ -24,6 +24,10 @@ SimOwner::~SimOwner() {
         CloseHandle(static_cast<HANDLE>(stop_event_));
         stop_event_ = nullptr;
     }
+    if (wake_event_) {
+        CloseHandle(static_cast<HANDLE>(wake_event_));
+        wake_event_ = nullptr;
+    }
 #endif
 }
 
@@ -53,6 +57,8 @@ bool SimOwner::start(SimOwnerConfig cfg, SimOwnerHooks hooks, std::string* err) 
 #ifdef _WIN32
         if (!stop_event_) stop_event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         if (stop_event_) ResetEvent(static_cast<HANDLE>(stop_event_));
+        if (!wake_event_) wake_event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (wake_event_) ResetEvent(static_cast<HANDLE>(wake_event_));
 #endif
         holding_tick_.store(false, std::memory_order_release);
         startup_done_ = false;
@@ -63,6 +69,9 @@ bool SimOwner::start(SimOwnerConfig cfg, SimOwnerHooks hooks, std::string* err) 
         initial_capture_ok_ = true;
         initial_capture_err_.clear();
         tick_hold_flag_ = false;
+        park_requested_ = false;
+        parked_ = false;
+        loaded_different_data_ = false;
         running_ = true;
         completed_ = false;
         failed_ = false;
@@ -71,6 +80,7 @@ bool SimOwner::start(SimOwnerConfig cfg, SimOwnerHooks hooks, std::string* err) 
         error_.clear();
         ticks_completed_ = 0;
         final_frame_ = 0;
+        pending_ops_.clear();
         queue_.clear();
         latest_.reset();
         timings_.clear();
@@ -134,20 +144,172 @@ void SimOwner::set_tick_hold(bool held) {
     cv_.notify_all();
 }
 
+void SimOwner::signal_wake_locked() {
+#ifdef _WIN32
+    if (wake_event_) SetEvent(static_cast<HANDLE>(wake_event_));
+#endif
+}
+
+bool SimOwner::enqueue_session_op(std::function<void(GameSession&)> op, std::function<void()> on_cancel) {
+    if (!op) return false;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!running_ || stop_requested_.load(std::memory_order_acquire)) return false;
+        pending_ops_.push_back(OwnerOp{std::move(op), std::move(on_cancel)});
+        signal_wake_locked();
+    }
+    cv_.notify_all();
+    return true;
+}
+
+bool SimOwner::park(uint32_t timeout_ms) {
+    std::unique_lock<std::mutex> lk(mu_);
+    if (!running_ || stop_requested_.load(std::memory_order_acquire)) return false;
+    park_requested_ = true;
+    if (parked_) {
+        signal_wake_locked();
+        cv_.notify_all();
+        return true;
+    }
+    signal_wake_locked();
+    cv_.notify_all();
+    const auto ready = [this] {
+        return parked_ || !running_ || stop_requested_.load(std::memory_order_acquire);
+    };
+    if (timeout_ms == 0) {
+        cv_.wait(lk, ready);
+    } else {
+        cv_.wait_for(lk, std::chrono::milliseconds(timeout_ms), ready);
+    }
+    if (!parked_ || !running_ || stop_requested_.load(std::memory_order_acquire)) {
+        park_requested_ = false;
+        signal_wake_locked();
+        cv_.notify_all();
+        return false;
+    }
+    return true;
+}
+
+void SimOwner::resume_parked() {
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        park_requested_ = false;
+        signal_wake_locked();
+    }
+    cv_.notify_all();
+}
+
+bool SimOwner::is_parked() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return parked_;
+}
+
+bool SimOwner::loaded_different_data() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return loaded_different_data_;
+}
+
+void SimOwner::drain_pending_ops(GameSession& session) {
+    while (true) {
+        OwnerOp item;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (stop_requested_.load(std::memory_order_acquire) || pending_ops_.empty()) break;
+            item = std::move(pending_ops_.front());
+            pending_ops_.pop_front();
+        }
+        if (item.op) item.op(session);
+    }
+}
+
+void SimOwner::cancel_pending_ops() {
+    std::deque<OwnerOp> cancelled;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        cancelled.swap(pending_ops_);
+    }
+    for (auto& item : cancelled) {
+        if (item.on_cancel) item.on_cancel();
+    }
+}
+
+bool SimOwner::service_park_if_requested(GameSession& session, bool& have_rt_tick) {
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!park_requested_ || stop_requested_.load(std::memory_order_acquire)) return false;
+    }
+
+    // Quiesce the tactical AI lane while preserving logical collect timing:
+    // lane_sync() joins the AI worker and reclaims Lua VMs onto the owner thread without
+    // calling lane_collect(), so zero jobs run while parked and resume_parked() collects
+    // the exact same AI batch on the next tick.
+    session.sync_ai_lane();
+
+    bool entered_park = false;
+    while (true) {
+        bool do_ops = false;
+        {
+            std::unique_lock<std::mutex> lk(mu_);
+            if (!entered_park) {
+                if (!park_requested_ || stop_requested_.load(std::memory_order_acquire)) {
+                    return false;
+                }
+                parked_ = true;
+                entered_park = true;
+                cv_.notify_all();
+            }
+            if (!park_requested_ || stop_requested_.load(std::memory_order_acquire)) {
+                parked_ = false;
+                cv_.notify_all();
+                break;
+            }
+            if (!pending_ops_.empty()) {
+                do_ops = true;
+            } else {
+                cv_.wait(lk, [this] {
+                    return !park_requested_ || !pending_ops_.empty() ||
+                           stop_requested_.load(std::memory_order_acquire);
+                });
+                if (!park_requested_ || stop_requested_.load(std::memory_order_acquire)) {
+                    parked_ = false;
+                    cv_.notify_all();
+                    break;
+                }
+                if (!pending_ops_.empty()) {
+                    do_ops = true;
+                }
+            }
+        }
+        if (do_ops) {
+            drain_pending_ops(session);
+        }
+    }
+
+    have_rt_tick = false;
+    return true;
+}
+
 void SimOwner::request_stop() {
     MediaGateFence* gate = nullptr;
+    std::deque<OwnerOp> cancelled;
     {
         std::lock_guard<std::mutex> lk(mu_);
         stop_requested_.store(true, std::memory_order_release);
 #ifdef _WIN32
         if (stop_event_) SetEvent(static_cast<HANDLE>(stop_event_));
 #endif
+        signal_wake_locked();
         tick_hold_flag_ = false;
+        park_requested_ = false;
         run_released_ = true;
         if (running_) gate = cfg_.media_gate;
+        cancelled.swap(pending_ops_);
     }
     if (gate) gate->request_cancel();
     cv_.notify_all();
+    for (auto& item : cancelled) {
+        if (item.on_cancel) item.on_cancel();
+    }
 }
 
 void SimOwner::join() {
@@ -284,13 +446,21 @@ void SimOwner::thread_main() {
     }
 
     auto fail_startup = [this](std::string msg) {
-        std::lock_guard<std::mutex> lk(mu_);
-        error_ = std::move(msg);
-        failed_ = true;
-        startup_ok_ = false;
-        startup_done_ = true;
-        running_ = false;
-        cv_.notify_all();
+        std::deque<OwnerOp> cancelled;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            error_ = std::move(msg);
+            failed_ = true;
+            startup_ok_ = false;
+            startup_done_ = true;
+            running_ = false;
+            parked_ = false;
+            cancelled.swap(pending_ops_);
+            cv_.notify_all();
+        }
+        for (auto& item : cancelled) {
+            if (item.on_cancel) item.on_cancel();
+        }
     };
 
     // 1. Construct and start/restore GameSession strictly on the owner thread.
@@ -298,11 +468,20 @@ void SimOwner::thread_main() {
     std::string err;
     if (!cfg_.save_path.empty()) {
         SaveFile sf;
+        bool different_data = false;
         session = load_game(*cfg_.data, *cfg_.sim_js, cfg_.save_path, &err, cfg_.replay, cfg_.record, &sf,
-                            cfg_.allow_different_data, nullptr, cfg_.story_text);
+                            cfg_.allow_different_data, &different_data, cfg_.story_text);
         if (!session) {
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                loaded_different_data_ = different_data;
+            }
             fail_startup(err.empty() ? "SimOwner: load_game failed" : std::move(err));
             return;
+        }
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            loaded_different_data_ = session->loaded_with_different_data();
         }
         loaded_save_ = std::move(sf);
     } else {
@@ -373,18 +552,34 @@ void SimOwner::thread_main() {
     bool init_capture_failed = false;
     while (cfg_.start_paused && !stop_requested_.load(std::memory_order_acquire)) {
         bool do_init_cap = false;
+        bool do_ops = false;
+        bool do_park = false;
         {
             std::unique_lock<std::mutex> lk(mu_);
             cv_.wait(lk, [this] {
-                return run_released_ || initial_capture_requested_ || stop_requested_.load(std::memory_order_acquire);
+                return run_released_ || initial_capture_requested_ || !pending_ops_.empty() || park_requested_ ||
+                       stop_requested_.load(std::memory_order_acquire);
             });
             if (stop_requested_.load(std::memory_order_acquire)) break;
-            if (initial_capture_requested_) {
+            if (!pending_ops_.empty()) {
+                do_ops = true;
+            } else if (park_requested_) {
+                do_park = true;
+            } else if (initial_capture_requested_) {
                 initial_capture_requested_ = false;
                 do_init_cap = true;
             } else if (run_released_) {
                 break;
             }
+        }
+        if (do_ops) {
+            drain_pending_ops(*session);
+            continue;
+        }
+        if (do_park) {
+            bool dummy_rt = false;
+            service_park_if_requested(*session, dummy_rt);
+            continue;
         }
         if (do_init_cap) {
             std::string cap_err;
@@ -433,6 +628,11 @@ void SimOwner::thread_main() {
             break;
         }
 
+        drain_pending_ops(*session);
+        if (stop_requested_.load(std::memory_order_acquire)) break;
+        service_park_if_requested(*session, have_rt_tick);
+        if (stop_requested_.load(std::memory_order_acquire)) break;
+
         const uint64_t next_tick = ticks + 1;
         bool was_held = false;
 
@@ -457,13 +657,36 @@ void SimOwner::thread_main() {
 
         // Dynamic hold flag (set_tick_hold).
         {
-            std::unique_lock<std::mutex> lk(mu_);
-            if (tick_hold_flag_ && !stop_requested_.load(std::memory_order_acquire)) {
-                was_held = true;
-                holding_tick_.store(true, std::memory_order_release);
-                cv_.wait(lk, [this] {
-                    return !tick_hold_flag_ || stop_requested_.load(std::memory_order_acquire);
-                });
+            bool entered_hold = false;
+            while (!stop_requested_.load(std::memory_order_acquire)) {
+                bool do_ops = false;
+                bool do_park = false;
+                {
+                    std::unique_lock<std::mutex> lk(mu_);
+                    if (!tick_hold_flag_) break;
+                    if (!entered_hold) {
+                        entered_hold = true;
+                        was_held = true;
+                        holding_tick_.store(true, std::memory_order_release);
+                    }
+                    cv_.wait(lk, [this] {
+                        return !tick_hold_flag_ || !pending_ops_.empty() || park_requested_ ||
+                               stop_requested_.load(std::memory_order_acquire);
+                    });
+                    if (stop_requested_.load(std::memory_order_acquire)) break;
+                    if (!pending_ops_.empty()) {
+                        do_ops = true;
+                    } else if (park_requested_) {
+                        do_park = true;
+                    }
+                }
+                if (do_ops) {
+                    drain_pending_ops(*session);
+                } else if (do_park) {
+                    service_park_if_requested(*session, have_rt_tick);
+                }
+            }
+            if (entered_hold) {
                 holding_tick_.store(false, std::memory_order_release);
             }
             if (stop_requested_.load(std::memory_order_acquire)) break;
@@ -478,6 +701,9 @@ void SimOwner::thread_main() {
                 holding_tick_.store(true, std::memory_order_release);
                 bool gate_cancelled = false;
                 while (!stop_requested_.load(std::memory_order_acquire)) {
+                    drain_pending_ops(*session);
+                    service_park_if_requested(*session, have_rt_tick);
+                    if (stop_requested_.load(std::memory_order_acquire)) break;
                     const MediaGateWaitResult wr =
                         cfg_.media_gate->wait_until_clear(cfg_.session_generation, gate_mode, 50);
                     if (wr == MediaGateWaitResult::Clear) break;
@@ -509,10 +735,19 @@ void SimOwner::thread_main() {
                 t0 = t0_ns_;
             }
             if (have_rt_tick) {
-                const uint32_t period = session->host().pacing().period_ms();
                 scheduled_ns = next_scheduled_ns;
                 bool fired_pacing_hook = false;
                 while (!stop_requested_.load(std::memory_order_acquire)) {
+                    drain_pending_ops(*session);
+                    if (stop_requested_.load(std::memory_order_acquire)) break;
+                    if (service_park_if_requested(*session, have_rt_tick)) {
+                        if (stop_requested_.load(std::memory_order_acquire)) break;
+                        const int64_t resume_ns = profile::now_ns();
+                        now_ms = static_cast<uint32_t>(std::max<int64_t>(0, (resume_ns - t0) / 1'000'000));
+                        scheduled_ns = resume_ns;
+                        break;
+                    }
+                    const uint32_t period = session->host().pacing().period_ms();
                     const int64_t cur_ns = profile::now_ns();
                     const uint32_t cur_ms = static_cast<uint32_t>(std::max<int64_t>(0, (cur_ns - t0) / 1'000'000));
                     const uint32_t elapsed = cur_ms - last_rt_ms;
@@ -531,8 +766,12 @@ void SimOwner::thread_main() {
                         LARGE_INTEGER due{};
                         due.QuadPart = -((rem_ns - 250'000) / 100);  // relative 100 ns units
                         if (SetWaitableTimer(static_cast<HANDLE>(pacing_timer), &due, 0, nullptr, nullptr, FALSE)) {
-                            HANDLE handles[2] = {static_cast<HANDLE>(stop_event_), static_cast<HANDLE>(pacing_timer)};
-                            WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+                            HANDLE handles[3];
+                            DWORD count = 0;
+                            handles[count++] = static_cast<HANDLE>(stop_event_);
+                            if (wake_event_) handles[count++] = static_cast<HANDLE>(wake_event_);
+                            handles[count++] = static_cast<HANDLE>(pacing_timer);
+                            WaitForMultipleObjects(count, handles, FALSE, INFINITE);
                             continue;
                         }
                     }
@@ -540,11 +779,19 @@ void SimOwner::thread_main() {
                         std::this_thread::yield();
                         continue;
                     }
+                    if (stop_event_ && wake_event_) {
+                        const DWORD wait_ms = static_cast<DWORD>(period - elapsed);
+                        HANDLE handles[2] = {static_cast<HANDLE>(stop_event_), static_cast<HANDLE>(wake_event_)};
+                        WaitForMultipleObjects(2, handles, FALSE, wait_ms);
+                        continue;
+                    }
 #endif
                     const uint32_t wait_ms = period - elapsed;
                     std::unique_lock<std::mutex> lk(mu_);
-                    cv_.wait_for(lk, std::chrono::milliseconds(wait_ms),
-                                 [this] { return stop_requested_.load(std::memory_order_acquire); });
+                    cv_.wait_for(lk, std::chrono::milliseconds(wait_ms), [this] {
+                        return stop_requested_.load(std::memory_order_acquire) || !pending_ops_.empty() ||
+                               park_requested_;
+                    });
                 }
                 if (stop_requested_.load(std::memory_order_acquire)) break;
             } else {
@@ -558,10 +805,12 @@ void SimOwner::thread_main() {
         const bool ticked = cfg_.realtime_pacing ? session->loop_iteration(now_ms) : session->tick();
         if (!ticked) {
             if (cfg_.realtime_pacing) {
-                // Paused or pacing not yet due; sleep briefly on cv so stop wakes immediately.
+                // Paused or pacing not yet due; sleep briefly on cv so stop/ops/park wake immediately.
                 std::unique_lock<std::mutex> lk(mu_);
-                cv_.wait_for(lk, std::chrono::milliseconds(1),
-                             [this] { return stop_requested_.load(std::memory_order_acquire); });
+                cv_.wait_for(lk, std::chrono::milliseconds(1), [this] {
+                    return stop_requested_.load(std::memory_order_acquire) || !pending_ops_.empty() ||
+                           park_requested_;
+                });
                 continue;
             }
             std::lock_guard<std::mutex> lk(mu_);
@@ -635,19 +884,26 @@ void SimOwner::thread_main() {
         }
     }
 
-    // 5. Snapshot final CRC log and destroy GameSession strictly on the owner thread
-    //    (joins AI + detached GC and closes all Lua VMs on their owner thread).
+    // 5. Cancel any unrun owner-thread ops before destroying GameSession, snapshot final CRC log,
+    //    and destroy GameSession strictly on the owner thread (joins AI + detached GC and closes all Lua VMs).
+    cancel_pending_ops();
     session->host().capture_crc_now();
     crc_log_ = session->host().crc_log();
     const uint64_t end_frame = session->host().frame();
     session.reset();
 
+    std::deque<OwnerOp> cancelled;
     {
         std::lock_guard<std::mutex> lk(mu_);
         ticks_completed_ = ticks;
         final_frame_ = end_frame;
         running_ = false;
+        parked_ = false;
+        cancelled.swap(pending_ops_);
         cv_.notify_all();
+    }
+    for (auto& item : cancelled) {
+        if (item.on_cancel) item.on_cancel();
     }
 }
 

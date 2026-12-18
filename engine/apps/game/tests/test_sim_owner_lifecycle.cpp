@@ -4,6 +4,7 @@
 // joins, and clean exit on both inline owners and the dedicated SimOwner thread.
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
@@ -26,8 +27,13 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/game_session.hpp"
+#include "alamo/game/save_checkpoint.hpp"
 #include "alamo/game/save_games.hpp"
+#include "alamo/game/session_swap.hpp"
 #include "alamo/game/sim_owner.hpp"
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/objects/object_store.hpp"
+#include "alamo/terrain/ted.hpp"
 #include "alamo/jobs/job_system.hpp"
 #include "alamo/lua/ai_bridge.hpp"
 #include "alamo/lua/gc_schedule.hpp"
@@ -642,13 +648,55 @@ bool build_fixture(Fixture& f) {
     write_file(f.root / "Data/Scripts/AI/SpaceMode/Syn10aDestroy.lua", kSyn10aDestroyPlan);
     write_file(f.root / "Data/Scripts/AI/SpaceMode/Syn10aSweep.lua", kSyn10aSweepPlan);
     write_file(f.root / "Data/Scripts/FreeStore/Syn10aFreeStore.lua", kSyn10aFreeStore);
+    write_file(x / "Tac_Plots_09g.xml",
+               "<Story_Mode_Plots><Lua_Script>Tac_09g</Lua_Script><Active_Plot>Tac_09g.xml</Active_Plot>"
+               "<Suspended_Plot /></Story_Mode_Plots>\n");
+    write_file(x / "Tac_09g.xml",
+               "<Story>\n"
+               " <Event Name=\"TacBoot09g\"><Event_Type>STORY_ELAPSED</Event_Type><Event_Param1>0</Event_Param1>"
+               "<Story_Chapter>1</Story_Chapter><Story_Dialog_Popup>False</Story_Dialog_Popup><Story_Tag>TacBoot09g</Story_Tag></Event>\n"
+               "</Story>\n");
+    write_file(f.root / "Data/Scripts/Story/Tac_09g.lua",
+               "function Base_Definitions()\n"
+               "  ServiceRate = 0.2\n"
+               "  GlobalValue.Set('tac_09g_sentinel', 909)\n"
+               "end\n"
+               "function main()\n"
+               "end\n");
     write_dat(f.root / "Data/Text/MasterTextFile_ENGLISH.DAT",
               {{"TEXT_10S_GREETING", u"\u00DC""berfall Sektor %s"}});
+
+    f.space_map = std::make_shared<terrain::MapData>();
+    f.space_map->space.present = true;
+    for (int i = 0; i < 3; ++i) {
+        f.space_map->space.playable_min[i] = -600.0f;
+        f.space_map->space.playable_max[i] = 600.0f;
+    }
+    f.space_map->playable.present = f.space_map->playable.has_outer_box = true;
+    for (int i = 0; i < 3; ++i) {
+        f.space_map->playable.outer_min[i] = -600.0f;
+        f.space_map->playable.outer_max[i] = 600.0f;
+    }
+    {
+        const std::vector<uint8_t> ted = terrain::write_ted(*f.space_map);
+        fs::create_directories(f.root / "Data/Art/Maps", ec);
+        write_file(f.root / "Data/Art/Maps/GS_SPACE_10A.ted",
+                   std::string_view(reinterpret_cast<const char*>(ted.data()), ted.size()));
+    }
 
     std::string err;
     if (!game::load_game_data_dir(path_to_utf8(f.root), f.data, &err)) {
         std::fprintf(stderr, "load_game_data_dir failed: %s\n", err.c_str());
         return false;
+    }
+    {
+        terrain::MapData disk_map;
+        std::string map_err;
+        if (!terrain::load_map(*f.data.files, "GS_SPACE_10A", disk_map, &map_err)) {
+            std::fprintf(stderr, "load_map GS_SPACE_10A failed: %s\n", map_err.c_str());
+            return false;
+        }
+        *f.space_map = std::move(disk_map);
     }
     populate_synthetic_ai_data(f.data);
 
@@ -677,18 +725,6 @@ bool build_fixture(Fixture& f) {
     f.campaign_spec.campaign = "GC_10S";
     f.campaign_spec.seed = 101;
     f.campaign_spec.galactic_ai = false;
-
-    f.space_map = std::make_shared<terrain::MapData>();
-    f.space_map->space.present = true;
-    for (int i = 0; i < 3; ++i) {
-        f.space_map->space.playable_min[i] = -600.0f;
-        f.space_map->space.playable_max[i] = 600.0f;
-    }
-    f.space_map->playable.present = f.space_map->playable.has_outer_box = true;
-    for (int i = 0; i < 3; ++i) {
-        f.space_map->playable.outer_min[i] = -600.0f;
-        f.space_map->playable.outer_max[i] = 600.0f;
-    }
     return true;
 }
 
@@ -1701,6 +1737,949 @@ void test_cancel_ai_handoff_and_detached_gc(Fixture& f) {
     }
 }
 
+// ------------------------------------------------------------------ Milestone D PR 2 helpers (#1928, #1929, #1930)
+bool run_owner_op_sync(game::SimOwner& owner, std::function<void(game::GameSession&)> fn, uint32_t timeout_ms = 5000) {
+    struct SyncState {
+        std::mutex mu;
+        std::condition_variable cv;
+        bool done = false;
+        bool ok = false;
+    };
+    auto st = std::make_shared<SyncState>();
+    const bool queued = owner.enqueue_session_op(
+        [st, fn = std::move(fn)](game::GameSession& session) mutable {
+            fn(session);
+            {
+                std::lock_guard<std::mutex> lk(st->mu);
+                st->ok = true;
+                st->done = true;
+            }
+            st->cv.notify_all();
+        },
+        [st]() {
+            {
+                std::lock_guard<std::mutex> lk(st->mu);
+                st->ok = false;
+                st->done = true;
+            }
+            st->cv.notify_all();
+        });
+    if (!queued) return false;
+    std::unique_lock<std::mutex> lk(st->mu);
+    st->cv.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&] { return st->done; });
+    return st->done && st->ok;
+}
+
+std::optional<game::SaveEligibilityResult> wait_eligibility(game::SessionSaveCoordinator& coord,
+                                                            uint32_t timeout_ms = 5000) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (auto r = coord.poll_eligibility()) return r;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return coord.poll_eligibility();
+}
+
+std::optional<game::SaveCheckpointResult> wait_checkpoint(game::SessionSaveCoordinator& coord,
+                                                          uint32_t timeout_ms = 5000) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (auto r = coord.poll_save_checkpoint()) return r;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return coord.poll_save_checkpoint();
+}
+
+size_t count_crc_records_at_tick(const CrcLog& log, uint64_t tick) {
+    size_t n = 0;
+    for (const CrcRecord& r : log.records) {
+        if (r.tick == tick) ++n;
+    }
+    return n;
+}
+
+void verify_multi_owner_vm_trace(const std::vector<lua::LuaVmTraceRecord>& recs,
+                                 const std::vector<std::thread::id>& allowed_owners, bool allow_worker_creation,
+                                 bool allow_ai_lane_transfers, bool allow_detached_close) {
+    std::unordered_map<uint64_t, std::thread::id> creator_by_vm;
+    for (const lua::LuaVmTraceRecord& r : recs) {
+        if (r.event == lua::LuaVmTraceEvent::Created && creator_by_vm.find(r.vm_id) == creator_by_vm.end()) {
+            creator_by_vm.emplace(r.vm_id, r.thread);
+        }
+    }
+    std::unordered_map<std::thread::id, std::vector<lua::LuaVmTraceRecord>> by_owner;
+    for (const std::thread::id tid : allowed_owners) by_owner[tid];
+    for (const lua::LuaVmTraceRecord& r : recs) {
+        const auto it = creator_by_vm.find(r.vm_id);
+        CHECK(it != creator_by_vm.end());
+        if (it == creator_by_vm.end()) continue;
+        const auto bucket = by_owner.find(it->second);
+        CHECK(bucket != by_owner.end());
+        if (bucket != by_owner.end()) bucket->second.push_back(r);
+    }
+    for (const std::thread::id tid : allowed_owners) {
+        verify_vm_trace(by_owner[tid],
+                        {tid, true, allow_worker_creation, allow_ai_lane_transfers, allow_detached_close});
+    }
+}
+
+// ------------------------------------------------------------------ 14a (#1928): Async save eligibility probes
+void test_async_save_eligibility_cancel_and_reopen_1928(Fixture& f) {
+    const uint64_t base_vms = lua::live_lua_vm_count();
+    const fs::path elig_dir = f.root / "elig_1928";
+    std::error_code ec;
+    remove_all_long(elig_dir, ec);
+    ec.clear();
+    fs::create_directories(elig_dir, ec);
+    CHECK(!ec);
+
+    TraceGuard tg;
+    jobs::JobSystem sim_js(jobs::JobSystemConfig{2});
+    game::SimOwnerConfig cfg;
+    cfg.data = &f.data;
+    cfg.sim_js = &sim_js;
+    cfg.spec = f.campaign_spec;
+    cfg.story_text = f.immutable_text;
+    cfg.crc_cadence = 1000;
+    cfg.max_ticks = 0;
+    cfg.realtime_pacing = true;
+    cfg.start_paused = true;
+
+    std::atomic<uint64_t> mode_inst{0};
+    game::SimOwnerHooks hooks;
+    hooks.on_session_ready = [&](game::GameSession& session, std::string&) {
+        mode_inst.store(session.active_mode_instance(), std::memory_order_release);
+        return true;
+    };
+
+    game::SimOwner owner;
+    std::string err;
+    CHECK(owner.start(cfg, hooks, &err));
+    const std::thread::id owner_tid = owner.owner_thread_id();
+    const uint64_t mode = mode_inst.load(std::memory_order_acquire);
+    CHECK(mode != 0);
+
+    size_t crc_before = 0;
+    CHECK(run_owner_op_sync(owner, [&](game::GameSession& s) { crc_before = s.host().crc_log().records.size(); }));
+
+    game::SessionSaveCoordinator coord;
+
+    // 1. Probe while start_paused (paused before tick 1).
+    CHECK(coord.begin_eligibility_probe(owner, 1, mode, 1));
+    const auto r_paused = wait_eligibility(coord);
+    CHECK(r_paused.has_value());
+    if (r_paused) {
+        CHECK(r_paused->allowed && !r_paused->cancelled && r_paused->blocker_reason.empty());
+        CHECK(r_paused->session_generation == 1 && r_paused->mode_instance == mode && r_paused->dialog_instance == 1);
+        CHECK(r_paused->sim_frame == 0);
+    }
+    CHECK(!coord.eligibility_pending());
+    size_t crc_after_paused_probe = 0;
+    CHECK(run_owner_op_sync(owner, [&](game::GameSession& s) { crc_after_paused_probe = s.host().crc_log().records.size(); }));
+    CHECK(crc_after_paused_probe == crc_before);
+
+    // 2. Probe while actively ticking at realtime cadence.
+    owner.begin_run();
+    owner.wait_publication(3, 5000);
+    CHECK(coord.begin_eligibility_probe(owner, 1, mode, 2));
+    const auto r_ticking = wait_eligibility(coord);
+    CHECK(r_ticking.has_value());
+    if (r_ticking) {
+        CHECK(r_ticking->allowed && !r_ticking->cancelled && r_ticking->blocker_reason.empty());
+        CHECK(r_ticking->dialog_instance == 2 && r_ticking->sim_frame >= 1);
+    }
+    CHECK(!coord.eligibility_pending());
+
+    // 3. While tick-held: verify duplicate coalescing AND close/reopen dialog_instance 1 -> 2 on the same tick.
+    owner.set_tick_hold(true);
+    uint64_t held_frame = 0;
+    size_t crc_before_held = 0;
+    CHECK(run_owner_op_sync(owner, [&](game::GameSession& s) {
+        held_frame = s.host().frame();
+        crc_before_held = s.host().crc_log().records.size();
+    }));
+
+    {
+        struct Barrier {
+            std::mutex mu;
+            std::condition_variable cv;
+            bool entered = false;
+            bool release = false;
+        };
+        auto barrier = std::make_shared<Barrier>();
+        CHECK(owner.enqueue_session_op(
+            [barrier, &owner](game::GameSession&) {
+                std::unique_lock<std::mutex> lk(barrier->mu);
+                barrier->entered = true;
+                barrier->cv.notify_all();
+                barrier->cv.wait(lk, [&] { return barrier->release || owner.stop_requested(); });
+            },
+            [barrier]() {
+                std::lock_guard<std::mutex> lk(barrier->mu);
+                barrier->release = true;
+                barrier->cv.notify_all();
+            }));
+        {
+            std::unique_lock<std::mutex> lk(barrier->mu);
+            barrier->cv.wait_for(lk, std::chrono::seconds(5), [&] { return barrier->entered; });
+            CHECK(barrier->entered);
+        }
+
+        // Duplicate probe for identical (gen, mode, dialog_instance=1) must coalesce without allocating a new req_id.
+        const uint64_t seq_before = coord.next_request_id();
+        CHECK(coord.begin_eligibility_probe(owner, 1, mode, 1));
+        CHECK(coord.eligibility_pending() && coord.active_dialog_instance() == 1);
+        CHECK(coord.begin_eligibility_probe(owner, 1, mode, 1));
+        const uint64_t seq_after_dup = coord.next_request_id();
+        CHECK(seq_after_dup == seq_before + 2);  // +1 for first probe, +0 for duplicate, +1 for seq_after_dup
+
+        // Close dialog 1 and immediately reopen dialog 2 on the exact same tick.
+        coord.cancel_eligibility_probe(1);
+        CHECK(!coord.eligibility_pending() && coord.active_dialog_instance() == 0);
+        CHECK(coord.begin_eligibility_probe(owner, 1, mode, 2));
+        CHECK(coord.eligibility_pending() && coord.active_dialog_instance() == 2);
+        // Late cancel targeting dialog 1 must not disturb active dialog 2.
+        coord.cancel_eligibility_probe(1);
+        CHECK(coord.eligibility_pending() && coord.active_dialog_instance() == 2);
+
+        {
+            std::lock_guard<std::mutex> lk(barrier->mu);
+            barrier->release = true;
+        }
+        barrier->cv.notify_all();
+
+        const auto r_reopen = wait_eligibility(coord);
+        CHECK(r_reopen.has_value());
+        if (r_reopen) {
+            CHECK(r_reopen->allowed && !r_reopen->cancelled);
+            CHECK(r_reopen->dialog_instance == 2);
+            CHECK(r_reopen->sim_frame == held_frame);
+        }
+        // Drain any remaining queued ops via sync fence and ensure dialog 1's late reply was dropped.
+        CHECK(run_owner_op_sync(owner, [](game::GameSession&) {}));
+        CHECK(!coord.poll_eligibility().has_value());
+        CHECK(!coord.eligibility_pending());
+    }
+
+    // 3b. Verify stale commit_saved_crc from a retired session is rejected even after cancel_all().
+    {
+        CrcRecord dummy;
+        dummy.tick = held_frame + 100;
+        dummy.systems.push_back(0x123456789ABCDEF0ULL);
+        coord.cancel_all();
+        CHECK(!coord.commit_saved_crc(owner, 1, dummy));
+        size_t crc_after_stale = 0;
+        CHECK(run_owner_op_sync(owner, [&](game::GameSession& s) { crc_after_stale = s.host().crc_log().records.size(); }));
+        CHECK(crc_after_stale == crc_before_held);
+    }
+
+        // 4. Verify 0 CRC records were added by all eligibility probes.
+    size_t crc_after = 0;
+    CHECK(run_owner_op_sync(owner, [&](game::GameSession& s) { crc_after = s.host().crc_log().records.size(); }));
+    CHECK(crc_after == crc_before_held);
+
+    // 5. Cancellation on request_stop() must publish cancelled result immediately and never hang.
+    {
+        struct StopBarrier {
+            std::mutex mu;
+            std::condition_variable cv;
+            bool entered = false;
+            bool release = false;
+        };
+        auto sb = std::make_shared<StopBarrier>();
+        CHECK(owner.enqueue_session_op(
+            [sb, &owner](game::GameSession&) {
+                std::unique_lock<std::mutex> lk(sb->mu);
+                sb->entered = true;
+                sb->cv.notify_all();
+                sb->cv.wait(lk, [&] { return sb->release || owner.stop_requested(); });
+            },
+            [sb]() {
+                std::lock_guard<std::mutex> lk(sb->mu);
+                sb->release = true;
+                sb->cv.notify_all();
+            }));
+        {
+            std::unique_lock<std::mutex> lk(sb->mu);
+            sb->cv.wait_for(lk, std::chrono::seconds(5), [&] { return sb->entered; });
+            CHECK(sb->entered);
+        }
+
+        CHECK(coord.begin_eligibility_probe(owner, 1, mode, 99));
+        CHECK(coord.eligibility_pending());
+        owner.request_stop();
+        {
+            std::lock_guard<std::mutex> lk(sb->mu);
+            sb->release = true;
+        }
+        sb->cv.notify_all();
+
+        const auto r_cancelled = wait_eligibility(coord, 2000);
+        CHECK(r_cancelled.has_value());
+        if (r_cancelled) {
+            CHECK(r_cancelled->cancelled && !r_cancelled->allowed && r_cancelled->dialog_instance == 99);
+        }
+        CHECK(!coord.eligibility_pending());
+    }
+
+    owner.join();
+    CHECK(!owner.failed());
+    CHECK(fs::is_empty(elig_dir));
+    CHECK(lua::live_lua_vm_count() == base_vms);
+    verify_vm_trace(g_trace.snapshot(), {owner_tid, true, false, false, false});
+}
+
+// ------------------------------------------------------------------ 14b (#1929): Consistent save checkpoints & continuation
+void test_consistent_save_checkpoint_and_continuation_1929(Fixture& f) {
+    const uint64_t base_vms = lua::live_lua_vm_count();
+    const fs::path cp_dir = f.root / "cp_1929";
+    const fs::path not_a_dir = f.root / "not_a_dir_1929";
+    std::error_code ec;
+    remove_all_long(cp_dir, ec);
+    ec.clear();
+    fs::create_directories(cp_dir, ec);
+    CHECK(!ec);
+    write_file(not_a_dir, "blocker_file_for_failed_write_test");
+
+    constexpr uint32_t kCrcCadence = 5;
+    constexpr uint64_t kSaveTick = 7;
+    constexpr uint64_t kTotalTicks = 20;
+    constexpr uint64_t kRestoredTicks = kTotalTicks - kSaveTick;
+
+    auto run_case = [&](bool ai_lane, const game::SessionSpec& spec, const char* tag) {
+        const bool expect_ai_lane =
+#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
+            (f.data.ai && f.data.ai->tactical && spec.tactical_ai && ai_lane);
+#else
+            false;
+#endif
+        const bool allow_worker_create =
+#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
+            (f.data.ai && f.data.ai->tactical && spec.tactical_ai);
+#else
+            false;
+#endif
+        (void)ai_lane;
+
+        // 1. Uninterrupted reference run (ticks 0..kTotalTicks, crc_cadence=5).
+        CrcLog uninterrupted_crc;
+        {
+            jobs::JobSystem sim_js(jobs::JobSystemConfig{2});
+            game::SimOwnerConfig cfg;
+            cfg.data = &f.data;
+            cfg.sim_js = &sim_js;
+            cfg.spec = spec;
+            cfg.story_text = f.immutable_text;
+            cfg.crc_cadence = kCrcCadence;
+            cfg.max_ticks = kTotalTicks;
+            cfg.realtime_pacing = false;
+
+            game::SimOwner ref_owner;
+            std::string err;
+            CHECK(ref_owner.start(cfg, {}, &err));
+            ref_owner.wait_publication(kTotalTicks + 1, 15000);
+            ref_owner.join();
+            CHECK(ref_owner.completed() && !ref_owner.failed());
+            uninterrupted_crc = ref_owner.crc_log();
+            CHECK(count_crc_records_at_tick(uninterrupted_crc, kSaveTick) == 0);
+        }
+
+        // 2. Checkpoint run: hold at tick kSaveTick, test failed write, valid write + commit, repeated save dedupe, continue.
+        game::GamePresentationSaveData pres;
+        pres.presentation = {0x11, 0x22, 0x33, 0x44};
+        pres.has_presentation = true;
+        pres.build_tab_space = true;
+        pres.overlay = {0xAA, 0xBB};
+        pres.has_overlay = true;
+
+        std::string saved_path;
+        CrcLog continuation_crc;
+        {
+            TraceGuard tg;
+            jobs::JobSystem sim_js(jobs::JobSystemConfig{2});
+            game::SimOwnerConfig cfg;
+            cfg.data = &f.data;
+            cfg.sim_js = &sim_js;
+            cfg.spec = spec;
+            cfg.story_text = f.immutable_text;
+            cfg.crc_cadence = kCrcCadence;
+            cfg.max_ticks = kTotalTicks;
+            cfg.realtime_pacing = false;
+
+            game::SimOwner owner;
+            std::atomic<uint64_t> mode_inst{0};
+            game::SimOwnerHooks hooks;
+            hooks.on_session_ready = [&](game::GameSession& s, std::string&) {
+                mode_inst.store(s.active_mode_instance(), std::memory_order_release);
+                return true;
+            };
+            hooks.on_after_tick = [&](const game::GameSession&, uint64_t tick, std::string&) {
+                if (tick == kSaveTick) owner.set_tick_hold(true);
+                return true;
+            };
+
+            std::string err;
+            CHECK(owner.start(cfg, hooks, &err));
+            const std::thread::id owner_tid = owner.owner_thread_id();
+            owner.wait_publication(kSaveTick, 15000);
+
+            // Before checkpoint: tick kSaveTick has 0 CRC records.
+            size_t count_at_save_tick = 999;
+            CHECK(run_owner_op_sync(owner, [&](game::GameSession& s) {
+                CHECK(s.host().frame() == kSaveTick);
+                count_at_save_tick = count_crc_records_at_tick(s.host().crc_log(), kSaveTick);
+            }));
+            CHECK(count_at_save_tick == 0);
+
+            game::SessionSaveCoordinator coord;
+            game::SaveCheckpointRequest req;
+            req.session_generation = 1;
+            req.mode_instance = mode_inst.load(std::memory_order_acquire);
+            req.name = std::string("cp_") + tag;
+            req.title = std::string("Checkpoint ") + tag;
+            req.saved_at = 1929;
+            req.dir = path_to_utf8(cp_dir);
+            CHECK(coord.request_save_checkpoint(owner, req));
+            auto cp1 = wait_checkpoint(coord);
+            CHECK(cp1.has_value());
+            CHECK(!coord.checkpoint_pending());
+
+            if (cp1) {
+                CHECK(cp1->ok && !cp1->refused && !cp1->cancelled);
+                CHECK(cp1->save_tick == kSaveTick);
+                CHECK(cp1->has_pending_crc && cp1->pending_crc.tick == kSaveTick);
+
+                // Capturing checkpoint alone must NOT mutate CrcLog.
+                CHECK(run_owner_op_sync(owner, [&](game::GameSession& s) {
+                    count_at_save_tick = count_crc_records_at_tick(s.host().crc_log(), kSaveTick);
+                }));
+                CHECK(count_at_save_tick == 0);
+
+                // Failed write (bad destination path): must fail and commit 0 CRC records.
+                game::SaveCheckpointResult bad_cp = *cp1;
+                std::string bad_err;
+                CHECK(!game::write_checkpoint_file(bad_cp, pres, path_to_utf8(not_a_dir), "fail_1929", nullptr, &bad_err));
+                CHECK(!bad_err.empty());
+                CHECK(run_owner_op_sync(owner, [&](game::GameSession& s) {
+                    count_at_save_tick = count_crc_records_at_tick(s.host().crc_log(), kSaveTick);
+                }));
+                CHECK(count_at_save_tick == 0);
+
+                // Successful write with updated paused presentation payload, then commit pending_crc.
+                std::string write_err;
+                CHECK(game::write_checkpoint_file(*cp1, pres, path_to_utf8(cp_dir), req.name, &saved_path, &write_err));
+                CHECK(!saved_path.empty());
+                CHECK(coord.commit_saved_crc(owner, 1, cp1->pending_crc));
+                CHECK(run_owner_op_sync(owner, [&](game::GameSession& s) {
+                    count_at_save_tick = count_crc_records_at_tick(s.host().crc_log(), kSaveTick);
+                }));
+                CHECK(count_at_save_tick == 1);
+
+                // Repeated save on the SAME tick kSaveTick must NOT add a duplicate CRC record.
+                game::SaveCheckpointRequest req2 = req;
+                req2.name = std::string("cp_") + tag + "_repeat";
+                CHECK(coord.request_save_checkpoint(owner, req2));
+                auto cp2 = wait_checkpoint(coord);
+                CHECK(cp2.has_value() && cp2->ok && cp2->has_pending_crc && cp2->save_tick == kSaveTick);
+                if (cp2 && cp2->ok) {
+                    std::string dup_path, dup_err;
+                    CHECK(game::write_checkpoint_file(*cp2, pres, path_to_utf8(cp_dir), req2.name, &dup_path, &dup_err));
+                    CHECK(coord.commit_saved_crc(owner, 1, cp2->pending_crc));
+                }
+                CHECK(run_owner_op_sync(owner, [&](game::GameSession& s) {
+                    count_at_save_tick = count_crc_records_at_tick(s.host().crc_log(), kSaveTick);
+                }));
+                CHECK(count_at_save_tick == 1);
+            }
+
+            // Release tick hold and run to kTotalTicks.
+            owner.set_tick_hold(false);
+            owner.wait_publication(kTotalTicks + 1, 15000);
+            owner.join();
+            CHECK(owner.completed() && !owner.failed());
+            continuation_crc = owner.crc_log();
+            CHECK(count_crc_records_at_tick(continuation_crc, kSaveTick) == 1);
+
+            // Continuation CRCs (excluding the checkpoint tick itself) must match uninterrupted run bit-for-bit.
+            CrcLog cont_cadence_only;
+            cont_cadence_only.systems = continuation_crc.systems;
+            cont_cadence_only.parity_parts = continuation_crc.parity_parts;
+            for (const CrcRecord& r : continuation_crc.records) {
+                if (r.tick != kSaveTick) cont_cadence_only.records.push_back(r);
+            }
+            const CrcDivergence d_cont = first_divergence(uninterrupted_crc, cont_cadence_only);
+            CHECK(!d_cont.diverged && cont_cadence_only.records.size() == uninterrupted_crc.records.size());
+
+            CHECK(lua::live_lua_vm_count() == base_vms);
+            const VmTraceReport rep =
+                verify_vm_trace(g_trace.snapshot(), {owner_tid, true, allow_worker_create, expect_ai_lane, true});
+            if (expect_ai_lane) CHECK(rep.ai_lane_roundtrips > 0);
+        }
+
+        // 3. Restore from the written checkpoint on a fresh dedicated SimOwner and verify parity from tick kSaveTick.
+        if (!saved_path.empty()) {
+            TraceGuard tg;
+            jobs::JobSystem sim_js(jobs::JobSystemConfig{2});
+            game::SimOwnerConfig cfg;
+            cfg.data = &f.data;
+            cfg.sim_js = &sim_js;
+            cfg.save_path = saved_path;
+            cfg.story_text = f.immutable_text;
+            cfg.crc_cadence = kCrcCadence;
+            cfg.max_ticks = kRestoredTicks;
+            cfg.realtime_pacing = false;
+
+            game::LoadedSessionSnapshot snap;
+            game::SimOwnerHooks hooks;
+            hooks.on_session_ready = [&](game::GameSession& s, std::string&) {
+                snap = game::extract_loaded_session_snapshot(s);
+                return true;
+            };
+
+            game::SimOwner restored;
+            std::string err;
+            CHECK(restored.start(cfg, hooks, &err));
+            const std::thread::id restored_tid = restored.owner_thread_id();
+            restored.wait_publication(kRestoredTicks + 1, 15000);
+            restored.join();
+            CHECK(restored.completed() && !restored.failed());
+
+            // Verify patched v5 presentation payload round-tripped cleanly through LoadedSessionSnapshot.
+            CHECK(snap.loaded && snap.frame == kSaveTick);
+            CHECK(snap.loaded_presentation.has_value() && *snap.loaded_presentation == pres.presentation);
+            CHECK(snap.loaded_build_tab_space == true);
+            CHECK(snap.loaded_overlay.has_value() && *snap.loaded_overlay == pres.overlay);
+
+            // Restored CRCs from tick kSaveTick..kTotalTicks must match continuation CRCs bit-for-bit.
+            CrcLog cont_from_save;
+            cont_from_save.systems = continuation_crc.systems;
+            cont_from_save.parity_parts = continuation_crc.parity_parts;
+            for (const CrcRecord& r : continuation_crc.records) {
+                if (r.tick >= kSaveTick) cont_from_save.records.push_back(r);
+            }
+            const CrcDivergence d_res = first_divergence(cont_from_save, restored.crc_log());
+            CHECK(!d_res.diverged && restored.crc_log().records.size() == cont_from_save.records.size());
+
+            CHECK(lua::live_lua_vm_count() == base_vms);
+            const VmTraceReport rep =
+                verify_vm_trace(g_trace.snapshot(), {restored_tid, true, allow_worker_create, expect_ai_lane, true});
+            if (expect_ai_lane) CHECK(rep.ai_lane_roundtrips > 0);
+        }
+    };
+
+#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
+    if (f.data.ai && f.data.ai->tactical) {
+        const game::SessionSpec space_spec = make_space_skirmish_spec(f, 900);
+        for (bool ai_lane : {false, true}) {
+            const ScopedAiLane lane_guard(f.data, ai_lane);
+            run_case(ai_lane, space_spec, ai_lane ? "space_lane_on" : "space_lane_off");
+        }
+    } else
+#endif
+    {
+        run_case(false, f.campaign_spec, "campaign");
+    }
+}
+
+// ------------------------------------------------------------------ 14c (#1930): Replacement restore beside parked owner + 09g
+void test_replacement_restore_beside_parked_session_1930(Fixture& f) {
+    const uint64_t base_vms = lua::live_lua_vm_count();
+    const fs::path swap_dir = f.root / "swap_1930";
+    std::error_code ec;
+    remove_all_long(swap_dir, ec);
+    ec.clear();
+    fs::create_directories(swap_dir, ec);
+    CHECK(!ec);
+
+    // 0. Direct 09g tactical plot VM fallback_values proof: StorySession::attach_tactical / load_tactical must wire
+    //    host.fallback_values from StorySession::Families without touching process_global_values().
+    {
+        jobs::JobSystem js(jobs::JobSystemConfig{0});
+        auto gs = std::make_unique<game::GameSession>(f.data, js, f.campaign_spec, f.immutable_text);
+        CHECK(gs->start());
+        auto* gal = const_cast<galactic::GalacticSim*>(gs->galaxy());
+        CHECK(gal != nullptr);
+        if (gal) {
+            GameRandom rng(1930u, 1930u);
+            lua::GlobalValueStore session_fallback;
+            sim::StorySession tac_story(*gal, const_cast<objects::ObjectStore&>(gal->store()), f.data.types, rng);
+            sim::StoryStart st;
+            st.files = f.data.files.get();
+            st.global_values = nullptr;  // force GlobalValue.Set through host.fallback_values
+            st.fallback_values = &session_fallback;
+            CHECK(tac_story.start(st));
+
+            objects::ObjectStore tac_store(objects::ModeKind::Space, objects::StoreKind::Primary, f.data.types);
+            sim::StoryBattleStart sbs;
+            sbs.store = &tac_store;
+            sbs.local_player = 0;
+            sbs.plots_file = "Tac_Plots_09g.xml";
+            std::vector<std::string> diag;
+            CHECK(tac_story.begin_battle(sbs, 1, &diag));
+
+            const lua::AiGlobalValue got = session_fallback.get("tac_09g_sentinel");
+            CHECK(got.kind == lua::AiGlobalValue::Number && got.number == 909.0);
+
+            // Process-wide fallback must NOT have received tac_09g_sentinel.
+            lua::LuaHost probe_host;
+            probe_host.fallback_values = nullptr;
+            lua::LuaVm probe_vm(probe_host);
+            std::string lua_err;
+            CHECK(probe_vm.run("if GlobalValue.Get('tac_09g_sentinel') ~= nil then error('leaked_09g') end",
+                               "probe_09g.lua", &lua_err));
+            tac_story.end_battle(-1, 2);
+        }
+        gs.reset();
+        CHECK(lua::live_lua_vm_count() == base_vms);
+    }
+
+    // Prepare valid save (at tick 3), corrupt-chunk save, and mismatched-data GameData.
+    std::string valid_save_path;
+    {
+        jobs::JobSystem js(jobs::JobSystemConfig{0});
+        auto s = std::make_unique<game::GameSession>(f.data, js, f.campaign_spec, f.immutable_text);
+        CHECK(s->start());
+        for (int i = 0; i < 3; ++i) CHECK(s->tick());
+        std::string err;
+        CHECK(game::save_game(*s, path_to_utf8(swap_dir), "valid_1930", "s1930", 1, &valid_save_path, &err));
+    }
+
+    std::string corrupt_chunk_path;
+    {
+        SaveFile sf;
+        std::string rerr;
+        CHECK(game::read_save_file(valid_save_path, sf, &rerr));
+        const SaveChunk* sc = sf.find("story");
+        CHECK(sc != nullptr);
+        if (sc) {
+            ByteWriter bad;
+            bad.u32(0xDEAD1930u);
+            CHECK(sf.replace("story", sc->version, bad));
+            corrupt_chunk_path = path_to_utf8(swap_dir / "corrupt_story_1930.alsv");
+            std::string werr;
+            CHECK(game::write_save_file(sf, corrupt_chunk_path, &werr));
+        }
+    }
+
+    auto alt_data = std::make_unique<game::GameData>();
+    {
+        const fs::path alt_root = f.root / "mismatched_data_1930";
+        remove_all_long(alt_root, ec);
+        ec.clear();
+        fs::create_directories(alt_root / "Data", ec);
+        if (!ec) fs::copy(f.root / "Data", alt_root / "Data", fs::copy_options::recursive, ec);
+        CHECK(!ec);
+        const fs::path alt_types = alt_root / "Data/XML/GSTypes.xml";
+        std::string xml = ::alamo::test::read_file(alt_types);
+        const size_t pos = xml.find("<GS>");
+        CHECK(pos != std::string::npos);
+        if (pos != std::string::npos) {
+            xml.insert(pos + 4, "\n <Projectile Name=\"Mismatch_Type_1930\"><Max_Speed>12</Max_Speed></Projectile>");
+            write_file(alt_types, xml);
+            std::string lerr;
+            CHECK(game::load_game_data_dir(path_to_utf8(alt_root), *alt_data, &lerr));
+        }
+    }
+
+    constexpr uint64_t kControlTicks = 12;
+    auto seed_sentinel = [](game::GameSession& s, std::string&) {
+        lua::AiGlobalValue sentinel;
+        sentinel.kind = lua::AiGlobalValue::Number;
+        sentinel.number = 777.0;
+        s.host().fallback_values()->set("sentinel_09g", sentinel);
+        return true;
+    };
+
+    // Untouched control run for bit-identical CRC comparison.
+    CrcLog control_crc;
+    {
+        jobs::JobSystem sim_js(jobs::JobSystemConfig{2});
+        game::SimOwnerConfig cfg;
+        cfg.data = &f.data;
+        cfg.sim_js = &sim_js;
+        cfg.spec = f.campaign_spec;
+        cfg.story_text = f.immutable_text;
+        cfg.crc_cadence = 1;
+        cfg.max_ticks = kControlTicks;
+        cfg.realtime_pacing = false;
+
+        game::SimOwnerHooks hooks;
+        hooks.on_session_ready = seed_sentinel;
+        game::SimOwner ctrl;
+        std::string err;
+        CHECK(ctrl.start(cfg, hooks, &err));
+        ctrl.wait_publication(kControlTicks + 1, 10000);
+        ctrl.join();
+        CHECK(ctrl.completed() && !ctrl.failed());
+        control_crc = ctrl.crc_log();
+    }
+
+    // 1. Active session with 09g sentinel survives 3 failed replacement loads (missing, corrupt chunk, mismatched data)
+    //    and continues to bit-identical CRC parity with untouched control.
+    {
+        jobs::JobSystem sim_js(jobs::JobSystemConfig{2});
+        auto active = std::make_unique<game::SimOwner>();
+        game::SimOwnerConfig cfg;
+        cfg.data = &f.data;
+        cfg.sim_js = &sim_js;
+        cfg.spec = f.campaign_spec;
+        cfg.story_text = f.immutable_text;
+        cfg.crc_cadence = 1;
+        cfg.max_ticks = kControlTicks;
+        cfg.realtime_pacing = false;
+
+        game::SimOwner* active_raw = active.get();
+        game::SimOwnerHooks hooks;
+        hooks.on_session_ready = seed_sentinel;
+        hooks.on_after_tick = [active_raw](const game::GameSession&, uint64_t tick, std::string&) {
+            if (tick == 3 || tick == 6 || tick == 9) active_raw->set_tick_hold(true);
+            return true;
+        };
+
+        std::string err;
+        CHECK(active->start(cfg, hooks, &err));
+        const std::thread::id active_tid = active->owner_thread_id();
+        const uint64_t vms_with_active = lua::live_lua_vm_count();
+        CHECK(vms_with_active > base_vms);
+
+        auto verify_sentinel_intact = [&]() {
+            lua::AiGlobalValue got;
+            size_t store_size = 0;
+            CHECK(run_owner_op_sync(*active, [&](game::GameSession& s) {
+                got = s.host().fallback_values()->get("sentinel_09g");
+                store_size = s.host().fallback_values()->size();
+            }));
+            CHECK(got.kind == lua::AiGlobalValue::Number && got.number == 777.0);
+            CHECK(store_size == 1);
+        };
+
+        // (a) Missing / unreadable save file at tick 3.
+        active->wait_publication(3, 10000);
+        {
+            TraceGuard tg;
+            game::SimOwnerConfig cand_cfg;
+            cand_cfg.data = &f.data;
+            cand_cfg.sim_js = &sim_js;
+            cand_cfg.save_path = path_to_utf8(swap_dir / "does_not_exist_1930.alsv");
+            cand_cfg.story_text = f.immutable_text;
+            game::LoadedSessionSnapshot snap;
+            bool diff = false;
+            std::string cerr;
+            CHECK(!game::restore_replacement_session(active, cand_cfg, {}, snap, &diff, &cerr));
+            CHECK(!diff && !cerr.empty());
+            const auto unpark_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (active && active->is_parked() && std::chrono::steady_clock::now() < unpark_deadline) {
+                std::this_thread::yield();
+            }
+            CHECK(active && active->running() && !active->is_parked());
+            CHECK(g_trace.snapshot().empty());
+            CHECK(lua::live_lua_vm_count() == vms_with_active);
+            verify_sentinel_intact();
+        }
+        active->set_tick_hold(false);
+
+        // (b) Corrupt / truncated story chunk at tick 6 (candidate VMs built then closed on candidate owner).
+        active->wait_publication(6, 10000);
+        {
+            TraceGuard tg;
+            game::SimOwnerConfig cand_cfg;
+            cand_cfg.data = &f.data;
+            cand_cfg.sim_js = &sim_js;
+            cand_cfg.save_path = corrupt_chunk_path;
+            cand_cfg.story_text = f.immutable_text;
+            game::LoadedSessionSnapshot snap;
+            bool diff = false;
+            std::string cerr;
+            CHECK(!game::restore_replacement_session(active, cand_cfg, {}, snap, &diff, &cerr));
+            CHECK(!diff && !cerr.empty());
+            const auto unpark_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (active && active->is_parked() && std::chrono::steady_clock::now() < unpark_deadline) {
+                std::this_thread::yield();
+            }
+            CHECK(active && active->running() && !active->is_parked());
+            const auto recs = g_trace.snapshot();
+            CHECK(!recs.empty());
+            if (!recs.empty()) {
+                const std::thread::id cand_tid = recs.front().thread;
+                CHECK(cand_tid != active_tid && cand_tid != std::this_thread::get_id());
+                verify_vm_trace(recs, {cand_tid, true, false, false, false});
+            }
+            CHECK(lua::live_lua_vm_count() == vms_with_active);
+            verify_sentinel_intact();
+        }
+        active->set_tick_hold(false);
+
+        // (c) Mismatched data fingerprint at tick 9: different_data == true must be surfaced!
+        active->wait_publication(9, 10000);
+        {
+            TraceGuard tg;
+            game::SimOwnerConfig cand_cfg;
+            cand_cfg.data = alt_data.get();
+            cand_cfg.sim_js = &sim_js;
+            cand_cfg.save_path = valid_save_path;
+            cand_cfg.allow_different_data = false;
+            cand_cfg.story_text = f.immutable_text;
+            game::LoadedSessionSnapshot snap;
+            bool diff = false;
+            std::string cerr;
+            CHECK(!game::restore_replacement_session(active, cand_cfg, {}, snap, &diff, &cerr));
+            CHECK(diff && !cerr.empty());
+            const auto unpark_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (active && active->is_parked() && std::chrono::steady_clock::now() < unpark_deadline) {
+                std::this_thread::yield();
+            }
+            CHECK(active && active->running() && !active->is_parked());
+            const auto recs = g_trace.snapshot();
+            CHECK(!recs.empty());
+            if (!recs.empty()) {
+                const std::thread::id cand_tid = recs.front().thread;
+                CHECK(cand_tid != active_tid && cand_tid != std::this_thread::get_id());
+                verify_vm_trace(recs, {cand_tid, true, false, false, false});
+            }
+            CHECK(lua::live_lua_vm_count() == vms_with_active);
+            verify_sentinel_intact();
+        }
+        active->set_tick_hold(false);
+
+        active->wait_publication(kControlTicks + 1, 10000);
+        active->join();
+        CHECK(active->completed() && !active->failed());
+        const CrcDivergence d = first_divergence(control_crc, active->crc_log());
+        CHECK(!d.diverged && active->crc_log().records.size() == control_crc.records.size());
+        active.reset();
+        CHECK(lua::live_lua_vm_count() == base_vms);
+    }
+
+    // 2. Successful replacement loads (including loading the SAME save twice) with strict outgoing join before tick 1.
+    constexpr uint64_t kReplaceTicks = 8;
+    CrcLog ref_restored_crc;
+    {
+        jobs::JobSystem sim_js(jobs::JobSystemConfig{2});
+        game::SimOwnerConfig cfg;
+        cfg.data = &f.data;
+        cfg.sim_js = &sim_js;
+        cfg.save_path = valid_save_path;
+        cfg.story_text = f.immutable_text;
+        cfg.crc_cadence = 1;
+        cfg.max_ticks = kReplaceTicks;
+        cfg.realtime_pacing = false;
+
+        game::SimOwner ref;
+        std::string err;
+        CHECK(ref.start(cfg, {}, &err));
+        ref.wait_publication(kReplaceTicks + 1, 10000);
+        ref.join();
+        CHECK(ref.completed() && !ref.failed());
+        ref_restored_crc = ref.crc_log();
+    }
+
+    {
+        TraceGuard tg;
+        jobs::JobSystem sim_js(jobs::JobSystemConfig{2});
+        auto active = std::make_unique<game::SimOwner>();
+        game::SimOwnerConfig init_cfg;
+        init_cfg.data = &f.data;
+        init_cfg.sim_js = &sim_js;
+        init_cfg.spec = f.campaign_spec;
+        init_cfg.story_text = f.immutable_text;
+        init_cfg.crc_cadence = 1;
+        init_cfg.max_ticks = 0;
+        init_cfg.realtime_pacing = false;
+
+        game::SimOwner* init_raw = active.get();
+        game::SimOwnerHooks init_hooks;
+        init_hooks.on_session_ready = seed_sentinel;
+        init_hooks.on_after_tick = [init_raw](const game::GameSession&, uint64_t tick, std::string&) {
+            if (tick == 4) init_raw->set_tick_hold(true);
+            return true;
+        };
+
+        std::string err;
+        CHECK(active->start(init_cfg, init_hooks, &err));
+        const std::thread::id outgoing_tid = active->owner_thread_id();
+        const uint64_t vms_single_session = lua::live_lua_vm_count();
+        active->wait_publication(4, 10000);
+
+        // First replacement load of valid_save_path (start_paused=true so we prove outgoing joined BEFORE tick 1).
+        game::SimOwnerConfig cand1_cfg;
+        cand1_cfg.data = &f.data;
+        cand1_cfg.sim_js = &sim_js;
+        cand1_cfg.save_path = valid_save_path;
+        cand1_cfg.story_text = f.immutable_text;
+        cand1_cfg.crc_cadence = 1;
+        cand1_cfg.max_ticks = 0;
+        cand1_cfg.realtime_pacing = false;
+        cand1_cfg.start_paused = true;
+
+        std::atomic<game::SimOwner*> cand1_ptr{nullptr};
+        game::SimOwnerHooks cand1_hooks;
+        cand1_hooks.on_after_tick = [&cand1_ptr](const game::GameSession&, uint64_t tick, std::string&) {
+            if (tick == 4) {
+                if (auto* p = cand1_ptr.load(std::memory_order_acquire)) p->set_tick_hold(true);
+            }
+            return true;
+        };
+
+        game::LoadedSessionSnapshot snap1;
+        bool diff1 = false;
+        std::string err1;
+        CHECK(game::restore_replacement_session(active, cand1_cfg, cand1_hooks, snap1, &diff1, &err1));
+        CHECK(!diff1 && err1.empty());
+        CHECK(snap1.loaded && snap1.frame == 3 && snap1.story_running);
+        const std::thread::id cand1_tid = active->owner_thread_id();
+        CHECK(cand1_tid != outgoing_tid && cand1_tid != std::this_thread::get_id());
+        // Outgoing session is ALREADY joined & its VMs closed while replacement #1 is still at tick 0!
+        CHECK(active->ticks_completed() == 0);
+        CHECK(lua::live_lua_vm_count() == vms_single_session);
+
+        // Replacement session must have a clean 09g fallback store (no sentinel_09g from outgoing).
+        bool cand1_clean_fallback = false;
+        CHECK(run_owner_op_sync(*active, [&](game::GameSession& s) {
+            cand1_clean_fallback = s.host().fallback_values()->get("sentinel_09g").kind == lua::AiGlobalValue::Nil &&
+                                   s.host().fallback_values()->size() == 0;
+        }));
+        CHECK(cand1_clean_fallback);
+
+        cand1_ptr.store(active.get(), std::memory_order_release);
+        active->begin_run();
+        active->wait_publication(4, 10000);
+
+        // Second replacement load of the EXACT SAME SAVE while replacement #1 is alive!
+        game::SimOwnerConfig cand2_cfg;
+        cand2_cfg.data = &f.data;
+        cand2_cfg.sim_js = &sim_js;
+        cand2_cfg.save_path = valid_save_path;
+        cand2_cfg.story_text = f.immutable_text;
+        cand2_cfg.crc_cadence = 1;
+        cand2_cfg.max_ticks = kReplaceTicks;
+        cand2_cfg.realtime_pacing = false;
+        cand2_cfg.start_paused = true;
+
+        game::LoadedSessionSnapshot snap2;
+        bool diff2 = false;
+        std::string err2;
+        CHECK(game::restore_replacement_session(active, cand2_cfg, {}, snap2, &diff2, &err2));
+        CHECK(!diff2 && err2.empty());
+        CHECK(snap2.loaded && snap2.frame == 3 && snap2.story_running);
+        const std::thread::id cand2_tid = active->owner_thread_id();
+        CHECK(cand2_tid != cand1_tid && cand2_tid != outgoing_tid && cand2_tid != std::this_thread::get_id());
+        // Replacement #1 is ALREADY joined & closed while replacement #2 is still at tick 0!
+        CHECK(active->ticks_completed() == 0);
+        CHECK(lua::live_lua_vm_count() == vms_single_session);
+
+        active->begin_run();
+        active->wait_publication(kReplaceTicks + 1, 10000);
+        active->join();
+        CHECK(active->completed() && !active->failed());
+        const CrcDivergence d2 = first_divergence(ref_restored_crc, active->crc_log());
+        CHECK(!d2.diverged && active->crc_log().records.size() == ref_restored_crc.records.size());
+        active.reset();
+
+        CHECK(lua::live_lua_vm_count() == base_vms);
+        verify_multi_owner_vm_trace(g_trace.snapshot(), {outgoing_tid, cand1_tid, cand2_tid}, false, false, false);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -1713,6 +2692,9 @@ int main() {
         test_failed_initialization_and_failed_restore(f);
         test_restore_and_zero_worker_determinism(f);
         test_cancel_ai_handoff_and_detached_gc(f);
+        test_async_save_eligibility_cancel_and_reopen_1928(f);
+        test_consistent_save_checkpoint_and_continuation_1929(f);
+        test_replacement_restore_beside_parked_session_1930(f);
     }
     std::error_code ec;
     remove_all_long(f.root, ec);

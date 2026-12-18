@@ -260,6 +260,7 @@ void StorySession::lua_note(const Script& sc, std::string_view what) {
 bool StorySession::start(const StoryStart& st, std::vector<std::string>* diagnostics) {
     files_ = st.files;
     global_values_ = st.global_values;  // Int-final
+    lua_->fallback_values = st.fallback_values;
     auto note =[diagnostics](std::string m) {
         if (diagnostics) diagnostics->push_back(std::move(m));
     };
@@ -322,6 +323,7 @@ bool StorySession::start(const StoryStart& st, std::vector<std::string>* diagnos
             host.rng = rng_;
             host.files = files_;
             host.campaign = true;
+            host.fallback_values = st.fallback_values;
             lua::LuaVmOptions opt;
             opt.script_name = script;
             sc.vm = std::make_unique<lua::LuaVm>(host, opt);

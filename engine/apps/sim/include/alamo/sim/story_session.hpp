@@ -201,6 +201,9 @@ struct StoryStart {
     // Int-final: the session-wide GlobalValue table attached to every plot VM (SimHost::start_story fills it with
     // SimHost::global_values() when null). Null: the process table (L1 bindings fallback).
     lua::GlobalValueStore* global_values = nullptr;
+    // #1929 (09g): per-session fallback GlobalValue store used when neither a table nor an AI host is attached
+    // (SimHost::start_story fills it with SimHost::fallback_values() when null).
+    lua::GlobalValueStore* fallback_values = nullptr;
 };
 
 // Host events (not from the galactic stream).

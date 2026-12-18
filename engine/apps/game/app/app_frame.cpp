@@ -805,6 +805,16 @@ void App::frame() {
     std::vector<ui::MenuAction> acts;
     ui_.front.update(controls_.gui_events, raw, acts);
     handle_menu_actions(acts);
+    if (menu_.saves.async_ops) {
+        if (auto elig = menu_.saves.async_ops->poll_eligibility();
+            elig && !elig->cancelled && elig->session_generation == session_ui_.admission.session_generation) {
+            ui::SaveEligibilityStatus status;
+            status.state = elig->allowed ? ui::SaveEligibility::Allowed : ui::SaveEligibility::Blocked;
+            if (!elig->allowed) status.text = port_text(ui::utf8_to_utf32(elig->blocker_reason));
+            status.dialog_instance = elig->dialog_instance;
+            ui_.front.set_save_eligibility(std::move(status));
+        }
+    }
     // Give menu actions priority over loading the next background.
     const bool started_demo = attract_step(raw);
     poll_mod_check(mods_, ui_.front, ui_.text.language);  // a finished mod load report goes to the picker

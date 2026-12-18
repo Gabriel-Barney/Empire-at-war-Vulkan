@@ -12,6 +12,9 @@
 #ifdef ALAMO_GAME_HAVE_GALACTIC_AI
 #include "alamo/ai/galactic_ai.hpp"
 #endif
+#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+#include "alamo/sim/battle_ai.hpp"
+#endif
 
 namespace alamo::game {
 
@@ -24,6 +27,62 @@ namespace {
 // presentation state follows as a section (game_session.hpp, set_presentation_writer); 1 = none. Only the current version
 // is read (docs/DECISIONS.md "Save versions: only the current one until 1.0").
 constexpr uint32_t kGameChunkVersion = 5;
+
+struct GameChunkV5 {
+    bool paused = false;
+    bool pause_pending = false;
+    bool invaded = false;
+    bool choice_sent = false;
+    uint64_t events_seen = 0;
+    std::vector<uint8_t> presentation;
+    bool banner_sent = false;
+    bool build_tab_space = false;
+    std::vector<uint8_t> overlay;
+};
+
+template <class PresFn, class OverlayFn>
+void write_game_chunk_v5(ByteWriter& w, bool paused, bool pause_pending, bool invaded, bool choice_sent,
+                         uint64_t events_seen, PresFn&& write_presentation, bool banner_sent, bool build_tab_space,
+                         OverlayFn&& write_overlay) {
+    w.u32(kGameChunkVersion);
+    w.boolean(paused).boolean(pause_pending).boolean(invaded).boolean(choice_sent);
+    w.u64(events_seen);
+    put_section(w, std::forward<PresFn>(write_presentation));
+    w.boolean(banner_sent);
+    w.boolean(build_tab_space);  // v4 (#1003)
+    put_section(w, std::forward<OverlayFn>(write_overlay));  // v5 (#1014)
+}
+
+bool read_game_chunk_v5(ByteReader& r, GameChunkV5& out, std::string* err = nullptr) {
+    auto fail = [err](std::string msg) {
+        if (err) *err = std::move(msg);
+        return false;
+    };
+    const uint32_t version = r.u32();
+    if (!r.ok() || !save_version_current("game (GameSession)", version, {kGameChunkVersion}))
+        return fail("unsupported game chunk version");
+    out.paused = r.boolean();
+    out.pause_pending = r.boolean();
+    out.invaded = r.boolean();
+    out.choice_sent = r.boolean();
+    out.events_seen = r.u64();
+    if (!get_section(r, [&](ByteReader& s) {
+            const std::span<const uint8_t> b = s.raw(s.remaining());
+            out.presentation.assign(b.begin(), b.end());
+            return true;
+        }))
+        return fail("invalid game chunk presentation section");
+    out.banner_sent = r.boolean();
+    out.build_tab_space = r.boolean();  // v4 (#1003)
+    if (!get_section(r, [&](ByteReader& s) {  // v5 (#1014)
+            const std::span<const uint8_t> b = s.raw(s.remaining());
+            out.overlay.assign(b.begin(), b.end());
+            return true;
+        }))
+        return fail("invalid game chunk overlay section");
+    if (!r.ok()) return fail("truncated game chunk");
+    return true;
+}
 
 std::string join_names(const std::vector<std::string>& v) {
     std::string s;
@@ -205,54 +264,58 @@ void GameSession::describe_session() {
 }
 
 void GameSession::write_game_state(ByteWriter& w) const {
-    w.u32(kGameChunkVersion);
-    w.boolean(paused_).boolean(pause_pending_).boolean(invaded_).boolean(choice_sent_);
-    w.u64(static_cast<uint64_t>(events_seen_));
-    put_section(w, [this](ByteWriter& s) {
-        if (presentation_writer_) presentation_writer_(s);
-        else s.raw(loaded_presentation_);
-    });
-    w.boolean(banner_sent_);
-    w.boolean(build_tab_source_ ? build_tab_source_() : loaded_build_tab_space_);  // v4 (#1003)
-    put_section(w, [this](ByteWriter& s) {  // v5 (#1014)
-        if (overlay_writer_) overlay_writer_(s);
-        else s.raw(loaded_overlay_);
-    });
+    write_game_chunk_v5(
+        w, paused_, pause_pending_, invaded_, choice_sent_, static_cast<uint64_t>(events_seen_),
+        [this](ByteWriter& s) {
+            if (presentation_writer_) presentation_writer_(s);
+            else s.raw(loaded_presentation_);
+        },
+        banner_sent_, build_tab_source_ ? build_tab_source_() : loaded_build_tab_space_,
+        [this](ByteWriter& s) {
+            if (overlay_writer_) overlay_writer_(s);
+            else s.raw(loaded_overlay_);
+        });
 }
 
 bool GameSession::read_game_state(ByteReader& r) {
-    const uint32_t version = r.u32();
-    if (!r.ok() || !save_version_current("game (GameSession)", version, {kGameChunkVersion})) return false;
-    const bool paused = r.boolean(), pending = r.boolean(), invaded = r.boolean(), choice = r.boolean();
-    const uint64_t seen = r.u64();
-    std::vector<uint8_t> presentation;
-    if (!get_section(r, [&](ByteReader& s) {
-            const std::span<const uint8_t> b = s.raw(s.remaining());
-            presentation.assign(b.begin(), b.end());
-            return true;
-        }))
-        return false;
-    const bool banner = r.boolean();
-    const bool space_tab = r.boolean();  // v4 (#1003)
-    std::vector<uint8_t> overlay;        // v5 (#1014)
-    if (!get_section(r, [&](ByteReader& s) {
-            const std::span<const uint8_t> b = s.raw(s.remaining());
-            overlay.assign(b.begin(), b.end());
-            return true;
-        }))
-        return false;
-    if (!r.ok()) return false;
-    banner_sent_ = banner;
-    loaded_build_tab_space_ = space_tab;
-    loaded_overlay_ = std::move(overlay);
+    GameChunkV5 chunk;
+    if (!read_game_chunk_v5(r, chunk)) return false;
+    banner_sent_ = chunk.banner_sent;
+    loaded_build_tab_space_ = chunk.build_tab_space;
+    loaded_overlay_ = std::move(chunk.overlay);
     overlay_taken_ = false;
-    loaded_presentation_ = std::move(presentation);
+    loaded_presentation_ = std::move(chunk.presentation);
     presentation_taken_ = false;
-    paused_ = paused;
-    pause_pending_ = pending;
-    invaded_ = invaded;
-    choice_sent_ = choice;
-    events_seen_ = static_cast<size_t>(std::min<uint64_t>(seen, 0xFFFFFFFFull));  // tap_events clamps to the stream
+    paused_ = chunk.paused;
+    pause_pending_ = chunk.pause_pending;
+    invaded_ = chunk.invaded;
+    choice_sent_ = chunk.choice_sent;
+    events_seen_ = static_cast<size_t>(std::min<uint64_t>(chunk.events_seen, 0xFFFFFFFFull));  // tap_events clamps to the stream
+    return true;
+}
+
+bool patch_game_chunk_v5_presentation(SaveFile& sf, const std::vector<uint8_t>* presentation,
+                                      std::optional<bool> build_tab_space, const std::vector<uint8_t>* overlay,
+                                      std::string* err) {
+    auto fail = [err](std::string msg) {
+        if (err) *err = std::move(msg);
+        return false;
+    };
+    const SaveChunk* g = sf.find("game");
+    if (!g) return fail("game chunk missing");
+    ByteReader r(g->data);
+    GameChunkV5 chunk;
+    if (!read_game_chunk_v5(r, chunk, err)) return false;
+    if (!r.done()) return fail("trailing bytes in game chunk");
+    const std::vector<uint8_t>& out_pres = presentation ? *presentation : chunk.presentation;
+    const bool out_space_tab = build_tab_space.value_or(chunk.build_tab_space);
+    const std::vector<uint8_t>& out_overlay = overlay ? *overlay : chunk.overlay;
+    ByteWriter w;
+    write_game_chunk_v5(
+        w, chunk.paused, chunk.pause_pending, chunk.invaded, chunk.choice_sent, chunk.events_seen,
+        [&out_pres](ByteWriter& s) { s.raw(out_pres); }, chunk.banner_sent, out_space_tab,
+        [&out_overlay](ByteWriter& s) { s.raw(out_overlay); });
+    if (!sf.replace("game", g->version, w)) return fail("failed to replace game chunk");
     return true;
 }
 
@@ -335,6 +398,20 @@ void GameSession::save_written() {
     // destination, at the save tick (checkpoint cadence; no-op when this tick already has a record, so saves sharing a tick
     // add one). Opening or cancelling the dialog, a refused save and a failed write add none.
     if (host_) host_->capture_crc_now();
+}
+
+void GameSession::sync_ai_lane() {
+#ifdef ALAMO_SIM_HAVE_TACTICAL_AI
+    if (battles_ && battles_->tactical_ai()) battles_->tactical_ai()->lane_sync();
+#endif
+}
+
+CrcRecord GameSession::snapshot_crc_record() const {
+    return host_ ? host_->snapshot_crc_record() : CrcRecord{};
+}
+
+void GameSession::commit_saved_crc(CrcRecord rec) {
+    if (host_) host_->commit_crc_record(std::move(rec));
 }
 
 SaveMeta GameSession::save_meta(std::string name, int64_t saved_at) const {

@@ -123,6 +123,38 @@ void FrontEnd::Saves::refresh_saves(FrontEnd& host) {
         if (GuiDialog* d = host.gui_->find(n)) fill_saves(host, *d);
 }
 
+void FrontEnd::Saves::apply_eligibility(GuiDialog& d, const SaveEligibilityStatus& status) {
+    const SaveEligibility prev = save_state_;
+    save_state_ = status.state;
+    const bool allowed = save_allowed();
+    d.enable("IDC_SAVE_GAME_BUTTON", allowed);
+    d.enable("IDC_SAVE_GAME_NAME_EDIT", allowed);
+    if (!allowed) {
+        d.set_text("IDC_SAVE_GAME_NAME_EDIT", status.text);
+    } else if (prev != SaveEligibility::Allowed) {
+        const int32_t si = selected_save(d);
+        d.set_text("IDC_SAVE_GAME_NAME_EDIT",
+                   si >= 0 ? utf8_to_utf32(saves_[static_cast<size_t>(si)].name) : std::u32string{});
+    }
+}
+
+void FrontEnd::Saves::set_eligibility(FrontEnd& host, SaveEligibilityStatus status) {
+    if (!save_open_ || (status.dialog_instance != 0 && status.dialog_instance != dialog_instance_)) return;
+    GuiDialog* d = host.gui_ ? host.gui_->find(kSave) : nullptr;
+    if (!d) {
+        on_save_closed(host);
+        return;
+    }
+    apply_eligibility(*d, status);
+}
+
+void FrontEnd::Saves::on_save_closed(FrontEnd& host) {
+    if (!save_open_) return;
+    save_open_ = false;
+    save_state_ = SaveEligibility::Blocked;
+    if (host.p_.save_dialog_closed) host.p_.save_dialog_closed(dialog_instance_);
+}
+
 void FrontEnd::Saves::describe_request(GuiDialog& d) const {
     d.set_text("IDC_USER_TEXT_STRING_1", utf8_to_utf32(confirm_save_));
     d.show("IDC_USER_TEXT_STRING_1", true);
@@ -142,12 +174,22 @@ bool FrontEnd::Saves::handles(std::string_view n) const {
 void FrontEnd::Saves::setup(FrontEnd& host, GuiDialog& d) {
     const std::string_view n = d.name();
     fill_saves(host, d);
-    if (ascii_iequals(n, kSave)) {  // N1 / t09: a game that cannot be saved now shows why instead of a name
-        const std::u32string why = host.p_.save_blocker ? host.p_.save_blocker() : std::u32string();
-        save_blocked_ = !why.empty();
-        d.enable("IDC_SAVE_GAME_BUTTON", !save_blocked_);
-        d.enable("IDC_SAVE_GAME_NAME_EDIT", !save_blocked_);
-        d.set_text("IDC_SAVE_GAME_NAME_EDIT", why);
+    if (ascii_iequals(n, kSave)) {  // N1 / t09, #1928: async or sync save eligibility
+        if (save_open_) on_save_closed(host);
+        ++dialog_instance_;
+        save_open_ = true;
+        save_state_ = SaveEligibility::Blocked;
+        SaveEligibilityStatus status;
+        if (host.p_.save_eligibility_start) {
+            status = host.p_.save_eligibility_start(dialog_instance_);
+        } else if (host.p_.save_blocker) {
+            std::u32string why = host.p_.save_blocker();
+            if (!why.empty()) {
+                status.state = SaveEligibility::Blocked;
+                status.text = std::move(why);
+            }
+        }
+        apply_eligibility(d, status);
     }
 }
 
@@ -164,7 +206,7 @@ void FrontEnd::Saves::event(FrontEnd& host, const GuiEvent& e, std::vector<MenuA
         auto is = [&](std::string_view id) { return ascii_iequals(c, id); };
         if (ascii_iequals(n, kSave) && d) {
             if (is("IDC_SAVE_CANCEL_BUTTON")) host.pop();
-            else if (is("IDC_SAVE_GAME_BUTTON") && !save_blocked_) {
+            else if (is("IDC_SAVE_GAME_BUTTON") && save_allowed()) {
                 const GuiControl* ed = d->get("IDC_SAVE_GAME_NAME_EDIT");
                 // t13: the typed name goes out as UTF-8 (sanitize_save_name keeps valid UTF-8), so a selected non-ASCII
                 // save is overwritten, not copied under an underscored name.
@@ -214,7 +256,7 @@ void FrontEnd::Saves::event(FrontEnd& host, const GuiEvent& e, std::vector<MenuA
         toggle_save_group(host, *d, e.value);  // [port: Gabriel] a group row opens / closes
     } else if (ascii_iequals(n, kSave) && e.control == "IDC_SAVE_GAME_LIST" && e.kind == GuiEvent::Kind::SelectionChanged) {
         // N1 / t09: the save's name (the file), not its label.
-        if (const int32_t si = row_save(e.value); si >= 0 && !save_blocked_)
+        if (const int32_t si = row_save(e.value); si >= 0 && save_allowed())
             d->set_text("IDC_SAVE_GAME_NAME_EDIT", utf8_to_utf32(saves_[static_cast<size_t>(si)].name));
     } else if (ascii_iequals(n, kLoad) && e.kind == GuiEvent::Kind::DoubleClicked && e.control == "IDC_SAVE_GAME_LIST") {
         if (const int32_t si = row_save(e.value); si >= 0) {

@@ -81,6 +81,8 @@ add_library(alamo_game_core STATIC
   src/media_gate.cpp          # #1927 (13b): tick-gating media fence with reserved feedback channel
   src/command_admission.cpp   # #1915 (06): correlated command/control admission and selection reconciliation
   src/sim_owner.cpp           # #1909/#1910 dedicated simulation owner and bounded exchange
+  src/save_checkpoint.cpp     # #1929 owner-thread save checkpoint capture and v5 presentation patching
+  src/session_swap.cpp        # #1928/#1929/#1930 async save coordinator and candidate-first session swap
 )
 target_include_directories(alamo_game_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(alamo_game_core PUBLIC alamo_sim alamo_vfs alamo_data alamo_core alamo_engine_flags)
@@ -153,6 +155,12 @@ if(TARGET alamo_lua_vm)
   add_test(NAME alamo_game_sim_owner_lifecycle_tests COMMAND alamo_game_sim_owner_lifecycle_tests)
   set_tests_properties(alamo_game_sim_owner_lifecycle_tests PROPERTIES TIMEOUT 120)
 endif()
+
+# #1928/#1929/#1930: async save eligibility, owner-thread save checkpoint capture, and candidate-first session swap.
+add_executable(alamo_game_save_checkpoint_tests tests/test_save_checkpoint.cpp)
+target_link_libraries(alamo_game_save_checkpoint_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
+add_test(NAME alamo_game_save_checkpoint_tests COMMAND alamo_game_save_checkpoint_tests)
+set_tests_properties(alamo_game_save_checkpoint_tests PROPERTIES TIMEOUT 120)
 
 # N1 / t09: save / load on the FoC data (ALAMO_FOC_DATA, skipped without): a campaign saved through the menus' save path
 # at tick T, loaded by a fresh process (this exe --child) through the menus' load path: per-tick CRC == the uninterrupted

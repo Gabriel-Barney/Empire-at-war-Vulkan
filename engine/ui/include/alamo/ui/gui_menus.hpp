@@ -504,12 +504,23 @@ struct SkirmishProfile {
     std::string faction;   // "" = never stored (row 0, as a fresh retail profile)
     int32_t colour = -1;   // colour index 0..8, -1 = never stored (the slot index)
 };
+// #1928: async save eligibility state for IDD_SAVE_GAME_DIALOG.
+enum class SaveEligibility : uint8_t { Allowed, Pending, Blocked };
+struct SaveEligibilityStatus {
+    SaveEligibility state = SaveEligibility::Allowed;
+    std::u32string text;
+    uint64_t dialog_instance = 0;  // 0 = apply to current open dialog; >0 = must match active save_dialog_instance_
+};
 struct MenuProviders {
     std::function<std::vector<SaveGameInfo>()> saves;
     std::function<SkirmishProfile()> skirmish_profile;  // null = a fresh profile
     // N1 / t09: save_blocker = "" when the game can be saved now, else why not (asked when the Save dialog opens);
     // save_exists = a save of this name exists (Save then asks to overwrite). Null: always allowed / never asks.
     std::function<std::u32string()> save_blocker;
+    // #1928: async save eligibility; when set, replaces save_blocker on Save dialog open and receives the monotonic
+    // dialog_instance. save_dialog_closed notifies the host when the Save dialog closes so pending requests can retire.
+    std::function<SaveEligibilityStatus(uint64_t dialog_instance)> save_eligibility_start;
+    std::function<void(uint64_t dialog_instance)> save_dialog_closed;
     std::function<bool(const std::string&)> save_exists;
     std::function<std::vector<SkirmishMapInfo>()> skirmish_maps;
     // the 9 GameConstants MP_Color_* entries (the host palette) the skirmish colour combos offer; null / empty:
@@ -582,6 +593,9 @@ public:
     bool resolution_confirm_open() const { return video_.res_confirm_; }
     // N1 / t09: re-reads the saves provider into an open save / load dialog (the host deleted or wrote a save).
     void refresh_saves();
+    // #1928: delivers an async save-eligibility update to the open Save dialog (ignored if closed or dialog_instance mismatches).
+    void set_save_eligibility(SaveEligibilityStatus status);
+    uint64_t save_dialog_instance() const { return saves_.dialog_instance(); }
     double resolution_confirm_remaining() const { return video_.remaining(); }
     // the row of `map` (its SkirmishMapInfo::map, case-insensitive) in the skirmish staging list as shown now
     // (active tab, sorted), -1 when that map is not listed there. Valid while the skirmish dialog is open.
@@ -676,6 +690,11 @@ private:
         int32_t selected_save(const GuiDialog& d) const;
         bool toggle_save_group(FrontEnd& host, GuiDialog& d, int32_t row);
         void refresh_saves(FrontEnd& host);
+        void set_eligibility(FrontEnd& host, SaveEligibilityStatus status);
+        void apply_eligibility(GuiDialog& d, const SaveEligibilityStatus& status);
+        void on_save_closed(FrontEnd& host);
+        uint64_t dialog_instance() const { return dialog_instance_; }
+        bool save_allowed() const { return save_state_ == SaveEligibility::Allowed; }
         void describe_request(GuiDialog& d) const;
         void confirm(FrontEnd& host, Question question, std::vector<MenuAction>& out) const;
         bool handles(std::string_view n) const override;
@@ -692,7 +711,9 @@ private:
         std::vector<SaveRow> save_rows_;
         std::vector<std::string> saves_open_;
         std::string confirm_save_;  // the save an overwrite / delete confirmation is about
-        bool save_blocked_ = false; // the open Save dialog's save_blocker refused
+        SaveEligibility save_state_ = SaveEligibility::Allowed;
+        uint64_t dialog_instance_ = 0;
+        bool save_open_ = false;
     } saves_;
 
     struct Video final : Screen {

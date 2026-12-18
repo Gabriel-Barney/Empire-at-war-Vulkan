@@ -828,6 +828,7 @@ void App::end_session() {
         gpu_.hud.clear_image_page(kMoviePage);
     }
     story_.cancel_load();  // #1014: a loaded game's fade / bars not yet restored go with it
+    if (menu_.saves.async_ops) menu_.saves.async_ops->cancel_all();
     session_.reset();
     ui_.galactic_hud.cancel_drag();  // a held press belongs to the outgoing fleet roster
     session_ui_.media_gate().request_cancel();

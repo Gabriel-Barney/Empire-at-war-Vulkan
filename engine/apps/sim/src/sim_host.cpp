@@ -91,6 +91,42 @@ void SimHost::capture_crc_now() {
     record_crc();
 }
 
+CrcRecord SimHost::snapshot_crc_record() const {
+    if (!recorder_) {
+        CrcRecord empty;
+        empty.tick = frame_;
+        return empty;
+    }
+    return registry_.capture(frame_, pf_);
+}
+
+void SimHost::commit_crc_record(CrcRecord rec) {
+    if (!recorder_) return;
+    CrcLog& log = recorder_->log();
+    std::vector<CrcRecord>& r = log.records;
+    if (crc_ring_ > 0 && !r.empty() && rec.tick < r.front().tick) return;
+    const auto it = std::lower_bound(r.begin(), r.end(), rec.tick,
+                                     [](const CrcRecord& a, uint64_t tick) { return a.tick < tick; });
+    if (it != r.end() && it->tick == rec.tick) return;
+    if (log.systems.size() != registry_.size()) log.systems = registry_.names();
+    log.parity_parts = registry_.parity_names();
+    const bool first = (it == r.begin());
+    auto add_keep = [&log](uint64_t tick) {
+        if (log.checkpoint == 0 || tick % log.checkpoint == 0) return;
+        const auto kit = std::lower_bound(log.keep.begin(), log.keep.end(), tick);
+        if (kit == log.keep.end() || *kit != tick) log.keep.insert(kit, tick);
+    };
+    if (first && !r.empty()) add_keep(r.front().tick);
+    const uint64_t tick = rec.tick;
+    r.insert(it, std::move(rec));
+    if (!first) add_keep(tick);
+    if (crc_ring_ > 0 && r.size() > 2 * crc_ring_) {
+        r.erase(r.begin(), r.begin() + static_cast<std::ptrdiff_t>(r.size() - crc_ring_));
+        std::vector<uint64_t>& keep = log.keep;
+        keep.erase(keep.begin(), std::lower_bound(keep.begin(), keep.end(), r.front().tick));
+    }
+}
+
 void SimHost::make_pipeline(const cmd::SchedulerConfig& cfg) {
     pipeline_ = std::make_unique<cmd::CommandPipeline>(cfg);
     pipeline_->set_handler([this](uint64_t tick, const cmd::Command& c) { return handle(tick, c); });
@@ -257,6 +293,7 @@ void SimHost::create_scoring(GameMode& m) {
     host.rng = &random_;
     host.files = scoring_files_;
     host.campaign = m.kind() == ModeKind::Galactic;
+    host.fallback_values = &globals_.fallback;
     lua::LuaVmOptions opt;
     opt.script_name = scoring_name_;
     auto vm = std::make_unique<lua::LuaVm>(host, opt);
@@ -587,6 +624,7 @@ bool SimHost::start_story(const StoryStart& start, std::vector<std::string>* dia
     g->sim()->set_emit_events(true);
     StoryStart st = start;  // Int-final: the session-wide GlobalValue table for every plot VM
     if (!st.global_values) st.global_values = global_values();
+    if (!st.fallback_values) st.fallback_values = fallback_values();
     if (!s->start(st, diagnostics)) {
         g->sim()->set_emit_events(false);
         return false;
