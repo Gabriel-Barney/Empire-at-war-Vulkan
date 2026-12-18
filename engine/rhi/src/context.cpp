@@ -82,6 +82,8 @@ struct Context::Support {
     VkPhysicalDeviceVulkan13Features f13{};
     std::vector<VkExtensionProperties> extensions;
     ExtFeatures ext[kUpscalerExtCount]{};  // queried only for extensions the device lists (else sType 0)
+    VkPhysicalDevicePresentId2FeaturesKHR present_id2{};
+    VkPhysicalDevicePresentWait2FeaturesKHR present_wait2{};
 
     void query(const InstanceFns& vki, VkPhysicalDevice pd) {
         f2 = {};
@@ -108,9 +110,23 @@ struct Context::Support {
             *tail = &ext[i];
             tail = &ext[i].pNext;
         }
+        present_id2 = {};
+        if (has_extension(extensions, VK_KHR_PRESENT_ID_2_EXTENSION_NAME)) {
+            present_id2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR;
+            *tail = &present_id2;
+            tail = &present_id2.pNext;
+        }
+        present_wait2 = {};
+        if (has_extension(extensions, VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME)) {
+            present_wait2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_2_FEATURES_KHR;
+            *tail = &present_wait2;
+            tail = &present_wait2.pNext;
+        }
         vki.vkGetPhysicalDeviceFeatures2(pd, &f2);
         f13.pNext = nullptr;  // the copies below must not carry this chain
         for (ExtFeatures& e : ext) e.pNext = nullptr;
+        present_id2.pNext = nullptr;
+        present_wait2.pNext = nullptr;
     }
     bool ext_supported(uint32_t i) const {
         if (ext[i].sType == 0) return false;
@@ -471,6 +487,7 @@ bool Context::create_device(const ContextDesc& desc) {
 
     // [port] FSR (ContextDesc::upscaler_features): every supported core feature (enabling a supported feature is always
     // valid) except the robustness ones, which only cost time, plus the extension features the ML upscaler may use.
+    void** tail = &f13.pNext;
     ExtFeatures ext[kUpscalerExtCount]{};
     if (desc.upscaler_features) {
         f2.features = a;
@@ -486,7 +503,6 @@ bool Context::create_device(const ContextDesc& desc) {
         copy_bools(f12, s.f12);
         copy_bools(f13, s.f13);
         f13.robustImageAccess = VK_FALSE;
-        void** tail = &f13.pNext;
         for (uint32_t i = 0; i < kUpscalerExtCount; ++i) {
             if (!s.ext_supported(i)) continue;
             // The pinned validation layer (SDK 1.3.296) does not know the structs added after header 296 and reports them as
@@ -498,6 +514,33 @@ bool Context::create_device(const ContextDesc& desc) {
             tail = &ext[i].pNext;
             exts.push_back(kUpscalerExt[i].name);
         }
+    }
+
+    // [port] VK_KHR_present_id2 / VK_KHR_present_wait2: post-SDK-1.3.296 extensions unknown to the pinned VVL.
+    // Enable only for presentation without validation when VK_KHR_get_surface_capabilities2 is active.
+    const bool surface_caps2 = instance_extension_enabled(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME) &&
+                               vki_.vkGetPhysicalDeviceSurfaceCapabilities2KHR != nullptr;
+    const bool want_present_id2 = desc.presentation && !validation_ && surface_caps2 &&
+                                  has_extension(s.extensions, VK_KHR_PRESENT_ID_2_EXTENSION_NAME) &&
+                                  s.present_id2.presentId2 == VK_TRUE;
+    const bool want_present_wait2 = want_present_id2 &&
+                                    has_extension(s.extensions, VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME) &&
+                                    s.present_wait2.presentWait2 == VK_TRUE;
+    auto present_id2_feat =
+        vk_struct<VkPhysicalDevicePresentId2FeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR);
+    auto present_wait2_feat = vk_struct<VkPhysicalDevicePresentWait2FeaturesKHR>(
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_2_FEATURES_KHR);
+    if (want_present_id2) {
+        present_id2_feat.presentId2 = VK_TRUE;
+        *tail = &present_id2_feat;
+        tail = &present_id2_feat.pNext;
+        exts.push_back(VK_KHR_PRESENT_ID_2_EXTENSION_NAME);
+    }
+    if (want_present_wait2) {
+        present_wait2_feat.presentWait2 = VK_TRUE;
+        *tail = &present_wait2_feat;
+        tail = &present_wait2_feat.pNext;
+        exts.push_back(VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME);
     }
 
     auto ci = vk_struct<VkDeviceCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO);
@@ -527,6 +570,8 @@ bool Context::create_device(const ContextDesc& desc) {
     caps_.upscaler_features = desc.upscaler_features;
     caps_.full_screen_exclusive = fse && vkd_.vkAcquireFullScreenExclusiveModeEXT && vkd_.vkReleaseFullScreenExclusiveModeEXT &&
                                   vki_.vkGetPhysicalDeviceSurfaceCapabilities2KHR;
+    caps_.present_id2 = want_present_id2;
+    caps_.present_wait2 = want_present_wait2 && vkd_.vkWaitForPresent2KHR != nullptr;
     caps_.cooperative_matrix = desc.upscaler_features && s.ext_supported(0);
     caps_.shader_float8 = desc.upscaler_features && s.ext_supported(2) && !validation_;
     {

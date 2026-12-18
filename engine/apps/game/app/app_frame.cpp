@@ -3,6 +3,7 @@
 #include <filesystem>
 
 #include "game_app.hpp"
+#include "present_latency.hpp"
 #include "bench_threaded.hpp"
 #include "app_mods.hpp"
 #include "alamo/core/bytes.hpp"  // write_text_file
@@ -197,6 +198,7 @@ bool App::render_frame() {
     if (as == rhi::SwapchainStatus::OutOfDate || as == rhi::SwapchainStatus::Minimized || as == rhi::SwapchainStatus::Error) {
         gpu_.ring.end_frame(*f);
         gpu_.ring.wait_idle();
+        if (auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency)) plt->pause_for_swapchain_change();
         sc_.recreate(win_.width(), win_.height());
         return as != rhi::SwapchainStatus::Error;
     }
@@ -625,13 +627,34 @@ bool App::render_frame() {
     if (!gpu_.ring.end_frame(*f, fs)) return false;
     driver_.bench.drawn = true;
     const auto wait1 = Clock::now();
-    const rhi::SwapchainStatus ps = sc_.present(image);
+    auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency);
+    const int64_t submit_ns = plt ? game::present_latency_now_ns() : 0;
+    const uint64_t swapchain_gen = sc_.generation();
+    uint64_t present_id = 0;
+    const rhi::SwapchainStatus ps = sc_.present(image, &present_id);
+    const int64_t present_call_ns = plt ? game::present_latency_now_ns() : 0;
+    if (plt && (ps == rhi::SwapchainStatus::Ok || ps == rhi::SwapchainStatus::Suboptimal)) {
+        const auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay);
+        uint64_t pub_tick = 0;
+        if (bview_.active()) {
+            if (const auto pub = bview_.latest_publication()) {
+                pub_tick = pub->timing.tick;
+                if (pub->timing.completed_ns > 0)
+                    plt->record_tick_published(pub_tick, static_cast<int64_t>(pub->timing.completed_ns));
+            }
+        } else {
+            pub_tick = tb ? tb->current_frame() : 0;
+        }
+        const bool wait2 = sc_.present_wait2_active() && present_id != 0;
+        plt->record_frame_presented(ft_.frame_index, swapchain_gen, present_id, pub_tick, submit_ns, present_call_ns, wait2);
+    }
     const float pres_ms = static_cast<float>(ms_since(wait1));
     ft_.wait_present += pres_ms;
     ft_.wait += pres_ms;
     if (ps == rhi::SwapchainStatus::OutOfDate || ps == rhi::SwapchainStatus::Suboptimal || as == rhi::SwapchainStatus::Suboptimal) {
         if (bench_live_space() && bench_measuring()) bench_fail("swapchain changed during live_space measurement");
         gpu_.ring.wait_idle();
+        if (plt) plt->pause_for_swapchain_change();
         sc_.recreate(win_.width(), win_.height());
     } else if (ps == rhi::SwapchainStatus::Error) {
         return false;
@@ -681,6 +704,7 @@ void App::frame() {
     if (win_.take_resized() && win_.width() > 0 && win_.height() > 0) {
         if (bench_live_space() && bench_measuring()) bench_fail("window resized during live_space measurement");
         gpu_.ring.wait_idle();
+        if (auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency)) plt->pause_for_swapchain_change();
         sc_.recreate(win_.width(), win_.height());
         rebuild_targets();
     }

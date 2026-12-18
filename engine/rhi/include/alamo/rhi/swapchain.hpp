@@ -12,6 +12,7 @@
 // reported as OutOfDate; the recreate that follows tries to acquire again. Without the extension it is a plain swapchain.
 #pragma once
 #include <cstdint>
+#include <shared_mutex>
 #include <vector>
 
 #include "alamo/rhi/surface.hpp"
@@ -63,8 +64,19 @@ public:
     // semaphore), then recreate. Never recreate between a Suboptimal acquire and that submit, or the
     // semaphore stays signalled with no waiter. OutOfDate/Minimized/Error signal nothing.
     SwapchainStatus acquire(VkSemaphore signal, uint32_t& image_index, uint64_t timeout_ns = UINT64_MAX);
-    // Presents image_index waiting on render_finished(image_index).
-    SwapchainStatus present(uint32_t image_index);
+    // Presents image_index waiting on render_finished(image_index). When present_id2_active() is true,
+    // assigns the next monotonically increasing present ID (starting at 1 per swapchain generation)
+    // and writes it to *out_present_id (if non-null) on Ok or Suboptimal.
+    SwapchainStatus present(uint32_t image_index, uint64_t* out_present_id = nullptr);
+    // Thread-safe wait for a present ID from `expected_generation` via vkWaitForPresent2KHR.
+    // Holds a shared lock across the driver call so build()/shutdown() cannot destroy the swapchain
+    // concurrently. Returns VK_ERROR_OUT_OF_DATE_KHR if inactive or if the generation no longer matches.
+    VkResult wait_for_present2(uint64_t expected_generation, uint64_t present_id, uint64_t timeout_ns) const;
+
+    // Main-thread-only accessors (mutated only in build()/shutdown() on the main thread).
+    bool present_id2_active() const { return present_id2_active_; }
+    bool present_wait2_active() const { return present_wait2_active_; }
+    uint64_t generation() const { return generation_; }
 
     bool valid() const { return swapchain_ != VK_NULL_HANDLE; }
     VkFormat format() const { return format_; }
@@ -103,6 +115,11 @@ private:
     // (one per image of the current swapchain) or at shutdown (see swapchain.cpp).
     std::vector<VkSemaphore> retired_semaphores_;
     uint32_t retire_acquires_left_ = 0;
+    mutable std::shared_mutex swapchain_mu_;  // shared during vkWaitForPresent2KHR; unique around destroy/rebuild/shutdown
+    bool present_id2_active_ = false;
+    bool present_wait2_active_ = false;
+    uint64_t next_present_id_ = 1;
+    uint64_t generation_ = 0;
 };
 
 }  // namespace alamo::rhi

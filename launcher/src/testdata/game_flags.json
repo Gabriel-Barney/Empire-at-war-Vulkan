@@ -46,6 +46,8 @@
     {"flag": "--bench-hold-present-tick", "value": true, "one_of": [], "positive": true},
     {"flag": "--bench-hold-present-ms", "value": true, "one_of": [], "positive": true},
     {"flag": "--bench-probe-local-click", "value": true, "one_of": [], "positive": true},
+    {"flag": "--sim-thread", "value": true, "one_of": ["dedicated", "inline"], "positive": false},
+    {"flag": "--present-latency-out", "value": true, "one_of": [], "positive": false},
     {"flag": "--bench-scenes", "value": true, "one_of": [], "positive": false},
     {"flag": "--export-save", "value": true, "one_of": [], "positive": false},
     {"flag": "--out", "value": true, "one_of": [], "positive": false},

@@ -11,6 +11,73 @@
 
 #include <cstdint>
 
+// Bundled Vulkan-Headers (SDK 1.3.296.0) predate VK_KHR_present_id2 and VK_KHR_present_wait2.
+#ifndef VK_KHR_present_id2
+#define VK_KHR_present_id2 1
+#define VK_KHR_PRESENT_ID_2_EXTENSION_NAME "VK_KHR_present_id2"
+
+constexpr VkStructureType VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_PRESENT_ID_2_KHR =
+    static_cast<VkStructureType>(1000479000);
+constexpr VkStructureType VK_STRUCTURE_TYPE_PRESENT_ID_2_KHR = static_cast<VkStructureType>(1000479001);
+constexpr VkStructureType VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR =
+    static_cast<VkStructureType>(1000479002);
+constexpr VkSwapchainCreateFlagBitsKHR VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR =
+    static_cast<VkSwapchainCreateFlagBitsKHR>(0x00000040);
+
+struct VkSurfaceCapabilitiesPresentId2KHR {
+    VkStructureType sType;
+    void* pNext;
+    VkBool32 presentId2Supported;
+};
+
+struct VkPresentId2KHR {
+    VkStructureType sType;
+    const void* pNext;
+    uint32_t swapchainCount;
+    const uint64_t* pPresentIds;
+};
+
+struct VkPhysicalDevicePresentId2FeaturesKHR {
+    VkStructureType sType;
+    void* pNext;
+    VkBool32 presentId2;
+};
+#endif
+
+#ifndef VK_KHR_present_wait2
+#define VK_KHR_present_wait2 1
+#define VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME "VK_KHR_present_wait2"
+
+constexpr VkStructureType VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_PRESENT_WAIT_2_KHR =
+    static_cast<VkStructureType>(1000480000);
+constexpr VkStructureType VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_2_FEATURES_KHR =
+    static_cast<VkStructureType>(1000480001);
+constexpr VkStructureType VK_STRUCTURE_TYPE_PRESENT_WAIT_2_INFO_KHR = static_cast<VkStructureType>(1000480002);
+constexpr VkSwapchainCreateFlagBitsKHR VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR =
+    static_cast<VkSwapchainCreateFlagBitsKHR>(0x00000080);
+
+struct VkSurfaceCapabilitiesPresentWait2KHR {
+    VkStructureType sType;
+    void* pNext;
+    VkBool32 presentWait2Supported;
+};
+
+struct VkPhysicalDevicePresentWait2FeaturesKHR {
+    VkStructureType sType;
+    void* pNext;
+    VkBool32 presentWait2;
+};
+
+struct VkPresentWait2InfoKHR {
+    VkStructureType sType;
+    const void* pNext;
+    uint64_t presentId;
+    uint64_t timeout;
+};
+
+using PFN_vkWaitForPresent2KHR = VkResult(VKAPI_PTR*)(VkDevice, VkSwapchainKHR, const VkPresentWait2InfoKHR*);
+#endif
+
 // Always present in a 1.3 loader.
 #define ALAMO_VK_GLOBAL_FUNCS(X)              \
     X(vkCreateInstance)                       \
@@ -160,6 +227,7 @@ struct DeviceFns {
     // VK_EXT_full_screen_exclusive (Win32; cast in swapchain.cpp). Null when the extension is not enabled.
     PFN_vkVoidFunction vkAcquireFullScreenExclusiveModeEXT = nullptr;
     PFN_vkVoidFunction vkReleaseFullScreenExclusiveModeEXT = nullptr;
+    PFN_vkWaitForPresent2KHR vkWaitForPresent2KHR = nullptr;
 };
 
 #undef ALAMO_VK_DECLARE_MEMBER

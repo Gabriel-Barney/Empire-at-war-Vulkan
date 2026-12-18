@@ -1,5 +1,6 @@
 // alamo_game App: screens, panels, saves, battle prompts, holocron / encyclopedia, cursor (split from game_main.cpp).
 #include "game_app.hpp"
+#include "present_latency.hpp"
 #include "alamo/data/values.hpp"  // trim
 #include "alamo/vfs/vfs.hpp"  // q6: the mod layer decides the buy list's [port interim rule]
 #include "alamo/sim/l1_loaders.hpp"  // skirmish_option_defaults
@@ -34,6 +35,7 @@ void App::set_present_mode(rhi::PresentMode m) {
     opt_.mode = m;
     sc_.set_present_mode(m);
     gpu_.ring.wait_idle();
+    if (auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency)) plt->pause_for_swapchain_change();
     sc_.recreate(win_.width(), win_.height());
     const VkPresentModeKHR pm = sc_.present_mode();
     std::printf("video: present mode %s\n", pm == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" : pm == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate" : "fifo");
@@ -52,6 +54,7 @@ void App::sync_exclusive_fullscreen() {
     sc_.set_exclusive_fullscreen(want);
     if (want == sc_.exclusive() || win_.minimized()) return;  // a minimized window gets it on its restore's recreate
     gpu_.ring.wait_idle();
+    if (auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency)) plt->pause_for_swapchain_change();
     sc_.recreate(win_.width(), win_.height());
     if (want) std::printf("video: exclusive full screen %s\n", sc_.exclusive() ? "on" : ctx_.caps().full_screen_exclusive ? "refused" : "not offered by the driver");
 }

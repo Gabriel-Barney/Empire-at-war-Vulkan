@@ -132,6 +132,7 @@ bool Loader::load_device(const InstanceFns& inst, VkDevice device, DeviceFns& ou
 #undef X
     out.vkAcquireFullScreenExclusiveModeEXT = gdpa(device, "vkAcquireFullScreenExclusiveModeEXT");
     out.vkReleaseFullScreenExclusiveModeEXT = gdpa(device, "vkReleaseFullScreenExclusiveModeEXT");
+    out.vkWaitForPresent2KHR = reinterpret_cast<PFN_vkWaitForPresent2KHR>(gdpa(device, "vkWaitForPresent2KHR"));
     return ok;
 }
 

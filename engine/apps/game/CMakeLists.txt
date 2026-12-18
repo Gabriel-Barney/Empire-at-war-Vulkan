@@ -163,6 +163,13 @@ target_link_libraries(alamo_game_save_checkpoint_tests PRIVATE alamo_core alamo_
 add_test(NAME alamo_game_save_checkpoint_tests COMMAND alamo_game_save_checkpoint_tests)
 set_tests_properties(alamo_game_save_checkpoint_tests PROPERTIES TIMEOUT 120)
 
+# #1933: standalone VK_KHR_present_wait2 display latency tracker (no Vulkan/UI deps).
+add_executable(alamo_game_present_latency_tests tests/test_present_latency.cpp app/present_latency.cpp)
+target_link_libraries(alamo_game_present_latency_tests PRIVATE alamo_test_support)
+target_include_directories(alamo_game_present_latency_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/app)
+add_test(NAME alamo_game_present_latency_tests COMMAND alamo_game_present_latency_tests)
+set_tests_properties(alamo_game_present_latency_tests PROPERTIES TIMEOUT 60)
+
 # #1931/#1932: LiveSessionHost startup, autosave, controls, battle-end snapshot, cancel, and repeated reloads.
 if(TARGET alamo_lua_vm)
   add_executable(alamo_game_live_skirmish_lifecycle_tests tests/test_live_skirmish_lifecycle.cpp)
@@ -476,7 +483,7 @@ function(alamo_game_add_exe)
   set(_dir ${CMAKE_CURRENT_FUNCTION_LIST_DIR})
   add_executable(alamo_game ${_dir}/app/app_feedback.cpp ${_dir}/app/app_encyclopedia.cpp
                            ${_dir}/app/game_main.cpp ${_dir}/app/app_session.cpp ${_dir}/app/app_input.cpp ${_dir}/app/battle_overlays.cpp ${_dir}/app/app_tactical_keys.cpp ${_dir}/app/app_screens.cpp
-                           ${_dir}/app/app_hud.cpp ${_dir}/app/app_frame.cpp ${_dir}/app/app_cinematic.cpp ${_dir}/app/app_benchmark.cpp ${_dir}/app/app_bench_scenario.cpp ${_dir}/app/battle_capture.cpp ${_dir}/app/bench_threaded.cpp ${_dir}/app/game_render.cpp ${_dir}/app/game_ui.cpp ${_dir}/app/game_movies.cpp ${_dir}/app/frame_overlay.cpp ${_dir}/app/app_story_present.cpp ${_dir}/app/app_story_camera.cpp ${_dir}/app/app_text_crawl.cpp
+                           ${_dir}/app/app_hud.cpp ${_dir}/app/app_frame.cpp ${_dir}/app/app_cinematic.cpp ${_dir}/app/app_benchmark.cpp ${_dir}/app/app_bench_scenario.cpp ${_dir}/app/battle_capture.cpp ${_dir}/app/bench_threaded.cpp ${_dir}/app/present_latency.cpp ${_dir}/app/game_render.cpp ${_dir}/app/game_ui.cpp ${_dir}/app/game_movies.cpp ${_dir}/app/frame_overlay.cpp ${_dir}/app/app_story_present.cpp ${_dir}/app/app_story_camera.cpp ${_dir}/app/app_text_crawl.cpp
                            ${_dir}/app/game_display.cpp ${_dir}/app/app_mods.cpp ${_dir}/app/app_bench_menu.cpp ${_dir}/app/app_options.cpp
                            ${_dir}/app/options_pages.cpp ${_dir}/app/app_probe.cpp)
   # alamo_core first: tools/formats' inline ByteReader vs core's (LNK2005, see alamo_render_app).

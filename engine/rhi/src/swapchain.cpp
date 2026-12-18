@@ -27,6 +27,25 @@ struct ExclusiveChain {
     ExclusiveChain(const ExclusiveChain&) = delete;  // info.pNext points into this object
     ExclusiveChain& operator=(const ExclusiveChain&) = delete;
 };
+
+bool surface_present2_caps(const Context& ctx, VkSurfaceKHR surface, bool query_wait2, bool& out_id2, bool& out_wait2) {
+    out_id2 = false;
+    out_wait2 = false;
+    if (!ctx.caps().present_id2 || !ctx.vki().vkGetPhysicalDeviceSurfaceCapabilities2KHR) return false;
+    auto si = vk_struct<VkPhysicalDeviceSurfaceInfo2KHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR);
+    si.surface = surface;
+    auto cap_id2 = vk_struct<VkSurfaceCapabilitiesPresentId2KHR>(VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_PRESENT_ID_2_KHR);
+    auto cap_wait2 =
+        vk_struct<VkSurfaceCapabilitiesPresentWait2KHR>(VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_PRESENT_WAIT_2_KHR);
+    auto caps2 = vk_struct<VkSurfaceCapabilities2KHR>(VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_2_KHR);
+    caps2.pNext = &cap_id2;
+    if (query_wait2) cap_id2.pNext = &cap_wait2;
+    if (ctx.vki().vkGetPhysicalDeviceSurfaceCapabilities2KHR(ctx.physical_device(), &si, &caps2) != VK_SUCCESS)
+        return false;
+    out_id2 = cap_id2.presentId2Supported == VK_TRUE;
+    out_wait2 = out_id2 && query_wait2 && cap_wait2.presentWait2Supported == VK_TRUE;
+    return out_id2;
+}
 }  // namespace
 
 Swapchain::~Swapchain() { shutdown(); }
@@ -82,13 +101,24 @@ void Swapchain::shutdown() {
     if (!ctx_) return;
     ctx_->wait_idle();
     release_exclusive();
-    destroy_images();
-    destroy_retired();
-    if (swapchain_) ctx_->vkd().vkDestroySwapchainKHR(ctx_->device(), swapchain_, nullptr);
-    swapchain_ = VK_NULL_HANDLE;
-    if (surface_) ctx_->vki().vkDestroySurfaceKHR(ctx_->instance(), surface_, nullptr);
-    surface_ = VK_NULL_HANDLE;
-    ctx_ = nullptr;
+    Context* ctx = nullptr;
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
+    {
+        std::unique_lock<std::shared_mutex> lock(swapchain_mu_);
+        destroy_images();
+        destroy_retired();
+        if (swapchain_) ctx_->vkd().vkDestroySwapchainKHR(ctx_->device(), swapchain_, nullptr);
+        swapchain_ = VK_NULL_HANDLE;
+        present_id2_active_ = false;
+        present_wait2_active_ = false;
+        next_present_id_ = 1;
+        ++generation_;
+        ctx = ctx_;
+        surface = surface_;
+        surface_ = VK_NULL_HANDLE;
+        ctx_ = nullptr;
+    }
+    if (surface) ctx->vki().vkDestroySurfaceKHR(ctx->instance(), surface, nullptr);
 }
 
 void Swapchain::set_present_mode(PresentMode mode) { desc_.mode = mode; }
@@ -155,9 +185,14 @@ bool Swapchain::build(uint32_t width, uint32_t height) {
     release_exclusive();  // held by the swapchain about to be replaced
     if (ext.width == 0 || ext.height == 0) {  // minimized: drop the swapchain until restored
         exclusive_built_ = false;
+        std::unique_lock<std::shared_mutex> lock(swapchain_mu_);
         destroy_images();
         if (swapchain_) fn.vkDestroySwapchainKHR(dev, swapchain_, nullptr);
         swapchain_ = VK_NULL_HANDLE;
+        present_id2_active_ = false;
+        present_wait2_active_ = false;
+        next_present_id_ = 1;
+        ++generation_;
         extent_ = {0, 0};
         return true;
     }
@@ -225,14 +260,26 @@ bool Swapchain::build(uint32_t width, uint32_t height) {
     ci.presentMode = mode;
     ci.clipped = VK_TRUE;
     ci.oldSwapchain = swapchain_;
+    bool id2_active = false;
+    bool wait2_active = false;
+    surface_present2_caps(*ctx_, surface_, ctx_->caps().present_wait2, id2_active, wait2_active);
+    if (id2_active) ci.flags |= VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR;
+    if (wait2_active) ci.flags |= VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR;
     const ExclusiveChain chain(desc_.hwnd);
     const bool exclusive = desc_.exclusive_fullscreen && exclusive_supported();
     if (exclusive) ci.pNext = &chain.info;
     VkSwapchainKHR fresh = VK_NULL_HANDLE;
     const VkResult r = fn.vkCreateSwapchainKHR(dev, &ci, nullptr, &fresh);
-    destroy_images();
-    if (swapchain_) fn.vkDestroySwapchainKHR(dev, swapchain_, nullptr);
-    swapchain_ = VK_NULL_HANDLE;
+    {
+        std::unique_lock<std::shared_mutex> lock(swapchain_mu_);
+        destroy_images();
+        if (swapchain_) fn.vkDestroySwapchainKHR(dev, swapchain_, nullptr);
+        swapchain_ = VK_NULL_HANDLE;
+        present_id2_active_ = false;
+        present_wait2_active_ = false;
+        next_present_id_ = 1;
+        ++generation_;
+    }
     if (!vk_check(r, "vkCreateSwapchainKHR")) {
         extent_ = {0, 0};
         return false;
@@ -271,7 +318,13 @@ bool Swapchain::build(uint32_t width, uint32_t height) {
         extent_ = {0, 0};
         return false;
     }
-    swapchain_ = fresh;
+    {
+        std::unique_lock<std::shared_mutex> lock(swapchain_mu_);
+        swapchain_ = fresh;
+        present_id2_active_ = id2_active;
+        present_wait2_active_ = wait2_active;
+        next_present_id_ = 1;
+    }
     exclusive_built_ = exclusive;
     format_ = chosen.format;
     extent_ = ext;
@@ -280,8 +333,9 @@ bool Swapchain::build(uint32_t width, uint32_t height) {
     views_ = std::move(views);
     render_finished_ = std::move(sems);
     if (!retired_semaphores_.empty()) retire_acquires_left_ = n;
-    log::debugf("rhi", "swapchain %ux%u, %u images, present mode %d%s", ext.width, ext.height, n, static_cast<int>(mode),
-                exclusive ? ", exclusive full screen" : "");
+    log::debugf("rhi", "swapchain %ux%u, %u images, present mode %d%s%s", ext.width, ext.height, n, static_cast<int>(mode),
+                exclusive ? ", exclusive full screen" : "",
+                wait2_active ? ", present_wait2" : (id2_active ? ", present_id2" : ""));
     if (exclusive) acquire_exclusive();
     return true;
 }
@@ -301,7 +355,8 @@ SwapchainStatus Swapchain::acquire(VkSemaphore signal, uint32_t& image_index, ui
     }
 }
 
-SwapchainStatus Swapchain::present(uint32_t image_index) {
+SwapchainStatus Swapchain::present(uint32_t image_index, uint64_t* out_present_id) {
+    if (out_present_id) *out_present_id = 0;
     if (!swapchain_) return SwapchainStatus::Minimized;
     auto pi = vk_struct<VkPresentInfoKHR>(VK_STRUCTURE_TYPE_PRESENT_INFO_KHR);
     pi.waitSemaphoreCount = 1;
@@ -309,6 +364,15 @@ SwapchainStatus Swapchain::present(uint32_t image_index) {
     pi.swapchainCount = 1;
     pi.pSwapchains = &swapchain_;
     pi.pImageIndices = &image_index;
+    uint64_t pid = 0;
+    VkPresentId2KHR pid_info{};
+    if (present_id2_active_) {
+        pid = next_present_id_++;
+        pid_info = vk_struct<VkPresentId2KHR>(VK_STRUCTURE_TYPE_PRESENT_ID_2_KHR);
+        pid_info.swapchainCount = 1;
+        pid_info.pPresentIds = &pid;
+        pi.pNext = &pid_info;
+    }
     VkResult r;
     {
         const Queue& q = ctx_->graphics();
@@ -316,12 +380,26 @@ SwapchainStatus Swapchain::present(uint32_t image_index) {
         r = ctx_->vkd().vkQueuePresentKHR(q.handle, &pi);
     }
     switch (r) {
-        case VK_SUCCESS: return SwapchainStatus::Ok;
-        case VK_SUBOPTIMAL_KHR: return SwapchainStatus::Suboptimal;
+        case VK_SUCCESS:
+            if (out_present_id && present_id2_active_) *out_present_id = pid;
+            return SwapchainStatus::Ok;
+        case VK_SUBOPTIMAL_KHR:
+            if (out_present_id && present_id2_active_) *out_present_id = pid;
+            return SwapchainStatus::Suboptimal;
         case VK_ERROR_OUT_OF_DATE_KHR: return SwapchainStatus::OutOfDate;
         case VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT: exclusive_held_ = false; return SwapchainStatus::OutOfDate;
         default: vk_check(r, "vkQueuePresentKHR"); return SwapchainStatus::Error;
     }
+}
+
+VkResult Swapchain::wait_for_present2(uint64_t expected_generation, uint64_t present_id, uint64_t timeout_ns) const {
+    std::shared_lock<std::shared_mutex> lock(swapchain_mu_);
+    if (!ctx_ || !swapchain_ || !present_wait2_active_ || expected_generation != generation_ || present_id == 0)
+        return VK_ERROR_OUT_OF_DATE_KHR;
+    auto info = vk_struct<VkPresentWait2InfoKHR>(VK_STRUCTURE_TYPE_PRESENT_WAIT_2_INFO_KHR);
+    info.presentId = present_id;
+    info.timeout = timeout_ns;
+    return ctx_->vkd().vkWaitForPresent2KHR(ctx_->device(), swapchain_, &info);
 }
 
 }  // namespace alamo::rhi

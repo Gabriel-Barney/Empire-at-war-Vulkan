@@ -22,6 +22,7 @@
 //                   (3 = kExitDifferentData: refused only because the save's game data / mods differ).
 // Game data: --game DIR or ALAMO_FOC_DATA (the FoC "corruption" folder).
 #include "game_app.hpp"
+#include "present_latency.hpp"
 #include "alamo/render/stream_trace.hpp"
 #include "app_mods.hpp"
 #include "alamo/game/app_script.hpp"  // script::make_script
@@ -120,6 +121,9 @@ bool App::init() {
     std::printf("data: %zu object types, %zu factions, %zu campaigns in %.0f ms\n", data_.types.size(), data_.rules.factions.size(),
                 data_.db.campaigns().size(), ms_since(t0));
     jobs::JobSystemConfig config{opt_.workers};
+    uint32_t sim_worker_count = 0;
+    uint32_t render_worker_count = 0;
+    uint32_t bg_worker_count = 0;
     if (bench_live_space()) {
         const bool split = opt_.frame_policy != "shared";
         const auto topology = jobs::read_cpu_topology();
@@ -134,6 +138,9 @@ bool App::init() {
             draw.workload = profile::Workload::Render;
             gpu_.render_pool = std::make_unique<jobs::JobSystem>(draw);
         }
+        sim_worker_count = plan.simulation;
+        render_worker_count = plan.render;
+        bg_worker_count = plan.background;
         std::printf("allocation requested=%d background=%s reserved=%u simulation=%u render=%u background_workers=%u owner %s\n",
                     opt_.workers, opt_.workers < 0 ? "auto" : "0", opt_.reservations, plan.simulation, plan.render,
                     plan.background, jobs::thread_schedule().c_str());
@@ -197,6 +204,41 @@ bool App::init() {
     update_display_rate(true);
     std::printf("present modes: mailbox %s, immediate %s\n", sc_.supports(rhi::PresentMode::Mailbox) ? "yes" : "no",
                 sc_.supports(rhi::PresentMode::Immediate) ? "yes" : "no");
+    {
+        const char* effective = "inline";
+        const char* fallback_reason = "default_inline";
+        if (opt_.sim_thread == "dedicated") {
+            if (bench_live_space() && opt_.sim_owner == "dedicated" && gpu_.render_pool != nullptr && render_worker_count > 0) {
+                effective = "dedicated";
+                fallback_reason = "none";
+            } else if (!bench_live_space()) {
+                fallback_reason = "live_session_inline_pending";
+            } else if (gpu_.render_pool == nullptr || render_worker_count == 0) {
+                opt_.sim_owner = "inline";
+                fallback_reason = "insufficient_cores";
+            } else {
+                fallback_reason = "sim_owner_inline";
+            }
+        }
+        std::printf("sim_thread: requested=%s effective=%s fallback_reason=%s simulation=%u render=%u background=%u "
+                    "present_id2=%d present_wait2=%d\n",
+                    opt_.sim_thread.c_str(), effective, fallback_reason, sim_worker_count, render_worker_count,
+                    bg_worker_count, sc_.present_id2_active() ? 1 : 0, sc_.present_wait2_active() ? 1 : 0);
+    }
+    if (!opt_.present_latency_out.empty()) {
+        auto tracker = std::make_shared<game::PresentLatencyTracker>();
+        tracker->start([this](uint64_t gen, uint64_t pid, uint64_t timeout_ns, bool& out_retired) {
+            const VkResult r = sc_.wait_for_present2(gen, pid, timeout_ns);
+            if (r == VK_SUCCESS) return true;
+            if (r == VK_TIMEOUT) {
+                out_retired = false;
+                return false;
+            }
+            out_retired = true;
+            return false;
+        });
+        ui_.bench_rt.present_latency = std::move(tracker);
+    }
     gpu_.serial_frames = opt_.frame_policy == "serial";
     if (!gpu_.init(ctx_, data_, *js_, opt_.cache_dir, &err)) {
         std::fprintf(stderr, "%s\n", err.c_str());
@@ -772,6 +814,8 @@ struct FlagTarget {
     Options& opt;
     std::string& export_in;   // --export-save
     std::string& export_out;  // --out
+    bool explicit_frame_policy = false;
+    bool explicit_sim_owner = false;
 };
 
 struct GameFlag {
@@ -854,13 +898,13 @@ static const GameFlag kGameFlags[] = {
     {"--bench-make", true, "", false, [](FT&, const GF&, FV) { return true; }},
     {"--bench-regen", true, "", false, [](FT&, const GF&, FV) { return true; }},
     {"--bench-frame-policy", true, "shared|serial|isolated", false,
-     [](FT& t, const GF& f, FV v) { t.opt.frame_policy = v; return one_of_index(f, v) >= 0; }},
+     [](FT& t, const GF& f, FV v) { t.opt.frame_policy = v; t.explicit_frame_policy = true; return one_of_index(f, v) >= 0; }},
     {"--bench-reservations", true, "2|3", false,
      [](FT& t, const GF& f, FV v) { t.opt.reservations = to_u32(v); return one_of_index(f, v) >= 0; }},
     {"--bench-stream-trace", false, "", false, [](FT& t, const GF&, FV) { t.opt.stream_trace = true; return true; }},
     {"--bench-reduced", false, "", false, [](FT& t, const GF&, FV) { t.opt.bench_reduced = true; return true; }},
     {"--bench-sim-owner", true, "inline|dedicated", false,
-     [](FT& t, const GF& f, FV v) { t.opt.sim_owner = v; return one_of_index(f, v) >= 0; }},
+     [](FT& t, const GF& f, FV v) { t.opt.sim_owner = v; t.explicit_sim_owner = true; return one_of_index(f, v) >= 0; }},
     {"--bench-hold-tick", true, "", true, [](FT& t, const GF&, FV v) { t.opt.bench_hold_tick = to_u32(v); return t.opt.bench_hold_tick > 0; }},
     {"--bench-hold-ms", true, "", true, [](FT& t, const GF&, FV v) { t.opt.bench_hold_ms = to_u32(v); return t.opt.bench_hold_ms > 0; }},
     {"--ai-lane", false, "", false, [](FT& t, const GF&, FV) { t.opt.ai_lane = true; return true; }},
@@ -869,6 +913,9 @@ static const GameFlag kGameFlags[] = {
     {"--bench-hold-present-tick", true, "", true, [](FT& t, const GF&, FV v) { t.opt.bench_ctrl.hold_present_tick = to_u32(v); return t.opt.bench_ctrl.hold_present_tick > 0; }},
     {"--bench-hold-present-ms", true, "", true, [](FT& t, const GF&, FV v) { t.opt.bench_ctrl.hold_present_ms = to_u32(v); return t.opt.bench_ctrl.hold_present_ms > 0; }},
     {"--bench-probe-local-click", true, "", true, [](FT& t, const GF&, FV v) { t.opt.bench_ctrl.probe_local_click = to_u32(v); return t.opt.bench_ctrl.probe_local_click > 0; }},
+    {"--sim-thread", true, "dedicated|inline", false,
+     [](FT& t, const GF& f, FV v) { t.opt.sim_thread = v; return one_of_index(f, v) >= 0; }},
+    {"--present-latency-out", true, "", false, [](FT& t, const GF&, FV v) { t.opt.present_latency_out = v; return !v.empty(); }},
     {"--bench-scenes", true, "", false, [](FT& t, const GF&, FV v) { t.opt.bench_scenes = v; return true; }},  // #160 the menu's scenes folder
     {"--export-save", true, "", false, [](FT& t, const GF&, FV v) { t.export_in = v; return true; }},  // launcher support (save_export.hpp)
     {"--out", true, "", false, [](FT& t, const GF&, FV v) { t.export_out = v; return true; }},
@@ -997,6 +1044,15 @@ int main(int argc, char** argv) {
     if (opt.bench_new.active()) return bench_new_main(opt);  // no window, no renderer
     if (opt.width == 0 || opt.height == 0) return usage();
     if (!opt.smoke.empty() && one_of_index(*find_game_flag("--smoke"), opt.smoke) < 0) return usage();
+    if (opt.sim_thread == "dedicated" && opt.bench.mode == BenchMode::FixedFrames) {
+        std::fprintf(stderr, "sim_thread: --sim-thread dedicated cannot be combined with --benchmark fixed\n");
+        return usage();
+    }
+    if (opt.sim_thread == "dedicated" && opt.bench.scenario_data && opt.bench.scenario_data->live_space &&
+        opt.bench.mode == BenchMode::RealTime && !opt.bench.make) {
+        if (!target.explicit_frame_policy && opt.frame_policy == "shared") opt.frame_policy = "serial";
+        if (!target.explicit_sim_owner && opt.sim_owner == "inline") opt.sim_owner = "dedicated";
+    }
     const bool bench_test_controls =
         !opt.bench_ctrl.event_log.empty() || opt.bench_ctrl.present_delay_ms > 0 ||
         opt.bench_ctrl.hold_present_tick > 0 || opt.bench_ctrl.hold_present_ms > 0 ||

@@ -29,6 +29,7 @@
 #include <thread>
 
 #include "game_app.hpp"
+#include "present_latency.hpp"
 #include "bench_threaded.hpp"
 #include <cmath>
 #include "alamo/core/bytes.hpp"  // write_text_file
@@ -668,6 +669,18 @@ int App::bench_finish() {
         b.failed = true;
         b.error = "live_space: presentation live-session read violations (" +
                   std::to_string(session_->live_read_violations()) + ")";
+    }
+    if (auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency)) {
+        plt->stop_and_join();
+        std::printf("%s\n", plt->format_summary().c_str());
+        if (!opt_.present_latency_out.empty() && !plt->write_csv(opt_.present_latency_out)) {
+            std::fprintf(stderr, "present_latency: cannot write %s\n", opt_.present_latency_out.c_str());
+            if (!b.failed) {
+                b.failed = true;
+                b.error = "cannot write present latency CSV " + opt_.present_latency_out;
+            }
+        }
+        ui_.bench_rt.present_latency.reset();
     }
     if (!opt_.bench_ctrl.event_log.empty() && !bench_write_event_log()) {
         std::fprintf(stderr, "benchmark: cannot write event log %s\n", opt_.bench_ctrl.event_log.c_str());
