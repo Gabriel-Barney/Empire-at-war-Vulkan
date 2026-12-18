@@ -456,6 +456,9 @@ LuaVm::LuaVm(const LuaHost& host_in, LuaVmOptions options_in)
 }
 
 LuaVm::~LuaVm() {
+#ifndef NDEBUG
+    check_owner();
+#endif
     if (impl_ && impl_->coverage_recorder) impl_->coverage_recorder->detach(impl_.get());
     if (impl_ && impl_->L) lua_close(impl_->L);
 }

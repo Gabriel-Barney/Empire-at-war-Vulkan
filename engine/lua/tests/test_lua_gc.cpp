@@ -16,6 +16,12 @@
 #include <string>
 #include <thread>
 #include <vector>
+#if defined(_WIN32) && !defined(NDEBUG)
+#include <csignal>
+#include <cstdlib>
+#include <process.h>
+#include <string_view>
+#endif
 
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/log.hpp"
@@ -327,6 +333,13 @@ static void test_destroy_detached() {
     };
     g_close_calls = 0;
     g_close_foreign = 0;
+    auto handed_back = build(1);
+    std::thread lane([&] { handed_back.front()->claim_ownership(); });
+    lane.join();
+    handed_back.front()->claim_ownership();
+    handed_back.clear();
+    CHECK(g_close_calls == 1 && g_close_foreign == 0);
+    g_close_calls = 0;
     auto vms = build(6);
     destroy_detached(vms, serial_for);
     CHECK(vms.empty());
@@ -406,7 +419,36 @@ static void test_getn_finalizer() {
     }
 }
 
+#if defined(_WIN32) && !defined(NDEBUG)
+static constexpr int kOwnerAbort = 41;
+static constexpr int kFinalizerReached = 42;
+
+// A foreign close must abort before the first finalizer. Use a native sentinel so even
+// a broken guard cannot run a Lua script on the wrong thread.
+static int foreign_close() {
+    auto vm = std::make_unique<LuaVm>(LuaHost{});
+    lua_State* L = vm->state();
+    lua_newuserdata(L, 1);
+    lua_newtable(L);
+    lua_pushstring(L, "__gc");
+    lua_pushcfunction(L, [](lua_State*) -> int { std::_Exit(kFinalizerReached); });
+    lua_rawset(L, -3);
+    lua_setmetatable(L, -2);
+    std::thread other([&] {
+        std::signal(SIGABRT, [](int) { std::_Exit(kOwnerAbort); });
+        vm.reset();
+    });
+    other.join();
+    return 1;
+}
+
+int wmain(int argc, wchar_t** argv) {
+    if (argc == 2 && std::wstring_view(argv[1]) == L"--foreign-close") return foreign_close();
+    const auto result = _wspawnl(_P_WAIT, argv[0], L"alamo_lua_gc_tests", L"--foreign-close", nullptr);
+    CHECK(result == kOwnerAbort);
+#else
 int main() {
+#endif
     log::set_min_level(log::Level::Error);
     test_due();
     test_schedule_takes_over();

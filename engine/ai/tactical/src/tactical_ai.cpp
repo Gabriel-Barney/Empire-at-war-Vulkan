@@ -133,15 +133,18 @@ std::function<void()> TacticalAiWorld::release_scripts() {
         if (a) vms.push_back(std::move(a->fs_vm));
     w.scripts.take_vms(vms);
     if (w.runtime) w.runtime->take_vms(vms);
-    lua::prepare_detached_close(vms);
-    if (vms.empty()) return {};
     if (!w.cfg.background) {
         lua::destroy_detached(vms, w.cfg.lua_gc_pf);
         return {};
     }
+    lua::prepare_detached_close(vms);
+    if (vms.empty()) return {};
     auto owned = std::make_shared<std::vector<std::unique_ptr<lua::LuaVm>>>(std::move(vms));
     return w.cfg.background([owned] {
         ALAMO_PROFILE_SCOPE("lua.close.job");
+#ifndef NDEBUG
+        for (const auto& vm : *owned) vm->claim_ownership();  // Only memory release remains.
+#endif
         owned->clear();
     });
 }

@@ -3,11 +3,11 @@
 //
 // Threading: a LuaVm is owned by ONE thread (the sim thread that created it, or the last one to
 // call claim_ownership(): between frames, or - the tactical AI's VMs with the AI lane on, #636 - its
-// lane thread for each think(), mid-tick, and the sim thread again at the join). Every entry point checks
-// it and aborts on a foreign thread; no job-system worker may touch a VM. Lua itself is not thread-safe and scripts draw from
-// the synchronized RNG, so script execution is part of the sim's single-threaded semantic order.
-// One exception: collect_detached() runs a collection on a worker while the owner waits
-// for it (gc_schedule.hpp); it runs no Lua code.
+// lane thread for each think(), mid-tick, and the sim thread again at the join). Script entry points
+// check ownership and abort on a foreign thread. Debug builds also check destruction before lua_close.
+// Lua itself is not thread-safe and scripts draw from the synchronized RNG, so script execution is
+// part of the sim's single-threaded semantic order. Workers may collect while the owner waits, or
+// free memory after the owner runs finalize_for_close() (gc_schedule.hpp). Neither runs Lua code.
 //
 // Determinism (rule 3):
 //   * the VM is the original's Lua 5.0.2 (double numbers), compiled as C++ with /fp:precise or
@@ -256,8 +256,9 @@ public:
     void run_finalizers();
     // Teardown: runs on the owner thread the Lua code lua_close would run - the __gc finalizers of every
     // finalizable userdata, with lua_close's own steps (upvalues closed, finalizers separated, errors retried) - so
-    // that destroying the VM afterwards only frees this VM's memory and may run on another thread
-    // (destroy_detached, gc_schedule.hpp). No Lua code may run in the VM after it. Requires !gc_busy().
+    // that destroying the VM afterwards only frees this VM's memory. In Debug another thread must
+    // claim ownership before freeing it (destroy_detached, gc_schedule.hpp). Requires !gc_busy().
+    // No Lua code may run in the VM after finalization.
     void finalize_for_close();
 
     struct Impl;

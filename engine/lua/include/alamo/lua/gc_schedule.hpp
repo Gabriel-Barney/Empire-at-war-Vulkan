@@ -62,7 +62,7 @@ uint32_t collect_scheduled(std::span<LuaVm* const> vms, uint64_t tick, const Par
 // Teardown (a battle's AI holds dozens of plan, evaluator and free-store VMs, and closing them one by one
 // made the battle-end tick). prepare_detached_close drops the null entries of `vms` and runs every VM's finalizers on
 // the calling thread, VM by VM in list order (LuaVm::finalize_for_close); afterwards destroying a VM only frees its
-// own heap (CRT allocator, thread-safe), so the VMs may be destroyed on any thread, in any order. The calling thread
+// own heap (CRT allocator, thread-safe). In Debug a worker must claim ownership before that final free. The calling thread
 // must own every VM and no script may be running in any of them. destroy_detached does both, the frees through `pf`
 // (one VM per index), and clears the list. Game state does not depend on either: nothing is read from a closed VM.
 void prepare_detached_close(std::vector<std::unique_ptr<LuaVm>>& vms);

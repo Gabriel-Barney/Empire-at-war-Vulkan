@@ -54,7 +54,12 @@ void destroy_detached(std::vector<std::unique_ptr<LuaVm>>& vms, const ParallelFo
     prepare_detached_close(vms);
     if (vms.empty()) return;
     pf(static_cast<uint32_t>(vms.size()), 1, [&vms](uint32_t begin, uint32_t end) {
-        for (uint32_t i = begin; i < end; ++i) vms[i].reset();
+        for (uint32_t i = begin; i < end; ++i) {
+#ifndef NDEBUG
+            vms[i]->claim_ownership();  // The owner already ran all finalizers before dispatch.
+#endif
+            vms[i].reset();
+        }
     });
     vms.clear();
 }
