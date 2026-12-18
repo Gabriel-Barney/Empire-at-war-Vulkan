@@ -410,4 +410,17 @@ mod tests {
             assert!(f.iter().any(|g| g.flag == *flag), "{flag}");
         }
     }
+
+    #[test]
+    fn sim_thread_and_present_latency_flags_are_validated() {
+        let f = flags();
+        let issues = |extra: &str| extra_arg_issues(extra, &f);
+        assert!(issues("--sim-thread dedicated").is_empty());
+        assert!(issues("--sim-thread inline").is_empty());
+        assert!(issues("--present-latency-out latency.csv").is_empty());
+        assert_eq!(
+            issues("--sim-thread invalid"),
+            vec![ArgIssue::BadValue("--sim-thread".into(), "invalid".into(), "dedicated or inline".into())]
+        );
+    }
 }

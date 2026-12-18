@@ -230,6 +230,7 @@ struct BenchReplayRuntime {
     std::vector<PendingTick> pending_ticks;
     bool present_hold_done = false;
     bool local_click_probe_done = false;
+    std::shared_ptr<void> present_latency;  // #1933: alamo::game::PresentLatencyTracker (lives for the App run)
     void reset() {
         event_log.clear();
         pending_ticks.clear();

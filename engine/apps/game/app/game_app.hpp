@@ -143,6 +143,8 @@ struct Options {
     uint64_t bench_hold_tick = 0;       // #1910 (11a): hold before 1-based tick N
     uint32_t bench_hold_ms = 0;         // #1910 (11a): hold duration in ms
     bool ai_lane = false;               // #1924: enable async tactical AI lane
+    std::string sim_thread = "inline";  // #1933: dedicated|inline (opt-in live simulation thread)
+    std::string present_latency_out;    // #1933: CSV path for VK_KHR_present_wait2 display latency telemetry
     struct BenchReplayControls {
         std::string event_log;          // --bench-event-log FILE
         uint32_t present_delay_ms = 0;  // --bench-present-delay-ms N
@@ -192,6 +194,7 @@ inline int usage() {
                  "                  [--frame-cap N|display] [--video-options FILE] [--saves-dir DIR] [--bench-scenes DIR]\n"
                  "                  [--movie NAME]... [--no-intro] [--attract] [--smoke skirmish|land|campaign|saveload --png-dir DIR] [MODPATH=..]\n"
                  "                  [--frame-overlay] [--profile] [--profile-out FILE] [--profile-trace FILE] [--profile-budget MS] [FALLBACKPATH=..]\n"
+                 "                  [--sim-thread dedicated|inline] [--present-latency-out FILE]\n"
                  "       alamo_game --benchmark realtime|fixed --bench-save FILE [--bench-preset NAME] [--bench-ticks N]\n"
                  "                  [--bench-frames-per-tick K] [--bench-settle N] [--bench-max-unsettled N] [--bench-report FILE]\n"
                  "                  [--bench-crc-out FILE] [--bench-png-dir DIR --bench-png-every N] [--bench-no-verify]\n"

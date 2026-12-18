@@ -1,5 +1,6 @@
 // alamo_game App: attract demo, movies, story steps, session / battle flow (split from game_main.cpp).
 #include "game_app.hpp"
+#include "present_latency.hpp"
 #include "alamo/game/live_session_host.hpp"
 #include "options_pages.hpp"  // new_game_fleet_groups
 
@@ -604,6 +605,13 @@ void App::shutdown() {
     gview_.destroy();
     ui_.shutdown(gpu_);
     targets_.destroy(gpu_.alloc);
+    if (auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency)) {
+        plt->stop_and_join();
+        std::printf("%s\n", plt->format_summary().c_str());
+        if (!opt_.present_latency_out.empty() && !plt->write_csv(opt_.present_latency_out))
+            std::fprintf(stderr, "present_latency: cannot write %s\n", opt_.present_latency_out.c_str());
+        ui_.bench_rt.present_latency.reset();
+    }
     gpu_.shutdown();
     sc_.shutdown();
 }

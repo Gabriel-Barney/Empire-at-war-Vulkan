@@ -1,5 +1,6 @@
 // alamo_game App: special systems, sim stepping, command routing, HUD / galactic / battle / menu input (split from game_main.cpp).
 #include "game_app.hpp"
+#include "present_latency.hpp"
 #include "bench_threaded.hpp"
 #include "app_mods.hpp"
 #include "options_pages.hpp"  // the game setup pages
@@ -331,10 +332,13 @@ game::AdmissionAck App::submit_correlated(commands::EventData ev, bool voice,
         session_ui_.admission.session_generation, session_->active_mode_instance(), std::move(ev), target, predicted_sel,
         rename_object, rename_name);
     if (accepted.refused()) {
+        if (auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency)) plt->record_request_refused(accepted.id);
         std::fprintf(stderr, "submit %s refused: %s%s\n", name.c_str(), game::admission_refusal_name(accepted.refusal), detail.c_str());
         ++totals_.refused;
         return accepted;
     }
+    if (auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency))
+        plt->record_request_enqueued(accepted.id, game::present_latency_now_ns(), frames_);
     if (is_select) {
         session_ui_.admission.selection.on_local_select(accepted.id, std::move(predicted_sel));
         session_ui_.last_submit_frame = UINT64_MAX;
@@ -353,6 +357,10 @@ game::AdmissionAck App::submit_correlated(commands::EventData ev, bool voice,
         if (session_ui_.admission.selection.on_ack(ack, synced))
             session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
         if (ack.id == accepted.id) out = ack;
+    }
+    if (auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency)) {
+        if (out.scheduled()) plt->record_request_scheduled(out.id, out.effect_tick);
+        else if (out.refused()) plt->record_request_refused(out.id);
     }
     if (out.refused()) {
         const char* why = out.refusal == game::AdmissionRefusal::SchedulerRejected

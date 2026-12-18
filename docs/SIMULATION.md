@@ -115,7 +115,10 @@ Each tick has three lanes, all scheduled by tick number:
 
 The rule that makes this deterministic: **what crosses a lane boundary is a value copied at a tick and applied at a tick
 fixed when it was produced, never earlier; the receiver blocks if it is late.** Thread timing decides only when the CPU does
-the work. Sim / render overlap is not done.
+the work. Inline single-thread execution remains the default; `--sim-thread dedicated` opts into a dedicated simulation owner
+thread with split `simulation` / `render` worker pools (rejected with `--benchmark fixed`). `--present-latency-out FILE`
+records per-present display-completion latency using `VK_KHR_present_id2` / `VK_KHR_present_wait2` (gated off under Vulkan
+validation layers 1.3.296.0).
 
 ### Job system and CPU topology
 

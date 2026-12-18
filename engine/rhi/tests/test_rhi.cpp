@@ -2110,6 +2110,8 @@ void test_exclusive_swapchain(bool strict) {
         return;
     }
     std::printf("  exclusive swapchain: VK_EXT_full_screen_exclusive %s\n", ctx.caps().full_screen_exclusive ? "enabled" : "not offered");
+    // VVL 1.3.296 predates VK_KHR_present_id2 / VK_KHR_present_wait2, so both stay off under validation.
+    if (ctx.validation_enabled()) CHECK(!ctx.caps().present_id2 && !ctx.caps().present_wait2);
     {
         Swapchain sc;
         SwapchainDesc sd;
@@ -2121,6 +2123,10 @@ void test_exclusive_swapchain(bool strict) {
         CHECK(sc.init(ctx, sd));
         CHECK(sc.valid() && !sc.exclusive());  // a hidden window cannot take the monitor
         CHECK(!sc.acquire_exclusive());
+        if (ctx.validation_enabled()) {
+            CHECK(!sc.present_id2_active() && !sc.present_wait2_active());
+            CHECK(sc.wait_for_present2(sc.generation(), 1, 0) == VK_ERROR_OUT_OF_DATE_KHR);
+        }
         auto sci = vk_struct<VkSemaphoreCreateInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO);
         VkSemaphore acquired = VK_NULL_HANDLE;
         CHECK(vk_check(ctx.vkd().vkCreateSemaphore(ctx.device(), &sci, nullptr, &acquired), "semaphore"));
@@ -2219,6 +2225,8 @@ int run_gpu() {
                 g.ctx.caps().texture_bc ? "yes" : "no");
     CHECK(!strict || g.ctx.validation_enabled());
     if (g.ctx.validation_enabled()) {
+        // VVL 1.3.296 predates VK_KHR_present_id2 / VK_KHR_present_wait2, so both stay off under validation.
+        CHECK(!g.ctx.caps().present_id2 && !g.ctx.caps().present_wait2);
         // The messenger must count validation messages: inject one through VK_EXT_debug_utils.
         auto submit = reinterpret_cast<PFN_vkSubmitDebugUtilsMessageEXT>(
             g.ctx.loader().global().vkGetInstanceProcAddr(g.ctx.instance(), "vkSubmitDebugUtilsMessageEXT"));

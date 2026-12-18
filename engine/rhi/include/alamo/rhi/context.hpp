@@ -97,6 +97,8 @@ struct DeviceCaps {
     bool cooperative_matrix = false;     // VK_KHR_cooperative_matrix enabled (with upscaler_features)
     bool shader_float8 = false;          // VK_EXT_shader_float8 enabled (with upscaler_features)
     bool full_screen_exclusive = false;  // [port] VK_EXT_full_screen_exclusive enabled (presentation contexts that offer it)
+    bool present_id2 = false;            // [port] VK_KHR_present_id2 enabled (presentation, validation off)
+    bool present_wait2 = false;          // [port] VK_KHR_present_wait2 enabled (presentation, validation off)
     uint8_t pipeline_cache_uuid[VK_UUID_SIZE] = {};
 };
 
