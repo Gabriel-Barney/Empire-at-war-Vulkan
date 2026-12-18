@@ -4182,6 +4182,22 @@ static void story_text_immutable_test(const std::string& base_dir) {
     game::StoryTextLookup pinned = ui::make_text_lookup(ui_text->snapshot());
     ui_text.reset();
 
+    write_file(work / "Data/XML/Story_Plots_Tact09e.xml",
+               "<Story_Mode_Plots><Lua_Script>Story_Tact09e</Lua_Script><Active_Plot>Story_Tact09e.xml</Active_Plot>"
+               "<Suspended_Plot /></Story_Mode_Plots>\n");
+    write_file(work / "Data/XML/Story_Tact09e.xml",
+               "<Story><Event Name=\"TactBoot\"><Event_Type>STORY_ELAPSED</Event_Type><Event_Param1>0</Event_Param1>"
+               "<Story_Chapter>3</Story_Chapter><Story_Dialog_Popup>False</Story_Dialog_Popup><Story_Tag>Tact_09e</Story_Tag></Event></Story>\n");
+    write_file(work / "Data/Scripts/Story/Story_Tact09e.lua",
+               "function Base_Definitions()\n"
+               "  ServiceRate = 0.1\n"
+               "  local ev = Get_Story_Plot('Story_Tact09e.xml').Get_Event('TactBoot')\n"
+               "  ev.Set_Dialog('Dialog_Tact09e')\n"
+               "  ev.Clear_Dialog_Text()\n"
+               "  ev.Add_Dialog_Text('TEXT_MOD_KEY')\n"
+               "  ev.Add_Dialog_Text('TEXT_NONASCII_KEY', 'TEXT_LABEL_UNIT')\n"
+               "end\n");
+
     game::GameData story_data;
     std::string err;
     CHECK(game::load_game_data_dir(path_to_utf8(work), story_data, &err));
@@ -4235,6 +4251,31 @@ static void story_text_immutable_test(const std::string& base_dir) {
             CHECK(holocron_lines(*restored, "Boot_09e") == new_game_boot);
             for (int t = 0; t < 20; ++t) restored->tick();
             CHECK(holocron_lines(*restored, "Later_09e") == want_later);
+
+            // Tactical story setup (load_tactical via begin_battle) must also bind the pinned immutable text lookup
+            // after ui_text was destroyed.
+            objects::ObjectStore tact_store(objects::ModeKind::Space, objects::StoreKind::Primary, story_data.types);
+            sim::StoryBattleStart sbs;
+            sbs.store = &tact_store;
+            sbs.local_player = 0;
+            sbs.plots_file = "Story_Plots_Tact09e.xml";
+            CHECK(restored->host().story() != nullptr);
+            if (sim::StorySession* st = restored->host().story()) {
+                CHECK(st->begin_battle(sbs, restored->host().frame()));
+                CHECK(st->tactical_model() != nullptr);
+                if (const lua::StoryModel* tm = st->tactical_model()) {
+                    const uint32_t pi = tm->find_plot("Story_Tact09e.xml");
+                    CHECK(pi != UINT32_MAX);
+                    if (pi != UINT32_MAX) {
+                        const uint32_t ei = tm->find_event(pi, "TactBoot");
+                        CHECK(ei != UINT32_MAX);
+                        if (ei != UINT32_MAX) {
+                            const std::vector<std::string> want_tact{want_boot[1], want_boot[2]};
+                            CHECK(tm->plot(pi).events[ei].dialog == want_tact);
+                        }
+                    }
+                }
+            }
         }
     }
 

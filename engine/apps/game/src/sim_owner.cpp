@@ -95,8 +95,8 @@ bool SimOwner::start(SimOwnerConfig cfg, SimOwnerHooks hooks, std::string* err) 
 
 bool SimOwner::trigger_initial_capture(std::string* err) {
     std::unique_lock<std::mutex> lk(mu_);
-    if (!running_ || failed_ || stop_requested_.load(std::memory_order_acquire)) {
-        if (err) *err = error_.empty() ? "SimOwner: not running" : error_;
+    if (!running_ || run_released_ || failed_ || stop_requested_.load(std::memory_order_acquire)) {
+        if (err) *err = error_.empty() ? (run_released_ ? "SimOwner: run already released" : "SimOwner: not running") : error_;
         return false;
     }
     initial_capture_requested_ = true;
@@ -224,8 +224,19 @@ std::vector<SimOwnerTiming> SimOwner::tick_timings() const {
     return timings_;
 }
 
-bool SimOwner::publish_locked_or_wait(std::shared_ptr<const SimOwnerPublication> pub, bool is_initial) {
+bool SimOwner::publish_locked_or_wait(std::shared_ptr<SimOwnerPublication> pub, bool is_initial) {
     const int64_t t_pub_start = profile::now_ns();
+    const auto commit_locked = [&](std::shared_ptr<SimOwnerPublication> p) {
+        const int64_t t_pub_end = profile::now_ns();
+        p->timing.publish_end_ns = t_pub_end;
+        p->timing.publish_ms = ns_to_ms(t_pub_end - t_pub_start);
+        p->timing.total_ms = ns_to_ms(t_pub_end - p->timing.start_ns);
+        std::shared_ptr<const SimOwnerPublication> frozen = std::move(p);
+        queue_.push_back(frozen);
+        latest_ = std::move(frozen);
+        if (!is_initial) timings_.push_back(latest_->timing);
+        cv_.notify_all();
+    };
     if (!is_initial && cfg_.block_when_full) {
         bool notified_hook = false;
         while (true) {
@@ -233,15 +244,7 @@ bool SimOwner::publish_locked_or_wait(std::shared_ptr<const SimOwnerPublication>
                 std::unique_lock<std::mutex> lk(mu_);
                 if (stop_requested_.load(std::memory_order_acquire)) return false;
                 if (queue_.size() < cfg_.queue_capacity) {
-                    auto stamped = std::make_shared<SimOwnerPublication>(*pub);
-                    const int64_t t_pub_end = profile::now_ns();
-                    stamped->timing.publish_end_ns = t_pub_end;
-                    stamped->timing.publish_ms = ns_to_ms(t_pub_end - t_pub_start);
-                    stamped->timing.total_ms = ns_to_ms(t_pub_end - stamped->timing.start_ns);
-                    queue_.push_back(stamped);
-                    latest_ = stamped;
-                    timings_.push_back(stamped->timing);
-                    cv_.notify_all();
+                    commit_locked(std::move(pub));
                     return true;
                 }
             }
@@ -260,15 +263,7 @@ bool SimOwner::publish_locked_or_wait(std::shared_ptr<const SimOwnerPublication>
     std::lock_guard<std::mutex> lk(mu_);
     if (!is_initial && stop_requested_.load(std::memory_order_acquire)) return false;
     while (queue_.size() >= cfg_.queue_capacity) queue_.pop_front();
-    auto stamped = std::make_shared<SimOwnerPublication>(*pub);
-    const int64_t t_pub_end = profile::now_ns();
-    stamped->timing.publish_end_ns = t_pub_end;
-    stamped->timing.publish_ms = ns_to_ms(t_pub_end - t_pub_start);
-    stamped->timing.total_ms = ns_to_ms(t_pub_end - stamped->timing.start_ns);
-    queue_.push_back(stamped);
-    latest_ = stamped;
-    if (!is_initial) timings_.push_back(stamped->timing);
-    cv_.notify_all();
+    commit_locked(std::move(pub));
     return true;
 }
 
@@ -363,7 +358,8 @@ void SimOwner::thread_main() {
     }
 
     // 3. Optional start_paused gate (e.g. benchmark 60-frame settling phase), servicing deferred initial capture.
-    while (!stop_requested_.load(std::memory_order_acquire)) {
+    bool init_capture_failed = false;
+    while (cfg_.start_paused && !stop_requested_.load(std::memory_order_acquire)) {
         bool do_init_cap = false;
         {
             std::unique_lock<std::mutex> lk(mu_);
@@ -388,6 +384,7 @@ void SimOwner::thread_main() {
             if (!ok) {
                 error_ = cap_err.empty() ? "SimOwner: deferred initial capture failed" : cap_err;
                 failed_ = true;
+                init_capture_failed = true;
             }
             cv_.notify_all();
             if (!ok) break;
@@ -411,7 +408,7 @@ void SimOwner::thread_main() {
     int64_t next_scheduled_ns = 0;
     const auto stop_pred = [this]() { return stop_requested_.load(std::memory_order_acquire); };
 
-    while (!stop_requested_.load(std::memory_order_acquire)) {
+    while (!init_capture_failed && !stop_requested_.load(std::memory_order_acquire)) {
         if (cfg_.max_ticks > 0 && ticks >= cfg_.max_ticks) {
             std::lock_guard<std::mutex> lk(mu_);
             completed_ = true;

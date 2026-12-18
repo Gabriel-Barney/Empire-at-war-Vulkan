@@ -580,6 +580,7 @@ void App::shutdown() {
     ctx_.wait_idle();
     gpu_.timer.shutdown();  // the benchmark's GPU timer (bench_finish normally shuts it down first)
     if (bview_.active()) bview_.stop(gpu_);
+    driver_.bench.threaded_replay.reset();
     session_.reset();
     gview_.destroy();
     ui_.shutdown(gpu_);

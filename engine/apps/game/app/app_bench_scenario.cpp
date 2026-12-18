@@ -47,7 +47,7 @@ bool App::bench_scenario_start() {
 bool App::bench_camera(ui::CameraParams& cp, int view, uint32_t w, uint32_t h) {
     auto& scenario = driver_.scenario;
     const sim::bench::Scenario* sc = opt_.bench.scenario_data.get();
-    auto tb = std::static_pointer_cast<ThreadedBenchReplay>(driver_.bench.threaded_replay);
+    auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay);
     if (!bench_active() || !sc || sc->camera.empty() || (!session_ && !tb) || driver_.bench.phase == BenchState::Phase::Loading) return false;
     if (scenario.view == 0) {  // the first gameplay frame: this view is the path's
         scenario.view = view;
@@ -78,7 +78,7 @@ bool App::bench_camera(ui::CameraParams& cp, int view, uint32_t w, uint32_t h) {
     if (p.fov_deg > 0.0f)
         cp.fov_x = view == 2 && h ? ui::tactical_fov_x(p.fov_deg, static_cast<float>(w) / static_cast<float>(h)) : p.fov_deg * ui::kDegToRad;
     if (tb && opt_.bench_hold_tick > 0 && bench_measuring() && tb->owner().is_holding_tick()) {
-        tb->record_held_camera(ft_.frame_index, ms_since(driver_.bench.t_start), cp.eye.x, cp.eye.y, cp.eye.z);
+        tb->record_held_camera(ft_.frame_index, cp.eye.x, cp.eye.y, cp.eye.z);
     }
     return true;
 }
@@ -147,7 +147,7 @@ void App::bench_scenario_end(BenchReport& r) {
     r.scenario = opt_.bench.scenario;
     r.scenario_version = sc->version;
     r.camera_keys = sc->camera.size();
-    auto tb = std::static_pointer_cast<ThreadedBenchReplay>(b.threaded_replay);
+    auto* tb = threaded_bench_ptr(b.threaded_replay);
     if ((!session_ && !tb) || b.failed) return;
     if (sc->live_space && !opt_.bench.report.empty() && !bench_write_samples()) {
         b.failed = true;

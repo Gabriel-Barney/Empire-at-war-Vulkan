@@ -861,15 +861,16 @@ void BattleView::stop(GpuCore& gpu) {
     bg_.clear();
 }
 
-void BattleView::capture(const GameSession& session) {
-    if (!capture_ || !gpu_ || !gpu_->simulation) return;
+BattleCaptureInput BattleView::make_capture_input() const {
     BattleCaptureInput in;
     in.fog_reinforce = space_ && fog_.space_reinforce();
     in.fog_master = fog_master_;
     in.fog_distance = fog_distance_;
     in.fow_render_hidden = fow_render_hidden_;
-    const BattleCaptureOutput res = capture_->capture(session, *gpu_->simulation, exchange_, in);
-    if (!res.published) return;
+    return in;
+}
+
+void BattleView::record_capture_stats(const BattleCaptureOutput& res) {
     stats_.corpses += res.corpses_added;
     stats_.muzzles += res.muzzles;
     if (captured_any_ && res.tick > last_tick_) pending_ticks_ += static_cast<uint32_t>(res.tick - last_tick_);
@@ -882,28 +883,20 @@ void BattleView::capture(const GameSession& session) {
     stats_.last_copy_ms = res.copy_ms;
 }
 
+void BattleView::capture(const GameSession& session) {
+    if (!capture_ || !gpu_ || !gpu_->simulation) return;
+    const BattleCaptureOutput res = capture_->capture(session, *gpu_->simulation, exchange_, make_capture_input());
+    if (res.published) record_capture_stats(res);
+}
+
 #ifdef ALAMO_GAME_HAVE_CONTROLS
 BattleCaptureOutput BattleView::capture_with_hud(const GameSession& session, const TacticalHudView& hud_view) {
     BattleCaptureOutput res;
     if (!capture_ || !gpu_ || !gpu_->simulation) return res;
-    BattleCaptureInput in;
-    in.fog_reinforce = space_ && fog_.space_reinforce();
-    in.fog_master = fog_master_;
-    in.fog_distance = fog_distance_;
-    in.fow_render_hidden = fow_render_hidden_;
+    BattleCaptureInput in = make_capture_input();
     in.hud_view = &hud_view;
     res = capture_->capture(session, *gpu_->simulation, exchange_, in);
-    if (!res.published) return res;
-    stats_.corpses += res.corpses_added;
-    stats_.muzzles += res.muzzles;
-    if (captured_any_ && res.tick > last_tick_) pending_ticks_ += static_cast<uint32_t>(res.tick - last_tick_);
-    captured_any_ = true;
-    last_tick_ = res.tick;
-    stats_.objects = res.objects;
-    stats_.effects = res.effects;
-    stats_.fog = res.fog;
-    stats_.last_copy_bytes = res.copy_bytes;
-    stats_.last_copy_ms = res.copy_ms;
+    if (res.published) record_capture_stats(res);
     return res;
 }
 #endif
@@ -911,16 +904,7 @@ BattleCaptureOutput BattleView::capture_with_hud(const GameSession& session, con
 void BattleView::accept_published(const BattleCaptureOutput& res) {
     if (!res.published || !res.snapshot) return;
     exchange_.publish(*res.snapshot);
-    stats_.corpses += res.corpses_added;
-    stats_.muzzles += res.muzzles;
-    if (captured_any_ && res.tick > last_tick_) pending_ticks_ += static_cast<uint32_t>(res.tick - last_tick_);
-    captured_any_ = true;
-    last_tick_ = res.tick;
-    stats_.objects = res.objects;
-    stats_.effects = res.effects;
-    stats_.fog = res.fog;
-    stats_.last_copy_bytes = res.copy_bytes;
-    stats_.last_copy_ms = res.copy_ms;
+    record_capture_stats(res);
 }
 
 void BattleView::prepare(GpuCore& gpu, float alpha) {

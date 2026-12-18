@@ -228,7 +228,9 @@ void test_concurrent_vfs_and_scene_retirement(const fs::path& root) {
     TwoThreadBarrier read_barrier;
     std::atomic<bool> sim_read_ok{false};
     std::atomic<bool> stream_read_ok{false};
-    std::atomic<uint32_t> app_callbacks{0};
+    // Verify SimOwner uses only the caller-provided immutable StoryTextLookup (zero App/UI callbacks).
+    std::atomic<bool> host_ui_alive{false};
+    std::atomic<uint32_t> bad_host_reads{0};
     jobs::JobCounter stream_done;
     stream_js.spawn(
         stream_done,
@@ -259,6 +261,11 @@ void test_concurrent_vfs_and_scene_retirement(const fs::path& root) {
         cfg.spec.campaign = "GC_STR";
         cfg.spec.seed = 42;
         cfg.max_ticks = 3;
+        cfg.story_text = [&](std::string_view, std::string&) {
+            if (host_ui_alive.load(std::memory_order_acquire))
+                bad_host_reads.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        };
 
         game::SimOwnerHooks hooks;
         hooks.capture_fn = [&](const game::GameSession& s, jobs::JobSystem& js, uint64_t seq,
@@ -331,7 +338,7 @@ void test_concurrent_vfs_and_scene_retirement(const fs::path& root) {
     CHECK(sim_read_ok.load(std::memory_order_acquire));
     CHECK(stream_read_ok.load(std::memory_order_acquire));
     CHECK(models.unexpected_loads.load(std::memory_order_acquire) == 0);
-    CHECK(app_callbacks.load(std::memory_order_acquire) == 0);
+    CHECK(bad_host_reads.load(std::memory_order_acquire) == 0);
 
     // Retire the scene while frames 1 & 2 are still in flight: GPU resources must stay alive until both finish.
     gpu_tracker.retire_scene();

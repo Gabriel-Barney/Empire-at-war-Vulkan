@@ -24,8 +24,6 @@ TacticalHudView build_reduced_tactical_hud_view(const GameSession& session, cons
 
 struct HeldTickCameraSample {
     uint64_t frame_index = 0;
-    uint64_t held_at_tick = 0;
-    double elapsed_ms = 0.0;
     float eye_x = 0.0f;
     float eye_y = 0.0f;
     float eye_z = 0.0f;
@@ -61,10 +59,9 @@ public:
 
     // Drains all newly completed publications from SimOwner into BattleView on the main thread (non-blocking).
     // Returns the number of tick publications drained (seq > 0).
-    uint32_t drain_into(BattleView& bview, uint64_t& last_frame_out, uint64_t& last_tick_out,
-                        uint64_t& last_completed_ns_out, uint64_t& prior_completed_ns_out, uint32_t& period_ms_out);
+    uint32_t drain_into(BattleView& bview);
 
-    void record_held_camera(uint64_t frame_index, double elapsed_ms, float x, float y, float z);
+    void record_held_camera(uint64_t frame_index, float x, float y, float z);
 
     // Writes independent per-thread owner tick timings (logic, capture, HUD copy, publish, lateness, bytes, held).
     bool write_owner_ticks_csv(const std::string& path) const;
@@ -72,7 +69,6 @@ public:
     SimOwner& owner() { return owner_; }
     const SimOwner& owner() const { return owner_; }
     const BattleView::StartInfo& start_info() const { return start_info_; }
-    uint64_t start_frame() const { return start_frame_; }
     uint32_t seed() const { return seed_; }
     uint32_t crc_cadence() const { return crc_cadence_; }
     uint64_t current_frame() const { return current_frame_; }
@@ -81,21 +77,20 @@ public:
 
 private:
     struct OwnerTickHudMeta {
-        uint64_t seq = 0;
         double hud_copy_ms = 0.0;
         size_t hud_alloc_bytes = 0;
         size_t hud_retained_bytes = 0;
-        double battle_capture_ms = 0.0;
     };
 
     SimOwner owner_;
     BattleView::StartInfo start_info_;
     const ui::HudConstants* hud_consts_ = nullptr;
-    uint64_t start_frame_ = 0;
     uint32_t seed_ = 0;
     uint32_t crc_cadence_ = 1;
     uint64_t current_frame_ = 0;
     uint64_t published_ticks_ = 0;
+    size_t initial_pres_events_ = 0;
+    size_t initial_holocron_entries_ = 0;
 
     // Owned exclusively by the owner thread after attach_view_and_capture_initial().
     std::unique_ptr<BattleCapture> capture_;
@@ -104,5 +99,9 @@ private:
     std::vector<OwnerTickHudMeta> hud_meta_;
     std::vector<HeldTickCameraSample> held_samples_;
 };
+
+inline ThreadedBenchReplay* threaded_bench_ptr(const std::shared_ptr<void>& p) {
+    return static_cast<ThreadedBenchReplay*>(p.get());
+}
 
 }  // namespace alamo::game

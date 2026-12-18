@@ -121,9 +121,7 @@ bool App::bench_start() {
             bench_fail("dedicated initial capture failed: " + err);
             return true;
         }
-        uint64_t f0 = 0, t0_idx = 0, cns = 0, pns = 0;
-        uint32_t pms = 33;
-        tb->drain_into(bview_, f0, t0_idx, cns, pns, pms);
+        tb->drain_into(bview_);
         driver_.bench.threaded_replay = tb;
         flow_.on(ScreenEvent::BattleShown);
         driver_.bench.retry_boxes = totals_.retry_boxes;
@@ -181,7 +179,7 @@ double App::bench_now() const { return bench_fixed() ? driver_.bench.clock.secon
 float App::bench_alpha() const { return bench_measuring() ? driver_.bench.clock.alpha() : 1.0f; }
 
 void App::bench_fail(std::string why) {
-    if (auto tb = std::static_pointer_cast<ThreadedBenchReplay>(driver_.bench.threaded_replay))
+    if (auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay))
         tb->owner().request_stop();
     if (bench_done()) return;
     std::fprintf(stderr, "benchmark: %s\n", why.c_str());
@@ -208,16 +206,11 @@ void App::bench_sample(const FrameTimes& closed) {
 
 void App::bench_step_sim() {
     if (bench_dedicated()) {
-        auto tb = std::static_pointer_cast<ThreadedBenchReplay>(driver_.bench.threaded_replay);
+        auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay);
         if (!tb) return;
-        uint64_t cur_frame = tb->current_frame(), cur_tick = tb->published_ticks(), cns = 0, pns = 0;
-        uint32_t pms = 33;
-        const uint32_t drained = tb->drain_into(bview_, cur_frame, cur_tick, cns, pns, pms);
+        const uint32_t drained = tb->drain_into(bview_);
         if (drained > 0) {
-            const auto now = static_cast<uint32_t>(ms_since(t0_));
-            prev_tick_ms_ = last_tick_ms_;
-            last_tick_ms_ = now;
-            driver_.bench.rt_ticks = cur_tick;
+            driver_.bench.rt_ticks = tb->published_ticks();
             driver_.bench.ticked = true;
             ft_.ticks_ran = static_cast<uint8_t>(std::min<uint32_t>(drained, 255u));
         }
@@ -358,7 +351,7 @@ void App::bench_frame_end() {
     using P = BenchState::Phase;
     BenchState& b = driver_.bench;
     if (b.phase == P::Done) return;
-    auto tb = std::static_pointer_cast<ThreadedBenchReplay>(b.threaded_replay);
+    auto* tb = threaded_bench_ptr(b.threaded_replay);
     if ((!session_ && !tb) || screen() == Screen::Menu || screen() == Screen::Quit || session_ui_.campaign_over) {
         bench_fail((!session_ && !tb) ? "no session" : session_ui_.campaign_over ? "the campaign ended" : "the session ended (screen " + std::string(screen_name(screen())) + ")");
         return;
@@ -412,7 +405,7 @@ bool App::bench_write_samples() const {
     const std::string& path = opt_.bench.report;
     std::ostringstream frames;
     frames << "frame,tick,ticked,wall,wait,acquire,present,sim,post_tick,capture,pre_frame,prepare,world,draw_build,cull,sort,fill,record,"
-              "post,hud_feed,hud_build,hud_record,audio,gpu,draws,units,pending_assets,logic,hud_copy,hud_bytes\n";
+              "post,hud_feed,hud_build,hud_record,audio,gpu,draws,units,pending_assets,logic,hud_copy,hud_bytes,start_ns,pub_completed_ns\n";
     for (const FrameTimes& f : overlay_.logged_frames()) {
         if (!f.benchmark_sample) continue;
         frames << f.frame_index << ',' << f.sim_tick << ',' << unsigned(f.ticks_ran) << ',' << f.frame << ',' << f.wait << ','
@@ -420,10 +413,10 @@ bool App::bench_write_samples() const {
                << f.pre_frame << ',' << f.prepare << ',' << f.world_render << ',' << (f.render_cull + f.render_sort + f.render_fill)
                << ',' << f.render_cull << ',' << f.render_sort << ','
                << f.render_fill << ',' << f.render_record << ',' << f.render_post << ',' << f.hud_feed << ',' << f.hud_build << ','
-               << f.hud_record << ',' << f.audio << ',' << f.gpu_frame << ',' << f.draws << ',' << f.units << ',' << f.pending_assets << ',' << f.logic << ',' << f.hud_copy << ',' << f.hud_bytes << '\n';
+               << f.hud_record << ',' << f.audio << ',' << f.gpu_frame << ',' << f.draws << ',' << f.units << ',' << f.pending_assets << ',' << f.logic << ',' << f.hud_copy << ',' << f.hud_bytes << ',' << f.start_ns << ',' << f.pub_completed_ns << '\n';
     }
     if (!write_text_file(path + ".frames.csv", frames.str()) || !recording_.save(path + ".acmd")) return false;
-    if (auto tb = std::static_pointer_cast<ThreadedBenchReplay>(driver_.bench.threaded_replay))
+    if (const auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay))
         if (!tb->write_owner_ticks_csv(path + ".owner_ticks.csv")) return false;
     if (!opt_.profile) return true;
     std::ostringstream ticks;
@@ -476,7 +469,7 @@ int App::bench_finish() {
     bench_hitches(b.frame_ms, r);
     r.screen = screen_name(screen());
     r.autopilot = b.autopilot;
-    auto tb = std::static_pointer_cast<ThreadedBenchReplay>(b.threaded_replay);
+    auto* tb = threaded_bench_ptr(b.threaded_replay);
     if (tb) {
         tb->owner().join();
         if (tb->owner().failed() && !b.failed) {

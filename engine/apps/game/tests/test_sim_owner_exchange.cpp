@@ -344,6 +344,66 @@ void test_shared_profiler_guard_mid_run(const Fixture& f) {
     CHECK(owner.error().find("profiler") != std::string::npos);
 }
 
+void test_deferred_initial_capture_guards(const Fixture& f) {
+    jobs::JobSystem sim_js(jobs::JobSystemConfig{1});
+
+    // (a) Failed deferred initial capture must exit cleanly without entering the simulation tick loop.
+    {
+        std::atomic<uint32_t> after_ticks{0};
+        game::SimOwnerConfig cfg;
+        cfg.data = &f.data;
+        cfg.sim_js = &sim_js;
+        cfg.spec = f.spec;
+        cfg.max_ticks = 5;
+        cfg.start_paused = true;
+        cfg.skip_initial_capture = true;
+
+        game::SimOwnerHooks hooks;
+        hooks.capture_fn = [](const game::GameSession&, jobs::JobSystem&, uint64_t, std::shared_ptr<const void>&,
+                              size_t&, std::string& cap_err) {
+            cap_err = "injected deferred initial capture failure";
+            return false;
+        };
+        hooks.on_after_tick = [&](const game::GameSession&, uint64_t, std::string&) {
+            after_ticks.fetch_add(1, std::memory_order_relaxed);
+            return true;
+        };
+
+        game::SimOwner owner;
+        std::string err;
+        CHECK(owner.start(cfg, hooks, &err));
+        std::string cap_err;
+        CHECK(!owner.trigger_initial_capture(&cap_err));
+        CHECK(cap_err.find("injected deferred initial capture failure") != std::string::npos);
+        owner.join();
+        CHECK(owner.failed() && !owner.completed());
+        CHECK(owner.ticks_completed() == 0 && after_ticks.load(std::memory_order_relaxed) == 0);
+    }
+
+    // (b) Calling trigger_initial_capture() after begin_run() must fail immediately without deadlocking.
+    {
+        game::SimOwnerConfig cfg;
+        cfg.data = &f.data;
+        cfg.sim_js = &sim_js;
+        cfg.spec = f.spec;
+        cfg.max_ticks = 0;  // runs until stopped
+        cfg.start_paused = true;
+        cfg.skip_initial_capture = true;
+        cfg.realtime_pacing = true;
+
+        game::SimOwner owner;
+        std::string err;
+        CHECK(owner.start(cfg, {}, &err));
+        owner.begin_run();
+        std::string late_err;
+        CHECK(!owner.trigger_initial_capture(&late_err));
+        CHECK(!late_err.empty());
+        owner.request_stop();
+        owner.join();
+        CHECK(!owner.failed());
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -355,6 +415,7 @@ int main() {
         test_cancel_during_full_queue_publication(f);
         test_held_tick_with_full_queue_responsive_pumping_and_cancel(f);
         test_shared_profiler_guard_mid_run(f);
+        test_deferred_initial_capture_guards(f);
     }
     std::error_code ec;
     remove_all_long(f.root, ec);

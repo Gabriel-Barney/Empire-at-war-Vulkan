@@ -937,8 +937,11 @@ void App::frame() {
     }
     // Stamp frame-end mode and scene / streaming counters for per-mode reports and hitch diagnostics.
     ft_.mode = current_profile_mode();
-    const auto tb_frame = std::static_pointer_cast<ThreadedBenchReplay>(driver_.bench.threaded_replay);
+    const auto* tb_frame = threaded_bench_ptr(driver_.bench.threaded_replay);
     ft_.sim_tick = session_ ? session_->host().frame() : (tb_frame ? tb_frame->current_frame() : 0);
+    if (bview_.active()) {
+        if (const auto pub = bview_.latest_publication()) ft_.pub_completed_ns = pub->timing.completed_ns;
+    }
     ft_.draws = draw_stats_.draws;
     ft_.draw_calls = draw_stats_.draw_calls;
     ft_.instanced_calls = draw_stats_.instanced_calls;
@@ -960,7 +963,7 @@ void App::frame() {
     ++frames_;
     if (frames_ % 60 == 0 && !opt_.hidden) {
         char title[256];
-        std::snprintf(title, sizeof title, "Alamo - %s - tick %" PRIu64 ", %u draws", screen_name(screen()), session_ ? session_->host().frame() : 0,
+        std::snprintf(title, sizeof title, "Alamo - %s - tick %" PRIu64 ", %u draws", screen_name(screen()), ft_.sim_tick,
                       draw_stats_.draws);
         win_.set_title(title);
     }
@@ -968,7 +971,7 @@ void App::frame() {
 
 // ------------------------------------------------------------------------------------------------ presentation on/off check
 bool App::crc_check() {
-    auto tb = std::static_pointer_cast<ThreadedBenchReplay>(driver_.bench.threaded_replay);
+    auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay);
     if (!session_ && !tb) {
         std::fprintf(stderr, "crc check: no session\n");
         return false;

@@ -9,6 +9,7 @@
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/sim_host.hpp"
 #include "alamo/lua/presentation.hpp"
+#include "alamo/lua/story_model.hpp"
 #include "alamo/sim/story_session.hpp"
 
 namespace alamo::game {
@@ -72,14 +73,23 @@ bool ThreadedBenchReplay::start(const ThreadedBenchConfig& cfg, std::string* err
         if (rec) { *rec = {}; s.record_to(rec); }
         if (s.pause_requested()) s.set_paused(false);
         if (!BattleView::capture_start_info(s, start_info_, &ready_err)) return false;
-        start_frame_ = s.host().frame();
-        current_frame_ = start_frame_;
+        current_frame_ = s.host().frame();
         seed_ = s.spec().seed;
         crc_cadence_ = s.host().crc_cadence();
+        initial_pres_events_ = 0;
+        initial_holocron_entries_ = 0;
+#ifdef ALAMO_SIM_HAVE_STORY
+        if (const sim::StorySession* story = s.host().story()) {
+            if (const lua::PresentationLog* pl = const_cast<sim::StorySession*>(story)->presentation())
+                initial_pres_events_ = pl->events().size();
+            if (const lua::StoryHolocron* h = story->holocron())
+                initial_holocron_entries_ = h->entries().size();
+        }
+#endif
         return true;
     };
 
-    hooks.on_after_tick = [](const GameSession& s, uint64_t, std::string& after_err) -> bool {
+    hooks.on_after_tick = [this](const GameSession& s, uint64_t, std::string& after_err) -> bool {
         if (!s.in_battle()) {
             after_err = "reduced replay: battle ended (unsupported screen transition)";
             return false;
@@ -88,14 +98,45 @@ bool ThreadedBenchReplay::start(const ThreadedBenchConfig& cfg, std::string* err
             after_err = "reduced replay: unsupported battle prompt";
             return false;
         }
+        if (s.pause_requested()) {
+            after_err = "reduced replay: unsupported story or session pause";
+            return false;
+        }
+        if (s.special_dialog() != nullptr) {
+            after_err = "reduced replay: unsupported special dialog";
+            return false;
+        }
+#ifdef ALAMO_SIM_HAVE_STORY
         if (const sim::StorySession* story = s.host().story()) {
+            if (const lua::StoryHolocron* h = story->holocron(); h && h->entries().size() > initial_holocron_entries_) {
+                after_err = "reduced replay: unsupported story summary or holocron popup";
+                return false;
+            }
             if (const lua::PresentationLog* pl = const_cast<sim::StorySession*>(story)->presentation()) {
                 if (pl->state().cinematic_mode) {
                     after_err = "reduced replay: unsupported cinematic feedback";
                     return false;
                 }
+                const auto& evs = pl->events();
+                for (size_t i = initial_pres_events_; i < evs.size(); ++i) {
+                    const lua::PresentationOp op = evs[i].op;
+                    if (op == lua::PresentationOp::PlayBinkMovie) {
+                        after_err = "reduced replay: unsupported movie playback";
+                        return false;
+                    }
+                    if (op == lua::PresentationOp::ActivateRetryDialog) {
+                        after_err = "reduced replay: unsupported retry box";
+                        return false;
+                    }
+                    if (op == lua::PresentationOp::GameMessage) {
+                        after_err = "reduced replay: unsupported story dialog or message";
+                        return false;
+                    }
+                }
+                initial_pres_events_ = evs.size();
             }
         }
+#endif
         return true;
     };
 
@@ -126,8 +167,7 @@ bool ThreadedBenchReplay::start(const ThreadedBenchConfig& cfg, std::string* err
         }
         if (seq > 0) {
             std::lock_guard<std::mutex> lk(meta_mu_);
-            hud_meta_.push_back(OwnerTickHudMeta{seq, res->hud_copy_ms, res->hud_alloc_bytes,
-                                                 res->hud_retained_bytes, res->copy_ms});
+            hud_meta_.push_back(OwnerTickHudMeta{res->hud_copy_ms, res->hud_alloc_bytes, res->hud_retained_bytes});
         }
         out_bytes = res->copy_bytes;
         out_payload = std::move(res);
@@ -151,9 +191,7 @@ bool ThreadedBenchReplay::attach_view_and_capture_initial(const BattleView& bvie
     return owner_.trigger_initial_capture(err);
 }
 
-uint32_t ThreadedBenchReplay::drain_into(BattleView& bview, uint64_t& last_frame_out, uint64_t& last_tick_out,
-                                         uint64_t& last_completed_ns_out, uint64_t& prior_completed_ns_out,
-                                         uint32_t& period_ms_out) {
+uint32_t ThreadedBenchReplay::drain_into(BattleView& bview) {
     uint32_t drained_ticks = 0;
     while (auto pub = owner_.pop_publication()) {
         if (!pub->payload) continue;
@@ -164,19 +202,12 @@ uint32_t ThreadedBenchReplay::drain_into(BattleView& bview, uint64_t& last_frame
             published_ticks_ = pub->timing.tick;
             ++drained_ticks;
         }
-        last_frame_out = current_frame_;
-        last_tick_out = published_ticks_;
-        if (res->snapshot) {
-            last_completed_ns_out = res->snapshot->timing.completed_ns;
-            prior_completed_ns_out = res->snapshot->timing.prior_completed_ns;
-            period_ms_out = res->snapshot->timing.period_ms;
-        }
     }
     return drained_ticks;
 }
 
-void ThreadedBenchReplay::record_held_camera(uint64_t frame_index, double elapsed_ms, float x, float y, float z) {
-    held_samples_.push_back(HeldTickCameraSample{frame_index, current_frame_, elapsed_ms, x, y, z});
+void ThreadedBenchReplay::record_held_camera(uint64_t frame_index, float x, float y, float z) {
+    held_samples_.push_back(HeldTickCameraSample{frame_index, x, y, z});
 }
 
 bool ThreadedBenchReplay::write_owner_ticks_csv(const std::string& path) const {

@@ -479,10 +479,10 @@ LuaVm::LuaVm(const LuaHost& host_in, LuaVmOptions options_in)
 
 LuaVm::~LuaVm() {
     const bool finalized = impl_ && impl_->finalized_for_close;
-    emit_vm_trace(id_, owner_, LuaVmTraceEvent::Closed, finalized);
 #ifndef NDEBUG
     if (impl_ && impl_->L && !finalized) check_owner();
 #endif
+    emit_vm_trace(id_, owner_, LuaVmTraceEvent::Closed, finalized);
     if (impl_ && impl_->coverage_recorder) impl_->coverage_recorder->detach(impl_.get());
     if (impl_ && impl_->L) lua_close(impl_->L);
     g_live_vms.fetch_sub(1, std::memory_order_release);

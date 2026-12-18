@@ -46,6 +46,9 @@
 #include "alamo/render/ability_fx.hpp"     // #812
 #include "alamo/render/hardpoints.hpp"     // kEngineGlow*
 #include "alamo/render/snapshot_exchange.hpp"
+#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
+#include "alamo/render/anim/anim_pose_cache.hpp"
+#endif
 #include "alamo/render/snapshot_fill.hpp"  // #812 the one snapshot fill
 #include "alamo/core/sim_rng.hpp"                   // #1203
 #include "alamo/tactical/combat/combat_system.hpp"
@@ -1175,6 +1178,47 @@ static void test_gpu(const render::SyntheticSimWorld& w, const std::string& src_
         CHECK(render::write_png_rgba(png, o.w, o.h, rgba));
         std::printf("wrote %s\n", png.c_str());
         test_skin_palettes(g, o);
+
+        // #1906 / #1909 (04a / 10s Check 2): publish a coherent PublishedSnapshot + PublishedAppearance from a live
+        // SimSession, destroy the SimSession + JobSystem completely, draw with live Vulkan renderer resources from
+        // the held publication, verify identical pixels, then retire GPU resources only after in-flight frames finish.
+        render::SnapshotExchange::Pair held_gpu;
+        {
+            auto pub_table = std::make_shared<render::SnapshotTypeTable>(table);
+            render::SnapshotExchange ex;
+            {
+                jobs::JobSystem cap_js(jobs::JobSystemConfig{2});
+                render::SimSessionSpec cap_ss;
+                cap_ss.seed = off.seed;
+                render::SimSession cap_s(w.types, cap_js, w.map, *w.index, cap_ss);
+                for (uint64_t t = 0; t < off.ticks && cap_s.tick(); ++t) {
+                    if (t + 2 >= off.ticks) {
+                        auto pub_snap = std::make_shared<render::SimSnapshot>();
+                        CHECK(render::capture_snapshot(cap_s.host(), *pub_table, *pub_snap, jobs::make_parallel_for(cap_js)));
+                        render::PublishedSnapshot pub;
+                        pub.snapshot = pub_snap;
+                        pub.table = pub_table;
+                        pub.appearance = std::make_shared<render::PublishedAppearance>();
+                        pub.timing.generation = 1;
+                        pub.timing.tick = pub_snap->tick;
+                        pub.timing.discontinuity = (t + 2 == off.ticks);
+                        ex.publish(std::move(pub));
+                    }
+                }
+            }
+            // SimSession + JobSystem destroyed before acquiring & drawing from held_gpu!
+            held_gpu = ex.acquire();
+        }
+        CHECK(held_gpu.prev && held_gpu.curr && held_gpu.curr->snapshot && held_gpu.curr->table && held_gpu.curr->appearance);
+        render::InterpolatedFrame post_frame;
+        render::interpolate(held_gpu.prev->snapshot.get(), *held_gpu.curr->snapshot, 0.5f, render::InterpMode::Smooth, post_frame);
+        render::SimInstanceBuilder post_builder(*held_gpu.curr->table);
+        std::vector<render::Instance> post_fg, post_bg;
+        post_builder.build(post_frame, models, post_fg, post_bg);
+        render::DrawStats post_st;
+        CHECK(render_frame(g, o, vm, post_fg, box, post_st, 1));
+        CHECK(post_fg.size() == fg.size() && post_st.draws == st.draws && post_st.instances == st.instances);
+        CHECK(std::memcmp(o.readback.mapped(), rgba.data(), rgba.size()) == 0);
     }
     g.ring.wait_idle();
     if (up) g.renderer.destroy_model(box);
@@ -1774,15 +1818,19 @@ static void test_appearance_after_session_teardown(const render::SyntheticSimWor
     render::SimInstanceStats stats_before{};
     std::vector<uint8_t> mask_before;
 
+    size_t pose_bytes_before = 0;
     {
         auto sim_js = std::make_unique<jobs::JobSystem>(jobs::JobSystemConfig{2});
-        auto session = std::make_unique<render::SimSession>(w.types, *sim_js, w.map, *w.index);
+        render::SimSessionSpec ss;
+        ss.anim_files = w.files.get();
+        auto session = std::make_unique<render::SimSession>(w.types, *sim_js, w.map, *w.index, ss);
         auto table = std::make_shared<render::SnapshotTypeTable>();
         table->build(w.types, objects::ModeKind::Space);
         auto beams = std::make_shared<render::BeamStyleTable>();
         render::BeamConstants bc;
         beams->build(w.types, bc);
 
+        session->host().tick_once();
         session->host().tick_once();
         auto snap = std::make_shared<render::SimSnapshot>();
         auto bv = std::make_unique<test::StubBattleView>();
@@ -1821,6 +1869,17 @@ static void test_appearance_after_session_teardown(const render::SyntheticSimWor
         app->fog_master = true;
         app->fog_distance = false;
         app->fow_render_hidden = false;
+#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
+        {
+            CHECK(session->anim_world() != nullptr);
+            auto poses = std::make_shared<render::AnimPoseCache>();
+            poses->update(session->anim_world(), jobs::make_parallel_for(*sim_js));
+            pose_bytes_before = poses->byte_size();
+            CHECK(pose_bytes_before >= sizeof(render::AnimPoseCache));
+            app->anim_pose_bytes = pose_bytes_before;
+            app->anim_poses = std::move(poses);
+        }
+#endif
         CHECK(render::appearance_bytes(*app) > sizeof(render::PublishedAppearance));
 
         render::PublishedSnapshot pub;
@@ -1843,6 +1902,18 @@ static void test_appearance_after_session_teardown(const render::SyntheticSimWor
         render::interpolate(nullptr, *held.curr->snapshot, 1.0f, render::InterpMode::Original, frame);
         render::SimInstanceBuilder builder(*held.curr->table);
         const auto appearance = held.curr->appearance;
+#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
+        builder.set_pose_source([appearance](objects::ObjectId id, const render::GpuModel& model) {
+            const auto* poses = static_cast<const render::AnimPoseCache*>(appearance->anim_poses.get());
+            return (poses && model.asset) ? poses->pose(id, model.asset->skeleton.names.size())
+                                          : std::span<const assets::Mat3x4>{};
+        });
+        builder.set_visibility_source([appearance](objects::ObjectId id, const render::GpuModel& model) {
+            const auto* poses = static_cast<const render::AnimPoseCache*>(appearance->anim_poses.get());
+            return (poses && model.asset) ? poses->visibility(id, model.asset->skeleton.names.size())
+                                          : std::span<const uint8_t>{};
+        });
+#endif
         builder.set_hidden_mesh_source([appearance](objects::ObjectId id) { return appearance->hidden_sub_objects(id); });
         builder.set_hidden_proxy_source([appearance](objects::ObjectId id) { return appearance->hidden_proxy(id); });
         builder.set_emitter_source([appearance](objects::ObjectId id) {
@@ -1864,6 +1935,20 @@ static void test_appearance_after_session_teardown(const render::SyntheticSimWor
     render::interpolate(nullptr, *held.curr->snapshot, 1.0f, render::InterpMode::Original, frame_after);
     render::SimInstanceBuilder builder_after(*held.curr->table);
     const auto appearance = held.curr->appearance;
+#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
+    CHECK(appearance->anim_poses != nullptr);
+    CHECK(appearance->anim_pose_bytes == pose_bytes_before);
+    builder_after.set_pose_source([appearance](objects::ObjectId id, const render::GpuModel& model) {
+        const auto* poses = static_cast<const render::AnimPoseCache*>(appearance->anim_poses.get());
+        return (poses && model.asset) ? poses->pose(id, model.asset->skeleton.names.size())
+                                      : std::span<const assets::Mat3x4>{};
+    });
+    builder_after.set_visibility_source([appearance](objects::ObjectId id, const render::GpuModel& model) {
+        const auto* poses = static_cast<const render::AnimPoseCache*>(appearance->anim_poses.get());
+        return (poses && model.asset) ? poses->visibility(id, model.asset->skeleton.names.size())
+                                      : std::span<const uint8_t>{};
+    });
+#endif
     builder_after.set_hidden_mesh_source([appearance](objects::ObjectId id) { return appearance->hidden_sub_objects(id); });
     builder_after.set_hidden_proxy_source([appearance](objects::ObjectId id) { return appearance->hidden_proxy(id); });
     builder_after.set_emitter_source([appearance](objects::ObjectId id) {

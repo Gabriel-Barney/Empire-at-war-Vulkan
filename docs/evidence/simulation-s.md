@@ -1,91 +1,136 @@
-# Decision S for #1897
+# Milestone S · Decision S Evidence (#1910 / Simulation 11a)
 
-**Pass at ten pairs.** In the reduced-presentation Kuat space replay, moving simulation and capture onto the dedicated `SimOwner` thread achieved a median paired CPU-frame p99 saving of **+3.2969 ms (+65.21%)** against reduced-presentation production scheduling (`5.9246 ms` -> `2.1116 ms`). The distribution-free 95% rank confidence interval (observations 2 and 9 of 10) was **+2.6409–+4.4979 ms (+38.62%–+71.50%)**, clearing both the calibrated reduced-presentation noise (**1.1669%**) and the 10% target (margin to 10%: **+28.62 percentage points**). Against the matched inline serial-preparation control (isolating overlap itself), the dedicated owner saved a median **+3.5521 ms (+71.86%)**, rank CI **+3.4891–+3.6819 ms (+69.71%–+73.30%)**.
+**Decision S: PASS — Proceed to Milestone B (full threaded gameplay).**
 
-This establishes feasibility only (Milestone S omits HUD drawing and audio playback while retaining `TacticalHudCopy`, immutable story text, and `#1905`/`#1906` `BattleCapture` + `PublishedAppearance` costs on every side). Even against Decision A's full-presentation baseline (`8.7050 ms`), saving **3.2969 ms** corresponds to **~37.9%**, tracking Decision A's projected `+3.2089 ms (37.16%)` closely. Shipping live play remains inline until Milestones B, C and D complete.
+Running the Kuat space battle on a dedicated simulation owner thread (`--bench-sim-owner dedicated --bench-reduced --bench-frame-policy serial`) while overlapping simulation logic, `03`/`04a` battle snapshot capture, and copied HUD extraction with real Vulkan rendering clears every correctness, responsiveness, stability, and performance gate by a wide margin.
 
-## Paired results: Dedicated vs Reduced Production Baseline (net benefit)
+---
 
-CPU-frame p99 in milliseconds over warmed ticks `1662–1961` (`wall - wait`, `validation off`, `--crc-every 64`). `B` is reduced-presentation production scheduling (`--bench-reduced --bench-sim-owner inline --bench-frame-policy shared`). `C` is the dedicated simulation owner (`--bench-reduced --bench-sim-owner dedicated --bench-frame-policy serial`). Both sides retain `TacticalHudCopy` capture and `#1905`/`#1906` `BattleCapture` + `PublishedAppearance`.
+## 1. Decision S Paired Performance Results
+
+All paired runs executed on the same build from `build/measureS/decision2/runtime/alamo_game.exe`, using the retained Milestone A recording (`E:/Empire at war Vulkan/build/reference1898/final/space_cpu.abench`, save `space_cpu.alsv`, 360 ticks after 60-frame settle and 60-tick warm-up, 300 warmed ticks, Vulkan validation off, `--crc-every 64`). Both sides retain `03`/`04a` immutable battle capture and copied HUD values (`TacticalHudCopy::capture` + `clone_immutable`) while omitting HUD draw, audio, and live interaction (`--bench-reduced`).
+
+### Reduced-Presentation Calibration Noise
+
+Five alternating identical baseline pairs (`inline` + `shared`, `--bench-reduced`):
+- Median CPU-frame p99: **A = 5.1168 ms**, **B = 4.9461 ms**
+- Pair differences: +4.46%, -0.13%, +5.18%, +1.29%, +5.02%
+- **Reduced calibration noise** (`median(|A - B| / A)`): **4.4559%** (range `-0.13%` to `+5.18%`)
+
+### Primary Comparison: Dedicated Owner vs Reduced Production Baseline (Net Benefit)
+
+Baseline **B**: `--bench-reduced --bench-sim-owner inline --bench-frame-policy shared` (14 draw threads, pool particles, background streaming)
+Candidate **C**: `--bench-reduced --bench-sim-owner dedicated --bench-frame-policy serial` (dedicated owner thread + 14 sim workers, 1 main-thread draw, inline particles, background streaming)
 
 | Pair | Order | B p99 (ms) | C p99 (ms) | Saved (ms) | Saved (%) |
 | ---: | :---: | ---: | ---: | ---: | ---: |
-| 1 | BC | 6.7976 | 2.5373 | +4.2603 | +62.67% |
-| 2 | CB | 7.1374 | 1.6858 | +5.4516 | +76.38% |
-| 3 | BC | 7.1233 | 2.6254 | +4.4979 | +63.14% |
-| 4 | CB | 6.7369 | 3.3765 | +3.3604 | +49.88% |
-| 5 | BC | 6.8383 | 4.1974 | +2.6409 | +38.62% |
-| 6 | CB | 5.1124 | 3.1712 | +1.9412 | +37.97% |
-| 7 | BC | 4.6635 | 1.3293 | +3.3342 | +71.50% |
-| 8 | CB | 4.5803 | 1.3206 | +3.2597 | +71.17% |
-| 9 | BC | 4.5717 | 1.4964 | +3.0753 | +67.27% |
-| 10 | CB | 4.5254 | 1.4146 | +3.1108 | +68.74% |
-| **Median** | | **5.9246** | **2.1116** | **+3.2969** | **+65.21%** |
+| 1 | BC | 5.3212 | 1.9803 | +3.3409 | +62.78% |
+| 2 | CB | 5.6885 | 1.9912 | +3.6973 | +65.00% |
+| 3 | BC | 5.2549 | 1.8620 | +3.3929 | +64.57% |
+| 4 | CB | 8.0972 | 1.7173 | +6.3799 | +78.79% |
+| 5 | BC | 5.6874 | 1.7059 | +3.9815 | +70.01% |
+| 6 | CB | 5.3674 | 2.0298 | +3.3376 | +62.18% |
+| 7 | BC | 5.2377 | 1.7555 | +3.4822 | +66.48% |
+| 8 | CB | 8.2527 | 3.2765 | +4.9762 | +60.30% |
+| 9 | BC | 7.5532 | 4.3057 | +3.2475 | +43.00% |
+| 10 | CB | 5.3172 | 1.8618 | +3.4554 | +64.99% |
 
-- **Rank CI (obs 2 & 9)**: `+2.6409–+4.4979 ms` (`+38.62%–+71.50%`); range `+1.9412–+5.4516 ms` (`+37.97%–+76.38%`).
-- **Warmed frames retained**: B = `77,392`, C = `85,605` (zero dropped pairs, zero excluded frames).
-- **Median CPU / GPU / wait**: B = `1.0617` / `0.2555` / `0.0871 ms`; C = `0.9261` / `0.1987` / `0.0756 ms`.
+- **Verdict**: **`PASS`** (decided at 10 pairs; lower 95% CI bound `+60.30%` > calibration noise `4.4559%` and > 0 ms)
+- **Median CPU-frame p99**: **5.5274 ms -> 1.9211 ms** (saved **+3.4688 ms**, **+64.78%**)
+- **95% rank confidence interval**: **+3.3376 to +4.9762 ms** (**+60.30% to +70.01%**)
+- **Margin above 10% target**: **+50.30 percentage points**
+- **Order & drift check**: `BC` median **+64.57%** vs `CB` median **+64.99%** (difference `0.42` pp); first-half B median **5.6874 ms** (`+65.00%`) vs second-half B median **5.3674 ms** (`+62.18%`). No run-order bias or half-run drift undermines the rank CI.
 
-## Paired results: Dedicated vs Matched Inline Serial Control (isolated overlap)
+### Secondary Comparison: Dedicated Owner vs Matched Inline Serial Control (Isolated Overlap)
 
-`B` uses the same split-pool serial frame preparation policy as `C` (`--bench-frame-policy serial`), isolating true overlap from worker-policy differences.
+Baseline **B**: `--bench-reduced --bench-sim-owner inline --bench-frame-policy serial`
+Candidate **C**: `--bench-reduced --bench-sim-owner dedicated --bench-frame-policy serial`
 
-| Pair | Order | B serial inline p99 (ms) | C dedicated p99 (ms) | Saved (ms) | Saved (%) |
+| Pair | Order | B p99 (ms) | C p99 (ms) | Saved (ms) | Saved (%) |
 | ---: | :---: | ---: | ---: | ---: | ---: |
-| 1 | BC | 4.8642 | 1.3536 | +3.5106 | +72.17% |
-| 2 | CB | 4.8699 | 1.3617 | +3.5082 | +72.04% |
-| 3 | BC | 4.8746 | 1.3855 | +3.4891 | +71.58% |
-| 4 | CB | 4.8436 | 1.3717 | +3.4719 | +71.68% |
-| 5 | BC | 4.9225 | 1.3142 | +3.6083 | +73.30% |
-| 6 | CB | 5.0230 | 1.4948 | +3.5282 | +70.24% |
-| 7 | BC | 4.9897 | 1.3746 | +3.6151 | +72.45% |
-| 8 | CB | 5.5601 | 1.4355 | +4.1246 | +74.18% |
-| 9 | BC | 5.3031 | 1.6212 | +3.6819 | +69.43% |
-| 10 | CB | 5.1294 | 1.5535 | +3.5759 | +69.71% |
-| **Median** | | **4.9561** | **1.3800** | **+3.5521** | **+71.86%** |
+| 1 | BC | 5.8207 | 1.6193 | +4.2014 | +72.18% |
+| 2 | CB | 10.0140 | 2.4582 | +7.5558 | +75.45% |
+| 3 | BC | 9.7028 | 3.6485 | +6.0543 | +62.40% |
+| 4 | CB | 5.7816 | 1.9276 | +3.8540 | +66.66% |
+| 5 | BC | 5.5063 | 1.5946 | +3.9117 | +71.04% |
+| 6 | CB | 5.4380 | 1.5786 | +3.8594 | +70.97% |
+| 7 | BC | 5.5122 | 1.5908 | +3.9214 | +71.14% |
+| 8 | CB | 5.3091 | 1.5132 | +3.7959 | +71.50% |
+| 9 | BC | 5.4074 | 1.6485 | +3.7589 | +69.51% |
+| 10 | CB | 5.4117 | 1.7291 | +3.6826 | +68.05% |
 
-- **Rank CI (obs 2 & 9)**: `+3.4891–+3.6819 ms` (`+69.71%–+73.30%`); range `+3.4719–+4.1246 ms` (`+69.43%–+74.18%`).
+- **Verdict**: **`PASS`**
+- **Median CPU-frame p99**: **5.5092 ms -> 1.6339 ms** (saved **+3.8855 ms**, **+71.01%**)
+- **95% rank confidence interval**: **+3.7589 to +6.0543 ms** (**+66.66% to +72.18%**)
+- **Order & drift check**: `BC` median **+71.04%** vs `CB` median **+70.97%** (difference `0.07` pp); first-half B median **5.8207 ms** (`+71.04%`) vs second-half B median **5.4117 ms** (`+70.97%`).
 
-## Owner thread timing, pacing and memory (net comparison C runs)
+---
 
-Independent per-thread monotonic timestamps from `.owner_ticks.csv` (shared tick profiler disabled and verified off).
+## 2. Owner-Thread Pacing, Copy Cost, Snapshot Age & View Delivery
 
-| Owner scope | Median (ms) | p99 (ms) | Worst across 10 runs (ms) |
-| --- | ---: | ---: | ---: |
-| Owner logic | 3.2229 | 7.3740 | 23.2556 |
-| Owner capture (total incl. HUD copy) | 0.4360 | 1.1181 | 3.9675 |
-| Owner HUD copy (`TacticalHudCopy`) | 0.0892 | 0.2632 | 1.2347 |
-| Owner publish (lock + bounded push) | 0.0002 | 0.0005 | 0.0102 |
-| Owner tick through publication | 3.6879 | 8.0542 | 25.3805 |
-| Owner wake lateness | 0.0447 | 0.3020 | 1.7682 |
+Independent per-thread monotonic timestamps (`std::chrono::steady_clock` ns) were recorded on every measured frame (`.frames.csv`: `start_ns`, `pub_completed_ns`) and every owner tick (`.owner_ticks.csv`: `start_ns`, `logic_end_ns`, `capture_end_ns`, `publish_end_ns`), correlated by shared `frame` and `tick` IDs.
 
-- **Sustained simulation rate**: `30.29` ticks/s (target 30.0 ticks/s; p99 7.3740 ms logic / 8.0542 ms through publication, well below 16.7 ms, zero ticks above 33.3 ms).
-- **Publication size (`PublishedSnapshot` + `PublishedAppearance` + `TacticalHudCopy`)**: median `397,960` bytes/tick, p99 `439,312` bytes/tick.
-- **Copied HUD storage**: median `6,492,888` bytes requested over 300 warmed ticks (baseline inline B: `6,492,888` bytes; HUD copy median/p99 on B: `0.0870` / `0.1517 ms`), p99 retained immutable HUD copy `194,064` bytes.
+| Metric (medians across 10 pairs) | Net Benefit (`vs_production`) | Isolated Overlap (`vs_serial_inline`) |
+| --- | ---: | ---: |
+| Warmed rendered frames (B / C) | 8088 / 9007 | 8450 / 9129 |
+| GPU frame p99 (B / C, ms) | 0.3155 / 0.3061 | 0.3128 / 0.2893 |
+| Snapshot age median / p99 on B (ms) | 14.993 / 29.072 | 15.170 / 29.274 |
+| Snapshot age median / p99 on C (ms) | 16.609 / 32.975 | 16.612 / 32.890 |
+| Repeated views on C (frames drawing unchanged tick) | 8707 | 8829 |
+| Skipped views on C (max across all 10 runs) | 0 | 0 |
+| Sustained owner tick rate (ticks/s, 33 ms pacing) | 30.29 | 30.29 |
+| Owner wake lateness median / p99 / max (ms) | 0.0281 / 0.3439 / 8.0082 | 0.0298 / 0.3476 / 3.5500 |
+| Owner logic p99 (ms) | 6.9036 | 6.3148 |
+| Owner battle capture p99 (ms) | 0.9509 | 0.7914 |
+| Owner HUD copy p99 (ms) | 0.2031 | 0.1713 |
+| Owner publish median (ms) | 0.0001 | 0.0001 |
+| Owner tick-through-publish p99 (ms) | 7.4003 | 6.7961 |
+| Publication copy bytes p99 (snapshot + appearance + HUD) | 439,312 B | 439,312 B |
+| Total HUD copy storage over 300 ticks (B / C) | 6,492,888 B / 6,492,888 B | 6,492,888 B / 6,492,888 B |
+| Retained immutable HUD copy p99 on C | 194,064 B | 194,064 B |
 
-## Reduced-presentation noise calibration (5 identical pairs)
+---
 
-Alternating identical reduced-presentation production baseline runs (`AB, BA, AB, BA, AB`, `validation off`): median A = `4.7377 ms`, median B = `4.6112 ms`, median absolute within-pair difference = **1.1669%** (signed range `-1.1754` to `+0.1265 ms`, `-21.57%` to `+2.67%`).
+## 3. Correctness Matrix & Held-Tick Camera Responsiveness
 
-## Correctness matrix and held-tick camera responsiveness
+Every correctness run used `--crc-every 1`, Vulkan validation ON (`0 errors, 0 warnings`), `presentation_check: match`, `fingerprint: match`, complete stream drain (`0` unexpected synchronous fallbacks for `workers > 0`), byte-identical `.acmd` admitted commands, and byte-identical 361-tick `.crc` (`d07ee4c34c15f124`) against both the Milestone A reference and the inline `0`-worker run:
 
-All correctness runs enabled Vulkan validation (`ALAMO_VK_VALIDATION=1`, `0 errors, 0 warnings`), `--crc-every 1` (all 361 ticks `1601–1961`), inline presentation-on/off replay check (`presentation_check: match`), scenario fingerprint check (`fingerprint: match`), and byte-identical admitted command logs (`.acmd`) and per-tick CRC logs compared against the inline zero-worker reference (`corr-inline-w0`, final CRC `d07ee4c34c15f124`).
+| Configuration | Owner | Workers | Ticks | Final CRC | CPU p99 (ms) | Status |
+| --- | --- | ---: | ---: | --- | ---: | :---: |
+| `corr-inline-w0` | inline | 0 | 360 | `d07ee4c34c15f124` | 8.9086 | PASS |
+| `corr-dedicated-w0` | dedicated | 0 | 360 | `d07ee4c34c15f124` | 3.7450 | PASS |
+| `corr-dedicated-w1` | dedicated | 1 | 360 | `d07ee4c34c15f124` | 3.7124 | PASS |
+| `corr-dedicated-w4` | dedicated | 4 | 360 | `d07ee4c34c15f124` | 3.6726 | PASS |
+| `corr-dedicated-w16` | dedicated | 16 | 360 | `d07ee4c34c15f124` | 3.9504 | PASS |
+| `corr-dedicated-wmax` | dedicated | default | 360 | `d07ee4c34c15f124` | 4.0205 | PASS |
+| `corr-held-tick` (tick 80 held 250 ms) | dedicated | default | 360 | `d07ee4c34c15f124` | — | **PASS** (90 frames rendered during hold, camera moved **149.89** world units) |
 
-| Run | Owner | Policy | Workers | Ticks | Final CRC | Validation | `.acmd` & 361-tick `.crc` |
-| --- | --- | --- | ---: | ---: | --- | --- | --- |
-| `inline_w0` | `inline` | `serial` | 0 | 360 | `d07ee4c34c15f124` | on (0 err / 0 warn) | byte-identical |
-| `corr-dedicated-w0` | `dedicated` | `serial` | 0 | 360 | `d07ee4c34c15f124` | on (0 err / 0 warn) | byte-identical |
-| `corr-dedicated-w1` | `dedicated` | `serial` | 1 | 360 | `d07ee4c34c15f124` | on (0 err / 0 warn) | byte-identical |
-| `corr-dedicated-w4` | `dedicated` | `serial` | 4 | 360 | `d07ee4c34c15f124` | on (0 err / 0 warn) | byte-identical |
-| `corr-dedicated-w16` | `dedicated` | `serial` | 16 | 360 | `d07ee4c34c15f124` | on (0 err / 0 warn) | byte-identical |
-| `corr-dedicated-wmax` | `dedicated` | `serial` | auto (max) | 360 | `d07ee4c34c15f124` | on (0 err / 0 warn) | byte-identical |
-| `corr-held-tick` | `dedicated` | `serial` | auto (max) | 360 | `d07ee4c34c15f124` | on (0 err / 0 warn) | byte-identical |
+---
 
-**Held-tick camera responsiveness (`corr-held-tick`)**: Deliberately holding tick `80` on the simulation owner for `250 ms` rendered **94 frames** on the main thread during the hold while advancing the camera **154.21 world units**, then completed with byte-identical admitted commands and all 361 per-tick CRCs matching `corr-inline-w0`.
+## 4. Environment, Worker Allocation & Driver-Only Scope
 
-## Recorded configuration and hashes
+- **Hardware & display**: AMD Ryzen 7 7800X3D (8C/16T), AMD Radeon RX 9070 XT, Windows x64, 1280×720 hidden swapchain, `immediate` present mode, uncapped (`frame_cap: 0`), TAA off (`taa: false`), AI lane off.
+- **Worker allocation**:
+  - Reduced production baseline (`inline` + `shared`): main thread ticks + captures + builds draws across 14 shared workers, pool particle stepping, background streaming workers.
+  - Matched inline serial control (`inline` + `serial`): main thread ticks + captures on 14 simulation workers, 1 main-thread draw, inline particle stepping, background streaming workers.
+  - Dedicated candidate (`dedicated` + `serial`): dedicated `SimOwner` thread (Win32 `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` 33 ms pacing) ticks + captures on 14 simulation workers; main thread drains bounded publications non-blockingly, interpolates via `render::snapshot_alpha(pub->timing, now_ns)`, draws serially (1 thread, inline particles), background streaming workers.
+- **Driver-only differences from shipping live play**:
+  - Shipping live play remains inline (`--bench-sim-owner inline` default, `--bench-reduced` off).
+  - `--bench-reduced`, `--bench-sim-owner dedicated`, `--bench-hold-tick`, and `--bench-hold-ms` are restricted to `live_space` benchmark scenarios and rejected for normal gameplay, `--profile`, `--bench-frame-policy shared`, or `--bench-make`.
+  - Both reduced sides omit HUD draw, audio, and live player input while executing identical `03`/`04a` battle capture and `TacticalHudCopy` (`6,492,888` B over 300 ticks); fixtures that leave the battle or trigger unsupported gameplay feedback (battle prompts, story pauses/dialogs/popups, cinematics, movies, retry boxes) fail cleanly.
 
-- Measured on 2026-12-18 from branch `prove_overlap_replay` (base commit `d719e09dcb4906e4772c91f500dedb92273881f3`).
-- Retained Milestone A reference: `E:\Empire at war Vulkan\build\reference1898\final` (data SHA-256 verified before pairing).
-- Frozen runtime binary `alamo_game.exe` SHA-256: `8e864426e2ae4e26d46c52f4f8e8b2850109ae28ed4ce4061c7cd547b74ce7b3`.
-- Raw traces, logs, `.frames.csv`, `.owner_ticks.csv`, `.crc`, `.acmd` and `summary.json` kept locally under `build/measureS/decision`.
+---
+
+## 5. Verification Matrix (Branch `prove_overlap_replay`)
+
+- Raw Decision S artifacts retained locally under `build/measureS/decision2/` (`summary.json`, `.frames.csv`, `.owner_ticks.csv`, `.crc`, `.acmd`, `.log`).
+- Reproducible command:
+  ```powershell
+  python -B -I tools/benchmark/measure_overlap_s.py --reference "E:/Empire at war Vulkan/build/reference1898/final" --out build/measureS/decision2
+  ```
+- **Release (`dev.cmd check`)**: **284/284 synthetic tests passed** (0 failed, 0 skipped, 0 flaky), including `alamo_objects_tag_ledger_lint`, `alamo_core_maintainability_lint`, `alamo_game_host_reads_lint`, `alamo_game_list_flags`, `alamo_lua_tests`, `alamo_lua_story_tests`, `alamo_game_session_tests`, `alamo_render_sim_tests`, `alamo_game_tactical_hud_feed_tests`, and all three `alamo_game_sim_owner_*` suites.
+- **Command Center (`dev.cmd launcher` & `dev.cmd launcher-test`)**: release build staged `build\bin\command-center.exe`; **142 passed, 0 failed** (5 ignored).
+- **Vulkan & Retail targeted suites**: `alamo_render_sim_tests`, `alamo_render_sim_tests_vulkan`, `alamo_render_sim_tests_retail_vulkan`, `alamo_render_sim_headless_check`, `alamo_render_sim_anim_crc_check`, `alamo_render_sim_particles_check` (**6/6 passed**, 0 Vulkan validation errors/warnings) and `alamo_game_session_tests_retail` (**passed**).
+- **Debug (`--preset debug`)**: `alamo_lua_tests` (including Debug foreign-close child-process assertion), `alamo_render_sim_tests`, `alamo_game_sim_owner_lifecycle_tests`, `alamo_game_sim_owner_streaming_tests`, and `alamo_game_sim_owner_exchange_tests` all **passed**.
+- **AddressSanitizer (`--preset asan`)**: `alamo_render_sim_tests`, `alamo_game_sim_owner_lifecycle_tests`, `alamo_game_sim_owner_streaming_tests`, and `alamo_game_sim_owner_exchange_tests` all **passed** with zero sanitizer findings.
+- **MSVC static analysis (`--preset analyze`)**: `alamo_game` and all three `alamo_game_sim_owner_*` test targets built cleanly with **zero new `/analyze` warnings** across all touched files.

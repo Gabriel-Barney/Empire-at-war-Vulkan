@@ -69,10 +69,17 @@ def summarize_frames(csv_path, report):
     cpu = [r["wall"] - r["wait"] for r in kept]
     ticks = [r for r in kept if r["ticked"]]
     draws = [r for r in kept if not r["ticked"]]
+    ages = [(r["start_ns"] - r["pub_completed_ns"]) / 1e6
+            for r in kept if r.get("start_ns", 0) > 0 and r.get("pub_completed_ns", 0) > 0
+            and r["start_ns"] >= r["pub_completed_ns"]]
+    skipped_views = sum(max(0, int(r["ticked"]) - 1) for r in kept)
     return dict(
         frames=len(kept),
         ticks_on_main=len(ticks),
         draws_only=len(draws),
+        repeated_views=len(draws),
+        skipped_views=skipped_views,
+        snapshot_age_ms=stats(ages),
         cpu=stats(cpu),
         gpu=stats([r["gpu"] for r in kept]),
         wait=stats([r["wait"] for r in kept]),
@@ -165,11 +172,15 @@ def run_case(out, game, scene, label, binary, *, owner, policy, validate=False, 
         if workers != 0 and sync != 0:
             raise ValueError(f"{label}: unexpected synchronous stream fallback for {kind}: {sync}")
 
+    m_workers = re.search(r"jobs:\s*(.+)", text)
+    m_policy = re.search(r"frame_policy:\s*(.+)", text)
     res = dict(
         label=label,
         owner=owner,
         policy=policy,
         workers=workers,
+        worker_line=m_workers[1].strip() if m_workers else "",
+        frame_policy_line=m_policy[1].strip() if m_policy else "",
         report=report,
         frames=summarize_frames(Path(str(report_path) + ".frames.csv"), report),
     )
@@ -221,8 +232,23 @@ def run_paired_comparison(out, name, game, scene, binary, cache, full_ref_crc, r
                 break
 
     verdict = decision_s(pct_list, ms_list, noise)
+    bc_pct = [p["percent"] for p in pairs if p["order"] == "BC"]
+    cb_pct = [p["percent"] for p in pairs if p["order"] == "CB"]
+    half = len(pairs) // 2
+    first_b = [p["B"] for p in pairs[:half]]
+    second_b = [p["B"] for p in pairs[half:]]
+    first_pct = [p["percent"] for p in pairs[:half]]
+    second_pct = [p["percent"] for p in pairs[half:]]
     return dict(
         name=name,
+        order_check=dict(
+            bc_median_pct=median(bc_pct) if bc_pct else 0.0,
+            cb_median_pct=median(cb_pct) if cb_pct else 0.0,
+            first_half_B_median=median(first_b) if first_b else 0.0,
+            second_half_B_median=median(second_b) if second_b else 0.0,
+            first_half_pct_median=median(first_pct) if first_pct else 0.0,
+            second_half_pct_median=median(second_pct) if second_pct else 0.0,
+        ),
         verdict=verdict,
         pair_count=len(pairs),
         median_B=median(b_p99),
@@ -242,7 +268,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--reference", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--pairs", type=int, default=10)
+    ap.add_argument("--pairs", type=int, default=10, choices=(10, 20))
     args = ap.parse_args()
 
     out = args.out.resolve()

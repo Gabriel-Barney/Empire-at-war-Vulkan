@@ -456,6 +456,9 @@ private:
     bool beams_on_ = false;               // the renderer's beam pass is initialised for this battle
     render::LaserConstants laser_k_;      // GameConstants Laser_Beam / Kite_Z_Scale_Factor
     uint64_t last_tick_ = 0, fog_tick_ = ~uint64_t{0};
+    BattleCaptureInput make_capture_input() const;
+    void record_capture_stats(const BattleCaptureOutput& res);
+
     uint32_t pending_ticks_ = 0;
     bool captured_any_ = false;
     BattleViewStats stats_;

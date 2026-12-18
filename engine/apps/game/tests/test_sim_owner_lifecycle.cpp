@@ -427,6 +427,96 @@ void test_restore_and_zero_worker_determinism(const Fixture& f) {
     }
 }
 
+void test_cancel_ai_handoff_and_detached_gc(const Fixture& f) {
+    const uint64_t base_vms = lua::live_lua_vm_count();
+    jobs::JobSystem sim_js(jobs::JobSystemConfig{2});
+
+    // (a) Cancellation of a story-bearing SimOwner mid-hold under VM trace: zero foreign calls/closes, zero leaked VMs.
+    {
+        TraceGuard tg;
+        game::SimOwnerConfig cfg;
+        cfg.data = &f.data;
+        cfg.sim_js = &sim_js;
+        cfg.spec = f.campaign_spec;
+        cfg.story_text = f.immutable_text;
+        cfg.max_ticks = 20;
+        cfg.realtime_pacing = false;
+        cfg.hold_tick = 1;
+        cfg.hold_ms = 500;
+
+        game::SimOwner owner;
+        std::string err;
+        CHECK(owner.start(cfg, {}, &err));
+        const std::thread::id owner_tid = owner.owner_thread_id();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!owner.is_holding_tick() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        CHECK(owner.is_holding_tick());
+        owner.request_stop();
+        owner.join();
+        CHECK(!owner.failed());
+        CHECK(lua::live_lua_vm_count() == base_vms);
+        verify_vm_trace(g_trace.snapshot(), owner_tid, true);
+    }
+
+    // (b) AI VM handoff to a sim_js worker + return to owner thread, plus detached-GC VM finalized on owner and closed
+    // on a sim_js worker joined before SimOwner destroys its session: zero foreign calls/closes, zero leaked VMs.
+    {
+        TraceGuard tg;
+        std::atomic<bool> ai_ran{false};
+        std::atomic<bool> detached_closed{false};
+        game::SimOwnerConfig cfg;
+        cfg.data = &f.data;
+        cfg.sim_js = &sim_js;
+        cfg.spec = f.campaign_spec;
+        cfg.story_text = f.immutable_text;
+        cfg.max_ticks = 2;
+        cfg.realtime_pacing = false;
+
+        game::SimOwnerHooks hooks;
+        hooks.on_session_ready = [&](game::GameSession&, std::string& ready_err) -> bool {
+            // AI-style VM created on owner, handed off to worker via claim_ownership, returned to owner before close.
+            lua::LuaHost vm_host;
+            auto ai_vm = std::make_unique<lua::LuaVm>(vm_host);
+            if (!ai_vm->run("function ai_step(x) return x + 41 end", "ai_10s.lua", &ready_err)) return false;
+            jobs::JobCounter ai_done;
+            sim_js.spawn(ai_done, [&] {
+                ai_vm->claim_ownership();
+                if (ai_vm->run("if ai_step(1) ~= 42 then error('bad') end", "ai_call.lua"))
+                    ai_ran.store(true, std::memory_order_release);
+            });
+            sim_js.wait(ai_done);
+            ai_vm->claim_ownership();
+            ai_vm.reset();
+
+            // Detached-GC VM: finalized on owner thread, closed on sim_js worker and joined before owner exits.
+            auto gc_vm = std::make_unique<lua::LuaVm>(vm_host);
+            if (!gc_vm->run("t = {}; for i = 1, 64 do t[i] = 'gc_' .. i end", "gc_10s.lua", &ready_err))
+                return false;
+            gc_vm->finalize_for_close();
+            jobs::JobCounter gc_done;
+            sim_js.spawn(gc_done, [vm = gc_vm.release(), &detached_closed] {
+                delete vm;
+                detached_closed.store(true, std::memory_order_release);
+            });
+            sim_js.wait(gc_done);
+            return true;
+        };
+
+        game::SimOwner owner;
+        std::string err;
+        CHECK(owner.start(cfg, hooks, &err));
+        const std::thread::id owner_tid = owner.owner_thread_id();
+        owner.wait_publication(2, 10000);
+        owner.join();
+        CHECK(owner.completed() && !owner.failed());
+        CHECK(ai_ran.load(std::memory_order_acquire));
+        CHECK(detached_closed.load(std::memory_order_acquire));
+        CHECK(lua::live_lua_vm_count() == base_vms);
+        verify_vm_trace(g_trace.snapshot(), owner_tid, true);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -436,6 +526,7 @@ int main() {
         test_successful_lifecycle_text_and_profiler(f);
         test_failed_initialization_and_failed_restore(f);
         test_restore_and_zero_worker_determinism(f);
+        test_cancel_ai_handoff_and_detached_gc(f);
     }
     std::error_code ec;
     remove_all_long(f.root, ec);

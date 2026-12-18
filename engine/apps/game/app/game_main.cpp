@@ -970,9 +970,13 @@ int main(int argc, char** argv) {
          opt.sim_owner != "inline" || opt.bench_hold_tick > 0 || opt.bench_hold_ms > 0) &&
         !(opt.bench.scenario_data && opt.bench.scenario_data->live_space))
         return usage();
+    if ((opt.bench_hold_tick > 0 || opt.bench_hold_ms > 0) && opt.sim_owner != "dedicated") {
+        std::fprintf(stderr, "benchmark: --bench-hold-tick and --bench-hold-ms require --bench-sim-owner dedicated\n");
+        return usage();
+    }
     if (opt.sim_owner == "dedicated") {
-        if (!opt.bench_reduced || opt.bench.mode != BenchMode::RealTime || opt.frame_policy == "shared" || opt.profile) {
-            std::fprintf(stderr, "benchmark: --bench-sim-owner dedicated requires --benchmark realtime --bench-reduced --bench-frame-policy serial|isolated and profiling off\n");
+        if (!opt.bench_reduced || opt.bench.mode != BenchMode::RealTime || opt.frame_policy == "shared" || opt.profile || opt.bench.make) {
+            std::fprintf(stderr, "benchmark: --bench-sim-owner dedicated requires --benchmark realtime --bench-reduced --bench-frame-policy serial|isolated, profiling off and no --bench-make\n");
             return usage();
         }
         if (opt.bench_hold_tick > 0 && opt.bench_hold_ms == 0) opt.bench_hold_ms = 250;

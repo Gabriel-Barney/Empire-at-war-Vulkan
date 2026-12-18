@@ -166,6 +166,7 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
         if (const sim::StorySession* story = host.story())
             if (const sim::TacticalMode* tm = host.modes().top_tactical())
                 if (const lua::PresentationLog* log = const_cast<sim::StorySession*>(story)->presentation()) {
+                    // binding-consumer: GameObjectWrapper.Show_Emitter
                     for (const auto& [id, groups] : game::emitter_overrides(log->state().emitters))
                         appearance->emitter_overrides.emplace(id, render::PublishedEmitterOverride{groups.show, groups.hide});
                     const uint64_t since = host.frame() >= tm->frame() ? host.frame() - tm->frame() : 0;

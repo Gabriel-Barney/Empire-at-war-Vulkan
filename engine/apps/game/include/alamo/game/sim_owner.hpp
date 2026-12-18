@@ -138,7 +138,7 @@ public:
 
 private:
     void thread_main();
-    bool publish_locked_or_wait(std::shared_ptr<const SimOwnerPublication> pub, bool is_initial);
+    bool publish_locked_or_wait(std::shared_ptr<SimOwnerPublication> pub, bool is_initial);
 
     SimOwnerConfig cfg_;
     SimOwnerHooks hooks_;
