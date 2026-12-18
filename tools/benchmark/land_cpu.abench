@@ -1,0 +1,14 @@
+ALAMO_BENCH 2
+name land_cpu
+description Utapau land skirmish, forces x3, Rebel AI against Empire
+make --bench-map _MP_LAND_UTAPAU --bench-human Empire --bench-ai Rebel --bench-scale 3 --bench-save-after 300 --bench-seed 1
+ticks 360
+host game
+mode realtime
+live_land 1
+preset bm-low
+camera_anchor start
+camera 0 0 0 0 45 42 750
+camera 120 150 80 0 95 36 620
+camera 240 -120 140 0 150 32 580
+camera 360 0 0 0 210 42 750

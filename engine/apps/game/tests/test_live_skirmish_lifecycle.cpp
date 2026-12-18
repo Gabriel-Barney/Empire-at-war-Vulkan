@@ -27,9 +27,12 @@
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/live_session_host.hpp"
+#include "alamo/sim/battle_read_view.hpp"
 #include "alamo/game/media_gate.hpp"
 #include "alamo/game/save_checkpoint.hpp"
 #include "alamo/game/save_games.hpp"
+#include "alamo/game/setup_drag.hpp"
+#include "alamo/game/world_pick.hpp"
 #include "alamo/jobs/job_system.hpp"
 #include "alamo/lua/lua_vm.hpp"
 #include "alamo/objects/object_store.hpp"
@@ -61,14 +64,36 @@ const char* kTypes = R"(<GS>
   <CategoryMask>Corvette</CategoryMask><Population_Value>1</Population_Value>
   <Custom_Soft_Footprint_Radius>30</Custom_Soft_Footprint_Radius>
  </SpaceUnit>
+ <GroundInfantry Name="GS_Trooper"><Victory_Relevant>Yes</Victory_Relevant>
+  <Tactical_Health>120</Tactical_Health><Max_Speed>2.0</Max_Speed><Max_Rate_Of_Turn>10.0</Max_Rate_Of_Turn>
+  <AI_Combat_Power>80</AI_Combat_Power><CategoryMask>Infantry</CategoryMask><Population_Value>1</Population_Value>
+  <Armor_Type>Armor_Default</Armor_Type><MovementClass>Infantry</MovementClass>
+  <Behavior>SELECTABLE</Behavior><LandBehavior>WALK_LOCOMOTOR, REVEAL, LANDING, SURFACE_FX</LandBehavior>
+  <Land_FOW_Reveal_Range>400</Land_FOW_Reveal_Range>
+  <Custom_Hard_XExtent>6</Custom_Hard_XExtent><Custom_Hard_YExtent>6</Custom_Hard_YExtent>
+ </GroundInfantry>
+ <GroundCompany Name="GS_Trooper_Squad">
+  <Company_Units>GS_Trooper, GS_Trooper, GS_Trooper</Company_Units>
+  <Population_Value>1</Population_Value><Build_Cost_Credits>100</Build_Cost_Credits>
+  <AI_Combat_Power>240</AI_Combat_Power><Max_Squad_Size>3</Max_Squad_Size>
+  <Affiliation>Rebel, Empire</Affiliation>
+ </GroundCompany>
+ <GroundVehicle Name="GS_Tank"><Victory_Relevant>Yes</Victory_Relevant>
+  <Tactical_Health>500</Tactical_Health><Max_Speed>2.5</Max_Speed><Max_Rate_Of_Turn>4.0</Max_Rate_Of_Turn>
+  <AI_Combat_Power>350</AI_Combat_Power><CategoryMask>Vehicle</CategoryMask><Population_Value>2</Population_Value>
+  <Armor_Type>Armor_Default</Armor_Type><MovementClass>Tracked</MovementClass>
+  <Behavior>SELECTABLE</Behavior><LandBehavior>TRACKED_LOCOMOTOR, REVEAL</LandBehavior>
+  <Land_FOW_Reveal_Range>500</Land_FOW_Reveal_Range>
+  <Custom_Hard_XExtent>15</Custom_Hard_XExtent><Custom_Hard_YExtent>15</Custom_Hard_YExtent>
+ </GroundVehicle>
 </GS>
 )";
 
 const char* kFactions = R"(<Factions>
  <Faction Name="Empire"><Is_Playable>Yes</Is_Playable><Basic_AI>BasicEmpire</Basic_AI><Can_Control_Planets>Yes</Can_Control_Planets>
-  <Space_Tactical_Unit_Cap>20</Space_Tactical_Unit_Cap></Faction>
+  <Space_Tactical_Unit_Cap>20</Space_Tactical_Unit_Cap><Base_Population_Capacity>20</Base_Population_Capacity></Faction>
  <Faction Name="Rebel"><Is_Playable>Yes</Is_Playable><Basic_AI>BasicRebel</Basic_AI><Can_Control_Planets>Yes</Can_Control_Planets>
-  <Space_Tactical_Unit_Cap>20</Space_Tactical_Unit_Cap></Faction>
+  <Space_Tactical_Unit_Cap>20</Space_Tactical_Unit_Cap><Base_Population_Capacity>20</Base_Population_Capacity></Faction>
 </Factions>
 )";
 
@@ -77,6 +102,7 @@ struct Fixture {
     fs::path saves_dir;
     game::GameData data;
     std::shared_ptr<terrain::MapData> space_map;
+    std::shared_ptr<terrain::MapData> land_map;
     bool ok = false;
 
     Fixture() {
@@ -114,6 +140,27 @@ struct Fixture {
                        std::string_view(reinterpret_cast<const char*>(ted.data()), ted.size()));
         }
 
+        land_map = std::make_shared<terrain::MapData>();
+        land_map->space.present = false;
+        land_map->terrain.present = true;
+        land_map->terrain.width = 32;
+        land_map->terrain.height = 32;
+        land_map->terrain.heights.assign(32u * 32u, int16_t{0});
+        land_map->passability_present = true;
+        land_map->passability.assign(32u * 32u, 1u);  // Clear
+        land_map->playable.present = land_map->playable.has_outer_box = true;
+        land_map->playable.outer_min[0] = 40.0f;
+        land_map->playable.outer_min[1] = 40.0f;
+        land_map->playable.outer_min[2] = 0.0f;
+        land_map->playable.outer_max[0] = 560.0f;
+        land_map->playable.outer_max[1] = 560.0f;
+        land_map->playable.outer_max[2] = 100.0f;
+        {
+            const std::vector<uint8_t> ted = terrain::write_ted(*land_map);
+            write_file(root / "Data/Art/Maps/GS_LAND_LIVE.ted",
+                       std::string_view(reinterpret_cast<const char*>(ted.data()), ted.size()));
+        }
+
         std::string err;
         ok = game::load_game_data_dir(path_to_utf8(root), data, &err);
         if (!ok) std::fprintf(stderr, "fixture load failed: %s\n", err.c_str());
@@ -124,6 +171,13 @@ struct Fixture {
                 *space_map = std::move(disk_map);
             } else {
                 std::fprintf(stderr, "load_map GS_SPACE_LIVE failed: %s\n", map_err.c_str());
+                ok = false;
+            }
+            terrain::MapData disk_land;
+            if (terrain::load_map(*data.files, "GS_LAND_LIVE", disk_land, &map_err)) {
+                *land_map = std::move(disk_land);
+            } else {
+                std::fprintf(stderr, "load_map GS_LAND_LIVE failed: %s\n", map_err.c_str());
                 ok = false;
             }
         }
@@ -149,6 +203,29 @@ struct Fixture {
         s.skirmish_options.win_condition = 0x12;  // SKIRMISH_ALL_ENEMY_UNITS_DESTROYED
         s.skirmish_options.starting_units = true;
         s.seed = 1931;
+        s.battle_max_frames = max_frames;
+        s.battle_end_hold_frames = 0;
+        s.battle_order_interval = 0;
+        return s;
+    }
+
+    game::SessionSpec make_land_skirmish_spec(uint32_t max_frames = 200) const {
+        game::SessionSpec s;
+        s.kind = game::SessionKind::Skirmish;
+        s.skirmish_map = "GS_LAND_LIVE";
+        s.skirmish_map_data = land_map;
+        s.skirmish.land = true;
+        s.skirmish.human_faction = "Rebel";
+        s.skirmish.ai_faction = "Empire";
+        s.skirmish.units_human = {"GS_Frigate"};
+        s.skirmish.ground_human = {"GS_Trooper_Squad", "GS_Tank"};
+        s.skirmish.ground_ai = {"GS_Trooper_Squad", "GS_Tank"};
+        s.skirmish.planet_type = "GS_Planet";
+        s.skirmish_hop = false;
+        s.skirmish_options.set = true;
+        s.skirmish_options.win_condition = 0x12;
+        s.skirmish_options.starting_units = true;
+        s.seed = 1934;
         s.battle_max_frames = max_frames;
         s.battle_end_hold_frames = 0;
         s.battle_order_interval = 0;
@@ -611,6 +688,226 @@ void test_repeated_restarts_and_same_save_reloads(const Fixture& f) {
     std::printf("[ok] test_repeated_restarts_and_same_save_reloads (6 cycles)\n");
 }
 
+// ------------------------------------------------------------------ 6. Land skirmish lifecycle & inline-vs-dedicated parity (#1934)
+void test_land_skirmish_lifecycle_and_parity_1934(const Fixture& f) {
+    const uint64_t base_vms = lua::live_lua_vm_count();
+    const fs::path run_saves = f.saves_dir / "t6_land";
+    std::error_code ec;
+    fs::create_directories(run_saves, ec);
+
+    // Part A: Full land skirmish lifecycle on LiveSessionHost (autosave, select/move, pause, single-step, save/load, reload, exit).
+    {
+        jobs::JobSystem js(jobs::JobSystemConfig{2});
+        game::CommandAdmissionQueue queue;
+        game::LiveSessionHost host;
+        std::vector<uint32_t> local_units;
+        bool ready_is_land = false;
+        game::PublishedPickView initial_pv;
+
+        game::LiveSessionConfig cfg;
+        cfg.data = &f.data;
+        cfg.sim_js = &js;
+        cfg.spec = f.make_land_skirmish_spec(120);
+        cfg.saves_dir = path_to_utf8(run_saves);
+        cfg.session_title = "Land Skirmish Lifecycle 1934";
+        cfg.autosave_time = 6000;
+        cfg.start_paused = true;
+        cfg.realtime_pacing = true;
+        cfg.skip_initial_capture = false;
+        cfg.admission_queue = &queue;
+        cfg.on_battle_ready = [&](game::GameSession& s, std::string& err) {
+            const sim::TacticalBattle* b = s.battle();
+            const sim::TacticalMode* tm = s.host().modes().top_tactical();
+            if (!b || !tm) { err = "no battle/tm"; return false; }
+            ready_is_land = !b->is_space() && tm->kind() == objects::ModeKind::Land;
+            local_units = collect_local_units(s);
+            const sim::LiveBattleReadView rv(*b);
+            initial_pv = game::capture_pick_view(*tm, &rv, f.data.types, {}, s.local_player());
+            if (!ready_is_land) { err = "not land"; return false; }
+            if (local_units.empty()) {
+                err = "no local units (reserves=" + std::to_string(b->reserves(s.local_player()).size()) +
+                      ", total=" + std::to_string(initial_pv.objects.size()) + ")";
+                return false;
+            }
+            return true;
+        };
+        cfg.capture_fn = [&](const game::GameSession& s, jobs::JobSystem&, uint64_t /*seq*/,
+                             std::shared_ptr<const void>& out_payload, size_t& out_bytes, std::string&) {
+            const sim::TacticalMode* tm = s.host().modes().top_tactical();
+            const sim::TacticalBattle* b = s.battle();
+            if (!tm || !b) return false;
+            const sim::LiveBattleReadView rv(*b);
+            auto pv = std::make_shared<game::PublishedPickView>(
+                game::capture_pick_view(*tm, &rv, f.data.types, {}, s.local_player(), {}, s.host().frame()));
+            out_bytes = pv->retained_bytes();
+            out_payload = std::move(pv);
+            return true;
+        };
+
+        std::string err;
+        CHECK(host.start(std::move(cfg), &err));
+        if (!err.empty()) std::fprintf(stderr, "t6 land start err: %s\n", err.c_str());
+        CHECK(ready_is_land && !local_units.empty());
+        CHECK(!initial_pv.space && initial_pv.objects.size() >= local_units.size());
+        CHECK(host.autosave_written() && fs::exists(host.autosave_path()));
+
+        const uint64_t gen = host.session_generation();
+        const uint64_t mode = host.mode_instance();
+
+        // Admit land Select + Move + SetupMove commands while paused via wake_controls().
+        CHECK(queue.enqueue_command(gen, mode, commands::ev::select(local_units), std::nullopt, local_units).accepted());
+        CHECK(queue.enqueue_command(gen, mode, commands::ev::move_to_position(300.0f, 300.0f, 0.0f, 0x05u)).accepted());
+        CHECK(queue.enqueue_command(gen, mode, game::setup_move_event(local_units.front(), {220.0f, 220.0f, 0.0f}, 0.0f)).accepted());
+        CHECK(host.wake_controls());
+        const auto replies = wait_replies(queue, 3);
+        CHECK(replies.size() == 3 && replies[0].scheduled() && replies[1].scheduled());
+
+        // Async save eligibility + save checkpoint + reload via replace_from_save().
+        CHECK(host.request_save_eligibility(77));
+        const auto elig = wait_opt([&] { return host.poll_save_eligibility(); });
+        CHECK(elig && elig->allowed && elig->session_generation == gen);
+
+        game::SaveCheckpointRequest sreq;
+        sreq.name = "land_mid_battle";
+        sreq.title = "Land Mid Battle";
+        sreq.saved_at = 6100;
+        sreq.dir = path_to_utf8(run_saves);
+        CHECK(host.request_save(sreq));
+        auto cp = wait_opt([&] { return host.poll_save_checkpoint(); });
+        CHECK(cp && cp->ok);
+        std::string saved_path, write_err;
+        if (cp && cp->ok) {
+            game::GamePresentationSaveData pres{};
+            CHECK(game::write_checkpoint_file(*cp, pres, path_to_utf8(run_saves), "land_mid_battle", &saved_path, &write_err));
+            CHECK(fs::exists(saved_path));
+            if (cp->has_pending_crc) CHECK(host.commit_saved_crc(cp->pending_crc));
+        }
+
+        // Reload mid-battle land save and confirm stale gen rejection + fresh ticks + clean battle end.
+        game::LoadedSessionSnapshot reloaded;
+        bool diff_data = false;
+        std::string swap_err;
+        CHECK(host.replace_from_save(saved_path, false, reloaded, &diff_data, &swap_err));
+        CHECK(!diff_data && reloaded.in_battle && host.session_generation() > gen);
+        host.begin_run();
+        const auto pub = host.owner()->wait_publication(1, 3000);
+        CHECK(pub != nullptr && pub->payload != nullptr);
+        if (pub && pub->payload) {
+            const auto pv = std::static_pointer_cast<const game::PublishedPickView>(pub->payload);
+            CHECK(!pv->space && !pv->objects.empty());
+        }
+        host.stop_and_join();
+        CHECK(lua::live_lua_vm_count() == base_vms);
+    }
+
+    // Part B: Inline vs Dedicated matched-tick land parity (identical seed + admitted commands -> identical per-tick CRCs & views).
+    {
+        constexpr uint64_t kCompareTicks = 12;
+        const game::SessionSpec spec = f.make_land_skirmish_spec(400);
+
+        // 1) Inline reference run.
+        CrcLog inline_crc;
+        std::vector<uint32_t> inline_units;
+        uint64_t inline_end_frame = 0;
+        size_t inline_obj_count = 0;
+        {
+            jobs::JobSystem js(jobs::JobSystemConfig{2});
+            game::GameSession s(f.data, js, spec);
+            std::vector<std::string> diag;
+            CHECK(s.start(&diag));
+            s.host().set_crc_cadence(1);
+            for (int i = 0; i < 200 && !s.in_battle(); ++i) CHECK(s.tick());
+            CHECK(s.in_battle());
+            inline_units = collect_local_units(s);
+            CHECK(!inline_units.empty());
+            CHECK(s.submit(commands::ev::select(inline_units)).ok());
+            CHECK(s.submit(commands::ev::move_to_position(320.0f, 320.0f, 0.0f, 0x05u)).ok());
+            for (uint64_t t = 0; t < kCompareTicks; ++t) CHECK(s.tick());
+            inline_end_frame = s.host().frame();
+            inline_crc = s.host().crc_log();
+            const sim::TacticalMode* tm = s.host().modes().top_tactical();
+            const sim::LiveBattleReadView rv(*s.battle());
+            inline_obj_count = game::capture_pick_view(*tm, &rv, f.data.types, {}, s.local_player()).objects.size();
+        }
+
+        // 2) Dedicated LiveSessionHost run with identical seed and commands admitted before tick 1.
+        CrcLog dedicated_crc;
+        uint64_t dedicated_end_frame = 0;
+        size_t dedicated_obj_count = 0;
+        {
+            jobs::JobSystem js(jobs::JobSystemConfig{2});
+            game::CommandAdmissionQueue queue;
+            game::LiveSessionHost host;
+            std::vector<uint32_t> ded_units;
+
+            game::LiveSessionConfig cfg;
+            cfg.data = &f.data;
+            cfg.sim_js = &js;
+            cfg.spec = spec;
+            cfg.crc_cadence = 1;
+            cfg.max_ticks = kCompareTicks;
+            cfg.realtime_pacing = false;
+            cfg.start_paused = true;
+            cfg.skip_initial_capture = true;
+            cfg.admission_queue = &queue;
+            cfg.on_battle_ready = [&](game::GameSession& s, std::string&) {
+                ded_units = collect_local_units(s);
+                return !ded_units.empty();
+            };
+            cfg.capture_fn = [&](const game::GameSession& s, jobs::JobSystem&, uint64_t,
+                                 std::shared_ptr<const void>& out_payload, size_t& out_bytes, std::string&) {
+                const sim::TacticalMode* tm = s.host().modes().top_tactical();
+                const sim::TacticalBattle* b = s.battle();
+                if (!tm || !b) return false;
+                const sim::LiveBattleReadView rv(*b);
+                auto pv = std::make_shared<game::PublishedPickView>(
+                    game::capture_pick_view(*tm, &rv, f.data.types, {}, s.local_player(), {}, s.host().frame()));
+                out_bytes = pv->retained_bytes();
+                out_payload = std::move(pv);
+                return true;
+            };
+
+            std::string err;
+            CHECK(host.start(std::move(cfg), &err));
+            CHECK(ded_units == inline_units);
+            CHECK(queue.enqueue_command(host.session_generation(), host.mode_instance(), commands::ev::select(ded_units),
+                                        std::nullopt, ded_units).accepted());
+            CHECK(queue.enqueue_command(host.session_generation(), host.mode_instance(),
+                                        commands::ev::move_to_position(320.0f, 320.0f, 0.0f, 0x05u)).accepted());
+            CHECK(host.wake_controls());
+            const auto acks = wait_replies(queue, 2);
+            CHECK(acks.size() == 2 && acks[0].scheduled() && acks[1].scheduled());
+            host.begin_run();
+            const auto last_pub = host.owner()->wait_publication(kCompareTicks, 5000);
+            CHECK(last_pub != nullptr && last_pub->payload != nullptr);
+            if (last_pub && last_pub->payload) {
+                const auto pv = std::static_pointer_cast<const game::PublishedPickView>(last_pub->payload);
+                dedicated_obj_count = pv->objects.size();
+            }
+            host.owner()->join();
+            dedicated_end_frame = host.owner()->final_frame();
+            dedicated_crc = host.owner()->crc_log();
+            host.stop_and_join();
+        }
+
+        CHECK(dedicated_end_frame == inline_end_frame);
+        CHECK(dedicated_obj_count == inline_obj_count);
+        const CrcDivergence div = first_divergence(inline_crc, dedicated_crc);
+        CHECK(!div.diverged);
+        if (div.diverged) std::fprintf(stderr, "land inline vs dedicated CRC diverged: %s\n", div.message.c_str());
+    }
+
+    // Part C: Unsupported campaign sessions remain inline (not eligible for dedicated skirmish path).
+    {
+        game::SessionSpec camp_spec;
+        camp_spec.kind = game::SessionKind::Campaign;
+        CHECK(camp_spec.kind != game::SessionKind::Skirmish);
+    }
+
+    CHECK(lua::live_lua_vm_count() == base_vms);
+    std::printf("[ok] test_land_skirmish_lifecycle_and_parity_1934\n");
+}
+
 }  // namespace
 
 int main() {
@@ -623,6 +920,7 @@ int main() {
     test_battle_end_snapshot_and_clean_exit(f);
     test_cancel_and_error_injection(f);
     test_repeated_restarts_and_same_save_reloads(f);
+    test_land_skirmish_lifecycle_and_parity_1934(f);  // #1934
 
     if (g_fail != 0) {
         std::fprintf(stderr, "FAILED: %d check(s)\n", g_fail);

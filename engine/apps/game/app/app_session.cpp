@@ -1,5 +1,6 @@
 // alamo_game App: attract demo, movies, story steps, session / battle flow (split from game_main.cpp).
 #include "game_app.hpp"
+#include "bench_threaded.hpp"
 #include "present_latency.hpp"
 #include "alamo/game/live_session_host.hpp"
 #include "options_pages.hpp"  // new_game_fleet_groups
@@ -648,6 +649,77 @@ SessionOptions App::session_options() const {
 }
 
 bool App::start_session(const SessionSpec& spec) {
+    if (opt_.sim_thread == "dedicated" && !bench_active() && opt_.smoke.empty()) {
+        if (spec.kind == SessionKind::Skirmish && !spec.attract && gpu_.render_pool != nullptr) {
+            driver_.stop();
+            end_session();
+            session_ui_.admission.begin_session();
+            session_ui_.battle.audio_stream = std::make_unique<OrderedBattleAudioStream>(512);
+            session_ui_.battle.audio_cursor.reset();
+            session_ui_.battle.notice_stream = std::make_unique<OrderedBattleNoticeStream>(512);
+            session_ui_.battle.notice_cursor.reset();
+            battle_overlays_.reset(data_);
+            const int64_t now = unix_now();
+            DedicatedSkirmishConfig dcfg;
+            dcfg.data = &data_;
+            dcfg.sim_js = js_.get();
+            dcfg.spec = spec;
+            dcfg.saves_dir = menu_.saves.directory;
+            dcfg.session_title = spec.skirmish_map;
+            dcfg.playthrough = new_playthrough_id(now);
+            dcfg.playthrough_started = now;
+            dcfg.autosave_time = now;
+            dcfg.fleet_cohesion = menu_.options.camera.fleet_cohesion;
+            dcfg.session_generation = session_ui_.admission.session_generation;
+            dcfg.show_path_lines = menu_.options.camera.show_path_lines;
+            dcfg.story_text = ui_.story_text_lookup();
+            dcfg.admission_queue = &session_ui_.admission.queue();
+            dcfg.media_gate = &session_ui_.media_gate();
+            dcfg.hud_consts = &hud_consts_;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+            dcfg.hud_types = ui_.hud_types;
+#endif
+            dcfg.shot_z_adjust = [this](objects::TypeIndex type) { return shot_z_adjust(type); };
+            dcfg.audio_stream = session_ui_.battle.audio_stream.get();
+            dcfg.notice_stream = session_ui_.battle.notice_stream.get();
+            DedicatedSkirmishRuntime rt;
+            std::string err;
+            if (start_dedicated_live_skirmish(dcfg, rt, &err)) {
+                if (bview_.start_from_info(gpu_, data_, rt.start_info, targets_.width, targets_.height, &err, {},
+                                           ui_.hud_types, &hud_consts_)) {
+                    if (!bview_.space()) build_radar_terrain();
+                    ui_.set_faction(rt.start_info.local_faction, data_.rules.constants.good_side_name,
+                                    data_.rules.constants.evil_side_name);
+                    std::string_view prefix;
+                    if (const uint32_t fi = data_.rules.find_faction(rt.start_info.local_faction);
+                        fi < data_.rules.factions.size())
+                        prefix = data_.rules.factions[fi].xml_text("Alternate_Icon_Prefix");
+                    ui_.atlas.set_alternate_prefix(prefix);
+                    audio_.set_player_factions(rt.start_info.player_factions);
+                    audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
+                    if (rt.attach_and_begin(bview_, &err)) {
+                        drain_live_skirmish_into(*rt.host, bview_);
+                        session_ui_.live_sim = rt.host;
+                        ++totals_.battles;
+                        ui_.front.set_in_game(true);
+                        flow_.on(ScreenEvent::BattleShown);
+                        std::printf("sim_thread: session=dedicated mode=%s map=%s seed=%u\n",
+                                    bview_.space() ? "space" : "land", spec.skirmish_map.c_str(), spec.seed);
+                        return true;
+                    }
+                    bview_.stop(gpu_);
+                }
+                rt.host->stop_and_join();
+            }
+            std::fprintf(stderr, "sim_thread: dedicated skirmish start failed (%s), falling back to inline\n",
+                         err.c_str());
+        } else {
+            const char* reason = spec.attract ? "attract_demo"
+                                 : spec.kind != SessionKind::Skirmish ? "campaign_session"
+                                                                      : "insufficient_cores";
+            std::printf("sim_thread: session=inline fallback_reason=%s\n", reason);
+        }
+    }
     return enter_session(std::make_unique<GameSession>(data_, *js_, spec, ui_.story_text_lookup()), {}, nullptr);
 }
 
@@ -962,7 +1034,7 @@ void App::start_battle_view() {
     bview_.camera().set_fov_override(menu_.options.tactical_fov_set ? menu_.options.camera.tactical_fov_deg : 0.0f);  // options: tactical FOV (0 = the data's)
     bview_.camera().set_tuning(option_tuning(bview_.camera().tuning()));  // legacy docs/re/P1_CAMERA_INPUT.md §3.1 options
     sync_simplified_colors();
-    bview_.capture(*session_, bench_live_space() && !opt_.bench_reduced);
+    bview_.capture(*session_, bench_live_battle() && !opt_.bench_reduced);
     {  // the battle players' faction names (hyperspace arrival / exit lines)
         std::vector<std::string> factions;
         if (const galactic::GalacticSim* g = galaxy())

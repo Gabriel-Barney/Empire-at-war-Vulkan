@@ -43,6 +43,8 @@ namespace alamo::sim {
 class TacticalMode;
 class BattleRecords;
 struct BattleStats;
+struct DropBox;
+struct LandDropRadiusObject;
 struct LandDropShape;
 
 class TacticalBattle;
@@ -101,6 +103,10 @@ public:
     virtual float player_drop_yaw(int32_t player) const = 0;
     virtual bool setup_drop_clear(const TacticalMode& mode, ObjectId unit, float x, float y) const = 0;
     virtual bool reinforce_point_ok(const TacticalMode& mode, int32_t player, ObjectId galactic_id, float x, float y) const = 0;
+    virtual bool use_reinforcement_points() const { return false; }
+    virtual std::vector<LandDropRadiusObject> land_drop_radius_objects(const objects::ObjectStore&, int32_t) const;
+    virtual bool land_drop_blocker(const objects::ObjectStore&, objects::ObjectHandle, bool, DropBox&) const { return false; }
+    virtual void drop_half_extents(uint32_t, float& hx, float& hy) const { hx = hy = 0.0f; }
 
     struct Victory {
         int32_t player;
@@ -365,6 +371,10 @@ public:
     float player_drop_yaw(int32_t player) const override;
     bool setup_drop_clear(const TacticalMode& mode, ObjectId unit, float x, float y) const override;
     bool reinforce_point_ok(const TacticalMode& mode, int32_t player, ObjectId galactic_id, float x, float y) const override;
+    bool use_reinforcement_points() const override;
+    std::vector<LandDropRadiusObject> land_drop_radius_objects(const objects::ObjectStore& st, int32_t player) const override;
+    bool land_drop_blocker(const objects::ObjectStore& st, objects::ObjectHandle h, bool human, DropBox& out) const override;
+    void drop_half_extents(uint32_t type, float& hx, float& hy) const override;
 
     // Live diagnostics for the smoke script and headless traces.
     const BattleStats& stats() const;

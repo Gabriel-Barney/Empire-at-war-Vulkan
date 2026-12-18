@@ -12,6 +12,8 @@
 namespace alamo::game {
 
 class GameAudioHost;
+struct PublishedPickView;
+struct PublishedRadarTickBatch;
 
 // One battle. The host drives tick, input and drawn-HUD clocks separately. HUD spans last until the next update.
 class BattleObservers {
@@ -35,10 +37,14 @@ public:
     void age_radar(float dt) { radar_events.update(dt); }
     void capture_changes(const sim::BattleReadView& view, std::span<const HudObject> objects, int32_t player,
                          const ui::RadarSettings& settings, const std::function<std::string(uint32_t)>& event);
+    void capture_changes(const PublishedRadarTickBatch& batch, const std::function<bool(int32_t)>& is_enemy, int32_t player,
+                         const ui::RadarSettings& settings);
     void sell(uint32_t id) { sell_object_ = id; }
     void palette(uint32_t id, ui::Vec2f pixel = {}) { palette_unit_ = id; palette_px_ = pixel; }
     void fill(const sim::BattleReadView* view, const objects::ObjectStore* store, int32_t player,
               const std::function<std::u32string(objects::TypeIndex)>& label, ui::TacticalHudFrame& frame);
+    void fill_published(const PublishedPickView* pick_view, int32_t player,
+                        const std::function<std::u32string(objects::TypeIndex)>& label, ui::TacticalHudFrame& frame);
     void preview(const sim::BattleReadView* view, const sim::TacticalMode& mode, int32_t player,
                  std::span<const uint32_t> selection, const std::optional<ui::MoveAim>& aim);
     void flash(uint32_t ship, uint32_t index, double now);

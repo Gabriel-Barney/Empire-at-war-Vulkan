@@ -652,7 +652,7 @@ bool App::render_frame() {
     ft_.wait_present += pres_ms;
     ft_.wait += pres_ms;
     if (ps == rhi::SwapchainStatus::OutOfDate || ps == rhi::SwapchainStatus::Suboptimal || as == rhi::SwapchainStatus::Suboptimal) {
-        if (bench_live_space() && bench_measuring()) bench_fail("swapchain changed during live_space measurement");
+        if (bench_live_battle() && bench_measuring()) bench_fail(std::string("swapchain changed during ") + bench_live_label() + " measurement");
         gpu_.ring.wait_idle();
         if (plt) plt->pause_for_swapchain_change();
         sc_.recreate(win_.width(), win_.height());
@@ -702,7 +702,7 @@ void App::frame() {
     run_pending_menu_action();  // #318 t03: last frame's campaign start / save load, now that its frame was shown
     if (win_.take_activation_changed()) on_activation_changed();  // [port] alt-tab out of / back into Fullscreen
     if (win_.take_resized() && win_.width() > 0 && win_.height() > 0) {
-        if (bench_live_space() && bench_measuring()) bench_fail("window resized during live_space measurement");
+        if (bench_live_battle() && bench_measuring()) bench_fail(std::string("window resized during ") + bench_live_label() + " measurement");
         gpu_.ring.wait_idle();
         if (auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency)) plt->pause_for_swapchain_change();
         sc_.recreate(win_.width(), win_.height());
@@ -933,14 +933,14 @@ void App::frame() {
             else demo_camera();
         }
     };
-    story_frame_ops.presentation = [this] { if (!bench_live_space()) lua_presentation(); };
-    story_frame_ops.linked = [this] { return bench_live_space() ? std::optional<game::StoryOverlay::Link>{} : story_link(); };
+    story_frame_ops.presentation = [this] { if (!bench_live_battle()) lua_presentation(); };
+    story_frame_ops.linked = [this] { return bench_live_battle() ? std::optional<game::StoryOverlay::Link>{} : story_link(); };
     story_frame_ops.rewards = [this] {
-        if (bench_live_space()) return;
+        if (bench_live_battle()) return;
         hologram_step();  // #331 the corruption talking head, every galactic frame
         story_reward_step();
     };
-    story_frame_ops.scene = [this] { return bench_live_space() ? game::StoryOverlay::Scene{} : story_scene(); };
+    story_frame_ops.scene = [this] { return bench_live_battle() ? game::StoryOverlay::Scene{} : story_scene(); };
     story_frame_ops.movies = [this] {
         if (screen() == Screen::Galactic && session_) galactic_screens();
         if (bench_active()) bench_autopilot();  // BM2a: battle prompts, load screens, battle-end and story dialogs, movies
@@ -962,7 +962,7 @@ void App::frame() {
             }
         }
     };
-    story_frame_ops.notifications = [this] { if (!bench_live_space()) story_ui_step(); };
+    story_frame_ops.notifications = [this] { if (!bench_live_battle()) story_ui_step(); };
     story_.step({now_s_, ui_.gui.has_focus(), static_cast<StoryPlayback::Screen>(screen()), totals_.battles, session_.get()},
                 session_ui_.playback, session_ui_.presenter, session_ui_.transition, story_frame_ops);
     // 4. Render, 5. audio (listener from the camera).
@@ -978,13 +978,15 @@ void App::frame() {
     }
     // Decision B / #1924: Enforce zero live session reads across the entire presentation + HUD + audio + notices +
     // diagnostics section of full space replays via GameSession::ScopedPresentationGuard.
-    const bool guard_pres = bench_live_space() && bview_.active() && screen() == Screen::Battle;
+    const bool guard_pres = bench_live_battle() && bview_.active() && screen() == Screen::Battle;
     std::optional<game::GameSession::ScopedPresentationGuard> pres_guard;
     if (guard_pres) {
         pres_guard.emplace();
         consume_published_battle_streams();
         bench_maybe_hold_present();
         bench_probe_local_click();
+    } else if (!session_ && bview_.active() && screen() == Screen::Battle) {
+        consume_published_battle_streams();
     }
     const auto render0 = Clock::now();
     if (!guard_pres) {
@@ -1013,7 +1015,7 @@ void App::frame() {
             audio_.set_listener({cp.eye.x, cp.eye.y, cp.eye.z}, {cp.target.x, cp.target.y, cp.target.z}, cinematic, fog_skip);
         }
         audio_flags();  // OI host: modal / GUI-only / attract
-        if (!bench_live_space()) story_lua_log();
+        if (!bench_live_battle()) story_lua_log();
         audio_.set_app_active(win_.app_active() || !live_input());
         audio_.update(bench_active() ? (driver_.bench.ticked ? 1.0f / 30.0f : 0.0f) : dt_);
         ft_.audio = static_cast<float>(ms_since(audio0));

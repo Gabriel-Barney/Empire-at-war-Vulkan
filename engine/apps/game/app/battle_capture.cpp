@@ -7,6 +7,7 @@
 #include <cstring>
 #include <utility>
 
+#include "alamo/core/ascii.hpp"
 #include "alamo/lua/presentation.hpp"
 #include "alamo/render/map_scene.hpp"
 #include "alamo/render/reinforce_mask.hpp"
@@ -183,6 +184,12 @@ BattleCapture::BattleCapture(BattleCaptureConfig cfg)
 #ifdef ALAMO_GAME_HAVE_UI
     if (types_) pick_radii_ = mouse_sphere_radii(*types_);
 #endif
+    if (types_) {
+        surface_fx_types_.resize(types_->size(), 0);
+        for (size_t t = 0; t < types_->size(); ++t) {
+            surface_fx_types_[t] = ascii_trim(types_->get_string(static_cast<objects::TypeIndex>(t), "SurfaceFX_Name")).empty() ? 0 : 1;
+        }
+    }
 }
 
 void BattleCapture::set_table(std::shared_ptr<const render::SnapshotTypeTable> table) {
@@ -207,6 +214,9 @@ void BattleCapture::reset(uint64_t generation, uint64_t mode_instance) {
     ability_fx_.reset();
     prev_snapshot_.reset();
     prior_completed_ns_ = 0;
+    overlay_pulse_serial_seen_ = 0;
+    radar_gravity_synced_ = false;
+    radar_gravity_held_.clear();
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     last_hud_.reset();
 #endif
@@ -510,6 +520,8 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
 
     std::shared_ptr<const CopiedOrderFacts> order_facts;
     size_t order_facts_bytes = 0;
+    std::shared_ptr<const PublishedOverlayRadarBatch> overlay_radar;
+    size_t overlay_radar_bytes = 0;
 #ifdef ALAMO_GAME_HAVE_UI
     std::shared_ptr<const PublishedPickView> pick_view;
     size_t pick_view_bytes = 0;
@@ -539,12 +551,61 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
             pick_view_bytes = pv->retained_bytes();
             pick_view = std::move(pv);
 #endif
+            if (view) {
+                auto orb = std::make_shared<PublishedOverlayRadarBatch>();
+                const auto to_pulse = [](const tactical::abilities::LightEffectDesc& l) {
+                    render::LightPulse p;
+                    p.type = l.type;
+                    std::copy(l.color, l.color + 3, p.c1);
+                    std::copy(l.color2, l.color2 + 3, p.c2);
+                    p.duration = l.duration;
+                    p.pulses = l.pulses;
+                    return p;
+                };
+                for (const tactical::abilities::AbilityActivation& a : view->ability_activations()) {
+                    if (a.serial <= overlay_pulse_serial_seen_) continue;
+                    overlay_pulse_serial_seen_ = a.serial;
+                    const tactical::abilities::SpecialAbilityDesc* d = view->special_desc(a.special);
+                    if (!d) continue;
+                    PublishedAbilityLightEvent ev;
+                    ev.serial = a.serial;
+                    ev.owner_id = static_cast<uint32_t>(a.id);
+                    ev.owner_pulse = to_pulse(d->owner_light);
+                    if (a.target != tactical::abilities::kNoObject) {
+                        ev.target_id = static_cast<uint32_t>(a.target);
+                        ev.target_pulse = to_pulse(d->target_light);
+                    }
+                    orb->ability_lights.push_back(ev);
+                }
+                for (const tactical::combat::DamageEvent& dmg : view->damage_events()) {
+                    if (dmg.absorbed > 0.0f && dmg.hardpoint != tactical::combat::kHardpointBaseShieldDome)
+                        orb->shield_flash_victims.push_back(static_cast<uint32_t>(dmg.victim));
+                }
+                if (!space_) {
+                    for (const render::SnapshotObject& o : snap->objects) {
+                        if (o.type >= surface_fx_types_.size() || !surface_fx_types_[o.type] || (o.flags & render::kSnapDying))
+                            continue;
+                        orb->ground_tints.push_back({static_cast<uint32_t>(o.id), view->unit_hud_status(o.id)});
+                    }
+                }
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+                const lua::StoryModel* story_model = nullptr;
+#ifdef ALAMO_SIM_HAVE_STORY
+                if (const sim::StorySession* story = host.story()) story_model = story->tactical_model();
+#endif
+                orb->radar = capture_radar_tick(*view, tm->primary(), *types_, hud_types_, local_player_, story_model,
+                                                radar_gravity_synced_, radar_gravity_held_);
+#endif
+                overlay_radar_bytes = orb->retained_bytes();
+                overlay_radar = std::move(orb);
+            }
         }
     }
 
     const uint64_t completed_ns = input.completed_ns ? input.completed_ns : steady_now_ns();
     const double copy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    size_t copy_bytes = render::snapshot_bytes(*snap) + render::appearance_bytes(*appearance) + reinforce_bytes + hud_bytes + order_facts_bytes;
+    size_t copy_bytes = render::snapshot_bytes(*snap) + render::appearance_bytes(*appearance) + reinforce_bytes + hud_bytes +
+                        order_facts_bytes + overlay_radar_bytes;
 #ifdef ALAMO_GAME_HAVE_UI
     copy_bytes += pick_view_bytes;
 #endif
@@ -555,6 +616,7 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
     pub->beam_styles = std::move(beam_styles);
     pub->hud_payload = std::move(hud_payload);
     pub->order_facts_payload = std::move(order_facts);
+    pub->overlay_radar_payload = std::move(overlay_radar);
 #ifdef ALAMO_GAME_HAVE_UI
     pub->pick_view_payload = std::move(pick_view);
 #endif

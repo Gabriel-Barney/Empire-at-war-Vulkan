@@ -7,6 +7,7 @@
 #include <span>
 
 #include "alamo/commands/command.hpp"
+#include "alamo/game/radar_feed.hpp"
 #include "alamo/game/tactical_targeting.hpp"
 #include "alamo/render/jam_fx.hpp"
 #include "alamo/render/light_pulse.hpp"
@@ -17,6 +18,30 @@
 namespace alamo::game {
 
 struct GameData;
+
+// #1934: immutable per-tick overlay & radar payload published from the simulation owner (zero live BattleReadView reads).
+struct PublishedAbilityLightEvent {
+    uint32_t serial = 0;
+    uint32_t owner_id = 0;
+    render::LightPulse owner_pulse;
+    uint32_t target_id = 0;
+    render::LightPulse target_pulse;
+};
+
+struct PublishedGroundTintStatus {
+    uint32_t id = 0;
+    sim::BattleReadView::UnitHudStatus status;
+};
+
+struct PublishedOverlayRadarBatch {
+    std::vector<PublishedAbilityLightEvent> ability_lights;
+    std::vector<uint32_t> shield_flash_victims;
+    std::vector<PublishedGroundTintStatus> ground_tints;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    PublishedRadarTickBatch radar;
+#endif
+    size_t retained_bytes() const;
+};
 
 struct BattleOverlayInput {
     bool battle = false, space = false, selection_visible = false, list_open = false;
@@ -40,8 +65,10 @@ class BattleOverlays {
 public:
     void reset(const GameData& data);
     void effects(const sim::BattleReadView& rv, double now);
+    void effects(std::span<const PublishedAbilityLightEvent> ability_lights, std::span<const uint32_t> shield_flashes, double now);
     void ground_tints(const sim::BattleReadView& rv, std::span<const render::SnapshotObject> objects,
                       const ui::HudConstants& hud, double now);
+    void ground_tints(std::span<const PublishedGroundTintStatus> statuses, const ui::HudConstants& hud, double now);
     void ground_tint(uint32_t id, const sim::BattleReadView::UnitHudStatus& status, const ui::HudConstants& hud, double now);
     void setup_tint(uint32_t unit, bool valid, const ui::HudConstants& hud, double now);
     void rapid_flash(uint32_t id, double now);

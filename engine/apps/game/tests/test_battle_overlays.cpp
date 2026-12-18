@@ -4,6 +4,8 @@
 
 #include "../app/battle_overlays.hpp"
 #include "alamo/game/battle_notice_batch.hpp"
+#include "alamo/game/battle_observers.hpp"
+#include "alamo/game/radar_feed.hpp"
 #include "alamo/render/fog_view.hpp"
 #include "alamo/render/reinforce_mask.hpp"
 #include "alamo/render/snapshot_exchange.hpp"
@@ -392,6 +394,67 @@ int main() {
         CHECK(f11.pulses.empty());
         CHECK(voice_requests == 2);
         CHECK(local_sel.size() == 1 && local_sel.front() == 15);
+    }
+
+    // #1934: Published land overlays (ground tints, ability/shield light pulses, land reinforce regions) + published radar deltas.
+    {
+        game::BattleOverlays ov;
+        ui::HudConstants hconsts;
+        hconsts.good_ground_tint = {0, 255, 0, 255};
+        hconsts.high_ground_tint = {0, 200, 255, 255};
+        hconsts.infantry_ground_tint = {255, 220, 0, 255};
+
+        game::PublishedOverlayRadarBatch batch;
+        game::PublishedAbilityLightEvent ev;
+        ev.serial = 4;
+        ev.owner_id = 31;
+        ev.owner_pulse.type = 1;
+        ev.owner_pulse.duration = 0.5f;
+        ev.owner_pulse.c1[0] = 2.0f;
+        ev.target_id = 32;
+        ev.target_pulse.type = 1;
+        ev.target_pulse.duration = 0.5f;
+        ev.target_pulse.c1[1] = 2.0f;
+        batch.ability_lights.push_back(ev);
+        batch.shield_flash_victims.push_back(33);
+
+        game::PublishedGroundTintStatus gt;
+        gt.id = 40;
+        gt.status.surface = 12;  // Good ground
+        gt.status.surface_icon_keep = false;
+        batch.ground_tints.push_back(gt);
+
+        ov.effects(batch.ability_lights, batch.shield_flash_victims, 20.0);
+        ov.ground_tints(batch.ground_tints, hconsts, 20.0);
+        const auto& fr = ov.frame(picks, hconsts, {.battle = true, .space = false}, 20.0);
+        CHECK(fr.pulses.contains(31) && fr.pulses.contains(32) && fr.pulses.contains(33));
+        CHECK(fr.pulses.contains(40) && fr.pulses.at(40).type == 5);  // Continuous_Smooth_Pulse ground tint
+
+        // Duplicate serial does not replay ability light after expiry.
+        ov.effects(batch.ability_lights, {}, 21.0);
+        const auto& fr2 = ov.frame(picks, hconsts, {.battle = true, .space = false}, 21.0);
+        CHECK(!fr2.pulses.contains(31) && !fr2.pulses.contains(32));
+
+        // Published radar deltas (death ping, capture begin & end transitions, gravity on/off, story blip).
+        batch.radar.deaths.push_back({100.0f, 200.0f, true, true});
+        batch.radar.capture_points_enabled = true;
+        batch.radar.capture_points.push_back({50, 1, 0, 0.25f, 150.0f, 250.0f, true, "Default_Control_Point_Transition"});
+        batch.radar.capture_owners.push_back({50, 1, 150.0f, 250.0f, "Test_Capture_End"});
+        batch.radar.gravity.push_back({60, true, 300.0f, 400.0f});
+        batch.radar.blips.push_back({"obj_blip", 50.0f, 60.0f, true});
+        CHECK(batch.retained_bytes() > 0);
+
+        game::RadarFeed rfeed;
+        game::BattleObservers obs;
+        ui::RadarSettings rset;
+        rfeed.battle_tick(batch.radar, rset, obs.radar_events);
+        CHECK(rfeed.death_pings() == 1 && rfeed.transition_pings() == 1 && rfeed.holds_gravity_event(60));
+        CHECK(obs.radar_events.marker_names().size() == 1);
+        obs.capture_changes(batch.radar, [](int32_t owner) { return owner == 1; }, 0, rset);
+        const size_t before_flip = obs.radar_events.items().size();
+        batch.radar.capture_owners[0].owner = 0;  // enemy -> friendly flip triggers end_event!
+        obs.capture_changes(batch.radar, [](int32_t owner) { return owner == 1; }, 0, rset);
+        CHECK(obs.radar_events.items().size() == before_flip + 1);
     }
 
     return test::report("alamo_game_battle_overlay_tests");

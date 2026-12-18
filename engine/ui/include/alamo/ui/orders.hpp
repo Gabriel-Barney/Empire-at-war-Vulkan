@@ -146,6 +146,10 @@ struct OrderContext {
     // into `members` (left empty: no team). A click, Shift click or box that takes a member then takes its whole squad,
     // and a Shift click on a selected member drops the squad. Null: no teams.
     std::function<void(uint32_t id, std::vector<uint32_t>& members)> squad;
+    // #1934: optional published-snapshot pick/box/owner hooks so OrderTranslator works with `trees == nullptr`.
+    std::function<std::optional<PickHit>(const tactical::Ray&)> pick_at;
+    std::function<std::vector<uint32_t>(const DragRect&)> box_select_fn;
+    std::function<int32_t(uint32_t)> owner_of;
 };
 
 // [port: Gabriel, 2026-11-22, #179] The ground move being aimed (OrderTranslator::move_aim): the press point on the move

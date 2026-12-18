@@ -52,6 +52,7 @@ class StoryModel;
 }  // namespace alamo
 
 namespace alamo::sim {
+class BattleReadView;
 class TacticalBattle;
 class LiveBattleReadView;
 }
@@ -70,6 +71,10 @@ std::vector<ui::RadarField> radar_asteroid_fields(std::span<const tactical::abil
 // empty when the map has no passability chunk (neither 0x10A nor 0x104).
 // #320: `camera_box` (min x, min y, max x, max y; null = none) blacks out the texels outside it (ui::RadarTerrainSource).
 std::vector<uint8_t> radar_land_terrain(const terrain::MapData& map, const tactical::movement::PassabilityGrid& grid,
+                                        const ui::PassabilityPalette& palette, uint32_t size, float min_x, float min_y, float max_x,
+                                        float max_y, const std::array<float, 4>* camera_box = nullptr);
+// #1934: pre-baked land passability overload (zero live TacticalBattle / PassabilityGrid read).
+std::vector<uint8_t> radar_land_terrain(const terrain::MapData& map, std::span<const uint32_t> effective, uint32_t gw, uint32_t gh,
                                         const ui::PassabilityPalette& palette, uint32_t size, float min_x, float min_y, float max_x,
                                         float max_y, const std::array<float, 4>* camera_box = nullptr);
 
@@ -96,6 +101,30 @@ struct RadarBlipNote {
     float x = 0, y = 0;
     bool valid = true;  // the object is alive (a dead object's blip is kept at its last place until removed)
 };
+struct RadarCaptureOwnerNote {
+    objects::ObjectId id = objects::kNoObjectId;
+    int32_t owner = -1;
+    float x = 0, y = 0;
+    std::string end_event;  // End_Control_Transition_Radar_Event
+};
+
+// #1934: immutable per-tick radar delta batch captured on the simulation owner.
+struct PublishedRadarTickBatch {
+    std::vector<RadarDeathNote> deaths;
+    bool capture_points_enabled = false;
+    std::vector<RadarCapturePointNote> capture_points;
+    std::vector<RadarCaptureOwnerNote> capture_owners;
+    std::vector<RadarGravityNote> gravity;
+    std::vector<RadarBlipNote> blips;
+
+    size_t retained_bytes() const;
+};
+
+// Owner-side capture of per-tick radar deltas (deaths, capture points, gravity, story blips).
+PublishedRadarTickBatch capture_radar_tick(const sim::BattleReadView& rv, const objects::ObjectStore& store,
+                                           const objects::GameObjectTypes& types, std::span<const ui::HudTypeInfo> hud_types,
+                                           int32_t local_player, const lua::StoryModel* story, bool& gravity_synced,
+                                           std::vector<objects::ObjectId>& gravity_held);
 
 class RadarFeed {
 public:
@@ -115,6 +144,8 @@ public:
     void battle_tick(const sim::TacticalBattle& battle, const objects::ObjectStore& store, const objects::GameObjectTypes& types,
                      std::span<const ui::HudTypeInfo> hud_types, int32_t local_player, const lua::StoryModel* story,
                      const ui::RadarSettings& settings, ui::RadarEvents& events);
+    // #1934: consumes an immutable PublishedRadarTickBatch captured on the simulation owner (zero live sim reads).
+    void battle_tick(const PublishedRadarTickBatch& batch, const ui::RadarSettings& settings, ui::RadarEvents& events);
 
     uint64_t death_pings() const { return death_pings_; }
     uint64_t transition_pings() const { return transition_pings_; }

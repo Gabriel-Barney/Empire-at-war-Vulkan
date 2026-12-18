@@ -14,6 +14,7 @@
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/save_games.hpp"
 #include "alamo/game/skirmish_rules.hpp"
+#include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/bench_scenario.hpp"
 #include "alamo/sim/map_spawn.hpp"
 #include "alamo/terrain/terrain.hpp"
@@ -99,11 +100,31 @@ bool bench_order_engage(GameSession& session, std::string* err) {
     if (!tm) return false;
     const objects::ObjectStore& st = tm->primary();
     const objects::GameObjectTypes& types = tm->types();
+    const bool land = tm->kind() == objects::ModeKind::Land;
+    const auto view = sim::live_battle_view(session.battle());
     std::vector<uint32_t> mine;  // command wire ids
     double cx = 0.0, cy = 0.0;
     uint32_t theirs = 0;
     for (const objects::ObjectHandle h : st.all_objects()) {
         if (!st.active(h) || st.owner(h) < 0 || st.type(h) >= types.size()) continue;
+        if (land) {
+            const objects::ObjectId oid = st.id(h);
+            const int32_t owner = st.owner(h);
+            if (owner == 0) {
+                if (st.has_behavior(h, objects::beh::Selectable) &&
+                    (st.has_behavior(h, objects::beh::Locomotor) || (view && view->has_movement(oid)))) {
+                    mine.push_back(static_cast<uint32_t>(oid));
+                }
+            } else if (view ? view->is_enemy(0, owner) : (owner > 0)) {
+                if (st.has_behavior(h, objects::beh::Selectable) || (view && view->has_combat_unit(oid))) {
+                    const Vec3 p = st.position(h);
+                    cx += p.x;
+                    cy += p.y;
+                    ++theirs;
+                }
+            }
+            continue;
+        }
         const ShipClass k = ship_class(types, st.type(h));
         if (k == ShipClass::None || k == ShipClass::Fighter) continue;
         if (st.owner(h) == 0) {  // human slot
@@ -116,19 +137,21 @@ bool bench_order_engage(GameSession& session, std::string* err) {
         }
     }
     if (mine.empty() || theirs == 0) {
-        fail(err, "--bench-ships: no ships to order (" + std::to_string(mine.size()) + " human, " + std::to_string(theirs) + " enemy)");
+        fail(err, std::string(land ? "live_land" : "--bench-ships") + ": no units to order (" + std::to_string(mine.size()) +
+                      " human, " + std::to_string(theirs) + " enemy)");
         return false;
     }
     const auto x = static_cast<float>(cx / theirs), y = static_cast<float>(cy / theirs);
+    const float z = (land && view) ? view->map().terrain.sample_height(x, y) : 0.0f;
     // limit: guard commands::ev::select takes at most 127 ids a command
     constexpr size_t kSelectMax = 127;
     for (size_t at = 0; at < mine.size(); at += kSelectMax) {
         const std::vector<uint32_t> chunk(mine.begin() + static_cast<std::ptrdiff_t>(at),
-                                                   mine.begin() + static_cast<std::ptrdiff_t>(std::min(mine.size(), at + kSelectMax)));
+                                          mine.begin() + static_cast<std::ptrdiff_t>(std::min(mine.size(), at + kSelectMax)));
         constexpr uint8_t kAttackMove = 0x01, kPlayerOrder = 0x04;  // ui/orders.hpp move flags
         if (!session.submit(commands::ev::select(chunk)).ok() ||
-            !session.submit(commands::ev::move_to_position(x, y, 0.0f, kAttackMove | kPlayerOrder)).ok()) {
-            fail(err, "--bench-ships: the engage order was refused");
+            !session.submit(commands::ev::move_to_position(x, y, z, kAttackMove | kPlayerOrder)).ok()) {
+            fail(err, std::string(land ? "live_land" : "--bench-ships") + ": the engage order was refused");
             return false;
         }
     }
@@ -327,7 +350,7 @@ bool make_bench_save(const GameData& data, jobs::JobSystem& js, const BenchNewSa
         fail(err, "no battle within " + std::to_string(kBattleWaitTicks) + " ticks");
         return false;
     }
-    if (o.ships && !bench_order_engage(session, err)) return false;
+    if ((o.ships || o.live_land) && !bench_order_engage(session, err)) return false;
     for (uint64_t t = 0; t < o.save_after; ++t) {
         if (!session.tick() || !session.in_battle()) {
             fail(err, "the battle ended " + std::to_string(t) + " ticks after it started (before --bench-save-after " + std::to_string(o.save_after) +
@@ -380,6 +403,13 @@ bool bench_regen_save(GameData& data, jobs::JobSystem& js, const std::string& ma
             return false;
         }
         o.live_space = true;
+        data.enable_live_play_modes();
+    } else if (sc.live_land) {
+        if (sc.mode != "realtime" || o.ships || o.map.empty()) {
+            fail(err, "live_land requires realtime mode and a land --bench-map");
+            return false;
+        }
+        o.live_land = true;
         data.enable_live_play_modes();
     }
     if (!make_bench_save(data, js, o, summary, err)) return false;

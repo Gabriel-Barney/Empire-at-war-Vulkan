@@ -111,6 +111,7 @@ bool App::bench_start() {
         tcfg.hold_tick = opt_.bench_hold_tick;
         tcfg.hold_ms = opt_.bench_hold_ms;
         tcfg.reduced = opt_.bench_reduced;
+        tcfg.land = bench_live_land();
         tcfg.ai_lane = opt_.ai_lane;
         tcfg.profile = opt_.profile;
         tcfg.show_path_lines = menu_.options.camera.show_path_lines;
@@ -131,9 +132,10 @@ bool App::bench_start() {
         js_->report_workers(gpu_.render_pool ? "simulation" : "shared");
         if (gpu_.render_pool) gpu_.render_pool->report_workers("render");
         const uint32_t render_workers = gpu_.render_pool ? gpu_.render_pool->worker_count() : 0;
-        std::printf("live_space: seed %u, AI 1+2, steering on, parallel combat on, amortization on, lane %s, "
+        std::printf("%s: seed %u, %s, parallel combat on, amortization on, lane %s, "
                     "workers %u, background %u, crc every %u, profile %d\n",
-                    tb->seed(), tb->ai_lane() ? "on" : "off", js_->worker_count() + render_workers,
+                    bench_live_label(), tb->seed(), bench_live_land() ? "land AI 1" : "AI 1+2, steering on",
+                    tb->ai_lane() ? "on" : "off", js_->worker_count() + render_workers,
                     gpu_.js->background_worker_count(), tb->crc_cadence(), opt_.profile);
         if (!bview_.start_from_info(gpu_, data_, tb->start_info(), targets_.width, targets_.height, &err, {},
                                     ui_.hud_types, &hud_consts_)) {
@@ -141,6 +143,7 @@ bool App::bench_start() {
             bench_fail("dedicated BattleView start failed: " + err);
             return true;
         }
+        if (!bview_.space()) build_radar_terrain();
         if (!opt_.bench_reduced) {
             const auto& si = tb->start_info();
             ui_.set_faction(si.local_faction, data_.rules.constants.good_side_name, data_.rules.constants.evil_side_name);
@@ -168,20 +171,28 @@ bool App::bench_start() {
         bench_fail(std::string(driver_.scenario.not_comparable ? "scenario changed, not comparable: " : "") + "the save " + opt_.bench.save + " did not load");
         return true;  // init succeeded: run() writes the failed report
     }
-    if (bench_live_space()) {
+    if (bench_live_battle()) {
         bool ready = false;
 #if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
         const auto* ai = session_->battles() ? session_->battles()->tactical_ai() : nullptr;
         const auto* mode = session_->host().modes().top_tactical();
-        ready = mode && mode->kind() == objects::ModeKind::Space && ai && ai->controls(1) && ai->controls(2) &&
-                data_.battle_settings.space_steering && data_.battle_settings.parallel_combat &&
-                data_.ai && data_.ai->tactical && data_.ai->tactical->amortize_ai &&
-                ai->world().ai_lane() == opt_.ai_lane;
+        if (bench_live_land()) {
+            ready = mode && mode->kind() == objects::ModeKind::Land && ai && ai->controls(1) &&
+                    data_.battle_settings.parallel_combat &&
+                    data_.ai && data_.ai->tactical && data_.ai->tactical->amortize_ai &&
+                    ai->world().ai_lane() == opt_.ai_lane;
+        } else {
+            ready = mode && mode->kind() == objects::ModeKind::Space && ai && ai->controls(1) && ai->controls(2) &&
+                    data_.battle_settings.space_steering && data_.battle_settings.parallel_combat &&
+                    data_.ai && data_.ai->tactical && data_.ai->tactical->amortize_ai &&
+                    ai->world().ai_lane() == opt_.ai_lane;
+        }
 #endif
         if (!ready) {
-            bench_fail(opt_.ai_lane
-                           ? "live_space requires two tactical AIs in space with live settings and the AI lane on"
-                           : "live_space requires two tactical AIs in space with live settings and the AI lane off");
+            bench_fail(std::string(bench_live_label()) +
+                       (bench_live_land() ? " requires tactical AI on land with live settings and the AI lane "
+                                          : " requires two tactical AIs in space with live settings and the AI lane ") +
+                       (opt_.ai_lane ? "on" : "off"));
             return true;
         }
         session_->set_assert_on_live_read_violation(true);
@@ -193,8 +204,9 @@ bool App::bench_start() {
         js_->report_workers(gpu_.render_pool ? "simulation" : "shared");
         if (gpu_.render_pool) gpu_.render_pool->report_workers("render");
         const uint32_t render_workers = gpu_.render_pool ? gpu_.render_pool->worker_count() : 0;
-        std::printf("live_space: seed %u, AI 1+2, steering on, parallel combat on, amortization on, lane %s, "
-                    "workers %u, background %u, crc every %u, profile %d\n", session_->spec().seed,
+        std::printf("%s: seed %u, %s, parallel combat on, amortization on, lane %s, "
+                    "workers %u, background %u, crc every %u, profile %d\n", bench_live_label(), session_->spec().seed,
+                    bench_live_land() ? "land AI 1" : "AI 1+2, steering on",
                     opt_.ai_lane ? "on" : "off", js_->worker_count() + render_workers,
                     gpu_.js->background_worker_count(), session_->host().crc_cadence(), opt_.profile);
         if (opt_.bench.make) {
@@ -325,7 +337,7 @@ void App::bench_trace() {
 void App::bench_autopilot() {
     if (bench_dedicated()) return;
     if (!session_ || bench_done()) return;
-    if (opt_.bench_reduced || bench_live_space()) {
+    if (opt_.bench_reduced || bench_live_battle()) {
         if (screen() == Screen::BattleLoad && ui_.load.is_open() && ui_.load.ready() && !session_ui_.transition.pending() && !session_ui_.transition.intro()) {
             ui_.load.close();
             session_ui_.transition.load_begin(*this);
@@ -415,7 +427,7 @@ void App::bench_frame_end() {
             b.t_start = b.t_progress = Clock::now();
             b.load_ms = ms_since(b.t_load);
             if (tb) tb->owner().begin_run(profile::now_ns());
-            if (bench_live_space()) {
+            if (bench_live_battle()) {
                 std::printf("frame_policy: %s, draw threads %u, particle steps %s, scene pose inline, streaming %s\n",
                             opt_.frame_policy.c_str(), bview_.ropt.threads, gpu_.serial_frames ? "inline" : "pool",
                             gpu_.js->serial() ? "inline" : "background");
@@ -600,9 +612,9 @@ int App::bench_finish() {
             std::string e;
             if (!tb->owner().crc_log().save(opt_.bench.crc_out, &e)) {
                 std::fprintf(stderr, "benchmark: CRC log: %s\n", e.c_str());
-                if (bench_live_space() && !b.failed) {
+                if (bench_live_battle() && !b.failed) {
                     b.failed = true;
-                    b.error = "cannot write live_space CRC log: " + e;
+                    b.error = std::string("cannot write ") + bench_live_label() + " CRC log: " + e;
                 }
             }
         }
@@ -626,9 +638,9 @@ int App::bench_finish() {
             std::string e;
             if (!session_->host().crc_log().save(opt_.bench.crc_out, &e)) {
                 std::fprintf(stderr, "benchmark: CRC log: %s\n", e.c_str());
-                if (bench_live_space() && !b.failed) {
+                if (bench_live_battle() && !b.failed) {
                     b.failed = true;
-                    b.error = "cannot write live_space CRC log: " + e;
+                    b.error = std::string("cannot write ") + bench_live_label() + " CRC log: " + e;
                 }
             }
         }
@@ -636,15 +648,15 @@ int App::bench_finish() {
     if (tb) {
         (void)tb->drain_into(bview_, &ui_.bench_rt.pending_ticks, true);
         consume_published_battle_streams();
-    } else if (bench_live_space()) {
+    } else if (bench_live_battle()) {
         consume_published_battle_streams();
     }
-    if (!b.failed && bench_live_space() && !opt_.bench_reduced) {
+    if (!b.failed && bench_live_battle() && !opt_.bench_reduced) {
         if (const auto* as = session_ui_.battle.audio_stream.get()) {
             if (session_ui_.battle.audio_cursor.consumed_cursor() != as->committed_cursor() ||
                 as->pending_count() != 0 || as->dropped_batches() != 0) {
                 b.failed = true;
-                b.error = "live_space: audio stream drain mismatch (consumed " +
+                b.error = std::string(bench_live_label()) + ": audio stream drain mismatch (consumed " +
                           std::to_string(session_ui_.battle.audio_cursor.consumed_cursor()) + " / committed " +
                           std::to_string(as->committed_cursor()) + ", pending " +
                           std::to_string(as->pending_count()) + ", dropped " +
@@ -656,7 +668,7 @@ int App::bench_finish() {
                 if (session_ui_.battle.notice_cursor.consumed_cursor() != ns->committed_cursor() ||
                     ns->pending_count() != 0 || ns->saturation_count() != 0) {
                     b.failed = true;
-                    b.error = "live_space: notice stream drain mismatch (consumed " +
+                    b.error = std::string(bench_live_label()) + ": notice stream drain mismatch (consumed " +
                               std::to_string(session_ui_.battle.notice_cursor.consumed_cursor()) + " / committed " +
                               std::to_string(ns->committed_cursor()) + ", pending " +
                               std::to_string(ns->pending_count()) + ", saturations " +
@@ -665,9 +677,9 @@ int App::bench_finish() {
             }
         }
     }
-    if (!b.failed && bench_live_space() && session_ && session_->live_read_violations() > 0) {
+    if (!b.failed && bench_live_battle() && session_ && session_->live_read_violations() > 0) {
         b.failed = true;
-        b.error = "live_space: presentation live-session read violations (" +
+        b.error = std::string(bench_live_label()) + ": presentation live-session read violations (" +
                   std::to_string(session_->live_read_violations()) + ")";
     }
     if (auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency)) {
@@ -689,10 +701,10 @@ int App::bench_finish() {
             b.error = "cannot write event log " + opt_.bench_ctrl.event_log;
         }
     }
-    if (!b.failed && bench_live_space() && (!recording_.command_count() ||
+    if (!b.failed && bench_live_battle() && (!recording_.command_count() ||
         (!opt_.bench.make && recording_.to_bytes() != driver_.scenario.orders.to_bytes()))) {
         b.failed = true;
-        b.error = "live_space: missing or mismatched admitted orders";
+        b.error = std::string(bench_live_label()) + ": missing or mismatched admitted orders";
     }
     if (!b.failed && opt_.bench.verify && (session_ || tb)) {  // (a cancelled run is failed: no replay)
         r.presentation_check = crc_check() ? "match" : "diverged";

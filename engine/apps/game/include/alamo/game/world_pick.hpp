@@ -16,8 +16,10 @@
 #include <span>
 #include <vector>
 
+#include "alamo/commands/events.hpp"
 #include "alamo/objects/game_object_types_fwd.hpp"
 #include "alamo/objects/object_store.hpp"
+#include "alamo/sim/reinforcement.hpp"
 #include "alamo/ui/picking.hpp"
 
 namespace alamo::sim {
@@ -72,6 +74,65 @@ struct PublishedPickObject {
     bool fleet_group_locked = false;
     float formation_offset_x = 0.0f;
     float formation_offset_y = 0.0f;
+
+    // #1934: land & general interaction facts captured on owner (zero live BattleReadView reads on presentation)
+    bool has_movement = false;
+    uint32_t movement_mask = 0;
+    bool sellable = false;
+    int32_t sell_refund = -1;
+    bool has_abilities = false;
+    bool can_attack = false;
+    bool can_repair_hardpoints = false;
+    bool garrison_holder = false;
+    bool can_be_garrisoned = false;
+    float drop_half_x = 0.0f;
+    float drop_half_y = 0.0f;
+};
+
+struct PublishedCircleObstacle {
+    Vec3 center{};
+    float radius = 0.0f;
+};
+
+struct PublishedReserveInfo {
+    objects::ObjectId galactic_id = objects::kNoObjectId;
+    uint32_t type = objects::kNone;
+    commands::RejectReason block_reason = commands::RejectReason::None;
+    sim::LandDropShape shape;
+    std::vector<uint32_t> member_movement_masks;
+};
+
+struct PublishedDropBlocker {
+    uint32_t id = 0;
+    sim::DropBox box;
+};
+
+struct PublishedAbilityRadii {
+    uint32_t unit_id = 0;
+    uint8_t ability_type = 0;
+    float effective = 0.0f;
+    float decal = 0.0f;
+};
+
+struct PublishedLandTargeting {
+    bool bombing_run_available = false;
+    objects::TypeIndex bombing_run_bomber_type = objects::kNone;
+    bool bombardment_shown = false;
+    objects::TypeIndex bombardment_ship_type = objects::kNone;
+    float player_drop_yaw = 0.0f;
+    bool has_playable_box = false;
+    float playable_min_x = 0.0f;
+    float playable_min_y = 0.0f;
+    float playable_max_x = 0.0f;
+    float playable_max_y = 0.0f;
+    bool use_reinforcement_points = false;
+    std::vector<PublishedReserveInfo> reserves;
+    std::vector<PublishedCircleObstacle> base_shields;
+    std::vector<PublishedCircleObstacle> bombing_preventions;
+    std::vector<sim::LandDropRadiusObject> drop_radii;
+    std::vector<PublishedDropBlocker> drop_blockers;
+    std::vector<PublishedAbilityRadii> ability_radii;
+    std::vector<uint64_t> garrison_pairs;  // sorted (uint64_t(unit_id) << 32) | holder_id
 };
 
 // Immutable battle pick snapshot captured alongside poses on the simulation owner.
@@ -82,9 +143,12 @@ struct PublishedPickView {
     int32_t local_player = -1;
     bool space = true;
     bool fleet_groups_enabled = false;
+    bool fog_setup_phase = false;
+    bool special_weapons_allowed = false;
     std::vector<int32_t> hostile_players;  // sorted
     std::vector<PublishedPickObject> objects;  // sorted ascending by id
     std::array<std::vector<uint32_t>, 10> control_groups;  // local player's control groups 0..9 (sorted)
+    PublishedLandTargeting land_targeting;
 
     const PublishedPickObject* find(uint32_t id) const;
     bool is_enemy(int32_t player) const;
@@ -92,6 +156,16 @@ struct PublishedPickView {
     bool selectable_by_local(const PublishedPickObject& o) const;
     void squad_members(uint32_t id, std::vector<uint32_t>& out) const;
     std::span<const uint32_t> control_group(uint8_t slot) const;
+    bool can_garrison(uint32_t unit, uint32_t holder) const;
+    bool setup_drop_clear(uint32_t unit, float x, float y) const;
+    bool bombardment_target_valid(Vec3 target, const std::function<bool(float, float)>& fog_visible) const;
+    bool bombing_run_target_valid(Vec3 target, const std::function<bool(float, float)>& fog_visible) const;
+    commands::RejectReason reinforce_block(objects::ObjectId galactic_id) const;
+    const PublishedReserveInfo* find_reserve(objects::ObjectId galactic_id) const;
+    bool land_drop_valid(objects::ObjectId galactic_id, float x, float y,
+                         const std::function<bool(float, float)>& fog_visible,
+                         const std::function<bool(float, float, uint32_t)>& passable_at) const;
+    std::optional<std::pair<float, float>> ability_radii(uint32_t unit, uint8_t ability_type) const;
     size_t retained_bytes() const;
 };
 

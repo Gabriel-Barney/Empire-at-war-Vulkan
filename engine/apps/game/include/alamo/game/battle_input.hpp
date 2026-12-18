@@ -80,4 +80,15 @@ private:
     bool valid_ = false;
 };
 
+#ifdef ALAMO_GAME_HAVE_UI
+// #1934: populates OrderContext and BattleInputQueries strictly from an immutable PublishedPickView + displayed poses
+// (zero live TacticalMode / TacticalBattle reads on presentation).
+void populate_published_battle_input(std::shared_ptr<const PublishedPickView> pv,
+                                     std::shared_ptr<const std::vector<DisplayedPose>> poses,
+                                     const tactical::Ray& cursor_ray, bool space, int32_t local_player,
+                                     std::function<bool(float, float)> fog_visible,
+                                     std::function<bool(float, float, uint32_t)> passable_at,
+                                     ui::OrderContext& ctx, BattleInputQueries& reads);
+#endif
+
 }  // namespace alamo::game

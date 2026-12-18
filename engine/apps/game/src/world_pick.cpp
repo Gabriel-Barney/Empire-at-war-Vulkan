@@ -9,9 +9,14 @@
 #include <unordered_map>
 
 #include "alamo/core/ascii.hpp"
+#include "alamo/game/hud_feeds.hpp"
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/sim/game_modes.hpp"
+#include "alamo/tactical/abilities/ability_types.hpp"
+#include "alamo/tactical/movement/passability.hpp"
 #include "alamo/tactical/movement/space_avoid.hpp"
+#include "alamo/tactical/movement/unit_params.hpp"
+#include "alamo/terrain/ted.hpp"
 
 namespace alamo::game {
 
@@ -98,9 +103,108 @@ std::span<const uint32_t> PublishedPickView::control_group(uint8_t slot) const {
     return slot < control_groups.size() ? std::span<const uint32_t>(control_groups[slot]) : std::span<const uint32_t>();
 }
 
+bool PublishedPickView::can_garrison(uint32_t unit, uint32_t holder) const {
+    const uint64_t key = (static_cast<uint64_t>(unit) << 32) | static_cast<uint64_t>(holder);
+    return std::binary_search(land_targeting.garrison_pairs.begin(), land_targeting.garrison_pairs.end(), key);
+}
+
+bool PublishedPickView::setup_drop_clear(uint32_t unit, float x, float y) const {
+    if (space) return true;
+    if (!std::isfinite(x) || !std::isfinite(y)) return false;
+    const PublishedPickObject* po = find(unit);
+    if (!po || !po->alive) return true;
+    const sim::DropBox slot{x, y, po->drop_half_x, po->drop_half_y, 0.0f};
+    for (const PublishedDropBlocker& b : land_targeting.drop_blockers) {
+        if (b.id == unit) continue;
+        if (sim::drop_boxes_overlap(slot, b.box)) return false;
+    }
+    return true;
+}
+
+bool PublishedPickView::bombardment_target_valid(Vec3 target, const std::function<bool(float, float)>& fog_visible) const {
+    if (fog_visible && !fog_visible(target.x, target.y)) return false;
+    for (const PublishedCircleObstacle& sh : land_targeting.base_shields) {
+        const float dx = target.x - sh.center.x;
+        const float dy = target.y - sh.center.y;
+        const float dz = target.z - sh.center.z;
+        if (sh.radius > 0.0f && dx * dx + dy * dy + dz * dz < sh.radius * sh.radius) return false;
+    }
+    return true;
+}
+
+bool PublishedPickView::bombing_run_target_valid(Vec3 target, const std::function<bool(float, float)>& fog_visible) const {
+    if (!bombardment_target_valid(target, fog_visible)) return false;
+    for (const PublishedCircleObstacle& pr : land_targeting.bombing_preventions) {
+        const float dx = target.x - pr.center.x;
+        const float dy = target.y - pr.center.y;
+        const float dz = target.z - pr.center.z;
+        if (pr.radius > 0.0f && dx * dx + dy * dy + dz * dz <= pr.radius * pr.radius) return false;
+    }
+    return true;
+}
+
+commands::RejectReason PublishedPickView::reinforce_block(objects::ObjectId galactic_id) const {
+    const PublishedReserveInfo* r = find_reserve(galactic_id);
+    return r ? r->block_reason : commands::RejectReason::InvalidUnit;
+}
+
+const PublishedReserveInfo* PublishedPickView::find_reserve(objects::ObjectId galactic_id) const {
+    for (const PublishedReserveInfo& r : land_targeting.reserves)
+        if (r.galactic_id == galactic_id) return &r;
+    return nullptr;
+}
+
+bool PublishedPickView::land_drop_valid(objects::ObjectId galactic_id, float x, float y,
+                                        const std::function<bool(float, float)>& fog_visible,
+                                        const std::function<bool(float, float, uint32_t)>& passable_at) const {
+    if (space) return true;
+    if (!std::isfinite(x) || !std::isfinite(y)) return false;
+    const PublishedReserveInfo* r = find_reserve(galactic_id);
+    if (!r) return false;
+    const float yaw = land_targeting.player_drop_yaw;
+    const sim::LandDropLayout lay = sim::land_drop_layout(r->shape, x, y, yaw);
+    if (!lay.ok) return false;
+    for (size_t i = 0; i < lay.slots.size(); ++i) {
+        const sim::LandDropSlot& s = lay.slots[i];
+        if (land_targeting.has_playable_box &&
+            (s.x < land_targeting.playable_min_x || s.x > land_targeting.playable_max_x ||
+             s.y < land_targeting.playable_min_y || s.y > land_targeting.playable_max_y))
+            return false;
+        const uint32_t mask = i < r->member_movement_masks.size() ? r->member_movement_masks[i] : mv::kPassClear;
+        if (passable_at && !passable_at(s.x, s.y, mask)) return false;
+        if (fog_visible && !fog_visible(s.x, s.y)) return false;
+    }
+    const sim::DropBox formation{x, y, lay.half_x, lay.half_y, yaw};
+    for (const PublishedDropBlocker& b : land_targeting.drop_blockers) {
+        if (!sim::drop_boxes_overlap(formation, b.box)) continue;
+        for (const sim::LandDropSlot& s : lay.slots)
+            if (sim::drop_boxes_overlap(sim::DropBox{s.x, s.y, s.hx, s.hy, s.yaw_deg}, b.box)) return false;
+    }
+    for (const sim::LandDropSlot& s : lay.slots)
+        if (!sim::land_drop_radius_ok(s.x, s.y, land_targeting.drop_radii, land_targeting.use_reinforcement_points)) return false;
+    return true;
+}
+
+std::optional<std::pair<float, float>> PublishedPickView::ability_radii(uint32_t unit, uint8_t ability_type) const {
+    for (const PublishedAbilityRadii& r : land_targeting.ability_radii)
+        if (r.unit_id == unit && r.ability_type == ability_type) return std::make_pair(r.effective, r.decal);
+    return std::nullopt;
+}
+
 size_t PublishedPickView::retained_bytes() const {
     size_t n = sizeof(PublishedPickView) + hostile_players.size() * sizeof(int32_t) +
-               objects.size() * sizeof(PublishedPickObject);
+               objects.size() * sizeof(PublishedPickObject) +
+               land_targeting.reserves.size() * sizeof(PublishedReserveInfo) +
+               land_targeting.base_shields.size() * sizeof(PublishedCircleObstacle) +
+               land_targeting.bombing_preventions.size() * sizeof(PublishedCircleObstacle) +
+               land_targeting.drop_radii.size() * sizeof(sim::LandDropRadiusObject) +
+               land_targeting.drop_blockers.size() * sizeof(PublishedDropBlocker) +
+               land_targeting.ability_radii.size() * sizeof(PublishedAbilityRadii) +
+               land_targeting.garrison_pairs.size() * sizeof(uint64_t);
+    for (const PublishedReserveInfo& r : land_targeting.reserves) {
+        n += r.shape.members.size() * sizeof(uint32_t) + r.shape.hx.size() * sizeof(float) +
+             r.shape.hy.size() * sizeof(float) + r.member_movement_masks.size() * sizeof(uint32_t);
+    }
     for (const auto& g : control_groups) n += g.size() * sizeof(uint32_t);
     return n;
 }
@@ -127,6 +231,45 @@ PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::Ba
     out.local_player = local_player;
     out.space = battle ? battle->is_space() : (mode.kind() == objects::ModeKind::Space);
     out.fleet_groups_enabled = battle && battle->fleet_groups_enabled();
+    out.fog_setup_phase = battle && battle->fog_setup_phase();
+    out.special_weapons_allowed = battle && local_player >= 0 && battle->special_weapons_allowed(local_player);
+    if (battle && local_player >= 0) {
+        PublishedLandTargeting& lt = out.land_targeting;
+        if (!out.space) {
+            lt.bombing_run_available = battle->bombing_run_available(local_player);
+            lt.bombing_run_bomber_type = battle->bombing_run_bomber_type(local_player);
+            lt.bombardment_shown = battle->bombardment_shown(local_player);
+            lt.bombardment_ship_type = battle->bombardment_ship_type(local_player);
+            lt.player_drop_yaw = battle->player_drop_yaw(local_player);
+            float mn[2] = {}, mx[2] = {};
+            if (battle->map().playable_box(mn, mx)) {
+                lt.has_playable_box = true;
+                lt.playable_min_x = mn[0];
+                lt.playable_min_y = mn[1];
+                lt.playable_max_x = mx[0];
+                lt.playable_max_y = mx[1];
+            }
+            lt.use_reinforcement_points = battle->use_reinforcement_points();
+            lt.drop_radii = battle->land_drop_radius_objects(mode.primary(), local_player);
+        }
+        const mv::MovementClassTable mv_classes;
+        for (const sim::BattleReadView::Reserve& r : battle->reserves(local_player)) {
+            PublishedReserveInfo info;
+            info.galactic_id = r.galactic_id;
+            info.type = r.type;
+            info.block_reason = battle->reinforce_block(local_player, r.galactic_id);
+            if (!out.space) {
+                info.shape = battle->land_drop_shape(r.type);
+                info.member_movement_masks.reserve(info.shape.members.size());
+                for (const uint32_t mt : info.shape.members) {
+                    const uint32_t mask = mt < types.size() ? mv_classes.mask(mv::unit_desc_from_type(types, mt).movement_class)
+                                                            : mv::kPassClear;
+                    info.member_movement_masks.push_back(mask);
+                }
+            }
+            lt.reserves.push_back(std::move(info));
+        }
+    }
     if (control_groups) {
         for (size_t i = 0; i < out.control_groups.size(); ++i) {
             out.control_groups[i] = (*control_groups)[i];
@@ -167,6 +310,11 @@ PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::Ba
     }
 
     std::set<int32_t> seen_players;
+    std::vector<objects::ObjectId> local_units;
+    std::vector<objects::ObjectId> garrison_candidates;
+    static const objects::BehaviorTypeId kBaseShield = objects::behavior_type_id("BASE_SHIELD");
+    static const objects::BehaviorTypeId kGarrisonUnit = objects::behavior_type_id("GARRISON_UNIT");
+    static const objects::BehaviorTypeId kGarrisonStruct = objects::behavior_type_id("GARRISON_STRUCTURE");
     for (const objects::ObjectHandle h : all) {
         if (!st.exists(h)) continue;
         const objects::ObjectId oid = st.id(h);
@@ -212,6 +360,47 @@ PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::Ba
             po.stealthed = battle->ability_active(oid, tactical::abilities::kStealth);
             const objects::ObjectId team = battle->container_of(oid);
             if (team != objects::kNoObjectId && team != tactical::abilities::kNoObject) po.squad_container = team;
+            po.has_movement = battle->has_movement(oid);
+            if (po.has_movement) po.movement_mask = battle->movement_mask(oid);
+            po.can_attack = battle->can_attack(oid);
+            po.can_repair_hardpoints = battle->can_repair_hardpoints(oid);
+            if (local_player >= 0 && po.alive) {
+                if (const auto refund = battle->sell_refund(st, static_cast<uint8_t>(local_player), oid)) {
+                    po.sellable = true;
+                    po.sell_refund = *refund;
+                }
+            }
+            if (!out.space) {
+                battle->drop_half_extents(ty, po.drop_half_x, po.drop_half_y);
+                sim::DropBox xb;
+                if (battle->land_drop_blocker(st, h, true, xb)) out.land_targeting.drop_blockers.push_back({id, xb});
+                if (po.active && kBaseShield != objects::kNoBehavior && st.has_behavior(h, kBaseShield)) {
+                    if (!battle->has_combat_unit(oid) || battle->base_shield_on(oid)) {
+                        const float sr = ty < types.size() ? types.get_float(ty, "Base_Shield_Radius") : 0.0f;
+                        if (sr > 0.0f) out.land_targeting.base_shields.push_back({po.position, sr});
+                    }
+                }
+                if (po.active && local_player >= 0 && po.owner != local_player && ty < types.size()) {
+                    const float br = types.get_float(ty, "Bombing_Run_Prevention_Radius");
+                    if (br > 0.0f) out.land_targeting.bombing_preventions.push_back({po.position, br});
+                }
+                if (po.alive && ((kGarrisonUnit != objects::kNoBehavior && st.has_behavior(h, kGarrisonUnit)) ||
+                                 (kGarrisonStruct != objects::kNoBehavior && st.has_behavior(h, kGarrisonStruct)))) {
+                    po.garrison_holder = true;
+                    garrison_candidates.push_back(oid);
+                }
+                if (local_player >= 0 && po.alive && po.owner == local_player) {
+                    local_units.push_back(oid);
+                    for (uint8_t ab = 0; ab < 64u; ++ab) {
+                        if (!battle->has_ability(oid, ab)) continue;
+                        po.has_abilities = true;
+                        if (ability_shows_rings(ab)) {
+                            if (const auto rad = battle->ability_radii(oid, ab))
+                                out.land_targeting.ability_radii.push_back({id, ab, rad->effective, rad->decal});
+                        }
+                    }
+                }
+            }
             if (out.fleet_groups_enabled) {
                 if (const sim::FleetGroup* fg = battle->fleet_group_of(oid)) {
                     po.fleet_group_id = static_cast<uint32_t>(fg->id);
@@ -229,6 +418,27 @@ PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::Ba
 
     std::sort(out.objects.begin(), out.objects.end(),
               [](const PublishedPickObject& a, const PublishedPickObject& b) { return a.id < b.id; });
+    if (battle && !out.space && !local_units.empty() && !garrison_candidates.empty()) {
+        for (const objects::ObjectId u : local_units) {
+            bool any_holder = false;
+            for (const objects::ObjectId holder : garrison_candidates) {
+                if (u == holder) continue;
+                if (battle->can_garrison(u, holder)) {
+                    out.land_targeting.garrison_pairs.push_back(
+                        (static_cast<uint64_t>(static_cast<uint32_t>(u)) << 32) | static_cast<uint32_t>(holder));
+                    any_holder = true;
+                }
+            }
+            if (any_holder) {
+                if (const auto it = std::lower_bound(out.objects.begin(), out.objects.end(), static_cast<uint32_t>(u),
+                                                     [](const PublishedPickObject& o, uint32_t key) { return o.id < key; });
+                    it != out.objects.end() && it->id == static_cast<uint32_t>(u)) {
+                    it->can_be_garrisoned = true;
+                }
+            }
+        }
+        std::sort(out.land_targeting.garrison_pairs.begin(), out.land_targeting.garrison_pairs.end());
+    }
     if (battle && local_player >= 0) {
         for (const int32_t p : seen_players)
             if (p != local_player && battle->is_enemy(local_player, p)) out.hostile_players.push_back(p);

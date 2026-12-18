@@ -16,6 +16,7 @@
 #include "alamo/game/battle_audio_batch.hpp"
 #include "alamo/game/battle_notice_batch.hpp"
 #include "alamo/game/battle_observers.hpp"
+#include "alamo/game/live_session_host.hpp"
 #include "alamo/game/sim_owner.hpp"
 #include "alamo/game/tactical_hud_feed.hpp"
 #include "alamo/ui/hud_components.hpp"
@@ -52,6 +53,7 @@ struct ThreadedBenchConfig {
     uint64_t hold_tick = 0;
     uint32_t hold_ms = 0;
     bool reduced = false;
+    bool land = false;
     bool ai_lane = false;
     bool profile = false;
     bool show_path_lines = false;
@@ -117,6 +119,7 @@ private:
     std::span<const ui::HudTypeInfo> hud_types_;
 #endif
     bool reduced_ = false;
+    bool land_ = false;
     bool ai_lane_ = false;
     bool show_path_lines_ = false;
     bool record_event_log_ = false;
@@ -155,5 +158,39 @@ private:
 inline ThreadedBenchReplay* threaded_bench_ptr(const std::shared_ptr<void>& p) {
     return static_cast<ThreadedBenchReplay*>(p.get());
 }
+
+// #1934: Opt-in dedicated live skirmish (space or land) wired through LiveSessionHost + owner-side BattleCapture.
+struct DedicatedSkirmishConfig {
+    const GameData* data = nullptr;
+    jobs::JobSystem* sim_js = nullptr;
+    SessionSpec spec;
+    std::string saves_dir;
+    std::string session_title;
+    std::string playthrough;
+    int64_t playthrough_started = 0;
+    int64_t autosave_time = 0;
+    bool fleet_cohesion = false;
+    uint64_t session_generation = 1;
+    bool show_path_lines = false;
+    StoryTextLookup story_text;
+    CommandAdmissionQueue* admission_queue = nullptr;
+    MediaGateFence* media_gate = nullptr;
+    const ui::HudConstants* hud_consts = nullptr;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    std::span<const ui::HudTypeInfo> hud_types;
+#endif
+    std::function<float(objects::TypeIndex)> shot_z_adjust;
+    OrderedBattleAudioStream* audio_stream = nullptr;
+    OrderedBattleNoticeStream* notice_stream = nullptr;
+};
+
+struct DedicatedSkirmishRuntime {
+    std::shared_ptr<LiveSessionHost> host;
+    BattleView::StartInfo start_info;
+    std::function<bool(const BattleView&, std::string*)> attach_and_begin;
+};
+
+bool start_dedicated_live_skirmish(const DedicatedSkirmishConfig& cfg, DedicatedSkirmishRuntime& out, std::string* err);
+uint32_t drain_live_skirmish_into(LiveSessionHost& live, BattleView& bview);
 
 }  // namespace alamo::game
