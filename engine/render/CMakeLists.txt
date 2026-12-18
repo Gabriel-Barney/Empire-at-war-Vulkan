@@ -437,12 +437,23 @@ function(alamo_render_add_sim_targets)
   target_link_libraries(alamo_render_jam_tests PRIVATE alamo_core alamo_render_sim alamo_vfs alamo_engine_flags alamo_test_support)
   add_test(NAME alamo_render_jam_tests COMMAND alamo_render_jam_tests)
   set_tests_properties(alamo_render_jam_tests PROPERTIES TIMEOUT 300)
+
+  # #1919 (09d): concurrent cold asset reads, ModelStreamer generation rejection, main-thread teardown, pinned snapshots.
+  add_executable(alamo_render_streamed_assets_tests ${_dir}/tests/test_streamed_assets.cpp)
+  target_link_libraries(alamo_render_streamed_assets_tests PRIVATE alamo_core alamo_render_sim alamo_vfs alamo_engine_flags alamo_test_support)
+  if(TARGET alamo_render_particles)
+    target_link_libraries(alamo_render_streamed_assets_tests PRIVATE alamo_render_particles)
+    target_compile_definitions(alamo_render_streamed_assets_tests PRIVATE ALAMO_STREAM_TEST_HAVE_PARTICLES=1)
+  endif()
+  add_test(NAME alamo_render_streamed_assets_tests COMMAND alamo_render_streamed_assets_tests)
+  set_tests_properties(alamo_render_streamed_assets_tests PROPERTIES TIMEOUT 300)
   alamo_register_deferred_pch_targets(
     alamo_render_sim
     alamo_render_sim_tests
     alamo_render_r5_tests
     alamo_render_beams_tests
-    alamo_render_jam_tests)
+    alamo_render_jam_tests
+    alamo_render_streamed_assets_tests)
 endfunction()
 cmake_language(DEFER DIRECTORY ${PROJECT_SOURCE_DIR} CALL alamo_render_add_sim_targets)
 

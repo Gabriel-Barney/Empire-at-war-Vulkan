@@ -2,12 +2,15 @@
 // fallback installs with small V1 MEGs in a temp dir and checks the verified resolution order.
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <optional>
 #include <fstream>
+#include <map>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -81,6 +84,243 @@ std::string megafiles(const std::vector<std::string>& entries) {
     std::string s = "<?xml version=\"1.0\"?>\n<Mega_Files>\n  <!-- <File>Data\\Bogus.meg</File> -->\n";
     for (const auto& e : entries) s += "\t<File> " + e + " </File>\n";
     return s + "</Mega_Files>\n";
+}
+
+class ReusableBarrier {
+public:
+    explicit ReusableBarrier(int parties) : parties_(parties) {}
+    void arrive_and_wait() {
+        std::unique_lock<std::mutex> lk(mu_);
+        const uint64_t g = gen_;
+        if (++arrived_ == parties_) {
+            arrived_ = 0;
+            ++gen_;
+            cv_.notify_all();
+        } else {
+            cv_.wait(lk, [&] { return gen_ != g; });
+        }
+    }
+
+private:
+    const int parties_;
+    std::mutex mu_;
+    std::condition_variable cv_;
+    int arrived_ = 0;
+    uint64_t gen_ = 0;
+};
+
+// Consumer-side per-key first-use cache modelling avoidance, model, particle, and shader consumers.
+struct ConsumerCache {
+    struct Slot {
+        std::once_flag once;
+        bool ok = false;
+        std::vector<uint8_t> bytes;
+        uint64_t hash = 0;
+        std::optional<Vfs::Resolution> res;
+    };
+    std::mutex mu;
+    std::map<std::string, std::shared_ptr<Slot>> slots;
+    std::atomic<uint32_t> reads{0};
+
+    const Slot& load(const Vfs& vfs, std::string_view path) {
+        const std::string key = alamo::normalize_path(path);
+        std::shared_ptr<Slot> s;
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            auto& ref = slots[key];
+            if (!ref) ref = std::make_shared<Slot>();
+            s = ref;
+        }
+        std::call_once(s->once, [&] {
+            reads.fetch_add(1, std::memory_order_relaxed);
+            s->res = vfs.resolve(path);
+            s->ok = vfs.read(path, s->bytes);
+            s->hash = s->ok ? alamo::fnv1a64(s->bytes.data(), s->bytes.size()) : 0u;
+        });
+        return *s;
+    }
+};
+
+std::string make_pattern_bytes(char tag, size_t size, uint32_t salt) {
+    std::string out(size, '\0');
+    for (size_t i = 0; i < size; ++i)
+        out[i] = static_cast<char>((static_cast<uint32_t>(tag) + static_cast<uint32_t>(i * 31u + salt)) & 0xFFu);
+    return out;
+}
+
+// #1919 (09d): Exercise loose files and MEG archives concurrently across realistic consumer roles
+// (avoidance model construction, model streaming, particle loading, shader reads) hitting the same
+// uncached assets simultaneously, comparing bytes, resolutions, and cache contents against serial execution.
+void test_concurrent_realistic_consumers(const fs::path& root_dir) {
+    const fs::path R = root_dir / "concurrent_consumers_09d";
+    std::error_code ec;
+    fs::remove_all(R, ec);
+    const fs::path FOC = R / "corruption";
+    const fs::path MOD = FOC / "Mods" / "StreamMod";
+    const fs::path FB = R / "Fallback";
+
+    write_file(FOC / "StarWarsG.exe", "MZ");
+    write_file(FOC / "Data" / "MegaFiles.xml",
+               megafiles({"Data\\Models.meg", "Data\\Particles.meg", "Data\\Shaders.meg"}));
+
+    // MEG-backed assets (with Patch.meg overriding Models.meg on one model to exercise MEG precedence).
+    const std::string meg_frigate_old = make_pattern_bytes('O', 8192, 11);
+    const std::string meg_frigate_new = make_pattern_bytes('F', 12288, 29);
+    const std::string meg_cruiser_base = make_pattern_bytes('C', 6144, 41);
+    const std::string meg_particle = make_pattern_bytes('P', 4096, 53);
+    const std::string meg_shader_fxo = make_pattern_bytes('S', 10240, 67);
+    const std::string meg_shared_tex = make_pattern_bytes('T', 9216, 79);
+
+    write_meg(FOC / "Data" / "Models.meg",
+              {{"DATA\\ART\\MODELS\\REINF_FRIGATE.ALO", meg_frigate_old},
+               {"DATA\\ART\\MODELS\\REINF_CRUISER.ALO", meg_cruiser_base},
+               {"DATA\\ART\\TEXTURES\\REINF_SHARED.DDS", meg_shared_tex}});
+    write_meg(FOC / "Data" / "Patch.meg", {{"DATA\\ART\\MODELS\\REINF_FRIGATE.ALO", meg_frigate_new}});
+    write_meg(FOC / "Data" / "Particles.meg", {{"DATA\\ART\\MODELS\\P_REINF_ENGINE.ALO", meg_particle}});
+    write_meg(FOC / "Data" / "Shaders.meg", {{"DATA\\ART\\SHADERS\\REINF_HULL.FXO", meg_shader_fxo}});
+
+    // Loose files across Mod, Base, and Fallback tiers (some overriding MEG entries, some loose-only).
+    const std::string loose_cruiser_mod = make_pattern_bytes('L', 14336, 97);
+    const std::string loose_particle_base = make_pattern_bytes('B', 5120, 103);
+    const std::string loose_shader_fx = make_pattern_bytes('X', 7168, 113);
+    const std::string loose_fallback_tex = make_pattern_bytes('K', 3072, 127);
+
+    write_file(MOD / "Data" / "Art" / "Models" / "Reinf_Cruiser.alo", loose_cruiser_mod);
+    write_file(FOC / "Data" / "Art" / "Models" / "P_Loose_Spark.alo", loose_particle_base);
+    write_file(MOD / "Data" / "Art" / "Shaders" / "Reinf_Hull.fx", loose_shader_fx);
+    write_file(FB / "Data" / "Art" / "Textures" / "Reinf_Fallback.dds", loose_fallback_tex);
+
+    const auto u8_path = [](const fs::path& p) {
+        const auto s = p.u8string();
+        return std::string(reinterpret_cast<const char*>(s.data()), s.size());
+    };
+    VfsConfig cfg;
+    cfg.foc_root = u8_path(FOC);
+    cfg.mod_search = {{alamo::vfs::ModSearchEntry::Kind::Path, u8_path(MOD)}};
+    cfg.fallback_paths = {u8_path(FB)};
+    cfg.eaw_root = std::string();
+
+    const std::vector<std::string> assets = {
+        "Data\\Art\\Models\\REINF_FRIGATE.ALO",     // MEG (Patch.meg beats Models.meg)
+        "Data\\Art\\Models\\REINF_CRUISER.ALO",     // Loose Mod beats MEG
+        "Data\\Art\\Models\\P_REINF_ENGINE.ALO",    // MEG particle
+        "Data\\Art\\Models\\P_LOOSE_SPARK.ALO",     // Loose Base particle
+        "Data\\Art\\Shaders\\REINF_HULL.FXO",       // MEG shader binary
+        "Data\\Art\\Shaders\\REINF_HULL.FX",        // Loose Mod shader source
+        "Data\\Art\\Textures\\REINF_SHARED.DDS",    // MEG texture
+        "Data\\Art\\Textures\\REINF_FALLBACK.DDS",  // Loose Fallback texture
+        "Data\\Art\\Models\\REINF_MISSING.ALO",     // Negative lookup
+    };
+
+    // 1. Serial reference execution on a fresh Vfs.
+    struct SerialRef {
+        bool exists = false;
+        bool read_ok = false;
+        std::vector<uint8_t> bytes;
+        std::optional<Vfs::Resolution> res;
+        std::vector<Vfs::Resolution> all_res;
+        std::string origin;
+        uint64_t hash = 0;
+    };
+    std::vector<SerialRef> ref(assets.size());
+    std::vector<std::string> ref_shader_list;
+    {
+        std::string err;
+        auto vs = Vfs::create(cfg, &err);
+        CHECK(vs != nullptr);
+        if (!vs) return;
+        ConsumerCache serial_avoid, serial_model, serial_particle, serial_shader;
+        for (size_t i = 0; i < assets.size(); ++i) {
+            ref[i].exists = vs->exists(assets[i]);
+            ref[i].res = vs->resolve(assets[i]);
+            ref[i].all_res = vs->resolve_all(assets[i]);
+            ref[i].origin = vs->origin(assets[i]);
+            ref[i].read_ok = vs->read(assets[i], ref[i].bytes);
+            ref[i].hash = ref[i].read_ok ? alamo::fnv1a64(ref[i].bytes.data(), ref[i].bytes.size()) : 0u;
+            (void)serial_avoid.load(*vs, assets[i]);
+            (void)serial_model.load(*vs, assets[i]);
+            (void)serial_particle.load(*vs, assets[i]);
+            (void)serial_shader.load(*vs, assets[i]);
+        }
+        ref_shader_list = vs->list("Data\\Art\\Shaders\\*.*");
+        CHECK(ref[0].res && ref[0].res->layer == Vfs::Resolution::Meg && ref[0].bytes.size() == meg_frigate_new.size());
+        CHECK(ref[1].res && ref[1].res->layer == Vfs::Resolution::Mod && ref[1].bytes.size() == loose_cruiser_mod.size());
+        CHECK(ref[3].res && ref[3].res->layer == Vfs::Resolution::Base);
+        CHECK(ref[7].res && ref[7].res->layer == Vfs::Resolution::Fallback);
+        CHECK(!ref[8].exists && !ref[8].read_ok && !ref[8].res);
+        CHECK(ref_shader_list.size() == 2);
+    }
+
+    // 2. Concurrent uncached reads on a brand-new cold Vfs: 8 threads across 4 consumer roles
+    // synchronized at a barrier for EVERY uncached asset so all threads collide on cold reads.
+    {
+        std::string err;
+        auto vc = Vfs::create(cfg, &err);
+        CHECK(vc != nullptr);
+        if (!vc) return;
+        ConsumerCache avoid_cache, model_cache, particle_cache, shader_cache;
+        constexpr int kThreads = 8;
+        ReusableBarrier barrier(kThreads);
+        std::atomic<int> bad{0};
+        auto check_res = [](const std::optional<Vfs::Resolution>& a, const std::optional<Vfs::Resolution>& b) {
+            if (a.has_value() != b.has_value()) return false;
+            if (!a) return true;
+            return a->layer == b->layer && a->layer_index == b->layer_index && a->location == b->location;
+        };
+
+        std::vector<std::thread> workers;
+        workers.reserve(kThreads);
+        for (int t = 0; t < kThreads; ++t) {
+            workers.emplace_back([&, t] {
+                ConsumerCache& role_cache = (t % 4 == 0)   ? avoid_cache
+                                            : (t % 4 == 1) ? model_cache
+                                            : (t % 4 == 2) ? particle_cache
+                                                           : shader_cache;
+                // Phase A: Every thread hits the exact same uncached asset simultaneously on every round.
+                for (size_t i = 0; i < assets.size(); ++i) {
+                    barrier.arrive_and_wait();
+                    std::vector<uint8_t> raw;
+                    const bool ok = vc->read(assets[i], raw);
+                    const bool ex = vc->exists(assets[i]);
+                    const auto r = vc->resolve(assets[i]);
+                    const auto all = vc->resolve_all(assets[i]);
+                    const std::string org = vc->origin(assets[i]);
+                    const ConsumerCache::Slot& cached = role_cache.load(*vc, assets[i]);
+                    if (ok != ref[i].read_ok || ex != ref[i].exists || raw != ref[i].bytes ||
+                        !check_res(r, ref[i].res) || org != ref[i].origin || all.size() != ref[i].all_res.size() ||
+                        cached.ok != ref[i].read_ok || cached.bytes != ref[i].bytes || cached.hash != ref[i].hash ||
+                        !check_res(cached.res, ref[i].res)) {
+                        ++bad;
+                    }
+                    if (t % 4 == 3 && vc->list("Data\\Art\\Shaders\\*.*") != ref_shader_list) ++bad;
+                }
+                // Phase B: Sustained mixed loose + MEG hammer while thread 0 concurrently preloads loose & MEG files.
+                barrier.arrive_and_wait();
+                if (t == 0) {
+                    const std::vector<std::string> to_preload = {assets[0], assets[1], assets[4], assets[7]};
+                    (void)vc->preload_files(to_preload);
+                }
+                for (int iter = 0; iter < 150; ++iter) {
+                    const size_t idx = static_cast<size_t>((iter + t) % assets.size());
+                    std::vector<uint8_t> raw;
+                    const bool ok = vc->read(assets[idx], raw);
+                    if (ok != ref[idx].read_ok || raw != ref[idx].bytes) ++bad;
+                    const auto r = vc->resolve(assets[idx]);
+                    if (!check_res(r, ref[idx].res)) ++bad;
+                }
+            });
+        }
+        for (auto& th : workers) th.join();
+        CHECK(bad.load() == 0);
+        // Each consumer cache executed first-use read exactly once per unique asset key.
+        CHECK(avoid_cache.reads.load() == assets.size());
+        CHECK(model_cache.reads.load() == assets.size());
+        CHECK(particle_cache.reads.load() == assets.size());
+        CHECK(shader_cache.reads.load() == assets.size());
+        vc.reset();
+    }
+
+    fs::remove_all(R, ec);
 }
 
 }  // namespace
@@ -343,6 +583,9 @@ int main() {
         for (auto& th : ts) th.join();
         CHECK(bad.load() == 0);
     }
+
+    // #1919 (09d): Realistic multi-consumer concurrent reads (loose + MEG, uncached collision, preload overlap).
+    test_concurrent_realistic_consumers(T);
 
     // ================= Scenario 2: mod MegaFiles.xml + Patch.meg replace FoC's =================
     {

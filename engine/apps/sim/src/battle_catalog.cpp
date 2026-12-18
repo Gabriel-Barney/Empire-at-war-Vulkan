@@ -1209,11 +1209,26 @@ BattleTables BattleCatalog::build_battle(const std::vector<uint32_t>& unit_types
 // ---- battle host: model data (ALO bind pose through engine/assets) ---------------------------------------------------
 
 struct BattleCatalog::ModelCache {
+    template <class T> struct Slot { std::once_flag once; std::shared_ptr<T> value; };
+    using Key = std::pair<uint32_t, uint32_t>;
     std::mutex mutex;
-    std::map<std::pair<uint32_t, uint32_t>, std::shared_ptr<ModelInfo>> entries;  // (type, mode code) -> info / null
-    std::map<std::pair<uint32_t, uint32_t>, std::shared_ptr<tactical::movement::AvoidModel>> avoid;  // (type, space)
+    std::map<Key, std::shared_ptr<Slot<ModelInfo>>> entries;
+    std::map<Key, std::shared_ptr<Slot<tactical::movement::AvoidModel>>> avoid;
     std::once_flag crc_once;
     std::unique_ptr<TypeCrcIndex> crc_index;
+
+    template <class T> static std::shared_ptr<Slot<T>> ready_slot(std::shared_ptr<T> val) {
+        auto s = std::make_shared<Slot<T>>();
+        std::call_once(s->once, [&] { s->value = std::move(val); });
+        return s;
+    }
+    template <class T, class Build>
+    const T* get_or_build(std::map<Key, std::shared_ptr<Slot<T>>>& map, Key key, Build&& build) {
+        std::shared_ptr<Slot<T>> s;
+        { std::lock_guard<std::mutex> lock(mutex); auto& r = map[key]; if (!r) r = std::make_shared<Slot<T>>(); s = r; }
+        std::call_once(s->once, [&] { s->value = build(); });
+        return s->value.get();
+    }
 };
 
 const TypeCrcIndex& BattleCatalog::type_crc_index() const {
@@ -1333,23 +1348,13 @@ std::string BattleCatalog::info_path(uint32_t type, bool space, bool fallback) c
 const tactical::movement::AvoidModel* BattleCatalog::avoid_model(uint32_t type, bool space) const {
 #ifdef ALAMO_SIM_HAVE_ASSETS
     if (!files_ || type >= types_->size()) return nullptr;
-    const std::pair<uint32_t, uint32_t> key{type, space ? 1u : 0u};
-    {
-        std::lock_guard<std::mutex> lock(model_cache_->mutex);
-        auto it = model_cache_->avoid.find(key);
-        if (it != model_cache_->avoid.end()) return it->second.get();
-    }
-    // Built outside the lock (preload loads files in parallel); two threads building the same key make the
-    // same entry and the first one stored is kept.
-    std::shared_ptr<tactical::movement::AvoidModel> out;
-    const std::string path = avoid_path(type, space);
-    assets::SimModel m;
-    if (!path.empty() && assets::load_sim_model(*files_, path, m)) out = avoid_from_sim_model(m);
-    std::lock_guard<std::mutex> lock(model_cache_->mutex);
-    return model_cache_->avoid.emplace(key, std::move(out)).first->second.get();
+    return model_cache_->get_or_build(model_cache_->avoid, {type, space ? 1u : 0u}, [&]() -> std::shared_ptr<tactical::movement::AvoidModel> {
+        const std::string path = avoid_path(type, space);
+        assets::SimModel m;
+        return (!path.empty() && assets::load_sim_model(*files_, path, m)) ? avoid_from_sim_model(m) : nullptr;
+    });
 #else
-    (void)type, (void)space;
-    return nullptr;
+    (void)type, (void)space; return nullptr;
 #endif
 }
 
@@ -1364,20 +1369,13 @@ const BattleCatalog::ModelInfo* BattleCatalog::model_info(uint32_t type, bool sp
 #ifdef ALAMO_SIM_HAVE_ASSETS
     if (!files_ || type >= types_->size()) return nullptr;
     const uint32_t code = (space ? 1u : 0u) | (fallback ? 2u : 0u);
-    {
-        std::lock_guard<std::mutex> lock(model_cache_->mutex);
-        auto it = model_cache_->entries.find({type, code});
-        if (it != model_cache_->entries.end()) return it->second.get();
-    }  // built outside the lock, as avoid_model
-    std::shared_ptr<ModelInfo> info;
-    const std::string path = info_path(type, space, fallback);
-    assets::SimModel m;
-    if (!path.empty() && assets::load_sim_model(*files_, path, m)) info = info_from_sim_model(m);
-    std::lock_guard<std::mutex> lock(model_cache_->mutex);
-    return model_cache_->entries.emplace(std::make_pair(type, code), std::move(info)).first->second.get();
+    return model_cache_->get_or_build(model_cache_->entries, {type, code}, [&]() -> std::shared_ptr<ModelInfo> {
+        const std::string path = info_path(type, space, fallback);
+        assets::SimModel m;
+        return (!path.empty() && assets::load_sim_model(*files_, path, m)) ? info_from_sim_model(m) : nullptr;
+    });
 #else
-    (void)type, (void)space, (void)fallback;
-    return nullptr;
+    (void)type, (void)space, (void)fallback; return nullptr;
 #endif
 }
 
@@ -1427,16 +1425,12 @@ void BattleCatalog::preload(std::span<const uint32_t> types, bool space, uint32_
                 if (w.kind == kPreloadAvoid) need_avoid = true;
                 else need_info = true;
             }
-            std::shared_ptr<tactical::movement::AvoidModel> built_avoid = ok && need_avoid ? avoid_from_sim_model(m) : nullptr;
-            std::shared_ptr<ModelInfo> built_info = ok && need_info ? info_from_sim_model(m) : nullptr;
+            auto avoid_slot = need_avoid ? ModelCache::ready_slot(std::shared_ptr<tactical::movement::AvoidModel>(ok ? avoid_from_sim_model(m) : nullptr)) : nullptr;
+            auto info_slot = need_info ? ModelCache::ready_slot(std::shared_ptr<ModelInfo>(ok ? info_from_sim_model(m) : nullptr)) : nullptr;
             std::lock_guard<std::mutex> lock(model_cache_->mutex);
             for (const Want& w : wants) {
-                if (w.kind == kPreloadAvoid) {
-                    model_cache_->avoid.emplace(std::make_pair(w.type, sc), built_avoid);
-                } else {
-                    const uint32_t code = w.kind == kPreloadExtents ? (sc | 2u) : sc;
-                    model_cache_->entries.emplace(std::make_pair(w.type, code), built_info);
-                }
+                if (w.kind == kPreloadAvoid) model_cache_->avoid.emplace(std::make_pair(w.type, sc), avoid_slot);
+                else model_cache_->entries.emplace(std::make_pair(w.type, w.kind == kPreloadExtents ? (sc | 2u) : sc), info_slot);
             }
         }
     };

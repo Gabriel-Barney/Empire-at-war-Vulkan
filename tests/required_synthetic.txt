@@ -183,6 +183,7 @@ alamo_render_reference_tests
 alamo_render_shadow_tests
 alamo_render_sim_tests
 alamo_render_space_tests
+alamo_render_streamed_assets_tests
 alamo_render_taa_tests
 alamo_render_tests
 alamo_render_xess_tests slow
