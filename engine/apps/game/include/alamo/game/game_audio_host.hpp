@@ -64,6 +64,9 @@ class EventData;
 namespace alamo::galactic {
 class GalacticSim;
 }
+namespace alamo::render {
+struct GalacticPanelSnapshot;
+}
 
 namespace alamo::game {
 
@@ -205,7 +208,8 @@ public:
         std::function<uint32_t()> take_click_added;   // OrderTranslator::take_click_added, asked by a Select only
         bool alt = false, shift = false;              // the keys structure_music reads
         const sim::BattleReadView* battle = nullptr;  // legacy test fallback when copied == nullptr
-        const galactic::GalacticSim* galaxy = nullptr;  // the galactic sim (its fleets)
+        const galactic::GalacticSim* galaxy = nullptr;  // legacy galactic fallback when galactic_panels == nullptr
+        const render::GalacticPanelSnapshot* galactic_panels = nullptr;  // #1936: copied galactic facts (preferred; no live reads)
     };
     // GameConstants Unit_Command_Rankings_By_Category (names split on ',', '|' and blanks); "" = no ranking.
     void set_command_rankings(std::string_view text);

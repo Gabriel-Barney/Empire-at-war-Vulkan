@@ -31,21 +31,27 @@ class GameSession;
 using RequestId = uint64_t;
 inline constexpr RequestId kNoRequestId = 0;
 
-// Stable target identity: catches destroyed targets whose ObjectStore slot was reused by a later creation.
+// Stable target identity: catches destroyed targets whose ObjectStore slot was reused by a later creation
+// and (#1936) galactic planets/fleets/objects whose owner changed before admission.
 struct StableObjectRef {
+    static constexpr int32_t kOwnerUnchecked = -2;
+
     objects::ObjectId id = objects::kNoObjectId;
     uint32_t slot = 0;
     uint32_t creation_gen = 0;                 // ObjectHandle::generation() (0 = generation unchecked)
     objects::TypeIndex type = objects::kNone;  // kNone = type unchecked
+    int32_t expected_owner = kOwnerUnchecked;  // -2 = unchecked, -1 = unowned, >= 0 = owner must match
 
     static StableObjectRef from_handle(objects::ObjectId oid, objects::ObjectHandle h,
-                                       objects::TypeIndex t = objects::kNone) noexcept {
-        return {oid, h.slot(), h.generation(), t};
+                                       objects::TypeIndex t = objects::kNone,
+                                       int32_t owner = kOwnerUnchecked) noexcept {
+        return {oid, h.slot(), h.generation(), t, owner};
     }
-    static StableObjectRef from_store(const objects::ObjectStore& store, objects::ObjectId oid) noexcept {
+    static StableObjectRef from_store(const objects::ObjectStore& store, objects::ObjectId oid,
+                                      bool check_owner = false) noexcept {
         const objects::ObjectHandle h = store.find(oid);
-        if (!store.exists(h)) return {oid, 0, 0, objects::kNone};
-        return {oid, h.slot(), h.generation(), store.type(h)};
+        if (!store.exists(h)) return {oid, 0, 0, objects::kNone, kOwnerUnchecked};
+        return {oid, h.slot(), h.generation(), store.type(h), check_owner ? store.owner(h) : kOwnerUnchecked};
     }
     bool valid() const noexcept { return id != objects::kNoObjectId; }
 };
@@ -61,6 +67,7 @@ enum class AdmissionRefusal : uint8_t {
     StaleGeneration,     // request session_generation != active generation
     StaleMode,           // request mode_instance != active mode_instance
     StaleTarget,         // target missing, inactive, or slot reused (generation / type mismatch)
+    OwnerChanged,        // #1936: galactic planet/fleet/object changed owner before admission
     SchedulerRejected,   // CommandScheduler refused (see AdmissionAck::reject_reason)
     UnsupportedControl,  // control not supported in current state (e.g. single-step while unpaused)
 };
@@ -91,11 +98,20 @@ struct AdmissionRequest {
     bool is_control = false;
     ControlRequest control;
     commands::EventData event;
-    std::optional<StableObjectRef> target_ref;
+    std::optional<StableObjectRef> actor_ref;   // #1936: optional actor identity/owner check (e.g. fleet or hero)
+    std::optional<StableObjectRef> target_ref;  // optional target identity/owner check (e.g. planet or structure)
     std::vector<uint32_t> predicted_selection;
     uint32_t rename_object = 0;
     std::string rename_name;
     bool is_gameplay_feedback = false;
+    // #1936: galactic special-dialog & battle-choice admission guards (0 / false = unchecked).
+    uint32_t expected_special_dialog_kind = 0;
+    uint64_t expected_special_dialog_frame = 0;
+    bool close_special_dialog_on_schedule = false;
+    bool require_battle_choice_pending = false;
+    bool is_begin_linked = false;
+    uint8_t battle_choice_value = 0;
+    std::string story_buy_black_market_item;
 };
 
 enum class AckStage : uint8_t {
@@ -143,6 +159,7 @@ struct AdmissionStats {
     uint64_t refused_stale_gen = 0;
     uint64_t refused_stale_mode = 0;
     uint64_t refused_stale_target = 0;
+    uint64_t refused_owner_changed = 0;
     uint64_t refused_scheduler = 0;
     uint64_t refused_other = 0;
     uint64_t replies_dropped = 0;  // invariant: always 0 because reply capacity is reserved on acceptance
@@ -166,6 +183,10 @@ size_t reply_payload_bytes(const AdmissionAck& ack) noexcept;
 
 // Validates `ref` against `store`: object must exist, be active, match slot+generation (if non-zero), and match type (if set).
 bool validate_stable_target(const objects::ObjectStore& store, const StableObjectRef& ref) noexcept;
+
+// #1936: Validates `ref` against `session`'s active ObjectStore and GalacticSim (catching planet/fleet/object owner
+// changes even when ObjectHandle generation is unchanged). Returns AdmissionRefusal::None, StaleTarget, or OwnerChanged.
+AdmissionRefusal validate_galactic_stable_target(const GameSession& session, const StableObjectRef& ref) noexcept;
 
 // Thread-safe bounded FIFO admission queue with reserved reply capacity (both request count and payload bytes),
 // gameplay feedback non-overtaking barrier, and out-of-band cancellation independent of queue saturation.
@@ -292,6 +313,7 @@ public:
     void set_synced(std::vector<uint32_t> synced);
 
     const std::vector<uint32_t>& selection() const noexcept { return local_selection_; }
+    const std::vector<uint32_t>& confirmed_selection() const noexcept { return confirmed_selection_; }
     bool awaiting_ack() const noexcept { return awaiting_ack_; }
     bool awaiting_effect_tick() const noexcept { return awaiting_effect_tick_; }
     bool pending() const noexcept { return awaiting_ack_ || awaiting_effect_tick_; }
@@ -300,6 +322,7 @@ public:
 
 private:
     std::vector<uint32_t> local_selection_;
+    std::vector<uint32_t> confirmed_selection_;
     RequestId latest_req_ = kNoRequestId;
     uint64_t effect_tick_ = 0;
     bool awaiting_ack_ = false;

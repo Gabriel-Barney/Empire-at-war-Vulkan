@@ -47,6 +47,7 @@
 #include "alamo/game/tactical_targeting.hpp"
 #include "alamo/game/battle_input.hpp"
 #include "alamo/game/planet_map.hpp"
+#include "alamo/game/galactic_admission.hpp"
 #include "alamo/game/galactic_hud_feed.hpp"
 #include "alamo/game/radar_feed.hpp"
 #include "alamo/game/save_games.hpp"
@@ -613,7 +614,7 @@ private:
     void handle_screen_actions(const std::vector<ui::ScreenAction>& acts);
     void handle_hud_actions(const std::vector<ui::HudAction>& acts);
     // #803: the host state game::plan_hud_action reads, and the host requests it returns.
-    game::HudActionContext hud_action_context();
+    game::HudActionContext hud_action_context(const render::GalacticPanelSnapshot* galactic_panels = nullptr);
     void host_request(const game::host_req::SetSelection& r);
     void host_request(const game::host_req::SelectPlanet& r);
     void host_request(const game::host_req::OpenRename& r);
@@ -660,7 +661,8 @@ private:
                                          std::optional<game::StableObjectRef> target = std::nullopt,
                                          uint32_t rename_object = 0, std::string rename_name = {});
     game::AdmissionAck submit_control(game::ControlRequest ctrl);
-    void drain_and_reconcile_admission();
+    game::AdmissionAck submit_galactic_special(const game::GalacticSpecialAction& action);
+    game::AdmissionAck drain_and_reconcile_admission(game::RequestId track = game::kNoRequestId);
     void toggle_pause();
     void open_buy_units(const SessionSpec& spec);
     // A land skirmish map? Its catalog kind (mini 01) when the map is cataloged, else the old name rule ("_LAND" in the name).

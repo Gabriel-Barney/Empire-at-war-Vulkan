@@ -245,6 +245,7 @@ public:
     // conflict state.
     bool local_in_head_conflict() const;
     bool choose_battle(galactic::BattleChoice choice);
+    commands::SubmitResult submit_battle_choice(galactic::BattleChoice choice);
     // GALACTIC_DIALOGS §1.4: the banner's one-button test forbids auto-resolving a battle at `planet`: the prompt offers
     // Begin only. The head conflict at `planet` of that kind (`land`): ConflictManager::autoresolve_locked (story lock, AlwaysBypassAutoResolve,
     // exclusions, Prevents_Story_Campaign_Autoresolve); otherwise the story lock (StorySession::autoresolve_locked), false
@@ -256,6 +257,7 @@ public:
     bool linked_banner_pending() const;
     const sim::CampaignBattles::LinkedRecord* linked_banner_record() const;
     bool begin_linked();
+    commands::SubmitResult submit_begin_linked();
     bool auto_resolving() const;
     // P4 host request (a command; true when submitted). Its result comes at the command phase (port_event):
     // the tactical IDC_AUTORESOLVE -> CampaignBattles::auto_resolve_battle(issuer) (§9.3).
