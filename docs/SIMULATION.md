@@ -25,8 +25,9 @@ worker count (0, 1, 4, 16, ...) and any scheduling.
 
 Treat the simulation modes as inputs to Rule 3. A save carries battle state, while the loading host supplies
 `BattleSettings` and `TacticalAiSetup`. Match space steering, parallel combat and AI amortization when comparing
-continuations across worker counts. For a smoke or benchmark reference, create the save with those modes off
-(`docs/DECISIONS.md` "Live play and battle saves").
+continuations across worker counts. Smoke and standard benchmark saves keep those modes off
+(`docs/DECISIONS.md` "Live play and battle saves"). The [real-time space reference](evidence/space-reference-1898.md)
+opts in with `live_space 1` and enables all three when generating and replaying its own saves.
 
 In the #1516 experiment on `13d35155`, the synthetic `GS_SPACE` case in `save_load_test` saved at tick 185 with
 space steering and parallel combat on. Replaying the same recording for 120 more ticks with both on matched all
