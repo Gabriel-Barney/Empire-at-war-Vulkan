@@ -25,6 +25,7 @@ add_library(alamo_game_core STATIC
   src/game_audio_host.cpp
   src/game_audio_host_battle.cpp
   src/battle_audio_batch.cpp
+  src/battle_notice_batch.cpp
   src/game_audio_host_objects.cpp
   src/game_audio_host_intro.cpp
   src/game_audio_host_orders.cpp   # #805: respond, a local order's unit response
