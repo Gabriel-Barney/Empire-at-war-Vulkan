@@ -3807,6 +3807,128 @@ END
     CHECK(cs && cs->get("IDC_PLAY_FACTION_B_BUTTON")->text == U"Confederacy of Independent Systems");
 }
 
+void test_save_eligibility_async() {
+    // #1928 (Simulation 14a): async save eligibility state machine on IDD_SAVE_GAME_DIALOG.
+    Env env;
+    CampaignMenu menu;
+    std::vector<SaveGameInfo> saves = {{"save_a", U"Save A"}, {"save_b", U"Save B"}};
+    std::vector<uint64_t> started;
+    std::vector<uint64_t> closed;
+    SaveEligibilityStatus initial{SaveEligibility::Pending, U"Checking save eligibility..."};
+    MenuProviders p;
+    p.saves = [&] { return saves; };
+    p.save_eligibility_start = [&](uint64_t id) {
+        started.push_back(id);
+        return initial;
+    };
+    p.save_dialog_closed = [&](uint64_t id) { closed.push_back(id); };
+
+    FrontEnd fe;
+    fe.init(env.gui, menu, p);
+    fe.show_pause_menu();
+    std::vector<MenuAction> acts;
+    auto step = [&](std::vector<GuiEvent> ev) { fe.update(ev, env.last, acts); };
+    auto select_row = [&](GuiDialog& sv, int32_t row) {
+        sv.set_selected("IDC_SAVE_GAME_LIST", row);
+        std::vector<GuiEvent> e(1);
+        e[0].kind = GuiEvent::Kind::SelectionChanged;
+        e[0].dialog = "IDD_SAVE_GAME_DIALOG";
+        e[0].control = "IDC_SAVE_GAME_LIST";
+        e[0].value = row;
+        step(e);
+    };
+    auto submit_edit = [&] {
+        std::vector<GuiEvent> e(1);
+        e[0].kind = GuiEvent::Kind::Submitted;
+        e[0].dialog = "IDD_SAVE_GAME_DIALOG";
+        e[0].control = "IDC_SAVE_GAME_NAME_EDIT";
+        step(e);
+    };
+
+    // 1. Opening with Pending disables Save & edit, ignores submit/SelectionChanged, keeps Delete & Esc active.
+    step(env.click(*env.gui.top(), "IDC_SAVE_GAME"));
+    GuiDialog* sv = env.gui.top();
+    CHECK(fe.top() == "IDD_SAVE_GAME_DIALOG" && fe.save_dialog_instance() == 1);
+    CHECK((started == std::vector<uint64_t>{1}) && closed.empty());
+    CHECK(!sv->get("IDC_SAVE_GAME_BUTTON")->enabled && !sv->get("IDC_SAVE_GAME_NAME_EDIT")->enabled &&
+          sv->get("IDC_SAVE_GAME_NAME_EDIT")->text == U"Checking save eligibility...");
+    CHECK(sv->get("IDC_SAVE_CANCEL_BUTTON")->enabled && sv->get("IDC_DELETE_GAME_BUTTON")->enabled);
+
+    select_row(*sv, 1);
+    CHECK(sv->get("IDC_SAVE_GAME_NAME_EDIT")->text == U"Checking save eligibility...");
+    acts.clear();
+    submit_edit();
+    step(env.click(*sv, "IDC_SAVE_GAME_BUTTON"));
+    CHECK(acts.empty() && fe.top() == "IDD_SAVE_GAME_DIALOG");
+
+    // Delete stays responsive while Pending; pushing/popping confirmation does not close the Save dialog.
+    step(env.click(*sv, "IDC_DELETE_GAME_BUTTON"));
+    CHECK(fe.top() == "IDD_DIALOG_BOX_QUIT_CONFIRM" &&
+          env.gui.top()->get("IDC_USER_TEXT_STRING_1")->text == U"save_b" && closed.empty());
+    step(env.click(*env.gui.top(), "IDC_DIALOG_BOX_BUTTON_RIGHT"));
+    CHECK(fe.top() == "IDD_SAVE_GAME_DIALOG" && closed.empty() && fe.save_dialog_instance() == 1);
+
+    // Esc closes while Pending and notifies save_dialog_closed with instance 1.
+    step(env.frame({0, 0}, false, {vk::kEscape}));
+    CHECK(fe.top() == "IDD_GAME_OPTIONS_DIALOG" && (closed == std::vector<uint64_t>{1}));
+
+    // 2. Delivering Allowed for the matching dialog_instance enables Save & edit and fills selected row's name.
+    step(env.click(*env.gui.top(), "IDC_SAVE_GAME"));
+    sv = env.gui.top();
+    CHECK(fe.top() == "IDD_SAVE_GAME_DIALOG" && fe.save_dialog_instance() == 2);
+    CHECK((started == std::vector<uint64_t>{1, 2}));
+    select_row(*sv, 1);
+    CHECK(sv->get("IDC_SAVE_GAME_NAME_EDIT")->text == U"Checking save eligibility...");
+    fe.set_save_eligibility({SaveEligibility::Allowed, {}, 2});
+    CHECK(sv->get("IDC_SAVE_GAME_BUTTON")->enabled && sv->get("IDC_SAVE_GAME_NAME_EDIT")->enabled &&
+          sv->get("IDC_SAVE_GAME_NAME_EDIT")->text == U"save_b");
+    acts.clear();
+    step(env.click(*sv, "IDC_SAVE_GAME_BUTTON"));
+    CHECK(acts.size() == 1 && acts[0].kind == MenuAction::Kind::SaveGame && acts[0].save == "save_b");
+    CHECK(fe.top() == "IDD_GAME_OPTIONS_DIALOG" && (closed == std::vector<uint64_t>{1, 2}));
+
+    // 3. Same-tick close & reopen increments dialog_instance, calls save_dialog_closed(old_id), and ignores stale Allowed.
+    step(env.click(*env.gui.top(), "IDC_SAVE_GAME"));
+    const uint64_t old_id = fe.save_dialog_instance();
+    CHECK(old_id == 3 && fe.top() == "IDD_SAVE_GAME_DIALOG");
+    step(env.click(*env.gui.top(), "IDC_SAVE_CANCEL_BUTTON"));
+    CHECK(fe.top() == "IDD_GAME_OPTIONS_DIALOG" && (closed == std::vector<uint64_t>{1, 2, 3}));
+    step(env.click(*env.gui.top(), "IDC_SAVE_GAME"));
+    sv = env.gui.top();
+    const uint64_t new_id = fe.save_dialog_instance();
+    CHECK(new_id == old_id + 1 && fe.top() == "IDD_SAVE_GAME_DIALOG");
+    CHECK(!sv->get("IDC_SAVE_GAME_BUTTON")->enabled && !sv->get("IDC_SAVE_GAME_NAME_EDIT")->enabled);
+    // Late Allowed reply tagged with old_id must be ignored.
+    fe.set_save_eligibility({SaveEligibility::Allowed, {}, old_id});
+    CHECK(!sv->get("IDC_SAVE_GAME_BUTTON")->enabled && !sv->get("IDC_SAVE_GAME_NAME_EDIT")->enabled &&
+          sv->get("IDC_SAVE_GAME_NAME_EDIT")->text == U"Checking save eligibility...");
+
+    // 4. Delivering Blocked with refusal reason keeps Save disabled and displays the refusal text.
+    fe.set_save_eligibility({SaveEligibility::Blocked, U"Cannot save during space battle", new_id});
+    CHECK(!sv->get("IDC_SAVE_GAME_BUTTON")->enabled && !sv->get("IDC_SAVE_GAME_NAME_EDIT")->enabled &&
+          sv->get("IDC_SAVE_GAME_NAME_EDIT")->text == U"Cannot save during space battle");
+    select_row(*sv, 0);
+    CHECK(sv->get("IDC_SAVE_GAME_NAME_EDIT")->text == U"Cannot save during space battle");
+    acts.clear();
+    submit_edit();
+    step(env.click(*sv, "IDC_SAVE_GAME_BUTTON"));
+    CHECK(acts.empty() && fe.top() == "IDD_SAVE_GAME_DIALOG");
+    step(env.click(*sv, "IDC_SAVE_CANCEL_BUTTON"));
+    CHECK(fe.top() == "IDD_GAME_OPTIONS_DIALOG" && (closed == std::vector<uint64_t>{1, 2, 3, 4}));
+
+    // Reply while Save dialog is closed is ignored; wildcard dialog_instance == 0 applies to open dialog;
+    // close_pause_menu() closes Save and notifies save_dialog_closed.
+    fe.set_save_eligibility({SaveEligibility::Allowed, {}, 0});
+    step(env.click(*env.gui.top(), "IDC_SAVE_GAME"));
+    sv = env.gui.top();
+    CHECK(fe.save_dialog_instance() == 5 && !sv->get("IDC_SAVE_GAME_BUTTON")->enabled);
+    fe.set_save_eligibility({SaveEligibility::Allowed, {}, 0});
+    CHECK(sv->get("IDC_SAVE_GAME_BUTTON")->enabled && sv->get("IDC_SAVE_GAME_NAME_EDIT")->enabled &&
+          sv->get("IDC_SAVE_GAME_NAME_EDIT")->text.empty());
+    fe.close_pause_menu();
+    CHECK((closed == std::vector<uint64_t>{1, 2, 3, 4, 5}));
+}
+
 }  // namespace
 
 int main() {
@@ -3820,6 +3942,7 @@ int main() {
     test_campaign_menu_tutorial_flag();
     test_campaign_menu_faction_text_id();
     test_menus();
+    test_save_eligibility_async();
     test_main_campaign();
     test_load_screen();
     test_galactic_hud();

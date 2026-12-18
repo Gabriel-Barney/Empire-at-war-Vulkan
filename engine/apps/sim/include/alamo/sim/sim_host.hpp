@@ -303,6 +303,9 @@ public:
     void set_crc_cadence(uint32_t every, size_t ring = 0);
     uint32_t crc_cadence() const { return crc_every_; }
     void capture_crc_now();  // records the current frame unless the log's last record already is it
+    // #1929: detached CRC snapshot (no CrcLog / keep mutation) and conditional commit after an atomic save write.
+    CrcRecord snapshot_crc_record() const;
+    void commit_crc_record(CrcRecord rec);
     jobs::JobSystem& jobs() { return *js_; }
     const ParallelFor& parallel_for() const { return pf_; }
 

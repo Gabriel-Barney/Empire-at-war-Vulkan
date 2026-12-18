@@ -1,11 +1,13 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 
 #include "alamo/game/options_profile.hpp"
+#include "alamo/game/session_swap.hpp"
 #include "alamo/ui/credits_roll.hpp"
 #include "alamo/ui/gui_menus.hpp"
 
@@ -17,6 +19,12 @@ struct SaveDialogs {
     std::string loaded_path;  // empty for a new game
     std::string different_data;  // path awaiting "Load anyway"
     uint64_t written = 0, loaded = 0;
+    std::unique_ptr<SessionSaveCoordinator> async_ops;
+
+    SessionSaveCoordinator& coordinator() {
+        if (!async_ops) async_ops = std::make_unique<SessionSaveCoordinator>();
+        return *async_ops;
+    }
 
     void entered(std::string path, bool from_save) {
         loaded_path = std::move(path);

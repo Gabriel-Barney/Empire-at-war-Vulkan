@@ -416,6 +416,19 @@ bool App::init() {
         if (!session_ || demo_session()) return port_text(U"No game is running");
         return port_text(ui::utf8_to_utf32(session_->check_save()));  // the session's reason, in English
     };
+    mp.save_eligibility_start = [this](uint64_t dialog_instance) -> ui::SaveEligibilityStatus {
+        if (menu_.saves.directory.empty())
+            return {ui::SaveEligibility::Blocked, port_text(U"No saved games folder (%LOCALAPPDATA% is not set)"),
+                    dialog_instance};
+        if (!session_ || demo_session())
+            return {ui::SaveEligibility::Blocked, port_text(U"No game is running"), dialog_instance};
+        const std::string why = session_->check_save();
+        return {why.empty() ? ui::SaveEligibility::Allowed : ui::SaveEligibility::Blocked,
+                why.empty() ? std::u32string() : port_text(ui::utf8_to_utf32(why)), dialog_instance};
+    };
+    mp.save_dialog_closed = [this](uint64_t dialog_instance) {
+        if (menu_.saves.async_ops) menu_.saves.async_ops->cancel_eligibility_probe(dialog_instance);
+    };
     mp.save_exists = [this](const std::string& name) { return game::save_exists(menu_.saves.directory, name); };
     mp.skirmish_maps = [map_rows] { return map_rows; };
     if (!opt_.bench.active()) init_mod_picker(mods_, mp, opt_.game_args);  // the Mods button (scripted runs open it, never Launch)

@@ -510,18 +510,25 @@ GuiDialog* FrontEnd::push(std::string_view dialog) {
 
 void FrontEnd::go(std::string_view dialog) {
     const std::string t = top();
-    if (!t.empty()) gui_->close(t);
+    if (!t.empty()) {
+        gui_->close(t);
+        if (ascii_iequals(t, kSave)) saves_.on_save_closed(*this);
+    }
     push(dialog);
 }
 
 void FrontEnd::pop() {
     const std::string t = top();
-    if (!t.empty()) gui_->close(t);
+    if (!t.empty()) {
+        gui_->close(t);
+        if (ascii_iequals(t, kSave)) saves_.on_save_closed(*this);
+    }
 }
 
 void FrontEnd::show_main_menu() {
     in_game_ = false;
     gui_->close_all();
+    saves_.on_save_closed(*this);
     gui_->set_backdrop("MenuBack_overlay.tga");  // [port] the front end's 2D backdrop
     push(kMain);
 }
@@ -633,6 +640,10 @@ int32_t FrontEnd::skirmish_colour(int32_t slot) const {
 
 void FrontEnd::refresh_saves() {
     saves_.refresh_saves(*this);
+}
+
+void FrontEnd::set_save_eligibility(SaveEligibilityStatus status) {
+    saves_.set_eligibility(*this, std::move(status));
 }
 
 void FrontEnd::set_mod_report(std::string_view id, std::vector<std::u32string> lines) {
@@ -801,6 +812,7 @@ void FrontEnd::back_to_pause_menu() {
 
 void FrontEnd::update(std::span<const GuiEvent> events, const InputFrame& raw, std::vector<MenuAction>& out) {
     if (!gui_) return;
+    if (saves_.save_open_ && !gui_->find(kSave)) saves_.on_save_closed(*this);
     video_.tick(*this, raw.time, out);
     keyboard_.capture(*this, raw);
     for (const GuiEvent& e : events) {

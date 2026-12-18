@@ -364,6 +364,7 @@ bool StorySession::load_tactical(const std::string& plots, int32_t player, std::
         host.rng = rng_;
         host.files = files_;
         host.campaign = true;
+        host.fallback_values = lua_->fallback_values;
         lua::LuaVmOptions opt;
         opt.script_name = script;
         sc.vm = std::make_unique<lua::LuaVm>(host, opt);

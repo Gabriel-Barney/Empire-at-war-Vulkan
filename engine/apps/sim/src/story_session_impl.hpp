@@ -53,6 +53,8 @@ struct StorySession::Families {
     // the galactic mode's plot table over the galactic sets' models in load order (legacy docs/re/STORY.md §2.4: Get_Story_Plot,
     // STORY_ELEMENT, TRIGGER_EVENT and Lua Story_Event reach every player's plots). Outlives the sets' VMs.
     lua::StoryTable table;
+    // #1930 / 09g: session-scoped GlobalValue fallback store forwarded to tactical plot VMs in load_tactical().
+    lua::GlobalValueStore* fallback_values = nullptr;
 };
 
 struct StorySession::Set {

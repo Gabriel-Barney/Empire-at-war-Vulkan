@@ -115,7 +115,24 @@ public:
     // Dynamically holds or releases ticking on the owner thread (always woken by request_stop()).
     void set_tick_hold(bool held);
 
-    // Out-of-band cancellation: wakes pacing, start-pause, tick-hold and full-queue waits immediately.
+    // Queues a callback to run on the owner thread at the next safe point outside SimOwner::mu_.
+    // Returns false (without invoking on_cancel) if op is empty or the owner is stopped/stopping.
+    // Every accepted op has either op(session) or on_cancel() invoked exactly once (outside mu_).
+    bool enqueue_session_op(std::function<void(GameSession&)> op, std::function<void()> on_cancel = {});
+
+    // Parks the owner thread at a completed tick boundary (after AI-lane quiesce) before starting any next tick.
+    // Returns true iff the owner reached the parked state before timeout_ms or stop.
+    bool park(uint32_t timeout_ms = 5000);
+
+    // Resumes a parked owner thread.
+    void resume_parked();
+
+    bool is_parked() const;
+
+    // True when load_game() refused purely for different game data, or succeeded with allow_different_data=true.
+    bool loaded_different_data() const;
+
+    // Out-of-band cancellation: wakes pacing, start-pause, tick-hold, park and full-queue waits immediately.
     void request_stop();
 
     // Cancels if not already finished and joins the owner thread. Safe to call repeatedly.
@@ -144,8 +161,17 @@ public:
     const SaveFile& loaded_save() const { return loaded_save_; }
 
 private:
+    struct OwnerOp {
+        std::function<void(GameSession&)> op;
+        std::function<void()> on_cancel;
+    };
+
     void thread_main();
     bool publish_locked_or_wait(std::shared_ptr<SimOwnerPublication> pub, bool is_initial);
+    void signal_wake_locked();
+    void drain_pending_ops(GameSession& session);
+    void cancel_pending_ops();
+    bool service_park_if_requested(GameSession& session, bool& have_rt_tick);
 
     SimOwnerConfig cfg_;
     SimOwnerHooks hooks_;
@@ -156,6 +182,7 @@ private:
     std::atomic<bool> stop_requested_{false};
     std::atomic<bool> holding_tick_{false};
     void* stop_event_ = nullptr;  // Win32 manual-reset event for out-of-band wake of high-res pacing waits
+    void* wake_event_ = nullptr;  // Win32 auto-reset event for owner ops / park wakes during pacing waits
 
     bool startup_done_ = false;
     bool startup_ok_ = false;
@@ -165,6 +192,9 @@ private:
     bool initial_capture_ok_ = true;
     std::string initial_capture_err_;
     bool tick_hold_flag_ = false;
+    bool park_requested_ = false;
+    bool parked_ = false;
+    bool loaded_different_data_ = false;
     bool running_ = false;
     bool completed_ = false;
     bool failed_ = false;
@@ -174,6 +204,7 @@ private:
     std::string error_;
     uint64_t ticks_completed_ = 0;
     uint64_t final_frame_ = 0;
+    std::deque<OwnerOp> pending_ops_;
     std::deque<std::shared_ptr<const SimOwnerPublication>> queue_;
     std::shared_ptr<const SimOwnerPublication> latest_;
     std::vector<SimOwnerTiming> timings_;

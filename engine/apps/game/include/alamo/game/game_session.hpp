@@ -367,6 +367,11 @@ public:
     // The file save() gave has replaced its destination: the CRC record at the save tick (DECISIONS.md "A save records
     // its CRC when it is written"; neither check_save nor save records one). save_game calls it.
     void save_written();
+    // #1929: reclaim tactical AI lane VMs onto the owner thread without advancing lane_collect(), and detached CRC
+    // snapshot / conditional commit after atomic disk write.
+    void sync_ai_lane();
+    CrcRecord snapshot_crc_record() const;
+    void commit_saved_crc(CrcRecord rec);
     // The description fields of this session now (name and wall-clock time from the caller; title = the campaign name).
     SaveMeta save_meta(std::string name, int64_t saved_at) const;
     // [port: Gabriel] the playthrough this session's saves belong to (SaveMeta::playthrough / playthrough_started): the
@@ -376,6 +381,7 @@ public:
         playthrough_started_ = started;
     }
     const std::string& playthrough() const { return playthrough_; }
+    int64_t playthrough_started() const { return playthrough_started_; }
     // The SessionSpec a save was written with (false + *err: no session chunk, not an alamo_game save, bad options).
     // Tests' in-memory skirmish maps (skirmish_map_data) are not saved: the caller sets them again.
     static bool spec_from_save(const SaveFile& save, SessionSpec& out, std::string* err = nullptr);
@@ -530,5 +536,9 @@ std::unique_ptr<GameSession> load_game(const GameData& data, jobs::JobSystem& js
                                        bool* different_data = nullptr, StoryTextLookup story_text = {});
 // the save descriptor's mods of a stack (GameData::mods).
 std::vector<sim::SaveMod> save_mods(const std::vector<vfs::ModDescriptor>& mods);
+// #1929: patch the presentation / build-tab / overlay fields of a "game" v5 chunk while preserving all sim fields.
+bool patch_game_chunk_v5_presentation(SaveFile& sf, const std::vector<uint8_t>* presentation,
+                                      std::optional<bool> build_tab_space, const std::vector<uint8_t>* overlay,
+                                      std::string* err = nullptr);
 
 }  // namespace alamo::game

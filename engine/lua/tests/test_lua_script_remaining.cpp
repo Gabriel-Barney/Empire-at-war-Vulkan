@@ -1245,6 +1245,68 @@ static void test_script_wrapper(const Db& db) {
     attach_script_wrapper_host(*b.vm, nullptr);
 }
 
+// ---- 09g (#1929): dual-session fallback GlobalValueStore isolation ----
+static void test_dual_session_fallback_isolation(const Db& db) {
+    process_global_values().clear();
+    AiGlobalValue sentinel;
+    sentinel.kind = AiGlobalValue::Number;
+    sentinel.number = 99.0;
+    process_global_values().set("proc_sentinel", sentinel);
+
+    objects::IdCounter ids_a, ids_b;
+    objects::ObjectStore store_a(objects::ModeKind::Space, objects::StoreKind::Primary, db.types, &ids_a);
+    objects::ObjectStore store_b(objects::ModeKind::Space, objects::StoreKind::Primary, db.types, &ids_b);
+    GameRandom rng_a{101u, 1u}, rng_b{202u, 2u};
+    GlobalValueStore fb_a, fb_b;
+
+    LuaHost host_a;
+    host_a.store = &store_a;
+    host_a.types = &db.types;
+    host_a.rng = &rng_a;
+    host_a.fallback_values = &fb_a;
+
+    LuaHost host_b;
+    host_b.store = &store_b;
+    host_b.types = &db.types;
+    host_b.rng = &rng_b;
+    host_b.fallback_values = &fb_b;
+
+    LuaVm vm_a(host_a);
+    LuaVm vm_b(host_b);
+
+    CHECK(run(vm_a, "ps = GlobalValue.Get('proc_sentinel')") == "" && gnil(vm_a, "ps"));
+    CHECK(run(vm_b, "ps = GlobalValue.Get('proc_sentinel')") == "" && gnil(vm_b, "ps"));
+
+    CHECK(run(vm_a, "GlobalValue.Set('shared', 11); GlobalValue.Set('only_a', 'alpha'); GlobalValue.Set('tbl', {1, k = 'a'})") == "");
+    CHECK(run(vm_b, "s0 = GlobalValue.Get('shared'); a0 = GlobalValue.Get('only_a'); "
+                    "GlobalValue.Set('shared', 22); GlobalValue.Set('only_b', 'beta')") == "");
+    CHECK(gnil(vm_b, "s0") && gnil(vm_b, "a0"));
+
+    CHECK(run(vm_a, "s = GlobalValue.Get('shared'); a = GlobalValue.Get('only_a'); b = GlobalValue.Get('only_b'); "
+                    "tk = GlobalValue.Get('tbl').k") == "");
+    CHECK(gnum(vm_a, "s") == 11.0 && gstr(vm_a, "a") == "alpha" && gnil(vm_a, "b") && gstr(vm_a, "tk") == "a");
+
+    CHECK(run(vm_b, "s = GlobalValue.Get('shared'); a = GlobalValue.Get('only_a'); b = GlobalValue.Get('only_b')") == "");
+    CHECK(gnum(vm_b, "s") == 22.0 && gnil(vm_b, "a") && gstr(vm_b, "b") == "beta");
+
+    CHECK(run(vm_a, "GlobalValue.Set('shared', nil); s_after = GlobalValue.Get('shared')") == "" && gnil(vm_a, "s_after"));
+    CHECK(run(vm_b, "s_still = GlobalValue.Get('shared')") == "" && gnum(vm_b, "s_still") == 22.0);
+    CHECK(fb_a.size() == 2 && fb_b.size() == 2);
+
+    CHECK(run(vm_b, "GlobalValue.Set('shared', nil); GlobalValue.Set('only_b', nil)") == "");
+    CHECK(fb_b.size() == 0 && fb_a.size() == 2);
+    CHECK(run(vm_a, "a_still = GlobalValue.Get('only_a')") == "" && gstr(vm_a, "a_still") == "alpha");
+
+    CHECK(process_global_values().size() == 1);
+    const AiGlobalValue ps = process_global_values().get("proc_sentinel");
+    CHECK(ps.kind == AiGlobalValue::Number && ps.number == 99.0);
+
+    process_global_values().clear();
+    CHECK(run(vm_a, "GlobalValue.Set('k', 1); v = GlobalValue.Get('k'); GlobalValue.Set('k', nil)") == "" && gnum(vm_a, "v") == 1.0);
+    CHECK(run(vm_b, "GlobalValue.Set('k', 2); v = GlobalValue.Get('k'); GlobalValue.Set('k', nil)") == "" && gnum(vm_b, "v") == 2.0);
+    CHECK(process_global_values().size() == 0);
+}
+
 int main() {
     log::set_min_level(log::Level::Error);
     std::printf("alamo_lua_script_remaining_tests\n");
@@ -1265,6 +1327,7 @@ int main() {
 #endif
         test_l1_system_hooks(db);
         test_script_wrapper(db);
+        test_dual_session_fallback_isolation(db);
     }
     std::printf(g_fail ? "FAILED (%d)\n" : "OK\n", g_fail);
     return g_fail ? 1 : 0;
