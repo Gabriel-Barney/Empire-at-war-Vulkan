@@ -24,9 +24,12 @@ add_library(alamo_game_core STATIC
   src/battle_orders.cpp
   src/game_audio_host.cpp
   src/game_audio_host_battle.cpp
+  src/battle_audio_batch.cpp
+  src/battle_notice_batch.cpp
   src/game_audio_host_objects.cpp
   src/game_audio_host_intro.cpp
   src/game_audio_host_orders.cpp   # #805: respond, a local order's unit response
+  src/order_feedback.cpp           # #1914 (05c): copied tactical order-feedback facts
   src/battle_fx.cpp
   src/galactic_ability_fx.cpp  # #331 the galactic ability activation's lights and particles
   src/external_hologram.cpp    # #331 the corruption talking head (the galactic mode's External Hologram)
@@ -74,6 +77,7 @@ add_library(alamo_game_core STATIC
   src/save_export.cpp
   src/screen_flow.cpp
   src/sim_gate.cpp            # #806 the sim-tick gate and the retreat routing
+  src/command_admission.cpp   # #1915 (06): correlated command/control admission and selection reconciliation
   src/sim_owner.cpp           # #1909/#1910 dedicated simulation owner and bounded exchange
 )
 target_include_directories(alamo_game_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

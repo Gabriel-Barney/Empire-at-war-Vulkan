@@ -73,10 +73,7 @@ uint32_t FogGrid::index_of(float x, float y) const {
 bool FogGrid::inside(float x, float y) const { return x >= box_.x0 && x <= box_.x1 && y >= box_.y0 && y <= box_.y1; }
 
 void FogGrid::cell_centre(uint32_t cell, float& x, float& y) const {
-    const uint32_t uw = static_cast<uint32_t>(w_ > 0 ? w_ : 1);
-    const uint32_t col = cell % uw, row = cell / uw;
-    x = box_.x0 + (static_cast<float>(col) + 0.5f) * cw_;
-    y = box_.y1 - (static_cast<float>(row) + 0.5f) * ch_;
+    fog_cell_centre(box_, w_, cw_, ch_, cell, x, y);
 }
 
 int32_t FogGrid::radius_cells(float radius) const { return trunc_i32(radius / cw_ + 0.5f); }

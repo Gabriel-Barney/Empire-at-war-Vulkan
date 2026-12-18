@@ -1,3 +1,6 @@
+#include <mutex>
+#include <unordered_map>
+#include <cassert>
 #include "alamo/game/game_session.hpp"
 
 #include <algorithm>
@@ -42,6 +45,31 @@
 
 namespace alamo::game {
 
+namespace {
+thread_local uint32_t t_presentation_guard_depth = 0;
+
+struct OwnerGuardEntry {
+    bool bound = false;
+    std::thread::id owner_tid{};
+    bool assert_on_violation = false;
+    uint64_t violations = 0;
+};
+
+std::mutex& owner_guard_mutex() {
+    static std::mutex m;
+    return m;
+}
+std::unordered_map<const GameSession*, OwnerGuardEntry>& owner_guard_table() {
+    static std::unordered_map<const GameSession*, OwnerGuardEntry> t;
+    return t;
+}
+std::atomic<uint32_t>& owner_guard_active_count() {
+    static std::atomic<uint32_t> n{0};
+    return n;
+}
+}  // namespace
+
+
 int32_t custom_tech_offset(const galactic::GalacticRules& rules, uint32_t faction) {
     return faction < rules.factions.size() && rules.factions[faction].displayed_tech_level_adjustment != 0 ? -1 : 0;
 }
@@ -50,6 +78,7 @@ GameSession::GameSession(const GameData& data, jobs::JobSystem& js, SessionSpec 
     : data_(&data), js_(&js), spec_(std::move(spec)), story_text_lookup_(std::move(story_text)) {}
 
 GameSession::~GameSession() {
+    { std::lock_guard<std::mutex> lock(owner_guard_mutex()); auto& tbl = owner_guard_table(); if (const auto it = tbl.find(this); it != tbl.end()) { if (it->second.bound) owner_guard_active_count().fetch_sub(1, std::memory_order_release); tbl.erase(it); } }
     // The galactic AI lets go of the story's player world first; then CampaignBattles (it clears its host hooks), the
     // host (its controllers and CRC hashers reference the AI and the animation), then the AI and the animation.
 #ifdef ALAMO_GAME_HAVE_GALACTIC_AI
@@ -81,7 +110,72 @@ uint64_t GameSession::galactic_ai_orders() const {
 #endif
 }
 
+
+GameSession::ScopedPresentationGuard::ScopedPresentationGuard() { ++t_presentation_guard_depth; }
+GameSession::ScopedPresentationGuard::~ScopedPresentationGuard() {
+    if (t_presentation_guard_depth > 0) --t_presentation_guard_depth;
+}
+
+bool GameSession::presentation_read_guarded() { return t_presentation_guard_depth > 0; }
+
+void GameSession::bind_owner_thread(std::thread::id tid) {
+    std::lock_guard<std::mutex> lock(owner_guard_mutex());
+    OwnerGuardEntry& e = owner_guard_table()[this];
+    if (!e.bound) owner_guard_active_count().fetch_add(1, std::memory_order_release);
+    e.bound = true;
+    e.owner_tid = tid;
+}
+
+void GameSession::clear_owner_thread() {
+    std::lock_guard<std::mutex> lock(owner_guard_mutex());
+    auto& tbl = owner_guard_table();
+    if (const auto it = tbl.find(this); it != tbl.end()) {
+        if (it->second.bound) owner_guard_active_count().fetch_sub(1, std::memory_order_release);
+        it->second.bound = false;
+        it->second.owner_tid = {};
+    }
+}
+
+void GameSession::set_assert_on_live_read_violation(bool on) {
+    std::lock_guard<std::mutex> lock(owner_guard_mutex());
+    owner_guard_table()[this].assert_on_violation = on;
+}
+
+uint64_t GameSession::live_read_violations() const {
+    std::lock_guard<std::mutex> lock(owner_guard_mutex());
+    const auto& tbl = owner_guard_table();
+    const auto it = tbl.find(this);
+    return it == tbl.end() ? 0u : it->second.violations;
+}
+
+void GameSession::reset_live_read_violations() {
+    std::lock_guard<std::mutex> lock(owner_guard_mutex());
+    auto& tbl = owner_guard_table();
+    if (const auto it = tbl.find(this); it != tbl.end()) it->second.violations = 0;
+}
+
+void GameSession::check_live_read() const {
+    const bool in_pres = t_presentation_guard_depth > 0;
+    if (!in_pres && owner_guard_active_count().load(std::memory_order_acquire) == 0) return;
+    bool should_assert = false;
+    {
+        std::lock_guard<std::mutex> lock(owner_guard_mutex());
+        auto& tbl = owner_guard_table();
+        const auto it = tbl.find(this);
+        const bool foreign = it != tbl.end() && it->second.bound && it->second.owner_tid != std::this_thread::get_id();
+        if (foreign || in_pres) {
+            OwnerGuardEntry& e = (it != tbl.end()) ? it->second : tbl[this];
+            ++e.violations;
+            should_assert = e.assert_on_violation;
+        }
+    }
+    if (should_assert) {
+        assert(false && "Live GameSession read from presentation scope or foreign thread (#1920)");
+    }
+}
+
 const galactic::GalacticSim* GameSession::galaxy() const {
+    check_live_read();
     if (!host_) return nullptr;
     const sim::GameModeManager& m = host_->modes();
     if (m.empty()) return nullptr;
@@ -595,21 +689,38 @@ bool GameSession::pause_for_story() {
     return true;
 }
 
-bool GameSession::set_paused(bool pause) {
+commands::SubmitResult GameSession::submit_pause(bool pause) {
 #ifdef ALAMO_GAME_HAVE_UI
-    if (!host_ || pause == (paused_ || pause_pending_)) return false;
+    if (!host_ || pause == (paused_ || pause_pending_)) return {commands::RejectReason::NotAllowed};
     set_fast_forward(false);  // OI host: every pause / unpause clears fast mode (legacy docs/re/MAIN_LOOP.md §1.5)
     if (!pause) {
         dialog_.resume_on_pick = false;
         paused_ = pause_pending_ = false;  // ticks resume now; the resume entry drains on the next tick (stream record)
-        return submit(ui::pause_event(false)).ok();
+        return submit(ui::pause_event(false));
     }
-    pause_pending_ = submit(ui::pause_event(true)).ok();
-    return pause_pending_;
+    const commands::SubmitResult r = submit(ui::pause_event(true));
+    pause_pending_ = r.ok();
+    return r;
 #else
     (void)pause;
-    return false;
+    return {commands::RejectReason::NotAllowed};
 #endif
+}
+
+bool GameSession::set_paused(bool pause) { return submit_pause(pause).ok(); }
+
+bool GameSession::single_step_tick() {
+    if (!host_ || replay_ || !paused_) return false;
+    if (!host_->tick_once()) return false;
+    ++ticks_;
+    after_tick();
+    return true;
+}
+
+uint64_t GameSession::active_mode_instance() const {
+    if (!started_ || !host_) return 0;
+    const uint64_t battle_seq = battles_ ? static_cast<uint64_t>(battles_->battles_fought()) + 1u : 1u;
+    return in_battle() ? (battle_seq * 2u + 1u) : (battle_seq * 2u);
 }
 
 std::vector<commands::EventData> GameSession::pending_orders(int32_t player) const {
@@ -798,12 +909,15 @@ void GameSession::apply_ai_difficulty(int32_t difficulty) {
     describe_session();
 }
 
-bool GameSession::set_fleet_cohesion(bool tight) {
+commands::SubmitResult GameSession::submit_fleet_cohesion(bool tight) {
     fleet_cohesion_ = tight;
-    if (!host_ || replay_ || !battle()) return false;
-    fleet_cohesion_sent_ = submit(fleet_cohesion_event(tight)).ok();
-    return fleet_cohesion_sent_;
+    if (!host_ || replay_ || !battle()) return {commands::RejectReason::NotAllowed};
+    const commands::SubmitResult r = submit(fleet_cohesion_event(tight));
+    fleet_cohesion_sent_ = r.ok();
+    return r;
 }
+
+bool GameSession::set_fleet_cohesion(bool tight) { return submit_fleet_cohesion(tight).ok(); }
 // L1/S4 wave 1: story UI notification through the command stream (port_event applies it).
 bool GameSession::notify_story_ui(const sim::StoryUiNotification& n) {
     return host_ && host_->story() && submit(story_ui_event(n)).ok();

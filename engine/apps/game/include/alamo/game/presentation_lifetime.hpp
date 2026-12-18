@@ -9,6 +9,9 @@
 #include <vector>
 
 #include "alamo/game/camera_playback.hpp"
+#include "alamo/game/command_admission.hpp"
+#include "alamo/game/battle_audio_batch.hpp"
+#include "alamo/game/battle_notice_batch.hpp"
 #include "alamo/game/battle_observers.hpp"
 #include "alamo/game/battle_transition.hpp"
 #include "alamo/game/galactic_panels.hpp"
@@ -67,6 +70,10 @@ struct BattlePresentation {
     ui::WorldPickTests pick_tests;  // callbacks over the current battle (#804)
     std::optional<bool> battle_simplified;              // #468: the flag the battle view's colours were last set for
     BattleObservers observers;
+    std::unique_ptr<OrderedBattleAudioStream> audio_stream = std::make_unique<OrderedBattleAudioStream>();
+    BattleAudioCursor audio_cursor;
+    std::unique_ptr<OrderedBattleNoticeStream> notice_stream = std::make_unique<OrderedBattleNoticeStream>();
+    BattleNoticeCursor notice_cursor;
     BattleRadar radar;
     std::u32string win_banner;  // mcx4 t14 (0x365150): from victory declaration until battle end
     ui::Rgba8 win_banner_color{};
@@ -108,6 +115,7 @@ struct SessionPresentation {
     StoryPresenter presenter;
     StoryPlayback playback;
     ui::OrderTranslator orders;
+    AdmissionHost admission;  // #1915 (06): correlated command/control admission & selection reconciliation
     uint64_t last_submit_frame = 0;
     // #295: the HUD init 0x3d3200 clears the Home key cache on a new game and on a load.
     uint32_t home_planet = 0;    // its cached planet (HUD +0xf80), a planet object id; 0 = not found yet

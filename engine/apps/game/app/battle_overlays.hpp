@@ -5,6 +5,7 @@
 #include <map>
 #include <span>
 
+#include "alamo/commands/command.hpp"
 #include "alamo/game/tactical_targeting.hpp"
 #include "alamo/render/jam_fx.hpp"
 #include "alamo/render/light_pulse.hpp"
@@ -43,6 +44,8 @@ public:
     void ground_tint(uint32_t id, const sim::BattleReadView::UnitHudStatus& status, const ui::HudConstants& hud, double now);
     void setup_tint(uint32_t unit, bool valid, const ui::HudConstants& hud, double now);
     void rapid_flash(uint32_t id, double now);
+    // #1914 (05c): immediate local overlay feedback on the input frame (rapid flash on Select in click order; never replayed on ack).
+    void on_local_order(const commands::EventData& ev, double now);
     void regions(const sim::BattleReadView* view, std::span<const render::SnapshotObject> objs, int32_t me,
                  bool land, bool list_open, bool placing, double now);
     void waypoints(ui::TacticalHudFrame& hud, bool draw_world);

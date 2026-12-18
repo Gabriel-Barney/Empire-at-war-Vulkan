@@ -591,6 +591,7 @@ private:
     // the one camera that skips the audio fog test (#327 t01).
     bool presentation_cinematic() const;
     void special_feedback();
+    void pump_battle_post_tick(const sim::TacticalBattle& b, const objects::ObjectStore& st);
     void handle_screen_actions(const std::vector<ui::ScreenAction>& acts);
     void handle_hud_actions(const std::vector<ui::HudAction>& acts);
     // #803: the host state game::plan_hud_action reads, and the host requests it returns.
@@ -636,6 +637,12 @@ private:
     void host_request(const game::host_req::Corrupt& r);
     // `voice`: per cmds entry, 0 = no unit voice response (the double-click order, UiOrder::voice); missing entries = 1.
     void route_commands(std::vector<commands::EventData>& cmds, std::span<const uint8_t> voice = {});
+    // #1915 (06): correlated command/control admission & acknowledgement reconciliation.
+    game::AdmissionAck submit_correlated(commands::EventData ev, bool voice,
+                                         std::optional<game::StableObjectRef> target = std::nullopt,
+                                         uint32_t rename_object = 0, std::string rename_name = {});
+    game::AdmissionAck submit_control(game::ControlRequest ctrl);
+    void drain_and_reconcile_admission();
     void toggle_pause();
     void open_buy_units(const SessionSpec& spec);
     // A land skirmish map? Its catalog kind (mini 01) when the map is cataloged, else the old name rule ("_LAND" in the name).

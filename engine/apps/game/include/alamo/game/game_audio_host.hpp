@@ -31,6 +31,7 @@
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/game/battle_fx.hpp"
 #include "alamo/game/game_data.hpp"
+#include "alamo/game/order_feedback.hpp"
 #include "alamo/galactic/galactic_events.hpp"
 #include "alamo/galactic/special_data.hpp"  // #62 t06 SpecialAbilityClass
 #include "alamo/objects/object_store.hpp"
@@ -146,6 +147,7 @@ private:
 };
 
 class GameAudioHost {
+    friend struct BattleAudioPlayer;
 public:
     GameAudioHost();
     ~GameAudioHost();
@@ -195,13 +197,14 @@ public:
     // alamo::test::StubBattleView in the tests): is_space, field_kinds_at, container_of, members_of, contained_by,
     // ability_active, has_ability, and has_combat_unit / combat_flags (a stolen vehicle).
     struct OrderWorld {
-        const objects::ObjectStore* store = nullptr;  // the top game mode's primary store (none: no response)
+        const CopiedOrderFacts* copied = nullptr;     // #1914 (05c): copied tactical facts (preferred; no live reads)
+        const objects::ObjectStore* store = nullptr;  // galactic store (or legacy test fallback when copied == nullptr)
         bool tactical = false;                        // the top game mode is a battle
         int32_t local_player = -1;
         std::span<const uint32_t> selection;          // the local selection (orders that name no units)
         std::function<uint32_t()> take_click_added;   // OrderTranslator::take_click_added, asked by a Select only
         bool alt = false, shift = false;              // the keys structure_music reads
-        const sim::BattleReadView* battle = nullptr;  // the running battle (tactical; none: no battle reads)
+        const sim::BattleReadView* battle = nullptr;  // legacy test fallback when copied == nullptr
         const galactic::GalacticSim* galaxy = nullptr;  // the galactic sim (its fleets)
     };
     // GameConstants Unit_Command_Rankings_By_Category (names split on ',', '|' and blanks); "" = no ranking.

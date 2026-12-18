@@ -951,6 +951,90 @@ void test_port_subtypes() {
     CHECK(ps::kHeadlessFleetMove == 0x8003);
 }
 
+// #1915 (06): either side of tick cutoff, refusal, due AI ordering, actual scheduler sequence / effect tick,
+// and byte-identical admitted command stream bytes compared against a reference recording.
+void test_admission_cutoff_and_bytes_1915() {
+    auto run_stream = [](bool deferred_batch, std::vector<uint8_t>& encoded_out,
+                         std::vector<std::pair<uint32_t, uint64_t>>& human_acks,
+                         std::vector<std::pair<uint16_t, uint32_t>>& drain_order) {
+        CommandScheduler sched(SchedulerConfig::single_player());
+        CommandRecording rec;
+        rec.config = sched.config();
+
+        // Tick 0: drain initial empty batch (now becomes 0, next_tick becomes 1).
+        CommandBatch b0 = sched.drain(0);
+        CHECK(b0.commands.empty());
+
+        // Submit before tick 1 cutoff: human player 0 + due AI player 1.
+        EventData sel1 = ev::select({10, 20});
+        EventData ai1 = ev::move_to_position(50.0f, 60.0f, 0.0f);
+        EventData move1 = ev::move_to_position(10.0f, 20.0f, 0.0f);
+        if (!deferred_batch) {
+            const SubmitResult r_h1 = sched.submit(0, CommandSource::Player, sel1);
+            const SubmitResult r_ai1 = sched.submit(1, CommandSource::AI, ai1);
+            const SubmitResult r_h2 = sched.submit(0, CommandSource::Player, move1);
+            CHECK(r_h1.ok() && r_ai1.ok() && r_h2.ok());
+            human_acks.push_back({r_h1.sequence, r_h1.scheduled_tick});
+            human_acks.push_back({r_h2.sequence, r_h2.scheduled_tick});
+        } else {
+            // Queue through a local FIFO inbox drained right before tick 1 cutoff.
+            struct Pending {
+                uint16_t player;
+                CommandSource source;
+                EventData ev;
+            };
+            std::vector<Pending> inbox;
+            inbox.push_back({0, CommandSource::Player, sel1});
+            inbox.push_back({1, CommandSource::AI, ai1});
+            inbox.push_back({0, CommandSource::Player, move1});
+            for (Pending& item : inbox) {
+                const SubmitResult r = sched.submit(item.player, item.source, std::move(item.ev));
+                CHECK(r.ok());
+                if (item.player == 0) human_acks.push_back({r.sequence, r.scheduled_tick});
+            }
+        }
+
+        // Refused submissions (not scheduled, invalid player) must not advance sequence or alter bytes.
+        CHECK(sched.submit(0, CommandSource::Player, EventData(EventType::Chat)).status == RejectReason::NotScheduled);
+        CHECK(sched.submit(99, CommandSource::Player, ev::select({1})).status == RejectReason::InvalidPlayer);
+
+        // Drain tick 1: commands admitted BEFORE tick 1 cutoff land on effect tick 1, ordered player 0 then AI player 1.
+        CommandBatch b1 = sched.drain(1);
+        CHECK(b1.tick == 1 && b1.commands.size() == 3);
+        for (const Command& c : b1.commands) drain_order.push_back({c.header.player, c.header.sequence});
+        rec.batches.push_back(b1);
+
+        // Submit AFTER tick 1 cutoff: lands strictly on effect tick 2 (not tick 1).
+        const SubmitResult r_after = sched.submit(0, CommandSource::Player, ev::stop());
+        CHECK(r_after.ok() && r_after.scheduled_tick == 2 && r_after.sequence == 2);
+        human_acks.push_back({r_after.sequence, r_after.scheduled_tick});
+
+        CommandBatch b2 = sched.drain(2);
+        CHECK(b2.tick == 2 && b2.commands.size() == 1);
+        for (const Command& c : b2.commands) drain_order.push_back({c.header.player, c.header.sequence});
+        rec.batches.push_back(b2);
+
+        encoded_out = rec.to_bytes();
+    };
+
+    std::vector<uint8_t> ref_bytes, admitted_bytes;
+    std::vector<std::pair<uint32_t, uint64_t>> ref_acks, admitted_acks;
+    std::vector<std::pair<uint16_t, uint32_t>> ref_order, admitted_order;
+    run_stream(false, ref_bytes, ref_acks, ref_order);
+    run_stream(true, admitted_bytes, admitted_acks, admitted_order);
+
+    CHECK(ref_bytes == admitted_bytes);
+    CHECK(ref_acks == admitted_acks);
+    CHECK(ref_order == admitted_order);
+    // Verify canonical drain order: player 0 seq 0, player 0 seq 1, AI player 1 seq 0 on tick 1; player 0 seq 2 on tick 2.
+    CHECK(ref_order.size() == 4);
+    CHECK(ref_order[0] == std::make_pair(uint16_t{0}, uint32_t{0}));
+    CHECK(ref_order[1] == std::make_pair(uint16_t{0}, uint32_t{1}));
+    CHECK(ref_order[2] == std::make_pair(uint16_t{1}, uint32_t{0}));
+    CHECK(ref_order[3] == std::make_pair(uint16_t{0}, uint32_t{2}));
+    CHECK(ref_acks[0].second == 1 && ref_acks[1].second == 1 && ref_acks[2].second == 2);
+}
+
 int main() {
     test_catalogue();
     test_quantizers();
@@ -966,6 +1050,7 @@ int main() {
     test_old_streams();
     test_wide_players();
     test_port_subtypes();
+    test_admission_cutoff_and_bytes_1915();  // #1915 (06)
     if (g_fail) {
         std::printf("%d check(s) failed\n", g_fail);
         return 1;

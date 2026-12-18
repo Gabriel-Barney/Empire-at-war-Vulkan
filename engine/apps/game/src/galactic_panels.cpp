@@ -38,11 +38,28 @@ std::span<const PlanetIndex> GalacticPanels::drag_route(const galactic::Galactic
 }
 
 void GalacticPanels::pending_rename(uint32_t id, uint64_t tick, std::string name) {
-    pending_renames_[id] = {tick, std::move(name)};
+    pending_renames_[id] = {kNoRequestId, true, tick, std::move(name)};
+}
+
+void GalacticPanels::pending_rename_request(RequestId req_id, uint32_t id, std::string name) {
+    if (req_id == kNoRequestId) return;
+    pending_renames_[id] = {req_id, false, 0, std::move(name)};
+}
+
+void GalacticPanels::on_rename_ack(const AdmissionAck& ack) {
+    if (ack.id == kNoRequestId || ack.rename_object == 0) return;
+    const auto it = pending_renames_.find(ack.rename_object);
+    if (it == pending_renames_.end() || it->second.request_id != ack.id) return;
+    if (ack.stage == AckStage::Scheduled) {
+        it->second.scheduled = true;
+        it->second.tick = ack.effect_tick;
+    } else if (ack.stage == AckStage::Refused) {
+        pending_renames_.erase(it);
+    }
 }
 
 void GalacticPanels::expire_renames(uint64_t frame) {
-    std::erase_if(pending_renames_, [frame](const auto& entry) { return entry.second.tick <= frame; });
+    std::erase_if(pending_renames_, [frame](const auto& entry) { return entry.second.scheduled && entry.second.tick <= frame; });
 }
 
 std::string_view GalacticPanels::displayed_object_name(const galactic::GalacticSim& g, objects::ObjectHandle object) const {

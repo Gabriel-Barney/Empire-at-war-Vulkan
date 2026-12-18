@@ -17,6 +17,7 @@
 #include "alamo/objects/object_types.hpp"
 #include "alamo/sim/game_modes.hpp"
 #include "alamo/tactical/movement/space_avoid.hpp"
+#include "alamo/test/stub_battle_view.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/ui/hud_world.hpp"
 #include "alamo/ui/tactical_hud.hpp"
@@ -320,6 +321,146 @@ void test_radar_blip_types() {
     CHECK(iconed->radar_icon == "i_radar_isd.tga" && iconed->radar_icon_size.x == 0.1f && iconed->radar_icon_size.y == 0.08f);
 }
 
+// #1916 (07): immutable PublishedPickView + picking and box-selection against displayed interpolated poses
+// (NOT live TacticalBattle positions), visibility/target flags, formation facts, and control-group preservation.
+void test_published_pick_view_and_displayed_pose_1916() {
+    MemoryProvider files;
+    files.add("Data\\XML\\GameObjectFiles.xml", "<GameObjectFiles><File>Pick1916.xml</File></GameObjectFiles>");
+    files.add("Data\\XML\\Pick1916.xml", R"(<?xml version="1.0"?>
+<Pick1916>
+  <SpaceUnit Name="P16_Fighter"><Behavior>SELECTABLE</Behavior><CategoryMask>Fighter</CategoryMask>
+    <Mouse_Collide_Override_Sphere_Radius>45.0</Mouse_Collide_Override_Sphere_Radius></SpaceUnit>
+  <SpaceUnit Name="P16_Hero"><Behavior>SELECTABLE</Behavior><CategoryMask>SpaceHero</CategoryMask>
+    <Custom_Hard_XExtent>25</Custom_Hard_XExtent></SpaceUnit>
+  <SpaceUnit Name="P16_Structure"><Behavior>SELECTABLE</Behavior><CategoryMask>Structure</CategoryMask>
+    <HardPoints>HP_Laser</HardPoints><Custom_Hard_XExtent>40</Custom_Hard_XExtent></SpaceUnit>
+  <SpaceUnit Name="P16_NonSel"><Behavior>SELECTABLE</Behavior><Not_Really_Selectable>Yes</Not_Really_Selectable>
+    <Custom_Hard_XExtent>20</Custom_Hard_XExtent></SpaceUnit>
+</Pick1916>
+)");
+    files.add("Data\\XML\\FactionFiles.xml", "<Faction_Files></Faction_Files>");
+    objects::ObjectTypeDatabase raw;
+    objects::GameObjectTypes types;
+    CHECK(raw.load(files) && types.build(raw, &files));
+    const objects::TypeIndex t_fighter = types.resolve_name("P16_Fighter");
+    const objects::TypeIndex t_hero = types.resolve_name("P16_Hero");
+    const objects::TypeIndex t_struct = types.resolve_name("P16_Structure");
+    const objects::TypeIndex t_nonsel = types.resolve_name("P16_NonSel");
+    CHECK(t_fighter != objects::kNone && t_hero != objects::kNone && t_struct != objects::kNone && t_nonsel != objects::kNone);
+
+    objects::IdCounter ids;
+    sim::SpaceMode mode(types, ids, 2u);
+    auto spawn_u = [&](objects::TypeIndex t, int32_t owner, Vec3 pos) {
+        objects::SpawnParams sp;
+        sp.type = t;
+        sp.owner = owner;
+        sp.position = pos;
+        sp.facing = {1.0f, 0.0f, 0.0f};
+        return mode.spawn(sp);
+    };
+    const objects::ObjectHandle h_own = spawn_u(t_fighter, 0, {0.0f, 0.0f, 0.0f});
+    const objects::ObjectHandle h_squad2 = spawn_u(t_fighter, 0, {50.0f, 0.0f, 0.0f});
+    const objects::ObjectHandle h_hero = spawn_u(t_hero, 0, {-200.0f, 0.0f, 0.0f});
+    const objects::ObjectHandle h_enemy_vis = spawn_u(t_struct, 1, {300.0f, 0.0f, 0.0f});
+    const objects::ObjectHandle h_enemy_fog = spawn_u(t_fighter, 1, {-400.0f, 0.0f, 0.0f});
+    const objects::ObjectHandle h_enemy_stealth = spawn_u(t_fighter, 1, {500.0f, 0.0f, 0.0f});
+    const objects::ObjectHandle h_hidden = spawn_u(t_fighter, 1, {600.0f, 0.0f, 0.0f});
+    const objects::ObjectHandle h_nonsel = spawn_u(t_nonsel, 0, {0.0f, 0.0f, 100.0f});
+
+    const uint32_t id_own = static_cast<uint32_t>(mode.primary().id(h_own));
+    const uint32_t id_sq2 = static_cast<uint32_t>(mode.primary().id(h_squad2));
+    const uint32_t id_hero = static_cast<uint32_t>(mode.primary().id(h_hero));
+    const uint32_t id_evis = static_cast<uint32_t>(mode.primary().id(h_enemy_vis));
+    const uint32_t id_efog = static_cast<uint32_t>(mode.primary().id(h_enemy_fog));
+    const uint32_t id_estealth = static_cast<uint32_t>(mode.primary().id(h_enemy_stealth));
+    const uint32_t id_hid = static_cast<uint32_t>(mode.primary().id(h_hidden));
+    const uint32_t id_nonsel = static_cast<uint32_t>(mode.primary().id(h_nonsel));
+
+    test::StubBattleView battle;
+    battle.space = true;
+    battle.fog_on = true;
+    battle.enemies.push_back({0, 1});
+    battle.unit(mode.primary().id(h_enemy_fog)).fog_hidden = true;
+    battle.unit(mode.primary().id(h_enemy_stealth)).active.insert(tactical::abilities::kStealth);
+    // Squad container linking id_own and id_sq2.
+    battle.unit(mode.primary().id(h_own)).container = 999;
+    battle.unit(mode.primary().id(h_squad2)).container = 999;
+    // Locked fleet group with h_own + h_hero.
+    battle.groups_on = true;
+    sim::FleetGroup fg;
+    fg.id = 4;
+    fg.owner = 0;
+    fg.locked = true;
+    fg.members = {sim::FleetMember{mode.primary().id(h_own), 0, 0}, sim::FleetMember{mode.primary().id(h_hero), 0, 0}};
+    battle.groups.push_back(fg);
+
+    std::array<std::vector<uint32_t>, 10> cgroups{};
+    cgroups[1] = {id_hero, id_own};
+
+    const std::vector<float> radii = game::mouse_sphere_radii(types);
+    const game::PublishedPickView pv = game::capture_pick_view(
+        mode, &battle, types, radii, 0, [id_hid](objects::ObjectId id) { return static_cast<uint32_t>(id) == id_hid; },
+        /*tick=*/15, /*gen=*/2, /*mode_instance=*/5, &cgroups);
+
+    // Verify captured facts: radii, visibility, ownership, target flags, formation facts, control groups.
+    const auto* p_own = pv.find(id_own);
+    const auto* p_hero = pv.find(id_hero);
+    const auto* p_evis = pv.find(id_evis);
+    const auto* p_efog = pv.find(id_efog);
+    const auto* p_estealth = pv.find(id_estealth);
+    const auto* p_hid = pv.find(id_hid);
+    const auto* p_nonsel = pv.find(id_nonsel);
+    CHECK(p_own && near(p_own->pick_radius, 45.0f, 1e-4f) && p_own->selectable && p_own->ally_to_local && !p_own->enemy_to_local);
+    CHECK(p_own && p_own->fleet_group_id == 4 && p_own->fleet_group_locked && near(p_own->formation_offset_x, 100.0f, 1e-3f));
+    CHECK(p_hero && p_hero->is_hero && p_hero->fleet_group_id == 4 && near(p_hero->formation_offset_x, -100.0f, 1e-3f));
+    CHECK(p_evis && p_evis->is_structure && p_evis->has_hardpoints && p_evis->enemy_to_local && !p_evis->fog_hidden);
+    CHECK(p_efog && p_efog->fog_hidden && !pv.pickable_target(*p_efog));
+    CHECK(p_estealth && p_estealth->stealthed && !pv.pickable_target(*p_estealth));
+    CHECK(p_hid && p_hid->script_hidden && !pv.pickable_target(*p_hid));
+    CHECK(p_nonsel && p_nonsel->not_really_selectable && !pv.selectable_by_local(*p_nonsel));
+    CHECK(pv.control_group(1).size() == 2 && pv.control_group(1)[0] == id_own && pv.control_group(1)[1] == id_hero);
+
+    // Move live objects in mode far away after capture: displayed picking must use DisplayedPose, NOT live positions!
+    mode.primary().set_position(h_own, {9000.0f, 0.0f, 0.0f});
+    mode.primary().set_position(h_enemy_vis, {9500.0f, 0.0f, 0.0f});
+
+    // Displayed interpolated poses place id_own at x = +120 and id_evis at x = +360 (interpolated mid-tick).
+    const std::vector<game::DisplayedPose> displayed = {
+        {id_own, {120.0f, 0.0f, 0.0f}, 0.0f, true},
+        {id_sq2, {170.0f, 0.0f, 0.0f}, 0.0f, true},
+        {id_hero, {-200.0f, 0.0f, 0.0f}, 0.0f, true},
+        {id_evis, {360.0f, 0.0f, 0.0f}, 0.0f, true},
+        {id_efog, {-400.0f, 0.0f, 0.0f}, 0.0f, true},
+        {id_estealth, {500.0f, 0.0f, 0.0f}, 0.0f, true},
+        {id_hid, {600.0f, 0.0f, 0.0f}, 0.0f, true},
+        {id_nonsel, {120.0f, 0.0f, 100.0f}, 0.0f, true},
+    };
+    const ui::View cam = make_test_view();
+
+    // Ray at old capture pos (x = 0) misses id_own; ray at displayed interpolated pose (x = 85, 35 units from 120 within 45 sphere) hits id_own!
+    CHECK(!game::pick_displayed_world(pv, displayed, cam, ray_y(0.0f, 0.0f)).has_value());
+    const auto hit_own = game::pick_displayed_world(pv, displayed, cam, ray_y(85.0f, 0.0f));
+    CHECK(hit_own && hit_own->id == id_own);
+    const auto hit_evis = game::pick_displayed_world(pv, displayed, cam, ray_y(360.0f, 0.0f));
+    CHECK(hit_evis && hit_evis->id == id_evis);
+
+    // Hidden / fogged / stealthed enemies are NOT picked even when a ray aims straight at their displayed pose.
+    CHECK(!game::pick_displayed_world(pv, displayed, cam, ray_y(-400.0f, 0.0f)).has_value());
+    CHECK(!game::pick_displayed_world(pv, displayed, cam, ray_y(500.0f, 0.0f)).has_value());
+    CHECK(!game::pick_displayed_world(pv, displayed, cam, ray_y(600.0f, 0.0f)).has_value());
+
+    // Box selection uses displayed interpolated pose, expands squad (id_own -> includes id_sq2), skips not_really_selectable & enemy.
+    float sx = 0.0f, sy = 0.0f;
+    CHECK(ui::project(cam, {120.0f, 0.0f, 0.0f}, sx, sy));
+    ui::DragRect rect;
+    rect.x0 = static_cast<int32_t>(sx) - 10;
+    rect.y0 = static_cast<int32_t>(sy) - 10;
+    rect.x1 = static_cast<int32_t>(sx) + 10;
+    rect.y1 = static_cast<int32_t>(sy) + 10;
+    const std::vector<uint32_t> boxed = game::box_select_displayed(pv, displayed, cam, rect);
+    CHECK(boxed.size() == 2 && boxed[0] == id_own && boxed[1] == id_sq2);
+}
+
 }  // namespace
 
 int main() {
@@ -327,6 +468,7 @@ int main() {
     test_sphere_override();
     test_nearest_hit_order();
     test_radar_blip_types();
+    test_published_pick_view_and_displayed_pose_1916();  // #1916 (07)
     std::printf(g_fail == 0 ? "game world pick tests passed\n" : "%d game world pick check(s) FAILED\n", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

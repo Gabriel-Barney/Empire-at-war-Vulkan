@@ -79,74 +79,8 @@ void App::post_tick() {
         ft_.battle_capture += static_cast<float>(ms_since(capture_start));
         if (const sim::TacticalBattle* b = session_->battle()) {
             const objects::ObjectStore& st = session_->host().modes().top_tactical()->primary();
-            const game::GameSession* gs = session_.get();
-#ifdef ALAMO_SIM_HAVE_ANIM
-            // aud1 t03 (legacy docs/re/AUDIO.md §9.4): the AnimationSFXMaps SOUND rows the battle's animation crossed, attached to their object.
-            if (const sim::SimAnimation* an = session_->animation())
-                if (const sim::GameMode* top = session_->host().modes().top()) {
-                    std::vector<GameAudioHost::AnimSound> snd;
-                    for (const sim::SimAnimation::FrameEvent& e : an->events(*top))
-                        if (e.def && e.def->kind == anim::AnimEventDef::Kind::Sound)
-                            snd.push_back({static_cast<uint64_t>(e.id), e.def->name, e.position});
-                    audio_.animation_sounds(snd);
-                    // spin-away deaths (the host voices each corpse once).
-                    std::vector<GameAudioHost::SpinDeath> spins;
-                    for (const anim::Corpse& c : an->corpses(*top))
-                        if (c.spin_away)
-                            spins.push_back({static_cast<uint64_t>(c.id), static_cast<objects::TypeIndex>(c.info.object_type),
-                                             {c.info.position[0], c.info.position[1], c.info.position[2]}});
-                    if (!spins.empty()) audio_.spin_away_deaths(spins, data_.types);
-                }
-#endif
-            audio_.set_corruption_mission(session_->battles() && session_->battles()->active_corruption_player() >= 0);  // mcx4 t13
             auto& observers = session_ui_.battle.observers;
-            const sim::LiveBattleReadView overlay_view(*b);
-            if (observers.reserves_grew(overlay_view, local_player())) {
-                // ledger: consumes GameConstants.CB_Flash_Count
-                session_ui_.presenter.flash_component("b_reinforcement", hud_consts_.cb_flash_count, now_s_);
-            }
-            if (const auto won = observers.victory(overlay_view, local_player())) {
-                const bool corrupt = session_->battles() && session_->battles()->active_corruption_player() >= 0;
-                session_ui_.battle.win_banner = txt(game::win_lose_banner_text(*won, corrupt), U"");
-                // ledger: consumes GameConstants.Win_Message_Color
-                session_ui_.battle.win_banner_color = *won ? hud_consts_.win_message_color : hud_consts_.lose_message_color;  // ledger: consumes GameConstants.Lose_Message_Color
-            }
-            battle_overlays_.effects(overlay_view, now_s_);
-            if (!bview_.space()) battle_overlays_.ground_tints(overlay_view, bview_.frame().objects, hud_consts_, now_s_);
-            bview_.bombard_tick(overlay_view.tick_records()->bombard_flashes());  // #314 the bombardment lights, once per tick
-            const auto cues = observers.tick_events(overlay_view, st, local_player(),
-                                                     [this](objects::TypeIndex type) { return shot_z_adjust(type); });
-            audio_.battle_tick(*b, st, data_.types, local_player(),
-                               [gs](objects::ObjectId id) { return gs->script_hidden(id); });  // q6 t19 §10.3
-            // #479 (docs/re/RADAR_BLIPS_AND_BOX.md §3 [H]): a 4 s pulsing radar_blip where the base was attacked.
-            for (const Vec3& p : audio_.take_base_attack_pings()) observers.radar_events.ping(p.x, p.y, 4.0f);
-            {  // aud1 t07 (legacy docs/re/AUDIO.md §9.7): the tactical intro speech, campaign battles only, not story-linked ones.
-                // [port] The port hosts a skirmish as a galactic hop, so "no galactic parent" is the skirmish / attract
-                // session kind; benchmark runs stay silent so their speech-done notifications do not change.
-                const bool campaign = session_->spec().kind == game::SessionKind::Campaign && !demo_session() && !bench_active();
-                const std::string intro = observers.intro(overlay_view, audio_, galaxy(), data_.types, local_player(), campaign,
-                                                          presentation_cinematic() || cine().shot.active());
-                // mcx4 t14 (legacy docs/re/AUDIO.md §9.7 step 5, 0x2fc7a0): with the line queued, the local faction's
-                // Tactical_Intro_Command_Bar_Movie_Name plays on the command bar's advisor slot. [port] looped until the
-                // line ends (retail times it from the speech event, [M]); a story movie on the slot keeps it.
-                if (!intro.empty() && !advisor_.story_playing())
-                    for (const data::GameObjectRecord* rec : data_.db.find_game_objects(local_faction()))
-                        if (rec->type == "Faction") {
-                            const std::string name(data::trim(rec->element.child_text("Tactical_Intro_Command_Bar_Movie_Name")));
-                            std::string err;
-                            if (!name.empty() && open_advisor_movie(name, true, &err)) {
-                                advisor_.light_loop = false;
-                                session_ui_.battle.intro_movie_line = intro;
-                            } else if (!name.empty()) {
-                                std::fprintf(stderr, "intro movie %s: %s\n", name.c_str(), err.c_str());
-                            }
-                            break;
-                        }
-            }
-            for (const TswCue& c : cues) {  // legacy docs/re/TSW_PLANET_DESTROY.md §11
-                if (c.kind == TswCue::Kind::Firing) tsw_shot_begin(c, overlay_view, st);              // 0x2ccf30: the firing shot
-                else if (c.kind == TswCue::Kind::PlanetDestroyed) tsw_shake(c, overlay_view);        // 0x2cdbb0 at the dummy
-            }
+            pump_battle_post_tick(*b, st);
             {  // radar pings (deaths, capture-point transitions) and the story's blips: read-only presentation
                 const lua::StoryModel* tac_story = nullptr;
 #ifdef ALAMO_SIM_HAVE_STORY
@@ -210,27 +144,49 @@ void App::step_sim() {
         begin_battle();  // a failed view clears the fade, so this runs only once
         return;
     }
+    // #1915 (06): always service queued controls/commands first (including while paused or held by a gate).
+    if (session_) drain_and_reconcile_admission();
     const game::SimGateInput start = sim_gate_input();
     const game::SimTickPlan plan = game::sim_tick_plan(start);
+    if (session_ && plan.hold != session_ui_.admission.active_gate_hold) {
+        submit_control({game::ControlOpKind::SetGateHold, false, plan.hold});
+    }
+    auto after_tick_reconcile = [this] {
+        post_tick();
+        if (session_->in_battle() &&
+            session_ui_.admission.selection.on_published_tick(session_->host().frame(), synced_selection()))
+            session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
+        session_ui_.last_submit_frame = session_ui_.admission.selection.pending() ? UINT64_MAX : 0;
+    };
     const bool campaign = plan.schedule == game::SimSchedule::Realtime && screen() == Screen::Galactic;
     if (!campaign) display_.campaign.reset();
     switch (plan.schedule) {
-        case game::SimSchedule::Hold: return;
+        case game::SimSchedule::Hold:
+            if (session_ && session_ui_.admission.single_step_pending && plan.hold == game::SimHold::None) {
+                session_ui_.admission.single_step_pending = false;
+                if (session_->single_step_tick()) after_tick_reconcile();
+            }
+            return;
         case game::SimSchedule::FastRun:  // the demo's / a skirmish's hidden galaxy runs fast until the battle is pushed
         case game::SimSchedule::Smoke:    // a battle start / end ends the frame's ticks (the presentation catches up)
             for (int i = 0; i < plan.max_ticks && game::sim_keeps_ticking(plan, start, sim_gate_input()); ++i)
-                if (session_->tick()) post_tick();
+                if (session_->tick()) after_tick_reconcile();
             return;
         case game::SimSchedule::Benchmark:  // BM2a: the benchmark's own schedule (app_benchmark.cpp)
             bench_step_sim();
             return;
         case game::SimSchedule::Realtime: break;
     }
+    if (session_ && session_ui_.admission.single_step_pending) {
+        session_ui_.admission.single_step_pending = false;
+        if (session_->single_step_tick()) after_tick_reconcile();
+        return;
+    }
     const auto now = static_cast<uint32_t>(ms_since(t0_));
     if (campaign && !display_.campaign.begin(now)) return;
     if (session_->loop_iteration(now)) {
         if (demo_session()) driver_.demo.begin_tick(now_s_);
-        post_tick();
+        after_tick_reconcile();
         // #1481: stamp after sim tick + snapshot capture so render_alpha() starts at 0 rather than T_sim / period
         // (avoids forward jump on tick frames followed by clamp-at-1.0 stall until the next tick).
         prev_tick_ms_ = last_tick_ms_;
@@ -246,47 +202,144 @@ std::vector<uint32_t> App::synced_selection() const {
     return v;
 }
 
-// Unit responses (legacy docs/re/AUDIO.md 3.3; #805): GameAudioHost::respond picks the units, the speaker and the line.
+// Unit responses (legacy docs/re/AUDIO.md 3.3; #805 / #1914 05c): GameAudioHost::respond picks the units, the speaker
+// and the line. In tactical battles, reads ONLY immutable CopiedOrderFacts published alongside the battle view plus
+// current local modifiers (never live ObjectStore or TacticalBattle reads).
 void App::respond(const commands::EventData& ev) {
     if (!session_) return;
-    const sim::GameMode* top = session_->host().modes().top();
-    if (!top) return;
     GameAudioHost::OrderWorld world;
-    world.store = &top->primary();
-    world.tactical = top->tactical();
     world.local_player = local_player();
     world.selection = session_ui_.orders.selection();
     world.take_click_added = [this] { return session_ui_.orders.take_click_added(); };
     world.alt = controls_.world.alt();
     world.shift = controls_.world.shift();
-    std::optional<sim::LiveBattleReadView> battle;  // #811 respond's battle reads
-    if (world.tactical)
-        if (const sim::TacticalBattle* b = session_->battle()) battle.emplace(*b);
-    world.battle = battle ? &*battle : nullptr;
+    if (screen() == Screen::Battle || bview_.active()) {
+        const auto pub = bview_.latest_publication();
+        const auto facts = pub ? published_order_facts(*pub) : nullptr;
+        if (!facts) return;
+        world.tactical = true;
+        world.copied = facts.get();
+        audio_.respond(data_.types, ev, world);
+        return;
+    }
+    const sim::GameMode* top = session_->host().modes().top();
+    if (!top) return;
+    world.store = &top->primary();
+    world.tactical = top->tactical();
     world.galaxy = session_->galaxy();
     audio_.respond(data_.types, ev, world);
 }
 
-commands::SubmitResult App::submit(commands::EventData ev, bool voice) {
-    if (!session_) return {commands::RejectReason::NotScheduled};
+void App::drain_and_reconcile_admission() {
+    if (!session_) return;
+    const auto summary = session_ui_.admission.queue().drain_on_owner(
+        *session_, session_ui_.admission.session_generation, session_->active_mode_instance());
+    if (summary.gate_hold_update) session_ui_.admission.active_gate_hold = *summary.gate_hold_update;
+    if (summary.single_step_requested) session_ui_.admission.single_step_pending = true;
+    std::vector<game::AdmissionAck> replies;
+    session_ui_.admission.queue().take_replies(replies);
+    if (replies.empty()) return;
+    const std::vector<uint32_t> synced = synced_selection();
+    for (const game::AdmissionAck& ack : replies) {
+        session_ui_.panels.on_rename_ack(ack);
+        if (session_ui_.admission.selection.on_ack(ack, synced))
+            session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
+    }
+    session_ui_.last_submit_frame = session_ui_.admission.selection.pending() ? UINT64_MAX : 0;
+}
+
+game::AdmissionAck App::submit_control(game::ControlRequest ctrl) {
+    game::AdmissionAck out;
+    if (!session_) {
+        out.stage = game::AckStage::Refused;
+        out.refusal = game::AdmissionRefusal::NoSession;
+        return out;
+    }
+    const game::AdmissionAck accepted = session_ui_.admission.queue().enqueue_control(
+        session_ui_.admission.session_generation, session_->active_mode_instance(), ctrl);
+    if (accepted.refused()) return accepted;
+    const auto summary = session_ui_.admission.queue().drain_on_owner(
+        *session_, session_ui_.admission.session_generation, session_->active_mode_instance());
+    if (summary.gate_hold_update) session_ui_.admission.active_gate_hold = *summary.gate_hold_update;
+    if (summary.single_step_requested) session_ui_.admission.single_step_pending = true;
+    std::vector<game::AdmissionAck> replies;
+    session_ui_.admission.queue().take_replies(replies);
+    const std::vector<uint32_t> synced = synced_selection();
+    for (const game::AdmissionAck& ack : replies) {
+        session_ui_.panels.on_rename_ack(ack);
+        if (session_ui_.admission.selection.on_ack(ack, synced))
+            session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
+        if (ack.id == accepted.id) out = ack;
+    }
+    return out;
+}
+
+game::AdmissionAck App::submit_correlated(commands::EventData ev, bool voice,
+                                          std::optional<game::StableObjectRef> target,
+                                          uint32_t rename_object, std::string rename_name) {
+    game::AdmissionAck out;
+    if (!session_) {
+        out.stage = game::AckStage::Refused;
+        out.refusal = game::AdmissionRefusal::NoSession;
+        out.reject_reason = commands::RejectReason::NotScheduled;
+        return out;
+    }
     if (voice) respond(ev);  // UiOrder::voice false: the double-click order replays no unit response (spec §1.4)
-    // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q10, click path 0x37250): the selected objects flash (rapid GUI flash). [port] every
-    // local Select order in battle (click, double click, box); retail's box path was not traced.
-    if (ev.type() == commands::EventType::Select && screen() == Screen::Battle)
-        for (const uint32_t id : ev.ids("ids")) battle_overlays_.rapid_flash(id, now_s_);
+    // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q10, click path 0x37250): the selected objects flash (rapid GUI flash) on the
+    // input frame, never replayed on scheduler acknowledgement (#1914 05c).
+    if (screen() == Screen::Battle) battle_overlays_.on_local_order(ev, now_s_);
     const std::string name(ev.def().name);
     std::string detail;  // galactic moves: which fleet / planet / player (the reason alone hid the playtest failure)
     if (ev.type() == commands::EventType::MoveObjectToObject)
         detail = " (object " + std::to_string(ev.u("object")) + " -> target " + std::to_string(ev.u("target")) + ", player " +
                  std::to_string(local_player()) + ")";
-    const commands::SubmitResult r = session_->submit(std::move(ev));
-    if (!r.ok()) {
-        std::fprintf(stderr, "submit %s refused: %s%s\n", name.c_str(), std::string(commands::reject_reason_name(r.status)).c_str(), detail.c_str());
+    const bool is_select = ev.type() == commands::EventType::Select;
+    std::vector<uint32_t> predicted_sel;
+    if (is_select) predicted_sel = ev.ids("ids");
+
+    const game::AdmissionAck accepted = session_ui_.admission.queue().enqueue_command(
+        session_ui_.admission.session_generation, session_->active_mode_instance(), std::move(ev), target, predicted_sel,
+        rename_object, rename_name);
+    if (accepted.refused()) {
+        std::fprintf(stderr, "submit %s refused: %s%s\n", name.c_str(), game::admission_refusal_name(accepted.refusal), detail.c_str());
+        ++totals_.refused;
+        return accepted;
+    }
+    if (is_select) {
+        session_ui_.admission.selection.on_local_select(accepted.id, std::move(predicted_sel));
+        session_ui_.last_submit_frame = UINT64_MAX;
+    }
+    if (rename_object != 0) session_ui_.panels.pending_rename_request(accepted.id, rename_object, std::move(rename_name));
+
+    const auto summary = session_ui_.admission.queue().drain_on_owner(
+        *session_, session_ui_.admission.session_generation, session_->active_mode_instance());
+    if (summary.gate_hold_update) session_ui_.admission.active_gate_hold = *summary.gate_hold_update;
+    if (summary.single_step_requested) session_ui_.admission.single_step_pending = true;
+    std::vector<game::AdmissionAck> replies;
+    session_ui_.admission.queue().take_replies(replies);
+    const std::vector<uint32_t> synced = synced_selection();
+    for (const game::AdmissionAck& ack : replies) {
+        session_ui_.panels.on_rename_ack(ack);
+        if (session_ui_.admission.selection.on_ack(ack, synced))
+            session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
+        if (ack.id == accepted.id) out = ack;
+    }
+    if (out.refused()) {
+        const char* why = out.refusal == game::AdmissionRefusal::SchedulerRejected
+                              ? commands::reject_reason_name(out.reject_reason).data()
+                              : game::admission_refusal_name(out.refusal);
+        std::fprintf(stderr, "submit %s refused: %s%s\n", name.c_str(), why, detail.c_str());
         ++totals_.refused;
     }
     if (std::getenv("ALAMO_GAME_TRACE")) std::printf("trace: submit %s at tick %" PRIu64 "\n", name.c_str(), session_->host().frame());
-    session_ui_.last_submit_frame = session_->host().frame() + 1;
-    return r;
+    session_ui_.last_submit_frame = session_ui_.admission.selection.pending() ? UINT64_MAX : 0;
+    return out;
+}
+
+commands::SubmitResult App::submit(commands::EventData ev, bool voice) {
+    const game::AdmissionAck ack = submit_correlated(std::move(ev), voice);
+    if (ack.scheduled()) return {commands::RejectReason::None, ack.effect_tick, ack.sequence};
+    return {ack.reject_reason != commands::RejectReason::None ? ack.reject_reason : commands::RejectReason::NotAllowed, 0, 0};
 }
 
 // Commands of this frame (translator, HUD, hotkeys, panels, screens) -> the session. Pause entries toggle the pause
@@ -353,7 +406,8 @@ void App::route_commands(std::vector<commands::EventData>& cmds, std::span<const
 void App::toggle_pause() {
     if (!session_) return;
     const bool want = !session_->pause_requested();
-    if (session_->set_paused(want)) {
+    const game::ControlOpKind op = want ? game::ControlOpKind::Pause : game::ControlOpKind::Resume;
+    if (submit_control({op, want, game::SimHold::None}).scheduled()) {
         controls_.hotkeys.set_paused(want);
         std::printf("pause: %s at tick %" PRIu64 "\n", want ? "requested" : "resumed", session_->host().frame());
     }
@@ -435,7 +489,7 @@ void App::host_request(const game::host_req::SelectWing& r) { select_wing(r.wing
 void App::host_request(const game::host_req::ToggleFleetCohesion&) { toggle_fleet_cohesion(); }
 void App::toggle_fleet_cohesion() {
     if (!session_ || !bview_.space()) return;
-    session_->toggle_fleet_cohesion();
+    submit_control({game::ControlOpKind::SetFleetCohesion, !session_->fleet_cohesion(), game::SimHold::None});
     if (menu_.options.camera.fleet_cohesion == session_->fleet_cohesion()) return;
     menu_.options.camera.fleet_cohesion = session_->fleet_cohesion();
     save_game_options();
@@ -501,7 +555,8 @@ void App::host_request(const game::host_req::RadarClickDone&) {  // #1048 (see h
 }
 void App::host_request(const game::host_req::OpenStorySummary&) { open_story_summary(); }
 void App::host_request(const game::host_req::ToggleFastForward&) {
-    session_->set_fast_forward(!session_->fast_forward());
+    if (!session_) return;
+    submit_control({game::ControlOpKind::SetFastForward, !session_->fast_forward(), game::SimHold::None});
     ++totals_.fast_toggles;
 }
 void App::host_request(const game::host_req::ActivateSpecialFleet& r) { activate_special_fleet(r.fleet, r.planet); }
@@ -719,6 +774,14 @@ void App::galactic_input() {
 const ui::WorldPickTests* App::world_pick_tests() {
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     if (!tm) return nullptr;
+    // #1916 (07): pick against immutable PublishedPickView using the displayed interpolated poses when available.
+    if (const auto pub = bview_.latest_publication()) {
+        if (const auto pv = published_pick_view(*pub)) {
+            const auto poses = displayed_poses_from_objects(bview_.frame().objects);
+            session_ui_.battle.pick_tests = game::displayed_pick_tests(pv, poses, tm);
+            return &session_ui_.battle.pick_tests;
+        }
+    }
     if (controls_.pick_radii.size() != data_.types.size()) controls_.pick_radii = game::mouse_sphere_radii(data_.types);
     const game::GameSession* gs = session_.get();
     session_ui_.battle.pick_tests = game::tactical_pick_tests(*tm, session_->battle(), controls_.pick_radii,

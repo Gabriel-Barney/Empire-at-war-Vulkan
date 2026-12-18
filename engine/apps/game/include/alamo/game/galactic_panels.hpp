@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "alamo/game/command_admission.hpp"
 #include "alamo/game/galactic_hud_feed.hpp"
 #include "alamo/game/galactic_pick.hpp"
 #include "alamo/ui/hud_panels.hpp"
@@ -59,6 +60,9 @@ public:
     void clear_route() { route_fleet_ = 0; }
 
     void pending_rename(uint32_t id, uint64_t tick, std::string name);
+    // #1915 (06): correlated rename timing backed by scheduler acknowledgements (replaces optimistic frame guesses).
+    void pending_rename_request(RequestId req_id, uint32_t id, std::string name);
+    void on_rename_ack(const AdmissionAck& ack);
     void expire_renames(uint64_t frame);
     std::string_view displayed_object_name(const galactic::GalacticSim& galaxy, objects::ObjectHandle object) const;
 
@@ -85,7 +89,9 @@ private:
     uint32_t route_fleet_ = 0, route_target_ = 0;
     std::vector<PlanetIndex> route_;
     struct PendingRename {
-        uint64_t tick;
+        RequestId request_id = kNoRequestId;
+        bool scheduled = true;  // false while awaiting scheduler ack
+        uint64_t tick = 0;
         std::string name;
     };
     std::map<uint32_t, PendingRename> pending_renames_;

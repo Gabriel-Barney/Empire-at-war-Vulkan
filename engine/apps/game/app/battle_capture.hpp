@@ -2,6 +2,7 @@
 // Runs strictly on the simulation owner's JobSystem (never GpuCore::js) and pins immutable versions of
 // SnapshotTypeTable and BeamStyleTable into every PublishedSnapshot.
 #pragma once
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -13,12 +14,15 @@
 
 #include "alamo/game/battle_fx.hpp"
 #include "alamo/game/game_session.hpp"
+#include "alamo/game/order_feedback.hpp"
+#include "alamo/game/world_pick.hpp"
 #include "alamo/game/script_cinematics.hpp"
 #include "alamo/game/tactical_hud_feed.hpp"
 #include "alamo/jobs/job_system.hpp"
 #include "alamo/render/ability_fx.hpp"
 #include "alamo/render/sim_beams.hpp"
 #include "alamo/render/snapshot_exchange.hpp"
+#include "alamo/render/transient_effects.hpp"
 #include "alamo/render/weather_fx.hpp"
 
 namespace alamo::game {
@@ -64,6 +68,7 @@ struct BattleCaptureOutput {
     size_t hud_alloc_bytes = 0;
     size_t hud_retained_bytes = 0;
     std::shared_ptr<const render::PublishedSnapshot> snapshot;
+    std::vector<render::SnapshotEvent> events;  // #1911 (04b): ordered per-tick events committed on publish
 };
 
 class BattleCapture {
@@ -92,6 +97,7 @@ private:
     std::shared_ptr<const render::SnapshotTypeTable> table_;
     std::shared_ptr<const render::BeamStyleTable> beam_styles_;
     const objects::GameObjectTypes* types_ = nullptr;
+    std::vector<float> pick_radii_;
     int32_t local_player_ = 0;
     bool space_ = true;
     uint64_t generation_ = 1;
@@ -114,5 +120,28 @@ private:
 inline std::shared_ptr<const TacticalHudCopy> published_hud_copy(const render::PublishedSnapshot& pub) {
     return std::static_pointer_cast<const TacticalHudCopy>(pub.hud_payload);
 }
+
+// #1914 (05c): typed accessor for copied tactical order-feedback facts published alongside the snapshot.
+inline std::shared_ptr<const CopiedOrderFacts> published_order_facts(const render::PublishedSnapshot& pub) {
+    return std::static_pointer_cast<const CopiedOrderFacts>(pub.order_facts_payload);
+}
+
+#ifdef ALAMO_GAME_HAVE_UI
+// #1916 (07): typed accessor for the immutable PublishedPickView captured alongside poses.
+inline std::shared_ptr<const PublishedPickView> published_pick_view(const render::PublishedSnapshot& pub) {
+    return std::static_pointer_cast<const PublishedPickView>(pub.pick_view_payload);
+}
+
+inline std::vector<DisplayedPose> displayed_poses_from_objects(std::span<const render::SnapshotObject> objects) {
+    std::vector<DisplayedPose> out;
+    out.reserve(objects.size());
+    for (const render::SnapshotObject& o : objects) {
+        const bool vis = (o.flags & (render::kSnapFogHidden | render::kSnapContained | render::kSnapDying |
+                                     render::kSnapDeathClone | render::kSnapCorpse)) == 0;
+        out.push_back({static_cast<uint32_t>(o.id), o.position, std::atan2(o.facing.y, o.facing.x), vis});
+    }
+    return out;
+}
+#endif
 
 }  // namespace alamo::game

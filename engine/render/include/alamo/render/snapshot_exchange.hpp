@@ -8,7 +8,9 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <atomic>
 #include <mutex>
+#include <thread>
 #include <span>
 #include <string>
 #include <string_view>
@@ -21,6 +23,7 @@
 namespace alamo::render {
 
 class BeamStyleTable;
+struct PublishedReinforceOverlay;
 
 // Estimated owned heap bytes of a SimSnapshot (excluding shared static/game data).
 size_t snapshot_bytes(const SimSnapshot& s);
@@ -45,6 +48,8 @@ struct SnapshotEvent {
     uint64_t tick = 0;
     uint32_t kind = 0;
     std::vector<uint8_t> payload;
+    std::shared_ptr<const void> data;  // #1911 (04b): optional immutable typed event payload
+    size_t data_bytes = 0;
 };
 
 // #1906 (04a): owned particle emitter show/hide bitmasks captured from Lua Show_Emitter at a tick.
@@ -83,12 +88,19 @@ struct PublishedSnapshot {
     std::shared_ptr<const BeamStyleTable> beam_styles;
     // Host-owned immutable HUD copy published atomically alongside poses and timing without coupling alamo_render_sim to UI.
     std::shared_ptr<const void> hud_payload;
+    // #1914 (05c): host-owned immutable copied order-feedback facts published alongside poses and HUD copy.
+    std::shared_ptr<const void> order_facts_payload;
+    // #1916 (07): host-owned immutable published pick & formation view captured alongside poses.
+    std::shared_ptr<const void> pick_view_payload;
     // #1906: immutable battle appearance inputs (poses, sub-mesh visibility, flame proxies, emitters, weather, fog flags).
     std::shared_ptr<const PublishedAppearance> appearance;
+    // #1917 (07a): immutable space reinforcement overlay inputs (grid geometry + non-allied prevention circles).
+    std::shared_ptr<const PublishedReinforceOverlay> reinforce_overlay;
     SnapshotTiming timing;
     uint64_t event_cursor = 0;  // highest committed event sequence visible with this publication
     size_t copy_bytes = 0;      // snapshot_bytes + appearance_bytes + HUD bytes copied for this tick
     double copy_ms = 0.0;       // wall-clock capture + copy duration in milliseconds
+    uint64_t integrity_digest = 0;  // #1921: retained-view immutability digest stamped at publish
 };
 
 // Thread-safe exchange of the latest coherent pair (prev, curr) and committed tick events.
@@ -129,11 +141,26 @@ public:
     size_t retained_bytes() const;
     size_t pending_event_count() const;
 
+    // #1921 (09h): optional owner thread stamps and retained-view immutability verification.
+    void bind_producer_owner(std::thread::id tid = std::this_thread::get_id());
+    void clear_producer_owner();
+    void bind_consumer_owner(std::thread::id tid = std::this_thread::get_id());
+    void clear_consumer_owner();
+    uint64_t foreign_access_count() const;
+    static uint64_t compute_integrity_digest(const PublishedSnapshot& pub);
+    static bool verify_retained_pair(const Pair& pair);
+
 private:
     mutable std::mutex mutex_;
     Pair pair_;
     std::deque<SnapshotEvent> events_;
     uint64_t committed_seq_ = 0;
+    mutable std::mutex owner_mutex_;
+    bool has_producer_owner_ = false;
+    std::thread::id producer_owner_{};
+    bool has_consumer_owner_ = false;
+    std::thread::id consumer_owner_{};
+    std::atomic<uint64_t> foreign_accesses_{0};
 };
 
 }  // namespace alamo::render

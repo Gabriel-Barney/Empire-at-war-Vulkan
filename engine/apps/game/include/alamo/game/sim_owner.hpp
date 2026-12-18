@@ -6,7 +6,7 @@
 //   * Out-of-band cancellation (request_stop) wakes pacing, tick-hold, start-pause and full-queue publication waits
 //     independently of queue capacity before joining the owner thread.
 //   * The last complete immutable publication remains valid after capture failure, cancellation and teardown.
-//   * Until isolated tick profiling (#1918 / 08) lands, shared tick profiling is disabled on start and verified off;
+//   * Shared tick profiling is isolated per workload (#1918 / 08) and kept off by default on SimOwner runs;
 //     independent per-thread monotonic timestamps correlate owner ticks with frame IDs on the caller.
 #pragma once
 #include <atomic>

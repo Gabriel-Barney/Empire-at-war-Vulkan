@@ -713,7 +713,10 @@ bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const Start
     (void)width;
     (void)height;
     exchange_.clear();
+    effect_cursor_.reset();
     active_frame_ = {};
+    reinforce_overlay_.sync.reset();
+    reinforce_overlay_.mask.reset();
     BattleCaptureConfig cap_cfg;
     cap_cfg.table = table_;
     cap_cfg.beam_styles = beam_styles_;
@@ -855,6 +858,9 @@ void BattleView::stop(GpuCore& gpu) {
     active_appearance_.reset();
     active_frame_ = {};
     exchange_.clear();
+    effect_cursor_.reset();
+    reinforce_overlay_.sync.reset();
+    reinforce_overlay_.mask.reset();
     composer_ = {};
     main.clear();
     sky.clear();
@@ -863,7 +869,7 @@ void BattleView::stop(GpuCore& gpu) {
 
 BattleCaptureInput BattleView::make_capture_input() const {
     BattleCaptureInput in;
-    in.fog_reinforce = space_ && fog_.space_reinforce();
+    in.fog_reinforce = false;  // #1917 (07a): overlay mask is cached on main from PublishedReinforceOverlay
     in.fog_master = fog_master_;
     in.fog_distance = fog_distance_;
     in.fow_render_hidden = fow_render_hidden_;
@@ -903,8 +909,12 @@ BattleCaptureOutput BattleView::capture_with_hud(const GameSession& session, con
 
 void BattleView::accept_published(const BattleCaptureOutput& res) {
     if (!res.published || !res.snapshot) return;
-    exchange_.publish(*res.snapshot);
+    exchange_.publish(*res.snapshot, res.events);
     record_capture_stats(res);
+}
+
+void BattleView::drain_minimized() {
+    (void)effect_cursor_.drain_without_draw(exchange_, /*acknowledge=*/true);
 }
 
 void BattleView::prepare(GpuCore& gpu, float alpha) {
@@ -924,6 +934,9 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
         const render::BeamStyleTable& beams_tbl =
             held.curr && held.curr->beam_styles ? *held.curr->beam_styles : *beam_styles_;
         composer_.sample(p, alpha);  // alpha 1 = the current snapshot (Original)
+        // #1911 (04b): consume ordered one-tick transient effects strictly up to the acquired cursor.
+        const render::ConsumedTransientEffects consumed_fx = effect_cursor_.consume(exchange_, held.event_cursor, /*acknowledge=*/true);
+        render::apply_transient_effects_to_frame(composer_.frame, consumed_fx);
 #ifdef ALAMO_PARTICLES_HAVE_SIM
         // #733 WIND_DISTURBANCE: the latest tick's records push the particles of 0x31 + 0x44 emitters.
         if (prender_.initialized()) prender_.set_wind_disturbances(render::wind_disturbances(p.prev.get(), *p.curr, tbl));
@@ -961,7 +974,8 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
             render::particles::sync_sim_frame(*pattach_, composer_.frame, tbl, *models_, *builder_, pose_fn_ ? &pose_fn_ : nullptr, &popt_,
                                               world);
             sync_weather_emitter();  // before the update that spawns its particles
-            pworld_->update(render::particles::ParticleWorld::tick_delta(pending_ticks_));
+            const uint32_t p_steps = effect_cursor_.consumed_cursor() > 0 ? effect_cursor_.take_particle_steps() : pending_ticks_;
+            pworld_->update(render::particles::ParticleWorld::tick_delta(p_steps));
             pending_ticks_ = 0;
             stats_.particles_spawned = pworld_->stats().spawned;
         }
@@ -1108,11 +1122,19 @@ void BattleView::pre_frame(const BattleOverlayFrame& overlays) {
         weather_ = active_appearance_->weather;
     }
     const render::SnapshotBuffer::Pair p = active_frame_.snapshots();
-    if (!p.curr || p.curr->tick == fog_tick_) return;  // once per new snapshot
-    fog_tick_ = p.curr->tick;
+    if (!p.curr) return;
+    const render::SnapshotTiming& timing = active_frame_.curr->timing;
+    if (reinforce_overlay_.sync.matches(timing.generation, timing.mode_instance, p.curr->tick, active_frame_.published)) return;
+    reinforce_overlay_.sync.set(timing.generation, timing.mode_instance, p.curr->tick, active_frame_.published);
     const bool fow_hidden = fow_render_hidden_ || (active_appearance_ && active_appearance_->fow_render_hidden);
-    if (p.curr->fog && !fow_hidden) fog_.update(scene_->world(), *p.curr->fog, space_);
-    else if (fog_.active()) fog_.update(scene_->world(), render::FogFrameInput{}, space_);
+    if (p.curr->fog && !fow_hidden) {
+        const bool want_reinforce = space_ && fog_.space_reinforce();
+        reinforce_overlay_.mask.update(timing.generation, timing.mode_instance, active_frame_.curr->reinforce_overlay.get(),
+                               want_reinforce);
+        fog_.update(scene_->world(), reinforce_overlay_.mask.fog_input_for(*p.curr->fog, want_reinforce), space_);
+    } else if (fog_.active()) {
+        fog_.update(scene_->world(), render::FogFrameInput{}, space_);
+    }
     if (blocking_models_) scene_->world().finish_fow_upload();  // scripted runs: this snapshot's fog draws this frame
     stats_.fog_drawn = fog_.active();
 }
@@ -1121,7 +1143,7 @@ void BattleView::pre_frame(const BattleOverlayFrame& overlays) {
 void BattleView::set_space_reinforcement_overlay(bool on) {
     if (fog_.space_reinforce() == on) return;
     fog_.set_space_reinforce(on);
-    fog_tick_ = ~uint64_t{0};  // re-convert (palette 3) at the next pre_frame
+    reinforce_overlay_.sync.reset();  // re-convert (palette 3 / cached mask) at the next pre_frame without waiting for a tick
 }
 // --- end R3/R5 render ---
 

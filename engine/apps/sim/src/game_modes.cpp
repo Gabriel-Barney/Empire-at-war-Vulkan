@@ -207,18 +207,23 @@ tactical::Aabb TacticalMode::extent_box(ObjectHandle h) const {
 }
 
 void TacticalMode::set_model_source(ModelSource src) {
+    std::lock_guard<std::mutex> lock(model_mutex_);
     model_source_ = std::move(src);
-    models_.assign(types_->size(), ModelRef{});
-    model_done_.assign(types_->size(), 0);
+    model_count_ = types_->size();
+    models_.assign(model_count_, ModelRef{});
+    model_done_ = std::make_unique<std::atomic<uint8_t>[]>(model_count_);
+    for (size_t i = 0; i < model_count_; ++i) model_done_[i].store(0, std::memory_order_relaxed);
     models_dirty_ = true;
 }
 
 TacticalMode::ModelRef TacticalMode::model_ref(objects::TypeIndex t, bool resolve) const {
-    if (!model_source_ || t >= model_done_.size()) return {};
-    if (!model_done_[t]) {
-        if (!resolve) return {};
+    if (!model_source_ || t >= model_count_) return {};
+    if (model_done_[t].load(std::memory_order_acquire) != 0) return models_[t];
+    if (!resolve) return {};
+    std::lock_guard<std::mutex> lock(model_mutex_);
+    if (model_done_[t].load(std::memory_order_acquire) == 0) {
         models_[t] = model_source_(t);
-        model_done_[t] = 1;
+        model_done_[t].store(1, std::memory_order_release);
     }
     return models_[t];
 }

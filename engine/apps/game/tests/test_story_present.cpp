@@ -14,6 +14,7 @@
 #include "alamo/data/xml.hpp"
 #include "alamo/game/advisor_playback.hpp"
 #include "alamo/game/story_present.hpp"
+#include "alamo/game/battle_notice_batch.hpp"
 #include "alamo/game/story_playback.hpp"
 #ifdef ALAMO_SIM_HAVE_STORY
 #include "alamo/lua/story_model.hpp"
@@ -849,6 +850,99 @@ static void advisor_portrait() {
     CHECK(!advisor.story_playing() && advisor.image_page(13) == 13);
 }
 
+
+// #1913 (05b): Ordered victory banner and tactical intro movie/speech playback across skipped and repeated frames.
+static void ordered_notice_victory_intro_05b() {
+    auto build_sequence = []() {
+        std::vector<alamo::game::BattleNoticeTickBatch> seq;
+        {
+            alamo::game::BattleNoticeTickBatch b;
+            b.tick = 1;
+            alamo::game::BattleNotice intro;
+            intro.tick = 1;
+            intro.kind = alamo::game::BattleNoticeKind::IntroCue;
+            intro.player = 0;
+            intro.speech_event = "Speech_Empire_Intro_Space";
+            intro.advisor_movie = "Advisor_Empire_Intro.bik";
+            b.notices.push_back(std::move(intro));
+            seq.push_back(std::move(b));
+        }
+        {
+            alamo::game::BattleNoticeTickBatch b;
+            b.tick = 2;
+            alamo::game::BattleNotice rg;
+            rg.tick = 2;
+            rg.kind = alamo::game::BattleNoticeKind::ReserveGrew;
+            rg.player = 0;
+            b.notices.push_back(std::move(rg));
+            seq.push_back(std::move(b));
+        }
+        {
+            alamo::game::BattleNoticeTickBatch b;
+            b.tick = 3;
+            alamo::game::BattleNotice vic;
+            vic.tick = 3;
+            vic.kind = alamo::game::BattleNoticeKind::Victory;
+            vic.player = 0;
+            vic.won = true;
+            vic.corruption_mission = false;
+            b.notices.push_back(std::move(vic));
+            seq.push_back(std::move(b));
+        }
+        return seq;
+    };
+
+    const auto seq = build_sequence();
+    auto run_main_sink = [](const std::vector<alamo::game::BattleNotice>& notices,
+                            std::vector<std::string>& log, alamo::game::AdvisorPlayback& advisor) {
+        for (const auto& n : notices) {
+            if (n.kind == alamo::game::BattleNoticeKind::IntroCue) {
+                if (!advisor.story_playing() && !n.advisor_movie.empty()) advisor.light_loop = true;
+                log.push_back("tick=" + std::to_string(n.tick) + ":intro:" + n.speech_event + ":" + n.advisor_movie);
+            } else if (n.kind == alamo::game::BattleNoticeKind::ReserveGrew) {
+                log.push_back("tick=" + std::to_string(n.tick) + ":reserve_flash");
+            } else if (n.kind == alamo::game::BattleNoticeKind::Victory) {
+                log.push_back("tick=" + std::to_string(n.tick) + ":victory:" + (n.won ? "win" : "lose"));
+            }
+        }
+    };
+
+    // Inline reference
+    std::vector<std::string> inline_log;
+    {
+        alamo::game::OrderedBattleNoticeStream s(16);
+        alamo::game::BattleNoticeCursor cur;
+        alamo::game::AdvisorPlayback advisor;
+        for (const auto& b : seq) {
+            uint64_t c = 0;
+            CHECK(s.publish(b, &c) == alamo::game::NoticePublishStatus::Ok);
+            std::vector<alamo::game::BattleNotice> got;
+            cur.consume(s, c, [&](const alamo::game::BattleNotice& n) { got.push_back(n); });
+            run_main_sink(got, inline_log, advisor);
+        }
+        CHECK(advisor.light_loop);
+    }
+
+    // Skipped frames (all 3 ticks before 1 draw) + repeated draw at tick 3
+    std::vector<std::string> async_log;
+    {
+        alamo::game::OrderedBattleNoticeStream s(16);
+        alamo::game::BattleNoticeCursor cur;
+        alamo::game::AdvisorPlayback advisor;
+        uint64_t c3 = 0;
+        for (const auto& b : seq) CHECK(s.publish(b, &c3) == alamo::game::NoticePublishStatus::Ok);
+        std::vector<alamo::game::BattleNotice> got;
+        cur.consume(s, c3, [&](const alamo::game::BattleNotice& n) { got.push_back(n); });
+        run_main_sink(got, async_log, advisor);
+        // Repeated frame: zero notices delivered!
+        got.clear();
+        CHECK(cur.consume(s, c3, [&](const alamo::game::BattleNotice& n) { got.push_back(n); }) == 0);
+        run_main_sink(got, async_log, advisor);
+        CHECK(advisor.light_loop);
+    }
+    CHECK(inline_log.size() == 3);
+    CHECK(async_log == inline_log);
+}
 int main() {
     advisor_portrait();
     text_test();
@@ -866,5 +960,6 @@ int main() {
     playback_test();
     first_reward_test();    // #1385
     holocron_auto_open_test();  // #1528
+    ordered_notice_victory_intro_05b();  // #1913 (05b)
     return alamo::test::report("alamo_game_story_present_tests");
 }

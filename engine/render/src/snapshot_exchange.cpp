@@ -1,3 +1,5 @@
+#include <cassert>
+#include <cstring>
 // #1905 (03): coherent, immutable battle snapshot publication and exchange.
 #include "alamo/render/snapshot_exchange.hpp"
 
@@ -85,7 +87,92 @@ float snapshot_alpha(const SnapshotTiming& timing, uint64_t now_ns) {
     return static_cast<float>(static_cast<double>(elapsed) / static_cast<double>(period_ns));
 }
 
+uint64_t SnapshotExchange::compute_integrity_digest(const PublishedSnapshot& pub) {
+    auto mix = [](uint64_t h, uint64_t v) {
+        h ^= v;
+        h *= 1099511628211ull;
+        return h;
+    };
+    uint64_t h = 14695981039346656037ull;
+    h = mix(h, pub.timing.generation);
+    h = mix(h, pub.timing.mode_instance);
+    h = mix(h, pub.timing.tick);
+    h = mix(h, pub.timing.completed_ns);
+    h = mix(h, pub.event_cursor);
+    h = mix(h, static_cast<uint64_t>(pub.copy_bytes));
+    if (pub.snapshot) {
+        h = mix(h, pub.snapshot->objects.size());
+        h = mix(h, pub.snapshot->effects.size());
+        h = mix(h, pub.snapshot->beams.size());
+        h = mix(h, pub.snapshot->projectiles.size());
+        for (const SnapshotObject& o : pub.snapshot->objects) {
+            h = mix(h, static_cast<uint64_t>(o.id));
+            uint32_t px = 0, py = 0, pz = 0;
+            std::memcpy(&px, &o.position.x, sizeof(px));
+            std::memcpy(&py, &o.position.y, sizeof(py));
+            std::memcpy(&pz, &o.position.z, sizeof(pz));
+            h = mix(h, (static_cast<uint64_t>(px) << 32) | py);
+            h = mix(h, pz);
+        }
+    }
+    return h;
+}
+
+bool SnapshotExchange::verify_retained_pair(const Pair& pair) {
+    if (!pair.curr) return !pair.prev;
+    if (pair.curr->integrity_digest != 0 && compute_integrity_digest(*pair.curr) != pair.curr->integrity_digest) {
+        return false;
+    }
+    if (pair.event_cursor != pair.curr->event_cursor) return false;
+    if (pair.prev) {
+        if (pair.prev->integrity_digest != 0 && compute_integrity_digest(*pair.prev) != pair.prev->integrity_digest) {
+            return false;
+        }
+        if (pair.curr->timing.discontinuity) return false;
+        if (pair.prev->timing.generation != pair.curr->timing.generation ||
+            pair.prev->timing.mode_instance != pair.curr->timing.mode_instance) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void SnapshotExchange::bind_producer_owner(std::thread::id tid) {
+    std::lock_guard<std::mutex> lock(owner_mutex_);
+    has_producer_owner_ = true;
+    producer_owner_ = tid;
+}
+
+void SnapshotExchange::clear_producer_owner() {
+    std::lock_guard<std::mutex> lock(owner_mutex_);
+    has_producer_owner_ = false;
+    producer_owner_ = {};
+}
+
+void SnapshotExchange::bind_consumer_owner(std::thread::id tid) {
+    std::lock_guard<std::mutex> lock(owner_mutex_);
+    has_consumer_owner_ = true;
+    consumer_owner_ = tid;
+}
+
+void SnapshotExchange::clear_consumer_owner() {
+    std::lock_guard<std::mutex> lock(owner_mutex_);
+    has_consumer_owner_ = false;
+    consumer_owner_ = {};
+}
+
+uint64_t SnapshotExchange::foreign_access_count() const {
+    return foreign_accesses_.load(std::memory_order_acquire);
+}
+
 uint64_t SnapshotExchange::publish(PublishedSnapshot pub, std::vector<SnapshotEvent> events) {
+    {
+        std::lock_guard<std::mutex> olock(owner_mutex_);
+        if (has_producer_owner_ && producer_owner_ != std::this_thread::get_id()) {
+            foreign_accesses_.fetch_add(1, std::memory_order_relaxed);
+            assert(false && "SnapshotExchange::publish called from non-owner thread");
+        }
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     // Commit the event batch BEFORE exposing its cursor on the published snapshot.
     for (SnapshotEvent& ev : events) {
@@ -93,6 +180,7 @@ uint64_t SnapshotExchange::publish(PublishedSnapshot pub, std::vector<SnapshotEv
         events_.push_back(std::move(ev));
     }
     pub.event_cursor = committed_seq_;
+    pub.integrity_digest = compute_integrity_digest(pub);
     auto next = std::make_shared<const PublishedSnapshot>(std::move(pub));
     const bool reset_history =
         next->timing.discontinuity || !pair_.curr ||
@@ -120,6 +208,13 @@ void SnapshotExchange::peek_events(uint64_t up_to_cursor, std::vector<SnapshotEv
 }
 
 void SnapshotExchange::acknowledge_events(uint64_t up_to_cursor) {
+    {
+        std::lock_guard<std::mutex> olock(owner_mutex_);
+        if (has_consumer_owner_ && consumer_owner_ != std::this_thread::get_id()) {
+            foreign_accesses_.fetch_add(1, std::memory_order_relaxed);
+            assert(false && "SnapshotExchange::acknowledge_events called from non-owner thread");
+        }
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     while (!events_.empty() && events_.front().sequence <= up_to_cursor) events_.pop_front();
 }
@@ -145,7 +240,7 @@ size_t SnapshotExchange::retained_bytes() const {
     size_t n = 0;
     if (pair_.prev) n += pair_.prev->copy_bytes;
     if (pair_.curr && pair_.curr != pair_.prev) n += pair_.curr->copy_bytes;
-    for (const SnapshotEvent& ev : events_) n += sizeof(SnapshotEvent) + ev.payload.size();
+    for (const SnapshotEvent& ev : events_) n += sizeof(SnapshotEvent) + ev.payload.size() + ev.data_bytes;
     return n;
 }
 

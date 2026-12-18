@@ -7,6 +7,7 @@
 
 #include "alamo/lua/presentation.hpp"
 #include "alamo/render/map_scene.hpp"
+#include "alamo/render/reinforce_mask.hpp"
 #include "alamo/render/snapshot_fill.hpp"
 #ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
 #include "alamo/render/anim/anim_pose_cache.hpp"
@@ -39,7 +40,11 @@ BattleCapture::BattleCapture(BattleCaptureConfig cfg)
       generation_(cfg.generation),
       mode_instance_(cfg.mode_instance),
       status_bones_(std::move(cfg.status_bones)),
-      target_poses_(cfg.target_poses) {}
+      target_poses_(cfg.target_poses) {
+#ifdef ALAMO_GAME_HAVE_UI
+    if (types_) pick_radii_ = mouse_sphere_radii(*types_);
+#endif
+}
 
 void BattleCapture::set_table(std::shared_ptr<const render::SnapshotTypeTable> table) {
     std::lock_guard<std::mutex> lock(cfg_mutex_);
@@ -94,7 +99,7 @@ std::vector<render::SnapshotEffect> BattleCapture::lob_chargeup_effects(const si
 BattleCaptureOutput BattleCapture::capture(const GameSession& session, jobs::JobSystem& sim_js,
                                            render::SnapshotExchange& exchange, const BattleCaptureInput& input) {
     BattleCaptureOutput out = capture_detached(session, sim_js, input);
-    if (out.published && out.snapshot) out.event_cursor = exchange.publish(*out.snapshot, input.events);
+    if (out.published && out.snapshot) out.event_cursor = exchange.publish(*out.snapshot, out.events);
     return out;
 }
 
@@ -155,7 +160,9 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
     in.prev = prev_snapshot_.get();
     in.local_player = local_player_;
     in.draw_fog = session.view_draws_fog();
-    in.fog_reinforce = space_ && input.fog_reinforce;
+    // #1917 (07a): reinforcement overlay mask is built and cached on main from PublishedReinforceOverlay so hidden
+    // ticks never rasterize or re-copy a full fog-grid mask on the simulation owner.
+    in.fog_reinforce = false;
     in.script_hidden = [&session](objects::ObjectId id) { return session.script_hidden(id); };
     std::vector<render::SnapshotEffect> lob_fx, lua_fx;
     if (view && tactical) lob_fx = lob_chargeup_effects(*view, *table);
@@ -195,6 +202,15 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
     in.target_poses = &target_poses;
     in.types = types_;
     if (!render::fill_snapshot(host, view ? &*view : nullptr, in, *snap, pf)) return out;
+
+    // #1917 (07a): capture the local player's grid geometry and non-allied prevention circles on every space tick
+    // so main can toggle the reinforcement overlay immediately even while paused (zero ticks).
+    std::shared_ptr<const render::PublishedReinforceOverlay> reinforce_overlay;
+    size_t reinforce_bytes = 0;
+    if (space_ && view && in.draw_fog) {
+        reinforce_overlay = render::capture_reinforce_overlay(*view, local_player_);
+        if (reinforce_overlay) reinforce_bytes = render::reinforce_overlay_bytes(*reinforce_overlay);
+    }
 
     if (animated) {
         out.corpses_added = static_cast<uint32_t>(corpses.size());
@@ -269,16 +285,59 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
     }
 #endif
 
+    std::shared_ptr<const CopiedOrderFacts> order_facts;
+    size_t order_facts_bytes = 0;
+#ifdef ALAMO_GAME_HAVE_UI
+    std::shared_ptr<const PublishedPickView> pick_view;
+    size_t pick_view_bytes = 0;
+#endif
+    if (tactical && types_) {
+        if (const sim::TacticalMode* tm = host.modes().top_tactical()) {
+            std::span<const objects::ObjectId> sel;
+            if (local_player_ >= 0 && static_cast<uint32_t>(local_player_) < host.players())
+                sel = host.selection(static_cast<uint8_t>(local_player_));
+            auto facts = std::make_shared<CopiedOrderFacts>(capture_order_facts(
+                tm->primary(), view ? &*view : nullptr, *types_, local_player_, sel, snap->tick, generation_, mode_instance_));
+            order_facts_bytes = facts->retained_bytes();
+            order_facts = std::move(facts);
+#ifdef ALAMO_GAME_HAVE_UI
+            std::array<std::vector<uint32_t>, 10> cgroups;
+            if (local_player_ >= 0 && static_cast<uint32_t>(local_player_) < host.players()) {
+                for (uint8_t g = 0; g < 10; ++g) {
+                    const auto& ids = host.control_group(static_cast<uint8_t>(local_player_), g);
+                    cgroups[g].reserve(ids.size());
+                    for (const objects::ObjectId oid : ids) cgroups[g].push_back(static_cast<uint32_t>(oid));
+                }
+            }
+            const std::vector<float> radii = mouse_sphere_radii(*types_);
+            auto pv = std::make_shared<PublishedPickView>(capture_pick_view(
+                *tm, view ? &*view : nullptr, *types_, radii, local_player_,
+                [&session](objects::ObjectId id) { return session.script_hidden(id); }, snap->tick, generation_,
+                mode_instance_, &cgroups));
+            pick_view_bytes = pv->retained_bytes();
+            pick_view = std::move(pv);
+#endif
+        }
+    }
+
     const uint64_t completed_ns = input.completed_ns ? input.completed_ns : steady_now_ns();
     const double copy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    const size_t copy_bytes = render::snapshot_bytes(*snap) + render::appearance_bytes(*appearance) + hud_bytes;
+    size_t copy_bytes = render::snapshot_bytes(*snap) + render::appearance_bytes(*appearance) + reinforce_bytes + hud_bytes + order_facts_bytes;
+#ifdef ALAMO_GAME_HAVE_UI
+    copy_bytes += pick_view_bytes;
+#endif
 
     auto pub = std::make_shared<render::PublishedSnapshot>();
     pub->snapshot = snap;
     pub->table = std::move(table);
     pub->beam_styles = std::move(beam_styles);
     pub->hud_payload = std::move(hud_payload);
+    pub->order_facts_payload = std::move(order_facts);
+#ifdef ALAMO_GAME_HAVE_UI
+    pub->pick_view_payload = std::move(pick_view);
+#endif
     pub->appearance = std::move(appearance);
+    pub->reinforce_overlay = std::move(reinforce_overlay);
     pub->timing.generation = generation_;
     pub->timing.mode_instance = mode_instance_;
     pub->timing.tick = snap->tick;
@@ -297,6 +356,11 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
     out.fog = snap->fog != nullptr;
     out.copy_bytes = copy_bytes;
     out.copy_ms = copy_ms;
+    const uint32_t tick_steps = (!input.discontinuity && prev_snapshot_ && snap->tick > prev_snapshot_->tick)
+                                    ? static_cast<uint32_t>(snap->tick - prev_snapshot_->tick)
+                                    : 0u;
+    out.events = input.events;
+    out.events.push_back(render::make_transient_effect_event(*snap, snap->tick, tick_steps));
     out.snapshot = std::move(pub);
 
     prev_snapshot_ = snap;

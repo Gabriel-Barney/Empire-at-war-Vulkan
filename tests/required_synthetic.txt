@@ -1,6 +1,6 @@
+# synthetic test: dev.cmd suite --write-required (then review the diff).
 # The synthetic CTest entries a full configure must produce (every engine module, python found).
 # tools/test_suite.py fails a synthetic run that is missing one. Regenerate after adding or renaming a
-# synthetic test: dev.cmd suite --write-required (then review the diff).
 alamo_ai_galactic_records_tests
 alamo_ai_galactic_tests
 alamo_ai_tactical_perception_tests
@@ -50,6 +50,7 @@ alamo_core_ui_text_lint_selftest
 alamo_crash_tests
 alamo_data_tests
 alamo_dev_selftest
+alamo_exchange_race_tests
 alamo_formats_tests
 alamo_fuzz_smoke slow
 alamo_galactic_conflict_tests
@@ -182,6 +183,7 @@ alamo_render_reference_tests
 alamo_render_shadow_tests
 alamo_render_sim_tests
 alamo_render_space_tests
+alamo_render_streamed_assets_tests
 alamo_render_taa_tests
 alamo_render_tests
 alamo_render_xess_tests slow

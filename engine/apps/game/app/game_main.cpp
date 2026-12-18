@@ -128,6 +128,7 @@ bool App::init() {
             jobs::JobSystemConfig draw{static_cast<int32_t>(plan.render)};
             draw.background_workers = static_cast<int32_t>(plan.background);
             draw.reserved_threads = opt_.reservations + plan.simulation;
+            draw.workload = profile::Workload::Render;
             gpu_.render_pool = std::make_unique<jobs::JobSystem>(draw);
         }
         std::printf("allocation requested=%d background=%s reserved=%u simulation=%u render=%u background_workers=%u owner %s\n",

@@ -696,42 +696,79 @@ private:
 // ---- Model streaming on the job system (AssetCache loads + uploads as background jobs).
 class ModelStreamer {
 public:
+    // Optional upload/residency backend (default: Renderer). Allows deterministic synthetic tests of
+    // generation retirement, worker dispatch, and main-thread GPU resource retirement without a Vulkan device.
+    struct Backend {
+        virtual ~Backend() = default;
+        virtual bool upload_model(std::shared_ptr<const assets::ModelAsset> model, const TextureSource& textures, GpuModel& out,
+                                  jobs::JobSystem* js, std::string* error) = 0;
+        virtual void prepare_pipelines(const GpuModel& m) = 0;
+        virtual bool make_resident(GpuModel& m) = 0;
+        virtual bool finish_uploads(const GpuModel& m) = 0;
+        virtual void destroy_model(GpuModel& m) = 0;
+        virtual void retry_texture_slots(GpuModel& m) = 0;
+    };
+
     ModelStreamer(Renderer& r, assets::AssetCache& cache, jobs::JobSystem& js);
+    ModelStreamer(Backend& backend, assets::AssetCache& cache, jobs::JobSystem& js);
     ~ModelStreamer();
     ModelStreamer(const ModelStreamer&) = delete;
     ModelStreamer& operator=(const ModelStreamer&) = delete;
 
     enum class State : int { Loading = 0, Uploading = 1, Ready = 2, Failed = 3 };
-    // Frame thread. Share in-flight and resident models by asset path. A failed GPU upload can be retried.
+    // Frame thread. Share in-flight and resident models by asset path within the active generation.
+    // A failed GPU upload can be retried.
     uint32_t request(std::string model_name);
-    void update();  // frame thread, after record_acquires
-    // Blocking (frame thread, scripted runs): waits for every load job, finishes the uploads of the models still
-    // uploading (Renderer::finish_uploads), then update(): every requested model is Ready or Failed afterwards, so the
-    // frame a model first draws no longer depends on load timing.
+    void update();  // frame thread, after record_acquires; also retires finished entries from prior generations
+    // Blocking (frame thread, scripted runs): waits for every load job, retires prior generations, finishes the
+    // uploads of active models still uploading (Renderer::finish_uploads), then update(): every active model is
+    // Ready or Failed afterwards, so the frame a model first draws no longer depends on load timing.
     void finish_pending();
+    // Frame thread (resize / unload / scene replacement): advances the generation token and retires all active
+    // handles without blocking on in-flight workers. Late completions for prior generations are rejected and
+    // never installed into the replacement generation; their GPU resources are destroyed strictly on the frame
+    // thread once their worker finishes (via update / collect_retired / destroy_all).
+    uint64_t retire_generation();
+    // Frame thread: drains finished entries from retired generations, destroying their GPU models on this thread.
+    uint32_t collect_retired();
+    uint64_t generation() const { return generation_.load(std::memory_order_acquire); }
+    uint32_t retired_pending() const { return static_cast<uint32_t>(retired_.size()); }
+    uint64_t stale_completions_rejected() const { return stale_completions_rejected_; }
     State state(uint32_t handle) const;
     GpuModel* model(uint32_t handle);
     const std::string& error(uint32_t handle) const;
     double cpu_ms(uint32_t handle) const;
     void wait_jobs();
-    void destroy_all();  // GPU must be idle
+    void destroy_all();  // GPU must be idle (or backed by a FrameRing for deferred retirement)
 
 private:
     struct Entry {
         std::string name;
+        std::string key;
+        uint64_t generation = 0;
         GpuModel model;
         std::atomic<int> state{0};
         bool job_done = false;
         bool pipelines_requested = false;
+        bool retired_in_flight = false;
+        std::atomic<bool> discarded{false};
         std::atomic<bool> finished{false};
         std::string error;
         double cpu_ms = 0;
     };
-    Renderer& renderer_;
+    Entry* find_entry(uint32_t handle);
+    const Entry* find_entry(uint32_t handle) const;
+
+    std::unique_ptr<Backend> owned_backend_;
+    Backend* backend_ = nullptr;
     assets::AssetCache& cache_;
     jobs::JobSystem& js_;
     std::unique_ptr<jobs::JobCounter> counter_;
-    std::deque<std::unique_ptr<Entry>> entries_;
+    std::atomic<uint64_t> generation_{1};
+    uint32_t handle_base_ = 0;
+    uint64_t stale_completions_rejected_ = 0;
+    std::deque<std::shared_ptr<Entry>> entries_;
+    std::deque<std::shared_ptr<Entry>> retired_;
     std::unordered_map<std::string, uint32_t> handles_;
 };
 

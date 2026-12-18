@@ -626,6 +626,7 @@ bool App::enter_session(std::unique_ptr<GameSession> next, std::string path, con
     if (next->loaded() || !next->spec().attract) driver_.stop();  // 0x22bf0: a real game ends the demo
     end_session();
     session_ = std::move(next);
+    session_ui_.admission.begin_session();
     const SessionSpec& spec = session_->spec();
     // #1908: Lua Add_Dialog_Text lines read the pinned immutable text snapshot (no App / UI capture); a missing id
     // shows as itself (0x140a7bc58).

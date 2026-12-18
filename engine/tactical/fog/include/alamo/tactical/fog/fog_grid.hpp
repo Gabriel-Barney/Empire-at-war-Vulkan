@@ -63,6 +63,17 @@ int32_t regrow_step(float fps, float regrow_seconds);
 // The original's ceiling (0x22f9f0): (int)v + 1 when v > (float)(int)v.
 int32_t fog_ceil(float v);
 
+// Shared cell-centre calculation (row 0 = max-y edge `box.y1`, col 0 = min-x edge `box.x0`).
+inline void fog_cell_centre_xy(const FogBox& box, uint32_t col, uint32_t row, float cell_w, float cell_h, float& x, float& y) {
+    x = box.x0 + (static_cast<float>(col) + 0.5f) * cell_w;
+    y = box.y1 - (static_cast<float>(row) + 0.5f) * cell_h;
+}
+
+inline void fog_cell_centre(const FogBox& box, int32_t width, float cell_w, float cell_h, uint32_t cell, float& x, float& y) {
+    const uint32_t uw = static_cast<uint32_t>(width > 0 ? width : 1);
+    fog_cell_centre_xy(box, cell % uw, cell / uw, cell_w, cell_h, x, y);
+}
+
 class FogGrid {
 public:
     FogGrid() = default;

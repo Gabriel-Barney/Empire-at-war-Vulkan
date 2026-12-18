@@ -58,6 +58,11 @@ void BattleOverlays::rapid_flash(uint32_t id, double now) {
     set_light_pulse(id, p, now);
 }
 
+void BattleOverlays::on_local_order(const commands::EventData& ev, double now) {
+    if (ev.type() != commands::EventType::Select) return;
+    for (const uint32_t id : ev.ids("ids")) rapid_flash(id, now);
+}
+
 
 void BattleOverlays::effects(const sim::BattleReadView& rv, double now) {
     const auto to_pulse = [](const tactical::abilities::LightEffectDesc& l) {

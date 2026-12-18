@@ -159,8 +159,14 @@ bool App::present_settled() const {
 }
 
 bool App::render_frame() {
+    const profile::WorkloadScope render_workload(profile::Workload::Render);
     driver_.bench.drawn = false;  // BM2a: set once this frame is submitted
     if (!sc_.valid() || win_.minimized()) {
+        if (bview_.active()) {
+            bview_.drain_minimized();
+            if (session_ui_.battle.audio_stream) session_ui_.battle.audio_cursor.drain_without_draw(*session_ui_.battle.audio_stream, audio_, data_.types);
+            if (session_ui_.battle.notice_stream) session_ui_.battle.notice_cursor.pump_while_minimized(*session_ui_.battle.notice_stream, {});
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
         return true;
     }
@@ -174,7 +180,8 @@ bool App::render_frame() {
         in.selection_visible = in.battle && !opt_.bench_reduced && !cinematic_hides_hud() && !story_.linked().input_blocked();
         if (in.selection_visible) {
             in.circles = ui_.tactical_hud.selection_blobs();
-            in.selection = synced_selection();
+            in.selection.assign(session_ui_.orders.selection().begin(), session_ui_.orders.selection().end());
+            std::sort(in.selection.begin(), in.selection.end());
         }
         bview_.pre_frame(battle_overlays_.frame(session_ui_.battle.targeting, hud_consts_, std::move(in), now_s_));
         ft_.pre_frame += static_cast<float>(ms_since(pf0));
@@ -283,7 +290,10 @@ bool App::render_frame() {
     } else if (battle_view) {
         const auto prep0 = Clock::now();
         cine().render_alpha = render_alpha();
-        bview_.prepare(gpu_, cine().render_alpha);
+        {
+            const game::GameSession::ScopedPresentationGuard pres_guard;
+            bview_.prepare(gpu_, cine().render_alpha);
+        }
         ft_.prepare += static_cast<float>(ms_since(prep0));
         bview_.use_scene(gpu_);
         ui::CameraParams cp = bview_.camera_params(w, h);
@@ -618,14 +628,16 @@ bool App::render_frame() {
 void App::frame() {
     {  // the previous frame's phase times, closed at this frame's start (frame cap and window pump included)
         const Clock::time_point start = Clock::now();
+        const int64_t now_ns = profile::now_ns();
         if (frame_t0_ != Clock::time_point{}) {
+            ft_.end_ns = std::max(now_ns, ft_.start_ns);
             ft_.frame = static_cast<float>(std::chrono::duration<double, std::milli>(start - frame_t0_).count());
             overlay_.add_frame(ft_);
             if (bench_active()) bench_sample(ft_);  // BM2a: the frame just closed, when it was a measured one
         }
         ft_ = {};
         ft_.frame_index = frames_;
-        ft_.start_ns = profile::now_ns();
+        ft_.start_ns = now_ns;
         frame_t0_ = start;
     }
     // Scripted runs are frame-driven (30 frames per presentation second): camera smoothing, double-tap windows and
@@ -707,10 +719,10 @@ void App::frame() {
             } else if (r == ui::RenamePrompt::Result::Submit) {
                 const std::string raw_name = prompt.utf8();
                 const uint32_t object = prompt.object();
-                const commands::SubmitResult queued = submit(commands::rename_object_event(object, raw_name), false);
                 std::string name;
-                if (queued.ok() && commands::normalize_object_name(raw_name, name))
-                    session_ui_.panels.pending_rename(object, queued.scheduled_tick, std::move(name));
+                const bool have_name = commands::normalize_object_name(raw_name, name);
+                submit_correlated(commands::rename_object_event(object, raw_name), false, std::nullopt,
+                                  have_name ? object : 0u, have_name ? std::move(name) : std::string());
             }
             typed.clear();
             raw.keys_pressed = {};
@@ -845,6 +857,7 @@ void App::frame() {
     game::StoryOverlay::Frame story_frame_ops;
     story_frame_ops.simulation = [this, started_demo] {
         {
+            const profile::WorkloadScope sim_workload(profile::Workload::Simulation);
             const auto sim0 = Clock::now();
             if (!started_demo || !demo_session()) step_sim();
             ft_.sim = static_cast<float>(ms_since(sim0));

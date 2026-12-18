@@ -31,10 +31,12 @@
 //     10 (land) x Scale_Factor. Real model bounds come with the asset-backed object setup.
 #pragma once
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -244,7 +246,8 @@ public:
     using ModelSource = std::function<ModelRef(objects::TypeIndex)>;
     void set_model_source(ModelSource src);
     bool has_model_source() const { return static_cast<bool>(model_source_); }
-    // The cached entry; resolves it first when `resolve` (serial callers only). Unresolved without `resolve`: unknown.
+    // The cached entry; resolves it first when `resolve` (thread-safe first-use synchronization).
+    // Unresolved without `resolve`: unknown.
     ModelRef model_ref(objects::TypeIndex t, bool resolve) const;
     // Resolves the types of every live object after set_model_source / a load (serial; no-op otherwise), so that
     // read-only callers (the parallel projectile sweeps) find every tree member's type resolved.
@@ -307,8 +310,10 @@ private:
     std::vector<float> scale_, box_modifier_;
     std::vector<uint8_t> team_, shielded_;
     ModelSource model_source_;
-    mutable std::vector<ModelRef> models_;          // per type, valid where model_done_ is set (definition cache)
-    mutable std::vector<uint8_t> model_done_;
+    mutable std::mutex model_mutex_;
+    mutable std::vector<ModelRef> models_;                    // per type, valid where model_done_ is set (definition cache)
+    mutable std::unique_ptr<std::atomic<uint8_t>[]> model_done_;
+    size_t model_count_ = 0;
     bool models_dirty_ = false;
     tactical::TreeSet trees_;
     float collidable_threshold_ = tactical::SpatialTreeConfig{}.large_threshold;

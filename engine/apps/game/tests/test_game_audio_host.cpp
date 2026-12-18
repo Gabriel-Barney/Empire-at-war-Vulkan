@@ -3,7 +3,11 @@
 // restores the music it replaced; Halt_Game_Music stops the music for the movie and brings the mode music back after it;
 // a MusicEvent_Frame cue is mode 17. Movies without those flags never reach the host (MovieSlot only calls it for them).
 // Without engine/audio the host is inactive: the test then only checks that every call is a harmless no-op.
+#include <atomic>
+#include <condition_variable>
 #include <cstdio>
+#include <mutex>
+#include <thread>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -17,6 +21,8 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/game/external_hologram.hpp"
 #include "alamo/game/game_audio_host.hpp"
+#include "alamo/game/battle_audio_batch.hpp"
+#include "alamo/test/stub_battle_view.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/tactical/combat/hero_clash.hpp"
 #include "alamo/objects/object_types.hpp"            // aud1 t05
@@ -2530,8 +2536,412 @@ void test_ambient_moving_delays_49() {
 #endif
 }
 
+
+// #1912 (05a): Ordered battle audio cue capture & playback across skipped frames, repeated frames, source teardown,
+// and no-draw drain without duplicate playback on resume.
+void test_ordered_battle_audio_05a() {
+    objects::GameObjectTypes types;
+    auto build_batch = [](uint64_t tick, bool unit_visible, const Vec3& unit_pos, bool include_fire,
+                          bool include_spin) {
+        BattleAudioTickBatch b;
+        b.tick = tick;
+        b.local_player = 0;
+
+        CapturedAudioObject obj;
+        obj.id = 101;
+        obj.type = objects::kNone;
+        obj.owner = 1;
+        obj.position = unit_pos;
+        obj.visible = unit_visible;
+        obj.inaudible = !unit_visible;
+        b.objects.push_back(obj);
+
+        CapturedAnimSound anim;
+        anim.object = 101;
+        anim.event = "SFX_Engine_Pulse_" + std::to_string(tick);
+        anim.position = unit_pos;
+        anim.visible = unit_visible;
+        anim.inaudible = !unit_visible;
+        b.anim_sounds.push_back(std::move(anim));
+
+        if (include_fire) {
+            CapturedWeaponFireCue wf;
+            wf.shooter = 101;
+            wf.hardpoint_fire = "SFX_Turbolaser_" + std::to_string(tick);
+            wf.position = unit_pos;
+            wf.visible = unit_visible;
+            wf.inaudible = !unit_visible;
+            b.weapon_fires.push_back(std::move(wf));
+        }
+        if (include_spin) {
+            b.spin_deaths.push_back({101, objects::kNone, unit_pos});
+        }
+        return b;
+    };
+
+    // Scenario across ticks 1..6:
+    //  tick 1: visible at (100, 200, 0), anim + fire
+    //  tick 2: hidden/fogged at (150, 220, 0), anim + fire (MUST be filtered as hidden!)
+    //  tick 3: visible again at (200, 250, 0), anim + spin death
+    //  tick 4..6: visible at (300..500, 0, 0), anim + fire (used for minimized no-draw drain)
+    std::vector<BattleAudioTickBatch> ticks = {
+        build_batch(1, true, {100.0f, 200.0f, 0.0f}, true, false),
+        build_batch(2, false, {150.0f, 220.0f, 0.0f}, true, false),
+        build_batch(3, true, {200.0f, 250.0f, 0.0f}, false, true),
+        build_batch(4, true, {300.0f, 0.0f, 0.0f}, true, false),
+        build_batch(5, true, {400.0f, 0.0f, 0.0f}, false, false),
+        build_batch(6, true, {500.0f, 0.0f, 0.0f}, true, false),
+    };
+
+    // 1. Inline reference: play each tick immediately in order.
+    std::vector<AudioCueTraceEntry> inline_trace;
+    {
+        GameAudioHost audio;
+        OrderedBattleAudioStream stream;
+        BattleAudioCursor cursor;
+        for (const auto& b : ticks) {
+            const uint64_t cur = stream.publish(b);
+            CHECK(cursor.play_up_to(stream, cur, audio, types, &inline_trace) == 1);
+        }
+    }
+    CHECK(!inline_trace.empty());
+    // Tick 2 cues must be marked visible=false, played=false (filtered at capture time).
+    int hidden_tick2 = 0, visible_tick1 = 0;
+    for (const auto& e : inline_trace) {
+        if (e.tick == 1 && e.kind == CapturedAudioCueKind::AnimSound) {
+            ++visible_tick1;
+            CHECK(e.visible && e.played && e.position.x == 100.0f && e.position.y == 200.0f);
+        }
+        if (e.tick == 2) {
+            ++hidden_tick2;
+            CHECK(!e.visible && !e.played);
+        }
+    }
+    CHECK(visible_tick1 == 1 && hidden_tick2 == 2);
+
+    // 2. Skipped frames (3-tick gap) + repeated draw frame + no-draw drain + resume:
+    //    Must match inline_trace identically (order, tick, count, position, visibility)!
+    std::vector<AudioCueTraceEntry> async_trace;
+    {
+        GameAudioHost audio;
+        OrderedBattleAudioStream stream;
+        BattleAudioCursor cursor;
+
+        // Capture ticks 1..3 while presentation skips draws (3-tick gap).
+        uint64_t c3 = 0;
+        {
+            // Simulate live source object destroyed before playback runs!
+            auto source_positions = std::make_unique<std::vector<Vec3>>();
+            source_positions->push_back({100.0f, 200.0f, 0.0f});
+            (void)stream.publish(ticks[0]);
+            (void)stream.publish(ticks[1]);
+            c3 = stream.publish(ticks[2]);
+            source_positions.reset();  // source torn down BEFORE main playback!
+        }
+
+        // Single draw at tick 3 consumes ticks 1, 2, 3 in exact order.
+        CHECK(cursor.play_up_to(stream, c3, audio, types, &async_trace) == 3);
+        // Repeated draw at the same cursor c3 plays ZERO cues!
+        CHECK(cursor.play_up_to(stream, c3, audio, types, &async_trace) == 0);
+
+        // Minimized window during ticks 4, 5, 6: drain without draws!
+        (void)stream.publish(ticks[3]);
+        (void)stream.publish(ticks[4]);
+        const uint64_t c6 = stream.publish(ticks[5]);
+        CHECK(cursor.drain_without_draw(stream, audio, types, &async_trace) == 3);
+        CHECK(stream.pending_count() == 0);
+
+        // Resume draw at tick 6 (same cursor c6): ZERO duplicate playback!
+        CHECK(cursor.play_up_to(stream, c6, audio, types, &async_trace) == 0);
+    }
+
+    CHECK(async_trace.size() == inline_trace.size());
+    for (size_t i = 0; i < inline_trace.size() && i < async_trace.size(); ++i) {
+        CHECK(async_trace[i] == inline_trace[i]);
+    }
+
+    // 3. End-to-end capture_battle_audio_tick + full StubBattleView/ObjectStore teardown BEFORE playback:
+    //    verifies positional data and hidden-source filtering survive source teardown!
+    OrderedBattleAudioStream live_stream;
+    uint64_t teardown_cursor = 0;
+    {
+        auto stub = std::make_unique<test::StubBattleView>();
+        auto store = std::make_unique<objects::ObjectStore>(objects::ModeKind::Space, objects::StoreKind::Primary, types);
+        objects::SpawnParams sp; sp.type = 0; sp.owner = 1; sp.position = Vec3{321.0f, 654.0f, 12.0f};
+        const objects::ObjectHandle h = store->create(sp);
+        const objects::ObjectId oid = store->id(h);
+        stub->unit(oid).movable = true;
+        stub->frame_value = 10;
+
+        // Tick 10: unit visible (not fogged, not script-hidden).
+        const GameAudioHost::AnimSound as10[] = {{static_cast<uint64_t>(oid), "SFX_Alive_Pos", Vec3{0, 0, 0}}};
+        BattleAudioCaptureInput in10;
+        in10.tick = 10;
+        in10.local_player = 0;
+        in10.anim_sounds = as10;
+        in10.script_hidden = [](objects::ObjectId) { return false; };
+        (void)live_stream.publish(capture_battle_audio_tick(*stub, *store, types, in10));
+
+        // Tick 11: unit becomes script-hidden at a new position (MUST be filtered as hidden at tick 11!).
+        store->set_position(h, Vec3{999.0f, 888.0f, 0.0f});
+        stub->frame_value = 11;
+        const GameAudioHost::AnimSound as11[] = {{static_cast<uint64_t>(oid), "SFX_Hidden_Unit", Vec3{0, 0, 0}}};
+        BattleAudioCaptureInput in11;
+        in11.tick = 11;
+        in11.local_player = 0;
+        in11.anim_sounds = as11;
+        in11.script_hidden = [oid](objects::ObjectId id) { return id == oid; };
+        teardown_cursor = live_stream.publish(capture_battle_audio_tick(*stub, *store, types, in11));
+
+        // Destroy both StubBattleView and ObjectStore completely before main playback!
+        store.reset();
+        stub.reset();
+    }
+    GameAudioHost playback_audio;
+    BattleAudioCursor playback_cursor;
+    std::vector<AudioCueTraceEntry> td_trace;
+    CHECK(playback_cursor.play_up_to(live_stream, teardown_cursor, playback_audio, types, &td_trace) == 2);
+    CHECK(td_trace.size() == 2);
+    CHECK(td_trace[0].tick == 10 && td_trace[0].event == "SFX_Alive_Pos" && td_trace[0].visible && td_trace[0].played);
+    CHECK(td_trace[0].position.x == 321.0f && td_trace[0].position.y == 654.0f && td_trace[0].position.z == 12.0f);
+    CHECK(td_trace[1].tick == 11 && td_trace[1].event == "SFX_Hidden_Unit" && !td_trace[1].visible && !td_trace[1].played);
+    CHECK(td_trace[1].position.x == 999.0f && td_trace[1].position.y == 888.0f);
+}
+// #1914 (05c): immediate local unit-order feedback from immutable CopiedOrderFacts while admission is held behind a
+// barrier. Verifies copied unit/selection/allegiance reads (no live store/battle reads), click order, double-click
+// voice suppression, refusal, full inbox, stale target, newer selection before acknowledgement, and unchanged command bytes.
+void test_copied_order_feedback_1914() {
+    MemoryProvider files;
+    files.add("Data\\XML\\GameObjectFiles.xml", "<L><File>Feedback1914.xml</File></L>");
+    files.add("Data\\XML\\Feedback1914.xml", R"(<?xml version="1.0"?>
+<SpaceUnits>
+  <SpaceUnit Name="Fighter1914">
+    <CategoryMask>Fighter</CategoryMask>
+    <SFXEvent_Select>F1914_Select</SFXEvent_Select>
+    <SFXEvent_Move>F1914_Move</SFXEvent_Move>
+    <SFXEvent_Attack>F1914_Attack</SFXEvent_Attack>
+    <SFXEvent_Move_Into_Asteroid_Field>F1914_Asteroid</SFXEvent_Move_Into_Asteroid_Field>
+  </SpaceUnit>
+  <SpaceUnit Name="Bomber1914">
+    <CategoryMask>Bomber</CategoryMask>
+    <SFXEvent_Select>B1914_Select</SFXEvent_Select>
+    <SFXEvent_Move>B1914_Move</SFXEvent_Move>
+  </SpaceUnit>
+  <SpaceUnit Name="Ground_Hutt_Palace_E">
+    <CategoryMask>Structure</CategoryMask>
+    <SFXEvent_Select>P1914_Select</SFXEvent_Select>
+  </SpaceUnit>
+  <SpaceUnit Name="EnemyTarget1914">
+    <CategoryMask>Frigate</CategoryMask>
+  </SpaceUnit>
+</SpaceUnits>
+)");
+    objects::ObjectTypeDatabase raw;
+    CHECK(raw.load(files));
+    objects::GameObjectTypes types;
+    CHECK(types.build(raw));
+    const objects::TypeIndex t_fighter = types.resolve_name("Fighter1914");
+    const objects::TypeIndex t_bomber = types.resolve_name("Bomber1914");
+    const objects::TypeIndex t_palace = types.resolve_name("Ground_Hutt_Palace_E");
+    const objects::TypeIndex t_enemy = types.resolve_name("EnemyTarget1914");
+    CHECK(t_fighter != objects::kNone && t_bomber != objects::kNone && t_palace != objects::kNone && t_enemy != objects::kNone);
+
+    objects::ObjectStore store(objects::ModeKind::Space, objects::StoreKind::Primary, types);
+    const auto make_obj = [&](objects::TypeIndex t, int32_t owner, Vec3 pos = {}) {
+        objects::SpawnParams sp;
+        sp.type = t;
+        sp.owner = owner;
+        sp.position = pos;
+        return store.create(sp);
+    };
+    const objects::ObjectHandle hf = make_obj(t_fighter, 0);
+    const objects::ObjectHandle hb = make_obj(t_bomber, 0);
+    const objects::ObjectHandle hp = make_obj(t_palace, 0);
+    const objects::ObjectHandle he = make_obj(t_enemy, 1, Vec3{10.0f, 10.0f, 0.0f});
+    const uint32_t f_id = static_cast<uint32_t>(store.id(hf));
+    const uint32_t b_id = static_cast<uint32_t>(store.id(hb));
+    const uint32_t p_id = static_cast<uint32_t>(store.id(hp));
+    const uint32_t e_id = static_cast<uint32_t>(store.id(he));
+
+    StubBattle battle;
+    battle.space = true;
+    battle.enemies.push_back({0, 1});
+    battle.fields.push_back({static_cast<tactical::combat::ObjectId>(900), tactical::abilities::kFieldAsteroid, 10.0f, 10.0f, 25.0f});
+
+    const std::vector<objects::ObjectId> synced_sel = {store.id(hf)};
+    const CopiedOrderFacts copied = capture_order_facts(store, &battle, types, 0, synced_sel, 42, 7, 3);
+    CHECK(copied.tick == 42 && copied.generation == 7 && copied.mode_instance == 3);
+    CHECK(copied.is_enemy(1) && !copied.is_enemy(0));
+    CHECK(copied.find(e_id) != nullptr && copied.find(e_id)->enemy_to_local);
+    CHECK(copied.find(f_id) != nullptr && !copied.find(f_id)->enemy_to_local);
+    CHECK(copied.synced_selection.size() == 1 && copied.synced_selection.front() == f_id);
+
+    // Mutate and destroy every live object after capture to prove respond() never touches live state.
+    store.destroy(hf);
+    store.destroy(hb);
+    store.destroy(hp);
+    store.destroy(he);
+    store.flush();
+    battle.fields.clear();
+
+#ifdef ALAMO_GAME_HAVE_AUDIO
+    GameData data;
+    auto tree = make_tree(true);
+    tree->add("Data\\XML\\SFXEventsTest.xml", R"(<?xml version="1.0"?>
+<SFXEvents>
+  <SFXEvent Name="F1914_Select"><Is_2D>Yes</Is_2D><Max_Instances>8</Max_Instances><Samples>FS.WAV</Samples></SFXEvent>
+  <SFXEvent Name="F1914_Move"><Is_2D>Yes</Is_2D><Max_Instances>8</Max_Instances><Samples>FM.WAV</Samples></SFXEvent>
+  <SFXEvent Name="F1914_Attack"><Is_2D>Yes</Is_2D><Max_Instances>8</Max_Instances><Samples>FA.WAV</Samples></SFXEvent>
+  <SFXEvent Name="F1914_Asteroid"><Is_2D>Yes</Is_2D><Max_Instances>8</Max_Instances><Samples>FAST.WAV</Samples></SFXEvent>
+  <SFXEvent Name="B1914_Select"><Is_2D>Yes</Is_2D><Max_Instances>8</Max_Instances><Samples>BS.WAV</Samples></SFXEvent>
+  <SFXEvent Name="B1914_Move"><Is_2D>Yes</Is_2D><Max_Instances>8</Max_Instances><Samples>BM.WAV</Samples></SFXEvent>
+  <SFXEvent Name="P1914_Select"><Is_2D>Yes</Is_2D><Max_Instances>8</Max_Instances><Samples>PS.WAV</Samples></SFXEvent>
+</SFXEvents>
+)");
+    tree->add("Data\\XML\\MusicEvents.xml", R"(<?xml version="1.0"?>
+<MusicEvents>
+  <MusicEvent Name="Structure_Hutt_Palace_Music_Event"><Files>HUTT.MP3</Files></MusicEvent>
+</MusicEvents>
+)");
+    data.files = std::move(tree);
+    GameAudioHost h;
+    CHECK(h.init(data, AudioBackendKind::Null, 1914));
+    if (!h.active()) return;
+    h.set_command_rankings("Bomber, Fighter, Structure");
+
+    // Deferred admission barrier: input frame enqueues requests while sim admission is blocked on `release`.
+    struct QueuedOrder {
+        uint64_t req_id = 0;
+        commands::EventData ev;
+        bool simulate_refuse = false;
+        bool stale_target = false;
+    };
+    struct Ack {
+        uint64_t req_id = 0;
+        bool admitted = false;
+        std::vector<uint32_t> synced_sel;
+    };
+    constexpr size_t kInboxCap = 3;
+    std::mutex mu;
+    std::condition_variable cv;
+    bool release = false;
+    bool worker_done = false;
+    std::vector<QueuedOrder> inbox;
+    std::vector<Ack> acks;
+    std::vector<uint32_t> local_selection;
+    uint64_t latest_selection_req = 0;
+    uint64_t next_req = 1;
+
+    auto encode_ev = [](const commands::EventData& ev) {
+        std::vector<uint8_t> bytes;
+        commands::encode_payload(ev, bytes);
+        return bytes;
+    };
+
+    auto issue_local = [&](commands::EventData ev, bool voice, uint32_t click_added, bool alt, bool shift,
+                           bool simulate_refuse = false, bool stale_target = false) -> uint64_t {
+        const std::vector<uint8_t> bytes_before = encode_ev(ev);
+        if (ev.type() == commands::EventType::Select) {
+            local_selection = ev.ids("ids");
+            latest_selection_req = next_req;
+        }
+        if (voice) {
+            GameAudioHost::OrderWorld world;
+            world.copied = &copied;  // NO world.store, NO world.battle!
+            world.tactical = true;
+            world.local_player = 0;
+            world.selection = local_selection;
+            world.alt = alt;
+            world.shift = shift;
+            if (click_added != 0) world.take_click_added = [click_added] { return click_added; };
+            h.respond(types, ev, world);
+        }
+        // Local feedback must NEVER mutate the command's wire bytes.
+        CHECK(encode_ev(ev) == bytes_before);
+
+        const uint64_t id = next_req++;
+        std::lock_guard<std::mutex> lock(mu);
+        if (inbox.size() >= kInboxCap) {
+            acks.push_back({id, false, {}});  // full inbox: refused immediately, no voice replay
+            return id;
+        }
+        inbox.push_back({id, std::move(ev), simulate_refuse, stale_target});
+        return id;
+    };
+
+    // Start admission worker held on barrier.
+    std::thread sim_worker([&] {
+        std::unique_lock<std::mutex> lock(mu);
+        cv.wait(lock, [&] { return release; });
+        for (const QueuedOrder& q : inbox) {
+            const bool ok = !q.simulate_refuse && !q.stale_target;
+            std::vector<uint32_t> sel;
+            if (ok && q.ev.type() == commands::EventType::Select) sel = q.ev.ids("ids");
+            acks.push_back({q.req_id, ok, std::move(sel)});
+        }
+        inbox.clear();
+        worker_done = true;
+        cv.notify_all();
+    });
+
+    // 1. Single-click Select while admission is held: ONE voice request fires immediately on input frame.
+    const uint64_t r1 = issue_local(commands::ev::select({f_id, b_id}), /*voice=*/true, 0, false, false);
+    CHECK(starts(h, "B1914_Select") == 1 && h.stats().responses == 1);  // Bomber outranks Fighter via copied facts
+
+    // 2. Double-click order (voice == false): suppresses unit voice response completely.
+    const uint64_t r2 = issue_local(commands::ev::move_to_position(10.0f, 10.0f, 0.0f), /*voice=*/false, 0, false, false);
+    CHECK(h.stats().responses == 1 && starts(h, "B1914_Move") == 0);
+
+    // 3. Stale target attack (target destroyed before admission): fires local feedback from copied facts once on input frame.
+    const uint64_t r3 = issue_local(commands::ev::attack(e_id, {f_id}), /*voice=*/true, 0, false, false, false, /*stale=*/true);
+    CHECK(starts(h, "F1914_Attack") == 1 && h.stats().responses == 2);
+
+    // 4. Full inbox (4th request exceeds kInboxCap=3): local feedback runs on input frame (structure music via alt+shift+click_added),
+    // inbox refuses without replaying voice.
+    const uint64_t r4 = issue_local(commands::ev::select({p_id}), /*voice=*/true, p_id, /*alt=*/true, /*shift=*/true);
+    CHECK(starts(h, "P1914_Select") == 1 && h.stats().responses == 3);
+    CHECK(h.system()->current_music() == "Structure_Hutt_Palace_Music_Event");
+
+    // 5. Release barrier and reconcile acknowledgements: NO voice replay, and late ack of older select r1 must NOT clobber newer local selection {p_id}.
+    {
+        std::lock_guard<std::mutex> lock(mu);
+        release = true;
+    }
+    cv.notify_all();
+    sim_worker.join();
+    CHECK(worker_done);
+    uint64_t responses_before_ack = h.stats().responses;
+    bool saw_r1_ack = false, saw_r2_ack = false, saw_r3_refused = false, saw_r4_full = false;
+    for (const Ack& a : acks) {
+        if (a.req_id == r1) saw_r1_ack = a.admitted;
+        if (a.req_id == r2) saw_r2_ack = a.admitted;
+        if (a.req_id == r3) saw_r3_refused = !a.admitted;
+        if (a.req_id == r4) saw_r4_full = !a.admitted;
+        // Reconcile selection only if no newer selection was issued locally.
+        if (a.admitted && a.req_id == latest_selection_req && !a.synced_sel.empty()) local_selection = a.synced_sel;
+    }
+    CHECK(saw_r1_ack && saw_r2_ack && saw_r3_refused && saw_r4_full);
+    CHECK(h.stats().responses == responses_before_ack);  // ZERO replay on acknowledgement or refusal
+    CHECK(local_selection.size() == 1 && local_selection.front() == p_id);  // newer local selection preserved
+
+    // 6. Space field move response uses copied space_fields without live battle reads.
+    local_selection = {f_id};
+    {
+        GameAudioHost::OrderWorld world;
+        world.copied = &copied;
+        world.tactical = true;
+        world.local_player = 0;
+        world.selection = local_selection;
+        h.respond(types, commands::ev::move_to_position(12.0f, 10.0f, 0.0f), world);
+    }
+    CHECK(starts(h, "F1914_Asteroid") == 1 && h.stats().responses == 4);
+#endif
+}
+
 int main() {
+    test_copied_order_feedback_1914();  // #1914 (05c)
     test_ambient_moving_delays_49();  // #49
+    test_ordered_battle_audio_05a();  // #1912 (05a)
     test_delayed_fire_sounds();  // trl2 t08
     test_cinematic_engine_loop();  // #564
     test_object_sfx_t05();

@@ -91,5 +91,7 @@
     // without a grid). Point test = the fog / prevention part of the space drop validity (SpaceMode vf80, force 1);
     // true while fog is off.
     bool fog_reinforce_overlay(int32_t player, std::vector<uint8_t>& out) const;
+    // #1917 (07a): local player's grid geometry + non-allied prevention circles (false when no grid is available).
+    bool fog_reinforce_source(int32_t player, tactical::fog::ReinforceOverlaySource& out) const;
     bool fog_reinforce_point_ok(int32_t player, float x, float y) const;
     // --- end fog ---
