@@ -236,6 +236,31 @@ std::vector<ui::HeroEntry> galactic_hero_entries(const galactic::GalacticSim& g,
     return out;
 }
 
+std::vector<ui::HeroEntry> galactic_hero_entries(const render::GalacticPanelSnapshot& snap,
+                                                 const std::function<std::string(uint32_t type)>& icon,
+                                                 std::span<const uint32_t> selection, size_t max_entries,
+                                                 const std::function<int32_t(uint32_t type)>& ranking) {
+    std::vector<ui::HeroEntry> out;
+    if (snap.local_player < 0) return out;
+    auto selected = [&selection](uint32_t id) { return std::binary_search(selection.begin(), selection.end(), id); };
+    for (const render::GalacticHeroPanelSnap::HeroEntrySnap& h : snap.heroes.heroes) {
+        if (out.size() >= max_entries) break;
+        std::string ic = icon ? icon(h.type) : std::string();
+        if (ic.empty()) continue;
+        ui::HeroEntry e;
+        e.object = h.object;
+        e.icon = std::move(ic);
+        e.selected = h.on_map && (selected(h.object) || (h.container != commands::kNoObject && selected(h.container)));
+        e.planet = h.planet;
+        e.container = h.container;
+        e.respawn = h.respawn;
+        e.ranking = ranking ? ranking(h.bar_type) : h.ranking;
+        e.type_name = h.bar_type_name;
+        out.push_back(std::move(e));
+    }
+    return out;
+}
+
 bool is_named_hero(const galactic::GalacticSim& g, uint32_t type) {
     return type < g.rules().types.size() && (g.rules().types[type].named_hero || g.rules().special.type(type).named_hero);
 }
@@ -518,6 +543,28 @@ std::vector<ui::GalacticBuildOption> galactic_build_options(const galactic::Gala
     return out;
 }
 
+std::vector<ui::GalacticBuildOption> galactic_build_options(const render::GalacticPanelSnapshot& snap, PlanetIndex planet,
+                                                            const std::function<std::string(uint32_t type)>& icon) {
+    std::vector<ui::GalacticBuildOption> out;
+    if (planet >= snap.queues.planets.size() || snap.local_player < 0) return out;
+    for (const render::GalacticQueuePanelSnap::BuildOptionSnap& bo : snap.queues.planets[planet].options) {
+        if (bo.type > 0xFFFFu) continue;
+        ui::GalacticBuildOption o;
+        o.type_index = static_cast<uint16_t>(bo.type);
+        o.icon = icon ? icon(bo.type) : std::string();
+        o.cost = bo.cost;
+        o.base_cost = bo.base_cost;
+        o.block = galactic_build_block(bo.reject);
+        o.enabled = o.block == ui::HudBuildOption::Block::None;
+        o.queued = bo.queued;
+        o.structure = bo.structure;
+        o.production_disabled = bo.production_disabled;
+        o.space = bo.space;
+        out.push_back(std::move(o));
+    }
+    return out;
+}
+
 const std::array<std::vector<PausedQueueEntry>, 2>* PausedProduction::at(PlanetIndex planet) const {
     for (size_t i = 0; i < planets.size(); ++i)
         if (planets[i] == planet) return &queues[i];
@@ -645,6 +692,149 @@ void apply_paused_production(const PausedProduction& pp, const galactic::Galacti
     }
 }
 
+namespace {
+
+int32_t snap_paused_family_count(const render::GalacticPanelSnapshot& snap, const galactic::GalacticRules& rules,
+                                 PlanetIndex planet, bool orbital,
+                                 const std::array<std::vector<PausedQueueEntry>, 2>& queues) {
+    if (planet >= snap.queues.planets.size()) return 0;
+    const auto& pq = snap.queues.planets[planet];
+    int32_t n = orbital ? pq.orbital_family_count : pq.ground_family_count;
+    const auto family = [&rules, orbital](uint32_t type) {
+        if (type >= rules.types.size()) return false;
+        const galactic::TypeInfo& t = rules.types[type];
+        return orbital ? galactic::is_orbital_structure_type(t) : galactic::is_ground_structure_type(t);
+    };
+    for (const auto& e : pq.ground_queue) n -= family(e.type) ? 1 : 0;
+    for (const auto& e : pq.space_queue) n -= family(e.type) ? 1 : 0;
+    for (const auto& qv : queues)
+        for (const PausedQueueEntry& e : qv) n += family(e.type) ? 1 : 0;
+    return n;
+}
+
+bool snap_paused_slots_full(const render::GalacticPanelSnapshot& snap, const galactic::GalacticRules& rules,
+                            PlanetIndex planet, uint32_t type,
+                            const std::array<std::vector<PausedQueueEntry>, 2>& queues) {
+    if (type >= rules.types.size() || planet >= snap.planets.planets.size()) return false;
+    const galactic::TypeInfo& t = rules.types[type];
+    const auto& pe = snap.planets.planets[planet];
+    if (galactic::is_ground_structure_type(t) && pe.ground_structure_slots >= 0)
+        return snap_paused_family_count(snap, rules, planet, false, queues) >= pe.ground_structure_slots;
+    if (galactic::is_orbital_structure_type(t) && pe.orbital_structure_slots >= 0)
+        return snap_paused_family_count(snap, rules, planet, true, queues) >= pe.orbital_structure_slots;
+    return false;
+}
+
+}  // namespace
+
+PausedProduction paused_production(const render::GalacticPanelSnapshot& snap, const galactic::GalacticRules& rules,
+                                   std::span<const commands::EventData> orders) {
+    PausedProduction pp;
+    const int32_t player = snap.local_player;
+    if (player < 0) return pp;
+    pp.credits = snap.economy.local_credits;
+    const bool payg = snap.economy.pays_as_you_go;
+    const bool human = snap.economy.local_human;
+    const int32_t max_queue = snap.economy.max_build_queue;
+    int32_t room = snap.economy.pop_capped ? snap.economy.pop_room : -1;
+    const auto queues_of = [&pp, &snap](PlanetIndex p) -> std::array<std::vector<PausedQueueEntry>, 2>& {
+        for (size_t i = 0; i < pp.planets.size(); ++i)
+            if (pp.planets[i] == p) return pp.queues[i];
+        pp.planets.push_back(p);
+        std::array<std::vector<PausedQueueEntry>, 2>& qs = pp.queues.emplace_back();
+        if (p < snap.queues.planets.size()) {
+            const auto& pq = snap.queues.planets[p];
+            for (size_t i = 0; i < pq.ground_queue.size(); ++i)
+                qs[0].push_back({pq.ground_queue[i].type, pq.ground_queue[i].player, false, static_cast<int32_t>(i), 0.0f});
+            for (size_t i = 0; i < pq.space_queue.size(); ++i)
+                qs[1].push_back({pq.space_queue[i].type, pq.space_queue[i].player, false, static_cast<int32_t>(i), 0.0f});
+        }
+        return qs;
+    };
+    for (const commands::EventData& ev : orders) {
+        if (ev.type() != commands::EventType::Production) continue;
+        const PlanetIndex p = snap.planets.find_row(ev.u("location"));
+        if (p == kInvalidPlanet || p >= snap.queues.planets.size()) continue;
+        const auto& pq = snap.queues.planets[p];
+        if (ev.u("cancel") != 0) {
+            const uint32_t q = ev.u("queue"), i = ev.u("index");
+            if (q > 1) continue;
+            std::array<std::vector<PausedQueueEntry>, 2>& qs = queues_of(p);
+            if (i >= qs[q].size() || qs[q][i].player != player) continue;
+            const PausedQueueEntry e = qs[q][i];
+            const int32_t pop = e.type < rules.types.size() ? rules.types[e.type].population : 0;
+            if (e.pending) {
+                if (!payg) pp.credits += e.cost;
+                if (room >= 0) room += pop;
+                pp.population -= pop;
+            } else {
+                const auto& real = q == 0 ? pq.ground_queue : pq.space_queue;
+                if (e.real_index >= 0 && static_cast<size_t>(e.real_index) < real.size()) {
+                    const auto& b = real[static_cast<size_t>(e.real_index)];
+                    pp.credits += galactic::econ::refund_amount(payg, b.remaining, b.build_time, b.cost);
+                }
+                pp.population -= pop;
+                if (room >= 0) room += pop;
+            }
+            qs[q].erase(qs[q].begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
+        const uint32_t t = ev.u("type_index");
+        const render::GalacticQueuePanelSnap::BuildOptionSnap* opt = nullptr;
+        for (const auto& bo : pq.options)
+            if (bo.type == t) {
+                opt = &bo;
+                break;
+            }
+        if (!opt || opt->reject != commands::RejectReason::None || opt->queue_kind < 0 || opt->queue_kind > 1) continue;
+        std::array<std::vector<PausedQueueEntry>, 2>& qs = queues_of(p);
+        if (human && static_cast<int32_t>(qs[static_cast<size_t>(opt->queue_kind)].size()) >= max_queue) continue;
+        if (snap_paused_slots_full(snap, rules, p, t, qs)) continue;
+        const int32_t pop = t < rules.types.size() ? rules.types[t].population : 0;
+        if (room >= 0 && pop > room) continue;
+        if (!payg && pp.credits < static_cast<float>(opt->cost)) continue;
+        if (!payg) pp.credits -= static_cast<float>(opt->cost);
+        if (room >= 0) room -= pop;
+        pp.population += pop;
+        qs[static_cast<size_t>(opt->queue_kind)].push_back({t, player, true, -1, static_cast<float>(opt->cost)});
+    }
+    return pp;
+}
+
+void apply_paused_production(const PausedProduction& pp, const render::GalacticPanelSnapshot& snap,
+                             const galactic::GalacticRules& rules, PlanetIndex planet,
+                             std::vector<ui::GalacticBuildOption>& options) {
+    const std::array<std::vector<PausedQueueEntry>, 2>* qs = pp.at(planet);
+    const int32_t player = snap.local_player;
+    const bool payg = snap.economy.pays_as_you_go;
+    const bool human = snap.economy.local_human;
+    using B = ui::HudBuildOption::Block;
+    if (qs) std::erase_if(options, [&](const ui::GalacticBuildOption& o) { return snap_paused_slots_full(snap, rules, planet, o.type_index, *qs); });
+    const auto* pq = planet < snap.queues.planets.size() ? &snap.queues.planets[planet] : nullptr;
+    for (ui::GalacticBuildOption& o : options) {
+        if (qs) {
+            o.queued = 0;
+            for (const auto& qv : *qs)
+                for (const PausedQueueEntry& e : qv) o.queued += e.player == player && e.type == o.type_index ? 1u : 0u;
+        }
+        if (o.block == B::None || o.block == B::Funds) {
+            int8_t qk = -1;
+            if (pq) {
+                for (const auto& bo : pq->options)
+                    if (bo.type == o.type_index) {
+                        qk = bo.queue_kind;
+                        break;
+                    }
+            }
+            const bool full = qs && human && qk >= 0 &&
+                              static_cast<int32_t>((*qs)[static_cast<size_t>(qk)].size()) >= snap.economy.max_build_queue;
+            const bool short_of = !payg && pp.credits < static_cast<float>(o.cost);
+            o.block = full ? B::QueueFull : short_of ? B::Funds : B::None;
+            o.enabled = o.block == B::None;
+        }
+    }
+}
+
 std::vector<std::u32string> droid_log_rows(std::u32string_view day_text, int32_t cycle, std::u32string_view text, std::u32string_view separator) {
     std::u32string day(day_text);
     std::u32string num;
@@ -733,6 +923,19 @@ std::vector<objects::ObjectHandle> fleet_preview_units(const galactic::GalacticS
             if (g.store().alive(h)) units.push_back(h);
     }
     return units;
+}
+
+std::vector<const render::GalacticFleetPanelSnap::MemberEntry*> fleet_preview_members(
+    const render::GalacticPanelSnapshot& snap, const render::GalacticFleetPanelSnap::FleetEntry& fleet) {
+    const bool at_planet = fleet.planet != kInvalidPlanet && !fleet.moving;
+    const bool shared_slot = at_planet && fleet.owner == snap.local_player && fleet.slot == 0;
+    std::vector<const render::GalacticFleetPanelSnap::MemberEntry*> out;
+    for (const auto& fl : snap.fleets.fleets) {
+        if (fl.owner != fleet.owner || fl.planet != fleet.planet) continue;
+        if (fl.id != fleet.id && (!shared_slot || fl.moving || fl.slot != 0)) continue;
+        for (const auto& m : fl.members) out.push_back(&m);
+    }
+    return out;
 }
 
 UpgradeColumn upgrade_column(std::span<const galactic::PersistedUpgradeObject> records) {

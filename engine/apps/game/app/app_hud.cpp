@@ -14,6 +14,23 @@ ui::AdvisorMovieFrame App::advisor_movie_frame() const {
             {static_cast<float>(cb[0]), static_cast<float>(cb[1])}};
 }
 
+void App::capture_galactic_view() {
+    if (!session_ || !gview_.attached()) return;
+    game::GalacticSessionCaptureInputs in;
+    in.data = &data_;
+    in.hud_types = ui_.hud_types;
+    in.preview_kind = session_ui_.panels.preview;
+    in.preview_planet_id = session_ui_.panels.preview_planet;
+    gview_.capture_session(*session_, in);
+}
+
+ui::Rgba8 App::panel_faction_rgba(const render::GalacticPanelSnapshot& panels, int32_t player, bool text, ui::Rgba8 fallback) const {
+    const render::GalacticRgba8 fb{fallback.r, fallback.g, fallback.b, fallback.a};
+    const render::GalacticRgba8 c = text ? panels.diplomacy.text_color_of(player, fb)
+                                         : panels.diplomacy.map_color_of(player, fb);
+    return {c.r, c.g, c.b, c.a};
+}
+
 // the owner faction's colour from the Factions.xml table (render::load_faction_colors), not a guess: text = true
 // -> <Display_Font_Color> (planet labels / Planet Info name: GALACTIC_DIALOGS §9.2 [H] reads faction +0xb8..+0xc4;
 // that the map labels use it too is [M]), else <Color> (pancake secondary colour, ring / selection tint). An unowned
@@ -52,7 +69,7 @@ void App::sync_simplified_colors() {
     if (!session_) return;
     const render::SimplifiedColors sc = simplified_colors();
     const galactic::GalacticSim* g = session_->galaxy();
-    if (g && gview_.attached()) gview_.set_simplified_colors(*g, sc);
+    if (g && gview_.attached() && gview_.set_simplified_colors(*g, sc)) capture_galactic_view();
     if (!bview_.active()) {
         session_ui_.battle.battle_simplified.reset();
         return;
@@ -76,7 +93,7 @@ void App::set_planet_map(bool open) {
     // nothing (no sound, no text).
     const bool dialog = session_ui_.panels.special_open() || info_ui_.dialogs.slice_open();
     if (open && (screen() != Screen::Galactic || session_ui_.planet_map_open || dialog || !gview_.camera().zoomed() ||
-                 !planet_map_allowed(galaxy(), session_ui_.selected_planet, local_player()))) return;
+                 !planet_map_allowed(galactic_panels().get(), session_ui_.selected_planet, local_player()))) return;
     session_ui_.planet_map_open = open;
     session_ui_.planet_map_planet = open ? session_ui_.selected_planet : 0u;
     if (session_ui_.panels.feed) session_ui_.panels.feed->close_map();
@@ -87,19 +104,15 @@ void App::set_planet_map(bool open) {
 // colour reveals the owner: the owner faction's Factions.xml <Display_Font_Color>, white when unowned or neutral.
 // IDC_PLANET_ICON = the planet type's portrait (render::PlanetPortraits, "planet_portrait:<type>"); planet_overlay "" =
 // load_overlay.tga.
-ui::PlanetInfoData App::planet_info_data(const galactic::GalacticSim& g, PlanetIndex row) const {
+ui::PlanetInfoData App::planet_info_data(const render::GalacticPanelSnapshot& panels, PlanetIndex row) const {
     ui::PlanetInfoData d;
-    if (row >= g.planets().size()) return d;
-    const galactic::PlanetState& ps = g.planets()[row];
-    planet_type_info(d, ps.type < data_.types.size() ? static_cast<objects::TypeIndex>(ps.type) : objects::kNone);
-    if (d.name.empty() && row < g.map().planets.name.size()) d.name = ui::utf8_to_utf32(g.map().planets.name[row]);
-    const int32_t own = ps.owner;
-    if (own >= 0 && static_cast<size_t>(own) < g.players().size()) {
-        const uint32_t fx = g.players()[static_cast<size_t>(own)].faction;
-        if (fx < g.rules().factions.size() && fx != g.rules().neutral_faction()) {
-            // <Display_Font_Color> (faction +0xb8..+0xc4, GALACTIC_DIALOGS §9.2 [H]), was <Color>.
-            d.name_color = faction_rgba(g, own, true, d.name_color);
-        }
+    const auto* ps = panels.planets.at(row);
+    if (!ps) return d;
+    planet_type_info(d, ps->type < data_.types.size() ? static_cast<objects::TypeIndex>(ps->type) : objects::kNone);
+    if (d.name.empty() && !ps->row_name.empty()) d.name = ui::utf8_to_utf32(ps->row_name);
+    if (const auto* pe = panels.diplomacy.find_player(ps->owner); pe && !pe->neutral) {
+        // <Display_Font_Color> (faction +0xb8..+0xc4, GALACTIC_DIALOGS §9.2 [H]), was <Color>.
+        d.name_color = panel_faction_rgba(panels, ps->owner, true, d.name_color);
     }
     return d;
 }
@@ -149,9 +162,10 @@ App::BattlePlace App::battle_place(PlanetIndex planet) const {
         const uint32_t t = rules.find_type(game::skirmish_map_planet_type(rules, session_->spec().skirmish_map, session_->skirmish_map_planet()));
         return {t, t < data_.types.size() ? type_label(data_, ui_.text, t) : std::u32string()};
     }
-    const galactic::GalacticSim* g = session_->galaxy();
-    if (!g || planet >= g->planets().size()) return {};
-    return {g->planets()[planet].type, planet_label(data_, ui_.text, *g, planet)};
+    const auto panels = galactic_panels();
+    const auto* ps = panels ? panels->planets.at(planet) : nullptr;
+    if (!ps) return {};
+    return {ps->type, planet_label(data_, ui_.text, *panels, planet)};
 }
 
 // #1250 (GALACTIC conflict state 1 -> 2 -> 3, 0x2be640 [H]): after the Fight answer the galactic camera dollies to the
@@ -159,9 +173,10 @@ App::BattlePlace App::battle_place(PlanetIndex planet) const {
 // from GMC_Battle_Fade_Time before its end) and the battle starts when it ends. The conflict waits for it: the sim is
 // held (SimHold::BattleZoom), then the load screen opens as before. [port] A planet not drawn (no pick sphere) skips it.
 bool App::start_battle_dolly(PlanetIndex planet) {
-    const galactic::GalacticSim* g = session_ ? session_->galaxy() : nullptr;
-    if (!g || planet >= g->planets().size() || screen() != Screen::Galactic) return false;
-    const auto id = static_cast<uint32_t>(g->store().id(g->planets()[planet].object));
+    const auto panels = galactic_panels();
+    const auto* ps = panels ? panels->planets.at(planet) : nullptr;
+    if (!ps || ps->id == 0 || screen() != Screen::Galactic) return false;
+    const uint32_t id = ps->id;
     for (const ui::PickSphere& s : gview_.pick_items())
         if (s.kind == ui::PickKind::Planet && s.id == id) {
             gview_.camera().start_battle_dolly(s.center);
@@ -184,13 +199,14 @@ bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
     const bool skirmish = session_->spec().kind == SessionKind::Skirmish;
     BattlePlace place = battle_place(planet);
     ui::PlanetInfoData d;
+    const auto panels = galactic_panels();
     if (skirmish) {
         if (place.type != galactic::kNoIndex) planet_type_info(d, place.type);
         apply_skirmish_map(d, *data_.files, session_->spec().skirmish_map);
-    } else if (const galactic::GalacticSim* g = session_->galaxy()) {
-        d = planet_info_data(*g, planet);
-        if (place.type < g->rules().types.size())
-            d.planet_icon = render::planet_portrait_name(g->rules().types[place.type].name);
+    } else if (panels) {
+        d = planet_info_data(*panels, planet);
+        if (place.type < data_.rules.types.size())
+            d.planet_icon = render::planet_portrait_name(data_.rules.types[place.type].name);
         // legacy docs/re/UI.md §5.1 step 1: IDD_PLANET_INFO's land map would show the wrong place in space
         // [inferred: Space_Tactical_Map, hidden when its .dds does not exist].
         if (space && place.type < data_.types.size())
@@ -205,10 +221,9 @@ bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
             info.title_prefix = ui::utf16_to_utf32(*s);
     // #1149 (0x8f6c0 [H]): a galactic battle's title takes the planet owner's faction <Display_Font_Color> (the Neutral
     // faction's too, unlike Planet Info); a skirmish has no battle planet there and stays white.
-    if (!skirmish)
-        if (const galactic::GalacticSim* g = session_->galaxy(); g && planet < g->planets().size())
-            if (const int32_t own = g->planets()[planet].owner; own >= 0 && static_cast<size_t>(own) < g->players().size())
-                info.title_color = faction_rgba(*g, own, true, info.title_color);
+    if (!skirmish && panels)
+        if (const auto* ps = panels->planets.at(planet); ps && panels->diplomacy.find_player(ps->owner))
+            info.title_color = panel_faction_rgba(*panels, ps->owner, true, info.title_color);
     info.tactical = std::move(d.tactical);
     info.advantages = std::move(d.advantages);
     info.history = std::move(d.history);
@@ -251,7 +266,7 @@ void App::end_load_intro_frame() {
 
 void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPlanetInfo>& planets) {
     const uint32_t w = targets_.width, h = targets_.height;
-    const galactic::GalacticSim* g = galaxy();
+    const auto panels = galactic_panels();
     f.view = ui::make_view(gview_.camera_params(w, h), w, h);
     f.objectives_open = session_ui_.presenter.objectives_shown();  // ENABLE_OBJECTIVE_DISPLAY
     // ui4 t04 (GALACTIC_PLANET_MAP §1.3): closed when the close-up or the selection ends, another planet is selected, or a
@@ -259,7 +274,8 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     if (session_ui_.planet_map_open) {
         const bool zoomed = gview_.camera().zoomed();
         const game::MapCloseStep step =
-            game::planet_map_close_step(zoomed, session_ui_.selected_planet, session_ui_.planet_map_planet, planet_map_allowed(galaxy(), session_ui_.selected_planet, local_player()));
+            game::planet_map_close_step(zoomed, session_ui_.selected_planet, session_ui_.planet_map_planet,
+                                        planet_map_allowed(panels.get(), session_ui_.selected_planet, local_player()));
         if (step.close) set_planet_map(false);
         if (step.zoom_out) gview_.camera().zoom_out();
     }
@@ -267,14 +283,12 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     view.selected_planet = session_ui_.selected_planet;
     view.map_open = session_ui_.planet_map_open;
     view.send_marker = [this](game::MapMarkerSend e) { submit(commands::ev::set_marker_id(e.object, e.marker), false); };
-    view.simplified_colors = simplified_colors_now();
+    view.simplified_colors = panels ? panels->diplomacy.simplified_colors : simplified_colors_now();
     view.selected_fleet = !session_ui_.orders.selection().empty() ? session_ui_.orders.selection().front() : 0u;
     view.selection = session_ui_.orders.selection();
     view.local_player = local_player();
     view.hero_filter = (ui_.galactic_hud.filter_bits() & ui::kFilterHero) != 0;
-    view.conflicts = session_ && session_->battles() ? &session_->battles()->conflicts() : nullptr;
-    view.palette = [this, g](int32_t owner, ui::Rgba8 fallback) { return faction_rgba(*g, owner, false, fallback); };
-    view.name = [this, g](objects::ObjectHandle object) { return session_ui_.panels.displayed_object_name(*g, object); };
+    view.name = [this](uint32_t id, std::string_view fallback) { return session_ui_.panels.displayed_object_name(id, fallback); };
     std::vector<game::GalacticHudPlanet> shown;
     shown.reserve(gview_.frame().planets.size());
     auto to8 = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
@@ -288,7 +302,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
     view.zoomed = gview_.camera().zoomed();
     view.pause_requested = session_ && session_->pause_requested();
     if (session_ && session_->paused()) view.paused_orders = session_->pending_orders(local_player());
-    const auto land = session_ui_.panels.feed->fill(g, shown, std::move(view), planets, f);
+    const auto land = session_ui_.panels.feed->fill_from_snapshot(panels, shown, std::move(view), planets, f);
     f.alternate_mouse = session_ui_.orders.alternate_mouse();
     f.faction_alt = ui_.faction_alt();
     f.shells_loaded = ui_.galactic_shells_ok;

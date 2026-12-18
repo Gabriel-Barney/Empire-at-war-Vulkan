@@ -91,6 +91,12 @@ target_link_libraries(alamo_game_core PUBLIC alamo_sim_session)  # #826: the ses
 target_link_libraries(alamo_game_core PUBLIC alamo_mod_resolve)  # the picker and alamo_mod_check resolve through it
 target_link_libraries(alamo_game_core PUBLIC alamo_game_open)  # open_game_data (game/open)
 target_link_libraries(alamo_game_core PUBLIC alamo_game_rules)  # skirmish rules shared with alamo_headless (rules/)
+if(TARGET alamo_render_galactic_panels)
+  target_link_libraries(alamo_game_core PUBLIC alamo_render_galactic_panels)
+else()
+  target_sources(alamo_game_core PRIVATE ${PROJECT_SOURCE_DIR}/engine/render/galactic/src/galactic_panel_snapshot.cpp)
+  target_include_directories(alamo_game_core PUBLIC ${PROJECT_SOURCE_DIR}/engine/render/galactic/include)
+endif()
 if(TARGET alamo_ai_galactic)  # A2 galactic AI for the AI players (needs engine/ai + engine/lua)
   target_link_libraries(alamo_game_core PUBLIC alamo_ai_galactic)
   target_compile_definitions(alamo_game_core PUBLIC ALAMO_GAME_HAVE_GALACTIC_AI=1)
@@ -109,7 +115,7 @@ if(TARGET alamo_ui_hud)  # OI host: hotkey table + menus (game_controls.hpp)
     src/app_script_camera.cpp src/app_script_saveload.cpp)
   target_sources(alamo_game_core PRIVATE src/info_state.cpp src/game_info.cpp)
   target_sources(alamo_game_core PRIVATE src/radar_feed.cpp)  # radar feeds (radar_feed.hpp)
-  target_sources(alamo_game_core PRIVATE src/galactic_hud_feed.cpp src/galactic_panels.cpp)
+  target_sources(alamo_game_core PRIVATE src/galactic_hud_feed.cpp src/galactic_panels.cpp src/galactic_panel_capture.cpp)
   target_sources(alamo_game_core PRIVATE src/tactical_hud_copy.cpp src/tactical_hud_feed.cpp src/tactical_hud_state.cpp src/battle_observers.cpp)  # #802 the tactical HUD's battle feed
   target_sources(alamo_game_core PRIVATE src/pick_mode.cpp)  # #804 the tactical world picks (pick_mode.hpp)
   target_sources(alamo_game_core PRIVATE src/tactical_targeting.cpp src/battle_input.cpp src/game_input.cpp)  # #1511 the tactical targeting module

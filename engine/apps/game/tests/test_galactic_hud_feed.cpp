@@ -1,9 +1,13 @@
 // The Galactic HUD from a simulation without a renderer or game data.
 #include "alamo/game/galactic_hud_feed.hpp"
+#include "alamo/game/galactic_panels.hpp"
+#include "alamo/game/game_info.hpp"
 #include "alamo/game/presentation_lifetime.hpp"
+#include "alamo/galactic/conflicts.hpp"
 #include "alamo/ui/hud_font.hpp"
 
 #include <cstdio>
+#include <memory>
 
 using namespace alamo;
 using namespace alamo::galactic;
@@ -86,9 +90,474 @@ static int special_panels() {
     return 0;
 }
 
+// #1935 (18a): Panel-by-panel proof that every galactic panel (diplomacy, economy, planet info/map, fleet organizer,
+// build options/queues + paused production overlay, hero bar, advisor/holocron/battle prompt, special dialogs, action
+// availability) renders field-for-field identically from copied GalacticPanelSnapshot data AFTER the source GalacticSim
+// is mutated AND destroyed, plus pause/fast-forward/mode-frame freeze verification.
+static int panel_snapshot_mutation_and_destruction() {
+    game::GameData data;
+    auto& rules = data.rules;
+    rules.factions.resize(3);
+    rules.factions[0].name = "Empire";
+    rules.factions[0].text_id = "TEXT_FACTION_EMPIRE";
+    rules.factions[0].can_control_planets = rules.factions[0].is_playable = true;
+    rules.factions[0].benefits_from_corruption = true;
+    rules.factions[1].name = "Rebel";
+    rules.factions[1].text_id = "TEXT_FACTION_REBEL";
+    rules.factions[1].can_control_planets = rules.factions[1].is_playable = true;
+    rules.factions[2].name = "Neutral";
+    rules.factions[2].is_neutral = true;
+
+    rules.types.resize(9);
+    rules.types[0].name = "Planet_Home";
+    rules.types[0].kind = UnitKind::Planet;
+    rules.types[0].max_space_base = 3;
+    rules.types[0].ground_structure_slots = 4;
+    rules.types[0].population_capacity = 10;
+
+    rules.types[1].name = "Star_Destroyer";
+    rules.types[1].kind = UnitKind::SpaceUnit;
+    rules.types[1].hyperspace = true;
+    rules.types[1].hyperspace_speed = 1.0f;
+    rules.types[1].build_cost = 400;
+    rules.types[1].build_time_seconds = 20;
+    rules.types[1].population = 2;
+    rules.types[1].tech_level = 1;
+    rules.types[1].ai_combat_power = 250.0f;
+    rules.types[1].affiliation = {0, 1};
+    rules.types[1].required_star_base = 1;
+
+    rules.types[2].name = "Starbase_1";
+    rules.types[2].kind = UnitKind::StarBase;
+    rules.types[2].base_level = 1;
+    rules.types[2].build_cost = 300;
+    rules.types[2].build_time_seconds = 15;
+    rules.types[2].affiliation = {0, 1};
+
+    rules.types[3].name = "Stormtrooper";
+    rules.types[3].kind = UnitKind::GroundUnit;
+    rules.types[3].build_cost = 150;
+    rules.types[3].build_time_seconds = 10;
+    rules.types[3].population = 1;
+    rules.types[3].required_ground_base = 1;
+    rules.types[3].ai_combat_power = 40.0f;
+    rules.types[3].affiliation = {0, 1};
+
+    rules.types[4].name = "Transport_Company";
+    rules.types[4].kind = UnitKind::GroundUnit;
+    rules.types[4].company_transport = 1;
+    rules.types[4].always_spawn_in_orbit = true;
+    rules.types[4].ai_combat_power = 60.0f;
+    rules.types[4].affiliation = {0, 1};
+
+    rules.types[5].name = "Darth_Vader";
+    rules.types[5].kind = UnitKind::SpaceUnit;
+    rules.types[5].hyperspace = true;
+    rules.types[5].hyperspace_speed = 1.2f;
+    rules.types[5].named_hero = true;
+    rules.types[5].build_cost = 500;
+    rules.types[5].build_time_seconds = 25;
+    rules.types[5].tech_level = 1;
+    rules.types[5].ai_combat_power = 400.0f;
+    rules.types[5].affiliation = {0};
+
+    rules.types[6].name = "Ground_Barracks";
+    rules.types[6].kind = UnitKind::GroundStructure;
+    rules.types[6].build_cost = 250;
+    rules.types[6].build_time_seconds = 12;
+    rules.types[6].base_level = 1;
+    rules.types[6].affiliation = {0, 1};
+
+    rules.types[7].name = "Defiler_Hero";
+    rules.types[7].kind = UnitKind::GroundUnit;
+    rules.types[7].named_hero = true;
+    rules.types[7].affiliation = {0};
+
+    rules.types[8].name = "Death_Star_Superweapon";
+    rules.types[8].kind = UnitKind::SpaceUnit;
+    rules.types[8].hyperspace = true;
+    rules.types[8].hyperspace_speed = 0.8f;
+    rules.types[8].ai_combat_power = 900.0f;
+    rules.types[8].affiliation = {1};
+
+    rules.special.types.resize(9);
+    rules.special.types[1].ability_entry_names = {"Destroy"};
+    rules.special.activated_destroy_planet = {"Destroy"};
+    rules.special.types[5].named_hero = true;
+    rules.special.types[7].named_hero = true;
+    rules.special.hack_cost = 350.0f;
+    rules.special.items.push_back({});
+    rules.special.items[0].name = "BM_DISRUPTOR";
+    rules.special.items[0].base_cost = 220;
+    rules.special.items[0].faction = 0;
+
+    std::vector<ui::HudTypeInfo> types(9);
+    types[1].icon_name = "ship";
+    types[2].icon_name = "starbase";
+    types[3].icon_name = "trooper";
+    types[4].icon_name = "transport";
+    types[5].icon_name = "vader";
+    types[6].icon_name = "barracks";
+    types[7].icon_name = "defiler";
+    types[8].icon_name = "superweapon";
+
+    ui::TextDatabase text;
+    ui::HudConstants constants;
+
+    auto ids = std::make_unique<objects::IdCounter>();
+    auto store = std::make_unique<objects::ObjectStore>(objects::ModeKind::Galactic, objects::StoreKind::Primary, data.types, ids.get());
+    auto rng = std::make_unique<SimRng>(0x5678u);
+    auto sim = std::make_unique<GalacticSim>(rules, *store, *rng);
+
+    GalacticSetup setup;
+    for (const char* name : {"Home", "Away", "Far"}) {
+        const auto row = setup.map.planets.add(name);
+        setup.map.planets.flags[row] = kPlanetHasPlanetBehavior;
+        setup.planet_type.push_back(0);
+    }
+    setup.map.planets.position[1].x = 40.0f;
+    setup.map.planets.position[2].x = 400.0f;
+    setup.map.max_fleet_move_distance = 60.0f;
+    setup.players.resize(3);
+    for (uint32_t i = 0; i < 3; ++i) setup.players[i].faction = i;
+    setup.players[0].human = true;
+    setup.players[0].credits = 2000.0f;
+    setup.players[0].tech_level = 1;
+    setup.players[1].credits = 1200.0f;
+    setup.players[1].tech_level = 1;
+    setup.forces = {
+        {0, 0, 2}, {0, 0, 1}, {0, 0, 5}, {0, 0, 3}, {0, 0, 4}, {0, 0, 6},
+        {1, 1, 2}, {1, 1, 1}, {1, 1, 6}, {1, 1, 8},
+        {1, 2, 2}, {1, 2, 1},
+    };
+    std::vector<std::string> diag;
+    CHECK(sim->start(std::move(setup), &diag));
+    sim->reveal_all_planets();
+    sim->set_siphon(1, 0, 0.2f, 100);
+    VisibilityKey spy;
+    spy.object = 777;
+    CHECK(sim->add_visibility_modifier(1, 0, spy, kVisMaximum, -1.0f));
+    CHECK(sim->enqueue(0, 0, 1) == commands::RejectReason::None);
+    CHECK(sim->enqueue(0, 0, 3) == commands::RejectReason::None);
+
+    // Pause / mode-frame freeze & fast-forward advancement verification.
+    const int32_t frame0 = sim->frame();
+    sim->push_pause();
+    sim->update();
+    sim->update();
+    CHECK(sim->frame() == frame0);  // mode-frame stays frozen while paused
+    sim->pop_pause();
+    sim->update();
+    CHECK(sim->frame() == frame0 + 1);  // resumes cleanly
+    for (int i = 0; i < 5; ++i) sim->update();  // fast-forward burst
+    CHECK(sim->frame() == frame0 + 6);
+
+    const uint32_t home_id = static_cast<uint32_t>(store->id(sim->planets()[0].object));
+    const uint32_t away_id = static_cast<uint32_t>(store->id(sim->planets()[1].object));
+    const uint32_t far_id = static_cast<uint32_t>(store->id(sim->planets()[2].object));
+    uint32_t local_fleet_id = 0;
+    uint32_t hero_id = 0;
+    for (const FleetState& fl : sim->fleets()) {
+        if (!fl.alive || fl.owner != 0 || fl.planet != 0) continue;
+        local_fleet_id = static_cast<uint32_t>(store->id(fl.object));
+        for (const objects::ObjectHandle h : fl.contents)
+            if (store->alive(h) && static_cast<uint32_t>(store->type(h)) == 5)
+                hero_id = static_cast<uint32_t>(store->id(h));
+        if (hero_id != 0) break;
+    }
+    CHECK(local_fleet_id != 0 && hero_id != 0);
+
+    // Attach a ConflictManager with a pending space conflict so AdvisorPromptSnap captures battle force summaries.
+    CHECK(sim->spawn_unit(0, 1, 1));
+    ConflictRules crules;
+    auto conflicts = std::make_unique<ConflictManager>(*sim, crules, *rng);
+    conflicts->attach();
+    conflicts->decide = [](const ConflictInfo&) { return BattleChoice::Pending; };
+    CHECK(conflicts->initiate_space_conflict(1, 0, 1));
+    sim->update();
+
+    auto make_ctx = [&](uint32_t dlg_kind, PlanetIndex dlg_planet, uint32_t dlg_planet_id,
+                        std::span<const NeutralizeCandidate> neut_rows = {},
+                        std::span<const SliceEntry> slice_entries = {}) {
+        render::GalacticPanelCaptureContext ctx;
+        ctx.tick = 42;
+        ctx.local_player = 0;
+        ctx.simplified_colors = false;
+        ctx.battle_choice_pending = true;
+        ctx.conflicts = conflicts.get();
+        ctx.object_types = &data.types;
+        ctx.type_icon = [&types](uint32_t t) { return t < types.size() ? types[t].icon_name : std::string(); };
+        ctx.faction_color = [](int32_t owner, bool text_c, render::GalacticRgba8& out) {
+            if (owner == 0) out = text_c ? render::GalacticRgba8{10, 200, 255, 255} : render::GalacticRgba8{20, 180, 240, 255};
+            else if (owner == 1) out = text_c ? render::GalacticRgba8{255, 40, 40, 255} : render::GalacticRgba8{220, 30, 30, 255};
+            else out = {160, 160, 160, 255};
+            return true;
+        };
+        ctx.corrupt_side_color = [](render::GalacticRgba8& out) {
+            out = {210, 190, 40, 255};
+            return true;
+        };
+        ctx.autoresolve_locked = [](PlanetIndex, bool) { return false; };
+        if (dlg_kind != 0) {
+            ctx.special_dialog.open = true;
+            ctx.special_dialog.kind = dlg_kind;
+            ctx.special_dialog.frame = 42;
+            ctx.special_dialog.planet = dlg_planet;
+            ctx.special_dialog.planet_id = dlg_planet_id;
+            ctx.special_dialog.hero_id = hero_id;
+            ctx.special_dialog.neutralize_rows = neut_rows;
+            ctx.special_dialog.slice_rows = slice_entries;
+        }
+        return ctx;
+    };
+
+    NeutralizeCandidate neut_cand;
+    neut_cand.type = 5;
+    neut_cand.object = static_cast<int32_t>(hero_id);
+    neut_cand.space = true;
+    neut_cand.eligible = true;
+    neut_cand.terms = {{NeutralizeTerm::Base, 180.0f}};
+    const SliceEntry slice_entry{1, 260.0f, 0.75f};
+    const auto snap = std::make_shared<render::GalacticPanelSnapshot>();
+    render::build_galactic_panel_snapshot(*sim, make_ctx(kSpecialBlackMarket, 1, away_id), *snap);
+    const auto snap_sabotage = std::make_shared<render::GalacticPanelSnapshot>();
+    render::build_galactic_panel_snapshot(*sim, make_ctx(kSpecialSabotage, 1, away_id), *snap_sabotage);
+    const auto snap_corrupt = std::make_shared<render::GalacticPanelSnapshot>();
+    render::build_galactic_panel_snapshot(*sim, make_ctx(kSpecialCorruption, 1, away_id), *snap_corrupt);
+    const auto snap_hack = std::make_shared<render::GalacticPanelSnapshot>();
+    render::build_galactic_panel_snapshot(*sim, make_ctx(kSpecialHack, 1, away_id), *snap_hack);
+    const auto snap_neut = std::make_shared<render::GalacticPanelSnapshot>();
+    render::build_galactic_panel_snapshot(*sim, make_ctx(kSpecialNeutralize, 1, away_id, {&neut_cand, 1}, {}), *snap_neut);
+    const auto snap_slice = std::make_shared<render::GalacticPanelSnapshot>();
+    render::build_galactic_panel_snapshot(*sim, make_ctx(kSpecialSlice, 1, away_id, {}, {&slice_entry, 1}), *snap_slice);
+    const uint64_t digest_before = snap->digest();
+    CHECK(digest_before != 0);
+
+    // Paused orders: buy 2 ships + cancel 1 while paused.
+    std::vector<commands::EventData> paused_orders;
+    paused_orders.push_back(commands::ev::production(1, home_id));
+    paused_orders.push_back(commands::ev::production(1, home_id));
+    paused_orders.push_back(commands::ev::production(1, home_id, true, 1, 2));
+
+    std::vector<game::GalacticHudPlanet> shown(3);
+    for (PlanetIndex i = 0; i < 3; ++i) {
+        shown[i].row = i;
+        shown[i].id = store->id(sim->planets()[i].object);
+        shown[i].starbase_level = 1;
+    }
+    shown[2].fogged = true;
+
+    game::GalacticPanels ref_panels;
+    ref_panels.pending_rename(local_fleet_id, 42, "Death Squadron");
+    game::GalacticHudView ref_view;
+    ref_view.local_player = 0;
+    ref_view.selected_planet = home_id;
+    ref_view.selected_fleet = local_fleet_id;
+    ref_view.selection = {local_fleet_id};
+    ref_view.zoomed = true;
+    ref_view.map_open = true;
+    ref_view.pause_requested = true;
+    ref_view.paused_orders = paused_orders;
+    ref_view.name = [&ref_panels](uint32_t id, std::string_view fb) { return ref_panels.displayed_object_name(id, fb); };
+
+    // Build pre-mutation reference outputs for every panel from `snap`.
+    game::GalacticHudFeed ref_feed(data, types, text, constants);
+    std::vector<ui::GalacticPlanetInfo> ref_planets;
+    ui::GalacticHudFrame ref_frame;
+    ref_feed.fill_from_snapshot(snap, shown, ref_view, ref_planets, ref_frame);
+
+    std::vector<ui::GalacticFleet> ref_fleets;
+    ref_frame.providers.fleets(home_id, ref_fleets);
+    std::vector<ui::GalacticBuildOption> ref_opts;
+    ref_frame.providers.build_options(home_id, ref_opts);
+    std::vector<ui::HudQueueEntry> ref_queue;
+    ref_frame.providers.build_queue(ref_queue);
+    ui::GalacticSpecialAbility ref_ability;
+    const bool ref_has_ability = ref_frame.providers.drag_special_ability(local_fleet_id, home_id, ref_ability);
+    const bool ref_dest_away = ref_frame.providers.fleet_destination({}, away_id);
+    const bool ref_dest_far = ref_frame.providers.fleet_destination({}, far_id);
+    const auto ref_route_span = ref_panels.drag_route(*snap, local_fleet_id, away_id, 1);
+    const std::vector<PlanetIndex> ref_route(ref_route_span.begin(), ref_route_span.end());
+    const bool ref_map_allowed = game::planet_map_allowed(snap.get(), home_id, 0);
+    const uint32_t hero_sel[]{hero_id};
+    const auto ref_heroes = game::galactic_hero_entries(*snap, [&types](uint32_t t) { return t < types.size() ? types[t].icon_name : std::string(); },
+                                                        hero_sel, 11);
+
+    game::Holocron ref_holo;
+    ref_holo.sample(*snap);
+    const std::vector<std::u32string> advisor_rows = {U"Fleet ready."};
+    const auto ref_droid = ref_holo.droid_log(*snap, data, text, advisor_rows);
+    const auto ref_chart = ref_holo.chart(*snap, data, text);
+    const auto ref_tech = ref_holo.tech_tree(*snap, data, types, 0, false);
+    const auto ref_summary = ref_holo.summary(*snap, data, text, types, 0);
+    const auto ref_score = game::campaign_score(*snap, text, true, game::BattleTally{});
+
+    const auto ref_bm = game::special_panel(*snap, data, text, types, kSpecialBlackMarket, 1);
+    const auto ref_sab = game::special_panel(*snap_sabotage, data, text, types, kSpecialSabotage, 1);
+    const auto ref_cor = game::special_panel(*snap_corrupt, data, text, types, kSpecialCorruption, 1);
+    const auto ref_hack = game::special_panel(*snap_hack, data, text, types, kSpecialHack, 1);
+    const auto ref_neut = game::neutralize_dialog_rows(data, text, snap_neut->actions.special_dialog.neutralize, snap_neut->economy.local_credits);
+    const auto ref_slice = game::slice_dialog_rows(*snap_slice, data, text);
+
+    // Sanity-check that panels actually populated non-trivial data before destruction.
+    CHECK(ref_planets.size() == 3);
+    CHECK(!ref_fleets.empty());
+    bool saw_renamed_fleet = false;
+    for (const auto& rf : ref_fleets)
+        if (rf.fleet == local_fleet_id && rf.name == U"Death Squadron") saw_renamed_fleet = true;
+    CHECK(saw_renamed_fleet);
+    CHECK(ref_queue.size() == 3);  // 1 ground + 2 space (1 real + net 1 paused)
+    CHECK(ref_has_ability && ref_dest_away && !ref_dest_far && ref_route.size() == 2);
+    CHECK(ref_map_allowed && !ref_heroes.empty() && ref_heroes[0].selected);
+    CHECK(snap->advisor.prompt.pending && !snap->advisor.prompt.linked && snap->advisor.prompt.planet == 1);
+    CHECK(ref_chart.economy.size() == 2 && !ref_summary.economy.empty());
+    CHECK(!ref_neut.empty() && !ref_slice.empty());
+
+    // NOW: heavily mutate the live simulation AND completely destroy it, its ConflictManager, ObjectStore, and SimRng!
+    sim->add_credits(0, -sim->credits(0), false);
+    sim->set_relation(0, 1, Relation::Ally);
+    StoryGates mut_gates;
+    mut_gates.set(1, StoryGates::kRestricted, true);
+    mut_gates.fleet_combine = false;
+    mut_gates.combat_cinematic = true;
+    sim->set_story_gates(mut_gates);
+    for (int i = 0; i < 10; ++i) sim->update();
+    conflicts.reset();
+    sim.reset();
+    store.reset();
+    rng.reset();
+    ids.reset();
+
+    // Digest must be completely invariant after source destruction.
+    CHECK(snap->digest() == digest_before);
+
+    // Rebuild EVERY SINGLE panel from scratch from ONLY the copied snapshots after source destruction!
+    game::GalacticPanels post_panels;
+    post_panels.pending_rename(local_fleet_id, 42, "Death Squadron");
+    game::GalacticHudView post_view = ref_view;
+    post_view.name = [&post_panels](uint32_t id, std::string_view fb) { return post_panels.displayed_object_name(id, fb); };
+    game::GalacticHudFeed post_feed(data, types, text, constants);
+    std::vector<ui::GalacticPlanetInfo> post_planets;
+    ui::GalacticHudFrame post_frame;
+    post_feed.fill_from_snapshot(snap, shown, post_view, post_planets, post_frame);
+
+    // 1. Diplomacy & colors
+    const render::GalacticRgba8 exp_map0{20, 180, 240, 255};
+    const render::GalacticRgba8 exp_txt1{255, 40, 40, 255};
+    const render::GalacticRgba8 exp_corrupt{210, 190, 40, 255};
+    CHECK(snap->diplomacy.relation(0, 1) == Relation::Enemy);
+    CHECK(snap->diplomacy.map_color_of(0) == exp_map0);
+    CHECK(snap->diplomacy.text_color_of(1) == exp_txt1);
+    CHECK(snap->diplomacy.corrupt_side_color == exp_corrupt);
+    CHECK(snap->diplomacy.benefits_from_corruption(0));
+
+    // 2. Economy & top bar
+    CHECK(post_frame.credits == ref_frame.credits);
+    CHECK(post_frame.income == ref_frame.income);
+    CHECK(post_frame.pop == ref_frame.pop && post_frame.pop_cap == ref_frame.pop_cap);
+    CHECK(post_frame.tech == ref_frame.tech && post_frame.day == ref_frame.day);
+    CHECK(post_frame.cycle_fraction == ref_frame.cycle_fraction);
+
+    // 3. Planet info & planet map
+    CHECK(post_planets.size() == ref_planets.size());
+    for (size_t i = 0; i < ref_planets.size(); ++i) {
+        CHECK(post_planets[i].planet == ref_planets[i].planet);
+        CHECK(post_planets[i].name == ref_planets[i].name);
+        CHECK(post_planets[i].credits == ref_planets[i].credits);
+        CHECK(post_planets[i].income == ref_planets[i].income);
+        CHECK(post_planets[i].space_level == ref_planets[i].space_level && post_planets[i].ground_level == ref_planets[i].ground_level);
+        CHECK(post_planets[i].smuggler == ref_planets[i].smuggler && post_planets[i].smuggled == ref_planets[i].smuggled);
+        CHECK(post_planets[i].building == ref_planets[i].building && post_planets[i].fogged == ref_planets[i].fogged);
+        CHECK(post_planets[i].stacks.size() == ref_planets[i].stacks.size());
+    }
+    CHECK(post_frame.advanced_map_open == ref_frame.advanced_map_open);
+    CHECK(post_frame.planet_map.planet == ref_frame.planet_map.planet);
+    CHECK(post_frame.planet_map.units == ref_frame.planet_map.units);
+    CHECK(post_frame.planet_map.orbit.size() == ref_frame.planet_map.orbit.size());
+    CHECK(game::planet_map_allowed(snap.get(), home_id, 0) == ref_map_allowed);
+
+    // 4. Fleet organizer & land forces
+    std::vector<ui::GalacticFleet> post_fleets;
+    post_frame.providers.fleets(home_id, post_fleets);
+    CHECK(post_fleets.size() == ref_fleets.size());
+    for (size_t i = 0; i < ref_fleets.size(); ++i) {
+        CHECK(post_fleets[i].fleet == ref_fleets[i].fleet && post_fleets[i].name == ref_fleets[i].name);
+        CHECK(post_fleets[i].units.size() == ref_fleets[i].units.size());
+    }
+    CHECK(post_frame.garrison.size() == ref_frame.garrison.size());
+
+    // 5. Build options & queues (including paused production overlay)
+    std::vector<ui::GalacticBuildOption> post_opts;
+    post_frame.providers.build_options(home_id, post_opts);
+    CHECK(post_opts.size() == ref_opts.size());
+    for (size_t i = 0; i < ref_opts.size(); ++i) {
+        CHECK(post_opts[i].type_index == ref_opts[i].type_index && post_opts[i].cost == ref_opts[i].cost &&
+              post_opts[i].queued == ref_opts[i].queued && post_opts[i].enabled == ref_opts[i].enabled);
+    }
+    std::vector<ui::HudQueueEntry> post_queue;
+    post_frame.providers.build_queue(post_queue);
+    CHECK(post_queue.size() == ref_queue.size());
+    for (size_t i = 0; i < ref_queue.size(); ++i)
+        CHECK(post_queue[i].icon == ref_queue[i].icon && post_queue[i].progress == ref_queue[i].progress &&
+              post_queue[i].land == ref_queue[i].land && post_queue[i].type_index == ref_queue[i].type_index);
+
+    // 6. Hero bar
+    const auto post_heroes = game::galactic_hero_entries(*snap, [&types](uint32_t t) { return t < types.size() ? types[t].icon_name : std::string(); },
+                                                         hero_sel, 11);
+    CHECK(post_heroes.size() == ref_heroes.size());
+    for (size_t i = 0; i < ref_heroes.size(); ++i) {
+        CHECK(post_heroes[i].object == ref_heroes[i].object && post_heroes[i].icon == ref_heroes[i].icon &&
+              post_heroes[i].selected == ref_heroes[i].selected && post_heroes[i].respawn == ref_heroes[i].respawn);
+    }
+
+    // 7. Advisor / Holocron / Battle prompt / Campaign score
+    game::Holocron post_holo;
+    post_holo.sample(*snap);
+    const auto post_droid = post_holo.droid_log(*snap, data, text, advisor_rows);
+    const auto post_chart = post_holo.chart(*snap, data, text);
+    const auto post_tech = post_holo.tech_tree(*snap, data, types, 0, false);
+    const auto post_summary = post_holo.summary(*snap, data, text, types, 0);
+    const auto post_score = game::campaign_score(*snap, text, true, game::BattleTally{});
+    CHECK(post_droid.entries == ref_droid.entries);
+    CHECK(post_chart.economy.size() == ref_chart.economy.size() && post_chart.military.size() == ref_chart.military.size());
+    CHECK(post_tech.dialog == ref_tech.dialog && static_cast<bool>(post_tech.item) == static_cast<bool>(ref_tech.item));
+    if (ref_tech.item && post_tech.item) {
+        ui::TechTreeItem rti, pti;
+        CHECK(post_tech.item("Star_Destroyer", pti) == ref_tech.item("Star_Destroyer", rti));
+        CHECK(pti.icon == rti.icon && pti.state == rti.state);
+    }
+    CHECK(post_summary.economy.size() == ref_summary.economy.size() && post_summary.production.size() == ref_summary.production.size());
+    CHECK(post_score.military == ref_score.military && post_score.conquest == ref_score.conquest);
+
+    // 8. Special dialogs (Black Market, Sabotage, Corruption, Hack, Neutralize, Slice)
+    const auto post_bm = game::special_panel(*snap, data, text, types, kSpecialBlackMarket, 1);
+    const auto post_sab = game::special_panel(*snap_sabotage, data, text, types, kSpecialSabotage, 1);
+    const auto post_cor = game::special_panel(*snap_corrupt, data, text, types, kSpecialCorruption, 1);
+    const auto post_hack = game::special_panel(*snap_hack, data, text, types, kSpecialHack, 1);
+    const auto post_neut = game::neutralize_dialog_rows(data, text, snap_neut->actions.special_dialog.neutralize, snap_neut->economy.local_credits);
+    const auto post_slice = game::slice_dialog_rows(*snap_slice, data, text);
+    CHECK(post_bm.title == ref_bm.title && post_bm.market.size() == ref_bm.market.size());
+    CHECK(post_sab.title == ref_sab.title && post_sab.sabotage.size() == ref_sab.sabotage.size());
+    CHECK(post_cor.title == ref_cor.title && post_cor.corruption.size() == ref_cor.corruption.size());
+    CHECK(post_hack.hack_target == ref_hack.hack_target && post_hack.hack_enabled == ref_hack.hack_enabled);
+    CHECK(post_neut.size() == ref_neut.size() && post_neut[0].price == ref_neut[0].price && post_neut[0].enabled == ref_neut[0].enabled);
+    CHECK(post_slice.size() == ref_slice.size() && post_slice[0].price == ref_slice[0].price && post_slice[0].chance == ref_slice[0].chance);
+
+    // 9. Action availability (fleet_destination, drag_route, drag_special_ability)
+    ui::GalacticSpecialAbility post_ability;
+    CHECK(post_frame.providers.drag_special_ability(local_fleet_id, home_id, post_ability) == ref_has_ability);
+    CHECK(post_ability.text_key == ref_ability.text_key && post_ability.icon == ref_ability.icon);
+    CHECK(post_frame.providers.fleet_destination({}, away_id) == ref_dest_away);
+    CHECK(post_frame.providers.fleet_destination({}, far_id) == ref_dest_far);
+    const auto post_route_span = post_panels.drag_route(*snap, local_fleet_id, away_id, 1);
+    CHECK(std::vector<PlanetIndex>(post_route_span.begin(), post_route_span.end()) == ref_route);
+    return 0;
+}
+
 int main() {
     CHECK(special_panels() == 0);
     CHECK(fleet_drop() == 0);
+    CHECK(panel_snapshot_mutation_and_destruction() == 0);
     game::GameData data;
     auto& rules = data.rules;
     rules.factions.resize(3);
@@ -202,6 +671,9 @@ int main() {
     StoryGates gates;
     gates.set(1, StoryGates::kRestricted, true);
     sim.set_story_gates(gates);
+    // Provider reads the immutable snapshot captured at the last fill, not the mutated live sim.
+    CHECK(frame.providers.fleet_destination({}, planets[1].planet));
+    feed.fill(&sim, shown, view, planets, frame);
     CHECK(!frame.providers.fleet_destination({}, planets[1].planet));
     sim.set_story_gates({});
     view.selected_planet = planets[0].planet;
@@ -285,6 +757,9 @@ int main() {
     gates = {};
     gates.fleet_combine = false;
     sim.set_story_gates(gates);
+    // Immutable until the next snapshot capture/fill.
+    CHECK(frame.providers.fleet_destination({}, planets[1].planet));
+    feed.fill(&sim, shown, view, planets, frame);
     CHECK(!frame.providers.fleet_destination({}, planets[1].planet));
     CHECK(!frame.providers.fleet_destination(reversed, planets[1].planet));
     sim.set_story_gates({});

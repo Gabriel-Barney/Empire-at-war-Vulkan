@@ -11,17 +11,13 @@ namespace alamo_game_app {
 void App::build_closeup_planet_popup(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     if (screen() != Screen::Galactic || !gview_.attached() || !gview_.camera().zoomed() || session_ui_.selected_planet == 0 || session_ui_.planet_map_open)
         return;
-    const galactic::GalacticSim* g = galaxy();
-    if (!g) return;
-    const PlanetIndex pi = planet_index(*g, session_ui_.selected_planet);
-    if (pi == kInvalidPlanet || !g->planet_revealed_raw(pi)) return;
+    const auto panels = galactic_panels();
+    const auto* pe = panels ? panels->planets.find_planet(session_ui_.selected_planet) : nullptr;
+    if (!pe || !pe->revealed_raw) return;
     const std::optional<ui::Vec2f> at = ui_.galactic_hud.planet_info_anchor();
-    const objects::ObjectHandle h = g->planets()[pi].object;
-    if (!at || !g->store().alive(h)) return;
-    const objects::TypeIndex t = g->store().type(h);
-    if (t == objects::kNone || t >= data_.types.size()) return;
-    ui::EncyclopediaEntry e = encyclopedia_entry(data_, ui_.text, ui_.hud_types, t);
-    planet_popup_state(*g, pi, e);
+    if (!at || pe->type >= data_.types.size()) return;
+    ui::EncyclopediaEntry e = encyclopedia_entry(data_, ui_.text, ui_.hud_types, static_cast<objects::TypeIndex>(pe->type));
+    planet_popup_state(*panels, pe->row, e);
     if (encyclopedia().build_pinned(dl, canvas, e, *at, ui_.faction_alt()).x > 0.0f) ++info_ui_.encyclopedia_shown;
 }
 
@@ -35,41 +31,38 @@ void App::build_closeup_planet_popup(ui::HudDrawList& dl, const ui::HudCanvas& c
 //            GroundBaseLevel (0x50b840) is visible, of Special_Structures_Land (0x372740) [port: the per-planet overrides
 //            +0x230 / +0x238 are not kept]; in the faction <Color> of the owner the local player sees (0x50bf10), else
 //            the Neutral faction's.
-void App::planet_popup_state(const galactic::GalacticSim& g, PlanetIndex pi, ui::EncyclopediaEntry& e) const {
+void App::planet_popup_state(const render::GalacticPanelSnapshot& panels, PlanetIndex pi, ui::EncyclopediaEntry& e) const {
     using PI = galactic::GalacticSim::PlanetInfo;
-    if (pi >= g.planets().size()) return;
-    const galactic::PlanetState& ps = g.planets()[pi];
-    const int32_t me = local_player();
+    const auto* ps = panels.planets.at(pi);
+    if (!ps) return;
     e.icon.clear();
-    if (const int32_t fx = galactic_faction_icon(g, ps.owner); fx >= 0)
+    if (const int32_t fx = panels.diplomacy.faction_icon(ps->owner); fx >= 0)
         if (const ui::CommandBarComponent* c = ui_.components.get("g_planet_fleet"); c && static_cast<size_t>(fx) < c->icon_alternate_texture.size())
             e.icon = c->icon_alternate_texture[static_cast<size_t>(fx)];
-    const galactic::TypeInfo* ti = ps.type < g.rules().types.size() ? &g.rules().types[ps.type] : nullptr;
+    const galactic::TypeInfo* ti = ps->type < data_.rules.types.size() ? &data_.rules.types[ps->type] : nullptr;
     int64_t income = 0;
-    if (g.can_see_planet_info(me, pi, PI::CreditIncome))
-        income = static_cast<int64_t>(std::lround(g.planet_income_net_preview(pi)));
+    if (ps->can_see(PI::CreditIncome))
+        income = ps->income.net_preview;
     else if (ti)
-        income = ps.destroyed ? ti->destroyed_credit_value : ps.base_value;
+        income = ps->destroyed ? ps->income.destroyed_credit_value : ps->income.base_value;
     e.cost = income > 0 ? ui::utf8_to_utf32("$ " + std::to_string(income)) : std::u32string();
-    if (ps.destroyed) {
+    if (ps->destroyed) {
         e.abilities.clear();
         e.description = ui::text_or_port(&ui_.text, "TEXT_ENCYCLOPEDIA_PLANET_DESTROYED", U"Destroyed");
     }
-    const objects::ObjectStore& st = g.store();
-    int32_t structures = 0;
-    for (const objects::ObjectHandle h : ps.structures) structures += st.alive(h) ? 1 : 0;
+    const int32_t structures = static_cast<int32_t>(ps->structures.size());
     ui::EncyclopediaEntry::PipRow space{"i_bar_icons_space.tga", 0, ti ? ti->max_space_base : 0};
-    if (g.can_see_planet_info(me, pi, PI::StarbaseLevel)) space.filled = ps.starbase_level;
+    if (ps->can_see(PI::StarbaseLevel)) space.filled = ps->starbase_level;
     ui::EncyclopediaEntry::PipRow land{"i_bar_icons_land.tga", 0, ti ? ti->ground_structure_slots : 0};
-    if (g.can_see_planet_info(me, pi, PI::GroundBaseLevel) && g.ground_base_level(pi) > 0) land.filled = structures;
+    if (ps->can_see(PI::GroundBaseLevel) && ps->ground_base_level > 0) land.filled = structures;
     e.pip_rows = {space, land};
-    e.pip_color = faction_rgba(g, g.map_owner(me, pi), false, ui::Rgba8{192, 192, 192, 255});
+    e.pip_color = panel_faction_rgba(panels, ps->map_owner, false, ui::Rgba8{192, 192, 192, 255});
     // #724 (0x2e2910 [H]): a corrupted planet seen by a faction without Benefits_From_Corruption gets a subtitle under the
     // head in the Corrupt_Side_Name faction's colour (0x33e340(faction, 1)). [port] drawn as the first, centred row.
-    if (ps.corruption != galactic::kCorruptionNone && !local_benefits_from_corruption(g)) {
+    if (ps->corruption.type != galactic::kCorruptionNone && !panels.diplomacy.benefits_from_corruption(panels.local_player)) {
         ui::EncyclopediaRow r;
-        r.center = ency_text(ui_.text, corrupted_planet_subtitle(corruption_art(data_), ps.corruption));
-        r.color = corrupt_side_rgba(g);
+        r.center = ency_text(ui_.text, corrupted_planet_subtitle(corruption_art(data_), ps->corruption.type));
+        r.color = corrupt_side_rgba(panels);
         e.rows.insert(e.rows.begin(), std::move(r));
     }
 }
@@ -82,27 +75,20 @@ std::u32string App::ency_text(const ui::TextDatabase& text, std::string_view id)
 
 // #724: the colour of the faction GameConstants Corrupt_Side_Name names (its first player's, else the faction table's
 // <Color>); white when there is none.
-ui::Rgba8 App::corrupt_side_rgba(const galactic::GalacticSim& g) const {
-    const std::string_view side = g.rules().constants.corrupt_side_name;
-    for (size_t p = 0; p < g.players().size(); ++p)
-        if (const uint32_t f = g.players()[p].faction; f < g.rules().factions.size() && ascii_iequals(g.rules().factions[f].name, side))
-            return faction_rgba(g, static_cast<int32_t>(p), false, ui::Rgba8{255, 255, 255, 255});
-    materials::float4 c;
-    if (!render::faction_map_color(faction_colors_, side, c)) return ui::Rgba8{255, 255, 255, 255};
-    auto to8 = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
-    return {to8(c.x), to8(c.y), to8(c.z), 255};
+ui::Rgba8 App::corrupt_side_rgba(const render::GalacticPanelSnapshot& panels) const {
+    const render::GalacticRgba8 c = panels.diplomacy.corrupt_side_color;
+    return {c.r, c.g, c.b, c.a};
 }
 
 // #724 (0x2e0c20, g_corruption_icon [H]): the pop-up of a planet's corruption icon - for a corrupted planet the type's
 // requirement icon, Corruption_Planet_Icon_Encyclopedia_Name and _Desc; for an uncorrupted one (shown to a
 // Benefits_From_Corruption faction) the saboteur icon and TEXT_CORRUPTION_ENCYCLOPEDIA_TITLE.
 std::optional<ui::EncyclopediaEntry> App::corruption_icon_entry(uint32_t planet_id) const {
-    const galactic::GalacticSim* g = galaxy();
-    if (!g) return std::nullopt;
-    const PlanetIndex pi = planet_index(*g, planet_id);
-    if (pi == kInvalidPlanet) return std::nullopt;
-    const int32_t type = g->planets()[pi].corruption;
-    if (type == galactic::kCorruptionNone && !local_benefits_from_corruption(*g)) return std::nullopt;
+    const auto panels = galactic_panels();
+    const auto* pe = panels ? panels->planets.find_planet(planet_id) : nullptr;
+    if (!pe) return std::nullopt;
+    const int32_t type = pe->corruption.type;
+    if (type == galactic::kCorruptionNone && !panels->diplomacy.benefits_from_corruption(panels->local_player)) return std::nullopt;
     const CorruptionChoiceTip tip = corruption_icon_tip(corruption_art(data_), type);
     ui::EncyclopediaEntry e;
     e.icon = std::string(tip.icon);
@@ -117,25 +103,23 @@ std::optional<ui::EncyclopediaEntry> App::corruption_icon_entry(uint32_t planet_
         e.req_left_edge = art.enc_left_edge;
         e.req_spacing = art.enc_spacing;
         e.req_title = ency_text(ui_.text, "TEXT_CORRUPTION_REQUIREMENT");
-        e.req_title_color = corrupt_side_rgba(*g);
+        e.req_title_color = corrupt_side_rgba(*panels);
         e.req_footer = ency_text(ui_.text, "TEXT_TOOLTIP_CLICK_FOR_MORE_INFO");
-        const int32_t me = local_player();
-        for (const galactic::CorruptionChoiceDef& c : g->corruption_choices(pi)) {
+        for (const auto& c : pe->corruption.choices) {
             if (c.type < 0) continue;
-            const galactic::CorruptionRequirements r = g->corruption_requirements(me, pi, c);
             CorruptionReqInput in;
             in.type = c.type;
             in.cost = static_cast<int32_t>(std::lround(c.credit_cost));
-            in.credits = me >= 0 ? g->credits(me) : 0.0f;
+            in.credits = panels->economy.local_credits;
             in.mission_type = c.required_mission;
-            in.mission_have = r.mission_have;
-            in.mission_need = r.mission_need;
-            if (!c.required_unit_types.empty() && c.required_unit_types.front() < ui_.hud_types.size())
-                in.unit_icon = ui_.hud_types[c.required_unit_types.front()].icon_name;
-            in.units_have = r.units_have;
-            in.units_need = r.units_need;
-            in.planets_have = r.planets_have;
-            in.planets_need = r.planets_need;
+            in.mission_have = c.mission_have;
+            in.mission_need = c.mission_need;
+            if (c.required_unit_type < ui_.hud_types.size())
+                in.unit_icon = ui_.hud_types[c.required_unit_type].icon_name;
+            in.units_have = c.units_have;
+            in.units_need = c.units_need;
+            in.planets_have = c.planets_have;
+            in.planets_need = c.planets_need;
             e.req_rows.push_back(corruption_req_row(art, in));
         }
     }
@@ -230,9 +214,9 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
         if (ui_.galactic_hud.pad_subject(controls_.routed.hover_component, ps)) {
             objects::TypeIndex t = objects::kNone;
             if (ps.object != 0) {
-                if (const galactic::GalacticSim* g = galaxy()) {
-                    const objects::ObjectHandle hnd = g->store().find(static_cast<objects::ObjectId>(ps.object));
-                    if (hnd && g->store().alive(hnd)) t = g->store().type(hnd);
+                if (const auto gp = galactic_panels()) {
+                    const uint32_t ft = gp->find_object_type(ps.object);
+                    if (ft < data_.types.size()) t = static_cast<objects::TypeIndex>(ft);
                 }
             } else if (ps.type < data_.types.size()) {
                 t = static_cast<objects::TypeIndex>(ps.type);
@@ -281,26 +265,18 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     if (!weather && shown_price > 0) e.cost = ui::utf8_to_utf32(std::to_string(shown_price));
     // #1030 (0x2e2910 [H]): a planet's pop-up only once it is revealed (planet data +0x2c9), with its state.
     if (screen() == Screen::Galactic && !weather)
-        if (const galactic::GalacticSim* g = galaxy())
-            if (const PlanetIndex pi = planet_index(*g, shown); pi != kInvalidPlanet) {
-                if (!g->planet_revealed_raw(pi)) return;
-                planet_popup_state(*g, pi, e);
+        if (const auto gp = galactic_panels())
+            if (const auto* pe = gp->planets.find_planet(shown)) {
+                if (!pe->revealed_raw) return;
+                planet_popup_state(*gp, pe->row, e);
             }
     // HUD_GAPS §2.2: anchored at the hint bone of the HUD on screen (not the cursor).
     if (encyclopedia().build(dl, canvas, e, layout, ui_.faction_alt()).x > 0.0f) ++info_ui_.encyclopedia_shown;
 }
 
-const galactic::FleetState* App::find_fleet(uint32_t fleet_id) const {
-    const galactic::GalacticSim* g = galaxy();
-    if (!g) return nullptr;
-    const objects::ObjectStore& st = g->store();
-    for (const galactic::FleetState& fl : g->fleets())
-        if (fl.alive && st.alive(fl.object) && static_cast<uint32_t>(st.id(fl.object)) == fleet_id) return &fl;
-    return nullptr;
-}
-
 bool App::own_fleet(uint32_t fleet_id) const {
-    const galactic::FleetState* fl = find_fleet(fleet_id);
+    const auto panels = galactic_panels();
+    const auto* fl = panels ? panels->fleets.find_fleet(fleet_id) : nullptr;
     return fl && fl->owner == local_player();
 }
 
@@ -310,43 +286,56 @@ bool App::own_fleet(uint32_t fleet_id) const {
 // share a button. Types are known for own and allied fleets, else with the planet's FleetContents visibility (i_button_unknown
 // otherwise; the counts stay, as retail's "partial" marks only the icons [M]). nullopt = not a stack key / nothing to show.
 std::optional<ui::EncyclopediaEntry> App::fleet_summary_entry(uint32_t key) const {
-    const galactic::GalacticSim* g = galaxy();
-    if (!g || key == 0) return std::nullopt;
-    const objects::ObjectStore& st = g->store();
+    const auto panels = galactic_panels();
+    if (!panels || key == 0) return std::nullopt;
     const int32_t me = local_player();
     const bool land = (key & 0xF0000000u) == kEncyLandKey;
     const uint32_t id = key & ~kEncyLandKey;
-    std::vector<objects::ObjectHandle> units;
+    struct UnitRow {
+        uint32_t type = galactic::kNoIndex;
+        bool hidden = false;
+        bool named_hero = false;
+        float tactical_health = 0.0f;
+        int32_t ranking = 0;
+    };
+    std::vector<UnitRow> units;
     int32_t owner = -1;
     bool known = true, all_raid = false, all_stealth = false;
     if (land) {
-        const PlanetIndex pi = planet_index(*g, id);
-        if (pi == kInvalidPlanet || me < 0) return std::nullopt;
+        const auto* pe = panels->planets.find_planet(id);
+        if (!pe || me < 0) return std::nullopt;
         owner = me;
-        for (const objects::ObjectHandle h : g->planets()[pi].surface)
-            if (st.alive(h) && st.owner(h) == owner) units.push_back(h);
+        for (const auto& su : pe->surface)
+            if (su.owner == owner) units.push_back({su.type, su.hidden, su.named_hero, su.tactical_health, su.ranking});
     } else {
-        const galactic::FleetState* fp = find_fleet(id);
+        const auto* fp = panels->fleets.find_fleet(id);
         if (!fp) return std::nullopt;
         owner = fp->owner;
         using PI = galactic::GalacticSim::PlanetInfo;
         const bool at_planet = fp->planet != kInvalidPlanet && !fp->moving;
-        units = game::fleet_preview_units(*g, me, *fp);
-        known = owner == me || (me >= 0 && g->relation(me, owner) == galactic::Relation::Ally) ||
-                (at_planet && g->can_see_planet_info(me, fp->planet, PI::FleetContents));
-        const galactic::ConflictManager* cm = session_ && session_->battles() ? &session_->battles()->conflicts() : nullptr;
-        all_raid = cm && cm->raid_force(owner, units);  // 0x432e20
-        all_stealth = !units.empty() && std::all_of(units.begin(), units.end(), [g](objects::ObjectHandle h) { return g->hidden(h); });
+        const auto members = game::fleet_preview_members(*panels, *fp);
+        units.reserve(members.size());
+        for (const auto* m : members) units.push_back({m->type, m->hidden, m->named_hero, m->tactical_health, m->ranking});
+        const auto* pe = at_planet ? panels->planets.at(fp->planet) : nullptr;
+        known = owner == me || panels->diplomacy.allied(me, owner) || (pe && pe->can_see(PI::FleetContents));
+        all_raid = (owner == me && fp->slot == 0 && at_planet) ? fp->merged_slot0_raid : fp->raid;
+        all_stealth = !units.empty() && std::all_of(units.begin(), units.end(), [](const UnitRow& u) { return u.hidden; });
     }
-    if (units.empty() || owner < 0 || static_cast<size_t>(owner) >= g->players().size()) return std::nullopt;
+    const auto* owner_entry = panels->diplomacy.find_player(owner);
+    if (units.empty() || !owner_entry) return std::nullopt;
     ui::EncyclopediaEntry e;
-    if (known && !land && session_ui_.panels.feed) e.representative_icon = session_ui_.panels.feed->representative_icon(units);
+    if (known && !land && session_ui_.panels.feed) {
+        std::vector<game::GalacticHudFeed::RepUnit> rep;
+        rep.reserve(units.size());
+        for (const UnitRow& u : units) rep.push_back({u.type, u.named_hero, u.tactical_health, u.ranking});
+        e.representative_icon = session_ui_.panels.feed->representative_icon(rep);
+    }
     // 0x2efb40 groups by type key. Use load order as on the reinforcement pad.
-    if (!land) std::stable_sort(units.begin(), units.end(), [&st](auto a, auto b) { return st.type(a) < st.type(b); });
+    if (!land) std::stable_sort(units.begin(), units.end(), [](const UnitRow& a, const UnitRow& b) { return a.type < b.type; });
     std::vector<objects::TypeIndex> types;
     std::vector<game::FleetTooltipGroup> groups;
-    for (const objects::ObjectHandle h : units) {
-        const objects::TypeIndex t = st.type(h);
+    for (const UnitRow& u : units) {
+        const auto t = static_cast<objects::TypeIndex>(u.type);
         const auto at = std::find(types.begin(), types.end(), t);
         if (at != types.end()) {
             ++groups[static_cast<size_t>(at - types.begin())].count;
@@ -358,12 +347,10 @@ std::optional<ui::EncyclopediaEntry> App::fleet_summary_entry(uint32_t key) cons
         gr.pop = t < data_.types.size() ? data_.types.get_int(t, "Population_Value") : 0;
         gr.icon = t < ui_.hud_types.size() ? ui_.hud_types[t].icon_name : std::string();
         gr.known = known;
-        gr.stealth = g->hidden(h);
+        gr.stealth = u.hidden;
         groups.push_back(std::move(gr));
     }
-    const uint32_t f = g->players()[static_cast<size_t>(owner)].faction;
-    const std::string_view faction = f < g->rules().factions.size() ? std::string_view(g->rules().factions[f].name) : std::string_view();
-    const game::FleetTooltip s = game::fleet_tooltip_summary(faction, land, groups, all_raid, all_stealth);
+    const game::FleetTooltip s = game::fleet_tooltip_summary(owner_entry->faction_name, land, groups, all_raid, all_stealth);
     const auto text = [this](const std::string& k) {
         const std::u16string* t = ui_.text.find(k);
         return t ? ui::gui_unescape(ui::utf16_to_utf32(*t)) : ui::utf8_to_utf32(k);
@@ -371,7 +358,7 @@ std::optional<ui::EncyclopediaEntry> App::fleet_summary_entry(uint32_t key) cons
     e.header = text(s.title);
     e.population = s.total;
     e.icon = "fleet_stacks_0" + std::to_string(ui::fleet_stack_layers(static_cast<uint32_t>(units.size()))) + ".tga";
-    e.icon_tint = faction_rgba(*g, owner, false, ui::Rgba8{});
+    e.icon_tint = panel_faction_rgba(*panels, owner, false, ui::Rgba8{});
     for (const std::string& b : s.badges) e.badges += (e.badges.empty() ? U"" : U", ") + text(b);
     for (const game::FleetTooltipCell& c : s.cells) e.cells.push_back({c.icon, ui::utf8_to_utf32(c.label), c.stealth});
     return e;

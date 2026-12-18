@@ -15,6 +15,7 @@
 #include "../app/game_display.hpp"
 #include "../app/options_pages.hpp"
 #include "alamo/render/renderer.hpp"
+#include "alamo/sim/pacing.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/ui/option_fields.hpp"
 #include "alamo/ui/hud_components.hpp"
@@ -825,10 +826,158 @@ void campaign_poll_timer() {
     CHECK(clock.begin(116));
 }
 
+// #1935 (18a): Scripted-clock inline campaign pacing trace — separates display timing from campaign
+// advancement and proves: pause/resume, speed changes (1x vs fast-forward), capped (60 Hz), uncapped (<4 ms),
+// minimized (16 ms), restored frames, and that ONLY a frame that polled may arm the next delay while
+// intermediate draws leave the existing deadline intact.
+void campaign_pacing_trace() {
+    struct ScriptedCampaign {
+        game::CampaignPollSchedule poll;
+        sim::FrameSynchronizer fs;
+        game::CampaignPacingTrace trace;
+        uint64_t frame = 0;
+        uint64_t sim_tick = 0;
+        int32_t mode_frame = 0;
+        uint32_t clock_ms = 1000;
+        uint32_t timer_deadline_ms = 0;
+        bool timer_armed = false;
+
+        ScriptedCampaign() {
+            fs.reset();
+            fs.set_stopped(false);
+            fs.select_active(false);  // galactic
+            trace.set_enabled(true);
+        }
+
+        void reset_poll(bool paused, bool minimized, bool capped) {
+            poll = {};
+            timer_armed = false;
+            timer_deadline_ms = 0;
+            trace.on_reset(frame, clock_ms, paused, fs.fast(), minimized, capped);
+        }
+
+        void step_frame(uint32_t render_ms, uint32_t limiter_wait_ms, bool campaign_active, bool paused, bool minimized,
+                        bool capped) {
+            ++frame;
+            fs.set_paused(paused);
+            if (!campaign_active) {
+                reset_poll(paused, minimized, capped);
+                clock_ms += render_ms + limiter_wait_ms;
+                trace.on_after_present(frame, clock_ms, 0);
+                return;
+            }
+            const uint32_t poll_ms = clock_ms;
+            if (timer_armed && poll_ms >= timer_deadline_ms) timer_armed = false;
+            const bool polled = poll.begin(poll_ms, timer_armed);
+            if (polled) timer_armed = false;
+            const uint64_t before = sim_tick;
+            bool ticked = false;
+            if (polled && fs.pace(poll_ms)) {
+                ticked = true;
+                ++sim_tick;
+                if (!paused) ++mode_frame;
+            }
+            trace.on_poll(frame, poll_ms, polled, ticked, before, sim_tick, mode_frame, paused, fs.fast(), minimized,
+                          capped);
+            clock_ms += render_ms + limiter_wait_ms;
+            const uint32_t post_limiter_ms = clock_ms;
+            const uint32_t armed = poll.after_present(post_limiter_ms);
+            if (armed > 0) {
+                timer_armed = true;
+                timer_deadline_ms = post_limiter_ms + armed;
+            }
+            trace.on_after_present(frame, post_limiter_ms, armed);
+        }
+    };
+
+    auto run_script = []() {
+        ScriptedCampaign c;
+        // 1. Uncapped (<4 ms) at 1x speed (33 ms period): 1 ms frames.
+        // Only polling frames may arm a delay; intermediate draws leave deadline intact.
+        for (int i = 0; i < 40; ++i) c.step_frame(1, 0, true, false, false, false);
+        const uint64_t ticks_after_uncapped_1x = c.sim_tick;
+        CHECK(ticks_after_uncapped_1x >= 2);
+        // Verify invariant over every uncapped sample so far:
+        // non-polled frames NEVER arm a delay, and next poll occurs at or after the armed deadline without slippage.
+        uint32_t active_deadline = 0;
+        bool has_deadline = false;
+        size_t non_polled_count = 0, armed_count = 0;
+        for (const game::CampaignPacingSample& s : c.trace.samples()) {
+            if (!s.polled) {
+                ++non_polled_count;
+                CHECK(s.armed_delay_ms == 0 && !s.ticked);
+                CHECK(s.sim_tick_after == s.sim_tick_before);
+            } else {
+                if (has_deadline) CHECK(s.poll_ms >= active_deadline);
+                has_deadline = false;
+                if (s.armed_delay_ms > 0) {
+                    ++armed_count;
+                    active_deadline = s.post_limiter_ms + s.armed_delay_ms;
+                    has_deadline = true;
+                }
+            }
+        }
+        CHECK(non_polled_count > 10 && armed_count > 5);
+
+        // 2. Pause & resume: while paused, sim_tick and mode_frame stay frozen.
+        const uint64_t tick_at_pause = c.sim_tick;
+        const int32_t mode_at_pause = c.mode_frame;
+        for (int i = 0; i < 15; ++i) c.step_frame(2, 0, true, true, false, false);
+        CHECK(c.sim_tick == tick_at_pause && c.mode_frame == mode_at_pause);
+        // Pause gate reset (e.g. menu open -> non-campaign) then resume.
+        c.step_frame(16, 0, false, true, false, true);
+        CHECK(c.trace.samples().back().reset && c.trace.samples().back().armed_delay_ms == 0);
+        for (int i = 0; i < 10; ++i) c.step_frame(16, 0, true, false, false, true);
+        CHECK(c.sim_tick > tick_at_pause && c.mode_frame > mode_at_pause);
+
+        // 3. Speed change: 1x (33 ms) vs fast-forward (8 ms) over identical 80 ms wall span at 60 Hz capped (16 ms frames).
+        const uint64_t tick_1x_start = c.sim_tick;
+        for (int i = 0; i < 5; ++i) c.step_frame(2, 14, true, false, false, true);  // 5 x 16 ms = 80 ms, capped
+        const uint64_t ticks_1x = c.sim_tick - tick_1x_start;
+        c.fs.set_fast(true);
+        const uint64_t tick_ff_start = c.sim_tick;
+        for (int i = 0; i < 20; ++i) c.step_frame(1, 3, true, false, false, false);  // 20 x 4 ms = 80 ms, uncapped fast-forward
+        const uint64_t ticks_ff = c.sim_tick - tick_ff_start;
+        CHECK(ticks_ff > ticks_1x);
+        c.fs.set_fast(false);
+
+        // 4. Minimized (16 ms frames) then restored (1 ms uncapped frames).
+        const size_t before_min = c.trace.samples().size();
+        for (int i = 0; i < 6; ++i) c.step_frame(16, 0, true, false, true, false);
+        for (size_t i = before_min; i < c.trace.samples().size(); ++i) {
+            CHECK(c.trace.samples()[i].minimized && c.trace.samples()[i].polled && c.trace.samples()[i].armed_delay_ms == 0);
+        }
+        const size_t before_restore = c.trace.samples().size();
+        for (int i = 0; i < 12; ++i) c.step_frame(1, 0, true, false, false, false);
+        bool saw_restored_intermediate = false;
+        for (size_t i = before_restore; i < c.trace.samples().size(); ++i) {
+            CHECK(!c.trace.samples()[i].minimized);
+            if (!c.trace.samples()[i].polled) {
+                saw_restored_intermediate = true;
+                CHECK(c.trace.samples()[i].armed_delay_ms == 0);
+            }
+        }
+        CHECK(saw_restored_intermediate);
+        return c.trace;
+    };
+
+    // Determinism: two identical scripted runs produce bit-identical traces and digests.
+    const game::CampaignPacingTrace t1 = run_script();
+    const game::CampaignPacingTrace t2 = run_script();
+    CHECK(t1.samples() == t2.samples());
+    CHECK(t1.digest() == t2.digest() && t1.digest() != 0);
+    // Disabled trace records nothing.
+    game::CampaignPacingTrace disabled;
+    disabled.on_poll(1, 10, true, true, 0, 1, 1, false, false, false, false);
+    disabled.on_after_present(1, 12, 3);
+    CHECK(disabled.samples().empty());
+}
+
 }  // namespace
 
 int main() {
     campaign_poll_timer();
+    campaign_pacing_trace();
     labels_and_index();
     collapse_rates();
     real_modes();

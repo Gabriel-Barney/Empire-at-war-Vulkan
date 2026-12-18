@@ -250,6 +250,8 @@ uint64_t GalacticSnapshot::digest() const {
         h.u32(f.model_type);
         h.u8(f.flags);
     }
+    h.u8(panels ? 1u : 0u);
+    if (panels) h.u64(panels->digest());
     return h.digest();
 }
 
@@ -464,6 +466,20 @@ bool capture_galactic_snapshot(const sim::SimHost& host, const GalacticTypeTable
         return false;
     }
     build_galactic_snapshot(*gs, host.frame(), types, palette, out, pf);
+    return true;
+}
+
+bool capture_galactic_panel_snapshot(const sim::SimHost& host, const GalacticPanelCaptureContext& ctx,
+                                     GalacticPanelSnapshot& out) {
+    const galactic::GalacticSim* gs = find_galactic_sim(host);
+    if (!gs) {
+        out = GalacticPanelSnapshot{};
+        out.tick = host.frame();
+        return false;
+    }
+    GalacticPanelCaptureContext full = ctx;
+    full.tick = host.frame();
+    build_galactic_panel_snapshot(*gs, full, out);
     return true;
 }
 

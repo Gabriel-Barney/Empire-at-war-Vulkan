@@ -11,6 +11,7 @@
 #include "alamo/game/command_admission.hpp"
 #include "alamo/game/galactic_hud_feed.hpp"
 #include "alamo/game/galactic_pick.hpp"
+#include "alamo/render/galactic/galactic_panel_snapshot.hpp"
 #include "alamo/ui/hud_panels.hpp"
 #include "alamo/ui/orders.hpp"
 #include "alamo/ui/rename_prompt.hpp"
@@ -57,6 +58,8 @@ public:
 
     std::span<const PlanetIndex> drag_route(const galactic::GalacticSim& galaxy, int32_t player, uint32_t fleet,
                                             uint32_t target, PlanetIndex row);
+    std::span<const PlanetIndex> drag_route(const render::GalacticPanelSnapshot& snap, uint32_t fleet,
+                                            uint32_t target, PlanetIndex row);
     void clear_route() { route_fleet_ = 0; }
 
     void pending_rename(uint32_t id, uint64_t tick, std::string name);
@@ -65,6 +68,7 @@ public:
     void on_rename_ack(const AdmissionAck& ack);
     void expire_renames(uint64_t frame);
     std::string_view displayed_object_name(const galactic::GalacticSim& galaxy, objects::ObjectHandle object) const;
+    std::string_view displayed_object_name(uint32_t object_id, std::string_view fallback_name) const;
 
     std::array<ui::HudPanel*, 5> all() { return {&heroes, &market, &sabotage, &corruption, &hack}; }
     bool special_open() const { return market.open() || sabotage.open() || corruption.open() || hack.open(); }

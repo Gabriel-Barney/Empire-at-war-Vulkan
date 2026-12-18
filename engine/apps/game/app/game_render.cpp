@@ -198,13 +198,14 @@ void GalacticView::init(GpuCore& gpu, const GameData& data, std::vector<render::
 #endif
 }
 
-void GalacticView::set_simplified_colors(const galactic::GalacticSim& sim, const render::SimplifiedColors& c) {
+bool GalacticView::set_simplified_colors(const galactic::GalacticSim& sim, const render::SimplifiedColors& c) {
     const bool changed = c.on != simplified_.on;
     simplified_ = c;
-    if (!changed || !builder_) return;
+    if (!changed || !builder_) return false;
     palette_ = render::make_galactic_palette(sim, colors_, local_, simplified_);
     builder_->options().simplified_colors = simplified_.on;
     builder_->options().friendly = render::route_friendly_players(sim, local_);
+    return true;
 }
 
 void GalacticView::attach(const galactic::GalacticSim& sim, int32_t local_player) {
@@ -249,6 +250,50 @@ void GalacticView::capture(const sim::SimHost& host) {
     if (const galactic::GalacticSim* g = render::find_galactic_sim(host)) {
         render::apply_galactic_fog(*g, local_, *snap);
         render::apply_galactic_route_owners(*g, local_, *snap, route_owners_);  // #1067 lanes show only seen owners
+    }
+    buffer_.publish(std::move(snap));
+}
+
+void GalacticView::capture_session(const GameSession& session, const GalacticSessionCaptureInputs& in) {
+    auto snap = std::make_shared<render::GalacticSnapshot>();
+    if (!render::capture_galactic_snapshot(session.host(), types_, palette_, *snap, jobs::make_parallel_for(*gpu_->simulation))) return;
+    if (const galactic::GalacticSim* g = render::find_galactic_sim(session.host())) {
+        render::apply_galactic_fog(*g, local_, *snap);
+        render::apply_galactic_route_owners(*g, local_, *snap, route_owners_);
+        GalacticSessionCaptureInputs local_in = in;
+        local_in.simplified_colors = simplified_.on;
+        const auto simple = simplified_.on ? render::simplified_owner_colors(*g, local_, simplified_)
+                                           : std::vector<std::optional<materials::float4>>{};
+        auto to8 = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+        auto resolve_color = [this, g, &simple, to8](int32_t owner, bool text, render::GalacticRgba8& out) -> bool {
+            const galactic::GalacticRules& rules = g->rules();
+            uint32_t fi = rules.neutral_faction();
+            if (owner >= 0 && static_cast<size_t>(owner) < g->players().size()) fi = g->players()[static_cast<size_t>(owner)].faction;
+            if (fi >= rules.factions.size()) return false;
+            materials::float4 c;
+            const std::string_view name = rules.factions[fi].name;
+            if (!(text ? render::faction_text_color(colors_, name, c) : render::faction_map_color(colors_, name, c))) return false;
+            if (!text && owner >= 0 && simplified_.on && static_cast<size_t>(owner) < simple.size() && simple[static_cast<size_t>(owner)])
+                c = *simple[static_cast<size_t>(owner)];
+            out = {to8(c.x), to8(c.y), to8(c.z), 255};
+            return true;
+        };
+        if (!local_in.faction_color) local_in.faction_color = resolve_color;
+        if (!local_in.corrupt_side_color) {
+            local_in.corrupt_side_color = [this, g, &resolve_color, to8](render::GalacticRgba8& out) -> bool {
+                const std::string_view side = g->rules().constants.corrupt_side_name;
+                for (size_t p = 0; p < g->players().size(); ++p)
+                    if (const uint32_t f = g->players()[p].faction;
+                        f < g->rules().factions.size() && ascii_iequals(g->rules().factions[f].name, side))
+                        return resolve_color(static_cast<int32_t>(p), false, out);
+                materials::float4 c;
+                if (!render::faction_map_color(colors_, side, c)) return false;
+                out = {to8(c.x), to8(c.y), to8(c.z), 255};
+                return true;
+            };
+        }
+        auto panels = std::make_shared<render::GalacticPanelSnapshot>();
+        if (capture_galactic_session_panels(session, local_in, *panels)) snap->panels = std::move(panels);
     }
     buffer_.publish(std::move(snap));
 }

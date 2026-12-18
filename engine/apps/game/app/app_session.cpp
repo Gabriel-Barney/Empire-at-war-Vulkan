@@ -785,7 +785,7 @@ void App::session_started(const std::vector<std::string>& diag) {
     ui_.front.set_in_game(true);
     if (const galactic::GalacticSim* g = session_->galaxy()) gview_.attach(*g, local_player());
     sync_simplified_colors();  // #468: before the first capture
-    gview_.capture(session_->host());
+    capture_galactic_view();
     if (spec.kind == SessionKind::Campaign) {
         flow_.on(ScreenEvent::CampaignStarted);
         audio_.music(MusicScene::Galactic, local_faction());
@@ -1024,7 +1024,7 @@ void App::end_battle() {
         session_ui_.story_ui.generic("battle_end_closed");
         std::printf("battle end: story link, no battle-summary dialog\n");
         flow_.on(ScreenEvent::BattleOver);
-        gview_.capture(session_->host());
+        capture_galactic_view();
         audio_.music(MusicScene::Galactic, local_faction());
         return;
     }
@@ -1040,7 +1040,7 @@ void App::end_battle() {
         return;
     }
     flow_.on(ScreenEvent::BattleOver);
-    gview_.capture(session_->host());
+    capture_galactic_view();
     audio_.music(MusicScene::Galactic, local_faction());
 }
 

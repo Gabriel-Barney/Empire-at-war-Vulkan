@@ -192,6 +192,34 @@ void Holocron::sample(const galactic::GalacticSim& g) {
     }
 }
 
+void Holocron::sample(const render::GalacticPanelSnapshot& snap) {
+    const int32_t day = snap.economy.galactic_day;
+    if (!days_.empty() && days_.back() == day) return;
+    if (players_.empty()) {
+        std::vector<std::string_view> factions(snap.diplomacy.players.size());
+        for (size_t p = 0; p < snap.diplomacy.players.size(); ++p) factions[p] = snap.diplomacy.players[p].faction_name;
+        players_ = holocron_chart_players(factions);
+        econ_.assign(players_.size(), {});
+        mil_.assign(players_.size(), {});
+        planets_.assign(players_.size(), {});
+    }
+    days_.push_back(day);
+    for (size_t k = 0; k < players_.size(); ++k) {
+        const int32_t p = players_[k];
+        float credits = 0.0f, power = 0.0f;
+        int32_t owned = 0;
+        if (p >= 0 && static_cast<size_t>(p) < snap.economy.chart_stats.size()) {
+            const auto& cs = snap.economy.chart_stats[static_cast<size_t>(p)];
+            credits = cs.credits;
+            power = cs.combat_power;
+            owned = cs.planets_owned;
+        }
+        econ_[k].push_back(credits);
+        mil_[k].push_back(power);
+        planets_[k].push_back(static_cast<float>(owned));
+    }
+}
+
 ui::DroidLogInfo Holocron::droid_log(const GameSession& s, const GameData& d, const ui::TextDatabase& text,
                                      std::span<const std::u32string> advisor_rows, std::span<const ui::Rgba8> advisor_colors) const {
     ui::DroidLogInfo out;
@@ -228,6 +256,32 @@ ui::DroidLogInfo Holocron::droid_log(const GameSession& s, const GameData& d, co
     return out;
 }
 
+ui::DroidLogInfo Holocron::droid_log(const render::GalacticPanelSnapshot& snap, const GameData& d, const ui::TextDatabase& text,
+                                     std::span<const std::u32string> advisor_rows, std::span<const ui::Rgba8> advisor_colors) const {
+    ui::DroidLogInfo out;
+    std::vector<std::u32string> lines;
+    const size_t first = advisor_rows.size() > 120 ? advisor_rows.size() - 120 : 0;
+    for (size_t i = first; i < advisor_rows.size(); ++i) {
+        lines.push_back(advisor_rows[i]);
+        out.colors.push_back(i < advisor_colors.size() ? advisor_colors[i] : ui::Rgba8{0, 0, 0, 0});
+    }
+    out.entries = std::move(lines);
+    if (const auto* pe = snap.diplomacy.find_player(snap.local_player); pe && pe->faction < d.rules.factions.size())
+        out.picture = std::string(d.rules.factions[pe->faction].xml_text("Helper_Icon_Name"));
+    const data::GameConstants& gc = d.db.constants();
+    const auto gcv = [&gc](std::string_view tag) {
+        const auto v = gc.get(tag);
+        return v ? *v : std::string_view();
+    };
+    for (const PlanetAbilityRow& r : planet_ability_legend(gcv("Planet_Ability_Icon_Names"),
+                                                           gcv("Planet_Ability_Text_IDs"),
+                                                           gcv("Planet_Ability_RGBs"))) {
+        out.legend.emplace_back(r.icon, text_or(text, r.text_id));
+        out.legend_colors.push_back(r.color);
+    }
+    return out;
+}
+
 ui::DataChartInfo Holocron::chart(const galactic::GalacticSim& g, const GameData& d, const ui::TextDatabase& text) const {
     ui::DataChartInfo c;
     c.first_cycle = days_.empty() ? 0 : days_.front();
@@ -248,6 +302,25 @@ ui::DataChartInfo Holocron::chart(const galactic::GalacticSim& g, const GameData
     return c;
 }
 
+ui::DataChartInfo Holocron::chart(const render::GalacticPanelSnapshot& snap, const GameData& d, const ui::TextDatabase& text) const {
+    ui::DataChartInfo c;
+    c.first_cycle = days_.empty() ? 0 : days_.front();
+    static constexpr ui::Rgba8 kColors[] = {{80, 160, 255, 255}, {255, 80, 64, 255}, {96, 220, 96, 255}, {255, 200, 64, 255}, {200, 120, 255, 255}};
+    for (size_t k = 0; k < players_.size(); ++k) {
+        const int32_t p = players_[k];
+        std::u32string name = u32("Player " + std::to_string(p));
+        ui::Rgba8 col = kColors[k % std::size(kColors)];
+        if (const auto* pe = snap.diplomacy.find_player(p); pe && pe->faction < d.rules.factions.size()) {
+            const galactic::FactionRules& fr = d.rules.factions[pe->faction];
+            std::tie(name, col) = ui::chart_faction(text, fr.name, fr.text_id, fr.xml_text("Color"), col);
+        }
+        c.economy.push_back({name, col, econ_[k]});
+        c.military.push_back({name, col, mil_[k]});
+        c.planets.push_back({name, col, planets_[k]});
+    }
+    return c;
+}
+
 ui::TechTreeInfo Holocron::tech_tree(const galactic::GalacticSim& g, const GameData& d, std::span<const ui::HudTypeInfo> hud_types,
                                      int32_t player, bool space) const {
     ui::TechTreeInfo t;
@@ -256,6 +329,28 @@ ui::TechTreeInfo Holocron::tech_tree(const galactic::GalacticSim& g, const GameD
     t.dialog = f < d.rules.factions.size() ? d.rules.factions[f].tech_tree_dialog : std::string();
     t.space = space;
     const int32_t level = g.players()[static_cast<size_t>(player)].tech_level;
+    const GameData* dp = &d;
+    std::vector<std::string> icons(hud_types.size());
+    for (size_t i = 0; i < hud_types.size(); ++i) icons[i] = hud_types[i].icon_name;
+    t.item = [dp, level, icons](std::string_view type, ui::TechTreeItem& out) {
+        const uint32_t ti = dp->rules.find_type(type);
+        if (ti == galactic::kNoIndex) return false;
+        out.icon = ti < icons.size() ? icons[ti] : std::string();
+        const int32_t need = dp->rules.types[ti].tech_level;
+        out.state = need <= level ? ui::TechState::Researched : need == level + 1 ? ui::TechState::Available : ui::TechState::Locked;
+        return true;
+    };
+    return t;
+}
+
+ui::TechTreeInfo Holocron::tech_tree(const render::GalacticPanelSnapshot& snap, const GameData& d,
+                                     std::span<const ui::HudTypeInfo> hud_types, int32_t player, bool space) const {
+    ui::TechTreeInfo t;
+    const auto* pe = snap.diplomacy.find_player(player);
+    const uint32_t f = pe ? pe->faction : galactic::kNoIndex;
+    t.dialog = f < d.rules.factions.size() ? d.rules.factions[f].tech_tree_dialog : std::string();
+    t.space = space;
+    const int32_t level = pe ? pe->tech_level : 0;
     const GameData* dp = &d;
     std::vector<std::string> icons(hud_types.size());
     for (size_t i = 0; i < hud_types.size(); ++i) icons[i] = hud_types[i].icon_name;
@@ -364,6 +459,90 @@ ui::SummaryInfo Holocron::summary(const galactic::GalacticSim& g, const GameData
     s.total_base = number(t_base);
     s.total_trade = number(t_trade);
     s.total_mining = number(g.mining_income(player));  // P4 host: GalacticSim::mining_income (P4_SIM_SYSTEMS §4.3)
+    return s;
+}
+
+ui::SummaryInfo Holocron::summary(const render::GalacticPanelSnapshot& snap, const GameData& d, const ui::TextDatabase& text,
+                                  std::span<const ui::HudTypeInfo> hud_types, int32_t player) const {
+    ui::SummaryInfo s;
+    double t_income = 0, t_base = 0, t_trade = 0;
+    uint32_t pop = 0;
+    for (PlanetIndex i = 0; i < snap.planets.planets.size(); ++i) {
+        const auto& p = snap.planets.planets[i];
+        if (!p.is_planet || p.owner != player) continue;
+        const objects::TypeIndex pt = p.type < d.types.size() ? static_cast<objects::TypeIndex>(p.type) : objects::kNone;
+        const std::u32string name = pt != objects::kNone ? type_label(d, text, pt) : u32(p.row_name);
+        const std::string icon = icon_of(hud_types, pt);
+        ui::SummaryProductionRow pr;
+        pr.icon = icon;
+        pr.name = name;
+        if (i < snap.queues.planets.size()) {
+            const auto& pq = snap.queues.planets[i];
+            if (!pq.space_queue.empty()) {
+                pr.space_icon = icon_of(hud_types, static_cast<objects::TypeIndex>(pq.space_queue.front().type));
+                pr.space_text = type_label(d, text, static_cast<objects::TypeIndex>(pq.space_queue.front().type));
+            }
+            if (!pq.ground_queue.empty()) {
+                pr.ground_icon = icon_of(hud_types, static_cast<objects::TypeIndex>(pq.ground_queue.front().type));
+                pr.ground_text = type_label(d, text, static_cast<objects::TypeIndex>(pq.ground_queue.front().type));
+            }
+        }
+        for (size_t u = 0; u < p.upgrade_types.size() && u < 8; ++u)
+            pr.heroes.push_back(icon_of(hud_types, static_cast<objects::TypeIndex>(p.upgrade_types[u])));
+        uint32_t units = 0;
+        for (const auto& su : p.surface)
+            if (su.owner == player) ++units;
+        const uint32_t land_units = units;
+        ui::SummaryFleetRow fr;
+        fr.icon = icon;
+        fr.name = name;
+        uint32_t space_fleets = 0;
+        for (const auto& fl : snap.fleets.fleets) {
+            if (fl.planet != i || fl.moving || fl.owner != player) continue;
+            ++space_fleets;
+            for (const auto& m : fl.members)
+                if (m.owner == player) ++units;
+            if (!fl.members.empty() && fr.fleets.size() < 15)
+                fr.fleets.push_back(icon_of(hud_types, static_cast<objects::TypeIndex>(fl.members.front().type)));
+        }
+        pr.pop = number(units);
+        pop += units;
+        s.production.push_back(std::move(pr));
+        s.fleets.push_back(std::move(fr));
+        const double base = static_cast<double>(p.income.base_value);
+        const double trade = p.income.trade;
+        const double mining = p.income.mining;
+        const double other = p.income.other;
+        ui::SummaryEconomyRow er;
+        er.icon = icon;
+        er.name = name;
+        er.base = number(base);
+        er.trade = number(trade);
+        er.mining = number(mining);
+        er.total = number(base + trade + other);
+        std::array<double, ui::kSummarySortKeys> sv{};
+        sv[2] = base;
+        sv[3] = trade;
+        sv[4] = mining;
+        sv[5] = base + trade + other;
+        sv[6] = static_cast<double>(units);
+        sv[7] = (s.production.back().space_icon.empty() ? 0.0 : 1.0) + (s.production.back().ground_icon.empty() ? 0.0 : 1.0);
+        sv[8] = static_cast<double>(p.upgrade_types.size());
+        sv[9] = static_cast<double>(land_units);
+        sv[10] = static_cast<double>(space_fleets);
+        s.production.back().sort = sv;
+        s.fleets.back().sort = sv;
+        er.sort = sv;
+        s.economy.push_back(std::move(er));
+        t_income += base + trade + other;
+        t_base += base;
+        t_trade += trade;
+    }
+    s.pop_total = number(pop);
+    s.total_income = number(t_income);
+    s.total_base = number(t_base);
+    s.total_trade = number(t_trade);
+    s.total_mining = number(snap.economy.mining_income);
     return s;
 }
 
@@ -563,6 +742,37 @@ ui::CampaignScoreInfo campaign_score(const GameSession& s, const galactic::Galac
     return c;
 }
 
+ui::CampaignScoreInfo campaign_score(const render::GalacticPanelSnapshot& snap, const ui::TextDatabase& text, bool victory,
+                                     const BattleTally& tally, const ScoringStats& stats) {
+    ui::CampaignScoreInfo c;
+    c.victory = victory;
+    if (stats.ok) {
+        c.military = game::score_efficiency_percent(stats.military);
+        c.conquest = game::score_efficiency_percent(stats.conquest);
+        c.kill = game::score_efficiency_percent(stats.kill);
+        if (!stats.title_key.empty()) c.rank_title = lookup(text, stats.title_key);
+        return c;
+    }
+    const int32_t me = snap.local_player;
+    uint32_t fought = 0, won = 0;
+    for (const galactic::ConflictLogEntry& e : snap.advisor.conflict_log) {
+        if (e.attacker != me && e.defender != me) continue;
+        ++fought;
+        if (e.winner == me) ++won;
+    }
+    uint32_t planets = 0, owned = 0;
+    for (const auto& p : snap.planets.planets) {
+        if (!p.is_planet) continue;
+        ++planets;
+        if (p.owner == me) ++owned;
+    }
+    c.military = fought ? game::score_efficiency_percent(static_cast<double>(won) / fought) : 0;
+    c.conquest = planets ? game::score_efficiency_percent(static_cast<double>(owned) / planets) : 0;
+    const uint32_t all = tally.kills + tally.losses;
+    c.kill = all ? game::score_efficiency_percent(static_cast<double>(tally.kills) / all) : 0;
+    return c;
+}
+
 // ---- P4 host: FoC galactic special panels ----------------------------------------------------------------------------
 namespace {
 const char* corruption_name(int8_t t) {
@@ -598,6 +808,16 @@ std::vector<ui::SliceDialogRow> slice_dialog_rows(const galactic::GalacticSim& g
     std::vector<ui::SliceDialogRow> out;
     const float credits = g.credits(player);
     for (const galactic::SliceEntry& e : slice_rows(g, player, planet, hero_id))
+        out.push_back({e.type, type_label(d, text, static_cast<objects::TypeIndex>(e.type)), static_cast<int32_t>(std::lround(e.price)),
+                       e.chance, e.price <= credits});
+    return out;
+}
+
+std::vector<ui::SliceDialogRow> slice_dialog_rows(const render::GalacticPanelSnapshot& snap, const GameData& d,
+                                                  const ui::TextDatabase& text) {
+    std::vector<ui::SliceDialogRow> out;
+    const float credits = snap.economy.local_credits;
+    for (const galactic::SliceEntry& e : snap.actions.special_dialog.slice)
         out.push_back({e.type, type_label(d, text, static_cast<objects::TypeIndex>(e.type)), static_cast<int32_t>(std::lround(e.price)),
                        e.chance, e.price <= credits});
     return out;
@@ -738,6 +958,99 @@ SpecialPanelData special_panel(const galactic::GalacticSim& g, const GameData& d
             out.hack_enabled = st.alive(w) && g.hack_cost() <= credits;
             break;
         }
+        default: break;
+    }
+    return out;
+}
+
+SpecialPanelData special_panel(const render::GalacticPanelSnapshot& snap, const GameData& d, const ui::TextDatabase& text,
+                               std::span<const ui::HudTypeInfo> hud_types, uint32_t kind, PlanetIndex planet) {
+    SpecialPanelData out;
+    const int32_t player = snap.local_player;
+    if (planet >= snap.planets.planets.size() || !snap.diplomacy.find_player(player)) return out;
+    const float credits = snap.economy.local_credits;
+    const auto& ps = snap.planets.planets[planet];
+    out.subtitle = ps.type < d.types.size() ? type_label(d, text, static_cast<objects::TypeIndex>(ps.type)) : u32(ps.row_name);
+    const auto& sd = snap.actions.special_dialog;
+    if (sd.hero_type < d.types.size()) out.hero = type_label(d, text, static_cast<objects::TypeIndex>(sd.hero_type));
+    const galactic::SpecialRules& sp = d.rules.special;
+    switch (kind) {
+        case galactic::kSpecialBlackMarket:
+            out.title = text_or(text, "TEXT_BLACK_MARKET_TITLE");
+            out.market_tech = text_or(text, "TEXT_TECH");
+            out.market_slots = text_or(text, "TEXT_BLACK_MARKET_SLOTS");
+            out.market_purchased = text_or(text, "TEXT_BLACK_MARKET_PURCHASED");
+            for (const auto& o : sd.black_market) {
+                if (o.item >= sp.items.size() || out.market.size() >= 5) continue;
+                const galactic::BlackMarketItemDef& it = sp.items[o.item];
+                ui::BlackMarketItem m;
+                m.item = o.item;
+                m.icon = it.icon;
+                m.name = it.localized_name.empty() ? u32(it.name) : text_or(text, it.localized_name);
+                if (!it.localized_description.empty()) m.description = text_or(text, it.localized_description);
+                m.cost = static_cast<int32_t>(std::lround(o.price));
+                m.enabled = !o.purchased && o.price <= credits;
+                m.purchased = o.purchased;
+                m.tech_icon = o.faction < d.rules.factions.size() ? d.rules.factions[o.faction].tech_level_icon : std::string();
+                out.market.push_back(std::move(m));
+            }
+            break;
+        case galactic::kSpecialSabotage: {
+            out.sabotage_building = text_or(text, "TEXT_SABOTAGE_BUILDING");
+            out.sabotage_description = text_or(text, "TEXT_SABOTAGE_DESCRIPTION");
+            const auto* pe = snap.diplomacy.find_player(player);
+            const bool raised = ps.corruption.sabotage_count > 0 && (!pe || !pe->sabotage_tutorial);
+            for (const auto& t : sd.sabotage) {
+                ui::SabotageTarget r;
+                r.object = t.object;
+                r.icon = icon_of(hud_types, static_cast<objects::TypeIndex>(t.type));
+                r.name = type_label(d, text, static_cast<objects::TypeIndex>(t.type));
+                r.cost = t.cost;
+                r.enabled = static_cast<float>(t.cost) <= credits;
+                r.raised = raised;
+                out.sabotage.push_back(std::move(r));
+            }
+            break;
+        }
+        case galactic::kSpecialCorruption: {
+            out.title = text_or(text, "TEXT_CORRUPTION_TITLE");
+            out.corruption_requirement = text_or(text, "TEXT_CORRUPTION_REQUIREMENT");
+            const CorruptionChoiceArt art = corruption_art(d);
+            for (const auto& c : ps.corruption.choices) {
+                if (out.corruption.size() >= 3) break;
+                ui::CorruptionOption o;
+                o.corruption_type = c.type;
+                o.title = u32(corruption_name(c.type));
+                if (const std::string_view id = CorruptionChoiceArt::at(art.name, c.type); !id.empty() && text.find(id)) o.title = text_or(text, id);
+                o.icon = std::string(CorruptionChoiceArt::at(art.icon, c.type));
+                if (const std::string_view id = CorruptionChoiceArt::at(art.benefit, c.type); !id.empty() && text.find(id))
+                    o.lines.push_back(text_or(text, id));
+                if (const std::string_view ic = CorruptionChoiceArt::at(art.requirement_icon, c.type); !ic.empty())
+                    o.requirements.emplace_back(ic);
+                o.cost = static_cast<int32_t>(std::lround(c.credit_cost));
+                const CorruptionChoiceTip tip = corruption_choice_tip(art, c.type, c.mission_briefing);
+                o.tooltip.icon = std::string(tip.icon);
+                o.tooltip.header = tip.title_id.empty() ? o.title : text_or(text, tip.title_id);
+                if (!tip.body_id.empty()) o.tooltip.description = text_or(text, tip.body_id);
+                if (c.mission_need > 0) o.lines.push_back(fraction("Missions ", c.mission_have, c.mission_need));
+                if (c.units_need > 0) o.lines.push_back(fraction("Units ", c.units_have, c.units_need));
+                if (c.planets_need > 0) o.lines.push_back(fraction("Planets ", c.planets_have, c.planets_need));
+                if (c.tactical)
+                    o.lines.push_back(u32(c.tactical_space ? "Space mission: " : "Land mission: ") + u32(c.tactical_map));
+                o.enabled = c.all_met;
+                out.corruption.push_back(std::move(o));
+            }
+            break;
+        }
+        case galactic::kSpecialHack:
+            out.title = U"Hack Super Weapon";
+            out.hack_cost = number(sd.hack_cost);
+            if (sd.hack_target != 0 && sd.hack_target_type < d.types.size()) {
+                out.hack_target = sd.hack_target;
+                out.hack_lines.push_back(type_label(d, text, static_cast<objects::TypeIndex>(sd.hack_target_type)));
+            }
+            out.hack_enabled = sd.hack_target != 0 && sd.hack_cost <= credits;
+            break;
         default: break;
     }
     return out;
