@@ -118,6 +118,7 @@ struct SessionPresentation {
     StoryPlayback playback;
     ui::OrderTranslator orders;
     AdmissionHost admission;  // #1915 (06): correlated command/control admission & selection reconciliation
+    std::shared_ptr<void> live_sim;  // #1931/#1932: type-erased LiveSessionHost (keeps App member count at cap)
     std::unique_ptr<StoryFeedbackRouter> story_feedback_ptr = std::make_unique<StoryFeedbackRouter>();  // #1926 (13a)
     std::unique_ptr<MediaGateFence> media_gate_ptr = std::make_unique<MediaGateFence>();                // #1927 (13b)
     StoryFeedbackRouter& story_feedback() {

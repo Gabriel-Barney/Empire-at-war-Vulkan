@@ -5,6 +5,7 @@
 // [port] rate 1 and loop: an attached model has no GameObjectType for Idle_Anim_00_Rate_Mod / Loop_Idle_Anim_00.
 // Visual only: nothing here is read by the sim. Frame thread only.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -28,6 +29,11 @@ public:
     SceneModelAnimator& operator=(const SceneModelAnimator&) = delete;
     // Optional job system to load attachment idle clips on background threads instead of stalling BattleView::prepare.
     void set_job_system(jobs::JobSystem* js);
+    // Advances the streaming generation so queued/in-flight idle clip loads from prior generations are rejected
+    // before reading, parsing, or installing into entries_.
+    uint64_t retire_generation();
+    uint64_t generation() const { return generation_.load(std::memory_order_acquire); }
+    uint64_t stale_completions_rejected() const { return stale_completions_rejected_.load(std::memory_order_acquire); }
     // Model-space pose (per skeleton bone) of `model`'s idle clip at sim tick `tick`; empty when the model has no idle
     // clip, the clip does not bind (bones != ALA bones + 1) or the build has no engine/anim. The span stays valid until
     // pose() is asked for the same model at another tick (instances of one model in a frame share it).
@@ -47,6 +53,8 @@ private:
     };
     struct AsyncState;
     const FileProvider* files_;
+    std::atomic<uint64_t> generation_{1};
+    std::atomic<uint64_t> stale_completions_rejected_{0};
     std::map<uint64_t, Entry> entries_;  // by GpuModel::uid (lookup only)
     std::unique_ptr<AsyncState> async_;
 };

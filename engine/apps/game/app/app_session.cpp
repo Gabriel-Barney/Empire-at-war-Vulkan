@@ -1,5 +1,6 @@
 // alamo_game App: attract demo, movies, story steps, session / battle flow (split from game_main.cpp).
 #include "game_app.hpp"
+#include "alamo/game/live_session_host.hpp"
 #include "options_pages.hpp"  // new_game_fleet_groups
 
 #include <cstdio>
@@ -812,6 +813,10 @@ void App::stop_intro_movie() {
 }
 
 void App::end_session() {
+    if (auto* live = live_session_host_ptr(session_ui_.live_sim)) {
+        live->stop_and_join();
+        session_ui_.live_sim.reset();
+    }
     stop_intro_movie();
     if (bview_.active()) bview_.stop(gpu_);
     cinematic_reset();  // #564: the battle cam, its engine loop and the TSW shot end with the session

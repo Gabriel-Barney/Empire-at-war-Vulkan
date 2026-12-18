@@ -37,6 +37,8 @@
 #include "alamo/objects/object_store.hpp"
 #include "alamo/render/pipelines.hpp"
 #include "alamo/render/renderer.hpp"
+#include "alamo/render/scene_anim.hpp"
+#include "renderer_core.hpp"
 #include "alamo/render/sim_beams.hpp"
 #include "alamo/render/sim_view.hpp"
 #include "alamo/render/snapshot_exchange.hpp"
@@ -1090,6 +1092,240 @@ void test_pinned_vfs_and_published_snapshot_across_teardown(const fs::path& base
     fs::remove_all(fix.root, ec);
 }
 
+
+// FileProvider wrapper that parks read() on a gate so async library/animator tests can retire a generation mid-load.
+class GatedFileProvider final : public FileProvider {
+public:
+    explicit GatedFileProvider(const FileProvider* inner) : inner_(inner) {}
+
+    void arm_gate() {
+        std::lock_guard<std::mutex> lk(mu_);
+        gate_armed_ = true;
+        gate_entered_ = false;
+        gate_released_ = false;
+    }
+
+    bool wait_gate_entered(int timeout_ms = 5000) {
+        std::unique_lock<std::mutex> lk(mu_);
+        return cv_.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&] { return gate_entered_; });
+    }
+
+    void release_gate() {
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            gate_released_ = true;
+        }
+        cv_.notify_all();
+    }
+
+    uint32_t read_calls() const { return read_calls_.load(std::memory_order_acquire); }
+
+    bool read(std::string_view path, std::vector<uint8_t>& out) const override {
+        read_calls_.fetch_add(1, std::memory_order_relaxed);
+        {
+            std::unique_lock<std::mutex> lk(mu_);
+            if (gate_armed_) {
+                gate_armed_ = false;
+                gate_entered_ = true;
+                cv_.notify_all();
+                cv_.wait(lk, [&] { return gate_released_; });
+            }
+        }
+        return inner_ && inner_->read(path, out);
+    }
+
+    bool exists(std::string_view path) const override { return inner_ ? inner_->exists(path) : true; }
+    std::string origin(std::string_view path) const override { return inner_ ? inner_->origin(path) : "gated-synthetic"; }
+
+private:
+    const FileProvider* inner_;
+    mutable std::atomic<uint32_t> read_calls_{0};
+    mutable std::mutex mu_;
+    mutable std::condition_variable cv_;
+    mutable bool gate_armed_ = false;
+    mutable bool gate_entered_ = false;
+    mutable bool gate_released_ = true;
+};
+
+// ------------------------------------------------------------------ Test 5: Repeated ModelStreamer retire cycles
+void test_repeated_model_streamer_retire_cycles(const fs::path& base_dir) {
+    const FixturePaths fix = build_stream_fixture(base_dir, "reinf_repeat_models");
+    auto vfs_ptr = open_fixture_vfs(fix);
+    CHECK(vfs_ptr != nullptr);
+    if (!vfs_ptr) return;
+
+    assets::AssetCache ac(*vfs_ptr);
+    jobs::JobSystemConfig jcfg;
+    jcfg.workers = 2;
+    jcfg.background_workers = 2;
+    jobs::JobSystem js(jcfg);
+    RecordingBackend backend(std::this_thread::get_id());
+    render::ModelStreamer streamer(backend, ac, js);
+
+    constexpr int kCycles = 5;
+    uint64_t expected_gen = 1;
+    uint64_t prev_stale = 0;
+    for (int i = 0; i < kCycles; ++i) {
+        backend.arm_gate();
+        const uint32_t h_a = streamer.request("REINF_SHIP.ALO");
+        const uint32_t h_b = streamer.request("REINF_ESCORT.ALO");
+        CHECK(backend.wait_gate_entered());
+
+        expected_gen = streamer.retire_generation();
+        CHECK(streamer.generation() == expected_gen);
+        CHECK(streamer.state(h_a) == render::ModelStreamer::State::Failed);
+        CHECK(streamer.state(h_b) == render::ModelStreamer::State::Failed);
+
+        backend.release_gate();
+        streamer.wait_jobs();
+        streamer.update();
+        CHECK(streamer.retired_pending() == 0);
+        CHECK(streamer.stale_completions_rejected() > prev_stale);
+        prev_stale = streamer.stale_completions_rejected();
+        CHECK(backend.resident_count() == 0);
+        CHECK(backend.live_gpu_count() == 0);
+    }
+
+    // Final load in the latest generation succeeds cleanly with zero lingering retired state.
+    const uint32_t h_final = streamer.request("REINF_SHIP.ALO");
+    streamer.finish_pending();
+    CHECK(streamer.state(h_final) == render::ModelStreamer::State::Ready);
+    CHECK(streamer.retired_pending() == 0);
+    streamer.destroy_all();
+    CHECK(backend.live_gpu_count() == 0 && backend.destroy_on_worker() == 0 && backend.bad_thread_ops() == 0);
+
+    std::error_code ec;
+    fs::remove_all(fix.root, ec);
+}
+
+// ------------------------------------------------------------------ Test 6: ParticleLibrary retire_generation
+void test_particle_library_retire_generation(const fs::path& base_dir) {
+#ifdef ALAMO_STREAM_TEST_HAVE_PARTICLES
+    const FixturePaths fix = build_stream_fixture(base_dir, "reinf_particle_retire");
+    auto vfs_ptr = open_fixture_vfs(fix);
+    CHECK(vfs_ptr != nullptr);
+    if (!vfs_ptr) return;
+
+    GatedFileProvider gated(vfs_ptr.get());
+    jobs::JobSystemConfig jcfg;
+    jcfg.workers = 1;
+    jcfg.background_workers = 1;
+    jobs::JobSystem js(jcfg);
+
+    {
+        render::particles::ParticleLibrary plib(&gated);
+        plib.set_job_system(&js);
+        CHECK(plib.generation() == 1);
+
+        gated.arm_gate();
+        bool pending = false;
+        CHECK(plib.get_async("P_REINF_ENGINE.ALO", pending) == nullptr);
+        CHECK(pending);
+        CHECK(gated.wait_gate_entered());
+
+        // Retire while the particle read is parked in flight -> stale completion must be rejected without caching.
+        const uint64_t gen2 = plib.retire_generation();
+        CHECK(gen2 == 2 && plib.generation() == 2);
+        gated.release_gate();
+        plib.set_job_system(nullptr);
+
+        CHECK(plib.stale_completions_rejected() == 1);
+        const auto st = plib.stats();
+        CHECK(st.loaded == 0 && st.missing == 0 && st.not_particle == 0 && st.malformed == 0);
+
+        // Repeated retire cycle + destructor with an active queued job drains cleanly and leak-free.
+        plib.set_job_system(&js);
+        gated.arm_gate();
+        pending = false;
+        CHECK(plib.get_async("P_LOOSE_TRAIL.ALO", pending) == nullptr);
+        CHECK(pending);
+        CHECK(gated.wait_gate_entered());
+        const uint64_t gen3 = plib.retire_generation();
+        CHECK(gen3 == 3 && plib.generation() == 3);
+        gated.release_gate();
+        // Let ~ParticleLibrary() retire & wait on any remaining in-flight job.
+    }
+
+    // A fresh library loads both particle systems normally after the prior library retired cleanly.
+    render::particles::ParticleLibrary fresh(vfs_ptr.get());
+    CHECK(fresh.get("P_REINF_ENGINE.ALO") != nullptr);
+    CHECK(fresh.get("P_LOOSE_TRAIL.ALO") != nullptr);
+    CHECK(fresh.stats().loaded == 2);
+
+    std::error_code ec;
+    fs::remove_all(fix.root, ec);
+#else
+    (void)base_dir;
+#endif
+}
+
+// ------------------------------------------------------------------ Test 7: SceneModelAnimator retire_generation
+void test_scene_anim_retire_generation() {
+    GatedFileProvider gated(nullptr);
+    jobs::JobSystemConfig jcfg;
+    jcfg.workers = 1;
+    jcfg.background_workers = 1;
+    jobs::JobSystem js(jcfg);
+
+    auto model_asset = std::make_shared<assets::ModelAsset>();
+    model_asset->name = "REINF_TURRET.ALO";
+    model_asset->skeleton.names.push_back("ROOT");
+    model_asset->skeleton.parents.push_back(-1);
+    model_asset->skeleton.billboard_mode.push_back(0);
+    model_asset->skeleton.bind_local.push_back(assets::Mat3x4{});
+    render::GpuModel gm;
+    gm.uid = 9001;
+    gm.asset = model_asset;
+
+    render::SceneModelAnimator anim(&gated);
+    anim.set_job_system(&js);
+    CHECK(anim.generation() == 1);
+
+    gated.arm_gate();
+    CHECK(anim.pose(gm, 0).empty());
+    CHECK(anim.models() == 1);
+    const bool entered = gated.wait_gate_entered(500);
+    const uint64_t gen2 = anim.retire_generation();
+    CHECK(gen2 == 2 && anim.generation() == 2);
+    CHECK(anim.models() == 0 && anim.animated() == 0);
+    gated.release_gate();
+    anim.set_job_system(nullptr);
+
+    CHECK(entered);
+    CHECK(anim.stale_completions_rejected() == 1);
+    CHECK(anim.animated() == 0 && anim.models() == 0);
+
+    // Repeated retire cycles stay deterministic.
+    for (int i = 0; i < 4; ++i) {
+        const uint64_t next = anim.retire_generation();
+        CHECK(next == static_cast<uint64_t>(3 + i));
+        CHECK(anim.generation() == next);
+        CHECK(anim.models() == 0 && anim.animated() == 0);
+    }
+}
+
+// ------------------------------------------------------------------ Test 8: RendererCore scene_generation isolation
+void test_renderer_core_scene_generation() {
+    render::RendererCore core;
+    CHECK(core.scene_generation() == 1);
+    CHECK(core.pipelines().scene_generation() == 1);
+    CHECK(core.translation_stats().pending == 0);
+    CHECK(core.pipelines().stats().pending == 0);
+    CHECK(core.collect_released() == 0);
+    CHECK(core.buffers_pending() == 0);
+
+    for (uint64_t expected = 2; expected <= 6; ++expected) {
+        const uint64_t next = core.retire_scene_generation();
+        CHECK(next == expected);
+        CHECK(core.scene_generation() == expected);
+        CHECK(core.pipelines().scene_generation() == expected);
+        CHECK(core.translation_stats().pending == 0);
+        CHECK(core.pipelines().stats().pending == 0);
+        CHECK(core.collect_released() == 0);
+        CHECK(core.buffers_pending() == 0);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -1101,6 +1337,10 @@ int main() {
     test_generation_retirement_and_main_thread_teardown(base);
     test_worker_dispatch_and_zero_worker_fallback(base);
     test_pinned_vfs_and_published_snapshot_across_teardown(base);
+    test_repeated_model_streamer_retire_cycles(base);
+    test_particle_library_retire_generation(base);
+    test_scene_anim_retire_generation();
+    test_renderer_core_scene_generation();
 
     fs::remove_all(base, ec);
     std::printf(g_fail ? "alamo_render_streamed_assets_tests: %d failure(s)\n"

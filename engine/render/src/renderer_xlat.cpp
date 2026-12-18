@@ -67,10 +67,15 @@ const materials::TranslatedProgram* RendererCore::translated_program_impl(const 
     XlatEntry* e = nullptr;
     {
         std::lock_guard<std::mutex> lock(xlat_mutex_);
+        const uint64_t cur_gen = psos_.scene_generation();
         auto& slot = xlat_[key];
-        if (slot) return slot->state.load() == 1 ? slot->tp.get() : nullptr;
+        if (slot) {
+            if (slot->state.load() == 0) slot->scene_gen.store(cur_gen, std::memory_order_release);
+            return slot->state.load() == 1 ? slot->tp.get() : nullptr;
+        }
         slot = std::make_unique<XlatEntry>();
         e = slot.get();
+        e->scene_gen.store(cur_gen, std::memory_order_relaxed);
         if (effect) {
             e->effect = effect->name;
             e->path = effect->path;
@@ -116,14 +121,20 @@ void RendererCore::wait_translations() {
     if (desc_.js && xlat_counter_) StreamTrace::wait(StreamKind::Shader, *desc_.js, *xlat_counter_);
 }
 
+uint64_t RendererCore::retire_scene_generation() {
+    return psos_.retire_scene_generation();
+}
+
 RendererCore::TranslationStats RendererCore::translation_stats() const {
     TranslationStats s;
+    const uint64_t cur_gen = psos_.scene_generation();
     std::lock_guard<std::mutex> lock(xlat_mutex_);
     for (const auto& [k, e] : xlat_) {
         ++s.programs;
         const int st = e->state.load();
-        if (st == 0) ++s.pending;
-        else if (st == 2) ++s.failed;
+        if (st == 0) {
+            if (e->scene_gen.load(std::memory_order_acquire) == cur_gen) ++s.pending;
+        } else if (st == 2) ++s.failed;
         else {
             ++s.ready;
             if (e->tp->vs.from_cache && e->tp->ps.from_cache) ++s.cache_hits;

@@ -254,6 +254,9 @@ public:
     void wait_translations();
     using TranslationStats = Renderer::TranslationStats;
     TranslationStats translation_stats() const;
+    // Active scene generation for pending translation / pipeline counters (cache entries remain shared across scenes).
+    uint64_t scene_generation() const { return psos_.scene_generation(); }
+    uint64_t retire_scene_generation();
     // Shader issues met so far (docs/MODS.md "Effects and shaders in mods"): desc.effects->issues() plus one TranslateFailed
     // per failed translation job (effect, path, translator / DXC message; the submesh draws unlit). Sorted by
     // (effect, kind); a load report or debug overlay lists them. Thread-safe.
@@ -535,6 +538,7 @@ private:
     rhi::Buffer zero_vb_;               // binding 1 for declared-but-unfed translated inputs
     struct XlatEntry {
         std::atomic<int> state{0};  // 0 pending, 1 ready, 2 failed
+        std::atomic<uint64_t> scene_gen{1};
         std::shared_ptr<const materials::TranslatedProgram> tp;
         std::string error;
         std::string effect, path;   // the effect that first asked (shader_issues())

@@ -700,10 +700,15 @@ void PipelineManager::request(const materials::PsoKey& key) {
     Entry* e = nullptr;
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        const uint64_t cur_gen = scene_gen_.load(std::memory_order_acquire);
         auto& slot = map_[key];
-        if (slot) return;
+        if (slot) {
+            if (slot->state.load() == 0) slot->scene_gen.store(cur_gen, std::memory_order_release);
+            return;
+        }
         slot = std::make_unique<Entry>();
         slot->key = key;
+        slot->scene_gen.store(cur_gen, std::memory_order_relaxed);
         e = slot.get();
     }
     // A serial job system runs a job only when someone waits on it, and get() only polls: create inline there.
@@ -718,7 +723,11 @@ VkPipeline PipelineManager::get(const materials::PsoKey& key) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         auto it = map_.find(key);
-        if (it != map_.end()) return it->second->state.load() == 1 ? it->second->pipeline : VK_NULL_HANDLE;
+        if (it != map_.end()) {
+            if (it->second->state.load() == 0)
+                it->second->scene_gen.store(scene_gen_.load(std::memory_order_acquire), std::memory_order_release);
+            return it->second->state.load() == 1 ? it->second->pipeline : VK_NULL_HANDLE;
+        }
     }
     request(key);
     std::lock_guard<std::mutex> lock(mutex_);
@@ -745,10 +754,13 @@ PipelineManager::Stats PipelineManager::stats() const {
     s.cache_hits = static_cast<uint32_t>(cs.hits);
     s.cache_misses = static_cast<uint32_t>(cs.misses);
     s.feedback_unknown = static_cast<uint32_t>(cs.unknown);
+    const uint64_t cur_gen = scene_gen_.load(std::memory_order_acquire);
     s.keys = static_cast<uint32_t>(map_.size());
     for (const auto& [k, e] : map_) {
         const int st = e->state.load();
-        if (st == 0) ++s.pending;
+        if (st == 0) {
+            if (e->scene_gen.load(std::memory_order_acquire) == cur_gen) ++s.pending;
+        }
         else if (st == 1) ++s.ready;
         else ++s.failed;
     }

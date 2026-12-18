@@ -81,6 +81,8 @@ void Renderer::release_beams() { core_->release_beams(); }
 
 void Renderer::set_frame_ring(const rhi::FrameRing* ring) { core_->set_frame_ring(ring); }
 uint32_t Renderer::collect_released() { return core_->collect_released(); }
+uint64_t Renderer::scene_generation() const { return core_->scene_generation(); }
+uint64_t Renderer::retire_scene_generation() { return core_->retire_scene_generation(); }
 uint32_t Renderer::textures_resident() const { return core_->textures_resident(); }
 uint32_t Renderer::texture_slot_high_water() const { return core_->texture_slot_high_water(); }
 uint32_t Renderer::texture_slots_pending() const { return core_->texture_slots_pending(); }

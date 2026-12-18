@@ -664,6 +664,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     using clock = std::chrono::steady_clock;
     const auto t0 = clock::now();
     if (ring_) collect_released();  // after begin_frame: retire released bindless slots + their images
+    const uint64_t render_gen = psos_.scene_generation();
     latch_anisotropy(frame);
     // [port: Gabriel] Render scale: the scene targets take the scaled size; the view's pixel size follows them (lasers,
     // the D3D9 half-pixel offset, TAA jitter), its projection (aspect) stays the output's.
@@ -766,9 +767,11 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         scene_pass.width = W;
         scene_pass.height = H;
         if (opts.warm_scene_hook) {
-            if (!hook->warm_pipelines(scene_pass, false)) ++st.pending_pipeline;
+            if (!hook->warm_pipelines(scene_pass, false) && psos_.scene_generation() == render_gen)
+                ++st.pending_pipeline;
             if ((opts.taa || fsr_on) && taa_ && opts.taa_reactive &&
-                !hook->warm_pipelines(TaaPass::reactive_pass(frame, primary, out, view), true))
+                !hook->warm_pipelines(TaaPass::reactive_pass(frame, primary, out, view), true) &&
+                psos_.scene_generation() == render_gen)
                 ++st.pending_pipeline;
         }
         float fx = 0.0f, fy = 1.0f;

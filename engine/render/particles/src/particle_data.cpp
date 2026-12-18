@@ -5,7 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <exception>
-#include <set>
+#include <map>
 
 #include "alamo/assets/model.hpp"
 #include "alamo/core/ascii.hpp"
@@ -333,14 +333,20 @@ std::string system_key(std::string_view name) {
 struct ParticleLibrary::AsyncState {
     jobs::JobSystem* js = nullptr;
     jobs::JobCounter inflight;
-    std::set<std::string, std::less<>> loading;  // protected by ParticleLibrary::mutex_
+    std::map<std::string, uint64_t, std::less<>> loading;  // key -> latest queued generation (ParticleLibrary::mutex_)
 };
 
 ParticleLibrary::ParticleLibrary(const FileProvider* files) : files_(files) {}
 
 ParticleLibrary::~ParticleLibrary() {
+    retire_generation();
     if (async_ && async_->js && !async_->inflight.done()) StreamTrace::wait(StreamKind::Particle, *async_->js, async_->inflight);
     if (async_) StreamTrace::retire(StreamKind::Particle, async_->inflight);
+}
+
+uint64_t ParticleLibrary::retire_generation() {
+    std::lock_guard<std::mutex> l(mutex_);
+    return generation_.fetch_add(1, std::memory_order_acq_rel) + 1;
 }
 
 void ParticleLibrary::set_job_system(jobs::JobSystem* js) {
@@ -370,11 +376,22 @@ std::string_view system_key_sv(std::string_view name, char (&buf)[256], std::str
 }
 }  // namespace
 
-SystemPtr ParticleLibrary::load_and_cache(const std::string& key) {
+SystemPtr ParticleLibrary::load_and_cache(const std::string& key, uint64_t job_gen) {
+    auto reject_stale = [&]() -> SystemPtr {
+        stale_completions_rejected_.fetch_add(1, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> l(mutex_);
+        if (async_) {
+            auto lit = async_->loading.find(key);
+            if (lit != async_->loading.end() && lit->second == job_gen) async_->loading.erase(lit);
+        }
+        return nullptr;
+    };
+    if (generation_.load(std::memory_order_acquire) != job_gen) return reject_stale();
     SystemPtr result;
     int outcome = 0;  // 0 missing, 1 loaded, 2 not particle, 3 malformed
     std::vector<uint8_t> bytes;
     if (files_ && !key.empty() && files_->read(assets::model_path(key), bytes)) {
+        if (generation_.load(std::memory_order_acquire) != job_gen) return reject_stale();
         if (!is_particle_file(bytes)) {
             outcome = 2;
         } else {
@@ -388,6 +405,14 @@ SystemPtr ParticleLibrary::load_and_cache(const std::string& key) {
         }
     }
     std::lock_guard<std::mutex> l(mutex_);
+    if (async_) {
+        auto lit = async_->loading.find(key);
+        if (lit != async_->loading.end() && lit->second == job_gen) async_->loading.erase(lit);
+    }
+    if (generation_.load(std::memory_order_acquire) != job_gen) {
+        stale_completions_rejected_.fetch_add(1, std::memory_order_relaxed);
+        return nullptr;
+    }
     auto [it, inserted] = cache_.try_emplace(key, result);
     if (inserted) {
         if (outcome == 0) ++stats_.missing;
@@ -395,7 +420,6 @@ SystemPtr ParticleLibrary::load_and_cache(const std::string& key) {
         else if (outcome == 2) ++stats_.not_particle;
         else ++stats_.malformed;
     }
-    if (async_) async_->loading.erase(key);
     return it->second;
 }
 
@@ -403,12 +427,14 @@ SystemPtr ParticleLibrary::get(std::string_view name) {
     char buf[256];
     std::string fallback;
     const std::string_view key_sv = system_key_sv(name, buf, fallback);
+    uint64_t job_gen = 0;
     {
         std::lock_guard<std::mutex> l(mutex_);
         const auto it = cache_.find(key_sv);
         if (it != cache_.end()) return it->second;
+        job_gen = generation_.load(std::memory_order_acquire);
     }
-    return load_and_cache(std::string(key_sv));
+    return load_and_cache(std::string(key_sv), job_gen);
 }
 
 SystemPtr ParticleLibrary::get_async(std::string_view name, bool& pending) {
@@ -418,28 +444,34 @@ SystemPtr ParticleLibrary::get_async(std::string_view name, bool& pending) {
     const std::string_view key_sv = system_key_sv(name, buf, fallback);
     jobs::JobSystem* js = nullptr;
     bool need_spawn = false;
+    uint64_t job_gen = 0;
     {
         std::lock_guard<std::mutex> l(mutex_);
         const auto it = cache_.find(key_sv);
         if (it != cache_.end()) return it->second;
+        job_gen = generation_.load(std::memory_order_acquire);
         js = async_ ? async_->js : nullptr;
         if (js && !js->serial() && files_ && !key_sv.empty()) {
             pending = true;
-            if (async_->loading.find(key_sv) == async_->loading.end()) {
-                async_->loading.emplace(key_sv);
+            auto lit = async_->loading.find(key_sv);
+            if (lit == async_->loading.end()) {
+                async_->loading.emplace(key_sv, job_gen);
+                need_spawn = true;
+            } else if (lit->second != job_gen) {
+                lit->second = job_gen;
                 need_spawn = true;
             }
         }
     }
     if (!pending) {
         if (files_ && !key_sv.empty()) StreamTrace::synchronous(StreamKind::Particle);
-        return load_and_cache(std::string(key_sv));
+        return load_and_cache(std::string(key_sv), job_gen);
     }
     if (need_spawn) {
         std::string key(key_sv);
         StreamTrace::queue(StreamKind::Particle, *js,
             async_->inflight,
-            [this, key = std::move(key)]() { return load_and_cache(key) != nullptr; });
+            [this, key = std::move(key), job_gen]() { return load_and_cache(key, job_gen) != nullptr; });
     }
     return nullptr;
 }

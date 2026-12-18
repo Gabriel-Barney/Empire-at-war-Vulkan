@@ -440,7 +440,7 @@ function(alamo_render_add_sim_targets)
 
   # #1919 (09d): concurrent cold asset reads, ModelStreamer generation rejection, main-thread teardown, pinned snapshots.
   add_executable(alamo_render_streamed_assets_tests ${_dir}/tests/test_streamed_assets.cpp)
-  target_link_libraries(alamo_render_streamed_assets_tests PRIVATE alamo_core alamo_render_sim alamo_vfs alamo_engine_flags alamo_test_support)
+  target_link_libraries(alamo_render_streamed_assets_tests PRIVATE alamo_core alamo_render_sim alamo_vfs alamo_engine_flags alamo_render_internal alamo_test_support)
   if(TARGET alamo_render_particles)
     target_link_libraries(alamo_render_streamed_assets_tests PRIVATE alamo_render_particles)
     target_compile_definitions(alamo_render_streamed_assets_tests PRIVATE ALAMO_STREAM_TEST_HAVE_PARTICLES=1)

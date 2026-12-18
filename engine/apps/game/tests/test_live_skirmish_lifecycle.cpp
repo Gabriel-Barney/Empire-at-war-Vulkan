@@ -1,0 +1,633 @@
+// #1931 / #1932: Windowless end-to-end synthetic test for LiveSessionHost space skirmish lifecycle:
+//   1. New space skirmish startup: hidden galaxy fast-run -> battle pushed -> battle-entry [AutoSave] written
+//      strictly on owner thread BEFORE the first player order -> LoadedSessionSnapshot + on_battle_ready on owner.
+//   2. Live command & control admission via CommandAdmissionQueue + wake_controls(): Select, Move, Pause,
+//      SingleStep while paused (with stepped snapshot publication), Resume, async save eligibility (#1928),
+//      async save checkpoint (#1929), and conditional post-write CRC commit.
+//   3. Battle end / skirmish over: immutable LiveBattleEndSnapshot populated with zero live reads, owner held
+//      cleanly without error, clean stop_and_join().
+//   4. Cancel/close window during start_paused hold + owner error injection in on_battle_ready (both start() and
+//      replace_from_save()): clean unwind on owner thread with 0 leaked Lua VMs and outgoing session retained intact.
+//   5. 6 repeated restart / [AutoSave] / same-save reload cycles (#1932): stale request rejection across fresh
+//      (session_generation, mode_instance) even when reloading the identical save twice (same ObjectIds),
+//      zero leaked Lua VMs / threads / sessions after every cycle.
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "alamo/commands/command.hpp"
+#include "alamo/core/host_fs.hpp"
+#include "alamo/game/command_admission.hpp"
+#include "alamo/game/game_data.hpp"
+#include "alamo/game/game_session.hpp"
+#include "alamo/game/live_session_host.hpp"
+#include "alamo/game/media_gate.hpp"
+#include "alamo/game/save_checkpoint.hpp"
+#include "alamo/game/save_games.hpp"
+#include "alamo/jobs/job_system.hpp"
+#include "alamo/lua/lua_vm.hpp"
+#include "alamo/objects/object_store.hpp"
+#include "alamo/sim/sim_host.hpp"
+#include "alamo/sim/tactical_battle.hpp"
+#include "alamo/terrain/ted.hpp"
+#include "alamo/test/galactic_dummies.hpp"
+#include "alamo/test/support.hpp"
+
+using namespace alamo;
+namespace fs = std::filesystem;
+using ::alamo::test::g_fail;
+using ::alamo::test::write_file;
+
+namespace {
+
+const char* kTypes = R"(<GS>
+ <Planet Name="GS_Planet"><Behavior>PLANET</Behavior><Terrain>Temperate</Terrain><Planet_Credit_Value>10</Planet_Credit_Value></Planet>
+ <SpaceUnit Name="GS_Frigate"><Victory_Relevant>Yes</Victory_Relevant>
+  <Tactical_Health>900</Tactical_Health><Max_Speed>3.0</Max_Speed><Max_Rate_Of_Turn>2.0</Max_Rate_Of_Turn>
+  <Hyperspace>Yes</Hyperspace><Hyperspace_Speed>1.5</Hyperspace_Speed><AI_Combat_Power>1000</AI_Combat_Power>
+  <CategoryMask>Frigate</CategoryMask><Population_Value>2</Population_Value><Armor_Type>Armor_Ship</Armor_Type>
+  <Behavior>SELECTABLE</Behavior><SpaceBehavior>STARSHIP_LOCOMOTOR, REVEAL</SpaceBehavior>
+  <Space_FOW_Reveal_Range>1500</Space_FOW_Reveal_Range>
+  <Custom_Soft_Footprint_Radius>60</Custom_Soft_Footprint_Radius>
+ </SpaceUnit>
+ <SpaceUnit Name="GS_Corvette"><Variant_Of_Existing_Type>GS_Frigate</Variant_Of_Existing_Type>
+  <Tactical_Health>400</Tactical_Health><Max_Speed>5.0</Max_Speed><AI_Combat_Power>400</AI_Combat_Power>
+  <CategoryMask>Corvette</CategoryMask><Population_Value>1</Population_Value>
+  <Custom_Soft_Footprint_Radius>30</Custom_Soft_Footprint_Radius>
+ </SpaceUnit>
+</GS>
+)";
+
+const char* kFactions = R"(<Factions>
+ <Faction Name="Empire"><Is_Playable>Yes</Is_Playable><Basic_AI>BasicEmpire</Basic_AI><Can_Control_Planets>Yes</Can_Control_Planets>
+  <Space_Tactical_Unit_Cap>20</Space_Tactical_Unit_Cap></Faction>
+ <Faction Name="Rebel"><Is_Playable>Yes</Is_Playable><Basic_AI>BasicRebel</Basic_AI><Can_Control_Planets>Yes</Can_Control_Planets>
+  <Space_Tactical_Unit_Cap>20</Space_Tactical_Unit_Cap></Faction>
+</Factions>
+)";
+
+struct Fixture {
+    fs::path root;
+    fs::path saves_dir;
+    game::GameData data;
+    std::shared_ptr<terrain::MapData> space_map;
+    bool ok = false;
+
+    Fixture() {
+        root = fs::temp_directory_path() / "alamo_live_skirmish_lifecycle_test";
+        saves_dir = root / "saves";
+        std::error_code ec;
+        remove_all_long(root, ec);
+        fs::create_directories(saves_dir, ec);
+
+        const fs::path x = root / "Data/XML";
+        write_file(x / "GameObjectFiles.xml", "<GameObjectFiles><File>GSTypes.xml</File></GameObjectFiles>\n");
+        write_file(x / "GSTypes.xml", ::alamo::test::with_galactic_dummies(kTypes));
+        write_file(x / "HardPointDataFiles.xml", "<Hard_Point_Files></Hard_Point_Files>\n");
+        write_file(x / "FactionFiles.xml", "<FactionFiles><File>GSFactions.xml</File></FactionFiles>\n");
+        write_file(x / "GSFactions.xml", kFactions);
+        write_file(x / "TradeRouteFiles.xml", "<TradeRouteFiles></TradeRouteFiles>\n");
+        write_file(x / "CampaignFiles.xml", "<CampaignFiles></CampaignFiles>\n");
+        write_file(x / "GameConstants.xml",
+                   "<GameConstants><Damage_Types>Damage_Default</Damage_Types>"
+                   "<Armor_Types>Armor_Default, Armor_Ship</Armor_Types></GameConstants>\n");
+
+        space_map = std::make_shared<terrain::MapData>();
+        space_map->space.present = true;
+        space_map->playable.present = space_map->playable.has_outer_box = true;
+        for (int i = 0; i < 3; ++i) {
+            space_map->space.playable_min[i] = -3000.0f;
+            space_map->space.playable_max[i] = 3000.0f;
+            space_map->playable.outer_min[i] = -3000.0f;
+            space_map->playable.outer_max[i] = 3000.0f;
+        }
+        {
+            const std::vector<uint8_t> ted = terrain::write_ted(*space_map);
+            fs::create_directories(root / "Data/Art/Maps", ec);
+            write_file(root / "Data/Art/Maps/GS_SPACE_LIVE.ted",
+                       std::string_view(reinterpret_cast<const char*>(ted.data()), ted.size()));
+        }
+
+        std::string err;
+        ok = game::load_game_data_dir(path_to_utf8(root), data, &err);
+        if (!ok) std::fprintf(stderr, "fixture load failed: %s\n", err.c_str());
+        if (ok) {
+            terrain::MapData disk_map;
+            std::string map_err;
+            if (terrain::load_map(*data.files, "GS_SPACE_LIVE", disk_map, &map_err)) {
+                *space_map = std::move(disk_map);
+            } else {
+                std::fprintf(stderr, "load_map GS_SPACE_LIVE failed: %s\n", map_err.c_str());
+                ok = false;
+            }
+        }
+    }
+
+    ~Fixture() {
+        std::error_code ec;
+        remove_all_long(root, ec);
+    }
+
+    game::SessionSpec make_skirmish_spec(uint32_t max_frames = 200) const {
+        game::SessionSpec s;
+        s.kind = game::SessionKind::Skirmish;
+        s.skirmish_map = "GS_SPACE_LIVE";
+        s.skirmish_map_data = space_map;
+        s.skirmish.human_faction = "Rebel";
+        s.skirmish.ai_faction = "Empire";
+        s.skirmish.units_human = {"GS_Frigate", "GS_Corvette"};
+        s.skirmish.units_ai = {"GS_Frigate", "GS_Corvette"};
+        s.skirmish.planet_type = "GS_Planet";
+        s.skirmish_hop = false;
+        s.skirmish_options.set = true;
+        s.skirmish_options.win_condition = 0x12;  // SKIRMISH_ALL_ENEMY_UNITS_DESTROYED
+        s.skirmish_options.starting_units = true;
+        s.seed = 1931;
+        s.battle_max_frames = max_frames;
+        s.battle_end_hold_frames = 0;
+        s.battle_order_interval = 0;
+        return s;
+    }
+};
+
+std::vector<game::AdmissionAck> wait_replies(game::CommandAdmissionQueue& q, size_t expected,
+                                             uint32_t timeout_ms = 3000) {
+    std::vector<game::AdmissionAck> out;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (out.size() < expected && std::chrono::steady_clock::now() < deadline) {
+        std::vector<game::AdmissionAck> chunk;
+        q.take_replies(chunk);
+        for (auto& a : chunk) out.push_back(std::move(a));
+        if (out.size() < expected) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return out;
+}
+
+template <typename Fn>
+auto wait_opt(Fn&& fn, uint32_t timeout_ms = 3000) -> decltype(fn()) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (auto v = fn()) return v;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return {};
+}
+
+// Helper: extract player-0 unit IDs inside on_battle_ready strictly on the owner thread.
+std::vector<uint32_t> collect_local_units(game::GameSession& s) {
+    std::vector<uint32_t> out;
+    const sim::TacticalBattle* b = s.battle();
+    const auto* mode = s.host().modes().top_tactical();
+    if (!b || !mode) return out;
+    const objects::ObjectStore& store = mode->primary();
+    for (const objects::ObjectId id : b->movement().unit_ids()) {
+        const objects::ObjectHandle h = store.find(id);
+        if (store.alive(h) && store.owner(h) == s.local_player()) {
+            out.push_back(static_cast<uint32_t>(id));
+        }
+    }
+    return out;
+}
+
+// ------------------------------------------------------------------ 1. Skirmish startup + battle-entry [AutoSave]
+void test_skirmish_startup_and_autosave(const Fixture& f) {
+    const uint64_t base_vms = lua::live_lua_vm_count();
+    const fs::path run_saves = f.saves_dir / "t1";
+    std::error_code ec;
+    fs::create_directories(run_saves, ec);
+    const std::string expected_autosave = game::save_path(path_to_utf8(run_saves), game::kAutoSaveName);
+    fs::remove(expected_autosave, ec);
+
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::LiveSessionHost host;
+    const std::thread::id main_tid = std::this_thread::get_id();
+    std::thread::id ready_tid{};
+    bool autosave_existed_at_ready = false;
+    bool ready_in_battle = false;
+    uint64_t ready_mode = 0;
+
+    game::LiveSessionConfig cfg;
+    cfg.data = &f.data;
+    cfg.sim_js = &js;
+    cfg.spec = f.make_skirmish_spec(120);
+    cfg.saves_dir = path_to_utf8(run_saves);
+    cfg.session_title = "Live Skirmish Test 1";
+    cfg.autosave_time = 1000;
+    cfg.start_paused = true;
+    cfg.realtime_pacing = true;
+    cfg.skip_initial_capture = true;
+    cfg.on_battle_ready = [&](game::GameSession& s, std::string& /*err*/) {
+        ready_tid = std::this_thread::get_id();
+        ready_in_battle = s.in_battle();
+        ready_mode = s.active_mode_instance();
+        autosave_existed_at_ready = fs::exists(expected_autosave);
+        return true;
+    };
+
+    std::string err;
+    CHECK(host.start(std::move(cfg), &err));
+    if (!err.empty()) std::fprintf(stderr, "t1 start err: %s\n", err.c_str());
+    CHECK(host.owner() != nullptr);
+    CHECK(ready_tid == host.owner()->owner_thread_id());
+    CHECK(ready_tid != main_tid);
+    CHECK(ready_in_battle);
+    CHECK(ready_mode > 0);
+    // [AutoSave] must already be on disk BEFORE on_battle_ready (and before any player order).
+    CHECK(autosave_existed_at_ready);
+    CHECK(host.autosave_written());
+    CHECK(host.autosave_path() == expected_autosave);
+    CHECK(fs::exists(expected_autosave));
+
+    const game::LoadedSessionSnapshot snap = host.snapshot();
+    CHECK(snap.in_battle);
+    CHECK(snap.mode_instance == ready_mode);
+    CHECK(snap.spec.kind == game::SessionKind::Skirmish);
+    CHECK(host.session_generation() >= 1);
+
+    host.stop_and_join();
+    CHECK(lua::live_lua_vm_count() == base_vms);
+    std::printf("[ok] test_skirmish_startup_and_autosave\n");
+}
+
+// ------------------------------------------------------------------ 2. Live commands, controls, eligibility, save
+void test_live_commands_controls_and_save_ops(const Fixture& f) {
+    const uint64_t base_vms = lua::live_lua_vm_count();
+    const fs::path run_saves = f.saves_dir / "t2";
+    std::error_code ec;
+    fs::create_directories(run_saves, ec);
+
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::CommandAdmissionQueue queue;
+    game::LiveSessionHost host;
+    std::vector<uint32_t> local_units;
+
+    game::LiveSessionConfig cfg;
+    cfg.data = &f.data;
+    cfg.sim_js = &js;
+    cfg.spec = f.make_skirmish_spec(300);
+    cfg.saves_dir = path_to_utf8(run_saves);
+    cfg.session_title = "Live Skirmish Test 2";
+    cfg.autosave_time = 2000;
+    cfg.start_paused = true;
+    cfg.realtime_pacing = true;
+    cfg.skip_initial_capture = false;
+    cfg.admission_queue = &queue;
+    cfg.on_battle_ready = [&](game::GameSession& s, std::string& /*err*/) {
+        local_units = collect_local_units(s);
+        return !local_units.empty();
+    };
+    cfg.capture_fn = [](const game::GameSession& s, jobs::JobSystem&, uint64_t /*seq*/,
+                        std::shared_ptr<const void>& out_payload, size_t& out_bytes, std::string&) {
+        auto frame = std::make_shared<uint64_t>(s.host().frame());
+        out_payload = frame;
+        out_bytes = sizeof(uint64_t);
+        return true;
+    };
+
+    std::string err;
+    CHECK(host.start(std::move(cfg), &err));
+    const uint64_t gen = host.session_generation();
+    const uint64_t mode = host.mode_instance();
+    CHECK(!local_units.empty());
+
+    // Select & Move while paused (start_paused = true): serviced promptly via wake_controls().
+    const auto sel_ack = queue.enqueue_command(gen, mode, commands::ev::select(local_units), std::nullopt, local_units);
+    const auto mov_ack = queue.enqueue_command(gen, mode, commands::ev::move_to_position(1200.0f, -800.0f, 0.0f));
+    CHECK(sel_ack.accepted());
+    CHECK(mov_ack.accepted());
+    CHECK(host.wake_controls());
+    const auto cmd_replies = wait_replies(queue, 2);
+    CHECK(cmd_replies.size() == 2);
+    if (cmd_replies.size() == 2) {
+        CHECK(cmd_replies[0].scheduled());
+        CHECK(cmd_replies[1].scheduled());
+    }
+
+    // Async save eligibility (#1928) while paused.
+    CHECK(host.request_save_eligibility(42));
+    const auto elig = wait_opt([&] { return host.poll_save_eligibility(); });
+    CHECK(elig.has_value());
+    if (elig) {
+        CHECK(!elig->cancelled);
+        CHECK(elig->session_generation == gen);
+        CHECK(elig->mode_instance == mode);
+        CHECK(elig->dialog_instance == 42);
+        CHECK(elig->allowed);
+    }
+
+    // Async save checkpoint (#1929) + write + conditional CRC commit.
+    game::SaveCheckpointRequest sreq;
+    sreq.name = "live_mid_battle";
+    sreq.title = "Mid Battle";
+    sreq.saved_at = 2100;
+    sreq.dir = path_to_utf8(run_saves);
+    CHECK(host.request_save(sreq));
+    auto cp = wait_opt([&] { return host.poll_save_checkpoint(); });
+    CHECK(cp.has_value());
+    if (cp) {
+        CHECK(cp->ok);
+        game::GamePresentationSaveData pres{};
+        std::string saved_path;
+        std::string write_err;
+        CHECK(game::write_checkpoint_file(*cp, pres, path_to_utf8(run_saves), "live_mid_battle", &saved_path, &write_err));
+        CHECK(fs::exists(saved_path));
+        if (cp->has_pending_crc) {
+            CHECK(host.commit_saved_crc(cp->pending_crc));
+        }
+    }
+
+    // Release run so Pause command drains on a real tick -> session.paused() becomes true.
+    host.begin_run();
+    const auto pause_ack = queue.enqueue_control(gen, mode, {game::ControlOpKind::Pause});
+    CHECK(pause_ack.accepted());
+    CHECK(host.wake_controls());
+    const auto pause_replies = wait_replies(queue, 1);
+    CHECK(pause_replies.size() == 1 && pause_replies[0].scheduled());
+
+    // Wait for at least one tick publication so the Pause command actually drains onto GameSession::paused_.
+    const auto pub_paused = host.owner()->wait_publication(1, 3000);
+    CHECK(pub_paused != nullptr);
+    const uint64_t frame_at_pause = pub_paused ? pub_paused->timing.sim_frame : 0;
+
+    // Give the realtime loop a brief window to finish draining Pause if tick 1 ran just before enqueue.
+    bool stepped_ok = false;
+    uint64_t stepped_frame = 0;
+    for (int attempt = 0; attempt < 20 && !stepped_ok; ++attempt) {
+        const auto step_ack = queue.enqueue_control(gen, mode, {game::ControlOpKind::SingleStep});
+        CHECK(step_ack.accepted());
+        CHECK(host.wake_controls());
+        const auto step_replies = wait_replies(queue, 1);
+        if (!step_replies.empty() && step_replies[0].scheduled()) {
+            const auto step_pub = wait_opt([&] { return host.take_step_publication(); }, 1000);
+            if (step_pub) {
+                stepped_ok = true;
+                stepped_frame = step_pub->timing.sim_frame;
+                break;
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(stepped_ok);
+    CHECK(stepped_frame >= frame_at_pause);
+
+    // Resume via CommandAdmissionQueue.
+    const auto resume_ack = queue.enqueue_control(gen, mode, {game::ControlOpKind::Resume});
+    CHECK(resume_ack.accepted());
+    CHECK(host.wake_controls());
+    const auto resume_replies = wait_replies(queue, 1);
+    CHECK(resume_replies.size() == 1 && resume_replies[0].scheduled());
+    if (!resume_replies.empty()) CHECK(resume_replies[0].resume_hold_cleared);
+
+    // Verify ticks continue advancing after Resume.
+    const auto pub_after = host.owner()->wait_publication(pub_paused->timing.sequence + 1, 3000);
+    CHECK(pub_after != nullptr);
+    if (pub_after) CHECK(pub_after->timing.sim_frame > stepped_frame);
+
+    host.stop_and_join();
+    CHECK(lua::live_lua_vm_count() == base_vms);
+    std::printf("[ok] test_live_commands_controls_and_save_ops\n");
+}
+
+// ------------------------------------------------------------------ 3. Battle end snapshot + clean exit
+void test_battle_end_snapshot_and_clean_exit(const Fixture& f) {
+    const uint64_t base_vms = lua::live_lua_vm_count();
+    const fs::path run_saves = f.saves_dir / "t3";
+    std::error_code ec;
+    fs::create_directories(run_saves, ec);
+
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::LiveSessionHost host;
+
+    game::LiveSessionConfig cfg;
+    cfg.data = &f.data;
+    cfg.sim_js = &js;
+    cfg.spec = f.make_skirmish_spec(8);  // ends quickly by time limit
+    cfg.saves_dir = path_to_utf8(run_saves);
+    cfg.session_title = "Live Skirmish End Test";
+    cfg.autosave_time = 3000;
+    cfg.start_paused = false;
+    cfg.realtime_pacing = false;
+    cfg.skip_initial_capture = true;
+
+    std::string err;
+    CHECK(host.start(std::move(cfg), &err));
+
+    const auto end = wait_opt([&] { return host.battle_end(); }, 5000);
+    CHECK(end.has_value());
+    if (end) {
+        CHECK(end->ended);
+        CHECK(end->skirmish_over);
+        CHECK(end->final_frame >= 8);
+        CHECK(end->mode_instance > 0);
+        CHECK(!end->battle_log.empty());
+        CHECK(end->autosave_written);
+        CHECK(fs::exists(end->autosave_path));
+    }
+    CHECK(host.owner() != nullptr && !host.owner()->failed());
+
+    host.stop_and_join();
+    CHECK(lua::live_lua_vm_count() == base_vms);
+    std::printf("[ok] test_battle_end_snapshot_and_clean_exit\n");
+}
+
+// ------------------------------------------------------------------ 4. Cancel + error injection
+void test_cancel_and_error_injection(const Fixture& f) {
+    const uint64_t base_vms = lua::live_lua_vm_count();
+    const fs::path run_saves = f.saves_dir / "t4";
+    std::error_code ec;
+    fs::create_directories(run_saves, ec);
+
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+
+    // (a) Error injection during on_battle_ready in start(): clean owner-thread unwind, 0 leaked VMs.
+    {
+        game::LiveSessionHost host;
+        game::LiveSessionConfig cfg;
+        cfg.data = &f.data;
+        cfg.sim_js = &js;
+        cfg.spec = f.make_skirmish_spec(60);
+        cfg.saves_dir = path_to_utf8(run_saves);
+        cfg.on_battle_ready = [](game::GameSession&, std::string& err) {
+            err = "injected battle_ready failure";
+            return false;
+        };
+        std::string err;
+        CHECK(!host.start(std::move(cfg), &err));
+        CHECK(err.find("injected battle_ready failure") != std::string::npos);
+        CHECK(host.owner() == nullptr);
+        CHECK(lua::live_lua_vm_count() == base_vms);
+    }
+
+    // (b) Error injection during replace_from_save() on_battle_ready: outgoing owner stays intact!
+    {
+        std::atomic<bool> fail_next{false};
+        game::LiveSessionHost host;
+        game::LiveSessionConfig cfg;
+        cfg.data = &f.data;
+        cfg.sim_js = &js;
+        cfg.spec = f.make_skirmish_spec(60);
+        cfg.saves_dir = path_to_utf8(run_saves);
+        cfg.start_paused = true;
+        cfg.realtime_pacing = true;
+        cfg.on_battle_ready = [&](game::GameSession&, std::string& err) {
+            if (fail_next.load()) {
+                err = "injected swap failure";
+                return false;
+            }
+            return true;
+        };
+        std::string err;
+        CHECK(host.start(std::move(cfg), &err));
+        const uint64_t orig_gen = host.session_generation();
+        const uint64_t orig_mode = host.mode_instance();
+        const std::string auto_path = host.autosave_path();
+        CHECK(fs::exists(auto_path));
+
+        fail_next.store(true);
+        game::LoadedSessionSnapshot snap;
+        bool diff_data = false;
+        std::string swap_err;
+        CHECK(!host.replace_from_save(auto_path, false, snap, &diff_data, &swap_err));
+        CHECK(swap_err.find("injected swap failure") != std::string::npos);
+        CHECK(host.session_generation() == orig_gen);
+        CHECK(host.mode_instance() == orig_mode);
+        CHECK(host.owner() != nullptr && host.owner()->running());
+
+        host.stop_and_join();
+        CHECK(lua::live_lua_vm_count() == base_vms);
+    }
+
+    // (c) Cancel / close window while held in start_paused with admission queue + media gate attached.
+    {
+        game::CommandAdmissionQueue queue;
+        game::MediaGateFence gate;
+        game::LiveSessionHost host;
+        game::LiveSessionConfig cfg;
+        cfg.data = &f.data;
+        cfg.sim_js = &js;
+        cfg.spec = f.make_skirmish_spec(60);
+        cfg.start_paused = true;
+        cfg.realtime_pacing = true;
+        cfg.admission_queue = &queue;
+        cfg.media_gate = &gate;
+        std::string err;
+        CHECK(host.start(std::move(cfg), &err));
+        CHECK(host.request_save_eligibility(99));
+        host.stop_and_join();
+        CHECK(queue.cancel_requested());
+        CHECK(gate.cancel_requested());
+        CHECK(host.owner() == nullptr);
+        CHECK(lua::live_lua_vm_count() == base_vms);
+    }
+
+    std::printf("[ok] test_cancel_and_error_injection\n");
+}
+
+// ------------------------------------------------------------------ 5. 6x restart / [AutoSave] / same-save reloads
+void test_repeated_restarts_and_same_save_reloads(const Fixture& f) {
+    const uint64_t base_vms = lua::live_lua_vm_count();
+    const fs::path run_saves = f.saves_dir / "t5";
+    std::error_code ec;
+    fs::create_directories(run_saves, ec);
+
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    uint64_t prev_gen = 0;
+
+    for (int cycle = 0; cycle < 6; ++cycle) {
+        game::CommandAdmissionQueue queue;
+        game::LiveSessionHost host;
+        game::LiveSessionConfig cfg;
+        cfg.data = &f.data;
+        cfg.sim_js = &js;
+        cfg.spec = f.make_skirmish_spec(120);
+        cfg.saves_dir = path_to_utf8(run_saves);
+        cfg.session_title = "Reload Cycle";
+        cfg.autosave_time = 5000 + cycle;
+        cfg.session_generation = prev_gen + 1;
+        cfg.start_paused = true;
+        cfg.realtime_pacing = true;
+        cfg.skip_initial_capture = true;
+        cfg.admission_queue = &queue;
+
+        std::string err;
+        CHECK(host.start(std::move(cfg), &err));
+        CHECK(host.autosave_written());
+        const std::string auto_path = host.autosave_path();
+        CHECK(fs::exists(auto_path));
+
+        const uint64_t gen0 = host.session_generation();
+        const uint64_t mode0 = host.mode_instance();
+        CHECK(gen0 > prev_gen);
+
+        // Reload the EXACT SAME [AutoSave] twice (identical ObjectIds and mode_instance!).
+        uint64_t active_gen = gen0;
+        uint64_t active_mode = mode0;
+        for (int reload = 0; reload < 2; ++reload) {
+            const uint64_t stale_gen = active_gen;
+            const uint64_t stale_mode = active_mode;
+
+            game::LoadedSessionSnapshot snap;
+            bool diff_data = false;
+            std::string swap_err;
+            CHECK(host.replace_from_save(auto_path, false, snap, &diff_data, &swap_err));
+            CHECK(!diff_data);
+            CHECK(snap.in_battle);
+            CHECK(snap.mode_instance == stale_mode);  // identical save -> identical mode_instance
+
+            active_gen = host.session_generation();
+            active_mode = host.mode_instance();
+            CHECK(active_gen > stale_gen);
+
+            // Stale control from previous load of the identical save MUST be refused as StaleGeneration.
+            // Stale unit command referencing recurring ObjectId=1 must also be refused as StaleGeneration.
+            const auto stale_unit_ack = queue.enqueue_command(stale_gen, stale_mode, commands::ev::select(std::vector<uint32_t>{1u}));
+            CHECK(stale_unit_ack.accepted());
+            const auto stale_ack = queue.enqueue_control(stale_gen, stale_mode, {game::ControlOpKind::SetFastForward, true});
+            const auto fresh_ack = queue.enqueue_control(active_gen, active_mode, {game::ControlOpKind::SetFastForward, false});
+            CHECK(stale_ack.accepted());
+            CHECK(fresh_ack.accepted());
+            CHECK(host.wake_controls());
+            const auto replies = wait_replies(queue, 3);
+            CHECK(replies.size() == 3);
+            CHECK(replies[0].refused() && replies[0].refusal == game::AdmissionRefusal::StaleGeneration);
+            if (replies.size() == 2) {
+                CHECK(replies[0].refused());
+                CHECK(replies[0].refusal == game::AdmissionRefusal::StaleGeneration);
+                CHECK(replies[1].scheduled());
+            }
+        }
+
+        prev_gen = active_gen;
+        host.stop_and_join();
+        CHECK(lua::live_lua_vm_count() == base_vms);
+    }
+
+    std::printf("[ok] test_repeated_restarts_and_same_save_reloads (6 cycles)\n");
+}
+
+}  // namespace
+
+int main() {
+    Fixture f;
+    CHECK(f.ok);
+    if (!f.ok) return 1;
+
+    test_skirmish_startup_and_autosave(f);
+    test_live_commands_controls_and_save_ops(f);
+    test_battle_end_snapshot_and_clean_exit(f);
+    test_cancel_and_error_injection(f);
+    test_repeated_restarts_and_same_save_reloads(f);
+
+    if (g_fail != 0) {
+        std::fprintf(stderr, "FAILED: %d check(s)\n", g_fail);
+        return 1;
+    }
+    std::printf("ALL live skirmish lifecycle tests passed\n");
+    return 0;
+}

@@ -1,0 +1,153 @@
+// #1931 / #1932: Pure alamo_game_core live session lifecycle controller (zero Vulkan/RHI/game_app.hpp dependency).
+// Owns one SimOwner, performs hidden skirmish galaxy fast-run + owner-thread battle-entry [AutoSave], services
+// correlated CommandAdmissionQueue controls/commands while running or paused/held, records immutable battle-end
+// snapshots, coordinates async save eligibility/checkpoints/CRC commits, and performs parked replacement swaps.
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "alamo/core/sim_crc.hpp"
+#include "alamo/game/command_admission.hpp"
+#include "alamo/game/game_data.hpp"
+#include "alamo/game/media_gate.hpp"
+#include "alamo/game/save_checkpoint.hpp"
+#include "alamo/game/session_spec.hpp"
+#include "alamo/game/session_swap.hpp"
+#include "alamo/game/sim_owner.hpp"
+
+namespace alamo::game {
+
+class GameSession;
+
+struct LiveBattleEndSnapshot {
+    bool ended = false;
+    bool victory = false;
+    uint64_t final_frame = 0;
+    uint64_t mode_instance = 0;
+    std::string winner_faction;
+    std::vector<std::string> battle_log;
+    std::vector<std::string> ai_log;
+    bool skirmish_over = false;
+    bool autosave_written = false;
+    std::string autosave_path;
+};
+
+struct LiveSessionConfig {
+    const GameData* data = nullptr;
+    jobs::JobSystem* sim_js = nullptr;
+    SessionSpec spec;
+    std::string save_path;
+    bool allow_different_data = false;
+    bool from_save = false;
+    bool fleet_cohesion = false;
+    std::string saves_dir;
+    std::string session_title;
+    std::string playthrough;
+    int64_t playthrough_started = 0;
+    int64_t autosave_time = 0;
+    uint32_t crc_cadence = 0;
+    uint32_t fast_run_max_ticks = 200;
+    uint64_t session_generation = 1;
+    bool realtime_pacing = true;
+    bool start_paused = true;
+    bool skip_initial_capture = true;
+    size_t queue_capacity = 2;
+    uint64_t max_ticks = 0;
+    StoryTextLookup story_text;
+    CommandAdmissionQueue* admission_queue = nullptr;
+    MediaGateFence* media_gate = nullptr;
+    commands::CommandRecording* record = nullptr;
+    const commands::CommandRecording* replay = nullptr;
+    // Runs on the owner thread right after hidden-galaxy fast-run and battle-entry [AutoSave].
+    std::function<bool(GameSession&, std::string&)> on_battle_ready;
+    std::function<bool(const GameSession&, jobs::JobSystem&, uint64_t seq, std::shared_ptr<const void>& out_payload,
+                       size_t& out_bytes, std::string& out_err)>
+        capture_fn;
+};
+
+class LiveSessionHost {
+public:
+    LiveSessionHost();
+    ~LiveSessionHost();
+
+    LiveSessionHost(const LiveSessionHost&) = delete;
+    LiveSessionHost& operator=(const LiveSessionHost&) = delete;
+
+    // Starts SimOwner; on the owner thread sets presentation events / fleet cohesion, runs the hidden skirmish
+    // galaxy until battle is pushed, writes battle-entry [AutoSave] (for non-save-load new battles), snapshots
+    // LoadedSessionSnapshot, and invokes cfg.on_battle_ready().
+    bool start(LiveSessionConfig cfg, std::string* err = nullptr);
+
+    // Enqueues a lightweight drain op on SimOwner so paused/held/pacing owners service commands and controls
+    // (including Pause, Resume, SingleStep, FastForward, GateHold) promptly.
+    bool wake_controls();
+
+    // Releases start_paused gate with monotonic wall-clock origin (0 => now).
+    void begin_run(int64_t t0_ns = 0);
+
+    // #1928 (14a): Async save eligibility probes.
+    bool request_save_eligibility(uint64_t dialog_instance);
+    std::optional<SaveEligibilityResult> poll_save_eligibility();
+    void cancel_save_eligibility(uint64_t dialog_instance = 0);
+
+    // #1929 (14b): Async save checkpoint capture and conditional post-write CRC commit.
+    bool request_save(SaveCheckpointRequest req);
+    std::optional<SaveCheckpointResult> poll_save_checkpoint();
+    bool commit_saved_crc(CrcRecord rec, uint64_t session_generation = 0);
+
+    // #1930 (14c): Park active owner, restore candidate save on a fresh SimOwner beside it; on failure/cancel
+    // destroy candidate on its owner and resume parked owner intact; on success join outgoing owner before
+    // promoting candidate and retiring outgoing coordinator requests.
+    bool replace_from_save(std::string save_path, bool allow_different_data, LoadedSessionSnapshot& out_snap,
+                           bool* out_different_data, std::string* out_err, uint32_t park_timeout_ms = 5000);
+
+    // Pops any snapshot captured during a paused SingleStep executed via wake_controls().
+    std::shared_ptr<const SimOwnerPublication> take_step_publication();
+
+    // Immutable battle-end snapshot populated on the owner thread when !in_battle() || skirmish_over().
+    std::optional<LiveBattleEndSnapshot> battle_end() const;
+
+    // Out-of-band shutdown: cancels admission queue, media gate, and save coordinator FIRST, then joins SimOwner.
+    void stop_and_join();
+
+    SimOwner* owner() { return owner_.get(); }
+    const SimOwner* owner() const { return owner_.get(); }
+    uint64_t session_generation() const;
+    uint64_t mode_instance() const;
+    LoadedSessionSnapshot snapshot() const;
+    bool autosave_written() const;
+    std::string autosave_path() const;
+    std::string autosave_error() const;
+    bool loaded_different_data() const;
+    SessionSaveCoordinator& coordinator() { return coordinator_; }
+    const SessionSaveCoordinator& coordinator() const { return coordinator_; }
+
+private:
+    struct State;
+
+    SimOwnerHooks make_hooks(uint64_t gen, bool from_save, const LiveSessionConfig& cfg,
+                             std::shared_ptr<LoadedSessionSnapshot> staged_snap,
+                             std::shared_ptr<bool> staged_autosave_ok,
+                             std::shared_ptr<std::string> staged_autosave_path,
+                             std::shared_ptr<std::string> staged_autosave_err,
+                             bool run_skirmish_fast_run);
+
+    void record_battle_end_on_owner(const GameSession& session, uint64_t my_gen);
+
+    std::shared_ptr<State> state_;
+    std::unique_ptr<SimOwner> owner_;
+    SessionSaveCoordinator coordinator_;
+    LiveSessionConfig cfg_;
+    uint64_t high_water_gen_ = 0;
+};
+
+inline LiveSessionHost* live_session_host_ptr(const std::shared_ptr<void>& p) {
+    return static_cast<LiveSessionHost*>(p.get());
+}
+
+}  // namespace alamo::game

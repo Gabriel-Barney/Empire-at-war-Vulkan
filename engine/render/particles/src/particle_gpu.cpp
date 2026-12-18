@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -189,6 +190,8 @@ struct ParticleRenderer::Scratch {
         std::vector<const GpuTexture*> bump_tex;
     };
     jobs::JobSystem* js = nullptr;
+    std::atomic<uint64_t> generation_{1};
+    std::atomic<uint64_t> stale_completions_rejected_{0};
     std::mutex tex_mutex;
     jobs::JobCounter tex_inflight;
     std::vector<GpuTexture*> tex_ready;
@@ -356,6 +359,7 @@ void ParticleRenderer::set_job_system(jobs::JobSystem* js) {
 }
 
 void ParticleRenderer::shutdown() {
+    if (scratch_) scratch_->generation_.fetch_add(1, std::memory_order_acq_rel);
     set_job_system(nullptr);
     if (!ctx_) return;
     const rhi::DeviceFns& fn = ctx_->vkd();
@@ -481,10 +485,24 @@ const ParticleRenderer::GpuTexture* ParticleRenderer::texture(const std::string&
             GpuTexture* target = &g;
             ParticleTextureSource src = source_;
             std::string tex_name = name;
+            const uint64_t job_gen = sc_ptr->generation_.load(std::memory_order_acquire);
             StreamTrace::queue(StreamKind::Texture, *sc_ptr->js,
                 sc_ptr->tex_inflight,
-                [this, sc_ptr, target, src = std::move(src), tex_name = std::move(tex_name)] {
-                    upload_texture(*target, tex_name, src(tex_name));
+                [this, sc_ptr, target, src = std::move(src), tex_name = std::move(tex_name), job_gen] {
+                    if (sc_ptr->generation_.load(std::memory_order_acquire) != job_gen) {
+                        sc_ptr->stale_completions_rejected_.fetch_add(1, std::memory_order_relaxed);
+                        return;
+                    }
+                    auto tex_asset = src(tex_name);
+                    if (sc_ptr->generation_.load(std::memory_order_acquire) != job_gen) {
+                        sc_ptr->stale_completions_rejected_.fetch_add(1, std::memory_order_relaxed);
+                        return;
+                    }
+                    upload_texture(*target, tex_name, tex_asset);
+                    if (sc_ptr->generation_.load(std::memory_order_acquire) != job_gen) {
+                        sc_ptr->stale_completions_rejected_.fetch_add(1, std::memory_order_relaxed);
+                        return;
+                    }
                     std::lock_guard<std::mutex> lk(sc_ptr->tex_mutex);
                     sc_ptr->tex_ready.push_back(target);
                 });
@@ -554,10 +572,22 @@ bool ParticleRenderer::warm_pipelines(const SceneHookPass& pass, bool reactive) 
     auto& slot = scratch_->slot(pass, reactive);
     if (!slot.warming_started) {
         slot.warming_started = true;
-        auto build = [this, &slot] {
+        Scratch* sc_ptr = scratch_.get();
+        const uint64_t job_gen = sc_ptr->generation_.load(std::memory_order_acquire);
+        auto build = [this, sc_ptr, &slot, job_gen] {
+            if (sc_ptr->generation_.load(std::memory_order_acquire) != job_gen) {
+                sc_ptr->stale_completions_rejected_.fetch_add(1, std::memory_order_relaxed);
+                return;
+            }
             // The reactive pass shares one blend/depth state. Push still carries the emitter's original mode.
             const uint32_t last = slot.key.reactive ? kDrawOpaque : kDrawBump;
-            for (uint32_t mode = 0; mode <= last; ++mode) slot.get(*this, mode);
+            for (uint32_t mode = 0; mode <= last; ++mode) {
+                if (sc_ptr->generation_.load(std::memory_order_acquire) != job_gen) {
+                    sc_ptr->stale_completions_rejected_.fetch_add(1, std::memory_order_relaxed);
+                    return;
+                }
+                slot.get(*this, mode);
+            }
         };
         if (scratch_->js && !scratch_->js->serial()) StreamTrace::queue(StreamKind::Pipeline, *scratch_->js, slot.compiling, build);
         else {
