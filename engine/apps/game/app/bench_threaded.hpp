@@ -1,14 +1,21 @@
-// #1910 (11a): Dedicated-owner reduced space replay driver for benchmark overlap verification.
-// Owns one SimOwner + owner-side BattleCapture (with TacticalHudCopy) and exchanges immutable
-// PublishedSnapshots with BattleView on the main thread without touching GameSession across threads.
+// #1910 (11a) / #1924 (Simulation 11): Dedicated-owner space replay driver for benchmark overlap verification.
+// Owns one SimOwner + owner-side BattleCapture (full TacticalHudCopy + BattleAudioTickBatch + BattleNoticeTickBatch)
+// and exchanges immutable PublishedSnapshots + ordered event streams with main without touching GameSession across threads.
 #pragma once
 #include <cstdint>
+#include <deque>
+#include <functional>
 #include <memory>
+#include <mutex>
+#include <span>
 #include <string>
 #include <vector>
 
 #include "battle_capture.hpp"
 #include "game_render.hpp"
+#include "alamo/game/battle_audio_batch.hpp"
+#include "alamo/game/battle_notice_batch.hpp"
+#include "alamo/game/battle_observers.hpp"
 #include "alamo/game/sim_owner.hpp"
 #include "alamo/game/tactical_hud_feed.hpp"
 #include "alamo/ui/hud_components.hpp"
@@ -37,10 +44,21 @@ struct ThreadedBenchConfig {
     const commands::CommandRecording* replay = nullptr;
     commands::CommandRecording* record = nullptr;
     const ui::HudConstants* hud_consts = nullptr;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    std::span<const ui::HudTypeInfo> hud_types;
+#endif
     uint32_t crc_cadence = 0;
     uint64_t max_ticks = 0;
     uint64_t hold_tick = 0;
     uint32_t hold_ms = 0;
+    bool reduced = false;
+    bool ai_lane = false;
+    bool profile = false;
+    bool show_path_lines = false;
+    bool record_event_log = false;
+    std::function<float(objects::TypeIndex)> shot_z_adjust;
+    OrderedBattleAudioStream* audio_stream = nullptr;
+    OrderedBattleNoticeStream* notice_stream = nullptr;
 };
 
 class ThreadedBenchReplay {
@@ -58,12 +76,15 @@ public:
     bool attach_view_and_capture_initial(const BattleView& bview, const GameData& data, std::string* err);
 
     // Drains all newly completed publications from SimOwner into BattleView on the main thread (non-blocking).
-    // Returns the number of tick publications drained (seq > 0).
-    uint32_t drain_into(BattleView& bview);
+    // When `out_pending` is provided and `record_event_log` is active, appends consumer-side PendingTick rows
+    // computed from the drained transient batches in ascending sequence order. Returns tick publications drained.
+    uint32_t drain_into(BattleView& bview, std::vector<BenchReplayRuntime::PendingTick>* out_pending = nullptr,
+                        bool drain_all_remaining = false);
 
     void record_held_camera(uint64_t frame_index, float x, float y, float z);
 
-    // Writes independent per-thread owner tick timings (logic, capture, HUD copy, publish, lateness, bytes, held).
+    // Writes independent per-thread owner tick timings (logic, capture, HUD copy, publish, lateness, bytes, held,
+    // audio_copy_ms, notice_copy_ms, retained_bytes, queue_depth).
     bool write_owner_ticks_csv(const std::string& path) const;
 
     SimOwner& owner() { return owner_; }
@@ -71,8 +92,11 @@ public:
     const BattleView::StartInfo& start_info() const { return start_info_; }
     uint32_t seed() const { return seed_; }
     uint32_t crc_cadence() const { return crc_cadence_; }
+    bool ai_lane() const { return ai_lane_; }
     uint64_t current_frame() const { return current_frame_; }
     uint64_t published_ticks() const { return published_ticks_; }
+    uint64_t drained_audio_cursor() const { return drained_audio_cursor_; }
+    uint64_t drained_notice_cursor() const { return drained_notice_cursor_; }
     const std::vector<HeldTickCameraSample>& held_samples() const { return held_samples_; }
 
 private:
@@ -80,11 +104,25 @@ private:
         double hud_copy_ms = 0.0;
         size_t hud_alloc_bytes = 0;
         size_t hud_retained_bytes = 0;
+        double audio_copy_ms = 0.0;
+        double notice_copy_ms = 0.0;
+        size_t retained_bytes = 0;
     };
 
     SimOwner owner_;
     BattleView::StartInfo start_info_;
+    const GameData* data_ = nullptr;
     const ui::HudConstants* hud_consts_ = nullptr;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    std::span<const ui::HudTypeInfo> hud_types_;
+#endif
+    bool reduced_ = false;
+    bool ai_lane_ = false;
+    bool show_path_lines_ = false;
+    bool record_event_log_ = false;
+    std::function<float(objects::TypeIndex)> shot_z_adjust_;
+    OrderedBattleAudioStream* audio_stream_ = nullptr;
+    OrderedBattleNoticeStream* notice_stream_ = nullptr;
     uint32_t seed_ = 0;
     uint32_t crc_cadence_ = 1;
     uint64_t current_frame_ = 0;
@@ -94,9 +132,23 @@ private:
 
     // Owned exclusively by the owner thread after attach_view_and_capture_initial().
     std::unique_ptr<BattleCapture> capture_;
+    BattleObservers owner_observers_;
     std::vector<uint32_t> sel_scratch_;
+    struct PendingDrainedTick {
+        uint64_t seq = 0;
+        uint64_t sim_frame = 0;
+        uint64_t snapshot_digest = 0;
+        uint64_t hud_digest = 0;
+        uint64_t audio_cursor = 0;
+        uint64_t notice_cursor = 0;
+        std::vector<render::SnapshotEvent> transients;
+    };
+
+    uint64_t drained_audio_cursor_ = 0;
+    uint64_t drained_notice_cursor_ = 0;
     mutable std::mutex meta_mu_;
     std::vector<OwnerTickHudMeta> hud_meta_;
+    std::deque<PendingDrainedTick> pending_ticks_;
     std::vector<HeldTickCameraSample> held_samples_;
 };
 

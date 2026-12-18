@@ -1,6 +1,7 @@
 #include "alamo/game/battle_audio_batch.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <unordered_map>
 
 #include "alamo/audio/game_audio.hpp"
@@ -28,6 +29,84 @@ size_t BattleAudioTickBatch::owned_bytes() const {
     return n;
 }
 
+uint32_t BattleAudioTickBatch::cue_count() const {
+    return static_cast<uint32_t>(anim_sounds.size() + spin_deaths.size() + engine_loops.size() +
+                                 engines_restarted.size() + weapon_fires.size() + impacts.size() +
+                                 tsw_cues.size() + presentation_events.size() +
+                                 ((combat_involved || base_attacked) ? 1u : 0u));
+}
+
+uint64_t BattleAudioTickBatch::deterministic_digest() const {
+    auto mix = [](uint64_t h, uint64_t v) {
+        h ^= v;
+        h *= 1099511628211ull;
+        return h;
+    };
+    auto mix_f = [&](uint64_t h, float f) {
+        uint32_t bits = 0;
+        std::memcpy(&bits, &f, sizeof(bits));
+        return mix(h, bits);
+    };
+    auto mix_s = [&](uint64_t h, std::string_view sv) {
+        h = mix(h, sv.size());
+        for (const char c : sv) h = mix(h, static_cast<uint8_t>(c));
+        return h;
+    };
+    uint64_t h = 14695981039346656037ull;
+    h = mix(h, tick);
+    h = mix(h, static_cast<uint64_t>(static_cast<int64_t>(local_player)));
+    h = mix(h, (combat_involved ? 1ull : 0ull) | (base_attacked ? 2ull : 0ull) |
+                   (super_weapon_present ? 4ull : 0ull));
+    h = mix(h, anim_sounds.size());
+    for (const CapturedAnimSound& a : anim_sounds) {
+        h = mix(h, a.object);
+        h = mix_s(h, a.event);
+        h = mix(h, (a.visible ? 1ull : 0ull) | (a.inaudible ? 2ull : 0ull));
+    }
+    h = mix(h, spin_deaths.size());
+    for (const CapturedSpinDeath& d : spin_deaths) {
+        h = mix(h, d.object);
+        h = mix(h, d.type);
+    }
+    h = mix(h, engine_loops.size());
+    for (const CapturedEngineLoopCue& e : engine_loops) {
+        h = mix(h, e.object);
+        h = mix(h, static_cast<uint64_t>(e.op));
+        h = mix(h, static_cast<uint64_t>(e.loop));
+        h = mix(h, e.start ? 1ull : 0ull);
+        h = mix_s(h, e.weapon_event);
+    }
+    h = mix(h, engines_restarted.size());
+    for (const uint64_t id : engines_restarted) h = mix(h, id);
+    h = mix(h, weapon_fires.size());
+    for (const CapturedWeaponFireCue& w : weapon_fires) {
+        h = mix(h, w.shooter);
+        h = mix_s(h, w.hardpoint_fire);
+        h = mix_s(h, w.shooter_fire);
+        h = mix(h, (w.visible ? 1ull : 0ull) | (w.inaudible ? 2ull : 0ull));
+    }
+    h = mix(h, impacts.size());
+    for (const CapturedImpactCue& ic : impacts) {
+        h = mix_s(h, ic.event);
+        h = mix_f(h, ic.position.x);
+        h = mix_f(h, ic.position.y);
+        h = mix(h, (ic.visible ? 1ull : 0ull) | (ic.inaudible ? 2ull : 0ull));
+    }
+    h = mix(h, tsw_cues.size());
+    for (const TswCue& c : tsw_cues) {
+        h = mix(h, static_cast<uint64_t>(c.object));
+        h = mix(h, static_cast<uint64_t>(c.kind));
+        h = mix(h, c.frame);
+    }
+    h = mix(h, presentation_events.size());
+    for (const sim::PresentationEvent& pe : presentation_events) {
+        h = mix(h, static_cast<uint64_t>(pe.kind));
+        h = mix(h, static_cast<uint64_t>(pe.object));
+        h = mix(h, static_cast<uint64_t>(pe.type));
+    }
+    return h;
+}
+
 BattleAudioTickBatch capture_battle_audio_tick(const sim::BattleReadView& rv, const objects::ObjectStore& store,
                                                const objects::GameObjectTypes& types,
                                                const BattleAudioCaptureInput& input) {
@@ -35,6 +114,7 @@ BattleAudioTickBatch capture_battle_audio_tick(const sim::BattleReadView& rv, co
     batch.tick = input.tick ? input.tick : rv.frame();
     batch.local_player = input.local_player;
     batch.corruption_mission = input.corruption_mission;
+    batch.advance_sim_tick = input.advance_sim_tick;
 
     if (input.presentation_events) batch.presentation_events = *input.presentation_events;
 
@@ -172,7 +252,10 @@ OrderedBattleAudioStream::OrderedBattleAudioStream(size_t max_batches)
 uint64_t OrderedBattleAudioStream::publish(BattleAudioTickBatch batch) {
     std::lock_guard<std::mutex> lock(mutex_);
     batch.sequence = ++committed_seq_;
-    while (batches_.size() >= max_batches_) batches_.pop_front();
+    while (batches_.size() >= max_batches_) {
+        batches_.pop_front();
+        ++dropped_batches_;
+    }
     batches_.push_back(std::make_shared<const BattleAudioTickBatch>(std::move(batch)));
     return committed_seq_;
 }
@@ -195,6 +278,7 @@ void OrderedBattleAudioStream::acknowledge(uint64_t up_to_cursor) {
 void OrderedBattleAudioStream::clear() {
     std::lock_guard<std::mutex> lock(mutex_);
     batches_.clear();
+    dropped_batches_ = 0;
 }
 
 uint64_t OrderedBattleAudioStream::committed_cursor() const {
@@ -205,6 +289,19 @@ uint64_t OrderedBattleAudioStream::committed_cursor() const {
 size_t OrderedBattleAudioStream::pending_count() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return batches_.size();
+}
+
+size_t OrderedBattleAudioStream::retained_bytes() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    size_t n = 0;
+    for (const auto& b : batches_)
+        if (b) n += b->owned_bytes();
+    return n;
+}
+
+uint64_t OrderedBattleAudioStream::dropped_batches() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return dropped_batches_;
 }
 
 void BattleAudioPlayer::play_batch(GameAudioHost& audio, const BattleAudioTickBatch& batch,

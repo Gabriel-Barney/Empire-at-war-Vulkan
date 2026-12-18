@@ -152,6 +152,15 @@ void BattleOverlays::regions(const sim::BattleReadView* view, std::span<const re
         region_blobs_.clear();
         return;
     }
+    regions([view, me](int32_t owner) { return view->is_enemy(me, owner); }, objs, me, land, list_open, placing, now);
+}
+
+void BattleOverlays::regions(const std::function<bool(int32_t)>& is_enemy, std::span<const render::SnapshotObject> objs,
+                             int32_t me, bool land, bool list_open, bool placing, double now) {
+    if (!is_enemy) {
+        region_blobs_.clear();
+        return;
+    }
     std::vector<ui::ReinforceRegionPoint> pts;
     for (const render::SnapshotObject& o : objs) {
         if (o.type >= region_types_.size() || region_types_[o.type].first.empty() ||
@@ -162,7 +171,7 @@ void BattleOverlays::regions(const sim::BattleReadView* view, std::span<const re
         p.position = {o.position.x, o.position.y, o.position.z};
         p.material = region_types_[o.type].first;
         p.radius = region_types_[o.type].second;
-        p.allied = me >= 0 && o.owner >= 0 && (o.owner == me || !view->is_enemy(me, o.owner));  // 0x39a230
+        p.allied = me >= 0 && o.owner >= 0 && (o.owner == me || !is_enemy(o.owner));  // 0x39a230
         pts.push_back(std::move(p));
     }
     ui::ReinforceRegionStep step = reinforce_regions_.update(pts, land, list_open, placing);

@@ -41,6 +41,7 @@ struct SimOwnerTiming {
     double total_ms = 0.0;      // start_ns -> publish_end_ns
     double lateness_ms = 0.0;   // max(0, start_ns - scheduled_ns)
     size_t copy_bytes = 0;
+    size_t queue_depth = 0;
     bool held = false;
 };
 
@@ -85,6 +86,7 @@ struct SimOwnerConfig {
     bool block_when_full = false;        // true = producer blocks until space or stop; false = drop oldest queued
     uint64_t hold_tick = 0;              // > 0: hold before this 1-based tick for hold_ms
     uint32_t hold_ms = 0;
+    bool allow_isolated_profile = false; // #1924: allow isolated per-workload profiling (#1918) while running
 };
 
 class SimOwner {

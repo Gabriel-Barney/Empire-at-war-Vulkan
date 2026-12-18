@@ -142,6 +142,14 @@ struct Options {
     std::string sim_owner = "inline";   // #1910 (11a): inline|dedicated
     uint64_t bench_hold_tick = 0;       // #1910 (11a): hold before 1-based tick N
     uint32_t bench_hold_ms = 0;         // #1910 (11a): hold duration in ms
+    bool ai_lane = false;               // #1924: enable async tactical AI lane
+    struct BenchReplayControls {
+        std::string event_log;          // --bench-event-log FILE
+        uint32_t present_delay_ms = 0;  // --bench-present-delay-ms N
+        uint64_t hold_present_tick = 0; // --bench-hold-present-tick T
+        uint32_t hold_present_ms = 0;   // --bench-hold-present-ms M
+        uint64_t probe_local_click = 0; // --bench-probe-local-click T
+    } bench_ctrl;
     bool stream_trace = false;
     uint32_t reservations = 2;
     // --priority above|normal: process priority class (game_display.hpp set_process_priority). Unset: above, except
@@ -783,6 +791,11 @@ private:
     bool dolly_done() override;                                 // #1250: the dolly ended -> the load screen
     void end_battle_dolly() override;
     void post_tick();
+    uint64_t published_battle_tick() const;
+    void consume_published_battle_streams();
+    void bench_probe_local_click();
+    bool bench_write_event_log() const;
+    void bench_maybe_hold_present();
     void step_sim();  // #806 sim_gate.hpp decides whether / how the frame ticks
     game::SimGateInput sim_gate_input() const;
     void galactic_input();
@@ -801,7 +814,7 @@ private:
     void tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* space_battle);
     std::optional<game::ReticleHit> battle_reticle(const ui::OrderContext& ctx);
     bool present_settled() const override;
-    int32_t local_player() const override { return session_ ? session_->local_player() : 0; }
+    int32_t local_player() const override { return session_ ? session_->local_player() : (bview_.active() ? bview_.local_player() : 0); }
     // the session's galaxy / running tactical battle, nullptr without a session.
     const galactic::GalacticSim* galaxy() const { return session_ ? session_->galaxy() : nullptr; }
     const sim::TacticalBattle* battle() const override { return session_ ? session_->battle() : nullptr; }

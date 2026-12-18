@@ -14,7 +14,6 @@ engine/apps/game/app/app_benchmark.cpp	std::printf	direct_host	if (!session_->ho
 engine/apps/game/app/app_benchmark.cpp	std::printf	direct_host	r.end_tick = session_->host().frame();	1
 engine/apps/game/app/app_benchmark.cpp	std::printf	direct_host	r.final_crc = final_crc(session_->host().crc_log());	1
 engine/apps/game/app/app_benchmark.cpp	std::printf	direct_host	session_->host().capture_crc_now();	1
-engine/apps/game/app/app_benchmark.cpp	std::printf	direct_host	session_->host().frame(), ran, owner, a.n, a.c[0] / a.n, a.c[1] / a.n, a.c[2] / a.n, static_cast<double>(a.lo[0]),	1
 engine/apps/game/app/app_benchmark.cpp	std::printf	indirect_helper	const auto* ai = session_->battles() ? session_->battles()->tactical_ai() : nullptr;	1
 engine/apps/game/app/app_benchmark.cpp	std::printf	indirect_helper	const auto* mode = session_->host().modes().top_tactical();	1
 engine/apps/game/app/app_cinematic.cpp	App::battle_cam_gates	indirect_helper	if (const galactic::GalacticSim* gs = session_->galaxy()) g.combat_cinematic = gs->story_gates().combat_cinematic;	1
@@ -99,8 +98,6 @@ engine/apps/game/app/app_screens.cpp	App::galactic_screens	direct_host	if (sessi
 engine/apps/game/app/app_screens.cpp	App::galactic_screens	indirect_helper	if (const sim::CampaignBattles* b = session_->battles()) {	1
 engine/apps/game/app/app_screens.cpp	App::galactic_screens	indirect_helper	if (session_ui_.transition.choosing() && session_ui_.transition.prompt.linked && !(session_->battles() && session_->batt	1
 engine/apps/game/app/app_screens.cpp	App::open_story_summary	direct_host	if (sim::StorySession* story = session_->host().story()) story->mark_holocron_read(v.selected_index);	1
-engine/apps/game/app/app_screens.cpp	App::radar_world_box	direct_host	if (const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr)	1
-engine/apps/game/app/app_screens.cpp	App::radar_world_box	indirect_helper	if (const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr)	1
 engine/apps/game/app/app_screens.cpp	App::render_alpha	direct_host	const uint32_t pace = session_->host().pacing().period_ms();	1
 engine/apps/game/app/app_screens.cpp	App::save_game_as	direct_host	std::printf( PRIu64 , path.c_str(), session_->host().frame());	1
 engine/apps/game/app/app_screens.cpp	App::show_battle_end	indirect_helper	const sim::CampaignBattles* cb = session_ ? session_->battles() : nullptr;	1
@@ -112,8 +109,6 @@ engine/apps/game/app/app_screens.cpp	App::story_controls_locked	direct_host	if (
 engine/apps/game/app/app_screens.cpp	App::story_keys_swallowed	direct_host	if (sim::StorySession* story = session_ ? session_->host().story() : nullptr)	1
 engine/apps/game/app/app_screens.cpp	App::update_cursor	direct_host	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_screens.cpp	App::update_cursor	indirect_helper	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
-engine/apps/game/app/app_screens.cpp	App::update_radar	direct_host	const sim::TacticalMode* tm = session_->host().modes().top_tactical();	1
-engine/apps/game/app/app_screens.cpp	App::update_radar	indirect_helper	const sim::TacticalMode* tm = session_->host().modes().top_tactical();	1
 engine/apps/game/app/app_session.cpp	App::audio_flags	direct_host	if (const sim::StorySession* story = session_->host().story()) {	1
 engine/apps/game/app/app_session.cpp	App::battle_terrain	indirect_helper	const auto b = sim::live_battle_view(session_ ? session_->battle() : nullptr);	1
 engine/apps/game/app/app_session.cpp	App::begin_battle	direct_host	const sim::StorySession* story = session_->host().story();	1
@@ -154,5 +149,4 @@ engine/apps/game/app/game_app.hpp	std::fprintf	direct_host	const CrcRegistry* cr
 engine/apps/game/app/game_app.hpp	std::fprintf	indirect_helper	const galactic::GalacticSim* galaxy() const { return session_ ? session_->galaxy() : nullptr; }	1
 engine/apps/game/app/game_app.hpp	std::fprintf	indirect_helper	const sim::TacticalBattle* battle() const override { return session_ ? session_->battle() : nullptr; }	1
 engine/apps/game/app/game_main.cpp	std::printf	direct_host	session_->order_stats().rejected, session_->host().commands_applied(), session_->host().commands_rejected(), audio_.stat	1
-engine/apps/game/app/game_main.cpp	std::printf	indirect_helper	const auto b = sim::live_battle_view(session_ ? session_->battle() : nullptr);	1
 engine/apps/game/app/game_render.cpp	BattleView::capture_start_info	indirect_helper	const sim::TacticalMode* tm = session.host().modes().top_tactical();	1

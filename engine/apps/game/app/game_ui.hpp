@@ -76,6 +76,10 @@ public:
     std::vector<ui::HudTypeInfo> hud_types;
     ui::HotkeyTable hotkeys;
     ui::Bindings bindings;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    TacticalHudReader published_hud_reader;
+#endif
+    BenchReplayRuntime bench_rt;
 
 private:
     bool hud_hit_debug_ = false;

@@ -344,9 +344,135 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
 
 void App::build_tactical_hud() {
     const auto hf0 = Clock::now();
-    const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     const uint32_t w = targets_.width, h = targets_.height;
     auto& hud = session_ui_.battle.hud;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    const auto pub = bview_.latest_publication();
+    const auto hc = pub ? published_hud_copy(*pub) : nullptr;
+    if ((bench_live_space() || !session_) && hc && hc->has_full_data()) {
+        // Decision B / #1924: Full tactical HUD built strictly from immutable PublishedSnapshot + BattleView::StartInfo
+        // with zero live GameSession / TacticalBattle / GalacticSim / ObjectStore reads.
+        const auto& si = bview_.start_info();
+        ui::TacticalHudFrame hf;
+        hf.world.view = ui::make_view(bview_.camera_params(w, h), w, h);
+        hf.world.land = !bview_.space();
+        hf.world.local_player = local_player();
+        if (si.bounds.max.x - si.bounds.min.x < 1.0e5f) {
+            const ui::RadarFieldPaint box = radar_world_box();
+            hf.map_min_x = box.min_x;
+            hf.map_min_y = box.min_y;
+            hf.map_max_x = box.max_x;
+            hf.map_max_y = box.max_y;
+        }
+        if (si.standalone) {
+            const game::SkirmishMapLabel l = game::skirmish_map_label(si.skirmish_map);
+            const std::u16string* str = l.key.empty() ? nullptr : ui_.text.find(l.key);
+            hf.planet_name = str ? ui::utf16_to_utf32(*str) : ui::utf8_to_utf32(l.fallback);
+        } else if (si.battle_planet_type < data_.types.size()) {
+            hf.planet_name = type_label(data_, ui_.text, static_cast<objects::TypeIndex>(si.battle_planet_type));
+        } else if (!si.battle_planet_map_name.empty()) {
+            hf.planet_name = ui::utf8_to_utf32(si.battle_planet_map_name);
+        }
+        hf.faction_alt = ui_.faction_alt();
+        hf.shells_loaded = ui_.tactical_shells_ok;
+        hf.time = now_s_;
+        hf.cursor_px = {static_cast<float>(controls_.world.mouse_x()), static_cast<float>(controls_.world.mouse_y())};
+        hf.drag_select = controls_.world.button(ui::Button::Left).dragging && !hud.input.dragged();
+        hf.drag_rect = controls_.world.button(ui::Button::Left).drag;
+        if (hf.drag_select) {
+            const ui::Rgba8 box = hud_consts_.use_neutral_ui_color ? hud_consts_.neutral_ui_color : si.local_drag_color;
+            hf.drag_colors = hud.drag_colors(box);
+        }
+        auto& units = hud.units;
+        const auto& sel = session_ui_.orders.selection();
+        ui::hud_units_from_frame(bview_.frame(), sel, {}, 0, [this](objects::TypeIndex t) { return bview_.type_radius(t); }, units);
+        {
+            const std::vector<render::SnapshotObject>& fo = bview_.frame().objects;
+            size_t k = 0;
+            for (ui::HudUnit& u : units) {
+                while (k < fo.size() && static_cast<uint32_t>(fo[k].id) < u.id) ++k;
+                if (k < fo.size() && static_cast<uint32_t>(fo[k].id) == u.id)
+                    u.has_box = bview_.world_box(fo[k], u.box_center, u.box_axes);
+                u.fog_ghost = u.fog_hidden && bview_.has_fog_ghost(static_cast<objects::ObjectId>(u.id));
+            }
+        }
+        tactical_hover(hf, nullptr);
+        game::TacticalHudStaticInfo sinfo;
+        sinfo.standalone = si.standalone;
+        sinfo.selection_colors = si.selection_colors;
+        sinfo.space_selection_blobs = si.space_selection_blobs;
+        sinfo.land_selection_blobs = si.land_selection_blobs;
+        sinfo.land_garrison_selection_blobs = si.land_garrison_selection_blobs;
+        sinfo.types = &data_.types;
+        sinfo.hud_types = ui_.hud_types;
+        sinfo.interface_hidden = session_ui_.battle.interface_hidden;
+        sinfo.objectives_hidden = false;
+        sinfo.reinforce_selected = session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement);
+        sinfo.beacon_ready = session_ui_.battle.targeting.beacon_ready(hud.since_beacon(now_s_), ui_.tactical_config.beacon_delay_s);
+        sinfo.beacon_selected = session_ui_.battle.targeting.picks().is(game::WorldPick::Beacon);
+        sinfo.movie_mode = cine().cam.state() == BattleCam::State::Movie;
+        sinfo.tsw_pressed = session_ui_.battle.tsw_pressed;
+        ui_.published_hud_reader.fill_full(*hc, hud_consts_, sinfo, units, hf);
+        if (ui_.published_hud_reader.buy_bar_behind_camera()) ++totals_.tactical.buy_bar_hidden;
+        battle_overlays_.waypoints(hf, bview_.draws_waypoint_lines());
+        hf.dialog_has_focus = ui_.gui.has_focus();
+        update_radar();
+        hf.radar_image = radar_.picture(session_ui_.battle.radar);
+        hf.radar_settings = &radar_.settings;
+        hf.has_radar_pivot = true;
+        hf.radar_pivot = bview_.camera().look_at();
+        hf.radar_neutral = [factions = si.owner_factions, neutral = si.neutral_faction](int32_t owner) {
+            if (owner < 0 || static_cast<size_t>(owner) >= factions.size()) return true;
+            return factions[static_cast<size_t>(owner)] == neutral;
+        };
+        hf.radar_neutral_color = si.radar_neutral_color;
+        hf.radar_event_models = ui_.radar_models_ok;
+        auto& observers = session_ui_.battle.observers;
+        observers.age_radar(dt_);
+        battle_overlays_.regions([hc](int32_t owner) { return hc->is_enemy(owner); }, bview_.frame().objects,
+                                 local_player(), !bview_.space(), ui_.tactical_hud.reinforce_list_open(),
+                                 session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement), now_s_);
+        observers.fill(nullptr, nullptr, local_player(),
+                       [this](objects::TypeIndex type) { return type_label(data_, ui_.text, type); }, hf);
+        hf.reticles = &ui_.tactical_config.reticles;
+        hf.images = &hud_images_;
+        hf.advisor = advisor_movie_frame();
+        hf.object_tooltip.clear();
+        if (hover_ship() != 0) {
+            const auto type_name = [this](uint32_t t) -> std::u32string {
+                if (t >= data_.types.size()) return {};
+                const auto ti = static_cast<objects::TypeIndex>(t);
+                if (const std::string_view id = data_.types.get_string(ti, "Text_ID"); !id.empty())
+                    if (const std::u16string* str = ui_.text.find(id)) return ui::utf16_to_utf32(*str);
+                return ui::utf8_to_utf32(t < ui_.hud_types.size() ? ui_.hud_types[t].name : std::string());
+            };
+            for (const ui::HudUnit& u : units) {
+                if (u.id != hover_ship() || u.fog_hidden || u.stealthed) continue;
+                ui::ObjectTooltipInfo info;
+                info.name = type_name(u.type);
+                info.health = u.health;
+                std::vector<std::u32string> inside;
+                for (const ui::HudUnit& k : units)
+                    if (k.contained && hc->contained_by(k.id) == u.id) inside.push_back(type_name(k.type));
+                info.contents = ui::group_tooltip_contents(inside);
+                ui::ObjectTooltipWords words;
+                if (const std::u16string* str = ui_.text.find("TEXT_CONTAINS")) words.contains = ui::utf16_to_utf32(*str);
+                if (const std::u16string* str = ui_.text.find("TEXT_FLAGSHIP")) words.flagship = ui::utf16_to_utf32(*str);
+                hf.object_tooltip = ui::object_tooltip_lines(info, words);
+                hf.object_tooltip_bar = info.hardpoint;
+                hf.object_tooltip_health = info.health;
+            }
+        }
+        ft_.hud_feed += static_cast<float>(ms_since(hf0));
+        const auto hb0 = Clock::now();
+        ui_.tactical_hud.build(hf, units, ui_.hud_types);
+        ft_.hud_build += static_cast<float>(ms_since(hb0));
+        if (ui_.tactical_hud.palette_closed()) observers.palette(0);
+        if (ui_.tactical_hud.stats().reticles > 0) ++totals_.tactical.reticle_frames;
+        return;
+    }
+#endif
+    const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     const auto live = sim::live_battle_view(battle());  // providers borrow it through TacticalHud::build
     const sim::BattleReadView* view = live ? &*live : nullptr;
     ui::TacticalHudFrame hf;

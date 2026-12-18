@@ -93,12 +93,20 @@ float App::render_alpha() {
         return pub ? render::snapshot_alpha(pub->timing, static_cast<uint64_t>(profile::now_ns())) : 1.0f;
     }
     // BM2a: a real-time benchmark interpolates like live play.
-    if ((!live_input() && !bench_active()) || !session_) return 1.0f;
+    if ((!live_input() && !bench_active()) || (!session_ && !bview_.active())) return 1.0f;
+    const auto interpolate = [this](uint32_t p) {
+        if (demo_session() && !bench_active()) return driver_.demo.interpolation(now_s_, p);
+        if (last_tick_ms_ == prev_tick_ms_) return 1.0f;
+        const uint32_t period = std::clamp(last_tick_ms_ - prev_tick_ms_, p, 2u * p);
+        return render::tick_alpha(static_cast<uint32_t>(ms_since(t0_)), last_tick_ms_, period);
+    };
+    if (bview_.active()) {
+        if (const auto pub = bview_.latest_publication(); pub && pub->timing.period_ms > 0)
+            return interpolate(pub->timing.period_ms);
+    }
+    if (!session_) return 1.0f;
     const uint32_t pace = session_->host().pacing().period_ms();
-    if (demo_session() && !bench_active()) return driver_.demo.interpolation(now_s_, pace);
-    if (last_tick_ms_ == prev_tick_ms_) return 1.0f;
-    const uint32_t period = std::clamp(last_tick_ms_ - prev_tick_ms_, pace, 2u * pace);
-    return render::tick_alpha(static_cast<uint32_t>(ms_since(t0_)), last_tick_ms_, period);
+    return interpolate(pace);
 }
 
 bool App::skirmish_map_is_land(const std::string& map) const {
@@ -734,15 +742,16 @@ void App::add_holocron_chapter(const StoryDialogMeta& meta, size_t lines) {
 // square about its centre; space keeps the playable box [M].
 ui::RadarFieldPaint App::radar_world_box() const {
     ui::RadarFieldPaint box;
-    if (const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr)
-        if (tm->bounds().max.x - tm->bounds().min.x < 1.0e5f) {
-            const tactical::Aabb& b = tm->bounds();
+    if (bview_.active()) {
+        const tactical::Aabb& b = bview_.start_info().bounds;
+        if (b.max.x - b.min.x < 1.0e5f) {
             if (!bview_.space()) return ui::radar_square_box(b.min.x, b.min.y, b.max.x, b.max.y);
             box.min_x = b.min.x;
             box.min_y = b.min.y;
             box.max_x = b.max.x;
             box.max_y = b.max.y;
         }
+    }
     return box;
 }
 
@@ -772,29 +781,26 @@ void App::update_radar() {
     auto& radar = session_ui_.battle.radar;
     // Space asteroid fields (RadarMap.xml Space_Asteroid_Field_Color): the battle's SpaceFieldIndex, read once per battle.
     if (!radar.fields_built) {
-        if (const sim::TacticalBattle* b = battle()) {
-            radar.fields_built = true;
-            if (bview_.space()) {
-                // #1069: each field object's ellipse from its drawn model box (half extents, without Scale_Factor: 0x362580
-                // copies the ModelClass box as is [H]) at its position.
-                const sim::TacticalMode* tm = session_->host().modes().top_tactical();
-                const objects::ObjectStore* st = tm ? &tm->primary() : nullptr;
-                const RadarFieldBoxFn box = [this, st](int32_t id, float& x, float& y, float& hx, float& hy) {
-                    if (!st) return false;
-                    const objects::ObjectHandle h = st->find(static_cast<objects::ObjectId>(id));
-                    if (!st->exists(h)) return false;
-                    const ui::Vec3 e = bview_.type_half_extents(st->type(h), false);
-                    const auto p = st->position(h);
-                    x = p.x;
-                    y = p.y;
+        radar.fields_built = true;
+        if (bview_.space()) {
+            // #1069: each field object's ellipse from its drawn model box (half extents, without Scale_Factor: 0x362580
+            // copies the ModelClass box as is [H]) at its position, using BattleView::StartInfo (zero live sim reads).
+            const auto& si = bview_.start_info();
+            const RadarFieldBoxFn box = [this, &si](int32_t id, float& x, float& y, float& hx, float& hy) {
+                for (const auto& fo : si.space_field_objects) {
+                    if (fo.id != id) continue;
+                    const ui::Vec3 e = bview_.type_half_extents(fo.type, false);
+                    x = fo.x;
+                    y = fo.y;
                     hx = e.x;
                     hy = e.y;
                     return hx > 0.0f && hy > 0.0f;
-                };
-                radar.fields = radar_asteroid_fields(sim::LiveBattleReadView(*b).space_fields(), box);
-            }
-            radar.fields_dirty = !radar.fields.empty();
+                }
+                return false;
+            };
+            radar.fields = radar_asteroid_fields(si.space_fields, box);
         }
+        radar.fields_dirty = !radar.fields.empty();
     }
     if (!radar.take_update(!fog.processed().empty(), fog.stats().uploads)) return;
     uint32_t w = 0, h = 0;
@@ -1058,6 +1064,13 @@ void App::open_story_summary() {
 bool App::story_controls_locked() const {
 #ifdef ALAMO_SIM_HAVE_STORY
     if (session_ui_.presenter.controls_locked()) return true;  // the LOCK_CONTROLS reward (distinct from the Lua call, §5.1)
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    if (screen() == Screen::Battle && bview_.active()) {
+        if (const auto pub = bview_.latest_publication()) {
+            if (const auto hc = published_hud_copy(*pub)) return hc->meta().controls_locked;
+        }
+    }
+#endif
     if (sim::StorySession* story = session_ ? session_->host().story() : nullptr)
         if (const lua::PresentationLog* log = story->presentation()) return log->state().controls_locked;
 #endif
@@ -1269,10 +1282,21 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
                 // FIXPASS_GALACTIC §2.3: container = the hero's team container (AbilitySystem team membership); none ->
                 // kNoObject (a double click then selects every object of the hero's type).
                 e.container = commands::kNoObject;
-                if (const sim::TacticalBattle* b = battle())
-                    if (const tactical::combat::ObjectId c = sim::LiveBattleReadView(*b).container_of(static_cast<tactical::combat::ObjectId>(o.id));
-                        c != tactical::combat::kNoObject)
-                        e.container = static_cast<uint32_t>(c);
+                bool container_resolved = false;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+                if (const auto pub = bview_.latest_publication()) {
+                    if (const auto hc = published_hud_copy(*pub)) {
+                        if (const uint32_t c = hc->container_of(static_cast<uint32_t>(o.id)); c != 0) e.container = c;
+                        container_resolved = true;
+                    }
+                }
+#endif
+                if (!container_resolved) {
+                    if (const sim::TacticalBattle* b = battle())
+                        if (const tactical::combat::ObjectId c = sim::LiveBattleReadView(*b).container_of(static_cast<tactical::combat::ObjectId>(o.id));
+                            c != tactical::combat::kNoObject)
+                            e.container = static_cast<uint32_t>(c);
+                }
                 e.tooltip = type_label(data_, ui_.text, o.type);
                 panels.hero_types.emplace_back(e.object, o.type);
                 heroes.push_back(e);
@@ -1302,8 +1326,8 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
     // P4 host: the open special dialog (GameSession::special_dialog, else the smoke's preview) feeds its panel from the
     // GalacticSim getters (game_info.cpp special_panel).
     const uint32_t kind = panel_kind();
-    const SpecialDialog* dlg = session_ ? session_->special_dialog() : nullptr;
-    const galactic::GalacticSim* g = galaxy();
+    const SpecialDialog* dlg = galactic && session_ ? session_->special_dialog() : nullptr;
+    const galactic::GalacticSim* g = (galactic || kind != 0) ? galaxy() : nullptr;
     PlanetIndex pi = kInvalidPlanet;
     uint32_t planet_id = commands::kNoObject, hero_id = 0;
     if (g && kind) {

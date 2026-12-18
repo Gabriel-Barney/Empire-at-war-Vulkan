@@ -2,10 +2,17 @@
 #ifdef ALAMO_GAME_HAVE_CONTROLS
 #include <algorithm>
 #include <bitset>
+#include <cmath>
+#include <cstring>
 #include <memory_resource>
 
+#include "alamo/core/ascii.hpp"
+#include "alamo/galactic/campaign.hpp"
 #include "alamo/objects/object_store.hpp"
 #include "alamo/sim/game_modes.hpp"
+#include "alamo/tactical/abilities/special_weapons.hpp"
+#include "alamo/terrain/ted.hpp"
+#include "alamo/ui/orders.hpp"
 #ifdef ALAMO_UI_HAVE_ABILITIES
 #include "alamo/ui/hud_abilities.hpp"
 #endif
@@ -31,7 +38,7 @@ struct Storage : std::pmr::memory_resource {
 
 struct Unit {
     explicit Unit(Storage* s) : name(s), surface_icon(s), ability{std::pmr::string(s), std::pmr::string(s)} {}
-    uint32_t id = 0, type = 0, team = 0, team_type = 0, surface = 0;
+    uint32_t id = 0, type = 0, team = 0, team_type = 0, surface = 0, contained_by = 0;
     int32_t owner = -1;
     ui::Vec3 position{}, team_position{};
     float health = 0, shield = -1, accuracy = 1, sight = 1;
@@ -48,6 +55,37 @@ struct Order {
     uint32_t unit;
     ui::Vec3 start;
     ui::HudQueuedStep step;
+};
+
+struct FullData {
+    bool present = false;
+    TacticalHudMeta meta{};
+    bool has_galaxy_stats = false;
+    int64_t credits = 0;
+    int32_t tech = -1;
+    int32_t pop = 0;
+    int32_t pop_cap = -1;
+    bool has_cohesion = false;
+    bool cohesion_tight = false;
+    float garrison_respawn = -1.0f;
+    std::vector<int32_t> sidebar_completed;
+    std::vector<std::pair<int32_t, float>> sidebar_building;
+    bool sidebar_interdicted = false;
+    ui::HudBombingRunButton bombing_run;
+    ui::HudBombardSwitch bombard;
+    ui::HudTswSwitch tsw;
+    ui::HudCommandButtons command_buttons;
+    std::vector<ui::HudWing> wings;
+    bool fleet_groups_on = false;
+    std::vector<ui::HudFleetGroup> fleet_groups;
+    std::vector<ui::HudReinforcement> reinforcements;
+    std::vector<ui::HudObjective> objectives;
+    std::vector<ui::HudWaypointLine> waypoints;
+    bool has_builder = false;
+    uint32_t builder_id = 0;
+    ui::Vec3 builder_pos{};
+    std::vector<ui::HudBuildOption> build_options;
+    std::vector<ui::HudQueueEntry> build_queue;
 };
 
 const HudObject* find_object(std::span<const HudObject> objects, uint32_t id) {
@@ -71,6 +109,112 @@ std::u32string name_for(const TacticalHudView& view, const Unit& unit) {
         return view.unit_name(unit.id);
     return {};
 }
+
+ui::HudBombingRunButton make_bombing_run_button(bool controls_locked, bool available, float fraction) {
+    ui::HudBombingRunButton b;
+    b.present = true;
+    const bool ready = !controls_locked && available;
+    b.disabled = !ready;
+    if (!ready) b.dial = fraction > 0.0f ? std::min(fraction, 1.0f) : 1.0f;
+    return b;
+}
+
+ui::HudBombingRunButton make_space_weapon_button(int32_t icon, int32_t faction_icon, bool allowed, bool controls_locked, float readiness) {
+    ui::HudBombingRunButton b;
+    b.present = true;
+    b.icon = icon >= 0 ? icon : faction_icon;
+    b.hidden = false;
+    b.tooltip = allowed ? b.icon : 4;
+    const bool live = icon >= 0 && allowed && !controls_locked;
+    b.disabled = !(live && readiness >= 1.0f);
+    if (b.disabled) b.dial = live && readiness > 0.0f ? std::min(readiness, 1.0f) : 1.0f;
+    return b;
+}
+
+void capture_wings(const sim::BattleReadView& b, const TacticalHudView& v, std::vector<ui::HudWing>& wings) {
+    wings.assign(2, ui::HudWing{});
+    wings[0].label = U"FIGHTERS";
+    wings[0].hotkey = U"F2";
+    wings[1].label = U"BOMBERS";
+    wings[1].hotkey = U"F3";
+    if (!v.view_active || !v.types) return;
+    const objects::GameObjectTypes& types = *v.types;
+    struct Squad {
+        size_t wing = 0;
+        uint32_t count = 0, first = 0;
+    };
+    std::vector<Squad> squads;
+    std::vector<std::pair<uint32_t, uint32_t>> members;
+    std::unordered_map<objects::ObjectId, uint32_t> squad_of;
+    const objects::EnumConverter& cat = types.enums().get(objects::EnumId::GameObjectCategory);
+    const uint64_t fighter = static_cast<uint64_t>(cat.lookup("Fighter").value_or(0x1));
+    const uint64_t bomber = static_cast<uint64_t>(cat.lookup("Bomber").value_or(0x2));
+    for (const sim::BattleReadView::IconLink& l : b.icon_links()) {
+        const HudObject* o = find_object(v.objects, static_cast<uint32_t>(l.unit));
+        if (!o || o->owner != v.local_player) continue;
+        const auto t = static_cast<objects::TypeIndex>(o->type);
+        if (t >= types.size() || !types.squadron_member(t)) continue;
+        const uint64_t mask = types.get_mask(t, "CategoryMask");
+        const uint8_t tw = (mask & bomber) != 0 ? 1u : (mask & fighter) != 0 ? 0u : 2u;
+        if (tw > 1u) continue;
+        const auto [it, fresh] = squad_of.try_emplace(l.squad, static_cast<uint32_t>(squads.size()));
+        if (fresh) squads.push_back(Squad{tw, 0, 0});
+        ++squads[it->second].count;
+        members.emplace_back(it->second, static_cast<uint32_t>(l.unit));
+    }
+    std::stable_sort(members.begin(), members.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+    uint32_t at = 0;
+    for (Squad& s : squads) {
+        s.first = at;
+        at += s.count;
+    }
+    for (const Squad& s : squads) {
+        ui::HudWing& w = wings[s.wing];
+        ++w.squadrons;
+        if (w.ids.size() + s.count <= ui::OrderTranslator::kMaxSelect)
+            for (uint32_t k = s.first; k < s.first + s.count; ++k) w.ids.push_back(members[k].second);
+    }
+    std::vector<uint32_t> sel(v.selection.begin(), v.selection.end());
+    std::sort(sel.begin(), sel.end());
+    for (ui::HudWing& w : wings) {
+        std::sort(w.ids.begin(), w.ids.end());
+        w.selected = !w.ids.empty() && std::includes(sel.begin(), sel.end(), w.ids.begin(), w.ids.end());
+    }
+}
+
+size_t full_data_bytes(const FullData& f) {
+    if (!f.present) return 0;
+    size_t n = sizeof(FullData);
+    n += f.sidebar_completed.size() * sizeof(int32_t);
+    n += f.sidebar_building.size() * sizeof(std::pair<int32_t, float>);
+    for (const ui::HudWing& w : f.wings) n += sizeof(ui::HudWing) + w.ids.size() * sizeof(uint32_t);
+    for (const ui::HudFleetGroup& g : f.fleet_groups) n += sizeof(ui::HudFleetGroup) + g.members.size() * sizeof(uint32_t);
+    for (const ui::HudReinforcement& r : f.reinforcements) n += sizeof(ui::HudReinforcement) + r.icon.size();
+    for (const ui::HudObjective& o : f.objectives) n += sizeof(ui::HudObjective) + o.text_key.size();
+    for (const ui::HudWaypointLine& w : f.waypoints) n += sizeof(ui::HudWaypointLine) + w.points.size() * sizeof(ui::Vec3);
+    for (const ui::HudBuildOption& o : f.build_options) n += sizeof(ui::HudBuildOption) + o.icon.size() + o.tooltip_key.size();
+    for (const ui::HudQueueEntry& q : f.build_queue) n += sizeof(ui::HudQueueEntry) + q.icon.size();
+    return n;
+}
+
+uint64_t fnv_mix(uint64_t h, uint64_t v) {
+    h ^= v;
+    h *= 1099511628211ull;
+    return h;
+}
+
+uint64_t fnv_float(uint64_t h, float f) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &f, sizeof(bits));
+    return fnv_mix(h, bits);
+}
+
+uint64_t fnv_bytes(uint64_t h, std::string_view s) {
+    h = fnv_mix(h, s.size());
+    for (const char c : s) h = fnv_mix(h, static_cast<uint8_t>(c));
+    return h;
+}
+
 }  // namespace
 
 struct TacticalHudCopy::Data {
@@ -85,6 +229,7 @@ struct TacticalHudCopy::Data {
     uint64_t tick = 0;
     int32_t me = -1;
     bool land = false;
+    FullData full;
 };
 
 TacticalHudCopy::TacticalHudCopy() = default;
@@ -92,8 +237,103 @@ TacticalHudCopy::~TacticalHudCopy() = default;
 TacticalHudCopy::TacticalHudCopy(TacticalHudCopy&&) noexcept = default;
 TacticalHudCopy& TacticalHudCopy::operator=(TacticalHudCopy&&) noexcept = default;
 size_t TacticalHudCopy::allocated_bytes() const { return data_ ? data_->storage.bytes : 0; }
-size_t TacticalHudCopy::retained_bytes() const { return data_ ? sizeof(Data) + data_->storage.live_bytes : 0; }
+size_t TacticalHudCopy::retained_bytes() const {
+    return data_ ? sizeof(Data) + data_->storage.live_bytes + full_data_bytes(data_->full) : 0;
+}
 uint64_t TacticalHudCopy::tick() const { return data_ ? data_->tick : 0; }
+
+bool TacticalHudCopy::is_enemy(int32_t owner) const {
+    if (!data_ || data_->me < 0 || owner < 0 || static_cast<size_t>(owner) >= data_->enemies.size()) return false;
+    return data_->enemies[static_cast<size_t>(owner)];
+}
+
+uint32_t TacticalHudCopy::container_of(uint32_t id) const {
+    if (!data_) return 0;
+    const auto it = std::lower_bound(data_->units.begin(), data_->units.end(), id,
+                                     [](const Unit& u, uint32_t k) { return u.id < k; });
+    return it != data_->units.end() && it->id == id ? it->team : 0;
+}
+
+uint32_t TacticalHudCopy::contained_by(uint32_t id) const {
+    if (!data_) return 0;
+    const auto it = std::lower_bound(data_->units.begin(), data_->units.end(), id,
+                                     [](const Unit& u, uint32_t k) { return u.id < k; });
+    return it != data_->units.end() && it->id == id ? it->contained_by : 0;
+}
+
+TacticalHudMeta TacticalHudCopy::meta() const {
+    if (!data_) return {};
+    TacticalHudMeta m = data_->full.meta;
+    m.controls_locked = data_->buttons.controls_locked;
+    return m;
+}
+
+bool TacticalHudCopy::has_full_data() const { return data_ && data_->full.present; }
+
+uint64_t TacticalHudCopy::digest() const {
+    uint64_t h = 14695981039346656037ull;
+    if (!data_) return h;
+    const Data& d = *data_;
+    h = fnv_mix(h, d.tick);
+    h = fnv_mix(h, static_cast<uint64_t>(static_cast<int64_t>(d.me)));
+    h = fnv_mix(h, d.land ? 1ull : 0ull);
+    for (size_t i = 0; i < d.enemies.size(); ++i)
+        if (d.enemies[i]) h = fnv_mix(h, i + 1);
+    h = fnv_mix(h, (d.buttons.can_attack ? 1ull : 0ull) | (d.buttons.can_move ? 2ull : 0ull) |
+                       (d.buttons.controls_locked ? 4ull : 0ull));
+    h = fnv_bytes(h, std::string_view(d.weather.data(), d.weather.size()));
+    h = fnv_mix(h, d.units.size());
+    for (const Unit& u : d.units) {
+        h = fnv_mix(h, u.id);
+        h = fnv_mix(h, u.type);
+        h = fnv_mix(h, static_cast<uint64_t>(static_cast<int64_t>(u.owner)));
+        h = fnv_mix(h, u.team);
+        h = fnv_mix(h, u.contained_by);
+        h = fnv_float(h, u.health);
+        h = fnv_float(h, u.shield);
+        const uint64_t flags = (u.selected ? 1ull : 0ull) | (u.shield_on ? 2ull : 0ull) |
+                               (u.contained ? 4ull : 0ull) | (u.background ? 8ull : 0ull) |
+                               (u.jammed ? 16ull : 0ull) | (u.stealth ? 32ull : 0ull) |
+                               (u.fog ? 64ull : 0ull) | (u.ghost ? 128ull : 0ull) |
+                               (static_cast<uint64_t>(static_cast<uint8_t>(u.group)) << 8);
+        h = fnv_mix(h, flags);
+    }
+    h = fnv_mix(h, d.icons.size());
+    for (const ui::UnitIconLink& ic : d.icons) {
+        h = fnv_mix(h, ic.unit);
+        h = fnv_mix(h, ic.squad);
+    }
+    h = fnv_mix(h, d.orders.size());
+    if (d.full.present) {
+        const FullData& f = d.full;
+        h = fnv_mix(h, static_cast<uint64_t>(f.credits));
+        h = fnv_mix(h, static_cast<uint64_t>(static_cast<int64_t>(f.tech)));
+        h = fnv_mix(h, static_cast<uint64_t>(static_cast<int64_t>(f.pop)));
+        h = fnv_mix(h, static_cast<uint64_t>(static_cast<int64_t>(f.pop_cap)));
+        h = fnv_mix(h, f.cohesion_tight ? 1ull : 0ull);
+        h = fnv_mix(h, static_cast<uint64_t>(f.bombing_run.icon));
+        h = fnv_mix(h, f.bombing_run.disabled ? 1ull : 0ull);
+        h = fnv_float(h, f.bombing_run.dial);
+        h = fnv_mix(h, (f.command_buttons.retreat_enabled ? 1ull : 0ull) |
+                           (f.command_buttons.reinforce_enabled ? 2ull : 0ull) |
+                           (static_cast<uint64_t>(f.command_buttons.reinforce_count) << 8));
+        h = fnv_mix(h, f.wings.size());
+        for (const ui::HudWing& w : f.wings) {
+            h = fnv_mix(h, w.squadrons);
+            h = fnv_mix(h, w.ids.size());
+        }
+        h = fnv_mix(h, f.reinforcements.size());
+        for (const ui::HudReinforcement& r : f.reinforcements) {
+            h = fnv_mix(h, r.unit);
+            h = fnv_mix(h, r.count);
+            h = fnv_mix(h, r.available ? 1ull : 0ull);
+        }
+        h = fnv_mix(h, f.objectives.size());
+        h = fnv_mix(h, (f.meta.paused ? 1ull : 0ull) | (f.meta.fast_forward ? 2ull : 0ull) |
+                           (f.meta.end_hold_active ? 4ull : 0ull));
+    }
+    return h;
+}
 
 std::shared_ptr<const TacticalHudCopy> TacticalHudCopy::clone_immutable() const {
     auto out = std::make_shared<TacticalHudCopy>();
@@ -120,6 +360,7 @@ std::shared_ptr<const TacticalHudCopy> TacticalHudCopy::clone_immutable() const 
         c.team = u.team;
         c.team_type = u.team_type;
         c.surface = u.surface;
+        c.contained_by = u.contained_by;
         c.position = u.position;
         c.team_position = u.team_position;
         c.health = u.health;
@@ -148,18 +389,31 @@ std::shared_ptr<const TacticalHudCopy> TacticalHudCopy::clone_immutable() const 
         c.ability[0].assign(u.ability[0].data(), u.ability[0].size());
         c.ability[1].assign(u.ability[1].data(), u.ability[1].size());
     }
+    dst.full = src.full;
     return out;
 }
 
 bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const objects::ObjectStore* store,
                               const TacticalHudView& view, std::span<const ui::HudUnit> drawn) {
+    return capture(tick, b, store, view, drawn, nullptr);
+}
+
+bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const objects::ObjectStore* store,
+                              const TacticalHudView& view, std::span<const ui::HudUnit> drawn,
+                              const TacticalHudExtra* extra) {
     if (!data_) {
         data_ = std::make_unique<Data>();
         data_->storage.bytes += sizeof(Data);
     } else {
         data_->storage.bytes = 0;
         // Local input and the displayed units can change while the simulation is paused.
-        if (data_->tick == tick && data_->me == view.local_player && data_->land == !view.space &&
+        const bool same_extra = !extra ? !data_->full.present
+                                       : (data_->full.present &&
+                                          data_->full.meta.paused == extra->paused &&
+                                          data_->full.meta.fast_forward == extra->fast_forward &&
+                                          data_->full.meta.end_hold_active == extra->end_hold_active &&
+                                          data_->full.meta.end_hold_frames_left == extra->end_hold_frames_left);
+        if (same_extra && data_->tick == tick && data_->me == view.local_player && data_->land == !view.space &&
             data_->buttons.controls_locked == view.controls_locked && std::ranges::equal(data_->selection, view.selection) &&
             std::ranges::equal(data_->units, drawn, [&view](const Unit& x, const ui::HudUnit& u) {
                 return x.id == u.id && x.type == u.type && x.owner == u.owner && x.health == u.health &&
@@ -206,6 +460,11 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
         x.ghost = u.fog_ghost;
         const auto id = static_cast<objects::ObjectId>(x.id);
         x.shield_on = u.shield_on;
+        x.contained_by = 0u;
+        if (u.contained) {
+            const auto holder = b.contained_by(id);
+            if (holder > 0 && holder != objects::kNoObjectId) x.contained_by = static_cast<uint32_t>(holder);
+        }
         x.name = name_for(view, x);
         x.team = x.team_type = 0;
         x.team_position = {};
@@ -273,6 +532,194 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
             d.orders.push_back(entry);
         }
     }
+    if (!extra) {
+        d.full.present = false;
+        return true;
+    }
+
+    FullData& f = d.full;
+    f.present = true;
+    f.meta.paused = extra->paused;
+    f.meta.fast_forward = extra->fast_forward;
+    f.meta.controls_locked = view.controls_locked;
+    f.meta.presentation_cinematic = extra->presentation_cinematic;
+    f.meta.tutorial_player = extra->tutorial_player;
+    f.meta.end_hold_active = extra->end_hold_active;
+    f.meta.end_hold_frames_left = extra->end_hold_frames_left;
+
+    f.has_galaxy_stats = extra->galaxy != nullptr && d.me >= 0 &&
+                         static_cast<size_t>(d.me) < extra->galaxy->players().size();
+    if (f.has_galaxy_stats) {
+        f.credits = static_cast<int64_t>(extra->galaxy->credits(d.me));
+        f.tech = tactical_tech_shown(extra->galaxy->players()[static_cast<size_t>(d.me)].tech_level, view.space, view.standalone);
+        f.pop = static_cast<int32_t>(std::lround(b.population_used(d.me)));
+        f.has_cohesion = view.space;
+        if (view.space) f.cohesion_tight = b.fleet_cohesion(static_cast<uint8_t>(d.me));
+        const float cap = b.population_cap(d.me);
+        f.pop_cap = cap >= 0.0f ? static_cast<int32_t>(std::lround(cap)) : -1;
+    } else {
+        f.credits = 0;
+        f.tech = -1;
+        f.pop = 0;
+        f.pop_cap = -1;
+        f.has_cohesion = false;
+        f.cohesion_tight = false;
+    }
+    f.garrison_respawn = b.garrison_respawn(d.me);
+    f.sidebar_completed.assign(sidebar.completed.begin(), sidebar.completed.end());
+    f.sidebar_building.clear();
+    f.sidebar_building.reserve(sidebar.building.size());
+    for (const auto& [t, p] : sidebar.building) f.sidebar_building.emplace_back(static_cast<int32_t>(t), p);
+    f.sidebar_interdicted = sidebar.interdicted;
+
+    if (!view.space) {
+        f.bombing_run = make_bombing_run_button(view.controls_locked, b.bombing_run_available(d.me),
+                                                b.bombing_run_cooldown_fraction(d.me));
+    } else {
+        f.bombing_run = make_space_weapon_button(view.space_weapon_icon, view.faction_icon,
+                                                 b.special_weapons_allowed(d.me), view.controls_locked,
+                                                 view.space_weapon_ready);
+    }
+    f.bombard = {};
+    f.bombard.present = true;
+    f.bombard.shown = !view.space && b.bombardment_shown(d.me);
+    f.bombard.ready = f.bombard.shown && b.bombardment_available(d.me);
+    f.bombard.recharge = b.bombardment_recharge(d.me);
+
+    const objects::ObjectId tsw = b.first_tsw();
+    f.tsw = {};
+    f.tsw.present = true;
+    f.tsw.shown = view.space && view.faction_icon == 1 && tsw != objects::kNoObjectId;
+    f.tsw.ready = f.tsw.shown && b.tsw_state(tsw) == tactical::abilities::kTswReady;
+    f.tsw.pressed = view.tsw_pressed;
+
+    ui::HudCommandButtons& c = f.command_buttons;
+    c = {};
+    c.present = true;
+    c.controls_locked = view.controls_locked;
+    c.retreat_enabled = b.retreat_block(d.me) == 0 || b.retreat_cancellable(d.me);
+    const float running = b.retreat_countdown_progress();
+    const float allowed = b.retreat_allowed_progress();
+    c.retreat_dial = running >= 0.0f ? running : allowed < 1.0f ? allowed : -1.0f;
+    for (const sim::BattleReadView::Reserve& r : b.reserves(d.me)) {
+        ++c.reinforce_count;
+        if (!view.controls_locked && b.reinforce_block(d.me, r.galactic_id) == commands::RejectReason::None)
+            c.reinforce_enabled = true;
+    }
+    const float cap = b.population_cap(d.me);
+    if (cap >= 0.0f) {
+        c.pop_used = static_cast<int32_t>(std::lround(b.population_used(d.me)));
+        c.pop_cap = static_cast<int32_t>(std::lround(cap));
+    }
+
+    capture_wings(b, view, f.wings);
+    f.fleet_groups.clear();
+    f.fleet_groups_on = view.fleet_groups_option && b.fleet_groups_enabled();
+    if (f.fleet_groups_on) {
+        for (const sim::FleetGroup& fg : b.fleet_groups()) {
+            if (static_cast<int32_t>(fg.owner) != d.me) continue;
+            ui::HudFleetGroup h;
+            h.id = fg.id;
+            h.name = ui::utf8_to_utf32(fg.name);
+            h.locked = fg.locked;
+            for (const sim::FleetMember& m : fg.members) h.members.push_back(static_cast<uint32_t>(m.id));
+            f.fleet_groups.push_back(std::move(h));
+        }
+    }
+    f.reinforcements = reinforcement_pad(b, view, view.hud_types);
+    f.objectives.assign(extra->objectives.begin(), extra->objectives.end());
+
+    // Waypoints for local moving units when path lines are enabled or orders are queued.
+    f.waypoints.clear();
+    std::vector<uint32_t> line_units;
+    if (view.show_path_lines) {
+        for (const sim::BattleReadView::IconLink& k : links)
+            if (k.unit == k.squad) line_units.push_back(static_cast<uint32_t>(k.unit));
+    } else {
+        line_units.assign(view.selection.begin(), view.selection.end());
+    }
+    const terrain::MapData* ground = !view.space ? view.ground : nullptr;
+    for (const uint32_t id : line_units) {
+        const auto oid = static_cast<objects::ObjectId>(id);
+        const HudObject* o = find_object(view.objects, id);
+        if (!o || o->owner != d.me) continue;
+        const auto movement = b.movement(oid);
+        if (!movement || !movement->has_goal || movement->arrived) continue;
+        const auto& mv = *movement;
+        ui::HudWaypointLine l;
+        const ui::Vec3 here{o->position.x, o->position.y, o->position.z};
+        if (view.show_path_lines) {
+            auto at = [&](float x, float y) {
+                return ui::Vec3{x, y, ground ? ground->terrain.sample_height(x, y) + 1.0f : o->position.z};
+            };
+            std::vector<ui::Vec3> path;
+            for (const tactical::movement::V2 p : b.land_path(oid)) path.push_back(at(p.x, p.y));
+            if (path.empty())
+                for (const tactical::movement::V2 p : tactical::movement::sample_space_path(b.space_path(oid), 40.0f))
+                    path.push_back(at(p.x, p.y));
+            l.points = ui::remaining_route(here, path, at(mv.goal.x, mv.goal.y));
+            l.color = mv.atk_target >= 0 ? ui::kPathLineAttack : ui::kPathLineMove;
+            l.width_px = ui::kPathLineWidthPx;
+            for (const sim::BattleReadView::QueuedOrder& e : b.queued_orders(oid)) {
+                if (e.kind != sim::BattleReadView::QueuedOrder::Kind::Move) continue;
+                const ui::Vec3 p = at(e.x, e.y);
+                if (p.x != l.points.back().x || p.y != l.points.back().y) l.points.push_back(p);
+            }
+            if (l.points.size() > 1) f.waypoints.push_back(std::move(l));
+            continue;
+        }
+        l.points.push_back(here);
+        l.points.push_back({mv.goal.x, mv.goal.y, o->position.z});
+        for (const sim::BattleReadView::QueuedOrder& e : b.queued_orders(oid)) {
+            if (e.kind != sim::BattleReadView::QueuedOrder::Kind::Move) continue;
+            const ui::Vec3 p{e.x, e.y, o->position.z};
+            if (p.x != l.points.back().x || p.y != l.points.back().y) l.points.push_back(p);
+        }
+        if (l.points.size() > 2) f.waypoints.push_back(std::move(l));
+    }
+
+    f.has_builder = false;
+    f.builder_id = 0;
+    f.build_options.clear();
+    f.build_queue.clear();
+    if (store && b.production_enabled()) {
+        for (const uint32_t id : view.selection) {
+            if (id > 0x7FFFFFFFu) continue;
+            const auto opts = b.station_build_options(*store, d.me, static_cast<objects::ObjectId>(id));
+            if (opts.empty()) continue;
+            const Vec3 p = store->position(store->find(static_cast<objects::ObjectId>(id)));
+            f.has_builder = true;
+            f.builder_id = id;
+            f.builder_pos = {p.x, p.y, p.z};
+            for (const sim::BattleReadView::BuildOptionInfo& o : opts) {
+                ui::HudBuildOption e;
+                e.type_index = static_cast<uint16_t>(o.type);
+                e.icon = static_cast<size_t>(o.type) < view.hud_types.size() ? view.hud_types[static_cast<size_t>(o.type)].icon_name : std::string();
+                e.cost = o.cost;
+                e.queued = o.queued;
+                e.block = static_cast<ui::HudBuildOption::Block>(o.block);
+                if (view.types && static_cast<size_t>(o.type) < view.types->size())
+                    e.tooltip_key = std::string(ascii_trim(view.types->get_string(static_cast<objects::TypeIndex>(o.type), "Text_ID")));
+                f.build_options.push_back(std::move(e));
+            }
+            break;
+        }
+        const auto orders = b.production_queue(d.me);
+        for (size_t i = 0; i < orders.size(); ++i) {
+            const tactical::hangar::BuildOrder& o = orders[i];
+            if (o.type < 0) continue;
+            uint8_t index = 0;
+            for (size_t k = 0; k < i; ++k)
+                if (orders[k].builder == o.builder) ++index;
+            ui::HudQueueEntry e;
+            e.type_index = static_cast<uint16_t>(o.type);
+            e.icon = static_cast<size_t>(o.type) < view.hud_types.size() ? view.hud_types[static_cast<size_t>(o.type)].icon_name : std::string();
+            e.progress = o.total_frames > 0 ? 1.0f - static_cast<float>(o.frames_left) / static_cast<float>(o.total_frames) : 0.0f;
+            e.location = static_cast<uint32_t>(o.builder);
+            e.index = index;
+            f.build_queue.push_back(std::move(e));
+        }
+    }
     return true;
 }
 
@@ -333,6 +780,178 @@ void TacticalHudReader::fill(const TacticalHudCopy& copy, const ui::HudConstants
         queues_.back().steps.push_back(entry.step);
     }
     frame.order_queues = queues_;
+}
+
+void TacticalHudReader::fill_full(const TacticalHudCopy& copy, const ui::HudConstants& constants,
+                                  const TacticalHudStaticInfo& info, std::span<ui::HudUnit> live_units,
+                                  ui::TacticalHudFrame& frame) {
+    if (!copy.data_) return;
+    const auto& d = *copy.data_;
+    frame.world.local_player = d.me;
+    frame.world.land = d.land;
+    frame.world.interface_hidden = info.interface_hidden;
+    frame.world.health_bar_spacing_px = constants.health_bar_spacing;
+    frame.world.team_healthbar_offset = constants.team_healthbar_offset;
+    frame.world.hostile = {};
+    if (d.me >= 0) {
+        frame.world.hostile = [enemies = d.enemies](int32_t owner) {
+            return owner >= 0 && static_cast<size_t>(owner) < enemies.size() && enemies[static_cast<size_t>(owner)];
+        };
+    }
+    if (!info.selection_colors.empty()) {
+        selection_colors_.assign(info.selection_colors.begin(), info.selection_colors.end());
+        frame.world.selection_color = [colors = &selection_colors_](int32_t owner) {
+            if (owner < 0 || static_cast<size_t>(owner) >= colors->size()) return ui::Rgba8{255, 255, 255, 255};
+            return (*colors)[static_cast<size_t>(owner)];
+        };
+    }
+    if (!info.space_selection_blobs.empty() || !info.land_selection_blobs.empty()) {
+        space_blobs_.assign(info.space_selection_blobs.begin(), info.space_selection_blobs.end());
+        land_blobs_.assign(info.land_selection_blobs.begin(), info.land_selection_blobs.end());
+        land_garrison_blobs_.assign(info.land_garrison_selection_blobs.begin(), info.land_garrison_selection_blobs.end());
+        frame.world.selection_material = [this](int32_t owner, bool land, bool, bool garrison) -> std::string {
+            if (owner < 0) return {};
+            const auto idx = static_cast<size_t>(owner);
+            if (land && garrison) return idx < land_garrison_blobs_.size() ? land_garrison_blobs_[idx] : std::string();
+            const auto& table = land ? land_blobs_ : space_blobs_;
+            return idx < table.size() ? table[idx] : std::string();
+        };
+    }
+
+    // Merge published unit metadata onto main-interpolated live_units (both ascending by id).
+    size_t k = 0;
+    for (ui::HudUnit& u : live_units) {
+        while (k < d.units.size() && d.units[k].id < u.id) ++k;
+        if (k >= d.units.size() || d.units[k].id != u.id) continue;
+        const Unit& x = d.units[k];
+        u.shield_on = x.shield_on;
+        u.team = x.team;
+        u.team_type = x.team_type;
+        u.team_position = x.team_position;
+        u.control_group = x.group;
+        u.name = x.name;
+        if (!u.selected && !u.hovered) continue;
+        u.shield = x.shield;
+        u.bribed = x.bribed;
+        u.bomb = x.bomb;
+        u.garrison_flag = x.garrison;
+        u.garrison_slots = x.slots;
+        u.garrison_used = x.used;
+        u.weather_icon = ui::weather_status_icon(d.weather, x.accuracy, x.sight, constants.min_accuracy_for_icon,
+                                                 constants.min_sight_range_for_icon);
+        if (!x.surface) surfaces_.erase(u.id);
+        else {
+            auto& [surface, icon] = surfaces_[u.id];
+            if (surface != x.surface && !x.keep) icon = x.surface_icon;
+            surface = x.surface;
+            u.surface_icon = icon;
+        }
+        for (size_t i = 0; i < 2; ++i) u.ability_icon[i] = x.ability[i];
+    }
+    ui::assign_unit_icons(live_units, d.icons);
+
+    frame.order_buttons = d.buttons;
+    queues_.clear();
+    for (const auto& entry : d.orders) {
+        if (queues_.empty() || queues_.back().unit != entry.unit) queues_.push_back({entry.unit, entry.start, {}});
+        queues_.back().steps.push_back(entry.step);
+    }
+    frame.order_queues = queues_;
+    frame.objectives_hidden = info.objectives_hidden;
+    frame.icons_per_column = constants.icons_per_column;
+
+    if (!d.full.present) return;
+    const FullData& f = d.full;
+    if (f.has_galaxy_stats) {
+        frame.credits = f.credits;
+        frame.tech = f.tech;
+        frame.pop = f.pop;
+        frame.pop_cap = f.pop_cap;
+        if (f.has_cohesion) frame.cohesion_text = f.cohesion_tight ? U"Fleet cohesion: Tight (O)" : U"Fleet cohesion: Loose (O)";
+    }
+    frame.garrison_respawn = f.garrison_respawn;
+    sidebar_.completed = f.sidebar_completed;
+    sidebar_.building.clear();
+    sidebar_.building.reserve(f.sidebar_building.size());
+    for (const auto& [t, p] : f.sidebar_building) sidebar_.building.push_back({t, p});
+    sidebar_.weather_icon.assign(d.weather.data(), d.weather.size());
+    sidebar_.interdicted = f.sidebar_interdicted;
+    const objects::GameObjectTypes* st = info.types;
+    const std::span<const ui::HudTypeInfo> ht = info.hud_types;
+    sidebar_.type = [st, ht](int32_t t) {
+        ui::SidebarType o;
+        if (!st || t < 0 || static_cast<size_t>(t) >= st->size()) return o;
+        const auto ti = static_cast<objects::TypeIndex>(t);
+        o.tray = st->get_bool(ti, objects::tags::Show_In_Sidebar_Tray);
+        const auto level = [st, ti](const auto& tag) {
+            const objects::TypeIndex x = st->resolve_name(ascii_trim(st->get_string(ti, tag)));
+            return x == objects::kNone ? -1 : static_cast<int32_t>(x);
+        };
+        o.previous = level(objects::tags::Previous_Upgrade_Level_Type);
+        o.next = level(objects::tags::Next_Upgrade_Level_Type);
+        o.icon = ti < ht.size() ? ht[ti].icon_name : std::string();
+        return o;
+    };
+    frame.sidebar = &sidebar_;
+
+    waypoints_ = f.waypoints;
+    if (d.land) {
+        for (ui::HudWaypointLine& l : waypoints_) {
+            if (l.width_px > 0.0f) continue;
+            l.dash_world = constants.waypoint_dash_length;
+            l.gap_world = constants.waypoint_gap_length;
+            if (const double period = ui::waypoint_dash_period(l.dash_world, l.gap_world); period > 0.0)
+                l.phase_world = static_cast<float>(
+                    std::fmod(frame.time * 30.0 * static_cast<double>(constants.waypoint_dash_velocity), period));
+        }
+    }
+    frame.waypoints = waypoints_;
+
+    frame.bombing_run = f.bombing_run;
+    frame.bombard = f.bombard;
+    frame.tsw = f.tsw;
+    frame.tsw.pressed = info.tsw_pressed;
+    frame.command_buttons = f.command_buttons;
+    frame.command_buttons.reinforce_selected = info.reinforce_selected;
+    frame.command_buttons.beacon_enabled = info.beacon_ready;
+    frame.command_buttons.beacon_selected = info.beacon_selected;
+    frame.command_buttons.movie_mode = info.movie_mode;
+
+    wings_ = f.wings;
+    frame.wings = wings_;
+    frame.fleet_groups_on = f.fleet_groups_on;
+    fleet_groups_ = f.fleet_groups;
+    frame.fleet_groups = fleet_groups_;
+
+    frame.providers.reinforcements = [reinf = f.reinforcements](std::vector<ui::HudReinforcement>& out) { out = reinf; };
+
+    buy_bar_behind_camera_ = false;
+    build_opts_.clear();
+    if (f.has_builder && !f.build_options.empty()) {
+        float sx = 0.0f, sy = 0.0f;
+        if (!ui::project(frame.world.view, f.builder_pos, sx, sy)) {
+            buy_bar_behind_camera_ = true;
+        } else {
+            frame.has_build_anchor = true;
+            frame.build_anchor_px = {sx, sy};
+            frame.builder = f.builder_id;
+            build_opts_ = f.build_options;
+        }
+    }
+    frame.build_options = build_opts_;
+    frame.providers.build_queue = [q = f.build_queue](std::vector<ui::HudQueueEntry>& out) { out = q; };
+
+    if (!f.objectives.empty()) {
+        objectives_ = f.objectives;
+    } else {
+        objectives_.clear();
+        if (info.standalone) {
+            objectives_.emplace_back().text_key =
+                !d.land ? "TEXT_TACTICAL_PRIMARY_SPACE_ATTACK" : "TEXT_TACTICAL_PRIMARY_LAND_ATTACK";
+        }
+    }
+    frame.objectives = objectives_;
+    frame.paused = f.meta.paused;
 }
 
 bool TacticalHudReader::matches(const TacticalHudCopy& copy, std::span<const ui::HudUnit> live,

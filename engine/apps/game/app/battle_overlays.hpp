@@ -2,6 +2,7 @@
 // frame's regions and paths, and frame() joins them with the selection and current world pick.
 #pragma once
 
+#include <functional>
 #include <map>
 #include <span>
 
@@ -48,6 +49,9 @@ public:
     void on_local_order(const commands::EventData& ev, double now);
     void regions(const sim::BattleReadView* view, std::span<const render::SnapshotObject> objs, int32_t me,
                  bool land, bool list_open, bool placing, double now);
+    void regions(const std::function<bool(int32_t)>& is_enemy, std::span<const render::SnapshotObject> objs, int32_t me,
+                 bool land, bool list_open, bool placing, double now);
+    bool has_pulse(uint32_t id, double now) const { return light_pulse_type(id, now) != 0; }
     void waypoints(ui::TacticalHudFrame& hud, bool draw_world);
     const BattleOverlayFrame& frame(const TacticalTargeting& targeting, const ui::HudConstants& hud, BattleOverlayInput in, double now);
 

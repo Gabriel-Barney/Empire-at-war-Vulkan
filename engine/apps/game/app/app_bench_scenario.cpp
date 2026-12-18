@@ -54,7 +54,11 @@ bool App::bench_camera(ui::CameraParams& cp, int view, uint32_t w, uint32_t h) {
         scenario.anchor = cp.target;
     }
     if (view != scenario.view) return false;
-    const uint64_t cur_frame = tb ? tb->current_frame() : session_->host().frame();
+    const auto live_frame = [&]() {
+        const uint64_t cur_frame = tb ? tb->current_frame() : session_->host().frame();
+        return cur_frame;
+    };
+    const uint64_t cur_frame = (view == 2 && bview_.active() && !tb) ? published_battle_tick() : live_frame();
     const uint64_t ran = (bench_measuring() || bench_done()) && cur_frame >= driver_.bench.start_tick ? cur_frame - driver_.bench.start_tick : 0;
     const float alpha = bench_fixed() ? bench_alpha() : render_alpha();
     double cam_t = sim::bench::camera_time(ran, alpha);

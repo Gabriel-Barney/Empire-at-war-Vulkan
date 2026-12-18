@@ -1,5 +1,8 @@
 // Feedback after a galactic tick.
+#include <algorithm>
+
 #include "game_app.hpp"
+#include "bench_threaded.hpp"
 #include "alamo/data/values.hpp"
 #include "alamo/galactic/economy.hpp"
 #include "alamo/game/galactic_ability_fx.hpp"
@@ -317,6 +320,21 @@ void App::pump_battle_post_tick(const sim::TacticalBattle& battle_ref, const obj
             const bool corrupt = session_->battles() && session_->battles()->active_corruption_player() >= 0;  // mcx4 t13
             auto& observers = session_ui_.battle.observers;
             const sim::LiveBattleReadView overlay_view(*b);
+            if (bench_live_space()) {
+                BattleStreamsCaptureResult cap = capture_battle_streams_for_session(
+                    *session_, data_.types, local_player(), observers,
+                    [this](objects::TypeIndex type) { return shot_z_adjust(type); });
+                uint64_t acur = 0;
+                uint64_t ncur = 0;
+                if (session_ui_.battle.audio_stream) acur = session_ui_.battle.audio_stream->publish(std::move(cap.audio));
+                battle_overlays_.effects(overlay_view, now_s_);
+                if (session_ui_.battle.notice_stream) (void)session_ui_.battle.notice_stream->publish(std::move(cap.notices), &ncur);
+                if (!ui_.bench_rt.pending_ticks.empty()) {
+                    ui_.bench_rt.pending_ticks.back().audio_cursor = acur;
+                    ui_.bench_rt.pending_ticks.back().notice_cursor = ncur;
+                }
+                return;
+            }
 #ifdef ALAMO_SIM_HAVE_ANIM
             // #1912 (05a): capture AnimationSFXMaps SOUND rows and spin-away deaths into OrderedBattleAudioStream
             // at the tick (with positions and visibility evaluated at capture) and consume through BattleAudioCursor.
@@ -426,6 +444,105 @@ void App::pump_battle_post_tick(const sim::TacticalBattle& battle_ref, const obj
                 });
             }
             bview_.bombard_tick(bombard_flashes);  // #314 the bombardment lights, once per tick
+}
+
+
+void App::consume_published_battle_streams() {
+    auto& observers = session_ui_.battle.observers;
+    const auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay);
+    const bool log_events = !opt_.bench_ctrl.event_log.empty();
+    std::map<uint64_t, std::pair<uint32_t, uint64_t>> audio_by_seq;
+    std::map<uint64_t, std::pair<uint32_t, uint64_t>> notice_by_seq;
+    if (session_ui_.battle.audio_stream) {
+        uint64_t acur = session_ui_.battle.audio_stream->committed_cursor();
+        if (tb) acur = std::min(acur, tb->drained_audio_cursor());
+        if (acur > session_ui_.battle.audio_cursor.consumed_cursor()) {
+            if (log_events) {
+                std::vector<std::shared_ptr<const game::BattleAudioTickBatch>> pending;
+                session_ui_.battle.audio_stream->peek(acur, pending);
+                for (const auto& b : pending) {
+                    if (!b || b->sequence <= session_ui_.battle.audio_cursor.consumed_cursor()) continue;
+                    audio_by_seq.emplace(b->sequence, std::make_pair(b->cue_count(), b->deterministic_digest()));
+                }
+            }
+            if (!opt_.bench_reduced) {
+                session_ui_.battle.audio_cursor.play_up_to(*session_ui_.battle.audio_stream, acur, audio_, data_.types);
+            } else {
+                session_ui_.battle.audio_cursor.drain_without_draw(*session_ui_.battle.audio_stream, audio_, data_.types);
+            }
+        }
+    }
+    std::vector<sim::BattleRecords::BombardFlashEvent> bombard_flashes;
+    if (session_ui_.battle.notice_stream) {
+        uint64_t ncur = session_ui_.battle.notice_stream->committed_cursor();
+        if (tb) ncur = std::min(ncur, tb->drained_notice_cursor());
+        if (ncur > session_ui_.battle.notice_cursor.consumed_cursor()) {
+            if (log_events) {
+                std::vector<std::shared_ptr<const game::BattleNoticeTickBatch>> pending;
+                session_ui_.battle.notice_stream->peek(ncur, pending);
+                for (const auto& b : pending) {
+                    if (!b || b->sequence <= session_ui_.battle.notice_cursor.consumed_cursor()) continue;
+                    notice_by_seq.emplace(b->sequence, std::make_pair(b->cue_count(), b->deterministic_digest()));
+                }
+            }
+            session_ui_.battle.notice_cursor.consume(*session_ui_.battle.notice_stream, ncur,
+                                                     [&](const game::BattleNotice& n) {
+                if (opt_.bench_reduced) return;
+                switch (n.kind) {
+                    case game::BattleNoticeKind::ReserveGrew:
+                        session_ui_.presenter.flash_component("b_reinforcement", hud_consts_.cb_flash_count, now_s_);
+                        break;
+                    case game::BattleNoticeKind::Victory:
+                        session_ui_.battle.win_banner = txt(game::win_lose_banner_text(n.won, n.corruption_mission), U"");
+                        session_ui_.battle.win_banner_color = n.won ? hud_consts_.win_message_color : hud_consts_.lose_message_color;
+                        break;
+                    case game::BattleNoticeKind::BombardFlash:
+                        bombard_flashes.push_back({n.position, n.color, n.intensity, n.seconds});
+                        break;
+                    case game::BattleNoticeKind::RadarPing:
+                        observers.radar_events.ping(n.position.x, n.position.y, n.seconds);
+                        break;
+                    case game::BattleNoticeKind::IntroCue:
+                        if (!n.advisor_movie.empty() && !advisor_.story_playing()) {
+                            std::string err;
+                            if (open_advisor_movie(n.advisor_movie, true, &err)) {
+                                advisor_.light_loop = false;
+                                session_ui_.battle.intro_movie_line = n.speech_event;
+                            }
+                        }
+                        break;
+                    case game::BattleNoticeKind::SuperweaponCamera:
+                        break;
+                }
+            });
+        }
+    }
+    if (!bombard_flashes.empty()) bview_.bombard_tick(bombard_flashes);
+    if (!ui_.bench_rt.pending_ticks.empty()) {
+        if (log_events) {
+            for (const auto& pt : ui_.bench_rt.pending_ticks) {
+                game::BenchTickEventRow row;
+                row.tick = pt.tick;
+                row.sim_frame = pt.sim_frame;
+                row.snapshot_digest = pt.snapshot_digest;
+                row.hud_digest = pt.hud_digest;
+                row.transient_events = pt.transient_events;
+                uint64_t adig = 14695981039346656037ull;
+                uint64_t ndig = 14695981039346656037ull;
+                if (const auto it = audio_by_seq.find(pt.audio_cursor); it != audio_by_seq.end()) {
+                    row.audio_cues = it->second.first;
+                    adig = it->second.second;
+                }
+                if (const auto it = notice_by_seq.find(pt.notice_cursor); it != notice_by_seq.end()) {
+                    row.notice_cues = it->second.first;
+                    ndig = it->second.second;
+                }
+                row.event_digest = game::combine_tick_event_digest(pt.sim_frame, pt.transient_digest, adig, ndig);
+                ui_.bench_rt.event_log.push_back(row);
+            }
+        }
+        ui_.bench_rt.pending_ticks.clear();
+    }
 }
 
 }  // namespace alamo_game_app

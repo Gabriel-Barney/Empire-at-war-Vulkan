@@ -111,6 +111,8 @@ struct BattleAudioTickBatch {
     sim::PresentationEvents presentation_events;
 
     size_t owned_bytes() const;
+    uint32_t cue_count() const;
+    uint64_t deterministic_digest() const;
 };
 
 // Tick-tagged playback trace record for comparing skipped/repeated/minimized consumption against inline playback.
@@ -159,12 +161,15 @@ public:
 
     uint64_t committed_cursor() const;
     size_t pending_count() const;
+    size_t retained_bytes() const;
+    uint64_t dropped_batches() const;
 
 private:
     size_t max_batches_ = 256;
     mutable std::mutex mutex_;
     std::deque<std::shared_ptr<const BattleAudioTickBatch>> batches_;
     uint64_t committed_seq_ = 0;
+    uint64_t dropped_batches_ = 0;
 };
 
 // Main-thread playback helper & cursor: plays each batch exactly once in ascending tick order using captured-at-tick
