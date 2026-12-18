@@ -1,6 +1,7 @@
-// #1909 (10s · exchange): Bounded synchronized handoff, injected capture failure, out-of-band cancellation during
-// pacing wait, blocked full-queue publication and held ticks, responsive main-thread pumping, valid last complete
-// view retention, shared profiler guard, and zero surviving threads/jobs.
+// #1909 (10s · exchange) / #1922 (10): Bounded synchronized handoff, CommandAdmissionQueue bounded requests &
+// payload bytes, reserved reply space, gameplay feedback non-overtaking barrier, injected capture failure,
+// minimized presentation, out-of-band cancellation during pacing/saturation/held-ticks, responsive main-thread
+// pumping, valid last complete view retention, shared profiler guard, and zero surviving threads/jobs.
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -10,10 +11,13 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include "alamo/commands/command.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/profile.hpp"
+#include "alamo/game/command_admission.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/sim_owner.hpp"
 #include "alamo/jobs/job_system.hpp"
@@ -404,6 +408,331 @@ void test_deferred_initial_capture_guards(const Fixture& f) {
     }
 }
 
+// #1922: Bound BOTH requests AND payload bytes in CommandAdmissionQueue, reserve reply slot + bytes on acceptance,
+// verify explicit refusals, high-water marks, and zero dropped replies under saturation.
+void test_admission_bounded_requests_bytes_and_reply_retention(const Fixture& f) {
+    jobs::JobSystem js(jobs::JobSystemConfig{1});
+    game::GameSession sess(f.data, js, f.spec);
+    CHECK(sess.start());
+    CHECK(sess.tick());
+
+    const uint64_t gen = 11;
+    const uint64_t mode = sess.active_mode_instance();
+    CHECK(mode != 0);
+
+    // Tiny budgets: 4 requests, 4 replies, 128 inbox payload bytes, 64 reply payload bytes.
+    game::CommandAdmissionQueue q(/*inbox_capacity=*/4, /*reply_capacity=*/4, /*inbox_byte_capacity=*/128,
+                                  /*reply_byte_capacity=*/64);
+    CHECK(q.inbox_byte_capacity() == 128);
+    CHECK(q.reply_byte_capacity() == 64);
+
+    // Build a select command with 18 IDs (72+ bytes payload) -> 1 fits in 128B inbox, 2nd exceeds inbox byte cap!
+    std::vector<commands::ObjectId> ids;
+    for (uint32_t i = 1; i <= 18; ++i) ids.push_back(i);
+    const auto a1 = q.enqueue_command(gen, mode, commands::ev::select(ids));
+    CHECK(a1.accepted());
+    CHECK(q.inbox_size() == 1 && q.reserved_replies() == 1);
+    const size_t first_bytes = q.inbox_bytes();
+    CHECK(first_bytes > 64 && first_bytes <= 128);
+
+    const auto a2_over_bytes = q.enqueue_command(gen, mode, commands::ev::select(ids));
+    CHECK(a2_over_bytes.refused());
+    CHECK(a2_over_bytes.refusal == game::AdmissionRefusal::PayloadBudgetFull);
+    CHECK(q.stats().refused_bytes == 1);
+    CHECK(q.inbox_size() == 1 && q.reserved_replies() == 1);
+    CHECK(q.inbox_bytes() == first_bytes);
+
+    // Drain 1st request without taking replies yet (reply 1 is retained, 0 reply payload bytes).
+    const auto d1 = q.drain_on_owner(sess, gen, mode);
+    CHECK(d1.total_drained == 1 && d1.commands_scheduled == 1);
+    CHECK(q.inbox_size() == 0 && q.inbox_bytes() == 0);
+    CHECK(q.reply_size() == 1 && q.reserved_replies() == 0 && q.reply_bytes() == 0);
+
+    // Test reserved reply byte budget: 40-byte rename fits in 64B reply budget; a 2nd 40-byte rename is refused!
+    const std::string name40(40, 'A');
+    const std::string name20(20, 'B');
+    const auto r1 = q.enqueue_command(gen, mode, commands::ev::stop(), std::nullopt, {}, 101, name40);
+    CHECK(r1.accepted());
+    CHECK(q.reserved_reply_bytes() == 40);
+
+    const auto r2_over_reply_bytes = q.enqueue_command(gen, mode, commands::ev::stop(), std::nullopt, {}, 102, name40);
+    CHECK(r2_over_reply_bytes.refused());
+    CHECK(r2_over_reply_bytes.refusal == game::AdmissionRefusal::PayloadBudgetFull);
+    CHECK(q.stats().refused_bytes == 2);
+    CHECK(q.reserved_reply_bytes() == 40);
+
+    // Drain r1 so its 40 bytes move from reserved_reply_bytes into unread reply_bytes.
+    const auto d2 = q.drain_on_owner(sess, gen, mode);
+    CHECK(d2.total_drained == 1 && q.reply_size() == 2 && q.reply_bytes() == 40 && q.reserved_reply_bytes() == 0);
+
+    // While 40B remain unread in replies_, another 40B rename is STILL refused, while a 20B rename fits (60 <= 64).
+    const auto r3_still_over = q.enqueue_command(gen, mode, commands::ev::stop(), std::nullopt, {}, 103, name40);
+    CHECK(r3_still_over.refused() && r3_still_over.refusal == game::AdmissionRefusal::PayloadBudgetFull);
+    const auto r4_fits = q.enqueue_command(gen, mode, commands::ev::stop(), std::nullopt, {}, 104, name20);
+    CHECK(r4_fits.accepted() && q.reserved_reply_bytes() == 20);
+
+    // Saturate reply count (reply_size 2 + reserved 1 = 3 -> 1 slot left out of 4).
+    const auto r5_last_slot = q.enqueue_command(gen, mode, commands::ev::stop());
+    CHECK(r5_last_slot.accepted());
+    const auto r6_count_full = q.enqueue_command(gen, mode, commands::ev::stop());
+    CHECK(r6_count_full.refused() && r6_count_full.refusal == game::AdmissionRefusal::InboxFull);
+    CHECK(q.stats().refused_full == 1);
+
+    const auto d3 = q.drain_on_owner(sess, gen, mode);
+    CHECK(d3.total_drained == 2 && q.reply_size() == 4 && q.reply_bytes() == 60);
+    CHECK(q.reserved_replies() == 0 && q.reserved_reply_bytes() == 0);
+    CHECK(q.stats().replies_dropped == 0);
+
+    // Check high-water marks stayed within every configured bound.
+    CHECK(q.peak_inbox_size() <= 4);
+    CHECK(q.peak_reply_size() == 4);
+    CHECK(q.peak_inbox_bytes() <= 128);
+    CHECK(q.peak_reply_bytes() == 60);
+    CHECK(q.peak_retained_bytes() <= 128 + 64);
+
+    // Verify all 4 replies were retained intact in exact FIFO acceptance order.
+    std::vector<game::AdmissionAck> replies;
+    q.take_replies(replies);
+    CHECK(replies.size() == 4);
+    CHECK(replies[0].id == a1.id && replies[0].scheduled());
+    CHECK(replies[1].id == r1.id && replies[1].rename_name == name40);
+    CHECK(replies[2].id == r4_fits.id && replies[2].rename_name == name20);
+    CHECK(replies[3].id == r5_last_slot.id && replies[3].scheduled());
+    CHECK(q.reply_size() == 0 && q.reply_bytes() == 0 && q.retained_bytes() == 0);
+}
+
+// #1922: Prevent newer player orders from overtaking pending gameplay feedback (both in-queue feedback items and
+// cursor-based gameplay feedback barriers) and prove out-of-band cancellation is independent of full queues.
+void test_admission_gameplay_feedback_no_overtaking_and_cancel(const Fixture& f) {
+    jobs::JobSystem js(jobs::JobSystemConfig{1});
+    game::GameSession sess(f.data, js, f.spec);
+    CHECK(sess.start());
+    CHECK(sess.tick());
+
+    const uint64_t gen = 21;
+    const uint64_t mode = sess.active_mode_instance();
+    CHECK(mode != 0);
+
+    game::CommandAdmissionQueue q(/*inbox_capacity=*/4, /*reply_capacity=*/4, /*inbox_byte_capacity=*/512,
+                                  /*reply_byte_capacity=*/256);
+
+    // (a) Pending gameplay feedback in inbox prevents newer player orders from overtaking it.
+    const auto fb = q.enqueue_gameplay_feedback(gen, mode, commands::ev::select({101}));
+    CHECK(fb.accepted() && fb.is_gameplay_feedback);
+    CHECK(q.has_pending_gameplay_feedback() && q.pending_gameplay_feedback_count() == 1);
+
+    const auto newer_blocked_1 = q.enqueue_command(gen, mode, commands::ev::stop());
+    CHECK(newer_blocked_1.refused() && newer_blocked_1.refusal == game::AdmissionRefusal::FeedbackPending);
+    CHECK(q.stats().refused_feedback_pending == 1);
+
+    // Ordered control still passes through the control path while gameplay feedback is pending.
+    const auto ctrl_ok = q.enqueue_control(gen, mode, {game::ControlOpKind::SetFastForward, true, game::SimHold::None});
+    CHECK(ctrl_ok.accepted());
+
+    // Drain on owner: feedback moves into unread replies_ -> newer player orders STILL cannot overtake it!
+    const auto d1 = q.drain_on_owner(sess, gen, mode);
+    CHECK(d1.total_drained == 2 && d1.commands_scheduled == 1 && d1.controls_serviced == 1);
+    CHECK(q.has_pending_gameplay_feedback() && q.pending_gameplay_feedback_count() == 1);
+
+    const auto newer_blocked_2 = q.enqueue_command(gen, mode, commands::ev::stop());
+    CHECK(newer_blocked_2.refused() && newer_blocked_2.refusal == game::AdmissionRefusal::FeedbackPending);
+    CHECK(q.stats().refused_feedback_pending == 2);
+
+    // Once consumer takes replies and observes the gameplay feedback, newer orders are admitted again.
+    std::vector<game::AdmissionAck> replies;
+    q.take_replies(replies);
+    CHECK(replies.size() == 2);
+    CHECK(replies[0].id == fb.id && replies[0].is_gameplay_feedback && replies[0].scheduled());
+    CHECK(replies[1].id == ctrl_ok.id && replies[1].is_control && replies[1].scheduled());
+    CHECK(!q.has_pending_gameplay_feedback() && q.pending_gameplay_feedback_count() == 0);
+
+    const auto newer_ok = q.enqueue_command(gen, mode, commands::ev::stop());
+    CHECK(newer_ok.accepted());
+    (void)q.drain_on_owner(sess, gen, mode);
+    replies.clear();
+    q.take_replies(replies);
+    CHECK(replies.size() == 1 && replies[0].id == newer_ok.id && replies[0].scheduled());
+
+    // (b) Explicit cursor-based gameplay feedback barrier (synced with published/acknowledged event cursors).
+    q.note_published_feedback_cursor(5);
+    CHECK(q.has_pending_gameplay_feedback() && q.pending_gameplay_feedback_count() == 5);
+    const auto blocked_by_cursor = q.enqueue_command(gen, mode, commands::ev::stop());
+    CHECK(blocked_by_cursor.refused() && blocked_by_cursor.refusal == game::AdmissionRefusal::FeedbackPending);
+
+    q.acknowledge_feedback_cursor(3);
+    CHECK(q.has_pending_gameplay_feedback() && q.pending_gameplay_feedback_count() == 2);
+    const auto still_blocked_by_cursor = q.enqueue_command(gen, mode, commands::ev::stop());
+    CHECK(still_blocked_by_cursor.refused() && still_blocked_by_cursor.refusal == game::AdmissionRefusal::FeedbackPending);
+
+    q.acknowledge_feedback_cursor(5);
+    CHECK(!q.has_pending_gameplay_feedback() && q.pending_gameplay_feedback_count() == 0);
+    const auto after_cursor_ack = q.enqueue_command(gen, mode, commands::ev::stop());
+    CHECK(after_cursor_ack.accepted());
+    (void)q.drain_on_owner(sess, gen, mode);
+    replies.clear();
+    q.take_replies(replies);
+    CHECK(replies.size() == 1 && replies[0].scheduled());
+
+    // (c) Out-of-band cancellation is completely independent of full inbox, full replies, and feedback barriers.
+    q.reset();
+    q.set_capacities(/*inbox_capacity=*/2, /*reply_capacity=*/3);
+    const auto s1 = q.enqueue_command(gen, mode, commands::ev::stop());
+    CHECK(s1.accepted());
+    (void)q.drain_on_owner(sess, gen, mode);  // 1 unread reply in replies_
+    const auto s2 = q.enqueue_command(gen, mode, commands::ev::stop());
+    const auto s3 = q.enqueue_command(gen, mode, commands::ev::stop());
+    CHECK(s2.accepted() && s3.accepted());
+    // Both inbox (2/2) and reply capacity (1 unread + 2 reserved = 3/3) are now 100% saturated!
+    const auto s4_full = q.enqueue_command(gen, mode, commands::ev::stop());
+    CHECK(s4_full.refused() && s4_full.refusal == game::AdmissionRefusal::InboxFull);
+    q.note_published_feedback_cursor(9);
+
+    // Out-of-band cancel succeeds immediately despite complete queue saturation.
+    q.request_cancel();
+    CHECK(q.cancel_requested());
+
+    const auto after_cancel_cmd = q.enqueue_command(gen, mode, commands::ev::stop());
+    CHECK(after_cancel_cmd.refused() && after_cancel_cmd.refusal == game::AdmissionRefusal::Cancelled);
+    const auto after_cancel_ctrl =
+        q.enqueue_control(gen, mode, {game::ControlOpKind::Pause, true, game::SimHold::None});
+    CHECK(after_cancel_ctrl.refused() && after_cancel_ctrl.refusal == game::AdmissionRefusal::Cancelled);
+
+    // Owner drain under cancellation refuses queued requests with Cancelled without dropping any replies.
+    const auto d_cancel = q.drain_on_owner(sess, gen, mode);
+    CHECK(d_cancel.total_drained == 2 && d_cancel.commands_scheduled == 0 && d_cancel.refused == 2);
+    CHECK(q.reply_size() == 3 && q.reserved_replies() == 0 && q.stats().replies_dropped == 0);
+
+    replies.clear();
+    q.take_replies(replies);
+    CHECK(replies.size() == 3);
+    CHECK(replies[0].id == s1.id && replies[0].scheduled());
+    CHECK(replies[1].id == s2.id && replies[1].refused() && replies[1].refusal == game::AdmissionRefusal::Cancelled);
+    CHECK(replies[2].id == s3.id && replies[2].refused() && replies[2].refusal == game::AdmissionRefusal::Cancelled);
+}
+
+// #1922: End-to-end SimOwner + CommandAdmissionQueue under minimized presentation, simultaneous saturation of
+// snapshot and command queues, and clean out-of-band cancellation with zero dropped replies or surviving threads.
+void test_sim_owner_minimized_and_saturated_admission_cancel(const Fixture& f) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::SimOwnerConfig cfg;
+    cfg.data = &f.data;
+    cfg.sim_js = &js;
+    cfg.spec = f.spec;
+    cfg.max_ticks = 200;
+    cfg.queue_capacity = 2;
+    cfg.block_when_full = true;
+
+    game::CommandAdmissionQueue admission(/*inbox_capacity=*/2, /*reply_capacity=*/3, /*inbox_byte_capacity=*/256,
+                                          /*reply_byte_capacity=*/128);
+    constexpr uint64_t kGen = 42;
+
+    std::mutex mu;
+    std::condition_variable cv;
+    bool blocked_on_publish = false;
+    game::GameSession* owner_session = nullptr;
+    std::atomic<uint64_t> active_mode{0};
+
+    game::SimOwnerHooks hooks;
+    hooks.on_session_ready = [&](game::GameSession& s, std::string&) {
+        owner_session = &s;
+        active_mode.store(s.active_mode_instance(), std::memory_order_release);
+        return true;
+    };
+    hooks.on_after_tick = [&](const game::GameSession& s, uint64_t, std::string&) {
+        if (owner_session == &s) {
+            (void)admission.drain_on_owner(*owner_session, kGen, owner_session->active_mode_instance());
+        }
+        return true;
+    };
+    hooks.on_publish_blocked = [&](uint64_t) {
+        std::lock_guard<std::mutex> lk(mu);
+        blocked_on_publish = true;
+        cv.notify_all();
+    };
+    hooks.capture_fn = [&](const game::GameSession& s, jobs::JobSystem&, uint64_t seq,
+                           std::shared_ptr<const void>& out_payload, size_t& out_bytes, std::string&) {
+        auto pub = make_pub(f, s, seq);
+        out_bytes = pub->copy_bytes;
+        out_payload = pub;
+        return true;
+    };
+
+    game::SimOwner owner;
+    std::string err;
+    CHECK(owner.start(cfg, hooks, &err));
+
+    // Phase 1: Minimized presentation — retain initial view (drawn before minimize) while continuing to pop
+    // publications and consume admission replies so tiny queue_capacity = 2 never stalls.
+    const auto retained_before_minimize = owner.latest_publication();
+    CHECK(retained_before_minimize && retained_before_minimize->payload);
+
+    const uint64_t mode = active_mode.load(std::memory_order_acquire);
+    CHECK(mode != 0);
+    uint64_t popped_count = 0;
+    uint64_t replies_seen = 0;
+    const auto phase1_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while ((popped_count < 6 || replies_seen < 2) && std::chrono::steady_clock::now() < phase1_deadline) {
+        if (admission.inbox_size() == 0 && admission.reply_size() == 0) {
+            (void)admission.enqueue_command(kGen, mode, commands::ev::stop());
+        }
+        if (const auto p = owner.pop_publication()) {
+            ++popped_count;
+        }
+        std::vector<game::AdmissionAck> reps;
+        admission.take_replies(reps);
+        replies_seen += reps.size();
+        std::this_thread::yield();
+    }
+    CHECK(popped_count >= 6);
+    CHECK(replies_seen >= 2);
+
+    // Phase 2: Pause consumer draining -> SimOwner blocks on full queue_capacity = 2; also saturate admission queue!
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        blocked_on_publish = false;
+    }
+    (void)owner.pop_publication();
+    {
+        std::unique_lock<std::mutex> lk(mu);
+        CHECK(cv.wait_for(lk, std::chrono::seconds(5), [&] { return blocked_on_publish; }));
+    }
+    CHECK(owner.queued_count() == 2);
+
+    // Fill admission inbox to capacity while owner is blocked on full publication queue.
+    size_t accepted_while_blocked = 0;
+    bool saw_full_refusal = false;
+    for (int i = 0; i < 6; ++i) {
+        const auto a = admission.enqueue_command(kGen, mode, commands::ev::stop());
+        if (a.accepted()) {
+            ++accepted_while_blocked;
+        } else if (a.refused() && a.refusal == game::AdmissionRefusal::InboxFull) {
+            saw_full_refusal = true;
+        }
+    }
+    CHECK(accepted_while_blocked > 0);
+    CHECK(saw_full_refusal);
+
+    // Phase 3: Out-of-band cancellation on both admission queue and SimOwner wakes immediately without draining!
+    const auto t0 = std::chrono::steady_clock::now();
+    admission.request_cancel();
+    owner.request_stop();
+    owner.join();
+    const auto stop_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(stop_ms < 500);
+    CHECK(!owner.running() && !owner.failed());
+    CHECK(admission.cancel_requested());
+    CHECK(admission.stats().replies_dropped == 0);
+
+    // Both the pre-minimization retained view and the latest complete view remain valid after teardown.
+    const auto ps_retained = std::static_pointer_cast<const render::PublishedSnapshot>(retained_before_minimize->payload);
+    CHECK(ps_retained && ps_retained->snapshot && ps_retained->appearance);
+    const auto latest = owner.latest_publication();
+    CHECK(latest && latest->payload && latest->timing.sequence >= 6);
+    const auto ps_latest = std::static_pointer_cast<const render::PublishedSnapshot>(latest->payload);
+    CHECK(ps_latest && ps_latest->snapshot && ps_latest->appearance);
+}
+
 }  // namespace
 
 int main() {
@@ -416,6 +745,9 @@ int main() {
         test_held_tick_with_full_queue_responsive_pumping_and_cancel(f);
         test_shared_profiler_guard_mid_run(f);
         test_deferred_initial_capture_guards(f);
+        test_admission_bounded_requests_bytes_and_reply_retention(f);
+        test_admission_gameplay_feedback_no_overtaking_and_cancel(f);
+        test_sim_owner_minimized_and_saturated_admission_cancel(f);
     }
     std::error_code ec;
     remove_all_long(f.root, ec);

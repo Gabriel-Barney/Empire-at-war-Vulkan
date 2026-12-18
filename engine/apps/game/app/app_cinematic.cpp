@@ -108,17 +108,17 @@ void App::cinematic_step() {
     if (screen() == Screen::Battle) glory_death_path();  // #572: every frame, so a clone counts once, as it appears
     if (cine().cam.active()) battle_cam_step();
     if (!cine().shot.active()) return;
-    const auto b = sim::live_battle_view(battle());
-    if (!b || !bview_.active()) {
+    if (!bview_.active()) {
         cinematic_reset();
         return;
     }
-    if (cine().shot.expired(b->frame())) {  // the shot timer (765 frames)
+    const uint32_t f = static_cast<uint32_t>(published_battle_tick());
+    if (cine().shot.expired(f)) {  // the shot timer (765 frames)
         ++camera_.completed;
         tsw_shot_end();
         return;
     }
-    cine().clock = cine().shot.clock(b->frame());
+    cine().clock = cine().shot.clock(f);
 }
 
 // after the frame's Lua ops (lua_presentation) - the hand-over timer on the battle frame, the scripts' lock
@@ -464,12 +464,12 @@ GloryLoader App::glory_loader() const {
 // gates, the cursor re-baseline and +0x34a are not modelled; the first glory shot of a battle is not gated (+0x3a0's
 // start value is not traced [M]).
 void App::glory_death_path() {
-    const auto b = sim::live_battle_view(battle());
-    if (!b || !bview_.active()) return;
+    if (!bview_.active()) return;
+    const uint32_t f = static_cast<uint32_t>(published_battle_tick());
     for (const render::SnapshotObject& o : bview_.frame().objects) {
         if ((o.flags & render::kSnapDeathClone) == 0 || !cine().glory_seen.insert(o.id).second) continue;
         if (cine().cam.state() != BattleCam::State::Movie) continue;
-        if (cine().glory_any && b->frame() - cine().glory_frame < static_cast<uint32_t>(5 * kCinematicFps)) continue;
+        if (cine().glory_any && f - cine().glory_frame < static_cast<uint32_t>(5 * kCinematicFps)) continue;
         const std::vector<std::string> files = glory_files(o.type);
         if (files.empty()) continue;
         ObjectFrame frame;
@@ -485,7 +485,7 @@ void App::glory_death_path() {
         cine().cam.death_glory(ok ? std::optional<BattleCamShot>(glory_shot(io, g)) : std::nullopt);
         if (ok) {
             cine().interesting.current = static_cast<uint32_t>(o.id);
-            cine().glory_frame = b->frame();
+            cine().glory_frame = f;
             cine().glory_any = true;
         }
         battle_cam_sync();

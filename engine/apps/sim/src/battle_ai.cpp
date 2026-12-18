@@ -474,13 +474,27 @@ bool BattleAi::start(std::vector<std::string>* diag, ai::PlanPrebuild* ahead) {
     capture_lane_view();
     lane_job_.frame = host_->frame();  // #632: the start scripts' writes are stamped like a job's
     lane_job_.seq0 = lane_seq_;
-    lane_job_.open = true;
-    set_thinking(true);  // the start scripts read only the view
-    const bool ok = world_->start(diag);
-    set_thinking(false);
-    set_build_time_multipliers();
-    queue_global_writes();  // slice 4e (part 3)
-    lane_job_.open = false;
+    struct StartScope {
+        BattleAi& a;
+        explicit StartScope(BattleAi& ai) : a(ai) {
+            a.lane_job_.open = true;
+            a.set_thinking(true);
+        }
+        ~StartScope() {
+            a.set_thinking(false);
+            a.lane_job_.open = false;
+        }
+        StartScope(const StartScope&) = delete;
+        StartScope& operator=(const StartScope&) = delete;
+    };
+    bool ok = false;
+    {
+        const StartScope scope(*this);  // the start scripts read only the view; unwinds cleanly on throw
+        ok = world_->start(diag);
+        set_thinking(false);
+        set_build_time_multipliers();
+        queue_global_writes();  // slice 4e (part 3)
+    }
     lane_publish_copies();  // #633: what movement and Prevent_AI_Usage read until the first job is collected
     lane_rebuild_difficulty();  // #634
     lane_seq_ += static_cast<uint32_t>(lane_job_.batch.size());
@@ -531,8 +545,8 @@ void BattleAi::update() {
         } else {
             g_lane_threaded_jobs.fetch_add(1);
             if (!lane_thread_) lane_thread_ = std::make_unique<LaneThread>(js);
-            lane_thread_->run([this] { lane_job_body(); });
             lane_wait_ = [t = lane_thread_.get()] { t->wait(); };
+            lane_thread_->run([this] { lane_job_body(); });
         }
     } else {
         world_->update(static_cast<int64_t>(host_->frame()), b_->frame());
@@ -584,6 +598,8 @@ void BattleAi::lane_join() {
             ALAMO_PROFILE_SCOPE("tac.ai.lane_wait");  // #748: the critical lane waiting for the AI job (wall clock only)
             wait();  // rethrows what the job threw
         } catch (...) {
+            lane_job_.pending = false;
+            lane_job_.open = false;
             world_->claim_scripts();
             throw;
         }

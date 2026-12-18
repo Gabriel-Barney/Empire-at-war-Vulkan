@@ -1,6 +1,7 @@
 #include "alamo/game/battle_notice_batch.hpp"
 
 #include <algorithm>
+#include <cstring>
 
 namespace alamo::game {
 
@@ -8,6 +9,40 @@ size_t BattleNoticeTickBatch::owned_bytes() const {
     size_t n = sizeof(BattleNoticeTickBatch) + notices.size() * sizeof(BattleNotice);
     for (const BattleNotice& x : notices) n += x.speech_event.size() + x.advisor_movie.size();
     return n;
+}
+
+uint64_t BattleNoticeTickBatch::deterministic_digest() const {
+    auto mix = [](uint64_t h, uint64_t v) {
+        h ^= v;
+        h *= 1099511628211ull;
+        return h;
+    };
+    auto mix_f = [&](uint64_t h, float f) {
+        uint32_t bits = 0;
+        std::memcpy(&bits, &f, sizeof(bits));
+        return mix(h, bits);
+    };
+    auto mix_s = [&](uint64_t h, std::string_view sv) {
+        h = mix(h, sv.size());
+        for (const char c : sv) h = mix(h, static_cast<uint8_t>(c));
+        return h;
+    };
+    uint64_t h = 14695981039346656037ull;
+    h = mix(h, tick);
+    h = mix(h, notices.size());
+    for (const BattleNotice& x : notices) {
+        h = mix(h, static_cast<uint64_t>(x.kind));
+        h = mix(h, static_cast<uint64_t>(static_cast<int64_t>(x.player)));
+        h = mix(h, (x.won ? 1ull : 0ull) | (x.corruption_mission ? 2ull : 0ull));
+        h = mix_f(h, x.position.x);
+        h = mix_f(h, x.position.y);
+        h = mix(h, static_cast<uint64_t>(x.tsw_cue.object));
+        h = mix(h, static_cast<uint64_t>(x.tsw_cue.kind));
+        h = mix(h, x.tsw_cue.frame);
+        h = mix_s(h, x.speech_event);
+        h = mix_s(h, x.advisor_movie);
+    }
+    return h;
 }
 
 BattleNoticeTickBatch capture_battle_notices_tick(const sim::BattleReadView& rv, const objects::ObjectStore& store,
@@ -146,6 +181,14 @@ uint64_t OrderedBattleNoticeStream::committed_cursor() const {
 size_t OrderedBattleNoticeStream::pending_count() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return batches_.size();
+}
+
+size_t OrderedBattleNoticeStream::retained_bytes() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    size_t n = 0;
+    for (const auto& b : batches_)
+        if (b) n += b->owned_bytes();
+    return n;
 }
 
 uint64_t OrderedBattleNoticeStream::saturation_count() const {

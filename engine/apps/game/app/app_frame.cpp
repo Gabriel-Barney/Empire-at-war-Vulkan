@@ -334,7 +334,18 @@ bool App::render_frame() {
                                   &draw_stats_);
     }
     // HUD + dialogs.
-    const bool fast_forward = session_ && session_->fast_forward_active();
+    bool fast_forward = false;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    if (battle_view && bview_.active()) {
+        if (const auto pub = bview_.latest_publication()) {
+            if (const auto hc = published_hud_copy(*pub); hc && hc->has_full_data())
+                fast_forward = hc->meta().fast_forward;
+        }
+    } else
+#endif
+    {
+        fast_forward = session_ && session_->fast_forward_active();
+    }
     ui_.galactic_hud.buttons().set_fast_forward(fast_forward);
     ui_.tactical_hud.buttons().set_fast_forward(fast_forward);
     ui::HudDrawList hud_list, dialogs;
@@ -484,8 +495,27 @@ bool App::render_frame() {
     if (driver_.fading())
         black(ui::kHudLayers - 1, driver_.fade_alpha(now_s_, demo_session(), demo_frame, demo_ready));
     // Playtest QA D1: the end-of-battle hold ends in a fade to black over its last 2 s [port]
-    if (const auto hb = sim::live_battle_view(battle()); hb && hb->end_hold_active())
-        black(ui::kHudLayers - 1, 1.0f - std::min(static_cast<float>(hb->end_hold_frames_left()) / 60.0f, 1.0f));
+    {
+        bool end_hold = false;
+        uint32_t end_hold_left = 0;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+        if (bview_.active()) {
+            if (const auto pub = bview_.latest_publication()) {
+                if (const auto hc = published_hud_copy(*pub); hc && hc->has_full_data()) {
+                    const auto m = hc->meta();
+                    end_hold = m.end_hold_active;
+                    end_hold_left = m.end_hold_frames_left;
+                }
+            }
+        } else
+#endif
+        if (const auto hb = sim::live_battle_view(battle()); hb && hb->end_hold_active()) {
+            end_hold = true;
+            end_hold_left = hb->end_hold_frames_left();
+        }
+        if (end_hold)
+            black(ui::kHudLayers - 1, 1.0f - std::min(static_cast<float>(end_hold_left) / 60.0f, 1.0f));
+    }
     info_ui_.dialogs.build_overlay(dialogs);  // data-chart lines over IDC_DATA_CHART_IMAGE
     if (menu_.credits.active() && !menu_.credits.build(dialogs, *ui_.fonts, *canvas, now_s_, &hud_images_)) end_credits();  // ended
     if (auto& prompt = session_ui_.panels.rename; prompt.active()) prompt.build(dialogs, *ui_.fonts, *canvas, now_s_);
@@ -869,13 +899,14 @@ void App::frame() {
             else demo_camera();
         }
     };
-    story_frame_ops.presentation = [this] { lua_presentation(); };
-    story_frame_ops.linked = [this] { return story_link(); };
+    story_frame_ops.presentation = [this] { if (!bench_live_space()) lua_presentation(); };
+    story_frame_ops.linked = [this] { return bench_live_space() ? std::optional<game::StoryOverlay::Link>{} : story_link(); };
     story_frame_ops.rewards = [this] {
+        if (bench_live_space()) return;
         hologram_step();  // #331 the corruption talking head, every galactic frame
         story_reward_step();
     };
-    story_frame_ops.scene = [this] { return story_scene(); };
+    story_frame_ops.scene = [this] { return bench_live_space() ? game::StoryOverlay::Scene{} : story_scene(); };
     story_frame_ops.movies = [this] {
         if (screen() == Screen::Galactic && session_) galactic_screens();
         if (bench_active()) bench_autopilot();  // BM2a: battle prompts, load screens, battle-end and story dialogs, movies
@@ -897,7 +928,7 @@ void App::frame() {
             }
         }
     };
-    story_frame_ops.notifications = [this] { story_ui_step(); };
+    story_frame_ops.notifications = [this] { if (!bench_live_space()) story_ui_step(); };
     story_.step({now_s_, ui_.gui.has_focus(), static_cast<StoryPlayback::Screen>(screen()), totals_.battles, session_.get()},
                 session_ui_.playback, session_ui_.presenter, session_ui_.transition, story_frame_ops);
     // 4. Render, 5. audio (listener from the camera).
@@ -911,8 +942,20 @@ void App::frame() {
             script_.control.shot_path = opt_.bench.png_dir + name;
         }
     }
+    // Decision B / #1924: Enforce zero live session reads across the entire presentation + HUD + audio + notices +
+    // diagnostics section of full space replays via GameSession::ScopedPresentationGuard.
+    const bool guard_pres = bench_live_space() && bview_.active() && screen() == Screen::Battle;
+    std::optional<game::GameSession::ScopedPresentationGuard> pres_guard;
+    if (guard_pres) {
+        pres_guard.emplace();
+        consume_published_battle_streams();
+        bench_maybe_hold_present();
+        bench_probe_local_click();
+    }
     const auto render0 = Clock::now();
-    if (session_) session_ui_.panels.expire_renames(session_->host().frame());
+    if (!guard_pres) {
+        if (session_) session_ui_.panels.expire_renames(session_->host().frame());
+    }
     const bool rendered = render_frame();
     ft_.render = static_cast<float>(ms_since(render0));
     if (!rendered) {
@@ -936,7 +979,7 @@ void App::frame() {
             audio_.set_listener({cp.eye.x, cp.eye.y, cp.eye.z}, {cp.target.x, cp.target.y, cp.target.z}, cinematic, fog_skip);
         }
         audio_flags();  // OI host: modal / GUI-only / attract
-        story_lua_log();
+        if (!bench_live_space()) story_lua_log();
         audio_.set_app_active(win_.app_active() || !live_input());
         audio_.update(bench_active() ? (driver_.bench.ticked ? 1.0f / 30.0f : 0.0f) : dt_);
         ft_.audio = static_cast<float>(ms_since(audio0));
@@ -951,7 +994,14 @@ void App::frame() {
     // Stamp frame-end mode and scene / streaming counters for per-mode reports and hitch diagnostics.
     ft_.mode = current_profile_mode();
     const auto* tb_frame = threaded_bench_ptr(driver_.bench.threaded_replay);
-    ft_.sim_tick = session_ ? session_->host().frame() : (tb_frame ? tb_frame->current_frame() : 0);
+    if (bview_.active()) {
+        ft_.sim_tick = published_battle_tick();
+    } else {
+        ft_.sim_tick = session_ ? session_->host().frame() : (tb_frame ? tb_frame->current_frame() : 0);
+    }
+    if (bench_measuring() && opt_.bench_ctrl.present_delay_ms > 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(opt_.bench_ctrl.present_delay_ms));
+    }
     if (bview_.active()) {
         if (const auto pub = bview_.latest_publication()) ft_.pub_completed_ns = pub->timing.completed_ns;
     }
@@ -980,6 +1030,14 @@ void App::frame() {
                       draw_stats_.draws);
         win_.set_title(title);
     }
+}
+
+uint64_t App::published_battle_tick() const {
+    if (bview_.active()) {
+        if (const auto pub = bview_.latest_publication()) return pub->timing.tick;
+    }
+    if (const auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay)) return tb->current_frame();
+    return 0;
 }
 
 // ------------------------------------------------------------------------------------------------ presentation on/off check

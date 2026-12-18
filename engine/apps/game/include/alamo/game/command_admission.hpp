@@ -1,12 +1,14 @@
-// #1915 (06): correlated command and control admission, bounded inbox with reserved reply capacity, stable object
-// identity validation, and selection / rename reconciliation on actual scheduler acknowledgements.
+// #1915 (06) / #1922 (10): correlated command and control admission, bounded inbox and payload byte budgets with
+// reserved reply capacity, gameplay feedback non-overtaking barrier, out-of-band cancellation independent of full
+// queues, stable object identity validation, and selection / rename reconciliation on actual scheduler acks.
 //
 // Three distinct lifecycle stages are tracked explicitly:
-//   1. Queue acceptance (AckStage::Accepted): request entered the bounded inbox with a reserved reply slot.
+//   1. Queue acceptance (AckStage::Accepted): request entered the bounded inbox with reserved reply slot & bytes.
 //   2. Scheduling (AckStage::Scheduled): owner validated session generation, mode instance and stable object identity,
 //      then admitted the command/control to CommandScheduler, returning the actual (sequence, effect_tick).
 //   3. Gameplay outcome (GameplayOutcome::Pending / Applied / RejectedBySim): observed only after effect_tick drains.
 #pragma once
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -33,7 +35,7 @@ inline constexpr RequestId kNoRequestId = 0;
 struct StableObjectRef {
     objects::ObjectId id = objects::kNoObjectId;
     uint32_t slot = 0;
-    uint32_t creation_gen = 0;               // ObjectHandle::generation() (0 = generation unchecked)
+    uint32_t creation_gen = 0;                 // ObjectHandle::generation() (0 = generation unchecked)
     objects::TypeIndex type = objects::kNone;  // kNone = type unchecked
 
     static StableObjectRef from_handle(objects::ObjectId oid, objects::ObjectHandle h,
@@ -50,7 +52,10 @@ struct StableObjectRef {
 
 enum class AdmissionRefusal : uint8_t {
     None = 0,
-    InboxFull,           // bounded inbox or reply capacity saturated; request was not enqueued
+    InboxFull,           // bounded inbox or reply slot capacity saturated; request was not enqueued
+    PayloadBudgetFull,   // bounded inbox or reply payload byte budget saturated; request was not enqueued
+    FeedbackPending,     // pending gameplay feedback must drain/be consumed before newer player orders
+    Cancelled,           // out-of-band cancellation requested; queue closed to new requests
     NoSession,           // session missing or not started
     ReplayActive,        // replay stream owns commands; live submits refused
     StaleGeneration,     // request session_generation != active generation
@@ -90,6 +95,7 @@ struct AdmissionRequest {
     std::vector<uint32_t> predicted_selection;
     uint32_t rename_object = 0;
     std::string rename_name;
+    bool is_gameplay_feedback = false;
 };
 
 enum class AckStage : uint8_t {
@@ -99,9 +105,9 @@ enum class AckStage : uint8_t {
 };
 
 enum class GameplayOutcome : uint8_t {
-    Pending = 0,       // effect_tick has not drained yet
-    Applied = 1,       // drained and accepted by simulation rules on effect_tick
-    RejectedBySim = 2, // drained on effect_tick and rejected by simulation rules
+    Pending = 0,        // effect_tick has not drained yet
+    Applied = 1,        // drained and accepted by simulation rules on effect_tick
+    RejectedBySim = 2,  // drained on effect_tick and rejected by simulation rules
 };
 
 struct AdmissionAck {
@@ -120,6 +126,7 @@ struct AdmissionAck {
     uint32_t rename_object = 0;
     std::string rename_name;
     GameplayOutcome gameplay_outcome = GameplayOutcome::Pending;
+    bool is_gameplay_feedback = false;
 
     bool accepted() const noexcept { return stage == AckStage::Accepted; }
     bool scheduled() const noexcept { return stage == AckStage::Scheduled; }
@@ -130,6 +137,9 @@ struct AdmissionStats {
     uint64_t accepted = 0;
     uint64_t scheduled = 0;
     uint64_t refused_full = 0;
+    uint64_t refused_bytes = 0;
+    uint64_t refused_feedback_pending = 0;
+    uint64_t refused_cancelled = 0;
     uint64_t refused_stale_gen = 0;
     uint64_t refused_stale_mode = 0;
     uint64_t refused_stale_target = 0;
@@ -150,25 +160,61 @@ struct AdmissionDrainSummary {
     std::optional<SimHold> gate_hold_update;
 };
 
+// Payload byte accounting used by CommandAdmissionQueue's bounded byte budgets.
+size_t request_payload_bytes(const AdmissionRequest& req) noexcept;
+size_t reply_payload_bytes(const AdmissionAck& ack) noexcept;
+
 // Validates `ref` against `store`: object must exist, be active, match slot+generation (if non-zero), and match type (if set).
 bool validate_stable_target(const objects::ObjectStore& store, const StableObjectRef& ref) noexcept;
 
-// Thread-safe bounded FIFO admission queue with reserved reply capacity.
-// Invariant: replies_.size() + reserved_replies_ <= reply_capacity_ at all times, so an accepted request NEVER drops its reply.
+// Thread-safe bounded FIFO admission queue with reserved reply capacity (both request count and payload bytes),
+// gameplay feedback non-overtaking barrier, and out-of-band cancellation independent of queue saturation.
+// Invariants:
+//   * replies_.size() + reserved_replies_ <= reply_capacity_ at all times (0 replies dropped).
+//   * reply_byte_capacity_ == 0 || reply_bytes_ + reserved_reply_bytes_ <= reply_byte_capacity_.
+//   * Newer player orders cannot overtake pending gameplay feedback.
 class CommandAdmissionQueue {
 public:
-    explicit CommandAdmissionQueue(size_t inbox_capacity = 64, size_t reply_capacity = 128);
+    explicit CommandAdmissionQueue(size_t inbox_capacity = 64, size_t reply_capacity = 128,
+                                   size_t inbox_byte_capacity = 64u * 1024u,
+                                   size_t reply_byte_capacity = 128u * 1024u);
 
     void reset();
     void set_capacities(size_t inbox_capacity, size_t reply_capacity);
+    void set_byte_capacities(size_t inbox_byte_capacity, size_t reply_byte_capacity);
     size_t inbox_capacity() const;
     size_t reply_capacity() const;
+    size_t inbox_byte_capacity() const;
+    size_t reply_byte_capacity() const;
     size_t inbox_size() const;
     size_t reply_size() const;
     size_t reserved_replies() const;
+    size_t inbox_bytes() const;
+    size_t reply_bytes() const;
+    size_t reserved_reply_bytes() const;
+    size_t retained_bytes() const;
+    size_t peak_inbox_size() const;
+    size_t peak_reply_size() const;
+    size_t peak_inbox_bytes() const;
+    size_t peak_reply_bytes() const;
+    size_t peak_retained_bytes() const;
 
-    // Enqueues one command or control request. Returns Accepted (with assigned RequestId and reserved reply slot) or
-    // Refused(InboxFull) immediately if either inbox or reply capacity is saturated.
+    // Out-of-band cancellation: lock-free, always succeeds immediately regardless of inbox/reply saturation.
+    void request_cancel() noexcept;
+    void clear_cancel() noexcept;
+    bool cancel_requested() const noexcept;
+
+    // Explicit gameplay feedback barrier (synced with published/acknowledged gameplay feedback cursors).
+    // While published > acknowledged (or any is_gameplay_feedback item is in-flight or unread), newer player orders
+    // are explicitly refused with AdmissionRefusal::FeedbackPending so they cannot overtake pending feedback.
+    void note_published_feedback_cursor(uint64_t cursor);
+    void acknowledge_feedback_cursor(uint64_t cursor);
+    size_t pending_gameplay_feedback_count() const;
+    bool has_pending_gameplay_feedback() const;
+
+    // Enqueues one command, control, or gameplay feedback request. Returns Accepted (with assigned RequestId and
+    // reserved reply slot + bytes) or Refused immediately on cancellation, pending gameplay feedback barrier, or
+    // inbox/reply count/byte saturation.
     AdmissionAck enqueue(AdmissionRequest req);
 
     // Helper factories for common requests.
@@ -176,6 +222,10 @@ public:
                                  std::optional<StableObjectRef> target_ref = std::nullopt,
                                  std::vector<uint32_t> predicted_selection = {},
                                  uint32_t rename_object = 0, std::string rename_name = {});
+    AdmissionAck enqueue_gameplay_feedback(uint64_t session_gen, uint64_t mode_instance, commands::EventData ev,
+                                           std::optional<StableObjectRef> target_ref = std::nullopt,
+                                           std::vector<uint32_t> predicted_selection = {},
+                                           uint32_t rename_object = 0, std::string rename_name = {});
     AdmissionAck enqueue_control(uint64_t session_gen, uint64_t mode_instance, ControlRequest ctrl);
 
     // Drains all currently queued requests in strict FIFO arrival order on the simulation owner.
@@ -183,7 +233,7 @@ public:
     // Always safe to call while paused so controls (Resume, SingleStep, FastForward, GateHold) are serviced during pause.
     AdmissionDrainSummary drain_on_owner(GameSession& session, uint64_t active_generation, uint64_t active_mode_instance);
 
-    // Consumes all ready replies in FIFO order, freeing reply capacity.
+    // Consumes all ready replies in FIFO order, freeing reply capacity and clearing consumed gameplay feedback.
     void take_replies(std::vector<AdmissionAck>& out);
 
     // Marks gameplay outcomes for previously scheduled requests once `drained_tick` has run (distinct from scheduling).
@@ -192,13 +242,37 @@ public:
     AdmissionStats stats() const;
 
 private:
+    struct QueuedRequest {
+        AdmissionRequest req;
+        size_t req_bytes = 0;
+        size_t reserved_reply_bytes = 0;
+    };
+
+    bool has_pending_gameplay_feedback_locked() const noexcept;
+
     mutable std::mutex mu_;
+    std::atomic<bool> cancelled_{false};
     size_t inbox_capacity_ = 64;
     size_t reply_capacity_ = 128;
+    size_t inbox_byte_capacity_ = 64u * 1024u;
+    size_t reply_byte_capacity_ = 128u * 1024u;
     RequestId next_id_ = 1;
-    std::deque<AdmissionRequest> inbox_;
+    std::deque<QueuedRequest> inbox_;
     std::deque<AdmissionAck> replies_;
     size_t reserved_replies_ = 0;
+    size_t inbox_bytes_ = 0;
+    size_t reply_bytes_ = 0;
+    size_t reserved_reply_bytes_ = 0;
+    size_t peak_inbox_size_ = 0;
+    size_t peak_reply_size_ = 0;
+    size_t peak_inbox_bytes_ = 0;
+    size_t peak_reply_bytes_ = 0;
+    size_t peak_retained_bytes_ = 0;
+    size_t pending_feedback_in_inbox_ = 0;
+    size_t pending_feedback_draining_ = 0;
+    size_t pending_feedback_in_replies_ = 0;
+    uint64_t published_feedback_cursor_ = 0;
+    uint64_t acknowledged_feedback_cursor_ = 0;
     uint64_t reset_epoch_ = 0;
     AdmissionStats stats_;
 };

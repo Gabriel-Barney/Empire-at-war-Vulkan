@@ -117,6 +117,22 @@ bool BoundedExchange::check_consumer_owner() {
     return false;
 }
 
+size_t BoundedExchange::compute_retained_bytes_locked() const {
+    size_t total = pending_event_bytes_;
+    auto item_bytes = [](const std::shared_ptr<const BoundedExchangeItem>& it) -> size_t {
+        return (it && it->payload) ? it->payload->size() : 0;
+    };
+    const BoundedExchangeItem* p_prev = latest_.prev.get();
+    const BoundedExchangeItem* p_curr = latest_.curr.get();
+    if (p_prev) total += item_bytes(latest_.prev);
+    if (p_curr && p_curr != p_prev) total += item_bytes(latest_.curr);
+    for (const auto& qit : queue_) {
+        const BoundedExchangeItem* p = qit.get();
+        if (p && p != p_prev && p != p_curr) total += item_bytes(qit);
+    }
+    return total;
+}
+
 ExchangeStatus BoundedExchange::publish(BoundedExchangeItem item, std::vector<BoundedExchangeEvent> events,
                                         uint64_t* out_cursor) {
     if (!check_producer_owner()) return ExchangeStatus::ForeignOwner;
@@ -124,6 +140,13 @@ ExchangeStatus BoundedExchange::publish(BoundedExchangeItem item, std::vector<Bo
         item.payload_digest = exchange_content_digest(*item.payload);
     }
     assert(item.verify_immutable());
+
+    size_t batch_bytes = 0;
+    for (const BoundedExchangeEvent& ev : events) {
+        batch_bytes += ev.payload.size();
+    }
+    const bool budget_enabled = cfg_.max_event_bytes > 0;
+    const bool oversized_batch = budget_enabled && batch_bytes > cfg_.max_event_bytes;
 
     const uint64_t hook_seq = item.tick;
     invoke_hook(ExchangeHookPoint::BeforeLock, hook_seq);
@@ -135,7 +158,18 @@ ExchangeStatus BoundedExchange::publish(BoundedExchangeItem item, std::vector<Bo
 
         if (stop_.load(std::memory_order_acquire)) return ExchangeStatus::Stopped;
 
-        if (cfg_.block_when_full && queue_.size() >= cfg_.queue_capacity) {
+        auto can_publish = [&]() -> bool {
+            if (stop_.load(std::memory_order_acquire)) return true;
+            if (cfg_.block_when_full && queue_.size() >= cfg_.queue_capacity) return false;
+            if (oversized_batch) {
+                if (!events_.empty()) return false;
+            } else if (budget_enabled) {
+                if (pending_event_bytes_ > cfg_.max_event_bytes - batch_bytes) return false;
+            }
+            return true;
+        };
+
+        if (!can_publish()) {
             active_waiters_.fetch_add(1, std::memory_order_acq_rel);
             total_waits_.fetch_add(1, std::memory_order_relaxed);
             struct WaitGuard {
@@ -143,14 +177,12 @@ ExchangeStatus BoundedExchange::publish(BoundedExchangeItem item, std::vector<Bo
                 ~WaitGuard() { c.fetch_sub(1, std::memory_order_acq_rel); }
             } guard{active_waiters_};
 
-            while (!stop_.load(std::memory_order_acquire) && queue_.size() >= cfg_.queue_capacity) {
+            while (!can_publish()) {
                 lock.unlock();
                 invoke_hook(ExchangeHookPoint::BeforeWait, hook_seq);
                 lock.lock();
-                if (stop_.load(std::memory_order_acquire) || queue_.size() < cfg_.queue_capacity) break;
-                cv_space_.wait(lock, [&] {
-                    return stop_.load(std::memory_order_acquire) || queue_.size() < cfg_.queue_capacity;
-                });
+                if (can_publish()) break;
+                cv_space_.wait(lock, can_publish);
                 lock.unlock();
                 invoke_hook(ExchangeHookPoint::AfterWait, hook_seq);
                 lock.lock();
@@ -170,6 +202,7 @@ ExchangeStatus BoundedExchange::publish(BoundedExchangeItem item, std::vector<Bo
         // Commit the event batch BEFORE exposing its cursor on the published view.
         for (BoundedExchangeEvent& ev : events) {
             ev.sequence = ++committed_seq_;
+            pending_event_bytes_ += ev.payload.size();
             events_.push_back(std::move(ev));
         }
         item.event_cursor = committed_seq_;
@@ -185,6 +218,14 @@ ExchangeStatus BoundedExchange::publish(BoundedExchangeItem item, std::vector<Bo
         latest_.event_cursor = committed_seq_;
         ++latest_.published;
         queue_.push_back(std::move(next));
+
+        if (oversized_batch) {
+            ++oversized_batches_published_;
+        }
+        retained_bytes_ = compute_retained_bytes_locked();
+        if (retained_bytes_ > peak_retained_bytes_) peak_retained_bytes_ = retained_bytes_;
+        if (pending_event_bytes_ > peak_pending_event_bytes_) peak_pending_event_bytes_ = pending_event_bytes_;
+        if (queue_.size() > peak_queued_count_) peak_queued_count_ = queue_.size();
     }
 
     invoke_hook(ExchangeHookPoint::AfterPublish, hook_seq);
@@ -192,8 +233,58 @@ ExchangeStatus BoundedExchange::publish(BoundedExchangeItem item, std::vector<Bo
     cv_publish_.notify_all();
     invoke_hook(ExchangeHookPoint::AfterWake, hook_seq);
 
+    // An oversized/exceptional batch was published intact after draining older events; wait for the consumer to
+    // acknowledge it (or for out-of-band stop) before allowing the producer to advance again.
+    if (oversized_batch) {
+        std::unique_lock<std::mutex> post_lock(mutex_);
+        auto oversized_consumed = [&]() -> bool {
+            return stop_.load(std::memory_order_acquire) || events_.empty() ||
+                   events_.front().sequence > committed_cursor;
+        };
+        if (!oversized_consumed()) {
+            active_waiters_.fetch_add(1, std::memory_order_acq_rel);
+            total_waits_.fetch_add(1, std::memory_order_relaxed);
+            struct PostWaitGuard {
+                std::atomic<uint64_t>& c;
+                ~PostWaitGuard() { c.fetch_sub(1, std::memory_order_acq_rel); }
+            } post_guard{active_waiters_};
+
+            while (!oversized_consumed()) {
+                post_lock.unlock();
+                invoke_hook(ExchangeHookPoint::BeforeWait, hook_seq);
+                post_lock.lock();
+                if (oversized_consumed()) break;
+                cv_space_.wait(post_lock, oversized_consumed);
+                post_lock.unlock();
+                invoke_hook(ExchangeHookPoint::AfterWait, hook_seq);
+                post_lock.lock();
+            }
+        }
+        if (out_cursor) *out_cursor = committed_cursor;
+        return stop_.load(std::memory_order_acquire) ? ExchangeStatus::Stopped : ExchangeStatus::Ok;
+    }
+
     if (out_cursor) *out_cursor = committed_cursor;
     return ExchangeStatus::Ok;
+}
+
+ExchangeStatus BoundedExchange::capture_and_publish(
+    const std::function<bool(BoundedExchangeItem& out_item, std::vector<BoundedExchangeEvent>& out_events)>& capture_fn,
+    uint64_t* out_cursor) {
+    if (!check_producer_owner()) return ExchangeStatus::ForeignOwner;
+    if (stop_.load(std::memory_order_acquire)) return ExchangeStatus::Stopped;
+    if (!capture_fn) {
+        capture_failures_.fetch_add(1, std::memory_order_relaxed);
+        return ExchangeStatus::CaptureFailed;
+    }
+    BoundedExchangeItem item;
+    std::vector<BoundedExchangeEvent> events;
+    // Run capture completely outside mutex_ so no exchange lock spans gameplay, capture, I/O, or GPU calls.
+    if (!capture_fn(item, events)) {
+        capture_failures_.fetch_add(1, std::memory_order_relaxed);
+        return ExchangeStatus::CaptureFailed;
+    }
+    return publish(std::move(item), std::move(events), out_cursor);
 }
 
 BoundedExchange::Pair BoundedExchange::acquire() const {
@@ -220,6 +311,7 @@ ExchangeStatus BoundedExchange::drain_one(std::shared_ptr<const BoundedExchangeI
         out_item = std::move(queue_.front());
         queue_.pop_front();
         slot_reuses_.fetch_add(1, std::memory_order_relaxed);
+        retained_bytes_ = compute_retained_bytes_locked();
         tick = out_item ? out_item->tick : 0;
         woke_producer = true;
     }
@@ -306,9 +398,32 @@ void BoundedExchange::peek_events(uint64_t up_to_cursor, std::vector<BoundedExch
 
 ExchangeStatus BoundedExchange::acknowledge_events(uint64_t up_to_cursor) {
     if (!check_consumer_owner()) return ExchangeStatus::ForeignOwner;
-    std::lock_guard<std::mutex> lock(mutex_);
-    while (!events_.empty() && events_.front().sequence <= up_to_cursor) events_.pop_front();
+    size_t popped = 0;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        while (!events_.empty() && events_.front().sequence <= up_to_cursor) {
+            const size_t sz = events_.front().payload.size();
+            pending_event_bytes_ = (pending_event_bytes_ >= sz) ? (pending_event_bytes_ - sz) : 0;
+            events_.pop_front();
+            ++popped;
+        }
+        if (popped > 0) {
+            retained_bytes_ = compute_retained_bytes_locked();
+        }
+    }
+    if (popped > 0) {
+        invoke_hook(ExchangeHookPoint::BeforeWake, up_to_cursor);
+        cv_space_.notify_all();
+        invoke_hook(ExchangeHookPoint::AfterWake, up_to_cursor);
+    }
     return ExchangeStatus::Ok;
+}
+
+void BoundedExchange::wake_waiters() {
+    invoke_hook(ExchangeHookPoint::BeforeWake, 0);
+    cv_space_.notify_all();
+    cv_publish_.notify_all();
+    invoke_hook(ExchangeHookPoint::AfterWake, 0);
 }
 
 void BoundedExchange::request_stop() {
@@ -335,7 +450,14 @@ void BoundedExchange::reset() {
     queue_.clear();
     events_.clear();
     committed_seq_ = 0;
+    pending_event_bytes_ = 0;
+    peak_pending_event_bytes_ = 0;
+    retained_bytes_ = 0;
+    peak_retained_bytes_ = 0;
+    peak_queued_count_ = 0;
+    oversized_batches_published_ = 0;
     slot_reuses_.store(0, std::memory_order_release);
+    capture_failures_.store(0, std::memory_order_release);
     foreign_accesses_.store(0, std::memory_order_release);
 }
 
@@ -354,9 +476,43 @@ size_t BoundedExchange::queued_count() const {
     return queue_.size();
 }
 
+size_t BoundedExchange::peak_queued_count() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return peak_queued_count_;
+}
+
 size_t BoundedExchange::pending_event_count() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return events_.size();
+}
+
+size_t BoundedExchange::pending_event_bytes() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return pending_event_bytes_;
+}
+
+size_t BoundedExchange::peak_pending_event_bytes() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return peak_pending_event_bytes_;
+}
+
+size_t BoundedExchange::retained_bytes() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return retained_bytes_;
+}
+
+size_t BoundedExchange::peak_retained_bytes() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return peak_retained_bytes_;
+}
+
+uint64_t BoundedExchange::oversized_batches_published() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return oversized_batches_published_;
+}
+
+uint64_t BoundedExchange::capture_failures() const {
+    return capture_failures_.load(std::memory_order_acquire);
 }
 
 uint64_t BoundedExchange::active_waiters() const {

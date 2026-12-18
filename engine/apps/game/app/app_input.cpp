@@ -57,15 +57,31 @@ void App::post_tick() {
         }
         return;
     }
-    audio_.sim_tick();
-    audio_.on_events(session_->presentation_events(), data_.types, local_player());  // this tick's events
-    if (session_->take_reveal_sfx()) {  // GRC 1.3: a planet was revealed by the galactic pre-step (frame > 0)
-        audio_.planet_revealed();  // Audio.xml's SFXEvent_Planet_Revealed value (FoC GUI_Planet_Mouse_Over)
-        ++totals_.galactic.reveal_sfx;
+    const bool live_space_bench = bench_live_space();
+    if (!live_space_bench) {
+        audio_.sim_tick();
+        audio_.on_events(session_->presentation_events(), data_.types, local_player());  // this tick's events
+        if (session_->take_reveal_sfx()) {  // GRC 1.3: a planet was revealed by the galactic pre-step (frame > 0)
+            audio_.planet_revealed();  // Audio.xml's SFXEvent_Planet_Revealed value (FoC GUI_Planet_Mouse_Over)
+            ++totals_.galactic.reveal_sfx;
+        }
+        special_feedback();  // P4 host
+        announcer_feedback();  // ui4 t08
+        corruption_speech_feedback();  // #62 t05
+    } else {
+        if (!session_->in_battle()) {
+            bench_fail("live_space: battle ended during replay");
+            return;
+        }
+        if (session_->battle_choice_pending()) {
+            bench_fail("live_space: unsupported battle prompt");
+            return;
+        }
+        if (session_->pause_requested()) {
+            bench_fail("live_space: unsupported pause during replay");
+            return;
+        }
     }
-    special_feedback();  // P4 host
-    announcer_feedback();  // ui4 t08
-    corruption_speech_feedback();  // #62 t05
     if (session_->in_battle()) {
         if (!bview_.active()) {
             // Let the menu present and process input between the hidden
@@ -75,8 +91,18 @@ void App::post_tick() {
         }
         sync_simplified_colors();  // #468
         const auto capture_start = Clock::now();
-        bview_.capture(*session_);
+        const BattleCaptureOutput res =
+            bview_.capture_tick(*session_, menu_.options.camera.show_path_lines, live_space_bench && !opt_.bench_reduced);
         ft_.battle_capture += static_cast<float>(ms_since(capture_start));
+        if (live_space_bench) {
+            ft_.hud_copy = static_cast<float>(res.hud_copy_ms);
+            ft_.hud_bytes = static_cast<uint32_t>(res.hud_alloc_bytes);
+            if (bench_measuring() && !opt_.bench_ctrl.event_log.empty()) {
+                ui_.bench_rt.pending_ticks.push_back(
+                    {driver_.bench.rt_ticks, res.tick, res.snapshot_digest, res.hud_digest, res.transient_events,
+                     res.transient_digest, 0, 0});
+            }
+        }
         if (const sim::TacticalBattle* b = session_->battle()) {
             const objects::ObjectStore& st = session_->host().modes().top_tactical()->primary();
             auto& observers = session_ui_.battle.observers;
@@ -91,10 +117,14 @@ void App::post_tick() {
         }
         // Selection mirror <- the synced selection once the local orders were drained.
         if (session_->host().frame() > session_ui_.last_submit_frame) session_ui_.orders.set_selection(synced_selection());
-        std::vector<std::pair<uint64_t, Vec3>> pos;
-        pos.reserve(bview_.frame().objects.size());
-        for (const render::SnapshotObject& o : bview_.frame().objects) pos.emplace_back(static_cast<uint64_t>(o.id), o.position);
-        audio_.set_object_positions(std::move(pos));
+        if (live_space_bench) {
+            story_lua_log();
+        } else {
+            std::vector<std::pair<uint64_t, Vec3>> pos;
+            pos.reserve(bview_.frame().objects.size());
+            for (const render::SnapshotObject& o : bview_.frame().objects) pos.emplace_back(static_cast<uint64_t>(o.id), o.position);
+            audio_.set_object_positions(std::move(pos));
+        }
     } else {
         if (bview_.active()) end_battle();
         if (session_) {
@@ -810,6 +840,7 @@ void App::focus_selection(bool frame_distance) {
 }
 
 void App::battle_input() {
+    if (bench_live_space()) return;
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     if (!tm || !bview_.active()) return;
     const uint32_t w = targets_.width, h = targets_.height;

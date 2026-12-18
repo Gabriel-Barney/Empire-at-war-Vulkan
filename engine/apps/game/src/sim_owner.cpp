@@ -34,12 +34,14 @@ bool SimOwner::start(SimOwnerConfig cfg, SimOwnerHooks hooks, std::string* err) 
     }
     if (cfg.queue_capacity == 0) cfg.queue_capacity = 1;
 
-    // #1909 (10s) check 4: disable shared tick profiling before starting the dedicated owner thread until
-    // isolated profiling (#1918 / 08) lands.
-    profile::stop();
-    if (profile::enabled()) {
-        if (err) *err = "SimOwner: shared tick profiler could not be disabled";
-        return false;
+    // #1909 (10s) check 4: disable shared tick profiling by default unless isolated per-workload profiling (#1918)
+    // is explicitly opted in by the caller.
+    if (!cfg.allow_isolated_profile) {
+        profile::stop();
+        if (profile::enabled()) {
+            if (err) *err = "SimOwner: shared tick profiler could not be disabled";
+            return false;
+        }
     }
 
     {
@@ -231,6 +233,7 @@ bool SimOwner::publish_locked_or_wait(std::shared_ptr<SimOwnerPublication> pub, 
         p->timing.publish_end_ns = t_pub_end;
         p->timing.publish_ms = ns_to_ms(t_pub_end - t_pub_start);
         p->timing.total_ms = ns_to_ms(t_pub_end - p->timing.start_ns);
+        p->timing.queue_depth = queue_.size() + 1;
         std::shared_ptr<const SimOwnerPublication> frozen = std::move(p);
         queue_.push_back(frozen);
         latest_ = std::move(frozen);
@@ -417,7 +420,7 @@ void SimOwner::thread_main() {
             completed_ = true;
             break;
         }
-        if (profile::enabled()) {
+        if (!cfg_.allow_isolated_profile && profile::enabled()) {
             std::lock_guard<std::mutex> lk(mu_);
             error_ = "SimOwner: shared tick profiler was enabled while dedicated owner was running";
             failed_ = true;

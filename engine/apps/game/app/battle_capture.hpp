@@ -12,7 +12,9 @@
 #include <string>
 #include <vector>
 
+#include "alamo/game/battle_audio_batch.hpp"
 #include "alamo/game/battle_fx.hpp"
+#include "alamo/game/battle_notice_batch.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/order_feedback.hpp"
 #include "alamo/game/world_pick.hpp"
@@ -33,10 +35,17 @@ struct BattleCaptureConfig {
     const objects::GameObjectTypes* types = nullptr;
     int32_t local_player = 0;
     bool space = true;
+    bool standalone = false;
+    bool fleet_groups_option = false;
+    int32_t faction_icon = 3;
     uint64_t generation = 1;
     uint64_t mode_instance = 1;
     std::string status_bones = "B_HEAD, Turret_00, B_Turret_00, B_Turret, B_Turret_Base, ROOT";
     render::TargetPoseConstants target_poses;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    std::span<const ui::HudTypeInfo> hud_types;
+    const ui::HudConstants* hud_consts = nullptr;
+#endif
 };
 
 struct BattleCaptureInput {
@@ -45,6 +54,8 @@ struct BattleCaptureInput {
     bool fog_distance = true;
     bool fow_render_hidden = false;
     bool discontinuity = false;
+    bool capture_full_hud = false;
+    bool show_path_lines = false;
     uint64_t completed_ns = 0;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     const TacticalHudView* hud_view = nullptr;
@@ -67,6 +78,10 @@ struct BattleCaptureOutput {
     double hud_copy_ms = 0.0;
     size_t hud_alloc_bytes = 0;
     size_t hud_retained_bytes = 0;
+    uint64_t snapshot_digest = 0;
+    uint64_t hud_digest = 0;
+    uint32_t transient_events = 0;
+    uint64_t transient_digest = 0;
     std::shared_ptr<const render::PublishedSnapshot> snapshot;
     std::vector<render::SnapshotEvent> events;  // #1911 (04b): ordered per-tick events committed on publish
 };
@@ -100,10 +115,17 @@ private:
     std::vector<float> pick_radii_;
     int32_t local_player_ = 0;
     bool space_ = true;
+    bool standalone_ = false;
+    bool fleet_groups_option_ = false;
+    int32_t faction_icon_ = 3;
     uint64_t generation_ = 1;
     uint64_t mode_instance_ = 1;
     std::string status_bones_;
     render::TargetPoseConstants target_poses_;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    std::span<const ui::HudTypeInfo> hud_types_;
+    const ui::HudConstants* hud_consts_ = nullptr;
+#endif
 
     // Producer-owned incremental state (never read directly by presentation).
     std::vector<TswCue> lob_chargeups_;
@@ -115,6 +137,27 @@ private:
     std::shared_ptr<const TacticalHudCopy> last_hud_;
 #endif
 };
+
+
+// #1924 / Decision B: Owner-side capture of full per-tick BattleAudioTickBatch and BattleNoticeTickBatch from GameSession.
+// Used identically by inline live_space post_tick and dedicated ThreadedBenchReplay.
+struct BattleStreamsCaptureResult {
+    BattleAudioTickBatch audio;
+    BattleNoticeTickBatch notices;
+    double audio_copy_ms = 0.0;
+    double notice_copy_ms = 0.0;
+};
+
+BattleStreamsCaptureResult capture_battle_streams_for_session(
+    const GameSession& session, const objects::GameObjectTypes& types, int32_t local_player,
+    BattleObservers& observers, const std::function<float(objects::TypeIndex)>& shot_z_adjust);
+
+// Deterministic 64-bit digest of immutable snapshot state (excludes wall-clock timestamps and pointers).
+uint64_t deterministic_snapshot_digest(const render::SimSnapshot& snap);
+// Deterministic count and 64-bit digest of one tick's transient visual effects in `snap`.
+void deterministic_transient_summary(const render::SimSnapshot& snap, uint32_t& count, uint64_t& digest);
+void deterministic_transient_summary_from_events(uint64_t sim_tick, std::span<const render::SnapshotEvent> events,
+                                               uint32_t& count, uint64_t& digest);
 
 // Typed accessor for the copied HUD values published inside PublishedSnapshot::hud_payload.
 inline std::shared_ptr<const TacticalHudCopy> published_hud_copy(const render::PublishedSnapshot& pub) {
@@ -143,5 +186,56 @@ inline std::vector<DisplayedPose> displayed_poses_from_objects(std::span<const r
     return out;
 }
 #endif
+
+
+// #1924 / #1925: Per-tick deterministic event & matched-tick view row for --bench-event-log.
+struct BenchTickEventRow {
+    uint64_t tick = 0;
+    uint64_t sim_frame = 0;
+    uint64_t snapshot_digest = 0;
+    uint64_t hud_digest = 0;
+    uint32_t transient_events = 0;
+    uint32_t audio_cues = 0;
+    uint32_t notice_cues = 0;
+    uint64_t event_digest = 0;
+};
+
+inline uint64_t combine_tick_event_digest(uint64_t tick, uint64_t transient_digest,
+                                          uint64_t audio_digest, uint64_t notice_digest) {
+    auto mix = [](uint64_t h, uint64_t v) {
+        h ^= v;
+        h *= 1099511628211ull;
+        return h;
+    };
+    uint64_t h = 14695981039346656037ull;
+    h = mix(h, tick);
+    h = mix(h, transient_digest);
+    h = mix(h, audio_digest);
+    h = mix(h, notice_digest);
+    return h;
+}
+
+struct BenchReplayRuntime {
+    std::vector<BenchTickEventRow> event_log;
+    struct PendingTick {
+        uint64_t tick = 0;
+        uint64_t sim_frame = 0;
+        uint64_t snapshot_digest = 0;
+        uint64_t hud_digest = 0;
+        uint32_t transient_events = 0;
+        uint64_t transient_digest = 0;
+        uint64_t audio_cursor = 0;
+        uint64_t notice_cursor = 0;
+    };
+    std::vector<PendingTick> pending_ticks;
+    bool present_hold_done = false;
+    bool local_click_probe_done = false;
+    void reset() {
+        event_log.clear();
+        pending_ticks.clear();
+        present_hold_done = false;
+        local_click_probe_done = false;
+    }
+};
 
 }  // namespace alamo::game

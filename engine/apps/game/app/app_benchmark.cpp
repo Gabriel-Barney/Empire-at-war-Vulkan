@@ -22,9 +22,11 @@
 //   jitter cycle only ever see counted frames.
 //   At the end: the report (stdout and --bench-report), the CRC log (--bench-crc-out) and, unless --bench-no-verify, the
 //   presentation on/off check (crc_check: the save replayed with the run's recorded commands gives the same CRC log).
+#include <chrono>
 #include <filesystem>
 #include <map>
 #include <sstream>
+#include <thread>
 
 #include "game_app.hpp"
 #include "bench_threaded.hpp"
@@ -83,7 +85,13 @@ bool App::bench_start() {
         std::filesystem::create_directories(host_path(opt_.bench.png_dir), ec);  // #137: UTF-8; a failure shows as FAILED PNG writes
     }
     if (!bench_scenario_start()) return true;  // the scenario's orders and the GPU timer (a failure is in the report)
+    ui_.bench_rt.reset();
     if (bench_dedicated()) {
+        session_ui_.battle.audio_stream = std::make_unique<OrderedBattleAudioStream>(512);
+        session_ui_.battle.audio_cursor.reset();
+        session_ui_.battle.notice_stream = std::make_unique<OrderedBattleNoticeStream>(512);
+        session_ui_.battle.notice_cursor.reset();
+        battle_overlays_.reset(data_);
         auto tb = std::make_shared<ThreadedBenchReplay>();
         ThreadedBenchConfig tcfg;
         tcfg.data = &data_;
@@ -94,27 +102,53 @@ bool App::bench_start() {
         recording_ = {};
         tcfg.record = &recording_;
         tcfg.hud_consts = &hud_consts_;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+        tcfg.hud_types = ui_.hud_types;
+#endif
         tcfg.crc_cadence = opt_.crc_every;
         tcfg.max_ticks = opt_.bench.ticks;
         tcfg.hold_tick = opt_.bench_hold_tick;
         tcfg.hold_ms = opt_.bench_hold_ms;
+        tcfg.reduced = opt_.bench_reduced;
+        tcfg.ai_lane = opt_.ai_lane;
+        tcfg.profile = opt_.profile;
+        tcfg.show_path_lines = menu_.options.camera.show_path_lines;
+        tcfg.record_event_log = !opt_.bench_ctrl.event_log.empty();
+        tcfg.shot_z_adjust = [this](objects::TypeIndex type) { return shot_z_adjust(type); };
+        tcfg.audio_stream = session_ui_.battle.audio_stream.get();
+        tcfg.notice_stream = session_ui_.battle.notice_stream.get();
         std::string err;
         if (!tb->start(tcfg, &err)) {
             driver_.scenario.not_comparable = opt_.bench.scenario_data && !opt_.bench.make;
             bench_fail(err.empty() ? "dedicated simulation owner startup failed" : err);
             return true;
         }
+        if (opt_.profile) {
+            profile::register_zone("tac.ai.capture");
+            profile::register_zone("tac.ai.collect");
+        }
         js_->report_workers(gpu_.render_pool ? "simulation" : "shared");
         if (gpu_.render_pool) gpu_.render_pool->report_workers("render");
         const uint32_t render_workers = gpu_.render_pool ? gpu_.render_pool->worker_count() : 0;
-        std::printf("live_space: seed %u, AI 1+2, steering on, parallel combat on, amortization on, lane off, "
-                    "workers %u, background %u, crc every %u, profile 0\n",
-                    tb->seed(), js_->worker_count() + render_workers, gpu_.js->background_worker_count(),
-                    tb->crc_cadence());
-        if (!bview_.start_from_info(gpu_, data_, tb->start_info(), targets_.width, targets_.height, &err)) {
+        std::printf("live_space: seed %u, AI 1+2, steering on, parallel combat on, amortization on, lane %s, "
+                    "workers %u, background %u, crc every %u, profile %d\n",
+                    tb->seed(), tb->ai_lane() ? "on" : "off", js_->worker_count() + render_workers,
+                    gpu_.js->background_worker_count(), tb->crc_cadence(), opt_.profile);
+        if (!bview_.start_from_info(gpu_, data_, tb->start_info(), targets_.width, targets_.height, &err, {},
+                                    ui_.hud_types, &hud_consts_)) {
             tb->owner().join();
             bench_fail("dedicated BattleView start failed: " + err);
             return true;
+        }
+        if (!opt_.bench_reduced) {
+            const auto& si = tb->start_info();
+            ui_.set_faction(si.local_faction, data_.rules.constants.good_side_name, data_.rules.constants.evil_side_name);
+            std::string_view prefix;
+            if (const uint32_t fi = data_.rules.find_faction(si.local_faction); fi < data_.rules.factions.size())
+                prefix = data_.rules.factions[fi].xml_text("Alternate_Icon_Prefix");
+            ui_.atlas.set_alternate_prefix(prefix);
+            audio_.set_player_factions(si.player_factions);
+            audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
         }
         if (!tb->attach_view_and_capture_initial(bview_, data_, &err)) {
             tb->owner().join();
@@ -140,12 +174,16 @@ bool App::bench_start() {
         const auto* mode = session_->host().modes().top_tactical();
         ready = mode && mode->kind() == objects::ModeKind::Space && ai && ai->controls(1) && ai->controls(2) &&
                 data_.battle_settings.space_steering && data_.battle_settings.parallel_combat &&
-                data_.ai && data_.ai->tactical && data_.ai->tactical->amortize_ai && !ai->world().ai_lane();
+                data_.ai && data_.ai->tactical && data_.ai->tactical->amortize_ai &&
+                ai->world().ai_lane() == opt_.ai_lane;
 #endif
         if (!ready) {
-            bench_fail("live_space requires two tactical AIs in space with live settings and the AI lane off");
+            bench_fail(opt_.ai_lane
+                           ? "live_space requires two tactical AIs in space with live settings and the AI lane on"
+                           : "live_space requires two tactical AIs in space with live settings and the AI lane off");
             return true;
         }
+        session_->set_assert_on_live_read_violation(true);
         if (opt_.profile) {
             // Keep the lane-only columns visible at zero in the inline reference.
             profile::register_zone("tac.ai.capture");
@@ -154,8 +192,9 @@ bool App::bench_start() {
         js_->report_workers(gpu_.render_pool ? "simulation" : "shared");
         if (gpu_.render_pool) gpu_.render_pool->report_workers("render");
         const uint32_t render_workers = gpu_.render_pool ? gpu_.render_pool->worker_count() : 0;
-        std::printf("live_space: seed %u, AI 1+2, steering on, parallel combat on, amortization on, lane off, "
-                    "workers %u, background %u, crc every %u, profile %d\n", session_->spec().seed, js_->worker_count() + render_workers,
+        std::printf("live_space: seed %u, AI 1+2, steering on, parallel combat on, amortization on, lane %s, "
+                    "workers %u, background %u, crc every %u, profile %d\n", session_->spec().seed,
+                    opt_.ai_lane ? "on" : "off", js_->worker_count() + render_workers,
                     gpu_.js->background_worker_count(), session_->host().crc_cadence(), opt_.profile);
         if (opt_.bench.make) {
             std::string err;
@@ -208,7 +247,7 @@ void App::bench_step_sim() {
     if (bench_dedicated()) {
         auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay);
         if (!tb) return;
-        const uint32_t drained = tb->drain_into(bview_);
+        const uint32_t drained = tb->drain_into(bview_, &ui_.bench_rt.pending_ticks);
         if (drained > 0) {
             driver_.bench.rt_ticks = tb->published_ticks();
             driver_.bench.ticked = true;
@@ -274,9 +313,10 @@ void App::bench_trace() {
             a.hi[k] = std::max(a.hi[k], p[k]);
         }
     }
+    const uint64_t trace_tick = published_battle_tick();
     for (const auto& [owner, a] : by_owner)
         std::printf("trace: tick %" PRIu64 " (run %" PRIu64 ") owner %d: %u objects, centroid %.0f %.0f %.0f, box %.0f..%.0f x %.0f..%.0f x %.0f..%.0f\n",
-                    session_->host().frame(), ran, owner, a.n, a.c[0] / a.n, a.c[1] / a.n, a.c[2] / a.n, static_cast<double>(a.lo[0]),
+                    trace_tick, ran, owner, a.n, a.c[0] / a.n, a.c[1] / a.n, a.c[2] / a.n, static_cast<double>(a.lo[0]),
                     static_cast<double>(a.hi[0]), static_cast<double>(a.lo[1]), static_cast<double>(a.hi[1]), static_cast<double>(a.lo[2]),
                     static_cast<double>(a.hi[2]));
 }
@@ -284,10 +324,11 @@ void App::bench_trace() {
 void App::bench_autopilot() {
     if (bench_dedicated()) return;
     if (!session_ || bench_done()) return;
-    if (opt_.bench_reduced) {
+    if (opt_.bench_reduced || bench_live_space()) {
         if (screen() == Screen::BattleLoad && ui_.load.is_open() && ui_.load.ready() && !session_ui_.transition.pending() && !session_ui_.transition.intro()) {
             ui_.load.close();
             session_ui_.transition.load_begin(*this);
+            if (!opt_.bench_reduced) audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
             return;
         }
         if (driver_.bench.phase != BenchState::Phase::Loading) {
@@ -356,7 +397,11 @@ void App::bench_frame_end() {
         bench_fail((!session_ && !tb) ? "no session" : session_ui_.campaign_over ? "the campaign ended" : "the session ended (screen " + std::string(screen_name(screen())) + ")");
         return;
     }
-    const uint64_t cur_frame = tb ? tb->current_frame() : session_->host().frame();
+    const auto live_frame = [&]() {
+        const uint64_t cur_frame = tb ? tb->current_frame() : session_->host().frame();
+        return cur_frame;
+    };
+    const uint64_t cur_frame = (bview_.active() && !tb) ? published_battle_tick() : live_frame();
     const bool gameplay = (screen() == Screen::Galactic || screen() == Screen::Battle) && !ui_.load.is_open() && !session_ui_.transition.pending() &&
                           !session_ui_.transition.intro() && !menu_.paused && !session_ui_.transition.end_open() && !session_ui_.story_summary_open && !ui_.gui.has_focus();
     using Action = BenchState::Action;
@@ -398,6 +443,77 @@ void App::bench_frame_end() {
         b.wall = ms_since(b.t_start) / 1000.0;
         b.phase = P::Done;
     }
+}
+
+void App::bench_maybe_hold_present() {
+    if (ui_.bench_rt.present_hold_done || opt_.bench_ctrl.hold_present_tick == 0 || !bench_measuring()) return;
+    if (driver_.bench.rt_ticks < opt_.bench_ctrl.hold_present_tick) return;
+    ui_.bench_rt.present_hold_done = true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(opt_.bench_ctrl.hold_present_ms));
+}
+
+void App::bench_probe_local_click() {
+    const uint64_t target = opt_.bench_ctrl.probe_local_click;
+    if (ui_.bench_rt.local_click_probe_done || target == 0 || !bench_measuring() || !bview_.active()) return;
+    const auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay);
+    const bool during_hold = tb && opt_.bench_hold_tick == target && tb->owner().is_holding_tick();
+    const bool reached = driver_.bench.rt_ticks >= target;
+    if (!during_hold && !reached) return;
+    ui_.bench_rt.local_click_probe_done = true;
+
+    const auto pub = bview_.latest_publication();
+    const auto facts = pub ? published_order_facts(*pub) : nullptr;
+    uint32_t unit_id = 0;
+    int32_t unit_owner = local_player();
+    if (facts) {
+        const auto pick_best = [&](bool require_local, bool require_voice) -> bool {
+            for (const CopiedOrderUnit& u : facts->units) {
+                if (!u.active || !u.alive) continue;
+                if (require_local && u.owner != local_player()) continue;
+                if (require_voice && (u.type >= data_.types.size() || data_.types.get_string(u.type, "SFXEvent_Select").empty()))
+                    continue;
+                unit_id = u.id;
+                unit_owner = u.owner;
+                return true;
+            }
+            return false;
+        };
+        if (!pick_best(true, true) && !pick_best(false, true) && !pick_best(true, false)) (void)pick_best(false, false);
+    }
+
+    bool flash = false;
+    bool voice = false;
+    if (unit_id != 0 && facts) {
+        const commands::EventData ev = commands::ev::select({unit_id});
+        battle_overlays_.on_local_order(ev, now_s_);
+        flash = battle_overlays_.has_pulse(unit_id, now_s_);
+        const uint64_t resp_before = audio_.stats().responses;
+        GameAudioHost::OrderWorld world;
+        world.copied = facts.get();
+        world.tactical = true;
+        world.local_player = unit_owner;
+        audio_.respond(data_.types, ev, world);
+        voice = audio_.stats().responses > resp_before;
+    }
+    const bool responded = flash || voice;
+    std::printf("local_click_probe: tick=%" PRIu64 " frame=%" PRIu64
+                " input_frame_response=%d flash=%d voice=%d latency_frames=0\n",
+                target, ft_.frame_index, responded ? 1 : 0, flash ? 1 : 0, voice ? 1 : 0);
+}
+
+bool App::bench_write_event_log() const {
+    if (opt_.bench_ctrl.event_log.empty()) return true;
+    std::ostringstream out;
+    out << "tick,sim_frame,snapshot_digest,hud_digest,transient_events,audio_cues,notice_cues,event_digest\n";
+    for (const BenchTickEventRow& r : ui_.bench_rt.event_log) {
+        char buf[160];
+        std::snprintf(buf, sizeof buf,
+                      "%" PRIu64 ",%" PRIu64 ",%016" PRIx64 ",%016" PRIx64 ",%u,%u,%u,%016" PRIx64 "\n",
+                      r.tick, r.sim_frame, r.snapshot_digest, r.hud_digest,
+                      r.transient_events, r.audio_cues, r.notice_cues, r.event_digest);
+        out << buf;
+    }
+    return write_text_file(opt_.bench_ctrl.event_log, out.str());
 }
 
 // Write after the GPU ring has drained. Collect the heavy tick profile in a separate diagnostic run.
@@ -514,6 +630,50 @@ int App::bench_finish() {
                     b.error = "cannot write live_space CRC log: " + e;
                 }
             }
+        }
+    }
+    if (tb) {
+        (void)tb->drain_into(bview_, &ui_.bench_rt.pending_ticks, true);
+        consume_published_battle_streams();
+    } else if (bench_live_space()) {
+        consume_published_battle_streams();
+    }
+    if (!b.failed && bench_live_space() && !opt_.bench_reduced) {
+        if (const auto* as = session_ui_.battle.audio_stream.get()) {
+            if (session_ui_.battle.audio_cursor.consumed_cursor() != as->committed_cursor() ||
+                as->pending_count() != 0 || as->dropped_batches() != 0) {
+                b.failed = true;
+                b.error = "live_space: audio stream drain mismatch (consumed " +
+                          std::to_string(session_ui_.battle.audio_cursor.consumed_cursor()) + " / committed " +
+                          std::to_string(as->committed_cursor()) + ", pending " +
+                          std::to_string(as->pending_count()) + ", dropped " +
+                          std::to_string(as->dropped_batches()) + ")";
+            }
+        }
+        if (!b.failed) {
+            if (const auto* ns = session_ui_.battle.notice_stream.get()) {
+                if (session_ui_.battle.notice_cursor.consumed_cursor() != ns->committed_cursor() ||
+                    ns->pending_count() != 0 || ns->saturation_count() != 0) {
+                    b.failed = true;
+                    b.error = "live_space: notice stream drain mismatch (consumed " +
+                              std::to_string(session_ui_.battle.notice_cursor.consumed_cursor()) + " / committed " +
+                              std::to_string(ns->committed_cursor()) + ", pending " +
+                              std::to_string(ns->pending_count()) + ", saturations " +
+                              std::to_string(ns->saturation_count()) + ")";
+                }
+            }
+        }
+    }
+    if (!b.failed && bench_live_space() && session_ && session_->live_read_violations() > 0) {
+        b.failed = true;
+        b.error = "live_space: presentation live-session read violations (" +
+                  std::to_string(session_->live_read_violations()) + ")";
+    }
+    if (!opt_.bench_ctrl.event_log.empty() && !bench_write_event_log()) {
+        std::fprintf(stderr, "benchmark: cannot write event log %s\n", opt_.bench_ctrl.event_log.c_str());
+        if (!b.failed) {
+            b.failed = true;
+            b.error = "cannot write event log " + opt_.bench_ctrl.event_log;
         }
     }
     if (!b.failed && bench_live_space() && (!recording_.command_count() ||

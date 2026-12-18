@@ -96,6 +96,47 @@ std::vector<ui::HudReinforcement> reinforcement_pad(const sim::BattleReadView& b
 // traced [L]: it keeps the row.
 inline int32_t tactical_tech_shown(int32_t tech_level, bool space, bool standalone) { return space && standalone ? -1 : tech_level; }
 
+// Extra owner-side inputs for capturing full tactical HUD state into TacticalHudCopy (#1924 / Decision B).
+struct TacticalHudExtra {
+    const galactic::GalacticSim* galaxy = nullptr;
+    std::span<const ui::HudObjective> objectives;
+    bool paused = false;
+    bool fast_forward = false;
+    bool presentation_cinematic = false;
+    bool tutorial_player = false;
+    bool end_hold_active = false;
+    uint32_t end_hold_frames_left = 0;
+};
+
+// Published per-tick session/battle metadata carried inside TacticalHudCopy so presentation never touches GameSession.
+struct TacticalHudMeta {
+    bool paused = false;
+    bool fast_forward = false;
+    bool controls_locked = false;
+    bool presentation_cinematic = false;
+    bool tutorial_player = false;
+    bool end_hold_active = false;
+    uint32_t end_hold_frames_left = 0;
+};
+
+// Static/UI-side inputs used by TacticalHudReader::fill_full without touching any live simulation state.
+struct TacticalHudStaticInfo {
+    bool standalone = false;
+    std::span<const ui::Rgba8> selection_colors;
+    std::span<const std::string> space_selection_blobs;
+    std::span<const std::string> land_selection_blobs;
+    std::span<const std::string> land_garrison_selection_blobs;
+    const objects::GameObjectTypes* types = nullptr;
+    std::span<const ui::HudTypeInfo> hud_types;
+    bool interface_hidden = false;
+    bool objectives_hidden = false;
+    bool reinforce_selected = false;
+    bool beacon_ready = false;
+    bool beacon_selected = false;
+    bool movie_mode = false;
+    bool tsw_pressed = false;
+};
+
 // Owned selection, orders, diplomacy and overhead records for a single battle.
 // Never retains the view, its providers or UI resources. A paused tick reuses its data.
 class TacticalHudCopy {
@@ -106,11 +147,20 @@ public:
     TacticalHudCopy& operator=(TacticalHudCopy&&) noexcept;
     bool capture(uint64_t tick, const sim::BattleReadView& battle, const objects::ObjectStore* store,
                  const TacticalHudView& view, std::span<const ui::HudUnit> drawn);
+    bool capture(uint64_t tick, const sim::BattleReadView& battle, const objects::ObjectStore* store,
+                 const TacticalHudView& view, std::span<const ui::HudUnit> drawn, const TacticalHudExtra* extra);
     // New storage requested by the last capture, excluding temporary results from the view.
     size_t allocated_bytes() const;
     // Live owned storage retained by this copy (bytes).
     size_t retained_bytes() const;
     uint64_t tick() const;
+    bool is_enemy(int32_t owner) const;
+    uint32_t container_of(uint32_t id) const;
+    uint32_t contained_by(uint32_t id) const;
+    TacticalHudMeta meta() const;
+    bool has_full_data() const;
+    // Deterministic 64-bit digest of the copied HUD state (zero wall-clock or pointer inputs).
+    uint64_t digest() const;
     // #1905: deep immutable snapshot that survives later captures into this TacticalHudCopy unchanged.
     std::shared_ptr<const TacticalHudCopy> clone_immutable() const;
 
@@ -124,13 +174,29 @@ private:
 class TacticalHudReader {
 public:
     void fill(const TacticalHudCopy& copy, const ui::HudConstants& constants, ui::TacticalHudFrame& frame);
+    // Fills all tactical HUD fields strictly from an immutable TacticalHudCopy and static/UI inputs (zero live sim reads).
+    void fill_full(const TacticalHudCopy& copy, const ui::HudConstants& constants, const TacticalHudStaticInfo& info,
+                   std::span<ui::HudUnit> live_units, ui::TacticalHudFrame& frame);
     bool matches(const TacticalHudCopy& copy, std::span<const ui::HudUnit> live,
                  const ui::TacticalHudFrame& frame, const ui::HudConstants& constants);
+    std::span<const ui::HudWing> wings() const { return wings_; }
+    bool buy_bar_behind_camera() const { return buy_bar_behind_camera_; }
     std::vector<ui::HudUnit> units;
 
 private:
     std::vector<ui::HudOrderQueue> queues_;
     std::unordered_map<uint32_t, std::pair<uint32_t, std::string>> surfaces_;
+    ui::SidebarInput sidebar_;
+    std::vector<ui::HudWing> wings_;
+    std::vector<ui::HudFleetGroup> fleet_groups_;
+    std::vector<ui::HudBuildOption> build_opts_;
+    std::vector<ui::HudWaypointLine> waypoints_;
+    std::vector<ui::HudObjective> objectives_;
+    std::vector<ui::Rgba8> selection_colors_;
+    std::vector<std::string> space_blobs_;
+    std::vector<std::string> land_blobs_;
+    std::vector<std::string> land_garrison_blobs_;
+    bool buy_bar_behind_camera_ = false;
 };
 
 class TacticalHudFeed {

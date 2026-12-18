@@ -275,6 +275,8 @@ size_t PlanScriptRuntime::load(PlanPrebuild& ahead, const FileProvider& files, c
     ahead.spent_ = true;
     for (const Built& b : built) usable = usable && b.blocked_calls == 0;
     if (!usable) {
+        for (Built& b : built)
+            if (b.vm) b.vm->claim_ownership();  // background job finished; reclaim onto joining thread before close
         built.clear();  // the stand-in VMs go (they never ran on this thread's hosts)
         return load(files, paths, defs, library, diag, pf);
     }
@@ -349,6 +351,8 @@ PlanPrebuild::PlanPrebuild(lua::LuaHost host, std::function<void(lua::LuaVm&)> p
 PlanPrebuild::~PlanPrebuild() {
     for (size_t i = 0; i < paths_.size(); ++i) claimed_[i].store(true, std::memory_order_relaxed);  // queued jobs skip
     wait();
+    for (PlanScriptRuntime::Built& b : built_)
+        if (b.vm) b.vm->claim_ownership();  // reclaim any finished worker-built VMs before destroying on this thread
 }
 
 void PlanPrebuild::build(size_t i) {

@@ -114,6 +114,9 @@ bool App::init() {
         return false;
     }
     if (opt_.live_play_modes) data_.enable_live_play_modes();
+#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
+    if (opt_.ai_lane && data_.ai && data_.ai->tactical) data_.ai->tactical->ai_lane = true;
+#endif
     std::printf("data: %zu object types, %zu factions, %zu campaigns in %.0f ms\n", data_.types.size(), data_.rules.factions.size(),
                 data_.db.campaigns().size(), ms_since(t0));
     jobs::JobSystemConfig config{opt_.workers};
@@ -472,8 +475,16 @@ bool App::init() {
     if (!audio_.init(data_, opt_.audio, opt_.seed ^ 0xA0D10u, &err)) std::fprintf(stderr, "audio: %s (continuing without)\n", err.c_str());
     // #50 t08 gate 9: a positional start's parent object hidden by the running battle's fog (none outside a battle).
     audio_.set_fog_test([this](uint64_t object) {
-        const auto b = sim::live_battle_view(session_ ? session_->battle() : nullptr);
-        return b && b->fog_object_hidden(local_player(), static_cast<objects::ObjectId>(object), false);
+        if (bview_.active()) {
+            if (const auto pub = bview_.latest_publication(); pub && pub->snapshot) {
+                const auto& objs = pub->snapshot->objects;
+                const auto it = std::lower_bound(objs.begin(), objs.end(), static_cast<objects::ObjectId>(object),
+                                                 [](const render::SnapshotObject& o, objects::ObjectId id) { return o.id < id; });
+                return it != objs.end() && it->id == static_cast<objects::ObjectId>(object) &&
+                       (it->flags & render::kSnapFogHidden) != 0;
+            }
+        }
+        return false;
     });
     // [port] the newest few thousand events only (GameAudioHost::set_log_limit); ALAMO_AUDIO_LOG=<file> (#49 / #379 playtests by
     // log) keeps every event and writes the log to <file> when the run ends.
@@ -839,6 +850,12 @@ static const GameFlag kGameFlags[] = {
      [](FT& t, const GF& f, FV v) { t.opt.sim_owner = v; return one_of_index(f, v) >= 0; }},
     {"--bench-hold-tick", true, "", true, [](FT& t, const GF&, FV v) { t.opt.bench_hold_tick = to_u32(v); return t.opt.bench_hold_tick > 0; }},
     {"--bench-hold-ms", true, "", true, [](FT& t, const GF&, FV v) { t.opt.bench_hold_ms = to_u32(v); return t.opt.bench_hold_ms > 0; }},
+    {"--ai-lane", false, "", false, [](FT& t, const GF&, FV) { t.opt.ai_lane = true; return true; }},
+    {"--bench-event-log", true, "", false, [](FT& t, const GF&, FV v) { t.opt.bench_ctrl.event_log = v; return !v.empty(); }},
+    {"--bench-present-delay-ms", true, "", true, [](FT& t, const GF&, FV v) { t.opt.bench_ctrl.present_delay_ms = to_u32(v); return t.opt.bench_ctrl.present_delay_ms > 0; }},
+    {"--bench-hold-present-tick", true, "", true, [](FT& t, const GF&, FV v) { t.opt.bench_ctrl.hold_present_tick = to_u32(v); return t.opt.bench_ctrl.hold_present_tick > 0; }},
+    {"--bench-hold-present-ms", true, "", true, [](FT& t, const GF&, FV v) { t.opt.bench_ctrl.hold_present_ms = to_u32(v); return t.opt.bench_ctrl.hold_present_ms > 0; }},
+    {"--bench-probe-local-click", true, "", true, [](FT& t, const GF&, FV v) { t.opt.bench_ctrl.probe_local_click = to_u32(v); return t.opt.bench_ctrl.probe_local_click > 0; }},
     {"--bench-scenes", true, "", false, [](FT& t, const GF&, FV v) { t.opt.bench_scenes = v; return true; }},  // #160 the menu's scenes folder
     {"--export-save", true, "", false, [](FT& t, const GF&, FV v) { t.export_in = v; return true; }},  // launcher support (save_export.hpp)
     {"--out", true, "", false, [](FT& t, const GF&, FV v) { t.export_out = v; return true; }},
@@ -967,17 +984,29 @@ int main(int argc, char** argv) {
     if (opt.bench_new.active()) return bench_new_main(opt);  // no window, no renderer
     if (opt.width == 0 || opt.height == 0) return usage();
     if (!opt.smoke.empty() && one_of_index(*find_game_flag("--smoke"), opt.smoke) < 0) return usage();
+    const bool bench_test_controls =
+        !opt.bench_ctrl.event_log.empty() || opt.bench_ctrl.present_delay_ms > 0 ||
+        opt.bench_ctrl.hold_present_tick > 0 || opt.bench_ctrl.hold_present_ms > 0 ||
+        opt.bench_ctrl.probe_local_click > 0;
     if ((opt.frame_policy != "shared" || opt.stream_trace || opt.reservations != 2 || opt.bench_reduced ||
-         opt.sim_owner != "inline" || opt.bench_hold_tick > 0 || opt.bench_hold_ms > 0) &&
+         opt.sim_owner != "inline" || opt.bench_hold_tick > 0 || opt.bench_hold_ms > 0 || bench_test_controls) &&
         !(opt.bench.scenario_data && opt.bench.scenario_data->live_space))
         return usage();
+    if ((opt.bench_ctrl.present_delay_ms > 0 || opt.bench_ctrl.hold_present_tick > 0 ||
+         opt.bench_ctrl.hold_present_ms > 0 || opt.bench_ctrl.probe_local_click > 0) &&
+        opt.bench.mode != BenchMode::RealTime) {
+        std::fprintf(stderr, "benchmark: presentation hold/delay/click-probe flags require --benchmark realtime\n");
+        return usage();
+    }
+    if (opt.bench_ctrl.hold_present_tick > 0 && opt.bench_ctrl.hold_present_ms == 0)
+        opt.bench_ctrl.hold_present_ms = 250;
     if ((opt.bench_hold_tick > 0 || opt.bench_hold_ms > 0) && opt.sim_owner != "dedicated") {
         std::fprintf(stderr, "benchmark: --bench-hold-tick and --bench-hold-ms require --bench-sim-owner dedicated\n");
         return usage();
     }
     if (opt.sim_owner == "dedicated") {
-        if (!opt.bench_reduced || opt.bench.mode != BenchMode::RealTime || opt.frame_policy == "shared" || opt.profile || opt.bench.make) {
-            std::fprintf(stderr, "benchmark: --bench-sim-owner dedicated requires --benchmark realtime --bench-reduced --bench-frame-policy serial|isolated, profiling off and no --bench-make\n");
+        if (opt.bench.mode != BenchMode::RealTime || opt.frame_policy == "shared" || opt.bench.make) {
+            std::fprintf(stderr, "benchmark: --bench-sim-owner dedicated requires --benchmark realtime --bench-frame-policy serial|isolated and no --bench-make\n");
             return usage();
         }
         if (opt.bench_hold_tick > 0 && opt.bench_hold_ms == 0) opt.bench_hold_ms = 250;

@@ -67,6 +67,8 @@ struct BattleNoticeTickBatch {
     std::vector<BattleNotice> notices;
 
     size_t owned_bytes() const;
+    uint32_t cue_count() const { return static_cast<uint32_t>(notices.size()); }
+    uint64_t deterministic_digest() const;
 };
 
 struct BattleNoticeCaptureInput {
@@ -101,6 +103,7 @@ public:
 
     uint64_t committed_cursor() const;
     size_t pending_count() const;
+    size_t retained_bytes() const;
     uint64_t saturation_count() const;
     size_t capacity() const { return max_batches_; }
 

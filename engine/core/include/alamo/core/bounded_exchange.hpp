@@ -1,4 +1,4 @@
-// #1921 (09h): Bounded producer/consumer snapshot & event exchange library (no game or GPU dependency).
+// #1921 (09h) / #1922 (10): Bounded producer/consumer snapshot & event exchange library (no game or GPU dependency).
 //
 // Remaining MSVC race risks (documented per Revision 5 / 09h):
 //   * MSVC lacks ThreadSanitizer; AddressSanitizer catches lifetime errors and simulation CRCs verify gameplay
@@ -97,12 +97,14 @@ enum class ExchangeStatus : uint8_t {
     Timeout = 2,
     ForeignOwner = 3,
     Empty = 4,
+    CaptureFailed = 5,
 };
 
 struct BoundedExchangeConfig {
-    size_t queue_capacity = 2;        // >= 1
+    size_t queue_capacity = 2;        // >= 1 (stages at most one extra tick beyond latest by default)
     bool block_when_full = true;      // producer waits for consumer drain or stop when queue is full
     bool enforce_owner_stamps = true; // check bound producer/consumer thread stamps
+    size_t max_event_bytes = 0;       // 0 = unbounded; > 0 bounds pending event payload bytes
 };
 
 class BoundedExchange {
@@ -131,8 +133,19 @@ public:
 
     // Commits events (assigning contiguous sequence numbers), stamps item.event_cursor, pushes into the bounded
     // queue (waiting or dropping oldest according to config), and updates the coherent latest Pair.
+    // When max_event_bytes > 0 and an exceptional batch exceeds max_event_bytes:
+    //   1. Waits for older events to drain (events_.empty() or stop),
+    //   2. Publishes the entire oversized batch intact with cursor updated atomically,
+    //   3. Waits for consumer acknowledgement of the oversized batch (or stop) before returning to advance.
     ExchangeStatus publish(BoundedExchangeItem item, std::vector<BoundedExchangeEvent> events = {},
                            uint64_t* out_cursor = nullptr);
+
+    // Executes capture_fn completely outside the exchange lock; on capture failure returns CaptureFailed without
+    // mutating events, cursors, or the last complete view.
+    ExchangeStatus capture_and_publish(
+        const std::function<bool(BoundedExchangeItem& out_item, std::vector<BoundedExchangeEvent>& out_events)>&
+            capture_fn,
+        uint64_t* out_cursor = nullptr);
 
     // Acquires the latest coherent immutable Pair + event cursor without popping from the bounded queue.
     Pair acquire() const;
@@ -147,19 +160,32 @@ public:
     // Copies committed events with sequence <= up_to_cursor in ascending sequence order.
     void peek_events(uint64_t up_to_cursor, std::vector<BoundedExchangeEvent>& out) const;
 
-    // Removes acknowledged events with sequence <= up_to_cursor. Checks consumer owner stamp.
+    // Removes acknowledged events with sequence <= up_to_cursor. Checks consumer owner stamp and wakes any
+    // producer waiting on event byte budget or oversized batch consumption.
     ExchangeStatus acknowledge_events(uint64_t up_to_cursor);
 
-    // Out-of-band cancellation: wakes all blocked producers and consumers immediately.
+    // Forces a spurious/explicit wakeup of all producer and consumer waiters without altering exchange state.
+    void wake_waiters();
+
+    // Out-of-band cancellation: wakes all blocked producers and consumers immediately, independent of queue fullness.
     void request_stop();
     bool stop_requested() const;
     void reset();
 
     // Diagnostics & invariant inspection.
+    size_t queue_capacity() const noexcept { return cfg_.queue_capacity; }
+    size_t max_event_bytes() const noexcept { return cfg_.max_event_bytes; }
     uint64_t committed_cursor() const;
     uint64_t published() const;
     size_t queued_count() const;
+    size_t peak_queued_count() const;
     size_t pending_event_count() const;
+    size_t pending_event_bytes() const;
+    size_t peak_pending_event_bytes() const;
+    size_t retained_bytes() const;
+    size_t peak_retained_bytes() const;
+    uint64_t oversized_batches_published() const;
+    uint64_t capture_failures() const;
     uint64_t active_waiters() const;
     uint64_t total_waits() const;
     uint64_t foreign_access_count() const;
@@ -173,6 +199,7 @@ private:
     void invoke_hook(ExchangeHookPoint point, uint64_t seq) const;
     bool check_producer_owner();
     bool check_consumer_owner();
+    size_t compute_retained_bytes_locked() const;
 
     BoundedExchangeConfig cfg_;
     mutable std::mutex hook_mutex_;
@@ -186,7 +213,14 @@ private:
     std::deque<std::shared_ptr<const BoundedExchangeItem>> queue_;
     std::deque<BoundedExchangeEvent> events_;
     uint64_t committed_seq_ = 0;
+    size_t pending_event_bytes_ = 0;
+    size_t peak_pending_event_bytes_ = 0;
+    size_t retained_bytes_ = 0;
+    size_t peak_retained_bytes_ = 0;
+    size_t peak_queued_count_ = 0;
+    uint64_t oversized_batches_published_ = 0;
     std::atomic<uint64_t> slot_reuses_{0};
+    std::atomic<uint64_t> capture_failures_{0};
     std::atomic<bool> stop_{false};
 
     std::atomic<uint64_t> active_waiters_{0};

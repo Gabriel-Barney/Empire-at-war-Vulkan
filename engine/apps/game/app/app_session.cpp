@@ -196,6 +196,16 @@ void App::audio_flags() {
     audio_.set_flags(ui_.gui.has_focus(), driver_.attract.running());
     // #50 t08 gate 5: a tutorial player (story reward TUTORIAL_PLAYER) hears no HUD VO in a battle.
     bool tutorial = false;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    if (screen() == Screen::Battle && bview_.active()) {
+        if (const auto pub = bview_.latest_publication()) {
+            if (const auto hc = published_hud_copy(*pub); hc && hc->has_full_data()) {
+                audio_.set_tutorial_player(hc->meta().tutorial_player);
+                return;
+            }
+        }
+    }
+#endif
 #ifdef ALAMO_SIM_HAVE_STORY
     if (screen() == Screen::Battle && session_)
         if (const sim::StorySession* story = session_->host().story()) {
@@ -221,6 +231,14 @@ void App::story_lua_log() {
 
 // The Lua presentation's camera is cinematic (listener at the camera, legacy docs/re/AUDIO.md §1.2).
 bool App::presentation_cinematic() const {
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    if (screen() == Screen::Battle && bview_.active()) {
+        if (const auto pub = bview_.latest_publication()) {
+            if (const auto hc = published_hud_copy(*pub); hc && hc->has_full_data())
+                return hc->meta().presentation_cinematic;
+        }
+    }
+#endif
 #ifdef ALAMO_SIM_HAVE_STORY
     sim::StorySession* story = session_ ? session_->host().story() : nullptr;  // unique_ptr: non-const pointee
     const lua::PresentationLog* log = story ? story->presentation() : nullptr;
@@ -592,11 +610,13 @@ void App::shutdown() {
 // The battle map's raw environment type (TED map-info mini 06) for audio: TacticalBattle::terrain_type forces Space (7)
 // on space maps for music; the map ambience follows the raw type (#224, retail 0x364f00).
 std::string_view App::battle_terrain() const {
+    if (bview_.active()) return GameAudioHost::terrain_name(bview_.start_info().terrain_env_count);
     const auto b = sim::live_battle_view(session_ ? session_->battle() : nullptr);
     return b ? GameAudioHost::terrain_name(b->map().info.counts[4]) : std::string_view();
 }
 
 std::string App::local_faction() const {
+    if (bview_.active() && !bview_.start_info().local_faction.empty()) return bview_.start_info().local_faction;
     const galactic::GalacticSim* g = galaxy();
     if (!g) return {};
     const int32_t p = local_player();
@@ -881,7 +901,11 @@ void App::begin_battle(bool from_save) {
 void App::start_battle_view() {
     std::string err;
     bview_.set_blocking_models(!script_.empty() || bench_fixed());  // BM2a: fixed frames draw every model on its first frame  // scripted runs: a new model draws on its first frame (screenshots)
-    if (!bview_.start(gpu_, data_, *session_, targets_.width, targets_.height, &err)) {
+    session_ui_.battle.audio_stream = std::make_unique<OrderedBattleAudioStream>(512);
+    session_ui_.battle.audio_cursor.reset();
+    session_ui_.battle.notice_stream = std::make_unique<OrderedBattleNoticeStream>(512);
+    session_ui_.battle.notice_cursor.reset();
+    if (!bview_.start(gpu_, data_, *session_, targets_.width, targets_.height, &err, ui_.hud_types, &hud_consts_)) {
         std::fprintf(stderr, "battle view: %s\n", err.c_str());
         control().notes.push_back("battle view failed: " + err);
         if (demo_session()) {
@@ -915,7 +939,7 @@ void App::start_battle_view() {
     bview_.camera().set_fov_override(menu_.options.tactical_fov_set ? menu_.options.camera.tactical_fov_deg : 0.0f);  // options: tactical FOV (0 = the data's)
     bview_.camera().set_tuning(option_tuning(bview_.camera().tuning()));  // legacy docs/re/P1_CAMERA_INPUT.md §3.1 options
     sync_simplified_colors();
-    bview_.capture(*session_);
+    bview_.capture(*session_, bench_live_space() && !opt_.bench_reduced);
     {  // the battle players' faction names (hyperspace arrival / exit lines)
         std::vector<std::string> factions;
         if (const galactic::GalacticSim* g = galaxy())
