@@ -66,6 +66,17 @@ behaviour was observed. `tools/lint/check_mod_names.py` enforces rule 1 on the s
 (`engine/apps/game/app`) and `engine/ui`: string literals containing a name from `tools/lint/mod_names.txt` or a
 workshop id fail unless marked `[name-ok: reason]`.
 
+### Mod fixes run the retail suite
+
+Rule 6 means a fix for one mod changes a mechanism other mods share, and hosted CI never loads a real mod. So a pull
+request that fixes a gap a mod exposed carries a `Mod fix:` line in its description (`Mod fix: ` and the issue and the
+mod gap) and an Evidence row for a local `dev.cmd suite retail` run at its head commit:
+`` `dev.cmd suite retail` | local, `<sha>` | <counts and skip reasons> ``. The retail suite runs the mod goldens of
+the reference set ("Determinism with mods"), the limits conformance and the retail-data checks of every mod
+mechanism. A pull request that changes `tests/goldens/mods/` needs the same row. `landing` fails without the row, or
+when its commit is not the head, so a push after the run needs a new run (`tools/landing_gate.py`). `Mod fix: none`
+or no line declares a change that is not a mod fix.
+
 ## What a mod is
 
 A mod is a folder with a `Data\` tree laid out like FoC's `corruption\Data\`. Anything under that `Data\` replaces or

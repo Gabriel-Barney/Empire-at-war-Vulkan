@@ -11,6 +11,10 @@ Closes #<issue>. <!-- What is now true, in one or two sentences. -->
 <!-- A change with a game-data or GPU part: add the local dev.cmd suite retail / vulkan run with its counts and skip
      reasons (docs/DECISIONS.md "Retail and GPU evidence is a recorded local run"). -->
 
+<!-- A mod fix needs a line "Mod fix: " and the issue and mod gap, written outside this comment, and the
+     dev.cmd suite retail row at the head commit; landing fails without the row (docs/MODS.md "Mod fixes run the
+     retail suite"). -->
+
 ## Behaviour
 
 <!-- Required when the change touches a path in tests/simulation_paths.txt (landing fails without it): one line,

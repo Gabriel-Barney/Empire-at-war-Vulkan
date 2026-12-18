@@ -114,6 +114,10 @@ Rules for simulation changes:
   that moves one fails `landing` unless it regenerates the references
   (`python -I tools\goldens\behaviour_check.py regen`) and declares the change (`docs\SIMULATION.md` "Behaviour check").
 
+Rule for mod fixes: a pull request with a `Mod fix:` line in its description, or one that changes
+`tests\goldens\mods\`, fails `landing` unless an Evidence row records a local `dev.cmd suite retail` run at its head
+commit (`docs\MODS.md` "Mod fixes run the retail suite").
+
 Caches:
 
 - Only successful engine checks on pushes to `main` publish shared compiler caches. Keep two distinct commits capped at
