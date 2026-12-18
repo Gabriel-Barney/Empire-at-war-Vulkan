@@ -15,6 +15,7 @@
 //   inside: world / scene / ao / post / taa); a slot's results are read when the slot comes round again (FrameRing
 //   guarantees that frame finished) and kept only when that frame counted; the last frames are read after a wait_idle.
 #include "game_app.hpp"
+#include "bench_threaded.hpp"
 
 namespace alamo_game_app {
 
@@ -46,15 +47,23 @@ bool App::bench_scenario_start() {
 bool App::bench_camera(ui::CameraParams& cp, int view, uint32_t w, uint32_t h) {
     auto& scenario = driver_.scenario;
     const sim::bench::Scenario* sc = opt_.bench.scenario_data.get();
-    if (!bench_active() || !sc || sc->camera.empty() || !session_ || driver_.bench.phase == BenchState::Phase::Loading) return false;
+    auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay);
+    if (!bench_active() || !sc || sc->camera.empty() || (!session_ && !tb) || driver_.bench.phase == BenchState::Phase::Loading) return false;
     if (scenario.view == 0) {  // the first gameplay frame: this view is the path's
         scenario.view = view;
         scenario.anchor = cp.target;
     }
     if (view != scenario.view) return false;
-    const uint64_t ran = bench_measuring() || bench_done() ? session_->host().frame() - driver_.bench.start_tick : 0;
+    const uint64_t cur_frame = tb ? tb->current_frame() : session_->host().frame();
+    const uint64_t ran = (bench_measuring() || bench_done()) && cur_frame >= driver_.bench.start_tick ? cur_frame - driver_.bench.start_tick : 0;
     const float alpha = bench_fixed() ? bench_alpha() : render_alpha();
-    const sim::bench::CameraKey p = sim::bench::camera_pose(sc->camera, sim::bench::camera_time(ran, alpha));
+    double cam_t = sim::bench::camera_time(ran, alpha);
+    if (tb && opt_.bench_hold_tick > 0 && bench_measuring() && driver_.bench.t_start != Clock::time_point{}) {
+        // #1910 (11a): during held-tick responsiveness test, advance camera smoothly on wall clock so it keeps moving
+        // across every rendered frame while the simulation tick is held.
+        cam_t = ms_since(driver_.bench.t_start) * 30.0 / 1000.0;
+    }
+    const sim::bench::CameraKey p = sim::bench::camera_pose(sc->camera, cam_t);
     ui::Vec3 t{p.target[0], p.target[1], p.target[2]};
     if (sc->camera_anchor == sim::bench::CameraAnchor::Start) t = t + scenario.anchor;
     const float yaw = p.yaw_deg * ui::kDegToRad, pitch = p.pitch_deg * ui::kDegToRad;
@@ -68,6 +77,9 @@ bool App::bench_camera(ui::CameraParams& cp, int view, uint32_t w, uint32_t h) {
     cp.distance = p.distance;
     if (p.fov_deg > 0.0f)
         cp.fov_x = view == 2 && h ? ui::tactical_fov_x(p.fov_deg, static_cast<float>(w) / static_cast<float>(h)) : p.fov_deg * ui::kDegToRad;
+    if (tb && opt_.bench_hold_tick > 0 && bench_measuring() && tb->owner().is_holding_tick()) {
+        tb->record_held_camera(ft_.frame_index, cp.eye.x, cp.eye.y, cp.eye.z);
+    }
     return true;
 }
 
@@ -135,17 +147,19 @@ void App::bench_scenario_end(BenchReport& r) {
     r.scenario = opt_.bench.scenario;
     r.scenario_version = sc->version;
     r.camera_keys = sc->camera.size();
-    if (!session_ || b.failed) return;
+    auto* tb = threaded_bench_ptr(b.threaded_replay);
+    if ((!session_ && !tb) || b.failed) return;
     if (sc->live_space && !opt_.bench.report.empty() && !bench_write_samples()) {
         b.failed = true;
         b.error = "cannot write live_space samples";
         return;
     }
+    const CrcLog& crc_log = tb ? tb->owner().crc_log() : session_->host().crc_log();
     if (!opt_.bench.make) {  // the fingerprint: the same work as the run that made the scenario
         if (b.start_tick != sc->start_tick) {
             r.fingerprint = "the run started at tick " + std::to_string(b.start_tick) + ", the scenario at " + std::to_string(sc->start_tick);
         } else {
-            const std::string why = check_bench_fingerprint(*sc, session_->host().crc_log(), r.end_tick);
+            const std::string why = check_bench_fingerprint(*sc, crc_log, r.end_tick);
             r.fingerprint = why.empty() ? "match" : why;
         }
         if (r.fingerprint != "match") {

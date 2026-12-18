@@ -31,6 +31,12 @@
 #ifdef ALAMO_LUA_HAVE_VFS
 #include "alamo/vfs/vfs.hpp"
 #endif
+#ifdef _WIN32
+#include <windows.h>
+#ifdef _MSC_VER
+#include <crtdbg.h>
+#endif
+#endif
 
 #include <lauxlib.h>
 #include <lua.h>
@@ -571,6 +577,55 @@ static void test_objects() {
     remove_all_long(root, ec);
 }
 
+static std::atomic<int> g_owner_close_calls{0};
+static std::atomic<int> g_owner_close_foreign{0};
+static std::thread::id g_owner_close_expected;
+
+static int l_record_owner_close(lua_State*) {
+    ++g_owner_close_calls;
+    if (std::this_thread::get_id() != g_owner_close_expected) ++g_owner_close_foreign;
+    return 0;
+}
+
+static void attach_close_probe(LuaVm& vm, lua_CFunction fn) {
+    lua_State* L = vm.state();
+    lua_pushstring(L, "CloseProbe");
+    lua_pushcfunction(L, fn);
+    lua_rawset(L, LUA_GLOBALSINDEX);
+    CHECK(run(vm, "local p = newproxy(true) getmetatable(p).__gc = function() CloseProbe() end keep_probe = p") == "");
+}
+
+#if !defined(NDEBUG) && defined(_WIN32)
+static std::string g_foreign_close_marker;
+
+static int l_mark_foreign_close_finalized(lua_State*) {
+    if (!g_foreign_close_marker.empty()) {
+        std::ofstream f(g_foreign_close_marker, std::ios::binary | std::ios::trunc);
+        f << "ran\n";
+        f.flush();
+    }
+    return 0;
+}
+
+static long run_foreign_close_child(const std::filesystem::path& marker) {
+    wchar_t exe[MAX_PATH];
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --foreign-close-child \"" + marker.wstring() + L"\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+    buf.push_back(L'\0');
+    if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return -1;
+    WaitForSingleObject(pi.hProcess, 30000);
+    DWORD code = 0;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return static_cast<long>(code);
+}
+#endif
+
 static void test_owner_thread() {
     LuaHost host;
     LuaVm vm(host);
@@ -588,6 +643,70 @@ static void test_owner_thread() {
     CHECK(ran && !vm.on_owner_thread());
     vm.claim_ownership();
     CHECK(gnum(vm, "h") == 1.0);
+
+    // Normal close on the rightful owner runs finalizers once on that thread.
+    g_owner_close_expected = std::this_thread::get_id();
+    g_owner_close_calls = 0;
+    g_owner_close_foreign = 0;
+    {
+        LuaVm local_vm(host);
+        attach_close_probe(local_vm, l_record_owner_close);
+    }
+    CHECK(g_owner_close_calls == 1 && g_owner_close_foreign == 0);
+
+    // Permitted AI hand-off and hand-back before close on the rightful owner.
+    g_owner_close_calls = 0;
+    g_owner_close_foreign = 0;
+    {
+        LuaVm ai_vm(host);
+        attach_close_probe(ai_vm, l_record_owner_close);
+        std::thread ai_lane([&] {
+            ai_vm.claim_ownership();
+            CHECK(run(ai_vm, "ai_step = 7") == "");
+        });
+        ai_lane.join();
+        ai_vm.claim_ownership();
+        CHECK(gnum(ai_vm, "ai_step") == 7.0);
+    }
+    CHECK(g_owner_close_calls == 1 && g_owner_close_foreign == 0);
+
+    // Permitted detached GC on a worker followed by finalizers and close on the rightful owner.
+    g_owner_close_calls = 0;
+    g_owner_close_foreign = 0;
+    {
+        LuaVm gc_vm(host);
+        attach_close_probe(gc_vm, l_record_owner_close);
+        std::thread gc_worker([&] { gc_vm.collect_detached(100); });
+        gc_worker.join();
+        gc_vm.run_finalizers();
+    }
+    CHECK(g_owner_close_calls == 1 && g_owner_close_foreign == 0);
+
+    // Permitted detached close after finalize_for_close() on the owner thread.
+    g_owner_close_calls = 0;
+    g_owner_close_foreign = 0;
+    {
+        auto detached = std::make_unique<LuaVm>(host);
+        attach_close_probe(*detached, l_record_owner_close);
+        detached->finalize_for_close();
+        CHECK(g_owner_close_calls == 1 && g_owner_close_foreign == 0);
+        std::thread close_worker([&] { detached.reset(); });
+        close_worker.join();
+    }
+    CHECK(g_owner_close_calls == 1 && g_owner_close_foreign == 0);
+
+#if !defined(NDEBUG) && defined(_WIN32)
+    // Debug builds must reject a foreign close before lua_close runs any Lua finalizer.
+    const std::filesystem::path marker =
+        std::filesystem::temp_directory_path() /
+        ("alamo_lua_foreign_close_marker_" + std::to_string(GetCurrentProcessId()) + ".txt");
+    std::error_code ec;
+    std::filesystem::remove(marker, ec);
+    const long code = run_foreign_close_child(marker);
+    CHECK(code != 0 && code != -1);
+    CHECK(!std::filesystem::exists(marker, ec));
+    std::filesystem::remove(marker, ec);
+#endif
 }
 
 static void test_static_scan() {
@@ -971,7 +1090,29 @@ static void test_shipped_scripts(const char* var, const char* game) {
     }
 }
 
-int main() {
+int main(int argc, char** argv) {
+#if !defined(NDEBUG) && defined(_WIN32)
+    if (argc == 3 && std::string_view(argv[1]) == "--foreign-close-child") {
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+#ifdef _MSC_VER
+        _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+        _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+        _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+        _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
+        _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+#endif
+        g_foreign_close_marker = argv[2];
+        LuaHost host;
+        auto vm = std::make_unique<LuaVm>(host);
+        attach_close_probe(*vm, l_mark_foreign_close_finalized);
+        std::thread foreign([&] { vm.reset(); });
+        foreign.join();
+        return 0;
+    }
+#else
+    (void)argc;
+    (void)argv;
+#endif
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Warn);
     test_vm_basics();

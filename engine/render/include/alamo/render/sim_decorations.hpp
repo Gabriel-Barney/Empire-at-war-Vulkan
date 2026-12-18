@@ -63,6 +63,7 @@ public:
                    uint64_t seed = 0x52355235ull);
     // World position of a named bone of an object (Dynamic_Track_Left/Right_Bone); false when unknown.
     using BoneWorldFn = std::function<bool(const SnapshotObject& o, std::string_view bone, Vec3& out)>;
+    void set_table(const SnapshotTypeTable& table) { table_ = &table; }
     void set_bone_source(BoneWorldFn fn) { bones_ = std::move(fn); }
     // Steps once per new sim tick of `frame` (no-op otherwise).
     void update(const InterpolatedFrame& frame);

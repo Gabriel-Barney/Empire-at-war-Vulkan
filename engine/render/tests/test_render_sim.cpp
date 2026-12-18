@@ -45,6 +45,10 @@
 #ifdef ALAMO_SIM_HAVE_BATTLES
 #include "alamo/render/ability_fx.hpp"     // #812
 #include "alamo/render/hardpoints.hpp"     // kEngineGlow*
+#include "alamo/render/snapshot_exchange.hpp"
+#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
+#include "alamo/render/anim/anim_pose_cache.hpp"
+#endif
 #include "alamo/render/snapshot_fill.hpp"  // #812 the one snapshot fill
 #include "alamo/core/sim_rng.hpp"                   // #1203
 #include "alamo/tactical/combat/combat_system.hpp"
@@ -1174,6 +1178,47 @@ static void test_gpu(const render::SyntheticSimWorld& w, const std::string& src_
         CHECK(render::write_png_rgba(png, o.w, o.h, rgba));
         std::printf("wrote %s\n", png.c_str());
         test_skin_palettes(g, o);
+
+        // #1906 / #1909 (04a / 10s Check 2): publish a coherent PublishedSnapshot + PublishedAppearance from a live
+        // SimSession, destroy the SimSession + JobSystem completely, draw with live Vulkan renderer resources from
+        // the held publication, verify identical pixels, then retire GPU resources only after in-flight frames finish.
+        render::SnapshotExchange::Pair held_gpu;
+        {
+            auto pub_table = std::make_shared<render::SnapshotTypeTable>(table);
+            render::SnapshotExchange ex;
+            {
+                jobs::JobSystem cap_js(jobs::JobSystemConfig{2});
+                render::SimSessionSpec cap_ss;
+                cap_ss.seed = off.seed;
+                render::SimSession cap_s(w.types, cap_js, w.map, *w.index, cap_ss);
+                for (uint64_t t = 0; t < off.ticks && cap_s.tick(); ++t) {
+                    if (t + 2 >= off.ticks) {
+                        auto pub_snap = std::make_shared<render::SimSnapshot>();
+                        CHECK(render::capture_snapshot(cap_s.host(), *pub_table, *pub_snap, jobs::make_parallel_for(cap_js)));
+                        render::PublishedSnapshot pub;
+                        pub.snapshot = pub_snap;
+                        pub.table = pub_table;
+                        pub.appearance = std::make_shared<render::PublishedAppearance>();
+                        pub.timing.generation = 1;
+                        pub.timing.tick = pub_snap->tick;
+                        pub.timing.discontinuity = (t + 2 == off.ticks);
+                        ex.publish(std::move(pub));
+                    }
+                }
+            }
+            // SimSession + JobSystem destroyed before acquiring & drawing from held_gpu!
+            held_gpu = ex.acquire();
+        }
+        CHECK(held_gpu.prev && held_gpu.curr && held_gpu.curr->snapshot && held_gpu.curr->table && held_gpu.curr->appearance);
+        render::InterpolatedFrame post_frame;
+        render::interpolate(held_gpu.prev->snapshot.get(), *held_gpu.curr->snapshot, 0.5f, render::InterpMode::Smooth, post_frame);
+        render::SimInstanceBuilder post_builder(*held_gpu.curr->table);
+        std::vector<render::Instance> post_fg, post_bg;
+        post_builder.build(post_frame, models, post_fg, post_bg);
+        render::DrawStats post_st;
+        CHECK(render_frame(g, o, vm, post_fg, box, post_st, 1));
+        CHECK(post_fg.size() == fg.size() && post_st.draws == st.draws && post_st.instances == st.instances);
+        CHECK(std::memcmp(o.readback.mapped(), rgba.data(), rgba.size()) == 0);
     }
     g.ring.wait_idle();
     if (up) g.renderer.destroy_model(box);
@@ -1578,6 +1623,361 @@ static void test_placement_poses() {
 }
 #endif
 
+#ifdef ALAMO_SIM_HAVE_BATTLES
+// #1905 (03): coherent publication of poses, pinned immutable tables, timing, copied HUD payload and committed
+// event batches across simulation and presentation.
+static void test_published_snapshot_exchange(const render::SyntheticSimWorld& w) {
+    // Structural check: PublishedSnapshot carries only immutable shared_ptr / value data (no borrowed pointers).
+    static_assert(std::is_same_v<decltype(render::PublishedSnapshot::snapshot), std::shared_ptr<const render::SimSnapshot>>);
+    static_assert(std::is_same_v<decltype(render::PublishedSnapshot::table), std::shared_ptr<const render::SnapshotTypeTable>>);
+    static_assert(std::is_same_v<decltype(render::PublishedSnapshot::beam_styles), std::shared_ptr<const render::BeamStyleTable>>);
+    static_assert(std::is_same_v<decltype(render::PublishedSnapshot::hud_payload), std::shared_ptr<const void>>);
+
+    // Timing interpolation: late frames clamp to 1.0, early frames to 0.0, discontinuities reset to 1.0.
+    {
+        render::SnapshotTiming tm;
+        tm.period_ms = 33;
+        tm.prior_completed_ns = 1'000'000'000ull;
+        tm.completed_ns = 1'033'000'000ull;
+        CHECK(near(render::snapshot_alpha(tm, 1'033'000'000ull), 0.0f));
+        CHECK(near(render::snapshot_alpha(tm, 1'049'500'000ull), 0.5f));
+        CHECK(near(render::snapshot_alpha(tm, 1'066'000'000ull), 1.0f));
+        CHECK(near(render::snapshot_alpha(tm, 9'000'000'000ull), 1.0f));  // late frame clamped
+        tm.discontinuity = true;
+        CHECK(near(render::snapshot_alpha(tm, 1'040'000'000ull), 1.0f));  // discontinuity resets interpolation
+        tm.discontinuity = false;
+        tm.paused = true;
+        CHECK(near(render::snapshot_alpha(tm, 1'040'000'000ull), 1.0f));
+    }
+
+    jobs::JobSystem sim_js(jobs::JobSystemConfig{2});
+    render::SimSession session(w.types, sim_js, w.map, *w.index);
+    sim::SimHost& host = session.host();
+    objects::ObjectStore& st = host.modes().top()->primary();
+    CHECK(!st.all_objects().empty());
+    if (st.all_objects().empty()) return;
+    const objects::ObjectHandle h = st.all_objects().front();
+
+    auto table_v1 = std::make_shared<render::SnapshotTypeTable>();
+    table_v1->build(w.types, objects::ModeKind::Space);
+    auto beams_v1 = std::make_shared<render::BeamStyleTable>();
+    render::BeamConstants bc;
+    beams_v1->build(w.types, bc);
+
+    render::SnapshotExchange exchange;
+    struct FakeHud {
+        uint64_t tick = 0;
+        float health = 0.0f;
+    };
+
+    const auto capture_tick = [&](uint64_t gen, uint64_t mode, uint64_t completed_ns, uint64_t prior_ns,
+                                  bool discontinuity, std::shared_ptr<const render::SnapshotTypeTable> tbl,
+                                  std::shared_ptr<const render::SimSnapshot>& prev_ref,
+                                  const render::SimSnapshot& inline_ref) {
+        const auto t0 = std::chrono::steady_clock::now();
+        auto snap = std::make_shared<render::SimSnapshot>();
+        render::SnapshotFill in;
+        in.table = tbl.get();
+        in.beam_styles = beams_v1.get();
+        in.prev = prev_ref.get();
+        in.local_player = 0;
+        CHECK(render::fill_snapshot(host, nullptr, in, *snap, jobs::make_parallel_for(sim_js)));
+        // Matched poses with inline reference.
+        CHECK(snap->tick == inline_ref.tick && snap->objects.size() == inline_ref.objects.size());
+        if (!snap->objects.empty() && !inline_ref.objects.empty())
+            CHECK(near(snap->objects[0].position.x, inline_ref.objects[0].position.x));
+
+        auto hud = std::make_shared<FakeHud>(FakeHud{snap->tick, snap->objects.empty() ? 0.0f : snap->objects[0].health});
+        const double copy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        const size_t copy_bytes = render::snapshot_bytes(*snap) + sizeof(FakeHud);
+
+        render::PublishedSnapshot pub;
+        pub.snapshot = snap;
+        pub.table = std::move(tbl);
+        pub.beam_styles = beams_v1;
+        pub.hud_payload = std::move(hud);
+        pub.timing.generation = gen;
+        pub.timing.mode_instance = mode;
+        pub.timing.tick = snap->tick;
+        pub.timing.completed_ns = completed_ns;
+        pub.timing.prior_completed_ns = discontinuity ? 0 : prior_ns;
+        pub.timing.period_ms = 33;
+        pub.timing.discontinuity = discontinuity;
+        pub.copy_bytes = copy_bytes;
+        pub.copy_ms = copy_ms;
+
+        std::vector<render::SnapshotEvent> evs(2);
+        evs[0] = {0, snap->tick, 1, {static_cast<uint8_t>(snap->tick & 0xFF)}};
+        evs[1] = {0, snap->tick, 2, {static_cast<uint8_t>((snap->tick + 1) & 0xFF)}};
+        prev_ref = snap;
+        return exchange.publish(std::move(pub), std::move(evs));
+    };
+
+    std::shared_ptr<const render::SimSnapshot> prev_snap;
+    const auto fill_inline = [&](const render::SnapshotTypeTable& tbl) {
+        render::SimSnapshot s;
+        render::SnapshotFill in;
+        in.table = &tbl;
+        in.beam_styles = beams_v1.get();
+        in.local_player = 0;
+        CHECK(render::fill_snapshot(host, nullptr, in, s, serial_for));
+        return s;
+    };
+
+    // Tick 1 and Tick 2.
+    host.tick_once();
+    st.set_position(h, {110.0f, 20.0f, 0.0f});
+    const uint64_t c1 = capture_tick(1, 1, 1'000'000'000ull, 0, true, table_v1, prev_snap, fill_inline(*table_v1));
+    CHECK(c1 == 2);
+
+    host.tick_once();
+    st.set_position(h, {130.0f, 25.0f, 0.0f});
+    const uint64_t c2 = capture_tick(1, 1, 1'033'000'000ull, 1'000'000'000ull, false, table_v1, prev_snap, fill_inline(*table_v1));
+    CHECK(c2 == 4);
+
+    // Hold tick 2's acquired pair across an entire frame while simulation advances 5 more ticks and swaps table_v2.
+    const render::SnapshotExchange::Pair held = exchange.acquire();
+    CHECK(held.prev && held.curr && held.event_cursor == 4);
+    CHECK(held.prev->timing.tick == 1 && held.curr->timing.tick == 2);
+    CHECK(held.curr->table == table_v1 && held.curr->beam_styles == beams_v1);
+    CHECK(held.curr->copy_bytes > 0 && held.curr->copy_ms >= 0.0);
+    const float held_prev_x = held.prev->snapshot->objects[0].position.x;
+    const float held_curr_x = held.curr->snapshot->objects[0].position.x;
+    const uint64_t held_hud_tick = std::static_pointer_cast<const FakeHud>(held.curr->hud_payload)->tick;
+
+    // Event batch was committed BEFORE cursor exposure.
+    std::vector<render::SnapshotEvent> drained;
+    exchange.peek_events(held.event_cursor, drained);
+    CHECK(drained.size() == 4 && drained.front().sequence == 1 && drained.back().sequence == 4);
+
+    // Copy-on-write table v2 and advance 5 more ticks while presentation stalls holding `held`.
+    auto table_v2 = std::make_shared<render::SnapshotTypeTable>(*table_v1);
+    table_v2->set_owner_display_colors({materials::float4{0.1f, 0.9f, 0.2f, 1.0f}});
+    const size_t bytes_before_stall = exchange.retained_bytes();
+    for (int k = 0; k < 5; ++k) {
+        host.tick_once();
+        st.set_position(h, {200.0f + static_cast<float>(k) * 50.0f, 30.0f, 0.0f});
+        capture_tick(1, 1, 1'066'000'000ull + static_cast<uint64_t>(k) * 33'000'000ull,
+                     1'033'000'000ull + static_cast<uint64_t>(k) * 33'000'000ull, false, table_v2, prev_snap,
+                     fill_inline(*table_v2));
+    }
+    // Held pair from tick 2 must remain completely unchanged!
+    CHECK(held.prev->snapshot->objects[0].position.x == held_prev_x);
+    CHECK(held.curr->snapshot->objects[0].position.x == held_curr_x);
+    CHECK(std::static_pointer_cast<const FakeHud>(held.curr->hud_payload)->tick == held_hud_tick);
+    CHECK(held.curr->table == table_v1 && held.curr->table->owner_display_colors().empty());
+
+    // Bounded retention: exchange keeps only latest pair (prev + curr) + pending events.
+    const size_t stalled_bytes = exchange.retained_bytes();
+    CHECK(stalled_bytes >= bytes_before_stall && exchange.pending_event_count() == 14);
+    exchange.acknowledge_events(exchange.committed_cursor());
+    CHECK(exchange.pending_event_count() == 0 && exchange.retained_bytes() < stalled_bytes);
+
+    // Discontinuity / mode switch resets interpolation history (`prev == nullptr`).
+    host.tick_once();
+    capture_tick(1, 2, 2'000'000'000ull, 1'200'000'000ull, false, table_v2, prev_snap, fill_inline(*table_v2));
+    const render::SnapshotExchange::Pair after_mode = exchange.acquire();
+    CHECK(after_mode.curr && after_mode.prev == nullptr && after_mode.curr->timing.mode_instance == 2);
+}
+#endif
+
+#ifdef ALAMO_SIM_HAVE_BATTLES
+// #1906 (04a): pose inputs, sub-mesh visibility, flame proxies, emitter overrides, weather and fog data captured
+// into PublishedAppearance leave the next draw bit-identical even after the session, battle view and exchange are destroyed.
+static void test_appearance_after_session_teardown(const render::SyntheticSimWorld& w) {
+    // Build a tiny synthetic model with 2 meshes (one hideable by Lua Hide_Sub_Object) and 2 particle proxies
+    // (one hideable by spent flame proxy, one controlled by Show_Emitter group bit).
+    auto asset = std::make_shared<assets::ModelAsset>();
+    asset->name = "TEST_APPEARANCE.ALO";
+    asset->skeleton.names = {"Root"};
+    asset->skeleton.parents = {-1};
+    asset->skeleton.visible = {1};
+    asset->skeleton.bind_local = {assets::Mat3x4::identity()};
+    asset->skeleton.finalize();
+    asset->meshes.resize(2);
+    asset->meshes[0].name = "Hull";
+    asset->meshes[1].name = "Turret_Hide";
+    asset->proxies.resize(2);
+    asset->proxies[0].name = "P_Flame_Proxy";
+    asset->proxies[0].bone = 0;
+    asset->proxies[1].name = "pgw_smoke";
+    asset->proxies[1].bone = 0;
+    render::GpuModel fake_model;
+    fake_model.asset = asset;
+
+    struct FakeModels final : render::SimModelSource {
+        const render::GpuModel* m = nullptr;
+        const render::GpuModel* type_model(objects::TypeIndex) override { return m; }
+        const render::GpuModel* named_model(const std::string&) override { return m; }
+    };
+    FakeModels models;
+    models.m = &fake_model;
+
+    render::SnapshotExchange::Pair held;
+    std::vector<render::Instance> inst_before, bg_before;
+    render::SimInstanceStats stats_before{};
+    std::vector<uint8_t> mask_before;
+
+    size_t pose_bytes_before = 0;
+    {
+        auto sim_js = std::make_unique<jobs::JobSystem>(jobs::JobSystemConfig{2});
+        render::SimSessionSpec ss;
+        ss.anim_files = w.files.get();
+        auto session = std::make_unique<render::SimSession>(w.types, *sim_js, w.map, *w.index, ss);
+        auto table = std::make_shared<render::SnapshotTypeTable>();
+        table->build(w.types, objects::ModeKind::Space);
+        auto beams = std::make_shared<render::BeamStyleTable>();
+        render::BeamConstants bc;
+        beams->build(w.types, bc);
+
+        session->host().tick_once();
+        session->host().tick_once();
+        auto snap = std::make_shared<render::SimSnapshot>();
+        auto bv = std::make_unique<test::StubBattleView>();
+        bv->space = true;
+        bv->fog_on = true;
+        bv->fog_view.valid = true;
+        bv->fog_view.width = 2;
+        bv->fog_view.height = 2;
+        bv->fog_view.box = {-100.0f, -100.0f, 100.0f, 100.0f};
+        bv->fog_view.cell_w = 100.0f;
+        bv->fog_view.cell_h = 100.0f;
+        const std::vector<uint8_t> fstate{0, 2, 1, 2};
+        const std::vector<uint8_t> ffade{0, 255, 128, 255};
+        bv->fog_view.state = fstate;
+        bv->fog_view.fade = ffade;
+
+        render::SnapshotFill fill;
+        fill.table = table.get();
+        fill.beam_styles = beams.get();
+        fill.local_player = 0;
+        fill.draw_fog = true;
+        CHECK(render::fill_snapshot(session->host(), bv.get(), fill, *snap, jobs::make_parallel_for(*sim_js)));
+        CHECK(snap->objects.size() >= 3 && snap->fog != nullptr);
+        if (snap->objects.size() < 3) return;
+
+        auto app = std::make_shared<render::PublishedAppearance>();
+        app->hidden_meshes[snap->objects[0].id] = {"Turret_Hide"};
+        app->hidden_proxies[snap->objects[1].id] = "P_Flame_Proxy";
+        app->emitter_overrides[snap->objects[2].id] = render::PublishedEmitterOverride{0x0u, 0x08u};
+        app->environment_index = 2;
+        app->weather.active = true;
+        app->weather.emitter = "Rain_Heavy";
+        app->weather.emitter_intensity = 0.75f;
+        app->weather.lightning = 0.4f;
+        app->weather.fog_alpha = 0.3f;
+        app->fog_master = true;
+        app->fog_distance = false;
+        app->fow_render_hidden = false;
+#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
+        {
+            CHECK(session->anim_world() != nullptr);
+            auto poses = std::make_shared<render::AnimPoseCache>();
+            poses->update(session->anim_world(), jobs::make_parallel_for(*sim_js));
+            pose_bytes_before = poses->byte_size();
+            CHECK(pose_bytes_before >= sizeof(render::AnimPoseCache));
+            app->anim_pose_bytes = pose_bytes_before;
+            app->anim_poses = std::move(poses);
+        }
+#endif
+        CHECK(render::appearance_bytes(*app) > sizeof(render::PublishedAppearance));
+
+        render::PublishedSnapshot pub;
+        pub.snapshot = snap;
+        pub.table = table;
+        pub.beam_styles = beams;
+        pub.appearance = app;
+        pub.timing.generation = 1;
+        pub.timing.mode_instance = 1;
+        pub.timing.tick = snap->tick;
+        pub.timing.discontinuity = true;
+        pub.copy_bytes = render::snapshot_bytes(*snap) + render::appearance_bytes(*app);
+
+        auto exchange = std::make_unique<render::SnapshotExchange>();
+        exchange->publish(std::move(pub));
+        held = exchange->acquire();
+
+        // Build draw instances BEFORE destroying the session, battle view and exchange.
+        render::InterpolatedFrame frame;
+        render::interpolate(nullptr, *held.curr->snapshot, 1.0f, render::InterpMode::Original, frame);
+        render::SimInstanceBuilder builder(*held.curr->table);
+        const auto appearance = held.curr->appearance;
+#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
+        builder.set_pose_source([appearance](objects::ObjectId id, const render::GpuModel& model) {
+            const auto* poses = static_cast<const render::AnimPoseCache*>(appearance->anim_poses.get());
+            return (poses && model.asset) ? poses->pose(id, model.asset->skeleton.names.size())
+                                          : std::span<const assets::Mat3x4>{};
+        });
+        builder.set_visibility_source([appearance](objects::ObjectId id, const render::GpuModel& model) {
+            const auto* poses = static_cast<const render::AnimPoseCache*>(appearance->anim_poses.get());
+            return (poses && model.asset) ? poses->visibility(id, model.asset->skeleton.names.size())
+                                          : std::span<const uint8_t>{};
+        });
+#endif
+        builder.set_hidden_mesh_source([appearance](objects::ObjectId id) { return appearance->hidden_sub_objects(id); });
+        builder.set_hidden_proxy_source([appearance](objects::ObjectId id) { return appearance->hidden_proxy(id); });
+        builder.set_emitter_source([appearance](objects::ObjectId id) {
+            const auto ov = appearance->emitter_override(id);
+            return render::SimInstanceBuilder::EmitterOverride{ov.show, ov.hide};
+        });
+        builder.build(frame, models, inst_before, bg_before, &stats_before);
+        const auto m = builder.mesh_mask(snap->objects[0].id);
+        mask_before.assign(m.begin(), m.end());
+        CHECK(stats_before.script_hidden_meshes >= 1);
+        CHECK(stats_before.hidden_proxies >= 1);
+        CHECK(stats_before.script_emitters >= 1);
+        // Session, StubBattleView, JobSystem and SnapshotExchange are all destroyed leaving this scope!
+    }
+
+    // Draw again from the held publication AFTER complete session teardown.
+    CHECK(held.curr && held.curr->snapshot && held.curr->table && held.curr->appearance);
+    render::InterpolatedFrame frame_after;
+    render::interpolate(nullptr, *held.curr->snapshot, 1.0f, render::InterpMode::Original, frame_after);
+    render::SimInstanceBuilder builder_after(*held.curr->table);
+    const auto appearance = held.curr->appearance;
+#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
+    CHECK(appearance->anim_poses != nullptr);
+    CHECK(appearance->anim_pose_bytes == pose_bytes_before);
+    builder_after.set_pose_source([appearance](objects::ObjectId id, const render::GpuModel& model) {
+        const auto* poses = static_cast<const render::AnimPoseCache*>(appearance->anim_poses.get());
+        return (poses && model.asset) ? poses->pose(id, model.asset->skeleton.names.size())
+                                      : std::span<const assets::Mat3x4>{};
+    });
+    builder_after.set_visibility_source([appearance](objects::ObjectId id, const render::GpuModel& model) {
+        const auto* poses = static_cast<const render::AnimPoseCache*>(appearance->anim_poses.get());
+        return (poses && model.asset) ? poses->visibility(id, model.asset->skeleton.names.size())
+                                      : std::span<const uint8_t>{};
+    });
+#endif
+    builder_after.set_hidden_mesh_source([appearance](objects::ObjectId id) { return appearance->hidden_sub_objects(id); });
+    builder_after.set_hidden_proxy_source([appearance](objects::ObjectId id) { return appearance->hidden_proxy(id); });
+    builder_after.set_emitter_source([appearance](objects::ObjectId id) {
+        const auto ov = appearance->emitter_override(id);
+        return render::SimInstanceBuilder::EmitterOverride{ov.show, ov.hide};
+    });
+    std::vector<render::Instance> inst_after, bg_after;
+    render::SimInstanceStats stats_after{};
+    builder_after.build(frame_after, models, inst_after, bg_after, &stats_after);
+    const auto m_after = builder_after.mesh_mask(held.curr->snapshot->objects[0].id);
+    const std::vector<uint8_t> mask_after(m_after.begin(), m_after.end());
+
+    CHECK(inst_after.size() == inst_before.size() && bg_after.size() == bg_before.size());
+    CHECK(stats_after.drawn == stats_before.drawn &&
+          stats_after.script_hidden_meshes == stats_before.script_hidden_meshes &&
+          stats_after.hidden_proxies == stats_before.hidden_proxies &&
+          stats_after.script_emitters == stats_before.script_emitters);
+    CHECK(mask_after == mask_before && !mask_after.empty());
+    for (size_t i = 0; i < inst_before.size() && i < inst_after.size(); ++i) {
+        CHECK(inst_after[i].model == inst_before[i].model);
+        CHECK(inst_after[i].alt == inst_before[i].alt);
+        CHECK(std::memcmp(&inst_after[i].transform, &inst_before[i].transform, sizeof(inst_before[i].transform)) == 0);
+    }
+    CHECK(appearance->environment_index == 2 && appearance->weather.active && appearance->weather.emitter == "Rain_Heavy");
+    CHECK(appearance->fog_master && !appearance->fog_distance && !appearance->fow_render_hidden);
+    CHECK(held.curr->snapshot->fog && held.curr->snapshot->fog->state == std::vector<uint8_t>({0, 2, 1, 2}));
+}
+#endif
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
@@ -1608,6 +2008,8 @@ int main() {
         test_instances(*world);
 #ifdef ALAMO_SIM_HAVE_BATTLES
         test_snapshot_fill(*world);
+        test_published_snapshot_exchange(*world);          // #1905
+        test_appearance_after_session_teardown(*world);    // #1906
 #endif
         test_projectiles(*world);
         test_gpu(*world, src_dir);

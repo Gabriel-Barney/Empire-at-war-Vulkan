@@ -36,7 +36,8 @@ struct GpuFrameRecord {
 struct FrameTimes {  // one host frame, ms
     uint64_t frame_index = 0;  // App::frames_
     uint64_t sim_tick = 0;     // session_->host().frame() at frame end (0 without session)
-    int64_t start_ns = 0;      // monotonic steady_clock ns at frame start (timeline / trace export)
+    int64_t start_ns = 0;            // monotonic steady_clock ns at frame start (timeline / trace export)
+    uint64_t pub_completed_ns = 0;   // latest PublishedSnapshot::timing.completed_ns observed on this frame
     alamo::profile::Mode mode = alamo::profile::Mode::Menu;
     float frame = 0;           // frame start to the next frame start (includes the frame cap and the window pump)
     float input = 0;           // input capture, UI routing, dialogs, galactic / battle input and picking

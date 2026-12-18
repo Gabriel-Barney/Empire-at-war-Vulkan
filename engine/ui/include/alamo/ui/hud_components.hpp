@@ -10,7 +10,9 @@
 // with its tag as the name (legacy docs/re/UI.md §2.1 wording).
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -176,6 +178,8 @@ public:
     // pseudo_localize_all() ran, so the overflow check sees it too.
     std::u32string port_text(std::u32string_view english) const;
     std::string language;  // what load_master_text() loaded
+    // #1908: immutable, thread-safe snapshot of the loaded file table (excludes mutable runtime additions).
+    std::shared_ptr<const class ImmutableTextTable> snapshot() const;
 
 private:
     void sort();
@@ -189,6 +193,28 @@ private:
     uint32_t declared_ = 0;
     bool pseudo_ = false;
 };
+
+// #1908: pinned, immutable copy of TextDatabase's loaded file entries for cross-thread story text lookups.
+class ImmutableTextTable {
+public:
+    ImmutableTextTable() = default;
+    ImmutableTextTable(std::vector<uint32_t> crcs, std::vector<std::string> keys, std::vector<std::u16string> values,
+                       std::string language);
+    const std::u16string* find(std::string_view key) const;
+    bool find_utf8(std::string_view key, std::string& out) const;
+    const std::string& language() const { return language_; }
+    size_t size() const { return keys_.size(); }
+    bool empty() const { return keys_.empty(); }
+
+private:
+    std::vector<uint32_t> crcs_;
+    std::vector<std::string> keys_;
+    std::vector<std::u16string> values_;
+    std::string language_;
+};
+
+// Returns a self-contained story text lookup callback that pins `table` by shared_ptr (never captures UI or App).
+std::function<bool(std::string_view id, std::string& out)> make_text_lookup(std::shared_ptr<const ImmutableTextTable> table);
 // [port] dev tool, not original behaviour: the string in [brackets] with accents, to catch overflow before a real translation does:
 // brackets show clipping, Latin-1 accents show glyph / height problems, doubled letters inside the words (spaces stay, so
 // wrapping still works) make it 35 % longer (30-40 % from 10 UTF-16 units on; shorter strings grow by at least the brackets).

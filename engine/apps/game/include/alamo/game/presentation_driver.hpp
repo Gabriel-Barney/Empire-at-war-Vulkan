@@ -1,6 +1,7 @@
 // Render-free decisions for automatic playback. The host starts children and supplies their results.
 #pragma once
 #include <chrono>
+#include <memory>
 
 #include "alamo/commands/recording.hpp"
 #include "alamo/game/attract_mode.hpp"
@@ -50,6 +51,7 @@ struct BenchState {
     bool cancelled = false;  // #160: Escape stopped the run (result "cancelled", exit game::kBenchExitCancelled)
     std::string error;
     std::vector<std::string> autopilot;
+    std::shared_ptr<void> threaded_replay;  // #1910 (11a) opaque ThreadedBenchReplay
 
     enum class Action { Warmup, Start, Keep, Discard, RealTime };
     Action step(const BenchmarkOptions& opt, bool gameplay, bool presentation_settled, uint64_t tick);

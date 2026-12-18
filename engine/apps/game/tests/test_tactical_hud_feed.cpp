@@ -562,6 +562,78 @@ void copied_hud_ticks() {
 
 // #1081: a member carries its TEAM container's id, type and position from the store (the container has no model,
 // so no snapshot record; WorldHud draws the squad's blob from it).
+// #1905 (03): a published immutable TacticalHudCopy survives subsequent producer ticks, source mutation and source
+// destruction unchanged, matches the inline reference for its captured tick, and reuses storage while paused.
+void published_hud_pair_immutability() {
+    auto s = std::make_unique<Scene>();
+    s->v.space = true;
+    s->v.local_player = kMe;
+    const std::vector<uint32_t> sel1 = {10};
+    s->v.selection = sel1;
+    s->v.control_group = [](uint32_t id) -> int8_t { return id == 10 ? 1 : -1; };
+    s->v.unit_name = [](uint32_t id) -> std::u32string { return id == 10 ? U"Victory I" : U""; };
+    s->view.unit(10).hud.surface = 1;
+    s->view.unit(10).hud.surface_icon = "nebula_01";
+
+    std::vector<ui::HudUnit> drawn1(2);
+    drawn1[0].id = 10;
+    drawn1[0].type = 1;
+    drawn1[0].owner = kMe;
+    drawn1[0].health = 1.0f;
+    drawn1[0].selected = true;
+    drawn1[0].position = {10.0f, 20.0f, 0.0f};
+    drawn1[1].id = 11;
+    drawn1[1].type = 2;
+    drawn1[1].owner = kMe + 1;
+    drawn1[1].health = 0.8f;
+    drawn1[1].position = {90.0f, 40.0f, 0.0f};
+
+    // Inline reference at tick 1.
+    ui::HudConstants constants;
+    game::TacticalHudFeed inline_feed;
+    std::vector<ui::HudUnit> live1 = drawn1;
+    ui::TacticalHudFrame ref1;
+    inline_feed.fill(&s->view, nullptr, nullptr, s->v, live1, ref1);
+    // Snapshot ref1's hostility predicate before destroying `s`, because TacticalHudFeed borrows `&s->view`.
+    std::array<bool, 33> ref1_hostile{};
+    if (ref1.world.hostile) {
+        for (int32_t o = -1; o < 32; ++o) ref1_hostile[static_cast<size_t>(o + 1)] = ref1.world.hostile(o);
+        ref1.world.hostile = [ref1_hostile](int32_t o) {
+            return o >= -1 && o < 32 && ref1_hostile[static_cast<size_t>(o + 1)];
+        };
+    }
+
+    // Producer captures tick 1 and publishes an immutable snapshot.
+    game::TacticalHudCopy producer;
+    CHECK(producer.capture(1, s->view, nullptr, s->v, drawn1));
+    const std::shared_ptr<const game::TacticalHudCopy> pub1 = producer.clone_immutable();
+    CHECK(pub1 && pub1->tick() == 1 && pub1->retained_bytes() > 0);
+
+    // Paused unchanged re-capture allocates zero new bytes and signals no change.
+    CHECK(!producer.capture(1, s->view, nullptr, s->v, drawn1));
+    CHECK(producer.allocated_bytes() == 0);
+
+    // Advance to ticks 2 and 3, mutating selection, health, position and destroying the source scene afterwards.
+    const std::vector<uint32_t> sel2 = {11};
+    s->v.selection = sel2;
+    s->v.control_group = [](uint32_t) -> int8_t { return 4; };
+    std::vector<ui::HudUnit> drawn2 = drawn1;
+    drawn2[0].selected = false;
+    drawn2[0].health = 0.25f;
+    drawn2[0].position = {500.0f, -300.0f, 0.0f};
+    drawn2[1].selected = true;
+    CHECK(producer.capture(2, s->view, nullptr, s->v, drawn2));
+    const std::shared_ptr<const game::TacticalHudCopy> pub2 = producer.clone_immutable();
+    CHECK(pub2 && pub2->tick() == 2);
+
+    drawn2.pop_back();
+    CHECK(producer.capture(3, s->view, nullptr, s->v, drawn2));
+    s.reset();  // Destroy source battle view completely.
+
+    // Held tick-1 publication still matches tick-1's inline reference byte-for-byte.
+    game::TacticalHudReader reader;
+    CHECK(reader.matches(*pub1, live1, ref1, constants));
+}
 void team_containers() {
     namespace objects = alamo::objects;
     MemoryProvider files;
@@ -733,6 +805,7 @@ int main() {
     reinforcement_pad_by_type();
     copied_hud();
     copied_hud_ticks();
+    published_hud_pair_immutability();  // #1905
     team_containers();
     return ::alamo::test::report("alamo_game_tactical_hud_feed_tests");
 }

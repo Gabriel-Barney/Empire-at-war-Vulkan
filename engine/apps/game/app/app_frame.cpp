@@ -3,6 +3,7 @@
 #include <filesystem>
 
 #include "game_app.hpp"
+#include "bench_threaded.hpp"
 #include "app_mods.hpp"
 #include "alamo/core/bytes.hpp"  // write_text_file
 
@@ -170,7 +171,7 @@ bool App::render_frame() {
         in.battle = screen() == Screen::Battle;
         in.space = bview_.space();
         in.list_open = ui_.tactical_hud.reinforce_list_open();
-        in.selection_visible = in.battle && !cinematic_hides_hud() && !story_.linked().input_blocked();
+        in.selection_visible = in.battle && !opt_.bench_reduced && !cinematic_hides_hud() && !story_.linked().input_blocked();
         if (in.selection_visible) {
             in.circles = ui_.tactical_hud.selection_blobs();
             in.selection = synced_selection();
@@ -357,7 +358,7 @@ bool App::render_frame() {
             shells = &ui_.galactic_shells;
             layout = &ui_.galactic_hud.layout();
         }
-    } else if (screen() == Screen::Battle && battle_view && !cinematic_hides_hud()) {  // no HUD during the cinematic
+    } else if (screen() == Screen::Battle && battle_view && !opt_.bench_reduced && !cinematic_hides_hud()) {  // no HUD during the cinematic or reduced replay
         build_tactical_hud();
         // #1037 / #1485: sync dynamic tactical shells (pause_shell, i_main_reinforce) and re-apply to layout on change.
         bool tac_shells_changed = false;
@@ -423,7 +424,7 @@ bool App::render_frame() {
     // Panels (hero roster, black market, sabotage, corruption, hack) on top of the HUD list; their shells draw at the
     // HUD's ShellModels step.
     std::vector<ui::HudDrawList> panel_lists;
-    const bool battle_hud = screen() == Screen::Battle && battle_view && !cinematic_hides_hud();
+    const bool battle_hud = screen() == Screen::Battle && battle_view && !opt_.bench_reduced && !cinematic_hides_hud();
     if (galactic || battle_hud) build_panels(panel_lists);
     for (const ui::HudDrawList& pl : panel_lists) merge_lists(hud_list, pl);
     if ((galactic || battle_hud) && !bench_active()) build_encyclopedia(hud_list, *canvas);  // BM2a: no tooltips
@@ -909,26 +910,24 @@ void App::frame() {
     }
     end_load_intro_frame();
     if (bench_active()) bench_frame_end();
-    const auto audio0 = Clock::now();
-    const bool cinematic = presentation_cinematic() || cine().shot.active();  // OI host: Lua / TSW cinematic camera -> listener rules
-    const bool fog_skip = presentation_cinematic();  // #327 t01: the Lua camera (state 4) only, not the TSW shot (state 3)
-    if (screen() == Screen::Galactic) {
-        const ui::CameraParams cp = gview_.camera_params(targets_.width, targets_.height);
-        audio_.set_listener({cp.eye.x, cp.eye.y, cp.eye.z}, {cp.target.x, cp.target.y, cp.target.z}, cinematic, fog_skip);
-    } else if ((screen() == Screen::Battle || (screen() == Screen::Menu && demo_session())) && bview_.active()) {
-        ui::CameraParams cp = bview_.camera_params(targets_.width, targets_.height);
-        cinematic_camera(cp);
-        audio_.set_listener({cp.eye.x, cp.eye.y, cp.eye.z}, {cp.target.x, cp.target.y, cp.target.z}, cinematic, fog_skip);
+    if (!opt_.bench_reduced) {
+        const auto audio0 = Clock::now();
+        const bool cinematic = presentation_cinematic() || cine().shot.active();  // OI host: Lua / TSW cinematic camera -> listener rules
+        const bool fog_skip = presentation_cinematic();  // #327 t01: the Lua camera (state 4) only, not the TSW shot (state 3)
+        if (screen() == Screen::Galactic) {
+            const ui::CameraParams cp = gview_.camera_params(targets_.width, targets_.height);
+            audio_.set_listener({cp.eye.x, cp.eye.y, cp.eye.z}, {cp.target.x, cp.target.y, cp.target.z}, cinematic, fog_skip);
+        } else if ((screen() == Screen::Battle || (screen() == Screen::Menu && demo_session())) && bview_.active()) {
+            ui::CameraParams cp = bview_.camera_params(targets_.width, targets_.height);
+            cinematic_camera(cp);
+            audio_.set_listener({cp.eye.x, cp.eye.y, cp.eye.z}, {cp.target.x, cp.target.y, cp.target.z}, cinematic, fog_skip);
+        }
+        audio_flags();  // OI host: modal / GUI-only / attract
+        story_lua_log();
+        audio_.set_app_active(win_.app_active() || !live_input());
+        audio_.update(bench_active() ? (driver_.bench.ticked ? 1.0f / 30.0f : 0.0f) : dt_);
+        ft_.audio = static_cast<float>(ms_since(audio0));
     }
-    audio_flags();  // OI host: modal / GUI-only / attract
-    story_lua_log();
-    // aud2 t04 (legacy docs/re/AUDIO.md §6.1 / §2.3): audio updates and music only while this application is active. Smoke, hidden and
-    // benchmark runs (no live input) never pause: their audio clock must not depend on window focus.
-    audio_.set_app_active(win_.app_active() || !live_input());
-    // BM2a: in a benchmark the audio clock runs on the sim (1/30 s per tick that ran this frame) and a speech's end is
-    // taken now, before any later tick, so its STORY_SPEECH_DONE goes in before the next tick in every run.
-    audio_.update(bench_active() ? (driver_.bench.ticked ? 1.0f / 30.0f : 0.0f) : dt_);
-    ft_.audio = static_cast<float>(ms_since(audio0));
     if (bench_active() && session_ && !demo_session()) {
         for (const std::string& e : audio_.take_speech_done()) {
             session_ui_.story_ui.speech_done(e);
@@ -938,7 +937,11 @@ void App::frame() {
     }
     // Stamp frame-end mode and scene / streaming counters for per-mode reports and hitch diagnostics.
     ft_.mode = current_profile_mode();
-    ft_.sim_tick = session_ ? session_->host().frame() : 0;
+    const auto* tb_frame = threaded_bench_ptr(driver_.bench.threaded_replay);
+    ft_.sim_tick = session_ ? session_->host().frame() : (tb_frame ? tb_frame->current_frame() : 0);
+    if (bview_.active()) {
+        if (const auto pub = bview_.latest_publication()) ft_.pub_completed_ns = pub->timing.completed_ns;
+    }
     ft_.draws = draw_stats_.draws;
     ft_.draw_calls = draw_stats_.draw_calls;
     ft_.instanced_calls = draw_stats_.instanced_calls;
@@ -960,7 +963,7 @@ void App::frame() {
     ++frames_;
     if (frames_ % 60 == 0 && !opt_.hidden) {
         char title[256];
-        std::snprintf(title, sizeof title, "Alamo - %s - tick %" PRIu64 ", %u draws", screen_name(screen()), session_ ? session_->host().frame() : 0,
+        std::snprintf(title, sizeof title, "Alamo - %s - tick %" PRIu64 ", %u draws", screen_name(screen()), ft_.sim_tick,
                       draw_stats_.draws);
         win_.set_title(title);
     }
@@ -968,28 +971,33 @@ void App::frame() {
 
 // ------------------------------------------------------------------------------------------------ presentation on/off check
 bool App::crc_check() {
-    if (!session_) {
+    auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay);
+    if (!session_ && !tb) {
         std::fprintf(stderr, "crc check: no session\n");
         return false;
     }
-    session_->host().capture_crc_now();  // both logs end with the current tick (checkpoint cadence)
-    const CrcLog& on = session_->host().crc_log();
-    const uint64_t ticks = session_->ticks();
+    if (session_) session_->host().capture_crc_now();  // both logs end with the current tick (checkpoint cadence)
+    const CrcLog& on = tb ? tb->owner().crc_log() : session_->host().crc_log();
+    const uint64_t ticks = tb ? tb->owner().ticks_completed() : session_->ticks();
     CrcLog off;
-    if (session_->loaded()) {  // N1 / t09: the same save loaded again, then the stream recorded after the load
+    if (tb || session_->loaded()) {  // N1 / t09: the same save loaded again, then the stream recorded after the load
         jobs::JobSystem js(jobs::JobSystemConfig{opt_.workers});
         std::string err;
-        std::unique_ptr<GameSession> replay = load_game(data_, js, menu_.saves.loaded_path, &err, &recording_);
+        const std::string& save_path = tb ? opt_.bench.save : menu_.saves.loaded_path;
+        std::unique_ptr<GameSession> replay =
+            load_game(data_, js, save_path, &err, &recording_, nullptr, nullptr, false, nullptr, ui_.story_text_lookup());
         if (!replay) {
             std::fprintf(stderr, "replay: %s\n", err.c_str());
             return false;
         }
+        if (opt_.crc_every > 0) replay->host().set_crc_cadence(opt_.crc_every);
+        if (replay->pause_requested()) replay->set_paused(false);
         for (uint64_t i = 0; i < ticks; ++i) replay->tick();
         replay->host().capture_crc_now();
         off = replay->host().crc_log();
     } else {
         jobs::JobSystem js(jobs::JobSystemConfig{opt_.workers});
-        GameSession replay(data_, js, session_->spec());
+        GameSession replay(data_, js, session_->spec(), ui_.story_text_lookup());
         std::vector<std::string> diag;
         if (!replay.start(&diag, &recording_, nullptr)) {
             for (const std::string& d : diag) std::fprintf(stderr, "replay: %s\n", d.c_str());

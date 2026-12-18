@@ -27,6 +27,8 @@
 #include <sstream>
 
 #include "game_app.hpp"
+#include "bench_threaded.hpp"
+#include <cmath>
 #include "alamo/core/bytes.hpp"  // write_text_file
 #include "alamo/sim/battle_ai.hpp"
 
@@ -81,6 +83,50 @@ bool App::bench_start() {
         std::filesystem::create_directories(host_path(opt_.bench.png_dir), ec);  // #137: UTF-8; a failure shows as FAILED PNG writes
     }
     if (!bench_scenario_start()) return true;  // the scenario's orders and the GPU timer (a failure is in the report)
+    if (bench_dedicated()) {
+        auto tb = std::make_shared<ThreadedBenchReplay>();
+        ThreadedBenchConfig tcfg;
+        tcfg.data = &data_;
+        tcfg.sim_js = js_.get();
+        tcfg.save_path = opt_.bench.save;
+        tcfg.story_text = ui_.story_text_lookup();
+        tcfg.replay = bench_replay();
+        recording_ = {};
+        tcfg.record = &recording_;
+        tcfg.hud_consts = &hud_consts_;
+        tcfg.crc_cadence = opt_.crc_every;
+        tcfg.max_ticks = opt_.bench.ticks;
+        tcfg.hold_tick = opt_.bench_hold_tick;
+        tcfg.hold_ms = opt_.bench_hold_ms;
+        std::string err;
+        if (!tb->start(tcfg, &err)) {
+            driver_.scenario.not_comparable = opt_.bench.scenario_data && !opt_.bench.make;
+            bench_fail(err.empty() ? "dedicated simulation owner startup failed" : err);
+            return true;
+        }
+        js_->report_workers(gpu_.render_pool ? "simulation" : "shared");
+        if (gpu_.render_pool) gpu_.render_pool->report_workers("render");
+        const uint32_t render_workers = gpu_.render_pool ? gpu_.render_pool->worker_count() : 0;
+        std::printf("live_space: seed %u, AI 1+2, steering on, parallel combat on, amortization on, lane off, "
+                    "workers %u, background %u, crc every %u, profile 0\n",
+                    tb->seed(), js_->worker_count() + render_workers, gpu_.js->background_worker_count(),
+                    tb->crc_cadence());
+        if (!bview_.start_from_info(gpu_, data_, tb->start_info(), targets_.width, targets_.height, &err)) {
+            tb->owner().join();
+            bench_fail("dedicated BattleView start failed: " + err);
+            return true;
+        }
+        if (!tb->attach_view_and_capture_initial(bview_, data_, &err)) {
+            tb->owner().join();
+            bench_fail("dedicated initial capture failed: " + err);
+            return true;
+        }
+        tb->drain_into(bview_);
+        driver_.bench.threaded_replay = tb;
+        flow_.on(ScreenEvent::BattleShown);
+        driver_.bench.retry_boxes = totals_.retry_boxes;
+        return true;
+    }
     if (!load_save_file(opt_.bench.save, bench_replay())) {
         // A scenario's own save that no longer loads (older format) is a changed scenario, as in alamo_headless --bench.
         driver_.scenario.not_comparable = opt_.bench.scenario_data && !opt_.bench.make;
@@ -133,6 +179,8 @@ double App::bench_now() const { return bench_fixed() ? driver_.bench.clock.secon
 float App::bench_alpha() const { return bench_measuring() ? driver_.bench.clock.alpha() : 1.0f; }
 
 void App::bench_fail(std::string why) {
+    if (auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay))
+        tb->owner().request_stop();
     if (bench_done()) return;
     std::fprintf(stderr, "benchmark: %s\n", why.c_str());
     driver_.bench.failed = true;
@@ -157,6 +205,18 @@ void App::bench_sample(const FrameTimes& closed) {
 }
 
 void App::bench_step_sim() {
+    if (bench_dedicated()) {
+        auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay);
+        if (!tb) return;
+        const uint32_t drained = tb->drain_into(bview_);
+        if (drained > 0) {
+            driver_.bench.rt_ticks = tb->published_ticks();
+            driver_.bench.ticked = true;
+            ft_.ticks_ran = static_cast<uint8_t>(std::min<uint32_t>(drained, 255u));
+        }
+        if (tb->owner().failed()) bench_fail(tb->owner().error());
+        return;
+    }
     if (!bench_measuring() || !session_) return;  // the warm-up holds the sim
     // The story UI notifications raised since the last tick, in order, right before the next one (no tick may run between
     // a notification and its submission, and none does: this is the only place that ticks).
@@ -222,7 +282,25 @@ void App::bench_trace() {
 }
 
 void App::bench_autopilot() {
+    if (bench_dedicated()) return;
     if (!session_ || bench_done()) return;
+    if (opt_.bench_reduced) {
+        if (screen() == Screen::BattleLoad && ui_.load.is_open() && ui_.load.ready() && !session_ui_.transition.pending() && !session_ui_.transition.intro()) {
+            ui_.load.close();
+            session_ui_.transition.load_begin(*this);
+            return;
+        }
+        if (driver_.bench.phase != BenchState::Phase::Loading) {
+            if (session_ui_.transition.choosing()) bench_fail("reduced replay: unsupported battle prompt");
+            else if (session_ui_.transition.end_open()) bench_fail("reduced replay: unsupported battle-end screen");
+            else if (session_ui_.story_summary_open) bench_fail("reduced replay: unsupported story summary");
+            else if (totals_.retry_boxes != driver_.bench.retry_boxes) bench_fail("reduced replay: unsupported retry box");
+            else if (ui_.gui.find(ui::dlg::kStory)) bench_fail("reduced replay: unsupported story dialog");
+            else if (full_movie_.playing() || advisor_movie_.playing()) bench_fail("reduced replay: unsupported movie playback");
+            else if (screen() != Screen::Battle) bench_fail("reduced replay: unsupported screen " + std::string(screen_name(screen())));
+        }
+        return;
+    }
     const auto note = [this](const std::string& what) {
         const std::string line = what + " at tick " + std::to_string(session_ ? session_->host().frame() : 0);
         std::printf("benchmark: %s\n", line.c_str());
@@ -273,14 +351,16 @@ void App::bench_frame_end() {
     using P = BenchState::Phase;
     BenchState& b = driver_.bench;
     if (b.phase == P::Done) return;
-    if (!session_ || screen() == Screen::Menu || screen() == Screen::Quit || session_ui_.campaign_over) {
-        bench_fail(!session_ ? "no session" : session_ui_.campaign_over ? "the campaign ended" : "the session ended (screen " + std::string(screen_name(screen())) + ")");
+    auto* tb = threaded_bench_ptr(b.threaded_replay);
+    if ((!session_ && !tb) || screen() == Screen::Menu || screen() == Screen::Quit || session_ui_.campaign_over) {
+        bench_fail((!session_ && !tb) ? "no session" : session_ui_.campaign_over ? "the campaign ended" : "the session ended (screen " + std::string(screen_name(screen())) + ")");
         return;
     }
+    const uint64_t cur_frame = tb ? tb->current_frame() : session_->host().frame();
     const bool gameplay = (screen() == Screen::Galactic || screen() == Screen::Battle) && !ui_.load.is_open() && !session_ui_.transition.pending() &&
                           !session_ui_.transition.intro() && !menu_.paused && !session_ui_.transition.end_open() && !session_ui_.story_summary_open && !ui_.gui.has_focus();
     using Action = BenchState::Action;
-    const auto action = b.step(opt_.bench, gameplay, gameplay && b.drawn && present_settled(), session_->host().frame());
+    const auto action = b.step(opt_.bench, gameplay, gameplay && b.drawn && present_settled(), cur_frame);
     if (action == Action::Warmup || action == Action::Start) {
         if (action == Action::Start) {
             // BM2b: the warm-up's frame count varies from run to run; the measured frames start from an empty history and
@@ -288,6 +368,7 @@ void App::bench_frame_end() {
             if (bench_fixed()) gpu_.renderer.reset_taa_history();
             b.t_start = b.t_progress = Clock::now();
             b.load_ms = ms_since(b.t_load);
+            if (tb) tb->owner().begin_run(profile::now_ns());
             if (bench_live_space()) {
                 std::printf("frame_policy: %s, draw threads %u, particle steps %s, scene pose inline, streaming %s\n",
                             opt_.frame_policy.c_str(), bview_.ropt.threads, gpu_.serial_frames ? "inline" : "pool",
@@ -304,15 +385,15 @@ void App::bench_frame_end() {
     if (action == Action::Keep) gpu_.renderer.keep_taa_frame();
     if (action == Action::Discard) {
         if (b.unsettled_run > opt_.bench.max_unsettled)
-            bench_fail(std::to_string(b.unsettled_run) + " unsettled frames in a row at tick " + std::to_string(session_->host().frame()));
+            bench_fail(std::to_string(b.unsettled_run) + " unsettled frames in a row at tick " + std::to_string(cur_frame));
         if (gpu_.renderer.discard_taa_frame()) ++b.taa_discarded;
     }
     bench_trace();  // BM3
     ft_.benchmark_sample = b.counted;
     bench_gpu_counted(b.counted);  // this frame's GPU timer scopes count only when the frame does
     if (b.counted) b.t_progress = Clock::now();
-    else if (ms_since(b.t_progress) > kStallLimitMs) bench_fail("no measured frame for 60 s at tick " + std::to_string(session_->host().frame()));
-    const bool finished = bench_fixed() ? b.clock.finished(opt_.bench.ticks) : b.rt_ticks >= opt_.bench.ticks;
+    else if (ms_since(b.t_progress) > kStallLimitMs) bench_fail("no measured frame for 60 s at tick " + std::to_string(cur_frame));
+    const bool finished = bench_fixed() ? b.clock.finished(opt_.bench.ticks) : (tb ? (tb->owner().completed() && b.rt_ticks >= opt_.bench.ticks) : (b.rt_ticks >= opt_.bench.ticks));
     if (finished && !bench_done()) {
         b.wall = ms_since(b.t_start) / 1000.0;
         b.phase = P::Done;
@@ -324,7 +405,7 @@ bool App::bench_write_samples() const {
     const std::string& path = opt_.bench.report;
     std::ostringstream frames;
     frames << "frame,tick,ticked,wall,wait,acquire,present,sim,post_tick,capture,pre_frame,prepare,world,draw_build,cull,sort,fill,record,"
-              "post,hud_feed,hud_build,hud_record,audio,gpu,draws,units,pending_assets,logic,hud_copy,hud_bytes\n";
+              "post,hud_feed,hud_build,hud_record,audio,gpu,draws,units,pending_assets,logic,hud_copy,hud_bytes,start_ns,pub_completed_ns\n";
     for (const FrameTimes& f : overlay_.logged_frames()) {
         if (!f.benchmark_sample) continue;
         frames << f.frame_index << ',' << f.sim_tick << ',' << unsigned(f.ticks_ran) << ',' << f.frame << ',' << f.wait << ','
@@ -332,9 +413,11 @@ bool App::bench_write_samples() const {
                << f.pre_frame << ',' << f.prepare << ',' << f.world_render << ',' << (f.render_cull + f.render_sort + f.render_fill)
                << ',' << f.render_cull << ',' << f.render_sort << ','
                << f.render_fill << ',' << f.render_record << ',' << f.render_post << ',' << f.hud_feed << ',' << f.hud_build << ','
-               << f.hud_record << ',' << f.audio << ',' << f.gpu_frame << ',' << f.draws << ',' << f.units << ',' << f.pending_assets << ',' << f.logic << ',' << f.hud_copy << ',' << f.hud_bytes << '\n';
+               << f.hud_record << ',' << f.audio << ',' << f.gpu_frame << ',' << f.draws << ',' << f.units << ',' << f.pending_assets << ',' << f.logic << ',' << f.hud_copy << ',' << f.hud_bytes << ',' << f.start_ns << ',' << f.pub_completed_ns << '\n';
     }
     if (!write_text_file(path + ".frames.csv", frames.str()) || !recording_.save(path + ".acmd")) return false;
+    if (const auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay))
+        if (!tb->write_owner_ticks_csv(path + ".owner_ticks.csv")) return false;
     if (!opt_.profile) return true;
     std::ostringstream ticks;
     ticks << "tick,total_ns";
@@ -386,7 +469,39 @@ int App::bench_finish() {
     bench_hitches(b.frame_ms, r);
     r.screen = screen_name(screen());
     r.autopilot = b.autopilot;
-    if (session_) {
+    auto* tb = threaded_bench_ptr(b.threaded_replay);
+    if (tb) {
+        tb->owner().join();
+        if (tb->owner().failed() && !b.failed) {
+            b.failed = true;
+            b.error = tb->owner().error();
+        }
+        r.ticks = tb->owner().ticks_completed();
+        r.end_tick = tb->owner().final_frame();
+        r.final_crc = final_crc(tb->owner().crc_log());
+        if (!opt_.bench.crc_out.empty()) {
+            std::string e;
+            if (!tb->owner().crc_log().save(opt_.bench.crc_out, &e)) {
+                std::fprintf(stderr, "benchmark: CRC log: %s\n", e.c_str());
+                if (bench_live_space() && !b.failed) {
+                    b.failed = true;
+                    b.error = "cannot write live_space CRC log: " + e;
+                }
+            }
+        }
+        if (opt_.bench_hold_tick > 0) {
+            const auto& hs = tb->held_samples();
+            double dist = 0.0;
+            for (size_t i = 1; i < hs.size(); ++i) {
+                const double dx = hs[i].eye_x - hs[i - 1].eye_x;
+                const double dy = hs[i].eye_y - hs[i - 1].eye_y;
+                const double dz = hs[i].eye_z - hs[i - 1].eye_z;
+                dist += std::sqrt(dx * dx + dy * dy + dz * dz);
+            }
+            std::printf("held_tick: tick %" PRIu64 " held %u ms, %zu frames rendered during hold, camera moved %.2f units\n",
+                        opt_.bench_hold_tick, opt_.bench_hold_ms, hs.size(), dist);
+        }
+    } else if (session_) {
         session_->host().capture_crc_now();  // the end tick on demand (checkpoint cadence)
         r.end_tick = session_->host().frame();
         r.final_crc = final_crc(session_->host().crc_log());
@@ -406,7 +521,7 @@ int App::bench_finish() {
         b.failed = true;
         b.error = "live_space: missing or mismatched admitted orders";
     }
-    if (!b.failed && opt_.bench.verify && session_) {  // (a cancelled run is failed: no replay)
+    if (!b.failed && opt_.bench.verify && (session_ || tb)) {  // (a cancelled run is failed: no replay)
         r.presentation_check = crc_check() ? "match" : "diverged";
         if (r.presentation_check != "match") {
             b.failed = true;

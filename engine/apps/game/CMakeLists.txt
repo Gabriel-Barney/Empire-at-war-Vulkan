@@ -74,6 +74,7 @@ add_library(alamo_game_core STATIC
   src/save_export.cpp
   src/screen_flow.cpp
   src/sim_gate.cpp            # #806 the sim-tick gate and the retreat routing
+  src/sim_owner.cpp           # #1909/#1910 dedicated simulation owner and bounded exchange
 )
 target_include_directories(alamo_game_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(alamo_game_core PUBLIC alamo_sim alamo_vfs alamo_data alamo_core alamo_engine_flags)
@@ -138,6 +139,14 @@ add_executable(alamo_game_session_tests tests/test_game_session.cpp)
 target_link_libraries(alamo_game_session_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
 add_test(NAME alamo_game_session_tests COMMAND alamo_game_session_tests)
 set_tests_properties(alamo_game_session_tests PROPERTIES TIMEOUT 600)
+
+# #1909 (10s · lifecycle): Lua VM ownership, failed startup/restore, immutable story text, profiler guard, zero-worker CRC.
+if(TARGET alamo_lua_vm)
+  add_executable(alamo_game_sim_owner_lifecycle_tests tests/test_sim_owner_lifecycle.cpp)
+  target_link_libraries(alamo_game_sim_owner_lifecycle_tests PRIVATE alamo_core alamo_game_core alamo_lua_vm alamo_test_support)
+  add_test(NAME alamo_game_sim_owner_lifecycle_tests COMMAND alamo_game_sim_owner_lifecycle_tests)
+  set_tests_properties(alamo_game_sim_owner_lifecycle_tests PROPERTIES TIMEOUT 120)
+endif()
 
 # N1 / t09: save / load on the FoC data (ALAMO_FOC_DATA, skipped without): a campaign saved through the menus' save path
 # at tick T, loaded by a fresh process (this exe --child) through the menus' load path: per-tick CRC == the uninterrupted
@@ -444,7 +453,7 @@ function(alamo_game_add_exe)
   set(_dir ${CMAKE_CURRENT_FUNCTION_LIST_DIR})
   add_executable(alamo_game ${_dir}/app/app_feedback.cpp ${_dir}/app/app_encyclopedia.cpp
                            ${_dir}/app/game_main.cpp ${_dir}/app/app_session.cpp ${_dir}/app/app_input.cpp ${_dir}/app/battle_overlays.cpp ${_dir}/app/app_tactical_keys.cpp ${_dir}/app/app_screens.cpp
-                           ${_dir}/app/app_hud.cpp ${_dir}/app/app_frame.cpp ${_dir}/app/app_cinematic.cpp ${_dir}/app/app_benchmark.cpp ${_dir}/app/app_bench_scenario.cpp ${_dir}/app/game_render.cpp ${_dir}/app/game_ui.cpp ${_dir}/app/game_movies.cpp ${_dir}/app/frame_overlay.cpp ${_dir}/app/app_story_present.cpp ${_dir}/app/app_story_camera.cpp ${_dir}/app/app_text_crawl.cpp
+                           ${_dir}/app/app_hud.cpp ${_dir}/app/app_frame.cpp ${_dir}/app/app_cinematic.cpp ${_dir}/app/app_benchmark.cpp ${_dir}/app/app_bench_scenario.cpp ${_dir}/app/battle_capture.cpp ${_dir}/app/bench_threaded.cpp ${_dir}/app/game_render.cpp ${_dir}/app/game_ui.cpp ${_dir}/app/game_movies.cpp ${_dir}/app/frame_overlay.cpp ${_dir}/app/app_story_present.cpp ${_dir}/app/app_story_camera.cpp ${_dir}/app/app_text_crawl.cpp
                            ${_dir}/app/game_display.cpp ${_dir}/app/app_mods.cpp ${_dir}/app/app_bench_menu.cpp ${_dir}/app/app_options.cpp
                            ${_dir}/app/options_pages.cpp ${_dir}/app/app_probe.cpp)
   # alamo_core first: tools/formats' inline ByteReader vs core's (LNK2005, see alamo_render_app).
@@ -496,6 +505,18 @@ function(alamo_game_add_exe)
   add_executable(alamo_game_battle_overlay_tests ${_dir}/tests/test_battle_overlays.cpp ${_dir}/app/battle_overlays.cpp)
   target_link_libraries(alamo_game_battle_overlay_tests PRIVATE alamo_core alamo_game_core alamo_render_sim alamo_ui_hud alamo_engine_flags alamo_test_support)
   add_test(NAME alamo_game_battle_overlay_tests COMMAND alamo_game_battle_overlay_tests)
+
+  # #1909 (10s · streaming): pinned replay inputs, concurrent VFS reads, scene/GPU retirement, slot isolation (09a-09c).
+  add_executable(alamo_game_sim_owner_streaming_tests ${_dir}/tests/test_sim_owner_streaming.cpp)
+  target_link_libraries(alamo_game_sim_owner_streaming_tests PRIVATE alamo_core alamo_game_core alamo_render_sim alamo_vfs alamo_jobs alamo_meg alamo_test_support)
+  add_test(NAME alamo_game_sim_owner_streaming_tests COMMAND alamo_game_sim_owner_streaming_tests)
+  set_tests_properties(alamo_game_sim_owner_streaming_tests PROPERTIES TIMEOUT 120)
+
+  # #1909 (10s · exchange): bounded handoff, capture failure, out-of-band cancellation (pacing/full-queue/held-tick), responsive pumping.
+  add_executable(alamo_game_sim_owner_exchange_tests ${_dir}/tests/test_sim_owner_exchange.cpp)
+  target_link_libraries(alamo_game_sim_owner_exchange_tests PRIVATE alamo_core alamo_game_core alamo_render_sim alamo_test_support)
+  add_test(NAME alamo_game_sim_owner_exchange_tests COMMAND alamo_game_sim_owner_exchange_tests)
+  set_tests_properties(alamo_game_sim_owner_exchange_tests PROPERTIES TIMEOUT 120)
   # Frame-time overlay, per-mode frame/GPU reporting, hitch analysis, live capture, and Perfetto trace export (headless).
   add_executable(alamo_game_frame_overlay_tests ${_dir}/tests/test_frame_overlay.cpp ${_dir}/app/frame_overlay.cpp)
   target_link_libraries(alamo_game_frame_overlay_tests PRIVATE alamo_core alamo_ui_hud alamo_engine_flags alamo_test_support)

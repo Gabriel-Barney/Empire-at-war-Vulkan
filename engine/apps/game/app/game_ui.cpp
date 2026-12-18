@@ -1,4 +1,4 @@
-﻿#include "game_ui.hpp"
+#include "game_ui.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -169,6 +169,7 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
             std::free(v);
         }
     }
+    story_text = text.snapshot();
     // The game's own fonts (EmpireAtWar-Bold ...) live inside StarWarsG.exe: register them as private fonts before the
     // rasterizer is made (mod dirs first, then the FoC root, then EaW's GameData; earlier roots win per name).
     {
@@ -315,6 +316,7 @@ void GameUi::upload_pages(GpuCore& gpu, render::PlanetPortraits* portraits, doub
 }
 
 void GameUi::shutdown(GpuCore& gpu) {
+    story_text.reset();
     galactic_drawer.destroy(gpu.renderer);
     tactical_drawer.destroy(gpu.renderer);
     radar_drawer.destroy(gpu.renderer);

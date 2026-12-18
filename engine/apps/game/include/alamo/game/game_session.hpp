@@ -1,4 +1,4 @@
-﻿// P host (alamo_game): one game session = SimHost + galactic campaign + CampaignBattles (tactical battles of the
+// P host (alamo_game): one game session = SimHost + galactic campaign + CampaignBattles (tactical battles of the
 // conflicts) + sim-owned animation + the human order routing, all on the deterministic tick. The presentation side
 // (renderer, HUD, menus, audio) only reads it between ticks and talks to it through commands.
 //
@@ -135,10 +135,13 @@ bool black_market_row_enabled(const galactic::BlackMarketOffer& o, float credits
 bool neutralize_row_enabled(const galactic::NeutralizeCandidate& c, float credits);
 bool scripted_prompt(const GameData& data, std::span<const galactic::NeutralizeCandidate> rows);
 
+using StoryTextLookup = std::function<bool(std::string_view id, std::string& out)>;
+
 class GameSession {
 public:
-    // `data` and `js` must outlive the session.
-    GameSession(const GameData& data, jobs::JobSystem& js, SessionSpec spec);
+    // `data` and `js` must outlive the session. `story_text` (optional) pins an immutable text source before the first
+    // story script runs during start() or start_from_save().
+    GameSession(const GameData& data, jobs::JobSystem& js, SessionSpec spec, StoryTextLookup story_text = {});
     ~GameSession();
     GameSession(const GameSession&) = delete;
     GameSession& operator=(const GameSession&) = delete;
@@ -500,7 +503,7 @@ bool save_game(GameSession& session, const std::string& dir, std::string_view na
 std::unique_ptr<GameSession> load_game(const GameData& data, jobs::JobSystem& js, const std::string& path, std::string* err = nullptr,
                                        const commands::CommandRecording* replay = nullptr, commands::CommandRecording* record = nullptr,
                                        SaveFile* file_out = nullptr, bool allow_different_data = false,
-                                       bool* different_data = nullptr);
+                                       bool* different_data = nullptr, StoryTextLookup story_text = {});
 // the save descriptor's mods of a stack (GameData::mods).
 std::vector<sim::SaveMod> save_mods(const std::vector<vfs::ModDescriptor>& mods);
 

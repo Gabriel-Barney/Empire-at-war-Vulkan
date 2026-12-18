@@ -86,6 +86,12 @@ void App::on_activation_changed() {
 // (clamped to 1..2 pacing periods). Smoke and hidden runs draw the current snapshot (alpha 1, the original behaviour).
 float App::render_alpha() {
     if (bench_fixed()) return bench_alpha();  // BM2a: (counted frame within the tick + 1) / frames per tick
+    // #1910 (11a): dedicated replay interpolates strictly from PublishedSnapshot::timing on the monotonic clock,
+    // clamping late ticks to 1.0 and resetting on discontinuities (Rule 4).
+    if (bench_dedicated()) {
+        const auto pub = bview_.latest_publication();
+        return pub ? render::snapshot_alpha(pub->timing, static_cast<uint64_t>(profile::now_ns())) : 1.0f;
+    }
     // BM2a: a real-time benchmark interpolates like live play.
     if ((!live_input() && !bench_active()) || !session_) return 1.0f;
     const uint32_t pace = session_->host().pacing().period_ms();
@@ -530,7 +536,9 @@ bool App::load_save_file(const std::string& path, const commands::CommandRecordi
     std::string err;
     bool different_data = false;
     std::unique_ptr<GameSession> s =
-        path.empty() ? nullptr : load_game(data_, *js_, path, &err, replay, nullptr, nullptr, allow_different_data, &different_data);
+        path.empty() ? nullptr
+                     : load_game(data_, *js_, path, &err, replay, nullptr, nullptr, allow_different_data, &different_data,
+                                 ui_.story_text_lookup());
     if (!s && different_data && !replay) {
         // mcx3 t05 (D3): the save is this game's but its data (a mod's version) differs: offer Load anyway, and say that
         // continuing an outdated save on a newer mod version is not supported.

@@ -116,9 +116,10 @@ public:
     LuaVm& operator=(const LuaVm&) = delete;
 
     // ---- ownership ----
+    uint64_t id() const noexcept { return id_; }
     bool on_owner_thread() const { return std::this_thread::get_id() == owner_; }
     // Re-bind to the calling thread (a frame-boundary hand-off; the previous owner must be done).
-    void claim_ownership() { owner_ = std::this_thread::get_id(); }
+    void claim_ownership();
 
     LuaHost& host();
     lua_State* state();  // raw access for engine code on the owner thread
@@ -268,6 +269,23 @@ private:
     void check_owner() const;
     std::unique_ptr<Impl> impl_;
     std::thread::id owner_;
+    uint64_t id_ = 0;
 };
+
+// #1909 (10s): optional zero-overhead lifecycle tracing and live VM counter for ownership verification.
+enum class LuaVmTraceEvent : uint8_t { Created, Claimed, Call, Finalized, Closed };
+
+struct LuaVmTraceRecord {
+    uint64_t vm_id = 0;
+    std::thread::id thread{};
+    std::thread::id owner{};
+    LuaVmTraceEvent event = LuaVmTraceEvent::Created;
+    bool finalized_for_close = false;
+};
+
+using LuaVmTraceHook = void (*)(const LuaVmTraceRecord&) noexcept;
+
+LuaVmTraceHook set_lua_vm_trace_hook(LuaVmTraceHook hook) noexcept;
+uint64_t live_lua_vm_count() noexcept;
 
 }  // namespace alamo::lua

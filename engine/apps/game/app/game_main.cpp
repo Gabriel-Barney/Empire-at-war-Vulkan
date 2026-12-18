@@ -833,6 +833,11 @@ static const GameFlag kGameFlags[] = {
     {"--bench-reservations", true, "2|3", false,
      [](FT& t, const GF& f, FV v) { t.opt.reservations = to_u32(v); return one_of_index(f, v) >= 0; }},
     {"--bench-stream-trace", false, "", false, [](FT& t, const GF&, FV) { t.opt.stream_trace = true; return true; }},
+    {"--bench-reduced", false, "", false, [](FT& t, const GF&, FV) { t.opt.bench_reduced = true; return true; }},
+    {"--bench-sim-owner", true, "inline|dedicated", false,
+     [](FT& t, const GF& f, FV v) { t.opt.sim_owner = v; return one_of_index(f, v) >= 0; }},
+    {"--bench-hold-tick", true, "", true, [](FT& t, const GF&, FV v) { t.opt.bench_hold_tick = to_u32(v); return t.opt.bench_hold_tick > 0; }},
+    {"--bench-hold-ms", true, "", true, [](FT& t, const GF&, FV v) { t.opt.bench_hold_ms = to_u32(v); return t.opt.bench_hold_ms > 0; }},
     {"--bench-scenes", true, "", false, [](FT& t, const GF&, FV v) { t.opt.bench_scenes = v; return true; }},  // #160 the menu's scenes folder
     {"--export-save", true, "", false, [](FT& t, const GF&, FV v) { t.export_in = v; return true; }},  // launcher support (save_export.hpp)
     {"--out", true, "", false, [](FT& t, const GF&, FV v) { t.export_out = v; return true; }},
@@ -961,8 +966,21 @@ int main(int argc, char** argv) {
     if (opt.bench_new.active()) return bench_new_main(opt);  // no window, no renderer
     if (opt.width == 0 || opt.height == 0) return usage();
     if (!opt.smoke.empty() && one_of_index(*find_game_flag("--smoke"), opt.smoke) < 0) return usage();
-    if ((opt.frame_policy != "shared" || opt.stream_trace || opt.reservations != 2) && !(opt.bench.scenario_data && opt.bench.scenario_data->live_space))
+    if ((opt.frame_policy != "shared" || opt.stream_trace || opt.reservations != 2 || opt.bench_reduced ||
+         opt.sim_owner != "inline" || opt.bench_hold_tick > 0 || opt.bench_hold_ms > 0) &&
+        !(opt.bench.scenario_data && opt.bench.scenario_data->live_space))
         return usage();
+    if ((opt.bench_hold_tick > 0 || opt.bench_hold_ms > 0) && opt.sim_owner != "dedicated") {
+        std::fprintf(stderr, "benchmark: --bench-hold-tick and --bench-hold-ms require --bench-sim-owner dedicated\n");
+        return usage();
+    }
+    if (opt.sim_owner == "dedicated") {
+        if (!opt.bench_reduced || opt.bench.mode != BenchMode::RealTime || opt.frame_policy == "shared" || opt.profile || opt.bench.make) {
+            std::fprintf(stderr, "benchmark: --bench-sim-owner dedicated requires --benchmark realtime --bench-reduced --bench-frame-policy serial|isolated, profiling off and no --bench-make\n");
+            return usage();
+        }
+        if (opt.bench_hold_tick > 0 && opt.bench_hold_ms == 0) opt.bench_hold_ms = 250;
+    }
     if (opt.bench.active()) {  // BM2a: no smoke script, intro, attract demo or frame-time overlay in a benchmark run
         if (const std::string why = check_benchmark_options(opt.bench); !why.empty() || !opt.smoke.empty()) {
             std::fprintf(stderr, "benchmark: %s\n", why.empty() ? "--benchmark and --smoke do not mix" : why.c_str());

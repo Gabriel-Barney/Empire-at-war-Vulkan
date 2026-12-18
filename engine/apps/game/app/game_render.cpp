@@ -1,4 +1,4 @@
-﻿#include "game_render.hpp"
+#include "game_render.hpp"
 #include "battle_overlays.hpp"
 
 #include <algorithm>
@@ -13,19 +13,8 @@
 #include "alamo/game/mod_check.hpp"  // prebuild_mod_effects
 #include "alamo/render/galactic/galactic_view_options.hpp"
 #include "alamo/render/pipelines.hpp"
-#include "alamo/render/snapshot_fill.hpp"  // #812 the one snapshot fill
-#include "alamo/sim/battle_read_view.hpp"  // #812 the fill reads the battle through the view
-#include "alamo/tactical/abilities/ability_system.hpp"  // #1294 spent_flame
+#include "alamo/sim/battle_read_view.hpp"
 #include "alamo/ui/render_bridge.hpp"
-#ifdef ALAMO_SIM_HAVE_ANIM
-#include "alamo/sim/sim_anim.hpp"
-#endif
-// --- OI render: Lua Attach_Particle_Effect requests (story VMs) ---
-#ifdef ALAMO_SIM_HAVE_STORY
-#include "alamo/lua/presentation.hpp"
-#include "alamo/sim/story_session.hpp"
-#endif
-// --- end OI render ---
 
 namespace alamo::game {
 
@@ -486,12 +475,7 @@ ProfileSceneStats GalacticView::profile_stats() const {
 }
 
 // ------------------------------------------------------------------------------------------------ battle
-bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& session, uint32_t width, uint32_t height, std::string* err) {
-    gpu_ = &gpu;
-    types_ = &data.types;
-    lob_chargeups_.clear();
-    ability_fx_.reset();  // vis1 t06
-    local_ = session.local_player();
+bool BattleView::capture_start_info(const GameSession& session, StartInfo& out, std::string* err) {
     const sim::TacticalBattle* b = session.battle();
     const sim::TacticalMode* tm = session.host().modes().top_tactical();
     if (!b || !tm) {
@@ -499,26 +483,49 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
         return false;
     }
     const sim::LiveBattleReadView view(*b);
-    space_ = tm->kind() == objects::ModeKind::Space;
+    out = {};
+    out.local_player = session.local_player();
+    out.space = tm->kind() == objects::ModeKind::Space;
+    out.terrain_env_count = view.map().info.counts[4];
+    out.env_wanted = view.environment_index();
+    out.skirmish_colors = session.spec().kind == SessionKind::Skirmish ? session.spec().skirmish.colors : std::vector<uint8_t>{};
+    if (const auto* galaxy = session.galaxy()) {
+        for (const auto& player : galaxy->players()) out.owner_factions.push_back(player.faction);
+    }
+    out.map = session.spec().kind == SessionKind::Skirmish ? session.spec().skirmish_map : view.battle_request()->map;
+    out.bounds = tm->bounds();
+    out.start_look_at = view.start_look_at(*tm, out.local_player);
+    return true;
+}
+
+bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& session, uint32_t width, uint32_t height, std::string* err) {
+    StartInfo info;
+    if (!capture_start_info(session, info, err)) return false;
+    std::span<const uint8_t> land_mat;
+    if (!info.space && session.battle()) {
+        const sim::LiveBattleReadView view(*session.battle());
+        land_mat = view.map().terrain.material;
+    }
+    return start_from_info(gpu, data, info, width, height, err, land_mat);
+}
+
+bool BattleView::start_from_info(GpuCore& gpu, const GameData& data, const StartInfo& info, uint32_t width, uint32_t height,
+                                 std::string* err, std::span<const uint8_t> land_material) {
+    gpu_ = &gpu;
+    types_ = &data.types;
+    local_ = info.local_player;
+    space_ = info.space;
+    auto mutable_table = std::make_shared<render::SnapshotTypeTable>();
     {  // #733 Land_Terrain_Model_Mapping: the map's environment (TerrainType, map info count 4: Temperate .. Urban)
         static constexpr const char* kEnv[] = {"Temperate", "Arctic", "Desert", "Forest", "Swamp", "Volcanic", "Urban"};
-        const uint32_t e = view.map().info.counts[4];
+        const uint32_t e = info.terrain_env_count;
         const std::string_view env = !space_ && e < std::size(kEnv) ? std::string_view(kEnv[e]) : std::string_view();
-        table_.build(data.types, space_ ? objects::ModeKind::Space : objects::ModeKind::Land, gpu.resolver.get(), env);
+        mutable_table->build(data.types, space_ ? objects::ModeKind::Space : objects::ModeKind::Land, gpu.resolver.get(), env);
     }
-    table_.set_owner_colours(session.spec().kind == SessionKind::Skirmish ? session.spec().skirmish.colors : std::vector<uint8_t>{});  // p4uia t02
-    const auto* galaxy = session.galaxy();
-    std::vector<uint32_t> factions;
-    if (galaxy) {
-        for (const auto& player : galaxy->players()) factions.push_back(player.faction);
-        table_.set_owner_factions(factions);
-    }
-    builder_ = std::make_unique<render::SimInstanceBuilder>(table_, gpu.resolver.get());
-    composer_.configure(*builder_, data.db.constants(), factions, [galaxy](uint32_t index, std::string_view tag) {
-        if (!galaxy || index >= galaxy->rules().factions.size()) return std::string_view{};
-        return galaxy->rules().factions[index].xml_text(tag);
-    });
-    const std::string map = session.spec().kind == SessionKind::Skirmish ? session.spec().skirmish_map : view.battle_request()->map;
+    mutable_table->set_owner_colours(info.skirmish_colors);  // p4uia t02
+    const std::vector<uint32_t>& factions = info.owner_factions;
+    if (!factions.empty()) mutable_table->set_owner_factions(factions);
+    const std::string& map = info.map;
     scene_ = std::make_unique<render::MapScene>();
     scene_->set_objects_enabled(false);  // the battle's objects replace the placements
     scene_->set_runtime_decals_enabled(!space_);
@@ -526,19 +533,25 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
     bool ok = scene_->load(*data.files, map, gpu.resolver.get(), jobs::make_parallel_for(*gpu.js), &e);
     // #1344: the battle's map load repainted its terrain copy (TERRAIN_TEXTURE_MODIFICATION, 0x1341e0); the scene takes
     // those bytes before start() uploads the terrain, so the patches show the repaint from the first frame.
-    if (ok && !space_ && !scene_->apply_terrain_material(view.map().terrain.material, jobs::make_parallel_for(*gpu.js), &e) &&
+    if (ok && !space_ && !land_material.empty() && !scene_->apply_terrain_material(land_material, jobs::make_parallel_for(*gpu.js), &e) &&
         !e.empty())
         ok = false;
     // cu8g t02 (CU8G_T02_ENV_PICK_RE §1 / §2): the battle's environment (the map-load pick; a loaded save: the map's start
     // index) before start(), which applies its lighting, clouds and skydomes.
-    env_wanted_ = view.environment_index();
+    env_wanted_ = info.env_wanted;
     if (ok) scene_->set_environment(env_wanted_);
     if (!ok || !scene_->start(gpu.renderer, *gpu.streamer, *gpu.cache, {}, &e)) {
         if (err) *err = "battle map " + map + ": " + e;
         scene_.reset();
         return false;
     }
-    if (space_) table_.omit_skydomes(scene_->lighting().skydome);
+    if (space_) mutable_table->omit_skydomes(scene_->lighting().skydome);
+    table_ = std::move(mutable_table);
+    builder_ = std::make_unique<render::SimInstanceBuilder>(*table_, gpu.resolver.get());
+    composer_.configure(*builder_, data.db.constants(), factions, [&data](uint32_t index, std::string_view tag) {
+        if (index >= data.rules.factions.size()) return std::string_view{};
+        return data.rules.factions[index].xml_text(tag);
+    });
     ropt = render::RecordOptions{};
     ropt.threads = gpu.serial_frames ? 1 : gpu.js->worker_count();
     scene_->apply(ropt);
@@ -551,36 +564,33 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
     weather_fx_name_.clear();
     composer_.shadows.set_materials(scene_->blob_materials());
     composer_.shadow_blobs.clear();
-    models_ = std::make_unique<render::StreamedSimModels>(table_, *gpu.streamer);
+    models_ = std::make_unique<render::StreamedSimModels>(*table_, *gpu.streamer);
+    // #1906 (04a): all appearance callbacks read strictly from active_appearance_ (pinned from the held
+    // PublishedSnapshot for this frame) — zero callbacks retain GameSession, TacticalBattle or AnimWorld.
+    active_appearance_.reset();
 #ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
     pose_fn_ = [this](objects::ObjectId id, const render::GpuModel& m) {
-        if (!m.asset) return std::span<const render::Mat3x4>{};
-        return poses_.pose(id, m.asset->skeleton.size());
+        if (!m.asset || !active_appearance_ || !active_appearance_->anim_poses) return std::span<const render::Mat3x4>{};
+        return static_cast<const render::AnimPoseCache*>(active_appearance_->anim_poses.get())
+            ->pose(id, m.asset->skeleton.size());
     };
     builder_->set_pose_source(pose_fn_);
     builder_->set_visibility_source([this](objects::ObjectId id, const render::GpuModel& m) {
-        if (!m.asset) return std::span<const uint8_t>{};
-        return poses_.visibility(id, m.asset->skeleton.size());
+        if (!m.asset || !active_appearance_ || !active_appearance_->anim_poses) return std::span<const uint8_t>{};
+        return static_cast<const render::AnimPoseCache*>(active_appearance_->anim_poses.get())
+            ->visibility(id, m.asset->skeleton.size());
     });
 #endif
-    // mcx6 t04 (binding-consumer: Hide_Sub_Object): the sub-meshes Lua hid on an object (the app's session outlives the view).
-    builder_->set_hidden_mesh_source([s = &session](objects::ObjectId id) { return s->hidden_sub_objects(id); });
-    // #1294 (0x7061b0 [H]): a Personal_Flame_Thrower whose flaming stopped hides its Flame_Emitter_Model_Name proxy.
-    builder_->set_hidden_proxy_source([s = &session](objects::ObjectId id) -> std::string_view {
-        const sim::TacticalBattle* b = s->battle();
-        if (!b) return {};
-        const sim::LiveBattleReadView rv(*b);
-        // the world's clip: FLAME_ATTACK (0x2d) still playing after the flaming stopped
-        const tactical::abilities::SpecialAbilityDesc* d = rv.world_clip_type(id) == 0x2d ? rv.spent_flame(id) : nullptr;
-        // ledger: consumes Personal_Flame_Thrower_Ability.Flame_Emitter_Model_Name
-        return d ? std::string_view(d->flame_emitter_model_name) : std::string_view{};
+    builder_->set_hidden_mesh_source([this](objects::ObjectId id) -> std::span<const std::string> {
+        return active_appearance_ ? active_appearance_->hidden_sub_objects(id) : std::span<const std::string>{};
     });
-    // mcx6 t05 (binding-consumer: GameObjectWrapper.Show_Emitter): the particle groups the story script showed / hid.
-    emitter_groups_.clear();
+    builder_->set_hidden_proxy_source([this](objects::ObjectId id) -> std::string_view {
+        return active_appearance_ ? active_appearance_->hidden_proxy(id) : std::string_view{};
+    });
     builder_->set_emitter_source([this](objects::ObjectId id) {
-        const auto it = emitter_groups_.find(id);
-        if (it == emitter_groups_.end()) return render::SimInstanceBuilder::EmitterOverride{};
-        return render::SimInstanceBuilder::EmitterOverride{it->second.show, it->second.hide};
+        if (!active_appearance_) return render::SimInstanceBuilder::EmitterOverride{};
+        const auto ov = active_appearance_->emitter_override(id);
+        return render::SimInstanceBuilder::EmitterOverride{ov.show, ov.hide};
     });
 #ifdef ALAMO_PARTICLES_HAVE_SIM
     pworld_ = std::make_unique<render::particles::ParticleWorld>(1u << 21);
@@ -617,20 +627,22 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
     }
     // --- R3/R5 render: decorations on every map (space: no terrain - only spin-away explosions) ---
     surface_fx_.load(*data.files);
-    decorations_ = std::make_unique<render::SimDecorations>(surface_fx_, table_, space_ ? nullptr : &scene_->map().terrain);
-    decorations_->set_bone_source(render::model_bone_source(table_, *models_, pose_fn_ ? &pose_fn_ : nullptr));
+    decorations_ = std::make_unique<render::SimDecorations>(surface_fx_, *table_, space_ ? nullptr : &scene_->map().terrain);
+    decorations_->set_bone_source(render::model_bone_source(*table_, *models_, pose_fn_ ? &pose_fn_ : nullptr));
     // --- end R3/R5 render ---
     // --- R5 render: ability beams (ABILITY_VISUALS 2 / 4): GameConstants fallbacks, LightningEffectTypes, per-special styles ---
     {
         render::BeamConstants beam_gc;
         render::parse_beam_constants(game_constants(data), beam_gc);
-        beam_styles_.build(data.types, beam_gc);
+        auto mutable_beams = std::make_shared<render::BeamStyleTable>();
+        mutable_beams->build(data.types, beam_gc);
+        beam_styles_ = std::move(mutable_beams);
         render::LightningLibrary lightning = render::LightningLibrary::builtin();
         std::vector<uint8_t> xml;
         if (data.files->read("Data\\XML\\LightningEffectTypes.xml", xml)) lightning.load(xml);
         const render::TextureSource beam_tex = [&gpu](std::string_view n, assets::TextureRole role) { return gpu.cache->texture(n, role); };
         beams_on_ = gpu.renderer.init_beams(beam_tex, &lightning);
-        beam_bone_ = render::model_bone_source(table_, *models_, pose_fn_ ? &pose_fn_ : nullptr);
+        beam_bone_ = render::model_bone_source(*table_, *models_, pose_fn_ ? &pose_fn_ : nullptr);
     }
     // --- end R5 render ---
     // Laser projectiles (Projectile_Custom_Render 1 / 2, legacy docs/re/PROJECTILE_NEBULA_DRAW.md 1): procedural beams / kites.
@@ -670,7 +682,7 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
                                                                         : ui::land_mode_defaults(),
                                                uc.tactical);
         camera_.set_land_mode(!space_);  // #297: the view-dependent look-at bound and the terrain clearance
-        const tactical::Aabb& bb = tm->bounds();
+        const tactical::Aabb& bb = info.bounds;
         if (bb.max.x - bb.min.x < 1.0e5f) camera_.set_bounds({bb.min.x, bb.min.y, bb.max.x, bb.max.y});
         if (!space_) {  // land: the look-at follows the terrain (P1)
             const terrain::MapData* m = &scene_->map();
@@ -681,8 +693,7 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
         float home[3] = {0.0f, 0.0f, 0.0f};
         (void)terrain::raw_f32x3(scene_->map().playable.raw, 0x03, home);
         camera_.set_home({home[0], home[1], home[2]});
-        const Vec3 look = view.start_look_at(*tm, local_);
-        camera_.set_look_at({look.x, look.y, look.z});
+        camera_.set_look_at({info.start_look_at.x, info.start_look_at.y, info.start_look_at.z});
     }
     // Selection circles (legacy docs/re/UI.md 1.3): the ShadowBlobMaterials table; each blob's model is uploaded on first use
     // (selection_model). Fallback for an unknown / empty name: the first Selection* material, else entry 0.
@@ -701,19 +712,54 @@ bool BattleView::start(GpuCore& gpu, const GameData& data, const GameSession& se
     }
     (void)width;
     (void)height;
-    buffer_.clear();
+    exchange_.clear();
+    active_frame_ = {};
+    BattleCaptureConfig cap_cfg;
+    cap_cfg.table = table_;
+    cap_cfg.beam_styles = beam_styles_;
+    cap_cfg.types = types_;
+    cap_cfg.local_player = local_;
+    cap_cfg.space = space_;
+    cap_cfg.status_bones = status_bones_;
+    cap_cfg.target_poses = target_poses_;
+    capture_ = std::make_unique<BattleCapture>(std::move(cap_cfg));
     captured_any_ = false;
     pending_ticks_ = 0;
     stats_ = {};
     return true;
 }
 
+void BattleView::set_owner_display_colors(std::vector<std::optional<materials::float4>> c) {
+    const auto same_colors = [](const std::vector<std::optional<materials::float4>>& a,
+                                const std::vector<std::optional<materials::float4>>& b) {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            if (a[i].has_value() != b[i].has_value()) return false;
+            if (a[i] && (a[i]->x != b[i]->x || a[i]->y != b[i]->y || a[i]->z != b[i]->z || a[i]->w != b[i]->w))
+                return false;
+        }
+        return true;
+    };
+    if (table_ && same_colors(table_->owner_display_colors(), c)) return;
+    auto next = std::make_shared<render::SnapshotTypeTable>(table_ ? *table_ : render::SnapshotTypeTable{});
+    next->set_owner_display_colors(std::move(c));
+    table_ = std::move(next);
+    if (capture_) capture_->set_table(table_);
+    if (builder_) builder_->set_table(*table_);
+    if (models_) models_->set_table(*table_);
+    if (decorations_) {
+        decorations_->set_table(*table_);
+        if (models_) decorations_->set_bone_source(render::model_bone_source(*table_, *models_, pose_fn_ ? &pose_fn_ : nullptr));
+    }
+    if (beams_on_ && models_) beam_bone_ = render::model_bone_source(*table_, *models_, pose_fn_ ? &pose_fn_ : nullptr);
+}
+
 bool BattleView::spawn_move_ack(std::string_view type, ui::Vec3 p, float scale, bool normal) {
 #ifdef ALAMO_PARTICLES_HAVE_SIM
     if (!pworld_ || !plib_ || type.empty()) return false;
     std::string model(type);  // a particle file name when no type of that name exists
-    if (const objects::TypeIndex t = table_.find(type); t != objects::kNone && table_.valid(t))
-        model = table_[t].model;
+    if (const objects::TypeIndex t = table_->find(type); t != objects::kNone && table_->valid(t))
+        model = (*table_)[t].model;
     if (model.empty()) return false;
     render::particles::SystemPtr def = plib_->get(model);
     if (!def) return false;
@@ -739,8 +785,8 @@ void BattleView::preload_move_acks(std::span<const std::string> types) {
     for (const std::string& type : types) {
         if (type.empty()) continue;
         std::string model(type);
-        if (const objects::TypeIndex t = table_.find(type); t != objects::kNone && table_.valid(t))
-            model = table_[t].model;
+        if (const objects::TypeIndex t = table_->find(type); t != objects::kNone && table_->valid(t))
+            model = (*table_)[t].model;
         if (!model.empty()) (void)plib_->get(model);
     }
 #else
@@ -774,8 +820,7 @@ bool BattleView::kill_nearest_move_ack(ui::Vec3 p) {
 void BattleView::stop(GpuCore& gpu) {
     overlays_ = nullptr;
     acks_.clear();
-    lob_chargeups_.clear();
-    ability_fx_.reset();  // vis1 t06
+    capture_.reset();
     weather_ = {};
     bombard_.clear();  // #314 no bombardment light outlives its battle
     weather_fx_ = 0;  // the particle world goes below
@@ -798,7 +843,7 @@ void BattleView::stop(GpuCore& gpu) {
     gpu.renderer.set_lasers({});   // no bolts outside battles
     beams_on_ = false;
     beam_bone_ = nullptr;
-    beam_styles_ = render::BeamStyleTable{};
+    beam_styles_ = std::make_shared<render::BeamStyleTable>();
     for (const std::unique_ptr<SelectionModel>& m : sel_models_)
         if (m->ok) gpu.renderer.destroy_model(m->model);
     sel_models_.clear();
@@ -807,151 +852,59 @@ void BattleView::stop(GpuCore& gpu) {
     scene_.reset();
     models_.reset();
     builder_.reset();
-    buffer_.clear();
+    active_appearance_.reset();
+    active_frame_ = {};
+    exchange_.clear();
     composer_ = {};
     main.clear();
     sky.clear();
     bg_.clear();
 }
 
-// SnapshotEffect::percent of a lobbing charge-up particle [port: one free key next to kEffectJamming].
-constexpr uint8_t kEffectLobChargeup = 239;
+BattleCaptureInput BattleView::make_capture_input() const {
+    BattleCaptureInput in;
+    in.fog_reinforce = space_ && fog_.space_reinforce();
+    in.fog_master = fog_master_;
+    in.fog_distance = fog_distance_;
+    in.fow_render_hidden = fow_render_hidden_;
+    return in;
+}
 
-std::vector<render::SnapshotEffect> BattleView::lob_chargeup_effects(const sim::BattleReadView& rv) {
-    // The order is gone (cancelled, unit dead) or charged: no particle.
-    std::erase_if(lob_chargeups_, [&rv](const TswCue& c) { return rv.fire_at_position_state(c.object) != 1; });
-    std::vector<render::SnapshotEffect> fx;
-    if (lob_chargeups_.empty() || types_ == nullptr) return fx;
-    for (const TswCue& c : lob_chargeups_) {
-        if (c.type == objects::kNone || c.type >= types_->size()) continue;
-        const std::string_view particle = types_->get_string(c.type, "Lobbing_Superweapon_Chargeup_Particle");
-        if (particle.empty()) continue;
-        render::SnapshotEffect e;
-        e.id = c.object;
-        e.asset = std::string(particle);
-        const objects::TypeIndex ti = table_.find(e.asset);  // a particle object type: its model, else the name as a file
-        if (ti != objects::kNone && table_.valid(ti) && !table_[ti].model.empty()) e.asset = table_[ti].model;
-        e.percent = kEffectLobChargeup;
-        e.frame = c.frame;
-        e.bone = std::string(types_->get_string(c.type, "Lobbing_Superweapon_Chargeup_Particle_Bone_Name"));
-        fx.push_back(std::move(e));
-    }
-    return fx;
+void BattleView::record_capture_stats(const BattleCaptureOutput& res) {
+    stats_.corpses += res.corpses_added;
+    stats_.muzzles += res.muzzles;
+    if (captured_any_ && res.tick > last_tick_) pending_ticks_ += static_cast<uint32_t>(res.tick - last_tick_);
+    captured_any_ = true;
+    last_tick_ = res.tick;
+    stats_.objects = res.objects;
+    stats_.effects = res.effects;
+    stats_.fog = res.fog;
+    stats_.last_copy_bytes = res.copy_bytes;
+    stats_.last_copy_ms = res.copy_ms;
 }
 
 void BattleView::capture(const GameSession& session) {
-    const sim::SimHost& host = session.host();
-    auto snap = std::make_shared<render::SimSnapshot>();
-    const ParallelFor pf = jobs::make_parallel_for(*gpu_->simulation);
-    const auto view = sim::live_battle_view(session.battle());
-    if (view) {  // every tick's cues, also when no snapshot is made
-        const auto& rv = *view;
-        if (const sim::TacticalMode* tm = host.modes().top_tactical())
-            track_lob_chargeups(lob_chargeups_, tsw_cues(rv.tick_records()->special_weapon_events(), tm->primary()));
-        // the environment the script switched to (applied by prepare): the bindings change the battle's
-        // index through ScriptHooks (CU8F_T03_T05_RE §2.2, CU8G_T02_ENV_PICK_RE §5).
-        // binding-consumer: Set_New_Environment
-        // binding-consumer: Set_Cinematic_Environment
-        env_wanted_ = rv.environment_index();
-        // vis1 t01 (WEATHER_VISUALS §1-§3): the land weather's presentation values. Without a running scenario the lightning
-        // is the active environment's own (TEE 21); the emitter is the scenario of the active environment's Weather effect.
-        render::WeatherView w;
-        if (!space_) {
-            const terrain::Environment* env = render::active_environment(rv.map(), env_wanted_);
-            if (env) w.lightning = env->lightning_intensity;
-            if (rv.weather_active()) {  // #811
-                w.active = true;
-                w.emitter_intensity = rv.weather_intensity();
-                w.lightning = rv.weather_lightning();
-                w.fog_alpha = rv.weather_fog_alpha();
-                if (env && rv.weather_data())
-                    if (const tactical::combat::WeatherScenario* sc = rv.weather_data()->find(env->weather_effect)) w.emitter = sc->emitter;
-            }
-        }
-        weather_ = std::move(w);
-    }
-    // #812: the fill's inputs from the host (plain data, only while there is a tactical mode to capture), then the one
-    // fill with the order inside it (render/snapshot_fill.hpp).
-    const bool tactical = host.modes().top_tactical() != nullptr;
-    render::SnapshotFill in;
-    in.table = &table_;
-    in.beam_styles = &beam_styles_;
-    in.prev = buffer_.latest().curr.get();  // R5: laser-defense zaps (the tick clears the sim event), ability events
-    in.local_player = local_;
-    // R5: the local player's FOW grid + HideWhenFogged marks. Not in the attract demo (GameSession::view_draws_fog): the
-    // original's cinematic camera clears the FOW render option at every shot start, so the demo never draws fog, with or
-    // without a DEMO_CONTROLLER reveal (legacy docs/re/MAIN_MENU_BACKGROUND.md §4a). Presentation only: the demo's sim fog is unchanged.
-    in.draw_fog = session.view_draws_fog();
-    // OI render: space reinforcement overlay cells (TACTICAL_GAPS §5.5) while the overlay is shown.
-    in.fog_reinforce = space_ && fog_.space_reinforce();
-    // q6 t19 (OBJECT_SCRIPTS §10.3): Lua Hide(true) - no model, particles, ghost or surface FX (presentation only).
-    in.script_hidden = [&session](objects::ObjectId id) { return session.script_hidden(id); };
-    std::vector<render::SnapshotEffect> lob_fx, lua_fx;
-    if (view && tactical) lob_fx = lob_chargeup_effects(*view);  // lobbing charge-up particles
-    in.host_effects = lob_fx;
-#ifdef ALAMO_SIM_HAVE_STORY
-    // --- OI render: Lua Attach_Particle_Effect requests of the story VMs (lua::PresentationLog::particle_effects, made since
-    // this battle's first frame [port: the request frame is the VM's sim frame]) as attached effects ---
-    // binding-consumer: GameObjectWrapper.Attach_Particle_Effect (engine/lua/tools/gen_bindings.py effect ledger)
-    if (view)
-        if (const sim::StorySession* story = host.story())
-            if (const sim::TacticalMode* tm = host.modes().top_tactical())
-                // presentation() is a non-const getter; the log is only read here (between ticks).
-                if (const lua::PresentationLog* log = const_cast<sim::StorySession*>(story)->presentation()) {
-                    emitter_groups_ = game::emitter_overrides(log->state().emitters);  // Show_Emitter
-                    const uint64_t since = host.frame() >= tm->frame() ? host.frame() - tm->frame() : 0;
-                    lua_fx = render::snapshot_lua_effects(log->particle_effects(), table_, since);
-                }
-    // --- end OI render ---
+    if (!capture_ || !gpu_ || !gpu_->simulation) return;
+    const BattleCaptureOutput res = capture_->capture(session, *gpu_->simulation, exchange_, make_capture_input());
+    if (res.published) record_capture_stats(res);
+}
+
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+BattleCaptureOutput BattleView::capture_with_hud(const GameSession& session, const TacticalHudView& hud_view) {
+    BattleCaptureOutput res;
+    if (!capture_ || !gpu_ || !gpu_->simulation) return res;
+    BattleCaptureInput in = make_capture_input();
+    in.hud_view = &hud_view;
+    res = capture_->capture(session, *gpu_->simulation, exchange_, in);
+    if (res.published) record_capture_stats(res);
+    return res;
+}
 #endif
-    in.lua_effects = lua_fx;
-    std::vector<render::SnapshotCorpse> corpses;
-    std::vector<render::SnapshotMuzzle> muzzles;
-    std::vector<render::SnapshotFootPlant> foot_plants;
-    bool animated = false;
-#ifdef ALAMO_SIM_HAVE_ANIM
-    // R3 corpses: detached ones (the battle removed the store object at death) exist only in SimAnimation. R3/R5 render:
-    // muzzle flashes (shown while frame < until) and SURFACE animation events (foot plants).
-    if (const sim::SimAnimation* a = session.animation())
-        if (const sim::GameMode* top = host.modes().top(); top && tactical) {
-            animated = true;
-            corpses = render::snapshot_corpses(a->corpses(*top), host.frame());
-            muzzles = render::snapshot_muzzles(a->muzzles(*top), host.frame());
-            foot_plants = render::snapshot_foot_plants(a->events(*top));
-        }
-#endif
-    in.corpses = corpses;
-    in.muzzles = muzzles;
-    in.foot_plants = foot_plants;
-    // vis1 t06 (ABILITY_PARTICLES): ability target / status particles.
-    in.ability_fx = &ability_fx_;
-    in.status_bones = status_bones_;
-    in.target_poses = &target_poses_;  // #734 Earthquake / Telekinesis target poses
-    in.types = types_;
-    if (!render::fill_snapshot(host, view ? &*view : nullptr, in, *snap, pf)) return;
-    if (animated) {
-        stats_.corpses += static_cast<uint32_t>(corpses.size());
-        // a death clone (the dying unit's own-type clone included) is a store object that plays the death
-        // and stays until its corpse is done, so it is drawn through the store path, never as a detached corpse.
-        for (const render::SnapshotObject& o : snap->objects)
-            if ((o.flags & render::kSnapDeathClone) != 0 && (o.flags & render::kSnapDrawable) != 0) ++stats_.corpses;
-        stats_.muzzles += snap->muzzles.size();
-    }
-    if (captured_any_ && snap->tick > last_tick_) pending_ticks_ += static_cast<uint32_t>(snap->tick - last_tick_);
-    captured_any_ = true;
-    last_tick_ = snap->tick;
-#ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
-    const anim::AnimWorld* world = nullptr;
-#ifdef ALAMO_SIM_HAVE_ANIM
-    if (const sim::SimAnimation* a = session.animation())
-        if (const sim::GameMode* top = host.modes().top()) world = a->find_world(*top);
-#endif
-    poses_.update(world, pf);
-#endif
-    stats_.objects = static_cast<uint32_t>(snap->objects.size());
-    stats_.effects = static_cast<uint32_t>(snap->effects.size());
-    stats_.fog = snap->fog != nullptr;
-    buffer_.publish(std::move(snap));
+
+void BattleView::accept_published(const BattleCaptureOutput& res) {
+    if (!res.published || !res.snapshot) return;
+    exchange_.publish(*res.snapshot);
+    record_capture_stats(res);
 }
 
 void BattleView::prepare(GpuCore& gpu, float alpha) {
@@ -959,17 +912,26 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
     main.clear();
     sky.clear();
     bg_.clear();
-    const render::SnapshotBuffer::Pair p = buffer_.latest();
+    const render::SnapshotExchange::Pair held = active_frame_.curr ? active_frame_ : exchange_.acquire();
+    active_appearance_ = held.curr ? held.curr->appearance : nullptr;
+    if (active_appearance_) {
+        env_wanted_ = active_appearance_->environment_index;
+        weather_ = active_appearance_->weather;
+    }
+    const render::SnapshotBuffer::Pair p = held.snapshots();
     if (p.curr && scene_) {
+        const render::SnapshotTypeTable& tbl = held.curr && held.curr->table ? *held.curr->table : *table_;
+        const render::BeamStyleTable& beams_tbl =
+            held.curr && held.curr->beam_styles ? *held.curr->beam_styles : *beam_styles_;
         composer_.sample(p, alpha);  // alpha 1 = the current snapshot (Original)
 #ifdef ALAMO_PARTICLES_HAVE_SIM
         // #733 WIND_DISTURBANCE: the latest tick's records push the particles of 0x31 + 0x44 emitters.
-        if (prender_.initialized()) prender_.set_wind_disturbances(render::wind_disturbances(p.prev.get(), *p.curr, table_));
+        if (prender_.initialized()) prender_.set_wind_disturbances(render::wind_disturbances(p.prev.get(), *p.curr, tbl));
 #endif
         models_->request(composer_.frame);
         if (blocking_models_) gpu.streamer->finish_pending();
         const auto lasers = composer_.instances({space_, shadow_detail_, hover_, overlays_->now, overlays_->pulses, waypoint_flags_},
-                            *builder_, *models_, table_, beam_bone_, main, bg_, istats_);
+                            *builder_, *models_, tbl, beam_bone_, main, bg_, istats_);
         stats_.drawn = istats_.drawn;
         stats_.fog_hidden = istats_.fog_hidden;
         // --- R3/R5 render: decorations first (their footprint puffs / wakes join the particle pass) ---
@@ -981,7 +943,7 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
         // --- end R3/R5 render ---
         // R5 ability beams: the frame's tractor / energy / super laser / zap records with world endpoints (render pass: transparent bucket)
         if (beams_on_) {
-            const auto beams = composer_.beams(composer_.frame, beam_styles_, beam_bone_, script_beams_);
+            const auto beams = composer_.beams(composer_.frame, beams_tbl, beam_bone_, script_beams_);
             gpu.renderer.set_beams(beams, p.curr->tick);
             if (gpu.renderer.waypoint_texture() != overlays_->waypoint_texture && !overlays_->waypoint_texture.empty())
                 gpu.renderer.set_waypoint_texture(overlays_->waypoint_texture);  // #734
@@ -996,7 +958,7 @@ void BattleView::prepare(GpuCore& gpu, float alpha) {
             std::span<const render::SimWorldEffect> world =
                 decorations_ ? decorations_->effects() : std::span<const render::SimWorldEffect>();
             world = composer_.effects(world);
-            render::particles::sync_sim_frame(*pattach_, composer_.frame, table_, *models_, *builder_, pose_fn_ ? &pose_fn_ : nullptr, &popt_,
+            render::particles::sync_sim_frame(*pattach_, composer_.frame, tbl, *models_, *builder_, pose_fn_ ? &pose_fn_ : nullptr, &popt_,
                                               world);
             sync_weather_emitter();  // before the update that spawns its particles
             pworld_->update(render::particles::ParticleWorld::tick_delta(pending_ticks_));
@@ -1139,10 +1101,17 @@ void BattleView::pre_frame(const BattleOverlayFrame& overlays) {
     set_space_reinforcement_overlay(overlays.space_reinforcement);
     set_waypoint_lines(overlays.paths);
     if (!scene_) return;
-    const render::SnapshotBuffer::Pair p = buffer_.latest();
+    active_frame_ = exchange_.acquire();
+    active_appearance_ = active_frame_.curr ? active_frame_.curr->appearance : nullptr;
+    if (active_appearance_) {
+        env_wanted_ = active_appearance_->environment_index;
+        weather_ = active_appearance_->weather;
+    }
+    const render::SnapshotBuffer::Pair p = active_frame_.snapshots();
     if (!p.curr || p.curr->tick == fog_tick_) return;  // once per new snapshot
     fog_tick_ = p.curr->tick;
-    if (p.curr->fog && !fow_render_hidden_) fog_.update(scene_->world(), *p.curr->fog, space_);
+    const bool fow_hidden = fow_render_hidden_ || (active_appearance_ && active_appearance_->fow_render_hidden);
+    if (p.curr->fog && !fow_hidden) fog_.update(scene_->world(), *p.curr->fog, space_);
     else if (fog_.active()) fog_.update(scene_->world(), render::FogFrameInput{}, space_);
     if (blocking_models_) scene_->world().finish_fow_upload();  // scripted runs: this snapshot's fog draws this frame
     stats_.fog_drawn = fog_.active();
@@ -1157,29 +1126,29 @@ void BattleView::set_space_reinforcement_overlay(bool on) {
 // --- end R3/R5 render ---
 
 float BattleView::type_radius(objects::TypeIndex t) {
-    if (!models_ || t >= table_.size()) return 0.0f;
+    if (!models_ || !table_ || t >= table_->size()) return 0.0f;
     const render::GpuModel* m = models_->type_model(t);
     if (!m) return 0.0f;
-    return m->drawn_sphere().radius * table_[t].scale;
+    return m->drawn_sphere().radius * (*table_)[t].scale;
 }
 
 ui::Vec3 BattleView::type_half_extents(objects::TypeIndex t, bool scaled) {
-    if (!models_ || t >= table_.size()) return {};
+    if (!models_ || !table_ || t >= table_->size()) return {};
     const render::GpuModel* m = models_->type_model(t);
     if (!m) return {};
     const assets::Aabb b = m->drawn_bounds();
     if (!b.valid()) return {};
-    const float s = 0.5f * (scaled ? table_[t].scale : 1.0f);
+    const float s = 0.5f * (scaled ? (*table_)[t].scale : 1.0f);
     return {(b.max.x - b.min.x) * s, (b.max.y - b.min.y) * s, (b.max.z - b.min.z) * s};
 }
 
 bool BattleView::world_box(const render::SnapshotObject& o, ui::Vec3& center, ui::Vec3 (&axes)[3]) {
-    if (!models_ || o.type >= table_.size()) return false;
+    if (!models_ || !table_ || o.type >= table_->size()) return false;
     const render::GpuModel* m = models_->type_model(o.type);
     if (!m) return false;
     const assets::Aabb b = m->drawn_bounds();
     if (!b.valid()) return false;
-    const assets::Mat3x4 xf = render::object_transform(o, table_[o.type].scale);
+    const assets::Mat3x4 xf = render::object_transform(o, (*table_)[o.type].scale);
     const assets::Float3 c = xf.transform_point({0.5f * (b.min.x + b.max.x), 0.5f * (b.min.y + b.max.y), 0.5f * (b.min.z + b.max.z)});
     center = {c.x, c.y, c.z};
     const assets::Float3 h{0.5f * (b.max.x - b.min.x), 0.5f * (b.max.y - b.min.y), 0.5f * (b.max.z - b.min.z)};
@@ -1189,16 +1158,22 @@ bool BattleView::world_box(const render::SnapshotObject& o, ui::Vec3& center, ui
 }
 
 bool BattleView::bone_world(const render::SnapshotObject& o, std::string_view name, assets::Mat3x4& out) {
-    if (!models_ || o.type >= table_.size() || name.empty()) return false;
+    if (!models_ || !table_ || o.type >= table_->size() || name.empty()) return false;
     const render::GpuModel* m = models_->type_model(o.type);
     if (!m || !m->asset) return false;
     const int32_t bone = m->asset->skeleton.find(name);
     if (bone < 0) return false;
     std::span<const assets::Mat3x4> pose;
 #ifdef ALAMO_RENDER_HAVE_ANIM_DRIVER
-    pose = poses_.pose(o.id, m->asset->skeleton.size());
+    auto app = active_appearance_;
+    if (!app) {
+        const auto latest = exchange_.acquire();
+        app = latest.curr ? latest.curr->appearance : nullptr;
+    }
+    if (app && app->anim_poses)
+        pose = static_cast<const render::AnimPoseCache*>(app->anim_poses.get())->pose(o.id, m->asset->skeleton.size());
 #endif
-    out = render::attachment_transform(*m->asset, render::object_transform(o, table_[o.type].scale), pose, bone);
+    out = render::attachment_transform(*m->asset, render::object_transform(o, (*table_)[o.type].scale), pose, bone);
     return true;
 }
 
@@ -1216,7 +1191,8 @@ void BattleView::use_scene(GpuCore& gpu) {
     render::apply_fog_plane_alpha(lit, weather_.active ? weather_.fog_alpha : 0.0f);  // vis1 t01 (WEATHER_VISUALS §3)
     lit.flash = lightning_.light();                                                  // vis1 t01 (§2)
     lit.bombard = bombard_.lights();                                                 // #314
-    lit.fog_enabled = lit.fog_enabled && fog_master_ && fog_distance_;  // Enable_Fog / Enable_Distance_Fog (false = no fog)
+    const bool pub_fog_ok = !active_appearance_ || (active_appearance_->fog_master && active_appearance_->fog_distance);
+    lit.fog_enabled = lit.fog_enabled && fog_master_ && fog_distance_ && pub_fog_ok;  // Enable_Fog / Enable_Distance_Fog
     gpu.renderer.set_lighting(lit);
     gpu.renderer.set_world(&scene_->world());
 #ifdef ALAMO_PARTICLES_HAVE_SIM
