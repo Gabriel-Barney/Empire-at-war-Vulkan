@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <thread>
 #include <vector>
 
 #include "alamo/rhi/descriptors.hpp"
@@ -47,6 +48,21 @@ public:
     VkCommandBuffer cmd() const { return main_; }  // thread 0's first primary, already begun
     VkSemaphore acquire_semaphore() const { return acquire_; }  // binary, for Swapchain::acquire
 
+    // Covers one parallel chunk, including its descriptor writes, palette scratch or
+    // secondary recording through vkEndCommandBuffer. Claiming a busy slot is a bug.
+    class Writer {
+    public:
+        Writer(const Writer&) = delete;
+        Writer& operator=(const Writer&) = delete;
+        ~Writer() { owner_.store({}); }
+    private:
+        friend class Frame;
+        explicit Writer(std::atomic<std::thread::id>& owner);
+        std::atomic<std::thread::id>& owner_;
+    };
+    Writer claim_writer(uint32_t slot);
+    std::thread::id writer(uint32_t slot) const { return writers_[slot].load(); }
+
     // Thread-local (thread < recording_threads). Returned buffers are begun; the caller ends them.
     VkCommandBuffer primary(uint32_t thread);
     VkCommandBuffer secondary(uint32_t thread, const VkCommandBufferInheritanceRenderingInfo& rendering);
@@ -76,6 +92,7 @@ private:
     VkCommandBuffer main_ = VK_NULL_HANDLE;
     VkSemaphore acquire_ = VK_NULL_HANDLE;
     std::vector<ThreadPools> threads_;
+    std::unique_ptr<std::atomic<std::thread::id>[]> writers_;
     Buffer uniforms_;
     std::atomic<VkDeviceSize> uniform_head_{0};
     UniformAlloc alloc_aligned(VkDeviceSize size, VkDeviceSize align);

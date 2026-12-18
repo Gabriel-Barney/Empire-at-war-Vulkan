@@ -133,7 +133,7 @@ struct Gpu {
         rhi::FrameRingDesc fd;
         fd.frames_in_flight = 2;
         fd.uniform_bytes = effects ? (128ull << 20) : (32ull << 20);  // real maps: as alamo_render --sim
-        if (js) fd.recording_threads = render::ring_recording_threads(1, js->thread_count());
+        if (js) fd.recording_threads = render::ring_recording_threads(1, js->slot_count());
         if (!alloc.init(ctx) || !up.init(ctx, alloc) || !ring.init(ctx, alloc, fd)) return false;
         render::RendererDesc rd;
         rd.color_format = VK_FORMAT_R8G8B8A8_UNORM;

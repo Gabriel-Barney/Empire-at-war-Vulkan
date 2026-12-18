@@ -477,9 +477,91 @@ private:
     std::map<std::string, std::vector<uint8_t>> files_;
 };
 
-// #1081: a selected member carries its TEAM container's id, type and position from the store (the container has no model,
-// so no snapshot record; WorldHud draws the squad's blob from it). An unselected member, a unit without a container and a
-// container gone from the store carry none.
+void copied_hud() {
+    game::TacticalHudCopy copy;
+    game::TacticalHudReader reader;
+    {
+        Scene s;
+        s.units.resize(2);
+        s.units[0].id = 10;
+        s.units[0].owner = kMe;
+        s.units[0].selected = true;
+        auto& hidden = s.units[1];
+        hidden.id = 20;
+        hidden.owner = kEnemy;
+        hidden.stealthed = hidden.fog_hidden = hidden.script_hidden = hidden.jammed = true;
+        s.v.unit_name = [](uint32_t) { return U"Owned"; };
+        s.view.unit(10).queued = {{.kind = sim::BattleReadView::QueuedOrder::Kind::Attack, .target = 404}};
+        s.selection = {10, 20, 404};  // retired before capture
+        s.v.selection = s.selection;
+        s.view.unit(404).queued = {{.kind = sim::BattleReadView::QueuedOrder::Kind::Move}};
+        CHECK(copy.capture(9, s.view, nullptr, s.v, s.units));
+        CHECK(copy.allocated_bytes() > 0);
+        const auto live = s.frame();
+        CHECK(reader.matches(copy, s.units, live, s.consts));
+        s.view.enemies.clear();
+        s.view.unit(10).queued.clear();
+        CHECK(!copy.capture(9, s.view, nullptr, s.v, s.units));  // paused
+        CHECK(copy.allocated_bytes() == 0);
+    }
+    ui::TacticalHudFrame frame;
+    ui::HudConstants constants;
+    reader.fill(copy, constants, frame);
+    CHECK(frame.world.local_player == kMe && frame.world.hostile(kEnemy) && !frame.world.hostile(kAlly));
+    CHECK(reader.units.size() == 2 && reader.units[0].name == U"Owned" && reader.units[0].selected);
+    CHECK(reader.units[1].stealthed && reader.units[1].fog_hidden && reader.units[1].script_hidden && reader.units[1].jammed);
+    CHECK(frame.order_buttons.can_attack && !frame.order_buttons.can_move);
+    CHECK(frame.order_queues.size() == 1 && !frame.order_queues[0].steps[0].has_point);
+}
+
+void copied_hud_ticks() {
+    Scene s;
+    game::TacticalHudState hud;
+    game::HudCopySample sample;
+    sample.verify = true;
+    s.v.space = false;
+    s.v.unit_name = [](uint32_t) { return U"Long name for a selected unit"; };
+    auto& status = s.view.unit(10).hud;
+    status.surface = 1;
+    status.surface_icon_keep = false;
+    status.surface_icon = "first surface modifier";
+    auto draw = [&](uint64_t tick, bool selected) {
+        sample.tick = tick;
+        hud.units.assign(1, ui::HudUnit{});
+        hud.units[0].id = 10;
+        hud.units[0].owner = kMe;
+        hud.units[0].selected = selected;
+        ui::TacticalHudFrame frame;
+        hud.step(&s.view, nullptr, nullptr, s.v, frame, {}, {}, &sample);
+        CHECK(sample.matched);
+    };
+    draw(1, true);
+    CHECK(sample.bytes > 0);
+    draw(1, true);
+    CHECK(sample.bytes == 0 && sample.ms == 0);
+    s.v.control_group = [](uint32_t) -> int8_t { return 3; };
+    draw(1, true);
+    s.v.unit_name = [](uint32_t) { return U"Renamed while paused"; };
+    draw(1, true);
+    draw(1, true);
+    CHECK(sample.bytes == 0 && sample.ms == 0);
+    draw(1, false);  // a selection change while paused must refresh the copied UI
+    draw(1, true);
+    draw(2, true);
+    CHECK(sample.bytes == 0);
+    status.surface = 2;
+    status.surface_icon_keep = true;
+    draw(3, false);
+    draw(4, true);
+    CHECK(hud.units[0].surface_icon == "first surface modifier");
+    status.surface = 0;
+    s.view.enemies.clear();
+    draw(5, true);
+    CHECK(hud.units[0].surface_icon.empty());
+}
+
+// #1081: a member carries its TEAM container's id, type and position from the store (the container has no model,
+// so no snapshot record; WorldHud draws the squad's blob from it).
 void team_containers() {
     namespace objects = alamo::objects;
     MemoryProvider files;
@@ -522,9 +604,18 @@ void team_containers() {
     };
     s.feed.fill(&s.view, nullptr, &store, s.v, s.units, hf);
     CHECK(s.units[0].control_group == 4 && s.units[1].control_group == 4 && s.units[2].control_group == 7);
+    game::TacticalHudCopy copy;
+    CHECK(copy.capture(1, s.view, &store, s.v, s.units));
+    game::TacticalHudReader reader;
+    CHECK(reader.matches(copy, s.units, hf, s.consts));
     s.v.control_group = [](uint32_t id) -> int8_t { return id == 11 ? int8_t{2} : int8_t{-1}; };
     s.feed.fill(&s.view, nullptr, &store, s.v, s.units, hf);
     CHECK(s.units[0].control_group == -1 && s.units[1].control_group == 2 && s.units[2].control_group == -1);
+    ui::TacticalHudFrame previous;
+    reader.fill(copy, s.consts, previous);
+    CHECK(reader.units[0].control_group == 4);
+    CHECK(copy.capture(1, s.view, &store, s.v, s.units));
+    CHECK(reader.matches(copy, s.units, hf, s.consts));
     s.v.control_group = {};
     {  // #1121 (0x2ddac0 / 0x3976f0 [H]): a selected or hovered unit with shields gets its shield fraction; one without
        // shields, or not shown, keeps no shield bar.
@@ -547,6 +638,11 @@ void team_containers() {
     s.view.unit(10).container = team + 100;  // not in the store
     s.feed.fill(&s.view, nullptr, &store, s.v, s.units, hf);
     CHECK(s.units[0].team == 0);
+    reader.fill(copy, s.consts, hf);
+    CHECK(reader.units[0].team == static_cast<uint32_t>(team) && reader.units[1].control_group == 2);
+    CHECK(copy.capture(2, s.view, &store, s.v, s.units));
+    reader.fill(copy, s.consts, hf);
+    CHECK(reader.units[0].team == 0);
 }
 
 }  // namespace
@@ -635,6 +731,8 @@ int main() {
     special_weapons();
     fleet_groups_and_queue();
     reinforcement_pad_by_type();
+    copied_hud();
+    copied_hud_ticks();
     team_containers();
     return ::alamo::test::report("alamo_game_tactical_hud_feed_tests");
 }

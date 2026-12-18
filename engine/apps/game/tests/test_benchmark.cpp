@@ -361,6 +361,26 @@ void test_scenario() {
     commands::CommandRecording rec;
     rec.from_save = commands::SavePoint{300, 0x1234};
     std::string summary;
+    // The live reference keeps the full replay and the production CRC cadence.
+    const std::string live = (dir / "live.abench").string();
+    write_file(live, "ALAMO_BENCH 2\nname live\nhost game\nmode realtime\nlive_space 1\nticks 80\n");
+    BenchmarkOptions battle;
+    CHECK(load_bench_scenario_arg(std::vector<std::string>{"g", "--bench-make", live}, battle, &err) == 1);
+    battle.save = o.save;
+    CHECK(check_bench_scenario(battle).empty());
+    battle.mode = BenchMode::FixedFrames;
+    CHECK(check_bench_scenario(battle).find("realtime") != std::string::npos);
+    battle.mode = BenchMode::RealTime;
+    CHECK(write_game_scenario(live, battle.scenario_data.get(), battle.save, rec, fake_log(300, 380, 0), 300, 80, battle, &summary, &err));
+    bench::Scenario reference;
+    CHECK(bench::Scenario::load(live, reference, &err) && reference.live_space && reference.fingerprint_every == 64);
+    CHECK(check_bench_fingerprint(reference, fake_log(300, 380, 0).checkpointed(64), 380).empty());
+    CHECK(!check_bench_fingerprint(reference, fake_log(300, 380, 1).checkpointed(64), 380).empty());
+    BenchmarkOptions shortened;
+    CHECK(load_bench_scenario_arg(std::vector<std::string>{"g", "--bench-scenario", live}, shortened, &err) == 1);
+    shortened.ticks = 79;
+    CHECK(check_bench_scenario(shortened).find("full tick range") != std::string::npos);
+
     CHECK(write_game_scenario(recipe, o.scenario_data.get(), o.save, rec, log, 300, 40, o, &summary, &err));
     CHECK(summary.find("version 1") != std::string::npos);
     bench::Scenario made;

@@ -12,14 +12,19 @@
 //   * real data (ALAMO_FOC_DATA): FoC _SPACE_PLANET_CORELLIA_PIRACY and _LAND_PLANET_BYSS_KIDNAPPING, 600 ticks
 //     with / without snapshots (GameTypeResolver type table) -> identical CRC logs
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <latch>
 #include <memory>
+#include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "alamo/core/file_provider.hpp"
@@ -30,6 +35,7 @@
 #include "alamo/data/game_database.hpp"
 #include "alamo/jobs/crc_recorder.hpp"
 #include "alamo/jobs/job_system.hpp"
+#include "alamo/jobs/scratch.hpp"
 #include "alamo/render/lighting.hpp"
 #include "alamo/render/png.hpp"
 #include "alamo/render/sim_session.hpp"
@@ -53,6 +59,7 @@
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/render/test/gpu.hpp"
+#include "test_render_common.hpp"
 
 using namespace alamo;
 namespace fs = std::filesystem;
@@ -888,7 +895,7 @@ struct Gpu : render::test::GpuCore {
 using Offscreen = render::test::OffscreenWithDepth;  // alamo/render/offscreen.hpp
 
 static bool render_frame(Gpu& g, Offscreen& o, const render::ViewMatrices& vm, std::span<const render::Instance> inst,
-                         render::GpuModel& resident, render::DrawStats& stats) {
+                         render::GpuModel& resident, render::DrawStats& stats, uint32_t threads = 2) {
     rhi::Frame* f = g.ring.begin_frame();
     if (!f) return false;
     VkCommandBuffer cmd = f->cmd();
@@ -907,9 +914,15 @@ static bool render_frame(Gpu& g, Offscreen& o, const render::ViewMatrices& vm, s
     pt.clear[3] = 1.0f;
     pt.color_after = rhi::ImageState::TransferSrc;
     render::RecordOptions ro;
+    ro.threads = threads;
+    // The 56 boxes otherwise collapse into one instanced draw below the chunk threshold.
+    ro.instancing = false;
+    ro.min_draws_per_chunk = 1;
     ro.post = false;
     ro.shadows = false;
-    const bool drawn = g.renderer.render(*f, cmd, pt, vm, inst, render::DrawMode::Unlit, ro, &stats);
+    render::DrawTiming timing;
+    const bool drawn = g.renderer.render(*f, cmd, pt, vm, inst, render::DrawMode::Unlit, ro, &stats, &timing);
+    CHECK(threads == 1 ? timing.chunks == 0 : timing.chunks >= 2);
     VkBufferImageCopy copy{};
     copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     copy.imageExtent = {o.w, o.h, 1};
@@ -924,6 +937,80 @@ static bool render_frame(Gpu& g, Offscreen& o, const render::ViewMatrices& vm, s
     g.ring.wait_idle();
     g.alloc.invalidate(o.readback.alloc);
     return drawn;
+}
+
+// The 144 quads span three palette jobs at 64 groups per chunk.
+static void test_skin_palettes(Gpu& g, Offscreen& o) {
+    auto model = std::make_shared<assets::ModelAsset>();
+    model->name = "SKIN_GRID";
+    auto& sk = model->skeleton;
+    sk.names = {"ROOT"};
+    sk.parents = {-1};
+    sk.visible = {1};
+    sk.billboard_mode = {0};
+    sk.bind_local = {assets::Mat3x4{}};
+    sk.finalize();
+    const uint8_t yellow[] = {255, 255, 0, 255};
+    test_render_t::add_quad(*model, "SKIN", 0, -0.045f, 0.045f, -0.045f, 0.045f, 0, yellow, nullptr, false, -1, false, true);
+    model->bounds = model->submeshes.front().bounds;
+    model->sphere = {{0, 0, 0}, 0.1f};
+    render::GpuModel quad;
+    const bool uploaded = g.renderer.upload_model(model, test_render_t::synthetic_texture, quad);
+    CHECK(uploaded);
+    if (!uploaded) return;
+    for (const auto& ticket : quad.buffer_tickets) CHECK(g.up.wait(ticket));
+    render::OrbitCamera cam;
+    cam.yaw = -1.5707963f;
+    cam.pitch = 0;
+    cam.distance = 5;
+    cam.radius = 2;
+    cam.fov_x = 2.0f * std::atan(0.2f);  // x and z in [-1, 1]
+    const auto vm = render::make_view(cam, o.w, o.h);
+    std::array<assets::Mat3x4, 12 * 12> poses{};
+    std::vector<render::Instance> grid(poses.size());
+    for (size_t i = 0; i < grid.size(); ++i) {
+        grid[i].model = &quad;
+        grid[i].transform.m[0][3] = 0.16f * (static_cast<float>(i % 12) - 5.5f);
+        grid[i].transform.m[2][3] = 0.16f * (static_cast<float>(i / 12) - 5.5f);
+        poses[i].m[2][3] = (i % 2) ? 0.025f : -0.025f;
+        grid[i].bone_world = {&poses[i], 1};
+    }
+    render::DrawStats parallel, serial;
+    // Keep a second slot-zero caller inside nested work throughout palette fill and recording.
+    jobs::JobSystem simulation(jobs::JobSystemConfig{1, false, false});
+    std::latch active(1), drawn(1);
+    bool intact = false;
+    std::thread owner([&] {
+        jobs::ScratchScope scope;
+        auto* marker = scope.arena().alloc_array<uint32_t>(1);
+        *marker = 81;
+        jobs::JobCounter outer;
+        simulation.spawn(outer, [&] {
+            jobs::JobCounter inner;
+            simulation.spawn(inner, [&] {
+                active.count_down();
+                drawn.wait();
+            });
+            simulation.wait(inner);
+        });
+        simulation.wait(outer);
+        intact = simulation.current_slot() == 0 && *marker == 81;
+    });
+    active.wait();
+    CHECK(render_frame(g, o, vm, grid, quad, parallel));
+    drawn.count_down();
+    owner.join();
+    CHECK(intact);
+    CHECK(parallel.skinned_draws == grid.size());
+    // Bottom row at 512x512. Each sample is inside its posed quad and outside the bind pose.
+    CHECK(test_render_t::rgb_close(o.px(31, 496), 255, 255, 0));
+    CHECK(test_render_t::rgb_close(o.px(72, 467), 255, 255, 0));
+    const auto* px = static_cast<const uint8_t*>(o.readback.mapped());
+    const std::vector<uint8_t> rgba(px, px + static_cast<size_t>(o.w) * o.h * 4);
+    CHECK(render_frame(g, o, vm, grid, quad, serial, 1));
+    CHECK(serial.skinned_draws == grid.size());
+    CHECK(std::memcmp(o.readback.mapped(), rgba.data(), rgba.size()) == 0);
+    g.renderer.destroy_model(quad);
 }
 
 static void test_gpu(const render::SyntheticSimWorld& w, const std::string& src_dir) {
@@ -949,9 +1036,71 @@ static void test_gpu(const render::SyntheticSimWorld& w, const std::string& src_
     rhi::FrameRingDesc fd;
     fd.frames_in_flight = 2;
     fd.uniform_bytes = 16ull << 20;
-    fd.recording_threads = jobs::JobSystem::default_worker_count() + 1;
-    CHECK(g.alloc.init(g.ctx) && g.up.init(g.ctx, g.alloc) && g.ring.init(g.ctx, g.alloc, fd));
+    jobs::JobSystemConfig work{2};
+    work.inline_small = false;
+    work.background_workers = 1;
+    jobs::JobSystem render_jobs(work);
+    fd.recording_threads = render_jobs.slot_count();
+    const bool ready = g.alloc.init(g.ctx) && g.up.init(g.ctx, g.alloc) && g.ring.init(g.ctx, g.alloc, fd);
+    CHECK(ready);
+    if (!ready) return;
+    // The caller and each renderer worker own a different command pool, even on E-cores.
+    if (auto* frame = g.ring.begin_frame()) {
+        std::atomic<bool> valid{true};
+        const auto record = [&](uint32_t slot) {
+            if (frame->writer(slot) != std::this_thread::get_id()) valid = false;
+            std::printf("render slot %u acquired by %zu\n", slot, std::hash<std::thread::id>{}(frame->writer(slot)));
+            auto inheritance = rhi::vk_struct<VkCommandBufferInheritanceRenderingInfo>(
+                VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_RENDERING_INFO);
+            inheritance.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+            const auto cmd = frame->secondary(slot, inheritance);
+            if (!cmd || g.ctx.vkd().vkEndCommandBuffer(cmd) != VK_SUCCESS) valid = false;
+        };
+        // Occupy both foreground workers before submitting the background job.
+        // The caller must not help until every slot has an outstanding writer.
+        std::latch foreground(render_jobs.worker_count()), background(1), start(1);
+        const auto worker = [&](std::latch& acquired) {
+            const uint32_t slot = render_jobs.current_slot();
+            try {
+                auto lease = frame->claim_writer(slot);
+                acquired.count_down();
+                start.wait();
+                record(slot);
+            } catch (const std::logic_error&) {
+                valid = false;
+                if (!start.try_wait()) acquired.count_down();
+            }
+        };
+        jobs::JobCounter pending;
+        {
+            auto lease = frame->claim_writer(0);
+            for (uint32_t i = 0; i < render_jobs.worker_count(); ++i)
+                render_jobs.spawn(pending, [&] { worker(foreground); });
+            foreground.wait();
+            render_jobs.spawn(pending, [&] { worker(background); }, jobs::Priority::Background);
+            background.wait();
+            for (uint32_t slot = 1; slot < fd.recording_threads; ++slot)
+                CHECK(frame->writer(slot) != std::thread::id{} && frame->writer(slot) != std::this_thread::get_id());
+            bool refused = false;
+            try {
+                auto collision = frame->claim_writer(render_jobs.thread_count());
+            } catch (const std::logic_error&) {
+                refused = true;
+            }
+            CHECK(refused);
+            start.count_down();
+            record(0);
+        }
+        render_jobs.wait(pending);
+        CHECK(valid);
+        for (uint32_t slot = 0; slot < fd.recording_threads; ++slot) {
+            CHECK(frame->writer(slot) == std::thread::id{});
+            std::printf("render slot %u released\n", slot);
+        }
+        CHECK(g.ring.end_frame(*frame, {}));
+    } else CHECK(false);
     render::RendererDesc rd;
+    rd.js = &render_jobs;
     rd.color_format = VK_FORMAT_R8G8B8A8_UNORM;
     rd.depth_format = VK_FORMAT_D32_SFLOAT;
     const bool rinit = g.renderer.init(g.ctx, g.alloc, g.up, rd);
@@ -1017,9 +1166,14 @@ static void test_gpu(const render::SyntheticSimWorld& w, const std::string& src_
         std::printf("gpu: synthetic sim frame: %u instances, %u draws, %u object pixels\n", st.instances, st.draws, lit);
         CHECK(fg.size() == 56 && st.draws >= 1 && lit > 200);
         const std::vector<uint8_t> rgba(px, px + static_cast<size_t>(o.w) * o.h * 4);
+        render::DrawStats serial;
+        CHECK(render_frame(g, o, vm, fg, box, serial, 1));
+        CHECK(serial.instances == st.instances && serial.draws == st.draws);
+        CHECK(std::memcmp(o.readback.mapped(), rgba.data(), rgba.size()) == 0);
         const std::string png = ::alamo::test::artifact_dir() + "/render_sim_synthetic.png";
         CHECK(render::write_png_rgba(png, o.w, o.h, rgba));
         std::printf("wrote %s\n", png.c_str());
+        test_skin_palettes(g, o);
     }
     g.ring.wait_idle();
     if (up) g.renderer.destroy_model(box);

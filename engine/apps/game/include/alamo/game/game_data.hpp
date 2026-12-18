@@ -68,6 +68,7 @@ struct AiData {
 // resolve_ai_type: alamo/game/skirmish_rules.hpp.
 
 struct GameData {
+    void enable_live_play_modes();
     std::string root;                      // game folder (FoC "corruption") or synthetic data folder
     std::unique_ptr<FileProvider> files;   // the ModEnvironment for real data, DirectoryProvider for synthetic data
     vfs::ModEnvironment* env = nullptr;    // = files for real data (mounted mods, layer owners), else null

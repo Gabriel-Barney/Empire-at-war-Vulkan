@@ -121,6 +121,9 @@ std::string check_bench_scenario(const BenchmarkOptions& o) {
     if (!o.active()) return "--bench-scenario / --bench-make need a benchmark mode";
     if (!o.scenario_data) return "the scenario was not loaded";
     const bench::Scenario& sc = *o.scenario_data;
+    if (sc.live_space && (sc.mode != "realtime" || o.mode != BenchMode::RealTime)) return "live_space requires realtime mode";
+    if (sc.live_space && !o.make && (o.ticks != sc.ticks || !sc.orders.present() || sc.fingerprint_every != 64))
+        return "live_space requires the full tick range, orders and a 64-tick fingerprint";
     if (o.make) {
         if (o.save.empty()) return "--bench-make needs --bench-save FILE (or a scenario that names its save)";
         if (!o.verify) return "--bench-make needs the presentation check (no --bench-no-verify): it proves the recorded orders replay";
@@ -170,7 +173,8 @@ bool write_game_scenario(const std::string& path, const bench::Scenario* base, c
     CrcLog fp = until(log, start_tick + ticks);
     fp.comments = {"bench scenario " + sc.name + ": alamo_game " + std::string(bench_mode_name(o.mode)) + " run from tick " +
                    std::to_string(start_tick) + ", " + std::to_string(ticks) + " ticks"};
-    fp = fp.checkpointed(kFingerprintEvery);
+    sc.fingerprint_every = sc.live_space ? 64 : kFingerprintEvery;
+    fp = fp.checkpointed(sc.fingerprint_every);
     if (!write_bytes(tmp_save, save_bytes) || !orders.save(tmp_orders, &e) || !fp.save(tmp_fp, &e)) {
         fail(err, e.empty() ? "cannot write next to " + path : e);
         cleanup();
@@ -187,7 +191,6 @@ bool write_game_scenario(const std::string& path, const bench::Scenario* base, c
             return false;
         }
     }
-    sc.fingerprint_every = kFingerprintEvery;
     sc.start_tick = start_tick;
     sc.ticks = ticks;
     sc.workers = -1;

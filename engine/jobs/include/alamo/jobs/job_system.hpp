@@ -134,6 +134,8 @@ struct JobSystemConfig {
     // automatic pool), else none, so an explicit worker count never depends on the host CPU; 0: none. Never in serial
     // mode. They are kept on the E-cores when `cpu_sets` allows and they fit.
     int32_t background_workers = -1;
+    // Other foreground threads sharing the CPU set (simulation and AI by default).
+    uint32_t reserved_threads = 2;
 };
 
 // sp1 tuning (wall clock only; nothing the sim reads depends on them).
@@ -188,6 +190,7 @@ public:
     uint32_t current_slot() const noexcept;
     // sp1: whether the workers were kept on the pool's cores (JobSystemConfig::cpu_sets and the pool fits).
     bool pinned() const noexcept { return pinned_; }
+    void report_workers(const char* pool);  // benchmark only, after startup
     // sp1 diagnostics / tests: parallel_for calls that ran inline because their estimated work was small.
     uint64_t inline_forks() const noexcept { return inline_forks_.load(std::memory_order_relaxed); }
     // Jobs executed per slot since construction (diagnostics / tests): slot 0, the workers, then the background-only

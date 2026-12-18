@@ -137,12 +137,15 @@ struct Options {
     uint32_t seed = 1;
     bool seed_given = false;  // --seed: every new game uses `seed` (else each draws its own: gal1 t05)
     int32_t workers = -1;
+    std::string frame_policy = "shared";  // live_space only
+    bool stream_trace = false;
+    uint32_t reservations = 2;
     // --priority above|normal: process priority class (game_display.hpp set_process_priority). Unset: above, except
     // --smoke runs (tests that share the machine with builds stay at normal).
     int8_t priority = -1;  // -1 default, 0 normal, 1 above
     long frames = -1;
     uint32_t battle_max_frames = 27000;
-    // #1498 / #1515: live play (no --smoke, no benchmark): space steering, parallel combat and AI amortization on for
+    // #1498 / #1515: live play and live_space recipes use space steering, parallel combat and AI amortization for
     // every session (GameData::battle_settings, the tactical AI setup's amortize_ai)
     bool live_play_modes = false;
     bool fleet_groups = false;  // [port] --fleet-groups: fleet groups in tactical battles (docs/DECISIONS.md "Fleet groups")
@@ -677,6 +680,9 @@ private:
     // ---- BM2a benchmark mode (app_benchmark.cpp, benchmark.hpp) ----
     bool bench_active() const { return opt_.bench.active(); }
     bool bench_fixed() const { return opt_.bench.fixed(); }
+    bool bench_live_space() const { return opt_.bench.scenario_data && opt_.bench.scenario_data->live_space; }
+    bool bench_write_samples() const;
+    void bench_collect_scopes(uint32_t slot);
     bool bench_measuring() const { return driver_.bench.phase == BenchState::Phase::Measuring; }
     bool bench_done() const { return driver_.bench.phase == BenchState::Phase::Done; }
     // BM2b: fixed-frames measured frames are drawn TAA-provisional; bench_frame_end keeps or discards each one.

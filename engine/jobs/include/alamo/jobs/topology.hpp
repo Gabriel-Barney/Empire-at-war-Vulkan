@@ -13,6 +13,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace alamo::jobs {
@@ -53,6 +54,10 @@ struct PoolPlan {
     // processor each (the lowest-numbered sibling), ascending; empty when not hybrid.
     uint32_t background_cores = 0;
     std::vector<uint32_t> background_cpu_set_ids;
+    bool fits_foreground(uint32_t count, uint32_t reserved) const {
+        return count > 0 && count <= threads && reserved <= threads - count;
+    }
+    bool fits_background(uint32_t count) const { return count > 0 && count <= background_cpu_set_ids.size(); }
     std::string describe() const;
 };
 
@@ -60,6 +65,14 @@ struct PoolPlan {
 CpuTopology read_cpu_topology();
 // Pure: the pool for `topo` with `reserved` threads (sim + AI) taken out of the worker count.
 PoolPlan plan_pool(const CpuTopology& topo, uint32_t reserved = 2);
+// Foreground budget includes both pools. In split mode background-only cores follow
+// the streaming pool. An explicit worker count disables automatic E-core allocation.
+struct FrameWorkers {
+    uint32_t simulation = 0, render = 0, background = 0;
+};
+FrameWorkers frame_workers(const CpuTopology& topology, uint32_t reserved, int32_t request, bool split, uint32_t hardware_threads);
+std::string thread_schedule(std::thread* worker = nullptr);
+
 // The machine's plan (read once, cached).
 const PoolPlan& machine_pool();
 

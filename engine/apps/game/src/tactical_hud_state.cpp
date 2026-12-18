@@ -1,6 +1,7 @@
 #include "alamo/game/tactical_hud_state.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <utility>
 
 #include "alamo/data/game_database.hpp"
@@ -75,7 +76,7 @@ void TacticalHudState::hover(const sim::BattleReadView* space_battle, int32_t lo
 
 void TacticalHudState::step(const sim::BattleReadView* battle, const galactic::GalacticSim* galaxy,
                             const objects::ObjectStore* store, TacticalHudView view, ui::TacticalHudFrame& frame,
-                            std::vector<ui::HudObjective> objectives, const HudControlGroups& groups) {
+                            std::vector<ui::HudObjective> objectives, const HudControlGroups& groups, HudCopySample* sample) {
     // ui3 t07 / #1214: SET_SANDBOX_OBJECTIVES (0x32bd10, 0x327e00) picks the primary land or space text.
     // [port] A skirmish without story objectives uses the attack text. The HUD numbers the lines.
     if (!objectives.empty()) objectives_ = std::move(objectives);
@@ -97,7 +98,21 @@ void TacticalHudState::step(const sim::BattleReadView* battle, const galactic::G
                 if (std::binary_search(ids.begin(), ids.end(), static_cast<objects::ObjectId>(id))) return key;
             return -1;
         };
+    if (sample) {
+        sample->matched = false;
+        sample->ms = 0;
+        sample->bytes = 0;
+    }
+    if (sample && battle) {
+        const auto start = std::chrono::steady_clock::now();
+        if (copy_.capture(sample->tick, *battle, store, view, units)) {
+            sample->ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
+            sample->bytes = copy_.allocated_bytes();
+        }
+    }
     feed_.fill(battle, galaxy, store, view, units, frame);
+    if (sample && sample->verify && battle && view.consts)
+        sample->matched = reader_.matches(copy_, units, frame, *view.consts);
 }
 
 }  // namespace alamo::game

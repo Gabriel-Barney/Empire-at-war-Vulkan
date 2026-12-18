@@ -12,7 +12,7 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/hash.hpp"
 #include "alamo/core/log.hpp"
-#include "alamo/jobs/job_system.hpp"
+#include "alamo/render/stream_trace.hpp"
 #include "alamo/materials/constants.hpp"
 #include "alamo/materials/params.hpp"
 #include "alamo/render/convert.hpp"
@@ -325,7 +325,7 @@ void RendererCore::latch_anisotropy(const rhi::Frame& frame) {
 namespace {
 template <class Pass, class Build>
 void warm_pass(jobs::JobSystem& js, WarmPass<Pass>& w, Build build) {
-    js.spawn(
+    StreamTrace::queue(StreamKind::Warmup, js,
         w.job,
         [&w, build] {
             try {
@@ -333,8 +333,7 @@ void warm_pass(jobs::JobSystem& js, WarmPass<Pass>& w, Build build) {
                 if (build(*p)) w.pass = std::move(p);
             } catch (...) {  // e.g. bad_alloc: never rethrown by WarmPasses::wait() in ~RendererCore; first use builds it
             }
-        },
-        jobs::Priority::Background);
+        });
 }
 
 // #1887 The passes at the formats render() / the apply_* hooks use: the scene and the presented frame in `color`, the
@@ -359,7 +358,7 @@ std::unique_ptr<WarmPasses> start_pass_warmup(jobs::JobSystem* js, rhi::Context&
 }  // namespace
 
 void WarmPasses::wait(jobs::JobSystem& js) {
-    for (jobs::JobCounter* c : {&gamma.job, &frame_fade.job, &taa.job, &smaa.job, &ssao.job}) js.wait(*c);
+    for (jobs::JobCounter* c : {&gamma.job, &frame_fade.job, &taa.job, &smaa.job, &ssao.job}) StreamTrace::wait(StreamKind::Warmup, js, *c);
 }
 
 bool RendererCore::init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploader& up, const RendererDesc& desc) {
@@ -540,6 +539,7 @@ void RendererCore::shutdown() {
     for (auto& f : fx_post_) f.reset();
     {
         std::lock_guard<std::mutex> lock(xlat_mutex_);
+        if (xlat_counter_) StreamTrace::retire(StreamKind::Shader, *xlat_counter_);
         xlat_.clear();
     }
     xlat_counter_.reset();

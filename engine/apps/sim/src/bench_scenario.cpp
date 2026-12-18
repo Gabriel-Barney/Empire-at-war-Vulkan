@@ -244,6 +244,7 @@ std::string Scenario::to_text() const {
     if (!preset.empty()) t += "preset " + preset + "\n";
     if (frames_per_tick) t += "frames_per_tick " + std::to_string(frames_per_tick) + "\n";
     if (auto_resolve) t += "auto_resolve 1\n";
+    if (live_space) t += "live_space 1\n";
     if (camera_anchor != CameraAnchor::World) t += "camera_anchor start\n";
     for (const CameraKey& k : camera) t += camera_line(k);
     return t;
@@ -315,7 +316,7 @@ bool parse_impl(std::string_view text, Scenario& out, std::string* err, bool rec
             else return bad("workers: an integer or 'auto'");
         } else if (key == "final_crc") {
             if (!parse_hex64(val, out.final_crc)) return bad("final_crc: 16 hex digits");
-        } else if (key == "host" || key == "mode" || key == "preset" || key == "frames_per_tick" || key == "auto_resolve" ||
+        } else if (key == "host" || key == "mode" || key == "preset" || key == "frames_per_tick" || key == "auto_resolve" || key == "live_space" ||
                    key == "camera_anchor" || key == "camera") {
             if (out.format < kFormat) return bad("a format-2 key in a format-1 manifest (write 'ALAMO_BENCH 2')");
             if (key == "host") {
@@ -331,6 +332,9 @@ bool parse_impl(std::string_view text, Scenario& out, std::string* err, bool rec
             } else if (key == "frames_per_tick") {
                 if (!parse_u64(val, n) || n == 0 || n > 64) return bad("frames_per_tick: 1..64");
                 out.frames_per_tick = static_cast<uint32_t>(n);
+            } else if (key == "live_space") {
+                if (val != "1") return bad("live_space: expected 1");
+                out.live_space = true;
             } else if (key == "auto_resolve") {
                 if (val == "1") out.auto_resolve = true;
                 else if (val == "0") out.auto_resolve = false;

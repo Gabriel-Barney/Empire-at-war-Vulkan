@@ -27,6 +27,14 @@
 
 namespace alamo::game {
 
+void GameData::enable_live_play_modes() {
+    battle_settings.space_steering = true;
+    battle_settings.parallel_combat = true;
+#if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
+    if (ai && ai->tactical) ai->tactical->amortize_ai = true;
+#endif
+}
+
 namespace {
 
 // Q5: runs one loader step and records it in out.stages (name, its diagnostics, time, result).

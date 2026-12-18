@@ -49,6 +49,7 @@ void GalacticAiWiring::wire_conflicts(CampaignBattles& battles) {
 bool GalacticAiWiring::start(const GalacticAiStart& s, std::vector<std::string>* diagnostics) {
     SimHost& host = *s.host;
     ai::GalacticAiConfig cfg = s.config;
+    cfg.fallback_values = host.fallback_values();
     cfg.lua_gc_pf = host.parallel_for();  // scheduled Lua collections on the host's job system
     cfg.pf = cfg.path_pf = host.parallel_for();  // #635: batched goal values, the S2 perception, the path recomputes
     cfg.background = jobs::make_background_start(host.jobs());  // background path recomputes

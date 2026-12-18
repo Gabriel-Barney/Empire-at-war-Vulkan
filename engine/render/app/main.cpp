@@ -662,8 +662,8 @@ int main(int argc, char** argv) {
         fd.uniform_bytes = (opt.fleet || !opt.map.empty()) ? (128ull << 20) : (8ull << 20);
         // One pool per job-system slot: Renderer records secondaries on frame.secondary(js->current_slot()),
         // so the ring must have >= js->thread_count() recording threads (clamped up here, checked below).
-        fd.recording_threads = render::ring_recording_threads(1, js ? js->thread_count() : 1);
-        if (js && fd.recording_threads < js->thread_count()) {
+        fd.recording_threads = render::ring_recording_threads(1, js ? js->slot_count() : 1);
+        if (js && fd.recording_threads < js->slot_count()) {
             std::fprintf(stderr, "frame ring: %u recording threads < job system thread_count %u\n", fd.recording_threads,
                          js->thread_count());
             ctx.shutdown();

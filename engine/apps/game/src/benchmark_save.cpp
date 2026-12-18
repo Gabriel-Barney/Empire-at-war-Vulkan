@@ -89,10 +89,12 @@ std::string battle_census(const GameSession& session) {
     return out;
 }
 
+}  // namespace
+
 // --bench-ships: the human side's ships attack-move onto the AI fleet's centre (as a player's select + right-click with the
 // attack-move toggle, 127 ships a selection), so the two fleets fight instead of the human one idling. False when the battle
 // holds no ships of either side or an order was refused.
-bool order_engage(GameSession& session, int32_t human, std::string* err) {
+bool bench_order_engage(GameSession& session, std::string* err) {
     const sim::TacticalMode* tm = session.host().modes().top_tactical();
     if (!tm) return false;
     const objects::ObjectStore& st = tm->primary();
@@ -104,7 +106,7 @@ bool order_engage(GameSession& session, int32_t human, std::string* err) {
         if (!st.active(h) || st.owner(h) < 0 || st.type(h) >= types.size()) continue;
         const ShipClass k = ship_class(types, st.type(h));
         if (k == ShipClass::None || k == ShipClass::Fighter) continue;
-        if (st.owner(h) == human) {
+        if (st.owner(h) == 0) {  // human slot
             mine.push_back(static_cast<uint32_t>(st.id(h)));
         } else {
             const Vec3 p = st.position(h);
@@ -133,6 +135,7 @@ bool order_engage(GameSession& session, int32_t human, std::string* err) {
     return true;
 }
 
+namespace {
 std::vector<std::string> repeated(const std::vector<std::string>& names, uint32_t times) {
     std::vector<std::string> out;
     for (uint32_t i = 0; i < times; ++i) out.insert(out.end(), names.begin(), names.end());
@@ -290,6 +293,10 @@ bool make_bench_save(const GameData& data, jobs::JobSystem& js, const BenchNewSa
     } else if (o.ships) {
         choice.skirmish.units_human = bench_ship_fleet(data.rules, data.types, o.human, o.ships);
         choice.skirmish.units_ai = bench_ship_fleet(data.rules, data.types, o.ai, o.ships);
+        if (o.live_space) {
+            choice.skirmish.extra_slots.push_back({o.ai, choice.skirmish.units_ai, {}});
+            choice.skirmish.teams = {0, 1, 1};
+        }
         if (choice.skirmish.units_human.empty() || choice.skirmish.units_ai.empty()) {
             fail(err, "--bench-ships: " + (choice.skirmish.units_human.empty() ? o.human : o.ai) + " has no buildable capital / frigate / corvette");
             return false;
@@ -320,7 +327,7 @@ bool make_bench_save(const GameData& data, jobs::JobSystem& js, const BenchNewSa
         fail(err, "no battle within " + std::to_string(kBattleWaitTicks) + " ticks");
         return false;
     }
-    if (o.ships && !order_engage(session, 0, err)) return false;  // player 0 = the human slot
+    if (o.ships && !bench_order_engage(session, err)) return false;
     for (uint64_t t = 0; t < o.save_after; ++t) {
         if (!session.tick() || !session.in_battle()) {
             fail(err, "the battle ended " + std::to_string(t) + " ticks after it started (before --bench-save-after " + std::to_string(o.save_after) +
@@ -331,12 +338,13 @@ bool make_bench_save(const GameData& data, jobs::JobSystem& js, const BenchNewSa
     if (!detail::write_bench_save(session, o.out, err)) return false;
     if (summary)
         *summary = "saved tick " + std::to_string(session.host().frame()) + " (battle started at tick " + std::to_string(battle_tick) + ") of " + o.map +
-                   " (" + (land ? "land" : "space") + "), " + o.human + " (idle) vs " + o.ai + (o.ships ? ", " + std::to_string(o.ships) + " ships a side" : ", forces x" + std::to_string(o.scale)) + " to " + o.out +
+                   " (" + (land ? "land" : "space") + "), " + o.human + (o.ships ? " (attack-move) vs " : " (idle) vs ") + o.ai +
+                   (o.ships ? ", " + std::to_string(o.ships) + " ships per slot" : ", forces x" + std::to_string(o.scale)) + " to " + o.out +
                    battle_census(session);
     return true;
 }
 
-bool bench_regen_save(const GameData& data, jobs::JobSystem& js, const std::string& manifest, std::string* tmp_save, std::string* summary,
+bool bench_regen_save(GameData& data, jobs::JobSystem& js, const std::string& manifest, std::string* tmp_save, std::string* summary,
                       std::string* err) {
     sim::bench::Scenario sc;
     std::string e;
@@ -366,6 +374,14 @@ bool bench_regen_save(const GameData& data, jobs::JobSystem& js, const std::stri
     }
     const std::filesystem::path dir = host_path(manifest).parent_path();  // #137: UTF-8 paths
     o.out = host_utf8(dir / host_path(sc.name + ".regen.alsv"));
+    if (sc.live_space) {
+        if (sc.mode != "realtime" || !o.ships || o.map.empty()) {
+            fail(err, "live_space requires realtime mode, --bench-map and --bench-ships");
+            return false;
+        }
+        o.live_space = true;
+        data.enable_live_play_modes();
+    }
     if (!make_bench_save(data, js, o, summary, err)) return false;
     if (tmp_save) *tmp_save = o.out;
     return true;

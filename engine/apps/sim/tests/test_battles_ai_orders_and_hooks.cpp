@@ -268,6 +268,7 @@ void test_battle_ai_orders(const Data& d) {
     objects::ObjectId mover = objects::kNoObjectId, target = objects::kNoObjectId;
     float d0 = 0.0f;
     bool issued = false, closer = false;
+    const auto violations = TacticalBattle::service_violations_total();
     for (uint64_t t = 0; t < 2500; ++t) {
         host.tick_once();
         TacticalBattle* b = battles.battle();
@@ -321,9 +322,14 @@ void test_battle_ai_orders(const Data& d) {
                 CHECK(!br.change_owner(objects::ObjectHandle{}, 0));
             }
             CHECK(!b->combat().is_enemy(0, st.owner(st.find(corvette))));
+            b->set_service_check(true);  // the owner change invalidates the combat modifier cache
             std::printf("  battle AI: MoveToObject goal (%.0f, %.0f) %.0f from the target, distance %.0f; hijack key %d, pool %zu -> %zu\n",
                         static_cast<double>(v.goal.x), static_cast<double>(v.goal.y), static_cast<double>(gd), static_cast<double>(d0), r.key, pool0,
                         b->reserves(1).size());
+        }
+        if (issued && b->frame() == 4) {
+            CHECK(TacticalBattle::service_violations_total() == violations);
+            b->set_service_check(BattleSettings{}.check);
         }
         if (issued && b->frame() == 63) {
             CHECK(st.alive(st.find(mover)) && st.alive(st.find(target)));

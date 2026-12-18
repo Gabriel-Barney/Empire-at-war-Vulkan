@@ -147,6 +147,7 @@ public:
     // hosts, the galactic AI (GalacticAiWorld::set_global_values). Hashed at the end of the "frame" CRC section only
     // while it is non-empty (sessions that never set a GlobalValue keep their CRC stream). Null without engine/lua.
     lua::GlobalValueStore* global_values();
+    lua::GlobalValueStore* fallback_values();  // second globals section, separate from the frame hash
     // q6 t06 (legacy docs/re/GAME_SCORING.md): the GameScoring script (GameConstants Game_Scoring_Script_Name), re-created at
     // every new session in start_game (empty stack): after the GlobalValue clear, before start_galactic sets the
     // players up and before start_story loads the plots, a fresh VM runs the file's top level and Base_Definitions()
@@ -478,7 +479,11 @@ private:
     std::function<void(const StorySwitchControl&)> switch_control_;          // q6: SWITCH_CONTROL reward -> host AI
     std::function<bool(std::string_view, std::string&)> story_text_lookup_;  // set_story_text_lookup
 #ifdef ALAMO_SIM_HAVE_STORY
-    lua::GlobalValueStore global_values_;  // Int-final
+    struct SessionGlobals {
+        lua::GlobalValueStore attached;
+        lua::GlobalValueStore fallback;
+    };
+    SessionGlobals globals_;
 #endif
     // the GameScoring script
     const FileProvider* scoring_files_ = nullptr;

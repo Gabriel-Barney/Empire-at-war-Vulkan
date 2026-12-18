@@ -88,7 +88,7 @@ std::vector<FleetInstance> make_fleet(uint32_t count, uint32_t seed, uint32_t ca
 float fleet_radius(uint32_t count);  // bounding radius of the layout (for the camera)
 
 // Frame ring sizing: Renderer records secondaries with frame.secondary(JobSystem::current_slot()),
-// so FrameRingDesc::recording_threads must be >= JobSystem::thread_count(). Returns the requested
+// so FrameRingDesc::recording_threads must be >= JobSystem::slot_count(). Returns the requested
 // value clamped up to `job_threads` (and at least 1).
 uint32_t ring_recording_threads(uint32_t requested, uint32_t job_threads);
 

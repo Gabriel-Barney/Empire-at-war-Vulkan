@@ -928,7 +928,8 @@ int story_sweep(Data& d, const Args& a) {
 #endif
 
 int run(const Args& a) {
-    Data d;
+    auto data = std::make_unique<Data>();
+    Data& d = *data;
     std::string err;
     bool skipped = false;
     if (!load(d, a, err, skipped)) {

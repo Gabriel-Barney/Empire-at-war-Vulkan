@@ -11,7 +11,7 @@
 
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/log.hpp"
-#include "alamo/jobs/job_system.hpp"
+#include "alamo/render/stream_trace.hpp"
 #include "alamo/render/convert.hpp"
 #include "alamo/render/frustum.hpp"
 #include "alamo/render/particles/particle_bump.hpp"
@@ -348,9 +348,9 @@ bool ParticleRenderer::init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploa
 void ParticleRenderer::set_job_system(jobs::JobSystem* js) {
     if (!scratch_) return;
     if (scratch_->js) {
-        if (!scratch_->tex_inflight.done()) scratch_->js->wait(scratch_->tex_inflight);
+        if (!scratch_->tex_inflight.done()) StreamTrace::wait(StreamKind::Texture, *scratch_->js, scratch_->tex_inflight);
         for (auto& slot : scratch_->pipe_slots)
-            if (!slot.compiling.done()) scratch_->js->wait(slot.compiling);
+            if (!slot.compiling.done()) StreamTrace::wait(StreamKind::Pipeline, *scratch_->js, slot.compiling);
     }
     scratch_->js = js;
 }
@@ -481,15 +481,15 @@ const ParticleRenderer::GpuTexture* ParticleRenderer::texture(const std::string&
             GpuTexture* target = &g;
             ParticleTextureSource src = source_;
             std::string tex_name = name;
-            sc_ptr->js->spawn(
+            StreamTrace::queue(StreamKind::Texture, *sc_ptr->js,
                 sc_ptr->tex_inflight,
                 [this, sc_ptr, target, src = std::move(src), tex_name = std::move(tex_name)] {
                     upload_texture(*target, tex_name, src(tex_name));
                     std::lock_guard<std::mutex> lk(sc_ptr->tex_mutex);
                     sc_ptr->tex_ready.push_back(target);
-                },
-                jobs::Priority::Background);
+                });
         } else {
+            StreamTrace::synchronous(StreamKind::Texture);
             upload_texture(g, name, source_(name));
         }
     }
@@ -559,8 +559,11 @@ bool ParticleRenderer::warm_pipelines(const SceneHookPass& pass, bool reactive) 
             const uint32_t last = slot.key.reactive ? kDrawOpaque : kDrawBump;
             for (uint32_t mode = 0; mode <= last; ++mode) slot.get(*this, mode);
         };
-        if (scratch_->js && !scratch_->js->serial()) scratch_->js->spawn(slot.compiling, build, jobs::Priority::Background);
-        else build();
+        if (scratch_->js && !scratch_->js->serial()) StreamTrace::queue(StreamKind::Pipeline, *scratch_->js, slot.compiling, build);
+        else {
+            StreamTrace::synchronous(StreamKind::Pipeline);
+            build();
+        }
     }
     return slot.compiling.done();
 }

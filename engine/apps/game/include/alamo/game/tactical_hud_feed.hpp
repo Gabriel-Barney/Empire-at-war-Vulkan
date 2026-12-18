@@ -19,6 +19,7 @@
 #ifdef ALAMO_GAME_HAVE_CONTROLS
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -94,6 +95,38 @@ std::vector<ui::HudReinforcement> reinforcement_pad(const sim::BattleReadView& b
 // (0x28afb0: the current mode has no galactic parent [M]; mode type 2, space). A campaign battle's string test is not
 // traced [L]: it keeps the row.
 inline int32_t tactical_tech_shown(int32_t tech_level, bool space, bool standalone) { return space && standalone ? -1 : tech_level; }
+
+// Owned selection, orders, diplomacy and overhead records for a single battle.
+// Never retains the view, its providers or UI resources. A paused tick reuses its data.
+class TacticalHudCopy {
+public:
+    TacticalHudCopy();
+    ~TacticalHudCopy();
+    TacticalHudCopy(TacticalHudCopy&&) noexcept;
+    TacticalHudCopy& operator=(TacticalHudCopy&&) noexcept;
+    bool capture(uint64_t tick, const sim::BattleReadView& battle, const objects::ObjectStore* store,
+                 const TacticalHudView& view, std::span<const ui::HudUnit> drawn);
+    // New storage requested by the last capture, excluding temporary results from the view.
+    size_t allocated_bytes() const;
+
+private:
+    friend class TacticalHudReader;
+    struct Data;
+    std::unique_ptr<Data> data_;
+};
+
+// One reader per battle. Like the feed it remembers surface icons across changes of selection.
+class TacticalHudReader {
+public:
+    void fill(const TacticalHudCopy& copy, const ui::HudConstants& constants, ui::TacticalHudFrame& frame);
+    bool matches(const TacticalHudCopy& copy, std::span<const ui::HudUnit> live,
+                 const ui::TacticalHudFrame& frame, const ui::HudConstants& constants);
+    std::vector<ui::HudUnit> units;
+
+private:
+    std::vector<ui::HudOrderQueue> queues_;
+    std::unordered_map<uint32_t, std::pair<uint32_t, std::string>> surfaces_;
+};
 
 class TacticalHudFeed {
 public:

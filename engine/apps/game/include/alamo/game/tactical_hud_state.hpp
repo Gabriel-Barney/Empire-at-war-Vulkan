@@ -41,6 +41,14 @@ struct HardPointRef {
 
 using HudControlGroups = std::array<std::span<const objects::ObjectId>, 10>;
 
+struct HudCopySample {
+    uint64_t tick = 0;
+    bool verify = false;
+    bool matched = false;
+    float ms = 0;
+    size_t bytes = 0;
+};
+
 // One battle's HUD. The frame borrows storage until the next step. The caller keeps
 // the read view and the selection alive through TacticalHud::build.
 class TacticalHudState {
@@ -56,7 +64,7 @@ public:
     void show_objectives(bool show) { objectives_hidden_ = !show; }
     void step(const sim::BattleReadView* battle, const galactic::GalacticSim* galaxy, const objects::ObjectStore* store,
               TacticalHudView view, ui::TacticalHudFrame& frame, std::vector<ui::HudObjective> objectives = {},
-              const HudControlGroups& groups = {});
+              const HudControlGroups& groups = {}, HudCopySample* sample = nullptr);
 
     // Both action planning and drawing consume the same ascending-id snapshot format.
     template<class Snapshot>
@@ -83,6 +91,8 @@ private:
     std::vector<ui::HudHardPoint> hardpoints_;
     std::vector<HardPointRef> refs_;
     TacticalHudFeed feed_;
+    TacticalHudCopy copy_;
+    TacticalHudReader reader_;
     std::vector<std::pair<int8_t, std::span<const objects::ObjectId>>> groups_;
     bool objectives_hidden_ = false;
     std::vector<ui::HudObjective> objectives_;

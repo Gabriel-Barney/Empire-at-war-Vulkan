@@ -12,7 +12,7 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/log.hpp"
-#include "alamo/jobs/job_system.hpp"
+#include "alamo/render/stream_trace.hpp"
 #include "alamo/materials/programs.hpp"
 #include "alamo/render/convert.hpp"
 #include "fx2_reader.hpp"
@@ -707,8 +707,11 @@ void PipelineManager::request(const materials::PsoKey& key) {
         e = slot.get();
     }
     // A serial job system runs a job only when someone waits on it, and get() only polls: create inline there.
-    if (desc_.js && !desc_.js->serial()) desc_.js->spawn(*counter_, [this, e] { create(*e); }, jobs::Priority::Background);
-    else create(*e);
+    if (desc_.js && !desc_.js->serial()) StreamTrace::queue(StreamKind::Pipeline, *desc_.js, *counter_, [this, e] { create(*e); });
+    else {
+        StreamTrace::synchronous(StreamKind::Pipeline);
+        create(*e);
+    }
 }
 
 VkPipeline PipelineManager::get(const materials::PsoKey& key) {
@@ -730,7 +733,7 @@ bool PipelineManager::failed(const materials::PsoKey& key) const {
 }
 
 void PipelineManager::wait_idle() {
-    if (desc_.js && counter_) desc_.js->wait(*counter_);
+    if (desc_.js && counter_) StreamTrace::wait(StreamKind::Pipeline, *desc_.js, *counter_);
 }
 
 PipelineManager::Stats PipelineManager::stats() const {

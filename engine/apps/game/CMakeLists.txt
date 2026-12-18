@@ -100,7 +100,7 @@ if(TARGET alamo_ui_hud)  # OI host: hotkey table + menus (game_controls.hpp)
   target_sources(alamo_game_core PRIVATE src/info_state.cpp src/game_info.cpp)
   target_sources(alamo_game_core PRIVATE src/radar_feed.cpp)  # radar feeds (radar_feed.hpp)
   target_sources(alamo_game_core PRIVATE src/galactic_hud_feed.cpp src/galactic_panels.cpp)
-  target_sources(alamo_game_core PRIVATE src/tactical_hud_feed.cpp src/tactical_hud_state.cpp src/battle_observers.cpp)  # #802 the tactical HUD's battle feed
+  target_sources(alamo_game_core PRIVATE src/tactical_hud_copy.cpp src/tactical_hud_feed.cpp src/tactical_hud_state.cpp src/battle_observers.cpp)  # #802 the tactical HUD's battle feed
   target_sources(alamo_game_core PRIVATE src/pick_mode.cpp)  # #804 the tactical world picks (pick_mode.hpp)
   target_sources(alamo_game_core PRIVATE src/tactical_targeting.cpp src/battle_input.cpp src/game_input.cpp)  # #1511 the tactical targeting module
   target_sources(alamo_game_core PRIVATE src/hud_actions.cpp)  # #803 the HUD actions' one consumer
@@ -570,6 +570,13 @@ function(alamo_game_add_exe)
   # second run forcing every 3rd settled frame to be redrawn: still identical PNGs (the redraws leave the TAA history).
   set(_bench_out ${_smoke_out}/bench)
   file(MAKE_DIRECTORY ${_bench_out})
+  if(ALAMO_BENCH_PYTHON)
+    add_test(NAME alamo_game_bench_live_space
+             COMMAND ${ALAMO_BENCH_PYTHON} -B -I ${PROJECT_SOURCE_DIR}/tools/benchmark/test_space_reference.py
+                     --replay $<TARGET_FILE:alamo_game> ${_bench_out}/live_space)
+    set_tests_properties(alamo_game_bench_live_space PROPERTIES TIMEOUT 600)
+    alamo_label_slow(alamo_game_bench_live_space)
+  endif()
   foreach(_case fixed:smoke_battle:fixed:0 fixed_galactic:smoke_main:fixed:0 realtime:smoke_main:realtime:0
                 fixed_taa:smoke_battle:fixed:1)
     string(REPLACE ":" ";" _parts ${_case})

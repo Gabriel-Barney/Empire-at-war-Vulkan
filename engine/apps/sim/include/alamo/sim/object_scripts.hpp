@@ -106,7 +106,10 @@ public:
     // Session inputs (before the modes are pushed). files: the script roots (null = nothing attaches).
     // Set after a mode was pushed: the type instances load now (into the first store's pool binding).
     void set_files(const FileProvider* files);
-    void set_global_values(lua::GlobalValueStore* g) { globals_ = g; }
+    void set_global_values(lua::GlobalValueStore* g, lua::GlobalValueStore* fallback = nullptr) {
+        globals_ = g;
+        fallback_ = fallback;
+    }
     void set_campaign(bool campaign) { campaign_ = campaign; }
     // #918: the session's presentation log (the story's, saved with it), for every instance now and later. Null: the
     // host's own log, which no presenter reads and which is not saved (its events are dropped at each service). Either
@@ -191,6 +194,7 @@ private:
     GameRandom* random_;
     const FileProvider* files_ = nullptr;
     lua::GlobalValueStore* globals_ = nullptr;
+    lua::GlobalValueStore* fallback_ = nullptr;
     lua::PresentationLog* presentation_ = nullptr;   // set_presentation (the story's), else own_presentation_
     std::shared_ptr<lua::PresentationLog> own_presentation_;  // #918: not saved; made with the first instance
     bool campaign_ = false;

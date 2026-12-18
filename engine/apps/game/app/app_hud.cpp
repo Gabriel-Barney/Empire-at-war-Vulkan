@@ -456,7 +456,18 @@ void App::build_tactical_hud() {
         v.faction_icon = space_weapon_faction_icon(local_faction());
         if (bview_.space() && battle()) space_weapon(v.space_weapon_icon, v.space_weapon_ready);
         v.tsw_pressed = session_ui_.battle.tsw_pressed;
-        hud.step(view, galaxy(), tm ? &tm->primary() : nullptr, std::move(v), hf, std::move(objectives), groups);
+        const bool measure = bench_live_space() && driver_.bench.ticked && (opt_.frame_policy != "shared" || opt_.crc_every == 1);
+        HudCopySample sample;
+        if (measure) {
+            sample.tick = session_->host().frame();
+            sample.verify = opt_.crc_every == 1;
+        }
+        hud.step(view, galaxy(), tm ? &tm->primary() : nullptr, std::move(v), hf, std::move(objectives), groups, measure ? &sample : nullptr);
+        if (measure) {
+            ft_.hud_copy = sample.ms;
+            ft_.hud_bytes = sample.bytes;
+            if (sample.ms <= 0 || (sample.verify && !sample.matched)) bench_fail("missing or divergent tactical HUD copy");
+        }
         if (hud.feed().buy_bar_behind_camera()) ++totals_.tactical.buy_bar_hidden;
         battle_overlays_.waypoints(hf, bview_.draws_waypoint_lines());
     }

@@ -507,6 +507,10 @@ bool value_at(lua_State* L, int i, AiGlobalValue& v, int depth = 0) {
         default: return false;
     }
 }
+GlobalValueStore& fallback_values(const Call& c) {
+    auto* store = c.vm->host.fallback_values;
+    return store ? *store : process_global_values();
+}
 // GlobalValue.Get(name): exactly 1 string; the stored value, nothing when unknown.
 int m_gv_get(Call& c) {
     if (c.nargs != 1) return c.script_error_stop("GlobalValue::Get -- invalid number of parameters. Expected 1, got %d.", c.nargs);
@@ -524,7 +528,7 @@ int m_gv_get(Call& c) {
             vp = &copy;
         }
     } else {
-        vp = process_global_values().get_ptr(name);
+        vp = fallback_values(c).get_ptr(name);
     }
     if (!vp || vp->kind == AiGlobalValue::Nil) return 0;
     push_value(c.L, *vp);
@@ -539,7 +543,7 @@ int m_gv_set(Call& c) {
     if (!value_at(c.L, c.idx(2), v)) return c.script_error_stop("GlobalValue::Set -- value cannot be a Lua User Variable");
     if (GlobalValueStore* s = c.vm->attached.global_values) s->set(name, std::move(v));
     else if (AiScriptHost* h = ai(c)) h->set_global_value(name, v);
-    else process_global_values().set(name, std::move(v));
+    else fallback_values(c).set(name, std::move(v));
     return 0;
 }
 

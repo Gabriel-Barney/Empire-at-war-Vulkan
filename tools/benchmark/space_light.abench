@@ -1,0 +1,11 @@
+ALAMO_BENCH 2
+name space_light
+make --bench-map _MP_SPACE_KUAT --bench-human Empire --bench-ai Rebel --bench-ships 4 --bench-save-after 1200 --bench-seed 1
+ticks 180
+host game
+mode realtime
+live_space 1
+preset bm-low
+camera 0 -2800 -2100 0 60 50 4700
+camera 90 -1800 -1300 0 110 35 3700
+camera 180 -900 -800 0 160 40 4400

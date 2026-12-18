@@ -12,7 +12,7 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/hash.hpp"
 #include "alamo/core/log.hpp"
-#include "alamo/jobs/job_system.hpp"
+#include "alamo/render/stream_trace.hpp"
 #include "alamo/materials/constants.hpp"
 #include "alamo/materials/params.hpp"
 #include "alamo/render/convert.hpp"
@@ -100,16 +100,20 @@ const materials::TranslatedProgram* RendererCore::translated_program_impl(const 
         e->ms = ms;
         e->state.store(e->tp ? 1 : 2);
         if (!e->tp) log::warnf("render", "translate %s: %s", effect ? effect->name.c_str() : "?", err.c_str());
+        return e->tp != nullptr;
     };
     // Serial job system: the result is only polled, so nobody would run the job (see PipelineManager::request).
-    if (desc_.js && !desc_.js->serial()) desc_.js->spawn(*xlat_counter_, std::move(job), jobs::Priority::Background);
-    else job();
+    if (desc_.js && !desc_.js->serial()) StreamTrace::queue(StreamKind::Shader, *desc_.js, *xlat_counter_, std::move(job));
+    else {
+        StreamTrace::synchronous(StreamKind::Shader);
+        job();
+    }
     std::lock_guard<std::mutex> lock(xlat_mutex_);
     return e->state.load() == 1 ? e->tp.get() : nullptr;
 }
 
 void RendererCore::wait_translations() {
-    if (desc_.js && xlat_counter_) desc_.js->wait(*xlat_counter_);
+    if (desc_.js && xlat_counter_) StreamTrace::wait(StreamKind::Shader, *desc_.js, *xlat_counter_);
 }
 
 RendererCore::TranslationStats RendererCore::translation_stats() const {

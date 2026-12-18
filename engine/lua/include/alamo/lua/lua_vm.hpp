@@ -61,6 +61,7 @@ class GameObjectTypes;
 namespace alamo::lua {
 
 class PresentationLog;
+class GlobalValueStore;
 
 // What a VM can reach in the engine. Pointers must outlive the VM (or be reset to null).
 struct LuaHost {
@@ -73,6 +74,7 @@ struct LuaHost {
     // #918: where presentation calls go when no log is attached (attach_presentation): the host's log, kept outside
     // the VM's saved image. Null: the VM's own log (presentation.hpp "Ownership").
     PresentationLog* presentation = nullptr;
+    GlobalValueStore* fallback_values = nullptr;  // only when neither a table nor an AI host is attached
 };
 
 struct LuaVmOptions {

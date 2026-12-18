@@ -80,7 +80,7 @@ struct RemainingObjectState {
     objects::ObjectId pad_uc = objects::kNoObjectId;     // Build without a host: the pad's under-construction object
 };
 
-// ---- GlobalValue (§1.5): one process-wide string -> value map, saved with the game ----
+// ---- GlobalValue (§1.5): string -> value map, saved with the game ----
 class GlobalValueStore {
 public:
     AiGlobalValue get(std::string_view name) const;  // Nil when unknown
@@ -106,10 +106,10 @@ private:
 };
 // Hash layout of one value: kind (u8), number (f64), text (str); a Table adds its entry count and each key / value.
 void hash_global_value(StateHasher& h, const AiGlobalValue& v);
-// The process-wide store (0x140b0a060): used by every VM that has neither an attached store nor an AI host.
+// The process-wide store (0x140b0a060): standalone VMs only.
 GlobalValueStore& process_global_values();
 // GlobalValue.Get / Set resolve: the attached store, else the attached AI host (ai_bridge.hpp; [port] the AI worlds
-// keep their own map so their CRC sections stay theirs), else process_global_values(). nullptr detaches.
+// keep their own map so their CRC sections stay theirs), else the host fallback, else process_global_values(). nullptr detaches.
 void attach_global_values(LuaVm& vm, GlobalValueStore* store);
 
 // ---- LuaScriptWrapper: a handle on another script VM ----

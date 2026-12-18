@@ -35,6 +35,10 @@ bool App::bench_scenario_start() {
                     scenario.have_orders ? ", replaying its orders" : "");
     scenario.gpu_on = gpu_.timer.init(ctx_, gpu_.ring.frames_in_flight(), 64);
     scenario.slot_counted.assign(gpu_.ring.frames_in_flight(), 0);
+    if (bench_live_space()) {
+        overlay_.set_log(true);
+        overlay_.set_gpu_init(scenario.gpu_on, gpu_.ring.frames_in_flight());
+    }
     if (!scenario.gpu_on) std::printf("benchmark: no GPU timestamps on this queue (no GPU timer scopes)\n");
     return true;
 }
@@ -67,16 +71,17 @@ bool App::bench_camera(ui::CameraParams& cp, int view, uint32_t w, uint32_t h) {
     return true;
 }
 
-namespace {
-void collect_scopes(BenchScenarioState& scenario, rhi::GpuTimer& timer) {
+void App::bench_collect_scopes(uint32_t slot) {
+    auto& scenario = driver_.scenario;
     ++scenario.gpu_frames;
-    for (const rhi::GpuTimerResult& res : timer.results()) {
+    for (const rhi::GpuTimerResult& res : gpu_.timer.results()) {
+        if (bench_live_space() && res.name == "frame")
+            overlay_.record_gpu_slot(slot, {{res.name, static_cast<float>(res.ms)}});
         auto it = std::find_if(scenario.gpu_ms.begin(), scenario.gpu_ms.end(), [&](const auto& e) { return e.first == res.name; });
         if (it == scenario.gpu_ms.end()) it = scenario.gpu_ms.insert(scenario.gpu_ms.end(), {res.name, {}});
         it->second.push_back(static_cast<float>(res.ms));
     }
 }
-}  // namespace
 
 void App::bench_gpu_begin(rhi::Frame& f, VkCommandBuffer cmd) {
     auto& scenario = driver_.scenario;
@@ -86,7 +91,7 @@ void App::bench_gpu_begin(rhi::Frame& f, VkCommandBuffer cmd) {
     const uint32_t slot = f.slot();
     gpu_.timer.begin_frame(cmd, slot);  // reads the slot's last use (finished: FrameRing handed the slot out again)
     if (slot < scenario.slot_counted.size() && scenario.slot_counted[slot]) {
-        collect_scopes(scenario, gpu_.timer);
+        bench_collect_scopes(slot);
     }
     if (slot < scenario.slot_counted.size()) scenario.slot_counted[slot] = 0;
     scenario.gpu_slot = slot;
@@ -101,7 +106,11 @@ void App::bench_gpu_end(VkCommandBuffer cmd) {
 
 void App::bench_gpu_counted(bool counted) {
     auto& scenario = driver_.scenario;
-    if (scenario.gpu_slot < scenario.slot_counted.size()) scenario.slot_counted[scenario.gpu_slot] = counted ? 1 : 0;
+    if (scenario.gpu_slot < scenario.slot_counted.size()) {
+        scenario.slot_counted[scenario.gpu_slot] = counted ? 1 : 0;
+        if (counted && bench_live_space())
+            overlay_.mark_gpu_slot(scenario.gpu_slot, ft_.frame_index, ft_.start_ns, current_profile_mode());
+    }
     scenario.gpu_slot = UINT32_MAX;
 }
 
@@ -113,7 +122,7 @@ void App::bench_scenario_end(BenchReport& r) {
         gpu_.ring.wait_idle();
         for (uint32_t slot = 0; slot < scenario.slot_counted.size(); ++slot) {
             if (!scenario.slot_counted[slot] || !gpu_.timer.collect(slot)) continue;
-            collect_scopes(scenario, gpu_.timer);
+            bench_collect_scopes(slot);
         }
         gpu_.timer.shutdown();
         scenario.gpu_on = false;
@@ -127,6 +136,11 @@ void App::bench_scenario_end(BenchReport& r) {
     r.scenario_version = sc->version;
     r.camera_keys = sc->camera.size();
     if (!session_ || b.failed) return;
+    if (sc->live_space && !opt_.bench.report.empty() && !bench_write_samples()) {
+        b.failed = true;
+        b.error = "cannot write live_space samples";
+        return;
+    }
     if (!opt_.bench.make) {  // the fingerprint: the same work as the run that made the scenario
         if (b.start_tick != sc->start_tick) {
             r.fingerprint = "the run started at tick " + std::to_string(b.start_tick) + ", the scenario at " + std::to_string(sc->start_tick);

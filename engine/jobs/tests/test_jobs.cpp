@@ -2,10 +2,12 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <barrier>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <latch>
 #include <memory_resource>
 #include <mutex>
 #include <set>
@@ -44,6 +46,124 @@ static void section(const char* name) {
 }
 
 // ---------------------------------------------------------------------------------------------
+
+static void test_owner_scratch() {
+    section("simultaneous main, sim and AI slot zero");
+    JobSystem js(JobSystemConfig{1, false, false});
+    std::barrier overlap(3);
+    std::array<const void*, 3> arenas{};
+    std::array<bool, 3> intact{};
+    std::atomic<bool> nested_ok{true};
+    auto owner = [&](uint32_t id) {
+        ScratchScope outer;
+        auto* marker = outer.arena().alloc_array<uint32_t>(1);
+        *marker = id + 1;
+        arenas[id] = &outer.arena();
+        overlap.arrive_and_wait();
+        if (!id) CHECK(arenas[0] != arenas[1] && arenas[0] != arenas[2] && arenas[1] != arenas[2]);
+        std::array<uint32_t, 96> result{};
+        js.parallel_for(8, 1, [&](uint32_t b, uint32_t e) {
+            for (uint32_t row = b; row < e; ++row) {
+                auto* alive = thread_scratch().alloc_array<uint32_t>(1);
+                *alive = row;
+                const auto used = thread_scratch().bytes_in_use();
+                js.parallel_for(12, 1, [&, row](uint32_t lo, uint32_t hi) {
+                    auto* temporary = thread_scratch().alloc_array<uint32_t>(1);
+                    for (uint32_t j = lo; j < hi; ++j) {
+                        *temporary = row * 12 + j + 1;
+                        result[row * 12 + j] = *temporary;
+                    }
+                });
+                if (*alive != row || thread_scratch().bytes_in_use() != used) nested_ok = false;
+            }
+        });
+        overlap.arrive_and_wait();
+        intact[id] = *marker == id + 1 && js.current_slot() == 0;
+        for (uint32_t i = 0; i < result.size(); ++i)
+            if (result[i] != i + 1) intact[id] = false;
+        std::printf("owner %u slot 0 scratch %p released on %zu\n", id, arenas[id], std::hash<std::thread::id>{}(std::this_thread::get_id()));
+    };
+    std::thread sim(owner, 1), ai(owner, 2);
+    owner(0);
+    sim.join();
+    ai.join();
+    CHECK(nested_ok && intact[0] && intact[1] && intact[2]);
+}
+
+// Hold the sole worker AND its caller away from the pending sentinel. A waiter on
+// the other side must finish nested work without ever taking that sentinel.
+static void test_independent_waits() {
+    for (const bool stall_render : {false, true})
+        for (const bool streaming : {false, true})
+            for (const int workers : {0, 1, 3}) {
+                JobSystemConfig config{workers, false, false};
+                config.background_workers = streaming && !stall_render && workers ? 1 : 0;
+                JobSystem progress(config);
+                JobCounter block, sentinel, done, asset;
+                JobSystem stalled(JobSystemConfig{1, false, false, nullptr, streaming && stall_render && workers ? 1 : 0});
+                std::latch started(1), queued(1), release(1), streaming_started(1), finish_stream(1);
+                std::atomic<bool> released{}, foreign{};
+                std::atomic<unsigned> visits{};
+                const auto trace = [](const char* phase, const char* origin, const char* priority, const JobSystem& pool) {
+                    std::printf("%s %s %s thread %zu slot %u\n", phase, origin, priority,
+                                std::hash<std::thread::id>{}(std::this_thread::get_id()), pool.current_slot());
+                };
+                const char* held = stall_render ? "render" : "sim";
+                const char* active = stall_render ? "sim" : "render";
+                std::thread other([&] {
+                    trace("dispatch", held, "critical", stalled);
+                    stalled.spawn(block, [&] {
+                        trace("blocked", held, "critical", stalled);
+                        started.count_down();
+                        release.wait();
+                    });
+                    started.wait();
+                    stalled.spawn(sentinel, [&] {
+                        trace("complete", held, "critical", stalled);
+                        if (!released.load() || progress.current_slot()) foreign = true;
+                    });
+                    queued.count_down();
+                    release.wait();
+                    stalled.wait(block);
+                    stalled.wait(sentinel);
+                });
+                queued.wait();
+                JobSystem& stream = stall_render && workers ? stalled : progress;
+                if (streaming) {
+                    trace("dispatch", "stream", "background", stream);
+                    stream.spawn(asset, [&] {
+                        trace("start", "stream", "background", stream);
+                        if (workers && stall_render && stream.current_slot() != stream.thread_count()) foreign = true;
+                        streaming_started.count_down();
+                        finish_stream.wait();
+                        stream.parallel_for(16, 1, [&](uint32_t lo, uint32_t hi) { visits += hi - lo; });
+                        trace("complete", "stream", "background", stream);
+                    }, Priority::Background);
+                    if (workers) streaming_started.wait();
+                }
+                trace("dispatch", active, "critical", progress);
+                progress.spawn(done, [&] {
+                    if (stalled.current_slot()) foreign = true;
+                    JobCounter nested;
+                    progress.spawn(nested, [&] {
+                        trace("nested", active, "critical", progress);
+                        if (stalled.current_slot() || progress.current_slot() >= progress.thread_count()) foreign = true;
+                        progress.parallel_for(32, 1, [&](uint32_t lo, uint32_t hi) { visits += hi - lo; });
+                    });
+                    progress.wait(nested);
+                    trace("complete", active, "critical", progress);
+                });
+                progress.wait(done);
+                CHECK(visits == 32 && (!streaming || !asset.done()));
+                finish_stream.count_down();
+                CHECK(!foreign && !sentinel.done() && done.done());
+                released = true;
+                release.count_down();
+                other.join();
+                if (streaming) stream.wait(asset);
+                CHECK(!foreign && visits == (streaming ? 48u : 32u));
+            }
+}
 
 static void test_config() {
     section("config");
@@ -1157,6 +1277,15 @@ static void test_pool_plan() {
         CpuTopology t;  // 8 cores x 2 SMT, one L3 (7800X3D-like)
         t.cpus = make(8, 2, 0, 0, 0, 256);
         const PoolPlan p = plan_pool(t);
+        for (int request : {-1, 0, 1, 9}) {
+            for (uint32_t reserve : {2u, 3u}) {
+                const auto full = frame_workers(t, reserve, request, false, 8);
+                const auto split = frame_workers(t, reserve, request, true, 8);
+                CHECK(full.simulation == (request < 0 ? 16 - reserve : static_cast<uint32_t>(request)));
+                CHECK(split.simulation + split.render == full.simulation && !full.render);
+                CHECK((split.render > 0) == (request != 0));
+            }
+        }
         CHECK(p.cores == 8 && p.workers == 14 && p.physical_total == 8 && p.logical_total == 16 && !p.hybrid);
         CHECK(p.cpu_set_ids.size() == 8 && p.cpu_set_ids[0] == 256 && p.cpu_set_ids[1] == 258);
         // every SMT sibling is a pool thread: 16 threads, minus the sim and AI threads
@@ -1169,6 +1298,11 @@ static void test_pool_plan() {
         const auto e = make(16, 1, 0, 0, 8, 272);
         t.cpus.insert(t.cpus.end(), e.begin(), e.end());
         const PoolPlan p = plan_pool(t);
+        const auto split = frame_workers(t, 3, -1, true, 8);
+        const auto full = frame_workers(t, 3, -1, false, 8);
+        CHECK(split.simulation == 9 && split.render == 4 && split.background == 16);
+        CHECK(full.simulation == 13 && full.render == 0 && full.background == split.background);
+        CHECK(frame_workers(t, 3, 4, true, 8).background == 0);
         CHECK(p.hybrid && p.cores == 8 && p.threads == 16 && p.workers == 14 && p.physical_total == 24);
         // #127: the 16 E-cores are the background-only pool, one logical processor each, the P pool unchanged
         CHECK(p.background_cores == 16 && p.background_cpu_set_ids.size() == 16 && p.background_cpu_set_ids[0] == 272 &&
@@ -1192,6 +1326,12 @@ static void test_pool_plan() {
         t.cpus.insert(t.cpus.end(), e.begin(), e.end());
         const PoolPlan p = plan_pool(t);
         CHECK(p.hybrid && p.cores == 2 && p.workers == 3);
+        for (bool split : {false, true}) {
+            const auto budget = frame_workers(t, 2, -1, split, 12);
+            CHECK(!p.fits_foreground(budget.simulation, 2 + budget.render));
+            CHECK(budget.background == 8 && p.fits_background(budget.background));
+            CHECK(!p.fits_background(budget.background + 1));
+        }
         CHECK(p.background_cores == 8 && p.background_cpu_set_ids.size() == 8 && p.background_cpu_set_ids[0] == 260);
     }
     {
@@ -1199,12 +1339,22 @@ static void test_pool_plan() {
         t.cpus = make(2, 1, 0, 0, 0, 256);
         CHECK(plan_pool(t).workers == 1);
         CHECK(plan_pool(CpuTopology{}).cores == 0);
+        CHECK(frame_workers({}, 2, -1, false, 8).simulation == 7);
+        CHECK(frame_workers({}, 3, -1, false, 8).simulation == 6);
+        CHECK(frame_workers({}, 3, -1, true, 0).render == 1);
+        std::thread simulation_owner([] {
+            CHECK(raise_current_thread_priority());
+            CHECK(thread_schedule().find("priority=1 ") != std::string::npos);
+        });
+        simulation_owner.join();
     }
     CHECK(JobSystem::default_worker_count() >= 1);
     std::printf("   machine: %s\n", machine_pool().describe().c_str());
 }
 
 int main() {
+    test_owner_scratch();
+    test_independent_waits();
     test_config();
     test_stress();
     test_nested();

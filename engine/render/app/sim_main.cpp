@@ -234,7 +234,7 @@ public:
         rhi::FrameRingDesc fd;
         fd.frames_in_flight = 2;
         fd.uniform_bytes = world_.synthetic() ? (16ull << 20) : (128ull << 20);
-        fd.recording_threads = render::ring_recording_threads(1, js_.thread_count());
+        fd.recording_threads = render::ring_recording_threads(1, js_.slot_count());
         if (!alloc.init(ctx_) || !up.init(ctx_, alloc) || !ring.init(ctx_, alloc, fd)) {
             std::fprintf(stderr, "rhi init failed\n");
             return false;

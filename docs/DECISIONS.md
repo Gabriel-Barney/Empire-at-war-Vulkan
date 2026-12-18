@@ -50,6 +50,9 @@ existing saves usable and lets a benchmark apply the same rules to every input. 
 the course of a battle on the next tick. For an exact continuation, use the same modes as the writer.
 See `docs/SIMULATION.md` "Battle save comparisons".
 
+The #1898 real-time space experiment opts in with `live_space 1` in its recipe. It applies the live settings
+both when regenerating that save and when replaying it. Fixed-frame scenarios and benchmark defaults stay unchanged.
+
 ## Multiplayer code removed
 
 Gabriel, 2026-10-29 (scope) and 2026-11-07 (CU7, removal).
