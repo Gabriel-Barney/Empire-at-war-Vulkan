@@ -218,8 +218,10 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
             // #71 t08: SpecialAbility kind 3. [port] a pick GameSession refuses (the row stopped being pickable) closes the
             // panel and sends nothing; retail sends it and its executor plays the error sound (GALAB §7.6).
             case K::NeutralizeHero:
-                if (session_ && (a.button < 0 || !session_->neutralize_hero(static_cast<size_t>(a.button)))) session_->close_special_dialog();
-                capture_galactic_view();
+                if (session_ && (a.button < 0 || !submit_galactic_special(game::GalacticSpecialAction::neutralize(static_cast<size_t>(a.button))).scheduled())) {
+                    session_->close_special_dialog();
+                    capture_galactic_view();
+                }
                 break;
             case K::NeutralizeHeroCancelled:
             case K::SliceCancelled:
@@ -231,8 +233,10 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
             case K::Slice:
                 session_ui_.story_ui.generic("slice");
                 session_ui_.story_ui.generic("slice_slot");  // 0x3e4450: the slot-bar form of the pick [M]  // STY1 t03 (0xf5d10 / 0x3e4450): the option was picked
-                if (session_ && (a.button < 0 || !session_->slice_tech(static_cast<uint32_t>(a.button)))) session_->close_special_dialog();
-                capture_galactic_view();
+                if (session_ && (a.button < 0 || !submit_galactic_special(game::GalacticSpecialAction::slice(static_cast<uint32_t>(a.button))).scheduled())) {
+                    session_->close_special_dialog();
+                    capture_galactic_view();
+                }
                 break;
             case K::StoryClosed:  // the story / tutorial dialog's Continue / close (0x1243f0, 0x105190)
                 session_ui_.story_ui.generic("Continue_Tutorial");
@@ -635,23 +639,27 @@ void App::answer_battle_prompt(bool auto_resolve) {
     const auto choice = session_ui_.transition.answer(auto_resolve);
     if (choice == BattleTransition::Choice::None) return;
     if (choice == BattleTransition::Choice::Linked) {
-        const bool sent = session_ && session_->begin_linked();
-        std::printf("battle choice: begin (story link%s)\n", sent ? "" : ", not sent");
+        const auto ack = submit_galactic_special(game::GalacticSpecialAction::begin_linked());
+        std::printf("battle choice: begin (story link%s)\n", ack.scheduled() ? "" : ", not sent");
         return;
     }
     const bool ar = choice == BattleTransition::Choice::AutoResolve;
     const galactic::BattleChoice c = ar ? galactic::BattleChoice::AutoResolve : galactic::BattleChoice::Fight;
-    const galactic::GalacticSim* g = galaxy();
-    const galactic::ConflictInfo* head = session_ ? session_->conflict_head() : nullptr;
-    const bool sent = session_ && session_->choose_battle(c);
+    const auto panels = galactic_panels();
+    const auto* prompt = panels && panels->advisor.prompt.pending ? &panels->advisor.prompt : nullptr;
+    const bool sent = submit_galactic_special(game::GalacticSpecialAction::choose_battle(c)).scheduled();
     // #1250: the camera dollies to the planet first (the sim held), then the load screen (QA t11) opens
-    if (sent && !ar && head) session_ui_.transition.fight(*this, *this, head->planet, head->kind == galactic::ConflictKind::Space);
-    if (sent && ar && g && head) {
+    if (sent && !ar && prompt) session_ui_.transition.fight(*this, *this, prompt->planet, !prompt->land);
+    if (sent && ar && prompt) {
         ++totals_.auto_resolves;
-        session_ui_.transition.auto_started(head->planet);
-        for (const int32_t side : {head->attacker, head->defender})
-            for (const objects::ObjectHandle m : conflict_units(*g, *head, side))
-                session_ui_.transition.auto_units.push_back({side, g->store().type(m), m, static_cast<uint32_t>(g->store().id(m))});
+        session_ui_.transition.auto_started(prompt->planet);
+        const galactic::GalacticSim* g = galaxy();
+        const galactic::ConflictInfo* head = session_ ? session_->conflict_head() : nullptr;
+        if (g && head) {
+            for (const int32_t side : {head->attacker, head->defender})
+                for (const objects::ObjectHandle m : conflict_units(*g, *head, side))
+                    session_ui_.transition.auto_units.push_back({side, g->store().type(m), m, static_cast<uint32_t>(g->store().id(m))});
+        }
     }
     std::printf("battle choice: %s\n", ar ? "auto-resolve" : "begin");
 }
@@ -1203,9 +1211,11 @@ void App::update_cursor(ui::HudDrawList& dl) {
         c.drop_on_fleet = d.over_fleet;
         c.drop_on_planet = d.over_planet >= 0;
         c.drop_valid = d.valid;
-        if (const uint32_t target = session_ui_.panels.feed ? session_ui_.panels.feed->planet_id(d.over_planet) : 0;
-            target && session_ && !session_->move_target_revealed(target))
-            c.drop_valid = false;  // GRC 1.1: an unrevealed planet is no drop target
+        if (const uint32_t target = session_ui_.panels.feed ? session_ui_.panels.feed->planet_id(d.over_planet) : 0; target) {
+            const auto panels = galactic_panels();
+            if (panels && !game::galactic_move_target_revealed(*panels, target))
+                c.drop_valid = false;  // GRC 1.1: an unrevealed planet is no drop target
+        }
     } else if (screen() == Screen::Battle) {
         c.over_draggable = c.over_ui && ui_.tactical_hud.draggable_reinforcement(controls_.routed.hover_component);
         const auto drag = bview_.camera().drag();

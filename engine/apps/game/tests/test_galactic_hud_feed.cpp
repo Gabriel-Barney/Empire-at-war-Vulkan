@@ -1,12 +1,23 @@
 // The Galactic HUD from a simulation without a renderer or game data.
+#include "alamo/core/host_fs.hpp"
+#include "alamo/game/command_admission.hpp"
+#include "alamo/game/galactic_admission.hpp"
 #include "alamo/game/galactic_hud_feed.hpp"
+#include "alamo/game/galactic_panel_capture.hpp"
 #include "alamo/game/galactic_panels.hpp"
+#include "alamo/game/game_audio_host.hpp"
 #include "alamo/game/game_info.hpp"
+#include "alamo/game/game_session.hpp"
 #include "alamo/game/presentation_lifetime.hpp"
 #include "alamo/galactic/conflicts.hpp"
+#include "alamo/jobs/job_system.hpp"
+#include "alamo/sim/sim_host.hpp"
+#include "alamo/test/galactic_dummies.hpp"
 #include "alamo/ui/hud_font.hpp"
 
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 
 using namespace alamo;
@@ -554,10 +565,326 @@ static int panel_snapshot_mutation_and_destruction() {
     return 0;
 }
 
+// #1936 (18b): Galactic fleet/planet orders, selection, special dialogs, and local voices routed through
+// CommandAdmissionQueue inline:
+//   - Planet changing owner before reply -> refused (OwnerChanged), 0 gameplay effect on new owner's planet.
+//   - Fleet changing owner before reply -> refused (OwnerChanged), 0 gameplay effect on new owner's fleet.
+//   - Special dialog / battle choice validation & stale dialog refusal (0 bytes emitted).
+//   - Refusal, late response after mode change (StaleMode), and newer selection: stale reply never retargets a
+//     new object, never overwrites newer selection (selection outcome vs gameplay outcome checked separately),
+//     and never replays local voices (audio.stats().responses unchanged on ack, refusal, or stale reply).
+static int galactic_order_admission_ownership_and_voices_1936() {
+    namespace fs = std::filesystem;
+    struct TempDir {
+        fs::path root;
+        ~TempDir() {
+            std::error_code ec;
+            remove_all_long(root, ec);
+        }
+    } tmp{fs::temp_directory_path() / "alamo_galactic_admission_1936_test"};
+    {
+        std::error_code ec;
+        remove_all_long(tmp.root, ec);
+    }
+    auto write_text = [](const fs::path& p, std::string_view text) {
+        std::error_code ec;
+        fs::create_directories(p.parent_path(), ec);
+        std::ofstream f(p, std::ios::binary | std::ios::trunc);
+        f.write(text.data(), static_cast<std::streamsize>(text.size()));
+    };
+    const fs::path x = tmp.root / "Data/XML";
+    write_text(x / "GameObjectFiles.xml", "<GameObjectFiles><File>Types.xml</File></GameObjectFiles>\n");
+    const char* kTypes = R"(<G18B>
+  <Planet Name="Home"><Behavior>PLANET</Behavior><Planet_Credit_Value>100</Planet_Credit_Value>
+    <Galactic_Position>0.0, 0.0, 0.0</Galactic_Position><Max_Space_Base>3</Max_Space_Base>
+    <Additional_Population_Capacity>20</Additional_Population_Capacity></Planet>
+  <Planet Name="Target"><Behavior>PLANET</Behavior><Planet_Credit_Value>100</Planet_Credit_Value>
+    <Galactic_Position>100.0, 0.0, 0.0</Galactic_Position><Max_Space_Base>3</Max_Space_Base>
+    <Additional_Population_Capacity>20</Additional_Population_Capacity></Planet>
+  <SpaceUnit Name="GS_Ship"><Affiliation>Empire, Rebel</Affiliation><Hyperspace>Yes</Hyperspace>
+    <Hyperspace_Speed>1.0</Hyperspace_Speed><Build_Cost_Credits>100</Build_Cost_Credits>
+    <Build_Time_Seconds>10</Build_Time_Seconds><Population_Value>1</Population_Value>
+    <Tech_Level>0</Tech_Level><Required_Star_Base_Level>0</Required_Star_Base_Level>
+    <SFXEvent_Select>Unit_Select_Ship</SFXEvent_Select><SFXEvent_Move>Unit_Move_Ship</SFXEvent_Move>
+    <SFXEvent_Fleet_Move>Unit_Move_Ship</SFXEvent_Fleet_Move></SpaceUnit>
+</G18B>
+)";
+    write_text(x / "Types.xml", ::alamo::test::with_galactic_dummies(kTypes));
+    write_text(x / "HardPointDataFiles.xml", "<Hard_Point_Files></Hard_Point_Files>\n");
+    write_text(x / "FactionFiles.xml", "<FactionFiles><File>Factions.xml</File></FactionFiles>\n");
+    write_text(
+        x / "Factions.xml",
+        "<Factions>"
+        "<Faction Name=\"Empire\"><Is_Playable>Yes</Is_Playable><Can_Control_Planets>Yes</Can_Control_Planets></Faction>"
+        "<Faction Name=\"Rebel\"><Is_Playable>Yes</Is_Playable><Can_Control_Planets>Yes</Can_Control_Planets></Faction>"
+        "</Factions>\n");
+    write_text(x / "TradeRouteFiles.xml", "<TradeRouteFiles><File>Routes.xml</File></TradeRouteFiles>\n");
+    write_text(
+        x / "Routes.xml",
+        "<TradeRoutes><TradeRoute Name=\"R_HT\"><Point_A>Home</Point_A><Point_B>Target</Point_B></TradeRoute></TradeRoutes>\n");
+    write_text(x / "CampaignFiles.xml", "<CampaignFiles><File>Campaigns.xml</File></CampaignFiles>\n");
+    write_text(
+        x / "Campaigns.xml",
+        "<Campaigns><Campaign Name=\"GC_18B\"><Locations>Home, Target</Locations>"
+        "<Trade_Routes>R_HT</Trade_Routes>"
+        "<Starting_Active_Player>Empire</Starting_Active_Player>"
+        "<Starting_Credits>Empire, 5000</Starting_Credits><Starting_Credits>Rebel, 5000</Starting_Credits>"
+        "<Starting_Tech_Level>Empire, 1</Starting_Tech_Level><Starting_Tech_Level>Rebel, 1</Starting_Tech_Level>"
+        "<AI_Player_Control>Empire, None</AI_Player_Control><AI_Player_Control>Rebel, None</AI_Player_Control>"
+        "<Starting_Forces>Empire, Home, GS_Ship</Starting_Forces>"
+        "<Starting_Forces>Rebel, Target, GS_Ship</Starting_Forces>"
+        "</Campaign></Campaigns>\n");
+    write_text(x / "GameConstants.xml",
+               "<GameConstants><MaximumFleetMovementDistance>500.0</MaximumFleetMovementDistance></GameConstants>\n");
+    write_text(x / "SFXEventFiles.xml", "<SFXEvent_Files><File>Sfx.xml</File></SFXEvent_Files>\n");
+    write_text(
+        x / "Sfx.xml",
+        "<SFXEvents>"
+        "<SFXEvent Name=\"Unit_Select_Ship\"><Is_2D>Yes</Is_2D><Is_3D>No</Is_3D><Max_Instances>8</Max_Instances><Samples>SEL.WAV</Samples></SFXEvent>"
+        "<SFXEvent Name=\"Unit_Move_Ship\"><Is_2D>Yes</Is_2D><Is_3D>No</Is_3D><Max_Instances>8</Max_Instances><Samples>MOV.WAV</Samples></SFXEvent>"
+        "</SFXEvents>\n");
+    write_text(x / "MusicEvents.xml", "<MusicEvents/>\n");
+    write_text(x / "SpeechEvents.xml", "<SpeechEvents/>\n");
+    write_text(x / "Audio.xml", "<Audio/>\n");
+
+    game::GameData data;
+    std::string err;
+    CHECK(game::load_game_data_dir(path_to_utf8(tmp.root), data, &err));
+
+    game::GameAudioHost audio;
+    CHECK(audio.init(data, game::AudioBackendKind::Null, 1936, &err));
+
+    jobs::JobSystemConfig jsc;
+    jsc.workers = 0;
+    jobs::JobSystem js(jsc);
+    game::SessionSpec spec;
+    spec.kind = game::SessionKind::Campaign;
+    spec.campaign = "GC_18B";
+    spec.seed = 1936;
+    auto session = std::make_unique<game::GameSession>(data, js, spec);
+    std::vector<std::string> diag;
+    CHECK(session->start(&diag));
+    CHECK(session->tick());
+
+    auto* gm = session->host().galactic_mode();
+    CHECK(gm && gm->sim());
+    GalacticSim* g = gm->sim();
+    CHECK(g->planets().size() == 2);
+    g->set_planet_revealed(0, true);
+    g->set_planet_revealed(1, true);
+    const uint32_t ship_type = g->rules().find_type("GS_Ship");
+    CHECK(ship_type != kNoIndex);
+
+    const uint32_t home_id = static_cast<uint32_t>(g->store().id(g->planets()[0].object));
+    const uint32_t target_id = static_cast<uint32_t>(g->store().id(g->planets()[1].object));
+    const auto emp_fleets = g->fleets_at(0, 0);
+    CHECK(!emp_fleets.empty());
+    const uint32_t fleet_a_id = static_cast<uint32_t>(g->store().id(g->fleets()[emp_fleets.front()].object));
+
+    auto capture_snap = [&]() {
+        render::GalacticPanelSnapshot snap;
+        game::GalacticSessionCaptureInputs in;
+        in.data = &data;
+        (void)game::capture_galactic_session_panels(*session, in, snap);
+        return snap;
+    };
+
+    const uint64_t gen = 1;
+    const uint64_t mode_inst = session->active_mode_instance();
+    game::CommandAdmissionQueue queue;
+    game::SelectionReconciler sel_rec;
+
+    auto fire_local_voice = [&](const render::GalacticPanelSnapshot& snap, const commands::EventData& ev,
+                                const std::vector<uint32_t>& cur_sel) {
+        game::GameAudioHost::OrderWorld world;
+        world.tactical = false;
+        world.local_player = 0;
+        world.selection = cur_sel;
+        world.galactic_panels = &snap;  // strictly copied snapshot: world.store == nullptr, world.galaxy == nullptr!
+        audio.respond(data.types, ev, world);
+    };
+
+    // 1. Valid galactic Select + local voice strictly from copied GalacticPanelSnapshot.
+    render::GalacticPanelSnapshot snap0 = capture_snap();
+    CHECK(!snap0.planets.planets.empty());
+    const commands::EventData sel_a = commands::ev::select({fleet_a_id});
+    const uint64_t resp_before = audio.stats().responses;
+    fire_local_voice(snap0, sel_a, {fleet_a_id});
+    const uint64_t resp_after_sel = audio.stats().responses;
+    if (audio.active()) CHECK(resp_after_sel == resp_before + 1);
+
+    const auto acc_sel = queue.enqueue(game::build_galactic_order_request(&snap0, gen, mode_inst, sel_a));
+    CHECK(acc_sel.accepted());
+    sel_rec.on_local_select(acc_sel.id, {fleet_a_id});
+    queue.drain_on_owner(*session, gen, mode_inst);
+    std::vector<game::AdmissionAck> replies;
+    queue.take_replies(replies);
+    CHECK(replies.size() == 1 && replies[0].scheduled());
+    sel_rec.on_ack(replies[0], {});
+    CHECK(audio.stats().responses == resp_after_sel);  // voice NEVER replayed on ack!
+    CHECK(session->tick());
+    const render::GalacticPanelSnapshot snap_after_sel = capture_snap();
+    const std::vector<uint32_t> auth_sel = game::galactic_authoritative_selection(snap_after_sel, sel_rec.selection());
+    CHECK(auth_sel == std::vector<uint32_t>{fleet_a_id});
+    sel_rec.on_published_tick(snap_after_sel.tick, auth_sel);
+    CHECK(!sel_rec.pending() && sel_rec.selection() == std::vector<uint32_t>{fleet_a_id});
+    CHECK(sel_rec.confirmed_selection() == std::vector<uint32_t>{fleet_a_id});
+
+    // 2. Planet changing owner before reply -> refused (OwnerChanged), 0 gameplay effect on new owner's planet.
+    render::GalacticPanelSnapshot snap_planet = capture_snap();
+    const auto acc_prod = queue.enqueue(game::build_galactic_order_request(
+        &snap_planet, gen, mode_inst,
+        commands::ev::production(static_cast<uint16_t>(ship_type), home_id, false, 1, 0)));
+    const auto acc_act = queue.enqueue(*game::build_galactic_special_request(
+        snap_planet, game::GalacticSpecialAction::activate_fleet(fleet_a_id, home_id), gen, mode_inst));
+    CHECK(acc_prod.accepted() && acc_act.accepted());
+    // Flip Home owner from Empire (0) to Rebel (1) BEFORE drain_on_owner!
+    CHECK(g->change_owner(g->planets()[0].object, 1));
+    const uint64_t resp_before_planet_refusal = audio.stats().responses;
+    queue.drain_on_owner(*session, gen, mode_inst);
+    replies.clear();
+    queue.take_replies(replies);
+    CHECK(replies.size() == 2);
+    CHECK(replies[0].refused() && replies[0].refusal == game::AdmissionRefusal::OwnerChanged);
+    CHECK(replies[1].refused() && replies[1].refusal == game::AdmissionRefusal::OwnerChanged);
+    CHECK(queue.stats().refused_owner_changed == 2);
+    CHECK(session->tick());
+    CHECK(g->planets()[0].queue[0].empty() && g->planets()[0].queue[1].empty());  // 0 gameplay effect!
+    CHECK(audio.stats().responses == resp_before_planet_refusal);  // 0 voice replay on refusal!
+
+    // Restore Home to Empire (0) for fleet owner-flip test.
+    CHECK(g->change_owner(g->planets()[0].object, 0));
+
+    // 3. Fleet changing owner before reply -> refused (OwnerChanged), 0 gameplay effect on new owner's fleet.
+    render::GalacticPanelSnapshot snap_fleet = capture_snap();
+    const commands::EventData move_a = commands::ev::move_object_to_object(fleet_a_id, target_id);
+    fire_local_voice(snap_fleet, move_a, {fleet_a_id});
+    const uint64_t resp_after_move_voice = audio.stats().responses;
+    if (audio.active()) CHECK(resp_after_move_voice == resp_before_planet_refusal + 1);
+    const auto acc_move = queue.enqueue(game::build_galactic_order_request(&snap_fleet, gen, mode_inst, move_a));
+    CHECK(acc_move.accepted());
+    // Flip fleet_a owner from Empire (0) to Rebel (1) BEFORE drain_on_owner!
+    const objects::ObjectHandle fleet_a_h = g->store().find(static_cast<objects::ObjectId>(fleet_a_id));
+    CHECK(g->change_owner(fleet_a_h, 1));
+    queue.drain_on_owner(*session, gen, mode_inst);
+    replies.clear();
+    queue.take_replies(replies);
+    CHECK(replies.size() == 1 && replies[0].refused() && replies[0].refusal == game::AdmissionRefusal::OwnerChanged);
+    CHECK(queue.stats().refused_owner_changed == 3);
+    CHECK(session->tick());
+    const uint32_t fi_a = g->fleet_of(fleet_a_h);
+    CHECK(fi_a != kNoFleet && !g->fleets()[fi_a].moving);  // 0 gameplay effect on flipped fleet!
+    CHECK(audio.stats().responses == resp_after_move_voice);  // 0 voice replay on refusal!
+
+    // 4. Special dialogs routed through CommandAdmissionQueue: exact payload & stale dialog refusal (0 bytes).
+    {
+        render::GalacticPanelSnapshot sd_snap = capture_snap();
+        sd_snap.economy.local_credits = 5000.0f;
+        auto& sd = sd_snap.actions.special_dialog;
+        sd.open = true;
+        sd.kind = kSpecialBlackMarket;
+        sd.frame = 77;
+        sd.planet = 0;
+        sd.planet_id = home_id;
+        sd.hero_id = fleet_a_id;
+        sd.respawn_seconds = 30.0f;
+        sd.black_market.push_back({0, 500.0f, false, 0, 0x12345678u, "BM_Test"});
+        auto bm_req = game::build_galactic_special_request(
+            sd_snap, game::GalacticSpecialAction::black_market(0), gen, mode_inst);
+        CHECK(bm_req.has_value());
+        CHECK(bm_req->event.type() == commands::EventType::SpecialAbility && bm_req->event.u("kind") == kSpecialBlackMarket);
+        CHECK(bm_req->expected_special_dialog_kind == kSpecialBlackMarket && bm_req->expected_special_dialog_frame == 77);
+        CHECK(bm_req->story_buy_black_market_item == "BM_Test");
+        // Live session has NO open special dialog -> drain_on_owner refuses cleanly with StaleTarget (0 bytes submitted).
+        const uint64_t applied_before = session->host().commands_applied();
+        const auto acc_bm = queue.enqueue(std::move(*bm_req));
+        CHECK(acc_bm.accepted());
+        queue.drain_on_owner(*session, gen, mode_inst);
+        replies.clear();
+        queue.take_replies(replies);
+        CHECK(replies.size() == 1 && replies[0].refused() && replies[0].refusal == game::AdmissionRefusal::StaleTarget);
+        CHECK(session->tick());
+        CHECK(session->host().commands_applied() == applied_before);
+
+        // Battle choice & BeginLinked builders from copied advisor prompt snapshot.
+        sd_snap.advisor.prompt.pending = true;
+        sd_snap.advisor.prompt.linked = false;
+        sd_snap.advisor.prompt.planet = 0;
+        auto bc_req = game::build_galactic_special_request(
+            sd_snap, game::GalacticSpecialAction::choose_battle(BattleChoice::AutoResolve), gen, mode_inst);
+        CHECK(bc_req.has_value() && bc_req->require_battle_choice_pending &&
+              bc_req->battle_choice_value == static_cast<uint8_t>(BattleChoice::AutoResolve));
+        const auto acc_bc = queue.enqueue(std::move(*bc_req));
+        CHECK(acc_bc.accepted());
+        queue.drain_on_owner(*session, gen, mode_inst);
+        replies.clear();
+        queue.take_replies(replies);
+        CHECK(replies.size() == 1 && replies[0].refused() && replies[0].refusal == game::AdmissionRefusal::StaleTarget);
+    }
+
+    // 5. Refusal, late response after mode change (StaleMode), and newer selection:
+    //    Validate selection outcome and gameplay outcome separately, and assert ZERO voice replays.
+    CHECK(g->change_owner(fleet_a_h, 0));
+    const auto s_new = g->spawn_unit(0, 0, ship_type);
+    CHECK(s_new);
+    g->set_galactic_stealth(s_new, true);
+    const auto s_new_other = g->spawn_unit(0, 0, ship_type);
+    CHECK(s_new_other);
+    const uint32_t fleet_b_id = static_cast<uint32_t>(g->store().id(g->fleets()[g->fleet_containing(s_new)].object));
+    CHECK(fleet_b_id != 0 && fleet_b_id != fleet_a_id);
+
+    render::GalacticPanelSnapshot snap_mode = capture_snap();
+    const uint64_t old_mode = mode_inst;
+    const uint64_t new_mode = mode_inst + 1;
+    // Player selects fleet_a and issues a move under old_mode.
+    const auto acc_stale_sel = queue.enqueue(
+        game::build_galactic_order_request(&snap_mode, gen, old_mode, commands::ev::select({fleet_a_id})));
+    const auto acc_stale_move = queue.enqueue(
+        game::build_galactic_order_request(&snap_mode, gen, old_mode, commands::ev::move_object_to_object(fleet_a_id, target_id)));
+    CHECK(acc_stale_sel.accepted() && acc_stale_move.accepted());
+    sel_rec.on_local_select(acc_stale_sel.id, {fleet_a_id});
+    // Mode switches and player makes a NEWER local selection {fleet_b_id} (1 local voice).
+    const commands::EventData sel_b = commands::ev::select({fleet_b_id});
+    fire_local_voice(snap_mode, sel_b, {fleet_b_id});
+    const uint64_t resp_after_new_sel = audio.stats().responses;
+    const auto acc_new_sel = queue.enqueue(game::build_galactic_order_request(&snap_mode, gen, new_mode, sel_b));
+    CHECK(acc_new_sel.accepted());
+    sel_rec.on_local_select(acc_new_sel.id, {fleet_b_id});
+    // Drain under new_mode: stale old_mode select + move are refused (StaleMode); newer select is scheduled.
+    queue.drain_on_owner(*session, gen, new_mode);
+    replies.clear();
+    queue.take_replies(replies);
+    CHECK(replies.size() == 3);
+    CHECK(replies[0].refused() && replies[0].refusal == game::AdmissionRefusal::StaleMode);
+    CHECK(replies[1].refused() && replies[1].refusal == game::AdmissionRefusal::StaleMode);
+    CHECK(replies[2].scheduled());
+    // Feed all replies (stale refusals + newer ack) into SelectionReconciler:
+    const std::vector<uint32_t> synced_a{fleet_a_id};
+    for (const auto& ack : replies) sel_rec.on_ack(ack, synced_a);
+    // Selection outcome: newer selection {fleet_b_id} is preserved, NEVER overwritten by stale refusal!
+    CHECK(sel_rec.selection() == std::vector<uint32_t>{fleet_b_id});
+    CHECK(session->tick());
+    // Gameplay outcome (validated separately): neither fleet_a nor fleet_b started moving!
+    CHECK(!g->fleets()[g->fleet_of(fleet_a_h)].moving);
+    const objects::ObjectHandle fleet_b_h = g->store().find(static_cast<objects::ObjectId>(fleet_b_id));
+    CHECK(!g->fleets()[g->fleet_of(fleet_b_h)].moving);
+    // Voice outcome: ZERO voice replays on ack, refusal, or stale reply!
+    CHECK(audio.stats().responses == resp_after_new_sel);
+
+    // 6. Destroy source GameSession completely and verify copied-data galactic voice still resolves fleet -> member!
+    session.reset();
+    audio.update(5.0);
+    CHECK(snap_mode.fleets.find_fleet(fleet_a_id) != nullptr);
+    fire_local_voice(snap_mode, commands::ev::move_object_to_object(fleet_a_id, target_id), {fleet_a_id});
+    if (audio.active()) CHECK(audio.stats().responses == resp_after_new_sel + 1);
+    return 0;
+}
+
 int main() {
     CHECK(special_panels() == 0);
     CHECK(fleet_drop() == 0);
     CHECK(panel_snapshot_mutation_and_destruction() == 0);
+    CHECK(galactic_order_admission_ownership_and_voices_1936() == 0);
     game::GameData data;
     auto& rules = data.rules;
     rules.factions.resize(3);

@@ -40,6 +40,7 @@ bool capture_galactic_session_panels(const GameSession& session, const GalacticS
         ctx.special_dialog.planet = dlg->planet;
         ctx.special_dialog.planet_id = dlg->planet_id;
         ctx.special_dialog.hero_id = dlg->hero_id;
+        ctx.special_dialog.respawn_seconds = dlg->respawn_seconds;
         ctx.special_dialog.neutralize_rows = session.neutralize_rows();
         if (dlg->kind == galactic::kSpecialSlice) {
             slice = slice_rows(*g, ctx.local_player, dlg->planet, dlg->hero_id);

@@ -23,6 +23,9 @@
 namespace alamo::galactic {
 class GalacticSim;
 }
+namespace alamo::render {
+struct GalacticPanelSnapshot;
+}
 
 namespace alamo::game {
 
@@ -39,7 +42,8 @@ struct HudActionContext {
     int32_t local_player = -1;
     std::span<const uint32_t> selection;  // the synced selection
     std::span<const HudObject> objects;   // the drawn tactical objects (ascending id)
-    const galactic::GalacticSim* galaxy = nullptr;
+    const galactic::GalacticSim* galaxy = nullptr;  // legacy fallback when galactic_panels == nullptr
+    const render::GalacticPanelSnapshot* galactic_panels = nullptr;  // #1936: copied galactic facts (preferred)
 };
 
 // What the app does besides sending the commands.

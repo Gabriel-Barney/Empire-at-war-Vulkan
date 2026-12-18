@@ -9,6 +9,7 @@
 
 #include "alamo/commands/command.hpp"
 #include "alamo/galactic/campaign.hpp"
+#include "alamo/render/galactic/galactic_panel_snapshot.hpp"
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/tactical/abilities/ability_system.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
@@ -154,7 +155,87 @@ void GameAudioHost::respond(const objects::GameObjectTypes& types, const command
         return;
     }
 
-    // Galactic order response path.
+    // #1936 (18b): Galactic order response path from immutable copied GalacticPanelSnapshot (zero live reads).
+    if (world.galactic_panels) {
+        const render::GalacticPanelSnapshot& gp = *world.galactic_panels;
+        auto find_obj = [&](uint32_t oid, uint32_t& out_type, int32_t& out_owner) -> bool {
+            if (oid == 0) return false;
+            for (const auto& fl : gp.fleets.fleets) {
+                if (fl.id == oid) {
+                    out_type = fl.type;
+                    out_owner = fl.owner;
+                    return true;
+                }
+                for (const auto& m : fl.members) {
+                    if (m.id == oid) {
+                        out_type = m.type;
+                        out_owner = m.owner;
+                        return true;
+                    }
+                }
+            }
+            for (const auto& p : gp.planets.planets) {
+                if (p.id == oid) {
+                    out_type = p.type;
+                    out_owner = p.owner;
+                    return true;
+                }
+                for (const auto& s : p.structures) {
+                    if (s.id == oid) {
+                        out_type = s.type;
+                        out_owner = s.owner;
+                        return true;
+                    }
+                }
+                for (const auto& u : p.surface) {
+                    if (u.id == oid) {
+                        out_type = u.type;
+                        out_owner = u.owner;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+        if (kind == UnitResponse::Select && world.take_click_added)
+            if (const uint32_t added = world.take_click_added();
+                added != 0 && std::find(ids.begin(), ids.end(), added) != ids.end()) {
+                uint32_t atype = galactic::kNoIndex;
+                int32_t aowner = -1;
+                if (find_obj(added, atype, aowner) && aowner == world.local_player && atype < types.size())
+                    structure_music(types.name(static_cast<objects::TypeIndex>(atype)), world.alt, world.shift);
+            }
+        uint32_t id = *std::min_element(ids.begin(), ids.end());
+        if (ids.size() > 1 && !command_rankings_.empty()) {
+            size_t best = command_rankings_.size() + 1;
+            for (const uint32_t c : ids) {
+                uint32_t ctype = galactic::kNoIndex;
+                int32_t cowner = -1;
+                if (!find_obj(c, ctype, cowner) || ctype >= types.size()) continue;
+                const size_t rank = command_rank(command_rankings_, types.get_string(static_cast<objects::TypeIndex>(ctype), "CategoryMask"));
+                if (rank < best || (rank == best && c < id)) {
+                    best = rank;
+                    id = c;
+                }
+            }
+        }
+        uint32_t speaker_id = id;
+        uint32_t speaker_type = galactic::kNoIndex;
+        int32_t speaker_owner = -1;
+        if (!find_obj(id, speaker_type, speaker_owner)) return;
+        if (kind == UnitResponse::FleetMove || kind == UnitResponse::Select) {
+            if (const auto* fl = gp.fleets.find_fleet(id); fl && !fl->members.empty()) {
+                speaker_id = fl->members.front().id;
+                speaker_type = fl->members.front().type;
+            }
+        }
+        if (speaker_type >= types.size()) return;
+        unit_response(types, static_cast<objects::TypeIndex>(speaker_type), static_cast<uint64_t>(speaker_id), kind,
+                      false, -1, 0u, -1, false, {}, {});
+        return;
+    }
+
+    // Legacy galactic order response path (fallback for tests passing store/galaxy directly).
     if (!world.store) return;
     const objects::ObjectStore& st = *world.store;
     if (kind == UnitResponse::Select && world.take_click_added)

@@ -54,10 +54,6 @@ engine/apps/game/app/app_input.cpp	App::post_tick	direct_host	if (session_->host
 engine/apps/game/app/app_input.cpp	App::post_tick	indirect_helper	audio_.on_events(session_->presentation_events(), data_.types, local_player());	1
 engine/apps/game/app/app_input.cpp	App::post_tick	indirect_helper	const objects::ObjectStore& st = session_->host().modes().top_tactical()->primary();	1
 engine/apps/game/app/app_input.cpp	App::post_tick	indirect_helper	if (const sim::TacticalBattle* b = session_->battle()) {	1
-engine/apps/game/app/app_input.cpp	App::respond	direct_host	const sim::GameMode* top = session_->host().modes().top();	1
-engine/apps/game/app/app_input.cpp	App::respond	indirect_helper	const sim::GameMode* top = session_->host().modes().top();	1
-engine/apps/game/app/app_input.cpp	App::respond	indirect_helper	world.galaxy = session_->galaxy();	1
-engine/apps/game/app/app_input.cpp	App::step_sim	direct_host	session_ui_.admission.selection.on_published_tick(session_->host().frame(), synced_selection()))	1
 engine/apps/game/app/app_input.cpp	App::synced_selection	direct_host	for (const objects::ObjectId id : session_->host().selection(static_cast<uint8_t>(local_player()))) v.push_back(static_c	1
 engine/apps/game/app/app_input.cpp	App::toggle_pause	direct_host	std::printf( PRIu64 , want ? : , session_->host().frame());	1
 engine/apps/game/app/app_input.cpp	App::tsw_press	direct_host	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1

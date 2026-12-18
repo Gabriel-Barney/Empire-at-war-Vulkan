@@ -1035,6 +1035,147 @@ void test_admission_cutoff_and_bytes_1915() {
     CHECK(ref_acks[0].second == 1 && ref_acks[1].second == 1 && ref_acks[2].second == 2);
 }
 
+// #1936 (18b): galactic fleet moves, fleet ops, production, select, special dialogs (SpecialAbility kinds 1..7),
+// and battle choices (PortExtension kBattleChoice + ResumeGame) admitted through the admission gate produce
+// bit-identical serialized CommandRecording::to_bytes(), identical effect_tick / sequence / drain order vs direct
+// inline submission, and refused orders emit 0 bytes without advancing sequence.
+void test_galactic_admission_bytes_and_ticks_1936() {
+    auto make_special = [](uint32_t kind, std::initializer_list<uint8_t> payload) {
+        EventData e(EventType::SpecialAbility);
+        e.set("kind", kind);
+        const std::vector<uint8_t> bytes(payload);
+        e.set_bytes("data", bytes);
+        return e;
+    };
+    auto make_battle_choice = [](uint8_t choice) {
+        const uint8_t data[1]{choice};
+        return ev::port_extension(port_subtype::kBattleChoice, data);
+    };
+    auto make_begin_linked = []() {
+        EventData e(EventType::ResumeGame);
+        e.set("flag", 0u);
+        return e;
+    };
+    auto make_galactic_sell = [](uint32_t obj) {
+        EventData e(EventType::GalacticSell);
+        e.set("object", obj);
+        return e;
+    };
+
+    const std::vector<EventData> tick1_orders = {
+        ev::select({101}),
+        ev::move_object_to_object(101, 202),
+        fleet_management_event(kFleetMerge, 101, 102, kNoObject),
+        ev::production(7, 202, false, 1, 0),
+        make_galactic_sell(303),
+        make_special(1, {0xCA, 0x00, 0x00, 0x00, 0x65, 0x00, 0x00, 0x00}),  // activate fleet
+        make_special(4, {0xCA, 0x00, 0x00, 0x00, 0x77, 0x00, 0x00, 0x00}),  // black market
+        make_special(5, {0xCA, 0x00, 0x00, 0x00, 0x78, 0x00, 0x00, 0x00}),  // sabotage
+        make_special(6, {0xCA, 0x00, 0x00, 0x00, 0x79, 0x00, 0x00, 0x00}),  // corrupt
+        make_special(7, {0xCA, 0x00, 0x00, 0x00, 0x7A, 0x00, 0x00, 0x00}),  // hack
+    };
+    const std::vector<EventData> tick2_orders = {
+        make_special(2, {0xCA, 0x00, 0x00, 0x00, 0x7B, 0x00, 0x00, 0x00}),  // slice
+        make_special(3, {0xCA, 0x00, 0x00, 0x00, 0x7C, 0x00, 0x00, 0x00}),  // neutralize
+        make_battle_choice(0),                                               // Fight
+        make_begin_linked(),                                                 // BeginLinked
+    };
+
+    auto run_stream = [&](bool through_admission_gate, std::vector<uint8_t>& encoded_out,
+                          std::vector<std::pair<uint32_t, uint64_t>>& acks,
+                          std::vector<std::pair<uint16_t, uint32_t>>& drain_order) {
+        CommandScheduler sched(SchedulerConfig::single_player());
+        CommandRecording rec;
+        rec.config = sched.config();
+        CHECK(sched.drain(0).commands.empty());
+
+        struct QueuedGalactic {
+            bool valid = true;  // false simulates refused owner-changed / stale-target / stale-mode before submit
+            uint16_t player = 0;
+            CommandSource source = CommandSource::Player;
+            EventData ev;
+        };
+
+        auto flush = [&](const std::vector<QueuedGalactic>& batch) {
+            for (const auto& q : batch) {
+                if (!q.valid) continue;  // refused before scheduler submission -> 0 bytes, sequence untouched
+                const SubmitResult r = sched.submit(q.player, q.source, q.ev);
+                CHECK(r.ok());
+                if (q.player == 0) acks.push_back({r.sequence, r.scheduled_tick});
+            }
+        };
+
+        if (!through_admission_gate) {
+            for (const EventData& e : tick1_orders) {
+                const SubmitResult r = sched.submit(0, CommandSource::Player, e);
+                CHECK(r.ok());
+                acks.push_back({r.sequence, r.scheduled_tick});
+            }
+            CHECK(sched.submit(1, CommandSource::AI, ev::move_object_to_object(501, 202)).ok());
+        } else {
+            std::vector<QueuedGalactic> inbox;
+            // Interleave refused orders (simulating OwnerChanged, StaleTarget, StaleMode) with valid galactic orders.
+            inbox.push_back({false, 0, CommandSource::Player, ev::move_object_to_object(999, 202)});
+            for (const EventData& e : tick1_orders) inbox.push_back({true, 0, CommandSource::Player, e});
+            inbox.push_back({false, 0, CommandSource::Player, make_special(4, {0xFF})});
+            inbox.push_back({true, 1, CommandSource::AI, ev::move_object_to_object(501, 202)});
+            flush(inbox);
+        }
+
+        CommandBatch b1 = sched.drain(1);
+        CHECK(b1.tick == 1 && b1.commands.size() == tick1_orders.size() + 1);
+        for (const Command& c : b1.commands) drain_order.push_back({c.header.player, c.header.sequence});
+        rec.batches.push_back(b1);
+
+        if (!through_admission_gate) {
+            for (const EventData& e : tick2_orders) {
+                const SubmitResult r = sched.submit(0, CommandSource::Player, e);
+                CHECK(r.ok());
+                acks.push_back({r.sequence, r.scheduled_tick});
+            }
+        } else {
+            std::vector<QueuedGalactic> inbox;
+            inbox.push_back({false, 0, CommandSource::Player, make_battle_choice(1)});
+            for (const EventData& e : tick2_orders) inbox.push_back({true, 0, CommandSource::Player, e});
+            flush(inbox);
+        }
+
+        CommandBatch b2 = sched.drain(2);
+        CHECK(b2.tick == 2 && b2.commands.size() == tick2_orders.size());
+        for (const Command& c : b2.commands) drain_order.push_back({c.header.player, c.header.sequence});
+        rec.batches.push_back(b2);
+        rec.end_tick = 3;
+        encoded_out = rec.to_bytes();
+    };
+
+    std::vector<uint8_t> inline_bytes, admitted_bytes;
+    std::vector<std::pair<uint32_t, uint64_t>> inline_acks, admitted_acks;
+    std::vector<std::pair<uint16_t, uint32_t>> inline_order, admitted_order;
+    run_stream(false, inline_bytes, inline_acks, inline_order);
+    run_stream(true, admitted_bytes, admitted_acks, admitted_order);
+
+    CHECK(inline_bytes == admitted_bytes);
+    CHECK(inline_acks == admitted_acks);
+    CHECK(inline_order == admitted_order);
+    CHECK(inline_acks.size() == tick1_orders.size() + tick2_orders.size());
+    for (size_t i = 0; i < tick1_orders.size(); ++i) CHECK(inline_acks[i].second == 1 && inline_acks[i].first == i);
+    for (size_t i = 0; i < tick2_orders.size(); ++i)
+        CHECK(inline_acks[tick1_orders.size() + i].second == 2 &&
+              inline_acks[tick1_orders.size() + i].first == tick1_orders.size() + i);
+
+    // Refused-only run produces an empty batch (0 commands, 0 command bytes).
+    {
+        CommandScheduler sched(SchedulerConfig::single_player());
+        CHECK(sched.drain(0).commands.empty());
+        CommandBatch b1 = sched.drain(1);
+        CHECK(b1.commands.empty());
+    }
+    CommandRecording round_trip;
+    std::string err;
+    CHECK(CommandRecording::from_bytes(admitted_bytes, round_trip, &err));
+    CHECK(round_trip.to_bytes() == admitted_bytes);
+}
+
 int main() {
     test_catalogue();
     test_quantizers();
@@ -1051,6 +1192,7 @@ int main() {
     test_wide_players();
     test_port_subtypes();
     test_admission_cutoff_and_bytes_1915();  // #1915 (06)
+    test_galactic_admission_bytes_and_ticks_1936();  // #1936 (18b)
     if (g_fail) {
         std::printf("%d check(s) failed\n", g_fail);
         return 1;

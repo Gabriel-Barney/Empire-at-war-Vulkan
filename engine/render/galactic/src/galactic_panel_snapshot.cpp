@@ -208,8 +208,13 @@ void capture_planets(const galactic::GalacticSim& sim, const GalacticPanelCaptur
         const galactic::PlanetState& ps = sim.planets()[i];
         GalacticPlanetPanelSnap::PlanetEntry& pe = out.planets[i];
         pe.row = row;
-        pe.id = st.exists(ps.object) ? static_cast<uint32_t>(st.id(ps.object)) : 0u;
+        if (st.exists(ps.object)) {
+            pe.id = static_cast<uint32_t>(st.id(ps.object));
+            pe.handle_slot = ps.object.slot();
+            pe.handle_gen = ps.object.generation();
+        }
         pe.type = ps.type;
+        pe.position = ps.position;
         if (i < sim.map().planets.name.size()) pe.row_name = sim.map().planets.name[i];
         pe.is_planet = ps.is_planet;
         pe.hidden = ps.hidden;
@@ -287,7 +292,8 @@ void capture_planets(const galactic::GalacticSim& sim, const GalacticPanelCaptur
             if (!st.alive(sh)) continue;
             const ObjectId oid = st.id(sh);
             const galactic::GalacticSim::StructureSlot* sl = sim.structure_slot(oid);
-            pe.structures.push_back({static_cast<uint32_t>(oid), static_cast<uint32_t>(st.type(sh)), sl ? sl->marker : -1});
+            pe.structures.push_back({static_cast<uint32_t>(oid), sh.slot(), sh.generation(),
+                                     static_cast<uint32_t>(st.type(sh)), st.owner(sh), sl ? sl->marker : -1});
         }
         for (const ObjectHandle uh : ps.surface) {
             if (!st.alive(uh)) continue;
@@ -296,6 +302,8 @@ void capture_planets(const galactic::GalacticSim& sim, const GalacticPanelCaptur
             const galactic::GalacticSim::StructureSlot* sl = sim.structure_slot(oid);
             GalacticPlanetPanelSnap::SurfaceUnitEntry su;
             su.id = static_cast<uint32_t>(oid);
+            su.handle_slot = uh.slot();
+            su.handle_gen = uh.generation();
             su.type = t;
             su.owner = st.owner(uh);
             su.marker = sl ? sl->marker : -1;
@@ -308,6 +316,13 @@ void capture_planets(const galactic::GalacticSim& sim, const GalacticPanelCaptur
         }
         pe.upgrade_types.reserve(ps.upgrade_objects.size());
         for (const galactic::PersistedUpgradeObject& uo : ps.upgrade_objects) pe.upgrade_types.push_back(uo.type);
+        pe.orbit_fleet_ids.reserve(ps.orbit.size());
+        const auto all_fleets = sim.fleets();
+        for (const uint32_t fi : ps.orbit) {
+            if (fi >= all_fleets.size()) continue;
+            const galactic::FleetState& fl = all_fleets[fi];
+            if (fl.alive && st.exists(fl.object)) pe.orbit_fleet_ids.push_back(static_cast<uint32_t>(st.id(fl.object)));
+        }
     }
 }
 
@@ -325,6 +340,7 @@ void capture_fleets(const galactic::GalacticSim& sim, const GalacticPanelCapture
         fe.index = fi;
         fe.handle_slot = fl.object.slot();
         fe.handle_gen = fl.object.generation();
+        fe.type = static_cast<uint32_t>(st.type(fl.object));
         fe.owner = fl.owner;
         fe.planet = fl.planet;
         fe.slot = fl.slot;
@@ -639,6 +655,7 @@ void capture_actions(const galactic::GalacticSim& sim, const GalacticPanelCaptur
     sd.planet = planet;
     sd.planet_id = planet_id;
     sd.hero_id = hero_id;
+    sd.respawn_seconds = ctx.special_dialog.open ? ctx.special_dialog.respawn_seconds : 0.0f;
     const ObjectHandle hero = hero_id ? st.find(static_cast<ObjectId>(hero_id)) : ObjectHandle{};
     if (st.alive(hero)) sd.hero_type = static_cast<uint32_t>(st.type(hero));
 
@@ -647,7 +664,8 @@ void capture_actions(const galactic::GalacticSim& sim, const GalacticPanelCaptur
         case galactic::kSpecialBlackMarket:
             for (const galactic::BlackMarketOffer& o : sim.bm_offers(me, planet, hero)) {
                 if (o.item >= sp.items.size() || sd.black_market.size() >= 5) continue;
-                sd.black_market.push_back({o.item, o.price, o.purchased, sp.items[o.item].faction});
+                const auto& item = sp.items[o.item];
+                sd.black_market.push_back({o.item, o.price, o.purchased, item.faction, item.name_crc, item.name});
             }
             break;
         case galactic::kSpecialSabotage:

@@ -793,11 +793,14 @@ bool GameSession::battle_choice_pending() const {
     return local_in_head_conflict();
 }
 
-bool GameSession::choose_battle(galactic::BattleChoice choice) {
-    if (!battle_choice_pending()) return false;
-    choice_sent_ = submit(battle_choice_event(choice)).ok();
-    return choice_sent_;
+commands::SubmitResult GameSession::submit_battle_choice(galactic::BattleChoice choice) {
+    if (!battle_choice_pending()) return {commands::RejectReason::NotAllowed, 0, 0};
+    const commands::SubmitResult r = submit(battle_choice_event(choice));
+    choice_sent_ = r.ok();
+    return r;
 }
+
+bool GameSession::choose_battle(galactic::BattleChoice choice) { return submit_battle_choice(choice).ok(); }
 
 bool GameSession::linked_banner_pending() const { return battles_ && battles_->linked_banner_up() && !banner_sent_; }
 
@@ -805,13 +808,16 @@ const sim::CampaignBattles::LinkedRecord* GameSession::linked_banner_record() co
     return linked_banner_pending() ? battles_->linked_record() : nullptr;
 }
 
-bool GameSession::begin_linked() {
-    if (!linked_banner_pending()) return false;
+commands::SubmitResult GameSession::submit_begin_linked() {
+    if (!linked_banner_pending()) return {commands::RejectReason::NotAllowed, 0, 0};
     commands::EventData ev(commands::EventType::ResumeGame);
     ev.set("flag", 0u);  // Begin (CampaignBattles::resume_game -> linked_begin while the banner is up)
-    banner_sent_ = submit(std::move(ev)).ok();
-    return banner_sent_;
+    const commands::SubmitResult r = submit(std::move(ev));
+    banner_sent_ = r.ok();
+    return r;
 }
+
+bool GameSession::begin_linked() { return submit_begin_linked().ok(); }
 
 bool GameSession::autoresolve_locked(PlanetIndex planet, bool land) const {
     // the head conflict at `planet` takes the banner's whole one-button test (ConflictManager::autoresolve_locked:

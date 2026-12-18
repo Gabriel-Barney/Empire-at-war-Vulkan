@@ -115,11 +115,16 @@ struct GalacticEconomySnap {
 struct GalacticPlanetPanelSnap {
     struct StructureEntry {
         uint32_t id = 0;
+        uint32_t handle_slot = 0;
+        uint32_t handle_gen = 0;
         uint32_t type = galactic::kNoIndex;
+        int32_t owner = -1;
         int32_t marker = -1;
     };
     struct SurfaceUnitEntry {
         uint32_t id = 0;
+        uint32_t handle_slot = 0;
+        uint32_t handle_gen = 0;
         uint32_t type = galactic::kNoIndex;
         int32_t owner = -1;
         int32_t marker = -1;
@@ -166,7 +171,10 @@ struct GalacticPlanetPanelSnap {
     struct PlanetEntry {
         PlanetIndex row = kInvalidPlanet;
         uint32_t id = 0;
+        uint32_t handle_slot = 0;
+        uint32_t handle_gen = 0;
         uint32_t type = galactic::kNoIndex;
+        Vec3 position{};
         std::string row_name;
         bool is_planet = false;
         bool revealed_raw = false;
@@ -193,6 +201,7 @@ struct GalacticPlanetPanelSnap {
         std::vector<StructureEntry> structures;
         std::vector<SurfaceUnitEntry> surface;
         std::vector<uint32_t> upgrade_types;
+        std::vector<uint32_t> orbit_fleet_ids;  // live orbit fleet ids in GalacticSim::planets()[row].orbit order
 
         bool can_see(galactic::GalacticSim::PlanetInfo info) const {
             return (info_mask & planet_info_bit(info)) != 0;
@@ -231,6 +240,7 @@ struct GalacticFleetPanelSnap {
         uint32_t index = 0xFFFFFFFFu;
         uint32_t handle_slot = 0;
         uint32_t handle_gen = 0;
+        uint32_t type = galactic::kNoIndex;
         int32_t owner = -1;
         PlanetIndex planet = kInvalidPlanet;
         int8_t slot = -1;
@@ -353,6 +363,8 @@ struct GalacticActionAvailabilitySnap {
         float price = 0.0f;
         bool purchased = false;
         uint32_t faction = galactic::kNoIndex;
+        uint32_t name_crc = 0;
+        std::string name;
     };
     struct SabotageTargetSnap {
         uint32_t object = 0;
@@ -367,6 +379,7 @@ struct GalacticActionAvailabilitySnap {
         uint32_t planet_id = 0;
         uint32_t hero_id = 0;
         uint32_t hero_type = galactic::kNoIndex;
+        float respawn_seconds = 0.0f;
         std::vector<BlackMarketOfferSnap> black_market;
         std::vector<SabotageTargetSnap> sabotage;
         uint32_t hack_target = 0;
@@ -410,6 +423,7 @@ struct GalacticPanelCaptureContext {
         PlanetIndex planet = kInvalidPlanet;
         uint32_t planet_id = 0;
         uint32_t hero_id = 0;
+        float respawn_seconds = 0.0f;
         std::span<const galactic::NeutralizeCandidate> neutralize_rows;
         std::span<const galactic::SliceEntry> slice_rows;
     };

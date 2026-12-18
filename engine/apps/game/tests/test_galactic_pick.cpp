@@ -6,10 +6,17 @@
 //   * a left drag from an own fleet to a different revealed planet (or a fleet orbiting it) yields (fleet, planet); a drag
 //     to an unrevealed planet, back to the source planet, or from a foreign fleet yields nothing.
 #include <cstdio>
+#include <memory>
 #include <optional>
 #include <vector>
 
+#include "alamo/galactic/campaign.hpp"
+#include "alamo/game/galactic_admission.hpp"
 #include "alamo/game/galactic_pick.hpp"
+#include "alamo/game/hud_feeds.hpp"
+#include "alamo/objects/object_store.hpp"
+#include "alamo/objects/object_types.hpp"
+#include "alamo/render/galactic/galactic_panel_snapshot.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -140,11 +147,195 @@ void drags() {
     CHECK(!game::galactic_pick(in).drag_move);
 }
 
+// #1936 (18b): picking, drag moves, drag route previews, and slot-0 consolidation driven strictly from a copied
+// GalacticPanelSnapshot AFTER mutating and destroying the source GalacticSim must match inline GalacticSim helpers.
+void copied_snapshot_pick_drag_route_and_consolidation() {
+    using namespace alamo::galactic;
+    GalacticRules rules;
+    rules.factions.resize(2);
+    rules.factions[0].name = "Empire";
+    rules.factions[0].can_control_planets = rules.factions[0].is_playable = true;
+    rules.factions[1].name = "Rebel";
+    rules.factions[1].can_control_planets = rules.factions[1].is_playable = true;
+
+    rules.types.resize(3);
+    rules.types[0].name = "Planet_Test";
+    rules.types[0].kind = UnitKind::Planet;
+    rules.types[1].name = "Ship_A";
+    rules.types[1].kind = UnitKind::SpaceUnit;
+    rules.types[1].hyperspace = true;
+    rules.types[1].hyperspace_speed = 1.0f;
+    rules.types[1].affiliation = {0, 1};
+    rules.types[2].name = "Ship_B";
+    rules.types[2].kind = UnitKind::SpaceUnit;
+    rules.types[2].hyperspace = true;
+    rules.types[2].hyperspace_speed = 1.0f;
+    rules.types[2].affiliation = {0, 1};
+
+    GalacticSetup setup;
+    const auto r_home = setup.map.planets.add("Home");
+    const auto r_enemy = setup.map.planets.add("Enemy");
+    const auto r_hidden = setup.map.planets.add("Hidden");
+    setup.map.planets.flags[r_home] = kPlanetHasPlanetBehavior;
+    setup.map.planets.flags[r_enemy] = kPlanetHasPlanetBehavior;
+    setup.map.planets.flags[r_hidden] = kPlanetHasPlanetBehavior;
+    setup.map.planets.position[r_home] = {0.0f, 0.0f, 0.0f};
+    setup.map.planets.position[r_enemy] = {500.0f, 0.0f, 0.0f};
+    setup.map.planets.position[r_hidden] = {-500.0f, 0.0f, 0.0f};
+    setup.map.max_fleet_move_distance = 600.0f;
+    setup.planet_type = {0, 0, 0};
+    setup.players.resize(2);
+    setup.players[0].faction = 0;
+    setup.players[0].human = true;
+    setup.players[0].credits = 1000.0f;
+    setup.players[1].faction = 1;
+    setup.players[1].credits = 1000.0f;
+    setup.forces = {{0, r_home, 1}, {1, r_enemy, 1}};
+
+    objects::GameObjectTypes raw_types;
+    objects::IdCounter ids;
+    objects::ObjectStore store{objects::ModeKind::Galactic, objects::StoreKind::Primary, raw_types, &ids};
+    SimRng rng{0x4242u};
+    auto sim = std::make_unique<GalacticSim>(rules, store, rng);
+    CHECK(sim->start(setup));
+    sim->set_planet_revealed(r_home, true);
+    sim->set_planet_revealed(r_enemy, true);
+    sim->set_planet_revealed(r_hidden, false);
+
+    // Spawn two separate slot-0 fleets for player 0 at Home (stealth split then un-stealth) so slot0_consolidation
+    // produces a real merge command, plus an own fleet at Hidden.
+    const auto s2 = sim->spawn_unit(0, r_home, 2);
+    CHECK(s2);
+    sim->set_galactic_stealth(s2, true);
+    const auto s3 = sim->spawn_unit(0, r_home, 1);
+    CHECK(s3);
+    sim->set_galactic_stealth(s2, false);
+    const auto hidden_ship = sim->spawn_unit(0, r_hidden, 1);
+    CHECK(hidden_ship);
+
+    const uint32_t home_id = static_cast<uint32_t>(store.id(sim->planets()[r_home].object));
+    const uint32_t enemy_id = static_cast<uint32_t>(store.id(sim->planets()[r_enemy].object));
+    const uint32_t hidden_id = static_cast<uint32_t>(store.id(sim->planets()[r_hidden].object));
+    const auto home_fleets = sim->fleets_at(r_home, 0);
+    const auto enemy_fleets = sim->fleets_at(r_enemy, 1);
+    const auto hidden_fleets = sim->fleets_at(r_hidden, 0);
+    CHECK(home_fleets.size() >= 2 && !enemy_fleets.empty() && !hidden_fleets.empty());
+    const uint32_t f1_id = static_cast<uint32_t>(store.id(sim->fleets()[home_fleets.front()].object));
+    const uint32_t f_enemy_id = static_cast<uint32_t>(store.id(sim->fleets()[enemy_fleets.front()].object));
+    const uint32_t f_hidden_id = static_cast<uint32_t>(store.id(sim->fleets()[hidden_fleets.front()].object));
+
+    // Reference inline results BEFORE snapshot capture / mutation.
+    const std::vector<commands::EventData> inline_consolidation = game::slot0_consolidation(*sim, 0, r_home);
+    CHECK(!inline_consolidation.empty());
+    const PlayerView inline_pv = sim->player_view(0, false);
+    PathRequest inline_req;
+    inline_req.source = r_home;
+    inline_req.destination = r_enemy;
+    inline_req.always_accept_destination = true;
+    PathScratch inline_scratch;
+    std::vector<PlanetIndex> inline_route;
+    CHECK(find_fleet_path(sim->graph(), inline_pv, inline_req, inline_scratch, inline_route));
+    CHECK(inline_route.size() == 2 && inline_route[0] == r_home && inline_route[1] == r_enemy);
+
+    // Capture immutable GalacticPanelSnapshot.
+    render::GalacticPanelCaptureContext ctx;
+    ctx.tick = 10;
+    ctx.local_player = 0;
+    render::GalacticPanelSnapshot snap;
+    render::build_galactic_panel_snapshot(*sim, ctx, snap);
+
+    // Build pick spheres purely from copied snapshot data.
+    std::vector<ui::PickSphere> items;
+    for (const auto& pe : snap.planets.planets) {
+        items.push_back(sphere(pe.id, pe.position.x, pe.position.y, pe.position.z, 50.0f, pe.owner, ui::PickKind::Planet));
+    }
+    items.push_back(sphere(f1_id, 0.0f, 30.0f, 20.0f, 10.0f, 0, ui::PickKind::Fleet));
+    items.push_back(sphere(f_enemy_id, 560.0f, 0.0f, 0.0f, 10.0f, 1, ui::PickKind::Fleet));
+    items.push_back(sphere(f_hidden_id, -560.0f, 0.0f, 0.0f, 10.0f, 0, ui::PickKind::Fleet));
+
+    // Mutate AND destroy source GalacticSim before running any copied-data pick/route/consolidation queries.
+    sim->set_planet_revealed(r_home, false);
+    sim->set_planet_revealed(r_enemy, false);
+    sim->set_planet_revealed(r_hidden, true);
+    sim->change_owner(sim->planets()[r_home].object, 1);
+    sim->change_owner(sim->planets()[r_enemy].object, 0);
+    sim.reset();
+
+    // 1. Move target reveal checks strictly from copied snapshot.
+    CHECK(game::galactic_move_target_revealed(snap, home_id));
+    CHECK(game::galactic_move_target_revealed(snap, enemy_id));
+    CHECK(!game::galactic_move_target_revealed(snap, hidden_id));
+    CHECK(game::galactic_move_target_revealed(snap, 999999u));  // non-planet id passes through
+
+    // 2. Picking and drag moves driven purely by copied snapshot.
+    auto make_snap_input = [&]() {
+        game::GalacticPickInput in;
+        in.items = items;
+        in.local_player = 0;
+        in.fleet_planet = [&snap](uint32_t fleet) -> uint32_t {
+            const auto* fe = snap.fleets.find_fleet(fleet);
+            if (!fe) return 0;
+            const auto* pe = snap.planets.at(fe->planet);
+            return pe ? pe->id : 0;
+        };
+        in.move_target = [&snap](uint32_t planet) { return game::galactic_move_target_revealed(snap, planet); };
+        return in;
+    };
+    {
+        auto in = make_snap_input();
+        in.mouse = down(0, 30);
+        in.left.click = true;
+        const auto h = hit(game::galactic_pick(in), 0, 30);
+        CHECK(h && h->id == f1_id && h->kind == ui::PickKind::Fleet);
+    }
+    {
+        auto in = make_snap_input();
+        in.mouse = down(560, 0);
+        in.right.click = true;
+        const auto h = hit(game::galactic_pick(in), 560, 0);
+        CHECK(h && h->id == enemy_id && h->kind == ui::PickKind::Planet);
+    }
+    {
+        auto in = make_snap_input();
+        in.mouse = down(-500, 0);
+        in.right.click = true;
+        CHECK(!hit(game::galactic_pick(in), -500, 0));
+    }
+    {
+        auto in = make_snap_input();
+        in.left.drag_ended = true;
+        in.drag_from = down(0, 30);
+        in.drag_to = down(500, 0);
+        in.mouse = down(500, 0);
+        const auto dm = game::galactic_pick(in).drag_move;
+        CHECK(dm && dm->fleet == f1_id && dm->planet == enemy_id);
+    }
+    {
+        auto in = make_snap_input();
+        in.left.drag_ended = true;
+        in.drag_from = down(0, 30);
+        in.drag_to = down(-500, 0);
+        in.mouse = down(-500, 0);
+        CHECK(!game::galactic_pick(in).drag_move);
+    }
+
+    // 3. Drag route preview from copied snapshot matches inline pathfinder.
+    const auto snap_route = game::galactic_drag_route_preview(snap, f1_id, enemy_id);
+    CHECK(snap_route == inline_route);
+    CHECK(game::galactic_drag_route_preview(snap, f1_id, home_id).empty());
+    CHECK(game::galactic_drag_route_preview(snap, f1_id, hidden_id).empty());
+
+    // 4. Slot-0 consolidation from copied snapshot matches inline slot0_consolidation identically.
+    const auto snap_consolidation = game::galactic_slot0_consolidation(snap, 0, home_id);
+    CHECK(snap_consolidation == inline_consolidation);
+}
+
 }  // namespace
 
 int main() {
     left_click();
     right_click();
     drags();
+    copied_snapshot_pick_drag_route_and_consolidation();
     return ::alamo::test::report("alamo_game_galactic_pick_tests");
 }

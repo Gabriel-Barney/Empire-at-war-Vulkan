@@ -5,7 +5,6 @@
 #include "app_mods.hpp"
 #include "options_pages.hpp"  // the game setup pages
 #include "alamo/data/values.hpp"  // data::trim
-#include "alamo/galactic/leader_planet.hpp"
 #include "alamo/game/galactic_ability_fx.hpp"  // #331
 #include "alamo/game/galactic_pick.hpp"  // #926
 #include "alamo/sim/reinforcement.hpp"
@@ -26,7 +25,7 @@ uint32_t App::panel_kind() const {
 // id takes the sim's fleet path: the fleet must be at the planet and not moving, and the first member with an accepting
 // Ground_Activated ability uses it (0x398670 [M]). False when refused.
 bool App::activate_special_fleet(uint32_t fleet_id, uint32_t planet_id) {
-    if (!session_ || !session_->activate_special(fleet_id, planet_id)) return false;
+    if (!submit_galactic_special(game::GalacticSpecialAction::activate_fleet(fleet_id, planet_id)).scheduled()) return false;
     ++totals_.galactic.activations;
     return true;
 }
@@ -184,9 +183,16 @@ void App::step_sim() {
     }
     auto after_tick_reconcile = [this] {
         post_tick();
-        if (session_->in_battle() &&
-            session_ui_.admission.selection.on_published_tick(session_->host().frame(), synced_selection()))
-            session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
+        if (session_->in_battle()) {
+            const auto pub = bview_.latest_publication();
+            const uint64_t pub_tick = pub ? pub->timing.tick : session_->ticks();
+            if (session_ui_.admission.selection.on_published_tick(pub_tick, synced_selection()))
+                session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
+        } else if (const auto snap = gview_.latest_snapshot(); snap && snap->panels) {
+            const auto auth = game::galactic_authoritative_selection(*snap->panels, session_ui_.admission.selection.selection());
+            if (session_ui_.admission.selection.on_published_tick(snap->tick, auth))
+                session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
+        }
         session_ui_.last_submit_frame = session_ui_.admission.selection.pending() ? UINT64_MAX : 0;
     };
     const bool campaign = plan.schedule == game::SimSchedule::Realtime && screen() == Screen::Galactic;
@@ -269,30 +275,37 @@ void App::respond(const commands::EventData& ev) {
         audio_.respond(data_.types, ev, world);
         return;
     }
-    const sim::GameMode* top = session_->host().modes().top();
-    if (!top) return;
-    world.store = &top->primary();
-    world.tactical = top->tactical();
-    world.galaxy = session_->galaxy();
-    audio_.respond(data_.types, ev, world);
+    if (const auto panels = galactic_panels()) {
+        world.tactical = false;
+        world.galactic_panels = panels.get();
+        audio_.respond(data_.types, ev, world);
+    }
 }
 
-void App::drain_and_reconcile_admission() {
-    if (!session_) return;
+game::AdmissionAck App::drain_and_reconcile_admission(game::RequestId track) {
+    game::AdmissionAck tracked;
+    if (!session_) return tracked;
     const auto summary = session_ui_.admission.queue().drain_on_owner(
         *session_, session_ui_.admission.session_generation, session_->active_mode_instance());
     if (summary.gate_hold_update) session_ui_.admission.active_gate_hold = *summary.gate_hold_update;
     if (summary.single_step_requested) session_ui_.admission.single_step_pending = true;
     std::vector<game::AdmissionAck> replies;
     session_ui_.admission.queue().take_replies(replies);
-    if (replies.empty()) return;
-    const std::vector<uint32_t> synced = synced_selection();
+    if (replies.empty()) return tracked;
+    const auto panels = session_->in_battle() ? nullptr : galactic_panels();
+    const std::vector<uint32_t> synced =
+        session_->in_battle()
+            ? synced_selection()
+            : (panels ? game::galactic_authoritative_selection(*panels, session_ui_.admission.selection.confirmed_selection())
+                      : session_ui_.admission.selection.confirmed_selection());
     for (const game::AdmissionAck& ack : replies) {
         session_ui_.panels.on_rename_ack(ack);
         if (session_ui_.admission.selection.on_ack(ack, synced))
             session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
+        if (track != game::kNoRequestId && ack.id == track) tracked = ack;
     }
     session_ui_.last_submit_frame = session_ui_.admission.selection.pending() ? UINT64_MAX : 0;
+    return tracked;
 }
 
 game::AdmissionAck App::submit_control(game::ControlRequest ctrl) {
@@ -305,19 +318,29 @@ game::AdmissionAck App::submit_control(game::ControlRequest ctrl) {
     const game::AdmissionAck accepted = session_ui_.admission.queue().enqueue_control(
         session_ui_.admission.session_generation, session_->active_mode_instance(), ctrl);
     if (accepted.refused()) return accepted;
-    const auto summary = session_ui_.admission.queue().drain_on_owner(
-        *session_, session_ui_.admission.session_generation, session_->active_mode_instance());
-    if (summary.gate_hold_update) session_ui_.admission.active_gate_hold = *summary.gate_hold_update;
-    if (summary.single_step_requested) session_ui_.admission.single_step_pending = true;
-    std::vector<game::AdmissionAck> replies;
-    session_ui_.admission.queue().take_replies(replies);
-    const std::vector<uint32_t> synced = synced_selection();
-    for (const game::AdmissionAck& ack : replies) {
-        session_ui_.panels.on_rename_ack(ack);
-        if (session_ui_.admission.selection.on_ack(ack, synced))
-            session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
-        if (ack.id == accepted.id) out = ack;
+    return drain_and_reconcile_admission(accepted.id);
+}
+
+game::AdmissionAck App::submit_galactic_special(const game::GalacticSpecialAction& action) {
+    const auto panels = galactic_panels();
+    if (!session_ || !panels) {
+        return {game::kNoRequestId, game::AckStage::Refused,
+                session_ ? game::AdmissionRefusal::StaleTarget : game::AdmissionRefusal::NoSession};
     }
+    auto req = game::build_galactic_special_request(*panels, action, session_ui_.admission.session_generation,
+                                                    session_->active_mode_instance());
+    if (!req) {
+        ++totals_.refused;
+        return {game::kNoRequestId, game::AckStage::Refused, game::AdmissionRefusal::StaleTarget};
+    }
+    const game::AdmissionAck accepted = session_ui_.admission.queue().enqueue(std::move(*req));
+    if (accepted.refused()) {
+        ++totals_.refused;
+        return accepted;
+    }
+    const game::AdmissionAck out = drain_and_reconcile_admission(accepted.id);
+    if (out.refused()) ++totals_.refused;
+    capture_galactic_view();
     return out;
 }
 
@@ -344,9 +367,14 @@ game::AdmissionAck App::submit_correlated(commands::EventData ev, bool voice,
     std::vector<uint32_t> predicted_sel;
     if (is_select) predicted_sel = ev.ids("ids");
 
-    const game::AdmissionAck accepted = session_ui_.admission.queue().enqueue_command(
-        session_ui_.admission.session_generation, session_->active_mode_instance(), std::move(ev), target, predicted_sel,
-        rename_object, rename_name);
+    const game::AdmissionAck accepted =
+        screen() == Screen::Galactic
+            ? session_ui_.admission.queue().enqueue(game::build_galactic_order_request(
+                  galactic_panels().get(), session_ui_.admission.session_generation, session_->active_mode_instance(),
+                  std::move(ev), target, rename_object, rename_name))
+            : session_ui_.admission.queue().enqueue_command(session_ui_.admission.session_generation,
+                                                            session_->active_mode_instance(), std::move(ev), target,
+                                                            predicted_sel, rename_object, rename_name);
     if (accepted.refused()) {
         if (auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency)) plt->record_request_refused(accepted.id);
         std::fprintf(stderr, "submit %s refused: %s%s\n", name.c_str(), game::admission_refusal_name(accepted.refusal), detail.c_str());
@@ -361,19 +389,7 @@ game::AdmissionAck App::submit_correlated(commands::EventData ev, bool voice,
     }
     if (rename_object != 0) session_ui_.panels.pending_rename_request(accepted.id, rename_object, std::move(rename_name));
 
-    const auto summary = session_ui_.admission.queue().drain_on_owner(
-        *session_, session_ui_.admission.session_generation, session_->active_mode_instance());
-    if (summary.gate_hold_update) session_ui_.admission.active_gate_hold = *summary.gate_hold_update;
-    if (summary.single_step_requested) session_ui_.admission.single_step_pending = true;
-    std::vector<game::AdmissionAck> replies;
-    session_ui_.admission.queue().take_replies(replies);
-    const std::vector<uint32_t> synced = synced_selection();
-    for (const game::AdmissionAck& ack : replies) {
-        session_ui_.panels.on_rename_ack(ack);
-        if (session_ui_.admission.selection.on_ack(ack, synced))
-            session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
-        if (ack.id == accepted.id) out = ack;
-    }
+    out = drain_and_reconcile_admission(accepted.id);
     if (auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency)) {
         if (out.scheduled()) plt->record_request_scheduled(out.id, out.effect_tick);
         else if (out.refused()) plt->record_request_refused(out.id);
@@ -409,10 +425,12 @@ void App::route_commands(std::vector<commands::EventData>& cmds, std::span<const
         // GRC 1.1: no fleet orders to a planet whose raw revealed byte is clear (the human hop gate would refuse them):
         // click, drag-to-move and the HUD fleet drag all end here.
         if (screen() == Screen::Galactic && session_ &&
-            (e.type() == commands::EventType::MoveToObject || e.type() == commands::EventType::MoveObjectToObject) &&
-            !session_->move_target_revealed(e.u("target"))) {
-            ++totals_.galactic.hidden_moves_dropped;
-            continue;
+            (e.type() == commands::EventType::MoveToObject || e.type() == commands::EventType::MoveObjectToObject)) {
+            const auto panels = galactic_panels();
+            if (panels && !game::galactic_move_target_revealed(*panels, e.u("target"))) {
+                ++totals_.galactic.hidden_moves_dropped;
+                continue;
+            }
         }
         // STY1 t03 (legacy docs/re/STY1_GENERIC_AUTOSAVE.md §1.2): the local player's HUD retreat press / fleet merge / land-to-space drop
         if (e.type() == commands::EventType::Retreat && screen() == Screen::Battle) session_ui_.story_ui.generic("retreat_clicked");
@@ -468,7 +486,7 @@ void App::toggle_pause() {
 }
 
 // #803: the HUD actions through game::plan_hud_action - its commands are sent, then its host requests run here.
-game::HudActionContext App::hud_action_context() {
+game::HudActionContext App::hud_action_context(const render::GalacticPanelSnapshot* galactic_panels_snap) {
     game::HudActionContext c;
     c.battle = screen() == Screen::Battle;
     c.galactic = screen() == Screen::Galactic;
@@ -482,13 +500,15 @@ game::HudActionContext App::hud_action_context() {
     c.local_player = local_player();
     c.selection = session_ui_.orders.selection();
     if (c.view_active) c.objects = session_ui_.battle.hud.objects(bview_.frame().objects);
-    c.galaxy = galaxy();
+    c.galactic_panels = galactic_panels_snap;
+    if (!c.galactic_panels) c.galaxy = galaxy();
     return c;
 }
 
 void App::handle_hud_actions(const std::vector<ui::HudAction>& acts) {
+    const auto gp = galactic_panels();
     for (const ui::HudAction& a : acts) {
-        const game::HudActionPlan plan = game::plan_hud_action(a, hud_action_context());
+        const game::HudActionPlan plan = game::plan_hud_action(a, hud_action_context(gp.get()));
         for (const game::PlannedCommand& pc : plan.commands) submit(pc.event, pc.voice);
         for (const game::HostRequest& r : plan.requests) std::visit([this](const auto& q) { host_request(q); }, r);
     }
@@ -497,10 +517,11 @@ void App::handle_hud_actions(const std::vector<ui::HudAction>& acts) {
 void App::host_request(const game::host_req::SetSelection& r) { session_ui_.orders.set_selection(r.ids); }
 void App::host_request(const game::host_req::SelectPlanet& r) { session_ui_.selected_planet = r.planet; }
 void App::host_request(const game::host_req::OpenRename& r) {
-    const galactic::GalacticSim* g = galaxy();
-    if (!g) return;
-    auto& panels = session_ui_.panels;
-    panels.rename.open(r.object, r.fleet, panels.displayed_object_name(*g, g->store().find(static_cast<objects::ObjectId>(r.object))));
+    const auto panels = galactic_panels();
+    if (!panels) return;
+    const auto info = game::galactic_find_object(*panels, r.object);
+    auto& p = session_ui_.panels;
+    p.rename.open(r.object, r.fleet, p.displayed_object_name(r.object, info ? info->name : std::string_view{}));
 }
 void App::host_request(const game::host_req::AnswerBattle& r) { answer_battle_prompt(r.auto_resolve); }
 void App::host_request(const game::host_req::TogglePause&) { toggle_pause(); }
@@ -617,10 +638,10 @@ void App::host_request(const game::host_req::ToggleFastForward&) {
 void App::host_request(const game::host_req::ActivateSpecialFleet& r) { activate_special_fleet(r.fleet, r.planet); }
 // P4 host: the panels' answers (SpecialAbility kinds 2 / 4 / 5 / 6 / 7 through the command stream); the preview panel of
 // the smoke sends nothing. (#71 t01: the slice pick is IDD_SLICE_DIALOG, ScreenAction::Slice.)
-void App::host_request(const game::host_req::BuyBlackMarket& r) { session_->buy_black_market(r.item); capture_galactic_view(); }
-void App::host_request(const game::host_req::Sabotage& r) { session_->sabotage_structure(r.target); capture_galactic_view(); }
-void App::host_request(const game::host_req::Hack&) { session_->hack_super_weapon(); capture_galactic_view(); }
-void App::host_request(const game::host_req::Corrupt& r) { session_->corrupt_planet(r.type); capture_galactic_view(); }
+void App::host_request(const game::host_req::BuyBlackMarket& r) { (void)submit_galactic_special(game::GalacticSpecialAction::black_market(r.item)); }
+void App::host_request(const game::host_req::Sabotage& r) { (void)submit_galactic_special(game::GalacticSpecialAction::sabotage(r.target)); }
+void App::host_request(const game::host_req::Hack&) { (void)submit_galactic_special(game::GalacticSpecialAction::hack()); }
+void App::host_request(const game::host_req::Corrupt& r) { (void)submit_galactic_special(game::GalacticSpecialAction::corrupt(r.type)); }
 
 void App::fleet_drag_preview(const ui::View& view, const std::vector<ui::PickSphere>& fleets) {
     // 0x3da30 [H]: while a fleet is dragged, the planet under the cursor (the world pick, else the HUD's hovered planet)
@@ -743,8 +764,11 @@ void App::galactic_input() {
     gp.left = lb;
     gp.right = controls_.world.button(ui::Button::Right);
     gp.local_player = ctx.local_player;
+    const auto panels = galactic_panels();
     gp.fleet_planet = [this](uint32_t fleet) { return gview_.fleet_planet_id(fleet); };
-    gp.move_target = [this](uint32_t planet) { return session_->move_target_revealed(planet); };
+    gp.move_target = [&panels](uint32_t planet) {
+        return !panels || game::galactic_move_target_revealed(*panels, planet);
+    };
     const game::GalacticPick pick = game::galactic_pick(gp);
     const std::vector<ui::PickSphere>& fleets_only = pick.fleets;
     ctx.galactic_items = pick.click_items;  // a span: `pick` outlives every use of ctx below
@@ -789,8 +813,8 @@ void App::galactic_input() {
         session_ui_.consolidated_zoom = 0;
     } else if (session_ui_.zoom_planet != 0 && session_ui_.zoom_planet != session_ui_.consolidated_zoom) {
         session_ui_.consolidated_zoom = session_ui_.zoom_planet;
-        if (const galactic::GalacticSim* g = galaxy())
-            for (commands::EventData& e : game::slot0_consolidation(*g, local_player(), planet_index(*g, session_ui_.zoom_planet)))
+        if (panels)
+            for (commands::EventData& e : game::galactic_slot0_consolidation(*panels, local_player(), session_ui_.zoom_planet))
                 cmds.push_back(std::move(e));
     }
     std::vector<ui::HotkeyEvent> hk;
@@ -1448,17 +1472,13 @@ void App::intro_movie_speech_done(const std::string& event) {
 // the next new game or load (HUD +0xf80), even when the leader moves. No planet: nothing happens, no sound, and the next
 // press searches again.
 void App::galactic_home() {
-    const galactic::GalacticSim* g = galaxy();
-    if (!g || screen() != Screen::Galactic) return;
-    if (session_ui_.home_planet == 0) {
-        const PlanetIndex pi = galactic::leader_planet(*g, local_player());
-        if (pi != kInvalidPlanet && g->store().exists(g->planets()[pi].object))
-            session_ui_.home_planet = static_cast<uint32_t>(g->store().id(g->planets()[pi].object));
-    }
-    const PlanetIndex pi = session_ui_.home_planet != 0 ? planet_index(*g, session_ui_.home_planet) : kInvalidPlanet;
-    if (pi == kInvalidPlanet) return;
-    const Vec3 c = g->planets()[pi].position;
-    gview_.camera().set_look_at({c.x, c.y, 0.0f});
+    const auto panels = galactic_panels();
+    if (!panels || screen() != Screen::Galactic) return;
+    if (session_ui_.home_planet == 0 && panels->heroes.home_planet_id != 0)
+        session_ui_.home_planet = panels->heroes.home_planet_id;
+    const auto* pe = session_ui_.home_planet != 0 ? panels->planets.find_planet(session_ui_.home_planet) : nullptr;
+    if (!pe) return;
+    gview_.camera().set_look_at({pe->position.x, pe->position.y, 0.0f});
     session_ui_.selected_planet = session_ui_.home_planet;  // 0x3de570(hud, planet, 0)
 }
 

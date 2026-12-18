@@ -39,6 +39,7 @@ const char* admission_refusal_name(AdmissionRefusal r) noexcept {
         case AdmissionRefusal::StaleGeneration: return "stale session generation";
         case AdmissionRefusal::StaleMode: return "stale mode instance";
         case AdmissionRefusal::StaleTarget: return "stale target";
+        case AdmissionRefusal::OwnerChanged: return "owner changed";
         case AdmissionRefusal::SchedulerRejected: return "scheduler rejected";
         case AdmissionRefusal::UnsupportedControl: return "unsupported control";
     }
@@ -52,6 +53,7 @@ size_t request_payload_bytes(const AdmissionRequest& req) noexcept {
     }
     total += req.predicted_selection.size() * sizeof(uint32_t);
     total += req.rename_name.size();
+    total += req.story_buy_black_market_item.size();
     return total;
 }
 
@@ -65,7 +67,45 @@ bool validate_stable_target(const objects::ObjectStore& store, const StableObjec
     if (!store.active(h)) return false;
     if (ref.creation_gen != 0 && (h.slot() != ref.slot || h.generation() != ref.creation_gen)) return false;
     if (ref.type != objects::kNone && store.type(h) != ref.type) return false;
+    if (ref.expected_owner != StableObjectRef::kOwnerUnchecked && store.owner(h) != ref.expected_owner) return false;
     return true;
+}
+
+AdmissionRefusal validate_galactic_stable_target(const GameSession& session, const StableObjectRef& ref) noexcept {
+    if (!ref.valid()) return AdmissionRefusal::None;
+    const sim::GameMode* top = session.host().modes().top();
+    if (!top) return AdmissionRefusal::StaleTarget;
+    const objects::ObjectStore& store = top->primary();
+    const objects::ObjectHandle h = store.find(ref.id);
+    if (!store.active(h)) return AdmissionRefusal::StaleTarget;
+    if (ref.creation_gen != 0 && (h.slot() != ref.slot || h.generation() != ref.creation_gen))
+        return AdmissionRefusal::StaleTarget;
+    if (ref.type != objects::kNone && store.type(h) != ref.type) return AdmissionRefusal::StaleTarget;
+    if (ref.expected_owner != StableObjectRef::kOwnerUnchecked) {
+        int32_t live_owner = store.owner(h);
+        if (!top->tactical()) {
+            if (const galactic::GalacticSim* g = session.galaxy()) {
+                bool matched = false;
+                for (const galactic::PlanetState& ps : g->planets()) {
+                    if (ps.object == h) {
+                        live_owner = ps.owner;
+                        matched = true;
+                        break;
+                    }
+                }
+                if (!matched) {
+                    for (const galactic::FleetState& fl : g->fleets()) {
+                        if (fl.alive && fl.object == h) {
+                            live_owner = fl.owner;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (live_owner != ref.expected_owner) return AdmissionRefusal::OwnerChanged;
+    }
+    return AdmissionRefusal::None;
 }
 
 CommandAdmissionQueue::CommandAdmissionQueue(size_t inbox_capacity, size_t reply_capacity,
@@ -578,9 +618,32 @@ AdmissionDrainSummary CommandAdmissionQueue::drain_on_owner(GameSession& session
             produced.push_back(std::move(ack));
             continue;
         }
-        if (req.target_ref && req.target_ref->valid()) {
-            const sim::GameMode* top = session.host().modes().top();
-            if (!top || !validate_stable_target(top->primary(), *req.target_ref)) {
+        auto check_ref = [&](const std::optional<StableObjectRef>& ref) -> AdmissionRefusal {
+            if (!ref || !ref->valid()) return AdmissionRefusal::None;
+            return validate_galactic_stable_target(session, *ref);
+        };
+        if (const AdmissionRefusal ar = check_ref(req.actor_ref); ar != AdmissionRefusal::None) {
+            ack.stage = AckStage::Refused;
+            ack.refusal = ar;
+            if (ar == AdmissionRefusal::OwnerChanged) ++delta.refused_owner_changed;
+            else ++delta.refused_stale_target;
+            ++summary.refused;
+            produced.push_back(std::move(ack));
+            continue;
+        }
+        if (const AdmissionRefusal tr = check_ref(req.target_ref); tr != AdmissionRefusal::None) {
+            ack.stage = AckStage::Refused;
+            ack.refusal = tr;
+            if (tr == AdmissionRefusal::OwnerChanged) ++delta.refused_owner_changed;
+            else ++delta.refused_stale_target;
+            ++summary.refused;
+            produced.push_back(std::move(ack));
+            continue;
+        }
+        if (req.expected_special_dialog_kind != 0) {
+            const SpecialDialog* dlg = session.special_dialog();
+            if (!dlg || dlg->kind != req.expected_special_dialog_kind ||
+                (req.expected_special_dialog_frame != 0 && dlg->frame != req.expected_special_dialog_frame)) {
                 ack.stage = AckStage::Refused;
                 ack.refusal = AdmissionRefusal::StaleTarget;
                 ++delta.refused_stale_target;
@@ -589,8 +652,39 @@ AdmissionDrainSummary CommandAdmissionQueue::drain_on_owner(GameSession& session
                 continue;
             }
         }
+        if (req.require_battle_choice_pending && !session.battle_choice_pending()) {
+            ack.stage = AckStage::Refused;
+            ack.refusal = AdmissionRefusal::StaleTarget;
+            ++delta.refused_stale_target;
+            ++summary.refused;
+            produced.push_back(std::move(ack));
+            continue;
+        }
+        if (req.is_begin_linked && !session.linked_banner_pending()) {
+            ack.stage = AckStage::Refused;
+            ack.refusal = AdmissionRefusal::StaleTarget;
+            ++delta.refused_stale_target;
+            ++summary.refused;
+            produced.push_back(std::move(ack));
+            continue;
+        }
 
-        const commands::SubmitResult r = session.submit(std::move(req.event));
+        if (!req.story_buy_black_market_item.empty()) {
+            sim::StoryUiNotification n;
+            n.kind = sim::StoryUiEvent::BuyBlackMarket;
+            n.player = session.local_player();
+            n.name = req.story_buy_black_market_item;
+            session.notify_story_ui(n);
+        }
+
+        commands::SubmitResult r;
+        if (req.require_battle_choice_pending) {
+            r = session.submit_battle_choice(static_cast<galactic::BattleChoice>(req.battle_choice_value));
+        } else if (req.is_begin_linked) {
+            r = session.submit_begin_linked();
+        } else {
+            r = session.submit(std::move(req.event));
+        }
         if (!r.ok()) {
             ack.stage = AckStage::Refused;
             ack.refusal = AdmissionRefusal::SchedulerRejected;
@@ -598,6 +692,7 @@ AdmissionDrainSummary CommandAdmissionQueue::drain_on_owner(GameSession& session
             ++delta.refused_scheduler;
             ++summary.refused;
         } else {
+            if (req.close_special_dialog_on_schedule) session.close_special_dialog();
             ack.stage = AckStage::Scheduled;
             ack.sequence = r.sequence;
             ack.effect_tick = r.scheduled_tick;
@@ -635,6 +730,7 @@ AdmissionDrainSummary CommandAdmissionQueue::drain_on_owner(GameSession& session
             stats_.refused_stale_gen += delta.refused_stale_gen;
             stats_.refused_stale_mode += delta.refused_stale_mode;
             stats_.refused_stale_target += delta.refused_stale_target;
+            stats_.refused_owner_changed += delta.refused_owner_changed;
             stats_.refused_scheduler += delta.refused_scheduler;
             stats_.refused_other += delta.refused_other;
         }
@@ -667,6 +763,7 @@ AdmissionStats CommandAdmissionQueue::stats() const {
 
 void SelectionReconciler::reset() {
     local_selection_.clear();
+    confirmed_selection_.clear();
     latest_req_ = kNoRequestId;
     effect_tick_ = 0;
     awaiting_ack_ = false;
@@ -701,6 +798,7 @@ bool SelectionReconciler::on_ack(const AdmissionAck& ack, std::span<const uint32
         std::vector<uint32_t> synced(authoritative_selection.begin(), authoritative_selection.end());
         std::sort(synced.begin(), synced.end());
         const bool changed = synced != local_selection_;
+        confirmed_selection_ = synced;
         local_selection_ = std::move(synced);
         return changed;
     }
@@ -714,12 +812,14 @@ bool SelectionReconciler::on_published_tick(uint64_t published_tick, std::span<c
     std::vector<uint32_t> synced(authoritative_selection.begin(), authoritative_selection.end());
     std::sort(synced.begin(), synced.end());
     const bool changed = synced != local_selection_;
+    confirmed_selection_ = synced;
     local_selection_ = std::move(synced);
     return changed;
 }
 
 void SelectionReconciler::set_synced(std::vector<uint32_t> synced) {
     std::sort(synced.begin(), synced.end());
+    confirmed_selection_ = synced;
     local_selection_ = std::move(synced);
     awaiting_ack_ = false;
     awaiting_effect_tick_ = false;

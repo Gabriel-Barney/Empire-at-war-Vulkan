@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "alamo/galactic/campaign.hpp"
+#include "alamo/render/galactic/galactic_panel_snapshot.hpp"
 
 namespace alamo::game {
 namespace {
@@ -69,7 +70,12 @@ struct Planner {
             if (c.galactic_camera_locked) return;
             // #1048 (g_radar_blip 0x346a10 [H]): a blip click first selects its planet when revealed (0x3de970); the story's
             // LOCK_PLANET_SELECTION is applied by the host after the input (it restores the selection).
-            if (j.planet != 0 && c.galaxy)
+            if (j.planet != 0 && c.galactic_panels) {
+                if (const auto* pe = c.galactic_panels->planets.find_planet(j.planet); pe && pe->revealed_raw) {
+                    ask(hr::SelectPlanet{j.planet});
+                    ask(hr::SetSelection{});
+                }
+            } else if (j.planet != 0 && c.galaxy)
                 for (size_t i = 0; i < c.galaxy->planets().size(); ++i) {
                     const galactic::PlanetState& ps = c.galaxy->planets()[i];
                     if (!c.galaxy->store().alive(ps.object) || static_cast<uint32_t>(c.galaxy->store().id(ps.object)) != j.planet) continue;
@@ -88,7 +94,13 @@ struct Planner {
     void operator()(const GalacticSelect& s) {
         // A planet fleet button selects its fleet; the land-forces button names the planet: select the planet (no fleet
         // selection).
-        if (c.galaxy && s.ids.size() == 1)
+        if (c.galactic_panels && s.ids.size() == 1) {
+            if (c.galactic_panels->planets.find_planet(s.ids.front())) {
+                ask(hr::SelectPlanet{s.ids.front()});
+                ask(hr::SetSelection{});
+                return;
+            }
+        } else if (c.galaxy && s.ids.size() == 1)
             for (const galactic::PlanetState& ps : c.galaxy->planets())
                 if (c.galaxy->store().alive(ps.object) && static_cast<uint32_t>(c.galaxy->store().id(ps.object)) == s.ids.front()) {
                     ask(hr::SelectPlanet{s.ids.front()});
@@ -122,7 +134,15 @@ struct Planner {
     // §2.2 galactic single click: centre on the hero's planet and select it (the hero's fleet is not selected, no panel
     // opens); double click: zoom in (state 0 / 2) / out (1 / 3).
     void operator()(const HeroFocusPlanet& h) {
-        if (!c.galaxy || !c.galactic || h.planet == 0 || c.controls_locked) return;
+        if (!c.galactic || h.planet == 0 || c.controls_locked) return;
+        if (c.galactic_panels) {
+            const auto* pe = c.galactic_panels->planets.find_planet(h.planet);
+            if (!pe) return;
+            ask(hr::CameraLook{true, pe->position.x, pe->position.y});
+            ask(hr::SelectPlanet{h.planet});
+            return;
+        }
+        if (!c.galaxy) return;
         const PlanetIndex pi = planet_row(*c.galaxy, h.planet);
         if (pi == kInvalidPlanet) return;
         const Vec3 p = c.galaxy->planets()[pi].position;
@@ -130,8 +150,12 @@ struct Planner {
         ask(hr::SelectPlanet{h.planet});
     }
     void operator()(const HeroZoomPlanet& h) {
-        if (!c.galaxy || !c.galactic || h.planet == 0 || c.controls_locked) return;
-        if (planet_row(*c.galaxy, h.planet) != kInvalidPlanet) ask(hr::ZoomPlanet{});
+        if (!c.galactic || h.planet == 0 || c.controls_locked) return;
+        if (c.galactic_panels) {
+            if (c.galactic_panels->planets.find_planet(h.planet)) ask(hr::ZoomPlanet{});
+            return;
+        }
+        if (c.galaxy && planet_row(*c.galaxy, h.planet) != kInvalidPlanet) ask(hr::ZoomPlanet{});
     }
     // §2.3 tactical double click: the container, else every own object of the hero's type; then centre on the hero.
     void operator()(const HeroSelectGroup& h) {
@@ -159,7 +183,7 @@ struct Planner {
     // ui4 t11 (P4_SIM_SYSTEMS §2.7.3): no announcer here - a refused build plays nothing of its own in retail.
     void operator()(const BuildRefused&) { ask(hr::BuildRefused{}); }
     void operator()(const Rename& r) {  // [port: Gabriel] double click on an own organiser pad: the rename prompt
-        if (c.galaxy && r.object != 0) ask(hr::OpenRename{r.object, r.fleet});
+        if ((c.galactic_panels || c.galaxy) && r.object != 0) ask(hr::OpenRename{r.object, r.fleet});
     }
     void operator()(const WingSelect& w) {  // [port: Gabriel] squadron wing button: shift adds, ctrl centres only
         if (w.wing >= 0) ask(hr::SelectWing{static_cast<size_t>(w.wing), w.shift, w.ctrl});
