@@ -382,6 +382,7 @@ function(alamo_render_add_sim_targets)
   target_sources(alamo_render_sim PRIVATE ${_dir}/src/blob_shadows.cpp)  # vis1 t02 type blob shadows (blob_shadows.hpp)
   target_sources(alamo_render_sim PRIVATE ${_dir}/src/ability_fx.cpp)  # vis1 t06 ability target / status particles (ability_fx.hpp)
   target_sources(alamo_render_sim PRIVATE ${_dir}/src/snapshot_fill.cpp)  # #812 the one snapshot fill (snapshot_fill.hpp)
+  target_sources(alamo_render_sim PRIVATE ${_dir}/src/snapshot_exchange.cpp)  # #1905 coherent snapshot publication
 
   target_sources(alamo_render_app PRIVATE ${_dir}/app/sim_main.cpp)
   target_link_libraries(alamo_render_app PRIVATE alamo_render_sim)

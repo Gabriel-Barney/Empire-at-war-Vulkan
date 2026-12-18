@@ -1,4 +1,4 @@
-﻿// S5 / G0 game host: the main loop around the mode stack (legacy docs/re/MAIN_LOOP.md Â§1, Â§6), the command
+// S5 / G0 game host: the main loop around the mode stack (legacy docs/re/MAIN_LOOP.md Â§1, Â§6), the command
 // pipeline (engine/commands), synced randomness and the per-tick CRC (Q1).
 //
 // ONE TICK (tick_once), in the original's order (legacy docs/re/MAIN_LOOP.md Â§1.2 T1..T14):
@@ -261,6 +261,7 @@ public:
                           const std::function<void(uint32_t)>& sleep_ms, uint32_t fps_cap = kDefaultFpsCap,
                           const std::function<void()>& after_tick = {});
     FrameSynchronizer& pacing() { return pacing_; }
+    const FrameSynchronizer& pacing() const { return pacing_; }
 
     // ---- commands ----
     commands::CommandPipeline& pipeline() { return *pipeline_; }

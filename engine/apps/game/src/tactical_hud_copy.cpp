@@ -16,11 +16,16 @@ namespace {
 // installing an allocator hook on the process or counting temporary queries in the live view.
 struct Storage : std::pmr::memory_resource {
     size_t bytes = 0;
+    size_t live_bytes = 0;
     void* do_allocate(size_t n, size_t a) override {
         bytes += n;
+        live_bytes += n;
         return std::pmr::new_delete_resource()->allocate(n, a);
     }
-    void do_deallocate(void* p, size_t n, size_t a) override { std::pmr::new_delete_resource()->deallocate(p, n, a); }
+    void do_deallocate(void* p, size_t n, size_t a) override {
+        live_bytes -= n;
+        std::pmr::new_delete_resource()->deallocate(p, n, a);
+    }
     bool do_is_equal(const std::pmr::memory_resource& other) const noexcept override { return this == &other; }
 };
 
@@ -87,6 +92,64 @@ TacticalHudCopy::~TacticalHudCopy() = default;
 TacticalHudCopy::TacticalHudCopy(TacticalHudCopy&&) noexcept = default;
 TacticalHudCopy& TacticalHudCopy::operator=(TacticalHudCopy&&) noexcept = default;
 size_t TacticalHudCopy::allocated_bytes() const { return data_ ? data_->storage.bytes : 0; }
+size_t TacticalHudCopy::retained_bytes() const { return data_ ? sizeof(Data) + data_->storage.live_bytes : 0; }
+uint64_t TacticalHudCopy::tick() const { return data_ ? data_->tick : 0; }
+
+std::shared_ptr<const TacticalHudCopy> TacticalHudCopy::clone_immutable() const {
+    auto out = std::make_shared<TacticalHudCopy>();
+    if (!data_) return out;
+    out->data_ = std::make_unique<Data>();
+    Data& dst = *out->data_;
+    const Data& src = *data_;
+    dst.storage.bytes += sizeof(Data);
+    dst.tick = src.tick;
+    dst.me = src.me;
+    dst.land = src.land;
+    dst.enemies = src.enemies;
+    dst.buttons = src.buttons;
+    dst.weather.assign(src.weather.data(), src.weather.size());
+    dst.selection.assign(src.selection.begin(), src.selection.end());
+    dst.icons.assign(src.icons.begin(), src.icons.end());
+    dst.orders.assign(src.orders.begin(), src.orders.end());
+    dst.units.reserve(src.units.size());
+    for (const Unit& u : src.units) {
+        Unit& c = dst.units.emplace_back(&dst.storage);
+        c.id = u.id;
+        c.type = u.type;
+        c.owner = u.owner;
+        c.team = u.team;
+        c.team_type = u.team_type;
+        c.surface = u.surface;
+        c.position = u.position;
+        c.team_position = u.team_position;
+        c.health = u.health;
+        c.shield = u.shield;
+        c.accuracy = u.accuracy;
+        c.sight = u.sight;
+        c.selected = u.selected;
+        c.hovered = u.hovered;
+        c.shield_on = u.shield_on;
+        c.contained = u.contained;
+        c.background = u.background;
+        c.jammed = u.jammed;
+        c.stealth = u.stealth;
+        c.script = u.script;
+        c.fog = u.fog;
+        c.ghost = u.ghost;
+        c.bribed = u.bribed;
+        c.bomb = u.bomb;
+        c.garrison = u.garrison;
+        c.keep = u.keep;
+        c.group = u.group;
+        c.slots = u.slots;
+        c.used = u.used;
+        c.name.assign(u.name.data(), u.name.size());
+        c.surface_icon.assign(u.surface_icon.data(), u.surface_icon.size());
+        c.ability[0].assign(u.ability[0].data(), u.ability[0].size());
+        c.ability[1].assign(u.ability[1].data(), u.ability[1].size());
+    }
+    return out;
+}
 
 bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const objects::ObjectStore* store,
                               const TacticalHudView& view, std::span<const ui::HudUnit> drawn) {

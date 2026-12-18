@@ -108,6 +108,11 @@ public:
                  const TacticalHudView& view, std::span<const ui::HudUnit> drawn);
     // New storage requested by the last capture, excluding temporary results from the view.
     size_t allocated_bytes() const;
+    // Live owned storage retained by this copy (bytes).
+    size_t retained_bytes() const;
+    uint64_t tick() const;
+    // #1905: deep immutable snapshot that survives later captures into this TacticalHudCopy unchanged.
+    std::shared_ptr<const TacticalHudCopy> clone_immutable() const;
 
 private:
     friend class TacticalHudReader;

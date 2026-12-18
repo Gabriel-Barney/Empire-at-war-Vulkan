@@ -1,4 +1,4 @@
-﻿// alamo_game render side (P host): the GPU objects shared by every scene, the galactic map view (R2) and the battle
+// alamo_game render side (P host): the GPU objects shared by every scene, the galactic map view (R2) and the battle
 // view (R1 + R3 + R4 + R5 over a running S10 battle). Both views only read the sim through immutable snapshots taken
 // between ticks (capture*), so the per-tick CRC is the same with presentation on or off.
 #pragma once
@@ -34,6 +34,8 @@
 #include "alamo/render/sim_beams.hpp"
 #include "alamo/render/sim_decorations.hpp"
 #include "alamo/render/sim_snapshot.hpp"
+#include "alamo/render/snapshot_exchange.hpp"
+#include "battle_capture.hpp"
 #include "alamo/render/sim_view.hpp"
 #include "alamo/render/battle_frame.hpp"
 #include "alamo/render/surface_fx.hpp"
@@ -236,6 +238,8 @@ struct BattleViewStats {
     uint32_t lasers_peak = 0;  // most laser projectiles handed to the renderer in one frame (playtest R1)
     // most model projectiles (Projectile_Custom_Render 0, e.g. Thrawn's Revenge's Proj_Space_Laser_*.alo) drawn in one frame
     uint32_t model_projectiles_peak = 0;
+    size_t last_copy_bytes = 0;
+    double last_copy_ms = 0.0;
 };
 
 struct BattleOverlayFrame;
@@ -253,9 +257,15 @@ public:
     // shadow detail of the object blob shadows (render::blob_shadow_mode; 0 = Off, kPortShadowDetailOn = On).
     void set_shadow_detail(int32_t detail) { shadow_detail_ = detail; }
     // GameConstants Object_Visual_Status_Particle_Attach_Bone_Names (stun / infection particle bones).
-    void set_status_particle_bones(std::string bones) { status_bones_ = std::move(bones); }
+    void set_status_particle_bones(std::string bones) {
+        status_bones_ = std::move(bones);
+        if (capture_) capture_->set_status_particle_bones(status_bones_);
+    }
     // #734 GameConstants Earthquake_Shake_* / Telekinesis_* (the drawn target poses, apply_battle_target_poses).
-    void set_target_pose_constants(const render::TargetPoseConstants& c) { target_poses_ = c; }
+    void set_target_pose_constants(const render::TargetPoseConstants& c) {
+        target_poses_ = c;
+        if (capture_) capture_->set_target_pose_constants(c);
+    }
     // the weather the last capture read (land battles; inactive otherwise).
     const render::WeatherView& weather() const { return weather_; }
     // Scripted runs: every model the frame requests is loaded and resident before it is built (ModelStreamer::
@@ -287,10 +297,15 @@ public:
     ui::TacticalCameraController& camera() { return camera_; }
     ui::CameraParams camera_params(uint32_t w, uint32_t h) const;
     const render::InterpolatedFrame& frame() const { return composer_.frame; }
-    std::shared_ptr<const render::SimSnapshot> latest_snapshot() const { return buffer_.latest().curr; }
-    const render::SnapshotTypeTable& table() const { return table_; }
-    // #468: SnapshotTypeTable::set_owner_display_colors (presentation only).
-    void set_owner_display_colors(std::vector<std::optional<materials::float4>> c) { table_.set_owner_display_colors(std::move(c)); }
+    std::shared_ptr<const render::SimSnapshot> latest_snapshot() const {
+        const auto p = exchange_.acquire();
+        return p.curr ? p.curr->snapshot : nullptr;
+    }
+    std::shared_ptr<const render::PublishedSnapshot> latest_publication() const { return exchange_.acquire().curr; }
+    const render::SnapshotTypeTable& table() const { return *table_; }
+    // #1537: per-player hull colour override (campaign Factions.xml <Color>, or simplified Player_Color / Enemy_Color);
+    // empty leaves skirmish MP_Color_* / neutral fallback in place. Copy-on-write so pinned tables stay immutable.
+    void set_owner_display_colors(std::vector<std::optional<materials::float4>> c);
     const render::MapScene* scene() const { return scene_.get(); }
     bool space() const { return space_; }
     const BattleViewStats& stats() const { return stats_; }
@@ -332,17 +347,11 @@ public:
     render::RecordOptions ropt;
 
 private:
-    // S8 t31 (legacy docs/re/TACTICAL_COMBAT.md "Charge-up"): the charging lobbing units' Lobbing_Superweapon_Chargeup_Particle on
-    // Lobbing_Superweapon_Chargeup_Particle_Bone_Name as attached effects (percent kEffectLobChargeup): the fill's host
-    // effects (render::SnapshotFill::host_effects). Drops the cues whose order is gone or charged.
-    std::vector<render::SnapshotEffect> lob_chargeup_effects(const sim::BattleReadView& view);
-
     GpuCore* gpu_ = nullptr;
     const objects::GameObjectTypes* types_ = nullptr;  // the lobbing XML tags
-    std::vector<TswCue> lob_chargeups_;               // track_lob_chargeups (battle_fx.hpp)
-    render::AbilityFxTracker ability_fx_;             // vis1 t06 (ability_fx.hpp)
     render::TargetPoseConstants target_poses_;        // #734
     std::string status_bones_ = "B_HEAD, Turret_00, B_Turret_00, B_Turret, B_Turret_Base, ROOT";  // vis1 t06 (vanilla value)
+    std::unique_ptr<BattleCapture> capture_;          // #1905 extracted snapshot producer
     // the battle's active environment at the last capture (TacticalBattle::environment_index); prepare()
     // re-applies it on the scene (MapScene::set_environment) and the particle wind when it changed.
     uint32_t env_wanted_ = 0;
@@ -370,8 +379,9 @@ private:
     bool space_ = true;
     bool blocking_models_ = false;
     int32_t local_ = 0;
-    render::SnapshotTypeTable table_;
-    render::SnapshotBuffer buffer_;
+    std::shared_ptr<const render::SnapshotTypeTable> table_ = std::make_shared<render::SnapshotTypeTable>();
+    render::SnapshotExchange exchange_;
+    render::SnapshotExchange::Pair active_frame_;
     std::unique_ptr<render::MapScene> scene_;
     std::unique_ptr<render::StreamedSimModels> models_;
     std::unique_ptr<render::SimInstanceBuilder> builder_;
@@ -418,7 +428,7 @@ private:
     uint32_t selection_material(const std::string& material) const;  // index into blob_mats_ (UINT32_MAX: none)
     std::vector<terrain::ShadowBlob> scene_blobs_;  // land: shadow_blobs_ + the selection circles of the frame
     render::JamBlobModels jam_models_;  // R5 sensor jamming radius blobs (one model per material + colour)
-    render::BeamStyleTable beam_styles_;  // R5 ability beams: per-special styles over the GameConstants fallbacks (ABILITY_VISUALS 4.2)
+    std::shared_ptr<const render::BeamStyleTable> beam_styles_ = std::make_shared<render::BeamStyleTable>();
     render::BeamBoneFn beam_bone_;        // bone world positions (HP_trac_bone, hardpoint / muzzle bones)
     bool beams_on_ = false;               // the renderer's beam pass is initialised for this battle
     render::LaserConstants laser_k_;      // GameConstants Laser_Beam / Kite_Z_Scale_Factor

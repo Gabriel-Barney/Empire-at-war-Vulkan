@@ -49,6 +49,7 @@ public:
 class StreamedSimModels final : public SimModelSource {
 public:
     StreamedSimModels(const SnapshotTypeTable& table, ModelStreamer& streamer) : table_(&table), streamer_(&streamer) {}
+    void set_table(const SnapshotTypeTable& table) { table_ = &table; }
     const GpuModel* type_model(objects::TypeIndex type) override;
     const GpuModel* named_model(const std::string& name) override;
     // Requests the models of every type in `frame` (call once per published snapshot).
@@ -113,6 +114,7 @@ public:
     // without it hidden meshes follow the model's default mask (name rule) and nothing is attached.
     explicit SimInstanceBuilder(const SnapshotTypeTable& table, const GameTypeResolver* resolver = nullptr)
         : table_(&table), resolver_(resolver) {}
+    void set_table(const SnapshotTypeTable& table) { table_ = &table; }
     // Instances of `frame` (main list, then In_Background objects into `background` on space maps).
     void build(const InterpolatedFrame& frame, SimModelSource& models, std::vector<Instance>& main,
                std::vector<Instance>& background, SimInstanceStats* stats = nullptr);

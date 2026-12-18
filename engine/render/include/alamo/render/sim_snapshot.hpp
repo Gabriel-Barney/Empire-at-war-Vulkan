@@ -196,6 +196,7 @@ public:
     // id, that replaces a non-neutral owner's palette entry (IDC_SIMPLIFIED_FACTION_COLORS outside the MP-colour mode).
     // The palette index stays (it only feeds the snapshot digest). nullopt / owners past the list keep the palette.
     void set_owner_display_colors(std::vector<std::optional<materials::float4>> colors) { display_colors_ = std::move(colors); }
+    const std::vector<std::optional<materials::float4>>& owner_display_colors() const { return display_colors_; }
     // The faction (FactionFiles index, the order of the neutral flags) of each player id. A skirmish's players are the slots
     // and then the Create_Player_In_Multiplayer_Games factions, so player k is not faction k: without this the neutral
     // check read faction k's flag, and Thrawn's Revenge's Neutral-owned palace took palette colour 2 (green). Empty = the
