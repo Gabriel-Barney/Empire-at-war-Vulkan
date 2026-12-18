@@ -1,4 +1,5 @@
-// #1915 (06): correlated command and control admission, bounded inbox with reserved reply capacity, stable target
+// #1915 (06) / #1922 (10): correlated command and control admission, bounded inbox & payload byte budgets with
+// reserved reply capacity, gameplay feedback non-overtaking barrier, out-of-band cancellation, stable target
 // validation, and selection reconciliation on actual scheduler acknowledgements.
 #include "alamo/game/command_admission.hpp"
 
@@ -9,10 +10,30 @@
 
 namespace alamo::game {
 
+namespace {
+
+size_t event_payload_bytes(const commands::EventData& ev) noexcept {
+    size_t total = 0;
+    const size_t n = ev.field_count();
+    for (size_t i = 0; i < n; ++i) {
+        const commands::FieldValue& fv = ev.value(i);
+        total += sizeof(fv.u);
+        total += fv.ids.size() * sizeof(uint32_t);
+        total += fv.bytes.size();
+        total += fv.wide.size() * sizeof(char16_t);
+    }
+    return total;
+}
+
+}  // namespace
+
 const char* admission_refusal_name(AdmissionRefusal r) noexcept {
     switch (r) {
         case AdmissionRefusal::None: return "none";
         case AdmissionRefusal::InboxFull: return "inbox full";
+        case AdmissionRefusal::PayloadBudgetFull: return "payload byte budget full";
+        case AdmissionRefusal::FeedbackPending: return "gameplay feedback pending";
+        case AdmissionRefusal::Cancelled: return "cancelled";
         case AdmissionRefusal::NoSession: return "no session";
         case AdmissionRefusal::ReplayActive: return "replay active";
         case AdmissionRefusal::StaleGeneration: return "stale session generation";
@@ -24,6 +45,20 @@ const char* admission_refusal_name(AdmissionRefusal r) noexcept {
     return "?";
 }
 
+size_t request_payload_bytes(const AdmissionRequest& req) noexcept {
+    size_t total = 0;
+    if (!req.is_control) {
+        total += event_payload_bytes(req.event);
+    }
+    total += req.predicted_selection.size() * sizeof(uint32_t);
+    total += req.rename_name.size();
+    return total;
+}
+
+size_t reply_payload_bytes(const AdmissionAck& ack) noexcept {
+    return ack.rename_name.size();
+}
+
 bool validate_stable_target(const objects::ObjectStore& store, const StableObjectRef& ref) noexcept {
     if (!ref.valid()) return true;
     const objects::ObjectHandle h = store.find(ref.id);
@@ -33,15 +68,31 @@ bool validate_stable_target(const objects::ObjectStore& store, const StableObjec
     return true;
 }
 
-CommandAdmissionQueue::CommandAdmissionQueue(size_t inbox_capacity, size_t reply_capacity) {
+CommandAdmissionQueue::CommandAdmissionQueue(size_t inbox_capacity, size_t reply_capacity,
+                                             size_t inbox_byte_capacity, size_t reply_byte_capacity) {
     set_capacities(inbox_capacity, reply_capacity);
+    set_byte_capacities(inbox_byte_capacity, reply_byte_capacity);
 }
 
 void CommandAdmissionQueue::reset() {
     std::lock_guard<std::mutex> lk(mu_);
+    cancelled_.store(false, std::memory_order_release);
     inbox_.clear();
     replies_.clear();
     reserved_replies_ = 0;
+    inbox_bytes_ = 0;
+    reply_bytes_ = 0;
+    reserved_reply_bytes_ = 0;
+    peak_inbox_size_ = 0;
+    peak_reply_size_ = 0;
+    peak_inbox_bytes_ = 0;
+    peak_reply_bytes_ = 0;
+    peak_retained_bytes_ = 0;
+    pending_feedback_in_inbox_ = 0;
+    pending_feedback_draining_ = 0;
+    pending_feedback_in_replies_ = 0;
+    published_feedback_cursor_ = 0;
+    acknowledged_feedback_cursor_ = 0;
     ++reset_epoch_;
     stats_ = {};
 }
@@ -52,6 +103,12 @@ void CommandAdmissionQueue::set_capacities(size_t inbox_capacity, size_t reply_c
     reply_capacity_ = std::max<size_t>(inbox_capacity_, reply_capacity);
 }
 
+void CommandAdmissionQueue::set_byte_capacities(size_t inbox_byte_capacity, size_t reply_byte_capacity) {
+    std::lock_guard<std::mutex> lk(mu_);
+    inbox_byte_capacity_ = inbox_byte_capacity;
+    reply_byte_capacity_ = reply_byte_capacity;
+}
+
 size_t CommandAdmissionQueue::inbox_capacity() const {
     std::lock_guard<std::mutex> lk(mu_);
     return inbox_capacity_;
@@ -60,6 +117,16 @@ size_t CommandAdmissionQueue::inbox_capacity() const {
 size_t CommandAdmissionQueue::reply_capacity() const {
     std::lock_guard<std::mutex> lk(mu_);
     return reply_capacity_;
+}
+
+size_t CommandAdmissionQueue::inbox_byte_capacity() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return inbox_byte_capacity_;
+}
+
+size_t CommandAdmissionQueue::reply_byte_capacity() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return reply_byte_capacity_;
 }
 
 size_t CommandAdmissionQueue::inbox_size() const {
@@ -77,6 +144,92 @@ size_t CommandAdmissionQueue::reserved_replies() const {
     return reserved_replies_;
 }
 
+size_t CommandAdmissionQueue::inbox_bytes() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return inbox_bytes_;
+}
+
+size_t CommandAdmissionQueue::reply_bytes() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return reply_bytes_;
+}
+
+size_t CommandAdmissionQueue::reserved_reply_bytes() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return reserved_reply_bytes_;
+}
+
+size_t CommandAdmissionQueue::retained_bytes() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return inbox_bytes_ + reply_bytes_;
+}
+
+size_t CommandAdmissionQueue::peak_inbox_size() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return peak_inbox_size_;
+}
+
+size_t CommandAdmissionQueue::peak_reply_size() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return peak_reply_size_;
+}
+
+size_t CommandAdmissionQueue::peak_inbox_bytes() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return peak_inbox_bytes_;
+}
+
+size_t CommandAdmissionQueue::peak_reply_bytes() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return peak_reply_bytes_;
+}
+
+size_t CommandAdmissionQueue::peak_retained_bytes() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return peak_retained_bytes_;
+}
+
+void CommandAdmissionQueue::request_cancel() noexcept {
+    cancelled_.store(true, std::memory_order_release);
+}
+
+void CommandAdmissionQueue::clear_cancel() noexcept {
+    cancelled_.store(false, std::memory_order_release);
+}
+
+bool CommandAdmissionQueue::cancel_requested() const noexcept {
+    return cancelled_.load(std::memory_order_acquire);
+}
+
+void CommandAdmissionQueue::note_published_feedback_cursor(uint64_t cursor) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (cursor > published_feedback_cursor_) published_feedback_cursor_ = cursor;
+}
+
+void CommandAdmissionQueue::acknowledge_feedback_cursor(uint64_t cursor) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (cursor > acknowledged_feedback_cursor_) acknowledged_feedback_cursor_ = cursor;
+}
+
+bool CommandAdmissionQueue::has_pending_gameplay_feedback_locked() const noexcept {
+    return pending_feedback_in_inbox_ > 0 || pending_feedback_draining_ > 0 ||
+           pending_feedback_in_replies_ > 0 || published_feedback_cursor_ > acknowledged_feedback_cursor_;
+}
+
+size_t CommandAdmissionQueue::pending_gameplay_feedback_count() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    const size_t cursor_pending =
+        (published_feedback_cursor_ > acknowledged_feedback_cursor_)
+            ? static_cast<size_t>(published_feedback_cursor_ - acknowledged_feedback_cursor_)
+            : 0;
+    return pending_feedback_in_inbox_ + pending_feedback_draining_ + pending_feedback_in_replies_ + cursor_pending;
+}
+
+bool CommandAdmissionQueue::has_pending_gameplay_feedback() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return has_pending_gameplay_feedback_locked();
+}
+
 AdmissionAck CommandAdmissionQueue::enqueue(AdmissionRequest req) {
     std::lock_guard<std::mutex> lk(mu_);
     if (req.id == kNoRequestId) req.id = next_id_++;
@@ -89,8 +242,25 @@ AdmissionAck CommandAdmissionQueue::enqueue(AdmissionRequest req) {
     ack.is_select = !req.is_control && req.event.type() == commands::EventType::Select;
     ack.rename_object = req.rename_object;
     ack.rename_name = req.rename_name;
+    ack.is_gameplay_feedback = req.is_gameplay_feedback;
 
-    // Reserve reply capacity on acceptance: refuse explicitly when inbox OR reply capacity is saturated.
+    // Out-of-band cancellation takes precedence regardless of queue fullness or feedback barriers.
+    if (cancelled_.load(std::memory_order_acquire)) {
+        ack.stage = AckStage::Refused;
+        ack.refusal = AdmissionRefusal::Cancelled;
+        ++stats_.refused_cancelled;
+        return ack;
+    }
+
+    // Prevent newer player orders from overtaking pending gameplay feedback under saturation or unread replies.
+    if (!req.is_control && !req.is_gameplay_feedback && has_pending_gameplay_feedback_locked()) {
+        ack.stage = AckStage::Refused;
+        ack.refusal = AdmissionRefusal::FeedbackPending;
+        ++stats_.refused_feedback_pending;
+        return ack;
+    }
+
+    // Reserve reply slot capacity on acceptance: refuse explicitly when inbox OR reply slot capacity is saturated.
     if (inbox_.size() >= inbox_capacity_ || (replies_.size() + reserved_replies_) >= reply_capacity_) {
         ack.stage = AckStage::Refused;
         ack.refusal = AdmissionRefusal::InboxFull;
@@ -98,9 +268,34 @@ AdmissionAck CommandAdmissionQueue::enqueue(AdmissionRequest req) {
         return ack;
     }
 
+    // Bound inbox AND reserved reply payload bytes on acceptance so replies can never be dropped or exceed budget.
+    const size_t req_bytes = request_payload_bytes(req);
+    const size_t rep_bytes = reply_payload_bytes(ack);
+    const bool inbox_bytes_exceeded =
+        inbox_byte_capacity_ > 0 && (req_bytes > inbox_byte_capacity_ || inbox_bytes_ > inbox_byte_capacity_ - req_bytes);
+    const size_t total_reply_bytes = reply_bytes_ + reserved_reply_bytes_;
+    const bool reply_bytes_exceeded =
+        reply_byte_capacity_ > 0 &&
+        (rep_bytes > reply_byte_capacity_ || total_reply_bytes > reply_byte_capacity_ - rep_bytes);
+    if (inbox_bytes_exceeded || reply_bytes_exceeded) {
+        ack.stage = AckStage::Refused;
+        ack.refusal = AdmissionRefusal::PayloadBudgetFull;
+        ++stats_.refused_bytes;
+        return ack;
+    }
+
     ++reserved_replies_;
+    reserved_reply_bytes_ += rep_bytes;
+    inbox_bytes_ += req_bytes;
+    if (req.is_gameplay_feedback) ++pending_feedback_in_inbox_;
     ++stats_.accepted;
-    inbox_.push_back(std::move(req));
+    inbox_.push_back(QueuedRequest{std::move(req), req_bytes, rep_bytes});
+
+    if (inbox_.size() > peak_inbox_size_) peak_inbox_size_ = inbox_.size();
+    if (inbox_bytes_ > peak_inbox_bytes_) peak_inbox_bytes_ = inbox_bytes_;
+    const size_t retained = inbox_bytes_ + reply_bytes_;
+    if (retained > peak_retained_bytes_) peak_retained_bytes_ = retained;
+
     ack.stage = AckStage::Accepted;
     ack.refusal = AdmissionRefusal::None;
     return ack;
@@ -119,6 +314,25 @@ AdmissionAck CommandAdmissionQueue::enqueue_command(uint64_t session_gen, uint64
     req.predicted_selection = std::move(predicted_selection);
     req.rename_object = rename_object;
     req.rename_name = std::move(rename_name);
+    req.is_gameplay_feedback = false;
+    return enqueue(std::move(req));
+}
+
+AdmissionAck CommandAdmissionQueue::enqueue_gameplay_feedback(uint64_t session_gen, uint64_t mode_instance,
+                                                              commands::EventData ev,
+                                                              std::optional<StableObjectRef> target_ref,
+                                                              std::vector<uint32_t> predicted_selection,
+                                                              uint32_t rename_object, std::string rename_name) {
+    AdmissionRequest req;
+    req.session_generation = session_gen;
+    req.mode_instance = mode_instance;
+    req.is_control = false;
+    req.event = std::move(ev);
+    req.target_ref = target_ref;
+    req.predicted_selection = std::move(predicted_selection);
+    req.rename_object = rename_object;
+    req.rename_name = std::move(rename_name);
+    req.is_gameplay_feedback = true;
     return enqueue(std::move(req));
 }
 
@@ -133,18 +347,59 @@ AdmissionAck CommandAdmissionQueue::enqueue_control(uint64_t session_gen, uint64
 
 AdmissionDrainSummary CommandAdmissionQueue::drain_on_owner(GameSession& session, uint64_t active_generation,
                                                             uint64_t active_mode_instance) {
-    std::deque<AdmissionRequest> batch;
+    std::deque<QueuedRequest> batch;
     uint64_t drain_epoch = 0;
+    size_t batch_feedback_count = 0;
     {
         std::lock_guard<std::mutex> lk(mu_);
         batch.swap(inbox_);
+        inbox_bytes_ = 0;
+        batch_feedback_count = pending_feedback_in_inbox_;
+        pending_feedback_draining_ += batch_feedback_count;
+        pending_feedback_in_inbox_ = 0;
         drain_epoch = reset_epoch_;
     }
+
+    const size_t batch_count = batch.size();
+    size_t batch_reserved_reply_bytes = 0;
+    for (const QueuedRequest& qreq : batch) {
+        batch_reserved_reply_bytes += qreq.reserved_reply_bytes;
+    }
+
+    // Roll back draining/reserved counters if session admission or reply allocation exits via exception.
+    struct DrainRollbackGuard {
+        CommandAdmissionQueue& self;
+        uint64_t epoch = 0;
+        size_t count = 0;
+        size_t feedback_count = 0;
+        size_t reserved_bytes = 0;
+        bool committed = false;
+
+        ~DrainRollbackGuard() noexcept {
+            if (committed) return;
+            try {
+                std::lock_guard<std::mutex> lk(self.mu_);
+                if (self.reset_epoch_ == epoch) {
+                    self.pending_feedback_draining_ = (self.pending_feedback_draining_ >= feedback_count)
+                                                          ? (self.pending_feedback_draining_ - feedback_count)
+                                                          : 0;
+                    self.reserved_replies_ =
+                        (self.reserved_replies_ >= count) ? (self.reserved_replies_ - count) : 0;
+                    self.reserved_reply_bytes_ = (self.reserved_reply_bytes_ >= reserved_bytes)
+                                                     ? (self.reserved_reply_bytes_ - reserved_bytes)
+                                                     : 0;
+                }
+            } catch (...) {
+            }
+        }
+    };
+    DrainRollbackGuard rollback{*this, drain_epoch, batch_count, batch_feedback_count, batch_reserved_reply_bytes,
+                                false};
 
     AdmissionDrainSummary summary;
     summary.paused = session.paused();
     std::vector<AdmissionAck> produced;
-    produced.reserve(batch.size());
+    produced.reserve(batch_count);
 
     auto make_base = [&](const AdmissionRequest& req) {
         AdmissionAck a;
@@ -156,14 +411,25 @@ AdmissionDrainSummary CommandAdmissionQueue::drain_on_owner(GameSession& session
         a.is_select = !req.is_control && req.event.type() == commands::EventType::Select;
         a.rename_object = req.rename_object;
         a.rename_name = req.rename_name;
+        a.is_gameplay_feedback = req.is_gameplay_feedback;
         return a;
     };
 
     AdmissionStats delta;
-    for (AdmissionRequest& req : batch) {
+    for (QueuedRequest& qreq : batch) {
+        AdmissionRequest& req = qreq.req;
+
         ++summary.total_drained;
         AdmissionAck ack = make_base(req);
 
+        if (cancelled_.load(std::memory_order_acquire)) {
+            ack.stage = AckStage::Refused;
+            ack.refusal = AdmissionRefusal::Cancelled;
+            ++delta.refused_cancelled;
+            ++summary.refused;
+            produced.push_back(std::move(ack));
+            continue;
+        }
         if (!session.started()) {
             ack.stage = AckStage::Refused;
             ack.refusal = AdmissionRefusal::NoSession;
@@ -344,15 +610,34 @@ AdmissionDrainSummary CommandAdmissionQueue::drain_on_owner(GameSession& session
 
     {
         std::lock_guard<std::mutex> lk(mu_);
-        // Each drained request releases its reserved reply slot and moves into replies_ (never dropped).
-        reserved_replies_ = reserved_replies_ >= produced.size() ? (reserved_replies_ - produced.size()) : 0;
-        for (AdmissionAck& a : produced) replies_.push_back(std::move(a));
-        stats_.scheduled += delta.scheduled;
-        stats_.refused_stale_gen += delta.refused_stale_gen;
-        stats_.refused_stale_mode += delta.refused_stale_mode;
-        stats_.refused_stale_target += delta.refused_stale_target;
-        stats_.refused_scheduler += delta.refused_scheduler;
-        stats_.refused_other += delta.refused_other;
+        rollback.committed = true;
+        if (reset_epoch_ == drain_epoch) {
+            pending_feedback_draining_ = (pending_feedback_draining_ >= batch_feedback_count)
+                                             ? (pending_feedback_draining_ - batch_feedback_count)
+                                             : 0;
+            // Each drained request releases its reserved reply slot & bytes and moves into replies_ (never dropped).
+            reserved_replies_ = reserved_replies_ >= batch_count ? (reserved_replies_ - batch_count) : 0;
+            reserved_reply_bytes_ = (reserved_reply_bytes_ >= batch_reserved_reply_bytes)
+                                        ? (reserved_reply_bytes_ - batch_reserved_reply_bytes)
+                                        : 0;
+            for (AdmissionAck& a : produced) {
+                reply_bytes_ += reply_payload_bytes(a);
+                if (a.is_gameplay_feedback) ++pending_feedback_in_replies_;
+                replies_.push_back(std::move(a));
+            }
+            if (replies_.size() > peak_reply_size_) peak_reply_size_ = replies_.size();
+            if (reply_bytes_ > peak_reply_bytes_) peak_reply_bytes_ = reply_bytes_;
+            const size_t retained = inbox_bytes_ + reply_bytes_;
+            if (retained > peak_retained_bytes_) peak_retained_bytes_ = retained;
+
+            stats_.scheduled += delta.scheduled;
+            stats_.refused_cancelled += delta.refused_cancelled;
+            stats_.refused_stale_gen += delta.refused_stale_gen;
+            stats_.refused_stale_mode += delta.refused_stale_mode;
+            stats_.refused_stale_target += delta.refused_stale_target;
+            stats_.refused_scheduler += delta.refused_scheduler;
+            stats_.refused_other += delta.refused_other;
+        }
     }
     return summary;
 }
@@ -360,7 +645,11 @@ AdmissionDrainSummary CommandAdmissionQueue::drain_on_owner(GameSession& session
 void CommandAdmissionQueue::take_replies(std::vector<AdmissionAck>& out) {
     std::lock_guard<std::mutex> lk(mu_);
     while (!replies_.empty()) {
-        out.push_back(std::move(replies_.front()));
+        AdmissionAck& front = replies_.front();
+        const size_t sz = reply_payload_bytes(front);
+        reply_bytes_ = (reply_bytes_ >= sz) ? (reply_bytes_ - sz) : 0;
+        if (front.is_gameplay_feedback && pending_feedback_in_replies_ > 0) --pending_feedback_in_replies_;
+        out.push_back(std::move(front));
         replies_.pop_front();
     }
 }
