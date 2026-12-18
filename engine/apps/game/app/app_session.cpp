@@ -586,7 +586,7 @@ void App::story_ui_step() {
     }
     for (const sim::StoryUiNotification& n : session_ui_.story_ui.take()) {
         if (bench_active()) driver_.bench.story_pending.push_back(n);  // BM2a: sent before the next tick (bench_step_sim)
-        else if (session_->notify_story_ui(n)) ++totals_.story_ui_sent;
+        else if (!session_ui_.story_feedback().replay_active() && session_->notify_story_ui(n)) ++totals_.story_ui_sent;
     }
 }
 
@@ -656,6 +656,10 @@ bool App::enter_session(std::unique_ptr<GameSession> next, std::string path, con
         session_.reset();
         return false;
     }
+    const uint64_t mode = session_->active_mode_instance();
+    session_ui_.story_feedback().set_active_context(session_ui_.admission.session_generation, mode,
+                                                    replay != nullptr || session_->replay_active());
+    session_ui_.media_gate().retire_mode(session_ui_.admission.session_generation, mode);
     menu_.saves.entered(std::move(path), session_->loaded());
     if (session_->loaded()) {
         menu_.paused = false;
@@ -826,6 +830,7 @@ void App::end_session() {
     story_.cancel_load();  // #1014: a loaded game's fade / bars not yet restored go with it
     session_.reset();
     ui_.galactic_hud.cancel_drag();  // a held press belongs to the outgoing fleet roster
+    session_ui_.media_gate().request_cancel();
     session_ui_.end_session();
     ui_.front.set_in_game(false);
 }
@@ -833,6 +838,10 @@ void App::end_session() {
 void App::begin_battle(bool from_save) {
     const auto b = sim::live_battle_view(session_->battle());
     session_ui_.end_battle();
+    const uint64_t mode = session_->active_mode_instance();
+    session_ui_.story_feedback().set_active_context(session_ui_.admission.session_generation, mode,
+                                                    session_->replay_active());
+    session_ui_.media_gate().retire_mode(session_ui_.admission.session_generation, mode);
     session_ui_.battle.encyclopedia.panel.init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
     session_ui_.battle.encyclopedia.panel.set_config(info_ui_.config);
     ++totals_.battles;
@@ -986,6 +995,12 @@ void App::end_battle() {
     session_ui_.orders.set_selection({});
     stop_intro_movie();
     session_ui_.end_battle();
+    if (session_) {
+        const uint64_t mode_inst = session_->active_mode_instance();
+        session_ui_.story_feedback().set_active_context(session_ui_.admission.session_generation, mode_inst,
+                                                        session_->replay_active());
+        session_ui_.media_gate().retire_mode(session_ui_.admission.session_generation, mode_inst);
+    }
     if (end == BattleTransition::End::Demo) return;  // OI host: no battle-end screen; the attract controller moves on (screen() stays Menu)
     // story t13 (BT §2.9.6): the battle end took the dialog-skip flag 0x140b305ed of a LINK_TACTICAL record: the dialog
     // callback 0x87770 returns without the battle-summary dialog. [M] It also sets the galactic mode's battle-end-closed flag

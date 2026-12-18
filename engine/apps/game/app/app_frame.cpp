@@ -859,7 +859,7 @@ void App::frame() {
         !(screen() == Screen::Battle && session_ui_.battle.targeting.picks().escape_goes_to_pick())) {
         // bkc1 t01 (BKC1_RE_ANSWERS Q1): with the story's cinematic camera on, Esc goes to the plots' Story_Handle_Esc
         // and consumes the key (no pause menu); otherwise it opens the pause menu.
-        if (!session_->story_esc()) {
+        if (session_ui_.story_feedback().replay_active() || !session_->story_esc()) {
             menu_.paused = true;  // (Esc during a targeted-ability / reinforcement / bombing-run / beacon pick only cancels the pick: battle_input)
             ui_.front.show_pause_menu();
         }

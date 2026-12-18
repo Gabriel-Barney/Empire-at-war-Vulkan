@@ -1,4 +1,5 @@
 #include "alamo/game/sim_owner.hpp"
+#include "alamo/game/media_gate.hpp"
 
 #include <algorithm>
 #ifdef _WIN32
@@ -134,6 +135,7 @@ void SimOwner::set_tick_hold(bool held) {
 }
 
 void SimOwner::request_stop() {
+    MediaGateFence* gate = nullptr;
     {
         std::lock_guard<std::mutex> lk(mu_);
         stop_requested_.store(true, std::memory_order_release);
@@ -142,7 +144,9 @@ void SimOwner::request_stop() {
 #endif
         tick_hold_flag_ = false;
         run_released_ = true;
+        if (running_) gate = cfg_.media_gate;
     }
+    if (gate) gate->request_cancel();
     cv_.notify_all();
 }
 
@@ -151,6 +155,8 @@ void SimOwner::join() {
         request_stop();
         thread_.join();
     }
+    std::lock_guard<std::mutex> lk(mu_);
+    cfg_.media_gate = nullptr;
 }
 
 std::shared_ptr<const SimOwnerPublication> SimOwner::pop_publication() {
@@ -461,6 +467,36 @@ void SimOwner::thread_main() {
                 holding_tick_.store(false, std::memory_order_release);
             }
             if (stop_requested_.load(std::memory_order_acquire)) break;
+        }
+
+        // #1927 (13b): wait on any active tick-gating media fence and admit reserved feedback before the next tick.
+        if (cfg_.media_gate) {
+            const uint64_t gate_mode = cfg_.mode_instance != 0 ? cfg_.mode_instance : session->active_mode_instance();
+            if (cfg_.media_gate->has_active_gate(cfg_.session_generation, gate_mode) &&
+                !stop_requested_.load(std::memory_order_acquire)) {
+                was_held = true;
+                holding_tick_.store(true, std::memory_order_release);
+                bool gate_cancelled = false;
+                while (!stop_requested_.load(std::memory_order_acquire)) {
+                    const MediaGateWaitResult wr =
+                        cfg_.media_gate->wait_until_clear(cfg_.session_generation, gate_mode, 50);
+                    if (wr == MediaGateWaitResult::Clear) break;
+                    if (wr == MediaGateWaitResult::Cancelled || wr == MediaGateWaitResult::GenerationRetired) {
+                        gate_cancelled = true;
+                        break;
+                    }
+                }
+                holding_tick_.store(false, std::memory_order_release);
+                if (gate_cancelled || stop_requested_.load(std::memory_order_acquire)) break;
+            }
+            if (cfg_.media_gate->cancel_requested()) break;
+            std::vector<MediaGateFeedback> gate_fb;
+            cfg_.media_gate->drain_reserved_feedback(gate_fb);
+            for (const MediaGateFeedback& fb : gate_fb) {
+                if (fb.session_generation == cfg_.session_generation && fb.mode_instance == gate_mode) {
+                    admit_reserved_media_feedback(*session, fb);
+                }
+            }
         }
 
         // Real-time pacing wait (30 Hz wall-clock matching FrameSynchronizer::period_ms()).

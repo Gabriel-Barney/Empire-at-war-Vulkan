@@ -2,25 +2,41 @@
 // rewards (legacy docs/re/STORY_PRESENTATION_REWARDS.md). One block per spec section.
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
+#include <map>
+#include <memory>
 #include <set>
 #include <string_view>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "alamo/commands/command.hpp"
+#include "alamo/commands/recording.hpp"
 #include "alamo/core/bytes.hpp"
+#include "alamo/core/host_fs.hpp"
 #include "alamo/core/log.hpp"
 
 #include "alamo/data/xml.hpp"
 #include "alamo/game/advisor_playback.hpp"
-#include "alamo/game/story_present.hpp"
 #include "alamo/game/battle_notice_batch.hpp"
+#include "alamo/game/command_admission.hpp"
+#include "alamo/game/game_data.hpp"
+#include "alamo/game/game_session.hpp"
+#include "alamo/game/media_gate.hpp"
+#include "alamo/game/sim_gate.hpp"
+#include "alamo/game/story_feedback.hpp"
 #include "alamo/game/story_playback.hpp"
+#include "alamo/game/story_present.hpp"
+#include "alamo/game/story_ui.hpp"
+#include "alamo/jobs/job_system.hpp"
 #ifdef ALAMO_SIM_HAVE_STORY
+#include "alamo/lua/presentation.hpp"
 #include "alamo/lua/story_model.hpp"
 #endif
-#include "alamo/game/story_ui.hpp"
+#include "alamo/sim/sim_host.hpp"
 #include "alamo/sim/story_rewards.hpp"
+#include "alamo/test/galactic_dummies.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -943,6 +959,888 @@ static void ordered_notice_victory_intro_05b() {
     CHECK(inline_log.size() == 3);
     CHECK(async_log == inline_log);
 }
+
+// #1926 (Simulation 13a): Complete 3-class callback inventory covering every Ui story reward, Lua presentation op,
+// story UI notification, and Story_Handle_Esc.
+static void story_callback_inventory_1926() {
+    alamo::test::section("#1926 (13a): 3-class story and media callback inventory completeness");
+    using C = game::StoryCallbackClass;
+    using S = game::StoryCallbackSource;
+
+    const auto inv = game::story_callback_inventory();
+    CHECK(!inv.empty());
+
+    bool saw_present = false, saw_notify = false, saw_gating = false;
+    std::set<std::pair<uint8_t, std::string_view>> unique_entries;
+    for (const game::StoryCallbackInventoryEntry& e : inv) {
+        CHECK(!e.name.empty() && !e.note.empty());
+        CHECK(std::string_view(game::story_callback_class_name(e.callback_class)) != "?");
+        CHECK(unique_entries.insert({static_cast<uint8_t>(e.source), e.name}).second);
+        if (e.callback_class == C::PresentationOnly) saw_present = true;
+        if (e.callback_class == C::GameplayNotification) saw_notify = true;
+        if (e.callback_class == C::TickGating) saw_gating = true;
+    }
+    CHECK(saw_present && saw_notify && saw_gating);
+
+    // Every StoryRewardOwner::Ui row in sim::story_reward_table() must appear in the inventory and agree with classify.
+    size_t ui_rewards = 0;
+    for (const sim::StoryRewardRow& row : sim::story_reward_table()) {
+        if (row.owner != sim::StoryRewardOwner::Ui) continue;
+        ++ui_rewards;
+        bool found = false;
+        for (const game::StoryCallbackInventoryEntry& e : inv) {
+            if (e.source == S::StoryReward && e.name == row.name) {
+                found = true;
+                CHECK(e.callback_class == game::classify_story_reward(row.name, false));
+                break;
+            }
+        }
+        CHECK(found);
+    }
+    CHECK(ui_rewards > 50);
+
+    // Representative PresentationOnly rewards (case-insensitive).
+    for (const std::string_view name : {"SCREEN_TEXT", "screen_text", "HIGHLIGHT_OBJECT", "DISABLE_MOVIES",
+                                        "ENABLE_OBJECTIVE_DISPLAY", "COMMANDBAR_MOVIE", "SCROLL_CAMERA",
+                                        "ACTIVATE_RETRY_DIALOG", "TUTORIAL_DIALOG", "SHOW_COMMAND_BAR"}) {
+        CHECK(game::classify_story_reward(name, false) == C::PresentationOnly);
+    }
+    // Conditional TickGating rewards: Pause_Game_While_Playing movies and blocking speech completion waits.
+    for (const std::string_view name : {"START_MOVIE", "MULTIMEDIA", "SPEECH"}) {
+        CHECK(game::classify_story_reward(name, false) == C::PresentationOnly);
+        CHECK(game::classify_story_reward(name, true) == C::TickGating);
+    }
+    // Unconditional TickGating pause rewards.
+    for (const std::string_view name : {"PAUSE_GAME", "PAUSE_GALACTIC", "PAUSE_GALACTIC_GAME", "UNPAUSE_GALACTIC"}) {
+        CHECK(game::classify_story_reward(name, false) == C::TickGating);
+    }
+
+#ifdef ALAMO_SIM_HAVE_STORY
+    // Every lua::PresentationOp must appear in the inventory and match classify_lua_presentation_op.
+    for (size_t i = 0; i < static_cast<size_t>(lua::PresentationOp::Count); ++i) {
+        const auto op = static_cast<lua::PresentationOp>(i);
+        const std::string_view name = lua::op_name(op);
+        bool found = false;
+        for (const game::StoryCallbackInventoryEntry& e : inv) {
+            if (e.source == S::LuaPresentationOp && e.name == name) {
+                found = true;
+                CHECK(e.callback_class == game::classify_lua_presentation_op(op, false));
+                break;
+            }
+        }
+        CHECK(found);
+    }
+    CHECK(game::classify_lua_presentation_op(lua::PresentationOp::GameMessage) == C::PresentationOnly);
+    CHECK(game::classify_lua_presentation_op(lua::PresentationOp::RemoveAllText) == C::PresentationOnly);
+    CHECK(game::classify_lua_presentation_op(lua::PresentationOp::ObjectHighlight) == C::PresentationOnly);
+    CHECK(game::classify_lua_presentation_op(lua::PresentationOp::ObjectHighlightSmall) == C::PresentationOnly);
+    CHECK(game::classify_lua_presentation_op(lua::PresentationOp::FadeOn) == C::PresentationOnly);
+    CHECK(game::classify_lua_presentation_op(lua::PresentationOp::FadeOff) == C::PresentationOnly);
+    CHECK(game::classify_lua_presentation_op(lua::PresentationOp::LetterBoxOn) == C::PresentationOnly);
+    CHECK(game::classify_lua_presentation_op(lua::PresentationOp::LetterBoxOff) == C::PresentationOnly);
+    CHECK(game::classify_lua_presentation_op(lua::PresentationOp::LockControls) == C::PresentationOnly);
+    CHECK(game::classify_lua_presentation_op(lua::PresentationOp::StartCinematicCamera) == C::PresentationOnly);
+    CHECK(game::classify_lua_presentation_op(lua::PresentationOp::EndCinematicCamera) == C::PresentationOnly);
+    CHECK(game::classify_lua_presentation_op(lua::PresentationOp::StartCinematicMode) == C::TickGating);
+    CHECK(game::classify_lua_presentation_op(lua::PresentationOp::EndCinematicMode) == C::TickGating);
+    CHECK(game::classify_lua_presentation_op(lua::PresentationOp::PlayBinkMovie, false) == C::PresentationOnly);
+    CHECK(game::classify_lua_presentation_op(lua::PresentationOp::PlayBinkMovie, true) == C::TickGating);
+#endif
+
+    // Every StoryUiEvent notification + Story_Handle_Esc must classify as GameplayNotification and appear in inventory.
+    for (size_t i = 0; i < static_cast<size_t>(sim::StoryUiEvent::Count); ++i) {
+        const auto kind = static_cast<sim::StoryUiEvent>(i);
+        const std::string_view type = sim::story_ui_event_type(kind);
+        CHECK(game::classify_story_ui_kind(kind) == C::GameplayNotification);
+        bool found = false;
+        for (const game::StoryCallbackInventoryEntry& e : inv) {
+            if (e.source == S::StoryUiNotification && e.name == type) {
+                found = true;
+                CHECK(e.callback_class == C::GameplayNotification);
+                break;
+            }
+        }
+        CHECK(found);
+    }
+    CHECK(game::classify_story_ui_kind(sim::StoryUiEvent::Count) == C::PresentationOnly);
+    CHECK(game::classify_story_esc() == C::GameplayNotification);
+    bool esc_found = false;
+    for (const game::StoryCallbackInventoryEntry& e : inv) {
+        if (e.source == S::StoryEsc && e.name == "Story_Handle_Esc") {
+            esc_found = true;
+            CHECK(e.callback_class == C::GameplayNotification);
+        }
+    }
+    CHECK(esc_found);
+}
+
+// #1926 (Simulation 13a): Owner-side presentation copy resolves text via pinned immutable StoryTextLookup (09e)
+// into owned data with zero borrowed pointers; destroying the source text table and StoryFired/PresentationEvent
+// containers leaves the copied batch intact, including non-ASCII UTF-8/UTF-32 and missing-ID fallback.
+static void story_presentation_batch_copy_1926() {
+#ifdef ALAMO_SIM_HAVE_STORY
+    alamo::test::section("#1926 (13a): owned presentation batch copy with pinned StoryTextLookup");
+    auto live_ui_text = std::make_unique<std::map<std::string, std::string>>();
+    (*live_ui_text)["TEXT_INTRO_DE"] = "Angriff \xC3\xBC""ber Kuat \xE2\x80\x94 \xE5\xB8\x9D\xE5\x9B\xBD";
+    (*live_ui_text)["TEXT_HINT_FR"] = "Flotte d'\xC3\x89""lite";
+    (*live_ui_text)["TEXT_TUT_OK"] = "Press Continue";
+
+    // Pin an immutable snapshot (09e) and destroy the live UI fixture before capturing & consuming.
+    auto pinned_table = std::make_shared<const std::map<std::string, std::string>>(*live_ui_text);
+    const game::StoryTextLookup pinned_lookup = [pinned_table](std::string_view id, std::string& out) {
+        if (const auto it = pinned_table->find(std::string(id)); it != pinned_table->end()) {
+            out = it->second;
+            return true;
+        }
+        return false;
+    };
+    live_ui_text.reset();
+
+    uint64_t batch_seq = 0;
+    game::StoryPresentationBatch copied_batch;
+    game::StoryPresentationBatch second_batch;
+    {
+        // Local source vectors destroyed right after capture to verify zero borrowed pointers.
+        std::vector<lua::StoryFired> galactic_src;
+        {
+            lua::StoryFired f;
+            f.sequence = 1;
+            f.frame = 12;
+            f.plot_name = "Story_Test.xml";
+            f.event_name = "Ev_ScreenText";
+            f.event_type = "STORY_ELAPSED";
+            f.reward_type = "SCREEN_TEXT";
+            f.reward_params = {lua::StoryParam::of_text("TEXT_INTRO_DE"), lua::StoryParam::of_text("10")};
+            galactic_src.push_back(std::move(f));
+        }
+        {
+            lua::StoryFired f;
+            f.sequence = 2;
+            f.frame = 12;
+            f.plot_name = "Story_Test.xml";
+            f.event_name = "Ev_Multimedia";
+            f.event_type = "STORY_TRIGGER";
+            f.reward_type = "MULTIMEDIA";
+            f.reward_params = {
+                lua::StoryParam::of_text("TEXT_MISSING_1926"),
+                lua::StoryParam::of_text("5"),
+                lua::StoryParam::of_text(""),
+                lua::StoryParam::of_text(""),
+                lua::StoryParam::of_text(""),
+                lua::StoryParam::of_text(""),
+                lua::StoryParam::of_text(""),
+                lua::StoryParam::of_text("Speech_Intro_01"),
+                lua::StoryParam::of_text("Advisor_Loop"),
+                lua::StoryParam::of_text("1"),
+            };
+            galactic_src.push_back(std::move(f));
+        }
+        {
+            lua::StoryFired f;
+            f.sequence = 3;
+            f.frame = 12;
+            f.plot_name = "Story_Test.xml";
+            f.event_name = "Ev_MoviePause";
+            f.event_type = "STORY_TRIGGER";
+            f.reward_type = "START_MOVIE";
+            f.reward_params = {lua::StoryParam::of_text("Empire_Pause_Intro")};
+            galactic_src.push_back(std::move(f));
+        }
+        std::vector<lua::StoryFired> tactical_src;
+        {
+            lua::StoryFired f;
+            f.sequence = 4;
+            f.frame = 12;
+            f.plot_name = "Story_Tact.xml";
+            f.event_name = "Ev_Tutorial";
+            f.event_type = "STORY_TRIGGER";
+            f.reward_type = "TUTORIAL_DIALOG";
+            f.reward_params = {lua::StoryParam::of_text("TEXT_TUT_OK"), lua::StoryParam::of_text("1")};
+            tactical_src.push_back(std::move(f));
+        }
+        std::vector<lua::PresentationEvent> lua_src;
+        {
+            lua::PresentationEvent e;
+            e.frame = 12;
+            e.seq = 1;
+            e.op = lua::PresentationOp::GameMessage;
+            lua::PresentationArg arg;
+            arg.kind = lua::PresentationArg::Kind::String;
+            arg.text = "TEXT_HINT_FR";
+            e.args.push_back(std::move(arg));
+            lua_src.push_back(std::move(e));
+        }
+        {
+            lua::PresentationEvent e;
+            e.frame = 12;
+            e.seq = 2;
+            e.op = lua::PresentationOp::PlayBinkMovie;
+            lua::PresentationArg arg;
+            arg.kind = lua::PresentationArg::Kind::String;
+            arg.text = "Empire_Pause_Intro";
+            e.args.push_back(std::move(arg));
+            lua_src.push_back(std::move(e));
+        }
+        {
+            lua::PresentationEvent e;
+            e.frame = 12;
+            e.seq = 3;
+            e.op = lua::PresentationOp::StartCinematicMode;
+            lua_src.push_back(std::move(e));
+        }
+
+        std::vector<const lua::StoryFired*> gal_ptrs;
+        for (const lua::StoryFired& f : galactic_src) gal_ptrs.push_back(&f);
+
+        game::StoryBatchCaptureContext ctx;
+        ctx.session_generation = 7;
+        ctx.mode_instance = 3;
+        ctx.origin_tick = 12;
+        ctx.mode = 1;
+        ctx.stop_advisor = false;
+        ctx.cinematic_rate_lock = true;
+        ctx.movie_pauses_game = [](std::string_view m) { return m == "Empire_Pause_Intro"; };
+
+        copied_batch = game::capture_story_presentation_batch(ctx, batch_seq, {}, gal_ptrs, tactical_src, lua_src,
+                                                              pinned_lookup);
+        ctx.origin_tick = 13;
+        second_batch = game::capture_story_presentation_batch(ctx, batch_seq, {}, {}, {}, {}, pinned_lookup);
+    }
+    // Release pinned table handle too; copied_batch owns every string/UTF-32 buffer.
+    pinned_table.reset();
+
+    CHECK(copied_batch.batch_seq == 1 && second_batch.batch_seq == 2);
+    CHECK(copied_batch.session_generation == 7 && copied_batch.mode_instance == 3 && copied_batch.origin_tick == 12);
+    CHECK(copied_batch.cinematic_rate_lock && !copied_batch.empty() && second_batch.empty());
+    CHECK(copied_batch.rewards.size() == 4);
+
+    // Reward 0: SCREEN_TEXT with non-ASCII UTF-8 + decoded UTF-32.
+    const game::CopiedStoryReward& r0 = copied_batch.rewards[0];
+    CHECK(r0.reward_type == "SCREEN_TEXT" && r0.callback_class == game::StoryCallbackClass::PresentationOnly);
+    CHECK(r0.resolved_text.found && r0.resolved_text.id == "TEXT_INTRO_DE");
+    CHECK(r0.resolved_text.utf8 == "Angriff \xC3\xBC""ber Kuat \xE2\x80\x94 \xE5\xB8\x9D\xE5\x9B\xBD");
+    CHECK(r0.resolved_text.utf32 == U"Angriff \u00FCber Kuat \u2014 \u5E1D\u56FD");
+
+    // Reward 1: MULTIMEDIA with missing text ID fallback + pre-extracted media cues.
+    const game::CopiedStoryReward& r1 = copied_batch.rewards[1];
+    CHECK(r1.reward_type == "MULTIMEDIA" && r1.callback_class == game::StoryCallbackClass::PresentationOnly);
+    CHECK(!r1.resolved_text.found && r1.resolved_text.id == "TEXT_MISSING_1926");
+    CHECK(r1.resolved_text.utf8 == "TEXT_MISSING_1926" && r1.resolved_text.utf32 == U"TEXT_MISSING_1926");
+    CHECK(r1.media_cues.size() == 2 && r1.media_cues[0].kind == game::StoryMediaCue::Kind::Speech &&
+          r1.media_cues[0].name == "Speech_Intro_01" &&
+          r1.media_cues[1].kind == game::StoryMediaCue::Kind::AdvisorMovie &&
+          r1.media_cues[1].name == "Advisor_Loop" && r1.media_cues[1].loop);
+
+    // Reward 2: START_MOVIE with Pause_Game_While_Playing -> TickGating.
+    const game::CopiedStoryReward& r2 = copied_batch.rewards[2];
+    CHECK(r2.reward_type == "START_MOVIE" && r2.callback_class == game::StoryCallbackClass::TickGating);
+    CHECK(r2.media_cues.size() == 1 && r2.media_cues[0].kind == game::StoryMediaCue::Kind::Movie &&
+          r2.media_cues[0].name == "Empire_Pause_Intro");
+
+    // Reward 3: tactical TUTORIAL_DIALOG.
+    const game::CopiedStoryReward& r3 = copied_batch.rewards[3];
+    CHECK(r3.tactical && r3.mode == 1 && r3.resolved_text.found && r3.resolved_text.utf8 == "Press Continue");
+
+    // Lua events: GameMessage (non-ASCII), pausing PlayBinkMovie (TickGating), StartCinematicMode (TickGating).
+    CHECK(copied_batch.lua_events.size() == 3);
+    CHECK(copied_batch.lua_events[0].callback_class == game::StoryCallbackClass::PresentationOnly);
+    CHECK(copied_batch.lua_events[0].resolved_text.found &&
+          copied_batch.lua_events[0].resolved_text.utf32 == U"Flotte d'\u00C9lite");
+    CHECK(copied_batch.lua_events[1].callback_class == game::StoryCallbackClass::TickGating);
+    CHECK(copied_batch.lua_events[2].callback_class == game::StoryCallbackClass::TickGating);
+#endif
+}
+
+// #1926 (Simulation 13a): Gameplay feedback routing via StoryFeedbackRouter + CommandAdmissionQueue + GameSession:
+// monotonic StoryFeedbackId, origin_tick preservation, byte-for-byte command parity with GameSession::notify_story_ui /
+// story_esc_event, delayed delivery, duplicate suppression, stale generation / mode filtering, and replay non-duplication.
+static void story_feedback_router_timing_and_session_1926() {
+    alamo::test::section("#1926 (13a): StoryFeedbackRouter filtering, dedup, queue refusal and GameSession parity");
+    namespace fs = std::filesystem;
+
+    // ---- Part A: Router unit invariants (filtering, dedup, replay suppression, bounded history, retryable refusal) ----
+    {
+        game::StoryFeedbackRouter router(/*max_dedup_history=*/2);
+        game::CommandAdmissionQueue queue(/*inbox_capacity=*/1, /*reply_capacity=*/4);
+        router.set_active_context(/*session_generation=*/2, /*mode_instance=*/5, /*replay_active=*/false);
+        CHECK(router.active_session_generation() == 2 && router.active_mode_instance() == 5 && !router.replay_active());
+        CHECK(std::string_view(game::story_feedback_result_name(game::StoryFeedbackResult::Submitted)) == "submitted");
+
+        // Invalid notification kind rejected cleanly without mutating queue.
+        game::StoryFeedbackEnvelope bad;
+        bad.session_generation = 2;
+        bad.mode_instance = 5;
+        bad.notification.kind = sim::StoryUiEvent::Count;
+        CHECK(router.submit_notification(bad, queue).result == game::StoryFeedbackResult::Invalid);
+        CHECK(queue.inbox_size() == 0);
+
+        // Stale generation and stale mode dropped without touching queue.
+        game::StoryFeedbackEnvelope env;
+        env.session_generation = 1;
+        env.mode_instance = 5;
+        env.origin_tick = 10;
+        env.op_key = 101;
+        env.notification.kind = sim::StoryUiEvent::MovieDone;
+        env.notification.name = "Intro_Movie";
+        CHECK(router.submit_notification(env, queue).result == game::StoryFeedbackResult::StaleGeneration);
+        env.session_generation = 2;
+        env.mode_instance = 4;
+        CHECK(router.submit_notification(env, queue).result == game::StoryFeedbackResult::StaleMode);
+        CHECK(queue.inbox_size() == 0);
+
+        // Valid submit succeeds with monotonic feedback_id == 1.
+        env.mode_instance = 5;
+        const game::StoryFeedbackReceipt r1 = router.submit_notification(env, queue);
+        CHECK(r1.submitted() && r1.feedback_id == 1 && r1.origin_tick == 10 && r1.admission.stage == game::AckStage::Accepted);
+
+        // Duplicate op_key on same channel is suppressed even before queue drains.
+        CHECK(router.submit_notification(env, queue).result == game::StoryFeedbackResult::Duplicate);
+
+        // Different channel (SpeechDone) with same op_key is NOT a duplicate, but queue is full (cap 1) -> RefusedQueue.
+        game::StoryFeedbackEnvelope speech = env;
+        speech.notification.kind = sim::StoryUiEvent::SpeechDone;
+        speech.notification.name = "Speech_Intro";
+        const game::StoryFeedbackReceipt full_refusal = router.submit_notification(speech, queue);
+        CHECK(full_refusal.result == game::StoryFeedbackResult::RefusedQueue);
+        CHECK(full_refusal.admission.refusal == game::AdmissionRefusal::InboxFull);
+
+        // After expanding queue capacity, retrying `speech` succeeds (RefusedQueue did NOT poison dedup!).
+        queue.set_capacities(8, 16);
+        const game::StoryFeedbackReceipt r2 = router.submit_notification(speech, queue);
+        CHECK(r2.submitted() && r2.feedback_id == 2 && r2.origin_tick == 10);
+        CHECK(router.submit_notification(speech, queue).result == game::StoryFeedbackResult::Duplicate);
+
+        // Story ESC with op_key 101 also succeeds on its own channel and deduplicates repeats.
+        const game::StoryFeedbackReceipt esc1 = router.submit_story_esc(2, 5, 11, 101, queue);
+        CHECK(esc1.submitted() && esc1.feedback_id == 3 && esc1.origin_tick == 11);
+        CHECK(router.submit_story_esc(2, 5, 11, 101, queue).result == game::StoryFeedbackResult::Duplicate);
+
+        // Explicit caller feedback_id dedup + monotonic continuation.
+        game::StoryFeedbackEnvelope explicit_env = env;
+        explicit_env.feedback_id = 10;
+        explicit_env.op_key = 0;
+        const game::StoryFeedbackReceipt r10 = router.submit_notification(explicit_env, queue);
+        CHECK(r10.submitted() && r10.feedback_id == 10);
+        CHECK(router.submit_notification(explicit_env, queue).result == game::StoryFeedbackResult::Duplicate);
+        explicit_env.feedback_id = game::kNoStoryFeedbackId;
+        const game::StoryFeedbackReceipt r11 = router.submit_notification(explicit_env, queue);
+        CHECK(r11.submitted() && r11.feedback_id == 11);
+
+        // Mode change clears per-(gen, mode) dedup history while keeping StoryFeedbackId monotonic.
+        router.set_active_context(2, 6, false);
+        env.mode_instance = 6;
+        const game::StoryFeedbackReceipt r12 = router.submit_notification(env, queue);
+        CHECK(r12.submitted() && r12.feedback_id == 12);
+
+        // Replay mode suppresses without enqueueing.
+        const size_t inbox_before_replay = queue.inbox_size();
+        router.set_replay_active(true);
+        CHECK(router.submit_notification(env, queue).result == game::StoryFeedbackResult::SuppressedReplay);
+        CHECK(router.submit_story_esc(2, 6, 12, 999, queue).result == game::StoryFeedbackResult::SuppressedReplay);
+        CHECK(queue.inbox_size() == inbox_before_replay);
+
+        const game::StoryFeedbackStats st = router.stats();
+        CHECK(st.submitted == 6 && st.suppressed_replay == 2 && st.dropped_stale_gen == 1 &&
+              st.dropped_stale_mode == 1 && st.dropped_duplicate == 4 && st.refused_queue == 1);
+    }
+
+    // ---- Part B: Live GameSession + CommandAdmissionQueue byte-for-byte parity, delayed delivery & replay ----
+    const fs::path root = fs::temp_directory_path() / "alamo_story_feedback_1926";
+    std::error_code ec;
+    remove_all_long(root, ec);
+    const fs::path xml = root / "Data/XML";
+    const char* kTypes = R"(<GS>
+ <Planet Name="GS_Planet"><Behavior>PLANET</Behavior><Terrain>Temperate</Terrain><Planet_Credit_Value>10</Planet_Credit_Value></Planet>
+ <SpaceUnit Name="GS_Frigate"><Victory_Relevant>Yes</Victory_Relevant>
+  <Tactical_Health>900</Tactical_Health><Max_Speed>3.0</Max_Speed><Max_Rate_Of_Turn>2.0</Max_Rate_Of_Turn>
+  <Hyperspace>Yes</Hyperspace><Hyperspace_Speed>1.5</Hyperspace_Speed><AI_Combat_Power>1000</AI_Combat_Power>
+  <CategoryMask>Frigate</CategoryMask><Population_Value>2</Population_Value><Armor_Type>Armor_Ship</Armor_Type>
+  <Behavior>SELECTABLE</Behavior><SpaceBehavior>STARSHIP_LOCOMOTOR, REVEAL</SpaceBehavior>
+  <Space_FOW_Reveal_Range>800</Space_FOW_Reveal_Range></SpaceUnit>
+</GS>
+)";
+    const char* kFactions = R"(<Factions>
+ <Faction Name="Empire"><Is_Playable>Yes</Is_Playable><Basic_AI>BasicEmpire</Basic_AI><Can_Control_Planets>Yes</Can_Control_Planets>
+  <Space_Tactical_Unit_Cap>20</Space_Tactical_Unit_Cap></Faction>
+</Factions>
+)";
+    alamo::test::write_file(xml / "GameObjectFiles.xml", "<GameObjectFiles><File>GSTypes.xml</File></GameObjectFiles>\n");
+    alamo::test::write_file(xml / "GSTypes.xml", alamo::test::with_galactic_dummies(kTypes));
+    alamo::test::write_file(xml / "HardPointDataFiles.xml", "<Hard_Point_Files></Hard_Point_Files>\n");
+    alamo::test::write_file(xml / "FactionFiles.xml", "<FactionFiles><File>GSFactions.xml</File></FactionFiles>\n");
+    alamo::test::write_file(xml / "GSFactions.xml", kFactions);
+    alamo::test::write_file(xml / "TradeRouteFiles.xml", "<TradeRouteFiles></TradeRouteFiles>\n");
+    alamo::test::write_file(xml / "CampaignFiles.xml", "<CampaignFiles><File>GSCampaigns.xml</File></CampaignFiles>\n");
+    alamo::test::write_file(
+        xml / "GSCampaigns.xml",
+        "<Campaigns><Campaign Name=\"GC_1926\"><Locations>GS_Planet</Locations>"
+        "<Is_Listed>Yes</Is_Listed><Starting_Active_Player>Empire</Starting_Active_Player>"
+        "<Starting_Credits>Empire, 1000</Starting_Credits>"
+        "<Starting_Tech_Level>Empire, 1</Starting_Tech_Level>"
+        "<Story_Name>Empire, Story_Plots_1926.xml</Story_Name>"
+        "<Starting_Forces>Empire, GS_Planet, GS_Frigate</Starting_Forces>"
+        "</Campaign></Campaigns>\n");
+    alamo::test::write_file(
+        xml / "Story_Plots_1926.xml",
+        "<Story_Mode_Plots><Active_Plot>Story_1926.xml</Active_Plot><Suspended_Plot /></Story_Mode_Plots>\n");
+    alamo::test::write_file(
+        xml / "Story_1926.xml",
+        "<Story>\n"
+        " <Event Name=\"OnMovieDone\"><Event_Type>STORY_MOVIE_DONE</Event_Type><Event_Param1>Intro_1926</Event_Param1>"
+        "<Reward_Type>SET_FLAG</Reward_Type><Reward_Param1>MovieDoneFlag</Reward_Param1><Reward_Param2>1</Reward_Param2></Event>\n"
+        " <Event Name=\"OnSpeechDone\"><Event_Type>STORY_SPEECH_DONE</Event_Type><Event_Param1>Speech_1926</Event_Param1>"
+        "<Reward_Type>SET_FLAG</Reward_Type><Reward_Param1>SpeechDoneFlag</Reward_Param1><Reward_Param2>1</Reward_Param2></Event>\n"
+        " <Event Name=\"OnContinue\"><Event_Type>STORY_GENERIC</Event_Type><Event_Param1>Continue_Tutorial</Event_Param1>"
+        "<Perpetual>True</Perpetual></Event>\n"
+        "</Story>\n");
+    alamo::test::write_file(
+        xml / "GameConstants.xml",
+        "<GameConstants><Damage_Types>Damage_Default</Damage_Types>"
+        "<Armor_Types>Armor_Default, Armor_Ship</Armor_Types></GameConstants>\n");
+
+    game::GameData data;
+    std::string err;
+    CHECK(game::load_game_data_dir(path_to_utf8(root), data, &err));
+    game::SessionSpec spec;
+    spec.kind = game::SessionKind::Campaign;
+    spec.campaign = "GC_1926";
+    spec.seed = 1926;
+
+    sim::StoryUiNotification n_movie;
+    n_movie.kind = sim::StoryUiEvent::MovieDone;
+    n_movie.name = "Intro_1926";
+
+    sim::StoryUiNotification n_speech;
+    n_speech.kind = sim::StoryUiEvent::SpeechDone;
+    n_speech.name = "Speech_1926";
+
+    sim::StoryUiNotification n_generic;
+    n_generic.kind = sim::StoryUiEvent::Generic;
+    n_generic.name = "Continue_Tutorial";
+
+    // Run 1: Direct GameSession::notify_story_ui + story_esc_event reference.
+    commands::CommandRecording direct_rec;
+    std::vector<CrcRecord> direct_crc;
+    game::PortEventStats direct_port;
+    {
+        jobs::JobSystem js(jobs::JobSystemConfig{0});
+        game::GameSession s(data, js, spec);
+        std::vector<std::string> diag;
+        CHECK(s.start(&diag, nullptr, &direct_rec));
+        CHECK(s.tick());
+        CHECK(s.notify_story_ui(n_movie));
+        CHECK(s.notify_story_ui(n_speech));
+        CHECK(s.notify_story_ui(n_generic));
+        CHECK(s.submit(game::story_esc_event()).ok());
+        for (int i = 0; i < 6; ++i) CHECK(s.tick());
+        direct_crc = s.host().crc_log().records;
+        direct_port = s.port_stats();
+    }
+
+    // Run 2: Routed through StoryFeedbackRouter + CommandAdmissionQueue::enqueue_gameplay_feedback.
+    commands::CommandRecording routed_rec;
+    std::vector<CrcRecord> routed_crc;
+    game::PortEventStats routed_port;
+    uint64_t normal_effect_tick = 0;
+    {
+        jobs::JobSystem js(jobs::JobSystemConfig{0});
+        game::GameSession s(data, js, spec);
+        std::vector<std::string> diag;
+        CHECK(s.start(&diag, nullptr, &routed_rec));
+        CHECK(s.tick());
+
+        game::CommandAdmissionQueue queue;
+        game::StoryFeedbackRouter router;
+        router.set_active_context(1, 1, false);
+
+        const uint64_t origin_tick = s.ticks();
+        const auto r_mov = router.submit_notification({0, 1, 1, origin_tick, 501, n_movie}, queue);
+        const auto r_mov_dup = router.submit_notification({0, 1, 1, origin_tick, 501, n_movie}, queue);
+        const auto r_stale_gen = router.submit_notification({0, 0, 1, origin_tick, 502, n_speech}, queue);
+        const auto r_stale_mode = router.submit_notification({0, 1, 9, origin_tick, 503, n_speech}, queue);
+        const auto r_sp = router.submit_notification({0, 1, 1, origin_tick, 504, n_speech}, queue);
+        const auto r_gen = router.submit_notification({0, 1, 1, origin_tick, 505, n_generic}, queue);
+        const auto r_gen_dup = router.submit_notification({0, 1, 1, origin_tick, 505, n_generic}, queue);
+        const auto r_esc = router.submit_story_esc(1, 1, origin_tick, 506, queue);
+        const auto r_esc_dup = router.submit_story_esc(1, 1, origin_tick, 506, queue);
+
+        CHECK(r_mov.submitted() && r_mov.feedback_id == 1);
+        CHECK(r_mov_dup.result == game::StoryFeedbackResult::Duplicate);
+        CHECK(r_stale_gen.result == game::StoryFeedbackResult::StaleGeneration);
+        CHECK(r_stale_mode.result == game::StoryFeedbackResult::StaleMode);
+        CHECK(r_sp.submitted() && r_sp.feedback_id == 2);
+        CHECK(r_gen.submitted() && r_gen.feedback_id == 3);
+        CHECK(r_gen_dup.result == game::StoryFeedbackResult::Duplicate);
+        CHECK(r_esc.submitted() && r_esc.feedback_id == 4);
+        CHECK(r_esc_dup.result == game::StoryFeedbackResult::Duplicate);
+
+        const auto drained = queue.drain_on_owner(s, 1, 1);
+        CHECK(drained.commands_scheduled == 4 && drained.refused == 0);
+        std::vector<game::AdmissionAck> replies;
+        queue.take_replies(replies);
+        CHECK(replies.size() == 4);
+        normal_effect_tick = replies[0].effect_tick;
+        for (size_t i = 0; i < replies.size(); ++i) {
+            CHECK(replies[i].stage == game::AckStage::Scheduled && replies[i].is_gameplay_feedback);
+            const auto rec = router.find_record_by_request(replies[i].id);
+            CHECK(rec.has_value() && rec->feedback_id == static_cast<game::StoryFeedbackId>(i + 1) &&
+                  rec->origin_tick == origin_tick);
+        }
+
+        for (int i = 0; i < 6; ++i) CHECK(s.tick());
+        routed_crc = s.host().crc_log().records;
+        routed_port = s.port_stats();
+#ifdef ALAMO_SIM_HAVE_STORY
+        if (const sim::StorySession* story = s.host().story(); story && story->plot_set_count() > 0) {
+            CHECK(story->model(0).flag("MovieDoneFlag") == 1);
+            CHECK(story->model(0).flag("SpeechDoneFlag") == 1);
+        }
+#endif
+    }
+
+    // Exact byte-for-byte command stream parity and identical CRC log.
+    CHECK(routed_rec.to_bytes() == direct_rec.to_bytes());
+    CHECK(routed_crc == direct_crc);
+    CHECK(routed_port.story_ui == direct_port.story_ui && routed_port.story_esc == direct_port.story_esc);
+    CHECK(routed_port.story_ui == 3 && routed_port.story_esc == 1);
+
+    // Run 3: Delayed delivery preserves origin_tick while advancing effect_tick to the actual admission tick,
+    // emits identical serialized command payload bytes to immediate delivery, rejects stale-mode callbacks with
+    // zero newly admitted recording bytes, and admits valid new-mode callbacks with strictly greater StoryFeedbackId.
+    {
+        jobs::JobSystem js(jobs::JobSystemConfig{0});
+        jobs::JobSystem ref_js(jobs::JobSystemConfig{0});
+        game::GameSession s(data, js, spec);
+        game::GameSession ref_s(data, ref_js, spec);
+        commands::CommandRecording delayed_rec;
+        commands::CommandRecording expected_delayed_rec;
+        std::vector<std::string> diag;
+        CHECK(s.start(&diag, nullptr, &delayed_rec));
+        CHECK(ref_s.start(&diag, nullptr, &expected_delayed_rec));
+        CHECK(s.tick());
+        CHECK(ref_s.tick());
+        const uint64_t captured_origin_tick = s.ticks();
+
+        // Simulate 3 ticks of presentation delay before callback arrives.
+        for (int i = 0; i < 3; ++i) {
+            CHECK(s.tick());
+            CHECK(ref_s.tick());
+        }
+
+        game::CommandAdmissionQueue queue;
+        game::StoryFeedbackRouter router;
+        router.set_active_context(1, 1, false);
+        const auto delayed_r = router.submit_notification({0, 1, 1, captured_origin_tick, 701, n_movie}, queue);
+        CHECK(delayed_r.submitted() && delayed_r.feedback_id == 1 && delayed_r.origin_tick == captured_origin_tick);
+        const auto drained = queue.drain_on_owner(s, 1, 1);
+        CHECK(drained.commands_scheduled == 1);
+        std::vector<game::AdmissionAck> replies;
+        queue.take_replies(replies);
+        CHECK(replies.size() == 1 && replies[0].stage == game::AckStage::Scheduled && replies[0].is_gameplay_feedback);
+        const uint64_t delayed_effect_tick = replies[0].effect_tick;
+        const commands::SubmitResult ref_movie_sub = ref_s.submit(game::story_ui_event(n_movie));
+        CHECK(ref_movie_sub.ok());
+        CHECK(delayed_effect_tick == ref_movie_sub.scheduled_tick);
+        CHECK(delayed_effect_tick == normal_effect_tick + 3 && delayed_effect_tick > normal_effect_tick);
+        const auto rec = router.find_record_by_request(replies[0].id);
+        CHECK(rec.has_value() && rec->origin_tick == captured_origin_tick && rec->feedback_id == delayed_r.feedback_id);
+
+        // Drain the delayed batch into the recordings and verify exact payload + stream byte parity.
+        CHECK(delayed_effect_tick < s.ticks() + 16);
+        while (s.ticks() <= delayed_effect_tick) {
+            CHECK(s.tick());
+            CHECK(ref_s.tick());
+        }
+        CHECK(delayed_rec.batches.size() == 1 && delayed_rec.batches[0].tick == delayed_effect_tick &&
+              delayed_rec.batches[0].commands.size() == 1);
+        CHECK(!direct_rec.batches.empty() && direct_rec.batches[0].commands.size() == 4);
+        std::vector<uint8_t> immediate_movie_payload;
+        std::vector<uint8_t> delayed_movie_payload;
+        commands::encode_payload(direct_rec.batches[0].commands[0].payload, immediate_movie_payload);
+        commands::encode_payload(delayed_rec.batches[0].commands[0].payload, delayed_movie_payload);
+        CHECK(delayed_movie_payload == immediate_movie_payload);
+        const std::vector<uint8_t> bytes_before_mode_switch = delayed_rec.to_bytes();
+        CHECK(bytes_before_mode_switch == expected_delayed_rec.to_bytes());
+        CHECK(s.port_stats().story_ui == 1);
+
+        // Mode switches to 2 before a delayed callback from mode 1 arrives -> dropped cleanly with 0 admitted bytes.
+        router.set_active_context(1, 2, false);
+        CHECK(router.active_mode_instance() == 2);
+        CHECK(router.submit_notification({0, 1, 1, captured_origin_tick, 702, n_speech}, queue).result ==
+              game::StoryFeedbackResult::StaleMode);
+        CHECK(queue.inbox_size() == 0);
+        CHECK(queue.drain_on_owner(s, 1, 2).commands_scheduled == 0);
+        for (int i = 0; i < 2; ++i) {
+            CHECK(s.tick());
+            CHECK(ref_s.tick());
+        }
+        const std::vector<uint8_t> bytes_after_stale = delayed_rec.to_bytes();
+        CHECK(delayed_rec.batches.size() == 1 && delayed_rec.command_count() == 1);
+        CHECK(bytes_after_stale.size() == bytes_before_mode_switch.size());
+        CHECK(bytes_after_stale == expected_delayed_rec.to_bytes());
+        CHECK(s.port_stats().story_ui == 1);
+
+        // Valid new-mode (mode 2) feedback is admitted with strictly greater StoryFeedbackId, expected effect_tick,
+        // and exact expected command stream bytes.
+        const uint64_t mode2_origin_tick = s.ticks();
+        const auto mode2_r = router.submit_notification({0, 1, 2, mode2_origin_tick, 703, n_generic}, queue);
+        CHECK(mode2_r.submitted() && mode2_r.feedback_id > delayed_r.feedback_id &&
+              mode2_r.feedback_id == delayed_r.feedback_id + 1 && mode2_r.origin_tick == mode2_origin_tick);
+        const auto drained_mode2 = queue.drain_on_owner(s, 1, 2);
+        CHECK(drained_mode2.commands_scheduled == 1);
+        replies.clear();
+        queue.take_replies(replies);
+        CHECK(replies.size() == 1 && replies[0].stage == game::AckStage::Scheduled && replies[0].is_gameplay_feedback);
+        const uint64_t mode2_effect_tick = replies[0].effect_tick;
+        const commands::SubmitResult ref_mode2_sub = ref_s.submit(game::story_ui_event(n_generic));
+        CHECK(ref_mode2_sub.ok());
+        CHECK(mode2_effect_tick == ref_mode2_sub.scheduled_tick && mode2_effect_tick > delayed_effect_tick);
+        const auto rec2 = router.find_record_by_request(replies[0].id);
+        CHECK(rec2.has_value() && rec2->feedback_id == mode2_r.feedback_id &&
+              rec2->origin_tick == mode2_origin_tick && rec2->mode_instance == 2);
+
+        CHECK(mode2_effect_tick < s.ticks() + 16);
+        while (s.ticks() <= mode2_effect_tick) {
+            CHECK(s.tick());
+            CHECK(ref_s.tick());
+        }
+        const std::vector<uint8_t> bytes_after_mode2 = delayed_rec.to_bytes();
+        CHECK(delayed_rec.batches.size() == 2 && delayed_rec.command_count() == 2);
+        CHECK(delayed_rec.batches[1].tick == mode2_effect_tick && delayed_rec.batches[1].commands.size() == 1);
+        CHECK(bytes_after_mode2.size() > bytes_after_stale.size());
+        CHECK(bytes_after_mode2 == expected_delayed_rec.to_bytes());
+        std::vector<uint8_t> immediate_generic_payload;
+        std::vector<uint8_t> mode2_generic_payload;
+        commands::encode_payload(direct_rec.batches[0].commands[2].payload, immediate_generic_payload);
+        commands::encode_payload(delayed_rec.batches[1].commands[0].payload, mode2_generic_payload);
+        CHECK(mode2_generic_payload == immediate_generic_payload);
+        CHECK(s.port_stats().story_ui == 2);
+        CHECK(s.host().crc_log().records == ref_s.host().crc_log().records);
+    }
+
+    // Run 4: Replay mode suppresses live callbacks (never enqueues or records twice) and reproduces exact CRC log.
+    {
+        jobs::JobSystem js(jobs::JobSystemConfig{0});
+        game::GameSession s(data, js, spec);
+        std::vector<std::string> diag;
+        CHECK(s.start(&diag, &routed_rec, nullptr));
+        CHECK(s.replay_active());
+
+        game::CommandAdmissionQueue queue;
+        game::StoryFeedbackRouter router;
+        router.set_active_context(1, 1, /*replay_active=*/true);
+
+        CHECK(s.tick());
+        CHECK(router.submit_notification({0, 1, 1, s.ticks(), 801, n_movie}, queue).result ==
+              game::StoryFeedbackResult::SuppressedReplay);
+        CHECK(router.submit_notification({0, 1, 1, s.ticks(), 802, n_speech}, queue).result ==
+              game::StoryFeedbackResult::SuppressedReplay);
+        CHECK(router.submit_story_esc(1, 1, s.ticks(), 803, queue).result ==
+              game::StoryFeedbackResult::SuppressedReplay);
+        CHECK(queue.inbox_size() == 0);
+        for (int i = 0; i < 6; ++i) CHECK(s.tick());
+
+        CHECK(s.host().crc_log().records == routed_crc);
+        CHECK(s.port_stats().story_ui == 3 && s.port_stats().story_esc == 1);
+    }
+
+    remove_all_long(root, ec);
+}
+
+// #1927 (Simulation 13b): StoryPresentationBatch classification drives MediaGateFence + SimGatePoller:
+// PresentationOnly rewards open zero gates and advance controlled-clock ticks unimpeded every 33 ms;
+// TickGating START_MOVIE (movie_pauses_game == true) opens a PausingMovie gate that holds SimHold::Movie across
+// multiple periods while controls still service, refuses ack without STORY_MOVIE_DONE, and advances the next tick
+// immediately only after supply_feedback_and_ack delivers STORY_MOVIE_DONE.
+static void story_presentation_batch_and_media_gate_1927() {
+#ifdef ALAMO_SIM_HAVE_STORY
+    alamo::test::section("#1927 (13b): StoryPresentationBatch -> MediaGateFence + SimGatePoller");
+    constexpr uint64_t kGen = 4;
+    constexpr uint64_t kMode = 2;
+
+    game::SimGatePoller poller(33, 33);
+    game::MediaGateFence fence;
+    game::SimGateInput base;
+    base.screen = game::SimGateInput::Screen::Battle;
+    base.session = true;
+
+    const game::StoryTextLookup text_lookup = [](std::string_view id, std::string& out) {
+        if (id == "TEXT_BRIEF_1927") {
+            out = "Fleet ready for jump";
+            return true;
+        }
+        return false;
+    };
+
+    uint64_t batch_seq = 0;
+    uint64_t sim_tick = 0;
+    bool pending_control = false;
+    uint32_t controls_applied = 0;
+    std::vector<std::string> timeline;
+    std::vector<sim::StoryUiNotification> admitted_notifications;
+
+    auto admit = [&](const game::MediaGateFeedback& fb) {
+        sim::StoryUiNotification n;
+        CHECK(game::read_story_ui_event(fb.event, n));
+        admitted_notifications.push_back(n);
+        timeline.push_back("feedback:" + n.name);
+    };
+    auto service = [&]() -> game::SimGatePoller::ControlPollState {
+        game::SimGatePoller::ControlPollState cs;
+        if (pending_control) {
+            pending_control = false;
+            ++controls_applied;
+            ++cs.serviced;
+        }
+        return cs;
+    };
+    auto step_one = [&](uint64_t& after) -> bool {
+        ++sim_tick;
+        after = sim_tick;
+        timeline.push_back("tick:" + std::to_string(sim_tick));
+        return true;
+    };
+
+    auto open_gating_rewards = [&](const game::StoryPresentationBatch& batch) {
+        std::vector<game::MediaGateOpId> opened;
+        for (const game::CopiedStoryReward& r : batch.rewards) {
+            if (r.callback_class != game::StoryCallbackClass::TickGating) continue;
+            if (r.reward_type == "START_MOVIE" && !r.params.empty()) {
+                opened.push_back(fence.open_gate(game::MediaGateRequest::pausing_movie(
+                    batch.session_generation, batch.mode_instance, batch.origin_tick, r.params[0])));
+            }
+        }
+        return opened;
+    };
+
+    game::StoryBatchCaptureContext ctx;
+    ctx.session_generation = kGen;
+    ctx.mode_instance = kMode;
+    ctx.origin_tick = 0;
+    ctx.mode = 1;
+    ctx.movie_pauses_game = [](std::string_view m) { return m == "Empire_Pause_Intro"; };
+
+    // Phase 1: PresentationOnly batch (SCREEN_TEXT + non-pausing advisor COMMANDBAR_MOVIE).
+    {
+        std::vector<lua::StoryFired> pres_src;
+        {
+            lua::StoryFired f;
+            f.sequence = 1;
+            f.frame = 0;
+            f.plot_name = "Story_1927.xml";
+            f.event_name = "Ev_BriefText";
+            f.event_type = "STORY_ELAPSED";
+            f.reward_type = "SCREEN_TEXT";
+            f.reward_params = {lua::StoryParam::of_text("TEXT_BRIEF_1927"), lua::StoryParam::of_text("5")};
+            pres_src.push_back(std::move(f));
+        }
+        {
+            lua::StoryFired f;
+            f.sequence = 2;
+            f.frame = 0;
+            f.plot_name = "Story_1927.xml";
+            f.event_name = "Ev_AdvisorLoop";
+            f.event_type = "STORY_TRIGGER";
+            f.reward_type = "COMMANDBAR_MOVIE";
+            f.reward_params = {lua::StoryParam::of_text("Advisor_NonPausing"), lua::StoryParam::of_text("1")};
+            pres_src.push_back(std::move(f));
+        }
+        std::vector<const lua::StoryFired*> ptrs;
+        for (const lua::StoryFired& f : pres_src) ptrs.push_back(&f);
+
+        const game::StoryPresentationBatch pres_batch =
+            game::capture_story_presentation_batch(ctx, batch_seq, {}, ptrs, {}, {}, text_lookup);
+        CHECK(pres_batch.rewards.size() == 2);
+        CHECK(pres_batch.rewards[0].callback_class == game::StoryCallbackClass::PresentationOnly &&
+              pres_batch.rewards[0].resolved_text.found &&
+              pres_batch.rewards[0].resolved_text.utf8 == "Fleet ready for jump");
+        CHECK(pres_batch.rewards[1].callback_class == game::StoryCallbackClass::PresentationOnly &&
+              pres_batch.rewards[1].media_cues.size() == 1 &&
+              pres_batch.rewards[1].media_cues[0].kind == game::StoryMediaCue::Kind::AdvisorMovie &&
+              pres_batch.rewards[1].media_cues[0].name == "Advisor_NonPausing" &&
+              pres_batch.rewards[1].media_cues[0].loop);
+
+        const auto opened = open_gating_rewards(pres_batch);
+        CHECK(opened.empty());
+        CHECK(fence.active_gate_count() == 0 && !fence.has_active_gate(kGen, kMode) &&
+              fence.stats().gates_opened == 0);
+    }
+
+    // Controlled clock advances unimpeded on every 33 ms period.
+    for (uint32_t i = 0; i < 3; ++i) {
+        const auto r =
+            game::poll_with_media_gate(poller, fence, kGen, kMode, i * 33u, base, admit, service, step_one);
+        CHECK(!r.held_by_media_gate && r.poll.hold == game::SimHold::None && r.poll.ticked);
+        CHECK(r.poll.tick_after == static_cast<uint64_t>(i + 1) && sim_tick == static_cast<uint64_t>(i + 1));
+    }
+
+    // Phase 2: TickGating batch (START_MOVIE with movie_pauses_game == true).
+    game::MediaGateOpId movie_op = game::kNoMediaGateOpId;
+    {
+        ctx.origin_tick = sim_tick;
+        lua::StoryFired f;
+        f.sequence = 3;
+        f.frame = static_cast<uint32_t>(sim_tick);
+        f.plot_name = "Story_1927.xml";
+        f.event_name = "Ev_PauseMovie";
+        f.event_type = "STORY_TRIGGER";
+        f.reward_type = "START_MOVIE";
+        f.reward_params = {lua::StoryParam::of_text("Empire_Pause_Intro")};
+        const lua::StoryFired* ptrs[] = {&f};
+
+        const game::StoryPresentationBatch gating_batch =
+            game::capture_story_presentation_batch(ctx, batch_seq, {}, ptrs, {}, {}, text_lookup);
+        CHECK(gating_batch.rewards.size() == 1);
+        CHECK(gating_batch.rewards[0].reward_type == "START_MOVIE" &&
+              gating_batch.rewards[0].callback_class == game::StoryCallbackClass::TickGating);
+        CHECK(gating_batch.rewards[0].media_cues.size() == 1 &&
+              gating_batch.rewards[0].media_cues[0].kind == game::StoryMediaCue::Kind::Movie &&
+              gating_batch.rewards[0].media_cues[0].name == "Empire_Pause_Intro");
+
+        const auto opened = open_gating_rewards(gating_batch);
+        CHECK(opened.size() == 1 && opened[0] != game::kNoMediaGateOpId);
+        movie_op = opened[0];
+        CHECK(fence.has_active_gate(kGen, kMode) && fence.active_gate_count() == 1);
+    }
+
+    // Controlled clock holds (SimHold::Movie, ticked == false) across multiple 33 ms periods while controls service.
+    for (uint32_t period = 3; period < 6; ++period) {
+        if (period == 4) pending_control = true;
+        const auto r =
+            game::poll_with_media_gate(poller, fence, kGen, kMode, period * 33u, base, admit, service, step_one);
+        CHECK(r.held_by_media_gate && r.poll.hold == game::SimHold::Movie && !r.poll.ticked && sim_tick == 3);
+        if (period == 4) CHECK(r.poll.controls_serviced == 1 && controls_applied == 1);
+    }
+    CHECK(controls_applied == 1 && admitted_notifications.empty());
+
+    // Refuses ack without STORY_MOVIE_DONE feedback (MissingRequiredFeedback) and keeps holding.
+    CHECK(fence.acknowledge(movie_op, kGen, kMode) == game::MediaGateAckStatus::MissingRequiredFeedback);
+    CHECK(fence.has_active_gate(kGen, kMode) && fence.stats().rejected_missing_feedback == 1);
+    {
+        const auto r = game::poll_with_media_gate(poller, fence, kGen, kMode, 198u, base, admit, service, step_one);
+        CHECK(r.held_by_media_gate && r.poll.hold == game::SimHold::Movie && !r.poll.ticked && sim_tick == 3);
+    }
+
+    // Advances the next tick immediately ONLY after supply_feedback_and_ack delivers STORY_MOVIE_DONE.
+    CHECK(fence.supply_feedback_and_ack(movie_op, kGen, kMode,
+                                        game::make_movie_done_feedback("Empire_Pause_Intro")) ==
+          game::MediaGateAckStatus::Acknowledged);
+    CHECK(!fence.has_active_gate(kGen, kMode) && fence.active_gate_count() == 0);
+    {
+        const auto r = game::poll_with_media_gate(poller, fence, kGen, kMode, 198u, base, admit, service, step_one);
+        CHECK(!r.held_by_media_gate && r.poll.hold == game::SimHold::None && r.reserved_feedback_drained == 1 &&
+              r.poll.ticked && r.poll.tick_after == 4 && sim_tick == 4);
+    }
+    CHECK(admitted_notifications.size() == 1 &&
+          admitted_notifications[0].kind == sim::StoryUiEvent::MovieDone &&
+          admitted_notifications[0].name == "Empire_Pause_Intro" && !admitted_notifications[0].tactical);
+    CHECK(timeline.size() == 5 && timeline[0] == "tick:1" && timeline[1] == "tick:2" && timeline[2] == "tick:3" &&
+          timeline[3] == "feedback:Empire_Pause_Intro" && timeline[4] == "tick:4");
+    CHECK(fence.stats().gates_opened == 1 && fence.stats().gates_acknowledged == 1 &&
+          fence.stats().feedback_reserved_delivered == 1);
+#endif
+}
+
 int main() {
     advisor_portrait();
     text_test();
@@ -961,5 +1859,9 @@ int main() {
     first_reward_test();    // #1385
     holocron_auto_open_test();  // #1528
     ordered_notice_victory_intro_05b();  // #1913 (05b)
+    story_callback_inventory_1926();  // #1926 (13a)
+    story_presentation_batch_copy_1926();  // #1926 (13a)
+    story_feedback_router_timing_and_session_1926();  // #1926 (13a)
+    story_presentation_batch_and_media_gate_1927();  // #1927 (13b)
     return alamo::test::report("alamo_game_story_present_tests");
 }

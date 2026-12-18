@@ -26,6 +26,8 @@
 
 namespace alamo::game {
 
+class MediaGateFence;
+
 struct SimOwnerTiming {
     uint64_t sequence = 0;      // 0 = initial capture, 1..N = tick captures
     uint64_t tick = 0;          // owner ticks completed (0 = initial)
@@ -86,6 +88,9 @@ struct SimOwnerConfig {
     bool block_when_full = false;        // true = producer blocks until space or stop; false = drop oldest queued
     uint64_t hold_tick = 0;              // > 0: hold before this 1-based tick for hold_ms
     uint32_t hold_ms = 0;
+    MediaGateFence* media_gate = nullptr;  // #1927 (13b): optional tick-gating media fence
+    uint64_t session_generation = 1;
+    uint64_t mode_instance = 1;
     bool allow_isolated_profile = false; // #1924: allow isolated per-workload profiling (#1918) while running
 };
 
