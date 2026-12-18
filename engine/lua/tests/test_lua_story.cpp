@@ -1639,6 +1639,79 @@ static void test_enter_family_rules() {
     CHECK(one(E, {"Kuat", nullptr, nullptr, "Awing"}, nf) == 0);
 }
 
+// #1908 (09e): Lua Add_Dialog_Text resolves translated, non-ASCII and missing IDs from a pinned immutable text source
+// even after the UI fixture that created it is released, and keeps that source valid through VM shutdown.
+static void test_immutable_text_source() {
+    struct UiTextFixture {
+        std::map<std::string, std::string> entries;
+        bool alive = true;
+        ~UiTextFixture() { alive = false; }
+    };
+    auto ui_fixture = std::make_unique<UiTextFixture>();
+    ui_fixture->entries["TEXT_GREET"] = "Welcome to %s!";
+    ui_fixture->entries["TEXT_NONASCII"] = "Angriff \xC3\xBC""ber Kuat \xE2\x80\x94 \xE5\xB8\x9D\xE5\x9B\xBD: %s";
+    ui_fixture->entries["TEXT_UNIT"] = "\xC3\x89""toile";
+
+    const auto inline_lookup = [&](std::string_view id, std::string& out) {
+        if (!ui_fixture || !ui_fixture->alive) return false;
+        if (const auto it = ui_fixture->entries.find(std::string(id)); it != ui_fixture->entries.end()) {
+            out = it->second;
+            return true;
+        }
+        return false;
+    };
+    auto pinned = std::make_shared<const std::map<std::string, std::string>>(ui_fixture->entries);
+    const auto pinned_lookup = [pinned](std::string_view id, std::string& out) {
+        if (const auto it = pinned->find(std::string(id)); it != pinned->end()) {
+            out = it->second;
+            return true;
+        }
+        return false;
+    };
+
+    const char* const kTextPlot09e = "<Story><Event Name=\"Ev\"><Event_Type>STORY_TRIGGER</Event_Type></Event></Story>";
+    const char* const kTextScript09e =
+        "local ev = Get_Story_Plot('Dialog09e.xml').Get_Event('Ev')\n"
+        "ev.Add_Dialog_Text('TEXT_GREET', 'TEXT_UNIT')\n"
+        "ev.Add_Dialog_Text('TEXT_NONASCII', 42)\n"
+        "ev.Add_Dialog_Text('TEXT_MISSING_09E')\n"
+        "local p = newproxy(true)\n"
+        "getmetatable(p).__gc = function() ev.Add_Dialog_Text('TEXT_NONASCII', 'TEXT_UNIT') end\n"
+        "keep_gc = p\n";
+
+    StoryModel ref_model;
+    std::string err;
+    CHECK(ref_model.add_plot("Dialog09e.xml", kTextPlot09e, true, {}, &err) == 0);
+    ref_model.text_lookup = inline_lookup;
+    {
+        LuaVm ref_vm(LuaHost{});
+        attach_story(ref_vm, &ref_model);
+        CHECK(run(ref_vm, kTextScript09e) == "");
+    }
+
+    // Release the UI fixture before constructing the VM and keep the pinned snapshot through VM shutdown.
+    ui_fixture.reset();
+    pinned.reset();
+
+    StoryModel pinned_model;
+    CHECK(pinned_model.add_plot("Dialog09e.xml", kTextPlot09e, true, {}, &err) == 0);
+    pinned_model.text_lookup = pinned_lookup;
+    {
+        LuaVm pinned_vm(LuaHost{});
+        attach_story(pinned_vm, &pinned_model);
+        CHECK(run(pinned_vm, kTextScript09e) == "");
+    }
+
+    const std::vector<std::string> want{
+        "Welcome to \xC3\x89""toile!",
+        "Angriff \xC3\xBC""ber Kuat \xE2\x80\x94 \xE5\xB8\x9D\xE5\x9B\xBD: 42",
+        "TEXT_MISSING_09E",
+        "Angriff \xC3\xBC""ber Kuat \xE2\x80\x94 \xE5\xB8\x9D\xE5\x9B\xBD: \xC3\x89""toile",
+    };
+    CHECK(ref_model.plot(0).events[0].dialog == want);
+    CHECK(pinned_model.plot(0).events[0].dialog == ref_model.plot(0).events[0].dialog);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Warn);
@@ -1653,6 +1726,7 @@ int main() {
     test_mcx8_t12_tactical();
     test_story_table();      // q6 t03
     test_dialog_setters();   // q6 t03
+    test_immutable_text_source();  // #1908
     test_holocron();         // q6 t14
     test_prereqs_elapsed_perpetual();
     test_exact_params();

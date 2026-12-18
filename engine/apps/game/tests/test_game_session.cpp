@@ -37,6 +37,7 @@
 #include "alamo/game/presentation_lifetime.hpp"
 #endif
 #include "alamo/core/file_provider.hpp"
+#include "alamo/core/hash.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/data/xml.hpp"
@@ -66,6 +67,7 @@
 #include "alamo/jobs/crc_recorder.hpp"
 #include "alamo/sim/l1_loaders.hpp"  // skirmish_option_defaults
 #include "alamo/sim/save_session.hpp"
+#include "alamo/lua/story_model.hpp"
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/sim/ship_names.hpp"
@@ -4036,6 +4038,210 @@ void save_files_test() {
     remove_all_long(udir, ec);
 }
 
+#if defined(ALAMO_SIM_HAVE_STORY) && defined(ALAMO_GAME_HAVE_UI)
+static std::vector<uint8_t> build_test_dat(const std::vector<std::pair<std::string, std::u16string>>& rows) {
+    std::vector<uint8_t> out;
+    auto push32 = [&out](uint32_t v) {
+        out.push_back(static_cast<uint8_t>(v & 0xFF));
+        out.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+        out.push_back(static_cast<uint8_t>((v >> 16) & 0xFF));
+        out.push_back(static_cast<uint8_t>((v >> 24) & 0xFF));
+    };
+    push32(static_cast<uint32_t>(rows.size()));
+    for (const auto& [k, v] : rows) {
+        push32(crc32(k.data(), k.size()));
+        push32(static_cast<uint32_t>(v.size()));
+        push32(static_cast<uint32_t>(k.size()));
+    }
+    for (const auto& [k, v] : rows) {
+        (void)k;
+        for (const char16_t ch : v) {
+            out.push_back(static_cast<uint8_t>(ch & 0xFF));
+            out.push_back(static_cast<uint8_t>((ch >> 8) & 0xFF));
+        }
+    }
+    for (const auto& [k, v] : rows) {
+        (void)v;
+        out.insert(out.end(), k.begin(), k.end());
+    }
+    return out;
+}
+
+// #1908 (09e): pinned immutable story text resolves the very first Lua Add_Dialog_Text lookup on both new game startup
+// and save restore (without enter_game_session), preserves language, mod precedence, non-ASCII UTF-8 encoding and
+// missing-ID fallback after the UI text fixture is destroyed, and survives through VM shutdown.
+static void story_text_immutable_test(const std::string& base_dir) {
+    const fs::path work = fs::temp_directory_path() / "alamo_game_session_story_text_09e";
+    const fs::path mod = work / "ModOverride";
+    const fs::path saves = work / "saves";
+    std::error_code ec;
+    remove_all_long(work, ec);
+    fs::copy(path_from_utf8(base_dir), work, fs::copy_options::recursive, ec);
+    CHECK(!ec);
+
+    // Campaign with a story plot whose Base_Definitions() performs the first Add_Dialog_Text lookup during startup,
+    // and whose main() performs another lookup after restore.
+    write_file(work / "Data/XML/GSCampaigns.xml",
+               "<Campaigns><Campaign Name=\"GS_GC_TEXT09E\"><Locations>GS_Planet</Locations>"
+               "<Is_Listed>Yes</Is_Listed><Starting_Active_Player>Empire</Starting_Active_Player>"
+               "<Starting_Credits>Empire, 1000</Starting_Credits>"
+               "<Starting_Tech_Level>Empire, 1</Starting_Tech_Level>"
+               "<Story_Name>Empire, Story_Plots_09e.xml</Story_Name>"
+               "<Starting_Forces>Empire, GS_Planet, GS_Frigate</Starting_Forces>"
+               "</Campaign></Campaigns>\n");
+    write_file(work / "Data/XML/Story_Plots_09e.xml",
+               "<Story_Mode_Plots><Lua_Script>Story_09e</Lua_Script><Active_Plot>Story_09e.xml</Active_Plot>"
+               "<Suspended_Plot /></Story_Mode_Plots>\n");
+    write_file(work / "Data/XML/Story_09e.xml",
+               "<Story>\n"
+               " <Event Name=\"Boot\"><Event_Type>STORY_ELAPSED</Event_Type><Event_Param1>0</Event_Param1>"
+               "<Story_Chapter>1</Story_Chapter><Story_Dialog_Popup>False</Story_Dialog_Popup><Story_Tag>Boot_09e</Story_Tag></Event>\n"
+               " <Event Name=\"Later\"><Event_Type>STORY_AI_NOTIFICATION</Event_Type><Event_Param2>LATER_09E</Event_Param2>"
+               "<Story_Chapter>2</Story_Chapter><Story_Dialog_Popup>False</Story_Dialog_Popup><Story_Tag>Later_09e</Story_Tag></Event>\n"
+               "</Story>\n");
+    write_file(work / "Data/Scripts/Story/Story_09e.lua",
+               "function Base_Definitions()\n"
+               "  ServiceRate = 0.1\n"
+               "  local ev = Get_Story_Plot('Story_09e.xml').Get_Event('Boot')\n"
+               "  ev.Set_Dialog('Dialog_09e')\n"
+               "  ev.Clear_Dialog_Text()\n"
+               "  ev.Add_Dialog_Text('TEXT_BASE_KEY', 7)\n"
+               "  ev.Add_Dialog_Text('TEXT_MOD_KEY')\n"
+               "  ev.Add_Dialog_Text('TEXT_NONASCII_KEY', 'TEXT_LABEL_UNIT')\n"
+               "  ev.Add_Dialog_Text('TEXT_MISSING_KEY_09E')\n"
+               "  DoneLater = false\n"
+               "end\n"
+               "function main()\n"
+               "  while true do\n"
+               "    if not DoneLater and GetCurrentTime() >= 0.4 then\n"
+               "      DoneLater = true\n"
+               "      local ev = Get_Story_Plot('Story_09e.xml').Get_Event('Later')\n"
+               "      ev.Set_Dialog('Dialog_09e')\n"
+               "      ev.Clear_Dialog_Text()\n"
+               "      ev.Add_Dialog_Text('TEXT_MOD_KEY')\n"
+               "      ev.Add_Dialog_Text('TEXT_NONASCII_KEY', 'TEXT_MISSING_ARG')\n"
+               "      Story_Event('LATER_09E')\n"
+               "    end\n"
+               "    coroutine.yield(true)\n"
+               "  end\n"
+               "end\n");
+
+    // Base MasterTextFile_GERMAN.DAT and a mod-layer override testing language, mod precedence and non-ASCII UTF-16.
+    const std::vector<uint8_t> base_dat = build_test_dat({
+        {"TEXT_BASE_KEY", u"Basiswert: %s"},
+        {"TEXT_MOD_KEY", u"Basis-Text"},
+        {"TEXT_NONASCII_KEY", u"Gr\u00FC\u00DFe \u2014 \u5E1D\u56FD: %s"},
+        {"TEXT_LABEL_UNIT", u"Sternzerst\u00F6rer"},
+    });
+    const std::vector<uint8_t> mod_dat = build_test_dat({
+        {"TEXT_BASE_KEY", u"Basiswert: %s"},
+        {"TEXT_MOD_KEY", u"Mod-\u00DC""berschreibung"},
+        {"TEXT_NONASCII_KEY", u"Gr\u00FC\u00DFe \u2014 \u5E1D\u56FD: %s"},
+        {"TEXT_LABEL_UNIT", u"Sternzerst\u00F6rer"},
+    });
+    fs::create_directories(work / "Data/Text", ec);
+    fs::create_directories(mod / "Data/Text", ec);
+    {
+        std::ofstream f(work / "Data/Text/MasterTextFile_GERMAN.DAT", std::ios::binary);
+        f.write(reinterpret_cast<const char*>(base_dat.data()), static_cast<std::streamsize>(base_dat.size()));
+    }
+    {
+        std::ofstream f(mod / "Data/Text/MasterTextFile_GERMAN.DAT", std::ios::binary);
+        f.write(reinterpret_cast<const char*>(mod_dat.data()), static_cast<std::streamsize>(mod_dat.size()));
+    }
+
+    // Mount VFS with mod precedence above base and load TextDatabase into a temporary UI fixture.
+    vfs::VfsConfig vcfg;
+    vcfg.foc_root = path_to_utf8(work);
+    vcfg.mod_search.push_back({vfs::ModSearchEntry::Kind::Path, path_to_utf8(mod)});
+    auto vfs_stack = vfs::Vfs::create(vcfg);
+    CHECK(vfs_stack != nullptr);
+    if (!vfs_stack) return;
+    auto ui_text = std::make_unique<ui::TextDatabase>();
+    CHECK(ui::load_master_text(*vfs_stack, "GERMAN", *ui_text));
+    CHECK(ui_text->language == "GERMAN");
+
+    // Record inline reference outputs directly from the live UI TextDatabase before destroying it.
+    const auto inline_lookup = [&](std::string_view id) -> std::string {
+        const std::u16string* t = ui_text->find(id);
+        return t ? ui::utf32_to_utf8(ui::utf16_to_utf32(*t)) : std::string(id);
+    };
+    const std::vector<std::string> want_boot{
+        "Basiswert: 7",
+        inline_lookup("TEXT_MOD_KEY"),
+        "Gr\xC3\xBC\xC3\x9F""e \xE2\x80\x94 \xE5\xB8\x9D\xE5\x9B\xBD: Sternzerst\xC3\xB6rer",
+        "TEXT_MISSING_KEY_09E",
+    };
+    const std::vector<std::string> want_later{
+        inline_lookup("TEXT_MOD_KEY"),
+        "Gr\xC3\xBC\xC3\x9F""e \xE2\x80\x94 \xE5\xB8\x9D\xE5\x9B\xBD: TEXT_MISSING_ARG",
+    };
+    CHECK(want_boot[1] == "Mod-\xC3\x9C""berschreibung");
+
+    // Pin the immutable snapshot, then destroy the UI TextDatabase completely.
+    game::StoryTextLookup pinned = ui::make_text_lookup(ui_text->snapshot());
+    ui_text.reset();
+
+    game::GameData story_data;
+    std::string err;
+    CHECK(game::load_game_data_dir(path_to_utf8(work), story_data, &err));
+    if (!err.empty()) std::printf("story_text_09e data: %s\n", err.c_str());
+
+    game::SessionChoice choice;
+    choice.kind = game::GameKind::Campaign;
+    choice.campaign = "GS_GC_TEXT09E";
+    choice.faction = "Empire";
+    game::SessionOptions opts;
+    opts.seed = 905;
+    game::SessionSpec cspec = game::make_session_spec(choice, opts);
+    cspec.animation = false;
+
+    const auto holocron_lines = [](const game::GameSession& s, std::string_view tag) -> std::vector<std::string> {
+        if (!s.host().story() || !s.host().story()->holocron()) return {};
+        const lua::StoryHolocron& h = *s.host().story()->holocron();
+        for (const lua::StoryHolocronEntry& e : h.entries())
+            if (e.tag == tag) return h.lines(e);
+        return {};
+    };
+
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    fs::create_directories(saves, ec);
+    std::string saved_path;
+
+    // Path 1: New game — first lookup happens inside Base_Definitions() during start(), without enter_game_session.
+    std::vector<std::string> new_game_boot;
+    {
+        game::GameSession fresh(story_data, js, cspec, pinned);
+        std::vector<std::string> diag;
+        CHECK(fresh.start(&diag, nullptr, nullptr));
+        CHECK(fresh.host().story() != nullptr);
+        // Prereq-less STORY_ELAPSED(0) fires on its second T9 (tick 2), committing Boot_09e's Base_Definitions dialog.
+        fresh.tick();
+        fresh.tick();
+        new_game_boot = holocron_lines(fresh, "Boot_09e");
+        CHECK(new_game_boot == want_boot);
+        CHECK(game::save_game(fresh, path_to_utf8(saves), "text09e", "text09e", 1, &saved_path, &err));
+    }
+
+    // Path 2: Restore via load_game() — pinned lookup must be bound BEFORE start_from_save() rebuilds and restores,
+    // without calling enter_game_session(), and must resolve post-restore Add_Dialog_Text identically to inline.
+    {
+        // Drop our local copy of `pinned` by moving it into load_game to verify the session owns it through VM shutdown.
+        game::StoryTextLookup moved_pinned = pinned;
+        std::unique_ptr<game::GameSession> restored =
+            game::load_game(story_data, js, saved_path, &err, nullptr, nullptr, nullptr, false, nullptr, std::move(moved_pinned));
+        CHECK(restored != nullptr);
+        if (restored) {
+            CHECK(holocron_lines(*restored, "Boot_09e") == new_game_boot);
+            for (int t = 0; t < 20; ++t) restored->tick();
+            CHECK(holocron_lines(*restored, "Later_09e") == want_later);
+        }
+    }
+
+    remove_all_long(work, ec);
+}
+#endif
+
 // A rejected replacement must leave both sections of the current game's globals intact.
 #ifdef ALAMO_SIM_HAVE_STORY
 void replacement_globals_test(const game::GameData& data, const game::SessionSpec& initial) {
@@ -5210,6 +5416,9 @@ int main(int argc, char** argv) {
     const game::SessionSpec spec = spec_for(map);
 #ifdef ALAMO_SIM_HAVE_STORY
     if (!g_fail) replacement_globals_test(data, spec);
+#if defined(ALAMO_GAME_HAVE_UI)
+    if (!g_fail && !globals_only) story_text_immutable_test(dir);
+#endif
 #endif
     if (!g_fail && !globals_only) {
         presentation_merge_test(data, spec);  // #327 t04

@@ -476,6 +476,36 @@ std::u32string TextDatabase::port_text(std::u32string_view english) const {
     return utf16_to_utf32(pseudo_localize(s));
 }
 
+std::shared_ptr<const ImmutableTextTable> TextDatabase::snapshot() const {
+    return std::make_shared<ImmutableTextTable>(crcs_, keys_, values_, language);
+}
+
+ImmutableTextTable::ImmutableTextTable(std::vector<uint32_t> crcs, std::vector<std::string> keys,
+                                       std::vector<std::u16string> values, std::string language)
+    : crcs_(std::move(crcs)), keys_(std::move(keys)), values_(std::move(values)), language_(std::move(language)) {}
+
+const std::u16string* ImmutableTextTable::find(std::string_view key) const {
+    const uint32_t c = crc32(key.data(), key.size());
+    auto it = std::lower_bound(crcs_.begin(), crcs_.end(), c);
+    for (; it != crcs_.end() && *it == c; ++it) {
+        const auto i = static_cast<size_t>(it - crcs_.begin());
+        if (keys_[i] == key) return &values_[i];
+    }
+    return nullptr;
+}
+
+bool ImmutableTextTable::find_utf8(std::string_view key, std::string& out) const {
+    const std::u16string* t = find(key);
+    if (!t) return false;
+    out = utf32_to_utf8(utf16_to_utf32(*t));
+    return true;
+}
+
+std::function<bool(std::string_view id, std::string& out)> make_text_lookup(std::shared_ptr<const ImmutableTextTable> table) {
+    if (!table) return {};
+    return [pinned = std::move(table)](std::string_view id, std::string& out) { return pinned->find_utf8(id, out); };
+}
+
 std::u32string text_or_port(const TextDatabase* text, const char* key, std::u32string_view english) {
     if (!text) return std::u32string(english);
     if (key)

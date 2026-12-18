@@ -530,7 +530,9 @@ bool App::load_save_file(const std::string& path, const commands::CommandRecordi
     std::string err;
     bool different_data = false;
     std::unique_ptr<GameSession> s =
-        path.empty() ? nullptr : load_game(data_, *js_, path, &err, replay, nullptr, nullptr, allow_different_data, &different_data);
+        path.empty() ? nullptr
+                     : load_game(data_, *js_, path, &err, replay, nullptr, nullptr, allow_different_data, &different_data,
+                                 ui_.story_text_lookup());
     if (!s && different_data && !replay) {
         // mcx3 t05 (D3): the save is this game's but its data (a mod's version) differs: offer Load anyway, and say that
         // continuing an outdated save on a newer mod version is not supported.

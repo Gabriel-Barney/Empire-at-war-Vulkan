@@ -979,7 +979,8 @@ bool App::crc_check() {
     if (session_->loaded()) {  // N1 / t09: the same save loaded again, then the stream recorded after the load
         jobs::JobSystem js(jobs::JobSystemConfig{opt_.workers});
         std::string err;
-        std::unique_ptr<GameSession> replay = load_game(data_, js, menu_.saves.loaded_path, &err, &recording_);
+        std::unique_ptr<GameSession> replay =
+            load_game(data_, js, menu_.saves.loaded_path, &err, &recording_, nullptr, nullptr, false, nullptr, ui_.story_text_lookup());
         if (!replay) {
             std::fprintf(stderr, "replay: %s\n", err.c_str());
             return false;
@@ -989,7 +990,7 @@ bool App::crc_check() {
         off = replay->host().crc_log();
     } else {
         jobs::JobSystem js(jobs::JobSystemConfig{opt_.workers});
-        GameSession replay(data_, js, session_->spec());
+        GameSession replay(data_, js, session_->spec(), ui_.story_text_lookup());
         std::vector<std::string> diag;
         if (!replay.start(&diag, &recording_, nullptr)) {
             for (const std::string& d : diag) std::fprintf(stderr, "replay: %s\n", d.c_str());

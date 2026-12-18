@@ -530,7 +530,7 @@ std::vector<sim::SaveMod> save_mods(const std::vector<vfs::ModDescriptor>& mods)
 
 std::unique_ptr<GameSession> load_game(const GameData& data, jobs::JobSystem& js, const std::string& path, std::string* err,
                                        const commands::CommandRecording* replay, commands::CommandRecording* record, SaveFile* file_out,
-                                       bool allow_different_data, bool* different_data) {
+                                       bool allow_different_data, bool* different_data, StoryTextLookup story_text) {
     if (different_data) *different_data = false;
     SaveFile f;
     std::string e;
@@ -543,7 +543,7 @@ std::unique_ptr<GameSession> load_game(const GameData& data, jobs::JobSystem& js
         if (err) *err = e;
         return nullptr;
     }
-    auto s = std::make_unique<GameSession>(data, js, std::move(spec));
+    auto s = std::make_unique<GameSession>(data, js, std::move(spec), std::move(story_text));
     s->set_allow_different_data(allow_different_data);
     if (!s->start_from_save(f, &e, replay, record)) {
         if (different_data) *different_data = s->load_report().different_data && !s->load_report().loaded_with_different_data;

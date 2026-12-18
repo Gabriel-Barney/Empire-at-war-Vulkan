@@ -618,7 +618,7 @@ SessionOptions App::session_options() const {
 }
 
 bool App::start_session(const SessionSpec& spec) {
-    return enter_session(std::make_unique<GameSession>(data_, *js_, spec), {}, nullptr);
+    return enter_session(std::make_unique<GameSession>(data_, *js_, spec, ui_.story_text_lookup()), {}, nullptr);
 }
 
 bool App::enter_session(std::unique_ptr<GameSession> next, std::string path, const commands::CommandRecording* replay) {
@@ -626,16 +626,10 @@ bool App::enter_session(std::unique_ptr<GameSession> next, std::string path, con
     end_session();
     session_ = std::move(next);
     const SessionSpec& spec = session_->spec();
-    // Lua Add_Dialog_Text lines (Thrawn's Revenge's mission holocron entries) read the MasterTextFile; a missing id
+    // #1908: Lua Add_Dialog_Text lines read the pinned immutable text snapshot (no App / UI capture); a missing id
     // shows as itself (0x140a7bc58).
-    const auto lookup = [this](std::string_view id, std::string& out) {
-        const std::u16string* t = ui_.text.find(id);
-        if (!t) return false;
-        out = ui::utf32_to_utf8(ui::utf16_to_utf32(*t));
-        return true;
-    };
     std::vector<std::string> diag;
-    if (!enter_game_session(*session_, recording_, replay, lookup, diag)) {
+    if (!enter_game_session(*session_, recording_, replay, ui_.story_text_lookup(), diag)) {
         for (const std::string& d : diag) std::fprintf(stderr, "session: %s\n", d.c_str());
         session_.reset();
         return false;

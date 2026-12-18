@@ -1,4 +1,4 @@
-﻿#include "alamo/game/game_session.hpp"
+#include "alamo/game/game_session.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -46,7 +46,8 @@ int32_t custom_tech_offset(const galactic::GalacticRules& rules, uint32_t factio
     return faction < rules.factions.size() && rules.factions[faction].displayed_tech_level_adjustment != 0 ? -1 : 0;
 }
 
-GameSession::GameSession(const GameData& data, jobs::JobSystem& js, SessionSpec spec) : data_(&data), js_(&js), spec_(std::move(spec)) {}
+GameSession::GameSession(const GameData& data, jobs::JobSystem& js, SessionSpec spec, StoryTextLookup story_text)
+    : data_(&data), js_(&js), spec_(std::move(spec)), story_text_lookup_(std::move(story_text)) {}
 
 GameSession::~GameSession() {
     // The galactic AI lets go of the story's player world first; then CampaignBattles (it clears its host hooks), the
@@ -407,6 +408,8 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
 #endif
     sim::SessionHooks hooks;
     hooks.after_host = [&](sim::SimHost& host) {
+        // #1908: bind the pinned, immutable story text source before assemble_session starts story plots or restores a save.
+        if (story_text_lookup_) host.set_story_text_lookup(story_text_lookup_);
         // ref5 t04 (MCX8_BINDINGS_OBJECTS §"Ship names"): GameConstants ShipNameTextFiles, read through the session's files;
         // the attract demo names nothing.
         if (const auto ship_lists = d.db.constants().get("ShipNameTextFiles"); ship_lists && d.files && !spec_.attract) {
@@ -490,7 +493,6 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
         // q6: story reward SWITCH_CONTROL (legacy docs/re/AI_GALACTIC.md §1.2: Player::Set_AI_Type, then the difficulty) -> the
         // galactic AI, while the reward applies in T9: the new AI takes its first service at the next T7. Difficulty =
         // the session's [M: the original reads the session difficulty global]; the human keeps its control [port].
-        host_->set_story_text_lookup(story_text_lookup_);  // Lua Add_Dialog_Text lines read the game's text
         host_->set_switch_control_hook([this](const sim::StorySwitchControl& sw) {
             if (!galactic_ai_ || sw.player < 0 || static_cast<size_t>(sw.player) >= setup_.players.size()) return;
             if (setup_.players[static_cast<size_t>(sw.player)].human) return;

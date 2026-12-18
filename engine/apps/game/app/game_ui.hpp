@@ -44,10 +44,13 @@ public:
     // the pad lists "rebel, empire").
     void set_faction(std::string_view faction, std::string_view good_side, std::string_view evil_side);
     uint8_t faction_alt() const { return faction_alt_; }
+    // #1908: pinned, immutable story text lookup safe to pass to sessions without capturing UI or App.
+    std::function<bool(std::string_view, std::string&)> story_text_lookup() const { return ui::make_text_lookup(story_text); }
 
     ui::GuiData gui_data;
     ui::TextureAtlas atlas;
     ui::TextDatabase text;
+    std::shared_ptr<const ui::ImmutableTextTable> story_text;
     ui::ComponentTable components;
     std::unique_ptr<ui::GlyphRasterizer> raster;
     std::unique_ptr<ui::FontCache> fonts;
