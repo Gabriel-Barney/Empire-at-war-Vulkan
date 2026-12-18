@@ -16,13 +16,14 @@
 //       blend leans to the current frame (weight -> 1, luma weighting off), so a dot that moves every frame keeps its
 //       brightness instead of fading into a history it never builds up. Mask 0 changes nothing.
 // DEPTH: scene depth -> linear view distance (R32F), kept for the next frame's disocclusion test.
-// SHARPEN: history -> scene colour, unsharp mask of the 4 neighbours by Params.z, clamped to their min / max.
+// SHARPEN: history -> scene colour, unsharp mask of the 4 neighbours by Params.z, clamped to their min / max, then dithered
+//   by DepthCur.w (dither.hlsli): the RGBA16F history holds gradients finer than the 8-bit scene colour can.
 
 struct TaaPush {
     float4 Reproj[4];   // rows (column-vector convention): float4(ndc.xy, depth, 1) -> previous clip
     float4 Texel;       // 1 / width, 1 / height, width, height
     float4 Params;      // x current weight, y reset (> 0.5: current only), z sharpen amount, w 1 = velocity target valid
-    float4 DepthCur;    // x proj m[2][2], y proj m[2][3], z 1 = perspective / 0 = orthographic (this frame)
+    float4 DepthCur;    // x proj m[2][2], y proj m[2][3], z 1 = perspective / 0 = orthographic (this frame), w SHARPEN dither step
     float4 DepthPrev;   // the same for the previous frame's camera
 };
 [[vk::push_constant]] TaaPush PC;
@@ -194,6 +195,8 @@ float PSDepth(float4 pos : SV_Position) : SV_Target0 {
 #endif
 
 #ifdef SHARPEN
+#include "dither.hlsli"
+
 [[vk::combinedImageSampler]][[vk::binding(0, 0)]] Texture2D<float4> SrcTex;
 [[vk::combinedImageSampler]][[vk::binding(0, 0)]] SamplerState SrcSmp;
 
@@ -201,14 +204,14 @@ float4 PSSharpen(float4 pos : SV_Position) : SV_Target0 {
     const int2 p = int2(pos.xy);
     const int2 last = int2(PC.Texel.zw) - 1;
     const float4 c = SrcTex.Load(int3(p, 0));
-    if (PC.Params.z <= 0.0) return c;
+    if (PC.Params.z <= 0.0) return float4(DitherUnorm(c.rgb, pos.xy, PC.DepthCur.w), c.a);
     const float3 n = SrcTex.Load(int3(clamp(p + int2(0, -1), int2(0, 0), last), 0)).rgb;
     const float3 s = SrcTex.Load(int3(clamp(p + int2(0, 1), int2(0, 0), last), 0)).rgb;
     const float3 e = SrcTex.Load(int3(clamp(p + int2(1, 0), int2(0, 0), last), 0)).rgb;
     const float3 w = SrcTex.Load(int3(clamp(p + int2(-1, 0), int2(0, 0), last), 0)).rgb;
     const float3 mn = min(c.rgb, min(min(n, s), min(e, w))), mx = max(c.rgb, max(max(n, s), max(e, w)));
     const float3 sharp = c.rgb + PC.Params.z * (4.0 * c.rgb - n - s - e - w);
-    return float4(clamp(sharp, mn, mx), c.a);
+    return float4(DitherUnorm(clamp(sharp, mn, mx), pos.xy, PC.DepthCur.w), c.a);
 }
 #endif
 

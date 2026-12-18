@@ -1,9 +1,12 @@
 // alamo_render output gamma [port] (the original sets the device gamma ramp, legacy docs/re/TERRAIN_WATER_POST.md 4.6: Options > Gamma;
 // render/src/gamma.cpp). One full-screen triangle (no vertex buffer): copy of the finished frame -> frame, each colour
-// channel raised to Params.x (= 1 / gamma, > 1 darkens, < 1 brightens), alpha unchanged.
+// channel raised to Params.x (= 1 / gamma, > 1 darkens, < 1 brightens), alpha unchanged. The result is dithered by
+// Params.y (dither.hlsli): pow() of an 8-bit frame lands between 8-bit levels, and rounding them all one way bands.
+#include "dither.hlsli"
+
 struct GammaPush {
     float4 Texel;   // 1 / width, 1 / height, width, height
-    float4 Params;  // x exponent (1 / gamma)
+    float4 Params;  // x exponent (1 / gamma), y dither step (0: none)
 };
 [[vk::push_constant]] GammaPush PC;
 
@@ -17,5 +20,5 @@ float4 VSMain(uint id : SV_VertexID) : SV_Position {
 
 float4 PSMain(float4 pos : SV_Position) : SV_Target {
     const float4 c = SrcTex.SampleLevel(SrcSmp, pos.xy * PC.Texel.xy, 0);
-    return float4(pow(saturate(c.rgb), PC.Params.x), c.a);
+    return float4(DitherUnorm(pow(saturate(c.rgb), PC.Params.x), pos.xy, PC.Params.y), c.a);
 }

@@ -322,6 +322,17 @@ void resolve_into(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarg
                   rhi::RenderTarget* depth_dst);
 // First item index whose bucket is >= b (items are sorted by bucket).
 size_t bucket_begin(const std::vector<RendererCore::Built::Item>& items, PhaseBucket b);
+// [port] The step of a UNORM colour target (1 / (2^bits - 1)), the dither a pass adds before writing it (shaders/dither.hlsli);
+// 0 for float and sRGB targets, whose steps are not even in the shader's output.
+constexpr float unorm_dither_step(VkFormat f) {
+    switch (f) {
+    case VK_FORMAT_R8G8B8A8_UNORM:
+    case VK_FORMAT_B8G8R8A8_UNORM: return 1.0f / 255.0f;
+    case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+    case VK_FORMAT_A2R10G10B10_UNORM_PACK32: return 1.0f / 1023.0f;
+    default: return 0.0f;
+    }
+}
 }  // namespace detail
 
 }  // namespace alamo::render

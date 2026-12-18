@@ -148,7 +148,7 @@ foreach(spec "taa_vs:VSMain:vs_6_0:" "taa_ps_resolve:PSResolve:ps_6_0:RESOLVE" "
     OUTPUT ${_hdr}
     COMMAND "${_render_dxc}" -nologo -spirv -fvk-use-dx-layout -fspv-target-env=vulkan1.3 -WX -O3
             -T ${_profile} -E ${_entry} ${_defs} -Fh ${_hdr} -Vn g_${_name} "${_render_shader_dir}/${_src}"
-    DEPENDS ${_render_shader_dir}/${_src}
+    DEPENDS ${_render_shader_dir}/${_src} ${_render_shader_dir}/dither.hlsli
     COMMENT "DXC ${_name} (${_src} ${_entry} ${_profile})"
     VERBATIM)
   list(APPEND _render_taa_headers ${_hdr})
@@ -223,7 +223,7 @@ foreach(spec "gamma_vs:VSMain:vs_6_0" "gamma_ps:PSMain:ps_6_0")
     OUTPUT ${_hdr}
     COMMAND "${_render_dxc}" -nologo -spirv -fvk-use-dx-layout -fspv-target-env=vulkan1.3 -WX -O3
             -T ${_profile} -E ${_entry} -Fh ${_hdr} -Vn g_${_name} "${_render_shader_dir}/gamma.hlsl"
-    DEPENDS ${_render_shader_dir}/gamma.hlsl
+    DEPENDS ${_render_shader_dir}/gamma.hlsl ${_render_shader_dir}/dither.hlsli
     COMMENT "DXC ${_name} (gamma.hlsl ${_entry} ${_profile})"
     VERBATIM)
   list(APPEND _render_gamma_headers ${_hdr})

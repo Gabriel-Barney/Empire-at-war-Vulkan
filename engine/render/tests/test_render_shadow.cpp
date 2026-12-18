@@ -5,8 +5,9 @@
 // legacy docs/re/TERRAIN_WATER_POST.md 4.3).
 //   GPU (skips without a Vulkan 1.3 device): a plane under a shadow volume whose pass leaves alpha < 1 outside the shadow
 //     (an alpha-writing overlay quad): the soft frame must equal the hard frame outside the shadow and darken the shadow.
-//   Detail options [port] (t11): output gamma over a flat frame (identity at 1, c^(1/g) otherwise, alpha kept), Shader detail
-//     0 (no shadow volumes, hard darken) and Water detail (reflection / refraction targets recorded: 2 both, 1 reflection, 0 none).
+//   Detail options [port] (t11): output gamma over a flat frame (identity at 1, c^(1/g) otherwise, alpha kept; dithered,
+//     so the frame's mean keeps the fraction of a step), Shader detail 0 (no shadow volumes, hard darken) and Water detail
+//     (reflection / refraction targets recorded: 2 both, 1 reflection, 0 none).
 //   Real data (ALAMO_FOC_DATA): _MP_LAND_ENDOR, shadows off / hard / soft at the same camera -> logs/render_shadow_*.png; the
 //     soft frame must not be darker than the hard one anywhere beyond the blur (fraction of pixels darker than hard by > 8 %
 //     of the luma stays under 1.5 %) and its mean luma stays within 3 % of hard.
@@ -319,6 +320,21 @@ int run_gpu(const std::string& src_dir) {
             CHECK(render::write_png_rgba(::alamo::test::artifact_dir() + "/gamma.png", o.w, o.h,
                                          {o.data(), static_cast<size_t>(o.w) * o.h * 4}));
             CHECK(gok && std::abs(p[0] - 128) <= 2 && std::abs(p[1] - 180) <= 2 && p[2] == 255);
+            {   // Dithered: the frame's mean keeps the fraction of a step that one rounded value would lose (no banding).
+                double sum[2] = {0, 0};
+                bool two_levels = false;
+                const uint32_t n = o.w * o.h;
+                for (uint32_t i = 0; i < n; ++i) {
+                    const uint8_t* q = o.data() + static_cast<size_t>(i) * 4;
+                    sum[0] += q[0];
+                    sum[1] += q[1];
+                    two_levels = two_levels || q[0] != o.data()[0];
+                    CHECK(q[2] == 255);  // an exact level (1^x) stays exact
+                }
+                const double want0 = 255.0 * std::sqrt(64.0 / 255.0), want1 = 255.0 * std::sqrt(128.0 / 255.0);  // 127.75, 180.67
+                std::printf("gamma 2 mean: %.3f (want %.3f), %.3f (want %.3f)\n", sum[0] / n, want0, sum[1] / n, want1);
+                CHECK(two_levels && std::fabs(sum[0] / n - want0) < 0.1 && std::fabs(sum[1] / n - want1) < 0.1);  // undithered: 0.25, 0.33
+            }
             p = mid(0.5f, &gok);  // darker: c^2
             CHECK(gok && std::abs(p[0] - 16) <= 2 && std::abs(p[1] - 64) <= 2 && p[2] == 255);
             const uint8_t alpha = p[3];

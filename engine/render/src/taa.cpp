@@ -150,7 +150,7 @@ struct Push {
     float reproj[4][4];
     float texel[4];
     float params[4];
-    float depth_cur[4];   // x depth_a, y depth_b, z 1 = perspective (this frame's camera)
+    float depth_cur[4];   // x depth_a, y depth_b, z 1 = perspective (this frame's camera), w SHARPEN dither step
     float depth_prev[4];  // the same for the previous frame's camera
 };
 static_assert(sizeof(Push) == 128);  // the guaranteed push-constant minimum
@@ -576,6 +576,7 @@ bool TaaPass::resolve(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget&
     pc.depth_cur[0] = cam_.depth_a;
     pc.depth_cur[1] = cam_.depth_b;
     pc.depth_cur[2] = cam_.perspective ? 1.0f : 0.0f;
+    pc.depth_cur[3] = detail::unorm_dither_step(scene.color().vk_format());  // SHARPEN: RGBA16F history -> scene colour
     pc.depth_prev[0] = prev_.depth_a;
     pc.depth_prev[1] = prev_.depth_b;
     pc.depth_prev[2] = prev_.perspective ? 1.0f : 0.0f;
