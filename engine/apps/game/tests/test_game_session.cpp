@@ -5649,6 +5649,58 @@ void command_admission_1915_test(const game::GameData& data, const game::Session
     }
 }
 
+
+// #1920 (09f): Runtime owner assertions catch aliased / opaque-callback reads that static lint misses,
+// and prove zero permitted live reads occur when presentation reads only published copied data.
+static void runtime_owner_read_guard_1920_test(const game::GameData& data, const game::SessionSpec& base_spec) {
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    game::SessionSpec spec = base_spec;
+    game::GameSession session(data, js, spec);
+    std::vector<std::string> err;
+    CHECK(session.start(&err));
+
+    session.bind_owner_thread(std::this_thread::get_id());
+    session.reset_live_read_violations();
+
+    // 1. Legitimate owner-thread tick + capture outside presentation guard: ZERO violations.
+    CHECK(session.tick());
+    const uint64_t owner_frame = session.host().frame();
+    CHECK(owner_frame >= 1);
+    CHECK(session.live_read_violations() == 0);
+
+    // 2. Opaque aliased callback (hidden via void*, invisible to static regex lint) inside ScopedPresentationGuard:
+    //    MUST be caught at runtime!
+    void* opaque = static_cast<void*>(&session);
+    std::function<uint64_t()> aliased_cb = [opaque]() {
+        return static_cast<const game::GameSession*>(opaque)->host().frame();
+    };
+    {
+        game::GameSession::ScopedPresentationGuard pres_guard;
+        CHECK(game::GameSession::presentation_read_guarded());
+        (void)aliased_cb();
+    }
+    CHECK(!game::GameSession::presentation_read_guarded());
+    CHECK(session.live_read_violations() == 1);
+
+    // 3. Foreign thread read via aliased pointer: MUST be caught at runtime!
+    std::thread foreign([opaque]() {
+        (void)static_cast<const game::GameSession*>(opaque)->battle();
+        (void)static_cast<const game::GameSession*>(opaque)->galaxy();
+    });
+    foreign.join();
+    CHECK(session.live_read_violations() == 3);
+
+    // 4. Clean presentation phase reading ONLY published immutable data under ScopedPresentationGuard:
+    //    ZERO live-session read violations!
+    session.reset_live_read_violations();
+    const uint64_t published_tick = session.host().frame();
+    {
+        game::GameSession::ScopedPresentationGuard pres_guard;
+        CHECK(published_tick == owner_frame);
+    }
+    CHECK(session.live_read_violations() == 0);
+    session.clear_owner_thread();
+}
 int main(int argc, char** argv) {
     bool globals_only = false;
 #ifdef ALAMO_SIM_HAVE_STORY
@@ -5758,6 +5810,7 @@ int main(int argc, char** argv) {
 #endif
         hud_actions_test(data, spec);        // #803
         command_admission_1915_test(data, spec);  // #1915 (06)
+        runtime_owner_read_guard_1920_test(data, spec);  // #1920 (09f)
         hero_roster_real_test();
         skirmish_map_real_test();  // skm1 t01 / t02
         skirmish_four_slot_real_test();  // skm2 t01 / t02

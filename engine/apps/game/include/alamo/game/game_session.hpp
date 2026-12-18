@@ -41,7 +41,9 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <atomic>
 #include <memory>
+#include <thread>
 #include <optional>
 #include <span>
 #include <string>
@@ -178,8 +180,22 @@ public:
     // #1055: a skirmish map's own planet name (map-info mini 09, e.g. _MP_SPACE_THEMAW -> "The_Maw"), taken from the map
     // when the session starts; "" for other sessions or a map without one. The input of skirmish_map_planet_type.
     const std::string& skirmish_map_planet() const { return map_planet_; }
-    sim::SimHost& host() { return *host_; }
-    const sim::SimHost& host() const { return *host_; }
+    // #1920 (09f): Runtime owner assertions catching aliased / callback live-session reads that static lint misses.
+    struct ScopedPresentationGuard {
+        ScopedPresentationGuard();
+        ~ScopedPresentationGuard();
+        ScopedPresentationGuard(const ScopedPresentationGuard&) = delete;
+        ScopedPresentationGuard& operator=(const ScopedPresentationGuard&) = delete;
+    };
+    void bind_owner_thread(std::thread::id tid = std::this_thread::get_id());
+    void clear_owner_thread();
+    void set_assert_on_live_read_violation(bool on);
+    uint64_t live_read_violations() const;
+    void reset_live_read_violations();
+    static bool presentation_read_guarded();
+
+    sim::SimHost& host() { check_live_read(); return *host_; }
+    const sim::SimHost& host() const { check_live_read(); return *host_; }
     const galactic::GalacticSim* galaxy() const;
     // GRC 1.3 presentation latch (GalacticSim::consume_reveal_sfx, not hashed): true once after a galactic pre-step
     // revealed a planet on a frame > 0 (the host plays SFXEvent_Planet_Revealed). Finds the galactic mode under a battle.
@@ -193,9 +209,9 @@ public:
     // GRC 1.1: may the local player order a fleet to this planet object (the human hop gate reads the raw revealed byte
     // D +0x2c9)? True for a non-planet id or without a local player (nothing gated).
     bool move_target_revealed(uint32_t planet_id) const;
-    sim::CampaignBattles* battles() { return battles_.get(); }
-    const sim::CampaignBattles* battles() const { return battles_.get(); }
-    const sim::TacticalBattle* battle() const { return battles_ ? battles_->battle() : nullptr; }
+    sim::CampaignBattles* battles() { check_live_read(); return battles_.get(); }
+    const sim::CampaignBattles* battles() const { check_live_read(); return battles_.get(); }
+    const sim::TacticalBattle* battle() const { check_live_read(); return battles_ ? battles_->battle() : nullptr; }
     bool in_battle() const { return battle() != nullptr && host_->modes().top_tactical() != nullptr; }
     // q6 t19 (OBJECT_SCRIPTS §10.3): Lua Hide(true) on an object of the running battle (CampaignBattles::script_hidden).
     // Presentation only: the model, its particles, surface FX and fog ghost, the object's sounds, its radar blip and the
@@ -488,6 +504,7 @@ private:
     void write_game_state(ByteWriter& w) const;
     bool read_game_state(ByteReader& r);
     void sync_rate_lock(sim::SimHost& h);  // the cinematic rate lock -> pacing + parity, from the current story state
+    void check_live_read() const;
 };
 
 // Wire the host before starting a fresh game or resuming an already loaded one.

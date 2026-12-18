@@ -176,7 +176,8 @@ bool App::render_frame() {
         in.selection_visible = in.battle && !opt_.bench_reduced && !cinematic_hides_hud() && !story_.linked().input_blocked();
         if (in.selection_visible) {
             in.circles = ui_.tactical_hud.selection_blobs();
-            in.selection = synced_selection();
+            in.selection.assign(session_ui_.orders.selection().begin(), session_ui_.orders.selection().end());
+            std::sort(in.selection.begin(), in.selection.end());
         }
         bview_.pre_frame(battle_overlays_.frame(session_ui_.battle.targeting, hud_consts_, std::move(in), now_s_));
         ft_.pre_frame += static_cast<float>(ms_since(pf0));
