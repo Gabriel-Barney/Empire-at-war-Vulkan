@@ -1,5 +1,6 @@
 // Feedback after a galactic tick.
 #include "game_app.hpp"
+#include "alamo/data/values.hpp"
 #include "alamo/galactic/economy.hpp"
 #include "alamo/game/galactic_ability_fx.hpp"
 
@@ -308,5 +309,123 @@ void App::galactic_message(std::string_view id) {
     session_ui_.presenter.urgent_message(t ? ui::utf16_to_utf32(*t) : ui::utf8_to_utf32(id), StoryColor{c.r, c.g, c.b, 255});
 }
 // --- end P4 host ---
+
+
+void App::pump_battle_post_tick(const sim::TacticalBattle& battle_ref, const objects::ObjectStore& st) {
+    const sim::TacticalBattle* b = &battle_ref;
+            const game::GameSession* gs = session_.get();
+            const bool corrupt = session_->battles() && session_->battles()->active_corruption_player() >= 0;  // mcx4 t13
+            auto& observers = session_ui_.battle.observers;
+            const sim::LiveBattleReadView overlay_view(*b);
+#ifdef ALAMO_SIM_HAVE_ANIM
+            // #1912 (05a): capture AnimationSFXMaps SOUND rows and spin-away deaths into OrderedBattleAudioStream
+            // at the tick (with positions and visibility evaluated at capture) and consume through BattleAudioCursor.
+            if (const sim::SimAnimation* an = session_->animation())
+                if (const sim::GameMode* top = session_->host().modes().top()) {
+                    game::BattleAudioTickBatch abatch;
+                    abatch.tick = overlay_view.frame();
+                    abatch.local_player = local_player();
+                    abatch.corruption_mission = corrupt;
+                    abatch.advance_sim_tick = false;
+                    for (const sim::SimAnimation::FrameEvent& e : an->events(*top)) {
+                        if (!e.def || e.def->kind != anim::AnimEventDef::Kind::Sound) continue;
+                        const auto oid = static_cast<objects::ObjectId>(e.id);
+                        const GameAudioHost::ObjectMute m = GameAudioHost::object_mute(
+                            overlay_view.is_stealthed(oid, overlay_view.frame()),
+                            gs->script_hidden(oid),
+                            overlay_view.fog_object_hidden(local_player(), oid, false));
+                        abatch.anim_sounds.push_back({static_cast<uint64_t>(e.id), e.def->name, e.position, !m.hidden, m.inaudible});
+                    }
+                    for (const anim::Corpse& c : an->corpses(*top)) {
+                        if (c.spin_away) {
+                            abatch.spin_deaths.push_back(
+                                {static_cast<uint64_t>(c.id), static_cast<objects::TypeIndex>(c.info.object_type),
+                                 {c.info.position[0], c.info.position[1], c.info.position[2]}});
+                        }
+                    }
+                    if (session_ui_.battle.audio_stream && (!abatch.anim_sounds.empty() || !abatch.spin_deaths.empty())) {
+                        const uint64_t cur = session_ui_.battle.audio_stream->publish(std::move(abatch));
+                        session_ui_.battle.audio_cursor.play_up_to(*session_ui_.battle.audio_stream, cur, audio_, data_.types);
+                    }
+                }
+#endif
+            audio_.set_corruption_mission(corrupt);
+            battle_overlays_.effects(overlay_view, now_s_);
+            if (!bview_.space()) battle_overlays_.ground_tints(overlay_view, bview_.frame().objects, hud_consts_, now_s_);
+            audio_.battle_tick(*b, st, data_.types, local_player(),
+                               [gs](objects::ObjectId id) { return gs->script_hidden(id); });  // q6 t19 §10.3
+
+            // #1913 (05b): capture bombardment, reserve, victory, radar, superweapon camera, and tactical intro cues
+            // into OrderedBattleNoticeStream at the tick and deliver banners, flashes, movies, and camera cues on main.
+            const std::vector<Vec3> base_pings = audio_.take_base_attack_pings();
+            std::string intro_speech;
+            std::string intro_movie;
+            {  // aud1 t07 (legacy docs/re/AUDIO.md §9.7): tactical intro speech & advisor movie lookup.
+                const bool campaign = session_->spec().kind == game::SessionKind::Campaign && !demo_session() && !bench_active();
+                intro_speech = observers.intro(overlay_view, audio_, galaxy(), data_.types, local_player(), campaign,
+                                               presentation_cinematic() || cine().shot.active());
+                if (!intro_speech.empty()) {
+                    for (const data::GameObjectRecord* rec : data_.db.find_game_objects(local_faction())) {
+                        if (rec->type == "Faction") {
+                            intro_movie = std::string(data::trim(rec->element.child_text("Tactical_Intro_Command_Bar_Movie_Name")));
+                            break;
+                        }
+                    }
+                }
+            }
+            game::BattleNoticeCaptureInput nin;
+            nin.tick = overlay_view.frame();
+            nin.local_player = local_player();
+            nin.corruption_mission = corrupt;
+            nin.shot_z_adjust = [this](objects::TypeIndex type) { return shot_z_adjust(type); };
+            nin.base_attack_pings = base_pings;
+            nin.intro_speech = std::move(intro_speech);
+            nin.intro_advisor_movie = std::move(intro_movie);
+            game::BattleNoticeTickBatch nbatch = game::capture_battle_notices_tick(overlay_view, st, observers, nin);
+            std::vector<sim::BattleRecords::BombardFlashEvent> bombard_flashes;
+            if (session_ui_.battle.notice_stream) {
+                uint64_t ncur = 0;
+                (void)session_ui_.battle.notice_stream->publish(std::move(nbatch), &ncur);
+                session_ui_.battle.notice_cursor.consume(*session_ui_.battle.notice_stream, ncur,
+                                                         [&](const game::BattleNotice& n) {
+                    switch (n.kind) {
+                        case game::BattleNoticeKind::ReserveGrew:
+                            // ledger: consumes GameConstants.CB_Flash_Count
+                            session_ui_.presenter.flash_component("b_reinforcement", hud_consts_.cb_flash_count, now_s_);
+                            break;
+                        case game::BattleNoticeKind::Victory:
+                            session_ui_.battle.win_banner = txt(game::win_lose_banner_text(n.won, n.corruption_mission), U"");
+                            // ledger: consumes GameConstants.Win_Message_Color
+                            // ledger: consumes GameConstants.Lose_Message_Color
+                            session_ui_.battle.win_banner_color = n.won ? hud_consts_.win_message_color : hud_consts_.lose_message_color;
+                            break;
+                        case game::BattleNoticeKind::BombardFlash:
+                            bombard_flashes.push_back({n.position, n.color, n.intensity, n.seconds});
+                            break;
+                        case game::BattleNoticeKind::RadarPing:
+                            // #479 (docs/re/RADAR_BLIPS_AND_BOX.md §3 [H]): 4 s pulsing radar_blip where base attacked.
+                            observers.radar_events.ping(n.position.x, n.position.y, n.seconds);
+                            break;
+                        case game::BattleNoticeKind::IntroCue:
+                            // mcx4 t14 (legacy docs/re/AUDIO.md §9.7 step 5, 0x2fc7a0): advisor movie slot.
+                            if (!n.advisor_movie.empty() && !advisor_.story_playing()) {
+                                std::string err;
+                                if (open_advisor_movie(n.advisor_movie, true, &err)) {
+                                    advisor_.light_loop = false;
+                                    session_ui_.battle.intro_movie_line = n.speech_event;
+                                } else {
+                                    std::fprintf(stderr, "intro movie %s: %s\n", n.advisor_movie.c_str(), err.c_str());
+                                }
+                            }
+                            break;
+                        case game::BattleNoticeKind::SuperweaponCamera:
+                            if (n.tsw_cue.kind == TswCue::Kind::Firing) tsw_shot_begin(n.tsw_cue, overlay_view, st);
+                            else if (n.tsw_cue.kind == TswCue::Kind::PlanetDestroyed) tsw_shake(n.tsw_cue, overlay_view);
+                            break;
+                    }
+                });
+            }
+            bview_.bombard_tick(bombard_flashes);  // #314 the bombardment lights, once per tick
+}
 
 }  // namespace alamo_game_app

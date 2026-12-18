@@ -79,74 +79,8 @@ void App::post_tick() {
         ft_.battle_capture += static_cast<float>(ms_since(capture_start));
         if (const sim::TacticalBattle* b = session_->battle()) {
             const objects::ObjectStore& st = session_->host().modes().top_tactical()->primary();
-            const game::GameSession* gs = session_.get();
-#ifdef ALAMO_SIM_HAVE_ANIM
-            // aud1 t03 (legacy docs/re/AUDIO.md §9.4): the AnimationSFXMaps SOUND rows the battle's animation crossed, attached to their object.
-            if (const sim::SimAnimation* an = session_->animation())
-                if (const sim::GameMode* top = session_->host().modes().top()) {
-                    std::vector<GameAudioHost::AnimSound> snd;
-                    for (const sim::SimAnimation::FrameEvent& e : an->events(*top))
-                        if (e.def && e.def->kind == anim::AnimEventDef::Kind::Sound)
-                            snd.push_back({static_cast<uint64_t>(e.id), e.def->name, e.position});
-                    audio_.animation_sounds(snd);
-                    // spin-away deaths (the host voices each corpse once).
-                    std::vector<GameAudioHost::SpinDeath> spins;
-                    for (const anim::Corpse& c : an->corpses(*top))
-                        if (c.spin_away)
-                            spins.push_back({static_cast<uint64_t>(c.id), static_cast<objects::TypeIndex>(c.info.object_type),
-                                             {c.info.position[0], c.info.position[1], c.info.position[2]}});
-                    if (!spins.empty()) audio_.spin_away_deaths(spins, data_.types);
-                }
-#endif
-            audio_.set_corruption_mission(session_->battles() && session_->battles()->active_corruption_player() >= 0);  // mcx4 t13
             auto& observers = session_ui_.battle.observers;
-            const sim::LiveBattleReadView overlay_view(*b);
-            if (observers.reserves_grew(overlay_view, local_player())) {
-                // ledger: consumes GameConstants.CB_Flash_Count
-                session_ui_.presenter.flash_component("b_reinforcement", hud_consts_.cb_flash_count, now_s_);
-            }
-            if (const auto won = observers.victory(overlay_view, local_player())) {
-                const bool corrupt = session_->battles() && session_->battles()->active_corruption_player() >= 0;
-                session_ui_.battle.win_banner = txt(game::win_lose_banner_text(*won, corrupt), U"");
-                // ledger: consumes GameConstants.Win_Message_Color
-                session_ui_.battle.win_banner_color = *won ? hud_consts_.win_message_color : hud_consts_.lose_message_color;  // ledger: consumes GameConstants.Lose_Message_Color
-            }
-            battle_overlays_.effects(overlay_view, now_s_);
-            if (!bview_.space()) battle_overlays_.ground_tints(overlay_view, bview_.frame().objects, hud_consts_, now_s_);
-            bview_.bombard_tick(overlay_view.tick_records()->bombard_flashes());  // #314 the bombardment lights, once per tick
-            const auto cues = observers.tick_events(overlay_view, st, local_player(),
-                                                     [this](objects::TypeIndex type) { return shot_z_adjust(type); });
-            audio_.battle_tick(*b, st, data_.types, local_player(),
-                               [gs](objects::ObjectId id) { return gs->script_hidden(id); });  // q6 t19 §10.3
-            // #479 (docs/re/RADAR_BLIPS_AND_BOX.md §3 [H]): a 4 s pulsing radar_blip where the base was attacked.
-            for (const Vec3& p : audio_.take_base_attack_pings()) observers.radar_events.ping(p.x, p.y, 4.0f);
-            {  // aud1 t07 (legacy docs/re/AUDIO.md §9.7): the tactical intro speech, campaign battles only, not story-linked ones.
-                // [port] The port hosts a skirmish as a galactic hop, so "no galactic parent" is the skirmish / attract
-                // session kind; benchmark runs stay silent so their speech-done notifications do not change.
-                const bool campaign = session_->spec().kind == game::SessionKind::Campaign && !demo_session() && !bench_active();
-                const std::string intro = observers.intro(overlay_view, audio_, galaxy(), data_.types, local_player(), campaign,
-                                                          presentation_cinematic() || cine().shot.active());
-                // mcx4 t14 (legacy docs/re/AUDIO.md §9.7 step 5, 0x2fc7a0): with the line queued, the local faction's
-                // Tactical_Intro_Command_Bar_Movie_Name plays on the command bar's advisor slot. [port] looped until the
-                // line ends (retail times it from the speech event, [M]); a story movie on the slot keeps it.
-                if (!intro.empty() && !advisor_.story_playing())
-                    for (const data::GameObjectRecord* rec : data_.db.find_game_objects(local_faction()))
-                        if (rec->type == "Faction") {
-                            const std::string name(data::trim(rec->element.child_text("Tactical_Intro_Command_Bar_Movie_Name")));
-                            std::string err;
-                            if (!name.empty() && open_advisor_movie(name, true, &err)) {
-                                advisor_.light_loop = false;
-                                session_ui_.battle.intro_movie_line = intro;
-                            } else if (!name.empty()) {
-                                std::fprintf(stderr, "intro movie %s: %s\n", name.c_str(), err.c_str());
-                            }
-                            break;
-                        }
-            }
-            for (const TswCue& c : cues) {  // legacy docs/re/TSW_PLANET_DESTROY.md §11
-                if (c.kind == TswCue::Kind::Firing) tsw_shot_begin(c, overlay_view, st);              // 0x2ccf30: the firing shot
-                else if (c.kind == TswCue::Kind::PlanetDestroyed) tsw_shake(c, overlay_view);        // 0x2cdbb0 at the dummy
-            }
+            pump_battle_post_tick(*b, st);
             {  // radar pings (deaths, capture-point transitions) and the story's blips: read-only presentation
                 const lua::StoryModel* tac_story = nullptr;
 #ifdef ALAMO_SIM_HAVE_STORY

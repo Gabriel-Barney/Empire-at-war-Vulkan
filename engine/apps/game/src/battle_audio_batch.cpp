@@ -210,7 +210,7 @@ size_t OrderedBattleAudioStream::pending_count() const {
 void BattleAudioPlayer::play_batch(GameAudioHost& audio, const BattleAudioTickBatch& batch,
                                    const objects::GameObjectTypes& types,
                                    std::vector<AudioCueTraceEntry>* trace) {
-    audio.sim_tick();
+    if (batch.advance_sim_tick) audio.sim_tick();
     audio.set_corruption_mission(batch.corruption_mission);
 
     // 1. Presentation events (in captured tick order).

@@ -591,6 +591,7 @@ private:
     // the one camera that skips the audio fog test (#327 t01).
     bool presentation_cinematic() const;
     void special_feedback();
+    void pump_battle_post_tick(const sim::TacticalBattle& b, const objects::ObjectStore& st);
     void handle_screen_actions(const std::vector<ui::ScreenAction>& acts);
     void handle_hud_actions(const std::vector<ui::HudAction>& acts);
     // #803: the host state game::plan_hud_action reads, and the host requests it returns.

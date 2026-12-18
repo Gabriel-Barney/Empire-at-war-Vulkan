@@ -94,6 +94,7 @@ struct BattleAudioTickBatch {
     uint64_t tick = 0;
     int32_t local_player = 0;
     bool corruption_mission = false;
+    bool advance_sim_tick = true;
     bool super_weapon_present = false;
     bool combat_involved = false;
     bool base_attacked = false;
@@ -133,6 +134,7 @@ struct BattleAudioCaptureInput {
     uint64_t tick = 0;
     int32_t local_player = 0;
     bool corruption_mission = false;
+    bool advance_sim_tick = true;
     std::function<bool(objects::ObjectId)> script_hidden;
     std::span<const GameAudioHost::AnimSound> anim_sounds;
     std::span<const GameAudioHost::SpinDeath> spin_deaths;
