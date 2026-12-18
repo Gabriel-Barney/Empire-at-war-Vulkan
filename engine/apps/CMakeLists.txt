@@ -849,6 +849,9 @@ if(_alamo_sim)
     set_tests_properties(alamo_bench_worker_sweep_tool PROPERTIES TIMEOUT 120)
     add_test(NAME alamo_bench_space_reference_tool
              COMMAND ${ALAMO_BENCH_PYTHON} -B -I ${CMAKE_SOURCE_DIR}/tools/benchmark/test_space_reference.py)
+    add_test(NAME alamo_bench_measure_latency_e_tool
+             COMMAND ${ALAMO_BENCH_PYTHON} -B -I ${CMAKE_SOURCE_DIR}/tools/benchmark/test_measure_latency_e.py)
+    set_tests_properties(alamo_bench_measure_latency_e_tool PROPERTIES TIMEOUT 60)
   endif()
   # --- end BM1 ---
 endif()

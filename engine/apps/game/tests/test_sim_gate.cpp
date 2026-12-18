@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "alamo/commands/command.hpp"
+#include "alamo/game/campaign_poll.hpp"
 #include "alamo/game/command_admission.hpp"
 #include "alamo/game/media_gate.hpp"
 #include "alamo/game/sim_gate.hpp"
@@ -670,6 +671,197 @@ void media_gate_presentation_only_non_blocking_1927() {
     CHECK(sim_tick == 5 && fence.stats().gates_opened == 0);
 }
 
+// Inline reference model matching CampaignPollSchedule (game_display.cpp) for tick-for-tick parity checks.
+struct RefInlineSchedule {
+    uint32_t previous_ms = 0;
+    uint32_t delay_ms = 0;
+    bool polled = false;
+
+    bool begin(uint32_t now_ms) {
+        if (now_ms < previous_ms) *this = {};
+        polled = !delay_ms || (now_ms - previous_ms >= delay_ms);
+        return polled;
+    }
+    uint32_t after_present(uint32_t now_ms) {
+        if (!polled) return 0;
+        polled = false;
+        delay_ms = alamo::sim::present_delay_ms(previous_ms, now_ms);
+        previous_ms = now_ms;
+        return delay_ms;
+    }
+    void reset() { *this = {}; }
+};
+
+// #1937 (19a.1): CampaignPollChannel exact parity with inline CampaignPollSchedule across capped 60 Hz,
+// uncapped 1 ms (4 ms floor + intermediate draw-only renders), slow 50 ms, minimized/restored, pause/resume,
+// and uint32 clock wrap.
+void campaign_poll_channel_parity_and_wrap_1937() {
+    constexpr uint64_t kGen = 5;
+    constexpr uint32_t kMode = 2;
+    game::CampaignPollChannel ch;
+    ch.set_active_epoch(kGen, kMode);
+    ch.enable_trace(true);
+    RefInlineSchedule ref;
+    uint64_t fid = 0;
+
+    auto step_frame = [&](uint32_t begin_ms, uint32_t present_ms) {
+        ++fid;
+        const bool ref_polled = ref.begin(begin_ms);
+        const uint32_t ref_delay = ref.after_present(present_ms);
+
+        CHECK(ch.post_begin(kGen, kMode, fid, begin_ms));
+        const game::PollDecision dec = ch.drain_next_decision();
+        CHECK(dec.should_tick == ref_polled);
+        if (dec.should_tick) CHECK(dec.tick_now_ms == begin_ms && dec.frame_id == fid);
+
+        CHECK(ch.post_after_present(kGen, kMode, fid, present_ms));
+        const game::PollDecision after_dec = ch.drain_next_decision();
+        CHECK(!after_dec.should_tick);
+
+        const auto tr = ch.trace();
+        CHECK(!tr.empty() && tr.back().frame_id == fid);
+        CHECK(tr.back().polled == ref_polled);
+        CHECK(tr.back().armed_delay_ms == ref_delay);
+    };
+
+    // 1. Capped 60 Hz (16/17 ms frames): every frame eligible, armed delay stays 0.
+    uint32_t t = 1000;
+    for (int i = 0; i < 6; ++i) {
+        step_frame(t, t + 2);
+        t += (i % 2 == 0) ? 16u : 17u;
+    }
+    CHECK(ch.stats().polls_executed == 6 && ch.stats().polls_skipped_delay == 0);
+
+    // 2. Uncapped 1 ms frames: 4 ms floor; intervening draw-only frames leave armed deadline intact.
+    ch.post_reset(kGen, kMode, ++fid, 100);
+    ref.reset();
+    CHECK(!ch.drain_next_decision().should_tick);
+    step_frame(100, 100);  // first frame after reset: polled, delay=0, prev=100
+    step_frame(101, 101);  // polled, delay=present_delay_ms(100,101)=3, prev=101
+    step_frame(102, 102);  // skipped (1 < 3), unpolled AfterPresent ignored, prev stays 101
+    step_frame(103, 103);  // skipped (2 < 3), unpolled AfterPresent ignored, prev stays 101
+    step_frame(104, 105);  // eligible (3 >= 3), delay=present_delay_ms(101,105)=0, prev=105
+    step_frame(106, 106);  // eligible, delay=3, prev=106
+    step_frame(108, 108);  // skipped (2 < 3)
+    step_frame(109, 109);  // eligible (3 >= 3)
+    CHECK(ch.stats().polls_skipped_delay == 3);
+    CHECK(ch.stats().after_present_ignored_unpolled == 3);
+
+    // 3. Slow 50 ms frames, minimized (16 ms), restored (1 ms).
+    step_frame(160, 165);
+    step_frame(215, 220);
+    for (int i = 0; i < 4; ++i) step_frame(236u + static_cast<uint32_t>(i) * 16u, 238u + static_cast<uint32_t>(i) * 16u);
+    step_frame(300, 300);
+    step_frame(301, 301);
+    step_frame(302, 302);  // skipped under 4 ms floor after restore
+
+    // 4. Pause/resume via post_reset clears pending delay immediately.
+    CHECK(ch.post_reset(kGen, kMode, ++fid, 303));
+    ref.reset();
+    CHECK(!ch.drain_next_decision().should_tick);
+    step_frame(303, 303);  // immediately eligible despite < 3 ms since 301
+    CHECK(ch.stats().resets == 2);
+
+    // 5. uint32 clock wrap across Begin (0xFFFFFFFC -> 0x00000004) and across Begin->AfterPresent.
+    CHECK(ch.post_reset(kGen, kMode, ++fid, 0xFFFFFFF0u));
+    ref.reset();
+    CHECK(!ch.drain_next_decision().should_tick);
+    step_frame(0xFFFFFFFAu, 0xFFFFFFFAu);
+    step_frame(0xFFFFFFFCu, 0xFFFFFFFCu);  // arms delay = 2, prev = 0xFFFFFFFC
+    step_frame(0x00000004u, 0x00000004u);  // wrap detected on Begin -> timer_wraps++, eligible!
+    CHECK(ch.stats().timer_wraps == 1);
+
+    // Wrap between Begin (0xFFFFFFFE) and AfterPresent (0x00000002).
+    CHECK(ch.post_reset(kGen, kMode, ++fid, 0xFFFFFFF8u));
+    ref.reset();
+    CHECK(!ch.drain_next_decision().should_tick);
+    step_frame(0xFFFFFFFCu, 0xFFFFFFFCu);
+    step_frame(0xFFFFFFFEu, 0x00000002u);  // wrap detected on AfterPresent -> delay=0, prev=2
+    CHECK(ch.stats().timer_wraps == 2);
+    step_frame(0x00000003u, 0x00000003u);  // arms delay = 3 (4 - 1)
+    step_frame(0x00000004u, 0x00000004u);  // skipped (1 < 3)
+    step_frame(0x00000006u, 0x00000006u);  // eligible (3 >= 3)
+}
+
+// #1937 (19a.1): Delayed delivery of Begin/AfterPresent pairs, stale epoch rejection, wake callback,
+// and bounded queue overflow (200 signals without draining -> stays bounded, zero catch-up burst).
+void campaign_poll_channel_delayed_stale_and_overflow_1937() {
+    constexpr uint64_t kGen = 3;
+    constexpr uint32_t kMode = 4;
+
+    // 1. Delayed delivery: enqueue 5 frames (10 signals) including 1 ms uncapped + a +500 ms gap before draining.
+    game::CampaignPollChannel ch(32);
+    std::atomic<uint32_t> wakes{0};
+    ch.set_wake_callback([&] { wakes.fetch_add(1, std::memory_order_relaxed); });
+    ch.set_active_epoch(kGen, kMode);
+
+    CHECK(ch.post_begin(kGen, kMode, 1, 100));
+    CHECK(ch.post_after_present(kGen, kMode, 1, 100));
+    CHECK(ch.post_begin(kGen, kMode, 2, 101));
+    CHECK(ch.post_after_present(kGen, kMode, 2, 101));
+    CHECK(ch.post_begin(kGen, kMode, 3, 102));  // skipped by 4 ms floor once drained
+    CHECK(ch.post_after_present(kGen, kMode, 3, 102));
+    CHECK(ch.post_begin(kGen, kMode, 4, 602));  // +500 ms jump -> AT MOST ONE tick for this frame
+    CHECK(ch.post_after_present(kGen, kMode, 4, 602));
+    CHECK(wakes.load(std::memory_order_relaxed) == 8);
+    CHECK(ch.pending_count() == 8);
+
+    std::vector<uint64_t> ticked_frames;
+    while (true) {
+        const game::PollDecision d = ch.drain_next_decision();
+        if (!d.should_tick) break;
+        ticked_frames.push_back(d.frame_id);
+    }
+    CHECK(ticked_frames == (std::vector<uint64_t>{1, 2, 4}));
+    CHECK(ch.stats().polls_executed == 3 && ch.stats().polls_skipped_delay == 1);
+    CHECK(ch.stats().after_present_armed == 3 && ch.stats().after_present_ignored_unpolled == 1);
+    CHECK(!ch.has_pending());
+
+    // 2. Stale session_generation and stale mode_instance rejected cleanly without waking owner.
+    const uint32_t wakes_before_stale = wakes.load(std::memory_order_relaxed);
+    CHECK(!ch.post_begin(kGen - 1, kMode, 10, 700));
+    CHECK(!ch.post_after_present(kGen + 1, kMode, 10, 700));
+    CHECK(!ch.post_begin(kGen, kMode - 1, 11, 700));
+    CHECK(!ch.post_after_present(kGen, kMode + 1, 11, 700));
+    CHECK(wakes.load(std::memory_order_relaxed) == wakes_before_stale);
+    CHECK(ch.stats().rejected_stale_gen == 2 && ch.stats().rejected_stale_mode == 2);
+
+    // Queued valid signals are purged on mode change.
+    CHECK(ch.post_begin(kGen, kMode, 12, 710));
+    CHECK(ch.post_after_present(kGen, kMode, 12, 710));
+    CHECK(ch.pending_count() == 2);
+    ch.set_active_epoch(kGen, kMode + 1);
+    CHECK(ch.pending_count() == 0);
+    CHECK(ch.stats().rejected_stale_mode == 4);
+    CHECK(ch.stats().resets == 1);
+
+    // 3. Bounded queue overflow: push 200 signals (100 frames) without draining into capacity 16.
+    game::CampaignPollChannel small_ch(/*capacity=*/16);
+    small_ch.set_active_epoch(1, 2);
+    for (uint64_t i = 1; i <= 100; ++i) {
+        const uint32_t ms = 1000u + static_cast<uint32_t>(i) * 16u;
+        CHECK(small_ch.post_begin(1, 2, i, ms));
+        CHECK(small_ch.post_after_present(1, 2, i, ms));
+    }
+    CHECK(small_ch.pending_count() == 16);
+    CHECK(small_ch.stats().high_water == 16);
+    CHECK(small_ch.stats().dropped_overflow == 184);
+
+    // Draining executes at most 1 tick per surviving eligible Begin (<= 8), zero 100-tick catch-up burst.
+    uint32_t drained_ticks = 0;
+    uint64_t prev_fid = 0;
+    while (true) {
+        const game::PollDecision d = small_ch.drain_next_decision();
+        if (!d.should_tick) break;
+        CHECK(d.frame_id > prev_fid);
+        prev_fid = d.frame_id;
+        ++drained_ticks;
+    }
+    CHECK(drained_ticks > 0 && drained_ticks <= 8);
+    CHECK(prev_fid == 100);
+    CHECK(small_ch.pending_count() == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -684,5 +876,7 @@ int main() {
     media_gate_stalled_main_and_cancel_1927();          // #1927 (13b)
     media_gate_stale_and_duplicate_1927();              // #1927 (13b)
     media_gate_presentation_only_non_blocking_1927();   // #1927 (13b)
+    campaign_poll_channel_parity_and_wrap_1937();       // #1937 (19a.1)
+    campaign_poll_channel_delayed_stale_and_overflow_1937();  // #1937 (19a.1)
     return ::alamo::test::report("alamo_game_sim_gate_tests");
 }

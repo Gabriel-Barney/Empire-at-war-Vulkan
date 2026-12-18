@@ -720,7 +720,7 @@ bool GameSession::single_step_tick() {
 uint64_t GameSession::active_mode_instance() const {
     if (!started_ || !host_) return 0;
     const uint64_t battle_seq = battles_ ? static_cast<uint64_t>(battles_->battles_fought()) + 1u : 1u;
-    return in_battle() ? (battle_seq * 2u + 1u) : (battle_seq * 2u);
+    return in_battle() ? (battle_seq * 2u - 1u) : (battle_seq * 2u);
 }
 
 std::vector<commands::EventData> GameSession::pending_orders(int32_t player) const {

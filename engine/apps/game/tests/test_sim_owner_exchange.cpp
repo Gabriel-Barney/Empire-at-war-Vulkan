@@ -17,6 +17,7 @@
 #include "alamo/commands/command.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/profile.hpp"
+#include "alamo/game/campaign_poll.hpp"
 #include "alamo/game/command_admission.hpp"
 #include "alamo/game/media_gate.hpp"
 #include "alamo/game/game_data.hpp"
@@ -25,6 +26,7 @@
 #include "alamo/render/sim_beams.hpp"
 #include "alamo/render/snapshot_exchange.hpp"
 #include "alamo/sim/sim_host.hpp"
+#include "alamo/terrain/ted.hpp"
 #include "alamo/test/galactic_dummies.hpp"
 #include "alamo/test/support.hpp"
 
@@ -822,6 +824,339 @@ void test_sim_owner_media_gate_fence_and_cancel_1927(const Fixture& f) {
     CHECK(stop_ms < 500);
     CHECK(!owner2.failed() && owner2.ticks_completed() == 0);
 }
+
+bool make_two_faction_skirmish_data(const char* dir_name, fs::path& out_root, game::GameData& out_data,
+                                    std::shared_ptr<terrain::MapData>& out_map) {
+    out_root = fs::temp_directory_path() / dir_name;
+    std::error_code ec;
+    remove_all_long(out_root, ec);
+    const fs::path x = out_root / "Data/XML";
+    write_file(x / "GameObjectFiles.xml", "<GameObjectFiles><File>GSTypes.xml</File></GameObjectFiles>\n");
+    write_file(x / "GSTypes.xml", ::alamo::test::with_galactic_dummies(kTypes));
+    write_file(x / "HardPointDataFiles.xml", "<Hard_Point_Files></Hard_Point_Files>\n");
+    write_file(x / "FactionFiles.xml", "<FactionFiles><File>GSFactions.xml</File></FactionFiles>\n");
+    write_file(x / "GSFactions.xml",
+               "<Factions>"
+               "<Faction Name=\"Empire\"><Is_Playable>Yes</Is_Playable><Basic_AI>BasicEmpire</Basic_AI>"
+               "<Can_Control_Planets>Yes</Can_Control_Planets><Space_Tactical_Unit_Cap>20</Space_Tactical_Unit_Cap>"
+               "<Space_Retreat_Countdown_Seconds>1</Space_Retreat_Countdown_Seconds></Faction>"
+               "<Faction Name=\"Rebel\"><Is_Playable>Yes</Is_Playable><Basic_AI>BasicRebel</Basic_AI>"
+               "<Can_Control_Planets>Yes</Can_Control_Planets><Space_Tactical_Unit_Cap>20</Space_Tactical_Unit_Cap>"
+               "<Space_Retreat_Countdown_Seconds>1</Space_Retreat_Countdown_Seconds></Faction>"
+               "<Faction Name=\"Neutral\"><Is_Neutral>Yes</Is_Neutral></Faction>"
+               "</Factions>\n");
+    write_file(x / "TradeRouteFiles.xml", "<TradeRouteFiles></TradeRouteFiles>\n");
+    write_file(x / "CampaignFiles.xml", "<CampaignFiles></CampaignFiles>\n");
+    write_file(x / "GameConstants.xml",
+               "<GameConstants><Damage_Types>Damage_Default</Damage_Types>"
+               "<Armor_Types>Armor_Default, Armor_Ship</Armor_Types></GameConstants>\n");
+    std::string err;
+    if (!game::load_game_data_dir(path_to_utf8(out_root), out_data, &err)) return false;
+
+    out_map = std::make_shared<terrain::MapData>();
+    out_map->space.present = true;
+    out_map->playable.present = out_map->playable.has_outer_box = true;
+    for (int i = 0; i < 3; ++i) {
+        out_map->space.playable_min[i] = out_map->playable.outer_min[i] = -3000.0f;
+        out_map->space.playable_max[i] = out_map->playable.outer_max[i] = 3000.0f;
+    }
+    return true;
+}
+
+game::SessionSpec make_two_faction_skirmish_spec(const std::shared_ptr<terrain::MapData>& map, bool hop,
+                                                 uint32_t battle_max_frames) {
+    game::SessionSpec s;
+    s.kind = game::SessionKind::Skirmish;
+    s.skirmish_map = "GS_SPACE";
+    s.skirmish_map_data = map;
+    s.skirmish_hop = hop;
+    s.battle_max_frames = battle_max_frames;
+    s.skirmish.land = false;
+    s.skirmish.human_faction = "Empire";
+    s.skirmish.ai_faction = "Rebel";
+    s.skirmish.units_human = {"GS_Frigate"};
+    s.skirmish.units_ai = {"GS_Frigate"};
+    s.skirmish.planet_type = "GS_Planet";
+    s.seed = 77;
+    return s;
+}
+
+// #1937 (19a.1): Monotonic GameSession::active_mode_instance() (never 0, strictly increasing across transitions).
+void test_monotonic_active_mode_instance_1937(const Fixture& f) {
+    jobs::JobSystem js(jobs::JobSystemConfig{1});
+
+    // Campaign galaxy starts at mode_instance 2 (fought=0, in_battle=false -> (0+1)*2 - 0 = 2).
+    game::GameSession camp(f.data, js, f.spec);
+    CHECK(camp.active_mode_instance() == 0);  // before start()
+    CHECK(camp.start());
+    CHECK(!camp.in_battle());
+    CHECK(camp.active_mode_instance() == 2);
+    CHECK(camp.tick());
+    CHECK(camp.active_mode_instance() == 2);
+
+    fs::path sk_root;
+    game::GameData sk_data;
+    std::shared_ptr<terrain::MapData> map;
+    CHECK(make_two_faction_skirmish_data("alamo_sim_owner_exchange_mode_mono", sk_root, sk_data, map));
+
+    // (a) Direct skirmish (skirmish_hop=false): enters battle and exits monotonically.
+    {
+        game::GameSession dsk(sk_data, js, make_two_faction_skirmish_spec(map, /*hop=*/false, /*battle_max_frames=*/20));
+        CHECK(dsk.start());
+        const uint64_t m_start = dsk.active_mode_instance();
+        CHECK(m_start > 0);
+        for (int i = 0; i < 10 && !dsk.in_battle(); ++i) CHECK(dsk.tick());
+        CHECK(dsk.in_battle());
+        const uint64_t m_direct = dsk.active_mode_instance();
+        CHECK((m_direct == 1 || m_direct == 3) && m_direct >= m_start);
+        for (int i = 0; i < 60 && dsk.in_battle(); ++i) CHECK(dsk.tick());
+        CHECK(!dsk.in_battle());
+        CHECK(dsk.active_mode_instance() == m_direct + 1u);
+    }
+
+    // (b) Hop skirmish (galaxy -> battle -> galaxy): strictly monotonic 2 -> 3 -> 4 (never regresses!).
+    game::GameSession sk(sk_data, js, make_two_faction_skirmish_spec(map, /*hop=*/true, /*battle_max_frames=*/20));
+    CHECK(sk.start());
+    const uint64_t m_gal0 = sk.active_mode_instance();
+    CHECK(m_gal0 == 2);
+    uint64_t prev = m_gal0;
+    for (int i = 0; i < 600 && !sk.in_battle(); ++i) {
+        CHECK(sk.tick());
+        const uint64_t cur = sk.active_mode_instance();
+        CHECK(cur >= prev);
+        prev = cur;
+    }
+    CHECK(sk.in_battle());
+    const uint64_t m_battle1 = sk.active_mode_instance();
+    CHECK(m_battle1 == 3 && m_battle1 > m_gal0);
+    // Let battle 1 end via battle_max_frames -> returning to galaxy MUST advance monotonically (3 -> 4, NOT regress to 2!).
+    for (int i = 0; i < 120 && sk.in_battle(); ++i) {
+        CHECK(sk.tick());
+        const uint64_t cur = sk.active_mode_instance();
+        CHECK(cur >= m_battle1);
+    }
+    CHECK(!sk.in_battle());
+    const uint64_t m_gal1 = sk.active_mode_instance();
+    CHECK(m_gal1 == 4 && m_gal1 > m_battle1);
+    std::error_code ec;
+    remove_all_long(sk_root, ec);
+}
+
+// #1937 (19a.1): SimOwner with CampaignPollChannel active:
+//   * Zero ticks run when zero frame polls arrive (no free 30 Hz WaitableTimer ticking in galaxy).
+//   * enqueue_session_op, CommandAdmissionQueue controls, park()/resume_parked(), and stop/join complete < 100 ms
+//     with ZERO frame polls arriving.
+//   * Eligible Begin/AfterPresent polls advance exactly 1 tick per due poll and reject stale epochs.
+void test_sim_owner_campaign_poll_zero_frame_responsiveness_1937(const Fixture& f) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::CampaignPollChannel poll_ch;
+    game::CommandAdmissionQueue admission;
+    constexpr uint64_t kGen = 9;
+
+    game::SimOwnerConfig cfg;
+    cfg.data = &f.data;
+    cfg.sim_js = &js;
+    cfg.spec = f.spec;
+    cfg.realtime_pacing = true;
+    cfg.max_ticks = 0;
+    cfg.queue_capacity = 4;
+    cfg.session_generation = kGen;
+    cfg.mode_instance = 0;  // dynamic mode_instance
+    cfg.campaign_poll = &poll_ch;
+
+    game::SimOwnerHooks hooks;
+    hooks.capture_fn = [&](const game::GameSession& s, jobs::JobSystem&, uint64_t seq,
+                           std::shared_ptr<const void>& out_payload, size_t& out_bytes, std::string&) {
+        auto pub = make_pub(f, s, seq);
+        out_bytes = pub->copy_bytes;
+        out_payload = pub;
+        return true;
+    };
+
+    game::SimOwner owner;
+    std::string err;
+    CHECK(owner.start(cfg, hooks, &err));
+    CHECK(poll_ch.active_generation() == kGen);
+    CHECK(poll_ch.active_mode_instance() == 2);
+
+    // 1. With ZERO frame polls arriving, owner MUST NOT tick freely on the 30 Hz timer.
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    CHECK(owner.ticks_completed() == 0);
+
+    // 2. enqueue_session_op executes promptly (< 100 ms) with ZERO frame polls arriving.
+    {
+        std::mutex op_mu;
+        std::condition_variable op_cv;
+        bool op_done = false;
+        uint64_t seen_mode = 0;
+        const auto t0 = std::chrono::steady_clock::now();
+        CHECK(owner.enqueue_session_op([&](game::GameSession& s) {
+            seen_mode = s.active_mode_instance();
+            std::lock_guard<std::mutex> lk(op_mu);
+            op_done = true;
+            op_cv.notify_all();
+        }));
+        {
+            std::unique_lock<std::mutex> lk(op_mu);
+            CHECK(op_cv.wait_for(lk, std::chrono::milliseconds(500), [&] { return op_done; }));
+        }
+        const auto elapsed_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        CHECK(elapsed_ms < 100);
+        CHECK(seen_mode == 2);
+    }
+
+    // 3. CommandAdmissionQueue control op (Pause/Resume) services promptly (< 100 ms) with ZERO frame polls.
+    {
+        const auto ctrl = admission.enqueue_control(kGen, 2, {game::ControlOpKind::Pause, true, game::SimHold::None});
+        CHECK(ctrl.accepted());
+        std::mutex op_mu;
+        std::condition_variable op_cv;
+        bool drained = false;
+        const auto t0 = std::chrono::steady_clock::now();
+        CHECK(owner.enqueue_session_op([&](game::GameSession& s) {
+            const auto d = admission.drain_on_owner(s, kGen, s.active_mode_instance());
+            CHECK(d.controls_serviced == 1);
+            std::lock_guard<std::mutex> lk(op_mu);
+            drained = true;
+            op_cv.notify_all();
+        }));
+        {
+            std::unique_lock<std::mutex> lk(op_mu);
+            CHECK(op_cv.wait_for(lk, std::chrono::milliseconds(500), [&] { return drained; }));
+        }
+        const auto elapsed_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        CHECK(elapsed_ms < 100);
+
+        // Resume before sending polls below.
+        const auto res_ctrl =
+            admission.enqueue_control(kGen, 2, {game::ControlOpKind::Resume, false, game::SimHold::None});
+        CHECK(res_ctrl.accepted());
+        drained = false;
+        CHECK(owner.enqueue_session_op([&](game::GameSession& s) {
+            (void)admission.drain_on_owner(s, kGen, s.active_mode_instance());
+            s.set_paused(false);
+            std::lock_guard<std::mutex> lk(op_mu);
+            drained = true;
+            op_cv.notify_all();
+        }));
+        {
+            std::unique_lock<std::mutex> lk(op_mu);
+            CHECK(op_cv.wait_for(lk, std::chrono::milliseconds(500), [&] { return drained; }));
+        }
+    }
+
+    // 4. park() / resume_parked() completes promptly (< 100 ms) with ZERO frame polls arriving.
+    {
+        const auto t0 = std::chrono::steady_clock::now();
+        CHECK(owner.park(500));
+        const auto park_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        CHECK(park_ms < 100 && owner.is_parked());
+        owner.resume_parked();
+    }
+
+    // 5. Posting eligible Begin/AfterPresent pairs drives ticks cleanly (1 tick per due 33 ms poll).
+    CHECK(!poll_ch.post_begin(kGen - 1, 2, 1, 100));  // stale gen rejected
+    CHECK(!poll_ch.post_begin(kGen, 1, 1, 100));      // stale mode rejected
+
+    CHECK(poll_ch.post_begin(kGen, 2, 1, 100));
+    CHECK(poll_ch.post_after_present(kGen, 2, 1, 102));
+    const auto p1 = owner.wait_publication(1, 500);
+    CHECK(p1 && p1->timing.sequence >= 1 && owner.ticks_completed() == 1);
+
+    // Sub-period poll (116 ms - 100 ms = 16 ms < 33 ms): polled by channel, FrameSynchronizer skips cleanly (no error).
+    CHECK(poll_ch.post_begin(kGen, 2, 2, 116));
+    CHECK(poll_ch.post_after_present(kGen, 2, 2, 118));
+    // Next due poll (134 ms - 100 ms = 34 ms >= 33 ms): advances tick 2!
+    CHECK(poll_ch.post_begin(kGen, 2, 3, 134));
+    CHECK(poll_ch.post_after_present(kGen, 2, 3, 136));
+    const auto p2 = owner.wait_publication(2, 500);
+    CHECK(p2 && p2->timing.sequence >= 2 && owner.ticks_completed() == 2);
+
+    // 6. Stop/join completes promptly (< 100 ms) with ZERO further polls arriving.
+    const auto t_stop = std::chrono::steady_clock::now();
+    owner.request_stop();
+    owner.join();
+    const auto stop_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t_stop).count();
+    CHECK(stop_ms < 100);
+    CHECK(!owner.running() && !owner.failed());
+    CHECK(owner.ticks_completed() == 2);
+}
+
+// #1937 (19a.1): SimOwner with CampaignPollChannel transitions galaxy (2) -> battle (3) -> galaxy (4):
+//   * In battle, tactical pacing ticks independently without campaign polls.
+//   * Transitions update CampaignPollChannel active epoch, retire MediaGateFence, and mark pub->discontinuity.
+void test_sim_owner_galaxy_battle_mode_transition_1937(const Fixture& f) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    fs::path sk_root;
+    game::GameData sk_data;
+    std::shared_ptr<terrain::MapData> map;
+    CHECK(make_two_faction_skirmish_data("alamo_sim_owner_exchange_mode_trans", sk_root, sk_data, map));
+
+    game::CampaignPollChannel poll_ch;
+    game::MediaGateFence fence;
+    constexpr uint64_t kGen = 14;
+
+    game::SimOwnerConfig cfg;
+    cfg.data = &sk_data;
+    cfg.sim_js = &js;
+    cfg.spec = make_two_faction_skirmish_spec(map, /*hop=*/false, /*battle_max_frames=*/8);
+    cfg.realtime_pacing = false;  // immediate ticks once in tactical battle
+    cfg.max_ticks = 0;
+    cfg.queue_capacity = 16;
+    cfg.session_generation = kGen;
+    cfg.mode_instance = 0;
+    cfg.campaign_poll = &poll_ch;
+    cfg.media_gate = &fence;
+
+    game::SimOwnerHooks hooks;
+    hooks.capture_fn = [&](const game::GameSession& s, jobs::JobSystem&, uint64_t seq,
+                           std::shared_ptr<const void>& out_payload, size_t& out_bytes, std::string&) {
+        auto pub = make_pub(f, s, seq);
+        out_bytes = pub->copy_bytes;
+        out_payload = pub;
+        return true;
+    };
+
+    game::SimOwner owner;
+    std::string err;
+    CHECK(owner.start(cfg, hooks, &err));
+    const uint32_t m_start = poll_ch.active_mode_instance();
+    CHECK(m_start == 2);
+
+    // Send a single campaign poll to kick off the skirmish battle (galaxy 2 -> battle 3).
+    // Once in battle, SimOwner MUST tick through all 8 tactical battle frames WITHOUT any further campaign polls,
+    // then transition back to galaxy (mode_instance 4) with discontinuity flagged and return to waiting!
+    CHECK(poll_ch.post_begin(kGen, m_start, 1, 100));
+    CHECK(poll_ch.post_after_present(kGen, m_start, 1, 102));
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (poll_ch.active_mode_instance() < 4 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(poll_ch.active_mode_instance() == 4);
+
+    // Drain publications and verify discontinuity was flagged on mode transitions.
+    uint32_t discontinuities = 0;
+    while (const auto p = owner.pop_publication()) {
+        if (p->timing.sequence > 0 && p->discontinuity) ++discontinuities;
+    }
+    CHECK(discontinuities >= 2);
+
+    // Back in galaxy (mode 4): zero further ticks should occur without new campaign polls!
+    const uint64_t ticks_after_return = owner.ticks_completed();
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    CHECK(owner.ticks_completed() == ticks_after_return);
+
+    owner.request_stop();
+    owner.join();
+    CHECK(!owner.failed());
+    std::error_code ec;
+    remove_all_long(sk_root, ec);
+}
 }  // namespace
 
 int main() {
@@ -838,6 +1173,9 @@ int main() {
         test_admission_gameplay_feedback_no_overtaking_and_cancel(f);
         test_sim_owner_minimized_and_saturated_admission_cancel(f);
         test_sim_owner_media_gate_fence_and_cancel_1927(f);
+        test_monotonic_active_mode_instance_1937(f);
+        test_sim_owner_campaign_poll_zero_frame_responsiveness_1937(f);
+        test_sim_owner_galaxy_battle_mode_transition_1937(f);
     }
     std::error_code ec;
     remove_all_long(f.root, ec);
