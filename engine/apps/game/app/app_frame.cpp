@@ -159,6 +159,7 @@ bool App::present_settled() const {
 }
 
 bool App::render_frame() {
+    const profile::WorkloadScope render_workload(profile::Workload::Render);
     driver_.bench.drawn = false;  // BM2a: set once this frame is submitted
     if (!sc_.valid() || win_.minimized()) {
         if (bview_.active()) bview_.drain_minimized();
@@ -619,14 +620,16 @@ bool App::render_frame() {
 void App::frame() {
     {  // the previous frame's phase times, closed at this frame's start (frame cap and window pump included)
         const Clock::time_point start = Clock::now();
+        const int64_t now_ns = profile::now_ns();
         if (frame_t0_ != Clock::time_point{}) {
+            ft_.end_ns = std::max(now_ns, ft_.start_ns);
             ft_.frame = static_cast<float>(std::chrono::duration<double, std::milli>(start - frame_t0_).count());
             overlay_.add_frame(ft_);
             if (bench_active()) bench_sample(ft_);  // BM2a: the frame just closed, when it was a measured one
         }
         ft_ = {};
         ft_.frame_index = frames_;
-        ft_.start_ns = profile::now_ns();
+        ft_.start_ns = now_ns;
         frame_t0_ = start;
     }
     // Scripted runs are frame-driven (30 frames per presentation second): camera smoothing, double-tap windows and
@@ -846,6 +849,7 @@ void App::frame() {
     game::StoryOverlay::Frame story_frame_ops;
     story_frame_ops.simulation = [this, started_demo] {
         {
+            const profile::WorkloadScope sim_workload(profile::Workload::Simulation);
             const auto sim0 = Clock::now();
             if (!started_demo || !demo_session()) step_sim();
             ft_.sim = static_cast<float>(ms_since(sim0));

@@ -241,7 +241,9 @@ void FrameOverlay::set_shown(bool on, bool keep_profiler) {
     }
     if (on && !shown_) {  // a fresh window (the ring may have restarted)
         ticks_.clear();
-        seen_ = profile::ticks_recorded();
+        const profile::PublishedSnapshot cur = profile::snapshot_completed(0);
+        seen_session_ = cur.session;
+        seen_ = cur.closed_ticks;
     }
     shown_ = on;
 }
@@ -254,11 +256,15 @@ void FrameOverlay::begin_capture(double now_s) {
         profile::start(kCaptureRingTicks);
         started_profiler_ = true;
         ticks_.clear();
-        seen_ = 0;
+        const profile::PublishedSnapshot cur = profile::snapshot_completed(0);
+        seen_session_ = cur.session;
+        seen_ = cur.closed_ticks;
     }
+    const profile::PublishedSnapshot cur = profile::snapshot_completed(0);
     capturing_ = true;
     capture_start_s_ = now_s;
-    capture_start_tick_ = profile::ticks_recorded();
+    capture_session_ = cur.session;
+    capture_start_tick_ = cur.closed_ticks;
     capture_frames_.clear();
     capture_gpu_.clear();
     status_.clear();
@@ -267,11 +273,8 @@ void FrameOverlay::begin_capture(double now_s) {
 FrameOverlay::CaptureData FrameOverlay::end_capture(double now_s, bool keep_profiler) {
     CaptureData out;
     out.duration_s = std::max(0.0, now_s - capture_start_s_);
-    const uint64_t end_tick = profile::ticks_recorded();
-    if (end_tick > capture_start_tick_) {
-        const uint64_t delta = std::min<uint64_t>(end_tick - capture_start_tick_, 0xFFFFFFFFull);
-        out.ticks = profile::snapshot(static_cast<uint32_t>(delta));
-    }
+    profile::PublishedSnapshot snap = profile::snapshot_since(capture_session_, capture_start_tick_);
+    out.ticks = std::move(snap.ticks);
     out.frames = std::move(capture_frames_);
     out.gpu = std::move(capture_gpu_);
     capture_frames_.clear();
@@ -333,18 +336,19 @@ void FrameOverlay::add_frame(const FrameTimes& t) {
 }
 
 void FrameOverlay::read_ticks() {
-    const uint64_t n = profile::ticks_recorded();
-    if (n < seen_) {  // the profiler restarted
+    const profile::PublishedSnapshot snap = profile::snapshot_since(seen_session_, seen_, kTicks);
+    if (snap.session != seen_session_ || snap.closed_ticks < seen_) {
         ticks_.clear();
-        seen_ = 0;
     }
-    if (n == seen_) return;
-    const uint64_t fresh = std::min<uint64_t>(n - seen_, kTicks);
-    seen_ = n;
+    seen_session_ = snap.session;
+    seen_ = snap.closed_ticks;
+    if (snap.ticks.empty()) return;
     const uint32_t zc = std::min(profile::zone_count(), profile::kMaxZones);
-    for (const profile::TickRecord& r : profile::snapshot(static_cast<uint32_t>(fresh))) {
-        Tick t;
+    for (const profile::TickRecord& r : snap.ticks) {
+        TickSummary t;
         t.frame = r.frame;
+        t.start_ns = r.start_ns;
+        t.end_ns = r.end_ns;
         t.total_ns = r.total_ns;
         for (uint32_t z = 0; z < zc; ++z)
             if (r.zone_ns[z] > t.worst_ns) {
@@ -416,8 +420,8 @@ void FrameOverlay::build(ui::HudDrawList& dl, const ui::HudCanvas& c, ui::FontCa
 
     // Rows 1-2: sim ticks.
     std::vector<float> tv;
-    const Tick* worst = nullptr;
-    for (const Tick& t : ticks_) {
+    const TickSummary* worst = nullptr;
+    for (const TickSummary& t : ticks_) {
         tv.push_back(ms(t.total_ns));
         if (!worst || t.total_ns > worst->total_ns) worst = &t;
     }
@@ -621,19 +625,25 @@ std::string FrameOverlay::format_chrome_trace(const std::vector<FrameTimes>& fra
     // Track 1: Host frames + nested CPU phases + counter tracks.
     double synth_us = 0.0;
     for (const FrameTimes& f : frames) {
-        const double f_dur = std::max(0.0, safe_num(static_cast<double>(f.frame)) * 1000.0);
+        const double f_dur = (f.start_ns > 0 && f.end_ns > f.start_ns)
+                                 ? static_cast<double>(f.end_ns - f.start_ns) / 1000.0
+                                 : std::max(0.0, safe_num(static_cast<double>(f.frame)) * 1000.0);
         const double f_ts = (have_t0 && f.start_ns > 0) ? static_cast<double>(f.start_ns - t0_ns) / 1000.0 : synth_us;
         const double f_end = f_ts + f_dur;
         synth_us = f_end;
+        const int64_t f_end_ns = (f.start_ns > 0 && f.end_ns >= f.start_ns)
+                                     ? f.end_ns
+                                     : (f.start_ns > 0 ? f.start_ns + static_cast<int64_t>(std::llround(f_dur * 1000.0)) : 0);
 
-        char args[512];
+        char args[640];
         std::snprintf(args, sizeof args,
-                      "{\"frame\":%llu,\"sim_tick\":%llu,\"mode\":\"%s\",\"ticks_ran\":%u,\"draws\":%u,\"draw_calls\":%u,"
-                      "\"instances\":%u,\"units\":%u,\"particles\":%u,\"pending_pso\":%u,\"pending_assets\":%u,\"settled\":%s,"
-                      "\"gpu_frame_ms\":%.3f}",
+                      "{\"frame\":%llu,\"sim_tick\":%llu,\"start_ns\":%lld,\"end_ns\":%lld,\"mode\":\"%s\","
+                      "\"ticks_ran\":%u,\"draws\":%u,\"draw_calls\":%u,\"instances\":%u,\"units\":%u,\"particles\":%u,"
+                      "\"pending_pso\":%u,\"pending_assets\":%u,\"settled\":%s,\"gpu_frame_ms\":%.3f}",
                       static_cast<unsigned long long>(f.frame_index), static_cast<unsigned long long>(f.sim_tick),
-                      profile::mode_name(f.mode), static_cast<unsigned>(f.ticks_ran), f.draws, f.draw_calls, f.instances,
-                      f.units, f.particles, f.pending_pso, f.pending_assets, f.settled ? "true" : "false",
+                      static_cast<long long>(f.start_ns), static_cast<long long>(f_end_ns), profile::mode_name(f.mode),
+                      static_cast<unsigned>(f.ticks_ran), f.draws, f.draw_calls, f.instances, f.units, f.particles,
+                      f.pending_pso, f.pending_assets, f.settled ? "true" : "false",
                       f.gpu_frame >= 0.0f ? safe_num(static_cast<double>(f.gpu_frame)) : 0.0);
         const std::string args_s(args);
         const std::string fname = std::string("frame [") + profile::mode_name(f.mode) + "]";
@@ -694,7 +704,12 @@ std::string FrameOverlay::format_chrome_trace(const std::vector<FrameTimes>& fra
     const uint32_t zc = std::min(profile::zone_count(), profile::kMaxZones);
     double tick_synth_us = 0.0;
     for (const profile::TickRecord& t : ticks) {
-        const double dur_us = static_cast<double>(t.total_ns) / 1000.0;
+        const uint64_t t_end_ns = (t.start_ns > 0 && t.end_ns >= t.start_ns)
+                                      ? t.end_ns
+                                      : (t.start_ns > 0 ? t.start_ns + t.total_ns : 0ull);
+        const double dur_us = (t.start_ns > 0 && t.end_ns > t.start_ns)
+                                  ? static_cast<double>(t.end_ns - t.start_ns) / 1000.0
+                                  : static_cast<double>(t.total_ns) / 1000.0;
         const double ts_us = (have_t0 && t.start_ns > 0) ? static_cast<double>(static_cast<int64_t>(t.start_ns) - t0_ns) / 1000.0
                                                          : tick_synth_us;
         tick_synth_us = ts_us + dur_us;
@@ -702,7 +717,8 @@ std::string FrameOverlay::format_chrome_trace(const std::vector<FrameTimes>& fra
         for (uint32_t z = 0; z < zc; ++z)
             if (t.zone_ns[z]) zv.emplace_back(t.zone_ns[z], z);
         std::sort(zv.begin(), zv.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-        std::string args = "{\"frame\":" + std::to_string(t.frame) + ",\"mode\":\"" + profile::mode_name(t.mode) + "\"";
+        std::string args = "{\"frame\":" + std::to_string(t.frame) + ",\"start_ns\":" + std::to_string(t.start_ns) +
+                           ",\"end_ns\":" + std::to_string(t_end_ns) + ",\"mode\":\"" + profile::mode_name(t.mode) + "\"";
         for (size_t i = 0; i < zv.size() && i < 8; ++i) {
             char zb[128];
             std::snprintf(zb, sizeof zb, ",%s:%.3f", json_escape(profile::zone_name(static_cast<profile::ZoneId>(zv[i].second))).c_str(),

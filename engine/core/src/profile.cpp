@@ -34,20 +34,50 @@ struct alignas(64) ThreadAcc {
     }
 };
 
-struct State {
+struct WorkloadCounters {
     ThreadAcc acc[kMaxThreads];
     std::atomic<int64_t> busy[kMaxBusySlots];
-    std::atomic<uint32_t> next_thread{0};
-    std::vector<TickRecord> ring;
-    uint64_t closed = 0;
-    int64_t tick_start = 0;
-    int64_t lap_at = 0;
-    uint64_t frame = 0;
-    Mode mode = Mode::Unknown;
-    bool in_tick = false;
-    State() {
+    std::atomic<uint64_t> reset_epoch{0};
+    WorkloadCounters() {
         for (auto& b : busy) b.store(0, std::memory_order_relaxed);
     }
+};
+
+constexpr uint32_t workload_index(Workload w) noexcept {
+    const auto idx = static_cast<uint32_t>(w);
+    return idx < kWorkloadCount ? idx : 0u;
+}
+
+void clear_workload(WorkloadCounters& wc) noexcept {
+    for (auto& a : wc.acc)
+        for (auto& v : a.ns) v.store(0, std::memory_order_relaxed);
+    for (auto& b : wc.busy) b.store(0, std::memory_order_relaxed);
+    wc.reset_epoch.fetch_add(1, std::memory_order_release);
+}
+
+thread_local Workload t_workload = Workload::Simulation;
+
+struct State {
+    WorkloadCounters workloads[kWorkloadCount];
+    std::atomic<uint32_t> next_thread{0};
+
+    std::mutex mu;
+    std::vector<TickRecord> ring;
+    uint64_t session_id = 0;
+    uint64_t toggle_epoch = 0;
+    uint64_t closed = 0;
+    bool capture_enabled = false;
+
+    // Sim-owner tick state (written only by begin_tick / lap_impl / end_tick on the sim owner thread).
+    std::atomic<bool> in_tick{false};
+    bool tick_captured = false;
+    uint64_t tick_session_id = 0;
+    uint64_t tick_toggle_epoch = 0;
+    int64_t tick_start = 0;
+    int64_t lap_at = 0;
+    uint64_t tick_frame = 0;
+    Mode tick_mode = Mode::Unknown;
+    TickRecord staging{};
 };
 State& st() {
     static State s;
@@ -77,6 +107,23 @@ const char* mode_name(Mode m) noexcept {
     return "unknown";
 }
 
+const char* workload_name(Workload w) noexcept {
+    switch (w) {
+        case Workload::Simulation: return "simulation";
+        case Workload::Render: return "render";
+        case Workload::Streaming: return "streaming";
+    }
+    return "simulation";
+}
+
+Workload current_workload() noexcept { return t_workload; }
+
+Workload set_current_workload(Workload w) noexcept {
+    const Workload prev = t_workload;
+    t_workload = static_cast<uint32_t>(w) < kWorkloadCount ? w : Workload::Simulation;
+    return prev;
+}
+
 ZoneId register_zone(const char* name) {
     ZoneTable& t = zones();
     std::lock_guard lk(t.mu);
@@ -101,89 +148,192 @@ int64_t now_ns() noexcept {
         .count();
 }
 
-void add_zone_ns(ZoneId id, int64_t ns) noexcept {
-    if (id >= kMaxZones) return;
-    st().acc[thread_slot()].ns[id].fetch_add(ns, std::memory_order_relaxed);
+void add_zone_ns(Workload w, ZoneId id, int64_t ns) noexcept {
+    if (id >= kMaxZones || ns <= 0) return;
+    st().workloads[workload_index(w)].acc[thread_slot()].ns[id].fetch_add(ns, std::memory_order_relaxed);
 }
 
-void add_busy_ns(uint32_t slot, int64_t ns) noexcept {
-    st().busy[slot < kMaxBusySlots ? slot : kMaxBusySlots - 1].fetch_add(ns, std::memory_order_relaxed);
+void add_zone_ns(ZoneId id, int64_t ns) noexcept { add_zone_ns(t_workload, id, ns); }
+
+void add_busy_ns(Workload w, uint32_t slot, int64_t ns) noexcept {
+    if (ns <= 0) return;
+    st().workloads[workload_index(w)].busy[slot < kMaxBusySlots ? slot : kMaxBusySlots - 1].fetch_add(
+        ns, std::memory_order_relaxed);
 }
+
+void add_busy_ns(uint32_t slot, int64_t ns) noexcept { add_busy_ns(t_workload, slot, ns); }
+
+WorkloadSnapshot workload_snapshot(Workload w) {
+    WorkloadSnapshot out;
+    out.workload = static_cast<uint32_t>(w) < kWorkloadCount ? w : Workload::Simulation;
+    State& s = st();
+    const WorkloadCounters& wc = s.workloads[workload_index(out.workload)];
+    out.reset_epoch = wc.reset_epoch.load(std::memory_order_acquire);
+    const uint32_t zc = std::min(zone_count(), kMaxZones);
+    for (uint32_t z = 0; z < zc; ++z) {
+        uint64_t sum = 0;
+        for (const auto& a : wc.acc) {
+            const int64_t v = a.ns[z].load(std::memory_order_relaxed);
+            if (v > 0) sum += static_cast<uint64_t>(v);
+        }
+        out.zone_ns[z] = sum;
+    }
+    for (uint32_t b = 0; b < kMaxBusySlots; ++b) {
+        const int64_t v = wc.busy[b].load(std::memory_order_relaxed);
+        out.busy_ns[b] = v > 0 ? static_cast<uint64_t>(v) : 0ull;
+    }
+    return out;
+}
+
+void reset_workload(Workload w) { clear_workload(st().workloads[workload_index(w)]); }
 
 void start(uint32_t ring_ticks) {
     State& s = st();
-    detail::g_enabled.store(false, std::memory_order_relaxed);
+    std::lock_guard lk(s.mu);
+    ++s.session_id;
+    ++s.toggle_epoch;
     s.ring.assign(std::max(ring_ticks, 1u), TickRecord{});
     s.closed = 0;
-    s.in_tick = false;
-    for (auto& a : s.acc)
-        for (auto& v : a.ns) v.store(0, std::memory_order_relaxed);
-    for (auto& b : s.busy) b.store(0, std::memory_order_relaxed);
-    detail::g_enabled.store(true, std::memory_order_relaxed);
+    s.capture_enabled = true;
+    // Only reset Simulation accumulators when no tick is in flight; if a tick is in flight, its end_tick()
+    // sees the new session_id, discards the interrupted tick and clears Simulation accumulators at the owner-safe point.
+    if (!s.in_tick.load(std::memory_order_acquire))
+        clear_workload(s.workloads[workload_index(Workload::Simulation)]);
+    detail::g_enabled.store(true, std::memory_order_release);
 }
 
 void stop() {
-    detail::g_enabled.store(false, std::memory_order_relaxed);
-    st().in_tick = false;
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    detail::g_enabled.store(false, std::memory_order_release);
+    s.capture_enabled = false;
+    ++s.toggle_epoch;
 }
 
 void begin_tick(uint64_t frame, Mode mode) {
-    if (!enabled()) return;
     State& s = st();
-    s.frame = frame;
-    s.mode = mode;
+    std::lock_guard lk(s.mu);
+    s.in_tick.store(true, std::memory_order_release);
+    if (!s.capture_enabled) {
+        s.tick_captured = false;
+        return;
+    }
+    s.tick_frame = frame;
+    s.tick_mode = mode;
+    s.tick_session_id = s.session_id;
+    s.tick_toggle_epoch = s.toggle_epoch;
     s.tick_start = s.lap_at = now_ns();
-    s.in_tick = true;
-    // Work done between ticks (background jobs, the host's own frame) is not part of this tick.
-    for (auto& a : s.acc)
-        for (auto& v : a.ns) v.store(0, std::memory_order_relaxed);
-    for (auto& b : s.busy) b.store(0, std::memory_order_relaxed);
+    s.tick_captured = true;
+    // Work done between ticks on the simulation workload is not part of this tick; never reset Render / Streaming.
+    clear_workload(s.workloads[workload_index(Workload::Simulation)]);
 }
 
 void lap_impl(const char* zone) {
     if (!enabled()) return;
     State& s = st();
-    if (!s.in_tick) return;
+    if (!s.in_tick.load(std::memory_order_relaxed) || !s.tick_captured) return;
     const int64_t t = now_ns();
     const ZoneId id = register_zone(zone);
-    if (id != kNoZone) s.acc[thread_slot()].ns[id].fetch_add(t - s.lap_at, std::memory_order_relaxed);
+    if (id != kNoZone && t > s.lap_at)
+        s.workloads[workload_index(Workload::Simulation)].acc[thread_slot()].ns[id].fetch_add(
+            t - s.lap_at, std::memory_order_relaxed);
     s.lap_at = t;
 }
 
 void end_tick() {
-    if (!enabled()) return;
     State& s = st();
-    if (!s.in_tick || s.ring.empty()) return;
-    const int64_t end = now_ns();
-    TickRecord& r = s.ring[s.closed % s.ring.size()];
-    r = TickRecord{};
-    r.frame = s.frame;
-    r.start_ns = s.tick_start > 0 ? static_cast<uint64_t>(s.tick_start) : 0ull;
-    r.total_ns = clamp_u32(end - s.tick_start);
-    r.mode = s.mode;
-    const uint32_t zc = zone_count();
-    for (uint32_t z = 0; z < zc; ++z) {
-        int64_t sum = 0;
-        for (auto& a : s.acc) sum += a.ns[z].exchange(0, std::memory_order_relaxed);
-        r.zone_ns[z] = clamp_u32(sum);
+    if (!s.in_tick.load(std::memory_order_relaxed)) return;
+    const bool was_captured = s.tick_captured;
+    const uint64_t my_session = s.tick_session_id;
+    const uint64_t my_toggle = s.tick_toggle_epoch;
+    const int64_t start_ns = s.tick_start;
+    const uint64_t frame = s.tick_frame;
+    const Mode mode = s.tick_mode;
+    const int64_t end = std::max(now_ns(), start_ns);
+
+    if (was_captured) {
+        s.staging = TickRecord{};
+        s.staging.frame = frame;
+        s.staging.start_ns = start_ns > 0 ? static_cast<uint64_t>(start_ns) : 0ull;
+        s.staging.end_ns = end > 0 ? static_cast<uint64_t>(end) : s.staging.start_ns;
+        s.staging.total_ns = clamp_u32(end - start_ns);
+        s.staging.mode = mode;
+        const uint32_t zc = std::min(zone_count(), kMaxZones);
+        WorkloadCounters& sim = s.workloads[workload_index(Workload::Simulation)];
+        for (uint32_t z = 0; z < zc; ++z) {
+            int64_t sum = 0;
+            for (auto& a : sim.acc) sum += a.ns[z].exchange(0, std::memory_order_relaxed);
+            s.staging.zone_ns[z] = clamp_u32(sum);
+        }
+        for (uint32_t b = 0; b < kMaxBusySlots; ++b)
+            s.staging.busy_ns[b] = clamp_u32(sim.busy[b].exchange(0, std::memory_order_relaxed));
     }
-    for (uint32_t b = 0; b < kMaxBusySlots; ++b) r.busy_ns[b] = clamp_u32(s.busy[b].exchange(0, std::memory_order_relaxed));
-    ++s.closed;
-    s.in_tick = false;
+
+    std::lock_guard lk(s.mu);
+    if (was_captured && s.capture_enabled && s.session_id == my_session && s.toggle_epoch == my_toggle &&
+        !s.ring.empty()) {
+        s.ring[s.closed % s.ring.size()] = s.staging;
+        ++s.closed;
+    } else if (!was_captured && s.capture_enabled) {
+        clear_workload(s.workloads[workload_index(Workload::Simulation)]);
+    }
+    s.tick_captured = false;
+    s.in_tick.store(false, std::memory_order_release);
 }
 
-uint64_t ticks_recorded() { return st().closed; }
-uint32_t ring_capacity() { return static_cast<uint32_t>(st().ring.size()); }
-
-std::vector<TickRecord> snapshot(uint32_t max_ticks) {
+uint64_t session_id() {
     State& s = st();
-    std::vector<TickRecord> out;
+    std::lock_guard lk(s.mu);
+    return s.session_id;
+}
+
+uint64_t ticks_recorded() {
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    return s.closed;
+}
+
+uint32_t ring_capacity() {
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    return static_cast<uint32_t>(s.ring.size());
+}
+
+PublishedSnapshot snapshot_completed(uint32_t max_ticks) {
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    PublishedSnapshot out;
+    out.session = s.session_id;
+    out.closed_ticks = s.closed;
+    if (s.ring.empty() || s.closed == 0 || max_ticks == 0) return out;
     const uint64_t n = std::min<uint64_t>({s.closed, s.ring.size(), max_ticks});
-    out.reserve(static_cast<size_t>(n));
+    out.ticks.reserve(static_cast<size_t>(n));
     const uint64_t first = s.closed - n;
-    for (uint64_t i = 0; i < n; ++i) out.push_back(s.ring[(first + i) % s.ring.size()]);
+    for (uint64_t i = 0; i < n; ++i) out.ticks.push_back(s.ring[(first + i) % s.ring.size()]);
     return out;
 }
+
+PublishedSnapshot snapshot_since(uint64_t expected_session, uint64_t after_closed, uint32_t max_ticks) {
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    PublishedSnapshot out;
+    out.session = s.session_id;
+    out.closed_ticks = s.closed;
+    if (s.ring.empty() || s.closed == 0 || max_ticks == 0) return out;
+    uint64_t avail = std::min<uint64_t>(s.closed, s.ring.size());
+    if (expected_session == s.session_id && after_closed <= s.closed) {
+        const uint64_t delta = s.closed - after_closed;
+        if (delta == 0) return out;
+        avail = std::min<uint64_t>(avail, delta);
+    }
+    const uint64_t n = std::min<uint64_t>(avail, max_ticks);
+    out.ticks.reserve(static_cast<size_t>(n));
+    const uint64_t first = s.closed - n;
+    for (uint64_t i = 0; i < n; ++i) out.ticks.push_back(s.ring[(first + i) % s.ring.size()]);
+    return out;
+}
+
+std::vector<TickRecord> snapshot(uint32_t max_ticks) { return snapshot_completed(max_ticks).ticks; }
 
 // ------------------------------------------------------------------------------------------------ report
 

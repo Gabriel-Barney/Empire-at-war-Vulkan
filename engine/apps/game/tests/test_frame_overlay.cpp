@@ -1,7 +1,10 @@
 // alamo_game_frame_overlay_tests: per-mode frame/GPU reporting, worst-frame hitch context,
-// Shift+F11 live capture windowing, GPU slot patching, and Chrome Trace / Perfetto JSON export.
+// Shift+F11 live capture windowing, GPU slot patching, completed-record isolation, and Chrome Trace / Perfetto JSON export.
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "../app/frame_overlay.hpp"
@@ -137,11 +140,157 @@ void test_live_capture_and_chrome_trace() {
     CHECK(!ov.visible(19.0));
 }
 
+void test_f11_completed_records_and_delayed_tick() {
+    profile::stop();
+    FrameOverlay ov;
+    ov.set_shown(true, false);
+    CHECK(ov.shown() && profile::enabled());
+
+    const profile::ZoneId z_sim = profile::register_zone("overlay.sim");
+    const profile::ZoneId z_ren = profile::register_zone("overlay.render");
+    const profile::ZoneId z_str = profile::register_zone("overlay.stream");
+
+    for (uint64_t f = 1; f <= 2; ++f) {
+        profile::begin_tick(f, profile::Mode::SpaceBattle);
+        profile::add_zone_ns(z_sim, static_cast<int64_t>(f * 1'000'000));
+        profile::end_tick();
+    }
+    ov.read_ticks();
+    CHECK(ov.recent_ticks().size() == 2);
+    CHECK(ov.recent_ticks()[0].frame == 1 && ov.recent_ticks()[1].frame == 2);
+    CHECK(ov.recent_ticks()[0].start_ns > 0 && ov.recent_ticks()[0].end_ns >= ov.recent_ticks()[0].start_ns);
+    CHECK(ov.recent_ticks()[1].start_ns >= ov.recent_ticks()[0].end_ns);
+
+    // Delay tick 3 on a sim thread while F11 reads repeatedly and render/streaming work runs concurrently.
+    std::atomic<bool> tick3_in_flight{false};
+    std::atomic<bool> tick3_release{false};
+    std::thread sim_thread([&] {
+        const profile::WorkloadScope sim_scope(profile::Workload::Simulation);
+        profile::begin_tick(3, profile::Mode::SpaceBattle);
+        profile::add_zone_ns(z_sim, 3'500'000);
+        tick3_in_flight.store(true, std::memory_order_release);
+        while (!tick3_release.load(std::memory_order_acquire)) std::this_thread::yield();
+        profile::end_tick();
+    });
+    while (!tick3_in_flight.load(std::memory_order_acquire)) std::this_thread::yield();
+
+    {
+        const profile::WorkloadScope ren_scope(profile::Workload::Render);
+        profile::add_zone_ns(z_ren, 99'000'000);
+    }
+    {
+        const profile::WorkloadScope str_scope(profile::Workload::Streaming);
+        profile::add_zone_ns(z_str, 88'000'000);
+    }
+
+    for (int i = 0; i < 8; ++i) {
+        ov.read_ticks();
+        CHECK(ov.recent_ticks().size() == 2);
+        CHECK(ov.recent_ticks().back().frame == 2);
+    }
+
+    tick3_release.store(true, std::memory_order_release);
+    sim_thread.join();
+
+    ov.read_ticks();
+    CHECK(ov.recent_ticks().size() == 3);
+    CHECK(ov.recent_ticks()[2].frame == 3);
+    CHECK(ov.recent_ticks()[2].worst == z_sim);
+    CHECK(ov.recent_ticks()[2].worst_ns == 3'500'000u);
+    CHECK(ov.recent_ticks()[2].end_ns >= ov.recent_ticks()[2].start_ns);
+
+    // Repeated reads after completion must not duplicate tick 3.
+    ov.read_ticks();
+    CHECK(ov.recent_ticks().size() == 3);
+
+    ov.set_shown(false, false);
+    CHECK(!profile::enabled());
+}
+
+void test_shift_f11_mid_tick_toggle_and_clock_correlation() {
+    profile::stop();
+    FrameOverlay ov;
+    const profile::ZoneId z_sim = profile::register_zone("overlay.corr_sim");
+
+    // Start tick 200 while capture is OFF, toggle Shift+F11 ON mid-tick -> tick 200 must not leak into capture.
+    std::atomic<bool> t200_started{false};
+    std::atomic<bool> t200_release{false};
+    std::thread sim_early([&] {
+        const profile::WorkloadScope sim_scope(profile::Workload::Simulation);
+        profile::begin_tick(200, profile::Mode::SpaceBattle);
+        t200_started.store(true, std::memory_order_release);
+        while (!t200_release.load(std::memory_order_acquire)) std::this_thread::yield();
+        profile::add_zone_ns(z_sim, 9'000'000);
+        profile::end_tick();
+    });
+    while (!t200_started.load(std::memory_order_acquire)) std::this_thread::yield();
+
+    ov.begin_capture(20.0);
+    t200_release.store(true, std::memory_order_release);
+    sim_early.join();
+
+    // Run two completed ticks bracketed by host frames on the common profile::now_ns() monotonic clock.
+    for (uint64_t idx = 0; idx < 2; ++idx) {
+        const uint64_t tick_id = 201 + idx;
+        const int64_t f_start = profile::now_ns();
+        profile::begin_tick(tick_id, profile::Mode::SpaceBattle);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        profile::add_zone_ns(z_sim, static_cast<int64_t>((idx + 1) * 1'500'000));
+        profile::end_tick();
+        const int64_t f_end = profile::now_ns();
+        FrameTimes ft = make_frame(500 + idx, profile::Mode::SpaceBattle,
+                                   static_cast<float>(f_end - f_start) / 1e6f, f_start);
+        ft.sim_tick = tick_id;
+        ft.end_ns = f_end;
+        ov.add_frame(ft);
+    }
+
+    // Start tick 203 and stop Shift+F11 mid-tick -> tick 203 must not appear as a partial/torn record.
+    std::atomic<bool> t203_started{false};
+    std::atomic<bool> t203_release{false};
+    std::thread sim_late([&] {
+        const profile::WorkloadScope sim_scope(profile::Workload::Simulation);
+        profile::begin_tick(203, profile::Mode::SpaceBattle);
+        profile::add_zone_ns(z_sim, 4'000'000);
+        t203_started.store(true, std::memory_order_release);
+        while (!t203_release.load(std::memory_order_acquire)) std::this_thread::yield();
+        profile::end_tick();
+    });
+    while (!t203_started.load(std::memory_order_acquire)) std::this_thread::yield();
+
+    const FrameOverlay::CaptureData cap = ov.end_capture(22.0, false);
+    t203_release.store(true, std::memory_order_release);
+    sim_late.join();
+
+    CHECK(!ov.capturing());
+    CHECK(!profile::enabled());
+    CHECK(cap.frames.size() == 2);
+    CHECK(cap.ticks.size() == 2);
+    CHECK(cap.ticks[0].frame == 201 && cap.ticks[1].frame == 202);
+    for (size_t i = 0; i < 2; ++i) {
+        CHECK(cap.frames[i].sim_tick == cap.ticks[i].frame);
+        CHECK(cap.frames[i].start_ns > 0 && cap.frames[i].end_ns >= cap.frames[i].start_ns);
+        CHECK(cap.ticks[i].start_ns >= static_cast<uint64_t>(cap.frames[i].start_ns));
+        CHECK(cap.ticks[i].end_ns >= cap.ticks[i].start_ns);
+        CHECK(cap.ticks[i].end_ns <= static_cast<uint64_t>(cap.frames[i].end_ns));
+    }
+
+    const std::string trace = FrameOverlay::format_chrome_trace(cap.frames, cap.gpu, cap.ticks);
+    CHECK(trace.find("\"sim_tick\":201") != std::string::npos);
+    CHECK(trace.find("\"sim_tick\":202") != std::string::npos);
+    CHECK(trace.find("\"frame\":201,\"start_ns\":" + std::to_string(cap.ticks[0].start_ns) +
+                     ",\"end_ns\":" + std::to_string(cap.ticks[0].end_ns)) != std::string::npos);
+    CHECK(trace.find("\"frame\":202,\"start_ns\":" + std::to_string(cap.ticks[1].start_ns) +
+                     ",\"end_ns\":" + std::to_string(cap.ticks[1].end_ns)) != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
     test_per_mode_report_and_hitches();
     test_live_capture_and_chrome_trace();
+    test_f11_completed_records_and_delayed_tick();
+    test_shift_f11_mid_tick_toggle_and_clock_correlation();
     if (g_fail) {
         std::printf("%d check(s) failed\n", g_fail);
         return 1;

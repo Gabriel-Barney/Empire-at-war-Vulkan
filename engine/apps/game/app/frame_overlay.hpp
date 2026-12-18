@@ -5,7 +5,7 @@
 // render, GPU / swapchain wait, the rest of the frame), live GPU pass times, and scene / streaming counters.
 //
 // Presentation only (rule 3): the values are wall clock and go to the screen and the console / profile dumps, never to
-// the sim, the command stream or the CRC. read_ticks() reads the profiler ring, so it runs while no tick is in flight.
+// the sim, the command stream or the CRC. read_ticks() consumes published completed tick records atomically.
 #pragma once
 #include <cstdint>
 #include <deque>
@@ -36,7 +36,8 @@ struct GpuFrameRecord {
 struct FrameTimes {  // one host frame, ms
     uint64_t frame_index = 0;  // App::frames_
     uint64_t sim_tick = 0;     // session_->host().frame() at frame end (0 without session)
-    int64_t start_ns = 0;            // monotonic steady_clock ns at frame start (timeline / trace export)
+    int64_t start_ns = 0;            // monotonic profile::now_ns() at frame start (timeline / trace export)
+    int64_t end_ns = 0;              // monotonic profile::now_ns() at frame close (>= start_ns when closed)
     uint64_t pub_completed_ns = 0;   // latest PublishedSnapshot::timing.completed_ns observed on this frame
     alamo::profile::Mode mode = alamo::profile::Mode::Menu;
     float frame = 0;           // frame start to the next frame start (includes the frame cap and the window pump)
@@ -90,6 +91,14 @@ public:
         double duration_s = 0.0;
     };
 
+    struct TickSummary {
+        uint64_t frame = 0;
+        uint64_t start_ns = 0;
+        uint64_t end_ns = 0;
+        uint32_t total_ns = 0, worst_ns = 0;
+        alamo::profile::ZoneId worst = alamo::profile::kNoZone;
+    };
+
     bool shown() const { return shown_; }
     bool logging() const { return log_; }
     bool capturing() const { return capturing_; }
@@ -99,7 +108,7 @@ public:
     void set_shown(bool on, bool keep_profiler);
     void set_log(bool on) { log_ = on; }  // --profile: keep every frame for report()
     void add_frame(const FrameTimes& t);
-    void read_ticks();  // the profiler's ticks closed since the last call (main thread, no tick in flight)
+    void read_ticks();  // consumes newly completed tick records published by the profiler
     void build(alamo::ui::HudDrawList& dl, const alamo::ui::HudCanvas& canvas, alamo::ui::FontCache& fonts, double now_s = 0.0) const;
 
     // Live capture window (Shift+F11): records frames, GPU passes, and ticks between begin_capture() and end_capture().
@@ -127,15 +136,12 @@ public:
     static std::string format_chrome_trace(const std::vector<FrameTimes>& frames, const std::vector<GpuFrameRecord>& gpu,
                                            const std::vector<alamo::profile::TickRecord>& ticks);
 
+    const std::deque<TickSummary>& recent_ticks() const { return ticks_; }
+    const std::deque<FrameTimes>& recent_frames() const { return frames_; }
     const std::vector<FrameTimes>& logged_frames() const { return log_frames_; }
     const std::vector<GpuFrameRecord>& logged_gpu() const { return log_gpu_; }
 
 private:
-    struct Tick {
-        uint64_t frame = 0;
-        uint32_t total_ns = 0, worst_ns = 0;
-        alamo::profile::ZoneId worst = alamo::profile::kNoZone;
-    };
     struct GpuSlotMeta {
         bool valid = false;
         uint64_t frame_index = 0;
@@ -152,13 +158,15 @@ private:
     };
 
     bool shown_ = false, started_profiler_ = false, log_ = false, capturing_ = false;
+    uint64_t seen_session_ = 0;
     uint64_t seen_ = 0;
+    uint64_t capture_session_ = 0;
     uint64_t capture_start_tick_ = 0;
     double capture_start_s_ = 0.0;
     std::string status_;
     double status_until_ = 0.0;
     GpuTrack gpu_;
-    std::deque<Tick> ticks_;
+    std::deque<TickSummary> ticks_;
     std::deque<FrameTimes> frames_;
     std::vector<FrameTimes> log_frames_;
     std::vector<GpuFrameRecord> log_gpu_;

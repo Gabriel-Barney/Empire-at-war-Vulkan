@@ -40,9 +40,44 @@ thread_local ThreadState t_state;
 // t_ctx_prio (priority inheritance), and it helps only with work at that priority or higher while it waits.
 thread_local const JobSystem* t_ctx_of = nullptr;
 thread_local Priority t_ctx_prio = Priority::Critical;
-// Nesting depth of execute() on this thread: a job that waits runs other jobs inside itself, and only the outermost one
-// counts as busy time (OPT1 profiler).
-thread_local uint32_t t_execute_depth = 0;
+// Active execute() stack on this thread (#1918): pausing the parent frame across nested jobs / waits
+// prevents double counting while attributing each job once to its originating workload and slot.
+struct ActiveExec {
+    ActiveExec* parent = nullptr;
+    uint32_t slot = 0;
+    uint32_t pause_depth = 0;
+    profile::Workload workload = profile::Workload::Simulation;
+    int64_t segment_start_ns = -1;
+    bool active_timing = false;
+};
+thread_local ActiveExec* t_active_exec = nullptr;
+
+// Pauses a foreign-workload active job timer across an inline/helping parallel_for or wait on another pool.
+class ScopedExecPause {
+public:
+    explicit ScopedExecPause(profile::Workload wl) noexcept {
+        ActiveExec* cur = t_active_exec;
+        if (cur && cur->workload != wl) {
+            if (cur->segment_start_ns >= 0) {
+                const int64_t now = profile::now_ns();
+                profile::add_busy_ns(cur->workload, cur->slot, now - cur->segment_start_ns);
+                cur->segment_start_ns = -1;
+            }
+            ++cur->pause_depth;
+            paused_ = cur;
+        }
+    }
+    ~ScopedExecPause() {
+        if (paused_ && --paused_->pause_depth == 0 && paused_->active_timing && profile::enabled()) {
+            paused_->segment_start_ns = profile::now_ns();
+        }
+    }
+    ScopedExecPause(const ScopedExecPause&) = delete;
+    ScopedExecPause& operator=(const ScopedExecPause&) = delete;
+
+private:
+    ActiveExec* paused_ = nullptr;
+};
 
 Priority ctx_priority(const JobSystem* js) noexcept { return t_ctx_of == js ? t_ctx_prio : Priority::Critical; }
 Priority lower_of(Priority a, Priority b) noexcept { return static_cast<uint8_t>(a) >= static_cast<uint8_t>(b) ? a : b; }
@@ -110,12 +145,13 @@ struct JobSystem::SiteCost {
 struct JobSystem::ForState {
     explicit ForState(JobSystem& s) : js(&s) {}
     // Set up for a new loop; only called by the owner while no job references this state.
-    void reset(RangeRef f, uint32_t n, uint32_t g, uint64_t c, uint32_t r, Priority p) {
+    void reset(RangeRef f, uint32_t n, uint32_t g, uint64_t c, uint32_t r, Priority p, profile::Workload w) {
         fn = f;
         count = n;
         grain = g;
         chunks = c;
         prio = p;
+        workload = w;
         next.store(0);
         first_failed.store(kNoFail);
         in_flight.store(0);
@@ -130,6 +166,7 @@ struct JobSystem::ForState {
     uint32_t grain = 1;
     uint64_t chunks = 0;
     Priority prio = Priority::Critical;
+    profile::Workload workload = profile::Workload::Simulation;
     std::atomic<uint64_t> next{0};
     std::atomic<uint64_t> first_failed{kNoFail};  // lowest chunk that threw so far
     std::atomic<uint32_t> in_flight{0};  // threads between their claim attempt and the end of that chunk
@@ -164,6 +201,7 @@ JobSystem::JobSystem(JobSystemConfig config) {
     pinned_ = use_cpu_sets && plan.fits_foreground(workers_, config.reserved_threads);
     bg_cap_ = workers_ == 0 ? 0u : std::max(1u, workers_ / 2u);
     inline_small_ = config.inline_small;
+    workload_ = config.workload;
     estimate_clock_ = config.estimate_clock ? config.estimate_clock : &profile::now_ns;
     sites_ = std::make_unique<SiteCost[]>(kSites);
     if (workers_ > 0) {
@@ -222,9 +260,19 @@ std::vector<uint64_t> JobSystem::executed_per_slot() const {
 
 Priority JobSystem::effective_priority(Priority requested) const noexcept { return lower_of(requested, ctx_priority(this)); }
 
+profile::Workload JobSystem::effective_workload() const noexcept {
+    const profile::Workload caller = profile::current_workload();
+    if (workload_ != profile::Workload::Simulation) {
+        if (workload_ == profile::Workload::Render && caller == profile::Workload::Streaming)
+            return profile::Workload::Streaming;
+        return workload_;
+    }
+    return caller;
+}
+
 void JobSystem::submit(JobCounter& counter, JobFn fn, void* ctx, uint32_t a, uint32_t b,
                        Priority priority) {
-    const Job job{fn, ctx, a, b, &counter, effective_priority(priority)};
+    const Job job{fn, ctx, a, b, &counter, effective_priority(priority), effective_workload()};
     counter.pending_.fetch_add(1);
     try {
         push(job, 1);
@@ -395,19 +443,46 @@ void JobSystem::execute(const Job& job, uint32_t self) {
     } else if (prev_of == this) {
         t_ctx_prio = Priority::Critical;  // a critical job run by an AI / background thread: its own work is critical
     }
-    const bool timed = t_execute_depth == 0 && profile::enabled();  // wall clock, write-only: never read by scheduling
-    const int64_t busy_from = timed ? profile::now_ns() : 0;
-    ++t_execute_depth;
-    try {
-        ScratchScope scope;  // inside the try: first use of the thread arena may allocate
-        job.fn(job.ctx, job.a, job.b);
-    } catch (...) {
-        if (job.counter) job.counter->capture(job.a, std::current_exception());
+    const profile::Workload job_workload = job.workload;
+    ActiveExec* const parent = t_active_exec;
+    const bool timing_enabled = profile::enabled();  // wall clock, write-only: never read by scheduling
+    int64_t now = -1;
+    if (parent && parent->segment_start_ns >= 0) {
+        now = profile::now_ns();
+        profile::add_busy_ns(parent->workload, parent->slot, now - parent->segment_start_ns);
+        parent->segment_start_ns = -1;
+    }
+    ActiveExec exec{};
+    exec.parent = parent;
+    exec.slot = self;
+    exec.workload = job_workload;
+    exec.active_timing = timing_enabled;
+    if (timing_enabled) {
+        if (now < 0) now = profile::now_ns();
+        exec.segment_start_ns = now;
+    }
+    t_active_exec = &exec;
+    {
+        const profile::WorkloadScope workload_scope(job_workload);
+        try {
+            ScratchScope scope;  // inside the try: first use of the thread arena may allocate
+            job.fn(job.ctx, job.a, job.b);
+        } catch (...) {
+            if (job.counter) job.counter->capture(job.a, std::current_exception());
+        }
+    }
+    t_active_exec = parent;
+    int64_t end_now = -1;
+    if (exec.segment_start_ns >= 0) {
+        end_now = profile::now_ns();
+        profile::add_busy_ns(exec.workload, exec.slot, end_now - exec.segment_start_ns);
+    }
+    if (parent && parent->active_timing && parent->pause_depth == 0 && profile::enabled()) {
+        if (end_now < 0) end_now = profile::now_ns();
+        parent->segment_start_ns = end_now;
     }
     t_ctx_of = prev_of;
     t_ctx_prio = prev_prio;
-    --t_execute_depth;
-    if (timed) profile::add_busy_ns(self, profile::now_ns() - busy_from);
     slots_[self]->executed.fetch_add(1, std::memory_order_relaxed);
     // After this decrement the counter (and anything the waiter owns) may be destroyed: touch
     // only `this` from here on. Only a counter reaching zero wakes waiters (other conditions use
@@ -477,6 +552,7 @@ void JobSystem::help_loop(FunctionRef<bool()> keep_waiting, JobCounter* claim) {
 
 void JobSystem::wait(JobCounter& counter) {
     if (!counter.done()) {
+        const ScopedExecPause pause_foreign(effective_workload());
         // seq_cst load: pairs with the completer's seq_cst fetch_sub + waiters_ load.
         help_loop([&counter] { return counter.pending_.load(std::memory_order_seq_cst) != 0; }, &counter);
     }
@@ -485,6 +561,7 @@ void JobSystem::wait(JobCounter& counter) {
 
 void JobSystem::worker_main(uint32_t slot) {
     t_state = ThreadState{this, slot};
+    const profile::WorkloadScope pool_workload(workload_);
     if (pinned_) (void)pin_current_thread(machine_pool().thread_cpu_set_ids);  // sp1: the pool cores' logical processors
     (void)thread_scratch();  // create the arena up front
     const auto has_work = [this] { return fg_queued_.load() > 0 || ai_.queued.load() > 0 || background_startable(); };
@@ -528,6 +605,7 @@ void JobSystem::worker_main(uint32_t slot) {
 void JobSystem::background_worker_main(uint32_t slot) {
     // #127: background jobs only, outside the cap; no spin (background work is not latency-bound); sleeps on bg_epoch_.
     t_state = ThreadState{this, slot, true};
+    const profile::WorkloadScope pool_workload(workload_);
     if (bg_pinned_) (void)pin_current_thread(machine_pool().background_cpu_set_ids);
     (void)thread_scratch();
     for (;;) {
@@ -677,6 +755,9 @@ void JobSystem::parallel_for_ref(uint32_t count, uint32_t grain, RangeRef fn, ui
     if (count == 0) return;
     if (grain == 0) grain = std::max<uint32_t>(1u, count / (thread_count() * 8u));
     const uint64_t chunks = (static_cast<uint64_t>(count) + grain - 1) / grain;
+    const profile::Workload wl = effective_workload();
+    const ScopedExecPause pause_foreign(wl);
+    const profile::WorkloadScope workload_scope(wl);
 
     const auto run_inline = [&] {
         for (uint64_t c = 0; c < chunks; ++c) {
@@ -716,8 +797,8 @@ void JobSystem::parallel_for_ref(uint32_t count, uint32_t grain, RangeRef fn, ui
     // returned finds every chunk claimed and just exits.
     const Priority prio = effective_priority(Priority::Critical);
     ForState* st = acquire_for_state();
-    st->reset(fn, count, grain, chunks, helpers + 1, prio);
-    const Job job{&for_helper_job, st, 0, 0, nullptr, prio};
+    st->reset(fn, count, grain, chunks, helpers + 1, prio, wl);
+    const Job job{&for_helper_job, st, 0, 0, nullptr, prio, wl};
     try {
         push(job, helpers);
     } catch (...) {

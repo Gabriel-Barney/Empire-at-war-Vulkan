@@ -268,6 +268,7 @@ bool SimOwner::publish_locked_or_wait(std::shared_ptr<SimOwnerPublication> pub, 
 }
 
 void SimOwner::thread_main() {
+    const profile::WorkloadScope sim_workload(profile::Workload::Simulation);
     {
         std::lock_guard<std::mutex> lk(mu_);
         owner_tid_ = std::this_thread::get_id();

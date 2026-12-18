@@ -107,6 +107,7 @@
 #include <vector>
 
 #include "alamo/core/parallel.hpp"
+#include "alamo/core/profile.hpp"
 #include "alamo/jobs/function_ref.hpp"
 
 namespace alamo::jobs {
@@ -136,6 +137,8 @@ struct JobSystemConfig {
     int32_t background_workers = -1;
     // Other foreground threads sharing the CPU set (simulation and AI by default).
     uint32_t reserved_threads = 2;
+    // #1918: originating profiler workload class for this pool (Simulation / Render / Streaming).
+    profile::Workload workload = profile::Workload::Simulation;
 };
 
 // sp1 tuning (wall clock only; nothing the sim reads depends on them).
@@ -190,6 +193,7 @@ public:
     uint32_t current_slot() const noexcept;
     // sp1: whether the workers were kept on the pool's cores (JobSystemConfig::cpu_sets and the pool fits).
     bool pinned() const noexcept { return pinned_; }
+    profile::Workload workload() const noexcept { return workload_; }
     void report_workers(const char* pool);  // benchmark only, after startup
     // sp1 diagnostics / tests: parallel_for calls that ran inline because their estimated work was small.
     uint64_t inline_forks() const noexcept { return inline_forks_.load(std::memory_order_relaxed); }
@@ -240,6 +244,7 @@ private:
         uint32_t b = 0;
         JobCounter* counter = nullptr;  // nullptr: detached (parallel_for helpers; nobody waits on the job itself)
         Priority priority = Priority::Normal;
+        profile::Workload workload = profile::Workload::Simulation;
     };
     struct Slot;
     struct ForState;
@@ -257,6 +262,7 @@ private:
 
     uint32_t my_slot() const noexcept;
     Priority effective_priority(Priority requested) const noexcept;
+    profile::Workload effective_workload() const noexcept;
     void push(const Job& job, uint32_t copies);
     void wake(uint32_t copies);
     bool pop_foreground(uint32_t self, Job& out);
@@ -301,6 +307,7 @@ private:
     bool pinned_ = false;
     bool bg_pinned_ = false;  // #127
     bool inline_small_ = true;
+    profile::Workload workload_ = profile::Workload::Simulation;  // #1918
     EstimateClock estimate_clock_ = nullptr;    // sp1: never null after construction
     std::atomic<uint32_t> bg_running_{0};       // top-level background jobs running on workers
     std::vector<std::unique_ptr<Slot>> slots_;  // size workers_ + 1
