@@ -163,7 +163,8 @@ void TacticalBattle::build_service_graph() {
         land_waypoint_service(*services_.tick.mode, *services_.tick.rng);  // #489: the land stacks' arrival pops
     });
     g.add("attack_block", kAll, kAll, [this] { attack_block_service(*services_.tick.mode, *services_.tick.rng); });
-    g.add("speed_factors", kFeedReads, bit(cMovement), [this] { apply_speed_factors(); });
+    // CombatSystem::modifier refreshes the serialized per-unit cache after invalidation.
+    g.add("speed_factors", kFeedReads, bit(cMovement) | bit(cCombat), [this] { apply_speed_factors(); });
     // [port] fleet groups: slowest-member cap and straggler wait (no-op while no group exists)
     g.add("fleet", kAll, kAll, [this] { fleet_tick(*services_.tick.mode); });
     // targets / ranges / hero clashes for the land collision decisions
