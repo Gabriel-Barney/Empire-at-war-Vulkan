@@ -62,6 +62,7 @@
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/galactic/economy.hpp"
 #include "alamo/objects/game_object_types.hpp"
+#include "alamo/render/galactic/galactic_panel_snapshot.hpp"
 #include "alamo/ui/galactic_hud.hpp"
 #include "alamo/ui/hud_markers.hpp"
 #include "alamo/ui/hud_panels.hpp"
@@ -143,6 +144,10 @@ std::vector<ui::HeroEntry> galactic_hero_entries(const galactic::GalacticSim& g,
                                                  const std::function<std::string(uint32_t type)>& icon,
                                                  std::span<const uint32_t> selection, size_t max_entries = 11,
                                                  const std::function<int32_t(uint32_t type)>& ranking = {});
+std::vector<ui::HeroEntry> galactic_hero_entries(const render::GalacticPanelSnapshot& snap,
+                                                 const std::function<std::string(uint32_t type)>& icon,
+                                                 std::span<const uint32_t> selection, size_t max_entries = 11,
+                                                 const std::function<int32_t(uint32_t type)>& ranking = {});
 
 bool is_named_hero(const galactic::GalacticSim& g, uint32_t type);
 
@@ -215,6 +220,8 @@ FleetTooltip fleet_tooltip_summary(std::string_view owner_faction, bool land, st
 // The live fleet whose fleet object has id `fleet_id` (a map stack's GalacticPlanetStack::fleet), nullptr when none.
 const galactic::FleetState* fleet_by_id(const galactic::GalacticSim& g, uint32_t fleet_id);
 std::vector<objects::ObjectHandle> fleet_preview_units(const galactic::GalacticSim& g, int32_t me, const galactic::FleetState& fleet);
+std::vector<const render::GalacticFleetPanelSnap::MemberEntry*> fleet_preview_members(
+    const render::GalacticPanelSnapshot& snap, const render::GalacticFleetPanelSnap::FleetEntry& fleet);
 // #455 (docs/re/GALACTIC_ABILITY_ROWS.md "The kind and its label"): the two kinds the row rule names.
 inline constexpr int32_t kAbilityKindRaid = 0, kAbilityKindDestroyPlanet = 6;
 // #455 (0x3eb200 [H]): the row rule on the classified member's slot. `live` = the group's live objects, `gated` = the
@@ -367,6 +374,8 @@ int32_t movie_frame_cue(std::span<const int64_t> frames, int64_t prev, int64_t n
 // `icon(type)` = the type's Icon_Name.
 std::vector<ui::GalacticBuildOption> galactic_build_options(const galactic::GalacticSim& g, int32_t player, PlanetIndex planet,
                                                             const std::function<std::string(uint32_t type)>& icon);
+std::vector<ui::GalacticBuildOption> galactic_build_options(const render::GalacticPanelSnapshot& snap, PlanetIndex planet,
+                                                            const std::function<std::string(uint32_t type)>& icon);
 
 // #1125: the production a paused player ordered, previewed. Retail runs a build pad's order at once, paused or not
 // (0x3caae0 -> ProductionEventClass -> 0x3fff70 takes the credits and queues the item); here the orders wait in the
@@ -390,9 +399,14 @@ struct PausedProduction {
     const std::array<std::vector<PausedQueueEntry>, 2>* at(PlanetIndex planet) const;
 };
 PausedProduction paused_production(const galactic::GalacticSim& g, int32_t player, std::span<const commands::EventData> orders);
+PausedProduction paused_production(const render::GalacticPanelSnapshot& snap, const galactic::GalacticRules& rules,
+                                   std::span<const commands::EventData> orders);
 // The build pads at `planet` with the preview: queued counts, QueueFull / Funds blocks, and the structure options whose
 // slots the ordered structures fill leave the bar (as buildable() drops them).
 void apply_paused_production(const PausedProduction& pp, const galactic::GalacticSim& g, int32_t player, PlanetIndex planet,
+                             std::vector<ui::GalacticBuildOption>& options);
+void apply_paused_production(const PausedProduction& pp, const render::GalacticPanelSnapshot& snap,
+                             const galactic::GalacticRules& rules, PlanetIndex planet,
                              std::vector<ui::GalacticBuildOption>& options);
 
 // #1243, 0x3d18f0 [H] (docs/re/stored_gameobject_rows.md): the g_planet_fleet Icon_Alternate index of an object.

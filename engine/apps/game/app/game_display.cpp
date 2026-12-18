@@ -14,6 +14,7 @@
 #include <string_view>
 #include <thread>
 
+#include "alamo/core/hash.hpp"
 #include "alamo/game/host_text.hpp"
 #include "alamo/render/renderer.hpp"
 #include "alamo/sim/pacing.hpp"
@@ -344,15 +345,83 @@ bool CampaignPollTimer::begin(uint32_t now_ms) {
     return true;
 }
 
-void CampaignPollTimer::after_present(uint32_t now_ms) {
+uint32_t CampaignPollTimer::after_present(uint32_t now_ms) {
     const uint32_t delay = schedule_.after_present(now_ms);
-    if (!delay) return;
+    if (!delay) return 0;
 
     // Standard scheduler granularity like FoC's Sleep. If unavailable, begin still checks elapsed time.
     if (!timer_) timer_ = CreateWaitableTimerW(nullptr, FALSE, nullptr);
     LARGE_INTEGER due{};
     due.QuadPart = -10'000LL * delay;  // relative, in 100 ns units
     armed_ = timer_ && SetWaitableTimer(static_cast<HANDLE>(timer_), &due, 0, nullptr, nullptr, FALSE);
+    return delay;
+}
+
+void CampaignPacingTrace::clear() { samples_.clear(); }
+
+CampaignPacingSample* CampaignPacingTrace::current_frame(uint64_t frame) {
+    if (!samples_.empty() && samples_.back().frame == frame) return &samples_.back();
+    if (samples_.size() >= max_samples_) return nullptr;
+    CampaignPacingSample s;
+    s.frame = frame;
+    samples_.push_back(s);
+    return &samples_.back();
+}
+
+void CampaignPacingTrace::on_reset(uint64_t frame, uint32_t now_ms, bool paused, bool fast_forward, bool minimized, bool capped) {
+    if (!enabled_) return;
+    CampaignPacingSample* s = current_frame(frame);
+    if (!s) return;
+    s->poll_ms = now_ms;
+    s->paused = paused;
+    s->fast_forward = fast_forward;
+    s->minimized = minimized;
+    s->capped = capped;
+    s->reset = true;
+}
+
+void CampaignPacingTrace::on_poll(uint64_t frame, uint32_t poll_ms, bool polled, bool ticked, uint64_t sim_tick_before,
+                                  uint64_t sim_tick_after, int32_t mode_frame_after, bool paused, bool fast_forward,
+                                  bool minimized, bool capped) {
+    if (!enabled_) return;
+    CampaignPacingSample* s = current_frame(frame);
+    if (!s) return;
+    s->poll_ms = poll_ms;
+    s->polled = polled;
+    s->ticked = ticked;
+    s->sim_tick_before = sim_tick_before;
+    s->sim_tick_after = sim_tick_after;
+    s->mode_frame_after = mode_frame_after;
+    s->paused = paused;
+    s->fast_forward = fast_forward;
+    s->minimized = minimized;
+    s->capped = capped;
+}
+
+void CampaignPacingTrace::on_after_present(uint64_t frame, uint32_t post_limiter_ms, uint32_t armed_delay_ms) {
+    if (!enabled_ || samples_.empty() || samples_.back().frame != frame) return;
+    samples_.back().post_limiter_ms = post_limiter_ms;
+    samples_.back().armed_delay_ms = armed_delay_ms;
+}
+
+uint64_t CampaignPacingTrace::digest() const {
+    StateHasher h;
+    h.u32(static_cast<uint32_t>(samples_.size()));
+    for (const CampaignPacingSample& s : samples_) {
+        h.u64(s.frame);
+        h.u32(s.poll_ms);
+        h.u32(s.post_limiter_ms);
+        h.u32(s.armed_delay_ms);
+        h.u64(s.sim_tick_before);
+        h.u64(s.sim_tick_after);
+        h.i32(s.mode_frame_after);
+        const uint8_t flags = static_cast<uint8_t>((s.polled ? 0x01u : 0u) | (s.ticked ? 0x02u : 0u) |
+                                                   (s.paused ? 0x04u : 0u) | (s.fast_forward ? 0x08u : 0u) |
+                                                   (s.minimized ? 0x10u : 0u) | (s.capped ? 0x20u : 0u) |
+                                                   (s.reset ? 0x40u : 0u));
+        h.u8(flags);
+    }
+    return h.digest();
 }
 
 FrameLimiter::FrameLimiter() {

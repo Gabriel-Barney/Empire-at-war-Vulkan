@@ -216,12 +216,54 @@ public:
 
     void reset();
     bool begin(uint32_t now_ms);
-    void after_present(uint32_t now_ms);
+    uint32_t after_present(uint32_t now_ms);
 
 private:
     CampaignPollSchedule schedule_;
     bool armed_ = false;
     void* timer_ = nullptr;  // HANDLE
+};
+
+// #1935 (18a): Inline campaign pacing reference trace — records frame polls, tick advancement,
+// mode-frame freeze, pacing flags and post-limiter after_present completion times for deterministic
+// comparison against later ownership changes (#1937).
+struct CampaignPacingSample {
+    uint64_t frame = 0;
+    uint32_t poll_ms = 0;
+    uint32_t post_limiter_ms = 0;
+    uint32_t armed_delay_ms = 0;
+    uint64_t sim_tick_before = 0;
+    uint64_t sim_tick_after = 0;
+    int32_t mode_frame_after = 0;
+    bool polled = false;
+    bool ticked = false;
+    bool paused = false;
+    bool fast_forward = false;
+    bool minimized = false;
+    bool capped = false;
+    bool reset = false;
+    friend bool operator==(const CampaignPacingSample&, const CampaignPacingSample&) = default;
+};
+
+class CampaignPacingTrace {
+public:
+    void set_enabled(bool enabled) { enabled_ = enabled; }
+    bool enabled() const { return enabled_; }
+    void set_max_samples(size_t max_samples) { max_samples_ = max_samples; }
+    void clear();
+    void on_reset(uint64_t frame, uint32_t now_ms, bool paused, bool fast_forward, bool minimized, bool capped);
+    void on_poll(uint64_t frame, uint32_t poll_ms, bool polled, bool ticked, uint64_t sim_tick_before,
+                 uint64_t sim_tick_after, int32_t mode_frame_after, bool paused, bool fast_forward, bool minimized,
+                 bool capped);
+    void on_after_present(uint64_t frame, uint32_t post_limiter_ms, uint32_t armed_delay_ms);
+    const std::vector<CampaignPacingSample>& samples() const { return samples_; }
+    uint64_t digest() const;
+
+private:
+    CampaignPacingSample* current_frame(uint64_t frame);
+    bool enabled_ = false;
+    size_t max_samples_ = 16384;
+    std::vector<CampaignPacingSample> samples_;
 };
 
 // Frame rate cap [port: Gabriel]: wait() once per frame (after present) holds the loop to `fps` frames per second. Each
@@ -274,6 +316,7 @@ struct DisplayState {
     ui::VsyncMode vsync_mode = ui::VsyncMode::Fifo;
     FrameLimiter limiter;
     CampaignPollTimer campaign;
+    CampaignPacingTrace campaign_trace;
     uint32_t refresh_hz = 0;
     uint64_t refresh_checked_frame = 0;
 

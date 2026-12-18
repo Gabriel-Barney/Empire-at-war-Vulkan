@@ -360,9 +360,17 @@ private:
     uint32_t selected_planet() const override { return session_ui_.selected_planet; }
     void select_planet(uint32_t planet) override { session_ui_.selected_planet = planet; }
     uint32_t preview_planet() const override { return session_ui_.panels.preview_planet; }
-    void set_preview_planet(uint32_t planet) override { session_ui_.panels.preview_planet = planet; }
+    void set_preview_planet(uint32_t planet) override {
+        if (session_ui_.panels.preview_planet == planet) return;
+        session_ui_.panels.preview_planet = planet;
+        capture_galactic_view();
+    }
     uint32_t panel_preview() const override { return session_ui_.panels.preview; }
-    void set_panel_preview(uint32_t panel) override { session_ui_.panels.preview = panel; }
+    void set_panel_preview(uint32_t panel) override {
+        if (session_ui_.panels.preview == panel) return;
+        session_ui_.panels.preview = panel;
+        capture_galactic_view();
+    }
     const GameSession* session() const override { return session_.get(); }
     const CrcRegistry* crc_registry() override { return session_ ? &session_->host().crc_registry() : nullptr; }
     std::string check_save() override { return session_ ? session_->check_save() : std::string(); }
@@ -481,12 +489,12 @@ private:
     AdvisorPlayback advisor_;
     bool light_loop_held() const;
     void light_loop_step(bool popup);
-    void open_battle_prompt(const galactic::GalacticSim& g, const galactic::ConflictInfo& c);
-    void open_linked_banner(const galactic::GalacticSim& g, const sim::CampaignBattles::LinkedRecord& r);  // story t13
+    void open_battle_prompt(const render::GalacticPanelSnapshot& panels, const render::GalacticAdvisorPromptSnap::ConflictPromptSnap& c);
+    void open_linked_banner(const render::GalacticPanelSnapshot& panels, const render::GalacticAdvisorPromptSnap::ConflictPromptSnap& r);  // story t13
     bool local_benefits_from_corruption(const galactic::GalacticSim& g) const;  // the local faction's flag
     void set_planet_map(bool open);
     void answer_battle_prompt(bool auto_resolve);
-    void auto_resolve_result(const galactic::GalacticSim& g, const galactic::ConflictLogEntry& e);
+    void auto_resolve_result(const render::GalacticPanelSnapshot& panels, const galactic::ConflictLogEntry& e);
     void add_holocron_chapter(const StoryDialogMeta& meta, size_t lines);
     void screen_line(std::u32string text, ui::Rgba8 color);
     // #45 t08: the key's MasterTextFile entry, else `fallback` as a port string (port_text).
@@ -560,7 +568,7 @@ private:
     void build_closeup_planet_popup(ui::HudDrawList& dl, const ui::HudCanvas& canvas);  // #1030
     // #1030 (0x2e2910 [H]): the planet pop-up's state on top of encyclopedia_entry - the owner emblem, the "$ %d" income,
     // the destroyed text, the space / land pip rows in the owner colour.
-    void planet_popup_state(const galactic::GalacticSim& g, PlanetIndex pi, ui::EncyclopediaEntry& e) const;
+    void planet_popup_state(const render::GalacticPanelSnapshot& panels, PlanetIndex pi, ui::EncyclopediaEntry& e) const;
     // #1030 (0x2f0af0 [H]): a hovered map weather icon's pop-up key, kEncyWeatherKey | the planet's id.
     static constexpr uint32_t kEncyWeatherKey = 0xC0000000u;
     // #724 (0x2e0c20 [H]): a hovered corruption choice button's pop-up key, kEncyCorruptKey | the option index; the
@@ -569,7 +577,7 @@ private:
     // #724 (0x2e0c20 [H]): a hovered status-row g_corruption_icon's pop-up key, kEncyCorruptIconKey | the planet's id.
     static constexpr uint32_t kEncyCorruptIconKey = 0xA0000000u;
     std::optional<ui::EncyclopediaEntry> corruption_icon_entry(uint32_t planet_id) const;
-    ui::Rgba8 corrupt_side_rgba(const galactic::GalacticSim& g) const;
+    ui::Rgba8 corrupt_side_rgba(const render::GalacticPanelSnapshot& panels) const;
     static std::u32string ency_text(const ui::TextDatabase& text, std::string_view id);
     uint32_t panel_kind() const;
     void galactic_message(std::string_view id);  // a message-callback text as a white screen-text line
@@ -579,7 +587,6 @@ private:
     static constexpr uint32_t kEncyLandKey = 0xD0000000u;
     std::optional<ui::EncyclopediaEntry> fleet_summary_entry(uint32_t key) const;
     bool own_fleet(uint32_t fleet_id) const;  // the live fleet with this id is the local player's
-    const galactic::FleetState* find_fleet(uint32_t fleet_id) const;  // the live fleet with this fleet object id
     bool activate_special_fleet(uint32_t fleet_id, uint32_t planet_id);  // #455
     // OI host: main-menu attract demo (attract_mode.hpp), audio flags, fast forward.
     PresentationDriver driver_;
@@ -674,7 +681,13 @@ private:
     void on_focus_lost();  // the input side of a focus loss: cursor lock off, router reset, camera drags dropped
     float render_alpha();
     void show_battle_end(bool dialog = true);  // dialog false = the bookkeeping only (BT §2.9.6 skip)
+    std::shared_ptr<const render::GalacticPanelSnapshot> galactic_panels() const {
+        const auto s = gview_.latest_snapshot();
+        return s ? s->panels : nullptr;
+    }
+    void capture_galactic_view();
     ui::Rgba8 faction_rgba(const galactic::GalacticSim& g, int32_t player, bool text, ui::Rgba8 fallback) const;
+    ui::Rgba8 panel_faction_rgba(const render::GalacticPanelSnapshot& panels, int32_t player, bool text, ui::Rgba8 fallback) const;
     // #468 (0x33e340 [H]): IDC_SIMPLIFIED_FACTION_COLORS, or the local player is a story tutorial player (TUTORIAL_PLAYER);
     // the colours in force (simplified_colors_ with `on` set). Off without a local player.
     bool simplified_colors_now() const;
@@ -685,7 +698,7 @@ private:
     }
     // pushes simplified_colors_now() to the galactic view (palette, routes) and, outside skirmish, the battle view.
     void sync_simplified_colors();
-    ui::PlanetInfoData planet_info_data(const galactic::GalacticSim& g, PlanetIndex row) const;
+    ui::PlanetInfoData planet_info_data(const render::GalacticPanelSnapshot& panels, PlanetIndex row) const;
     void show_auto_resolve_end(const galactic::ConflictLogEntry& e);  // ui ask 10: the battle-end screen after an auto-resolve
     void build_panels(std::vector<ui::HudDrawList>& lists);
     void update_cursor(ui::HudDrawList& dl);
@@ -845,6 +858,12 @@ inline std::u32string planet_label(const GameData& d, const ui::TextDatabase& te
     const uint32_t t = g.planets()[p].type;
     if (t < d.types.size()) return type_label(d, text, static_cast<objects::TypeIndex>(t));
     return ui::utf8_to_utf32(p < g.map().planets.name.size() ? g.map().planets.name[p] : std::string());
+}
+inline std::u32string planet_label(const GameData& d, const ui::TextDatabase& text, const render::GalacticPanelSnapshot& snap, PlanetIndex p) {
+    const auto* pe = snap.planets.at(p);
+    if (!pe) return {};
+    if (pe->type < d.types.size()) return type_label(d, text, static_cast<objects::TypeIndex>(pe->type));
+    return ui::utf8_to_utf32(pe->row_name);
 }
 
 // UTF-32 -> UTF-8 for the console log lines.

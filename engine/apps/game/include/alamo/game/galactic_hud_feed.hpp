@@ -1,9 +1,12 @@
-// Galactic HUD presentation between ticks. The host supplies the visible map geometry and palette.
+// Galactic HUD presentation between ticks. The host supplies the visible map geometry and an immutable
+// render::GalacticPanelSnapshot; GalacticHudFeed never borrows GalacticSim* across HUD builds or provider lambdas.
 #pragma once
 #include <map>
+#include <memory>
 #include "alamo/game/planet_map.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/hud_feeds.hpp"
+#include "alamo/render/galactic/galactic_panel_snapshot.hpp"
 #include "alamo/ui/galactic_hud.hpp"
 #include "alamo/ui/hud_buttons.hpp"
 #include "alamo/ui/hud_world.hpp"
@@ -31,6 +34,7 @@ inline PlanetIndex planet_index(const galactic::GalacticSim& g, uint32_t planet_
 }
 
 bool planet_map_allowed(const galactic::GalacticSim* g, uint32_t planet, int32_t me);
+bool planet_map_allowed(const render::GalacticPanelSnapshot* snap, uint32_t planet, int32_t me);
 
 struct GalacticHudView {
     uint32_t selected_planet = 0;
@@ -41,9 +45,9 @@ struct GalacticHudView {
     uint32_t selected_fleet = 0;
     std::vector<uint32_t> selection;
     bool hero_filter = false, simplified_colors = false;
-    const galactic::ConflictManager* conflicts = nullptr;
+    const galactic::ConflictManager* conflicts = nullptr;  // compatibility wrapper only (unused in fill_from_snapshot)
     std::function<ui::Rgba8(int32_t, ui::Rgba8)> palette;
-    std::function<std::string_view(objects::ObjectHandle)> name;
+    std::function<std::string_view(uint32_t, std::string_view)> name;
 };
 
 int32_t galactic_faction_icon(const galactic::GalacticSim& g, int32_t player);
@@ -57,7 +61,17 @@ public:
         int32_t alternate = -1;
         float alpha = 1.0f;
     };
-    // The frame borrows storage and providers from this feed until the next fill or reset.
+    struct RepUnit {
+        uint32_t type = galactic::kNoIndex;
+        bool named_hero = false;
+        float tactical_health = 0.0f;
+        int32_t ranking = 0;
+    };
+    // Presents the galactic HUD strictly from an immutable copied GalacticPanelSnapshot.
+    LandArt fill_from_snapshot(std::shared_ptr<const render::GalacticPanelSnapshot> snap,
+                               std::span<const GalacticHudPlanet> shown, GalacticHudView view,
+                               std::vector<ui::GalacticPlanetInfo>& planets, ui::GalacticHudFrame& f);
+    // Compatibility wrapper: captures a GalacticPanelSnapshot once from `g` and delegates to fill_from_snapshot.
     LandArt fill(const galactic::GalacticSim* g, std::span<const GalacticHudPlanet> shown, GalacticHudView view,
                  std::vector<ui::GalacticPlanetInfo>& planets, ui::GalacticHudFrame& f);
     uint32_t planet_id(int32_t index) const {
@@ -66,7 +80,7 @@ public:
     }
     void close_map() { map_marker_sent_.clear(); }
     void reset() {
-        galaxy_ = nullptr;
+        snapshot_.reset();
         view_ = {};
         gal_hud_cache_ = {};
         drag_rows_ = {};
@@ -74,27 +88,28 @@ public:
         close_map();
     }
     int32_t type_ranking(uint32_t type) const;
-    std::string representative_icon(std::span<const objects::ObjectHandle> units) const;
+    std::string representative_icon(std::span<const RepUnit> units) const;
 
 private:
     bool unit_selected(uint32_t object) const;
-    void fill_planets(const galactic::GalacticSim* g, std::span<const GalacticHudPlanet> shown,
+    void fill_planets(const render::GalacticPanelSnapshot* snap, std::span<const GalacticHudPlanet> shown,
                       std::vector<ui::GalacticPlanetInfo>& planets, ui::GalacticHudFrame& f);
-    LandArt selected_panel(const galactic::GalacticSim* g, ui::GalacticHudFrame& f);
+    LandArt selected_panel(const render::GalacticPanelSnapshot* snap, ui::GalacticHudFrame& f);
     void providers(ui::GalacticHudFrame& f, std::shared_ptr<const PausedProduction> paused);
     std::vector<std::string> hud_structure_icons_;  // #1068 the organiser structure row's icons (GalacticHudFrame span)
     std::vector<ui::GalacticFleetSlot> hud_garrison_;  // #1083 the close-up board's garrison (GalacticHudFrame span)
-    // #455: the drag rows of one fleet for one galaxy frame (the provider runs per visible planet every build).
+    // #455: the drag rows of one fleet for one snapshot (the provider runs per visible planet every build).
     struct DragRowCache {
         uint32_t fleet = 0;
         int32_t frame = -1;
+        std::weak_ptr<const render::GalacticPanelSnapshot> snap;
         std::vector<std::pair<uint32_t, std::optional<ui::GalacticSpecialAbility>>> rows;  // planet id -> row
     };
     DragRowCache drag_rows_;
-    std::optional<ui::GalacticSpecialAbility> drag_special_row(uint32_t fleet_id, uint32_t planet_id) const;
-    void planet_map_feed(ui::GalacticPlanetMap& m);
-    // §3.2 the UI markers and world width of a planet type's land map, read on the first open [port: retail reads every
-    // planet's at boot] and kept for the session.
+    std::optional<ui::GalacticSpecialAbility> drag_special_row(const render::GalacticPanelSnapshot& snap,
+                                                               uint32_t fleet_id, uint32_t planet_id) const;
+    void planet_map_feed(const render::GalacticPanelSnapshot& snap, ui::GalacticPlanetMap& m);
+    // §3.2 the UI markers and world width of a planet type's land map, read on the first open and kept for the session.
     const game::PlanetMapMarkers& planet_map_markers(objects::TypeIndex planet_type);
     std::map<objects::TypeIndex, game::PlanetMapMarkers> planet_map_markers_;
     struct MapMarkerSent {
@@ -105,18 +120,23 @@ private:
     const std::vector<ui::HudTypeInfo>& types_;
     const ui::TextDatabase& text_;
     const ui::HudConstants& hud_consts_;
-    const galactic::GalacticSim* galaxy_ = nullptr;
+    std::shared_ptr<const render::GalacticPanelSnapshot> snapshot_;
     GalacticHudView view_;
-    ui::Rgba8 color(int32_t owner, ui::Rgba8 fallback = {}) const {
-        return view_.palette ? view_.palette(owner, fallback) : fallback;
+    ui::Rgba8 color(const render::GalacticPanelSnapshot* snap, int32_t owner, ui::Rgba8 fallback = {}) const {
+        if (view_.palette) return view_.palette(owner, fallback);
+        if (snap) {
+            const render::GalacticRgba8 c = snap->diplomacy.map_color_of(owner, {fallback.r, fallback.g, fallback.b, fallback.a});
+            return {c.r, c.g, c.b, c.a};
+        }
+        return fallback;
     }
-    std::string_view displayed_object_name(const galactic::GalacticSim& g, objects::ObjectHandle h) const {
-        return view_.name ? view_.name(h) : g.object_name(h);
+    std::string_view displayed_object_name(uint32_t object_id, std::string_view snap_name) const {
+        return view_.name ? view_.name(object_id, snap_name) : snap_name;
     }
-    void planet_status(const galactic::GalacticSim& g, PlanetIndex row, ui::GalacticPlanetInfo& out) const;  // ui4 t03
-    void planet_icons(const galactic::GalacticSim& g, PlanetIndex row, ui::GalacticPlanetInfo& out, uint32_t vis_mask,
-                      std::span<const uint32_t> orbit_fleets) const;
-    // Presentation-only cache for build_galactic_hud: rebuilt only when the sim tick or HUD filter/selection state changes.
+    void planet_status(const render::GalacticPanelSnapshot& snap, PlanetIndex row, ui::GalacticPlanetInfo& out) const;
+    void planet_icons(const render::GalacticPanelSnapshot& snap, PlanetIndex row, ui::GalacticPlanetInfo& out,
+                      std::span<const size_t> orbit_fleets) const;
+    // Presentation-only cache for build_galactic_hud: keyed on immutable snapshot identity and HUD filter/selection state.
     struct TypeBuildMeta {
         uint8_t listed = 0;
         uint8_t row = 1;
@@ -124,7 +144,7 @@ private:
         uint8_t tab_land = 0;
     };
     struct GalacticHudCache {
-        const galactic::GalacticSim* sim = nullptr;
+        std::weak_ptr<const render::GalacticPanelSnapshot> snap;
         int32_t frame = -1;
         int32_t local_player = -1;
         uint32_t selected_fleet = 0;
@@ -134,9 +154,9 @@ private:
         std::vector<ui::GalacticPlanetInfo> planets;
         int64_t income = 0;
         int32_t pop = 0, pop_cap = 0;
-        // Cached build_options per (sim, sim_frame, local_player, planet) when unpaused, plus one-time static type flags.
+        // Cached build_options per (snap, frame, local_player, planet) when unpaused, plus one-time static type flags.
         std::vector<TypeBuildMeta> type_build_meta;
-        const galactic::GalacticSim* build_sim = nullptr;
+        std::weak_ptr<const render::GalacticPanelSnapshot> build_snap;
         int32_t build_frame = -1;
         int32_t build_player = -1;
         uint32_t build_planet = 0;

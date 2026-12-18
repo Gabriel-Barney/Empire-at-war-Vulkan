@@ -1784,6 +1784,68 @@ static void test_planet_scene() {
     CHECK(near(l.sun.direction.z, std::sin(el)) && l.sun.color.x == 1.0f);
 }
 
+// #1935 (18a): GalacticPanelSnapshot capture, attachment to GalacticSnapshot, deterministic digest(),
+// sensitivity to panel-state mutation, zero sim CRC perturbation, and survival after GalacticSession destruction.
+static void test_panel_snapshot_determinism(const render::GalacticWorld& w) {
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    auto session = std::make_unique<render::GalacticSession>(w.types, js, w.rules, w.setup, render::GalacticSessionSpec{});
+    CHECK(session->ok());
+    if (!session->ok()) return;
+    render::GalacticTypeTable types;
+    types.build(w.types);
+    const render::GalacticPalette pal = render::make_galactic_palette(*session->sim(), w.faction_colors, 0);
+    auto sim_hash = [&]() {
+        StateHasher h;
+        session->sim()->hash_state(h);
+        return h.digest();
+    };
+    const uint64_t hash_before = sim_hash();
+
+    render::GalacticPanelCaptureContext ctx;
+    ctx.tick = session->host().frame();
+    ctx.local_player = 0;
+    ctx.object_types = &w.types;
+
+    render::GalacticSnapshot snap_a, snap_b;
+    CHECK(render::capture_galactic_snapshot(session->host(), types, pal, snap_a));
+    CHECK(render::capture_galactic_snapshot(session->host(), types, pal, snap_b));
+    const uint64_t digest_without_panels = snap_a.digest();
+    CHECK(digest_without_panels == snap_b.digest());
+
+    auto panels_a = std::make_shared<render::GalacticPanelSnapshot>();
+    auto panels_b = std::make_shared<render::GalacticPanelSnapshot>();
+    CHECK(render::capture_galactic_panel_snapshot(session->host(), ctx, *panels_a));
+    CHECK(render::capture_galactic_panel_snapshot(session->host(), ctx, *panels_b));
+    CHECK(panels_a->digest() != 0 && panels_a->digest() == panels_b->digest());
+    CHECK(sim_hash() == hash_before);  // zero sim perturbation
+
+    snap_a.panels = panels_a;
+    snap_b.panels = panels_b;
+    const uint64_t digest_with_panels = snap_a.digest();
+    CHECK(digest_with_panels == snap_b.digest());
+    CHECK(digest_with_panels != digest_without_panels);
+    CHECK(!panels_a->diplomacy.players.empty() && !panels_a->planets.planets.empty() &&
+          !panels_a->queues.planets.empty() && panels_a->actions.graph.size() == panels_a->planets.planets.size());
+
+    // Advance the simulation and verify panel & snapshot digests change cleanly.
+    CHECK(session->tick());
+    ctx.tick = session->host().frame();
+    auto panels_c = std::make_shared<render::GalacticPanelSnapshot>();
+    CHECK(render::capture_galactic_panel_snapshot(session->host(), ctx, *panels_c));
+    CHECK(panels_c->digest() != panels_a->digest());
+    render::GalacticSnapshot snap_c;
+    CHECK(render::capture_galactic_snapshot(session->host(), types, pal, snap_c));
+    snap_c.panels = panels_c;
+    CHECK(snap_c.digest() != digest_with_panels);
+
+    // Destroy the source session completely; snap_a and its panels remain valid and digest-identical.
+    session.reset();
+    CHECK(snap_a.panels->digest() == panels_b->digest());
+    CHECK(snap_a.digest() == digest_with_panels);
+    CHECK(snap_a.panels->mode_frame != panels_c->mode_frame);
+    std::printf("panel snapshot determinism: ok (digest %016" PRIx64 ")\n", digest_with_panels);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Error);
@@ -1806,6 +1868,7 @@ int main() {
         test_fleets_and_selection(*world);
         test_ability_pulse_and_attach(*world);
         test_synthetic(*world);
+        test_panel_snapshot_determinism(*world);
         test_thread_determinism(*world);
         test_gpu(*world, src_dir);
     } else {

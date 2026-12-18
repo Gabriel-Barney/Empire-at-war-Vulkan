@@ -11,6 +11,9 @@
 namespace alamo::galactic {
 class GalacticSim;
 }
+namespace alamo::render {
+struct GalacticPanelSnapshot;
+}
 
 namespace alamo::game {
 class GameSession;
@@ -53,18 +56,26 @@ struct InfoState {
 class Holocron {
 public:
     void sample(const galactic::GalacticSim& g);
+    void sample(const render::GalacticPanelSnapshot& snap);
     // Conflict results (ConflictManager log) and the local plot set's story dialogs, newest first.
     // the story dialog log, then `advisor_rows` (droid_log_rows of the advisor lines shown so far).
     // `advisor_colors`: one colour per advisor row (shorter: the skin's colours).
     ui::DroidLogInfo droid_log(const GameSession& s, const GameData& d, const ui::TextDatabase& text,
                                std::span<const std::u32string> advisor_rows, std::span<const ui::Rgba8> advisor_colors = {}) const;
+    ui::DroidLogInfo droid_log(const render::GalacticPanelSnapshot& snap, const GameData& d, const ui::TextDatabase& text,
+                               std::span<const std::u32string> advisor_rows, std::span<const ui::Rgba8> advisor_colors = {}) const;
     ui::DataChartInfo chart(const galactic::GalacticSim& g, const GameData& d, const ui::TextDatabase& text) const;
+    ui::DataChartInfo chart(const render::GalacticPanelSnapshot& snap, const GameData& d, const ui::TextDatabase& text) const;
     // Tech tree of the player's faction (Underworld: the black-market tree): researched = Tech_Level <= the player's,
     // available = one above, locked = higher; types without a tech level are researched.
     ui::TechTreeInfo tech_tree(const galactic::GalacticSim& g, const GameData& d, std::span<const ui::HudTypeInfo> hud_types,
                                int32_t player, bool space) const;
+    ui::TechTreeInfo tech_tree(const render::GalacticPanelSnapshot& snap, const GameData& d,
+                               std::span<const ui::HudTypeInfo> hud_types, int32_t player, bool space) const;
     // Production / fleets / economy rows of the player's planets (planet row order).
     ui::SummaryInfo summary(const galactic::GalacticSim& g, const GameData& d, const ui::TextDatabase& text,
+                            std::span<const ui::HudTypeInfo> hud_types, int32_t player) const;
+    ui::SummaryInfo summary(const render::GalacticPanelSnapshot& snap, const GameData& d, const ui::TextDatabase& text,
                             std::span<const ui::HudTypeInfo> hud_types, int32_t player) const;
     size_t samples() const { return days_.size(); }
 

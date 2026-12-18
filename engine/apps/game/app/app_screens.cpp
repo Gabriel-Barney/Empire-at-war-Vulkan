@@ -219,10 +219,12 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
             // panel and sends nothing; retail sends it and its executor plays the error sound (GALAB §7.6).
             case K::NeutralizeHero:
                 if (session_ && (a.button < 0 || !session_->neutralize_hero(static_cast<size_t>(a.button)))) session_->close_special_dialog();
+                capture_galactic_view();
                 break;
             case K::NeutralizeHeroCancelled:
             case K::SliceCancelled:
                 if (session_) session_->close_special_dialog();
+                capture_galactic_view();
                 break;
             // #71 t01: SpecialAbility kind 2 (REMAINING_GAPS 1.3.1); [port] a refused pick closes the panel. (The smoke's
             // black-market preview never opens this dialog, so no preview check here.)
@@ -230,6 +232,7 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
                 session_ui_.story_ui.generic("slice");
                 session_ui_.story_ui.generic("slice_slot");  // 0x3e4450: the slot-bar form of the pick [M]  // STY1 t03 (0xf5d10 / 0x3e4450): the option was picked
                 if (session_ && (a.button < 0 || !session_->slice_tech(static_cast<uint32_t>(a.button)))) session_->close_special_dialog();
+                capture_galactic_view();
                 break;
             case K::StoryClosed:  // the story / tutorial dialog's Continue / close (0x1243f0, 0x105190)
                 session_ui_.story_ui.generic("Continue_Tutorial");
@@ -389,19 +392,19 @@ void App::show_battle_end(bool dialog) {
 // credit values, the lost named heroes' icons (5 per side) and the combat efficiency. #1150: the time is 00:00:00,
 // the salvage the conflict log's bounty for you, the efficiency from game::summarize_auto_resolve (battle_summary.hpp).
 void App::show_auto_resolve_end(const galactic::ConflictLogEntry& e) {
-    const galactic::GalacticSim* g = galaxy();
-    if (!g) return;
+    const auto panels = galactic_panels();
+    if (!panels) return;
     const int32_t me = local_player();
     ui::BattleEndInfo info;
     info.victory = e.winner == me;
     info.title = info.victory ? txt("TEXT_WIN_BATTLE", U"You have won the battle!") : txt("TEXT_LOST_BATTLE", U"You have lost the battle!");
-    info.planet = planet_label(data_, ui_.text, *g, e.planet);
+    info.planet = planet_label(data_, ui_.text, *panels, e.planet);
     std::vector<game::ArUnitRecord> records;
     records.reserve(session_ui_.transition.auto_units.size());
     game::BattleLosses lost;
     for (const BattleTransition::AutoUnit& u : session_ui_.transition.auto_units) {
         const uint32_t t = static_cast<uint32_t>(u.type);
-        const bool gone = !g->store().alive(u.h);
+        const bool gone = u.id == 0 || panels->find_object_type(u.id) == galactic::kNoIndex;
         game::ArUnitRecord r;
         r.owner = u.owner;
         r.destroyed = gone;
@@ -409,7 +412,7 @@ void App::show_auto_resolve_end(const galactic::ConflictLogEntry& e) {
         r.power = t < data_.rules.types.size() ? data_.rules.types[t].ai_combat_power : 0.0f;
         records.push_back(r);
         if (!gone) continue;
-        if (is_named_hero(*g, t)) {
+        if (t < data_.rules.types.size() && (data_.rules.types[t].named_hero || data_.rules.special.type(t).named_hero)) {
             std::vector<std::string>& heroes = u.owner == me ? info.your_heroes : info.enemy_heroes;
             const std::string icon = type_icon(t);
             if (!icon.empty() && heroes.size() < 5) heroes.push_back(icon);
@@ -423,7 +426,7 @@ void App::show_auto_resolve_end(const galactic::ConflictLogEntry& e) {
     // #1150 (0x89cca..0x89d18 [H]): every auto-resolve shows 00:00:00; the salvage is what this auto-resolve paid you.
     info.battle_seconds = 0;
     const int64_t collected = me == e.attacker ? e.attacker_bounty : me == e.defender ? e.defender_bounty : 0;
-    info.bounty = game::battle_end_bounty_shown(collected, g && local_benefits_from_corruption(*g));
+    info.bounty = game::battle_end_bounty_shown(collected, panels->diplomacy.benefits_from_corruption(me));
     info.your_loss_value = sum.loss_value[0];
     info.enemy_loss_value = sum.loss_value[1];
     info.your_efficiency = sum.efficiency[0];
@@ -434,17 +437,15 @@ void App::show_auto_resolve_end(const galactic::ConflictLogEntry& e) {
     // faction's Music_Event_Tactical_Lose_Vs_Faction row is tried first.
     // keyed by the loser on a win, by the winner on a loss (0x28f250).
     std::string winner;
-    if (const int32_t other = info.victory ? e.loser : e.winner; other >= 0 && static_cast<size_t>(other) < g->players().size()) {
-        const uint32_t f = g->players()[static_cast<size_t>(other)].faction;
-        if (f < g->rules().factions.size()) winner = g->rules().factions[f].name;
-    }
+    if (const auto* pe = panels->diplomacy.find_player(info.victory ? e.loser : e.winner)) winner = pe->faction_name;
     audio_.battle_end(info.victory, winner);
     session_ui_.transition.summary(info_ui_.screens.show_battle_end(info), true);
     if (session_ui_.transition.end_open()) ++totals_.auto_results;
     const bool attacker = e.attacker == me;
+    const auto* pe = panels->planets.at(e.planet);
     std::printf("auto-resolve end: %s at %s, time 00:00:00, salvage %lld, units lost yours %u ($%lld) / enemy %u ($%lld), "
                 "efficiency %d%% / %d%%, heroes lost %zu / %zu (sim combatants yours %u / enemy %u)\n",
-                info.victory ? "victory" : "defeat", g->map().planets.name[e.planet].c_str(),
+                info.victory ? "victory" : "defeat", pe ? pe->row_name.c_str() : "",
                 static_cast<long long>(collected), sum.units_lost[0],
                 static_cast<long long>(sum.loss_value[0]), sum.units_lost[1], static_cast<long long>(sum.loss_value[1]),
                 sum.efficiency[0], sum.efficiency[1], info.your_heroes.size(), info.enemy_heroes.size(),
@@ -471,6 +472,14 @@ std::u32string App::port_text(std::u32string_view english) const { return ui_.te
 
 // [port] the faction's Text_ID (Factions.xml <Text_ID>; read, not built from the name), else its name.
 std::u32string App::faction_label(int32_t player) const {
+    if (const auto panels = galactic_panels()) {
+        if (const auto* pe = panels->diplomacy.find_player(player)) {
+            if (const std::u16string* s = pe->faction_text_id.empty() ? nullptr : ui_.text.find(pe->faction_text_id))
+                return ui::utf16_to_utf32(*s);
+            return ui::utf8_to_utf32(pe->faction_name);
+        }
+        return {};
+    }
     const galactic::GalacticSim* g = galaxy();
     if (!g || player < 0 || static_cast<size_t>(player) >= g->players().size()) return {};
     const uint32_t f = g->players()[static_cast<size_t>(player)].faction;
@@ -592,7 +601,7 @@ void App::delete_saved_game(const std::string& name) {
 
 // #1615: report local losses and keep the player's requested battle results. A conquest is reported
 // separately by the story's owner-change listener, including after an AI battle.
-void App::auto_resolve_result(const galactic::GalacticSim& g, const galactic::ConflictLogEntry& e) {
+void App::auto_resolve_result(const render::GalacticPanelSnapshot& panels, const galactic::ConflictLogEntry& e) {
     const int32_t me = local_player();
     const bool involved = e.attacker == me || e.defender == me;
     const bool chosen = session_ui_.transition.auto_result(e.planet, involved);
@@ -602,13 +611,17 @@ void App::auto_resolve_result(const galactic::GalacticSim& g, const galactic::Co
     const uint32_t n_other = view_attacker ? e.defender_losses : e.attacker_losses;
     const bool land = e.kind == galactic::ConflictKind::Land;
     const bool win = e.winner == me;
-    const std::u32string planet = planet_label(data_, ui_.text, g, e.planet);
+    const std::u32string planet = planet_label(data_, ui_.text, panels, e.planet);
     screen_line(ui::auto_resolve_text(&ui_.text, !land, win, ar_result_magnitude(win, n_own, n_other), faction_label(me), planet, n_own),
                 ui::kAutoResolveTextColor);
     if (chosen)
-        for (const BattleTransition::AutoUnit& u : session_ui_.transition.auto_units)
-            if (!g.store().alive(u.h) && is_named_hero(g, static_cast<uint32_t>(u.type)))
+        for (const BattleTransition::AutoUnit& u : session_ui_.transition.auto_units) {
+            const uint32_t t = static_cast<uint32_t>(u.type);
+            const bool gone = u.id == 0 || panels.find_object_type(u.id) == galactic::kNoIndex;
+            const bool hero = t < data_.rules.types.size() && (data_.rules.types[t].named_hero || data_.rules.special.type(t).named_hero);
+            if (gone && hero)
                 screen_line(ui::auto_resolve_hero_loss_text(&ui_.text, type_label(data_, ui_.text, u.type), planet), ui::kAutoResolveTextColor);
+        }
     if (chosen) show_auto_resolve_end(e);
 }
 
@@ -637,35 +650,33 @@ void App::answer_battle_prompt(bool auto_resolve) {
         ++totals_.auto_resolves;
         session_ui_.transition.auto_started(head->planet);
         for (const int32_t side : {head->attacker, head->defender})
-            for (const objects::ObjectHandle m : conflict_units(*g, *head, side)) session_ui_.transition.auto_units.push_back({side, g->store().type(m), m});
+            for (const objects::ObjectHandle m : conflict_units(*g, *head, side))
+                session_ui_.transition.auto_units.push_back({side, g->store().type(m), m, static_cast<uint32_t>(g->store().id(m))});
     }
     std::printf("battle choice: %s\n", ar ? "auto-resolve" : "begin");
 }
 
-void App::open_battle_prompt(const galactic::GalacticSim& g, const galactic::ConflictInfo& c) {
+void App::open_battle_prompt(const render::GalacticPanelSnapshot& panels,
+                             const render::GalacticAdvisorPromptSnap::ConflictPromptSnap& c) {
     session_ui_.transition.prompt = {};
     session_ui_.transition.prompt.planet = c.planet;
-    session_ui_.transition.prompt.land = c.kind == galactic::ConflictKind::Land;
-    session_ui_.transition.prompt.story_pending = session_->autoresolve_locked(c.planet, session_ui_.transition.prompt.land);
-    const int32_t me = local_player();
-    const int32_t enemy = c.attacker == me ? c.defender : c.attacker;
-    auto icon = [this](uint32_t t) { return type_icon(t); };
-    const uint32_t per = static_cast<uint32_t>(std::max(1, data_.db.constants().get_int("Ships_Per_Stack", 5)));
-    const std::vector<objects::ObjectHandle> mine = conflict_units(g, c, me), theirs = conflict_units(g, c, enemy);
-    session_ui_.transition.prompt.left = battle_force_summary(g, mine, icon, per);
-    session_ui_.transition.prompt.right = battle_force_summary(g, theirs, icon, per);
-    // a side without a hero portrait shows its faction's commander icon (land infantry / space fighter).
-    auto faction_icon = [&g, this](int32_t p) -> std::string_view {
-        if (p < 0 || static_cast<size_t>(p) >= g.players().size()) return {};
-        const uint32_t fi = g.players()[static_cast<size_t>(p)].faction;
-        return fi < g.rules().factions.size() ? g.rules().factions[fi].xml_text(commander_icon_tag(session_ui_.transition.prompt.land)) : std::string_view();
+    session_ui_.transition.prompt.land = c.land;
+    session_ui_.transition.prompt.story_pending = c.story_locked;
+    auto copy_side = [](const render::GalacticAdvisorPromptSnap::BattleForceSnap& s) {
+        BattleForceSummary out;
+        out.icon = s.icon;
+        out.hero = s.hero;
+        out.units = s.units;
+        out.stacks = s.stacks;
+        apply_commander_icon(out, s.faction_commander_icon);
+        return out;
     };
-    apply_commander_icon(session_ui_.transition.prompt.left, faction_icon(me));
-    apply_commander_icon(session_ui_.transition.prompt.right, faction_icon(enemy));
-    session_ui_.transition.prompt.title = planet_label(data_, ui_.text, g, c.planet) +
+    session_ui_.transition.prompt.left = copy_side(c.left);
+    session_ui_.transition.prompt.right = copy_side(c.right);
+    session_ui_.transition.prompt.planet_name = planet_label(data_, ui_.text, panels, c.planet);
+    session_ui_.transition.prompt.title = session_ui_.transition.prompt.planet_name +
                     (session_ui_.transition.prompt.land ? txt("TEXT_TACTICAL_LAND_BATTLE_IS_PENDING", U": PLANETARY BATTLE IMMINENT!")
                                   : txt("TEXT_TACTICAL_SPACE_BATTLE_IS_PENDING", U": SPACE BATTLE IMMINENT!"));
-    session_ui_.transition.prompt.planet_name = planet_label(data_, ui_.text, g, c.planet);
     // #472 (game::battle_prompt_rule): the advanced options' auto-resolve option.
     const data::GameConstants& gc = data_.db.constants();
     const BattlePromptRule rule = battle_prompt_rule(
@@ -690,20 +701,21 @@ void App::open_battle_prompt(const galactic::GalacticSim& g, const galactic::Con
 // story_pending_battle_shell, chosen because the linked-battle flag 0x140b30545 is set) with the galaxy paused; Begin
 // (answer_battle_prompt) sends ResumeGame 51 and the record starts at the next hook. No auto-resolve, no force graphs (the
 // single shell has none; a non-sandbox link takes no galactic units anyway).
-void App::open_linked_banner(const galactic::GalacticSim& g, const sim::CampaignBattles::LinkedRecord& r) {
+void App::open_linked_banner(const render::GalacticPanelSnapshot& panels,
+                             const render::GalacticAdvisorPromptSnap::ConflictPromptSnap& r) {
     session_ui_.transition.prompt = {};
     session_ui_.transition.prompt.planet = r.planet;
-    session_ui_.transition.prompt.land = r.kind == galactic::ConflictKind::Land;
+    session_ui_.transition.prompt.land = r.land;
     session_ui_.transition.prompt.story_pending = true;
     session_ui_.transition.prompt.linked = true;
-    session_ui_.transition.prompt.planet_name = planet_label(data_, ui_.text, g, r.planet);
+    session_ui_.transition.prompt.planet_name = planet_label(data_, ui_.text, panels, r.planet);
     session_ui_.transition.prompt.title = session_ui_.transition.prompt.planet_name + (session_ui_.transition.prompt.land ? txt("TEXT_TACTICAL_LAND_BATTLE_IS_PENDING", U": PLANETARY BATTLE IMMINENT!")
                                                         : txt("TEXT_TACTICAL_SPACE_BATTLE_IS_PENDING", U": SPACE BATTLE IMMINENT!"));
     audio_.battle_pending(session_ui_.transition.prompt.land);
     session_ui_.transition.open_prompt();
     ++totals_.choices;
     std::printf("battle prompt: %s (%s, story link, begin only, map %s)\n", utf8_of(session_ui_.transition.prompt.title).c_str(), session_ui_.transition.prompt.land ? "land" : "space",
-                r.map.c_str());
+                r.linked_map.c_str());
 }
 
 // legacy docs/re/STORY.md §1.6 step 3 / GALACTIC_DIALOGS §2.1: a Story_Dialog event fired (its record is already in the sim's holocron
@@ -835,9 +847,9 @@ void App::update_radar() {
 // the mission holocron; IDD_STORY_DIALOG only for random-plot offers), the battle prompt (§1), auto-resolve results (§3)
 // and the campaign end (campaign score).
 void App::galactic_screens() {
-    const galactic::GalacticSim* g = galaxy();
-    if (!g) return;
-    session_ui_.holocron.sample(*g);
+    const auto panels = galactic_panels();
+    if (!panels) return;
+    session_ui_.holocron.sample(*panels);
     std::vector<StoryMovie> movies;
     std::vector<StoryDialogMeta> meta;
     sync_story_scripts(*session_, data_, session_ui_.story_scripts, session_ui_.story_loads);  // GALACTIC_DIALOGS §2.8: scripts load with their plots
@@ -897,32 +909,33 @@ void App::galactic_screens() {
     // ticks never opens it.
     const bool summary_blocked =
         session_ui_.story_summary_open || story_controls_locked() || ui_.gui.find(ui::dlg::kStory) != nullptr || session_ui_.transition.choosing();
-    if (session_ui_.summary_auto_open.step(session_->host().frame(), !session_ui_.holocron_chapters.empty(), summary_blocked)) {
+    if (session_ui_.summary_auto_open.step(panels->tick, !session_ui_.holocron_chapters.empty(), summary_blocked)) {
         session_ui_.summary_completed = false;
         session_ui_.summary_entry = 0;  // the newest row
         open_story_summary();
         std::printf("holocron: opened at campaign start\n");
     }
-    if (session_->battle_choice_pending() && !session_ui_.transition.choosing())
-        if (const galactic::ConflictInfo* c = session_->conflict_head()) open_battle_prompt(*g, *c);
+    if (panels->advisor.prompt.pending && !panels->advisor.prompt.linked && !session_ui_.transition.choosing())
+        open_battle_prompt(*panels, panels->advisor.prompt);
     // #472: "overwhelming odds" takes the vote's default answer after AutoResolveVoteDefaultTimeOut (wall clock).
     if (session_ui_.transition.vote_due(now_s_))
         answer_battle_prompt(session_ui_.transition.prompt.vote_auto);
     // the linked record's banner (it can also go down without Begin, e.g. a loaded save shows it again).
-    if (session_ui_.transition.choosing() && session_ui_.transition.prompt.linked && !(session_->battles() && session_->battles()->linked_banner_up())) session_ui_.transition.dismiss_linked();
-    if (!session_ui_.transition.choosing())
-        if (const sim::CampaignBattles::LinkedRecord* r = session_->linked_banner_record()) open_linked_banner(*g, *r);
-    if (const sim::CampaignBattles* b = session_->battles()) {
-        const std::vector<galactic::ConflictLogEntry>& log = b->conflicts().log();
+    if (session_ui_.transition.choosing() && session_ui_.transition.prompt.linked && !panels->advisor.linked_banner_up)
+        session_ui_.transition.dismiss_linked();
+    if (!session_ui_.transition.choosing() && panels->advisor.prompt.pending && panels->advisor.prompt.linked)
+        open_linked_banner(*panels, panels->advisor.prompt);
+    {
+        const auto& log = panels->advisor.conflict_log;
         while (session_ui_.transition.log_seen < log.size()) {
             const galactic::ConflictLogEntry& e = log[session_ui_.transition.log_seen++];
-            if (e.how == 1) auto_resolve_result(*g, e);
+            if (e.how == 1) auto_resolve_result(*panels, e);
         }
     }
     // q6 t34 (legacy docs/re/Q6_T27_ELIM_END_TIMING.md §2 [H]): a ready monitor shows the end screen only while no message box is up and
     // no Bink movie is open; the advisor hint texts hold it through the Light_Loop they keep open.
     if (session_->spec().kind == SessionKind::Campaign && !session_ui_.campaign_over && end_screen_clear())
-        if (const int32_t o = galactic::victory_outcome(*g, local_player()); o != 0) show_campaign_end(o > 0);  // Int-verify
+        if (const int32_t o = panels->advisor.victory_outcome; o != 0) show_campaign_end(o > 0);  // Int-verify
 }
 
 bool App::end_screen_clear() const {
@@ -941,8 +954,8 @@ std::u32string App::owner_label(int32_t player) const {
 }
 
 void App::show_campaign_end(bool victory) {
-    const galactic::GalacticSim* g = galaxy();
-    if (!g) return;
+    const auto panels = galactic_panels();
+    if (!panels) return;
     session_ui_.campaign_over = true;
     // ui1 t05 (legacy docs/re/GAME_SCORING.md §7): the dialog's values come from the GameScoring script (galactic stats, tactical = false).
     ScoringStats stats;
@@ -962,51 +975,42 @@ void App::show_campaign_end(bool victory) {
                    stat("IDC_KILL_EFFICIENCY_STATIC", stats.kill);
         if (stats.ok && host.scoring_game_stat(local_player(), "IDC_TITLE_STATIC", false, v, t, num) && !num) stats.title_key = t;
     }
-    ui::CampaignScoreInfo score = campaign_score(*session_, *g, ui_.text, victory, session_ui_.tally, stats);
+    ui::CampaignScoreInfo score = campaign_score(*panels, ui_.text, victory, session_ui_.tally, stats);
     // mcx4 t14 (MCX4_T14_RE_ANSWERS "Faction.Victory_Text family"): the local faction's victory / defeat text (the list's
     // first line [M: the control]) and win / lose image (land or space by the unsynced UI random).
-    if (const int32_t me = local_player(); me >= 0 && static_cast<size_t>(me) < g->players().size()) {
-        const uint32_t fi = g->players()[static_cast<size_t>(me)].faction;
-        if (fi < g->rules().factions.size()) {
-            const galactic::FactionRules& fr = g->rules().factions[fi];
-            const game::GameOverArt art = game::game_over_art(
-                victory, game::game_over_pick_land(camera_.rng.range(0, 1)),
-                fr.xml_text("Victory_Text"),       // ledger: consumes Faction.Victory_Text
-                fr.xml_text("Defeat_Text"),        // ledger: consumes Faction.Defeat_Text
-                fr.xml_text("Land_Win_Image"),     // ledger: consumes Faction.Land_Win_Image
-                fr.xml_text("Space_Win_Image"),    // ledger: consumes Faction.Space_Win_Image
-                fr.xml_text("Land_Lose_Image"),    // ledger: consumes Faction.Land_Lose_Image
-                fr.xml_text("Space_Lose_Image"));  // ledger: consumes Faction.Space_Lose_Image
-            if (!art.text_key.empty()) {
-                const std::u32string t = txt(art.text_key, U"");
-                if (!t.empty()) score.list.insert(score.list.begin(), t);
-            }
-            if (!art.image.empty()) score.image = std::string(art.image);
+    if (const auto* me_entry = panels->diplomacy.find_player(local_player()); me_entry && me_entry->faction < data_.rules.factions.size()) {
+        const galactic::FactionRules& fr = data_.rules.factions[me_entry->faction];
+        const game::GameOverArt art = game::game_over_art(
+            victory, game::game_over_pick_land(camera_.rng.range(0, 1)),
+            fr.xml_text("Victory_Text"),       // ledger: consumes Faction.Victory_Text
+            fr.xml_text("Defeat_Text"),        // ledger: consumes Faction.Defeat_Text
+            fr.xml_text("Land_Win_Image"),     // ledger: consumes Faction.Land_Win_Image
+            fr.xml_text("Space_Win_Image"),    // ledger: consumes Faction.Space_Win_Image
+            fr.xml_text("Land_Lose_Image"),    // ledger: consumes Faction.Land_Lose_Image
+            fr.xml_text("Space_Lose_Image"));  // ledger: consumes Faction.Space_Lose_Image
+        if (!art.text_key.empty()) {
+            const std::u32string t = txt(art.text_key, U"");
+            if (!t.empty()) score.list.insert(score.list.begin(), t);
         }
+        if (!art.image.empty()) score.image = std::string(art.image);
     }
     if (!info_ui_.screens.show_campaign_score(score)) control().notes.push_back("campaign score dialog missing");
     {  // Music_Event_Strategic_Win / _Lose (mode 16); a lost campaign names the winner as the enemy faction, as
        // the battle end does (the _Vs_Faction row first).
         std::string winner;
-        const galactic::VictoryResult vr = galactic::check_victory(*g);
-        if (!victory && vr.winner >= 0 && static_cast<size_t>(vr.winner) < g->players().size()) {
-            const uint32_t f = g->players()[static_cast<size_t>(vr.winner)].faction;
-            if (f < g->rules().factions.size()) winner = g->rules().factions[f].name;
-        }
+        const auto* win_entry = panels->diplomacy.find_player(panels->advisor.victory_winner);
+        if (!victory && win_entry) winner = win_entry->faction_name;
         audio_.campaign_end(victory, winner);
         // #725 (0x92bb0 [H]): the winner faction's win / finale movies, then the Credits loop, behind the score dialog.
         game::CampaignEndMovies m;
-        if (vr.winner >= 0 && static_cast<size_t>(vr.winner) < g->players().size()) {
-            const uint32_t f = g->players()[static_cast<size_t>(vr.winner)].faction;
-            if (f < g->rules().factions.size()) {
-                const galactic::FactionRules& fr = g->rules().factions[f];
-                m = game::campaign_end_movies(g->story_gates().campaign_victory_movie, static_cast<uint8_t>(vr.how),
-                                              fr.xml_text("Superweapon_Win_Movie"),  // ledger: consumes Faction.Superweapon_Win_Movie
-                                              fr.xml_text("Generic_Win_Movie"),      // ledger: consumes Faction.Generic_Win_Movie
-                                              fr.xml_text("Finale_Movie"),           // ledger: consumes Faction.Finale_Movie
-                                              fr.xml_text("Finale_Movie_2"),         // ledger: consumes Faction.Finale_Movie_2
-                                              fr.xml_text("Post_Credits_Movie"));    // ledger: consumes Faction.Post_Credits_Movie
-            }
+        if (win_entry && win_entry->faction < data_.rules.factions.size()) {
+            const galactic::FactionRules& fr = data_.rules.factions[win_entry->faction];
+            m = game::campaign_end_movies(panels->advisor.story_gates.campaign_victory_movie, panels->advisor.victory_how,
+                                          fr.xml_text("Superweapon_Win_Movie"),  // ledger: consumes Faction.Superweapon_Win_Movie
+                                          fr.xml_text("Generic_Win_Movie"),      // ledger: consumes Faction.Generic_Win_Movie
+                                          fr.xml_text("Finale_Movie"),           // ledger: consumes Faction.Finale_Movie
+                                          fr.xml_text("Finale_Movie_2"),         // ledger: consumes Faction.Finale_Movie_2
+                                          fr.xml_text("Post_Credits_Movie"));    // ledger: consumes Faction.Post_Credits_Movie
         }
         session_ui_.end_movies = game::campaign_end_movie_chain(m);
         next_end_movie();
@@ -1026,14 +1030,14 @@ void App::next_end_movie() {
 // The holocron (IDD_DROID_LOG / DATA_CHART / TECH_TREE_* / SUMMARY_SCREEN_*): every page's data from the galaxy, then
 // the page; switching pages inside keeps the data (InfoScreens).
 void App::open_holocron(ui::InfoPage page) {
-    const galactic::GalacticSim* g = galaxy();
-    if (!g) return;
+    const auto panels = galactic_panels();
+    if (!panels) return;
     ui::DroidLogInfo dl = session_ui_.holocron.droid_log(*session_, data_, ui_.text, session_ui_.droid_rows, session_ui_.droid_row_colors);
     dl.hints = session_ui_.presenter.any_advisor();  // HUD_GAPS §10.2: checked when any mode's advisor hints are on
     info_ui_.dialogs.set_droid_log(std::move(dl));
-    info_ui_.dialogs.set_data_chart(session_ui_.holocron.chart(*g, data_, ui_.text));
-    info_ui_.dialogs.set_tech_tree(session_ui_.holocron.tech_tree(*g, data_, ui_.hud_types, local_player(), false));
-    info_ui_.dialogs.set_summary(session_ui_.holocron.summary(*g, data_, ui_.text, ui_.hud_types, local_player()));
+    info_ui_.dialogs.set_data_chart(session_ui_.holocron.chart(*panels, data_, ui_.text));
+    info_ui_.dialogs.set_tech_tree(session_ui_.holocron.tech_tree(*panels, data_, ui_.hud_types, local_player(), false));
+    info_ui_.dialogs.set_summary(session_ui_.holocron.summary(*panels, data_, ui_.text, ui_.hud_types, local_player()));
     if (!info_ui_.dialogs.show_info(page)) control().notes.push_back("holocron page missing");
 }
 
@@ -1306,51 +1310,45 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
             }
     // HUD_GAPS §3.2: the galactic roster (good set) every frame - the local player's named heroes on the map, then the
     // ones being built / awaiting respawn, max 11.
-    if (screen() == Screen::Galactic)
-        if (const galactic::GalacticSim* gs = galaxy()) {
-            heroes = galactic_hero_entries(
-                *gs, local_player(),
-                [this](uint32_t t) { return type_icon(t); }, session_ui_.orders.selection(), 11,
-                [this](uint32_t t) { return session_ui_.panels.feed->type_ranking(t); });
-            for (ui::HeroEntry& e : heroes)
-                if (const objects::TypeIndex t = data_.types.resolve_name(e.type_name); t != objects::kNone) {
-                    e.tooltip = type_label(data_, ui_.text, t);
-                    if (e.object != 0 && e.object != commands::kNoObject) panels.hero_types.emplace_back(e.object, t);
-                }
-            panels.galactic_hero_count = heroes.size();
-        }
+    const bool galactic = screen() == Screen::Galactic;
+    const auto gp = galactic ? galactic_panels() : nullptr;
+    if (gp) {
+        heroes = galactic_hero_entries(*gp, [this](uint32_t t) { return type_icon(t); }, session_ui_.orders.selection(), 11);
+        for (ui::HeroEntry& e : heroes)
+            if (const objects::TypeIndex t = data_.types.resolve_name(e.type_name); t != objects::kNone) {
+                e.tooltip = type_label(data_, ui_.text, t);
+                if (e.object != 0 && e.object != commands::kNoObject) panels.hero_types.emplace_back(e.object, t);
+            }
+        panels.galactic_hero_count = heroes.size();
+    }
     hf.open = !heroes.empty();
     // FIXPASS_GALACTIC §2.1: the good bar is the local player's own (self / allied heroes), whatever the faction.
     hf.good = true;
     hf.tactical = screen() == Screen::Battle;
     hf.heroes = heroes;
     panels.heroes.build(hf);
-    const bool galactic = screen() == Screen::Galactic;
-    // P4 host: the open special dialog (GameSession::special_dialog, else the smoke's preview) feeds its panel from the
-    // GalacticSim getters (game_info.cpp special_panel).
+    // P4 host: the open special dialog (captured into GalacticPanelSnapshot) feeds its panel from the immutable snapshot.
     const uint32_t kind = panel_kind();
-    const SpecialDialog* dlg = galactic && session_ ? session_->special_dialog() : nullptr;
-    const galactic::GalacticSim* g = (galactic || kind != 0) ? galaxy() : nullptr;
+    const auto* sd = gp && gp->actions.special_dialog.open ? &gp->actions.special_dialog : nullptr;
     PlanetIndex pi = kInvalidPlanet;
-    uint32_t planet_id = commands::kNoObject, hero_id = 0;
-    if (g && kind) {
-        planet_id = dlg ? dlg->planet_id : panels.preview_planet;
-        hero_id = dlg ? dlg->hero_id : 0;
-        pi = dlg ? dlg->planet : planet_index(*g, panels.preview_planet);
+    uint32_t planet_id = commands::kNoObject;
+    if (gp && kind) {
+        planet_id = sd ? sd->planet_id : panels.preview_planet;
+        pi = sd ? sd->planet : gp->planets.find_row(panels.preview_planet);
     }
     // #71 t08 / t01: the Neutralize_Hero and slice picks are GUI dialogs (IDD_NEUTRALIZE_HERO_DIALOG, IDD_SLICE_DIALOG), not
     // HUD panels. Each is open while the session's dialog of its kind is; a new one (another frame) is shown afresh, and the
     // rows' prices and pickable state follow the credits every frame. Their answers are ScreenAction NeutralizeHero / Slice
     // and the *Cancelled kinds.
     const auto sync = [&](uint32_t which, bool open, auto rows, auto show, auto set, auto close) {
-        if (galactic && dlg && g && dlg->kind == which) {
-            if (open && panels.special_shown != dlg->frame) {
+        if (galactic && sd && gp && sd->kind == which) {
+            if (open && panels.special_shown != sd->frame) {
                 (info_ui_.dialogs.*close)();
                 open = false;
             }
             if (!open) {
                 (info_ui_.dialogs.*show)(rows());
-                panels.special_shown = dlg->frame;
+                panels.special_shown = sd->frame;
             } else {
                 (info_ui_.dialogs.*set)(rows());
             }
@@ -1359,13 +1357,13 @@ void App::build_panels(std::vector<ui::HudDrawList>& lists) {
         }
     };
     sync(galactic::kSpecialNeutralize, info_ui_.dialogs.neutralize_open(),
-         [&] { return neutralize_dialog_rows(data_, ui_.text, session_->neutralize_rows(), g->credits(local_player())); },
+         [&] { return neutralize_dialog_rows(data_, ui_.text, sd->neutralize, gp->economy.local_credits); },
          &ui::InfoScreens::show_neutralize, &ui::InfoScreens::set_neutralize, &ui::InfoScreens::close_neutralize);
     sync(galactic::kSpecialSlice, info_ui_.dialogs.slice_open(),
-         [&] { return slice_dialog_rows(*g, data_, ui_.text, local_player(), dlg->planet, dlg->hero_id); }, &ui::InfoScreens::show_slice,
+         [&] { return slice_dialog_rows(*gp, data_, ui_.text); }, &ui::InfoScreens::show_slice,
          &ui::InfoScreens::set_slice, &ui::InfoScreens::close_slice);
     SpecialPanelData pd;
-    if (g && pi != kInvalidPlanet) pd = special_panel(*g, data_, ui_.text, ui_.hud_types, local_player(), kind, pi, hero_id);
+    if (gp && pi != kInvalidPlanet) pd = special_panel(*gp, data_, ui_.text, ui_.hud_types, kind, pi);
     panels.build_special(hf, galactic && pi != kInvalidPlanet ? kind : 0, planet_id, pd);
     // Panels may share a shell (market / slice): hide every panel shell, then show the open panels' active ones.
     for (ui::HudPanel* p : panels.all())

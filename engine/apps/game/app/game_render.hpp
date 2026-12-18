@@ -15,6 +15,7 @@
 
 #include "alamo/assets/asset_cache.hpp"
 #include "alamo/game/battle_fx.hpp"  // lobbing charge-up cues
+#include "alamo/game/galactic_panel_capture.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/script_cinematics.hpp"  // mcx6 t05
@@ -122,14 +123,15 @@ public:
     void init(GpuCore& gpu, const GameData& data, std::vector<render::FactionColor> colors, render::RouteLineStyle style);
     void attach(const galactic::GalacticSim& sim, int32_t local_player);  // palette, builder, camera start
     // #468: the palette and route classes of IDC_SIMPLIFIED_FACTION_COLORS (`c.on`); rebuilt when `on` changes, used
-    // from the next capture.
-    void set_simplified_colors(const galactic::GalacticSim& sim, const render::SimplifiedColors& c);
+    // from the next capture. Returns true when `c.on` changed.
+    bool set_simplified_colors(const galactic::GalacticSim& sim, const render::SimplifiedColors& c);
     // #727 the galactic game's pause for the next prepare() (Animate_During_Galactic_Mode_Pause, render::GalacticPauseClock).
     void set_paused(bool paused) { paused_ = paused; }
     // #1027 the pending-battle planet (object id, 0 = none) for the next prepare(): it runs the red colour cycle
     // (render::GalacticSelection::cycle_planet).
     void set_battle_planet(uint32_t planet) { battle_planet_ = planet; }
     void capture(const sim::SimHost& host);                               // after every tick (const reads)
+    void capture_session(const GameSession& session, const GalacticSessionCaptureInputs& in);
     // frame thread (now_s: wall clock, particles). GALAXY_MAP_PRESENTATION §3: `selected_planet` (planet object id, 0 =
     // none) and the camera (`cam`, null = the builder's default) drive the selection model (GalacticSceneBuilder::set_selection).
     void prepare(float alpha, double now_s = -1.0, uint32_t selected_planet = 0, const ui::CameraParams* cam = nullptr);
@@ -153,6 +155,7 @@ public:
     void set_zoom_planet(uint32_t id) { zoom_planet_ = id ? static_cast<objects::ObjectId>(id) : objects::kNoObjectId; }
     ui::CameraParams camera_params(uint32_t w, uint32_t h) const;
     const render::GalacticFrame& frame() const { return frame_; }
+    std::shared_ptr<const render::GalacticSnapshot> latest_snapshot() const { return buffer_.latest().curr; }
     const render::GalacticTypeTable& types() const { return types_; }
     const render::GalacticPalette& palette() const { return palette_; }
     const render::GalacticSceneBuilder* builder() const { return builder_.get(); }

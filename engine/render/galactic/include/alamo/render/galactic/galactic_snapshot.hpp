@@ -37,6 +37,7 @@
 #include "alamo/core/parallel.hpp"
 #include "alamo/materials/constants.hpp"
 #include "alamo/objects/object_store.hpp"
+#include "alamo/render/galactic/galactic_panel_snapshot.hpp"
 #include "alamo/render/sim_snapshot.hpp"
 
 namespace alamo::objects {
@@ -251,6 +252,7 @@ struct GalacticSnapshot {
     std::vector<GalacticPlanetSnap> planets;  // row order
     std::vector<GalacticRouteSnap> routes;    // route order
     std::vector<GalacticFleetSnap> fleets;    // ascending id
+    std::shared_ptr<const GalacticPanelSnapshot> panels;  // #1935: per-panel UI snapshot
     const GalacticFleetSnap* find_fleet(objects::ObjectId id) const;  // binary search, null if absent
     uint64_t digest() const;  // ordered digest of every field (thread-determinism tests)
 };
@@ -261,6 +263,9 @@ void build_galactic_snapshot(const galactic::GalacticSim& sim, uint64_t tick, co
 // The galactic mode of a host (bottom of the mode stack); false and `out` emptied when there is none.
 bool capture_galactic_snapshot(const sim::SimHost& host, const GalacticTypeTable& types, const GalacticPalette& palette,
                                GalacticSnapshot& out, const ParallelFor& pf = serial_for);
+// #1935 (18a): Captures the per-panel snapshot from the host's galactic mode; false and `out` emptied when there is none.
+bool capture_galactic_panel_snapshot(const sim::SimHost& host, const GalacticPanelCaptureContext& ctx,
+                                     GalacticPanelSnapshot& out);
 // Galactic fog for the local player (set after build / capture; the sim's state is not changed). `visible` holds one
 // byte per planet row (0 = not visible -> kGalFogged); rows past its end stay visible, so an empty span clears the fog.
 // Routes get kGalRouteHidden from `route_revealed` (one byte per row, the raw revealed byte; rows past its end count as

@@ -86,6 +86,8 @@ CorruptionChoiceArt corruption_art(const GameData& d);
 SpecialPanelData special_panel(const galactic::GalacticSim& g, const GameData& d, const ui::TextDatabase& text,
                                std::span<const ui::HudTypeInfo> hud_types, int32_t player, uint32_t kind, PlanetIndex planet,
                                uint32_t hero_id);
+SpecialPanelData special_panel(const render::GalacticPanelSnapshot& snap, const GameData& d, const ui::TextDatabase& text,
+                               std::span<const ui::HudTypeInfo> hud_types, uint32_t kind, PlanetIndex planet);
 // #71 t08: the IDD_NEUTRALIZE_HERO_DIALOG rows of the session's candidates (GameSession::neutralize_rows), in candidate
 // order: the target's (or the siphoner's) type name, the rounded price, pickable per neutralize_row_enabled.
 std::vector<ui::NeutralizeHeroRow> neutralize_dialog_rows(const GameData& d, const ui::TextDatabase& text,
@@ -94,6 +96,8 @@ std::vector<ui::NeutralizeHeroRow> neutralize_dialog_rows(const GameData& d, con
 // candidate order): the type's name, the rounded price, the chance, pickable when the price fits the credits.
 std::vector<ui::SliceDialogRow> slice_dialog_rows(const galactic::GalacticSim& g, const GameData& d, const ui::TextDatabase& text,
                                                   int32_t player, PlanetIndex planet, uint32_t hero_id);
+std::vector<ui::SliceDialogRow> slice_dialog_rows(const render::GalacticPanelSnapshot& snap, const GameData& d,
+                                                  const ui::TextDatabase& text);
 
 // Campaign end (Int-verify): the host calls galactic::victory_outcome (victory.hpp; the sim holds the records)
 // instead of the former campaign_outcome stand-in.
@@ -109,6 +113,8 @@ struct ScoringStats {
 // Without a scoring script the [port] formulas stand in: military = battles won / fought (conflict log), conquest =
 // planets owned / all planets, kill efficiency = kills / (kills + losses), no title.
 ui::CampaignScoreInfo campaign_score(const GameSession& s, const galactic::GalacticSim& g, const ui::TextDatabase& text, bool victory,
+                                     const BattleTally& tally, const ScoringStats& stats = {});
+ui::CampaignScoreInfo campaign_score(const render::GalacticPanelSnapshot& snap, const ui::TextDatabase& text, bool victory,
                                      const BattleTally& tally, const ScoringStats& stats = {});
 
 }  // namespace alamo::game

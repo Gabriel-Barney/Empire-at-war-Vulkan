@@ -256,8 +256,7 @@ bool modifier_key(uint32_t k) { return k == ui::vk::kShift || k == ui::vk::kCont
 BattleCamGates App::battle_cam_gates() const {
     BattleCamGates g;
     g.in_game_cinematics = camera_.enabled;
-    if (session_)
-        if (const galactic::GalacticSim* gs = session_->galaxy()) g.combat_cinematic = gs->story_gates().combat_cinematic;
+    if (const auto panels = galactic_panels()) g.combat_cinematic = panels->advisor.story_gates.combat_cinematic;
     g.controls_locked = story_controls_locked();
     g.space = bview_.space();
     return g;

@@ -4,6 +4,15 @@
 # Needs alamo_render_sim (R1, engine/render) and alamo_sim (engine/apps), which exist only at the end of the
 # top-level configure: the targets are created by a call deferred after R1's (engine/render/CMakeLists.txt adds this
 # directory after registering its own deferred call).
+# #1935 (18a): Per-panel galactic UI snapshot (pure sim-data copy, no renderer or UI deps) so both
+# alamo_render_galactic (deferred) and alamo_game_core (non-deferred, including unit tests) share one source of truth.
+if(TARGET alamo_galactic_sim AND TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_data)
+  add_library(alamo_render_galactic_panels STATIC
+    src/galactic_panel_snapshot.cpp)
+  target_include_directories(alamo_render_galactic_panels PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_link_libraries(alamo_render_galactic_panels PUBLIC alamo_galactic_sim alamo_objects alamo_commands alamo_data alamo_core PRIVATE alamo_engine_flags)
+endif()
+
 function(alamo_render_add_galactic_targets)
   foreach(_dep alamo_render_sim alamo_sim alamo_ui)
     if(NOT TARGET ${_dep})
@@ -18,7 +27,7 @@ function(alamo_render_add_galactic_targets)
     ${_dir}/src/galactic_view_options.cpp
     ${_dir}/src/planet_portrait.cpp)
   target_include_directories(alamo_render_galactic PUBLIC ${_dir}/include)
-  target_link_libraries(alamo_render_galactic PUBLIC alamo_render_sim alamo_sim alamo_data PRIVATE alamo_engine_flags)
+  target_link_libraries(alamo_render_galactic PUBLIC alamo_render_galactic_panels alamo_render_sim alamo_sim alamo_data PRIVATE alamo_engine_flags)
 
   # alamo_render --galactic / --galactic-headless-check (dispatch hook in engine/render/app/main.cpp).
   target_sources(alamo_render_app PRIVATE ${_dir}/app/galactic_main.cpp)

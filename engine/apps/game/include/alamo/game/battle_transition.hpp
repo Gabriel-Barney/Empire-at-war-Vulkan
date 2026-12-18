@@ -48,6 +48,7 @@ public:
         int32_t owner;
         objects::TypeIndex type;
         objects::ObjectHandle h;
+        uint32_t id = 0;
     };
     std::vector<AutoUnit> auto_units;  // the auto-resolve's forces when it started (losses = the ones gone after)
     std::u32string place;

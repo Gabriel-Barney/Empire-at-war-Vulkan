@@ -37,6 +37,16 @@ std::span<const PlanetIndex> GalacticPanels::drag_route(const galactic::Galactic
     return route_;
 }
 
+std::span<const PlanetIndex> GalacticPanels::drag_route(const render::GalacticPanelSnapshot& snap, uint32_t fleet,
+                                                       uint32_t target, PlanetIndex row) {
+    if (fleet != route_fleet_ || target != route_target_) {
+        route_fleet_ = fleet;
+        route_target_ = target;
+        route_ = render::galactic_panel_drag_route(snap, fleet, row);
+    }
+    return route_;
+}
+
 void GalacticPanels::pending_rename(uint32_t id, uint64_t tick, std::string name) {
     pending_renames_[id] = {kNoRequestId, true, tick, std::move(name)};
 }
@@ -67,6 +77,13 @@ std::string_view GalacticPanels::displayed_object_name(const galactic::GalacticS
         if (auto pending = pending_renames_.find(static_cast<uint32_t>(g.store().id(object))); pending != pending_renames_.end())
             return pending->second.name;
     return g.object_name(object);
+}
+
+std::string_view GalacticPanels::displayed_object_name(uint32_t object_id, std::string_view fallback_name) const {
+    if (object_id != 0)
+        if (auto pending = pending_renames_.find(object_id); pending != pending_renames_.end())
+            return pending->second.name;
+    return fallback_name;
 }
 
 void GalacticPanels::build_special(const ui::PanelFrame& frame, uint32_t kind, uint32_t planet_id, const SpecialPanelData& pd) {

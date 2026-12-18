@@ -18,7 +18,7 @@ namespace alamo_game_app {
 
 uint32_t App::panel_kind() const {
     if (screen() != Screen::Galactic || !session_) return 0;
-    if (const SpecialDialog* d = session_->special_dialog()) return d->kind;
+    if (const auto panels = galactic_panels(); panels && panels->actions.special_dialog.open) return panels->actions.special_dialog.kind;
     return session_ui_.panels.preview;
 }
 
@@ -130,7 +130,7 @@ void App::post_tick() {
         if (bview_.active()) end_battle();
         if (session_) {
             sync_simplified_colors();  // #468
-            gview_.capture(session_->host());
+            capture_galactic_view();
         }
     }
 }
@@ -190,7 +190,13 @@ void App::step_sim() {
         session_ui_.last_submit_frame = session_ui_.admission.selection.pending() ? UINT64_MAX : 0;
     };
     const bool campaign = plan.schedule == game::SimSchedule::Realtime && screen() == Screen::Galactic;
-    if (!campaign) display_.campaign.reset();
+    if (!campaign) {
+        display_.campaign.reset();
+        if (display_.campaign_trace.enabled())
+            display_.campaign_trace.on_reset(frames_, static_cast<uint32_t>(ms_since(t0_)),
+                                             session_ && session_->pause_requested(), session_ && session_->fast_forward_active(),
+                                             win_.minimized(), display_.limiter.fps() > 0);
+    }
     switch (plan.schedule) {
         case game::SimSchedule::Hold:
             if (session_ && session_ui_.admission.single_step_pending && plan.hold == game::SimHold::None) {
@@ -214,14 +220,24 @@ void App::step_sim() {
         return;
     }
     const auto now = static_cast<uint32_t>(ms_since(t0_));
-    if (campaign && !display_.campaign.begin(now)) return;
-    if (session_->loop_iteration(now)) {
+    const auto snap0 = campaign && display_.campaign_trace.enabled() ? gview_.latest_snapshot() : nullptr;
+    const uint64_t tick0 = snap0 ? snap0->tick : (session_ ? session_->ticks() : 0u);
+    const bool polled = !campaign || display_.campaign.begin(now);
+    bool ticked = false;
+    if (polled && session_->loop_iteration(now)) {
+        ticked = true;
         if (demo_session()) driver_.demo.begin_tick(now_s_);
         after_tick_reconcile();
         // #1481: stamp after sim tick + snapshot capture so render_alpha() starts at 0 rather than T_sim / period
         // (avoids forward jump on tick frames followed by clamp-at-1.0 stall until the next tick).
         prev_tick_ms_ = last_tick_ms_;
         last_tick_ms_ = static_cast<uint32_t>(ms_since(t0_));
+    }
+    if (campaign && display_.campaign_trace.enabled()) {
+        const auto snap1 = gview_.latest_snapshot();
+        display_.campaign_trace.on_poll(frames_, now, polled, ticked, tick0, snap1 ? snap1->tick : session_->ticks(),
+                                        snap1 ? snap1->mode_frame : 0, session_->pause_requested(),
+                                        session_->fast_forward_active(), win_.minimized(), display_.limiter.fps() > 0);
     }
 }
 
@@ -504,10 +520,10 @@ void App::host_request(const game::host_req::CameraJump& r) {
 void App::host_request(const game::host_req::OpenPlanetInfo& r) {  // GALACTIC_DIALOGS §9: the organiser's planet_info -> IDD_PLANET_INFO
     // Single instance: a click while it is open does nothing (the first planet is kept). No pause, no §6.3 gates.
     if (info_ui_.screens.planet_info_open()) return;
-    const galactic::GalacticSim* g = galaxy();
-    const PlanetIndex row = g ? planet_index(*g, r.planet) : kInvalidPlanet;
-    if (row == kInvalidPlanet) return;
-    ui::PlanetInfoData d = planet_info_data(*g, row);
+    const auto panels = galactic_panels();
+    const auto* pe = panels ? panels->planets.find_planet(r.planet) : nullptr;
+    if (!pe) return;
+    ui::PlanetInfoData d = planet_info_data(*panels, pe->row);
     d.planet = r.planet;
     if (!info_ui_.screens.show_planet_info(d)) control().notes.push_back("planet info dialog missing");
 }
@@ -552,6 +568,7 @@ void App::host_request(const game::host_req::ClosePanel& r) {
             if (n == r.shell && session_) {
                 session_->close_special_dialog();
                 session_ui_.panels.preview = 0;
+                capture_galactic_view();
             }
 }
 void App::host_request(const game::host_req::OpenPauseMenu&) {  // the HUD's options button: the in-game menu pauses the sim
@@ -600,10 +617,10 @@ void App::host_request(const game::host_req::ToggleFastForward&) {
 void App::host_request(const game::host_req::ActivateSpecialFleet& r) { activate_special_fleet(r.fleet, r.planet); }
 // P4 host: the panels' answers (SpecialAbility kinds 2 / 4 / 5 / 6 / 7 through the command stream); the preview panel of
 // the smoke sends nothing. (#71 t01: the slice pick is IDD_SLICE_DIALOG, ScreenAction::Slice.)
-void App::host_request(const game::host_req::BuyBlackMarket& r) { session_->buy_black_market(r.item); }
-void App::host_request(const game::host_req::Sabotage& r) { session_->sabotage_structure(r.target); }
-void App::host_request(const game::host_req::Hack&) { session_->hack_super_weapon(); }
-void App::host_request(const game::host_req::Corrupt& r) { session_->corrupt_planet(r.type); }
+void App::host_request(const game::host_req::BuyBlackMarket& r) { session_->buy_black_market(r.item); capture_galactic_view(); }
+void App::host_request(const game::host_req::Sabotage& r) { session_->sabotage_structure(r.target); capture_galactic_view(); }
+void App::host_request(const game::host_req::Hack&) { session_->hack_super_weapon(); capture_galactic_view(); }
+void App::host_request(const game::host_req::Corrupt& r) { session_->corrupt_planet(r.type); capture_galactic_view(); }
 
 void App::fleet_drag_preview(const ui::View& view, const std::vector<ui::PickSphere>& fleets) {
     // 0x3da30 [H]: while a fleet is dragged, the planet under the cursor (the world pick, else the HUD's hovered planet)
@@ -612,7 +629,7 @@ void App::fleet_drag_preview(const ui::View& view, const std::vector<ui::PickSph
     // Over the fleet's own planet, or with no path: nothing. [port] the HUD drag (map stack or organiser fleet, whole
     // fleets only) and the port's world drag of a fleet sphere both show it; over any other HUD component nothing is drawn.
     std::vector<render::GalacticDragLine> lines;
-    const galactic::GalacticSim* g = session_ ? session_->galaxy() : nullptr;
+    const auto panels = galactic_panels();
     const ui::GalacticDrag& d = ui_.galactic_hud.drag();
     const ui::ButtonState& lb = controls_.world.button(ui::Button::Left);
     uint32_t fleet = 0, over = 0;
@@ -642,13 +659,13 @@ void App::fleet_drag_preview(const ui::View& view, const std::vector<ui::PickSph
         return nullptr;
     };
     const render::GalacticPlanetSnap* origin = origin_id ? planet_row(origin_id) : nullptr;
-    if (!g || !origin || over_hud || over == origin_id) {
+    if (!panels || !origin || over_hud || over == origin_id) {
         session_ui_.panels.clear_route();
         gview_.set_drag_lines({});
         return;
     }
     if (const render::GalacticPlanetSnap* target = over ? planet_row(over) : nullptr) {
-        const auto route = session_ui_.panels.drag_route(*g, local_player(), fleet, over, target->row);
+        const auto route = session_ui_.panels.drag_route(*panels, fleet, over, target->row);
         std::vector<alamo::Vec3> at;
         for (const PlanetIndex r : route)
             for (const render::GalacticPlanetSnap& p : fr.planets)
