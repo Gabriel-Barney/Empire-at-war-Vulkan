@@ -38,10 +38,22 @@ adding modern graphics options, smoother performance, better mod support and som
 
 ## Project status
 
-**Close to feature-complete, now in the parity and QA stage.** As of 11 December 2026 almost every box on the
-[roadmap](https://gabriel-barney.github.io/Empire-at-war-Vulkan/docs/roadmap/) is closed. Since 7 December the work
-has gone mostly to Thrawn's Revenge: a side-by-side video comparison with the retail game turned up a list of
-differences, and most are now fixed.
+**Feature-complete for base Forces of Corruption, now in the parity, mod-audit and performance stage.** As of
+18 December 2026 the project has over 1,000 merged changes and almost every box on the
+[roadmap](https://gabriel-barney.github.io/Empire-at-war-Vulkan/docs/roadmap/) is closed. Work since 11 December:
+
+- **Thrawn's Revenge parity.** The side-by-side comparison with retail drove fixes to space entry and reinforcements,
+  fleet movement and firing positions, campaign AI fleet quotas, auto-resolve, galactic HUD layout and tactical speed
+  controls. A second round of reported differences is open.
+- **Fall of the Republic** now starts Galactic Conquest, with retail's difficulty and year selection.
+- **Mod audit.** New tooling sweeps every unit type, ability and story event of a mod, compares Lua call shapes and
+  data readers with retail, and files what it finds. The second audit pass closed 13 of 13 tickets; its leads are
+  open issues.
+- **Performance.** Parallel AI planning, Lua and object fast paths, asynchronous particle, model and audio loading,
+  saved Vulkan pipeline caches, and a built-in per-mode profiler with live GPU timers and Perfetto export.
+- **Simulation thread trial.** Milestones A, S and B of moving the simulation off the render thread are done: the
+  overlap is measured, a reduced space replay proves it, and presentation no longer reads live session state.
+- **Main-menu battles** fly smoothly and keep map switches covered.
 
 | Area | What works today |
 | --- | --- |
@@ -51,15 +63,20 @@ differences, and most are now fixed.
 | Story campaigns | Story scripts, movies, tutorials and campaign endings |
 | Saves and replays | Save and load across galactic conquest, battles, AI and every Lua VM, plus replays of recorded orders. Saves still load after a mod adds, removes or reorders object types |
 | Scripting and audio | Lua 5.0.2 with the game's script API; music, 3D sound, voices and UI sounds on their retail triggers |
-| Front end | The retail HUD, menus and UI art, skirmish setup, the mod picker and the Command Center launcher |
+| Front end | The retail HUD, menus and UI art, animated main-menu battles, skirmish setup, the mod picker and the Command Center launcher |
 
 Still in progress:
 
-- The rest of the Thrawn's Revenge comparison: faction colours, map layouts, AI behaviour and battle entry facing.
-- Fall of the Republic's galactic conquest, which does not start yet.
+- The second round of Thrawn's Revenge differences: selling units, ground battles from Galactic Conquest, fighter
+  auto-engage, Hunt, the results screen, camera feel and a few HUD details.
+- Fall of the Republic's main-menu battles: lighting, colours and camera.
+- Mod-audit leads: Lua bindings whose return values differ from retail, targeting validity and a few units the sweep
+  could not move or kill.
+- Milestones C to E of the simulation thread trial (full replay, opt-in live space play, then other modes). Inline
+  simulation stays the default until each mode qualifies.
+- GPU-side renderer optimisations and a 16-bit float scene with 10-bit output.
 - The milestone tier-2 parity check against the retail game. One skirmish metric is outside retail's range.
-- The galactic HUD and tactical targeting refactor tickets.
-- Interactive QA leftovers from the 4K and galactic playtests.
+- Removing the optional Fleet Groups feature, and interactive QA leftovers from the 4K and galactic playtests.
 
 The [roadmap page](https://gabriel-barney.github.io/Empire-at-war-Vulkan/docs/roadmap/) reads its progress live from
 the GitHub issues, so what is done and what is open is kept there only.
@@ -89,7 +106,6 @@ the GitHub issues, so what is done and what is open is kept there only.
 | Squadron wings | Select all your fighters or all your bombers at once (F2 / F3) |
 | Fleet and ship names | Name and rename your own fleets and ships; names are kept in saves and shown on the galaxy map and in battles |
 | Fleet cohesion | Toggle (O, or click the HUD line) between ships flying at their own speeds and the whole fleet keeping pace and shape with its slowest ship |
-| Fleet groups (optional) | Persistent, nameable unit groups in battle that can be locked into formation, merged and split |
 | Mission holocron | Opens by itself at the start of a new campaign instead of only flashing its button |
 
 ### Mods
@@ -103,8 +119,8 @@ Four large mods are the reference set the engine is graded against:
 
 | Mod | Steam Workshop | State |
 | --- | --- | --- |
-| Thrawn's Revenge | [1125571106](https://steamcommunity.com/sharedfiles/filedetails/?id=1125571106) | G3. Checked against retail side by side, and most of the differences found are fixed |
-| Fall of the Republic | [1976399102](https://steamcommunity.com/sharedfiles/filedetails/?id=1976399102) | G3. Its galactic conquest does not start yet |
+| Thrawn's Revenge | [1125571106](https://steamcommunity.com/sharedfiles/filedetails/?id=1125571106) | G3. Checked against retail side by side; the first round of differences is fixed and a second is open |
+| Fall of the Republic | [1976399102](https://steamcommunity.com/sharedfiles/filedetails/?id=1976399102) | G3. Galactic Conquest now starts; main-menu battle visuals still differ |
 | EAW-Remake | [1770851727](https://steamcommunity.com/sharedfiles/filedetails/?id=1770851727) | G3 |
 | Age of Legends | [1463042552](https://steamcommunity.com/sharedfiles/filedetails/?id=1463042552) | G3 |
 
