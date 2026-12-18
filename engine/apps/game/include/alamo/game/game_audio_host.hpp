@@ -146,6 +146,7 @@ private:
 };
 
 class GameAudioHost {
+    friend struct BattleAudioPlayer;
 public:
     GameAudioHost();
     ~GameAudioHost();

@@ -17,6 +17,8 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/game/external_hologram.hpp"
 #include "alamo/game/game_audio_host.hpp"
+#include "alamo/game/battle_audio_batch.hpp"
+#include "alamo/test/stub_battle_view.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/tactical/combat/hero_clash.hpp"
 #include "alamo/objects/object_types.hpp"            // aud1 t05
@@ -2530,8 +2532,180 @@ void test_ambient_moving_delays_49() {
 #endif
 }
 
+
+// #1912 (05a): Ordered battle audio cue capture & playback across skipped frames, repeated frames, source teardown,
+// and no-draw drain without duplicate playback on resume.
+void test_ordered_battle_audio_05a() {
+    objects::GameObjectTypes types;
+    auto build_batch = [](uint64_t tick, bool unit_visible, const Vec3& unit_pos, bool include_fire,
+                          bool include_spin) {
+        BattleAudioTickBatch b;
+        b.tick = tick;
+        b.local_player = 0;
+
+        CapturedAudioObject obj;
+        obj.id = 101;
+        obj.type = objects::kNone;
+        obj.owner = 1;
+        obj.position = unit_pos;
+        obj.visible = unit_visible;
+        obj.inaudible = !unit_visible;
+        b.objects.push_back(obj);
+
+        CapturedAnimSound anim;
+        anim.object = 101;
+        anim.event = "SFX_Engine_Pulse_" + std::to_string(tick);
+        anim.position = unit_pos;
+        anim.visible = unit_visible;
+        anim.inaudible = !unit_visible;
+        b.anim_sounds.push_back(std::move(anim));
+
+        if (include_fire) {
+            CapturedWeaponFireCue wf;
+            wf.shooter = 101;
+            wf.hardpoint_fire = "SFX_Turbolaser_" + std::to_string(tick);
+            wf.position = unit_pos;
+            wf.visible = unit_visible;
+            wf.inaudible = !unit_visible;
+            b.weapon_fires.push_back(std::move(wf));
+        }
+        if (include_spin) {
+            b.spin_deaths.push_back({101, objects::kNone, unit_pos});
+        }
+        return b;
+    };
+
+    // Scenario across ticks 1..6:
+    //  tick 1: visible at (100, 200, 0), anim + fire
+    //  tick 2: hidden/fogged at (150, 220, 0), anim + fire (MUST be filtered as hidden!)
+    //  tick 3: visible again at (200, 250, 0), anim + spin death
+    //  tick 4..6: visible at (300..500, 0, 0), anim + fire (used for minimized no-draw drain)
+    std::vector<BattleAudioTickBatch> ticks = {
+        build_batch(1, true, {100.0f, 200.0f, 0.0f}, true, false),
+        build_batch(2, false, {150.0f, 220.0f, 0.0f}, true, false),
+        build_batch(3, true, {200.0f, 250.0f, 0.0f}, false, true),
+        build_batch(4, true, {300.0f, 0.0f, 0.0f}, true, false),
+        build_batch(5, true, {400.0f, 0.0f, 0.0f}, false, false),
+        build_batch(6, true, {500.0f, 0.0f, 0.0f}, true, false),
+    };
+
+    // 1. Inline reference: play each tick immediately in order.
+    std::vector<AudioCueTraceEntry> inline_trace;
+    {
+        GameAudioHost audio;
+        OrderedBattleAudioStream stream;
+        BattleAudioCursor cursor;
+        for (const auto& b : ticks) {
+            const uint64_t cur = stream.publish(b);
+            CHECK(cursor.play_up_to(stream, cur, audio, types, &inline_trace) == 1);
+        }
+    }
+    CHECK(!inline_trace.empty());
+    // Tick 2 cues must be marked visible=false, played=false (filtered at capture time).
+    int hidden_tick2 = 0, visible_tick1 = 0;
+    for (const auto& e : inline_trace) {
+        if (e.tick == 1 && e.kind == CapturedAudioCueKind::AnimSound) {
+            ++visible_tick1;
+            CHECK(e.visible && e.played && e.position.x == 100.0f && e.position.y == 200.0f);
+        }
+        if (e.tick == 2) {
+            ++hidden_tick2;
+            CHECK(!e.visible && !e.played);
+        }
+    }
+    CHECK(visible_tick1 == 1 && hidden_tick2 == 2);
+
+    // 2. Skipped frames (3-tick gap) + repeated draw frame + no-draw drain + resume:
+    //    Must match inline_trace identically (order, tick, count, position, visibility)!
+    std::vector<AudioCueTraceEntry> async_trace;
+    {
+        GameAudioHost audio;
+        OrderedBattleAudioStream stream;
+        BattleAudioCursor cursor;
+
+        // Capture ticks 1..3 while presentation skips draws (3-tick gap).
+        uint64_t c3 = 0;
+        {
+            // Simulate live source object destroyed before playback runs!
+            auto source_positions = std::make_unique<std::vector<Vec3>>();
+            source_positions->push_back({100.0f, 200.0f, 0.0f});
+            (void)stream.publish(ticks[0]);
+            (void)stream.publish(ticks[1]);
+            c3 = stream.publish(ticks[2]);
+            source_positions.reset();  // source torn down BEFORE main playback!
+        }
+
+        // Single draw at tick 3 consumes ticks 1, 2, 3 in exact order.
+        CHECK(cursor.play_up_to(stream, c3, audio, types, &async_trace) == 3);
+        // Repeated draw at the same cursor c3 plays ZERO cues!
+        CHECK(cursor.play_up_to(stream, c3, audio, types, &async_trace) == 0);
+
+        // Minimized window during ticks 4, 5, 6: drain without draws!
+        (void)stream.publish(ticks[3]);
+        (void)stream.publish(ticks[4]);
+        const uint64_t c6 = stream.publish(ticks[5]);
+        CHECK(cursor.drain_without_draw(stream, audio, types, &async_trace) == 3);
+        CHECK(stream.pending_count() == 0);
+
+        // Resume draw at tick 6 (same cursor c6): ZERO duplicate playback!
+        CHECK(cursor.play_up_to(stream, c6, audio, types, &async_trace) == 0);
+    }
+
+    CHECK(async_trace.size() == inline_trace.size());
+    for (size_t i = 0; i < inline_trace.size() && i < async_trace.size(); ++i) {
+        CHECK(async_trace[i] == inline_trace[i]);
+    }
+
+    // 3. End-to-end capture_battle_audio_tick + full StubBattleView/ObjectStore teardown BEFORE playback:
+    //    verifies positional data and hidden-source filtering survive source teardown!
+    OrderedBattleAudioStream live_stream;
+    uint64_t teardown_cursor = 0;
+    {
+        auto stub = std::make_unique<test::StubBattleView>();
+        auto store = std::make_unique<objects::ObjectStore>(objects::ModeKind::Space, objects::StoreKind::Primary, types);
+        objects::SpawnParams sp; sp.type = 0; sp.owner = 1; sp.position = Vec3{321.0f, 654.0f, 12.0f};
+        const objects::ObjectHandle h = store->create(sp);
+        const objects::ObjectId oid = store->id(h);
+        stub->unit(oid).movable = true;
+        stub->frame_value = 10;
+
+        // Tick 10: unit visible (not fogged, not script-hidden).
+        const GameAudioHost::AnimSound as10[] = {{static_cast<uint64_t>(oid), "SFX_Alive_Pos", Vec3{0, 0, 0}}};
+        BattleAudioCaptureInput in10;
+        in10.tick = 10;
+        in10.local_player = 0;
+        in10.anim_sounds = as10;
+        in10.script_hidden = [](objects::ObjectId) { return false; };
+        (void)live_stream.publish(capture_battle_audio_tick(*stub, *store, types, in10));
+
+        // Tick 11: unit becomes script-hidden at a new position (MUST be filtered as hidden at tick 11!).
+        store->set_position(h, Vec3{999.0f, 888.0f, 0.0f});
+        stub->frame_value = 11;
+        const GameAudioHost::AnimSound as11[] = {{static_cast<uint64_t>(oid), "SFX_Hidden_Unit", Vec3{0, 0, 0}}};
+        BattleAudioCaptureInput in11;
+        in11.tick = 11;
+        in11.local_player = 0;
+        in11.anim_sounds = as11;
+        in11.script_hidden = [oid](objects::ObjectId id) { return id == oid; };
+        teardown_cursor = live_stream.publish(capture_battle_audio_tick(*stub, *store, types, in11));
+
+        // Destroy both StubBattleView and ObjectStore completely before main playback!
+        store.reset();
+        stub.reset();
+    }
+    GameAudioHost playback_audio;
+    BattleAudioCursor playback_cursor;
+    std::vector<AudioCueTraceEntry> td_trace;
+    CHECK(playback_cursor.play_up_to(live_stream, teardown_cursor, playback_audio, types, &td_trace) == 2);
+    CHECK(td_trace.size() == 2);
+    CHECK(td_trace[0].tick == 10 && td_trace[0].event == "SFX_Alive_Pos" && td_trace[0].visible && td_trace[0].played);
+    CHECK(td_trace[0].position.x == 321.0f && td_trace[0].position.y == 654.0f && td_trace[0].position.z == 12.0f);
+    CHECK(td_trace[1].tick == 11 && td_trace[1].event == "SFX_Hidden_Unit" && !td_trace[1].visible && !td_trace[1].played);
+    CHECK(td_trace[1].position.x == 999.0f && td_trace[1].position.y == 888.0f);
+}
 int main() {
     test_ambient_moving_delays_49();  // #49
+    test_ordered_battle_audio_05a();  // #1912 (05a)
     test_delayed_fire_sounds();  // trl2 t08
     test_cinematic_engine_loop();  // #564
     test_object_sfx_t05();
