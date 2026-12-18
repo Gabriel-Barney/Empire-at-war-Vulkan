@@ -350,7 +350,7 @@ public:
     // per player the galactic AI type the session gave it ("" = none; empty before start / without the galactic AI).
     const std::vector<std::string>& ai_types() const { return ai_types_; }
 #ifdef ALAMO_SIM_HAVE_ANIM
-    const sim::SimAnimation* animation() const { return anim_.get(); }
+    const sim::SimAnimation* animation() const { check_live_read(); return anim_.get(); }
 #endif
     const GameData& data() const { return *data_; }
 

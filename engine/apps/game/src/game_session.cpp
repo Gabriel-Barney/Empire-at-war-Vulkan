@@ -160,9 +160,11 @@ void GameSession::check_live_read() const {
     bool should_assert = false;
     {
         std::lock_guard<std::mutex> lock(owner_guard_mutex());
-        OwnerGuardEntry& e = owner_guard_table()[this];
-        const bool foreign = e.bound && e.owner_tid != std::this_thread::get_id();
+        auto& tbl = owner_guard_table();
+        const auto it = tbl.find(this);
+        const bool foreign = it != tbl.end() && it->second.bound && it->second.owner_tid != std::this_thread::get_id();
         if (foreign || in_pres) {
+            OwnerGuardEntry& e = (it != tbl.end()) ? it->second : tbl[this];
             ++e.violations;
             should_assert = e.assert_on_violation;
         }

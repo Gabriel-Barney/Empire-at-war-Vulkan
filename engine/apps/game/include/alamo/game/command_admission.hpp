@@ -199,6 +199,7 @@ private:
     std::deque<AdmissionRequest> inbox_;
     std::deque<AdmissionAck> replies_;
     size_t reserved_replies_ = 0;
+    uint64_t reset_epoch_ = 0;
     AdmissionStats stats_;
 };
 

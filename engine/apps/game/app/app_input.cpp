@@ -844,7 +844,7 @@ const ui::WorldPickTests* App::world_pick_tests() {
     if (const auto pub = bview_.latest_publication()) {
         if (const auto pv = published_pick_view(*pub)) {
             const auto poses = displayed_poses_from_objects(bview_.frame().objects);
-            session_ui_.battle.pick_tests = game::displayed_pick_tests(*pv, poses, tm);
+            session_ui_.battle.pick_tests = game::displayed_pick_tests(pv, poses, tm);
             return &session_ui_.battle.pick_tests;
         }
     }

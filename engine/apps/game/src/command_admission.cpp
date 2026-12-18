@@ -42,6 +42,7 @@ void CommandAdmissionQueue::reset() {
     inbox_.clear();
     replies_.clear();
     reserved_replies_ = 0;
+    ++reset_epoch_;
     stats_ = {};
 }
 
@@ -133,9 +134,11 @@ AdmissionAck CommandAdmissionQueue::enqueue_control(uint64_t session_gen, uint64
 AdmissionDrainSummary CommandAdmissionQueue::drain_on_owner(GameSession& session, uint64_t active_generation,
                                                             uint64_t active_mode_instance) {
     std::deque<AdmissionRequest> batch;
+    uint64_t drain_epoch = 0;
     {
         std::lock_guard<std::mutex> lk(mu_);
         batch.swap(inbox_);
+        drain_epoch = reset_epoch_;
     }
 
     AdmissionDrainSummary summary;

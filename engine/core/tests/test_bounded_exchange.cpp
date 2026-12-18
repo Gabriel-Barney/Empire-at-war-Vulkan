@@ -1,5 +1,5 @@
 // #1921 (09h): Controlled-schedule race tests for the standalone BoundedExchange library (no game or GPU).
-// Supports --seed <N> (re-run a single random schedule) and --replay <steps> (replay a captured hook schedule).
+// Supports --seed <N> (re-run a single seeded random schedule).
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -84,8 +84,8 @@ void test_enumerated_hook_schedules() {
             cfg.block_when_full = true;
             cfg.enforce_owner_stamps = true;
 
-            BoundedExchange ex(cfg);
             ScheduleRecord trace;
+            BoundedExchange ex(cfg);
             std::atomic<bool> producer_done{false};
 
             ex.set_hooks({[&](ExchangeHookPoint pt, uint64_t seq) {
@@ -104,7 +104,8 @@ void test_enumerated_hook_schedules() {
 
             auto record_err = [&](const std::string& msg) {
                 std::lock_guard<std::mutex> lock(err_mu);
-                if (!error_found.exchange(true)) error_msg = msg; ex.request_stop();
+                if (!error_found.exchange(true)) error_msg = msg;
+                ex.request_stop();
             };
 
             std::thread producer([&] {
@@ -210,8 +211,8 @@ bool run_seeded_schedule(uint64_t seed, bool stop_midway) {
     cfg.block_when_full = block;
     cfg.enforce_owner_stamps = true;
 
-    BoundedExchange ex(cfg);
     ScheduleRecord trace;
+    BoundedExchange ex(cfg);
     std::atomic<uint64_t> hook_counter{0};
 
     ex.set_hooks({[&](ExchangeHookPoint pt, uint64_t seq) {
@@ -232,7 +233,8 @@ bool run_seeded_schedule(uint64_t seed, bool stop_midway) {
     std::mutex fail_mu;
     auto fail = [&](const std::string& msg) {
         std::lock_guard<std::mutex> lock(fail_mu);
-        if (!failed.exchange(true)) fail_reason = msg; ex.request_stop();
+        if (!failed.exchange(true)) fail_reason = msg;
+        ex.request_stop();
     };
 
     std::vector<BoundedExchange::Pair> delayed_retained;
@@ -465,8 +467,8 @@ void test_deterministic_clock_and_stop_during_waits() {
 // 5. Capture and replay a failing schedule (using a deliberately corrupted probe copy, never mutating the exchange).
 void test_capture_and_replay_failing_schedule() {
     auto run_probe = [](uint64_t seed, std::string& out_schedule, uint64_t& out_fail_step) -> bool {
-        BoundedExchange ex({2, false, true});
         ScheduleRecord rec;
+        BoundedExchange ex({2, false, true});
         std::atomic<uint64_t> step{0};
         ex.set_hooks({[&](ExchangeHookPoint pt, uint64_t seq) {
             rec.record("p", pt, seq);

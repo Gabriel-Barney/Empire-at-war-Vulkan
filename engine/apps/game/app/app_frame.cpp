@@ -162,7 +162,11 @@ bool App::render_frame() {
     const profile::WorkloadScope render_workload(profile::Workload::Render);
     driver_.bench.drawn = false;  // BM2a: set once this frame is submitted
     if (!sc_.valid() || win_.minimized()) {
-        if (bview_.active()) bview_.drain_minimized();
+        if (bview_.active()) {
+            bview_.drain_minimized();
+            if (session_ui_.battle.audio_stream) session_ui_.battle.audio_cursor.drain_without_draw(*session_ui_.battle.audio_stream, audio_, data_.types);
+            if (session_ui_.battle.notice_stream) session_ui_.battle.notice_cursor.pump_while_minimized(*session_ui_.battle.notice_stream, {});
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
         return true;
     }
@@ -286,7 +290,10 @@ bool App::render_frame() {
     } else if (battle_view) {
         const auto prep0 = Clock::now();
         cine().render_alpha = render_alpha();
-        bview_.prepare(gpu_, cine().render_alpha);
+        {
+            const game::GameSession::ScopedPresentationGuard pres_guard;
+            bview_.prepare(gpu_, cine().render_alpha);
+        }
         ft_.prepare += static_cast<float>(ms_since(prep0));
         bview_.use_scene(gpu_);
         ui::CameraParams cp = bview_.camera_params(w, h);

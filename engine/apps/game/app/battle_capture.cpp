@@ -40,7 +40,11 @@ BattleCapture::BattleCapture(BattleCaptureConfig cfg)
       generation_(cfg.generation),
       mode_instance_(cfg.mode_instance),
       status_bones_(std::move(cfg.status_bones)),
-      target_poses_(cfg.target_poses) {}
+      target_poses_(cfg.target_poses) {
+#ifdef ALAMO_GAME_HAVE_UI
+    if (types_) pick_radii_ = mouse_sphere_radii(*types_);
+#endif
+}
 
 void BattleCapture::set_table(std::shared_ptr<const render::SnapshotTypeTable> table) {
     std::lock_guard<std::mutex> lock(cfg_mutex_);

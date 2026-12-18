@@ -1,3 +1,4 @@
+#include "alamo/core/profile.hpp"
 #include "alamo/render/renderer.hpp"
 #include <chrono>
 #include "alamo/render/stream_trace.hpp"
@@ -43,9 +44,7 @@ ModelStreamer::ModelStreamer(Backend& backend, assets::AssetCache& cache, jobs::
     : backend_(&backend), cache_(cache), js_(js), counter_(std::make_unique<jobs::JobCounter>()) {}
 
 ModelStreamer::~ModelStreamer() {
-    generation_.fetch_add(1, std::memory_order_acq_rel);
-    wait_jobs();
-    collect_retired();
+    destroy_all();
 }
 
 ModelStreamer::Entry* ModelStreamer::find_entry(uint32_t handle) {
@@ -91,6 +90,7 @@ uint32_t ModelStreamer::request(std::string name) {
     entries_.push_back(e);
     StreamTrace::model(e.get(), "request");
     auto load = [this, e] {
+        const profile::WorkloadScope streaming_scope(profile::Workload::Streaming);
         const auto t0 = std::chrono::steady_clock::now();
         auto stale = [this, &e] { return generation_.load(std::memory_order_acquire) != e->generation; };
         if (stale()) {

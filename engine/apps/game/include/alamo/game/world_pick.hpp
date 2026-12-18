@@ -121,6 +121,8 @@ std::vector<uint32_t> box_select_displayed(const PublishedPickView& view,
                                            const ui::DragRect& rect);
 
 // Builds ui::WorldPickTests backed by an immutable PublishedPickView + displayed poses (zero live BattleReadView reads).
+ui::WorldPickTests displayed_pick_tests(std::shared_ptr<const PublishedPickView> view, std::span<const DisplayedPose> displayed_poses,
+                                        const sim::TacticalMode* precise_mode = nullptr);
 ui::WorldPickTests displayed_pick_tests(const PublishedPickView& view, std::span<const DisplayedPose> displayed_poses,
                                         const sim::TacticalMode* precise_mode = nullptr);
 

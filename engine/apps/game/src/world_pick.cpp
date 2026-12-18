@@ -310,14 +310,14 @@ std::vector<uint32_t> box_select_displayed(const PublishedPickView& view,
     return out;
 }
 
-ui::WorldPickTests displayed_pick_tests(const PublishedPickView& view, std::span<const DisplayedPose> displayed_poses,
+ui::WorldPickTests displayed_pick_tests(std::shared_ptr<const PublishedPickView> pv, std::span<const DisplayedPose> displayed_poses,
                                         const sim::TacticalMode* precise_mode) {
+    if (!pv) return {};
     ui::WorldPickTests t;
     std::unordered_map<uint32_t, DisplayedPose> pose_map;
     pose_map.reserve(displayed_poses.size());
     for (const DisplayedPose& p : displayed_poses) pose_map.emplace(p.id, p);
 
-    const PublishedPickView* pv = &view;
     t.precise = [pv, pose_map, precise_mode](uint32_t id, const tactical::Ray& ray, float& out) {
         const PublishedPickObject* po = pv->find(id);
         if (!po) return ui::PreciseOutcome::NotModelled;
@@ -357,6 +357,11 @@ ui::WorldPickTests displayed_pick_tests(const PublishedPickView& view, std::span
         return !pv->pickable_target(*po);
     };
     return t;
+}
+
+ui::WorldPickTests displayed_pick_tests(const PublishedPickView& view, std::span<const DisplayedPose> displayed_poses,
+                                        const sim::TacticalMode* precise_mode) {
+    return displayed_pick_tests(std::make_shared<const PublishedPickView>(view), displayed_poses, precise_mode);
 }
 
 ui::WorldPickTests tactical_pick_tests(const sim::TacticalMode& mode, const sim::TacticalBattle* battle,

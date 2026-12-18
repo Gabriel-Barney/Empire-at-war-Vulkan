@@ -57,6 +57,7 @@ BoundedExchange::BoundedExchange(BoundedExchangeConfig cfg, ExchangeHooks hooks)
 }
 
 BoundedExchange::~BoundedExchange() {
+    set_hooks({});
     request_stop();
 }
 
@@ -150,10 +151,10 @@ ExchangeStatus BoundedExchange::publish(BoundedExchangeItem item, std::vector<Bo
                 cv_space_.wait(lock, [&] {
                     return stop_.load(std::memory_order_acquire) || queue_.size() < cfg_.queue_capacity;
                 });
+                lock.unlock();
+                invoke_hook(ExchangeHookPoint::AfterWait, hook_seq);
+                lock.lock();
             }
-            lock.unlock();
-            invoke_hook(ExchangeHookPoint::AfterWait, hook_seq);
-            lock.lock();
             if (stop_.load(std::memory_order_acquire)) return ExchangeStatus::Stopped;
         }
 

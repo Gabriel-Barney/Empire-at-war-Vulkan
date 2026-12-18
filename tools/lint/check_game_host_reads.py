@@ -43,7 +43,7 @@ STORED_CALLBACK_RE = re.compile(
     r"|\b\w+_(?:cb|callback|fn)\s*=\s*\[[^\]]*\])"
     r"[^\n;]*(?:\bsession_|\bGameSession\b|\bTacticalBattle\b|\bSimHost\b|\bObjectStore\b|\bbattle\s*\(\s*\)|\bgalaxy\s*\(\s*\))"
 )
-FN_DEF_RE = re.compile(r"^\s*(?:[\w:<>,*&]+\s+)+((?:[A-Za-z_]\w*::)+[A-Za-z_~]\w*)\s*\(")
+FN_DEF_RE = re.compile(r"^(?!\s*(?:return|if|else|while|for|switch|case)\b)[^=;(]*\b((?:[A-Za-z_]\w*::)+[A-Za-z_~]\w*)\s*\(")
 
 
 def strip(text):
@@ -79,17 +79,12 @@ def presentation_sites(rel, text):
         fm = FN_DEF_RE.match(line)
         if fm and not line.rstrip().endswith(";"):
             enclosing = fm.group(1)
-        matched = False
         if STORED_CALLBACK_RE.search(line):
             out.append((i, (rel, enclosing, "stored_callback", normalize_expr(line))))
-            matched = True
         if DIRECT_HOST_RE.search(line):
             out.append((i, (rel, enclosing, "direct_host", normalize_expr(line))))
-            matched = True
         if INDIRECT_HELPER_RE.search(line):
             out.append((i, (rel, enclosing, "indirect_helper", normalize_expr(line))))
-            matched = True
-        _ = matched
     return out
 
 
@@ -175,8 +170,9 @@ def check(root, allowlist_path=ALLOWLIST_PATH):
     if allowlist_path is not None and allowlist_path.exists():
         allowlist = load_allowlist(allowlist_path)
         sites = collect_presentation_sites(root)
-        pres_bad, _ = check_presentation_against_allowlist(sites, allowlist)
+        pres_bad, stale = check_presentation_against_allowlist(sites, allowlist)
         bad.extend(pres_bad)
+        bad.extend(f"{s} (run --update to shrink tools/lint/host_reads_allowlist.txt)" for s in stale)
     return bad
 
 

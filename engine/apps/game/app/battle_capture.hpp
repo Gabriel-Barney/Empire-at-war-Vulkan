@@ -97,6 +97,7 @@ private:
     std::shared_ptr<const render::SnapshotTypeTable> table_;
     std::shared_ptr<const render::BeamStyleTable> beam_styles_;
     const objects::GameObjectTypes* types_ = nullptr;
+    std::vector<float> pick_radii_;
     int32_t local_player_ = 0;
     bool space_ = true;
     uint64_t generation_ = 1;
