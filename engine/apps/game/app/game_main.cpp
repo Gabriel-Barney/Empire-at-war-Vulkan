@@ -625,16 +625,19 @@ int App::run() {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
             continue;
         }
+        // #2040: the id of the frame about to run. frame() posts the campaign Begin (and its poll trace) with it and
+        // increments frames_ at its end, so the AfterPresent of the same frame must use this id, not frames_.
+        const uint64_t presented_frame = frames_;
         frame();
         update_display_rate(false);
         display_.limiter.wait();  // [port: Gabriel] frame rate cap (live play only)
         const uint32_t post_ms = static_cast<uint32_t>(ms_since(t0_));
         if (auto* live = game::live_session_host_ptr(session_ui_.live_sim);
             live && !session_ && live->campaign_poll() && screen() == Screen::Galactic) {
-            live->post_campaign_after_present(frames_, post_ms);
+            live->post_campaign_after_present(presented_frame, post_ms);
         } else {
             const uint32_t armed_ms = display_.campaign.after_present(post_ms);
-            display_.campaign_trace.on_after_present(frames_, post_ms, armed_ms);
+            display_.campaign_trace.on_after_present(presented_frame, post_ms, armed_ms);
         }
         if (opt_.frames >= 0 && static_cast<long>(frames_) >= opt_.frames) break;
         if (!script_.empty() && script_.done()) break;
