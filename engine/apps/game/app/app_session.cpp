@@ -334,6 +334,7 @@ void App::galactic_lua_particles(const lua::PresentationLog& log) {
 
 void App::drain_live_story(game::LiveSessionHost& live) {
     session_ui_.live_story.state = live.story_state();
+    session_ui_.live_story.pending.apply(session_ui_.live_story.state);  // #2061
     session_ui_.live_story.batch.append(live.drain_story_batch());
 }
 
@@ -1250,6 +1251,7 @@ void App::end_session() {
         live->stop_and_join();
         session_ui_.live_sim.reset();
     }
+    session_ui_.live_story.pending.reset();  // #2061: requests of the session that ended
     stop_intro_movie();
     if (bview_.active()) bview_.stop(gpu_);
     cinematic_reset();  // #564: the battle cam, its engine loop and the TSW shot end with the session

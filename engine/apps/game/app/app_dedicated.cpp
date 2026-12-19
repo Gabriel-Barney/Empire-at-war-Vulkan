@@ -49,13 +49,15 @@ void App::toggle_pause() {
     if (!session_ && !live) return;
     const bool want = !pause_requested_now();
     const game::ControlOpKind op = want ? game::ControlOpKind::Pause : game::ControlOpKind::Resume;
-    if (!admitted(submit_control({op, want, game::SimHold::None}))) return;
+    const game::AdmissionAck ack = submit_control({op, want, game::SimHold::None});
+    if (!admitted(ack)) return;
     controls_.hotkeys.set_paused(want);
     if (session_) {
         std::printf("pause: %s at tick %" PRIu64 "\n", want ? "requested" : "resumed", session_->host().frame());
         return;
     }
-    // #2034: until the owner's state comes back, a second press this frame toggles from the request just sent
+    // #2034 / #2061: shown until the owner reports it (or refuses), so a second press toggles from the request just sent
+    session_ui_.live_story.pending.submitted(op, ack.id, want);
     session_ui_.live_story.state.pause_requested = want;
     std::printf("pause: %s (dedicated, published tick %" PRIu64 ")\n", want ? "requested" : "resumed",
                 session_ui_.live_story.state.host_frame);
@@ -136,6 +138,7 @@ std::optional<bool> App::load_save_dedicated(const std::string& path, bool allow
     }
     if (screen() == Screen::Battle) flow_.on(ScreenEvent::BattleOver);
     session_ui_.admission.session_generation = live->session_generation();
+    session_ui_.live_story.pending.reset();  // #2061: the loaded session reports its own pause and fast mode
     session_ui_.admission.selection.reset();
     session_ui_.panels.clear_route();
     session_ui_.orders.set_selection({});

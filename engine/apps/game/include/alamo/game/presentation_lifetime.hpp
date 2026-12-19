@@ -175,6 +175,7 @@ struct SessionPresentation {
     struct LiveStoryBuffer {
         LiveStoryState state;
         LiveStoryBatch batch;
+        PendingLiveControls pending;  // #2061: pause / fast-forward requests the owner has not reported yet
     } live_story;
     const void* story_present_story = nullptr;  // the story session the presenter state belongs to
     bool campaign_over = false;

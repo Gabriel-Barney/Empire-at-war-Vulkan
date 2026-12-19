@@ -255,6 +255,7 @@ void LiveSessionHost::capture_story_delta_on_owner(const GameSession& session, c
     out_state.session_paused = session.paused();
     out_state.pause_requested = session.pause_requested();
     out_state.fast_forward = session.fast_forward();
+    out_state.galaxy_paused = session.galaxy() && session.galaxy()->paused();
     out_state.host_frame = session.host().frame();
     const bool in_battle = session.in_battle();
     if (in_battle && !cursors.prev_in_battle) ++cursors.battle_seq;

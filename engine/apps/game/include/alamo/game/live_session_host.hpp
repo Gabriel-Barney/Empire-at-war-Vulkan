@@ -86,9 +86,48 @@ struct LiveStoryState {
     bool session_paused = false;
     bool pause_requested = false;  // #2034: GameSession::pause_requested (the HUD pause state, toggle_pause)
     bool fast_forward = false;     // #2034: GameSession::fast_forward (the requested fast mode)
+    bool galaxy_paused = false;    // #2061: GalacticSim::paused (the battle banner's Vote, a story block), 0x2be640
     uint64_t host_frame = 0;
     uint64_t battle_frame = 0;
     uint64_t galactic_day = 0;
+};
+
+// #2061: the pause and fast-forward the player asked for, shown over the owner's published LiveStoryState until the
+// owner reports that state or refuses the request. Without it the next drain_live_story put the old state back in the
+// frame of the press: the HUD flipped back, and a second press toggled from the stale value.
+class PendingLiveControls {
+public:
+    // A Pause / Resume (`want` = paused) or SetFastForward the admission queue accepted as `id`.
+    void submitted(ControlOpKind kind, RequestId id, bool want) {
+        if (kind == ControlOpKind::Pause || kind == ControlOpKind::Resume) pause_ = Pending{id, want};
+        else if (kind == ControlOpKind::SetFastForward) fast_ = Pending{id, want};
+    }
+    // The owner's answer: a refusal drops the request (the published state stays).
+    void on_ack(const AdmissionAck& ack) {
+        if (!ack.refused()) return;
+        if (pause_ && pause_->id == ack.id) pause_.reset();
+        if (fast_ && fast_->id == ack.id) fast_.reset();
+    }
+    // Over the owner's state just drained: a request the owner now reports is done, the others still show.
+    void apply(LiveStoryState& st) {
+        if (pause_) {
+            if (st.pause_requested == pause_->want) pause_.reset();
+            else st.pause_requested = pause_->want;
+        }
+        if (fast_) {
+            if (st.fast_forward == fast_->want) fast_.reset();
+            else st.fast_forward = fast_->want;
+        }
+    }
+    void reset() { pause_.reset(), fast_.reset(); }
+    bool pending() const { return pause_ || fast_; }
+
+private:
+    struct Pending {
+        RequestId id = kNoRequestId;
+        bool want = false;
+    };
+    std::optional<Pending> pause_, fast_;
 };
 
 // Pure-value delta batch of story rewards, Lua presentation events, dialog loads/entries, and particle requests
