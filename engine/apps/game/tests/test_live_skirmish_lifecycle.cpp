@@ -910,6 +910,60 @@ void test_land_skirmish_lifecycle_and_parity_1934(const Fixture& f) {
 
 }  // namespace
 
+// ------------------------------------------------------------------ #2063 gate hold + a quiet paused battle
+// The App's sim gate hold (pause menu, dialogs, pause movies) stops the owner's battle ticks until it clears; a paused
+// battle waits for its next control instead of polling every millisecond.
+void test_gate_hold_and_paused_idle_2063(const Fixture& f) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::CommandAdmissionQueue queue;
+    game::LiveSessionHost host;
+    game::LiveSessionConfig cfg;
+    cfg.data = &f.data;
+    cfg.sim_js = &js;
+    cfg.spec = f.make_skirmish_spec(2063);
+    cfg.start_paused = true;
+    cfg.realtime_pacing = true;
+    cfg.admission_queue = &queue;
+    cfg.capture_fn = [](const game::GameSession& s, jobs::JobSystem&, uint64_t, std::shared_ptr<const void>& out_payload,
+                        size_t& out_bytes, std::string&) {
+        out_payload = std::make_shared<uint64_t>(s.host().frame());
+        out_bytes = sizeof(uint64_t);
+        return true;
+    };
+    std::string err;
+    CHECK(host.start(std::move(cfg), &err));
+    if (!host.owner()) return;
+    game::SimOwner& owner = *host.owner();
+    host.begin_run();
+    CHECK(owner.wait_publication(2, 3000) != nullptr);
+
+    host.set_gate_hold(true);
+    CHECK(wait_opt([&] { return owner.is_holding_tick() ? std::optional<bool>(true) : std::nullopt; }, 2000));
+    const uint64_t held_at = owner.ticks_completed();
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));  // six 30 Hz periods
+    CHECK(owner.ticks_completed() == held_at);
+    host.set_gate_hold(true);  // unchanged: not sent again
+    host.set_gate_hold(false);
+    CHECK(owner.wait_publication(owner.latest_publication()->timing.sequence + 2, 3000) != nullptr);
+    CHECK(owner.ticks_completed() > held_at);
+
+    const uint64_t gen = host.session_generation();
+    const uint64_t mode = host.mode_instance();
+    CHECK(queue.enqueue_control(gen, mode, {game::ControlOpKind::Pause}).accepted());
+    CHECK(host.wake_controls());
+    CHECK(wait_replies(queue, 1).size() == 1);
+    CHECK(wait_opt([&] { return host.story_state().session_paused ? std::optional<bool>(true) : std::nullopt; }, 3000));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const uint64_t idle0 = owner.idle_passes();
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    const uint64_t idle = owner.idle_passes() - idle0;
+    std::printf("  paused battle: %llu idle owner passes in 500 ms\n", static_cast<unsigned long long>(idle));
+    CHECK(idle < 25);  // a 1 ms poll made ~500
+
+    host.stop_and_join();
+    std::printf("[ok] test_gate_hold_and_paused_idle_2063\n");
+}
+
 int main() {
     Fixture f;
     CHECK(f.ok);
@@ -921,6 +975,7 @@ int main() {
     test_cancel_and_error_injection(f);
     test_repeated_restarts_and_same_save_reloads(f);
     test_land_skirmish_lifecycle_and_parity_1934(f);  // #1934
+    test_gate_hold_and_paused_idle_2063(f);           // #2063
 
     if (g_fail != 0) {
         std::fprintf(stderr, "FAILED: %d check(s)\n", g_fail);

@@ -757,7 +757,7 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
 }
 
 bool attach_dedicated_campaign_battle(LiveSessionHost& live, const BattleView& bview, const BattleView::StartInfo& info,
-                                      std::string* err) {
+                                      std::string* err, bool resume) {
     auto* st = static_cast<SharedCampaignCapture*>(live.host_context().get());
     if (!st) {
         if (err) *err = "DedicatedCampaign: missing host capture context";
@@ -784,7 +784,7 @@ bool attach_dedicated_campaign_battle(LiveSessionHost& live, const BattleView& b
         std::lock_guard<std::mutex> lk(st->battle_mu);
         st->battle_capture = std::make_unique<BattleCapture>(std::move(cap_cfg));
     }
-    return live.resume_after_battle_enter();
+    return !resume || live.resume_after_battle_enter();
 }
 
 bool dedicated_campaign_galactic_start(const LiveSessionHost& live, GalacticView::StartInfo& out) {

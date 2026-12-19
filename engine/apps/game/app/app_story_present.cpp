@@ -591,7 +591,8 @@ void App::build_win_banner(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
 void App::build_countdown_column(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     if (!ui_.fonts || (screen() != Screen::Battle && screen() != Screen::Galactic)) return;
     const galactic::GalacticSim* g = galaxy();
-    if (!g) return;
+    const game::LiveStoryState* live = dedicated_live() ? &session_ui_.live_story.state : nullptr;  // #2068 the owner's
+    if (!g && !live) return;
     const std::string_view fname = hud_consts_.countdown_font.empty() ? std::string_view("Arial") : std::string_view(hud_consts_.countdown_font);
     int32_t font = ui_.fonts->font(fname, hud_consts_.countdown_font_size, canvas.font_height());
     if (font < 0) font = ui_.fonts->font("Arial", hud_consts_.countdown_font_size, canvas.font_height());
@@ -605,6 +606,14 @@ void App::build_countdown_column(ui::HudDrawList& dl, const ui::HudCanvas& canva
                            canvas.width, st);
     };
     const auto ascii32 = [](const std::string& s) { return std::u32string(s.begin(), s.end()); };
+    if (screen() == Screen::Battle && live) {
+        if (cine().shot.active() || live->retreat_player < 0) return;
+        ui::Rgba8 col{255, 255, 255, 255};
+        ui::parse_rgba8(live->retreat_faction_rgba, col);
+        line(txt(ascii_trim(live->retreat_faction_label), U"") + ascii32(game::retreat_countdown_number(live->retreat_seconds)), col,
+             hud_consts_.tactical_countdown_x, hud_consts_.tactical_countdown_y);
+        return;
+    }
     if (screen() == Screen::Battle) {
         const auto b = sim::live_battle_view(battle());
         if (!b || cine().shot.active()) return;
@@ -627,6 +636,19 @@ void App::build_countdown_column(ui::HudDrawList& dl, const ui::HudCanvas& canva
         return;
     }
     float y = hud_consts_.strategic_countdown_y;
+    const auto timer = [&](objects::TypeIndex t, float rem) {
+        // ledger: consumes GameObjectType.Build_Countdown_Text_ID
+        const std::string_view label = ascii_trim(data_.types.get_string(t, "Build_Countdown_Text_ID"));
+        ui::Rgba8 col{255, 255, 255, 255};
+        ui::parse_rgba8(data_.types.get_string(t, "Build_Countdown_Text_RGBA"), col);  // ledger: consumes GameObjectType.Build_Countdown_Text_RGBA
+        line(txt(label, U"") + ascii32(game::build_countdown_clock(rem)), col, hud_consts_.strategic_countdown_x, y);
+        y += hud_consts_.strategic_countdown_spacing;
+    };
+    if (live) {
+        for (const game::LiveStoryState::BuildTimer& bt : live->build_timers)
+            if (bt.type >= 0 && static_cast<size_t>(bt.type) < data_.types.size()) timer(static_cast<objects::TypeIndex>(bt.type), bt.remaining);
+        return;
+    }
     for (const galactic::PlanetState& p : g->planets())
         for (const auto& q : p.queue) {
             if (q.empty()) continue;
@@ -634,13 +656,7 @@ void App::build_countdown_column(ui::HudDrawList& dl, const ui::HudCanvas& canva
             if (e.type >= data_.types.size()) continue;
             const auto t = static_cast<objects::TypeIndex>(e.type);
             if (!data_.types.get_bool(t, "Build_Countdown_Timer")) continue;  // ledger: consumes GameObjectType.Build_Countdown_Timer
-            // ledger: consumes GameObjectType.Build_Countdown_Text_ID
-            const std::string_view label = ascii_trim(data_.types.get_string(t, "Build_Countdown_Text_ID"));
-            ui::Rgba8 col{255, 255, 255, 255};
-            ui::parse_rgba8(data_.types.get_string(t, "Build_Countdown_Text_RGBA"), col);  // ledger: consumes GameObjectType.Build_Countdown_Text_RGBA
-            const float rem = galactic::econ::timer_remaining_seconds(e.start, e.duration, g->frame());
-            line(txt(label, U"") + ascii32(game::build_countdown_clock(rem)), col, hud_consts_.strategic_countdown_x, y);
-            y += hud_consts_.strategic_countdown_spacing;
+            timer(t, galactic::econ::timer_remaining_seconds(e.start, e.duration, g->frame()));
         }
 }
 

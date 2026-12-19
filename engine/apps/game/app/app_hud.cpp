@@ -168,11 +168,19 @@ void App::planet_type_info(ui::PlanetInfoData& d, objects::TypeIndex t) const {
 
 // QA U1: the place a battle is fought at, localized; a skirmish map's planet type (_MP_SPACE_KUAT -> Kuat). "" when
 // unknown: never the map file name.
+const SessionSpec* App::running_spec() const {
+    if (session_) return &session_->spec();
+    const auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    return live ? &live->spec() : nullptr;
+}
+
 App::BattlePlace App::battle_place(PlanetIndex planet) const {
-    if (!session_) return {};
-    if (session_->spec().kind == SessionKind::Skirmish) {
+    if (!running_spec()) return {};
+    const SessionSpec& spec = *running_spec();  // #2068 dedicated play too
+    if (spec.kind == SessionKind::Skirmish) {
         const auto& rules = data_.rules;
-        const uint32_t t = rules.find_type(game::skirmish_map_planet_type(rules, session_->spec().skirmish_map, session_->skirmish_map_planet()));
+        const std::string& map_planet = session_ ? session_->skirmish_map_planet() : session_ui_.live_story.state.skirmish_map_planet;
+        const uint32_t t = rules.find_type(game::skirmish_map_planet_type(rules, spec.skirmish_map, map_planet));
         return {t, t < data_.types.size() ? type_label(data_, ui_.text, t) : std::u32string()};
     }
     const auto panels = galactic_panels();
@@ -275,8 +283,15 @@ void App::end_load_intro_frame() {
             std::printf("load screen: %u frames presented before the blocking load\n", shown);
         return;
     }
+    // #2062: dedicated play reads the owner's published frame (no battle pushed: the take_battle_enter step holds none)
+    const auto* live = session_ ? nullptr : game::live_session_host_ptr(session_ui_.live_sim);
+    bool stale = live && !live->in_battle() && !bview_.active() &&
+                 session_ui_.transition.stale(session_ui_.live_story.state.host_frame);
     if (screen() == Screen::Galactic && ui_.load.is_open() && session_ && !session_->in_battle() &&
         session_ui_.transition.stale(session_->host().frame())) {
+        stale = true;
+    }
+    if (stale && screen() == Screen::Galactic && ui_.load.is_open()) {
         ui_.load.close();
         audio_.music(MusicScene::Galactic, local_faction());
     }

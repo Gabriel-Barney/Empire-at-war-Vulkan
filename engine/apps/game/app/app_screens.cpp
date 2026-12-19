@@ -501,8 +501,8 @@ void App::screen_line(std::u32string text, ui::Rgba8 color) {
 
 // ------------------------------------------------------------------------------------------------ N1 / t09 saves
 std::string App::session_title() const {
-    if (!session_) return {};
-    const SessionSpec& s = session_->spec();
+    if (!running_spec()) return {};
+    const SessionSpec& s = *running_spec();  // #2068 dedicated play too
     if (s.kind == SessionKind::Skirmish) return s.skirmish_map;
     if (const data::CampaignDef* c = data_.db.find_campaign(s.campaign); c && !c->text_id.empty() && ui_.text.find(c->text_id))
         return utf8_of(txt(c->text_id, {}));
