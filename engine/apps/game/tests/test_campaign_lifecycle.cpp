@@ -32,8 +32,15 @@
 #include "alamo/game/command_admission.hpp"
 #include "alamo/game/galactic_admission.hpp"
 #include "alamo/game/game_data.hpp"
+#include "alamo/game/game_info.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/live_session_host.hpp"
+#include "alamo/game/story_feedback.hpp"
+#include "alamo/game/story_present.hpp"
+#include "alamo/game/story_script.hpp"
+#ifdef ALAMO_UI_HAVE_LUA
+#include "alamo/ui/gui_script_lua.hpp"
+#endif
 #include "alamo/game/save_checkpoint.hpp"
 #include "alamo/game/save_games.hpp"
 #include "alamo/jobs/job_system.hpp"
@@ -196,6 +203,21 @@ const char* kCampaigns = R"(<Campaigns>
   <Starting_Forces>Rebel, P_Fight, GC_Scout</Starting_Forces>
   <Starting_Forces>Rebel, P_Fight, GC_Target_Squad</Starting_Forces>
  </Campaign>
+ <Campaign Name="GC_MENU_STORY">
+  <Locations>P_Home, P_Auto</Locations>
+  <Trade_Routes>R_HA</Trade_Routes>
+  <Starting_Active_Player>Empire</Starting_Active_Player>
+  <Starting_Credits>Empire, 0</Starting_Credits>
+  <Starting_Credits>Rebel, 0</Starting_Credits>
+  <Starting_Tech_Level>Empire, 1</Starting_Tech_Level>
+  <Starting_Tech_Level>Rebel, 1</Starting_Tech_Level>
+  <Story_Name>Empire, Story_Plots_GCMenu_Test.xml</Story_Name>
+  <Human_Victory_Conditions>Galactic_All_Planets_Controlled</Human_Victory_Conditions>
+  <AI_Player_Control>Empire, None</AI_Player_Control>
+  <AI_Player_Control>Rebel, None</AI_Player_Control>
+  <Starting_Forces>Empire, P_Home, GC_Frigate</Starting_Forces>
+  <Starting_Forces>Rebel, P_Auto, GC_Scout</Starting_Forces>
+ </Campaign>
 </Campaigns>
 )";
 
@@ -223,6 +245,54 @@ struct CampaignFixture {
         write_file(x / "GCRoutes.xml", kRoutes);
         write_file(x / "CampaignFiles.xml", "<CampaignFiles><File>GCCampaigns.xml</File></CampaignFiles>\n");
         write_file(x / "GCCampaigns.xml", kCampaigns);
+        write_file(x / "Story_Plots_GCMenu_Test.xml",
+                   "<Story_Mode_Plots>"
+                   "<Lua_Script>GC_Menu_Test</Lua_Script>"
+                   "<Active_Plot>Story_GCMenu_Test.xml</Active_Plot>"
+                   "</Story_Mode_Plots>\n");
+        write_file(x / "Story_GCMenu_Test.xml",
+                   "<Story>\n"
+                   " <Event Name=\"Boot_Menu\">"
+                   "<Event_Type>STORY_ELAPSED</Event_Type><Event_Param1>0</Event_Param1>"
+                   "<Reward_Type>SCREEN_TEXT</Reward_Type><Reward_Param1>TEXT_GC_WELCOME</Reward_Param1>"
+                   "<Story_Dialog>Story_Dialog_GCMenu_Test</Story_Dialog>"
+                   "<Story_Chapter>0</Story_Chapter><Story_Dialog_Popup>False</Story_Dialog_Popup>"
+                   "<Story_Tag>TAG_GC_MENU_INTRO</Story_Tag>"
+                   "</Event>\n"
+                   " <Event Name=\"Click_Start_Btn\">"
+                   "<Event_Type>STORY_CLICK_GUI</Event_Type><Event_Param1>gc_btn_start</Event_Param1>"
+                   "<Reward_Type>TRIGGER_AI</Reward_Type><Reward_Param1>GC_START_CLICKED</Reward_Param1>"
+                   "<Reward_Param2>Empire</Reward_Param2>"
+                   "<Perpetual>True</Perpetual>"
+                   "</Event>\n"
+                   " <Event Name=\"Launch_Target_GC\">"
+                   "<Event_Type>STORY_AI_NOTIFICATION</Event_Type><Event_Param2>DO_LOAD_NEXT_GC</Event_Param2>"
+                   "<Reward_Type>LOAD_CAMPAIGN</Reward_Type><Reward_Param1>GC_LIFECYCLE</Reward_Param1>"
+                   "<Reward_Param2>0</Reward_Param2><Reward_Param3>1</Reward_Param3>"
+                   "</Event>\n"
+                   "</Story>\n");
+        write_file(root / "Data/Scripts/Story/Story_Dialog_GCMenu_Test.txt",
+                   "[CHAPTER 0]\nTITLE TEXT_GC_TITLE\nTEXT TEXT_GC_LINE0\n");
+        write_file(root / "Data/Scripts/Story/GC_Menu_Test.lua",
+                   "function Base_Definitions()\n"
+                   "  ServiceRate = 0.05\n"
+                   "end\n"
+                   "function main()\n"
+                   "  GUI_Component_Visibility(\"gc_btn_start\", true)\n"
+                   "  GUI_Component_Enable(\"gc_btn_start\", true)\n"
+                   "  GUI_Component_Text(\"gc_btn_start\", \"TEXT_GC_START\")\n"
+                   "  GUI_Button_Icon(\"gc_btn_start\", \"i_start.tga\", 1, 1, 1, 1)\n"
+                   "  local empire = Find_Player(\"Empire\")\n"
+                   "  local launched = false\n"
+                   "  while true do\n"
+                   "    if not launched and Check_Story_Flag(empire, \"GC_START_CLICKED\", nil, true) then\n"
+                   "      launched = true\n"
+                   "      GUI_Component_Text(\"gc_status\", \"TEXT_GC_CLICKED\")\n"
+                   "      Story_Event(\"DO_LOAD_NEXT_GC\")\n"
+                   "    end\n"
+                   "    coroutine.yield(true)\n"
+                   "  end\n"
+                   "end\n");
         write_file(x / "GameConstants.xml",
                    "<GameConstants>\n"
                    " <Damage_Types>Damage_Default, Damage_Laser</Damage_Types>\n"
@@ -1272,6 +1342,169 @@ void test_transition_saves_and_save_continue_parity_1937(const CampaignFixture& 
 
 }  // namespace
 
+void test_dedicated_campaign_story_gui_and_feedback_roundtrip(const CampaignFixture& f) {
+    const size_t base_vms = lua::live_lua_vm_count();
+    jobs::JobSystem js{jobs::JobSystemConfig{2}};
+    game::CommandAdmissionQueue q;
+    game::StoryFeedbackRouter router;
+
+    game::SessionSpec spec;
+    spec.kind = game::SessionKind::Campaign;
+    spec.campaign = "GC_MENU_STORY";
+    spec.faction = "Empire";
+    spec.difficulty = 1;
+    spec.seed = 2036;
+
+    game::LiveSessionConfig cfg;
+    cfg.data = &f.data;
+    cfg.sim_js = &js;
+    cfg.spec = spec;
+    cfg.saves_dir = path_to_utf8(f.saves_dir);
+    cfg.session_title = "GC_MENU_STORY";
+    cfg.playthrough = "pt_story_gui";
+    cfg.session_generation = 91;
+    cfg.realtime_pacing = true;
+    cfg.enable_campaign_poll = true;
+    cfg.start_paused = false;
+    cfg.skip_initial_capture = false;
+    cfg.admission_queue = &q;
+
+    game::LiveSessionHost host;
+    std::string err;
+    CHECK(host.start(std::move(cfg), &err));
+    if (!err.empty()) std::fprintf(stderr, "story_gui start err: %s\n", err.c_str());
+
+    const uint64_t mode = host.mode_instance();
+    router.set_active_context(host.session_generation(), mode, false);
+
+    uint64_t frame_id = 1;
+    uint32_t clock_ms = 1000;
+    std::vector<game::LiveStoryBatch> batches;
+    auto drain_some = [&](int polls) {
+        for (int i = 0; i < polls; ++i) {
+            (void)step_galactic_poll(host, frame_id, clock_ms);
+        }
+        if (auto b = host.drain_story_batch(); !b.empty()) batches.push_back(std::move(b));
+    };
+    drain_some(6);
+
+    const game::LiveStoryState st = host.story_state();
+    CHECK(st.story_running);
+    CHECK(!st.has_tactical_story);
+
+    // 1. Opening Lua GUI calls + StoryPresenter SCREEN_TEXT reward + StoryDialog script/entry.
+    bool saw_vis = false, saw_en = false, saw_txt = false, saw_icon = false;
+    bool saw_screen_text = false;
+    std::vector<std::string> dialog_loads;
+    std::vector<game::CopiedStoryDialogEntry> dialog_entries;
+#ifdef ALAMO_UI_HAVE_LUA
+    std::vector<ui::GuiScriptCall> gui_calls;
+#endif
+    for (const auto& b : batches) {
+        for (const auto& r : b.rewards) {
+            if (r.reward_type == "SCREEN_TEXT" && !r.params.empty() && r.params[0] == "TEXT_GC_WELCOME")
+                saw_screen_text = true;
+        }
+#ifdef ALAMO_SIM_HAVE_STORY
+        for (const auto& e : b.lua_events) {
+            if (e.op == lua::PresentationOp::GuiComponentVisibility && !e.args.empty() &&
+                e.args[0].text == "gc_btn_start")
+                saw_vis = true;
+            if (e.op == lua::PresentationOp::GuiComponentEnable && !e.args.empty() &&
+                e.args[0].text == "gc_btn_start")
+                saw_en = true;
+            if (e.op == lua::PresentationOp::GuiComponentText && e.args.size() >= 2 &&
+                e.args[0].text == "gc_btn_start" && e.args[1].text == "TEXT_GC_START")
+                saw_txt = true;
+            if (e.op == lua::PresentationOp::GuiButtonIcon && !e.args.empty() &&
+                e.args[0].text == "gc_btn_start")
+                saw_icon = true;
+        }
+#ifdef ALAMO_UI_HAVE_LUA
+        (void)ui::gui_script_calls(b.lua_events, gui_calls);
+#endif
+        for (const auto& name : b.dialog_loads) dialog_loads.push_back(name);
+        for (const auto& entry : b.dialog_entries) dialog_entries.push_back(entry);
+#endif
+    }
+    CHECK(saw_vis);
+    CHECK(saw_en);
+    CHECK(saw_txt);
+    CHECK(saw_icon);
+    CHECK(saw_screen_text);
+#ifdef ALAMO_UI_HAVE_LUA
+    CHECK(gui_calls.size() >= 4);
+#endif
+    CHECK(!dialog_loads.empty());
+    CHECK(!dialog_entries.empty());
+
+    game::StoryDialogCache cache;
+    game::sync_story_script_names(dialog_loads, f.data, cache);
+    ui::TextDatabase text_db;
+    std::vector<game::StoryMovie> movies;
+    std::vector<game::StoryDialogMeta> meta;
+    const auto dialogs = game::build_story_dialogs(dialog_entries, cache, text_db, &movies, &meta);
+    CHECK(dialogs.size() == 1);
+    if (!dialogs.empty()) {
+        CHECK(dialogs[0].tag == "TAG_GC_MENU_INTRO");
+        CHECK(!dialogs[0].lines.empty());
+    }
+
+    const auto holo = host.holocron_records();
+    CHECK(holo.size() == 1);
+    if (!holo.empty()) {
+        CHECK(holo[0].tag == "TAG_GC_MENU_INTRO");
+        CHECK(!holo[0].read);
+        const auto summary = game::holocron_summary_from_records(holo, cache, text_db, false, 0);
+        CHECK(summary.row_ids.size() == 1);
+        CHECK(host.mark_holocron_read(0));
+        drain_some(2);
+        const auto holo_after = host.holocron_records();
+        CHECK(!holo_after.empty() && holo_after[0].read);
+    }
+
+    // 2. STORY_CLICK_GUI feedback round-trip -> Lua GUI update + LOAD_CAMPAIGN.
+    batches.clear();
+    game::StoryFeedbackEnvelope env;
+    env.session_generation = host.session_generation();
+    env.mode_instance = host.mode_instance();
+    env.origin_tick = 1;
+    env.notification.kind = sim::StoryUiEvent::ClickGui;
+    env.notification.name = "gc_btn_start";
+    const auto receipt = router.submit_notification(env, q);
+    CHECK(receipt.submitted());
+    CHECK(host.wake_controls());
+    const auto click_acks = wait_replies(q, 1);
+    CHECK(click_acks.size() == 1 && click_acks[0].scheduled());
+
+    bool saw_clicked_status = false;
+    for (int i = 0; i < 12; ++i) {
+        drain_some(1);
+        for (const auto& b : batches) {
+#ifdef ALAMO_SIM_HAVE_STORY
+            for (const auto& e : b.lua_events) {
+                if (e.op == lua::PresentationOp::GuiComponentText && e.args.size() >= 2 &&
+                    e.args[0].text == "gc_status" && e.args[1].text == "TEXT_GC_CLICKED") {
+                    saw_clicked_status = true;
+                }
+            }
+#endif
+        }
+        if (saw_clicked_status && host.campaign_end().has_value()) break;
+    }
+    CHECK(saw_clicked_status);
+    const auto cend = host.campaign_end();
+    CHECK(cend.has_value());
+    if (cend) {
+        CHECK(cend->load_campaign_pending);
+        CHECK(cend->load_campaign_name == "GC_LIFECYCLE");
+    }
+
+    host.stop_and_join();
+    CHECK(lua::live_lua_vm_count() == base_vms);
+    std::printf("[ok] test_dedicated_campaign_story_gui_and_feedback_roundtrip\n");
+}
+
 int main() {
     CampaignFixture f;
     CHECK(f.ok);
@@ -1279,5 +1512,6 @@ int main() {
 
     test_single_owner_full_campaign_cycle_1937(f);
     test_transition_saves_and_save_continue_parity_1937(f);
+    test_dedicated_campaign_story_gui_and_feedback_roundtrip(f);
     return ::alamo::test::report("alamo_game_campaign_lifecycle_tests");
 }

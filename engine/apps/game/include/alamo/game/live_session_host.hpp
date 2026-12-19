@@ -21,7 +21,12 @@
 #include "alamo/game/session_spec.hpp"
 #include "alamo/game/session_swap.hpp"
 #include "alamo/game/sim_owner.hpp"
+#include "alamo/game/story_feedback.hpp"
+#include "alamo/game/story_script.hpp"
 #include "alamo/render/galactic/galactic_panel_snapshot.hpp"
+#ifdef ALAMO_SIM_HAVE_STORY
+#include "alamo/lua/presentation.hpp"
+#endif
 
 namespace alamo::game {
 
@@ -61,6 +66,59 @@ struct LiveAutoResolveSnapshot {
     uint64_t frame = 0;
     uint64_t mode_instance = 0;
     galactic::ConflictLogEntry entry{};
+};
+
+// Immutable story/presentation state snapshot captured strictly on the simulation owner thread.
+struct LiveStoryState {
+    bool story_running = false;
+    bool has_tactical_story = false;
+    bool esc_goes_to_story = false;
+    bool zoom_gate_allowed = true;
+    bool controls_locked = false;
+    bool cinematic_mode = false;
+    bool cinematic_camera = false;
+    bool session_paused = false;
+    uint64_t host_frame = 0;
+    uint64_t battle_frame = 0;
+    uint64_t galactic_day = 0;
+};
+
+// Pure-value delta batch of story rewards, Lua presentation events, dialog loads/entries, and particle requests
+// captured strictly on the simulation owner thread and drained by App on the main thread.
+struct LiveStoryBatch {
+    bool stop_advisor = false;
+    std::vector<CopiedStoryReward> rewards;
+#ifdef ALAMO_SIM_HAVE_STORY
+    std::vector<lua::PresentationEvent> lua_events;
+    std::vector<lua::ParticleEffectRequest> particle_effects;
+    std::vector<std::string> dialog_loads;
+    std::vector<CopiedStoryDialogEntry> dialog_entries;
+#endif
+
+    bool empty() const noexcept {
+        bool e = !stop_advisor && rewards.empty();
+#ifdef ALAMO_SIM_HAVE_STORY
+        e = e && lua_events.empty() && particle_effects.empty() && dialog_loads.empty() && dialog_entries.empty();
+#endif
+        return e;
+    }
+
+    void append(LiveStoryBatch&& other) {
+        if (other.stop_advisor) stop_advisor = true;
+        auto move_into = [](auto& dst, auto& src) {
+            if (src.empty()) return;
+            dst.reserve(dst.size() + src.size());
+            for (auto& item : src) dst.push_back(std::move(item));
+            src.clear();
+        };
+        move_into(rewards, other.rewards);
+#ifdef ALAMO_SIM_HAVE_STORY
+        move_into(lua_events, other.lua_events);
+        move_into(particle_effects, other.particle_effects);
+        move_into(dialog_loads, other.dialog_loads);
+        move_into(dialog_entries, other.dialog_entries);
+#endif
+    }
 };
 
 // #1938 (19b.1): Immutable campaign-end / LOAD_CAMPAIGN snapshot captured strictly on the simulation owner thread.
@@ -188,6 +246,13 @@ public:
     // Pops any snapshot captured during a paused SingleStep executed via wake_controls().
     std::shared_ptr<const SimOwnerPublication> take_step_publication();
 
+    // Story presentation, Lua GUI, dialog, and holocron snapshots captured strictly on the owner thread.
+    LiveStoryState story_state() const;
+    LiveStoryBatch drain_story_batch();
+    std::vector<HolocronRecord> holocron_records() const;
+    bool mark_holocron_read(size_t index);
+    std::optional<std::vector<uint8_t>> take_loaded_presentation();
+
     // Immutable battle-end snapshot populated on the owner thread when a battle ends.
     std::optional<LiveBattleEndSnapshot> battle_end() const;
 
@@ -210,6 +275,7 @@ public:
 
 private:
     struct State;
+    struct OwnerStoryCursors;
 
     SimOwnerHooks make_hooks(uint64_t gen, bool from_save, const LiveSessionConfig& cfg,
                              std::shared_ptr<LoadedSessionSnapshot> staged_snap,
@@ -218,8 +284,12 @@ private:
                              std::shared_ptr<std::string> staged_autosave_err,
                              bool run_skirmish_fast_run);
 
+    static void capture_story_delta_on_owner(const GameSession& session, const StoryTextLookup& text_lookup,
+                                             bool loaded_presentation_present, OwnerStoryCursors& cursors,
+                                             LiveStoryState& out_state, LiveStoryBatch& out_batch,
+                                             std::vector<HolocronRecord>& out_holocron, bool& out_holocron_valid);
     bool handle_post_tick_on_owner(GameSession& session, uint64_t my_gen, bool was_in_battle, uint64_t prev_mode,
-                                   const LiveSessionConfig& cfg, std::string& err);
+                                   const LiveSessionConfig& cfg, OwnerStoryCursors& cursors, std::string& err);
     void record_battle_end_on_owner(const GameSession& session, uint64_t my_gen, uint64_t battle_mode,
                                     bool hold_owner);
 

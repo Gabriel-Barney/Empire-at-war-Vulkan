@@ -124,6 +124,13 @@ void App::cinematic_step() {
 // after the frame's Lua ops (lua_presentation) - the hand-over timer on the battle frame, the scripts' lock
 // (Lock_Controls on, cinematic camera or mode on) for the P11 block. No battle: nothing held.
 std::optional<game::StoryOverlay::Link> App::story_link() {
+    if (!session_) {
+        const auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+        if (!live || !live->in_battle() || !bview_.active()) return std::nullopt;
+        const auto& st = session_ui_.live_story.state;
+        return game::StoryOverlay::Link{static_cast<uint32_t>(st.battle_frame),
+                                        st.controls_locked || st.cinematic_mode || st.cinematic_camera};
+    }
     const auto b = sim::live_battle_view(battle());
     if (!b) return std::nullopt;
     bool locked = false;

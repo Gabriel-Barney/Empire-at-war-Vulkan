@@ -54,7 +54,7 @@ void App::hologram_reset() {
 // heads use; it replaces what the slot plays). [port] a story dialog's MOVIE on the slot keeps it (the line still
 // plays), as for the tactical intro movie. Stop ends the Bink when its line is gone.
 void App::hologram_step() {
-    if (!session_ || screen() != Screen::Galactic) return;
+    if ((!session_ && !game::live_session_host_ptr(session_ui_.live_sim)) || screen() != Screen::Galactic) return;
     using A = game::ExternalHologram::Action::Kind;
     const game::ExternalHologram::Action a = advisor_.hologram.update(audio_.current_speech(), audio_.speech_pending(advisor_.hologram_ticket),
                                                               ui_.gui.has_focus());

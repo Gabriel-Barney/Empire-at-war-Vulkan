@@ -584,13 +584,21 @@ bool story_dialog_chapter(const StoryDialogCache& cache, const ui::TextDatabase&
     return true;
 }
 
+void sync_story_script_names(std::span<const std::string> names, const GameData& d, StoryDialogCache& cache) {
+    if (!d.files) return;
+    for (const std::string& name : names) cache.load(*d.files, name);
+}
+
 void sync_story_scripts(const GameSession& s, const GameData& d, StoryDialogCache& cache, StoryScriptLoads& loads) {
 #ifdef ALAMO_SIM_HAVE_STORY
     const sim::StorySession* story = s.host().story();
     if (!story || !d.files) return;
     auto drain = [&](const lua::StoryModel& m, size_t& cursor) {
         const std::vector<std::string>& names = m.dialog_loads();
-        for (; cursor < names.size(); ++cursor) cache.load(*d.files, names[cursor]);
+        if (cursor < names.size()) {
+            sync_story_script_names(std::span<const std::string>(names).subspan(cursor), d, cache);
+            cursor = names.size();
+        }
     };
     loads.cursor.resize(story->plot_set_count(), 0);
     for (size_t set = 0; set < story->plot_set_count(); ++set) drain(story->model(set), loads.cursor[set]);
@@ -608,27 +616,18 @@ void sync_story_scripts(const GameSession& s, const GameData& d, StoryDialogCach
 #endif
 }
 
-std::vector<ui::StoryDialogInfo> new_story_dialogs(const GameSession& s, const StoryDialogCache& cache, const ui::TextDatabase& text, size_t& cursor,
-                                                   std::vector<StoryMovie>* movies, std::vector<StoryDialogMeta>* meta) {
+std::vector<ui::StoryDialogInfo> build_story_dialogs(std::span<const CopiedStoryDialogEntry> entries, const StoryDialogCache& cache,
+                                                     const ui::TextDatabase& text, std::vector<StoryMovie>* movies,
+                                                     std::vector<StoryDialogMeta>* meta) {
     std::vector<ui::StoryDialogInfo> out;
-#ifdef ALAMO_SIM_HAVE_STORY
-    const sim::StorySession* story = s.host().story();
-    const lua::StoryHolocron* holo = story ? story->holocron() : nullptr;
-    if (!holo) return out;
-    // Fire step 6 records of EVERY plot set in firing order (the holocron list is global, GALACTIC_DIALOGS §2.8).
-    const std::vector<lua::StoryDialogEntry>& log = holo->log();
-    for (; cursor < log.size(); ++cursor) {
-        const lua::StoryDialogEntry& e = log[cursor];
-        const size_t at = holo->index_of(e.holocron_id);
-        const lua::StoryHolocronEntry* rec = at < holo->size() ? &holo->entries()[at] : nullptr;
-        static const std::vector<std::string> kNone;
-        const std::vector<std::string>& extra = rec ? holo->lines(*rec) : kNone;
+    out.reserve(entries.size());
+    for (const CopiedStoryDialogEntry& e : entries) {
         ui::StoryDialogInfo i;
         i.tag = e.tag;
         StoryMovie movie;
-        if (!story_dialog_chapter(cache, text, e.dialog, e.chapter, rec ? std::string_view(rec->var) : std::string_view(), extra, i, &movie)) {
+        if (!story_dialog_chapter(cache, text, e.dialog, e.chapter, e.var, e.lines, i, &movie)) {
             // [port] no loaded chapter (the original shows nothing): the Lua lines, else the dialog name.
-            for (const std::string& l : extra) i.lines.push_back(u32(l));
+            for (const std::string& l : e.lines) i.lines.push_back(u32(l));
             if (i.lines.empty()) i.lines.push_back(u32(e.dialog));
         }
         if (!movie.name.empty() && movies) movies->push_back(movie);
@@ -639,8 +638,7 @@ std::vector<ui::StoryDialogInfo> new_story_dialogs(const GameSession& s, const S
             StoryDialogMeta md;
             md.popup = e.popup;
             md.sfx = e.sfx;
-            const std::string& pn = e.plot_name;
-            md.random_plot = ascii_istarts_with(pn, "random_plot");
+            md.random_plot = ascii_istarts_with(e.plot_name, "random_plot");
             md.dialog = e.dialog;
             md.tag = e.tag;
             md.chapter = e.chapter;
@@ -649,29 +647,30 @@ std::vector<ui::StoryDialogInfo> new_story_dialogs(const GameSession& s, const S
         }
         out.push_back(std::move(i));
     }
-#else
-    (void)s;
-    (void)cache;
-    (void)text;
-    (void)cursor;
-    (void)movies;
-    (void)meta;
-#endif
     return out;
 }
 
-HolocronSummaryView holocron_summary(const GameSession& s, const StoryDialogCache& cache, const ui::TextDatabase& text, bool completed,
-                                     uint64_t selected_id) {
-    HolocronSummaryView v;
-    v.info.completed = completed;  // (Abandon: permanently disabled, P4_SIM_SYSTEMS §9.1)
-    v.info.has_completed = false;
 #ifdef ALAMO_SIM_HAVE_STORY
-    const sim::StorySession* story = s.host().story();
-    const lua::StoryHolocron* holo = story ? story->holocron() : nullptr;
-    if (!holo) return v;
+CopiedStoryDialogEntry copy_story_dialog_entry(const lua::StoryHolocron& holo, const lua::StoryDialogEntry& e) {
+    const size_t at = holo.index_of(e.holocron_id);
+    const lua::StoryHolocronEntry* rec = at < holo.size() ? &holo.entries()[at] : nullptr;
+    CopiedStoryDialogEntry cp;
+    cp.dialog = e.dialog;
+    cp.tag = e.tag;
+    cp.plot_name = e.plot_name;
+    cp.var = rec ? rec->var : std::string();
+    cp.chapter = e.chapter;
+    cp.holocron_id = e.holocron_id;
+    cp.popup = e.popup;
+    cp.sfx = e.sfx;
+    if (rec) cp.lines = holo.lines(*rec);
+    return cp;
+}
+
+std::vector<HolocronRecord> copy_holocron_records(const lua::StoryHolocron& holo) {
     std::vector<HolocronRecord> records;
-    records.reserve(holo->size());
-    for (const lua::StoryHolocronEntry& e : holo->entries()) {
+    records.reserve(holo.size());
+    for (const lua::StoryHolocronEntry& e : holo.entries()) {
         HolocronRecord r;
         r.id = e.id;
         r.dialog = e.dialog;
@@ -680,9 +679,42 @@ HolocronSummaryView holocron_summary(const GameSession& s, const StoryDialogCach
         r.chapter = e.chapter;
         r.completed = e.completed;
         r.read = e.read;
-        r.lines = holo->lines(e);
+        r.lines = holo.lines(e);
         records.push_back(std::move(r));
     }
+    return records;
+}
+#endif
+
+std::vector<ui::StoryDialogInfo> new_story_dialogs(const GameSession& s, const StoryDialogCache& cache, const ui::TextDatabase& text, size_t& cursor,
+                                                   std::vector<StoryMovie>* movies, std::vector<StoryDialogMeta>* meta) {
+#ifdef ALAMO_SIM_HAVE_STORY
+    const sim::StorySession* story = s.host().story();
+    const lua::StoryHolocron* holo = story ? story->holocron() : nullptr;
+    if (!holo) return {};
+    // Fire step 6 records of EVERY plot set in firing order (the holocron list is global, GALACTIC_DIALOGS §2.8).
+    const std::vector<lua::StoryDialogEntry>& log = holo->log();
+    std::vector<CopiedStoryDialogEntry> entries;
+    if (cursor < log.size()) entries.reserve(log.size() - cursor);
+    for (; cursor < log.size(); ++cursor) entries.push_back(copy_story_dialog_entry(*holo, log[cursor]));
+    return build_story_dialogs(entries, cache, text, movies, meta);
+#else
+    (void)s;
+    (void)cache;
+    (void)text;
+    (void)cursor;
+    (void)movies;
+    (void)meta;
+    return {};
+#endif
+}
+
+HolocronSummaryView holocron_summary_from_records(const std::vector<HolocronRecord>& records, const StoryDialogCache& cache,
+                                                  const ui::TextDatabase& text, bool completed, uint64_t selected_id) {
+    HolocronSummaryView v;
+    v.info.completed = completed;  // (Abandon: permanently disabled, P4_SIM_SYSTEMS §9.1)
+    v.info.has_completed = false;
+    if (records.empty()) return v;
     const HolocronSummaryFill f = fill_holocron_summary(cache, records, completed, selected_id);
     v.info.has_completed = f.has_completed;
     for (const HolocronRow& row : f.rows) {
@@ -703,13 +735,31 @@ HolocronSummaryView holocron_summary(const GameSession& s, const StoryDialogCach
                                                                         : std::u32string());
         v.info.recap_colors.push_back(ui::Rgba8{l.rgba[0], l.rgba[1], l.rgba[2], l.rgba[3]});
     }
+    return v;
+}
+
+HolocronSummaryView holocron_summary(const GameSession& s, const StoryDialogCache& cache, const ui::TextDatabase& text, bool completed,
+                                     uint64_t selected_id) {
+#ifdef ALAMO_SIM_HAVE_STORY
+    const sim::StorySession* story = s.host().story();
+    const lua::StoryHolocron* holo = story ? story->holocron() : nullptr;
+    if (!holo) {
+        HolocronSummaryView v;
+        v.info.completed = completed;
+        v.info.has_completed = false;
+        return v;
+    }
+    return holocron_summary_from_records(copy_holocron_records(*holo), cache, text, completed, selected_id);
 #else
     (void)s;
     (void)cache;
     (void)text;
     (void)selected_id;
-#endif
+    HolocronSummaryView v;
+    v.info.completed = completed;
+    v.info.has_completed = false;
     return v;
+#endif
 }
 
 // ---- campaign end -----------------------------------------------------------------------------------------------
