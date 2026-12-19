@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "alamo/commands/command.hpp"  // #805: respond takes orders
+#include "alamo/game/sim_gate.hpp"      // #2043: route_retreat from published facts
 #include "alamo/core/file_provider.hpp"
 #include "alamo/game/external_hologram.hpp"
 #include "alamo/game/game_audio_host.hpp"
@@ -2771,6 +2772,28 @@ void test_copied_order_feedback_1914() {
     const std::vector<objects::ObjectId> synced_sel = {store.id(hf)};
     const CopiedOrderFacts copied = capture_order_facts(store, &battle, types, 0, synced_sel, 42, 7, 3);
     CHECK(copied.tick == 42 && copied.generation == 7 && copied.mode_instance == 3);
+    CHECK(!copied.local_retreat_cancellable && copied.retreating_player == -1);
+    {
+        // #2043: the local player's retreat state is copied; the HUD Retreat press of dedicated play routes from it
+        // as inline play routes from the live battle.
+        StubBattle retreating;
+        retreating.space = true;
+        retreating.player(0).retreat_cancellable = true;
+        retreating.player(0).retreat_refusal = 4;
+        retreating.player(1).retreat_refusal = 6;
+        retreating.retreater = 0;
+        const CopiedOrderFacts rf = capture_order_facts(store, &retreating, types, 0, synced_sel, 43, 7, 3);
+        CHECK(rf.local_retreat_cancellable && rf.local_retreat_refusal == 4 && rf.retreating_player == 0);
+        game::RetreatState rs;
+        rs.cancellable = rf.local_retreat_cancellable;
+        rs.own_retreat_running = rf.retreating_player == rf.local_player;
+        rs.refusal = rf.local_retreat_refusal;
+        game::RetreatState live;
+        live.cancellable = retreating.retreat_cancellable(0);
+        live.own_retreat_running = retreating.retreating_player() == 0;
+        live.refusal = retreating.retreat_refusal(0);
+        CHECK(game::route_retreat(rs) == game::route_retreat(live));
+    }
     CHECK(copied.is_enemy(1) && !copied.is_enemy(0));
     CHECK(copied.find(e_id) != nullptr && copied.find(e_id)->enemy_to_local);
     CHECK(copied.find(f_id) != nullptr && !copied.find(f_id)->enemy_to_local);

@@ -606,6 +606,8 @@ private:
     // OI host: the attract demo session runs behind the main menu (screen() stays Menu; its battle world is drawn under the
     // menu dialogs without the tactical HUD).
     bool demo_session() const override { return session_ != nullptr && session_->spec().attract; }
+    // The running session's spec: the inline session's, else the dedicated live session's (#2039); null without one.
+    const SessionSpec* active_spec() const;
     void audio_flags();
     // [port] The story scripts' Lua errors and notes (StorySession::lua_messages) to stderr as they appear: retail
     // writes its script errors to the log, and a mod's broken script is otherwise silent here.
