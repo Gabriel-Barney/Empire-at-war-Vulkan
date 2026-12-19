@@ -1525,6 +1525,75 @@ void test_dedicated_campaign_story_gui_and_feedback_roundtrip(const CampaignFixt
     std::printf("[ok] test_dedicated_campaign_story_gui_and_feedback_roundtrip\n");
 }
 
+// #2046: the dedicated App's entry points on one LiveSessionHost (the GUI's controls, the galactic feedback facts, a
+// manual save and its load staying live) and a shutdown that never ran stop_and_join (App::shutdown without end_session).
+void test_dedicated_app_entry_points_2046(const CampaignFixture& f) {
+    const size_t base_vms = lua::live_lua_vm_count();
+    jobs::JobSystem js{jobs::JobSystemConfig{2}};
+    game::CommandAdmissionQueue q;
+    {
+        game::LiveSessionConfig cfg;
+        cfg.data = &f.data;
+        cfg.sim_js = &js;
+        cfg.spec = f.make_campaign_spec(2046);
+        cfg.saves_dir = path_to_utf8(f.saves_dir);
+        cfg.session_title = "Dedicated App 2046";
+        cfg.playthrough = "pt_2046";
+        cfg.realtime_pacing = false;
+        cfg.enable_campaign_poll = true;
+        cfg.start_paused = false;
+        cfg.admission_queue = &q;
+        game::LiveSessionHost host;
+        std::string err;
+        CHECK(host.start(std::move(cfg), &err));
+        if (!err.empty()) std::fprintf(stderr, "2046 start err: %s\n", err.c_str());
+        uint64_t fid = 1;
+        uint32_t clock_ms = 1000;
+        for (int i = 0; i < 4; ++i) CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+
+        // 1. #2041: the owner's galactic feedback facts reach the App every tick (the galaxy's population, countdowns).
+        const game::LiveStoryBatch b0 = host.drain_story_batch();
+        CHECK(b0.galactic_feedback.has_galaxy && !b0.galactic_feedback.local_faction.empty());
+
+        // 2. #2033 / #2034 / #2045: pause, fast-forward, speed, difficulty, auto-resolve and the cinematic lock as the GUI
+        // submits them; the owner's story state reports the pause and fast mode back.
+        const uint64_t gen = host.session_generation();
+        const uint64_t mode = host.mode_instance();
+        using K = game::ControlOpKind;
+        CHECK(q.enqueue_control(gen, mode, {K::PauseForStory, true}).accepted());
+        CHECK(q.enqueue_control(gen, mode, {K::SetFastForward, true}).accepted());
+        CHECK(q.enqueue_control(gen, mode, {K::SetGameSpeed, false, game::SimHold::None, 2}).accepted());
+        CHECK(q.enqueue_control(gen, mode, {K::SetAiDifficulty, false, game::SimHold::None, 2}).accepted());
+        CHECK(q.enqueue_control(gen, mode, {K::SetAlwaysAutoResolve, true}).accepted());
+        CHECK(q.enqueue_control(gen, mode, {K::SetPresentationRateLock, true}).accepted());
+        CHECK(q.enqueue_control(gen, mode, {K::CloseSpecialDialog}).accepted());
+        CHECK(host.wake_controls());
+        const auto acks = wait_replies(q, 7);
+        CHECK(acks.size() == 7);
+        for (const auto& a : acks) CHECK(a.scheduled() && !a.refused());
+        CHECK(host.story_state().pause_requested);
+        CHECK(q.enqueue_control(gen, mode, {K::Resume, false}).accepted());  // the pause key (App::toggle_pause)
+        CHECK(q.enqueue_control(gen, mode, {K::SetPresentationRateLock, false}).accepted());
+        CHECK(host.wake_controls());
+        CHECK(wait_replies(q, 2).size() == 2);
+        CHECK(!host.story_state().pause_requested);
+
+        // 3. #2041: a manual save of the dedicated session, then its load replaces the running session on the same host.
+        std::string save_path;
+        CHECK(save_checkpoint_now(host, f.saves_dir, "Dedicated_2046", 2046, save_path));
+        game::LoadedSessionSnapshot snap;
+        bool diff_data = false;
+        std::string rep_err;
+        CHECK(host.replace_from_save(save_path, false, snap, &diff_data, &rep_err));
+        CHECK(!diff_data && !snap.in_battle && host.latest_galactic_panels() != nullptr);
+        for (int i = 0; i < 2; ++i) CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+        CHECK(host.owner() != nullptr && host.campaign_poll() != nullptr);
+        // 4. No stop_and_join: the host's destructor ends the owner (App::shutdown without a prior end_session).
+    }
+    CHECK(lua::live_lua_vm_count() == base_vms);
+    std::printf("[ok] test_dedicated_app_entry_points_2046\n");
+}
+
 int main() {
     CampaignFixture f;
     CHECK(f.ok);
@@ -1533,5 +1602,6 @@ int main() {
     test_single_owner_full_campaign_cycle_1937(f);
     test_transition_saves_and_save_continue_parity_1937(f);
     test_dedicated_campaign_story_gui_and_feedback_roundtrip(f);
+    test_dedicated_app_entry_points_2046(f);
     return ::alamo::test::report("alamo_game_campaign_lifecycle_tests");
 }
