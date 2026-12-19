@@ -16,6 +16,8 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
 #include "alamo/sim/game_modes.hpp"
+#include "alamo/tactical/abilities/ability_types.hpp"
+#include "alamo/tactical/movement/passability.hpp"
 #include "alamo/tactical/movement/space_avoid.hpp"
 #include "alamo/test/stub_battle_view.hpp"
 #include "alamo/test/support.hpp"
@@ -461,6 +463,151 @@ void test_published_pick_view_and_displayed_pose_1916() {
     CHECK(boxed.size() == 2 && boxed[0] == id_own && boxed[1] == id_sq2);
 }
 
+// #1934: Land terrain-height ray picking, infantry team squad expansion, fog/build-pad visibility,
+// and published land interaction/targeting facts (zero live TacticalBattle reads on presentation).
+void test_land_pick_squad_fog_and_targeting_1934() {
+    MemoryProvider files;
+    files.add("Data\\XML\\GameObjectFiles.xml", "<GameObjectFiles><File>LandTypes.xml</File></GameObjectFiles>");
+    files.add("Data\\XML\\FactionFiles.xml", "<Faction_Files></Faction_Files>");
+    files.add("Data\\XML\\LandTypes.xml", R"(<?xml version="1.0"?>
+<LandPick>
+ <GroundInfantry Name="Land_Trooper">
+  <Behavior>SELECTABLE, LOCOMOTOR</Behavior>
+  <CategoryMask>Infantry</CategoryMask>
+  <Custom_Hard_XExtent>8</Custom_Hard_XExtent><Custom_Hard_YExtent>8</Custom_Hard_YExtent>
+  <Mouse_Collide_Override_Sphere_Radius>18.0</Mouse_Collide_Override_Sphere_Radius>
+  <Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living>
+ </GroundInfantry>
+ <GroundStructure Name="Land_Bunker">
+  <Behavior>SELECTABLE, GARRISON_STRUCTURE</Behavior>
+  <CategoryMask>Structure</CategoryMask>
+  <Custom_Hard_XExtent>40</Custom_Hard_XExtent><Custom_Hard_YExtent>40</Custom_Hard_YExtent>
+  <Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living>
+ </GroundStructure>
+ <GroundStructure Name="Land_Shield_Gen">
+  <Behavior>SELECTABLE, BASE_SHIELD</Behavior>
+  <CategoryMask>Structure</CategoryMask>
+  <Base_Shield_Radius>120.0</Base_Shield_Radius>
+  <Bombing_Run_Prevention_Radius>180.0</Bombing_Run_Prevention_Radius>
+ </GroundStructure>
+</LandPick>)");
+    objects::ObjectTypeDatabase raw;
+    objects::GameObjectTypes types;
+    CHECK(raw.load(files));
+    CHECK(types.build(raw, &files));
+    const objects::TypeIndex t_trooper = types.resolve_name("Land_Trooper");
+    const objects::TypeIndex t_bunker = types.resolve_name("Land_Bunker");
+    const objects::TypeIndex t_shield = types.resolve_name("Land_Shield_Gen");
+    CHECK(t_trooper != objects::kNone && t_bunker != objects::kNone && t_shield != objects::kNone);
+
+    objects::IdCounter ids;
+    sim::LandMode mode(types, ids, 2u);
+    auto spawn_l = [&](objects::TypeIndex t, int32_t owner, Vec3 pos) {
+        objects::SpawnParams sp;
+        sp.type = t;
+        sp.owner = owner;
+        sp.position = pos;
+        sp.facing = {1.0f, 0.0f, 0.0f};
+        return mode.spawn(sp);
+    };
+    const auto h_m1 = spawn_l(t_trooper, 0, {100.0f, 50.0f, 42.0f});
+    const auto h_m2 = spawn_l(t_trooper, 0, {130.0f, 50.0f, 42.0f});
+    const auto h_bunker = spawn_l(t_bunker, 0, {250.0f, 50.0f, 42.0f});
+    const auto h_enemy_sh = spawn_l(t_shield, 1, {600.0f, 50.0f, 42.0f});
+    const auto h_enemy_fog = spawn_l(t_trooper, 1, {-300.0f, 50.0f, 42.0f});
+
+    const uint32_t id_m1 = static_cast<uint32_t>(mode.primary().id(h_m1));
+    const uint32_t id_m2 = static_cast<uint32_t>(mode.primary().id(h_m2));
+    const uint32_t id_bunker = static_cast<uint32_t>(mode.primary().id(h_bunker));
+    const uint32_t id_esh = static_cast<uint32_t>(mode.primary().id(h_enemy_sh));
+    const uint32_t id_efog = static_cast<uint32_t>(mode.primary().id(h_enemy_fog));
+
+    const auto oid = [](uint32_t v) { return static_cast<sim::BattleReadView::ObjectId>(v); };
+    test::StubBattleView battle;
+    battle.space = false;
+    battle.fog_on = true;
+    battle.setup_phase = true;
+    battle.garrison_allowed = true;
+    battle.enemies.push_back({0, 1});
+    battle.unit(oid(id_m1)).movable = true;
+    battle.unit(oid(id_m1)).movement_mask = mv::kPassClear | mv::kPassInfantryOnly;
+    battle.unit(oid(id_m1)).can_attack = true;
+    battle.unit(oid(id_m1)).container = 500;
+    battle.unit(oid(id_m2)).movable = true;
+    battle.unit(oid(id_m2)).container = 500;
+    battle.unit(oid(id_efog)).fog_hidden = true;
+    battle.player(0).bombing_run_available = true;
+    battle.player(0).bomber_type = t_trooper;
+    battle.player(0).bombardment_shown = true;
+    battle.player(0).bombard_ship_type = t_bunker;
+    battle.player(0).drop_yaw = 90.0f;
+    battle.player(0).reserves.push_back({901, t_trooper});
+
+    const auto radii = game::mouse_sphere_radii(types);
+    game::PublishedPickView pv = game::capture_pick_view(mode, &battle, types, radii, 0, {}, 20, 1, 3);
+    CHECK(!pv.space && pv.fog_setup_phase);
+    CHECK(pv.land_targeting.bombing_run_available && pv.land_targeting.bombing_run_bomber_type == t_trooper);
+    CHECK(pv.land_targeting.bombardment_shown && pv.land_targeting.bombardment_ship_type == t_bunker);
+    CHECK(near(pv.land_targeting.player_drop_yaw, 90.0f, 1e-3f));
+    CHECK(pv.land_targeting.reserves.size() == 1 && pv.land_targeting.reserves[0].galactic_id == 901);
+    CHECK(pv.land_targeting.base_shields.size() == 1 && near(pv.land_targeting.base_shields[0].radius, 120.0f, 1e-3f));
+    CHECK(pv.land_targeting.bombing_preventions.size() == 1 && near(pv.land_targeting.bombing_preventions[0].radius, 180.0f, 1e-3f));
+
+    const auto* pm1 = pv.find(id_m1);
+    const auto* pbunk = pv.find(id_bunker);
+    const auto* pefog = pv.find(id_efog);
+    CHECK(pm1 && pm1->has_movement && pm1->can_attack && pm1->can_be_garrisoned && !pm1->sellable);
+    CHECK(pbunk && pbunk->is_structure && pbunk->garrison_holder && !pbunk->sellable);
+    CHECK(pv.can_garrison(id_m1, id_bunker) && pv.can_garrison(id_m2, id_bunker) && !pv.can_garrison(id_bunker, id_bunker));
+    CHECK(pefog && !pv.pickable_target(*pefog));
+
+    // Infantry team squad expansion.
+    std::vector<uint32_t> sq;
+    pv.squad_members(id_m1, sq);
+    CHECK(sq.size() == 2 && sq[0] == id_m1 && sq[1] == id_m2);
+
+    // Strike target checks from published base shield & bombing prevention circles + fog visibility.
+    const auto vis_ok = [](float x, float) { return x > -100.0f; };
+    CHECK(!pv.bombardment_target_valid({-200.0f, 50.0f, 42.0f}, vis_ok));  // fogged
+    CHECK(!pv.bombardment_target_valid({620.0f, 50.0f, 42.0f}, vis_ok));   // inside base shield (dist 20 < 120)
+    CHECK(pv.bombardment_target_valid({450.0f, 50.0f, 42.0f}, vis_ok));    // outside shield (dist 150 >= 120)
+    CHECK(!pv.bombing_run_target_valid({450.0f, 50.0f, 42.0f}, vis_ok));   // inside bombing prevention (dist 150 <= 180)
+    CHECK(pv.bombing_run_target_valid({350.0f, 50.0f, 42.0f}, vis_ok));    // outside both (dist 250 > 180)
+
+    // Terrain-height ray picking at elevated displayed pose (z = 42.0f).
+    ui::CameraParams cp;
+    cp.eye = {100.0f, -200.0f, 300.0f};
+    cp.target = {100.0f, 50.0f, 42.0f};
+    cp.zfar = 4000.0f;
+    const ui::View cam = ui::make_view(cp, 800, 600);
+    const std::vector<game::DisplayedPose> poses = {
+        {id_m1, {100.0f, 50.0f, 42.0f}, 0.0f, true},
+        {id_m2, {130.0f, 50.0f, 42.0f}, 0.0f, true},
+        {id_bunker, {250.0f, 50.0f, 42.0f}, 0.0f, true},
+        {id_esh, {600.0f, 50.0f, 42.0f}, 0.0f, true},
+        {id_efog, {-300.0f, 50.0f, 42.0f}, 0.0f, true},
+    };
+    const tactical::Ray down_ray{{100.0f, 50.0f, 200.0f}, {0.0f, 0.0f, -400.0f}, 1.0f};
+    const auto hit = game::pick_displayed_world(pv, poses, cam, down_ray);
+    CHECK(hit && hit->id == id_m1);
+
+    // Box select over trooper 1 expands to full infantry squad {id_m1, id_m2}.
+    float sx = 0.0f, sy = 0.0f;
+    CHECK(ui::project(cam, {100.0f, 50.0f, 42.0f}, sx, sy));
+    const ui::DragRect rect{static_cast<int32_t>(sx) - 10, static_cast<int32_t>(sy) - 10,
+                            static_cast<int32_t>(sx) + 10, static_cast<int32_t>(sy) + 10};
+    const auto boxed = game::box_select_displayed(pv, poses, cam, rect);
+    CHECK(boxed.size() == 2 && boxed[0] == id_m1 && boxed[1] == id_m2);
+
+    // Setup drop clearance & published land drop validity.
+    pv.objects[0].drop_half_x = 10.0f;
+    pv.objects[0].drop_half_y = 10.0f;
+    pv.land_targeting.drop_blockers.push_back({id_bunker, sim::DropBox{250.0f, 50.0f, 40.0f, 40.0f, 0.0f}});
+    CHECK(!pv.setup_drop_clear(id_m1, 250.0f, 50.0f));  // overlaps bunker
+    CHECK(pv.setup_drop_clear(id_m1, 50.0f, 50.0f));    // clear
+    CHECK(pv.retained_bytes() > 0);
+}
+
 }  // namespace
 
 int main() {
@@ -469,6 +616,7 @@ int main() {
     test_nearest_hit_order();
     test_radar_blip_types();
     test_published_pick_view_and_displayed_pose_1916();  // #1916 (07)
+    test_land_pick_squad_fog_and_targeting_1934();       // #1934
     std::printf(g_fail == 0 ? "game world pick tests passed\n" : "%d game world pick check(s) FAILED\n", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

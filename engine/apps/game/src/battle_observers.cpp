@@ -8,6 +8,8 @@
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/game/game_audio_host.hpp"
 #include "alamo/game/hud_feeds.hpp"
+#include "alamo/game/radar_feed.hpp"
+#include "alamo/game/world_pick.hpp"
 #include "alamo/sim/battle_records.hpp"
 #include "alamo/ui/hotkeys.hpp"
 
@@ -123,6 +125,19 @@ void BattleObservers::capture_changes(const sim::BattleReadView& rv, std::span<c
     }
 }
 
+void BattleObservers::capture_changes(const PublishedRadarTickBatch& batch, const std::function<bool(int32_t)>& is_enemy,
+                                      int32_t me, const ui::RadarSettings& settings) {
+    if (!batch.capture_points_enabled) return;
+    const auto friendly = [&](int32_t o) { return me >= 0 && o >= 0 && (o == me || !(is_enemy && is_enemy(o))); };
+    for (const RadarCaptureOwnerNote& note : batch.capture_owners) {
+        const auto [it, fresh] = capture_owner_.try_emplace(static_cast<int64_t>(note.id), note.owner);
+        const int32_t was = it->second;
+        it->second = note.owner;
+        if (fresh || !control_transition_ping(was, note.owner, friendly(was), friendly(note.owner))) continue;
+        if (!note.end_event.empty()) radar_events.add(settings, note.end_event, note.x, note.y);
+    }
+}
+
 void BattleObservers::fill(const sim::BattleReadView* view, const objects::ObjectStore* store, int32_t me,
                            const std::function<std::u32string(objects::TypeIndex)>& label, ui::TacticalHudFrame& hf) {
     hf.radar_events = &radar_events;
@@ -163,6 +178,37 @@ void BattleObservers::fill(const sim::BattleReadView* view, const objects::Objec
     if (palette_unit_ != 0) {
         const auto h = store ? store->find(static_cast<objects::ObjectId>(palette_unit_)) : objects::ObjectHandle{};
         if (view && store && store->alive(h) && store->owner(h) == me) {
+            hf.palette.unit = palette_unit_;
+            hf.palette.click_px = palette_px_;
+        } else {
+            palette_unit_ = 0;
+        }
+    }
+}
+
+void BattleObservers::fill_published(const PublishedPickView* pv, int32_t me,
+                                     const std::function<std::u32string(objects::TypeIndex)>& label, ui::TacticalHudFrame& hf) {
+    hf.radar_events = &radar_events;
+    hf.fleet_preview = goals_;
+    if (pv && sell_object_ != 0) {
+        const PublishedPickObject* po = pv->find(sell_object_);
+        if (!po || !po->sellable || po->sell_refund < 0) {
+            sell_object_ = 0;
+        } else {
+            float sx = 0.0f, sy = 0.0f;
+            if (ui::project(hf.world.view, {po->position.x, po->position.y, po->position.z}, sx, sy)) {
+                hf.sell.object = sell_object_;
+                hf.sell.anchor_px = {sx, sy};
+                hf.sell.name = label ? label(po->type) : std::u32string{};
+                hf.sell.refund = po->sell_refund;
+            }
+        }
+    }
+    projected_.clear();
+    texts_.clear();
+    if (palette_unit_ != 0) {
+        const PublishedPickObject* po = pv ? pv->find(palette_unit_) : nullptr;
+        if (po && po->alive && po->owner == me) {
             hf.palette.unit = palette_unit_;
             hf.palette.click_px = palette_px_;
         } else {

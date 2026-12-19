@@ -245,6 +245,7 @@ std::string Scenario::to_text() const {
     if (frames_per_tick) t += "frames_per_tick " + std::to_string(frames_per_tick) + "\n";
     if (auto_resolve) t += "auto_resolve 1\n";
     if (live_space) t += "live_space 1\n";
+    if (live_land) t += "live_land 1\n";
     if (camera_anchor != CameraAnchor::World) t += "camera_anchor start\n";
     for (const CameraKey& k : camera) t += camera_line(k);
     return t;
@@ -316,8 +317,8 @@ bool parse_impl(std::string_view text, Scenario& out, std::string* err, bool rec
             else return bad("workers: an integer or 'auto'");
         } else if (key == "final_crc") {
             if (!parse_hex64(val, out.final_crc)) return bad("final_crc: 16 hex digits");
-        } else if (key == "host" || key == "mode" || key == "preset" || key == "frames_per_tick" || key == "auto_resolve" || key == "live_space" ||
-                   key == "camera_anchor" || key == "camera") {
+        } else if (key == "host" || key == "mode" || key == "preset" || key == "frames_per_tick" || key == "auto_resolve" ||
+                   key == "live_space" || key == "live_land" || key == "camera_anchor" || key == "camera") {
             if (out.format < kFormat) return bad("a format-2 key in a format-1 manifest (write 'ALAMO_BENCH 2')");
             if (key == "host") {
                 if (val == "headless") out.host = Host::Headless;
@@ -335,6 +336,9 @@ bool parse_impl(std::string_view text, Scenario& out, std::string* err, bool rec
             } else if (key == "live_space") {
                 if (val != "1") return bad("live_space: expected 1");
                 out.live_space = true;
+            } else if (key == "live_land") {
+                if (val != "1") return bad("live_land: expected 1");
+                out.live_land = true;
             } else if (key == "auto_resolve") {
                 if (val == "1") out.auto_resolve = true;
                 else if (val == "0") out.auto_resolve = false;

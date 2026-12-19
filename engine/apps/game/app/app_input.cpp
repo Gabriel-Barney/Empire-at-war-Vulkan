@@ -57,8 +57,8 @@ void App::post_tick() {
         }
         return;
     }
-    const bool live_space_bench = bench_live_space();
-    if (!live_space_bench) {
+    const bool live_battle_bench = bench_live_battle();
+    if (!live_battle_bench) {
         audio_.sim_tick();
         audio_.on_events(session_->presentation_events(), data_.types, local_player());  // this tick's events
         if (session_->take_reveal_sfx()) {  // GRC 1.3: a planet was revealed by the galactic pre-step (frame > 0)
@@ -70,15 +70,15 @@ void App::post_tick() {
         corruption_speech_feedback();  // #62 t05
     } else {
         if (!session_->in_battle()) {
-            bench_fail("live_space: battle ended during replay");
+            bench_fail(std::string(bench_live_label()) + ": battle ended during replay");
             return;
         }
         if (session_->battle_choice_pending()) {
-            bench_fail("live_space: unsupported battle prompt");
+            bench_fail(std::string(bench_live_label()) + ": unsupported battle prompt");
             return;
         }
         if (session_->pause_requested()) {
-            bench_fail("live_space: unsupported pause during replay");
+            bench_fail(std::string(bench_live_label()) + ": unsupported pause during replay");
             return;
         }
     }
@@ -92,9 +92,9 @@ void App::post_tick() {
         sync_simplified_colors();  // #468
         const auto capture_start = Clock::now();
         const BattleCaptureOutput res =
-            bview_.capture_tick(*session_, menu_.options.camera.show_path_lines, live_space_bench && !opt_.bench_reduced);
+            bview_.capture_tick(*session_, menu_.options.camera.show_path_lines, live_battle_bench && !opt_.bench_reduced);
         ft_.battle_capture += static_cast<float>(ms_since(capture_start));
-        if (live_space_bench) {
+        if (live_battle_bench) {
             ft_.hud_copy = static_cast<float>(res.hud_copy_ms);
             ft_.hud_bytes = static_cast<uint32_t>(res.hud_alloc_bytes);
             if (bench_measuring() && !opt_.bench_ctrl.event_log.empty()) {
@@ -117,7 +117,7 @@ void App::post_tick() {
         }
         // Selection mirror <- the synced selection once the local orders were drained.
         if (session_->host().frame() > session_ui_.last_submit_frame) session_ui_.orders.set_selection(synced_selection());
-        if (live_space_bench) {
+        if (live_battle_bench) {
             story_lua_log();
         } else {
             std::vector<std::pair<uint64_t, Vec3>> pos;
@@ -168,6 +168,17 @@ game::SimGateInput App::sim_gate_input() const {
 void App::step_sim() {
     if (bench_dedicated()) {
         bench_step_sim();
+        return;
+    }
+    if (auto* live = game::live_session_host_ptr(session_ui_.live_sim); live && !session_) {
+        const uint32_t drained = game::drain_live_skirmish_into(*live, bview_);
+        if (drained > 0) ft_.ticks_ran = static_cast<uint8_t>(std::min<uint32_t>(drained, 255u));
+        drain_and_reconcile_admission();
+        if (const auto end = live->battle_end()) {
+            std::printf("sim_thread: dedicated battle ended at frame %" PRIu64 " (victory=%d)\n", end->final_frame, end->victory ? 1 : 0);
+            end_session();
+            open_main_menu();
+        }
         return;
     }
     if (demo_session() && driver_.warming() && session_->in_battle() && !bview_.active()) {
@@ -259,7 +270,7 @@ std::vector<uint32_t> App::synced_selection() const {
 // and the line. In tactical battles, reads ONLY immutable CopiedOrderFacts published alongside the battle view plus
 // current local modifiers (never live ObjectStore or TacticalBattle reads).
 void App::respond(const commands::EventData& ev) {
-    if (!session_) return;
+    if (!session_ && !bview_.active()) return;
     GameAudioHost::OrderWorld world;
     world.local_player = local_player();
     world.selection = session_ui_.orders.selection();
@@ -284,22 +295,31 @@ void App::respond(const commands::EventData& ev) {
 
 game::AdmissionAck App::drain_and_reconcile_admission(game::RequestId track) {
     game::AdmissionAck tracked;
-    if (!session_) return tracked;
-    const auto summary = session_ui_.admission.queue().drain_on_owner(
-        *session_, session_ui_.admission.session_generation, session_->active_mode_instance());
-    if (summary.gate_hold_update) session_ui_.admission.active_gate_hold = *summary.gate_hold_update;
-    if (summary.single_step_requested) session_ui_.admission.single_step_pending = true;
+    if (session_) {
+        const auto summary = session_ui_.admission.queue().drain_on_owner(
+            *session_, session_ui_.admission.session_generation, session_->active_mode_instance());
+        if (summary.gate_hold_update) session_ui_.admission.active_gate_hold = *summary.gate_hold_update;
+        if (summary.single_step_requested) session_ui_.admission.single_step_pending = true;
+    } else if (!game::live_session_host_ptr(session_ui_.live_sim)) {
+        return tracked;
+    }
     std::vector<game::AdmissionAck> replies;
     session_ui_.admission.queue().take_replies(replies);
     if (replies.empty()) return tracked;
-    const auto panels = session_->in_battle() ? nullptr : galactic_panels();
+    const auto panels = (session_ && !session_->in_battle()) ? galactic_panels() : nullptr;
     const std::vector<uint32_t> synced =
-        session_->in_battle()
-            ? synced_selection()
-            : (panels ? game::galactic_authoritative_selection(*panels, session_ui_.admission.selection.confirmed_selection())
-                      : session_ui_.admission.selection.confirmed_selection());
+        !session_ ? session_ui_.orders.selection()
+                  : (session_->in_battle()
+                         ? synced_selection()
+                         : (panels ? game::galactic_authoritative_selection(*panels, session_ui_.admission.selection.confirmed_selection())
+                                   : session_ui_.admission.selection.confirmed_selection()));
+    auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency);
     for (const game::AdmissionAck& ack : replies) {
         session_ui_.panels.on_rename_ack(ack);
+        if (plt && !session_) {
+            if (ack.scheduled()) plt->record_request_scheduled(ack.id, ack.effect_tick);
+            else if (ack.refused()) plt->record_request_refused(ack.id);
+        }
         if (session_ui_.admission.selection.on_ack(ack, synced))
             session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
         if (track != game::kNoRequestId && ack.id == track) tracked = ack;
@@ -310,14 +330,19 @@ game::AdmissionAck App::drain_and_reconcile_admission(game::RequestId track) {
 
 game::AdmissionAck App::submit_control(game::ControlRequest ctrl) {
     game::AdmissionAck out;
-    if (!session_) {
+    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    if (!session_ && !live) {
         out.stage = game::AckStage::Refused;
         out.refusal = game::AdmissionRefusal::NoSession;
         return out;
     }
+    const uint64_t mode = session_ ? session_->active_mode_instance() : live->mode_instance();
     const game::AdmissionAck accepted = session_ui_.admission.queue().enqueue_control(
-        session_ui_.admission.session_generation, session_->active_mode_instance(), ctrl);
-    if (accepted.refused()) return accepted;
+        session_ui_.admission.session_generation, mode, ctrl);
+    if (accepted.refused() || !session_) {
+        if (!accepted.refused() && live) live->wake_controls();
+        return accepted;
+    }
     return drain_and_reconcile_admission(accepted.id);
 }
 
@@ -348,32 +373,31 @@ game::AdmissionAck App::submit_correlated(commands::EventData ev, bool voice,
                                           std::optional<game::StableObjectRef> target,
                                           uint32_t rename_object, std::string rename_name) {
     game::AdmissionAck out;
-    if (!session_) {
+    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    if (!session_ && !live) {
         out.stage = game::AckStage::Refused;
         out.refusal = game::AdmissionRefusal::NoSession;
         out.reject_reason = commands::RejectReason::NotScheduled;
         return out;
     }
-    if (voice) respond(ev);  // UiOrder::voice false: the double-click order replays no unit response (spec §1.4)
-    // mcx4 t14 (MCX4_PRES_RE_ANSWERS_3 Q10, click path 0x37250): the selected objects flash (rapid GUI flash) on the
-    // input frame, never replayed on scheduler acknowledgement (#1914 05c).
+    if (voice) respond(ev);
     if (screen() == Screen::Battle) battle_overlays_.on_local_order(ev, now_s_);
     const std::string name(ev.def().name);
-    std::string detail;  // galactic moves: which fleet / planet / player (the reason alone hid the playtest failure)
+    std::string detail;
     if (ev.type() == commands::EventType::MoveObjectToObject)
         detail = " (object " + std::to_string(ev.u("object")) + " -> target " + std::to_string(ev.u("target")) + ", player " +
                  std::to_string(local_player()) + ")";
     const bool is_select = ev.type() == commands::EventType::Select;
     std::vector<uint32_t> predicted_sel;
     if (is_select) predicted_sel = ev.ids("ids");
-
+    const uint64_t mode = session_ ? session_->active_mode_instance() : live->mode_instance();
     const game::AdmissionAck accepted =
         screen() == Screen::Galactic
             ? session_ui_.admission.queue().enqueue(game::build_galactic_order_request(
-                  galactic_panels().get(), session_ui_.admission.session_generation, session_->active_mode_instance(),
+                  galactic_panels().get(), session_ui_.admission.session_generation, mode,
                   std::move(ev), target, rename_object, rename_name))
             : session_ui_.admission.queue().enqueue_command(session_ui_.admission.session_generation,
-                                                            session_->active_mode_instance(), std::move(ev), target,
+                                                            mode, std::move(ev), target,
                                                             predicted_sel, rename_object, rename_name);
     if (accepted.refused()) {
         if (auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency)) plt->record_request_refused(accepted.id);
@@ -388,7 +412,10 @@ game::AdmissionAck App::submit_correlated(commands::EventData ev, bool voice,
         session_ui_.last_submit_frame = UINT64_MAX;
     }
     if (rename_object != 0) session_ui_.panels.pending_rename_request(accepted.id, rename_object, std::move(rename_name));
-
+    if (!session_) {
+        live->wake_controls();
+        return accepted;
+    }
     out = drain_and_reconcile_admission(accepted.id);
     if (auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency)) {
         if (out.scheduled()) plt->record_request_scheduled(out.id, out.effect_tick);
@@ -889,9 +916,11 @@ void App::focus_selection(bool frame_distance) {
 }
 
 void App::battle_input() {
-    if (bench_live_space()) return;
+    if (bench_live_battle()) return;
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
-    if (!tm || !bview_.active()) return;
+    const auto pub = bview_.latest_publication();
+    const auto pv = (!tm && pub) ? published_pick_view(*pub) : nullptr;
+    if ((!tm && !pv) || !bview_.active()) return;
     const uint32_t w = targets_.width, h = targets_.height;
     if (cine().focus_selection_requested) {
         cine().focus_selection_requested = false;
@@ -908,49 +937,16 @@ void App::battle_input() {
     ctx.mode = bview_.space() ? ui::UiMode::Space : ui::UiMode::Land;
     ctx.local_player = local_player();
     ctx.view = ui::make_view(cp, w, h);
-    ctx.trees = &tm->trees();  // const reads between ticks (P1 picking contract)
-    ctx.pick_tests = world_pick_tests();  // precise model test, then the override sphere (HUD_GAPS §2.2)
-    // #549: hostile by the battle's diplomacy (is_enemy), so a right click on an ally's object is no attack;
-    // neutral (owner < 0) is not hostile.
-    if (const int32_t me = local_player(); me >= 0)
-        ctx.hostile = [this, me](int32_t owner) { return owner >= 0 && owner != me && hostile(me, owner); };
     if (!bview_.space() && bview_.scene()) {
         const terrain::MapData* m = &bview_.scene()->map();
         ctx.ground_height = [m](float x, float y) { return m->terrain.sample_height(x, y); };
     }
-    const objects::ObjectStore* st = &tm->primary();
-    ctx.type_of = [st](uint32_t id) {
-        const objects::ObjectHandle hh = st->find(static_cast<objects::ObjectId>(id));
-        return st->exists(hh) ? static_cast<uint32_t>(st->type(hh)) : 0xFFFFFFFFu;
-    };
-    // #726 (0x29c040 [H]): a Not_Really_Selectable type is never selected by click, box or double click.
-    ctx.not_really_selectable = [this, type_of = ctx.type_of](uint32_t id) {
-        const uint32_t t = type_of(id);
-        return t < ui_.hud_types.size() && ui_.hud_types[t].not_really_selectable;
-    };
-    // #1081 (selection add 0x2bd360 [H]): a member is selected with its whole TEAM container's squad.
-    if (const sim::TacticalBattle* tb = session_->battle())
-        ctx.squad = [tb, st](uint32_t id, std::vector<uint32_t>& members) {
-            const sim::LiveBattleReadView rv(*tb);
-            const objects::ObjectId c = rv.container_of(static_cast<objects::ObjectId>(id));
-            if (c == objects::kNoObjectId) return;
-            for (const objects::ObjectId m : rv.members_of(c))
-                if (m > 0 && m != objects::kNoObjectId && st->exists(st->find(m))) members.push_back(static_cast<uint32_t>(m));
-            if (!members.empty() && std::find(members.begin(), members.end(), id) == members.end()) members.push_back(id);
-        };
-    // story t13 (legacy docs/re/UI.md §4, flag 0x140a28c91): while a linked battle's P11 input block holds the world gets no mouse input -
-    // no drop point, no targeted pick, no selection / orders. The HUD, the camera and the keys are not blocked.
     const bool world_blocked = story_.linked().input_blocked();
-    // Esc ends a reinforcement / bombing-run / beacon pick (the pause menu does not open then: app_frame.cpp).
     if (controls_.world.key_pressed(ui::vk::kEscape) && controls_.routed.keys_to_world) cancel_picks();
     std::optional<sim::LiveBattleReadView> pick_view;
     const auto pick_ctx = targeting_context(pick_view);
-    game::TargetingInput pick_input{
-        ui::pixel_ray(ctx.view, controls_.world.mouse_x(), controls_.world.mouse_y()),
-        game::pick_click(controls_.world.button(ui::Button::Left).click, controls_.world.button(ui::Button::Right).click,
-                         controls_.world.button(ui::Button::Right).in_double_press),
-        ctx.ground_height, world_blocked};
-    // The HUD owns the pad press, so the world input has no corresponding release.
+    const auto pick_click_v = game::pick_click(controls_.world.button(ui::Button::Left).click, controls_.world.button(ui::Button::Right).click, controls_.world.button(ui::Button::Right).in_double_press);
+    game::TargetingInput pick_input{ui::pixel_ray(ctx.view, controls_.world.mouse_x(), controls_.world.mouse_y()), pick_click_v, ctx.ground_height, world_blocked};
     const auto& left = controls_.target.button(ui::Button::Left);
     const uint32_t reserve = ui_.tactical_hud.dragged_reinforcement();
     if (reserve && left.released && reserve == session_ui_.battle.targeting.picks().reinforcement_unit()) {
@@ -960,70 +956,89 @@ void App::battle_input() {
     }
     game::BattleInputQueries reads;
     auto& queries = reads.target;
-    queries.position = [st](objects::ObjectId user) -> std::optional<Vec3> {
-        const auto h = st->find(user);
-        if (!st->alive(h)) return std::nullopt;
-        const auto p = st->position(h);
-        return Vec3{p.x, p.y, p.z};
-    };
     queries.aim = [this] { return space_aim(false); };
-    queries.pick_target = [&] {
-        tactical::QueryContext qc;
-        const auto hit = ui::pick_world(tm->trees().all(), ctx.view, pick_input.ray, tactical::kSkipDead, qc, ctx.pick_tests);
-        return hit ? hit->id : commands::kNoObject;
-    };
-    const auto* sb = pick_ctx.view;
-    queries.can_target = [sb, tm](objects::ObjectId source, objects::ObjectId target) {
-        return sb->sw_can_target(*tm, source, target);
-    };
-    queries.drop_ok = [this, sb, tm](objects::ObjectId key, float x, float y) {
-        return sb->reinforce_point_ok(*tm, local_player(), key, x, y);
-    };
-    queries.drop_half_size = [this, sb](uint32_t type, float x, float y) {
-        const auto lay = sim::land_drop_layout(sb->land_drop_shape(type), x, y, sb->player_drop_yaw(local_player()));
-        return lay.ok ? std::max(lay.half_x, lay.half_y) : 0.0f;
-    };
     queries.has_move_sfx = [this](uint32_t type) {
         return type < data_.types.size() && !data_.types.get_string(static_cast<objects::TypeIndex>(type), "SFXEvent_Fleet_Move").empty();
     };
     queries.good = hud_consts_.reinforcement_overlay_good;
     queries.bad = hud_consts_.reinforcement_overlay_bad;
-    const int32_t player = local_player();
-    reads.setup = sb && !bview_.space() && sb->fog_setup_phase() && sb->has_fog();
-    reads.grab = [tm, sb, player](uint32_t unit) -> std::optional<game::SetupDrag> {
-        const auto id = static_cast<objects::ObjectId>(unit);
-        const auto& store = tm->primary();
-        const auto handle = store.find(id);
-        if (!store.alive(handle) || store.owner(handle) != player || !sb->has_movement(id))
-            return std::nullopt;
-        const auto pos = store.position(handle);
-        const auto facing = store.facing(handle);
-        return game::SetupDrag{unit, 0, 0, pos.x, pos.y, pos.z, game::facing_degrees(facing.x, facing.y)};
-    };
-    reads.alive = [tm](uint32_t unit) {
-        return tm->primary().alive(tm->primary().find(static_cast<objects::ObjectId>(unit)));
-    };
-    reads.clear = [tm, sb, player](uint32_t unit, float x, float y) {
-        return game::setup_drag_valid(sb->fog_grid(player), x, y) &&
-               sb->setup_drop_clear(*tm, static_cast<objects::ObjectId>(unit), x, y);
-    };
-    reads.sell = [tm, sb, player](uint32_t unit) {
-        return sb && sb->sell_refund(tm->primary(), static_cast<uint8_t>(player), static_cast<objects::ObjectId>(unit));
-    };
-#ifdef ALAMO_UI_HAVE_ABILITIES
-    reads.palette = [tm, sb, player](uint32_t unit) {
-        const auto handle = tm->primary().find(static_cast<objects::ObjectId>(unit));
-        if (!sb || !tm->primary().alive(handle) || tm->primary().owner(handle) != player) return false;
-        ui::SelectedGroup group;
-        group.ids = {unit};
-        std::vector<ui::HudAbility> abilities;
-        ui::group_abilities([sb](int32_t id, uint8_t type) {
-            return sb->ability_display(id, type);
-        }, group, abilities);
-        return !abilities.empty();
-    };
-#endif
     reads.reticle = [&] { return battle_reticle(ctx); };
+    const auto* sb = pick_ctx.view;
+    if (tm) {
+        ctx.trees = &tm->trees();
+        ctx.pick_tests = world_pick_tests();
+        if (const int32_t me = local_player(); me >= 0)
+            ctx.hostile = [this, me](int32_t owner) { return owner >= 0 && owner != me && hostile(me, owner); };
+        const objects::ObjectStore* st = &tm->primary();
+        ctx.type_of = [st](uint32_t id) {
+            const objects::ObjectHandle hh = st->find(static_cast<objects::ObjectId>(id));
+            return st->exists(hh) ? static_cast<uint32_t>(st->type(hh)) : 0xFFFFFFFFu;
+        };
+        ctx.not_really_selectable = [this, type_of = ctx.type_of](uint32_t id) {
+            const uint32_t t = type_of(id);
+            return t < ui_.hud_types.size() && ui_.hud_types[t].not_really_selectable;
+        };
+        if (const sim::TacticalBattle* tb = session_->battle())
+            ctx.squad = [tb, st](uint32_t id, std::vector<uint32_t>& members) {
+                const sim::LiveBattleReadView rv(*tb);
+                const objects::ObjectId c = rv.container_of(static_cast<objects::ObjectId>(id));
+                if (c == objects::kNoObjectId) return;
+                for (const objects::ObjectId m : rv.members_of(c))
+                    if (m > 0 && m != objects::kNoObjectId && st->exists(st->find(m))) members.push_back(static_cast<uint32_t>(m));
+                if (!members.empty() && std::find(members.begin(), members.end(), id) == members.end()) members.push_back(id);
+            };
+        queries.position = [st](objects::ObjectId user) -> std::optional<Vec3> {
+            const auto h = st->find(user);
+            if (!st->alive(h)) return std::nullopt;
+            const auto p = st->position(h);
+            return Vec3{p.x, p.y, p.z};
+        };
+        queries.pick_target = [&] {
+            tactical::QueryContext qc;
+            const auto hit = ui::pick_world(tm->trees().all(), ctx.view, pick_input.ray, tactical::kSkipDead, qc, ctx.pick_tests);
+            return hit ? hit->id : commands::kNoObject;
+        };
+        queries.can_target = [sb, tm](objects::ObjectId source, objects::ObjectId target) { return sb->sw_can_target(*tm, source, target); };
+        queries.drop_ok = [this, sb, tm](objects::ObjectId key, float x, float y) { return sb->reinforce_point_ok(*tm, local_player(), key, x, y); };
+        queries.drop_half_size = [this, sb](uint32_t type, float x, float y) {
+            const auto lay = sim::land_drop_layout(sb->land_drop_shape(type), x, y, sb->player_drop_yaw(local_player()));
+            return lay.ok ? std::max(lay.half_x, lay.half_y) : 0.0f;
+        };
+        const int32_t player = local_player();
+        reads.setup = sb && !bview_.space() && sb->fog_setup_phase() && sb->has_fog();
+        reads.grab = [tm, sb, player](uint32_t unit) -> std::optional<game::SetupDrag> {
+            const auto id = static_cast<objects::ObjectId>(unit);
+            const auto& store = tm->primary();
+            const auto handle = store.find(id);
+            if (!store.alive(handle) || store.owner(handle) != player || !sb->has_movement(id)) return std::nullopt;
+            const auto pos = store.position(handle);
+            const auto facing = store.facing(handle);
+            return game::SetupDrag{unit, 0, 0, pos.x, pos.y, pos.z, game::facing_degrees(facing.x, facing.y)};
+        };
+        reads.alive = [tm](uint32_t unit) { return tm->primary().alive(tm->primary().find(static_cast<objects::ObjectId>(unit))); };
+        reads.clear = [tm, sb, player](uint32_t unit, float x, float y) {
+            return game::setup_drag_valid(sb->fog_grid(player), x, y) && sb->setup_drop_clear(*tm, static_cast<objects::ObjectId>(unit), x, y);
+        };
+        reads.sell = [tm, sb, player](uint32_t unit) {
+            return sb && sb->sell_refund(tm->primary(), static_cast<uint8_t>(player), static_cast<objects::ObjectId>(unit));
+        };
+#ifdef ALAMO_UI_HAVE_ABILITIES
+        reads.palette = [tm, sb, player](uint32_t unit) {
+            const auto handle = tm->primary().find(static_cast<objects::ObjectId>(unit));
+            if (!sb || !tm->primary().alive(handle) || tm->primary().owner(handle) != player) return false;
+            ui::SelectedGroup group;
+            group.ids = {unit};
+            std::vector<ui::HudAbility> abilities;
+            ui::group_abilities([sb](int32_t id, uint8_t type) {
+                return sb->ability_display(id, type);
+            }, group, abilities);
+            return !abilities.empty();
+        };
+#endif
+    } else {
+        auto poses = std::make_shared<std::vector<game::DisplayedPose>>(displayed_poses_from_objects(bview_.frame().objects));
+        game::populate_published_battle_input(pv, std::move(poses), pick_input.ray, bview_.space(), local_player(), pick_ctx.fog_visible, pick_ctx.passable_at, ctx, reads);
+    }
     const bool hud_press = controls_.routed.owner[static_cast<size_t>(ui::Button::Left)] == ui::PointerTarget::Hud;
     auto& hud = session_ui_.battle.hud;
     auto result = hud.input.route({controls_.world, controls_.target, ui_.bindings, ctx, pick_ctx, pick_input, hud_press},
@@ -1041,9 +1056,10 @@ void App::battle_input() {
     if (result.sell) observers.sell(*result.sell);
     if (result.palette)
         observers.palette(result.palette, {static_cast<float>(controls_.world.mouse_x()), static_cast<float>(controls_.world.mouse_y())});
-    const bool preview = pick_view && session_ && session_->spec().fleet_groups && sb->fleet_groups_enabled();
-    observers.preview(pick_ctx.view, *tm, local_player(), session_ui_.orders.selection(),
-                      preview ? session_ui_.orders.move_aim(controls_.world, ctx) : std::nullopt);
+    const bool preview = tm && pick_view && session_ && session_->spec().fleet_groups && sb->fleet_groups_enabled();
+    if (tm)
+        observers.preview(pick_ctx.view, *tm, local_player(), session_ui_.orders.selection(),
+                          preview ? session_ui_.orders.move_aim(controls_.world, ctx) : std::nullopt);
     for (const auto& ack : result.acks) move_ack(ack);
     if (result.repair) {
         ++totals_.tactical.reticle_orders;
@@ -1160,49 +1176,6 @@ void App::battle_input() {
     queue_default_autofire(cmds);  // IDC_ABILITIES_DEFAULT_TO_AUTOFIRE
     voice.resize(cmds.size(), 1);
     route_commands(cmds, voice);
-}
-
-// legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §2.3 (`0x418b0`): the particle by priority attack > guard > double > normal (a double first kills
-// the nearest live normal ack silently), scaled GUI_Move_Acknowledge_Scale_Land / _Space; the radar ping
-// Default_Attack_Click / Default_Click, a double removing the playing Default_Click and playing Default_Double_Click.
-// cu9g t03 (HUD_GAPS §9.2): the land HUD's `ready`: controls not locked and the local bombing run available.
-bool App::bombing_run_ready() const {
-    const auto b = sim::live_battle_view(battle());
-    return b && !story_controls_locked() && b->bombing_run_available(local_player());
-}
-
-// 0x2e7950 / #717 0x2e7bc0 (cancel = 0): a strike pick's toggle (tactical_targeting.hpp).
-void App::strike_toggle(game::WorldPick strike) {
-    std::optional<sim::LiveBattleReadView> rv;
-    take_targeting(session_ui_.battle.targeting.toggle_strike(strike, targeting_context(rv)));
-}
-
-// The targeting module's view of this frame: `rv` holds the battle read view while the context is used.
-game::TargetingContext App::targeting_context(std::optional<sim::LiveBattleReadView>& rv) const {
-    game::TargetingContext c;
-    if (const sim::TacticalBattle* b = battle()) c.view = &rv.emplace(*b);
-    c.player = local_player();
-    c.space = bview_.space();
-    c.controls_locked = story_controls_locked();
-    const galactic::GalacticSim* g = galaxy();
-    if (g && c.player >= 0 && static_cast<size_t>(c.player) < g->players().size()) {
-        const uint32_t fi = g->players()[static_cast<size_t>(c.player)].faction;
-        if (fi < g->rules().factions.size()) c.faction = &g->rules().factions[fi];
-    }
-    return c;
-}
-
-// Plays a targeting result's cues and queues its commands (`cmds`: none from a toggle or Esc).
-void App::take_targeting(const game::TargetingResult& r, std::vector<commands::EventData>* cmds) {
-    for (const game::TargetingCue& c : r.cues) {
-        switch (c.kind) {
-            case game::TargetingCue::Kind::TypeSfx: audio_.ui(data_.types.get_string(c.type, c.tag)); break;
-            case game::TargetingCue::Kind::FactionSfx: audio_.faction_sfx(c.tag); break;
-            case game::TargetingCue::Kind::Negative: audio_.negative_feedback(); break;
-        }
-    }
-    if (cmds)
-        for (const commands::EventData& e : r.commands) cmds->push_back(e);
 }
 
 // #718 0x2f4e90 [H]: the first press of the battle latches the switch (HUD +0x2040) and, when the switch's animation ends

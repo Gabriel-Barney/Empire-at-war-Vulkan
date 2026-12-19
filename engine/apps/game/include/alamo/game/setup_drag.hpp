@@ -5,6 +5,7 @@
 // owner (0x3bd840: 0x4c0e00 on the owner's grid [H]). Render-free: the app feeds the ground points and the fog grid.
 
 #include <cstdint>
+#include <span>
 
 #include "alamo/commands/command.hpp"
 
@@ -29,6 +30,19 @@ struct SetupDragPoint {
 SetupDragPoint setup_drag_point(const SetupDrag& d, float ground_x, float ground_y);
 // 0x3bd840 [H]: valid when the owner's fog grid exists and the point is not fogged on it (FogGrid::fogged_at = 0x4c0e00).
 bool setup_drag_valid(const tactical::fog::FogGrid* owner_grid, float x, float y);
+// #1934: render-free cell test matching FogGrid::fogged_at over copied FOW cells (zero live FogGrid* read).
+bool setup_drag_valid_cells(bool valid, uint32_t width, uint32_t height, float x0, float y0, float x1, float y1,
+                            float cell_w, float cell_h, std::span<const uint8_t> state, float x, float y);
+// #1934: overload accepting a published render::FogFrameInput* (or compatible fog snapshot) without coupling alamo_game_core to alamo_render.
+template <typename PublishedFog>
+    requires requires(const PublishedFog& f) {
+        f.valid; f.width; f.height; f.x0; f.y0; f.x1; f.y1; f.cell_w; f.cell_h; f.state;
+    }
+inline bool setup_drag_valid(const PublishedFog* fog, float x, float y) {
+    if (!fog) return false;
+    return setup_drag_valid_cells(fog->valid, fog->width, fog->height, fog->x0, fog->y0, fog->x1, fog->y1,
+                                  fog->cell_w, fog->cell_h, fog->state, x, y);
+}
 // Command 31 SetupPhaseMove: object, x, y, z, angle (degrees).
 commands::EventData setup_move_event(uint32_t unit, const SetupDragPoint& p, float facing_deg);
 // #1281 (0x3bd840 / 0x3bded0, 0x3bf660 [H]): the invalid-drag tint. The dragged unit on an invalid spot carries the steady

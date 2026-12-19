@@ -77,8 +77,6 @@ engine/apps/game/app/app_options.cpp	App::space_weapon	indirect_helper	const sim
 engine/apps/game/app/app_options.cpp	App::space_weapon	indirect_helper	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_probe.cpp	App::battle_units	direct_host	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_probe.cpp	App::battle_units	indirect_helper	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
-engine/apps/game/app/app_screens.cpp	App::build_radar_terrain	direct_host	const sim::TacticalMode* tm = session_->host().modes().top_tactical();	1
-engine/apps/game/app/app_screens.cpp	App::build_radar_terrain	indirect_helper	const sim::TacticalMode* tm = session_->host().modes().top_tactical();	1
 engine/apps/game/app/app_screens.cpp	App::fill_cursor_hover	direct_host	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_screens.cpp	App::fill_cursor_hover	indirect_helper	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_screens.cpp	App::open_story_summary	direct_host	if (sim::StorySession* story = session_->host().story()) story->mark_holocron_read(v.selected_index);	1

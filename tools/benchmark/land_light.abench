@@ -1,0 +1,13 @@
+ALAMO_BENCH 2
+name land_light
+description Utapau light land skirmish, forces x1, Rebel AI against Empire
+make --bench-map _MP_LAND_UTAPAU --bench-human Empire --bench-ai Rebel --bench-scale 1 --bench-save-after 180 --bench-seed 1
+ticks 180
+host game
+mode realtime
+live_land 1
+preset bm-low
+camera_anchor start
+camera 0 0 0 0 50 45 850
+camera 90 90 60 0 110 38 720
+camera 180 -60 80 0 170 42 820

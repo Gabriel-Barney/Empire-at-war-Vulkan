@@ -26,6 +26,7 @@
 #include "alamo/render/snapshot_exchange.hpp"
 #include "alamo/render/transient_effects.hpp"
 #include "alamo/render/weather_fx.hpp"
+#include "battle_overlays.hpp"
 
 namespace alamo::game {
 
@@ -132,6 +133,10 @@ private:
     render::AbilityFxTracker ability_fx_;
     std::shared_ptr<const render::SimSnapshot> prev_snapshot_;
     uint64_t prior_completed_ns_ = 0;
+    std::vector<uint8_t> surface_fx_types_;
+    uint32_t overlay_pulse_serial_seen_ = 0;
+    bool radar_gravity_synced_ = false;
+    std::vector<objects::ObjectId> radar_gravity_held_;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     TacticalHudCopy hud_scratch_;
     std::shared_ptr<const TacticalHudCopy> last_hud_;
@@ -167,6 +172,11 @@ inline std::shared_ptr<const TacticalHudCopy> published_hud_copy(const render::P
 // #1914 (05c): typed accessor for copied tactical order-feedback facts published alongside the snapshot.
 inline std::shared_ptr<const CopiedOrderFacts> published_order_facts(const render::PublishedSnapshot& pub) {
     return std::static_pointer_cast<const CopiedOrderFacts>(pub.order_facts_payload);
+}
+
+// #1934: typed accessor for immutable per-tick land/space overlay and radar deltas captured on the owner.
+inline std::shared_ptr<const PublishedOverlayRadarBatch> published_overlay_radar(const render::PublishedSnapshot& pub) {
+    return std::static_pointer_cast<const PublishedOverlayRadarBatch>(pub.overlay_radar_payload);
 }
 
 #ifdef ALAMO_GAME_HAVE_UI

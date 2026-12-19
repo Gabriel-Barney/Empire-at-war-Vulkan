@@ -55,6 +55,7 @@ bool OrderTranslator::is_selectable(const OrderContext& ctx, uint32_t id) const 
         const PickSphere* s = find_item(ctx.galactic_items, id);
         return s && s->kind != PickKind::Planet && s->owner == ctx.local_player;
     }
+    if (ctx.owner_of) return ctx.owner_of(id) == ctx.local_player;
     const tactical::TreeMembership* m = ctx.trees ? ctx.trees->membership(id) : nullptr;
     return m && m->owner == ctx.local_player;
 }
@@ -64,6 +65,8 @@ bool OrderTranslator::is_hostile(const OrderContext& ctx, uint32_t id) const {
     if (ctx.mode == UiMode::Galactic) {
         const PickSphere* s = find_item(ctx.galactic_items, id);
         owner = s ? s->owner : -1;
+    } else if (ctx.owner_of) {
+        owner = ctx.owner_of(id);
     } else if (const tactical::TreeMembership* m = ctx.trees ? ctx.trees->membership(id) : nullptr) {
         owner = m->owner;
     }
@@ -95,8 +98,19 @@ void OrderTranslator::update(const InputState& in, const Bindings& keys, const O
 }
 
 void OrderTranslator::tactical(const InputState& in, const OrderContext& ctx) {
-    if (!ctx.trees) return;
-    const tactical::SpatialTree& all = ctx.trees->all();
+    if (!ctx.trees && !ctx.pick_at) return;
+    const auto pick_px = [&](int32_t px, int32_t py) -> std::optional<PickHit> {
+        const tactical::Ray r = pixel_ray(ctx.view, px, py);
+        if (ctx.pick_at) return ctx.pick_at(r);
+        return pick_world(ctx.trees->all(), ctx.view, r, ctx.pick_filter, qctx_, ctx.pick_tests);
+    };
+    const auto box_rect = [&](const DragRect& rect) -> std::vector<uint32_t> {
+        if (ctx.box_select_fn) return ctx.box_select_fn(rect);
+        if (!ctx.trees || ctx.local_player < 0 || static_cast<uint32_t>(ctx.local_player) >= ctx.trees->player_count())
+            return {};
+        const auto& tree = ctx.trees->player(static_cast<uint32_t>(ctx.local_player));
+        return box_select(tree, ctx.view, rect, ctx.pick_filter, qctx_);
+    };
     const ButtonState& lb = in.button(Button::Left);
     const ButtonState& rb = in.button(Button::Right);
     // q6 t19 (OBJECT_SCRIPTS §10.3): the box pick 0x267680 skips hidden models as the point pick does, so the pick
@@ -106,12 +120,9 @@ void OrderTranslator::tactical(const InputState& in, const OrderContext& ctx) {
 
     if (lb.drag_ended) {
         std::vector<uint32_t> ids;
-        if (ctx.local_player >= 0 && static_cast<uint32_t>(ctx.local_player) < ctx.trees->player_count()) {
-            const auto& tree = ctx.trees->player(static_cast<uint32_t>(ctx.local_player));
-            for (uint32_t id : box_select(tree, ctx.view, lb.drag, ctx.pick_filter, qctx_))
-                if (!box_skipped(id) && is_selectable(ctx, id))
-                    for (uint32_t m : squad_of(ctx, id)) ids.push_back(m);  // #1081: the member's whole squad
-        }
+        for (uint32_t id : box_rect(lb.drag))
+            if (!box_skipped(id) && is_selectable(ctx, id))
+                for (uint32_t m : squad_of(ctx, id)) ids.push_back(m);  // #1081: the member's whole squad
         if (in.shift()) ids.insert(ids.end(), sel_.begin(), sel_.end());
         if (!ids.empty() || !sel_.empty()) emit_select(std::move(ids));
     } else if (lb.click && wp_cursor) {
@@ -120,14 +131,13 @@ void OrderTranslator::tactical(const InputState& in, const OrderContext& ctx) {
         // 0x1f). No facing: the left button sets no move anchor in the default scheme, and a left drag is the box.
         if (!lb.in_double_press && !sel_.empty()) ground_move(in, ctx, in.mouse_x(), in.mouse_y(), false, false);
     } else if (lb.click) {
-        const auto hit = pick_world(all, ctx.view, pixel_ray(ctx.view, in.mouse_x(), in.mouse_y()), ctx.pick_filter, qctx_, ctx.pick_tests);
+        const auto hit = pick_px(in.mouse_x(), in.mouse_y());
         if (hit && is_selectable(ctx, hit->id)) {
             if (lb.double_click && ctx.type_of) {
                 const uint32_t type = ctx.type_of(hit->id);
                 const DragRect screen{0, 0, static_cast<int32_t>(ctx.view.width) - 1, static_cast<int32_t>(ctx.view.height) - 1};
                 std::vector<uint32_t> ids;
-                const auto& tree = ctx.trees->player(static_cast<uint32_t>(ctx.local_player));
-                for (uint32_t id : box_select(tree, ctx.view, screen, ctx.pick_filter, qctx_))
+                for (uint32_t id : box_rect(screen))
                     if (!box_skipped(id) && is_selectable(ctx, id) && ctx.type_of(id) == type) ids.push_back(id);
                 if (in.shift()) ids.insert(ids.end(), sel_.begin(), sel_.end());
                 emit_select(std::move(ids));
@@ -167,7 +177,7 @@ void OrderTranslator::tactical(const InputState& in, const OrderContext& ctx) {
             // The double click of the order button acts at the press (action 2 in the alternate table), unless the press
             // is on an own selectable object (that double click selects every one of its type on the release). Nothing
             // with the waypoint cursor (#1060: action 2 has no case for 0x1f).
-            const auto hit = pick_world(all, ctx.view, pixel_ray(ctx.view, in.mouse_x(), in.mouse_y()), ctx.pick_filter, qctx_, ctx.pick_tests);
+            const auto hit = pick_px(in.mouse_x(), in.mouse_y());
             if (!wp_cursor && !(hit && is_selectable(ctx, hit->id))) right_double(in, ctx);
         } else if (right_click) {
             // #469 (0x3296c [H]): an unmoved right click (InputConfig::exact_right_click; a moved press is the camera's
@@ -249,10 +259,14 @@ uint8_t OrderTranslator::move_flags(const InputState& in, bool dbl) {
 
 // Order button release (default scheme action 13 -> `0x41f70`): the cursor action at the release point.
 void OrderTranslator::right_release(const InputState& in, const OrderContext& ctx) {
+    const auto pick_cur = [&]() -> std::optional<PickHit> {
+        const tactical::Ray r = pixel_ray(ctx.view, in.mouse_x(), in.mouse_y());
+        if (ctx.pick_at) return ctx.pick_at(r);
+        return ctx.trees ? pick_world(ctx.trees->all(), ctx.view, r, ctx.pick_filter, qctx_, ctx.pick_tests) : std::nullopt;
+    };
     if (toggle_force_attack_) {
         // #430 (0x39980 / 0x41f70 [H]): with Attack armed only an attack: a hostile object, else no order; the toggle stays.
-        const auto target = pick_world(ctx.trees->all(), ctx.view, pixel_ray(ctx.view, in.mouse_x(), in.mouse_y()), ctx.pick_filter,
-                                       qctx_, ctx.pick_tests);
+        const auto target = pick_cur();
         if (target && is_hostile(ctx, target->id)) {
             waypoint_mode_ = false;
             commands::EventData e = ev::attack(target->id, sel_);
@@ -261,9 +275,7 @@ void OrderTranslator::right_release(const InputState& in, const OrderContext& ct
         }
         return;
     }
-    const auto hit = toggle_force_move_ ? std::nullopt  // the Move toggle - a ground move whatever is under the cursor
-                                        : pick_world(ctx.trees->all(), ctx.view, pixel_ray(ctx.view, in.mouse_x(), in.mouse_y()),
-                                                     ctx.pick_filter, qctx_, ctx.pick_tests);
+    const auto hit = toggle_force_move_ ? std::nullopt : pick_cur();  // the Move toggle - a ground move whatever is under the cursor
     if (hit) {
         waypoint_mode_ = false;  // any other order ends an Alt run
         const bool attack = is_hostile(ctx, hit->id);
@@ -282,9 +294,12 @@ void OrderTranslator::right_release(const InputState& in, const OrderContext& ct
 
 // Double click of the order button (action 14, spec §1.3): acts at the press point; tactical modes only.
 void OrderTranslator::right_double(const InputState& in, const OrderContext& ctx) {
-    const auto hit = toggle_force_move_ ? std::nullopt  // the Move toggle - a ground move whatever is under the cursor
-                                        : pick_world(ctx.trees->all(), ctx.view, pixel_ray(ctx.view, in.mouse_x(), in.mouse_y()),
-                                                     ctx.pick_filter, qctx_, ctx.pick_tests);
+    const tactical::Ray r = pixel_ray(ctx.view, in.mouse_x(), in.mouse_y());
+    const auto hit = toggle_force_move_
+                         ? std::nullopt  // the Move toggle - a ground move whatever is under the cursor
+                         : (ctx.pick_at ? ctx.pick_at(r)
+                                        : (ctx.trees ? pick_world(ctx.trees->all(), ctx.view, r, ctx.pick_filter, qctx_, ctx.pick_tests)
+                                                     : std::nullopt));
     if (!hit && toggle_force_attack_) return;  // #430: Attack armed - no ground order
     if (hit) {
         if (!is_hostile(ctx, hit->id)) return;  // a double click on a friendly object adds nothing
@@ -305,9 +320,11 @@ std::optional<MoveAim> OrderTranslator::move_aim(const InputState& in, const Ord
     if (!alternate_ && waypoint_cursor() && !in.alt()) return std::nullopt;
     MoveAim aim;
     if (!ground_point(ctx, rb.drag.x0, rb.drag.y0, aim.anchor)) return std::nullopt;
-    if (ctx.trees && !toggle_force_move_ && !waypoint_cursor()) {  // a press on an object is an object order, not a ground move
+    if ((ctx.trees || ctx.pick_at) && !toggle_force_move_ && !waypoint_cursor()) {  // a press on an object is an object order, not a ground move
+        const tactical::Ray r = pixel_ray(ctx.view, rb.drag.x0, rb.drag.y0);
         tactical::QueryContext q = qctx_;
-        if (pick_world(ctx.trees->all(), ctx.view, pixel_ray(ctx.view, rb.drag.x0, rb.drag.y0), ctx.pick_filter, q, ctx.pick_tests))
+        const auto hit = ctx.pick_at ? ctx.pick_at(r) : pick_world(ctx.trees->all(), ctx.view, r, ctx.pick_filter, q, ctx.pick_tests);
+        if (hit)
             return std::nullopt;
     }
     const int32_t ddx = rb.drag.x1 - rb.drag.x0, ddy = rb.drag.y1 - rb.drag.y0;
@@ -341,7 +358,10 @@ void OrderTranslator::ground_move(const InputState& in, const OrderContext& ctx,
             Vec3 a;
             if (!ground_point(ctx, rb.drag.x0, rb.drag.y0, a)) return;
             const float ang = angle_deg(a, p);
-            const auto on = pick_world(ctx.trees->all(), ctx.view, pixel_ray(ctx.view, rb.drag.x0, rb.drag.y0), ctx.pick_filter, qctx_, ctx.pick_tests);
+            const tactical::Ray ra = pixel_ray(ctx.view, rb.drag.x0, rb.drag.y0);
+            const auto on = ctx.pick_at ? ctx.pick_at(ra)
+                                        : (ctx.trees ? pick_world(ctx.trees->all(), ctx.view, ra, ctx.pick_filter, qctx_, ctx.pick_tests)
+                                                     : std::nullopt);
             if (on && std::binary_search(sel_.begin(), sel_.end(), on->id)) {
                 e = commands::EventData(commands::EventType::Facing);  // rotate only
                 e.set_f("angle", ang).set_ids("units", std::vector<uint32_t>{});

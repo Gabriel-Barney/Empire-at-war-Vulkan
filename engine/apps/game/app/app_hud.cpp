@@ -363,7 +363,7 @@ void App::build_tactical_hud() {
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     const auto pub = bview_.latest_publication();
     const auto hc = pub ? published_hud_copy(*pub) : nullptr;
-    if ((bench_live_space() || !session_) && hc && hc->has_full_data()) {
+    if ((bench_live_battle() || !session_) && hc && hc->has_full_data()) {
         // Decision B / #1924: Full tactical HUD built strictly from immutable PublishedSnapshot + BattleView::StartInfo
         // with zero live GameSession / TacticalBattle / GalacticSim / ObjectStore reads.
         const auto& si = bview_.start_info();
@@ -446,7 +446,8 @@ void App::build_tactical_hud() {
         battle_overlays_.regions([hc](int32_t owner) { return hc->is_enemy(owner); }, bview_.frame().objects,
                                  local_player(), !bview_.space(), ui_.tactical_hud.reinforce_list_open(),
                                  session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement), now_s_);
-        observers.fill(nullptr, nullptr, local_player(),
+        const auto pv = pub ? published_pick_view(*pub) : nullptr;
+        observers.fill_published(pv.get(), local_player(),
                        [this](objects::TypeIndex type) { return type_label(data_, ui_.text, type); }, hf);
         hf.reticles = &ui_.tactical_config.reticles;
         hf.images = &hud_images_;
@@ -596,7 +597,7 @@ void App::build_tactical_hud() {
         v.faction_icon = space_weapon_faction_icon(local_faction());
         if (bview_.space() && battle()) space_weapon(v.space_weapon_icon, v.space_weapon_ready);
         v.tsw_pressed = session_ui_.battle.tsw_pressed;
-        const bool measure = bench_live_space() && driver_.bench.ticked && (opt_.frame_policy != "shared" || opt_.crc_every == 1);
+        const bool measure = bench_live_battle() && driver_.bench.ticked && (opt_.frame_policy != "shared" || opt_.crc_every == 1);
         HudCopySample sample;
         if (measure) {
             sample.tick = session_->host().frame();
@@ -745,37 +746,54 @@ void App::tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* sp
             // backdrops (Forest_Backdrop_Large: a huge bounding sphere owned by the neutral player) are never hovered.
             // [port] The candidates are those HUD units (owned, with an icon) among the world pick's tree candidates.
             // `units` is already sorted in ascending id order, so binary-search it directly with zero heap allocation.
-            const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
-            auto& hc = session_ui_.battle.hover_cache;
-            const ui::CameraParams cp = bview_.camera_params(targets_.width, targets_.height);
-            const Vec3 eye{cp.eye.x, cp.eye.y, cp.eye.z};
-            const Vec3 look{cp.target.x, cp.target.y, cp.target.z};
-            const uint64_t f = tm ? tm->frame() : ~uint64_t{0};
-            const bool same_ray = tm && hc.frame == f && hc.mx == mx && hc.my == my &&
-                                  hc.eye.x == eye.x && hc.eye.y == eye.y && hc.eye.z == eye.z &&
-                                  hc.look.x == look.x && hc.look.y == look.y && hc.look.z == look.z;
-            if (same_ray) {
-                hover = hc.hover;
-            } else if (const ui::WorldPickTests* base = tm ? world_pick_tests() : nullptr) {
-                const auto& hud_types = ui_.hud_types;
-                ui::WorldPickTests tests = *base;
-                tests.skip = [&units, &hud_types, inner = base->skip](uint32_t id) {
-                    const auto it = std::lower_bound(units.begin(), units.end(), id,
-                                                     [](const ui::HudUnit& u, uint32_t k) { return u.id < k; });
-                    const bool pickable = it != units.end() && it->id == id && it->owner >= 0 &&
-                                          it->type < hud_types.size() && !hud_types[it->type].icon_name.empty();
-                    return !pickable || (inner && inner(id));
-                };
-                tactical::QueryContext qc;
-                if (const auto hit = ui::pick_world(tm->trees().all(), hf.world.view, ui::pixel_ray(hf.world.view, mx, my),
-                                                    tactical::kSkipDead, qc, &tests))
-                    hover = hit->id;
-                hc.frame = f;
-                hc.mx = mx;
-                hc.my = my;
-                hc.eye = eye;
-                hc.look = look;
-                hc.hover = hover;
+            if (bench_live_battle() || !session_) {
+                if (const auto pub = bview_.latest_publication()) {
+                    if (const auto pv = published_pick_view(*pub)) {
+                        const auto poses = displayed_poses_from_objects(bview_.frame().objects);
+                        const auto hit = game::pick_displayed_world(*pv, poses, hf.world.view, ui::pixel_ray(hf.world.view, mx, my));
+                        if (hit) {
+                            const auto it = std::lower_bound(units.begin(), units.end(), hit->id,
+                                                             [](const ui::HudUnit& u, uint32_t k) { return u.id < k; });
+                            if (it != units.end() && it->id == hit->id && it->owner >= 0 &&
+                                it->type < ui_.hud_types.size() && !ui_.hud_types[it->type].icon_name.empty()) {
+                                hover = hit->id;
+                            }
+                        }
+                    }
+                }
+            } else {
+                const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
+                auto& hc = session_ui_.battle.hover_cache;
+                const ui::CameraParams cp = bview_.camera_params(targets_.width, targets_.height);
+                const Vec3 eye{cp.eye.x, cp.eye.y, cp.eye.z};
+                const Vec3 look{cp.target.x, cp.target.y, cp.target.z};
+                const uint64_t f = tm ? tm->frame() : ~uint64_t{0};
+                const bool same_ray = tm && hc.frame == f && hc.mx == mx && hc.my == my &&
+                                      hc.eye.x == eye.x && hc.eye.y == eye.y && hc.eye.z == eye.z &&
+                                      hc.look.x == look.x && hc.look.y == look.y && hc.look.z == look.z;
+                if (same_ray) {
+                    hover = hc.hover;
+                } else if (tm) if (const ui::WorldPickTests* base = world_pick_tests()) {
+                    const auto& hud_types = ui_.hud_types;
+                    ui::WorldPickTests tests = *base;
+                    tests.skip = [&units, &hud_types, inner = base->skip](uint32_t id) {
+                        const auto it = std::lower_bound(units.begin(), units.end(), id,
+                                                         [](const ui::HudUnit& u, uint32_t k) { return u.id < k; });
+                        const bool pickable = it != units.end() && it->id == id && it->owner >= 0 &&
+                                              it->type < hud_types.size() && !hud_types[it->type].icon_name.empty();
+                        return !pickable || (inner && inner(id));
+                    };
+                    tactical::QueryContext qc;
+                    if (const auto hit = ui::pick_world(tm->trees().all(), hf.world.view, ui::pixel_ray(hf.world.view, mx, my),
+                                                        tactical::kSkipDead, qc, &tests))
+                        hover = hit->id;
+                    hc.frame = f;
+                    hc.mx = mx;
+                    hc.my = my;
+                    hc.eye = eye;
+                    hc.look = look;
+                    hc.hover = hover;
+                }
             }
         }
     }
@@ -797,8 +815,17 @@ std::optional<game::ReticleHit> App::battle_reticle(const ui::OrderContext& ctx)
 
 // HUD_GAPS §1.4: OR of CombatSystem::can_repair_hardpoints over the local player's selected units.
 bool App::selection_can_repair() const {
-    const sim::TacticalBattle* b = battle();
-    if (!b) return false;
+    const sim::TacticalBattle* b = bench_live_battle() ? nullptr : battle();
+    if (!b) {
+        const auto pub = bview_.latest_publication();
+        const auto pv = pub ? published_pick_view(*pub) : nullptr;
+        if (!pv) return false;
+        for (const uint32_t u : session_ui_.orders.selection()) {
+            const game::PublishedPickObject* po = pv->find(u);
+            if (po && po->owner == local_player() && po->can_repair_hardpoints) return true;
+        }
+        return false;
+    }
     const sim::LiveBattleReadView rv(*b);  // #811
     for (const uint32_t u : session_ui_.orders.selection()) {
         const auto uid = static_cast<tactical::combat::ObjectId>(u);

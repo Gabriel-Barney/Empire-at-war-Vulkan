@@ -298,6 +298,53 @@ void test_stop_and_join_wakes_blocked_watcher() {
     CHECK(s.missing_display_samples == 1);
 }
 
+// #1934: Independent land skirmish latency & immediate local feedback correlation test.
+void test_land_skirmish_latency_and_immediate_feedback_1934() {
+    alamo::test::section("land_skirmish_latency_and_immediate_feedback_1934");
+    PresentLatencyTracker land_tracker;
+    std::atomic<int64_t> fake_now{0};
+    land_tracker.set_clock([&fake_now] { return fake_now.load(); });
+    land_tracker.start([](uint64_t, uint64_t, uint64_t, bool& out_retired) {
+        out_retired = false;
+        return true;
+    });
+
+    // Simulate a 30 Hz land skirmish: local infantry select + move admitted while frames present independently.
+    const int64_t base = 5'000 * kMs;
+    const uint64_t land_req_id = 101;
+    const int64_t enqueue_ns = base + 2 * kMs;          // immediate local feedback on input frame 1
+    const int64_t effect_pub_ns = base + 33 * kMs;      // tick 1 published at +33 ms
+    const int64_t display_f1_ns = base + 12 * kMs;      // frame 1 displays immediate local flash (tick 0)
+    const int64_t display_f2_ns = base + 42 * kMs;      // frame 2 displays authoritative tick 1
+
+    fake_now.store(display_f1_ns);
+    land_tracker.record_request_enqueued(land_req_id, enqueue_ns, /*input_frame=*/1);
+    land_tracker.record_tick_published(0, base);
+    land_tracker.record_frame_presented(1, 1, 1, 0, base + 4 * kMs, base + 5 * kMs, true);
+    CHECK(wait_until_completed(land_tracker, 1));
+
+    // Owner admits request for tick 1, publishes tick 1, frame 2 presents tick 1.
+    fake_now.store(display_f2_ns);
+    land_tracker.record_request_scheduled(land_req_id, 1);
+    land_tracker.record_tick_published(1, effect_pub_ns);
+    land_tracker.record_frame_presented(2, 1, 2, 1, effect_pub_ns + 2 * kMs, effect_pub_ns + 3 * kMs, true);
+    CHECK(wait_until_completed(land_tracker, 2));
+
+    land_tracker.stop_and_join();
+
+    const PresentLatencySummary s = land_tracker.summary();
+    CHECK(s.total_frames == 2);
+    CHECK(s.completed_display_samples == 2);
+    CHECK(s.request_samples == 1);
+    CHECK(s.refusals == 0);
+    // Input-to-display for land_req_id: 42 ms - 2 ms = 40 ms.
+    CHECK(near(s.input_to_display_p50_ms, 40.0));
+    // Publish-to-display for frame 1 (12 ms) and frame 2 (9 ms).
+    CHECK(near(s.publish_to_display_p50_ms, 9.0) || near(s.publish_to_display_p50_ms, 12.0));
+    const std::filesystem::path csv_path = std::filesystem::path(alamo::test::artifact_dir()) / "land_skirmish_latency_1934.csv";
+    CHECK(land_tracker.write_csv(csv_path.string()));
+}
+
 }  // namespace
 
 int main() {
@@ -308,5 +355,6 @@ int main() {
     test_bounded_queue_drops_oldest();
     test_write_csv_exact_header_and_rows();
     test_stop_and_join_wakes_blocked_watcher();
+    test_land_skirmish_latency_and_immediate_feedback_1934();
     return alamo::test::report("alamo_game_present_latency_tests");
 }

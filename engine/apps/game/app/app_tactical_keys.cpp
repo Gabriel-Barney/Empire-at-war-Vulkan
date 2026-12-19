@@ -9,12 +9,20 @@
 
 #include "alamo/tactical/abilities/ability_types.hpp"
 #include "game_app.hpp"
+#include "alamo/game/setup_drag.hpp"
+#include "alamo/sim/battle_read_view.hpp"
 
 namespace alamo_game_app {
 
 bool App::reinforce_available(objects::ObjectId galactic_id) const {
-    const auto b = sim::live_battle_view(battle());
-    return b && !story_controls_locked() && b->reinforce_block(local_player(), galactic_id) == commands::RejectReason::None;
+    if (story_controls_locked()) return false;
+    if (const auto b = sim::live_battle_view(battle()))
+        return b->reinforce_block(local_player(), galactic_id) == commands::RejectReason::None;
+    if (const auto pub = bview_.latest_publication()) {
+        if (const auto pv = published_pick_view(*pub))
+            return pv->reinforce_block(galactic_id) == commands::RejectReason::None;
+    }
+    return false;
 }
 
 // R / b_reinforcement (#463, 0x2e5580 [H]; docs/re/TACTICAL_HOTKEYS.md "Reinforce"): toggle the reinforcement list
@@ -22,7 +30,8 @@ bool App::reinforce_available(objects::ObjectId galactic_id) const {
 // faction +0x2250) and flashes b_reinforcement; a list entry then starts its drop pick (BeginReinforcement). [port] The
 // open gates: a battle, controls not story-locked, and no drop point being picked (0x3400b0: nothing held [M]).
 void App::toggle_reinforcement_list() {
-    const bool allowed = battle() != nullptr && !story_controls_locked() && !session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement);
+    const bool allowed = (battle() != nullptr || bview_.active()) && !story_controls_locked() &&
+                         !session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement);
     if (ui_.tactical_hud.toggle_reinforce_list(allowed) != ui::TacticalHud::ReinforceListToggle::Opened) return;
     audio_.faction_sfx("Reinforcements_Selection_SFXEvent");  // ledger: consumes Faction.Reinforcements_Selection_SFXEvent
     session_ui_.presenter.flash_component("b_reinforcement", hud_consts_.cb_flash_count, now_s_);
@@ -39,14 +48,25 @@ bool App::cancel_picks() {
 // selection selects the first, with no camera move; otherwise the one after (before) the first selected object is
 // selected and the camera centres on it.
 void App::select_cycle(int32_t step) {
+    if (!bview_.active()) return;
     const auto b = sim::live_battle_view(battle());
-    if (!b || !bview_.active()) return;
     const std::vector<render::SnapshotObject>& objs = bview_.frame().objects;  // ascending id
     std::vector<const render::SnapshotObject*> mine;
-    for (const sim::BattleReadView::IconLink& l : b->icon_links()) {
-        const auto it = std::lower_bound(objs.begin(), objs.end(), l.unit,
-                                         [](const render::SnapshotObject& x, objects::ObjectId v) { return x.id < v; });
-        if (it != objs.end() && it->id == l.unit && it->owner == local_player()) mine.push_back(&*it);
+    if (b) {
+        for (const sim::BattleReadView::IconLink& l : b->icon_links()) {
+            const auto it = std::lower_bound(objs.begin(), objs.end(), l.unit,
+                                             [](const render::SnapshotObject& x, objects::ObjectId v) { return x.id < v; });
+            if (it != objs.end() && it->id == l.unit && it->owner == local_player()) mine.push_back(&*it);
+        }
+    } else if (const auto pub = bview_.latest_publication()) {
+        if (const auto pv = published_pick_view(*pub)) {
+            for (const render::SnapshotObject& o : objs) {
+                const game::PublishedPickObject* po = pv->find(static_cast<uint32_t>(o.id));
+                if (po && pv->selectable_by_local(*po) && po->has_movement) mine.push_back(&o);
+            }
+        }
+    } else {
+        return;
     }
     std::sort(mine.begin(), mine.end(), [](const auto* x, const auto* y) { return x->id < y->id; });
     std::vector<uint32_t> ids;
@@ -83,7 +103,7 @@ void App::select_like() {
 // A wing button / F2 / F3: select the wing (`add`: the selection plus the wing); a second press of the same wing within
 // 0.4 s [port], or `centre_only`, centres the camera on the wing's members.
 void App::select_wing(size_t wing, bool add, bool centre_only) {
-    const auto wings = session_ui_.battle.hud.feed().wings();
+    const auto wings = (!session_ || bench_live_battle()) ? ui_.published_hud_reader.wings() : session_ui_.battle.hud.feed().wings();
     if (screen() != Screen::Battle || !bview_.active() || wing >= wings.size() || wings[wing].ids.empty()) return;
     const std::vector<uint32_t>& members = wings[wing].ids;
     const bool again = session_ui_.battle.camera.select_wing(static_cast<int32_t>(wing), now_s_);
@@ -184,6 +204,72 @@ void App::tactical_hotkeys(const std::vector<ui::HotkeyEvent>& hk, std::vector<c
             default: break;
         }
     }
+}
+
+// legacy docs/re/P1_DOUBLE_CLICK_MOVE.md §2.3 (`0x418b0`): the particle by priority attack > guard > double > normal (a double first kills
+// the nearest live normal ack silently), scaled GUI_Move_Acknowledge_Scale_Land / _Space; the radar ping
+// Default_Attack_Click / Default_Click, a double removing the playing Default_Click and playing Default_Double_Click.
+// cu9g t03 (HUD_GAPS §9.2): the land HUD's `ready`: controls not locked and the local bombing run available.
+bool App::bombing_run_ready() const {
+    if (story_controls_locked()) return false;
+    if (const auto b = sim::live_battle_view(battle())) return b->bombing_run_available(local_player());
+    if (const auto pub = bview_.latest_publication())
+        if (const auto pv = published_pick_view(*pub)) return pv->land_targeting.bombing_run_available;
+    return false;
+}
+
+// 0x2e7950 / #717 0x2e7bc0 (cancel = 0): a strike pick's toggle (tactical_targeting.hpp).
+void App::strike_toggle(game::WorldPick strike) {
+    std::optional<sim::LiveBattleReadView> rv;
+    take_targeting(session_ui_.battle.targeting.toggle_strike(strike, targeting_context(rv)));
+}
+
+// The targeting module's view of this frame: `rv` holds the battle read view while the context is used.
+game::TargetingContext App::targeting_context(std::optional<sim::LiveBattleReadView>& rv) const {
+    game::TargetingContext c;
+    if (const sim::TacticalBattle* b = battle()) c.view = &rv.emplace(*b);
+    c.player = local_player();
+    c.space = bview_.space();
+    c.controls_locked = story_controls_locked();
+    const galactic::GalacticSim* g = galaxy();
+    if (g && c.player >= 0 && static_cast<size_t>(c.player) < g->players().size()) {
+        const uint32_t fi = g->players()[static_cast<size_t>(c.player)].faction;
+        if (fi < g->rules().factions.size()) c.faction = &g->rules().factions[fi];
+    } else if (bview_.active()) {
+        const uint32_t fi = data_.rules.find_faction(bview_.start_info().local_faction);
+        if (fi < data_.rules.factions.size()) c.faction = &data_.rules.factions[fi];
+    }
+    if (!c.view && bview_.active()) {
+        if (const auto pub = bview_.latest_publication()) {
+            const auto pv = published_pick_view(*pub);
+            c.published = pv.get();
+            c.session_generation = pub->timing.generation;
+            c.mode_instance = pub->timing.mode_instance;
+            if (pub->snapshot && pub->snapshot->fog) {
+                const auto fog = pub->snapshot->fog;
+                c.fog_visible = [fog](float x, float y) { return game::setup_drag_valid(fog.get(), x, y); };
+            }
+            if (!c.space && !bview_.start_info().land_passability.effective.empty()) {
+                const auto* lp = &bview_.start_info().land_passability;
+                c.passable_at = [lp](float x, float y, uint32_t mask) { return lp->passable_world(x, y, mask); };
+            }
+        }
+        c.preview_channel = session_ui_.battle.preview_channel.get();
+    }
+    return c;
+}
+
+// Plays a targeting result's cues and queues its commands (`cmds`: none from a toggle or Esc).
+void App::take_targeting(const game::TargetingResult& r, std::vector<commands::EventData>* cmds) {
+    for (const game::TargetingCue& c : r.cues) {
+        switch (c.kind) {
+            case game::TargetingCue::Kind::TypeSfx: audio_.ui(data_.types.get_string(c.type, c.tag)); break;
+            case game::TargetingCue::Kind::FactionSfx: audio_.faction_sfx(c.tag); break;
+            case game::TargetingCue::Kind::Negative: audio_.negative_feedback(); break;
+        }
+    }
+    if (cmds)
+        for (const commands::EventData& e : r.commands) cmds->push_back(e);
 }
 
 }  // namespace alamo_game_app

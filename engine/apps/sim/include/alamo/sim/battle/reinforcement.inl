@@ -78,6 +78,7 @@
     // land_drop_valid test 3's blocker filter and footprint (0x3b6170 dc:656398-656492, 0x38de80 [H]): true when `h` is a
     // blocking object for a drop by a human (`human`) or AI issuer, with its footprint box in `out`.
     bool land_drop_blocker(const objects::ObjectStore& st, objects::ObjectHandle h, bool human, DropBox& out) const;
+    bool use_reinforcement_points() const { return catalog_ && catalog_->use_reinforcement_points(); }
     // #1291 slice 2 (the #1291 RE comment, 0x3b6170 step 3 as the setup drag 0x3bd840 calls it [H]): the overlap test of a
     // setup-phase drop of `unit` at (x, y). The setup flags are those of a human issuer (movers count, landing transports
     // only when persistent, mines never); the dragged unit itself is skipped. The slot box = the unit's half extents

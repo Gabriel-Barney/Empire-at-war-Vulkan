@@ -44,6 +44,7 @@ struct BenchNewSave {
     uint32_t seed = 1;                // --bench-seed S
     bool maps = false;                // --bench-maps
     bool live_space = false;          // recipe only, a second AI fleet on the opposing team
+    bool live_land = false;           // recipe only, realtime land skirmish benchmark
     bool active() const { return !out.empty() || maps; }
 };
 

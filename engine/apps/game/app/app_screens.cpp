@@ -783,19 +783,20 @@ ui::RadarFieldPaint App::radar_world_box() const {
 // builds it at the land mode's activation and never repaints it, from the cells' EFFECTIVE flags [H] (radar_land_terrain),
 // so begin_battle builds it from the grid as the setup left it, before any cinematic hides the HUD.
 void App::build_radar_terrain() {
-    const auto b = sim::live_battle_view(battle());
-    if (!b) return;
+    if (!bview_.active() || !bview_.scene()) return;
     auto& radar = session_ui_.battle.radar;
     radar.terrain_built = true;
     radar.terrain.clear();
-    const std::string_view biome = ui::radar_biome(b->terrain_type());
-    if (bview_.space() || b->is_space() || biome.empty()) return;
+    const auto& si = bview_.start_info();
+    const std::string_view biome = ui::radar_biome(si.terrain_type);
+    if (bview_.space() || si.space || biome.empty() || si.land_passability.effective.empty()) return;
     const ui::RadarFieldPaint box = radar_world_box();
     std::array<float, 4> camera_box{};  // #320: the land camera box = the playable box
-    const sim::TacticalMode* tm = session_->host().modes().top_tactical();
-    if (tm) camera_box = {tm->bounds().min.x, tm->bounds().min.y, tm->bounds().max.x, tm->bounds().max.y};
-    radar.terrain = radar_land_terrain(b->map(), b->passability(), radar_.settings.palette(biome), RadarDisplay::terrain_size, box.min_x,
-                                        box.min_y, box.max_x, box.max_y, tm ? &camera_box : nullptr);
+    const bool have_box = si.bounds.max.x - si.bounds.min.x < 1.0e5f;
+    if (have_box) camera_box = {si.bounds.min.x, si.bounds.min.y, si.bounds.max.x, si.bounds.max.y};
+    radar.terrain = radar_land_terrain(bview_.scene()->map(), si.land_passability.effective, si.land_passability.width,
+                                       si.land_passability.height, radar_.settings.palette(biome), RadarDisplay::terrain_size,
+                                       box.min_x, box.min_y, box.max_x, box.max_y, have_box ? &camera_box : nullptr);
 }
 
 void App::update_radar() {
@@ -1114,16 +1115,75 @@ bool App::story_keys_swallowed() const {
 // point under the cursor is passable for a selected land unit (any; space: always).
 void App::fill_cursor_hover(ui::CursorContext& c) {
     using H = ui::CursorContext::Hover;
-    const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
-    const sim::TacticalBattle* tb = battle();
-    if (!tm || !tb) return;
     const uint32_t w = targets_.width, h = targets_.height;
     const ui::View v = ui::make_view(bview_.camera_params(w, h), w, h);
     const tactical::Ray ray = ui::pixel_ray(v, controls_.world.mouse_x(), controls_.world.mouse_y());
+    const std::vector<uint32_t>& sel = session_ui_.orders.selection();
+    auto fill_published = [&]() {
+        // #1934: dedicated/published cursor hover using immutable PublishedPickView + StartInfo passability.
+        const auto pub = bview_.latest_publication();
+        const auto pv = pub ? published_pick_view(*pub) : nullptr;
+        if (!pv) return;
+        const auto poses = displayed_poses_from_objects(bview_.frame().objects);
+        const auto hit = game::pick_displayed_world(*pv, poses, v, ray);
+        if (!hit) {
+            c.hover = H::Ground;
+            if (!c.selection || bview_.space()) return;
+            const terrain::MapData* m = bview_.scene() ? &bview_.scene()->map() : nullptr;
+            if (!m) return;
+            float z = 0.0f;
+            tactical::Vec3 p{};
+            for (int i = 0; i < 4; ++i) {
+                if (!ui::ray_plane_z(ray, z, p)) return;
+                z = m->terrain.sample_height(p.x, p.y);
+            }
+            const auto& lp = bview_.start_info().land_passability;
+            bool any_land = false;
+            for (const uint32_t u : sel) {
+                const game::PublishedPickObject* po = pv->find(u);
+                if (!po || !po->has_movement) continue;
+                any_land = true;
+                if (lp.passable_world(p.x, p.y, po->movement_mask)) return;
+            }
+            c.passable = !any_land;
+            return;
+        }
+        bview_.set_hover(static_cast<uint32_t>(hit->id));
+        const game::PublishedPickObject* target = pv->find(static_cast<uint32_t>(hit->id));
+        if (!target) return;
+        const int32_t me = local_player();
+        if (target->owner == me) c.hover = H::Own;
+        else if (target->owner >= 0 && pv->is_enemy(target->owner)) c.hover = H::Enemy;
+        else if (target->owner >= 0) c.hover = H::Friendly;
+        else c.hover = H::Neutral;
+        if (c.hover == H::Own && me >= 0) c.sellable = target->sellable;
+        if (!c.selection) return;
+        if (c.hover == H::Enemy) {
+            bool attack = false, range = false;
+            for (const uint32_t u : sel) {
+                const game::PublishedPickObject* po = pv->find(u);
+                if (!po || po->owner != me || !po->can_attack) continue;
+                attack = true;
+                if (po->has_movement) range = true;
+            }
+            c.can_attack = attack;
+            c.in_range = range || attack;
+        } else {
+            for (const uint32_t u : sel) {
+                if (u != hit->id && pv->can_garrison(u, static_cast<uint32_t>(hit->id))) {
+                    c.garrisonable = true;
+                    break;
+                }
+            }
+        }
+    };
+    if (bench_live_battle() || !session_) { fill_published(); return; }
+    const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
+    const sim::TacticalBattle* tb = battle();
+    if (!tm || !tb) { fill_published(); return; }
     tactical::QueryContext qc;
     const auto hit = ui::pick_world(tm->trees().all(), v, ray, tactical::kSkipDead, qc, world_pick_tests());
     const sim::LiveBattleReadView rv(*tb);  // #811
-    const std::vector<uint32_t>& sel = session_ui_.orders.selection();
     if (!hit) {
         c.hover = H::Ground;
         if (!c.selection || bview_.space()) return;
@@ -1227,18 +1287,33 @@ void App::update_cursor(ui::HudDrawList& dl) {
         if (!c.over_ui && bview_.active()) fill_cursor_hover(c);
         // A running pick: the targeted-ability cursor (valid on a hit object / any ground point) or the landing-point one.
         if (!c.over_ui && bview_.active()) {
-            const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
-            const auto tb = sim::live_battle_view(battle());
+            const auto live_tm = [&]() -> const sim::TacticalMode* {
+                if (bench_live_battle()) return nullptr;
+                const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
+                return tm;
+            };
+            const sim::TacticalMode* tm = live_tm();
+            const auto tb = tm ? sim::live_battle_view(battle()) : std::optional<sim::LiveBattleReadView>{};
             const ui::TargetingController& targeting = session_ui_.battle.targeting.picks().ability();
-            if (session_ui_.battle.targeting.picks().is(game::WorldPick::Ability) && tm && tb) {
+            if (session_ui_.battle.targeting.picks().is(game::WorldPick::Ability)) {
                 bool hit_friendly = false;
                 if (targeting.target_kind() == ui::TargetKind::Object) {
                     const ui::View v = ui::make_view(bview_.camera_params(targets_.width, targets_.height), targets_.width, targets_.height);
-                    tactical::QueryContext qc;
-                    const auto hit = ui::pick_world(tm->trees().all(), v, ui::pixel_ray(v, controls_.world.mouse_x(), controls_.world.mouse_y()),
-                                                    tactical::kSkipDead, qc, world_pick_tests());
-                    c.target_valid = hit.has_value();  // no object under the cursor: the pick keeps waiting
-                    hit_friendly = hit && !tb->is_enemy(local_player(), tb->combat_owner(static_cast<tactical::combat::ObjectId>(hit->id)));
+                    const tactical::Ray ray = ui::pixel_ray(v, controls_.world.mouse_x(), controls_.world.mouse_y());
+                    if (tm && tb) {
+                        tactical::QueryContext qc;
+                        const auto hit = ui::pick_world(tm->trees().all(), v, ray, tactical::kSkipDead, qc, world_pick_tests());
+                        c.target_valid = hit.has_value();  // no object under the cursor: the pick keeps waiting
+                        hit_friendly = hit && !tb->is_enemy(local_player(), tb->combat_owner(static_cast<tactical::combat::ObjectId>(hit->id)));
+                    } else if (const auto pub = bview_.latest_publication()) {
+                        if (const auto pv = published_pick_view(*pub)) {
+                            const auto poses = displayed_poses_from_objects(bview_.frame().objects);
+                            const auto hit = game::pick_displayed_world(*pv, poses, v, ray);
+                            c.target_valid = hit.has_value();
+                            const game::PublishedPickObject* po = hit ? pv->find(static_cast<uint32_t>(hit->id)) : nullptr;
+                            hit_friendly = po && !pv->is_enemy(po->owner);
+                        }
+                    }
                 }
                 c.targeting = ui::ability_pick_cursor(targeting.target_kind(), targeting.ability_type(), bview_.space(), hit_friendly);
             } else if (session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement)) {

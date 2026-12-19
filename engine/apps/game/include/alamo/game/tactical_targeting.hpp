@@ -78,13 +78,21 @@ struct TargetBlob {
     float color[4] = {1, 1, 1, 1};
 };
 
+class PreviewQueryChannel;
+
 // What the host knows of the battle this frame.
 struct TargetingContext {
-    const sim::BattleReadView* view = nullptr;  // null: no battle (every pick that needs one ends silently)
+    const sim::BattleReadView* view = nullptr;  // null: use `published` when present, else no battle
+    const PublishedPickView* published = nullptr;  // #1934: immutable published battle facts (zero live sim reads)
     int32_t player = -1;                        // the local player
     bool space = false;
     bool controls_locked = false;                       // the story's control lock
     const galactic::FactionRules* faction = nullptr;    // the local faction (blob styles); null: no blob
+    std::function<bool(float, float)> fog_visible;      // #1934: published FOW check (true = visible / not fogged)
+    std::function<bool(float, float, uint32_t)> passable_at;  // #1934: published land passability check
+    PreviewQueryChannel* preview_channel = nullptr;
+    uint64_t session_generation = 0;
+    uint64_t mode_instance = 0;
 };
 
 // One frame's world input for the running pick.

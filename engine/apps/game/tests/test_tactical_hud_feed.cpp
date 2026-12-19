@@ -20,6 +20,7 @@
 #include "alamo/game/tactical_hud_feed.hpp"
 #include "alamo/game/presentation_lifetime.hpp"
 #include "alamo/game/battle_observers.hpp"
+#include "alamo/game/world_pick.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_store.hpp"
 #include "alamo/objects/object_types.hpp"
@@ -717,6 +718,101 @@ void team_containers() {
     CHECK(reader.units[0].team == 0);
 }
 
+// #1934: Land TacticalHudCopy -> TacticalHudReader::fill_full round-trip parity (infantry teams, build pads,
+// weather, surface icons, path overlays, bombing run / bombardment, reinforcements, hovered status, sell/palette).
+void land_copied_hud_roundtrip_1934() {
+    Scene s;
+    s.v.space = false;
+    s.v.standalone = true;
+    s.v.show_path_lines = true;
+    s.view.space = false;
+    s.view.production_on = true;
+    s.view.player(kMe).bombing_run_available = true;
+    s.view.player(kMe).bombing_run_cooldown_fraction = 0.75f;
+    s.view.player(kMe).bombardment_shown = true;
+    s.view.player(kMe).bombardment_available = true;
+    s.view.player(kMe).bombardment_recharge = 1.0f;
+    s.view.player(kMe).reserves = {{801, 4}, {802, 4}};
+    s.view.player(kMe).population_used = 3.0f;
+    s.view.player(kMe).population_cap = 10.0f;
+    s.view.weather_affected_players.insert(kMe);
+
+    s.view.icons.push_back({10, 10});
+    s.view.unit(10).can_attack = true;
+    s.view.unit(10).movable = true;
+    s.view.unit(10).movement.has_goal = true;
+    s.view.unit(10).movement.goal = {80.0f, 90.0f};
+    s.view.unit(10).hud.surface = 12;
+    s.view.unit(10).hud.surface_icon = "i_surface_good";
+    s.view.unit(10).land_path = {{10.0f, 20.0f}, {80.0f, 90.0f}};
+    s.view.unit(10).container = 100;
+    s.view.unit(11).container = 100;
+
+    s.units.resize(2);
+    s.units[0].id = 10;
+    s.units[0].owner = kMe;
+    s.units[0].selected = true;
+    s.units[1].id = 11;
+    s.units[1].owner = kMe;
+    s.units[1].selected = true;
+    s.selection = {10, 11};
+    s.v.selection = s.selection;
+
+    game::TacticalHudCopy copy;
+    std::vector<ui::HudObjective> objs = {{"", U"Take the landing zone"}};
+    game::TacticalHudExtra extra;
+    extra.paused = false;
+    extra.fast_forward = true;
+    extra.objectives = objs;
+    CHECK(copy.capture(5, s.view, nullptr, s.v, s.units, &extra));
+    CHECK(copy.has_full_data());
+    CHECK(copy.digest() != 0);
+    CHECK(copy.meta().fast_forward);
+
+    ui::TacticalHudFrame direct_hf;
+    s.feed.fill(&s.view, nullptr, nullptr, s.v, s.units, direct_hf);
+
+    ui::TacticalHudFrame pub_hf;
+    std::vector<ui::HudUnit> pub_units = s.units;
+    game::TacticalHudStaticInfo sinfo;
+    sinfo.standalone = true;
+    game::TacticalHudReader reader;
+    reader.fill_full(copy, s.consts, sinfo, pub_units, pub_hf);
+
+    CHECK(pub_hf.order_buttons.can_attack == direct_hf.order_buttons.can_attack);
+    CHECK(pub_hf.order_buttons.can_move == direct_hf.order_buttons.can_move);
+    CHECK(pub_hf.bombing_run.disabled == direct_hf.bombing_run.disabled && !pub_hf.bombing_run.disabled);
+    CHECK(pub_hf.bombard.shown == direct_hf.bombard.shown && pub_hf.bombard.shown);
+    CHECK(pub_hf.bombard.ready == direct_hf.bombard.ready && pub_hf.bombard.ready);
+    CHECK(pub_hf.command_buttons.reinforce_enabled == direct_hf.command_buttons.reinforce_enabled &&
+          pub_hf.command_buttons.reinforce_enabled);
+    CHECK(pub_hf.objectives.size() == 1 && pub_hf.objectives[0].text == U"Take the landing zone");
+    CHECK(pub_hf.waypoints.size() == direct_hf.waypoints.size() && !pub_hf.waypoints.empty());
+
+    // BattleObservers::fill_published sell & palette from PublishedPickView (zero live BattleReadView reads).
+    game::PublishedPickView pv;
+    pv.space = false;
+    pv.local_player = kMe;
+    game::PublishedPickObject pad;
+    pad.id = 55;
+    pad.owner = kMe;
+    pad.alive = true;
+    pad.sellable = true;
+    pad.sell_refund = 225;
+    pad.position = {0.0f, 0.0f, 0.0f};
+    pv.objects.push_back(pad);
+    game::BattleObservers obs;
+    obs.sell(55);
+    obs.palette(55, {10.0f, 12.0f});
+    ui::CameraParams cp;
+    cp.eye = {0.0f, -100.0f, 100.0f};
+    cp.target = {0.0f, 0.0f, 0.0f};
+    pub_hf.world.view = ui::make_view(cp, 800, 600);
+    obs.fill_published(&pv, kMe, [](alamo::objects::TypeIndex) { return U"Turret Pad"; }, pub_hf);
+    CHECK(pub_hf.sell.object == 55 && pub_hf.sell.refund == 225 && pub_hf.sell.name == U"Turret Pad");
+    CHECK(pub_hf.palette.unit == 55 && pub_hf.palette.click_px.x == 10.0f);
+}
+
 }  // namespace
 
 // #1094: the planet panel's Tech row is gone in a standalone (skirmish) space battle only; land and campaign keep it.
@@ -807,5 +903,6 @@ int main() {
     copied_hud_ticks();
     published_hud_pair_immutability();  // #1905
     team_containers();
+    land_copied_hud_roundtrip_1934();   // #1934
     return ::alamo::test::report("alamo_game_tactical_hud_feed_tests");
 }

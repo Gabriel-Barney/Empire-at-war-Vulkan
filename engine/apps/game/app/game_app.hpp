@@ -718,7 +718,9 @@ private:
     bool bench_active() const { return opt_.bench.active(); }
     bool bench_dedicated() const { return bench_active() && opt_.sim_owner == "dedicated"; }
     bool bench_fixed() const { return opt_.bench.fixed(); }
-    bool bench_live_space() const { return opt_.bench.scenario_data && opt_.bench.scenario_data->live_space; }
+    bool bench_live_land() const { return opt_.bench.scenario_data && opt_.bench.scenario_data->live_land; }
+    bool bench_live_battle() const { return opt_.bench.scenario_data && opt_.bench.scenario_data->is_live_battle(); }
+    const char* bench_live_label() const { return bench_live_land() ? "live_land" : "live_space"; }
     bool bench_write_samples() const;
     void bench_collect_scopes(uint32_t slot);
     bool bench_measuring() const { return driver_.bench.phase == BenchState::Phase::Measuring; }

@@ -36,7 +36,7 @@ bool App::bench_scenario_start() {
                     scenario.have_orders ? ", replaying its orders" : "");
     scenario.gpu_on = gpu_.timer.init(ctx_, gpu_.ring.frames_in_flight(), 64);
     scenario.slot_counted.assign(gpu_.ring.frames_in_flight(), 0);
-    if (bench_live_space()) {
+    if (bench_live_battle()) {
         overlay_.set_log(true);
         overlay_.set_gpu_init(scenario.gpu_on, gpu_.ring.frames_in_flight());
     }
@@ -91,7 +91,7 @@ void App::bench_collect_scopes(uint32_t slot) {
     auto& scenario = driver_.scenario;
     ++scenario.gpu_frames;
     for (const rhi::GpuTimerResult& res : gpu_.timer.results()) {
-        if (bench_live_space() && res.name == "frame")
+        if (bench_live_battle() && res.name == "frame")
             overlay_.record_gpu_slot(slot, {{res.name, static_cast<float>(res.ms)}});
         auto it = std::find_if(scenario.gpu_ms.begin(), scenario.gpu_ms.end(), [&](const auto& e) { return e.first == res.name; });
         if (it == scenario.gpu_ms.end()) it = scenario.gpu_ms.insert(scenario.gpu_ms.end(), {res.name, {}});
@@ -124,7 +124,7 @@ void App::bench_gpu_counted(bool counted) {
     auto& scenario = driver_.scenario;
     if (scenario.gpu_slot < scenario.slot_counted.size()) {
         scenario.slot_counted[scenario.gpu_slot] = counted ? 1 : 0;
-        if (counted && bench_live_space())
+        if (counted && bench_live_battle())
             overlay_.mark_gpu_slot(scenario.gpu_slot, ft_.frame_index, ft_.start_ns, current_profile_mode());
     }
     scenario.gpu_slot = UINT32_MAX;
@@ -153,9 +153,9 @@ void App::bench_scenario_end(BenchReport& r) {
     r.camera_keys = sc->camera.size();
     auto* tb = threaded_bench_ptr(b.threaded_replay);
     if ((!session_ && !tb) || b.failed) return;
-    if (sc->live_space && !opt_.bench.report.empty() && !bench_write_samples()) {
+    if (sc->is_live_battle() && !opt_.bench.report.empty() && !bench_write_samples()) {
         b.failed = true;
-        b.error = "cannot write live_space samples";
+        b.error = std::string("cannot write ") + bench_live_label() + " samples";
         return;
     }
     const CrcLog& crc_log = tb ? tb->owner().crc_log() : session_->host().crc_log();

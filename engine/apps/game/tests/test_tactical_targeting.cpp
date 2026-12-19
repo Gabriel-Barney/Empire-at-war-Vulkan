@@ -604,11 +604,168 @@ void displayed_preview_and_commit_validation_1916() {
     CHECK(game::validate_commit_against_view(store, &view, 0, 3, 9, 3, 9, forged).reason ==
           game::CommitCheckReason::TargetSlotReused);
 }
+
+// #1934: Snapshot-backed (ctx.view == nullptr) land strike, reinforcement drop, ability ring,
+// setup-phase drag, and published OrderTranslator input isolation tests.
+void land_snapshot_targeting_and_setup_drag_1934() {
+    ::alamo::test::section("land snapshot targeting and setup drag #1934");
+    auto pv = std::make_shared<game::PublishedPickView>();
+    pv->space = false;
+    pv->local_player = kMe;
+    pv->fog_setup_phase = true;
+    pv->hostile_players = {2};
+    pv->land_targeting.bombing_run_available = true;
+    pv->land_targeting.bombing_run_bomber_type = kBomber;
+    pv->land_targeting.bombardment_shown = true;
+    pv->land_targeting.bombardment_ship_type = kBombardShip;
+    pv->land_targeting.player_drop_yaw = 0.0f;
+    pv->land_targeting.has_playable_box = true;
+    pv->land_targeting.playable_min_x = -500.0f;
+    pv->land_targeting.playable_min_y = -500.0f;
+    pv->land_targeting.playable_max_x = 500.0f;
+    pv->land_targeting.playable_max_y = 500.0f;
+    pv->land_targeting.base_shields.push_back({{-100.0f, 0.0f, 5.0f}, 60.0f});
+    pv->land_targeting.bombing_preventions.push_back({{-200.0f, 0.0f, 5.0f}, 80.0f});
+    pv->land_targeting.ability_radii.push_back({10u, 5u, 30.0f, 6.0f});
+    pv->land_targeting.drop_blockers.push_back({99u, alamo::sim::DropBox{200.0f, 0.0f, 30.0f, 30.0f, 0.0f}});
+
+    game::PublishedReserveInfo res_ok;
+    res_ok.galactic_id = 701;
+    res_ok.type = 12;
+    res_ok.block_reason = commands::RejectReason::None;
+    res_ok.shape.members = {12};
+    res_ok.shape.hx = {10.0f};
+    res_ok.shape.hy = {10.0f};
+    res_ok.member_movement_masks = {0x1u};
+    pv->land_targeting.reserves.push_back(res_ok);
+
+    game::PublishedReserveInfo res_full = res_ok;
+    res_full.galactic_id = 702;
+    res_full.block_reason = commands::RejectReason::QueueFull;
+    pv->land_targeting.reserves.push_back(res_full);
+
+    game::PublishedPickObject u10;
+    u10.id = 10;
+    u10.owner = kMe;
+    u10.position = {0.0f, 0.0f, 5.0f};
+    u10.half_extents = {10.0f, 10.0f, 10.0f};
+    u10.alive = u10.active = u10.selectable = u10.has_movement = u10.has_abilities = true;
+    u10.drop_half_x = u10.drop_half_y = 10.0f;
+    u10.squad_container = 900;
+    pv->objects.push_back(u10);
+
+    game::PublishedPickObject u11 = u10;
+    u11.id = 11;
+    u11.position = {25.0f, 0.0f, 5.0f};
+    pv->objects.push_back(u11);
+
+    alamo::galactic::FactionRules faction;
+    faction.xml_fields = {
+        {"Bombing_Run_Shadow_Blob_Material_Name", "bomb_blob"},
+        {"Bombing_Run_Blob_Size", "80"},
+        {"Bombardment_Shadow_Blob_Material_Name", "bombard_blob"},
+        {"Bombardment_Blob_Size", "30"},
+        {"Reinforcements_Shadow_Blob_Material_Name", "drop_blob"},
+        {"Land_Ability_Targeting_Range_Overlay_Material_Name", "range_mat"},
+        {"Land_Area_Effect_Range_Overlay_Material_Name", "area_mat"},
+    };
+
+    // Synthetic published fog grid (4x4 over [-500..500, -500..500]): left half fogged (0), right half revealed (255).
+    struct FakeFog {
+        bool valid = true;
+        uint32_t width = 4, height = 4;
+        float x0 = -500.0f, y0 = -500.0f, x1 = 500.0f, y1 = 500.0f;
+        float cell_w = 250.0f, cell_h = 250.0f;
+        std::vector<uint8_t> state;
+    } fake_fog;
+    fake_fog.state.resize(16, 0);
+    for (uint32_t r = 0; r < 4; ++r)
+        for (uint32_t c = 2; c < 4; ++c) fake_fog.state[r * 4 + c] = 2u;
+    CHECK(!game::setup_drag_valid(&fake_fog, -100.0f, 0.0f));
+    CHECK(game::setup_drag_valid(&fake_fog, 100.0f, 0.0f));
+
+    game::PreviewQueryChannel pchan;
+    game::TargetingContext ctx;
+    ctx.view = nullptr;  // strictly snapshot-backed!
+    ctx.published = pv.get();
+    ctx.player = kMe;
+    ctx.space = false;
+    ctx.faction = &faction;
+    ctx.fog_visible = [&fake_fog](float x, float y) { return game::setup_drag_valid(&fake_fog, x, y); };
+    ctx.passable_at = [](float x, float, uint32_t) { return x < 400.0f; };
+    ctx.preview_channel = &pchan;
+    ctx.session_generation = 7;
+    ctx.mode_instance = 11;
+
+    // 1. Bombing run with ctx.view == nullptr.
+    game::TacticalTargeting tt;
+    auto r = tt.toggle_strike(WorldPick::BombingRun, ctx);
+    CHECK(tt.picks().is(WorldPick::BombingRun));
+    CHECK(cues_are(r, {type_cue(kBomber, "SFXEvent_Bomb_Run_Select_Target")}));
+    r = tt.update_strike(ctx, at(-100.0f, 0.0f, PickClick::Confirm));  // fogged + base shield -> refused
+    CHECK(tt.picks().is(WorldPick::BombingRun) && r.commands.empty() && cues_are(r, {kNegative}));
+    r = tt.update_strike(ctx, at(100.0f, 0.0f, PickClick::Confirm));  // valid -> confirmed
+    CHECK(!tt.picks().any() && r.commands.size() == 1 && r.commands[0].type() == commands::EventType::BombingRun);
+
+    // 2. Orbital bombardment with ctx.view == nullptr.
+    r = tt.toggle_strike(WorldPick::Bombardment, ctx);
+    CHECK(tt.picks().is(WorldPick::Bombardment));
+    r = tt.update_strike(ctx, at(100.0f, 0.0f, PickClick::Confirm));
+    CHECK(!tt.picks().any() && r.commands.size() == 1 && r.commands[0].type() == commands::EventType::PlanetaryBombard);
+
+    // 3. Land reinforcement drop with ctx.view == nullptr (QueueFull refusal + valid/invalid drop + PreviewQueryChannel).
+    r = tt.begin_drop(ctx, 702);
+    CHECK(!tt.picks().any() && cues_are(r, {faction_cue("SFXEvent_Tactical_Unit_Cap_Reached")}));
+    r = tt.begin_drop(ctx, 701);
+    CHECK(tt.picks().is(WorldPick::Reinforcement));
+    game::TargetingQueries q;
+    q.good = {0, 255, 0, 255};
+    q.bad = {255, 0, 0, 255};
+    // Hover over blocker at (200, 0) -> invalid drop, red blob, preview query submitted.
+    (void)tt.update_world(ctx, at(200.0f, 0.0f), q);
+    CHECK(!tt.drop_valid() && tt.drop_blob().has_value() && tt.drop_blob()->color[0] == 1.0f);
+    CHECK(pchan.stats().submitted >= 1);
+    // Release on clear revealed passable point (100, 0) -> Reinforce command!
+    game::TargetingInput rel = at(100.0f, 0.0f);
+    rel.released_reserve = 701;
+    r = tt.update_world(ctx, rel, q);
+    CHECK(r.dropped && r.commands.size() == 1 && r.commands[0].type() == commands::EventType::Reinforce);
+
+    // 4. Ability rings with ctx.view == nullptr.
+    tt.begin_ability(alamo::ui::HudAction(alamo::ui::hud_act::BeginAbilityTargeting{.ability_type = 5, .users = {10u}}));
+    (void)tt.update_world(ctx, at(50.0f, 0.0f), q);
+    CHECK(!tt.rings().empty());
+    tt.reset();
+
+    // 5. populate_published_battle_input + OrderTranslator (ctx.trees == nullptr) -> squad select!
+    alamo::ui::CameraParams cp;
+    cp.eye = {0.0f, -200.0f, 300.0f};
+    cp.target = {0.0f, 0.0f, 5.0f};
+    cp.zfar = 4000.0f;
+    alamo::ui::OrderContext octx;
+    octx.mode = alamo::ui::UiMode::Land;
+    octx.local_player = kMe;
+    octx.view = alamo::ui::make_view(cp, 800, 600);
+    octx.trees = nullptr;  // zero live TreeSet!
+    octx.ground_height = [](float, float) { return 5.0f; };
+    auto poses = std::make_shared<std::vector<game::DisplayedPose>>(
+        std::vector<game::DisplayedPose>{{10u, {0.0f, 0.0f, 5.0f}, 0.0f, true}, {11u, {25.0f, 0.0f, 5.0f}, 0.0f, true}});
+    float sx = 0.0f, sy = 0.0f;
+    CHECK(alamo::ui::project(octx.view, {0.0f, 0.0f, 5.0f}, sx, sy));
+    game::BattleInputQueries reads;
+    const tactical::Ray ray = alamo::ui::pixel_ray(octx.view, static_cast<int32_t>(sx), static_cast<int32_t>(sy));
+    game::populate_published_battle_input(pv, poses, ray, false, kMe, ctx.fog_visible, ctx.passable_at, octx, reads);
+    CHECK(reads.setup && reads.grab(10).has_value() && reads.clear(10, 100.0f, 0.0f) && !reads.clear(10, -100.0f, 0.0f));
+    CHECK(!reads.clear(10, 200.0f, 0.0f));  // blocked by drop blocker 99
+    CHECK(reads.target.pick_target() == 10u);
+    CHECK(reads.palette(10u));
+}
 }  // namespace
 
 int main() {
     battle_clicks();
     displayed_preview_and_commit_validation_1916();  // #1916 (07)
+    land_snapshot_targeting_and_setup_drag_1934();   // #1934
     ability_preview();
     drop_beacon_and_aim();
     bombing_run_confirm_refuse();

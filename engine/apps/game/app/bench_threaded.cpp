@@ -40,6 +40,7 @@ bool ThreadedBenchReplay::start(const ThreadedBenchConfig& cfg, std::string* err
     hud_types_ = cfg.hud_types;
 #endif
     reduced_ = cfg.reduced;
+    land_ = cfg.land;
     show_path_lines_ = cfg.show_path_lines;
     record_event_log_ = cfg.record_event_log;
     shot_z_adjust_ = cfg.shot_z_adjust;
@@ -75,25 +76,35 @@ bool ThreadedBenchReplay::start(const ThreadedBenchConfig& cfg, std::string* err
     const GameData* data = cfg.data;
     commands::CommandRecording* rec = cfg.record;
     const bool expect_lane = cfg.ai_lane;
+    const bool expect_land = cfg.land;
+    const char* label = expect_land ? "live_land" : "live_space";
     SimOwnerHooks hooks;
-    hooks.on_session_ready = [this, data, rec, expect_lane](GameSession& s, std::string& ready_err) -> bool {
+    hooks.on_session_ready = [this, data, rec, expect_lane, expect_land, label](GameSession& s, std::string& ready_err) -> bool {
         bool ready = false;
 #if defined(ALAMO_GAME_HAVE_GALACTIC_AI) && defined(ALAMO_SIM_HAVE_TACTICAL_AI)
         const auto* ai = s.battles() ? s.battles()->tactical_ai() : nullptr;
         const auto* mode = s.host().modes().top_tactical();
-        ready = mode && mode->kind() == objects::ModeKind::Space && ai && ai->controls(1) && ai->controls(2) &&
-                data->battle_settings.space_steering && data->battle_settings.parallel_combat &&
-                data->ai && data->ai->tactical && data->ai->tactical->amortize_ai &&
-                ai->world().ai_lane() == expect_lane;
+        if (expect_land) {
+            ready = mode && mode->kind() == objects::ModeKind::Land && ai && ai->controls(1) &&
+                    data->battle_settings.parallel_combat &&
+                    data->ai && data->ai->tactical && data->ai->tactical->amortize_ai &&
+                    ai->world().ai_lane() == expect_lane;
+        } else {
+            ready = mode && mode->kind() == objects::ModeKind::Space && ai && ai->controls(1) && ai->controls(2) &&
+                    data->battle_settings.space_steering && data->battle_settings.parallel_combat &&
+                    data->ai && data->ai->tactical && data->ai->tactical->amortize_ai &&
+                    ai->world().ai_lane() == expect_lane;
+        }
         if (ai) ai_lane_ = ai->world().ai_lane();
 #else
         (void)data;
         (void)expect_lane;
+        (void)expect_land;
 #endif
         if (!ready) {
-            ready_err = expect_lane
-                            ? "live_space requires two tactical AIs in space with live settings and the AI lane on"
-                            : "live_space requires two tactical AIs in space with live settings and the AI lane off";
+            ready_err = std::string(label) + (expect_land ? " requires tactical AI on land with live settings and the AI lane "
+                                                          : " requires two tactical AIs in space with live settings and the AI lane ") +
+                        (expect_lane ? "on" : "off");
             return false;
         }
         s.set_presentation_events(!reduced_);
@@ -119,47 +130,47 @@ bool ThreadedBenchReplay::start(const ThreadedBenchConfig& cfg, std::string* err
         return true;
     };
 
-    hooks.on_after_tick = [this](const GameSession& s, uint64_t, std::string& after_err) -> bool {
+    hooks.on_after_tick = [this, label](const GameSession& s, uint64_t, std::string& after_err) -> bool {
         if (!s.in_battle()) {
-            after_err = "live_space dedicated replay: battle ended (unsupported screen transition)";
+            after_err = std::string(label) + " dedicated replay: battle ended (unsupported screen transition)";
             return false;
         }
         if (s.battle_choice_pending()) {
-            after_err = "live_space dedicated replay: unsupported battle prompt";
+            after_err = std::string(label) + " dedicated replay: unsupported battle prompt";
             return false;
         }
         if (s.pause_requested()) {
-            after_err = "live_space dedicated replay: unsupported story or session pause";
+            after_err = std::string(label) + " dedicated replay: unsupported story or session pause";
             return false;
         }
         if (s.special_dialog() != nullptr) {
-            after_err = "live_space dedicated replay: unsupported special dialog";
+            after_err = std::string(label) + " dedicated replay: unsupported special dialog";
             return false;
         }
 #ifdef ALAMO_SIM_HAVE_STORY
         if (const sim::StorySession* story = s.host().story()) {
             if (const lua::StoryHolocron* h = story->holocron(); h && h->entries().size() > initial_holocron_entries_) {
-                after_err = "live_space dedicated replay: unsupported story summary or holocron popup";
+                after_err = std::string(label) + " dedicated replay: unsupported story summary or holocron popup";
                 return false;
             }
             if (const lua::PresentationLog* pl = const_cast<sim::StorySession*>(story)->presentation()) {
                 if (pl->state().cinematic_mode) {
-                    after_err = "live_space dedicated replay: unsupported cinematic feedback";
+                    after_err = std::string(label) + " dedicated replay: unsupported cinematic feedback";
                     return false;
                 }
                 const auto& evs = pl->events();
                 for (size_t i = initial_pres_events_; i < evs.size(); ++i) {
                     const lua::PresentationOp op = evs[i].op;
                     if (op == lua::PresentationOp::PlayBinkMovie) {
-                        after_err = "live_space dedicated replay: unsupported movie playback";
+                        after_err = std::string(label) + " dedicated replay: unsupported movie playback";
                         return false;
                     }
                     if (op == lua::PresentationOp::ActivateRetryDialog) {
-                        after_err = "live_space dedicated replay: unsupported retry box";
+                        after_err = std::string(label) + " dedicated replay: unsupported retry box";
                         return false;
                     }
                     if (op == lua::PresentationOp::GameMessage) {
-                        after_err = "live_space dedicated replay: unsupported story dialog or message";
+                        after_err = std::string(label) + " dedicated replay: unsupported story dialog or message";
                         return false;
                     }
                 }
@@ -350,6 +361,137 @@ bool ThreadedBenchReplay::write_owner_ticks_csv(const std::string& path) const {
             << m.retained_bytes << ',' << t.queue_depth << '\n';
     }
     return write_text_file(path, out.str());
+}
+
+bool start_dedicated_live_skirmish(const DedicatedSkirmishConfig& cfg, DedicatedSkirmishRuntime& out, std::string* err) {
+    struct SharedCaptureState {
+        std::unique_ptr<BattleCapture> capture;
+        BattleObservers observers;
+        const GameData* data = nullptr;
+        const ui::HudConstants* hud_consts = nullptr;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+        std::span<const ui::HudTypeInfo> hud_types;
+#endif
+        bool show_path_lines = false;
+        std::function<float(objects::TypeIndex)> shot_z_adjust;
+        OrderedBattleAudioStream* audio_stream = nullptr;
+        OrderedBattleNoticeStream* notice_stream = nullptr;
+        BattleView::StartInfo start_info;
+    };
+    auto st = std::make_shared<SharedCaptureState>();
+    st->data = cfg.data;
+    st->hud_consts = cfg.hud_consts;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    st->hud_types = cfg.hud_types;
+#endif
+    st->show_path_lines = cfg.show_path_lines;
+    st->shot_z_adjust = cfg.shot_z_adjust;
+    st->audio_stream = cfg.audio_stream;
+    st->notice_stream = cfg.notice_stream;
+
+    auto live = std::make_shared<LiveSessionHost>();
+    LiveSessionConfig lcfg;
+    lcfg.data = cfg.data;
+    lcfg.sim_js = cfg.sim_js;
+    lcfg.spec = cfg.spec;
+    lcfg.saves_dir = cfg.saves_dir;
+    lcfg.session_title = cfg.session_title;
+    lcfg.playthrough = cfg.playthrough;
+    lcfg.playthrough_started = cfg.playthrough_started;
+    lcfg.autosave_time = cfg.autosave_time;
+    lcfg.fleet_cohesion = cfg.fleet_cohesion;
+    lcfg.session_generation = cfg.session_generation;
+    lcfg.realtime_pacing = true;
+    lcfg.start_paused = true;
+    lcfg.skip_initial_capture = true;
+    lcfg.queue_capacity = 4;
+    lcfg.story_text = cfg.story_text;
+    lcfg.admission_queue = cfg.admission_queue;
+    lcfg.media_gate = cfg.media_gate;
+    lcfg.on_battle_ready = [st](GameSession& session, std::string& ready_err) -> bool {
+        if (!BattleView::capture_start_info(session, st->start_info, &ready_err)) return false;
+        if (const auto view = sim::live_battle_view(session.battle()))
+            st->observers.seed_reserves(*view, st->start_info.local_player);
+        return true;
+    };
+    lcfg.capture_fn = [st](const GameSession& s, jobs::JobSystem& js, uint64_t seq,
+                           std::shared_ptr<const void>& out_payload, size_t& out_bytes,
+                           std::string& cap_err) -> bool {
+        if (!st->capture) {
+            cap_err = "DedicatedSkirmish: BattleCapture not initialized";
+            return false;
+        }
+        BattleCaptureInput in;
+        in.fog_reinforce = false;
+        in.fog_master = true;
+        in.fog_distance = true;
+        in.fow_render_hidden = false;
+        in.discontinuity = (seq == 0);
+        in.capture_full_hud = true;
+        in.show_path_lines = st->show_path_lines;
+        auto res = std::make_shared<BattleCaptureOutput>(st->capture->capture_detached(s, js, in));
+        if (!res->published || !res->snapshot) {
+            cap_err = "DedicatedSkirmish: battle capture returned empty snapshot";
+            return false;
+        }
+        if (seq > 0 && st->data) {
+            BattleStreamsCaptureResult sc_res = capture_battle_streams_for_session(
+                s, st->data->types, st->start_info.local_player, st->observers, st->shot_z_adjust);
+            if (st->audio_stream) (void)st->audio_stream->publish(std::move(sc_res.audio));
+            if (st->notice_stream) (void)st->notice_stream->publish(std::move(sc_res.notices));
+        }
+        out_bytes = res->copy_bytes;
+        out_payload = std::move(res);
+        return true;
+    };
+    if (!live->start(std::move(lcfg), err)) return false;
+
+    out.host = live;
+    out.start_info = st->start_info;
+    out.attach_and_begin = [live, st](const BattleView& bview, std::string* attach_err) -> bool {
+        BattleCaptureConfig cap_cfg;
+        cap_cfg.table = bview.pinned_table();
+        cap_cfg.beam_styles = bview.pinned_beam_styles();
+        cap_cfg.types = st->data ? &st->data->types : nullptr;
+        cap_cfg.local_player = bview.local_player();
+        cap_cfg.space = bview.space();
+        cap_cfg.standalone = st->start_info.standalone;
+        cap_cfg.fleet_groups_option = st->start_info.fleet_groups_option;
+        cap_cfg.faction_icon = st->start_info.faction_icon;
+        cap_cfg.generation = live->session_generation();
+        cap_cfg.mode_instance = live->mode_instance();
+        cap_cfg.status_bones = bview.status_bones();
+        cap_cfg.target_poses = bview.target_poses();
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+        cap_cfg.hud_types = st->hud_types;
+        cap_cfg.hud_consts = st->hud_consts;
+#endif
+        st->capture = std::make_unique<BattleCapture>(std::move(cap_cfg));
+        if (!live->owner() || !live->owner()->trigger_initial_capture(attach_err)) return false;
+        live->begin_run(profile::now_ns());
+        return true;
+    };
+    return true;
+}
+
+uint32_t drain_live_skirmish_into(LiveSessionHost& live, BattleView& bview) {
+    uint32_t drained = 0;
+    if (SimOwner* owner = live.owner()) {
+        while (auto pub = owner->pop_publication()) {
+            if (!pub->payload) continue;
+            const auto res = std::static_pointer_cast<const BattleCaptureOutput>(pub->payload);
+            bview.accept_published(*res);
+            if (pub->timing.sequence > 0) ++drained;
+        }
+    }
+    if (auto step_pub = live.take_step_publication()) {
+        if (step_pub->payload) {
+            const auto res = std::static_pointer_cast<const BattleCaptureOutput>(step_pub->payload);
+            bview.accept_published(*res);
+            ++drained;
+        }
+    }
+    return drained;
 }
 
 }  // namespace alamo::game

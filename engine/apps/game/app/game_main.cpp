@@ -124,14 +124,16 @@ bool App::init() {
     uint32_t sim_worker_count = 0;
     uint32_t render_worker_count = 0;
     uint32_t bg_worker_count = 0;
-    if (bench_live_space()) {
-        const bool split = opt_.frame_policy != "shared";
+    const bool want_split_pools =
+        bench_live_battle() || (opt_.sim_thread == "dedicated" && !bench_active() && opt_.smoke.empty());
+    if (want_split_pools) {
+        const bool split = opt_.frame_policy != "shared" || (!bench_active() && opt_.sim_thread == "dedicated");
         const auto topology = jobs::read_cpu_topology();
         const auto plan = jobs::frame_workers(topology, opt_.reservations, opt_.workers, split, std::thread::hardware_concurrency());
         config.workers = static_cast<int32_t>(plan.simulation);
         config.background_workers = split ? 0 : static_cast<int32_t>(plan.background);
         config.reserved_threads = opt_.reservations + plan.render;
-        if (split) {
+        if (split && plan.render > 0) {
             jobs::JobSystemConfig draw{static_cast<int32_t>(plan.render)};
             draw.background_workers = static_cast<int32_t>(plan.background);
             draw.reserved_threads = opt_.reservations + plan.simulation;
@@ -208,11 +210,16 @@ bool App::init() {
         const char* effective = "inline";
         const char* fallback_reason = "default_inline";
         if (opt_.sim_thread == "dedicated") {
-            if (bench_live_space() && opt_.sim_owner == "dedicated" && gpu_.render_pool != nullptr && render_worker_count > 0) {
+            if (bench_live_battle() && opt_.sim_owner == "dedicated" && gpu_.render_pool != nullptr && render_worker_count > 0) {
                 effective = "dedicated";
                 fallback_reason = "none";
-            } else if (!bench_live_space()) {
-                fallback_reason = "live_session_inline_pending";
+            } else if (!bench_active() && opt_.smoke.empty() && gpu_.render_pool != nullptr && render_worker_count > 0) {
+                effective = "dedicated";
+                fallback_reason = "eligible_skirmish_only";
+            } else if (!opt_.smoke.empty()) {
+                fallback_reason = "smoke_inline";
+            } else if (bench_active() && !bench_live_battle()) {
+                fallback_reason = "fixed_benchmark_inline";
             } else if (gpu_.render_pool == nullptr || render_worker_count == 0) {
                 opt_.sim_owner = "inline";
                 fallback_reason = "insufficient_cores";
@@ -628,7 +635,7 @@ int App::run() {
         if (bench_active() && bench_done()) break;
         if (script_.empty() && screen() == Screen::Menu && !ui_.gui.top() && controls_.world.key_pressed(ui::vk::kEscape)) break;
     }
-    if (bench_live_space() && driver_.bench.counted) {
+    if (bench_live_battle() && driver_.bench.counted) {
         ft_.frame = static_cast<float>(ms_since(frame_t0_));
         overlay_.add_frame(ft_);
         bench_sample(ft_);  // close before formatting the profile
@@ -644,7 +651,7 @@ int App::run() {
     }
     const bool profiling = profile::enabled();
     if (profiling) profile::stop();  // the CRC check's replays below are not part of the run
-    int rc = bench_live_space() ? bench_finish() : 0;  // drain the measured GPU slots before formatting the profile
+    int rc = bench_live_battle() ? bench_finish() : 0;  // drain the measured GPU slots before formatting the profile
     if (profiling && opt_.profile) {
         if (!bench_active()) live_gpu_flush();
         const std::vector<profile::TickRecord> ticks = profile::snapshot();
@@ -661,7 +668,15 @@ int App::run() {
         if (!as || !write_text_file(path, as->log_text())) std::fprintf(stderr, "cannot write the audio log %s\n", path.c_str());
         else std::printf("audio log: %zu events written to %s\n", as->log().size(), path.c_str());
     }
-    if (bench_active() && !bench_live_space()) rc = bench_finish();
+    if (bench_active() && !bench_live_battle()) rc = bench_finish();
+    if (!bench_active()) {
+        if (auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency)) {
+            plt->stop_and_join();
+            std::printf("%s\n", plt->format_summary().c_str());
+            if (!opt_.present_latency_out.empty()) (void)plt->write_csv(opt_.present_latency_out);
+            ui_.bench_rt.present_latency.reset();
+        }
+    }
     if (!script_.empty()) {
         const bool finished = script_.done() && !script_.control.failed;
         std::printf("smoke %s: %zu / %zu steps, %" PRIu64 " frames, %" PRIu64 " battles, galactic AI orders %" PRIu64 "\n", opt_.smoke.c_str(),
@@ -1050,7 +1065,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "sim_thread: --sim-thread dedicated cannot be combined with --benchmark fixed\n");
         return usage();
     }
-    if (opt.sim_thread == "dedicated" && opt.bench.scenario_data && opt.bench.scenario_data->live_space &&
+    if (opt.sim_thread == "dedicated" && opt.bench.scenario_data && opt.bench.scenario_data->is_live_battle() &&
         opt.bench.mode == BenchMode::RealTime && !opt.bench.make) {
         if (!target.explicit_frame_policy && opt.frame_policy == "shared") opt.frame_policy = "serial";
         if (!target.explicit_sim_owner && opt.sim_owner == "inline") opt.sim_owner = "dedicated";
@@ -1061,7 +1076,7 @@ int main(int argc, char** argv) {
         opt.bench_ctrl.probe_local_click > 0;
     if ((opt.frame_policy != "shared" || opt.stream_trace || opt.reservations != 2 || opt.bench_reduced ||
          opt.sim_owner != "inline" || opt.bench_hold_tick > 0 || opt.bench_hold_ms > 0 || bench_test_controls) &&
-        !(opt.bench.scenario_data && opt.bench.scenario_data->live_space))
+        !(opt.bench.scenario_data && opt.bench.scenario_data->is_live_battle()))
         return usage();
     if ((opt.bench_ctrl.present_delay_ms > 0 || opt.bench_ctrl.hold_present_tick > 0 ||
          opt.bench_ctrl.hold_present_ms > 0 || opt.bench_ctrl.probe_local_click > 0) &&
@@ -1119,7 +1134,7 @@ int main(int argc, char** argv) {
     // 2D static/threat navgrid + ORCA space steering, parallel hardpoint combat with per-unit counter RNG, and
     // deterministic FreeStore/plan AI amortization. Only live_space recipes opt in among benchmarks.
     // App::init gives them to every session through its GameData (#1515).
-    opt.live_play_modes = opt.smoke.empty() && (!opt.bench.active() || (opt.bench.scenario_data && opt.bench.scenario_data->live_space));
+    opt.live_play_modes = opt.smoke.empty() && (!opt.bench.active() || (opt.bench.scenario_data && opt.bench.scenario_data->is_live_battle()));
     const bool above = opt.priority >= 0 ? opt.priority == 1 : opt.smoke.empty();
     set_process_priority(above);
     // SIMP sp1 (design 4.1): no power throttling of the process; the sim thread (this one) one priority step up with the
@@ -1127,7 +1142,7 @@ int main(int argc, char** argv) {
     (void)alamo::jobs::disable_power_throttling();
     if (above) (void)alamo::jobs::raise_current_thread_priority();
     alamo::render::StreamTrace trace;
-    if (opt.bench.scenario_data && opt.bench.scenario_data->live_space) trace.start(opt.stream_trace);
+    if (opt.bench.scenario_data && opt.bench.scenario_data->is_live_battle()) trace.start(opt.stream_trace);
     const int rc = App(std::move(opt)).run();
     trace.finish();
     remove_host_file(regen_save);  // --bench-regen's temporary save

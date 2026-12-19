@@ -260,11 +260,26 @@ public:
             objects::TypeIndex type = objects::kNone;
             float x = 0.0f, y = 0.0f;
         };
+        struct LandPassabilitySnapshot {
+            uint32_t width = 0, height = 0;
+            std::vector<uint32_t> effective;
+            bool passable_world(float x, float y, uint32_t mask) const {
+                if (effective.empty() || width == 0 || height == 0) return true;
+                const int32_t cx = tactical::movement::world_to_cell(x);
+                const int32_t cy = tactical::movement::world_to_cell(y);
+                const uint32_t cell =
+                    (cx >= 0 && cy >= 0 && static_cast<uint32_t>(cx) < width && static_cast<uint32_t>(cy) < height)
+                        ? effective[static_cast<size_t>(cy) * width + static_cast<size_t>(cx)]
+                        : tactical::movement::kOutOfRangeCell;
+                return tactical::movement::passable(cell, mask);
+            }
+        };
         int32_t local_player = 0;
         bool space = true;
         bool standalone = false;
         bool fleet_groups_option = false;
         uint32_t terrain_env_count = 0;
+        uint32_t terrain_type = 0;
         uint32_t env_wanted = 0;
         std::string map;
         std::string skirmish_map;
@@ -284,6 +299,8 @@ public:
         std::vector<std::string> land_garrison_selection_blobs;
         std::vector<tactical::abilities::SpaceField> space_fields;
         std::vector<SpaceFieldObj> space_field_objects;
+        std::vector<uint8_t> land_terrain_material;
+        LandPassabilitySnapshot land_passability;
         tactical::Aabb bounds{};
         Vec3 start_look_at{};
     };

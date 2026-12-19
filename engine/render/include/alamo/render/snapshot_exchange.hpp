@@ -92,6 +92,8 @@ struct PublishedSnapshot {
     std::shared_ptr<const void> order_facts_payload;
     // #1916 (07): host-owned immutable published pick & formation view captured alongside poses.
     std::shared_ptr<const void> pick_view_payload;
+    // #1934 (Simulation 17): host-owned immutable per-tick land/space overlay & radar delta batch.
+    std::shared_ptr<const void> overlay_radar_payload;
     // #1906: immutable battle appearance inputs (poses, sub-mesh visibility, flame proxies, emitters, weather, fog flags).
     std::shared_ptr<const PublishedAppearance> appearance;
     // #1917 (07a): immutable space reinforcement overlay inputs (grid geometry + non-allied prevention circles).

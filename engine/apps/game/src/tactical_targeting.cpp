@@ -40,8 +40,12 @@ bool strike_pick(WorldPick p) { return p == WorldPick::BombingRun || p == WorldP
 
 // The type whose SFX a strike pick plays: the bomber type / the bombarding ship type (objects::kNone: none).
 objects::TypeIndex striking_type(const TargetingContext& ctx, bool bombard) {
-    if (!ctx.view) return objects::kNone;
-    return bombard ? ctx.view->bombardment_ship_type(ctx.player) : ctx.view->bombing_run_bomber_type(ctx.player);
+    if (ctx.view) return bombard ? ctx.view->bombardment_ship_type(ctx.player) : ctx.view->bombing_run_bomber_type(ctx.player);
+    if (ctx.published) {
+        return bombard ? ctx.published->land_targeting.bombardment_ship_type
+                       : ctx.published->land_targeting.bombing_run_bomber_type;
+    }
+    return objects::kNone;
 }
 
 void type_cue(TargetingResult& r, objects::TypeIndex type, std::string_view tag) {
@@ -57,9 +61,22 @@ void strike_cancel_cue(TargetingResult& r, bool bombard) {
 // switch shown (0x528a10). [port] Retail keeps the bombardment's +0x2ae6 until a click or a cancel; the port ends the
 // pick silently once the switch is gone. Neither strike runs in space.
 bool strike_ready(const TargetingContext& ctx, bool bombard) {
-    if (ctx.space || !ctx.view) return false;
-    return bombard ? ctx.view->bombardment_shown(ctx.player)
-                   : !ctx.controls_locked && ctx.view->bombing_run_available(ctx.player);
+    if (ctx.space) return false;
+    if (ctx.view) {
+        return bombard ? ctx.view->bombardment_shown(ctx.player)
+                       : !ctx.controls_locked && ctx.view->bombing_run_available(ctx.player);
+    }
+    if (ctx.published) {
+        return bombard ? ctx.published->land_targeting.bombardment_shown
+                       : !ctx.controls_locked && ctx.published->land_targeting.bombing_run_available;
+    }
+    return false;
+}
+
+commands::RejectReason targeting_reinforce_block(const TargetingContext& ctx, objects::ObjectId key) {
+    if (ctx.view) return ctx.view->reinforce_block(ctx.player, key);
+    if (ctx.published) return ctx.published->reinforce_block(key);
+    return commands::RejectReason::NotAllowed;
 }
 
 }  // namespace
@@ -74,7 +91,7 @@ TargetingResult TacticalTargeting::toggle_strike(WorldPick strike, const Targeti
         strike_cancel_cue(r, bombard);
         return r;
     }
-    if (!ctx.view) return r;
+    if (!ctx.view && !ctx.published) return r;
     picks_.begin(strike);  // one pick at a time: ends the running one silently
     type_cue(r, striking_type(ctx, bombard), "SFXEvent_Bomb_Run_Select_Target");
     return r;
@@ -104,8 +121,16 @@ TargetingResult TacticalTargeting::update_strike(const TargetingContext& ctx, co
     ui::Vec3 gp{};
     const bool have = ground_point(in, gp);
     const Vec3 at{gp.x, gp.y, gp.z};
-    const bool valid = have && (bombard ? ctx.view->bombardment_target_valid(ctx.player, at)
-                                        : ctx.view->bombing_run_target_valid(ctx.player, at));
+    bool valid = false;
+    if (have) {
+        if (ctx.view) {
+            valid = bombard ? ctx.view->bombardment_target_valid(ctx.player, at)
+                            : ctx.view->bombing_run_target_valid(ctx.player, at);
+        } else if (ctx.published) {
+            valid = bombard ? ctx.published->bombardment_target_valid(at, ctx.fog_visible)
+                            : ctx.published->bombing_run_target_valid(at, ctx.fog_visible);
+        }
+    }
     const PickResult result = picks_.click(pick, in.click, valid);
     if (result == PickResult::Cancelled) {
         strike_cancel_cue(r, bombard);
@@ -139,11 +164,11 @@ TargetingResult TacticalTargeting::update_strike(const TargetingContext& ctx, co
 
 TargetingResult TacticalTargeting::begin_drop(const TargetingContext& ctx, uint32_t unit) {
     TargetingResult r;
-    if (!ctx.view || ctx.controls_locked) {
+    if ((!ctx.view && !ctx.published) || ctx.controls_locked) {
         r.cues.push_back({});
         return r;
     }
-    const auto block = ctx.view->reinforce_block(ctx.player, static_cast<objects::ObjectId>(unit));
+    const auto block = targeting_reinforce_block(ctx, static_cast<objects::ObjectId>(unit));
     if (block == commands::RejectReason::QueueFull) {
         r.cues.push_back({TargetingCue::Kind::FactionSfx, objects::kNone, "SFXEvent_Tactical_Unit_Cap_Reached"});  // ledger: consumes Faction.SFXEvent_Tactical_Unit_Cap_Reached
     } else if (block != commands::RejectReason::None) {
@@ -168,8 +193,11 @@ void TacticalTargeting::toggle_aim(const TargetingContext& ctx, SpaceAim aim, bo
         if (!picks_.special_weapon_station()) picks_.end();
         return;
     }
-    if (!ctx.space || !ctx.view || ctx.controls_locked || aim.id == objects::kNoObjectId || aim.ready < 1.0f) return;
-    if (!hotkey && !ctx.view->special_weapons_allowed(ctx.player)) return;
+    if (!ctx.space || (!ctx.view && !ctx.published) || ctx.controls_locked || aim.id == objects::kNoObjectId || aim.ready < 1.0f)
+        return;
+    const bool sw_allowed = ctx.view ? ctx.view->special_weapons_allowed(ctx.player)
+                                     : (ctx.published && ctx.published->special_weapons_allowed);
+    if (!hotkey && !sw_allowed) return;
     picks_.begin_special_weapon(aim.id, aim.pointer, aim.station);
 }
 
@@ -190,7 +218,7 @@ TargetingResult TacticalTargeting::update_world(const TargetingContext& ctx, con
     }
     if (!picks_.is(WorldPick::SpecialWeapon)) return r;
     const SpaceAim aim = q.aim ? q.aim() : SpaceAim{};
-    if (!ctx.view || !ctx.space || aim.id != picks_.special_weapon() || aim.ready < 1.0f) {
+    if ((!ctx.view && !ctx.published) || !ctx.space || aim.id != picks_.special_weapon() || aim.ready < 1.0f) {
         picks_.end();
         return r;
     }
@@ -211,7 +239,7 @@ TargetingResult TacticalTargeting::update_drop(const TargetingContext& ctx, cons
     TargetingResult r;
     const uint32_t unit = picks_.reinforcement_unit();
     const auto key = static_cast<objects::ObjectId>(unit);
-    if (!ctx.view || ctx.controls_locked || ctx.view->reinforce_block(ctx.player, key) != commands::RejectReason::None) {
+    if ((!ctx.view && !ctx.published) || ctx.controls_locked || targeting_reinforce_block(ctx, key) != commands::RejectReason::None) {
         picks_.end();
         return r;
     }
@@ -235,7 +263,23 @@ TargetingResult TacticalTargeting::update_drop(const TargetingContext& ctx, cons
         }
         p.z = gh;
     }
-    drop_valid_ = have && q.drop_ok && q.drop_ok(key, p.x, p.y);
+    if (have) {
+        if (q.drop_ok) {
+            drop_valid_ = q.drop_ok(key, p.x, p.y);
+        } else if (!ctx.view && ctx.published && !ctx.space) {
+            drop_valid_ = ctx.published->land_drop_valid(key, p.x, p.y, ctx.fog_visible, ctx.passable_at);
+        }
+        if (ctx.preview_channel && !ctx.view) {
+            PreviewQuery pq;
+            pq.session_generation = ctx.session_generation;
+            pq.mode_instance = ctx.mode_instance;
+            pq.kind = PreviewKind::ReinforcementDrop;
+            pq.subject_id = unit;
+            pq.point = {p.x, p.y, p.z};
+            ctx.preview_channel->submit(std::move(pq));
+            (void)ctx.preview_channel->poll_latest(PreviewKind::ReinforcementDrop, ctx.session_generation, ctx.mode_instance);
+        }
+    }
     const PickClick click = released && in.click == PickClick::None ? PickClick::Confirm : in.click;
     r.placement_click = r.click_used = click != PickClick::None;
     const PickResult result = picks_.click(WorldPick::Reinforcement, click, drop_valid_);
@@ -250,10 +294,14 @@ TargetingResult TacticalTargeting::update_drop(const TargetingContext& ctx, cons
         picks_.end();
         return r;
     }
-    if (result != PickResult::Confirmed && (ctx.space || !ctx.faction || !q.drop_half_size)) return r;
+    if (result != PickResult::Confirmed && (ctx.space || !ctx.faction || (!q.drop_half_size && !ctx.published))) return r;
     uint32_t type = objects::kNone;
-    for (const auto& reserve : ctx.view->reserves(ctx.player))
-        if (reserve.galactic_id == key) type = reserve.type;
+    if (ctx.view) {
+        for (const auto& reserve : ctx.view->reserves(ctx.player))
+            if (reserve.galactic_id == key) type = reserve.type;
+    } else if (ctx.published) {
+        if (const PublishedReserveInfo* reserve = ctx.published->find_reserve(key)) type = reserve->type;
+    }
     if (result == PickResult::Confirmed) {
         if (q.has_move_sfx && q.has_move_sfx(type))
             type_cue(r, static_cast<objects::TypeIndex>(type), "SFXEvent_Fleet_Move");
@@ -265,7 +313,15 @@ TargetingResult TacticalTargeting::update_drop(const TargetingContext& ctx, cons
     }
     TargetBlob blob;
     blob.material = ascii_trim(ctx.faction->xml_text("Reinforcements_Shadow_Blob_Material_Name"));
-    blob.half_size = q.drop_half_size(type, p.x, p.y);
+    if (q.drop_half_size) {
+        blob.half_size = q.drop_half_size(type, p.x, p.y);
+    } else if (ctx.published) {
+        if (const PublishedReserveInfo* reserve = ctx.published->find_reserve(key)) {
+            const sim::LandDropLayout lay =
+                sim::land_drop_layout(reserve->shape, p.x, p.y, ctx.published->land_targeting.player_drop_yaw);
+            blob.half_size = lay.ok ? std::max(lay.half_x, lay.half_y) : 0.0f;
+        }
+    }
     if (blob.material.empty() || blob.half_size <= 0) return r;
     blob.center = {p.x, p.y, p.z};
     tint(blob, drop_valid_ ? q.good : q.bad);
@@ -276,15 +332,32 @@ TargetingResult TacticalTargeting::update_drop(const TargetingContext& ctx, cons
 // #1280: land ability rings use the first user's record and the cursor terrain hit before the click.
 void TacticalTargeting::preview_ability(const TargetingContext& ctx, const TargetingInput& in, const TargetingQueries& q) {
     const auto& ability = picks_.ability();
-    if (!ctx.view || !ctx.faction || ctx.space || !q.position || !ability_shows_rings(ability.ability_type()) ||
-        ability.users().empty()) return;
+    if ((!ctx.view && !ctx.published) || !ctx.faction || ctx.space || !ability_shows_rings(ability.ability_type()) ||
+        ability.users().empty())
+        return;
     const auto user = static_cast<objects::ObjectId>(ability.users().front());
-    const auto radii = ctx.view->ability_radii(user, ability.ability_type());
-    const auto p = q.position(user);
-    if (!p || !radii) return;
+    float effective = 0.0f, decal = 0.0f;
+    if (ctx.view) {
+        const auto radii = ctx.view->ability_radii(user, ability.ability_type());
+        if (!radii) return;
+        effective = radii->effective;
+        decal = radii->decal;
+    } else if (ctx.published) {
+        const auto radii = ctx.published->ability_radii(static_cast<uint32_t>(user), ability.ability_type());
+        if (!radii) return;
+        effective = radii->first;
+        decal = radii->second;
+    }
+    std::optional<Vec3> p;
+    if (q.position) {
+        p = q.position(user);
+    } else if (ctx.published) {
+        if (const PublishedPickObject* po = ctx.published->find(static_cast<uint32_t>(user))) p = po->position;
+    }
+    if (!p) return;
     ui::Vec3 cursor{};
     const bool have = ground_point(in, cursor);
-    for (const auto& ring : ability_rings(ability_ring_style(*ctx.faction), radii->effective, radii->decal,
+    for (const auto& ring : ability_rings(ability_ring_style(*ctx.faction), effective, decal,
                                           {p->x, p->y, p->z}, have, cursor)) {
         TargetBlob blob;
         blob.center = {ring.center.x, ring.center.y, ring.center.z};

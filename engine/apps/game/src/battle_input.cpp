@@ -167,4 +167,85 @@ HudInputRange BattleInput::finish(const BattleHudFrame& frame, ui::OrderTranslat
     return range;
 }
 
+#ifdef ALAMO_GAME_HAVE_UI
+void populate_published_battle_input(std::shared_ptr<const PublishedPickView> pv,
+                                     std::shared_ptr<const std::vector<DisplayedPose>> poses,
+                                     const tactical::Ray& cursor_ray, bool space, int32_t local_player,
+                                     std::function<bool(float, float)> fog_visible,
+                                     std::function<bool(float, float, uint32_t)> passable_at,
+                                     ui::OrderContext& ctx, BattleInputQueries& reads) {
+    if (!pv) return;
+    const auto view_copy = ctx.view;
+    ctx.pick_at = [pv, poses, view_copy](const tactical::Ray& ray) {
+        return pick_displayed_world(*pv, poses ? std::span<const DisplayedPose>(*poses) : std::span<const DisplayedPose>{},
+                                    view_copy, ray);
+    };
+    ctx.box_select_fn = [pv, poses, view_copy](const ui::DragRect& rect) {
+        return box_select_displayed(*pv, poses ? std::span<const DisplayedPose>(*poses) : std::span<const DisplayedPose>{},
+                                    view_copy, rect);
+    };
+    ctx.owner_of = [pv](uint32_t id) {
+        const PublishedPickObject* o = pv->find(id);
+        return o ? o->owner : -1;
+    };
+    ctx.selectable = [pv](uint32_t id) {
+        const PublishedPickObject* o = pv->find(id);
+        return o && pv->selectable_by_local(*o);
+    };
+    ctx.hostile = [pv, local_player](int32_t owner) {
+        return local_player >= 0 && owner >= 0 && owner != local_player && pv->is_enemy(owner);
+    };
+    ctx.type_of = [pv](uint32_t id) {
+        const PublishedPickObject* o = pv->find(id);
+        return o ? static_cast<uint32_t>(o->type) : 0xFFFFFFFFu;
+    };
+    ctx.not_really_selectable = [pv](uint32_t id) {
+        const PublishedPickObject* o = pv->find(id);
+        return o && o->not_really_selectable;
+    };
+    ctx.squad = [pv](uint32_t id, std::vector<uint32_t>& members) { pv->squad_members(id, members); };
+
+    reads.target.position = [pv](objects::ObjectId user) -> std::optional<Vec3> {
+        const PublishedPickObject* o = pv->find(static_cast<uint32_t>(user));
+        return (o && o->alive) ? std::optional<Vec3>(o->position) : std::nullopt;
+    };
+    reads.target.pick_target = [pick_at = ctx.pick_at, cursor_ray]() {
+        const auto hit = pick_at(cursor_ray);
+        return hit ? hit->id : commands::kNoObject;
+    };
+    reads.target.drop_ok = [pv, fog_visible, passable_at](objects::ObjectId key, float x, float y) {
+        return pv->land_drop_valid(key, x, y, fog_visible, passable_at);
+    };
+    reads.target.drop_half_size = [pv](uint32_t type, float x, float y) {
+        for (const PublishedReserveInfo& r : pv->land_targeting.reserves) {
+            if (r.type != type) continue;
+            const sim::LandDropLayout lay = sim::land_drop_layout(r.shape, x, y, pv->land_targeting.player_drop_yaw);
+            return lay.ok ? std::max(lay.half_x, lay.half_y) : 0.0f;
+        }
+        return 0.0f;
+    };
+    reads.setup = !space && pv->fog_setup_phase;
+    reads.grab = [pv, local_player](uint32_t unit) -> std::optional<SetupDrag> {
+        const PublishedPickObject* o = pv->find(unit);
+        if (!o || !o->alive || o->owner != local_player || !o->has_movement) return std::nullopt;
+        return SetupDrag{unit, 0, 0, o->position.x, o->position.y, o->position.z, facing_degrees(o->facing.x, o->facing.y)};
+    };
+    reads.alive = [pv](uint32_t unit) {
+        const PublishedPickObject* o = pv->find(unit);
+        return o && o->alive;
+    };
+    reads.clear = [pv, fog_visible](uint32_t unit, float x, float y) {
+        return (!fog_visible || fog_visible(x, y)) && pv->setup_drop_clear(unit, x, y);
+    };
+    reads.sell = [pv](uint32_t unit) {
+        const PublishedPickObject* o = pv->find(unit);
+        return o && o->sellable;
+    };
+    reads.palette = [pv, local_player](uint32_t unit) {
+        const PublishedPickObject* o = pv->find(unit);
+        return o && o->alive && o->owner == local_player && o->has_abilities;
+    };
+}
+#endif
+
 }  // namespace alamo::game

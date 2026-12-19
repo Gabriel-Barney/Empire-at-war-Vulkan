@@ -320,7 +320,7 @@ void App::pump_battle_post_tick(const sim::TacticalBattle& battle_ref, const obj
             const bool corrupt = session_->battles() && session_->battles()->active_corruption_player() >= 0;  // mcx4 t13
             auto& observers = session_ui_.battle.observers;
             const sim::LiveBattleReadView overlay_view(*b);
-            if (bench_live_space()) {
+            if (bench_live_battle()) {
                 BattleStreamsCaptureResult cap = capture_battle_streams_for_session(
                     *session_, data_.types, local_player(), observers,
                     [this](objects::TypeIndex type) { return shot_z_adjust(type); });
@@ -328,6 +328,7 @@ void App::pump_battle_post_tick(const sim::TacticalBattle& battle_ref, const obj
                 uint64_t ncur = 0;
                 if (session_ui_.battle.audio_stream) acur = session_ui_.battle.audio_stream->publish(std::move(cap.audio));
                 battle_overlays_.effects(overlay_view, now_s_);
+                if (!bview_.space()) battle_overlays_.ground_tints(overlay_view, bview_.frame().objects, hud_consts_, now_s_);
                 if (session_ui_.battle.notice_stream) (void)session_ui_.battle.notice_stream->publish(std::move(cap.notices), &ncur);
                 if (!ui_.bench_rt.pending_ticks.empty()) {
                     ui_.bench_rt.pending_ticks.back().audio_cursor = acur;
@@ -518,6 +519,26 @@ void App::consume_published_battle_streams() {
         }
     }
     if (!bombard_flashes.empty()) bview_.bombard_tick(bombard_flashes);
+    if (!session_ && bview_.active()) {
+        if (const auto pub = bview_.latest_publication()) {
+            if (pub->timing.tick != session_ui_.battle.overlay_radar_tick) {
+                session_ui_.battle.overlay_radar_tick = pub->timing.tick;
+                if (const auto orb = published_overlay_radar(*pub)) {
+                    battle_overlays_.effects(orb->ability_lights, orb->shield_flash_victims, now_s_);
+                    if (!bview_.space() && !orb->ground_tints.empty())
+                        battle_overlays_.ground_tints(orb->ground_tints, hud_consts_, now_s_);
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+                    session_ui_.battle.radar.feed.battle_tick(orb->radar, radar_.settings, observers.radar_events);
+                    const auto pv = published_pick_view(*pub);
+                    observers.capture_changes(
+                        orb->radar,
+                        [pv](int32_t owner) { return pv && pv->is_enemy(owner); },
+                        local_player(), radar_.settings);
+#endif
+                }
+            }
+        }
+    }
     if (!ui_.bench_rt.pending_ticks.empty()) {
         if (log_events) {
             for (const auto& pt : ui_.bench_rt.pending_ticks) {

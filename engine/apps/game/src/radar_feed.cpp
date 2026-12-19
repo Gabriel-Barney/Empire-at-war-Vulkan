@@ -32,10 +32,10 @@ std::vector<ui::RadarField> radar_asteroid_fields(std::span<const tactical::abil
     return out;
 }
 
-std::vector<uint8_t> radar_land_terrain(const terrain::MapData& map, const tactical::movement::PassabilityGrid& grid,
+std::vector<uint8_t> radar_land_terrain(const terrain::MapData& map, std::span<const uint32_t> effective, uint32_t gw, uint32_t gh,
                                         const ui::PassabilityPalette& palette, uint32_t size, float min_x, float min_y, float max_x,
                                         float max_y, const std::array<float, 4>* camera_box) {
-    if (!map.passability_present && map.legacy_passability.empty()) return {};
+    if ((!map.passability_present && map.legacy_passability.empty()) || effective.empty() || gw == 0 || gh == 0) return {};
     ui::RadarTerrainSource src;
     if (camera_box) {
         const std::array<float, 4>& b = *camera_box;
@@ -45,14 +45,147 @@ std::vector<uint8_t> radar_land_terrain(const terrain::MapData& map, const tacti
         src.box_hx = 0.5f * (b[2] - b[0]);
         src.box_hy = 0.5f * (b[3] - b[1]);
     }
-    src.cells = grid.effective_values();
-    src.gw = grid.width();
-    src.gh = grid.height();
+    src.cells = effective;
+    src.gw = gw;
+    src.gh = gh;
     if (map.terrain.present && map.terrain.header.water_type != terrain::WaterType::None) {
         const terrain::Terrain* tr = &map.terrain;
         src.water = [tr](float x, float y) { return tr->header.water_height >= tr->sample_height(x, y); };
     }
     return ui::radar_terrain_rgba(src, palette, size, min_x, min_y, max_x, max_y);
+}
+
+std::vector<uint8_t> radar_land_terrain(const terrain::MapData& map, const tactical::movement::PassabilityGrid& grid,
+                                        const ui::PassabilityPalette& palette, uint32_t size, float min_x, float min_y, float max_x,
+                                        float max_y, const std::array<float, 4>* camera_box) {
+    return radar_land_terrain(map, grid.effective_values(), grid.width(), grid.height(), palette, size, min_x, min_y, max_x, max_y,
+                              camera_box);
+}
+
+size_t PublishedRadarTickBatch::retained_bytes() const {
+    size_t n = sizeof(PublishedRadarTickBatch) + deaths.size() * sizeof(RadarDeathNote) +
+               capture_points.size() * sizeof(RadarCapturePointNote) +
+               capture_owners.size() * sizeof(RadarCaptureOwnerNote) +
+               gravity.size() * sizeof(RadarGravityNote) + blips.size() * sizeof(RadarBlipNote);
+    for (const RadarCapturePointNote& p : capture_points) n += p.begin_event.size();
+    for (const RadarCaptureOwnerNote& o : capture_owners) n += o.end_event.size();
+    for (const RadarBlipNote& b : blips) n += b.name.size();
+    return n;
+}
+
+PublishedRadarTickBatch capture_radar_tick(const sim::BattleReadView& rv, const objects::ObjectStore& store,
+                                           const objects::GameObjectTypes& types, std::span<const ui::HudTypeInfo> hud_types,
+                                           int32_t local_player, const lua::StoryModel* story, bool& gravity_synced,
+                                           std::vector<objects::ObjectId>& gravity_held) {
+    PublishedRadarTickBatch out;
+    for (const tactical::combat::DeathEvent& d : rv.deaths()) {
+        const objects::ObjectHandle h = store.find(static_cast<objects::ObjectId>(d.id));
+        if (!store.exists(h)) continue;
+        const objects::TypeIndex t = store.type(h);
+        RadarDeathNote n;
+        n.x = store.position(h).x;
+        n.y = store.position(h).y;
+        n.visible = !rv.fog_object_hidden(local_player, static_cast<objects::ObjectId>(d.id), false);
+        n.visible_on_radar = t >= hud_types.size() || hud_types[t].visible_on_radar;
+        out.deaths.push_back(n);
+    }
+
+    const auto push_gravity = [&](objects::ObjectId id, bool on, float x, float y) {
+        out.gravity.push_back({id, on, x, y});
+        const auto it = std::find(gravity_held.begin(), gravity_held.end(), id);
+        if (on) {
+            if (it == gravity_held.end()) gravity_held.push_back(id);
+        } else if (it != gravity_held.end()) {
+            gravity_held.erase(it);
+        }
+    };
+    if (!gravity_synced) {
+        gravity_synced = true;
+        for (uint32_t slot = 0; slot < store.capacity(); ++slot) {
+            const objects::ObjectHandle h = store.handle_of_slot(slot);
+            if (h && store.alive(h) && rv.gravity_field_on(store.id(h))) {
+                const Vec3 pos = store.position(h);
+                push_gravity(store.id(h), true, pos.x, pos.y);
+            }
+        }
+    }
+    if (const sim::BattleRecords* rec = rv.tick_records()) {
+        for (const sim::BattleRecords::GravityPowerEvent& e : rec->gravity_power_changes()) {
+            const objects::ObjectHandle h = store.find(e.generator);
+            if (store.exists(h)) {
+                const Vec3 pos = store.position(h);
+                push_gravity(e.generator, e.on, pos.x, pos.y);
+            } else if (!e.on) {
+                push_gravity(e.generator, false, 0.0f, 0.0f);
+            }
+        }
+    }
+    for (size_t i = 0; i < gravity_held.size();) {
+        const objects::ObjectId id = gravity_held[i];
+        const objects::ObjectHandle h = store.find(id);
+        if (!store.exists(h) || !store.alive(h)) {
+            out.gravity.push_back({id, false, 0.0f, 0.0f});
+            gravity_held.erase(gravity_held.begin() + static_cast<ptrdiff_t>(i));
+        } else {
+            ++i;
+        }
+    }
+
+    out.capture_points_enabled = rv.capture_points_enabled();
+    if (out.capture_points_enabled) {
+        for (size_t i = 0; i < rv.capture_point_count(); ++i) {
+            const objects::ObjectId id = rv.capture_point_at(i);
+            const objects::ObjectHandle h = store.find(id);
+            if (!store.exists(h)) continue;
+            const Vec3 pos = store.position(h);
+            const objects::TypeIndex t = store.type(h);
+            const int32_t owner = rv.capture_owner(id);
+            RadarCapturePointNote n;
+            n.id = id;
+            n.owner = owner;
+            n.pending = rv.capture_pending(id);
+            n.progress = rv.capture_progress(id);
+            n.x = pos.x;
+            n.y = pos.y;
+            n.visible = !rv.fog_object_hidden(local_player, id, false);
+            if (t < types.size()) n.begin_event = std::string(data::trim(types.get_string(t, "Begin_Control_Transition_Radar_Event")));
+            out.capture_points.push_back(std::move(n));
+
+            RadarCaptureOwnerNote co;
+            co.id = id;
+            co.owner = owner;
+            co.x = pos.x;
+            co.y = pos.y;
+            if (t < types.size()) co.end_event = std::string(data::trim(types.get_string(t, "End_Control_Transition_Radar_Event")));
+            out.capture_owners.push_back(std::move(co));
+        }
+    }
+#ifdef ALAMO_SIM_HAVE_STORY
+    if (story) {
+        for (const lua::StoryBlip& b : story->blips()) {
+            if (b.name.empty()) continue;
+            RadarBlipNote n;
+            n.name = b.name;
+            if (b.object_id < 0) {
+                n.valid = true;
+                n.x = b.x;
+                n.y = b.y;
+                out.blips.push_back(std::move(n));
+                continue;
+            }
+            const objects::ObjectHandle h = store.find(static_cast<objects::ObjectId>(b.object_id));
+            n.valid = store.exists(h) && store.alive(h);
+            if (n.valid) {
+                n.x = store.position(h).x;
+                n.y = store.position(h).y;
+            }
+            out.blips.push_back(std::move(n));
+        }
+    }
+#else
+    (void)story;
+#endif
+    return out;
 }
 
 void RadarFeed::reset() {
@@ -199,6 +332,13 @@ void RadarFeed::battle_tick(const sim::TacticalBattle& battle, const objects::Ob
 #else
     (void)story;
 #endif
+}
+
+void RadarFeed::battle_tick(const PublishedRadarTickBatch& batch, const ui::RadarSettings& settings, ui::RadarEvents& events) {
+    deaths(batch.deaths, settings, events);
+    gravity(batch.gravity, settings, events);
+    if (batch.capture_points_enabled) capture_points(batch.capture_points, settings, events);
+    blips(batch.blips, events);
 }
 
 bool BattleRadar::take_update(bool have_fog, uint64_t uploads) {

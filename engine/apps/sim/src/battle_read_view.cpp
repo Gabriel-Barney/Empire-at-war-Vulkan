@@ -86,6 +86,19 @@ bool LiveBattleReadView::setup_drop_clear(const TacticalMode& mode, ObjectId uni
 bool LiveBattleReadView::reinforce_point_ok(const TacticalMode& mode, int32_t player, ObjectId galactic_id, float x, float y) const {
     return b_->reinforce_point_ok(mode, player, galactic_id, x, y);
 }
+bool LiveBattleReadView::use_reinforcement_points() const { return b_->use_reinforcement_points(); }
+std::vector<LandDropRadiusObject> BattleReadView::land_drop_radius_objects(const objects::ObjectStore&, int32_t) const {
+    return {};
+}
+std::vector<LandDropRadiusObject> LiveBattleReadView::land_drop_radius_objects(const objects::ObjectStore& st, int32_t player) const {
+    return b_->land_drop_radius_objects(st, player);
+}
+bool LiveBattleReadView::land_drop_blocker(const objects::ObjectStore& st, objects::ObjectHandle h, bool human, DropBox& out) const {
+    return b_->land_drop_blocker(st, h, human, out);
+}
+void LiveBattleReadView::drop_half_extents(uint32_t type, float& hx, float& hy) const {
+    b_->drop_half_extents(type, hx, hy);
+}
 
 std::vector<BattleReadView::IconLink> LiveBattleReadView::icon_links() const { return b_->icon_links(); }
 BattleReadView::UnitHudStatus LiveBattleReadView::unit_hud_status(ObjectId id) const { return b_->unit_hud_status(id); }

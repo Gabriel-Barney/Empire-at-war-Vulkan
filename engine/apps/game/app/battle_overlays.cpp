@@ -27,6 +27,16 @@ std::optional<render::JamBlob> jam_blob(const std::optional<game::TargetBlob>& t
 
 }  // namespace
 
+size_t PublishedOverlayRadarBatch::retained_bytes() const {
+    size_t n = sizeof(PublishedOverlayRadarBatch) + ability_lights.size() * sizeof(PublishedAbilityLightEvent) +
+               shield_flash_victims.size() * sizeof(uint32_t) + ground_tints.size() * sizeof(PublishedGroundTintStatus);
+    for (const PublishedGroundTintStatus& s : ground_tints) n += s.status.surface_icon.size();
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    n += radar.retained_bytes();
+#endif
+    return n;
+}
+
 void BattleOverlays::reset(const GameData& data) {
     *this = {};
     shield_flash_duration_ = data.db.constants().get_float("Shield_Flash_Duration", 0.1f);  // ledger: consumes GameConstants.Shield_Flash_Duration
@@ -93,6 +103,23 @@ void BattleOverlays::effects(const sim::BattleReadView& rv, double now) {
         }
 }
 
+void BattleOverlays::effects(std::span<const PublishedAbilityLightEvent> ability_lights,
+                             std::span<const uint32_t> shield_flashes, double now) {
+    for (const PublishedAbilityLightEvent& a : ability_lights) {
+        if (a.serial <= pulse_activation_seen_) continue;
+        pulse_activation_seen_ = a.serial;
+        (void)render::start_light_pulse(frame_.pulses, a.owner_id, a.owner_pulse, now);
+        if (a.target_id != 0) (void)render::start_light_pulse(frame_.pulses, a.target_id, a.target_pulse, now);
+    }
+    for (const uint32_t victim : shield_flashes) {
+        render::LightPulse p;
+        p.type = 1;  // Color_Flash
+        std::copy(shield_flash_color_, shield_flash_color_ + 3, p.c1);
+        p.duration = shield_flash_duration_;
+        (void)render::start_light_pulse(frame_.pulses, victim, p, now);
+    }
+}
+
 void BattleOverlays::setup_tint(uint32_t unit, bool valid, const ui::HudConstants& hud, double now) {
     // #1281 the invalid-drag tint (0x3bd840 / 0x3bded0; 0x3bf660 clears it at the drag's end) [port: on the unit where
     // it stands, as the drag has no preview]
@@ -116,6 +143,10 @@ void BattleOverlays::ground_tints(const sim::BattleReadView& rv, std::span<const
         if (o.type >= surface_fx_types_.size() || !surface_fx_types_[o.type] || (o.flags & render::kSnapDying)) continue;
         ground_tint(static_cast<uint32_t>(o.id), rv.unit_hud_status(o.id), hud, now);
     }
+}
+
+void BattleOverlays::ground_tints(std::span<const PublishedGroundTintStatus> statuses, const ui::HudConstants& hud, double now) {
+    for (const PublishedGroundTintStatus& s : statuses) ground_tint(s.id, s.status, hud, now);
 }
 
 void BattleOverlays::ground_tint(uint32_t id, const sim::BattleReadView::UnitHudStatus& s, const ui::HudConstants& hud, double now) {
