@@ -34,7 +34,10 @@ std::optional<Vec3> App::moving_fleet() const {
     return std::nullopt;
 }
 
-bool App::in_battle() const { return battle() != nullptr; }
+bool App::in_battle() const {
+    if (const auto* live = game::live_session_host_ptr(session_ui_.live_sim)) return live->in_battle();  // #2071
+    return battle() != nullptr;
+}
 
 bool App::unit_moves(objects::ObjectId id) const {
     const sim::TacticalBattle* b = battle();

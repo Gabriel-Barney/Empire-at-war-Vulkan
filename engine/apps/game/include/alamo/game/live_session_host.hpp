@@ -242,6 +242,11 @@ struct LiveSessionConfig {
     const commands::CommandRecording* replay = nullptr;
     // Runs on the owner thread right after hidden-galaxy fast-run / campaign setup and battle-entry [AutoSave].
     std::function<bool(GameSession&, std::string&)> on_battle_ready;
+    // #2071: run on the calling thread around replace_from_save (before the candidate starts; after it was promoted,
+    // committed = true, or failed and the running session resumed, committed = false), so host capture state the
+    // candidate's on_battle_ready overwrote can be put back.
+    std::function<void()> on_replace_begin;
+    std::function<void(bool committed)> on_replace_end;
     // Runs on the owner thread on every campaign Galaxy -> Battle transition (after battle-entry [AutoSave]).
     std::function<bool(GameSession&, std::shared_ptr<const void>& out_start_info, std::string& out_err)> on_battle_enter;
     // Runs on the owner thread on every campaign Battle -> Galaxy transition to drain final outgoing battle streams.
