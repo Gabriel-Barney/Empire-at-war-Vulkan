@@ -19,6 +19,7 @@ engine/apps/game/app/app_benchmark.cpp	std::printf	indirect_helper	const auto* m
 engine/apps/game/app/app_cinematic.cpp	App::interesting_object_shot	direct_host	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_cinematic.cpp	App::interesting_object_shot	indirect_helper	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_cinematic.cpp	App::story_link	direct_host	if (sim::StorySession* story = session_->host().story())	1
+engine/apps/game/app/app_dedicated.cpp	App::toggle_pause	direct_host	std::printf( PRIu64 , want ? : , session_->host().frame());	1
 engine/apps/game/app/app_feedback.cpp	App::corruption_speech_feedback	indirect_helper	const galactic::GalacticSim* g = session_->galaxy();	1
 engine/apps/game/app/app_feedback.cpp	App::corruption_speech_feedback	indirect_helper	const sim::CampaignBattles* cb = session_ ? session_->battles() : nullptr;	1
 engine/apps/game/app/app_feedback.cpp	App::pump_battle_post_tick	direct_host	if (const sim::GameMode* top = session_->host().modes().top()) {	1
@@ -55,7 +56,6 @@ engine/apps/game/app/app_input.cpp	App::post_tick	indirect_helper	audio_.on_even
 engine/apps/game/app/app_input.cpp	App::post_tick	indirect_helper	const objects::ObjectStore& st = session_->host().modes().top_tactical()->primary();	1
 engine/apps/game/app/app_input.cpp	App::post_tick	indirect_helper	if (const sim::TacticalBattle* b = session_->battle()) {	1
 engine/apps/game/app/app_input.cpp	App::synced_selection	direct_host	for (const objects::ObjectId id : session_->host().selection(static_cast<uint8_t>(local_player()))) v.push_back(static_c	1
-engine/apps/game/app/app_input.cpp	App::toggle_pause	direct_host	std::printf( PRIu64 , want ? : , session_->host().frame());	1
 engine/apps/game/app/app_input.cpp	App::tsw_press	direct_host	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_input.cpp	App::tsw_press	indirect_helper	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_input.cpp	App::world_pick_tests	direct_host	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1

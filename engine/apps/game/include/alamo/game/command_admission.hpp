@@ -83,12 +83,19 @@ enum class ControlOpKind : uint8_t {
     SetFastForward,    // game speed toggle
     SetFleetCohesion,  // space fleet cohesion toggle (submits port command)
     SetGateHold,       // updates active gate hold reason (menu / cinematic / script / etc.)
+    // #2033 / #2034 / #2045: the dedicated owner's side of the host calls inline play makes on GameSession.
+    CloseSpecialDialog,    // GameSession::close_special_dialog (a cancelled or refused special panel)
+    PauseForStory,         // GameSession::pause_for_story (the PAUSE_GALACTIC story reward)
+    SetGameSpeed,          // FrameSynchronizer speed index `value`: flag = galactic, else tactical
+    SetAlwaysAutoResolve,  // ConflictManager config always_auto_resolve = flag (IDC_AUTORESOLVE)
+    SetAiDifficulty,       // GameSession::set_ai_difficulty(value)
 };
 
 struct ControlRequest {
     ControlOpKind kind = ControlOpKind::None;
     bool flag = false;
     SimHold gate_hold = SimHold::None;
+    int32_t value = 0;  // SetGameSpeed's index, SetAiDifficulty's difficulty
 };
 
 struct AdmissionRequest {
@@ -174,6 +181,7 @@ struct AdmissionDrainSummary {
     bool paused = false;
     bool resume_hold_cleared = false;
     bool single_step_requested = false;
+    bool galactic_panels_dirty = false;  // a control changed what the galactic panels show (CloseSpecialDialog)
     std::optional<SimHold> gate_hold_update;
 };
 

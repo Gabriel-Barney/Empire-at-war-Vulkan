@@ -219,25 +219,20 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
             // #71 t08: SpecialAbility kind 3. [port] a pick GameSession refuses (the row stopped being pickable) closes the
             // panel and sends nothing; retail sends it and its executor plays the error sound (GALAB §7.6).
             case K::NeutralizeHero:
-                if (session_ && (a.button < 0 || !submit_galactic_special(game::GalacticSpecialAction::neutralize(static_cast<size_t>(a.button))).scheduled())) {
-                    session_->close_special_dialog();
-                    capture_galactic_view();
-                }
+                if (a.button < 0 || !admitted(submit_galactic_special(game::GalacticSpecialAction::neutralize(static_cast<size_t>(a.button)))))
+                    close_special_dialog();  // #2033: dedicated play through the CloseSpecialDialog control
                 break;
             case K::NeutralizeHeroCancelled:
             case K::SliceCancelled:
-                if (session_) session_->close_special_dialog();
-                capture_galactic_view();
+                close_special_dialog();
                 break;
             // #71 t01: SpecialAbility kind 2 (REMAINING_GAPS 1.3.1); [port] a refused pick closes the panel. (The smoke's
             // black-market preview never opens this dialog, so no preview check here.)
             case K::Slice:
                 session_ui_.story_ui.generic("slice");
                 session_ui_.story_ui.generic("slice_slot");  // 0x3e4450: the slot-bar form of the pick [M]  // STY1 t03 (0xf5d10 / 0x3e4450): the option was picked
-                if (session_ && (a.button < 0 || !submit_galactic_special(game::GalacticSpecialAction::slice(static_cast<uint32_t>(a.button))).scheduled())) {
-                    session_->close_special_dialog();
-                    capture_galactic_view();
-                }
+                if (a.button < 0 || !admitted(submit_galactic_special(game::GalacticSpecialAction::slice(static_cast<uint32_t>(a.button)))))
+                    close_special_dialog();
                 break;
             case K::StoryClosed:  // the story / tutorial dialog's Continue / close (0x1243f0, 0x105190)
                 session_ui_.story_ui.generic("Continue_Tutorial");
@@ -643,14 +638,14 @@ void App::answer_battle_prompt(bool auto_resolve) {
     if (choice == BattleTransition::Choice::None) return;
     if (choice == BattleTransition::Choice::Linked) {
         const auto ack = submit_galactic_special(game::GalacticSpecialAction::begin_linked());
-        std::printf("battle choice: begin (story link%s)\n", ack.scheduled() ? "" : ", not sent");
+        std::printf("battle choice: begin (story link%s)\n", admitted(ack) ? "" : ", not sent");
         return;
     }
     const bool ar = choice == BattleTransition::Choice::AutoResolve;
     const galactic::BattleChoice c = ar ? galactic::BattleChoice::AutoResolve : galactic::BattleChoice::Fight;
     const auto panels = galactic_panels();
     const auto* prompt = panels && panels->advisor.prompt.pending ? &panels->advisor.prompt : nullptr;
-    const bool sent = submit_galactic_special(game::GalacticSpecialAction::choose_battle(c)).scheduled();
+    const bool sent = admitted(submit_galactic_special(game::GalacticSpecialAction::choose_battle(c)));
     // #1250: the camera dollies to the planet first (the sim held), then the load screen (QA t11) opens
     if (sent && !ar && prompt) session_ui_.transition.fight(*this, *this, prompt->planet, !prompt->land);
     if (sent && ar && prompt) {

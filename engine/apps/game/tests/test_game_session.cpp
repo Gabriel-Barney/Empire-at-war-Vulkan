@@ -5620,6 +5620,19 @@ void command_admission_1915_test(const game::GameData& data, const game::Session
         const auto d_res = q.drain_on_owner(sess, gen, mode);
         CHECK(d_res.resume_hold_cleared && !sess.paused());  // resume hold cleared BEFORE Resume command drains!
         CHECK(sess.tick());  // drains Resume command cleanly
+
+        // #2033 / #2034 / #2045: the dedicated owner's side of the GameSession calls inline play makes directly.
+        const auto c_speed = q.enqueue_control(gen, mode, {game::ControlOpKind::SetGameSpeed, false, game::SimHold::None, 4});
+        const auto c_close = q.enqueue_control(gen, mode, {game::ControlOpKind::CloseSpecialDialog});
+        const auto c_ai = q.enqueue_control(gen, mode, {game::ControlOpKind::SetAiDifficulty, false, game::SimHold::None, 2});
+        CHECK(c_speed.accepted() && c_close.accepted() && c_ai.accepted());
+        const auto d_new = q.drain_on_owner(sess, gen, mode);
+        CHECK(d_new.controls_serviced == 3 && d_new.galactic_panels_dirty && d_new.refused == 0);
+        sess.host().pacing().select_active(true);
+        CHECK(sess.host().pacing().active_speed_index() == 4);
+        CHECK(q.enqueue_control(gen, mode, {game::ControlOpKind::PauseForStory, true}).accepted());
+        const auto d_story = q.drain_on_owner(sess, gen, mode);
+        CHECK(d_story.refused == 0 && sess.pause_requested());
     }
 
     // 3. Byte-identical admitted .acmd recording + identical per-tick CRC vs direct reference session.

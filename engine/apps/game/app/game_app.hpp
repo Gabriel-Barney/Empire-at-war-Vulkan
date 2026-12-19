@@ -608,6 +608,13 @@ private:
     bool demo_session() const override { return session_ != nullptr && session_->spec().attract; }
     // The running session's spec: the inline session's, else the dedicated live session's (#2039); null without one.
     const SessionSpec* active_spec() const;
+    // #2034: the session's requested pause / fast mode (dedicated play: the owner's published state).
+    bool pause_requested_now() const;
+    bool fast_forward_now() const;
+    // #2033: closes the open special panel (inline: GameSession; dedicated: the CloseSpecialDialog control).
+    void close_special_dialog();
+    // A submit the session took: inline play answers synchronously (Scheduled), dedicated play later (Accepted).
+    bool admitted(const game::AdmissionAck& ack) const { return session_ ? ack.scheduled() : !ack.refused(); }
     void audio_flags();
     // [port] The story scripts' Lua errors and notes (StorySession::lua_messages) to stderr as they appear: retail
     // writes its script errors to the log, and a mod's broken script is otherwise silent here.

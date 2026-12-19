@@ -266,7 +266,7 @@ bool App::render_frame() {
         const auto prep0 = Clock::now();
         // #727 0x2be640: the galactic pause, the mode's pause count (GalacticSim::paused: the battle banner, a story block)
         // or the port's session pause, which stops the ticks.
-        gview_.set_paused((session_ && session_->pause_requested()) || (galaxy() && galaxy()->paused()));
+        gview_.set_paused(pause_requested_now() || (galaxy() && galaxy()->paused()));
         gview_.set_zoom_planet(session_ui_.zoom_planet);  // #1245
         {  // #1027 the battle banner's planet runs the red colour cycle (0x3ca480 flag 1 while the banner is up)
             uint32_t bp = 0;
@@ -347,6 +347,7 @@ bool App::render_frame() {
 #endif
     {
         fast_forward = session_ && session_->fast_forward_active();
+        if (!session_) fast_forward = fast_forward_now();  // #2034: the dedicated owner's published fast mode
     }
     ui_.galactic_hud.buttons().set_fast_forward(fast_forward);
     ui_.tactical_hud.buttons().set_fast_forward(fast_forward);
