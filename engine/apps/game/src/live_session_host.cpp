@@ -346,6 +346,12 @@ void LiveSessionHost::capture_story_delta_on_owner(const GameSession& session, c
     out_state.has_tactical_story = tac != nullptr;
     out_state.esc_goes_to_story = story->esc_goes_to_story();
     out_state.zoom_gate_allowed = story->gui_event_allowed(4);
+    for (size_t set = 0; set < story->plot_set_count(); ++set) {  // #2068: App::build_story_pointers' highlights
+        if (story->plot_set_player(set) != session.local_player()) continue;
+        for (const lua::StoryHighlight& hl : story->model(set).highlights()) out_state.story_highlights.push_back(hl.object_id);
+        for (const lua::StoryBlip& b : story->model(set).blips())
+            if (b.name.empty()) out_state.story_highlights.push_back(b.object_id);
+    }
     {  // #2036: the story's Lua warnings and script errors, printed by App::story_lua_log as inline play does
         const std::vector<std::string>& msgs = story->lua_messages();
         if (cursors.lua_message_cursor > msgs.size()) cursors.lua_message_cursor = 0;
