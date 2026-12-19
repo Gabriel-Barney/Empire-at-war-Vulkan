@@ -14,6 +14,7 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/game/campaign_poll.hpp"
+#include "alamo/game/battle_summary.hpp"
 #include "alamo/game/command_admission.hpp"
 #include "alamo/game/galactic_feedback.hpp"
 #include "alamo/game/game_data.hpp"
@@ -60,7 +61,11 @@ struct LiveBattleEndSnapshot {
     bool skirmish_over = false;
     bool autosave_written = false;
     std::string autosave_path;
+    BattleEndFacts facts;  // #2044: the battle-end screen's summary
 };
+
+// #2044: the battle-end facts of the session's last ended battle for `local_player` (owner or inline host thread).
+BattleEndFacts capture_battle_end_facts(const GameSession& session, int32_t local_player);
 
 struct LiveAutoResolveSnapshot {
     bool valid = false;

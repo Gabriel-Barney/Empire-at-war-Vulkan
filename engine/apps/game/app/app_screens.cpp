@@ -262,6 +262,11 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
                     flow_.on(ScreenEvent::MainMenu);
                     if (opt_.smoke.empty()) session_.reset();  // smoke runs keep it for the CRC check
                     open_main_menu();
+                } else if (live && !session_) {  // #2044: a dedicated skirmish's summary closed
+                    session_ui_.transition.skirmish_ended = true;
+                    end_session();
+                    flow_.on(ScreenEvent::MainMenu);
+                    open_main_menu();
                 }
                 break;
             case K::MessageBoxResult:
@@ -321,22 +326,15 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
 }
 
 void App::show_battle_end(bool dialog) {
+    show_battle_end(session_ ? game::capture_battle_end_facts(*session_, local_player()) : game::BattleEndFacts{}, dialog);
+}
+
+void App::show_battle_end(const game::BattleEndFacts& end, bool dialog) {
     ui::BattleEndInfo info;
     // ui3 t05 (GALACTIC_DIALOGS §3.1, the same IDD_BATTLE_END_DIALOG as after an auto-resolve): the winner is the ended
     // battle's result (CampaignBattles::last_battle_end, after an auto-resolve from tactical too), not a log string.
-    const galactic::GalacticSim* g = galaxy();
-    const sim::CampaignBattles* cb = session_ ? session_->battles() : nullptr;
-    const sim::CampaignBattles::LastBattleEnd end = cb ? cb->last_battle_end() : sim::CampaignBattles::LastBattleEnd{};
     const int32_t me = local_player();
-    std::string winner;  // the music's key: the loser's faction on a win, the winner's on a loss (0x28f250)
-    if (end.valid) {
-        info.victory = end.winner == me;
-        const int32_t other = info.victory ? (end.winner == end.attacker ? end.defender : end.attacker) : end.winner;
-        if (g && other >= 0 && static_cast<size_t>(other) < g->players().size()) {
-            const uint32_t f = g->players()[static_cast<size_t>(other)].faction;
-            if (f < g->rules().factions.size()) winner = g->rules().factions[f].name;
-        }
-    }
+    if (end.valid) info.victory = end.winner == me;
     info.title = info.victory ? txt("TEXT_WIN_BATTLE", U"You have won the battle!") : txt("TEXT_LOST_BATTLE", U"You have lost the battle!");
     // L1/S4 wave 1 (legacy docs/re/SCRIPT_GAPS.md 4.2): the local player lost a battle that ran a tactical plot set -> STORY_MISSION_LOST
     // to the galactic story, name = that plots file (the shipped Param1 values) [inferred: the original's "monitor
@@ -346,9 +344,7 @@ void App::show_battle_end(bool dialog) {
     info.planet = session_ui_.transition.place;  // QA U1: the localized place, never the log's map file name
     // Playtest QA D1 / V1: the ended battle's own records (the old per-frame map also kept the attract demo's losses and
     // missed the final tick's deaths).
-    std::vector<game::BattleLossRecord> dead;
-    if (session_ && session_->battles())
-        for (const sim::BattleHostState::RemovalRecord& r : session_->battles()->last_battle_losses()) dead.push_back({r.owner, r.object_type});
+    const std::vector<game::BattleLossRecord>& dead = end.losses;
     const game::BattleKillCount kills = game::count_battle_kills(dead, local_player());  // t41: campaign score, final tick included
     session_ui_.tally.kills += kills.kills;
     session_ui_.tally.losses += kills.losses;
@@ -366,7 +362,7 @@ void App::show_battle_end(bool dialog) {
         r.cost = d.type < data_.rules.types.size() ? static_cast<int64_t>(data_.rules.types[d.type].build_cost) : 0;
         r.power = d.type < data_.rules.types.size() ? data_.rules.types[d.type].ai_combat_power : 0.0f;
         records.push_back(r);
-        if (g && is_named_hero(*g, d.type)) {
+        if (std::find(end.named_hero_types.begin(), end.named_hero_types.end(), d.type) != end.named_hero_types.end()) {
             std::vector<std::string>& heroes = d.owner == me ? info.your_heroes : info.enemy_heroes;
             const std::string icon = type_icon(d.type);
             if (!icon.empty() && heroes.size() < 5 && std::find(heroes.begin(), heroes.end(), icon) == heroes.end()) heroes.push_back(icon);
@@ -376,16 +372,16 @@ void App::show_battle_end(bool dialog) {
     add_loss_rows(info, lost, me);
     const game::ArSummary sum = game::summarize_auto_resolve(records, me);
     info.battle_seconds = end.valid ? static_cast<int64_t>(end.frames / 30u) : -1;
-    info.bounty = game::battle_end_bounty_shown(end.bounty_of(me), g && local_benefits_from_corruption(*g));
+    info.bounty = game::battle_end_bounty_shown(end.local_bounty, end.local_benefits_from_corruption);
     info.your_loss_value = sum.loss_value[0];
     info.enemy_loss_value = sum.loss_value[1];
     info.your_efficiency = sum.efficiency[0];
     info.enemy_efficiency = sum.efficiency[1];
     info.can_save_replay = false;  // N1
-    info.return_to_galactic = session_ && session_->spec().kind == SessionKind::Campaign;  // #1491: a skirmish exits
+    info.return_to_galactic = active_spec() && active_spec()->kind == SessionKind::Campaign;  // #1491: a skirmish exits
     if (!dialog) return;  // a linked battle's skip - the story and score bookkeeping above, no screen, no music
     // the dialog's music call (modes 9 / 10; no change when the declare already set that mode).
-    audio_.battle_end(info.victory, winner);
+    audio_.battle_end(info.victory, end.music_faction);
     session_ui_.transition.summary(info_ui_.screens.show_battle_end(info), false);
 }
 

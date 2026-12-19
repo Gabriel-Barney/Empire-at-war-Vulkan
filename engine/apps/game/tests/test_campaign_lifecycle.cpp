@@ -752,6 +752,9 @@ void test_single_owner_full_campaign_cycle_1937(const CampaignFixture& f) {
     if (space_end) {
         CHECK(space_end->victory);
         CHECK(space_end->winner_faction == "Empire");
+        // #2044: each battle's own summary facts (the second battle's too), as the inline battle-end screen reads them
+        CHECK(space_end->facts.valid && space_end->facts.frames > 0 && space_end->facts.winner >= 0);
+        CHECK(!space_end->facts.losses.empty() && !space_end->facts.music_faction.empty());
     }
     CHECK(!host.in_battle());
     CHECK(host.owner()->owner_thread_id() == owner_tid);
@@ -861,6 +864,9 @@ void test_single_owner_full_campaign_cycle_1937(const CampaignFixture& f) {
     if (land_end) {
         CHECK(land_end->victory);
         CHECK(land_end->winner_faction == "Empire");
+        // #2044: each battle's own summary facts (the second battle's too), as the inline battle-end screen reads them
+        CHECK(land_end->facts.valid && land_end->facts.frames > 0 && land_end->facts.winner >= 0);
+        CHECK(!land_end->facts.losses.empty() && !land_end->facts.music_faction.empty());
     }
     CHECK(!host.in_battle());
     CHECK(host.owner()->owner_thread_id() == owner_tid);

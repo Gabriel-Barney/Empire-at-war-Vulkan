@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <map>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -63,6 +64,19 @@ struct BattleLossRecord {
     uint32_t type = 0;
 };
 using BattleLosses = std::map<int32_t, std::map<uint32_t, uint32_t>>;
+// #2044: what the tactical battle-end screen reads from the ended battle (CampaignBattles::last_battle_end and
+// last_battle_losses, the galaxy's factions / heroes), captured from the session: inline by the host, on the SimOwner
+// for dedicated play (LiveBattleEndSnapshot::facts).
+struct BattleEndFacts {
+    bool valid = false;  // last_battle_end().valid
+    int32_t winner = -1, attacker = -1, defender = -1;
+    uint32_t frames = 0;
+    int64_t local_bounty = 0;           // bounty_of(local player)
+    std::string music_faction;          // the loser's faction on a local win, the winner's on a loss (0x28f250)
+    std::vector<BattleLossRecord> losses;
+    std::vector<uint32_t> named_hero_types;  // the lost types that are named heroes (is_named_hero)
+    bool local_benefits_from_corruption = false;
+};
 BattleLosses tally_battle_losses(std::span<const BattleLossRecord> dead);
 // t41: the campaign score's kills / losses of one battle, from the same records, so the final tick's deaths count (the battle
 // is gone by the time the host could read that tick's death events). Kills = every other player's dead units, as

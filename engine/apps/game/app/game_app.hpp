@@ -704,6 +704,7 @@ private:
     void on_focus_lost();  // the input side of a focus loss: cursor lock off, router reset, camera drags dropped
     float render_alpha();
     void show_battle_end(bool dialog = true);  // dialog false = the bookkeeping only (BT §2.9.6 skip)
+    void show_battle_end(const game::BattleEndFacts& f, bool dialog);  // #2044: dedicated play's owner facts
     std::shared_ptr<const render::GalacticPanelSnapshot> galactic_panels() const {
         const auto s = gview_.latest_snapshot();
         return s ? s->panels : nullptr;

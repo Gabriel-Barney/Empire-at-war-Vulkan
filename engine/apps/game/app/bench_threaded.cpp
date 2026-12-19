@@ -668,6 +668,7 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
         auto info = std::make_shared<BattleView::StartInfo>();
         if (!BattleView::capture_start_info(session, *info, &enter_err)) return false;
         st->battle_local_player = info->local_player;
+        st->observers = BattleObservers{};  // #2044: each battle's own (victory declared, capture owners)
         if (const auto view = sim::live_battle_view(session.battle()))
             st->observers.seed_reserves(*view, info->local_player);
         out_start_info = std::move(info);
