@@ -517,6 +517,8 @@ void App::build_tactical_hud() {
         return;
     }
 #endif
+    // #2069: dedicated play before the owner's first full copy: no HUD this frame (the inline path has no session)
+    if (!session_) return;
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     const auto live = sim::live_battle_view(battle());  // providers borrow it through TacticalHud::build
     const sim::BattleReadView* view = live ? &*live : nullptr;

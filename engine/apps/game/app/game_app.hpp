@@ -624,6 +624,10 @@ private:
     bool demo_session() const override { return session_ != nullptr && session_->spec().attract; }
     // The running session's spec: the inline session's, else the dedicated live session's (#2039); null without one.
     const SessionSpec* active_spec() const;
+    // #2069: dedicated play from the owner's published tactical HUD copy
+    void queue_published_autofire(std::vector<commands::EventData>& cmds);
+    void dedicated_tsw_press();
+    bool dedicated_fleet_groups(bool& any, bool& all_locked) const;
     // #2034: the session's requested pause / fast mode (dedicated play: the owner's published state).
     bool pause_requested_now() const;
     bool fast_forward_now() const;

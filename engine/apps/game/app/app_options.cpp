@@ -74,6 +74,10 @@ void App::apply_gameplay_options() {
 // per ability type for all of them (retail queues it per object at spawn).
 void App::queue_default_autofire(std::vector<commands::EventData>& cmds) {
     if (!menu_.options.gameplay.abilities_autofire || !live_input()) return;
+    if (!session_) {
+        queue_published_autofire(cmds);  // #2069
+        return;
+    }
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     const sim::TacticalBattle* tb = battle();
     const int32_t me = local_player();
@@ -110,6 +114,80 @@ void App::queue_default_autofire(std::vector<commands::EventData>& cmds) {
     session_ui_.battle.autofire_seen = std::move(merged);
 }
 
+// #2069: dedicated play, from the owner's autofire candidates (each local unit's abilities at its first sight): one
+// command per ability type for the units this App has not seen yet, as above.
+void App::queue_published_autofire(std::vector<commands::EventData>& cmds) {
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    const auto pub = bview_.latest_publication();
+    const auto hc = pub ? published_hud_copy(*pub) : nullptr;
+    if (!hc || !hc->has_full_data() || pub->timing.tick == session_ui_.battle.autofire_stamp) return;
+    session_ui_.battle.autofire_stamp = pub->timing.tick;
+    auto& seen = session_ui_.battle.autofire_seen;
+    std::vector<const game::AutofireCandidate*> fresh;
+    for (const game::AutofireCandidate& c : hc->autofire())
+        if (!std::binary_search(seen.begin(), seen.end(), c.id)) fresh.push_back(&c);
+    if (fresh.empty()) return;
+    for (uint32_t t = 1; t <= 75; ++t) {
+        std::vector<uint32_t> ids;
+        for (const game::AutofireCandidate* c : fresh)
+            if (std::find(c->abilities.begin(), c->abilities.end(), static_cast<uint8_t>(t)) != c->abilities.end())
+                ids.push_back(c->id);
+        for (size_t at = 0; at < ids.size(); at += ui::OrderTranslator::kMaxSelect) {
+            const size_t n = std::min(ids.size() - at, ui::OrderTranslator::kMaxSelect);
+            commands::EventData e(commands::EventType::SetAbilityAutofire);
+            e.set_ids("units", std::vector<uint32_t>(ids.begin() + static_cast<std::ptrdiff_t>(at),
+                                                     ids.begin() + static_cast<std::ptrdiff_t>(at + n)));
+            e.set("ability", t).set("on", 1u);
+            cmds.push_back(std::move(e));
+        }
+    }
+    for (const game::AutofireCandidate* c : fresh) seen.push_back(c->id);
+    std::sort(seen.begin(), seen.end());
+#else
+    (void)cmds;
+#endif
+}
+
+// #2069: App::tsw_press in dedicated play, from the owner's TSW facts.
+void App::dedicated_tsw_press() {
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    const auto pub = bview_.latest_publication();
+    const auto hc = pub ? published_hud_copy(*pub) : nullptr;
+    const game::TacticalHudWeapons w = hc && hc->has_full_data() ? hc->meta().weapons : game::TacticalHudWeapons{};
+    if (w.tsw == 0 || !w.tsw_local) return;
+    if (!w.tsw_ready) {
+        audio_.negative_feedback();
+        return;
+    }
+    commands::EventData ev(commands::EventType::TacticalSuperWeapon);
+    ev.set("weapon", w.tsw).set("op", 2);
+    submit(std::move(ev), false);
+    audio_.ui(data_.types.get_string(static_cast<objects::TypeIndex>(w.tsw_type), "TSW_SFXEvent_GUI_Bttton_Press"));
+#endif
+}
+
+// #2069: the fleet-group lock hotkey's state in dedicated play, from the owner's fleet groups (the copy keeps the
+// option and the battle's switch). Returns whether fleet groups are on.
+bool App::dedicated_fleet_groups(bool& any, bool& all_locked) const {
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    const auto pub = bview_.latest_publication();
+    const auto hc = pub ? published_hud_copy(*pub) : nullptr;
+    if (!hc || !hc->fleet_groups_on()) return false;
+    for (const ui::HudFleetGroup& g : hc->fleet_groups())
+        for (const uint32_t id : session_ui_.orders.selection())
+            if (std::binary_search(g.members.begin(), g.members.end(), id)) {
+                any = true;
+                all_locked = all_locked && g.locked;
+                break;
+            }
+    return true;
+#else
+    (void)any;
+    (void)all_locked;
+    return false;
+#endif
+}
+
 // ui1 t04 (HUD_GAPS §9.1, SCRIPT_GAPS §1.1 steps 4 / 5): the local player's space special weapon - a SPECIAL_WEAPON object
 // (Special_Weapon_Index = the button icon) or a station with a special-weapon hard point (icon 2, "station turret").
 // #431 (docs/re/SPACE_SPECIAL_WEAPON_UI.md, 0x2ad280 [H]): the aim pointer comes from Special_Weapon_Target_Action_Index,
@@ -119,6 +197,22 @@ objects::ObjectId App::space_weapon(int32_t& icon, float& readiness, int32_t* po
     readiness = 0.0f;
     if (pointer) *pointer = 0;
     if (station) *station = false;
+    if (!session_) {  // #2069: dedicated play reads the owner's pick (published with the tactical HUD copy)
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+        const auto pub = bview_.latest_publication();
+        const auto hc = pub ? published_hud_copy(*pub) : nullptr;
+        if (!hc || !hc->has_full_data() || !bview_.space()) return objects::kNoObjectId;
+        const game::TacticalHudWeapons w = hc->meta().weapons;
+        const game::SpaceWeaponPick& p = skip_stations ? w.space_no_station : w.space;
+        icon = p.icon;
+        readiness = p.ready;
+        if (pointer) *pointer = p.pointer;
+        if (station) *station = p.station;
+        return p.id != 0 ? static_cast<objects::ObjectId>(p.id) : objects::kNoObjectId;
+#else
+        return objects::kNoObjectId;
+#endif
+    }
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     const sim::TacticalBattle* tb = session_ ? session_->battle() : nullptr;
     const int32_t me = local_player();
