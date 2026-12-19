@@ -149,7 +149,7 @@ std::optional<bool> App::load_save_dedicated(const std::string& path, bool allow
     menu_.saves.entered(path, true);
     if (snap.loaded_with_different_data)
         control().notes.push_back("loaded with different data: " + path + " (continuing an outdated save on a newer mod version is not supported)");
-    live->begin_run(profile::now_ns());
+    live->begin_run(clock_ns(t0_));  // #2064
     if (!snap.in_battle) audio_.music(MusicScene::Galactic, start.local_faction);  // a battle save: its battle-enter
     std::printf("saves: loaded %s on the dedicated sim thread (generation %" PRIu64 ", %s)\n", path.c_str(),
                 session_ui_.admission.session_generation, snap.in_battle ? "battle" : "galaxy");

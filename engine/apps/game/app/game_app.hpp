@@ -114,6 +114,11 @@ using namespace alamo;
 using namespace alamo::game;
 using Clock = std::chrono::steady_clock;
 
+// #2064: a Clock time as profile::now_ns() counts it (both steady_clock): the dedicated owner's battle pacing origin is
+// the App's t0_, the clock its campaign poll times (ms_since(t0_)) come from, so GameSession's pacing sees one clock.
+inline int64_t clock_ns(Clock::time_point t) {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count();
+}
 inline double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 inline uint64_t final_crc(const CrcLog& log) { return log.records.empty() ? 0 : log.records.back().combined; }
 

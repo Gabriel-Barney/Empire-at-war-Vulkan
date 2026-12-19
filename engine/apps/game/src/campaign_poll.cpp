@@ -1,6 +1,7 @@
 // #1937 (Simulation 19a.1): Bounded, generation-tagged campaign poll signal channel.
 #include "alamo/game/campaign_poll.hpp"
 
+#include <algorithm>
 #include <utility>
 
 namespace alamo::game {
@@ -165,6 +166,14 @@ PollDecision CampaignPollChannel::drain_next_decision() {
                 break;
             }
             case CampaignPollSignal::Kind::Begin: {
+                const bool superseded = std::any_of(queue_.begin(), queue_.end(), [](const CampaignPollSignal& s) {
+                    return s.kind == CampaignPollSignal::Kind::Begin;
+                });
+                if (superseded) {
+                    polled_ = false;
+                    ++stats_.polls_superseded;
+                    break;
+                }
                 if (previous_ms_ != 0 && sig.now_ms < previous_ms_) {
                     reset_schedule_locked(/*count_reset=*/false);
                     ++stats_.timer_wraps;
