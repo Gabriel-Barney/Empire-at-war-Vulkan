@@ -378,6 +378,11 @@ private:
         capture_galactic_view();
     }
     const GameSession* session() const override { return session_.get(); }
+    bool dedicated_live() const override { return !session_ && game::live_session_host_ptr(session_ui_.live_sim) != nullptr; }
+    uint64_t live_tick() const override { return session_ui_.live_story.state.host_frame; }
+    bool sim_paused() const override { return pause_requested_now(); }
+    // #2046: --sim-thread dedicated stays off for smoke runs but --smoke dedicated (which turns it on)
+    bool smoke_keeps_inline() const { return !opt_.smoke.empty() && opt_.smoke != "dedicated"; }
     const CrcRegistry* crc_registry() override { return session_ ? &session_->host().crc_registry() : nullptr; }
     std::string check_save() override { return session_ ? session_->check_save() : std::string(); }
     const GameData& data() const override { return data_; }

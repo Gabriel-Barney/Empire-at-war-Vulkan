@@ -208,6 +208,11 @@ public:
 
     // ---- session, data and saves ----
     virtual const alamo::game::GameSession* session() const = 0;  // null: no session
+    // #2046: --smoke dedicated. The session runs on the dedicated sim thread (session() is null then), its last
+    // published tick, and the pause it reports back (either mode).
+    virtual bool dedicated_live() const = 0;
+    virtual uint64_t live_tick() const = 0;
+    virtual bool sim_paused() const = 0;
     virtual const alamo::CrcRegistry* crc_registry() = 0;  // the session's per-tick CRC systems (null: no session)
     virtual std::string check_save() = 0;                       // the session's save refusal ("" = it can be saved)
     virtual int32_t local_player() const = 0;

@@ -62,6 +62,7 @@ void add_camera_playtest_steps(std::vector<ScriptStep>& s, const std::string& pr
 
 // --smoke saveload (app_script_saveload.cpp): the steps after the main menu is shown.
 void add_saveload_steps(std::vector<ScriptStep>& s);
+void add_dedicated_steps(std::vector<ScriptStep>& s);  // #2046: --smoke dedicated (app_script_dedicated.cpp)
 
 bool staging_has_game_types(AppProbe& a);
 ScriptStep step_select_game_type(int32_t type);

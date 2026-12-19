@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "alamo/game/game_session.hpp"
+#include "alamo/game/media_gate.hpp"
 #include "alamo/sim/sim_host.hpp"
 
 namespace alamo::game {
@@ -295,6 +296,7 @@ bool restore_replacement_session(std::unique_ptr<SimOwner>& active, SimOwnerConf
     }
 
     const bool caller_wanted_paused = candidate_cfg.start_paused;
+    MediaGateFence* const shared_gate = candidate_cfg.media_gate;
     const bool skip_initial_capture = candidate_cfg.skip_initial_capture;
     // Always keep candidate paused during overlap so tick 1 never runs while the outgoing owner is still alive.
     candidate_cfg.start_paused = true;
@@ -328,6 +330,9 @@ bool restore_replacement_session(std::unique_ptr<SimOwner>& active, SimOwnerConf
         active->join();
         active.reset();
     }
+    // #2046: the outgoing owner's stop cancels the media gate both owners share (SimOwner::request_stop); left set,
+    // the candidate's first gate check ends its tick loop before tick 1 (a dedicated load that never ticks).
+    if (shared_gate) shared_gate->clear_cancel();
     active = std::move(candidate);
     if (!caller_wanted_paused && !skip_initial_capture) {
         active->begin_run();
