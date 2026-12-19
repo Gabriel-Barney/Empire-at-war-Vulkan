@@ -219,6 +219,10 @@ struct LiveSessionConfig {
     bool skip_initial_capture = true;
     size_t queue_capacity = 2;
     uint64_t max_ticks = 0;
+    // The frame overlay's tick profiler stays on while the owner runs: its ticks record on their own thread (#1918)
+    // instead of stopping the owner (SimOwnerConfig::allow_isolated_profile).
+    bool allow_isolated_profile = true;
+    size_t keep_tick_timings = 4096;  // SimOwnerConfig::keep_tick_timings (0 = every tick, as the benchmarks)
     StoryTextLookup story_text;
     CommandAdmissionQueue* admission_queue = nullptr;
     MediaGateFence* media_gate = nullptr;
@@ -259,6 +263,10 @@ public:
 
     // Releases start_paused gate with monotonic wall-clock origin (0 => now).
     void begin_run(int64_t t0_ns = 0);
+
+    // True once the owner thread has left its tick loop (failed, cancelled or stopped) while this host still holds it:
+    // the session no longer ticks. *why gets the owner's error, or a reason when it has none.
+    bool owner_stopped(std::string* why = nullptr) const;
 
     // #1928 (14a): Async save eligibility probes.
     bool request_save_eligibility(uint64_t dialog_instance);

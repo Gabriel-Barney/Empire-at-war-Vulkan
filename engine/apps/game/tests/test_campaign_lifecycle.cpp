@@ -1639,6 +1639,52 @@ void test_pending_live_controls_2061() {
     p.apply(shown);
     CHECK(shown.pause_requested);
     std::printf("[ok] test_pending_live_controls_2061\n");
+
+// The frame overlay turns the tick profiler on while a dedicated campaign runs (F-key, Shift capture, --profile). The owner
+// kept a guard from the benchmark days that failed it on the next tick, freezing the galaxy with no sign (a TR playtest
+// sat at tick 383 for 12,249 frames). Live hosts record their ticks on the owner thread instead, and a stopped owner is
+// reported.
+void test_dedicated_campaign_keeps_ticking_under_profiler(const CampaignFixture& f) {
+    jobs::JobSystem js{jobs::JobSystemConfig{2}};
+    game::CommandAdmissionQueue q;
+    game::MediaGateFence gate;
+    profile::start(256);  // the overlay was already open when the campaign started
+    {
+        game::LiveSessionConfig cfg;
+        cfg.media_gate = &gate;
+        cfg.data = &f.data;
+        cfg.sim_js = &js;
+        cfg.spec = f.make_campaign_spec(2058);
+        cfg.realtime_pacing = true;
+        cfg.enable_campaign_poll = true;
+        cfg.start_paused = true;
+        cfg.skip_initial_capture = false;
+        cfg.admission_queue = &q;
+        game::LiveSessionHost host;
+        std::string err;
+        CHECK(host.start(std::move(cfg), &err));
+        CHECK(profile::enabled());  // the start no longer switches the overlay's profiler off
+        host.begin_run(profile::now_ns());
+        uint64_t fid = 1;
+        uint32_t clock_ms = 1000;
+        const uint64_t recorded0 = profile::ticks_recorded();
+        for (int i = 0; i < 4; ++i) CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+        CHECK(profile::ticks_recorded() > recorded0);  // the owner's ticks reach the overlay's sim tick row
+        profile::stop();
+        profile::start(256);  // the overlay closed and opened again mid-campaign
+        for (int i = 0; i < 4; ++i) CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+        CHECK(profile::ticks_recorded() > 0);  // ticks_recorded counts from the last start()
+        std::string why;
+        CHECK(!host.owner_stopped(&why));
+        CHECK(host.owner() && !host.owner()->failed());
+
+        host.owner()->request_stop();  // any exit from the tick loop: the App reports it instead of a silent freeze
+        host.owner()->join();
+        CHECK(host.owner_stopped(&why));
+        CHECK(!why.empty());
+    }
+    profile::stop();
+    std::printf("[ok] test_dedicated_campaign_keeps_ticking_under_profiler\n");
 }
 
 int main() {
@@ -1651,5 +1697,6 @@ int main() {
     test_transition_saves_and_save_continue_parity_1937(f);
     test_dedicated_campaign_story_gui_and_feedback_roundtrip(f);
     test_dedicated_app_entry_points_2046(f);
+    test_dedicated_campaign_keeps_ticking_under_profiler(f);
     return ::alamo::test::report("alamo_game_campaign_lifecycle_tests");
 }

@@ -425,7 +425,12 @@ bool SimOwner::publish_locked_or_wait(std::shared_ptr<SimOwnerPublication> pub, 
         std::shared_ptr<const SimOwnerPublication> frozen = std::move(p);
         queue_.push_back(frozen);
         latest_ = std::move(frozen);
-        if (!is_initial) timings_.push_back(latest_->timing);
+        if (!is_initial) {
+            timings_.push_back(latest_->timing);
+            const size_t keep = cfg_.keep_tick_timings;  // #2059: bounded in live play (30 records a second, for hours)
+            if (keep > 0 && timings_.size() >= 2 * keep)
+                timings_.erase(timings_.begin(), timings_.end() - static_cast<std::ptrdiff_t>(keep));
+        }
         cv_.notify_all();
     };
     if (!is_initial && cfg_.block_when_full) {

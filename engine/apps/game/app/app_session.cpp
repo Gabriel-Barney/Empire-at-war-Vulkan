@@ -943,12 +943,33 @@ bool App::start_session(const SessionSpec& spec) {
     return enter_session(std::make_unique<GameSession>(data_, *js_, spec, ui_.story_text_lookup()), {}, nullptr);
 }
 
+// A dedicated owner that left its tick loop (a failure, a cancelled gate) freezes the game with no other sign: say so
+// once per host, on the console and on screen, and fail a smoke run.
+void App::report_stopped_owner(const game::LiveSessionHost& live) {
+    std::string why;
+    if (owner_stop_reported_ == &live || !live.owner_stopped(&why)) return;
+    owner_stop_reported_ = &live;
+    std::fprintf(stderr, "sim_thread: the dedicated simulation stopped: %s\n", why.c_str());
+    screen_line(ui::utf8_to_utf32("The simulation stopped: " + why), ui::Rgba8{255, 80, 80, 255});
+    if (!script_.empty()) script_.control.smoke_ok = false;
+}
+
+// The owner's own time for the newest tick this frame drained (the overlay's logic row; ft_.sim times the drain only).
+void App::note_owner_tick_time(const game::LiveSessionHost& live, uint32_t drained) {
+    if (drained == 0) return;
+    ft_.ticks_ran = static_cast<uint8_t>(std::min<uint32_t>(drained, 255u));
+    if (const game::SimOwner* owner = live.owner())
+        if (const auto pub = owner->latest_publication(); pub && pub->timing.tick > 0)
+            ft_.logic = static_cast<float>(pub->timing.logic_ms);
+}
+
 void App::step_dedicated_live_session() {
     auto* live = game::live_session_host_ptr(session_ui_.live_sim);
     if (!live) return;
+    report_stopped_owner(*live);
     if (!live->campaign_poll()) {
         const uint32_t drained = game::drain_live_skirmish_into(*live, bview_);
-        if (drained > 0) ft_.ticks_ran = static_cast<uint8_t>(std::min<uint32_t>(drained, 255u));
+        note_owner_tick_time(*live, drained);
         drain_live_story(*live);
         drain_and_reconcile_admission();
         // #2044: the skirmish's battle-end summary first, as inline play; its Continue ends the session (app_screens).
@@ -980,8 +1001,8 @@ void App::step_dedicated_live_session() {
     }
     bool discontinuity = false;
     const uint32_t drained = game::drain_live_campaign_into(*live, gview_, bview_, discontinuity);
+    note_owner_tick_time(*live, drained);
     if (drained > 0) {
-        ft_.ticks_ran = static_cast<uint8_t>(std::min<uint32_t>(drained, 255u));
         prev_tick_ms_ = discontinuity ? now_ms : last_tick_ms_;
         last_tick_ms_ = now_ms;
     }

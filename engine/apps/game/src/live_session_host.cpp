@@ -735,6 +735,8 @@ bool LiveSessionHost::start(LiveSessionConfig cfg, std::string* err) {
     owner_cfg.crc_cadence = cfg.crc_cadence;
     owner_cfg.max_ticks = cfg.max_ticks;
     owner_cfg.realtime_pacing = cfg.realtime_pacing;
+    owner_cfg.allow_isolated_profile = cfg.allow_isolated_profile;
+    owner_cfg.keep_tick_timings = cfg.keep_tick_timings;
     owner_cfg.start_paused = cfg.start_paused;
     owner_cfg.skip_initial_capture = cfg.skip_initial_capture;
     owner_cfg.queue_capacity = cfg.queue_capacity == 0 ? 1 : cfg.queue_capacity;
@@ -904,6 +906,15 @@ bool LiveSessionHost::wake_controls() {
 
 void LiveSessionHost::begin_run(int64_t t0_ns) {
     if (owner_) owner_->begin_run(t0_ns);
+}
+
+bool LiveSessionHost::owner_stopped(std::string* why) const {
+    if (!owner_ || owner_->running()) return false;
+    if (why) {
+        *why = owner_->error();
+        if (why->empty()) *why = owner_->stop_requested() ? "the owner was stopped" : "the owner left its tick loop";
+    }
+    return true;
 }
 
 bool LiveSessionHost::post_campaign_begin(uint64_t frame_id, uint32_t now_ms) {
@@ -1086,6 +1097,8 @@ bool LiveSessionHost::replace_from_save(std::string save_path, bool allow_differ
     cand_cfg.crc_cadence = cfg_.crc_cadence;
     cand_cfg.max_ticks = cfg_.max_ticks;
     cand_cfg.realtime_pacing = cfg_.realtime_pacing;
+    cand_cfg.allow_isolated_profile = cfg_.allow_isolated_profile;
+    cand_cfg.keep_tick_timings = cfg_.keep_tick_timings;
     // Keep candidate paused until state_ and coordinator_ are promoted, eliminating any pre-promotion tick race.
     cand_cfg.start_paused = true;
     cand_cfg.skip_initial_capture = cfg_.skip_initial_capture;
