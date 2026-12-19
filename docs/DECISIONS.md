@@ -1101,3 +1101,26 @@ takes precedence. Client permissions and repository protections still apply.
 This lets an unattended run finish the task without a separate handoff after commit or CI.
 The agent follows `docs/DEVELOPMENT.md` "Automatic landing" for its own work. Other pull requests
 keep their existing merge process.
+## Dedicated simulation thread stays opt-in across space, land and campaign
+
+Recommended option of #1939, taken in an unattended run (2026-12-18).
+
+Inline single-thread execution (`--sim-thread inline`) remains the default for **space skirmishes**,
+**land skirmishes**, and **galactic campaigns**. `--sim-thread dedicated` is qualified as an opt-in
+for all three modes, keeping smoke runs, attract demos, fixed benchmarks, insufficient-core hosts
+(`insufficient_cores`), and unsupported loads strictly inline with an explicit logged `fallback_reason`
+and never migrating a running session across threads.
+
+Why: each mode was evaluated independently against the Revision 5 release gates (`docs/evidence/simulation-e.md`).
+Correctness, save/continue continuity, owner tick budgets (`30.29 TPS`, `lateness_ms` p99 `0.26–0.35 ms`),
+memory bounds, and clean teardown (`0` leaked Lua VMs) pass across space, land, and campaign (including
+base FoC and unmodified Thrawn's Revenge `1125571106`), and paired full-presentation CPU-frame p99
+improvements exceed the 10% target on both space (`+54.03%`, 95% CI `[+52.83%, +56.02%]`) and land
+(`+39.42%`, 95% CI `[+38.44%, +40.13%]`). However, two mandatory broad-rollout gates remain open on this
+single 8-core AMD Ryzen 7 7800X3D host: (1) paired results from both a **4–6 core CPU** and a **hybrid or
+higher-core CPU**, and (2) fixed-60 Hz **authoritative live-order `input_to_display_ms`** sweeps (distinct
+from replay `publish_to_display_ms`, retained as a failing gate in `measure_latency_e.py`), plus land
+noise/control pairs and a paired galactic campaign benchmark.
+
+Revisit per mode once those missing gates are attached: switch a qualifying mode's default in its own
+isolated pull request while keeping `--sim-thread inline` and its fallback tests intact.
