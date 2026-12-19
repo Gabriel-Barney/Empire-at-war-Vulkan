@@ -261,6 +261,11 @@ uint32_t TacticalHudCopy::contained_by(uint32_t id) const {
     return it != data_->units.end() && it->id == id ? it->contained_by : 0;
 }
 
+std::span<const uint32_t> TacticalHudCopy::selection() const {
+    if (!data_) return {};
+    return data_->selection;
+}
+
 TacticalHudMeta TacticalHudCopy::meta() const {
     if (!data_) return {};
     TacticalHudMeta m = data_->full.meta;
