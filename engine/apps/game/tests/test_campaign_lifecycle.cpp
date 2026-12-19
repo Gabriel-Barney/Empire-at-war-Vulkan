@@ -1639,6 +1639,7 @@ void test_pending_live_controls_2061() {
     p.apply(shown);
     CHECK(shown.pause_requested);
     std::printf("[ok] test_pending_live_controls_2061\n");
+}
 
 // The frame overlay turns the tick profiler on while a dedicated campaign runs (F-key, Shift capture, --profile). The owner
 // kept a guard from the benchmark days that failed it on the next tick, freezing the galaxy with no sign (a TR playtest
