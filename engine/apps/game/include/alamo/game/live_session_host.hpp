@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "alamo/core/sim_crc.hpp"
+#include "alamo/galactic/conflicts.hpp"
+#include "alamo/game/campaign_poll.hpp"
 #include "alamo/game/command_admission.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/media_gate.hpp"
@@ -19,14 +21,31 @@
 #include "alamo/game/session_spec.hpp"
 #include "alamo/game/session_swap.hpp"
 #include "alamo/game/sim_owner.hpp"
+#include "alamo/render/galactic/galactic_panel_snapshot.hpp"
 
 namespace alamo::game {
 
 class GameSession;
 
+struct LiveBattleEnterSnapshot {
+    bool active = false;
+    uint64_t mode_instance = 0;
+    uint64_t frame = 0;
+    bool space = true;
+    bool from_save = false;
+    bool linked = false;
+    PlanetIndex planet = kInvalidPlanet;
+    std::string map;
+    std::string battle_plots;
+    bool autosave_written = false;
+    std::string autosave_path;
+    std::shared_ptr<const void> start_info;
+};
+
 struct LiveBattleEndSnapshot {
     bool ended = false;
     bool victory = false;
+    bool skipped_dialog = false;
     uint64_t final_frame = 0;
     uint64_t mode_instance = 0;
     std::string winner_faction;
@@ -35,6 +54,34 @@ struct LiveBattleEndSnapshot {
     bool skirmish_over = false;
     bool autosave_written = false;
     std::string autosave_path;
+};
+
+struct LiveAutoResolveSnapshot {
+    bool valid = false;
+    uint64_t frame = 0;
+    uint64_t mode_instance = 0;
+    galactic::ConflictLogEntry entry{};
+};
+
+// #1938 (19b.1): Immutable campaign-end / LOAD_CAMPAIGN snapshot captured strictly on the simulation owner thread.
+struct LiveCampaignEndSnapshot {
+    bool ended = false;
+    bool victory = false;
+    int32_t outcome = 0;
+    int32_t winner = -1;
+    uint8_t how = 0;
+    uint64_t frame = 0;
+    uint64_t mode_instance = 0;
+    std::string winner_faction;
+    bool scoring_ok = false;
+    double military = 0.0;
+    double conquest = 0.0;
+    double kill = 0.0;
+    std::string title_key;
+    bool load_campaign_pending = false;
+    std::string load_campaign_name;
+    int32_t load_campaign_side = -1;
+    int32_t load_campaign_difficulty = 1;
 };
 
 struct LiveSessionConfig {
@@ -54,6 +101,10 @@ struct LiveSessionConfig {
     uint32_t fast_run_max_ticks = 200;
     uint64_t session_generation = 1;
     bool realtime_pacing = true;
+    bool enable_campaign_poll = false;
+    uint32_t campaign_poll_fps_cap = sim::kDefaultFpsCap;
+    size_t campaign_poll_capacity = CampaignPollChannel::kDefaultCapacity;
+    bool hold_on_battle_enter = false;
     bool start_paused = true;
     bool skip_initial_capture = true;
     size_t queue_capacity = 2;
@@ -63,11 +114,20 @@ struct LiveSessionConfig {
     MediaGateFence* media_gate = nullptr;
     commands::CommandRecording* record = nullptr;
     const commands::CommandRecording* replay = nullptr;
-    // Runs on the owner thread right after hidden-galaxy fast-run and battle-entry [AutoSave].
+    // Runs on the owner thread right after hidden-galaxy fast-run / campaign setup and battle-entry [AutoSave].
     std::function<bool(GameSession&, std::string&)> on_battle_ready;
+    // Runs on the owner thread on every campaign Galaxy -> Battle transition (after battle-entry [AutoSave]).
+    std::function<bool(GameSession&, std::shared_ptr<const void>& out_start_info, std::string& out_err)> on_battle_enter;
+    // Runs on the owner thread on every campaign Battle -> Galaxy transition to drain final outgoing battle streams.
+    std::function<void(const GameSession&)> on_battle_exit;
+    // Battle capture hook (invoked when session.in_battle() == true).
     std::function<bool(const GameSession&, jobs::JobSystem&, uint64_t seq, std::shared_ptr<const void>& out_payload,
                        size_t& out_bytes, std::string& out_err)>
         capture_fn;
+    // Optional galactic capture hook (invoked when !session.in_battle(); defaults to GalacticPanelSnapshot capture).
+    std::function<bool(const GameSession&, jobs::JobSystem&, uint64_t seq, std::shared_ptr<const void>& out_payload,
+                       size_t& out_bytes, std::string& out_err)>
+        galactic_capture_fn;
 };
 
 class LiveSessionHost {
@@ -106,10 +166,29 @@ public:
     bool replace_from_save(std::string save_path, bool allow_different_data, LoadedSessionSnapshot& out_snap,
                            bool* out_different_data, std::string* out_err, uint32_t park_timeout_ms = 5000);
 
+    // #1937 (19a.2): Non-blocking main-thread campaign poll signaling into the dedicated SimOwner.
+    bool post_campaign_begin(uint64_t frame_id, uint32_t now_ms);
+    bool post_campaign_after_present(uint64_t frame_id, uint32_t now_ms);
+    bool post_campaign_reset(uint64_t frame_id = 0, uint32_t now_ms = 0);
+    CampaignPollStats campaign_poll_stats() const;
+    std::vector<CampaignPollTraceEntry> campaign_poll_trace() const;
+    void set_campaign_poll_trace(bool enabled);
+    CampaignPollChannel* campaign_poll() { return campaign_poll_.get(); }
+
+    // #1937 (19a.2/19a.3): Campaign Galaxy <-> Battle <-> Galaxy lifecycle transitions on ONE SimOwner.
+    std::optional<LiveBattleEnterSnapshot> take_battle_enter();
+    std::optional<LiveBattleEnterSnapshot> battle_enter() const;
+    bool resume_after_battle_enter();
+    std::optional<LiveAutoResolveSnapshot> take_auto_resolve();
+    std::optional<LiveCampaignEndSnapshot> campaign_end() const;
+    std::shared_ptr<const render::GalacticPanelSnapshot> latest_galactic_panels() const;
+    bool resume_galaxy_after_battle_end();
+    bool in_battle() const;
+
     // Pops any snapshot captured during a paused SingleStep executed via wake_controls().
     std::shared_ptr<const SimOwnerPublication> take_step_publication();
 
-    // Immutable battle-end snapshot populated on the owner thread when !in_battle() || skirmish_over().
+    // Immutable battle-end snapshot populated on the owner thread when a battle ends.
     std::optional<LiveBattleEndSnapshot> battle_end() const;
 
     // Out-of-band shutdown: cancels admission queue, media gate, and save coordinator FIRST, then joins SimOwner.
@@ -126,6 +205,8 @@ public:
     bool loaded_different_data() const;
     SessionSaveCoordinator& coordinator() { return coordinator_; }
     const SessionSaveCoordinator& coordinator() const { return coordinator_; }
+    void set_host_context(std::shared_ptr<void> ctx) { host_context_ = std::move(ctx); }
+    const std::shared_ptr<void>& host_context() const { return host_context_; }
 
 private:
     struct State;
@@ -137,13 +218,18 @@ private:
                              std::shared_ptr<std::string> staged_autosave_err,
                              bool run_skirmish_fast_run);
 
-    void record_battle_end_on_owner(const GameSession& session, uint64_t my_gen);
+    bool handle_post_tick_on_owner(GameSession& session, uint64_t my_gen, bool was_in_battle, uint64_t prev_mode,
+                                   const LiveSessionConfig& cfg, std::string& err);
+    void record_battle_end_on_owner(const GameSession& session, uint64_t my_gen, uint64_t battle_mode,
+                                    bool hold_owner);
 
     std::shared_ptr<State> state_;
+    std::unique_ptr<CampaignPollChannel> campaign_poll_;
     std::unique_ptr<SimOwner> owner_;
     SessionSaveCoordinator coordinator_;
     LiveSessionConfig cfg_;
     uint64_t high_water_gen_ = 0;
+    std::shared_ptr<void> host_context_;
 };
 
 inline LiveSessionHost* live_session_host_ptr(const std::shared_ptr<void>& p) {

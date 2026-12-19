@@ -538,6 +538,8 @@ void SimOwner::thread_main() {
     const auto run_initial_capture = [&](std::string& cap_err_out) -> bool {
         auto pub = std::make_shared<SimOwnerPublication>();
         pub->discontinuity = true;
+        pub->in_battle = session->in_battle();
+        pub->mode_instance = session->active_mode_instance();
         pub->timing.sequence = 0;
         pub->timing.tick = 0;
         pub->timing.sim_frame = session->host().frame();
@@ -930,6 +932,8 @@ void SimOwner::thread_main() {
         }
 
         const int64_t t_logic = profile::now_ns();
+        const bool tick_was_in_battle = prev_in_battle;
+        const uint64_t tick_prev_mode = active_mode;
         sync_mode_transition();
         ++ticks;
         ++seq;
@@ -945,6 +949,15 @@ void SimOwner::thread_main() {
             next_scheduled_ns = t0 + static_cast<int64_t>(last_rt_ms + period) * 1'000'000;
         }
 
+        if (hooks_.on_owner_post_tick) {
+            std::string post_err;
+            if (!hooks_.on_owner_post_tick(*session, ticks, tick_was_in_battle, tick_prev_mode, post_err)) {
+                std::lock_guard<std::mutex> lk(mu_);
+                error_ = post_err.empty() ? "SimOwner: on_owner_post_tick failed" : std::move(post_err);
+                failed_ = true;
+                break;
+            }
+        }
         if (hooks_.on_after_tick) {
             std::string after_err;
             if (!hooks_.on_after_tick(*session, ticks, after_err)) {
@@ -958,6 +971,8 @@ void SimOwner::thread_main() {
         auto pub = std::make_shared<SimOwnerPublication>();
         pub->discontinuity = pending_mode_discontinuity;
         pending_mode_discontinuity = false;
+        pub->in_battle = session->in_battle();
+        pub->mode_instance = session->active_mode_instance();
         pub->timing.sequence = seq;
         pub->timing.tick = ticks;
         pub->timing.sim_frame = session->host().frame();

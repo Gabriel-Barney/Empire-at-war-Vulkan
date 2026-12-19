@@ -193,4 +193,45 @@ struct DedicatedSkirmishRuntime {
 bool start_dedicated_live_skirmish(const DedicatedSkirmishConfig& cfg, DedicatedSkirmishRuntime& out, std::string* err);
 uint32_t drain_live_skirmish_into(LiveSessionHost& live, BattleView& bview);
 
+// #1937 (19a.3): Opt-in dedicated live campaign on ONE SimOwner across galaxy <-> battle <-> galaxy transitions.
+struct DedicatedCampaignConfig {
+    const GameData* data = nullptr;
+    jobs::JobSystem* sim_js = nullptr;
+    SessionSpec spec;
+    std::string saves_dir;
+    std::string session_title;
+    std::string playthrough;
+    int64_t playthrough_started = 0;
+    int64_t autosave_time = 0;
+    bool fleet_cohesion = false;
+    uint64_t session_generation = 1;
+    bool show_path_lines = false;
+    StoryTextLookup story_text;
+    CommandAdmissionQueue* admission_queue = nullptr;
+    MediaGateFence* media_gate = nullptr;
+    const ui::HudConstants* hud_consts = nullptr;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    std::span<const ui::HudTypeInfo> hud_types;
+#endif
+    const render::GalacticTypeTable* galactic_types = nullptr;
+    std::vector<render::FactionColor> faction_colors;
+    render::SimplifiedColors simplified_colors;
+    render::CorruptionPathSettings corruption_path;
+    Vec3 default_galactic_start{};
+    std::function<float(objects::TypeIndex)> shot_z_adjust;
+    OrderedBattleAudioStream* audio_stream = nullptr;
+    OrderedBattleNoticeStream* notice_stream = nullptr;
+};
+
+struct DedicatedCampaignRuntime {
+    std::shared_ptr<LiveSessionHost> host;
+    GalacticView::StartInfo galactic_start;
+    std::function<bool(const BattleView&, const BattleView::StartInfo&, std::string*)> attach_battle;
+};
+
+bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, DedicatedCampaignRuntime& out, std::string* err);
+bool attach_dedicated_campaign_battle(LiveSessionHost& live, const BattleView& bview, const BattleView::StartInfo& info,
+                                      std::string* err = nullptr);
+uint32_t drain_live_campaign_into(LiveSessionHost& live, GalacticView& gview, BattleView& bview, bool& out_discontinuity);
+
 }  // namespace alamo::game

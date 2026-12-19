@@ -22,6 +22,7 @@
 //                   (3 = kExitDifferentData: refused only because the save's game data / mods differ).
 // Game data: --game DIR or ALAMO_FOC_DATA (the FoC "corruption" folder).
 #include "game_app.hpp"
+#include "alamo/game/live_session_host.hpp"
 #include "present_latency.hpp"
 #include "alamo/render/stream_trace.hpp"
 #include "app_mods.hpp"
@@ -215,7 +216,7 @@ bool App::init() {
                 fallback_reason = "none";
             } else if (!bench_active() && opt_.smoke.empty() && gpu_.render_pool != nullptr && render_worker_count > 0) {
                 effective = "dedicated";
-                fallback_reason = "eligible_skirmish_only";
+                fallback_reason = "eligible_skirmish_and_campaign";
             } else if (!opt_.smoke.empty()) {
                 fallback_reason = "smoke_inline";
             } else if (bench_active() && !bench_live_battle()) {
@@ -628,8 +629,13 @@ int App::run() {
         update_display_rate(false);
         display_.limiter.wait();  // [port: Gabriel] frame rate cap (live play only)
         const uint32_t post_ms = static_cast<uint32_t>(ms_since(t0_));
-        const uint32_t armed_ms = display_.campaign.after_present(post_ms);
-        display_.campaign_trace.on_after_present(frames_, post_ms, armed_ms);
+        if (auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+            live && !session_ && live->campaign_poll() && screen() == Screen::Galactic) {
+            live->post_campaign_after_present(frames_, post_ms);
+        } else {
+            const uint32_t armed_ms = display_.campaign.after_present(post_ms);
+            display_.campaign_trace.on_after_present(frames_, post_ms, armed_ms);
+        }
         if (opt_.frames >= 0 && static_cast<long>(frames_) >= opt_.frames) break;
         if (!script_.empty() && script_.done()) break;
         if (bench_active() && bench_done()) break;

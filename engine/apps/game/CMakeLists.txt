@@ -183,6 +183,11 @@ if(TARGET alamo_lua_vm)
   target_link_libraries(alamo_game_live_skirmish_lifecycle_tests PRIVATE alamo_core alamo_game_core alamo_lua_vm alamo_test_support)
   add_test(NAME alamo_game_live_skirmish_lifecycle_tests COMMAND alamo_game_live_skirmish_lifecycle_tests)
   set_tests_properties(alamo_game_live_skirmish_lifecycle_tests PROPERTIES TIMEOUT 120)
+
+  add_executable(alamo_game_campaign_lifecycle_tests tests/test_campaign_lifecycle.cpp)
+  target_link_libraries(alamo_game_campaign_lifecycle_tests PRIVATE alamo_core alamo_game_core alamo_lua_vm alamo_test_support)
+  add_test(NAME alamo_game_campaign_lifecycle_tests COMMAND alamo_game_campaign_lifecycle_tests)
+  set_tests_properties(alamo_game_campaign_lifecycle_tests PROPERTIES TIMEOUT 180)
 endif()
 
 # N1 / t09: save / load on the FoC data (ALAMO_FOC_DATA, skipped without): a campaign saved through the menus' save path

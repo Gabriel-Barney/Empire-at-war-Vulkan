@@ -171,14 +171,7 @@ void App::step_sim() {
         return;
     }
     if (auto* live = game::live_session_host_ptr(session_ui_.live_sim); live && !session_) {
-        const uint32_t drained = game::drain_live_skirmish_into(*live, bview_);
-        if (drained > 0) ft_.ticks_ran = static_cast<uint8_t>(std::min<uint32_t>(drained, 255u));
-        drain_and_reconcile_admission();
-        if (const auto end = live->battle_end()) {
-            std::printf("sim_thread: dedicated battle ended at frame %" PRIu64 " (victory=%d)\n", end->final_frame, end->victory ? 1 : 0);
-            end_session();
-            open_main_menu();
-        }
+        step_dedicated_live_session();
         return;
     }
     if (demo_session() && driver_.warming() && session_->in_battle() && !bview_.active()) {

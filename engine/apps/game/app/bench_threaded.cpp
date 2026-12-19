@@ -1,4 +1,5 @@
 #include "bench_threaded.hpp"
+#include "alamo/render/galactic/galactic_view_options.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -491,6 +492,315 @@ uint32_t drain_live_skirmish_into(LiveSessionHost& live, BattleView& bview) {
             ++drained;
         }
     }
+    return drained;
+}
+
+namespace {
+
+struct SharedCampaignCapture {
+    std::mutex battle_mu;
+    std::unique_ptr<BattleCapture> battle_capture;
+    BattleObservers observers;
+    int32_t battle_local_player = 0;
+    const GameData* data = nullptr;
+    const ui::HudConstants* hud_consts = nullptr;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    std::span<const ui::HudTypeInfo> hud_types;
+#endif
+    bool show_path_lines = false;
+    const render::GalacticTypeTable* galactic_types = nullptr;
+    std::vector<render::FactionColor> faction_colors;
+    render::SimplifiedColors simplified_colors;
+    render::CorruptionPathSettings corruption_path;
+    Vec3 default_start{};
+    std::vector<int32_t> route_owners;
+    GalacticView::StartInfo galactic_start;
+    std::function<float(objects::TypeIndex)> shot_z_adjust;
+    OrderedBattleAudioStream* audio_stream = nullptr;
+    OrderedBattleNoticeStream* notice_stream = nullptr;
+};
+
+}  // namespace
+
+static bool capture_galactic_start_info(const GameSession& session, std::span<const render::FactionColor> colors,
+                                      const render::SimplifiedColors& simplified,
+                                      const render::CorruptionPathSettings& corruption_path, const Vec3& default_start,
+                                      GalacticView::StartInfo& out) {
+    const galactic::GalacticSim* sim = session.galaxy();
+    if (!sim) return false;
+    out = {};
+    out.local_player = session.local_player();
+    if (out.local_player >= 0 && static_cast<size_t>(out.local_player) < sim->players().size()) {
+        const uint32_t f = sim->players()[static_cast<size_t>(out.local_player)].faction;
+        if (f < sim->rules().factions.size()) out.local_faction = sim->rules().factions[f].name;
+    }
+    out.palette = render::make_galactic_palette(*sim, colors, out.local_player, simplified);
+    out.view_options = render::galactic_view_options(*sim);
+    out.view_options.viewpoint = out.local_player;
+    out.view_options.friendly = render::route_friendly_players(*sim, out.local_player);
+    out.view_options.corruption_path = corruption_path;
+    out.view_options.simplified_colors = simplified.on;
+    out.view_options.rings = false;
+    float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
+    for (size_t i = 0; i < sim->map().planets.size(); ++i) {
+        if (!(sim->map().planets.flags[i] & kPlanetHasPlanetBehavior)) continue;
+        const Vec3& p = sim->map().planets.position[i];
+        x0 = std::min(x0, p.x);
+        y0 = std::min(y0, p.y);
+        x1 = std::max(x1, p.x);
+        y1 = std::max(y1, p.y);
+    }
+    if (x0 > x1) x0 = y0 = x1 = y1 = 0;
+    out.bounds = {x0, y0, x1, y1};
+    out.start_look_at = {default_start.x, default_start.y, 0.0f};
+    const PlanetIndex home = sim->home_planet(out.local_player);
+    if (home != kInvalidPlanet && home < sim->planets().size() && sim->planets()[home].is_planet) {
+        const Vec3& hp = sim->planets()[home].position;
+        out.start_look_at = {hp.x, hp.y, 0.0f};
+    }
+    return true;
+}
+
+static std::shared_ptr<const render::GalacticSnapshot> capture_galactic_detached(
+    const GameSession& session, jobs::JobSystem& js, const render::GalacticTypeTable& types,
+    const render::GalacticPalette& palette, std::span<const render::FactionColor> colors,
+    const render::SimplifiedColors& simplified, int32_t local_player, std::vector<int32_t>& route_owners,
+    const GalacticSessionCaptureInputs& in) {
+    auto snap = std::make_shared<render::GalacticSnapshot>();
+    if (!render::capture_galactic_snapshot(session.host(), types, palette, *snap, jobs::make_parallel_for(js)))
+        return nullptr;
+    if (const galactic::GalacticSim* g = render::find_galactic_sim(session.host())) {
+        render::apply_galactic_fog(*g, local_player, *snap);
+        render::apply_galactic_route_owners(*g, local_player, *snap, route_owners);
+        GalacticSessionCaptureInputs local_in = in;
+        local_in.simplified_colors = simplified.on;
+        const auto simple = simplified.on ? render::simplified_owner_colors(*g, local_player, simplified)
+                                          : std::vector<std::optional<materials::float4>>{};
+        auto to8 = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+        auto resolve_color = [colors, simplified, g, &simple, to8](int32_t owner, bool text,
+                                                                   render::GalacticRgba8& out) -> bool {
+            const galactic::GalacticRules& rules = g->rules();
+            uint32_t fi = rules.neutral_faction();
+            if (owner >= 0 && static_cast<size_t>(owner) < g->players().size())
+                fi = g->players()[static_cast<size_t>(owner)].faction;
+            if (fi >= rules.factions.size()) return false;
+            materials::float4 c;
+            const std::string_view name = rules.factions[fi].name;
+            if (!(text ? render::faction_text_color(colors, name, c) : render::faction_map_color(colors, name, c)))
+                return false;
+            if (!text && owner >= 0 && simplified.on && static_cast<size_t>(owner) < simple.size() &&
+                simple[static_cast<size_t>(owner)])
+                c = *simple[static_cast<size_t>(owner)];
+            out = {to8(c.x), to8(c.y), to8(c.z), 255};
+            return true;
+        };
+        if (!local_in.faction_color) local_in.faction_color = resolve_color;
+        if (!local_in.corrupt_side_color) {
+            local_in.corrupt_side_color = [colors, g, &resolve_color, to8](render::GalacticRgba8& out) -> bool {
+                const std::string_view side = g->rules().constants.corrupt_side_name;
+                for (size_t p = 0; p < g->players().size(); ++p)
+                    if (const uint32_t f = g->players()[p].faction;
+                        f < g->rules().factions.size() && ascii_iequals(g->rules().factions[f].name, side))
+                        return resolve_color(static_cast<int32_t>(p), false, out);
+                materials::float4 c;
+                if (!render::faction_map_color(colors, side, c)) return false;
+                out = {to8(c.x), to8(c.y), to8(c.z), 255};
+                return true;
+            };
+        }
+        auto panels = std::make_shared<render::GalacticPanelSnapshot>();
+        if (capture_galactic_session_panels(session, local_in, *panels)) snap->panels = std::move(panels);
+    }
+    return snap;
+}
+
+bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, DedicatedCampaignRuntime& out, std::string* err) {
+    auto st = std::make_shared<SharedCampaignCapture>();
+    st->data = cfg.data;
+    st->hud_consts = cfg.hud_consts;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    st->hud_types = cfg.hud_types;
+#endif
+    st->show_path_lines = cfg.show_path_lines;
+    st->galactic_types = cfg.galactic_types;
+    st->faction_colors = cfg.faction_colors;
+    st->simplified_colors = cfg.simplified_colors;
+    st->corruption_path = cfg.corruption_path;
+    st->default_start = cfg.default_galactic_start;
+    st->shot_z_adjust = cfg.shot_z_adjust;
+    st->audio_stream = cfg.audio_stream;
+    st->notice_stream = cfg.notice_stream;
+
+    auto live = std::make_shared<LiveSessionHost>();
+    LiveSessionConfig lcfg;
+    lcfg.data = cfg.data;
+    lcfg.sim_js = cfg.sim_js;
+    lcfg.spec = cfg.spec;
+    lcfg.saves_dir = cfg.saves_dir;
+    lcfg.session_title = cfg.session_title;
+    lcfg.playthrough = cfg.playthrough;
+    lcfg.playthrough_started = cfg.playthrough_started;
+    lcfg.autosave_time = cfg.autosave_time;
+    lcfg.fleet_cohesion = cfg.fleet_cohesion;
+    lcfg.session_generation = cfg.session_generation;
+    lcfg.realtime_pacing = true;
+    lcfg.enable_campaign_poll = true;
+    lcfg.hold_on_battle_enter = true;
+    lcfg.start_paused = true;
+    lcfg.skip_initial_capture = false;
+    lcfg.queue_capacity = 4;
+    lcfg.story_text = cfg.story_text;
+    lcfg.admission_queue = cfg.admission_queue;
+    lcfg.media_gate = cfg.media_gate;
+
+    lcfg.on_battle_ready = [st](GameSession& session, std::string& ready_err) -> bool {
+        if (!capture_galactic_start_info(session, st->faction_colors, st->simplified_colors, st->corruption_path,
+                                              st->default_start, st->galactic_start)) {
+            ready_err = "DedicatedCampaign: failed to capture GalacticView::StartInfo";
+            return false;
+        }
+        return true;
+    };
+    lcfg.on_battle_enter = [st](GameSession& session, std::shared_ptr<const void>& out_start_info,
+                                std::string& enter_err) -> bool {
+        auto info = std::make_shared<BattleView::StartInfo>();
+        if (!BattleView::capture_start_info(session, *info, &enter_err)) return false;
+        st->battle_local_player = info->local_player;
+        if (const auto view = sim::live_battle_view(session.battle()))
+            st->observers.seed_reserves(*view, info->local_player);
+        out_start_info = std::move(info);
+        return true;
+    };
+    lcfg.on_battle_exit = [st](const GameSession& session) {
+        if (st->data && (st->audio_stream || st->notice_stream)) {
+            BattleStreamsCaptureResult sc_res = capture_battle_streams_for_session(
+                session, st->data->types, st->battle_local_player, st->observers, st->shot_z_adjust);
+            if (st->audio_stream) (void)st->audio_stream->publish(std::move(sc_res.audio));
+            if (st->notice_stream) (void)st->notice_stream->publish(std::move(sc_res.notices));
+        }
+        std::lock_guard<std::mutex> lk(st->battle_mu);
+        st->battle_capture.reset();
+    };
+    lcfg.galactic_capture_fn = [st](const GameSession& s, jobs::JobSystem& js, uint64_t /*seq*/,
+                                    std::shared_ptr<const void>& out_payload, size_t& out_bytes,
+                                    std::string& cap_err) -> bool {
+        if (!st->galactic_types) {
+            cap_err = "DedicatedCampaign: GalacticTypeTable missing";
+            return false;
+        }
+        GalacticSessionCaptureInputs in;
+        in.data = st->data;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+        in.hud_types = st->hud_types;
+#endif
+        auto snap = capture_galactic_detached(s, js, *st->galactic_types, st->galactic_start.palette,
+                                                   st->faction_colors, st->simplified_colors,
+                                                   st->galactic_start.local_player, st->route_owners, in);
+        if (!snap) {
+            cap_err = "DedicatedCampaign: galactic snapshot capture returned null";
+            return false;
+        }
+        out_bytes = sizeof(render::GalacticSnapshot);
+        out_payload = std::move(snap);
+        return true;
+    };
+    lcfg.capture_fn = [st](const GameSession& s, jobs::JobSystem& js, uint64_t seq,
+                           std::shared_ptr<const void>& out_payload, size_t& out_bytes,
+                           std::string& cap_err) -> bool {
+        std::lock_guard<std::mutex> lk(st->battle_mu);
+        if (!st->battle_capture) {
+            // Waiting for main to attach BattleView tables while tick-held on battle enter.
+            out_payload.reset();
+            out_bytes = 0;
+            return true;
+        }
+        BattleCaptureInput in;
+        in.fog_reinforce = false;
+        in.fog_master = true;
+        in.fog_distance = true;
+        in.fow_render_hidden = false;
+        in.discontinuity = (seq == 0);
+        in.capture_full_hud = true;
+        in.show_path_lines = st->show_path_lines;
+        auto res = std::make_shared<BattleCaptureOutput>(st->battle_capture->capture_detached(s, js, in));
+        if (!res->published || !res->snapshot) {
+            cap_err = "DedicatedCampaign: battle capture returned empty snapshot";
+            return false;
+        }
+        if (seq > 0 && st->data) {
+            BattleStreamsCaptureResult sc_res = capture_battle_streams_for_session(
+                s, st->data->types, st->battle_local_player, st->observers, st->shot_z_adjust);
+            if (st->audio_stream) (void)st->audio_stream->publish(std::move(sc_res.audio));
+            if (st->notice_stream) (void)st->notice_stream->publish(std::move(sc_res.notices));
+        }
+        out_bytes = res->copy_bytes;
+        out_payload = std::move(res);
+        return true;
+    };
+
+    if (!live->start(std::move(lcfg), err)) return false;
+    live->set_host_context(st);
+
+    out.host = live;
+    out.galactic_start = st->galactic_start;
+    out.attach_battle = [live](const BattleView& bview, const BattleView::StartInfo& info,
+                               std::string* attach_err) -> bool {
+        return attach_dedicated_campaign_battle(*live, bview, info, attach_err);
+    };
+    return true;
+}
+
+bool attach_dedicated_campaign_battle(LiveSessionHost& live, const BattleView& bview, const BattleView::StartInfo& info,
+                                      std::string* err) {
+    auto* st = static_cast<SharedCampaignCapture*>(live.host_context().get());
+    if (!st) {
+        if (err) *err = "DedicatedCampaign: missing host capture context";
+        return false;
+    }
+    BattleCaptureConfig cap_cfg;
+    cap_cfg.table = bview.pinned_table();
+    cap_cfg.beam_styles = bview.pinned_beam_styles();
+    cap_cfg.types = st->data ? &st->data->types : nullptr;
+    cap_cfg.local_player = bview.local_player();
+    cap_cfg.space = bview.space();
+    cap_cfg.standalone = info.standalone;
+    cap_cfg.fleet_groups_option = info.fleet_groups_option;
+    cap_cfg.faction_icon = info.faction_icon;
+    cap_cfg.generation = live.session_generation();
+    cap_cfg.mode_instance = live.mode_instance();
+    cap_cfg.status_bones = bview.status_bones();
+    cap_cfg.target_poses = bview.target_poses();
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    cap_cfg.hud_types = st->hud_types;
+    cap_cfg.hud_consts = st->hud_consts;
+#endif
+    {
+        std::lock_guard<std::mutex> lk(st->battle_mu);
+        st->battle_capture = std::make_unique<BattleCapture>(std::move(cap_cfg));
+    }
+    return live.resume_after_battle_enter();
+}
+
+uint32_t drain_live_campaign_into(LiveSessionHost& live, GalacticView& gview, BattleView& bview, bool& out_discontinuity) {
+    uint32_t drained = 0;
+    out_discontinuity = false;
+    auto accept = [&](const std::shared_ptr<const SimOwnerPublication>& pub) {
+        if (!pub) return;
+        if (pub->discontinuity) out_discontinuity = true;
+        if (!pub->payload) return;
+        if (pub->in_battle) {
+            const auto res = std::static_pointer_cast<const BattleCaptureOutput>(pub->payload);
+            bview.accept_published(*res);
+        } else {
+            const auto snap = std::static_pointer_cast<const render::GalacticSnapshot>(pub->payload);
+            gview.accept_published(snap, pub->discontinuity);
+        }
+        if (pub->timing.sequence > 0) ++drained;
+    };
+    if (SimOwner* owner = live.owner()) {
+        while (auto pub = owner->pop_publication()) accept(pub);
+    }
+    if (auto step_pub = live.take_step_publication()) accept(step_pub);
     return drained;
 }
 

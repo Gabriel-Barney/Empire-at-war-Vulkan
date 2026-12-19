@@ -12,7 +12,13 @@
 #include <vector>
 
 #include "alamo/commands/command.hpp"
+#include <filesystem>
+#include "alamo/core/host_fs.hpp"
 #include "alamo/game/campaign_poll.hpp"
+#include "alamo/game/game_data.hpp"
+#include "alamo/game/live_session_host.hpp"
+#include "alamo/jobs/job_system.hpp"
+#include "alamo/test/galactic_dummies.hpp"
 #include "alamo/game/command_admission.hpp"
 #include "alamo/game/media_gate.hpp"
 #include "alamo/game/sim_gate.hpp"
@@ -862,6 +868,179 @@ void campaign_poll_channel_delayed_stale_and_overflow_1937() {
     CHECK(small_ch.pending_count() == 0);
 }
 
+
+// #1937 (19a.2): Live SimOwner + CampaignPollChannel with ZERO frames arriving:
+//   - sim stays idle (no unintended ticks) while no Begin signals are posted;
+//   - stale-epoch signals (wrong generation / wrong mode_instance) are rejected;
+//   - controls (Pause, SingleStep, Resume), async save eligibility, async save checkpoint, and
+//     out-of-band cancel (stop_and_join) are ALL serviced immediately with zero frame signals.
+void campaign_poll_zero_frames_services_controls_save_cancel_1937() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "alamo_sim_gate_campaign_1937";
+    const fs::path saves_dir = root / "saves";
+    std::error_code ec;
+    alamo::remove_all_long(root, ec);
+    fs::create_directories(saves_dir, ec);
+    struct Cleanup {
+        fs::path p;
+        ~Cleanup() {
+            std::error_code e;
+            alamo::remove_all_long(p, e);
+        }
+    } cleanup{root};
+
+    const fs::path x = root / "Data/XML";
+    alamo::test::write_file(x / "GameObjectFiles.xml", "<GameObjectFiles><File>Types.xml</File></GameObjectFiles>\n");
+    alamo::test::write_file(
+        x / "Types.xml",
+        alamo::test::with_galactic_dummies(
+            "<GS>"
+            "<Planet Name=\"P_Gate\"><Behavior>PLANET</Behavior><Terrain>Temperate</Terrain>"
+            "<Planet_Credit_Value>50</Planet_Credit_Value><Galactic_Position>0.0, 0.0, 0.0</Galactic_Position></Planet>"
+            "<SpaceUnit Name=\"Gate_Ship\"><Affiliation>Empire</Affiliation><Hyperspace>Yes</Hyperspace>"
+            "<Hyperspace_Speed>1.0</Hyperspace_Speed><Population_Value>1</Population_Value></SpaceUnit>"
+            "</GS>\n"));
+    alamo::test::write_file(x / "HardPointDataFiles.xml", "<Hard_Point_Files></Hard_Point_Files>\n");
+    alamo::test::write_file(x / "FactionFiles.xml", "<FactionFiles><File>Factions.xml</File></FactionFiles>\n");
+    alamo::test::write_file(
+        x / "Factions.xml",
+        "<Factions><Faction Name=\"Empire\"><Is_Playable>Yes</Is_Playable><Can_Control_Planets>Yes</Can_Control_Planets>"
+        "<Base_Population_Capacity>20</Base_Population_Capacity></Faction></Factions>\n");
+    alamo::test::write_file(x / "TradeRouteFiles.xml", "<TradeRouteFiles></TradeRouteFiles>\n");
+    alamo::test::write_file(x / "CampaignFiles.xml", "<CampaignFiles><File>Campaigns.xml</File></CampaignFiles>\n");
+    alamo::test::write_file(
+        x / "Campaigns.xml",
+        "<Campaigns><Campaign Name=\"GC_GATE\"><Locations>P_Gate</Locations>"
+        "<Starting_Active_Player>Empire</Starting_Active_Player>"
+        "<Starting_Credits>Empire, 500</Starting_Credits>"
+        "<AI_Player_Control>Empire, None</AI_Player_Control>"
+        "<Starting_Forces>Empire, P_Gate, Gate_Ship</Starting_Forces>"
+        "</Campaign></Campaigns>\n");
+    alamo::test::write_file(
+        x / "GameConstants.xml",
+        "<GameConstants><Damage_Types>Damage_Default</Damage_Types><Armor_Types>Armor_Default</Armor_Types></GameConstants>\n");
+
+    game::GameData data;
+    std::string err;
+    CHECK(game::load_game_data_dir(alamo::path_to_utf8(root), data, &err));
+    if (!err.empty()) return;
+
+    alamo::jobs::JobSystem jobs(alamo::jobs::JobSystemConfig{2});
+    game::CommandAdmissionQueue admission;
+    game::LiveSessionConfig cfg;
+    cfg.data = &data;
+    cfg.sim_js = &jobs;
+    cfg.saves_dir = alamo::path_to_utf8(saves_dir);
+    cfg.admission_queue = &admission;
+    cfg.session_generation = 7;
+    cfg.start_paused = false;
+    cfg.realtime_pacing = true;
+    cfg.spec.kind = game::SessionKind::Campaign;
+    cfg.spec.campaign = "GC_GATE";
+    cfg.spec.faction = "Empire";
+    cfg.spec.seed = 1937;
+    cfg.spec.ask_battle_choice = true;
+    cfg.campaign_poll_capacity = 32;
+
+    game::LiveSessionHost host;
+    CHECK(host.start(std::move(cfg), &err));
+    CHECK(host.campaign_poll() != nullptr);
+    const uint64_t gen = host.session_generation();
+    const uint64_t initial_mode = host.mode_instance();
+    CHECK(initial_mode >= 2);
+    CHECK(!host.in_battle());
+
+    auto latest_frame = [&]() -> uint64_t {
+        const auto pub = host.owner() ? host.owner()->latest_publication() : nullptr;
+        return pub ? pub->timing.sim_frame : 0;
+    };
+
+    // 1. With ZERO frames posted, campaign stays idle (no ticks run on its own).
+    const uint64_t tick0 = latest_frame();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    CHECK(latest_frame() == tick0);
+
+    // 2. Stale-epoch signals (wrong generation / wrong mode_instance) are rejected directly on channel.
+    auto* poll = host.campaign_poll();
+    CHECK(!poll->post_begin(gen + 1, static_cast<uint32_t>(initial_mode), 1, 100));
+    CHECK(!poll->post_begin(gen, static_cast<uint32_t>(initial_mode + 1), 2, 100));
+    const auto st = host.campaign_poll_stats();
+    CHECK(st.rejected_stale_gen == 1 && st.rejected_stale_mode == 1);
+
+    // 3. Controls (Pause, SingleStep, Resume) are serviced immediately even with ZERO frames arriving.
+    auto wait_acks = [&](size_t want) {
+        std::vector<game::AdmissionAck> acks;
+        const auto dl = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (acks.size() < want && std::chrono::steady_clock::now() < dl) {
+            std::vector<game::AdmissionAck> chunk;
+            admission.take_replies(chunk);
+            for (auto& a : chunk) acks.push_back(std::move(a));
+            if (acks.size() < want) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return acks;
+    };
+
+    CHECK(admission.enqueue_control(gen, initial_mode, {game::ControlOpKind::Pause}).accepted());
+    CHECK(host.wake_controls());
+    const auto pause_acks = wait_acks(1);
+    CHECK(pause_acks.size() == 1 && pause_acks[0].scheduled());
+
+    // FastForward toggle is also serviced immediately with ZERO frame signals arriving.
+    CHECK(admission.enqueue_control(gen, initial_mode, {game::ControlOpKind::SetFastForward, true}).accepted());
+    CHECK(admission.enqueue_control(gen, initial_mode, {game::ControlOpKind::SetFastForward, false}).accepted());
+    CHECK(host.wake_controls());
+    const auto ff_acks = wait_acks(2);
+    CHECK(ff_acks.size() == 2 && ff_acks[0].scheduled() && ff_acks[1].scheduled());
+
+    CHECK(admission.enqueue_control(gen, initial_mode, {game::ControlOpKind::Resume}).accepted());
+    CHECK(host.wake_controls());
+    const auto resume_acks = wait_acks(1);
+    CHECK(resume_acks.size() == 1 && resume_acks[0].scheduled());
+
+    // 4. Async save eligibility & async save checkpoint service immediately with ZERO frames arriving.
+    CHECK(host.request_save_eligibility(42));
+    std::optional<game::SaveEligibilityResult> elig;
+    {
+        const auto dl = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (!elig && std::chrono::steady_clock::now() < dl) {
+            elig = host.poll_save_eligibility();
+            if (!elig) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    CHECK(elig.has_value() && !elig->cancelled && elig->allowed && elig->dialog_instance == 42);
+
+    game::SaveCheckpointRequest sreq;
+    sreq.name = "zero_frame_gate";
+    sreq.title = "Zero Frame Gate";
+    sreq.saved_at = 1937;
+    sreq.dir = alamo::path_to_utf8(saves_dir);
+    CHECK(host.request_save(sreq));
+    std::optional<game::SaveCheckpointResult> cp;
+    {
+        const auto dl = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (!cp && std::chrono::steady_clock::now() < dl) {
+            cp = host.poll_save_checkpoint();
+            if (!cp) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    CHECK(cp.has_value() && cp->ok);
+    if (cp && cp->ok) {
+        game::GamePresentationSaveData pres{};
+        std::string saved_path, werr;
+        CHECK(game::write_checkpoint_file(*cp, pres, alamo::path_to_utf8(saves_dir), "zero_frame_gate", &saved_path,
+                                          &werr));
+        CHECK(fs::exists(saved_path));
+    }
+
+    // 5. Out-of-band cancel (stop_and_join) completes promptly with ZERO frames arriving.
+    const auto t0 = std::chrono::steady_clock::now();
+    host.stop_and_join();
+    const auto elapsed_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(elapsed_ms < 2000);
+    CHECK(host.owner() == nullptr);
+}
+
 }  // namespace
 
 int main() {
@@ -878,5 +1057,6 @@ int main() {
     media_gate_presentation_only_non_blocking_1927();   // #1927 (13b)
     campaign_poll_channel_parity_and_wrap_1937();       // #1937 (19a.1)
     campaign_poll_channel_delayed_stale_and_overflow_1937();  // #1937 (19a.1)
+    campaign_poll_zero_frames_services_controls_save_cancel_1937();  // #1937 (19a.2)
     return ::alamo::test::report("alamo_game_sim_gate_tests");
 }
