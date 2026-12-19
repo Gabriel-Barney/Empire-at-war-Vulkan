@@ -463,6 +463,7 @@ bool App::init() {
     };
     mp.save_blocker = [this] {
         if (menu_.saves.directory.empty()) return port_text(U"No saved games folder (%LOCALAPPDATA% is not set)");
+        if (!session_ && game::live_session_host_ptr(session_ui_.live_sim)) return std::u32string();  // #2041: the owner's probe
         if (!session_ || demo_session()) return port_text(U"No game is running");
         return port_text(ui::utf8_to_utf32(session_->check_save()));  // the session's reason, in English
     };
@@ -470,6 +471,10 @@ bool App::init() {
         if (menu_.saves.directory.empty())
             return {ui::SaveEligibility::Blocked, port_text(U"No saved games folder (%LOCALAPPDATA% is not set)"),
                     dialog_instance};
+        if (auto* live = game::live_session_host_ptr(session_ui_.live_sim); live && !session_) {  // #2041: polled per frame
+            if (live->request_save_eligibility(dialog_instance)) return {ui::SaveEligibility::Pending, {}, dialog_instance};
+            return {ui::SaveEligibility::Blocked, port_text(U"No game is running"), dialog_instance};
+        }
         if (!session_ || demo_session())
             return {ui::SaveEligibility::Blocked, port_text(U"No game is running"), dialog_instance};
         const std::string why = session_->check_save();
@@ -478,6 +483,7 @@ bool App::init() {
     };
     mp.save_dialog_closed = [this](uint64_t dialog_instance) {
         if (menu_.saves.async_ops) menu_.saves.async_ops->cancel_eligibility_probe(dialog_instance);
+        if (auto* live = game::live_session_host_ptr(session_ui_.live_sim)) live->cancel_save_eligibility(dialog_instance);
     };
     mp.save_exists = [this](const std::string& name) { return game::save_exists(menu_.saves.directory, name); };
     mp.skirmish_maps = [map_rows] { return map_rows; };

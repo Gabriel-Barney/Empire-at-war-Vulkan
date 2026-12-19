@@ -20,13 +20,10 @@ engine/apps/game/app/app_cinematic.cpp	App::interesting_object_shot	direct_host	
 engine/apps/game/app/app_cinematic.cpp	App::interesting_object_shot	indirect_helper	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_cinematic.cpp	App::story_link	direct_host	if (sim::StorySession* story = session_->host().story())	1
 engine/apps/game/app/app_dedicated.cpp	App::toggle_pause	direct_host	std::printf( PRIu64 , want ? : , session_->host().frame());	1
-engine/apps/game/app/app_feedback.cpp	App::corruption_speech_feedback	indirect_helper	const galactic::GalacticSim* g = session_->galaxy();	1
-engine/apps/game/app/app_feedback.cpp	App::corruption_speech_feedback	indirect_helper	const sim::CampaignBattles* cb = session_ ? session_->battles() : nullptr;	1
 engine/apps/game/app/app_feedback.cpp	App::pump_battle_post_tick	direct_host	if (const sim::GameMode* top = session_->host().modes().top()) {	1
 engine/apps/game/app/app_feedback.cpp	App::pump_battle_post_tick	indirect_helper	const bool corrupt = session_->battles() && session_->battles()->active_corruption_player() >= 0;	1
 engine/apps/game/app/app_feedback.cpp	App::pump_battle_post_tick	indirect_helper	if (const sim::GameMode* top = session_->host().modes().top()) {	1
 engine/apps/game/app/app_feedback.cpp	App::pump_battle_post_tick	indirect_helper	if (const sim::SimAnimation* an = session_->animation())	1
-engine/apps/game/app/app_feedback.cpp	App::special_feedback	indirect_helper	if (const galactic::GalacticSim* g = session_->galaxy()) {	1
 engine/apps/game/app/app_frame.cpp	App::crc_check	direct_host	const CrcLog& on = tb ? tb->owner().crc_log() : session_->host().crc_log();	1
 engine/apps/game/app/app_frame.cpp	App::crc_check	direct_host	if (session_) session_->host().capture_crc_now();	1
 engine/apps/game/app/app_frame.cpp	std::printf	direct_host	ft_.sim_tick = session_ ? session_->host().frame() : (tb_frame ? tb_frame->current_frame() : 0);	1

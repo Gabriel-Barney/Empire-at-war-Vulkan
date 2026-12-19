@@ -18,6 +18,7 @@ struct SaveDialogs {
     std::string directory;
     std::string loaded_path;  // empty for a new game
     std::string different_data;  // path awaiting "Load anyway"
+    std::string dedicated_pending;  // #2041: the save name of a LiveSessionHost::request_save in flight (dedicated play)
     uint64_t written = 0, loaded = 0;
     std::unique_ptr<SessionSaveCoordinator> async_ops;
 

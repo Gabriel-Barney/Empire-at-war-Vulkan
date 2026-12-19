@@ -25,6 +25,7 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/game/presentation_driver.hpp"
 #include "alamo/game/battle_cam.hpp"
+#include "alamo/game/galactic_feedback.hpp"
 #include "alamo/game/battle_fx.hpp"
 #include "alamo/game/battle_summary.hpp"
 #include "alamo/game/bench_menu.hpp"  // #160 the benchmark screen
@@ -213,6 +214,10 @@ constexpr uint16_t kVkF11 = 0x7A;  // frame-time overlay toggle (not in the defa
 
 // #154: the only public members are the constructor and run(). The smoke script reaches the running game through the
 // AppProbe base (app_probe.hpp); the overrides below are private, called through AppProbe&.
+// The save dialog's failure lines (app_screens.cpp, app_dedicated.cpp).
+inline constexpr std::u32string_view kSaveFailed = U"Failed to save game. Check available disk space.";
+inline constexpr std::u32string_view kCannotSave = U"The game cannot be saved now";  // [port-text: no retail key]
+
 class App final : public AppProbe, private BattleTransition::View, private BattleTransition::Dolly {
 public:
     explicit App(Options o) : opt_(std::move(o)) {}
@@ -585,8 +590,9 @@ private:
     ui::Rgba8 corrupt_side_rgba(const render::GalacticPanelSnapshot& panels) const;
     static std::u32string ency_text(const ui::TextDatabase& text, std::string_view id);
     uint32_t panel_kind() const;
-    void galactic_message(std::string_view id);  // a message-callback text as a white screen-text line
-    void announcer_feedback();                   // ui4 t08
+    void galactic_message(std::string_view id, std::string_view local_faction = {});  // an urgent advisor line
+    void galactic_feedback(const game::GalacticFeedbackBatch& b);  // #2041: the three below
+    void announcer_feedback(const game::GalacticFeedbackBatch& b);  // ui4 t08
     // #471: the fleet / land tooltip summary of a hovered stack (key: a fleet's id, or kEncyLandKey | a planet's id).
     // Above every object id the sim hands out (ids count up from 1) and apart from the build pads' 0xE0000000 type keys.
     static constexpr uint32_t kEncyLandKey = 0xD0000000u;
@@ -624,7 +630,7 @@ private:
     // The Lua cinematic camera is up: retail's cinematic controller active in state 4 (Start_Cinematic_Camera 0x2ccd80),
     // the one camera that skips the audio fog test (#327 t01).
     bool presentation_cinematic() const;
-    void special_feedback();
+    void special_feedback(const game::GalacticFeedbackBatch& b);
     void pump_battle_post_tick(const sim::TacticalBattle& b, const objects::ObjectStore& st);
     void handle_screen_actions(const std::vector<ui::ScreenAction>& acts);
     void handle_hud_actions(const std::vector<ui::HudAction>& acts);
@@ -723,7 +729,7 @@ private:
     void end_credits();          // the roll ended or was skipped: stops the Credits movie, back to the main menu
     void fill_cursor_hover(ui::CursorContext& c);  // hovered object -> cursor context (battle)
     void update_radar();
-    void corruption_speech_feedback();  // #62 t05
+    void corruption_speech_feedback(const game::GalacticFeedbackBatch& b);  // #62 t05
     void hologram_step();
     void hologram_reset();
     ui::RadarFieldPaint radar_world_box() const;  // the top tactical mode's bounds (unset: RadarFieldPaint's default box)
@@ -806,6 +812,12 @@ private:
     bool load_save_file(const std::string& path, const commands::CommandRecording* replay = nullptr, bool allow_different_data = false);
     void delete_saved_game(const std::string& name);
     void save_message(std::u32string caption, const std::string& detail);
+    // #2041 (app_dedicated.cpp): dedicated play's save and load through the LiveSessionHost (request_save, then the
+    // checkpoint written here; replace_from_save). save_game_dedicated / load_save_dedicated: nullopt = not dedicated.
+    std::optional<bool> save_game_dedicated(const std::string& typed);
+    void poll_dedicated_save();
+    std::optional<bool> load_save_dedicated(const std::string& path, bool allow_different_data);
+    void show_different_data_load(const std::string& path, const std::string& err);  // mcx3 t05 "Load anyway"
     std::string session_title() const;  // the campaign's display name / the skirmish map (save descriptions)
     // from_save: the battle came back with a save taken during it (the Mission load dialogs, legacy docs/re/UI.md §5.1).
     void begin_battle(bool from_save = false);

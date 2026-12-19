@@ -39,6 +39,7 @@ add_library(alamo_game_core STATIC
   src/attract_mode.cpp
   src/battle_transition.cpp
   src/hud_feeds.cpp
+  src/galactic_feedback.cpp
   src/setup_drag.cpp
   src/planet_map.cpp
   src/battle_summary.cpp

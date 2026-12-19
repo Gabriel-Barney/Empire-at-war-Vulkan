@@ -209,6 +209,7 @@ struct LiveSessionHost::OwnerStoryCursors {
     size_t tactical_dialog_load_cursor = 0;
     size_t dialog_log_cursor = 0;
     size_t lua_message_cursor = 0;
+    size_t corruption_speech_seen = 0;  // #2041: capture_galactic_feedback's CampaignBattles::corruption_speech position
 };
 
 void LiveSessionHost::capture_story_delta_on_owner(const GameSession& session, const StoryTextLookup& text_lookup,
@@ -402,6 +403,7 @@ bool LiveSessionHost::handle_post_tick_on_owner(GameSession& session, uint64_t m
         std::vector<HolocronRecord> holo_recs;
         bool holo_valid = false;
         capture_story_delta_on_owner(session, cfg.story_text, false, cursors, story_st, story_batch, holo_recs, holo_valid);
+        story_batch.galactic_feedback = capture_galactic_feedback(session, local_player, cursors.corruption_speech_seen);
         std::lock_guard<std::mutex> lk(state_->mu);
         if (state_->session_generation == my_gen) {
             state_->story_state = story_st;
@@ -727,11 +729,8 @@ bool LiveSessionHost::start(LiveSessionConfig cfg, std::string* err) {
         state_->autosave_error.clear();
         state_->loaded_different_data = false;
         state_->last_conflict_log_size = 0;
-        state_->last_conflict_log_size = state_->staged_replace_log_size;
-        state_->latest_galactic_panels = std::move(state_->staged_replace_panels);
-        state_->battle_enter = state_->staged_replace_enter;
-        state_->pending_battle_enter = std::move(state_->staged_replace_enter);
-        state_->staged_replace_log_size = 0;
+        state_->battle_enter.reset();
+        state_->pending_battle_enter.reset();
         state_->battle_end.reset();
         state_->auto_resolves.clear();
         state_->campaign_end.reset();
@@ -1094,8 +1093,15 @@ bool LiveSessionHost::replace_from_save(std::string save_path, bool allow_differ
         state_->autosave_path.clear();
         state_->autosave_error.clear();
         state_->loaded_different_data = out_snap.loaded_with_different_data;
-        state_->battle_enter.reset();
-        state_->pending_battle_enter.reset();
+        // #2041: the candidate's on_battle_ready staged these; promote them with the rest (a save taken in a battle
+        // comes back through battle_enter, the conflict log resumes past the restored entries).
+        state_->last_conflict_log_size = state_->staged_replace_log_size;
+        state_->staged_replace_log_size = 0;
+        state_->latest_galactic_panels = std::move(state_->staged_replace_panels);
+        state_->staged_replace_panels.reset();
+        state_->battle_enter = state_->staged_replace_enter;
+        state_->pending_battle_enter = std::move(state_->staged_replace_enter);
+        state_->staged_replace_enter.reset();
         state_->story_state = state_->staged_replace_story_state;
         state_->pending_story = std::move(state_->staged_replace_story_batch);
         state_->staged_replace_story_batch = LiveStoryBatch{};

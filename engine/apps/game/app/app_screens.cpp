@@ -278,9 +278,9 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
                 } else if (a.tag == "battle_choice") {  // [port] a scripted message-box prompt: button 1 = Auto-Resolve
                     answer_battle_prompt(a.button == 1);
                 } else if (a.tag == "retry") {  // Lua Activate_Retry_Dialog: Retry restarts the session, Quit leaves it
-                    if (a.button == 0 && session_) {
+                    if (a.button == 0 && active_spec()) {  // #2041: dedicated play too
                         // Retry loads [AutoSave] (0x55b60); without one (no battle began yet) it restarts the session
-                        const SessionSpec spec = session_->spec();
+                        const SessionSpec spec = *active_spec();
                         if (!menu_.saves.directory.empty() && save_exists(menu_.saves.directory, kAutoSaveName) && load_saved_game(kAutoSaveName)) break;
                         if (!start_session(spec)) open_main_menu();
                     } else {
@@ -312,6 +312,7 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
             // (GameSession::port_event). The story summary's Abandon is permanently disabled (P4_SIM_SYSTEMS §9.1).
             case K::AutoResolve:  // the retreat dialog's Autoresolve (tactical)
                 if (session_) (void)session_->auto_resolve_battle();
+                else if (game::live_session_host_ptr(session_ui_.live_sim)) (void)submit(game::tactical_auto_resolve_event());  // #2041
                 std::printf("battle: auto-resolve requested\n");
                 break;
             default: break;  // retreat (its command was sent), planet info / story / holocron closes: nothing to do
@@ -529,11 +530,10 @@ void App::save_message(std::u32string caption, const std::string& detail) {
 }
 
 // [port-text: retail's English for TEXT_SAVE_FAILED, its stand-in (the key is on the lines that use it)]
-constexpr std::u32string_view kSaveFailed = U"Failed to save game. Check available disk space.";
-constexpr std::u32string_view kCannotSave = U"The game cannot be saved now";  // [port-text: no retail key]
 
 void App::save_game_as(const std::string& typed) {
     if (typed == kAutoSaveName) return;  // retail rejects the reserved name (the box is cleared, nothing saved)
+    if (save_game_dedicated(typed)) return;  // #2041
     // [port-text: the detail lines go through port_text inside save_message]
     if (!session_ || demo_session()) return save_message(port_text(kCannotSave), "no game is running");
     // [port-text: the detail lines go through port_text inside save_message]
@@ -555,6 +555,8 @@ void App::save_game_as(const std::string& typed) {
 bool App::load_saved_game(const std::string& name) { return load_save_file(save_path(menu_.saves.directory, name)); }
 
 bool App::load_save_file(const std::string& path, const commands::CommandRecording* replay, bool allow_different_data) {
+    if (!replay)
+        if (const auto dedicated = load_save_dedicated(path, allow_different_data)) return *dedicated;  // #2041
     std::string err;
     bool different_data = false;
     std::unique_ptr<GameSession> s =
@@ -562,24 +564,7 @@ bool App::load_save_file(const std::string& path, const commands::CommandRecordi
                      : load_game(data_, *js_, path, &err, replay, nullptr, nullptr, allow_different_data, &different_data,
                                  ui_.story_text_lookup());
     if (!s && different_data && !replay) {
-        // mcx3 t05 (D3): the save is this game's but its data (a mod's version) differs: offer Load anyway, and say that
-        // continuing an outdated save on a newer mod version is not supported.
-        std::printf("saves: %s: data differs: %s\n", path.c_str(), err.c_str());
-        menu_.saves.different_data = path;
-        ui::MessageBoxSpec m;
-        m.tag = "load_different_data";
-        m.caption = port_text(U"This save was made with other mod data");
-        std::string first = err.size() > 120 ? err.substr(0, 117) + "..." : err;
-        const size_t cut = first.size() > 64 ? first.rfind(' ', 64) : std::string::npos;
-        if (cut != std::string::npos && cut > 0) {
-            m.lines.push_back(port_text(ui::utf8_to_utf32(first.substr(0, cut))));
-            m.lines.push_back(port_text(ui::utf8_to_utf32(first.substr(cut + 1))));
-        } else {
-            m.lines.push_back(port_text(ui::utf8_to_utf32(first)));
-        }
-        m.lines.push_back(port_text(U"Continuing an outdated save on a newer mod version is not supported."));
-        m.buttons = {port_text(U"Load anyway"), txt("TEXT_BUTTON_CANCEL", U"Cancel")};
-        info_ui_.screens.show_message(m);
+        show_different_data_load(path, err);
         return false;
     }
     if (!s) {
@@ -592,6 +577,27 @@ bool App::load_save_file(const std::string& path, const commands::CommandRecordi
         control().notes.push_back("loaded with different data: " + path + " (continuing an outdated save on a newer mod version is not supported)");
     }
     return enter_session(std::move(s), path, replay);
+}
+
+// mcx3 t05 (D3): the save is this game's but its data (a mod's version) differs: offer Load anyway, and say that
+// continuing an outdated save on a newer mod version is not supported.
+void App::show_different_data_load(const std::string& path, const std::string& err) {
+    std::printf("saves: %s: data differs: %s\n", path.c_str(), err.c_str());
+    menu_.saves.different_data = path;
+    ui::MessageBoxSpec m;
+    m.tag = "load_different_data";
+    m.caption = port_text(U"This save was made with other mod data");
+    std::string first = err.size() > 120 ? err.substr(0, 117) + "..." : err;
+    const size_t cut = first.size() > 64 ? first.rfind(' ', 64) : std::string::npos;
+    if (cut != std::string::npos && cut > 0) {
+        m.lines.push_back(port_text(ui::utf8_to_utf32(first.substr(0, cut))));
+        m.lines.push_back(port_text(ui::utf8_to_utf32(first.substr(cut + 1))));
+    } else {
+        m.lines.push_back(port_text(ui::utf8_to_utf32(first)));
+    }
+    m.lines.push_back(port_text(U"Continuing an outdated save on a newer mod version is not supported."));
+    m.buttons = {port_text(U"Load anyway"), txt("TEXT_BUTTON_CANCEL", U"Cancel")};
+    info_ui_.screens.show_message(m);
 }
 
 void App::delete_saved_game(const std::string& name) {

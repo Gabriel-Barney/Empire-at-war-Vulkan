@@ -830,9 +830,12 @@ void App::frame() {
     std::vector<ui::MenuAction> acts;
     ui_.front.update(controls_.gui_events, raw, acts);
     handle_menu_actions(acts);
-    if (menu_.saves.async_ops) {
-        if (auto elig = menu_.saves.async_ops->poll_eligibility();
-            elig && !elig->cancelled && elig->session_generation == session_ui_.admission.session_generation) {
+    {
+        std::optional<game::SaveEligibilityResult> elig;
+        if (menu_.saves.async_ops) elig = menu_.saves.async_ops->poll_eligibility();
+        if (auto* live = game::live_session_host_ptr(session_ui_.live_sim); !elig && live && !session_)
+            elig = live->poll_save_eligibility();  // #2041: the dedicated owner's probe
+        if (elig && !elig->cancelled && elig->session_generation == session_ui_.admission.session_generation) {
             ui::SaveEligibilityStatus status;
             status.state = elig->allowed ? ui::SaveEligibility::Allowed : ui::SaveEligibility::Blocked;
             if (!elig->allowed) status.text = port_text(ui::utf8_to_utf32(elig->blocker_reason));
@@ -1061,6 +1064,8 @@ void App::frame() {
         ft_.sim_tick = published_battle_tick();
     } else {
         ft_.sim_tick = session_ ? session_->host().frame() : (tb_frame ? tb_frame->current_frame() : 0);
+        if (!session_ && !tb_frame && game::live_session_host_ptr(session_ui_.live_sim))
+            ft_.sim_tick = session_ui_.live_story.state.host_frame;  // #2041: the dedicated owner's galactic tick
     }
     if (bench_measuring() && opt_.bench_ctrl.present_delay_ms > 0) {
         std::this_thread::sleep_for(std::chrono::milliseconds(opt_.bench_ctrl.present_delay_ms));
