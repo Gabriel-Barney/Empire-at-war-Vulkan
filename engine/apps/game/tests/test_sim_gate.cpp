@@ -1071,8 +1071,31 @@ void campaign_poll_zero_frames_services_controls_save_cancel_1937() {
 
 }  // namespace
 
+// #2036: the dedicated campaign owner ticks only on the galactic screen with none of the inline gate's holds; the
+// inline session flag (null in dedicated play) is not read.
+void dedicated_campaign_runs_2036() {
+    game::SimGateInput in;
+    in.screen = Screen::Galactic;
+    in.session = false;
+    CHECK(game::dedicated_campaign_runs(in, false));
+    CHECK(!game::dedicated_campaign_runs(in, true));  // the battle load screen
+    void (*const holds[])(game::SimGateInput&) = {
+        [](game::SimGateInput& i) { i.movie_pauses_game = true; }, [](game::SimGateInput& i) { i.battle_zoom = true; },
+        [](game::SimGateInput& i) { i.load_intro = true; },        [](game::SimGateInput& i) { i.paused = true; },
+        [](game::SimGateInput& i) { i.battle_end_open = true; },   [](game::SimGateInput& i) { i.story_summary_open = true; },
+        [](game::SimGateInput& i) { i.probe_hold = true; },        [](game::SimGateInput& i) { i.script_hold = true; },
+        [](game::SimGateInput& i) { i.screen = Screen::Battle; },  [](game::SimGateInput& i) { i.screen = Screen::Menu; },
+    };
+    for (const auto set : holds) {
+        game::SimGateInput held = in;
+        set(held);
+        CHECK(!game::dedicated_campaign_runs(held, false));
+    }
+}
+
 int main() {
     holds();
+    dedicated_campaign_runs_2036();                     // #2036
     schedules();
     retreat();
     scripted_clock_and_controls_1915();                 // #1915 (06)

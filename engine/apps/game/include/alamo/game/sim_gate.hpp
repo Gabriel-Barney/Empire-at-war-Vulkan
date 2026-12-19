@@ -68,6 +68,10 @@ struct SimTickPlan {
     int max_ticks = 0;  // FastRun / Smoke: the most ticks this frame; 0 otherwise
 };
 SimTickPlan sim_tick_plan(const SimGateInput& in);
+// #2036: whether the dedicated campaign owner may tick this frame (LiveSessionHost::post_campaign_begin, else reset): the
+// galactic screen with none of sim_tick_plan's holds (`in.session` is the inline session's, so it is not read) and no
+// load screen up.
+bool dedicated_campaign_runs(SimGateInput in, bool load_screen_open);
 // A FastRun / Smoke frame ticks again while this holds (`start` = the state the plan was made from, `now` = after the
 // last tick): the demo's until its battle is pushed, the others while the session and the screen stay. Every other
 // schedule is one step.
