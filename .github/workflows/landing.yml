@@ -62,8 +62,9 @@ jobs:
       # code= and launcher=true|false; an empty change list or a path it cannot classify fails the job. A simulation change
       # (tests/simulation_paths.txt) fails without a "Behaviour:" line in the description (docs/SIMULATION.md "Declared
       # behaviour changes"), and so does a changed behaviour check reference under "Behaviour: none" (docs/SIMULATION.md
-      # "Behaviour check"). The description is read now, not from the event, so re-running the failed jobs after
-      # editing it sees the edit.
+      # "Behaviour check"), and so does a mod fix ("Mod fix:" line) or mod golden change without a `dev.cmd suite retail`
+      # row at the head (docs/MODS.md "Mod fixes run the retail suite"). The description is read now, not from the
+      # event, so re-running the failed jobs after editing it sees the edit.
       - id: paths
         name: Classify changed paths
         shell: bash

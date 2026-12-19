@@ -625,6 +625,18 @@ point can share its code and test itself with `unittest`. Every caller (cmd, Pow
 Claude Code, Codex) runs the same command with exact argument lists and no execution-policy setup. Batch keeps only
 what it does best: running on a bare machine and reporting a missing Python.
 
+## Mod fixes require the retail suite
+
+Gabriel, 2026-12-18.
+
+A pull request whose description has a `Mod fix:` line, or that changes `tests/goldens/mods/`, fails `landing` unless
+its description records a local `dev.cmd suite retail` run at its head commit (`docs/MODS.md` "Mod fixes run the
+retail suite"). The declaration is a description line rather than a label: `landing` reads the description afresh on
+every run, while a label would need `labeled` events that restart the whole engine build.
+
+Why: mod fixes are general mechanisms (`docs/MODS.md` "The agnostic-loading rule"), so a fix for one mod can change
+another, and only the local retail suite runs the reference mods' goldens.
+
 ## Retail and GPU evidence is a recorded local run
 
 Gabriel, 2026-11-21.

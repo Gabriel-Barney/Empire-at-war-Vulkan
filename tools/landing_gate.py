@@ -5,7 +5,9 @@
                       which jobs a change needs: prints each path's class and writes code=, launcher= and
                       simulation=true|false to GITHUB_OUTPUT; a simulation change (tests/simulation_paths.txt) whose
                       pull request description F has no 'Behaviour:' line fails, and so does a changed behaviour check
-                      reference (tests/goldens/behaviour/, other than a new one) under 'Behaviour: none'
+                      reference (tests/goldens/behaviour/, other than a new one) under 'Behaviour: none', and a mod fix
+                      (a 'Mod fix:' line) or a mod golden change (tests/goldens/mods/) without a `dev.cmd suite retail`
+                      line naming the head commit
   landing_gate.py aggregate --classify R --code C --launcher C --docs R --engine R --launcher-job R
                       [--event E --base SHA --head SHA --candidate SHA]
                       the one "landing" verdict from the job results; the candidate's commits go in the step summary
@@ -112,19 +114,26 @@ def simulation_paths(files: list[str], patterns: list[str]) -> list[str]:
     return [f for f in files if any(_matches(f, p) for p in keep) and not any(_matches(f, p) for p in drop)]
 
 
-def behaviour_line(body: str) -> str | None:
-    """The value of the PR body's first 'Behaviour: ...' line, or None.
-
-    HTML comments (an unclosed one runs to the end) and fenced code blocks do not count. The line may be a list item
-    or bold ('- Behaviour: none', '**Behaviour:** none') and the word is matched in any case. An unfilled placeholder
-    ('Behaviour: <...>') is not a declaration."""
+def _visible_text(body: str) -> str:
+    """The PR body without HTML comments (an unclosed one runs to the end) and fenced code blocks."""
     text = re.sub(r"<!--.*?(-->|\Z)", "", body or "", flags=re.S)
-    text = re.sub(r"^[ \t]*(```|~~~).*?^[ \t]*\1[^\n]*$", "", text, flags=re.S | re.M)
-    m = re.search(r"^[ \t]*(?:[-*+][ \t]+)?(?:\*\*|__)?Behaviour:(?:\*\*|__)?[ \t]*(\S.*?)[ \t\r]*$", text,
-                  flags=re.M | re.I)
+    return re.sub(r"^[ \t]*(```|~~~).*?^[ \t]*\1[^\n]*$", "", text, flags=re.S | re.M)
+
+
+def _declared_line(body: str, word: str) -> str | None:
+    """The value of the PR body's first '<word>: ...' line outside comments and code blocks, or None. The line may be
+    a list item or bold ('- Behaviour: none', '**Behaviour:** none') and the word is matched in any case. An unfilled
+    placeholder ('Behaviour: <...>') is not a declaration."""
+    m = re.search(r"^[ \t]*(?:[-*+][ \t]+)?(?:\*\*|__)?" + re.escape(word) + r":(?:\*\*|__)?[ \t]*(\S.*?)[ \t\r]*$",
+                  _visible_text(body), flags=re.M | re.I)
     if not m or m.group(1).startswith("<"):
         return None
     return m.group(1)
+
+
+def behaviour_line(body: str) -> str | None:
+    """The value of the PR body's first 'Behaviour: ...' line, or None (see _declared_line)."""
+    return _declared_line(body, "Behaviour")
 
 
 def missing_behaviour_error(sim_files: list[str], body: str) -> str | None:
@@ -152,6 +161,39 @@ def changed_reference_error(files: list[str], body: str, added: frozenset[str] =
     return (f"this pull request changes behaviour check references ({shown}) but its 'Behaviour:' line is "
             f"'{declared or ''}'. A changed reference is a behaviour change: declare it as 'Behaviour: ' and the "
             "scenarios and systems that change, or restore the references (docs/SIMULATION.md \"Behaviour check\")")
+
+
+MOD_GOLDENS = "tests/goldens/mods/"
+
+
+def mod_fix_line(body: str) -> str | None:
+    """The value of the PR body's 'Mod fix: ...' line, or None; 'none' and 'no' declare that the change is not one."""
+    value = _declared_line(body, "Mod fix")
+    return None if value is None or value.strip().rstrip(".").lower() in ("none", "no") else value
+
+
+def retail_suite_commits(body: str) -> list[str]:
+    """The commits named on the PR body's `dev.cmd suite retail` lines (a backticked 7 to 40 digit hex), outside
+    comments and code blocks."""
+    return [sha.lower() for line in _visible_text(body).splitlines() if re.search(r"dev\.cmd suite retail\b", line)
+            for sha in re.findall(r"`([0-9a-fA-F]{7,40})`", line)]
+
+
+def missing_retail_suite_error(files: list[str], body: str, head: str) -> str | None:
+    """The error for a mod fix, or a change to the mod goldens, whose description records no local `dev.cmd suite
+    retail` run at the pull request's head, or None (docs/MODS.md "Mod fixes run the retail suite")."""
+    goldens = sorted(f for f in files if f.startswith(MOD_GOLDENS))
+    declared = mod_fix_line(body)
+    if declared is None and not goldens:
+        return None
+    if head and any(head.lower().startswith(sha) for sha in retail_suite_commits(body)):
+        return None
+    why = f"is a mod fix ('Mod fix: {declared}')" if declared is not None else \
+        f"changes the mod goldens ({', '.join(goldens[:5])}{' and more' if len(goldens) > 5 else ''})"
+    return (f"this pull request {why} but its description records no local `dev.cmd suite retail` run at its head "
+            f"commit `{head[:12] or '-'}`. Run `dev.cmd suite retail` at the head and add its Evidence row "
+            "`` `dev.cmd suite retail` | local, `<sha>` | <counts and skip reasons> ``, then re-run the failed jobs "
+            "(docs/MODS.md \"Mod fixes run the retail suite\")")
 
 
 def _append(env_var: str, text: str) -> None:
@@ -195,7 +237,7 @@ def cmd_classify(a: argparse.Namespace, changed_files=_changed_files, added_file
             with open(a.body_file, encoding="utf-8") as fh:
                 body = fh.read()
         error = missing_behaviour_error(sorted(sim), body) or changed_reference_error(
-            files, body, frozenset(added_files(a.base, a.head)))
+            files, body, frozenset(added_files(a.base, a.head))) or missing_retail_suite_error(files, body, a.head)
         if error:
             raise GateError(error)
         if sim:
@@ -240,7 +282,8 @@ def main(argv: list[str], changed_files=_changed_files, added_files=_added_files
     c.add_argument("--event", required=True)
     c.add_argument("--base", default="")
     c.add_argument("--head", default="")
-    c.add_argument("--body-file", default="", help="the pull request description, for the Behaviour: line")
+    c.add_argument("--body-file", default="",
+                   help="the pull request description, for its Behaviour: and Mod fix: lines and suite rows")
     g = sub.add_parser("aggregate")
     for name in ("classify", "code", "launcher", "docs", "engine", "launcher-job", "event", "base", "head",
                  "candidate"):
@@ -496,8 +539,56 @@ class _BehaviourTests(_RunsMain, unittest.TestCase):
                     self.assertNotIn("Simulation change", summary)
 
 
+class _ModFixTests(_RunsMain, unittest.TestCase):
+    HEAD = "0123456789abcdef0123456789abcdef01234567"
+    ROW = "| `dev.cmd suite retail` | local, `0123456789ab` | 213 passed, 0 failed |\n"
+
+    def test_mod_fix_line(self):
+        self.assertEqual(mod_fix_line("Mod fix: #1900 hardpoint tag in Thrawn's Revenge\n"),
+                         "#1900 hardpoint tag in Thrawn's Revenge")
+        self.assertEqual(mod_fix_line("**Mod fix:** #1900\n"), "#1900")
+        for body in ("", "Mod fix: none\n", "- Mod fix: No.\n", "Mod fix: <the mod gap>\n", "<!-- Mod fix: #1 -->\n"):
+            self.assertIsNone(mod_fix_line(body), body)
+
+    def test_retail_suite_commits(self):
+        self.assertEqual(retail_suite_commits(self.ROW), ["0123456789ab"])
+        self.assertEqual(retail_suite_commits("| `dev.cmd suite vulkan` | local, `0123456` | |\n"), [])
+        self.assertEqual(retail_suite_commits("<!--\n" + self.ROW + "-->\n"), [])
+        self.assertEqual(retail_suite_commits("dev.cmd suite retail at `ABCDEF1`\n"), ["abcdef1"])
+
+    def test_mod_fix_needs_a_retail_row_at_the_head(self):
+        fix = "Mod fix: #1900\n"
+        self.assertIsNone(missing_retail_suite_error(["engine/data/src/a.cpp"], fix + self.ROW, self.HEAD))
+        for body, head in ((fix, self.HEAD),  # no row
+                           (fix + self.ROW, "fedcba9876543210fedcba9876543210fedcba98"),  # a row at an older commit
+                           (fix + self.ROW, "")):  # no head to check against
+            reason = missing_retail_suite_error(["engine/data/src/a.cpp"], body, head)
+            self.assertIn("Mod fix: #1900", reason)
+            self.assertIn("Mod fixes run the retail suite", reason)
+        self.assertIsNone(missing_retail_suite_error(["engine/data/src/a.cpp"], "Mod fix: none\n", self.HEAD))
+        self.assertIsNone(missing_retail_suite_error(["engine/data/src/a.cpp"], "", self.HEAD))
+
+    def test_mod_golden_change_needs_a_retail_row(self):
+        files = ["tests/goldens/mods/tr_space.json"]
+        self.assertIn("tr_space.json", missing_retail_suite_error(files, "", self.HEAD))
+        self.assertIsNone(missing_retail_suite_error(files, self.ROW, self.HEAD))
+
+    def test_classify_fails_a_mod_fix_without_the_row(self):
+        with tempfile.TemporaryDirectory() as d:
+            body = os.path.join(d, "body.md")
+            for text, want in (("Mod fix: #1900\n", 1), ("Mod fix: #1900\n" + self.ROW, 0), ("", 0)):
+                with open(body, "w", encoding="utf-8") as f:
+                    f.write(text)
+                code, out, _, _ = self.run_main(["classify", "--event", "pull_request", "--head", self.HEAD,
+                                                 "--body-file", body], ["engine/render/src/jam_fx.cpp"])
+                self.assertEqual(code, want, out)
+                if want:
+                    self.assertIn("::error::this pull request is a mod fix", out)
+
+
 def selftest() -> int:
-    suite = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(c) for c in (_Tests, _BehaviourTests))
+    suite = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(c)
+                               for c in (_Tests, _BehaviourTests, _ModFixTests))
     return 0 if unittest.TextTestRunner(verbosity=1).run(suite).wasSuccessful() else 1
 
 

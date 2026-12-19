@@ -14,7 +14,9 @@ on its completion criterion; the next step starts only once it holds.
    changes its output or prints a `SKIP` line. Give a test with a data or GPU part its line in `tests/test_suites.txt`.
    After adding or renaming a synthetic test, run `dev.cmd suite synthetic --write-required` and review the diff of
    `tests/required_synthetic.txt`. Done when every touched test is either listed with its suites or confirmed purely
-   synthetic, and the list says which suites this change needs.
+   synthetic, and the list says which suites this change needs. A mod fix (a gap a mod exposed) and a change to
+   `tests/goldens/mods/` always need `retail`, and the description gets a `Mod fix:` line for a mod fix
+   (`docs/MODS.md` "Mod fixes run the retail suite").
 2. **Run at the head.** Commit and push, so the run's commit is the pull request's head with a clean tree. Run
    `dev.cmd suite <name>` for each needed suite (`retail`, `vulkan`, `traces`); `retail` is a required suite there, so
    missing game data fails the run instead of skipping. Done when each suite has finished and its
