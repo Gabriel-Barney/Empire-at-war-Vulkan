@@ -97,7 +97,8 @@ float App::render_alpha() {
         return pub ? render::snapshot_alpha(pub->timing, static_cast<uint64_t>(profile::now_ns())) : 1.0f;
     }
     // BM2a: a real-time benchmark interpolates like live play.
-    if ((!live_input() && !bench_active()) || (!session_ && !bview_.active())) return 1.0f;
+    const bool dedicated = !session_ && game::live_session_host_ptr(session_ui_.live_sim) != nullptr;
+    if ((!live_input() && !bench_active()) || (!session_ && !bview_.active() && !dedicated)) return 1.0f;
     const auto interpolate = [this](uint32_t p) {
         if (demo_session() && !bench_active()) return driver_.demo.interpolation(now_s_, p);
         if (last_tick_ms_ == prev_tick_ms_) return 1.0f;
@@ -105,8 +106,17 @@ float App::render_alpha() {
         return render::tick_alpha(static_cast<uint32_t>(ms_since(t0_)), last_tick_ms_, period);
     };
     if (bview_.active()) {
-        if (const auto pub = bview_.latest_publication(); pub && pub->timing.period_ms > 0)
-            return interpolate(pub->timing.period_ms);
+        const auto pub = bview_.latest_publication();
+        // #2065: a dedicated battle's ticks complete on the owner thread: interpolate from their published times, as the
+        // threaded benchmark (the main thread's last_tick_ms_ never sees them)
+        if (dedicated) return pub ? render::snapshot_alpha(pub->timing, static_cast<uint64_t>(profile::now_ns())) : 1.0f;
+        if (pub && pub->timing.period_ms > 0) return interpolate(pub->timing.period_ms);
+    }
+    if (dedicated) {
+        // #2065: the dedicated galaxy: step_dedicated_live_session stamps last_tick_ms_ / prev_tick_ms_ as it drains the
+        // owner's ticks (one per campaign Begin, so the gap is the effective period, fast mode and game speed included)
+        const uint32_t gap = last_tick_ms_ - prev_tick_ms_;
+        return gap == 0 ? 1.0f : interpolate(std::clamp(gap, 8u, 200u));
     }
     if (!session_) return 1.0f;
     const uint32_t pace = session_->host().pacing().period_ms();
