@@ -37,6 +37,7 @@ struct CampaignPollStats {
     uint64_t after_present_enqueued = 0;
     uint64_t polls_executed = 0;
     uint64_t polls_skipped_delay = 0;
+    uint64_t polls_superseded = 0;  // #2064: a Begin with a later Begin queued behind it (a backlog after an owner stall)
     uint64_t after_present_armed = 0;
     uint64_t after_present_ignored_unpolled = 0;
     uint64_t rejected_stale_gen = 0;
@@ -89,7 +90,9 @@ public:
     bool post_reset(uint64_t session_generation, uint32_t mode_instance, uint64_t frame_id = 0, uint32_t now_ms = 0);
 
     // Owner consumer call: processes pending signals in FIFO order until either an eligible Begin is found
-    // (returning PollDecision{true, now_ms, frame_id} for AT MOST ONE tick) or the queue is drained.
+    // (returning PollDecision{true, now_ms, frame_id} for AT MOST ONE tick) or the queue is drained. #2064: a Begin with
+    // a later Begin queued behind it is superseded, not polled (inline polls once a frame with the current time, so an
+    // owner stall's backlog of frames yields one tick, not a catch-up burst).
     PollDecision drain_next_decision();
 
     // Optional trace update when the owner records whether session->loop_iteration actually stepped a tick.

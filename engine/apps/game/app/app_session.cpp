@@ -920,7 +920,7 @@ bool App::start_session(const SessionSpec& spec) {
                 session_ui_.story_feedback().set_active_context(session_ui_.admission.session_generation,
                                                                 rt.host->mode_instance(), false);
                 drain_live_story(*rt.host);
-                rt.host->begin_run(profile::now_ns());
+                rt.host->begin_run(clock_ns(t0_));  // #2064 the poll times' origin
                 flow_.on(ScreenEvent::CampaignStarted);
                 audio_.music(MusicScene::Galactic, rt.galactic_start.local_faction);
                 // #2036: what inline enter_session does for a new campaign (ui4 t08, the holocron's first chapter, the
