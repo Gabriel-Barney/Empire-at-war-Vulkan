@@ -266,7 +266,10 @@ bool App::render_frame() {
         const auto prep0 = Clock::now();
         // #727 0x2be640: the galactic pause, the mode's pause count (GalacticSim::paused: the battle banner, a story block)
         // or the port's session pause, which stops the ticks.
-        gview_.set_paused(pause_requested_now() || (galaxy() && galaxy()->paused()));
+        const bool galaxy_paused = galaxy() ? galaxy()->paused()
+                                            : (game::live_session_host_ptr(session_ui_.live_sim) &&
+                                               session_ui_.live_story.state.galaxy_paused);  // #2061: the owner's
+        gview_.set_paused(pause_requested_now() || galaxy_paused);
         gview_.set_zoom_planet(session_ui_.zoom_planet);  // #1245
         {  // #1027 the battle banner's planet runs the red colour cycle (0x3ca480 flag 1 while the banner is up)
             uint32_t bp = 0;
@@ -274,6 +277,9 @@ bool App::render_frame() {
                                                          session_ui_.transition.prompt.planet < g->planets().size() &&
                                                          g->store().exists(g->planets()[session_ui_.transition.prompt.planet].object))
                 bp = static_cast<uint32_t>(g->store().id(g->planets()[session_ui_.transition.prompt.planet].object));
+            else if (!session_ && session_ui_.transition.choosing() && session_ui_.transition.prompt.planet != kInvalidPlanet)
+                if (const auto snap = gview_.latest_snapshot(); snap && session_ui_.transition.prompt.planet < snap->planets.size())
+                    bp = static_cast<uint32_t>(snap->planets[session_ui_.transition.prompt.planet].id);  // #2061: published
             gview_.set_battle_planet(bp);
         }
         gview_.prepare(render_alpha(), now_s_, session_ui_.selected_planet, &cp);
@@ -347,7 +353,8 @@ bool App::render_frame() {
 #endif
     {
         fast_forward = session_ && session_->fast_forward_active();
-        if (!session_) fast_forward = fast_forward_now();  // #2034: the dedicated owner's published fast mode
+        // #2034 / #2061: the dedicated owner's published fast mode; unlit while paused, as fast_forward_active
+        if (!session_) fast_forward = fast_forward_now() && !pause_requested_now();
     }
     ui_.galactic_hud.buttons().set_fast_forward(fast_forward);
     ui_.tactical_hud.buttons().set_fast_forward(fast_forward);

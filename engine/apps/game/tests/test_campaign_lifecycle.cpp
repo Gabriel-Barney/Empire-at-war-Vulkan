@@ -1606,7 +1606,43 @@ void test_dedicated_app_entry_points_2046(const CampaignFixture& f) {
     std::printf("[ok] test_dedicated_app_entry_points_2046\n");
 }
 
+// #2061: a dedicated pause / fast-forward press shows until the owner reports it or refuses it. drain_live_story copies
+// the owner's state every frame, which used to undo the press in the frame it was made.
+void test_pending_live_controls_2061() {
+    using K = game::ControlOpKind;
+    game::PendingLiveControls p;
+    game::LiveStoryState owner;  // the owner has not run the request yet: still unpaused, normal speed
+    p.submitted(K::Pause, 7, true);
+    p.submitted(K::SetFastForward, 8, true);
+    game::LiveStoryState shown = owner;
+    p.apply(shown);
+    CHECK(shown.pause_requested && shown.fast_forward && p.pending());  // the press stays shown
+    owner.pause_requested = true;  // the owner ran the pause
+    shown = owner;
+    p.apply(shown);
+    CHECK(shown.pause_requested && shown.fast_forward && p.pending());  // fast mode still waiting
+    game::AdmissionAck refused;
+    refused.id = 8;
+    refused.stage = game::AckStage::Refused;
+    refused.refusal = game::AdmissionRefusal::SchedulerRejected;
+    p.on_ack(refused);  // the owner refused fast mode: the published state shows again
+    shown = owner;
+    p.apply(shown);
+    CHECK(shown.pause_requested && !shown.fast_forward && !p.pending());
+    owner.pause_requested = false;  // later state changes are the owner's alone
+    shown = owner;
+    p.apply(shown);
+    CHECK(!shown.pause_requested);
+    p.submitted(K::Resume, 9, false);
+    p.reset();  // the session ended
+    shown.pause_requested = true;
+    p.apply(shown);
+    CHECK(shown.pause_requested);
+    std::printf("[ok] test_pending_live_controls_2061\n");
+}
+
 int main() {
+    test_pending_live_controls_2061();
     CampaignFixture f;
     CHECK(f.ok);
     if (!f.ok) return ::alamo::test::report("alamo_game_campaign_lifecycle_tests");

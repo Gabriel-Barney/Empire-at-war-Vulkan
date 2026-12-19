@@ -307,6 +307,7 @@ game::AdmissionAck App::drain_and_reconcile_admission(game::RequestId track) {
     auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency);
     for (const game::AdmissionAck& ack : replies) {
         session_ui_.panels.on_rename_ack(ack);
+        if (!session_) session_ui_.live_story.pending.on_ack(ack);  // #2061: a refused pause / fast mode stops showing
         if (plt && !session_) {
             if (ack.scheduled()) plt->record_request_scheduled(ack.id, ack.effect_tick);
             else if (ack.refused()) plt->record_request_refused(ack.id);
@@ -649,8 +650,12 @@ void App::host_request(const game::host_req::OpenStorySummary&) { open_story_sum
 void App::host_request(const game::host_req::ToggleFastForward&) {
     if (!session_ && !game::live_session_host_ptr(session_ui_.live_sim)) return;
     const bool want = !fast_forward_now();
-    if (!admitted(submit_control({game::ControlOpKind::SetFastForward, want, game::SimHold::None}))) return;
-    if (!session_) session_ui_.live_story.state.fast_forward = want;  // #2034: until the owner's state comes back
+    const game::AdmissionAck ack = submit_control({game::ControlOpKind::SetFastForward, want, game::SimHold::None});
+    if (!admitted(ack)) return;
+    if (!session_) {  // #2034 / #2061: shown until the owner reports it (or refuses)
+        session_ui_.live_story.pending.submitted(game::ControlOpKind::SetFastForward, ack.id, want);
+        session_ui_.live_story.state.fast_forward = want;
+    }
     ++totals_.fast_toggles;
 }
 void App::host_request(const game::host_req::ActivateSpecialFleet& r) { activate_special_fleet(r.fleet, r.planet); }
