@@ -1077,8 +1077,7 @@ void dedicated_campaign_runs_2036() {
     game::SimGateInput in;
     in.screen = Screen::Galactic;
     in.session = false;
-    CHECK(game::dedicated_campaign_runs(in, false));
-    CHECK(!game::dedicated_campaign_runs(in, true));  // the battle load screen
+    CHECK(game::dedicated_campaign_runs(in));  // #2062: also under a Fight's battle load screen (the push needs ticks)
     void (*const holds[])(game::SimGateInput&) = {
         [](game::SimGateInput& i) { i.movie_pauses_game = true; }, [](game::SimGateInput& i) { i.battle_zoom = true; },
         [](game::SimGateInput& i) { i.load_intro = true; },        [](game::SimGateInput& i) { i.paused = true; },
@@ -1089,7 +1088,7 @@ void dedicated_campaign_runs_2036() {
     for (const auto set : holds) {
         game::SimGateInput held = in;
         set(held);
-        CHECK(!game::dedicated_campaign_runs(held, false));
+        CHECK(!game::dedicated_campaign_runs(held));
     }
 }
 

@@ -230,8 +230,10 @@ struct DedicatedCampaignRuntime {
 };
 
 bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, DedicatedCampaignRuntime& out, std::string* err);
+// `resume` = false keeps the owner held at the battle's first tick (#2062: until the battle load screen's Begin, as inline
+// play's BattleLoad screen); LiveSessionHost::resume_after_battle_enter releases it.
 bool attach_dedicated_campaign_battle(LiveSessionHost& live, const BattleView& bview, const BattleView::StartInfo& info,
-                                      std::string* err = nullptr);
+                                      std::string* err = nullptr, bool resume = true);
 // #2045: IDC_SIMPLIFIED_FACTION_COLORS in dedicated campaign play: an owner op rebuilds the palette and the capture's
 // colours; the next drain_live_campaign_into applies the palette to the GalacticView. False with no campaign owner.
 // #2041: the campaign's GalacticView start (palette, bounds, local player) as the owner last captured it: after a

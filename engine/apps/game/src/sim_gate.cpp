@@ -48,9 +48,9 @@ SimTickPlan sim_tick_plan(const SimGateInput& in) {
     return {SimHold::None, SimSchedule::Realtime, 0};
 }
 
-bool dedicated_campaign_runs(SimGateInput in, bool load_screen_open) {
+bool dedicated_campaign_runs(SimGateInput in) {
     in.session = true;
-    return in.screen == SimGateInput::Screen::Galactic && !load_screen_open && sim_tick_plan(in).hold == SimHold::None;
+    return in.screen == SimGateInput::Screen::Galactic && sim_tick_plan(in).hold == SimHold::None;
 }
 
 bool sim_keeps_ticking(const SimTickPlan& plan, const SimGateInput& start, const SimGateInput& now) {
