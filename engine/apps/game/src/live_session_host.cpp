@@ -1124,13 +1124,16 @@ bool LiveSessionHost::replace_from_save(std::string save_path, bool allow_differ
     SimOwnerHooks cand_hooks = make_hooks(next_gen, true, cfg_, nullptr, nullptr, nullptr, nullptr, false);
 
     if (campaign_poll_) campaign_poll_->set_wake_callback({});
+    if (cfg_.on_replace_begin) cfg_.on_replace_begin();
     if (!restore_replacement_session(owner_, std::move(cand_cfg), std::move(cand_hooks), out_snap, out_different_data,
                                      out_err, park_timeout_ms)) {
+        if (cfg_.on_replace_end) cfg_.on_replace_end(false);
         if (campaign_poll_ && owner_) {
             campaign_poll_->set_wake_callback([owner_raw = owner_.get()] { owner_raw->wake(); });
         }
         return false;
     }
+    if (cfg_.on_replace_end) cfg_.on_replace_end(true);
 
     // Retire outgoing coordinator probes/checkpoints and publish new state BEFORE releasing tick 1.
     coordinator_.cancel_all();

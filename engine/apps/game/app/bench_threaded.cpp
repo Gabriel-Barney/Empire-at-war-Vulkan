@@ -517,6 +517,7 @@ struct SharedCampaignCapture {
     Vec3 default_start{};
     std::vector<int32_t> route_owners;
     GalacticView::StartInfo galactic_start;
+    std::optional<GalacticView::StartInfo> replaced_start;  // #2071: the running session's, while a load replaces it
     std::function<float(objects::TypeIndex)> shot_z_adjust;
     OrderedBattleAudioStream* audio_stream = nullptr;
     OrderedBattleNoticeStream* notice_stream = nullptr;
@@ -656,12 +657,26 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
     lcfg.media_gate = cfg.media_gate;
 
     lcfg.on_battle_ready = [st](GameSession& session, std::string& ready_err) -> bool {
+        GalacticView::StartInfo start;
         if (!capture_galactic_start_info(session, st->faction_colors, st->simplified_colors, st->corruption_path,
-                                              st->default_start, st->galactic_start)) {
+                                              st->default_start, start)) {
             ready_err = "DedicatedCampaign: failed to capture GalacticView::StartInfo";
             return false;
         }
+        std::lock_guard<std::mutex> lk(st->palette_mu);
+        st->galactic_start = std::move(start);
         return true;
+    };
+    // #2071: a load's candidate writes its start info (palette, local player) above before it is known to load; a
+    // failed load puts the running session's back.
+    lcfg.on_replace_begin = [st] {
+        std::lock_guard<std::mutex> lk(st->palette_mu);
+        st->replaced_start = st->galactic_start;
+    };
+    lcfg.on_replace_end = [st](bool committed) {
+        std::lock_guard<std::mutex> lk(st->palette_mu);
+        if (!committed && st->replaced_start) st->galactic_start = std::move(*st->replaced_start);
+        st->replaced_start.reset();
     };
     lcfg.on_battle_enter = [st](GameSession& session, std::shared_ptr<const void>& out_start_info,
                                 std::string& enter_err) -> bool {
@@ -696,9 +711,15 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
 #ifdef ALAMO_GAME_HAVE_CONTROLS
         in.hud_types = st->hud_types;
 #endif
-        auto snap = capture_galactic_detached(s, js, *st->galactic_types, st->galactic_start.palette,
-                                                   st->faction_colors, st->simplified_colors,
-                                                   st->galactic_start.local_player, st->route_owners, in);
+        decltype(st->galactic_start.palette) palette;
+        int32_t local = 0;
+        {  // #2071: a failed load's on_replace_end writes the start on the main thread
+            std::lock_guard<std::mutex> lk(st->palette_mu);
+            palette = st->galactic_start.palette;
+            local = st->galactic_start.local_player;
+        }
+        auto snap = capture_galactic_detached(s, js, *st->galactic_types, palette, st->faction_colors,
+                                                   st->simplified_colors, local, st->route_owners, in);
         if (!snap) {
             cap_err = "DedicatedCampaign: galactic snapshot capture returned null";
             return false;

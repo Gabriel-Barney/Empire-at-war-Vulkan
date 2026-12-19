@@ -469,7 +469,10 @@ bool SimOwner::publish_locked_or_wait(std::shared_ptr<SimOwnerPublication> pub, 
 
     std::lock_guard<std::mutex> lk(mu_);
     if (!is_initial && stop_requested_.load(std::memory_order_acquire)) return false;
-    while (queue_.size() >= cfg_.queue_capacity) queue_.pop_front();
+    while (queue_.size() >= cfg_.queue_capacity) {
+        carry_dropped_publication(*pub, *queue_.front());
+        queue_.pop_front();
+    }
     commit_locked(std::move(pub));
     return true;
 }

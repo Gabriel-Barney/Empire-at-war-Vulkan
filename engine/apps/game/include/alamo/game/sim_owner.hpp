@@ -56,6 +56,12 @@ struct SimOwnerPublication {
     uint64_t mode_instance = 0;
 };
 
+// #2071: a publication dropped from a full queue (block_when_full off) hands its discontinuity to the one that
+// replaced it, so the consumer still resets its view across a mode change it never saw.
+inline void carry_dropped_publication(SimOwnerPublication& next, const SimOwnerPublication& dropped) {
+    next.discontinuity = next.discontinuity || dropped.discontinuity;
+}
+
 struct SimOwnerHooks {
     // Runs on the owner thread right after GameSession startup/restore succeeds (before initial capture).
     std::function<bool(GameSession& session, std::string& err)> on_session_ready;
