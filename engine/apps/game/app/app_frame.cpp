@@ -925,6 +925,10 @@ void App::frame() {
         session_ui_.battle.targeting.pause();  // an ability pick does not outlive the pause menu / a dialog
         if (bview_.active()) bview_.camera().cancel_drag();  // release orbit/roll drag & cursor lock immediately
     }
+    // #2035: the dedicated SimOwner answered last frame's gameplay feedback (story_ui_step's clicks, planet selections,
+    // movie / speech ends) after this thread reconciled. Take those replies before input submits player orders, or the
+    // admission queue refuses every order of this frame with FeedbackPending.
+    if (!session_ && game::live_session_host_ptr(session_ui_.live_sim)) drain_and_reconcile_admission();
     if (has_session && !menu_.paused) {
         if (screen() == Screen::Galactic) galactic_input();
         else if (screen() == Screen::Battle) battle_input();

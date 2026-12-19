@@ -789,6 +789,34 @@ void campaign_poll_channel_parity_and_wrap_1937() {
     step_frame(0x00000006u, 0x00000006u);  // eligible (3 >= 3)
 }
 
+// #2040: the App loop's frame ids. frame() posts Begin with frames_ and increments it at its end; the AfterPresent
+// after the limiter must carry the id the frame had when it began (App::run's presented_frame). With matching ids every
+// polled frame arms its delay and no AfterPresent is ignored; with the incremented id (the old App::run) every one was.
+void campaign_poll_after_present_frame_id_2040() {
+    constexpr uint64_t kGen = 5;
+    constexpr uint32_t kMode = 6;
+    auto run = [&](bool fixed) {
+        game::CampaignPollChannel ch(32);
+        ch.set_active_epoch(kGen, kMode);
+        uint64_t frames = 10;
+        uint32_t t = 1000;
+        for (int i = 0; i < 8; ++i, t += 16) {
+            const uint64_t presented = frames;
+            CHECK(ch.post_begin(kGen, kMode, frames, t));  // frame(): step_dedicated_live_session
+            (void)ch.drain_next_decision();                // the owner thread
+            ++frames;                                      // the end of frame()
+            CHECK(ch.post_after_present(kGen, kMode, fixed ? presented : frames, t + 1));
+            while (ch.drain_next_decision().should_tick) {
+            }
+        }
+        return ch.stats();
+    };
+    const game::CampaignPollStats ok = run(true);
+    CHECK(ok.polls_executed == 8 && ok.after_present_armed == 8 && ok.after_present_ignored_unpolled == 0);
+    const game::CampaignPollStats old = run(false);
+    CHECK(old.after_present_armed == 0 && old.after_present_ignored_unpolled == 8);
+}
+
 // #1937 (19a.1): Delayed delivery of Begin/AfterPresent pairs, stale epoch rejection, wake callback,
 // and bounded queue overflow (200 signals without draining -> stays bounded, zero catch-up burst).
 void campaign_poll_channel_delayed_stale_and_overflow_1937() {
@@ -1057,6 +1085,7 @@ int main() {
     media_gate_presentation_only_non_blocking_1927();   // #1927 (13b)
     campaign_poll_channel_parity_and_wrap_1937();       // #1937 (19a.1)
     campaign_poll_channel_delayed_stale_and_overflow_1937();  // #1937 (19a.1)
+    campaign_poll_after_present_frame_id_2040();  // #2040
     campaign_poll_zero_frames_services_controls_save_cancel_1937();  // #1937 (19a.2)
     return ::alamo::test::report("alamo_game_sim_gate_tests");
 }
