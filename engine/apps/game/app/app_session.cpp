@@ -250,7 +250,7 @@ bool App::presentation_cinematic() const {
 #endif
 #ifdef ALAMO_SIM_HAVE_STORY
     if (!session_) return session_ui_.live_story.state.cinematic_camera;  // #2067 the owner's, galactic mode too
-    sim::StorySession* story = session_->host().story();  // unique_ptr: non-const pointee
+    sim::StorySession* story = session_ ? session_->host().story() : nullptr;  // unique_ptr: non-const pointee
     const lua::PresentationLog* log = story ? story->presentation() : nullptr;
     return log && log->state().camera == lua::CameraMode::Cinematic;
 #else
