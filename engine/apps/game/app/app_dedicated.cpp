@@ -146,6 +146,7 @@ std::optional<bool> App::load_save_dedicated(const std::string& path, bool allow
     if (game::dedicated_campaign_galactic_start(*live, start)) gview_.attach_from_info(start);
     session_ui_.story_feedback().set_active_context(session_ui_.admission.session_generation, live->mode_instance(), false);
     drain_live_story(*live);
+    dedicated_session_started(&snap);
     menu_.saves.entered(path, true);
     if (snap.loaded_with_different_data)
         control().notes.push_back("loaded with different data: " + path + " (continuing an outdated save on a newer mod version is not supported)");
@@ -154,6 +155,22 @@ std::optional<bool> App::load_save_dedicated(const std::string& path, bool allow
     std::printf("saves: loaded %s on the dedicated sim thread (generation %" PRIu64 ", %s)\n", path.c_str(),
                 session_ui_.admission.session_generation, snap.in_battle ? "battle" : "galaxy");
     return true;
+}
+
+void App::dedicated_session_started(const game::LoadedSessionSnapshot* loaded) {
+    apply_gameplay_options();  // the start reset the game speed indices and IDC_AUTORESOLVE (legacy docs/re/MAIN_LOOP.md §1.5)
+    hologram_reset();          // #331
+    ui_.galactic_hud.clear_fleet_order();
+    if (loaded) ui_.galactic_hud.restore_build_tab(loaded->loaded_build_tab_space);  // #1003
+    // #1014: a loaded game's story fade and bars (the owner took them from the save)
+    story_.load(loaded ? loaded->loaded_overlay : std::nullopt,
+                (loaded ? loaded->in_battle : bview_.active()) ? StoryPlayback::Screen::Battle : StoryPlayback::Screen::Galactic);
+    if (loaded && !loaded->story_running) {
+        session_ui_.presenter.reset();
+        story_present_restore();
+    }
+    session_ui_.transition.cancel(*this);
+    controls_.hotkeys.set_paused(false);  // OI host: a new session starts unpaused
 }
 
 void App::toggle_fleet_cohesion() {
