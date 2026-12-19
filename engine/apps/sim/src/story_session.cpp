@@ -219,6 +219,7 @@ void StorySession::set_command_pipeline(commands::CommandPipeline* pipeline) {
     if (tactical_ && tactical_->own_bridge) tactical_->own_bridge->pipeline = pipeline;
 }
 lua::PresentationLog* StorySession::presentation() { return &lua_->presentation; }
+const lua::PresentationLog* StorySession::presentation() const { return &lua_->presentation; }
 lua::ObjectBridge* StorySession::object_bridge() { return &lua_->bridge; }
 lua::StoryTable* StorySession::galactic_story_table() { return &lua_->table; }
 lua::StoryModel* StorySession::first_story_model() { return sets_.empty() ? nullptr : &sets_.front()->model; }

@@ -3,19 +3,22 @@
 //     GuiTextColor) as GuiScriptCalls, in log order (consume them, then PresentationLog::clear_events);
 //   * hud_objectives: the StoryModel's objectives (StorySession) for the galactic / tactical objectives panel.
 #pragma once
+#include <span>
 #include <vector>
 
 #include "alamo/ui/galactic_hud.hpp"
 #include "alamo/ui/gui_script.hpp"
 
 namespace alamo::lua {
+struct PresentationEvent;
 class PresentationLog;
 class StoryModel;
 }  // namespace alamo::lua
 
 namespace alamo::ui {
 
-// Appends the GUI_* calls of the log's current events to `out`; returns how many.
+// Appends the GUI_* calls of `events` (or the log's current events) to `out`; returns how many.
+size_t gui_script_calls(std::span<const lua::PresentationEvent> events, std::vector<GuiScriptCall>& out);
 size_t gui_script_calls(const lua::PresentationLog& log, std::vector<GuiScriptCall>& out);
 std::vector<HudObjective> hud_objectives(const lua::StoryModel& story);
 

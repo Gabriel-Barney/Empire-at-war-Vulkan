@@ -881,37 +881,56 @@ void App::frame() {
     if (screen() == Screen::Movie) movie_step();
     // bkc1 t01 (BKC1_RE_ANSWERS Q1 step 2): an in-game full-screen Bink takes the key first: Esc or Space stops it
     // unless the movie is Cannot_Skip, and neither the pause menu nor Story_Handle_Esc sees that Esc.
-    const bool movie_key = session_ && !menu_.paused && screen() != Screen::Movie && full_movie_.playing() &&
+    auto* live_host = game::live_session_host_ptr(session_ui_.live_sim);
+    const bool has_session = session_ != nullptr || live_host != nullptr;
+    const bool movie_key = has_session && !menu_.paused && screen() != Screen::Movie && full_movie_.playing() &&
                            (controls_.world.key_pressed(ui::vk::kEscape) || controls_.world.key_pressed(ui::vk::kSpace));
     if (movie_key && !full_movie_.cannot_skip()) {
         session_ui_.story_ui.movie_done(full_movie_.name());  // as a movie that ends by itself (STORY_MOVIE_DONE)
         full_movie_.stop(audio_);
         next_end_movie();  // #725 the campaign-end chain goes on
     }
-    if (!movie_key && session_ && !menu_.paused && (screen() == Screen::Galactic || screen() == Screen::Battle) && controls_.routed.keys_to_world &&
+    if (!movie_key && has_session && !menu_.paused && (screen() == Screen::Galactic || screen() == Screen::Battle) && controls_.routed.keys_to_world &&
         controls_.world.key_pressed(ui::vk::kEscape) && script_.empty() &&
         !(screen() == Screen::Battle && session_ui_.battle.targeting.picks().escape_goes_to_pick())) {
         // bkc1 t01 (BKC1_RE_ANSWERS Q1): with the story's cinematic camera on, Esc goes to the plots' Story_Handle_Esc
         // and consumes the key (no pause menu); otherwise it opens the pause menu.
-        if (session_ui_.story_feedback().replay_active() || !session_->story_esc()) {
+        bool handled_by_story = false;
+        if (!session_ui_.story_feedback().replay_active()) {
+            if (session_) {
+                handled_by_story = session_->story_esc();
+            } else if (live_host && session_ui_.live_story.state.esc_goes_to_story) {
+                const uint64_t origin_tick = (screen() == Screen::Battle && bview_.active())
+                                                 ? published_battle_tick()
+                                                 : (gview_.latest_snapshot() ? gview_.latest_snapshot()->tick : 0);
+                const auto rec = session_ui_.story_feedback().submit_story_esc(
+                    session_ui_.admission.session_generation, live_host->mode_instance(), origin_tick,
+                    game::kNoStoryOpKey, session_ui_.admission.queue());
+                if (rec.submitted()) {
+                    live_host->wake_controls();
+                    handled_by_story = true;
+                }
+            }
+        }
+        if (!handled_by_story) {
             menu_.paused = true;  // (Esc during a targeted-ability / reinforcement / bombing-run / beacon pick only cancels the pick: battle_input)
             ui_.front.show_pause_menu();
         }
     }
     // legacy docs/re/MAIN_LOOP.md §1.5: the pause menu and the full-screen dialogs it opens (options and their pages, save / load, quit
     // confirm) set the tactical pause in single player - no ticks while any of them is open, whatever opened it.
-    if (session_ && !demo_session() && (screen() == Screen::Galactic || screen() == Screen::Battle) && menu_dialog_open()) menu_.paused = true;
+    if (has_session && !demo_session() && (screen() == Screen::Galactic || screen() == Screen::Battle) && menu_dialog_open()) menu_.paused = true;
     if (menu_.paused && !menu_dialog_open()) menu_.paused = false;
     if (menu_.paused || ui_.gui.has_focus()) {
         session_ui_.battle.targeting.pause();  // an ability pick does not outlive the pause menu / a dialog
         if (bview_.active()) bview_.camera().cancel_drag();  // release orbit/roll drag & cursor lock immediately
     }
-    if ((session_ || game::live_session_host_ptr(session_ui_.live_sim)) && !menu_.paused) {
+    if (has_session && !menu_.paused) {
         if (screen() == Screen::Galactic) galactic_input();
         else if (screen() == Screen::Battle) battle_input();
     }
     // Sync Win32 cursor lock for Tactical 360 orbit / roll dragging; always release on pause, dialogs, focus loss, or screen change.
-    const bool want_cursor_lock = live_input() && win_.app_active() && screen() == Screen::Battle && session_ && !menu_.paused &&
+    const bool want_cursor_lock = live_input() && win_.app_active() && screen() == Screen::Battle && has_session && !menu_.paused &&
                                   !ui_.gui.has_focus() && !cinematic_hides_cursor() && bview_.active() &&
                                   bview_.camera().wants_cursor_lock();
     win_.set_cursor_locked(want_cursor_lock);
@@ -963,7 +982,8 @@ void App::frame() {
         }
     };
     story_frame_ops.notifications = [this] { if (!bench_live_battle()) story_ui_step(); };
-    story_.step({now_s_, ui_.gui.has_focus(), static_cast<StoryPlayback::Screen>(screen()), totals_.battles, session_.get()},
+    const void* story_token = session_ ? static_cast<const void*>(session_.get()) : static_cast<const void*>(live_host);
+    story_.step({now_s_, ui_.gui.has_focus(), static_cast<StoryPlayback::Screen>(screen()), totals_.battles, story_token},
                 session_ui_.playback, session_ui_.presenter, session_ui_.transition, story_frame_ops);
     // 4. Render, 5. audio (listener from the camera).
     if (screen() == Screen::Quit) return;

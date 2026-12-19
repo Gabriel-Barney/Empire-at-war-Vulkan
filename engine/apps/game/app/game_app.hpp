@@ -526,6 +526,10 @@ private:
     void story_present_reward(const lua::StoryFired& f, uint8_t mode);
     void story_present_lua(const lua::PresentationEvent& e);
     void galactic_lua_particles(const lua::PresentationLog& log);  // app_session.cpp
+    void galactic_lua_particles(std::span<const lua::ParticleEffectRequest> fx, bool galactic);
+    void drain_live_story(game::LiveSessionHost& live);
+    void sync_live_story_scripts();
+    std::vector<ui::StoryDialogInfo> take_live_story_dialogs(std::vector<StoryMovie>* movies, std::vector<StoryDialogMeta>* meta);
     void story_present_frame();
     std::u32string owner_label(int32_t player) const;  // a planet owner's name in the changed-hands line
     void story_advisor_frame();  // the periodic advisor hint (6.4) and the hint sound cue

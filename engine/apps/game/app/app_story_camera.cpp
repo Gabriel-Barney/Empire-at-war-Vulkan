@@ -1,9 +1,16 @@
 // StoryOverlay camera adapter, scene rendering and galactic rewards.
 #include "game_app.hpp"
+#include "alamo/game/live_session_host.hpp"
 
 namespace alamo_game_app {
 
 uint32_t App::story_frame() const {
+    if (!session_) {
+        const auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+        return (live && live->in_battle() && bview_.active())
+                   ? static_cast<uint32_t>(session_ui_.live_story.state.battle_frame)
+                   : 0u;
+    }
     const auto b = sim::live_battle_view(battle());
     return b ? static_cast<uint32_t>(b->frame()) : 0u;
 }
@@ -11,6 +18,13 @@ uint32_t App::story_frame() const {
 // The mode's game seconds (the SCROLL_CAMERA mover's clock, 0x44a3f0: mode frame / 30): the battle's frames in a battle,
 // else the host's.
 double App::story_game_seconds() const {
+    if (!session_) {
+        const auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+        if (!live) return 0.0;
+        const uint64_t f = (live->in_battle() && bview_.active()) ? session_ui_.live_story.state.battle_frame
+                                                                  : session_ui_.live_story.state.host_frame;
+        return static_cast<double>(f) / ScriptCamera::kFps;
+    }
     if (const auto b = sim::live_battle_view(battle())) return static_cast<double>(b->frame()) / ScriptCamera::kFps;
     return session_ ? static_cast<double>(session_->host().frame()) / ScriptCamera::kFps : 0.0;
 }
@@ -66,7 +80,8 @@ game::StoryOverlay::Scene App::story_scene() {
     game::StoryOverlay::Scene scene;
     scene.tactical = screen() == Screen::Battle && bview_.active();
     scene.galactic = screen() == Screen::Galactic;
-    scene.battle = battle() != nullptr;
+    const auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    scene.battle = battle() != nullptr || (!session_ && live && live->in_battle() && bview_.active());
     scene.frame = story_frame();
     scene.seconds = story_game_seconds();
     scene.camera.pose = [this] { return story_rts_pose(); };
@@ -124,6 +139,8 @@ void App::story_camera_commands(const game::StoryOverlay::Scene& scene) {
         bool zoom_gate = true;
 #ifdef ALAMO_SIM_HAVE_STORY
         if (const sim::StorySession* st = session_ ? session_->host().story() : nullptr) zoom_gate = st->gui_event_allowed(4);
+        else if (!session_ && game::live_session_host_ptr(session_ui_.live_sim))
+            zoom_gate = session_ui_.live_story.state.zoom_gate_allowed;
 #endif
         if ((c.kind == K::ZoomIn || c.kind == K::ZoomOut) && !zoom_gate) continue;
         switch (c.kind) {
@@ -146,24 +163,34 @@ void App::story_camera_commands(const game::StoryOverlay::Scene& scene) {
                 [[fallthrough]];
             case K::SelectPlanet:
                 if (gal && !c.type.empty() && story_type_position(c.type, p)) {
-                    const galactic::GalacticSim* g = galaxy();
-                    if (!g) break;
-                    for (const galactic::PlanetState& ps : g->planets())
-                        if (ps.type == data_.rules.find_type(c.type)) {
-                            const uint32_t id = static_cast<uint32_t>(g->store().id(ps.object));
-                            if (c.kind == K::SelectPlanet) {
-                                session_ui_.selected_planet = id;
-                                session_ui_.orders.set_selection({});
-                            } else {
-                                for (const ui::PickSphere& s : gview_.pick_items())
-                                    if (s.kind == ui::PickKind::Planet && s.id == id) {
-                                        gview_.camera().set_look_at({s.center.x, s.center.y, 0.0f});
-                                        gview_.camera().zoom_to_planet(s.center, s.radius);
-                                        session_ui_.zoom_planet = id;
-                                    }
+                    const uint32_t want_type = data_.rules.find_type(c.type);
+                    uint32_t id = 0;
+                    if (const galactic::GalacticSim* g = galaxy()) {
+                        for (const galactic::PlanetState& ps : g->planets())
+                            if (ps.type == want_type) {
+                                id = static_cast<uint32_t>(g->store().id(ps.object));
+                                break;
                             }
-                            break;
+                    } else {
+                        for (const render::GalacticPlanetSnap& ps : gview_.frame().planets)
+                            if (ps.type == want_type) {
+                                id = static_cast<uint32_t>(ps.id);
+                                break;
+                            }
+                    }
+                    if (id != 0) {
+                        if (c.kind == K::SelectPlanet) {
+                            session_ui_.selected_planet = id;
+                            session_ui_.orders.set_selection({});
+                        } else {
+                            for (const ui::PickSphere& s : gview_.pick_items())
+                                if (s.kind == ui::PickKind::Planet && s.id == id) {
+                                    gview_.camera().set_look_at({s.center.x, s.center.y, 0.0f});
+                                    gview_.camera().zoom_to_planet(s.center, s.radius);
+                                    session_ui_.zoom_planet = id;
+                                }
                         }
+                    }
                 }
                 break;
             case K::ZoomOut:

@@ -91,6 +91,19 @@ struct HolocronRecord {
     bool completed = false, read = false;
     std::vector<std::string> lines;
 };
+
+// Pure-value snapshot of one newly logged Story_Dialog fire record and its holocron text lines.
+struct CopiedStoryDialogEntry {
+    std::string dialog;
+    std::string tag;
+    std::string plot_name;
+    std::string var;
+    int32_t chapter = -1;
+    uint64_t holocron_id = 0;
+    bool popup = false;
+    bool sfx = false;
+    std::vector<std::string> lines;
+};
 // A goal list row: label = the chapter's FIRST `TEXT` key (not TITLE; looked up add-if-missing by the caller), colour = the
 // TEXTCOLOR before it (default 128 128 255 255), x 0.66 (rgb) once the record is read or completed.
 struct HolocronRow {

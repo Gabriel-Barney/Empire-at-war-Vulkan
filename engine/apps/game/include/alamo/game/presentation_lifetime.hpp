@@ -10,6 +10,7 @@
 
 #include "alamo/game/camera_playback.hpp"
 #include "alamo/game/command_admission.hpp"
+#include "alamo/game/live_session_host.hpp"
 #include "alamo/game/media_gate.hpp"
 #include "alamo/game/story_feedback.hpp"
 #include "alamo/game/battle_audio_batch.hpp"
@@ -164,6 +165,10 @@ struct SessionPresentation {
     // #1022 (0x3d5050): the zoomed planet whose slot-0 fleets were last consolidated (0 = none, reset by a zoom out).
     uint32_t consolidated_zoom = 0;
     std::string battle_plots;  // the summary consumes STORY_MISSION_LOST after battle teardown
+    struct LiveStoryBuffer {
+        LiveStoryState state;
+        LiveStoryBatch batch;
+    } live_story;
     const void* story_present_story = nullptr;  // the story session the presenter state belongs to
     bool campaign_over = false;
     BattleTally tally;

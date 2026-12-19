@@ -40,8 +40,36 @@ void App::story_present_setup() {
 
 // the presenter the loaded save carried (GameSession "game" chunk v2), read at this frame's clock. False (presenter
 // reset) when the save has none (v1) or it does not read.
+void App::sync_live_story_scripts() {
+#ifdef ALAMO_SIM_HAVE_STORY
+    auto& loads = session_ui_.live_story.batch.dialog_loads;
+    if (!loads.empty()) {
+        sync_story_script_names(loads, data_, session_ui_.story_scripts);
+        loads.clear();
+    }
+#endif
+}
+
+std::vector<ui::StoryDialogInfo> App::take_live_story_dialogs(std::vector<StoryMovie>* movies,
+                                                              std::vector<StoryDialogMeta>* meta) {
+#ifdef ALAMO_SIM_HAVE_STORY
+    sync_live_story_scripts();
+    auto& entries = session_ui_.live_story.batch.dialog_entries;
+    if (entries.empty()) return {};
+    std::vector<ui::StoryDialogInfo> out = build_story_dialogs(entries, session_ui_.story_scripts, ui_.text, movies, meta);
+    entries.clear();
+    return out;
+#else
+    (void)movies;
+    (void)meta;
+    return {};
+#endif
+}
+
 bool App::story_present_restore() {
-    const std::optional<std::vector<uint8_t>> saved = session_ ? session_->take_loaded_presentation() : std::nullopt;
+    std::optional<std::vector<uint8_t>> saved;
+    if (session_) saved = session_->take_loaded_presentation();
+    else if (auto* live = game::live_session_host_ptr(session_ui_.live_sim)) saved = live->take_loaded_presentation();
     if (!saved) return false;
     ByteReader r(*saved);
     if (session_ui_.presenter.read(r, now_s_) && ui_.galactic_hud.read_fleet_order(r)) return true;
@@ -74,18 +102,31 @@ void App::story_present_lua(const lua::PresentationEvent& e) {
 // ticks after the mode starts, then every Advisor_Hint_Interval seconds; the hint sound per queue entry (6.6). Retail runs it per
 // sim tick of the mode: a battle uses its frame (a pause stops it), the galactic mode the render clock since it began [port].
 void App::story_advisor_frame() {
-    if (!session_ || bench_active() || demo_session()) return;
+    const auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    if ((!session_ && !live) || bench_active() || demo_session()) return;
     // #149: the clock (mode, tick, galactic seconds) is the presenter's (advisor_step), so a save carries it and a load
     // continues the schedule; the galactic seconds stop while the session is paused.
     uint8_t mode = 255;
     uint32_t frame = 0;
-    if (const auto b = sim::live_battle_view(battle()); b && screen() == Screen::Battle) {
-        mode = bview_.space() ? 1 : 2;
-        frame = static_cast<uint32_t>(b->frame());
-    } else if (galaxy() && screen() == Screen::Galactic) {
-        mode = 0;  // 6.4: begins once per campaign (a return from a battle does not restart its hint clock)
+    bool paused = false;
+    if (session_) {
+        paused = session_->paused();
+        if (const auto b = sim::live_battle_view(battle()); b && screen() == Screen::Battle) {
+            mode = bview_.space() ? 1 : 2;
+            frame = static_cast<uint32_t>(b->frame());
+        } else if (galaxy() && screen() == Screen::Galactic) {
+            mode = 0;  // 6.4: begins once per campaign (a return from a battle does not restart its hint clock)
+        }
+    } else if (live) {
+        paused = session_ui_.live_story.state.session_paused;
+        if (bview_.active() && screen() == Screen::Battle) {
+            mode = bview_.space() ? 1 : 2;
+            frame = static_cast<uint32_t>(session_ui_.live_story.state.battle_frame);
+        } else if (screen() == Screen::Galactic) {
+            mode = 0;
+        }
     }
-    const uint32_t tick = session_ui_.presenter.advisor_step(mode, frame, static_cast<double>(dt_), session_->paused());
+    const uint32_t tick = session_ui_.presenter.advisor_step(mode, frame, static_cast<double>(dt_), paused);
     if (mode == 255) return;
     if (mode != advisor_.hints_mode) {  // the mode's faction hint list (after a load too)
         advisor_.hints = faction_advisor_hints(data_.db, local_faction(), mode);
@@ -129,12 +170,16 @@ void App::story_present_frame() {
                            : snd == StoryHint::Sound::Hint ? "SFXEvent_HUD_Advisor_Hint"
                                                            : "SFXEvent_HUD_Advisor_Message");
         // ui4 t11 (P4_SIM_SYSTEMS §2.7.2): a line shown in galactic mode goes to the Droid Log as three rows.
-        if (sh && screen() == Screen::Galactic)
-            if (const galactic::GalacticSim* g = galaxy()) {
+        if (sh && screen() == Screen::Galactic) {
+            std::optional<int32_t> gal_day;
+            if (const galactic::GalacticSim* g = galaxy()) gal_day = static_cast<int32_t>(g->galactic_day());
+            else if (game::live_session_host_ptr(session_ui_.live_sim))
+                gal_day = static_cast<int32_t>(session_ui_.live_story.state.galactic_day);
+            if (gal_day) {
                 const std::u16string* day = ui_.text.find("TEXT_LOG_CYCLE_01");
                 const std::u16string* sep = ui_.text.find("TEXT_HELP_SEPERATOR");
                 for (std::u32string& r : game::droid_log_rows(day ? ui::utf16_to_utf32(*day) : std::u32string(U"Day ##0"),
-                                                              static_cast<int32_t>(g->galactic_day()), sh->hint.text,
+                                                              *gal_day, sh->hint.text,
                                                               sep ? ui::utf16_to_utf32(*sep) : std::u32string(U"________")))
                     session_ui_.droid_rows.push_back(std::move(r));
                 // mcx4 t14 (P4_SIM_SYSTEMS §2.7.2): "Day N" in Droid_Date_Color, the text in the line's colour, the
@@ -143,6 +188,7 @@ void App::story_present_frame() {
                 session_ui_.droid_row_colors.insert(session_ui_.droid_row_colors.end(), {hud_consts_.droid_date_color, ui::Rgba8{lc.r, lc.g, lc.b, lc.a},
                                                                    hud_consts_.droid_separator_color});
             }
+        }
     }
 }
 
@@ -310,9 +356,15 @@ bool App::story_type_position(std::string_view type, ui::Vec3& out) const {
     const uint32_t t = data_.rules.find_type(type);
     if (t == galactic::kNoIndex) return false;
     if (screen() == Screen::Galactic) {
-        const galactic::GalacticSim* g = galaxy();
-        if (!g) return false;
-        for (const galactic::PlanetState& p : g->planets())
+        if (const galactic::GalacticSim* g = galaxy()) {
+            for (const galactic::PlanetState& p : g->planets())
+                if (p.type == t) {
+                    out = {p.position.x, p.position.y, p.position.z};
+                    return true;
+                }
+            return false;
+        }
+        for (const render::GalacticPlanetSnap& p : gview_.frame().planets)
             if (p.type == t) {
                 out = {p.position.x, p.position.y, p.position.z};
                 return true;

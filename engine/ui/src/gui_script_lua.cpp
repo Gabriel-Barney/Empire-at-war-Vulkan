@@ -25,9 +25,9 @@ bool to_op(lua::PresentationOp op, GuiScriptOp& out) {
 }
 }  // namespace
 
-size_t gui_script_calls(const lua::PresentationLog& log, std::vector<GuiScriptCall>& out) {
+size_t gui_script_calls(std::span<const lua::PresentationEvent> events, std::vector<GuiScriptCall>& out) {
     size_t n = 0;
-    for (const lua::PresentationEvent& e : log.events()) {
+    for (const lua::PresentationEvent& e : events) {
         GuiScriptCall c;
         if (!to_op(e.op, c.op)) continue;
         c.frame = e.frame;
@@ -43,6 +43,10 @@ size_t gui_script_calls(const lua::PresentationLog& log, std::vector<GuiScriptCa
         ++n;
     }
     return n;
+}
+
+size_t gui_script_calls(const lua::PresentationLog& log, std::vector<GuiScriptCall>& out) {
+    return gui_script_calls(std::span<const lua::PresentationEvent>(log.events()), out);
 }
 
 std::vector<HudObjective> hud_objectives(const lua::StoryModel& story) {

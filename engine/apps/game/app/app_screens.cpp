@@ -868,6 +868,8 @@ void App::galactic_screens() {
     if (session_) {
         sync_story_scripts(*session_, data_, session_ui_.story_scripts, session_ui_.story_loads);  // GALACTIC_DIALOGS §2.8: scripts load with their plots
         dialogs = new_story_dialogs(*session_, session_ui_.story_scripts, ui_.text, session_ui_.playback.dialog_cursor(), &movies, &meta);
+    } else if (game::live_session_host_ptr(session_ui_.live_sim)) {
+        dialogs = take_live_story_dialogs(&movies, &meta);
     }
     bool offer = false;  // a random-plot offer opened (its talking head plays in the dialog's portrait)
     for (size_t k = 0; k < dialogs.size(); ++k) {
@@ -1070,19 +1072,31 @@ void App::open_holocron(ui::InfoPage page) {
 // record marks it read (0x1089e0; its row dims from now on). Opening stops the holocron flash and holds the ticks until it
 // closes (the summary's galactic pause in single player).
 void App::open_story_summary() {
-    if (!session_) return;
-    sync_story_scripts(*session_, data_, session_ui_.story_scripts, session_ui_.story_loads);
-    HolocronSummaryView v = holocron_summary(*session_, session_ui_.story_scripts, ui_.text, session_ui_.summary_completed, session_ui_.summary_entry);
-    {  // the running campaign's Show_Completed_Tab
-        const data::CampaignDef* c = data_.db.find_campaign(session_->spec().campaign);
-        v.info.show_completed_tab = completed_tab_shown(c ? c->raw_value("Show_Completed_Tab") : std::string_view(), c != nullptr);  // ledger: consumes Campaign.Show_Completed_Tab
+    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    if (!session_ && !live) return;
+    HolocronSummaryView v;
+    std::string campaign_name;
+    if (session_) {
+        sync_story_scripts(*session_, data_, session_ui_.story_scripts, session_ui_.story_loads);
+        v = holocron_summary(*session_, session_ui_.story_scripts, ui_.text, session_ui_.summary_completed, session_ui_.summary_entry);
+        campaign_name = session_->spec().campaign;
+    } else {
+        sync_live_story_scripts();
+        v = holocron_summary_from_records(live->holocron_records(), session_ui_.story_scripts, ui_.text,
+                                          session_ui_.summary_completed, session_ui_.summary_entry);
+        campaign_name = live->snapshot().spec.campaign;
     }
+    const data::CampaignDef* c = data_.db.find_campaign(campaign_name);
+    v.info.show_completed_tab = completed_tab_shown(c ? c->raw_value("Show_Completed_Tab") : std::string_view(), c != nullptr);  // ledger: consumes Campaign.Show_Completed_Tab
     session_ui_.summary_rows = std::move(v.row_ids);
     if (v.info.selected >= 0 && static_cast<size_t>(v.info.selected) < session_ui_.summary_rows.size())
         session_ui_.summary_entry = session_ui_.summary_rows[static_cast<size_t>(v.info.selected)];
 #ifdef ALAMO_SIM_HAVE_STORY
-    if (v.selected_index != SIZE_MAX)
-        if (sim::StorySession* story = session_->host().story()) story->mark_holocron_read(v.selected_index);
+    if (v.selected_index != SIZE_MAX) {
+        if (session_)
+            if (sim::StorySession* story = session_->host().story()) story->mark_holocron_read(v.selected_index);
+        if (!session_) (void)live->mark_holocron_read(v.selected_index);
+    }
 #endif
     if (!info_ui_.dialogs.show_story_summary(v.info)) {
         control().notes.push_back("story summary dialog missing");
@@ -1104,6 +1118,8 @@ bool App::story_controls_locked() const {
 #endif
     if (sim::StorySession* story = session_ ? session_->host().story() : nullptr)
         if (const lua::PresentationLog* log = story->presentation()) return log->state().controls_locked;
+    if (!session_ && game::live_session_host_ptr(session_ui_.live_sim) != nullptr)
+        return session_ui_.live_story.state.controls_locked;
 #endif
     return false;
 }
@@ -1118,6 +1134,8 @@ bool App::story_keys_swallowed() const {
 #ifdef ALAMO_SIM_HAVE_STORY
     if (sim::StorySession* story = session_ ? session_->host().story() : nullptr)
         if (const lua::PresentationLog* log = story->presentation()) return log->state().controls_locked;
+    if (!session_ && game::live_session_host_ptr(session_ui_.live_sim) != nullptr)
+        return session_ui_.live_story.state.controls_locked;
 #endif
     return false;
 }

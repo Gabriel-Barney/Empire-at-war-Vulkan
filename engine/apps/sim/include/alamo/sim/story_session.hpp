@@ -610,6 +610,7 @@ public:
 
     // ---- attached Lua families (nullptr in builds without engine/lua / the players family) ----
     lua::PresentationLog* presentation();
+    const lua::PresentationLog* presentation() const;
     lua::ObjectBridge* object_bridge();
     lua::LuaPlayerWorld* player_world();
     // the galactic mode's plot table (every galactic plot set; null before the sets load) and the first set's
