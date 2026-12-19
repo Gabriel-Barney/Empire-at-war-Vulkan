@@ -124,7 +124,11 @@ public:
     // LuaScriptWrapper of this id there (nil for -1).
     virtual int32_t script_id(const LuaVm& /*vm*/) { return -1; }
 };
-void attach_script_wrapper_host(LuaVm& vm, ScriptWrapperHost* host);  // nullptr detaches
+// nullptr detaches. No production runtime attaches one (#2038): no binding hands a script its first LuaScriptWrapper
+// (set_script_wrapper_global has no engine caller, GlobalValue refuses userdata, and copy_value only re-wraps a wrapper
+// or a `Script` it already has), and docs/re/lua_api.json counts no LuaScriptWrapper call in the vanilla FoC or
+// Thrawn's Revenge scripts. Attach a host together with the entry point that gives out wrappers, once the RE finds it.
+void attach_script_wrapper_host(LuaVm& vm, ScriptWrapperHost* host);
 // Pushes a LuaScriptWrapper for script `id` into `vm` and stores it in the global `name`.
 void set_script_wrapper_global(LuaVm& vm, std::string_view name, int32_t id);
 

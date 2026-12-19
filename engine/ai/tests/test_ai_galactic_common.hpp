@@ -344,6 +344,9 @@ CampaignResult run_synthetic(unsigned threads, int32_t frames, bool script_targe
 std::string golden_text(const CampaignResult& r);
 void test_plan_load_parallel();
 void test_plan_prebuild();  // #109
+void test_plan_load_parallel_host_calls();  // #2037
+void test_plan_load_sees_session_global_values();  // #2037
+void test_galaxy_meta_gen_unique_per_campaign();  // #2038
 void test_free_store_lc();
 void test_synthetic_campaign();
 void test_script_evaluator_ai_target();
@@ -940,7 +943,8 @@ struct ParityWorld {
         make_world();
     }
     // A new AI world on this sim, as a loader builds it before reading a save (the old one must be gone first).
-    void make_world() {
+    // gv: attached before the plans load (GalacticAiWiring::start's order, #2037).
+    void make_world(lua::GlobalValueStore* gv = nullptr) {
         world = std::make_unique<GalacticAiWorld>(
             *sim, *store, &types, &files, *rng, defs, eqs, tinfo,
             [this](uint8_t p, const commands::EventData& ev) {
@@ -948,6 +952,7 @@ struct ParityWorld {
                 return sim->execute(p, ev);
             },
             cfg);
+        if (gv) world->set_global_values(gv);
         CHECK(world->load_plans(plan_files) && world->start());
     }
     void run(int32_t frames) {
