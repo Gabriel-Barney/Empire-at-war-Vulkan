@@ -95,12 +95,14 @@ struct LiveStoryBatch {
     std::vector<lua::ParticleEffectRequest> particle_effects;
     std::vector<std::string> dialog_loads;
     std::vector<CopiedStoryDialogEntry> dialog_entries;
+    std::vector<std::string> lua_messages;  // #2036: StorySession::lua_messages() since the last batch ([story lua])
 #endif
 
     bool empty() const noexcept {
         bool e = !stop_advisor && rewards.empty();
 #ifdef ALAMO_SIM_HAVE_STORY
-        e = e && lua_events.empty() && particle_effects.empty() && dialog_loads.empty() && dialog_entries.empty();
+        e = e && lua_events.empty() && particle_effects.empty() && dialog_loads.empty() && dialog_entries.empty() &&
+            lua_messages.empty();
 #endif
         return e;
     }
@@ -119,6 +121,7 @@ struct LiveStoryBatch {
         move_into(particle_effects, other.particle_effects);
         move_into(dialog_loads, other.dialog_loads);
         move_into(dialog_entries, other.dialog_entries);
+        move_into(lua_messages, other.lua_messages);
 #endif
     }
 };

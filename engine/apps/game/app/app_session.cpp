@@ -221,6 +221,12 @@ void App::audio_flags() {
 
 void App::story_lua_log() {
 #ifdef ALAMO_SIM_HAVE_STORY
+    if (!session_ && game::live_session_host_ptr(session_ui_.live_sim)) {  // #2036: the owner's copies (LiveStoryBatch)
+        std::vector<std::string>& owner_msgs = session_ui_.live_story.batch.lua_messages;
+        for (const std::string& m : owner_msgs) std::fprintf(stderr, "[story lua] %s\n", m.c_str());
+        owner_msgs.clear();
+        return;
+    }
     const sim::StorySession* story = session_ ? session_->host().story() : nullptr;
     if (!story) {
         (void)session_ui_.playback.first_message(0);
@@ -916,6 +922,12 @@ bool App::start_session(const SessionSpec& spec) {
                 rt.host->begin_run(profile::now_ns());
                 flow_.on(ScreenEvent::CampaignStarted);
                 audio_.music(MusicScene::Galactic, rt.galactic_start.local_faction);
+                // #2036: what inline enter_session does for a new campaign (ui4 t08, the holocron's first chapter, the
+                // game speeds and IDC_AUTORESOLVE the start reset).
+                audio_.faction_sfx("SFXEvent_GUI_Start_Campaign");
+                ++totals_.galactic.announcements;
+                session_ui_.summary_auto_open.arm();
+                apply_gameplay_options();
                 std::printf("sim_thread: session=dedicated mode=campaign campaign=%s seed=%u\n",
                             spec.campaign.c_str(), spec.seed);
                 return true;
@@ -948,8 +960,8 @@ void App::step_dedicated_live_session() {
     }
 
     const uint32_t now_ms = static_cast<uint32_t>(ms_since(t0_));
-    const bool campaign_active = screen() == Screen::Galactic && !menu_.paused && !session_ui_.transition.end_open() &&
-                                 !session_ui_.story_summary_open && !ui_.load.is_open();
+    // #2036: the inline gate's holds too (a Pause_Game_While_Playing movie, the battle zoom, the load intro, probes)
+    const bool campaign_active = game::dedicated_campaign_runs(sim_gate_input(), ui_.load.is_open());
     if (campaign_active) live->post_campaign_begin(frames_, now_ms);
     else live->post_campaign_reset(frames_, now_ms);
 

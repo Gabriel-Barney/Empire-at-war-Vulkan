@@ -208,6 +208,7 @@ struct LiveSessionHost::OwnerStoryCursors {
     const void* last_dialog_tactical = nullptr;
     size_t tactical_dialog_load_cursor = 0;
     size_t dialog_log_cursor = 0;
+    size_t lua_message_cursor = 0;
 };
 
 void LiveSessionHost::capture_story_delta_on_owner(const GameSession& session, const StoryTextLookup& text_lookup,
@@ -243,6 +244,12 @@ void LiveSessionHost::capture_story_delta_on_owner(const GameSession& session, c
     out_state.has_tactical_story = tac != nullptr;
     out_state.esc_goes_to_story = story->esc_goes_to_story();
     out_state.zoom_gate_allowed = story->gui_event_allowed(4);
+    {  // #2036: the story's Lua warnings and script errors, printed by App::story_lua_log as inline play does
+        const std::vector<std::string>& msgs = story->lua_messages();
+        if (cursors.lua_message_cursor > msgs.size()) cursors.lua_message_cursor = 0;
+        out_batch.lua_messages.assign(msgs.begin() + static_cast<ptrdiff_t>(cursors.lua_message_cursor), msgs.end());
+        cursors.lua_message_cursor = msgs.size();
+    }
 
     // 1. PresentationLog delta events + particles + current PresentationState flags.
     if (const lua::PresentationLog* log = story->presentation()) {

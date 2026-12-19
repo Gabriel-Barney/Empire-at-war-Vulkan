@@ -276,6 +276,7 @@ struct CampaignFixture {
         write_file(root / "Data/Scripts/Story/GC_Menu_Test.lua",
                    "function Base_Definitions()\n"
                    "  ServiceRate = 0.05\n"
+                   "  Story_Lua_Probe_2036()\n"  // #2036: an undefined call, a [story lua] message at load
                    "end\n"
                    "function main()\n"
                    "  GUI_Component_Visibility(\"gc_btn_start\", true)\n"
@@ -1432,6 +1433,14 @@ void test_dedicated_campaign_story_gui_and_feedback_roundtrip(const CampaignFixt
     CHECK(saw_txt);
     CHECK(saw_icon);
     CHECK(saw_screen_text);
+#ifdef ALAMO_SIM_HAVE_STORY
+    // #2036: the owner's StorySession::lua_messages() reach the App through LiveStoryBatch, once each.
+    size_t probe_msgs = 0;
+    for (const auto& b : batches)
+        for (const std::string& m : b.lua_messages)
+            if (m.find("Story_Lua_Probe_2036") != std::string::npos) ++probe_msgs;
+    CHECK(probe_msgs == 1);
+#endif
 #ifdef ALAMO_UI_HAVE_LUA
     CHECK(gui_calls.size() >= 4);
 #endif
