@@ -56,6 +56,7 @@
 #include "alamo/ui/hud_input.hpp"  // camera_mode_crc_test (#1180)
 #include "alamo/game/planet_map.hpp"
 #include "alamo/game/radar_feed.hpp"
+#include "alamo/game/galactic_feedback.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/sim/battle_ai.hpp"
 #include "alamo/sim/battle_read_view.hpp"
@@ -5443,7 +5444,26 @@ static void different_data_save_test(const std::string& data_dir, game::SessionS
     remove_all_long(saves, ec);
 }
 
+// #2041: the owner's galactic feedback facts accumulate across ticks: events append, state facts follow the latest.
+static void galactic_feedback_batch_append_test() {
+    game::GalacticFeedbackBatch a, b, c;
+    CHECK(a.empty());
+    a.special.emplace_back();
+    a.has_galaxy = true;
+    a.population_used = 3;
+    a.countdowns.push_back({1, 0, 5, 2.0f, "Countdown"});
+    b.special.emplace_back();
+    b.announce.emplace_back();
+    a.append(std::move(b));  // no galaxy facts in `b`: a's stay
+    CHECK(a.special.size() == 2 && a.announce.size() == 1 && a.population_used == 3 && a.countdowns.size() == 1);
+    c.has_galaxy = true;
+    c.population_used = 7;
+    a.append(std::move(c));
+    CHECK(a.population_used == 7 && a.countdowns.empty() && a.special.size() == 2 && !a.empty());
+}
+
 static void presentation_tests() {
+    galactic_feedback_batch_append_test();  // #2041
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     test_presentation_lifetime();
     test_presentation_lifetime_live_sim();  // #2042

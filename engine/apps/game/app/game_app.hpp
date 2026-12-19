@@ -25,6 +25,7 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/game/presentation_driver.hpp"
 #include "alamo/game/battle_cam.hpp"
+#include "alamo/game/galactic_feedback.hpp"
 #include "alamo/game/battle_fx.hpp"
 #include "alamo/game/battle_summary.hpp"
 #include "alamo/game/bench_menu.hpp"  // #160 the benchmark screen
@@ -589,8 +590,9 @@ private:
     ui::Rgba8 corrupt_side_rgba(const render::GalacticPanelSnapshot& panels) const;
     static std::u32string ency_text(const ui::TextDatabase& text, std::string_view id);
     uint32_t panel_kind() const;
-    void galactic_message(std::string_view id);  // a message-callback text as a white screen-text line
-    void announcer_feedback();                   // ui4 t08
+    void galactic_message(std::string_view id, std::string_view local_faction = {});  // an urgent advisor line
+    void galactic_feedback(const game::GalacticFeedbackBatch& b);  // #2041: the three below
+    void announcer_feedback(const game::GalacticFeedbackBatch& b);  // ui4 t08
     // #471: the fleet / land tooltip summary of a hovered stack (key: a fleet's id, or kEncyLandKey | a planet's id).
     // Above every object id the sim hands out (ids count up from 1) and apart from the build pads' 0xE0000000 type keys.
     static constexpr uint32_t kEncyLandKey = 0xD0000000u;
@@ -628,7 +630,7 @@ private:
     // The Lua cinematic camera is up: retail's cinematic controller active in state 4 (Start_Cinematic_Camera 0x2ccd80),
     // the one camera that skips the audio fog test (#327 t01).
     bool presentation_cinematic() const;
-    void special_feedback();
+    void special_feedback(const game::GalacticFeedbackBatch& b);
     void pump_battle_post_tick(const sim::TacticalBattle& b, const objects::ObjectStore& st);
     void handle_screen_actions(const std::vector<ui::ScreenAction>& acts);
     void handle_hud_actions(const std::vector<ui::HudAction>& acts);
@@ -727,7 +729,7 @@ private:
     void end_credits();          // the roll ended or was skipped: stops the Credits movie, back to the main menu
     void fill_cursor_hover(ui::CursorContext& c);  // hovered object -> cursor context (battle)
     void update_radar();
-    void corruption_speech_feedback();  // #62 t05
+    void corruption_speech_feedback(const game::GalacticFeedbackBatch& b);  // #62 t05
     void hologram_step();
     void hologram_reset();
     ui::RadarFieldPaint radar_world_box() const;  // the top tactical mode's bounds (unset: RadarFieldPaint's default box)

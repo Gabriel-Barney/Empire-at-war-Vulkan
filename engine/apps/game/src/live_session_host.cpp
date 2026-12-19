@@ -209,6 +209,7 @@ struct LiveSessionHost::OwnerStoryCursors {
     size_t tactical_dialog_load_cursor = 0;
     size_t dialog_log_cursor = 0;
     size_t lua_message_cursor = 0;
+    size_t corruption_speech_seen = 0;  // #2041: capture_galactic_feedback's CampaignBattles::corruption_speech position
 };
 
 void LiveSessionHost::capture_story_delta_on_owner(const GameSession& session, const StoryTextLookup& text_lookup,
@@ -402,6 +403,7 @@ bool LiveSessionHost::handle_post_tick_on_owner(GameSession& session, uint64_t m
         std::vector<HolocronRecord> holo_recs;
         bool holo_valid = false;
         capture_story_delta_on_owner(session, cfg.story_text, false, cursors, story_st, story_batch, holo_recs, holo_valid);
+        story_batch.galactic_feedback = capture_galactic_feedback(session, local_player, cursors.corruption_speech_seen);
         std::lock_guard<std::mutex> lk(state_->mu);
         if (state_->session_generation == my_gen) {
             state_->story_state = story_st;

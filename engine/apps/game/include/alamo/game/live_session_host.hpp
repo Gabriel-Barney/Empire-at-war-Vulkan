@@ -15,6 +15,7 @@
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/game/campaign_poll.hpp"
 #include "alamo/game/command_admission.hpp"
+#include "alamo/game/galactic_feedback.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/media_gate.hpp"
 #include "alamo/game/save_checkpoint.hpp"
@@ -90,6 +91,7 @@ struct LiveStoryState {
 struct LiveStoryBatch {
     bool stop_advisor = false;
     std::vector<CopiedStoryReward> rewards;
+    GalacticFeedbackBatch galactic_feedback;  // #2041: App::galactic_feedback's facts, every owner tick
 #ifdef ALAMO_SIM_HAVE_STORY
     std::vector<lua::PresentationEvent> lua_events;
     std::vector<lua::ParticleEffectRequest> particle_effects;
@@ -99,7 +101,7 @@ struct LiveStoryBatch {
 #endif
 
     bool empty() const noexcept {
-        bool e = !stop_advisor && rewards.empty();
+        bool e = !stop_advisor && rewards.empty() && galactic_feedback.empty();
 #ifdef ALAMO_SIM_HAVE_STORY
         e = e && lua_events.empty() && particle_effects.empty() && dialog_loads.empty() && dialog_entries.empty() &&
             lua_messages.empty();
@@ -116,6 +118,7 @@ struct LiveStoryBatch {
             src.clear();
         };
         move_into(rewards, other.rewards);
+        galactic_feedback.append(std::move(other.galactic_feedback));
 #ifdef ALAMO_SIM_HAVE_STORY
         move_into(lua_events, other.lua_events);
         move_into(particle_effects, other.particle_effects);

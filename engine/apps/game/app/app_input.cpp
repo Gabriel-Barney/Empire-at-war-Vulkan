@@ -65,9 +65,7 @@ void App::post_tick() {
             audio_.planet_revealed();  // Audio.xml's SFXEvent_Planet_Revealed value (FoC GUI_Planet_Mouse_Over)
             ++totals_.galactic.reveal_sfx;
         }
-        special_feedback();  // P4 host
-        announcer_feedback();  // ui4 t08
-        corruption_speech_feedback();  // #62 t05
+        galactic_feedback(game::capture_galactic_feedback(*session_, local_player(), session_ui_.corruption_speech_seen));
     } else {
         if (!session_->in_battle()) {
             bench_fail(std::string(bench_live_label()) + ": battle ended during replay");
