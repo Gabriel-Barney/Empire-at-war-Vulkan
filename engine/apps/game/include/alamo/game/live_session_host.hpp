@@ -78,6 +78,8 @@ struct LiveStoryState {
     bool cinematic_mode = false;
     bool cinematic_camera = false;
     bool session_paused = false;
+    bool pause_requested = false;  // #2034: GameSession::pause_requested (the HUD pause state, toggle_pause)
+    bool fast_forward = false;     // #2034: GameSession::fast_forward (the requested fast mode)
     uint64_t host_frame = 0;
     uint64_t battle_frame = 0;
     uint64_t galactic_day = 0;

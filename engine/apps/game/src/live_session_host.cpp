@@ -217,6 +217,8 @@ void LiveSessionHost::capture_story_delta_on_owner(const GameSession& session, c
                                                    bool& out_holocron_valid) {
     out_state = LiveStoryState{};
     out_state.session_paused = session.paused();
+    out_state.pause_requested = session.pause_requested();
+    out_state.fast_forward = session.fast_forward();
     out_state.host_frame = session.host().frame();
     const bool in_battle = session.in_battle();
     if (in_battle && !cursors.prev_in_battle) ++cursors.battle_seq;
@@ -783,9 +785,18 @@ bool LiveSessionHost::wake_controls() {
         const bool was_in_battle = session.in_battle();
         const uint64_t live_mode = session.active_mode_instance();
         const AdmissionDrainSummary summary = queue->drain_on_owner(session, active_gen, live_mode);
-        if (!summary.single_step_requested) return;
-
-        if (!session.single_step_tick()) return;
+        {  // #2034: the controls' pause / fast state reaches the HUD without waiting for a tick
+            std::lock_guard<std::mutex> lk(st->mu);
+            if (st->session_generation == active_gen) {
+                st->story_state.session_paused = session.paused();
+                st->story_state.pause_requested = session.pause_requested();
+                st->story_state.fast_forward = session.fast_forward();
+            }
+        }
+        // #2033: a control that changed the galactic panels while no tick runs (paused) publishes them now.
+        const bool refresh = summary.galactic_panels_dirty && session.paused() && !session.in_battle();
+        const bool stepped = summary.single_step_requested && session.single_step_tick();
+        if (!stepped && !refresh) return;
 
         const uint64_t stepped_frame = session.host().frame();
         std::shared_ptr<OwnerStoryCursors> cursors;
@@ -793,7 +804,7 @@ bool LiveSessionHost::wake_controls() {
             std::lock_guard<std::mutex> lk(st->mu);
             cursors = st->active_story_cursors;
         }
-        if (cursors) {
+        if (stepped && cursors) {
             std::string post_err;
             (void)handle_post_tick_on_owner(session, active_gen, was_in_battle, live_mode, cfg_copy, *cursors,
                                             post_err);

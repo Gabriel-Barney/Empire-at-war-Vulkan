@@ -597,6 +597,60 @@ AdmissionDrainSummary CommandAdmissionQueue::drain_on_owner(GameSession& session
                     ++delta.scheduled;
                     break;
                 }
+                case ControlOpKind::CloseSpecialDialog: {
+                    session.close_special_dialog();
+                    summary.galactic_panels_dirty = true;
+                    ack.stage = AckStage::Scheduled;
+                    ack.effect_tick = session.host().frame();
+                    ++delta.scheduled;
+                    break;
+                }
+                case ControlOpKind::PauseForStory: {
+                    if (session.replay_active() || !session.pause_for_story()) {
+                        ack.stage = AckStage::Refused;
+                        ack.refusal = session.replay_active() ? AdmissionRefusal::ReplayActive
+                                                              : AdmissionRefusal::UnsupportedControl;
+                        ++delta.refused_other;
+                        ++summary.refused;
+                    } else {
+                        ack.stage = AckStage::Scheduled;
+                        ack.effect_tick = session.host().frame();
+                        ++delta.scheduled;
+                        summary.galactic_panels_dirty = true;  // a scripted prompt may resume on its pick
+                    }
+                    summary.paused = session.paused();
+                    break;
+                }
+                case ControlOpKind::SetGameSpeed: {
+                    const uint32_t index = static_cast<uint32_t>(std::max(req.control.value, 0));
+                    if (req.control.flag) session.host().pacing().set_galactic_speed(index);
+                    else session.host().pacing().set_tactical_speed(index);
+                    ack.stage = AckStage::Scheduled;
+                    ack.effect_tick = session.host().frame();
+                    ++delta.scheduled;
+                    break;
+                }
+                case ControlOpKind::SetAlwaysAutoResolve: {
+                    if (sim::CampaignBattles* cb = session.battles())
+                        cb->conflicts().config().always_auto_resolve = req.control.flag;
+                    ack.stage = AckStage::Scheduled;
+                    ack.effect_tick = session.host().frame();
+                    ++delta.scheduled;
+                    break;
+                }
+                case ControlOpKind::SetAiDifficulty: {
+                    if (!session.set_ai_difficulty(req.control.value)) {
+                        ack.stage = AckStage::Refused;
+                        ack.refusal = AdmissionRefusal::SchedulerRejected;
+                        ++delta.refused_scheduler;
+                        ++summary.refused;
+                    } else {
+                        ack.stage = AckStage::Scheduled;
+                        ack.effect_tick = session.host().frame();
+                        ++delta.scheduled;
+                    }
+                    break;
+                }
                 case ControlOpKind::None: {
                     ack.stage = AckStage::Refused;
                     ack.refusal = AdmissionRefusal::UnsupportedControl;

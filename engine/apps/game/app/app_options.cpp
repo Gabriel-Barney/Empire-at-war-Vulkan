@@ -56,6 +56,16 @@ void App::apply_gameplay_options() {
         fs.set_tactical_speed(game_speed_index(menu_.options.gameplay.game_speed));
         fs.set_galactic_speed(game_speed_index(menu_.options.gameplay.strategic_speed));
     }
+    if (!session_ && game::live_session_host_ptr(session_ui_.live_sim)) {  // #2045: dedicated play, through the owner's controls
+        (void)submit_control({game::ControlOpKind::SetAlwaysAutoResolve, menu_.options.gameplay.auto_resolve, game::SimHold::None});
+        if (live_input()) {
+            const auto speed = [](bool galactic, uint32_t index) {
+                return game::ControlRequest{game::ControlOpKind::SetGameSpeed, galactic, game::SimHold::None, static_cast<int32_t>(index)};
+            };
+            (void)submit_control(speed(false, game_speed_index(menu_.options.gameplay.game_speed)));
+            (void)submit_control(speed(true, game_speed_index(menu_.options.gameplay.strategic_speed)));
+        }
+    }
 }
 
 // legacy docs/re/ABILITIES_HARDPOINTS.md §2.3 "Autofire default at spawn": with IDC_ABILITIES_DEFAULT_TO_AUTOFIRE on, every new object of

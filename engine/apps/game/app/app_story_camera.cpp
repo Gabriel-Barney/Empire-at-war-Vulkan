@@ -196,14 +196,20 @@ void App::story_camera_commands(const game::StoryOverlay::Scene& scene) {
             case K::ZoomOut:
                 if (gal && gview_.camera().zoomed()) gview_.camera().zoom_out();
                 break;
+            // #2034: dedicated play through the Pause / Resume / PauseForStory controls (toggle_pause sends them)
             case K::PauseGame:
-                if (session_ && !session_->pause_requested()) toggle_pause();
+                if (!pause_requested_now()) toggle_pause();
                 break;
             case K::PauseGalactic:
-                if (session_ && session_->pause_for_story()) controls_.hotkeys.set_paused(true);
+                if (session_ ? session_->pause_for_story()
+                             : game::live_session_host_ptr(session_ui_.live_sim) &&
+                                   admitted(submit_control({game::ControlOpKind::PauseForStory, true, game::SimHold::None}))) {
+                    controls_.hotkeys.set_paused(true);
+                    if (!session_) session_ui_.live_story.state.pause_requested = true;
+                }
                 break;
             case K::UnpauseGalactic:
-                if (session_ && session_->pause_requested()) toggle_pause();
+                if (pause_requested_now()) toggle_pause();
                 break;
         }
     }

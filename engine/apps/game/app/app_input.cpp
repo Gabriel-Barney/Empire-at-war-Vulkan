@@ -16,7 +16,7 @@
 namespace alamo_game_app {
 
 uint32_t App::panel_kind() const {
-    if (screen() != Screen::Galactic || !session_) return 0;
+    if (screen() != Screen::Galactic || (!session_ && !game::live_session_host_ptr(session_ui_.live_sim))) return 0;
     if (const auto panels = galactic_panels(); panels && panels->actions.special_dialog.open) return panels->actions.special_dialog.kind;
     return session_ui_.panels.preview;
 }
@@ -25,7 +25,7 @@ uint32_t App::panel_kind() const {
 // id takes the sim's fleet path: the fleet must be at the planet and not moving, and the first member with an accepting
 // Ground_Activated ability uses it (0x398670 [M]). False when refused.
 bool App::activate_special_fleet(uint32_t fleet_id, uint32_t planet_id) {
-    if (!submit_galactic_special(game::GalacticSpecialAction::activate_fleet(fleet_id, planet_id)).scheduled()) return false;
+    if (!admitted(submit_galactic_special(game::GalacticSpecialAction::activate_fleet(fleet_id, planet_id)))) return false;
     ++totals_.galactic.activations;
     return true;
 }
@@ -341,12 +341,13 @@ game::AdmissionAck App::submit_control(game::ControlRequest ctrl) {
 
 game::AdmissionAck App::submit_galactic_special(const game::GalacticSpecialAction& action) {
     const auto panels = galactic_panels();
-    if (!session_ || !panels) {
+    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    if ((!session_ && !live) || !panels) {
         return {game::kNoRequestId, game::AckStage::Refused,
-                session_ ? game::AdmissionRefusal::StaleTarget : game::AdmissionRefusal::NoSession};
+                (session_ || live) ? game::AdmissionRefusal::StaleTarget : game::AdmissionRefusal::NoSession};
     }
     auto req = game::build_galactic_special_request(*panels, action, session_ui_.admission.session_generation,
-                                                    session_->active_mode_instance());
+                                                    session_ ? session_->active_mode_instance() : live->mode_instance());
     if (!req) {
         ++totals_.refused;
         return {game::kNoRequestId, game::AckStage::Refused, game::AdmissionRefusal::StaleTarget};
@@ -354,6 +355,10 @@ game::AdmissionAck App::submit_galactic_special(const game::GalacticSpecialActio
     const game::AdmissionAck accepted = session_ui_.admission.queue().enqueue(std::move(*req));
     if (accepted.refused()) {
         ++totals_.refused;
+        return accepted;
+    }
+    if (!session_) {  // #2033: the dedicated owner admits it; its reply arrives with the next reconcile
+        live->wake_controls();
         return accepted;
     }
     const game::AdmissionAck out = drain_and_reconcile_admission(accepted.id);
@@ -439,7 +444,7 @@ void App::route_commands(std::vector<commands::EventData>& cmds, std::span<const
         commands::EventData& e = cmds[ci];
         bool p = false;
         if (ui::read_pause_event(e, p)) {
-            if (session_ && p != session_->pause_requested()) toggle_pause();
+            if (p != pause_requested_now()) toggle_pause();  // #2034: dedicated play too
             continue;
         }
         // GRC 1.1: no fleet orders to a planet whose raw revealed byte is clear (the human hop gate would refuse them):
@@ -503,17 +508,7 @@ void App::route_commands(std::vector<commands::EventData>& cmds, std::span<const
     }
     cmds.clear();
     // OI host: the Pause hotkey flips its own idea of the state; keep it on the session's (a refused or ignored toggle).
-    if (session_) controls_.hotkeys.set_paused(session_->pause_requested());
-}
-
-void App::toggle_pause() {
-    if (!session_) return;
-    const bool want = !session_->pause_requested();
-    const game::ControlOpKind op = want ? game::ControlOpKind::Pause : game::ControlOpKind::Resume;
-    if (submit_control({op, want, game::SimHold::None}).scheduled()) {
-        controls_.hotkeys.set_paused(want);
-        std::printf("pause: %s at tick %" PRIu64 "\n", want ? "requested" : "resumed", session_->host().frame());
-    }
+    if (session_ || game::live_session_host_ptr(session_ui_.live_sim)) controls_.hotkeys.set_paused(pause_requested_now());
 }
 
 // #803: the HUD actions through game::plan_hud_action - its commands are sent, then its host requests run here.
@@ -526,7 +521,7 @@ game::HudActionContext App::hud_action_context(const render::GalacticPanelSnapsh
     c.controls_locked = story_controls_locked();
     c.galactic_camera_locked = session_ui_.presenter.scroll_locked() || session_ui_.presenter.controls_locked();
     c.session = session_ != nullptr || game::live_session_host_ptr(session_ui_.live_sim) != nullptr;  // #2043
-    c.pause_requested = session_ && session_->pause_requested();
+    c.pause_requested = pause_requested_now();
     c.panel_preview = session_ui_.panels.preview != 0;
     c.local_player = local_player();
     c.selection = session_ui_.orders.selection();
@@ -610,10 +605,9 @@ void App::host_request(const game::host_req::ZoomPlanet&) {
 void App::host_request(const game::host_req::ClosePanel& r) {
     for (ui::HudPanel* p : session_ui_.panels.all())
         for (const std::string& n : p->shell_names())
-            if (n == r.shell && session_) {
-                session_->close_special_dialog();
+            if (n == r.shell && (session_ || game::live_session_host_ptr(session_ui_.live_sim))) {
+                close_special_dialog();  // #2033: dedicated play too
                 session_ui_.panels.preview = 0;
-                capture_galactic_view();
             }
 }
 void App::host_request(const game::host_req::OpenPauseMenu&) {  // the HUD's options button: the in-game menu pauses the sim
@@ -655,8 +649,10 @@ void App::host_request(const game::host_req::RadarClickDone&) {  // #1048 (see h
 }
 void App::host_request(const game::host_req::OpenStorySummary&) { open_story_summary(); }
 void App::host_request(const game::host_req::ToggleFastForward&) {
-    if (!session_) return;
-    submit_control({game::ControlOpKind::SetFastForward, !session_->fast_forward(), game::SimHold::None});
+    if (!session_ && !game::live_session_host_ptr(session_ui_.live_sim)) return;
+    const bool want = !fast_forward_now();
+    if (!admitted(submit_control({game::ControlOpKind::SetFastForward, want, game::SimHold::None}))) return;
+    if (!session_) session_ui_.live_story.state.fast_forward = want;  // #2034: until the owner's state comes back
     ++totals_.fast_toggles;
 }
 void App::host_request(const game::host_req::ActivateSpecialFleet& r) { activate_special_fleet(r.fleet, r.planet); }
@@ -1333,6 +1329,8 @@ void App::handle_menu_actions(const std::vector<ui::MenuAction>& acts) {
                 // saved preference, not from the game's difficulty (the retail fill 0x9f320 is not read), so an Accept that
                 // leaves it alone must not reset per-slot or campaign difficulties.
                 if (session_ && live_input() && difficulty_changed) (void)session_->set_ai_difficulty(menu_.options.gameplay.difficulty);
+                else if (live_input() && difficulty_changed)  // #2045: dedicated play (submit_control refuses with no session)
+                    (void)submit_control({game::ControlOpKind::SetAiDifficulty, false, game::SimHold::None, menu_.options.gameplay.difficulty});
                 apply_gameplay_page();
                 save_game_options();
                 break;

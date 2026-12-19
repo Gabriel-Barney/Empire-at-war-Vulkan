@@ -305,7 +305,7 @@ void App::build_galactic_hud(ui::GalacticHudFrame& f, std::vector<ui::GalacticPl
                          (p.flags & render::kGalInBattle) != 0});
     }
     view.zoomed = gview_.camera().zoomed();
-    view.pause_requested = session_ && session_->pause_requested();
+    view.pause_requested = pause_requested_now();
     if (session_ && session_->paused()) view.paused_orders = session_->pending_orders(local_player());
     const auto land = session_ui_.panels.feed->fill_from_snapshot(panels, shown, std::move(view), planets, f);
     f.alternate_mouse = session_ui_.orders.alternate_mouse();
@@ -618,7 +618,7 @@ void App::build_tactical_hud() {
         battle_overlays_.waypoints(hf, bview_.draws_waypoint_lines());
     }
     // Pause look, radar picture (fog of war).
-    hf.paused = session_ && session_->pause_requested();
+    hf.paused = pause_requested_now();
     hf.dialog_has_focus = ui_.gui.has_focus();
     update_radar();
     hf.radar_image = radar_.picture(session_ui_.battle.radar);
