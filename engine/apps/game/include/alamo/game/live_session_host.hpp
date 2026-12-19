@@ -264,6 +264,8 @@ public:
     uint64_t session_generation() const;
     uint64_t mode_instance() const;
     LoadedSessionSnapshot snapshot() const;
+    // The running session's spec (start()'s, or the loaded save's after replace_from_save). Main thread only.
+    const SessionSpec& spec() const { return cfg_.spec; }
     bool autosave_written() const;
     std::string autosave_path() const;
     std::string autosave_error() const;

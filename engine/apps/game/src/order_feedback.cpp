@@ -117,6 +117,8 @@ CopiedOrderFacts capture_order_facts(const objects::ObjectStore& store, const si
     if (battle) {
         out.space = battle->is_space();
         out.retreating_player = battle->retreating_player();
+        out.local_retreat_cancellable = battle->retreat_cancellable(local_player);
+        out.local_retreat_refusal = battle->retreat_refusal(local_player);
         const std::span<const tactical::abilities::SpaceField> fields = battle->space_fields();
         out.space_fields.assign(fields.begin(), fields.end());
         if (out.space && out.space_fields.empty()) out.fallback_field_kinds = battle->field_kinds_at(0.0f, 0.0f);

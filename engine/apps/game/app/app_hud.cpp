@@ -195,14 +195,15 @@ void App::end_battle_dolly() {
 // is held until it has been presented (end_load_intro_frame); no load moved off this thread.
 bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
     if (ui_.load.is_open()) return true;
-    if (!session_) return false;
-    const bool skirmish = session_->spec().kind == SessionKind::Skirmish;
+    const SessionSpec* spec = active_spec();  // #2039: dedicated play has no inline session
+    if (!spec) return false;
+    const bool skirmish = spec->kind == SessionKind::Skirmish;
     BattlePlace place = battle_place(planet);
     ui::PlanetInfoData d;
     const auto panels = galactic_panels();
     if (skirmish) {
         if (place.type != galactic::kNoIndex) planet_type_info(d, place.type);
-        apply_skirmish_map(d, *data_.files, session_->spec().skirmish_map);
+        apply_skirmish_map(d, *data_.files, spec->skirmish_map);
     } else if (panels) {
         d = planet_info_data(*panels, planet);
         if (place.type < data_.rules.types.size())
@@ -236,13 +237,17 @@ bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
     info.map_icon = std::move(d.map_icon);
     info.native_icon = std::move(d.native_icon);
     info.place = !skirmish || place.type != galactic::kNoIndex;  // 0x8f6c0: no battle planet, no fill (the rc's text stays; TR's map-only skirmishes)
-    info.begin_button = !session_->spec().attract;  // OI host: the attract demo starts as soon as it is loaded
+    info.begin_button = !spec->attract;  // OI host: the attract demo starts as soon as it is loaded
     const ui::LoadScreenKind kind = ui::battle_load_screen(mission, skirmish, space);  // legacy docs/re/UI.md §5.1 "Which dialog"
     info_ui_.screens.close_planet_info();  // GALACTIC_DIALOGS §9.4: IDD_PLANET_INFO never survives into a battle
     ui_.load.set_progress_source([this] { return bview_.active() ? bview_.load_progress() : 0.0f; });
     if (!ui_.load.open(ui_.gui, kind, info)) return false;
     audio_.music(MusicScene::LoadScreen, local_faction());
-    session_ui_.transition.load_opened(session_->host().frame());
+    if (session_) {
+        session_ui_.transition.load_opened(session_->host().frame());
+    } else {
+        session_ui_.transition.load_opened(session_ui_.live_story.state.host_frame);  // #2039: the published frame
+    }
     return true;
 }
 

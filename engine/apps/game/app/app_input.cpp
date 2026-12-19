@@ -444,7 +444,7 @@ void App::route_commands(std::vector<commands::EventData>& cmds, std::span<const
         }
         // GRC 1.1: no fleet orders to a planet whose raw revealed byte is clear (the human hop gate would refuse them):
         // click, drag-to-move and the HUD fleet drag all end here.
-        if (screen() == Screen::Galactic && session_ &&
+        if (screen() == Screen::Galactic &&
             (e.type() == commands::EventType::MoveToObject || e.type() == commands::EventType::MoveObjectToObject)) {
             const auto panels = galactic_panels();
             if (panels && !game::galactic_move_target_revealed(*panels, e.u("target"))) {
@@ -468,10 +468,21 @@ void App::route_commands(std::vector<commands::EventData>& cmds, std::span<const
         if (e.type() == commands::EventType::Retreat && screen() == Screen::Battle) {
             const auto rb = sim::live_battle_view(battle());
             game::RetreatState rs;
+            bool known = false, land = false;
             if (rb) {
                 rs.cancellable = rb->retreat_cancellable(local_player());
                 rs.own_retreat_running = rb->retreating_player() == local_player();
                 rs.refusal = rb->retreat_refusal(local_player());
+                known = true;
+                land = !rb->is_space();
+            } else if (const auto pub = bview_.latest_publication()) {  // #2043: dedicated play, the published facts
+                if (const auto facts = published_order_facts(*pub)) {
+                    rs.cancellable = facts->local_retreat_cancellable;
+                    rs.own_retreat_running = facts->retreating_player == local_player();
+                    rs.refusal = facts->local_retreat_refusal;
+                    known = true;
+                    land = !facts->space;
+                }
             }
             rs.dialog_open = ui_.gui.find(ui::dlg::kRetreat) != nullptr;
             const game::RetreatRoute route = game::route_retreat(rs);
@@ -479,8 +490,8 @@ void App::route_commands(std::vector<commands::EventData>& cmds, std::span<const
                 submit(commands::ev::retreat(false), ci >= voice.size() || voice[ci] != 0);
                 continue;
             }
-            if (route == game::RetreatRoute::Refuse && rb) {  // Refuse needs rs.refusal, set only from rb
-                audio_.faction_sfx(GameAudioHost::retreat_refusal_tag(!rb->is_space(), rs.refusal));
+            if (route == game::RetreatRoute::Refuse && known) {  // Refuse needs rs.refusal, set only from a battle state
+                audio_.faction_sfx(GameAudioHost::retreat_refusal_tag(land, rs.refusal));
                 continue;
             }
             if (route == game::RetreatRoute::Confirm) {
@@ -514,7 +525,7 @@ game::HudActionContext App::hud_action_context(const render::GalacticPanelSnapsh
     c.view_active = bview_.active();
     c.controls_locked = story_controls_locked();
     c.galactic_camera_locked = session_ui_.presenter.scroll_locked() || session_ui_.presenter.controls_locked();
-    c.session = session_ != nullptr;
+    c.session = session_ != nullptr || game::live_session_host_ptr(session_ui_.live_sim) != nullptr;  // #2043
     c.pause_requested = session_ && session_->pause_requested();
     c.panel_preview = session_ui_.panels.preview != 0;
     c.local_player = local_player();
@@ -582,13 +593,6 @@ void App::host_request(const game::host_req::BuildRefused&) {  // a greyed galac
 void App::host_request(const game::host_req::OpenFleetGroupRename& r) { session_ui_.panels.rename.open_fleet_group(r.group, r.name); }
 void App::host_request(const game::host_req::SelectWing& r) { select_wing(r.wing, r.add, r.centre_only); }
 void App::host_request(const game::host_req::ToggleFleetCohesion&) { toggle_fleet_cohesion(); }
-void App::toggle_fleet_cohesion() {
-    if (!session_ || !bview_.space()) return;
-    submit_control({game::ControlOpKind::SetFleetCohesion, !session_->fleet_cohesion(), game::SimHold::None});
-    if (menu_.options.camera.fleet_cohesion == session_->fleet_cohesion()) return;
-    menu_.options.camera.fleet_cohesion = session_->fleet_cohesion();
-    save_game_options();
-}
 void App::host_request(const game::host_req::ZoomPlanet&) {
     if (session_ui_.selected_planet == 0) return;
     if (!gview_.camera().zoomed()) {
@@ -872,8 +876,9 @@ void App::galactic_input() {
 
 const ui::WorldPickTests* App::world_pick_tests() {
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
-    if (!tm) return nullptr;
-    // #1916 (07): pick against immutable PublishedPickView using the displayed interpolated poses when available.
+    // #1916 (07): pick against immutable PublishedPickView using the displayed interpolated poses when available
+    // (#2043: before the live-mode test, so dedicated play, without a tactical mode here, picks too; precise mesh
+    // tests need the mode and are skipped without it).
     if (const auto pub = bview_.latest_publication()) {
         if (const auto pv = published_pick_view(*pub)) {
             const auto poses = displayed_poses_from_objects(bview_.frame().objects);
@@ -881,6 +886,7 @@ const ui::WorldPickTests* App::world_pick_tests() {
             return &session_ui_.battle.pick_tests;
         }
     }
+    if (!tm) return nullptr;
     if (controls_.pick_radii.size() != data_.types.size()) controls_.pick_radii = game::mouse_sphere_radii(data_.types);
     const game::GameSession* gs = session_.get();
     session_ui_.battle.pick_tests = game::tactical_pick_tests(*tm, session_->battle(), controls_.pick_radii,
@@ -1102,11 +1108,19 @@ void App::battle_input() {
     focus.selection = [&] { return centroid([&](const render::SnapshotObject& o) { return std::binary_search(sel.begin(), sel.end(), static_cast<uint32_t>(o.id)); }); };
     focus.space = bview_.space();
     // Control groups live in the sim (SimHost::control_group, assigned / recalled by ControlGroup commands): const read.
-    const sim::SimHost& host = session_->host();
+    // #2039: dedicated play reads them from the published pick view (pv: PublishedPickView::control_groups).
     focus.group = [&](int8_t g) -> std::optional<ui::Vec3> {
         if (g < 0 || g > 9) return std::nullopt;
-        const std::vector<objects::ObjectId>& ids = host.control_group(static_cast<uint8_t>(me), static_cast<uint8_t>(g));
-        return centroid([&ids](const render::SnapshotObject& o) { return std::binary_search(ids.begin(), ids.end(), o.id); });
+        if (session_) {
+            const sim::SimHost& host = session_->host();
+            const std::vector<objects::ObjectId>& ids = host.control_group(static_cast<uint8_t>(me), static_cast<uint8_t>(g));
+            return centroid([&ids](const render::SnapshotObject& o) { return std::binary_search(ids.begin(), ids.end(), o.id); });
+        }
+        if (!pv) return std::nullopt;
+        const std::span<const uint32_t> ids = pv->control_group(static_cast<uint8_t>(g));
+        return centroid([ids](const render::SnapshotObject& o) {
+            return std::binary_search(ids.begin(), ids.end(), static_cast<uint32_t>(o.id));
+        });
     };
     // #462 (docs/re/TACTICAL_HOTKEYS.md slot 76 [H]): no Overview while the battle cam runs.
     if (cine().cam.active()) {

@@ -690,8 +690,10 @@ void App::open_battle_prompt(const render::GalacticPanelSnapshot& panels,
                                   : txt("TEXT_TACTICAL_SPACE_BATTLE_IS_PENDING", U": SPACE BATTLE IMMINENT!"));
     // #472 (game::battle_prompt_rule): the advanced options' auto-resolve option.
     const data::GameConstants& gc = data_.db.constants();
+    const SessionSpec* spec = active_spec();  // #2039: dedicated play has no inline session
+    if (!spec) return;
     const BattlePromptRule rule = battle_prompt_rule(
-        session_ui_.transition.prompt.story_pending, session_->spec().game_options, session_->spec().auto_resolve_option,
+        session_ui_.transition.prompt.story_pending, spec->game_options, spec->auto_resolve_option,
         static_cast<float>(gc.get_int("AutoResolveVoteDefaultTimeOut", 15)), gc.get_bool("AutoResolveVoteDefaultToTactical", false));
     // #999: SFXEvent_Land_Invasion_Commencing plays at the Land_Invade itself (galactic_announcement LandInvade), not here.
     if (!rule.auto_now) audio_.battle_pending(session_ui_.transition.prompt.land);  // "always" answers at once: no pending SFX for a prompt that never shows
@@ -1058,7 +1060,8 @@ void App::next_end_movie() {
 void App::open_holocron(ui::InfoPage page) {
     const auto panels = galactic_panels();
     if (!panels) return;
-    ui::DroidLogInfo dl = session_ui_.holocron.droid_log(*session_, data_, ui_.text, session_ui_.droid_rows, session_ui_.droid_row_colors);
+    ui::DroidLogInfo dl = session_ ? session_ui_.holocron.droid_log(*session_, data_, ui_.text, session_ui_.droid_rows, session_ui_.droid_row_colors)
+                                   : session_ui_.holocron.droid_log(*panels, data_, ui_.text, session_ui_.droid_rows, session_ui_.droid_row_colors);  // #2039
     dl.hints = session_ui_.presenter.any_advisor();  // HUD_GAPS §10.2: checked when any mode's advisor hints are on
     info_ui_.dialogs.set_droid_log(std::move(dl));
     info_ui_.dialogs.set_data_chart(session_ui_.holocron.chart(*panels, data_, ui_.text));
