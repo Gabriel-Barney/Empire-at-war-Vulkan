@@ -404,6 +404,15 @@ bool App::story_container_position(std::string_view type, ui::Vec3& out) const {
 bool App::story_object_position(int32_t object, ui::Vec3& out) const {
     if (screen() == Screen::Galactic) {
         const galactic::GalacticSim* g = galaxy();
+        if (!g && dedicated_live()) {  // #2068: the published galaxy's planets
+            if (const auto snap = gview_.latest_snapshot())
+                for (const render::GalacticPlanetSnap& p : snap->planets)
+                    if (p.id != objects::kNoObjectId && static_cast<int32_t>(p.id) == object) {
+                        out = {p.position.x, p.position.y, p.position.z};
+                        return true;
+                    }
+            return false;
+        }
         if (!g) return false;
         const PlanetIndex row = planet_index(*g, static_cast<uint32_t>(object));
         if (row == kInvalidPlanet) return false;
@@ -546,6 +555,13 @@ void App::build_story_pointers(ui::HudDrawList& dl, const ui::HudCanvas& canvas)
                         draw_highlight(dl, at, 30.0f, now_s_, kHighlightColor);
                 }
             }
+    if (gal && dedicated_live())  // #2068: the owner's list of the same highlights and blips
+        for (const int32_t object : session_ui_.live_story.state.story_highlights) {
+            ui::Vec3 p;
+            ui::Vec2f at;
+            if (story_object_position(object, p) && story_project(canvas, p.x, p.y, p.z, at))
+                draw_highlight(dl, at, 30.0f, now_s_, kHighlightColor);
+        }
 #endif
 }
 
