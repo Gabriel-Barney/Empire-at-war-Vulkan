@@ -90,6 +90,18 @@ struct LiveStoryState {
     uint64_t host_frame = 0;
     uint64_t battle_frame = 0;
     uint64_t galactic_day = 0;
+    // #2068: the HUD fields inline play reads from the session (App::build_countdown_column, battle_place).
+    struct BuildTimer {
+        int32_t type = -1;  // the queue head's type (Build_Countdown_Timer)
+        float remaining = 0.0f;
+    };
+    std::vector<BuildTimer> build_timers;  // planet order, each planet's ground queue first
+    int32_t retreat_player = -1;           // TacticalBattle::retreating_player
+    float retreat_seconds = -1.0f;
+    bool retreat_land = false;
+    std::string retreat_faction_label;  // the faction's Land_ / Space_Retreat_Countdown_Text_ID
+    std::string retreat_faction_rgba;   // ... _Color_RGBA
+    std::string skirmish_map_planet;    // GameSession::skirmish_map_planet
 };
 
 // #2061: the pause and fast-forward the player asked for, shown over the owner's published LiveStoryState until the

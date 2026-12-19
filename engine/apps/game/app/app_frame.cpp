@@ -770,7 +770,8 @@ void App::frame() {
     // fleets and ships, the battle for a fleet group, #176).
     auto& prompt = session_ui_.panels.rename;
     if (prompt.active()) {
-        if (screen() != (prompt.fleet_group() ? Screen::Battle : Screen::Galactic) || !session_ || ui_.gui.has_focus()) {
+        if (screen() != (prompt.fleet_group() ? Screen::Battle : Screen::Galactic) || (!session_ && !dedicated_live()) ||
+            ui_.gui.has_focus()) {  // #2068 a dedicated session's prompt stays open
             prompt.close();
         } else {
             const ui::RenamePrompt::Result r =
