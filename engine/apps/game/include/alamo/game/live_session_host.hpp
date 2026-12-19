@@ -299,6 +299,9 @@ public:
     std::optional<LiveBattleEnterSnapshot> take_battle_enter();
     std::optional<LiveBattleEnterSnapshot> battle_enter() const;
     bool resume_after_battle_enter();
+    // #2063: the App's sim gate hold (inline sim_tick_plan's pause menu, dialogs, pause movies, ...) for the owner's
+    // battle ticks; sent to the owner when it changes (a promoted save-load owner starts unheld and gets it again).
+    void set_gate_hold(bool held);
     std::optional<LiveAutoResolveSnapshot> take_auto_resolve();
     std::optional<LiveCampaignEndSnapshot> campaign_end() const;
     std::shared_ptr<const render::GalacticPanelSnapshot> latest_galactic_panels() const;
@@ -361,6 +364,8 @@ private:
     std::unique_ptr<CampaignPollChannel> campaign_poll_;
     std::unique_ptr<SimOwner> owner_;
     const SimOwner* stop_reported_ = nullptr;  // take_owner_stop: the owner whose stop was already reported
+    const SimOwner* gate_hold_owner_ = nullptr;  // set_gate_hold: the owner gate_hold_ was last sent to
+    bool gate_hold_ = false;
     SessionSaveCoordinator coordinator_;
     LiveSessionConfig cfg_;
     uint64_t high_water_gen_ = 0;

@@ -983,6 +983,13 @@ std::optional<LiveBattleEnterSnapshot> LiveSessionHost::battle_enter() const {
     return state_->battle_enter;
 }
 
+void LiveSessionHost::set_gate_hold(bool held) {
+    if (!owner_ || (gate_hold_owner_ == owner_.get() && gate_hold_ == held)) return;
+    gate_hold_owner_ = owner_.get();
+    gate_hold_ = held;
+    owner_->set_gate_hold(held);
+}
+
 bool LiveSessionHost::resume_after_battle_enter() {
     if (!owner_) return false;
     owner_->set_tick_hold(false);

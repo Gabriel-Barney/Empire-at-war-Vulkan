@@ -70,6 +70,7 @@ bool SimOwner::start(SimOwnerConfig cfg, SimOwnerHooks hooks, std::string* err) 
         initial_capture_ok_ = true;
         initial_capture_err_.clear();
         tick_hold_flag_ = false;
+        gate_hold_flag_ = false;
         park_requested_ = false;
         parked_ = false;
         loaded_different_data_ = false;
@@ -145,6 +146,15 @@ void SimOwner::set_tick_hold(bool held) {
     {
         std::lock_guard<std::mutex> lk(mu_);
         tick_hold_flag_ = held;
+        signal_wake_locked();
+    }
+    cv_.notify_all();
+}
+
+void SimOwner::set_gate_hold(bool held) {
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        gate_hold_flag_ = held;
         signal_wake_locked();
     }
     cv_.notify_all();
@@ -314,6 +324,7 @@ void SimOwner::request_stop() {
 #endif
         signal_wake_locked();
         tick_hold_flag_ = false;
+        gate_hold_flag_ = false;
         park_requested_ = false;
         run_released_ = true;
         if (running_) gate = cfg_.media_gate;
@@ -717,14 +728,14 @@ void SimOwner::thread_main() {
                 bool do_park = false;
                 {
                     std::unique_lock<std::mutex> lk(mu_);
-                    if (!tick_hold_flag_) break;
+                    if (!held_locked()) break;
                     if (!entered_hold) {
                         entered_hold = true;
                         was_held = true;
                         holding_tick_.store(true, std::memory_order_release);
                     }
                     cv_.wait(lk, [this] {
-                        return !tick_hold_flag_ || !pending_ops_.empty() || park_requested_ ||
+                        return !held_locked() || !pending_ops_.empty() || park_requested_ ||
                                stop_requested_.load(std::memory_order_acquire);
                     });
                     if (stop_requested_.load(std::memory_order_acquire)) break;
@@ -814,7 +825,7 @@ void SimOwner::thread_main() {
                 }
                 {
                     std::lock_guard<std::mutex> lk(mu_);
-                    if (tick_hold_flag_) break;
+                    if (held_locked()) break;
                 }
                 if (cfg_.media_gate &&
                     cfg_.media_gate->has_active_gate(cfg_.session_generation, session->active_mode_instance())) {
@@ -833,7 +844,7 @@ void SimOwner::thread_main() {
                 std::unique_lock<std::mutex> lk(mu_);
                 cv_.wait_for(lk, std::chrono::milliseconds(50), [this] {
                     return stop_requested_.load(std::memory_order_acquire) || !pending_ops_.empty() ||
-                           park_requested_ || tick_hold_flag_ ||
+                           park_requested_ || held_locked() ||
                            (cfg_.campaign_poll && cfg_.campaign_poll->has_pending());
                 });
             }
@@ -922,11 +933,14 @@ void SimOwner::thread_main() {
             sync_mode_transition();
             if (use_campaign_poll) continue;
             if (cfg_.realtime_pacing) {
-                // Paused or pacing not yet due; sleep briefly on cv so stop/ops/park wake immediately.
+                // Pacing not yet due: sleep briefly on cv so stop/ops/park wake immediately. #2063: paused, only an
+                // op (Resume, SingleStep, a hold) or stop/park changes that, so wait for one instead of polling.
+                idle_passes_.fetch_add(1, std::memory_order_relaxed);
+                const auto wait = std::chrono::milliseconds(session->paused() ? 250 : 1);
                 std::unique_lock<std::mutex> lk(mu_);
-                cv_.wait_for(lk, std::chrono::milliseconds(1), [this] {
+                cv_.wait_for(lk, wait, [this] {
                     return stop_requested_.load(std::memory_order_acquire) || !pending_ops_.empty() ||
-                           park_requested_;
+                           park_requested_ || held_locked();
                 });
                 continue;
             }
