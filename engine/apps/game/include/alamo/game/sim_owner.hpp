@@ -100,6 +100,7 @@ struct SimOwnerConfig {
     uint64_t session_generation = 1;
     uint64_t mode_instance = 1;            // 0 => follow session->active_mode_instance() dynamically (always dynamic when campaign_poll != nullptr)
     bool allow_isolated_profile = false; // #1924: allow isolated per-workload profiling (#1918) while running
+    size_t keep_tick_timings = 0;        // > 0: tick_timings() keeps about the newest N (live play); 0 = every tick (benchmarks)
 };
 
 class SimOwner {

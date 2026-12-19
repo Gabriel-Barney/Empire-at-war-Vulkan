@@ -323,7 +323,7 @@ game::AdmissionAck App::drain_and_reconcile_admission(game::RequestId track) {
 game::AdmissionAck App::submit_control(game::ControlRequest ctrl) {
     game::AdmissionAck out;
     auto* live = game::live_session_host_ptr(session_ui_.live_sim);
-    if (!session_ && !live) {
+    if ((!session_ && !live) || (!session_ && live->owner_stopped())) {  // #2060: a stopped owner admits nothing
         out.stage = game::AckStage::Refused;
         out.refusal = game::AdmissionRefusal::NoSession;
         return out;
@@ -341,10 +341,9 @@ game::AdmissionAck App::submit_control(game::ControlRequest ctrl) {
 game::AdmissionAck App::submit_galactic_special(const game::GalacticSpecialAction& action) {
     const auto panels = galactic_panels();
     auto* live = game::live_session_host_ptr(session_ui_.live_sim);
-    if ((!session_ && !live) || !panels) {
-        return {game::kNoRequestId, game::AckStage::Refused,
-                (session_ || live) ? game::AdmissionRefusal::StaleTarget : game::AdmissionRefusal::NoSession};
-    }
+    if ((!session_ && !live) || (!session_ && live->owner_stopped()))
+        return {game::kNoRequestId, game::AckStage::Refused, game::AdmissionRefusal::NoSession};
+    if (!panels) return {game::kNoRequestId, game::AckStage::Refused, game::AdmissionRefusal::StaleTarget};
     auto req = game::build_galactic_special_request(*panels, action, session_ui_.admission.session_generation,
                                                     session_ ? session_->active_mode_instance() : live->mode_instance());
     if (!req) {
@@ -371,7 +370,7 @@ game::AdmissionAck App::submit_correlated(commands::EventData ev, bool voice,
                                           uint32_t rename_object, std::string rename_name) {
     game::AdmissionAck out;
     auto* live = game::live_session_host_ptr(session_ui_.live_sim);
-    if (!session_ && !live) {
+    if ((!session_ && !live) || (!session_ && live->owner_stopped())) {
         out.stage = game::AckStage::Refused;
         out.refusal = game::AdmissionRefusal::NoSession;
         out.reject_reason = commands::RejectReason::NotScheduled;

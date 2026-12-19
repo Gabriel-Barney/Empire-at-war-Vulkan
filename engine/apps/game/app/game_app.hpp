@@ -807,6 +807,8 @@ private:
     bool enter_session(std::unique_ptr<GameSession> next, std::string path, const commands::CommandRecording* replay);
     bool start_session(const SessionSpec& spec);
     void step_dedicated_live_session();
+    void report_stopped_owner(game::LiveSessionHost& live);
+    void note_owner_tick_time(const game::LiveSessionHost& live, uint32_t drained);
     // the run options every new session takes (--seed, --battle-max-frames, --fleet-groups, kBattleEndHoldFrames).
     SessionOptions session_options() const;
     void session_started(const std::vector<std::string>& diag);  // the UI / presentation reset for a new session_
