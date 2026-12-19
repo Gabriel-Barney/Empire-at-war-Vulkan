@@ -137,6 +137,14 @@ public:
     // #468: the palette and route classes of IDC_SIMPLIFIED_FACTION_COLORS (`c.on`); rebuilt when `on` changes, used
     // from the next capture. Returns true when `c.on` changed.
     bool set_simplified_colors(const galactic::GalacticSim& sim, const render::SimplifiedColors& c);
+    // #2045: the same, built on the dedicated SimOwner (set_dedicated_campaign_simplified_colors) with no galaxy here.
+    struct PaletteUpdate {
+        render::GalacticPalette palette;
+        render::SimplifiedColors simplified;
+        std::vector<uint8_t> friendly;
+    };
+    void apply_palette(PaletteUpdate u);
+    bool simplified_on() const { return simplified_.on; }
     // #727 the galactic game's pause for the next prepare() (Animate_During_Galactic_Mode_Pause, render::GalacticPauseClock).
     void set_paused(bool paused) { paused_ = paused; }
     // #1027 the pending-battle planet (object id, 0 = none) for the next prepare(): it runs the red colour cycle

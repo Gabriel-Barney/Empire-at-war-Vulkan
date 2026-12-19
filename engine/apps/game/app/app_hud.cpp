@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "battle_load.hpp"
+#include "bench_threaded.hpp"
 
 namespace alamo_game_app {
 
@@ -52,7 +53,9 @@ ui::Rgba8 App::faction_rgba(const galactic::GalacticSim& g, int32_t player, bool
 }
 
 bool App::simplified_colors_now() const {
-    if (!session_ || local_player() < 0) return false;  // 0x33e340 [H]: only with a local player
+    if (!session_)  // #2045: dedicated play has the option only (the tutorial's marked player is the owner's story state)
+        return game::live_session_host_ptr(session_ui_.live_sim) && local_player() >= 0 && menu_.options.gameplay.simplified_colors;
+    if (local_player() < 0) return false;  // 0x33e340 [H]: only with a local player
     if (menu_.options.gameplay.simplified_colors) return true;
 #ifdef ALAMO_SIM_HAVE_STORY
     if (const sim::StorySession* story = session_->host().story()) {  // local_player+0x3c0 (SET_TUTORIAL_PLAYER 0x456970) [H]
@@ -66,7 +69,13 @@ bool App::simplified_colors_now() const {
 // #468: the galactic palette / routes, and (outside skirmish, retail's MP-colour mode keeps the lobby colours [M]) the
 // battle's team colours. The battle's owners are the galaxy's player ids [M]; without a galaxy the palette stays.
 void App::sync_simplified_colors() {
-    if (!session_) return;
+    if (!session_) {  // #2045: dedicated campaign play; the owner rebuilds the galactic palette (battle colours stay)
+        auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+        const render::SimplifiedColors sc = simplified_colors();
+        if (live && live->campaign_poll() && gview_.attached() && sc.on != gview_.simplified_on())
+            (void)game::set_dedicated_campaign_simplified_colors(*live, sc);
+        return;
+    }
     const render::SimplifiedColors sc = simplified_colors();
     const galactic::GalacticSim* g = session_->galaxy();
     if (g && gview_.attached() && gview_.set_simplified_colors(*g, sc)) capture_galactic_view();
@@ -425,7 +434,7 @@ void App::build_tactical_hud() {
         sinfo.types = &data_.types;
         sinfo.hud_types = ui_.hud_types;
         sinfo.interface_hidden = session_ui_.battle.interface_hidden;
-        sinfo.objectives_hidden = false;
+        sinfo.objectives_hidden = hud.objectives_hidden();  // #2045: the O key / ENABLE_OBJECTIVE_DISPLAY state
         sinfo.reinforce_selected = session_ui_.battle.targeting.picks().is(game::WorldPick::Reinforcement);
         sinfo.beacon_ready = session_ui_.battle.targeting.beacon_ready(hud.since_beacon(now_s_), ui_.tactical_config.beacon_delay_s);
         sinfo.beacon_selected = session_ui_.battle.targeting.picks().is(game::WorldPick::Beacon);
@@ -434,6 +443,7 @@ void App::build_tactical_hud() {
         ui_.published_hud_reader.fill_full(*hc, hud_consts_, sinfo, units, hf);
         if (ui_.published_hud_reader.buy_bar_behind_camera()) ++totals_.tactical.buy_bar_hidden;
         battle_overlays_.waypoints(hf, bview_.draws_waypoint_lines());
+        hf.paused = pause_requested_now();  // #2045
         hf.dialog_has_focus = ui_.gui.has_focus();
         update_radar();
         hf.radar_image = radar_.picture(session_ui_.battle.radar);

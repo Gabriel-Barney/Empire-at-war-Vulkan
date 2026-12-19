@@ -54,7 +54,7 @@ void App::tsw_shot_begin(const TswCue& c, const sim::BattleReadView& b, const ob
     // (cinematic_hides_*); FS +0x37 (30 ticks/s, pacing only); the letterbox slides in. [L] the two toggles 0x13ecc0 /
     // 0x48a3a0 and the counter 0x140b2c198 have no known role: not modelled.
     cine().saved_camera.save_once(bview_.camera());
-    if (session_) session_->set_presentation_rate_lock(true);
+    set_presentation_rate_lock(true);
     cine().letterbox.slide_in();
     std::printf("cinematic: TSW firing shot (tsw %u, tick %u, E %.1f %.1f %.1f, station marker %s)\n", static_cast<unsigned>(c.object),
                 b.frame(), static_cast<double>(e.x), static_cast<double>(e.y), static_cast<double>(e.z), in.have_station ? "yes" : "no");
@@ -84,7 +84,7 @@ void App::tsw_shot_end() {
         apply_camera_tuning();  // keep current Tactical 360 / chord_orbit options if changed while saved
     }
     cine().saved_camera.drop();
-    if (session_) session_->set_presentation_rate_lock(false);
+    set_presentation_rate_lock(false);
     // [port][L] mode +0x98 (slide out over 0.5 s scaled by how far it is in, else removed at once) is unknown: slide out.
     cine().letterbox.slide_out();
     cine().tsw = objects::kNoObjectId;
@@ -93,7 +93,7 @@ void App::tsw_shot_end() {
 void App::cinematic_reset() {
     engine_loop_to(objects::kNoObjectId);
     cine() = CinematicView{};
-    if (session_) session_->set_presentation_rate_lock(false);
+    set_presentation_rate_lock(false);
 }
 
 void App::cinematic_step() {
@@ -506,7 +506,7 @@ void App::battle_cam_sync() {
     if (on && !cine().cam_on) {
         if (cine().shot.active()) tsw_shot_end();
         cine().saved_camera.save_once(bview_.camera());
-        if (session_) session_->set_presentation_rate_lock(true);
+        set_presentation_rate_lock(true);
         cine().letterbox.slide_in();
         std::printf("cinematic: battle cam on (state %d)\n", static_cast<int>(cine().cam.state()));
     } else if (!on && cine().cam_on) {
@@ -517,7 +517,7 @@ void App::battle_cam_sync() {
         cine().saved_camera.drop();
         cine().shake.reset();  // End_Cinematic_Mode frees the trackers (the handheld noise)
         engine_loop_to(objects::kNoObjectId);
-        if (session_) session_->set_presentation_rate_lock(false);
+        set_presentation_rate_lock(false);
         cine().letterbox.slide_out();
         cine().interesting.current = 0;  // End_Cinematic_Mode clears +0x360 [H]; +0x368 / +0x370 are kept [M]
         std::printf("cinematic: battle cam off\n");
@@ -579,7 +579,9 @@ void App::battle_cam_input(ui::InputFrame& raw) {
         }
     const ui::KeySet prev = camera_.cam_prev_down;
     camera_.cam_prev_down = down;
-    if (screen() != Screen::Battle || !session_ || !bview_.active() || !battle() || ui_.gui.has_focus() || cine().shot.active() ||
+    // #2045: dedicated play too (no live battle: the land clash pick finds nothing, the other picks read the snapshot)
+    const bool sim_ok = session_ ? battle() != nullptr : game::live_session_host_ptr(session_ui_.live_sim) != nullptr;
+    if (screen() != Screen::Battle || !sim_ok || !bview_.active() || ui_.gui.has_focus() || cine().shot.active() ||
         session_ui_.panels.rename.active())  // the rename prompt takes the keyboard
         return;
     const BattleCamGates g = battle_cam_gates();

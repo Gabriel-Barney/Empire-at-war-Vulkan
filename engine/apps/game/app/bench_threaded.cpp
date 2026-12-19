@@ -498,6 +498,8 @@ uint32_t drain_live_skirmish_into(LiveSessionHost& live, BattleView& bview) {
 namespace {
 
 struct SharedCampaignCapture {
+    std::mutex palette_mu;
+    std::optional<GalacticView::PaletteUpdate> palette_update;  // set on the owner, taken by drain_live_campaign_into
     std::mutex battle_mu;
     std::unique_ptr<BattleCapture> battle_capture;
     BattleObservers observers;
@@ -781,9 +783,35 @@ bool attach_dedicated_campaign_battle(LiveSessionHost& live, const BattleView& b
     return live.resume_after_battle_enter();
 }
 
+bool set_dedicated_campaign_simplified_colors(LiveSessionHost& live, const render::SimplifiedColors& colors) {
+    auto st = std::static_pointer_cast<SharedCampaignCapture>(live.host_context());
+    SimOwner* owner = live.owner();
+    if (!st || !owner) return false;
+    return owner->enqueue_session_op([st, colors](GameSession& session) {
+        // Owner thread: the capture hooks read these on this thread too.
+        st->simplified_colors = colors;
+        const galactic::GalacticSim* sim = session.galaxy();
+        if (!sim) return;
+        const int32_t local = st->galactic_start.local_player;
+        st->galactic_start.palette = render::make_galactic_palette(*sim, st->faction_colors, local, colors);
+        st->galactic_start.view_options.simplified_colors = colors.on;
+        GalacticView::PaletteUpdate u{st->galactic_start.palette, colors, render::route_friendly_players(*sim, local)};
+        std::lock_guard<std::mutex> lk(st->palette_mu);
+        st->palette_update = std::move(u);
+    });
+}
+
 uint32_t drain_live_campaign_into(LiveSessionHost& live, GalacticView& gview, BattleView& bview, bool& out_discontinuity) {
     uint32_t drained = 0;
     out_discontinuity = false;
+    if (auto st = std::static_pointer_cast<SharedCampaignCapture>(live.host_context())) {
+        std::optional<GalacticView::PaletteUpdate> u;
+        {
+            std::lock_guard<std::mutex> lk(st->palette_mu);
+            u.swap(st->palette_update);
+        }
+        if (u) gview.apply_palette(std::move(*u));
+    }
     auto accept = [&](const std::shared_ptr<const SimOwnerPublication>& pub) {
         if (!pub) return;
         if (pub->discontinuity) out_discontinuity = true;

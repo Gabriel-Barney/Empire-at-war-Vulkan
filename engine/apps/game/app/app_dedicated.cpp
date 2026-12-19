@@ -33,6 +33,12 @@ void App::close_special_dialog() {
         (void)submit_control({game::ControlOpKind::CloseSpecialDialog, false, game::SimHold::None});
 }
 
+void App::set_presentation_rate_lock(bool on) {
+    if (session_) session_->set_presentation_rate_lock(on);
+    else if (game::live_session_host_ptr(session_ui_.live_sim))
+        (void)submit_control({game::ControlOpKind::SetPresentationRateLock, on, game::SimHold::None});
+}
+
 void App::toggle_pause() {
     auto* live = game::live_session_host_ptr(session_ui_.live_sim);
     if (!session_ && !live) return;

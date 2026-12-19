@@ -208,6 +208,14 @@ bool GalacticView::set_simplified_colors(const galactic::GalacticSim& sim, const
     return true;
 }
 
+void GalacticView::apply_palette(PaletteUpdate u) {
+    simplified_ = u.simplified;
+    palette_ = std::move(u.palette);
+    if (!builder_) return;
+    builder_->options().simplified_colors = simplified_.on;
+    builder_->options().friendly = std::move(u.friendly);
+}
+
 void GalacticView::attach_from_info(const StartInfo& info) {
     palette_ = info.palette;
     local_ = info.local_player;
