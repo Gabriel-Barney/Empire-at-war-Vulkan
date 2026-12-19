@@ -244,7 +244,46 @@ struct LiveSessionHost::OwnerStoryCursors {
     size_t dialog_log_cursor = 0;
     size_t lua_message_cursor = 0;
     size_t corruption_speech_seen = 0;  // #2041: capture_galactic_feedback's CampaignBattles::corruption_speech position
+    uint64_t cinematic_mode = 0;        // #2067: the battle mode instance ScriptCinematics belongs to
 };
+
+#ifdef ALAMO_SIM_HAVE_STORY
+namespace {
+// #2067: what App::script_cinematic_event / lua_presentation do inline, on the owner's battle: this tick's
+// Cinematic_Hyperspace_In calls go to the session's ScriptCinematics (the capture's hides read it), and the arrival
+// sounds due now and the engine flybys go to the App as facts. A new battle (mode instance) starts with none.
+void run_script_cinematics(GameSession& session, uint64_t& cinematic_mode, const std::vector<lua::PresentationEvent>& events,
+                           std::vector<CinematicSoundFact>& out) {
+    const auto b = sim::live_battle_view(session.battle());
+    const sim::TacticalMode* tm = session.host().modes().top_tactical();
+    if (!b || !tm) return;
+    ScriptCinematics& sc = session.script_cinematics();
+    if (const uint64_t mode = session.active_mode_instance(); mode != cinematic_mode) {
+        cinematic_mode = mode;
+        sc.reset();
+    }
+    const objects::ObjectStore& st = tm->primary();
+    using Op = lua::PresentationOp;
+    using Kind = lua::PresentationArg::Kind;
+    for (const lua::PresentationEvent& e : events) {
+        if (e.op == Op::ObjectCinematicHyperspaceIn) {
+            if (b->is_space() && e.args.size() >= 2 && e.args[0].kind == Kind::Object && e.args[1].kind == Kind::Number)
+                sc.hyperspace_in(e.args[0].id, static_cast<int32_t>(e.args[1].number), b->frame());
+        } else if (e.op == Op::ObjectPlayCinematicEngineFlyby && !e.args.empty() && e.args[0].kind == Kind::Object) {
+            const objects::ObjectHandle h = st.find(e.args[0].id);
+            if (st.alive(h))
+                out.push_back({true, static_cast<uint64_t>(e.args[0].id), -1, static_cast<int32_t>(st.type(h)), st.position(h)});
+        }
+    }
+    std::vector<objects::ObjectId> due;
+    sc.take_arrival_sfx(b->frame(), due);
+    for (const objects::ObjectId id : due) {
+        const objects::ObjectHandle h = st.find(id);
+        if (st.alive(h)) out.push_back({false, static_cast<uint64_t>(id), st.owner(h), -1, st.position(h)});
+    }
+}
+}  // namespace
+#endif
 
 void LiveSessionHost::capture_story_delta_on_owner(const GameSession& session, const StoryTextLookup& text_lookup,
                                                    bool loaded_presentation_present, OwnerStoryCursors& cursors,
@@ -439,6 +478,9 @@ bool LiveSessionHost::handle_post_tick_on_owner(GameSession& session, uint64_t m
         bool holo_valid = false;
         capture_story_delta_on_owner(session, cfg.story_text, false, cursors, story_st, story_batch, holo_recs, holo_valid);
         story_batch.galactic_feedback = capture_galactic_feedback(session, local_player, cursors.corruption_speech_seen);
+#ifdef ALAMO_SIM_HAVE_STORY
+        run_script_cinematics(session, cursors.cinematic_mode, story_batch.lua_events, story_batch.cinematic_sounds);
+#endif
         std::lock_guard<std::mutex> lk(state_->mu);
         if (state_->session_generation == my_gen) {
             state_->story_state = story_st;

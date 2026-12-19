@@ -132,6 +132,17 @@ private:
 
 // Pure-value delta batch of story rewards, Lua presentation events, dialog loads/entries, and particle requests
 // captured strictly on the simulation owner thread and drained by App on the main thread.
+// #2067: a Lua cinematic sound the owner resolved on its battle (App::script_cinematic_event's, inline): a
+// Cinematic_Hyperspace_In arrival due this tick (GameAudioHost::cinematic_arrival) or a Play_Cinematic_Engine_Flyby
+// (cinematic_engine_flyby).
+struct CinematicSoundFact {
+    bool flyby = false;
+    uint64_t object = 0;
+    int32_t owner = -1;  // arrival: the object's owner
+    int32_t type = -1;   // flyby: the object's type
+    Vec3 position{};
+};
+
 struct LiveStoryBatch {
     bool stop_advisor = false;
     std::vector<CopiedStoryReward> rewards;
@@ -142,13 +153,14 @@ struct LiveStoryBatch {
     std::vector<std::string> dialog_loads;
     std::vector<CopiedStoryDialogEntry> dialog_entries;
     std::vector<std::string> lua_messages;  // #2036: StorySession::lua_messages() since the last batch ([story lua])
+    std::vector<CinematicSoundFact> cinematic_sounds;  // #2067
 #endif
 
     bool empty() const noexcept {
         bool e = !stop_advisor && rewards.empty() && galactic_feedback.empty();
 #ifdef ALAMO_SIM_HAVE_STORY
         e = e && lua_events.empty() && particle_effects.empty() && dialog_loads.empty() && dialog_entries.empty() &&
-            lua_messages.empty();
+            lua_messages.empty() && cinematic_sounds.empty();
 #endif
         return e;
     }
@@ -169,6 +181,7 @@ struct LiveStoryBatch {
         move_into(dialog_loads, other.dialog_loads);
         move_into(dialog_entries, other.dialog_entries);
         move_into(lua_messages, other.lua_messages);
+        move_into(cinematic_sounds, other.cinematic_sounds);
 #endif
     }
 };

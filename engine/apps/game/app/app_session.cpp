@@ -249,7 +249,8 @@ bool App::presentation_cinematic() const {
     }
 #endif
 #ifdef ALAMO_SIM_HAVE_STORY
-    sim::StorySession* story = session_ ? session_->host().story() : nullptr;  // unique_ptr: non-const pointee
+    if (!session_) return session_ui_.live_story.state.cinematic_camera;  // #2067 the owner's, galactic mode too
+    sim::StorySession* story = session_->host().story();  // unique_ptr: non-const pointee
     const lua::PresentationLog* log = story ? story->presentation() : nullptr;
     return log && log->state().camera == lua::CameraMode::Cinematic;
 #else
@@ -387,6 +388,10 @@ void App::lua_presentation() {
             audio_.apply_presentation(batch.lua_events, &session_ui_.playback.audio_cursor());
             apply_gui_events(batch.lua_events);
             batch.lua_events.clear();
+        }
+        for (const game::CinematicSoundFact& c : std::exchange(batch.cinematic_sounds, {})) {  // #2067 the owner's
+            if (c.flyby) audio_.cinematic_engine_flyby(data_.types, static_cast<objects::TypeIndex>(c.type), c.object, c.position);
+            else audio_.cinematic_arrival(c.object, c.owner, c.position);
         }
         if (!batch.particle_effects.empty()) {
             const bool galactic = !live->in_battle() && screen() == Screen::Galactic;
@@ -950,6 +955,8 @@ void App::step_dedicated_live_session() {
         const uint32_t drained = game::drain_live_skirmish_into(*live, bview_);
         if (drained > 0) ft_.ticks_ran = static_cast<uint8_t>(std::min<uint32_t>(drained, 255u));
         drain_live_story(*live);
+        if (!session_ui_.live_story.batch.galactic_feedback.empty())  // #2067 the music tick of the owner's ticks
+            galactic_feedback(std::exchange(session_ui_.live_story.batch.galactic_feedback, {}));
         drain_and_reconcile_admission();
         // #2044: the skirmish's battle-end summary first, as inline play; its Continue ends the session (app_screens).
         if (const auto end = live->battle_end(); end && screen() == Screen::Battle) {
