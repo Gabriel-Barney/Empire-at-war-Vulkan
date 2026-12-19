@@ -966,6 +966,11 @@ void App::step_dedicated_live_session() {
     auto* live = game::live_session_host_ptr(session_ui_.live_sim);
     if (!live) return;
     report_stopped_owner(*live);
+    {  // #2063: inline sim_tick_plan's holds stop the owner's battle ticks too (the galaxy's are campaign Resets)
+        game::SimGateInput in = sim_gate_input();
+        in.session = true;
+        live->set_gate_hold(live->in_battle() && game::sim_tick_plan(in).hold != game::SimHold::None);
+    }
     if (!live->campaign_poll()) {
         const uint32_t drained = game::drain_live_skirmish_into(*live, bview_);
         note_owner_tick_time(*live, drained);

@@ -123,6 +123,9 @@ public:
 
     // Dynamically holds or releases ticking on the owner thread (always woken by request_stop()).
     void set_tick_hold(bool held);
+    // #2063: the App's sim gate hold (pause menu, its dialogs, pause movies, ...), a hold of its own beside
+    // set_tick_hold's battle enter / end hold: ticking waits while either is set.
+    void set_gate_hold(bool held);
 
     // Out-of-band wake for pacing / campaign-poll waits (safe to call from any thread).
     void wake();
@@ -164,6 +167,8 @@ public:
     std::string error() const;
     std::thread::id owner_thread_id() const;
     uint64_t ticks_completed() const;
+    // #2063: realtime-paced loop passes that ran no tick (a paused battle waits on its wake instead of polling).
+    uint64_t idle_passes() const { return idle_passes_.load(std::memory_order_relaxed); }
     uint64_t final_frame() const;
     std::vector<SimOwnerTiming> tick_timings() const;
 
@@ -193,6 +198,7 @@ private:
     std::condition_variable cv_;
     std::atomic<bool> stop_requested_{false};
     std::atomic<bool> holding_tick_{false};
+    std::atomic<uint64_t> idle_passes_{0};
     void* stop_event_ = nullptr;  // Win32 manual-reset event for out-of-band wake of high-res pacing waits
     void* wake_event_ = nullptr;  // Win32 auto-reset event for owner ops / park wakes during pacing waits
 
@@ -204,6 +210,8 @@ private:
     bool initial_capture_ok_ = true;
     std::string initial_capture_err_;
     bool tick_hold_flag_ = false;
+    bool gate_hold_flag_ = false;  // #2063 set_gate_hold
+    bool held_locked() const { return tick_hold_flag_ || gate_hold_flag_; }
     bool park_requested_ = false;
     bool parked_ = false;
     bool loaded_different_data_ = false;
