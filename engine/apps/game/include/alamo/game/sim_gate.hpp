@@ -69,9 +69,10 @@ struct SimTickPlan {
 };
 SimTickPlan sim_tick_plan(const SimGateInput& in);
 // #2036: whether the dedicated campaign owner may tick this frame (LiveSessionHost::post_campaign_begin, else reset): the
-// galactic screen with none of sim_tick_plan's holds (`in.session` is the inline session's, so it is not read) and no
-// load screen up.
-bool dedicated_campaign_runs(SimGateInput in, bool load_screen_open);
+// galactic screen with none of sim_tick_plan's holds (`in.session` is the inline session's, so it is not read). #2062: a
+// battle load screen opened by a Fight answer does not hold it: as inline, the galaxy ticks under it until the owner
+// pushes the battle (the choice is a command that needs that tick).
+bool dedicated_campaign_runs(SimGateInput in);
 // A FastRun / Smoke frame ticks again while this holds (`start` = the state the plan was made from, `now` = after the
 // last tick): the demo's until its battle is pushed, the others while the session and the screen stay. Every other
 // schedule is one step.

@@ -833,9 +833,9 @@ void campaign_poll_channel_delayed_stale_and_overflow_1937() {
     CHECK(ch.post_after_present(kGen, kMode, 1, 100));
     CHECK(ch.post_begin(kGen, kMode, 2, 101));
     CHECK(ch.post_after_present(kGen, kMode, 2, 101));
-    CHECK(ch.post_begin(kGen, kMode, 3, 102));  // skipped by 4 ms floor once drained
+    CHECK(ch.post_begin(kGen, kMode, 3, 102));
     CHECK(ch.post_after_present(kGen, kMode, 3, 102));
-    CHECK(ch.post_begin(kGen, kMode, 4, 602));  // +500 ms jump -> AT MOST ONE tick for this frame
+    CHECK(ch.post_begin(kGen, kMode, 4, 602));  // #2064: the newest frame: the backlog's only poll
     CHECK(ch.post_after_present(kGen, kMode, 4, 602));
     CHECK(wakes.load(std::memory_order_relaxed) == 8);
     CHECK(ch.pending_count() == 8);
@@ -846,9 +846,9 @@ void campaign_poll_channel_delayed_stale_and_overflow_1937() {
         if (!d.should_tick) break;
         ticked_frames.push_back(d.frame_id);
     }
-    CHECK(ticked_frames == (std::vector<uint64_t>{1, 2, 4}));
-    CHECK(ch.stats().polls_executed == 3 && ch.stats().polls_skipped_delay == 1);
-    CHECK(ch.stats().after_present_armed == 3 && ch.stats().after_present_ignored_unpolled == 1);
+    CHECK(ticked_frames == (std::vector<uint64_t>{4}));  // #2064: frames 1-3 superseded, no catch-up
+    CHECK(ch.stats().polls_executed == 1 && ch.stats().polls_skipped_delay == 0 && ch.stats().polls_superseded == 3);
+    CHECK(ch.stats().after_present_armed == 1 && ch.stats().after_present_ignored_unpolled == 3);
     CHECK(!ch.has_pending());
 
     // 2. Stale session_generation and stale mode_instance rejected cleanly without waking owner.
@@ -881,7 +881,7 @@ void campaign_poll_channel_delayed_stale_and_overflow_1937() {
     CHECK(small_ch.stats().high_water == 16);
     CHECK(small_ch.stats().dropped_overflow == 184);
 
-    // Draining executes at most 1 tick per surviving eligible Begin (<= 8), zero 100-tick catch-up burst.
+    // #2064: draining the backlog runs one tick, for the newest frame: no catch-up burst.
     uint32_t drained_ticks = 0;
     uint64_t prev_fid = 0;
     while (true) {
@@ -891,7 +891,7 @@ void campaign_poll_channel_delayed_stale_and_overflow_1937() {
         prev_fid = d.frame_id;
         ++drained_ticks;
     }
-    CHECK(drained_ticks > 0 && drained_ticks <= 8);
+    CHECK(drained_ticks == 1);
     CHECK(prev_fid == 100);
     CHECK(small_ch.pending_count() == 0);
 }
@@ -1077,8 +1077,7 @@ void dedicated_campaign_runs_2036() {
     game::SimGateInput in;
     in.screen = Screen::Galactic;
     in.session = false;
-    CHECK(game::dedicated_campaign_runs(in, false));
-    CHECK(!game::dedicated_campaign_runs(in, true));  // the battle load screen
+    CHECK(game::dedicated_campaign_runs(in));  // #2062: also under a Fight's battle load screen (the push needs ticks)
     void (*const holds[])(game::SimGateInput&) = {
         [](game::SimGateInput& i) { i.movie_pauses_game = true; }, [](game::SimGateInput& i) { i.battle_zoom = true; },
         [](game::SimGateInput& i) { i.load_intro = true; },        [](game::SimGateInput& i) { i.paused = true; },
@@ -1089,7 +1088,7 @@ void dedicated_campaign_runs_2036() {
     for (const auto set : holds) {
         game::SimGateInput held = in;
         set(held);
-        CHECK(!game::dedicated_campaign_runs(held, false));
+        CHECK(!game::dedicated_campaign_runs(held));
     }
 }
 

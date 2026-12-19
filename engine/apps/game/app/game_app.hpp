@@ -114,6 +114,11 @@ using namespace alamo;
 using namespace alamo::game;
 using Clock = std::chrono::steady_clock;
 
+// #2064: a Clock time as profile::now_ns() counts it (both steady_clock): the dedicated owner's battle pacing origin is
+// the App's t0_, the clock its campaign poll times (ms_since(t0_)) come from, so GameSession's pacing sees one clock.
+inline int64_t clock_ns(Clock::time_point t) {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count();
+}
 inline double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 inline uint64_t final_crc(const CrcLog& log) { return log.records.empty() ? 0 : log.records.back().combined; }
 
@@ -807,6 +812,8 @@ private:
     bool enter_session(std::unique_ptr<GameSession> next, std::string path, const commands::CommandRecording* replay);
     bool start_session(const SessionSpec& spec);
     void step_dedicated_live_session();
+    void report_stopped_owner(game::LiveSessionHost& live);
+    void note_owner_tick_time(const game::LiveSessionHost& live, uint32_t drained);
     // the run options every new session takes (--seed, --battle-max-frames, --fleet-groups, kBattleEndHoldFrames).
     SessionOptions session_options() const;
     void session_started(const std::vector<std::string>& diag);  // the UI / presentation reset for a new session_
@@ -825,6 +832,7 @@ private:
     std::optional<bool> load_save_dedicated(const std::string& path, bool allow_different_data);
     void show_different_data_load(const std::string& path, const std::string& err);  // mcx3 t05 "Load anyway"
     std::string session_title() const;  // the campaign's display name / the skirmish map (save descriptions)
+    const SessionSpec* running_spec() const;  // #2068 the inline session's, else the dedicated host's; null without one
     // from_save: the battle came back with a save taken during it (the Mission load dialogs, legacy docs/re/UI.md §5.1).
     void begin_battle(bool from_save = false);
     void start_battle_view() override;

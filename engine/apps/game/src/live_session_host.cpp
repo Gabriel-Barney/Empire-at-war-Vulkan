@@ -7,6 +7,7 @@
 
 #include "alamo/core/profile.hpp"
 #include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/economy.hpp"
 #include "alamo/galactic/victory.hpp"
 #include "alamo/game/galactic_hud_feed.hpp"
 #include "alamo/game/galactic_panel_capture.hpp"
@@ -299,12 +300,38 @@ void LiveSessionHost::capture_story_delta_on_owner(const GameSession& session, c
     const bool in_battle = session.in_battle();
     if (in_battle && !cursors.prev_in_battle) ++cursors.battle_seq;
     cursors.prev_in_battle = in_battle;
+    const galactic::GalacticSim* g = session.galaxy();
     if (const auto b = sim::live_battle_view(session.battle())) {
         out_state.battle_frame = b->frame();
+        // #2068: the countdown column's retreat timer (App::build_countdown_column)
+        const int32_t rp = b->retreating_player();
+        const float left = b->retreat_seconds_left();
+        if (g && rp >= 0 && left >= 0.0f && static_cast<size_t>(rp) < g->players().size()) {
+            const uint32_t fi = g->players()[static_cast<size_t>(rp)].faction;
+            if (fi < g->rules().factions.size()) {
+                const galactic::FactionRules& fr = g->rules().factions[fi];
+                out_state.retreat_player = rp;
+                out_state.retreat_seconds = left;
+                out_state.retreat_land = !b->is_space();
+                out_state.retreat_faction_label =
+                    std::string(fr.xml_text(out_state.retreat_land ? "Land_Retreat_Countdown_Text_ID" : "Space_Retreat_Countdown_Text_ID"));
+                out_state.retreat_faction_rgba =
+                    std::string(fr.xml_text(out_state.retreat_land ? "Land_Retreat_Countdown_Color_RGBA" : "Space_Retreat_Countdown_Color_RGBA"));
+            }
+        }
     }
-    if (const galactic::GalacticSim* g = session.galaxy()) {
+    if (g) {
         out_state.galactic_day = static_cast<uint64_t>(g->galactic_day());
+        for (const galactic::PlanetState& p : g->planets())  // #2068: the countdown column's build timers
+            for (const auto& q : p.queue) {
+                if (q.empty()) continue;
+                const galactic::BuildEntry& e = q.front();
+                if (e.type >= g->rules().types.size() || !g->rules().types[e.type].build_countdown_timer) continue;
+                out_state.build_timers.push_back(
+                    {static_cast<int32_t>(e.type), galactic::econ::timer_remaining_seconds(e.start, e.duration, g->frame())});
+            }
     }
+    out_state.skirmish_map_planet = session.skirmish_map_planet();
 
     out_batch = LiveStoryBatch{};
     const sim::TacticalMode* tm = in_battle ? session.host().modes().top_tactical() : nullptr;
@@ -777,6 +804,8 @@ bool LiveSessionHost::start(LiveSessionConfig cfg, std::string* err) {
     owner_cfg.crc_cadence = cfg.crc_cadence;
     owner_cfg.max_ticks = cfg.max_ticks;
     owner_cfg.realtime_pacing = cfg.realtime_pacing;
+    owner_cfg.allow_isolated_profile = cfg.allow_isolated_profile;
+    owner_cfg.keep_tick_timings = cfg.keep_tick_timings;
     owner_cfg.start_paused = cfg.start_paused;
     owner_cfg.skip_initial_capture = cfg.skip_initial_capture;
     owner_cfg.queue_capacity = cfg.queue_capacity == 0 ? 1 : cfg.queue_capacity;
@@ -877,7 +906,9 @@ bool LiveSessionHost::wake_controls() {
             }
         }
         // #2033: a control that changed the galactic panels while no tick runs (paused) publishes them now.
-        const bool refresh = summary.galactic_panels_dirty && session.paused() && !session.in_battle();
+        // #2068: so does an order placed while paused (the panels' paused orders).
+        const bool refresh = (summary.galactic_panels_dirty || summary.commands_scheduled > 0) && session.paused() &&
+                             !session.in_battle();
         const bool stepped = summary.single_step_requested && session.single_step_tick();
         if (!stepped && !refresh) return;
 
@@ -948,6 +979,21 @@ void LiveSessionHost::begin_run(int64_t t0_ns) {
     if (owner_) owner_->begin_run(t0_ns);
 }
 
+bool LiveSessionHost::take_owner_stop(std::string* why) {
+    if (stop_reported_ == owner_.get() || !owner_stopped(why)) return false;
+    stop_reported_ = owner_.get();
+    return true;
+}
+
+bool LiveSessionHost::owner_stopped(std::string* why) const {
+    if (!owner_ || owner_->running()) return false;
+    if (why) {
+        *why = owner_->error();
+        if (why->empty()) *why = owner_->stop_requested() ? "the owner was stopped" : "the owner left its tick loop";
+    }
+    return true;
+}
+
 bool LiveSessionHost::post_campaign_begin(uint64_t frame_id, uint32_t now_ms) {
     if (!campaign_poll_) return false;
     uint64_t gen = 0;
@@ -1006,6 +1052,13 @@ std::optional<LiveBattleEnterSnapshot> LiveSessionHost::take_battle_enter() {
 std::optional<LiveBattleEnterSnapshot> LiveSessionHost::battle_enter() const {
     std::lock_guard<std::mutex> lk(state_->mu);
     return state_->battle_enter;
+}
+
+void LiveSessionHost::set_gate_hold(bool held) {
+    if (!owner_ || (gate_hold_owner_ == owner_.get() && gate_hold_ == held)) return;
+    gate_hold_owner_ = owner_.get();
+    gate_hold_ = held;
+    owner_->set_gate_hold(held);
 }
 
 bool LiveSessionHost::resume_after_battle_enter() {
@@ -1128,6 +1181,8 @@ bool LiveSessionHost::replace_from_save(std::string save_path, bool allow_differ
     cand_cfg.crc_cadence = cfg_.crc_cadence;
     cand_cfg.max_ticks = cfg_.max_ticks;
     cand_cfg.realtime_pacing = cfg_.realtime_pacing;
+    cand_cfg.allow_isolated_profile = cfg_.allow_isolated_profile;
+    cand_cfg.keep_tick_timings = cfg_.keep_tick_timings;
     // Keep candidate paused until state_ and coordinator_ are promoted, eliminating any pre-promotion tick race.
     cand_cfg.start_paused = true;
     cand_cfg.skip_initial_capture = cfg_.skip_initial_capture;

@@ -90,6 +90,18 @@ struct LiveStoryState {
     uint64_t host_frame = 0;
     uint64_t battle_frame = 0;
     uint64_t galactic_day = 0;
+    // #2068: the HUD fields inline play reads from the session (App::build_countdown_column, battle_place).
+    struct BuildTimer {
+        int32_t type = -1;  // the queue head's type (Build_Countdown_Timer)
+        float remaining = 0.0f;
+    };
+    std::vector<BuildTimer> build_timers;  // planet order, each planet's ground queue first
+    int32_t retreat_player = -1;           // TacticalBattle::retreating_player
+    float retreat_seconds = -1.0f;
+    bool retreat_land = false;
+    std::string retreat_faction_label;  // the faction's Land_ / Space_Retreat_Countdown_Text_ID
+    std::string retreat_faction_rgba;   // ... _Color_RGBA
+    std::string skirmish_map_planet;    // GameSession::skirmish_map_planet
 };
 
 // #2061: the pause and fast-forward the player asked for, shown over the owner's published LiveStoryState until the
@@ -232,6 +244,10 @@ struct LiveSessionConfig {
     bool skip_initial_capture = true;
     size_t queue_capacity = 2;
     uint64_t max_ticks = 0;
+    // The frame overlay's tick profiler stays on while the owner runs: its ticks record on their own thread (#1918)
+    // instead of stopping the owner (SimOwnerConfig::allow_isolated_profile).
+    bool allow_isolated_profile = true;
+    size_t keep_tick_timings = 4096;  // SimOwnerConfig::keep_tick_timings (0 = every tick, as the benchmarks)
     StoryTextLookup story_text;
     CommandAdmissionQueue* admission_queue = nullptr;
     MediaGateFence* media_gate = nullptr;
@@ -273,6 +289,12 @@ public:
     // Releases start_paused gate with monotonic wall-clock origin (0 => now).
     void begin_run(int64_t t0_ns = 0);
 
+    // True once the owner thread has left its tick loop (failed, cancelled or stopped) while this host still holds it:
+    // the session no longer ticks. *why gets the owner's error, or a reason when it has none.
+    bool owner_stopped(std::string* why = nullptr) const;
+    // owner_stopped, reported once per owner (the App's console / screen notice).
+    bool take_owner_stop(std::string* why = nullptr);
+
     // #1928 (14a): Async save eligibility probes.
     bool request_save_eligibility(uint64_t dialog_instance);
     std::optional<SaveEligibilityResult> poll_save_eligibility();
@@ -302,6 +324,9 @@ public:
     std::optional<LiveBattleEnterSnapshot> take_battle_enter();
     std::optional<LiveBattleEnterSnapshot> battle_enter() const;
     bool resume_after_battle_enter();
+    // #2063: the App's sim gate hold (inline sim_tick_plan's pause menu, dialogs, pause movies, ...) for the owner's
+    // battle ticks; sent to the owner when it changes (a promoted save-load owner starts unheld and gets it again).
+    void set_gate_hold(bool held);
     std::optional<LiveAutoResolveSnapshot> take_auto_resolve();
     std::optional<LiveCampaignEndSnapshot> campaign_end() const;
     std::shared_ptr<const render::GalacticPanelSnapshot> latest_galactic_panels() const;
@@ -363,6 +388,9 @@ private:
     std::shared_ptr<State> state_;
     std::unique_ptr<CampaignPollChannel> campaign_poll_;
     std::unique_ptr<SimOwner> owner_;
+    const SimOwner* stop_reported_ = nullptr;  // take_owner_stop: the owner whose stop was already reported
+    const SimOwner* gate_hold_owner_ = nullptr;  // set_gate_hold: the owner gate_hold_ was last sent to
+    bool gate_hold_ = false;
     SessionSaveCoordinator coordinator_;
     LiveSessionConfig cfg_;
     uint64_t high_water_gen_ = 0;

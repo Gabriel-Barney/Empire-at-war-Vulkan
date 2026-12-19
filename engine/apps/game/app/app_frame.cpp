@@ -770,7 +770,8 @@ void App::frame() {
     // fleets and ships, the battle for a fleet group, #176).
     auto& prompt = session_ui_.panels.rename;
     if (prompt.active()) {
-        if (screen() != (prompt.fleet_group() ? Screen::Battle : Screen::Galactic) || !session_ || ui_.gui.has_focus()) {
+        if (screen() != (prompt.fleet_group() ? Screen::Battle : Screen::Galactic) || (!session_ && !dedicated_live()) ||
+            ui_.gui.has_focus()) {  // #2068 a dedicated session's prompt stays open
             prompt.close();
         } else {
             const ui::RenamePrompt::Result r =
@@ -866,6 +867,8 @@ void App::frame() {
         ui_.load.update(controls_.gui_events, lev);
         for (const ui::LoadScreenEvent& e : lev)
             if (e.kind == ui::LoadScreenEvent::Kind::Begin && session_ui_.transition.load_begin(*this)) {
+                if (auto* live = game::live_session_host_ptr(session_ui_.live_sim); live && !session_)
+                    (void)live->resume_after_battle_enter();  // #2062: the dedicated battle's first tick
                 audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
                 // #1490: play the letterboxed space battle entry fly-in before revealing the tactical HUD
                 // (when In_Game_Cinematics is on and not suppressed by a linked story battle).

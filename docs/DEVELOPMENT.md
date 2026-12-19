@@ -80,6 +80,23 @@ the requested output. Client permissions and repository protections still apply.
    (`--no-build` for changes that need no rebuild). Report the PR URL, merge SHA and sync result.
    If blocked at any step, preserve local work and report the last completed step and the blocker.
 
+### Several pull requests at once
+
+When one piece of work (an issue run, a roadmap box, several tickets) has more than one PR open, land them so the
+PRs still open never need a rebase:
+
+- **Plan for independence.** Branch each PR from `origin/main` and give it files no other open PR touches. When two
+  tickets must edit the same files, put them in one PR, or hold the second until the first has merged and then branch
+  it from the new `main`. Stack PRs only when one truly needs the other's code.
+- **Merge one at a time.** Merge a PR only once no other merge is in flight, then confirm it with step 6 before
+  merging the next. Before each merge, check that its files do not overlap another open PR of the run
+  (`gh pr diff <PR> --name-only`); where they do, merge the one the other builds on first.
+- **Stacks merge bottom first.** Turn on auto-merge for the bottom PR only. A squash merge leaves the next PR's base
+  commits off `main`, so retarget it to `main` (`gh pr edit <PR> --base main`) and rebase it only if GitHub then
+  reports a conflict. Otherwise put every issue's `Closes` line in the top PR and land the stack as one.
+- **When a rebase is unavoidable**, rebase only the PR that conflicts, repeat verification on the new head and record
+  it as a step that broke this rule, so the next plan splits the work differently.
+
 ## Continuous integration
 
 `.github/workflows/landing.yml` runs on every pull request into `main` and reports one required status, `landing`.
