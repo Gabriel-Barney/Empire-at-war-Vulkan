@@ -56,7 +56,9 @@ public:
 
     // Loads `paths` (already in load order). Appends to `library`. The paths' load VMs are built through
     // `pf` (one job per path, committed in path order: the result does not depend on it); `files` must allow
-    // concurrent reads (the VFS and DirectoryProvider do).
+    // concurrent reads (the VFS and DirectoryProvider do). The jobs run with the engine bindings blocked (#2037: a
+    // load-time GlobalValue.Set or other host call from two jobs would race); a path whose script made such a call is
+    // built again on this thread, in path order, with its bindings live.
     size_t load(const FileProvider& files, const std::vector<std::string>& paths, const AiDefinitions& defs,
                 PlanLibrary& library, std::vector<std::string>* diag, const ParallelFor& pf = serial_for);
     // #109: the same load, taking over the VMs `ahead` built for it (PlanPrebuild): waits for its jobs, then commits
@@ -135,8 +137,10 @@ private:
         std::vector<std::string> diag;   // this path's messages after the duplicate test
         uint64_t blocked_calls = 0;      // engine calls refused while it was built (PlanPrebuild's test)
     };
+    // blocked: the VM runs with its engine bindings blocked (lua::LuaVm::set_bindings_blocked) and b.blocked_calls
+    // counts the calls it refused (load()'s parallel jobs, PlanPrebuild's jobs).
     void build_path(const FileProvider& files, const std::string& path, const AiDefinitions& defs, Built& b,
-                    std::vector<uint8_t>& bytes) const;
+                    std::vector<uint8_t>& bytes, bool blocked = false) const;
     // the results committed in path order on this thread (load()'s serial part)
     size_t commit(const std::vector<std::string>& paths, std::vector<Built>& built, PlanLibrary& library,
                   std::vector<std::string>* diag);
@@ -151,12 +155,13 @@ private:
     };
     // make_vm without the count: safe on any thread while setup_ is (load's jobs).
     std::unique_ptr<lua::LuaVm> build_vm(const std::string& name, const std::string& chunk, const std::string& chunk_name,
-                                         std::string* err, bool legacy_require = false, uint64_t* blocked_calls = nullptr) const;
+                                         std::string* err, bool legacy_require = false, uint64_t* blocked_calls = nullptr,
+                                         bool blocked = false) const;
     // load()'s VM of one plan file: the chunk, PlanDefinitionLoad, Base_Definitions, the definition read (`def`, which
     // carries name and file; `*def_ok`), the logs cleared on success. Null when the chunk or Base_Definitions failed.
     std::unique_ptr<lua::LuaVm> build_load_vm(const std::string& source, const AiDefinitions& defs, PlanDefinition& def,
                                               bool* def_ok, std::vector<std::string>* diag, bool legacy_require,
-                                              uint64_t* blocked_calls = nullptr) const;
+                                              uint64_t* blocked_calls = nullptr, bool blocked = false) const;
     VmSetup setup_;
     // the files the VMs' require / dofile / loadfile read (host.files), cached for every VM of this runtime:
     // one plan load requires the same libraries in every plan VM, each through up to 22 script-root lookups. Bytes

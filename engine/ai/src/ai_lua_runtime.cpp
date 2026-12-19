@@ -184,13 +184,14 @@ std::unique_ptr<lua::LuaVm> PlanScriptRuntime::make_vm_from_file(const FileProvi
 
 std::unique_ptr<lua::LuaVm> PlanScriptRuntime::build_vm(const std::string& name, const std::string& chunk,
                                                          const std::string& chunk_name, std::string* err,
-                                                         bool legacy_require, uint64_t* blocked_calls) const {
+                                                         bool legacy_require, uint64_t* blocked_calls, bool blocked) const {
     lua::LuaVmOptions opt;
     opt.script_name = name;
     opt.legacy_require = legacy_require;
     lua::LuaHost host = setup_.host ? setup_.host() : lua::LuaHost{};
     host.files = read_cache_->wrap(host.files);
     auto vm = std::make_unique<lua::LuaVm>(host, opt);
+    if (blocked) vm->set_bindings_blocked(true);  // before anything runs in it
     if (setup_.prepare) setup_.prepare(*vm);
     std::string e;
     const bool ok = vm->run(chunk, chunk_name, &e);
@@ -204,10 +205,10 @@ std::unique_ptr<lua::LuaVm> PlanScriptRuntime::build_vm(const std::string& name,
 
 std::unique_ptr<lua::LuaVm> PlanScriptRuntime::build_load_vm(const std::string& source, const AiDefinitions& defs,
                                                               PlanDefinition& def, bool* def_ok, std::vector<std::string>* diag,
-                                                              bool legacy_require, uint64_t* blocked_calls) const {
+                                                              bool legacy_require, uint64_t* blocked_calls, bool blocked) const {
     const std::string& path = def.file;
     std::string err;
-    std::unique_ptr<lua::LuaVm> vm = build_vm(def.name, source, path, &err, legacy_require, blocked_calls);
+    std::unique_ptr<lua::LuaVm> vm = build_vm(def.name, source, path, &err, legacy_require, blocked_calls, blocked);
     if (!vm) {
         if (diag) diag->push_back(err);
         return nullptr;
@@ -231,27 +232,41 @@ std::unique_ptr<lua::LuaVm> PlanScriptRuntime::build_load_vm(const std::string& 
 }
 
 void PlanScriptRuntime::build_path(const FileProvider& files, const std::string& path, const AiDefinitions& defs, Built& b,
-                                   std::vector<uint8_t>& bytes) const {
+                                   std::vector<uint8_t>& bytes, bool blocked) const {
     if (!files.read(path, bytes)) return;
     b.read = true;
     b.name = file_base_name(path);
     b.source.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
     b.def.name = b.name;
     b.def.file = path;
-    b.vm = build_load_vm(b.source, defs, b.def, &b.def_ok, &b.diag, false, &b.blocked_calls);
+    b.vm = build_load_vm(b.source, defs, b.def, &b.def_ok, &b.diag, false, &b.blocked_calls, blocked);
 }
 
 size_t PlanScriptRuntime::load(const FileProvider& files, const std::vector<std::string>& paths, const AiDefinitions& defs,
                                PlanLibrary& library, std::vector<std::string>* diag, const ParallelFor& pf) {
     // each path's load VM (read, chunk, Base_Definitions, definition globals) is built on its own job: per-path
-    // outputs, nothing outside the new VM is written (the bindings attach the host by pointer; the shipped plans'
-    // chunks and Definitions() only set their own globals). The results are committed below in path order on this
-    // thread, which takes the VMs over, so the library, the pools, vms_created() and the diagnostics are the serial ones.
+    // outputs, nothing outside the new VM is written. The jobs block the engine bindings (#2037): the shipped plans'
+    // chunks and Definitions() only set their own globals and call the load-safe bindings, but a mod's plan may call
+    // GlobalValue.Set or another host binding while it loads, and two jobs would race on the host. Such a path is
+    // built again below on this thread, in path order, with its bindings live. The results are committed in path
+    // order on this thread, which takes the VMs over, so the library, the pools, vms_created() and the diagnostics
+    // are the serial ones.
     std::vector<Built> built(paths.size());
     pf(static_cast<uint32_t>(paths.size()), 1, [&](uint32_t begin, uint32_t end) {
         std::vector<uint8_t> bytes;
-        for (uint32_t i = begin; i < end; ++i) build_path(files, paths[i], defs, built[i], bytes);
+        for (uint32_t i = begin; i < end; ++i) build_path(files, paths[i], defs, built[i], bytes, true);
     });
+    std::vector<uint8_t> bytes;
+    for (size_t i = 0; i < paths.size(); ++i) {
+        Built& b = built[i];
+        if (b.vm) b.vm->claim_ownership();  // a job worker made it; that job has finished
+        if (b.blocked_calls == 0) {
+            if (b.vm) b.vm->set_bindings_blocked(false);
+            continue;
+        }
+        b = Built{};
+        build_path(files, paths[i], defs, b, bytes);
+    }
     return commit(paths, built, library, diag);
 }
 
