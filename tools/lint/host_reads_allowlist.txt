@@ -79,9 +79,6 @@ engine/apps/game/app/app_screens.cpp	App::fill_cursor_hover	indirect_helper	cons
 engine/apps/game/app/app_screens.cpp	App::open_story_summary	direct_host	if (sim::StorySession* story = session_->host().story()) story->mark_holocron_read(v.selected_index);	1
 engine/apps/game/app/app_screens.cpp	App::render_alpha	direct_host	const uint32_t pace = session_->host().pacing().period_ms();	1
 engine/apps/game/app/app_screens.cpp	App::save_game_as	direct_host	std::printf( PRIu64 , path.c_str(), session_->host().frame());	1
-engine/apps/game/app/app_screens.cpp	App::show_battle_end	indirect_helper	const sim::CampaignBattles* cb = session_ ? session_->battles() : nullptr;	1
-engine/apps/game/app/app_screens.cpp	App::show_battle_end	indirect_helper	for (const sim::BattleHostState::RemovalRecord& r : session_->battles()->last_battle_losses()) dead.push_back({r.owner, 	1
-engine/apps/game/app/app_screens.cpp	App::show_battle_end	indirect_helper	if (session_ && session_->battles())	1
 engine/apps/game/app/app_screens.cpp	App::show_campaign_end	direct_host	sim::SimHost& host = session_->host();	1
 engine/apps/game/app/app_screens.cpp	App::show_campaign_end	indirect_helper	sim::SimHost& host = session_->host();	1
 engine/apps/game/app/app_screens.cpp	App::story_controls_locked	direct_host	if (sim::StorySession* story = session_ ? session_->host().story() : nullptr)	1

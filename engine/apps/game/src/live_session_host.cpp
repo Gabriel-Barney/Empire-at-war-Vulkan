@@ -1,5 +1,6 @@
 #include "alamo/game/live_session_host.hpp"
 
+#include <algorithm>
 #include <deque>
 #include <mutex>
 #include <utility>
@@ -7,7 +8,9 @@
 #include "alamo/core/profile.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/galactic/victory.hpp"
+#include "alamo/game/galactic_hud_feed.hpp"
 #include "alamo/game/galactic_panel_capture.hpp"
+#include "alamo/game/hud_feeds.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/save_games.hpp"
 #include "alamo/game/game_info.hpp"
@@ -32,6 +35,36 @@ std::string resolve_winner_faction(const GameSession& session, int32_t winner) {
     return fi < g->rules().factions.size() ? g->rules().factions[fi].name : std::string();
 }
 
+}  // namespace
+
+BattleEndFacts capture_battle_end_facts(const GameSession& session, int32_t me) {
+    BattleEndFacts f;
+    const sim::CampaignBattles* cb = session.battles();
+    if (!cb) return f;
+    const galactic::GalacticSim* g = session.galaxy();
+    const sim::CampaignBattles::LastBattleEnd& end = cb->last_battle_end();
+    if (end.valid) {
+        f.valid = true;
+        f.winner = end.winner;
+        f.attacker = end.attacker;
+        f.defender = end.defender;
+        f.frames = end.frames;
+        f.local_bounty = end.bounty_of(me);
+        const int32_t other = end.winner == me ? (end.winner == end.attacker ? end.defender : end.attacker) : end.winner;
+        f.music_faction = resolve_winner_faction(session, other);
+    }
+    for (const sim::BattleHostState::RemovalRecord& r : cb->last_battle_losses()) {
+        f.losses.push_back({r.owner, r.object_type});
+        if (g && is_named_hero(*g, r.object_type) &&
+            std::find(f.named_hero_types.begin(), f.named_hero_types.end(), r.object_type) == f.named_hero_types.end())
+            f.named_hero_types.push_back(r.object_type);
+    }
+    f.local_benefits_from_corruption = g && benefits_from_corruption(*g, me);
+    return f;
+}
+
+namespace {
+
 LiveBattleEndSnapshot capture_battle_end(const GameSession& session, int32_t local_player, uint64_t battle_mode,
                                          bool autosave_written, const std::string& autosave_path) {
     LiveBattleEndSnapshot end;
@@ -51,6 +84,7 @@ LiveBattleEndSnapshot capture_battle_end(const GameSession& session, int32_t loc
         end.battle_log = b->log();
         end.ai_log = b->ai_log();
     }
+    end.facts = capture_battle_end_facts(session, local_player);
     return end;
 }
 
