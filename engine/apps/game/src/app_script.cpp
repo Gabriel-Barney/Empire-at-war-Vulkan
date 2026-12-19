@@ -87,6 +87,10 @@ std::vector<ScriptStep> script::make_script(const SmokeOptions& opt, AppProbe& p
                  },
                  static_cast<uint32_t>(last_shot) + 1200u});
     s.push_back(step_wait("menu shown", [](AppProbe& a) { return a.ui().gui.top() != nullptr && a.frames() > 2; }, 600));
+    if (opt.smoke == "dedicated") {
+        add_dedicated_steps(s);
+        return s;
+    }
     if (opt.smoke == "saveload") {  // N1 follow-up: the save / load menus driven like a player (app_script_saveload.cpp)
         add_saveload_steps(s);
         return s;

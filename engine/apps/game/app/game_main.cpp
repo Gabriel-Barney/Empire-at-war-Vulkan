@@ -13,7 +13,7 @@
 //                   (F11 toggles it) / tick profiler + per-phase frame report at exit (frame_overlay.hpp)
 //                   [--crc-every N]   hash the sim every N ticks (a profiled smoke at the live game's 64 measures
 //                   what play pays; the smoke's default, every tick, adds the AI state hash to each tick)
-//        alamo_game --smoke skirmish|campaign|land|saveload --png-dir DIR [...]   scripted input through the real menus
+//        alamo_game --smoke skirmish|campaign|land|saveload|dedicated --png-dir DIR [...]   scripted input through the real menus
 //                   (tests; saveload: the save / load menus, app_script_saveload.cpp);
 //                   ends with the presentation-on/off check (the run's per-tick CRC log == a fresh presentation-free
 //                   replay of its recorded command stream) and 0 validation messages. Exit 0 "skipped" without data.
@@ -126,7 +126,7 @@ bool App::init() {
     uint32_t render_worker_count = 0;
     uint32_t bg_worker_count = 0;
     const bool want_split_pools =
-        bench_live_battle() || (opt_.sim_thread == "dedicated" && !bench_active() && opt_.smoke.empty());
+        bench_live_battle() || (opt_.sim_thread == "dedicated" && !bench_active() && !smoke_keeps_inline());
     if (want_split_pools) {
         const bool split = opt_.frame_policy != "shared" || (!bench_active() && opt_.sim_thread == "dedicated");
         const auto topology = jobs::read_cpu_topology();
@@ -214,10 +214,10 @@ bool App::init() {
             if (bench_live_battle() && opt_.sim_owner == "dedicated" && gpu_.render_pool != nullptr && render_worker_count > 0) {
                 effective = "dedicated";
                 fallback_reason = "none";
-            } else if (!bench_active() && opt_.smoke.empty() && gpu_.render_pool != nullptr && render_worker_count > 0) {
+            } else if (!bench_active() && !smoke_keeps_inline() && gpu_.render_pool != nullptr && render_worker_count > 0) {
                 effective = "dedicated";
                 fallback_reason = "eligible_skirmish_and_campaign";
-            } else if (!opt_.smoke.empty()) {
+            } else if (smoke_keeps_inline()) {
                 fallback_reason = "smoke_inline";
             } else if (bench_active() && !bench_live_battle()) {
                 fallback_reason = "fixed_benchmark_inline";
@@ -743,7 +743,8 @@ int App::run() {
                         totals_.reward_speeches);  // L1/S4 wave 1
         }
         for (const std::string& n : control().notes) std::printf("note: %s\n", n.c_str());
-        const bool crc = finished && crc_check();
+        // #2046: the dedicated sim thread records no command stream to replay (crc_check): the script's checks stand alone
+        const bool crc = finished && (opt_.smoke == "dedicated" || crc_check());
         if (!finished || !crc || !script_.control.smoke_ok) rc = 1;
     }
     shutdown();
@@ -903,7 +904,11 @@ static const GameFlag kGameFlags[] = {
     {"--cache-dir", true, "", false, [](FT& t, const GF&, FV v) { t.opt.cache_dir = v; return true; }},
     {"--png-dir", true, "", false, [](FT& t, const GF&, FV v) { t.opt.png_dir = v; return true; }},
     // Checked after the loop (one_of_index on this row), so an --export-save run never looks at it.
-    {"--smoke", true, "skirmish|campaign|land|saveload", false, [](FT& t, const GF&, FV v) { t.opt.smoke = v; return true; }},
+    {"--smoke", true, "skirmish|campaign|land|saveload|dedicated", false, [](FT& t, const GF&, FV v) {
+         t.opt.smoke = v;
+         if (v == "dedicated") t.opt.sim_thread = "dedicated";  // #2046: the App on the dedicated sim thread
+         return true;
+     }},
     {"--movie", true, "", false, [](FT& t, const GF&, FV v) { t.opt.movies.push_back(v); return true; }},
     {"--no-intro", false, "", false, [](FT& t, const GF&, FV) { t.opt.intro = false; return true; }},
     {"--attract", false, "", false, [](FT& t, const GF&, FV) { t.opt.attract = true; return true; }},

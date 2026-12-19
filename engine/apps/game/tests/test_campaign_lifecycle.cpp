@@ -27,6 +27,7 @@
 #include "alamo/commands/recording.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/sim_crc.hpp"
+#include "alamo/core/profile.hpp"
 #include "alamo/game/battle_audio_batch.hpp"
 #include "alamo/game/battle_notice_batch.hpp"
 #include "alamo/game/command_admission.hpp"
@@ -1531,22 +1532,26 @@ void test_dedicated_app_entry_points_2046(const CampaignFixture& f) {
     const size_t base_vms = lua::live_lua_vm_count();
     jobs::JobSystem js{jobs::JobSystemConfig{2}};
     game::CommandAdmissionQueue q;
+    game::MediaGateFence gate;  // the App's: shared by the owner a load replaces and its successor
     {
         game::LiveSessionConfig cfg;
+        cfg.media_gate = &gate;
         cfg.data = &f.data;
         cfg.sim_js = &js;
         cfg.spec = f.make_campaign_spec(2046);
         cfg.saves_dir = path_to_utf8(f.saves_dir);
         cfg.session_title = "Dedicated App 2046";
         cfg.playthrough = "pt_2046";
-        cfg.realtime_pacing = false;
+        cfg.realtime_pacing = true;  // as App's DedicatedCampaignConfig: realtime, started paused, begin_run by the App
         cfg.enable_campaign_poll = true;
-        cfg.start_paused = false;
+        cfg.start_paused = true;
+        cfg.skip_initial_capture = false;
         cfg.admission_queue = &q;
         game::LiveSessionHost host;
         std::string err;
         CHECK(host.start(std::move(cfg), &err));
         if (!err.empty()) std::fprintf(stderr, "2046 start err: %s\n", err.c_str());
+        host.begin_run(profile::now_ns());
         uint64_t fid = 1;
         uint32_t clock_ms = 1000;
         for (int i = 0; i < 4; ++i) CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
@@ -1586,7 +1591,14 @@ void test_dedicated_app_entry_points_2046(const CampaignFixture& f) {
         std::string rep_err;
         CHECK(host.replace_from_save(save_path, false, snap, &diff_data, &rep_err));
         CHECK(!diff_data && !snap.in_battle && host.latest_galactic_panels() != nullptr);
-        for (int i = 0; i < 2; ++i) CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+        host.begin_run(profile::now_ns());  // App::load_save_dedicated
+        // the loaded galaxy ticks on from the save (the owner's story state follows its frames)
+        const uint64_t loaded_tick = host.story_state().host_frame;
+        for (int i = 0; i < 8; ++i) CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+        std::printf("2046: loaded at %llu, after 8 polls %llu (owner ticks %llu)\n", static_cast<unsigned long long>(loaded_tick),
+                    static_cast<unsigned long long>(host.story_state().host_frame),
+                    static_cast<unsigned long long>(host.owner()->ticks_completed()));
+        CHECK(host.story_state().host_frame > loaded_tick);
         CHECK(host.owner() != nullptr && host.campaign_poll() != nullptr);
         // 4. No stop_and_join: the host's destructor ends the owner (App::shutdown without a prior end_session).
     }

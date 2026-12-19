@@ -159,7 +159,7 @@ void answer_campaign_start_pick(std::vector<ScriptStep>& s) {
                  }, second.timeout_frames});
     s.push_back(step_if_control(d, "IDC_NEUTRALIZE_HERO_BUTTON", step_click_control(d, "IDC_NEUTRALIZE_HERO_BUTTON")));
     s.push_back(step_wait("campaign-start pick answered", [d](AppProbe& a) { return a.ui().gui.find(d) == nullptr; }, 120));
-    s.push_back(step_wait("galaxy running", [](AppProbe& a) { return a.session() && !a.session()->pause_requested(); }, 120));
+    s.push_back(step_wait("galaxy running", [](AppProbe& a) { return (a.session() || a.dedicated_live()) && !a.sim_paused(); }, 120));
 }
 
 void close_auto_holocron(std::vector<ScriptStep>& s) {

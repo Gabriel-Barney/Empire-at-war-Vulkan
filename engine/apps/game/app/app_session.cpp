@@ -780,7 +780,7 @@ SessionOptions App::session_options() const {
 }
 
 bool App::start_session(const SessionSpec& spec) {
-    if (opt_.sim_thread == "dedicated" && !bench_active() && opt_.smoke.empty()) {
+    if (opt_.sim_thread == "dedicated" && !bench_active() && !smoke_keeps_inline()) {
         if (spec.kind == SessionKind::Skirmish && !spec.attract && gpu_.render_pool != nullptr) {
             driver_.stop();
             end_session();

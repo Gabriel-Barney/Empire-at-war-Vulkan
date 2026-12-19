@@ -114,7 +114,7 @@ if(TARGET alamo_ui_hud)  # OI host: hotkey table + menus (game_controls.hpp)
   target_compile_definitions(alamo_game_core PUBLIC ALAMO_GAME_HAVE_CONTROLS=1)
   target_sources(alamo_game_core PRIVATE
     src/app_script.cpp src/script_dialogs.cpp src/script_battle.cpp src/script_galactic.cpp
-    src/app_script_camera.cpp src/app_script_saveload.cpp)
+    src/app_script_camera.cpp src/app_script_saveload.cpp src/app_script_dedicated.cpp)
   target_sources(alamo_game_core PRIVATE src/info_state.cpp src/game_info.cpp)
   target_sources(alamo_game_core PRIVATE src/radar_feed.cpp)  # radar feeds (radar_feed.hpp)
   target_sources(alamo_game_core PRIVATE src/galactic_hud_feed.cpp src/galactic_panels.cpp src/galactic_panel_capture.cpp src/galactic_admission.cpp)
@@ -636,6 +636,12 @@ function(alamo_game_add_exe)
   add_test(NAME alamo_game_smoke_saveload COMMAND alamo_game --smoke saveload --hidden --audio null --png-dir ${_smoke_out}
                                                  --saves-dir ${_smoke_out}/saveload_saves)
   set_tests_properties(alamo_game_smoke_saveload PROPERTIES TIMEOUT 1800 FIXTURES_SETUP alamo_game_smoke_saveload_run)
+  # #2046: a Galactic Conquest on the dedicated sim thread driven through the App (app_script_dedicated.cpp): start, the
+  # galaxy ticking on the owner, pause / resume, the holocron, Save and Load on the same dedicated host, and a shutdown
+  # with the session live. PNGs game_smoke_dedicated_*.png; its own saves folder.
+  add_test(NAME alamo_game_smoke_dedicated COMMAND alamo_game --smoke dedicated --hidden --audio null --png-dir ${_smoke_out}
+                                                  --saves-dir ${_smoke_out}/dedicated_saves)
+  set_tests_properties(alamo_game_smoke_dedicated PROPERTIES TIMEOUT 1800)
   # BM2a: the benchmark mode on the saveload smoke's saves (bench_check.cmake; skipped without them): fixed frames from the
   # battle save and from the galactic save, each twice (same CRC log, identical PNGs); real time from the galactic save
   # twice (frame times reported, same CRC log). BM2b: fixed frames with TAA (bm-high at 640x360) from the battle save, the
