@@ -5,6 +5,11 @@
 #include <cinttypes>
 #include <cstdio>
 
+#include "alamo/core/bytes.hpp"
+#include "alamo/game/save_checkpoint.hpp"
+#include "alamo/game/save_games.hpp"
+#include "bench_threaded.hpp"
+
 namespace alamo_game_app {
 
 const SessionSpec* App::active_spec() const {
@@ -54,6 +59,98 @@ void App::toggle_pause() {
     session_ui_.live_story.state.pause_requested = want;
     std::printf("pause: %s (dedicated, published tick %" PRIu64 ")\n", want ? "requested" : "resumed",
                 session_ui_.live_story.state.host_frame);
+}
+
+// #2041: the owner captures the checkpoint (check_save included); this thread adds the presentation sections inline
+// play's writers give GameSession (presenter, fleet order, build tab, story overlay) and writes the file.
+std::optional<bool> App::save_game_dedicated(const std::string& typed) {
+    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    if (session_ || !live) return std::nullopt;
+    if (menu_.saves.directory.empty()) {
+        save_message(txt("TEXT_SAVE_FAILED", kSaveFailed), "no saved games folder");
+        return true;
+    }
+    game::SaveCheckpointRequest req;
+    req.name = typed;
+    req.title = session_title();
+    req.saved_at = unix_now();
+    req.dir = menu_.saves.directory;
+    if (!menu_.saves.dedicated_pending.empty() || !live->request_save(std::move(req))) {
+        save_message(port_text(kCannotSave), "a save is already in progress");
+        return true;
+    }
+    menu_.saves.dedicated_pending = typed;
+    return true;
+}
+
+void App::poll_dedicated_save() {
+    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    if (!live || menu_.saves.dedicated_pending.empty()) return;
+    std::optional<game::SaveCheckpointResult> cp = live->poll_save_checkpoint();
+    if (!cp) return;
+    const std::string name = std::exchange(menu_.saves.dedicated_pending, std::string());
+    if (cp->cancelled) return;
+    std::string path, err = cp->err;
+    bool written = false;
+    if (cp->ok) {
+        game::GamePresentationSaveData pres;
+        ByteWriter w;
+        session_ui_.presenter.write(w, now_s_);
+        ui_.galactic_hud.write_fleet_order(w);
+        pres.presentation = w.bytes();
+        pres.has_presentation = true;
+        pres.build_tab_space = ui_.galactic_hud.build_space_tab();
+        ByteWriter o;
+        story_.write(o, now_s_);
+        pres.overlay = o.bytes();
+        pres.has_overlay = true;
+        written = game::write_checkpoint_file(*cp, pres, menu_.saves.directory, name, &path, &err);
+    }
+    if (!written) {
+        save_message(cp->refused ? port_text(kCannotSave) : txt("TEXT_SAVE_FAILED", kSaveFailed), err);
+    } else {
+        if (cp->has_pending_crc) (void)live->commit_saved_crc(cp->pending_crc, cp->session_generation);
+        ++menu_.saves.written;
+        std::printf("saves: saved %s at tick %" PRIu64 " (dedicated)\n", path.c_str(), cp->save_tick);
+        screen_line(txt("TEXT_SAVED_OK", U"Game Saved"), ui::Rgba8{255, 255, 255, 255});
+    }
+    ui_.front.refresh_saves();
+}
+
+// #2041: a load while a dedicated campaign runs replaces it on the same host (a fresh SimOwner restores the save beside
+// the running one, which resumes intact when the load fails). Skirmish hosts and replays load inline.
+std::optional<bool> App::load_save_dedicated(const std::string& path, bool allow_different_data) {
+    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    if (session_ || !live || !live->campaign_poll() || path.empty()) return std::nullopt;
+    game::LoadedSessionSnapshot snap;
+    bool different_data = false;
+    std::string err;
+    if (!live->replace_from_save(path, allow_different_data, snap, &different_data, &err)) {
+        if (different_data && !allow_different_data) show_different_data_load(path, err);
+        else save_message(port_text(U"The saved game could not be loaded"), err);
+        return false;
+    }
+    if (bview_.active()) {
+        consume_published_battle_streams();
+        bview_.stop(gpu_);
+    }
+    if (screen() == Screen::Battle) flow_.on(ScreenEvent::BattleOver);
+    session_ui_.admission.session_generation = live->session_generation();
+    session_ui_.admission.selection.reset();
+    session_ui_.panels.clear_route();
+    session_ui_.orders.set_selection({});
+    GalacticView::StartInfo start;
+    if (game::dedicated_campaign_galactic_start(*live, start)) gview_.attach_from_info(start);
+    session_ui_.story_feedback().set_active_context(session_ui_.admission.session_generation, live->mode_instance(), false);
+    drain_live_story(*live);
+    menu_.saves.entered(path, true);
+    if (snap.loaded_with_different_data)
+        control().notes.push_back("loaded with different data: " + path + " (continuing an outdated save on a newer mod version is not supported)");
+    live->begin_run(profile::now_ns());
+    if (!snap.in_battle) audio_.music(MusicScene::Galactic, start.local_faction);  // a battle save: its battle-enter
+    std::printf("saves: loaded %s on the dedicated sim thread (generation %" PRIu64 ", %s)\n", path.c_str(),
+                session_ui_.admission.session_generation, snap.in_battle ? "battle" : "galaxy");
+    return true;
 }
 
 void App::toggle_fleet_cohesion() {

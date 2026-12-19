@@ -965,6 +965,7 @@ void App::step_dedicated_live_session() {
     if (campaign_active) live->post_campaign_begin(frames_, now_ms);
     else live->post_campaign_reset(frames_, now_ms);
 
+    poll_dedicated_save();  // #2041
     bool discontinuity = false;
     const uint32_t drained = game::drain_live_campaign_into(*live, gview_, bview_, discontinuity);
     if (drained > 0) {

@@ -1317,6 +1317,11 @@ void test_transition_saves_and_save_continue_parity_1937(const CampaignFixture& 
         std::string rep_err;
         CHECK(host.replace_from_save(post_wb_save, false, rep_snap, &diff_data, &rep_err));
         CHECK(!diff_data && !rep_snap.in_battle);
+        // #2041: the candidate's staged galactic panels are promoted (no poll yet: they are on_battle_ready's), and
+        // no battle-enter of the outgoing session survives.
+        const auto rep_panels = host.latest_galactic_panels();
+        CHECK(rep_panels != nullptr);
+        CHECK(!host.battle_enter().has_value() && !host.take_battle_enter().has_value());
         host.stop_and_join();
 
         commands::CommandRecording mid_plus_wb = mid_tail_rec;

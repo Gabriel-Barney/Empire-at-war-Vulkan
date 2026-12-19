@@ -611,7 +611,7 @@ void App::host_request(const game::host_req::ClosePanel& r) {
             }
 }
 void App::host_request(const game::host_req::OpenPauseMenu&) {  // the HUD's options button: the in-game menu pauses the sim
-    if (session_ && !ui_.front.pause_menu_open()) {
+    if ((session_ || game::live_session_host_ptr(session_ui_.live_sim)) && !ui_.front.pause_menu_open()) {  // #2041
         menu_.paused = true;
         ui_.front.show_pause_menu();
     }

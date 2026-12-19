@@ -783,6 +783,14 @@ bool attach_dedicated_campaign_battle(LiveSessionHost& live, const BattleView& b
     return live.resume_after_battle_enter();
 }
 
+bool dedicated_campaign_galactic_start(const LiveSessionHost& live, GalacticView::StartInfo& out) {
+    const auto st = std::static_pointer_cast<SharedCampaignCapture>(live.host_context());
+    if (!st) return false;
+    std::lock_guard<std::mutex> lk(st->palette_mu);
+    out = st->galactic_start;
+    return true;
+}
+
 bool set_dedicated_campaign_simplified_colors(LiveSessionHost& live, const render::SimplifiedColors& colors) {
     auto st = std::static_pointer_cast<SharedCampaignCapture>(live.host_context());
     SimOwner* owner = live.owner();
@@ -792,12 +800,12 @@ bool set_dedicated_campaign_simplified_colors(LiveSessionHost& live, const rende
         st->simplified_colors = colors;
         const galactic::GalacticSim* sim = session.galaxy();
         if (!sim) return;
+        std::lock_guard<std::mutex> lk(st->palette_mu);
         const int32_t local = st->galactic_start.local_player;
         st->galactic_start.palette = render::make_galactic_palette(*sim, st->faction_colors, local, colors);
         st->galactic_start.view_options.simplified_colors = colors.on;
-        GalacticView::PaletteUpdate u{st->galactic_start.palette, colors, render::route_friendly_players(*sim, local)};
-        std::lock_guard<std::mutex> lk(st->palette_mu);
-        st->palette_update = std::move(u);
+        st->palette_update = GalacticView::PaletteUpdate{st->galactic_start.palette, colors,
+                                                         render::route_friendly_players(*sim, local)};
     });
 }
 

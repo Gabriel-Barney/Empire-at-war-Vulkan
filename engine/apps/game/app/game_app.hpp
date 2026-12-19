@@ -213,6 +213,10 @@ constexpr uint16_t kVkF11 = 0x7A;  // frame-time overlay toggle (not in the defa
 
 // #154: the only public members are the constructor and run(). The smoke script reaches the running game through the
 // AppProbe base (app_probe.hpp); the overrides below are private, called through AppProbe&.
+// The save dialog's failure lines (app_screens.cpp, app_dedicated.cpp).
+inline constexpr std::u32string_view kSaveFailed = U"Failed to save game. Check available disk space.";
+inline constexpr std::u32string_view kCannotSave = U"The game cannot be saved now";  // [port-text: no retail key]
+
 class App final : public AppProbe, private BattleTransition::View, private BattleTransition::Dolly {
 public:
     explicit App(Options o) : opt_(std::move(o)) {}
@@ -806,6 +810,12 @@ private:
     bool load_save_file(const std::string& path, const commands::CommandRecording* replay = nullptr, bool allow_different_data = false);
     void delete_saved_game(const std::string& name);
     void save_message(std::u32string caption, const std::string& detail);
+    // #2041 (app_dedicated.cpp): dedicated play's save and load through the LiveSessionHost (request_save, then the
+    // checkpoint written here; replace_from_save). save_game_dedicated / load_save_dedicated: nullopt = not dedicated.
+    std::optional<bool> save_game_dedicated(const std::string& typed);
+    void poll_dedicated_save();
+    std::optional<bool> load_save_dedicated(const std::string& path, bool allow_different_data);
+    void show_different_data_load(const std::string& path, const std::string& err);  // mcx3 t05 "Load anyway"
     std::string session_title() const;  // the campaign's display name / the skirmish map (save descriptions)
     // from_save: the battle came back with a save taken during it (the Mission load dialogs, legacy docs/re/UI.md §5.1).
     void begin_battle(bool from_save = false);
