@@ -779,6 +779,7 @@ private:
     bool bench_child_running() const { return driver_.menu.process != nullptr; }
     bool enter_session(std::unique_ptr<GameSession> next, std::string path, const commands::CommandRecording* replay);
     bool start_session(const SessionSpec& spec);
+    void step_dedicated_live_session();
     // the run options every new session takes (--seed, --battle-max-frames, --fleet-groups, kBattleEndHoldFrames).
     SessionOptions session_options() const;
     void session_started(const std::vector<std::string>& diag);  // the UI / presentation reset for a new session_
@@ -834,7 +835,12 @@ private:
     void tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* space_battle);
     std::optional<game::ReticleHit> battle_reticle(const ui::OrderContext& ctx);
     bool present_settled() const override;
-    int32_t local_player() const override { return session_ ? session_->local_player() : (bview_.active() ? bview_.local_player() : 0); }
+    int32_t local_player() const override {
+        if (session_) return session_->local_player();
+        if (bview_.active()) return bview_.local_player();
+        if (const auto gp = galactic_panels()) return gp->local_player;
+        return 0;
+    }
     // the session's galaxy / running tactical battle, nullptr without a session.
     const galactic::GalacticSim* galaxy() const { return session_ ? session_->galaxy() : nullptr; }
     const sim::TacticalBattle* battle() const override { return session_ ? session_->battle() : nullptr; }

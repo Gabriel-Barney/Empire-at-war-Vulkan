@@ -1,5 +1,6 @@
 // alamo_game App: screens, panels, saves, battle prompts, holocron / encyclopedia, cursor (split from game_main.cpp).
 #include "game_app.hpp"
+#include "alamo/game/live_session_host.hpp"
 #include "present_latency.hpp"
 #include "alamo/data/values.hpp"  // trim
 #include "alamo/vfs/vfs.hpp"  // q6: the mod layer decides the buy list's [port interim rule]
@@ -259,7 +260,9 @@ void App::handle_screen_actions(const std::vector<ui::ScreenAction>& acts) {
             case K::BattleEndContinue:
                 session_ui_.story_ui.generic("battle_end_closed");  // L1/S4 wave 1: legacy docs/re/STORY.md 4.1 step 6, GENERIC "battle_end_closed"
                 if (session_ui_.transition.continue_game()) audio_.galactic_resume();  // the win / lose music ends with the screen
-                if (session_ && session_->spec().kind == SessionKind::Skirmish) {
+                if (auto* live = game::live_session_host_ptr(session_ui_.live_sim); live && !session_ && live->campaign_poll()) {
+                    (void)live->resume_galaxy_after_battle_end();
+                } else if (session_ && session_->spec().kind == SessionKind::Skirmish) {
                     session_ui_.transition.skirmish_ended = true;
                     flow_.on(ScreenEvent::MainMenu);
                     if (opt_.smoke.empty()) session_.reset();  // smoke runs keep it for the CRC check
@@ -861,8 +864,11 @@ void App::galactic_screens() {
     session_ui_.holocron.sample(*panels);
     std::vector<StoryMovie> movies;
     std::vector<StoryDialogMeta> meta;
-    sync_story_scripts(*session_, data_, session_ui_.story_scripts, session_ui_.story_loads);  // GALACTIC_DIALOGS §2.8: scripts load with their plots
-    std::vector<ui::StoryDialogInfo> dialogs = new_story_dialogs(*session_, session_ui_.story_scripts, ui_.text, session_ui_.playback.dialog_cursor(), &movies, &meta);
+    std::vector<ui::StoryDialogInfo> dialogs;
+    if (session_) {
+        sync_story_scripts(*session_, data_, session_ui_.story_scripts, session_ui_.story_loads);  // GALACTIC_DIALOGS §2.8: scripts load with their plots
+        dialogs = new_story_dialogs(*session_, session_ui_.story_scripts, ui_.text, session_ui_.playback.dialog_cursor(), &movies, &meta);
+    }
     bool offer = false;  // a random-plot offer opened (its talking head plays in the dialog's portrait)
     for (size_t k = 0; k < dialogs.size(); ++k) {
         ui::StoryDialogInfo& i = dialogs[k];
@@ -943,7 +949,7 @@ void App::galactic_screens() {
     }
     // q6 t34 (legacy docs/re/Q6_T27_ELIM_END_TIMING.md §2 [H]): a ready monitor shows the end screen only while no message box is up and
     // no Bink movie is open; the advisor hint texts hold it through the Light_Loop they keep open.
-    if (session_->spec().kind == SessionKind::Campaign && !session_ui_.campaign_over && end_screen_clear())
+    if ((!session_ || session_->spec().kind == SessionKind::Campaign) && !session_ui_.campaign_over && end_screen_clear())
         if (const int32_t o = panels->advisor.victory_outcome; o != 0) show_campaign_end(o > 0);  // Int-verify
 }
 
@@ -968,7 +974,16 @@ void App::show_campaign_end(bool victory) {
     session_ui_.campaign_over = true;
     // ui1 t05 (legacy docs/re/GAME_SCORING.md §7): the dialog's values come from the GameScoring script (galactic stats, tactical = false).
     ScoringStats stats;
-    {
+    if (!session_) {
+        if (const auto* live = game::live_session_host_ptr(session_ui_.live_sim))
+            if (const auto cend = live->campaign_end()) {
+                stats.ok = cend->scoring_ok;
+                stats.military = cend->military;
+                stats.conquest = cend->conquest;
+                stats.kill = cend->kill;
+                stats.title_key = cend->title_key;
+            }
+    } else {
         sim::SimHost& host = session_->host();
         double v = 0.0;
         std::string t;

@@ -906,7 +906,7 @@ void App::frame() {
         session_ui_.battle.targeting.pause();  // an ability pick does not outlive the pause menu / a dialog
         if (bview_.active()) bview_.camera().cancel_drag();  // release orbit/roll drag & cursor lock immediately
     }
-    if (session_ && !menu_.paused) {
+    if ((session_ || game::live_session_host_ptr(session_ui_.live_sim)) && !menu_.paused) {
         if (screen() == Screen::Galactic) galactic_input();
         else if (screen() == Screen::Battle) battle_input();
     }
@@ -942,7 +942,7 @@ void App::frame() {
     };
     story_frame_ops.scene = [this] { return bench_live_battle() ? game::StoryOverlay::Scene{} : story_scene(); };
     story_frame_ops.movies = [this] {
-        if (screen() == Screen::Galactic && session_) galactic_screens();
+        if (screen() == Screen::Galactic && (session_ || game::live_session_host_ptr(session_ui_.live_sim))) galactic_screens();
         if (bench_active()) bench_autopilot();  // BM2a: battle prompts, load screens, battle-end and story dialogs, movies
         if (screen() != Screen::Movie) {
             if (full_movie_.playing() && !full_movie_.update(dt_, gpu_.hud, kMoviePage)) {

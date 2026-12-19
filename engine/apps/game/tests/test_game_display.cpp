@@ -15,6 +15,7 @@
 #include "../app/game_display.hpp"
 #include "../app/options_pages.hpp"
 #include "alamo/render/renderer.hpp"
+#include "alamo/game/campaign_poll.hpp"
 #include "alamo/sim/pacing.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/ui/option_fields.hpp"
@@ -973,11 +974,169 @@ void campaign_pacing_trace() {
     CHECK(disabled.samples().empty());
 }
 
+
+// #1937 (19a.2): Replay the exact same scripted clock from 18a campaign_pacing_trace() (capped 60 Hz,
+// uncapped <4 ms, slow 50 ms, minimized 16 ms, restored 1 ms, pause/resume, speed change, and uint32 wrap)
+// simultaneously through inline CampaignPollSchedule (18a) and CampaignPollChannel (19a), asserting 100%
+// identical poll decisions, armed delays, tick numbers, and pacing trace digests.
+void campaign_poll_channel_parity_with_inline_1937() {
+    constexpr uint64_t kGen = 1;
+    constexpr uint32_t kMode = 2;
+
+    game::CampaignPollSchedule inline_poll;
+    sim::FrameSynchronizer inline_fs;
+    game::CampaignPacingTrace inline_trace;
+
+    game::CampaignPollChannel chan(64);
+    sim::FrameSynchronizer chan_fs;
+    game::CampaignPacingTrace chan_trace;
+
+    inline_fs.reset();
+    inline_fs.set_stopped(false);
+    inline_fs.select_active(false);
+    inline_trace.set_enabled(true);
+
+    chan.set_active_epoch(kGen, kMode);
+    chan.enable_trace(true);
+    chan_fs.reset();
+    chan_fs.set_stopped(false);
+    chan_fs.select_active(false);
+    chan_trace.set_enabled(true);
+
+    uint64_t frame = 0;
+    uint64_t inline_tick = 0, chan_tick = 0;
+    int32_t inline_mode = 0, chan_mode = 0;
+    uint32_t clock_ms = 1000;
+    uint32_t timer_deadline_ms = 0;
+    bool timer_armed = false;
+    uint32_t inline_prev_ms = 0;
+
+    auto step_both = [&](uint32_t render_ms, uint32_t limiter_wait_ms, bool campaign_active, bool paused,
+                         bool minimized, bool capped) {
+        ++frame;
+        inline_fs.set_paused(paused);
+        chan_fs.set_paused(paused);
+        if (!campaign_active) {
+            inline_poll = {};
+            timer_armed = false;
+            timer_deadline_ms = 0;
+            inline_prev_ms = 0;
+            inline_trace.on_reset(frame, clock_ms, paused, inline_fs.fast(), minimized, capped);
+
+            CHECK(chan.post_reset(kGen, kMode, frame, clock_ms));
+            CHECK(!chan.drain_next_decision().should_tick);
+            chan_trace.on_reset(frame, clock_ms, paused, chan_fs.fast(), minimized, capped);
+
+            clock_ms += render_ms + limiter_wait_ms;
+            inline_trace.on_after_present(frame, clock_ms, 0);
+            chan_trace.on_after_present(frame, clock_ms, 0);
+            return;
+        }
+
+        const uint32_t poll_ms = clock_ms;
+        // Inline 18a schedule (matches CampaignPollSchedule + uint32 wrap clearing the timer).
+        if (inline_prev_ms != 0 && poll_ms < inline_prev_ms) {
+            inline_poll = {};
+            timer_armed = false;
+            timer_deadline_ms = 0;
+            inline_prev_ms = 0;
+        }
+        if (timer_armed && poll_ms >= timer_deadline_ms) timer_armed = false;
+        const bool in_polled = inline_poll.begin(poll_ms, timer_armed);
+        if (in_polled) timer_armed = false;
+        const uint64_t in_before = inline_tick;
+        bool in_ticked = false;
+        if (in_polled && inline_fs.pace(poll_ms)) {
+            in_ticked = true;
+            ++inline_tick;
+            if (!paused) ++inline_mode;
+        }
+        inline_trace.on_poll(frame, poll_ms, in_polled, in_ticked, in_before, inline_tick, inline_mode, paused,
+                             inline_fs.fast(), minimized, capped);
+
+        // Channel 19a schedule.
+        CHECK(chan.post_begin(kGen, kMode, frame, poll_ms));
+        const game::PollDecision dec = chan.drain_next_decision();
+        const bool ch_polled = dec.should_tick;
+        const uint64_t ch_before = chan_tick;
+        bool ch_ticked = false;
+        if (ch_polled) {
+            CHECK(dec.tick_now_ms == poll_ms && dec.frame_id == frame);
+            if (chan_fs.pace(dec.tick_now_ms)) {
+                ch_ticked = true;
+                ++chan_tick;
+                if (!paused) ++chan_mode;
+            }
+            chan.record_tick_outcome(frame, ch_ticked);
+        }
+        chan_trace.on_poll(frame, poll_ms, ch_polled, ch_ticked, ch_before, chan_tick, chan_mode, paused,
+                           chan_fs.fast(), minimized, capped);
+
+        clock_ms += render_ms + limiter_wait_ms;
+        const uint32_t post_ms = clock_ms;
+
+        const uint32_t in_armed = inline_poll.after_present(post_ms);
+        if (in_polled) {
+            inline_prev_ms = post_ms;
+            if (in_armed > 0) {
+                timer_armed = true;
+                timer_deadline_ms = post_ms + in_armed;
+            }
+        }
+        inline_trace.on_after_present(frame, post_ms, in_armed);
+
+        CHECK(chan.post_after_present(kGen, kMode, frame, post_ms));
+        CHECK(!chan.drain_next_decision().should_tick);
+        const auto tr = chan.trace();
+        CHECK(!tr.empty() && tr.back().frame_id == frame);
+        const uint32_t ch_armed = tr.back().armed_delay_ms;
+        chan_trace.on_after_present(frame, post_ms, ch_armed);
+
+        CHECK(ch_polled == in_polled);
+        CHECK(ch_armed == in_armed);
+        CHECK(ch_ticked == in_ticked);
+        CHECK(chan_tick == inline_tick);
+        CHECK(chan_mode == inline_mode);
+    };
+
+    // 1. Uncapped (<4 ms) at 1x speed.
+    for (int i = 0; i < 40; ++i) step_both(1, 0, true, false, false, false);
+    // 2. Pause & resume + non-campaign reset.
+    for (int i = 0; i < 15; ++i) step_both(2, 0, true, true, false, false);
+    step_both(16, 0, false, true, false, true);
+    for (int i = 0; i < 10; ++i) step_both(16, 0, true, false, false, true);
+    // 3. Capped 60 Hz 1x vs uncapped fast-forward.
+    for (int i = 0; i < 5; ++i) step_both(2, 14, true, false, false, true);
+    inline_fs.set_fast(true);
+    chan_fs.set_fast(true);
+    for (int i = 0; i < 20; ++i) step_both(1, 3, true, false, false, false);
+    inline_fs.set_fast(false);
+    chan_fs.set_fast(false);
+    // 4. Slow 50 ms frames, minimized 16 ms frames, restored 1 ms uncapped frames.
+    for (int i = 0; i < 4; ++i) step_both(50, 0, true, false, false, false);
+    for (int i = 0; i < 6; ++i) step_both(16, 0, true, false, true, false);
+    for (int i = 0; i < 12; ++i) step_both(1, 0, true, false, false, false);
+    // 5. uint32 timer wrap across 0xFFFFFFFA -> 0x00000004.
+    step_both(0, 0, false, false, false, false);
+    clock_ms = 0xFFFFFFFAu;
+    step_both(2, 0, true, false, false, false);  // 0xFFFFFFFA -> 0xFFFFFFFC
+    step_both(2, 0, true, false, false, false);  // 0xFFFFFFFC -> 0xFFFFFFFE (arms delay)
+    step_both(6, 0, true, false, false, false);  // wraps to 0x00000004
+    step_both(1, 0, true, false, false, false);  // 0x00000004 -> 0x00000005
+    step_both(1, 0, true, false, false, false);  // 0x00000005 -> 0x00000006
+
+    CHECK(inline_trace.samples() == chan_trace.samples());
+    CHECK(inline_trace.digest() == chan_trace.digest());
+    CHECK(chan.stats().timer_wraps >= 1);
+    CHECK(chan_tick > 15);
+}
+
 }  // namespace
 
 int main() {
     campaign_poll_timer();
     campaign_pacing_trace();
+    campaign_poll_channel_parity_with_inline_1937();
     labels_and_index();
     collapse_rates();
     real_modes();

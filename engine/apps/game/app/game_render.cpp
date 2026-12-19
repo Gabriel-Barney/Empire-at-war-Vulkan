@@ -208,6 +208,23 @@ bool GalacticView::set_simplified_colors(const galactic::GalacticSim& sim, const
     return true;
 }
 
+void GalacticView::attach_from_info(const StartInfo& info) {
+    palette_ = info.palette;
+    local_ = info.local_player;
+    builder_ = std::make_unique<render::GalacticSceneBuilder>(types_, style_, info.view_options);
+    set_camera_bounds(info.bounds);
+    camera_.set_look_at({info.start_look_at.x, info.start_look_at.y, 0.0f});
+    buffer_.clear();
+    pulses_.clear();
+    route_owners_.clear();
+}
+
+void GalacticView::accept_published(std::shared_ptr<const render::GalacticSnapshot> snap, bool discontinuity) {
+    if (!snap) return;
+    if (discontinuity) buffer_.clear();
+    buffer_.publish(std::move(snap));
+}
+
 void GalacticView::attach(const galactic::GalacticSim& sim, int32_t local_player) {
     palette_ = render::make_galactic_palette(sim, colors_, local_player, simplified_);
     render::GalacticViewOptions vo = render::galactic_view_options(sim);

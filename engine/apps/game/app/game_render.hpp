@@ -121,7 +121,19 @@ struct ProfileSceneStats {
 class GalacticView {
 public:
     void init(GpuCore& gpu, const GameData& data, std::vector<render::FactionColor> colors, render::RouteLineStyle style);
+    struct StartInfo {
+        render::GalacticPalette palette;
+        render::GalacticViewOptions view_options;
+        int32_t local_player = 0;
+        std::string local_faction;
+        ui::CameraBox bounds{};
+        Vec3 start_look_at{};
+    };
     void attach(const galactic::GalacticSim& sim, int32_t local_player);  // palette, builder, camera start
+    void attach_from_info(const StartInfo& info);
+    void accept_published(std::shared_ptr<const render::GalacticSnapshot> snap, bool discontinuity = false);
+    const std::vector<render::FactionColor>& faction_colors() const { return colors_; }
+    const render::CorruptionPathSettings& corruption_path() const { return corruption_path_; }
     // #468: the palette and route classes of IDC_SIMPLIFIED_FACTION_COLORS (`c.on`); rebuilt when `on` changes, used
     // from the next capture. Returns true when `c.on` changed.
     bool set_simplified_colors(const galactic::GalacticSim& sim, const render::SimplifiedColors& c);

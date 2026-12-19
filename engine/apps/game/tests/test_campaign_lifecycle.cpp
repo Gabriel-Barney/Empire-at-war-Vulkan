@@ -1,0 +1,1283 @@
+// #1937 (19a.2 / 19a.3) + #1938 (19b.1): End-to-end windowless synthetic campaign lifecycle tests on ONE
+// LiveSessionHost / SimOwner:
+//   1. Single-SimOwner full campaign battle cycle:
+//        Galaxy -> conflict prompt (Vote) -> Auto-Resolve -> write-back -> Galaxy
+//        -> conflict prompt (Vote) -> Fight (Space battle) -> battle-entry [AutoSave] -> live orders
+//        -> settle & write-back -> battle-end hold -> resume_galaxy_after_battle_end() -> Galaxy
+//        -> conflict prompt (Vote) -> Fight (Land battle) -> battle-entry [AutoSave] -> live orders
+//        -> settle & write-back -> Galaxy -> Campaign End (LiveCampaignEndSnapshot) -> clean teardown (0 leaked VMs).
+//      Verifies monotonic mode_instance, pub->discontinuity == true on every transition, complete outgoing stream
+//      drain on Battle -> Galaxy, and stale-mode command & poll rejection.
+//   2. Transition saves & save/continue parity across ALL 5 campaign transition checkpoints:
+//        pre-conflict galaxy, conflict prompt (Vote), mid-battle (Space), post-write-back galaxy, post-auto-resolve.
+//      Compares uninterrupted play vs save/continue for admitted command bytes, per-tick CRCs, published
+//      GalacticPanelSnapshot digests, and final outcomes.
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "alamo/commands/command.hpp"
+#include "alamo/commands/recording.hpp"
+#include "alamo/core/host_fs.hpp"
+#include "alamo/core/sim_crc.hpp"
+#include "alamo/game/battle_audio_batch.hpp"
+#include "alamo/game/battle_notice_batch.hpp"
+#include "alamo/game/command_admission.hpp"
+#include "alamo/game/galactic_admission.hpp"
+#include "alamo/game/game_data.hpp"
+#include "alamo/game/game_session.hpp"
+#include "alamo/game/live_session_host.hpp"
+#include "alamo/game/save_checkpoint.hpp"
+#include "alamo/game/save_games.hpp"
+#include "alamo/jobs/job_system.hpp"
+#include "alamo/lua/lua_vm.hpp"
+#include "alamo/objects/object_store.hpp"
+#include "alamo/render/galactic/galactic_panel_snapshot.hpp"
+#include "alamo/sim/sim_host.hpp"
+#include "alamo/sim/tactical_battle.hpp"
+#include "alamo/terrain/ted.hpp"
+#include "alamo/test/galactic_dummies.hpp"
+#include "alamo/test/support.hpp"
+
+using namespace alamo;
+namespace fs = std::filesystem;
+using ::alamo::test::g_fail;
+using ::alamo::test::write_file;
+
+namespace {
+
+const char* kTypes = R"(<GC1937>
+ <Planet Name="P_Home"><Behavior>PLANET</Behavior><Terrain>Temperate</Terrain>
+  <Planet_Credit_Value>100</Planet_Credit_Value>
+  <Galactic_Position>0.0, 0.0, 0.0</Galactic_Position>
+  <Max_Space_Base>3</Max_Space_Base><Additional_Population_Capacity>30</Additional_Population_Capacity>
+  <Space_Tactical_Map>GC1937_SPACE.ted</Space_Tactical_Map>
+  <Land_Tactical_Map>GC1937_LAND.ted</Land_Tactical_Map>
+ </Planet>
+ <Planet Name="P_Auto"><Behavior>PLANET</Behavior><Terrain>Temperate</Terrain>
+  <Planet_Credit_Value>50</Planet_Credit_Value>
+  <Galactic_Position>15.0, 0.0, 0.0</Galactic_Position>
+  <Max_Space_Base>3</Max_Space_Base><Additional_Population_Capacity>20</Additional_Population_Capacity>
+  <Space_Tactical_Map>GC1937_SPACE.ted</Space_Tactical_Map>
+  <Land_Tactical_Map>GC1937_LAND.ted</Land_Tactical_Map>
+ </Planet>
+ <Planet Name="P_Fight"><Behavior>PLANET</Behavior><Terrain>Temperate</Terrain>
+  <Planet_Credit_Value>50</Planet_Credit_Value>
+  <Galactic_Position>0.0, 15.0, 0.0</Galactic_Position>
+  <Max_Space_Base>3</Max_Space_Base><Additional_Population_Capacity>20</Additional_Population_Capacity>
+  <Space_Tactical_Map>GC1937_SPACE.ted</Space_Tactical_Map>
+  <Land_Tactical_Map>GC1937_LAND.ted</Land_Tactical_Map>
+ </Planet>
+
+ <Projectile Name="GC_Laser_Proj">
+  <Max_Speed>250</Max_Speed><Projectile_Damage>500</Projectile_Damage>
+  <Projectile_Max_Flight_Distance>8000</Projectile_Max_Flight_Distance>
+  <Damage_Type>Damage_Laser</Damage_Type>
+ </Projectile>
+
+ <SpaceUnit Name="GC_Frigate"><Affiliation>Empire, Rebel</Affiliation><Victory_Relevant>Yes</Victory_Relevant>
+  <Tactical_Health>2000</Tactical_Health><Max_Speed>6.0</Max_Speed><Max_Rate_Of_Turn>4.0</Max_Rate_Of_Turn>
+  <Hyperspace>Yes</Hyperspace><Hyperspace_Speed>15.0</Hyperspace_Speed><AI_Combat_Power>300</AI_Combat_Power>
+  <CategoryMask>Frigate</CategoryMask><Targeting_Max_Attack_Distance>7500</Targeting_Max_Attack_Distance>
+  <Population_Value>2</Population_Value><Armor_Type>Armor_Ship</Armor_Type>
+  <HardPoints>HP_GC_Laser</HardPoints>
+  <Should_Be_Destroyed_When_All_Hardpoints_Destroyed>No</Should_Be_Destroyed_When_All_Hardpoints_Destroyed>
+  <Behavior>SELECTABLE</Behavior><Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living>
+  <SpaceBehavior>STARSHIP_LOCOMOTOR, REVEAL, TARGETING, WEAPON, UNIT_AI</SpaceBehavior>
+  <Space_FOW_Reveal_Range>8000</Space_FOW_Reveal_Range>
+  <Custom_Soft_Footprint_Radius>40</Custom_Soft_Footprint_Radius>
+ </SpaceUnit>
+
+ <SpaceUnit Name="GC_Scout"><Affiliation>Empire, Rebel</Affiliation><Victory_Relevant>Yes</Victory_Relevant>
+  <Tactical_Health>10</Tactical_Health><Max_Speed>2.0</Max_Speed><Max_Rate_Of_Turn>2.0</Max_Rate_Of_Turn>
+  <Hyperspace>Yes</Hyperspace><Hyperspace_Speed>1.0</Hyperspace_Speed><AI_Combat_Power>200</AI_Combat_Power>
+  <CategoryMask>Corvette</CategoryMask><Population_Value>1</Population_Value><Armor_Type>Armor_Ship</Armor_Type>
+  <Behavior>SELECTABLE</Behavior><Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living>
+  <SpaceBehavior>STARSHIP_LOCOMOTOR, REVEAL</SpaceBehavior>
+  <Space_FOW_Reveal_Range>1500</Space_FOW_Reveal_Range>
+  <Custom_Soft_Footprint_Radius>30</Custom_Soft_Footprint_Radius>
+ </SpaceUnit>
+
+ <GroundVehicle Name="GC_Tank"><Affiliation>Empire, Rebel</Affiliation><Victory_Relevant>Yes</Victory_Relevant>
+  <Tactical_Health>2000</Tactical_Health><Max_Speed>5.0</Max_Speed><Max_Rate_Of_Turn>6.0</Max_Rate_Of_Turn>
+  <AI_Combat_Power>300</AI_Combat_Power><CategoryMask>Vehicle</CategoryMask><Population_Value>1</Population_Value>
+  <Armor_Type>Armor_Default</Armor_Type><MovementClass>Tracked</MovementClass>
+  <Targeting_Max_Attack_Distance>2000</Targeting_Max_Attack_Distance>
+  <HardPoints>HP_GC_LandLaser</HardPoints>
+  <Should_Be_Destroyed_When_All_Hardpoints_Destroyed>No</Should_Be_Destroyed_When_All_Hardpoints_Destroyed>
+  <Behavior>SELECTABLE</Behavior><Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living>
+  <LandBehavior>TRACKED_LOCOMOTOR, REVEAL, TARGETING, WEAPON, UNIT_AI</LandBehavior>
+  <Land_FOW_Reveal_Range>2000</Land_FOW_Reveal_Range>
+  <Custom_Hard_XExtent>12</Custom_Hard_XExtent><Custom_Hard_YExtent>12</Custom_Hard_YExtent>
+ </GroundVehicle>
+ <GroundCompany Name="GC_Tank_Co"><Affiliation>Empire, Rebel</Affiliation>
+  <Company_Units>GC_Tank</Company_Units><Max_Squad_Size>1</Max_Squad_Size>
+  <Hyperspace>Yes</Hyperspace><Hyperspace_Speed>15.0</Hyperspace_Speed>
+  <Population_Value>1</Population_Value><Build_Cost_Credits>100</Build_Cost_Credits>
+  <AI_Combat_Power>300</AI_Combat_Power>
+ </GroundCompany>
+
+ <GroundInfantry Name="GC_Target_Trooper"><Affiliation>Empire, Rebel</Affiliation><Victory_Relevant>Yes</Victory_Relevant>
+  <Tactical_Health>10</Tactical_Health><Max_Speed>1.5</Max_Speed><Max_Rate_Of_Turn>8.0</Max_Rate_Of_Turn>
+  <AI_Combat_Power>200</AI_Combat_Power><CategoryMask>Infantry</CategoryMask><Population_Value>1</Population_Value>
+  <Armor_Type>Armor_Default</Armor_Type><MovementClass>Infantry</MovementClass>
+  <Behavior>SELECTABLE</Behavior><Collidable_By_Projectile_Living>Yes</Collidable_By_Projectile_Living>
+  <LandBehavior>WALK_LOCOMOTOR, REVEAL</LandBehavior>
+  <Land_FOW_Reveal_Range>400</Land_FOW_Reveal_Range>
+  <Custom_Hard_XExtent>6</Custom_Hard_XExtent><Custom_Hard_YExtent>6</Custom_Hard_YExtent>
+ </GroundInfantry>
+ <GroundCompany Name="GC_Target_Squad"><Affiliation>Empire, Rebel</Affiliation>
+  <Company_Units>GC_Target_Trooper</Company_Units><Max_Squad_Size>1</Max_Squad_Size>
+  <Population_Value>1</Population_Value><Build_Cost_Credits>50</Build_Cost_Credits>
+  <AI_Combat_Power>200</AI_Combat_Power>
+ </GroundCompany>
+</GC1937>
+)";
+
+const char* kHardpoints = R"(<HardPoints>
+ <HardPoint Name="HP_GC_Laser"><Type>HARD_POINT_WEAPON_LASER</Type><Health>500</Health>
+  <Is_Targetable>Yes</Is_Targetable><Is_Destroyable>Yes</Is_Destroyable>
+  <Fire_Projectile_Type>GC_Laser_Proj</Fire_Projectile_Type>
+  <Fire_Min_Recharge_Seconds>0.1</Fire_Min_Recharge_Seconds><Fire_Max_Recharge_Seconds>0.1</Fire_Max_Recharge_Seconds>
+  <Fire_Pulse_Count>2</Fire_Pulse_Count><Fire_Pulse_Delay_Seconds>0.05</Fire_Pulse_Delay_Seconds>
+  <Fire_Range_Distance>7500</Fire_Range_Distance><Fire_Cone_Width>360</Fire_Cone_Width><Fire_Cone_Height>180</Fire_Cone_Height>
+ </HardPoint>
+ <HardPoint Name="HP_GC_LandLaser"><Type>HARD_POINT_WEAPON_LASER</Type><Health>500</Health>
+  <Is_Targetable>Yes</Is_Targetable><Is_Destroyable>Yes</Is_Destroyable>
+  <Fire_Projectile_Type>GC_Laser_Proj</Fire_Projectile_Type>
+  <Fire_Min_Recharge_Seconds>0.1</Fire_Min_Recharge_Seconds><Fire_Max_Recharge_Seconds>0.1</Fire_Max_Recharge_Seconds>
+  <Fire_Pulse_Count>2</Fire_Pulse_Count><Fire_Pulse_Delay_Seconds>0.05</Fire_Pulse_Delay_Seconds>
+  <Fire_Range_Distance>2000</Fire_Range_Distance><Fire_Cone_Width>360</Fire_Cone_Width><Fire_Cone_Height>180</Fire_Cone_Height>
+ </HardPoint>
+</HardPoints>
+)";
+
+const char* kFactions = R"(<Factions>
+ <Faction Name="Empire"><Is_Playable>Yes</Is_Playable><Basic_AI>BasicEmpire</Basic_AI><Can_Control_Planets>Yes</Can_Control_Planets>
+  <Space_Tactical_Unit_Cap>20</Space_Tactical_Unit_Cap><Land_Tactical_Unit_Cap>20</Land_Tactical_Unit_Cap>
+  <Base_Population_Capacity>40</Base_Population_Capacity></Faction>
+ <Faction Name="Rebel"><Is_Playable>Yes</Is_Playable><Basic_AI>BasicRebel</Basic_AI><Can_Control_Planets>Yes</Can_Control_Planets>
+  <Space_Tactical_Unit_Cap>20</Space_Tactical_Unit_Cap><Land_Tactical_Unit_Cap>20</Land_Tactical_Unit_Cap>
+  <Base_Population_Capacity>40</Base_Population_Capacity></Faction>
+</Factions>
+)";
+
+const char* kRoutes = R"(<TradeRoutes>
+ <TradeRoute Name="R_HA"><Point_A>P_Home</Point_A><Point_B>P_Auto</Point_B></TradeRoute>
+ <TradeRoute Name="R_HF"><Point_A>P_Home</Point_A><Point_B>P_Fight</Point_B></TradeRoute>
+ <TradeRoute Name="R_AF"><Point_A>P_Auto</Point_A><Point_B>P_Fight</Point_B></TradeRoute>
+</TradeRoutes>
+)";
+
+const char* kCampaigns = R"(<Campaigns>
+ <Campaign Name="GC_LIFECYCLE">
+  <Locations>P_Home, P_Auto, P_Fight</Locations>
+  <Trade_Routes>R_HA, R_HF, R_AF</Trade_Routes>
+  <Starting_Active_Player>Empire</Starting_Active_Player>
+  <Starting_Credits>Empire, 5000</Starting_Credits>
+  <Starting_Credits>Rebel, 5000</Starting_Credits>
+  <Starting_Tech_Level>Empire, 1</Starting_Tech_Level>
+  <Starting_Tech_Level>Rebel, 1</Starting_Tech_Level>
+  <Human_Victory_Conditions>Galactic_All_Planets_Controlled</Human_Victory_Conditions>
+  <AI_Player_Control>Empire, None</AI_Player_Control>
+  <AI_Player_Control>Rebel, None</AI_Player_Control>
+  <Starting_Forces>Empire, P_Home, GC_Frigate</Starting_Forces>
+  <Starting_Forces>Empire, P_Home, GC_Frigate</Starting_Forces>
+  <Starting_Forces>Empire, P_Home, GC_Tank_Co</Starting_Forces>
+  <Starting_Forces>Empire, P_Home, GC_Tank_Co</Starting_Forces>
+  <Starting_Forces>Rebel, P_Auto, GC_Scout</Starting_Forces>
+  <Starting_Forces>Rebel, P_Fight, GC_Scout</Starting_Forces>
+  <Starting_Forces>Rebel, P_Fight, GC_Target_Squad</Starting_Forces>
+ </Campaign>
+</Campaigns>
+)";
+
+struct CampaignFixture {
+    fs::path root;
+    fs::path saves_dir;
+    game::GameData data;
+    bool ok = false;
+
+    CampaignFixture() {
+        root = fs::temp_directory_path() / "alamo_campaign_lifecycle_1937_test";
+        saves_dir = root / "saves";
+        std::error_code ec;
+        remove_all_long(root, ec);
+        fs::create_directories(saves_dir, ec);
+
+        const fs::path x = root / "Data/XML";
+        write_file(x / "GameObjectFiles.xml", "<GameObjectFiles><File>GCTypes.xml</File></GameObjectFiles>\n");
+        write_file(x / "GCTypes.xml", ::alamo::test::with_galactic_dummies(kTypes));
+        write_file(x / "HardPointDataFiles.xml", "<Hard_Point_Files><File>GCHardPoints.xml</File></Hard_Point_Files>\n");
+        write_file(x / "GCHardPoints.xml", kHardpoints);
+        write_file(x / "FactionFiles.xml", "<FactionFiles><File>GCFactions.xml</File></FactionFiles>\n");
+        write_file(x / "GCFactions.xml", kFactions);
+        write_file(x / "TradeRouteFiles.xml", "<TradeRouteFiles><File>GCRoutes.xml</File></TradeRouteFiles>\n");
+        write_file(x / "GCRoutes.xml", kRoutes);
+        write_file(x / "CampaignFiles.xml", "<CampaignFiles><File>GCCampaigns.xml</File></CampaignFiles>\n");
+        write_file(x / "GCCampaigns.xml", kCampaigns);
+        write_file(x / "GameConstants.xml",
+                   "<GameConstants>\n"
+                   " <Damage_Types>Damage_Default, Damage_Laser</Damage_Types>\n"
+                   " <Armor_Types>Armor_Default, Armor_Ship</Armor_Types>\n"
+                   " <Damage_To_Armor_Mod>Damage_Laser, Armor_Ship, 1.0</Damage_To_Armor_Mod>\n"
+                   " <Damage_To_Armor_Mod>Damage_Laser, Armor_Default, 1.0</Damage_To_Armor_Mod>\n"
+                   " <MaximumFleetMovementDistance>500.0</MaximumFleetMovementDistance>\n"
+                   " <AutoResolveDisplayTime>0.1</AutoResolveDisplayTime>\n"
+                   " <Space_Auto_Resolve_Delay_Seconds>0.0</Space_Auto_Resolve_Delay_Seconds>\n"
+                   " <Land_Auto_Resolve_Delay_Seconds>0.0</Land_Auto_Resolve_Delay_Seconds>\n"
+                   "</GameConstants>\n");
+
+        fs::create_directories(root / "Data/Art/Maps", ec);
+        {
+            terrain::MapData space;
+            space.space.present = true;
+            space.playable.present = space.playable.has_outer_box = true;
+            for (int i = 0; i < 3; ++i) {
+                space.space.playable_min[i] = -2000.0f;
+                space.space.playable_max[i] = 2000.0f;
+                space.playable.outer_min[i] = -2000.0f;
+                space.playable.outer_max[i] = 2000.0f;
+            }
+            const std::vector<uint8_t> ted = terrain::write_ted(space);
+            write_file(root / "Data/Art/Maps/GC1937_SPACE.ted",
+                       std::string_view(reinterpret_cast<const char*>(ted.data()), ted.size()));
+        }
+        {
+            terrain::MapData land;
+            land.space.present = false;
+            land.terrain.present = true;
+            land.terrain.width = 32;
+            land.terrain.height = 32;
+            land.terrain.heights.assign(32u * 32u, int16_t{0});
+            land.passability_present = true;
+            land.passability.assign(32u * 32u, 1u);
+            land.playable.present = land.playable.has_outer_box = true;
+            land.playable.outer_min[0] = 40.0f;
+            land.playable.outer_min[1] = 40.0f;
+            land.playable.outer_min[2] = 0.0f;
+            land.playable.outer_max[0] = 560.0f;
+            land.playable.outer_max[1] = 560.0f;
+            land.playable.outer_max[2] = 100.0f;
+            const std::vector<uint8_t> ted = terrain::write_ted(land);
+            write_file(root / "Data/Art/Maps/GC1937_LAND.ted",
+                       std::string_view(reinterpret_cast<const char*>(ted.data()), ted.size()));
+        }
+
+        std::string err;
+        ok = game::load_game_data_dir(path_to_utf8(root), data, &err);
+        if (!ok) std::fprintf(stderr, "campaign fixture load failed: %s\n", err.c_str());
+    }
+
+    ~CampaignFixture() {
+        std::error_code ec;
+        remove_all_long(root, ec);
+    }
+
+    game::SessionSpec make_campaign_spec(uint32_t seed = 1937) const {
+        game::SessionSpec s;
+        s.kind = game::SessionKind::Campaign;
+        s.campaign = "GC_LIFECYCLE";
+        s.faction = "Empire";
+        s.seed = seed;
+        s.ask_battle_choice = true;
+        s.battle_max_frames = 300;
+        s.battle_end_hold_frames = 0;
+        s.battle_order_interval = 1;
+        return s;
+    }
+};
+
+std::vector<game::AdmissionAck> wait_replies(game::CommandAdmissionQueue& q, size_t expected,
+                                             uint32_t timeout_ms = 5000) {
+    std::vector<game::AdmissionAck> out;
+    const auto dl = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (out.size() < expected && std::chrono::steady_clock::now() < dl) {
+        std::vector<game::AdmissionAck> chunk;
+        q.take_replies(chunk);
+        for (auto& a : chunk) out.push_back(std::move(a));
+        if (out.size() < expected) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return out;
+}
+
+template <typename Fn>
+auto wait_opt(Fn&& fn, uint32_t timeout_ms = 5000) -> decltype(fn()) {
+    const auto dl = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (std::chrono::steady_clock::now() < dl) {
+        if (auto v = fn()) return v;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return {};
+}
+
+// Drives exactly ONE galactic campaign tick deterministically via CampaignPollChannel and waits for its publication.
+std::shared_ptr<const game::SimOwnerPublication> step_galactic_poll(game::LiveSessionHost& host, uint64_t& fid,
+                                                                    uint32_t& clock_ms, uint32_t timeout_ms = 3000) {
+    if (!host.owner()) return nullptr;
+    const auto before = host.owner()->latest_publication();
+    const uint64_t prev_seq = before ? before->timing.sequence : 0;
+    ++fid;
+    clock_ms += 40;  // >= 33 ms galactic period -> guarantees 1 tick per Begin
+    if (!host.post_campaign_begin(fid, clock_ms)) return nullptr;
+    (void)host.post_campaign_after_present(fid, clock_ms + 16);
+    const auto pub = host.owner()->wait_publication(prev_seq + 1, timeout_ms);
+    if (!pub || pub->timing.sequence <= prev_seq) return nullptr;
+    return pub;
+}
+
+const render::GalacticPlanetPanelSnap::PlanetEntry* find_planet(const render::GalacticPanelSnapshot& p, std::string_view name) {
+    for (const auto& row : p.planets.planets) {
+        if (row.row_name == name) return &row;
+    }
+    return nullptr;
+}
+
+const render::GalacticFleetPanelSnap::FleetEntry* find_player_fleet_at(const render::GalacticPanelSnapshot& p, int32_t owner,
+                                                      PlanetIndex planet) {
+    for (const auto& f : p.fleets.fleets) {
+        if (f.owner == owner && f.planet == planet && !f.moving) return &f;
+    }
+    return nullptr;
+}
+
+commands::EventData make_invade_event(uint32_t planet_id, std::vector<uint32_t> units = {}) {
+    commands::EventData ev(commands::EventType::Invade);
+    ev.set("planet", planet_id);
+    ev.set_ids("units", std::move(units));
+    return ev;
+}
+
+std::vector<uint32_t> collect_local_battle_units(game::GameSession& s) {
+    std::vector<uint32_t> out;
+    const sim::TacticalBattle* b = s.battle();
+    const auto* mode = s.host().modes().top_tactical();
+    if (!b || !mode) return out;
+    const objects::ObjectStore& store = mode->primary();
+    for (const objects::ObjectId id : b->movement().unit_ids()) {
+        const objects::ObjectHandle h = store.find(id);
+        if (store.alive(h) && store.owner(h) == s.local_player()) {
+            out.push_back(static_cast<uint32_t>(id));
+        }
+    }
+    return out;
+}
+
+std::vector<uint8_t> recording_batch_bytes(const commands::CommandRecording& rec) {
+    commands::CommandRecording norm;
+    norm.config = rec.config;
+    norm.config.first_tick = 0;
+    norm.batches = rec.batches;
+    return norm.to_bytes();
+}
+
+bool save_checkpoint_now(game::LiveSessionHost& host, const fs::path& dir, const std::string& name,
+                         int64_t saved_at, std::string& out_path) {
+    game::SaveCheckpointRequest sreq;
+    sreq.name = name;
+    sreq.title = name;
+    sreq.saved_at = saved_at;
+    sreq.dir = path_to_utf8(dir);
+    if (!host.request_save(sreq)) return false;
+    auto cp = wait_opt([&] { return host.poll_save_checkpoint(); }, 5000);
+    if (!cp || !cp->ok) return false;
+    game::GamePresentationSaveData pres{};
+    std::string werr;
+    if (!game::write_checkpoint_file(*cp, pres, path_to_utf8(dir), name, &out_path, &werr)) return false;
+    if (cp->has_pending_crc) (void)host.commit_saved_crc(cp->pending_crc);
+    return fs::exists(out_path);
+}
+
+// ------------------------------------------------------------------ 1. Single-SimOwner Full Campaign Battle Cycle
+void test_single_owner_full_campaign_cycle_1937(const CampaignFixture& f) {
+    const uint64_t base_vms = lua::live_lua_vm_count();
+    const fs::path run_saves = f.saves_dir / "t1_cycle";
+    std::error_code ec;
+    fs::create_directories(run_saves, ec);
+
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::CommandAdmissionQueue queue;
+    game::OrderedBattleAudioStream audio_stream;
+    game::OrderedBattleNoticeStream notice_stream;
+
+    std::mutex unit_mu;
+    std::vector<uint32_t> battle_local_units;
+    std::atomic<uint32_t> enter_count{0};
+    std::atomic<uint32_t> exit_count{0};
+    std::atomic<uint32_t> drained_audio_on_exit{0};
+    std::atomic<uint32_t> drained_notice_on_exit{0};
+
+    game::LiveSessionConfig cfg;
+    cfg.data = &f.data;
+    cfg.sim_js = &js;
+    cfg.spec = f.make_campaign_spec(1937);
+    cfg.saves_dir = path_to_utf8(run_saves);
+    cfg.session_title = "Campaign Lifecycle 1937";
+    cfg.autosave_time = 1000;
+    cfg.crc_cadence = 1;
+    cfg.start_paused = false;
+    cfg.realtime_pacing = false;
+    cfg.enable_campaign_poll = true;
+    cfg.hold_on_battle_enter = true;
+    cfg.admission_queue = &queue;
+    cfg.on_battle_enter = [&](game::GameSession& s, std::shared_ptr<const void>&, std::string&) {
+        enter_count.fetch_add(1, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lk(unit_mu);
+        battle_local_units = collect_local_battle_units(s);
+        return true;
+    };
+    cfg.on_battle_exit = [&](const game::GameSession& s) {
+        exit_count.fetch_add(1, std::memory_order_relaxed);
+        game::BattleAudioTickBatch ab;
+        ab.tick = s.host().frame();
+        (void)audio_stream.publish(std::move(ab));
+        game::BattleNoticeTickBatch nb;
+        nb.tick = s.host().frame();
+        (void)notice_stream.publish(std::move(nb));
+        drained_audio_on_exit.fetch_add(1, std::memory_order_relaxed);
+        drained_notice_on_exit.fetch_add(1, std::memory_order_relaxed);
+    };
+
+    game::LiveSessionHost host;
+    std::string err;
+    CHECK(host.start(std::move(cfg), &err));
+    if (!err.empty()) std::fprintf(stderr, "t1 start err: %s\n", err.c_str());
+    CHECK(host.owner() != nullptr);
+    CHECK(host.campaign_poll() != nullptr);
+    const std::thread::id owner_tid = host.owner()->owner_thread_id();
+    CHECK(owner_tid != std::this_thread::get_id());
+    const uint64_t gen = host.session_generation();
+    const uint64_t galaxy_mode_0 = host.mode_instance();
+    CHECK(galaxy_mode_0 >= 2);
+    CHECK(!host.in_battle());
+
+    auto panels = host.latest_galactic_panels();
+    CHECK(panels != nullptr);
+    if (!panels) {
+        host.stop_and_join();
+        return;
+    }
+    const int32_t me = panels->local_player;
+    const auto* p_home = find_planet(*panels, "P_Home");
+    const auto* p_auto = find_planet(*panels, "P_Auto");
+    const auto* p_fight = find_planet(*panels, "P_Fight");
+    CHECK(p_home && p_auto && p_fight);
+    if (!p_home || !p_auto || !p_fight) {
+        host.stop_and_join();
+        return;
+    }
+    const auto* home_fleet = find_player_fleet_at(*panels, me, p_home->row);
+    CHECK(home_fleet != nullptr);
+    CHECK(!p_home->surface.empty());
+    if (!home_fleet) {
+        host.stop_and_join();
+        return;
+    }
+
+    uint64_t fid = 0;
+    uint32_t clock_ms = 1000;
+    const uint32_t fleet_id = home_fleet->id;
+    const uint32_t auto_id = p_auto->id;
+    const uint32_t fight_id = p_fight->id;
+
+    // Launch all ground companies at P_Home into our fleet so the fleet can invade P_Auto and P_Fight.
+    for (const auto& u : p_home->surface) {
+        auto req = game::build_galactic_order_request(
+            panels.get(), gen, host.mode_instance(),
+            commands::fleet_management_event(commands::kFleetLaunch, fleet_id, fleet_id, u.id));
+        CHECK(queue.enqueue(std::move(req)).accepted());
+    }
+    CHECK(host.wake_controls());
+    const auto launch_acks = wait_replies(queue, p_home->surface.size());
+    CHECK(launch_acks.size() == p_home->surface.size());
+    for (const auto& a : launch_acks) CHECK(a.scheduled());
+    for (int i = 0; i < 4; ++i) CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+
+    // ---- Stage 1: Galaxy -> conflict prompt (Vote) -> Auto-Resolve -> write-back -> Galaxy ----
+    panels = host.latest_galactic_panels();
+    CHECK(panels != nullptr);
+    {
+        auto req = game::build_galactic_order_request(
+            panels.get(), gen, host.mode_instance(), commands::ev::move_object_to_object(fleet_id, auto_id));
+        CHECK(queue.enqueue(std::move(req)).accepted());
+        CHECK(host.wake_controls());
+        const auto acks = wait_replies(queue, 1);
+        CHECK(acks.size() == 1 && acks[0].scheduled());
+    }
+
+    bool saw_auto_prompt = false;
+    for (int i = 0; i < 300; ++i) {
+        CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+        panels = host.latest_galactic_panels();
+        if (panels && panels->advisor.prompt.pending && !panels->advisor.prompt.land) {
+            saw_auto_prompt = true;
+            break;
+        }
+    }
+    CHECK(saw_auto_prompt);
+
+    {
+        auto req = game::build_galactic_special_request(
+            *panels, game::GalacticSpecialAction::choose_battle(galactic::BattleChoice::AutoResolve), gen,
+            host.mode_instance());
+        CHECK(req.has_value());
+        if (req) {
+            CHECK(queue.enqueue(std::move(*req)).accepted());
+            CHECK(host.wake_controls());
+            const auto acks = wait_replies(queue, 1);
+            CHECK(acks.size() == 1 && acks[0].scheduled());
+        }
+    }
+
+    std::optional<game::LiveAutoResolveSnapshot> ar_snap;
+    for (int i = 0; i < 120 && !ar_snap; ++i) {
+        CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+        ar_snap = host.take_auto_resolve();
+    }
+    CHECK(ar_snap.has_value());
+    if (ar_snap) {
+        CHECK(ar_snap->entry.how == 1);
+        CHECK(ar_snap->entry.winner == me);
+    }
+    CHECK(!host.in_battle());
+    CHECK(host.owner()->owner_thread_id() == owner_tid);
+
+    // Invade undefended P_Auto (if still Rebel-owned) to claim the planet peacefully.
+    panels = host.latest_galactic_panels();
+    if (panels) {
+        const auto* pa = find_planet(*panels, "P_Auto");
+        if (pa && pa->owner != me) {
+            auto req = game::build_galactic_order_request(panels.get(), gen, host.mode_instance(),
+                                                          make_invade_event(auto_id));
+            CHECK(queue.enqueue(std::move(req)).accepted());
+            CHECK(host.wake_controls());
+            const auto acks = wait_replies(queue, 1);
+            CHECK(acks.size() == 1 && acks[0].scheduled());
+            for (int i = 0; i < 6; ++i) CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+        }
+        panels = host.latest_galactic_panels();
+        const auto* pa_after = panels ? find_planet(*panels, "P_Auto") : nullptr;
+        CHECK(pa_after && pa_after->owner == me);
+    }
+
+    // Re-launch any landed tanks at P_Auto back into our fleet before attacking P_Fight.
+    panels = host.latest_galactic_panels();
+    if (panels) {
+        const auto* pa = find_planet(*panels, "P_Auto");
+        const auto* fl = pa ? find_player_fleet_at(*panels, me, pa->row) : nullptr;
+        if (pa && fl && !pa->surface.empty()) {
+            for (const auto& u : pa->surface) {
+                auto req = game::build_galactic_order_request(
+                    panels.get(), gen, host.mode_instance(),
+                    commands::fleet_management_event(commands::kFleetLaunch, fl->id, fl->id, u.id));
+                CHECK(queue.enqueue(std::move(req)).accepted());
+            }
+            CHECK(host.wake_controls());
+            const auto acks = wait_replies(queue, pa->surface.size());
+            CHECK(acks.size() == pa->surface.size());
+            for (int i = 0; i < 4; ++i) CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+        }
+    }
+
+    // ---- Stage 2: Galaxy -> conflict prompt (Vote) -> Fight (Space battle) -> Galaxy on SAME SimOwner ----
+    panels = host.latest_galactic_panels();
+    const auto* fl_before_space =
+        panels ? find_player_fleet_at(*panels, me, find_planet(*panels, "P_Auto")->row) : nullptr;
+    CHECK(fl_before_space != nullptr);
+    const uint32_t strike_fleet_id = fl_before_space ? fl_before_space->id : fleet_id;
+    {
+        auto req = game::build_galactic_order_request(
+            panels.get(), gen, host.mode_instance(), commands::ev::move_object_to_object(strike_fleet_id, fight_id));
+        CHECK(queue.enqueue(std::move(req)).accepted());
+        CHECK(host.wake_controls());
+        const auto acks = wait_replies(queue, 1);
+        CHECK(acks.size() == 1 && acks[0].scheduled());
+    }
+
+    bool saw_space_prompt = false;
+    for (int i = 0; i < 300; ++i) {
+        CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+        panels = host.latest_galactic_panels();
+        if (panels && panels->advisor.prompt.pending && !panels->advisor.prompt.land) {
+            saw_space_prompt = true;
+            break;
+        }
+    }
+    CHECK(saw_space_prompt);
+    const uint64_t galaxy_mode_before_space = host.mode_instance();
+
+    {
+        auto req = game::build_galactic_special_request(
+            *panels, game::GalacticSpecialAction::choose_battle(galactic::BattleChoice::Fight), gen,
+            galaxy_mode_before_space);
+        CHECK(req.has_value());
+        if (req) {
+            CHECK(queue.enqueue(std::move(*req)).accepted());
+            CHECK(host.wake_controls());
+            const auto acks = wait_replies(queue, 1);
+            CHECK(acks.size() == 1 && acks[0].scheduled());
+        }
+    }
+
+    std::optional<game::LiveBattleEnterSnapshot> space_enter;
+    bool saw_enter_discontinuity = false;
+    for (int i = 0; i < 60 && !space_enter; ++i) {
+        const auto pub = step_galactic_poll(host, fid, clock_ms);
+        if (pub && pub->discontinuity && pub->in_battle) saw_enter_discontinuity = true;
+        space_enter = host.take_battle_enter();
+    }
+    CHECK(space_enter.has_value());
+    CHECK(saw_enter_discontinuity);
+    CHECK(host.in_battle());
+    CHECK(host.owner()->owner_thread_id() == owner_tid);
+    uint64_t space_battle_mode = 0;
+    if (space_enter) {
+        space_battle_mode = space_enter->mode_instance;
+        CHECK(space_enter->space);
+        CHECK(!space_enter->from_save);
+        CHECK(space_enter->autosave_written);
+        CHECK(!space_enter->autosave_path.empty() && fs::exists(space_enter->autosave_path));
+        CHECK(space_battle_mode > galaxy_mode_before_space);
+    }
+
+    // Verify stale command and stale campaign poll tagged with outgoing galaxy mode are REJECTED!
+    {
+        const auto stale_cmd = queue.enqueue_command(gen, galaxy_mode_before_space, commands::ev::stop());
+        CHECK(stale_cmd.accepted());
+        CHECK(host.wake_controls());
+        const auto stale_replies = wait_replies(queue, 1);
+        CHECK(stale_replies.size() == 1 && stale_replies[0].refused() &&
+              stale_replies[0].refusal == game::AdmissionRefusal::StaleMode);
+
+        const uint64_t stale_polls_before = host.campaign_poll_stats().rejected_stale_mode;
+        CHECK(!host.campaign_poll()->post_begin(gen, static_cast<uint32_t>(galaxy_mode_before_space), ++fid, clock_ms));
+        CHECK(host.campaign_poll_stats().rejected_stale_mode == stale_polls_before + 1);
+    }
+
+    {
+        std::vector<uint32_t> units;
+        {
+            std::lock_guard<std::mutex> lk(unit_mu);
+            units = battle_local_units;
+        }
+        CHECK(!units.empty());
+        CHECK(queue.enqueue_command(gen, space_battle_mode, commands::ev::select(units), std::nullopt, units).accepted());
+        CHECK(queue.enqueue_command(gen, space_battle_mode, commands::ev::move_to_position(0.0f, 0.0f, 0.0f)).accepted());
+        CHECK(host.wake_controls());
+        const auto battle_acks = wait_replies(queue, 2);
+        CHECK(battle_acks.size() == 2 && battle_acks[0].scheduled() && battle_acks[1].scheduled());
+    }
+    CHECK(host.resume_after_battle_enter());
+
+    const auto space_end = wait_opt([&] { return host.battle_end(); }, 10000);
+    CHECK(space_end.has_value());
+    if (space_end) {
+        CHECK(space_end->victory);
+        CHECK(space_end->winner_faction == "Empire");
+    }
+    CHECK(!host.in_battle());
+    CHECK(host.owner()->owner_thread_id() == owner_tid);
+    CHECK(exit_count.load() == 1);
+    CHECK(drained_audio_on_exit.load() == 1 && drained_notice_on_exit.load() == 1);
+    CHECK(audio_stream.pending_count() >= 1 && notice_stream.pending_count() >= 1);
+    audio_stream.acknowledge(audio_stream.committed_cursor());
+    notice_stream.acknowledge(notice_stream.committed_cursor());
+    CHECK(audio_stream.pending_count() == 0 && notice_stream.pending_count() == 0);
+    const uint64_t galaxy_mode_after_space = host.mode_instance();
+    CHECK(galaxy_mode_after_space > space_battle_mode);
+    {
+        const auto pub = host.owner()->latest_publication();
+        CHECK(pub != nullptr && pub->discontinuity && !pub->in_battle && pub->mode_instance == galaxy_mode_after_space);
+    }
+
+    // Verify battle-end hold prevents galaxy ticks until resume_galaxy_after_battle_end().
+    {
+        const uint64_t seq_held = host.owner()->latest_publication()->timing.sequence;
+        ++fid;
+        clock_ms += 40;
+        CHECK(host.post_campaign_begin(fid, clock_ms));
+        (void)host.post_campaign_after_present(fid, clock_ms + 16);
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        CHECK(host.owner()->latest_publication()->timing.sequence == seq_held);
+    }
+    CHECK(host.resume_galaxy_after_battle_end());
+    CHECK(!host.battle_end().has_value());
+    CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+
+    // ---- Stage 3: Galaxy -> conflict prompt (Vote) -> Fight (Land battle) -> Galaxy on SAME SimOwner ----
+    panels = host.latest_galactic_panels();
+    CHECK(panels != nullptr);
+    {
+        auto req = game::build_galactic_order_request(panels.get(), gen, host.mode_instance(),
+                                                      make_invade_event(fight_id));
+        CHECK(queue.enqueue(std::move(req)).accepted());
+        CHECK(host.wake_controls());
+        const auto acks = wait_replies(queue, 1);
+        CHECK(acks.size() == 1 && acks[0].scheduled());
+    }
+
+    bool saw_land_prompt = false;
+    for (int i = 0; i < 60; ++i) {
+        CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+        panels = host.latest_galactic_panels();
+        if (panels && panels->advisor.prompt.pending && panels->advisor.prompt.land) {
+            saw_land_prompt = true;
+            break;
+        }
+    }
+    CHECK(saw_land_prompt);
+    const uint64_t galaxy_mode_before_land = host.mode_instance();
+
+    {
+        auto req = game::build_galactic_special_request(
+            *panels, game::GalacticSpecialAction::choose_battle(galactic::BattleChoice::Fight), gen,
+            galaxy_mode_before_land);
+        CHECK(req.has_value());
+        if (req) {
+            CHECK(queue.enqueue(std::move(*req)).accepted());
+            CHECK(host.wake_controls());
+            const auto acks = wait_replies(queue, 1);
+            CHECK(acks.size() == 1 && acks[0].scheduled());
+        }
+    }
+
+    std::optional<game::LiveBattleEnterSnapshot> land_enter;
+    bool saw_land_discontinuity = false;
+    for (int i = 0; i < 60 && !land_enter; ++i) {
+        const auto pub = step_galactic_poll(host, fid, clock_ms);
+        if (pub && pub->discontinuity && pub->in_battle) saw_land_discontinuity = true;
+        land_enter = host.take_battle_enter();
+    }
+    CHECK(land_enter.has_value());
+    CHECK(saw_land_discontinuity);
+    CHECK(host.in_battle());
+    CHECK(host.owner()->owner_thread_id() == owner_tid);
+    uint64_t land_battle_mode = 0;
+    if (land_enter) {
+        land_battle_mode = land_enter->mode_instance;
+        CHECK(!land_enter->space);
+        CHECK(land_enter->autosave_written && fs::exists(land_enter->autosave_path));
+        CHECK(land_battle_mode > galaxy_mode_before_land);
+    }
+
+    {
+        std::vector<uint32_t> units;
+        {
+            std::lock_guard<std::mutex> lk(unit_mu);
+            units = battle_local_units;
+        }
+        if (!units.empty()) {
+            CHECK(queue.enqueue_command(gen, land_battle_mode, commands::ev::select(units), std::nullopt, units)
+                      .accepted());
+            CHECK(queue.enqueue_command(gen, land_battle_mode, commands::ev::move_to_position(300.0f, 300.0f, 0.0f))
+                      .accepted());
+            CHECK(host.wake_controls());
+            const auto lacks = wait_replies(queue, 2);
+            CHECK(lacks.size() == 2 && lacks[0].scheduled() && lacks[1].scheduled());
+        }
+    }
+    CHECK(host.resume_after_battle_enter());
+
+    const auto land_end = wait_opt([&] { return host.battle_end(); }, 10000);
+    CHECK(land_end.has_value());
+    if (land_end) {
+        CHECK(land_end->victory);
+        CHECK(land_end->winner_faction == "Empire");
+    }
+    CHECK(!host.in_battle());
+    CHECK(host.owner()->owner_thread_id() == owner_tid);
+    CHECK(exit_count.load() == 2);
+    CHECK(audio_stream.pending_count() >= 1 && notice_stream.pending_count() >= 1);
+    audio_stream.acknowledge(audio_stream.committed_cursor());
+    notice_stream.acknowledge(notice_stream.committed_cursor());
+    CHECK(audio_stream.pending_count() == 0 && notice_stream.pending_count() == 0);
+    const uint64_t galaxy_mode_after_land = host.mode_instance();
+    CHECK(galaxy_mode_after_land > land_battle_mode);
+    {
+        const auto pub = host.owner()->latest_publication();
+        CHECK(pub != nullptr && pub->discontinuity && !pub->in_battle && pub->mode_instance == galaxy_mode_after_land);
+    }
+    CHECK(host.resume_galaxy_after_battle_end());
+
+    // ---- Stage 4: Campaign End (LiveCampaignEndSnapshot #1938 19b.1) & clean teardown ----
+    std::optional<game::LiveCampaignEndSnapshot> cend;
+    for (int i = 0; i < 200 && !(cend && cend->ended); ++i) {
+        CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+        cend = host.campaign_end();
+    }
+    CHECK(cend.has_value() && cend->ended);
+    if (cend) {
+        CHECK(cend->victory);
+        CHECK(cend->winner_faction == "Empire");
+        CHECK(cend->mode_instance == galaxy_mode_after_land);
+    }
+    panels = host.latest_galactic_panels();
+    CHECK(panels != nullptr);
+    if (panels) {
+        const auto* pa = find_planet(*panels, "P_Auto");
+        const auto* pf = find_planet(*panels, "P_Fight");
+        CHECK(pa && pa->owner == me);
+        CHECK(pf && pf->owner == me);
+    }
+
+    host.stop_and_join();
+    CHECK(lua::live_lua_vm_count() == base_vms);
+    std::printf("[ok] test_single_owner_full_campaign_cycle_1937 (modes %llu -> %llu -> %llu -> %llu -> %llu)\n",
+                static_cast<unsigned long long>(galaxy_mode_0),
+                static_cast<unsigned long long>(space_battle_mode),
+                static_cast<unsigned long long>(galaxy_mode_after_space),
+                static_cast<unsigned long long>(land_battle_mode),
+                static_cast<unsigned long long>(galaxy_mode_after_land));
+}
+
+// ------------------------------------------------------------------ 2. Transition Saves & Save/Continue Parity
+void test_transition_saves_and_save_continue_parity_1937(const CampaignFixture& f) {
+    const uint64_t base_vms = lua::live_lua_vm_count();
+    const fs::path run_saves = f.saves_dir / "t2_saves";
+    std::error_code ec;
+    fs::create_directories(run_saves, ec);
+
+    auto check_save_continue = [&](const std::string& label, const std::string& save_file, uint64_t cp_frame,
+                                   const CrcLog& ref_crc, uint64_t ref_digest, int32_t ref_auto_owner,
+                                   int32_t ref_fight_owner, size_t ref_fleets,
+                                   std::function<void(game::LiveSessionHost&, game::CommandAdmissionQueue&,
+                                                      uint64_t&, uint32_t&)> replay_tail,
+                                   const std::vector<uint8_t>& ref_tail_bytes) {
+        jobs::JobSystem js(jobs::JobSystemConfig{2});
+        game::CommandAdmissionQueue q;
+        commands::CommandRecording cont_rec;
+        CrcLog cont_crc;
+
+        game::LiveSessionConfig cfg;
+        cfg.data = &f.data;
+        cfg.sim_js = &js;
+        cfg.from_save = true;
+        cfg.save_path = save_file;
+        cfg.saves_dir = path_to_utf8(run_saves);
+        cfg.crc_cadence = 1;
+        cfg.record = &cont_rec;
+        cfg.start_paused = false;
+        cfg.realtime_pacing = false;
+        cfg.enable_campaign_poll = true;
+        cfg.hold_on_battle_enter = true;
+        cfg.admission_queue = &q;
+
+        game::LiveSessionHost cont;
+        std::string err;
+        CHECK(cont.start(std::move(cfg), &err));
+        if (!err.empty()) std::fprintf(stderr, "save_continue[%s] start err: %s\n", label.c_str(), err.c_str());
+
+        uint64_t fid = 0;
+        uint32_t clock_ms = 5000;
+        replay_tail(cont, q, fid, clock_ms);
+
+        std::atomic<bool> got_crc{false};
+        CHECK(cont.owner()->enqueue_session_op([&](game::GameSession& s) {
+            cont_crc = s.host().crc_log();
+            got_crc.store(true, std::memory_order_release);
+        }));
+        const auto dl = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (!got_crc.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < dl) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        CHECK(got_crc.load(std::memory_order_acquire));
+
+        const auto cont_panels = cont.latest_galactic_panels();
+        CHECK(cont_panels != nullptr);
+        if (cont_panels) {
+            CHECK(cont_panels->digest() == ref_digest);
+            const auto* pa = find_planet(*cont_panels, "P_Auto");
+            const auto* pf = find_planet(*cont_panels, "P_Fight");
+            CHECK(pa && pa->owner == ref_auto_owner);
+            CHECK(pf && pf->owner == ref_fight_owner);
+            CHECK(cont_panels->fleets.fleets.size() == ref_fleets);
+        }
+
+        size_t matched_crcs = 0;
+        for (const auto& ce : cont_crc.records) {
+            if (ce.tick <= cp_frame) continue;
+            bool found = false;
+            for (const auto& re : ref_crc.records) {
+                if (re.tick == ce.tick) {
+                    CHECK(re == ce);
+                    ++matched_crcs;
+                    found = true;
+                    break;
+                }
+            }
+            CHECK(found);
+        }
+        CHECK(matched_crcs >= 3);
+
+        const std::vector<uint8_t> cont_bytes = recording_batch_bytes(cont_rec);
+        CHECK(cont_bytes == ref_tail_bytes);
+
+        cont.stop_and_join();
+        std::printf("[ok] save/continue parity [%s] (%zu matched CRCs, %zu cmd bytes)\n", label.c_str(), matched_crcs,
+                    cont_bytes.size());
+    };
+
+    // ---- Checkpoints 1, 2, 5: Pre-conflict galaxy -> Vote prompt -> Auto-resolve -> Post-auto-resolve ----
+    {
+        jobs::JobSystem js(jobs::JobSystemConfig{2});
+        game::CommandAdmissionQueue q;
+        game::LiveSessionConfig cfg;
+        cfg.data = &f.data;
+        cfg.sim_js = &js;
+        cfg.spec = f.make_campaign_spec(2026);
+        cfg.saves_dir = path_to_utf8(run_saves);
+        cfg.crc_cadence = 1;
+        cfg.start_paused = false;
+        cfg.realtime_pacing = false;
+        cfg.enable_campaign_poll = true;
+        cfg.hold_on_battle_enter = true;
+        cfg.admission_queue = &q;
+
+        game::LiveSessionHost host;
+        std::string err;
+        CHECK(host.start(std::move(cfg), &err));
+        uint64_t fid = 0;
+        uint32_t clock_ms = 1000;
+        for (int i = 0; i < 3; ++i) CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+
+        // 1) Pre-conflict galaxy save!
+        std::string pre_save;
+        const uint64_t pre_frame = host.owner()->latest_publication()->timing.sim_frame;
+        CHECK(save_checkpoint_now(host, run_saves, "cp_pre_conflict", 1001, pre_save));
+
+        commands::CommandRecording pre_tail_rec;
+        {
+            std::atomic<bool> set_ok{false};
+            CHECK(host.owner()->enqueue_session_op([&](game::GameSession& s) {
+                s.record_to(&pre_tail_rec);
+                set_ok.store(true, std::memory_order_release);
+            }));
+            while (!set_ok.load(std::memory_order_acquire)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+
+        auto p0 = host.latest_galactic_panels();
+        const int32_t me = p0->local_player;
+        const uint32_t fleet_id = find_player_fleet_at(*p0, me, find_planet(*p0, "P_Home")->row)->id;
+        const uint32_t auto_id = find_planet(*p0, "P_Auto")->id;
+
+        auto do_move_to_auto = [&](game::LiveSessionHost& h, game::CommandAdmissionQueue& aq, uint64_t& f_id,
+                                   uint32_t& clk) {
+            auto p = h.latest_galactic_panels();
+            auto req = game::build_galactic_order_request(p.get(), h.session_generation(), h.mode_instance(),
+                                                          commands::ev::move_object_to_object(fleet_id, auto_id));
+            CHECK(aq.enqueue(std::move(req)).accepted());
+            CHECK(h.wake_controls());
+            CHECK(wait_replies(aq, 1).size() == 1);
+            for (int i = 0; i < 300; ++i) {
+                CHECK(step_galactic_poll(h, f_id, clk) != nullptr);
+                p = h.latest_galactic_panels();
+                if (p && p->advisor.prompt.pending) break;
+            }
+        };
+
+        do_move_to_auto(host, q, fid, clock_ms);
+        CHECK(host.latest_galactic_panels()->advisor.prompt.pending);
+
+        // 2) Conflict prompt (Vote) save!
+        std::string vote_save;
+        const uint64_t vote_frame = host.owner()->latest_publication()->timing.sim_frame;
+        CHECK(save_checkpoint_now(host, run_saves, "cp_vote_prompt", 1002, vote_save));
+
+        auto do_auto_resolve_and_step = [&](game::LiveSessionHost& h, game::CommandAdmissionQueue& aq, uint64_t& f_id,
+                                            uint32_t& clk) {
+            auto p = h.latest_galactic_panels();
+            auto req = game::build_galactic_special_request(
+                *p, game::GalacticSpecialAction::choose_battle(galactic::BattleChoice::AutoResolve),
+                h.session_generation(), h.mode_instance());
+            CHECK(req.has_value());
+            if (!req) return;
+            CHECK(aq.enqueue(std::move(*req)).accepted());
+            CHECK(h.wake_controls());
+            CHECK(wait_replies(aq, 1).size() == 1);
+            std::optional<game::LiveAutoResolveSnapshot> ar;
+            for (int i = 0; i < 120 && !ar; ++i) {
+                CHECK(step_galactic_poll(h, f_id, clk) != nullptr);
+                ar = h.take_auto_resolve();
+            }
+            CHECK(ar.has_value());
+            for (int i = 0; i < 5; ++i) CHECK(step_galactic_poll(h, f_id, clk) != nullptr);
+        };
+
+        do_auto_resolve_and_step(host, q, fid, clock_ms);
+
+        // 5) Post-auto-resolve save!
+        std::string post_ar_save;
+        const uint64_t post_ar_frame = host.owner()->latest_publication()->timing.sim_frame;
+        CHECK(save_checkpoint_now(host, run_saves, "cp_post_autoresolve", 1005, post_ar_save));
+        const auto mid_panels = host.latest_galactic_panels();
+        const uint64_t mid_digest = mid_panels->digest();
+        const int32_t mid_ao = find_planet(*mid_panels, "P_Auto")->owner;
+        const int32_t mid_fo = find_planet(*mid_panels, "P_Fight")->owner;
+        const size_t mid_fl = mid_panels->fleets.fleets.size();
+        const std::vector<uint8_t> pre_tail_bytes = recording_batch_bytes(pre_tail_rec);
+
+        commands::CommandRecording post_ar_tail_rec;
+        {
+            std::atomic<bool> sw{false};
+            CHECK(host.owner()->enqueue_session_op([&](game::GameSession& s) {
+                s.record_to(&post_ar_tail_rec);
+                sw.store(true, std::memory_order_release);
+            }));
+            while (!sw.load(std::memory_order_acquire)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        auto do_post_ar_tail = [&](game::LiveSessionHost& h, game::CommandAdmissionQueue& aq, uint64_t& f_id,
+                                   uint32_t& clk) {
+            CHECK(aq.enqueue_command(h.session_generation(), h.mode_instance(), commands::ev::select({fleet_id}),
+                                     std::nullopt, {fleet_id})
+                      .accepted());
+            CHECK(h.wake_controls());
+            CHECK(wait_replies(aq, 1).size() == 1);
+            for (int i = 0; i < 5; ++i) CHECK(step_galactic_poll(h, f_id, clk) != nullptr);
+        };
+        do_post_ar_tail(host, q, fid, clock_ms);
+
+        CrcLog ref_crc;
+        {
+            std::atomic<bool> done{false};
+            CHECK(host.owner()->enqueue_session_op([&](game::GameSession& s) {
+                ref_crc = s.host().crc_log();
+                done.store(true, std::memory_order_release);
+            }));
+            while (!done.load(std::memory_order_acquire)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        const auto ref_panels = host.latest_galactic_panels();
+        const uint64_t ref_digest = ref_panels->digest();
+        const int32_t ref_ao = find_planet(*ref_panels, "P_Auto")->owner;
+        const int32_t ref_fo = find_planet(*ref_panels, "P_Fight")->owner;
+        const size_t ref_fl = ref_panels->fleets.fleets.size();
+        const std::vector<uint8_t> post_ar_bytes = recording_batch_bytes(post_ar_tail_rec);
+
+        host.stop_and_join();
+
+        check_save_continue(
+            "pre_conflict_galaxy", pre_save, pre_frame, ref_crc, mid_digest, mid_ao, mid_fo, mid_fl,
+            [&](game::LiveSessionHost& h, game::CommandAdmissionQueue& aq, uint64_t& f_id, uint32_t& clk) {
+                do_move_to_auto(h, aq, f_id, clk);
+                do_auto_resolve_and_step(h, aq, f_id, clk);
+            },
+            pre_tail_bytes);
+        check_save_continue("post_auto_resolve", post_ar_save, post_ar_frame, ref_crc, ref_digest, ref_ao, ref_fo,
+                            ref_fl, do_post_ar_tail, post_ar_bytes);
+
+        // Verify checkpoint 2 (conflict prompt Vote) save/continue!
+        {
+            commands::CommandRecording vote_rec;
+            jobs::JobSystem js2(jobs::JobSystemConfig{2});
+            game::CommandAdmissionQueue q2;
+            game::LiveSessionConfig c2;
+            c2.data = &f.data;
+            c2.sim_js = &js2;
+            c2.from_save = true;
+            c2.save_path = vote_save;
+            c2.saves_dir = path_to_utf8(run_saves);
+            c2.crc_cadence = 1;
+            c2.record = &vote_rec;
+            c2.start_paused = false;
+            c2.realtime_pacing = false;
+            c2.enable_campaign_poll = true;
+            c2.admission_queue = &q2;
+            game::LiveSessionHost h2;
+            std::string e2;
+            CHECK(h2.start(std::move(c2), &e2));
+            CHECK(h2.latest_galactic_panels() && h2.latest_galactic_panels()->advisor.prompt.pending);
+            uint64_t f2 = 0;
+            uint32_t clk2 = 8000;
+            do_auto_resolve_and_step(h2, q2, f2, clk2);
+            do_post_ar_tail(h2, q2, f2, clk2);
+            CrcLog crc2;
+            std::atomic<bool> d2{false};
+            CHECK(h2.owner()->enqueue_session_op([&](game::GameSession& s) {
+                crc2 = s.host().crc_log();
+                d2.store(true, std::memory_order_release);
+            }));
+            while (!d2.load(std::memory_order_acquire)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            const auto p2 = h2.latest_galactic_panels();
+            CHECK(p2 && p2->digest() == ref_digest);
+            size_t m2 = 0;
+            for (const auto& ce : crc2.records) {
+                if (ce.tick <= vote_frame) continue;
+                for (const auto& re : ref_crc.records) {
+                    if (re.tick == ce.tick) {
+                        CHECK(re == ce);
+                        ++m2;
+                        break;
+                    }
+                }
+            }
+            CHECK(m2 >= 5);
+            CHECK(!vote_rec.to_bytes().empty());
+            h2.stop_and_join();
+            std::printf("[ok] save/continue parity [conflict_prompt_vote] (%zu matched CRCs)\n", m2);
+        }
+    }
+
+    // ---- Checkpoints 3 & 4: Mid-battle (Space) & Post-write-back galaxy save/continue parity ----
+    {
+        jobs::JobSystem js(jobs::JobSystemConfig{2});
+        game::CommandAdmissionQueue q;
+        game::LiveSessionConfig cfg;
+        cfg.data = &f.data;
+        cfg.sim_js = &js;
+        cfg.spec = f.make_campaign_spec(2027);
+        cfg.saves_dir = path_to_utf8(run_saves);
+        cfg.crc_cadence = 1;
+        cfg.start_paused = false;
+        cfg.realtime_pacing = false;
+        cfg.enable_campaign_poll = true;
+        cfg.hold_on_battle_enter = true;
+        cfg.admission_queue = &q;
+
+        game::LiveSessionHost host;
+        std::string err;
+        CHECK(host.start(std::move(cfg), &err));
+        uint64_t fid = 0;
+        uint32_t clock_ms = 1000;
+        auto p0 = host.latest_galactic_panels();
+        const int32_t me = p0->local_player;
+        const uint32_t fleet_id = find_player_fleet_at(*p0, me, find_planet(*p0, "P_Home")->row)->id;
+        const uint32_t fight_id = find_planet(*p0, "P_Fight")->id;
+
+        {
+            auto req = game::build_galactic_order_request(p0.get(), host.session_generation(), host.mode_instance(),
+                                                          commands::ev::move_object_to_object(fleet_id, fight_id));
+            CHECK(q.enqueue(std::move(req)).accepted());
+            CHECK(host.wake_controls());
+            CHECK(wait_replies(q, 1).size() == 1);
+            for (int i = 0; i < 300; ++i) {
+                CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+                if (host.latest_galactic_panels()->advisor.prompt.pending) break;
+            }
+            auto p = host.latest_galactic_panels();
+            CHECK(p && p->advisor.prompt.pending && !p->advisor.prompt.land);
+            auto creq = game::build_galactic_special_request(
+                *p, game::GalacticSpecialAction::choose_battle(galactic::BattleChoice::Fight),
+                host.session_generation(), host.mode_instance());
+            CHECK(creq.has_value());
+            if (creq) {
+                CHECK(q.enqueue(std::move(*creq)).accepted());
+                CHECK(host.wake_controls());
+                CHECK(wait_replies(q, 1).size() == 1);
+            }
+        }
+        std::optional<game::LiveBattleEnterSnapshot> enter;
+        for (int i = 0; i < 60 && !enter; ++i) {
+            (void)step_galactic_poll(host, fid, clock_ms);
+            enter = host.take_battle_enter();
+        }
+        CHECK(enter.has_value() && host.in_battle());
+
+        // 3) Mid-battle save while held at battle entry (deterministically matched tick)!
+        std::string mid_battle_save;
+        const uint64_t mid_battle_frame = host.owner()->latest_publication()->timing.sim_frame;
+        CHECK(save_checkpoint_now(host, run_saves, "cp_mid_battle_space", 1003, mid_battle_save));
+
+        commands::CommandRecording mid_tail_rec;
+        {
+            std::atomic<bool> sw{false};
+            CHECK(host.owner()->enqueue_session_op([&](game::GameSession& s) {
+                s.record_to(&mid_tail_rec);
+                sw.store(true, std::memory_order_release);
+            }));
+            while (!sw.load(std::memory_order_acquire)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+
+        CHECK(host.resume_after_battle_enter());
+        const auto bend = wait_opt([&] { return host.battle_end(); }, 10000);
+        CHECK(bend.has_value() && bend->victory && !host.in_battle());
+        CHECK(host.resume_galaxy_after_battle_end());
+        for (int i = 0; i < 3; ++i) CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+
+        // 4) Post-write-back galaxy save!
+        std::string post_wb_save;
+        const uint64_t post_wb_frame = host.owner()->latest_publication()->timing.sim_frame;
+        CHECK(save_checkpoint_now(host, run_saves, "cp_post_writeback_galaxy", 1004, post_wb_save));
+
+        commands::CommandRecording wb_tail_rec;
+        {
+            std::atomic<bool> sw{false};
+            CHECK(host.owner()->enqueue_session_op([&](game::GameSession& s) {
+                s.record_to(&wb_tail_rec);
+                sw.store(true, std::memory_order_release);
+            }));
+            while (!sw.load(std::memory_order_acquire)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        auto do_wb_tail = [&](game::LiveSessionHost& h, game::CommandAdmissionQueue& aq, uint64_t& f_id,
+                              uint32_t& clk) {
+            CHECK(aq.enqueue_command(h.session_generation(), h.mode_instance(), commands::ev::select({fleet_id}),
+                                     std::nullopt, {fleet_id})
+                      .accepted());
+            CHECK(h.wake_controls());
+            CHECK(wait_replies(aq, 1).size() == 1);
+            for (int i = 0; i < 5; ++i) CHECK(step_galactic_poll(h, f_id, clk) != nullptr);
+        };
+        do_wb_tail(host, q, fid, clock_ms);
+
+        CrcLog ref_crc;
+        {
+            std::atomic<bool> d{false};
+            CHECK(host.owner()->enqueue_session_op([&](game::GameSession& s) {
+                ref_crc = s.host().crc_log();
+                d.store(true, std::memory_order_release);
+            }));
+            while (!d.load(std::memory_order_acquire)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        const auto ref_panels = host.latest_galactic_panels();
+        const uint64_t ref_digest = ref_panels->digest();
+        const int32_t ref_ao = find_planet(*ref_panels, "P_Auto")->owner;
+        const int32_t ref_fo = find_planet(*ref_panels, "P_Fight")->owner;
+        const size_t ref_fl = ref_panels->fleets.fleets.size();
+        const std::vector<uint8_t> wb_tail_bytes = recording_batch_bytes(wb_tail_rec);
+
+        // Also exercise replace_from_save() on the live host for post-write-back galaxy save!
+        game::LoadedSessionSnapshot rep_snap;
+        bool diff_data = false;
+        std::string rep_err;
+        CHECK(host.replace_from_save(post_wb_save, false, rep_snap, &diff_data, &rep_err));
+        CHECK(!diff_data && !rep_snap.in_battle);
+        host.stop_and_join();
+
+        commands::CommandRecording mid_plus_wb = mid_tail_rec;
+        for (const auto& b : wb_tail_rec.batches) mid_plus_wb.append(b);
+        check_save_continue(
+            "mid_battle_space", mid_battle_save, mid_battle_frame, ref_crc, ref_digest, ref_ao, ref_fo, ref_fl,
+            [&](game::LiveSessionHost& h, game::CommandAdmissionQueue& aq, uint64_t& f_id, uint32_t& clk) {
+                CHECK(h.in_battle());
+                const auto b2 = wait_opt([&] { return h.battle_end(); }, 10000);
+                CHECK(b2.has_value() && b2->victory);
+                CHECK(h.resume_galaxy_after_battle_end());
+                for (int i = 0; i < 3; ++i) CHECK(step_galactic_poll(h, f_id, clk) != nullptr);
+                do_wb_tail(h, aq, f_id, clk);
+            },
+            recording_batch_bytes(mid_plus_wb));
+
+        check_save_continue("post_writeback_galaxy", post_wb_save, post_wb_frame, ref_crc, ref_digest, ref_ao, ref_fo,
+                            ref_fl, do_wb_tail, wb_tail_bytes);
+    }
+
+    CHECK(lua::live_lua_vm_count() == base_vms);
+    std::printf("[ok] test_transition_saves_and_save_continue_parity_1937 (all 5 transition checkpoints)\n");
+}
+
+}  // namespace
+
+int main() {
+    CampaignFixture f;
+    CHECK(f.ok);
+    if (!f.ok) return ::alamo::test::report("alamo_game_campaign_lifecycle_tests");
+
+    test_single_owner_full_campaign_cycle_1937(f);
+    test_transition_saves_and_save_continue_parity_1937(f);
+    return ::alamo::test::report("alamo_game_campaign_lifecycle_tests");
+}

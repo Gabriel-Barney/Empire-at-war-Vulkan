@@ -627,6 +627,9 @@ std::string_view App::battle_terrain() const {
 
 std::string App::local_faction() const {
     if (bview_.active() && !bview_.start_info().local_faction.empty()) return bview_.start_info().local_faction;
+    if (const auto gp = galactic_panels()) {
+        if (const auto* me = gp->diplomacy.find_player(gp->local_player)) return me->faction_name;
+    }
     const galactic::GalacticSim* g = galaxy();
     if (!g) return {};
     const int32_t p = local_player();
@@ -713,14 +716,192 @@ bool App::start_session(const SessionSpec& spec) {
             }
             std::fprintf(stderr, "sim_thread: dedicated skirmish start failed (%s), falling back to inline\n",
                          err.c_str());
+        } else if (spec.kind == SessionKind::Campaign && !spec.attract && gpu_.render_pool != nullptr) {
+            driver_.stop();
+            end_session();
+            session_ui_.admission.begin_session();
+            session_ui_.battle.audio_stream = std::make_unique<OrderedBattleAudioStream>(512);
+            session_ui_.battle.audio_cursor.reset();
+            session_ui_.battle.notice_stream = std::make_unique<OrderedBattleNoticeStream>(512);
+            session_ui_.battle.notice_cursor.reset();
+            battle_overlays_.reset(data_);
+            const int64_t now = unix_now();
+            DedicatedCampaignConfig dcfg;
+            dcfg.data = &data_;
+            dcfg.sim_js = js_.get();
+            dcfg.spec = spec;
+            dcfg.saves_dir = menu_.saves.directory;
+            dcfg.session_title = spec.campaign;
+            dcfg.playthrough = new_playthrough_id(now);
+            dcfg.playthrough_started = now;
+            dcfg.autosave_time = now;
+            dcfg.fleet_cohesion = menu_.options.camera.fleet_cohesion;
+            dcfg.session_generation = session_ui_.admission.session_generation;
+            dcfg.show_path_lines = menu_.options.camera.show_path_lines;
+            dcfg.story_text = ui_.story_text_lookup();
+            dcfg.admission_queue = &session_ui_.admission.queue();
+            dcfg.media_gate = &session_ui_.media_gate();
+            dcfg.hud_consts = &hud_consts_;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+            dcfg.hud_types = ui_.hud_types;
+#endif
+            dcfg.galactic_types = &gview_.types();
+            dcfg.faction_colors = gview_.faction_colors();
+            dcfg.simplified_colors = simplified_colors();
+            dcfg.corruption_path = gview_.corruption_path();
+            const auto& sp = gview_.camera().constants().start_position;
+            dcfg.default_galactic_start = {sp.x, sp.y, 0.0f};
+            dcfg.shot_z_adjust = [this](objects::TypeIndex type) { return shot_z_adjust(type); };
+            dcfg.audio_stream = session_ui_.battle.audio_stream.get();
+            dcfg.notice_stream = session_ui_.battle.notice_stream.get();
+            DedicatedCampaignRuntime rt;
+            std::string err;
+            if (start_dedicated_live_campaign(dcfg, rt, &err)) {
+                gview_.attach_from_info(rt.galactic_start);
+                bool disc = false;
+                (void)drain_live_campaign_into(*rt.host, gview_, bview_, disc);
+                session_ui_.encyclopedia.panel.init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
+                session_ui_.encyclopedia.panel.set_config(info_ui_.config);
+                auto& panels = session_ui_.panels;
+                panels.feed = std::make_unique<game::GalacticHudFeed>(data_, ui_.hud_types, ui_.text, hud_consts_);
+                for (ui::HudPanel* p : panels.all()) {
+                    p->init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
+                    p->set_sfx_hook([this](std::string_view ev, int32_t) { audio_.ui(ev); });
+                    p->set_tooltip_config(info_ui_.config);
+                }
+                resize_panels();
+                ui_.set_faction(rt.galactic_start.local_faction, data_.rules.constants.good_side_name,
+                                data_.rules.constants.evil_side_name);
+                std::string_view prefix;
+                if (const uint32_t fi = data_.rules.find_faction(rt.galactic_start.local_faction);
+                    fi < data_.rules.factions.size())
+                    prefix = data_.rules.factions[fi].xml_text("Alternate_Icon_Prefix");
+                ui_.atlas.set_alternate_prefix(prefix);
+                ui_.gui.close_all();
+                ui_.gui.set_backdrop({});
+                ui_.front.set_in_game(true);
+                session_ui_.live_sim = rt.host;
+                rt.host->begin_run(profile::now_ns());
+                flow_.on(ScreenEvent::CampaignStarted);
+                audio_.music(MusicScene::Galactic, rt.galactic_start.local_faction);
+                std::printf("sim_thread: session=dedicated mode=campaign campaign=%s seed=%u\n",
+                            spec.campaign.c_str(), spec.seed);
+                return true;
+            }
+            std::fprintf(stderr, "sim_thread: dedicated campaign start failed (%s), falling back to inline\n",
+                         err.c_str());
         } else {
-            const char* reason = spec.attract ? "attract_demo"
-                                 : spec.kind != SessionKind::Skirmish ? "campaign_session"
-                                                                      : "insufficient_cores";
+            const char* reason = spec.attract ? "attract_demo" : "insufficient_cores";
             std::printf("sim_thread: session=inline fallback_reason=%s\n", reason);
         }
     }
     return enter_session(std::make_unique<GameSession>(data_, *js_, spec, ui_.story_text_lookup()), {}, nullptr);
+}
+
+void App::step_dedicated_live_session() {
+    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    if (!live) return;
+    if (!live->campaign_poll()) {
+        const uint32_t drained = game::drain_live_skirmish_into(*live, bview_);
+        if (drained > 0) ft_.ticks_ran = static_cast<uint8_t>(std::min<uint32_t>(drained, 255u));
+        drain_and_reconcile_admission();
+        if (const auto end = live->battle_end()) {
+            std::printf("sim_thread: dedicated battle ended at frame %" PRIu64 " (victory=%d)\n", end->final_frame,
+                        end->victory ? 1 : 0);
+            end_session();
+            open_main_menu();
+        }
+        return;
+    }
+
+    const uint32_t now_ms = static_cast<uint32_t>(ms_since(t0_));
+    const bool campaign_active = screen() == Screen::Galactic && !menu_.paused && !session_ui_.transition.end_open() &&
+                                 !session_ui_.story_summary_open && !ui_.load.is_open();
+    if (campaign_active) live->post_campaign_begin(frames_, now_ms);
+    else live->post_campaign_reset(frames_, now_ms);
+
+    bool discontinuity = false;
+    const uint32_t drained = game::drain_live_campaign_into(*live, gview_, bview_, discontinuity);
+    if (drained > 0) {
+        ft_.ticks_ran = static_cast<uint8_t>(std::min<uint32_t>(drained, 255u));
+        prev_tick_ms_ = discontinuity ? now_ms : last_tick_ms_;
+        last_tick_ms_ = now_ms;
+    }
+    if (discontinuity) {
+        session_ui_.panels.clear_route();
+        session_ui_.orders.set_selection({});
+        session_ui_.admission.selection.reset();
+    }
+    drain_and_reconcile_admission();
+    if (screen() == Screen::Galactic) {
+        if (const auto snap = gview_.latest_snapshot(); snap && snap->panels) {
+            const auto auth = game::galactic_authoritative_selection(*snap->panels, session_ui_.admission.selection.selection());
+            if (session_ui_.admission.selection.on_published_tick(snap->tick, auth))
+                session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
+        }
+    }
+
+    // Galaxy -> Battle transition on the SAME SimOwner.
+    if (const auto enter = live->take_battle_enter()) {
+        const auto si = std::static_pointer_cast<const BattleView::StartInfo>(enter->start_info);
+        std::string berr;
+        if (si && bview_.start_from_info(gpu_, data_, *si, targets_.width, targets_.height, &berr, {}, ui_.hud_types,
+                                         &hud_consts_)) {
+            if (!bview_.space()) build_radar_terrain();
+            audio_.set_player_factions(si->player_factions);
+            audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
+            ++totals_.battles;
+            if (game::attach_dedicated_campaign_battle(*live, bview_, *si, &berr)) {
+                flow_.on(ScreenEvent::BattleShown);
+            } else {
+                std::fprintf(stderr, "sim_thread: campaign battle attach failed: %s\n", berr.c_str());
+                bview_.stop(gpu_);
+                (void)live->resume_after_battle_enter();
+            }
+        } else {
+            std::fprintf(stderr, "sim_thread: campaign battle view start failed: %s\n", berr.c_str());
+            (void)live->resume_after_battle_enter();
+        }
+    }
+
+    // Battle -> Galaxy transition on the SAME SimOwner.
+    if (const auto end = live->battle_end(); end && screen() == Screen::Battle) {
+        consume_published_battle_streams();
+        if (bview_.active()) bview_.stop(gpu_);
+        flow_.on(ScreenEvent::BattleOver);
+        audio_.music(MusicScene::Galactic, local_faction());
+        if (end->skipped_dialog) {
+            (void)live->resume_galaxy_after_battle_end();
+        } else {
+            ui::BattleEndInfo info;
+            info.victory = end->victory;
+            info.title = end->victory ? txt("TEXT_WIN", U"Victory") : txt("TEXT_LOSE", U"Defeat");
+            info.return_to_galactic = true;
+            session_ui_.transition.summary(info_ui_.screens.show_battle_end(info), false);
+        }
+    }
+
+    // Auto-resolve results captured on the owner thread.
+    while (const auto ar = live->take_auto_resolve()) {
+        if (const auto panels = galactic_panels()) auto_resolve_result(*panels, ar->entry);
+    }
+
+    // Campaign end / LOAD_CAMPAIGN captured on the owner thread (#1938 19b.1).
+    if (const auto cend = live->campaign_end()) {
+#ifdef ALAMO_SIM_HAVE_STORY
+        if (cend->load_campaign_pending) {
+            sim::StoryLoadCampaign lc;
+            lc.name = cend->load_campaign_name;
+            lc.side = cend->load_campaign_side;
+            lc.difficulty = cend->load_campaign_difficulty;
+            load_story_campaign(lc);
+            return;
+        }
+#endif
+        if (cend->ended && !session_ui_.campaign_over && end_screen_clear()) {
+            show_campaign_end(cend->victory);
+        }
+    }
 }
 
 bool App::enter_session(std::unique_ptr<GameSession> next, std::string path, const commands::CommandRecording* replay) {
@@ -777,7 +958,10 @@ void App::load_story_campaign(const sim::StoryLoadCampaign& lc) {
     }
     // a fresh game of the new campaign keeps the old game's options (run options, advanced game options,
     // InterventionsEnabled) - make_session_spec's StoryCampaign kind.
-    const SessionSpec& old = session_->spec();
+    const SessionSpec old = session_ ? session_->spec()
+                                     : (live_session_host_ptr(session_ui_.live_sim)
+                                            ? live_session_host_ptr(session_ui_.live_sim)->snapshot().spec
+                                            : SessionSpec{});
     SessionChoice choice;
     choice.kind = GameKind::StoryCampaign;
     choice.campaign = c->name;

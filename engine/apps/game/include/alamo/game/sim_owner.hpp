@@ -52,6 +52,8 @@ struct SimOwnerPublication {
     std::shared_ptr<const void> payload;
     SimOwnerTiming timing;
     bool discontinuity = false;
+    bool in_battle = false;
+    uint64_t mode_instance = 0;
 };
 
 struct SimOwnerHooks {
@@ -61,6 +63,10 @@ struct SimOwnerHooks {
     std::function<void(uint64_t next_tick, const std::function<bool()>& stop_requested)> on_before_tick;
     // Runs on the owner thread just before entering a pacing wait.
     std::function<void(uint64_t next_tick)> on_pacing_wait;
+    // Runs on the owner thread immediately after a tick succeeds (before on_after_tick / capture) with mutable
+    // owner-thread access for mode transitions, battle-entry [AutoSave], LOAD_CAMPAIGN, and campaign-end snapshots.
+    std::function<bool(GameSession& session, uint64_t tick, bool was_in_battle, uint64_t prev_mode, std::string& err)>
+        on_owner_post_tick;
     // Runs on the owner thread immediately after a tick succeeds (before capture).
     std::function<bool(const GameSession& session, uint64_t tick, std::string& err)> on_after_tick;
     // Runs on the owner thread using sim_js to produce an immutable capture payload.
