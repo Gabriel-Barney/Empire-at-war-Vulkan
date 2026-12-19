@@ -322,6 +322,12 @@ struct GalacticAdvisorPromptSnap {
         bool hero = false;
         uint32_t units = 0;
         uint32_t stacks = 0;
+        // #2068: the side's units (type, object id), the auto-resolve end dialog's rows and lost heroes in dedicated play
+        struct Member {
+            int32_t type = -1;
+            uint32_t id = 0;
+        };
+        std::vector<Member> members;
     };
     struct ConflictPromptSnap {
         bool pending = false;

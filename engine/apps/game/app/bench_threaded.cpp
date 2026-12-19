@@ -520,6 +520,7 @@ struct SharedCampaignCapture {
     std::function<float(objects::TypeIndex)> shot_z_adjust;
     OrderedBattleAudioStream* audio_stream = nullptr;
     OrderedBattleNoticeStream* notice_stream = nullptr;
+    uint32_t preview_kind = 0, preview_planet = 0;  // #2068 owner thread: the App's special-ability preview panel
 };
 
 }  // namespace
@@ -693,6 +694,8 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
         }
         GalacticSessionCaptureInputs in;
         in.data = st->data;
+        in.preview_kind = st->preview_kind;
+        in.preview_planet_id = st->preview_planet;
 #ifdef ALAMO_GAME_HAVE_CONTROLS
         in.hud_types = st->hud_types;
 #endif
@@ -807,6 +810,16 @@ bool set_dedicated_campaign_simplified_colors(LiveSessionHost& live, const rende
         st->galactic_start.view_options.simplified_colors = colors.on;
         st->palette_update = GalacticView::PaletteUpdate{st->galactic_start.palette, colors,
                                                          render::route_friendly_players(*sim, local)};
+    });
+}
+
+bool set_dedicated_campaign_preview(LiveSessionHost& live, uint32_t kind, uint32_t planet) {
+    auto st = std::static_pointer_cast<SharedCampaignCapture>(live.host_context());
+    SimOwner* owner = live.owner();
+    if (!st || !owner) return false;
+    return owner->enqueue_session_op([st, kind, planet](GameSession&) {
+        st->preview_kind = kind;  // read by the galactic capture hook on this thread
+        st->preview_planet = planet;
     });
 }
 

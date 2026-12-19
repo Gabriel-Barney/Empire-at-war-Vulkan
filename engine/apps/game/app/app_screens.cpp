@@ -654,17 +654,7 @@ void App::answer_battle_prompt(bool auto_resolve) {
     const bool sent = admitted(submit_galactic_special(game::GalacticSpecialAction::choose_battle(c)));
     // #1250: the camera dollies to the planet first (the sim held), then the load screen (QA t11) opens
     if (sent && !ar && prompt) session_ui_.transition.fight(*this, *this, prompt->planet, !prompt->land);
-    if (sent && ar && prompt) {
-        ++totals_.auto_resolves;
-        session_ui_.transition.auto_started(prompt->planet);
-        const galactic::GalacticSim* g = galaxy();
-        const galactic::ConflictInfo* head = session_ ? session_->conflict_head() : nullptr;
-        if (g && head) {
-            for (const int32_t side : {head->attacker, head->defender})
-                for (const objects::ObjectHandle m : conflict_units(*g, *head, side))
-                    session_ui_.transition.auto_units.push_back({side, g->store().type(m), m, static_cast<uint32_t>(g->store().id(m))});
-        }
-    }
+    if (sent && ar && prompt) start_auto_resolve(*prompt);
     std::printf("battle choice: %s\n", ar ? "auto-resolve" : "begin");
 }
 
@@ -954,7 +944,7 @@ void App::galactic_screens() {
     }
     // q6 t34 (legacy docs/re/Q6_T27_ELIM_END_TIMING.md §2 [H]): a ready monitor shows the end screen only while no message box is up and
     // no Bink movie is open; the advisor hint texts hold it through the Light_Loop they keep open.
-    if ((!session_ || session_->spec().kind == SessionKind::Campaign) && !session_ui_.campaign_over && end_screen_clear())
+    if ((!session_ || session_->spec().kind == SessionKind::Campaign) && !session_ui_.campaign_over && end_screen_clear() && end_stats_ready())
         if (const int32_t o = panels->advisor.victory_outcome; o != 0) show_campaign_end(o > 0);  // Int-verify
 }
 

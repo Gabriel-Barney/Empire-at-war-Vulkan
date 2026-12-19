@@ -83,6 +83,8 @@ struct LiveStoryState {
     bool controls_locked = false;
     bool cinematic_mode = false;
     bool cinematic_camera = false;
+    // #2068: the local player's story planet highlights (Add_Planet_Highlight) and unnamed radar blips, object ids
+    std::vector<int32_t> story_highlights;
     bool session_paused = false;
     bool pause_requested = false;  // #2034: GameSession::pause_requested (the HUD pause state, toggle_pause)
     bool fast_forward = false;     // #2034: GameSession::fast_forward (the requested fast mode)

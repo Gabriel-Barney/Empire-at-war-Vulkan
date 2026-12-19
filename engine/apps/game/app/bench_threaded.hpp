@@ -238,6 +238,9 @@ bool attach_dedicated_campaign_battle(LiveSessionHost& live, const BattleView& b
 // replace_from_save, the loaded save's. False with no campaign capture.
 bool dedicated_campaign_galactic_start(const LiveSessionHost& live, GalacticView::StartInfo& out);
 bool set_dedicated_campaign_simplified_colors(LiveSessionHost& live, const render::SimplifiedColors& colors);
+// #2068: the App's special-ability preview (panel kind, planet id) for the owner's galactic panel capture, from its next
+// capture on. False with no campaign owner.
+bool set_dedicated_campaign_preview(LiveSessionHost& live, uint32_t kind, uint32_t planet);
 uint32_t drain_live_campaign_into(LiveSessionHost& live, GalacticView& gview, BattleView& bview, bool& out_discontinuity);
 
 }  // namespace alamo::game
