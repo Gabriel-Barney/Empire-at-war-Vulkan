@@ -106,18 +106,12 @@ float App::render_alpha() {
         return render::tick_alpha(static_cast<uint32_t>(ms_since(t0_)), last_tick_ms_, period);
     };
     if (bview_.active()) {
-        const auto pub = bview_.latest_publication();
-        // #2065: a dedicated battle's ticks complete on the owner thread: interpolate from their published times, as the
-        // threaded benchmark (the main thread's last_tick_ms_ never sees them)
+        const auto pub = bview_.latest_publication();  // #2065: dedicated: the owner's tick times, as the threaded bench
         if (dedicated) return pub ? render::snapshot_alpha(pub->timing, static_cast<uint64_t>(profile::now_ns())) : 1.0f;
         if (pub && pub->timing.period_ms > 0) return interpolate(pub->timing.period_ms);
     }
-    if (dedicated) {
-        // #2065: the dedicated galaxy: step_dedicated_live_session stamps last_tick_ms_ / prev_tick_ms_ as it drains the
-        // owner's ticks (one per campaign Begin, so the gap is the effective period, fast mode and game speed included)
-        const uint32_t gap = last_tick_ms_ - prev_tick_ms_;
-        return gap == 0 ? 1.0f : interpolate(std::clamp(gap, 8u, 200u));
-    }
+    // #2065: the dedicated galaxy's drain stamps (one owner tick per Begin: the gap is the effective period)
+    if (dedicated) return last_tick_ms_ == prev_tick_ms_ ? 1.0f : interpolate(std::clamp(last_tick_ms_ - prev_tick_ms_, 8u, 200u));
     if (!session_) return 1.0f;
     const uint32_t pace = session_->host().pacing().period_ms();
     return interpolate(pace);
