@@ -716,6 +716,12 @@ void App::shutdown() {
     gpu_.ring.wait_idle();
     ctx_.wait_idle();
     gpu_.timer.shutdown();  // the benchmark's GPU timer (bench_finish normally shuts it down first)
+    // #2042: join the dedicated SimOwner before anything its hooks read goes: gview_'s types, the HUD types, the
+    // battle audio / notice streams, the media gate and shot_z_adjust ([this]).
+    if (auto* live = game::live_session_host_ptr(session_ui_.live_sim)) {
+        live->stop_and_join();
+        session_ui_.live_sim.reset();
+    }
     if (bview_.active()) bview_.stop(gpu_);
     driver_.bench.threaded_replay.reset();
     session_.reset();

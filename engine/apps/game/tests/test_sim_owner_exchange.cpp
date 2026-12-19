@@ -504,6 +504,42 @@ void test_admission_bounded_requests_bytes_and_reply_retention(const Fixture& f)
     CHECK(q.reply_size() == 0 && q.reply_bytes() == 0 && q.retained_bytes() == 0);
 }
 
+// #2035: the dedicated frame order. Frame N's story_ui_step enqueues gameplay feedback (a STORY_GENERIC click, a
+// SelectPlanet) and the owner answers it before frame N+1. Frame N+1 takes those replies (App::frame reconciles right
+// before input) and only then submits the player's order, which is admitted; submitted first, it would be refused
+// with FeedbackPending.
+void test_admission_feedback_reconciled_before_next_frame_input(const Fixture& f) {
+    jobs::JobSystem js(jobs::JobSystemConfig{1});
+    game::GameSession sess(f.data, js, f.spec);
+    CHECK(sess.start());
+    CHECK(sess.tick());
+    const uint64_t gen = 7;
+    const uint64_t mode = sess.active_mode_instance();
+    game::CommandAdmissionQueue q;
+    std::vector<game::AdmissionAck> replies;
+    for (int frame = 0; frame < 3; ++frame) {
+        // frame N: story_ui_step's feedback; the owner thread drains it between frames
+        CHECK(q.enqueue_gameplay_feedback(gen, mode, commands::ev::select({101})).accepted());
+        (void)q.drain_on_owner(sess, gen, mode);
+        // frame N+1, the old order: input before reconciling -> refused
+        if (frame == 0) {
+            const auto early = q.enqueue_command(gen, mode, commands::ev::stop());
+            CHECK(early.refused() && early.refusal == game::AdmissionRefusal::FeedbackPending);
+        }
+        // frame N+1, the fixed order: reconcile, then input -> admitted, after the feedback
+        replies.clear();
+        q.take_replies(replies);
+        CHECK(replies.size() == 1 && replies[0].is_gameplay_feedback);
+        const auto order = q.enqueue_command(gen, mode, commands::ev::stop());
+        CHECK(order.accepted());
+        (void)q.drain_on_owner(sess, gen, mode);
+        replies.clear();
+        q.take_replies(replies);
+        CHECK(replies.size() == 1 && replies[0].id == order.id && replies[0].scheduled());
+    }
+    CHECK(q.stats().refused_feedback_pending == 1);
+}
+
 // #1922: Prevent newer player orders from overtaking pending gameplay feedback (both in-queue feedback items and
 // cursor-based gameplay feedback barriers) and prove out-of-band cancellation is independent of full queues.
 void test_admission_gameplay_feedback_no_overtaking_and_cancel(const Fixture& f) {
@@ -1171,6 +1207,7 @@ int main() {
         test_deferred_initial_capture_guards(f);
         test_admission_bounded_requests_bytes_and_reply_retention(f);
         test_admission_gameplay_feedback_no_overtaking_and_cancel(f);
+        test_admission_feedback_reconciled_before_next_frame_input(f);  // #2035
         test_sim_owner_minimized_and_saturated_admission_cancel(f);
         test_sim_owner_media_gate_fence_and_cancel_1927(f);
         test_monotonic_active_mode_instance_1937(f);

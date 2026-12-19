@@ -431,6 +431,45 @@ void test_presentation_lifetime() {
 }
 #endif
 
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+// #2042: the dedicated SimOwner (live_sim) outlives nothing it writes through raw pointers: end_battle keeps the battle
+// streams while it runs, and end_session and the destructor release it while the media gate, the story feedback router
+// and the battle streams are still alive.
+void test_presentation_lifetime_live_sim() {
+    struct Seen {
+        bool released = false, gate = false, feedback = false, streams = false;
+    };
+    auto watch = [](game::SessionPresentation& sp, Seen& seen) {
+        sp.live_sim = std::shared_ptr<void>(new int(0), [&sp, &seen](void* p) {
+            seen.released = true;
+            seen.gate = sp.media_gate_ptr != nullptr;
+            seen.feedback = sp.story_feedback_ptr != nullptr;
+            seen.streams = sp.battle.audio_stream != nullptr && sp.battle.notice_stream != nullptr;
+            delete static_cast<int*>(p);
+        });
+    };
+    auto sp = std::make_unique<game::SessionPresentation>();
+    Seen seen;
+    watch(*sp, seen);
+    const auto* audio = sp->battle.audio_stream.get();
+    const auto* notice = sp->battle.notice_stream.get();
+    sp->end_battle();
+    CHECK(sp->battle.audio_stream.get() == audio && sp->battle.notice_stream.get() == notice);
+    CHECK(!seen.released);
+    sp->end_session();
+    CHECK(seen.released && seen.gate && seen.feedback && seen.streams);
+    CHECK(!sp->live_sim);
+    Seen at_destruction;
+    watch(*sp, at_destruction);
+    sp.reset();
+    CHECK(at_destruction.released && at_destruction.gate && at_destruction.feedback && at_destruction.streams);
+    game::SessionPresentation inline_play;  // no live_sim: end_battle gives fresh streams
+    const auto* old_audio = inline_play.battle.audio_stream.get();
+    inline_play.end_battle();
+    CHECK(inline_play.battle.audio_stream && inline_play.battle.audio_stream.get() != old_audio);
+}
+#endif
+
 bool live_run(const game::GameData& data, const game::SessionSpec& spec, commands::CommandRecording& rec, RunResult& out) {
     jobs::JobSystem js(jobs::JobSystemConfig{2});
     game::GameSession s(data, js, spec);
@@ -5407,6 +5446,7 @@ static void different_data_save_test(const std::string& data_dir, game::SessionS
 static void presentation_tests() {
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     test_presentation_lifetime();
+    test_presentation_lifetime_live_sim();  // #2042
 #endif
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     radar_feed_test();

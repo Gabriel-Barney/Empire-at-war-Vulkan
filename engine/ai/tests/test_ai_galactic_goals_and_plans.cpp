@@ -1,3 +1,5 @@
+#include <optional>
+
 #include <alamo/test/galaxy_setup_builder.hpp>
 #include "test_ai_galactic_common.hpp"
 
@@ -1429,6 +1431,65 @@ void test_plan_load_parallel() {
     }
 }
 
+// #2037: a plan that makes an engine call while it loads (GameRandom here; GlobalValue.Set is the same) is not built
+// on a job: the parallel load blocks the bindings and builds such a path again on the loading thread, in path order.
+// The host sees the serial load's calls in the serial order (the RNG ends in the same state), and the result is the
+// serial one.
+void test_plan_load_parallel_host_calls() {
+    MemoryFiles files;
+    AiDefinitions defs;
+    EquationSet eqs;
+    std::vector<std::string> plan_files;
+    syn_data(files, defs, eqs, plan_files);
+    for (int i = 0; i < 6; ++i) {
+        const std::string path = "Data\\Scripts\\AI\\Rolls" + std::to_string(i) + ".lua";
+        files.add(path, std::string(kPlanConquer) + "\nRolled = GameRandom(1, 1000)\n");
+        plan_files.push_back(path);
+    }
+    objects::GameObjectTypes types;
+    objects::ObjectStore store(objects::ModeKind::Galactic, objects::StoreKind::Primary, types);
+    struct Result {
+        size_t loaded = 0, created = 0;
+        std::vector<std::string> diag;
+        std::vector<uint64_t> digests;
+        uint32_t synced = 0, free = 0;
+        uint64_t draws = 0;
+    };
+    auto run = [&](const ParallelFor& pf) {
+        GameRandom rng(1u, 2u);
+        PlanScriptRuntime::VmSetup setup;
+        setup.host = [&] {
+            lua::LuaHost h;
+            h.store = &store;
+            h.types = &types;
+            h.rng = &rng;
+            h.files = &files;
+            return h;
+        };
+        PlanScriptRuntime rt(std::move(setup));
+        PlanLibrary lib;
+        Result r;
+        r.loaded = rt.load(files, plan_files, defs, lib, &r.diag, pf);
+        r.created = rt.vms_created();
+        for (uint32_t i = 0; i < rt.plan_count(); ++i) r.digests.push_back(rt.pristine_digest(i));
+        r.synced = rng.synced().state();
+        r.free = rng.free().state();
+        r.draws = rng.synced().draws() + rng.free().draws();
+        return r;
+    };
+    const Result serial = run(serial_for);
+    CHECK(serial.loaded == plan_files.size());
+    CHECK(serial.draws >= 6);  // at least one draw per Rolls plan: none refused
+    for (unsigned threads : {2u, 4u, 8u}) {
+        const Result par = run(thread_pf(threads));
+        CHECK(par.loaded == serial.loaded);
+        CHECK(par.created == serial.created);
+        CHECK(par.diag == serial.diag);
+        CHECK(par.digests == serial.digests);
+        CHECK(par.synced == serial.synced && par.free == serial.free && par.draws == serial.draws);
+    }
+}
+
 // #109: a PlanPrebuild started before its runtime exists, with stand-in attachments, gives the runtime's own load
 // byte for byte (library, pools, pristine digests, VM count, diagnostics) and is taken over when it qualifies; a plan
 // that needs an engine call while it loads (GameRandom here), a different host value, or a different path list sends
@@ -2801,6 +2862,56 @@ void test_collect_all_free_units_galactic() {
     CHECK(free_units > 0);  // something to collect: not a vacuous pass
     CHECK(num("cf_before") == 0.0 && num("cf_after") == 0.0);
     pw.world->set_global_values(nullptr);
+}
+
+// #2037: with the session's GlobalValue table attached before the plans load (GalacticAiWiring::start), a plan's
+// load-time GlobalValue.Get sees what the session set and its GlobalValue.Set lands in the session table, not in the
+// AI world's private map.
+void test_plan_load_sees_session_global_values() {
+    ParityWorld pw(false, {"CollectFree"});
+    pw.files.add("Data\\Scripts\\AI\\GvLoad.lua", R"(
+require("SynAICommands")
+GlobalValue.Set("gv_chunk_seen", GlobalValue.Get("gv_pre"))
+function Definitions()
+  Category = "Build_Space_Forces"
+  IgnoreTarget = true
+  TaskForce = { { "MainForce", "Frigate = 1" } }
+  GlobalValue.Set("gv_defs_seen", GlobalValue.Get("gv_pre") + 1)
+end
+function MainForce_Thread()
+  ScriptExit()
+end
+)");
+    pw.plan_files = {"Data\\Scripts\\AI\\GvLoad.lua"};
+    lua::GlobalValueStore gv;
+    lua::AiGlobalValue pre;
+    pre.kind = lua::AiGlobalValue::Number;
+    pre.number = 41.0;
+    gv.set("gv_pre", pre);
+    pw.world.reset();
+    pw.make_world(&gv);
+    auto num = [&gv](const char* n) { const lua::AiGlobalValue v = gv.get(n); return v.kind == lua::AiGlobalValue::Number ? v.number : -1.0; };
+    std::printf("plan load GlobalValue: chunk saw %.0f, Definitions wrote %.0f\n", num("gv_chunk_seen"), num("gv_defs_seen"));
+    CHECK(num("gv_chunk_seen") == 41.0);
+    CHECK(num("gv_defs_seen") == 42.0);
+    pw.world->set_global_values(nullptr);
+}
+
+// #2038: the Lua EnemyCache (bind_players.cpp, thread_local) is keyed by (GalacticSim address, galaxy_meta_gen()). A
+// campaign built where a destroyed one lived (the same address: the dedicated sim thread starting a new campaign or
+// loading a save) starts at a generation no earlier campaign of the process used, so the key never matches it.
+void test_galaxy_meta_gen_unique_per_campaign() {
+    ParityWorld pw(false, {"CollectFree"});
+    pw.world.reset();
+    std::optional<gal::GalacticSim> slot;
+    slot.emplace(pw.rules, *pw.store, pw.rng->synced());
+    const gal::GalacticSim* first = &*slot;
+    const uint64_t first_gen = slot->galaxy_meta_gen();
+    slot.reset();
+    slot.emplace(pw.rules, *pw.store, pw.rng->synced());
+    CHECK(&*slot == first);                           // the same address ...
+    CHECK(slot->galaxy_meta_gen() != first_gen);      // ... never the same generation
+    CHECK(slot->galaxy_meta_gen() != pw.sim->galaxy_meta_gen());
 }
 
 // The Empire's frigate starts at P1 instead of P0: the hero (P0) and the frigate (P1) are in two fleets.

@@ -60,13 +60,15 @@ bool GalacticAiWiring::start(const GalacticAiStart& s, std::vector<std::string>*
         std::move(cfg));
     ai::GalacticAiWorld& world = *world_;
     world.set_conflicts(&s.battles->conflicts());  // TimeSince*Defender/Attacker stamps (read from the first update on)
+    // Int-final: the session-wide GlobalValue table, before load_plans and start (#2037): the plan chunks and the
+    // FreeStore scripts read and write it from their first line.
+    world.set_global_values(host.global_values());
 #ifdef ALAMO_SIM_HAVE_STORY
     // the plan scripts see the story (Get_Story_Plot, Check_Story_Flag); before load_plans builds their VMs.
     if (host.story()) world.attach_story(host.story()->galactic_story_table(), host.story()->first_story_model());
 #endif
     if (!world.load_plans(*s.plan_files, diagnostics) || !world.start(diagnostics)) return false;
     world.register_crc(host.crc_registry());
-    world.set_global_values(host.global_values());  // Int-final: session-wide GlobalValue table
 #ifdef ALAMO_SIM_HAVE_STORY
     if (host.story()) {
         if (s.attach_story_world) world.attach_story_world(host.story()->player_world());  // story Find_Path
