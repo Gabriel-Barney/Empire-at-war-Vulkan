@@ -13,6 +13,12 @@ namespace alamo_game_app {
 // #2041: the feedback of a galactic tick from the facts captured with it (game::capture_galactic_feedback): inline right
 // after the tick, dedicated play from the owner's LiveStoryBatch.
 void App::galactic_feedback(const game::GalacticFeedbackBatch& b) {
+    for (uint32_t i = 0; i < b.ticks; ++i) audio_.sim_tick();  // #2067 one per tick, the owner's too
+    if (!b.presentation.empty()) audio_.on_events(b.presentation, data_.types, local_player());
+    if (b.reveal_sfx) {
+        audio_.planet_revealed();  // Audio.xml's SFXEvent_Planet_Revealed value (FoC GUI_Planet_Mouse_Over)
+        ++totals_.galactic.reveal_sfx;
+    }
     special_feedback(b);         // P4 host
     announcer_feedback(b);       // ui4 t08
     corruption_speech_feedback(b);  // #62 t05
