@@ -271,8 +271,12 @@ void App::end_load_intro_frame() {
             std::printf("load screen: %u frames presented before the blocking load\n", shown);
         return;
     }
-    if (screen() == Screen::Galactic && ui_.load.is_open() && session_ && !session_->in_battle() &&
-        session_ui_.transition.stale(session_->host().frame())) {
+    // #2062: dedicated play reads the owner's published frame (no battle pushed: the take_battle_enter step holds none)
+    const auto* live = session_ ? nullptr : game::live_session_host_ptr(session_ui_.live_sim);
+    const bool stale = session_ ? !session_->in_battle() && session_ui_.transition.stale(session_->host().frame())
+                                : live && !live->in_battle() && !bview_.active() &&
+                                      session_ui_.transition.stale(session_ui_.live_story.state.host_frame);
+    if (screen() == Screen::Galactic && ui_.load.is_open() && stale) {
         ui_.load.close();
         audio_.music(MusicScene::Galactic, local_faction());
     }

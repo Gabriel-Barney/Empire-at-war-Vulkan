@@ -968,7 +968,7 @@ void App::step_dedicated_live_session() {
 
     const uint32_t now_ms = static_cast<uint32_t>(ms_since(t0_));
     // #2036: the inline gate's holds too (a Pause_Game_While_Playing movie, the battle zoom, the load intro, probes)
-    const bool campaign_active = game::dedicated_campaign_runs(sim_gate_input(), ui_.load.is_open());
+    const bool campaign_active = game::dedicated_campaign_runs(sim_gate_input());
     if (campaign_active) live->post_campaign_begin(frames_, now_ms);
     else live->post_campaign_reset(frames_, now_ms);
 
@@ -1015,14 +1015,17 @@ void App::step_dedicated_live_session() {
                                          &hud_consts_)) {
             if (!bview_.space()) build_radar_terrain();
             audio_.set_player_factions(si->player_factions);
-            audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
+            // #2062: a Fight answer's load screen stays up until its Begin (inline BattleLoad): the owner holds the
+            // battle's first tick until then (app_frame's Begin releases it); without one the battle shows at once.
+            const bool load_screen = ui_.load.is_open();
+            if (!load_screen) audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
             ++totals_.battles;
-            if (game::attach_dedicated_campaign_battle(*live, bview_, *si, &berr)) {
+            if (game::attach_dedicated_campaign_battle(*live, bview_, *si, &berr, !load_screen)) {
                 ui_.tactical_hud.buttons().reset_script_state();
                 session_ui_.battle_plots = enter->battle_plots;
                 session_ui_.story_feedback().set_active_context(session_ui_.admission.session_generation,
                                                                 live->mode_instance(), false);
-                flow_.on(ScreenEvent::BattleShown);
+                flow_.on(load_screen ? ScreenEvent::BattleLoading : ScreenEvent::BattleShown);
             } else {
                 std::fprintf(stderr, "sim_thread: campaign battle attach failed: %s\n", berr.c_str());
                 bview_.stop(gpu_);
