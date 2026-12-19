@@ -945,10 +945,9 @@ bool App::start_session(const SessionSpec& spec) {
 
 // A dedicated owner that left its tick loop (a failure, a cancelled gate) freezes the game with no other sign: say so
 // once per host, on the console and on screen, and fail a smoke run.
-void App::report_stopped_owner(const game::LiveSessionHost& live) {
+void App::report_stopped_owner(game::LiveSessionHost& live) {
     std::string why;
-    if (owner_stop_reported_ == &live || !live.owner_stopped(&why)) return;
-    owner_stop_reported_ = &live;
+    if (!live.take_owner_stop(&why)) return;
     std::fprintf(stderr, "sim_thread: the dedicated simulation stopped: %s\n", why.c_str());
     screen_line(ui::utf8_to_utf32("The simulation stopped: " + why), ui::Rgba8{255, 80, 80, 255});
     if (!script_.empty()) script_.control.smoke_ok = false;

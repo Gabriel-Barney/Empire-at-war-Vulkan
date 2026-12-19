@@ -267,6 +267,8 @@ public:
     // True once the owner thread has left its tick loop (failed, cancelled or stopped) while this host still holds it:
     // the session no longer ticks. *why gets the owner's error, or a reason when it has none.
     bool owner_stopped(std::string* why = nullptr) const;
+    // owner_stopped, reported once per owner (the App's console / screen notice).
+    bool take_owner_stop(std::string* why = nullptr);
 
     // #1928 (14a): Async save eligibility probes.
     bool request_save_eligibility(uint64_t dialog_instance);
@@ -358,6 +360,7 @@ private:
     std::shared_ptr<State> state_;
     std::unique_ptr<CampaignPollChannel> campaign_poll_;
     std::unique_ptr<SimOwner> owner_;
+    const SimOwner* stop_reported_ = nullptr;  // take_owner_stop: the owner whose stop was already reported
     SessionSaveCoordinator coordinator_;
     LiveSessionConfig cfg_;
     uint64_t high_water_gen_ = 0;

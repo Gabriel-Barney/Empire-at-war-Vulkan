@@ -1682,6 +1682,8 @@ void test_dedicated_campaign_keeps_ticking_under_profiler(const CampaignFixture&
         host.owner()->join();
         CHECK(host.owner_stopped(&why));
         CHECK(!why.empty());
+        CHECK(host.take_owner_stop(&why));   // reported once
+        CHECK(!host.take_owner_stop(&why));
     }
     profile::stop();
     std::printf("[ok] test_dedicated_campaign_keeps_ticking_under_profiler\n");

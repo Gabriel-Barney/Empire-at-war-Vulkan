@@ -908,6 +908,12 @@ void LiveSessionHost::begin_run(int64_t t0_ns) {
     if (owner_) owner_->begin_run(t0_ns);
 }
 
+bool LiveSessionHost::take_owner_stop(std::string* why) {
+    if (stop_reported_ == owner_.get() || !owner_stopped(why)) return false;
+    stop_reported_ = owner_.get();
+    return true;
+}
+
 bool LiveSessionHost::owner_stopped(std::string* why) const {
     if (!owner_ || owner_->running()) return false;
     if (why) {

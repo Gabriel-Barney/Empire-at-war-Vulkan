@@ -421,7 +421,6 @@ private:
     float dt_ = 0.0f;
     uint32_t last_tick_ms_ = 0;
     uint32_t prev_tick_ms_ = 0;  // the tick before last_tick_ms_ (render interpolation period)
-    const void* owner_stop_reported_ = nullptr;  // the dedicated host whose stopped owner was already reported
     Clock::time_point t0_ = Clock::now();
     DisplayState display_;
     void print_upscaler_line();  // #107 / #108 (app_input.cpp)
@@ -808,7 +807,7 @@ private:
     bool enter_session(std::unique_ptr<GameSession> next, std::string path, const commands::CommandRecording* replay);
     bool start_session(const SessionSpec& spec);
     void step_dedicated_live_session();
-    void report_stopped_owner(const game::LiveSessionHost& live);
+    void report_stopped_owner(game::LiveSessionHost& live);
     void note_owner_tick_time(const game::LiveSessionHost& live, uint32_t drained);
     // the run options every new session takes (--seed, --battle-max-frames, --fleet-groups, kBattleEndHoldFrames).
     SessionOptions session_options() const;
