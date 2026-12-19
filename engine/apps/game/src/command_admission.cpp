@@ -651,6 +651,13 @@ AdmissionDrainSummary CommandAdmissionQueue::drain_on_owner(GameSession& session
                     }
                     break;
                 }
+                case ControlOpKind::SetPresentationRateLock: {
+                    session.set_presentation_rate_lock(req.control.flag);
+                    ack.stage = AckStage::Scheduled;
+                    ack.effect_tick = session.host().frame();
+                    ++delta.scheduled;
+                    break;
+                }
                 case ControlOpKind::None: {
                     ack.stage = AckStage::Refused;
                     ack.refusal = AdmissionRefusal::UnsupportedControl;

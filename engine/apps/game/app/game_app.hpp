@@ -613,6 +613,8 @@ private:
     bool fast_forward_now() const;
     // #2033: closes the open special panel (inline: GameSession; dedicated: the CloseSpecialDialog control).
     void close_special_dialog();
+    // #2045: the cinematic pacing lock (inline: GameSession; dedicated: the SetPresentationRateLock control).
+    void set_presentation_rate_lock(bool on);
     // A submit the session took: inline play answers synchronously (Scheduled), dedicated play later (Accepted).
     bool admitted(const game::AdmissionAck& ack) const { return session_ ? ack.scheduled() : !ack.refused(); }
     void audio_flags();

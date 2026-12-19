@@ -5633,6 +5633,12 @@ void command_admission_1915_test(const game::GameData& data, const game::Session
         CHECK(q.enqueue_control(gen, mode, {game::ControlOpKind::PauseForStory, true}).accepted());
         const auto d_story = q.drain_on_owner(sess, gen, mode);
         CHECK(d_story.refused == 0 && sess.pause_requested());
+        // #2045: the cinematic pacing lock (TSW shot, battle cam) wins over the speed table while held.
+        CHECK(sess.host().pacing().rate() != sim::kCinematicRate);
+        CHECK(q.enqueue_control(gen, mode, {game::ControlOpKind::SetPresentationRateLock, true}).accepted());
+        CHECK(q.drain_on_owner(sess, gen, mode).refused == 0 && sess.host().pacing().rate() == sim::kCinematicRate);
+        CHECK(q.enqueue_control(gen, mode, {game::ControlOpKind::SetPresentationRateLock, false}).accepted());
+        CHECK(q.drain_on_owner(sess, gen, mode).refused == 0 && sess.host().pacing().rate() != sim::kCinematicRate);
     }
 
     // 3. Byte-identical admitted .acmd recording + identical per-tick CRC vs direct reference session.

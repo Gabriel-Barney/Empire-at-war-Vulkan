@@ -232,6 +232,9 @@ struct DedicatedCampaignRuntime {
 bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, DedicatedCampaignRuntime& out, std::string* err);
 bool attach_dedicated_campaign_battle(LiveSessionHost& live, const BattleView& bview, const BattleView::StartInfo& info,
                                       std::string* err = nullptr);
+// #2045: IDC_SIMPLIFIED_FACTION_COLORS in dedicated campaign play: an owner op rebuilds the palette and the capture's
+// colours; the next drain_live_campaign_into applies the palette to the GalacticView. False with no campaign owner.
+bool set_dedicated_campaign_simplified_colors(LiveSessionHost& live, const render::SimplifiedColors& colors);
 uint32_t drain_live_campaign_into(LiveSessionHost& live, GalacticView& gview, BattleView& bview, bool& out_discontinuity);
 
 }  // namespace alamo::game

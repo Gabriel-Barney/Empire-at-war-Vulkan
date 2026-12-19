@@ -89,6 +89,7 @@ enum class ControlOpKind : uint8_t {
     SetGameSpeed,          // FrameSynchronizer speed index `value`: flag = galactic, else tactical
     SetAlwaysAutoResolve,  // ConflictManager config always_auto_resolve = flag (IDC_AUTORESOLVE)
     SetAiDifficulty,       // GameSession::set_ai_difficulty(value)
+    SetPresentationRateLock,  // GameSession::set_presentation_rate_lock(flag): cinematic pacing (TSW shot, battle cam)
 };
 
 struct ControlRequest {

@@ -1016,6 +1016,8 @@ void App::frame() {
     const auto render0 = Clock::now();
     if (!guard_pres) {
         if (session_) session_ui_.panels.expire_renames(session_->host().frame());
+        else if (game::live_session_host_ptr(session_ui_.live_sim))  // #2045: the owner's published galactic tick
+            session_ui_.panels.expire_renames(session_ui_.live_story.state.host_frame);
     }
     const bool rendered = render_frame();
     ft_.render = static_cast<float>(ms_since(render0));
@@ -1105,7 +1107,10 @@ uint64_t App::published_battle_tick() const {
 bool App::crc_check() {
     auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay);
     if (!session_ && !tb) {
-        std::fprintf(stderr, "crc check: no session\n");
+        // #2045: --sim-thread dedicated records no command stream to replay (start_session keeps smoke and bench runs,
+        // the only callers, on the inline session or the threaded bench), so it has no presentation-off log to compare.
+        const bool dedicated = game::live_session_host_ptr(session_ui_.live_sim) != nullptr;
+        std::fputs(dedicated ? "crc check: the dedicated sim thread records no command stream\n" : "crc check: no session\n", stderr);
         return false;
     }
     if (session_) session_->host().capture_crc_now();  // both logs end with the current tick (checkpoint cadence)
