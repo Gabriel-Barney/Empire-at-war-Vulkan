@@ -79,7 +79,11 @@ int run_gpu(const std::string& src_dir) {
         // ---- synthetic model, 128x128, camera on -Y at distance 5 seeing x,z in [-1, 1] at y = 0.
         render::GpuModel gm;
         std::string err;
+        const rhi::UploadStats before = g.up.stats();
         CHECK(g.renderer.upload_model(synthetic_model(), synthetic_texture, gm, nullptr, &err));
+        const rhi::UploadStats after = g.up.stats();
+        CHECK(after.uploads - before.uploads == gm.buffer_tickets.size() + gm.textures.size() && gm.textures.size() > 0);
+        CHECK(after.submits - before.submits == 1);  // #1958 the whole model
         // NEAR QUAD BACK DETAIL_LOD0/1 SKIN + the ALO-hidden FLASH (uploaded masked, B.10); LOD picked per draw.
         CHECK(gm.submeshes.size() == 7);
         for (const auto& s : gm.submeshes)

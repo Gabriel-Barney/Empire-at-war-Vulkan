@@ -1820,26 +1820,13 @@ void test_upload_lifetime(Gpu& g) {
     up.shutdown();
 }
 
-// Every mip of every layer of `img` (in ShaderRead) read back in upload_image_chain order.
-std::vector<uint8_t> read_image_chain(Gpu& g, const Image& img, uint64_t bytes) {
+// `bytes` of whatever record(cmd, readback buffer) copies.
+template <class Record>
+std::vector<uint8_t> read_back(Gpu& g, uint64_t bytes, Record&& record) {
     Buffer rb;
     CHECK(g.alloc.create_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Readback, rb));
-    std::vector<VkBufferImageCopy> regions;
-    uint64_t pos = 0;
-    for (uint32_t l = 0; l < img.layers; ++l)
-        for (uint32_t m = 0; m < img.mips; ++m) {
-            VkBufferImageCopy r{};
-            r.bufferOffset = pos;
-            r.imageSubresource = {img.aspect, m, l, 1};
-            r.imageExtent = {mip_extent(img.width, m), mip_extent(img.height, m), mip_extent(img.depth, m)};
-            regions.push_back(r);
-            pos += volume_mip_size(img.format, img.width, img.height, img.depth, m);
-        }
-    CHECK(pos == bytes);
     CHECK(g.ctx.immediate_submit([&](VkCommandBuffer cmd) {
-        cmd_barrier(g.ctx.vkd(), cmd, transition(img.handle, ImageState::ShaderRead, ImageState::TransferSrc, img.range()));
-        g.ctx.vkd().vkCmdCopyImageToBuffer(cmd, img.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb.handle,
-                                           static_cast<uint32_t>(regions.size()), regions.data());
+        record(cmd, rb.handle);
         const VkMemoryBarrier2 mb = memory_barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                                                    VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
         cmd_barrier(g.ctx.vkd(), cmd, {}, {}, std::span<const VkMemoryBarrier2>(&mb, 1));
@@ -1852,20 +1839,31 @@ std::vector<uint8_t> read_image_chain(Gpu& g, const Image& img, uint64_t bytes) 
 }
 
 std::vector<uint8_t> read_buffer(Gpu& g, const Buffer& b) {
-    Buffer rb;
-    CHECK(g.alloc.create_buffer(b.size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Readback, rb));
-    CHECK(g.ctx.immediate_submit([&](VkCommandBuffer cmd) {
+    return read_back(g, b.size, [&](VkCommandBuffer cmd, VkBuffer out) {
         const VkBufferCopy c{0, 0, b.size};
-        g.ctx.vkd().vkCmdCopyBuffer(cmd, b.handle, rb.handle, 1, &c);
-        const VkMemoryBarrier2 mb = memory_barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                                   VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
-        cmd_barrier(g.ctx.vkd(), cmd, {}, {}, std::span<const VkMemoryBarrier2>(&mb, 1));
-    }));
-    g.alloc.invalidate(rb.alloc);
-    const auto* p = static_cast<const uint8_t*>(rb.mapped());
-    std::vector<uint8_t> out(p, p + b.size);
-    g.alloc.destroy(rb);
-    return out;
+        g.ctx.vkd().vkCmdCopyBuffer(cmd, b.handle, out, 1, &c);
+    });
+}
+
+// Every mip of every layer of `img` (in ShaderRead, left in TransferSrc) in upload_image_chain order.
+std::vector<uint8_t> read_image_chain(Gpu& g, const Image& img, uint64_t bytes) {
+    std::vector<VkBufferImageCopy> regions;
+    uint64_t pos = 0;
+    for (uint32_t l = 0; l < img.layers; ++l)
+        for (uint32_t m = 0; m < img.mips; ++m) {
+            VkBufferImageCopy r{};
+            r.bufferOffset = pos;
+            r.imageSubresource = {img.aspect, m, l, 1};
+            r.imageExtent = {mip_extent(img.width, m), mip_extent(img.height, m), mip_extent(img.depth, m)};
+            regions.push_back(r);
+            pos += volume_mip_size(img.format, img.width, img.height, img.depth, m);
+        }
+    CHECK(pos == bytes);
+    return read_back(g, bytes, [&](VkCommandBuffer cmd, VkBuffer out) {
+        cmd_barrier(g.ctx.vkd(), cmd, transition(img.handle, ImageState::ShaderRead, ImageState::TransferSrc, img.range()));
+        g.ctx.vkd().vkCmdCopyImageToBuffer(cmd, img.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, out,
+                                           static_cast<uint32_t>(regions.size()), regions.data());
+    });
 }
 
 // #1958 Uploads sharing one submit: contents, and every way an open batch gets submitted.

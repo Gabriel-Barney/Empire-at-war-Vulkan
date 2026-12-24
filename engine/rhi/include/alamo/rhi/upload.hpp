@@ -97,7 +97,8 @@ public:
     UploadBatch(const UploadBatch&) = delete;
     UploadBatch& operator=(const UploadBatch&) = delete;
 
-    // Submits what is still open. False when a submit that carried one of the batch's uploads failed.
+    // Submits what is still open. False when a ticket it gave out since the last submit() has failed. An upload
+    // that returned ticket 0 reported its own failure; after Uploader::shutdown() there is nothing left to report.
     bool submit();
 
 private:
