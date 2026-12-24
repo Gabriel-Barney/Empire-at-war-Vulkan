@@ -841,6 +841,11 @@ private:
     void stop_battle_view() override;
     bool reveal_battle() override { return flow_.on(ScreenEvent::LoadScreenDone); }
     void end_battle();
+    // #2066: what inline begin_battle / end_battle do for the App, for a dedicated campaign battle; and the per-tick
+    // selection reconcile of a dedicated battle (from the published tactical HUD copy).
+    void dedicated_battle_entered(const game::LiveBattleEnterSnapshot& enter);
+    void dedicated_battle_left(bool skipped_dialog);
+    void reconcile_published_battle_selection();
     // the battle load screen, filled from the planet's text, is on screen before the blocking loads.
     struct BattlePlace {
         uint32_t type = galactic::kNoIndex;

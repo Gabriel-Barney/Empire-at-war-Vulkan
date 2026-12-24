@@ -835,6 +835,7 @@ void App::step_dedicated_live_session() {
         if (!session_ui_.live_story.batch.galactic_feedback.empty())  // #2067 the music tick of the owner's ticks
             galactic_feedback(std::exchange(session_ui_.live_story.batch.galactic_feedback, {}));
         drain_and_reconcile_admission();
+        if (bview_.active()) reconcile_published_battle_selection();  // #2066
         // #2044: the skirmish's battle-end summary first, as inline play; its Continue ends the session (app_screens).
         if (const auto end = live->battle_end(); end && screen() == Screen::Battle) {
             std::printf("sim_thread: dedicated battle ended at frame %" PRIu64 " (victory=%d)\n", end->final_frame,
@@ -882,6 +883,8 @@ void App::step_dedicated_live_session() {
             if (session_ui_.admission.selection.on_published_tick(snap->tick, auth))
                 session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
         }
+    } else if (bview_.active()) {
+        reconcile_published_battle_selection();  // #2066
     }
 
     // Galaxy -> Battle transition on the SAME SimOwner.
@@ -896,6 +899,7 @@ void App::step_dedicated_live_session() {
         battle_overlays_.reset(data_);
         win_.set_cursor_locked(false);
         ui_.tactical_hud.close_reinforce_list();
+        dedicated_battle_entered(*enter);  // #2066
         if (si && bview_.start_from_info(gpu_, data_, *si, targets_.width, targets_.height, &berr, {}, ui_.hud_types,
                                          &hud_consts_)) {
             if (!bview_.space()) build_radar_terrain();
@@ -925,15 +929,15 @@ void App::step_dedicated_live_session() {
     // Battle -> Galaxy transition on the SAME SimOwner.
     if (const auto end = live->battle_end(); end && screen() == Screen::Battle) {
         consume_published_battle_streams();
-        if (bview_.active()) bview_.stop(gpu_);
+        dedicated_battle_left(end->skipped_dialog);  // #2066 (stops the view)
         session_ui_.story_feedback().set_active_context(session_ui_.admission.session_generation,
                                                         live->mode_instance(), false);
         // #2044: the inline battle end's summary (losses, bounty, time, efficiency, heroes, tally, STORY_MISSION_LOST, music)
         show_battle_end(end->facts, !end->skipped_dialog);
         flow_.on(ScreenEvent::BattleOver);
+        audio_.music(MusicScene::Galactic, local_faction());  // under the battle-end dialog, as inline end_battle
         if (end->skipped_dialog) {
             session_ui_.story_ui.generic("battle_end_closed");
-            audio_.music(MusicScene::Galactic, local_faction());
             (void)live->resume_galaxy_after_battle_end();
         }
     }
