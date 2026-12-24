@@ -2713,6 +2713,38 @@ int run_gpu(const std::string& src_dir) {
                     CHECK(!(rb[1] > 200 && rb[0] < 60));                                      // B clipped (below the plane)
                     CHECK(fb[1] > 200 && fb[2] > 200 && fb[0] < 60);                          // B refracted
                     CHECK(!(fa[0] > 200 && fa[1] < 60));                                      // A clipped (above the plane)
+                    {   // #1956 the water views leave a speck out, and are skipped while the camera sees no water.
+                        CHECK(settle_world(w, o, v, {&wi, 1}, nullptr, st, nopost));
+                        const uint32_t with_object = w.stats().reflection_draws, main_draws = st.draws;
+                        render::Instance speck = wi;
+                        for (int i = 0; i < 3; ++i) speck.transform.m[i][i] = 0.005f;
+                        speck.transform.m[0][3] = 310.0f;
+                        speck.transform.m[1][3] = 400.0f;
+                        speck.transform.m[2][3] = 40.0f;
+                        CHECK(settle_world(w, o, v, {&speck, 1}, nullptr, st, nopost));
+                        CHECK(w.stats().reflection_draws < with_object && st.draws == main_draws);  // the main view keeps it
+                        render::OrbitCamera away = cam;
+                        away.target = {5000.0f, 5000.0f, 0.0f};
+                        const render::ViewMatrices va = render::make_view(away, 512, 512, 10.0f, 7000.0f);
+                        CHECK(settle_world(w, o, va, {&wi, 1}, nullptr, st, nopost));
+                        CHECK(!w.stats().reflection && !w.stats().refraction && w.stats().water_draws == 0);
+                        render::GpuModel late;  // arrives while the views are skipped
+                        upload_wait(m, none_tex, late);
+                        render::Instance both[2] = {wi, wi};
+                        both[1].model = &late;
+                        both[1].transform.m[0][3] = 70.0f;
+                        CHECK(render_frame(g, rr, o, va, both, &late, &st, render::DrawMode::Lit, nopost));
+                        CHECK(render_frame(g, rr, o, v, both, nullptr, &st, render::DrawMode::Lit, nopost));  // the first frame back
+                        CHECK(w.stats().reflection && w.stats().refraction);
+                        const size_t n = static_cast<size_t>(o.w) * o.h * 4;
+                        const auto* p = static_cast<const uint8_t*>(o.readback.mapped());
+                        const std::vector<uint8_t> back(p, p + n);
+                        w.set_crop_water_views(false);
+                        CHECK(settle_world(w, o, v, both, nullptr, st, nopost));
+                        CHECK(std::equal(back.begin(), back.end(), p));
+                        g.ring.wait_idle();
+                        rr.destroy_model(late);
+                    }
                     g.ring.wait_idle();
                     rr.set_world(nullptr);
                     w.shutdown();
@@ -3206,7 +3238,19 @@ int run_gpu(const std::string& src_dir) {
                         CHECK(scene.world().cloud_texture_slot() != 0);
                     }
                     if (ms.water != 0) {
-                        // #1956 cropped water views vs whole targets: pixel-identical, never more draws, skipped with no water in view.
+                        // #1956 only shaders with a known lookup are cropped.
+                        const auto water_fx = effects.get("TerrainWater");
+                        CHECK(water_fx && !water_fx->passes.empty());
+                        if (water_fx && !water_fx->passes.empty()) {
+                            materials::ResolvedPass pass = water_fx->passes.front();
+                            CHECK(render::WorldRenderer::known_water_lookup(pass));
+                            ++pass.ps_bytecode_hash;
+                            CHECK(!render::WorldRenderer::known_water_lookup(pass));
+                            pass = water_fx->passes.front();
+                            for (materials::SamplerBinding& s : pass.samplers) s.key.u = materials::AddressMode::Repeat;
+                            CHECK(!render::WorldRenderer::known_water_lookup(pass));
+                        }
+                        // Cropped water views vs whole targets: pixel-identical, never more draws, skipped with no water in view.
                         auto compare = [&](const char* what, const render::OrbitCamera& c, int detail, bool water_seen) {
                             render::RecordOptions wo = ro;
                             wo.water_detail = detail;

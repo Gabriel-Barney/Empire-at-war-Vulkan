@@ -38,7 +38,7 @@ struct WaterPatch {
     uint32_t px = 0, py = 0;           // same patch grid as the terrain mesh
     std::vector<uint8_t> vertices;     // 32x32 WaterVertex (all patch vertices, row-major)
     std::vector<uint16_t> indices;     // triangle list over the included quads (same winding as terrain)
-    assets::Aabb bounds;               // flat box at the water height over the patch
+    assets::Aabb bounds;               // flat box at the water height over the included quads
     uint32_t triangle_count() const { return static_cast<uint32_t>(indices.size() / 3); }
     const WaterVertex& vertex(uint32_t c, uint32_t r) const {
         return reinterpret_cast<const WaterVertex*>(vertices.data())[r * kPatchVerts + c];

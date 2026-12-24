@@ -90,18 +90,10 @@ void copy_terrain_bake(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::Rende
 
 std::vector<float> vec4(const std::array<float, 4>& a) { return {a[0], a[1], a[2], a[3]}; }
 
-// #1956 a TerrainWater pass whose reflection / refraction lookup is known: the projected position, shifted by
-// (bump0 + bump1) x distortion scale x 200 / w with both bumps in -1..1, clamped to the target. Base game and Forces of
-// Corruption, Thrawn's Revenge (also Remake), Age of Legends; another mod's shader may look anywhere.
-bool known_water_lookup(const materials::ResolvedPass& p) {
-    constexpr uint64_t known[] = {0xa05722fca4be5587ull, 0xc2a9c43941351c86ull, 0xf55107f26b676e4full, 0xeae1ac918d16f68dull};
-    for (const materials::SamplerBinding& s : p.samplers)
-        if ((s.texture_param == "ReflectionTexture" || s.texture_param == "RefractionTexture") &&
-            (s.key.u != materials::AddressMode::ClampToEdge || s.key.v != materials::AddressMode::ClampToEdge))
-            return false;
-    return std::find(std::begin(known), std::end(known), p.ps_bytecode_hash) != std::end(known);
-}
-constexpr float kWaterLookup = 2.0f * 200.0f * 2.0f;  // both bumps x the shader's factor, in device coordinates (2 per uv)
+// #1956 the largest shift of a TerrainWater lookup in device coordinates, times w, per unit of distortion scale: both bumps
+// (-1..1 each) x the shader's 200 x 2 (device coordinates per uv). Twice that, because anisotropic taps reach half way to the
+// neighbouring pixels' lookups, which may be shifted the other way.
+constexpr float kWaterLookup = 2.0f * (2.0f * 200.0f * 2.0f);
 
 const materials::ResolvedPass* first_draw_pass(const materials::MaterialEffect* e) {
     if (!e) return nullptr;
@@ -164,6 +156,19 @@ bool WorldRenderer::clip_projection(ViewMatrices& v, const Float4& p, float far_
     for (int j = 0; j < 4; ++j) m.m[2][j] = c[j] / d;  // z_clip = plane distance: 0 on the plane, w at that corner
     v.view_proj = m * v.view;
     return true;
+}
+
+// Pixel shader: the projected position shifted by (bump0 + bump1) x distortion scale x 200 / w; vertex shader: that position,
+// unscaled. Base game and Forces of Corruption, Thrawn's Revenge (also Remake), Age of Legends.
+bool WorldRenderer::known_water_lookup(const materials::ResolvedPass& p) {
+    constexpr uint64_t vs[] = {0x18ce016026dbc9f9ull, 0x9dcf397374d74cb8ull, 0x089e1631fcaa2b28ull, 0x76502fb63876a84full};
+    constexpr uint64_t ps[] = {0xa05722fca4be5587ull, 0xc2a9c43941351c86ull, 0xf55107f26b676e4full, 0xeae1ac918d16f68dull};
+    for (const materials::SamplerBinding& s : p.samplers)
+        if ((s.texture_param == "ReflectionTexture" || s.texture_param == "RefractionTexture") &&
+            (s.key.u != materials::AddressMode::ClampToEdge || s.key.v != materials::AddressMode::ClampToEdge))
+            return false;
+    return std::find(std::begin(vs), std::end(vs), p.vs_bytecode_hash) != std::end(vs) &&
+           std::find(std::begin(ps), std::end(ps), p.ps_bytecode_hash) != std::end(ps);
 }
 
 // The highest level keeps every LOD: only what is a few pixels in the target goes. Below it the reflection may be coarser.
@@ -474,6 +479,7 @@ void WorldRenderer::update(float dt) {
 void WorldRenderer::set_sky(std::span<const Instance> sky) {
     sky_.assign(sky.begin(), sky.end());
     sky_dirty_ = true;
+    if (reflection_) reflection_->warm = false;  // it draws the sky too
 }
 
 const std::string* WorldRenderer::cloud_texture_name() const {
@@ -1110,9 +1116,9 @@ bool RendererCore::world_prepass(rhi::Frame& frame, VkCommandBuffer cmd, const V
 
     rhi::GpuTimer* const gt = opts.gpu_timer && opts.gpu_timer->enabled() ? opts.gpu_timer : nullptr;
     // ---- Sky cube: the skydome objects into the 6 faces (re-rendered when the environment / sky list changed).
+    bool sky_ready = true;
+    for (const Instance& s : w.sky_) sky_ready = sky_ready && s.model && s.model->resident();
     if (w.sky_cube_) {
-        bool sky_ready = true;
-        for (const Instance& s : w.sky_) sky_ready = sky_ready && s.model && s.model->resident();
         if (!w.sky_cube_valid_ || (w.sky_dirty_ && sky_ready)) {
             const rhi::GpuTimerScope cube_scope(gt, cmd, "world.sky_cube");
             const VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 6};
@@ -1175,7 +1181,7 @@ bool RendererCore::world_prepass(rhi::Frame& frame, VkCommandBuffer cmd, const V
     const float h = w.water_.height, off = w.water_.targets.clip_plane_offset;
     const WorldRenderer::WaterViewRule rule = WorldRenderer::water_view_rule(water_detail);
     const terrain::WaterConstants wc = terrain::water_constants(w.water_, w.water_time_);
-    const bool known_lookup = known_water_lookup(*w.water_pass_);
+    const bool known_lookup = WorldRenderer::known_water_lookup(*w.water_pass_);
     // The part of a `size` target the water in view can sample (the mirrored camera projects the water plane alike).
     auto sampled_rect = [&](float distortion, uint32_t size) {
         constexpr detail::ViewRect whole{-1.0f, -1.0f, 1.0f, 1.0f};
@@ -1185,7 +1191,7 @@ bool RendererCore::world_prepass(rhi::Frame& frame, VkCommandBuffer cmd, const V
             rect.add(detail::lookup_rect(view.view_proj, p.bounds, kWaterLookup * std::fabs(distortion)));
         if (rect.empty()) return rect;
         if (!known_lookup) return whole;
-        const float filter = 4.0f / static_cast<float>(size);  // two texels
+        const float filter = 4.0f / static_cast<float>(size);  // two texels: bilinear taps and the half-pixel shift
         return detail::ViewRect{std::max(rect.x0 - filter, -1.0f), std::max(rect.y0 - filter, -1.0f),
                                 std::min(rect.x1 + filter, 1.0f), std::min(rect.y1 + filter, 1.0f)};
     };
@@ -1243,6 +1249,8 @@ bool RendererCore::world_prepass(rhi::Frame& frame, VkCommandBuffer cmd, const V
             if (!skb.items.empty()) record_range(cmd, skb, 0, skb.items.size(), side.target_size, side.target_size, true);
             fn.vkCmdEndRendering(cmd);
             begin_target(fn, cmd, rt, true, nullptr, true, false);
+            rs.pending_pipeline += ss.pending_pipeline + (sky_ready ? 0u : 1u);
+            rs.translation_pending += ss.translation_pending;
             ws.reflection_draws += finish_view(*w.reflection_, mv, TerrainView::Reflection, side, rect, rb, rs);
             ws.reflection = true;
         }

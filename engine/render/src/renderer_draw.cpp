@@ -429,7 +429,10 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
         }
         mm.resolved = done;
     }
-    if (side.prepare_only) return true;
+    if (side.prepare_only) {
+        if (memo_rebuilt) ms.ranks_valid = false;  // the next full build ranks the new submeshes
+        return true;
+    }
     // Effect ranks and material-hash ranks of the build's models, both order-preserving, so the packed 64-bit
     // sort key below orders exactly like (effect, pass, material hash). Effect order = legacy docs/re/SPACE_AND_OPEN.md D.1: the
     // original's global effect list in first-creation order (GpuSubmesh::effect_order), effects outside the list

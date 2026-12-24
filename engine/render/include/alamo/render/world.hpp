@@ -14,8 +14,8 @@
 // Water (bucket 7, before the bucket's mesh draws), when the surface is enabled: the surface effect's
 // best technique (t0 = WaterLOD 2) over the water patches (terrain::WaterVertex, render kWaterLayout),
 // water_constants(surface, water_time) (dt clamped to 1 s per update), the surface's texture bindings,
-// m_texOffset left at the FXO default. Its targets (surface.targets), rendered every frame before the
-// main scene:
+// m_texOffset left at the FXO default. Its targets (surface.targets), rendered before the main
+// scene:
 //   * sky cube (128^2 per face): the environment's skydome objects, cleared to the environment clear
 //     colour; re-rendered when the environment (or the sky object list) changes;
 //   * reflection (N x N): camera mirrored about z = height, clip plane (0,0,1) at height - offset, cleared
@@ -243,6 +243,9 @@ public:
         float lod_scale = 1.0f;   // on the screen coverage the LOD is chosen from
     };
     static WaterViewRule water_view_rule(int water_detail);
+    // The water pass looks into its targets only as far as the crop allows for; another mod's shader may look anywhere and
+    // keeps whole targets.
+    static bool known_water_lookup(const materials::ResolvedPass& pass);
 
 private:
     friend class RendererCore;
