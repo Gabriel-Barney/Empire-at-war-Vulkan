@@ -158,6 +158,8 @@ public:
     uint32_t container_of(uint32_t id) const;
     uint32_t contained_by(uint32_t id) const;
     TacticalHudMeta meta() const;
+    // #2066: the local player's selection when copied (the dedicated battle's reconcile reads it)
+    std::span<const uint32_t> selection() const;
     bool has_full_data() const;
     // Deterministic 64-bit digest of the copied HUD state (zero wall-clock or pointer inputs).
     uint64_t digest() const;

@@ -714,6 +714,10 @@ void test_single_owner_full_campaign_cycle_1937(const CampaignFixture& f) {
         space_battle_mode = space_enter->mode_instance;
         CHECK(space_enter->space);
         CHECK(!space_enter->from_save);
+        // #2066: the battle-end dialog's place and the linked overlay read these (an unlinked battle: no presentation)
+        CHECK(space_enter->planet != kInvalidPlanet && !space_enter->map.empty());
+        CHECK(!space_enter->linked && !space_enter->presentation_a && !space_enter->presentation_b);
+        CHECK(space_enter->battle_frame < 4);
         CHECK(space_enter->autosave_written);
         CHECK(!space_enter->autosave_path.empty() && fs::exists(space_enter->autosave_path));
         CHECK(space_battle_mode > galaxy_mode_before_space);

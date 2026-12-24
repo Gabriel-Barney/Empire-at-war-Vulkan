@@ -159,10 +159,16 @@ LiveBattleEnterSnapshot build_battle_enter(const GameSession& session, uint64_t 
         enter.space = (tm->kind() == objects::ModeKind::Space);
     }
     if (const auto b = sim::live_battle_view(session.battle())) {
+        enter.battle_frame = b->frame();
         if (const auto* req = b->battle_request()) {
             enter.planet = req->info.planet;
             enter.map = req->map;
             enter.linked = req->linked;
+            enter.story_map = req->story_map;
+            if (const auto* cb = session.battles(); cb && req->linked) {
+                enter.presentation_a = cb->linked_presentation().presentation_a;
+                enter.presentation_b = cb->linked_presentation().presentation_b;
+            }
         }
     }
 #ifdef ALAMO_SIM_HAVE_STORY

@@ -41,6 +41,9 @@ struct LiveBattleEnterSnapshot {
     bool space = true;
     bool from_save = false;
     bool linked = false;
+    uint32_t battle_frame = 0;                          // #2066: TacticalBattle::frame() at the enter
+    bool story_map = false;                             // BattleTransition::Start's
+    bool presentation_a = false, presentation_b = false;  // the LINK_TACTICAL presentation
     PlanetIndex planet = kInvalidPlanet;
     std::string map;
     std::string battle_plots;

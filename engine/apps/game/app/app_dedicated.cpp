@@ -2,6 +2,7 @@
 // session's state read through the live session host or the owner's published snapshots instead (#2032).
 #include "game_app.hpp"
 
+#include <algorithm>
 #include <cinttypes>
 #include <cstdio>
 
@@ -192,4 +193,44 @@ void App::toggle_fleet_cohesion() {
     save_game_options();
 }
 
+void App::dedicated_battle_entered(const game::LiveBattleEnterSnapshot& enter) {
+    session_ui_.end_battle();  // the last battle's per-battle state (the owner's streams stay)
+    session_ui_.battle.encyclopedia.panel.init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
+    session_ui_.battle.encyclopedia.panel.set_config(info_ui_.config);
+    session_ui_.transition.place = battle_place(enter.planet).name;
+    BattleTransition::Start entry;
+    entry.story_map = enter.story_map;
+    entry.map = enter.map;
+    entry.from_save = enter.from_save;
+    entry.autosave = enter.from_save && !menu_.saves.directory.empty() &&
+                     menu_.saves.loaded_path == save_path(menu_.saves.directory, kAutoSaveName);
+    entry.linked = enter.linked;
+    entry.presentation_a = enter.presentation_a;
+    entry.presentation_b = enter.presentation_b;
+    // #998: the linked overlay applies once this battle (counted when its view starts) is visible
+    const auto start = session_ui_.transition.story_start(entry, totals_.battles + 1);
+    story_.linked().begin(start.input_block, enter.battle_frame);
+    if (enter.autosave_written) ui_.front.refresh_saves();  // the owner's battle-entry [AutoSave]
+}
+
+void App::dedicated_battle_left(bool skipped_dialog) {
+    cinematic_reset();        // a shot still running when the battle ends
+    story_.linked().reset();  // story t13
+    (void)session_ui_.transition.finish(*this, BattleTransition::Mode::Campaign, skipped_dialog);  // stops the view
+    session_ui_.orders.set_selection({});
+    stop_intro_movie();
+    session_ui_.end_battle();
+}
+
+void App::reconcile_published_battle_selection() {
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    const auto pub = bview_.latest_publication();
+    const auto hc = pub ? published_hud_copy(*pub) : nullptr;
+    if (!hc) return;
+    std::vector<uint32_t> auth(hc->selection().begin(), hc->selection().end());
+    std::sort(auth.begin(), auth.end());
+    if (session_ui_.admission.selection.on_published_tick(pub->timing.tick, auth))
+        session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
+#endif
+}
 }  // namespace alamo_game_app
