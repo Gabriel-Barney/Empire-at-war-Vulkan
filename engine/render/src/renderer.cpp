@@ -504,7 +504,7 @@ void RendererCore::shutdown() {
     taa_.reset();   // [port] TAA pipelines + history
     fsr_.reset();   // [port] FSR context, runtime + output
     xess_.reset();  // [port] XeSS context, runtime + output
-    gamma_.reset();  // [port] gamma pipeline + scratch image
+    gamma_.reset();  // [port] gamma pipelines
     frame_fade_.reset();  // #66 frame fade pipeline + captured scene
     psos_.shutdown(true);
     for (VkPipelineLayout& l : tlayout_) {

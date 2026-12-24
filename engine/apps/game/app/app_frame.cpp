@@ -554,11 +554,14 @@ bool App::render_frame() {
     ht.depth = slot.depth.handle;
     ht.depth_view = slot.depth.view;
     ht.extent = {w, h};
-    ht.before = ht.after = rhi::ImageState::TransferSrc;
+    // Options > Video > Gamma (50 = 1 = identity, t11) is drawn into the swapchain image from the finished frame.
+    const float gamma = display_.detail_options && ok ? gamma_value(display_.profile.gamma) : 1.0f;
+    ht.before = rhi::ImageState::TransferSrc;
+    ht.after = gamma != 1.0f ? rhi::ImageState::ShaderRead : rhi::ImageState::TransferSrc;
     render::DrawStats shell_stats{};
     rhi::GpuTimerScope hud_gpu_scope(gpu_timer, cmd, "hud");
     const auto hr0 = Clock::now();
-    ok = gpu_.hud.record(
+    const bool hud_ok = gpu_.hud.record(
              *f, cmd, ht, *canvas, hud_list, ui_.fonts.get(),
              [&](VkCommandBuffer c, const ui::HudFrameStep& step) {
                  if (step.kind == ui::HudStepKind::Models2 && !radar_models.empty()) {
@@ -579,47 +582,50 @@ bool App::render_frame() {
                          }
                  }
              },
-             nullptr, &dialogs, controls_.cursor_ok && !bench_active() ? &cursor_list : nullptr) &&
-         ok;
+             nullptr, &dialogs, controls_.cursor_ok && !bench_active() ? &cursor_list : nullptr);
+    ok = hud_ok && ok;
     hud_gpu_scope.close();
     rhi::GpuTimerScope present_gpu_scope(gpu_timer, cmd, "present");
     ft_.hud_record += static_cast<float>(ms_since(hr0));
     draw_stats_.pending_pipeline += shell_stats.pending_pipeline;
-    // Options > Video > Gamma over the finished frame (world + HUD), 50 = identity (t11).
-    if (display_.detail_options && ok) {
-        const float gamma = gamma_value(display_.profile.gamma);
-        (void)gpu_.renderer.apply_gamma(*f, cmd, slot.color.handle, slot.color.view, slot.color.vk_format(), {w, h},
-                                        rhi::ImageState::TransferSrc, rhi::ImageState::TransferSrc, gamma);  // a failure logs; the frame goes out ungammed
-    }
-    // Present: blit the frame into the swapchain image; optional readback for a PNG.
-    const VkImage sw = sc_.image(image);
-    rhi::cmd_barrier(fn, cmd, rhi::transition(sw, rhi::ImageState::Undefined, rhi::ImageState::TransferDst));
-    const VkExtent2D sx = sc_.extent();
-    VkImageBlit2 region{};
-    region.sType = VK_STRUCTURE_TYPE_IMAGE_BLIT_2;
-    region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    region.srcOffsets[1] = {static_cast<int32_t>(w), static_cast<int32_t>(h), 1};
-    // The whole swapchain: a 4:3 frame (Widescreen off, game_view_rect) is stretched sideways as retail does.
-    region.dstOffsets[1] = {static_cast<int32_t>(sx.width), static_cast<int32_t>(sx.height), 1};
-    VkBlitImageInfo2 bi{};
-    bi.sType = VK_STRUCTURE_TYPE_BLIT_IMAGE_INFO_2;
-    bi.srcImage = slot.color.handle;
-    bi.srcImageLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-    bi.dstImage = sw;
-    bi.dstImageLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    bi.regionCount = 1;
-    bi.pRegions = &region;
-    bi.filter = VK_FILTER_LINEAR;
-    fn.vkCmdBlitImage2(cmd, &bi);
-    rhi::cmd_barrier(fn, cmd, rhi::transition(sw, rhi::ImageState::TransferDst, rhi::ImageState::Present));
+    // Present: the finished frame (world + HUD) into the swapchain image, through gamma in one draw or as a plain blit. It
+    // covers the whole image: a 4:3 frame (Widescreen off, game_view_rect) is stretched sideways as retail does.
+    rhi::CopyImage shown;
+    shown.image = slot.color.handle;
+    shown.extent = {w, h};
+    shown.format = slot.color.vk_format();
+    shown.before = hud_ok ? ht.after : ht.before;
+    shown.after = rhi::ImageState::TransferSrc;  // the slot's state between frames
+    rhi::CopyImage presented;
+    presented.image = sc_.image(image);
+    presented.extent = sc_.extent();
+    presented.format = sc_.format();
+    presented.after = rhi::ImageState::Present;
+    const bool gamma_drawn = gpu_.renderer.draw_gamma(*f, cmd, shown, slot.color.view, presented, sc_.view(image), gamma);
+    if (!gamma_drawn) rhi::cmd_stretch_rect(fn, cmd, shown, presented, VK_FILTER_LINEAR);  // identity, or a failure (logged)
     present_gpu_scope.close();
-    const bool readback = !script_.control.shot_path.empty();
+    const bool readback = !script_.control.shot_path.empty();  // a PNG of the frame, at its own size
+    rhi::RenderTarget shot;  // the PNG's frame through gamma; lives until the wait_idle() below
+    VkImage shot_image = slot.color.handle;
+    bool shot_ok = true;
     if (readback) {
+        if (gamma_drawn) {  // the slot holds the frame as it was before gamma
+            shown.before = shown.after;
+            rhi::RenderTargetDesc sd;
+            sd.color = slot.color.format;
+            sd.name = "game.shot";
+            shot.init(gpu_.alloc, sd, shown.extent);
+            rhi::CopyImage png = shown;
+            png.image = shot.color().handle;
+            png.before = rhi::ImageState::Undefined;
+            png.after = rhi::ImageState::TransferSrc;
+            shot_ok = gpu_.renderer.draw_gamma(*f, cmd, shown, slot.color.view, png, shot.color().view, gamma);
+            if (shot_ok) shot_image = png.image;
+        }
         VkBufferImageCopy copy{};
         copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         copy.imageExtent = {w, h, 1};
-        fn.vkCmdCopyImageToBuffer(cmd, slot.color.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, targets_.readback.handle, 1, &copy);
+        fn.vkCmdCopyImageToBuffer(cmd, shot_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, targets_.readback.handle, 1, &copy);
         const VkBufferMemoryBarrier2 hb = rhi::buffer_barrier(targets_.readback.handle, VK_PIPELINE_STAGE_2_COPY_BIT,
                                                               VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
                                                               VK_ACCESS_2_HOST_READ_BIT);
@@ -630,7 +636,7 @@ bool App::render_frame() {
     waits[nw++] = rhi::semaphore_info(f->acquire_semaphore(), 0, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT);
     if (acq.wait_value) waits[nw++] = rhi::semaphore_info(gpu_.up.timeline(), acq.wait_value, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
     const VkSemaphoreSubmitInfo signal = rhi::semaphore_info(sc_.render_finished(image), 0, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
-    if (bench_active()) bench_gpu_end(cmd);  // "frame" closes (world, HUD, gamma, present blit, readback)
+    if (bench_active()) bench_gpu_end(cmd);  // "frame" closes (world, HUD, present with gamma, readback)
     else live_gpu_end(cmd);
     rhi::FrameSubmit fs;
     fs.waits = {waits, nw};
@@ -668,6 +674,7 @@ bool App::render_frame() {
         if (plt) plt->pause_for_swapchain_change();
         sc_.recreate(win_.width(), win_.height());
     } else if (ps == rhi::SwapchainStatus::Error) {
+        gpu_.ring.wait_idle();  // `shot` goes with this frame
         return false;
     }
     if (readback) {
@@ -678,7 +685,7 @@ bool App::render_frame() {
         const auto* px = static_cast<const uint8_t*>(targets_.readback.mapped());
         std::vector<uint8_t> rgba(px, px + static_cast<size_t>(w) * h * 4);
         for (size_t i = 3; i < rgba.size(); i += 4) rgba[i] = 255;
-        const bool wrote = render::write_png_rgba(script_.control.shot_path, w, h, rgba);
+        const bool wrote = shot_ok && render::write_png_rgba(script_.control.shot_path, w, h, rgba);
         std::printf("%s %s (%s: %u draws, %u instances)\n", wrote ? "wrote" : "FAILED", script_.control.shot_path.c_str(), screen_name(screen()), draw_stats_.draws,
                     draw_stats_.instances);
         if (!wrote) script_.control.smoke_ok = false;

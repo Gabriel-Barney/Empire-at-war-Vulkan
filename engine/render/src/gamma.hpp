@@ -1,9 +1,10 @@
-// alamo_render - output gamma on the GPU [port] (internal; RendererCore::apply_gamma). The original sets the device gamma
+// alamo_render - output gamma on the GPU [port] (internal; RendererCore::draw_gamma). The original sets the device gamma
 // ramp from Options > Video > Gamma (legacy docs/re/TERRAIN_WATER_POST.md 4.6: no shader pass found); the port raises every colour
-// channel of the finished frame (world + HUD) to 1 / gamma in one full-screen pass, so the slider also covers menus.
-// The frame is copied into a scratch image first (the pass reads it while writing the same pixels).
+// channel of the finished frame (world + HUD) to 1 / gamma in the full-screen draw that puts it into the swapchain image,
+// so the slider also covers menus.
 #pragma once
 #include <cstdint>
+#include <vector>
 
 #include "alamo/rhi/rhi.hpp"
 
@@ -16,31 +17,32 @@ public:
     GammaPass(const GammaPass&) = delete;
     GammaPass& operator=(const GammaPass&) = delete;
 
-    // `cache`: the renderer's built-in pipeline cache (RendererCore::builtin_.cache), outliving the pass.
+    // `cache`: the renderer's built-in pipeline cache (RendererCore::builtin_.cache), outliving the pass. The pass owns no
+    // image; the allocator is there because every built-in pass is made the same way.
     bool init(rhi::Context& ctx, rhi::Allocator& alloc, const rhi::PipelineCache& cache);
     void shutdown();  // GPU idle
-    // #1887 Builds the pipelines record() would build first for these formats (RendererCore's warm-up job, before the
-    // render thread adopts the pass). False when one could not be created (logged).
-    bool warm(VkFormat format) { return ensure_pipeline(format); }
-    // `color` (view `view`, `format`, `extent`) is in `state` (TransferSrc or ColorAttachment / ShaderRead ...) and is left
-    // in `after`. False (image untouched) when the scratch image, a descriptor or the pipeline is missing.
-    bool record(rhi::Frame& frame, VkCommandBuffer cmd, VkImage color, VkImageView view, VkFormat format, VkExtent2D extent,
-                rhi::ImageState state, rhi::ImageState after, float exponent);
+    // #1887 Builds the pipelines record() would build first (RendererCore's warm-up job, before the render thread adopts the
+    // pass): for a target of the frame's own `format` and for a swapchain image. False when one could not be created (logged).
+    bool warm(VkFormat format);
+    // Draws `src` (sampled through `src_view`) over the whole of `dst`, stretched when the sizes differ. Both images are
+    // taken from their `before` and left in their `after` state. False (nothing recorded) when a descriptor or the
+    // pipeline is missing.
+    bool record(rhi::Frame& frame, VkCommandBuffer cmd, const rhi::CopyImage& src, VkImageView src_view, const rhi::CopyImage& dst,
+                VkImageView dst_view, float exponent);
 
 private:
-    bool ensure_scratch(VkFormat format, VkExtent2D ext);
-    bool ensure_pipeline(VkFormat format);
+    VkPipeline pipeline(VkFormat format);  // cached per target format
 
     rhi::Context* ctx_ = nullptr;
-    rhi::Allocator* alloc_ = nullptr;
     const rhi::PipelineCache* cache_ = nullptr;
     rhi::SamplerCache samplers_;
     VkDescriptorSetLayout set_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
-    VkPipeline pipeline_ = VK_NULL_HANDLE;
-    VkFormat pipeline_format_ = VK_FORMAT_UNDEFINED;
-    rhi::RenderTarget scratch_;
-    VkFormat scratch_format_ = VK_FORMAT_UNDEFINED;
+    struct Pipeline {
+        VkFormat format;
+        VkPipeline pipe;
+    };
+    std::vector<Pipeline> pipelines_;  // kept until shutdown: frames in flight may use them
 };
 
 }  // namespace alamo::render

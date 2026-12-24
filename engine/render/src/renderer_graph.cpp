@@ -1272,6 +1272,14 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         st.taa_movers = taa_->last_movers();
         st.taa_reactive_draws = taa_->last_reactive_draws();
     }
+    const bool native = W == target.extent.width && H == target.extent.height;
+    rhi::CopyImage dst;  // the caller's image
+    dst.image = target.color;
+    dst.extent = target.extent;
+    dst.format = desc_.color_format;
+    dst.before = rhi::ImageState::Undefined;
+    dst.after = target.color_after;
+    rhi::RenderTarget* finished = &out;  // what step 6 copies out; null when SMAA wrote the caller's image itself
     if (opts.smaa && !fsr_on) {  // [port] SMAA 1x on the finished frame (smaa.hpp; not on FSR frames); SceneTexture is free again here
         if (!smaa_ && builtin_.warm) smaa_ = builtin_.warm->smaa.take();
         if (!smaa_) {
@@ -1279,28 +1287,30 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
             smaa_->init(*ctx_, *alloc_, builtin_.cache);  // a failure is logged once; record() then does nothing
         }
         const rhi::GpuTimerScope smaa_scope(gt, primary, "smaa");
-        st.smaa = smaa_->record(primary, out, tg_.scene_tex);
+        if (native && target.color_view) {
+            st.smaa = smaa_->record(primary, out, dst, target.color_view);
+            if (st.smaa) finished = nullptr;
+        } else {  // still to be stretched
+            st.smaa = smaa_->record(primary, out, copy_of(tg_.scene_tex, rhi::ImageState::ColorAttachment), tg_.scene_tex.color().view);
+            if (st.smaa) {
+                tg_.scene_tex.set_color_state(rhi::ImageState::ColorAttachment);
+                finished = &tg_.scene_tex;
+            }
+        }
     }
     post_scope.close();
     const auto tp1 = clock::now();
     const rhi::GpuTimerScope blit_scope(gt, primary, "blit");
     // 6. Out to the caller's image (StretchRect, point filter; a render-scaled scene is stretched with a linear filter).
-    rhi::CopyImage dst;
-    dst.image = target.color;
-    dst.extent = target.extent;
-    dst.format = desc_.color_format;
-    dst.before = rhi::ImageState::Undefined;
-    dst.after = target.color_after;
     if (fsr_out) {  // [port] FSR / XeSS output (output size, General) -> the caller's image; the scene keeps its state
         rhi::RenderTarget& up = xess_on ? xess_->output() : fsr_->output();
         rhi::cmd_stretch_rect(fn, primary, copy_of(up, rhi::ImageState::General), dst, VK_FILTER_NEAREST);
         up.set_color_state(rhi::ImageState::General);
-    } else {
+    } else if (finished) {
         // A render-scaled scene (or an FSR frame whose upscale failed) is stretched up with a linear filter.
-        const bool native = W == target.extent.width && H == target.extent.height;
-        rhi::cmd_stretch_rect(fn, primary, copy_of(out, rhi::ImageState::ColorAttachment), dst,
+        rhi::cmd_stretch_rect(fn, primary, copy_of(*finished, rhi::ImageState::ColorAttachment), dst,
                               native ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
-        out.set_color_state(rhi::ImageState::ColorAttachment);
+        finished->set_color_state(rhi::ImageState::ColorAttachment);
     }
     st.render_width = W;
     st.render_height = H;
