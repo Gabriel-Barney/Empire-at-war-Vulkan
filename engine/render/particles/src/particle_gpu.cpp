@@ -18,6 +18,7 @@
 #include "alamo/render/particles/particle_bump.hpp"
 #include "alamo/render/particles/particle_kite.hpp"
 #include "particles_cs_clear.h"
+#include "particles_cs_compact.h"
 #include "particles_cs_sort.h"
 #include "particles_cs_spawn.h"
 #include "particles_cs_update.h"
@@ -81,7 +82,11 @@ enum : uint32_t {
     kFWindDisturbance = 4096u,                     // #733 0x31 and 0x44 (0x1676a0 tests both)
     kFGroundAligned = 8192u,                       // #1328 0x2E
 };
-enum : uint32_t { kEParent = 1u, kESorted = 2u, kELineShape = 8u };
+enum : uint32_t { kEParent = 1u, kELineShape = 8u };
+
+// Draw table entries of a frame: draw_args_'s size, and the compact / sort dispatch's group count (every device allows 65535).
+constexpr uint32_t kMaxDrawEntries = 65535;
+static_assert(kPoolCap <= 8192);  // particles.hlsl kMaxSlots: the slots of an emitter CSCompact / CSSort order
 
 ShapeGpu shape_gpu(const Shape& s) {
     ShapeGpu g{};
@@ -202,7 +207,7 @@ struct ParticleRenderer::Scratch {
     std::vector<DrawItem> draw_items;
     std::vector<DrawItem> sys_main, sys_heat;
     std::vector<Pending> pend;
-    std::vector<uint32_t> sort_entries;
+    std::vector<uint32_t> compact_entries, sort_entries;  // draw table entries, unsorted / sorted emitters
     std::vector<float> wind_records;
     std::vector<EmitterGpu> ems;
     std::vector<uint32_t> groups;
@@ -227,8 +232,8 @@ ParticleRenderer::~ParticleRenderer() { shutdown(); }
 bool ParticleRenderer::create_layouts() {
     const rhi::DeviceFns& fn = ctx_->vkd();
     const VkShaderStageFlags all = VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-    std::array<VkDescriptorSetLayoutBinding, 10> b0{};
-    for (uint32_t i = 0; i < 10; ++i) {
+    std::array<VkDescriptorSetLayoutBinding, 11> b0{};
+    for (uint32_t i = 0; i < b0.size(); ++i) {
         b0[i].binding = i;
         b0[i].descriptorType = i == 7 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         b0[i].descriptorCount = 1;
@@ -288,6 +293,7 @@ bool ParticleRenderer::init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploa
     cs_update_ = compute(g_particles_cs_update, "CSUpdate", "particles.update");
     cs_spawn_ = compute(g_particles_cs_spawn, "CSSpawn", "particles.spawn");
     cs_clear_ = compute(g_particles_cs_clear, "CSClear", "particles.clear");
+    cs_compact_ = compute(g_particles_cs_compact, "CSCompact", "particles.compact");
     // CSSort: 256 threads, 32 KiB of group-shared keys.
     VkPhysicalDeviceProperties props{};
     ctx.vki().vkGetPhysicalDeviceProperties(ctx.physical_device(), &props);
@@ -295,7 +301,7 @@ bool ParticleRenderer::init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploa
                props.limits.maxComputeWorkGroupSize[0] >= 256;
     if (sort_ok_) cs_sort_ = compute(g_particles_cs_sort, "CSSort", "particles.sort");
     sort_ok_ = sort_ok_ && cs_sort_ != VK_NULL_HANDLE;
-    if (!cs_update_ || !cs_spawn_ || !cs_clear_) {
+    if (!cs_update_ || !cs_spawn_ || !cs_clear_ || !cs_compact_) {
         log::errorf("particles", "compute pipeline creation failed");
         shutdown();
         return false;
@@ -303,7 +309,11 @@ bool ParticleRenderer::init(rhi::Context& ctx, rhi::Allocator& alloc, rhi::Uploa
     const VkBufferUsageFlags su = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     if (!alloc.create_buffer(static_cast<VkDeviceSize>(capacity_) * sizeof(ParticleGpu), su, rhi::MemoryUsage::GpuOnly, particles_,
                              "particles.pool") ||
-        !alloc.create_buffer(static_cast<VkDeviceSize>(capacity_) * 4, su, rhi::MemoryUsage::GpuOnly, order_, "particles.order") ||
+        !alloc.create_buffer(static_cast<VkDeviceSize>(capacity_) * 4, su | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, rhi::MemoryUsage::GpuOnly,
+                             order_, "particles.order") ||
+        !alloc.create_buffer(kMaxDrawEntries * sizeof(VkDrawIndirectCommand),
+                             su | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, rhi::MemoryUsage::GpuOnly,
+                             draw_args_, "particles.draw_args") ||
         !alloc.create_buffer(static_cast<VkDeviceSize>(capacity_) * 16, su, rhi::MemoryUsage::GpuOnly, death_, "particles.death") ||
         !alloc.create_buffer(16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, rhi::MemoryUsage::Dynamic, heights_, "particles.heights")) {
         log::errorf("particles", "particle buffers (%u particles) failed", capacity_);
@@ -367,7 +377,7 @@ void ParticleRenderer::shutdown() {
     for (const auto& slot : scratch_->pipe_slots)
         for (VkPipeline p : slot.pipes)
             if (p) fn.vkDestroyPipeline(dev, p, nullptr);
-    for (VkPipeline* p : {&cs_update_, &cs_spawn_, &cs_sort_, &cs_clear_}) {
+    for (VkPipeline* p : {&cs_update_, &cs_spawn_, &cs_sort_, &cs_clear_, &cs_compact_}) {
         if (*p) fn.vkDestroyPipeline(dev, *p, nullptr);
         *p = VK_NULL_HANDLE;
     }
@@ -392,7 +402,7 @@ void ParticleRenderer::shutdown() {
         alloc_->destroy(flat_bump_.image);
     }
     flat_bump_ = GpuTexture{};
-    for (rhi::Buffer* b : {&particles_, &order_, &death_, &heights_})
+    for (rhi::Buffer* b : {&particles_, &order_, &death_, &heights_, &draw_args_})
         if (*b) alloc_->destroy(*b);
     ground_[3] = 0.0f;
     cache_.shutdown(true);  // saves it when init was given a pipeline_cache_dir (draw pipeline jobs waited above)
@@ -409,6 +419,7 @@ void ParticleRenderer::shutdown() {
         scratch_->sys_main.clear();
         scratch_->sys_heat.clear();
         scratch_->pend.clear();
+        scratch_->compact_entries.clear();
         scratch_->sort_entries.clear();
         scratch_->wind_records.clear();
         scratch_->ems.clear();
@@ -738,10 +749,12 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
     auto& draw_table = sc.draw_table;
     auto& draw_items = sc.draw_items;
     auto& pend = sc.pend;
+    auto& compact_entries = sc.compact_entries;
     auto& sort_entries = sc.sort_entries;
     draw_table.clear();
     draw_items.clear();
     pend.clear();
+    compact_entries.clear();
     sort_entries.clear();
     const Frustum fr = frustum_of(view.view_proj);
     world_->draw_bounds(draw_bounds_);  // every candidate's box, across the workers
@@ -795,7 +808,6 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
             g.info[1] = e.pool;
             g.info[2] = desc_of(e.def, cached_ok ? &sys_c->descs[ei] : nullptr);
             const bool sorted = sort_ok_ && e.def->sorted() && !e.def->heat;
-            g.info[3] = sorted ? kESorted : 0u;
             g.link[0] = -1;
             g.link[1] = static_cast<int32_t>(e.base);
             rows(s.cur, g.prev);
@@ -804,10 +816,9 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
             for (int c = 0; c < 4; ++c) g.color[c] = s.color[c];
             const auto entry = static_cast<uint32_t>(draw_table.size());
             draw_table.push_back(g);
-            if (sorted) sort_entries.push_back(entry);
+            (sorted ? sort_entries : compact_entries).push_back(entry);
             DrawItem di;
             di.entry = entry;
-            di.pool = e.pool;
             di.mode = particle_draw_mode(*e.def);  // heat: PrimAlpha (SPEC 0x3B); 11: the lit bump draw
             if (cached_ok && sys_c->color_tex[ei]) {
                 di.tex = sys_c->color_tex[ei];
@@ -887,13 +898,14 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
     auto make_set = [&](const rhi::UniformAlloc& em, const rhi::UniformAlloc& sp, const rhi::UniformAlloc& gr, const rhi::UniformAlloc& cb) {
         const VkDescriptorSet set = frame.descriptors(0).allocate(set0_);
         if (!set) return set;
-        VkDescriptorBufferInfo bi[10] = {{particles_.handle, 0, VK_WHOLE_SIZE}, {order_.handle, 0, VK_WHOLE_SIZE},
+        VkDescriptorBufferInfo bi[11] = {{particles_.handle, 0, VK_WHOLE_SIZE}, {order_.handle, 0, VK_WHOLE_SIZE},
                                          {death_.handle, 0, VK_WHOLE_SIZE},     range_of(em),
                                          range_of(da),                          range_of(sp),
                                          range_of(gr),                          range_of(cb),
-                                         {heights_.handle, 0, VK_WHOLE_SIZE},   range_of(wa)};
-        VkWriteDescriptorSet w[10];
-        for (uint32_t i = 0; i < 10; ++i) {
+                                         {heights_.handle, 0, VK_WHOLE_SIZE},   range_of(wa),
+                                         {draw_args_.handle, 0, VK_WHOLE_SIZE}};
+        VkWriteDescriptorSet w[11];
+        for (uint32_t i = 0; i < 11; ++i) {
             w[i] = rhi::vk_struct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
             w[i].dstSet = set;
             w[i].dstBinding = i;
@@ -901,7 +913,7 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
             w[i].descriptorType = i == 7 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             w[i].pBufferInfo = &bi[i];
         }
-        fn.vkUpdateDescriptorSets(ctx_->device(), 10, w, 0, nullptr);
+        fn.vkUpdateDescriptorSets(ctx_->device(), 11, w, 0, nullptr);
         return set;
     };
     auto alloc_copy = [&](const void* data, size_t bytes) {
@@ -921,7 +933,7 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
         rhi::cmd_barrier(fn, cmd, {}, {}, std::span<const VkMemoryBarrier2>(&mb, 1));
     };
     // Previous frames' draws / dispatches (same queue, earlier in submission order) before this frame's writes.
-    barrier(VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | cs, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, cs, rw);
+    barrier(VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | cs, rw, cs, rw);
     auto bind = [&](VkPipeline p, VkDescriptorSet set) {
         fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p);
         fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set, 0, nullptr);
@@ -1013,28 +1025,39 @@ void ParticleRenderer::prepare(rhi::Frame& frame, VkCommandBuffer cmd, const Vie
             stats_.spawns += static_cast<uint32_t>(p.spawns.size());
         }
     }
-    // ---- Draw table, per-particle sort.
-    if (!draw_table.empty()) {
+    // ---- Draw table; #1957 every drawn emitter's particle order and indirect draw: one dispatch for the unsorted emitters
+    // and one for the sorted ones. Their groups write disjoint ranges, so nothing separates the two.
+    if (draw_table.size() > kMaxDrawEntries) {
+        log::errorf("particles", "%zu emitters to draw, %u at most: none drawn", draw_table.size(), kMaxDrawEntries);
+        for (auto& l : lists_) l.clear();
+    } else if (!draw_table.empty()) {
+        groups.clear();  // (entry, 0) pairs: the unsorted emitters', then the sorted ones'
+        for (const auto* entries : {&compact_entries, &sort_entries})
+            for (const uint32_t e : *entries) groups.insert(groups.end(), {e, 0u});
         const rhi::UniformAlloc em = alloc_copy(draw_table.data(), draw_table.size() * sizeof(EmitterGpu));
-        const rhi::UniformAlloc sp = alloc_copy(empty16, 16), gr = alloc_copy(empty16, 16);
+        const rhi::UniformAlloc sp = alloc_copy(empty16, 16), gr = alloc_copy(groups.data(), groups.size() * sizeof(uint32_t));
         const rhi::UniformAlloc cb = alloc_fc(fc);
         if (em && sp && gr && cb) draw_set_ = make_set(em, sp, gr, cb);
         if (!draw_set_) {
             log::errorf("particles", "frame ring / descriptor pool full (draw table)");
             for (auto& l : lists_) l.clear();
-        } else if (!sort_entries.empty()) {
-            bind(cs_sort_, draw_set_);
-            for (uint32_t e : sort_entries) {
-                const Push pc{e, 0, 0, 0};
+        } else {
+            auto order = [&](VkPipeline p, uint32_t first_group, const std::vector<uint32_t>& entries) {
+                if (entries.empty()) return 0u;
+                bind(p, draw_set_);
+                const Push pc{first_group, 0, 0, 0};
                 fn.vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                                       sizeof pc, &pc);
-                fn.vkCmdDispatch(cmd, 1, 1, 1);
-            }
+                fn.vkCmdDispatch(cmd, static_cast<uint32_t>(entries.size()), 1, 1);
+                return 1u;
+            };
+            stats_.compact_dispatches = order(cs_compact_, 0, compact_entries);
+            stats_.sort_dispatches = order(cs_sort_, static_cast<uint32_t>(compact_entries.size()), sort_entries);
             stats_.sorted_emitters = static_cast<uint32_t>(sort_entries.size());
         }
     }
-    // Compute writes before the draws' vertex shader reads (and the next frame's compute).
-    barrier(cs, rw, VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | cs, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    // Compute writes before the indirect draws and their vertex shader reads (and the next frame's compute).
+    barrier(cs, rw, VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | cs, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | rw);
     stats_.textures = static_cast<uint32_t>(textures_.size());
 }
 
@@ -1104,7 +1127,7 @@ uint32_t ParticleRenderer::draw_reactive(const SceneHookPass& p) {
                 const Push pc{d.entry, d.mode, fog_on_ ? 1u : 0u, 0u};
                 fn.vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                                       sizeof pc, &pc);
-                fn.vkCmdDraw(cmd, 6, d.pool, 0, 0);
+                fn.vkCmdDrawIndirect(cmd, draw_args_.handle, d.entry * sizeof(VkDrawIndirectCommand), 1, sizeof(VkDrawIndirectCommand));
                 ++draws;
             }
         }
@@ -1158,7 +1181,7 @@ void ParticleRenderer::draw_range(const SceneHookPass& p, uint32_t begin, uint32
             const Push pc{d.entry, d.mode, fog_on_ && li != 2 ? 1u : 0u, bump_specular_ ? 1u : 0u};
             fn.vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                                   sizeof pc, &pc);
-            fn.vkCmdDraw(cmd, 6, d.pool, 0, 0);
+            fn.vkCmdDrawIndirect(cmd, draw_args_.handle, d.entry * sizeof(VkDrawIndirectCommand), 1, sizeof(VkDrawIndirectCommand));
             ++stats_.draw_calls;
             if (li == 0) ++stats_.water_draws;
             else if (li == 1) ++stats_.transparent_draws;
