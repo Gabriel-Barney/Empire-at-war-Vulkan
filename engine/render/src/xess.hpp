@@ -10,7 +10,7 @@
 //                storage image, left in General), with the frame's jitter - the same inputs as FSR.
 // Colour: the frame graph's 8-bit back-buffer colour is display-referred (gamma), so XeSS is told it is LDR
 // (XESS_INIT_FLAG_LDR_INPUT_COLOR, exposure 1, no auto exposure) - XeSS's documented "after tone mapping" mode.
-// Motion vectors: uv units, current -> previous (xessSetVelocityScale turns them into pixels). Depth: 0..1, not inverted.
+// Motion vectors: render pixels, current -> previous (velocity scale 1). Depth: 0..1, not inverted.
 #pragma once
 #include <cstdint>
 #include <memory>

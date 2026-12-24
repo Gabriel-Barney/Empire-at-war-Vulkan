@@ -284,8 +284,7 @@ bool XessPass::dispatch(VkCommandBuffer cmd, rhi::RenderTarget& scene, TaaPass& 
     output_.transition_color(fn, cmd, rhi::ImageState::General);
     rhi::RenderTarget& mv = taa.upscale_motion();
     rhi::RenderTarget& depth = taa.upscale_depth();
-    // Velocity in uv units -> pixels of the input (the scale is a context setting; render size can change per frame).
-    rt_->velocity_scale(rt_->ctx, static_cast<float>(render.width), static_cast<float>(render.height));
+    rt_->velocity_scale(rt_->ctx, 1.0f, 1.0f);  // the vectors are already in input pixels
     xess_vk_execute_params_t ep{};
     ep.colorTexture = view_info(scene.color(), render);
     ep.velocityTexture = view_info(mv.color(), render);

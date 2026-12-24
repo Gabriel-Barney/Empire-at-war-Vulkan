@@ -3,10 +3,11 @@
 // Renderer::SceneHook implementation:
 //   prepare(): replays the world's queued UpdatePackets on the primary (range clears, then per packet CSUpdate over every
 //     slot of its emitters and CSSpawn over its spawn records), builds the frame's draw list (visible systems, parent
-//     fade > 0.01, whole-system AABB vs frustum, B.5) and sorts the particles of sorted emitters (blend 0/2/5/11 with
-//     0x2B) back-to-front with one CSSort group each;
+//     fade > 0.01, whole-system AABB vs frustum, B.5) and orders each drawn emitter's live particles, back-to-front for
+//     sorted emitters (blend 0/2/5/11 with 0x2B; CSSort), in slot order for the others (CSCompact): one dispatch each, a
+//     group per emitter, which also writes the emitter's indirect draw (#1957);
 //   draw(bucket): systems back-to-front (per renderable, legacy docs/re/RENDER.md 1.4), inside a system its emitters in file order, one
-//     instanced draw each (6 vertices x pool, dead slots degenerate): bucket 8 (Transparent), bucket 7 (Water) for
+//     indirect draw each (6 vertices x live particles): bucket 8 (Transparent), bucket 7 (Water) for
 //     systems flagged water, bucket 11 (Heat) for heat emitters (0x3B, drawn as PrimAlpha); #733 systems with a
 //     SystemState::layer draw in that scene's pass instead (has_layer, before the main scene).
 // Blend states (SPEC 3.1): 0 opaque (z-write), 1/4 ONE/ONE (alpha fades RGB), 2/5/7/13 SRCALPHA/INVSRCALPHA,
@@ -52,6 +53,7 @@ struct ParticleFrameStats {
     uint32_t packets = 0, updates = 0, spawns = 0, update_groups = 0;
     uint32_t systems = 0, systems_drawn = 0, systems_culled = 0, systems_hidden = 0;
     uint32_t emitters_drawn = 0, draw_calls = 0, sorted_emitters = 0;
+    uint32_t sort_dispatches = 0, compact_dispatches = 0;  // #1957 at most one each per frame
     uint32_t water_draws = 0, transparent_draws = 0, heat_draws = 0;
     uint32_t midground_draws = 0, midforeground_draws = 0;  // #733 the SceneLayer passes
     uint32_t textures = 0, textures_pending = 0;
@@ -124,6 +126,10 @@ public:
     rhi::PipelineCacheStats pipeline_stats() const { return cache_.stats(); }
     bool pipeline_cache_loaded() const { return cache_.loaded_from_disk(); }  // #1894 init found a usable saved cache
     const ParticleFrameStats& last_stats() const { return stats_; }
+    // #1957 what the GPU wrote for the last prepare() (tests copy them back): one VkDrawIndirectCommand per drawn emitter,
+    // in ParticleWorld::for_each / file order, and per emitter, from its base on, the slots its instances draw.
+    const rhi::Buffer& draw_args() const { return draw_args_; }
+    const rhi::Buffer& draw_order() const { return order_; }
 
 private:
     struct GpuTexture {
@@ -136,7 +142,6 @@ private:
     };
     struct DrawItem {
         uint32_t entry = 0;      // draw table index
-        uint32_t pool = 0;
         uint32_t mode = 2;       // kDraw*: 0 opaque, 1 additive, 2 alpha, 3 modulate, 4 bump
         const GpuTexture* tex = nullptr;
         const GpuTexture* bump = nullptr;  // mode 4: the normal map; otherwise the flat built-in (never sampled)
@@ -165,8 +170,10 @@ private:
     rhi::SamplerCache samplers_;
     VkDescriptorSetLayout set0_ = VK_NULL_HANDLE, set1_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
-    VkPipeline cs_update_ = VK_NULL_HANDLE, cs_spawn_ = VK_NULL_HANDLE, cs_sort_ = VK_NULL_HANDLE, cs_clear_ = VK_NULL_HANDLE;
+    VkPipeline cs_update_ = VK_NULL_HANDLE, cs_spawn_ = VK_NULL_HANDLE, cs_sort_ = VK_NULL_HANDLE, cs_clear_ = VK_NULL_HANDLE,
+               cs_compact_ = VK_NULL_HANDLE;
     rhi::Buffer particles_, order_, death_;
+    rhi::Buffer draw_args_;  // binding 10: a VkDrawIndirectCommand per draw table entry
     rhi::Buffer heights_;  // terrain heights (binding 8; a 16-byte dummy without terrain)
     float ground_[4] = {0, 0, 1, 0};  // grid width, height, spacing, enabled
     uint32_t capacity_ = 0;
