@@ -88,9 +88,12 @@ void build_water_patch(const Terrain& t, uint32_t px, uint32_t py, float wh, Wat
         }
     out.vertices.resize(v.size() * sizeof(WaterVertex));
     std::memcpy(out.vertices.data(), v.data(), out.vertices.size());
-    const float ext = static_cast<float>(kPatchQuads) * kVertexSpacing;
-    out.bounds.min = {static_cast<float>(x0) * kVertexSpacing, static_cast<float>(y0) * kVertexSpacing, wh};
-    out.bounds.max = {out.bounds.min.x + ext, out.bounds.min.y + ext, wh};
+    out.bounds = {{1e30f, 1e30f, wh}, {-1e30f, -1e30f, wh}};
+    for (const uint16_t i : out.indices) {
+        const float* p = v[i].position;
+        out.bounds.min = {std::min(out.bounds.min.x, p[0]), std::min(out.bounds.min.y, p[1]), wh};
+        out.bounds.max = {std::max(out.bounds.max.x, p[0]), std::max(out.bounds.max.y, p[1]), wh};
+    }
 }
 
 std::string or_white(const std::string& s) { return s.empty() ? std::string("w_generic_white.tga") : s; }

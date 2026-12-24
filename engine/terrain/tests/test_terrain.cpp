@@ -622,6 +622,8 @@ void test_water() {
     if (!w.patches.empty()) {
         const WaterPatch& p = w.patches[0];
         CHECK(p.triangle_count() == 8);  // the 4 quads around the vertex
+        CHECK(p.bounds.min.x == 39 * kVertexSpacing && p.bounds.max.x == 41 * kVertexSpacing);  // the quads, not the patch
+        CHECK(p.bounds.min.y == 9 * kVertexSpacing && p.bounds.max.y == 11 * kVertexSpacing && p.bounds.max.z == 0.0f);
         const WaterVertex& v = p.vertex(40 - 31, 10);
         CHECK(v.position[2] == 0.0f && v.normal[2] == 1.0f && v.color1[3] == 0xFF);
         CHECK(v.color0[3] == static_cast<uint8_t>(std::lround(shore_alpha(0.0f, -102 * kHeightScale, 10.0f, 0.0f) * 255.0f)));

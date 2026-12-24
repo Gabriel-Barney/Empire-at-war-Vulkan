@@ -2911,9 +2911,9 @@ int run_gpu(const std::string& src_dir) {
                 struct MapShot {
                     const char* name;
                     const char* png;
-                    int water;  // 1 must have water, 0 must not
+                    int water;  // 1 must have water in view, 2 only out of view, 0 must not have any
                 };
-                const MapShot maps[] = {{"_MP_LAND_ENDOR", "render_map_endor.png", 1},
+                const MapShot maps[] = {{"_MP_LAND_ENDOR", "render_map_endor.png", 2},
                                         {"_MP_LAND_DAGOBAH", "render_map_dagobah.png", 1},
                                         {"_MP_LAND_HOTH", "render_map_hoth.png", 0}};
                 for (const MapShot& ms : maps) {
@@ -3123,7 +3123,7 @@ int run_gpu(const std::string& src_dir) {
                         CHECK(render_frame(g, rr, o2, v, scene.instances(), nullptr, &st, render::DrawMode::Lit, ro, nullptr, scene.sky()));
                     }
                     CHECK(ws.terrain_draws > 0 && ws.visible_patches > 0 && mst.instances > 0);
-                    CHECK(scene.water().enabled == (ms.water == 1));
+                    CHECK(scene.water().enabled == (ms.water != 0));
                     if (ms.water == 1) {
                         CHECK(ws.water_draws > 0 && ws.reflection && ws.refraction);
                         CHECK(ws.reflection_baked_draws > 0 && ws.refraction_baked_draws > 0);
@@ -3188,6 +3188,43 @@ int run_gpu(const std::string& src_dir) {
                         CHECK(b2.pipeline_binds <= 4 && b2.buffer_binds <= 8 && b2.uniform_allocs == 0 && b2.set_allocs <= 1);
                         CHECK(ub.pipeline_binds == ub.draws && ub.uniform_allocs >= 2 * ub.draws);
                         CHECK(scene.world().cloud_texture_slot() != 0);
+                    }
+                    if (ms.water != 0) {
+                        // #1956 cropped water views vs whole targets: pixel-identical, never more draws, skipped with no water in view.
+                        auto compare = [&](const char* what, const render::OrbitCamera& c, int detail, bool water_seen) {
+                            render::RecordOptions wo = ro;
+                            wo.water_detail = detail;
+                            const render::ViewMatrices cv = render::make_view(c, 1280, 720, render::MapScene::kNear, render::MapScene::kFar);
+                            auto shoot = [&](bool crop, std::vector<uint8_t>& out) {
+                                scene.world().set_crop_water_views(crop);
+                                CHECK(settle_world(scene.world(), o2, cv, scene.instances(), nullptr, st, wo, scene.sky()));
+                                const auto* p = static_cast<const uint8_t*>(o2.readback.mapped());
+                                out.assign(p, p + static_cast<size_t>(1280) * 720 * 4);
+                                return scene.world().stats();
+                            };
+                            std::vector<uint8_t> whole_px, crop_px;
+                            const render::WorldStats whole = shoot(false, whole_px), cropped = shoot(true, crop_px);
+                            size_t diff = 0;
+                            for (size_t i = 0; i < whole_px.size(); ++i) diff += whole_px[i] != crop_px[i];
+                            std::printf("  water views %s, Water Detail %d: reflection %u -> %u draws, refraction %u -> %u, %zu bytes differ\n", what,
+                                        detail, whole.reflection_draws, cropped.reflection_draws, whole.refraction_draws,
+                                        cropped.refraction_draws, diff);
+                            CHECK(diff == 0);
+                            CHECK(cropped.reflection_draws <= whole.reflection_draws && cropped.refraction_draws <= whole.refraction_draws);
+                            CHECK(whole.reflection && whole.refraction == (detail == 2));
+                            CHECK(cropped.reflection == water_seen && cropped.refraction == (water_seen && detail == 2));
+                            CHECK((cropped.water_draws > 0) == water_seen);
+                        };
+                        const assets::Aabb& wb = scene.water().patches.front().bounds;
+                        render::OrbitCamera shore = cam;
+                        shore.target = {0.5f * (wb.min.x + wb.max.x), 0.5f * (wb.min.y + wb.max.y), scene.water().height};
+                        render::OrbitCamera low = shore;
+                        low.pitch = 0.2f;
+                        for (const int detail : {2, 1}) {
+                            compare("from the start", cam, detail, ms.water == 1);
+                            compare("at the shore", shore, detail, true);
+                            compare("low at the shore", low, detail, true);
+                        }
                     }
                     if (std::string_view(ms.name) == "_MP_LAND_DAGOBAH") {
                         // Frame the shoreline and multiple patch boundaries for the visual review.

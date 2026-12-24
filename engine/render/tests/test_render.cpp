@@ -63,6 +63,41 @@ void test_world_clip() {
     check({{0, 0, 1}, {1, 1, 2}}, true, true, vp);
 }
 
+// #1956 the part of a water target the visible water samples.
+void test_water_lookup_rect() {
+    using namespace render::detail;
+    render::OrbitCamera cam;
+    cam.yaw = -1.5707963f;
+    cam.pitch = 0.9f;
+    cam.distance = 500.0f;
+    cam.fov_x = 0.96f;
+    const render::ViewMatrices v = render::make_view(cam, 1280, 720, 10.0f, 7000.0f);
+    const assets::Aabb pond{{-40, -30, 0}, {60, 30, 0}};
+    const ViewRect tight = lookup_rect(v.view_proj, pond, 0.0f), wide = lookup_rect(v.view_proj, pond, 8.0f);
+    CHECK(!tight.empty() && tight.x0 > -1.0f && tight.x1 < 1.0f && tight.y0 > -1.0f && tight.y1 < 1.0f);
+    // Every shifted lookup from every point of the water stays inside; w differs over the water, so sample it.
+    const render::Mat4 crop = crop_to(v.view_proj, wide);
+    for (int i = 0; i <= 10; ++i)
+        for (int k = 0; k <= 10; ++k) {
+            const render::Float4 c = v.view_proj * render::Float4{-40.0f + 10.0f * static_cast<float>(i), -30.0f + 6.0f * static_cast<float>(k), 0, 1};
+            const float x = c.x / c.w, y = c.y / c.w, d = 8.0f / c.w;
+            CHECK(x >= tight.x0 - 1e-5f && x <= tight.x1 + 1e-5f && y >= tight.y0 - 1e-5f && y <= tight.y1 + 1e-5f);
+            CHECK(x - d >= wide.x0 - 1e-5f && x + d <= wide.x1 + 1e-5f && y - d >= wide.y0 - 1e-5f && y + d <= wide.y1 + 1e-5f);
+        }
+    CHECK(!patch_outside(crop, pond) && patch_outside(crop, {{300, -30, 0}, {340, 30, 40}}));
+    CHECK(!patch_outside(v.view_proj, {{200, -30, 0}, {240, 30, 40}}));  // in the view, but not where the water looks
+    // Out of view: behind the camera, beside it, and a box whose corners straddle the view without touching it.
+    CHECK(lookup_rect(v.view_proj, {{-40, -3000, 0}, {60, -2900, 0}}, 8.0f).empty());
+    CHECK(lookup_rect(v.view_proj, {{3000, -30, 0}, {3100, 30, 0}}, 8.0f).empty());
+    // Water under the camera and to the horizon fills the view.
+    const ViewRect sea = lookup_rect(v.view_proj, {{-9000, -9000, 0}, {9000, 9000, 0}}, 0.0f);
+    CHECK(sea.x0 <= -1.0f && sea.y0 <= -1.0f && sea.x1 >= 1.0f && sea.y1 >= 1.0f);
+    ViewRect both;
+    both.add(tight);
+    both.add({});
+    CHECK(both.x0 == tight.x0 && both.y1 == tight.y1);
+}
+
 void test_formats() {
     using TF = assets::TextureFormat;
     CHECK(render::to_rhi_format(TF::BC1_RGBA) == rhi::Format::BC1);
@@ -543,6 +578,15 @@ void test_lod() {
     CHECK(near_eq(render::lod_detail(4.0f, 0.1f, 1.0f), 0.4f) && near_eq(render::lod_detail(4.0f, 0.5f, 1.0f), 1.0f));
     CHECK(near_eq(render::lod_detail(4.0f, 0.5f, 0.0f), 0.5f) && near_eq(render::lod_detail(0.5f, 0.2f, 1.0f), 0.1f));
     CHECK(render::choose_lod(2, render::lod_detail(4.0f, 0.1f, 1.0f)) == 1 && render::choose_lod(2, render::lod_detail(1.0f, 0.1f, 1.0f)) == 0);
+    {   // #1956 size in a target: a box 2 units wide seen by a view 20 units wide covers a tenth of it.
+        render::Mat4 vp;
+        vp.m[0][0] = vp.m[1][1] = 0.1f;
+        const float coverage = render::screen_coverage(vp.m, {{-1, -0.5f, 0}, {1, 0.5f, 0}});
+        CHECK(near_eq(render::coverage_pixels(coverage, 512), 51.2f, 1e-2f) && render::coverage_pixels(0.0f, 512) == 0.0f);
+        const auto high = render::WorldRenderer::water_view_rule(2), low = render::WorldRenderer::water_view_rule(1);
+        CHECK(high.lod_scale == 1.0f && high.min_pixels <= 4.0f);  // the highest level keeps the look
+        CHECK(low.lod_scale < high.lod_scale && low.min_pixels > high.min_pixels);
+    }
     // Hidden meshes (B.9): Damage_Decal names (exact, case-insensitive) + STEALTH/buildup/charged substrings;
     // without XML the *_BLAST* fallback.
     CHECK(render::fallback_damage_decal_rule("HP_F-R_Blast") && render::fallback_damage_decal_rule("hp_trac_blast") && !render::fallback_damage_decal_rule("Girders01"));
@@ -1455,6 +1499,7 @@ void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 int main() {
     test_world_clip();
+    test_water_lookup_rect();
     test_formats();
     test_light_semantics();
     test_hardpoints();

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 
 #include "alamo/core/ascii.hpp"
 
@@ -105,6 +106,12 @@ MeshSelection select_meshes_all_lods(const assets::ModelAsset& model, int curren
     return s;
 }
 
+namespace {
+constexpr float kCoverageScale = 10.995574f;  // 3.5 pi
+}  // namespace
+
+float coverage_pixels(float coverage, uint32_t size) { return std::sqrt(coverage / kCoverageScale) * static_cast<float>(size); }
+
 float screen_coverage(const float (&vp)[4][4], const assets::Aabb& b) {
     auto project = [&](float x, float y, float z, float& nx, float& ny) {
         const float cx = vp[0][0] * x + vp[0][1] * y + vp[0][2] * z + vp[0][3];
@@ -126,7 +133,7 @@ float screen_coverage(const float (&vp)[4][4], const assets::Aabb& b) {
         project(p[0], p[1], p[2], x, y);
         best = std::max(best, (x - x0) * (x - x0) + (y - y0) * (y - y0));
     }
-    return std::clamp(best * 10.995574f, 0.0f, 1.0f);
+    return std::clamp(best * kCoverageScale, 0.0f, 1.0f);
 }
 
 std::vector<uint32_t> drawable_submeshes(const assets::ModelAsset& model, const MeshSelection& sel, bool shadow_volumes,
