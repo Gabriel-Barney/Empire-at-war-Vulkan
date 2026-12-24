@@ -343,7 +343,7 @@ private:
     friend class WorldRenderer;
     bool create_unlit_pipelines();
     void destroy_unlit_pipelines();
-    bool upload_texture(GpuTexture& t, const assets::TextureAsset& tex);
+    bool upload_texture(GpuTexture& t, const assets::TextureAsset& tex, rhi::UploadBatch* batch = nullptr);
     void setup_lit(const assets::ModelAsset& model, const assets::Submesh& sm, GpuSubmesh& g,
                    const std::function<int(const std::string&, assets::TextureRole)>& add_texture);
     // #733 appends the occlusion silhouette variants (GpuSubmesh::silhouette) of `out`'s render submeshes.

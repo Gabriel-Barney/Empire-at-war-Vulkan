@@ -696,7 +696,7 @@ bool RendererCore::set_msaa(uint32_t samples) {
 
 // ---------------------------------------------------------------------------------------- upload
 
-bool RendererCore::upload_texture(GpuTexture& t, const assets::TextureAsset& src) {
+bool RendererCore::upload_texture(GpuTexture& t, const assets::TextureAsset& src, rhi::UploadBatch* batch) {
     const assets::TextureAsset* tex = &src;
     assets::TextureAsset fallback;
     auto usable = [&](const assets::TextureAsset& a) {
@@ -735,7 +735,7 @@ bool RendererCore::upload_texture(GpuTexture& t, const assets::TextureAsset& src
     std::vector<rhi::SubresourceData> subs;
     subs.reserve(tex->levels.size());
     for (const assets::TextureLevel& l : tex->levels) subs.push_back({l.mip, l.layer, tex->level_bytes(l)});
-    t.ticket = up_->upload_image(t.image, subs, rhi::ImageState::ShaderRead);
+    t.ticket = up_->upload_image(t.image, subs, rhi::ImageState::ShaderRead, batch);
     return static_cast<bool>(t.ticket);
 }
 
@@ -922,6 +922,7 @@ bool RendererCore::upload_model(std::shared_ptr<const assets::ModelAsset> model,
         return static_cast<int>(reqs.size() - 1);
     };
 
+    rhi::UploadBatch batch(*up_);  // the model's buffers and textures share submits
     bool ok = true;
     // R1: highest _ALT index of the model's sub-objects (meshes and proxies; 0x12dca0, TACTICAL_GAPS §6.3).
     out.max_alt = -1;
@@ -963,9 +964,9 @@ bool RendererCore::upload_model(std::shared_ptr<const assets::ModelAsset> model,
             break;
         }
         const rhi::UploadTicket tv = up_->upload_buffer(g.vertices, 0, sm.vertex_bytes(), VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT,
-                                                        VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT);
+                                                        VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT, &batch);
         const rhi::UploadTicket ti =
-            up_->upload_buffer(g.indices, 0, sm.index_bytes(), VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT, VK_ACCESS_2_INDEX_READ_BIT);
+            up_->upload_buffer(g.indices, 0, sm.index_bytes(), VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT, VK_ACCESS_2_INDEX_READ_BIT, &batch);
         if (!tv || !ti) ok = false;
         out.buffer_tickets.push_back(tv);
         out.buffer_tickets.push_back(ti);
@@ -984,11 +985,12 @@ bool RendererCore::upload_model(std::shared_ptr<const assets::ModelAsset> model,
             std::shared_ptr<const assets::TextureAsset> a = textures ? textures(t.name, t.role) : nullptr;
             assets::TextureAsset fb;
             if (!a) fb = assets::make_fallback_texture(t.role);
-            tex_ok[i] = upload_texture(t, a ? *a : fb) ? 1 : 0;
+            tex_ok[i] = upload_texture(t, a ? *a : fb, &batch) ? 1 : 0;
         }
     };
     if (js && reqs.size() > 1) js->parallel_for(static_cast<uint32_t>(reqs.size()), 1, load_range);
     else load_range(0, static_cast<uint32_t>(reqs.size()));
+    if (!batch.submit()) ok = false;
     for (size_t i = 0; i < reqs.size(); ++i) {
         if (!tex_ok[i]) ok = false;
         const GpuTexture& t = out.textures[i];
