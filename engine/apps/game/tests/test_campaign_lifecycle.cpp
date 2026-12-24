@@ -1562,6 +1562,8 @@ void test_dedicated_app_entry_points_2046(const CampaignFixture& f) {
         // 1. #2041: the owner's galactic feedback facts reach the App every tick (the galaxy's population, countdowns).
         const game::LiveStoryBatch b0 = host.drain_story_batch();
         CHECK(b0.galactic_feedback.has_galaxy && !b0.galactic_feedback.local_faction.empty());
+        // #2067: one GameAudioHost::sim_tick per owner tick (the galactic music's progression)
+        CHECK(b0.galactic_feedback.ticks >= 4);
 
         // 2. #2033 / #2034 / #2045: pause, fast-forward, speed, difficulty, auto-resolve and the cinematic lock as the GUI
         // submits them; the owner's story state reports the pause and fast mode back.

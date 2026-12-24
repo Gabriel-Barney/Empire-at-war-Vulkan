@@ -7,6 +7,7 @@
 
 #include "alamo/core/profile.hpp"
 #include "alamo/galactic/campaign.hpp"
+#include "alamo/galactic/economy.hpp"
 #include "alamo/galactic/victory.hpp"
 #include "alamo/game/galactic_hud_feed.hpp"
 #include "alamo/game/galactic_panel_capture.hpp"
@@ -244,7 +245,46 @@ struct LiveSessionHost::OwnerStoryCursors {
     size_t dialog_log_cursor = 0;
     size_t lua_message_cursor = 0;
     size_t corruption_speech_seen = 0;  // #2041: capture_galactic_feedback's CampaignBattles::corruption_speech position
+    uint64_t cinematic_mode = 0;        // #2067: the battle mode instance ScriptCinematics belongs to
 };
+
+#ifdef ALAMO_SIM_HAVE_STORY
+namespace {
+// #2067: what App::script_cinematic_event / lua_presentation do inline, on the owner's battle: this tick's
+// Cinematic_Hyperspace_In calls go to the session's ScriptCinematics (the capture's hides read it), and the arrival
+// sounds due now and the engine flybys go to the App as facts. A new battle (mode instance) starts with none.
+void run_script_cinematics(GameSession& session, uint64_t& cinematic_mode, const std::vector<lua::PresentationEvent>& events,
+                           std::vector<CinematicSoundFact>& out) {
+    const auto b = sim::live_battle_view(session.battle());
+    const sim::TacticalMode* tm = session.host().modes().top_tactical();
+    if (!b || !tm) return;
+    ScriptCinematics& sc = session.script_cinematics();
+    if (const uint64_t mode = session.active_mode_instance(); mode != cinematic_mode) {
+        cinematic_mode = mode;
+        sc.reset();
+    }
+    const objects::ObjectStore& st = tm->primary();
+    using Op = lua::PresentationOp;
+    using Kind = lua::PresentationArg::Kind;
+    for (const lua::PresentationEvent& e : events) {
+        if (e.op == Op::ObjectCinematicHyperspaceIn) {
+            if (b->is_space() && e.args.size() >= 2 && e.args[0].kind == Kind::Object && e.args[1].kind == Kind::Number)
+                sc.hyperspace_in(e.args[0].id, static_cast<int32_t>(e.args[1].number), b->frame());
+        } else if (e.op == Op::ObjectPlayCinematicEngineFlyby && !e.args.empty() && e.args[0].kind == Kind::Object) {
+            const objects::ObjectHandle h = st.find(e.args[0].id);
+            if (st.alive(h))
+                out.push_back({true, static_cast<uint64_t>(e.args[0].id), -1, static_cast<int32_t>(st.type(h)), st.position(h)});
+        }
+    }
+    std::vector<objects::ObjectId> due;
+    sc.take_arrival_sfx(b->frame(), due);
+    for (const objects::ObjectId id : due) {
+        const objects::ObjectHandle h = st.find(id);
+        if (st.alive(h)) out.push_back({false, static_cast<uint64_t>(id), st.owner(h), -1, st.position(h)});
+    }
+}
+}  // namespace
+#endif
 
 void LiveSessionHost::capture_story_delta_on_owner(const GameSession& session, const StoryTextLookup& text_lookup,
                                                    bool loaded_presentation_present, OwnerStoryCursors& cursors,
@@ -260,12 +300,38 @@ void LiveSessionHost::capture_story_delta_on_owner(const GameSession& session, c
     const bool in_battle = session.in_battle();
     if (in_battle && !cursors.prev_in_battle) ++cursors.battle_seq;
     cursors.prev_in_battle = in_battle;
+    const galactic::GalacticSim* g = session.galaxy();
     if (const auto b = sim::live_battle_view(session.battle())) {
         out_state.battle_frame = b->frame();
+        // #2068: the countdown column's retreat timer (App::build_countdown_column)
+        const int32_t rp = b->retreating_player();
+        const float left = b->retreat_seconds_left();
+        if (g && rp >= 0 && left >= 0.0f && static_cast<size_t>(rp) < g->players().size()) {
+            const uint32_t fi = g->players()[static_cast<size_t>(rp)].faction;
+            if (fi < g->rules().factions.size()) {
+                const galactic::FactionRules& fr = g->rules().factions[fi];
+                out_state.retreat_player = rp;
+                out_state.retreat_seconds = left;
+                out_state.retreat_land = !b->is_space();
+                out_state.retreat_faction_label =
+                    std::string(fr.xml_text(out_state.retreat_land ? "Land_Retreat_Countdown_Text_ID" : "Space_Retreat_Countdown_Text_ID"));
+                out_state.retreat_faction_rgba =
+                    std::string(fr.xml_text(out_state.retreat_land ? "Land_Retreat_Countdown_Color_RGBA" : "Space_Retreat_Countdown_Color_RGBA"));
+            }
+        }
     }
-    if (const galactic::GalacticSim* g = session.galaxy()) {
+    if (g) {
         out_state.galactic_day = static_cast<uint64_t>(g->galactic_day());
+        for (const galactic::PlanetState& p : g->planets())  // #2068: the countdown column's build timers
+            for (const auto& q : p.queue) {
+                if (q.empty()) continue;
+                const galactic::BuildEntry& e = q.front();
+                if (e.type >= g->rules().types.size() || !g->rules().types[e.type].build_countdown_timer) continue;
+                out_state.build_timers.push_back(
+                    {static_cast<int32_t>(e.type), galactic::econ::timer_remaining_seconds(e.start, e.duration, g->frame())});
+            }
     }
+    out_state.skirmish_map_planet = session.skirmish_map_planet();
 
     out_batch = LiveStoryBatch{};
     const sim::TacticalMode* tm = in_battle ? session.host().modes().top_tactical() : nullptr;
@@ -280,6 +346,12 @@ void LiveSessionHost::capture_story_delta_on_owner(const GameSession& session, c
     out_state.has_tactical_story = tac != nullptr;
     out_state.esc_goes_to_story = story->esc_goes_to_story();
     out_state.zoom_gate_allowed = story->gui_event_allowed(4);
+    for (size_t set = 0; set < story->plot_set_count(); ++set) {  // #2068: App::build_story_pointers' highlights
+        if (story->plot_set_player(set) != session.local_player()) continue;
+        for (const lua::StoryHighlight& hl : story->model(set).highlights()) out_state.story_highlights.push_back(hl.object_id);
+        for (const lua::StoryBlip& b : story->model(set).blips())
+            if (b.name.empty()) out_state.story_highlights.push_back(b.object_id);
+    }
     {  // #2036: the story's Lua warnings and script errors, printed by App::story_lua_log as inline play does
         const std::vector<std::string>& msgs = story->lua_messages();
         if (cursors.lua_message_cursor > msgs.size()) cursors.lua_message_cursor = 0;
@@ -439,6 +511,9 @@ bool LiveSessionHost::handle_post_tick_on_owner(GameSession& session, uint64_t m
         bool holo_valid = false;
         capture_story_delta_on_owner(session, cfg.story_text, false, cursors, story_st, story_batch, holo_recs, holo_valid);
         story_batch.galactic_feedback = capture_galactic_feedback(session, local_player, cursors.corruption_speech_seen);
+#ifdef ALAMO_SIM_HAVE_STORY
+        run_script_cinematics(session, cursors.cinematic_mode, story_batch.lua_events, story_batch.cinematic_sounds);
+#endif
         std::lock_guard<std::mutex> lk(state_->mu);
         if (state_->session_generation == my_gen) {
             state_->story_state = story_st;
@@ -837,7 +912,9 @@ bool LiveSessionHost::wake_controls() {
             }
         }
         // #2033: a control that changed the galactic panels while no tick runs (paused) publishes them now.
-        const bool refresh = summary.galactic_panels_dirty && session.paused() && !session.in_battle();
+        // #2068: so does an order placed while paused (the panels' paused orders).
+        const bool refresh = (summary.galactic_panels_dirty || summary.commands_scheduled > 0) && session.paused() &&
+                             !session.in_battle();
         const bool stepped = summary.single_step_requested && session.single_step_tick();
         if (!stepped && !refresh) return;
 
