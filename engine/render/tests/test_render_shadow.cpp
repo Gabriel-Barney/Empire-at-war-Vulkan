@@ -104,7 +104,7 @@ bool frame(Gpu& g, render::Renderer& r, Offscreen& o, const render::ViewMatrices
 void present_gamma(Gpu& g, render::Renderer& r) {
     constexpr uint32_t kW = 8, kH = 6;
     std::vector<uint8_t> px(static_cast<size_t>(kW) * kH * 4);
-    for (size_t i = 0; i < px.size(); ++i) px[i] = i % 4 == 3 ? 255 : static_cast<uint8_t>((i * 97 + i * i * 13) % 256);
+    for (size_t i = 0; i < px.size(); ++i) px[i] = static_cast<uint8_t>(i % 4 == 3 ? 255 : (i * 97 + i * i * 13) % 256);
     rhi::Buffer staging;
     CHECK(g.alloc.create_buffer(px.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, rhi::MemoryUsage::Upload, staging, "test.gamma_frame"));
     std::memcpy(staging.mapped(), px.data(), px.size());
