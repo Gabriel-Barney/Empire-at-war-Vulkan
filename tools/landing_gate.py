@@ -6,8 +6,11 @@
                       simulation=true|false to GITHUB_OUTPUT; a simulation change (tests/simulation_paths.txt) whose
                       pull request description F has no 'Behaviour:' line fails, and so does a changed behaviour check
                       reference (tests/goldens/behaviour/, other than a new one) under 'Behaviour: none'
+  landing_gate.py tested-run --tree SHA --repository-id N
+                      for a push to main: writes tested_run=<id of the pull request run that already passed on exactly
+                      this source tree>, or nothing, to GITHUB_OUTPUT
   landing_gate.py aggregate --classify R --code C --launcher C --docs R --engine R --launcher-job R
-                      [--event E --base SHA --head SHA --candidate SHA]
+                      [--tested-run ID --seed R] [--event E --base SHA --head SHA --candidate SHA]
                       the one "landing" verdict from the job results; the candidate's commits go in the step summary
   landing_gate.py selftest
                       this script's own unit tests (CTest alamo_landing_gate_selftest)
@@ -22,6 +25,7 @@ import argparse
 import contextlib
 import fnmatch
 import io
+import json
 import os
 import re
 import subprocess
@@ -38,6 +42,10 @@ _BROAD_HEADERS = {
     "engine/galactic/include/alamo/galactic/conflicts.hpp",
     "engine/apps/sim/include/alamo/sim/tactical_battle.hpp",
     "engine/tactical/movement/include/alamo/tactical/movement/movement_system.hpp",
+    # Fewer objects, but among the slowest to compile (alamo_game and the HUD feed tests).
+    "engine/apps/game/app/game_app.hpp",
+    "engine/apps/game/include/alamo/game/live_session_host.hpp",
+    "engine/apps/game/include/alamo/game/tactical_hud_feed.hpp",
 }
 # The Command Center launcher (launcher/, Rust) has its own job, never the engine build (docs/DECISIONS.md "Command
 # Center launcher"). The engine's tests read the files in _LAUNCHER_SHARED, so those are code too: the alamo_game flag
@@ -75,10 +83,12 @@ def needs_launcher(files: list[str]) -> bool:
     return any(f.startswith(LAUNCHER) for f in files)
 
 
-def verdict(classify: str, code: str, docs: str, engine: str, launcher: str, launcher_job: str) -> str | None:
+def verdict(classify: str, code: str, docs: str, engine: str, launcher: str, launcher_job: str, *,
+            tested_run: str = "", seed: str = "") -> str | None:
     """None when landing passes, else the reason it fails. code and launcher are the classification's outputs, the
     rest GitHub's job results. Code needs the engine job and a launcher path the launcher job; a change that needs
-    neither needs the docs job (the launcher job runs the doc-reference lint too)."""
+    neither needs the docs job (the launcher job runs the doc-reference lint too). The engine job may be skipped only
+    when tested_run already passed on this tree and the seed job saved its compiler objects."""
     if classify != "success":
         return f"the path classification job is '{classify or 'missing'}'"
     if code not in ("true", "false") or launcher not in ("true", "false"):
@@ -86,6 +96,8 @@ def verdict(classify: str, code: str, docs: str, engine: str, launcher: str, lau
     needed = [(job, result) for job, result, need in (("engine", engine, code), ("launcher", launcher_job, launcher))
               if need == "true"]
     for job, result in needed or [("docs", docs)]:
+        if job == "engine" and result == "skipped" and tested_run and seed == "success":
+            continue
         if result != "success":
             return f"the {job} job is '{result or 'missing'}', and this change needs it"
     return None
@@ -154,6 +166,42 @@ def changed_reference_error(files: list[str], body: str, added: frozenset[str] =
             "scenarios and systems that change, or restore the references (docs/SIMULATION.md \"Behaviour check\")")
 
 
+TESTED_TREE = "tested-tree-"  # The engine job names its artifact this and the tree it checked (landing.yml).
+
+
+def tested_run(tree: str, repository_id: int, api) -> str:
+    """The id of a landing run of a pull request from this repository that passed on exactly this source tree, or ''.
+    api(path) returns the decoded JSON of a repository REST path."""
+    for artifact in api(f"actions/artifacts?name={TESTED_TREE}{tree}&per_page=100")["artifacts"]:
+        run = artifact["workflow_run"]
+        if artifact["expired"] or run["head_repository_id"] != repository_id:
+            continue
+        details = api(f"actions/runs/{run['id']}")
+        if details["event"] != "pull_request" or details["path"] != ".github/workflows/landing.yml":
+            continue
+        # The required job, not the run: the run can still be finishing when the merge it allowed is pushed.
+        jobs = api(f"actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
+        if any(j["name"] == "landing" and j["conclusion"] == "success" for j in jobs):
+            return str(run["id"])
+    return ""
+
+
+def _gh_api(path: str) -> dict:
+    return json.loads(subprocess.run(["gh", "api", f"repos/{os.environ['GH_REPO']}/{path}"], capture_output=True,
+                                     encoding="utf-8", check=True).stdout)
+
+
+def cmd_tested_run(a: argparse.Namespace, api=_gh_api) -> int:
+    try:
+        run = tested_run(a.tree, a.repository_id, api)
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError) as e:
+        print(f"::warning::cannot look up an earlier run of this tree, so the engine job runs in full: {e!r}")
+        run = ""
+    print(f"tree {a.tree}: {f'passed in run {run}' if run else 'no passing pull request run, full check'}")
+    _append("GITHUB_OUTPUT", f"tested_run={run}\n")
+    return 0
+
+
 def _append(env_var: str, text: str) -> None:
     path = os.environ.get(env_var)
     if path:
@@ -177,8 +225,8 @@ def _added_files(base: str, head: str) -> list[str]:
 def cmd_classify(a: argparse.Namespace, changed_files=_changed_files, added_files=_added_files) -> int:
     skills = False
     if a.event != "pull_request":
-        # A push to main runs the engine and launcher jobs both: every commit of main is fully tested, and its run
-        # seeds the caches pull requests restore.
+        # A push to main needs the engine and launcher checks both, and its run seeds the caches pull requests restore.
+        # An earlier run on the same tree can stand in for the engine job (tested_run, verdict).
         code, launcher, sim = True, True, []
         print("not a pull request: full check")
     else:
@@ -222,10 +270,13 @@ def cmd_aggregate(a: argparse.Namespace) -> int:
     _append("GITHUB_STEP_SUMMARY", "### landing candidate\n\n| | |\n| --- | --- |\n"
             + "".join(f"| {k} | `{v or '-'}` |\n" for k, v in rows) + "\n")
     print(f"classify={a.classify} code={a.code} launcher={a.launcher} docs={a.docs} engine={a.engine} "
-          f"launcher-job={a.launcher_job}")
-    reason = verdict(a.classify, a.code, a.docs, a.engine, a.launcher, a.launcher_job)
+          f"launcher-job={a.launcher_job} tested-run={a.tested_run} seed={a.seed}")
+    reason = verdict(a.classify, a.code, a.docs, a.engine, a.launcher, a.launcher_job,
+                     tested_run=a.tested_run, seed=a.seed)
     if reason:
         raise GateError(reason)
+    if a.tested_run and a.engine == "skipped":
+        _append("GITHUB_STEP_SUMMARY", f"Engine check not repeated: run {a.tested_run} passed on this source tree.\n")
     print("landing: pass")
     return 0
 
@@ -241,14 +292,19 @@ def main(argv: list[str], changed_files=_changed_files, added_files=_added_files
     c.add_argument("--base", default="")
     c.add_argument("--head", default="")
     c.add_argument("--body-file", default="", help="the pull request description, for the Behaviour: line")
+    t = sub.add_parser("tested-run")
+    t.add_argument("--tree", required=True)
+    t.add_argument("--repository-id", type=int, required=True)
     g = sub.add_parser("aggregate")
-    for name in ("classify", "code", "launcher", "docs", "engine", "launcher-job", "event", "base", "head",
-                 "candidate"):
+    for name in ("classify", "code", "launcher", "docs", "engine", "launcher-job", "tested-run", "seed", "event",
+                 "base", "head", "candidate"):
         g.add_argument(f"--{name}", default="")
     a = p.parse_args(argv)
     try:
         if a.command == "classify":
             return cmd_classify(a, changed_files, added_files)
+        if a.command == "tested-run":
+            return cmd_tested_run(a)
         return cmd_aggregate(a)
     except GateError as e:
         print(f"::error::{e}")
@@ -289,6 +345,7 @@ class _Tests(_RunsMain, unittest.TestCase):
                 f.write("Behaviour: none\n")
             for path, expected in [("engine/galactic/include/alamo/galactic/conflicts.hpp", True),
                                    ("engine/apps/sim/include/alamo/sim/battle/orders.inl", True),
+                                   ("engine/apps/game/app/game_app.hpp", True),
                                    ("engine/galactic/src/conflicts.cpp", False)]:
                 result, out, flags, _ = self.run_main(["classify", "--event", "pull_request", "--body-file", body],
                                                       [path])
@@ -382,6 +439,40 @@ class _Tests(_RunsMain, unittest.TestCase):
         self.assertIsNone(verdict("success", "true", "skipped", "success", "true", "success"))
         self.assertIn("the engine job is", verdict("success", "true", "skipped", "failure", "true", "success"))
         self.assertIn("the launcher job is", verdict("success", "true", "skipped", "success", "true", "failure"))
+
+    def test_engine_may_be_skipped_only_for_a_tested_and_seeded_tree(self):
+        def check(engine, tested, seed, launcher_job="success"):
+            return verdict("success", "true", "skipped", engine, "true", launcher_job,
+                           tested_run=tested, seed=seed)
+        self.assertIsNone(check("skipped", "7", "success"))
+        self.assertIsNone(check("success", "7", "failure"))  # the full check ran because seeding failed
+        for engine, tested, seed in (("skipped", "", "success"), ("skipped", "7", "failure"), ("skipped", "7", ""),
+                                     ("failure", "7", "success"), ("cancelled", "7", "success")):
+            self.assertIn("the engine job is", check(engine, tested, seed))
+        self.assertIn("the launcher job is", check("skipped", "7", "success", "failure"))
+
+    def test_tested_run_needs_a_passing_pull_request_run_of_this_repository(self):
+        def find(expired=False, owner=1, event="pull_request", path=".github/workflows/landing.yml",
+                 landing="success"):
+            replies = {
+                "actions/artifacts?name=tested-tree-abc&per_page=100":
+                    {"artifacts": [{"expired": expired, "workflow_run": {"id": 7, "head_repository_id": owner}}]},
+                "actions/runs/7": {"event": event, "path": path},
+                "actions/runs/7/jobs?per_page=100": {"jobs": [{"name": "engine (primary)", "conclusion": "success"},
+                                                              {"name": "landing", "conclusion": landing}]}}
+            return tested_run("abc", 1, replies.__getitem__)
+        self.assertEqual(find(), "7")
+        for reason in ({"expired": True}, {"owner": 2}, {"owner": None}, {"event": "push"},
+                       {"path": ".github/workflows/other.yml"}, {"landing": "failure"}, {"landing": None}):
+            self.assertEqual(find(**reason), "", reason)
+        self.assertEqual(tested_run("abc", 1, lambda path: {"artifacts": []}), "")
+
+    def test_failed_lookup_means_a_full_check(self):
+        def broken(path):
+            raise subprocess.CalledProcessError(1, "gh")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cmd_tested_run(argparse.Namespace(tree="abc", repository_id=1), broken), 0)
+        self.assertIn("full check", out.getvalue())
 
     def test_failed_missing_or_unknown_classification_fails(self):
         for result in ("failure", "cancelled", "skipped", ""):
