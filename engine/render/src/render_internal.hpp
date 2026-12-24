@@ -148,11 +148,13 @@ struct RendererCore::XTemplate {
     Slot slots[2];
     uint32_t next = 0;
     const Slot* cur = nullptr;
-    // Per build (RendererCore::build's prep pass): shared ring ranges and descriptor sets, base push block.
+    // Per build (RendererCore::build's prep pass): the shared images in the frame ring, samplers, base push block.
     uint32_t stamp = 0;
     bool ok = false;
-    rhi::BufferRange vs_r{}, ps_r{}, vib_r{}, pib_r{};
-    VkDescriptorSet set0 = VK_NULL_HANDLE;  // shared set 0 when VS, PS and int/bool images are all static
+    uint32_t vs_base = 0, ps_base = 0;  // vs_static / ps_static: float4 index of the image in the ring
+    rhi::BufferRange vib_r{}, pib_r{};
+    uint32_t shared_bytes = 0;  // size of those images
+    VkDescriptorSet set0 = VK_NULL_HANDLE;  // a pass with static int / bool constants; the others use the build's set 0
     VkDescriptorSet set1 = VK_NULL_HANDLE;  // combined samplers
     shaderxlat::TranslatedPush push{};
 };
@@ -293,8 +295,8 @@ struct RendererCore::BuildCache {
     std::vector<InternSlot> intern;  // material hash -> first record (open addressing, stamped per build)
     uint32_t intern_stamp = 0;
     std::vector<XTemplate*> xts;     // translated templates used by the build, first-use order
-    // Q3: per item, its slot in the build's storage block of per-draw VS / PS register images (instanced translated
-    // form; UINT32_MAX = none), assigned in item order so an instanced run's images are consecutive.
+    // Q3: per item, the float4 index of its per-draw VS / PS register image in the build's blocks, assigned in item order
+    // so an instanced run's images are consecutive (each constant_registers() of the program long).
     std::vector<uint32_t> xslot_vs, xslot_ps;
     std::vector<std::vector<Mat3x4>> palettes;  // per job-system slot (skin palettes)
     struct InstStats {  // the DrawStats counters A1 produces (compact: 2000+ of these are zeroed and summed per frame)

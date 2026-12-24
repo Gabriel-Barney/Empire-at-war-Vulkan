@@ -165,11 +165,29 @@ RendererCore::Built& RendererCore::built(BuiltSlot slot) {
     return *b;
 }
 
+namespace {
+// Float4 index of a ring allocation: how the translated programs' push block names a register image.
+uint32_t ring_register(const rhi::UniformAlloc& a) { return static_cast<uint32_t>(a.offset / sizeof(materials::float4)); }
+
+// Set 0 of the translated mesh programs: both float bindings cover the whole frame ring (the push block names each draw's
+// images in it), int / bool constants are uniform ranges.
+VkDescriptorSet ring_constants(const rhi::Context& ctx, rhi::DescriptorAllocator& sets, const rhi::StandardLayouts& layouts, VkBuffer ring,
+                               const rhi::BufferRange& vib = {}, const rhi::BufferRange& pib = {}) {
+    const bool int_bool = vib.buffer || pib.buffer;
+    const VkDescriptorSet set = sets.allocate(layouts.constants(int_bool, true));
+    if (!set) return VK_NULL_HANDLE;
+    rhi::write_constants_storage(ctx, set, ring, 0, VK_WHOLE_SIZE, ring, 0, VK_WHOLE_SIZE);
+    if (int_bool) rhi::write_int_bool_constants(ctx, set, vib.buffer, vib.offset, pib.buffer, pib.offset);
+    return set;
+}
+}  // namespace
+
 bool RendererCore::xt_prepare(XTemplate& t, rhi::Frame& frame, uint32_t thread, const EngineFrame& f, const float (&pixel_offset)[4],
                           bool fog) {
     t.ok = false;
     t.set0 = t.set1 = VK_NULL_HANDLE;
-    t.vs_r = t.ps_r = t.vib_r = t.pib_r = rhi::BufferRange{};
+    t.vs_base = t.ps_base = t.shared_bytes = 0;
+    t.vib_r = t.pib_r = rhi::BufferRange{};
     if (!t.g || !t.pass || !t.tp || !t.model || !t.g->effect || !t.g->effect->effect || !t.pass->pass || !t.pass->pass->vs_plan ||
         !t.pass->pass->ps_plan)
         return false;
@@ -196,19 +214,31 @@ bool RendererCore::xt_prepare(XTemplate& t, rhi::Frame& frame, uint32_t thread, 
         xt_fill_slot(t, s, masked, fxe, rp, t.params, ib);
         t.cur = &s;
     }
-    const bool inst = tp.vs.iface.instanced;  // Q3: float images are storage-buffer ranges (storage alignment)
-    auto upload = [&](const void* src, size_t bytes, rhi::BufferRange& r, bool storage) {
-        const rhi::UniformAlloc a = storage ? frame.alloc_storage(bytes) : frame.alloc_uniform(bytes);
+    auto upload = [&](const rhi::UniformAlloc& a, const void* src) {
         if (!a) return false;
-        std::memcpy(a.ptr, src, bytes);
-        r = {a.buffer, a.offset, bytes};
+        std::memcpy(a.ptr, src, static_cast<size_t>(a.size));
+        t.shared_bytes += static_cast<uint32_t>(a.size);
         return true;
     };
-    if (t.vs_static && !upload(&t.cur->vs, sizeof t.cur->vs, t.vs_r, inst)) return false;
-    if (t.ps_static && !upload(&t.cur->ps, sizeof t.cur->ps, t.ps_r, inst)) return false;
-    if (ib && !t.ib_draw &&
-        (!upload(&t.cur->vib, sizeof t.cur->vib, t.vib_r, false) || !upload(&t.cur->pib, sizeof t.cur->pib, t.pib_r, false)))
-        return false;
+    auto upload_registers = [&](const materials::float4* c, const shaderxlat::ShaderInterface& iface, uint32_t& base) {
+        const rhi::UniformAlloc a = frame.alloc_storage(iface.constant_registers() * sizeof *c);
+        base = ring_register(a);
+        return upload(a, c);
+    };
+    auto upload_int_bool = [&](const materials::IntBoolConstants& c, rhi::BufferRange& r) {
+        const rhi::UniformAlloc a = frame.alloc_uniform(sizeof c);
+        r = {a.buffer, a.offset, a.size};
+        return upload(a, &c);
+    };
+    if (t.vs_static && !upload_registers(t.cur->vs.c, tp.vs.iface, t.vs_base)) return false;
+    if (t.ps_static && !upload_registers(t.cur->ps.c, tp.ps.iface, t.ps_base)) return false;
+    if (ib && !t.ib_draw) {
+        if (tp.vs_int_bool && !upload_int_bool(t.cur->vib, t.vib_r)) return false;
+        if (tp.ps_int_bool && !upload_int_bool(t.cur->pib, t.pib_r)) return false;
+        const VkBuffer ring = tp.vs_int_bool ? t.vib_r.buffer : t.pib_r.buffer;
+        t.set0 = ring_constants(*ctx_, frame.descriptors(thread), std_layouts_, ring, t.vib_r, t.pib_r);
+        if (!t.set0) return false;
+    }
     // Combined samplers (set 1): the same for every draw of the pass in this build.
     t.set1 = frame.descriptors(thread).allocate(std_layouts_.textures());
     if (!t.set1) return false;
@@ -234,17 +264,6 @@ bool RendererCore::xt_prepare(XTemplate& t, rhi::Frame& frame, uint32_t thread, 
         tb[ntb++] = {sd.slot, view_handle, samplers_.get(to_rhi_sampler(sk, aniso, aniso_)), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     }
     if (ntb) rhi::write_textures(*ctx_, t.set1, std::span<const rhi::TextureBinding>(tb, ntb));
-    if (t.vs_static && t.ps_static && (!ib || !t.ib_draw)) {  // nothing per draw: one set 0 for the pass
-        t.set0 = frame.descriptors(thread).allocate(std_layouts_.constants(ib, inst));
-        if (!t.set0) return false;
-        if (inst)
-            rhi::write_constants_storage(*ctx_, t.set0, t.vs_r.buffer, t.vs_r.offset, sizeof(materials::VSConstants), t.ps_r.buffer,
-                                         t.ps_r.offset, sizeof(materials::PSConstants));
-        else
-            rhi::write_constants(*ctx_, t.set0, t.vs_r.buffer, t.vs_r.offset, sizeof(materials::VSConstants), t.ps_r.buffer, t.ps_r.offset,
-                                 sizeof(materials::PSConstants));
-        if (ib) rhi::write_int_bool_constants(*ctx_, t.set0, t.vib_r.buffer, t.vib_r.offset, t.pib_r.buffer, t.pib_r.offset);
-    }
     shaderxlat::TranslatedPush push = rp.translated_push;
     // Scene fog (D3DRS_FOGENABLE from the scene, vertex fog from FOG_VALS) unless the pass sets FogEnable = FALSE;
     // same state as the hot-set path (Built::fog).
@@ -805,7 +824,11 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
     std::vector<uint32_t>& xslot_vs = bc.xslot_vs;
     std::vector<uint32_t>& xslot_ps = bc.xslot_ps;
     rhi::UniformAlloc xvs_block, xps_block;
+    VkDescriptorSet xconstants = VK_NULL_HANDLE;
     if (!bc.xts.empty()) {
+        xconstants = ring_constants(*ctx_, frame.descriptors(0), std_layouts_, da.buffer);
+        if (!xconstants) return false;
+        st.translated_constant_sets = 1;
         out.xset0.assign(n, VK_NULL_HANDLE);
         out.xset1.assign(n, VK_NULL_HANDLE);
         out.xpush.assign(n, shaderxlat::TranslatedPush{});
@@ -816,20 +839,34 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
             for (uint32_t k = b; k < e; ++k)
                 if (!xt_prepare(*bc.xts[k], frame, thread, ef, pixel_offset, out.fog)) xfail = true;
         });
-        // Q3: per-draw register images of the instanced translated form - one storage block per build, slots in item order
-        // (each instanced run's images consecutive: instance k of a run reads image slot(head) + k).
-        xslot_vs.assign(n, UINT32_MAX);
-        xslot_ps.assign(n, UINT32_MAX);
-        uint32_t nxvs = 0, nxps = 0;
+        // Q3: per-draw register images - one block per stage, images in item order (each instanced run's consecutive:
+        // instance k of a run reads k images past the head's).
+        xslot_vs.assign(n, 0);
+        xslot_ps.assign(n, 0);
+        uint32_t vs_registers = 0, ps_registers = 0;
+        for (const XTemplate* xt : bc.xts) {
+            st.translated_constant_bytes += xt->shared_bytes;
+            st.translated_constant_sets += xt->set0 ? 1u : 0u;
+        }
         for (size_t i = 0; i < n && !xfail; ++i) {
             const Item& it = items[i];
-            if (!it.tp || !it.tp->vs.iface.instanced || !it.xt || !it.xt->ok || it.xt->set0) continue;
-            if (!it.xt->vs_static) xslot_vs[i] = nxvs++;
-            if (!it.xt->ps_static) xslot_ps[i] = nxps++;
+            if (!it.tp || !it.xt || !it.xt->ok) continue;
+            if (!it.xt->vs_static) {
+                xslot_vs[i] = vs_registers;
+                vs_registers += it.tp->vs.iface.constant_registers();
+            }
+            if (!it.xt->ps_static) {
+                xslot_ps[i] = ps_registers;
+                ps_registers += it.tp->ps.iface.constant_registers();
+            }
+            const uint32_t int_bool_images = it.xt->ib_draw ? (it.tp->vs_int_bool ? 1u : 0u) + (it.tp->ps_int_bool ? 1u : 0u) : 0u;
+            st.translated_constant_bytes += int_bool_images * sizeof(materials::IntBoolConstants);
+            st.translated_constant_sets += int_bool_images ? 1u : 0u;
         }
-        if (nxvs) xvs_block = frame.alloc_storage(static_cast<size_t>(nxvs) * sizeof(materials::VSConstants));
-        if (nxps) xps_block = frame.alloc_storage(static_cast<size_t>(nxps) * sizeof(materials::PSConstants));
-        if ((nxvs && !xvs_block) || (nxps && !xps_block)) xfail = true;
+        if (vs_registers) xvs_block = frame.alloc_storage(vs_registers * sizeof(materials::float4));
+        if (ps_registers) xps_block = frame.alloc_storage(ps_registers * sizeof(materials::float4));
+        if ((vs_registers && !xvs_block) || (ps_registers && !xps_block)) xfail = true;
+        st.translated_constant_bytes += xvs_block.size + xps_block.size;
     }
     for_range(desc_.js, par, static_cast<uint32_t>(n), 256, [&](uint32_t b, uint32_t e) {
         const uint32_t thread = par && desc_.js ? desc_.js->current_slot() : 0u;
@@ -890,97 +927,49 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
             if (it.tp) {
                 // Track B per draw: only the per-draw registers are written (the pass's template carries the
                 // material / frame part); images without per-draw parameters, the combined samplers and the base
-                // push block were prepared once for the pass above. Descriptor sets come from the executing
-                // thread's own allocator (Frame per-thread pools).
+                // push block were prepared once for the pass above.
                 XTemplate* xt = it.xt;
-                if (!xt || !xt->ok || !xt->cur) {
+                if (xfail || !xt || !xt->ok || !xt->cur) {
                     xfail = true;
                     continue;
                 }
                 const GpuPass& p = g.passes[static_cast<size_t>(it.pass)];
                 const materials::TranslatedProgram& tp = *it.tp;
-                const bool ib = tp.vs_int_bool || tp.ps_int_bool;
-                VkDescriptorSet s0 = xt->set0;
-                shaderxlat::TranslatedPush push = xt->push;
-                if (!s0 && tp.vs.iface.instanced) {
-                    // Q3 instanced form: this item's per-draw images in the build's storage block; the run head's set 0
-                    // covers the whole run (stride 256 / 32 float4 when the image is per draw, else the shared image).
-                    const bool vs_draw = !xt->vs_static, ps_draw = !xt->ps_static, ib_draw = ib && xt->ib_draw;
-                    auto* vsp = vs_draw ? reinterpret_cast<materials::VSConstants*>(static_cast<uint8_t*>(xvs_block.ptr) +
-                                                                                   static_cast<size_t>(xslot_vs[i]) * sizeof(materials::VSConstants))
-                                        : nullptr;
-                    auto* psp = ps_draw ? reinterpret_cast<materials::PSConstants*>(static_cast<uint8_t*>(xps_block.ptr) +
-                                                                                   static_cast<size_t>(xslot_ps[i]) * sizeof(materials::PSConstants))
-                                        : nullptr;
-                    rhi::BufferRange vir = xt->vib_r, pir = xt->pib_r;
-                    auto alloc_ub = [&](size_t bytes, rhi::BufferRange& r) -> void* {
-                        const rhi::UniformAlloc a = frame.alloc_uniform(bytes);
-                        if (!a) return nullptr;
-                        r = {a.buffer, a.offset, bytes};
-                        return a.ptr;
+                const bool vs_draw = !xt->vs_static, ps_draw = !xt->ps_static;
+                const bool vib_draw = tp.vs_int_bool && xt->ib_draw, pib_draw = tp.ps_int_bool && xt->ib_draw;
+                materials::IntBoolConstants *vib = nullptr, *pib = nullptr;
+                VkDescriptorSet s0 = xt->set0 ? xt->set0 : xconstants;
+                if (vib_draw || pib_draw) {  // per-draw int / bool constants stay uniform buffers: a set per draw
+                    rhi::BufferRange vir, pir;
+                    auto alloc = [&](rhi::BufferRange& r) {
+                        const rhi::UniformAlloc a = frame.alloc_uniform(sizeof(materials::IntBoolConstants));
+                        r = {a.buffer, a.offset, a.size};
+                        return static_cast<materials::IntBoolConstants*>(a.ptr);
                     };
-                    void* vip = ib_draw ? alloc_ub(sizeof(materials::IntBoolConstants), vir) : nullptr;
-                    void* pip = ib_draw ? alloc_ub(sizeof(materials::IntBoolConstants), pir) : nullptr;
-                    if ((vs_draw && xslot_vs[i] == UINT32_MAX) || (ps_draw && xslot_ps[i] == UINT32_MAX) || (ib_draw && (!vip || !pip))) {
+                    if (vib_draw) vib = alloc(vir);
+                    if (pib_draw) pib = alloc(pir);
+                    s0 = ring_constants(*ctx_, frame.descriptors(thread), std_layouts_, da.buffer, vir, pir);
+                    if (!s0 || (vib_draw && !vib) || (pib_draw && !pib)) {
                         xfail = true;
                         continue;
                     }
-                    EngineParams ep;
-                    translated_draw_params(*gr.inst, g, view, ef, bc.palettes[thread], ep, xt->draw_mask);
-                    const DrawLookupCtx ctx{&ep, g.params.get(), gr.inst, g.effect->effect.get(), xt->src.data(), &g};
-                    const materials::ParamLookup lookup = draw_lookup(&ctx);
-                    xt_images(*xt, *xt->cur, *g.effect->effect, *p.pass, lookup, vsp, psp, static_cast<materials::IntBoolConstants*>(vip),
-                              static_cast<materials::IntBoolConstants*>(pip));
-                    const bool head = i == 0 || out.run_end[i - 1] != out.run_end[i];
-                    if (head) {
-                        const size_t run = out.run_end[i] - i;
-                        s0 = frame.descriptors(thread).allocate(std_layouts_.constants(ib, true));
-                        if (!s0) {
-                            xfail = true;
-                            continue;
-                        }
-                        const VkDeviceSize vs_off = vs_draw ? xvs_block.offset + static_cast<VkDeviceSize>(xslot_vs[i]) * sizeof(materials::VSConstants)
-                                                            : xt->vs_r.offset;
-                        const VkDeviceSize ps_off = ps_draw ? xps_block.offset + static_cast<VkDeviceSize>(xslot_ps[i]) * sizeof(materials::PSConstants)
-                                                            : xt->ps_r.offset;
-                        rhi::write_constants_storage(*ctx_, s0, vs_draw ? xvs_block.buffer : xt->vs_r.buffer, vs_off,
-                                                     static_cast<VkDeviceSize>(vs_draw ? run : 1) * sizeof(materials::VSConstants),
-                                                     ps_draw ? xps_block.buffer : xt->ps_r.buffer, ps_off,
-                                                     static_cast<VkDeviceSize>(ps_draw ? run : 1) * sizeof(materials::PSConstants));
-                        if (ib) rhi::write_int_bool_constants(*ctx_, s0, vir.buffer, vir.offset, pir.buffer, pir.offset);
-                    }
-                    push.flags |= (vs_draw ? shaderxlat::kPushInstancedVs : 0u) | (ps_draw ? shaderxlat::kPushInstancedPs : 0u);
-                } else if (!s0) {
-                    const bool vs_draw = !xt->vs_static, ps_draw = !xt->ps_static, ib_draw = ib && xt->ib_draw;
-                    // Per-draw images go straight into the frame ring (write-only: template copy + patched registers).
-                    rhi::BufferRange vr = xt->vs_r, pr = xt->ps_r, vir = xt->vib_r, pir = xt->pib_r;
-                    auto alloc = [&](size_t bytes, rhi::BufferRange& r) -> void* {
-                        const rhi::UniformAlloc a = frame.alloc_uniform(bytes);
-                        if (!a) return nullptr;
-                        r = {a.buffer, a.offset, bytes};
-                        return a.ptr;
-                    };
-                    void* vsp = vs_draw ? alloc(sizeof(materials::VSConstants), vr) : nullptr;
-                    void* psp = ps_draw ? alloc(sizeof(materials::PSConstants), pr) : nullptr;
-                    void* vip = ib_draw ? alloc(sizeof(materials::IntBoolConstants), vir) : nullptr;
-                    void* pip = ib_draw ? alloc(sizeof(materials::IntBoolConstants), pir) : nullptr;
-                    s0 = frame.descriptors(thread).allocate(std_layouts_.constants(ib));
-                    if (!s0 || (vs_draw && !vsp) || (ps_draw && !psp) || (ib_draw && (!vip || !pip))) {
-                        xfail = true;
-                        continue;
-                    }
-                    EngineParams ep;
-                    translated_draw_params(*gr.inst, g, view, ef, bc.palettes[thread], ep, xt->draw_mask);
-                    const DrawLookupCtx ctx{&ep, g.params.get(), gr.inst, g.effect->effect.get(), xt->src.data(), &g};
-                    const materials::ParamLookup lookup = draw_lookup(&ctx);
-                    xt_images(*xt, *xt->cur, *g.effect->effect, *p.pass, lookup, static_cast<materials::VSConstants*>(vsp),
-                              static_cast<materials::PSConstants*>(psp), static_cast<materials::IntBoolConstants*>(vip),
-                              static_cast<materials::IntBoolConstants*>(pip));
-                    rhi::write_constants(*ctx_, s0, vr.buffer, vr.offset, sizeof(materials::VSConstants), pr.buffer, pr.offset,
-                                         sizeof(materials::PSConstants));
-                    if (ib) rhi::write_int_bool_constants(*ctx_, s0, vir.buffer, vir.offset, pir.buffer, pir.offset);
                 }
-                push.draw_index = static_cast<uint32_t>(i);
+                shaderxlat::TranslatedPush push = xt->push;
+                push.vs_constants = vs_draw ? ring_register(xvs_block) + xslot_vs[i] : xt->vs_base;
+                push.ps_constants = ps_draw ? ring_register(xps_block) + xslot_ps[i] : xt->ps_base;
+                push.flags |= (vs_draw ? shaderxlat::kPushInstancedVs : 0u) | (ps_draw ? shaderxlat::kPushInstancedPs : 0u);
+                if (vs_draw || ps_draw || vib_draw || pib_draw) {
+                    EngineParams ep;
+                    translated_draw_params(*gr.inst, g, view, ef, bc.palettes[thread], ep, xt->draw_mask);
+                    const DrawLookupCtx ctx{&ep, g.params.get(), gr.inst, g.effect->effect.get(), xt->src.data(), &g};
+                    // Straight into the frame ring (write-only: template copy + patched registers).
+                    auto image = [](const rhi::UniformAlloc& block, uint32_t slot, const shaderxlat::ShaderInterface& iface) {
+                        return std::span(static_cast<materials::float4*>(block.ptr) + slot, iface.constant_registers());
+                    };
+                    xt_images(*xt, *xt->cur, *g.effect->effect, *p.pass, draw_lookup(&ctx),
+                              vs_draw ? image(xvs_block, xslot_vs[i], tp.vs.iface) : std::span<materials::float4>{},
+                              ps_draw ? image(xps_block, xslot_ps[i], tp.ps.iface) : std::span<materials::float4>{}, vib, pib);
+                }
                 out.xset0[i] = s0;
                 out.xset1[i] = xt->set1;
                 out.xpush[i] = push;
@@ -1175,7 +1164,7 @@ void RendererCore::record_range(VkCommandBuffer cmd, const Built& b, size_t begi
             bound = it.pipeline;
         }
         if (it.tp) {
-            // Track B: StandardLayouts interface, per-draw sets, 64-byte push block, mesh + zero buffer.
+            // Track B: StandardLayouts interface, 64-byte push block per draw, mesh + zero buffer.
             const VkPipelineLayout tl = translated_layout(*it.tp);
             if (tl != bound_xlayout || hot_bound != VK_NULL_HANDLE) {
                 const VkDescriptorSet xs[2] = {b.xset0[i], b.xset1[i]};
@@ -1216,7 +1205,7 @@ void RendererCore::record_range(VkCommandBuffer cmd, const Built& b, size_t begi
             }
             fn.vkCmdPushConstants(cmd, tl, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                                   sizeof(shaderxlat::TranslatedPush), &b.xpush[i]);
-            // Q3: an instanced run of the instanced form (its head's set 0 covers the run's register images).
+            // Q3: an instanced run of the instanced form (its head's push block names the run's first register images).
             const size_t run = std::min<size_t>(i < b.run_end.size() ? b.run_end[i] : i + 1, end);
             const uint32_t count = static_cast<uint32_t>(std::max<size_t>(run, i + 1) - i);
             fn.vkCmdDrawIndexed(cmd, g.index_count, count, 0, 0, 0);

@@ -584,7 +584,19 @@ void WorldRenderer::shutdown() {
 
 // ------------------------------------------------------------------------------- renderer side
 
-// Copies one draw's register images into a persistent constant region (layout of kRegionBytes).
+// Copies the registers `tp` reads of one draw's images into a persistent constant region (layout of kRegionBytes).
+void WorldRenderer::write_region(uint8_t* dst, const XConstCache& cc, const materials::TranslatedProgram& tp) {
+    auto put = [&](VkDeviceSize offset, const void* src, size_t bytes) {
+        std::memcpy(dst + offset, src, bytes);
+        stats_.binds.constant_bytes += bytes;
+    };
+    put(0, cc.vs.c, tp.vs.iface.constant_registers() * sizeof cc.vs.c[0]);
+    put(4096, cc.ps.c, tp.ps.iface.constant_registers() * sizeof cc.ps.c[0]);
+    if (tp.vs_int_bool) put(4608, &cc.vib, sizeof cc.vib);
+    if (tp.ps_int_bool) put(5120, &cc.pib, sizeof cc.pib);
+}
+
+// The same with both whole register files (decorations.cpp's one fog-of-war region).
 void WorldRenderer::copy_region(uint8_t* dst, const XConstCache& cc, bool int_bool) {
     std::memcpy(dst, &cc.vs, sizeof cc.vs);
     std::memcpy(dst + 4096, &cc.ps, sizeof cc.ps);
@@ -744,7 +756,7 @@ RendererCore::TerrainDraws RendererCore::world_draw_splats(rhi::Frame& frame, Vk
                     pending += static_cast<uint32_t>(w.visible_.size() - k);
                     break;
                 }
-                WorldRenderer::copy_region(reg.ptr, cc, g.int_bool);
+                w.write_region(reg.ptr, cc, *g.tp);
                 const VkDescriptorSet xs[2] = {reg.set, q.textures};
                 fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g.layout, 0, 2, xs, 0, nullptr);
                 fn.vkCmdDrawIndexed(cmd, q.index_count, 1, q.first_index, p.vertex_offset, 0);
@@ -897,7 +909,7 @@ std::optional<RendererCore::TerrainDraws> RendererCore::world_draw_baked(rhi::Fr
                     bound = true;
                 }
                 translated_fill(ps, cache, true, geo.int_bool);
-                WorldRenderer::copy_region(region.ptr, cache, geo.int_bool);
+                w.write_region(region.ptr, cache, *geo.tp);
                 const VkDescriptorSet sets[] = {region.set, patch.baked_set};
                 fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, geo.layout, 0, 2, sets, 0, nullptr);
                 fn.vkCmdDrawIndexed(cmd, count, 1, first, patch.vertex_offset, 0);
@@ -1005,7 +1017,7 @@ void RendererCore::world_draw_water(rhi::Frame& frame, VkCommandBuffer cmd, cons
             pending = static_cast<uint32_t>(vis.size());
         } else {
             translated_fill(ps, cc, true, g.int_bool);
-            WorldRenderer::copy_region(reg.ptr, cc, g.int_bool);
+            w.write_region(reg.ptr, cc, *g.tp);
             rhi::TextureBinding tb[rhi::kTextureSlots];
             const uint32_t ntb = translated_textures(ps, g, tb);
             if (ntb) rhi::write_textures(*ctx_, tex, std::span<const rhi::TextureBinding>(tb, ntb));

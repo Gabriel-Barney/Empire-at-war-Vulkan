@@ -1,10 +1,11 @@
 // D3D9 SM1-3 program -> SM6 HLSL (entry VSMain / PSMain) for DXC -spirv, following the interface
 // convention of legacy docs/shaders/PORTING.md section 1 ("translated SM1-3 code"):
 //
-//   set 0 binding 0   cbuffer VSConstants { float4 c[256]; }      D3D9 vertex float constants
-//   set 0 binding 1   cbuffer PSConstants { float4 c[32];  }      ps_2_0: c0..c31; ps_1_x: c0..c7 plus
+//   set 0 binding 0   cbuffer VSConstants { float4 c[N]; }        D3D9 vertex float constants
+//   set 0 binding 1   cbuffer PSConstants { float4 c[N]; }        ps_2_0: c0..c31; ps_1_x: c0..c7 plus
 //                     c16+n = bump-env matrix of stage n (M00, M01, M10, M11) and
 //                     c24+n = (lscale, loffset, 0, 0) of stage n (texbem/texbeml/bem only)
+//                     N = ShaderInterface::constant_registers(): only what the program reads
 //   set 0 binding 2   cbuffer VSIntConstants { int4 i[16]; uint4 b[4]; }  only when the VS reads i#/b#
 //   set 0 binding 3   cbuffer PSIntConstants { int4 i[16]; uint4 b[4]; }  only when the PS reads i#/b#
 //                     (b register n = b[n / 4][n % 4] != 0; def/defi/defb literals are inlined)
@@ -20,6 +21,7 @@
 // Every translated VS writes all 11 (unwritten ones get defaults: COLOR0 = 1, COLOR1 = 0,
 // TEXCOORDn = (0,0,0,1), FOG = 1); a translated PS reads only those it uses plus FOG.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <span>
@@ -35,7 +37,8 @@ namespace alamo::shaderxlat {
 // hashes the emitted HLSL and the DXC arguments, see CacheKey::make.)
 // v2: stricter ps_1_x operand validation, bump_env only for texbem/texbeml/bem, escaped sampler
 //     names in the interface text, source-hashed cache keys.
-constexpr uint32_t kTranslatorVersion = 2;
+// v3: constant blocks and instance strides sized to constant_registers(), image base registers in the push block.
+constexpr uint32_t kTranslatorVersion = 3;
 
 // Translation parameters that are not in the bytecode (the "interface key" of the cache). Defaults
 // reproduce what the bytecode + CTAB say.
@@ -45,30 +48,32 @@ struct TranslateOptions {
     // ps_1_1..1_3: stages whose texture coordinates are projected (D3DTTFF_PROJECTED): tex divides by w.
     uint16_t projected_stages = 0;
     // Q3 instanced form (renderer mesh passes): the float constants are read from a StructuredBuffer<float4> at set 0
-    // binding 0 (VS) / 1 (PS) instead of the cbuffers, at register (base + c#), base = instance x 256 (VS) / x 32 (PS)
-    // when push Flags has kPushInstancedVs / kPushInstancedPs, else 0 (one shared image). The VS passes SV_InstanceID to
-    // the PS as a flat varying (location kVaryingInstance). Same arithmetic as the cbuffer form; int / bool constants
-    // stay cbuffers. Part of key() only when set (the default form's keys / program ids are unchanged).
+    // binding 0 (VS) / 1 (PS) instead of the cbuffers, at register (base + c#), base = push vs_constants / ps_constants,
+    // plus instance x constant_registers() when push Flags has kPushInstancedVs / kPushInstancedPs (else one shared
+    // image). The VS passes SV_InstanceID to the PS as a flat varying (location kVaryingInstance). Same arithmetic as
+    // the cbuffer form; int / bool constants stay cbuffers. Part of key() only when set (the default form's keys /
+    // program ids are unchanged).
     bool instanced = false;
     uint64_t key() const;   // stable 64-bit key of every field
 };
 
 // Push-constant block shared by every translated VS and PS (64 bytes).
 struct TranslatedPush {
-    uint32_t draw_index = 0;      // unused by translated code; keeps the layout of materials PushConstants
+    uint32_t vs_constants = 0;    // instanced form: float4 index of the VS image (its first instance's) at binding 0
     uint32_t alpha_func = 7;      // VkCompareOp order (0 never .. 7 always = alpha test off); 8-bit alpha vs alpha_ref
     uint32_t alpha_ref = 0;       // 0..255
     uint32_t flags = 0;           // kPushFog | table-fog mode << 1
     float fog_color[4] = {0, 0, 0, 0};    // D3DRS_FOGCOLOR (rgb)
-    float fog_params[4] = {0, 1, 1, 0};   // table fog: x start, y end, z density
+    float fog_params[3] = {0, 1, 1};      // table fog: x start, y end, z density
+    uint32_t ps_constants = 0;    // instanced form: float4 index of the PS image (its first instance's) at binding 1
     float pixel_offset[4] = {0, 0, 0, 0}; // xy: added to oPos.xy * oPos.w (D3D9 half-pixel: (1/W, -1/H) with a
                                           // negative-height viewport); zw unused
 };
 static_assert(sizeof(TranslatedPush) == 64, "push block");
 constexpr uint32_t kPushFog = 1u;               // apply fog in the PS epilogue
 constexpr uint32_t kFogTableShift = 1;          // 0 = vertex fog (oFog), 1 EXP, 2 EXP2, 3 LINEAR (from SV_Position.z)
-constexpr uint32_t kPushInstancedVs = 1u << 8;  // instanced form: VS image per instance (stride 256 float4), else shared
-constexpr uint32_t kPushInstancedPs = 1u << 9;  // instanced form: PS image per instance (stride 32 float4), else shared
+constexpr uint32_t kPushInstancedVs = 1u << 8;  // instanced form: a VS image per instance, else shared
+constexpr uint32_t kPushInstancedPs = 1u << 9;  // instanced form: a PS image per instance, else shared
 constexpr uint32_t kTranslatedPushBytes = sizeof(TranslatedPush);
 
 // Fixed vertex-input location for a D3D9 declaration (usage, index); 0xFFFFFFFF if it needs an
@@ -117,6 +122,12 @@ struct ShaderInterface {
     uint32_t push_constant_bytes = kTranslatedPushBytes;
     bool instanced = false;                // TranslateOptions::instanced form (storage-buffer constants, binding 0 / 1)
     std::string profile;                   // "vs_1_1" ...
+
+    // Registers in one image of the program's float constants: the size of its constant block and the stride between
+    // instances. Writers fill exactly this many; the whole file (VS 256, PS 32) with relative addressing, never 0.
+    uint32_t constant_registers() const {
+        return std::clamp(float_constants, 1u, stage == ShaderType::Vertex ? 256u : 32u);
+    }
 
     // Line-based text form ("key value" per line), stable across versions of the same
     // kTranslatorVersion. Used by the disk cache and the offline tool.
