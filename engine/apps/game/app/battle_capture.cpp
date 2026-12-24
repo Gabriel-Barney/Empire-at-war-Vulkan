@@ -592,6 +592,8 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
     size_t order_facts_bytes = 0;
     std::shared_ptr<const PublishedOverlayRadarBatch> overlay_radar;
     size_t overlay_radar_bytes = 0;
+    std::shared_ptr<const BattleSceneFacts> scene_facts;
+    size_t scene_facts_bytes = 0;
 #ifdef ALAMO_GAME_HAVE_UI
     std::shared_ptr<const PublishedPickView> pick_view;
     size_t pick_view_bytes = 0;
@@ -622,6 +624,13 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
             pick_view = std::move(pv);
 #endif
             if (view) {
+                auto scene = std::make_shared<BattleSceneFacts>(
+                    scene_capture_.capture(*view, tm->primary(), *types_, local_player_, host.players()));
+                scene->stats = view->stats();
+                scene->orders = session.order_stats();
+                scene->selection.assign(sel.begin(), sel.end());
+                scene_facts_bytes = scene->retained_bytes();
+                scene_facts = std::move(scene);
                 auto orb = std::make_shared<PublishedOverlayRadarBatch>();
                 const auto to_pulse = [](const tactical::abilities::LightEffectDesc& l) {
                     render::LightPulse p;
@@ -675,7 +684,7 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
     const uint64_t completed_ns = input.completed_ns ? input.completed_ns : steady_now_ns();
     const double copy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     size_t copy_bytes = render::snapshot_bytes(*snap) + render::appearance_bytes(*appearance) + reinforce_bytes + hud_bytes +
-                        order_facts_bytes + overlay_radar_bytes;
+                        order_facts_bytes + overlay_radar_bytes + scene_facts_bytes;
 #ifdef ALAMO_GAME_HAVE_UI
     copy_bytes += pick_view_bytes;
 #endif
@@ -687,6 +696,7 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
     pub->hud_payload = std::move(hud_payload);
     pub->order_facts_payload = std::move(order_facts);
     pub->overlay_radar_payload = std::move(overlay_radar);
+    pub->scene_facts_payload = std::move(scene_facts);
 #ifdef ALAMO_GAME_HAVE_UI
     pub->pick_view_payload = std::move(pick_view);
 #endif

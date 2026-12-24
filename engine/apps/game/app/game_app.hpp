@@ -259,6 +259,8 @@ private:
     float letterbox_level() const;  // the bars' level now: the TSW shot's or the story overlay's, the higher
     bool story_text_on_bars() const;  // the text column goes with the bars (draw_letterbox), not the story overlay
     // #462 the battle cam (app_cinematic.cpp).
+    // #2069: the drawn battle's newest published facts, inline and dedicated play alike; null without a battle view.
+    std::shared_ptr<const game::BattleSceneFacts> battle_scene() const;
     BattleCamGates battle_cam_gates() const;
     BattleCamPicks battle_cam_picks();
     void battle_cam_input(ui::InputFrame& raw);   // keys (down / Movie Mode up) and the mouse, before routing
@@ -305,7 +307,10 @@ private:
     bool unit_fights(objects::ObjectId id) const override;
     bool hostile(int32_t a, int32_t b) const override;
     std::vector<ProbeUnit> battle_units() const override;
-    const sim::BattleStats* battle_stats() const override;
+    std::optional<sim::BattleStats> battle_stats() const override;
+    game::BattleOrderStats order_stats() const override;
+    std::vector<objects::ObjectId> sim_selection() const override;
+    std::vector<objects::ObjectId> control_group(uint8_t group) const override;
     void menu_action(const ui::MenuAction& action) override;
     ScriptControl& control() override { return script_.control; }
     uint64_t frames() const override { return frames_; }
@@ -388,6 +393,8 @@ private:
     bool sim_paused() const override { return pause_requested_now(); }
     // #2046: --sim-thread dedicated stays off for smoke runs but --smoke dedicated (which turns it on)
     bool smoke_keeps_inline() const { return !opt_.smoke.empty() && opt_.smoke != "dedicated"; }
+    // New games and campaign loads run on the dedicated sim thread.
+    bool dedicated_play() const { return opt_.sim_thread == "dedicated" && !bench_active() && !smoke_keeps_inline(); }
     const CrcRegistry* crc_registry() override { return session_ ? &session_->host().crc_registry() : nullptr; }
     std::string check_save() override { return session_ ? session_->check_save() : std::string(); }
     const GameData& data() const override { return data_; }
@@ -620,7 +627,7 @@ private:
     void show_menu_after_intro();
     void demo_camera();     // [port] stand-in for the in-game "interesting object" cinematic camera
     SaliencyFeatures saliency_features(const render::SnapshotObject& o, float size, const SaliencyTargets& targets,
-                                       const sim::BattleReadView& view) const;
+                                       float speed) const;
     // OI host: the attract demo session runs behind the main menu (screen() stays Menu; its battle world is drawn under the
     // menu dialogs without the tactical HUD).
     bool demo_session() const override { return session_ != nullptr && session_->spec().attract; }
@@ -832,10 +839,18 @@ private:
     void delete_saved_game(const std::string& name);
     void save_message(std::u32string caption, const std::string& detail);
     // #2041 (app_dedicated.cpp): dedicated play's save and load through the LiveSessionHost (request_save, then the
-    // checkpoint written here; replace_from_save). save_game_dedicated / load_save_dedicated: nullopt = not dedicated.
+    // checkpoint written here; start_dedicated_campaign). save_game_dedicated / load_save_dedicated: nullopt = not dedicated.
     std::optional<bool> save_game_dedicated(const std::string& typed);
     void poll_dedicated_save();
     std::optional<bool> load_save_dedicated(const std::string& path, bool allow_different_data);
+    struct DedicatedCampaignStart {
+        SessionSpec spec;
+        std::string save_path;  // empty: a new campaign from `spec`
+        bool allow_different_data = false;
+    };
+    bool start_dedicated_campaign(const DedicatedCampaignStart& start, std::string* err, bool* different_data = nullptr);
+    void dedicated_campaign_entered(game::LiveSessionHost& live, const GalacticView::StartInfo& start);
+    void dedicated_save_loaded(game::LiveSessionHost& live, const std::string& path, const game::LoadedSessionSnapshot& snap);
     // #2070: what inline session_started resets, for a dedicated start (`loaded` null) or a dedicated load.
     void dedicated_session_started(const game::LoadedSessionSnapshot* loaded);
     void show_different_data_load(const std::string& path, const std::string& err);  // mcx3 t05 "Load anyway"

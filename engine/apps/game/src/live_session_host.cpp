@@ -463,6 +463,7 @@ struct LiveSessionHost::State {
     std::vector<HolocronRecord> holocron_records;
     std::optional<std::vector<uint8_t>> loaded_presentation;
     std::shared_ptr<OwnerStoryCursors> active_story_cursors;
+    std::optional<LoadedSessionSnapshot> staged_replace_snapshot;
     size_t staged_replace_log_size = 0;
     std::shared_ptr<const render::GalacticPanelSnapshot> staged_replace_panels;
     std::optional<LiveBattleEnterSnapshot> staged_replace_enter;
@@ -642,11 +643,10 @@ SimOwnerHooks LiveSessionHost::make_hooks(uint64_t gen, bool from_save, const Li
                               staged_autosave_path, staged_autosave_err, cursors](GameSession& session,
                                                                                   std::string& ready_err) -> bool {
         session.set_presentation_events(true);
-        if (!session.loaded()) {
-            if (!cfg_copy.playthrough.empty())
-                session.set_playthrough(cfg_copy.playthrough, cfg_copy.playthrough_started);
-            if (cfg_copy.fleet_cohesion) session.set_fleet_cohesion(true);
-        }
+        // A new game, or a started save from before playthroughs (a replacement's config still names the outgoing game's).
+        if ((!session.loaded() || staged_snap) && session.playthrough().empty() && !cfg_copy.playthrough.empty())
+            session.set_playthrough(cfg_copy.playthrough, cfg_copy.playthrough_started);
+        if (!session.loaded() && cfg_copy.fleet_cohesion) session.set_fleet_cohesion(true);
 
         // Hidden skirmish galaxy fast-run until the tactical battle is pushed (strictly on the owner thread).
         // Campaign sessions skip this completely and begin directly on the galactic map (or restored battle).
@@ -689,16 +689,16 @@ SimOwnerHooks LiveSessionHost::make_hooks(uint64_t gen, bool from_save, const Li
             initial_panels = capture_galactic_panels_on_owner(session, cfg_copy.data);
         }
         std::optional<LiveBattleEnterSnapshot> initial_enter;
-        if (session.in_battle() && session.spec().kind == SessionKind::Campaign && cfg_copy.on_battle_enter) {
+        if (session.in_battle() && session.spec().kind == SessionKind::Campaign) {
             std::shared_ptr<const void> si;
-            if (!cfg_copy.on_battle_enter(session, si, ready_err)) return false;
+            if (cfg_copy.on_battle_enter && !cfg_copy.on_battle_enter(session, si, ready_err)) return false;
             initial_enter = build_battle_enter(session, ready_snap.mode_instance, from_save, as_ok, as_path, std::move(si));
         }
 
         if (cfg_copy.on_battle_ready && !cfg_copy.on_battle_ready(session, ready_err)) {
             return false;
         }
-        std::optional<std::vector<uint8_t>> initial_loaded_pres = session.take_loaded_presentation();
+        std::optional<std::vector<uint8_t>> initial_loaded_pres = ready_snap.loaded_presentation;  // taken by the snapshot
         LiveStoryState initial_story_state;
         LiveStoryBatch initial_story_batch;
         std::vector<HolocronRecord> initial_holocron;
@@ -734,6 +734,7 @@ SimOwnerHooks LiveSessionHost::make_hooks(uint64_t gen, bool from_save, const Li
             // Replacement save candidate succeeded on_battle_ready: stash initial panels/log_size/enter/story only when
             // committed by replace_from_save(); never overwrite active outgoing session state before promotion!
             std::lock_guard<std::mutex> lk(st->mu);
+            st->staged_replace_snapshot = ready_snap;
             st->staged_replace_log_size = initial_log_size;
             st->staged_replace_panels = initial_panels;
             st->staged_replace_enter = initial_enter;
@@ -818,7 +819,7 @@ bool LiveSessionHost::start(LiveSessionConfig cfg, std::string* err) {
     owner_cfg.realtime_pacing = cfg.realtime_pacing;
     owner_cfg.allow_isolated_profile = cfg.allow_isolated_profile;
     owner_cfg.keep_tick_timings = cfg.keep_tick_timings;
-    owner_cfg.start_paused = cfg.start_paused;
+    owner_cfg.start_paused = cfg.start_paused || cfg.hold_on_battle_enter;  // released below, after hold_for_battle_enter
     owner_cfg.skip_initial_capture = cfg.skip_initial_capture;
     owner_cfg.queue_capacity = cfg.queue_capacity == 0 ? 1 : cfg.queue_capacity;
     owner_cfg.media_gate = cfg.media_gate;
@@ -887,18 +888,20 @@ bool LiveSessionHost::start(LiveSessionConfig cfg, std::string* err) {
         std::lock_guard<std::mutex> lk(state_->mu);
         state_->loaded_different_data = owner_->loaded_different_data();
         state_->active_owner = owner_.get();
+        if (from_save) cfg_.spec = state_->snapshot.spec;
     }
+    hold_for_battle_enter();
+    if (cfg_.hold_on_battle_enter && !cfg_.start_paused) owner_->begin_run();
     return true;
 }
 
 bool LiveSessionHost::wake_controls() {
     if (!owner_ || !cfg_.admission_queue) return false;
     CommandAdmissionQueue* queue = cfg_.admission_queue;
-    jobs::JobSystem* sim_js = cfg_.sim_js;
     const LiveSessionConfig cfg_copy = cfg_;
     std::shared_ptr<State> st = state_;
 
-    auto op = [this, st, queue, sim_js, cfg_copy](GameSession& session) {
+    auto op = [this, st, queue, cfg_copy](GameSession& session) {
         uint64_t active_gen = 0;
         {
             std::lock_guard<std::mutex> lk(st->mu);
@@ -924,7 +927,6 @@ bool LiveSessionHost::wake_controls() {
         const bool stepped = summary.single_step_requested && session.single_step_tick();
         if (!stepped && !refresh) return;
 
-        const uint64_t stepped_frame = session.host().frame();
         std::shared_ptr<OwnerStoryCursors> cursors;
         {
             std::lock_guard<std::mutex> lk(st->mu);
@@ -936,55 +938,70 @@ bool LiveSessionHost::wake_controls() {
                                             post_err);
         }
 
-        if (sim_js) {
-            uint64_t seq = 0;
-            {
-                std::lock_guard<std::mutex> lk(st->mu);
-                if (st->session_generation != active_gen) return;
-                seq = ++st->step_seq;
-            }
-            const int64_t t_start = profile::now_ns();
-            std::shared_ptr<const void> payload;
-            size_t cap_bytes = 0;
-            std::string cap_err;
-            bool captured = false;
-            if (session.in_battle() && cfg_copy.capture_fn) {
-                captured = cfg_copy.capture_fn(session, *sim_js, seq, payload, cap_bytes, cap_err);
-            } else if (!session.in_battle()) {
-                auto panels = capture_galactic_panels_on_owner(session, cfg_copy.data);
-                if (panels) {
-                    std::lock_guard<std::mutex> lk(st->mu);
-                    if (st->session_generation == active_gen) st->latest_galactic_panels = panels;
-                }
-                if (cfg_copy.galactic_capture_fn) {
-                    captured = cfg_copy.galactic_capture_fn(session, *sim_js, seq, payload, cap_bytes, cap_err);
-                } else {
-                    payload = std::move(panels);
-                    cap_bytes = payload ? sizeof(render::GalacticPanelSnapshot) : 0;
-                    captured = payload != nullptr;
-                }
-            }
-            if (captured) {
-                auto pub = std::make_shared<SimOwnerPublication>();
-                pub->payload = std::move(payload);
-                pub->in_battle = session.in_battle();
-                pub->mode_instance = session.active_mode_instance();
-                pub->discontinuity = (session.in_battle() != was_in_battle || session.active_mode_instance() != live_mode);
-                pub->timing.sequence = seq;
-                pub->timing.tick = seq;
-                pub->timing.sim_frame = stepped_frame;
-                pub->timing.start_ns = t_start;
-                pub->timing.logic_end_ns = t_start;
-                pub->timing.capture_end_ns = profile::now_ns();
-                pub->timing.copy_bytes = cap_bytes;
-                std::lock_guard<std::mutex> lk(st->mu);
-                if (st->session_generation == active_gen) {
-                    st->step_pub = std::move(pub);
-                }
-            }
-        }
+        publish_between_ticks_on_owner(session, active_gen,
+                                       session.in_battle() != was_in_battle || session.active_mode_instance() != live_mode,
+                                       cfg_copy);
     };
     return owner_->enqueue_session_op(std::move(op));
+}
+
+// A publication outside the owner's tick loop (a single step, or a refresh while paused): take_step_publication.
+void LiveSessionHost::publish_between_ticks_on_owner(GameSession& session, uint64_t my_gen, bool discontinuity,
+                                                     const LiveSessionConfig& cfg) {
+    if (!cfg.sim_js) return;
+    uint64_t seq = 0;
+    {
+        std::lock_guard<std::mutex> lk(state_->mu);
+        if (state_->session_generation != my_gen) return;
+        seq = ++state_->step_seq;
+    }
+    const int64_t t_start = profile::now_ns();
+    std::shared_ptr<const void> payload;
+    size_t cap_bytes = 0;
+    std::string cap_err;
+    bool captured = false;
+    if (session.in_battle() && cfg.capture_fn) {
+        captured = cfg.capture_fn(session, *cfg.sim_js, seq, payload, cap_bytes, cap_err);
+    } else if (!session.in_battle()) {
+        auto panels = capture_galactic_panels_on_owner(session, cfg.data);
+        if (panels) {
+            std::lock_guard<std::mutex> lk(state_->mu);
+            if (state_->session_generation == my_gen) state_->latest_galactic_panels = panels;
+        }
+        if (cfg.galactic_capture_fn) {
+            captured = cfg.galactic_capture_fn(session, *cfg.sim_js, seq, payload, cap_bytes, cap_err);
+        } else {
+            payload = std::move(panels);
+            cap_bytes = payload ? sizeof(render::GalacticPanelSnapshot) : 0;
+            captured = payload != nullptr;
+        }
+    }
+    if (captured) {
+        auto pub = std::make_shared<SimOwnerPublication>();
+        pub->payload = std::move(payload);
+        pub->in_battle = session.in_battle();
+        pub->mode_instance = session.active_mode_instance();
+        pub->discontinuity = discontinuity;
+        pub->timing.sequence = seq;
+        pub->timing.tick = seq;
+        pub->timing.sim_frame = session.host().frame();
+        pub->timing.start_ns = t_start;
+        pub->timing.logic_end_ns = t_start;
+        pub->timing.capture_end_ns = profile::now_ns();
+        pub->timing.copy_bytes = cap_bytes;
+        std::lock_guard<std::mutex> lk(state_->mu);
+        if (state_->session_generation == my_gen) {
+            state_->step_pub = std::move(pub);
+        }
+    }
+}
+
+void LiveSessionHost::publish_if_paused() {
+    if (!owner_) return;
+    const uint64_t gen = session_generation();
+    (void)owner_->enqueue_session_op([this, gen, cfg_copy = cfg_](GameSession& session) {
+        if (session.paused()) publish_between_ticks_on_owner(session, gen, false, cfg_copy);
+    });
 }
 
 void LiveSessionHost::begin_run(int64_t t0_ns) {
@@ -1207,16 +1224,18 @@ bool LiveSessionHost::replace_from_save(std::string save_path, bool allow_differ
     SimOwnerHooks cand_hooks = make_hooks(next_gen, true, cfg_, nullptr, nullptr, nullptr, nullptr, false);
 
     if (campaign_poll_) campaign_poll_->set_wake_callback({});
-    if (cfg_.on_replace_begin) cfg_.on_replace_begin();
     if (!restore_replacement_session(owner_, std::move(cand_cfg), std::move(cand_hooks), out_snap, out_different_data,
                                      out_err, park_timeout_ms)) {
-        if (cfg_.on_replace_end) cfg_.on_replace_end(false);
         if (campaign_poll_ && owner_) {
             campaign_poll_->set_wake_callback([owner_raw = owner_.get()] { owner_raw->wake(); });
         }
         return false;
     }
-    if (cfg_.on_replace_end) cfg_.on_replace_end(true);
+    {  // on_session_ready took the save's presentation and overlay: its snapshot holds them, the swap's later one does not
+        std::lock_guard<std::mutex> lk(state_->mu);
+        if (state_->staged_replace_snapshot) out_snap = std::move(*state_->staged_replace_snapshot);
+        state_->staged_replace_snapshot.reset();
+    }
 
     // Retire outgoing coordinator probes/checkpoints and publish new state BEFORE releasing tick 1.
     coordinator_.cancel_all();
@@ -1263,10 +1282,17 @@ bool LiveSessionHost::replace_from_save(std::string save_path, bool allow_differ
         state_->step_seq = 0;
         state_->active_owner = owner_.get();
     }
+    hold_for_battle_enter();
     if (!cfg_.start_paused && owner_) {
         owner_->begin_run();
     }
     return true;
+}
+
+// A campaign save taken in a battle starts in it: its first tick waits for the host's battle view as a battle entered
+// from the galaxy does (resume_after_battle_enter), so no tick runs uncaptured.
+void LiveSessionHost::hold_for_battle_enter() {
+    if (cfg_.hold_on_battle_enter && owner_ && battle_enter()) owner_->set_tick_hold(true);
 }
 
 std::shared_ptr<const SimOwnerPublication> LiveSessionHost::take_step_publication() {

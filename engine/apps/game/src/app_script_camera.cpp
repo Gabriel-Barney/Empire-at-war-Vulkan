@@ -142,7 +142,7 @@ bool local_unit_pixel(AppProbe& a, uint32_t& id, int32_t& px, int32_t& py) {
 struct Orders {
     uint64_t moves = 0, attacks = 0, stops = 0, rejected = 0;
     static Orders of(AppProbe& a) {
-        const game::BattleOrderStats& s = a.session()->order_stats();
+        const game::BattleOrderStats& s = a.order_stats();
         return {s.moves, s.attacks, s.stops, s.rejected};
     }
     bool operator==(const Orders&) const = default;
@@ -793,7 +793,7 @@ void add_camera_playtest_steps(std::vector<ScriptStep>& s, const std::string& pr
                          const int32_t w = static_cast<int32_t>(a.width()), h = static_cast<int32_t>(a.height());
                          const uint8_t bit = ui::button_bit(ui::Button::Right);
                          const int k = st->n++;
-                         if (k == 0) st->moves0 = a.session()->order_stats().moves;
+                         if (k == 0) st->moves0 = a.order_stats().moves;
                          f.mouse_inside = true;
                          f.mouse_x = w / 2 + w / 10, f.mouse_y = h / 2 + h / 12;
                          if (a.selection().empty()) {
@@ -809,7 +809,7 @@ void add_camera_playtest_steps(std::vector<ScriptStep>& s, const std::string& pr
                              return false;
                          }
                          if (k < 40) return false;
-                         const uint64_t moves = a.session()->order_stats().moves;
+                         const uint64_t moves = a.order_stats().moves;
                          std::printf("script: camera playtest - double-press move: moves %llu -> %llu\n", static_cast<unsigned long long>(st->moves0),
                                      static_cast<unsigned long long>(moves));
                          if (moves <= st->moves0) cam_fail(a, "a double-press move was not routed");

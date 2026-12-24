@@ -20,6 +20,7 @@
 #include "alamo/game/tactical_hud_feed.hpp"
 #include "alamo/game/presentation_lifetime.hpp"
 #include "alamo/game/battle_observers.hpp"
+#include "alamo/game/battle_scene_facts.hpp"
 #include "alamo/game/world_pick.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_store.hpp"
@@ -635,6 +636,79 @@ void published_hud_pair_immutability() {
     game::TacticalHudReader reader;
     CHECK(reader.matches(*pub1, live1, ref1, constants));
 }
+
+// #2069 / #2071: the per-tick copy the battle cam and the smoke probes read holds the battle's values and no props.
+void battle_scene_facts() {
+    namespace objects = alamo::objects;
+    MemoryProvider files;
+    files.add("Data\\XML\\GameObjectFiles.xml", "<L><File>T.xml</File></L>");
+    files.add("Data\\XML\\T.xml", R"(<?xml version="1.0"?>
+<C><SpaceUnit Name="Cruiser"/><SpaceProp Name="Asteroid"/><SpaceProp Name="HP_Engine"/></C>
+)");
+    objects::ObjectTypeDatabase raw;
+    CHECK(raw.load(files));
+    objects::GameObjectTypes types;
+    CHECK(types.build(raw));
+    objects::ObjectStore store(objects::ModeKind::Space, objects::StoreKind::Primary, types);
+    const auto spawn = [&](const char* type, int32_t owner, float x) {
+        objects::SpawnParams sp;
+        sp.type = types.resolve_name(type);
+        sp.owner = owner;
+        sp.position = {x, 0.0f, 0.0f};
+        return store.id(store.create(sp));
+    };
+    const objects::ObjectId mine = spawn("Cruiser", kMe, 10.0f);
+    const objects::ObjectId rock = spawn("Asteroid", -1, 20.0f);
+    const objects::ObjectId enemy = spawn("Cruiser", kEnemy, 30.0f);
+
+    StubBattleView view;
+    view.frame_value = 77;
+    view.enemies = {{kMe, kEnemy}};
+    view.locomotors[types.resolve_name("Cruiser")] = "Flying_Locomotor";
+    view.combat_tables.hardpoints.resize(2);
+    view.combat_tables.hardpoints[0].name = "HP_Unknown";
+    view.combat_tables.hardpoints[1].name = "HP_Engine";
+    view.combat_tables.units.resize(1);
+    view.combat_tables.units[0].hardpoints = {0, 1};
+    auto& u = view.unit(mine);
+    u.combat = u.movable = true;
+    u.movement.speed = 4.0f;
+    u.target = enemy;
+    u.hardpoints.resize(2);
+    u.hardpoints[0].destroyed = true;
+    u.hardpoints[1].placed = true;
+    u.hardpoints[1].world = {1.0f, 2.0f, 3.0f};
+    u.hardpoints[1].target = enemy;
+    view.unit(enemy).combat = true;
+    view.clashes.push_back({.hero1 = mine, .hero2 = enemy});
+    view.action_clashes.push_back({.objects = {mine, enemy}});
+    view.player(kMe).run_in_progress = true;
+    view.player(kMe).camera = sim::presentation::BombingRunCamera{.bomber = mine, .marker = enemy};
+
+    game::BattleSceneCapture capture;
+    const game::BattleSceneFacts f = capture.capture(view, store, types, kMe, 3);
+    CHECK(f.frame == 77 && f.units.size() == 2);
+    CHECK(!f.unit(rock) && !f.hardpoint(rock, 0) && f.hardpoints_of(rock).empty());
+    const auto* m = f.unit(mine);
+    CHECK(m && m->moves && m->fights && m->flying && m->owner == kMe && m->speed == 4.0f && m->target == enemy);
+    CHECK(m && m->position.x == 10.0f);
+    const auto* e = f.unit(enemy);
+    CHECK(e && e->fights && !e->moves && e->hardpoint_count == 0);
+    CHECK(f.hardpoints_of(mine).size() == 2 && !f.hardpoint(mine, 2) && !f.hardpoint(enemy, 0));
+    if (const auto* hp = f.hardpoint(mine, 0)) CHECK(hp->destroyed && !hp->world && hp->type == objects::kNone);
+    if (const auto* hp = f.hardpoint(mine, 1))
+        CHECK(!hp->destroyed && hp->world && hp->world->z == 3.0f && hp->target == enemy && hp->type == types.resolve_name("HP_Engine"));
+    CHECK(f.hostile(kMe, kEnemy) && f.hostile(kEnemy, kMe) && !f.hostile(kMe, kAlly));
+    CHECK(!f.hostile(-1, kEnemy) && !f.hostile(kMe, 40));
+    CHECK(f.clashes.size() == 2 && f.clashes[0].key != f.clashes[1].key && f.clashes[1].who.size() == 2);
+    CHECK(f.bombing_run_in_progress && f.bombing_run && f.bombing_run->bomber == mine);
+
+    // The value is the captured tick's: later battle changes do not reach it.
+    u.target = objects::kNoObjectId;
+    store.set_position(store.find(mine), {99.0f, 0.0f, 0.0f});
+    CHECK(f.unit(mine)->target == enemy && f.unit(mine)->position.x == 10.0f);
+}
+
 void team_containers() {
     namespace objects = alamo::objects;
     MemoryProvider files;
@@ -904,6 +978,7 @@ int main() {
     hud_hover();
     battle_observers();
     battle_view_queries();
+    battle_scene_facts();
     tech_row();
     diplomacy();
     order_buttons();

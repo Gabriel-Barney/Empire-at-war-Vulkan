@@ -16,8 +16,6 @@ engine/apps/game/app/app_benchmark.cpp	std::printf	direct_host	r.final_crc = fin
 engine/apps/game/app/app_benchmark.cpp	std::printf	direct_host	session_->host().capture_crc_now();	1
 engine/apps/game/app/app_benchmark.cpp	std::printf	indirect_helper	const auto* ai = session_->battles() ? session_->battles()->tactical_ai() : nullptr;	1
 engine/apps/game/app/app_benchmark.cpp	std::printf	indirect_helper	const auto* mode = session_->host().modes().top_tactical();	1
-engine/apps/game/app/app_cinematic.cpp	App::interesting_object_shot	direct_host	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
-engine/apps/game/app/app_cinematic.cpp	App::interesting_object_shot	indirect_helper	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_cinematic.cpp	App::story_link	direct_host	if (sim::StorySession* story = session_->host().story())	1
 engine/apps/game/app/app_dedicated.cpp	App::toggle_pause	direct_host	std::printf( PRIu64 , want ? : , session_->host().frame());	1
 engine/apps/game/app/app_feedback.cpp	App::pump_battle_post_tick	direct_host	if (const sim::GameMode* top = session_->host().modes().top()) {	1
@@ -72,8 +70,6 @@ engine/apps/game/app/app_options.cpp	App::queue_default_autofire	indirect_helper
 engine/apps/game/app/app_options.cpp	App::space_weapon	direct_host	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_options.cpp	App::space_weapon	indirect_helper	const sim::TacticalBattle* tb = session_ ? session_->battle() : nullptr;	1
 engine/apps/game/app/app_options.cpp	App::space_weapon	indirect_helper	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
-engine/apps/game/app/app_probe.cpp	App::battle_units	direct_host	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
-engine/apps/game/app/app_probe.cpp	App::battle_units	indirect_helper	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_screens.cpp	App::fill_cursor_hover	direct_host	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_screens.cpp	App::fill_cursor_hover	indirect_helper	const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;	1
 engine/apps/game/app/app_screens.cpp	App::open_story_summary	direct_host	if (sim::StorySession* story = session_->host().story()) story->mark_holocron_read(v.selected_index);	1

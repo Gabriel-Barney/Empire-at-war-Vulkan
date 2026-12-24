@@ -40,38 +40,53 @@ bool App::in_battle() const {
 }
 
 bool App::unit_moves(objects::ObjectId id) const {
-    const sim::TacticalBattle* b = battle();
-    return b && sim::LiveBattleReadView(*b).has_movement(id);
+    const auto scene = battle_scene();
+    const auto* u = scene ? scene->unit(id) : nullptr;
+    return u && u->moves;
 }
 
 bool App::unit_fights(objects::ObjectId id) const {
-    const sim::TacticalBattle* b = battle();
-    return b && sim::LiveBattleReadView(*b).has_combat_unit(id);
+    const auto scene = battle_scene();
+    const auto* u = scene ? scene->unit(id) : nullptr;
+    return u && u->fights;
 }
 
 bool App::hostile(int32_t a, int32_t b) const {
-    const sim::TacticalBattle* tb = battle();
-    return tb && sim::LiveBattleReadView(*tb).is_enemy(a, b);
+    const auto scene = battle_scene();
+    return scene && scene->hostile(a, b);
 }
 
 std::vector<ProbeUnit> App::battle_units() const {
     std::vector<ProbeUnit> out;
-    const sim::TacticalBattle* b = battle();
-    const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
-    if (!b || !tm) return out;
-    const objects::ObjectStore& store = tm->primary();
-    const sim::LiveBattleReadView rv(*b);  // #811
-    for (const objects::ObjectId id : rv.movement_unit_ids()) {
-        const objects::ObjectHandle h = store.find(id);
-        if (!store.alive(h)) continue;
-        out.push_back({id, store.owner(h), store.position(h), rv.has_combat_unit(id)});
-    }
+    if (const auto scene = battle_scene())
+        for (const auto& u : scene->units)
+            if (u.moves) out.push_back({u.id, u.owner, u.position, u.fights});
     return out;
 }
 
-const sim::BattleStats* App::battle_stats() const {
-    const sim::TacticalBattle* b = battle();
-    return b ? &sim::LiveBattleReadView(*b).stats() : nullptr;
+std::optional<sim::BattleStats> App::battle_stats() const {
+    const auto scene = battle_scene();
+    return scene ? std::optional(scene->stats) : std::nullopt;
+}
+
+game::BattleOrderStats App::order_stats() const {
+    if (session_) return session_->order_stats();  // an order routes at once, before the next publication
+    const auto scene = battle_scene();
+    return scene ? scene->orders : game::BattleOrderStats{};
+}
+
+std::vector<objects::ObjectId> App::sim_selection() const {
+    const auto scene = battle_scene();
+    return scene ? scene->selection : std::vector<objects::ObjectId>{};
+}
+
+std::vector<objects::ObjectId> App::control_group(uint8_t group) const {
+#ifdef ALAMO_GAME_HAVE_UI
+    if (const auto pub = bview_.latest_publication())
+        if (const auto pv = published_pick_view(*pub); pv && group < pv->control_groups.size())
+            return {pv->control_groups[group].begin(), pv->control_groups[group].end()};
+#endif
+    return {};
 }
 
 void App::menu_action(const ui::MenuAction& action) { handle_menu_actions({action}); }

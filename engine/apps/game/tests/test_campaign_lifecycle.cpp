@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -451,7 +452,7 @@ std::vector<uint8_t> recording_batch_bytes(const commands::CommandRecording& rec
 }
 
 bool save_checkpoint_now(game::LiveSessionHost& host, const fs::path& dir, const std::string& name,
-                         int64_t saved_at, std::string& out_path) {
+                         int64_t saved_at, std::string& out_path, const game::GamePresentationSaveData& pres = {}) {
     game::SaveCheckpointRequest sreq;
     sreq.name = name;
     sreq.title = name;
@@ -460,7 +461,6 @@ bool save_checkpoint_now(game::LiveSessionHost& host, const fs::path& dir, const
     if (!host.request_save(sreq)) return false;
     auto cp = wait_opt([&] { return host.poll_save_checkpoint(); }, 5000);
     if (!cp || !cp->ok) return false;
-    game::GamePresentationSaveData pres{};
     std::string werr;
     if (!game::write_checkpoint_file(*cp, pres, path_to_utf8(dir), name, &out_path, &werr)) return false;
     if (cp->has_pending_crc) (void)host.commit_saved_crc(cp->pending_crc);
@@ -1341,6 +1341,11 @@ void test_transition_saves_and_save_continue_parity_1937(const CampaignFixture& 
             "mid_battle_space", mid_battle_save, mid_battle_frame, ref_crc, ref_digest, ref_ao, ref_fo, ref_fl,
             [&](game::LiveSessionHost& h, game::CommandAdmissionQueue& aq, uint64_t& f_id, uint32_t& clk) {
                 CHECK(h.in_battle());
+                // #2070: a loaded battle waits for its view, as a battle entered from the galaxy does
+                CHECK(h.battle_enter().has_value() && h.owner()->ticks_completed() == 0);
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                CHECK(h.owner()->ticks_completed() == 0);
+                CHECK(h.resume_after_battle_enter());
                 const auto b2 = wait_opt([&] { return h.battle_end(); }, 10000);
                 CHECK(b2.has_value() && b2->victory);
                 CHECK(h.resume_galaxy_after_battle_end());
@@ -1348,6 +1353,60 @@ void test_transition_saves_and_save_continue_parity_1937(const CampaignFixture& 
                 do_wb_tail(h, aq, f_id, clk);
             },
             recording_batch_bytes(mid_plus_wb));
+
+        {  // #2070: a battle save taken while paused is published once its view is there, though no tick runs
+            game::CommandAdmissionQueue pq;
+            const auto battle_config = [&](const std::string& save) {
+                game::LiveSessionConfig c;
+                c.data = &f.data;
+                c.sim_js = &js;
+                c.save_path = save;
+                c.saves_dir = path_to_utf8(run_saves);
+                c.start_paused = true;
+                c.realtime_pacing = true;
+                c.hold_on_battle_enter = true;
+                c.admission_queue = &pq;
+                c.capture_fn = [](const game::GameSession&, jobs::JobSystem&, uint64_t seq,
+                                  std::shared_ptr<const void>& payload, size_t& bytes, std::string&) {
+                    payload = std::make_shared<uint64_t>(seq);
+                    bytes = sizeof(uint64_t);
+                    return true;
+                };
+                return c;
+            };
+            const auto session_paused = [](game::LiveSessionHost& h) {
+                auto answer = std::make_shared<std::promise<bool>>();
+                auto paused = answer->get_future();
+                if (!h.owner()->enqueue_session_op([answer](game::GameSession& s) { answer->set_value(s.paused()); })) return false;
+                return paused.wait_for(std::chrono::seconds(5)) == std::future_status::ready && paused.get();
+            };
+            std::string paused_save, load_err;
+            {
+                game::LiveSessionHost live;
+                CHECK(live.start(battle_config(mid_battle_save), &load_err));
+                live.begin_run(profile::now_ns());
+                CHECK(pq.enqueue_control(live.session_generation(), live.mode_instance(), {game::ControlOpKind::Pause, true}).accepted());
+                CHECK(live.wake_controls());
+                CHECK(wait_replies(pq, 1).size() == 1);
+                CHECK(live.resume_after_battle_enter());
+                CHECK(wait_opt([&] { return session_paused(live) ? std::optional(true) : std::nullopt; }, 5000).has_value());
+                CHECK(live.in_battle() && save_checkpoint_now(live, run_saves, "cp_paused_battle", 1005, paused_save));
+                live.stop_and_join();
+            }
+            game::LiveSessionHost loaded;
+            CHECK(loaded.start(battle_config(paused_save), &load_err));
+            loaded.begin_run(profile::now_ns());
+            CHECK(loaded.battle_enter().has_value() && session_paused(loaded));
+            CHECK(!loaded.take_step_publication());
+            loaded.publish_if_paused();
+            CHECK(loaded.resume_after_battle_enter());
+            const auto pub = wait_opt([&]() -> std::optional<std::shared_ptr<const game::SimOwnerPublication>> {
+                if (auto p = loaded.take_step_publication()) return p;
+                return std::nullopt;
+            }, 5000);
+            CHECK(pub && (*pub)->in_battle && (*pub)->payload && loaded.owner()->ticks_completed() == 0);
+            loaded.stop_and_join();
+        }
 
         check_save_continue("post_writeback_galaxy", post_wb_save, post_wb_frame, ref_crc, ref_digest, ref_ao, ref_fo,
                             ref_fl, do_wb_tail, wb_tail_bytes);
@@ -1545,9 +1604,6 @@ void test_dedicated_app_entry_points_2046(const CampaignFixture& f) {
         cfg.spec = f.make_campaign_spec(2046);
         cfg.saves_dir = path_to_utf8(f.saves_dir);
         cfg.session_title = "Dedicated App 2046";
-        std::vector<int> replace_calls;  // #2071: 1 begin, 2 committed, 3 failed
-        cfg.on_replace_begin = [&replace_calls] { replace_calls.push_back(1); };
-        cfg.on_replace_end = [&replace_calls](bool committed) { replace_calls.push_back(committed ? 2 : 3); };
         cfg.playthrough = "pt_2046";
         cfg.realtime_pacing = true;  // as App's DedicatedCampaignConfig: realtime, started paused, begin_run by the App
         cfg.enable_campaign_poll = true;
@@ -1594,19 +1650,24 @@ void test_dedicated_app_entry_points_2046(const CampaignFixture& f) {
 
         // 3. #2041: a manual save of the dedicated session, then its load replaces the running session on the same host.
         std::string save_path;
-        CHECK(save_checkpoint_now(host, f.saves_dir, "Dedicated_2046", 2046, save_path));
+        game::GamePresentationSaveData pres;
+        pres.presentation = {1, 2, 3, 4};
+        pres.has_presentation = true;
+        pres.overlay = {5, 6, 7};
+        pres.has_overlay = true;
+        CHECK(save_checkpoint_now(host, f.saves_dir, "Dedicated_2046", 2046, save_path, pres));
         game::LoadedSessionSnapshot snap;
         bool diff_data = false;
         std::string rep_err;
-        {  // #2071: a load that fails reports it; the host's capture state can be put back
+        {  // #2071: a load that fails reports it
             game::LoadedSessionSnapshot bad;
             std::string bad_err;
             CHECK(!host.replace_from_save(save_path + ".missing", false, bad, &diff_data, &bad_err));
-            CHECK((replace_calls == std::vector<int>{1, 3}));
         }
         CHECK(host.replace_from_save(save_path, false, snap, &diff_data, &rep_err));
         CHECK(!diff_data && !snap.in_battle && host.latest_galactic_panels() != nullptr);
-        CHECK((replace_calls == std::vector<int>{1, 3, 1, 2}));
+        CHECK(snap.loaded_overlay == std::optional(pres.overlay));  // #2070: the App restores both from the load
+        CHECK(host.take_loaded_presentation() == std::optional(pres.presentation) && !host.take_loaded_presentation());
         host.begin_run(profile::now_ns());  // App::load_save_dedicated
         // the loaded galaxy ticks on from the save (the owner's story state follows its frames)
         const uint64_t loaded_tick = host.story_state().host_frame;
@@ -1616,7 +1677,35 @@ void test_dedicated_app_entry_points_2046(const CampaignFixture& f) {
                     static_cast<unsigned long long>(host.owner()->ticks_completed()));
         CHECK(host.story_state().host_frame > loaded_tick);
         CHECK(host.owner() != nullptr && host.campaign_poll() != nullptr);
-        // 4. No stop_and_join: the host's destructor ends the owner (App::shutdown without a prior end_session).
+
+        // 4. #2070: the same save on a host of its own (a load from the main menu), with nothing to replace.
+        {
+            game::CommandAdmissionQueue menu_q;
+            game::LiveSessionConfig from_menu;
+            from_menu.data = &f.data;
+            from_menu.sim_js = &js;
+            from_menu.save_path = save_path;
+            from_menu.saves_dir = path_to_utf8(f.saves_dir);
+            from_menu.realtime_pacing = true;
+            from_menu.enable_campaign_poll = true;
+            from_menu.start_paused = true;
+            from_menu.skip_initial_capture = false;
+            from_menu.admission_queue = &menu_q;
+            game::LiveSessionHost loaded;
+            std::string load_err;
+            CHECK(loaded.start(std::move(from_menu), &load_err));
+            const game::LoadedSessionSnapshot started = loaded.snapshot();
+            CHECK(!started.in_battle && started.spec.campaign == snap.spec.campaign && started.spec.seed == snap.spec.seed);
+            CHECK(started.loaded_overlay == std::optional(pres.overlay));
+            CHECK(loaded.take_loaded_presentation() == std::optional(pres.presentation));
+            CHECK(loaded.latest_galactic_panels() != nullptr);
+            loaded.begin_run(profile::now_ns());
+            uint64_t menu_fid = 1;
+            uint32_t menu_clock = 1000;
+            for (int i = 0; i < 4; ++i) CHECK(step_galactic_poll(loaded, menu_fid, menu_clock) != nullptr);
+            loaded.stop_and_join();
+        }
+        // 5. No stop_and_join: the host's destructor ends the owner (App::shutdown without a prior end_session).
     }
     CHECK(lua::live_lua_vm_count() == base_vms);
     std::printf("[ok] test_dedicated_app_entry_points_2046\n");

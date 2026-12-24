@@ -115,7 +115,7 @@ void add_control_group_steps(std::vector<ScriptStep>& s) {
                  },
                  100});
     s.push_back(step_wait("group 1 assigned", [](AppProbe& a) {
-        return a.session() && !a.session()->host().control_group(static_cast<uint8_t>(a.local_player()), 1).empty();
+        return !a.control_group(1).empty();
     }, 300));
     s.push_back({"recall group 1 twice (camera jump)", [n = std::make_shared<int>(0)](AppProbe& a, ui::InputFrame& f) {
                      ++*n;
@@ -125,7 +125,7 @@ void add_control_group_steps(std::vector<ScriptStep>& s) {
                          f.keys_pressed.set(ui::vk::key('1'));
                      }
                      if (*n < 20) return false;
-                     const std::vector<objects::ObjectId>& g = a.session()->host().control_group(static_cast<uint8_t>(a.local_player()), 1);
+                     const std::vector<objects::ObjectId> g = a.control_group(1);
                      double x = 0, y = 0;
                      uint32_t k = 0;
                      for (const DrawnUnit& o : a.drawn_units())
@@ -175,14 +175,12 @@ ScriptStep step_select_all(std::shared_ptr<bool> none) {
                     f.keys_pressed.set(ui::vk::key('Y'));
                 }
                 if (++*st <= 3) return false;
-                const std::vector<objects::ObjectId>* sel =
-                    a.session() ? &a.session()->host().selection(static_cast<uint8_t>(a.local_player())) : nullptr;
+                const std::vector<objects::ObjectId> sel = a.sim_selection();
                 // a selection of static objects only (Fall of the Republic's start defense stations, its bought
                 // ships arriving later) is pressed again until a unit that can move is in it; after 300 frames it is kept.
-                bool moves = !sel;
-                if (sel)
-                    for (const objects::ObjectId id : *sel) moves = moves || a.unit_moves(id);
-                const bool any = !sel || (!sel->empty() && (moves || *st >= 300));
+                bool moves = false;
+                for (const objects::ObjectId id : sel) moves = moves || a.unit_moves(id);
+                const bool any = !sel.empty() && (moves || *st >= 300);
                 // only static objects after 300 frames (Fall of the Republic with free starting units off: the
                 // slots hold only the map's pre-built base): the unit steps need units that move and are skipped.
                 if (any && !moves && none) {
@@ -216,7 +214,7 @@ ScriptStep step_attack_enemy(const std::shared_ptr<bool>& no_enemy, bool shift) 
     auto probe = std::make_shared<int32_t>(0);
     return {shift ? "shift+right-click an enemy" : "right-click an enemy", [st, target, px, settle, shift, probe, no_enemy, waited](AppProbe& a, ui::InputFrame& f) {
                 if (*no_enemy) return true;
-                if (!a.session() || !a.battle_active() || a.screen() != Screen::Battle) return false;
+                if (!a.battle_active() || a.screen() != Screen::Battle) return false;
                 const auto drawn = a.drawn_units();
                 const DrawnUnit* t = nullptr;
                 // only an enemy the mouse can pick (not Lua-hidden or contained: the EAW-Remake hides helper objects).
@@ -487,7 +485,7 @@ ScriptStep step_combat(bool land) {
     };
     auto st = std::make_shared<State>();
     return {land ? "land forces engage" : "space forces engage", [st, land](AppProbe& a, ui::InputFrame&) {
-                const sim::BattleStats* stats = a.battle_stats();
+                const std::optional<sim::BattleStats> stats = a.battle_stats();
                 if (!stats || !a.battle_active() || a.screen() != Screen::Battle) return false;
                 // Sim reads only (the battle's movable units, ascending id, store positions): the orders do not depend
                 // on the render interpolation.
@@ -531,7 +529,7 @@ ScriptStep step_combat(bool land) {
                 // Animation feed: land infantry / vehicles walk, idle and attack (anim plays); every battle's shots flash
                 // muzzles. FoC's space capital ships ship no idle / move / attack clips (only _D_DIE_00), so space
                 // skirmishes legitimately log 0 anim plays.
-                if (const sim::SimAnimation* an = a.session()->animation()) {
+                if (const sim::SimAnimation* an = a.session() ? a.session()->animation() : nullptr) {
                     if (land && bs.anim_plays == 0) a.control().notes.push_back("land combat: no animation played");
                     if (an->stats().muzzle_flashes == 0) a.control().notes.push_back("combat: no muzzle flash");
                 }
@@ -628,13 +626,13 @@ ScriptStep step_reinforce() {
                     if (st->n > 0) a.control().notes.push_back("reinforcement: the battle ended before a drop deployed");
                     return st->n > 0;
                 }
-                if (st->n++ == 0) st->rejected0 = a.session()->order_stats().rejected;
-                const uint64_t refused = a.session()->order_stats().rejected - st->rejected0;
-                if (a.session()->order_stats().reinforcements > 0 || (a.reinforce_drops() > 0 && refused > 0 && st->n >= st->next)) {
+                if (st->n++ == 0) st->rejected0 = a.order_stats().rejected;
+                const uint64_t refused = a.order_stats().rejected - st->rejected0;
+                if (a.order_stats().reinforcements > 0 || (a.reinforce_drops() > 0 && refused > 0 && st->n >= st->next)) {
                     // Deployed, or answered QueueFull (the cap is full until a unit dies; deployment after a loss is covered
                     // by alamo_game_session_tests).
                     std::printf("script: reinforcement drop answered: %s after %" PRIu64 " drop(s), %" PRIu64 " refused\n",
-                                a.session()->order_stats().reinforcements > 0 ? "deployed" : "refused (cap full)", a.reinforce_drops(), refused);
+                                a.order_stats().reinforcements > 0 ? "deployed" : "refused (cap full)", a.reinforce_drops(), refused);
                     return true;
                 }
                 if (st->n > 900) {
@@ -752,7 +750,7 @@ ScriptStep step_ability_pick() {
                     pick.ability_type = 30;  // TRACTOR_BEAM: an object pick
                     pick.users = a.selection();
                     const ui::HudAction act(std::move(pick));
-                    st->routed0 = a.session()->order_stats().routed;
+                    st->routed0 = a.order_stats().routed;
                     a.hud_actions({act});
                     if (!a.targeting().active() || a.targeting().target_kind() != ui::TargetKind::Object) {
                         a.control().notes.push_back("ability pick: the HUD action did not start the pick");
@@ -766,9 +764,9 @@ ScriptStep step_ability_pick() {
                 if (!click_at(st->click, f, static_cast<int32_t>(a.width() / 2), static_cast<int32_t>(a.height() / 2), ui::Button::Right))
                     return false;
                 a.control().hold_release = true;  // the next step's first frame runs the ticks the held frames did not
-                const bool ok = !a.targeting().active() && a.targeting().cancelled() >= 1 && a.session()->order_stats().routed == st->routed0;
+                const bool ok = !a.targeting().active() && a.targeting().cancelled() >= 1 && a.order_stats().routed == st->routed0;
                 std::printf("script: ability pick - %s (cancelled %" PRIu64 ", orders routed +%" PRIu64 ")\n", ok ? "right click cancelled it, no order" : "FAILED",
-                            a.targeting().cancelled(), a.session()->order_stats().routed - st->routed0);
+                            a.targeting().cancelled(), a.order_stats().routed - st->routed0);
                 if (!ok) {
                     a.control().notes.push_back("ability pick: the right click did not cancel the pick cleanly");
                     a.control().smoke_ok = false;

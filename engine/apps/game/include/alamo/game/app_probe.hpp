@@ -1,6 +1,6 @@
 // alamo_game host, what the smoke script (app_script.cpp, app_script_saveload.cpp) asks of the running game and does to
 // it through one narrow interface instead of reaching into the App's members (#154). The App implements it
-// (app_probe.cpp). The battle queries (in_battle ... battle_stats) are sim reads; the screen, dialog and HUD reads are
+// (app_probe.cpp). The battle queries (in_battle ... control_group) are sim reads, in either sim-thread mode (#2071); the screen, dialog and HUD reads are
 // the presentation state a player sees (the script clicks where the drawn HUD and dialogs are), never written into the
 // sim except through the actions a player could take (HUD actions, menu actions, submit).
 #pragma once
@@ -14,9 +14,11 @@
 #include "alamo/commands/command.hpp"
 #include "alamo/game/attract_mode.hpp"
 #include "alamo/game/game_data.hpp"
+#include "alamo/game/game_session.hpp"
 #include "alamo/core/galaxy.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/objects/object_store.hpp"
+#include "alamo/sim/battle_stats.hpp"
 #include "alamo/ui/gui_info_screens.hpp"
 #include "alamo/ui/gui_menus.hpp"
 #include "alamo/ui/gui_screens.hpp"  // BattleEndInfo
@@ -35,11 +37,7 @@ namespace alamo::terrain {
 struct Terrain;
 }
 namespace alamo::sim {
-struct BattleStats;
 class TacticalBattle;
-}
-namespace alamo::game {
-class GameSession;
 }
 namespace alamo::ui {
 struct WorldPickTests;
@@ -120,8 +118,14 @@ public:
     virtual bool hostile(int32_t a, int32_t b) const = 0;
     // The battle's movable units, ascending id, live only; empty without a battle.
     virtual std::vector<ProbeUnit> battle_units() const = 0;
-    // The battle's counters (shots, hits, deaths, ...); null without a battle.
-    virtual const alamo::sim::BattleStats* battle_stats() const = 0;
+    // The battle's counters (shots, hits, deaths, ...); nullopt without a battle.
+    virtual std::optional<alamo::sim::BattleStats> battle_stats() const = 0;
+    // The local player's battle orders so far: routed, rejected, moves, ...
+    virtual alamo::game::BattleOrderStats order_stats() const = 0;
+    // The local player's selection as the sim has it (selection() below is the App's).
+    virtual std::vector<alamo::objects::ObjectId> sim_selection() const = 0;
+    // The local player's control group 0..9, ascending id.
+    virtual std::vector<alamo::objects::ObjectId> control_group(uint8_t group) const = 0;
 
     // ---- the script's own bookkeeping ----
     virtual ScriptControl& control() = 0;
@@ -213,6 +217,7 @@ public:
     virtual bool dedicated_live() const = 0;
     virtual uint64_t live_tick() const = 0;
     virtual bool sim_paused() const = 0;
+    // These two run on the live session, which only inline play may touch: null / "" on the dedicated sim thread.
     virtual const alamo::CrcRegistry* crc_registry() = 0;  // the session's per-tick CRC systems (null: no session)
     virtual std::string check_save() = 0;                       // the session's save refusal ("" = it can be saved)
     virtual int32_t local_player() const = 0;

@@ -15,6 +15,7 @@
 #include "alamo/game/battle_audio_batch.hpp"
 #include "alamo/game/battle_fx.hpp"
 #include "alamo/game/battle_notice_batch.hpp"
+#include "alamo/game/battle_scene_facts.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/order_feedback.hpp"
 #include "alamo/game/world_pick.hpp"
@@ -130,6 +131,7 @@ private:
 
     // Producer-owned incremental state (never read directly by presentation).
     std::vector<TswCue> lob_chargeups_;
+    BattleSceneCapture scene_capture_;
     render::AbilityFxTracker ability_fx_;
     std::shared_ptr<const render::SimSnapshot> prev_snapshot_;
     uint64_t prior_completed_ns_ = 0;
@@ -173,6 +175,11 @@ inline std::shared_ptr<const TacticalHudCopy> published_hud_copy(const render::P
 // #1914 (05c): typed accessor for copied tactical order-feedback facts published alongside the snapshot.
 inline std::shared_ptr<const CopiedOrderFacts> published_order_facts(const render::PublishedSnapshot& pub) {
     return std::static_pointer_cast<const CopiedOrderFacts>(pub.order_facts_payload);
+}
+
+// #2069: typed accessor for the battle cam's and the probes' facts.
+inline std::shared_ptr<const BattleSceneFacts> published_scene_facts(const render::PublishedSnapshot& pub) {
+    return std::static_pointer_cast<const BattleSceneFacts>(pub.scene_facts_payload);
 }
 
 // #1934: typed accessor for immutable per-tick land/space overlay and radar deltas captured on the owner.

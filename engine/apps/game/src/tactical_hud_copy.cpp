@@ -262,6 +262,11 @@ uint32_t TacticalHudCopy::contained_by(uint32_t id) const {
     return it != data_->units.end() && it->id == id ? it->contained_by : 0;
 }
 
+std::span<const uint32_t> TacticalHudCopy::selection() const {
+    if (!data_) return {};
+    return data_->selection;
+}
+
 std::span<const AutofireCandidate> TacticalHudCopy::autofire() const {
     if (!data_ || !data_->full.present) return {};
     return data_->full.autofire;
@@ -272,11 +277,6 @@ bool TacticalHudCopy::fleet_groups_on() const { return data_ && data_->full.pres
 std::span<const ui::HudFleetGroup> TacticalHudCopy::fleet_groups() const {
     if (!data_ || !data_->full.present) return {};
     return data_->full.fleet_groups;
-}
-
-std::span<const uint32_t> TacticalHudCopy::selection() const {
-    if (!data_) return {};
-    return data_->selection;
 }
 
 TacticalHudMeta TacticalHudCopy::meta() const {

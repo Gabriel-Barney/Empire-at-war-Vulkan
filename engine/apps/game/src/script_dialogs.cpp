@@ -166,9 +166,9 @@ void close_auto_holocron(std::vector<ScriptStep>& s) {
     // #699: a mod's campaign-start pick (IDD_NEUTRALIZE_HERO_DIALOG) holds the holocron; answer it first.
     s.push_back(step_wait("campaign-start holocron or pick", [](AppProbe& a) {
                               return !a.summary_auto_open() || a.ui().gui.find(ui::dlg::kNeutralizeHero) != nullptr;
-                          }, 600));
+                          }, 3000));  // the wait ends on sim ticks: a dedicated owner's run on the wall clock, not per frame
     answer_campaign_start_pick(s);
-    s.push_back(step_wait("campaign-start holocron settled", [](AppProbe& a) { return !a.summary_auto_open(); }, 600));
+    s.push_back(step_wait("campaign-start holocron settled", [](AppProbe& a) { return !a.summary_auto_open(); }, 3000));
     ScriptStep click = step_click_control(ui::dlg::kStorySummary, "IDC_SUMMARY_DIALOG_CLOSE_BUTTON");
     auto skip = std::make_shared<bool>(false);
     auto checked = std::make_shared<bool>(false);
@@ -287,9 +287,10 @@ ScriptStep step_shot(std::string file) {
 ScriptStep step_ticks(std::string name, uint64_t n) {
     auto start = std::make_shared<uint64_t>(~uint64_t{0});
     return {std::move(name), [start, n](AppProbe& a, ui::InputFrame&) {
-                if (!a.session()) return false;
-                if (*start == ~uint64_t{0}) *start = a.session()->ticks();
-                return a.session()->ticks() >= *start + n;
+                if (!a.session() && !a.dedicated_live()) return false;
+                const uint64_t now = a.session() ? a.session()->ticks() : a.live_tick();
+                if (*start == ~uint64_t{0}) *start = now;
+                return now >= *start + n;
             },
             20000};
 }
@@ -402,14 +403,13 @@ ScriptStep step_encyclopedia(std::string name) {
                         // The local units: the selection the control-group steps left, else the owner test.
                         const auto drawn = a.drawn_units();
                         std::vector<const DrawnUnit*> local;
-                        const std::vector<objects::ObjectId>* sel =
-                            a.session() ? &a.session()->host().selection(static_cast<uint8_t>(a.local_player())) : nullptr;
+                        const std::vector<objects::ObjectId> sel = a.sim_selection();
                         // Only units the mouse can pick (not Lua-hidden or contained: the EAW-Remake's Z-layer scripts hide
                         // selectable helper objects, OBJECT_SCRIPTS §10.3).
                         const ui::WorldPickTests* pt = a.world_pick_tests();
                         auto pickable = [pt](uint32_t id) { return !pt || !pt->skip || !pt->skip(id); };
                         for (const DrawnUnit& o : drawn)
-                            if (sel && std::find(sel->begin(), sel->end(), o.id) != sel->end() && pickable(static_cast<uint32_t>(o.id)))
+                            if (std::find(sel.begin(), sel.end(), o.id) != sel.end() && pickable(static_cast<uint32_t>(o.id)))
                                 local.push_back(&o);
                         if (local.empty())
                             for (const DrawnUnit& o : drawn)

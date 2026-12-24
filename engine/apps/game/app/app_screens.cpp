@@ -559,6 +559,13 @@ bool App::load_save_file(const std::string& path, const commands::CommandRecordi
         if (const auto dedicated = load_save_dedicated(path, allow_different_data)) return *dedicated;  // #2041
     std::string err;
     bool different_data = false;
+    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
+    SimOwnerPark park(live ? live->owner() : nullptr);  // a dedicated game shares js_ with the load
+    if (!park.ok()) {
+        // [port-text: the detail lines go through port_text inside save_message]
+        save_message(port_text(U"The saved game could not be loaded"), "timed out waiting to park the running simulation");
+        return false;
+    }
     std::unique_ptr<GameSession> s =
         path.empty() ? nullptr
                      : load_game(data_, *js_, path, &err, replay, nullptr, nullptr, allow_different_data, &different_data,
@@ -576,6 +583,7 @@ bool App::load_save_file(const std::string& path, const commands::CommandRecordi
         std::printf("saves: %s loaded with different data (not supported)\n", path.c_str());
         control().notes.push_back("loaded with different data: " + path + " (continuing an outdated save on a newer mod version is not supported)");
     }
+    park.release();
     return enter_session(std::move(s), path, replay);
 }
 
