@@ -178,6 +178,7 @@ using PFN_vkWaitForPresent2KHR = VkResult(VKAPI_PTR*)(VkDevice, VkSwapchainKHR, 
     X(vkCmdSetBlendConstants)             \
     X(vkCmdSetDepthBias)                  \
     X(vkCmdDraw)                          \
+    X(vkCmdDrawIndirect)                  \
     X(vkCmdDrawIndexed)                   \
     X(vkCmdDispatch)                      \
     X(vkCmdExecuteCommands)               \

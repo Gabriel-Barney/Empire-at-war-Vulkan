@@ -11,7 +11,8 @@
 //     against the CPU reference, PNG logs/particles_bump.png; weather fade (#1098): a weather cube away from the world
 //     origin draws its particles unfaded; wind disturbance (#733): a record pushes a 0x31 + 0x44 emitter's particles
 //     along its motion, the emitter without 0x44 stays put; #1374 reactive mask: a small additive dot that jumps every
-//     frame keeps at least 80 % of its AA-off peak under TAA (and fades without the mask); mask 0 leaves TAA bit-identical
+//     frame keeps at least 80 % of its AA-off peak under TAA (and fades without the mask); mask 0 leaves TAA bit-identical;
+//     #1957 indirect draws: instance counts are the live particles, one sort dispatch for every sorted emitter
 //   * weather fade (#1098, particle_weather.hpp): distance, ramp and the faded channel per blend mode
 //   * tail kite and spawn scale (#1375, particle_kite.hpp): the triangle's 2s base, k against the tail bound, 1 + r bounds
 //   * blend mode 11 (PrimParticleBumpAlpha, particle_bump.hpp): draw modes, light constants, tangent frame, pixel maths
@@ -1085,6 +1086,132 @@ static void test_saved_pipeline_cache(Gpu& g, Offscreen& o, const render::ViewMa
     remove_all_long(dir, ec);
 }
 
+// A GPU buffer's contents (created with TRANSFER_SRC), the device idle.
+template <class T>
+static std::vector<T> read_back(Gpu& g, const rhi::Buffer& src) {
+    rhi::Buffer host;
+    if (!g.alloc.create_buffer(src.size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, rhi::MemoryUsage::Readback, host, "test.readback")) return {};
+    const bool ok = g.ctx.immediate_submit([&](VkCommandBuffer cmd) {
+        const rhi::DeviceFns& fn = g.ctx.vkd();
+        const VkMemoryBarrier2 written = rhi::memory_barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                                                             VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+        rhi::cmd_barrier(fn, cmd, {}, {}, {&written, 1});
+        const VkBufferCopy all{0, 0, src.size};
+        fn.vkCmdCopyBuffer(cmd, src.handle, host.handle, 1, &all);
+        const VkMemoryBarrier2 copied = rhi::memory_barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                                            VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+        rhi::cmd_barrier(fn, cmd, {}, {}, {&copied, 1});
+    });
+    g.alloc.invalidate(host.alloc);
+    std::vector<T> out(ok ? src.size / sizeof(T) : 0);
+    if (ok) std::memcpy(out.data(), host.mapped(), out.size() * sizeof(T));
+    g.alloc.destroy(host);
+    return out;
+}
+
+// #1957 the indirect draws: every drawn emitter's instance count is its live particle count, its instances take exactly the
+// live slots (in slot order when it is not sorted, back-to-front when it is: what the blended result depends on), and the
+// frame records one sort dispatch however many emitters sort. Particles that died on the ground are live on the CPU until
+// their lifetime ends but are not drawn.
+static void test_live_draws(Gpu& g, Offscreen& o, const render::ViewMatrices& vm, const render::RecordOptions& ro) {
+    ParticleWorld world(1u << 16);
+    world.set_throttle(false);
+    ParticleRenderer pr;
+    const bool init = pr.init(g.ctx, g.alloc, g.up, world, nullptr);
+    CHECK(init);
+    if (!init) return;
+    g.renderer.set_scene_hook(&pr);
+    auto place = [](float x) {
+        assets::Mat3x4 t;
+        t.m[0][3] = x;
+        return t;
+    };
+    std::vector<ParticleWorld::Handle> hs;
+    for (const SystemPtr& s : synthetic_systems()) hs.push_back(world.create(s, place(0.0f)));  // additive, sorted, heat, linked
+    // Alpha emitters with random lifetimes: free slots all over the pool, from a part of one 32-slot word to 4800 slots.
+    for (const bool sorted : {false, true})
+        for (const uint32_t pps : {7u, 200u, 1600u}) {
+            EmitterDef e = basic_emitter(pps, 3.0f, 2.0f);
+            e.blend_mode = 2;
+            e.depth_sort = sorted;
+            e.random_lifetime = 0.9f;
+            e.position.kind = 3;
+            e.position.sphere_radius = 20.0f;
+            const SystemPtr s = one(e);
+            for (int i = 0; i < 3; ++i) hs.push_back(world.create(s, place(20.0f * static_cast<float>(i - 1))));
+        }
+    // Sorted, every particle flying straight away from the camera: back-to-front is oldest first.
+    EmitterDef receding = basic_emitter(200, 3.0f, 2.0f);
+    receding.name = "RECEDING";
+    receding.blend_mode = 2;
+    receding.depth_sort = true;
+    receding.random_lifetime = 0.9f;
+    receding.velocity.kind = 0;
+    for (int c = 0; c < 3; ++c) receding.velocity.point[c] = -30.0f * vm.view.m[2][c];
+    assets::Mat3x4 centre;  // on the view axis
+    centre.m[2][3] = 15.0f;
+    hs.push_back(world.create(one(receding), centre));
+    for (int f = 0; f < 120; ++f) {
+        world.update(ParticleWorld::tick_delta(1));
+        CHECK(frame(g, o, vm, {}, ro));
+    }
+    const ParticleFrameStats st = pr.last_stats();
+    CHECK(st.systems_culled == 0);
+    CHECK(st.compact_dispatches == 1);
+    if (pr.sort_supported()) CHECK(st.sorted_emitters >= 10 && st.sort_dispatches == 1);
+    const auto args = read_back<VkDrawIndirectCommand>(g, pr.draw_args());
+    const auto order = read_back<uint32_t>(g, pr.draw_order());
+    uint32_t entry = 0, instances = 0, pools = 0, holes = 0;
+    world.for_each([&](uint32_t, const SystemState& s) {
+        for (const EmitterState& e : s.emitters) {
+            if (e.live == 0) continue;
+            CHECK(entry < args.size() && e.base + e.pool <= order.size());
+            if (entry >= args.size() || e.base + e.pool > order.size()) return;
+            const VkDrawIndirectCommand& a = args[entry++];
+            CHECK(a.vertexCount == 6 && a.instanceCount == e.live && a.firstVertex == 0 && a.firstInstance == 0);
+            std::vector<uint32_t> live;
+            for (uint32_t k = 0; k < e.pool; ++k)
+                if (e.life[k] >= 0.0f) live.push_back(k);
+            std::vector<uint32_t> drawn(order.begin() + e.base, order.begin() + e.base + std::min(a.instanceCount, e.pool));
+            if (e.def->name == "RECEDING" && pr.sort_supported())
+                CHECK(std::is_sorted(drawn.begin(), drawn.end(), [&](uint32_t a, uint32_t b) { return e.age[a] > e.age[b]; }));
+            if (e.def->sorted()) std::sort(drawn.begin(), drawn.end());
+            CHECK(drawn == live);
+            instances += a.instanceCount;
+            pools += e.pool;
+            if (!live.empty() && live.back() + 1 != live.size()) ++holes;
+        }
+    });
+    CHECK(entry == st.emitters_drawn && holes >= 10);
+    std::printf("gpu: #1957 %u emitters drawn with %u instances (pools: %u), %u sorted in %u dispatch\n", entry, instances, pools,
+                st.sorted_emitters, st.sort_dispatches);
+    // Dead on the ground: 40 particles per second fall from z = 5 and are hidden from the hit on.
+    const std::vector<float> flat(21u * 21u, 0.0f);
+    CHECK(pr.set_terrain(flat, 21, 21, 20.0f));
+    for (const bool sorted : {false, true}) {
+        for (const auto h : hs) world.set_visible(h, false);
+        EmitterDef e = basic_emitter(40, 3.0f, 2.0f);
+        e.blend_mode = 2;
+        e.depth_sort = sorted;
+        e.gravity = 90.0f;
+        e.ground_behavior = 1;
+        assets::Mat3x4 t;
+        t.m[2][3] = 5.0f;
+        const ParticleWorld::Handle h = hs.emplace_back(world.create(one(e), t));
+        for (int f = 0; f < 60; ++f) {
+            world.update(ParticleWorld::tick_delta(1));
+            CHECK(frame(g, o, vm, {}, ro));
+        }
+        const auto hidden = read_back<VkDrawIndirectCommand>(g, pr.draw_args());
+        const uint32_t drawn = hidden.empty() ? 0 : hidden[0].instanceCount;
+        std::printf("gpu: #1957 ground kill: %u of %u live particles drawn\n", drawn, live(world, h));
+        CHECK(pr.last_stats().emitters_drawn == 1 && drawn > 0 && drawn < live(world, h) / 2);
+    }
+    g.renderer.set_scene_hook(nullptr);
+    g.ring.wait_idle();
+    pr.shutdown();
+}
+
 static void test_gpu(const std::string& src_dir) {
     const bool strict = render::setup_validation_env(src_dir);
     {
@@ -1662,6 +1789,7 @@ static void test_gpu(const std::string& src_dir) {
         CHECK(pr.pipeline_stats().failed == 0);
         CHECK(pr.pipeline_stats().created == warmed.created);
         g.renderer.set_scene_hook(nullptr);
+        test_live_draws(g, o, vm, ro);
         test_saved_pipeline_cache(g, o, vm, warm);
     }
     g.ring.wait_idle();
