@@ -140,6 +140,7 @@ private:
 #ifdef ALAMO_GAME_HAVE_CONTROLS
     TacticalHudCopy hud_scratch_;
     std::shared_ptr<const TacticalHudCopy> last_hud_;
+    std::vector<AutofireCandidate> autofire_seen_;  // #2069: by id, each unit's abilities from its first sight
 #endif
 };
 

@@ -1077,7 +1077,8 @@ void App::battle_input() {
                     any = true;
                     all_locked = all_locked && g->locked;
                 }
-        controls_.hotkeys.set_fleet_groups(on, any && all_locked);
+        const bool dedicated_on = !session_ && dedicated_fleet_groups(any, all_locked);  // #2069
+        controls_.hotkeys.set_fleet_groups(on || dedicated_on, any && all_locked);
     }
     controls_.hotkeys.set_keys_swallowed(story_keys_swallowed());  // #1056: Lock_Controls eats the keys (0x44b3a0)
     controls_.hotkeys.update(controls_.world, ui_.hotkeys, session_ui_.orders.selection(), now_s_, cmds, hk);
@@ -1153,8 +1154,13 @@ void App::battle_input() {
         const sim::GameMode* tt = session_ ? session_->host().modes().top_tactical() : nullptr;
         const objects::ObjectStore* ab_store = tt ? &tt->primary() : nullptr;
         auto type_of = [&](uint32_t id) {
-            const objects::ObjectHandle h = ab_store ? ab_store->find(static_cast<objects::ObjectId>(id)) : objects::ObjectHandle{};
-            return ab_store && ab_store->alive(h) ? ab_store->type(h) : objects::kNone;
+            if (!ab_store) {  // #2069: dedicated play, the drawn unit's type
+                for (const render::SnapshotObject& o : bview_.frame().objects)
+                    if (o.id == static_cast<objects::ObjectId>(id)) return o.type;
+                return objects::kNone;
+            }
+            const objects::ObjectHandle h = ab_store->find(static_cast<objects::ObjectId>(id));
+            return ab_store->alive(h) ? ab_store->type(h) : objects::kNone;
         };
         for (size_t i = cmds_before; i < cmds.size(); ++i)
             if (cmds[i].type() == commands::EventType::SetUnitAbilityMode && cmds[i].u("play_response") != 0)
@@ -1189,6 +1195,7 @@ void App::battle_input() {
 void App::tsw_press() {
     if (session_ui_.battle.tsw_pressed) return;
     session_ui_.battle.tsw_pressed = true;
+    if (!session_) return dedicated_tsw_press();  // #2069
     const auto b = sim::live_battle_view(battle());
     const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
     if (!b || !tm) return;

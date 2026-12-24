@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "alamo/core/ascii.hpp"
+#include "alamo/game/hud_feeds.hpp"
 #include "alamo/lua/presentation.hpp"
 #include "alamo/render/map_scene.hpp"
 #include "alamo/render/reinforce_mask.hpp"
@@ -17,6 +18,7 @@
 #endif
 #include "alamo/sim/battle_read_view.hpp"
 #include "alamo/tactical/abilities/ability_types.hpp"
+#include "alamo/tactical/abilities/special_weapons.hpp"
 #include "alamo/sim/battle_records.hpp"
 #include "alamo/sim/campaign_battles.hpp"
 #include "alamo/sim/story_session.hpp"
@@ -56,33 +58,75 @@ uint64_t fnv_bytes(uint64_t h, std::string_view s) {
 }
 
 #ifdef ALAMO_GAME_HAVE_CONTROLS
-void capture_space_weapon(const sim::BattleReadView& rv, const objects::GameObjectTypes& types,
-                          std::span<const render::SnapshotObject> objs, int32_t local_player,
-                          int32_t& icon, float& readiness) {
-    icon = -1;
-    readiness = 0.0f;
-    if (local_player < 0) return;
-    objects::ObjectId best = objects::kNoObjectId;
+bool live_local(const render::SnapshotObject& o, int32_t local_player) {
+    return o.owner == local_player &&
+           (o.flags & (render::kSnapDying | render::kSnapDeathClone | render::kSnapCorpse)) == 0;
+}
+
+// The local player's space weapon as App::space_weapon picks it: the first ready one in id order, else the first.
+SpaceWeaponPick capture_space_weapon(const sim::BattleReadView& rv, const objects::GameObjectTypes& types,
+                                     std::span<const render::SnapshotObject> objs, int32_t local_player,
+                                     bool skip_stations) {
+    SpaceWeaponPick best;
+    if (local_player < 0) return best;
     for (const render::SnapshotObject& o : objs) {
-        if (o.owner != local_player) continue;
-        if ((o.flags & (render::kSnapDying | render::kSnapDeathClone | render::kSnapCorpse)) != 0) continue;
-        int32_t ic = -1;
+        if (!live_local(o, local_player)) continue;
+        SpaceWeaponPick p;
+        p.id = static_cast<uint32_t>(o.id);
         float r = -1.0f;
         if ((rv.special_weapon_kinds(o.id) & tactical::abilities::kSwSpecialWeapon) != 0) {
-            if (o.type < types.size()) ic = std::clamp(types.get_int(o.type, "Special_Weapon_Index"), 0, 2);
+            if (o.type < types.size()) {
+                p.icon = std::clamp(types.get_int(o.type, "Special_Weapon_Index"), 0, 2);
+                p.pointer = special_weapon_pointer_index(types.get_int(o.type, "Special_Weapon_Target_Action_Index"));
+            }
             r = rv.special_weapon_readiness(o.id, rv.frame());
         } else if (const float sr = rv.station_weapon_readiness(o.id); sr >= 0.0f) {
-            ic = 2;
+            p.icon = 2;
+            p.station = true;
             r = sr;
         }
-        if (ic < 0) continue;
-        if (best == objects::kNoObjectId || (readiness < 1.0f && r >= 1.0f)) {
-            best = o.id;
-            icon = ic;
-            readiness = r;
-            if (r >= 1.0f) break;
-        }
+        if (p.icon < 0 || (p.station && skip_stations)) continue;
+        p.ready = r;
+        const bool better = best.id == 0 || (best.ready < 1.0f && r >= 1.0f) ||
+                            ((r >= 1.0f) == (best.ready >= 1.0f) && p.id < best.id);
+        if (better) best = p;
     }
+    return best;
+}
+
+// #2069: the battle's first TSW as App::tsw_press reads it.
+void capture_tsw(const sim::BattleReadView& rv, std::span<const render::SnapshotObject> objs, int32_t local_player,
+                 TacticalHudWeapons& out) {
+    const objects::ObjectId tsw = rv.first_tsw();
+    if (tsw == objects::kNoObjectId) return;
+    out.tsw = static_cast<uint32_t>(tsw);
+    for (const render::SnapshotObject& o : objs)
+        if (o.id == tsw && live_local(o, local_player)) {
+            out.tsw_local = true;
+            out.tsw_type = static_cast<int32_t>(o.type);
+        }
+    out.tsw_ready = rv.tsw_planet_ok() && rv.tsw_state(tsw) == tactical::abilities::kTswReady;
+}
+
+// #2069: each local unit's autofire abilities, found once at its first sight (App::queue_default_autofire's rule).
+void capture_autofire(const sim::BattleReadView& rv, std::span<const render::SnapshotObject> objs,
+                      int32_t local_player, std::vector<AutofireCandidate>& seen) {
+    std::vector<AutofireCandidate> fresh;
+    for (const render::SnapshotObject& o : objs) {
+        if (!live_local(o, local_player)) continue;
+        const uint32_t id = static_cast<uint32_t>(o.id);
+        const auto at = std::lower_bound(seen.begin(), seen.end(), id,
+                                         [](const AutofireCandidate& c, uint32_t k) { return c.id < k; });
+        if (at != seen.end() && at->id == id) continue;
+        AutofireCandidate c{id, {}};
+        for (uint32_t t = 1; t <= 75; ++t)
+            if (rv.can_enable_autofire(static_cast<tactical::abilities::ObjectId>(id), static_cast<uint8_t>(t)))
+                c.abilities.push_back(static_cast<uint8_t>(t));
+        fresh.push_back(std::move(c));
+    }
+    if (fresh.empty()) return;
+    seen.insert(seen.end(), std::make_move_iterator(fresh.begin()), std::make_move_iterator(fresh.end()));
+    std::sort(seen.begin(), seen.end(), [](const AutofireCandidate& a, const AutofireCandidate& b) { return a.id < b.id; });
 }
 #endif
 
@@ -448,8 +492,9 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
                 };
             }
             if (space_ && types_) {
-                capture_space_weapon(*view, *types_, snap->objects, local_player_, owned_view.space_weapon_icon,
-                                     owned_view.space_weapon_ready);
+                const SpaceWeaponPick sw = capture_space_weapon(*view, *types_, snap->objects, local_player_, false);
+                owned_view.space_weapon_icon = sw.icon;
+                owned_view.space_weapon_ready = sw.ready;
             }
 #ifdef ALAMO_SIM_HAVE_STORY
             if (const sim::StorySession* story = host.story()) {
@@ -521,6 +566,13 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
         }
 #endif
         extra.objectives = objectives;
+        if (space_ && types_) {  // #2069
+            extra.weapons.space = capture_space_weapon(*view, *types_, snap->objects, local_player_, false);
+            extra.weapons.space_no_station = capture_space_weapon(*view, *types_, snap->objects, local_player_, true);
+        }
+        capture_tsw(*view, snap->objects, local_player_, extra.weapons);
+        capture_autofire(*view, snap->objects, local_player_, autofire_seen_);
+        extra.autofire = autofire_seen_;
 
         const bool changed = hud_scratch_.capture(snap->tick, *view, store, *hv, drawn,
                                                   input.capture_full_hud ? &extra : nullptr);

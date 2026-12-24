@@ -764,10 +764,23 @@ void land_copied_hud_roundtrip_1934() {
     extra.paused = false;
     extra.fast_forward = true;
     extra.objectives = objs;
+    // #2069: the owner's weapon picks and autofire candidates reach dedicated play through the copy (and its clone)
+    std::vector<game::AutofireCandidate> autofire = {{10, {3, 7}}, {11, {}}};
+    extra.autofire = autofire;
+    extra.weapons.space = {42, 1, 1.0f, 2, false};
+    extra.weapons.space_no_station = {42, 1, 1.0f, 2, false};
+    extra.weapons.tsw = 50;
+    extra.weapons.tsw_local = true;
     CHECK(copy.capture(5, s.view, nullptr, s.v, s.units, &extra));
     CHECK(copy.has_full_data());
     CHECK(copy.digest() != 0);
     CHECK(copy.meta().fast_forward);
+    {
+        const auto frozen = copy.clone_immutable();
+        const game::TacticalHudWeapons w = frozen->meta().weapons;
+        CHECK(w.space.id == 42 && w.space.pointer == 2 && w.tsw == 50 && w.tsw_local && !w.tsw_ready);
+        CHECK(frozen->autofire().size() == 2 && frozen->autofire()[0].abilities.size() == 2);
+    }
 
     ui::TacticalHudFrame direct_hf;
     s.feed.fill(&s.view, nullptr, nullptr, s.v, s.units, direct_hf);

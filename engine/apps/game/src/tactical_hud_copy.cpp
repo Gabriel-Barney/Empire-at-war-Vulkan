@@ -60,6 +60,7 @@ struct Order {
 struct FullData {
     bool present = false;
     TacticalHudMeta meta{};
+    std::vector<AutofireCandidate> autofire;  // #2069
     bool has_galaxy_stats = false;
     int64_t credits = 0;
     int32_t tech = -1;
@@ -259,6 +260,18 @@ uint32_t TacticalHudCopy::contained_by(uint32_t id) const {
     const auto it = std::lower_bound(data_->units.begin(), data_->units.end(), id,
                                      [](const Unit& u, uint32_t k) { return u.id < k; });
     return it != data_->units.end() && it->id == id ? it->contained_by : 0;
+}
+
+std::span<const AutofireCandidate> TacticalHudCopy::autofire() const {
+    if (!data_ || !data_->full.present) return {};
+    return data_->full.autofire;
+}
+
+bool TacticalHudCopy::fleet_groups_on() const { return data_ && data_->full.present && data_->full.fleet_groups_on; }
+
+std::span<const ui::HudFleetGroup> TacticalHudCopy::fleet_groups() const {
+    if (!data_ || !data_->full.present) return {};
+    return data_->full.fleet_groups;
 }
 
 std::span<const uint32_t> TacticalHudCopy::selection() const {
@@ -551,6 +564,8 @@ bool TacticalHudCopy::capture(uint64_t tick, const sim::BattleReadView& b, const
     f.meta.tutorial_player = extra->tutorial_player;
     f.meta.end_hold_active = extra->end_hold_active;
     f.meta.end_hold_frames_left = extra->end_hold_frames_left;
+    f.meta.weapons = extra->weapons;
+    f.autofire.assign(extra->autofire.begin(), extra->autofire.end());
 
     f.has_galaxy_stats = extra->galaxy != nullptr && d.me >= 0 &&
                          static_cast<size_t>(d.me) < extra->galaxy->players().size();
