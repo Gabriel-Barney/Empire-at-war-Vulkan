@@ -596,16 +596,6 @@ void WorldRenderer::write_region(uint8_t* dst, const XConstCache& cc, const mate
     if (tp.ps_int_bool) put(5120, &cc.pib, sizeof cc.pib);
 }
 
-// The same with both whole register files (decorations.cpp's one fog-of-war region).
-void WorldRenderer::copy_region(uint8_t* dst, const XConstCache& cc, bool int_bool) {
-    std::memcpy(dst, &cc.vs, sizeof cc.vs);
-    std::memcpy(dst + 4096, &cc.ps, sizeof cc.ps);
-    if (int_bool) {
-        std::memcpy(dst + 4608, &cc.vib, sizeof cc.vib);
-        std::memcpy(dst + 5120, &cc.pib, sizeof cc.pib);
-    }
-}
-
 void RendererCore::world_draw_terrain(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, uint32_t width,
                                       uint32_t height, TerrainView terrain_view) {
     const bool mirrored = terrain_view == TerrainView::Reflection;
