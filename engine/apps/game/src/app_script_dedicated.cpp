@@ -14,14 +14,9 @@
 // There is no presentation-on/off check: the dedicated sim thread records no command stream (App::crc_check).
 // PNGs (--png-dir): game_smoke_dedicated_*.png. Saves: --saves-dir (default <png-dir>/saves).
 #include <algorithm>
-#include <chrono>
 #include <cmath>
-#include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <memory>
-#include <optional>
-#include <string>
 
 #include "alamo/data/values.hpp"
 #include "script_steps.hpp"
@@ -44,18 +39,6 @@ bool stop(AppProbe& a, const std::string& step, const std::string& why) {
     a.control().failed = true;
     a.quit();
     return true;
-}
-
-// step_wait for what the sim owner does on the wall clock (ticks, saves, loads): `seconds` of real time at most. A step's own
-// limit counts drawn frames, so a fast machine would run out of them first (300 battle frames are 10 s, 1800 frames at 180 fps).
-ScriptStep step_wait_owner(std::string name, std::function<bool(AppProbe&)> cond, int seconds) {
-    using Clock = std::chrono::steady_clock;
-    auto until = std::make_shared<std::optional<Clock::time_point>>();
-    return step_wait(name, [name, cond = std::move(cond), seconds, until](AppProbe& a) {
-        if (cond(a)) return true;
-        if (!*until) *until = Clock::now() + std::chrono::seconds(seconds);
-        return Clock::now() >= **until && stop(a, name, "timed out after " + std::to_string(seconds) + " s");
-    }, UINT32_MAX);
 }
 
 // Waits until the dedicated galaxy's published tick is kTicksToRun past where it was when the step began.
