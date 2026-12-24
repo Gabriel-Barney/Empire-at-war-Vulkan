@@ -28,7 +28,7 @@ public:
     void shutdown();  // GPU idle
     // #1887 Builds the pipelines record() would build first for these formats (RendererCore's warm-up job, before the
     // render thread adopts the pass). False when one could not be created (logged).
-    bool warm(VkFormat scene_format) { return blend_pipeline(scene_format) != VK_NULL_HANDLE; }
+    bool warm(VkFormat target_format) { return blend_pipeline(target_format) != VK_NULL_HANDLE; }
     // Records outside rendering. The `scene` colour (any tracked state; left in ShaderRead) is anti-aliased into `dst`
     // (view `dst_view`, the scene's extent, another image), taken from `dst.before` and left in `dst.after`. False (both
     // untouched) when the sizes differ or a target, descriptor set, lookup texture or pipeline is missing.

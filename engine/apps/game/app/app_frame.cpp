@@ -606,8 +606,9 @@ bool App::render_frame() {
     present_gpu_scope.close();
     const bool readback = !script_.control.shot_path.empty();  // a PNG of the frame, at its own size
     rhi::RenderTarget shot;  // the PNG's frame through gamma; lives until the wait_idle() below
+    VkImage shot_image = slot.color.handle;
+    bool shot_ok = true;
     if (readback) {
-        VkImage shot_image = slot.color.handle;
         if (gamma_drawn) {  // the slot holds the frame as it was before gamma
             shown.before = shown.after;
             rhi::RenderTargetDesc sd;
@@ -618,7 +619,8 @@ bool App::render_frame() {
             png.image = shot.color().handle;
             png.before = rhi::ImageState::Undefined;
             png.after = rhi::ImageState::TransferSrc;
-            if (gpu_.renderer.draw_gamma(*f, cmd, shown, slot.color.view, png, shot.color().view, gamma)) shot_image = png.image;
+            shot_ok = gpu_.renderer.draw_gamma(*f, cmd, shown, slot.color.view, png, shot.color().view, gamma);
+            if (shot_ok) shot_image = png.image;
         }
         VkBufferImageCopy copy{};
         copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -683,7 +685,7 @@ bool App::render_frame() {
         const auto* px = static_cast<const uint8_t*>(targets_.readback.mapped());
         std::vector<uint8_t> rgba(px, px + static_cast<size_t>(w) * h * 4);
         for (size_t i = 3; i < rgba.size(); i += 4) rgba[i] = 255;
-        const bool wrote = render::write_png_rgba(script_.control.shot_path, w, h, rgba);
+        const bool wrote = shot_ok && render::write_png_rgba(script_.control.shot_path, w, h, rgba);
         std::printf("%s %s (%s: %u draws, %u instances)\n", wrote ? "wrote" : "FAILED", script_.control.shot_path.c_str(), screen_name(screen()), draw_stats_.draws,
                     draw_stats_.instances);
         if (!wrote) script_.control.smoke_ok = false;

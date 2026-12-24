@@ -20,6 +20,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "alamo/assets/asset_cache.hpp"
@@ -99,7 +100,7 @@ bool frame(Gpu& g, render::Renderer& r, Offscreen& o, const render::ViewMatrices
 }
 
 // #1950 The game's present: an RGBA8 frame through gamma 2 into a BGRA8 image (rhi::Swapchain's format) of its own size and
-// of a wider one (a 4:3 frame on a wide window). Every pixel is the linear blit of the gammaed frame, within the rounding and
+// of other ones (a 4:3 frame on a wide window). Every pixel is the linear blit of the gammaed frame, within the rounding and
 // the dither, and no image copy is recorded.
 void present_gamma(Gpu& g, render::Renderer& r) {
     constexpr uint32_t kW = 8, kH = 6;
@@ -110,9 +111,9 @@ void present_gamma(Gpu& g, render::Renderer& r) {
     std::memcpy(staging.mapped(), px.data(), px.size());
     g.alloc.flush(staging.alloc);
     const rhi::DeviceFns& fn = g.ctx.vkd();
-    for (const uint32_t width : {kW, kW * 2 + 4}) {
+    for (const auto& [width, height] : {std::pair{kW, kH}, std::pair{kW * 2 + 4, kH}, std::pair{kW + 3, kH * 2 + 1}}) {
         render::Offscreen frame_image, swap;
-        CHECK(frame_image.create(g.alloc, kW, kH) && swap.create(g.alloc, width, kH, VK_FORMAT_B8G8R8A8_UNORM, "test.swapchain"));
+        CHECK(frame_image.create(g.alloc, kW, kH) && swap.create(g.alloc, width, height, VK_FORMAT_B8G8R8A8_UNORM, "test.swapchain"));
         rhi::Frame* f = g.ring.begin_frame();
         CHECK(f != nullptr);
         if (!f) return;
@@ -129,14 +130,14 @@ void present_gamma(Gpu& g, render::Renderer& r) {
         src.before = rhi::ImageState::TransferDst;
         rhi::CopyImage dst;
         dst.image = swap.color.handle;
-        dst.extent = {width, kH};
+        dst.extent = {width, height};
         dst.format = swap.color.vk_format();
         dst.after = rhi::ImageState::TransferSrc;
         render::test::ImageCopyCounter copies(g.ctx);
         CHECK(!r.draw_gamma(*f, cmd, src, frame_image.color.view, dst, swap.color.view, 1.0f));  // identity: left to a blit
         CHECK(r.draw_gamma(*f, cmd, src, frame_image.color.view, dst, swap.color.view, 2.0f));
         CHECK(copies.take() == 0);
-        copy.imageExtent = {width, kH, 1};
+        copy.imageExtent = {width, height, 1};
         fn.vkCmdCopyImageToBuffer(cmd, swap.color.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, swap.readback.handle, 1, &copy);
         const VkBufferMemoryBarrier2 hb = rhi::buffer_barrier(swap.readback.handle, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                                                               VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
@@ -145,19 +146,21 @@ void present_gamma(Gpu& g, render::Renderer& r) {
         g.ring.wait_idle();
         g.alloc.invalidate(swap.readback.alloc);
         const std::vector<uint8_t> got = swap.rgba_opaque();
-        const auto gammaed = [&](int x, uint32_t y, uint32_t c) {
-            const auto column = static_cast<uint32_t>(std::clamp(x, 0, static_cast<int>(kW) - 1));
-            return 255.0 * std::sqrt(px[(static_cast<size_t>(y) * kW + column) * 4 + c] / 255.0);
+        const auto gammaed = [&](double x, double y, uint32_t c) {  // the nearest texel, clamped to the edge
+            const size_t column = static_cast<size_t>(std::clamp(x, 0.0, kW - 1.0)), row = static_cast<size_t>(std::clamp(y, 0.0, kH - 1.0));
+            return 255.0 * std::sqrt(px[(row * kW + column) * 4 + c] / 255.0);
         };
         double worst = 0;
-        for (uint32_t y = 0; y < kH; ++y)
+        for (uint32_t y = 0; y < height; ++y)
             for (uint32_t x = 0; x < width; ++x)
                 for (uint32_t c = 0; c < 3; ++c) {
-                    const double p = (x + 0.5) * kW / width - 0.5, left = std::floor(p);
-                    const double a = gammaed(static_cast<int>(left), y, c), b = gammaed(static_cast<int>(left) + 1, y, c);
-                    worst = std::max(worst, std::fabs(got[(static_cast<size_t>(y) * width + x) * 4 + c] - (a + (b - a) * (p - left))));
+                    const double u = (x + 0.5) * kW / width - 0.5, v = (y + 0.5) * kH / height - 0.5;
+                    const double left = std::floor(u), top = std::floor(v);
+                    const double upper = std::lerp(gammaed(left, top, c), gammaed(left + 1, top, c), u - left);
+                    const double lower = std::lerp(gammaed(left, top + 1, c), gammaed(left + 1, top + 1, c), u - left);
+                    worst = std::max(worst, std::fabs(got[(static_cast<size_t>(y) * width + x) * 4 + c] - std::lerp(upper, lower, v - top)));
                 }
-        std::printf("present gamma 2, %u -> %u columns: worst %.3f levels off the blit of the gammaed frame\n", kW, width, worst);
+        std::printf("present gamma 2, %ux%u -> %ux%u: worst %.3f levels off the blit of the gammaed frame\n", kW, kH, width, height, worst);
         CHECK(worst < 1.1);  // 0.5 rounding + 0.45 dither + the GPU's own rounding
         frame_image.destroy(g.alloc);
         swap.destroy(g.alloc);
