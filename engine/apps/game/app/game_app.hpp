@@ -832,6 +832,8 @@ private:
     std::optional<bool> save_game_dedicated(const std::string& typed);
     void poll_dedicated_save();
     std::optional<bool> load_save_dedicated(const std::string& path, bool allow_different_data);
+    // #2070: what inline session_started resets, for a dedicated start (`loaded` null) or a dedicated load.
+    void dedicated_session_started(const game::LoadedSessionSnapshot* loaded);
     void show_different_data_load(const std::string& path, const std::string& err);  // mcx3 t05 "Load anyway"
     std::string session_title() const;  // the campaign's display name / the skirmish map (save descriptions)
     const SessionSpec* running_spec() const;  // #2068 the inline session's, else the dedicated host's; null without one

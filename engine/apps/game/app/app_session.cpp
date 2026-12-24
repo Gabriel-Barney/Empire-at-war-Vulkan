@@ -696,6 +696,7 @@ bool App::start_session(const SessionSpec& spec) {
                         session_ui_.story_feedback().set_active_context(session_ui_.admission.session_generation,
                                                                         rt.host->mode_instance(), false);
                         drain_live_story(*rt.host);
+                        dedicated_session_started(nullptr);  // #2070
                         ++totals_.battles;
                         ui_.front.set_in_game(true);
                         flow_.on(ScreenEvent::BattleShown);
@@ -787,7 +788,7 @@ bool App::start_session(const SessionSpec& spec) {
                 audio_.faction_sfx("SFXEvent_GUI_Start_Campaign");
                 ++totals_.galactic.announcements;
                 session_ui_.summary_auto_open.arm();
-                apply_gameplay_options();
+                dedicated_session_started(nullptr);  // #2070 the options and resets of inline session_started
                 std::printf("sim_thread: session=dedicated mode=campaign campaign=%s seed=%u\n",
                             spec.campaign.c_str(), spec.seed);
                 return true;
