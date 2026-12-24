@@ -689,9 +689,9 @@ SimOwnerHooks LiveSessionHost::make_hooks(uint64_t gen, bool from_save, const Li
             initial_panels = capture_galactic_panels_on_owner(session, cfg_copy.data);
         }
         std::optional<LiveBattleEnterSnapshot> initial_enter;
-        if (session.in_battle() && session.spec().kind == SessionKind::Campaign && cfg_copy.on_battle_enter) {
+        if (session.in_battle() && session.spec().kind == SessionKind::Campaign) {
             std::shared_ptr<const void> si;
-            if (!cfg_copy.on_battle_enter(session, si, ready_err)) return false;
+            if (cfg_copy.on_battle_enter && !cfg_copy.on_battle_enter(session, si, ready_err)) return false;
             initial_enter = build_battle_enter(session, ready_snap.mode_instance, from_save, as_ok, as_path, std::move(si));
         }
 
@@ -819,7 +819,7 @@ bool LiveSessionHost::start(LiveSessionConfig cfg, std::string* err) {
     owner_cfg.realtime_pacing = cfg.realtime_pacing;
     owner_cfg.allow_isolated_profile = cfg.allow_isolated_profile;
     owner_cfg.keep_tick_timings = cfg.keep_tick_timings;
-    owner_cfg.start_paused = cfg.start_paused;
+    owner_cfg.start_paused = cfg.start_paused || cfg.hold_on_battle_enter;  // released below, after hold_for_battle_enter
     owner_cfg.skip_initial_capture = cfg.skip_initial_capture;
     owner_cfg.queue_capacity = cfg.queue_capacity == 0 ? 1 : cfg.queue_capacity;
     owner_cfg.media_gate = cfg.media_gate;
@@ -891,6 +891,7 @@ bool LiveSessionHost::start(LiveSessionConfig cfg, std::string* err) {
         if (from_save) cfg_.spec = state_->snapshot.spec;
     }
     hold_for_battle_enter();
+    if (cfg_.hold_on_battle_enter && !cfg_.start_paused) owner_->begin_run();
     return true;
 }
 

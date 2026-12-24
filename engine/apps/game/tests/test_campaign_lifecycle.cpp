@@ -451,7 +451,7 @@ std::vector<uint8_t> recording_batch_bytes(const commands::CommandRecording& rec
 }
 
 bool save_checkpoint_now(game::LiveSessionHost& host, const fs::path& dir, const std::string& name,
-                         int64_t saved_at, std::string& out_path) {
+                         int64_t saved_at, std::string& out_path, const game::GamePresentationSaveData& pres = {}) {
     game::SaveCheckpointRequest sreq;
     sreq.name = name;
     sreq.title = name;
@@ -460,7 +460,6 @@ bool save_checkpoint_now(game::LiveSessionHost& host, const fs::path& dir, const
     if (!host.request_save(sreq)) return false;
     auto cp = wait_opt([&] { return host.poll_save_checkpoint(); }, 5000);
     if (!cp || !cp->ok) return false;
-    game::GamePresentationSaveData pres{};
     std::string werr;
     if (!game::write_checkpoint_file(*cp, pres, path_to_utf8(dir), name, &out_path, &werr)) return false;
     if (cp->has_pending_crc) (void)host.commit_saved_crc(cp->pending_crc);
@@ -1341,6 +1340,11 @@ void test_transition_saves_and_save_continue_parity_1937(const CampaignFixture& 
             "mid_battle_space", mid_battle_save, mid_battle_frame, ref_crc, ref_digest, ref_ao, ref_fo, ref_fl,
             [&](game::LiveSessionHost& h, game::CommandAdmissionQueue& aq, uint64_t& f_id, uint32_t& clk) {
                 CHECK(h.in_battle());
+                // #2070: a loaded battle waits for its view, as a battle entered from the galaxy does
+                CHECK(h.battle_enter().has_value() && h.owner()->ticks_completed() == 0);
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                CHECK(h.owner()->ticks_completed() == 0);
+                CHECK(h.resume_after_battle_enter());
                 const auto b2 = wait_opt([&] { return h.battle_end(); }, 10000);
                 CHECK(b2.has_value() && b2->victory);
                 CHECK(h.resume_galaxy_after_battle_end());
@@ -1594,7 +1598,12 @@ void test_dedicated_app_entry_points_2046(const CampaignFixture& f) {
 
         // 3. #2041: a manual save of the dedicated session, then its load replaces the running session on the same host.
         std::string save_path;
-        CHECK(save_checkpoint_now(host, f.saves_dir, "Dedicated_2046", 2046, save_path));
+        game::GamePresentationSaveData pres;
+        pres.presentation = {1, 2, 3, 4};
+        pres.has_presentation = true;
+        pres.overlay = {5, 6, 7};
+        pres.has_overlay = true;
+        CHECK(save_checkpoint_now(host, f.saves_dir, "Dedicated_2046", 2046, save_path, pres));
         game::LoadedSessionSnapshot snap;
         bool diff_data = false;
         std::string rep_err;
@@ -1606,6 +1615,8 @@ void test_dedicated_app_entry_points_2046(const CampaignFixture& f) {
         }
         CHECK(host.replace_from_save(save_path, false, snap, &diff_data, &rep_err));
         CHECK(!diff_data && !snap.in_battle && host.latest_galactic_panels() != nullptr);
+        CHECK(snap.loaded_overlay == std::optional(pres.overlay));  // #2070: the App restores both from the load
+        CHECK(host.take_loaded_presentation() == std::optional(pres.presentation) && !host.take_loaded_presentation());
         CHECK((replace_calls == std::vector<int>{1, 3, 1, 2}));
         host.begin_run(profile::now_ns());  // App::load_save_dedicated
         // the loaded galaxy ticks on from the save (the owner's story state follows its frames)
@@ -1616,7 +1627,35 @@ void test_dedicated_app_entry_points_2046(const CampaignFixture& f) {
                     static_cast<unsigned long long>(host.owner()->ticks_completed()));
         CHECK(host.story_state().host_frame > loaded_tick);
         CHECK(host.owner() != nullptr && host.campaign_poll() != nullptr);
-        // 4. No stop_and_join: the host's destructor ends the owner (App::shutdown without a prior end_session).
+
+        // 4. #2070: the same save on a host of its own (a load from the main menu), with nothing to replace.
+        {
+            game::CommandAdmissionQueue menu_q;
+            game::LiveSessionConfig from_menu;
+            from_menu.data = &f.data;
+            from_menu.sim_js = &js;
+            from_menu.save_path = save_path;
+            from_menu.saves_dir = path_to_utf8(f.saves_dir);
+            from_menu.realtime_pacing = true;
+            from_menu.enable_campaign_poll = true;
+            from_menu.start_paused = true;
+            from_menu.skip_initial_capture = false;
+            from_menu.admission_queue = &menu_q;
+            game::LiveSessionHost loaded;
+            std::string load_err;
+            CHECK(loaded.start(std::move(from_menu), &load_err));
+            const game::LoadedSessionSnapshot started = loaded.snapshot();
+            CHECK(!started.in_battle && started.spec.campaign == snap.spec.campaign && started.spec.seed == snap.spec.seed);
+            CHECK(started.loaded_overlay == std::optional(pres.overlay));
+            CHECK(loaded.take_loaded_presentation() == std::optional(pres.presentation));
+            CHECK(loaded.latest_galactic_panels() != nullptr);
+            loaded.begin_run(profile::now_ns());
+            uint64_t menu_fid = 1;
+            uint32_t menu_clock = 1000;
+            for (int i = 0; i < 4; ++i) CHECK(step_galactic_poll(loaded, menu_fid, menu_clock) != nullptr);
+            loaded.stop_and_join();
+        }
+        // 5. No stop_and_join: the host's destructor ends the owner (App::shutdown without a prior end_session).
     }
     CHECK(lua::live_lua_vm_count() == base_vms);
     std::printf("[ok] test_dedicated_app_entry_points_2046\n");
