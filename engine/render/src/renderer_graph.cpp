@@ -19,6 +19,7 @@
 #include "alamo/render/convert.hpp"
 #include "alamo/render/ssao.hpp"
 #include "alamo/render/world.hpp"
+#include "alamo/rhi/timer.hpp"
 #include "render_internal.hpp"
 #include "fx2_reader.hpp"
 #include "gamma.hpp"  // [port] output gamma
@@ -753,6 +754,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
 
     const size_t s0 = bucket_begin(b.items, PhaseBucket::Shadow), s1 = bucket_begin(b.items, PhaseBucket::Water);
     const size_t h0 = bucket_begin(b.items, PhaseBucket::Heat);
+    rhi::GpuTimer* const gt = opts.gpu_timer && opts.gpu_timer->enabled() ? opts.gpu_timer : nullptr;
     // R4 scene hook (particles): compute before any pass; draws after the Water / Transparent / Heat mesh items.
     SceneHook* const hook = scene_hook_;
     SceneHookPass scene_pass;
@@ -778,6 +780,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         const bool fog_on = mode == DrawMode::Lit && scene_fog_vals(lighting_, fx, fy);
         hook->scene_fog(fog_on, lighting_.fog_color, fx, fy);
         hook->scene_lighting(lighting_);
+        const rhi::GpuTimerScope sim_scope(gt, primary, "particle_sim");
         hook->prepare(frame, primary, view);
     }
     const bool hook_heat = hook && hook->has(PhaseBucket::Heat);
@@ -861,18 +864,17 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     // 0. Land world: sky cube, water reflection / refraction targets (legacy docs/re/TERRAIN_WATER_POST.md 3.5), before the
     //    main scene. They render into their own targets with their own builds.
     const bool world_on = world_ != nullptr && mode == DrawMode::Lit;
-    rhi::GpuTimer* gt = opts.gpu_timer && opts.gpu_timer->enabled() ? opts.gpu_timer : nullptr;
     const auto tw0 = clock::now();
     if (world_on) {
-        const uint32_t world_scope = gt ? gt->begin_scope(primary, "world") : 0u;
+        const rhi::GpuTimerScope world_scope(gt, primary, "world");
         render_pass_ = rp_world_ = rp_scene_;  // [port] MSAA: water / sky-cube targets are single-sample
         const bool wok = world_prepass(frame, primary, view, instances, sky, mode, opts);
         render_pass_ = rp_world_ = rp_main_;
-        if (gt) gt->end_scope(primary, world_scope);
         if (!wok) return false;
     }
     const auto tw1 = clock::now();
-    const uint32_t scene_scope = gt ? gt->begin_scope(primary, "scene") : 0u;
+    rhi::GpuTimerScope scene_scope(gt, primary, "scene");
+    rhi::GpuTimerScope background_scope(gt, primary, "scene.background");
     // 1. Background scene(s), then a depth clear (legacy docs/re/RENDER.md 1.2). Space: its Shadow / Bloom / Heat items are not drawn
     //    (no stencil shadows, no heat in the background scene) and the space FOW plane closes it (A.4).
     bool cleared = false;
@@ -913,10 +915,12 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
             fn.vkCmdEndRendering(primary);
             cleared = true;
         }
+    background_scope.close();
     // 1b. Terrain patches (bucket 0, the terrain render task precedes the bucket's mesh draws), then the
     //     terrain decorations 3, 2, 1, 0, 4 (legacy docs/re/DECORATIONS.md 0 item 2).
     bool depth_cleared = false;
     if (world_on) {
+        const rhi::GpuTimerScope terrain_scope(gt, primary, "scene.terrain");
         begin_target(fn, primary, scene, depth, cleared ? nullptr : clear, true, false);
         world_draw_terrain(frame, primary, view, W, H, opts.tactical_overview ? TerrainView::Overview : TerrainView::Main);
         world_draw_decorations(frame, primary, view, W, H);
@@ -925,12 +929,14 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     }
     // 2. Buckets Terrain .. Opaque-non-occluding, plus the Shadow bucket when shadows are on.
     const size_t m1_end = shadows_on ? s1 : s0;
-    // A failed record still closes the GPU timer scope, so no stale timing is reported as this frame's.
-    auto fail_scene = [&] {
-        if (gt) gt->end_scope(primary, scene_scope);
-        return false;
-    };
-    if (!record_pass(0, m1_end, cleared ? nullptr : clear, !depth_cleared)) return fail_scene();
+    // The shadow volumes continue the opaque pass; a timed frame records them as their own pass to time them.
+    const size_t opaque_end = gt ? s0 : m1_end;
+    {
+        const rhi::GpuTimerScope opaque_scope(gt, primary, "scene.opaque");
+        if (!record_pass(0, opaque_end, cleared ? nullptr : clear, !depth_cleared)) return false;
+    }
+    rhi::GpuTimerScope shadow_scope(gt, primary, "scene.shadows");
+    if (!record_pass(opaque_end, m1_end, nullptr, false)) return false;
     count_items(b, 0, m1_end, st);
     if (!shadows_on) st.not_drawn += static_cast<uint32_t>(s1 - s0);
     // 3. Stencil darken (after the Shadow bucket, only if volumes were drawn).
@@ -980,6 +986,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         st.darkened = ok;
         if (!ok) ++st.post_pending;
     }
+    shadow_scope.close();
     // 3a. [port] Screen-space ambient occlusion over the opaque scene (ssao.hpp): not in galactic / space frames,
     //     mirrored or coverage-alpha renders. Depth is left sampled; the next pass makes it an attachment again.
     if (opts.ambient_occlusion && opts.ao_strength > 0.0f && depth && !opts.galactic && !opts.space && !opts.mirrored &&
@@ -996,6 +1003,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     }
     // 3b. Water patches (bucket 7, the water render task before the bucket's mesh draws).
     if (world_on) {
+        const rhi::GpuTimerScope water_scope(gt, primary, "scene.water");
         begin_target(fn, primary, scene, depth, nullptr, false, false);
         world_draw_water(frame, primary, view, W, H);
         world_draw_water_tracks(frame, primary, view, W, H);  // decoration type 5 right after the water
@@ -1004,6 +1012,11 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     // 4. Water .. Bloom buckets (Transparent back-to-front). Coalesce inline mesh runs, hook runs (particles),
     //    and lasers / beams into one dynamic rendering pass on `scene` (closing it only when a non-interleaved mesh
     //    range is large enough to fan out across secondary command buffers).
+    rhi::GpuTimerScope transparent_scope(gt, primary, "scene.transparent");
+    // Particle runs interleave with meshes, so a frame can have more of them than the timer has scopes: the runs after
+    // the first kTimedHookRuns count in "scene.transparent" only.
+    constexpr uint32_t kTimedHookRuns = 32;
+    uint32_t hook_runs = 0;
     bool inline_open = false, vp_dirty = false;
     auto open_inline = [&]() {
         if (inline_open) return;
@@ -1016,7 +1029,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         fn.vkCmdEndRendering(primary);
         inline_open = vp_dirty = false;
     };
-    auto fail_inline = [&]() { close_inline(); return fail_scene(); };
+    auto fail_inline = [&]() { close_inline(); return false; };
     auto record_step4 = [&](size_t begin, size_t end) -> bool {
         if (end <= begin) return true;
         if (opts.threads > 1 && desc_.js && end - begin >= 2 * min_chunk) {
@@ -1030,6 +1043,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     };
     auto hook_step4 = [&](PhaseBucket bucket, uint32_t range_begin = 0, uint32_t range_end = UINT32_MAX) {
         open_inline();
+        const rhi::GpuTimerScope hook_scope(hook_runs++ < kTimedHookRuns ? gt : nullptr, primary, "scene.particles");
         hook_pass(bucket, false, range_begin, range_end);
         vp_dirty = true;
     };
@@ -1088,16 +1102,16 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     }
     close_inline();
     count_items(b, s1, h0, st);
-    if (gt) gt->end_scope(primary, scene_scope);
+    transparent_scope.close();
+    scene_scope.close();
     // [port] MSAA: the finished scene (colour average, depth sample 0) into the single-sample target of the post chain.
     if (msaa) {
-        const uint32_t msaa_scope = gt ? gt->begin_scope(primary, "msaa") : 0u;
+        const rhi::GpuTimerScope msaa_scope(gt, primary, "msaa");
         resolve_into(fn, primary, scene, &out, &out);
-        if (gt) gt->end_scope(primary, msaa_scope);
     }
     // 5. Post: SceneTexture copy after Transparent, heat, bloom (legacy docs/re/RENDER.md 1.4/1.5, 4.4/4.5).
     const auto tp0 = clock::now();
-    const uint32_t post_scope = gt ? gt->begin_scope(primary, "post") : 0u;
+    rhi::GpuTimerScope post_scope(gt, primary, "post");
     if (heat_on || bloom_on) {
         tg_.scene_tex.copy_from(fn, primary, copy_of(out, rhi::ImageState::ColorAttachment), VK_FILTER_NEAREST,
                                 rhi::ImageState::ShaderRead);
@@ -1199,7 +1213,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     }
     bool fsr_out = false;  // [port] FSR: the frame's image is fsr_->output() (display size)
     if ((opts.taa || fsr_on) && taa_) {  // [port] TAA resolve + sharpen / FSR at the end of the post chain (taa.cpp, fsr.cpp)
-        const uint32_t taa_scope = gt ? gt->begin_scope(primary, xess_on ? "xess" : (fsr_on ? "fsr" : "taa")) : 0u;
+        const rhi::GpuTimerScope taa_scope(gt, primary, xess_on ? "xess" : (fsr_on ? "fsr" : "taa"));
         // Object motion: the opaque draws of keyed instances (Instance::motion_id) that moved since the last TAA frame.
         // Alpha-tested / fading passes are left out (their cut-outs would write vectors over what shows through).
         std::vector<TaaMover>& movers = taa_->movers();
@@ -1257,7 +1271,6 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         }
         st.taa_movers = taa_->last_movers();
         st.taa_reactive_draws = taa_->last_reactive_draws();
-        if (gt) gt->end_scope(primary, taa_scope);
     }
     if (opts.smaa && !fsr_on) {  // [port] SMAA 1x on the finished frame (smaa.hpp; not on FSR frames); SceneTexture is free again here
         if (!smaa_ && builtin_.warm) smaa_ = builtin_.warm->smaa.take();
@@ -1265,12 +1278,12 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
             smaa_ = std::make_unique<SmaaPass>();
             smaa_->init(*ctx_, *alloc_, builtin_.cache);  // a failure is logged once; record() then does nothing
         }
-        const uint32_t smaa_scope = gt ? gt->begin_scope(primary, "smaa") : 0u;
+        const rhi::GpuTimerScope smaa_scope(gt, primary, "smaa");
         st.smaa = smaa_->record(primary, out, tg_.scene_tex);
-        if (gt) gt->end_scope(primary, smaa_scope);
     }
-    if (gt) gt->end_scope(primary, post_scope);
+    post_scope.close();
     const auto tp1 = clock::now();
+    const rhi::GpuTimerScope blit_scope(gt, primary, "blit");
     // 6. Out to the caller's image (StretchRect, point filter; a render-scaled scene is stretched with a linear filter).
     rhi::CopyImage dst;
     dst.image = target.color;

@@ -1764,13 +1764,22 @@ void test_timer(Gpu& g) {
             for (int i = 0; i < 200; ++i) record_triangle(g, cmd, green);
             g.ctx.vkd().vkCmdEndRendering(cmd);
             timer.end_scope(cmd, draw);
+            for (int part = 0; part < 2; ++part) {  // a repeated name
+                const GpuTimerScope again(&timer, cmd, "repeated");
+                record_begin(g, cmd, 0, 0, 1);
+                record_triangle(g, cmd, green);
+                g.ctx.vkd().vkCmdEndRendering(cmd);
+            }
+            const GpuTimerScope none(nullptr, cmd, "none");  // no timer: records nothing
             timer.end_scope(cmd, all);
         }));
         CHECK(timer.collect(0));  // the submit has completed: no stall
         const auto& r = timer.results();
-        CHECK(r.size() == 2);
-        if (r.size() == 2) {
-            CHECK(r[0].name == "frame" && r[1].name == "triangle");
+        CHECK(r.size() == 3);
+        if (r.size() == 3) {
+            CHECK(r[0].name == "frame" && r[1].name == "triangle" && r[2].name == "repeated");
+            CHECK(r[2].begin_ticks >= r[1].end_ticks && r[2].end_ticks <= r[0].end_ticks);  // back to back: no overlap
+            CHECK(r[2].ms > 0.0 && r[1].ms + r[2].ms <= r[0].ms);
             CHECK(r[0].end_ticks > r[0].begin_ticks && r[1].end_ticks > r[1].begin_ticks);
             CHECK(r[1].begin_ticks >= r[0].begin_ticks && r[1].end_ticks <= r[0].end_ticks);
             CHECK(r[0].ms > 0.0 && r[1].ms > 0.0);

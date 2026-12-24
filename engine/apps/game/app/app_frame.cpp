@@ -259,7 +259,8 @@ bool App::render_frame() {
     }
     // [port: Gabriel] Render Scale (Advanced video): the share of the window's pixels the galactic / battle scene is drawn with.
     gro.render_scale = bro.render_scale = render_scale_value(display_.profile.advanced.render_scale);
-    gro.gpu_timer = bro.gpu_timer = bench_active() ? bench_gpu_timer() : live_gpu_timer();  // renderer GPU pass scopes
+    rhi::GpuTimer* const gpu_timer = bench_active() ? bench_gpu_timer() : live_gpu_timer();
+    gro.gpu_timer = bro.gpu_timer = gpu_timer;  // renderer GPU pass scopes
     if (galactic) {
         ui::CameraParams cp = gview_.camera_params(w, h);
         bench_camera(cp, 1, w, h);  // a scenario's scripted camera
@@ -321,6 +322,7 @@ bool App::render_frame() {
         if (changes > session_ui_.battle.camera.overview_seen) gpu_.frame_fade.request();
         session_ui_.battle.camera.overview_seen = changes;
         const render::FrameFade::Step fs = gpu_.frame_fade.frame();
+        const rhi::GpuTimerScope fade_gpu_scope(gpu_timer, cmd, "fade");
         if (ok && (fs.alpha > 0.0f || fs.capture) &&
             !gpu_.renderer.apply_frame_fade(*f, cmd, slot.color.handle, slot.color.view, slot.color.vk_format(), {w, h},
                                             rhi::ImageState::TransferSrc, rhi::ImageState::TransferSrc, fs.alpha, fs.capture) &&
@@ -554,8 +556,7 @@ bool App::render_frame() {
     ht.extent = {w, h};
     ht.before = ht.after = rhi::ImageState::TransferSrc;
     render::DrawStats shell_stats{};
-    rhi::GpuTimer* hud_gpu_timer = live_gpu_timer();
-    const uint32_t hud_gpu_scope = hud_gpu_timer ? hud_gpu_timer->begin_scope(cmd, "hud") : UINT32_MAX;
+    rhi::GpuTimerScope hud_gpu_scope(gpu_timer, cmd, "hud");
     const auto hr0 = Clock::now();
     ok = gpu_.hud.record(
              *f, cmd, ht, *canvas, hud_list, ui_.fonts.get(),
@@ -580,7 +581,8 @@ bool App::render_frame() {
              },
              nullptr, &dialogs, controls_.cursor_ok && !bench_active() ? &cursor_list : nullptr) &&
          ok;
-    if (hud_gpu_timer && hud_gpu_scope != UINT32_MAX) hud_gpu_timer->end_scope(cmd, hud_gpu_scope);
+    hud_gpu_scope.close();
+    rhi::GpuTimerScope present_gpu_scope(gpu_timer, cmd, "present");
     ft_.hud_record += static_cast<float>(ms_since(hr0));
     draw_stats_.pending_pipeline += shell_stats.pending_pipeline;
     // Options > Video > Gamma over the finished frame (world + HUD), 50 = identity (t11).
@@ -611,6 +613,7 @@ bool App::render_frame() {
     bi.filter = VK_FILTER_LINEAR;
     fn.vkCmdBlitImage2(cmd, &bi);
     rhi::cmd_barrier(fn, cmd, rhi::transition(sw, rhi::ImageState::TransferDst, rhi::ImageState::Present));
+    present_gpu_scope.close();
     const bool readback = !script_.control.shot_path.empty();
     if (readback) {
         VkBufferImageCopy copy{};

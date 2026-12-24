@@ -6,7 +6,9 @@
 #   anything else     -> engine   (pinned MSVC toolchain, dev.cmd doctor, dev.cmd check --preset fast = build with /WX
 #                                  through sccache, or with the shared PCH when a pull request has no cache to restore,
 #                                  and the synthetic suite)
-# A change can need engine and launcher both; a push to main always runs both.
+# A change can need engine and launcher both; a push to main always runs both, except that a push whose exact source
+# tree already passed as a pull request runs seed (adds that run's compiler objects to main's cache) instead of engine,
+# and a push that adds only prose or skills to a commit that passed runs no engine.
 # Retail, Vulkan and trace evidence is a recorded local run, never hosted CI (docs/DECISIONS.md "Retail and GPU
 # evidence is a recorded local run").
 name: landing
@@ -17,6 +19,9 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+
+env:
+  ALAMO_SCCACHE_VERSION: v0.19.0
 
 permissions:
   contents: read
@@ -33,10 +38,16 @@ concurrency:
 
 jobs:
   # classify, docs and landing run only Python (standard library) and git, so they take the faster-starting Ubuntu
-  # runner; only the engine and launcher jobs need Windows and MSVC.
+  # runner; the engine and launcher jobs need MSVC, and seed
+  # the engine's Windows caches.
   classify:
     runs-on: ubuntu-latest
+    permissions:
+      actions: read  # the lookup of an earlier run on the same tree
+      contents: read
+      pull-requests: read
     outputs:
+      tested_run: ${{ steps.tested.outputs.tested_run }}
       code: ${{ steps.paths.outputs.code }}
       launcher: ${{ steps.paths.outputs.launcher }}
       simulation: ${{ steps.paths.outputs.simulation }}
@@ -44,8 +55,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # PRs need the merge base for the three-dot diff. --name-only --no-renames needs trees, not file contents.
-          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          # PRs need the merge base for the three-dot diff, pushes the previous tip. --name-only --no-renames needs
+          # trees, not file contents.
+          fetch-depth: 0
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /tools/landing_gate.py
@@ -59,7 +71,8 @@ jobs:
         with:
           python-version: "3.15"
       # tools/landing_gate.py (self-test: CTest alamo_landing_gate_selftest) prints each path's class and writes
-      # code= and launcher=true|false; an empty change list or a path it cannot classify fails the job. A simulation change
+      # code= and launcher=true|false; an empty change list or a path it cannot classify fails a pull request's job and
+      # gives a push the full check. A simulation change
       # (tests/simulation_paths.txt) fails without a "Behaviour:" line in the description (docs/SIMULATION.md "Declared
       # behaviour changes"), and so does a changed behaviour check reference under "Behaviour: none" (docs/SIMULATION.md
       # "Behaviour check"). The description is read now, not from the event, so re-running the failed jobs after
@@ -69,8 +82,8 @@ jobs:
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           PR: ${{ github.event.pull_request.number }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -80,6 +93,19 @@ jobs:
           : > "$body"
           if [ "$EVENT" = pull_request ]; then gh pr view "$PR" --json body -q .body > "$body"; fi
           python -I tools/landing_gate.py classify --event "$EVENT" --base "$BASE" --head "$HEAD" --body-file "$body"
+
+      # A squash merge of an up-to-date pull request pushes the same tree its run tested. Any doubt means a full check;
+      # a manual run is always full.
+      - id: tested
+        name: Look for a pull request run that passed on this tree
+        if: github.event_name == 'push' && steps.paths.outputs.code == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: >-
+          python -I tools/landing_gate.py tested-run --tree "$(git rev-parse 'HEAD^{tree}')"
+          --repository-id "$GITHUB_REPOSITORY_ID"
 
       # A failure here fails classify and therefore landing, including for mixed launcher and skill changes.
       - name: Check skill sources and generated files
@@ -105,9 +131,59 @@ jobs:
           python -I tools/lint/check_doc_refs.py --root .
           python -I tools/lint/check_doc_refs.py --selftest
 
-  engine:
+  # Stands in for the engine job on a push whose tree a pull request run already checked: saves the compiler cache that
+  # building it again would have saved. If this fails, the engine job runs in full and decides landing; the run itself
+  # still shows the failed seed.
+  seed:
     needs: classify
-    if: needs.classify.outputs.code == 'true'
+    if: needs.classify.outputs.tested_run != ''
+    runs-on: windows-2025  # a cache saved on Ubuntu cannot be restored on Windows
+    timeout-minutes: 15
+    permissions:
+      actions: read  # the other run's artifact
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/pr_cache.py
+            /toolchain/
+      # The same directory and key prefix as the engine job.
+      - name: Point at the compiler cache
+        shell: bash
+        run: |
+          echo "SCCACHE_DIR=$RUNNER_TEMP\\sccache" >> "$GITHUB_ENV"
+          echo "CACHE_PREFIX=sccache-engine-${{ env.ALAMO_SCCACHE_VERSION }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}-" >> "$GITHUB_ENV"
+      - id: sccache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}\sccache
+          key: ${{ env.CACHE_PREFIX }}${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ env.CACHE_PREFIX }}${{ github.event.before }}-
+            ${{ env.CACHE_PREFIX }}
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: tested-tree-*
+          merge-multiple: true
+          path: ${{ runner.temp }}\tested-tree
+          run-id: ${{ needs.classify.outputs.tested_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - name: Add the tested build's objects
+        run: python -I tools/pr_cache.py seed
+      - name: Save the compiler cache
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}\sccache
+          key: ${{ steps.sccache.outputs.cache-primary-key }}
+
+  engine:
+    needs: [classify, seed]
+    if: ${{ !cancelled() && needs.classify.result == 'success' && needs.classify.outputs.code == 'true' && needs.seed.result != 'success' }}
     # The helper only warms the primary's compiler cache. Reruns use one runner for comparison and recovery.
     continue-on-error: ${{ matrix.role == 'helper' }}
     strategy:
@@ -121,7 +197,7 @@ jobs:
     timeout-minutes: 180
     permissions:
       contents: read
-      actions: write  # the "Delete older compiler caches" step; a pull request from a fork still gets read only
+      actions: write  # removing this run's temporary helper cache; a pull request from a fork still gets read only
     # sccache caches compiles across runs; CMake reads the launcher variables from the environment at configure time,
     # and dev.cmd passes the environment through. With a launcher set, the shared PCH defaults OFF (docs/DECISIONS.md
     # "Build speed"). The check step sets the launcher only when the "mode" step chooses sccache.
@@ -133,7 +209,6 @@ jobs:
       CTEST_PARALLEL_LEVEL: 4
       # Allow room for PR objects locally without increasing the size of main's uploaded caches.
       SCCACHE_CACHE_SIZE: ${{ github.event_name == 'pull_request' && '2304M' || '1536M' }}
-      ALAMO_SCCACHE_VERSION: v0.19.0
       HELPER_KEY: helper-objects-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       # Keep Defender's real-time scan off the workspace and the runner temp folder (the compiler cache, the build's
@@ -202,7 +277,7 @@ jobs:
           key: pr-objects-${{ github.event.pull_request.number }}-${{ env.CACHE_PREFIX }}v1
       - name: Inventory main objects and load PR objects
         id: prepare-pr
-        if: steps.pr-cache.outcome == 'success'
+        if: github.event_name == 'pull_request' && steps.mode.outputs.sccache == 'true'
         continue-on-error: true
         run: python -I tools/pr_cache.py prepare
       # The pinned toolchain (MSVC 14.51, SDK 28000, CMake, Ninja, Vulkan headers, DXC, validation layers, Lua,
@@ -282,6 +357,7 @@ jobs:
         continue-on-error: true
         run: python -I tools/pr_cache.py merge-helper
       - name: dev.cmd check --preset fast
+        id: check
         if: matrix.role == 'primary'
         shell: cmd
         env:
@@ -342,8 +418,8 @@ jobs:
         id: stage-pr
         if: >-
           success() && ((matrix.role == 'helper' && steps.objects.outcome == 'success') ||
-          (steps.prepare-pr.outcome == 'success' && steps.pr-cache.outputs.cache-hit != 'true' &&
-          steps.stats.outputs.populated == 'true'))
+          (steps.prepare-pr.outcome == 'success' && steps.pr-cache.outcome == 'success' &&
+          steps.pr-cache.outputs.cache-hit != 'true' && steps.stats.outputs.populated == 'true'))
         continue-on-error: true
         shell: bash
         env:
@@ -371,9 +447,30 @@ jobs:
         with:
           path: ${{ runner.temp }}\pr-objects
           key: ${{ steps.pr-cache.outputs.cache-primary-key }}
+      # Lets the push that lands this exact tree reuse this check (the seed job). An artifact, because main cannot
+      # restore a pull request's caches. Without it that push runs the full check.
+      - name: Stage this build's objects for main
+        id: stage-tested
+        if: >-
+          success() && steps.check.outcome == 'success' && steps.prepare-pr.outcome == 'success' &&
+          steps.stats.outputs.populated == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        shell: bash
+        run: |
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+          python -I tools/pr_cache.py stage-tested
+      - name: Record the tested tree
+        if: steps.stage-tested.outputs.save == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: tested-tree-${{ steps.stage-tested.outputs.tree }}
+          path: ${{ runner.temp }}\tested-tree
+          compression-level: 0  # sccache objects are already compressed
+          overwrite: true  # a rerun
+          retention-days: 7
       # Only a successful push to main saves the full cache.
       - name: Save the compiler cache
-        id: save-sccache
         timeout-minutes: 5
         continue-on-error: true
         if: ${{ success() && github.event_name == 'push' && steps.stats.outputs.populated == 'true' }}
@@ -381,26 +478,6 @@ jobs:
         with:
           path: ${{ runner.temp }}\sccache
           key: ${{ steps.sccache.outputs.cache-primary-key }}
-      # Protect the current main tip from slow older pushes or retries. Keep one more distinct commit if available.
-      # Failing to prune never fails the job; GitHub then evicts the old entries itself.
-      - name: Delete older compiler caches
-        if: ${{ !cancelled() && steps.save-sccache.outcome == 'success' }}
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          KEY: ${{ steps.sccache.outputs.cache-primary-key }}
-        run: |
-          # No pruning until this save is visible. If main is still building, keep the two newest commits.
-          TIP=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
-          export TIP
-          gh cache list --ref refs/heads/main --key sccache-engine- --limit 100 --json id,key,createdAt --jq '
-            select(any(.[]; .key == env.KEY))
-            | (group_by(.key | split("-")[-2]) | map(max_by(.createdAt))
-               | sort_by([(.key | split("-")[-2]) == env.TIP, .createdAt]) | reverse | .[:2] | map(.id)) as $keep
-            | .[] | select(.id as $id | $keep | index($id) == null) | "\(.id) \(.key)"' |
-            while read -r id key; do echo "delete $key"; gh cache delete "$id"; done
       - name: Upload test results and logs
         if: always() && matrix.role == 'primary'
         uses: actions/upload-artifact@v7
@@ -426,12 +503,25 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.15"
-      # Restore only: the engine job owns this cache and saves it.
       - id: toolchain
         uses: actions/cache/restore@v6
         with:
           path: toolchain
           key: toolchain-engine-${{ steps.python.outputs.python-version }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}
+      - name: Install the pinned toolchain
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        shell: cmd
+        # --accept-msvc-license: the Visual Studio license is accepted for CI installs (approved by Gabriel, 2026-11-21).
+        run: |
+          call toolchain\2_setup.cmd --engine-only --accept-msvc-license || exit /b 1
+          if exist toolchain\downloads rmdir /s /q toolchain\downloads
+      # Before Rust joins the folder. A push that runs seed has no engine job to save this for the next pull requests.
+      - name: Save the toolchain
+        if: github.event_name == 'push' && steps.toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: toolchain
+          key: ${{ steps.toolchain.outputs.cache-primary-key }}
       # The pinned Rust toolchain (toolchain/12_rust.cmd) and cargo's registry live under toolchain/rust; the release
       # build's dependencies under launcher/target. One entry per Rust setup script and Cargo.lock, saved by a push to
       # main only (as the compiler cache), so pull requests restore main's and rebuild only the launcher's own crate.
@@ -443,11 +533,6 @@ jobs:
             launcher/target
           key: launcher-${{ hashFiles('toolchain/12_rust.cmd') }}-${{ hashFiles('launcher/Cargo.lock') }}
           restore-keys: launcher-${{ hashFiles('toolchain/12_rust.cmd') }}-
-      - name: Install the pinned toolchain
-        if: steps.toolchain.outputs.cache-hit != 'true'
-        shell: cmd
-        # --accept-msvc-license: the Visual Studio license is accepted for CI installs (approved by Gabriel, 2026-11-21).
-        run: call toolchain\2_setup.cmd --engine-only --accept-msvc-license
       # Reports "present" when the restored cache already has it.
       - name: Install the pinned Rust toolchain
         shell: cmd
@@ -473,8 +558,33 @@ jobs:
             launcher/target
           key: ${{ steps.cargo.outputs.cache-primary-key }}
 
+  # Delete the caches nothing will restore again, which otherwise fill the budget the pull request caches need
+  # (tools/pr_cache.py stale_caches). landing does not wait for it. If it fails, GitHub evicts old entries itself.
+  prune:
+    needs: [engine, seed]
+    if: ${{ !cancelled() && github.event_name == 'push' && (needs.engine.result == 'success' || needs.seed.result == 'success') }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read  # which pull requests are still open
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: tools/pr_cache.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - name: Delete stale caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python -I tools/pr_cache.py prune
+
   landing:
-    needs: [classify, docs, engine, launcher]
+    needs: [classify, docs, seed, engine, launcher]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -486,7 +596,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.15"
-      # Fails unless the job this change needs reports success; a skipped, cancelled, failed or missing result fails
+      # Fails unless the job this change needs reports success (or seed stood in for the engine job); a skipped, cancelled, failed or missing result fails
       # with the job named. The step summary records the head, base and tested merge candidate (github.sha)
       # (tools/landing_gate.py aggregate, self-test CTest alamo_landing_gate_selftest).
       - name: Aggregate result
@@ -498,6 +608,8 @@ jobs:
           DOCS: ${{ needs.docs.result }}
           ENGINE: ${{ needs.engine.result }}
           LAUNCHER_JOB: ${{ needs.launcher.result }}
+          TESTED_RUN: ${{ needs.classify.outputs.tested_run }}
+          SEED: ${{ needs.seed.result }}
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
@@ -505,4 +617,5 @@ jobs:
         run: >-
           python -I tools/landing_gate.py aggregate --classify "$CLASSIFY" --code "$CODE" --launcher "$LAUNCHER"
           --docs "$DOCS" --engine "$ENGINE" --launcher-job "$LAUNCHER_JOB"
+          --tested-run "$TESTED_RUN" --seed "$SEED"
           --event "$EVENT" --base "$BASE" --head "$HEAD" --candidate "$CANDIDATE"

@@ -1,5 +1,7 @@
 #include "alamo/rhi/timer.hpp"
 
+#include <algorithm>
+
 #include "alamo/rhi/context.hpp"
 
 namespace alamo::rhi {
@@ -59,7 +61,13 @@ bool GpuTimer::collect(uint32_t slot) {
         res.end_ticks = ticks[i * 2 + 1] & mask_;
         const uint64_t d = (res.end_ticks - res.begin_ticks) & mask_;  // wraps within valid bits
         res.ms = static_cast<double>(d) * ns_per_tick_ * 1e-6;
-        results_.push_back(std::move(res));
+        const auto same = std::find_if(results_.begin(), results_.end(), [&](const GpuTimerResult& o) { return o.name == res.name; });
+        if (same == results_.end()) {
+            results_.push_back(std::move(res));
+        } else {
+            same->end_ticks = res.end_ticks;
+            same->ms += res.ms;
+        }
     }
     s.pending = false;
     return true;
