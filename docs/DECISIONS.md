@@ -700,6 +700,19 @@ full `landing` run. The pull request run already tests the merge with `main` as 
 the extra merges cost more than the rare break they catch. A merge queue would cover both, but GitHub offers it only
 to repositories owned by an organization.
 
+## A tree is checked once
+
+Gabriel, 2026-12-24.
+
+A push to `main` skips the engine job when a pull request run of `landing` from this repository already passed on
+exactly the same git tree. A short `seed` job adds that run's compiler objects to `main`'s cache instead. The launcher
+job still runs. A different tree, a failed lookup or a failed `seed` runs the engine job in full, and so does a manual
+run. This replaces the rule that every push to `main` runs the engine job.
+
+Why: pull requests land one at a time and up to date, so `main` rebuilt what had just passed. On 2026-12-24 all five
+merges had the pull request's tree, and `main`'s runs took 54 of the 123 minutes. The seed trusts objects compiled by a
+same-repository branch, whose authors can already land code here. Forks are excluded.
+
 ## Big-file splits are by position, with named-namespace helpers
 
 Gabriel, 2026-11-13 (roadmap bo3).
