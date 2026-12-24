@@ -28,6 +28,8 @@ struct TaaPush {
 };
 [[vk::push_constant]] TaaPush PC;
 
+static const float kHalfMax = 65504.0;  // largest half float (the RG16F / RGBA16F motion targets)
+
 float4 VSMain(uint id : SV_VertexID) : SV_Position {
     const float2 p = float2((id << 1) & 2, id & 2);
     return float4(p * 2.0 - 1.0, 0.0, 1.0);
@@ -47,7 +49,7 @@ float LinearDepth(float4 dp, float ndc) {
 [[vk::combinedImageSampler]][[vk::binding(2, 0)]] SamplerState HistSmp;
 [[vk::combinedImageSampler]][[vk::binding(3, 0)]] Texture2D<float> PrevDepthTex;
 [[vk::combinedImageSampler]][[vk::binding(3, 0)]] SamplerState PrevDepthSmp;
-[[vk::combinedImageSampler]][[vk::binding(4, 0)]] Texture2D<float4> VelTex;  // previous uv, previous NDC depth, 1 = written
+[[vk::combinedImageSampler]][[vk::binding(4, 0)]] Texture2D<float4> VelTex;  // pixels moved, previous view distance, 1 = written
 [[vk::combinedImageSampler]][[vk::binding(4, 0)]] SamplerState VelSmp;
 [[vk::combinedImageSampler]][[vk::binding(5, 0)]] Texture2D<float> ReactiveTex;  // #1374 R8: 1 = take the current frame
 [[vk::combinedImageSampler]][[vk::binding(5, 0)]] SamplerState ReactiveSmp;
@@ -99,15 +101,14 @@ float4 HistoryCatmullRom(float2 uv) {
 }
 
 // 0 = the history's depth agrees with where the reprojection says it should be, 1 = it does not (disoccluded).
-// `expected` is the previous-frame NDC depth of the reprojected point, `puv` its previous-frame position.
-float Disocclusion(float expected, float2 puv, int2 last) {
-    const float dExp = LinearDepth(PC.DepthPrev, expected);
+// `dExp` is the previous-frame view distance of the reprojected point (known up to `dMax`), `puv` its previous-frame position.
+float Disocclusion(float dExp, float dMax, float2 puv, int2 last) {
     const float2 sp = puv * PC.Texel.zw - 0.5;
     const int2 b = int2(floor(sp));
     float best = 1e9;
     [unroll] for (int i = 0; i < 4; ++i) {
         const int2 q = clamp(b + int2(i & 1, i >> 1), int2(0, 0), last);
-        best = min(best, abs(PrevDepthTex.Load(int3(q, 0)) - dExp));
+        best = min(best, abs(min(PrevDepthTex.Load(int3(q, 0)), dMax) - dExp));
     }
     const float rel = best / max(abs(dExp), 1e-3);
     return saturate((rel - kDisoccLo) / (kDisoccHi - kDisoccLo));
@@ -142,20 +143,22 @@ float4 PSResolve(float4 pos : SV_Position) : SV_Target0 {
     // An instance that moved: where its surface point stood last frame (own motion + camera), and its depth there.
     const float4 vel = PC.Params.w > 0.5 ? VelTex.Load(int3(nearest_px, 0)) : float4(0.0, 0.0, 0.0, 0.0);
     float2 puv;
-    float expected;  // previous-frame NDC depth of the reprojected point
+    float expected;  // previous-frame view distance of the reprojected point
+    float farthest = 1e30;  // the largest distance `expected` can hold
     if (vel.w > 0.5) {
-        puv = vel.xy;
+        puv = (float2(nearest_px) + 0.5 + vel.xy) * PC.Texel.xy;
         expected = vel.z;
+        farthest = kHalfMax;
     } else {
         const float4 clip = float4(dot(PC.Reproj[0], ndc), dot(PC.Reproj[1], ndc), dot(PC.Reproj[2], ndc), dot(PC.Reproj[3], ndc));
         if (clip.w <= 1e-6) return cur;
         const float2 pn = clip.xy / clip.w;
         puv = float2(pn.x * 0.5 + 0.5, 0.5 - pn.y * 0.5);
-        expected = clip.z / clip.w;
+        expected = LinearDepth(PC.DepthPrev, clip.z / clip.w);
     }
     if (any(puv < 0.0) || any(puv > 1.0)) return cur;  // came from off screen: nothing to accumulate
     // Sky / far plane carries no usable depth: nothing to test there.
-    const float disocc = nearest < 0.99999 ? Disocclusion(expected, puv, last) : 0.0;
+    const float disocc = nearest < 0.99999 ? Disocclusion(expected, farthest, puv, last) : 0.0;
     if (disocc >= 1.0) return cur;
     float4 hist = HistoryCatmullRom(puv);
     const float moved = length((puv - uv) * PC.Texel.zw);  // pixels the history shifted by
@@ -217,9 +220,10 @@ float4 PSSharpen(float4 pos : SV_Position) : SV_Target0 {
 
 #ifdef MOTION
 // [port] FSR inputs (render/src/fsr.cpp, alamo/render/upscale.hpp): per render pixel, the motion vector FSR wants - the
-// pixel's surface point from where it is now (un-jittered) to where it was in the previous frame's image, in uv units
-// (FSR scales it by the render size) - and the raw 0..1 scene depth as R32F (FSR samples it as a colour texture).
-// Params: x / y this frame's jitter in uv (jittered uv - un-jittered uv), z reset (> 0.5: no vectors), w 1 = velocity
+// pixel's surface point from where it is now (un-jittered) to where it was in the previous frame's image, in render
+// pixels, +y down - and the raw 0..1 scene depth as R32F (FSR samples it as a colour texture). The vectors are RG16F:
+// pixels, not uv, because a uv move under a quarter pixel at 4K is a denormal half float, which a driver may flush to 0.
+// Params: x / y this frame's jitter in render pixels (jittered - un-jittered), z reset (> 0.5: no vectors), w 1 = velocity
 // target valid (the movers' own motion, taa_velocity.hlsl, else the camera reprojection through Reproj).
 [[vk::combinedImageSampler]][[vk::binding(0, 0)]] Texture2D<float> MvDepthTex;
 [[vk::combinedImageSampler]][[vk::binding(0, 0)]] SamplerState MvDepthSmp;
@@ -239,19 +243,18 @@ MotionOut PSMotion(float4 pos : SV_Position) {
     o.mv = float2(0.0, 0.0);
     if (PC.Params.z > 0.5) return o;
     const float2 uv = (float2(p) + 0.5) * PC.Texel.xy;  // jittered sample position
-    const float2 uv_now = uv - PC.Params.xy;             // the same surface point under the un-jittered camera
     const float4 vel = PC.Params.w > 0.5 ? MvVelTex.Load(int3(p, 0)) : float4(0.0, 0.0, 0.0, 0.0);
-    float2 puv;
+    float2 move;  // from the jittered sample to its previous position, pixels
     if (vel.w > 0.5) {
-        puv = vel.xy;
+        move = vel.xy;
     } else {
         const float4 ndc = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);  // render(): viewport Y flipped
         const float4 clip = float4(dot(PC.Reproj[0], ndc), dot(PC.Reproj[1], ndc), dot(PC.Reproj[2], ndc), dot(PC.Reproj[3], ndc));
         if (clip.w <= 1e-6) return o;  // behind the previous camera: no vector
         const float2 pn = clip.xy / clip.w;
-        puv = float2(pn.x * 0.5 + 0.5, 0.5 - pn.y * 0.5);
+        move = (float2(pn.x * 0.5 + 0.5, 0.5 - pn.y * 0.5) - uv) * PC.Texel.zw;
     }
-    o.mv = puv - uv_now;
+    o.mv = clamp(move + PC.Params.xy, -kHalfMax, kHalfMax);
     return o;
 }
 #endif

@@ -57,6 +57,10 @@ constexpr float kBias = 0.15f;
 constexpr float kIntensity = 1.6f;
 constexpr float kSharpness = 12.0f;  // blur / upsample: weight 0 at a view-distance difference of 1/12 of the distance
 constexpr float kMaxRadiusFraction = 0.25f;  // of the screen height
+// (visibility, view distance). Half floats are enough: the distance only weights neighbouring texels by similarity. Its
+// 1/2048 steps moved 4K land captures by at most 2 / 255 against RG32F (5 / 255 at full strength and a radius of 200).
+// The pass runs on land maps only, so the distances stay far below the largest half (65504).
+constexpr rhi::Format kAoFormat = rhi::Format::RG16F;
 }  // namespace
 
 struct SsaoPass::Push {
@@ -89,8 +93,8 @@ bool SsaoPass::init(rhi::Context& ctx, rhi::Allocator& alloc, const rhi::Pipelin
     }
     const VkDescriptorSetLayout sets[1] = {set_layout_};
     layout_ = rhi::create_pipeline_layout(ctx, sets, sizeof(Push), VK_SHADER_STAGE_FRAGMENT_BIT);
-    ao_ = pipeline(0, VK_FORMAT_R32G32_SFLOAT);
-    blur_ = pipeline(1, VK_FORMAT_R32G32_SFLOAT);
+    ao_ = pipeline(0, rhi::to_vk(kAoFormat));
+    blur_ = pipeline(1, rhi::to_vk(kAoFormat));
     if (!layout_ || !ao_ || !blur_) {
         log::errorf("render", "ssao: pipeline creation failed");
         shutdown();
@@ -176,7 +180,7 @@ bool SsaoPass::record(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget&
     const VkExtent2D ext = depth_src.extent();
     if (!targets_) {
         rhi::RenderTargetDesc td;
-        td.color = rhi::Format::RG32F;
+        td.color = kAoFormat;
         td.scale = 0.5f;
         td.name = "ssao A";
         targets_ = ao_a_.init(*alloc_, td, ext);
