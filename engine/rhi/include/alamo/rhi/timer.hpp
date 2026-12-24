@@ -9,6 +9,10 @@
 //   timer.end_scope(f->cmd(), s);
 //   for (auto& r : timer.results()) ...           // results of the last completed use of a slot
 //
+// A scope begins when all earlier work on the queue has finished, so scopes recorded back to back do not overlap and
+// add up to the scope around them. A name used several times in one frame is one result: the sum of its scopes.
+// By convention a scope inside another is named "<outer>.<part>".
+//
 // Not thread-safe: record scopes from the thread that owns the command buffer passed in.
 #pragma once
 #include <cstdint>
@@ -43,7 +47,7 @@ public:
     // results first; the caller guarantees that frame has completed (FrameRing::begin_frame does).
     void begin_frame(VkCommandBuffer cmd, uint32_t slot);
     uint32_t begin_scope(VkCommandBuffer cmd, const char* name,
-                         VkPipelineStageFlags2 stage = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT);
+                         VkPipelineStageFlags2 stage = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
     void end_scope(VkCommandBuffer cmd, uint32_t scope,
                    VkPipelineStageFlags2 stage = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT);
     // Reads the slot now (non-blocking). False if the queries are not available yet.
@@ -64,6 +68,26 @@ private:
     uint64_t mask_ = ~0ull;
     double ns_per_tick_ = 1.0;
     std::vector<GpuTimerResult> results_;
+};
+
+// One GpuTimer scope, ended by close() or the destructor. A null timer records nothing.
+class GpuTimerScope {
+public:
+    GpuTimerScope(GpuTimer* timer, VkCommandBuffer cmd, const char* name)
+        : timer_(timer), cmd_(cmd), id_(timer ? timer->begin_scope(cmd, name) : 0u) {}
+    ~GpuTimerScope() { close(); }
+    GpuTimerScope(const GpuTimerScope&) = delete;
+    GpuTimerScope& operator=(const GpuTimerScope&) = delete;
+
+    void close() {
+        if (timer_) timer_->end_scope(cmd_, id_);
+        timer_ = nullptr;
+    }
+
+private:
+    GpuTimer* timer_;
+    VkCommandBuffer cmd_;
+    uint32_t id_;
 };
 
 }  // namespace alamo::rhi
