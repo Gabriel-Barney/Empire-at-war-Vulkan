@@ -6,7 +6,7 @@
 //   2. the pause key holds the owner's ticks and a second press resumes them;
 //   3. the holocron (advisor key, then the tech tree page) opens from the published panels and Esc closes it;
 //   4. Save from the in-game menu's action writes a file through the owner's checkpoint, and Load of it replaces the
-//      session on the same dedicated host: the galaxy runs on from the save's tick;
+//      session with a new dedicated host: the galaxy runs on from the save's tick;
 //   5. #2070: Quit to the main menu and Load of the same save from there: a dedicated host again, not an inline session;
 //   6. #2069 / #2071: a space skirmish on the dedicated sim thread, driven by the probes' published state: select all, a
 //      control group, a move order and the forces fighting; the battle cam (Movie Mode) starts and keeps running;

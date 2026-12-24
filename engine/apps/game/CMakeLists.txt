@@ -638,7 +638,7 @@ function(alamo_game_add_exe)
                                                  --saves-dir ${_smoke_out}/saveload_saves)
   set_tests_properties(alamo_game_smoke_saveload PROPERTIES TIMEOUT 1800 FIXTURES_SETUP alamo_game_smoke_saveload_run)
   # #2046: a Galactic Conquest on the dedicated sim thread driven through the App (app_script_dedicated.cpp): start, the
-  # galaxy ticking on the owner, pause / resume, the holocron, Save and Load on the same dedicated host, a Load from the main menu, a fought space skirmish and a shutdown
+  # galaxy ticking on the owner, pause / resume, the holocron, Save and Load on a dedicated host, a Load from the main menu, a fought space skirmish and a shutdown
   # with the session live. PNGs game_smoke_dedicated_*.png; its own saves folder.
   add_test(NAME alamo_game_smoke_dedicated COMMAND alamo_game --smoke dedicated --hidden --audio null --png-dir ${_smoke_out}
                                                   --saves-dir ${_smoke_out}/dedicated_saves)
