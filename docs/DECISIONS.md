@@ -713,6 +713,10 @@ Why: pull requests land one at a time and up to date, so `main` rebuilt what had
 merges had the pull request's tree, and `main`'s runs took 54 of the 123 minutes. The seed trusts objects compiled by a
 same-repository branch, whose authors can already land code here. Forks are excluded.
 
+Extended the same day (Gabriel): a push that adds only prose or skills to a commit of `main` whose own `landing` passed
+also skips the engine job, as such a pull request already does. If that earlier run is unfinished or failed, the push
+gets the full run.
+
 ## Big-file splits are by position, with named-namespace helpers
 
 Gabriel, 2026-11-13 (roadmap bo3).
