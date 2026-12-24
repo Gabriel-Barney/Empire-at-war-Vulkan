@@ -287,9 +287,10 @@ ScriptStep step_shot(std::string file) {
 ScriptStep step_ticks(std::string name, uint64_t n) {
     auto start = std::make_shared<uint64_t>(~uint64_t{0});
     return {std::move(name), [start, n](AppProbe& a, ui::InputFrame&) {
-                if (!a.session()) return false;
-                if (*start == ~uint64_t{0}) *start = a.session()->ticks();
-                return a.session()->ticks() >= *start + n;
+                if (!a.session() && !a.dedicated_live()) return false;
+                const uint64_t now = a.session() ? a.session()->ticks() : a.live_tick();
+                if (*start == ~uint64_t{0}) *start = now;
+                return now >= *start + n;
             },
             20000};
 }

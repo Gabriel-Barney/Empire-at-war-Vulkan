@@ -217,6 +217,7 @@ public:
     virtual bool dedicated_live() const = 0;
     virtual uint64_t live_tick() const = 0;
     virtual bool sim_paused() const = 0;
+    // These two run on the live session, which only inline play may touch: null / "" on the dedicated sim thread.
     virtual const alamo::CrcRegistry* crc_registry() = 0;  // the session's per-tick CRC systems (null: no session)
     virtual std::string check_save() = 0;                       // the session's save refusal ("" = it can be saved)
     virtual int32_t local_player() const = 0;

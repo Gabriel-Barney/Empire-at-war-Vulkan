@@ -246,9 +246,6 @@ float App::shot_z_adjust(objects::TypeIndex type) const {
 
 // ---- #462 the battle cam (docs/re/BATTLE_CAM.md) ------------------------------------------------------------------------
 namespace {
-// The land clash list as the battle cam walks it (land mode +0x3f8). [port] The melee clashes, then the action clashes,
-// in start order; a clash is known by its kind and first participant. Its participants: the two heroes, or the
-// action's objects.
 bool modifier_key(uint32_t k) { return k == ui::vk::kShift || k == ui::vk::kControl || k == ui::vk::kAlt || (k >= 0xA0u && k <= 0xA5u); }
 }  // namespace
 
@@ -278,7 +275,7 @@ BattleCamPicks App::battle_cam_picks() {
         half_extents = shot_half_extents(o->type);
         return true;
     };
-    // 0x4a4ac0 on the land clash list.
+    // 0x4a4ac0 on the land clash list (BattleSceneFacts::clashes).
     p.clash = [this](uint64_t after, BattleCamShot& out) {
         const auto scene = battle_scene();
         if (!scene || bview_.space()) return false;  // space and galactic have no clash list (vf +0x210 = null)

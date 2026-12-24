@@ -38,7 +38,8 @@ struct BattleSceneFacts {
         bool locomotor = false, team = false, transport = false;
         bool flying = false;  // its type's locomotor in this mode is FLYING_LOCOMOTOR
     };
-    // One land hero clash: `key` tells it apart from the others while it lasts.
+    // The land clash list as the battle cam walks it (land mode +0x3f8). [port] The melee clashes, then the action clashes,
+    // in start order; `key` is the clash's kind and first participant, `who` the two heroes or the action's objects.
     struct Clash {
         uint64_t key = 0;
         std::vector<objects::ObjectId> who;
