@@ -5,7 +5,8 @@
                       which jobs a change needs: prints each path's class and writes code=, launcher= and
                       simulation=true|false to GITHUB_OUTPUT; a simulation change (tests/simulation_paths.txt) whose
                       pull request description F has no 'Behaviour:' line fails, and so does a changed behaviour check
-                      reference (tests/goldens/behaviour/, other than a new one) under 'Behaviour: none'
+                      reference (tests/goldens/behaviour/, other than a new one) under 'Behaviour: none'. A push to main
+                      needs every job, but not the engine when it adds only docs or skills to a commit that passed
   landing_gate.py tested-run --tree SHA --repository-id N
                       for a push to main: writes tested_run=<id of the pull request run that already passed on exactly
                       this source tree>, or nothing, to GITHUB_OUTPUT
@@ -179,11 +180,24 @@ def tested_run(tree: str, repository_id: int, api) -> str:
         details = api(f"actions/runs/{run['id']}")
         if details["event"] != "pull_request" or details["path"] != ".github/workflows/landing.yml":
             continue
-        # The required job, not the run: the run can still be finishing when the merge it allowed is pushed.
-        jobs = api(f"actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
-        if any(j["name"] == "landing" and j["conclusion"] == "success" for j in jobs):
+        if _landing_passed(run["id"], api):
             return str(run["id"])
     return ""
+
+
+def _landing_passed(run_id: int, api) -> bool:
+    # The required job, not the run: the run can still be finishing when the merge it allowed is pushed.
+    jobs = api(f"actions/runs/{run_id}/jobs?per_page=100")["jobs"]
+    return any(j["name"] == "landing" and j["conclusion"] == "success" for j in jobs)
+
+
+def docs_only_files(base: str, head: str, api, changed_files) -> list[str]:
+    """The files a push to main changed, when all are docs or skills and landing passed on main at base; else []."""
+    files = changed_files(base, head)
+    if not files or needs_code(files) or needs_launcher(files):
+        return []
+    runs = api(f"actions/workflows/landing.yml/runs?head_sha={base}&event=push&branch=main")["workflow_runs"]
+    return files if any(_landing_passed(run["id"], api) for run in runs) else []
 
 
 def _gh_api(path: str) -> dict:
@@ -191,10 +205,13 @@ def _gh_api(path: str) -> dict:
                                      encoding="utf-8", check=True).stdout)
 
 
+_LOOKUP_ERRORS = (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError)
+
+
 def cmd_tested_run(a: argparse.Namespace, api=_gh_api) -> int:
     try:
         run = tested_run(a.tree, a.repository_id, api)
-    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError) as e:
+    except _LOOKUP_ERRORS as e:
         print(f"::warning::cannot look up an earlier run of this tree, so the engine job runs in full: {e!r}")
         run = ""
     print(f"tree {a.tree}: {f'passed in run {run}' if run else 'no passing pull request run, full check'}")
@@ -222,22 +239,33 @@ def _added_files(base: str, head: str) -> list[str]:
     return [f for f in out.splitlines() if f]
 
 
-def cmd_classify(a: argparse.Namespace, changed_files=_changed_files, added_files=_added_files) -> int:
-    skills = False
-    if a.event != "pull_request":
-        # A push to main needs the engine and launcher checks both, and its run seeds the caches pull requests restore.
-        # An earlier run on the same tree can stand in for the engine job (tested_run, verdict).
-        code, launcher, sim = True, True, []
-        print("not a pull request: full check")
-    else:
+def cmd_classify(a: argparse.Namespace, changed_files=_changed_files, added_files=_added_files, api=_gh_api) -> int:
+    files, sim, skills = [], set(), False
+    if a.event == "pull_request":
         files = changed_files(a.base, a.head)
         code, launcher = needs_code(files), needs_launcher(files)
         sim = set(simulation_paths(files, load_simulation_patterns()))
-        for f in files:
-            shared = " (and launcher)" if f in _LAUNCHER_SHARED else ""
-            kind = path_class(f)
-            skills |= kind == "skills"
-            print(f"{kind}{shared}{' (simulation)' if f in sim else ''}: {f}")
+    else:
+        # A push to main or a manual run needs the engine and launcher checks both. For a push, the previous commit's run
+        # (docs_only_files) or an earlier run on the same tree (tested_run, verdict) can stand in for the engine job.
+        if a.event == "push":
+            try:
+                files = docs_only_files(a.base, a.head, api, changed_files)
+            except (GateError, *_LOOKUP_ERRORS) as e:
+                print(f"::warning::cannot classify this push, so it gets a full check: {e!r}")
+        code, launcher = not files, True
+        if code:
+            print("not a pull request: full check")
+        else:
+            print(f"only docs or skills changed since {a.base}, where landing passed: no engine job")
+            _append("GITHUB_STEP_SUMMARY", f"Engine check not repeated: only docs or skills changed since `{a.base}`, "
+                    "where `landing` passed.\n")
+    for f in files:
+        shared = " (and launcher)" if f in _LAUNCHER_SHARED else ""
+        kind = path_class(f)
+        skills |= kind == "skills"
+        print(f"{kind}{shared}{' (simulation)' if f in sim else ''}: {f}")
+    if a.event == "pull_request":
         body = ""
         if a.body_file:
             with open(a.body_file, encoding="utf-8") as fh:
@@ -281,7 +309,7 @@ def cmd_aggregate(a: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: list[str], changed_files=_changed_files, added_files=_added_files) -> int:
+def main(argv: list[str], changed_files=_changed_files, added_files=_added_files, api=_gh_api) -> int:
     if argv == ["selftest"]:
         return selftest()
     p = argparse.ArgumentParser(prog="landing_gate.py", description=__doc__,
@@ -302,9 +330,9 @@ def main(argv: list[str], changed_files=_changed_files, added_files=_added_files
     a = p.parse_args(argv)
     try:
         if a.command == "classify":
-            return cmd_classify(a, changed_files, added_files)
+            return cmd_classify(a, changed_files, added_files, api)
         if a.command == "tested-run":
-            return cmd_tested_run(a)
+            return cmd_tested_run(a, api)
         return cmd_aggregate(a)
     except GateError as e:
         print(f"::error::{e}")
@@ -315,7 +343,7 @@ def main(argv: list[str], changed_files=_changed_files, added_files=_added_files
 
 class _RunsMain:
     def run_main(self, argv: list[str], files: list[str] | None = None,
-                 added: list[str] | None = None) -> tuple[int, str, str, str]:
+                 added: list[str] | None = None, api=None) -> tuple[int, str, str, str]:
         """Runs main() as the workflow does; returns exit code, stdout, GITHUB_OUTPUT and GITHUB_STEP_SUMMARY."""
         with tempfile.TemporaryDirectory() as d:
             out_path, summary_path = os.path.join(d, "output"), os.path.join(d, "summary")
@@ -325,7 +353,7 @@ class _RunsMain:
             try:
                 with contextlib.redirect_stdout(buf):
                     code = main(argv, changed_files=lambda base, head: list(files or []),
-                                added_files=lambda base, head: list(added or []))
+                                added_files=lambda base, head: list(added or []), api=api)
             finally:
                 for k, v in old.items():
                     if v is None:
@@ -411,6 +439,31 @@ class _Tests(_RunsMain, unittest.TestCase):
                          "code=false\nlauncher=true\nsimulation=false\n")
         self.assertEqual(self.run_main(["classify", "--event", "push"])[2],
                          "code=true\nlauncher=true\nsimulation=false\n")
+
+    def test_push_of_docs_onto_a_passing_commit_needs_no_engine_job(self):
+        def push(files, landing="success", runs=({"id": 7},)):
+            replies = {"actions/workflows/landing.yml/runs?head_sha=b&event=push&branch=main":
+                           {"workflow_runs": list(runs)},
+                       "actions/runs/7/jobs?per_page=100": {"jobs": [{"name": "launcher", "conclusion": "success"},
+                                                                     {"name": "landing", "conclusion": landing}]}}
+            code, out, output, _ = self.run_main(["classify", "--event", "push", "--base", "b", "--head", "h"], files,
+                                                 api=replies.__getitem__)
+            self.assertEqual(code, 0, out)
+            return output
+        skipped, full = "code=false\nlauncher=true\nsimulation=false\n", "code=true\nlauncher=true\nsimulation=false\n"
+        self.assertEqual(push(["README.md", "docs/DECISIONS.md"]), skipped)
+        self.assertEqual(push(["docs/DECISIONS.md", "tools/skills.py"]), skipped + "skills=true\n")
+        for other in ("launcher/src/mods.rs", "tools/dev.py", "docs/re/xml_tags.md", "tools\\x.py"):
+            self.assertEqual(push(["README.md", other]), full, other)
+        self.assertEqual(push([]), full)
+        self.assertEqual(push(["README.md"], landing="failure"), full)
+        self.assertEqual(push(["README.md"], landing=None), full)  # still running
+        self.assertEqual(push(["README.md"], runs=()), full)
+
+        def broken(path):
+            raise subprocess.CalledProcessError(1, "gh")
+        self.assertEqual(self.run_main(["classify", "--event", "push"], ["README.md"], api=broken)[2], full)
+        self.assertEqual(self.run_main(["classify", "--event", "workflow_dispatch"], ["README.md"])[2], full)
 
     def test_classify_fails_closed_without_output(self):
         for files in ([], ["tools\\x.py"]):

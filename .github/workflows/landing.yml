@@ -7,7 +7,8 @@
 #                                  through sccache, or with the shared PCH when a pull request has no cache to restore,
 #                                  and the synthetic suite)
 # A change can need engine and launcher both; a push to main always runs both, except that a push whose exact source
-# tree already passed as a pull request runs seed (adds that run's compiler objects to main's cache) instead of engine.
+# tree already passed as a pull request runs seed (adds that run's compiler objects to main's cache) instead of engine,
+# and a push that adds only prose or skills to a commit that passed runs no engine.
 # Retail, Vulkan and trace evidence is a recorded local run, never hosted CI (docs/DECISIONS.md "Retail and GPU
 # evidence is a recorded local run").
 name: landing
@@ -54,8 +55,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # PRs need the merge base for the three-dot diff. --name-only --no-renames needs trees, not file contents.
-          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          # PRs need the merge base for the three-dot diff, pushes the previous tip. --name-only --no-renames needs
+          # trees, not file contents.
+          fetch-depth: 0
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /tools/landing_gate.py
@@ -69,7 +71,8 @@ jobs:
         with:
           python-version: "3.15"
       # tools/landing_gate.py (self-test: CTest alamo_landing_gate_selftest) prints each path's class and writes
-      # code= and launcher=true|false; an empty change list or a path it cannot classify fails the job. A simulation change
+      # code= and launcher=true|false; an empty change list or a path it cannot classify fails a pull request's job and
+      # gives a push the full check. A simulation change
       # (tests/simulation_paths.txt) fails without a "Behaviour:" line in the description (docs/SIMULATION.md "Declared
       # behaviour changes"), and so does a changed behaviour check reference under "Behaviour: none" (docs/SIMULATION.md
       # "Behaviour check"). The description is read now, not from the event, so re-running the failed jobs after
@@ -79,8 +82,8 @@ jobs:
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           PR: ${{ github.event.pull_request.number }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -95,7 +98,7 @@ jobs:
       # a manual run is always full.
       - id: tested
         name: Look for a pull request run that passed on this tree
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && steps.paths.outputs.code == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
