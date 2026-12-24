@@ -1193,9 +1193,21 @@ void test_sim_owner_galaxy_battle_mode_transition_1937(const Fixture& f) {
     std::error_code ec;
     remove_all_long(sk_root, ec);
 }
+// #2071: with a queue of 1 that drops the oldest, the galaxy -> battle -> galaxy transitions' discontinuities are
+// overwritten by later publications unless carried; the consumer must still see one.
+void test_dropped_discontinuity_carries_2071() {
+    game::SimOwnerPublication next, dropped;
+    dropped.discontinuity = true;
+    game::carry_dropped_publication(next, dropped);
+    CHECK(next.discontinuity);
+    game::SimOwnerPublication plain, quiet;
+    game::carry_dropped_publication(plain, quiet);
+    CHECK(!plain.discontinuity);
+}
 }  // namespace
 
 int main() {
+    test_dropped_discontinuity_carries_2071();
     Fixture f;
     CHECK(make_fixture(f));
     if (!g_fail) {
