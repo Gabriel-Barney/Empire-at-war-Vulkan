@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
+#include <utility>
 
 #include "alamo/core/log.hpp"
 #include "alamo/rhi/context.hpp"
@@ -11,7 +13,50 @@ namespace alamo::rhi {
 namespace {
 // Satisfies every bufferOffset rule we hit: texel/block size (1..16) and the transfer-queue 4-byte rule.
 constexpr uint64_t kStagingAlign = 16;
+
+// The two halves of a queue-family ownership transfer, from the barrier one queue would use. Layouts and ranges
+// stay equal in both, as the pairing requires.
+template <class Barrier>
+Barrier release_half(Barrier b, uint32_t src_family, uint32_t dst_family) {
+    b.dstStageMask = VK_PIPELINE_STAGE_2_NONE;
+    b.dstAccessMask = VK_ACCESS_2_NONE;
+    b.srcQueueFamilyIndex = src_family;
+    b.dstQueueFamilyIndex = dst_family;
+    return b;
+}
+template <class Barrier>
+Barrier acquire_half(Barrier b, uint32_t src_family, uint32_t dst_family) {
+    b.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
+    b.srcAccessMask = VK_ACCESS_2_NONE;
+    b.srcQueueFamilyIndex = src_family;
+    b.dstQueueFamilyIndex = dst_family;
+    return b;
+}
+
+template <class T>
+void move_append(std::vector<T>& to, std::vector<T>& from) {
+    to.insert(to.end(), std::make_move_iterator(from.begin()), std::make_move_iterator(from.end()));
+}
+
+// One range when the (distinct) subresources fill a mip x layer block, as every whole-image upload does; else one each.
+std::vector<VkImageSubresourceRange> covering_ranges(const Image& dst, std::span<const SubresourceData> subs) {
+    uint32_t m0 = subs[0].mip, m1 = m0, l0 = subs[0].layer, l1 = l0;
+    for (const SubresourceData& s : subs) {
+        m0 = std::min(m0, s.mip);
+        m1 = std::max(m1, s.mip);
+        l0 = std::min(l0, s.layer);
+        l1 = std::max(l1, s.layer);
+    }
+    const uint32_t mips = m1 - m0 + 1, layers = l1 - l0 + 1;
+    if (subs.size() == static_cast<size_t>(mips) * layers) return {{dst.aspect, m0, mips, l0, layers}};
+    std::vector<VkImageSubresourceRange> out;
+    out.reserve(subs.size());
+    for (const SubresourceData& s : subs) out.push_back({dst.aspect, s.mip, 1, s.layer, 1});
+    return out;
+}
 }  // namespace
+
+bool UploadBatch::submit() { return up_.submit_batch(*this); }
 
 Uploader::~Uploader() { shutdown(); }
 
@@ -34,7 +79,7 @@ bool Uploader::init(Context& ctx, Allocator& alloc, const UploaderDesc& desc) {
     ring_.reset(cap);
     chunk_limit_ = cap / 4;
     // Starts at 1 so a failed submit can hand its ring records an already-signalled value.
-    next_value_ = 1;
+    last_value_ = last_submitted_ = 1;
     if (!timeline_.init(ctx, 1, "upload timeline")) {
         shutdown();
         return false;
@@ -52,7 +97,11 @@ bool Uploader::init(Context& ctx, Allocator& alloc, const UploaderDesc& desc) {
 
 void Uploader::shutdown() {
     if (!ctx_) return;
-    if (timeline_.handle() && next_value_ > 1) timeline_.wait(next_value_);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        flush_locked();
+    }
+    if (timeline_.handle() && last_submitted_ > 1) timeline_.wait(last_submitted_);
     if (stats_.submits)
         log::infof("rhi", "uploads: %llu in %llu submits, %.1f MiB", static_cast<unsigned long long>(stats_.uploads),
                    static_cast<unsigned long long>(stats_.submits), static_cast<double>(stats_.bytes) / (1 << 20));
@@ -64,13 +113,14 @@ void Uploader::shutdown() {
     records_.clear();
     last_use_.clear();
     graphics_owned_.clear();
+    failed_.clear();
     fault_submits_ = 0;
     fault_waits_ = false;
     timeline_.shutdown();
     if (ring_buffer_) alloc_->destroy(ring_buffer_);
     ring_ptr_ = nullptr;
     ring_.reset(0);
-    next_value_ = acquired_through_ = 0;
+    last_value_ = last_submitted_ = acquired_through_ = 0;
     ctx_ = nullptr;
     alloc_ = nullptr;
 }
@@ -90,22 +140,24 @@ void Uploader::inject_faults_for_testing(uint32_t fail_submits, bool fail_waits)
     fault_waits_ = fail_waits;
 }
 
-bool Uploader::reserve(Job& job, uint64_t size, uint64_t& offset) {
+bool Uploader::reserve(Work& work, uint64_t handle, uint64_t size, uint64_t& offset) {
     std::unique_lock<std::mutex> lock(mutex_);
     for (;;) {
         retire_locked();
         if (auto o = ring_.allocate(size, kStagingAlign)) {
             records_.push_back(Record{ring_.marker(), 0});
-            job.records.push_back(&records_.back());
+            work.records.push_back(&records_.back());
+            work.bytes += size;
             offset = *o;
             stats_.bytes += size;
             return true;
         }
         if (size + kStagingAlign > ring_.capacity()) return false;
-        if (!job.records.empty()) {  // free our own reservations first, or we could wait on ourselves
+        if (!work.records.empty()) {  // free our own reservations first, or we could wait on ourselves
             // A failed partial submit dropped recorded copies (and the image's UNDEFINED ->
             // TRANSFER_DST barrier): the whole upload fails rather than finishing with holes.
-            if (!submit_locked(job)) {
+            append_locked(work, handle);
+            if (!flush_locked()) {
                 log::errorf("rhi", "upload: partial submit failed; upload abandoned");
                 return false;
             }
@@ -113,7 +165,9 @@ bool Uploader::reserve(Job& job, uint64_t size, uint64_t& offset) {
         }
         if (records_.empty()) return false;
         const uint64_t v = records_.front().value;
-        if (v) {
+        if (v > last_value_) {  // the open batch holds the space
+            flush_locked();
+        } else if (v) {
             const bool fail = fault_waits_;
             lock.unlock();
             const bool ok = !fail && timeline_.wait(v);
@@ -128,22 +182,142 @@ bool Uploader::reserve(Job& job, uint64_t size, uint64_t& offset) {
     }
 }
 
-void Uploader::abandon(Job& job) {
-    if (job.ops.empty() && job.records.empty()) return;
+void Uploader::abandon(Work& work) {
+    if (work.records.empty()) return;
     std::lock_guard<std::mutex> lock(mutex_);
     // Nothing reads these ring bytes: hand them the last really submitted value (already signalled
     // or pending), exactly as a failed submit does.
-    for (Record* r : job.records) r->value = next_value_;
-    job.ops.clear();
-    job.records.clear();
+    for (Record* r : work.records) r->value = last_submitted_;
+    work = {};
     submitted_cv_.notify_all();
 }
 
-uint64_t Uploader::submit(Job& job) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    const uint64_t value = submit_locked(job);
-    if (value) ++stats_.uploads;
+uint64_t Uploader::append_locked(Work& work, uint64_t handle) {
+    // A batch runs all its barriers around all its copies, so it holds one upload per destination.
+    if (open_handles_.contains(handle)) flush_locked();
+    const uint64_t value = last_value_ + 1;
+    for (Record* r : work.records) r->value = value;
+    move_append(open_.image_pre, work.image_pre);
+    move_append(open_.image_post, work.image_post);
+    move_append(open_.buffer_post, work.buffer_post);
+    move_append(open_.images, work.images);
+    move_append(open_.buffers, work.buffers);
+    move_append(open_.records, work.records);
+    open_.bytes += work.bytes;
+    open_handles_.insert(handle);
+    work = {};
+    submitted_cv_.notify_all();
     return value;
+}
+
+UploadTicket Uploader::complete(Work& work, uint64_t handle, UploadBatch* batch) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const uint64_t value = append_locked(work, handle);
+    if (batch && (batch->values_.empty() || batch->values_.back() != value)) batch->values_.push_back(value);
+    // A quarter of the ring starts copying at once: the GPU works while the batch fills, and the ring keeps space.
+    if ((!batch || open_.bytes >= chunk_limit_) && !flush_locked()) return {};
+    ++stats_.uploads;
+    return UploadTicket{value};
+}
+
+bool Uploader::submit_batch(UploadBatch& batch) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (batch.values_.empty()) return true;
+    if (batch.values_.back() > last_value_) flush_locked();
+    const bool ok = std::none_of(batch.values_.begin(), batch.values_.end(), [&](uint64_t v) { return failed_.contains(v); });
+    batch.values_.clear();
+    return ok;
+}
+
+Uploader::CmdSlot* Uploader::command_slot_locked() {
+    const uint64_t done = timeline_.value();
+    for (CmdSlot& s : cmds_)
+        if (s.value <= done) return &s;
+    auto ai = vk_struct<VkCommandBufferAllocateInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO);
+    ai.commandPool = pool_;
+    ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    ai.commandBufferCount = 1;
+    CmdSlot s;
+    if (!vk_check(ctx_->vkd().vkAllocateCommandBuffers(ctx_->device(), &ai, &s.cmd), "vkAllocateCommandBuffers(upload)"))
+        return nullptr;
+    cmds_.push_back(s);
+    return &cmds_.back();
+}
+
+bool Uploader::flush_locked() {
+    if (open_.records.empty()) return true;
+    const Work work = std::exchange(open_, {});
+    const std::unordered_set<uint64_t> handles = std::exchange(open_handles_, {});
+    const uint64_t value = ++last_value_;
+    const DeviceFns& fn = ctx_->vkd();
+    CmdSlot* slot = command_slot_locked();
+    bool ok = slot != nullptr;
+    std::vector<PendingAcquire> acquires;  // committed only if the submit succeeds
+    if (ok) {
+        VkCommandBuffer cmd = slot->cmd;
+        auto bi = vk_struct<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        fn.vkBeginCommandBuffer(cmd, &bi);
+        cmd_barrier(fn, cmd, work.image_pre);
+        const VkBuffer staging = ring_buffer_.handle;
+        for (const ImageCopies& c : work.images)
+            fn.vkCmdCopyBufferToImage(cmd, staging, c.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                      static_cast<uint32_t>(c.regions.size()), c.regions.data());
+        for (const BufferCopies& c : work.buffers)
+            fn.vkCmdCopyBuffer(cmd, staging, c.buffer, static_cast<uint32_t>(c.regions.size()), c.regions.data());
+        if (dedicated_) {
+            std::vector<VkImageMemoryBarrier2> images;
+            std::vector<VkBufferMemoryBarrier2> buffers;
+            for (const VkImageMemoryBarrier2& b : work.image_post) {
+                images.push_back(release_half(b, src_family_, dst_family_));
+                acquires.push_back(PendingAcquire{value, true, acquire_half(b, src_family_, dst_family_), {}});
+            }
+            for (const VkBufferMemoryBarrier2& b : work.buffer_post) {
+                buffers.push_back(release_half(b, src_family_, dst_family_));
+                acquires.push_back(PendingAcquire{value, false, {}, acquire_half(b, src_family_, dst_family_)});
+            }
+            cmd_barrier(fn, cmd, images, buffers);
+        } else {
+            cmd_barrier(fn, cmd, work.image_post, work.buffer_post);
+        }
+        fn.vkEndCommandBuffer(cmd);
+
+        auto cbi = vk_struct<VkCommandBufferSubmitInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO);
+        cbi.commandBuffer = cmd;
+        const VkSemaphoreSubmitInfo sig = semaphore_info(timeline_.handle(), value, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+        auto si = vk_struct<VkSubmitInfo2>(VK_STRUCTURE_TYPE_SUBMIT_INFO_2);
+        si.commandBufferInfoCount = 1;
+        si.pCommandBufferInfos = &cbi;
+        si.signalSemaphoreInfoCount = 1;
+        si.pSignalSemaphoreInfos = &sig;
+        if (fault_submits_) {
+            --fault_submits_;
+            log::errorf("rhi", "upload submit: injected failure (test)");
+            ok = false;
+        } else {
+            const Queue& q = dedicated_ ? ctx_->transfer() : ctx_->graphics();
+            ok = vk_check(q.submit({&si, 1}), "upload submit");
+        }
+    }
+    // A failed value is skipped, never reused: tickets of the batch may already be out, and the next submit's
+    // signal passes it. Host-signalling it could overtake pending lower values. The ring records and the command
+    // buffer get the last value that was really submitted, which is already signalled or will be.
+    if (ok) {
+        last_submitted_ = value;
+        ++stats_.submits;
+        pending_.insert(pending_.end(), acquires.begin(), acquires.end());
+        for (const uint64_t h : handles) last_use_[h] = value;
+        // The release to graphics is now submitted, so the transfer family no longer owns the buffer, whether or not
+        // record_acquires has run yet.
+        if (dedicated_)
+            for (const VkBufferMemoryBarrier2& b : work.buffer_post) graphics_owned_.insert(reinterpret_cast<uint64_t>(b.buffer));
+    } else {
+        failed_.insert(value);
+    }
+    if (slot) slot->value = last_submitted_;
+    for (Record* r : work.records) r->value = last_submitted_;
+    submitted_cv_.notify_all();
+    return ok;
 }
 
 UploadStats Uploader::stats() const {
@@ -151,261 +325,111 @@ UploadStats Uploader::stats() const {
     return stats_;
 }
 
-uint64_t Uploader::submit_locked(Job& job) {
-    if (job.ops.empty() && job.records.empty()) return 0;
-    const DeviceFns& fn = ctx_->vkd();
-    VkDevice dev = ctx_->device();
-
-    const uint64_t done = timeline_.value();
-    CmdSlot* slot = nullptr;
-    for (auto& s : cmds_)
-        if (s.value <= done) {
-            slot = &s;
-            break;
-        }
-    if (!slot) {
-        auto ai = vk_struct<VkCommandBufferAllocateInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO);
-        ai.commandPool = pool_;
-        ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        ai.commandBufferCount = 1;
-        CmdSlot s;
-        if (!vk_check(fn.vkAllocateCommandBuffers(dev, &ai, &s.cmd), "vkAllocateCommandBuffers(upload)")) return 0;
-        cmds_.push_back(s);
-        slot = &cmds_.back();
-    }
-
-    VkCommandBuffer cmd = slot->cmd;
-    auto bi = vk_struct<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
-    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    fn.vkBeginCommandBuffer(cmd, &bi);
-    const VkBuffer staging = ring_buffer_.handle;
-    const uint64_t value = next_value_ + 1;
-    std::vector<PendingAcquire> fresh;  // committed only if the submit succeeds
-    for (const Op& op : job.ops) {
-        switch (op.kind) {
-            case OpKind::ImagePre: {
-                const VkImageMemoryBarrier2 b = image_barrier(
-                    op.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_NONE,
-                    VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, op.range);
-                cmd_barrier(fn, cmd, b);
-                break;
-            }
-            case OpKind::ImageCopy:
-                fn.vkCmdCopyBufferToImage(cmd, staging, op.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &op.image_copy);
-                break;
-            case OpKind::ImagePost: {
-                const StateInfo fin = state_info(op.final_state);
-                if (dedicated_) {
-                    VkImageMemoryBarrier2 rel = image_barrier(op.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, fin.layout,
-                                                              VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                                              VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE, op.range);
-                    rel.srcQueueFamilyIndex = src_family_;
-                    rel.dstQueueFamilyIndex = dst_family_;
-                    cmd_barrier(fn, cmd, rel);
-                    VkImageMemoryBarrier2 acq = rel;
-                    acq.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
-                    acq.srcAccessMask = VK_ACCESS_2_NONE;
-                    acq.dstStageMask = fin.stages ? fin.stages : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-                    acq.dstAccessMask = fin.access;
-                    fresh.push_back(PendingAcquire{value, true, acq, {}});
-                } else {
-                    const VkImageMemoryBarrier2 b = image_barrier(
-                        op.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, fin.layout, VK_PIPELINE_STAGE_2_COPY_BIT,
-                        VK_ACCESS_2_TRANSFER_WRITE_BIT, fin.stages ? fin.stages : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                        fin.access, op.range);
-                    cmd_barrier(fn, cmd, b);
-                }
-                break;
-            }
-            case OpKind::BufferCopy: fn.vkCmdCopyBuffer(cmd, staging, op.buffer, 1, &op.buffer_copy); break;
-            case OpKind::BufferPost: {
-                if (dedicated_) {
-                    VkBufferMemoryBarrier2 rel = buffer_barrier(op.buffer, VK_PIPELINE_STAGE_2_COPY_BIT,
-                                                                VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_NONE,
-                                                                VK_ACCESS_2_NONE, op.buffer_copy.dstOffset,
-                                                                op.buffer_copy.size);
-                    rel.srcQueueFamilyIndex = src_family_;
-                    rel.dstQueueFamilyIndex = dst_family_;
-                    cmd_barrier(fn, cmd, {}, std::span<const VkBufferMemoryBarrier2>(&rel, 1));
-                    VkBufferMemoryBarrier2 acq = rel;
-                    acq.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
-                    acq.srcAccessMask = VK_ACCESS_2_NONE;
-                    acq.dstStageMask = op.dst_stages;
-                    acq.dstAccessMask = op.dst_access;
-                    fresh.push_back(PendingAcquire{value, false, {}, acq});
-                } else {
-                    const VkBufferMemoryBarrier2 b =
-                        buffer_barrier(op.buffer, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                       op.dst_stages, op.dst_access, op.buffer_copy.dstOffset, op.buffer_copy.size);
-                    cmd_barrier(fn, cmd, {}, std::span<const VkBufferMemoryBarrier2>(&b, 1));
-                }
-                break;
-            }
-        }
-    }
-    fn.vkEndCommandBuffer(cmd);
-
-    auto cbi = vk_struct<VkCommandBufferSubmitInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO);
-    cbi.commandBuffer = cmd;
-    const VkSemaphoreSubmitInfo sig = semaphore_info(timeline_.handle(), value, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
-    auto si = vk_struct<VkSubmitInfo2>(VK_STRUCTURE_TYPE_SUBMIT_INFO_2);
-    si.commandBufferInfoCount = 1;
-    si.pCommandBufferInfos = &cbi;
-    si.signalSemaphoreInfoCount = 1;
-    si.pSignalSemaphoreInfos = &sig;
-    const Queue& q = dedicated_ ? ctx_->transfer() : ctx_->graphics();
-    bool ok = false;
-    if (fault_submits_) {
-        --fault_submits_;
-        log::errorf("rhi", "upload submit: injected failure (test)");
-    } else {
-        ok = vk_check(q.submit({&si, 1}), "upload submit");
-    }
-    // On failure the value is not consumed (host-signalling it could overtake pending lower values);
-    // the ring records and the command buffer get the last value that was really submitted, which
-    // is already signalled or will be, and the upload is reported as failed (ticket 0).
-    if (ok) {
-        next_value_ = value;
-        ++stats_.submits;
-        pending_.insert(pending_.end(), fresh.begin(), fresh.end());
-        for (const Op& op : job.ops) {
-            const uint64_t h = op.image ? reinterpret_cast<uint64_t>(op.image) : reinterpret_cast<uint64_t>(op.buffer);
-            last_use_[h] = value;
-            // Dedicated queue: the release to graphics is now submitted, so the transfer family no
-            // longer owns the buffer, whether or not record_acquires has run yet.
-            if (dedicated_ && op.kind == OpKind::BufferPost) graphics_owned_.insert(h);
-        }
-    }
-    slot->value = next_value_;
-    for (Record* r : job.records) r->value = next_value_;
-    job.ops.clear();
-    job.records.clear();
-    submitted_cv_.notify_all();
-    return ok ? value : 0;
-}
-
 UploadTicket Uploader::upload_buffer(const Buffer& dst, VkDeviceSize dst_offset, std::span<const uint8_t> data,
-                                     VkPipelineStageFlags2 dst_stages, VkAccessFlags2 dst_access) {
+                                     VkPipelineStageFlags2 dst_stages, VkAccessFlags2 dst_access, UploadBatch* batch) {
     // Overflow-safe form of dst_offset + size > dst.size.
     if (!ctx_ || !dst || data.empty() || data.size() > dst.size || dst_offset > dst.size - data.size()) {
         log::errorf("rhi", "upload_buffer: bad arguments");
         return {};
     }
+    const uint64_t handle = reinterpret_cast<uint64_t>(dst.handle);
     if (dedicated_ && (dst_offset != 0 || data.size() != dst.size)) {
         // A partial update on the transfer family would need a graphics-side release first to keep
         // the untouched bytes valid; that is only safe if graphics never owned the buffer.
         std::lock_guard<std::mutex> lock(mutex_);
-        if (graphics_owned_.count(reinterpret_cast<uint64_t>(dst.handle))) {
+        if (open_handles_.contains(handle)) flush_locked();  // its release decides the owner
+        if (graphics_owned_.contains(handle)) {
             log::errorf("rhi", "upload_buffer: partial re-upload of a graphics-owned buffer through the transfer "
                                "queue is not supported (overwrite it whole, or use an Uploader with "
                                "use_transfer_queue = false)");
             return {};
         }
     }
-    Job job;
-    bool ok = true;
+    Work work;
     for (uint64_t pos = 0; pos < data.size();) {
         const uint64_t n = std::min<uint64_t>(chunk_limit_, data.size() - pos);
         uint64_t off = 0;
-        if (!reserve(job, n, off)) {
-            ok = false;
-            break;
+        if (!reserve(work, handle, n, off)) {
+            abandon(work);
+            return {};
         }
         std::memcpy(ring_ptr_ + off, data.data() + pos, static_cast<size_t>(n));
         alloc_->flush(ring_buffer_.alloc, off, n);
-        Op op;
-        op.kind = OpKind::BufferCopy;
-        op.buffer = dst.handle;
-        op.buffer_copy = {off, dst_offset + pos, n};
-        job.ops.push_back(op);
+        if (work.buffers.empty()) work.buffers.push_back({dst.handle, {}});
+        work.buffers.back().regions.push_back({off, dst_offset + pos, n});
         pos += n;
     }
-    if (ok) {
-        Op post;
-        post.kind = OpKind::BufferPost;
-        post.buffer = dst.handle;
-        post.buffer_copy = {0, dst_offset, data.size()};
-        post.dst_stages = dst_stages;
-        post.dst_access = dst_access;
-        job.ops.push_back(post);
-    }
-    if (!ok) {
-        abandon(job);
-        return {};
-    }
-    return UploadTicket{submit(job)};
+    work.buffer_post.push_back(buffer_barrier(dst.handle, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                              dst_stages, dst_access, dst_offset, data.size()));
+    return complete(work, handle, batch);
 }
 
-UploadTicket Uploader::upload_image(const Image& dst, std::span<const SubresourceData> subs, ImageState final_state) {
-    if (!ctx_ || !dst) return {};
+UploadTicket Uploader::upload_image(const Image& dst, std::span<const SubresourceData> subs, ImageState final_state,
+                                    UploadBatch* batch) {
+    if (!ctx_ || !dst || subs.empty()) return {};
     const FormatInfo& fi = format_info(dst.format);
-    Job job;
-    bool ok = true;
+    std::vector<uint8_t> listed(static_cast<size_t>(dst.mips) * dst.layers, 0);
     for (const SubresourceData& sub : subs) {
-        if (sub.mip >= dst.mips || sub.layer >= dst.layers) {
-            log::errorf("rhi", "upload_image: subresource mip %u layer %u out of range", sub.mip, sub.layer);
-            ok = false;
-            break;
+        if (sub.mip >= dst.mips || sub.layer >= dst.layers || listed[static_cast<size_t>(sub.layer) * dst.mips + sub.mip]++) {
+            log::errorf("rhi", "upload_image: subresource mip %u layer %u out of range or listed twice", sub.mip, sub.layer);
+            return {};
         }
+        const uint64_t expect = volume_mip_size(dst.format, dst.width, dst.height, dst.depth, sub.mip);
+        if (sub.bytes.size() != expect) {
+            log::errorf("rhi", "upload_image: mip %u has %zu bytes, expected %llu", sub.mip, sub.bytes.size(),
+                        static_cast<unsigned long long>(expect));
+            return {};
+        }
+    }
+    const uint64_t handle = reinterpret_cast<uint64_t>(dst.handle);
+    const std::vector<VkImageSubresourceRange> ranges = covering_ranges(dst, subs);
+    Work work;
+    for (const VkImageSubresourceRange& range : ranges)
+        work.image_pre.push_back(image_barrier(dst.handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                               VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_COPY_BIT,
+                                               VK_ACCESS_2_TRANSFER_WRITE_BIT, range));
+    for (const SubresourceData& sub : subs) {
         const uint32_t w = mip_extent(dst.width, sub.mip);
         const uint32_t h = mip_extent(dst.height, sub.mip);
         const uint32_t dz = mip_extent(dst.depth, sub.mip);  // 3D: slices of this mip (1 for 2D)
         const uint64_t slice_bytes = subresource_size(dst.format, w, h);
-        const uint64_t expect = slice_bytes * dz;
-        if (sub.bytes.size() != expect) {
-            log::errorf("rhi", "upload_image: mip %u has %zu bytes, expected %llu", sub.mip, sub.bytes.size(),
-                        static_cast<unsigned long long>(expect));
-            ok = false;
-            break;
-        }
-        Op pre;
-        pre.kind = OpKind::ImagePre;
-        pre.image = dst.handle;
-        pre.range = {dst.aspect, sub.mip, 1, sub.layer, 1};
-        job.ops.push_back(pre);
-
         const uint64_t pitch = row_pitch(dst.format, w);
         const uint32_t rows = block_rows(dst.format, h);
         const uint32_t rows_per = static_cast<uint32_t>(std::max<uint64_t>(1, chunk_limit_ / pitch));
-        for (uint32_t z = 0; z < dz && ok; ++z) {
-          for (uint32_t r0 = 0; r0 < rows && ok;) {
-            const uint32_t n = std::min(rows_per, rows - r0);
-            const uint64_t bytes = pitch * n;
-            uint64_t off = 0;
-            if (!reserve(job, bytes, off)) {
-                ok = false;
-                break;
+        for (uint32_t z = 0; z < dz; ++z) {
+            for (uint32_t r0 = 0; r0 < rows;) {
+                const uint32_t n = std::min(rows_per, rows - r0);
+                const uint64_t bytes = pitch * n;
+                uint64_t off = 0;
+                if (!reserve(work, handle, bytes, off)) {
+                    abandon(work);
+                    return {};
+                }
+                std::memcpy(ring_ptr_ + off, sub.bytes.data() + slice_bytes * z + pitch * r0, static_cast<size_t>(bytes));
+                alloc_->flush(ring_buffer_.alloc, off, bytes);
+                const uint32_t y = r0 * fi.block_h;
+                VkBufferImageCopy region{};
+                region.bufferOffset = off;
+                region.imageSubresource = {dst.aspect, sub.mip, sub.layer, 1};
+                region.imageOffset = {0, static_cast<int32_t>(y), static_cast<int32_t>(z)};
+                region.imageExtent = {w, std::min(n * static_cast<uint32_t>(fi.block_h), h - y), 1};
+                if (work.images.empty()) work.images.push_back({dst.handle, {}});
+                work.images.back().regions.push_back(region);
+                r0 += n;
             }
-            std::memcpy(ring_ptr_ + off, sub.bytes.data() + slice_bytes * z + pitch * r0, static_cast<size_t>(bytes));
-            alloc_->flush(ring_buffer_.alloc, off, bytes);
-            Op cp;
-            cp.kind = OpKind::ImageCopy;
-            cp.image = dst.handle;
-            const uint32_t y = r0 * fi.block_h;
-            cp.image_copy.bufferOffset = off;
-            cp.image_copy.imageSubresource = {dst.aspect, sub.mip, sub.layer, 1};
-            cp.image_copy.imageOffset = {0, static_cast<int32_t>(y), static_cast<int32_t>(z)};
-            cp.image_copy.imageExtent = {w, std::min(n * static_cast<uint32_t>(fi.block_h), h - y), 1};
-            job.ops.push_back(cp);
-            r0 += n;
-          }
         }
-        if (!ok) break;
-        Op post;
-        post.kind = OpKind::ImagePost;
-        post.image = dst.handle;
-        post.range = pre.range;
-        post.final_state = final_state;
-        job.ops.push_back(post);
     }
-    if (!ok) {
-        abandon(job);
-        return {};
-    }
-    return UploadTicket{submit(job)};
+    const StateInfo fin = state_info(final_state);
+    for (const VkImageSubresourceRange& range : ranges)
+        work.image_post.push_back(image_barrier(dst.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, fin.layout,
+                                                VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                                fin.stages ? fin.stages : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, fin.access,
+                                                range));
+    return complete(work, handle, batch);
 }
 
-UploadTicket Uploader::upload_image_chain(const Image& dst, std::span<const uint8_t> data, ImageState final_state) {
+UploadTicket Uploader::upload_image_chain(const Image& dst, std::span<const uint8_t> data, ImageState final_state,
+                                          UploadBatch* batch) {
     const uint64_t total = dst.depth > 1 ? volume_chain_size(dst.format, dst.width, dst.height, dst.depth, dst.mips)
                                          : mip_chain_size(dst.format, dst.width, dst.height, dst.mips, dst.layers);
     if (data.size() != total) {
@@ -422,23 +446,38 @@ UploadTicket Uploader::upload_image_chain(const Image& dst, std::span<const uint
             subs.push_back({m, l, data.subspan(static_cast<size_t>(pos), static_cast<size_t>(n))});
             pos += n;
         }
-    return upload_image(dst, subs, final_state);
+    return upload_image(dst, subs, final_state, batch);
 }
 
-bool Uploader::is_complete(UploadTicket t) const { return t.value && timeline_.value() >= t.value; }
+bool Uploader::is_complete(UploadTicket t) {
+    if (!t.value) return false;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (t.value > last_value_) flush_locked();
+    return !failed_.contains(t.value) && timeline_.value() >= t.value;
+}
 
-bool Uploader::wait(UploadTicket t, uint64_t timeout_ns) const { return t.value && timeline_.wait(t.value, timeout_ns); }
+bool Uploader::wait(UploadTicket t, uint64_t timeout_ns) {
+    if (!t.value) return false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (t.value > last_value_) flush_locked();
+        if (failed_.contains(t.value)) return false;
+    }
+    return timeline_.wait(t.value, timeout_ns);
+}
 
 bool Uploader::ready(UploadTicket t) const {
     if (!t.value) return false;
-    if (!dedicated_) return true;
     std::lock_guard<std::mutex> lock(mutex_);
-    return t.value <= acquired_through_;
+    if (failed_.contains(t.value)) return false;
+    // One queue: the frame's submit comes after the batch's, so submitted is enough.
+    return t.value <= (dedicated_ ? acquired_through_ : last_value_);
 }
 
 AcquireResult Uploader::record_acquires(VkCommandBuffer graphics_cmd) {
     AcquireResult res;
     std::lock_guard<std::mutex> lock(mutex_);
+    flush_locked();
     const uint64_t done = timeline_.value();
     for (auto it = last_use_.begin(); it != last_use_.end();) {  // completed uploads need no forget() wait
         if (it->second <= done) it = last_use_.erase(it);
@@ -472,6 +511,7 @@ void Uploader::forget_handle(uint64_t handle, bool is_image) {
     uint64_t wait_value = 0;
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (open_handles_.contains(handle)) flush_locked();
         if (auto it = last_use_.find(handle); it != last_use_.end()) {
             wait_value = it->second;
             last_use_.erase(it);

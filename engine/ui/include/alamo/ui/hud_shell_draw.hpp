@@ -34,7 +34,7 @@ public:
     bool resident() const;
     // Blocks until every buffer / texture upload of the shells finished (loading screens, tests): the next frame's
     // record_acquires makes them drawable.
-    void wait_uploads(const rhi::Uploader& up) const;
+    void wait_uploads(rhi::Uploader& up) const;
     // Instances of the visible shells for the current layout (valid while `set` / this drawer are unchanged); `half` 0 =
     // the shells without Dialog_Scene, 2 = the Dialog_Scene ones, -1 = all.
     void instances(const ShellSet& set, const HudLayout& layout, std::vector<render::Instance>& out, int32_t half = -1) const;
