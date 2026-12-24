@@ -19,7 +19,9 @@
 //   * bounds   : AABB of the patch vertices (cull per patch against the full-far frustum).
 // Draw (per visible patch, row-major patch order, passes in order): alpha blend SRC_ALPHA /
 // ONE_MINUS_SRC_ALPHA, depth test LESS_OR_EQUAL + depth write, TerrainRenderBump `bump`.
-// There is no LOD, no skirts and no stitching.
+// There is no LOD, no skirts and no stitching, and the main view draws every patch layered at any distance (#1954): the
+// baked patch textures would show, and save too little (docs/DECISIONS.md "The main view draws layered terrain at every
+// distance").
 #pragma once
 #include <array>
 #include <cstddef>

@@ -2733,6 +2733,42 @@ int run_gpu(const std::string& src_dir) {
                     CHECK(!(rb[1] > 200 && rb[0] < 60));                                      // B clipped (below the plane)
                     CHECK(fb[1] > 200 && fb[2] > 200 && fb[0] < 60);                          // B refracted
                     CHECK(!(fa[0] > 200 && fa[1] < 60));                                      // A clipped (above the plane)
+                    {   // #1956 the reflection leaves a speck out below the highest detail; the views are skipped while the camera sees no water.
+                        render::RecordOptions low = nopost;
+                        low.water_detail = 1;
+                        CHECK(settle_world(w, o, v, {&wi, 1}, nullptr, st, low));
+                        const uint32_t with_object = w.stats().reflection_draws, main_draws = st.draws;
+                        render::Instance speck = wi;
+                        for (int i = 0; i < 3; ++i) speck.transform.m[i][i] = 0.005f;
+                        speck.transform.m[0][3] = 310.0f;
+                        speck.transform.m[1][3] = 400.0f;
+                        speck.transform.m[2][3] = 40.0f;
+                        CHECK(settle_world(w, o, v, {&speck, 1}, nullptr, st, low));
+                        CHECK(w.stats().reflection_draws < with_object && st.draws == main_draws);  // the main view keeps it
+                        CHECK(settle_world(w, o, v, {&speck, 1}, nullptr, st, nopost));
+                        CHECK(w.stats().reflection_draws == with_object);
+                        render::OrbitCamera away = cam;
+                        away.target = {5000.0f, 5000.0f, 0.0f};
+                        const render::ViewMatrices va = render::make_view(away, 512, 512, 10.0f, 7000.0f);
+                        CHECK(settle_world(w, o, va, {&wi, 1}, nullptr, st, nopost));
+                        CHECK(!w.stats().reflection && !w.stats().refraction && w.stats().water_draws == 0);
+                        render::GpuModel late;  // arrives while the views are skipped
+                        upload_wait(m, none_tex, late);
+                        render::Instance both[2] = {wi, wi};
+                        both[1].model = &late;
+                        both[1].transform.m[0][3] = 70.0f;
+                        CHECK(render_frame(g, rr, o, va, both, &late, &st, render::DrawMode::Lit, nopost));
+                        CHECK(render_frame(g, rr, o, v, both, nullptr, &st, render::DrawMode::Lit, nopost));  // the first frame back
+                        CHECK(w.stats().reflection && w.stats().refraction);
+                        const size_t n = static_cast<size_t>(o.w) * o.h * 4;
+                        const auto* p = static_cast<const uint8_t*>(o.readback.mapped());
+                        const std::vector<uint8_t> back(p, p + n);
+                        w.set_crop_water_views(false);
+                        CHECK(settle_world(w, o, v, both, nullptr, st, nopost));
+                        CHECK(std::equal(back.begin(), back.end(), p));
+                        g.ring.wait_idle();
+                        rr.destroy_model(late);
+                    }
                     g.ring.wait_idle();
                     rr.set_world(nullptr);
                     w.shutdown();
@@ -2946,9 +2982,9 @@ int run_gpu(const std::string& src_dir) {
                 struct MapShot {
                     const char* name;
                     const char* png;
-                    int water;  // 1 must have water, 0 must not
+                    int water;  // 1 must have water in view, 2 only out of view, 0 must not have any
                 };
-                const MapShot maps[] = {{"_MP_LAND_ENDOR", "render_map_endor.png", 1},
+                const MapShot maps[] = {{"_MP_LAND_ENDOR", "render_map_endor.png", 2},
                                         {"_MP_LAND_DAGOBAH", "render_map_dagobah.png", 1},
                                         {"_MP_LAND_HOTH", "render_map_hoth.png", 0}};
                 for (const MapShot& ms : maps) {
@@ -3158,7 +3194,8 @@ int run_gpu(const std::string& src_dir) {
                         CHECK(render_frame(g, rr, o2, v, scene.instances(), nullptr, &st, render::DrawMode::Lit, ro, nullptr, scene.sky()));
                     }
                     CHECK(ws.terrain_draws > 0 && ws.visible_patches > 0 && mst.instances > 0);
-                    CHECK(scene.water().enabled == (ms.water == 1));
+                    CHECK(ws.overview_baked_draws == 0);  // #1954 the main view keeps the layered passes
+                    CHECK(scene.water().enabled == (ms.water != 0));
                     if (ms.water == 1) {
                         CHECK(ws.water_draws > 0 && ws.reflection && ws.refraction);
                         CHECK(ws.reflection_baked_draws > 0 && ws.refraction_baked_draws > 0);
@@ -3223,6 +3260,62 @@ int run_gpu(const std::string& src_dir) {
                         CHECK(b2.pipeline_binds <= 4 && b2.buffer_binds <= 8 && b2.uniform_allocs == 0 && b2.set_allocs <= 1);
                         CHECK(ub.pipeline_binds == ub.draws && ub.uniform_allocs >= 2 * ub.draws);
                         CHECK(scene.world().cloud_texture_slot() != 0);
+                    }
+                    if (ms.water != 0) {
+                        // #1956 only shaders with a known lookup are cropped.
+                        const auto water_fx = effects.get("TerrainWater");
+                        CHECK(water_fx && !water_fx->passes.empty());
+                        if (water_fx && !water_fx->passes.empty()) {
+                            materials::ResolvedPass pass = water_fx->passes.front();
+                            CHECK(render::WorldRenderer::known_water_lookup(pass));
+                            ++pass.ps_bytecode_hash;
+                            CHECK(!render::WorldRenderer::known_water_lookup(pass));
+                            pass = water_fx->passes.front();
+                            for (materials::SamplerBinding& s : pass.samplers) s.key.u = materials::AddressMode::Repeat;
+                            CHECK(!render::WorldRenderer::known_water_lookup(pass));
+                        }
+                        // Cropped water views vs whole targets: pixel-identical, never more draws, skipped with no water in view.
+                        auto compare = [&](const char* what, const render::OrbitCamera& c, int detail, bool water_seen) {
+                            render::RecordOptions wo = ro;
+                            wo.water_detail = detail;
+                            const render::ViewMatrices cv = render::make_view(c, 1280, 720, render::MapScene::kNear, render::MapScene::kFar);
+                            auto shoot = [&](bool crop, std::vector<uint8_t>& out) {
+                                scene.world().set_crop_water_views(crop);
+                                CHECK(settle_world(scene.world(), o2, cv, scene.instances(), nullptr, st, wo, scene.sky()));
+                                const auto* p = static_cast<const uint8_t*>(o2.readback.mapped());
+                                out.assign(p, p + static_cast<size_t>(1280) * 720 * 4);
+                                return scene.world().stats();
+                            };
+                            std::vector<uint8_t> whole_px, crop_px;
+                            render::WorldStats whole, cropped;
+                            size_t diff = 0;
+                            // An Endor pixel flips in about 1 of 200 shots of the same view, cropped or not; a crop fault is
+                            // in every pair.
+                            for (int pair = 0; pair < 3 && (pair == 0 || diff != 0); ++pair) {
+                                whole = shoot(false, whole_px);
+                                cropped = shoot(true, crop_px);
+                                diff = 0;
+                                for (size_t i = 0; i < whole_px.size(); ++i) diff += whole_px[i] != crop_px[i];
+                            }
+                            std::printf("  water views %s, Water Detail %d: reflection %u -> %u draws, refraction %u -> %u, %zu bytes differ\n", what,
+                                        detail, whole.reflection_draws, cropped.reflection_draws, whole.refraction_draws,
+                                        cropped.refraction_draws, diff);
+                            CHECK(diff == 0);
+                            CHECK(cropped.reflection_draws <= whole.reflection_draws && cropped.refraction_draws <= whole.refraction_draws);
+                            CHECK(whole.reflection && whole.refraction == (detail == 2));
+                            CHECK(cropped.reflection == water_seen && cropped.refraction == (water_seen && detail == 2));
+                            CHECK((cropped.water_draws > 0) == water_seen);
+                        };
+                        const assets::Aabb& wb = scene.water().patches.front().bounds;
+                        render::OrbitCamera shore = cam;
+                        shore.target = {0.5f * (wb.min.x + wb.max.x), 0.5f * (wb.min.y + wb.max.y), scene.water().height};
+                        render::OrbitCamera low = shore;
+                        low.pitch = 0.2f;
+                        for (const int detail : {2, 1}) {
+                            compare("from the start", cam, detail, ms.water == 1);
+                            compare("at the shore", shore, detail, true);
+                            compare("low at the shore", low, detail, true);
+                        }
                     }
                     if (std::string_view(ms.name) == "_MP_LAND_DAGOBAH") {
                         // Frame the shoreline and multiple patch boundaries for the visual review.

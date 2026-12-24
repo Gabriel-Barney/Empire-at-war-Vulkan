@@ -294,6 +294,7 @@ void land_map(Gpu& g, [[maybe_unused]] const std::string& src_dir, const char* r
                 CHECK(st.shadow_volumes > 0 && st.darkened);
             }
             // Water detail: the reflection / refraction targets the frame records (shader detail < 3 caps it).
+            scene.world().set_crop_water_views(false);  // this camera sees no water: record them anyway
             const render::WorldStats& wst = scene.world().stats();
             if (wst.water_patches > 0) {
                 struct Case { int water, shader; bool refl, refr; };

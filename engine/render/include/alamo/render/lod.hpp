@@ -75,6 +75,8 @@ uint32_t set_hardpoint_destroyed(std::vector<uint8_t>& mask, const assets::Model
 // centre and the centre offset by each half-extent, x 3.5 pi, clamped to [0, 1]. view_proj rows
 // as in camera.hpp (column vectors).
 float screen_coverage(const float (&view_proj)[4][4], const assets::Aabb& world_box);
+// The box's longest projected axis in pixels of a square target of `size` pixels, from its screen_coverage().
+float coverage_pixels(float coverage, uint32_t size);
 
 // The submeshes the unlit colour pass draws: render geometry (is_render_geometry()), not hidden,
 // on a mesh that select_meshes() shows. Indices into ModelAsset::submeshes, file order.

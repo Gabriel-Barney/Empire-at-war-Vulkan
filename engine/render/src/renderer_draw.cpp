@@ -298,7 +298,7 @@ bool same_draw(const RendererCore::Built::Item& a, const RendererCore::Built::It
 }  // namespace
 
 bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<const Instance> instances, DrawMode mode,
-                     const RecordOptions& opts, Built& out, DrawStats& st, bool main_list) {
+                     const RecordOptions& opts, Built& out, DrawStats& st, bool main_list, const SideView& side) {
     using Group = Built::Group;
     using Item = Built::Item;
     using clock = std::chrono::steady_clock;
@@ -429,6 +429,10 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
         }
         mm.resolved = done;
     }
+    if (side.prepare_only) {
+        if (memo_rebuilt) ms.ranks_valid = false;  // the next full build ranks the new submeshes
+        return true;
+    }
     // Effect ranks and material-hash ranks of the build's models, both order-preserving, so the packed 64-bit
     // sort key below orders exactly like (effect, pass, material hash). Effect order = legacy docs/re/SPACE_AND_OPEN.md D.1: the
     // original's global effect list in first-creation order (GpuSubmesh::effect_order), effects outside the list
@@ -530,6 +534,7 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
         const std::span<const uint8_t> hidden = in.mesh_hidden.empty() ? std::span<const uint8_t>(in.model->mesh_hidden) : in.mesh_hidden;
         if (g.mesh < hidden.size() && hidden[g.mesh]) return false;
         if (g.alt >= 0 && g.alt != in.alt) return false;  // R4: other damage alternates
+        if (g.effect && !(side.buckets >> static_cast<uint32_t>(g.bucket) & 1u)) return false;
         if (in.no_shadow && g.effect && g.bucket == PhaseBucket::Shadow) return false;  // R5 stealth: shadow bit cleared
         if (g.silhouette && !in.silhouette) return false;  // #733 only with the object's OcclusionRenderPass pair
         return g.vertices && g.indices && (g.lod < 0 || g.lod == lod);
@@ -544,7 +549,7 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
     const std::vector<uint32_t>& inst_model = bc.inst_model;
     materials::FrameCB fcb;
     frame_constants(view, kFcbScene, fcb);
-    const Frustum view_frustum = frustum_of(view.view_proj);
+    const Frustum view_frustum = frustum_of(side.cull ? *side.cull : view.view_proj);
     // ShadowVolume.hlsl pushes vertices away from the sun. Expand each plane towards
     // the sun by the projected reach so a caster can leave the view before its shadow.
     const bool can_cast_shadows = main_list && !external_ && mode == DrawMode::Lit && shadows_enabled(opts);
@@ -573,8 +578,15 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
                 continue;
             }
             int lod = gm.max_lod;
-            if (opts.dynamic_lod && gm.max_lod > 0 && box.valid())
-                lod = choose_lod(gm.max_lod, lod_detail(in.lod_bias, screen_coverage(view.view_proj.m, box), opts.lod_detail));
+            const bool pick_lod = opts.dynamic_lod && gm.max_lod > 0;
+            if (box.valid() && (pick_lod || side.min_pixels > 0.0f)) {
+                const float coverage = screen_coverage(view.view_proj.m, box);
+                if (coverage_pixels(coverage, side.target_size) < side.min_pixels) {
+                    ++o.st.culled;
+                    continue;
+                }
+                if (pick_lod) lod = choose_lod(gm.max_lod, lod_detail(in.lod_bias, coverage * side.lod_scale, opts.lod_detail));
+            }
             o.lod = lod;
             const ModelMemo& mm = ms.memos[inst_model[ii]];
             const materials::ExprInputs ein = expr_inputs(in);

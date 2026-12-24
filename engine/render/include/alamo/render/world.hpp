@@ -14,8 +14,8 @@
 // Water (bucket 7, before the bucket's mesh draws), when the surface is enabled: the surface effect's
 // best technique (t0 = WaterLOD 2) over the water patches (terrain::WaterVertex, render kWaterLayout),
 // water_constants(surface, water_time) (dt clamped to 1 s per update), the surface's texture bindings,
-// m_texOffset left at the FXO default. Its targets (surface.targets), rendered every frame before the
-// main scene:
+// m_texOffset left at the FXO default. Its targets (surface.targets), rendered before the main
+// scene:
 //   * sky cube (128^2 per face): the environment's skydome objects, cleared to the environment clear
 //     colour; re-rendered when the environment (or the sky object list) changes;
 //   * reflection (N x N): camera mirrored about z = height, clip plane (0,0,1) at height - offset, cleared
@@ -23,6 +23,9 @@
 //     buckets Terrain, TerrainMesh, Opaque, OpaqueNonOccluding, Transparent (bucket mask 0x12B);
 //   * refraction (N x N): the camera, clip plane at height + offset keeping what is BELOW it, environment
 //     clear colour, the same buckets without the sky.
+// Reflection and refraction draw only the part of their target the water in view can sample, nothing while no water is
+// in view (WorldOptions::crop_water_views), and below the highest Water Detail leave small objects out
+// (water_view_rule()).
 // User clip planes: the translated shaders have no clip-distance output, so the plane is applied as an
 // oblique near plane in the projection (clip_projection()), which works for every program type.
 // Targets use the scene's colour format (B8G8R8A8_UNORM here) and depth-stencil format (D32FS8 here)
@@ -106,6 +109,9 @@ struct WorldOptions {
     // the draw. Same draw order and register contents as the unbatched path (false: every draw through
     // Renderer::post_translated, the reference for the pixel-identity test).
     bool batch_draws = true;
+    // Water reflection / refraction only where the water in view samples them, and not at all while none is (default).
+    // Same picture as whole targets every frame (false: the reference for the pixel-identity test).
+    bool crop_water_views = true;
     bool decorations = true;    // draw the WorldDecorations / dynamic tracks / blobs / FOW pass
     bool space = false;         // space map: no terrain or water; space FOW plane instead of the terrain pass
 };
@@ -123,7 +129,7 @@ struct WorldStats {
     uint64_t terrain_triangles = 0;
     uint32_t water_patches = 0, water_draws = 0, water_pending = 0;
     uint64_t water_triangles = 0;
-    bool reflection = false, refraction = false, sky_cube_rendered = false;
+    bool reflection = false, refraction = false, sky_cube_rendered = false;  // recorded this frame (skipped: no water in view)
     uint32_t reflection_draws = 0, refraction_draws = 0;  // mesh items + terrain draws of the extra passes
     uint32_t baked_patches = 0;  // patch textures generated in this frame
     uint32_t overview_baked_draws = 0, reflection_baked_draws = 0, refraction_baked_draws = 0;
@@ -206,6 +212,7 @@ public:
     const WorldStats& stats() const { return stats_; }
     // Switch between the batched and the reference (unbatched) terrain / water draws (WorldOptions::batch_draws).
     void set_batch_draws(bool batched) { options_.batch_draws = batched; }
+    void set_crop_water_views(bool crop) { options_.crop_water_views = crop; }
     // Bindless slot of the cloud texture once resident (hot-set / FF CLOUD_TEXTURE), 0 = none.
     uint32_t cloud_texture_slot() const { return cloud_slot_; }
     float water_time() const { return water_time_; }
@@ -231,6 +238,15 @@ public:
     // plane out (the extra passes use kObliqueFarScale).
     static bool clip_projection(ViewMatrices& v, const Float4& world_plane, float far_scale = 1.0f);
     static constexpr float kObliqueFarScale = 8.0f;
+    // #1956 how the water views thin out the scene at a Water Detail level (after the Shader Detail cap).
+    struct WaterViewRule {
+        float min_pixels = 0.0f;  // objects smaller than this in the water target are not drawn
+        float lod_scale = 1.0f;   // on the screen coverage the LOD is chosen from
+    };
+    static WaterViewRule water_view_rule(int water_detail);
+    // The water pass looks into its targets only as far as the crop allows for; another mod's shader may look anywhere and
+    // keeps whole targets.
+    static bool known_water_lookup(const materials::ResolvedPass& pass);
 
 private:
     friend class RendererCore;
@@ -261,6 +277,7 @@ private:
     };
     struct WaterTarget {
         rhi::RenderTarget rt;
+        bool warm = false;  // recorded once with every program and pipeline ready: may be skipped while no water shows
     };
     // Persistent constant regions (batched draws): per frame slot, chunks of kRegionsPerChunk regions of
     // [VSConstants | PSConstants | VS int/bool | PS int/bool] in one host-visible buffer, each with its

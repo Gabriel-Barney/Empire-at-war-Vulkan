@@ -505,11 +505,13 @@ private:
         uint32_t visible = 0, draws = 0, pending = 0, baked = 0;
         uint64_t triangles = 0;
     };
-    void world_draw_terrain(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, uint32_t width, uint32_t height,
-                            TerrainView terrain_view);
-    TerrainDraws world_draw_splats(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, uint32_t width, uint32_t height,
-                                  bool mirrored, std::optional<uint32_t> only_patch = std::nullopt, bool baking = false);
-    std::optional<TerrainDraws> world_draw_baked(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view,
+    // `cull`: view-projection to cull patches with (null: the view's own). Returns the draws still waiting for a pipeline.
+    uint32_t world_draw_terrain(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, uint32_t width, uint32_t height,
+                                TerrainView terrain_view, const Mat4* cull = nullptr);
+    TerrainDraws world_draw_splats(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, const Mat4& cull,
+                                  uint32_t width, uint32_t height, bool mirrored,
+                                  std::optional<uint32_t> only_patch = std::nullopt, bool baking = false);
+    std::optional<TerrainDraws> world_draw_baked(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, const Mat4& cull,
                                                 uint32_t width, uint32_t height, bool mirrored);
     void world_bake_terrain(rhi::Frame& frame, VkCommandBuffer cmd);
     void world_draw_water(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, uint32_t width, uint32_t height);
@@ -558,8 +560,17 @@ private:
     bool shadows_enabled(const RecordOptions& opts) const {
         return opts.shadows && opts.shader_detail > 0 && ds_format_ != VK_FORMAT_UNDEFINED;
     }
+    // #1956 what build() leaves out of a view drawn into its own smaller target (water reflection / refraction).
+    struct SideView {
+        uint32_t buckets = ~0u;     // bit per PhaseBucket: submeshes of other buckets get no items
+        uint32_t target_size = 0;   // pixels per side of the square target
+        float min_pixels = 0.0f;    // objects smaller than this in the target are culled
+        float lod_scale = 1.0f;     // on the screen coverage the LOD is chosen from
+        std::optional<Mat4> cull;   // view-projection to cull with instead of the view's own
+        bool prepare_only = false;  // request the models' pipelines and programs, build no list
+    };
     bool build(rhi::Frame& frame, const ViewMatrices& view, std::span<const Instance> instances, DrawMode mode,
-               const RecordOptions& opts, Built& out, DrawStats& st, bool main_list = true);
+               const RecordOptions& opts, Built& out, DrawStats& st, bool main_list = true, const SideView& side = {});
     void record_range(VkCommandBuffer cmd, const Built& b, size_t begin, size_t end, uint32_t width, uint32_t height,
                       bool set_viewport) const;
 };

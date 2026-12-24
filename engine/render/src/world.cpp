@@ -90,6 +90,11 @@ void copy_terrain_bake(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::Rende
 
 std::vector<float> vec4(const std::array<float, 4>& a) { return {a[0], a[1], a[2], a[3]}; }
 
+// #1956 the largest shift of a TerrainWater lookup in device coordinates, times w, per unit of distortion scale: both bumps
+// (-1..1 each) x the shader's 200 x 2 (device coordinates per uv). Twice that, because anisotropic taps reach half way to the
+// neighbouring pixels' lookups, which may be shifted the other way.
+constexpr float kWaterLookup = 2.0f * (2.0f * 200.0f * 2.0f);
+
 const materials::ResolvedPass* first_draw_pass(const materials::MaterialEffect* e) {
     if (!e) return nullptr;
     for (const materials::ResolvedPass& p : e->passes)
@@ -151,6 +156,25 @@ bool WorldRenderer::clip_projection(ViewMatrices& v, const Float4& p, float far_
     for (int j = 0; j < 4; ++j) m.m[2][j] = c[j] / d;  // z_clip = plane distance: 0 on the plane, w at that corner
     v.view_proj = m * v.view;
     return true;
+}
+
+// Pixel shader: the projected position shifted by (bump0 + bump1) x distortion scale x 200 / w; vertex shader: that position,
+// unscaled. Base game and Forces of Corruption, Thrawn's Revenge (also Remake), Age of Legends.
+bool WorldRenderer::known_water_lookup(const materials::ResolvedPass& p) {
+    constexpr uint64_t vs[] = {0x18ce016026dbc9f9ull, 0x9dcf397374d74cb8ull, 0x089e1631fcaa2b28ull, 0x76502fb63876a84full};
+    constexpr uint64_t ps[] = {0xa05722fca4be5587ull, 0xc2a9c43941351c86ull, 0xf55107f26b676e4full, 0xeae1ac918d16f68dull};
+    for (const materials::SamplerBinding& s : p.samplers)
+        if ((s.texture_param == "ReflectionTexture" || s.texture_param == "RefractionTexture") &&
+            (s.key.u != materials::AddressMode::ClampToEdge || s.key.v != materials::AddressMode::ClampToEdge))
+            return false;
+    return std::find(std::begin(vs), std::end(vs), p.vs_bytecode_hash) != std::end(vs) &&
+           std::find(std::begin(ps), std::end(ps), p.ps_bytecode_hash) != std::end(ps);
+}
+
+// The highest level keeps every object and LOD; below it the reflection may be coarser.
+WorldRenderer::WaterViewRule WorldRenderer::water_view_rule(int water_detail) {
+    if (water_detail >= 2) return {};
+    return {8.0f, 0.25f};
 }
 
 // --------------------------------------------------------------------------------------- setup
@@ -455,6 +479,7 @@ void WorldRenderer::update(float dt) {
 void WorldRenderer::set_sky(std::span<const Instance> sky) {
     sky_.assign(sky.begin(), sky.end());
     sky_dirty_ = true;
+    if (reflection_) reflection_->warm = false;  // it draws the sky too
 }
 
 const std::string* WorldRenderer::cloud_texture_name() const {
@@ -599,13 +624,14 @@ void WorldRenderer::write_region(uint8_t* dst, const XConstCache& cc, const mate
     if (tp.ps_int_bool) put(kRegionPsIntBool, &cc.pib, sizeof cc.pib);
 }
 
-void RendererCore::world_draw_terrain(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, uint32_t width,
-                                      uint32_t height, TerrainView terrain_view) {
+uint32_t RendererCore::world_draw_terrain(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, uint32_t width,
+                                          uint32_t height, TerrainView terrain_view, const Mat4* cull) {
     const bool mirrored = terrain_view == TerrainView::Reflection;
     const bool main_scene = terrain_view == TerrainView::Main || terrain_view == TerrainView::Overview;
     std::optional<TerrainDraws> result;
-    if (terrain_view != TerrainView::Main) result = world_draw_baked(frame, cmd, view, width, height, mirrored);
-    if (!result) result = world_draw_splats(frame, cmd, view, width, height, mirrored);
+    const Mat4& visible = cull ? *cull : view.view_proj;
+    if (terrain_view != TerrainView::Main) result = world_draw_baked(frame, cmd, view, visible, width, height, mirrored);
+    if (!result) result = world_draw_splats(frame, cmd, view, visible, width, height, mirrored);
     WorldStats& stats = world_->stats_;
     if (main_scene) {
         stats.visible_patches = result->visible;
@@ -620,10 +646,11 @@ void RendererCore::world_draw_terrain(rhi::Frame& frame, VkCommandBuffer cmd, co
         stats.refraction_draws += result->draws;
         stats.refraction_baked_draws = result->baked;
     }
+    return result->pending;
 }
 
 RendererCore::TerrainDraws RendererCore::world_draw_splats(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view,
-                                                           uint32_t width, uint32_t height, bool mirrored,
+                                                           const Mat4& cull, uint32_t width, uint32_t height, bool mirrored,
                                                            std::optional<uint32_t> only_patch, bool baking) {
     WorldRenderer& w = *world_;
     if (!w.resident_ || !w.terrain_pass_ || !w.options_.terrain || !w.caches_ || !w.terrain_vb_ || !w.terrain_ib_) return {};
@@ -653,7 +680,7 @@ RendererCore::TerrainDraws RendererCore::world_draw_splats(rhi::Frame& frame, Vk
     const uint32_t end = only_patch ? first + 1 : static_cast<uint32_t>(w.patches_.size());
     for (uint32_t pi = first; pi < end; ++pi) {
         const WorldRenderer::PatchGpu& p = w.patches_[pi];
-        if (!only_patch && patch_outside(view.view_proj, p.bounds)) continue;
+        if (!only_patch && patch_outside(cull, p.bounds)) continue;
         ++visible;
         for (uint32_t qi = 0; qi < p.passes.size(); ++qi) w.visible_.push_back({pi, qi});
     }
@@ -800,7 +827,7 @@ void RendererCore::world_bake_terrain(rhi::Frame& frame, VkCommandBuffer cmd) {
             rhi::cmd_barrier(fn, cmd, rhi::transition(depth.handle, rhi::ImageState::DepthAttachment,
                                                      rhi::ImageState::DepthAttachment, depth.range()));
         begin_target(fn, cmd, w.bake_target_, static_cast<bool>(depth), clear, true, false);
-        const TerrainDraws splats = world_draw_splats(frame, cmd, view, n, n, false, index, true);
+        const TerrainDraws splats = world_draw_splats(frame, cmd, view, view.view_proj, n, n, false, index, true);
         fn.vkCmdEndRendering(cmd);
         // Shader/pipeline compilation and the frame allocator can delay a bake. Resume at this patch next frame.
         if (splats.pending || splats.draws != patch.passes.size()) {
@@ -824,7 +851,7 @@ void RendererCore::world_bake_terrain(rhi::Frame& frame, VkCommandBuffer cmd) {
 }
 
 std::optional<RendererCore::TerrainDraws> RendererCore::world_draw_baked(rhi::Frame& frame, VkCommandBuffer cmd,
-                                                                        const ViewMatrices& view, uint32_t width,
+                                                                        const ViewMatrices& view, const Mat4& cull, uint32_t width,
                                                                         uint32_t height, bool mirrored) {
     WorldRenderer& w = *world_;
     if (!w.resident_ || !w.baked_pass_ || !w.patch_coverage_ib_ || !w.terrain_vb_ || w.bake_unavailable_) return std::nullopt;
@@ -861,7 +888,7 @@ std::optional<RendererCore::TerrainDraws> RendererCore::world_draw_baked(rhi::Fr
     bool bound = false;
     for (uint32_t index = 0; index < w.patches_.size(); ++index) {
         auto& patch = w.patches_[index];
-        if (patch_outside(view.view_proj, patch.bounds)) continue;
+        if (patch_outside(cull, patch.bounds)) continue;
         ++result.visible;
         if (!patch.baked) continue;
         const auto [first, count] = w.patch_coverage_[index];
@@ -916,7 +943,7 @@ std::optional<RendererCore::TerrainDraws> RendererCore::world_draw_baked(rhi::Fr
             ++result.baked;
             result.triangles += count / 3;
         } else {
-            const TerrainDraws splats = world_draw_splats(frame, cmd, view, width, height, mirrored, index);
+            const TerrainDraws splats = world_draw_splats(frame, cmd, view, cull, width, height, mirrored, index);
             result.draws += splats.draws;
             result.pending += splats.pending;
             result.triangles += splats.triangles;
@@ -1089,9 +1116,9 @@ bool RendererCore::world_prepass(rhi::Frame& frame, VkCommandBuffer cmd, const V
 
     rhi::GpuTimer* const gt = opts.gpu_timer && opts.gpu_timer->enabled() ? opts.gpu_timer : nullptr;
     // ---- Sky cube: the skydome objects into the 6 faces (re-rendered when the environment / sky list changed).
+    bool sky_ready = true;
+    for (const Instance& s : w.sky_) sky_ready = sky_ready && s.model && s.model->resident();
     if (w.sky_cube_) {
-        bool sky_ready = true;
-        for (const Instance& s : w.sky_) sky_ready = sky_ready && s.model && s.model->resident();
         if (!w.sky_cube_valid_ || (w.sky_dirty_ && sky_ready)) {
             const rhi::GpuTimerScope cube_scope(gt, cmd, "world.sky_cube");
             const VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 6};
@@ -1152,65 +1179,97 @@ bool RendererCore::world_prepass(rhi::Frame& frame, VkCommandBuffer cmd, const V
     }
 
     const float h = w.water_.height, off = w.water_.targets.clip_plane_offset;
-    // Mesh buckets of the extra passes (alScene bucket mask 0x12B: Terrain, TerrainMesh, Opaque,
-    // OpaqueNonOccluding, Transparent).
-    auto record_masked = [&](const Built& b, uint32_t n) {
-        const PhaseBucket ranges[4][2] = {{PhaseBucket::Terrain, PhaseBucket::Fissure},
-                                          {PhaseBucket::Opaque, PhaseBucket::Occluded},
-                                          {PhaseBucket::OpaqueNonOccluding, PhaseBucket::Shadow},
-                                          {PhaseBucket::Transparent, PhaseBucket::Lasers}};
-        uint32_t drawn = 0;
-        for (const auto& rg : ranges) {
-            const size_t b0 = detail::bucket_begin(b.items, rg[0]), b1 = detail::bucket_begin(b.items, rg[1]);
-            if (b1 > b0) {
-                record_range(cmd, b, b0, b1, n, n, true);
-                drawn += static_cast<uint32_t>(b1 - b0);
-            }
+    const WorldRenderer::WaterViewRule rule = WorldRenderer::water_view_rule(water_detail);
+    const terrain::WaterConstants wc = terrain::water_constants(w.water_, w.water_time_);
+    const bool known_lookup = WorldRenderer::known_water_lookup(*w.water_pass_);
+    // The part of a `size` target the water in view can sample (the mirrored camera projects the water plane alike).
+    auto sampled_rect = [&](float distortion, uint32_t size) {
+        constexpr detail::ViewRect whole{-1.0f, -1.0f, 1.0f, 1.0f};
+        detail::ViewRect rect;
+        if (!w.options_.crop_water_views) return whole;
+        for (const WorldRenderer::WaterPatchGpu& p : w.water_patches_)
+            rect.add(detail::lookup_rect(view.view_proj, p.bounds, kWaterLookup * std::fabs(distortion)));
+        if (rect.empty()) return rect;
+        if (!known_lookup) return whole;
+        const float filter = 4.0f / static_cast<float>(size);  // two texels: bilinear taps and the half-pixel shift
+        return detail::ViewRect{std::max(rect.x0 - filter, -1.0f), std::max(rect.y0 - filter, -1.0f),
+                                std::min(rect.x1 + filter, 1.0f), std::min(rect.y1 + filter, 1.0f)};
+    };
+    auto side_view = [&](const WorldRenderer::WaterTarget& t, const ViewMatrices& v, const detail::ViewRect& rect) {
+        SideView side;
+        // alScene bucket mask 0x12B: Terrain, TerrainMesh, Opaque, OpaqueNonOccluding, Transparent.
+        side.buckets = 0x12Bu;
+        side.target_size = t.rt.extent().width;
+        side.min_pixels = rule.min_pixels;
+        side.lod_scale = rule.lod_scale;
+        if (!rect.empty()) side.cull = detail::crop_to(v.view_proj, rect);
+        // Nothing samples the target while no water shows; models that arrive meanwhile still get their pipelines.
+        side.prepare_only = t.warm && rect.empty();
+        return side;
+    };
+    // Terrain and meshes into the open pass, inside `rect`; returns the mesh draws.
+    auto finish_view = [&](WorldRenderer::WaterTarget& t, const ViewMatrices& v, TerrainView terrain_view, const SideView& side,
+                           const detail::ViewRect& rect, const Built& b, const DrawStats& st) {
+        const uint32_t n = side.target_size;
+        if (!rect.empty()) {
+            auto px = [&](float ndc) { return std::clamp((ndc * 0.5f + 0.5f) * static_cast<float>(n), 0.0f, static_cast<float>(n)); };
+            const int32_t x0 = static_cast<int32_t>(px(rect.x0)), y0 = static_cast<int32_t>(px(-rect.y1));
+            const VkRect2D scissor{{x0, y0},
+                                   {static_cast<uint32_t>(std::ceil(px(rect.x1))) - static_cast<uint32_t>(x0),
+                                    static_cast<uint32_t>(std::ceil(px(-rect.y0))) - static_cast<uint32_t>(y0)}};
+            fn.vkCmdSetScissor(cmd, 0, 1, &scissor);
         }
-        return drawn;
+        const uint32_t terrain_pending = world_draw_terrain(frame, cmd, v, n, n, terrain_view, side.cull ? &*side.cull : nullptr);
+        if (!b.items.empty()) record_range(cmd, b, 0, b.items.size(), n, n, false);
+        fn.vkCmdEndRendering(cmd);
+        t.rt.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
+        t.warm = t.warm || (st.pending_pipeline == 0 && st.translation_pending == 0 && terrain_pending == 0 && !ws.baked_pending);
+        return static_cast<uint32_t>(b.items.size());
     };
     // ---- Reflection: mirrored camera, keep z >= height - offset; white clear + the skydome objects first.
     if (w.reflection_ && water_detail >= 1) {
-        const rhi::GpuTimerScope reflection_scope(gt, cmd, "world.reflection");
-        rhi::RenderTarget& rt = w.reflection_->rt;
-        const uint32_t n = rt.extent().width;
         ViewMatrices mv = WorldRenderer::mirrored_view(view, h);
         WorldRenderer::clip_projection(mv, Float4{0.0f, 0.0f, 1.0f, -(h - off)}, WorldRenderer::kObliqueFarScale);
         RecordOptions ro = xo;
         ro.mirrored = true;
+        const detail::ViewRect rect = sampled_rect(wc.reflection_distortion[0], w.reflection_->rt.extent().width);
+        const SideView side = side_view(*w.reflection_, mv, rect);
         Built& rb = built(kBuiltReflect);
-        Built& skb = built(kBuiltReflectSky);
-        skb.items.clear();
-        DrawStats rs, ss;
-        if (!build(frame, mv, instances, mode, ro, rb, rs, false)) return false;
-        if (!w.sky_.empty() && !build_sky(frame, mv, w.sky_, mode, ro, skb, sky_storage_[1], ss)) return false;
-        const float white[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-        begin_target(fn, cmd, rt, true, white, true, false);
-        if (!skb.items.empty()) record_range(cmd, skb, 0, skb.items.size(), n, n, true);
-        fn.vkCmdEndRendering(cmd);
-        begin_target(fn, cmd, rt, true, nullptr, true, false);
-        world_draw_terrain(frame, cmd, mv, n, n, TerrainView::Reflection);
-        ws.reflection_draws += record_masked(rb, n);
-        fn.vkCmdEndRendering(cmd);
-        rt.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
-        ws.reflection = true;
+        DrawStats rs;
+        if (!build(frame, mv, instances, mode, ro, rb, rs, false, side)) return false;
+        if (!side.prepare_only) {
+            const rhi::GpuTimerScope reflection_scope(gt, cmd, "world.reflection");
+            rhi::RenderTarget& rt = w.reflection_->rt;
+            Built& skb = built(kBuiltReflectSky);
+            skb.items.clear();
+            DrawStats ss;
+            if (!w.sky_.empty() && !build_sky(frame, mv, w.sky_, mode, ro, skb, sky_storage_[1], ss)) return false;
+            const float white[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+            begin_target(fn, cmd, rt, true, white, true, false);
+            if (!skb.items.empty()) record_range(cmd, skb, 0, skb.items.size(), side.target_size, side.target_size, true);
+            fn.vkCmdEndRendering(cmd);
+            begin_target(fn, cmd, rt, true, nullptr, true, false);
+            rs.pending_pipeline += ss.pending_pipeline + (sky_ready ? 0u : 1u);
+            rs.translation_pending += ss.translation_pending;
+            ws.reflection_draws += finish_view(*w.reflection_, mv, TerrainView::Reflection, side, rect, rb, rs);
+            ws.reflection = true;
+        }
     }
     // ---- Refraction: the camera, keep z <= height + offset (what is under the surface).
     if (w.refraction_ && water_detail >= 2) {
-        const rhi::GpuTimerScope refraction_scope(gt, cmd, "world.refraction");
-        rhi::RenderTarget& rt = w.refraction_->rt;
-        const uint32_t n = rt.extent().width;
         ViewMatrices rv = view;
         WorldRenderer::clip_projection(rv, Float4{0.0f, 0.0f, -1.0f, h + off}, WorldRenderer::kObliqueFarScale);
+        const detail::ViewRect rect = sampled_rect(wc.refraction_distortion[0], w.refraction_->rt.extent().width);
+        const SideView side = side_view(*w.refraction_, rv, rect);
         Built& rb = built(kBuiltRefract);
         DrawStats rs;
-        if (!build(frame, rv, instances, mode, xo, rb, rs, false)) return false;
-        begin_target(fn, cmd, rt, true, env_clear, true, false);
-        world_draw_terrain(frame, cmd, rv, n, n, TerrainView::Refraction);
-        ws.refraction_draws += record_masked(rb, n);
-        fn.vkCmdEndRendering(cmd);
-        rt.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
-        ws.refraction = true;
+        if (!build(frame, rv, instances, mode, xo, rb, rs, false, side)) return false;
+        if (!side.prepare_only) {
+            const rhi::GpuTimerScope refraction_scope(gt, cmd, "world.refraction");
+            begin_target(fn, cmd, w.refraction_->rt, true, env_clear, true, false);
+            ws.refraction_draws += finish_view(*w.refraction_, rv, TerrainView::Refraction, side, rect, rb, rs);
+            ws.refraction = true;
+        }
     }
     return true;
 }

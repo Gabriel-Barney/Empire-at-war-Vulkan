@@ -1170,3 +1170,24 @@ Recommended options of #2010 (2026-12-19), pending Gabriel's review.
 Why: the #2010 investigation found the code already RAII-owned and its parsers bounds-checked, with no ASan finding in
 207 retail tests; the gaps were checks that never fail (Vulkan leak reports arrive after the last check, VMA leaks only
 log), no leak detection at all, and stress tests aimed at a queue the game does not use.
+
+## The main view draws layered terrain at every distance
+
+Outcome of #1954 (2026-12-24), pending Gabriel's review.
+
+The land main view keeps one draw per (patch, texture layer), without a distance LOD. The baked patch textures stay for
+the water views and the tactical overview, where the original uses them.
+
+Why, on an RX 9070 XT at 1440p:
+
+- **Baked textures beyond a distance** save 0.026 ms (Kamino) to 0.081 ms (Endor) of a 1.5 ms frame even with every patch
+  switched. They hold 128 texels over 620 units, without normal or specular detail. Switched beyond 600 units they show at
+  the default zoom; beyond 1500 no default view reaches them, and on low cameras distant hills still wash out; beyond 3000
+  they save 1 to 14 of 77 to 281 draws.
+- **One splat shader for all layers** can save no more than that. A visible patch has 7 to 14 layers, but each
+  covers only part of it: 1.6 to 1.7 layers over any spot on average (drawn triangles over patch triangles). One shader
+  that samples every layer would read far more textures than the passes do. This option was not built.
+- **Geometry LOD** has little to win: a default view draws 12,700 to 20,000 terrain triangles. Drawing patches front to back
+  changed nothing measurable.
+
+Revisit if terrain costs clearly more on a weaker GPU, or if a view far beyond the default zoom becomes normal play.
