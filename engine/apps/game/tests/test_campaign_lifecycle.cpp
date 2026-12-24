@@ -1545,6 +1545,9 @@ void test_dedicated_app_entry_points_2046(const CampaignFixture& f) {
         cfg.spec = f.make_campaign_spec(2046);
         cfg.saves_dir = path_to_utf8(f.saves_dir);
         cfg.session_title = "Dedicated App 2046";
+        std::vector<int> replace_calls;  // #2071: 1 begin, 2 committed, 3 failed
+        cfg.on_replace_begin = [&replace_calls] { replace_calls.push_back(1); };
+        cfg.on_replace_end = [&replace_calls](bool committed) { replace_calls.push_back(committed ? 2 : 3); };
         cfg.playthrough = "pt_2046";
         cfg.realtime_pacing = true;  // as App's DedicatedCampaignConfig: realtime, started paused, begin_run by the App
         cfg.enable_campaign_poll = true;
@@ -1563,6 +1566,8 @@ void test_dedicated_app_entry_points_2046(const CampaignFixture& f) {
         // 1. #2041: the owner's galactic feedback facts reach the App every tick (the galaxy's population, countdowns).
         const game::LiveStoryBatch b0 = host.drain_story_batch();
         CHECK(b0.galactic_feedback.has_galaxy && !b0.galactic_feedback.local_faction.empty());
+        // #2067: one GameAudioHost::sim_tick per owner tick (the galactic music's progression)
+        CHECK(b0.galactic_feedback.ticks >= 4);
 
         // 2. #2033 / #2034 / #2045: pause, fast-forward, speed, difficulty, auto-resolve and the cinematic lock as the GUI
         // submits them; the owner's story state reports the pause and fast mode back.
@@ -1593,8 +1598,15 @@ void test_dedicated_app_entry_points_2046(const CampaignFixture& f) {
         game::LoadedSessionSnapshot snap;
         bool diff_data = false;
         std::string rep_err;
+        {  // #2071: a load that fails reports it; the host's capture state can be put back
+            game::LoadedSessionSnapshot bad;
+            std::string bad_err;
+            CHECK(!host.replace_from_save(save_path + ".missing", false, bad, &diff_data, &bad_err));
+            CHECK((replace_calls == std::vector<int>{1, 3}));
+        }
         CHECK(host.replace_from_save(save_path, false, snap, &diff_data, &rep_err));
         CHECK(!diff_data && !snap.in_battle && host.latest_galactic_panels() != nullptr);
+        CHECK((replace_calls == std::vector<int>{1, 3, 1, 2}));
         host.begin_run(profile::now_ns());  // App::load_save_dedicated
         // the loaded galaxy ticks on from the save (the owner's story state follows its frames)
         const uint64_t loaded_tick = host.story_state().host_frame;

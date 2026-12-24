@@ -103,6 +103,7 @@ bool App::presentation_cinematic() const {
     }
 #endif
 #ifdef ALAMO_SIM_HAVE_STORY
+    if (!session_) return session_ui_.live_story.state.cinematic_camera;  // #2067 the owner's, galactic mode too
     sim::StorySession* story = session_ ? session_->host().story() : nullptr;  // unique_ptr: non-const pointee
     const lua::PresentationLog* log = story ? story->presentation() : nullptr;
     return log && log->state().camera == lua::CameraMode::Cinematic;
@@ -241,6 +242,10 @@ void App::lua_presentation() {
             audio_.apply_presentation(batch.lua_events, &session_ui_.playback.audio_cursor());
             apply_gui_events(batch.lua_events);
             batch.lua_events.clear();
+        }
+        for (const game::CinematicSoundFact& c : std::exchange(batch.cinematic_sounds, {})) {  // #2067 the owner's
+            if (c.flyby) audio_.cinematic_engine_flyby(data_.types, static_cast<objects::TypeIndex>(c.type), c.object, c.position);
+            else audio_.cinematic_arrival(c.object, c.owner, c.position);
         }
         if (!batch.particle_effects.empty()) {
             const bool galactic = !live->in_battle() && screen() == Screen::Galactic;
@@ -691,6 +696,7 @@ bool App::start_session(const SessionSpec& spec) {
                         session_ui_.story_feedback().set_active_context(session_ui_.admission.session_generation,
                                                                         rt.host->mode_instance(), false);
                         drain_live_story(*rt.host);
+                        dedicated_session_started(nullptr);  // #2070
                         ++totals_.battles;
                         ui_.front.set_in_game(true);
                         flow_.on(ScreenEvent::BattleShown);
@@ -782,7 +788,7 @@ bool App::start_session(const SessionSpec& spec) {
                 audio_.faction_sfx("SFXEvent_GUI_Start_Campaign");
                 ++totals_.galactic.announcements;
                 session_ui_.summary_auto_open.arm();
-                apply_gameplay_options();
+                dedicated_session_started(nullptr);  // #2070 the options and resets of inline session_started
                 std::printf("sim_thread: session=dedicated mode=campaign campaign=%s seed=%u\n",
                             spec.campaign.c_str(), spec.seed);
                 return true;
@@ -827,6 +833,8 @@ void App::step_dedicated_live_session() {
         const uint32_t drained = game::drain_live_skirmish_into(*live, bview_);
         note_owner_tick_time(*live, drained);
         drain_live_story(*live);
+        if (!session_ui_.live_story.batch.galactic_feedback.empty())  // #2067 the music tick of the owner's ticks
+            galactic_feedback(std::exchange(session_ui_.live_story.batch.galactic_feedback, {}));
         drain_and_reconcile_admission();
         if (bview_.active()) reconcile_published_battle_selection();  // #2066
         // #2044: the skirmish's battle-end summary first, as inline play; its Continue ends the session (app_screens).
