@@ -76,16 +76,11 @@ game::BattleOrderStats App::order_stats() const {
 }
 
 std::vector<objects::ObjectId> App::sim_selection() const {
-    if (session_) return session_->host().selection(static_cast<uint8_t>(local_player()));
-#ifdef ALAMO_GAME_HAVE_CONTROLS
-    if (const auto pub = bview_.latest_publication())
-        if (const auto hc = published_hud_copy(*pub)) return {hc->selection().begin(), hc->selection().end()};
-#endif
-    return {};
+    const auto scene = battle_scene();
+    return scene ? scene->selection : std::vector<objects::ObjectId>{};
 }
 
 std::vector<objects::ObjectId> App::control_group(uint8_t group) const {
-    if (session_) return session_->host().control_group(static_cast<uint8_t>(local_player()), group);
 #ifdef ALAMO_GAME_HAVE_UI
     if (const auto pub = bview_.latest_publication())
         if (const auto pv = published_pick_view(*pub); pv && group < pv->control_groups.size())

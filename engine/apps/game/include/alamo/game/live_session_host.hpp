@@ -260,11 +260,6 @@ struct LiveSessionConfig {
     const commands::CommandRecording* replay = nullptr;
     // Runs on the owner thread right after hidden-galaxy fast-run / campaign setup and battle-entry [AutoSave].
     std::function<bool(GameSession&, std::string&)> on_battle_ready;
-    // #2071: run on the calling thread around replace_from_save (before the candidate starts; after it was promoted,
-    // committed = true, or failed and the running session resumed, committed = false), so host capture state the
-    // candidate's on_battle_ready overwrote can be put back.
-    std::function<void()> on_replace_begin;
-    std::function<void(bool committed)> on_replace_end;
     // Runs on the owner thread on every campaign Galaxy -> Battle transition (after battle-entry [AutoSave]).
     std::function<bool(GameSession&, std::shared_ptr<const void>& out_start_info, std::string& out_err)> on_battle_enter;
     // Runs on the owner thread on every campaign Battle -> Galaxy transition to drain final outgoing battle streams.
@@ -334,6 +329,9 @@ public:
     std::optional<LiveBattleEnterSnapshot> take_battle_enter();
     std::optional<LiveBattleEnterSnapshot> battle_enter() const;
     bool resume_after_battle_enter();
+    // #2070: captures and publishes the session as it stands when it is paused, since no tick will: a battle save taken
+    // while paused has no picture otherwise. The publication comes through take_step_publication.
+    void publish_if_paused();
     // #2063: the App's sim gate hold (inline sim_tick_plan's pause menu, dialogs, pause movies, ...) for the owner's
     // battle ticks; sent to the owner when it changes (a promoted save-load owner starts unheld and gets it again).
     void set_gate_hold(bool held);
@@ -393,6 +391,8 @@ private:
     bool handle_post_tick_on_owner(GameSession& session, uint64_t my_gen, bool was_in_battle, uint64_t prev_mode,
                                    const LiveSessionConfig& cfg, OwnerStoryCursors& cursors, std::string& err);
     void hold_for_battle_enter();
+    void publish_between_ticks_on_owner(GameSession& session, uint64_t my_gen, bool discontinuity,
+                                        const LiveSessionConfig& cfg);
     void record_battle_end_on_owner(const GameSession& session, uint64_t my_gen, uint64_t battle_mode,
                                     bool hold_owner);
 

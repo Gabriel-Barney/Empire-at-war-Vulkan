@@ -628,6 +628,7 @@ BattleCaptureOutput BattleCapture::capture_detached(const GameSession& session, 
                     scene_capture_.capture(*view, tm->primary(), *types_, local_player_, host.players()));
                 scene->stats = view->stats();
                 scene->orders = session.order_stats();
+                scene->selection.assign(sel.begin(), sel.end());
                 scene_facts_bytes = scene->retained_bytes();
                 scene_facts = std::move(scene);
                 auto orb = std::make_shared<PublishedOverlayRadarBatch>();

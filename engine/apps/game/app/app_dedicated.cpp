@@ -120,52 +120,31 @@ void App::poll_dedicated_save() {
     ui_.front.refresh_saves();
 }
 
-// #2041: a load while a dedicated campaign runs replaces it on the same host (a fresh SimOwner restores the save beside
-// the running one, which resumes intact when the load fails). #2070: with no dedicated campaign running (the main menu, a
-// skirmish), a campaign save starts a dedicated host of its own. Skirmish saves and replays load inline.
+// #2041 / #2070: in dedicated play a campaign save loads on a dedicated host of its own, from the main menu or over any
+// running game (which goes on when the load fails). Skirmish saves and replays load inline.
 std::optional<bool> App::load_save_dedicated(const std::string& path, bool allow_different_data) {
-    if (path.empty()) return std::nullopt;
-    auto* live = game::live_session_host_ptr(session_ui_.live_sim);
-    const auto failed = [&](bool different_data, const std::string& err) {
-        if (different_data && !allow_different_data) show_different_data_load(path, err);
-        else save_message(port_text(U"The saved game could not be loaded"), err);
-        return false;
+    if (path.empty() || !dedicated_play()) return std::nullopt;
+    const auto inline_load = [](const char* reason) {
+        std::printf("sim_thread: session=inline fallback_reason=%s\n", reason);
+        return std::nullopt;
     };
+    if (gpu_.render_pool == nullptr) return inline_load("load_without_render_pool");
+    uint64_t tick = 0;
+    std::string description;
+    SaveMeta meta;
+    if (!read_save_header(path, tick, description) || !decode_description(description, meta) || meta.kind != "campaign")
+        return inline_load("load_not_a_campaign_save");
+    DedicatedCampaignStart start;
+    start.spec.kind = SessionKind::Campaign;
+    start.spec.campaign = meta.campaign;
+    start.save_path = path;
+    start.allow_different_data = allow_different_data;
     std::string err;
-    if (session_ || !live || !live->campaign_poll()) {
-        if (!dedicated_play() || gpu_.render_pool == nullptr) return std::nullopt;
-        uint64_t tick = 0;
-        std::string description;
-        SaveMeta meta;
-        if (!read_save_header(path, tick, description) || !decode_description(description, meta) || meta.kind != "campaign")
-            return std::nullopt;
-        DedicatedCampaignStart start;
-        start.spec.kind = SessionKind::Campaign;
-        start.spec.campaign = meta.campaign;
-        start.save_path = path;
-        start.allow_different_data = allow_different_data;
-        bool different_data = false;
-        if (!start_dedicated_campaign(start, &err, &different_data)) return failed(different_data, err);
-        return true;
-    }
-    game::LoadedSessionSnapshot snap;
     bool different_data = false;
-    if (!live->replace_from_save(path, allow_different_data, snap, &different_data, &err)) return failed(different_data, err);
-    if (bview_.active()) {
-        consume_published_battle_streams();
-        bview_.stop(gpu_);
-    }
-    if (screen() == Screen::Battle) flow_.on(ScreenEvent::BattleOver);
-    session_ui_.admission.session_generation = live->session_generation();
-    session_ui_.live_story.pending.reset();  // #2061: the loaded session reports its own pause and fast mode
-    session_ui_.admission.selection.reset();
-    session_ui_.panels.clear_route();
-    session_ui_.orders.set_selection({});
-    GalacticView::StartInfo start;
-    if (game::dedicated_campaign_galactic_start(*live, start)) gview_.attach_from_info(start);
-    dedicated_campaign_entered(*live, start);
-    dedicated_save_loaded(*live, path, snap);
-    return true;
+    if (start_dedicated_campaign(start, &err, &different_data)) return true;
+    if (different_data && !allow_different_data) show_different_data_load(path, err);
+    else save_message(port_text(U"The saved game could not be loaded"), err);
+    return false;
 }
 
 // A new campaign, or a campaign save (save_path set), on a dedicated host of its own. The host starts beside whatever runs
@@ -210,18 +189,16 @@ bool App::start_dedicated_campaign(const DedicatedCampaignStart& start, std::str
     dcfg.notice_stream = notice_stream.get();
 
     auto* outgoing = game::live_session_host_ptr(session_ui_.live_sim);
-    SimOwner* parked = outgoing ? outgoing->owner() : nullptr;
-    if (parked && parked->running() && !parked->park(5000)) {
+    SimOwnerPark park(outgoing ? outgoing->owner() : nullptr);
+    if (!park.ok()) {
         if (err) *err = "timed out waiting to park the running simulation";
         return false;
     }
     DedicatedCampaignRuntime rt;
     const bool started = start_dedicated_live_campaign(dcfg, rt, err);
     if (different_data) *different_data = rt.different_data;
-    if (!started) {
-        if (parked) parked->resume_parked();
-        return false;
-    }
+    if (!started) return false;
+    park.release();
     driver_.stop();
     end_session();
     session_ui_.admission = std::move(admission);

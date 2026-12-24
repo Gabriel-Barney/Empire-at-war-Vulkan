@@ -30,7 +30,8 @@ bool BattleSceneFacts::hostile(int32_t a, int32_t b) const {
 
 size_t BattleSceneFacts::retained_bytes() const {
     size_t n = sizeof(*this) + units.capacity() * sizeof(Unit) + hardpoints.capacity() * sizeof(Hardpoint) +
-               clashes.capacity() * sizeof(Clash) + enemies.capacity() * sizeof(uint32_t);
+               clashes.capacity() * sizeof(Clash) + enemies.capacity() * sizeof(uint32_t) +
+               selection.capacity() * sizeof(objects::ObjectId);
     for (const Clash& c : clashes) n += c.who.capacity() * sizeof(objects::ObjectId);
     return n;
 }
@@ -41,6 +42,7 @@ BattleSceneFacts BattleSceneCapture::capture(const sim::BattleReadView& view, co
     if (combat_data_ != &cd || hardpoint_types_.size() != cd.hardpoints.size()) {
         combat_data_ = &cd;
         hardpoint_types_.clear();
+        flying_types_.clear();
         for (const auto& hp : cd.hardpoints) hardpoint_types_.push_back(types.resolve_name(hp.name));
     }
 
@@ -48,6 +50,11 @@ BattleSceneFacts BattleSceneCapture::capture(const sim::BattleReadView& view, co
     f.frame = view.frame();
     f.units.reserve(view.combat_unit_count());
     namespace beh = objects::beh;
+    const auto flies = [&](objects::TypeIndex type) {
+        const auto [it, added] = flying_types_.try_emplace(type, false);
+        if (added) it->second = ascii_iequals(view.locomotor_token(static_cast<uint32_t>(type)), "FLYING_LOCOMOTOR");
+        return it->second;
+    };
     for (const objects::ObjectHandle h : store.all_objects()) {
         if (!store.alive(h)) continue;
         BattleSceneFacts::Unit u;
@@ -60,7 +67,7 @@ BattleSceneFacts BattleSceneCapture::capture(const sim::BattleReadView& view, co
         if (!u.moves && !u.fights && !u.locomotor && !u.team && !u.transport) continue;
         u.owner = store.owner(h);
         u.position = store.position(h);
-        u.flying = ascii_iequals(view.locomotor_token(static_cast<uint32_t>(store.type(h))), "FLYING_LOCOMOTOR");
+        u.flying = flies(store.type(h));
         if (u.moves) u.speed = view.movement_speed(u.id);
         if (u.fights) {
             u.target = view.current_target(u.id);

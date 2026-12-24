@@ -839,7 +839,7 @@ private:
     void delete_saved_game(const std::string& name);
     void save_message(std::u32string caption, const std::string& detail);
     // #2041 (app_dedicated.cpp): dedicated play's save and load through the LiveSessionHost (request_save, then the
-    // checkpoint written here; replace_from_save). save_game_dedicated / load_save_dedicated: nullopt = not dedicated.
+    // checkpoint written here; start_dedicated_campaign). save_game_dedicated / load_save_dedicated: nullopt = not dedicated.
     std::optional<bool> save_game_dedicated(const std::string& typed);
     void poll_dedicated_save();
     std::optional<bool> load_save_dedicated(const std::string& path, bool allow_different_data);

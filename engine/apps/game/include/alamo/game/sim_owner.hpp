@@ -239,4 +239,23 @@ private:
     SaveFile loaded_save_;
 };
 
+// Parks a running owner (null or stopped: nothing to park) while another session loads on its job system; it resumes when
+// this goes, unless release() handed it to whoever ends it.
+class SimOwnerPark {
+public:
+    explicit SimOwnerPark(SimOwner* owner, uint32_t timeout_ms = 5000)
+        : owner_(owner && owner->running() ? owner : nullptr), ok_(!owner_ || owner_->park(timeout_ms)) {}
+    ~SimOwnerPark() {
+        if (owner_) owner_->resume_parked();
+    }
+    SimOwnerPark(const SimOwnerPark&) = delete;
+    SimOwnerPark& operator=(const SimOwnerPark&) = delete;
+    bool ok() const { return ok_; }  // false: the owner did not park in time
+    void release() { owner_ = nullptr; }
+
+private:
+    SimOwner* owner_;
+    bool ok_;
+};
+
 }  // namespace alamo::game

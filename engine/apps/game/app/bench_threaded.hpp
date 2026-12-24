@@ -239,9 +239,6 @@ bool attach_dedicated_campaign_battle(LiveSessionHost& live, const BattleView& b
                                       std::string* err = nullptr, bool resume = true);
 // #2045: IDC_SIMPLIFIED_FACTION_COLORS in dedicated campaign play: an owner op rebuilds the palette and the capture's
 // colours; the next drain_live_campaign_into applies the palette to the GalacticView. False with no campaign owner.
-// #2041: the campaign's GalacticView start (palette, bounds, local player) as the owner last captured it: after a
-// replace_from_save, the loaded save's. False with no campaign capture.
-bool dedicated_campaign_galactic_start(const LiveSessionHost& live, GalacticView::StartInfo& out);
 bool set_dedicated_campaign_simplified_colors(LiveSessionHost& live, const render::SimplifiedColors& colors);
 // #2068: the App's special-ability preview (panel kind, planet id) for the owner's galactic panel capture, from its next
 // capture on. False with no campaign owner.

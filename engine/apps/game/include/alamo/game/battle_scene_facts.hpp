@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 #include "alamo/core/galaxy.hpp"
@@ -52,8 +53,10 @@ struct BattleSceneFacts {
     bool bombing_run_in_progress = false;  // the local player's
     std::optional<sim::presentation::BombingRunCamera> bombing_run;
     std::vector<uint32_t> enemies;  // per player, a bit for each player it is at war with
-    sim::BattleStats stats;   // set by the host (the battle's and the session's counters)
+    // Set by the host, from the battle's and the session's own state:
+    sim::BattleStats stats;
     BattleOrderStats orders;
+    std::vector<objects::ObjectId> selection;  // the local player's
 
     const Unit* unit(objects::ObjectId id) const;  // null: not in `units`
     std::span<const Hardpoint> hardpoints_of(objects::ObjectId id) const;
@@ -63,7 +66,7 @@ struct BattleSceneFacts {
 };
 
 // Copies the facts on the thread that ticks the battle, between ticks. One per battle capture: it keeps the battle's
-// HardPoint types resolved by name.
+// HardPoint types resolved by name and the types that fly.
 class BattleSceneCapture {
 public:
     BattleSceneFacts capture(const sim::BattleReadView& view, const objects::ObjectStore& store,
@@ -72,6 +75,7 @@ public:
 private:
     const void* combat_data_ = nullptr;
     std::vector<objects::TypeIndex> hardpoint_types_;
+    std::unordered_map<objects::TypeIndex, bool> flying_types_;  // by the mode's locomotor token
 };
 
 }  // namespace alamo::game
