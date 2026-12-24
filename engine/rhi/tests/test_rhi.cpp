@@ -1607,6 +1607,79 @@ void test_render_target(Gpu& g) {
     scene.shutdown();
 }
 
+// What the last vkCmdBeginRendering call and the barriers since reset() asked for, seen by stubs that record nothing.
+struct RenderingProbe {
+    static inline VkRenderingAttachmentInfo color;
+    static inline std::vector<VkImageMemoryBarrier2> barriers;
+    static DeviceFns hook(DeviceFns fn) {
+        reset();
+        fn.vkCmdPipelineBarrier2 = [](VkCommandBuffer, const VkDependencyInfo* di) {
+            barriers.insert(barriers.end(), di->pImageMemoryBarriers, di->pImageMemoryBarriers + di->imageMemoryBarrierCount);
+        };
+        fn.vkCmdBeginRendering = [](VkCommandBuffer, const VkRenderingInfo* ri) {
+            if (ri->colorAttachmentCount) color = ri->pColorAttachments[0];
+        };
+        fn.vkCmdSetViewport = [](VkCommandBuffer, uint32_t, uint32_t, const VkViewport*) {};
+        fn.vkCmdSetScissor = [](VkCommandBuffer, uint32_t, uint32_t, const VkRect2D*) {};
+        return fn;
+    }
+    static void reset() {
+        color = {};
+        barriers.clear();
+    }
+};
+
+// #1952: the load choice of a pass, and a don't-care pass that writes every pixel.
+void test_load_ops(Gpu& g) {
+    RenderTarget rt;
+    RenderTargetDesc d;
+    d.width = d.height = kSize;
+    CHECK(rt.init(g.alloc, d, {kSize, kSize}));
+    const DeviceFns probe = RenderingProbe::hook(g.ctx.vkd());
+    rt.set_color_state(ImageState::ShaderRead);
+    rt.begin_rendering(probe, VK_NULL_HANDLE, LoadOp::DontCare);
+    CHECK(RenderingProbe::color.loadOp == VK_ATTACHMENT_LOAD_OP_DONT_CARE && RenderingProbe::color.storeOp == VK_ATTACHMENT_STORE_OP_STORE);
+    // The barrier still leaves the tracked state, so the writes wait for the earlier sampling.
+    CHECK(RenderingProbe::barriers.size() == 1 && RenderingProbe::barriers[0].oldLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL &&
+          (RenderingProbe::barriers[0].srcStageMask & VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT) != 0);
+    rt.begin_rendering(probe, VK_NULL_HANDLE, LoadOp::Load);
+    CHECK(RenderingProbe::color.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD);
+    const ClearValues blue{{0, 0, 1, 1}};
+    rt.begin_rendering(probe, VK_NULL_HANDLE, &blue);
+    CHECK(RenderingProbe::color.loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR && RenderingProbe::color.clearValue.color.float32[2] == 1.0f);
+    rt.set_color_state(ImageState::Undefined);  // nothing was recorded
+
+    // Green everywhere, then a full-screen pass that does not care about it: a copy of `src` in every pixel.
+    RenderTarget src;
+    CHECK(src.init(g.alloc, d, {kSize, kSize}));
+    const DeviceFns& fn = g.ctx.vkd();
+    const float red[4] = {1, 0, 0, 1};
+    const ClearValues green{{0, 1, 0, 1}};
+    g.descriptors.reset();
+    CHECK(g.ctx.immediate_submit([&](VkCommandBuffer cmd) {
+        src.begin_rendering(fn, cmd, &blue);
+        record_triangle(g, cmd, red);
+        src.end_rendering(fn, cmd);
+        src.transition_color(fn, cmd, ImageState::ShaderRead);
+        rt.begin_rendering(fn, cmd, &green);
+        rt.end_rendering(fn, cmd);
+        rt.begin_rendering(fn, cmd, LoadOp::DontCare);
+        record_textured(g, cmd, src.color(), 0.0f);
+        rt.end_rendering(fn, cmd);
+        const CopyImage from{rt.color().handle, rt.extent(), rt.color().vk_format(), VK_IMAGE_ASPECT_COLOR_BIT, rt.color_state(),
+                             ImageState::ShaderRead};
+        const CopyImage to{g.target.handle, {kSize, kSize}, g.target.vk_format(), VK_IMAGE_ASPECT_COLOR_BIT, ImageState::Undefined,
+                           ImageState::TransferSrc};
+        cmd_stretch_rect(fn, cmd, from, to);
+        record_target_readback(g, cmd);
+    }));
+    int other = 0;
+    for (uint32_t y = 0; y < kSize; ++y)
+        for (uint32_t x = 0; x < kSize; ++x)
+            other += !close_to(g.pixel(x, y), Rgba{255, 0, 0, 255}) && !close_to(g.pixel(x, y), Rgba{0, 0, 255, 255});
+    CHECK(other == 0 && close_to(g.pixel(32, 32), Rgba{255, 0, 0, 255}));
+}
+
 // The 16-bit float targets: cleared and drawn as a colour attachment, then sampled, and their texels copied out.
 void test_half_targets(Gpu& g) {
     const DeviceFns& fn = g.ctx.vkd();
@@ -2376,6 +2449,7 @@ int run_gpu() {
         test_volume(g);
         test_argb4(g);
         test_render_target(g);
+        test_load_ops(g);
         test_half_targets(g);
         test_stencil(g);
         test_timer(g);

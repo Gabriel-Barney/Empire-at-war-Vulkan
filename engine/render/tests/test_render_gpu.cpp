@@ -155,7 +155,11 @@ int run_gpu(const std::string& src_dir) {
             ao.ambient_occlusion = true;
             ao.ao_strength = 1.0f;
             ao.ao_radius = 1.2f;
-            CHECK(render_frame(g, g.renderer, o, fvm, ai, &gm, nullptr, render::DrawMode::Lit, ao));
+            {
+                render::test::PassLog log(g.ctx);
+                CHECK(render_frame(g, g.renderer, o, fvm, ai, &gm, nullptr, render::DrawMode::Lit, ao));
+                CHECK(log.not_loaded() == 3);  // #1952: the AO pass and both blurs write every pixel
+            }
             const std::vector<uint8_t> on(o.px(0, 0), o.px(0, 0) + 128 * 128 * 4);
             int brighter = 0, darker = 0, bg_changed = 0;
             for (size_t i = 0; i < on.size(); i += 4) {
@@ -2438,6 +2442,21 @@ int run_gpu(const std::string& src_dir) {
                     std::printf("  %u heat draws, composite %s\n", c.stats.heat_draws, c.stats.heat ? "ran" : "skipped");
                     CHECK(c.stats.heat_draws > 0 && c.stats.heat);
                     save("render_nb_bactatank_heat.png", c);
+                    if (rr.msaa_samples(4) == 4) {
+                        render::RecordOptions mo;
+                        mo.msaa = 4;
+                        Capture m;
+                        const render::ViewMatrices vm = capture(*hu, {}, 0.9f, m, render::DrawMode::Lit, 0.35f, 2.2f, {}, {}, mo);
+                        save("render_nb_bactatank_heat_msaa4.png", m);
+                        CHECK(m.stats.heat && m.stats.bloom);
+                        render::Instance inst;
+                        inst.model = hu;
+                        render::test::PassLog log(g.ctx);
+                        CHECK(render_frame(g, rr, o, vm, {&inst, 1}, hu, nullptr, render::DrawMode::Lit, mo));
+                        std::printf("  MSAA 4x: %zu rendering scopes, %d resolve, %d of them without a draw, %d do not load\n",
+                                    log.passes().size(), log.resolves(), log.empty_resolves(), log.not_loaded());
+                        CHECK(log.not_loaded() == 6);  // #1952: the heat composite, the bright filter and four bloom blurs
+                    }
                 }
             }
             g.ring.wait_idle();

@@ -43,6 +43,7 @@
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/render/test/gpu.hpp"
+#include "alamo/render/test/pass_log.hpp"
 
 using namespace alamo;
 
@@ -687,7 +688,11 @@ int run_gpu(const std::string& src_dir) {
                 std::printf("gpu: MSAA counts 2 / 4 / 8 -> %u / %u / %u\n", r.msaa_samples(2), r.msaa_samples(4), r.msaa_samples(8));
             }
             CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.taa && st.taa_reset);  // first frame: no history
-            CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.taa && !st.taa_reset);
+            {  // #1952: resolve, depth history and sharpen write every pixel, so none of them loads or clears its target
+                render::test::PassLog log(g.ctx);
+                CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.taa && !st.taa_reset);
+                CHECK(log.not_loaded() == 3);
+            }
             CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.taa && !st.taa_reset);
             bool same = true;
             for (size_t i = 0; i < static_cast<size_t>(o.w) * o.h; ++i) same = same && rgb_close_to(o.data() + i * 4, clear, 1);

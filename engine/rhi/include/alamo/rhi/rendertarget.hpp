@@ -8,6 +8,7 @@
 // with the given filter (the original copies the back buffer with point filtering; use LINEAR for
 // downscales). It records the barriers into/out of the transfer layouts.
 #pragma once
+#include <cstddef>
 #include <cstdint>
 
 #include "alamo/rhi/format.hpp"
@@ -47,6 +48,21 @@ struct ClearValues {
     uint32_t stencil = 0;
 };
 
+// What a rendering instance finds in its attachments. DontCare leaves them undefined: only for a pass that writes every
+// pixel (no discard, no blending with the target, full write mask, full scissor). If it can end up drawing nothing, the
+// target must not be read afterwards.
+enum class LoadOp : uint8_t { Load, Clear, DontCare };
+
+// The attachment choices of one rendering instance over a RenderTarget. "Depth" covers the stencil aspect too.
+struct RenderingOps {
+    bool depth = true;  // attach the depth-stencil image (when the target has one)
+    LoadOp color_load = LoadOp::Load, depth_load = LoadOp::Load;
+    ClearValues clear{};  // read for LoadOp::Clear
+    // false: the contents are undefined afterwards, so no later pass may load, sample or copy them.
+    bool store_color = true, store_depth = true;
+    VkRenderingFlags flags = 0;
+};
+
 class RenderTarget {
 public:
     RenderTarget() = default;
@@ -80,9 +96,13 @@ public:
     // writes before this one's load / clear and writes (dynamic rendering has no implicit dependency between instances).
     void begin_attachments(const DeviceFns& fn, VkCommandBuffer cmd, bool color, bool depth);
 
-    // Transitions to attachment states and begins dynamic rendering over the whole target, setting
-    // viewport and scissor. clear == nullptr loads the previous contents.
-    void begin_rendering(const DeviceFns& fn, VkCommandBuffer cmd, const ClearValues* clear = nullptr);
+    // Transitions to attachment states and begins dynamic rendering over the whole target. Sets no viewport or scissor.
+    void begin(const DeviceFns& fn, VkCommandBuffer cmd, const RenderingOps& ops);
+    // The same with `load` for every attachment (Clear: the default ClearValues) or cleared to `clear`, setting viewport
+    // and scissor to the whole target.
+    void begin_rendering(const DeviceFns& fn, VkCommandBuffer cmd, LoadOp load);
+    void begin_rendering(const DeviceFns& fn, VkCommandBuffer cmd, const ClearValues* clear);
+    void begin_rendering(const DeviceFns& fn, VkCommandBuffer cmd, std::nullptr_t) = delete;  // say LoadOp::Load
     void end_rendering(const DeviceFns& fn, VkCommandBuffer cmd) { fn.vkCmdEndRendering(cmd); }
 
     // StretchRect into this target's colour image, which is left in `after`.
@@ -92,6 +112,7 @@ public:
 private:
     bool create();
     void destroy_images();
+    void begin_whole(const DeviceFns& fn, VkCommandBuffer cmd, const RenderingOps& ops);
 
     Allocator* alloc_ = nullptr;
     RenderTargetDesc desc_{};

@@ -503,32 +503,9 @@ VkDescriptorSetLayout create_sampled_image_layout(const rhi::Context& ctx) {
     return set;
 }
 
-void begin_target(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarget& t, bool depth, const float* clear_color,
-                  bool clear_depth, bool secondaries) {
-    t.begin_attachments(fn, cmd, true, depth);  // #1349: also orders a previous pass's writes on the same attachments
-    auto ca = rhi::vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
-    ca.imageView = t.color().attachment_view ? t.color().attachment_view : t.color().view;
-    ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    ca.loadOp = clear_color ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
-    ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    if (clear_color) ca.clearValue.color = {{clear_color[0], clear_color[1], clear_color[2], clear_color[3]}};
-    auto da = rhi::vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
-    da.imageView = depth ? (t.depth().attachment_view ? t.depth().attachment_view : t.depth().view) : VK_NULL_HANDLE;
-    da.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-    da.loadOp = clear_depth ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
-    da.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    da.clearValue.depthStencil = {1.0f, 0};
-    const bool stencil = depth && (t.depth().aspect & VK_IMAGE_ASPECT_STENCIL_BIT);
-    auto ri = rhi::vk_struct<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
-    ri.renderArea = {{0, 0}, t.extent()};
-    ri.layerCount = 1;
-    ri.colorAttachmentCount = 1;
-    ri.pColorAttachments = &ca;
-    ri.pDepthAttachment = depth ? &da : nullptr;
-    ri.pStencilAttachment = stencil ? &da : nullptr;
-    if (secondaries) ri.flags = VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT;
-    fn.vkCmdBeginRendering(cmd, &ri);
-    if (secondaries) return;
+void begin_target(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarget& t, const rhi::RenderingOps& ops) {
+    t.begin(fn, cmd, ops);
+    if (ops.flags & VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT) return;
     VkViewport vp{};
     vp.y = static_cast<float>(t.extent().height);
     vp.width = static_cast<float>(t.extent().width);
@@ -537,6 +514,18 @@ void begin_target(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarg
     fn.vkCmdSetViewport(cmd, 0, 1, &vp);
     const VkRect2D sc{{0, 0}, t.extent()};
     fn.vkCmdSetScissor(cmd, 0, 1, &sc);
+}
+void begin_target(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarget& t, bool depth, const float* clear_color,
+                  bool clear_depth, bool secondaries) {
+    rhi::RenderingOps ops;
+    ops.depth = depth;
+    if (clear_color) {
+        ops.color_load = rhi::LoadOp::Clear;
+        std::copy_n(clear_color, 4, ops.clear.color);
+    }
+    if (clear_depth) ops.depth_load = rhi::LoadOp::Clear;
+    if (secondaries) ops.flags = VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT;
+    begin_target(fn, cmd, t, ops);
 }
 // [port] MSAA: an empty dynamic-rendering instance over the multisampled `ms` whose end resolves its colour (average) into
 // `color_dst` and / or its depth (sample 0; the stencil aspect is not attached) into `depth_dst`. Both are left as
@@ -743,7 +732,15 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     out.set_color_state(rhi::ImageState::Undefined);
     out.set_depth_state(rhi::ImageState::Undefined);
     const bool depth = scene.has_depth();
-    const float clear[4] = {target.clear[0], target.clear[1], target.clear[2], 1.0f};  // frame clear alpha is 0xFF
+    bool cleared = false;  // the first scene pass clears the colour, the others load it
+    const auto next_scene_ops = [&](bool clear_depth) {
+        rhi::RenderingOps ops;
+        ops.color_load = cleared ? rhi::LoadOp::Load : rhi::LoadOp::Clear;
+        ops.depth_load = clear_depth ? rhi::LoadOp::Clear : rhi::LoadOp::Load;
+        ops.clear = {{target.clear[0], target.clear[1], target.clear[2], 1.0f}};  // frame clear alpha is 0xFF
+        cleared = true;
+        return ops;
+    };
     // Space too: the "no stencil shadows" rule of space mode applies to the background scene only (legacy docs/re/SPACE_AND_OPEN.md A
     // item 2); the main space scene draws its shadow volumes, the darken and the soft-shadow resolve (legacy docs/re/RENDER.md 7.3:
     // ~20 volumes per frame in a space battle; g1f t06 Kuat frame order). The background build never draws Shadow items.
@@ -785,10 +782,12 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     }
     const bool hook_heat = hook && hook->has(PhaseBucket::Heat);
     const bool heat_on = opts.post && !opts.galactic && (h0 < b.items.size() || hook_heat);
+    const bool taa_on = (opts.taa || fsr_on) && taa_;  // TAA or an upscaler reads the depth of `out` at the end of the frame
+
     auto hook_pass = [&](PhaseBucket bucket, bool open_pass, uint32_t range_begin = 0, uint32_t range_end = UINT32_MAX) {
         SceneHookPass hp = scene_pass;
         hp.bucket = bucket;
-        if (open_pass) begin_target(fn, primary, scene, depth, nullptr, false, false);
+        if (open_pass) begin_target(fn, primary, scene, rhi::RenderingOps{});
         if (range_begin == 0 && range_end == UINT32_MAX) hook->draw(hp);
         else hook->draw_range(hp, range_begin, range_end);
         if (open_pass) fn.vkCmdEndRendering(primary);
@@ -796,8 +795,9 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
 
     // Chunks of a range for secondaries (contiguous, inside each bucket).
     const size_t min_chunk = std::max<uint32_t>(opts.min_draws_per_chunk, 1);
-    auto record_pass = [&](size_t begin, size_t end, const float* clear_color, bool clear_depth) -> bool {
-        if (!clear_color && !clear_depth && end <= begin) return true;
+    auto record_pass = [&](size_t begin, size_t end, rhi::RenderingOps ops) -> bool {
+        const bool loads = ops.color_load == rhi::LoadOp::Load && ops.depth_load == rhi::LoadOp::Load;
+        if (end <= begin && loads) return true;
         std::vector<std::pair<size_t, size_t>>& chunks = chunks_;
         chunks.clear();
         if (opts.threads > 1 && desc_.js && end - begin >= 2 * min_chunk) {
@@ -822,7 +822,8 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
             }
         }
         const bool secondaries = chunks.size() > 1;
-        begin_target(fn, primary, scene, depth, clear_color, clear_depth, secondaries);
+        if (secondaries) ops.flags = VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT;
+        begin_target(fn, primary, scene, ops);
         if (!secondaries) {
             if (end > begin) record_range(primary, b, begin, end, W, H, true);
         } else {
@@ -849,14 +850,14 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
                 }
             });
             if (std::find(secs.begin(), secs.end(), VK_NULL_HANDLE) != secs.end()) {
-                fn.vkCmdEndRendering(primary);
+                scene.end_rendering(fn, primary);
                 log::errorf("render", "secondary command buffer allocation failed");
                 return false;
             }
             fn.vkCmdExecuteCommands(primary, static_cast<uint32_t>(secs.size()), secs.data());
             if (timing) timing->chunks += static_cast<uint32_t>(secs.size());
         }
-        fn.vkCmdEndRendering(primary);
+        scene.end_rendering(fn, primary);
         return true;
     };
     if (timing) timing->chunks = 0;
@@ -877,14 +878,15 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     rhi::GpuTimerScope background_scope(gt, primary, "scene.background");
     // 1. Background scene(s), then a depth clear (legacy docs/re/RENDER.md 1.2). Space: its Shadow / Bloom / Heat items are not drawn
     //    (no stencil shadows, no heat in the background scene) and the space FOW plane closes it (A.4).
-    bool cleared = false;
     const bool space_fow = world_on && opts.space && world_->space() && world_->fow_enabled();
     // Lens flares (lens_flares.hpp): the background objects' flare proxies, drawn last in the background scene (bucket 8,
     // Transparent) with its camera.
     const bool flares = mode == DrawMode::Lit && flares_init_;
     if (flares) collect_lens_flares(sky, view, opts.space);
     if (!skyb.items.empty() || space_fow) {
-        begin_target(fn, primary, scene, depth, clear, true, false);
+        rhi::RenderingOps background = next_scene_ops(true);
+        background.store_depth = false;  // the next scene pass clears it
+        begin_target(fn, primary, scene, background);
         if (opts.space) {
             const size_t k0 = bucket_begin(skyb.items, PhaseBucket::Shadow), k1 = bucket_begin(skyb.items, PhaseBucket::Water);
             // Background bucket mask 0xbbf (legacy docs/re/SPACE_AND_OPEN.md A.5) leaves out Shadow (bit 6) and Bloom (bit 10); Heat
@@ -899,8 +901,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         if (space_fow) {
             world_draw_space_fow(frame, primary, background_view(view), W, H);  // the background camera
         }
-        fn.vkCmdEndRendering(primary);
-        cleared = true;
+        scene.end_rendering(fn, primary);
     }
     // 1a. #733 the galactic midground, then midforeground scene (0x1402b6aa0 order [H]): the scene hook's renderables of
     //     each layer (In_Midground / In_Midforeground particle types: the corruption smoke), each scene with its own depth
@@ -908,12 +909,13 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     if (hook)
         for (const SceneLayer layer : {SceneLayer::Midground, SceneLayer::Midforeground}) {
             if (!hook->has_layer(layer)) continue;
-            begin_target(fn, primary, scene, depth, cleared ? nullptr : clear, true, false);
+            rhi::RenderingOps layer_ops = next_scene_ops(true);
+            layer_ops.store_depth = false;  // the next scene pass clears it
+            begin_target(fn, primary, scene, layer_ops);
             SceneHookPass hp = scene_pass;
             hp.layer = layer;
             hook->draw(hp);
-            fn.vkCmdEndRendering(primary);
-            cleared = true;
+            scene.end_rendering(fn, primary);
         }
     background_scope.close();
     // 1b. Terrain patches (bucket 0, the terrain render task precedes the bucket's mesh draws), then the
@@ -921,11 +923,11 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     bool depth_cleared = false;
     if (world_on) {
         const rhi::GpuTimerScope terrain_scope(gt, primary, "scene.terrain");
-        begin_target(fn, primary, scene, depth, cleared ? nullptr : clear, true, false);
+        begin_target(fn, primary, scene, next_scene_ops(true));
         world_draw_terrain(frame, primary, view, W, H, opts.tactical_overview ? TerrainView::Overview : TerrainView::Main);
         world_draw_decorations(frame, primary, view, W, H);
-        fn.vkCmdEndRendering(primary);
-        cleared = depth_cleared = true;
+        scene.end_rendering(fn, primary);
+        depth_cleared = true;
     }
     // 2. Buckets Terrain .. Opaque-non-occluding, plus the Shadow bucket when shadows are on.
     const size_t m1_end = shadows_on ? s1 : s0;
@@ -933,10 +935,10 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     const size_t opaque_end = gt ? s0 : m1_end;
     {
         const rhi::GpuTimerScope opaque_scope(gt, primary, "scene.opaque");
-        if (!record_pass(0, opaque_end, cleared ? nullptr : clear, !depth_cleared)) return false;
+        if (!record_pass(0, opaque_end, next_scene_ops(!depth_cleared))) return false;
     }
     rhi::GpuTimerScope shadow_scope(gt, primary, "scene.shadows");
-    if (!record_pass(opaque_end, m1_end, nullptr, false)) return false;
+    if (!record_pass(opaque_end, m1_end, rhi::RenderingOps{})) return false;
     count_items(b, 0, m1_end, st);
     if (!shadows_on) st.not_drawn += static_cast<uint32_t>(s1 - s0);
     // 3. Stencil darken (after the Shadow bucket, only if volumes were drawn).
@@ -944,14 +946,14 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         const materials::MaterialEffect* dk = post_effect(soft_on ? 1 : 0);
         bool ok = false;
         if (dk) {
-            begin_target(fn, primary, scene, depth, nullptr, false, false);
+            begin_target(fn, primary, scene, rhi::RenderingOps{});
             // Soft path [port]: the blur reads the frame's ALPHA as the shadow mask, but the port's passes write alpha
             // (texture alpha of terrain, units, decorations, water ...) where the original keeps it at 1 (RGB-only
             // writes, legacy docs/re/TERRAIN_WATER_POST.md 4.3). Reset it to 1 first, else every pixel with alpha < 1 takes the
             // shadow colour (playtest 3: the whole land frame darkened).
             ok = !soft_on || post_darken(frame, primary, *dk, W, H, true);
             if (ok) ok = post_darken(frame, primary, *dk, W, H);
-            fn.vkCmdEndRendering(primary);
+            scene.end_rendering(fn, primary);
         }
         if (ok && soft_on) {
             // StencilDarkenFinalBlur: back buffer -> SceneTexture, 4 taps, ZERO / SRCCOLOR (4.3). [port] MSAA: resolved.
@@ -976,9 +978,9 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
                         ps.height = H;
                         ps.slot_default = tg_.scene_tex.color().view;  // samplers 0-3 = SceneTexture (alpha = shadow mask)
                         ps.prim = true;  // shadow colour arrives as COLOR0 of the prim vertices
-                        begin_target(fn, primary, scene, depth, nullptr, false, false);
+                        begin_target(fn, primary, scene, rhi::RenderingOps{});
                         ok = post_translated(frame, primary, ps);
-                        fn.vkCmdEndRendering(primary);
+                        scene.end_rendering(fn, primary);
                         break;
                     }
             st.soft_shadows = ok;
@@ -1004,10 +1006,10 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     // 3b. Water patches (bucket 7, the water render task before the bucket's mesh draws).
     if (world_on) {
         const rhi::GpuTimerScope water_scope(gt, primary, "scene.water");
-        begin_target(fn, primary, scene, depth, nullptr, false, false);
+        begin_target(fn, primary, scene, rhi::RenderingOps{});
         world_draw_water(frame, primary, view, W, H);
         world_draw_water_tracks(frame, primary, view, W, H);  // decoration type 5 right after the water
-        fn.vkCmdEndRendering(primary);
+        scene.end_rendering(fn, primary);
     }
     // 4. Water .. Bloom buckets (Transparent back-to-front). Coalesce inline mesh runs, hook runs (particles),
     //    and lasers / beams into one dynamic rendering pass on `scene` (closing it only when a non-interleaved mesh
@@ -1020,13 +1022,13 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     bool inline_open = false, vp_dirty = false;
     auto open_inline = [&]() {
         if (inline_open) return;
-        begin_target(fn, primary, scene, depth, nullptr, false, false);
+        begin_target(fn, primary, scene, rhi::RenderingOps{});
         inline_open = true;
         vp_dirty = false;
     };
     auto close_inline = [&]() {
         if (!inline_open) return;
-        fn.vkCmdEndRendering(primary);
+        scene.end_rendering(fn, primary);
         inline_open = vp_dirty = false;
     };
     auto fail_inline = [&]() { close_inline(); return false; };
@@ -1034,7 +1036,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         if (end <= begin) return true;
         if (opts.threads > 1 && desc_.js && end - begin >= 2 * min_chunk) {
             close_inline();
-            return record_pass(begin, end, nullptr, false);
+            return record_pass(begin, end, rhi::RenderingOps{});
         }
         open_inline();
         record_range(primary, b, begin, end, W, H, vp_dirty);
@@ -1112,6 +1114,17 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     // 5. Post: SceneTexture copy after Transparent, heat, bloom (legacy docs/re/RENDER.md 1.4/1.5, 4.4/4.5).
     const auto tp0 = clock::now();
     rhi::GpuTimerScope post_scope(gt, primary, "post");
+    // A full-screen quad replaces every pixel of its target unless the pass (a mod's effect may) blends, masks channels or
+    // discards. When it cannot be drawn yet, the callers below do not read the target.
+    const auto quad_ops = [&](const PostSpec& ps) {
+        const materials::PsoKey& k = ps.pass->pso[0];
+        const materials::TranslatedProgram* tp = translated_program(ps.fx, *ps.pass);
+        rhi::RenderingOps ops;
+        ops.depth = false;
+        if (tp && !tp->can_discard && !k.blend_enable && k.color_write_mask == 0xF && k.alpha_test == materials::CompareOp::Always)
+            ops.color_load = rhi::LoadOp::DontCare;
+        return ops;
+    };
     if (heat_on || bloom_on) {
         tg_.scene_tex.copy_from(fn, primary, copy_of(out, rhi::ImageState::ColorAttachment), VK_FILTER_NEAREST,
                                 rhi::ImageState::ShaderRead);
@@ -1120,11 +1133,14 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     if (heat_on) {
         // Heat bucket into the back buffer cleared to 0x008080FF (A 0, R G 128, B 255), scene depth kept. [port] MSAA: drawn
         // into the multisampled target (its pipelines are the scene's) and resolved into DistortionTexture.
-        const float heat_clear[4] = {128.0f / 255.0f, 128.0f / 255.0f, 1.0f, 0.0f};
-        begin_target(fn, primary, scene, depth, heat_clear, false, false);
+        rhi::RenderingOps heat;
+        heat.color_load = rhi::LoadOp::Clear;
+        heat.clear = {{128.0f / 255.0f, 128.0f / 255.0f, 1.0f, 0.0f}};
+        heat.store_depth = taa_on && !msaa;
+        begin_target(fn, primary, scene, heat);
         record_range(primary, b, h0, b.items.size(), W, H, true);
         if (hook_heat) hook_pass(PhaseBucket::Heat, false);  // R4: heat particles after the heat meshes
-        fn.vkCmdEndRendering(primary);
+        scene.end_rendering(fn, primary);
         count_items(b, h0, b.items.size(), st);
         if (msaa) {
             resolve_into(fn, primary, scene, &tg_.distortion, nullptr);
@@ -1152,9 +1168,9 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
                     const PostValue heat_val[1] = {{"DistortionAmount", amount}};
                     ps.textures = heat_tex;
                     if (opts.heat_amount >= 0.0f) ps.values = heat_val;
-                    begin_target(fn, primary, out, false, nullptr, false, false);
+                    begin_target(fn, primary, out, quad_ops(ps));
                     ok = post_translated(frame, primary, ps);
-                    fn.vkCmdEndRendering(primary);
+                    out.end_rendering(fn, primary);
                     break;
                 }
         if (!ok) {  // composite not ready: put the pre-heat scene back
@@ -1190,9 +1206,9 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
             const PostValue vals[4] = {{"BloomCutoff", cutoff}, {"BloomStrength", strength}, {"BloomSize", size}, {"BloomIteration", it}};
             ps.textures = tex;
             ps.values = vals;
-            begin_target(fn, primary, dst, false, nullptr, false, false);
+            begin_target(fn, primary, dst, quad_ops(ps));
             const bool r = post_translated(frame, primary, ps);
-            fn.vkCmdEndRendering(primary);
+            dst.end_rendering(fn, primary);
             return r;
         };
         if (ok) ok = bloom_pass(bp[0], tg_.bloom_a, tg_.scene_tex.color().view, 0.0f, rp_post_);

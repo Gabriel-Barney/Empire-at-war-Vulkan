@@ -311,8 +311,10 @@ struct RendererCore::BuildCache {
 
 namespace detail {
 VkDescriptorSetLayout create_sampled_image_layout(const rhi::Context& ctx);
-// Dynamic rendering over a renderer target: colour (+ depth-stencil), clear or load, Y-flipped viewport
-// unless the contents are secondaries (they set their own).
+// Dynamic rendering over a renderer target with the scene's Y-flipped viewport, unless the contents are secondaries (they set
+// their own).
+void begin_target(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarget& t, const rhi::RenderingOps& ops);
+// The same for a pass that stores everything; a null clear_color loads the colour.
 void begin_target(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarget& t, bool depth, const float* clear_color,
                   bool clear_depth, bool secondaries);
 rhi::CopyImage copy_of(const rhi::RenderTarget& t, rhi::ImageState after);

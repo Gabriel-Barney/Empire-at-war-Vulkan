@@ -152,38 +152,64 @@ void RenderTarget::begin_attachments(const DeviceFns& fn, VkCommandBuffer cmd, b
     cmd_barrier(fn, cmd, std::span<const VkImageMemoryBarrier2>(b, n));
 }
 
-void RenderTarget::begin_rendering(const DeviceFns& fn, VkCommandBuffer cmd, const ClearValues* clear) {
-    // Always from the tracked state (not Undefined) so earlier sampling of this target (bloom
-    // ping-pong, SceneTexture reuse) is ordered before the new writes.
-    begin_attachments(fn, cmd, true, true);
+namespace {
+constexpr VkAttachmentLoadOp to_vk(LoadOp op) {
+    switch (op) {
+        case LoadOp::Clear: return VK_ATTACHMENT_LOAD_OP_CLEAR;
+        case LoadOp::DontCare: return VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        case LoadOp::Load: break;
+    }
+    return VK_ATTACHMENT_LOAD_OP_LOAD;
+}
+}  // namespace
 
-    const VkAttachmentLoadOp load = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+void RenderTarget::begin(const DeviceFns& fn, VkCommandBuffer cmd, const RenderingOps& ops) {
+    const bool depth = ops.depth && has_depth();
+
+    // Always from the tracked state (not Undefined), whatever the load op, so earlier sampling of this target (bloom
+    // ping-pong, SceneTexture reuse) is ordered before the new writes.
+    begin_attachments(fn, cmd, true, depth);
+
+    const auto store = [](bool keep) { return keep ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE; };
     auto ca = vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
     ca.imageView = color_.attachment_view;
     ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    ca.loadOp = load;
-    ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    if (clear) ca.clearValue.color = {{clear->color[0], clear->color[1], clear->color[2], clear->color[3]}};
+    ca.loadOp = to_vk(ops.color_load);
+    ca.storeOp = store(ops.store_color);
+    ca.clearValue.color = {{ops.clear.color[0], ops.clear.color[1], ops.clear.color[2], ops.clear.color[3]}};
     auto da = vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
     da.imageView = depth_.attachment_view;
     da.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-    da.loadOp = load;
-    da.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    if (clear) da.clearValue.depthStencil = {clear->depth, clear->stencil};
+    da.loadOp = to_vk(ops.depth_load);
+    da.storeOp = store(ops.store_depth);
+    da.clearValue.depthStencil = {ops.clear.depth, ops.clear.stencil};
 
     auto ri = vk_struct<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
+    ri.flags = ops.flags;
     ri.renderArea = {{0, 0}, extent_};
     ri.layerCount = 1;
     ri.colorAttachmentCount = has_color() ? 1u : 0u;
     ri.pColorAttachments = has_color() ? &ca : nullptr;
     const FormatInfo& dfi = format_info(desc_.depth);
-    if (has_depth() && dfi.depth) ri.pDepthAttachment = &da;
-    if (has_depth() && dfi.stencil) ri.pStencilAttachment = &da;
+    if (depth && dfi.depth) ri.pDepthAttachment = &da;
+    if (depth && dfi.stencil) ri.pStencilAttachment = &da;
     fn.vkCmdBeginRendering(cmd, &ri);
+}
+
+void RenderTarget::begin_whole(const DeviceFns& fn, VkCommandBuffer cmd, const RenderingOps& ops) {
+    begin(fn, cmd, ops);
     const VkViewport vp{0, 0, static_cast<float>(extent_.width), static_cast<float>(extent_.height), 0, 1};
     const VkRect2D sc{{0, 0}, extent_};
     fn.vkCmdSetViewport(cmd, 0, 1, &vp);
     fn.vkCmdSetScissor(cmd, 0, 1, &sc);
+}
+
+void RenderTarget::begin_rendering(const DeviceFns& fn, VkCommandBuffer cmd, LoadOp load) {
+    begin_whole(fn, cmd, {.color_load = load, .depth_load = load});
+}
+
+void RenderTarget::begin_rendering(const DeviceFns& fn, VkCommandBuffer cmd, const ClearValues* clear) {
+    begin_whole(fn, cmd, {.color_load = LoadOp::Clear, .depth_load = LoadOp::Clear, .clear = *clear});
 }
 
 void RenderTarget::copy_from(const DeviceFns& fn, VkCommandBuffer cmd, const CopyImage& src, VkFilter filter,

@@ -648,9 +648,9 @@ bool TaaPass::resolve(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget&
         }
         fn.vkUpdateDescriptorSets(ctx_->device(), 8, wr, 0, nullptr);
     }
+    // Each pass below writes every pixel of its target.
     // 1. Resolve -> history[cur].
-    const rhi::ClearValues clear{};
-    dst.begin_rendering(fn, cmd, &clear);
+    dst.begin_rendering(fn, cmd, rhi::LoadOp::DontCare);
     fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, resolve_);
     fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_resolve_, 0, 1, &rs, 0, nullptr);
     fn.vkCmdPushConstants(cmd, layout_resolve_, kPushStages, 0, sizeof pc, &pc);
@@ -658,7 +658,7 @@ bool TaaPass::resolve(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget&
     dst.end_rendering(fn, cmd);
     dst.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
     // 2. This frame's linear scene depth -> depth_history[cur] (the next frame's disocclusion test).
-    depth_dst.begin_rendering(fn, cmd, &clear);
+    depth_dst.begin_rendering(fn, cmd, rhi::LoadOp::DontCare);
     fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, depth_);
     fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_sharpen_, 0, 1, &ds, 0, nullptr);
     fn.vkCmdPushConstants(cmd, layout_sharpen_, kPushStages, 0, sizeof pc, &pc);
@@ -667,8 +667,10 @@ bool TaaPass::resolve(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget&
     depth_dst.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
     // 3. Sharpen history[cur] -> scene colour (depth back to an attachment for the next frame's first pass).
     scene.transition_depth(fn, cmd, rhi::ImageState::DepthAttachment);
-    const float black[4] = {0, 0, 0, 0};
-    detail::begin_target(fn, cmd, scene, false, black, false, false);
+    rhi::RenderingOps overwrite;
+    overwrite.depth = false;
+    overwrite.color_load = rhi::LoadOp::DontCare;
+    detail::begin_target(fn, cmd, scene, overwrite);
     fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, sharpen_);
     fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_sharpen_, 0, 1, &ss, 0, nullptr);
     fn.vkCmdPushConstants(cmd, layout_sharpen_, kPushStages, 0, sizeof pc, &pc);
