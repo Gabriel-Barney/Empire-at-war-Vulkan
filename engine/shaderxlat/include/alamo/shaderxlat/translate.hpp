@@ -124,7 +124,7 @@ struct ShaderInterface {
     std::string profile;                   // "vs_1_1" ...
 
     // Registers in one image of the program's float constants: the size of its constant block and the stride between
-    // instances. Writers fill exactly this many; the whole file (VS 256, PS 32) with relative addressing, never 0.
+    // instances. An uploaded image holds at least this many; the whole file (VS 256, PS 32) with relative addressing, never 0.
     uint32_t constant_registers() const {
         return std::clamp(float_constants, 1u, stage == ShaderType::Vertex ? 256u : 32u);
     }

@@ -185,13 +185,13 @@ struct RendererCore::Built {
     std::vector<Item> items;
     std::vector<Item> items_tmp;  // sort scratch (swapped with items)
     // Instanced draws: one past the last item of the run containing item i. A run = consecutive items that
-    // differ only in their DrawData (same pipeline, submesh, pass, fading, bucket; not translated, not the
+    // differ only in their DrawData or register images (same pipeline, submesh, pass, fading, bucket; not the
     // back-to-front Transparent / Heat buckets); record_range draws it with one vkCmdDrawIndexed whose
-    // instances read DrawData[draw_index + SV_InstanceID]. Same order, same rasterisation as one draw per item.
+    // instances read DrawData[draw_index + SV_InstanceID] or their own register images. Same order, same rasterisation as one draw per item.
     std::vector<uint32_t> run_end;
     VkDescriptorSet set0 = VK_NULL_HANDLE;
     VkDescriptorSet set0_shadow = VK_NULL_HANDLE;  // Shadow bucket: z-biased projection, extrusion distance
-    // Translated items: per-draw sets + push block (other items leave them empty).
+    // Translated items: descriptor sets (shared where the images allow) + push block; other items leave them empty.
     std::vector<VkDescriptorSet> xset0, xset1;
     std::vector<shaderxlat::TranslatedPush> xpush;
     bool fog = false;  // scene fog of the lighting the list was built with (hot-set / FF push flag)
@@ -297,7 +297,7 @@ struct RendererCore::BuildCache {
     std::vector<XTemplate*> xts;     // translated templates used by the build, first-use order
     // Q3: per item, the float4 index of its per-draw VS / PS register image in the build's blocks, assigned in item order
     // so an instanced run's images are consecutive (each constant_registers() of the program long).
-    std::vector<uint32_t> xslot_vs, xslot_ps;
+    std::vector<uint32_t> xreg_vs, xreg_ps;
     std::vector<std::vector<Mat3x4>> palettes;  // per job-system slot (skin palettes)
     struct InstStats {  // the DrawStats counters A1 produces (compact: 2000+ of these are zeroed and summed per frame)
         uint32_t instances = 0, culled = 0, not_drawn = 0, no_effect = 0, untranslated = 0, layout_mismatch = 0;

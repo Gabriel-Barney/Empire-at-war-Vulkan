@@ -266,7 +266,8 @@ private:
     // [VSConstants | PSConstants | VS int/bool | PS int/bool] in one host-visible buffer, each with its
     // set 0 written once. A frame hands them out in order; slot reuse waits for the GPU (FrameRing).
     static constexpr uint32_t kRegionsPerChunk = 128;
-    static constexpr VkDeviceSize kRegionBytes = 4096 + 512 + 512 + 512;  // 256-aligned parts
+    static constexpr VkDeviceSize kRegionPs = 4096, kRegionVsIntBool = 4608, kRegionPsIntBool = 5120;  // 256-aligned parts
+    static constexpr VkDeviceSize kRegionBytes = 5632;
     struct ConstChunk {
         rhi::Buffer buffer;
         VkDescriptorSet sets[kRegionsPerChunk] = {};

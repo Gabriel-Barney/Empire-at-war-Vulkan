@@ -1440,7 +1440,7 @@ int run_gpu(const std::string& src_dir) {
                                 static_cast<unsigned long long>(si.translated_constant_bytes), si.translated_constant_sets,
                                 si.translated_draws);
                     // Sized to the registers read, not the whole files (4096 + 512 bytes); one set 0 names the frame ring.
-                    CHECK(si.translated_constant_bytes > 0 && si.translated_constant_bytes < uint64_t{si.translated_draws} * 4608 / 2);
+                    CHECK(si.translated_constant_bytes > 0 && si.translated_constant_bytes < uint64_t{si.translated_draws} * 4608 / 4);
                     CHECK(si.translated_constant_sets >= 1 && si.translated_constant_sets < si.translated_draws);
                     // as the mt test: 1 thread, parallel build inline, + secondaries, + secondaries and the post chain
                     for (int acfg = 0; acfg < 4; ++acfg) {
@@ -3182,7 +3182,7 @@ int run_gpu(const std::string& src_dir) {
                         std::printf("  batched world draws: %llu bytes of register images (%.0f per draw)\n",
                                     static_cast<unsigned long long>(b2.constant_bytes),
                                     static_cast<double>(b2.constant_bytes) / std::max(b2.draws, 1u));
-                        CHECK(b2.constant_bytes > 0 && b2.constant_bytes < uint64_t{b2.draws} * 4608 / 2);
+                        CHECK(b2.constant_bytes > 0 && b2.constant_bytes < uint64_t{b2.draws} * 4608 / 4);
                         CHECK(diff == 0);
                         CHECK(bb.draws == ub.draws && b2.draws == ub.draws && ub.draws > 0);
                         CHECK(b2.pipeline_binds <= 4 && b2.buffer_binds <= 8 && b2.uniform_allocs == 0 && b2.set_allocs <= 1);

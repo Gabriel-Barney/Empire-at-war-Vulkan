@@ -287,11 +287,11 @@ namespace {
 bool same_draw(const RendererCore::Built::Item& a, const RendererCore::Built::Item& b, const std::vector<RendererCore::Built::Group>& groups) {
     if (a.pipeline != b.pipeline || a.bucket != b.bucket || a.pass != b.pass || a.fading != b.fading) return false;
     if (a.bucket == PhaseBucket::Transparent || a.bucket == PhaseBucket::Heat) return false;
-    // Q3: translated items of the instanced form share one call when they use the same program and register-image
+    // Q3: translated items (always the instanced form) share one call when they use the same program and register-image
     // template (their per-draw images are consecutive in the build's storage block); int / bool constants (per-draw
     // uniform images) are never merged.
     if (a.tp || b.tp) {
-        if (a.tp != b.tp || a.xt != b.xt || !a.tp->vs.iface.instanced || a.tp->vs_int_bool || a.tp->ps_int_bool) return false;
+        if (a.tp != b.tp || a.xt != b.xt || a.tp->vs_int_bool || a.tp->ps_int_bool) return false;
     }
     return groups[a.group].g == groups[b.group].g;
 }
@@ -821,8 +821,8 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
         }
     }
     EngineFrame ef{};
-    std::vector<uint32_t>& xslot_vs = bc.xslot_vs;
-    std::vector<uint32_t>& xslot_ps = bc.xslot_ps;
+    std::vector<uint32_t>& xreg_vs = bc.xreg_vs;
+    std::vector<uint32_t>& xreg_ps = bc.xreg_ps;
     rhi::UniformAlloc xvs_block, xps_block;
     VkDescriptorSet xconstants = VK_NULL_HANDLE;
     if (!bc.xts.empty()) {
@@ -841,8 +841,8 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
         });
         // Q3: per-draw register images - one block per stage, images in item order (each instanced run's consecutive:
         // instance k of a run reads k images past the head's).
-        xslot_vs.assign(n, 0);
-        xslot_ps.assign(n, 0);
+        xreg_vs.assign(n, 0);
+        xreg_ps.assign(n, 0);
         uint32_t vs_registers = 0, ps_registers = 0;
         for (const XTemplate* xt : bc.xts) {
             st.translated_constant_bytes += xt->shared_bytes;
@@ -852,11 +852,11 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
             const Item& it = items[i];
             if (!it.tp || !it.xt || !it.xt->ok) continue;
             if (!it.xt->vs_static) {
-                xslot_vs[i] = vs_registers;
+                xreg_vs[i] = vs_registers;
                 vs_registers += it.tp->vs.iface.constant_registers();
             }
             if (!it.xt->ps_static) {
-                xslot_ps[i] = ps_registers;
+                xreg_ps[i] = ps_registers;
                 ps_registers += it.tp->ps.iface.constant_registers();
             }
             const uint32_t int_bool_images = it.xt->ib_draw ? (it.tp->vs_int_bool ? 1u : 0u) + (it.tp->ps_int_bool ? 1u : 0u) : 0u;
@@ -955,20 +955,20 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
                     }
                 }
                 shaderxlat::TranslatedPush push = xt->push;
-                push.vs_constants = vs_draw ? ring_register(xvs_block) + xslot_vs[i] : xt->vs_base;
-                push.ps_constants = ps_draw ? ring_register(xps_block) + xslot_ps[i] : xt->ps_base;
+                push.vs_constants = vs_draw ? ring_register(xvs_block) + xreg_vs[i] : xt->vs_base;
+                push.ps_constants = ps_draw ? ring_register(xps_block) + xreg_ps[i] : xt->ps_base;
                 push.flags |= (vs_draw ? shaderxlat::kPushInstancedVs : 0u) | (ps_draw ? shaderxlat::kPushInstancedPs : 0u);
                 if (vs_draw || ps_draw || vib_draw || pib_draw) {
                     EngineParams ep;
                     translated_draw_params(*gr.inst, g, view, ef, bc.palettes[thread], ep, xt->draw_mask);
                     const DrawLookupCtx ctx{&ep, g.params.get(), gr.inst, g.effect->effect.get(), xt->src.data(), &g};
                     // Straight into the frame ring (write-only: template copy + patched registers).
-                    auto image = [](const rhi::UniformAlloc& block, uint32_t slot, const shaderxlat::ShaderInterface& iface) {
-                        return std::span(static_cast<materials::float4*>(block.ptr) + slot, iface.constant_registers());
+                    auto image = [](const rhi::UniformAlloc& block, uint32_t first, const shaderxlat::ShaderInterface& iface) {
+                        return std::span(static_cast<materials::float4*>(block.ptr) + first, iface.constant_registers());
                     };
                     xt_images(*xt, *xt->cur, *g.effect->effect, *p.pass, draw_lookup(&ctx),
-                              vs_draw ? image(xvs_block, xslot_vs[i], tp.vs.iface) : std::span<materials::float4>{},
-                              ps_draw ? image(xps_block, xslot_ps[i], tp.ps.iface) : std::span<materials::float4>{}, vib, pib);
+                              vs_draw ? image(xvs_block, xreg_vs[i], tp.vs.iface) : std::span<materials::float4>{},
+                              ps_draw ? image(xps_block, xreg_ps[i], tp.ps.iface) : std::span<materials::float4>{}, vib, pib);
                 }
                 out.xset0[i] = s0;
                 out.xset1[i] = xt->set1;

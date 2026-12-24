@@ -430,9 +430,10 @@ WorldRenderer::ConstRegion WorldRenderer::const_region(const rhi::Frame& frame, 
             }
             const VkDeviceSize base = kRegionBytes * i;
             rhi::write_constants(*r_->ctx_, c.sets[i], c.buffer.handle, base, rhi::kVSConstantsBytes, c.buffer.handle,
-                                 base + 4096, rhi::kPSConstantsBytes);
+                                 base + kRegionPs, rhi::kPSConstantsBytes);
             if (int_bool)
-                rhi::write_int_bool_constants(*r_->ctx_, c.sets[i], c.buffer.handle, base + 4608, c.buffer.handle, base + 5120);
+                rhi::write_int_bool_constants(*r_->ctx_, c.sets[i], c.buffer.handle, base + kRegionVsIntBool, c.buffer.handle,
+                                              base + kRegionPsIntBool);
         }
         chunks.push_back(std::move(c));
     }
@@ -591,9 +592,9 @@ void WorldRenderer::write_region(uint8_t* dst, const XConstCache& cc, const mate
         stats_.binds.constant_bytes += bytes;
     };
     put(0, cc.vs.c, tp.vs.iface.constant_registers() * sizeof cc.vs.c[0]);
-    put(4096, cc.ps.c, tp.ps.iface.constant_registers() * sizeof cc.ps.c[0]);
-    if (tp.vs_int_bool) put(4608, &cc.vib, sizeof cc.vib);
-    if (tp.ps_int_bool) put(5120, &cc.pib, sizeof cc.pib);
+    put(kRegionPs, cc.ps.c, tp.ps.iface.constant_registers() * sizeof cc.ps.c[0]);
+    if (tp.vs_int_bool) put(kRegionVsIntBool, &cc.vib, sizeof cc.vib);
+    if (tp.ps_int_bool) put(kRegionPsIntBool, &cc.pib, sizeof cc.pib);
 }
 
 void RendererCore::world_draw_terrain(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, uint32_t width,
