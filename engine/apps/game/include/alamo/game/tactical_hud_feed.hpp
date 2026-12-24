@@ -97,6 +97,28 @@ std::vector<ui::HudReinforcement> reinforcement_pad(const sim::BattleReadView& b
 inline int32_t tactical_tech_shown(int32_t tech_level, bool space, bool standalone) { return space && standalone ? -1 : tech_level; }
 
 // Extra owner-side inputs for capturing full tactical HUD state into TacticalHudCopy (#1924 / Decision B).
+// #2069: the battle's special weapons as App::space_weapon / tsw_press read them, for dedicated play.
+struct SpaceWeaponPick {
+    uint32_t id = 0;  // 0: none
+    int32_t icon = -1;
+    float ready = 0.0f;
+    int32_t pointer = 0;
+    bool station = false;
+};
+struct TacticalHudWeapons {
+    SpaceWeaponPick space;            // any space weapon (the button)
+    SpaceWeaponPick space_no_station;  // the hotkey's (skip_stations)
+    uint32_t tsw = 0;                 // the battle's first TSW (0: none)
+    int32_t tsw_type = -1;
+    bool tsw_local = false;  // owned by the local player
+    bool tsw_ready = false;  // planet gate passed and kTswReady
+};
+// #2069: a local unit and the ability types it may autofire (IDC_ABILITIES_DEFAULT_TO_AUTOFIRE), from its first sight.
+struct AutofireCandidate {
+    uint32_t id = 0;
+    std::vector<uint8_t> abilities;
+};
+
 struct TacticalHudExtra {
     const galactic::GalacticSim* galaxy = nullptr;
     std::span<const ui::HudObjective> objectives;
@@ -106,6 +128,8 @@ struct TacticalHudExtra {
     bool tutorial_player = false;
     bool end_hold_active = false;
     uint32_t end_hold_frames_left = 0;
+    TacticalHudWeapons weapons;                    // #2069
+    std::span<const AutofireCandidate> autofire;  // #2069
 };
 
 // Published per-tick session/battle metadata carried inside TacticalHudCopy so presentation never touches GameSession.
@@ -117,6 +141,7 @@ struct TacticalHudMeta {
     bool tutorial_player = false;
     bool end_hold_active = false;
     uint32_t end_hold_frames_left = 0;
+    TacticalHudWeapons weapons;  // #2069
 };
 
 // Static/UI-side inputs used by TacticalHudReader::fill_full without touching any live simulation state.
@@ -160,6 +185,11 @@ public:
     TacticalHudMeta meta() const;
     // #2066: the local player's selection when copied (the dedicated battle's reconcile reads it)
     std::span<const uint32_t> selection() const;
+    // #2069: the local units that may autofire, sorted by id (full data only)
+    std::span<const AutofireCandidate> autofire() const;
+    // #2069: the local player's fleet groups (fleet_groups_on: the option and the battle allow them)
+    bool fleet_groups_on() const;
+    std::span<const ui::HudFleetGroup> fleet_groups() const;
     bool has_full_data() const;
     // Deterministic 64-bit digest of the copied HUD state (zero wall-clock or pointer inputs).
     uint64_t digest() const;

@@ -258,7 +258,8 @@ void App::build_encyclopedia(ui::HudDrawList& dl, const ui::HudCanvas& canvas) {
     const auto shown_type = subject.type;
     const int32_t shown_price = subject.price;
     if (shown_type == objects::kNone) return;
-    const bool skirmish_battle = screen() == Screen::Battle && session_ && session_->spec().kind == SessionKind::Skirmish;  // mcx4 t14
+    const SessionSpec* spec = active_spec();  // #2069: the dedicated host's in dedicated play
+    const bool skirmish_battle = screen() == Screen::Battle && spec && spec->kind == SessionKind::Skirmish;  // mcx4 t14
     ui::EncyclopediaEntry e = weather ? weather_entry(data_, ui_.text, shown_type)
                                       : encyclopedia_entry(data_, ui_.text, ui_.hud_types, shown_type, skirmish_battle);
     // #1137: a build pad's pop-up shows the pad's price (the planet price, #1124), not Build_Cost_Credits.
