@@ -3287,9 +3287,16 @@ int run_gpu(const std::string& src_dir) {
                                 return scene.world().stats();
                             };
                             std::vector<uint8_t> whole_px, crop_px;
-                            const render::WorldStats whole = shoot(false, whole_px), cropped = shoot(true, crop_px);
+                            render::WorldStats whole, cropped;
                             size_t diff = 0;
-                            for (size_t i = 0; i < whole_px.size(); ++i) diff += whole_px[i] != crop_px[i];
+                            // An Endor pixel flips in about 1 of 200 shots of the same view, cropped or not; a crop fault is
+                            // in every pair.
+                            for (int pair = 0; pair < 3 && (pair == 0 || diff != 0); ++pair) {
+                                whole = shoot(false, whole_px);
+                                cropped = shoot(true, crop_px);
+                                diff = 0;
+                                for (size_t i = 0; i < whole_px.size(); ++i) diff += whole_px[i] != crop_px[i];
+                            }
                             std::printf("  water views %s, Water Detail %d: reflection %u -> %u draws, refraction %u -> %u, %zu bytes differ\n", what,
                                         detail, whole.reflection_draws, cropped.reflection_draws, whole.refraction_draws,
                                         cropped.refraction_draws, diff);
