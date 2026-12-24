@@ -160,7 +160,7 @@ struct BenchReport {
     uint32_t scenario_version = 0;
     uint64_t camera_keys = 0;
     // GPU timer scopes over the counted frames ("frame" = the whole command buffer, then the renderer's
-    // "particle_sim" / "world" / "scene" / "msaa" / "post" / "blit" and the app's "fade" / "hud" / "present", in first-seen
+    // "particle_sim" / "world" / "scene" / "post" / "blit" and the app's "fade" / "hud" / "present", in first-seen
     // order), in GPU milliseconds. A dotted name is a part of the scope before the dot ("scene.opaque"); "ao" is inside
     // "scene", and "taa" / "fsr" / "xess" / "smaa" inside "post".
     // gpu_timestamps false: the queue has no timestamps (no scopes).

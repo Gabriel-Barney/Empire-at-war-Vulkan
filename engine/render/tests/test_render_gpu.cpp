@@ -2455,6 +2455,7 @@ int run_gpu(const std::string& src_dir) {
                         CHECK(render_frame(g, rr, o, vm, {&inst, 1}, hu, nullptr, render::DrawMode::Lit, mo));
                         std::printf("  MSAA 4x: %zu rendering scopes, %d resolve, %d of them without a draw, %d do not load\n",
                                     log.passes().size(), log.resolves(), log.empty_resolves(), log.not_loaded());
+                        CHECK(log.resolves() == 2 && log.empty_resolves() == 0);
                         CHECK(log.not_loaded() == 6);  // #1952: the heat composite, the bright filter and four bloom blurs
                     }
                 }

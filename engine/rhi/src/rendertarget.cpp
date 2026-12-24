@@ -107,6 +107,15 @@ bool RenderTarget::create() {
             destroy_images();
             return false;
         }
+        if (desc_.samples != VK_SAMPLE_COUNT_1_BIT) {
+            auto resolve = vk_struct<VkPhysicalDeviceDepthStencilResolveProperties>(
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_STENCIL_RESOLVE_PROPERTIES);
+            auto props = vk_struct<VkPhysicalDeviceProperties2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2);
+            props.pNext = &resolve;
+            const Context& ctx = alloc_->context();
+            ctx.vki().vkGetPhysicalDeviceProperties2(ctx.physical_device(), &props);
+            depth_only_resolve_ = resolve.independentResolveNone == VK_TRUE;
+        }
     }
     color_state_ = depth_state_ = ImageState::Undefined;
     return true;
@@ -137,19 +146,18 @@ void RenderTarget::transition_depth(const DeviceFns& fn, VkCommandBuffer cmd, Im
     depth_state_ = to;
 }
 
-void RenderTarget::begin_attachments(const DeviceFns& fn, VkCommandBuffer cmd, bool color, bool depth) {
-    VkImageMemoryBarrier2 b[2];
+uint32_t RenderTarget::attachment_barriers(VkImageMemoryBarrier2* out, bool color, bool depth) {
     uint32_t n = 0;
     // transition() from an attachment state to itself is the write -> read + write same-layout barrier.
     if (color && has_color()) {
-        b[n++] = transition(color_.handle, color_state_, ImageState::ColorAttachment, color_.range());
+        out[n++] = transition(color_.handle, color_state_, ImageState::ColorAttachment, color_.range());
         color_state_ = ImageState::ColorAttachment;
     }
     if (depth && has_depth()) {
-        b[n++] = transition(depth_.handle, depth_state_, ImageState::DepthAttachment, depth_.range());
+        out[n++] = transition(depth_.handle, depth_state_, ImageState::DepthAttachment, depth_.range());
         depth_state_ = ImageState::DepthAttachment;
     }
-    cmd_barrier(fn, cmd, std::span<const VkImageMemoryBarrier2>(b, n));
+    return n;
 }
 
 namespace {
@@ -165,10 +173,27 @@ constexpr VkAttachmentLoadOp to_vk(LoadOp op) {
 
 void RenderTarget::begin(const DeviceFns& fn, VkCommandBuffer cmd, const RenderingOps& ops) {
     const bool depth = ops.depth && has_depth();
+    RenderTarget* const color_dst = has_color() ? ops.resolve_color : nullptr;
+    RenderTarget* const depth_dst = depth ? ops.resolve_depth : nullptr;
+    depth_resolve_ = depth_dst;
 
     // Always from the tracked state (not Undefined), whatever the load op, so earlier sampling of this target (bloom
     // ping-pong, SceneTexture reuse) is ordered before the new writes.
-    begin_attachments(fn, cmd, true, depth);
+    VkImageMemoryBarrier2 b[4];
+    uint32_t n = attachment_barriers(b, true, depth);
+    if (depth_dst) {
+        // A depth resolve reads and writes in the colour-attachment-output stage, not in the fragment tests: the barriers of
+        // both depth images cover that stage too.
+        VkImageMemoryBarrier2& from = b[n - 1];
+        from.dstStageMask |= VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        from.dstAccessMask |= VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT;
+        VkImageMemoryBarrier2& to = b[n];
+        n += depth_dst->attachment_barriers(&to, false, true);
+        to.dstStageMask |= VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        to.dstAccessMask |= VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+    }
+    if (color_dst) n += color_dst->attachment_barriers(b + n, true, false);
+    cmd_barrier(fn, cmd, std::span<const VkImageMemoryBarrier2>(b, n));
 
     const auto store = [](bool keep) { return keep ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE; };
     auto ca = vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
@@ -177,12 +202,28 @@ void RenderTarget::begin(const DeviceFns& fn, VkCommandBuffer cmd, const Renderi
     ca.loadOp = to_vk(ops.color_load);
     ca.storeOp = store(ops.store_color);
     ca.clearValue.color = {{ops.clear.color[0], ops.clear.color[1], ops.clear.color[2], ops.clear.color[3]}};
+    if (color_dst) {
+        ca.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+        ca.resolveImageView = color_dst->color_.attachment_view;
+        ca.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    }
     auto da = vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
     da.imageView = depth_.attachment_view;
     da.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     da.loadOp = to_vk(ops.depth_load);
     da.storeOp = store(ops.store_depth);
     da.clearValue.depthStencil = {ops.clear.depth, ops.clear.stencil};
+    auto sa = da;
+    if (depth_dst) {
+        da.resolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;  // the one mode every device has
+        da.resolveImageView = depth_dst->depth_.attachment_view;
+        da.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        if (!depth_only_resolve_) {
+            sa.resolveMode = da.resolveMode;
+            sa.resolveImageView = da.resolveImageView;
+            sa.resolveImageLayout = da.resolveImageLayout;
+        }
+    }
 
     auto ri = vk_struct<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
     ri.flags = ops.flags;
@@ -192,7 +233,7 @@ void RenderTarget::begin(const DeviceFns& fn, VkCommandBuffer cmd, const Renderi
     ri.pColorAttachments = has_color() ? &ca : nullptr;
     const FormatInfo& dfi = format_info(desc_.depth);
     if (depth && dfi.depth) ri.pDepthAttachment = &da;
-    if (depth && dfi.stencil) ri.pStencilAttachment = &da;
+    if (depth && dfi.stencil) ri.pStencilAttachment = &sa;
     fn.vkCmdBeginRendering(cmd, &ri);
 }
 
@@ -210,6 +251,22 @@ void RenderTarget::begin_rendering(const DeviceFns& fn, VkCommandBuffer cmd, Loa
 
 void RenderTarget::begin_rendering(const DeviceFns& fn, VkCommandBuffer cmd, const ClearValues* clear) {
     begin_whole(fn, cmd, {.color_load = LoadOp::Clear, .depth_load = LoadOp::Clear, .clear = *clear});
+}
+
+void RenderTarget::end_rendering(const DeviceFns& fn, VkCommandBuffer cmd) {
+    fn.vkCmdEndRendering(cmd);
+    if (!depth_resolve_) return;
+    // The resolve ran in the colour-attachment-output stage, which later transitions from DepthAttachment do not wait on:
+    // make its write visible to depth use of the resolved image, and order its read before the next write of this one.
+    const StateInfo to = state_info(ImageState::DepthAttachment);
+    const VkPipelineStageFlags2 resolve = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    const Image& dst = depth_resolve_->depth_;
+    const VkImageMemoryBarrier2 b[2] = {
+        image_barrier(dst.handle, to.layout, to.layout, resolve, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, to.stages, to.access,
+                      dst.range()),
+        image_barrier(depth_.handle, to.layout, to.layout, resolve, VK_ACCESS_2_NONE, to.stages, to.access, depth_.range())};
+    cmd_barrier(fn, cmd, b);
+    depth_resolve_ = nullptr;
 }
 
 void RenderTarget::copy_from(const DeviceFns& fn, VkCommandBuffer cmd, const CopyImage& src, VkFilter filter,

@@ -355,8 +355,8 @@ struct RecordOptions {
     // [port] MSAA: samples per pixel of the main scene (1 = off, 2, 4 or 8; clamped to what the device supports for the
     // scene's colour + depth-stencil formats, Renderer::msaa_samples). The scene buckets, the world passes, lasers / beams
     // and the scene hook draw into a multisampled colour + depth-stencil target that is resolved (colour average, depth
-    // sample 0) before the post chain; the soft-shadow blur and SSAO resolve it first where they read it. Water reflection /
-    // refraction and the sky cube stay single-sample. "msaa" GPU timer scope (the resolves).
+    // sample 0) as its last pass ends; the passes before the soft-shadow blur and SSAO resolve what those read. The resolves
+    // count in the GPU timer scope of the pass they end. Water reflection / refraction and the sky cube stay single-sample.
     uint32_t msaa = 1;
     // [port] The video options' Shader / Water detail on top of the frame graph (legacy docs/re/RENDER.md 1.5, 6; both default to the
     // maximum = nothing changes). Shader detail 0..3: 0 is the fixed-function path - no shadow volumes, no soft shadows (the
