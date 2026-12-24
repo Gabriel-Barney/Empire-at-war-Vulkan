@@ -584,7 +584,7 @@ void test_lod() {
         const float coverage = render::screen_coverage(vp.m, {{-1, -0.5f, 0}, {1, 0.5f, 0}});
         CHECK(near_eq(render::coverage_pixels(coverage, 512), 51.2f, 1e-2f) && render::coverage_pixels(0.0f, 512) == 0.0f);
         const auto high = render::WorldRenderer::water_view_rule(2), low = render::WorldRenderer::water_view_rule(1);
-        CHECK(high.lod_scale == 1.0f && high.min_pixels <= 4.0f);  // the highest level keeps the look
+        CHECK(high.lod_scale == 1.0f && high.min_pixels == 0.0f);  // the highest level keeps the look
         CHECK(low.lod_scale < high.lod_scale && low.min_pixels > high.min_pixels);
     }
     // Hidden meshes (B.9): Damage_Decal names (exact, case-insensitive) + STEALTH/buildup/charged substrings;

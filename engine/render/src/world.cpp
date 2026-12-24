@@ -171,9 +171,9 @@ bool WorldRenderer::known_water_lookup(const materials::ResolvedPass& p) {
            std::find(std::begin(ps), std::end(ps), p.ps_bytecode_hash) != std::end(ps);
 }
 
-// The highest level keeps every LOD: only what is a few pixels in the target goes. Below it the reflection may be coarser.
+// The highest level keeps every object and LOD; below it the reflection may be coarser.
 WorldRenderer::WaterViewRule WorldRenderer::water_view_rule(int water_detail) {
-    if (water_detail >= 2) return {4.0f, 1.0f};
+    if (water_detail >= 2) return {};
     return {8.0f, 0.25f};
 }
 

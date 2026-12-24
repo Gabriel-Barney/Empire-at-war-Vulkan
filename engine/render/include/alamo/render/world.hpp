@@ -24,7 +24,8 @@
 //   * refraction (N x N): the camera, clip plane at height + offset keeping what is BELOW it, environment
 //     clear colour, the same buckets without the sky.
 // Reflection and refraction draw only the part of their target the water in view can sample, nothing while no water is
-// in view (WorldOptions::crop_water_views), and leave small objects out (water_view_rule()).
+// in view (WorldOptions::crop_water_views), and below the highest Water Detail leave small objects out
+// (water_view_rule()).
 // User clip planes: the translated shaders have no clip-distance output, so the plane is applied as an
 // oblique near plane in the projection (clip_projection()), which works for every program type.
 // Targets use the scene's colour format (B8G8R8A8_UNORM here) and depth-stencil format (D32FS8 here)

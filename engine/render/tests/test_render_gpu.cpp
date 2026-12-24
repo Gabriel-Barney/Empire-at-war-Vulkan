@@ -2733,16 +2733,20 @@ int run_gpu(const std::string& src_dir) {
                     CHECK(!(rb[1] > 200 && rb[0] < 60));                                      // B clipped (below the plane)
                     CHECK(fb[1] > 200 && fb[2] > 200 && fb[0] < 60);                          // B refracted
                     CHECK(!(fa[0] > 200 && fa[1] < 60));                                      // A clipped (above the plane)
-                    {   // #1956 the water views leave a speck out, and are skipped while the camera sees no water.
-                        CHECK(settle_world(w, o, v, {&wi, 1}, nullptr, st, nopost));
+                    {   // #1956 the reflection leaves a speck out below the highest detail; the views are skipped while the camera sees no water.
+                        render::RecordOptions low = nopost;
+                        low.water_detail = 1;
+                        CHECK(settle_world(w, o, v, {&wi, 1}, nullptr, st, low));
                         const uint32_t with_object = w.stats().reflection_draws, main_draws = st.draws;
                         render::Instance speck = wi;
                         for (int i = 0; i < 3; ++i) speck.transform.m[i][i] = 0.005f;
                         speck.transform.m[0][3] = 310.0f;
                         speck.transform.m[1][3] = 400.0f;
                         speck.transform.m[2][3] = 40.0f;
-                        CHECK(settle_world(w, o, v, {&speck, 1}, nullptr, st, nopost));
+                        CHECK(settle_world(w, o, v, {&speck, 1}, nullptr, st, low));
                         CHECK(w.stats().reflection_draws < with_object && st.draws == main_draws);  // the main view keeps it
+                        CHECK(settle_world(w, o, v, {&speck, 1}, nullptr, st, nopost));
+                        CHECK(w.stats().reflection_draws == with_object);
                         render::OrbitCamera away = cam;
                         away.target = {5000.0f, 5000.0f, 0.0f};
                         const render::ViewMatrices va = render::make_view(away, 512, 512, 10.0f, 7000.0f);
