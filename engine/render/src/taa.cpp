@@ -160,14 +160,20 @@ struct VelocityPush {  // taa_velocity.hlsl VelPush
     uint32_t draw_index;
     float pixel_x, pixel_y;
     uint32_t pad;
+    float size[4];        // target width, height
+    float depth_prev[4];  // as Push::depth_prev
 };
-static_assert(sizeof(VelocityPush) == 80);
-constexpr VkFormat kVelocityFormat = VK_FORMAT_R32G32B32A32_SFLOAT;  // previous uv, previous NDC depth, valid
+static_assert(sizeof(VelocityPush) == 112);
+// Move to the previous position in pixels, previous view distance, valid (why half floats are enough: taa_velocity.hlsl).
+constexpr VkFormat kVelocityFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 
 constexpr VkFormat kHistoryFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-constexpr VkFormat kUpscaleMotionFormat = VK_FORMAT_R32G32_SFLOAT;  // [port] FSR motion vectors (the RHI has no RG16F)
-constexpr VkFormat kUpscaleDepthFormat = VK_FORMAT_R32_SFLOAT;      // [port] FSR depth copy
-constexpr VkFormat kDepthHistoryFormat = VK_FORMAT_R32_SFLOAT;  // linear view distance, written by the DEPTH pass
+constexpr VkFormat kUpscaleMotionFormat = VK_FORMAT_R16G16_SFLOAT;  // [port] FSR / XeSS motion vectors, render pixels
+// [port] FSR / XeSS depth copy. Stays 32-bit: it is the 0..1 depth, nearly all of it just below 1 where a half float has
+// steps of 1/2048, and ffx_upscale.h asks for 32-bit depth.
+constexpr VkFormat kUpscaleDepthFormat = VK_FORMAT_R32_SFLOAT;
+// Linear view distance, written by the DEPTH pass. Stays 32-bit: a mod's far plane can lie beyond the largest half (65504).
+constexpr VkFormat kDepthHistoryFormat = VK_FORMAT_R32_SFLOAT;
 constexpr VkFormat kReactiveFormat = VK_FORMAT_R8_UNORM;         // #1374 reactive mask (SceneHook::draw_reactive)
 constexpr VkShaderStageFlags kPushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;  // VS declares the block too
 
@@ -202,7 +208,7 @@ bool TaaPass::init(rhi::Context& ctx, rhi::Allocator& alloc, const rhi::Pipeline
     layout_resolve_ = rhi::create_pipeline_layout(ctx, {&set_resolve_, 1}, sizeof(Push), kPushStages);
     layout_sharpen_ = rhi::create_pipeline_layout(ctx, {&set_sharpen_, 1}, sizeof(Push), kPushStages);
     layout_motion_ = rhi::create_pipeline_layout(ctx, {&set_motion_, 1}, sizeof(Push), kPushStages);
-    layout_velocity_ = hot_set0_ ? rhi::create_pipeline_layout(ctx, {&hot_set0_, 1}, sizeof(VelocityPush), VK_SHADER_STAGE_VERTEX_BIT)
+    layout_velocity_ = hot_set0_ ? rhi::create_pipeline_layout(ctx, {&hot_set0_, 1}, sizeof(VelocityPush), kPushStages)
                                  : VK_NULL_HANDLE;
     if (!layout_resolve_ || !layout_sharpen_ || !layout_velocity_ || !layout_motion_) {
         log::errorf("render", "TAA pipeline layouts could not be created");
@@ -439,7 +445,7 @@ void TaaPass::commit_motion(std::span<const Instance> instances) {
 }
 
 // The movers' velocity pass: depth-tested against the finished scene depth (sampled state, read-only attachment),
-// RGBA32F target cleared to "no vector".
+// RGBA16F target cleared to "no vector".
 void TaaPass::record_velocity(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarget& scene, VkDescriptorSet hot_set0) {
     velocity_.transition_color(fn, cmd, rhi::ImageState::ColorAttachment);
     auto ca = rhi::vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
@@ -482,7 +488,12 @@ void TaaPass::record_velocity(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi
         vpp.draw_index = m.draw_index;
         vpp.pixel_x = m.translated ? px : 0.0f;
         vpp.pixel_y = m.translated ? py : 0.0f;
-        fn.vkCmdPushConstants(cmd, layout_velocity_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof vpp, &vpp);
+        vpp.size[0] = static_cast<float>(scene.extent().width);
+        vpp.size[1] = static_cast<float>(scene.extent().height);
+        vpp.depth_prev[0] = prev_.depth_a;
+        vpp.depth_prev[1] = prev_.depth_b;
+        vpp.depth_prev[2] = prev_.perspective ? 1.0f : 0.0f;
+        fn.vkCmdPushConstants(cmd, layout_velocity_, kPushStages, 0, sizeof vpp, &vpp);
         const VkDeviceSize zero = 0;
         fn.vkCmdBindVertexBuffers(cmd, 0, 1, &m.vertices, &zero);
         fn.vkCmdBindIndexBuffer(cmd, m.indices, 0, m.index_type);
@@ -745,9 +756,9 @@ bool TaaPass::upscale_inputs(rhi::Frame& frame, VkCommandBuffer cmd, rhi::Render
     pc.texel[1] = 1.0f / h;
     pc.texel[2] = w;
     pc.texel[3] = h;
-    // Jittered uv - un-jittered uv: the projection moved by (jx, -jy) pixels in y-up NDC = (jx, jy) pixels in y-down uv.
-    pc.params[0] = upscale_jx_ / w;
-    pc.params[1] = upscale_jy_ / h;
+    // Jittered - un-jittered position: the projection moved by (jx, -jy) pixels in y-up NDC = (jx, jy) y-down pixels.
+    pc.params[0] = upscale_jx_;
+    pc.params[1] = upscale_jy_;
     pc.params[2] = reset_now_ ? 1.0f : 0.0f;
     const bool velocity = !reset_now_ && !movers_.empty() && hot_set0 && ensure_velocity_pipelines(scene.depth().vk_format());
     pc.params[3] = velocity ? 1.0f : 0.0f;
@@ -777,10 +788,17 @@ bool TaaPass::upscale_inputs(rhi::Frame& frame, VkCommandBuffer cmd, rhi::Render
         }
         fn.vkUpdateDescriptorSets(ctx_->device(), 2, wr, 0, nullptr);
     }
-    upscale_motion_.transition_color(fn, cmd, rhi::ImageState::ColorAttachment);
-    upscale_depth_.transition_color(fn, cmd, rhi::ImageState::ColorAttachment);
+    rhi::RenderTarget* const outs[2] = {&upscale_motion_, &upscale_depth_};
+    const auto transition_outs = [&](rhi::ImageState to) {
+        VkImageMemoryBarrier2 b[2];
+        for (int i = 0; i < 2; ++i) {
+            b[i] = rhi::transition(outs[i]->color().handle, outs[i]->color_state(), to, outs[i]->color().range());
+            outs[i]->set_color_state(to);
+        }
+        rhi::cmd_barrier(fn, cmd, b);
+    };
+    transition_outs(rhi::ImageState::ColorAttachment);
     VkRenderingAttachmentInfo ca[2];
-    rhi::RenderTarget* outs[2] = {&upscale_motion_, &upscale_depth_};
     for (int i = 0; i < 2; ++i) {
         ca[i] = rhi::vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
         const rhi::Image& im = outs[i]->color();
@@ -807,8 +825,7 @@ bool TaaPass::upscale_inputs(rhi::Frame& frame, VkCommandBuffer cmd, rhi::Render
     fn.vkCmdPushConstants(cmd, layout_motion_, kPushStages, 0, sizeof pc, &pc);
     fn.vkCmdDraw(cmd, 3, 1, 0, 0);
     fn.vkCmdEndRendering(cmd);
-    upscale_motion_.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
-    upscale_depth_.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
+    transition_outs(rhi::ImageState::ShaderRead);
     // #1482: transition scene depth back to DepthAttachment so Frame N+1's depth-stencil clear/writes wait on this read.
     scene.transition_depth(fn, cmd, rhi::ImageState::DepthAttachment);
     prev_ = cam_;

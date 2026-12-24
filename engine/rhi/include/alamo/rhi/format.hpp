@@ -30,6 +30,8 @@ enum class Format : uint8_t {
     BC1,
     BC2,
     BC3,
+    R16F,
+    RG16F,
     RGBA16F,
     R32F,
     RG32F,

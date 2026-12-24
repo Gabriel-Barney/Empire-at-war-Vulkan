@@ -112,12 +112,13 @@ public:
     // HUD, post or prim samplers). A texture with fewer levels samples its last one.
     void set_texture_reduction(uint32_t mips) { mip_skip_request_ = mips < 3u ? mips : 3u; }
     uint32_t texture_reduction() const { return mip_skip_request_; }
-    // [port] Output gamma (Options > Video > Gamma; the original sets the device gamma ramp): raises every colour channel
-    // of the finished frame - `color` after the HUD, in `state` - to 1 / gamma in one full-screen pass (a scratch copy of
-    // the frame is read), leaving it in `after`. gamma 1 (or outside 0.25..4) records nothing and returns true. False
-    // when a pipeline / descriptor / scratch image is missing (the frame is untouched).
-    bool apply_gamma(rhi::Frame& frame, VkCommandBuffer cmd, VkImage color, VkImageView view, VkFormat format, VkExtent2D extent,
-                     rhi::ImageState state, rhi::ImageState after, float gamma);
+    // [port] Output gamma (Options > Video > Gamma; the original sets the device gamma ramp): draws the finished frame
+    // `src` (after the HUD; view `src_view`, SAMPLED usage) over the whole of `dst`, every colour channel raised to
+    // 1 / gamma, stretched as a linear blit when the sizes differ. Both images go from their `before` to their `after`
+    // state. True when `dst` was written; false with nothing recorded at gamma 1 (or outside 0.25..4), or when a pipeline
+    // or descriptor is missing: a plain copy does the frame then.
+    bool draw_gamma(rhi::Frame& frame, VkCommandBuffer cmd, const rhi::CopyImage& src, VkImageView src_view, const rhi::CopyImage& dst,
+                    VkImageView dst_view, float gamma);
     // #66 FrameEffectAlpha (FrameFade, frame_fade.hpp): over the drawn world, before the HUD. alpha > 0 draws the
     // captured previous scene over `color` (in `state`) with that alpha; capture then copies the frame into the captured
     // scene. `color` is left in `after`. Nothing requested records nothing and returns true; false when a requested part
@@ -342,7 +343,7 @@ private:
     friend class WorldRenderer;
     bool create_unlit_pipelines();
     void destroy_unlit_pipelines();
-    bool upload_texture(GpuTexture& t, const assets::TextureAsset& tex);
+    bool upload_texture(GpuTexture& t, const assets::TextureAsset& tex, rhi::UploadBatch* batch = nullptr);
     void setup_lit(const assets::ModelAsset& model, const assets::Submesh& sm, GpuSubmesh& g,
                    const std::function<int(const std::string&, assets::TextureRole)>& add_texture);
     // #733 appends the occlusion silhouette variants (GpuSubmesh::silhouette) of `out`'s render submeshes.
@@ -401,7 +402,7 @@ private:
     // last written with, and the frame number of the last draw()/render() (that set may be bound in it).
     uint32_t aniso_request_ = 0, aniso_ = 0, aniso_engine_ = 0;  // aniso_ / aniso_engine_: level | mip skip << 8 (convert.hpp)
     uint32_t mip_skip_request_ = 0;                              // set_texture_reduction
-    std::unique_ptr<GammaPass> gamma_;                           // [port] created on first apply_gamma
+    std::unique_ptr<GammaPass> gamma_;                           // [port] created on first draw_gamma
     std::unique_ptr<FrameFadePass> frame_fade_;                  // #66 created on first apply_frame_fade
     uint64_t aniso_frame_ = ~0ull;
     uint32_t aniso_cap() const;                    // device limit (1 without samplerAnisotropy)

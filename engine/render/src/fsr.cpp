@@ -221,7 +221,7 @@ bool FsrPass::dispatch(VkCommandBuffer cmd, rhi::RenderTarget& scene, TaaPass& t
     dd.output = image_resource(output_.color().handle, output_.color().vk_format(), display_, FFX_API_RESOURCE_USAGE_UAV,
                                FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
     dd.jitterOffset = {taa.upscale_jitter_x(), taa.upscale_jitter_y()};
-    dd.motionVectorScale = {static_cast<float>(render.width), static_cast<float>(render.height)};  // uv -> pixels
+    dd.motionVectorScale = {1.0f, 1.0f};  // already in render pixels
     dd.renderSize = {render.width, render.height};
     dd.upscaleSize = {display_.width, display_.height};
     dd.enableSharpening = sharpness > 0.0f;

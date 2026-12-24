@@ -4,6 +4,7 @@
 #pragma once
 #include <cstdint>
 #include <span>
+#include <utility>
 
 #include "alamo/render/offscreen.hpp"
 #include "alamo/rhi/rhi.hpp"
@@ -38,6 +39,39 @@ struct GpuOffscreen : render::Offscreen {
 };
 using OffscreenWithDepth = GpuOffscreen<true>;
 using OffscreenColorOnly = GpuOffscreen<false>;
+
+// Counts the image copies and blits (vkCmdCopyImage2, vkCmdBlitImage2) recorded through `ctx` while it lives. One at a
+// time, on one recording thread.
+class ImageCopyCounter {
+public:
+    explicit ImageCopyCounter(rhi::Context& ctx)
+        : fn_(const_cast<rhi::DeviceFns&>(ctx.vkd())) {
+        real_copy = fn_.vkCmdCopyImage2;
+        real_blit = fn_.vkCmdBlitImage2;
+        n = 0;
+        fn_.vkCmdCopyImage2 = [](VkCommandBuffer cmd, const VkCopyImageInfo2* info) {
+            ++n;
+            real_copy(cmd, info);
+        };
+        fn_.vkCmdBlitImage2 = [](VkCommandBuffer cmd, const VkBlitImageInfo2* info) {
+            ++n;
+            real_blit(cmd, info);
+        };
+    }
+    ~ImageCopyCounter() {
+        fn_.vkCmdCopyImage2 = real_copy;
+        fn_.vkCmdBlitImage2 = real_blit;
+    }
+    ImageCopyCounter(const ImageCopyCounter&) = delete;
+    ImageCopyCounter& operator=(const ImageCopyCounter&) = delete;
+    uint32_t take() { return std::exchange(n, 0u); }  // the count since the last take()
+
+private:
+    static inline PFN_vkCmdCopyImage2 real_copy = nullptr;
+    static inline PFN_vkCmdBlitImage2 real_blit = nullptr;
+    static inline uint32_t n = 0;
+    rhi::DeviceFns& fn_;
+};
 
 // Finish a frame whose colour attachment was left in TransferSrc. The caller can then inspect the mapped pixels.
 inline bool readback_color(GpuCore& g, rhi::Frame& frame, OffscreenColorOnly& o, const rhi::AcquireResult& acq) {

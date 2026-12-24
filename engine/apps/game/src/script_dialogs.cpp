@@ -22,6 +22,21 @@ ScriptStep step_wait(std::string name, std::function<bool(AppProbe&)> cond, uint
     return {std::move(name), [cond = std::move(cond)](AppProbe& a, ui::InputFrame&) { return cond(a); }, timeout};
 }
 
+ScriptStep step_wait_owner(std::string name, std::function<bool(AppProbe&)> cond, int seconds) {
+    using Clock = std::chrono::steady_clock;
+    auto until = std::make_shared<std::optional<Clock::time_point>>();
+    return step_wait(name, [name, cond = std::move(cond), seconds, until](AppProbe& a) {
+        if (cond(a)) return true;
+        if (!*until) *until = Clock::now() + std::chrono::seconds(seconds);
+        if (Clock::now() < **until) return false;
+        std::fprintf(stderr, "script: step '%s' timed out after %d s\n", name.c_str(), seconds);
+        a.control().smoke_ok = false;
+        a.control().failed = true;
+        a.quit();
+        return true;
+    }, UINT32_MAX);
+}
+
 // Clicks a control of `dialog` at its centre once it is the top dialog.
 ScriptStep step_click_control(std::string dialog, std::string control) {
     std::string name = "click " + dialog + "/" + control;
@@ -164,11 +179,11 @@ void answer_campaign_start_pick(std::vector<ScriptStep>& s) {
 
 void close_auto_holocron(std::vector<ScriptStep>& s) {
     // #699: a mod's campaign-start pick (IDD_NEUTRALIZE_HERO_DIALOG) holds the holocron; answer it first.
-    s.push_back(step_wait("campaign-start holocron or pick", [](AppProbe& a) {
-                              return !a.summary_auto_open() || a.ui().gui.find(ui::dlg::kNeutralizeHero) != nullptr;
-                          }, 3000));  // the wait ends on sim ticks: a dedicated owner's run on the wall clock, not per frame
+    s.push_back(step_wait_owner("campaign-start holocron or pick", [](AppProbe& a) {
+                                    return !a.summary_auto_open() || a.ui().gui.find(ui::dlg::kNeutralizeHero) != nullptr;
+                                }, 100));  // the wait ends on sim ticks: a dedicated owner's run on the wall clock, not per frame
     answer_campaign_start_pick(s);
-    s.push_back(step_wait("campaign-start holocron settled", [](AppProbe& a) { return !a.summary_auto_open(); }, 3000));
+    s.push_back(step_wait_owner("campaign-start holocron settled", [](AppProbe& a) { return !a.summary_auto_open(); }, 100));
     ScriptStep click = step_click_control(ui::dlg::kStorySummary, "IDC_SUMMARY_DIALOG_CLOSE_BUTTON");
     auto skip = std::make_shared<bool>(false);
     auto checked = std::make_shared<bool>(false);

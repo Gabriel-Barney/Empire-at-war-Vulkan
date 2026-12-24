@@ -60,7 +60,7 @@ bool ShellDrawer::resident() const {
     return true;
 }
 
-void ShellDrawer::wait_uploads(const rhi::Uploader& up) const {
+void ShellDrawer::wait_uploads(rhi::Uploader& up) const {
     for (const Entry& e : models_) {
         for (const rhi::UploadTicket& t : e.model->buffer_tickets)
             if (t) up.wait(t);

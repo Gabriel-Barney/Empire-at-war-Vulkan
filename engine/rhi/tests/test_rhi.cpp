@@ -69,6 +69,8 @@ void test_formats() {
     CHECK(subresource_size(Format::RGBA32F, 3, 5) == 240 && to_vk(Format::RGBA32F) == VK_FORMAT_R32G32B32A32_SFLOAT);
     CHECK(subresource_size(Format::RG32F, 2, 2) == 32 && to_vk(Format::RG32F) == VK_FORMAT_R32G32_SFLOAT);
     CHECK(subresource_size(Format::RGBA16F, 2, 2) == 32);
+    CHECK(subresource_size(Format::R16F, 3, 2) == 12 && to_vk(Format::R16F) == VK_FORMAT_R16_SFLOAT);
+    CHECK(subresource_size(Format::RG16F, 3, 2) == 24 && to_vk(Format::RG16F) == VK_FORMAT_R16G16_SFLOAT);
     CHECK(subresource_size(Format::B4G4R4A4, 3, 3) == 18 && to_vk(Format::B4G4R4A4) == VK_FORMAT_B4G4R4A4_UNORM_PACK16);
     CHECK(to_vk(Format::R4G4B4A4) == VK_FORMAT_R4G4B4A4_UNORM_PACK16 && subresource_size(Format::R4G4B4A4, 2, 1) == 4);
     CHECK(volume_mip_size(Format::RGBA8, 4, 4, 4, 0) == 256 && volume_mip_size(Format::RGBA8, 4, 4, 4, 1) == 32);
@@ -760,7 +762,7 @@ void test_upload_frame_path(Gpu& g, bool use_transfer_queue) {
         if (!f) break;
         CHECK(f->number() == static_cast<uint64_t>(frame + 1));
         const AcquireResult acq = up.record_acquires(f->cmd());
-        if (up.dedicated_queue()) CHECK(frame != 0 || acq.barriers == tex.mips);  // one per uploaded subresource
+        if (up.dedicated_queue()) CHECK(frame != 0 || acq.barriers == 1);  // one for all mips
         UniformAlloc ua = f->alloc_uniform(100);
         CHECK(ua && ua.offset % g.ctx.caps().min_uniform_buffer_offset_alignment == 0);
         CHECK(f->alloc_uniform(100).offset >= ua.offset + 100);
@@ -879,14 +881,15 @@ void test_upload_bc1(Gpu& g, Uploader& up) {
 }
 
 // Several threads stream buffers through a small ring (forces chunking, wrap-around and waits).
-void test_upload_threads(Gpu& g, bool use_transfer_queue) {
+void test_upload_threads(Gpu& g, bool use_transfer_queue, bool batched) {
     Uploader up;
     UploaderDesc ud;
     ud.ring_bytes = 1ull << 20;
     ud.use_transfer_queue = use_transfer_queue;
     CHECK(up.init(g.ctx, g.alloc, ud));
     constexpr int kThreads = 4, kPerThread = 6;
-    constexpr size_t kBytes = 300 * 1024 + 12;
+    // Batched: small enough that threads share open batches (a quarter of the ring submits one).
+    const size_t kBytes = (batched ? size_t{50} : size_t{300}) * 1024 + 12;
     std::vector<Buffer> bufs(kThreads * kPerThread);
     for (auto& b : bufs)
         CHECK(g.alloc.create_buffer(kBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
@@ -896,11 +899,12 @@ void test_upload_threads(Gpu& g, bool use_transfer_queue) {
     for (int t = 0; t < kThreads; ++t)
         threads.emplace_back([&, t] {
             std::vector<uint8_t> data(kBytes);
+            UploadBatch batch(up);
             for (int i = 0; i < kPerThread; ++i) {
                 const size_t idx = static_cast<size_t>(t * kPerThread + i);
                 for (size_t k = 0; k < kBytes; ++k) data[k] = static_cast<uint8_t>((k * 31 + idx * 7) >> 2);
                 tickets[idx] = up.upload_buffer(bufs[idx], 0, data, VK_PIPELINE_STAGE_2_COPY_BIT,
-                                                VK_ACCESS_2_TRANSFER_READ_BIT);
+                                                VK_ACCESS_2_TRANSFER_READ_BIT, batched ? &batch : nullptr);
             }
         });
     for (auto& th : threads) th.join();
@@ -930,8 +934,8 @@ void test_upload_threads(Gpu& g, bool use_transfer_queue) {
         for (size_t k = 0; k < kBytes; ++k)
             if (p[i * kBytes + k] != static_cast<uint8_t>((k * 31 + i * 7) >> 2)) ++bad;
     CHECK(bad == 0);
-    std::printf("  threaded upload (%s): %zu buffers x %zu bytes, last ticket %llu, %zu bad bytes\n",
-                up.dedicated_queue() ? "transfer queue" : "graphics queue", bufs.size(), kBytes,
+    std::printf("  threaded upload (%s%s): %zu buffers x %zu bytes, last ticket %llu, %zu bad bytes\n",
+                up.dedicated_queue() ? "transfer queue" : "graphics queue", batched ? ", batched" : "", bufs.size(), kBytes,
                 static_cast<unsigned long long>(last), bad);
     g.alloc.destroy(rb);
     for (auto& b : bufs) g.alloc.destroy(b);
@@ -1605,6 +1609,79 @@ void test_render_target(Gpu& g) {
     scene.shutdown();
 }
 
+// The 16-bit float targets: cleared and drawn as a colour attachment, then sampled, and their texels copied out.
+void test_half_targets(Gpu& g) {
+    const DeviceFns& fn = g.ctx.vkd();
+    struct Case {
+        Format format;
+        uint32_t channels;
+    };
+    for (const Case& c : {Case{Format::R16F, 1}, Case{Format::RG16F, 2}}) {
+        CHECK(g.ctx.format_supported(to_vk(c.format), VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT));
+        RenderTarget rt;
+        RenderTargetDesc d;
+        d.color = c.format;
+        d.width = d.height = kSize;
+        d.name = format_info(c.format).name;
+        CHECK(rt.init(g.alloc, d, {kSize, kSize}));
+        const VkFormat vk = to_vk(c.format);
+        GraphicsPipelineDesc pd;
+        pd.vs_spirv = g.tri_vs;
+        pd.fs_spirv = g.tri_ps;
+        pd.vs_entry = "tri_vs";
+        pd.fs_entry = "tri_ps";
+        pd.raster.cull = VK_CULL_MODE_NONE;
+        pd.color_formats = {&vk, 1};
+        pd.layout = g.layout;
+        const VkPipeline pipe = g.cache.create_graphics(pd);
+        const uint32_t texel = format_info(c.format).bytes_per_block;
+        Buffer rb;
+        CHECK(g.alloc.create_buffer(kSize * kSize * texel, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Readback, rb));
+        CHECK(pipe != VK_NULL_HANDLE);
+        if (pipe && rt.has_color() && rb) {
+            g.descriptors.reset();
+            CHECK(g.ctx.immediate_submit([&](VkCommandBuffer cmd) {
+                ClearValues cv;
+                cv.color[0] = 0.25f;
+                cv.color[1] = 0.5f;
+                rt.begin_rendering(fn, cmd, &cv);
+                const PushData push{{1.0f, -300.5f, 0.0f, 1.0f}, 0.0f};  // outside 0..1, signed: a motion vector
+                fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+                fn.vkCmdPushConstants(cmd, g.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
+                fn.vkCmdDraw(cmd, 3, 1, 0, 0);
+                rt.end_rendering(fn, cmd);
+                rt.transition_color(fn, cmd, ImageState::ShaderRead);
+                record_begin(g, cmd, 0, 0, 0);
+                record_textured(g, cmd, rt.color(), 0.0f);
+                record_end_readback(g, cmd);
+                rt.transition_color(fn, cmd, ImageState::TransferSrc);
+                VkBufferImageCopy copy{};
+                copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                copy.imageExtent = {kSize, kSize, 1};
+                fn.vkCmdCopyImageToBuffer(cmd, rt.color().handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb.handle, 1, &copy);
+                const VkMemoryBarrier2 mb = memory_barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                                           VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+                cmd_barrier(fn, cmd, {}, {}, std::span<const VkMemoryBarrier2>(&mb, 1));
+            }));
+            const uint8_t clear_g = c.channels > 1 ? 128 : 0;
+            CHECK(close_to(g.pixel(2, 2), Rgba{64, clear_g, 0, 255}));  // missing channels sample as (0, 0, 1)
+            CHECK(close_to(g.pixel(32, 32), Rgba{255, 0, 0, 255}));
+            g.alloc.invalidate(rb.alloc);
+            const auto half = [&](uint32_t x, uint32_t y, uint32_t channel) {
+                uint16_t v = 0;
+                std::memcpy(&v, static_cast<const uint8_t*>(rb.mapped()) + (static_cast<size_t>(y) * kSize + x) * texel + channel * 2, 2);
+                return v;
+            };
+            CHECK(half(2, 2, 0) == 0x3400 && half(32, 32, 0) == 0x3C00);                             // 0.25, 1.0
+            if (c.channels > 1) CHECK(half(2, 2, 1) == 0x3800 && half(32, 32, 1) == 0xDCB2);  // 0.5, -300.5
+        }
+        g.ctx.wait_idle();
+        if (pipe) fn.vkDestroyPipeline(g.ctx.device(), pipe, nullptr);
+        g.alloc.destroy(rb);
+        rt.shutdown();
+    }
+}
+
 // Two-sided stencil with dynamic stencil ops: front faces increment, back faces decrement (wrap).
 void test_stencil(Gpu& g) {
     const Format ds = pick_depth_stencil_format(g.ctx);
@@ -1825,6 +1902,239 @@ void test_upload_lifetime(Gpu& g) {
         g.alloc.destroy(c);
     }
     up.shutdown();
+}
+
+// `bytes` of whatever record(cmd, readback buffer) copies.
+template <class Record>
+std::vector<uint8_t> read_back(Gpu& g, uint64_t bytes, Record&& record) {
+    Buffer rb;
+    CHECK(g.alloc.create_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Readback, rb));
+    CHECK(g.ctx.immediate_submit([&](VkCommandBuffer cmd) {
+        record(cmd, rb.handle);
+        const VkMemoryBarrier2 mb = memory_barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                                   VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+        cmd_barrier(g.ctx.vkd(), cmd, {}, {}, std::span<const VkMemoryBarrier2>(&mb, 1));
+    }));
+    g.alloc.invalidate(rb.alloc);
+    const auto* p = static_cast<const uint8_t*>(rb.mapped());
+    std::vector<uint8_t> out(p, p + bytes);
+    g.alloc.destroy(rb);
+    return out;
+}
+
+std::vector<uint8_t> read_buffer(Gpu& g, const Buffer& b) {
+    return read_back(g, b.size, [&](VkCommandBuffer cmd, VkBuffer out) {
+        const VkBufferCopy c{0, 0, b.size};
+        g.ctx.vkd().vkCmdCopyBuffer(cmd, b.handle, out, 1, &c);
+    });
+}
+
+// Every mip of every layer of `img` (in ShaderRead, left in TransferSrc) in upload_image_chain order.
+std::vector<uint8_t> read_image_chain(Gpu& g, const Image& img, uint64_t bytes) {
+    std::vector<VkBufferImageCopy> regions;
+    uint64_t pos = 0;
+    for (uint32_t l = 0; l < img.layers; ++l)
+        for (uint32_t m = 0; m < img.mips; ++m) {
+            VkBufferImageCopy r{};
+            r.bufferOffset = pos;
+            r.imageSubresource = {img.aspect, m, l, 1};
+            r.imageExtent = {mip_extent(img.width, m), mip_extent(img.height, m), mip_extent(img.depth, m)};
+            regions.push_back(r);
+            pos += volume_mip_size(img.format, img.width, img.height, img.depth, m);
+        }
+    CHECK(pos == bytes);
+    return read_back(g, bytes, [&](VkCommandBuffer cmd, VkBuffer out) {
+        cmd_barrier(g.ctx.vkd(), cmd, transition(img.handle, ImageState::ShaderRead, ImageState::TransferSrc, img.range()));
+        g.ctx.vkd().vkCmdCopyImageToBuffer(cmd, img.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, out,
+                                           static_cast<uint32_t>(regions.size()), regions.data());
+    });
+}
+
+// #1958 Uploads sharing one submit: contents, and every way an open batch gets submitted.
+void test_upload_batch(Gpu& g, bool use_transfer_queue) {
+    Uploader up;
+    UploaderDesc ud;
+    ud.ring_bytes = 1ull << 20;  // 256 KiB chunks
+    ud.use_transfer_queue = use_transfer_queue;
+    CHECK(up.init(g.ctx, g.alloc, ud));
+    auto pattern = [](uint64_t n, uint32_t seed) {
+        std::vector<uint8_t> d(static_cast<size_t>(n));
+        for (size_t i = 0; i < d.size(); ++i) d[i] = static_cast<uint8_t>((i * 131 + seed * 17) >> 3);
+        return d;
+    };
+    auto make_buffer = [&](VkDeviceSize n) {
+        Buffer b;
+        CHECK(g.alloc.create_buffer(n, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUsage::GpuOnly, b));
+        return b;
+    };
+    auto make_image = [&](uint32_t w, uint32_t h, uint32_t depth, uint32_t mips, uint32_t layers) {
+        ImageDesc d;
+        d.width = w;
+        d.height = h;
+        d.depth = depth;
+        d.mips = mips;
+        d.layers = layers;
+        d.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        Image img;
+        CHECK(g.alloc.create_image(d, img));
+        return img;
+    };
+    auto drop_buffer = [&](Buffer& b) {
+        up.forget(b.handle);
+        g.alloc.destroy(b);
+    };
+    auto drop_image = [&](Image& img) {
+        up.forget(img.handle);
+        g.alloc.destroy(img);
+    };
+    auto submits = [&] { return up.stats().submits; };
+
+    // Buffers, a mipped 2D image, a mipped array and a mipped volume in one submit, byte-identical.
+    {
+        Buffer a = make_buffer(4096), b = make_buffer(1000);
+        Image flat = make_image(64, 32, 1, 0, 1), array = make_image(16, 16, 1, 0, 6), volume = make_image(8, 8, 8, 0, 1);
+        const auto da = pattern(4096, 1), db = pattern(1000, 2);
+        const auto df = pattern(mip_chain_size(flat.format, 64, 32, flat.mips), 3);
+        const auto dr = pattern(mip_chain_size(array.format, 16, 16, array.mips, 6), 4);
+        const auto dv = pattern(volume_chain_size(volume.format, 8, 8, 8, volume.mips), 5);
+        CHECK(flat.mips == 7 && array.mips == 5 && volume.mips == 4);
+        UploadBatch batch(up);
+        const UploadTicket t = up.upload_buffer(a, 0, da, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, &batch);
+        CHECK(t && !up.ready(t));
+        CHECK(up.upload_buffer(b, 0, db, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, &batch).value == t.value);
+        CHECK(up.upload_image_chain(flat, df, ImageState::ShaderRead, &batch).value == t.value);
+        CHECK(up.upload_image_chain(array, dr, ImageState::ShaderRead, &batch).value == t.value);
+        CHECK(up.upload_image_chain(volume, dv, ImageState::ShaderRead, &batch).value == t.value);
+        CHECK(submits() == 0);
+        CHECK(batch.submit() && submits() == 1);
+        CHECK(batch.submit() && submits() == 1);  // nothing open
+        CHECK(up.finish(t) && up.ready(t) && submits() == 1);
+        CHECK(up.stats().uploads == 5 && up.stats().bytes == da.size() + db.size() + df.size() + dr.size() + dv.size());
+        CHECK(read_buffer(g, a) == da && read_buffer(g, b) == db);
+        CHECK(read_image_chain(g, flat, df.size()) == df);
+        CHECK(read_image_chain(g, array, dr.size()) == dr);
+        CHECK(read_image_chain(g, volume, dv.size()) == dv);
+        for (Buffer* x : {&a, &b}) drop_buffer(*x);
+        for (Image* x : {&flat, &array, &volume}) drop_image(*x);
+    }
+    // Some subresources only (no single mip x layer block), one listed twice, and none.
+    {
+        Image img = make_image(4, 4, 1, 2, 2);
+        const auto m0 = pattern(64, 6), m1 = pattern(16, 7);
+        const SubresourceData corner[] = {{0, 0, m0}, {1, 1, m1}}, rest[] = {{1, 0, m1}, {0, 1, m0}};
+        const SubresourceData twice[] = {{0, 0, m0}, {0, 0, m0}};
+        CHECK(up.finish(up.upload_image(img, corner)) && up.finish(up.upload_image(img, rest)));
+        std::vector<uint8_t> want;
+        for (const auto* d : {&m0, &m1, &m0, &m1}) want.insert(want.end(), d->begin(), d->end());
+        CHECK(read_image_chain(g, img, want.size()) == want);
+        std::printf("  (an upload_image listed-twice error is expected next)\n");
+        std::fflush(stdout);
+        CHECK(!up.upload_image(img, twice) && !up.upload_image(img, {}));
+        drop_image(img);
+    }
+    // Larger than a chunk and than the ring: partial submits inside a batch, the last part left open.
+    {
+        Image big = make_image(1024, 512, 1, 0, 1);
+        const auto d = pattern(mip_chain_size(big.format, 1024, 512, big.mips), 8);
+        UploadBatch batch(up);
+        const UploadTicket t = up.upload_image_chain(big, d, ImageState::ShaderRead, &batch);
+        CHECK(t && batch.submit() && up.finish(t));
+        CHECK(read_image_chain(g, big, d.size()) == d);
+        drop_image(big);
+    }
+    // A quarter of the ring staged submits the batch without being asked.
+    {
+        Buffer b = make_buffer(256 * 1024);
+        UploadBatch batch(up);
+        const uint64_t before = submits();
+        CHECK(up.upload_buffer(b, 0, pattern(b.size, 9), VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, &batch));
+        CHECK(submits() == before + 1);
+        drop_buffer(b);
+    }
+    // Each of these submits an open batch; the batch object itself is only submitted by its destructor.
+    {
+        Buffer b = make_buffer(256), other = make_buffer(256);
+        UploadBatch batch(up);
+        uint32_t seed = 10;
+        auto open = [&](std::vector<uint8_t>& data) {
+            data = pattern(b.size, seed++);
+            const uint64_t before = submits();
+            const UploadTicket t = up.upload_buffer(b, 0, data, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, &batch);
+            CHECK(t && !up.ready(t) && submits() == before);
+            return t;
+        };
+        std::vector<uint8_t> data;
+        uint64_t n = submits();
+        CHECK(up.wait(open(data)) && submits() == ++n);
+        CHECK(g.ctx.immediate_submit([&](VkCommandBuffer cmd) { up.record_acquires(cmd); }));
+        CHECK(read_buffer(g, b) == data);
+        CHECK(up.finish(open(data)) && submits() == ++n);
+        CHECK(read_buffer(g, b) == data);
+        const UploadTicket polled = open(data);  // a poll loop makes progress without anyone else
+        while (!up.is_complete(polled)) std::this_thread::yield();
+        CHECK(submits() == ++n && up.finish(polled));
+        const UploadTicket framed = open(data);
+        CHECK(g.ctx.immediate_submit([&](VkCommandBuffer cmd) { up.record_acquires(cmd); }));
+        CHECK(submits() == ++n && up.finish(framed) && read_buffer(g, b) == data);
+        const UploadTicket joined = open(data);  // a plain upload takes the open batch along
+        const UploadTicket plain = up.upload_buffer(other, 0, data);
+        CHECK(plain.value == joined.value && submits() == ++n && up.finish(plain));
+        const UploadTicket dropped = open(data);
+        up.forget(b.handle);  // submits, waits, drops the acquire: the buffer can go
+        CHECK(submits() == ++n && up.is_complete(dropped));
+        AcquireResult acq{};
+        CHECK(g.ctx.immediate_submit([&](VkCommandBuffer cmd) { acq = up.record_acquires(cmd); }));
+        CHECK(acq.barriers == 0);
+        g.alloc.destroy(b);
+        drop_buffer(other);
+    }
+    // One destination twice in an open batch (disjoint mips): the first upload goes out alone.
+    {
+        Image img = make_image(4, 4, 1, 2, 1);
+        const auto want = pattern(64 + 16, 30);
+        const std::span<const uint8_t> all(want);
+        const SubresourceData m0{0, 0, all.first(64)}, m1{1, 0, all.subspan(64)};
+        UploadBatch batch(up);
+        const uint64_t before = submits();
+        const UploadTicket t0 = up.upload_image(img, {&m0, 1}, ImageState::ShaderRead, &batch);
+        const UploadTicket t1 = up.upload_image(img, {&m1, 1}, ImageState::ShaderRead, &batch);
+        CHECK(t0 && t1.value == t0.value + 1 && submits() == before + 1);
+        CHECK(batch.submit() && submits() == before + 2 && up.finish(t1));
+        CHECK(read_image_chain(g, img, want.size()) == want);
+        drop_image(img);
+    }
+    // A failed submit fails every ticket already given out, for good, and the batch says so.
+    {
+        Buffer a = make_buffer(256), b = make_buffer(256);
+        const auto d = pattern(256, 40);
+        UploadBatch batch(up);
+        const UploadTicket lost = up.upload_buffer(a, 0, d, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, &batch);
+        CHECK(lost);
+        std::printf("  (an injected upload failure message is expected next)\n");
+        std::fflush(stdout);
+        up.inject_faults_for_testing(1);
+        CHECK(!batch.submit());
+        const UploadTicket next = up.upload_buffer(b, 0, d, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, &batch);
+        CHECK(next.value > lost.value && batch.submit() && up.finish(next) && up.ready(next));
+        CHECK(!up.wait(lost) && !up.finish(lost) && !up.is_complete(lost) && !up.ready(lost));
+        CHECK(read_buffer(g, b) == d);
+        // The failed submit was a partial one of somebody else's large upload: the open batch went with it.
+        Buffer big = make_buffer(2u << 20);
+        const UploadTicket shared = up.upload_buffer(a, 0, d, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, &batch);
+        up.inject_faults_for_testing(1);
+        CHECK(shared && !up.upload_buffer(big, 0, pattern(big.size, 41)) && !batch.submit() && !up.ready(shared));
+        for (Buffer* x : {&a, &b, &big}) drop_buffer(*x);
+    }
+    // Teardown with a batch open: shutdown submits and waits; the batch object goes after it.
+    Buffer last = make_buffer(256);
+    {
+        UploadBatch batch(up);
+        const auto d = pattern(256, 50);
+        CHECK(up.upload_buffer(last, 0, d, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, &batch));
+        up.shutdown();
+        CHECK(batch.submit());
+    }
+    g.alloc.destroy(last);
 }
 
 // Device-loss-like failures through the injection hook: failed submits (final and partial) fail
@@ -2287,20 +2597,25 @@ int run_gpu() {
             test_upload_bc1(g, up);
             up.shutdown();
         }
-        test_upload_threads(g, true);
-        test_upload_threads(g, false);
+        for (const bool batched : {false, true}) {
+            test_upload_threads(g, true, batched);
+            test_upload_threads(g, false, batched);
+        }
         test_hot_set(g);
         test_bindless_recycle(g);
         test_frame_preallocation(g);
         test_swizzle(g);
         test_compute(g);
         test_upload_lifetime(g);
+        test_upload_batch(g, true);
+        test_upload_batch(g, false);
         test_discard(g);
         test_cube(g);
         test_translated_layout(g);
         test_volume(g);
         test_argb4(g);
         test_render_target(g);
+        test_half_targets(g);
         test_stencil(g);
         test_timer(g);
         test_pipeline_feedback(g);

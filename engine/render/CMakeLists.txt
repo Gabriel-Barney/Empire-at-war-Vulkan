@@ -148,7 +148,7 @@ foreach(spec "taa_vs:VSMain:vs_6_0:" "taa_ps_resolve:PSResolve:ps_6_0:RESOLVE" "
     OUTPUT ${_hdr}
     COMMAND "${_render_dxc}" -nologo -spirv -fvk-use-dx-layout -fspv-target-env=vulkan1.3 -WX -O3
             -T ${_profile} -E ${_entry} ${_defs} -Fh ${_hdr} -Vn g_${_name} "${_render_shader_dir}/${_src}"
-    DEPENDS ${_render_shader_dir}/${_src} ${_render_shader_dir}/dither.hlsli
+    DEPENDS ${_render_shader_dir}/${_src} ${_render_shader_dir}/dither.hlsli ${_render_shader_dir}/taa_common.hlsli
     COMMENT "DXC ${_name} (${_src} ${_entry} ${_profile})"
     VERBATIM)
   list(APPEND _render_taa_headers ${_hdr})

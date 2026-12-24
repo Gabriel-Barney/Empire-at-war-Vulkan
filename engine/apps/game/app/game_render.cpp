@@ -62,7 +62,8 @@ bool FrameTargets::create(rhi::Allocator& a, uint32_t n, uint32_t w, uint32_t h)
         cd.width = w;
         cd.height = h;
         cd.mips = 1;
-        cd.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        cd.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |  // sampled by Renderer::draw_gamma
+                   VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         cd.name = "game.color";
         rhi::ImageDesc dd = cd;
         dd.format = rhi::Format::D32F;
