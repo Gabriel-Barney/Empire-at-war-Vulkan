@@ -502,6 +502,8 @@ private:
     void apply_tooltip_config();
     // the campaign end screen may come (no message box, no Bink open, no hint text or encyclopedia pop-up up).
     bool end_screen_clear() const;
+    bool end_stats_ready() const;
+    void start_auto_resolve(const render::GalacticAdvisorPromptSnap::ConflictPromptSnap& prompt);  // #2068 inline, or the dedicated owner has published its campaign end (scores)
     AdvisorPlayback advisor_;
     bool light_loop_held() const;
     void light_loop_step(bool popup);
@@ -834,6 +836,7 @@ private:
     void dedicated_session_started(const game::LoadedSessionSnapshot* loaded);
     void show_different_data_load(const std::string& path, const std::string& err);  // mcx3 t05 "Load anyway"
     std::string session_title() const;  // the campaign's display name / the skirmish map (save descriptions)
+    const SessionSpec* running_spec() const;  // #2068 the inline session's, else the dedicated host's; null without one
     // from_save: the battle came back with a save taken during it (the Mission load dialogs, legacy docs/re/UI.md §5.1).
     void begin_battle(bool from_save = false);
     void start_battle_view() override;

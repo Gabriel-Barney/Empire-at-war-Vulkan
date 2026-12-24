@@ -35,152 +35,6 @@ void App::open_main_menu() {
     if (request != AttractController::Request::None && !start_attract_map()) driver_.stop();
 }
 
-// Per frame (0x22c50): input (keys, buttons, wheel, mouse motion) refreshes the idle clock and never stops the demo;
-// idle past Start_Timeout = the demo's tactical pause (step_sim); the map cycles after its delay once the user idles.
-bool App::attract_step(const ui::InputFrame& raw) {
-    if (!script_.empty() || bench_active()) return false;  // BM2a: no attract demo
-    const bool input = raw.keys_pressed != ui::KeySet{} || raw.buttons_pressed != 0 || raw.wheel != 0.0f;
-    using D = AttractController::Dialogs;
-    const D dialogs = !driver_.attract.armed() ? D::None : ui_.gui.find("IDD_MAIN_MENU_DIALOG") ? D::MainMenu : ui_.gui.top() ? D::Other : D::None;
-    const bool finished = screen() == Screen::Menu && demo_session() && session_->skirmish_over();
-    if (driver_.step(now_s_, raw.mouse_x, raw.mouse_y, input, dialogs, finished) == AttractController::Request::None) return false;
-    if (start_attract_map()) return true;
-    stop_attract();
-    return false;
-}
-
-// The demo session (0x22f10): a land or space battle with no human - the players of faction indices 0 and 6 (FoC: Rebel /
-// BasicRebel and Underworld / AI_Player_Underworld; GameSession picks them) - on the controller's map. EaW .rec entries (Gabriel 2026-10-28): the recording is not replayed;
-// its header names the map ([port] scan, attract_rec_map) and the same live demo runs there; no map path -> the entry is
-// skipped with a warning. [port] fallback: the first space skirmish map when the configured demo cannot start.
-bool App::start_attract_map() {
-    SessionChoice c;  // make_session_spec's Attract kind (seed + start count, frames past the cycle, no end hold)
-    c.kind = GameKind::Attract;
-    c.attract_start = driver_.attract.starts();
-    c.attract_cycle_seconds = driver_.attract.cycle_delay();
-    // no slot factions - the demo's sides are faction indices (GameSession, 0x22f10); empty slots take the data's
-    // default_skirmish_faction for the scaffolding galaxy.
-    std::vector<std::string> maps;
-    std::string entry = driver_.attract.map();
-    if (is_attract_recording(entry)) {
-        std::vector<uint8_t> bytes;
-        const std::string names[] = {"Recordings\\" + entry, "Data\\Recordings\\" + entry, entry};
-        bool read = false;
-        for (const std::string& n : names)
-            if (!read && data_.files->read(n, bytes)) read = true;
-        const std::string m = read ? attract_rec_map(bytes) : std::string();
-        if (m.empty()) std::fprintf(stderr, "[warn] attract: %s: %s - entry skipped\n", entry.c_str(), read ? "no map path in the header" : "not found");
-        entry = m;
-    }
-    if (!entry.empty()) maps.push_back(entry);
-    const std::vector<std::string> space = skirmish_space_maps(data_);
-    if (!space.empty() && (maps.empty() || maps.front() != space.front())) maps.push_back(space.front());
-    for (const std::string& m : maps) {
-        c.map = m;
-        if (start_session(make_session_spec(c, session_options()))) {
-            ++driver_.attract_runs;
-            driver_.demo.restart();
-            audio_flags();
-            std::printf("attract: demo on %s (start %" PRIu64 ")\n", m.c_str(), driver_.attract.starts());
-            return true;
-        }
-    }
-    return false;
-}
-
-// 0x22bf0: the demo game ends; the dialogs, the menu music and screen() are the caller's.
-void App::stop_attract() {
-    driver_.stop();
-    if (demo_session()) end_session();
-    audio_flags();
-}
-
-// [port] The original films the demo with the in-game cinematic camera ("interesting object" shots, combat shots first;
-// shot logic untraced, legacy docs/re/MAIN_MENU_BACKGROUND.md §3.1 step 8; a code-driven camera, no camera data in the map or the demo's
-// Lua). Stand-in [M]: 8 s shots, each on the next live combat unit (ascending id, cycling); the camera keeps a side view of
-// that hull (attract_mode.hpp demo_shot_yaw_deg: playtest 3 t14, hulls were seen nose-on), pitch 35, the tactical zoom stays.
-// Presentation only (wall time).
-void App::demo_camera() {
-    const sim::TacticalBattle* b = battle();
-    if (!b || !bview_.active()) return;
-    // [port: Gabriel 2026-12-08] Live play: the battle cam's shot chain (docs/re/BATTLE_CAM.md: Movie Mode's first pick,
-    // then the interesting-object shots - chase, orbit, fly-past, static, hardpoint), the cinematic camera retail films
-    // the demo with; it restarts whenever the chain runs out. Scripted runs keep the stand-in below (its shot checks).
-    if (script_.empty()) {
-        if (!cine().cam.active()) {
-            cine().cam.toggle(battle_cam_gates(), battle_cam_picks());
-            battle_cam_sync();
-        }
-        if (cine().cam.active()) return;
-    }
-    const sim::LiveBattleReadView rv(*b);  // #811
-    const std::vector<render::SnapshotObject>& objs = bview_.frame().objects;
-    const render::SnapshotObject* target = nullptr;
-    DemoCamera& demo = driver_.demo;
-    const DemoCameraTuning tune;
-    for (const render::SnapshotObject& o : objs)
-        if (o.id == demo.target && rv.has_combat_unit(o.id)) target = &o;
-    if (!target || demo.shot_start < 0.0 || now_s_ - demo.shot_start > tune.shot_seconds) {
-        std::vector<const render::SnapshotObject*> units;
-        // [M] only hulls that are drawn (model, not fogged / contained / dying) and fly (no stations).
-        constexpr uint8_t kNotShown = render::kSnapDying | render::kSnapBackground | render::kSnapFogHidden | render::kSnapCorpse | render::kSnapContained;
-        for (const render::SnapshotObject& o : objs) {
-            if (o.owner < 0 || !rv.has_combat_unit(o.id) || (o.flags & render::kSnapDrawable) == 0 || (o.flags & kNotShown) != 0) continue;
-            if (const auto movement = rv.movement(o.id); movement && movement->max_speed > 0.0f) units.push_back(&o);
-        }
-        if (units.empty())
-            for (const render::SnapshotObject& o : objs)
-                if (o.owner >= 0 && rv.has_combat_unit(o.id)) units.push_back(&o);
-        if (units.empty()) return;
-        // mcx4 (MCX4_T11_T12_RE_ANSWERS §C2): the interesting object by the Saliency_* score. [port] the shown target is
-        // left out while another candidate exists (variety between shots); size = the squared target radius, power =
-        // the type's AI_Combat_Power, speed = the current speed (per-tick distance).
-        SaliencyTargets targets(SaliencyTargets::SelfTargets::Exclude);
-        const auto cands = targets.demo_candidates(units, [&](int32_t id) { return rv.current_target(id); }, demo.target);
-        std::vector<game::SaliencyFeatures> feats;
-        for (const render::SnapshotObject* u : cands) {
-            const float r = rv.target_radius(u->id);
-            feats.push_back(saliency_features(*u, r * r, targets, rv));
-        }
-        const size_t pick = game::saliency_pick(feats, driver_.saliency);
-        target = pick < cands.size() ? cands[pick] : units[demo.shots % units.size()];
-        ++demo.shots;
-        demo.target = target->id;
-        demo.shot_start = now_s_;
-        demo.stats.run = 0;
-        if (demo.side_view) demo.yaw = demo_side_yaw_deg(target->facing.x, target->facing.y, bview_.camera().yaw_deg());  // a cut
-    }
-    ui::TacticalCameraController& cam = bview_.camera();
-    cam.jump_to({target->position.x, target->position.y, target->position.z});
-    if (demo.side_view) {
-        demo.yaw = demo_shot_yaw_deg(demo.yaw, target->facing.x, target->facing.y, static_cast<float>(now_s_ - demo.shot_start), dt_, tune);
-        cam.set_yaw_deg(demo.yaw);
-        cam.set_pitch_deg(tune.pitch_deg);
-    } else {
-        cam.rotate(4.0f * dt_, 0.0f);
-    }
-    cam.step(dt_);
-    // Statistics of what the camera now shows (view direction from the pose, so the yaw convention is checked too).
-    const ui::CameraParams cp = cam.params(16.0f / 9.0f);
-    const float vx = cp.target.x - cp.eye.x, vy = cp.target.y - cp.eye.y, vl = std::sqrt(vx * vx + vy * vy);
-    if (vl < 1e-3f) return;
-    const float yaw_now = std::atan2(vx, vy) * (180.0f / 3.14159265f);
-    ++demo.stats.frames;
-    if (demo_view_alignment(yaw_now, target->facing.x, target->facing.y) > 0.866f) {
-        ++demo.stats.target_nose_on;
-        demo.stats.longest_run = std::max(demo.stats.longest_run, ++demo.stats.run);
-    } else {
-        demo.stats.run = 0;
-    }
-    for (const render::SnapshotObject& o : objs) {
-        if (o.owner < 0 || !rv.has_combat_unit(o.id)) continue;
-        const float dx = o.position.x - cp.target.x, dy = o.position.y - cp.target.y;
-        if (dx * dx + dy * dy > cam.distance() * cam.distance()) continue;  // roughly what is on screen
-        ++demo.stats.hulls;
-        if (demo_view_alignment(yaw_now, o.facing.x, o.facing.y) > 0.866f) ++demo.stats.hulls_nose_on;
-    }
-}
-
 bool App::menu_dialog_open() const {
     static constexpr const char* kMenuDialogs[] = {
         "IDD_GAME_OPTIONS_DIALOG",       "IDD_IN_GAME_OPTIONS_DIALOG",   "IDD_AUDIO_OPTIONS_DIALOG",   "IDD_VIDEO_OPTIONS_DIALOG",
@@ -249,6 +103,7 @@ bool App::presentation_cinematic() const {
     }
 #endif
 #ifdef ALAMO_SIM_HAVE_STORY
+    if (!session_) return session_ui_.live_story.state.cinematic_camera;  // #2067 the owner's, galactic mode too
     sim::StorySession* story = session_ ? session_->host().story() : nullptr;  // unique_ptr: non-const pointee
     const lua::PresentationLog* log = story ? story->presentation() : nullptr;
     return log && log->state().camera == lua::CameraMode::Cinematic;
@@ -387,6 +242,10 @@ void App::lua_presentation() {
             audio_.apply_presentation(batch.lua_events, &session_ui_.playback.audio_cursor());
             apply_gui_events(batch.lua_events);
             batch.lua_events.clear();
+        }
+        for (const game::CinematicSoundFact& c : std::exchange(batch.cinematic_sounds, {})) {  // #2067 the owner's
+            if (c.flyby) audio_.cinematic_engine_flyby(data_.types, static_cast<objects::TypeIndex>(c.type), c.object, c.position);
+            else audio_.cinematic_arrival(c.object, c.owner, c.position);
         }
         if (!batch.particle_effects.empty()) {
             const bool galactic = !live->in_battle() && screen() == Screen::Galactic;
@@ -967,10 +826,15 @@ void App::step_dedicated_live_session() {
     auto* live = game::live_session_host_ptr(session_ui_.live_sim);
     if (!live) return;
     report_stopped_owner(*live);
+    game::SimGateInput gate = sim_gate_input();  // #2063: inline sim_tick_plan's holds stop the owner's battle ticks too
+    gate.session = true;
+    live->set_gate_hold(live->in_battle() && game::sim_tick_plan(gate).hold != game::SimHold::None);
     if (!live->campaign_poll()) {
         const uint32_t drained = game::drain_live_skirmish_into(*live, bview_);
         note_owner_tick_time(*live, drained);
         drain_live_story(*live);
+        if (!session_ui_.live_story.batch.galactic_feedback.empty())  // #2067 the music tick of the owner's ticks
+            galactic_feedback(std::exchange(session_ui_.live_story.batch.galactic_feedback, {}));
         drain_and_reconcile_admission();
         // #2044: the skirmish's battle-end summary first, as inline play; its Continue ends the session (app_screens).
         if (const auto end = live->battle_end(); end && screen() == Screen::Battle) {
@@ -990,7 +854,7 @@ void App::step_dedicated_live_session() {
 
     const uint32_t now_ms = static_cast<uint32_t>(ms_since(t0_));
     // #2036: the inline gate's holds too (a Pause_Game_While_Playing movie, the battle zoom, the load intro, probes)
-    const bool campaign_active = game::dedicated_campaign_runs(sim_gate_input(), ui_.load.is_open());
+    const bool campaign_active = game::dedicated_campaign_runs(sim_gate_input());
     if (campaign_active) live->post_campaign_begin(frames_, now_ms);
     else live->post_campaign_reset(frames_, now_ms);
 
@@ -1037,14 +901,17 @@ void App::step_dedicated_live_session() {
                                          &hud_consts_)) {
             if (!bview_.space()) build_radar_terrain();
             audio_.set_player_factions(si->player_factions);
-            audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
+            // #2062: a Fight answer's load screen stays up until its Begin (inline BattleLoad): the owner holds the
+            // battle's first tick until then (app_frame's Begin releases it); without one the battle shows at once.
+            const bool load_screen = ui_.load.is_open();
+            if (!load_screen) audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
             ++totals_.battles;
-            if (game::attach_dedicated_campaign_battle(*live, bview_, *si, &berr)) {
+            if (game::attach_dedicated_campaign_battle(*live, bview_, *si, &berr, !load_screen)) {
                 ui_.tactical_hud.buttons().reset_script_state();
                 session_ui_.battle_plots = enter->battle_plots;
                 session_ui_.story_feedback().set_active_context(session_ui_.admission.session_generation,
                                                                 live->mode_instance(), false);
-                flow_.on(ScreenEvent::BattleShown);
+                flow_.on(load_screen ? ScreenEvent::BattleLoading : ScreenEvent::BattleShown);
             } else {
                 std::fprintf(stderr, "sim_thread: campaign battle attach failed: %s\n", berr.c_str());
                 bview_.stop(gpu_);

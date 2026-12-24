@@ -539,6 +539,7 @@ GalacticAdvisorPromptSnap::BattleForceSnap summarize_conflict_side(const galacti
         if (!st.alive(h)) continue;
         ++out.units;
         const uint32_t t = static_cast<uint32_t>(st.type(h));
+        out.members.push_back({static_cast<int32_t>(t), static_cast<uint32_t>(st.id(h))});
         if (out.hero) continue;
         std::string ic = ctx.type_icon ? ctx.type_icon(t) : std::string();
         if (ic.empty()) continue;

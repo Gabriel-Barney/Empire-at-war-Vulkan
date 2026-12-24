@@ -36,6 +36,9 @@ void GalacticFeedbackBatch::append(GalacticFeedbackBatch&& later) {
     move_append(activations, later.activations);
     move_append(announce, later.announce);
     move_append(corruption, later.corruption);
+    move_append(presentation, later.presentation);
+    ticks += later.ticks;
+    reveal_sfx = reveal_sfx || later.reveal_sfx;
     if (later.has_galaxy) {
         has_galaxy = true;
         countdowns = std::move(later.countdowns);
@@ -48,6 +51,9 @@ void GalacticFeedbackBatch::append(GalacticFeedbackBatch&& later) {
 
 GalacticFeedbackBatch capture_galactic_feedback(GameSession& session, int32_t me, size_t& corruption_seen) {
     GalacticFeedbackBatch out;
+    out.ticks = 1;
+    out.reveal_sfx = session.take_reveal_sfx();  // GRC 1.3: a planet revealed by the galactic pre-step (frame > 0)
+    if (!session.in_battle()) out.presentation = session.presentation_events();
     out.special = session.take_special_events();
     std::vector<galactic::GalacticEvent> announce = session.take_announce_events();
     const galactic::GalacticSim* g = session.galaxy();
