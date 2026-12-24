@@ -166,9 +166,9 @@ void close_auto_holocron(std::vector<ScriptStep>& s) {
     // #699: a mod's campaign-start pick (IDD_NEUTRALIZE_HERO_DIALOG) holds the holocron; answer it first.
     s.push_back(step_wait("campaign-start holocron or pick", [](AppProbe& a) {
                               return !a.summary_auto_open() || a.ui().gui.find(ui::dlg::kNeutralizeHero) != nullptr;
-                          }, 600));
+                          }, 3000));  // the wait ends on sim ticks: a dedicated owner's run on the wall clock, not per frame
     answer_campaign_start_pick(s);
-    s.push_back(step_wait("campaign-start holocron settled", [](AppProbe& a) { return !a.summary_auto_open(); }, 600));
+    s.push_back(step_wait("campaign-start holocron settled", [](AppProbe& a) { return !a.summary_auto_open(); }, 3000));
     ScriptStep click = step_click_control(ui::dlg::kStorySummary, "IDC_SUMMARY_DIALOG_CLOSE_BUTTON");
     auto skip = std::make_shared<bool>(false);
     auto checked = std::make_shared<bool>(false);

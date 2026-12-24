@@ -267,7 +267,8 @@ void App::dedicated_save_loaded(game::LiveSessionHost& live, const std::string& 
     if (snap.loaded_with_different_data)
         control().notes.push_back("loaded with different data: " + path + " (continuing an outdated save on a newer mod version is not supported)");
     live.begin_run(clock_ns(t0_));  // #2064
-    if (!snap.in_battle) audio_.music(MusicScene::Galactic, local_faction());  // a battle save: its battle-enter
+    if (snap.in_battle) step_dedicated_live_session();  // enters the battle now: a galaxy frame first would clear the story text
+    else audio_.music(MusicScene::Galactic, local_faction());
     std::printf("saves: loaded %s on the dedicated sim thread (generation %" PRIu64 ", %s)\n", path.c_str(),
                 session_ui_.admission.session_generation, snap.in_battle ? "battle" : "galaxy");
 }

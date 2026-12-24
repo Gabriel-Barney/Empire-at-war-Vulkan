@@ -9,7 +9,7 @@
 //      session with a new dedicated host: the galaxy runs on from the save's tick;
 //   5. #2070: Quit to the main menu and Load of the same save from there: a dedicated host again, not an inline session;
 //   6. #2069 / #2071: a space skirmish on the dedicated sim thread, driven by the probes' published state: select all, a
-//      control group, a move order and the forces fighting; the battle cam (Movie Mode) starts and keeps running;
+//      control group, a move order, the forces fighting and a save; the battle cam (Movie Mode) starts and keeps running;
 //   7. the run ends with the dedicated session still running, so App::shutdown stops it (no end_session first).
 // There is no presentation-on/off check: the dedicated sim thread records no command stream (App::crc_check).
 // PNGs (--png-dir): game_smoke_dedicated_*.png. Saves: --saves-dir (default <png-dir>/saves).
@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <memory>
 
+#include "alamo/data/values.hpp"
 #include "script_steps.hpp"
 
 namespace alamo_game_app::script {
@@ -25,6 +26,7 @@ namespace alamo_game_app::script {
 namespace {
 
 constexpr const char* kSaveName = "smoke_dedicated";
+constexpr const char* kSkirmishSaveName = "smoke_dedicated_skirmish";
 constexpr uint64_t kTicksToRun = 30;  // ticks the galaxy must advance to count as running
 
 void fail(AppProbe& a, const std::string& step, const std::string& why) {
@@ -173,6 +175,17 @@ void add_skirmish(std::vector<ScriptStep>& s) {
     }, 9000));
     s.push_back(step_shot("game_smoke_dedicated_battle.png"));
     gate_steps(s, fight, no_units);
+
+    auto written = std::make_shared<uint64_t>(0);
+    s.push_back(step_wait("save the skirmish", [written](AppProbe& a) {
+        *written = a.saves_written();
+        ui::MenuAction act;
+        act.kind = ui::MenuAction::Kind::SaveGame;
+        act.save = kSkirmishSaveName;
+        a.menu_action(act);
+        return true;
+    }, 10));
+    s.push_back(step_wait("skirmish save written", [written](AppProbe& a) { return a.saves_written() > *written; }, 600));
 }
 
 }  // namespace
@@ -185,11 +198,14 @@ void add_dedicated_steps(std::vector<ScriptStep>& s) {
         std::filesystem::remove(host_path(save_path(a.saves_dir(), kSaveName)), ec);  // a re-run's save
         const ui::CampaignMenu menu = ui::build_campaign_menu(a.data().db);
         const std::string want = env_or_empty("ALAMO_SMOKE_CAMPAIGN_SET");
-        const ui::CampaignChoice* pick = nullptr;
+        std::optional<ui::CampaignChoice> pick;
         for (const auto& set : menu.custom)
             for (const ui::CampaignChoice& c : set.factions)
-                if (!pick && (want.empty() || ascii_iequals(c.campaign, want) || ascii_iequals(set.set, want))) pick = &c;
-        if (!pick) return stop(a, "start", "no custom campaign" + (want.empty() ? std::string() : " named " + want));
+                if (!pick && (want.empty() || ascii_iequals(c.campaign, want) || ascii_iequals(set.set, want))) pick = c;
+        // A mod's script can start campaigns no menu lists (Thrawn's Revenge): those are found by name.
+        for (const data::CampaignDef* c : a.data().db.campaigns_by_sort_order())
+            if (!pick && c && !want.empty() && ascii_iequals(c->name, want)) pick = ui::CampaignChoice{c->name, std::string(::alamo::data::trim(c->starting_active_player))};
+        if (!pick) return stop(a, "start", "no campaign" + (want.empty() ? std::string() : " named " + want));
         std::printf("script: dedicated smoke plays %s (%s)\n", pick->campaign.c_str(), pick->faction.c_str());
         ui::MenuAction act;
         act.kind = ui::MenuAction::Kind::StartCampaign;
@@ -237,7 +253,7 @@ void add_dedicated_steps(std::vector<ScriptStep>& s) {
     s.push_back(step_key("close the holocron", ui::vk::kEscape));
     s.push_back(step_wait("holocron closed", [](AppProbe& a) { return a.info().info_dialog().empty(); }, 300));
 
-    // 4. save through the owner's checkpoint, then load it on the same dedicated host.
+    // 4. save through the owner's checkpoint, then load it on a new dedicated host.
     auto written = std::make_shared<uint64_t>(0);
     s.push_back(step_wait("save", [written](AppProbe& a) {
         *written = a.saves_written();

@@ -755,6 +755,7 @@ void App::step_dedicated_live_session() {
     game::SimGateInput gate = sim_gate_input();  // #2063: inline sim_tick_plan's holds stop the owner's battle ticks too
     gate.session = true;
     live->set_gate_hold(live->in_battle() && game::sim_tick_plan(gate).hold != game::SimHold::None);
+    poll_dedicated_save();  // #2041
     if (!live->campaign_poll()) {
         const uint32_t drained = game::drain_live_skirmish_into(*live, bview_);
         note_owner_tick_time(*live, drained);
@@ -785,7 +786,6 @@ void App::step_dedicated_live_session() {
     if (campaign_active) live->post_campaign_begin(frames_, now_ms);
     else live->post_campaign_reset(frames_, now_ms);
 
-    poll_dedicated_save();  // #2041
     if (!session_ui_.live_story.batch.galactic_feedback.empty()) {  // #2041: the owner's galactic feedback facts
         const game::GalacticFeedbackBatch fb = std::exchange(session_ui_.live_story.batch.galactic_feedback, {});
         galactic_feedback(fb);
@@ -1087,6 +1087,8 @@ void App::end_session() {
     }
     story_.cancel_load();  // #1014: a loaded game's fade / bars not yet restored go with it
     if (menu_.saves.async_ops) menu_.saves.async_ops->cancel_all();
+    if (const std::string lost = std::exchange(menu_.saves.dedicated_pending, {}); !lost.empty())
+        std::printf("saves: %s was not written, its session ended first\n", lost.c_str());
     session_.reset();
     ui_.galactic_hud.cancel_drag();  // a held press belongs to the outgoing fleet roster
     session_ui_.media_gate().request_cancel();
