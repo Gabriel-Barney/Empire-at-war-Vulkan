@@ -37,6 +37,7 @@
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/render/test/gpu.hpp"
+#include "alamo/render/test/pass_log.hpp"
 
 using namespace alamo;
 
@@ -321,6 +322,13 @@ void land_map(Gpu& g, [[maybe_unused]] const std::string& src_dir, const char* r
                     rr.wait_pipelines();
                 }
                 CHECK(st.msaa == 4 && st.post_pending == 0 && st.darkened && st.soft_shadows);
+                {  // #1953: the mask resolve ends the darken pass, the frame's resolve the last scene pass
+                    render::test::PassLog log(g.ctx);
+                    CHECK(frame(g, rr, o, vm, scene.instances(), mo, st, clear, scene.sky()) && st.soft_shadows);
+                    std::printf("MSAA 4x soft shadows: %zu rendering scopes, %d resolve, %d of them without a draw\n", log.passes().size(),
+                                log.resolves(), log.empty_resolves());
+                    CHECK(log.resolves() == 2 && log.empty_resolves() == 0);
+                }
                 CHECK(wst.water_patches == 0 || (wst.reflection && wst.refraction));
                 double mean_ms = 0, diff = 0;
                 for (size_t i = 0; i + 3 < bytes; i += 4) {

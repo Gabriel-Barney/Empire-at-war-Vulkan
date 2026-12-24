@@ -337,6 +337,7 @@ private:
     enum BuiltSlot : int { kBuiltMain, kBuiltSky, kBuiltReflect, kBuiltReflectSky, kBuiltRefract, kBuiltCube, kBuiltDraw, kBuiltSlots };
     std::unique_ptr<Built> built_[kBuiltSlots];
     Built& built(BuiltSlot slot);
+    void list_scene_runs(Built& b, size_t s1, size_t h0, DrawMode mode, DrawStats& st);  // fills b.runs
     std::vector<Instance> sky_storage_[3];  // build_sky instance copies: main, reflection, sky cube
     std::vector<std::pair<size_t, size_t>> chunks_;  // render(): secondary command buffer ranges
     std::vector<VkCommandBuffer> secs_;

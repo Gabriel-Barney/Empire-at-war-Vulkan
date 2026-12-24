@@ -17,7 +17,7 @@
 //   [port] MSAA (RecordOptions::msaa): on the empty scene every count the device has keeps a flat frame flat (alone and with
 //     TAA + SMAA), and switching counts back and forth works; on Endor 4x and 8x of the last orbit view (with SSAO, so its
 //     mid-scene depth resolve runs too) -> logs/render_msaa4_on.png / render_msaa8_on.png (+ crops), smoother edges than
-//     one sample, the same picture, GPU time of the scene and the "msaa" resolve scope.
+//     one sample, the same picture, every resolve at the end of a drawing pass, GPU time of the scene.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -43,6 +43,7 @@
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/render/test/gpu.hpp"
+#include "alamo/render/test/pass_log.hpp"
 
 using namespace alamo;
 
@@ -159,7 +160,7 @@ struct Gpu : render::test::GpuCore {
 using Offscreen = render::test::OffscreenColorOnly;  // alamo/render/offscreen.hpp
 
 struct GpuTimes {
-    double taa = -1, post = -1, scene = -1, smaa = -1, msaa = -1;
+    double taa = -1, post = -1, scene = -1, smaa = -1;
     double cpu_ms = 0;  // DrawTiming build + record
 };
 
@@ -204,7 +205,6 @@ bool frame(Gpu& g, render::Renderer& r, Offscreen& o, const render::ViewMatrices
             if (res.name == "post") times->post = res.ms;
             if (res.name == "scene") times->scene = res.ms;
             if (res.name == "smaa") times->smaa = res.ms;
-            if (res.name == "msaa") times->msaa = res.ms;
         }
     }
     return drawn;
@@ -429,7 +429,23 @@ void land_map(Gpu& g, [[maybe_unused]] const std::string& src_dir, const char* r
                         }
                     }
                     CHECK(settled && st.msaa == n);
+                    {  // #1953: every resolve ends a pass that draws; no pass exists only to resolve
+                        render::test::PassLog log(g.ctx);
+                        CHECK(frame(g, rr, o, view_at(kFrames - 1), scene.instances(), mo, st, clear, scene.sky()));
+                        std::printf("land map MSAA %ux: %zu rendering scopes, %d resolve, %d of them without a draw\n", n,
+                                    log.passes().size(), log.resolves(), log.empty_resolves());
+                        CHECK(log.resolves() == 2 && log.empty_resolves() == 0);  // the depth for SSAO, the finished scene
+                        CHECK(log.count([](const auto& p) { return p.resolves && p.store == VK_ATTACHMENT_STORE_OP_DONT_CARE; }) == 1);
+                    }
                     const std::vector<uint8_t> img(o.data(), o.data() + bytes);
+                    {  // the same when mesh runs of the last buckets are recorded in secondaries, each run a pass of its own
+                        render::RecordOptions split = mo;
+                        split.min_draws_per_chunk = 1;
+                        render::test::PassLog log(g.ctx);
+                        CHECK(frame(g, rr, o, view_at(kFrames - 1), scene.instances(), split, st, clear, scene.sky()));
+                        CHECK(log.resolves() == 2 && log.empty_resolves() == 0);
+                        CHECK(std::memcmp(img.data(), o.data(), bytes) == 0);
+                    }
                     const std::string tag = "msaa" + std::to_string(n);
                     CHECK(save_png(::alamo::test::artifact_dir() + "/render_" + tag + "_on.png", img, W, H));
                     CHECK(save_crop(::alamo::test::artifact_dir() + "/render_" + tag + "_on_crop.png", img, W, 0, 0, 240, 135, 4));
@@ -439,8 +455,8 @@ void land_map(Gpu& g, [[maybe_unused]] const std::string& src_dir, const char* r
                     for (size_t i = 0; i + 3 < bytes; i += 4) diff += std::fabs(luma(&one[i]) - luma(&img[i]));
                     diff /= static_cast<double>(bytes / 4);
                     std::printf("land map MSAA %ux (+AO): edge energy 1x %.3f / %ux %.3f, mean |1x - %ux| luma %.2f; GPU scene %.3f ms "
-                                "(1x %.3f ms), resolve %.3f ms\n",
-                                n, e_one, n, e_ms, n, diff, tm.scene, t1.scene, tm.msaa);
+                                "(1x %.3f ms)\n",
+                                n, e_one, n, e_ms, n, diff, tm.scene, t1.scene);
                     CHECK(e_ms < e_one);  // smoother edges
                     CHECK(diff < 3.0);    // same picture
                 }
@@ -700,7 +716,11 @@ int run_gpu(const std::string& src_dir) {
                 std::printf("gpu: MSAA counts 2 / 4 / 8 -> %u / %u / %u\n", r.msaa_samples(2), r.msaa_samples(4), r.msaa_samples(8));
             }
             CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.taa && st.taa_reset);  // first frame: no history
-            CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.taa && !st.taa_reset);
+            {  // #1952: resolve, depth history and sharpen write every pixel, so none of them loads or clears its target
+                render::test::PassLog log(g.ctx);
+                CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.taa && !st.taa_reset);
+                CHECK(log.not_loaded() == 3);
+            }
             CHECK(frame(g, r, o, v, {}, ro, st, clear) && st.taa && !st.taa_reset);
             bool same = true;
             for (size_t i = 0; i < static_cast<size_t>(o.w) * o.h; ++i) same = same && rgb_close_to(o.data() + i * 4, clear, 1);
