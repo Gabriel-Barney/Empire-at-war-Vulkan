@@ -56,6 +56,7 @@
 #include "alamo/vfs/vfs.hpp"
 #include "alamo/test/support.hpp"
 #include "alamo/render/test/gpu.hpp"
+#include "alamo/render/test/pass_log.hpp"
 
 // Counting global allocator (Q3: build() / render() allocate nothing per frame in steady state). Counts only while
 // g_count_allocs is set; every thread (job-system workers included).

@@ -196,6 +196,13 @@ struct RendererCore::Built {
     std::vector<shaderxlat::TranslatedPush> xpush;
     bool fog = false;  // scene fog of the lighting the list was built with (hot-set / FF push flag)
     double cull_ms = 0, sort_ms = 0, fill_ms = 0;
+    struct Run {  // consecutive draws of one kind among the Water .. Bloom buckets of the main scene
+        enum class Kind : uint8_t { Meshes, Hook, Lasers };
+        Kind kind;
+        PhaseBucket bucket;  // Hook
+        size_t begin, end;   // Meshes: items; Hook: systems (draw_range)
+    };
+    std::vector<Run> runs;  // render(): those draws in order
 };
 
 // Open-addressing pointer -> index map (lookup only, never iterated, so its layout cannot affect any output).
@@ -313,15 +320,13 @@ struct RendererCore::BuildCache {
 
 namespace detail {
 VkDescriptorSetLayout create_sampled_image_layout(const rhi::Context& ctx);
-// Dynamic rendering over a renderer target: colour (+ depth-stencil), clear or load, Y-flipped viewport
-// unless the contents are secondaries (they set their own).
+// Dynamic rendering over a renderer target with the scene's Y-flipped viewport, unless the contents are secondaries (they set
+// their own). A pass that resolves depth must be ended with RenderTarget::end_rendering.
+void begin_target(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarget& t, const rhi::RenderingOps& ops);
+// The same for a pass that stores everything; a null clear_color loads the colour.
 void begin_target(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarget& t, bool depth, const float* clear_color,
                   bool clear_depth, bool secondaries);
 rhi::CopyImage copy_of(const rhi::RenderTarget& t, rhi::ImageState after);
-// [port] MSAA: resolve the multisampled `ms` (colour average into `color_dst`, depth sample 0 into `depth_dst`; either may be
-// null) with an empty dynamic-rendering pass. Targets are left as attachments.
-void resolve_into(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarget& ms, rhi::RenderTarget* color_dst,
-                  rhi::RenderTarget* depth_dst);
 // First item index whose bucket is >= b (items are sorted by bucket).
 size_t bucket_begin(const std::vector<RendererCore::Built::Item>& items, PhaseBucket b);
 // [port] The step of a UNORM colour target (1 / (2^bits - 1)), the dither a pass adds before writing it (shaders/dither.hlsli);

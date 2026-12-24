@@ -7,6 +7,7 @@
 //                          validation layer it is required, and any validation message fails the run.
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -1525,6 +1526,30 @@ void record_target_readback(Gpu& g, VkCommandBuffer cmd) {
     cmd_barrier(fn, cmd, {}, {}, std::span<const VkMemoryBarrier2>(&mb, 1));
 }
 
+// What the last vkCmdBeginRendering call and the barriers since reset() asked for, seen by stubs that record nothing.
+struct RenderingProbe {
+    static inline VkRenderingAttachmentInfo color, depth;
+    static inline std::vector<VkImageMemoryBarrier2> barriers;
+    static DeviceFns hook(DeviceFns fn) {
+        reset();
+        fn.vkCmdPipelineBarrier2 = [](VkCommandBuffer, const VkDependencyInfo* di) {
+            barriers.insert(barriers.end(), di->pImageMemoryBarriers, di->pImageMemoryBarriers + di->imageMemoryBarrierCount);
+        };
+        fn.vkCmdBeginRendering = [](VkCommandBuffer, const VkRenderingInfo* ri) {
+            if (ri->colorAttachmentCount) color = ri->pColorAttachments[0];
+            if (ri->pDepthAttachment) depth = *ri->pDepthAttachment;
+        };
+        fn.vkCmdEndRendering = [](VkCommandBuffer) {};
+        fn.vkCmdSetViewport = [](VkCommandBuffer, uint32_t, uint32_t, const VkViewport*) {};
+        fn.vkCmdSetScissor = [](VkCommandBuffer, uint32_t, uint32_t, const VkRect2D*) {};
+        return fn;
+    }
+    static void reset() {
+        color = depth = {};
+        barriers.clear();
+    }
+};
+
 // RenderTarget (colour + depth-stencil, scaled), begin_rendering, StretchRect copy and blit.
 void test_render_target(Gpu& g) {
     const Format ds = pick_depth_stencil_format(g.ctx);
@@ -1577,29 +1602,22 @@ void test_render_target(Gpu& g) {
     CHECK(close_to(g.pixel(32, 36), Rgba{255, 0, 0, 255}));
     CHECK(close_to(g.pixel(2, 2), Rgba{0, 0, 255, 255}));
     // #1349: a target already in the attachment state still gets a barrier when a new rendering instance starts on it - the
-    // same layout, the previous instance's attachment writes before this one's load / clear, reads and writes. The barrier
-    // calls go to a counting stub (nothing is recorded).
+    // same layout, the previous instance's attachment writes before this one's load / clear, reads and writes. The calls
+    // go to stubs (nothing is recorded).
     {
-        static std::vector<VkImageMemoryBarrier2> seen;
-        seen.clear();
-        DeviceFns probe = fn;
-        probe.vkCmdPipelineBarrier2 = [](VkCommandBuffer, const VkDependencyInfo* di) {
-            for (uint32_t i = 0; i < di->imageMemoryBarrierCount; ++i) seen.push_back(di->pImageMemoryBarriers[i]);
-        };
+        const DeviceFns probe = RenderingProbe::hook(fn);
+        const std::vector<VkImageMemoryBarrier2>& seen = RenderingProbe::barriers;
         scene.set_color_state(ImageState::ShaderRead);
-        scene.begin_attachments(probe, VK_NULL_HANDLE, true, true);  // no depth image: colour only
+        scene.begin(probe, VK_NULL_HANDLE, {});  // no depth image: colour only
         CHECK(seen.size() == 1 && seen[0].newLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL &&
               scene.color_state() == ImageState::ColorAttachment);
-        seen.clear();
-        scene.begin_attachments(probe, VK_NULL_HANDLE, true, false);
+        RenderingProbe::reset();
+        scene.begin(probe, VK_NULL_HANDLE, {});
         CHECK(seen.size() == 1 && seen[0].oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL &&
               seen[0].newLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL &&
               (seen[0].srcStageMask & VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT) != 0 &&
               seen[0].srcAccessMask == VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT &&
               seen[0].dstAccessMask == (VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT));
-        seen.clear();
-        scene.begin_attachments(probe, VK_NULL_HANDLE, false, false);
-        CHECK(seen.empty());
     }
     g.ctx.wait_idle();
     CHECK(scene.resize({256, 256}) && scene.extent().width == 128);
@@ -1607,6 +1625,182 @@ void test_render_target(Gpu& g) {
     CHECK(scene.color_state() == ImageState::Undefined);
     quarter.shutdown();
     scene.shutdown();
+}
+
+// #1952: the load choice of a pass, and a don't-care pass that writes every pixel.
+void test_load_ops(Gpu& g) {
+    RenderTarget rt;
+    RenderTargetDesc d;
+    d.width = d.height = kSize;
+    CHECK(rt.init(g.alloc, d, {kSize, kSize}));
+    const DeviceFns probe = RenderingProbe::hook(g.ctx.vkd());
+    rt.set_color_state(ImageState::ShaderRead);
+    rt.begin_rendering(probe, VK_NULL_HANDLE, LoadOp::DontCare);
+    CHECK(RenderingProbe::color.loadOp == VK_ATTACHMENT_LOAD_OP_DONT_CARE && RenderingProbe::color.storeOp == VK_ATTACHMENT_STORE_OP_STORE);
+    // The barrier still leaves the tracked state, so the writes wait for the earlier sampling.
+    CHECK(RenderingProbe::barriers.size() == 1 && RenderingProbe::barriers[0].oldLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL &&
+          (RenderingProbe::barriers[0].srcStageMask & VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT) != 0);
+    rt.begin_rendering(probe, VK_NULL_HANDLE, LoadOp::Load);
+    CHECK(RenderingProbe::color.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD);
+    const ClearValues blue{{0, 0, 1, 1}};
+    rt.begin_rendering(probe, VK_NULL_HANDLE, &blue);
+    CHECK(RenderingProbe::color.loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR && RenderingProbe::color.clearValue.color.float32[2] == 1.0f);
+    rt.set_color_state(ImageState::Undefined);  // nothing was recorded
+
+    // Green everywhere, then a full-screen pass that does not care about it: a copy of `src` in every pixel.
+    RenderTarget src;
+    CHECK(src.init(g.alloc, d, {kSize, kSize}));
+    const DeviceFns& fn = g.ctx.vkd();
+    const float red[4] = {1, 0, 0, 1};
+    const ClearValues green{{0, 1, 0, 1}};
+    g.descriptors.reset();
+    CHECK(g.ctx.immediate_submit([&](VkCommandBuffer cmd) {
+        src.begin_rendering(fn, cmd, &blue);
+        record_triangle(g, cmd, red);
+        src.end_rendering(fn, cmd);
+        src.transition_color(fn, cmd, ImageState::ShaderRead);
+        rt.begin_rendering(fn, cmd, &green);
+        rt.end_rendering(fn, cmd);
+        rt.begin_rendering(fn, cmd, LoadOp::DontCare);
+        record_textured(g, cmd, src.color(), 0.0f);
+        rt.end_rendering(fn, cmd);
+        const CopyImage from{rt.color().handle, rt.extent(), rt.color().vk_format(), VK_IMAGE_ASPECT_COLOR_BIT, rt.color_state(),
+                             ImageState::ShaderRead};
+        const CopyImage to{g.target.handle, {kSize, kSize}, g.target.vk_format(), VK_IMAGE_ASPECT_COLOR_BIT, ImageState::Undefined,
+                           ImageState::TransferSrc};
+        cmd_stretch_rect(fn, cmd, from, to);
+        record_target_readback(g, cmd);
+    }));
+    int other = 0;
+    for (uint32_t y = 0; y < kSize; ++y)
+        for (uint32_t x = 0; x < kSize; ++x)
+            other += !close_to(g.pixel(x, y), Rgba{255, 0, 0, 255}) && !close_to(g.pixel(x, y), Rgba{0, 0, 255, 255});
+    CHECK(other == 0 && close_to(g.pixel(32, 32), Rgba{255, 0, 0, 255}));
+}
+
+// #1953: a multisampled pass that resolves its colour and depth when it ends.
+void test_resolve_at_end(Gpu& g) {
+    const Format ds = pick_depth_stencil_format(g.ctx);
+    if (ds == Format::Undefined || !(g.ctx.caps().framebuffer_samples & VK_SAMPLE_COUNT_4_BIT)) {
+        std::printf("  resolve at end: no 4x colour + depth-stencil, skipped\n");
+        return;
+    }
+    RenderTarget ms, out;
+    RenderTargetDesc d;
+    d.depth = ds;
+    d.width = d.height = kSize;
+    CHECK(out.init(g.alloc, d, {kSize, kSize}));
+    d.samples = VK_SAMPLE_COUNT_4_BIT;
+    CHECK(ms.init(g.alloc, d, {kSize, kSize}));
+    RenderingOps clear_and_resolve;
+    clear_and_resolve.color_load = clear_and_resolve.depth_load = LoadOp::Clear;
+    clear_and_resolve.clear = {{0, 0, 1, 1}, 0.75f, 0};
+    clear_and_resolve.resolve_color = &out;
+    clear_and_resolve.resolve_depth = &out;
+
+    {
+        const DeviceFns probe = RenderingProbe::hook(g.ctx.vkd());
+        RenderingOps last = clear_and_resolve;
+        last.store_color = last.store_depth = false;
+        ms.begin(probe, VK_NULL_HANDLE, last);
+        const VkRenderingAttachmentInfo &c = RenderingProbe::color, &z = RenderingProbe::depth;
+        CHECK(c.resolveMode == VK_RESOLVE_MODE_AVERAGE_BIT && c.resolveImageView == out.color().attachment_view &&
+              c.storeOp == VK_ATTACHMENT_STORE_OP_DONT_CARE);
+        CHECK(z.resolveMode == VK_RESOLVE_MODE_SAMPLE_ZERO_BIT && z.resolveImageView == out.depth().attachment_view &&
+              z.storeOp == VK_ATTACHMENT_STORE_OP_DONT_CARE);
+        CHECK(RenderingProbe::barriers.size() == 4);  // both images of both targets
+        for (const VkImageMemoryBarrier2& b : RenderingProbe::barriers)
+            CHECK((b.dstStageMask & VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT) != 0);  // where a resolve reads and writes
+        // After the pass: later depth tests wait for the resolve, which does not run in their stages.
+        RenderingProbe::reset();
+        ms.end_rendering(probe, VK_NULL_HANDLE);
+        CHECK(RenderingProbe::barriers.size() == 2);
+        for (const VkImageMemoryBarrier2& b : RenderingProbe::barriers)
+            CHECK(b.srcStageMask == VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT &&
+                  (b.dstStageMask & VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT) != 0);
+        RenderingProbe::reset();
+        ms.begin(probe, VK_NULL_HANDLE, {});
+        ms.end_rendering(probe, VK_NULL_HANDLE);
+        CHECK(RenderingProbe::barriers.size() == 2);  // no resolve: only the target's own two before the pass
+        for (RenderTarget* t : {&ms, &out}) {         // nothing was recorded
+            t->set_color_state(ImageState::Undefined);
+            t->set_depth_state(ImageState::Undefined);
+        }
+    }
+
+    GraphicsPipelineDesc pd;
+    pd.vs_spirv = g.tri_vs;
+    pd.fs_spirv = g.tri_ps;
+    pd.vs_entry = "tri_vs";
+    pd.fs_entry = "tri_ps";
+    pd.raster.cull = VK_CULL_MODE_NONE;
+    pd.depth.depth_test = pd.depth.depth_write = true;
+    pd.samples = VK_SAMPLE_COUNT_4_BIT;
+    const VkFormat color = ms.color().vk_format();
+    pd.color_formats = {&color, 1};
+    pd.depth_format = pd.stencil_format = to_vk(ds);
+    pd.layout = g.layout;
+    const VkPipeline pipe = g.cache.create_graphics(pd);
+    Buffer zb;
+    CHECK(g.alloc.create_buffer(kSize * kSize * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Readback, zb));
+    CHECK(pipe != VK_NULL_HANDLE);
+    const DeviceFns& fn = g.ctx.vkd();
+    // One pass that clears, draws and resolves; then (`again`) an empty one that loads what the first stored and resolves it.
+    for (const bool again : {false, true}) {
+        if (!pipe || !zb) break;
+        CHECK(g.ctx.immediate_submit([&](VkCommandBuffer cmd) {
+            ms.begin(fn, cmd, clear_and_resolve);
+            const VkViewport vp{0, 0, static_cast<float>(kSize), static_cast<float>(kSize), 0, 1};
+            const VkRect2D sc{{0, 0}, {kSize, kSize}};
+            fn.vkCmdSetViewport(cmd, 0, 1, &vp);
+            fn.vkCmdSetScissor(cmd, 0, 1, &sc);
+            fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+            const PushData push{{1, 0, 0, 1}, 0.0f};
+            fn.vkCmdPushConstants(cmd, g.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
+            fn.vkCmdDraw(cmd, 3, 1, 0, 0);
+            ms.end_rendering(fn, cmd);
+            if (again) {
+                RenderingOps load;
+                load.resolve_color = load.resolve_depth = &out;
+                load.store_color = load.store_depth = false;
+                ms.begin(fn, cmd, load);
+                ms.end_rendering(fn, cmd);
+            }
+            out.transition_depth(fn, cmd, ImageState::TransferSrc);
+            VkBufferImageCopy copy{};
+            copy.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+            copy.imageExtent = {kSize, kSize, 1};
+            fn.vkCmdCopyImageToBuffer(cmd, out.depth().handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, zb.handle, 1, &copy);
+            const CopyImage src{out.color().handle, out.extent(), out.color().vk_format(), VK_IMAGE_ASPECT_COLOR_BIT,
+                                out.color_state(), ImageState::ShaderRead};
+            const CopyImage dst{g.target.handle, {kSize, kSize}, g.target.vk_format(), VK_IMAGE_ASPECT_COLOR_BIT,
+                                ImageState::Undefined, ImageState::TransferSrc};
+            cmd_stretch_rect(fn, cmd, src, dst);
+            out.set_color_state(ImageState::ShaderRead);
+            record_target_readback(g, cmd);
+        }));
+        CHECK(close_to(g.pixel(32, 32), Rgba{255, 0, 0, 255}));
+        CHECK(close_to(g.pixel(2, 2), Rgba{0, 0, 255, 255}));
+        int averaged = 0;  // edge pixels: some samples red, some blue
+        for (uint32_t x = 0; x < kSize; ++x) averaged += g.pixel(x, 24).r > 20 && g.pixel(x, 24).r < 235;
+        CHECK(averaged > 0);
+        g.alloc.invalidate(zb.alloc);
+        const auto depth_at = [&](uint32_t x, uint32_t y) {
+            const uint8_t* texel = static_cast<const uint8_t*>(zb.mapped()) + (static_cast<size_t>(y) * kSize + x) * 4;
+            if (ds == Format::D32FS8) {
+                float z = 0;
+                std::memcpy(&z, texel, 4);
+                return z;
+            }
+            uint32_t z = 0;
+            std::memcpy(&z, texel, 4);
+            return static_cast<float>(z & 0xFFFFFFu) / 16777215.0f;
+        };
+        CHECK(depth_at(32, 32) == 0.0f && std::fabs(depth_at(2, 2) - 0.75f) < 1e-6f);
+    }
+    g.ctx.wait_idle();
+    if (pipe) fn.vkDestroyPipeline(g.ctx.device(), pipe, nullptr);
+    g.alloc.destroy(zb);
 }
 
 // The 16-bit float targets: cleared and drawn as a colour attachment, then sampled, and their texels copied out.
@@ -2615,6 +2809,8 @@ int run_gpu() {
         test_volume(g);
         test_argb4(g);
         test_render_target(g);
+        test_load_ops(g);
+        test_resolve_at_end(g);
         test_half_targets(g);
         test_stencil(g);
         test_timer(g);

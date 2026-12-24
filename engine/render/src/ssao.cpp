@@ -258,7 +258,7 @@ bool SsaoPass::record(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget&
     const uint32_t scope = timer ? timer->begin_scope(cmd, "ao") : 0u;
     depth_src.transition_depth(fn, cmd, rhi::ImageState::DepthRead);
     auto pass = [&](rhi::RenderTarget& dst, VkPipeline pipe, VkDescriptorSet set) {
-        dst.begin_rendering(fn, cmd, nullptr);
+        dst.begin_rendering(fn, cmd, rhi::LoadOp::DontCare);  // all three passes write every pixel
         fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
         fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set, 0, nullptr);
         fn.vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);
