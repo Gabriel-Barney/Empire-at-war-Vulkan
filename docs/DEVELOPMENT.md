@@ -62,7 +62,8 @@ the requested output. Client permissions and repository protections still apply.
 2. **Publish the verified commit.** After verification and review, stage only task changes and inspect
    `git diff --cached` before committing. Record `git rev-parse HEAD` as `<sha>` and run required local
    suites at that commit. Check `git log origin/main..HEAD` and `git diff origin/main...HEAD` for unrelated
-   work before running `git push -u origin HEAD`.
+   work before running `git push -u origin HEAD`. If other PRs are waiting to land, push when this one's turn
+   comes ("Several pull requests at once").
 3. **Open or update the PR.** Use `eaw-pr` for the body. Include the required `Behaviour:` line for
    simulation changes. Update the task's existing PR or run
    `gh pr create --base main --head <branch> --draft --title <title> --body-file <file>`.
@@ -88,6 +89,14 @@ PRs still open never need a rebase:
 - **Plan for independence.** Branch each PR from `origin/main` and give it files no other open PR touches. When two
   tickets must edit the same files, put them in one PR, or hold the second until the first has merged and then branch
   it from the new `main`. Stack PRs only when one truly needs the other's code.
+- **Test each PR once, on the `main` it lands on.** Keep finished work local and checked with `dev.cmd check` until its
+  turn. Every push starts a CI run, on a draft PR too. When the PR before it has merged, bring in `origin/main` (rebase
+  a branch that was never pushed, merge into one that was). If that moved the head, record the new `<sha>` and rerun
+  `dev.cmd check` and the affected local suites on it. Push once and merge when `landing` passes. `main` then skips the engine job ("Continuous integration").
+- **When `main` moved after a PR passed**, updating the branch costs the CI run it saves on `main`. Merge an unrelated
+  change as it is and let `main` run in full. Update a PR that overlaps what landed, so a break shows on the PR.
+- **Group small related work.** One PR with several small related tickets needs one engine run. Put a docs change in
+  the code PR it belongs to. Keep risky or unrelated changes, and any change to simulation behaviour, in their own PRs.
 - **Merge one at a time.** Merge a PR only once no other merge is in flight, then confirm it with step 6 before
   merging the next. Before each merge, check that its files do not overlap another open PR of the run
   (`gh pr diff <PR> --name-only`); where they do, merge the one the other builds on first.
@@ -101,7 +110,8 @@ PRs still open never need a rebase:
 
 `.github/workflows/landing.yml` runs on every pull request into `main` and reports one required status, `landing`.
 `tools\landing_gate.py` classifies the changed paths and turns the job results into that status: a skipped, cancelled,
-failed or missing result of the job a change needs fails it, naming the job. The `landing` job's summary records the
+failed or missing result of the job a change needs fails it, naming the job. Only `seed` can stand in for a skipped
+engine job. The `landing` job's summary records the
 pull request's head, its base and the tested merge candidate.
 
 What a change runs:
@@ -112,7 +122,9 @@ What a change runs:
 | Under `launcher\` | The launcher job instead of the engine build: the pinned MSVC and Rust toolchains, the doc-reference and mod-system lints and `dev.cmd launcher-test`, with the Rust toolchain and the release build's dependencies cached by `main`'s push runs |
 | `launcher\src\testdata\game_flags.json`, or launcher changes mixed with engine changes | Both Windows jobs |
 | Anything else | The engine job: it installs the pinned toolchain without Rust (`2_setup.cmd --engine-only --accept-msvc-license`, cached by the setup scripts' hash), then runs `dev.cmd doctor` and `dev.cmd check` with compiles going through sccache and the tests four at a time (`CTEST_PARALLEL_LEVEL=4`) |
-| Every push to `main` | Both jobs |
+| Push to `main` of a source tree that already passed as a pull request | The launcher job, and the `seed` job instead of the engine job (`docs\DECISIONS.md` "A tree is checked once") |
+| Push to `main` that adds only prose or skills to a commit whose own `landing` passed | The launcher job, which includes the doc-reference lint, and the skill checks when needed |
+| Any other push to `main`, or a manual run | Both jobs |
 
 Prose includes the root README, AGENTS and CLAUDE Markdown files and Markdown directly under `docs/`,
 `docs/agents/`, `docs/evidence/` and `docs/research/`. Skills include `workflow/skills/`, `.agents/skills/`,
@@ -133,24 +145,31 @@ Rules for simulation changes:
 
 Caches:
 
-- Only successful engine checks on pushes to `main` publish shared compiler caches. Keep two distinct commits capped at
-  1536 MiB each, prioritizing the tip of `main` and then recency. Prefer the PR base or previous tip for pushes, then the newest compatible
+- Only pushes to `main` publish shared compiler caches, after a successful engine check or from `seed`. Keep two
+  distinct commits capped at 1536 MiB each, prioritizing the tip of `main` and then recency. Prefer the PR base or previous tip for pushes, then the newest compatible
   entry with the same sccache version and toolchain scripts. A PR never waits for a cache to finish building.
+- A passing engine check on a same-repository PR uploads the artifact `tested-tree-<tree>`: the new objects its build
+  used and the names of all it used. When that tree is pushed to `main`, `seed` adds them to `main`'s cache and drops
+  the least recently used objects over the cap. A missing artifact (a cold PR build, more than 512 MiB of new objects,
+  a docs-only PR, older than 7 days) or a failed `seed` means the full engine job. The launcher job saves `main`'s
+  toolchain cache when it is missing, since `seed` does not install one.
+- After a push to `main` that saves a compiler cache, the `prune` job deletes the caches of closed PRs, older compiler
+  caches, and `main`'s toolchains unused for two days once a newer one exists (`tools/pr_cache.py`).
 - A repeat push or rerun on a same-repository PR can also reuse its own compiled objects. After restoring
   the shared cache, `tools/pr_cache.py` copies in only missing objects. The first successful eligible run
   can save one set of new objects per PR and toolchain, up to 512 MiB, while repository cache usage is below
   6 GB. An unavailable cache or a failed budget check skips this optimization. Forks and first runs skip it.
 - A pull request with no such entry builds with the shared PCH instead (about 22 minutes against 37 for a cold sccache
   build), so every push of a pull request that changes the toolchain builds that way until it lands.
-- On public, same-repository PRs touching the widely included headers in `tools/landing_gate.py`, the first
+- On public, same-repository PRs touching the expensive headers listed in `tools/landing_gate.py`, the first
   attempt on each push can use a second standard Windows runner. With a warm cache, `dev.cmd build-objects`
   divides the default build's independent objects 60/40. The animation test that requires the linked renderer
   stays in the final build. The helper sends only new sccache entries under a run-specific key
   with the same budget checks. The primary imports available entries without waiting, then runs the full
   `dev.cmd check --preset fast` including all links and tests. It rebuilds any misses and removes the temporary
   cache if present. Reruns use one runner.
-- Every push to `main` gets its own run, which is never cancelled or replaced by a later push, so every commit on
-  `main` is tested and its run seeds the caches every new pull request starts from.
+- Every push to `main` gets its own run, which is never cancelled or replaced by a later push, so no
+  untested tree on `main` goes unchecked. A run of the engine or `seed` job saves the caches new pull requests start from.
 
 Nightly and local checks:
 
@@ -169,7 +188,8 @@ Landing a change:
 - Every change lands through a pull request as one squashed commit, so `main` has a linear history. `landing`,
   reported by GitHub Actions, must pass on the pull request.
 - The branch does not have to be up to date with `main`: the pull request run tests the branch merged with `main` as
-  it was then, and the run on every push to `main` catches a break between two changes that landed close together
+  it was then, and the full run on a push to `main` of an untested tree catches a break between two changes that
+  landed close together
   (`docs\DECISIONS.md` "Pull requests land squashed without an up-to-date rule").
 - No approving review is required, because the maintainer cannot approve their own pull request.
 - Work on a branch from the latest `main`, push it, and open a pull request into `main`.
