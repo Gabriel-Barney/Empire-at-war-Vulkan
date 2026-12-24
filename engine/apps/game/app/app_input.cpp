@@ -59,12 +59,8 @@ void App::post_tick() {
     }
     const bool live_battle_bench = bench_live_battle();
     if (!live_battle_bench) {
-        audio_.sim_tick();
-        audio_.on_events(session_->presentation_events(), data_.types, local_player());  // this tick's events
-        if (session_->take_reveal_sfx()) {  // GRC 1.3: a planet was revealed by the galactic pre-step (frame > 0)
-            audio_.planet_revealed();  // Audio.xml's SFXEvent_Planet_Revealed value (FoC GUI_Planet_Mouse_Over)
-            ++totals_.galactic.reveal_sfx;
-        }
+        if (session_->in_battle())  // a battle's events (the galactic tick's travel in the feedback batch)
+            audio_.on_events(session_->presentation_events(), data_.types, local_player());
         galactic_feedback(game::capture_galactic_feedback(*session_, local_player(), session_ui_.corruption_speech_seen));
     } else {
         if (!session_->in_battle()) {

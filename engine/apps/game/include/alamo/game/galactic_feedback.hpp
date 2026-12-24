@@ -12,6 +12,7 @@
 
 #include "alamo/core/galaxy.hpp"
 #include "alamo/galactic/galactic_events.hpp"
+#include "alamo/sim/presentation_events.hpp"
 
 namespace alamo::game {
 
@@ -68,9 +69,16 @@ struct GalacticFeedbackBatch {
     bool has_population = false;
     int32_t population_used = 0, population_capacity = 0;
     std::string local_faction;  // the local player's faction name (galactic_message's colour)
+    // #2067: what inline post_tick hands GameAudioHost after every tick: how many ticks (sim_tick, the music's
+    // progression), whether a planet was revealed (take_reveal_sfx) and the galactic tick's presentation events (a
+    // battle's go through its BattleCapture audio stream instead).
+    uint32_t ticks = 0;
+    bool reveal_sfx = false;
+    sim::PresentationEvents presentation;
 
     bool empty() const noexcept {
-        return special.empty() && announce.empty() && corruption.empty() && !has_galaxy;
+        return special.empty() && announce.empty() && corruption.empty() && !has_galaxy && ticks == 0 && !reveal_sfx &&
+               presentation.empty();
     }
     // A later capture: its events follow these, its state facts replace these.
     void append(GalacticFeedbackBatch&& later);

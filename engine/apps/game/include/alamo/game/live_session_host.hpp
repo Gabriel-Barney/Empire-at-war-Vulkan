@@ -41,6 +41,9 @@ struct LiveBattleEnterSnapshot {
     bool space = true;
     bool from_save = false;
     bool linked = false;
+    uint32_t battle_frame = 0;                          // #2066: TacticalBattle::frame() at the enter
+    bool story_map = false;                             // BattleTransition::Start's
+    bool presentation_a = false, presentation_b = false;  // the LINK_TACTICAL presentation
     PlanetIndex planet = kInvalidPlanet;
     std::string map;
     std::string battle_plots;
@@ -83,6 +86,8 @@ struct LiveStoryState {
     bool controls_locked = false;
     bool cinematic_mode = false;
     bool cinematic_camera = false;
+    // #2068: the local player's story planet highlights (Add_Planet_Highlight) and unnamed radar blips, object ids
+    std::vector<int32_t> story_highlights;
     bool session_paused = false;
     bool pause_requested = false;  // #2034: GameSession::pause_requested (the HUD pause state, toggle_pause)
     bool fast_forward = false;     // #2034: GameSession::fast_forward (the requested fast mode)
@@ -144,6 +149,17 @@ private:
 
 // Pure-value delta batch of story rewards, Lua presentation events, dialog loads/entries, and particle requests
 // captured strictly on the simulation owner thread and drained by App on the main thread.
+// #2067: a Lua cinematic sound the owner resolved on its battle (App::script_cinematic_event's, inline): a
+// Cinematic_Hyperspace_In arrival due this tick (GameAudioHost::cinematic_arrival) or a Play_Cinematic_Engine_Flyby
+// (cinematic_engine_flyby).
+struct CinematicSoundFact {
+    bool flyby = false;
+    uint64_t object = 0;
+    int32_t owner = -1;  // arrival: the object's owner
+    int32_t type = -1;   // flyby: the object's type
+    Vec3 position{};
+};
+
 struct LiveStoryBatch {
     bool stop_advisor = false;
     std::vector<CopiedStoryReward> rewards;
@@ -154,13 +170,14 @@ struct LiveStoryBatch {
     std::vector<std::string> dialog_loads;
     std::vector<CopiedStoryDialogEntry> dialog_entries;
     std::vector<std::string> lua_messages;  // #2036: StorySession::lua_messages() since the last batch ([story lua])
+    std::vector<CinematicSoundFact> cinematic_sounds;  // #2067
 #endif
 
     bool empty() const noexcept {
         bool e = !stop_advisor && rewards.empty() && galactic_feedback.empty();
 #ifdef ALAMO_SIM_HAVE_STORY
         e = e && lua_events.empty() && particle_effects.empty() && dialog_loads.empty() && dialog_entries.empty() &&
-            lua_messages.empty();
+            lua_messages.empty() && cinematic_sounds.empty();
 #endif
         return e;
     }
@@ -181,6 +198,7 @@ struct LiveStoryBatch {
         move_into(dialog_loads, other.dialog_loads);
         move_into(dialog_entries, other.dialog_entries);
         move_into(lua_messages, other.lua_messages);
+        move_into(cinematic_sounds, other.cinematic_sounds);
 #endif
     }
 };
@@ -242,6 +260,11 @@ struct LiveSessionConfig {
     const commands::CommandRecording* replay = nullptr;
     // Runs on the owner thread right after hidden-galaxy fast-run / campaign setup and battle-entry [AutoSave].
     std::function<bool(GameSession&, std::string&)> on_battle_ready;
+    // #2071: run on the calling thread around replace_from_save (before the candidate starts; after it was promoted,
+    // committed = true, or failed and the running session resumed, committed = false), so host capture state the
+    // candidate's on_battle_ready overwrote can be put back.
+    std::function<void()> on_replace_begin;
+    std::function<void(bool committed)> on_replace_end;
     // Runs on the owner thread on every campaign Galaxy -> Battle transition (after battle-entry [AutoSave]).
     std::function<bool(GameSession&, std::shared_ptr<const void>& out_start_info, std::string& out_err)> on_battle_enter;
     // Runs on the owner thread on every campaign Battle -> Galaxy transition to drain final outgoing battle streams.

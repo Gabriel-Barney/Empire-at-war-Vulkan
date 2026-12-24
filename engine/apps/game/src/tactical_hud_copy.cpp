@@ -274,6 +274,11 @@ std::span<const ui::HudFleetGroup> TacticalHudCopy::fleet_groups() const {
     return data_->full.fleet_groups;
 }
 
+std::span<const uint32_t> TacticalHudCopy::selection() const {
+    if (!data_) return {};
+    return data_->selection;
+}
+
 TacticalHudMeta TacticalHudCopy::meta() const {
     if (!data_) return {};
     TacticalHudMeta m = data_->full.meta;

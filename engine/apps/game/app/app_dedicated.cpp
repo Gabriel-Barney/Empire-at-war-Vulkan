@@ -2,6 +2,7 @@
 // session's state read through the live session host or the owner's published snapshots instead (#2032).
 #include "game_app.hpp"
 
+#include <algorithm>
 #include <cinttypes>
 #include <cstdio>
 
@@ -146,6 +147,8 @@ std::optional<bool> App::load_save_dedicated(const std::string& path, bool allow
     if (game::dedicated_campaign_galactic_start(*live, start)) gview_.attach_from_info(start);
     session_ui_.story_feedback().set_active_context(session_ui_.admission.session_generation, live->mode_instance(), false);
     drain_live_story(*live);
+    dedicated_session_started(&snap);
+    controls_.hotkeys.set_paused(pause_requested_now());  // a save taken while paused loads paused, as inline enter_session
     menu_.saves.entered(path, true);
     if (snap.loaded_with_different_data)
         control().notes.push_back("loaded with different data: " + path + " (continuing an outdated save on a newer mod version is not supported)");
@@ -154,6 +157,22 @@ std::optional<bool> App::load_save_dedicated(const std::string& path, bool allow
     std::printf("saves: loaded %s on the dedicated sim thread (generation %" PRIu64 ", %s)\n", path.c_str(),
                 session_ui_.admission.session_generation, snap.in_battle ? "battle" : "galaxy");
     return true;
+}
+
+void App::dedicated_session_started(const game::LoadedSessionSnapshot* loaded) {
+    apply_gameplay_options();  // the start reset the game speed indices and IDC_AUTORESOLVE (legacy docs/re/MAIN_LOOP.md §1.5)
+    hologram_reset();          // #331
+    ui_.galactic_hud.clear_fleet_order();
+    if (loaded) ui_.galactic_hud.restore_build_tab(loaded->loaded_build_tab_space);  // #1003
+    // #1014: a loaded game's story fade and bars (the owner took them from the save)
+    story_.load(loaded ? loaded->loaded_overlay : std::nullopt,
+                (loaded ? loaded->in_battle : bview_.active()) ? StoryPlayback::Screen::Battle : StoryPlayback::Screen::Galactic);
+    if (loaded && !loaded->story_running) {
+        session_ui_.presenter.reset();
+        story_present_restore();
+    }
+    session_ui_.transition.cancel(*this);
+    controls_.hotkeys.set_paused(false);  // OI host: a new session starts unpaused
 }
 
 void App::toggle_fleet_cohesion() {
@@ -174,4 +193,44 @@ void App::toggle_fleet_cohesion() {
     save_game_options();
 }
 
+void App::dedicated_battle_entered(const game::LiveBattleEnterSnapshot& enter) {
+    session_ui_.end_battle();  // the last battle's per-battle state (the owner's streams stay)
+    session_ui_.battle.encyclopedia.panel.init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
+    session_ui_.battle.encyclopedia.panel.set_config(info_ui_.config);
+    session_ui_.transition.place = battle_place(enter.planet).name;
+    BattleTransition::Start entry;
+    entry.story_map = enter.story_map;
+    entry.map = enter.map;
+    entry.from_save = enter.from_save;
+    entry.autosave = enter.from_save && !menu_.saves.directory.empty() &&
+                     menu_.saves.loaded_path == save_path(menu_.saves.directory, kAutoSaveName);
+    entry.linked = enter.linked;
+    entry.presentation_a = enter.presentation_a;
+    entry.presentation_b = enter.presentation_b;
+    // #998: the linked overlay applies once this battle (counted when its view starts) is visible
+    const auto start = session_ui_.transition.story_start(entry, totals_.battles + 1);
+    story_.linked().begin(start.input_block, enter.battle_frame);
+    if (enter.autosave_written) ui_.front.refresh_saves();  // the owner's battle-entry [AutoSave]
+}
+
+void App::dedicated_battle_left(bool skipped_dialog) {
+    cinematic_reset();        // a shot still running when the battle ends
+    story_.linked().reset();  // story t13
+    (void)session_ui_.transition.finish(*this, BattleTransition::Mode::Campaign, skipped_dialog);  // stops the view
+    session_ui_.orders.set_selection({});
+    stop_intro_movie();
+    session_ui_.end_battle();
+}
+
+void App::reconcile_published_battle_selection() {
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    const auto pub = bview_.latest_publication();
+    const auto hc = pub ? published_hud_copy(*pub) : nullptr;
+    if (!hc) return;
+    std::vector<uint32_t> auth(hc->selection().begin(), hc->selection().end());
+    std::sort(auth.begin(), auth.end());
+    if (session_ui_.admission.selection.on_published_tick(pub->timing.tick, auth))
+        session_ui_.orders.set_selection(session_ui_.admission.selection.selection());
+#endif
+}
 }  // namespace alamo_game_app

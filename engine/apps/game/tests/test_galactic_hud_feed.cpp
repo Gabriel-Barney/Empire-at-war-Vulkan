@@ -421,6 +421,13 @@ static int panel_snapshot_mutation_and_destruction() {
     CHECK(ref_has_ability && ref_dest_away && !ref_dest_far && ref_route.size() == 2);
     CHECK(ref_map_allowed && !ref_heroes.empty() && ref_heroes[0].selected);
     CHECK(snap->advisor.prompt.pending && !snap->advisor.prompt.linked && snap->advisor.prompt.planet == 1);
+    {  // #2068: each side lists its units (type, object id) for a dedicated auto-resolve's end rows
+        const auto& pr = snap->advisor.prompt;
+        CHECK(pr.left.members.size() == pr.left.units && pr.right.members.size() == pr.right.units);
+        CHECK(pr.left.units + pr.right.units > 0);
+        for (const auto* side : {&pr.left, &pr.right})
+            for (const auto& m : side->members) CHECK(m.type >= 0 && m.id != 0);
+    }
     CHECK(ref_chart.economy.size() == 2 && !ref_summary.economy.empty());
     CHECK(!ref_neut.empty() && !ref_slice.empty());
 

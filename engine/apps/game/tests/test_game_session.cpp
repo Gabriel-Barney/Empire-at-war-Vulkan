@@ -5460,6 +5460,17 @@ static void galactic_feedback_batch_append_test() {
     c.population_used = 7;
     a.append(std::move(c));
     CHECK(a.population_used == 7 && a.countdowns.empty() && a.special.size() == 2 && !a.empty());
+    // #2067: the audio facts add up (ticks, events) or stick (a revealed planet) across the frames' batches
+    game::GalacticFeedbackBatch d, e, f;
+    d.ticks = 1;
+    CHECK(!d.empty());
+    e.ticks = 2;
+    e.reveal_sfx = true;
+    e.presentation.emplace_back();
+    f.ticks = 1;
+    d.append(std::move(e));
+    d.append(std::move(f));
+    CHECK(d.ticks == 4 && d.reveal_sfx && d.presentation.size() == 1);
 }
 
 static void presentation_tests() {

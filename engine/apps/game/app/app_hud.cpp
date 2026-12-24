@@ -16,6 +16,10 @@ ui::AdvisorMovieFrame App::advisor_movie_frame() const {
 }
 
 void App::capture_galactic_view() {
+    if (auto* live = session_ ? nullptr : game::live_session_host_ptr(session_ui_.live_sim)) {  // #2068 the owner captures
+        (void)game::set_dedicated_campaign_preview(*live, session_ui_.panels.preview, session_ui_.panels.preview_planet);
+        return;
+    }
     if (!session_ || !gview_.attached()) return;
     game::GalacticSessionCaptureInputs in;
     in.data = &data_;
@@ -864,6 +868,31 @@ bool App::selection_can_repair() const {
         if (rv.combat_owner(uid) == local_player() && rv.can_repair_hardpoints(uid)) return true;
     }
     return false;
+}
+
+// The auto-resolve's forces when it starts (show_auto_resolve_end's losses are the ones gone after).
+void App::start_auto_resolve(const render::GalacticAdvisorPromptSnap::ConflictPromptSnap& prompt) {
+    ++totals_.auto_resolves;
+    session_ui_.transition.auto_started(prompt.planet);
+    const galactic::GalacticSim* g = galaxy();
+    const galactic::ConflictInfo* head = session_ ? session_->conflict_head() : nullptr;
+    if (!session_) {  // #2068: the owner's prompt snapshot lists each side's units
+        const int32_t enemy = prompt.attacker == local_player() ? prompt.defender : prompt.attacker;
+        for (const auto& [side, force] : {std::pair{local_player(), &prompt.left}, std::pair{enemy, &prompt.right}})
+            for (const auto& m : force->members)
+                session_ui_.transition.auto_units.push_back({side, static_cast<objects::TypeIndex>(m.type), {}, m.id});
+    } else if (g && head) {
+        for (const int32_t side : {head->attacker, head->defender})
+            for (const objects::ObjectHandle m : conflict_units(*g, *head, side))
+                session_ui_.transition.auto_units.push_back({side, g->store().type(m), m, static_cast<uint32_t>(g->store().id(m))});
+    }
+}
+
+// #2068: the victory outcome reaches the panels on the tick it happens; the owner's GameScoring stats for the end
+// screen (LiveSessionHost::campaign_end) are recorded after it, so a dedicated end screen waits for them.
+bool App::end_stats_ready() const {
+    const auto* live = session_ ? nullptr : game::live_session_host_ptr(session_ui_.live_sim);
+    return !live || live->campaign_end().has_value();
 }
 
 }  // namespace alamo_game_app
