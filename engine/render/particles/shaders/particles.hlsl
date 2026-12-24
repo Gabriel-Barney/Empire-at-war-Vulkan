@@ -2,7 +2,8 @@
 // legacy docs/formats/SPEC.md 3. Render particles are visual only (B.6): any RNG and float order is allowed here.
 //
 // Entry points: CSUpdate (age / death / forces / integration of every slot of the packet's emitters), CSSpawn (initial
-// state of the CPU's spawn records), CSSort (per-emitter back-to-front order, one group per sorted emitter), VSMain /
+// state of the CPU's spawn records), CSCompact / CSSort (#1957: the drawn slots of each emitter first in Order, in slot
+// order / back-to-front, and their count as the instance count of its indirect draw; one group per emitter), VSMain /
 // PSMain (camera-facing or 0x2E ground-aligned quads / triangles expanded from SV_VertexID, one instanced draw per emitter in file order).
 // Compute entries are compiled with -D CS (read-write particle buffers); the graphics ones read only.
 
@@ -90,7 +91,6 @@ static const uint kFWindDisturbance = 4096u;  // #733 0x31 and 0x44 (+0x1104 / +
 static const uint kFGroundAligned = 8192u; // #1328 0x2E (emitter +0x87d): corners in the world X/Y plane
 
 static const uint kEParent = 1u;
-static const uint kESorted = 2u;
 static const uint kELineShape = 8u;   // #1215: the update record's colour = line radius, length, fraction
 static const uint kEDeathParent = 4u;
 
@@ -110,11 +110,12 @@ static const uint kEDeathParent = 4u;
 [[vk::binding(8, 0)]] StructuredBuffer<float> Heights;  // terrain grid (row-major)
 // #733 wind disturbance records (FC.counts.z), 3 float4 each: (position, radius), (velocity, strength), (alpha, 0, 0, 0).
 [[vk::binding(9, 0)]] StructuredBuffer<float4> Disturbances;
+[[vk::binding(10, 0)]] RWStructuredBuffer<uint4> DrawArgs;  // VkDrawIndirectCommand per entry of Emitters
 #endif
 [[vk::binding(7, 0)]] ConstantBuffer<FrameConsts> FC;
 
 struct Push {
-    uint emitter;  // draw / sort: entry of Emitters
+    uint emitter;  // draw: entry of Emitters; compact / sort: first entry of Groups
     uint mode;     // draw: 0 opaque, 1 additive, 2 alpha, 3 modulate, 4 bump (blend mode 11)
     uint fog;      // draw: 1 = scene fog on this draw (main scene buckets; never the heat pass)
     uint flags;    // draw: bit 0 = the bump draw's specular (technique t2, bump_spec_ps)
@@ -317,7 +318,6 @@ void CSClear(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     p.misc = float4(0, 0, 0, 0);
     p.ext = float4(0, 0, 0, 0);
     Particles[g.x + lid.x] = p;
-    Order[g.x + lid.x] = 0xFFFFFFFFu;
 }
 
 [numthreads(64, 1, 1)]
@@ -385,25 +385,63 @@ void CSSpawn(uint3 tid : SV_DispatchThreadID) {
     Particles[e.info.x + r.slot] = p;
 }
 
-// One group per sorted emitter: keys = (far-first 19-bit distance << 13) | slot, dead slots last; bitonic sort.
-groupshared uint g_keys[8192];
+// Alive and not dead on the ground (hidden until the CPU's death at its lifetime).
+bool drawn(uint idx) {
+    const float4 misc = Particles[idx].misc;
+    return misc.z != 0.0 && misc.w == 0.0;
+}
+
+static const uint kMaxSlots = 8192u;  // 13 bits of a sort key; >= kPoolCap (asserted in particle_gpu.cpp)
+
+// One group per unsorted emitter, Groups[PC.emitter + group].x = its entry: the drawn slots in slot order. Every thread
+// places the slots of its own 32-slot words behind the count of the words before them: no append counter, whose order
+// (and so the blended result) would depend on the GPU's scheduling.
+groupshared uint g_drawn[kMaxSlots / 32u];
+[numthreads(64, 1, 1)]
+void CSCompact(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
+    const uint entry = Groups[PC.emitter + gid.x].x;
+    const EmitterGpu e = Emitters[entry];
+    const uint n = min(e.info.y, kMaxSlots);
+    const uint words = (n + 31u) / 32u;
+    for (uint w = lid.x; w < words; w += 64u) {
+        uint bits = 0u;
+        const uint count = min(n - w * 32u, 32u);
+        for (uint b = 0u; b < count; ++b)
+            if (drawn(e.info.x + w * 32u + b)) bits |= 1u << b;
+        g_drawn[w] = bits;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint at = 0u, next = 0u;  // drawn slots in the words before `next`
+    for (uint w2 = lid.x; w2 < words; w2 += 64u) {
+        for (; next < w2; ++next) at += countbits(g_drawn[next]);
+        uint k = at;
+        for (uint bits2 = g_drawn[w2]; bits2 != 0u; bits2 &= bits2 - 1u) Order[(uint)e.link.y + k++] = w2 * 32u + firstbitlow(bits2);
+    }
+    if (lid.x == 0u) {
+        for (; next < words; ++next) at += countbits(g_drawn[next]);
+        DrawArgs[entry] = uint4(6u, at, 0u, 0u);
+    }
+}
+
+// One group per sorted emitter, picked as in CSCompact: keys = (far-first 19-bit distance << 13) | slot, slots that are not
+// drawn last; bitonic sort.
+groupshared uint g_keys[kMaxSlots];
 [numthreads(256, 1, 1)]
-void CSSort(uint3 lid : SV_GroupThreadID) {
-    const EmitterGpu e = Emitters[PC.emitter];
-    const uint n = min(e.info.y, 8192u);
+void CSSort(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
+    const uint entry = Groups[PC.emitter + gid.x].x;
+    const EmitterGpu e = Emitters[entry];
+    const uint n = min(e.info.y, kMaxSlots);
     uint size = 1u;
     while (size < n) size <<= 1u;
     const bool local_space = (Descs[e.info.z].flags.x & kFObjectSpace) != 0u;
     for (uint i = lid.x; i < size; i += 256u) {
         uint key = 0xFFFFFFFFu;
-        if (i < n) {
-            const Particle p = Particles[e.info.x + i];
-            if (p.misc.z != 0.0) {
-                const float3 wp = local_space ? xform_point(e.cur, p.pos_age.xyz) : p.pos_age.xyz;
-                const float dist = length(wp - FC.eye.xyz);
-                const uint q = (uint)(saturate(dist / max(FC.eye.w, 1.0)) * 524287.0);
-                key = ((524287u - q) << 13) | i;
-            }
+        if (i < n && drawn(e.info.x + i)) {
+            const float3 pos = Particles[e.info.x + i].pos_age.xyz;
+            const float3 wp = local_space ? xform_point(e.cur, pos) : pos;
+            const float dist = length(wp - FC.eye.xyz);
+            const uint q = (uint)(saturate(dist / max(FC.eye.w, 1.0)) * 524287.0);
+            key = ((524287u - q) << 13) | i;
         }
         g_keys[i] = key;
     }
@@ -424,7 +462,16 @@ void CSSort(uint3 lid : SV_GroupThreadID) {
             GroupMemoryBarrierWithGroupSync();
         }
     }
-    for (uint i2 = lid.x; i2 < n; i2 += 256u) Order[(uint)e.link.y + i2] = g_keys[i2] == 0xFFFFFFFFu ? 0xFFFFFFFFu : (g_keys[i2] & 0x1FFFu);
+    for (uint i2 = lid.x; i2 < n && g_keys[i2] != 0xFFFFFFFFu; i2 += 256u) Order[(uint)e.link.y + i2] = g_keys[i2] & (kMaxSlots - 1u);
+    if (lid.x == 0u) {
+        uint lo = 0u, hi = n;  // the first key that is not drawn
+        while (lo < hi) {
+            const uint mid = (lo + hi) / 2u;
+            if (g_keys[mid] != 0xFFFFFFFFu) lo = mid + 1u;
+            else hi = mid;
+        }
+        DrawArgs[entry] = uint4(6u, lo, 0u, 0u);
+    }
 }
 #else
 // ------------------------------------------------------------------------------------------- draw
@@ -465,21 +512,14 @@ float4 mul_vp(float3 p) {
 
 VSOut VSMain(uint vid : SV_VertexID, uint inst : SV_InstanceID) {
     VSOut o;
-    o.pos = float4(0, 0, -2, 1);  // dead / unused: degenerate, clipped
+    o.pos = float4(0, 0, -2, 1);  // unused vertices: degenerate, clipped
     o.uv = float2(0, 0);
     o.col = float4(0, 0, 0, 0);
     o.fogf = 1.0;
     o.lt = float3(0, 0, 0);
     o.ht = float3(0, 0, 0);
     const EmitterGpu e = Emitters[PC.emitter];
-    if (inst >= e.info.y) return o;
-    uint slot = inst;
-    if ((e.info.w & kESorted) != 0u) {
-        slot = Order[(uint)e.link.y + inst];
-        if (slot == 0xFFFFFFFFu || slot >= e.info.y) return o;
-    }
-    const Particle p = Particles[e.info.x + slot];
-    if (p.misc.z == 0.0 || p.misc.w != 0.0) return o;  // dead, or died on the ground
+    const Particle p = Particles[e.info.x + Order[(uint)e.link.y + inst]];
     const DescGpu d = Descs[e.info.z];
     const float f = p.pos_age.w / max(p.vel_life.w, 1e-6);
     float4 col = float4(track(d, 0u, f), track(d, 1u, f), track(d, 2u, f), track(d, 3u, f));
