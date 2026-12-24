@@ -392,6 +392,7 @@ private:
                                              std::vector<HolocronRecord>& out_holocron, bool& out_holocron_valid);
     bool handle_post_tick_on_owner(GameSession& session, uint64_t my_gen, bool was_in_battle, uint64_t prev_mode,
                                    const LiveSessionConfig& cfg, OwnerStoryCursors& cursors, std::string& err);
+    void hold_for_battle_enter();
     void record_battle_end_on_owner(const GameSession& session, uint64_t my_gen, uint64_t battle_mode,
                                     bool hold_owner);
 

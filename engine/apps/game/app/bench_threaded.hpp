@@ -198,6 +198,8 @@ struct DedicatedCampaignConfig {
     const GameData* data = nullptr;
     jobs::JobSystem* sim_js = nullptr;
     SessionSpec spec;
+    std::string save_path;  // #2070: start from this campaign save (`spec` then comes from it)
+    bool allow_different_data = false;
     std::string saves_dir;
     std::string session_title;
     std::string playthrough;
@@ -226,6 +228,7 @@ struct DedicatedCampaignConfig {
 struct DedicatedCampaignRuntime {
     std::shared_ptr<LiveSessionHost> host;
     GalacticView::StartInfo galactic_start;
+    bool different_data = false;  // the save needs / was loaded with allow_different_data (set on failure too)
     std::function<bool(const BattleView&, const BattleView::StartInfo&, std::string*)> attach_battle;
 };
 

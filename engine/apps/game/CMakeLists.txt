@@ -30,6 +30,7 @@ add_library(alamo_game_core STATIC
   src/game_audio_host_intro.cpp
   src/game_audio_host_orders.cpp   # #805: respond, a local order's unit response
   src/order_feedback.cpp           # #1914 (05c): copied tactical order-feedback facts
+  src/battle_scene_facts.cpp       # #2069 / #2071: the battle cam's and the probes' per-tick facts
   src/battle_fx.cpp
   src/galactic_ability_fx.cpp  # #331 the galactic ability activation's lights and particles
   src/external_hologram.cpp    # #331 the corruption talking head (the galactic mode's External Hologram)
@@ -637,7 +638,7 @@ function(alamo_game_add_exe)
                                                  --saves-dir ${_smoke_out}/saveload_saves)
   set_tests_properties(alamo_game_smoke_saveload PROPERTIES TIMEOUT 1800 FIXTURES_SETUP alamo_game_smoke_saveload_run)
   # #2046: a Galactic Conquest on the dedicated sim thread driven through the App (app_script_dedicated.cpp): start, the
-  # galaxy ticking on the owner, pause / resume, the holocron, Save and Load on the same dedicated host, and a shutdown
+  # galaxy ticking on the owner, pause / resume, the holocron, Save and Load on the same dedicated host, a Load from the main menu, a fought space skirmish and a shutdown
   # with the session live. PNGs game_smoke_dedicated_*.png; its own saves folder.
   add_test(NAME alamo_game_smoke_dedicated COMMAND alamo_game --smoke dedicated --hidden --audio null --png-dir ${_smoke_out}
                                                   --saves-dir ${_smoke_out}/dedicated_saves)

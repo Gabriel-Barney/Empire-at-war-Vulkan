@@ -121,18 +121,36 @@ void App::poll_dedicated_save() {
 }
 
 // #2041: a load while a dedicated campaign runs replaces it on the same host (a fresh SimOwner restores the save beside
-// the running one, which resumes intact when the load fails). Skirmish hosts and replays load inline.
+// the running one, which resumes intact when the load fails). #2070: with no dedicated campaign running (the main menu, a
+// skirmish), a campaign save starts a dedicated host of its own. Skirmish saves and replays load inline.
 std::optional<bool> App::load_save_dedicated(const std::string& path, bool allow_different_data) {
+    if (path.empty()) return std::nullopt;
     auto* live = game::live_session_host_ptr(session_ui_.live_sim);
-    if (session_ || !live || !live->campaign_poll() || path.empty()) return std::nullopt;
-    game::LoadedSessionSnapshot snap;
-    bool different_data = false;
-    std::string err;
-    if (!live->replace_from_save(path, allow_different_data, snap, &different_data, &err)) {
+    const auto failed = [&](bool different_data, const std::string& err) {
         if (different_data && !allow_different_data) show_different_data_load(path, err);
         else save_message(port_text(U"The saved game could not be loaded"), err);
         return false;
+    };
+    std::string err;
+    if (session_ || !live || !live->campaign_poll()) {
+        if (!dedicated_play() || gpu_.render_pool == nullptr) return std::nullopt;
+        uint64_t tick = 0;
+        std::string description;
+        SaveMeta meta;
+        if (!read_save_header(path, tick, description) || !decode_description(description, meta) || meta.kind != "campaign")
+            return std::nullopt;
+        DedicatedCampaignStart start;
+        start.spec.kind = SessionKind::Campaign;
+        start.spec.campaign = meta.campaign;
+        start.save_path = path;
+        start.allow_different_data = allow_different_data;
+        bool different_data = false;
+        if (!start_dedicated_campaign(start, &err, &different_data)) return failed(different_data, err);
+        return true;
     }
+    game::LoadedSessionSnapshot snap;
+    bool different_data = false;
+    if (!live->replace_from_save(path, allow_different_data, snap, &different_data, &err)) return failed(different_data, err);
     if (bview_.active()) {
         consume_published_battle_streams();
         bview_.stop(gpu_);
@@ -145,18 +163,136 @@ std::optional<bool> App::load_save_dedicated(const std::string& path, bool allow
     session_ui_.orders.set_selection({});
     GalacticView::StartInfo start;
     if (game::dedicated_campaign_galactic_start(*live, start)) gview_.attach_from_info(start);
-    session_ui_.story_feedback().set_active_context(session_ui_.admission.session_generation, live->mode_instance(), false);
-    drain_live_story(*live);
+    dedicated_campaign_entered(*live, start);
+    dedicated_save_loaded(*live, path, snap);
+    return true;
+}
+
+// A new campaign, or a campaign save (save_path set), on a dedicated host of its own. The host starts beside whatever runs
+// now (a running dedicated owner is parked meanwhile) and replaces it only once it is up, so a save that does not load
+// leaves the running game as it was.
+bool App::start_dedicated_campaign(const DedicatedCampaignStart& start, std::string* err, bool* different_data) {
+    AdmissionHost admission;
+    admission.begin_session();
+    auto media_gate = std::make_unique<MediaGateFence>();
+    auto audio_stream = std::make_unique<OrderedBattleAudioStream>(512);
+    auto notice_stream = std::make_unique<OrderedBattleNoticeStream>(512);
+    const int64_t now = unix_now();
+    DedicatedCampaignConfig dcfg;
+    dcfg.data = &data_;
+    dcfg.sim_js = js_.get();
+    dcfg.spec = start.spec;
+    dcfg.save_path = start.save_path;
+    dcfg.allow_different_data = start.allow_different_data;
+    dcfg.saves_dir = menu_.saves.directory;
+    dcfg.session_title = start.spec.campaign;
+    dcfg.playthrough = new_playthrough_id(now);
+    dcfg.playthrough_started = now;
+    dcfg.autosave_time = now;
+    dcfg.fleet_cohesion = menu_.options.camera.fleet_cohesion;
+    dcfg.session_generation = admission.session_generation;
+    dcfg.show_path_lines = menu_.options.camera.show_path_lines;
+    dcfg.story_text = ui_.story_text_lookup();
+    dcfg.admission_queue = &admission.queue();
+    dcfg.media_gate = media_gate.get();
+    dcfg.hud_consts = &hud_consts_;
+#ifdef ALAMO_GAME_HAVE_CONTROLS
+    dcfg.hud_types = ui_.hud_types;
+#endif
+    dcfg.galactic_types = &gview_.types();
+    dcfg.faction_colors = gview_.faction_colors();
+    dcfg.simplified_colors = simplified_colors();
+    dcfg.corruption_path = gview_.corruption_path();
+    const auto& sp = gview_.camera().constants().start_position;
+    dcfg.default_galactic_start = {sp.x, sp.y, 0.0f};
+    dcfg.shot_z_adjust = [this](objects::TypeIndex type) { return shot_z_adjust(type); };
+    dcfg.audio_stream = audio_stream.get();
+    dcfg.notice_stream = notice_stream.get();
+
+    auto* outgoing = game::live_session_host_ptr(session_ui_.live_sim);
+    SimOwner* parked = outgoing ? outgoing->owner() : nullptr;
+    if (parked && parked->running() && !parked->park(5000)) {
+        if (err) *err = "timed out waiting to park the running simulation";
+        return false;
+    }
+    DedicatedCampaignRuntime rt;
+    const bool started = start_dedicated_live_campaign(dcfg, rt, err);
+    if (different_data) *different_data = rt.different_data;
+    if (!started) {
+        if (parked) parked->resume_parked();
+        return false;
+    }
+    driver_.stop();
+    end_session();
+    session_ui_.admission = std::move(admission);
+    session_ui_.media_gate_ptr = std::move(media_gate);
+    session_ui_.battle.audio_stream = std::move(audio_stream);
+    session_ui_.battle.audio_cursor.reset();
+    session_ui_.battle.notice_stream = std::move(notice_stream);
+    session_ui_.battle.notice_cursor.reset();
+    battle_overlays_.reset(data_);
+    session_ui_.live_sim = rt.host;
+
+    gview_.attach_from_info(rt.galactic_start);
+    bool disc = false;
+    (void)drain_live_campaign_into(*rt.host, gview_, bview_, disc);
+    session_ui_.encyclopedia.panel.init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
+    session_ui_.encyclopedia.panel.set_config(info_ui_.config);
+    auto& panels = session_ui_.panels;
+    panels.feed = std::make_unique<game::GalacticHudFeed>(data_, ui_.hud_types, ui_.text, hud_consts_);
+    for (ui::HudPanel* p : panels.all()) {
+        p->init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
+        p->set_sfx_hook([this](std::string_view ev, int32_t) { audio_.ui(ev); });
+        p->set_tooltip_config(info_ui_.config);
+    }
+    resize_panels();
+    dedicated_campaign_entered(*rt.host, rt.galactic_start);
+    flow_.on(ScreenEvent::CampaignStarted);
+    if (!start.save_path.empty()) {
+        dedicated_save_loaded(*rt.host, start.save_path, rt.host->snapshot());
+        return true;
+    }
+    rt.host->begin_run(clock_ns(t0_));  // #2064 the poll times' origin
+    audio_.music(MusicScene::Galactic, rt.galactic_start.local_faction);
+    // #2036: what inline enter_session does for a new campaign (ui4 t08, the holocron's first chapter, the game speeds and
+    // IDC_AUTORESOLVE the start reset).
+    audio_.faction_sfx("SFXEvent_GUI_Start_Campaign");
+    ++totals_.galactic.announcements;
+    session_ui_.summary_auto_open.arm();
+    dedicated_session_started(nullptr);  // #2070 the options and resets of inline session_started
+    std::printf("sim_thread: session=dedicated mode=campaign campaign=%s seed=%u\n", start.spec.campaign.c_str(),
+                start.spec.seed);
+    return true;
+}
+
+// What inline session_started sets for the local faction and the screen, and the owner's first story state.
+void App::dedicated_campaign_entered(game::LiveSessionHost& live, const GalacticView::StartInfo& start) {
+    ui_.set_faction(start.local_faction, data_.rules.constants.good_side_name, data_.rules.constants.evil_side_name);
+    std::string_view prefix;
+    if (const uint32_t fi = data_.rules.find_faction(start.local_faction); fi < data_.rules.factions.size())
+        prefix = data_.rules.factions[fi].xml_text("Alternate_Icon_Prefix");
+    ui_.atlas.set_alternate_prefix(prefix);
+    ui_.galactic_hud.buttons().reset_script_state();
+    ui_.tactical_hud.buttons().reset_script_state();
+    ui_.gui.close_all();
+    ui_.gui.set_backdrop({});
+    ui_.front.set_in_game(true);
+    session_ui_.story_feedback().set_active_context(session_ui_.admission.session_generation, live.mode_instance(), false);
+    drain_live_story(live);
+}
+
+void App::dedicated_save_loaded(game::LiveSessionHost& live, const std::string& path,
+                                const game::LoadedSessionSnapshot& snap) {
     dedicated_session_started(&snap);
     controls_.hotkeys.set_paused(pause_requested_now());  // a save taken while paused loads paused, as inline enter_session
+    menu_.paused = false;
     menu_.saves.entered(path, true);
     if (snap.loaded_with_different_data)
         control().notes.push_back("loaded with different data: " + path + " (continuing an outdated save on a newer mod version is not supported)");
-    live->begin_run(clock_ns(t0_));  // #2064
-    if (!snap.in_battle) audio_.music(MusicScene::Galactic, start.local_faction);  // a battle save: its battle-enter
+    live.begin_run(clock_ns(t0_));  // #2064
+    if (!snap.in_battle) audio_.music(MusicScene::Galactic, local_faction());  // a battle save: its battle-enter
     std::printf("saves: loaded %s on the dedicated sim thread (generation %" PRIu64 ", %s)\n", path.c_str(),
                 session_ui_.admission.session_generation, snap.in_battle ? "battle" : "galaxy");
-    return true;
 }
 
 void App::dedicated_session_started(const game::LoadedSessionSnapshot* loaded) {

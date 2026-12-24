@@ -402,14 +402,13 @@ ScriptStep step_encyclopedia(std::string name) {
                         // The local units: the selection the control-group steps left, else the owner test.
                         const auto drawn = a.drawn_units();
                         std::vector<const DrawnUnit*> local;
-                        const std::vector<objects::ObjectId>* sel =
-                            a.session() ? &a.session()->host().selection(static_cast<uint8_t>(a.local_player())) : nullptr;
+                        const std::vector<objects::ObjectId> sel = a.sim_selection();
                         // Only units the mouse can pick (not Lua-hidden or contained: the EAW-Remake's Z-layer scripts hide
                         // selectable helper objects, OBJECT_SCRIPTS §10.3).
                         const ui::WorldPickTests* pt = a.world_pick_tests();
                         auto pickable = [pt](uint32_t id) { return !pt || !pt->skip || !pt->skip(id); };
                         for (const DrawnUnit& o : drawn)
-                            if (sel && std::find(sel->begin(), sel->end(), o.id) != sel->end() && pickable(static_cast<uint32_t>(o.id)))
+                            if (std::find(sel.begin(), sel.end(), o.id) != sel.end() && pickable(static_cast<uint32_t>(o.id)))
                                 local.push_back(&o);
                         if (local.empty())
                             for (const DrawnUnit& o : drawn)

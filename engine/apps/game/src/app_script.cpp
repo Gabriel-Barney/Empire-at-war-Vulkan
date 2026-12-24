@@ -280,7 +280,7 @@ std::vector<ScriptStep> script::make_script(const SmokeOptions& opt, AppProbe& p
         if (env_or_empty("ALAMO_SMOKE_SCREENS") == "1") s.push_back(step_unit_tooltip(prefix + "_screen_tooltip.png"));
         s.push_back(step_attack_enemy(no_enemy));
         s.push_back(step_wait("attack routed into the battle", [no_enemy](AppProbe& a) {
-            return *no_enemy || (a.session() && a.session()->order_stats().attacks >= 1);
+            return *no_enemy || (a.order_stats().attacks >= 1);
         }, 600));
         s.push_back(step_ticks("battle runs", 60));
         s.push_back(step_wait("camera on the local units", [](AppProbe& a) {
@@ -294,11 +294,11 @@ std::vector<ScriptStep> script::make_script(const SmokeOptions& opt, AppProbe& p
         const bool review = env_or_empty("ALAMO_SMOKE_REVIEW") == "1";
         s.push_back(step_move_ground());
         s.push_back(step_wait("move routed", [waits = 0u](AppProbe& a) mutable {
-            if (a.session() && a.session()->order_stats().moves >= 1) return true;
+            if (a.order_stats().moves >= 1) return true;
             if (a.session() && ++waits == 300) {
                 std::printf("script: move not routed after 300 frames - %llu rejected; selection:",
-                            static_cast<unsigned long long>(a.session()->order_stats().rejected));
-                for (const objects::ObjectId id : a.session()->host().selection(static_cast<uint8_t>(a.local_player()))) {
+                            static_cast<unsigned long long>(a.order_stats().rejected));
+                for (const objects::ObjectId id : a.sim_selection()) {
                     std::string ty = "?";
                     for (const ui::HudUnit& u : a.hud_units())
                         if (u.id == static_cast<uint32_t>(id) && u.type < a.ui().hud_types.size()) ty = a.ui().hud_types[u.type].name;
@@ -321,7 +321,7 @@ std::vector<ScriptStep> script::make_script(const SmokeOptions& opt, AppProbe& p
         s.push_back(step_attack_enemy(no_enemy, true));
         s.push_back(step_move_ground(true));
         s.push_back(step_wait("queued orders routed", [no_enemy](AppProbe& a) {
-            return a.session() && (*no_enemy || a.session()->order_stats().attacks >= 2) && a.session()->order_stats().moves >= 2;
+            return a.session() && (*no_enemy || a.order_stats().attacks >= 2) && a.order_stats().moves >= 2;
         }, 600));
         s.push_back(step_wait("queue markers shown", [](AppProbe& a) {
             if (a.queues().empty()) return false;

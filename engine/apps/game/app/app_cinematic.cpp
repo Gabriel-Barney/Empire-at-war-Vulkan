@@ -249,19 +249,13 @@ namespace {
 // The land clash list as the battle cam walks it (land mode +0x3f8). [port] The melee clashes, then the action clashes,
 // in start order; a clash is known by its kind and first participant. Its participants: the two heroes, or the
 // action's objects.
-struct ClashEntry {
-    uint64_t key;
-    std::vector<objects::ObjectId> who;
-};
-std::vector<ClashEntry> clash_list(const sim::BattleReadView& v) {
-    std::vector<ClashEntry> list;
-    for (const auto& c : v.hero_clashes()) list.push_back({(uint64_t{1} << 32) | static_cast<uint32_t>(c.hero1), {c.hero1, c.hero2}});
-    for (const auto& c : v.hero_action_clashes())
-        if (!c.objects.empty()) list.push_back({(uint64_t{2} << 32) | static_cast<uint32_t>(c.objects.front()), c.objects});
-    return list;
-}
 bool modifier_key(uint32_t k) { return k == ui::vk::kShift || k == ui::vk::kControl || k == ui::vk::kAlt || (k >= 0xA0u && k <= 0xA5u); }
 }  // namespace
+
+std::shared_ptr<const game::BattleSceneFacts> App::battle_scene() const {
+    const auto pub = bview_.active() ? bview_.latest_publication() : nullptr;
+    return pub ? game::published_scene_facts(*pub) : nullptr;
+}
 
 BattleCamGates App::battle_cam_gates() const {
     BattleCamGates g;
@@ -284,11 +278,11 @@ BattleCamPicks App::battle_cam_picks() {
         half_extents = shot_half_extents(o->type);
         return true;
     };
-    // 0x4a4ac0 on the land clash list (clash_list).
+    // 0x4a4ac0 on the land clash list.
     p.clash = [this](uint64_t after, BattleCamShot& out) {
-        const auto b = sim::live_battle_view(battle());
-        if (!b || bview_.space()) return false;  // space and galactic have no clash list (vf +0x210 = null)
-        const std::vector<ClashEntry> list = clash_list(*b);
+        const auto scene = battle_scene();
+        if (!scene || bview_.space()) return false;  // space and galactic have no clash list (vf +0x210 = null)
+        const std::vector<game::BattleSceneFacts::Clash>& list = scene->clashes;
         if (list.empty()) return false;
         size_t pick = 0;
         for (size_t i = 0; i < list.size(); ++i)
@@ -309,10 +303,9 @@ BattleCamPicks App::battle_cam_picks() {
     p.interesting = [this](bool first, BattleCamShot& out) { return interesting_object_shot(first, out); };
     // #563 0x49f370: the local player's land bombing run (the sim's presentation query).
     p.bombing_run = [this](BattleCamShot& out) {
-        const auto b = sim::live_battle_view(battle());
-        if (!b || bview_.space()) return false;  // mode type 1 only
-        sim::presentation::BombingRunCamera c;
-        if (!b->bombing_run_camera(local_player(), c)) return false;
+        const auto scene = battle_scene();
+        if (!scene || bview_.space() || !scene->bombing_run) return false;  // mode type 1 only
+        const sim::presentation::BombingRunCamera& c = *scene->bombing_run;
         BombingRunView v;
         v.bomber = static_cast<uint32_t>(c.bomber);
         v.target = static_cast<uint32_t>(c.marker);
@@ -336,20 +329,19 @@ BattleCamPicks App::battle_cam_picks() {
 // be drawn with a model; the hardpoint shot's target gate reads "not fogged or hidden" as drawn, not fog-hidden and not
 // gone, and the fade as the drawn fade.
 bool App::interesting_object_shot(bool first, BattleCamShot& out) {
-    const sim::TacticalBattle* b = battle();
-    const sim::TacticalMode* tm = session_ ? session_->host().modes().top_tactical() : nullptr;
-    if (!b || !tm || !bview_.active()) return false;
-    const sim::LiveBattleReadView rv(*b);  // #811
-    const objects::ObjectStore& st = tm->primary();
+    const auto scene = battle_scene();
+    if (!scene) return false;
+    using SceneUnit = game::BattleSceneFacts::Unit;
     const bool space = bview_.space();
     constexpr uint8_t kGone = render::kSnapDying | render::kSnapDeathClone | render::kSnapCorpse | render::kSnapContained;
-    namespace beh = objects::beh;
-    const auto has = [&st](objects::ObjectId id, objects::BehaviorTypeId bt) {
-        const objects::ObjectHandle h = st.find(id);
-        return st.alive(h) && st.has_behavior(h, bt);
+    const auto has = [&scene](objects::ObjectId id, bool SceneUnit::* fact) {
+        const SceneUnit* u = scene->unit(id);
+        return u && u->*fact;
     };
-    const auto flying = [&rv](objects::TypeIndex t) {  // FlyingLocomotorBehaviorClass: the mode's locomotor token
-        return ascii_iequals(rv.locomotor_token(static_cast<uint32_t>(t)), "FLYING_LOCOMOTOR");
+    const auto carrier = [&has](objects::ObjectId id) { return has(id, &SceneUnit::team) || has(id, &SceneUnit::transport); };
+    const auto current_target = [&scene](objects::ObjectId id) {
+        const SceneUnit* u = scene->unit(id);
+        return u ? u->target : objects::kNoObjectId;
     };
     const objects::EnumConverter& cats = data_.types.enums().get(objects::EnumId::GameObjectCategory);
     const uint64_t wall = static_cast<uint64_t>(cats.lookup("Wall").value_or(0x800000));
@@ -367,41 +359,46 @@ bool App::interesting_object_shot(bool first, BattleCamShot& out) {
         return o && (o->flags & kGone) == 0;
     };
     // #571: the hardpoint's target as 0x3856a0 returns it: drawn, with a model.
-    const auto hardpoint_target = [this, rv](uint32_t id, uint32_t hp) -> uint32_t {
-        const objects::ObjectId t = rv.hardpoint_target(static_cast<objects::ObjectId>(id), hp);
+    const auto hardpoint_target = [this, &scene](uint32_t id, uint32_t hp) -> uint32_t {
+        const auto* h = scene->hardpoint(static_cast<objects::ObjectId>(id), hp);
+        const objects::ObjectId t = h ? h->target : objects::kNoObjectId;
         const render::SnapshotObject* o = t != objects::kNoObjectId ? drawn_object(t, nullptr) : nullptr;
         return o && (o->flags & render::kSnapDrawable) != 0 ? static_cast<uint32_t>(t) : 0u;
     };
-    w.hardpoint_count = [rv](uint32_t id) { return rv.hardpoint_count(static_cast<objects::ObjectId>(id)); };
-    w.hardpoint_ready = [rv, &hardpoint_target](uint32_t id, uint32_t hp) {
-        return !rv.hardpoint_destroyed(static_cast<objects::ObjectId>(id), hp) && hardpoint_target(id, hp) != 0;
+    w.hardpoint_count = [&scene](uint32_t id) {
+        return static_cast<uint32_t>(scene->hardpoints_of(static_cast<objects::ObjectId>(id)).size());
     };
-    w.target = [this, rv, &has](uint32_t id) -> uint32_t {
-        const objects::ObjectId t = rv.current_target(static_cast<objects::ObjectId>(id));
+    w.hardpoint_ready = [&scene, &hardpoint_target](uint32_t id, uint32_t hp) {
+        const auto* h = scene->hardpoint(static_cast<objects::ObjectId>(id), hp);
+        return h && !h->destroyed && hardpoint_target(id, hp) != 0;
+    };
+    w.target = [this, &current_target, &carrier](uint32_t id) -> uint32_t {
+        const objects::ObjectId t = current_target(static_cast<objects::ObjectId>(id));
         const render::SnapshotObject* o = t != objects::kNoObjectId ? drawn_object(t, nullptr) : nullptr;
         if (!o || (o->flags & (kGone | render::kSnapFogHidden)) != 0 || (o->flags & render::kSnapDrawable) == 0) return 0;
-        if (has(t, beh::Team) || has(t, beh::Transport)) return 0;
+        if (carrier(t)) return 0;
         return static_cast<uint32_t>(t);
     };
     // Step C: every drawn mobile object (any owner) with a model that is not a wall, not flying on land, not fogged.
     const std::vector<render::SnapshotObject>& objs = bview_.frame().objects;
     std::vector<const render::SnapshotObject*> step_c;
     for (const render::SnapshotObject& o : objs) {
-        if ((o.flags & render::kSnapFogHidden) != 0 || (o.flags & render::kSnapDrawable) == 0 || !has(o.id, beh::Locomotor)) continue;
+        if ((o.flags & render::kSnapFogHidden) != 0 || (o.flags & render::kSnapDrawable) == 0 || !has(o.id, &SceneUnit::locomotor)) continue;
         if ((data_.types.get_mask(o.type, "CategoryMask") & wall) != 0) continue;
-        if (!space && flying(o.type)) continue;
+        if (!space && has(o.id, &SceneUnit::flying)) continue;
         step_c.push_back(&o);
     }
     // Step D, pass 2: faded in, in the world, not a TEAM or TRANSPORT. Pass 1's target counts run over step C's list.
     SaliencyTargets targets(SaliencyTargets::SelfTargets::Count);
-    const auto cand = targets.candidates(step_c, [&](int32_t id) { return rv.current_target(id); }, [&](const render::SnapshotObject& o) {
-        return (o.flags & kGone) == 0 && o.fade >= 0.9f && !has(o.id, beh::Team) && !has(o.id, beh::Transport);
+    const auto cand = targets.candidates(step_c, [&](int32_t id) { return current_target(id); }, [&](const render::SnapshotObject& o) {
+        return (o.flags & kGone) == 0 && o.fade >= 0.9f && !carrier(o.id);
     });
     for (const render::SnapshotObject* o : cand) {
         const ui::Vec3 e = shot_half_extents(o->type);
         w.candidate_ids.push_back(static_cast<uint32_t>(o->id));
         w.candidate_types.push_back(static_cast<int32_t>(o->type));
-        w.candidate_features.push_back(saliency_features(*o, tactical::dot(e, e), targets, rv));
+        const SceneUnit* u = scene->unit(o->id);
+        w.candidate_features.push_back(saliency_features(*o, tactical::dot(e, e), targets, u ? u->speed : 0.0f));
     }
     if (!interesting_pick(cine().interesting, first, w, camera_.rng)) return false;
     ObjectFrame frame;
@@ -410,14 +407,14 @@ bool App::interesting_object_shot(bool first, BattleCamShot& out) {
     InterestingObject io;
     io.id = static_cast<uint32_t>(o->id);
     io.category = data_.types.get_mask(o->type, "CategoryMask");
-    io.locomotor = has(o->id, beh::Locomotor);
-    io.flying = flying(o->type);
+    io.locomotor = has(o->id, &SceneUnit::locomotor);
+    io.flying = has(o->id, &SceneUnit::flying);
     io.model = (o->flags & render::kSnapDrawable) != 0;
     io.half_extents = shot_half_extents(o->type);
     io.frame = frame;
     io.type_name = data_.types.name(o->type);
     // #570 0x397a40(obj, 0): the current target, any drawn object (the attack run and the structure shot read it).
-    if (const objects::ObjectId t = rv.current_target(o->id); t != objects::kNoObjectId) {
+    if (const objects::ObjectId t = current_target(o->id); t != objects::kNoObjectId) {
         ObjectFrame tf;
         if (const render::SnapshotObject* to = drawn_object(t, &tf)) {
             io.combat_target.id = static_cast<uint32_t>(t);
@@ -528,8 +525,8 @@ void App::battle_cam_sync() {
     cine().cam_on = on;
     if (on && cine().cam.serial() != cine().cam_serial) {
         cine().cam_serial = cine().cam.serial();
-        const auto b = sim::live_battle_view(battle());
-        cine().cam_start = b ? b->frame() : 0;
+        const auto scene = battle_scene();
+        cine().cam_start = scene ? scene->frame : 0;
         cine().cam_clock = 0;
         cine().clearance_z.reset();
         cine().flyby = {};
@@ -582,9 +579,7 @@ void App::battle_cam_input(ui::InputFrame& raw) {
         }
     const ui::KeySet prev = camera_.cam_prev_down;
     camera_.cam_prev_down = down;
-    // #2045: dedicated play too (no live battle: the land clash pick finds nothing, the other picks read the snapshot)
-    const bool sim_ok = session_ ? battle() != nullptr : game::live_session_host_ptr(session_ui_.live_sim) != nullptr;
-    if (screen() != Screen::Battle || !sim_ok || !bview_.active() || ui_.gui.has_focus() || cine().shot.active() ||
+    if (screen() != Screen::Battle || !battle_scene() || ui_.gui.has_focus() || cine().shot.active() ||
         session_ui_.panels.rename.active())  // the rename prompt takes the keyboard
         return;
     const BattleCamGates g = battle_cam_gates();
@@ -639,23 +634,22 @@ void App::battle_cam_input(ui::InputFrame& raw) {
 }
 
 void App::battle_cam_step() {
-    const auto b = sim::live_battle_view(battle());
-    if (!b || !bview_.active()) {
+    const auto scene = battle_scene();
+    if (!scene) {
         cinematic_reset();
         return;
     }
     if (const uint64_t clash = cine().cam.shot().clash; clash != 0) {  // 0x2cbc40: the framed clash ended
-        const std::vector<ClashEntry> list = clash_list(*b);
-        if (std::none_of(list.begin(), list.end(), [clash](const ClashEntry& e) { return e.key == clash; }))
+        if (std::none_of(scene->clashes.begin(), scene->clashes.end(), [clash](const auto& e) { return e.key == clash; }))
             cine().cam.clash_ended(battle_cam_picks());
     }
-    if (cine().cam.shot().bombing_run && !b->bombing_run_in_progress(local_player()))  // #563 0x4aaf00: the run ended
+    if (cine().cam.shot().bombing_run && !scene->bombing_run_in_progress)  // #563 0x4aaf00: the run ended
         cine().cam.bombing_run_ended(battle_cam_picks());
     if (cine().cam.active() && !drawn_object(static_cast<objects::ObjectId>(cine().cam.shot().target), nullptr)) cine().cam.stop();  // [port] the object is gone
     battle_cam_sync();
     if (!cine().cam.active()) return;
     // #568 0x4aaf00: a timed shot expires, freezes while the Movie Mode key or Tab is held, or chains.
-    const int32_t raw = b->frame() >= cine().cam_start ? static_cast<int32_t>(b->frame() - cine().cam_start) : 0;
+    const int32_t raw = scene->frame >= cine().cam_start ? static_cast<int32_t>(scene->frame - cine().cam_start) : 0;
     const uint32_t serial = cine().cam.serial();
     const int32_t c = cine().cam.tick(raw, controls_.world.key_down(ui::vk::kTab), battle_cam_picks());
     battle_cam_sync();
@@ -667,26 +661,20 @@ void App::battle_cam_step() {
 // or those bones: B = the sim's hardpoint position (CombatSystem::hardpoint_world) and d = the object's model X axis;
 // retail reads (0, 0, 0) for B and no turn (the identity) when the bone lookups fail.
 bool App::hardpoint_frame(const render::SnapshotObject& o, int32_t hp, const ObjectFrame& object_frame, ObjectFrame& out) {
-    const sim::TacticalBattle* b = battle();
-    if (!b || hp < 0) return false;
-    const sim::LiveBattleReadView rv(*b);  // #811
-    if (static_cast<uint32_t>(hp) >= rv.hardpoint_count(o.id)) return false;
-    const tactical::combat::CombatData& cd = rv.combat_data();
-    const tactical::combat::UnitDesc& ud = cd.units[rv.combat_desc_index(o.id)];
+    const auto scene = battle_scene();
+    const auto* point = scene && hp >= 0 ? scene->hardpoint(o.id, static_cast<uint32_t>(hp)) : nullptr;
+    if (!point) return false;
     std::string_view attach, fire;
-    if (static_cast<size_t>(hp) < ud.hardpoints.size() && ud.hardpoints[static_cast<size_t>(hp)] < cd.hardpoints.size()) {
-        const objects::TypeIndex ht = data_.types.resolve_name(cd.hardpoints[ud.hardpoints[static_cast<size_t>(hp)]].name);
-        if (ht != objects::kNone) {
-            attach = ascii_trim(data_.types.get_string(ht, "Attachment_Bone"));
-            fire = ascii_trim(data_.types.get_string(ht, "Fire_Bone_A"));
-        }
+    if (point->type != objects::kNone) {
+        attach = ascii_trim(data_.types.get_string(point->type, "Attachment_Bone"));
+        fire = ascii_trim(data_.types.get_string(point->type, "Fire_Bone_A"));
     }
     assets::Mat3x4 ma, mf;
     const bool have_a = bview_.bone_world(o, attach, ma), have_f = bview_.bone_world(o, fire, mf);
     ui::Vec3 at;
     if (have_a) at = {ma.m[0][3], ma.m[1][3], ma.m[2][3]};
     else if (have_f) at = {mf.m[0][3], mf.m[1][3], mf.m[2][3]};
-    else if (tactical::Vec3 p; rv.hardpoint_world(o.id, hp, p)) at = p;
+    else if (point->world) at = {point->world->x, point->world->y, point->world->z};
     else at = object_frame.position;
     const ui::Vec3 d = have_f ? ui::Vec3{mf.m[0][0], mf.m[1][0], mf.m[2][0]} : object_frame.axis[0];
     out = hardpoint_eye_frame(at, d);
@@ -729,10 +717,10 @@ bool App::battle_cam_camera(ui::CameraParams& cp) {
     // [port] #1466 / #1543: keep space BattleCam / main-menu flyby eye clear of live drawn combat-unit hulls so shots
     // never clip inside Star Destroyer hulls or rear engines, without letting background scenery (skydomes / auroras
     // like Space_Aurora_Brown_02, flags kSnapBackground) or non-combat props eject the camera outside the skybox.
+    const auto scene = battle_scene();
     const auto clear_eye = [&](ui::Vec3 position, std::span<const render::SnapshotObject> units) {
         if (!bview_.space()) return position;
-        if (const sim::TacticalBattle* b = battle()) {
-            const sim::LiveBattleReadView rv(*b);
+        if (scene) {
             constexpr uint8_t kInactive = render::kSnapDying | render::kSnapFogHidden | render::kSnapCorpse | render::kSnapContained;
             std::vector<HullClearanceObject> hulls;
             hulls.reserve(units.size());
@@ -742,13 +730,14 @@ bool App::battle_cam_camera(ui::CameraParams& cp) {
                     const float tr = bview_.type_radius(obj.type);
                     he = tr > 0.0f ? ui::Vec3{tr, tr, tr} : ui::Vec3{};
                 }
+                const auto* unit = scene->unit(obj.id);
                 hulls.push_back(HullClearanceObject{
                     .position = {obj.position.x, obj.position.y, obj.position.z},
                     .half_extents = {he.x, he.y, he.z},
                     .drawable = (obj.flags & render::kSnapDrawable) != 0,
                     .background = (obj.flags & render::kSnapBackground) != 0,
                     .hidden_or_inactive = (obj.flags & kInactive) != 0,
-                    .combat_unit = rv.has_combat_unit(obj.id),
+                    .combat_unit = unit && unit->fights,
                 });
             }
             return clear_space_battle_cam_eye(position, hulls, 16.0f, cine().clearance_z);
@@ -947,7 +936,7 @@ void App::demo_camera() {
         std::vector<game::SaliencyFeatures> feats;
         for (const render::SnapshotObject* u : cands) {
             const float r = rv.target_radius(u->id);
-            feats.push_back(saliency_features(*u, r * r, targets, rv));
+            feats.push_back(saliency_features(*u, r * r, targets, rv.movement_speed(u->id)));
         }
         const size_t pick = game::saliency_pick(feats, driver_.saliency);
         target = pick < cands.size() ? cands[pick] : units[demo.shots % units.size()];

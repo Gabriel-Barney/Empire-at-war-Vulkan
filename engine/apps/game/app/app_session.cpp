@@ -12,8 +12,8 @@
 namespace alamo_game_app {
 
 SaliencyFeatures App::saliency_features(const render::SnapshotObject& o, float size, const SaliencyTargets& targets,
-                                        const sim::BattleReadView& view) const {
-    return targets.features(o, size, data_.types.get_float(o.type, "AI_Combat_Power"), view.movement_speed(o.id));
+                                        float speed) const {
+    return targets.features(o, size, data_.types.get_float(o.type, "AI_Combat_Power"), speed);
 }
 
 void App::show_menu_after_intro() {
@@ -640,7 +640,7 @@ SessionOptions App::session_options() const {
 }
 
 bool App::start_session(const SessionSpec& spec) {
-    if (opt_.sim_thread == "dedicated" && !bench_active() && !smoke_keeps_inline()) {
+    if (dedicated_play()) {
         if (spec.kind == SessionKind::Skirmish && !spec.attract && gpu_.render_pool != nullptr) {
             driver_.stop();
             end_session();
@@ -697,6 +697,10 @@ bool App::start_session(const SessionSpec& spec) {
                                                                         rt.host->mode_instance(), false);
                         drain_live_story(*rt.host);
                         dedicated_session_started(nullptr);  // #2070
+                        session_ui_.battle.encyclopedia.panel.init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
+                        session_ui_.battle.encyclopedia.panel.set_config(info_ui_.config);
+                        ui_.gui.close_all();
+                        ui_.gui.set_backdrop({});
                         ++totals_.battles;
                         ui_.front.set_in_game(true);
                         flow_.on(ScreenEvent::BattleShown);
@@ -713,86 +717,8 @@ bool App::start_session(const SessionSpec& spec) {
         } else if (spec.kind == SessionKind::Campaign && !spec.attract && gpu_.render_pool != nullptr) {
             driver_.stop();
             end_session();
-            session_ui_.admission.begin_session();
-            session_ui_.battle.audio_stream = std::make_unique<OrderedBattleAudioStream>(512);
-            session_ui_.battle.audio_cursor.reset();
-            session_ui_.battle.notice_stream = std::make_unique<OrderedBattleNoticeStream>(512);
-            session_ui_.battle.notice_cursor.reset();
-            battle_overlays_.reset(data_);
-            const int64_t now = unix_now();
-            DedicatedCampaignConfig dcfg;
-            dcfg.data = &data_;
-            dcfg.sim_js = js_.get();
-            dcfg.spec = spec;
-            dcfg.saves_dir = menu_.saves.directory;
-            dcfg.session_title = spec.campaign;
-            dcfg.playthrough = new_playthrough_id(now);
-            dcfg.playthrough_started = now;
-            dcfg.autosave_time = now;
-            dcfg.fleet_cohesion = menu_.options.camera.fleet_cohesion;
-            dcfg.session_generation = session_ui_.admission.session_generation;
-            dcfg.show_path_lines = menu_.options.camera.show_path_lines;
-            dcfg.story_text = ui_.story_text_lookup();
-            dcfg.admission_queue = &session_ui_.admission.queue();
-            dcfg.media_gate = &session_ui_.media_gate();
-            dcfg.hud_consts = &hud_consts_;
-#ifdef ALAMO_GAME_HAVE_CONTROLS
-            dcfg.hud_types = ui_.hud_types;
-#endif
-            dcfg.galactic_types = &gview_.types();
-            dcfg.faction_colors = gview_.faction_colors();
-            dcfg.simplified_colors = simplified_colors();
-            dcfg.corruption_path = gview_.corruption_path();
-            const auto& sp = gview_.camera().constants().start_position;
-            dcfg.default_galactic_start = {sp.x, sp.y, 0.0f};
-            dcfg.shot_z_adjust = [this](objects::TypeIndex type) { return shot_z_adjust(type); };
-            dcfg.audio_stream = session_ui_.battle.audio_stream.get();
-            dcfg.notice_stream = session_ui_.battle.notice_stream.get();
-            DedicatedCampaignRuntime rt;
             std::string err;
-            if (start_dedicated_live_campaign(dcfg, rt, &err)) {
-                gview_.attach_from_info(rt.galactic_start);
-                bool disc = false;
-                (void)drain_live_campaign_into(*rt.host, gview_, bview_, disc);
-                session_ui_.encyclopedia.panel.init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
-                session_ui_.encyclopedia.panel.set_config(info_ui_.config);
-                auto& panels = session_ui_.panels;
-                panels.feed = std::make_unique<game::GalacticHudFeed>(data_, ui_.hud_types, ui_.text, hud_consts_);
-                for (ui::HudPanel* p : panels.all()) {
-                    p->init(ui_.components, ui_.atlas, *ui_.fonts, &ui_.text);
-                    p->set_sfx_hook([this](std::string_view ev, int32_t) { audio_.ui(ev); });
-                    p->set_tooltip_config(info_ui_.config);
-                }
-                resize_panels();
-                ui_.set_faction(rt.galactic_start.local_faction, data_.rules.constants.good_side_name,
-                                data_.rules.constants.evil_side_name);
-                std::string_view prefix;
-                if (const uint32_t fi = data_.rules.find_faction(rt.galactic_start.local_faction);
-                    fi < data_.rules.factions.size())
-                    prefix = data_.rules.factions[fi].xml_text("Alternate_Icon_Prefix");
-                ui_.atlas.set_alternate_prefix(prefix);
-                ui_.galactic_hud.buttons().reset_script_state();
-                ui_.tactical_hud.buttons().reset_script_state();
-                ui_.gui.close_all();
-                ui_.gui.set_backdrop({});
-                ui_.front.set_in_game(true);
-                session_ui_.live_sim = rt.host;
-                session_ui_.story_feedback().set_active_context(session_ui_.admission.session_generation,
-                                                                rt.host->mode_instance(), false);
-                drain_live_story(*rt.host);
-                rt.host->begin_run(clock_ns(t0_));  // #2064 the poll times' origin
-                flow_.on(ScreenEvent::CampaignStarted);
-                audio_.music(MusicScene::Galactic, rt.galactic_start.local_faction);
-                // #2036: what inline enter_session does for a new campaign (ui4 t08, the holocron's first chapter, the
-                // game speeds and IDC_AUTORESOLVE the start reset).
-                audio_.faction_sfx("SFXEvent_GUI_Start_Campaign");
-                ++totals_.galactic.announcements;
-                session_ui_.summary_auto_open.arm();
-                dedicated_session_started(nullptr);  // #2070 the options and resets of inline session_started
-                std::printf("sim_thread: session=dedicated mode=campaign campaign=%s seed=%u\n",
-                            spec.campaign.c_str(), spec.seed);
-                return true;
-            }
+            if (start_dedicated_campaign({.spec = spec}, &err)) return true;
             std::fprintf(stderr, "sim_thread: dedicated campaign start failed (%s), falling back to inline\n",
                          err.c_str());
         } else {

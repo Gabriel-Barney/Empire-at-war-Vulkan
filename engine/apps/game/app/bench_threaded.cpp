@@ -640,6 +640,8 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
     lcfg.data = cfg.data;
     lcfg.sim_js = cfg.sim_js;
     lcfg.spec = cfg.spec;
+    lcfg.save_path = cfg.save_path;
+    lcfg.allow_different_data = cfg.allow_different_data;
     lcfg.saves_dir = cfg.saves_dir;
     lcfg.session_title = cfg.session_title;
     lcfg.playthrough = cfg.playthrough;
@@ -765,7 +767,9 @@ bool start_dedicated_live_campaign(const DedicatedCampaignConfig& cfg, Dedicated
         return true;
     };
 
-    if (!live->start(std::move(lcfg), err)) return false;
+    const bool started = live->start(std::move(lcfg), err);
+    out.different_data = live->loaded_different_data();
+    if (!started) return false;
     live->set_host_context(st);
 
     out.host = live;

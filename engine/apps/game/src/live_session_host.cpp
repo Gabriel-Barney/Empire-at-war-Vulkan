@@ -463,6 +463,7 @@ struct LiveSessionHost::State {
     std::vector<HolocronRecord> holocron_records;
     std::optional<std::vector<uint8_t>> loaded_presentation;
     std::shared_ptr<OwnerStoryCursors> active_story_cursors;
+    std::optional<LoadedSessionSnapshot> staged_replace_snapshot;
     size_t staged_replace_log_size = 0;
     std::shared_ptr<const render::GalacticPanelSnapshot> staged_replace_panels;
     std::optional<LiveBattleEnterSnapshot> staged_replace_enter;
@@ -642,11 +643,10 @@ SimOwnerHooks LiveSessionHost::make_hooks(uint64_t gen, bool from_save, const Li
                               staged_autosave_path, staged_autosave_err, cursors](GameSession& session,
                                                                                   std::string& ready_err) -> bool {
         session.set_presentation_events(true);
-        if (!session.loaded()) {
-            if (!cfg_copy.playthrough.empty())
-                session.set_playthrough(cfg_copy.playthrough, cfg_copy.playthrough_started);
-            if (cfg_copy.fleet_cohesion) session.set_fleet_cohesion(true);
-        }
+        // A new game, or a started save from before playthroughs (a replacement's config still names the outgoing game's).
+        if ((!session.loaded() || staged_snap) && session.playthrough().empty() && !cfg_copy.playthrough.empty())
+            session.set_playthrough(cfg_copy.playthrough, cfg_copy.playthrough_started);
+        if (!session.loaded() && cfg_copy.fleet_cohesion) session.set_fleet_cohesion(true);
 
         // Hidden skirmish galaxy fast-run until the tactical battle is pushed (strictly on the owner thread).
         // Campaign sessions skip this completely and begin directly on the galactic map (or restored battle).
@@ -698,7 +698,7 @@ SimOwnerHooks LiveSessionHost::make_hooks(uint64_t gen, bool from_save, const Li
         if (cfg_copy.on_battle_ready && !cfg_copy.on_battle_ready(session, ready_err)) {
             return false;
         }
-        std::optional<std::vector<uint8_t>> initial_loaded_pres = session.take_loaded_presentation();
+        std::optional<std::vector<uint8_t>> initial_loaded_pres = ready_snap.loaded_presentation;  // taken by the snapshot
         LiveStoryState initial_story_state;
         LiveStoryBatch initial_story_batch;
         std::vector<HolocronRecord> initial_holocron;
@@ -734,6 +734,7 @@ SimOwnerHooks LiveSessionHost::make_hooks(uint64_t gen, bool from_save, const Li
             // Replacement save candidate succeeded on_battle_ready: stash initial panels/log_size/enter/story only when
             // committed by replace_from_save(); never overwrite active outgoing session state before promotion!
             std::lock_guard<std::mutex> lk(st->mu);
+            st->staged_replace_snapshot = ready_snap;
             st->staged_replace_log_size = initial_log_size;
             st->staged_replace_panels = initial_panels;
             st->staged_replace_enter = initial_enter;
@@ -887,7 +888,9 @@ bool LiveSessionHost::start(LiveSessionConfig cfg, std::string* err) {
         std::lock_guard<std::mutex> lk(state_->mu);
         state_->loaded_different_data = owner_->loaded_different_data();
         state_->active_owner = owner_.get();
+        if (from_save) cfg_.spec = state_->snapshot.spec;
     }
+    hold_for_battle_enter();
     return true;
 }
 
@@ -1217,6 +1220,11 @@ bool LiveSessionHost::replace_from_save(std::string save_path, bool allow_differ
         return false;
     }
     if (cfg_.on_replace_end) cfg_.on_replace_end(true);
+    {  // on_session_ready took the save's presentation and overlay: its snapshot holds them, the swap's later one does not
+        std::lock_guard<std::mutex> lk(state_->mu);
+        if (state_->staged_replace_snapshot) out_snap = std::move(*state_->staged_replace_snapshot);
+        state_->staged_replace_snapshot.reset();
+    }
 
     // Retire outgoing coordinator probes/checkpoints and publish new state BEFORE releasing tick 1.
     coordinator_.cancel_all();
@@ -1263,10 +1271,17 @@ bool LiveSessionHost::replace_from_save(std::string save_path, bool allow_differ
         state_->step_seq = 0;
         state_->active_owner = owner_.get();
     }
+    hold_for_battle_enter();
     if (!cfg_.start_paused && owner_) {
         owner_->begin_run();
     }
     return true;
+}
+
+// A campaign save taken in a battle starts in it: its first tick waits for the host's battle view as a battle entered
+// from the galaxy does (resume_after_battle_enter), so no tick runs uncaptured.
+void LiveSessionHost::hold_for_battle_enter() {
+    if (cfg_.hold_on_battle_enter && owner_ && battle_enter()) owner_->set_tick_hold(true);
 }
 
 std::shared_ptr<const SimOwnerPublication> LiveSessionHost::take_step_publication() {
