@@ -498,6 +498,8 @@ int run_gpu(const std::string& src_dir) {
                 const uint64_t warmed = warm.created;
                 Offscreen o;
                 CHECK(o.create(g, 64, 64));
+                render::Offscreen swap;  // as rhi::Swapchain's images
+                CHECK(swap.create(g.alloc, 64, 64, VK_FORMAT_B8G8R8A8_UNORM, "test.swapchain"));
                 render::OrbitCamera cam;
                 cam.distance = 5.0f;
                 const render::ViewMatrices vm = render::make_view(cam, 64, 64);
@@ -520,8 +522,16 @@ int run_gpu(const std::string& src_dir) {
                                              rhi::ImageState::TransferSrc, rhi::ImageState::TransferSrc, 0.0f, true));
                     CHECK(r.apply_frame_fade(*f, cmd, o.color.handle, o.color.view, bd.color_format, pt.extent,
                                              rhi::ImageState::TransferSrc, rhi::ImageState::TransferSrc, 0.5f, false));
-                    CHECK(r.apply_gamma(*f, cmd, o.color.handle, o.color.view, bd.color_format, pt.extent,
-                                        rhi::ImageState::TransferSrc, rhi::ImageState::TransferSrc, 2.2f));
+                    rhi::CopyImage shown;
+                    shown.image = o.color.handle;
+                    shown.extent = pt.extent;
+                    shown.format = bd.color_format;
+                    shown.before = rhi::ImageState::TransferSrc;
+                    rhi::CopyImage presented = shown;
+                    presented.image = swap.color.handle;
+                    presented.format = VK_FORMAT_B8G8R8A8_UNORM;
+                    presented.before = rhi::ImageState::Undefined;
+                    CHECK(r.draw_gamma(*f, cmd, shown, o.color.view, presented, swap.color.view, 2.2f));
                     CHECK(g.ring.end_frame(*f, {}));
                     g.ring.wait_idle();
                 }
@@ -533,6 +543,7 @@ int run_gpu(const std::string& src_dir) {
                 CHECK(st.taa && st.smaa && st.ssao);
                 CHECK(warmed > 0 && after == warmed);
                 o.destroy(g);
+                swap.destroy(g.alloc);
                 r.shutdown();  // saves the built-in VkPipelineCache next to the material one
             };
             bool first_loaded = true, second_loaded = false;
