@@ -44,11 +44,11 @@ bool stop(AppProbe& a, const std::string& step, const std::string& why) {
 // Waits until the dedicated galaxy's published tick is kTicksToRun past where it was when the step began.
 ScriptStep step_galaxy_runs(std::string name) {
     auto from = std::make_shared<std::optional<uint64_t>>();
-    return step_wait(std::move(name), [from](AppProbe& a) {
+    return step_wait_owner(std::move(name), [from](AppProbe& a) {
         if (!a.dedicated_live()) return stop(a, "galaxy runs", "the session is not on the dedicated sim thread");
         if (!*from) *from = a.live_tick();
         return a.live_tick() >= **from + kTicksToRun;
-    }, 3000);
+    }, 100);
 }
 
 ScriptStep step_menu(std::string name, ui::MenuAction act) {
@@ -76,14 +76,14 @@ void load_the_save(std::vector<ScriptStep>& s, const std::string& where, const s
         a.menu_action(act);
         return true;
     }, 10));
-    s.push_back(step_wait("loaded on the dedicated sim thread " + where, [loads, saved_tick, where](AppProbe& a) {
+    s.push_back(step_wait_owner("loaded on the dedicated sim thread " + where, [loads, saved_tick, where](AppProbe& a) {
         if (a.saves_loaded() == *loads || a.loaded_save() != save_path(a.saves_dir(), kSaveName)) return false;
         if (a.session() != nullptr) return stop(a, "load " + where, "the save loaded into an inline session");
         if (!a.dedicated_live() || a.screen() != Screen::Galactic) return false;
         if (a.live_tick() < *saved_tick) return false;  // the loaded session's first publication
         std::printf("dedicated: loaded %s %s, published tick %" PRIu64 "\n", kSaveName, where.c_str(), a.live_tick());
         return true;
-    }, 1200));
+    }, 60));
     s.push_back(step_galaxy_runs("galaxy ticks after the load " + where));
 }
 
@@ -106,10 +106,10 @@ void add_skirmish(std::vector<ScriptStep>& s) {
     const size_t buy = s.size();
     s.push_back(step_click_control(ui::dlg::kBuyUnits, "IDC_NEXT_BUTTON"));
     gate_steps(s, buy, no_buy_screen);
-    s.push_back(step_wait("skirmish battle on the dedicated sim thread", [](AppProbe& a) {
+    s.push_back(step_wait_owner("skirmish battle on the dedicated sim thread", [](AppProbe& a) {
         if (a.session() != nullptr) return stop(a, "skirmish", "the skirmish started on the inline session");
         return a.dedicated_live() && a.in_battle() && a.battle_active() && a.screen() == Screen::Battle && !a.battle_units().empty();
-    }, 6000));
+    }, 200));
 
     auto no_units = std::make_shared<bool>(false);
     s.push_back(step_select_all(no_units));
@@ -121,12 +121,12 @@ void add_skirmish(std::vector<ScriptStep>& s) {
         return true;
     }));
     s.push_back(step_move_ground());
-    s.push_back(step_wait("move routed", [](AppProbe& a) { return a.order_stats().moves >= 1; }, 600));
+    s.push_back(step_wait_owner("move routed", [](AppProbe& a) { return a.order_stats().moves >= 1; }, 30));
     gate_steps(s, unit_steps, no_units);
 
     s.push_back(step_hotkey("battle cam on", ui::hk::kMovieMode));
     auto from = std::make_shared<std::optional<uint32_t>>();
-    s.push_back(step_wait("battle cam runs", [from](AppProbe& a) {
+    s.push_back(step_wait_owner("battle cam runs", [from](AppProbe& a) {
         const std::optional<sim::BattleStats> stats = a.battle_stats();
         if (!stats) return stop(a, "battle cam", "no published battle facts");
         if (!*from) {
@@ -138,14 +138,14 @@ void add_skirmish(std::vector<ScriptStep>& s) {
             return true;
         }
         return stats->frames >= **from + 300;  // past the first shot: the chain picked again
-    }, 1800));
+    }, 60));
     s.push_back(step_shot("game_smoke_dedicated_battle_cam.png"));
     s.push_back(step_key("battle cam off", ui::vk::kEscape));
     s.push_back(step_wait("battle cam stopped", [](AppProbe& a) { return !a.battle_cam_active(); }, 300));
 
     const size_t fight = s.size();
     // step_combat counts frames as ticks, which only inline scripted play keeps; the owner ticks on the wall clock.
-    s.push_back(step_wait("attack the nearest enemy", [](AppProbe& a) {
+    s.push_back(step_wait_owner("attack the nearest enemy", [](AppProbe& a) {
         const int32_t me = a.local_player();
         const std::vector<ProbeUnit> units = a.battle_units();
         const auto mine = std::find_if(units.begin(), units.end(), [me](const ProbeUnit& u) { return u.owner == me && u.fights; });
@@ -164,15 +164,15 @@ void add_skirmish(std::vector<ScriptStep>& s) {
         std::printf("dedicated: %zu units attack %u, %.0f away\n", force.size(), static_cast<unsigned>(target->id), std::sqrt(distance2(*target)));
         a.submit_command(commands::ev::attack(static_cast<uint32_t>(target->id), std::move(force)));
         return true;
-    }, 600));
-    s.push_back(step_wait("attack routed", [](AppProbe& a) { return a.order_stats().attacks >= 1; }, 600));
+    }, 30));
+    s.push_back(step_wait_owner("attack routed", [](AppProbe& a) { return a.order_stats().attacks >= 1; }, 30));
     s.push_back(step_click_hud("b_fast_forward_t"));
-    s.push_back(step_wait("shots fired", [](AppProbe& a) {
+    s.push_back(step_wait_owner("shots fired", [](AppProbe& a) {
         const std::optional<sim::BattleStats> stats = a.battle_stats();
         if (!stats || stats->shots == 0) return false;
         std::printf("dedicated: battle frame %u, %" PRIu64 " shots\n", stats->frames, stats->shots);
         return true;
-    }, 9000));
+    }, 300));
     s.push_back(step_shot("game_smoke_dedicated_battle.png"));
     gate_steps(s, fight, no_units);
 
@@ -185,7 +185,7 @@ void add_skirmish(std::vector<ScriptStep>& s) {
         a.menu_action(act);
         return true;
     }, 10));
-    s.push_back(step_wait("skirmish save written", [written](AppProbe& a) { return a.saves_written() > *written; }, 600));
+    s.push_back(step_wait_owner("skirmish save written", [written](AppProbe& a) { return a.saves_written() > *written; }, 60));
 }
 
 }  // namespace
@@ -214,11 +214,11 @@ void add_dedicated_steps(std::vector<ScriptStep>& s) {
         a.menu_action(act);
         return true;
     }, 10));
-    s.push_back(step_wait("galaxy on the dedicated sim thread", [](AppProbe& a) {
+    s.push_back(step_wait_owner("galaxy on the dedicated sim thread", [](AppProbe& a) {
         if (a.screen() != Screen::Galactic) return false;
         if (a.session() != nullptr) return stop(a, "start", "the campaign started on the inline session");
         return a.dedicated_live() && a.galactic_settled();
-    }, 6000));
+    }, 200));
     close_auto_holocron(s);  // the campaign-start holocron holds the ticks (#2036: as inline play)
     s.push_back(step_galaxy_runs("galaxy ticks on the owner"));
     s.push_back(step_shot("game_smoke_dedicated_galaxy.png"));
@@ -264,14 +264,14 @@ void add_dedicated_steps(std::vector<ScriptStep>& s) {
         return true;
     }, 10));
     auto saved_tick = std::make_shared<uint64_t>(0);
-    s.push_back(step_wait("save written", [written, saved_tick](AppProbe& a) {
+    s.push_back(step_wait_owner("save written", [written, saved_tick](AppProbe& a) {
         if (a.saves_written() <= *written) return false;
         std::string desc, err;
         if (!read_save_header(save_path(a.saves_dir(), kSaveName), *saved_tick, desc, &err)) return stop(a, "save", err);
         if (*saved_tick == 0) fail(a, "save", "the file holds tick 0");
         std::printf("dedicated: saved %s at tick %" PRIu64 "\n", kSaveName, *saved_tick);
         return true;
-    }, 600));
+    }, 60));
     s.push_back(step_galaxy_runs("galaxy ticks after the save"));
     load_the_save(s, "in game", saved_tick);
     s.push_back(step_shot("game_smoke_dedicated_loaded.png"));

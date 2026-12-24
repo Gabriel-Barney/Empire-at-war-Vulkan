@@ -1,12 +1,12 @@
 // alamo_render output gamma [port] (src/gamma.hpp, shaders/gamma.hlsl).
 #include "gamma.hpp"
 
-#include <array>
 #include <cmath>
 #include <memory>
 #include <vector>
 
 #include "alamo/core/log.hpp"
+#include "full_screen_pass.hpp"
 #include "render_internal.hpp"
 #include "gamma_ps.h"
 #include "gamma_vs.h"
@@ -20,12 +20,12 @@ struct Push {
 };
 static_assert(sizeof(Push) == 32);
 constexpr VkShaderStageFlags kPushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;  // VS declares the block too
+constexpr VkFormat kSwapchainFormat = VK_FORMAT_B8G8R8A8_UNORM;  // rhi::Swapchain's first choice; another one is built on first use
 }  // namespace
 
-bool GammaPass::init(rhi::Context& ctx, rhi::Allocator& alloc, const rhi::PipelineCache& cache) {
+bool GammaPass::init(rhi::Context& ctx, rhi::Allocator&, const rhi::PipelineCache& cache) {
     shutdown();
     ctx_ = &ctx;
-    alloc_ = &alloc;
     cache_ = &cache;
     samplers_.init(ctx);
     set_ = detail::create_sampled_image_layout(ctx);
@@ -41,27 +41,20 @@ bool GammaPass::init(rhi::Context& ctx, rhi::Allocator& alloc, const rhi::Pipeli
 void GammaPass::shutdown() {
     if (!ctx_) return;
     const rhi::DeviceFns& fn = ctx_->vkd();
-    if (pipeline_) fn.vkDestroyPipeline(ctx_->device(), pipeline_, nullptr);
-    pipeline_ = VK_NULL_HANDLE;
-    pipeline_format_ = VK_FORMAT_UNDEFINED;
+    for (const Pipeline& p : pipelines_) fn.vkDestroyPipeline(ctx_->device(), p.pipe, nullptr);
+    pipelines_.clear();
     if (layout_) fn.vkDestroyPipelineLayout(ctx_->device(), layout_, nullptr);
     layout_ = VK_NULL_HANDLE;
     if (set_) fn.vkDestroyDescriptorSetLayout(ctx_->device(), set_, nullptr);
     set_ = VK_NULL_HANDLE;
-    scratch_.shutdown();
-    scratch_format_ = VK_FORMAT_UNDEFINED;
     cache_ = nullptr;
     samplers_.shutdown();
     ctx_ = nullptr;
-    alloc_ = nullptr;
 }
 
-bool GammaPass::ensure_pipeline(VkFormat format) {
-    if (pipeline_ && pipeline_format_ == format) return true;
-    if (pipeline_) {  // a colour format change happens with the GPU idle (resize / recreated targets)
-        ctx_->vkd().vkDestroyPipeline(ctx_->device(), pipeline_, nullptr);
-        pipeline_ = VK_NULL_HANDLE;
-    }
+VkPipeline GammaPass::pipeline(VkFormat format) {
+    for (const Pipeline& p : pipelines_)
+        if (p.format == format) return p.pipe;
     const std::vector<uint32_t> vs = rhi::spirv_from_bytes({g_gamma_vs, sizeof(g_gamma_vs)});
     const std::vector<uint32_t> ps = rhi::spirv_from_bytes({g_gamma_ps, sizeof(g_gamma_ps)});
     rhi::GraphicsPipelineDesc d;
@@ -73,45 +66,29 @@ bool GammaPass::ensure_pipeline(VkFormat format) {
     d.color_formats = {&format, 1};
     d.layout = layout_;
     d.name = "render.gamma";
-    pipeline_ = cache_->create_graphics(d);
-    pipeline_format_ = pipeline_ ? format : VK_FORMAT_UNDEFINED;
-    if (!pipeline_) log::errorf("render", "gamma pipeline could not be created");
-    return pipeline_ != VK_NULL_HANDLE;
-}
-
-bool GammaPass::ensure_scratch(VkFormat format, VkExtent2D ext) {
-    if (scratch_.has_color() && scratch_format_ == format && scratch_.extent().width == ext.width && scratch_.extent().height == ext.height)
-        return true;
-    if (scratch_.has_color()) ctx_->wait_idle();  // resize on the frame thread; the old image may be in flight
-    scratch_.shutdown();
-    rhi::RenderTargetDesc d;
-    d.color = rhi::from_vk(format);
-    d.name = "render.gamma_scratch";
-    if (d.color == rhi::Format::Undefined || !scratch_.init(*alloc_, d, ext)) {
-        scratch_format_ = VK_FORMAT_UNDEFINED;
-        return false;
+    const VkPipeline pipe = cache_->create_graphics(d);
+    if (!pipe) {
+        log::errorf("render", "gamma pipeline (format %d) could not be created", static_cast<int>(format));
+        return VK_NULL_HANDLE;
     }
-    scratch_format_ = format;
-    return true;
+    pipelines_.push_back({format, pipe});
+    return pipe;
 }
 
-bool GammaPass::record(rhi::Frame& frame, VkCommandBuffer cmd, VkImage color, VkImageView view, VkFormat format, VkExtent2D extent,
-                       rhi::ImageState state, rhi::ImageState after, float exponent) {
-    if (!ctx_ || !color || !view || extent.width == 0 || extent.height == 0) return false;
-    if (!ensure_scratch(format, extent) || !ensure_pipeline(format)) return false;
-    const VkDescriptorSet set = frame.descriptors(0).allocate(set_);
+bool GammaPass::warm(VkFormat format) { return pipeline(format) && pipeline(kSwapchainFormat); }
+
+bool GammaPass::record(rhi::Frame& frame, VkCommandBuffer cmd, const rhi::CopyImage& src, VkImageView src_view, const rhi::CopyImage& dst,
+                       VkImageView dst_view, float exponent) {
+    if (!ctx_ || !src.image || !src_view || !dst.image || !dst_view || src.extent.width == 0 || src.extent.height == 0 ||
+        dst.extent.width == 0 || dst.extent.height == 0)
+        return false;
+    const VkPipeline pipe = pipeline(dst.format);
     const VkSampler point = samplers_.get(rhi::SamplerKey::point_clamp());
-    if (!set || !point) return false;
+    if (!pipe || !point) return false;
+    const VkDescriptorSet set = frame.descriptors(0).allocate(set_);
+    if (!set) return false;
     const rhi::DeviceFns& fn = ctx_->vkd();
-    // 1. frame -> scratch (colour left in TransferSrc, scratch in ShaderRead).
-    rhi::CopyImage src;
-    src.image = color;
-    src.extent = extent;
-    src.format = format;
-    src.before = state;
-    src.after = rhi::ImageState::TransferSrc;
-    scratch_.copy_from(fn, cmd, src, VK_FILTER_NEAREST, rhi::ImageState::ShaderRead);
-    const VkDescriptorImageInfo ii{point, scratch_.color().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo ii{point, src_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     VkWriteDescriptorSet wr = rhi::vk_struct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
     wr.dstSet = set;
     wr.dstBinding = 0;
@@ -119,47 +96,33 @@ bool GammaPass::record(rhi::Frame& frame, VkCommandBuffer cmd, VkImage color, Vk
     wr.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     wr.pImageInfo = &ii;
     fn.vkUpdateDescriptorSets(ctx_->device(), 1, &wr, 0, nullptr);
-    // 2. scratch -> frame through pow().
-    rhi::cmd_barrier(fn, cmd, rhi::transition(color, rhi::ImageState::TransferSrc, rhi::ImageState::ColorAttachment));
-    auto ca = rhi::vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
-    ca.imageView = view;
-    ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    ca.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;  // every pixel is written
-    ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    auto ri = rhi::vk_struct<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
-    ri.renderArea = {{0, 0}, extent};
-    ri.layerCount = 1;
-    ri.colorAttachmentCount = 1;
-    ri.pColorAttachments = &ca;
-    fn.vkCmdBeginRendering(cmd, &ri);
-    VkViewport vp{};
-    vp.width = static_cast<float>(extent.width);
-    vp.height = static_cast<float>(extent.height);
-    vp.maxDepth = 1.0f;
-    fn.vkCmdSetViewport(cmd, 0, 1, &vp);
-    const VkRect2D sc{{0, 0}, extent};
-    fn.vkCmdSetScissor(cmd, 0, 1, &sc);
+    if (src.before != rhi::ImageState::ShaderRead)
+        rhi::cmd_barrier(fn, cmd, rhi::transition(src.image, src.before, rhi::ImageState::ShaderRead));
+    detail::begin_full_screen(fn, cmd, dst.image, dst_view, dst.extent, dst.before, VK_ATTACHMENT_LOAD_OP_DONT_CARE);
     Push pc{};
-    pc.texel[0] = 1.0f / static_cast<float>(extent.width);
-    pc.texel[1] = 1.0f / static_cast<float>(extent.height);
-    pc.texel[2] = static_cast<float>(extent.width);
-    pc.texel[3] = static_cast<float>(extent.height);
+    pc.texel[0] = 1.0f / static_cast<float>(src.extent.width);
+    pc.texel[1] = 1.0f / static_cast<float>(src.extent.height);
+    pc.texel[2] = static_cast<float>(src.extent.width) / static_cast<float>(dst.extent.width);
+    pc.texel[3] = static_cast<float>(src.extent.height) / static_cast<float>(dst.extent.height);
     pc.params[0] = exponent;
-    pc.params[1] = detail::unorm_dither_step(format);  // pow() lands between levels: dither (shaders/dither.hlsli)
-    fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
+    pc.params[1] = detail::unorm_dither_step(dst.format);  // pow() lands between levels: dither (shaders/dither.hlsli)
+    fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
     fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set, 0, nullptr);
     fn.vkCmdPushConstants(cmd, layout_, kPushStages, 0, sizeof pc, &pc);
     fn.vkCmdDraw(cmd, 3, 1, 0, 0);
     fn.vkCmdEndRendering(cmd);
-    if (after != rhi::ImageState::ColorAttachment) rhi::cmd_barrier(fn, cmd, rhi::transition(color, rhi::ImageState::ColorAttachment, after));
+    if (src.after != rhi::ImageState::ShaderRead)
+        rhi::cmd_barrier(fn, cmd, rhi::transition(src.image, rhi::ImageState::ShaderRead, src.after));
+    if (dst.after != rhi::ImageState::ColorAttachment)
+        rhi::cmd_barrier(fn, cmd, rhi::transition(dst.image, rhi::ImageState::ColorAttachment, dst.after));
     return true;
 }
 
 // ------------------------------------------------------------------------------------------- Renderer hook
 
-bool RendererCore::apply_gamma(rhi::Frame& frame, VkCommandBuffer cmd, VkImage color, VkImageView view, VkFormat format, VkExtent2D extent,
-                           rhi::ImageState state, rhi::ImageState after, float gamma) {
-    if (!(gamma >= 0.25f && gamma <= 4.0f) || std::fabs(gamma - 1.0f) < 1e-3f) return true;  // identity: nothing to do
+bool RendererCore::draw_gamma(rhi::Frame& frame, VkCommandBuffer cmd, const rhi::CopyImage& src, VkImageView src_view,
+                              const rhi::CopyImage& dst, VkImageView dst_view, float gamma) {
+    if (!(gamma >= 0.25f && gamma <= 4.0f) || std::fabs(gamma - 1.0f) < 1e-3f) return false;  // identity: a copy does it
     if (!ctx_) return false;
     if (!gamma_ && builtin_.warm) gamma_ = builtin_.warm->gamma.take();
     if (!gamma_) {
@@ -170,7 +133,7 @@ bool RendererCore::apply_gamma(rhi::Frame& frame, VkCommandBuffer cmd, VkImage c
             return false;
         }
     }
-    return gamma_->record(frame, cmd, color, view, format, extent, state, after, 1.0f / gamma);
+    return gamma_->record(frame, cmd, src, src_view, dst, dst_view, 1.0f / gamma);
 }
 
 }  // namespace alamo::render

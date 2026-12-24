@@ -10,6 +10,7 @@
 #include "AreaTex.h"    // third_party/smaa: areaTexBytes (RG8, AREATEX_WIDTH x AREATEX_HEIGHT)
 #include "SearchTex.h"  // third_party/smaa: searchTexBytes (R8, SEARCHTEX_WIDTH x SEARCHTEX_HEIGHT)
 #include "alamo/core/log.hpp"
+#include "full_screen_pass.hpp"
 #include "render_internal.hpp"
 #include "smaa_ps_blend.h"
 #include "smaa_ps_edge.h"
@@ -185,13 +186,13 @@ bool SmaaPass::ensure_lookup(const rhi::DeviceFns& fn, VkCommandBuffer cmd) {
     return true;
 }
 
-void SmaaPass::write_sets(VkImageView scratch_view) {
+void SmaaPass::write_sets(VkImageView scene_view) {
     const VkSampler linear = samplers_.get(rhi::SamplerKey::linear_clamp());
     const VkSampler point = samplers_.get(rhi::SamplerKey::point_clamp());
     // Bindings 0..2 per pass; every binding is written (the lookup texture stands in where a pass reads nothing).
-    const VkImageView views[3][3] = {{scratch_view, area_.view, area_.view},
+    const VkImageView views[3][3] = {{scene_view, area_.view, area_.view},
                                      {edges_.color().view, area_.view, search_.view},
-                                     {scratch_view, weights_.color().view, area_.view}};
+                                     {scene_view, weights_.color().view, area_.view}};
     for (int s = 0; s < 3; ++s) {
         VkDescriptorImageInfo ii[5]{};
         for (int i = 0; i < 3; ++i) {
@@ -211,7 +212,7 @@ void SmaaPass::write_sets(VkImageView scratch_view) {
         }
         ctx_->vkd().vkUpdateDescriptorSets(ctx_->device(), 5, w, 0, nullptr);
     }
-    set_views_[0] = scratch_view;
+    set_views_[0] = scene_view;
     set_views_[1] = edges_.color().view;
     set_views_[2] = weights_.color().view;
 }
@@ -228,25 +229,21 @@ VkPipeline SmaaPass::blend_pipeline(VkFormat format) {
     return blend;
 }
 
-bool SmaaPass::record(VkCommandBuffer cmd, rhi::RenderTarget& scene, rhi::RenderTarget& scratch) {
-    if (!ctx_ || !layout_ || !scene.has_color() || !scratch.has_color()) return false;
+bool SmaaPass::record(VkCommandBuffer cmd, rhi::RenderTarget& scene, const rhi::CopyImage& dst, VkImageView dst_view) {
+    if (!ctx_ || !layout_ || !scene.has_color() || !dst.image || !dst_view) return false;
     const VkExtent2D ext = scene.extent();
-    if (scratch.extent().width != ext.width || scratch.extent().height != ext.height ||
-        scratch.color().format != scene.color().format)
-        return false;
+    if (dst.extent.width != ext.width || dst.extent.height != ext.height) return false;
     const rhi::DeviceFns& fn = ctx_->vkd();
-    const VkPipeline blend = blend_pipeline(scene.color().vk_format());
+    const VkPipeline blend = blend_pipeline(dst.format);
     if (!blend) return false;
     if (!ensure_targets(ext) || !ensure_lookup(fn, cmd)) return false;
-    if (set_views_[0] != scratch.color().view || set_views_[1] != edges_.color().view ||
+    if (set_views_[0] != scene.color().view || set_views_[1] != edges_.color().view ||
         set_views_[2] != weights_.color().view) {
         if (set_views_[0]) ctx_->wait_idle();  // the sets may be bound by frames in flight (rare: resize)
-        write_sets(scratch.color().view);
+        write_sets(scene.color().view);
     }
 
-    scratch.copy_from(fn, cmd, detail::copy_of(scene, rhi::ImageState::ColorAttachment), VK_FILTER_NEAREST,
-                      rhi::ImageState::ShaderRead);
-    scene.set_color_state(rhi::ImageState::ColorAttachment);
+    scene.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
     Push pc{};
     pc.metrics[0] = 1.0f / static_cast<float>(ext.width);
     pc.metrics[1] = 1.0f / static_cast<float>(ext.height);
@@ -268,9 +265,11 @@ bool SmaaPass::record(VkCommandBuffer cmd, rhi::RenderTarget& scene, rhi::Render
     full(weights_pipe_, sets_[1]);
     weights_.end_rendering(fn, cmd);
     weights_.transition_color(fn, cmd, rhi::ImageState::ShaderRead);
-    detail::begin_target(fn, cmd, scene, false, nullptr, false, false);
+    detail::begin_full_screen(fn, cmd, dst.image, dst_view, ext, dst.before, VK_ATTACHMENT_LOAD_OP_DONT_CARE);
     full(blend, sets_[2]);
     fn.vkCmdEndRendering(cmd);
+    if (dst.after != rhi::ImageState::ColorAttachment)
+        rhi::cmd_barrier(fn, cmd, rhi::transition(dst.image, rhi::ImageState::ColorAttachment, dst.after));
     return true;
 }
 

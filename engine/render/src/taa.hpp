@@ -12,12 +12,12 @@
 // from; discard() puts it back, so the next frame jitters, reprojects and sees object motion as if this one had not been
 // drawn. The GPU side needs nothing: the frame only read history[cur ^ 1] and wrote history[cur], which the next frame
 // overwrites. keep() forgets the saved state (the frame stands); reset() and a non-provisional begin_frame() do too.
-// Velocity pass: the opaque items of instances that moved are drawn again into an RGBA32F target (taa_velocity.hlsl),
-// depth-tested against the finished scene depth, writing where each visible surface point stood in the previous image.
+// Velocity pass: the opaque items of instances that moved are drawn again into an RGBA16F target (taa_velocity.hlsl),
+// depth-tested against the finished scene depth, writing how far each visible surface point moved since the previous image.
 // The resolve uses it at the nearest-depth pixel instead of the camera-only reprojection.
 // [port] FSR (alamo/render/upscale.hpp, src/fsr.cpp): with set_upscale_jitter(phases > 0) the same pass runs FSR's side
 // instead of the resolve - begin_frame() jitters with FSR's sequence (upscale_jitter_pixels) and upscale_inputs() replaces
-// resolve(): the movers' velocity pass, then one full-screen pass writing FSR's motion vectors (RG32F, uv units) and a
+// resolve(): the movers' velocity pass, then one full-screen pass writing FSR's motion vectors (RG16F, render pixels) and a
 // copy of the scene depth (R32F) at the render size. No colour history is kept (FSR keeps its own). A provisional frame
 // (BM2b) can be discarded here as with TAA, but FSR's internal history keeps it.
 // [port] #1374 reactive mask: resolve() and upscale_inputs() first clear an R8 target at the render size and let the scene
@@ -143,8 +143,8 @@ private:
     VkFormat velocity_depth_format_ = VK_FORMAT_UNDEFINED;  // scene depth format the velocity pipelines were made for
     rhi::RenderTarget history_[2];
     rhi::RenderTarget depth_history_[2];  // R32F linear view distance of the frame each history slot was resolved from
-    rhi::RenderTarget velocity_;          // RGBA32F: previous uv, previous NDC depth, 1 = written (movers only)
-    rhi::RenderTarget upscale_motion_;    // [port] FSR / XeSS: RG32F motion vectors (uv units, current -> previous)
+    rhi::RenderTarget velocity_;          // RGBA16F: move to the previous pixel, previous view distance, 1 = written (movers only)
+    rhi::RenderTarget upscale_motion_;    // [port] FSR / XeSS: RG16F motion vectors (render pixels, current -> previous)
     rhi::RenderTarget upscale_depth_;     // [port] FSR / XeSS: R32F copy of the 0..1 scene depth
     rhi::RenderTarget reactive_;          // #1374 R8 reactive mask (render size)
     uint32_t last_reactive_ = 0;

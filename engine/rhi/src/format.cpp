@@ -18,6 +18,8 @@ constexpr FormatInfo kFormats[] = {
     {"BC1", VK_FORMAT_BC1_RGBA_UNORM_BLOCK, 4, 4, 8, true, false, false},
     {"BC2", VK_FORMAT_BC2_UNORM_BLOCK, 4, 4, 16, true, false, false},
     {"BC3", VK_FORMAT_BC3_UNORM_BLOCK, 4, 4, 16, true, false, false},
+    {"R16F", VK_FORMAT_R16_SFLOAT, 1, 1, 2, false, false, false},
+    {"RG16F", VK_FORMAT_R16G16_SFLOAT, 1, 1, 4, false, false, false},
     {"RGBA16F", VK_FORMAT_R16G16B16A16_SFLOAT, 1, 1, 8, false, false, false},
     {"R32F", VK_FORMAT_R32_SFLOAT, 1, 1, 4, false, false, false},
     {"RG32F", VK_FORMAT_R32G32_SFLOAT, 1, 1, 8, false, false, false},

@@ -4,7 +4,8 @@
 //
 // Options instead of per-file copies: a D32F depth attachment of the same size or none, RGBA8 or BGRA8 colour (the
 // swapchain format of a windowed run), and the colour image's debug name. The colour image is always a colour
-// attachment, transfer source (copied to `readback`) and transfer destination (cleared / blitted into).
+// attachment, sampled (Renderer::draw_gamma), transfer source (copied to `readback`) and transfer destination (cleared /
+// blitted into).
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -39,7 +40,8 @@ struct Offscreen {
         cd.width = w;
         cd.height = h;
         cd.mips = 1;
-        cd.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        cd.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                   VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         cd.name = d.name;
         if (!a.create_image(cd, color)) return false;
         if (d.depth) {

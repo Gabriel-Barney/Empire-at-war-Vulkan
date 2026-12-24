@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "alamo/core/log.hpp"
+#include "full_screen_pass.hpp"
 #include "render_internal.hpp"
 #include "frame_fade_ps.h"
 #include "frame_fade_vs.h"
@@ -122,27 +123,8 @@ bool FrameFadePass::record(rhi::Frame& frame, VkCommandBuffer cmd, VkImage color
             wr.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
             wr.pImageInfo = &ii;
             fn.vkUpdateDescriptorSets(ctx_->device(), 1, &wr, 0, nullptr);
-            // #1349: also when already an attachment (a same-layout barrier after another pass's writes).
-            rhi::cmd_barrier(fn, cmd, rhi::transition(color, cur, rhi::ImageState::ColorAttachment));
+            detail::begin_full_screen(fn, cmd, color, view, extent, cur, VK_ATTACHMENT_LOAD_OP_LOAD);  // blended over the frame
             cur = rhi::ImageState::ColorAttachment;
-            auto ca = rhi::vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
-            ca.imageView = view;
-            ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-            ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;  // blended over the frame
-            ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-            auto ri = rhi::vk_struct<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
-            ri.renderArea = {{0, 0}, extent};
-            ri.layerCount = 1;
-            ri.colorAttachmentCount = 1;
-            ri.pColorAttachments = &ca;
-            fn.vkCmdBeginRendering(cmd, &ri);
-            VkViewport vp{};
-            vp.width = static_cast<float>(extent.width);
-            vp.height = static_cast<float>(extent.height);
-            vp.maxDepth = 1.0f;
-            fn.vkCmdSetViewport(cmd, 0, 1, &vp);
-            const VkRect2D sc{{0, 0}, extent};
-            fn.vkCmdSetScissor(cmd, 0, 1, &sc);
             Push pc{};
             pc.texel[0] = 1.0f / static_cast<float>(extent.width);
             pc.texel[1] = 1.0f / static_cast<float>(extent.height);

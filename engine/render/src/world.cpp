@@ -212,6 +212,7 @@ bool WorldRenderer::init(Renderer& renderer, const terrain::TerrainMesh& mesh, c
     };
     RendererCore& r = renderer_core(renderer);
     r_ = &r;
+    rhi::UploadBatch batch(*r.up_);  // the blend and material textures share submits
     textures_src_ = textures;
     options_ = options;
     caches_ = std::make_unique<XConstCache[]>(terrain::kMaterialSlots);
@@ -279,7 +280,7 @@ bool WorldRenderer::init(Renderer& renderer, const terrain::TerrainMesh& mesh, c
                 d.name = "world.blend";
                 ok = ok && tp.blend_texture.size() == terrain::kBlendTextureBytes && r.alloc_->create_image(d, pg.blend);
                 if (ok) {
-                    const rhi::UploadTicket t = r.up_->upload_image_chain(pg.blend, tp.blend_texture);
+                    const rhi::UploadTicket t = r.up_->upload_image_chain(pg.blend, tp.blend_texture, rhi::ImageState::ShaderRead, &batch);
                     ok = static_cast<bool>(t);
                     if (ok) tickets_.push_back(t);
                 }
@@ -339,9 +340,10 @@ bool WorldRenderer::init(Renderer& renderer, const terrain::TerrainMesh& mesh, c
             t.fallback = true;
             log::warnf("render", "world: texture %s not found, using a fallback", t.name.c_str());
         }
-        if (!r.upload_texture(t, a ? *a : fb)) return fail("texture upload failed: " + t.name);
+        if (!r.upload_texture(t, a ? *a : fb, &batch)) return fail("texture upload failed: " + t.name);
         tickets_.push_back(t.ticket);
     }
+    if (!batch.submit()) return fail("world upload submit failed");
     stats_ = {};
     stats_.patches = static_cast<uint32_t>(patches_.size());
     stats_.water_patches = static_cast<uint32_t>(water_patches_.size());
