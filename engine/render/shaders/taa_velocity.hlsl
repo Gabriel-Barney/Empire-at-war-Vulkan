@@ -13,6 +13,8 @@
 // rigidly (its skeleton animation is not: that stays with the clip).
 // SKINNED: vertex layout with the palette index in NORMAL.w (RSkin*); otherwise the static layout (no NORMAL read).
 
+#include "taa_common.hlsli"
+
 [[vk::binding(0, 0)]] cbuffer FrameCB {
     float4 View[4];
     float4 Proj[4];
@@ -48,12 +50,6 @@ struct VelPush {
 
 // Depth nudge towards the camera (NDC): the scene's own shaders round differently from this one.
 static const float kDepthBias = 3e-6;
-static const float kHalfMax = 65504.0;  // largest half float
-
-// View distance of a 0..1 NDC depth (taa.hlsl twin).
-float LinearDepth(float4 dp, float ndc) {
-    return dp.z > 0.5 ? dp.y / (ndc + dp.x) : (dp.y - ndc) / dp.x;
-}
 
 struct VSIn {
     [[vk::location(0)]] float3 Pos : POSITION;

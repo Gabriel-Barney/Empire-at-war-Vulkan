@@ -19,6 +19,8 @@
 // SHARPEN: history -> scene colour, unsharp mask of the 4 neighbours by Params.z, clamped to their min / max, then dithered
 //   by DepthCur.w (dither.hlsli): the RGBA16F history holds gradients finer than the 8-bit scene colour can.
 
+#include "taa_common.hlsli"
+
 struct TaaPush {
     float4 Reproj[4];   // rows (column-vector convention): float4(ndc.xy, depth, 1) -> previous clip
     float4 Texel;       // 1 / width, 1 / height, width, height
@@ -28,16 +30,9 @@ struct TaaPush {
 };
 [[vk::push_constant]] TaaPush PC;
 
-static const float kHalfMax = 65504.0;  // largest half float (the RG16F / RGBA16F motion targets)
-
 float4 VSMain(uint id : SV_VertexID) : SV_Position {
     const float2 p = float2((id << 1) & 2, id & 2);
     return float4(p * 2.0 - 1.0, 0.0, 1.0);
-}
-
-// View distance of a 0..1 NDC depth (CPU twin: taa_linear_depth in taa.cpp).
-float LinearDepth(float4 dp, float ndc) {
-    return dp.z > 0.5 ? dp.y / (ndc + dp.x) : (dp.y - ndc) / dp.x;
 }
 
 #ifdef RESOLVE
