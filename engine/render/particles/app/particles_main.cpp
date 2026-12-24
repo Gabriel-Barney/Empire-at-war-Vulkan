@@ -365,10 +365,10 @@ int run_showcase(const Opt& opt) {
     }
     const ParticleFrameStats st = pr.last_stats();
     const WorldStats ws = world.stats();
-    std::printf("particles: %u systems (%s), %u frames: %u drawn, %u culled, %u draw calls (max %u), %u sorted emitters, "
+    std::printf("particles: %u systems (%s), %u frames: %u drawn, %u culled, %u draw calls (max %u), %u sorted emitters (%u sort dispatches), "
                 "%u live particles, %llu spawned, %llu dropped, %u restarts, %u textures (%u pending)\n",
                 n, files ? "shipped" : "synthetic", static_cast<unsigned>(opt.frames), st.systems_drawn, st.systems_culled,
-                st.draw_calls, max_draws, st.sorted_emitters, ws.live_particles, static_cast<unsigned long long>(ws.spawned),
+                st.draw_calls, max_draws, st.sorted_emitters, st.sort_dispatches, ws.live_particles, static_cast<unsigned long long>(ws.spawned),
                 static_cast<unsigned long long>(ws.dropped), restarts, st.textures, st.textures_pending);
     for (const SystemPtr& s : systems) std::printf("  %s (%zu emitters)\n", s->name.c_str(), s->emitters.size());
     const std::string png = !opt.png.empty() ? opt.png
