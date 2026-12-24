@@ -69,6 +69,8 @@ void test_formats() {
     CHECK(subresource_size(Format::RGBA32F, 3, 5) == 240 && to_vk(Format::RGBA32F) == VK_FORMAT_R32G32B32A32_SFLOAT);
     CHECK(subresource_size(Format::RG32F, 2, 2) == 32 && to_vk(Format::RG32F) == VK_FORMAT_R32G32_SFLOAT);
     CHECK(subresource_size(Format::RGBA16F, 2, 2) == 32);
+    CHECK(subresource_size(Format::R16F, 3, 2) == 12 && to_vk(Format::R16F) == VK_FORMAT_R16_SFLOAT);
+    CHECK(subresource_size(Format::RG16F, 3, 2) == 24 && to_vk(Format::RG16F) == VK_FORMAT_R16G16_SFLOAT);
     CHECK(subresource_size(Format::B4G4R4A4, 3, 3) == 18 && to_vk(Format::B4G4R4A4) == VK_FORMAT_B4G4R4A4_UNORM_PACK16);
     CHECK(to_vk(Format::R4G4B4A4) == VK_FORMAT_R4G4B4A4_UNORM_PACK16 && subresource_size(Format::R4G4B4A4, 2, 1) == 4);
     CHECK(volume_mip_size(Format::RGBA8, 4, 4, 4, 0) == 256 && volume_mip_size(Format::RGBA8, 4, 4, 4, 1) == 32);
@@ -1605,6 +1607,79 @@ void test_render_target(Gpu& g) {
     scene.shutdown();
 }
 
+// The 16-bit float targets: cleared and drawn as a colour attachment, then sampled, and their texels copied out.
+void test_half_targets(Gpu& g) {
+    const DeviceFns& fn = g.ctx.vkd();
+    struct Case {
+        Format format;
+        uint32_t channels;
+    };
+    for (const Case& c : {Case{Format::R16F, 1}, Case{Format::RG16F, 2}}) {
+        CHECK(g.ctx.format_supported(to_vk(c.format), VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT));
+        RenderTarget rt;
+        RenderTargetDesc d;
+        d.color = c.format;
+        d.width = d.height = kSize;
+        d.name = format_info(c.format).name;
+        CHECK(rt.init(g.alloc, d, {kSize, kSize}));
+        const VkFormat vk = to_vk(c.format);
+        GraphicsPipelineDesc pd;
+        pd.vs_spirv = g.tri_vs;
+        pd.fs_spirv = g.tri_ps;
+        pd.vs_entry = "tri_vs";
+        pd.fs_entry = "tri_ps";
+        pd.raster.cull = VK_CULL_MODE_NONE;
+        pd.color_formats = {&vk, 1};
+        pd.layout = g.layout;
+        const VkPipeline pipe = g.cache.create_graphics(pd);
+        const uint32_t texel = format_info(c.format).bytes_per_block;
+        Buffer rb;
+        CHECK(g.alloc.create_buffer(kSize * kSize * texel, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Readback, rb));
+        CHECK(pipe != VK_NULL_HANDLE);
+        if (pipe && rt.has_color() && rb) {
+            g.descriptors.reset();
+            CHECK(g.ctx.immediate_submit([&](VkCommandBuffer cmd) {
+                ClearValues cv;
+                cv.color[0] = 0.25f;
+                cv.color[1] = 0.5f;
+                rt.begin_rendering(fn, cmd, &cv);
+                const PushData push{{1.0f, -300.5f, 0.0f, 1.0f}, 0.0f};  // outside 0..1, signed: a motion vector
+                fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+                fn.vkCmdPushConstants(cmd, g.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
+                fn.vkCmdDraw(cmd, 3, 1, 0, 0);
+                rt.end_rendering(fn, cmd);
+                rt.transition_color(fn, cmd, ImageState::ShaderRead);
+                record_begin(g, cmd, 0, 0, 0);
+                record_textured(g, cmd, rt.color(), 0.0f);
+                record_end_readback(g, cmd);
+                rt.transition_color(fn, cmd, ImageState::TransferSrc);
+                VkBufferImageCopy copy{};
+                copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                copy.imageExtent = {kSize, kSize, 1};
+                fn.vkCmdCopyImageToBuffer(cmd, rt.color().handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb.handle, 1, &copy);
+                const VkMemoryBarrier2 mb = memory_barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                                           VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+                cmd_barrier(fn, cmd, {}, {}, std::span<const VkMemoryBarrier2>(&mb, 1));
+            }));
+            const uint8_t clear_g = c.channels > 1 ? 128 : 0;
+            CHECK(close_to(g.pixel(2, 2), Rgba{64, clear_g, 0, 255}));  // missing channels sample as (0, 0, 1)
+            CHECK(close_to(g.pixel(32, 32), Rgba{255, 0, 0, 255}));
+            g.alloc.invalidate(rb.alloc);
+            const auto half = [&](uint32_t x, uint32_t y, uint32_t channel) {
+                uint16_t v = 0;
+                std::memcpy(&v, static_cast<const uint8_t*>(rb.mapped()) + (static_cast<size_t>(y) * kSize + x) * texel + channel * 2, 2);
+                return v;
+            };
+            CHECK(half(2, 2, 0) == 0x3400 && half(32, 32, 0) == 0x3C00);                             // 0.25, 1.0
+            if (c.channels > 1) CHECK(half(2, 2, 1) == 0x3800 && half(32, 32, 1) == 0xDCB2);  // 0.5, -300.5
+        }
+        g.ctx.wait_idle();
+        if (pipe) fn.vkDestroyPipeline(g.ctx.device(), pipe, nullptr);
+        g.alloc.destroy(rb);
+        rt.shutdown();
+    }
+}
+
 // Two-sided stencil with dynamic stencil ops: front faces increment, back faces decrement (wrap).
 void test_stencil(Gpu& g) {
     const Format ds = pick_depth_stencil_format(g.ctx);
@@ -2301,6 +2376,7 @@ int run_gpu() {
         test_volume(g);
         test_argb4(g);
         test_render_target(g);
+        test_half_targets(g);
         test_stencil(g);
         test_timer(g);
         test_pipeline_feedback(g);

@@ -71,7 +71,7 @@ private:
         VkPipeline pipe;
     };
     std::vector<Apply> apply_;  // per scene colour format + sample count (kept until shutdown: frames in flight may use them)
-    rhi::RenderTarget ao_a_, ao_b_;  // half res, RG32F (visibility, view distance)
+    rhi::RenderTarget ao_a_, ao_b_;  // half res, RG16F (visibility, view distance)
     bool targets_ = false;
 };
 
