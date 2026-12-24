@@ -110,7 +110,7 @@ void test_live_capture_and_chrome_trace() {
     FrameTimes f = make_frame(50, profile::Mode::SpaceBattle, 18.0f, t0);
     ov.mark_gpu_slot(0, f.frame_index, f.start_ns, f.mode);
     ov.add_frame(f);
-    ov.record_gpu_slot(0, {{"frame", 7.5f}, {"scene", 5.2f}, {"hud", 0.6f}});
+    ov.record_gpu_slot(0, {{"frame", 7.5f}, {"scene", 5.2f}, {"scene.opaque", 4.1f}, {"hud", 0.6f}});
 
     const FrameOverlay::CaptureData cap = ov.end_capture(12.5, false);
     CHECK(!ov.capturing());
@@ -128,6 +128,10 @@ void test_live_capture_and_chrome_trace() {
     CHECK(trace.find("\"GPU\"") != std::string::npos);
     CHECK(trace.find("\"frame [space]\"") != std::string::npos);
     CHECK(trace.find("\"world_render\"") != std::string::npos);
+    // A nested scope is listed with the frame but has no span of its own next to its parent.
+    CHECK(trace.find("\"scene.opaque\":4.100") != std::string::npos);
+    CHECK(trace.find("\"name\":\"scene\"") != std::string::npos);
+    CHECK(trace.find("\"name\":\"scene.opaque\"") == std::string::npos);
     CHECK(trace.find("\"tick [space]\"") != std::string::npos);
     CHECK(trace.find("\"test.trace_zone\"") != std::string::npos);
     CHECK(trace.find("\"gpu [space]\"") != std::string::npos);

@@ -7,6 +7,7 @@
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/render/convert.hpp"
+#include "alamo/rhi/timer.hpp"
 #include "render_internal.hpp"
 #include "world_clip.hpp"
 
@@ -1081,11 +1082,13 @@ bool RendererCore::world_prepass(rhi::Frame& frame, VkCommandBuffer cmd, const V
     xo.shadows = false;
     xo.post = false;
 
+    rhi::GpuTimer* const gt = opts.gpu_timer && opts.gpu_timer->enabled() ? opts.gpu_timer : nullptr;
     // ---- Sky cube: the skydome objects into the 6 faces (re-rendered when the environment / sky list changed).
     if (w.sky_cube_) {
         bool sky_ready = true;
         for (const Instance& s : w.sky_) sky_ready = sky_ready && s.model && s.model->resident();
         if (!w.sky_cube_valid_ || (w.sky_dirty_ && sky_ready)) {
+            const rhi::GpuTimerScope cube_scope(gt, cmd, "world.sky_cube");
             const VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 6};
             // From the tracked state: waits for the previous frame's fragment reads before overwriting.
             rhi::cmd_barrier(fn, cmd, rhi::transition(w.sky_cube_.handle, w.sky_cube_state_, rhi::ImageState::TransferDst, all));
@@ -1163,6 +1166,7 @@ bool RendererCore::world_prepass(rhi::Frame& frame, VkCommandBuffer cmd, const V
     };
     // ---- Reflection: mirrored camera, keep z >= height - offset; white clear + the skydome objects first.
     if (w.reflection_ && water_detail >= 1) {
+        const rhi::GpuTimerScope reflection_scope(gt, cmd, "world.reflection");
         rhi::RenderTarget& rt = w.reflection_->rt;
         const uint32_t n = rt.extent().width;
         ViewMatrices mv = WorldRenderer::mirrored_view(view, h);
@@ -1188,6 +1192,7 @@ bool RendererCore::world_prepass(rhi::Frame& frame, VkCommandBuffer cmd, const V
     }
     // ---- Refraction: the camera, keep z <= height + offset (what is under the surface).
     if (w.refraction_ && water_detail >= 2) {
+        const rhi::GpuTimerScope refraction_scope(gt, cmd, "world.refraction");
         rhi::RenderTarget& rt = w.refraction_->rt;
         const uint32_t n = rt.extent().width;
         ViewMatrices rv = view;

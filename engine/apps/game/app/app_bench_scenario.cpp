@@ -12,8 +12,8 @@
 //   the view (galactic or battle) shown at that first frame; the other view keeps its own camera. camera_anchor start
 //   adds that view's own camera target at that frame to every key's target.
 //   GPU timers (t06): a GpuTimer over every frame ("frame" around the whole command buffer, the renderer's own scopes
-//   inside: world / scene / ao / post / taa); a slot's results are read when the slot comes round again (FrameRing
-//   guarantees that frame finished) and kept only when that frame counted; the last frames are read after a wait_idle.
+//   inside, listed at BenchReport::gpu_ms in benchmark.hpp); a slot's results are read when the slot comes round again
+//   (FrameRing guarantees that frame finished) and kept only when that frame counted; the last frames are read after a wait_idle.
 #include "game_app.hpp"
 #include "bench_threaded.hpp"
 
