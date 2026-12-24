@@ -3138,6 +3138,7 @@ int run_gpu(const std::string& src_dir) {
                         CHECK(render_frame(g, rr, o2, v, scene.instances(), nullptr, &st, render::DrawMode::Lit, ro, nullptr, scene.sky()));
                     }
                     CHECK(ws.terrain_draws > 0 && ws.visible_patches > 0 && mst.instances > 0);
+                    CHECK(ws.overview_baked_draws == 0);  // #1954 the main view keeps the layered passes
                     CHECK(scene.water().enabled == (ms.water != 0));
                     if (ms.water == 1) {
                         CHECK(ws.water_draws > 0 && ws.reflection && ws.refraction);
