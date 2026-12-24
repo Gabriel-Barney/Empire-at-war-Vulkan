@@ -623,8 +623,9 @@ uint32_t RendererCore::world_draw_terrain(rhi::Frame& frame, VkCommandBuffer cmd
     const bool mirrored = terrain_view == TerrainView::Reflection;
     const bool main_scene = terrain_view == TerrainView::Main || terrain_view == TerrainView::Overview;
     std::optional<TerrainDraws> result;
-    if (terrain_view != TerrainView::Main) result = world_draw_baked(frame, cmd, view, cull ? *cull : view.view_proj, width, height, mirrored);
-    if (!result) result = world_draw_splats(frame, cmd, view, cull ? *cull : view.view_proj, width, height, mirrored);
+    const Mat4& visible = cull ? *cull : view.view_proj;
+    if (terrain_view != TerrainView::Main) result = world_draw_baked(frame, cmd, view, visible, width, height, mirrored);
+    if (!result) result = world_draw_splats(frame, cmd, view, visible, width, height, mirrored);
     WorldStats& stats = world_->stats_;
     if (main_scene) {
         stats.visible_patches = result->visible;

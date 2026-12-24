@@ -504,7 +504,7 @@ private:
         uint32_t visible = 0, draws = 0, pending = 0, baked = 0;
         uint64_t triangles = 0;
     };
-    // Returns the draws still waiting for a pipeline.
+    // `cull`: view-projection to cull patches with (null: the view's own). Returns the draws still waiting for a pipeline.
     uint32_t world_draw_terrain(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, uint32_t width, uint32_t height,
                                 TerrainView terrain_view, const Mat4* cull = nullptr);
     TerrainDraws world_draw_splats(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, const Mat4& cull,
