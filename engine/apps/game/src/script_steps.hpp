@@ -1,12 +1,17 @@
 // Command builders shared by the smoke programs. Only app_script.hpp is needed by the host.
 #pragma once
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cinttypes>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <set>
+#include <string>
 
 #include "alamo/core/ascii.hpp"
 #include "alamo/game/app_script.hpp"
@@ -30,6 +35,9 @@ struct ClickState {
 bool click_at(ClickState& c, alamo::ui::InputFrame& f, int32_t x, int32_t y, alamo::ui::Button b, bool shift = false);
 // Done once `cond` holds.
 ScriptStep step_wait(std::string name, std::function<bool(AppProbe&)> cond, uint32_t timeout = 3600);
+// step_wait for what a dedicated sim owner does on the wall clock (ticks, saves, loads): fails the run after `seconds` of real
+// time. step_wait's limit counts drawn frames, which a fast machine runs out of first (300 ticks are 10 s: 1800 frames at 180 fps).
+ScriptStep step_wait_owner(std::string name, std::function<bool(AppProbe&)> cond, int seconds);
 // A left click on a control of `dialog` once that dialog is the topmost one.
 ScriptStep step_click_control(std::string dialog, std::string control);
 // Selects list row `row` like a player: click the first row (selects + focuses the list), then Down until it is reached.

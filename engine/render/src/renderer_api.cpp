@@ -21,9 +21,9 @@ const Lighting& Renderer::lighting() const { return core_->lighting(); }
 void Renderer::set_time(float seconds) { core_->set_time(seconds); }
 void Renderer::set_anisotropy(uint32_t level) { core_->set_anisotropy(level); }
 void Renderer::set_texture_reduction(uint32_t mips) { core_->set_texture_reduction(mips); }
-bool Renderer::apply_gamma(rhi::Frame& frame, VkCommandBuffer cmd, VkImage color, VkImageView view, VkFormat format,
-                           VkExtent2D extent, rhi::ImageState state, rhi::ImageState after, float gamma) {
-    return core_->apply_gamma(frame, cmd, color, view, format, extent, state, after, gamma);
+bool Renderer::draw_gamma(rhi::Frame& frame, VkCommandBuffer cmd, const rhi::CopyImage& src, VkImageView src_view, const rhi::CopyImage& dst,
+                          VkImageView dst_view, float gamma) {
+    return core_->draw_gamma(frame, cmd, src, src_view, dst, dst_view, gamma);
 }
 bool Renderer::apply_frame_fade(rhi::Frame& frame, VkCommandBuffer cmd, VkImage color, VkImageView view, VkFormat format,
                                 VkExtent2D extent, rhi::ImageState state, rhi::ImageState after, float alpha, bool capture) {

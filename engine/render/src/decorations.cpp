@@ -783,7 +783,7 @@ void RendererCore::world_draw_decorations(rhi::Frame& frame, VkCommandBuffer cmd
         return;
     }
     translated_fill(ps, cc, true, g.int_bool);
-    WorldRenderer::copy_region(reg.ptr, cc, g.int_bool);
+    w.write_region(reg.ptr, cc, *g.tp);
     rhi::TextureBinding tb[rhi::kTextureSlots];
     const uint32_t ntb = translated_textures(ps, g, tb);
     if (ntb) rhi::write_textures(*ctx_, tex, std::span<const rhi::TextureBinding>(tb, ntb));

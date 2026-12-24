@@ -6,7 +6,7 @@
 //   GPU (skips without a Vulkan 1.3 device): a plane under a shadow volume whose pass leaves alpha < 1 outside the shadow
 //     (an alpha-writing overlay quad): the soft frame must equal the hard frame outside the shadow and darken the shadow.
 //   Detail options [port] (t11): output gamma over a flat frame (identity at 1, c^(1/g) otherwise, alpha kept; dithered,
-//     so the frame's mean keeps the fraction of a step), Shader detail 0 (no shadow volumes, hard darken) and Water detail
+//     so the frame's mean keeps the fraction of a step; stretched into a wider image), Shader detail 0 (no shadow volumes, hard darken) and Water detail
 //     (reflection / refraction targets recorded: 2 both, 1 reflection, 0 none).
 //   Real data (ALAMO_FOC_DATA): _MP_LAND_ENDOR, shadows off / hard / soft at the same camera -> logs/render_shadow_*.png; the
 //     soft frame must not be darker than the hard one anywhere beyond the blur (fraction of pixels darker than hard by > 8 %
@@ -20,6 +20,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "alamo/assets/asset_cache.hpp"
@@ -68,14 +69,24 @@ bool frame(Gpu& g, render::Renderer& r, Offscreen& o, const render::ViewMatrices
                                             rhi::ImageState::TransferSrc, rhi::ImageState::TransferSrc, fade->alpha, fade->capture);
         if (fade_ok) *fade_ok = fok;
     }
-    // The game's order: world, HUD, gamma over the finished frame (the HUD target stays in TransferSrc).
-    const bool gok = r.apply_gamma(*f, cmd, o.color.handle, o.color.view, VK_FORMAT_R8G8B8A8_UNORM, {o.w, o.h},
-                                   rhi::ImageState::TransferSrc, rhi::ImageState::TransferSrc, gamma);
+    // The game's order: world, HUD, then the finished frame through gamma into another image (here for the readback).
+    render::Offscreen shown;
+    CHECK(shown.create(g.alloc, o.w, o.h));
+    rhi::CopyImage src;
+    src.image = o.color.handle;
+    src.extent = {o.w, o.h};
+    src.format = o.color.vk_format();
+    src.before = src.after = rhi::ImageState::TransferSrc;
+    rhi::CopyImage dst = src;
+    dst.image = shown.color.handle;
+    dst.before = rhi::ImageState::Undefined;
+    const bool gok = r.draw_gamma(*f, cmd, src, o.color.view, dst, shown.color.view, gamma);
     if (gamma_ok) *gamma_ok = gok;
     VkBufferImageCopy copy{};
     copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     copy.imageExtent = {o.w, o.h, 1};
-    fn.vkCmdCopyImageToBuffer(cmd, o.color.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, o.readback.handle, 1, &copy);
+    fn.vkCmdCopyImageToBuffer(cmd, gok ? shown.color.handle : o.color.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, o.readback.handle, 1,
+                              &copy);
     const VkBufferMemoryBarrier2 hb = rhi::buffer_barrier(o.readback.handle, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                                                           VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
     rhi::cmd_barrier(fn, cmd, {}, std::span<const VkBufferMemoryBarrier2>(&hb, 1));
@@ -84,8 +95,78 @@ bool frame(Gpu& g, render::Renderer& r, Offscreen& o, const render::ViewMatrices
     if (acq.wait_value) fs.waits = {&wait, 1};
     if (!g.ring.end_frame(*f, fs)) return false;
     g.ring.wait_idle();
+    shown.destroy(g.alloc);
     g.alloc.invalidate(o.readback.alloc);
     return drawn;
+}
+
+// #1950 The game's present: an RGBA8 frame through gamma 2 into a BGRA8 image (rhi::Swapchain's format) of its own size and
+// of other ones (a 4:3 frame on a wide window). Every pixel is the linear blit of the gammaed frame, within the rounding and
+// the dither, and no image copy is recorded.
+void present_gamma(Gpu& g, render::Renderer& r) {
+    constexpr uint32_t kW = 8, kH = 6;
+    std::vector<uint8_t> px(static_cast<size_t>(kW) * kH * 4);
+    for (size_t i = 0; i < px.size(); ++i) px[i] = static_cast<uint8_t>(i % 4 == 3 ? 255 : (i * 97 + i * i * 13) % 256);
+    rhi::Buffer staging;
+    CHECK(g.alloc.create_buffer(px.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, rhi::MemoryUsage::Upload, staging, "test.gamma_frame"));
+    std::memcpy(staging.mapped(), px.data(), px.size());
+    g.alloc.flush(staging.alloc);
+    const rhi::DeviceFns& fn = g.ctx.vkd();
+    for (const auto& [width, height] : {std::pair{kW, kH}, std::pair{kW * 2 + 4, kH}, std::pair{kW + 3, kH * 2 + 1}}) {
+        render::Offscreen frame_image, swap;
+        CHECK(frame_image.create(g.alloc, kW, kH) && swap.create(g.alloc, width, height, VK_FORMAT_B8G8R8A8_UNORM, "test.swapchain"));
+        rhi::Frame* f = g.ring.begin_frame();
+        CHECK(f != nullptr);
+        if (!f) return;
+        VkCommandBuffer cmd = f->cmd();
+        VkBufferImageCopy copy{};
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageExtent = {kW, kH, 1};
+        rhi::cmd_barrier(fn, cmd, rhi::transition(frame_image.color.handle, rhi::ImageState::Undefined, rhi::ImageState::TransferDst));
+        fn.vkCmdCopyBufferToImage(cmd, staging.handle, frame_image.color.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+        rhi::CopyImage src;
+        src.image = frame_image.color.handle;
+        src.extent = {kW, kH};
+        src.format = frame_image.color.vk_format();
+        src.before = rhi::ImageState::TransferDst;
+        rhi::CopyImage dst;
+        dst.image = swap.color.handle;
+        dst.extent = {width, height};
+        dst.format = swap.color.vk_format();
+        dst.after = rhi::ImageState::TransferSrc;
+        render::test::ImageCopyCounter copies(g.ctx);
+        CHECK(!r.draw_gamma(*f, cmd, src, frame_image.color.view, dst, swap.color.view, 1.0f));  // identity: left to a blit
+        CHECK(r.draw_gamma(*f, cmd, src, frame_image.color.view, dst, swap.color.view, 2.0f));
+        CHECK(copies.take() == 0);
+        copy.imageExtent = {width, height, 1};
+        fn.vkCmdCopyImageToBuffer(cmd, swap.color.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, swap.readback.handle, 1, &copy);
+        const VkBufferMemoryBarrier2 hb = rhi::buffer_barrier(swap.readback.handle, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                                              VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+        rhi::cmd_barrier(fn, cmd, {}, std::span<const VkBufferMemoryBarrier2>(&hb, 1));
+        CHECK(g.ring.end_frame(*f, {}));
+        g.ring.wait_idle();
+        g.alloc.invalidate(swap.readback.alloc);
+        const std::vector<uint8_t> got = swap.rgba_opaque();
+        const auto gammaed = [&](double x, double y, uint32_t c) {  // the nearest texel, clamped to the edge
+            const size_t column = static_cast<size_t>(std::clamp(x, 0.0, kW - 1.0)), row = static_cast<size_t>(std::clamp(y, 0.0, kH - 1.0));
+            return 255.0 * std::sqrt(px[(row * kW + column) * 4 + c] / 255.0);
+        };
+        double worst = 0;
+        for (uint32_t y = 0; y < height; ++y)
+            for (uint32_t x = 0; x < width; ++x)
+                for (uint32_t c = 0; c < 3; ++c) {
+                    const double u = (x + 0.5) * kW / width - 0.5, v = (y + 0.5) * kH / height - 0.5;
+                    const double left = std::floor(u), top = std::floor(v);
+                    const double upper = std::lerp(gammaed(left, top, c), gammaed(left + 1, top, c), u - left);
+                    const double lower = std::lerp(gammaed(left, top + 1, c), gammaed(left + 1, top + 1, c), u - left);
+                    worst = std::max(worst, std::fabs(got[(static_cast<size_t>(y) * width + x) * 4 + c] - std::lerp(upper, lower, v - top)));
+                }
+        std::printf("present gamma 2, %ux%u -> %ux%u: worst %.3f levels off the blit of the gammaed frame\n", kW, kH, width, height, worst);
+        CHECK(worst < 1.1);  // 0.5 rounding + 0.45 dither + the GPU's own rounding
+        frame_image.destroy(g.alloc);
+        swap.destroy(g.alloc);
+    }
+    g.alloc.destroy(staging);
 }
 
 double luma(const uint8_t* p) { return 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2]; }
@@ -322,7 +403,7 @@ int run_gpu(const std::string& src_dir) {
             };
             bool gok = false;
             const uint8_t* p = mid(1.0f, &gok);
-            CHECK(gok && std::abs(p[0] - 64) <= 1 && std::abs(p[1] - 128) <= 1 && p[2] == 255);  // identity: untouched
+            CHECK(!gok && std::abs(p[0] - 64) <= 1 && std::abs(p[1] - 128) <= 1 && p[2] == 255);  // identity: nothing drawn
             p = mid(2.0f, &gok);  // brighter: c^(1/2)
             std::printf("gamma 2: (%d,%d,%d) alpha %d\n", p[0], p[1], p[2], p[3]);
             CHECK(render::write_png_rgba(::alamo::test::artifact_dir() + "/gamma.png", o.w, o.h,
@@ -347,8 +428,9 @@ int run_gpu(const std::string& src_dir) {
             CHECK(gok && std::abs(p[0] - 16) <= 2 && std::abs(p[1] - 64) <= 2 && p[2] == 255);
             const uint8_t alpha = p[3];
             CHECK(alpha == 255);
-            p = mid(1.0f, &gok);  // back to identity: the scratch copy of the last pass leaves no trace
+            p = mid(1.0f, &gok);  // back to identity: the frame itself was never changed
             CHECK(std::abs(p[0] - 64) <= 1);
+            present_gamma(g, r);
             // #66 FrameEffectAlpha: a request captures the frame it is made in (red); the next frames (blue) get the
             // capture blended over them with alpha 0.6, then 0.2; then the fade is over.
             render::FrameFade fade;

@@ -79,7 +79,11 @@ int run_gpu(const std::string& src_dir) {
         // ---- synthetic model, 128x128, camera on -Y at distance 5 seeing x,z in [-1, 1] at y = 0.
         render::GpuModel gm;
         std::string err;
+        const rhi::UploadStats before = g.up.stats();
         CHECK(g.renderer.upload_model(synthetic_model(), synthetic_texture, gm, nullptr, &err));
+        const rhi::UploadStats after = g.up.stats();
+        CHECK(after.uploads - before.uploads == gm.buffer_tickets.size() + gm.textures.size() && gm.textures.size() > 0);
+        CHECK(after.submits - before.submits == 1);  // #1958 the whole model
         // NEAR QUAD BACK DETAIL_LOD0/1 SKIN + the ALO-hidden FLASH (uploaded masked, B.10); LOD picked per draw.
         CHECK(gm.submeshes.size() == 7);
         for (const auto& s : gm.submeshes)
@@ -502,6 +506,8 @@ int run_gpu(const std::string& src_dir) {
                 const uint64_t warmed = warm.created;
                 Offscreen o;
                 CHECK(o.create(g, 64, 64));
+                render::Offscreen swap;  // as rhi::Swapchain's images
+                CHECK(swap.create(g.alloc, 64, 64, VK_FORMAT_B8G8R8A8_UNORM, "test.swapchain"));
                 render::OrbitCamera cam;
                 cam.distance = 5.0f;
                 const render::ViewMatrices vm = render::make_view(cam, 64, 64);
@@ -524,8 +530,16 @@ int run_gpu(const std::string& src_dir) {
                                              rhi::ImageState::TransferSrc, rhi::ImageState::TransferSrc, 0.0f, true));
                     CHECK(r.apply_frame_fade(*f, cmd, o.color.handle, o.color.view, bd.color_format, pt.extent,
                                              rhi::ImageState::TransferSrc, rhi::ImageState::TransferSrc, 0.5f, false));
-                    CHECK(r.apply_gamma(*f, cmd, o.color.handle, o.color.view, bd.color_format, pt.extent,
-                                        rhi::ImageState::TransferSrc, rhi::ImageState::TransferSrc, 2.2f));
+                    rhi::CopyImage shown;
+                    shown.image = o.color.handle;
+                    shown.extent = pt.extent;
+                    shown.format = bd.color_format;
+                    shown.before = rhi::ImageState::TransferSrc;
+                    rhi::CopyImage presented = shown;
+                    presented.image = swap.color.handle;
+                    presented.format = VK_FORMAT_B8G8R8A8_UNORM;
+                    presented.before = rhi::ImageState::Undefined;
+                    CHECK(r.draw_gamma(*f, cmd, shown, o.color.view, presented, swap.color.view, 2.2f));
                     CHECK(g.ring.end_frame(*f, {}));
                     g.ring.wait_idle();
                 }
@@ -537,6 +551,7 @@ int run_gpu(const std::string& src_dir) {
                 CHECK(st.taa && st.smaa && st.ssao);
                 CHECK(warmed > 0 && after == warmed);
                 o.destroy(g);
+                swap.destroy(g.alloc);
                 r.shutdown();  // saves the built-in VkPipelineCache next to the material one
             };
             bool first_loaded = true, second_loaded = false;
@@ -1440,6 +1455,12 @@ int run_gpu(const std::string& src_dir) {
                                 si.draws, si.draw_calls, si.instanced_calls, si.translated_instanced_calls, si.translated_draws, st.draw_calls,
                                 diff);
                     CHECK(diff == 0 && st.draw_calls == st.draws && si.draw_calls < si.draws);
+                    std::printf("fleet 200: translated constants: %llu bytes, %u constant sets for %u translated draws\n",
+                                static_cast<unsigned long long>(si.translated_constant_bytes), si.translated_constant_sets,
+                                si.translated_draws);
+                    // Sized to the registers read, not the whole files (4096 + 512 bytes); one set 0 names the frame ring.
+                    CHECK(si.translated_constant_bytes > 0 && si.translated_constant_bytes < uint64_t{si.translated_draws} * 4608 / 4);
+                    CHECK(si.translated_constant_sets >= 1 && si.translated_constant_sets < si.translated_draws);
                     // as the mt test: 1 thread, parallel build inline, + secondaries, + secondaries and the post chain
                     for (int acfg = 0; acfg < 4; ++acfg) {
                         render::RecordOptions ra = ro;
@@ -3193,6 +3214,10 @@ int run_gpu(const std::string& src_dir) {
                                     diff, b2.draws, b2.pipeline_binds, b2.set_binds, b2.buffer_binds, b2.set_allocs, b2.uniform_allocs,
                                     ub.draws, ub.pipeline_binds, ub.set_binds, ub.buffer_binds, ub.set_allocs, ub.uniform_allocs,
                                     scene.world().cloud_texture_slot());
+                        std::printf("  batched world draws: %llu bytes of register images (%.0f per draw)\n",
+                                    static_cast<unsigned long long>(b2.constant_bytes),
+                                    static_cast<double>(b2.constant_bytes) / std::max(b2.draws, 1u));
+                        CHECK(b2.constant_bytes > 0 && b2.constant_bytes < uint64_t{b2.draws} * 4608 / 4);
                         CHECK(diff == 0);
                         CHECK(bb.draws == ub.draws && b2.draws == ub.draws && ub.draws > 0);
                         CHECK(b2.pipeline_binds <= 4 && b2.buffer_binds <= 8 && b2.uniform_allocs == 0 && b2.set_allocs <= 1);

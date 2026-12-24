@@ -678,6 +678,19 @@ int run_gpu(const std::string& src_dir) {
                     CHECK(frame(g, r, o, v, {}, so, st, clear) && st.smaa && !st.taa);
                     for (size_t i = 0; i < static_cast<size_t>(o.w) * o.h; ++i) flat = flat && rgb_close_to(o.data() + i * 4, clear, 0);
                 }
+                {  // #1950 native: SMAA writes the caller's image, so one image copy fewer than a frame without it (none for itself)
+                    render::test::ImageCopyCounter copies(g.ctx);
+                    CHECK(frame(g, r, o, v, {}, so, st, clear) && st.smaa);
+                    const uint32_t with = copies.take();
+                    CHECK(frame(g, r, o, v, {}, {}, st, clear) && !st.smaa);
+                    const uint32_t without = copies.take();
+                    std::printf("gpu: image copies per frame: %u with SMAA, %u without\n", with, without);
+                    CHECK(with + 1 == without);
+                }
+                render::RecordOptions scaled = so;  // render-scaled: anti-aliased at the scene's size, then stretched
+                scaled.render_scale = 0.5f;
+                CHECK(frame(g, r, o, v, {}, scaled, st, clear) && st.smaa && st.render_width < o.w);
+                for (size_t i = 0; i < static_cast<size_t>(o.w) * o.h; ++i) flat = flat && rgb_close_to(o.data() + i * 4, clear, 0);
                 so.taa = true;
                 CHECK(frame(g, r, o2, render::make_view(cam, 80, 40), {}, so, st, clear) && st.smaa && st.taa);  // other size
                 for (size_t i = 0; i < static_cast<size_t>(o2.w) * o2.h; ++i) flat = flat && rgb_close_to(o2.data() + i * 4, clear, 1);

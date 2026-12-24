@@ -431,6 +431,9 @@ struct DrawStats {
     uint32_t hook_interleaved = 0;
     // Q3: translated mesh draws recorded as instanced runs (calls with > 1 instance among instanced_calls).
     uint32_t translated_instanced_calls = 0;
+    // Translated draws of the mesh list: bytes of register images written to the frame ring and set 0 allocations.
+    uint64_t translated_constant_bytes = 0;
+    uint32_t translated_constant_sets = 0;
     // Laser projectiles (set_lasers): beams / kites drawn this frame, batches skipped (pipeline / texture not ready).
     uint32_t laser_beams = 0, laser_kites = 0, laser_pending = 0;
     // Lens flares (init_lens_flares, lens_flares.hpp): flare proxies of the background objects, quads drawn this frame,
@@ -553,12 +556,13 @@ public:
     // same latch and same sampler set (meshes, terrain, water, decorations with linear minification and mips; never the
     // HUD, post or prim samplers). A texture with fewer levels samples its last one.
     void set_texture_reduction(uint32_t mips);
-    // [port] Output gamma (Options > Video > Gamma; the original sets the device gamma ramp): raises every colour channel
-    // of the finished frame - `color` after the HUD, in `state` - to 1 / gamma in one full-screen pass (a scratch copy of
-    // the frame is read), leaving it in `after`. gamma 1 (or outside 0.25..4) records nothing and returns true. False
-    // when a pipeline / descriptor / scratch image is missing (the frame is untouched).
-    bool apply_gamma(rhi::Frame& frame, VkCommandBuffer cmd, VkImage color, VkImageView view, VkFormat format, VkExtent2D extent,
-                     rhi::ImageState state, rhi::ImageState after, float gamma);
+    // [port] Output gamma (Options > Video > Gamma; the original sets the device gamma ramp): draws the finished frame
+    // `src` (after the HUD; view `src_view`, SAMPLED usage) over the whole of `dst`, every colour channel raised to
+    // 1 / gamma, stretched as a linear blit when the sizes differ. Both images go from their `before` to their `after`
+    // state. True when `dst` was written; false with nothing recorded at gamma 1 (or outside 0.25..4), or when a pipeline
+    // or descriptor is missing: a plain copy does the frame then.
+    bool draw_gamma(rhi::Frame& frame, VkCommandBuffer cmd, const rhi::CopyImage& src, VkImageView src_view, const rhi::CopyImage& dst,
+                    VkImageView dst_view, float gamma);
     // #66 FrameEffectAlpha (FrameFade, frame_fade.hpp): over the drawn world, before the HUD. alpha > 0 draws the
     // captured previous scene over `color` (in `state`) with that alpha; capture then copies the frame into the captured
     // scene. `color` is left in `after`. Nothing requested records nothing and returns true; false when a requested part
