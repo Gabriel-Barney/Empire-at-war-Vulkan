@@ -147,6 +147,7 @@ std::optional<bool> App::load_save_dedicated(const std::string& path, bool allow
     session_ui_.story_feedback().set_active_context(session_ui_.admission.session_generation, live->mode_instance(), false);
     drain_live_story(*live);
     dedicated_session_started(&snap);
+    controls_.hotkeys.set_paused(pause_requested_now());  // a save taken while paused loads paused, as inline enter_session
     menu_.saves.entered(path, true);
     if (snap.loaded_with_different_data)
         control().notes.push_back("loaded with different data: " + path + " (continuing an outdated save on a newer mod version is not supported)");
