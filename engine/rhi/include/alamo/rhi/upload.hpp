@@ -67,6 +67,13 @@ struct AcquireResult {
     uint32_t barriers = 0;    // acquire barriers recorded
 };
 
+// Totals since init(); shutdown() logs them.
+struct UploadStats {
+    uint64_t uploads = 0;  // upload_buffer / upload_image calls that returned a ticket
+    uint64_t submits = 0;  // queue submits that reached the queue
+    uint64_t bytes = 0;    // staged bytes
+};
+
 class Uploader {
 public:
     Uploader() = default;
@@ -104,6 +111,7 @@ public:
 
     VkSemaphore timeline() const { return timeline_.handle(); }
     bool dedicated_queue() const { return dedicated_; }
+    UploadStats stats() const;
 
     // Test hook (device-loss simulation). The next `fail_submits` queue submits fail without
     // reaching the queue (as vkQueueSubmit2 returning an error). fail_waits: the upload timeline
@@ -171,6 +179,7 @@ private:
     std::vector<PendingAcquire> pending_;
     std::unordered_map<uint64_t, uint64_t> last_use_;  // handle -> last timeline value that wrote it
     std::unordered_set<uint64_t> graphics_owned_;      // buffers released to graphics (dedicated mode)
+    UploadStats stats_;
     uint32_t fault_submits_ = 0;                       // inject_faults_for_testing
     bool fault_waits_ = false;
 };

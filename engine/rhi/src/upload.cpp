@@ -53,6 +53,10 @@ bool Uploader::init(Context& ctx, Allocator& alloc, const UploaderDesc& desc) {
 void Uploader::shutdown() {
     if (!ctx_) return;
     if (timeline_.handle() && next_value_ > 1) timeline_.wait(next_value_);
+    if (stats_.submits)
+        log::infof("rhi", "uploads: %llu in %llu submits, %.1f MiB", static_cast<unsigned long long>(stats_.uploads),
+                   static_cast<unsigned long long>(stats_.submits), static_cast<double>(stats_.bytes) / (1 << 20));
+    stats_ = {};
     if (pool_) ctx_->vkd().vkDestroyCommandPool(ctx_->device(), pool_, nullptr);
     pool_ = VK_NULL_HANDLE;
     cmds_.clear();
@@ -94,6 +98,7 @@ bool Uploader::reserve(Job& job, uint64_t size, uint64_t& offset) {
             records_.push_back(Record{ring_.marker(), 0});
             job.records.push_back(&records_.back());
             offset = *o;
+            stats_.bytes += size;
             return true;
         }
         if (size + kStagingAlign > ring_.capacity()) return false;
@@ -136,7 +141,14 @@ void Uploader::abandon(Job& job) {
 
 uint64_t Uploader::submit(Job& job) {
     std::lock_guard<std::mutex> lock(mutex_);
-    return submit_locked(job);
+    const uint64_t value = submit_locked(job);
+    if (value) ++stats_.uploads;
+    return value;
+}
+
+UploadStats Uploader::stats() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return stats_;
 }
 
 uint64_t Uploader::submit_locked(Job& job) {
@@ -254,6 +266,7 @@ uint64_t Uploader::submit_locked(Job& job) {
     // is already signalled or will be, and the upload is reported as failed (ticket 0).
     if (ok) {
         next_value_ = value;
+        ++stats_.submits;
         pending_.insert(pending_.end(), fresh.begin(), fresh.end());
         for (const Op& op : job.ops) {
             const uint64_t h = op.image ? reinterpret_cast<uint64_t>(op.image) : reinterpret_cast<uint64_t>(op.buffer);
