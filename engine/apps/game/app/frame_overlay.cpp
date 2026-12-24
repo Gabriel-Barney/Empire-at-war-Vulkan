@@ -471,7 +471,7 @@ void FrameOverlay::build(ui::HudDrawList& dl, const ui::HudCanvas& c, ui::FontCa
     if (has_gpu) {
         std::string gline = "gpu ms";
         for (const GpuScopeSample& s : gpu_.last_scopes) {
-            if (s.name == "frame") continue;
+            if (s.name == "frame" || s.nested()) continue;
             char seg[48];
             std::snprintf(seg, sizeof seg, "  %s %.2f", s.name.c_str(), static_cast<double>(s.ms));
             if (gline.size() + std::strlen(seg) >= 72) break;
@@ -738,7 +738,7 @@ std::string FrameOverlay::format_chrome_trace(const std::vector<FrameTimes>& fra
         for (const GpuScopeSample& s : g.scopes) {
             const double d = std::max(0.0, safe_num(static_cast<double>(s.ms)) * 1000.0);
             if (s.name == "frame") frame_us = d;
-            else sum_us += d;
+            else if (!s.nested()) sum_us += d;
         }
         if (frame_us <= 0.0) frame_us = sum_us;
         const double ts_us = (have_t0 && g.start_ns > 0) ? static_cast<double>(g.start_ns - t0_ns) / 1000.0 : gpu_synth_us;
@@ -754,7 +754,7 @@ std::string FrameOverlay::format_chrome_trace(const std::vector<FrameTimes>& fra
         double cur = ts_us;
         const double gend = ts_us + frame_us;
         for (const GpuScopeSample& s : g.scopes) {
-            if (s.name == "frame") continue;
+            if (s.name == "frame" || s.nested()) continue;
             const double d = std::min(std::max(0.0, safe_num(static_cast<double>(s.ms)) * 1000.0), std::max(0.0, gend - cur));
             if (d > 1.0) emit_x(3, s.name, "gpu", cur, d);
             cur += d;

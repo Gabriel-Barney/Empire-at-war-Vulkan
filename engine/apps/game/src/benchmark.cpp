@@ -67,8 +67,8 @@ std::string num(double v) {
 }
 
 std::string stats_json(const FrameTimeStats& s) {
-    return "{\"count\": " + std::to_string(s.count) + ", \"mean\": " + num(s.mean) + ", \"median\": " + num(s.median) + ", \"p99\": " + num(s.p99) +
-           ", \"worst\": " + num(s.worst) + ", \"total\": " + num(s.total) + "}";
+    return "{\"count\": " + std::to_string(s.count) + ", \"mean\": " + num(s.mean) + ", \"median\": " + num(s.median) + ", \"p95\": " + num(s.p95) +
+           ", \"p99\": " + num(s.p99) + ", \"worst\": " + num(s.worst) + ", \"total\": " + num(s.total) + "}";
 }
 
 }  // namespace
@@ -183,6 +183,7 @@ FrameTimeStats frame_time_stats(std::span<const float> ms) {
         return static_cast<double>(v[std::min(k, v.size() - 1)]);
     };
     s.median = rank(50.0);
+    s.p95 = rank(95.0);
     s.p99 = rank(99.0);
     s.worst = static_cast<double>(v.back());
     return s;

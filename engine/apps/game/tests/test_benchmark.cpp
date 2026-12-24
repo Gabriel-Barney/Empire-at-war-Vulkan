@@ -245,7 +245,7 @@ void test_stats() {
     std::vector<float> v;
     for (int i = 1; i <= 100; ++i) v.push_back(static_cast<float>(i));
     FrameTimeStats s = frame_time_stats(v);
-    CHECK(s.count == 100 && s.median == 50.0 && s.p99 == 99.0 && s.worst == 100.0);
+    CHECK(s.count == 100 && s.median == 50.0 && s.p95 == 95.0 && s.p99 == 99.0 && s.worst == 100.0);
     CHECK(std::fabs(s.mean - 50.5) < 1e-9 && std::fabs(s.total - 5050.0) < 1e-9);
     std::vector<float> rev(v.rbegin(), v.rend());  // order independent
     const FrameTimeStats s2 = frame_time_stats(rev);
@@ -286,7 +286,7 @@ void test_report() {
     CHECK(j.find("\"save\": \"C:\\\\saves\\\\a \\\"b\\\".alsv\"") != std::string::npos);
     CHECK(j.find("\"final_crc\": \"00000000000000ab\"") != std::string::npos);
     CHECK(j.find("\"device\": \"GPU\"") != std::string::npos);
-    CHECK(j.find("\"frame_ms\": {\"count\": 3, \"mean\": 2.0000, \"median\": 2.0000, \"p99\": 3.0000, \"worst\": 3.0000, \"total\": 6.0000}") !=
+    CHECK(j.find("\"frame_ms\": {\"count\": 3, \"mean\": 2.0000, \"median\": 2.0000, \"p95\": 3.0000, \"p99\": 3.0000, \"worst\": 3.0000, \"total\": 6.0000}") !=
           std::string::npos);
     CHECK(j.find("\"autopilot\": [\"load screen: Begin at tick 5\"]\n}\n") != std::string::npos);
     CHECK(j.find("\"mode\"") < j.find("\"preset\"") && j.find("\"preset\"") < j.find("\"frame_ms\""));
@@ -440,12 +440,13 @@ void test_report_bm2() {
     r.gpu_timestamps = true;
     r.gpu_frames = 2;
     const std::vector<float> ms = {1.0f, 3.0f};
-    r.gpu_ms = {{"frame", frame_time_stats(ms)}, {"scene", frame_time_stats(ms)}};
+    r.gpu_ms = {{"frame", frame_time_stats(ms)}, {"scene", frame_time_stats(ms)}, {"scene.opaque", frame_time_stats(ms)}};
     const std::string j = bench_report_json(r);
     CHECK(j.find("\"scenario\": \"s.abench\",\n  \"scenario_version\": 2,\n  \"fingerprint\": \"match\",\n  \"scenario_made\": \"\",\n"
                  "  \"camera_keys\": 3,\n  \"gpu_timestamps\": true,\n  \"gpu_frames\": 2,\n  \"gpu_ms\": {\"frame\": {\"count\": 2") !=
           std::string::npos);
     CHECK(j.find("}, \"scene\": {\"count\": 2") != std::string::npos);
+    CHECK(j.find("}, \"scene.opaque\": {\"count\": 2, \"mean\": 2.0000, \"median\": 1.0000, \"p95\": 3.0000") != std::string::npos);
     CHECK(bench_report_json(BenchReport{}).find("\"gpu_ms\": {},\n") != std::string::npos);
 }
 

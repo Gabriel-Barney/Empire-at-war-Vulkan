@@ -24,6 +24,8 @@ namespace alamo_game_app {
 struct GpuScopeSample {
     std::string name;
     float ms = 0.0f;
+    // A part of another scope ("scene.opaque" inside "scene"): counted there, so not laid out beside it.
+    bool nested() const { return name.find('.') != std::string::npos; }
 };
 
 struct GpuFrameRecord {

@@ -132,7 +132,7 @@ private:
 
 struct FrameTimeStats {
     uint64_t count = 0;
-    double mean = 0, median = 0, p99 = 0, worst = 0, total = 0;  // ms
+    double mean = 0, median = 0, p95 = 0, p99 = 0, worst = 0, total = 0;  // ms
 };
 // Nearest-rank percentiles: p-th = sorted[ceil(p / 100 x n) - 1]; median = the 50th. Empty input: all zero.
 FrameTimeStats frame_time_stats(std::span<const float> ms);
@@ -160,8 +160,10 @@ struct BenchReport {
     uint32_t scenario_version = 0;
     uint64_t camera_keys = 0;
     // GPU timer scopes over the counted frames ("frame" = the whole command buffer, then the renderer's
-    // "world" / "scene" / "ao" / "post" / "taa" in first-seen order), in GPU milliseconds. gpu_timestamps false: the
-    // queue has no timestamps (no scopes).
+    // "particle_sim" / "world" / "scene" / "msaa" / "post" / "blit" and the app's "fade" / "hud" / "present", in first-seen
+    // order), in GPU milliseconds. A dotted name is a part of the scope before the dot ("scene.opaque"); "ao" is inside
+    // "scene", and "taa" / "fsr" / "xess" / "smaa" inside "post".
+    // gpu_timestamps false: the queue has no timestamps (no scopes).
     bool gpu_timestamps = false;
     uint64_t gpu_frames = 0;
     std::vector<std::pair<std::string, FrameTimeStats>> gpu_ms;
