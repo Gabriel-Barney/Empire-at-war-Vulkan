@@ -323,6 +323,11 @@ void test_review_regressions() {
     CHECK(iface("ps_2_0\ndcl t0\nmov r0, c20\nadd r0, r0, c31\nmov oC0, r0\n").float_constants == 32);
     CHECK(!iface("ps_1_1\ntex t0\nmul r0, t0, c7\n").bump_env);
     CHECK(iface("ps_1_1\ntex t0\ntexbem t1, t0\nmov r0, t1\n").bump_env);
+    // The bump-env registers count as read, so sized constant images hold them.
+    CHECK(iface("ps_1_1\ntex t0\ntexbem t1, t0\nmov r0, t1\n").constant_registers() == 18);        // c17
+    CHECK(iface("ps_1_1\ntex t0\ntexbem t1, t0\ntexbeml t2, t0\nmov r0, t2\n").constant_registers() == 27);  // c26
+    CHECK(iface("ps_1_4\ntexld r0, t0\ntexcrd r1.xyz, t1\nbem r2.xy, r1, r0\nmov r0, r2\n").constant_registers() == 19);
+    CHECK(iface("ps_1_1\ntex t0\nmov r0, t0\n").constant_registers() == 1);  // never an empty block
     CHECK(iface("ps_1_4\ntexld r0, t0\ntexcrd r1.xyz, t1\nbem r2.xy, r1, r0\nmov r0, r2\n").bump_env);
     // (6) Sampler names survive the interface text whatever bytes they contain.
     {
@@ -404,7 +409,7 @@ void test_emitter(const std::vector<Blob>& syn) {
     has("ps11_ops", "((t1 - 0.5) * 2.0)");
     has("ps11_ops", "select(r0.wwww > 0.5, t0, r1)");
     has("ps11_ops", "clamp(c[0], -1.0, 1.0)");
-    has("ps11_ops", "[[vk::binding(1, 0)]] cbuffer PSConstants { float4 c[32]; };");
+    has("ps11_ops", "[[vk::binding(1, 0)]] cbuffer PSConstants { float4 c[2]; };");  // c0, c1 (c7 is a def)
     has("ps14_phase", "oDepth.x = r5.y == 0.0 ? 1.0 : r5.x / r5.y;");
     has("ps14_phase", ", -8.0, 8.0)");
     has("ps20_ops", "[[vk::combinedImageSampler]][[vk::binding(1, 1)]] TextureCube<float4> tex1;");
@@ -798,6 +803,8 @@ void test_dxc(RuntimeDxc& dxc, const std::vector<Blob>& syn) {
             CHECK(ti.iface.instanced && !td.iface.instanced && o.key() != b.options.key());
             CHECK(ti.hlsl.find("StructuredBuffer<float4> xl_c") != std::string::npos && ti.hlsl.find("cbuffer VSConstants") == std::string::npos &&
                   ti.hlsl.find("cbuffer PSConstants") == std::string::npos);
+            const std::string stride = (q.is_vs() ? "IN.xl_iid * " : "IN.xl_inst * ") + std::to_string(ti.iface.constant_registers()) + "u";
+            CHECK(ti.iface.constant_registers() == td.iface.constant_registers() && ti.hlsl.find(stride) != std::string::npos);
             ShaderInterface back;
             CHECK(ShaderInterface::deserialize(ti.iface.serialize(), back) && back.instanced);
             std::vector<uint32_t> spv;

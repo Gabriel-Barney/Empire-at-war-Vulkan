@@ -83,8 +83,8 @@ void mask_frame(const EngineFrame& f, uint64_t mask, EngineFrame& out);
 void xt_fill_slot(const RendererCore::XTemplate& t, RendererCore::XTemplate::Slot& s, const EngineFrame& masked, const fx::Effect& fxe,
     const materials::ResolvedPass& rp, const materials::ParamStore* store, bool int_bool);
 void xt_images(const RendererCore::XTemplate& t, const RendererCore::XTemplate::Slot& s, const fx::Effect& fxe,
-    const materials::ResolvedPass& rp, const materials::ParamLookup& lookup, materials::VSConstants* vs,
-    materials::PSConstants* ps, materials::IntBoolConstants* vib, materials::IntBoolConstants* pib);
+    const materials::ResolvedPass& rp, const materials::ParamLookup& lookup, std::span<materials::float4> vs,
+    std::span<materials::float4> ps, materials::IntBoolConstants* vib, materials::IntBoolConstants* pib);
 materials::CullMode mirrored_cull(materials::CullMode c);
 bool is_fow_binding(const materials::SamplerBinding& sb);
 void count_items(const RendererCore::Built& bl, size_t b, size_t e, DrawStats& st);

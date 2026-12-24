@@ -193,6 +193,7 @@ bool WorldRenderer::init(Renderer& renderer, const terrain::TerrainMesh& mesh, c
     };
     RendererCore& r = renderer_core(renderer);
     r_ = &r;
+    rhi::UploadBatch batch(*r.up_);  // the blend and material textures share submits
     textures_src_ = textures;
     options_ = options;
     caches_ = std::make_unique<XConstCache[]>(terrain::kMaterialSlots);
@@ -260,7 +261,7 @@ bool WorldRenderer::init(Renderer& renderer, const terrain::TerrainMesh& mesh, c
                 d.name = "world.blend";
                 ok = ok && tp.blend_texture.size() == terrain::kBlendTextureBytes && r.alloc_->create_image(d, pg.blend);
                 if (ok) {
-                    const rhi::UploadTicket t = r.up_->upload_image_chain(pg.blend, tp.blend_texture);
+                    const rhi::UploadTicket t = r.up_->upload_image_chain(pg.blend, tp.blend_texture, rhi::ImageState::ShaderRead, &batch);
                     ok = static_cast<bool>(t);
                     if (ok) tickets_.push_back(t);
                 }
@@ -320,9 +321,10 @@ bool WorldRenderer::init(Renderer& renderer, const terrain::TerrainMesh& mesh, c
             t.fallback = true;
             log::warnf("render", "world: texture %s not found, using a fallback", t.name.c_str());
         }
-        if (!r.upload_texture(t, a ? *a : fb)) return fail("texture upload failed: " + t.name);
+        if (!r.upload_texture(t, a ? *a : fb, &batch)) return fail("texture upload failed: " + t.name);
         tickets_.push_back(t.ticket);
     }
+    if (!batch.submit()) return fail("world upload submit failed");
     stats_ = {};
     stats_.patches = static_cast<uint32_t>(patches_.size());
     stats_.water_patches = static_cast<uint32_t>(water_patches_.size());
@@ -430,9 +432,10 @@ WorldRenderer::ConstRegion WorldRenderer::const_region(const rhi::Frame& frame, 
             }
             const VkDeviceSize base = kRegionBytes * i;
             rhi::write_constants(*r_->ctx_, c.sets[i], c.buffer.handle, base, rhi::kVSConstantsBytes, c.buffer.handle,
-                                 base + 4096, rhi::kPSConstantsBytes);
+                                 base + kRegionPs, rhi::kPSConstantsBytes);
             if (int_bool)
-                rhi::write_int_bool_constants(*r_->ctx_, c.sets[i], c.buffer.handle, base + 4608, c.buffer.handle, base + 5120);
+                rhi::write_int_bool_constants(*r_->ctx_, c.sets[i], c.buffer.handle, base + kRegionVsIntBool, c.buffer.handle,
+                                              base + kRegionPsIntBool);
         }
         chunks.push_back(std::move(c));
     }
@@ -584,14 +587,16 @@ void WorldRenderer::shutdown() {
 
 // ------------------------------------------------------------------------------- renderer side
 
-// Copies one draw's register images into a persistent constant region (layout of kRegionBytes).
-void WorldRenderer::copy_region(uint8_t* dst, const XConstCache& cc, bool int_bool) {
-    std::memcpy(dst, &cc.vs, sizeof cc.vs);
-    std::memcpy(dst + 4096, &cc.ps, sizeof cc.ps);
-    if (int_bool) {
-        std::memcpy(dst + 4608, &cc.vib, sizeof cc.vib);
-        std::memcpy(dst + 5120, &cc.pib, sizeof cc.pib);
-    }
+// Copies the registers `tp` reads of one draw's images into a persistent constant region (layout of kRegionBytes).
+void WorldRenderer::write_region(uint8_t* dst, const XConstCache& cc, const materials::TranslatedProgram& tp) {
+    auto put = [&](VkDeviceSize offset, const void* src, size_t bytes) {
+        std::memcpy(dst + offset, src, bytes);
+        stats_.binds.constant_bytes += bytes;
+    };
+    put(0, cc.vs.c, tp.vs.iface.constant_registers() * sizeof cc.vs.c[0]);
+    put(kRegionPs, cc.ps.c, tp.ps.iface.constant_registers() * sizeof cc.ps.c[0]);
+    if (tp.vs_int_bool) put(kRegionVsIntBool, &cc.vib, sizeof cc.vib);
+    if (tp.ps_int_bool) put(kRegionPsIntBool, &cc.pib, sizeof cc.pib);
 }
 
 void RendererCore::world_draw_terrain(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, uint32_t width,
@@ -744,7 +749,7 @@ RendererCore::TerrainDraws RendererCore::world_draw_splats(rhi::Frame& frame, Vk
                     pending += static_cast<uint32_t>(w.visible_.size() - k);
                     break;
                 }
-                WorldRenderer::copy_region(reg.ptr, cc, g.int_bool);
+                w.write_region(reg.ptr, cc, *g.tp);
                 const VkDescriptorSet xs[2] = {reg.set, q.textures};
                 fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g.layout, 0, 2, xs, 0, nullptr);
                 fn.vkCmdDrawIndexed(cmd, q.index_count, 1, q.first_index, p.vertex_offset, 0);
@@ -897,7 +902,7 @@ std::optional<RendererCore::TerrainDraws> RendererCore::world_draw_baked(rhi::Fr
                     bound = true;
                 }
                 translated_fill(ps, cache, true, geo.int_bool);
-                WorldRenderer::copy_region(region.ptr, cache, geo.int_bool);
+                w.write_region(region.ptr, cache, *geo.tp);
                 const VkDescriptorSet sets[] = {region.set, patch.baked_set};
                 fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, geo.layout, 0, 2, sets, 0, nullptr);
                 fn.vkCmdDrawIndexed(cmd, count, 1, first, patch.vertex_offset, 0);
@@ -1005,7 +1010,7 @@ void RendererCore::world_draw_water(rhi::Frame& frame, VkCommandBuffer cmd, cons
             pending = static_cast<uint32_t>(vis.size());
         } else {
             translated_fill(ps, cc, true, g.int_bool);
-            WorldRenderer::copy_region(reg.ptr, cc, g.int_bool);
+            w.write_region(reg.ptr, cc, *g.tp);
             rhi::TextureBinding tb[rhi::kTextureSlots];
             const uint32_t ntb = translated_textures(ps, g, tb);
             if (ntb) rhi::write_textures(*ctx_, tex, std::span<const rhi::TextureBinding>(tb, ntb));

@@ -115,6 +115,7 @@ struct WorldOptions {
 struct WorldBindStats {
     uint32_t draws = 0, pipeline_binds = 0, set_binds = 0, buffer_binds = 0, push_constants = 0, dynamic_state = 0;
     uint32_t set_allocs = 0, set_writes = 0, uniform_allocs = 0;
+    uint64_t constant_bytes = 0;  // register images copied into the constant regions (batched draws, fog of war)
 };
 
 struct WorldStats {
@@ -265,7 +266,8 @@ private:
     // [VSConstants | PSConstants | VS int/bool | PS int/bool] in one host-visible buffer, each with its
     // set 0 written once. A frame hands them out in order; slot reuse waits for the GPU (FrameRing).
     static constexpr uint32_t kRegionsPerChunk = 128;
-    static constexpr VkDeviceSize kRegionBytes = 4096 + 512 + 512 + 512;  // 256-aligned parts
+    static constexpr VkDeviceSize kRegionPs = 4096, kRegionVsIntBool = 4608, kRegionPsIntBool = 5120;  // 256-aligned parts
+    static constexpr VkDeviceSize kRegionBytes = 5632;
     struct ConstChunk {
         rhi::Buffer buffer;
         VkDescriptorSet sets[kRegionsPerChunk] = {};
@@ -277,7 +279,7 @@ private:
     static constexpr uint32_t kMaxSlots = 3;
     // Next free region of this frame (int_bool: the set 0 layout with bindings 2/3); null on failure.
     ConstRegion const_region(const rhi::Frame& frame, bool int_bool);
-    static void copy_region(uint8_t* dst, const XConstCache& cc, bool int_bool);
+    void write_region(uint8_t* dst, const XConstCache& cc, const materials::TranslatedProgram& tp);
     int add_texture(const std::string& name, assets::TextureRole role);
     bool upload_buffer(rhi::Buffer& b, std::span<const uint8_t> bytes, VkBufferUsageFlags usage, const char* name);
 

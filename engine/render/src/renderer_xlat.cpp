@@ -585,32 +585,33 @@ void xt_fill_slot(const RendererCore::XTemplate& t, RendererCore::XTemplate::Slo
 }
 
 // Images of one draw from the template slot: copy + per-draw bindings (+ preshader / bump env re-run), or the
-// full fill when the split does not apply. Null outputs are skipped.
+// full fill when the split does not apply. vs / ps are the registers the program reads (constant_registers()): a value
+// bound past their end is dropped. Null / empty outputs are skipped.
 void xt_images(const RendererCore::XTemplate& t, const RendererCore::XTemplate::Slot& s, const fx::Effect& fxe,
-               const materials::ResolvedPass& rp, const materials::ParamLookup& lookup, materials::VSConstants* vs,
-               materials::PSConstants* ps, materials::IntBoolConstants* vib, materials::IntBoolConstants* pib) {
-    if (vs) {
+               const materials::ResolvedPass& rp, const materials::ParamLookup& lookup, std::span<materials::float4> vs,
+               std::span<materials::float4> ps, materials::IntBoolConstants* vib, materials::IntBoolConstants* pib) {
+    if (!vs.empty()) {
         if (t.full) {
-            *vs = {};
-            materials::fill_register_file(fxe, *rp.vs_plan, lookup, vs->c);
+            std::fill(vs.begin(), vs.end(), materials::float4{});
+            materials::fill_register_file(fxe, *rp.vs_plan, lookup, vs);
         } else {
-            *vs = s.vs;
-            for (uint32_t i : t.vs_draw) materials::fill_register_binding(fxe, rp.vs_plan->floats[i], lookup, vs->c);
-            if (t.vs_pre && s.vs_bake.usable) materials::run_preshader(*rp.vs_plan, s.vs_bake, lookup, vs->c);
-            else if (t.vs_pre) materials::fill_register_preshader(fxe, *rp.vs_plan, lookup, vs->c);
+            std::copy_n(s.vs.c, vs.size(), vs.begin());
+            for (uint32_t i : t.vs_draw) materials::fill_register_binding(fxe, rp.vs_plan->floats[i], lookup, vs);
+            if (t.vs_pre && s.vs_bake.usable) materials::run_preshader(*rp.vs_plan, s.vs_bake, lookup, vs);
+            else if (t.vs_pre) materials::fill_register_preshader(fxe, *rp.vs_plan, lookup, vs);
         }
     }
-    if (ps) {
+    if (!ps.empty()) {
         if (t.full) {
-            *ps = {};
-            materials::fill_register_file(fxe, *rp.ps_plan, lookup, ps->c);
-            materials::fill_bump_env(rp, fxe, lookup, ps->c);
+            std::fill(ps.begin(), ps.end(), materials::float4{});
+            materials::fill_register_file(fxe, *rp.ps_plan, lookup, ps);
+            materials::fill_bump_env(rp, fxe, lookup, ps);
         } else {
-            *ps = s.ps;
-            for (uint32_t i : t.ps_draw) materials::fill_register_binding(fxe, rp.ps_plan->floats[i], lookup, ps->c);
-            if (t.ps_pre && s.ps_bake.usable) materials::run_preshader(*rp.ps_plan, s.ps_bake, lookup, ps->c);
-            else if (t.ps_pre) materials::fill_register_preshader(fxe, *rp.ps_plan, lookup, ps->c);
-            if (t.bump) materials::fill_bump_env(rp, fxe, lookup, ps->c);
+            std::copy_n(s.ps.c, ps.size(), ps.begin());
+            for (uint32_t i : t.ps_draw) materials::fill_register_binding(fxe, rp.ps_plan->floats[i], lookup, ps);
+            if (t.ps_pre && s.ps_bake.usable) materials::run_preshader(*rp.ps_plan, s.ps_bake, lookup, ps);
+            else if (t.ps_pre) materials::fill_register_preshader(fxe, *rp.ps_plan, lookup, ps);
+            if (t.bump) materials::fill_bump_env(rp, fxe, lookup, ps);
         }
     }
     if (vib) {
@@ -715,7 +716,7 @@ bool RendererCore::translated_constants_cached(const Instance& inst, const GpuSu
     translated_draw_params(inst, g, view, f, palette, e, t.draw_mask);
     const DrawLookupCtx ctx{&e, g.params.get(), &inst, nullptr, nullptr, &g};
     const materials::ParamLookup lookup = draw_lookup(&ctx);
-    xt_images(t, *slot, fxe, *p.pass, lookup, &vs, &ps, vs_ib, ps_ib);
+    xt_images(t, *slot, fxe, *p.pass, lookup, vs.c, ps.c, vs_ib, ps_ib);
     return true;
 }
 

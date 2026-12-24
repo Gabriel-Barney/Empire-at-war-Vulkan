@@ -431,6 +431,9 @@ struct DrawStats {
     uint32_t hook_interleaved = 0;
     // Q3: translated mesh draws recorded as instanced runs (calls with > 1 instance among instanced_calls).
     uint32_t translated_instanced_calls = 0;
+    // Translated draws of the mesh list: bytes of register images written to the frame ring and set 0 allocations.
+    uint64_t translated_constant_bytes = 0;
+    uint32_t translated_constant_sets = 0;
     // Laser projectiles (set_lasers): beams / kites drawn this frame, batches skipped (pipeline / texture not ready).
     uint32_t laser_beams = 0, laser_kites = 0, laser_pending = 0;
     // Lens flares (init_lens_flares, lens_flares.hpp): flare proxies of the background objects, quads drawn this frame,

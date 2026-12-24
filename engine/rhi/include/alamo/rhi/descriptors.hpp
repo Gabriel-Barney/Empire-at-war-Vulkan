@@ -1,6 +1,6 @@
 // Descriptor management for the translated-shader interface (legacy docs/shaders/PORTING.md section 1):
-//   set 0 binding 0 : VSConstants { float4 c[256]; }   uniform buffer
-//   set 0 binding 1 : PSConstants { float4 c[32];  }   uniform buffer
+//   set 0 binding 0 : VSConstants { float4 c[N]; }   uniform buffer (N = the registers the program reads, up to 256)
+//   set 0 binding 1 : PSConstants { float4 c[N]; }   uniform buffer (up to 32)
 //   set 1 binding 0..15 : combined image samplers s0..s15 (partially bound: unused slots may stay empty)
 //   push constants   : emulated fixed-function bits
 // DescriptorAllocator hands out sets from growable pools that are reset wholesale (one allocator
@@ -46,7 +46,8 @@ public:
     bool init(Context& ctx, uint32_t flags = 0);  // StandardLayoutFlags
     void shutdown();
     // int_bool: the set 0 variant with bindings 2/3 (VK_NULL_HANDLE unless kLayoutIntBoolConstants).
-    // storage (Q3): the instanced translated form's variant, bindings 0 / 1 storage buffers (per-instance images).
+    // storage (Q3): the instanced translated form's variant, bindings 0 / 1 storage buffers (the frame ring;
+    // the push block names each draw's images in it).
     VkDescriptorSetLayout constants(bool int_bool = false, bool storage = false) const {
         return storage ? (int_bool ? set0_st_ib_ : set0_st_) : (int_bool ? set0_ib_ : set0_);
     }

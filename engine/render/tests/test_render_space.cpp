@@ -317,6 +317,9 @@ static void space_map_order(Gpu& g, render::Renderer& rr, Offscreen& o, vfs::Vfs
     // 3. Main scene over the background.
     CHECK(settle(g, rr, o, vm, main, ro, sky, clear, st));
     const std::vector<uint8_t> frame = o.pixels();
+    std::printf("space order %s: translated constants: %llu bytes, %u constant sets for %u translated draws\n", map,
+                static_cast<unsigned long long>(st.translated_constant_bytes), st.translated_constant_sets, st.translated_draws);
+    CHECK(st.translated_constant_bytes <= uint64_t{st.translated_draws} * 4608 / 4);  // only the registers read
     write_png(::alamo::test::artifact_dir() + "/render_space_order_" + stem_lower(map) + "_frame.png", o.w, o.h, frame);
     CHECK(settle(g, rr, o, vm, others, ro, sky, clear, st));
     const std::vector<uint8_t> no_nebula = o.pixels();
