@@ -10,7 +10,7 @@ CampaignPollChannel::CampaignPollChannel(size_t capacity, uint32_t fps_cap)
     : capacity_(capacity > 0 ? capacity : 1u), fps_cap_(fps_cap) {}
 
 void CampaignPollChannel::set_wake_callback(std::function<void()> on_signal) {
-    std::lock_guard<std::mutex> lk(mu_);
+    std::lock_guard<std::mutex> lk(wake_mu_);
     on_signal_ = std::move(on_signal);
 }
 
@@ -95,7 +95,6 @@ void CampaignPollChannel::reset_schedule() {
 }
 
 bool CampaignPollChannel::enqueue_signal(CampaignPollSignal sig) {
-    std::function<void()> wake_cb;
     {
         std::lock_guard<std::mutex> lk(mu_);
         if (!check_epoch_locked(sig.session_generation, sig.mode_instance)) return false;
@@ -111,9 +110,9 @@ bool CampaignPollChannel::enqueue_signal(CampaignPollSignal sig) {
         } else if (sig.kind == CampaignPollSignal::Kind::AfterPresent) {
             ++stats_.after_present_enqueued;
         }
-        wake_cb = on_signal_;
     }
-    if (wake_cb) wake_cb();
+    std::lock_guard<std::mutex> lk(wake_mu_);
+    if (on_signal_) on_signal_();
     return true;
 }
 

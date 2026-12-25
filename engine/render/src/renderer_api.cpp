@@ -2,6 +2,8 @@
 // (renderer_core.hpp). No behaviour of its own.
 #include "alamo/render/renderer.hpp"
 
+#include <cassert>
+
 #include "renderer_core.hpp"
 
 namespace alamo::render {
@@ -34,22 +36,34 @@ bool Renderer::upload_model(std::shared_ptr<const assets::ModelAsset> model, con
                             jobs::JobSystem* js, std::string* error) {
     return core_->upload_model(std::move(model), textures, out, js, error);
 }
-bool Renderer::make_resident(GpuModel& m) { return core_->make_resident(m); }
-bool Renderer::finish_uploads(const GpuModel& m) { return core_->finish_uploads(m); }
-void Renderer::destroy_model(GpuModel& m) { core_->destroy_model(m); }
+bool Renderer::make_resident(GpuModel& m) {
+    assert(frame_thread_.on_owner() && "Renderer::make_resident: frame thread only");
+    return core_->make_resident(m);
+}
+bool Renderer::finish_uploads(const GpuModel& m) {
+    assert(frame_thread_.on_owner() && "Renderer::finish_uploads: frame thread only");
+    return core_->finish_uploads(m);
+}
+void Renderer::destroy_model(GpuModel& m) {
+    assert(frame_thread_.on_owner() && "Renderer::destroy_model: frame thread only");
+    core_->destroy_model(m);
+}
 void Renderer::prepare_pipelines(const GpuModel& m, float light_scale_w) { core_->prepare_pipelines(m, light_scale_w); }
 
 bool Renderer::draw(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, std::span<const Instance> instances,
                     DrawMode mode, DrawStats* stats) {
+    assert(frame_thread_.on_owner() && "Renderer::draw: frame thread only");
     return core_->draw(frame, cmd, view, instances, mode, stats);
 }
 bool Renderer::draw(rhi::Frame& frame, VkCommandBuffer cmd, const ViewMatrices& view, std::span<const Instance> instances,
                     DrawMode mode, const RecordOptions& opts, DrawStats* stats) {
+    assert(frame_thread_.on_owner() && "Renderer::draw: frame thread only");
     return core_->draw(frame, cmd, view, instances, mode, opts, stats);
 }
 bool Renderer::render(rhi::Frame& frame, VkCommandBuffer primary, const PassTarget& target, const ViewMatrices& view,
                       std::span<const Instance> instances, DrawMode mode, const RecordOptions& opts, DrawStats* stats,
                       DrawTiming* timing, std::span<const Instance> sky) {
+    assert(frame_thread_.on_owner() && "Renderer::render: frame thread only");
     return core_->render(frame, primary, target, view, instances, mode, opts, stats, timing, sky);
 }
 void Renderer::set_world(WorldRenderer* w) { core_->set_world(w); }
@@ -80,7 +94,10 @@ const std::string& Renderer::waypoint_texture() const { return core_->waypoint_t
 void Renderer::release_beams() { core_->release_beams(); }
 
 void Renderer::set_frame_ring(const rhi::FrameRing* ring) { core_->set_frame_ring(ring); }
-uint32_t Renderer::collect_released() { return core_->collect_released(); }
+uint32_t Renderer::collect_released() {
+    assert(frame_thread_.on_owner() && "Renderer::collect_released: frame thread only");
+    return core_->collect_released();
+}
 uint64_t Renderer::scene_generation() const { return core_->scene_generation(); }
 uint64_t Renderer::retire_scene_generation() { return core_->retire_scene_generation(); }
 uint32_t Renderer::textures_resident() const { return core_->textures_resident(); }

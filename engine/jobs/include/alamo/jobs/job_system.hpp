@@ -91,7 +91,7 @@
 // back to running every chunk on the caller if its helpers cannot be queued).
 //
 // Shutdown: the destructor lets workers drain every queued job (foreground and background),
-// then joins. Submitting from a non-worker thread while the destructor runs is undefined.
+// then joins. Submitting from a non-worker thread while the destructor runs is undefined (asserted in Debug).
 // Counters referenced by still-queued jobs must outlive the JobSystem.
 #pragma once
 #include <algorithm>

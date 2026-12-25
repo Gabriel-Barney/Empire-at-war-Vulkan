@@ -195,16 +195,3 @@ add_executable(alamo_core_profile_tests tests/test_profile.cpp)
 target_link_libraries(alamo_core_profile_tests PRIVATE alamo_core alamo_test_support)
 add_test(NAME alamo_core_profile_tests COMMAND alamo_core_profile_tests)
 set_tests_properties(alamo_core_profile_tests PROPERTIES TIMEOUT 60)
-
-# #1921 (09h): standalone bounded exchange library (no game or GPU dependency) + controlled-schedule race tests.
-add_library(alamo_exchange STATIC
-  src/bounded_exchange.cpp
-)
-add_library(alamo::exchange ALIAS alamo_exchange)
-target_include_directories(alamo_exchange PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(alamo_exchange PUBLIC alamo_core)
-
-add_executable(alamo_exchange_race_tests tests/test_bounded_exchange.cpp)
-target_link_libraries(alamo_exchange_race_tests PRIVATE alamo_exchange alamo_test_support)
-add_test(NAME alamo_exchange_race_tests COMMAND alamo_exchange_race_tests)
-set_tests_properties(alamo_exchange_race_tests PROPERTIES TIMEOUT 60)

@@ -72,7 +72,9 @@ public:
     CampaignPollChannel(const CampaignPollChannel&) = delete;
     CampaignPollChannel& operator=(const CampaignPollChannel&) = delete;
 
-    // Optional wake callback invoked outside internal mutex whenever a signal is accepted.
+    // Optional wake callback, invoked outside mu_ whenever a signal is accepted. Replacing or clearing it waits for a call
+    // in flight (#2077), so whatever the old callback calls into may be destroyed once this returns. The callback must not
+    // call this.
     void set_wake_callback(std::function<void()> on_signal);
 
     // Owner updates the active (session_generation, mode_instance) epoch.
@@ -129,7 +131,8 @@ private:
     mutable std::mutex mu_;
     std::atomic<size_t> pending_count_{0};
     std::deque<CampaignPollSignal> queue_;
-    std::function<void()> on_signal_;
+    std::mutex wake_mu_;               // held for the length of a wake call; never taken under mu_
+    std::function<void()> on_signal_;  // guarded by wake_mu_
 
     bool has_active_epoch_ = false;
     uint64_t active_gen_ = 0;

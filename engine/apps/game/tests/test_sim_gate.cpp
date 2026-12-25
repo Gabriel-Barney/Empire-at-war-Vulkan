@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -817,6 +818,44 @@ void campaign_poll_after_present_frame_id_2040() {
     CHECK(old.after_present_armed == 0 && old.after_present_ignored_unpolled == 8);
 }
 
+// #2077: the wake callback calls into its SimOwner, so clearing it must wait for a call in flight: the caller destroys
+// the owner next.
+void campaign_poll_channel_clearing_the_wake_waits_2077() {
+    constexpr uint64_t kGen = 1;
+    constexpr uint32_t kMode = 1;
+    {  // one call held open while the callback is cleared
+        game::CampaignPollChannel ch;
+        ch.set_active_epoch(kGen, kMode);
+        std::atomic<bool> entered{false}, returned{false};
+        ch.set_wake_callback([&] {
+            entered.store(true);
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            returned.store(true);
+        });
+        std::thread signaller([&] { ch.post_begin(kGen, kMode, 1, 100); });
+        while (!entered.load()) std::this_thread::yield();
+        ch.set_wake_callback({});
+        CHECK(returned.load());
+        signaller.join();
+    }
+    // Owners come and go under a thread that never stops signalling (a use-after-free under ASan when the clear is early).
+    game::CampaignPollChannel ch;
+    ch.set_active_epoch(kGen, kMode);
+    std::atomic<bool> stop{false};
+    std::thread signaller([&] {
+        for (uint64_t frame = 1; !stop.load(); ++frame) ch.post_begin(kGen, kMode, frame, static_cast<uint32_t>(frame));
+    });
+    for (int i = 0; i < 500; ++i) {
+        auto wakes = std::make_unique<std::atomic<uint32_t>>(0);
+        ch.set_wake_callback([w = wakes.get()] { w->fetch_add(1); });
+        while (wakes->load() == 0) std::this_thread::yield();
+        ch.set_wake_callback({});
+        wakes.reset();
+    }
+    stop.store(true);
+    signaller.join();
+}
+
 // #1937 (19a.1): Delayed delivery of Begin/AfterPresent pairs, stale epoch rejection, wake callback,
 // and bounded queue overflow (200 signals without draining -> stays bounded, zero catch-up burst).
 void campaign_poll_channel_delayed_stale_and_overflow_1937() {
@@ -1106,6 +1145,7 @@ int main() {
     media_gate_stale_and_duplicate_1927();              // #1927 (13b)
     media_gate_presentation_only_non_blocking_1927();   // #1927 (13b)
     campaign_poll_channel_parity_and_wrap_1937();       // #1937 (19a.1)
+    campaign_poll_channel_clearing_the_wake_waits_2077();
     campaign_poll_channel_delayed_stale_and_overflow_1937();  // #1937 (19a.1)
     campaign_poll_after_present_frame_id_2040();  // #2040
     campaign_poll_zero_frames_services_controls_save_cancel_1937();  // #1937 (19a.2)

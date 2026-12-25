@@ -115,10 +115,12 @@ struct SessionPresentation {
     SessionPresentation() = default;
     SessionPresentation(SessionPresentation&&) = default;
     SessionPresentation& operator=(SessionPresentation&&) = default;
-    // #2042: the dedicated SimOwner (live_sim) polls media_gate_ptr and writes battle.audio_stream / notice_stream
-    // through raw pointers until it is joined, so it goes first; member order alone would destroy them before it.
     ~SessionPresentation() { live_sim.reset(); }
 
+    // #1931/#1932: type-erased LiveSessionHost (keeps App member count at cap). #2042: its SimOwner polls media_gate_ptr
+    // and writes battle.audio_stream / notice_stream through raw pointers until it is joined, so it goes before them: the
+    // destructor resets it, and as the first member it is what a move-assignment replaces first (#2077).
+    std::shared_ptr<void> live_sim;
     GalacticPanels panels;
     Holocron holocron;
     bool summary_completed = false;
@@ -128,7 +130,6 @@ struct SessionPresentation {
     StoryPlayback playback;
     ui::OrderTranslator orders;
     AdmissionHost admission;  // #1915 (06): correlated command/control admission & selection reconciliation
-    std::shared_ptr<void> live_sim;  // #1931/#1932: type-erased LiveSessionHost (keeps App member count at cap)
     std::unique_ptr<StoryFeedbackRouter> story_feedback_ptr = std::make_unique<StoryFeedbackRouter>();  // #1926 (13a)
     std::unique_ptr<MediaGateFence> media_gate_ptr = std::make_unique<MediaGateFence>();                // #1927 (13b)
     StoryFeedbackRouter& story_feedback() {
@@ -204,11 +205,7 @@ struct SessionPresentation {
         }
     }
     // The fresh state is built on the heap: as a temporary it would put about 18 KB on the caller's stack (C6262).
-    // live_sim goes first (#2042): the move would replace it only after battle and the media gate.
-    void end_session() {
-        live_sim.reset();
-        *this = std::move(*std::make_unique<SessionPresentation>());
-    }
+    void end_session() { *this = std::move(*std::make_unique<SessionPresentation>()); }
 };
 
 inline auto& active_encyclopedia(auto& session, bool in_battle) {

@@ -1,4 +1,5 @@
 #include "alamo/jobs/job_system.hpp"
+#include <cassert>
 #include <cstdio>
 
 #include <immintrin.h>  // _mm_pause
@@ -284,6 +285,8 @@ void JobSystem::submit(JobCounter& counter, JobFn fn, void* ctx, uint32_t a, uin
 
 // Strong guarantee: on a throwing push_back nothing stays queued and no count changes.
 void JobSystem::push(const Job& job, uint32_t copies) {
+    // Once the destructor runs only the jobs it drains may queue more: the workers may be gone before anyone else's runs.
+    assert((!stop_.load() || my_slot() != 0) && "JobSystem: job queued from outside while the destructor runs");
     const auto push_all = [&](std::deque<Job>& q, bool front) {
         uint32_t added = 0;
         try {
