@@ -18,19 +18,7 @@ namespace {
 double ns_to_ms(int64_t ns) noexcept { return static_cast<double>(ns) / 1e6; }
 }  // namespace
 
-SimOwner::~SimOwner() {
-    join();
-#ifdef _WIN32
-    if (stop_event_) {
-        CloseHandle(static_cast<HANDLE>(stop_event_));
-        stop_event_ = nullptr;
-    }
-    if (wake_event_) {
-        CloseHandle(static_cast<HANDLE>(wake_event_));
-        wake_event_ = nullptr;
-    }
-#endif
-}
+SimOwner::~SimOwner() { join(); }
 
 bool SimOwner::start(SimOwnerConfig cfg, SimOwnerHooks hooks, std::string* err) {
     join();
@@ -56,10 +44,10 @@ bool SimOwner::start(SimOwnerConfig cfg, SimOwnerHooks hooks, std::string* err) 
         hooks_ = std::move(hooks);
         stop_requested_.store(false, std::memory_order_release);
 #ifdef _WIN32
-        if (!stop_event_) stop_event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        if (stop_event_) ResetEvent(static_cast<HANDLE>(stop_event_));
-        if (!wake_event_) wake_event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        if (wake_event_) ResetEvent(static_cast<HANDLE>(wake_event_));
+        if (!stop_event_) stop_event_.reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+        if (stop_event_) ResetEvent(stop_event_.get());
+        if (!wake_event_) wake_event_.reset(CreateEventW(nullptr, FALSE, FALSE, nullptr));
+        if (wake_event_) ResetEvent(wake_event_.get());
 #endif
         holding_tick_.store(false, std::memory_order_release);
         startup_done_ = false;
@@ -170,7 +158,7 @@ void SimOwner::wake() {
 
 void SimOwner::signal_wake_locked() {
 #ifdef _WIN32
-    if (wake_event_) SetEvent(static_cast<HANDLE>(wake_event_));
+    if (wake_event_) SetEvent(wake_event_.get());
 #endif
 }
 
@@ -320,7 +308,7 @@ void SimOwner::request_stop() {
         std::lock_guard<std::mutex> lk(mu_);
         stop_requested_.store(true, std::memory_order_release);
 #ifdef _WIN32
-        if (stop_event_) SetEvent(static_cast<HANDLE>(stop_event_));
+        if (stop_event_) SetEvent(stop_event_.get());
 #endif
         signal_wake_locked();
         tick_hold_flag_ = false;
@@ -648,13 +636,8 @@ void SimOwner::thread_main() {
 
     // 4. Simulation tick loop.
 #ifdef _WIN32
-    struct ScopedTimer {
-        HANDLE h = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-        ~ScopedTimer() {
-            if (h) CloseHandle(h);
-        }
-    } pacing_timer_guard;
-    HANDLE pacing_timer = pacing_timer_guard.h;
+    const unique_handle pacing_timer(
+        CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS));
 #endif
     uint64_t ticks = 0;
     uint64_t seq = 0;
@@ -891,12 +874,12 @@ void SimOwner::thread_main() {
                     if (pacing_timer && stop_event_ && rem_ns > 500'000) {
                         LARGE_INTEGER due{};
                         due.QuadPart = -((rem_ns - 250'000) / 100);  // relative 100 ns units
-                        if (SetWaitableTimer(static_cast<HANDLE>(pacing_timer), &due, 0, nullptr, nullptr, FALSE)) {
+                        if (SetWaitableTimer(pacing_timer.get(), &due, 0, nullptr, nullptr, FALSE)) {
                             HANDLE handles[3];
                             DWORD count = 0;
-                            handles[count++] = static_cast<HANDLE>(stop_event_);
-                            if (wake_event_) handles[count++] = static_cast<HANDLE>(wake_event_);
-                            handles[count++] = static_cast<HANDLE>(pacing_timer);
+                            handles[count++] = stop_event_.get();
+                            if (wake_event_) handles[count++] = wake_event_.get();
+                            handles[count++] = pacing_timer.get();
                             WaitForMultipleObjects(count, handles, FALSE, INFINITE);
                             continue;
                         }
@@ -907,7 +890,7 @@ void SimOwner::thread_main() {
                     }
                     if (stop_event_ && wake_event_) {
                         const DWORD wait_ms = static_cast<DWORD>(period - elapsed);
-                        HANDLE handles[2] = {static_cast<HANDLE>(stop_event_), static_cast<HANDLE>(wake_event_)};
+                        HANDLE handles[2] = {stop_event_.get(), wake_event_.get()};
                         WaitForMultipleObjects(2, handles, FALSE, wait_ms);
                         continue;
                     }
