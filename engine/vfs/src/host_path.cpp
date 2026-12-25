@@ -4,6 +4,7 @@
 #include <system_error>
 
 #include "alamo/core/host_fs.hpp"
+#include "alamo/core/host_handle.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -19,16 +20,15 @@ namespace {
 // The final path of an existing folder (junctions, symbolic links and subst drives followed), "" when it cannot be
 // opened. GetFinalPathNameByHandleW answers "\\?\C:\..." or "\\?\UNC\server\share\...": the prefix is dropped.
 std::wstring final_path(const fs::path& p) {
-    const HANDLE h = CreateFileW(long_path(p).c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                                 OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return {};
+    const unique_handle h(CreateFileW(long_path(p).c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                      OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+    if (!h) return {};
     std::wstring out(512, L'\0');
-    DWORD n = GetFinalPathNameByHandleW(h, out.data(), static_cast<DWORD>(out.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    DWORD n = GetFinalPathNameByHandleW(h.get(), out.data(), static_cast<DWORD>(out.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
     if (n >= out.size()) {
         out.resize(static_cast<size_t>(n) + 1);
-        n = GetFinalPathNameByHandleW(h, out.data(), static_cast<DWORD>(out.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+        n = GetFinalPathNameByHandleW(h.get(), out.data(), static_cast<DWORD>(out.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
     }
-    CloseHandle(h);
     if (n == 0 || n >= out.size()) return {};
     out.resize(n);
     const std::wstring_view unc = L"\\\\?\\UNC\\", local = L"\\\\?\\";

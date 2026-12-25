@@ -329,17 +329,13 @@ uint32_t CampaignPollSchedule::after_present(uint32_t now_ms) {
     return delay_ms_;
 }
 
-CampaignPollTimer::~CampaignPollTimer() {
-    if (timer_) CloseHandle(static_cast<HANDLE>(timer_));
-}
-
 void CampaignPollTimer::reset() {
     schedule_ = {};
     armed_ = false;
 }
 
 bool CampaignPollTimer::begin(uint32_t now_ms) {
-    armed_ = armed_ && WaitForSingleObject(static_cast<HANDLE>(timer_), 0) == WAIT_TIMEOUT;
+    armed_ = armed_ && WaitForSingleObject(timer_.get(), 0) == WAIT_TIMEOUT;
     if (!schedule_.begin(now_ms, armed_)) return false;
     armed_ = false;
     return true;
@@ -350,10 +346,10 @@ uint32_t CampaignPollTimer::after_present(uint32_t now_ms) {
     if (!delay) return 0;
 
     // Standard scheduler granularity like FoC's Sleep. If unavailable, begin still checks elapsed time.
-    if (!timer_) timer_ = CreateWaitableTimerW(nullptr, FALSE, nullptr);
+    if (!timer_) timer_.reset(CreateWaitableTimerW(nullptr, FALSE, nullptr));
     LARGE_INTEGER due{};
     due.QuadPart = -10'000LL * delay;  // relative, in 100 ns units
-    armed_ = timer_ && SetWaitableTimer(static_cast<HANDLE>(timer_), &due, 0, nullptr, nullptr, FALSE);
+    armed_ = timer_ && SetWaitableTimer(timer_.get(), &due, 0, nullptr, nullptr, FALSE);
     return delay;
 }
 
@@ -425,11 +421,7 @@ uint64_t CampaignPacingTrace::digest() const {
 }
 
 FrameLimiter::FrameLimiter() {
-    timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-}
-
-FrameLimiter::~FrameLimiter() {
-    if (timer_) CloseHandle(static_cast<HANDLE>(timer_));
+    timer_.reset(CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS));
 }
 
 void FrameLimiter::set_fps(uint32_t fps) {
@@ -452,8 +444,8 @@ void FrameLimiter::wait() {
         if (timer_) {
             LARGE_INTEGER due;
             due.QuadPart = -((target - now - kSpinNs) / 100);  // relative, 100 ns units
-            if (SetWaitableTimerEx(static_cast<HANDLE>(timer_), &due, 0, nullptr, nullptr, nullptr, 0))
-                WaitForSingleObject(static_cast<HANDLE>(timer_), INFINITE);
+            if (SetWaitableTimerEx(timer_.get(), &due, 0, nullptr, nullptr, nullptr, 0))
+                WaitForSingleObject(timer_.get(), INFINITE);
         } else {
             Sleep(static_cast<DWORD>((target - now - kSpinNs) / 1'000'000));
         }
@@ -788,19 +780,15 @@ std::string self_exe_path() {
 }
 
 bool relaunch_self(const std::string& args, std::string* err) {
-    void* process = start_self(args, err);
-    if (!process) return false;
-    CloseHandle(static_cast<HANDLE>(process));
-    return true;
+    return static_cast<bool>(start_self(args, err));
 }
 
-bool child_finished(void*& process, int& exit_code) {
+bool child_finished(unique_handle& process, int& exit_code) {
     if (!process) return true;
-    if (WaitForSingleObject(static_cast<HANDLE>(process), 0) != WAIT_OBJECT_0) return false;
+    if (WaitForSingleObject(process.get(), 0) != WAIT_OBJECT_0) return false;
     DWORD code = 0;
-    exit_code = GetExitCodeProcess(static_cast<HANDLE>(process), &code) ? static_cast<int>(code) : -1;
-    CloseHandle(static_cast<HANDLE>(process));
-    process = nullptr;
+    exit_code = GetExitCodeProcess(process.get(), &code) ? static_cast<int>(code) : -1;
+    process.reset();
     return true;
 }
 
@@ -811,11 +799,11 @@ void show_app_window(void* hwnd, bool show) {
     if (show) SetForegroundWindow(w);
 }
 
-void* start_self(const std::string& args, std::string* err) {
+unique_handle start_self(const std::string& args, std::string* err) {
     const std::wstring exe = self_exe_wide();
     if (exe.empty()) {
         if (err) *err = "GetModuleFileNameW failed";
-        return nullptr;
+        return {};
     }
     std::wstring wargs;
     if (!args.empty()) {
@@ -847,10 +835,10 @@ void* start_self(const std::string& args, std::string* err) {
     }
     if (!CreateProcessW(exe.c_str(), wline.data(), nullptr, nullptr, inherit, flags, nullptr, nullptr, &si, &pi)) {
         if (err) *err = "CreateProcessW failed (error " + std::to_string(GetLastError()) + ")";
-        return nullptr;
+        return {};
     }
     CloseHandle(pi.hThread);
-    return pi.hProcess;
+    return unique_handle(pi.hProcess);
 }
 
 }  // namespace alamo::game
