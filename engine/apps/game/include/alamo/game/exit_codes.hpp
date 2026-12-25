@@ -1,6 +1,6 @@
 #pragma once
 // [port] alamo_game's own exit codes beside 0 (ended normally), 1 (failed) and 2 (bad arguments); the Command Center
-// (launcher/src/runner.rs crash_name) and Play.exe name them. docs/DECISIONS.md "GPU device loss".
+// (launcher/src/runner.rs crash_name) and Play.exe name them. docs/DECISIONS.md "GPU device loss: save, say so, exit".
 #include <cstdint>
 
 namespace alamo::game {

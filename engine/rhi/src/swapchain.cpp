@@ -378,11 +378,11 @@ SwapchainStatus Swapchain::present(uint32_t image_index, uint64_t* out_present_i
         pi.pNext = &pid_info;
     }
     DeviceLoss& loss = ctx_->device_loss();
-    if (loss.fails(DeviceOp::Present, "vkQueuePresentKHR")) return SwapchainStatus::DeviceLost;
     VkResult r;
     {
         const Queue& q = ctx_->graphics();
         std::lock_guard<std::mutex> lock(*q.mutex);
+        if (loss.fails(DeviceOp::Present, "vkQueuePresentKHR")) return SwapchainStatus::DeviceLost;
         r = loss.note(ctx_->vkd().vkQueuePresentKHR(q.handle, &pi), "vkQueuePresentKHR");
     }
     switch (r) {

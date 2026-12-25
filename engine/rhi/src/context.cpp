@@ -156,8 +156,8 @@ struct Context::Support {
 // ---------------------------------------------------------------------------------------------
 
 VkResult Queue::submit(std::span<const VkSubmitInfo2> submits, VkFence fence) const {
-    if (loss->fails(DeviceOp::Submit, "vkQueueSubmit2")) return VK_ERROR_DEVICE_LOST;
     std::lock_guard<std::mutex> lock(*mutex);
+    if (loss->fails(DeviceOp::Submit, "vkQueueSubmit2")) return VK_ERROR_DEVICE_LOST;
     return loss->note(fn->vkQueueSubmit2(handle, static_cast<uint32_t>(submits.size()), submits.data(), fence), "vkQueueSubmit2");
 }
 
@@ -552,7 +552,7 @@ bool Context::create_device(const ContextDesc& desc) {
     ci.pQueueCreateInfos = qci.data();
     ci.enabledExtensionCount = static_cast<uint32_t>(exts.size());
     ci.ppEnabledExtensionNames = exts.data();
-    if (!vk_check(vki_.vkCreateDevice(physical_, &ci, nullptr, &device_), "vkCreateDevice")) {
+    if (!vk_check(device_loss_.note(vki_.vkCreateDevice(physical_, &ci, nullptr, &device_), "vkCreateDevice"), "vkCreateDevice")) {
         device_ = VK_NULL_HANDLE;
         return false;
     }

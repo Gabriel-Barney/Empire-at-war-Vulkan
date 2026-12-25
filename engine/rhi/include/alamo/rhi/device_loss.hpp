@@ -1,8 +1,9 @@
 // Device loss (VK_ERROR_DEVICE_LOST: the GPU hung, faulted or its driver was reset). The Context owns one DeviceLoss and
-// every call that can report the loss goes through it: queue submits, acquire and present, swapchain creation, fence,
+// every call that can report the loss goes through it: queue submits, acquire and present, device and swapchain creation, fence,
 // timeline and present waits, query reads and idle waits. The first report sticks. From then on nothing is submitted, acquired or
-// presented, and a wait still asks the driver (what is in flight must end before anything is destroyed) but lasts at most
-// kLostWaitNs and fails. Thread-safe.
+// presented, and a wait still asks the driver (what is in flight must end before anything is destroyed) but fails. A wait
+// that takes a timeout then lasts at most kLostWaitNs; the idle waits take none, and Vulkan has them return in finite time.
+// Thread-safe.
 #pragma once
 #include <algorithm>
 #include <atomic>
@@ -26,7 +27,7 @@ public:
 
     // Records the loss when `r` is VK_ERROR_DEVICE_LOST. `call` must be a string literal. Returns r.
     VkResult note(VkResult r, const char* call);
-    // Ask before the call: true when the device is lost already, or a test's injected loss comes due here (now recorded).
+    // Ask before the call (a queue call: under its lock, so no other thread's loss comes between): true when the device is lost already, or a test's injected loss comes due here (now recorded).
     bool fails(DeviceOp op, const char* call);
     // One driver wait, `wait(timeout_ns) -> VkResult`, under the rules above.
     template <class Wait>

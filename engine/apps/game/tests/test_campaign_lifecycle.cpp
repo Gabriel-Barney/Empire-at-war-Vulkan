@@ -37,6 +37,7 @@
 #include "alamo/game/game_info.hpp"
 #include "alamo/game/game_session.hpp"
 #include "alamo/game/live_session_host.hpp"
+#include "alamo/game/recovery_save.hpp"
 #include "alamo/game/story_feedback.hpp"
 #include "alamo/game/story_present.hpp"
 #include "alamo/game/story_script.hpp"
@@ -1800,6 +1801,59 @@ void test_dedicated_campaign_keeps_ticking_under_profiler(const CampaignFixture&
     std::printf("[ok] test_dedicated_campaign_keeps_ticking_under_profiler\n");
 }
 
+// #1963: the save a lost GPU device leaves of a dedicated campaign: it goes on as a save the player made at the same tick
+// does, and an owner that is busy or gone gives a reason instead of a hang.
+void test_dedicated_recovery_save(const CampaignFixture& f) {
+    constexpr int64_t kNow = 1700000300;
+    const fs::path saves = f.saves_dir / "recovery";
+    const std::string dir = path_to_utf8(saves);
+    jobs::JobSystem js{jobs::JobSystemConfig{2}};
+    game::CommandAdmissionQueue q;
+    game::LiveSessionConfig cfg;
+    cfg.data = &f.data;
+    cfg.sim_js = &js;
+    cfg.spec = f.make_campaign_spec(1963);
+    cfg.enable_campaign_poll = true;
+    cfg.start_paused = true;  // it ticks only when stepped, so both saves are of one tick
+    cfg.admission_queue = &q;
+    game::LiveSessionHost host;
+    std::string err;
+    CHECK(host.start(std::move(cfg), &err));
+    host.begin_run(profile::now_ns());
+    uint64_t fid = 1;
+    uint32_t clock_ms = 1000;
+    for (int i = 0; i < 4; ++i) CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+
+    const game::RecoverySave rec = game::write_recovery_save(host, {}, dir, "Recovery test", kNow, std::chrono::seconds(5));
+    CHECK(rec.written && rec.reason.empty() && rec.name.starts_with("Recovery - "));
+    std::string player_path;
+    CHECK(save_checkpoint_now(host, saves, "player", kNow, player_path));
+    const auto continued = [&](const std::string& path) {
+        const std::unique_ptr<game::GameSession> s = game::load_game(f.data, js, path, &err);
+        CHECK(s != nullptr);
+        if (!s) return CrcLog{};
+        for (int i = 0; i < 10; ++i) CHECK(s->tick());
+        return s->host().crc_log();
+    };
+    const CrcLog recovered = continued(rec.path), saved = continued(player_path);
+    CHECK(recovered.records.size() >= 10 && recovered.records.size() == saved.records.size());
+    CHECK(!first_divergence(recovered, saved).diverged);
+
+    std::promise<void> release;
+    CHECK(host.owner()->enqueue_session_op([wait = release.get_future().share()](game::GameSession&) { wait.wait(); }));
+    const auto refused = [&] { return game::write_recovery_save(host, {}, dir, "", kNow, std::chrono::milliseconds(20)); };
+    const game::RecoverySave late = refused(), behind = refused();
+    release.set_value();
+    CHECK(!late.written && late.reason == "the simulation did not answer");
+    CHECK(!behind.written && behind.reason == "another save was still being written");
+    host.owner()->request_stop();
+    host.owner()->join();
+    const game::RecoverySave stopped = refused();
+    CHECK(!stopped.written && stopped.reason == "the owner was stopped");
+    CHECK(game::list_saves(dir).size() == 2);
+    std::printf("[ok] test_dedicated_recovery_save\n");
+}
+
 int main() {
     test_pending_live_controls_2061();
     CampaignFixture f;
@@ -1811,5 +1865,6 @@ int main() {
     test_dedicated_campaign_story_gui_and_feedback_roundtrip(f);
     test_dedicated_app_entry_points_2046(f);
     test_dedicated_campaign_keeps_ticking_under_profiler(f);
+    test_dedicated_recovery_save(f);
     return ::alamo::test::report("alamo_game_campaign_lifecycle_tests");
 }

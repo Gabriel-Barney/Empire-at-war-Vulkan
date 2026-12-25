@@ -845,10 +845,10 @@ private:
     std::optional<bool> save_game_dedicated(const std::string& typed);
     void poll_dedicated_save();
     GamePresentationSaveData presentation_save_data();  // the presentation sections of a dedicated save
-    // #1961 / #1963 (app_device_loss.cpp): the GPU device is lost. Writes the recovery save and the report, tells the
+    // #1961 / #1963 (app_session.cpp): the GPU device is lost. Writes the recovery save and the report, tells the
     // player and ends the process with kGpuLostExitCode.
     [[noreturn]] void end_on_device_loss();
-    RecoverySave save_on_device_loss();
+    std::optional<RecoverySave> save_on_device_loss();  // nullopt: no game was running
     std::optional<bool> load_save_dedicated(const std::string& path, bool allow_different_data);
     struct DedicatedCampaignStart {
         SessionSpec spec;

@@ -11,7 +11,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 const MAX_LINES: usize = 20_000;
 
-/// The graphics driver reset or the GPU hung, so the game saved and closed.
+/// `kGpuLostExitCode` in engine/apps/game/include/alamo/game/exit_codes.hpp: the graphics driver reset or
+/// the GPU hung, so the game saved and closed.
 const GPU_LOST_EXIT_CODE: u32 = 0xE0475055;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -60,7 +61,7 @@ impl LastExit {
 }
 
 /// Exit codes that mean the process died rather than exited: Windows NTSTATUS codes, and the
-/// game's own for a lost GPU (`kGpuLostExitCode`, engine/apps/game/include/alamo/game/exit_codes.hpp).
+/// game's own for a lost GPU.
 pub fn crash_name(code: i32) -> Option<&'static str> {
     Some(match code as u32 {
         0xC0000005 => "access violation",

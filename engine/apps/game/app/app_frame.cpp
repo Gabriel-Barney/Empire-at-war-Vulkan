@@ -671,18 +671,19 @@ bool App::render_frame() {
     const float pres_ms = static_cast<float>(ms_since(wait1));
     ft_.wait_present += pres_ms;
     ft_.wait += pres_ms;
+    if (rhi::swapchain_failed(ps)) {
+        gpu_.ring.wait_idle();  // `shot` goes with this frame
+        return false;
+    }
     if (ps == rhi::SwapchainStatus::OutOfDate || ps == rhi::SwapchainStatus::Suboptimal || as == rhi::SwapchainStatus::Suboptimal) {
         if (bench_live_battle() && bench_measuring()) bench_fail(std::string("swapchain changed during ") + bench_live_label() + " measurement");
         gpu_.ring.wait_idle();
         if (plt) plt->pause_for_swapchain_change();
         sc_.recreate(win_.width(), win_.height());
-    } else if (rhi::swapchain_failed(ps)) {
-        gpu_.ring.wait_idle();  // `shot` goes with this frame
-        return false;
     }
     if (readback) {
         const auto wait2 = Clock::now();
-        gpu_.ring.wait_idle();
+        if (!gpu_.ring.wait_idle()) return false;
         ft_.wait += static_cast<float>(ms_since(wait2));
         gpu_.alloc.invalidate(targets_.readback.alloc);
         const auto* px = static_cast<const uint8_t*>(targets_.readback.mapped());

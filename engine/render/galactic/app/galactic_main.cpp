@@ -592,6 +592,7 @@ int run_windowed(const GalOptions& opt, render::GalacticWorld& world) {
             if (need_recreate) {
                 r.ring.wait_idle();
                 sc.recreate(win.width(), win.height());
+                if (ctx.device_lost()) break;
                 if (sc.valid() && !r.renderer.set_color_format(sc.format())) break;
                 need_recreate = false;
             }
@@ -647,10 +648,9 @@ int run_windowed(const GalOptions& opt, render::GalacticWorld& world) {
             fs.signals = {&signal, 1};
             if (!r.ring.end_frame(*f, fs)) break;
             const rhi::SwapchainStatus ps = sc.present(image);
+            if (rhi::swapchain_failed(ps)) break;
             if (ps == rhi::SwapchainStatus::OutOfDate || ps == rhi::SwapchainStatus::Suboptimal || as == rhi::SwapchainStatus::Suboptimal)
                 need_recreate = true;
-            else if (rhi::swapchain_failed(ps))
-                break;
             ++frames;
             if (frames % 60 == 0) {
                 char title[256];

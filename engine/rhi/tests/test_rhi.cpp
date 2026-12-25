@@ -2763,8 +2763,14 @@ void test_exclusive_swapchain(bool strict) {
 // #1961 device loss injected into the submit, the acquire, the present, a frame-ring wait and an upload: each reports
 // DeviceLost, the flag sticks, nothing reaches the queue afterwards, waits return, and everything still shuts down clean.
 void test_device_loss(bool strict) {
-    enum class At { Submit, Acquire, Present, Wait, Upload };
-    for (const At at : {At::Submit, At::Acquire, At::Present, At::Wait, At::Upload}) {
+    struct At {
+        DeviceOp op;
+        bool upload;       // in an upload, not a frame
+        const char* call;  // the call that reports it
+    };
+    for (const At at : {At{DeviceOp::Submit, false, "vkQueueSubmit2"}, At{DeviceOp::Acquire, false, "vkAcquireNextImageKHR"},
+                        At{DeviceOp::Present, false, "vkQueuePresentKHR"}, At{DeviceOp::Wait, false, "vkWaitSemaphores"},
+                        At{DeviceOp::Submit, true, "vkQueueSubmit2"}}) {
         Window w;
         WindowDesc wd;
         wd.visible = false;
@@ -2824,31 +2830,21 @@ void test_device_loss(bool strict) {
             }
             std::printf("  (a device lost message is expected next)\n");
             std::fflush(stdout);
-            const char* call = "";
-            if (at == At::Upload) {
+            if (at.upload) {
                 Buffer b;
                 CHECK(alloc.create_buffer(256, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::GpuOnly, b));
-                ctx.device_loss().inject_for_testing(DeviceOp::Submit);
+                ctx.device_loss().inject_for_testing(at.op);
                 CHECK(!up.upload_buffer(b, 0, std::vector<uint8_t>(256, 1)));
-                call = "vkQueueSubmit2";
                 alloc.destroy(b);
             } else {
-                const DeviceOp op = at == At::Submit    ? DeviceOp::Submit
-                                    : at == At::Acquire ? DeviceOp::Acquire
-                                    : at == At::Present ? DeviceOp::Present
-                                                        : DeviceOp::Wait;
-                ctx.device_loss().inject_for_testing(op);
+                ctx.device_loss().inject_for_testing(at.op);
                 const Result r = frame();
-                CHECK(r.begun == (at != At::Wait));
-                CHECK((r.acquired == SwapchainStatus::DeviceLost) == (at == At::Acquire));
-                CHECK(r.submitted == (at == At::Present));
-                CHECK((r.presented == SwapchainStatus::DeviceLost) == (at == At::Present));
-                call = at == At::Submit    ? "vkQueueSubmit2"
-                       : at == At::Acquire ? "vkAcquireNextImageKHR"
-                       : at == At::Present ? "vkQueuePresentKHR"
-                                           : "vkWaitSemaphores";
+                CHECK(r.begun == (at.op != DeviceOp::Wait));
+                CHECK((r.acquired == SwapchainStatus::DeviceLost) == (at.op == DeviceOp::Acquire));
+                CHECK(r.submitted == (at.op == DeviceOp::Present));
+                CHECK((r.presented == SwapchainStatus::DeviceLost) == (at.op == DeviceOp::Present));
             }
-            CHECK(ctx.device_lost() && std::strcmp(ctx.device_loss().call(), call) == 0);
+            CHECK(ctx.device_lost() && std::strcmp(ctx.device_loss().call(), at.call) == 0);
             // Nothing after it: no frame, submit, acquire, present or upload gets through, and the first call stays named.
             CHECK(!frame().submitted);
             CHECK(ctx.graphics().submit({}) == VK_ERROR_DEVICE_LOST && ctx.transfer().submit({}) == VK_ERROR_DEVICE_LOST);
@@ -2856,7 +2852,7 @@ void test_device_loss(bool strict) {
             CHECK(sc.acquire(VK_NULL_HANDLE, image) == SwapchainStatus::DeviceLost && sc.present(0) == SwapchainStatus::DeviceLost);
             CHECK(!ctx.immediate_submit([](VkCommandBuffer) {}));
             CHECK(!ring.wait_idle() && ctx.wait_idle() == VK_ERROR_DEVICE_LOST);
-            CHECK(std::strcmp(ctx.device_loss().call(), call) == 0);
+            CHECK(std::strcmp(ctx.device_loss().call(), at.call) == 0);
             up.shutdown();
             ring.shutdown();
             sc.shutdown();

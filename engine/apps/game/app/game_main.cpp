@@ -751,7 +751,8 @@ int App::run() {
         const bool crc = finished && (opt_.smoke == "dedicated" || crc_check());
         if (!finished || !crc || !script_.control.smoke_ok) rc = 1;
     }
-    if (ctx_.device_lost()) end_on_device_loss();  // lost after the last frame
+    (void)ctx_.wait_idle();  // the last frames can still report the loss
+    if (ctx_.device_lost()) end_on_device_loss();
     shutdown();
     // A leak fails the runs that check for one. A player's quit stays a clean exit: the launcher reports any other code as
     // a crash.
