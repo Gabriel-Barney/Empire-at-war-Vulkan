@@ -445,7 +445,7 @@ bool ParticleRenderer::set_terrain(std::span<const float> heights, uint32_t widt
     }
     if (ok_grid) std::memcpy(b.mapped(), heights.data(), heights.size_bytes());
     if (heights_) alloc_->destroy(heights_);
-    heights_ = b;
+    heights_ = std::move(b);
     if (!ok_grid) return heights.empty();
     ground_[0] = static_cast<float>(width);
     ground_[1] = static_cast<float>(height);

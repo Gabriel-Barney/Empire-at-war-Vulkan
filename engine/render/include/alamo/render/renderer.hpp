@@ -137,7 +137,8 @@ struct GpuSubmesh {
     int alt = -1;          // R4: _ALT index of its mesh (-1: drawn for every alternate; else only when Instance::alt matches)
     materials::VertexLayout layout = materials::VertexLayout::Unknown;
     bool skinned = false;
-    rhi::Buffer vertices, indices;
+    rhi::Buffer owned_vertices, owned_indices;  // empty in a silhouette variant
+    rhi::BufferRef vertices, indices;           // what the draws bind: the owned ones, or a silhouette's source's
     VkIndexType index_type = VK_INDEX_TYPE_UINT16;
     uint32_t index_count = 0;
     // Lit.
@@ -162,7 +163,7 @@ struct GpuSubmesh {
     uint32_t unlit_alpha_ref = 0;
     bool unlit_fog_off = false;
     // #733 occlusion silhouette variant (RendererDesc::occlusion_silhouettes), appended after the model's own submeshes:
-    // the vertices / indices of the submesh it copies (not owned: destroy_model releases them through that one) drawn
+    // the vertices / indices of the submesh it copies (not owned: they live as long as that one) drawn
     // with MeshOccludedUnit / RSkinOccludedUnit (bucket Occluded), only for an Instance::silhouette instance.
     bool silhouette = false;
 };

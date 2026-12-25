@@ -17,6 +17,8 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "alamo/core/file_provider.hpp"
@@ -630,6 +632,68 @@ bool make_pipelines(Gpu& g) {
     d.name = "test fullscreen";
     g.fs = g.cache.create_graphics(d);
     return g.tri && g.fs;
+}
+
+// #2078 Allocation, Buffer and Image own what they hold: they only move, a move empties the source, and an assignment, a
+// create over a live object and the destructor each release exactly once. VMA's count is the proof, and the validation
+// layer reports a second vkDestroy* or a view left behind.
+template <class T>
+constexpr bool kMoveOnly = !std::is_copy_constructible_v<T> && !std::is_copy_assignable_v<T> &&
+                           std::is_nothrow_move_constructible_v<T> && std::is_nothrow_move_assignable_v<T>;
+static_assert(kMoveOnly<Allocation> && kMoveOnly<Buffer> && kMoveOnly<Image>);
+static_assert(std::is_trivially_copyable_v<BufferRef> && std::is_trivially_copyable_v<ImageRef>);
+
+void test_ownership(Gpu& g) {
+    const uint64_t before = g.alloc.stats().allocation_count;
+    const auto live = [&] { return g.alloc.stats().allocation_count - before; };
+    const auto buffer = [&](Buffer& out) {
+        CHECK(g.alloc.create_buffer(256, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Upload, out));
+    };
+    {
+        Buffer a, b;
+        buffer(a);
+        const VkBuffer first = a.handle;
+        b = std::move(a);
+        CHECK(!a && !a.alloc && !a.mapped() && a.size == 0 && b.handle == first && b.mapped() && b.size == 256 && live() == 1);
+        g.alloc.destroy(a);  // empty: nothing to release
+        CHECK(live() == 1);
+        Buffer& self = b;
+        b = std::move(self);
+        CHECK(b.handle == first && live() == 1);
+        buffer(a);
+        a = std::move(b);  // over a live buffer
+        CHECK(a.handle == first && !b && live() == 1);
+        buffer(a);  // created over a live buffer
+        CHECK(a && live() == 1);
+        std::vector<Buffer> grown;
+        for (int i = 0; i < 9; ++i) buffer(grown.emplace_back());
+        CHECK(live() == 10);
+        g.alloc.destroy(a);
+        g.alloc.destroy(a);
+        CHECK(live() == 9);
+    }
+    CHECK(live() == 0);
+    {
+        ImageDesc d;
+        d.width = d.height = 4;
+        d.mips = 0;
+        d.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;  // with mips: a second view for the attachment
+        Image a, b;
+        CHECK(g.alloc.create_image(d, a) && a.view != a.attachment_view);
+        b = std::move(a);
+        CHECK(!a && !a.view && !a.attachment_view && a.width == 0 && b.width == 4 && live() == 1);
+        CHECK(g.alloc.create_image(d, b) && live() == 1);
+    }
+    CHECK(live() == 0);
+    {
+        const VkMemoryRequirements reqs{4096, 256, 0xFFFFFFFFu};
+        Allocation a;
+        CHECK(g.alloc.allocate(reqs, MemoryUsage::Readback, a));
+        Allocation b = std::move(a);
+        CHECK(!a && !a.mapped && b && live() == 1);
+        CHECK(g.alloc.allocate(reqs, MemoryUsage::Readback, b) && live() == 1);
+    }
+    CHECK(live() == 0);
 }
 
 void test_memory(Gpu& g) {
@@ -2700,6 +2764,7 @@ void test_exclusive_swapchain(bool strict) {
 // each make the report unclean. Only the leaked buffers' own messages are expected.
 void test_leak_gate(bool strict) {
     for (const bool through_allocator : {false, true}) {
+        Buffer kept;  // outlives its allocator and the device: its destructor must not touch either
         Context ctx;
         ContextDesc cd;
         cd.app_name = "alamo_rhi_tests_leak";
@@ -2713,7 +2778,6 @@ void test_leak_gate(bool strict) {
             ++others;
             std::printf("  leak gate: unexpected: %.*s\n", static_cast<int>(message.size()), message.data());
         });
-        Buffer kept;
         if (through_allocator) {
             Allocator alloc;
             CHECK(alloc.init(ctx));
@@ -2821,6 +2885,7 @@ int run_gpu() {
 
     if (g.tri && g.fs && g.target && g.readback) {
         test_memory(g);
+        test_ownership(g);
         test_triangle(g);
         std::printf("  frame ring + uploads (transfer queue requested)\n");
         test_upload_frame_path(g, true);

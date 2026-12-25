@@ -1149,9 +1149,11 @@ Recommended options of #2010 (2026-12-19), pending Gabriel's review.
 - **Ownership is RAII.** Engine code calls no `delete` or `free` and no raw `new` outside `make_unique` /
   `make_shared` or a private-constructor factory. A type that owns an OS, Vulkan, FFmpeg or miniaudio handle deletes
   its copy operations (or holds the handle through `unique_ptr<Impl>`), and its move leaves the source empty.
-  `rhi::Buffer` / `rhi::Image` are the known exception: copyable handle values that only a non-copyable owner creates
-  and destroys through `Allocator::destroy` (#2078). A `memcpy` into a struct needs it to be trivially copyable, and
-  bytes from files, mods and saves are bounds-checked when parsed, so hot loops index only validated data.
+  `rhi::Buffer`, `rhi::Image` and `rhi::Allocation` follow it (#2078): move-only, and a non-owning user holds a
+  `BufferRef` / `ImageRef`. Their destructor knows nothing of frames in flight, so it is only the safety net: owners
+  still release through `Allocator::destroy` or the renderer's deferred release. A `memcpy` into a struct needs it to
+  be trivially copyable, and bytes from files, mods and saves are bounds-checked when parsed, so hot loops index only
+  validated data.
 - **AddressSanitizer stays synthetic in CI.** Hosted CI has no game data, so the nightly `dev.cmd check --preset asan`
   keeps the synthetic suite. Before a high-risk change to a parser, a session lifetime or a thread lands, run
   `dev.cmd suite retail --preset asan` locally and record it on the pull request ("Retail and GPU evidence is a
@@ -1159,8 +1161,9 @@ Recommended options of #2010 (2026-12-19), pending Gabriel's review.
   `alamo_asan_test_limits` (#2094).
 - **ASan finds no leaks; a leak gate does.** MSVC AddressSanitizer has no LeakSanitizer. Heap leaks are gated by a
   steady-state test: a CRT debug-heap checkpoint delta in the `debug` preset and a live-allocation count in Release,
-  after a warm-up cycle (#2074). Vulkan leaks are gated by reading the validation counters after `vkDestroyDevice` and
-  failing on live VMA allocations at shutdown (#2073). Process-lifetime caches bounded by the game data
+  after a warm-up cycle (#2074). Vulkan leaks are gated by `rhi::report_shutdown`, the last step of every GPU test and
+  smoke run: it reads the validation counters after `vkDestroyDevice` and fails on VMA allocations still live at
+  allocator shutdown (#2073). Process-lifetime caches bounded by the game data
   (`assets::AssetCache`, the audio SFX cache) are not leaks.
 - **Races are caught by stress tests and asserts, not a race detector.** No ThreadSanitizer exists for MSVC ("MSVC
   is the only compiler"). Cross-thread code gets seeded stress tests that drive the production classes in the
