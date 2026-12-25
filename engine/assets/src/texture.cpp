@@ -1,5 +1,6 @@
 #include "alamo/assets/texture.hpp"
 
+#include "mip_filter.hpp"
 #include "png_decode.hpp"
 
 #include <algorithm>
@@ -243,7 +244,8 @@ std::uint64_t chain_bytes(TextureFormat f, std::uint32_t w, std::uint32_t h, std
     return per_layer * layers;
 }
 
-// Final decoded size of a texture: a single uncompressed level gets a full generated chain.
+// Final decoded size of a texture: a single level that is not block-compressed counts with its generated chain, any other
+// file by its own levels, because decode_dds() leaves out a chain that would not fit.
 bool within_budget(TextureFormat f, std::uint32_t w, std::uint32_t h, std::uint32_t mips, std::uint32_t layers,
                    std::string* error) {
     const bool gen = mips == 1 && f != TextureFormat::BC1_RGBA && f != TextureFormat::BC2 && f != TextureFormat::BC3;
@@ -308,65 +310,34 @@ std::uint64_t texture_level_size(TextureFormat f, std::uint32_t w, std::uint32_t
 }
 
 bool generate_mips(TextureAsset& t) {
-    std::size_t bpp = 0;
-    bool snorm = false;
-    switch (t.format) {
-        case TextureFormat::RGBA8:
-        case TextureFormat::BGRA8: bpp = 4; break;
-        case TextureFormat::R8G8: bpp = 2; break;
-        case TextureFormat::R8: bpp = 1; break;
-        case TextureFormat::R8G8_SNORM: bpp = 2; snorm = true; break;
-        case TextureFormat::RGBA8_SNORM: bpp = 4; snorm = true; break;
-        default: return false;  // block-compressed and float: the levels the file has
-    }
-    if (t.mip_levels != 1 || t.layers == 0 || t.levels.size() != t.layers || t.width == 0 || t.height == 0) return false;
+    const std::uint32_t have = t.mip_levels;
+    if (t.format == TextureFormat::Unknown || have == 0 || t.layers == 0 || t.width == 0 || t.height == 0) return false;
+    if (t.levels.size() != std::size_t(t.layers) * have) return false;
     const std::uint32_t mips = max_mips(t.width, t.height);
-    if (mips == 1) return false;
-    std::uint64_t per_layer = 0;
-    for (std::uint32_t k = 0; k < mips; ++k) per_layer += texture_level_size(t.format, mip_dim(t.width, k), mip_dim(t.height, k));
-    std::vector<std::uint8_t> data(static_cast<std::size_t>(per_layer * t.layers));
+    if (have >= mips) return false;
+    const std::uint64_t total = chain_bytes(t.format, t.width, t.height, mips, t.layers);
+    if (total > kMaxDecodedTextureBytes) return false;
+    std::vector<std::uint8_t> data(static_cast<std::size_t>(total));
     std::vector<TextureLevel> levels;
     levels.reserve(std::size_t(t.layers) * mips);
-    for (std::uint32_t l = 0; l < t.layers; ++l) {
-        const TextureLevel& base = t.levels[l];
-        if (base.layer != l || base.mip != 0 || base.width != t.width || base.height != t.height ||
-            base.offset + base.size > t.data.size() || base.size != texture_level_size(t.format, t.width, t.height))
-            return false;
-        std::uint64_t off = std::uint64_t(l) * per_layer;
-        std::memcpy(data.data() + off, t.data.data() + base.offset, static_cast<std::size_t>(base.size));
-        levels.push_back({l, 0, t.width, t.height, off, base.size});
-        for (std::uint32_t k = 1; k < mips; ++k) {
-            const TextureLevel& src = levels.back();
-            const std::uint32_t sw = src.width, sh = src.height;
-            const std::uint32_t dw = mip_dim(t.width, k), dh = mip_dim(t.height, k);
-            const std::uint64_t doff = src.offset + src.size;
-            const std::uint64_t dsz = texture_level_size(t.format, dw, dh);
-            const std::uint8_t* s = data.data() + src.offset;
-            std::uint8_t* d = data.data() + doff;
-            const std::uint32_t nx = sw > 1 ? 2u : 1u, ny = sh > 1 ? 2u : 1u;
-            const std::uint32_t n = nx * ny;
-            for (std::uint32_t y = 0; y < dh; ++y)
-                for (std::uint32_t x = 0; x < dw; ++x)
-                    for (std::size_t c = 0; c < bpp; ++c) {
-                        std::uint32_t sum = 0;
-                        std::int32_t ssum = 0;
-                        for (std::uint32_t j = 0; j < ny; ++j)
-                            for (std::uint32_t i = 0; i < nx; ++i) {
-                                const std::uint8_t v = s[(std::size_t(y * ny + j) * sw + (x * nx + i)) * bpp + c];
-                                sum += v;
-                                ssum += static_cast<std::int8_t>(v);
-                            }
-                        std::uint8_t out = static_cast<std::uint8_t>((sum + n / 2) / n);
-                        if (snorm) {  // signed mean, rounded half away from zero
-                            const std::int32_t sn = static_cast<std::int32_t>(n);
-                            const std::int32_t q = ssum >= 0 ? (ssum + sn / 2) / sn : -((-ssum + sn / 2) / sn);
-                            out = static_cast<std::uint8_t>(static_cast<std::int8_t>(q));
-                        }
-                        d[(std::size_t(y) * dw + x) * bpp + c] = out;
-                    }
-            levels.push_back({l, k, dw, dh, doff, dsz});
+    std::uint64_t off = 0;
+    for (std::uint32_t l = 0; l < t.layers; ++l)
+        for (std::uint32_t k = 0; k < mips; ++k) {
+            const std::uint32_t w = mip_dim(t.width, k), h = mip_dim(t.height, k);
+            const std::uint64_t size = texture_level_size(t.format, w, h);
+            if (k < have) {
+                const TextureLevel& own = t.levels[std::size_t(l) * have + k];
+                if (own.layer != l || own.mip != k || own.width != w || own.height != h || own.size != size ||
+                    own.offset + own.size > t.data.size())
+                    return false;
+                std::memcpy(data.data() + off, t.data.data() + own.offset, static_cast<std::size_t>(size));
+            } else {
+                const TextureLevel& above = levels.back();
+                detail::downsample_level(t.format, data.data() + above.offset, above.width, above.height, data.data() + off);
+            }
+            levels.push_back({l, k, w, h, off, size});
+            off += size;
         }
-    }
     t.data = std::move(data);
     t.levels = std::move(levels);
     t.mip_levels = mips;
@@ -594,7 +565,8 @@ bool decode_dds(std::vector<std::uint8_t> file, TextureAsset& out, std::string* 
         }
         std::vector<std::uint8_t>().swap(file);  // release the source before mips are generated
     }
-    if (t.mip_levels == 1) generate_mips(t);  // no-op for BC and float formats
+    if (!generate_mips(t) && t.mip_levels < max_mips(t.width, t.height))
+        t.warnings.push_back("mip chain not completed: it would exceed the memory budget");
     out = std::move(t);
     return true;
 }

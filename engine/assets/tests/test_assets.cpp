@@ -596,9 +596,10 @@ void test_dds() {
         CHECK(t.levels[0].offset == 128 && t.levels[0].size == 32 && t.levels[1].offset == 160 && t.levels[3].size == 8);
         CHECK(t.level(0, 3) && t.level(0, 3)->width == 1 && t.level_bytes(*t.level(0, 1))[0] == 32);
         CHECK(std::string(texture_format_vk_name(t.format)) == "VK_FORMAT_BC1_RGBA_UNORM_BLOCK");
-        // truncated: last mip missing -> 3 levels + warning
+        // truncated: last mip missing -> the 3 present levels as stored, the missing one generated, + warning
         Bytes tr(f.begin(), f.end() - 4);
-        CHECK(decode_dds(tr, t, &err) && t.mip_levels == 3 && !t.warnings.empty());
+        CHECK(decode_dds(tr, t, &err) && t.mip_levels == 4 && t.levels.size() == 4 && !t.warnings.empty());
+        CHECK(t.level_bytes(*t.level(0, 2))[0] == 40 && t.level_bytes(*t.level(0, 3)).size() == 8);
         Bytes tiny(f.begin(), f.begin() + 140);
         CHECK(!decode_dds(tiny, t, &err));
     }
@@ -608,8 +609,8 @@ void test_dds() {
             for (int i = 0; i < 16; ++i) f.push_back(static_cast<std::uint8_t>(face));
         TextureAsset t;
         CHECK(decode_dds(f, t, &err));
-        CHECK(t.cubemap && t.layers == 6 && t.format == TextureFormat::BC3 && t.levels.size() == 6);
-        CHECK(t.level(5, 0) && t.level_bytes(*t.level(5, 0))[0] == 5 && t.level(4, 0)->offset == 128 + 64);
+        CHECK(t.cubemap && t.layers == 6 && t.format == TextureFormat::BC3 && t.levels.size() == 18);
+        CHECK(t.mip_levels == 3 && t.level(5, 0) && t.level_bytes(*t.level(5, 0))[0] == 5);
         // partial cubemap: the faces present keep their data, the others are black, with a warning
         Bytes partial = dds_header(4, 4, 1, 0x4, FCC("DXT5"), 0, 0, 0, 0, 0, 0x200u | 0x400u | 0x2000u);
         for (int face = 0; face < 2; ++face)
@@ -803,10 +804,10 @@ void test_dds_mod_formats() {
         l.insert(l.end(), {0xFF, 0xFF});
         CHECK(decode_dds(l, t, &err) && t.data[0] == 255 && t.data[2] == 255);
     }
-    {  // float: R16F (111) -> RGBA16F (r, 1, 1, 1); A32B32G32R32F (116) -> RGBA32F as stored; no generated mips
+    {  // float: R16F (111) -> RGBA16F (r, 1, 1, 1); A32B32G32R32F (116) -> RGBA32F as stored
         Bytes f = dds_header(2, 2, 1, 0x4, 111, 0, 0, 0, 0, 0);
         for (int i = 0; i < 4; ++i) f.insert(f.end(), {0x00, 0x40});  // 2.0
-        CHECK(decode_dds(f, t, &err) && t.format == TextureFormat::RGBA16F && t.mip_levels == 1 && t.data.size() == 32);
+        CHECK(decode_dds(f, t, &err) && t.format == TextureFormat::RGBA16F && t.mip_levels == 2 && t.data.size() == 40);
         CHECK(t.data[0] == 0x00 && t.data[1] == 0x40 && t.data[2] == 0x00 && t.data[3] == 0x3C);
         Bytes g = dds_header(1, 1, 1, 0x4, 116, 0, 0, 0, 0, 0);
         W x;
@@ -1053,19 +1054,143 @@ void test_mips() {
               unsigned(t.data[9]) == (unsigned(base[1]) + base[3] + 1u) / 2);
         CHECK(unsigned(t.data[22]) == (unsigned(base[8]) + base[10] + 1u) / 2);
     }
-    {  // determinism: two runs give identical bytes; BC formats and 1x1 are left alone
+    {  // determinism: two runs give identical bytes; 1x1 is left alone
         TextureAsset a = raw_texture(TextureFormat::BGRA8, 37, 19, 1, 4), b = raw_texture(TextureFormat::BGRA8, 37, 19, 1, 4);
         CHECK(generate_mips(a) && generate_mips(b) && a.data == b.data && a.mip_levels == 6);
         CHECK(a.levels.back().width == 1 && a.levels.back().height == 1 && a.levels[5].offset + 4 == a.data.size());
-        TextureAsset bc;
-        bc.format = TextureFormat::BC1_RGBA;
-        bc.width = bc.height = 8;
-        bc.mip_levels = 1;
-        bc.data.resize(32);
-        bc.levels.push_back({0, 0, 8, 8, 0, 32});
-        CHECK(!generate_mips(bc) && bc.mip_levels == 1);
         TextureAsset one = raw_texture(TextureFormat::RGBA8, 1, 1, 1, 4);
         CHECK(!generate_mips(one) && one.mip_levels == 1);
+    }
+}
+
+// The colour of texel (x, y) of a BC1 level, by the D3D9 rule for a block whose c0 > c1 (opaque).
+std::array<int, 3> bc1_texel(std::span<const std::uint8_t> level, std::uint32_t width, std::uint32_t x, std::uint32_t y,
+                             std::size_t block_size = 8, std::size_t colour_at = 0) {
+    const std::uint8_t* b = level.data() + (std::size_t(y / 4) * ((width + 3) / 4) + x / 4) * block_size + colour_at;
+    const unsigned c[2] = {b[0] | (unsigned(b[1]) << 8), b[2] | (unsigned(b[3]) << 8)};
+    int e[2][3];
+    for (int i = 0; i < 2; ++i) {
+        const int r = int(c[i] >> 11), g = int((c[i] >> 5) & 63u), bl = int(c[i] & 31u);
+        e[i][0] = (r << 3) | (r >> 2);
+        e[i][1] = (g << 2) | (g >> 4);
+        e[i][2] = (bl << 3) | (bl >> 2);
+    }
+    const unsigned idx = (unsigned(b[4 + (y & 3u)]) >> (2 * (x & 3u))) & 3u;
+    static constexpr int kW[4][2] = {{3, 0}, {0, 3}, {2, 1}, {1, 2}};
+    std::array<int, 3> out{};
+    for (std::size_t k = 0; k < 3; ++k) out[k] = (kW[idx][0] * e[0][k] + kW[idx][1] * e[1][k] + 1) / 3;
+    return out;
+}
+void put_solid_bc1(Bytes& f, std::uint16_t rgb565) {
+    W w;
+    w.put(rgb565).put(std::uint16_t(0)).put(0u);
+    f.insert(f.end(), w.b.begin(), w.b.end());
+}
+
+// #2000: retail completes a 2D texture's chain in the file's own format (D3DX_DEFAULT levels, box filter).
+void test_file_format_mips() {
+    std::string err;
+    TextureAsset t;
+    {  // a single-level BC1: full chain, level sizes, level 0 as stored; four solid blocks average in the last levels
+        Bytes f = dds_header(8, 8, 1, 0x4, FCC("DXT1"), 0, 0, 0, 0, 0);
+        for (std::uint16_t c : {std::uint16_t(0xF800), std::uint16_t(0x07E0), std::uint16_t(0x001F), std::uint16_t(0xFFFF)})
+            put_solid_bc1(f, c);
+        const Bytes stored(f.begin() + 128, f.end());
+        CHECK(decode_dds(f, t, &err) && t.format == TextureFormat::BC1_RGBA && t.mip_levels == 4 && t.levels.size() == 4);
+        for (std::uint32_t k = 0; k < 4; ++k)
+            CHECK(t.level(0, k)->width == (8u >> k) && t.level_bytes(*t.level(0, k)).size() ==
+                                                           texture_level_size(t.format, 8u >> k, 8u >> k));
+        const auto top = t.level_bytes(*t.level(0, 0));
+        CHECK(std::equal(top.begin(), top.end(), stored.begin(), stored.end()));
+        const auto last = bc1_texel(t.level_bytes(*t.level(0, 3)), 1, 0, 0);
+        for (int c : last) CHECK(std::abs(c - 128) <= 10);
+    }
+    {  // a vertical red-to-black edge stays an edge one level down; two runs give the same bytes
+        Bytes f = dds_header(16, 16, 1, 0x4, FCC("DXT1"), 0, 0, 0, 0, 0);
+        for (int i = 0; i < 16; ++i) put_solid_bc1(f, i % 4 < 2 ? std::uint16_t(0xF800) : std::uint16_t(0x0020));
+        TextureAsset u;
+        CHECK(decode_dds(f, t, &err) && decode_dds(f, u, &err) && t.data == u.data && t.mip_levels == 5);
+        const auto l1 = t.level_bytes(*t.level(0, 1));
+        CHECK(bc1_texel(l1, 8, 1, 3)[0] > 245 && bc1_texel(l1, 8, 6, 3)[0] < 10);
+    }
+    {  // BC1 cut-out: transparent texels stay transparent (index 3 of a c0 <= c1 block), opaque ones opaque
+        Bytes f = dds_header(8, 4, 1, 0x4, FCC("DXT1"), 0, 0, 0, 0, 0);
+        W w;
+        w.put(std::uint16_t(0)).put(std::uint16_t(0xFFFF)).put(0xFFFFFFFFu);
+        f.insert(f.end(), w.b.begin(), w.b.end());
+        put_solid_bc1(f, 0xFFFF);
+        CHECK(decode_dds(f, t, &err) && t.mip_levels == 4);
+        const auto l1 = t.level_bytes(*t.level(0, 1));  // 4x2: the left half transparent
+        const unsigned c0 = l1[0] | (unsigned(l1[1]) << 8), c1 = l1[2] | (unsigned(l1[3]) << 8);
+        CHECK(c0 <= c1 && (l1[4] & 0x0Fu) == 0x0Fu && ((l1[4] >> 4) & 3u) != 3u && ((l1[4] >> 6) & 3u) != 3u);
+    }
+    {  // BC2 and BC3 keep their alpha: 4-bit alpha 15 / 0 blocks, and an interpolated-alpha block of one value
+        Bytes f = dds_header(8, 4, 1, 0x4, FCC("DXT3"), 0, 0, 0, 0, 0);
+        f.insert(f.end(), 8, 0xFF);
+        put_solid_bc1(f, 0xFFFF);
+        f.insert(f.end(), 8, 0x00);
+        put_solid_bc1(f, 0xFFFF);
+        CHECK(decode_dds(f, t, &err) && t.format == TextureFormat::BC2 && t.mip_levels == 4);
+        CHECK(t.level_bytes(*t.level(0, 1))[0] == 0xFF && t.level_bytes(*t.level(0, 1))[1] == 0x00);
+        CHECK((t.level_bytes(*t.level(0, 3))[0] & 0x0Fu) == 8u);
+        CHECK(bc1_texel(t.level_bytes(*t.level(0, 1)), 4, 3, 1, 16, 8)[1] == 255);
+        Bytes g = dds_header(4, 4, 1, 0x4, FCC("DXT5"), 0, 0, 0, 0, 0);
+        g.insert(g.end(), {100, 100, 0, 0, 0, 0, 0, 0});
+        put_solid_bc1(g, 0xFFFF);
+        CHECK(decode_dds(g, t, &err) && t.format == TextureFormat::BC3 && t.mip_levels == 3);
+        CHECK(t.level_bytes(*t.level(0, 1))[0] == 100 && t.level_bytes(*t.level(0, 2))[0] == 100);
+    }
+    {  // sizes that are not powers of two: 13x5 drops its last row and column (green here), a 1-wide level averages in y
+        Bytes f = dds_header(13, 5, 1, 0x4, FCC("DXT1"), 0, 0, 0, 0, 0);
+        for (int i = 0; i < 8; ++i) put_solid_bc1(f, i % 4 == 3 || i >= 4 ? std::uint16_t(0x07E0) : std::uint16_t(0xF800));
+        CHECK(decode_dds(f, t, &err) && t.mip_levels == 4);
+        const std::pair<std::uint32_t, std::uint32_t> sizes[] = {{13, 5}, {6, 2}, {3, 1}, {1, 1}};
+        for (std::uint32_t k = 0; k < 4; ++k) {
+            const auto [lw, lh] = sizes[k];
+            CHECK(t.level(0, k)->width == lw && t.level(0, k)->height == lh);
+            CHECK(t.level_bytes(*t.level(0, k)).size() == texture_level_size(t.format, lw, lh));
+        }
+        const auto edge = bc1_texel(t.level_bytes(*t.level(0, 1)), 6, 5, 1);
+        CHECK(edge[0] == 255 && edge[1] == 0);
+        Bytes g = dds_header(1, 8, 1, 0x4, FCC("DXT5"), 0, 0, 0, 0, 0);
+        for (std::uint8_t alpha : {std::uint8_t(200), std::uint8_t(100)}) {
+            g.insert(g.end(), {alpha, alpha, 0, 0, 0, 0, 0, 0});
+            put_solid_bc1(g, 0xFFFF);
+        }
+        CHECK(decode_dds(g, t, &err) && t.mip_levels == 4 && t.level(0, 1)->height == 4);
+        CHECK(t.level_bytes(*t.level(0, 1))[0] == 200 && t.level_bytes(*t.level(0, 1))[1] == 100);
+        CHECK(t.level_bytes(*t.level(0, 3))[0] == 150);
+    }
+    {  // a chain that stops early keeps its own levels and goes on from the last one (here 2 of 4 levels)
+        Bytes f = dds_header(8, 8, 2, 0x4, FCC("DXT1"), 0, 0, 0, 0, 0);
+        for (int i = 0; i < 4; ++i) put_solid_bc1(f, 0xF800);
+        put_solid_bc1(f, 0x001F);
+        CHECK(decode_dds(f, t, &err) && t.mip_levels == 4 && t.warnings.empty());
+        CHECK(bc1_texel(t.level_bytes(*t.level(0, 1)), 4, 0, 0)[2] == 255);
+        CHECK(bc1_texel(t.level_bytes(*t.level(0, 3)), 1, 0, 0)[2] == 255 && bc1_texel(t.level_bytes(*t.level(0, 3)), 1, 0, 0)[0] == 0);
+    }
+    {  // A16B16G16R16F, one level: the 1x1 level is the mean of level 0
+        Bytes f = dds_header(2, 2, 1, 0x4, 113, 0, 0, 0, 0, 0);
+        for (std::uint16_t v : {std::uint16_t(0x3C00), std::uint16_t(0x4000), std::uint16_t(0x4200), std::uint16_t(0x4900)})
+            for (int c = 0; c < 4; ++c) {  // 1, 2, 3, 10 -> mean 4
+                f.push_back(static_cast<std::uint8_t>(v & 0xFFu));
+                f.push_back(static_cast<std::uint8_t>(v >> 8));
+            }
+        CHECK(decode_dds(f, t, &err) && t.format == TextureFormat::RGBA16F && t.mip_levels == 2);
+        CHECK(t.level_bytes(*t.level(0, 1))[0] == 0x00 && t.level_bytes(*t.level(0, 1))[1] == 0x44);
+        Bytes g = dds_header(2, 1, 1, 0x4, 114, 0, 0, 0, 0, 0);
+        W x;
+        x.put(0.5f).put(-2.5f);
+        g.insert(g.end(), x.b.begin(), x.b.end());
+        CHECK(decode_dds(g, t, &err) && t.format == TextureFormat::RGBA32F && t.mip_levels == 2);
+        float v = 0;
+        std::memcpy(&v, t.level_bytes(*t.level(0, 1)).data(), 4);
+        CHECK(v == -1.0f);
+    }
+    {  // a block-compressed file within the budget is never refused for its generated levels: it keeps its own
+        Bytes big = dds_header(16384, 16384, 1, 0x4, FCC("DXT5"), 0, 0, 0, 0, 0);
+        big.resize(big.size() + (std::size_t(256) << 20));
+        CHECK(decode_dds(std::move(big), t, &err) && t.mip_levels == 1 && t.warnings.size() == 1);
     }
 }
 
@@ -2020,6 +2145,7 @@ int main() {
     test_tga();
     test_bmp();
     test_mips();
+    test_file_format_mips();
     test_bmp_named_tga();
     test_cache();
     test_lookup_steps();
