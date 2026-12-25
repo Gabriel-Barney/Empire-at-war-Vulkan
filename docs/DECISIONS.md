@@ -473,6 +473,18 @@ code in `engine/`, fixes are general mechanisms, and base FoC does not move: bas
 Why: mod compatibility is a stated goal (`docs/MODS.md`), and a format only mods use can never come up as tier-1 or
 tier-2 parity work.
 
+**Precompiled Lua is trusted mod content.** Recommended option of #2079 (2026-12-24), pending Gabriel's review.
+
+A mod's `.lc` chunk loads and runs like its `.lua` scripts, with no refusal and no prompt. The only check on it is Lua
+5.0's `luaG_checkcode`, which is not a full verifier: bytecode crafted to pass it can read or write the game's memory. A
+mod's scripts are therefore trusted like native code, and players should install only mods they trust. Refusing `.lc` files
+would not change that, because a text script can build the same bytes and pass them to `loadstring`, which retail's base
+library offers and mods may use.
+
+Why: retail's `require` looks for `NAME.lc` after `NAME.lua`, so a mod may ship only the compiled form. None on the
+development machine does: on 2026-12-24 the 17 installed Workshop items (16 with Lua) and both retail data folders held no
+precompiled chunk, loose or in a MEG.
+
 ## Side goals deferral lifted
 
 Gabriel, 2026-12-17. Replaces "Side goals deferred" (2026-11-06).
@@ -1154,6 +1166,11 @@ Recommended options of #2010 (2026-12-19), pending Gabriel's review.
   still release through `Allocator::destroy` or the renderer's deferred release. A `memcpy` into a struct needs it to
   be trivially copyable, and bytes from files, mods and saves are bounds-checked when parsed, so hot loops index only
   validated data.
+- **A save's claimed size is bounded before it is allocated.** Recommended option of #2079 (2026-12-24), pending
+  Gabriel's review. Saves can come from other players and their checksum is not keyed, so `SaveFile::decode` refuses an
+  LZ body larger than its packed bytes can expand to (`lz_max_unpacked_size`: 2^20 + 2 bytes per 20 bits), besides the
+  1 GiB cap. No valid save reaches the bound. The format compresses runs so well that about 2.6 KB can still unpack to
+  1 GiB; that is accepted.
 - **AddressSanitizer stays synthetic in CI.** Hosted CI has no game data, so the nightly `dev.cmd check --preset asan`
   keeps the synthetic suite. Before a high-risk change to a parser, a session lifetime or a thread lands, run
   `dev.cmd suite retail --preset asan` locally and record it on the pull request ("Retail and GPU evidence is a

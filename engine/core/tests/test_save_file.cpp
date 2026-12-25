@@ -130,6 +130,7 @@ static bool round_trip(const std::vector<uint8_t>& in, size_t* packed = nullptr)
     if (packed) *packed = c.size();
     std::vector<uint8_t> back;
     if (!alamo::lz_decompress(c, in.size(), back) || back != in) return false;
+    if (in.size() > alamo::lz_max_unpacked_size(c.size())) return false;
     // The same input packs to the same bytes; a wrong expected size is refused.
     if (alamo::lz_compress(in) != c) return false;
     if (alamo::lz_decompress(c, in.size() + 1, back)) return false;
@@ -248,6 +249,51 @@ static void test_save_file_packing() {
     CHECK(!alamo::SaveFile::decode(old, back, &err) && err == "unsupported save format version 1");
 }
 
+// A format 2 save with a valid digest whose header claims that the LZ body `stored` unpacks to `body_size` bytes.
+static std::vector<uint8_t> crafted_save(uint32_t body_size, const std::vector<uint8_t>& stored) {
+    alamo::ByteWriter w;
+    w.u32(alamo::kSaveMagic).u32(alamo::kSaveFormatVersion).u64(1).str("crafted");
+    w.u8(1).u32(body_size).u32(static_cast<uint32_t>(stored.size())).raw(stored);
+    std::vector<uint8_t> out = w.bytes();
+    alamo::ByteWriter d;
+    d.u64(digest(out));
+    out.insert(out.end(), d.bytes().begin(), d.bytes().end());
+    return out;
+}
+
+// #2079: a body size its packed bytes cannot reach is refused before it is allocated; no valid save is.
+static void test_save_body_bound() {
+    // The bound itself: 2^20 + 2 bytes per 20 bits.
+    CHECK(alamo::lz_max_unpacked_size(0) == 0);
+    CHECK(alamo::lz_max_unpacked_size(5) == 2u * ((1u << 20) + 2));
+
+    // The most compressible body there is comes within a factor of two of it, and the least compressible one loads too.
+    alamo::SaveFile zeros;
+    zeros.add("zeros", 1, std::vector<uint8_t>(size_t{64} << 20, 0));
+    alamo::SaveFile noise;
+    XorShift rng{0x2545F4914F6CDD1Dull};
+    std::vector<uint8_t> random(size_t{1} << 20);
+    for (uint8_t& b : random) b = static_cast<uint8_t>(rng.next());
+    noise.add("noise", 1, std::move(random));
+    std::string err;
+    alamo::SaveFile back;
+    const std::vector<uint8_t> zero_bytes = zeros.encode();
+    CHECK(zero_bytes.size() < 600);
+    CHECK(alamo::SaveFile::decode(zero_bytes, back, &err) && back.find("zeros")->data == zeros.find("zeros")->data);
+    CHECK(alamo::SaveFile::decode(noise.encode(), back, &err) && back.find("noise")->data == noise.find("noise")->data);
+
+    // A valid digest over a tiny payload that claims 1 GiB, and one byte over the bound.
+    const std::vector<uint8_t> tiny = alamo::lz_compress(std::vector<uint8_t>(4096, 0));
+    const auto bound = static_cast<uint32_t>(alamo::lz_max_unpacked_size(tiny.size()));
+    for (const uint32_t claimed : {1u << 30, bound + 1}) {
+        err.clear();
+        CHECK(!alamo::SaveFile::decode(crafted_save(claimed, tiny), back, &err));
+        CHECK(err == "save file body size is impossible for its packed size");
+    }
+    // At the bound the unpacker decides.
+    CHECK(!alamo::SaveFile::decode(crafted_save(bound, tiny), back, &err) && err == "save file body does not unpack");
+}
+
 // #943 / #963: compare_saves lists the header, missing / extra chunks, versions, bytes and order; known_issue looks one up.
 static void test_save_compare() {
     namespace sc = alamo::save_compare;
@@ -287,6 +333,7 @@ int main() {
     test_lz_codec();
     test_lz_window();
     test_save_file_packing();
+    test_save_body_bound();
     if (g_fail) {
         std::printf("%d failure(s)\n", g_fail);
         return 1;

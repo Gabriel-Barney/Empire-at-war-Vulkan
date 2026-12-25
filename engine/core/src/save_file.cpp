@@ -94,6 +94,10 @@ bool SaveFile::decode(std::span<const uint8_t> bytes, SaveFile& out, std::string
     std::vector<uint8_t> unpacked;
     std::span<const uint8_t> body = stored;
     if (encoding == kBodyLz) {
+        // The digest is not keyed, so a crafted save can claim any size: refuse one its packed bytes cannot reach before
+        // the unpacker allocates it (#2079).
+        if (body_size > lz_max_unpacked_size(stored_size))
+            return fail(err, "save file body size is impossible for its packed size");
         if (!lz_decompress(stored, body_size, unpacked)) return fail(err, "save file body does not unpack");
         body = unpacked;
     } else if (encoding != kBodyStored || stored_size != body_size) {
