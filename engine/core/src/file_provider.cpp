@@ -8,6 +8,7 @@
 #include <fstream>
 
 #include "alamo/core/hash.hpp"
+#include "alamo/core/host_handle.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -22,6 +23,8 @@
 namespace fs = std::filesystem;
 
 namespace alamo {
+
+void unique_handle::close(void* h) noexcept { CloseHandle(h); }
 
 std::string normalize_path(std::string_view path) {
     std::string s = normalize_name(path);
@@ -97,10 +100,9 @@ std::string host_env_utf8(const char* name) {
     for (const char* c = name; *c; ++c) wname.push_back(static_cast<wchar_t>(static_cast<unsigned char>(*c)));  // ASCII names
     wchar_t* v = nullptr;
     size_t len = 0;
-    std::string out;
-    if (_wdupenv_s(&v, &len, wname.c_str()) == 0 && v) out = wide_to_utf8(v);
-    std::free(v);
-    return out;
+    const errno_t err = _wdupenv_s(&v, &len, wname.c_str());
+    const unique_crt_buffer<wchar_t> value(v);
+    return err == 0 && value ? wide_to_utf8(value.get()) : std::string();
 }
 
 std::vector<std::string> host_command_line_utf8(std::wstring_view command_line) {
@@ -172,13 +174,11 @@ bool is_link(DWORD attrs, DWORD tag) {
 
 // Reparse tag of `lp` itself (not of its target); 0 when it cannot be read.
 DWORD reparse_tag_of(const fs::path& lp) {
-    HANDLE h = CreateFileW(lp.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                           nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return 0;
+    const unique_handle h(CreateFileW(lp.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                      nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    if (!h) return 0;
     FILE_ATTRIBUTE_TAG_INFO info{};
-    const BOOL ok = GetFileInformationByHandleEx(h, FileAttributeTagInfo, &info, sizeof info);
-    CloseHandle(h);
-    return ok ? info.ReparseTag : 0;
+    return GetFileInformationByHandleEx(h.get(), FileAttributeTagInfo, &info, sizeof info) ? info.ReparseTag : 0;
 }
 
 // Calls f(name, attributes, reparse tag) for each entry of `lp` (already in long form). False + ec on
@@ -327,11 +327,12 @@ bool read_host_file(const fs::path& path, std::vector<uint8_t>& out) {
     out.clear();
     if (path.empty()) return false;
     // Share read/write/delete: a reader never blocks a concurrent atomic replace (rename over the file).
-    HANDLE h = CreateFileW(long_path(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return false;
+    const unique_handle h(CreateFileW(long_path(path).c_str(), GENERIC_READ,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
+    if (!h) return false;
     LARGE_INTEGER size{};
-    bool ok = GetFileSizeEx(h, &size) && size.QuadPart >= 0 &&
+    bool ok = GetFileSizeEx(h.get(), &size) && size.QuadPart >= 0 &&
               static_cast<unsigned long long>(size.QuadPart) <= static_cast<unsigned long long>(SIZE_MAX);
     if (ok) {
         out.resize(static_cast<size_t>(size.QuadPart));
@@ -339,11 +340,10 @@ bool read_host_file(const fs::path& path, std::vector<uint8_t>& out) {
         while (ok && done < out.size()) {
             const DWORD want = static_cast<DWORD>(std::min<size_t>(out.size() - done, size_t{1} << 30));
             DWORD got = 0;
-            ok = ReadFile(h, out.data() + done, want, &got, nullptr) && got == want;
+            ok = ReadFile(h.get(), out.data() + done, want, &got, nullptr) && got == want;
             done += got;
         }
     }
-    CloseHandle(h);
     if (!ok) out.clear();
     return ok;
 }

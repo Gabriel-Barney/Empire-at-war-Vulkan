@@ -5,6 +5,7 @@
 #include <string>
 
 #include "alamo/core/host_fs.hpp"
+#include "alamo/core/host_handle.hpp"
 
 namespace alamo::game {
 
@@ -14,12 +15,9 @@ std::string env_or_empty(const char* name) {
 #ifdef _MSC_VER
     char* v = nullptr;
     size_t len = 0;
-    std::string out;
-    if (_dupenv_s(&v, &len, name) == 0 && v) {
-        out = v;
-        std::free(v);
-    }
-    return out;
+    const errno_t err = _dupenv_s(&v, &len, name);
+    const unique_crt_buffer<char> value(v);
+    return err == 0 && value ? std::string(value.get()) : std::string();
 #else
     const char* v = std::getenv(name);
     return v ? std::string(v) : std::string();

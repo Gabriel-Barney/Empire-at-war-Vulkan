@@ -4,6 +4,7 @@
 #include <memory>
 
 #include "alamo/commands/recording.hpp"
+#include "alamo/core/host_handle.hpp"
 #include "alamo/game/attract_mode.hpp"
 #include "alamo/game/bench_menu.hpp"
 #include "alamo/game/benchmark.hpp"
@@ -22,7 +23,7 @@ public:
     const BenchMenuScene& current() const { return queue_.front(); }
     void launch_failed(const std::string& error);
     std::string dir, report;
-    void* process = nullptr;  // opaque child handle used by start_self / child_finished
+    unique_handle process;  // the child, for start_self / child_finished
     std::vector<std::string> lines;
 
 private:

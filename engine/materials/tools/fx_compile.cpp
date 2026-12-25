@@ -12,6 +12,7 @@
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/hash.hpp"
+#include "alamo/core/host_handle.hpp"
 
 #include <windows.h>
 
@@ -34,29 +35,28 @@ int run_process(const std::wstring& cmd, const std::filesystem::path& cwd, const
     SECURITY_ATTRIBUTES sa{};
     sa.nLength = sizeof sa;
     sa.bInheritHandle = TRUE;
-    HANDLE out = CreateFileW(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (out == INVALID_HANDLE_VALUE) return -1;
+    unique_handle out(CreateFileW(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!out) return -1;
     STARTUPINFOW si{};
     si.cb = sizeof si;
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-    si.hStdOutput = out;
-    si.hStdError = out;
+    si.hStdOutput = out.get();
+    si.hStdError = out.get();
     PROCESS_INFORMATION pi{};
     std::wstring line = cmd;  // CreateProcessW may modify the buffer
     const BOOL ok = CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, cwd.c_str(), &si, &pi);
-    CloseHandle(out);
+    out.reset();
     if (!ok) return -1;
+    const unique_handle thread(pi.hThread), process(pi.hProcess);
     int code = -1;
-    if (WaitForSingleObject(pi.hProcess, 120000) == WAIT_OBJECT_0) {
+    if (WaitForSingleObject(process.get(), 120000) == WAIT_OBJECT_0) {
         DWORD c = 0;
-        if (GetExitCodeProcess(pi.hProcess, &c)) code = static_cast<int>(c);
+        if (GetExitCodeProcess(process.get(), &c)) code = static_cast<int>(c);
     } else {
-        TerminateProcess(pi.hProcess, 1);
-        WaitForSingleObject(pi.hProcess, 5000);
+        TerminateProcess(process.get(), 1);
+        WaitForSingleObject(process.get(), 5000);
     }
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
     return code;
 }
 

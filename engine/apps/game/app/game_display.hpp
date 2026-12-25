@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "alamo/core/host_handle.hpp"
 #include "alamo/game/options_profile.hpp"
 #include "alamo/render/upscale.hpp"
 #include "alamo/ui/gui_menus.hpp"
@@ -209,11 +210,6 @@ private:
 
 class CampaignPollTimer {
 public:
-    CampaignPollTimer() = default;
-    ~CampaignPollTimer();
-    CampaignPollTimer(const CampaignPollTimer&) = delete;
-    CampaignPollTimer& operator=(const CampaignPollTimer&) = delete;
-
     void reset();
     bool begin(uint32_t now_ms);
     uint32_t after_present(uint32_t now_ms);
@@ -221,7 +217,7 @@ public:
 private:
     CampaignPollSchedule schedule_;
     bool armed_ = false;
-    void* timer_ = nullptr;  // HANDLE
+    unique_handle timer_;
 };
 
 // #1935 (18a): Inline campaign pacing reference trace — records frame polls, tick advancement,
@@ -273,9 +269,6 @@ private:
 class FrameLimiter {
 public:
     FrameLimiter();
-    ~FrameLimiter();
-    FrameLimiter(const FrameLimiter&) = delete;
-    FrameLimiter& operator=(const FrameLimiter&) = delete;
     void set_fps(uint32_t fps);
     uint32_t fps() const { return fps_; }
     void wait();
@@ -283,7 +276,7 @@ public:
 private:
     uint32_t fps_ = 0;
     int64_t period_ns_ = 0, deadline_ns_ = 0;
-    void* timer_ = nullptr;  // HANDLE
+    unique_handle timer_;
 };
 // Hides / shows the OS arrow over this thread's windows (ShowCursor, kept balanced: only state changes call it). The
 // host hides it while the game draws its own cursor.
@@ -293,11 +286,11 @@ void set_os_cursor_hidden(bool hidden);
 // picker's relaunch with other MODPATH= / STEAMMOD= arguments), in the current working folder. False + err when the
 // process could not be created; the caller then keeps running.
 bool relaunch_self(const std::string& args, std::string* err = nullptr);
-// #160: the same start, kept as a child: its process handle (close it through child_finished), null + err when it could
+// #160: the same start, kept as a child: its process handle (child_finished polls it), empty + err when it could
 // not start.
-void* start_self(const std::string& args, std::string* err = nullptr);
+unique_handle start_self(const std::string& args, std::string* err = nullptr);
 // true once the child has ended: exit_code is its exit code and the handle is closed and cleared. Never waits.
-bool child_finished(void*& process, int& exit_code);
+bool child_finished(unique_handle& process, int& exit_code);
 // This executable's path, UTF-8 ("" when it cannot be read).
 std::string self_exe_path();
 // #160: hides / shows (and brings forward) a top-level window (HWND).

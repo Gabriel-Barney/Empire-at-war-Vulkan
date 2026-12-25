@@ -821,7 +821,7 @@ private:
     bool start_bench_scene(const BenchMenuScene& s);  // the queue's front; false (a line says why, the queue is emptied) when it cannot start
     void poll_bench_menu();
     void bench_menu_done();
-    bool bench_child_running() const { return driver_.menu.process != nullptr; }
+    bool bench_child_running() const { return static_cast<bool>(driver_.menu.process); }
     bool enter_session(std::unique_ptr<GameSession> next, std::string path, const commands::CommandRecording* replay);
     bool start_session(const SessionSpec& spec);
     void step_dedicated_live_session();

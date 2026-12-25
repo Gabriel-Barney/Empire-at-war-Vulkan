@@ -16,6 +16,7 @@
 
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/host_fs.hpp"
+#include "alamo/core/host_handle.hpp"
 #include "alamo/vfs/host_path.hpp"
 #include "alamo/vfs/install_locations.hpp"
 #include "alamo/vfs/steam_workshop.hpp"
@@ -30,12 +31,11 @@ std::string env_text(const char* name) {
     for (const char* c = name; *c; ++c) wname.push_back(static_cast<wchar_t>(static_cast<unsigned char>(*c)));  // ASCII names
     wchar_t* v = nullptr;
     size_t len = 0;
-    std::wstring value;
-    if (_wdupenv_s(&v, &len, wname.c_str()) == 0 && v) value = v;
-    std::free(v);
-    if (value.empty()) return {};
+    const errno_t err = _wdupenv_s(&v, &len, wname.c_str());
+    const unique_crt_buffer<wchar_t> value(v);
+    if (err != 0 || !value || !*value) return {};
     try {
-        const std::u8string s = std::filesystem::path(value).u8string();
+        const std::u8string s = std::filesystem::path(value.get()).u8string();
         return std::string(reinterpret_cast<const char*>(s.data()), s.size());
     } catch (const std::exception&) {  // no UTF-8 form (a lone UTF-16 surrogate)
         return {};

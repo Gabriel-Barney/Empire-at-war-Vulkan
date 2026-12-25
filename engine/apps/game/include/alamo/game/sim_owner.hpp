@@ -21,6 +21,7 @@
 #include <thread>
 #include <vector>
 
+#include "alamo/core/host_handle.hpp"
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/game/game_session.hpp"
 
@@ -205,8 +206,8 @@ private:
     std::atomic<bool> stop_requested_{false};
     std::atomic<bool> holding_tick_{false};
     std::atomic<uint64_t> idle_passes_{0};
-    void* stop_event_ = nullptr;  // Win32 manual-reset event for out-of-band wake of high-res pacing waits
-    void* wake_event_ = nullptr;  // Win32 auto-reset event for owner ops / park wakes during pacing waits
+    unique_handle stop_event_;  // Win32 manual-reset event for out-of-band wake of high-res pacing waits
+    unique_handle wake_event_;  // Win32 auto-reset event for owner ops / park wakes during pacing waits
 
     bool startup_done_ = false;
     bool startup_ok_ = false;

@@ -6,15 +6,19 @@
 #include <vector>
 #include <filesystem>
 #include <fstream>
+#include <new>
 #include <random>
 #include <set>
 #include <span>
 #include <string>
+#include <type_traits>
+#include <utility>
 
 #include "alamo/core/bytes.hpp"
 #include "alamo/core/type_remap.hpp"
 #include "alamo/core/file_provider.hpp"
 #include "alamo/core/host_fs.hpp"
+#include "alamo/core/host_handle.hpp"
 #include "alamo/core/instance_id.hpp"
 #include "alamo/core/galaxy.hpp"
 #include "alamo/core/hash.hpp"
@@ -64,6 +68,55 @@ static bool make_junction(const std::filesystem::path& link, const std::filesyst
                                     &ret, nullptr);
     CloseHandle(h);
     return ok != FALSE;
+}
+
+static_assert(!std::is_copy_constructible_v<alamo::unique_handle> && !std::is_copy_assignable_v<alamo::unique_handle>);
+
+// #2076: GetHandleInformation fails once a handle is closed (nothing else here opens one that could reuse its value).
+static void test_unique_handle() {
+    const auto open_event = [] { return CreateEventW(nullptr, TRUE, FALSE, nullptr); };
+    const auto is_open = [](HANDLE h) {
+        DWORD flags = 0;
+        return GetHandleInformation(h, &flags) != FALSE;
+    };
+    HANDLE raw = open_event();
+    CHECK(raw && is_open(raw));
+    {
+        const alamo::unique_handle h(raw);
+        CHECK(h && h.get() == raw);
+    }
+    CHECK(!is_open(raw));  // closed on scope exit
+
+    // Closed while an exception unwinds, the leak the class exists for.
+    raw = open_event();
+    try {
+        const alamo::unique_handle h(raw);
+        throw std::bad_alloc();
+    } catch (const std::bad_alloc&) {
+    }
+    CHECK(!is_open(raw));
+
+    // A move leaves the source empty and does not close; a move over a live handle closes that one.
+    raw = open_event();
+    alamo::unique_handle a(raw);
+    alamo::unique_handle b(std::move(a));
+    CHECK(!a && a.get() == nullptr && b.get() == raw && is_open(raw));
+    HANDLE other = open_event();
+    alamo::unique_handle c(other);
+    c = std::move(b);
+    CHECK(!b && c.get() == raw && is_open(raw) && !is_open(other));
+
+    // release() gives the handle up; reset() closes.
+    CHECK(c.release() == raw && !c && is_open(raw));
+    c.reset(raw);
+    c.reset();
+    CHECK(!c && !is_open(raw));
+
+    // Both of Win32's failure values are empty.
+    CHECK(!alamo::unique_handle() && !alamo::unique_handle(nullptr) && !alamo::unique_handle(INVALID_HANDLE_VALUE));
+    CHECK(alamo::unique_handle(INVALID_HANDLE_VALUE).get() == nullptr);
+    c.reset(INVALID_HANDLE_VALUE);
+    CHECK(!c);
 }
 
 // remove_all_long safety on Windows: junctions are not followed, read-only entries go, a locked file
@@ -298,6 +351,7 @@ int main() {
     test_frames();
     test_utf8();
     test_run_coverage();  // #1666
+    test_unique_handle();  // #2076
     // CRC-32/IEEE check value.
     CHECK(alamo::crc32("123456789", 9) == 0xCBF43926u);
     CHECK(alamo::name_crc("data/xml/planets.xml") == alamo::name_crc("DATA\\XML\\PLANETS.XML"));

@@ -30,8 +30,12 @@ namespace alamo {
 // Inputs up to 4 GiB - 1 (std::length_error beyond).
 std::vector<uint8_t> lz_compress(std::span<const uint8_t> in);
 
+// The most bytes any stream of `packed` bytes can expand to (the derivation is in compress.cpp).
+uint64_t lz_max_unpacked_size(size_t packed);
+
 // Decompresses a whole stream that must expand to exactly `size` bytes (`out` is replaced). False on malformed or
-// trailing data; `out` is then unspecified.
+// trailing data; `out` is then unspecified. It allocates `size` bytes before decoding, so a size read from a file is
+// checked against lz_max_unpacked_size first.
 bool lz_decompress(std::span<const uint8_t> in, size_t size, std::vector<uint8_t>& out);
 
 }  // namespace alamo

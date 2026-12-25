@@ -1,12 +1,24 @@
 #include "fuzz_targets.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <initializer_list>
 #include <limits>
+#include <stdexcept>
 #include <string_view>
+
+#include "alamo/core/bytes.hpp"
+#include "alamo/core/compress.hpp"
+#include "alamo/core/save_file.hpp"
+#include "alamo/core/sim_crc.hpp"
+#include "seed_bytes.hpp"
 
 #if defined(ALAMO_FUZZ_HAVE_TERRAIN)
 #include "alamo/terrain/ted.hpp"
+#include "synthetic_map.hpp"
+#endif
+#if defined(ALAMO_FUZZ_HAVE_DATA)
+#include "alamo/data/xml.hpp"
 #endif
 #if defined(ALAMO_FUZZ_HAVE_UI)
 #include "alamo/ui/gui_resource.hpp"
@@ -33,54 +45,22 @@ namespace alamo::fuzz {
 
 namespace {
 
-void put32(Bytes& b, uint32_t v) {
-    for (int i = 0; i < 4; ++i) b.push_back(static_cast<uint8_t>(v >> (8 * i)));
-}
-void put16(Bytes& b, uint16_t v) {
-    b.push_back(static_cast<uint8_t>(v & 0xFF));
-    b.push_back(static_cast<uint8_t>(v >> 8));
-}
-// One Alamo chunk: id, size (bit 31 = children), body.
-Bytes chunk(uint32_t id, const Bytes& body, bool children) {
-    Bytes b;
-    put32(b, id);
-    put32(b, static_cast<uint32_t>(body.size()) | (children ? 0x80000000u : 0u));
-    b.insert(b.end(), body.begin(), body.end());
-    return b;
-}
-Bytes mini(uint8_t id, const Bytes& body) {
-    Bytes b{id, static_cast<uint8_t>(body.size())};
-    b.insert(b.end(), body.begin(), body.end());
-    return b;
-}
-Bytes u32b(uint32_t v) {
-    Bytes b;
-    put32(b, v);
-    return b;
-}
-Bytes cat(std::initializer_list<Bytes> l) {
-    Bytes o;
-    for (const auto& v : l) o.insert(o.end(), v.begin(), v.end());
-    return o;
-}
-
 #if defined(ALAMO_FUZZ_HAVE_TERRAIN)
-void run_ted(std::span<const uint8_t> b) {
+bool run_ted(std::span<const uint8_t> b) {
     terrain::MapData m;
     std::string err;
-    (void)terrain::parse_ted(b, m, &err);
+    return terrain::parse_ted(b, m, &err);
 }
-std::vector<Bytes> seeds_ted() {
-    terrain::MapData m;
-    return {terrain::write_ted(m)};
-}
+std::vector<Bytes> seeds_ted() { return {terrain::write_ted(terrain::testing::make_map(1, 9))}; }
 #endif
 
 #if defined(ALAMO_FUZZ_HAVE_UI)
-void run_dat(std::span<const uint8_t> b) {
+bool run_dat(std::span<const uint8_t> b) {
     ui::TextDatabase d;
     std::string err;
-    if (d.parse(b, &err)) (void)d.text("TEXT_BUTTON_BEGIN");
+    if (!d.parse(b, &err)) return false;
+    (void)d.text("TEXT_BUTTON_BEGIN");
+    return true;
 }
 std::vector<Bytes> seeds_dat() {
     Bytes b;
@@ -96,10 +76,12 @@ std::vector<Bytes> seeds_dat() {
     for (const char* k : keys) b.insert(b.end(), k, k + std::strlen(k));
     return {b};
 }
-void run_mtd(std::span<const uint8_t> b) {
+bool run_mtd(std::span<const uint8_t> b) {
     ui::TextureAtlas a;
     std::string err;
-    if (a.parse(b, &err)) (void)a.find("i_button_ok");
+    if (!a.parse(b, &err)) return false;
+    (void)a.find("i_button_ok");
+    return true;
 }
 std::vector<Bytes> seeds_mtd() {
     Bytes b;
@@ -111,10 +93,10 @@ std::vector<Bytes> seeds_mtd() {
     b.insert(b.end(), rec.begin(), rec.end());
     return {b};
 }
-void run_rc(std::span<const uint8_t> b) {
+bool run_rc(std::span<const uint8_t> b) {
     ui::DialogScript s;
     std::string err;
-    (void)s.parse(std::string_view(reinterpret_cast<const char*>(b.data()), b.size()), &err);
+    return s.parse(std::string_view(reinterpret_cast<const char*>(b.data()), b.size()), &err);
 }
 std::vector<Bytes> seeds_rc() {
     const std::string_view rc =
@@ -126,10 +108,10 @@ std::vector<Bytes> seeds_rc() {
 #endif
 
 #if defined(ALAMO_FUZZ_HAVE_ANIM)
-void run_clip(std::span<const uint8_t> b) {
+bool run_clip(std::span<const uint8_t> b) {
     anim::Clip c;
     std::string err;
-    (void)anim::parse_clip(b, "FUZZ_IDLE_00.ALA", c, &err);
+    return anim::parse_clip(b, "FUZZ_IDLE_00.ALA", c, &err);
 }
 // Block-layout ALA: 2 frames, 1 bone with a rotation track (index 0) in a rotation block of 4.
 std::vector<Bytes> seeds_clip() {
@@ -157,10 +139,10 @@ std::vector<Bytes> seeds_clip() {
 #endif
 
 #if defined(ALAMO_FUZZ_HAVE_PARTICLES)
-void run_particle(std::span<const uint8_t> b) {
+bool run_particle(std::span<const uint8_t> b) {
     render::particles::SystemDef d;
     std::string err;
-    if (render::particles::is_particle_file(b)) (void)render::particles::load_system(b, "P_FUZZ.ALO", d, &err);
+    return render::particles::is_particle_file(b) && render::particles::load_system(b, "P_FUZZ.ALO", d, &err);
 }
 std::vector<Bytes> seeds_particle() {
     const Bytes props = chunk(0x02, cat({mini(0x04, u32b(1)), mini(0x05, u32b(1)), mini(0x09, u32b(0x3F800000u))}), false);
@@ -171,11 +153,12 @@ std::vector<Bytes> seeds_particle() {
 
 #if defined(ALAMO_FUZZ_HAVE_LUA)
 // Lua 5.0 chunk loading (luaL_loadbuffer: lundump for "\033Lua" bytecode, the parser for source), as LuaVm::compile.
-void run_lc(std::span<const uint8_t> b) {
+bool run_lc(std::span<const uint8_t> b) {
     lua_State* L = lua_open();
-    if (!L) return;
-    if (luaL_loadbuffer(L, reinterpret_cast<const char*>(b.data()), b.size(), "@fuzz.lc") == 0) lua_pop(L, 1);
+    if (!L) return false;
+    const bool ok = luaL_loadbuffer(L, reinterpret_cast<const char*>(b.data()), b.size(), "@fuzz.lc") == 0;
     lua_close(L);
+    return ok;
 }
 int dump_writer(lua_State*, const void* p, size_t n, void* ud) {
     auto* out = static_cast<Bytes*>(ud);
@@ -209,12 +192,12 @@ std::vector<Bytes> seeds_lc() {
 #endif
 
 #if defined(ALAMO_FUZZ_HAVE_AUDIO)
-void run_wav(std::span<const uint8_t> b) {
+bool run_wav(std::span<const uint8_t> b) {
     std::string err;
-    if (!audio::probe_audio(b, &err)) return;
-    if (b.size() > (1u << 20)) return;  // decoding cost grows with the claimed length; headers are the target
+    if (!audio::probe_audio(b, &err)) return false;
+    if (b.size() > (1u << 20)) return true;  // decoding cost grows with the claimed length; headers are the target
     audio::PcmBuffer pcm;
-    (void)audio::decode_audio(b, pcm, &err);
+    return audio::decode_audio(b, pcm, &err);
 }
 Bytes wav(uint16_t fmt, uint16_t channels, uint32_t rate, uint16_t bits, uint16_t block, const Bytes& extra,
           const Bytes& data) {
@@ -236,19 +219,66 @@ Bytes wav(uint16_t fmt, uint16_t channels, uint32_t rate, uint16_t bits, uint16_
     b.insert(b.end(), data.begin(), data.end());
     return b;
 }
+// Four MPEG-1 Layer III frames (32 kbit/s, 44.1 kHz, mono: 104 bytes each). The side information gives both granules
+// coded values, and the made-up main data runs through the Huffman, stereo and synthesis stages.
+Bytes mp3() {
+    Bytes out;
+    uint32_t noise = 0x2545F491u;
+    for (int frame = 0; frame < 4; ++frame) {
+        Bytes f = {0xFF, 0xFB, 0x10, 0xC0};
+        uint64_t acc = 0;
+        int have = 0;
+        const auto bits = [&](uint32_t v, int n) {  // most significant bit first
+            acc = (acc << n) | v;
+            for (have += n; have >= 8; have -= 8) f.push_back(static_cast<uint8_t>(acc >> (have - 8)));
+        };
+        bits(0, 9 + 5 + 4);  // main_data_begin, private bits, scfsi
+        for (const uint32_t window : {0u, 1u}) {
+            bits(300, 12);  // part2_3_length
+            bits(24, 9);    // big_values
+            bits(170, 8);   // global_gain
+            bits(5, 4);     // scalefac_compress
+            bits(window, 1);
+            if (window) {  // block type 2 (short), not mixed, two tables, three subblock gains
+                bits(2, 2);
+                bits(0, 1);
+                bits(7, 5);
+                bits(24, 5);
+                bits(0x4A, 9);
+            } else {  // three tables, two region counts
+                bits(1, 5);
+                bits(13, 5);
+                bits(24, 5);
+                bits(5, 4);
+                bits(3, 3);
+            }
+            bits(1, 3);  // preflag, scalefac_scale, count1table
+        }
+        while (f.size() < 104) {
+            noise ^= noise << 13;
+            noise ^= noise >> 17;
+            noise ^= noise << 5;
+            f.push_back(static_cast<uint8_t>(noise));
+        }
+        out.insert(out.end(), f.begin(), f.end());
+    }
+    return out;
+}
 std::vector<Bytes> seeds_wav() {
     Bytes pcm;
     for (int i = 0; i < 64; ++i) put16(pcm, static_cast<uint16_t>(i * 512));
     Bytes adpcm_extra;
     put16(adpcm_extra, 2);
     put16(adpcm_extra, 505);  // samples per block of 256 bytes, mono
-    return {wav(1, 1, 22050, 16, 2, {}, pcm), wav(0x11, 1, 22050, 4, 256, adpcm_extra, Bytes(256, 0x11))};
+    return {wav(1, 1, 22050, 16, 2, {}, pcm), wav(0x11, 1, 22050, 4, 256, adpcm_extra, Bytes(256, 0x11)), mp3()};
 }
 #endif
 
 #if defined(ALAMO_FUZZ_HAVE_VIDEO)
-void run_bink(std::span<const uint8_t> b) {
-    if (const auto h = video::probe_bink_header(b)) (void)video::bink_unsupported_reason(*h);
+bool run_bink(std::span<const uint8_t> b) {
+    const auto h = video::probe_bink_header(b);
+    if (h) (void)video::bink_unsupported_reason(*h);
+    return h.has_value();
 }
 std::vector<Bytes> seeds_bink() {
     Bytes b = {'B', 'I', 'K', 'i'};
@@ -262,6 +292,87 @@ std::vector<Bytes> seeds_bink() {
     return {b, k};
 }
 #endif
+
+#if defined(ALAMO_FUZZ_HAVE_DATA)
+// Parses and visits every node, as the loaders do.
+bool run_xml(std::span<const uint8_t> b) {
+    const data::XmlDocument d = data::XmlDocument::parse(b, "fuzz.xml");
+    std::vector<data::XmlNode> open;
+    if (d.root()) open.push_back(d.root());
+    size_t visited = 0;
+    while (!open.empty()) {
+        const data::XmlNode n = open.back();
+        open.pop_back();
+        if (++visited > d.node_count()) throw std::logic_error("XML tree has a cycle");
+        (void)n.text_trimmed();
+        (void)n.line();
+        (void)n.attribute("Name");
+        (void)n.child_text(n.name());
+        for (const data::XmlNode c : n.children()) open.push_back(c);
+    }
+    return d.ok();
+}
+std::vector<Bytes> seeds_xml() {
+    const std::string_view broken =
+        "\xEF\xBB\xBF<?xml version=\"1.0\"?><!DOCTYPE x><R a='1' b=\"&amp;&#x41;\" c=d/><R2><![CDATA[q]]>"
+        "<!-- c --><A>x &lt; y</A><B><C/></X></B> < <D e=\"unterminated";
+    const std::string_view units =
+        "<?xml version=\"1.0\" ?>\r\n<Units>\r\n  <SpaceUnit Name=\"X_Wing\">\r\n    <Text_ID>TEXT_X</Text_ID>\r\n"
+        "    <Tactical_Health>1200</Tactical_Health> <!-- hull -->\r\n    <Color> 255, 0, 0, 255 </Color>\r\n"
+        "    a &#65; b<Empty/>c<![CDATA[<raw>]]>d\r\n  </SpaceUnit>\r\n</Units>\r\n";
+    return {Bytes(broken.begin(), broken.end()), Bytes(units.begin(), units.end())};
+}
+#endif
+
+// ---------------------------------------------------------------- save
+
+Bytes with_digest(Bytes b) {
+    StateHasher h;
+    h.bytes(b.data(), b.size());
+    const uint64_t digest = h.digest();
+    put32(b, static_cast<uint32_t>(digest));
+    put32(b, static_cast<uint32_t>(digest >> 32));
+    return b;
+}
+// A save around `body` with sizes that match it.
+Bytes wrap_body(std::span<const uint8_t> body, bool packed, uint32_t body_size) {
+    ByteWriter w;
+    w.u32(kSaveMagic).u32(kSaveFormatVersion).u64(1).str("fuzz").u8(packed ? 1 : 0).u32(body_size);
+    w.u32(static_cast<uint32_t>(body.size())).raw(body);
+    return with_digest(w.bytes());
+}
+// The digest would refuse every damaged save, so each input is given a valid one. It is read as a whole file without its
+// digest, then as a chunk list and as a packed body, whose size fields few mutations would keep right.
+bool run_save(std::span<const uint8_t> b) {
+    std::string err;
+    SaveFile f;
+    const bool file = SaveFile::decode(with_digest(Bytes(b.begin(), b.end())), f, &err);
+    const bool chunks = SaveFile::decode(wrap_body(b, false, static_cast<uint32_t>(b.size())), f, &err);
+    const uint64_t unpacked = std::min<uint64_t>(lz_max_unpacked_size(b.size()), 4096);
+    const bool packed = SaveFile::decode(wrap_body(b, true, static_cast<uint32_t>(unpacked)), f, &err);
+    return file || chunks || packed;
+}
+std::vector<Bytes> seeds_save() {
+    SaveFile f;
+    f.tick = 64;
+    f.description = "fuzz";
+    Bytes state;
+    for (uint32_t i = 0; i < 400; ++i) state.push_back(static_cast<uint8_t>(i % 7 ? i / 16 : i * 29));
+    f.add("galactic.state", 3, state);
+    f.add("story", 1, Bytes{});
+    Bytes file = f.encode();
+    file.resize(file.size() - 8);  // run_save adds the digest
+
+    ByteWriter body;
+    body.u32(2);
+    for (const std::string_view name : {"a", "tactical.objects"}) body.str(name).u32(1).u32(5).raw(Bytes(5, 0x5A));
+    // One chunk that makes the body the 4096 bytes run_save claims for a packed one.
+    ByteWriter exact;
+    exact.u32(1).str("ai").u32(1);
+    exact.u32(static_cast<uint32_t>(4096 - exact.size() - 4));
+    for (uint32_t i = 0; exact.size() < 4096; ++i) exact.u8(static_cast<uint8_t>((i * i) >> 9));
+    return {file, body.bytes(), lz_compress(exact.bytes())};
+}
 
 std::vector<Target> make_targets() {
     std::vector<Target> t;
@@ -288,6 +399,11 @@ std::vector<Target> make_targets() {
 #if defined(ALAMO_FUZZ_HAVE_VIDEO)
     t.push_back({"bink", "Data\\Art\\Movies\\Binked\\*.BIK", run_bink, seeds_bink});
 #endif
+    add_asset_targets(t);
+#if defined(ALAMO_FUZZ_HAVE_DATA)
+    t.push_back({"xml", "Data\\XML\\*.XML;Data\\XML\\AI\\**\\*.XML", run_xml, seeds_xml});
+#endif
+    t.push_back({"save", "", run_save, seeds_save});
     return t;
 }
 

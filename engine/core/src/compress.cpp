@@ -41,8 +41,8 @@ Bucket bucket(uint32_t v) {
     const uint32_t n = static_cast<uint32_t>(std::bit_width(v)) - 1u;  // >= 3
     return {8u + 2u * (n - 3u) + ((v >> (n - 1u)) & 1u), n - 1u, v & ((1u << (n - 1u)) - 1u)};
 }
-uint32_t bucket_bits(uint32_t code) { return code < 8 ? 0u : 2u + (code - 8u) / 2u; }
-uint32_t bucket_base(uint32_t code) {
+constexpr uint32_t bucket_bits(uint32_t code) { return code < 8 ? 0u : 2u + (code - 8u) / 2u; }
+constexpr uint32_t bucket_base(uint32_t code) {
     if (code < 8) return code;
     const uint32_t n = 3u + (code - 8u) / 2u;
     return (1u << n) | (((code - 8u) & 1u) << (n - 1u));
@@ -432,6 +432,18 @@ std::vector<uint8_t> lz_compress(std::span<const uint8_t> in) {
     emit_block(bw, toks, true);
     bw.finish();
     return out;
+}
+
+// Upper bound of the expansion, from what one token costs the decoder. Every code is at least 1 bit long (HuffDecoder has
+// no entry for a length of 0), so a literal gives 1 byte for at least 1 bit. A match costs a length code, the length's
+// extra bits and a distance code. The extra bits grow by 1 as the longest length they reach doubles, so the longest match
+// has the best ratio: kMaxMatch = 2^20 + 2 bytes for 1 + 18 + 1 = 20 bits, about 52,429 bytes per bit or 419,431 per
+// packed byte. The code tables and end-of-block symbols add bits and no bytes, so a real stream stays below the bound.
+uint64_t lz_max_unpacked_size(size_t packed) {
+    constexpr uint32_t kLongestCode = kLitLenSymbols - 257 - 1;
+    constexpr uint64_t kLongestBits = 1 + bucket_bits(kLongestCode) + 1;
+    static_assert(kMinMatch + bucket_base(kLongestCode) + (1u << bucket_bits(kLongestCode)) - 1 == kMaxMatch);
+    return uint64_t{packed} * 8 * kMaxMatch / kLongestBits;  // no overflow below 2 TiB packed
 }
 
 bool lz_decompress(std::span<const uint8_t> in, size_t size, std::vector<uint8_t>& out) {

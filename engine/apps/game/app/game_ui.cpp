@@ -14,6 +14,7 @@
 #include "alamo/core/ascii.hpp"
 #include "alamo/data/game_database.hpp"
 #include "alamo/data/values.hpp"
+#include "alamo/game/host_text.hpp"
 #include "alamo/vfs/vfs.hpp"
 
 #include <windows.h>
@@ -158,16 +159,10 @@ bool GameUi::init(GpuCore& gpu, const GameData& data, ui::MenuProviders provider
         if (!log.empty()) std::fprintf(stderr, "%s", log.c_str());
         std::printf("text: %s, %zu strings\n", text.language.c_str(), text.size());
     }
-    {  // [port] dev tool, off by default: ALAMO_PSEUDO_LOC=1 makes every MasterTextFile string 35 % longer (overflow check)
-        char* v = nullptr;
-        size_t len = 0;
-        if (_dupenv_s(&v, &len, "ALAMO_PSEUDO_LOC") == 0 && v) {
-            if (std::string_view(v) == "1") {
-                text.pseudo_localize_all();
-                std::printf("pseudo-localization on: %zu strings\n", text.size());
-            }
-            std::free(v);
-        }
+    // [port] dev tool, off by default: ALAMO_PSEUDO_LOC=1 makes every MasterTextFile string 35 % longer (overflow check)
+    if (env_or_empty("ALAMO_PSEUDO_LOC") == "1") {
+        text.pseudo_localize_all();
+        std::printf("pseudo-localization on: %zu strings\n", text.size());
     }
     story_text = text.snapshot();
     // The game's own fonts (EmpireAtWar-Bold ...) live inside StarWarsG.exe: register them as private fonts before the

@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "alamo/core/host_fs.hpp"
+#include "alamo/core/host_handle.hpp"
 #include "alamo/game/mod_resolve.hpp"
 #include "alamo/vfs/install_locations.hpp"
 #include "alamo/vfs/host_path.hpp"
@@ -161,32 +162,33 @@ int run() {
     SECURITY_ATTRIBUTES sa{};
     sa.nLength = sizeof sa;
     sa.bInheritHandle = TRUE;
-    HANDLE log_h = CreateFileW(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, CREATE_ALWAYS,
-                               FILE_ATTRIBUTE_NORMAL, nullptr);
+    unique_handle log_h(CreateFileW(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, CREATE_ALWAYS,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr));
     STARTUPINFOW si{};
     si.cb = sizeof si;
-    if (log_h != INVALID_HANDLE_VALUE) {
+    if (log_h) {
         si.dwFlags = STARTF_USESTDHANDLES;
-        si.hStdOutput = log_h;
-        si.hStdError = log_h;
+        si.hStdOutput = log_h.get();
+        si.hStdError = log_h.get();
         si.hStdInput = nullptr;
     }
     PROCESS_INFORMATION pi{};
     // CREATE_NO_WINDOW: alamo_game is a console program; its output goes to the log instead of a console window.
-    const BOOL ok = CreateProcessW(game_exe.c_str(), line.data(), nullptr, nullptr, log_h != INVALID_HANDLE_VALUE, CREATE_NO_WINDOW,
-                                   nullptr, here.c_str(), &si, &pi);
+    const BOOL ok = CreateProcessW(game_exe.c_str(), line.data(), nullptr, nullptr, log_h ? TRUE : FALSE, CREATE_NO_WINDOW, nullptr,
+                                   here.c_str(), &si, &pi);
     const DWORD start_err = GetLastError();
-    if (log_h != INVALID_HANDLE_VALUE) CloseHandle(log_h);
+    log_h.reset();
     if (!ok) {
         MessageBoxW(nullptr, (L"alamo_game.exe did not start (error " + std::to_wstring(start_err) + L").").c_str(), kTitle,
                     MB_OK | MB_ICONERROR);
         return 1;
     }
     CloseHandle(pi.hThread);
-    WaitForSingleObject(pi.hProcess, INFINITE);
+    unique_handle process(pi.hProcess);
+    WaitForSingleObject(process.get(), INFINITE);
     DWORD code = 0;
-    GetExitCodeProcess(pi.hProcess, &code);
-    CloseHandle(pi.hProcess);
+    GetExitCodeProcess(process.get(), &code);
+    process.reset();
     if (code != 0) {
         const std::wstring text = L"alamo_game exited with an error (code " + std::to_wstring(static_cast<int>(code)) +
                                   L").\n\nOpen alamo_game_log.txt? Please send it with your report.";

@@ -1,17 +1,22 @@
-// alamo_fuzz_smoke - a seeded, deterministic mutation fuzzer over fuzz_targets.hpp (docs/MODS.md
-// 11.3). No third-party fuzzer: it runs in every tree (a slow-labelled ctest entry) and under the ASan
-// build; the old repo's clang + libFuzzer build (build_fuzz.cmd, not carried over) explored further with coverage feedback.
+// alamo_fuzz_smoke - a seeded, deterministic mutation fuzzer over fuzz_targets.hpp (docs/MODS.md "Fault containment and
+// the no-abort rule"). No third-party fuzzer and no coverage feedback: it runs in every tree (a slow-labelled ctest entry)
+// and under the ASan build.
 //
-//   alamo_fuzz_smoke [--seconds S] [--iterations N] [--only a,b] [--seed U64] [--out DIR] [--no-data] [--corpus DIR]
+//   alamo_fuzz_smoke [--iterations N | a=N,b=M,...] [--seconds S] [--only a,b] [--seed U64] [--out DIR] [--no-data]
+//                    [--corpus DIR]
 //   alamo_fuzz_smoke --repro FILE --target NAME
+//
+// --iterations is the number of mutated inputs, for every target or one count per target (each target must then have
+// one). --seconds is a limit per target: a target it stops says so, because how far that run got depends on the machine.
 //
 // Seeds per target: its synthetic inputs, then (unless --no-data) real files: up to 12 of the smallest from the game
 // (ALAMO_FOC_DATA through the VFS, MEGs included) and up to 12 from the installed Steam workshop mods' loose Data
 // folders, each cut to 256 KB; --corpus DIR adds DIR\<target>\*. Each iteration takes a seed, applies 1-4 mutations
 // (bit flips, interesting bytes and u32 size fields, truncation, slice duplication / deletion, random inserts, a splice
 // with another seed) from a splitmix64 stream seeded by --seed, and runs the target. The same arguments give the same
-// inputs. A crash or an escaping exception writes the input to <out>\crash_<target>.bin (reproduce with --repro); the
-// process exits 1 on an escaping exception, and a crash ends it (ctest reports the failure).
+// inputs. A target whose reader accepts none of its synthetic seeds fails the run: its mutations would reach nothing.
+// A crash, an AddressSanitizer report or an escaping exception writes the input to <out>\crash_<target>.bin (reproduce
+// with --repro); the process exits 1 on an escaping exception, and a crash ends it (ctest reports the failure).
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -22,6 +27,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <string>
 #include <thread>
 #include <vector>
@@ -36,6 +42,9 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#endif
+#if defined(__SANITIZE_ADDRESS__)
+#include <sanitizer/asan_interface.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -170,11 +179,14 @@ void mutate(Bytes& b, Rng& r, const std::vector<Bytes>& seeds) {
     if (b.size() > kMaxInputBytes) b.resize(kMaxInputBytes);
 }
 
-bool read_file(const fs::path& p, Bytes& out) {
+bool read_file(const fs::path& p, Bytes& out, size_t max_bytes = SIZE_MAX) {
+    std::error_code ec;
+    const uint64_t size = fs::file_size(p, ec);
     std::ifstream f(p, std::ios::binary);
-    if (!f) return false;
-    out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
-    return true;
+    if (ec || !f) return false;
+    out.resize(static_cast<size_t>(std::min<uint64_t>(size, max_bytes)));
+    f.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size()));
+    return static_cast<size_t>(f.gcount()) == out.size();
 }
 
 std::vector<std::string> split(const std::string& s, char sep) {
@@ -211,7 +223,7 @@ void keep_smallest(std::vector<std::pair<uint64_t, fs::path>>& v, size_t n) {
 void data_seeds(const alamo::fuzz::Target& t, std::vector<Bytes>& seeds, int& from_game, int& from_mods) {
 #if defined(ALAMO_FUZZ_HAVE_VFS)
     const char* foc = std::getenv("ALAMO_FOC_DATA");
-    if (!foc || !*foc) return;
+    if (!foc || !*foc || !*t.globs) return;
     alamo::vfs::VfsConfig cfg;
     cfg.foc_root = foc;
     auto v = alamo::vfs::Vfs::create(cfg);
@@ -269,8 +281,7 @@ void data_seeds(const alamo::fuzz::Target& t, std::vector<Bytes>& seeds, int& fr
     keep_smallest(files, 12);
     for (const auto& f : files) {
         Bytes b;
-        if (!read_file(f.second, b) || b.empty()) continue;
-        if (b.size() > kMaxSeedBytes) b.resize(kMaxSeedBytes);
+        if (!read_file(f.second, b, kMaxSeedBytes) || b.empty()) continue;
         seeds.push_back(std::move(b));
         ++from_mods;
     }
@@ -279,11 +290,27 @@ void data_seeds(const alamo::fuzz::Target& t, std::vector<Bytes>& seeds, int& fr
 #endif
 }
 
+// "N" (every target) or "ted=N,dat=M,...". False on a malformed list.
+bool parse_iterations(const std::string& text, long long& all, std::map<std::string, long long>& each) {
+    if (text.find('=') == std::string::npos) {
+        all = std::atoll(text.c_str());
+        return all > 0;
+    }
+    for (const std::string& item : split(text, ',')) {
+        const size_t eq = item.find('=');
+        const long long n = eq == std::string::npos ? 0 : std::atoll(item.c_str() + eq + 1);
+        if (n <= 0) return false;
+        each[item.substr(0, eq)] = n;
+    }
+    return true;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     double seconds = 6.0;
-    long long iterations = 1000000;
+    long long all_iterations = 1000000;
+    std::map<std::string, long long> each_iterations;
     uint64_t seed = 0x6D63783274303830ull;  // "mcx2t080"
     std::string only, out_dir = ".", corpus, repro, repro_target;
     bool use_data = true;
@@ -291,7 +318,13 @@ int main(int argc, char** argv) {
         const std::string a = argv[i];
         const auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string(); };
         if (a == "--seconds") seconds = std::atof(next().c_str());
-        else if (a == "--iterations") iterations = std::atoll(next().c_str());
+        else if (a == "--iterations") {
+            const std::string text = next();
+            if (!parse_iterations(text, all_iterations, each_iterations)) {
+                std::fprintf(stderr, "--iterations: a count, or a target=count list, not '%s'\n", text.c_str());
+                return 2;
+            }
+        }
         else if (a == "--only") only = next();
         else if (a == "--seed") seed = std::strtoull(next().c_str(), nullptr, 0);
         else if (a == "--out") out_dir = next();
@@ -308,6 +341,9 @@ int main(int argc, char** argv) {
     SetUnhandledExceptionFilter(on_crash);
 #endif
     std::signal(SIGABRT, on_abort);
+#if defined(__SANITIZE_ADDRESS__)
+    __asan_set_death_callback(dump_current);
+#endif
     std::thread(watchdog).detach();
     std::error_code ec;
     fs::create_directories(alamo::path_from_utf8(out_dir), ec);
@@ -319,8 +355,8 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "--repro needs a readable file and a --target (%s)\n", repro_target.c_str());
             return 2;
         }
-        t->run(b);
-        std::printf("repro: %s ran %zu bytes without a crash\n", t->name, b.size());
+        const bool ok = t->run(b);
+        std::printf("repro: %s ran %zu bytes without a crash (%s)\n", t->name, b.size(), ok ? "accepted" : "refused");
         return 0;
     }
 
@@ -328,7 +364,14 @@ int main(int argc, char** argv) {
     int failures = 0;
     for (const auto& t : alamo::fuzz::targets()) {
         if (!only.empty() && std::find(wanted.begin(), wanted.end(), t.name) == wanted.end()) continue;
+        const auto budget = each_iterations.find(t.name);
+        if (!each_iterations.empty() && budget == each_iterations.end()) {
+            std::printf("FUZZ_SMOKE FAIL (--iterations has no count for %s)\n", t.name);
+            return 2;
+        }
+        const long long iterations = each_iterations.empty() ? all_iterations : budget->second;
         std::vector<Bytes> seeds = t.synthetic();
+        const size_t synthetic = seeds.size();
         int from_game = 0, from_mods = 0, from_corpus = 0;
         if (use_data) data_seeds(t, seeds, from_game, from_mods);
         if (!corpus.empty()) {
@@ -345,16 +388,17 @@ int main(int argc, char** argv) {
         g_crash_path = (alamo::path_from_utf8(out_dir) / ("crash_" + std::string(t.name) + ".bin")).string();
         Rng r{seed ^ std::hash<std::string>{}(t.name)};
         const auto t0 = std::chrono::steady_clock::now();
-        long long n = 0, escaped = 0;
+        long long n = 0, escaped = 0, accepted = 0;
+        size_t accepted_seeds = 0;
         Bytes input;
         g_current = &input;
         g_running_target = t.name;
         // Every seed as is first, then mutations until the time or iteration budget is used.
-        for (const auto& s : seeds) {
-            input = s;
+        for (size_t i = 0; i < seeds.size(); ++i) {
+            input = seeds[i];
             try {
                 ++g_progress;
-                t.run(input);
+                if (t.run(input) && i < synthetic) ++accepted_seeds;
             } catch (const std::exception& e) {
                 ++escaped;
                 std::fprintf(stderr, "%s: seed raised %s\n", t.name, e.what());
@@ -369,7 +413,7 @@ int main(int argc, char** argv) {
             mutate(input, r, seeds);
             try {
                 ++g_progress;
-                t.run(input);
+                accepted += t.run(input);
             } catch (const std::exception& e) {
                 if (escaped++ == 0) {
                     std::fprintf(stderr, "%s: iteration %lld raised %s\n", t.name, n, e.what());
@@ -384,11 +428,15 @@ int main(int argc, char** argv) {
         }
         g_current = nullptr;
         g_running_target = nullptr;
-        std::printf("%-9s %8lld inputs  seeds %zu (synthetic %zu, game %d, mods %d, corpus %d)  escaped %lld\n", t.name, n,
-                    seeds.size(), seeds.size() - static_cast<size_t>(from_game + from_mods + from_corpus), from_game,
-                    from_mods, from_corpus, escaped);
-        if (escaped) ++failures;
+        const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        std::printf("%-9s %8lld inputs  %5.1f s  accepted %lld  seeds %zu (synthetic %zu, %zu accepted; game %d, mods %d, corpus %d)"
+                    "  escaped %lld%s\n",
+                    t.name, n, took, accepted, seeds.size(), synthetic, accepted_seeds, from_game, from_mods, from_corpus, escaped,
+                    n < iterations ? "  (stopped by --seconds)" : "");
+        std::fflush(stdout);
+        if (accepted_seeds == 0) std::fprintf(stderr, "%s: the reader accepts no synthetic seed\n", t.name);
+        if (escaped || accepted_seeds == 0) ++failures;
     }
-    std::printf("FUZZ_SMOKE %s (%d target(s) with escaping exceptions)\n", failures ? "FAIL" : "PASS", failures);
+    std::printf("FUZZ_SMOKE %s (%d target(s) failed)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;
 }
