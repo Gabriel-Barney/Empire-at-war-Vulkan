@@ -35,17 +35,9 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.15"
-      - id: toolchain
-        uses: actions/cache/restore@v6
+      - uses: ./.github/actions/toolchain
         with:
-          path: toolchain
-          key: toolchain-engine-${{ steps.python.outputs.python-version }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}
-      - name: Install the pinned toolchain
-        if: steps.toolchain.outputs.cache-hit != 'true'
-        shell: cmd
-        run: |
-          call toolchain\2_setup.cmd --engine-only --accept-msvc-license || exit /b 1
-          if exist toolchain\downloads rmdir /s /q toolchain\downloads
+          python-version: ${{ steps.python.outputs.python-version }}
       # Command Center ships in the package (docs/DECISIONS.md "Command Center ships"): the pinned Rust toolchain and
       # the launcher's crates, restored from the cache the landing workflow's launcher job saves (restore only).
       - id: cargo

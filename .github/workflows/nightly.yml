@@ -32,19 +32,10 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.15"
-      # The same pinned toolchain and cache key as landing.yml, so this restores the entry main's landing run saved.
-      - id: toolchain
-        uses: actions/cache/restore@v6
+      # The entry main's landing run saved.
+      - uses: ./.github/actions/toolchain
         with:
-          path: toolchain
-          key: toolchain-engine-${{ steps.python.outputs.python-version }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}
-      - name: Install the pinned toolchain
-        if: steps.toolchain.outputs.cache-hit != 'true'
-        shell: cmd
-        # --accept-msvc-license: the Visual Studio license is accepted for CI installs (approved by Gabriel, 2026-11-21).
-        run: |
-          call toolchain\2_setup.cmd --engine-only --accept-msvc-license || exit /b 1
-          if exist toolchain\downloads rmdir /s /q toolchain\downloads
+          python-version: ${{ steps.python.outputs.python-version }}
       - name: dev.cmd doctor
         shell: cmd
         run: call .\dev.cmd doctor --engine-only
