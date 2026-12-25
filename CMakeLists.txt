@@ -25,6 +25,15 @@ if(ALAMO_RELEASE_PDB OR "$ENV{ALAMO_RELEASE_PDB}" STREQUAL "1")
   add_link_options($<$<CONFIG:Release>:/DEBUG> $<$<CONFIG:Release>:/OPT:REF> $<$<CONFIG:Release>:/OPT:ICF> $<$<CONFIG:Release>:/INCREMENTAL:NO>)
 endif()
 
+# ThinLTO, the package preset only: it optimises across the whole program at link time, so every link is slow. The cache
+# keeps what an incremental build does not change.
+option(ALAMO_THINLTO "Optimise across the whole program at link time" OFF)
+if(ALAMO_THINLTO)
+  message(STATUS "ThinLTO: on")
+  add_compile_options(-flto=thin)
+  add_link_options("/LLDLTOCACHE:${CMAKE_BINARY_DIR}/lto-cache")
+endif()
+
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 # AddressSanitizer, the nightly "asan" preset (dev.cmd check --preset asan; docs/DECISIONS.md "clang-cl is the only

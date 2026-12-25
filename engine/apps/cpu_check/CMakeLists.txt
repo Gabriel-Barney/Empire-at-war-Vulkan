@@ -9,6 +9,9 @@ foreach(_window 0 1)
   target_link_libraries(alamo_cpu_check_${_window} PRIVATE alamo_engine_flags)
   target_link_options(alamo_cpu_check_${_window} INTERFACE /INCLUDE:alamo_cpu_check_entry)
   set_target_properties(alamo_cpu_check_${_window} PROPERTIES DISABLE_PRECOMPILE_HEADERS ON)
+  if(ALAMO_THINLTO)  # nothing of the rest of the program may be inlined into the check
+    target_compile_options(alamo_cpu_check_${_window} PRIVATE -fno-lto)
+  endif()
   if(ALAMO_ASAN)  # the check runs before the AddressSanitizer runtime has started
     target_compile_options(alamo_cpu_check_${_window} PRIVATE -fno-sanitize=address)
   endif()

@@ -34,4 +34,4 @@ if(TARGET alamo_vfs AND TARGET alamo_data AND TARGET alamo_jobs)
 endif()
 add_test(NAME alamo_terrain_tests COMMAND alamo_terrain_tests)
 set_tests_properties(alamo_terrain_tests PROPERTIES TIMEOUT 900)
-alamo_asan_test_limits(alamo_terrain_tests TIMEOUT 3600)  # #2094: 1779 s with the game data
+alamo_asan_test_limits(alamo_terrain_tests TIMEOUT 3600)  # #2127: 1270 s with the game data

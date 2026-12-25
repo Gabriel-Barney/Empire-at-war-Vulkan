@@ -206,7 +206,7 @@ add_executable(alamo_game_save_tests tests/test_game_save.cpp)
 target_link_libraries(alamo_game_save_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
 add_test(NAME alamo_game_save_tests COMMAND alamo_game_save_tests)
 set_tests_properties(alamo_game_save_tests PROPERTIES TIMEOUT 1200)
-alamo_asan_test_limits(alamo_game_save_tests TIMEOUT 1200 RUN_SERIAL)  # #2094: 435 s alone; over 1200 s beside other tests
+alamo_asan_test_limits(alamo_game_save_tests TIMEOUT 1200 RUN_SERIAL)  # #2127: 317 s alone
 alamo_label_slow(alamo_game_save_tests)
 
 # Launcher support (save_export.hpp): a campaign saved and exported to JSON through the load path on the FoC data
@@ -247,7 +247,7 @@ add_executable(alamo_game_benchmark_tests tests/test_benchmark.cpp)
 target_link_libraries(alamo_game_benchmark_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
 add_test(NAME alamo_game_benchmark_tests COMMAND alamo_game_benchmark_tests)
 set_tests_properties(alamo_game_benchmark_tests PROPERTIES TIMEOUT 60)
-alamo_asan_test_limits(alamo_game_benchmark_tests TIMEOUT 240)  # #2094: 84 s with the game data
+alamo_asan_test_limits(alamo_game_benchmark_tests TIMEOUT 240)  # #2127: 101 s with the game data
 
 # ui2 data-free: StoryPresenter (story_present.hpp) - the story presentation rewards' dispatch (text lines, pointers, locks,
 # camera commands, advisor hints) and the host models of the Lua fade / cinematic camera.
@@ -497,7 +497,7 @@ add_executable(alamo_game_mod_faction_tests tests/test_mod_factions.cpp)
 target_link_libraries(alamo_game_mod_faction_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
 add_test(NAME alamo_game_mod_faction_tests COMMAND alamo_game_mod_faction_tests)
 set_tests_properties(alamo_game_mod_faction_tests PROPERTIES TIMEOUT 300)
-alamo_asan_test_limits(alamo_game_mod_faction_tests TIMEOUT 1800)  # #2094: 788 s with the game data
+alamo_asan_test_limits(alamo_game_mod_faction_tests TIMEOUT 1800)  # #2127: 536 s with the game data
 
 function(alamo_game_add_exe)
   foreach(_dep alamo_render_sim alamo_render_galactic alamo_ui_draw alamo_ui_hud alamo_ui_rhi)

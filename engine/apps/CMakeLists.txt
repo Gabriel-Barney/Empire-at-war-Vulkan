@@ -637,8 +637,6 @@ if(_alamo_sim)
       set_tests_properties(alamo_headless_outcome_foc_land_empire_underworld PROPERTIES COST 540)
       set_tests_properties(alamo_headless_outcome_foc_land_full PROPERTIES COST 160)
       set_tests_properties(alamo_headless_outcome_foc_land_campaign PROPERTIES COST 65)
-      alamo_asan_test_limits(alamo_headless_outcome_foc_land_full TIMEOUT 6000)  # #2094: 2155 s; over 2400 s in the 2026-12-19 run
-      alamo_asan_test_limits(alamo_headless_outcome_foc_land_empire_underworld TIMEOUT 6000)  # #2094: 2016 s; over 2400 s in the 2026-12-19 run
     endif()
   endif()
   # --- end A1 ---
