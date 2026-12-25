@@ -1228,10 +1228,7 @@ static void test_gpu(const render::SyntheticSimWorld& w, const std::string& src_
     g.ring.shutdown();
     g.up.shutdown();
     g.alloc.shutdown();
-    const uint32_t ve = g.ctx.validation_errors(), vw = g.ctx.validation_warnings();
-    std::printf("gpu: validation %u errors, %u warnings\n", ve, vw);
-    CHECK(ve == 0 && vw == 0);
-    g.ctx.shutdown();
+    CHECK(rhi::report_shutdown(g.ctx).clean());
 }
 
 // ------------------------------------------------------------------------------------- real data

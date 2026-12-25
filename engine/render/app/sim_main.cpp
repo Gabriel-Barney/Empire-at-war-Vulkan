@@ -291,6 +291,7 @@ public:
                                        [](std::string_view, assets::TextureRole) { return std::shared_ptr<const assets::TextureAsset>(); },
                                        box_, nullptr, &err)) {
                 std::fprintf(stderr, "debug box upload: %s\n", err.c_str());
+                renderer.destroy_model(box_);  // what did upload may still be copying
                 return false;
             }
             box_ok_ = true;
@@ -742,10 +743,7 @@ int run_check(const SimOptions& opt, World& world) {
     std::printf("CRC systems: %zu (\"anim\" %s, expected %s)\n", on.systems.size(), has_anim_crc ? "registered" : "not registered",
                 want_anim_crc ? "registered" : "not registered");
     if (has_anim_crc != want_anim_crc || on.systems != off.systems) rc = 1;
-    const uint32_t ve = ctx.validation_errors(), vw = ctx.validation_warnings();
-    std::printf("validation: %s, %u errors, %u warnings\n", ctx.validation_enabled() ? "on" : "off", ve, vw);
-    if (ve || vw) rc = 1;
-    ctx.shutdown();
+    if (!rhi::report_shutdown(ctx).clean()) rc = 1;
     std::printf(rc == 0 ? "sim headless check: OK\n" : "sim headless check: FAILED\n");
     return rc;
 }
@@ -898,10 +896,7 @@ int run_windowed(const SimOptions& opt, World& world) {
         r.shutdown();
         sc.shutdown();
     }
-    const uint32_t ve = ctx.validation_errors(), vw = ctx.validation_warnings();
-    std::printf("validation: %s, %u errors, %u warnings\n", ctx.validation_enabled() ? "on" : "off", ve, vw);
-    if (ve || vw) rc = 1;
-    ctx.shutdown();
+    if (!rhi::report_shutdown(ctx).clean()) rc = 1;
     win.destroy();
     return rc;
 }

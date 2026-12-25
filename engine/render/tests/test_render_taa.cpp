@@ -791,14 +791,11 @@ int run_gpu(const std::string& src_dir) {
         std::printf("real data: ALAMO_FOC_DATA not set, land map skipped\n");
     }
     g.ring.wait_idle();
-    const uint32_t errors = g.ctx.validation_errors(), warnings = g.ctx.validation_warnings();
-    std::printf("gpu: validation %s, %u errors, %u warnings\n", g.ctx.validation_enabled() ? "on" : "off", errors, warnings);
-    CHECK(errors == 0 && warnings == 0);
     g.timer.shutdown();
     g.ring.shutdown();
     g.up.shutdown();
     g.alloc.shutdown();
-    g.ctx.shutdown();
+    CHECK(rhi::report_shutdown(g.ctx).clean());
     return 0;
 }
 

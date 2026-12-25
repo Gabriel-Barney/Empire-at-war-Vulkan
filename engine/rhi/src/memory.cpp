@@ -2,10 +2,18 @@
 
 #include <vk_mem_alloc.h>
 
+#include <utility>
+
 #include "alamo/core/log.hpp"
 #include "alamo/rhi/context.hpp"
 
 namespace alamo::rhi {
+
+// Outlives the Allocator while any owner does. `vma` is null once the Allocator has shut down.
+struct AllocatorState {
+    Context* ctx = nullptr;
+    VmaAllocator vma = nullptr;
+};
 
 namespace {
 
@@ -67,6 +75,67 @@ void fill(Allocation& out, VmaAllocation a, const VmaAllocationInfo& info) {
 
 }  // namespace
 
+Allocation& Allocation::operator=(Allocation&& o) noexcept {
+    if (this == &o) return *this;
+    release();
+    handle = o.handle;
+    memory = o.memory;
+    offset = o.offset;
+    size = o.size;
+    mapped = o.mapped;
+    memory_type = o.memory_type;
+    owner_ = std::move(o.owner_);
+    o.forget();
+    return *this;
+}
+
+void Allocation::release() noexcept {
+    if (handle && owner_ && owner_->vma) vmaFreeMemory(owner_->vma, handle);
+    forget();
+}
+
+void Allocation::forget() noexcept {
+    handle = nullptr;
+    memory = VK_NULL_HANDLE;
+    offset = size = 0;
+    mapped = nullptr;
+    memory_type = 0;
+    owner_.reset();
+}
+
+Buffer& Buffer::operator=(Buffer&& o) noexcept {
+    if (this == &o) return *this;
+    release();
+    static_cast<BufferRef&>(*this) = std::exchange(static_cast<BufferRef&>(o), BufferRef{});
+    alloc = std::move(o.alloc);
+    return *this;
+}
+
+void Buffer::release() noexcept {
+    if (handle && alloc.owner_ && alloc.owner_->vma) vmaDestroyBuffer(alloc.owner_->vma, handle, alloc.handle);
+    static_cast<BufferRef&>(*this) = BufferRef{};
+    alloc.forget();
+}
+
+Image& Image::operator=(Image&& o) noexcept {
+    if (this == &o) return *this;
+    release();
+    static_cast<ImageRef&>(*this) = std::exchange(static_cast<ImageRef&>(o), ImageRef{});
+    alloc = std::move(o.alloc);
+    return *this;
+}
+
+void Image::release() noexcept {
+    if (alloc.owner_ && alloc.owner_->vma) {
+        const Context& ctx = *alloc.owner_->ctx;
+        if (attachment_view && attachment_view != view) ctx.vkd().vkDestroyImageView(ctx.device(), attachment_view, nullptr);
+        if (view) ctx.vkd().vkDestroyImageView(ctx.device(), view, nullptr);
+        if (handle) vmaDestroyImage(alloc.owner_->vma, handle, alloc.handle);
+    }
+    static_cast<ImageRef&>(*this) = ImageRef{};
+    alloc.forget();
+}
+
 Allocator::~Allocator() { shutdown(); }
 
 bool Allocator::init(Context& ctx) {
@@ -84,34 +153,39 @@ bool Allocator::init(Context& ctx) {
     VmaAllocator vma = nullptr;
     if (!vk_check(vmaCreateAllocator(&ci, &vma), "vmaCreateAllocator")) return false;
     vma_ = vma;
+    state_ = std::make_shared<AllocatorState>(AllocatorState{&ctx, vma});
     return true;
 }
 
 void Allocator::shutdown() {
     if (vma_) {
         const MemoryStats s = stats();
-        if (s.allocation_count)
+        if (s.allocation_count) {
+            ctx_->add_leaked_allocations(s.allocation_count);
             log::warnf("rhi", "Allocator shutdown with %llu live allocations (%llu bytes)",
                        static_cast<unsigned long long>(s.allocation_count),
                        static_cast<unsigned long long>(s.allocation_bytes));
+        }
+        state_->vma = nullptr;  // owners still alive release nothing from here on
         vmaDestroyAllocator(vma_);
     }
     vma_ = nullptr;
+    state_.reset();
 }
 
 bool Allocator::allocate(const VkMemoryRequirements& reqs, MemoryUsage usage, Allocation& out) {
-    out = Allocation{};
+    out.release();
     const VmaAllocationCreateInfo ai = raw_info(usage);
     VmaAllocation a = nullptr;
     VmaAllocationInfo info{};
     if (!vk_check(vmaAllocateMemory(vma_, &reqs, &ai, &a, &info), "vmaAllocateMemory")) return false;
     fill(out, a, info);
+    out.owner_ = state_;
     return true;
 }
 
 void Allocator::free(Allocation& a) {
-    if (a.handle) vmaFreeMemory(vma_, a.handle);
-    a = Allocation{};
+    a.release();
 }
 
 void* Allocator::map(Allocation& a) {
@@ -134,7 +208,7 @@ bool Allocator::invalidate(const Allocation& a, VkDeviceSize offset, VkDeviceSiz
 
 bool Allocator::create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, MemoryUsage mem, Buffer& out,
                               const char* name) {
-    out = Buffer{};
+    out.release();
     auto bi = vk_struct<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
     bi.size = size;
     bi.usage = usage;
@@ -147,6 +221,7 @@ bool Allocator::create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, Memor
         return false;
     }
     fill(out.alloc, a, info);
+    out.alloc.owner_ = state_;
     out.size = size;
     out.usage = usage;
     if (name) {
@@ -157,12 +232,11 @@ bool Allocator::create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, Memor
 }
 
 void Allocator::destroy(Buffer& b) {
-    if (b.handle) vmaDestroyBuffer(vma_, b.handle, b.alloc.handle);
-    b = Buffer{};
+    b.release();
 }
 
 bool Allocator::create_image(const ImageDesc& d, Image& out) {
-    out = Image{};
+    out.release();
     const FormatInfo& fi = format_info(d.format);
     if (fi.vk == VK_FORMAT_UNDEFINED || !d.width || !d.height) {
         log::errorf("rhi", "create_image: bad format/extent");
@@ -204,6 +278,7 @@ bool Allocator::create_image(const ImageDesc& d, Image& out) {
         return false;
     }
     fill(out.alloc, a, info);
+    out.alloc.owner_ = state_;
     out.format = d.format;
     out.width = d.width;
     out.height = d.height;
@@ -252,11 +327,7 @@ bool Allocator::create_image(const ImageDesc& d, Image& out) {
 }
 
 void Allocator::destroy(Image& img) {
-    if (img.attachment_view && img.attachment_view != img.view)
-        ctx_->vkd().vkDestroyImageView(ctx_->device(), img.attachment_view, nullptr);
-    if (img.view) ctx_->vkd().vkDestroyImageView(ctx_->device(), img.view, nullptr);
-    if (img.handle) vmaDestroyImage(vma_, img.handle, img.alloc.handle);
-    img = Image{};
+    img.release();
 }
 
 Format pick_depth_stencil_format(const Context& ctx, bool sampled) {

@@ -102,6 +102,16 @@ struct DeviceCaps {
     uint8_t pipeline_cache_uuid[VK_UUID_SIZE] = {};
 };
 
+// What a Context saw over its life, complete once shutdown() has run: the validation layer reports objects nobody
+// destroyed only inside vkDestroyDevice / vkDestroyInstance, after every check made before shutdown().
+struct ShutdownReport {
+    bool validated = false;           // the validation layer was on: without it leaked_objects stays 0
+    uint32_t errors = 0, warnings = 0;
+    uint32_t leaked_objects = 0;      // of `errors`, those raised while the device and the instance were destroyed
+    uint64_t leaked_allocations = 0;  // memory still allocated when an Allocator shut down (counted without the layer too)
+    bool clean() const { return errors == 0 && warnings == 0 && leaked_allocations == 0; }
+};
+
 class Context {
 public:
     Context();
@@ -138,6 +148,8 @@ public:
     // here instead of in errors / warnings, and the first few are logged. Our own calls never run inside such a scope.
     uint32_t validation_third_party() const { return third_party_.load(); }
     void reset_validation_counts() { errors_ = 0; warnings_ = 0; third_party_ = 0; }
+    ShutdownReport shutdown_report() const;  // read it after shutdown(); report_shutdown() does both
+    void add_leaked_allocations(uint64_t n) { leaked_allocations_ += n; }  // Allocator::shutdown
     class ThirdPartyValidation {
     public:
         ThirdPartyValidation();
@@ -185,6 +197,9 @@ private:
     bool validation_ = false;
     bool debug_utils_ = false;
     std::atomic<uint32_t> errors_{0}, warnings_{0}, third_party_{0};
+    std::atomic<uint64_t> leaked_allocations_{0};
+    uint32_t leaked_objects_ = 0;
+    bool was_validated_ = false;  // validation_ of the last device, kept for shutdown_report()
     std::vector<std::string> instance_extensions_;
     std::vector<std::string> device_extensions_;
 
@@ -196,5 +211,9 @@ private:
     struct Support;
     std::unique_ptr<Support> support_;
 };
+
+// The last step of a test or tool run: shuts `ctx` down, prints "validation: on, 0 errors, 0 warnings" (and the leaks,
+// if any) and returns the report. Every other object of the context must be gone by now.
+ShutdownReport report_shutdown(Context& ctx);
 
 }  // namespace alamo::rhi

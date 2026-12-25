@@ -375,8 +375,7 @@ bool WorldRenderer::finish_fow_upload() {
 bool WorldRenderer::upload_fow_pending() {
     if (!fow_next_pending_ || !r_ || !r_->up_->ready(fow_ticket_)) return false;
     if (fow_image_) r_->release_texture(fow_slot_, &fow_image_);  // deferred until frames using it retired
-    fow_image_ = fow_next_;
-    fow_next_ = rhi::Image{};
+    fow_image_ = std::move(fow_next_);
     fow_slot_ = r_->allocate_texture_slot(fow_image_.view, "world FOW_TEXTURE");
     fow_next_pending_ = false;
     fow_image_ok_ = true;

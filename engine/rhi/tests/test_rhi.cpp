@@ -17,6 +17,8 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "alamo/core/file_provider.hpp"
@@ -630,6 +632,68 @@ bool make_pipelines(Gpu& g) {
     d.name = "test fullscreen";
     g.fs = g.cache.create_graphics(d);
     return g.tri && g.fs;
+}
+
+// #2078 Allocation, Buffer and Image own what they hold: they only move, a move empties the source, and an assignment, a
+// create over a live object and the destructor each release exactly once. VMA's count is the proof, and the validation
+// layer reports a second vkDestroy* or a view left behind.
+template <class T>
+constexpr bool kMoveOnly = !std::is_copy_constructible_v<T> && !std::is_copy_assignable_v<T> &&
+                           std::is_nothrow_move_constructible_v<T> && std::is_nothrow_move_assignable_v<T>;
+static_assert(kMoveOnly<Allocation> && kMoveOnly<Buffer> && kMoveOnly<Image>);
+static_assert(std::is_trivially_copyable_v<BufferRef> && std::is_trivially_copyable_v<ImageRef>);
+
+void test_ownership(Gpu& g) {
+    const uint64_t before = g.alloc.stats().allocation_count;
+    const auto live = [&] { return g.alloc.stats().allocation_count - before; };
+    const auto buffer = [&](Buffer& out) {
+        CHECK(g.alloc.create_buffer(256, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Upload, out));
+    };
+    {
+        Buffer a, b;
+        buffer(a);
+        const VkBuffer first = a.handle;
+        b = std::move(a);
+        CHECK(!a && !a.alloc && !a.mapped() && a.size == 0 && b.handle == first && b.mapped() && b.size == 256 && live() == 1);
+        g.alloc.destroy(a);  // empty: nothing to release
+        CHECK(live() == 1);
+        Buffer& self = b;
+        b = std::move(self);
+        CHECK(b.handle == first && live() == 1);
+        buffer(a);
+        a = std::move(b);  // over a live buffer
+        CHECK(a.handle == first && !b && live() == 1);
+        buffer(a);  // created over a live buffer
+        CHECK(a && live() == 1);
+        std::vector<Buffer> grown;
+        for (int i = 0; i < 9; ++i) buffer(grown.emplace_back());
+        CHECK(live() == 10);
+        g.alloc.destroy(a);
+        g.alloc.destroy(a);
+        CHECK(live() == 9);
+    }
+    CHECK(live() == 0);
+    {
+        ImageDesc d;
+        d.width = d.height = 4;
+        d.mips = 0;
+        d.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;  // with mips: a second view for the attachment
+        Image a, b;
+        CHECK(g.alloc.create_image(d, a) && a.view != a.attachment_view);
+        b = std::move(a);
+        CHECK(!a && !a.view && !a.attachment_view && a.width == 0 && b.width == 4 && live() == 1);
+        CHECK(g.alloc.create_image(d, b) && live() == 1);
+    }
+    CHECK(live() == 0);
+    {
+        const VkMemoryRequirements reqs{4096, 256, 0xFFFFFFFFu};
+        Allocation a;
+        CHECK(g.alloc.allocate(reqs, MemoryUsage::Readback, a));
+        Allocation b = std::move(a);
+        CHECK(!a && !a.mapped && b && live() == 1);
+        CHECK(g.alloc.allocate(reqs, MemoryUsage::Readback, b) && live() == 1);
+    }
+    CHECK(live() == 0);
 }
 
 void test_memory(Gpu& g) {
@@ -2690,12 +2754,53 @@ void test_exclusive_swapchain(bool strict) {
         ctx.vkd().vkDestroySemaphore(ctx.device(), acquired, nullptr);
         sc.shutdown();
     }
-    const uint32_t errors = ctx.validation_errors(), warnings = ctx.validation_warnings();
-    ctx.shutdown();
+    const ShutdownReport report = report_shutdown(ctx);
     w.destroy();
-    std::printf("  exclusive swapchain: %u validation errors, %u warnings\n", errors, warnings);
-    CHECK(errors == 0);
-    CHECK(!strict || warnings == 0);
+    CHECK(report.errors == 0 && report.leaked_allocations == 0);
+    CHECK(!strict || report.clean());
+}
+
+// #2073 the leak gate itself: a VkBuffer nobody destroys, then a buffer still alive when its Allocator shuts down, must
+// each make the report unclean. Only the leaked buffers' own messages are expected.
+void test_leak_gate(bool strict) {
+    for (const bool through_allocator : {false, true}) {
+        Buffer kept;  // outlives its allocator and the device: its destructor must not touch either
+        Context ctx;
+        ContextDesc cd;
+        cd.app_name = "alamo_rhi_tests_leak";
+        cd.validation = strict ? Validation::Required : Validation::IfAvailable;
+        CHECK(ctx.init(cd));
+        if (!ctx.valid()) return;
+        uint32_t others = 0;
+        log::set_sink([&others](log::Level level, std::string_view, std::string_view message) {
+            const bool own = message.find("VkBuffer") != message.npos || message.find("1 live allocation") != message.npos;
+            if (level < log::Level::Warn || own) return;
+            ++others;
+            std::printf("  leak gate: unexpected: %.*s\n", static_cast<int>(message.size()), message.data());
+        });
+        if (through_allocator) {
+            Allocator alloc;
+            CHECK(alloc.init(ctx));
+            CHECK(alloc.create_buffer(256, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::GpuOnly, kept, "leaked on purpose"));
+            alloc.shutdown();
+        } else {
+            auto bci = vk_struct<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
+            bci.size = 256;
+            bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+            VkBuffer leaked = VK_NULL_HANDLE;
+            CHECK(ctx.vkd().vkCreateBuffer(ctx.device(), &bci, nullptr, &leaked) == VK_SUCCESS);
+        }
+        CHECK(ctx.shutdown_report().leaked_objects == 0);  // only destruction reports it
+        ctx.shutdown();
+        log::set_sink(nullptr);
+        const ShutdownReport r = ctx.shutdown_report();
+        std::printf("  leak gate (%s): %u object(s), %llu allocation(s) reported\n", through_allocator ? "Allocator" : "VkBuffer",
+                    r.leaked_objects, static_cast<unsigned long long>(r.leaked_allocations));
+        CHECK(others == 0 && r.warnings == 0);
+        CHECK(r.leaked_allocations == (through_allocator ? 1u : 0u));
+        CHECK(r.leaked_objects == (r.validated ? 1u : 0u) && r.errors == r.leaked_objects);
+        CHECK(!r.clean() || (!r.validated && !through_allocator));
+    }
 }
 
 int run_gpu() {
@@ -2780,6 +2885,7 @@ int run_gpu() {
 
     if (g.tri && g.fs && g.target && g.readback) {
         test_memory(g);
+        test_ownership(g);
         test_triangle(g);
         std::printf("  frame ring + uploads (transfer queue requested)\n");
         test_upload_frame_path(g, true);
@@ -2851,12 +2957,10 @@ int run_gpu() {
     g.layouts.shutdown();
     CHECK(g.alloc.stats().allocation_count == 0);
     g.alloc.shutdown();
-    const uint32_t errors = g.ctx.validation_errors(), warnings = g.ctx.validation_warnings();
-    const bool validated = g.ctx.validation_enabled();
-    g.ctx.shutdown();
-    if (validated || strict) std::printf("  validation: %u errors, %u warnings\n", errors, warnings);
-    CHECK(errors == 0);
-    CHECK(!strict || warnings == 0);
+    const ShutdownReport report = report_shutdown(g.ctx);
+    CHECK(report.errors == 0 && report.leaked_allocations == 0);
+    CHECK(!strict || report.clean());
+    test_leak_gate(strict);
     test_exclusive_swapchain(strict);
 
     if (g_fail) {

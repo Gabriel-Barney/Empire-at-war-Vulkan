@@ -870,7 +870,7 @@ void RendererCore::add_silhouette_variants(const assets::ModelAsset& model, GpuM
         v.alt = src.alt;
         v.layout = src.layout;
         v.skinned = src.skinned;
-        v.vertices = src.vertices;  // shared, not owned
+        v.vertices = src.vertices;
         v.indices = src.indices;
         v.index_type = src.index_type;
         v.index_count = src.index_count;
@@ -886,7 +886,7 @@ void RendererCore::add_silhouette_variants(const assets::ModelAsset& model, GpuM
 
 bool RendererCore::upload_model(std::shared_ptr<const assets::ModelAsset> model, const TextureSource& textures, GpuModel& out,
                             jobs::JobSystem* js, std::string* error) {
-    out = GpuModel{};
+    destroy_model(out);  // deferred: a frame in flight may still draw what `out` held
     {
         static std::atomic<uint64_t> next_uid{0};  // process-wide: memo entries never confuse two uploads
         out.uid = ++next_uid;
@@ -956,17 +956,19 @@ bool RendererCore::upload_model(std::shared_ptr<const assets::ModelAsset> model,
         setup_lit(*model, sm, g, add_texture);
 
         if (!alloc_->create_buffer(sm.vertices.size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                   rhi::MemoryUsage::GpuOnly, g.vertices, "render.vb") ||
+                                   rhi::MemoryUsage::GpuOnly, g.owned_vertices, "render.vb") ||
             !alloc_->create_buffer(sm.indices.size(), VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                   rhi::MemoryUsage::GpuOnly, g.indices, "render.ib")) {
+                                   rhi::MemoryUsage::GpuOnly, g.owned_indices, "render.ib")) {
             ok = false;
             out.submeshes.push_back(std::move(g));
             break;
         }
-        const rhi::UploadTicket tv = up_->upload_buffer(g.vertices, 0, sm.vertex_bytes(), VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT,
+        g.vertices = g.owned_vertices;
+        g.indices = g.owned_indices;
+        const rhi::UploadTicket tv = up_->upload_buffer(g.owned_vertices, 0, sm.vertex_bytes(), VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT,
                                                         VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT, &batch);
         const rhi::UploadTicket ti =
-            up_->upload_buffer(g.indices, 0, sm.index_bytes(), VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT, VK_ACCESS_2_INDEX_READ_BIT, &batch);
+            up_->upload_buffer(g.owned_indices, 0, sm.index_bytes(), VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT, VK_ACCESS_2_INDEX_READ_BIT, &batch);
         if (!tv || !ti) ok = false;
         out.buffer_tickets.push_back(tv);
         out.buffer_tickets.push_back(ti);
@@ -1057,8 +1059,7 @@ void RendererCore::release_texture(uint32_t slot, rhi::Image* image) {
         return;
     }
     std::lock_guard<std::mutex> lock(deferred_mutex_);
-    deferred_images_.push_back({*image, retire});
-    *image = rhi::Image{};
+    deferred_images_.push_back({std::move(*image), retire});
 }
 
 uint32_t RendererCore::collect_released() {
@@ -1068,13 +1069,13 @@ uint32_t RendererCore::collect_released() {
     size_t w = 0;
     for (size_t i = 0; i < deferred_images_.size(); ++i) {
         if (deferred_images_[i].retire <= done) alloc_->destroy(deferred_images_[i].image);
-        else deferred_images_[w++] = deferred_images_[i];
+        else deferred_images_[w++] = std::move(deferred_images_[i]);
     }
     deferred_images_.resize(w);
     w = 0;
     for (size_t i = 0; i < deferred_buffers_.size(); ++i) {
         if (deferred_buffers_[i].retire <= done) alloc_->destroy(deferred_buffers_[i].buffer);
-        else deferred_buffers_[w++] = deferred_buffers_[i];
+        else deferred_buffers_[w++] = std::move(deferred_buffers_[i]);
     }
     deferred_buffers_.resize(w);
     return n;
@@ -1095,15 +1096,13 @@ void RendererCore::release_buffer(rhi::Buffer& b) {
         return;
     }
     std::lock_guard<std::mutex> lock(deferred_mutex_);
-    deferred_buffers_.push_back({b, retire});
-    b = rhi::Buffer{};
+    deferred_buffers_.push_back({std::move(b), retire});
 }
 
 void RendererCore::destroy_model(GpuModel& m) {
     for (GpuSubmesh& g : m.submeshes) {
-        if (g.silhouette) continue;  // #733 shared with the submesh it copies
-        release_buffer(g.vertices);
-        release_buffer(g.indices);
+        release_buffer(g.owned_vertices);
+        release_buffer(g.owned_indices);
     }
     // Slots released at the ring's current value; images destroyed once collect_released() retired them.
     for (GpuTexture& t : m.textures) release_texture(t.resident ? t.slot : 0u, &t.image);

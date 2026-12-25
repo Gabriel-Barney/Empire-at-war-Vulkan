@@ -1005,7 +1005,7 @@ void BattleView::stop(GpuCore& gpu) {
     beam_bone_ = nullptr;
     beam_styles_ = std::make_shared<render::BeamStyleTable>();
     for (const std::unique_ptr<SelectionModel>& m : sel_models_)
-        if (m->ok) gpu.renderer.destroy_model(m->model);
+        gpu.renderer.destroy_model(m->model);  // a failed upload may have left part of the model
     sel_models_.clear();
     if (scene_) scene_->stop(gpu.renderer);
     gpu.renderer.set_world(nullptr);

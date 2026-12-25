@@ -283,10 +283,7 @@ void RendererCore::shutdown_lasers() {
         if (t.image) release_texture(t.resident ? t.slot : 0u, &t.image);
         t = GpuTexture{};
     }
-    for (rhi::Buffer& b : laser_vb_) {
-        release_buffer(b);
-        b = rhi::Buffer{};
-    }
+    for (rhi::Buffer& b : laser_vb_) release_buffer(b);
     for (VkDeviceSize& s : laser_vb_size_) s = 0;
     laser_tpl_.reset();
     laser_pass_ = nullptr;

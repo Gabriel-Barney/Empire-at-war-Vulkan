@@ -211,10 +211,7 @@ bool RendererCore::init_lens_flares(const TextureSource& textures, const LensFla
 void RendererCore::shutdown_lens_flares() {
     if (flare_tex_.image) release_texture(flare_tex_.resident ? flare_tex_.slot : 0u, &flare_tex_.image);
     flare_tex_ = GpuTexture{};
-    for (rhi::Buffer& b : flare_vb_) {
-        release_buffer(b);
-        b = rhi::Buffer{};
-    }
+    for (rhi::Buffer& b : flare_vb_) release_buffer(b);
     for (VkDeviceSize& s : flare_vb_size_) s = 0;
     flare_tpl_.reset();
     flare_pass_ = nullptr;

@@ -472,10 +472,7 @@ int run_sweep(const Options& opt, vfs::Vfs& files, bool strict) {
         up.shutdown();
         alloc.shutdown();
     }
-    std::printf("validation: %s, %u errors, %u warnings\n", ctx.validation_enabled() ? "on" : "off", ctx.validation_errors(),
-                ctx.validation_warnings());
-    if (ctx.validation_errors() || ctx.validation_warnings()) rc = 1;
-    ctx.shutdown();
+    if (!rhi::report_shutdown(ctx).clean()) rc = 1;
     return rc;
 }
 
@@ -666,12 +663,10 @@ int main(int argc, char** argv) {
         if (js && fd.recording_threads < js->slot_count()) {
             std::fprintf(stderr, "frame ring: %u recording threads < job system thread_count %u\n", fd.recording_threads,
                          js->thread_count());
-            ctx.shutdown();
             return 1;
         }
         if (!alloc.init(ctx) || !up.init(ctx, alloc) || !sc.init(ctx, sd) || !ring.init(ctx, alloc, fd)) {
             std::fprintf(stderr, "rhi init failed\n");
-            ctx.shutdown();
             return 1;
         }
         std::printf("swapchain %ux%u, %u images, format %d, present mode %d\n", sc.extent().width, sc.extent().height,
@@ -1352,10 +1347,7 @@ int main(int argc, char** argv) {
         alloc.shutdown();
         js.reset();
     }
-    const uint32_t errors = ctx.validation_errors(), warnings = ctx.validation_warnings();
-    std::printf("validation: %s, %u errors, %u warnings\n", ctx.validation_enabled() ? "on" : "off", errors, warnings);
-    ctx.shutdown();
+    if (!rhi::report_shutdown(ctx).clean()) exit_code = 1;
     win.destroy();
-    if (errors || warnings) exit_code = 1;
     return exit_code;
 }
