@@ -1,6 +1,8 @@
 #include "alamo/core/bytes.hpp"
 
+#include <algorithm>
 #include <bit>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 
@@ -27,37 +29,44 @@ bool save_version_current(std::string_view chunk, uint32_t version, std::initial
     return false;
 }
 
+uint8_t* ByteWriter::extend(size_t n) {
+    const size_t at = size_;
+    // A bounded step past the need: the vector grows its capacity geometrically, and little is zeroed for nothing.
+    if (buf_.size() < at + n) buf_.resize(at + n + std::clamp(at, size_t{64}, size_t{4096}));
+    size_ = at + n;
+    return buf_.data() + at;
+}
 ByteWriter& ByteWriter::u8(uint8_t v) {
-    buf_.push_back(v);
+    *extend(1) = v;
     return *this;
 }
-// Multi-byte fields: little-endian bytes assembled locally, appended with one insert (one capacity check).
+// Multi-byte fields: little-endian bytes assembled locally, appended with one extend (one bounds check).
 ByteWriter& ByteWriter::u16(uint16_t v) {
     const uint8_t b[2] = {static_cast<uint8_t>(v & 0xFFu), static_cast<uint8_t>((v >> 8) & 0xFFu)};
-    buf_.insert(buf_.end(), b, b + 2);
+    std::memcpy(extend(sizeof b), b, sizeof b);
     return *this;
 }
 ByteWriter& ByteWriter::u32(uint32_t v) {
     uint8_t b[4];
     for (int i = 0; i < 4; ++i) b[i] = static_cast<uint8_t>((v >> (8 * i)) & 0xFFu);
-    buf_.insert(buf_.end(), b, b + 4);
+    std::memcpy(extend(sizeof b), b, sizeof b);
     return *this;
 }
 ByteWriter& ByteWriter::u64(uint64_t v) {
     uint8_t b[8];
     for (int i = 0; i < 8; ++i) b[i] = static_cast<uint8_t>((v >> (8 * i)) & 0xFFu);
-    buf_.insert(buf_.end(), b, b + 8);
+    std::memcpy(extend(sizeof b), b, sizeof b);
     return *this;
 }
 ByteWriter& ByteWriter::f32(float v) { return u32(std::bit_cast<uint32_t>(v)); }
 ByteWriter& ByteWriter::f64(double v) { return u64(std::bit_cast<uint64_t>(v)); }
 ByteWriter& ByteWriter::str(std::string_view s) {
     u32(static_cast<uint32_t>(s.size()));
-    buf_.insert(buf_.end(), s.begin(), s.end());
+    if (!s.empty()) std::memcpy(extend(s.size()), s.data(), s.size());
     return *this;
 }
 ByteWriter& ByteWriter::raw(std::span<const uint8_t> data) {
-    buf_.insert(buf_.end(), data.begin(), data.end());
+    if (!data.empty()) std::memcpy(extend(data.size()), data.data(), data.size());
     return *this;
 }
 

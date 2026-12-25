@@ -19,11 +19,15 @@ constexpr uint32_t kFogSaveVersion = 2;  // 2: SetupPhaseCountdownSeconds and th
 
 // PackBits: control c < 128 -> c + 1 literal bytes; c >= 128 -> the next byte repeated c - 125 (3..130) times.
 // The encoder is deterministic (runs of >= 3 become repeat packets), so write -> read -> write is byte-identical.
-void pack(ByteWriter& w, std::span<const uint8_t> v) {
-    const size_t n = v.size();
+// Raw pointers and a memcmp for a full-length run: the grids are mostly long runs, and the Debug service check packs them
+// many times a tick.
+void pack(ByteWriter& w, std::span<const uint8_t> bytes) {
+    const uint8_t* const v = bytes.data();
+    const size_t n = bytes.size();
     size_t i = 0;
     while (i < n) {
         size_t run = 1;
+        if (n - i >= 130 && std::memcmp(v + i, v + i + 1, 129) == 0) run = 130;  // every byte equals the next one
         while (i + run < n && run < 130 && v[i + run] == v[i]) ++run;
         if (run >= 3) {
             w.u8(static_cast<uint8_t>(run + 125)).u8(v[i]);
@@ -35,7 +39,7 @@ void pack(ByteWriter& w, std::span<const uint8_t> v) {
             if (j + 2 < n && v[j] == v[j + 1] && v[j] == v[j + 2]) break;
             ++j;
         }
-        w.u8(static_cast<uint8_t>(j - i - 1)).raw(v.subspan(i, j - i));
+        w.u8(static_cast<uint8_t>(j - i - 1)).raw(bytes.subspan(i, j - i));
         i = j;
     }
 }
@@ -75,10 +79,10 @@ void FogGrid::write(ByteWriter& w) const {
     if (n_ == 0) return;
     pack(w, state_);
     pack(w, fade_);
-    std::vector<uint8_t> plane(n_);
-    for (uint32_t i = 0; i < n_; ++i) plane[i] = static_cast<uint8_t>(count_[i] & 0xFFu);
+    std::vector<uint8_t> plane(count_.size());
+    std::transform(count_.begin(), count_.end(), plane.begin(), [](uint16_t c) { return static_cast<uint8_t>(c & 0xFFu); });
     pack(w, plane);
-    for (uint32_t i = 0; i < n_; ++i) plane[i] = static_cast<uint8_t>(count_[i] >> 8);
+    std::transform(count_.begin(), count_.end(), plane.begin(), [](uint16_t c) { return static_cast<uint8_t>(c >> 8); });
     pack(w, plane);
 }
 

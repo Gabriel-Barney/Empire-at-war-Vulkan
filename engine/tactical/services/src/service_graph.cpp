@@ -2,7 +2,6 @@
 #include "alamo/tactical/services/service_graph.hpp"
 
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <stdexcept>
 
@@ -64,29 +63,23 @@ void ServiceGraph::build() {
     built_ = true;
 }
 
-void ServiceGraph::run_one(ServiceId s, Checker* check) {
+void ServiceGraph::run_one(ServiceId s) {
+    profile::Scope z(info_[s].zone);
+    fn_[s]();
+}
+
+void ServiceGraph::run_checked(ServiceId s, Checker& check, Digests& digests) {
+    run_one(s);
     ServiceInfo& si = info_[s];
-    if (!check) {
-        profile::Scope z(si.zone);
-        fn_[s]();
-        return;
-    }
-    std::array<uint64_t, kMaxComponents> before{};
-    for (ComponentSet m = check->checkable; m; m &= m - 1) {
+    for (ComponentSet m = check.checkable; m; m &= m - 1) {
         const auto c = static_cast<uint32_t>(std::countr_zero(m));
-        before[c] = check->digest(c);
-    }
-    {
-        profile::Scope z(si.zone);
-        fn_[s]();
-    }
-    for (ComponentSet m = check->checkable; m; m &= m - 1) {
-        const auto c = static_cast<uint32_t>(std::countr_zero(m));
-        if (check->digest(c) == before[c]) continue;
+        const uint64_t after = check.digest(c);
+        if (after == digests[c]) continue;
+        digests[c] = after;
         si.observed_writes |= component(c);
         if ((si.writes & component(c)) == 0) {
-            ++check->violations;
-            if (check->on_violation) check->on_violation(si.name, c);
+            ++check.violations;
+            if (check.on_violation) check.on_violation(si.name, c);
         }
     }
 }
@@ -94,15 +87,24 @@ void ServiceGraph::run_one(ServiceId s, Checker* check) {
 void ServiceGraph::run(const ParallelFor& pf, RunMode mode, Checker* check) {
     if (!built_) build();
     if (check && mode == RunMode::Parallel) mode = RunMode::Serial;  // digests need one service at a time
+    Digests digests{};
+    for (ComponentSet m = check ? check->checkable : 0; m; m &= m - 1) {
+        const auto c = static_cast<uint32_t>(std::countr_zero(m));
+        digests[c] = check->digest(c);
+    }
+    const auto one = [&](ServiceId s) {
+        if (check) run_checked(s, *check, digests);
+        else run_one(s);
+    };
     for (const std::vector<ServiceId>& ph : phases_) {
         if (mode == RunMode::Reverse) {
-            for (auto it = ph.rbegin(); it != ph.rend(); ++it) run_one(*it, check);
+            for (auto it = ph.rbegin(); it != ph.rend(); ++it) one(*it);
         } else if (mode == RunMode::Parallel && ph.size() >= 2) {
             pf(static_cast<uint32_t>(ph.size()), 1, [this, &ph](uint32_t b, uint32_t e) {
-                for (uint32_t i = b; i < e; ++i) run_one(ph[i], nullptr);
+                for (uint32_t i = b; i < e; ++i) run_one(ph[i]);
             });
         } else {
-            for (const ServiceId s : ph) run_one(s, check);
+            for (const ServiceId s : ph) one(s);
         }
     }
 }

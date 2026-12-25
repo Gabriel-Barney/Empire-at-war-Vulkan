@@ -25,11 +25,21 @@ public:
     ByteWriter& str(std::string_view s);
     // Bytes as they are (no length; the reader must know it, e.g. from a preceding u32).
     ByteWriter& raw(std::span<const uint8_t> data);
-    const std::vector<uint8_t>& bytes() const noexcept { return buf_; }
-    size_t size() const noexcept { return buf_.size(); }
+    // Everything written so far. Call it again after another write: the reference does not follow later writes.
+    const std::vector<uint8_t>& bytes() const noexcept {
+        if (buf_.size() != size_) buf_.resize(size_);
+        return buf_;
+    }
+    size_t size() const noexcept { return size_; }
 
 private:
-    std::vector<uint8_t> buf_;
+    uint8_t* extend(size_t n);  // room for the next n bytes, which the caller fills
+
+    // buf_ is kept longer than what is written, so that a field write is a bounds check and a copy; bytes() trims it.
+    // A size-changing vector call per field takes a process-wide lock under the Debug build's iterator checks, and the
+    // per-tick service check writes the whole battle many times.
+    mutable std::vector<uint8_t> buf_;
+    size_t size_ = 0;
 };
 
 // Reads past the end return 0 and clear ok(); a consumer rejects the data when !ok() or when
