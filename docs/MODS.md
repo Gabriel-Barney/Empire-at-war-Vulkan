@@ -1054,21 +1054,22 @@ that name, is fired as the host fire does (`StorySession::sweep_fire`: whatever 
 `Story_Event_Trigger`, reward and dependants) and followed by 8 frames, so the plot's script is serviced and its state
 machine reacts. A reward that ends the campaign gives the next event a fresh session. `--sweep-limit N` stops after N
 events; `--sweep-exit-at EVENT` and `--sweep-resume` work per event. The document's `campaigns` lists [{`campaign`,
-`error`}] the campaigns started (`error`: why the session or its story did not start) and `events` the events swept
+`error`}] the campaigns started (`error`: why the session or its story did not start, or the plot sets a started story
+could not load) and `events` the events swept
 [{`campaign`, `plot`, `event`, `event_type`, `reward`, `effect` (`none`, `applied` by the story session or model, `ui`
 only, `other`, `ignored` as retail does, `missing` in the port, `unknown`: `alamo/sim/story_rewards.hpp`), `fired`,
 `skipped` (why it did not fire: disabled when its turn came, or an `Inactive_Delay`), `errors` (the story's messages
 from the fire to the end of its frames, frame stripped), `error`, `failed` (`crash`, `exception`)}], in campaign, plot
 and event name order; the unit sweeps' `campaigns` and `events` are empty. The audit makes one finding per distinct
 error text: a plot script's Lua error weighs 3 (its file and line), a failed reward 2 (an event fired out of turn can
-lack the parameters its script sets before firing it), a campaign whose story did not start 4, an event that crashed
+lack the parameters its script sets before firing it), a campaign whose story did not (fully) load 4, an event that crashed
 or threw 5; at weight 1 it lists each event that did not fire and each plot of the load report's inventory that no
 started campaign loads (a tactical plot set: a battle loads it). `--sweep story-synthetic` sweeps one synthetic plot
 with a script: a Lua error in `Story_Event_Trigger`, a reward that names no planet, a reward the port does not know,
 an event an earlier reward disables, and a clean one (`alamo_headless_sweep`, `alamo_modaudit_sweep_tests`). On
 Thrawn's Revenge (2026-12-17, 14 s) it started 23 campaigns and fired 1955 events (run coverage: 1956 of 2270 with the
 corpus runs, 47 without); the 298 events of the inventory it did not reach are its tactical plot sets and the Caamas
-Crisis plots, whose campaigns' story does not start (#1884).
+Crisis plots, whose campaigns' story did not start before #1884.
 
 ### Determinism with mods
 

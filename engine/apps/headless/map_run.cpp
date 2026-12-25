@@ -192,10 +192,10 @@ int story_run(const MapRunOptions& opt, const std::string& data_dir, const std::
         st.files = files.get();
         st.plot_sets = sim::campaign_plot_sets(*camp, *gs);
         std::vector<std::string> sd;
-        if (!host.start_story(st, &sd)) {
+        const bool started = host.start_story(st, &sd);
+        if (!started || host.story()->plot_set_count() < st.plot_sets.size())  // #1884: a dropped plot set too
             for (const auto& d : sd) std::fprintf(stderr, "%s\n", d.c_str());
-            return false;
-        }
+        if (!started) return false;
         const auto t0 = std::chrono::steady_clock::now();
         const uint64_t n = host.run_fast(opt.ticks);
         const sim::StorySession& s = *host.story();

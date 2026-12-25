@@ -7,6 +7,7 @@
 #include <windows.h>
 #endif
 #include <chrono>
+#include <cstdio>
 
 #include "alamo/core/profile.hpp"
 #include "alamo/sim/pacing.hpp"
@@ -520,6 +521,7 @@ void SimOwner::thread_main() {
             fail_startup(err.empty() ? "SimOwner: GameSession::start failed" : std::move(err));
             return;
         }
+        for (const std::string& d : diag) std::printf("  session: %s\n", d.c_str());  // as App::session_started
     }
 
     session->bind_owner_thread(std::this_thread::get_id());

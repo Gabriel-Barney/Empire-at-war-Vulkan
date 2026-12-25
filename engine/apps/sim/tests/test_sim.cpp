@@ -1393,6 +1393,20 @@ static void test_many_players(const World& w) {
         CHECK(sets[5].player == 3 + 5 && sets[5].plots_file == "M5.xml");
     }
     {
+        // #1884: the list separates on whitespace too, so a missing comma does not shift the pairs after it (Thrawn's
+        // Revenge's Caamas Crisis campaigns).
+        data::CampaignDef cw;
+        cw.raw = {{"Story_Name", "\n\tEmpire, Sub\\E.xml,\n\tMod_3, Sub\\M3.xml\r\n\t\t\tMod_5, Sub\\M5.xml,\n\tMod_16 Sub\\M16.xml,\n"}};
+        const std::vector<StoryPlotSet> ws = campaign_plot_sets(cw, *gs);
+        CHECK(ws.size() == 4);
+        if (ws.size() == 4) {
+            CHECK(ws[0].player == pEmpire && ws[0].plots_file == "Sub\\E.xml");
+            CHECK(ws[1].player == 3 + 3 && ws[1].plots_file == "Sub\\M3.xml");
+            CHECK(ws[2].player == 3 + 5 && ws[2].plots_file == "Sub\\M5.xml");
+            CHECK(ws[3].player == 3 + 16 && ws[3].plots_file == "Sub\\M16.xml");
+        }
+    }
+    {
         // #724 (Load_Plots 0x28dbe0 [H]): the faction tags go to the factions GameConstants names. Data that names
         // Mod_3 the Evil side and Mod_5 the Corrupt side gives Empire_Story_Name to Mod_3's player and
         // Underworld_Story_Name to Mod_5's, not to the Underworld faction's.
@@ -1462,6 +1476,27 @@ static void test_scoring_script(const World& w) {
         host.run_fast(3);
         CHECK(host.end_game_mode());  // the stack empties: the next start_galactic is a new session
         CHECK(host.scoring_vm() == nullptr);
+    }
+    {
+        // #1884 (Load_Plots 0x28dbe0 ignores the result of 0x329aa0 [H]): a plots file that is missing or malformed drops
+        // its own plot set only; the sets around it load and run.
+        write_file(root / "Data/XML/Story_Plots_Broken.xml", "<Story_Mode_Plots><Active_Plot>\n");
+        SimHost partial(w.types, js, SimConfig{});
+        CHECK(partial.start_galactic(r, su) != nullptr);
+        StoryStart st;
+        st.files = &files;
+        st.plot_sets = {{pEmpire, "Story_Plots_Missing.xml"}, {pEmpire, "Story_Plots_Broken.xml"}, {pEmpire, "Story_Plots_Scoring.xml"}};
+        std::vector<std::string> diag;
+        CHECK(partial.start_story(st, &diag));
+        CHECK(partial.story() && partial.story()->plot_set_count() == 1);
+        CHECK(diag.size() == 2 && diag[0].find("Story_Plots_Missing.xml") != std::string::npos &&
+              diag[1].find("Story_Plots_Broken.xml") != std::string::npos);
+        partial.run_fast(3);
+        CHECK(partial.end_game_mode());
+        // [port] no set at all loads: the story does not start, so a host that requires one reports it.
+        CHECK(partial.start_galactic(r, su) != nullptr);
+        st.plot_sets = {{pEmpire, "Story_Plots_Missing.xml"}};
+        CHECK(!partial.start_story(st));
     }
     // No name: no script, nothing written.
     SimHost plain(w.types, js, SimConfig{});

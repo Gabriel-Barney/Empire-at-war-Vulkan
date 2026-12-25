@@ -361,8 +361,10 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
 #endif
             return true;
         };
+        size_t plot_sets = 0;  // the campaign's
         hooks.story = [&](galactic::GalacticSim& g, sim::StoryStart& st) {
             st.plot_sets = sim::campaign_plot_sets(*cdef, g);
+            plot_sets = st.plot_sets.size();
             return true;
         };
         hooks.battle_options = [&](sim::SimHost&, galactic::GalacticSim&, sim::CampaignBattleOptions& b) {
@@ -429,7 +431,10 @@ int ai_campaign_run(const MapRunOptions& opt, const AiRunOptions& aopt) {
         ai::GalacticAiWorld& world = *galactic_ai.world();
         world_ptr = &world;
 #ifdef ALAMO_SIM_HAVE_STORY
-        if (aopt.story && host.story()) {  // SWITCH_CONTROL rewards from before the AI world existed
+        if (aopt.story && host.story()) {
+            if (host.story()->plot_set_count() < plot_sets)  // #1884: a dropped plot set
+                for (const auto& m : sdiag) std::fprintf(stderr, "galactic-ai: %s\n", m.c_str());
+            // SWITCH_CONTROL rewards from before the AI world existed
             for (const sim::StorySwitchControl& sw : switch_pending) apply_switch(sw);
             switch_pending.clear();
         }

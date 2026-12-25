@@ -16,6 +16,16 @@ local HUD from any loaded plot set: the local player's, an AI faction's, or anot
   The player is the faction's first player (`0x294d30`). The set is loaded only when that player's +0x180 byte is set. +0x180
   is the "active" byte: `PlayerListClass::Deactivate` (`0x2940c0`) clears it. It is not `Is_Human`, which reads +0x62
   (`0x603960`). So AI factions get plot sets too.
+- **The `<Story_Name>` list separates on whitespace and commas** (#1884). The field (type 0x1b, +0x360) is read by the shared
+  field parser `0x51a280`, case 0x1b: strtok with the five delimiters space, comma, tab, LF and CR, empty tokens dropped,
+  each token appended to a flat string list. `0x4af1a0` / `0x4af1f0` return items 2i and 2i + 1 as pair i. A list with a
+  comma missing at a line end (Thrawn's Revenge, Caamas Crisis) therefore reads as clean pairs.
+- **A plots file that cannot be read drops its own set only** (#1884). `0x329aa0` logs "Can't find story XML file called %s" and
+  returns 0, for a missing file and for a syntax error alike (`0x2397d0` returns a negative value). `Load_Plots` does not
+  look at the result and goes on to the next set. A listed plot that is malformed drops nothing else in retail: `0x329aa0`
+  does not check what the plot constructor (`0x52d400`) read. The port drops that plot's whole set (`StoryModel::load_plots`).
+- **A pair whose faction has no active player ends the list:** `Load_Plots` logs "Player not found for faction %s" and leaves
+  the loop. The port skips that pair and reads on ([port], `sim::campaign_plot_sets`).
 - **FoC's conquests give each AI faction a hero plot set,** for example `Story_Plots_Empire_AI_Heroes_EXP.xml` in a Zann
   conquest. Those plots fire only `SPAWN_HERO`, `UNIQUE_UNIT` and `BUILDABLE_UNIT`: no text, pointers, camera or speech. That
   is why the 2026-12-02/03 captures saw no AI story reward on the HUD.
