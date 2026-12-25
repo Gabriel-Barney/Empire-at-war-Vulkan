@@ -33,7 +33,7 @@ if not exist "msvc\setup_x64.bat" (
   venv\Scripts\python.exe portable-msvc.py --vs 2026 --msvc-version 14.51 --sdk-version 28000 --host x64 --target x64 %_accept% || exit /b 1
 )
 if not exist "msvc\setup_x64.bat" (echo MSVC setup failed.& exit /b 1)
-set "_steps=3_renderer_deps 4_validation_layers 7_lua 8_miniaudio 9_ffmpeg_bink 11_fidelityfx 13_xess"
+set "_steps=14_llvm 3_renderer_deps 4_validation_layers 7_lua 8_miniaudio 9_ffmpeg_bink 11_fidelityfx 13_xess"
 if not defined _engine_only set "_steps=%_steps% 12_rust"
 for %%S in (%_steps%) do (
   echo Checking %%S
@@ -45,6 +45,16 @@ call :cmake_ready || (echo Missing local CMake, CTest, or Ninja.& exit /b 1)
 for %%F in (
   "venv\Scripts\python.exe"
   "msvc\setup_x64.bat"
+  "llvm-22.1.8\bin\clang-cl.exe"
+  "llvm-22.1.8\bin\lld-link.exe"
+  "llvm-22.1.8\bin\llvm-lib.exe"
+  "llvm-22.1.8\bin\llvm-objdump.exe"
+  "llvm-22.1.8\bin\llvm-profdata.exe"
+  "llvm-22.1.8\bin\llvm-symbolizer.exe"
+  "llvm-22.1.8\bin\clang-tidy.exe"
+  "llvm-22.1.8\lib\clang\22\include\intrin.h"
+  "llvm-22.1.8\lib\clang\22\lib\windows\clang_rt.asan_dynamic-x86_64.dll"
+  "llvm-22.1.8\lib\clang\22\lib\windows\clang_rt.profile-x86_64.lib"
   "vulkan-headers\include\vulkan\vulkan.h"
   "vma\include\vk_mem_alloc.h"
   "dxc\bin\x64\dxc.exe"
@@ -66,10 +76,11 @@ if not defined _engine_only for %%F in (
 call msvc\setup_x64.bat
 if not exist "%VCToolsInstallDir%bin\Hostx64\x64\cl.exe" (echo Missing x64 MSVC compiler.& exit /b 1)
 if not exist "%WindowsSdkBinPath%%WindowsSDKVersion%x64\rc.exe" (echo Missing x64 Windows SDK.& exit /b 1)
+llvm-22.1.8\bin\clang-cl.exe --version || exit /b 1
 "%BUILD_BIN%\cmake.exe" --version || exit /b 1
 "%BUILD_BIN%\ninja.exe" --version || exit /b 1
 if not defined _engine_only "rust\rustup\toolchains\1.100.0-x86_64-pc-windows-msvc\bin\rustc.exe" --version || exit /b 1
-echo MSVC %VCToolsVersion% and Windows SDK %WindowsSDKVersion% are ready.
+echo LLVM 22.1.8, MSVC %VCToolsVersion% and Windows SDK %WindowsSDKVersion% are ready.
 exit /b 0
 
 :cmake_ready

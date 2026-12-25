@@ -1,9 +1,9 @@
 # The required check for every pull request into main (docs/GROUND_UP_WORKFLOW_DESIGN.md "Evidence and integration").
 # One aggregate status, "landing", succeeds only when the jobs the change needs report success for this candidate:
 #   prose/skills only -> docs     (doc-reference lint, with skill checks in classify when needed)
-#   launcher/ change  -> launcher (pinned MSVC and Rust toolchains, the doc-reference and mod-system lints,
+#   launcher/ change  -> launcher (pinned C++ and Rust toolchains, the doc-reference and mod-system lints,
 #                                  dev.cmd launcher-test)
-#   anything else     -> engine   (pinned MSVC toolchain, dev.cmd doctor, dev.cmd check --preset fast = build with /WX
+#   anything else     -> engine   (pinned clang-cl toolchain, dev.cmd doctor, dev.cmd check --preset fast = build with /WX
 #                                  through sccache, or with the shared PCH when a pull request has no cache to restore,
 #                                  and the synthetic suite)
 # A change can need engine and launcher both; a push to main always runs both, except that a push whose exact source
@@ -38,7 +38,7 @@ concurrency:
 
 jobs:
   # classify, docs and landing run only Python (standard library) and git, so they take the faster-starting Ubuntu
-  # runner; the engine and launcher jobs need MSVC, and seed
+  # runner; the engine and launcher jobs need the Windows toolchain, and seed
   # the engine's Windows caches.
   classify:
     runs-on: ubuntu-latest
@@ -280,7 +280,7 @@ jobs:
         if: github.event_name == 'pull_request' && steps.mode.outputs.sccache == 'true'
         continue-on-error: true
         run: python -I tools/pr_cache.py prepare
-      # The pinned toolchain (MSVC 14.51, SDK 28000, CMake, Ninja, Vulkan headers, DXC, validation layers, Lua,
+      # The pinned toolchain (LLVM 22.1.8, MSVC 14.51 libraries, SDK 28000, CMake, Ninja, Vulkan headers, DXC, validation layers, Lua,
       # miniaudio, FFmpeg, FidelityFX, XeSS; no Rust) is keyed on the setup scripts and the Python that owns the venv.
       - id: toolchain
         uses: actions/cache/restore@v6
