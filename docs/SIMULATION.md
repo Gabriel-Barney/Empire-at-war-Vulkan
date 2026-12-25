@@ -425,8 +425,11 @@ runtime on Windows, so data races are caught by these checks.
 A service that touches a component outside its declared sets is a data race once its phase runs wide. Three checks prove
 the declarations ("Services chain"):
 
-- **Write check:** a serial run digests every checkable component around each service and reports a component changed
-  outside the service's write set (headless `--svc-check`; on in every debug-build battle, where it also asserts).
+- **Write check:** a serial run digests every checkable component after each service and reports a component changed
+  outside the service's write set (headless `--svc-check`, every tick). Every debug-build battle runs it too, where it also
+  asserts, but only on its first 16 ticks and then one tick in 16 (`BattleSettings::check`): checking every tick made Debug
+  battle tests take up to an hour. A violation that happens only on a skipped tick is missed there, so run `--svc-check`
+  after changing a service or its declared sets.
 - **Read check:** `RunMode::Reverse` runs each phase's services in reverse order; its CRC log must equal the default run's.
 - **Forks:** forcing the per-unit loops wide (`--svc-parallel-min 1`) and running phases serially (`--svc-mode serial`)
   must give the same CRCs, at every worker count.

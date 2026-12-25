@@ -13,12 +13,14 @@ struct BattleSettings {
     // the services graph's run mode. The run mode and the debug write check never change results when the declarations
     // are right (the checks prove them).
     tactical::services::RunMode mode = tactical::services::RunMode::Parallel;
-    // Debug write check (serial; a violation is counted and printed). On by default in debug builds (NDEBUG unset),
-    // where a violation also asserts.
+    // Debug write check (serial; a violation is counted and printed): one tick in this many and each of the first `check`
+    // ticks (svc::Checker::due, by the battle's frame). 0 = off, 1 (or true: --svc-check) = every tick. Debug builds
+    // (NDEBUG unset), where a violation also asserts, sample by default: a checked tick writes the whole battle once per
+    // service, which made every tick's check nearly all of a Debug battle's time.
 #ifdef NDEBUG
-    bool check = false;
+    uint32_t check = 0;
 #else
-    bool check = true;
+    uint32_t check = 16;
 #endif
     // A per-unit service loop forks through the tick's ParallelFor only with at least this many units (below it the
     // fork costs more than the loop). Wall clock only: results do not depend on it (tests set 1 to force the forks).

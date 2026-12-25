@@ -12,8 +12,9 @@
 //
 // Rule 3: run() gives the same result in every RunMode as long as the declarations are right; the declarations are
 // what the checks verify:
-//   * Checker (debug check): the run is serial; around each service the digest of every checkable component is taken,
-//     and a component that changed but is not in the service's write set is a violation (on_violation, and counted).
+//   * Checker (debug check): the run is serial; the digest of every checkable component is taken before the first
+//     service and after each one, and a component that changed but is not in the service's write set is a violation
+//     (on_violation, and counted).
 //     The components each service really changed are recorded (observed_writes), for narrowing declarations.
 //   * RunMode::Reverse: each phase serially in reverse declaration order. An undeclared read or write between two
 //     services of one phase changes the result, which a CRC comparison against a Serial run shows (the reads half of
@@ -22,6 +23,7 @@
 // Parallel run hands a phase with two or more services to the ParallelFor one service per index; the services
 // themselves must follow rule 3 internally (per-index outputs, deferred writes committed in canonical order).
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -54,6 +56,9 @@ struct Checker {
     // A service changed a component it does not declare as written.
     std::function<void(const std::string& service, uint32_t component)> on_violation;
     uint64_t violations = 0;
+    // A host that samples checks one tick in this many, and each of its first `every` ticks (ticks count from 1).
+    uint32_t every = 1;
+    bool due(uint32_t tick) const { return tick <= every || tick % every == 0; }
 };
 
 struct ServiceInfo {
@@ -98,7 +103,10 @@ public:
 
 private:
     ServiceId add_impl(std::string name, ComponentSet reads, ComponentSet writes, Fn fn, bool barrier);
-    void run_one(ServiceId s, Checker* check);
+    void run_one(ServiceId s);
+    // `digests`: the checkable components' digests before the service; updated to those after it.
+    using Digests = std::array<uint64_t, kMaxComponents>;
+    void run_checked(ServiceId s, Checker& check, Digests& digests);
 
     std::vector<ServiceInfo> info_;
     std::vector<Fn> fn_;

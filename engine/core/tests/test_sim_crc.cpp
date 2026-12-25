@@ -179,6 +179,22 @@ static void test_bytes() {
     CHECK(r.u8() == 2 && r.u32() == 0xDEADBEEFu && r.f64() == -1.5 && r.f32() == 0.25f && r.u16() == 7 &&
           r.u64() == (1ull << 40) && r.i32() == -3 && r.ok() && r.done());
     CHECK(r.u8() == 0 && !r.ok());
+
+    // bytes() holds exactly what was written, at every size and between writes; a copy continues on its own.
+    alamo::ByteWriter grow;
+    std::vector<uint8_t> want;
+    CHECK(grow.size() == 0 && grow.bytes().empty());
+    for (uint32_t i = 0; i < 300; ++i) {
+        const std::vector<uint8_t> chunk(i % 7, static_cast<uint8_t>(i));
+        grow.u8(static_cast<uint8_t>(i)).raw(chunk);
+        want.push_back(static_cast<uint8_t>(i));
+        want.insert(want.end(), chunk.begin(), chunk.end());
+        CHECK(grow.size() == want.size());
+        if (i % 50 == 0) CHECK(grow.bytes() == want);
+    }
+    alamo::ByteWriter copy = grow;
+    copy.u8(1);
+    CHECK(grow.bytes() == want && copy.size() == want.size() + 1 && copy.bytes().back() == 1);
 }
 
 // Golden sequences: computed independently from the legacy docs/re/MAIN_LOOP.md §4.1 spec (Python model, float32

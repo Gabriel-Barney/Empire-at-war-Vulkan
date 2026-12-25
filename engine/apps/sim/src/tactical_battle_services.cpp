@@ -7,7 +7,7 @@
 // tac.victory) are barriers at the same places, so the per-segment zones keep their meaning.
 //
 // Checks (rule 3): the debug write check (--svc-check, BattleSettings::check) digests every checkable component
-// around each service and reports one changed outside the service's write set; RunMode::Reverse runs each phase in
+// after each service and reports one changed outside the service's write set; RunMode::Reverse runs each phase in
 // reverse order, so an undeclared read shows as a CRC difference against the Serial run (tests: test_battles_services).
 #include <atomic>
 #include <cassert>
@@ -60,13 +60,11 @@ std::atomic<uint64_t> g_violations_total{0};
 
 }  // namespace
 
-void TacticalBattle::set_service_check(bool on) {
-    if (!on) {
-        services_.checker.reset();
-        return;
-    }
-    if (services_.checker) return;
+void TacticalBattle::set_service_check(uint32_t every) {
+    services_.checker.reset();
+    if (every == 0) return;
     services_.checker = std::make_unique<svc::Checker>();
+    services_.checker->every = every;
     services_.checker->checkable = kCheckable;
     services_.checker->digest = [this](uint32_t c) { return service_digest(c); };
     services_.checker->on_violation = [this](const std::string& s, uint32_t c) {
@@ -350,9 +348,10 @@ void TacticalBattle::tick(TacticalMode& mode, SimRng& rng, const ParallelFor& pf
     services_.tick = TickContext{&mode, &rng, &pf, sim_time, global_frame};
     if (services_.needs_graph(this)) {
         build_service_graph();
-        if (cfg_.settings.check) set_service_check(true);
+        set_service_check(cfg_.settings.check);
     }
-    services_.graph->run(pf, services_.mode, services_.checker.get());
+    svc::Checker* const checker = services_.checker.get();
+    services_.graph->run(pf, services_.mode, checker && checker->due(frame_) ? checker : nullptr);
     services_.tick = TickContext{};
     records_.end_tick();  // the records so far are this tick's report
 }

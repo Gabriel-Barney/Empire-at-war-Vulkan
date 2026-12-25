@@ -2,7 +2,8 @@
 // (service_graph.hpp), deferred-write buffers (deferred.hpp) and counter-based streams (stream_rng.hpp).
 //   * phases: conflicting services keep declaration order, disjoint ones share a phase, order() edges and barriers split;
 //   * Serial, Parallel (1, 4, 8 threads) and Reverse runs of a declared-correctly workload give identical state;
-//   * the Checker reports an undeclared write (and records observed writes); Reverse exposes an undeclared read;
+//   * the Checker reports an undeclared write against the service that made it (and records observed writes), digests
+//     each component once per service, and samples ticks; Reverse exposes an undeclared read;
 //   * DeferredBuffer commits in key order whatever the lane split and the thread count;
 //   * stream seeds are fixed values (part of the outcome) and differ per tick / stream / entity.
 #include <cstdint>
@@ -141,6 +142,52 @@ void test_checks() {
     CHECK(differs);
 }
 
+// Each digest after a service is the "before" of the next one: every change is still charged to the service that made it.
+void test_check_reuses_digests() {
+    test::section("check reuses digests");
+    World w;
+    ServiceGraph g;
+    const ComponentSet reads_d = component(kD);
+    g.add("before", 0, component(kD), [&w] { w.v[kD] += 1; });
+    g.add("liar", reads_d, component(kB), [&w] { w.v[kB] += 1; w.v[kD] += 1; });
+    g.add("clean", reads_d, component(kC), [&w] { w.v[kC] += w.v[kD]; });
+    g.add("liar2", reads_d, component(kC), [&w] { w.v[kD] += 1; });
+    Checker ck;
+    ck.checkable = component(kB) | component(kC) | component(kD);
+    uint32_t digests = 0;
+    ck.digest = [&](uint32_t c) { ++digests; return w.v[c]; };
+    std::vector<std::string> seen;
+    ck.on_violation = [&seen](const std::string& s, uint32_t c) { seen.push_back(s + ":" + std::to_string(c)); };
+    const std::vector<std::string> want = {"liar:3", "liar2:3"};
+    g.run(serial_for, RunMode::Serial, &ck);
+    CHECK(seen == want && ck.violations == 2);
+    CHECK(digests == 3 * (1 + 4));  // each component before the first service and after each of the four
+    CHECK(g.info(0).observed_writes == component(kD));
+    CHECK(g.info(1).observed_writes == (component(kB) | component(kD)));
+    CHECK(g.info(2).observed_writes == component(kC));
+    CHECK(g.info(3).observed_writes == component(kD));
+    // A change between two runs belongs to no service.
+    w.v[kB] += 100;
+    seen.clear();
+    g.run(serial_for, RunMode::Serial, &ck);
+    CHECK(seen == want && ck.violations == 4);
+    CHECK(g.info(0).observed_writes == component(kD));
+}
+
+void test_check_sampling() {
+    test::section("check sampling");
+    const auto due_ticks = [](uint32_t every, uint32_t last) {
+        Checker ck;
+        ck.every = every;
+        std::vector<uint32_t> due;
+        for (uint32_t t = 1; t <= last; ++t)
+            if (ck.due(t)) due.push_back(t);
+        return due;
+    };
+    CHECK(due_ticks(1, 5) == (std::vector<uint32_t>{1, 2, 3, 4, 5}));
+    CHECK(due_ticks(4, 17) == (std::vector<uint32_t>{1, 2, 3, 4, 8, 12, 16}));
+}
+
 void test_deferred() {
     test::section("deferred");
     // 200 sources, each emitting (i % 3) + 1 records; the committed sequence must be the key order for any split.
@@ -194,6 +241,8 @@ int main() {
     test_phases();
     test_modes();
     test_checks();
+    test_check_reuses_digests();
+    test_check_sampling();
     test_deferred();
     test_streams();
     return test::report("alamo_tactical_services_tests");
