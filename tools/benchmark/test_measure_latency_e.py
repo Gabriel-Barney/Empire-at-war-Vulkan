@@ -282,6 +282,12 @@ class OwnerLatenessAndReportTests(unittest.TestCase):
             self.assertIn("uncapped", md_text)
             self.assertIn("Owner Tick Start Lateness", md_text)
 
+    def test_a_run_without_the_requested_frame_cap_fails(self):
+        ml.check_frame_cap({"frame_cap": 60}, 60, "ok")
+        for report in ({"frame_cap": 0}, {}):
+            with self.assertRaisesRegex(ml.LatencyRunError, "not the requested 60"):
+                ml.check_frame_cap(report, 60, "case")
+
     def test_build_game_command_uses_exact_cli_flags(self):
         cmd = ml.build_game_command(
             "alamo_game.exe",

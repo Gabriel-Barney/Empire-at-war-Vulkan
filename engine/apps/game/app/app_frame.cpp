@@ -112,6 +112,44 @@ void App::toggle_profile_capture() {
     }
 }
 
+// [port] #2011 (docs/DECISIONS.md "Graphics and display") Ctrl+F11: the overlay's next place, kept in the video options. The toast shows it when the panel is hidden.
+void App::move_overlay() {
+    overlay_.set_anchor(next_overlay_anchor(overlay_.anchor()));
+    display_.profile.overlay_anchor = overlay_.anchor();
+    save_video_options();
+    std::string place = overlay_anchor_name(overlay_.anchor());
+    std::replace(place.begin(), place.end(), '_', ' ');
+    overlay_.set_status("F11 overlay: " + place, now_s_ + 2.0);
+}
+
+// The HUD the overlay stays clear of: every part that has a place in the command bar and minimap shells, shown or not (so the
+// overlay does not jump with the selection), the hero portraits and the objectives.
+std::vector<PixelRect> App::overlay_hud_boxes(const ui::HudCanvas& canvas) const {
+    std::vector<PixelRect> out;
+    const auto add = [&](ui::Vec2f min, ui::Vec2f max) {
+        const ui::Vec2f a = canvas.canvas_to_pixel(min.x, max.y), b = canvas.canvas_to_pixel(max.x, min.y);
+        if (b.x > a.x && b.y > a.y) out.push_back({a.x, a.y, b.x, b.y});
+    };
+    const auto add_shell_parts = [&](const ui::HudLayout& layout) {
+        for (uint32_t i = 0; i < ui_.components.size(); ++i) {
+            const ui::ComponentPlacement& p = layout.placement(i);
+            if (!p.placed || !p.from_bone) continue;
+            const ui::Vec2f half{0.5f * p.size.x, 0.5f * p.size.y};
+            add({p.rect_center.x - half.x, p.rect_center.y - half.y}, {p.rect_center.x + half.x, p.rect_center.y + half.y});
+        }
+    };
+    if (screen() == Screen::Galactic) {
+        add_shell_parts(ui_.galactic_hud.layout());
+        if (const ui::HeroPanel& heroes = session_ui_.panels.heroes; heroes.open())
+            for (const ui::HudHitBox& b : heroes.hit_boxes()) add(b.min, b.max);
+        add(ui_.galactic_hud.stats().objectives_min, ui_.galactic_hud.stats().objectives_max);
+    } else if (screen() == Screen::Battle) {
+        add_shell_parts(ui_.tactical_hud.layout());
+        add(ui_.tactical_hud.stats().objectives_min, ui_.tactical_hud.stats().objectives_max);
+    }
+    return out;
+}
+
 // The frame input of a script step that does nothing (no keys, the cursor centred, no edge scrolling).
 ui::InputFrame App::idle_frame() const {
     ui::InputFrame f;
@@ -157,6 +195,11 @@ bool App::present_settled() const {
     if (screen() == Screen::Battle || screen() == Screen::BattleLoad || (screen() == Screen::Menu && demo_session() && bview_.active()))
         return bview_.settled(draw_stats_);
     return true;
+}
+
+bool App::in_gameplay() const {
+    return (screen() == Screen::Galactic || screen() == Screen::Battle) && !ui_.load.is_open() && !session_ui_.transition.pending() &&
+           !session_ui_.transition.intro() && !menu_.paused && !session_ui_.transition.end_open() && !session_ui_.story_summary_open && !ui_.gui.has_focus();
 }
 
 bool App::render_frame() {
@@ -308,6 +351,10 @@ bool App::render_frame() {
         {
             const game::GameSession::ScopedPresentationGuard pres_guard;
             bview_.prepare(gpu_, cine().render_alpha);
+        }
+        if (const auto& pub = bview_.drawn_publication()) {
+            ft_.drawn_tick = static_cast<double>(pub->timing.tick) - 1.0 + static_cast<double>(cine().render_alpha);
+            ft_.drawn_period_ms = pub->timing.period_ms;
         }
         ft_.prepare += static_cast<float>(ms_since(prep0));
         bview_.use_scene(gpu_);
@@ -539,7 +586,7 @@ bool App::render_frame() {
     if (auto& prompt = session_ui_.panels.rename; prompt.active()) prompt.build(dialogs, *ui_.fonts, *canvas, now_s_);
     if (overlay_.visible(now_s_)) {  // the frame-time overlay / capture badge, top layer of the dialogs list (under the cursor)
         if (overlay_.shown()) overlay_.read_ticks();
-        overlay_.build(dialogs, *canvas, *ui_.fonts, now_s_);
+        overlay_.build(dialogs, *canvas, *ui_.fonts, now_s_, overlay_hud_boxes(*canvas));
     }
     ui::HudDrawList cursor_list;
     if (!bench_active()) update_cursor(cursor_list);  // BM2a: no cursor
@@ -675,7 +722,9 @@ bool App::render_frame() {
             pub_tick = tb ? tb->current_frame() : 0;
         }
         const bool wait2 = sc_.present_wait2_active() && present_id != 0;
-        plt->record_frame_presented(ft_.frame_index, swapchain_gen, present_id, pub_tick, submit_ns, present_call_ns, wait2);
+        const game::PresentedMotion motion{bench_active() ? bench_measuring() : in_gameplay() && !pause_requested_now() && overlay_.counting(),
+                                           ft_.drawn_tick, static_cast<double>(ft_.drawn_period_ms)};
+        plt->record_frame_presented(ft_.frame_index, swapchain_gen, present_id, pub_tick, submit_ns, present_call_ns, wait2, motion);
     }
     const float pres_ms = static_cast<float>(ms_since(wait1));
     ft_.wait_present += pres_ms;
@@ -776,10 +825,12 @@ void App::frame() {
             raw.mouse_x = static_cast<int32_t>(std::clamp<int64_t>(x, 0, static_cast<int64_t>(v.width) - 1));
         }
     }
-    if (raw.keys_pressed.test(kVkF11)) {  // F11 toggles the frame-time overlay; Shift+F11 toggles a live capture window
+    if (raw.keys_pressed.test(kVkF11)) {  // F11 toggles the frame-time overlay, Shift+F11 a live capture window; Ctrl+F11 moves the overlay
         const auto f11_0 = Clock::now();
         const bool shift = raw.keys_down.test(ui::vk::kShift) || raw.keys_down.test(0xA0) || raw.keys_down.test(0xA1);
+        const bool ctrl = raw.keys_down.test(ui::vk::kControl);
         if (shift && !bench_active()) toggle_profile_capture();
+        else if (ctrl && !bench_active()) move_overlay();
         else overlay_.set_shown(!overlay_.shown(), opt_.profile);
         raw.keys_pressed.set(kVkF11, false);
         raw.keys_down.set(kVkF11, false);
@@ -977,6 +1028,7 @@ void App::frame() {
     win_.set_cursor_locked(want_cursor_lock);
     ft_.input = static_cast<float>(ms_since(input0));
     // 3. Sim, then the story's presentation ops (movies, audio) of the ticks just run; Lua movies advance.
+    motion_.begin_frame(Clock::now());
     session_ui_.transition.start_pending(*this);  // the load screen is already up
     game::StoryOverlay::Frame story_frame_ops;
     story_frame_ops.simulation = [this, started_demo] {
@@ -1114,6 +1166,7 @@ void App::frame() {
     ft_.instances = draw_stats_.instances;
     ft_.pending_pso = draw_stats_.pending_pipeline + draw_stats_.translation_pending + draw_stats_.post_pending;
     ft_.settled = present_settled();
+    if (screen() == Screen::SessionLoad || screen() == Screen::BattleLoad || ui_.load.is_open()) ft_.loading = true;
     if (ft_.mode == profile::Mode::Galactic) {
         const ProfileSceneStats ps = gview_.profile_stats();
         ft_.units = ps.units;

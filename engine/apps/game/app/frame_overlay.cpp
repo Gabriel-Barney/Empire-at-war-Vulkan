@@ -16,6 +16,8 @@ using namespace alamo;
 namespace {
 
 constexpr float kScaleMs = 40.0f;  // graph top
+constexpr float kTextPoints = 5.0f, kMinTextPx = 11.0f;
+constexpr int kRowDigits = 72;  // the panel's width in digits
 constexpr float kBudgetP99Ms = 1000.0f / 60.0f, kBudgetTickMs = 1000.0f / 30.0f;
 constexpr uint32_t kCaptureRingTicks = 65536;
 
@@ -31,10 +33,14 @@ float pct(std::vector<float> v, double p) {
     return v[i];
 }
 
-std::u32string ascii32(const char* s) {
+std::u32string ascii32(std::string_view s) {
     std::u32string o;
-    for (; *s; ++s) o.push_back(static_cast<char32_t>(static_cast<unsigned char>(*s)));
+    for (const char ch : s) o.push_back(static_cast<char32_t>(static_cast<unsigned char>(ch)));
     return o;
+}
+
+float text_px(ui::FontCache& fonts, int32_t font, std::string_view text) {
+    return static_cast<float>(fonts.measure(font, ascii32(text)));
 }
 
 // Pixel rectangle (top-left origin) as a HUD quad on the overlay's layer.
@@ -331,6 +337,7 @@ void FrameOverlay::record_gpu_slot(uint32_t slot, const std::vector<GpuScopeSamp
 void FrameOverlay::add_frame(const FrameTimes& t) {
     frames_.push_back(t);
     if (frames_.size() > kFrames) frames_.pop_front();
+    window_.add(static_cast<double>(t.frame), t.mode, t.loading, t.settled);
     if (log_) log_frames_.push_back(t);
     if (capturing_) capture_frames_.push_back(t);
 }
@@ -360,10 +367,12 @@ void FrameOverlay::read_ticks() {
     }
 }
 
-void FrameOverlay::build(ui::HudDrawList& dl, const ui::HudCanvas& c, ui::FontCache& fonts, double now_s) const {
+void FrameOverlay::build(ui::HudDrawList& dl, const ui::HudCanvas& c, ui::FontCache& fonts, double now_s,
+                         std::span<const PixelRect> hud) const {
     ui::HudTextStyle st;
-    st.font = fonts.font("Arial", 7.5f, c.font_height());
+    st.font = fonts.font("Arial", std::max(kTextPoints, kMinTextPx / ui::font_pixel_height(1.0f, c.font_height())), c.font_height());
     if (st.font < 0) return;
+    const float view_w = static_cast<float>(c.screen_width), view_h = static_cast<float>(c.screen_height);
     st.color = {235, 235, 235, 255};
     st.outline = true;
     const float lh = static_cast<float>(std::max(fonts.metrics(st.font).line_height, 10));
@@ -381,44 +390,45 @@ void FrameOverlay::build(ui::HudDrawList& dl, const ui::HudCanvas& c, ui::FontCa
         } else {
             std::snprintf(badge, sizeof badge, "%s", status_.c_str());
         }
-        const float bw = 380.0f, bh = pad * 2.0f + lh;
-        const float bx0 = static_cast<float>(c.screen_width) - bw - 8.0f, by0 = 8.0f;
+        const PixelRect box = place_overlay(anchor_, view_w, view_h, text_px(fonts, st.font, badge) + 2.0f * pad, lh + 2.0f * pad, hud);
         const ui::Rgba8 bg = capturing_ ? ui::Rgba8{95, 16, 16, 210} : ui::Rgba8{18, 62, 28, 210};
-        rect(dl, c, bx0, by0, bx0 + bw, by0 + bh, bg);
+        rect(dl, c, box.x0, box.y0, box.x1, box.y1, bg);
         ui::add_text(dl, ui::kHudLayers - 1, ui::HudList::Text, fonts, c, ascii32(badge),
-                     c.pixel_to_canvas(bx0 + pad, by0 + pad + 0.5f * lh), st);
+                     c.pixel_to_canvas(box.x0 + pad, box.y0 + pad + 0.5f * lh), st);
         return;
     }
 
-    const bool has_gpu = gpu_.on && !gpu_.last_scopes.empty();
-    const int text_rows = has_gpu ? 7 : 6;
-    const float w = 440.0f, tick_h = 56.0f, frame_h = 40.0f;
-    const float x0 = static_cast<float>(c.screen_width) - w - 8.0f, y0 = 8.0f;
-    const float h = pad + static_cast<float>(text_rows) * lh + tick_h + 4.0f + frame_h + pad;
-    rect(dl, c, x0, y0, x0 + w, y0 + h, {0, 0, 0, 178});
-    auto line = [&](int row, const char* text, ui::Rgba8 col = {235, 235, 235, 255}) {
-        ui::HudTextStyle row_st = st;
-        row_st.color = col;
-        const float y = y0 + pad + (static_cast<float>(row) + 0.5f) * lh;
-        ui::add_text(dl, ui::kHudLayers - 1, ui::HudList::Text, fonts, c, ascii32(text), c.pixel_to_canvas(x0 + pad, y), row_st);
+    struct Row {
+        std::string text;
+        ui::Rgba8 color;
     };
+    std::vector<Row> rows;
+    const auto line = [&](const char* text, ui::Rgba8 col = {235, 235, 235, 255}) { rows.push_back({text, col}); };
     char buf[256];
 
-    // Row 0: mode + live capture status.
+    // Mode + live capture status.
     const char* cur_mode = frames_.empty() ? "menu/load" : profile::mode_name(frames_.back().mode);
     if (capturing_) {
         std::snprintf(buf, sizeof buf, "mode [%s]  |  REC %.1fs (%zuf)  Shift+F11: stop", cur_mode,
                       std::max(0.0, now_s - capture_start_s_), capture_frames_.size());
-        line(0, buf, {255, 110, 100, 255});
+        line(buf, {255, 110, 100, 255});
     } else if (!status_.empty() && now_s <= status_until_) {
         std::snprintf(buf, sizeof buf, "mode [%s]  |  %s", cur_mode, status_.c_str());
-        line(0, buf, {120, 240, 140, 255});
+        line(buf, {120, 240, 140, 255});
     } else {
-        std::snprintf(buf, sizeof buf, "mode [%s]  |  F11: hide   Shift+F11: capture", cur_mode);
-        line(0, buf, {195, 220, 255, 255});
+        std::snprintf(buf, sizeof buf, "mode [%s]  |  F11: hide   Ctrl: move   Shift: capture", cur_mode);
+        line(buf, {195, 220, 255, 255});
     }
 
-    // Rows 1-2: sim ticks.
+    const FpsStats rate = window_.stats();
+    if (rate.frames == 0)
+        std::snprintf(buf, sizeof buf, "fps  waiting for the scene to settle");
+    else
+        std::snprintf(buf, sizeof buf, "fps %.0f  avg %.1f  min %.1f  max %.1f  1%% low %.1f  (%.0f s)", rate.current, rate.average, rate.min,
+                      rate.max, rate.low1, rate.seconds);
+    line(buf, {255, 225, 130, 255});
+
+    // Sim ticks.
     std::vector<float> tv;
     const TickSummary* worst = nullptr;
     for (const TickSummary& t : ticks_) {
@@ -430,15 +440,15 @@ void FrameOverlay::build(ui::HudDrawList& dl, const ui::HudCanvas& c, ui::FontCa
     else
         std::snprintf(buf, sizeof buf, "sim tick ms  last %.2f  p50 %.2f  p99 %.2f  max %.2f  (%zu)", static_cast<double>(tv.back()),
                       static_cast<double>(pct(tv, 0.50)), static_cast<double>(pct(tv, 0.99)), static_cast<double>(pct(tv, 1.0)), tv.size());
-    line(1, buf);
+    line(buf);
     if (worst && worst->worst != profile::kNoZone)
         std::snprintf(buf, sizeof buf, "worst tick %llu: %.2f ms, zone %s %.2f ms", static_cast<unsigned long long>(worst->frame),
                       static_cast<double>(ms(worst->total_ns)), profile::zone_name(worst->worst), static_cast<double>(ms(worst->worst_ns)));
     else
         std::snprintf(buf, sizeof buf, "worst tick: -");
-    line(2, buf);
+    line(buf);
 
-    // Rows 3-4: host frame times + phase means.
+    // Host frame times + phase means.
     std::vector<float> fv;
     FrameTimes mean;
     for (const FrameTimes& f : frames_) {
@@ -459,16 +469,15 @@ void FrameOverlay::build(ui::HudDrawList& dl, const ui::HudCanvas& c, ui::FontCa
     else
         std::snprintf(buf, sizeof buf, "frame ms  p50 %.2f  p99 %.2f  max %.2f", static_cast<double>(pct(fv, 0.50)),
                       static_cast<double>(pct(fv, 0.99)), static_cast<double>(pct(fv, 1.0)));
-    line(3, buf);
+    line(buf);
     std::snprintf(buf, sizeof buf, "mean  in %.1f  sim %.1f(sn %.1f)  prep %.1f  wr %.1f  hud %.1f  wt %.1f",
                   static_cast<double>(mean.input / nf), static_cast<double>(mean.sim / nf), static_cast<double>(mean.snapshot / nf),
                   static_cast<double>(mean.prepare / nf), static_cast<double>(mean.world_render / nf),
                   static_cast<double>(mean.hud_feed / nf), static_cast<double>(mean.wait / nf));
-    line(4, buf);
+    line(buf);
 
-    // Row 5 (optional): GPU passes.
-    int row = 5;
-    if (has_gpu) {
+    // GPU passes.
+    if (gpu_.on && !gpu_.last_scopes.empty()) {
         std::string gline = "gpu ms";
         for (const GpuScopeSample& s : gpu_.last_scopes) {
             if (s.name == "frame" || s.nested()) continue;
@@ -477,7 +486,7 @@ void FrameOverlay::build(ui::HudDrawList& dl, const ui::HudCanvas& c, ui::FontCa
             if (gline.size() + std::strlen(seg) >= 72) break;
             gline += seg;
         }
-        line(row++, gline.c_str(), {150, 225, 255, 255});
+        line(gline.c_str(), {150, 225, 255, 255});
     }
 
     // Scene / streaming context row.
@@ -489,24 +498,59 @@ void FrameOverlay::build(ui::HudDrawList& dl, const ui::HudCanvas& c, ui::FontCa
         else
             std::snprintf(buf, sizeof buf, "scene  draws %u/%u  inst %u  units %u  fx %u  settled", last.draws, last.draw_calls,
                           last.instances, last.units, last.particles);
-        line(row++, buf);
+        line(buf);
     } else {
-        line(row++, "scene: -");
+        line("scene: -");
     }
 
-    // Graphs: one bar per tick (green under 16.7 ms, yellow under 33.3, red above), one stacked bar per frame (sim orange,
-    // render blue, its wait grey, the rest dark grey). 0..40 ms; the budget lines on top.
-    const float gx = x0 + pad, gw = w - 2.0f * pad;
-    const float ty = y0 + pad + static_cast<float>(text_rows) * lh, fy = ty + tick_h + 4.0f;
+    // The panel: as wide as a full row of digits, so changing figures do not resize it, and wider for a longer row.
+    float w = static_cast<float>(kRowDigits) * text_px(fonts, st.font, "0");
+    for (const Row& r : rows) w = std::max(w, text_px(fonts, st.font, r.text));
+    w += 2.0f * pad;
+    const float unit = lh / 14.0f, gap = 4.0f * unit;
+    const float rate_h = 72.0f * unit, tick_h = 48.0f * unit, frame_h = 40.0f * unit;
+    const float h = 2.0f * pad + static_cast<float>(rows.size()) * lh + rate_h + tick_h + frame_h + 2.0f * gap;
+    const PixelRect box = place_overlay(anchor_, view_w, view_h, w, h, hud);
+    rect(dl, c, box.x0, box.y0, box.x1, box.y1, {0, 0, 0, 178});
+    const float gx = box.x0 + pad, gw = w - 2.0f * pad;
+    const auto text_at = [&](const std::string& text, float y, ui::Rgba8 col) {
+        ui::HudTextStyle row_st = st;
+        row_st.color = col;
+        ui::add_text(dl, ui::kHudLayers - 1, ui::HudList::Text, fonts, c, ascii32(text), c.pixel_to_canvas(gx, y + 0.5f * lh), row_st);
+    };
+    float y = box.y0 + pad;
+    for (const Row& r : rows) {
+        text_at(r.text, y, r.color);
+        y += lh;
+    }
+
+    // Graphs, 0..40 ms with the budget lines on top: the last 10 s of frame times, one bar per tick, and one stacked bar per
+    // frame (sim orange, render blue, its wait grey, the rest dark grey).
+    const float ry = y, ty = ry + rate_h + gap, fy = ty + tick_h + gap;
+    rect(dl, c, gx, ry, gx + gw, ry + rate_h, {255, 255, 255, 18});
     rect(dl, c, gx, ty, gx + gw, ty + tick_h, {255, 255, 255, 18});
     rect(dl, c, gx, fy, gx + gw, fy + frame_h, {255, 255, 255, 18});
+    const auto bar_px = [](float v, float height) { return std::min(v, kScaleMs) / kScaleMs * height; };
+    const auto budget_color = [](float v) {
+        return v < kBudgetP99Ms ? ui::Rgba8{80, 220, 100, 230} : v < kBudgetTickMs ? ui::Rgba8{240, 200, 60, 230} : ui::Rgba8{240, 70, 60, 240};
+    };
+    const std::vector<float> history = window_.graph(static_cast<size_t>(gw));
+    const float line_h = std::max(1.0f, std::round(1.5f * unit));
+    for (size_t i = 0, end = 0; i < history.size(); i = end) {  // equal neighbours share one quad
+        for (end = i + 1; end < history.size() && history[end] == history[i];) ++end;
+        if (history[i] <= 0.0f) continue;
+        const float x = gx + static_cast<float>(i), x1 = gx + static_cast<float>(end);
+        const float top = ry + rate_h - std::max(bar_px(history[i], rate_h), line_h);
+        ui::Rgba8 col = budget_color(history[i]);
+        rect(dl, c, x, top, x1, top + line_h, col);
+        col.a = 70;
+        rect(dl, c, x, top + line_h, x1, ry + rate_h, col);
+    }
     const float bw = gw / static_cast<float>(kTicks);
-    auto bar_px = [](float v, float height) { return std::min(v, kScaleMs) / kScaleMs * height; };
     for (size_t i = 0; i < ticks_.size(); ++i) {
         const float v = ms(ticks_[i].total_ns);
         const float x = gx + bw * static_cast<float>(kTicks - ticks_.size() + i);
-        const ui::Rgba8 col = v < kBudgetP99Ms ? ui::Rgba8{80, 220, 100, 230} : v < kBudgetTickMs ? ui::Rgba8{240, 200, 60, 230} : ui::Rgba8{240, 70, 60, 240};
-        rect(dl, c, x, ty + tick_h - std::max(bar_px(v, tick_h), 1.0f), x + std::max(bw - 1.0f, 1.0f), ty + tick_h, col);
+        rect(dl, c, x, ty + tick_h - std::max(bar_px(v, tick_h), 1.0f), x + std::max(bw - 1.0f, 1.0f), ty + tick_h, budget_color(v));
     }
     for (size_t i = 0; i < frames_.size(); ++i) {
         const FrameTimes& f = frames_[i];
@@ -526,13 +570,17 @@ void FrameOverlay::build(ui::HudDrawList& dl, const ui::HudCanvas& c, ui::FontCa
             rect(dl, c, x, gy - 1.0f, x1, gy + 1.0f, {100, 235, 255, 235});
         }
     }
-    auto budget_lines = [&](float y, float gh) {
-        const float a = y + gh - bar_px(kBudgetP99Ms, gh), b = y + gh - bar_px(kBudgetTickMs, gh);
+    const auto budget_lines = [&](float top, float gh) {
+        const float a = top + gh - bar_px(kBudgetP99Ms, gh), b = top + gh - bar_px(kBudgetTickMs, gh);
         rect(dl, c, gx, a, gx + gw, a + 1.0f, {255, 255, 255, 110});
         rect(dl, c, gx, b, gx + gw, b + 1.0f, {255, 80, 80, 160});
     };
+    budget_lines(ry, rate_h);
     budget_lines(ty, tick_h);
     budget_lines(fy, frame_h);
+    const float peak = history.empty() ? 0.0f : *std::max_element(history.begin(), history.end());
+    std::snprintf(buf, sizeof buf, "frame ms, last %.0f s  max %.1f", FrameWindow::kWindowMs / 1000.0, static_cast<double>(peak));
+    text_at(buf, ry, {235, 235, 235, 255});
 }
 
 std::string FrameOverlay::format_frame_report(const std::vector<FrameTimes>& frames, const std::vector<GpuFrameRecord>& gpu,

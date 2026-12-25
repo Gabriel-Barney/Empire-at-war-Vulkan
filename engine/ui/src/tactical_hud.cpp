@@ -1823,8 +1823,8 @@ void TacticalHud::build_objectives(const TacticalHudFrame& f) {
     const uint32_t bl = layer(back, 3), tl = layer(txt, 4);
     {  // translucent backing [port: the original's dark box]
         HudQuad q;
-        q.min = {left, bottom};
-        q.max = {right, top};
+        q.min = stats_.objectives_min = {left, bottom};
+        q.max = stats_.objectives_max = {right, top};
         q.color = Rgba8{0, 0, 0, 110};
         dl_.add(bl, HudList::Alpha, q);
     }

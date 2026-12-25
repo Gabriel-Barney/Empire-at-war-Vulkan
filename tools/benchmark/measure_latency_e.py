@@ -2,7 +2,7 @@
 lateness harness.
 
 Runs paired inline vs dedicated benchmarks at fixed 60 Hz (--frame-cap 60) and uncapped /
-high-refresh (--frame-cap 0), parses PresentLatencyTracker 15-column CSVs and present_latency:
+high-refresh (--frame-cap 0), parses PresentLatencyTracker CSVs and present_latency:
 summary lines, computes per-build percentiles and subtracts baseline from candidate per Rev 5
 (<= 16.7 ms gate on median and p99 input_to_display_ms), checks 30 Hz x 60 Hz phase sweep
 coverage, and summarizes owner_ticks.csv start lateness_ms across idle / loaded / timer-fallback
@@ -151,7 +151,7 @@ def evaluate_phase_coverage(
 
 
 def parse_present_latency_csv(csv_path):
-    """Parse a 15-column PresentLatencyTracker CSV into raw sample vectors and counts."""
+    """Parse a PresentLatencyTracker CSV into raw sample vectors and counts."""
     csv_path = Path(csv_path)
     if not csv_path.is_file():
         raise LatencyRunError(f"{csv_path}: missing present latency CSV")
@@ -547,6 +547,13 @@ def build_game_command(
     return cmd
 
 
+def check_frame_cap(report, frame_cap, label):
+    """Fail a run whose frame cap was not the requested one: its latencies answer another question."""
+    ran = report.get("frame_cap")
+    if ran != int(frame_cap):
+        raise LatencyRunError(f"{label}: ran with frame cap {ran}, not the requested {int(frame_cap)}")
+
+
 def run_latency_case(
     out_dir,
     binary,
@@ -612,6 +619,7 @@ def run_latency_case(
         + "\n"
         + err_path.read_text(encoding="utf-8", errors="replace")
     )
+    check_frame_cap(json.loads(report_path.read_text(encoding="utf-8")), frame_cap, label)
     latency = summarize_present_latency_run(latency_csv, log_text)
     owner_csv = Path(str(report_path) + ".owner_ticks.csv")
     owner_lateness = (

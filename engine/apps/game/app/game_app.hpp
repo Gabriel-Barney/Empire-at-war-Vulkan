@@ -95,6 +95,7 @@
 #include "alamo/ui/targeting.hpp"
 #include "alamo/ui/window_input.hpp"
 #include "frame_overlay.hpp"
+#include "motion_clock.hpp"
 #include "game_display.hpp"
 #include "alamo/ui/movie_caption.hpp"
 #include "alamo/game/game_info.hpp"
@@ -175,14 +176,14 @@ struct Options {
     bool fleet_groups = false;  // [port] --fleet-groups: fleet groups in tactical battles (docs/DECISIONS.md "Fleet groups")
     rhi::PresentMode mode = rhi::PresentMode::Fifo;
     int32_t frame_cap = 0;  // --frame-cap N|display (0 none, -1 = ui::kFrameCapDisplay, the display's refresh rate)
-    bool mode_set = false, frame_cap_set = false;  // --mailbox / --immediate / --frame-cap given: they win over the video options file
+    bool mode_set = false, frame_cap_set = false;  // --vsync / --mailbox / --immediate / --frame-cap given: they win over the video options file
     // [port] --video-options FILE: the video options file to read (live play reads and writes the default one,
     // game_display.hpp default_video_profile_path; smoke / hidden runs read only this one and write none).
     std::string video_options;
     // N1 / t09: --saves-dir DIR = where the Save / Load dialogs keep saves (default: %LOCALAPPDATA%\alamo\Saves; smoke
     // runs: <png-dir>\saves).
     std::string saves_dir;
-    // --frame-overlay (F11 toggles it, Shift+F11 starts/stops a live capture); --profile [--profile-out FILE]
+    // --frame-overlay (F11 toggles it, Ctrl+F11 moves it, Shift+F11 starts/stops a live capture); --profile [--profile-out FILE]
     // [--profile-trace FILE] [--profile-budget MS]: tick profiler + per-mode frame/GPU report and Perfetto trace (frame_overlay.hpp).
     bool frame_overlay = false, profile = false;
     std::string profile_out;
@@ -200,7 +201,7 @@ struct Options {
 inline int usage() {
     std::fprintf(stderr,
                  "usage: alamo_game [--game DIR] [--width W] [--height H] [--hidden] [--audio device|null|off] [--seed S]\n"
-                 "                  [--workers N] [--priority above|normal] [--frames N] [--battle-max-frames N] [--cache-dir DIR] [--mailbox|--immediate]\n"
+                 "                  [--workers N] [--priority above|normal] [--frames N] [--battle-max-frames N] [--cache-dir DIR] [--vsync|--mailbox|--immediate]\n"
                  "                  [--frame-cap N|display] [--video-options FILE] [--saves-dir DIR] [--bench-scenes DIR]\n"
                  "                  [--movie NAME]... [--no-intro] [--attract] [--smoke skirmish|land|campaign|saveload --png-dir DIR] [MODPATH=..]\n"
                  "                  [--frame-overlay] [--profile] [--profile-out FILE] [--profile-trace FILE] [--profile-budget MS] [FALLBACKPATH=..]\n"
@@ -434,8 +435,7 @@ private:
     double now_s_ = 0.0;
     double fsr_last_s_ = -1.0;  // [port] FSR: now_s_ of the last frame (RecordOptions::frame_ms)
     float dt_ = 0.0f;
-    uint32_t last_tick_ms_ = 0;
-    uint32_t prev_tick_ms_ = 0;  // the tick before last_tick_ms_ (render interpolation period)
+    MotionClock motion_;  // render interpolation: this frame's moment and the last ticks'
     Clock::time_point t0_ = Clock::now();
     DisplayState display_;
     void print_upscaler_line();  // #107 / #108 (app_input.cpp)
@@ -806,6 +806,8 @@ private:
     void live_gpu_end(VkCommandBuffer cmd);
     void live_gpu_flush();
     void toggle_profile_capture();
+    void move_overlay();
+    std::vector<PixelRect> overlay_hud_boxes(const ui::HudCanvas& canvas) const;
 
     bool init();
     void shutdown();
@@ -912,6 +914,7 @@ private:
     void tactical_hover(ui::TacticalHudFrame& hf, const sim::BattleReadView* space_battle);
     std::optional<game::ReticleHit> battle_reticle(const ui::OrderContext& ctx);
     bool present_settled() const override;
+    bool in_gameplay() const;  // the map or a battle, with no load, menu, summary or dialog over it
     int32_t local_player() const override {
         if (session_) return session_->local_player();
         if (bview_.active()) return bview_.local_player();

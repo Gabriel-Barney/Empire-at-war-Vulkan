@@ -801,8 +801,8 @@ void App::step_dedicated_live_session() {
     const uint32_t drained = game::drain_live_campaign_into(*live, gview_, bview_, discontinuity);
     note_owner_tick_time(*live, drained);
     if (drained > 0) {
-        prev_tick_ms_ = discontinuity ? now_ms : last_tick_ms_;
-        last_tick_ms_ = now_ms;
+        if (discontinuity) motion_.restart();
+        else motion_.tick();
     }
     if (discontinuity) {
         session_ui_.panels.clear_route();
@@ -1097,6 +1097,7 @@ void App::end_session() {
     if (const std::string lost = std::exchange(menu_.saves.dedicated_pending, {}); !lost.empty())
         std::printf("saves: %s was not written, its session ended first\n", lost.c_str());
     session_.reset();
+    ft_.loading = true;  // also a save loaded within this one frame
     ui_.galactic_hud.cancel_drag();  // a held press belongs to the outgoing fleet roster
     session_ui_.media_gate().request_cancel();
     session_ui_.end_session();

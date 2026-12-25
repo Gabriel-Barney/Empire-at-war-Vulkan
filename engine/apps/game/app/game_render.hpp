@@ -404,6 +404,8 @@ public:
         return p.curr ? p.curr->snapshot : nullptr;
     }
     std::shared_ptr<const render::PublishedSnapshot> latest_publication() const { return exchange_.acquire().curr; }
+    // The publication this frame draws, pinned by pre_frame().
+    const std::shared_ptr<const render::PublishedSnapshot>& drawn_publication() const { return active_frame_.curr; }
     const render::SnapshotTypeTable& table() const { return *table_; }
     // #1537: per-player hull colour override (campaign Factions.xml <Color>, or simplified Player_Color / Enemy_Color);
     // empty leaves skirmish MP_Color_* / neutral fallback in place. Copy-on-write so pinned tables stay immutable.

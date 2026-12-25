@@ -1,5 +1,6 @@
 // alamo_game OPT1 t07: the in-game frame-time overlay (--frame-overlay; F11 toggles it, Shift+F11 starts/stops a live
-// capture window). Top right: current mode + capture state, the last sim ticks' wall time from the tick profiler ring
+// capture window, Ctrl+F11 moves it to the next place, overlay_anchor.hpp). Current mode + capture state, the frame rate
+// and the last 10 s of frame times (frame_stats.hpp), the last sim ticks' wall time from the tick profiler ring
 // (engine/core profile.hpp) as bars against the budget lines (16.7 ms = the p99 target, 33.3 ms = one tick at 30 ticks/s),
 // the window's p50 / p99 / max, the worst tick's biggest zone; under it the host's own frames as stacked bars (sim step,
 // render, GPU / swapchain wait, the rest of the frame), live GPU pass times, and scene / streaming counters.
@@ -9,17 +10,23 @@
 #pragma once
 #include <cstdint>
 #include <deque>
+#include <span>
 #include <string>
 #include <vector>
 
 #include "alamo/core/profile.hpp"
 #include "alamo/ui/hud_draw.hpp"
+#include "frame_stats.hpp"
+#include "overlay_anchor.hpp"
 
 namespace alamo::ui {
 class FontCache;
 }
 
 namespace alamo_game_app {
+
+using alamo::game::OverlayAnchor;
+using alamo::game::PixelRect;
 
 struct GpuScopeSample {
     std::string name;
@@ -40,6 +47,8 @@ struct FrameTimes {  // one host frame, ms
     uint64_t sim_tick = 0;     // session_->host().frame() at frame end (0 without session)
     int64_t start_ns = 0;            // monotonic profile::now_ns() at frame start (timeline / trace export)
     int64_t end_ns = 0;              // monotonic profile::now_ns() at frame close (>= start_ns when closed)
+    double drawn_tick = -1.0;       // #2009 the battle's interpolated sim tick in this frame (< 0 = none)
+    uint32_t drawn_period_ms = 0;   // ... and its pacing period
     uint64_t pub_completed_ns = 0;   // latest PublishedSnapshot::timing.completed_ns observed on this frame
     alamo::profile::Mode mode = alamo::profile::Mode::Menu;
     float frame = 0;           // frame start to the next frame start (includes the frame cap and the window pump)
@@ -79,6 +88,7 @@ struct FrameTimes {  // one host frame, ms
     uint32_t pending_assets = 0;  // models / terrain / water / particle textures still streaming
     uint8_t ticks_ran = 0;        // sim ticks executed during this frame
     bool settled = true;          // present_settled() at frame end
+    bool loading = false;         // a load screen is up, or a session ended in this frame (a load follows)
     bool benchmark_sample = false;  // measured gameplay frame, excludes load and settling
 };
 
@@ -111,7 +121,13 @@ public:
     void set_log(bool on) { log_ = on; }  // --profile: keep every frame for report()
     void add_frame(const FrameTimes& t);
     void read_ticks();  // consumes newly completed tick records published by the profiler
-    void build(alamo::ui::HudDrawList& dl, const alamo::ui::HudCanvas& canvas, alamo::ui::FontCache& fonts, double now_s = 0.0) const;
+    // `hud`: the HUD's fixed parts, which the panel, the badge and the toast stay clear of.
+    void build(alamo::ui::HudDrawList& dl, const alamo::ui::HudCanvas& canvas, alamo::ui::FontCache& fonts, double now_s = 0.0,
+               std::span<const PixelRect> hud = {}) const;
+
+    OverlayAnchor anchor() const { return anchor_; }
+    void set_anchor(OverlayAnchor a) { anchor_ = a; }
+    bool counting() const { return window_.counting(); }  // past the last load and the streaming after it
 
     // Live capture window (Shift+F11): records frames, GPU passes, and ticks between begin_capture() and end_capture().
     void begin_capture(double now_s);
@@ -170,6 +186,8 @@ private:
     GpuTrack gpu_;
     std::deque<TickSummary> ticks_;
     std::deque<FrameTimes> frames_;
+    FrameWindow window_;
+    OverlayAnchor anchor_ = OverlayAnchor::TopRight;
     std::vector<FrameTimes> log_frames_;
     std::vector<GpuFrameRecord> log_gpu_;
     std::vector<FrameTimes> capture_frames_;

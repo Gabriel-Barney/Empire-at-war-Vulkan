@@ -1703,12 +1703,12 @@ void GalacticHud::build_objectives(const GalacticHudFrame& f) {
     if (std::any_of(objs.begin(), objs.end(), [](const HudObjective& o) { return o.battle_info; }))
         section(text_or("TEXT_TEST_BATTLE_INFO_HEADER", U"Battle Info"), true);  // [port] English stand-in
     section(std::move(header), false);
-    const float bottom = y - pad_y;
+    const Vec2f lo = stats_.objectives_min = {tl.x, y - pad_y}, hi = stats_.objectives_max = {tl.x + width, y_top};
     // Background (Blank_Texture_Name stretched, Color alpha) on Base_Layer.
     const uint32_t bl = static_cast<uint32_t>(std::clamp(back.base_layer, 0, 12));
     if (const std::string* t = pick(back.blank_texture, 0)) {
-        const Vec2f c{tl.x + 0.5f * width, 0.5f * (y_top + bottom)};
-        add_atlas_quad(dl_, bl, HudList::Alpha, *atlas_, *t, c, {width, y_top - bottom}, 1.0f, back.has_color ? back.color : Rgba8{}, {width, y_top - bottom});
+        const Vec2f c{0.5f * (lo.x + hi.x), 0.5f * (lo.y + hi.y)}, size{width, hi.y - lo.y};
+        add_atlas_quad(dl_, bl, HudList::Alpha, *atlas_, *t, c, size, 1.0f, back.has_color ? back.color : Rgba8{}, size);
     }
     const uint32_t tl_layer = static_cast<uint32_t>(std::clamp(hdr ? hdr->base_layer : 4, 0, 12));
     for (const Header& h : headers) text_at(obj_header_, h.text, {tl.x + pad_x, h.y}, tl_layer);

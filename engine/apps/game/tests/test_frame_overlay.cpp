@@ -1,7 +1,10 @@
 // alamo_game_frame_overlay_tests: per-mode frame/GPU reporting, worst-frame hitch context,
-// Shift+F11 live capture windowing, GPU slot patching, completed-record isolation, and Chrome Trace / Perfetto JSON export.
+// Shift+F11 live capture windowing, GPU slot patching, completed-record isolation, and Chrome Trace / Perfetto JSON export;
+// #2011 the frame-rate figures, the frame-time graph, and where the panel, the badge and the toast sit.
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <thread>
@@ -10,6 +13,7 @@
 #include "../app/frame_overlay.hpp"
 #include "alamo/core/profile.hpp"
 #include "alamo/test/support.hpp"
+#include "alamo/ui/hud_font.hpp"
 
 namespace {
 using ::alamo::test::g_fail;
@@ -288,9 +292,137 @@ void test_shift_f11_mid_tick_toggle_and_clock_correlation() {
                      ",\"end_ns\":" + std::to_string(cap.ticks[1].end_ns)) != std::string::npos);
 }
 
+bool near(double a, double b, double tolerance = 0.01) { return std::fabs(a - b) <= tolerance; }
+
+void test_fps_figures() {
+    using profile::Mode;
+    FrameWindow w;
+    CHECK(w.stats().frames == 0 && w.stats().average == 0.0);
+    // A load: nothing counts until a frame has settled, and that frame (it may hold the end of the load) does not either.
+    w.add(900.0, Mode::SpaceBattle, false, false);
+    w.add(400.0, Mode::SpaceBattle, false, true);
+    CHECK(w.stats().frames == 0);
+    for (int i = 0; i < 199; ++i) w.add(10.0, Mode::SpaceBattle, false, true);
+    w.add(50.0, Mode::SpaceBattle, false, false);  // streaming during play counts
+    FpsStats s = w.stats();
+    CHECK(s.frames == 200 && near(s.seconds, 2.04));
+    CHECK(near(s.average, 200.0 / 2.04) && near(s.min, 20.0) && near(s.max, 100.0));
+    CHECK(near(s.low1, 100.0));             // one slow frame in 200 is above the 99th percentile
+    CHECK(near(s.current, 46.0 / 0.5));     // the last 0.5 s: 45 frames of 10 ms and the 50 ms one
+    w.add(40.0, Mode::SpaceBattle, false, true);
+    w.add(40.0, Mode::SpaceBattle, false, true);
+    CHECK(near(w.stats().low1, 25.0));      // three in 202
+
+    // A mode change restarts the figures.
+    w.add(5.0, Mode::Galactic, false, true);
+    CHECK(w.stats().frames == 0);
+    w.add(20.0, Mode::Galactic, false, true);
+    s = w.stats();
+    CHECK(s.frames == 1 && near(s.current, 50.0) && near(s.average, 50.0) && near(s.min, 50.0) && near(s.max, 50.0) && near(s.low1, 50.0));
+
+    // So does a load within the mode (a save loaded from the map): neither it nor the streaming after it counts.
+    w.add(3000.0, Mode::Galactic, true, true);
+    CHECK(w.stats().frames == 0 && !w.counting());
+    w.add(200.0, Mode::Galactic, false, false);
+    w.add(20.0, Mode::Galactic, false, true);
+    CHECK(w.stats().frames == 0 && w.counting());
+    w.add(20.0, Mode::Galactic, false, true);
+    CHECK(w.stats().frames == 1 && near(w.stats().min, 50.0));
+
+    // The window: a frame leaves it kWindowMs after it ended.
+    w.add(100.0, Mode::Galactic, false, true);
+    for (int i = 0; i < 999; ++i) w.add(10.0, Mode::Galactic, false, true);
+    CHECK(near(w.stats().min, 10.0));
+    w.add(10.0, Mode::Galactic, false, true);
+    s = w.stats();
+    CHECK(near(s.min, 100.0) && s.frames == 1000 && near(s.seconds, 10.0));
+}
+
+void test_frame_time_graph() {
+    using profile::Mode;
+    FrameWindow w;
+    CHECK(w.graph(100) == std::vector<float>(100, 0.0f) && w.graph(0).empty());
+    // 100 ms a column. A stall covers every column it lasted through; a short spike keeps its height.
+    w.add(350.0, Mode::Menu, false, false);
+    for (int i = 0; i < 20; ++i) w.add(10.0, Mode::Menu, false, true);
+    w.add(33.0, Mode::Menu, false, true);
+    std::vector<float> g = w.graph(100);
+    CHECK(g.size() == 100 && g[99] == 33.0f && g[98] == 10.0f && g[97] == 350.0f && g[94] == 350.0f && g[93] == 0.0f);
+    // Columns stay put as time passes: one column later the graph is the same, one step to the left.
+    for (int i = 0; i < 10; ++i) w.add(10.0, Mode::Menu, false, true);
+    const std::vector<float> later = w.graph(100);
+    CHECK(std::equal(g.begin() + 1, g.end(), later.begin()) && later[99] == 10.0f);
+}
+
+void test_overlay_places() {
+    using namespace alamo::game;
+    // Six different places, back to the first; each name reads back.
+    OverlayAnchor a = OverlayAnchor::TopRight;
+    for (const OverlayAnchor want : kOverlayAnchors) {
+        CHECK(a == want && parse_overlay_anchor(overlay_anchor_name(a)) == a);
+        a = next_overlay_anchor(a);
+    }
+    CHECK(a == OverlayAnchor::TopRight && !parse_overlay_anchor("middle"));
+
+    const auto is = [](const PixelRect& r, float x0, float y0, float x1, float y1) {
+        return r.x0 == x0 && r.y0 == y0 && r.x1 == x1 && r.y1 == y1;
+    };
+    CHECK(is(place_overlay(OverlayAnchor::TopRight, 1920, 1080, 400, 300), 1512, 8, 1912, 308));
+    CHECK(is(place_overlay(OverlayAnchor::BottomCentre, 1920, 1080, 400, 300), 760, 772, 1160, 1072));
+    CHECK(is(place_overlay(OverlayAnchor::BottomLeft, 1920, 1080, 400, 300), 8, 772, 408, 1072));
+    // Clear of the boxes at its own edge and in its own columns only.
+    const std::vector<PixelRect> hud = {{0, 900, 300, 1080}, {250, 880, 500, 1080}, {1000, 700, 1900, 1080}, {0, 0, 200, 40}};
+    CHECK(is(place_overlay(OverlayAnchor::BottomLeft, 1920, 1080, 400, 300, hud), 8, 572, 408, 872));
+    CHECK(is(place_overlay(OverlayAnchor::TopLeft, 1920, 1080, 400, 300, hud), 8, 48, 408, 348));
+    CHECK(is(place_overlay(OverlayAnchor::TopRight, 1920, 1080, 400, 300, hud), 1512, 8, 1912, 308));
+    // Inside the view first, however little room the HUD or the window leaves.
+    CHECK(is(place_overlay(OverlayAnchor::BottomRight, 1920, 1080, 400, 800, hud), 1512, 0, 1912, 800));
+    CHECK(is(place_overlay(OverlayAnchor::BottomRight, 320, 200, 400, 300), 0, 0, 400, 300));
+}
+
+// Everything the overlay draws, in pixels.
+PixelRect drawn(const FrameOverlay& ov, uint32_t w, uint32_t h) {
+    const auto raster = ui::make_box_rasterizer();
+    ui::FontCache fonts{*raster};
+    const ui::HudCanvas canvas = ui::HudCanvas::make(w, h, 1.0f);
+    ui::HudDrawList dl;
+    ov.build(dl, canvas, fonts, 1.0);
+    PixelRect box{1e9f, 1e9f, -1e9f, -1e9f};
+    for (const ui::HudList list : {ui::HudList::Alpha, ui::HudList::Text})
+        for (const ui::HudQuad& q : dl.items(ui::kHudLayers - 1, list)) {
+            const ui::Vec2f a = canvas.canvas_to_pixel(q.min.x, q.max.y), b = canvas.canvas_to_pixel(q.max.x, q.min.y);
+            box = {std::min(box.x0, a.x), std::min(box.y0, a.y), std::max(box.x1, b.x), std::max(box.y1, b.y)};
+        }
+    return box;
+}
+
+void test_panel_stays_in_the_window() {
+    FrameOverlay ov;
+    for (uint32_t i = 0; i < 300; ++i) ov.add_frame(make_frame(i, profile::Mode::SpaceBattle, i % 50 ? 7.0f : 60.0f, 0));
+    for (const bool shown : {true, false}) {  // the panel, then the toast on its own
+        ov.set_shown(shown, false);
+        ov.set_status("F11 overlay: moved", 2.0);
+        for (const auto& [w, h] : {std::pair{800u, 600u}, {1280u, 720u}, {1920u, 1080u}, {2560u, 1440u}, {3440u, 1440u}, {3840u, 2160u}})
+            for (const OverlayAnchor a : alamo::game::kOverlayAnchors) {
+                ov.set_anchor(a);
+                const PixelRect r = drawn(ov, w, h);
+                const float fw = static_cast<float>(w), fh = static_cast<float>(h);
+                const bool top = a == OverlayAnchor::TopRight || a == OverlayAnchor::TopLeft || a == OverlayAnchor::TopCentre;
+                const bool ok = r.x0 >= 0.0f && r.y0 >= 0.0f && r.x1 <= fw && r.y1 <= fh && r.x1 > r.x0 &&
+                                near(top ? r.y0 : fh - r.y1, 8.0, 0.1);
+                if (!ok) std::printf("  %ux%u %s: %.1f,%.1f .. %.1f,%.1f\n", w, h, alamo::game::overlay_anchor_name(a), r.x0, r.y0, r.x1, r.y1);
+                CHECK(ok);
+            }
+    }
+}
+
 }  // namespace
 
 int main() {
+    test_fps_figures();
+    test_frame_time_graph();
+    test_overlay_places();
+    test_panel_stays_in_the_window();
     test_per_mode_report_and_hitches();
     test_live_capture_and_chrome_trace();
     test_f11_completed_records_and_delayed_tick();

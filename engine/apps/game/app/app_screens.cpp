@@ -24,10 +24,12 @@ void App::update_display_rate(bool force) {
     const uint32_t hz = monitor_refresh_hz(win_.native_handle());
     if (hz != display_.refresh_hz) std::printf("display: %u Hz\n", hz);
     display_.refresh_hz = hz;
-    const int32_t cap = opt_.frame_cap == ui::kFrameCapDisplay ? static_cast<int32_t>(display_.refresh_hz) : opt_.frame_cap;
-    // BM2a: a real-time benchmark run uses its preset's cap (the fixed-frames mode never caps).
+    if (auto* plt = game::present_latency_ptr(ui_.bench_rt.present_latency)) plt->set_refresh_hz(hz);
+    const int32_t cap = opt_.frame_cap == ui::kFrameCapDisplay ? static_cast<int32_t>(hz) : opt_.frame_cap;
+    // BM2a: a real-time benchmark run is capped as live play (the fixed-frames mode never is).
     const bool capped = live_input() || (bench_active() && !bench_fixed());
-    display_.limiter.set_fps(capped && cap > 0 ? static_cast<uint32_t>(cap) : 0u);
+    display_.frame_cap = capped && cap > 0 ? static_cast<uint32_t>(cap) : 0u;
+    display_.limiter.set_fps(limiter_fps(display_.frame_cap, hz, sc_.present_mode() == VK_PRESENT_MODE_FIFO_KHR));
 }
 
 // A new swap mode takes effect on a swapchain recreate (same size).
@@ -40,6 +42,7 @@ void App::set_present_mode(rhi::PresentMode m) {
     sc_.recreate(win_.width(), win_.height());
     const VkPresentModeKHR pm = sc_.present_mode();
     std::printf("video: present mode %s\n", pm == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" : pm == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate" : "fifo");
+    update_display_rate(true);  // the limiter depends on V-sync
 }
 
 void App::apply_display(const DisplayMode& m, std::wstring_view preferred_device) {
@@ -94,24 +97,21 @@ float App::render_alpha() {
     // clamping late ticks to 1.0 and resetting on discontinuities (Rule 4).
     if (bench_dedicated()) {
         const auto pub = bview_.latest_publication();
-        return pub ? render::snapshot_alpha(pub->timing, static_cast<uint64_t>(profile::now_ns())) : 1.0f;
+        return pub ? render::snapshot_alpha(pub->timing, motion_.now_ns()) : 1.0f;
     }
     // BM2a: a real-time benchmark interpolates like live play.
     const bool dedicated = !session_ && game::live_session_host_ptr(session_ui_.live_sim) != nullptr;
     if ((!live_input() && !bench_active()) || (!session_ && !bview_.active() && !dedicated)) return 1.0f;
     const auto interpolate = [this](uint32_t p) {
-        if (demo_session() && !bench_active()) return driver_.demo.interpolation(now_s_, p);
-        if (last_tick_ms_ == prev_tick_ms_) return 1.0f;
-        const uint32_t period = std::clamp(last_tick_ms_ - prev_tick_ms_, p, 2u * p);
-        return render::tick_alpha(static_cast<uint32_t>(ms_since(t0_)), last_tick_ms_, period);
+        return demo_session() && !bench_active() ? driver_.demo.interpolation(now_s_, p) : motion_.alpha(p);
     };
     if (bview_.active()) {
         const auto pub = bview_.latest_publication();  // #2065: dedicated: the owner's tick times, as the threaded bench
-        if (dedicated) return pub ? render::snapshot_alpha(pub->timing, static_cast<uint64_t>(profile::now_ns())) : 1.0f;
+        if (dedicated) return pub ? render::snapshot_alpha(pub->timing, motion_.now_ns()) : 1.0f;
         if (pub && pub->timing.period_ms > 0) return interpolate(pub->timing.period_ms);
     }
     // #2065: the dedicated galaxy's drain stamps (one owner tick per Begin: the gap is the effective period)
-    if (dedicated) return last_tick_ms_ == prev_tick_ms_ ? 1.0f : interpolate(std::clamp(last_tick_ms_ - prev_tick_ms_, 8u, 200u));
+    if (dedicated) return motion_.alpha(std::clamp(motion_.tick_interval_ms(), 8.0, 200.0));
     if (!session_) return 1.0f;
     const uint32_t pace = session_->host().pacing().period_ms();
     return interpolate(pace);

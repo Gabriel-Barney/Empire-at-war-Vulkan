@@ -2731,6 +2731,8 @@ void test_galactic_hud() {
                 s.label_icons, s.buttons, s.build_buttons, s.queue_entries, s.fleet_slots, s.objectives, s.hit_boxes);
     CHECK(s.labels == 2 && s.label_icons == 1 && s.build_buttons == 1 && s.queue_entries == 1 && s.fleet_slots == 2 &&
           s.objectives == 2 && s.battle_info == 0 && hud.selected_planet() == 1);
+    const float objectives_h = s.objectives_max.y - s.objectives_min.y;
+    CHECK(objectives_h > 0.0f && s.objectives_max.x > s.objectives_min.x);
     {  // #691 a battle-info line: counted in its own section
         GalacticHudFrame bi = f;
         bi.providers.objectives = [](std::vector<HudObjective>& out) {
@@ -2740,6 +2742,7 @@ void test_galactic_hud() {
         };
         hud.build(bi);
         CHECK(hud.stats().objectives == 3 && hud.stats().battle_info == 1);
+        CHECK(hud.stats().objectives_max.y - hud.stats().objectives_min.y > objectives_h);
         hud.build(f);
         CHECK(hud.stats().battle_info == 0);
     }

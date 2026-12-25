@@ -4,13 +4,13 @@
 //
 // The run starts straight from the save (no intro, menus or attract demo), takes no player input (the idle frame: cursor
 // parked, not inside the window), draws no cursor, tooltips, hover or frame-time overlay, plays no movies and reads no
-// video options file: the preset sets the window size, present mode, frame cap and video options. What would wait for the
-// player is answered at once, in the frame it appears (so the same tick in every run): the battle prompt = Begin (the
-// battle is fought and drawn), the battle load screen = Begin, the battle-end screen = Continue, a story dialog = closed,
-// a full-screen movie = finished (STORY_MOVIE_DONE sent), an advisor loop = stopped, a story summary = closed; a saved pause
-// is lifted; a retry box (mission lost) fails the run. Sim-facing presentation timing is tied to ticks: the audio clock
-// advances 1/30 s per tick (a speech's STORY_SPEECH_DONE), and every story UI notification raised between two ticks is sent
-// just before the next one (bench_step_sim).
+// video options file: the preset sets the window size, present mode, frame cap and video options (a real-time run's command
+// line wins for the present mode and cap). What would wait for the player is answered at once, in the frame it appears (so
+// the same tick in every run): the battle prompt = Begin (the battle is fought and drawn), the battle load screen = Begin,
+// the battle-end screen = Continue, a story dialog = closed, a full-screen movie = finished (STORY_MOVIE_DONE sent), an
+// advisor loop = stopped, a story summary = closed; a saved pause is lifted; a retry box (mission lost) fails the run.
+// Sim-facing presentation timing is tied to ticks: the audio clock advances 1/30 s per tick (a speech's STORY_SPEECH_DONE),
+// and every story UI notification raised between two ticks is sent just before the next one (bench_step_sim).
 //   Phases: Loading (the save loads, its load screen) -> Settling (gameplay frames, the sim holds until settle_frames
 //   settled frames in a row) -> Measuring (the measured ticks) -> Done. Real-time: the original pacing
 //   (GameSession::loop_iteration, 30 ticks/s on the wall clock), every gameplay frame measured. Fixed frames: one tick per
@@ -48,9 +48,11 @@ void App::bench_apply_window() {
         opt_.width = p.width;
         opt_.height = p.height;
     }
-    // Fixed frames: V-sync off and no cap, whatever the preset says (t03); real-time: the preset's.
-    opt_.mode = bench_fixed() || !p.vsync ? rhi::PresentMode::Immediate : rhi::PresentMode::Fifo;
-    opt_.frame_cap = bench_fixed() ? 0 : p.frame_cap;
+    // Fixed frames: V-sync off and no cap, whatever the preset or the command line says (t03); real-time: the command
+    // line's (--vsync / --mailbox / --immediate, --frame-cap), else the preset's.
+    if (bench_fixed() || !opt_.mode_set)
+        opt_.mode = bench_fixed() || !p.vsync ? rhi::PresentMode::Immediate : rhi::PresentMode::Fifo;
+    if (bench_fixed() || !opt_.frame_cap_set) opt_.frame_cap = bench_fixed() ? 0 : p.frame_cap;
     opt_.mode_set = opt_.frame_cap_set = true;
     opt_.audio = p.audio == BenchAudio::Off ? AudioBackendKind::Off : AudioBackendKind::Null;
 }
@@ -295,8 +297,7 @@ void App::bench_step_sim() {
     const auto start = Clock::now();
     if (session_->loop_iteration(now)) {
         ft_.logic = static_cast<float>(ms_since(start));
-        prev_tick_ms_ = last_tick_ms_;
-        last_tick_ms_ = now;
+        motion_.tick();
         ++driver_.bench.rt_ticks;
         driver_.bench.ticked = true;
         post_tick();
@@ -415,8 +416,7 @@ void App::bench_frame_end() {
         return cur_frame;
     };
     const uint64_t cur_frame = (bview_.active() && !tb) ? published_battle_tick() : live_frame();
-    const bool gameplay = (screen() == Screen::Galactic || screen() == Screen::Battle) && !ui_.load.is_open() && !session_ui_.transition.pending() &&
-                          !session_ui_.transition.intro() && !menu_.paused && !session_ui_.transition.end_open() && !session_ui_.story_summary_open && !ui_.gui.has_focus();
+    const bool gameplay = in_gameplay();
     using Action = BenchState::Action;
     const auto action = b.step(opt_.bench, gameplay, gameplay && b.drawn && present_settled(), cur_frame);
     if (action == Action::Warmup || action == Action::Start) {
@@ -578,7 +578,7 @@ int App::bench_finish() {
     r.height = targets_.height;
     const VkPresentModeKHR pm = sc_.present_mode();
     r.present_mode = pm == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" : pm == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate" : "fifo";
-    r.frame_cap = static_cast<int32_t>(display_.limiter.fps());
+    r.frame_cap = static_cast<int32_t>(display_.frame_cap);
     r.taa = taa_active(display_.profile.anti_alias);
     r.frames_per_tick = bench_fixed() ? opt_.bench.frames_per_tick : 0;
     r.target_ticks = opt_.bench.ticks;
