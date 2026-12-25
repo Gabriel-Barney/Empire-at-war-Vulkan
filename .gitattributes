@@ -24,5 +24,6 @@
 *.alsv binary
 *.acmd binary
 *.rec binary
+*.profdata binary
 
 *.ico binary

@@ -1,0 +1,16 @@
+ALAMO_BENCH 2
+name tr_fleet_battle
+version 1
+description Thrawn's Revenge fleet battle with the settings of live play (STEAMMOD=1125571106): _MP_SPACE_CORE, Empire vs Rebel with 200 ships per slot, saved at tick 900, then 1 min of battle; trains the package profile
+make --bench-map _MP_SPACE_CORE --bench-human Empire --bench-ai Rebel --bench-ships 200 --bench-save-after 900 --bench-seed 1
+ticks 1800
+workers auto
+host game
+mode realtime
+live_space 1
+preset bm-high
+camera_anchor start
+camera 0 0 -2500 0 210 38 3000
+camera 600 -300 -4200 0 245 32 2400
+camera 1200 350 -3600 0 180 35 2800
+camera 1800 0 -2500 0 210 38 3000

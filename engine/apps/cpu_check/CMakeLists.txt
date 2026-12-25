@@ -12,6 +12,9 @@ foreach(_window 0 1)
   if(ALAMO_THINLTO)  # nothing of the rest of the program may be inlined into the check
     target_compile_options(alamo_cpu_check_${_window} PRIVATE -fno-lto)
   endif()
+  if(ALAMO_PROFILE STREQUAL "generate")  # the check runs before the profile runtime has started
+    target_compile_options(alamo_cpu_check_${_window} PRIVATE -fno-profile-generate)
+  endif()
   if(ALAMO_ASAN)  # the check runs before the AddressSanitizer runtime has started
     target_compile_options(alamo_cpu_check_${_window} PRIVATE -fno-sanitize=address)
   endif()

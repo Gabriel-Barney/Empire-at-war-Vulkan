@@ -34,6 +34,8 @@ if(ALAMO_THINLTO)
   add_link_options("/LLDLTOCACHE:${CMAKE_BINARY_DIR}/lto-cache")
 endif()
 
+include(cmake/AlamoProfile.cmake)
+
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 # AddressSanitizer, the nightly "asan" preset (dev.cmd check --preset asan; docs/DECISIONS.md "clang-cl is the only

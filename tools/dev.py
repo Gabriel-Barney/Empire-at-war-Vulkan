@@ -26,6 +26,10 @@
                                           and stage an internal package outside the checkout (default
                                           %LOCALAPPDATA%\\alamo-dev\\packages): alamo-<sha>\\ with MANIFEST.json and
                                           SHA256SUMS, alamo-<sha>.zip, and the PDBs in alamo-<sha>-pdb.zip
+  dev.cmd train-profile [--scene NAME]    build a counting game in build-profile\\, play the training scenes and write
+                                          cmake\\package.profdata, which dev.cmd package optimises with. Needs
+                                          ALAMO_FOC_DATA, ALAMO_EAW_DATA and Thrawn's Revenge (Steam Workshop).
+                                          --scene (repeatable) tries single scenes and leaves that file alone
   dev.cmd build-report [--preset P] [--top N] [--json FILE]
                                           where the preset tree's last build spent its time, from its .ninja_log:
                                           wall and CPU time, compile / link / archive, the costliest targets and
@@ -894,6 +898,122 @@ def command_center_notice(metadata: dict) -> str:
     return "\n".join(lines)
 
 
+# ------------------------------------------------------------------------------------------------- package profile (#2131)
+
+PROFILE_PRESET = "profile"
+PACKAGE_PROFILE = os.path.join(ROOT, "cmake", "package.profdata")  # cmake/AlamoProfile.cmake reads it
+LLVM_PROFDATA = os.path.join(LLVM, "bin", "llvm-profdata.exe")
+TR_MOD = "1125571106"  # Thrawn's Revenge on the Steam Workshop
+# Recipe in tests/benchmark -> the command that plays it. nebula_battle and water_battle are left out on purpose: they
+# show what the profile does to a scene it was not trained on.
+TRAINING_SCENES = {
+    "space_battle": ["alamo_headless", "--runs", "1", "--warmup", "0", "--quiet", "--bench"],
+    "land_battle": ["alamo_headless", "--runs", "1", "--warmup", "0", "--quiet", "--bench"],
+    "galactic_late": ["alamo_headless", "--runs", "1", "--warmup", "0", "--quiet", "--bench"],
+    "tr_fleet_battle": ["alamo_game", "--hidden", f"STEAMMOD={TR_MOD}", "--bench-scenario"],
+}
+
+
+def parse_training_args(args: list[str]) -> list[str]:
+    """The scenes named with --scene, in training order; every scene without one."""
+    named = []
+    it = iter(args)
+    for a in it:
+        if a != "--scene":
+            raise SystemExit(f"dev.cmd train-profile: unknown argument '{a}'")
+        named.append(next(it, ""))
+        if named[-1] not in TRAINING_SCENES:
+            raise SystemExit(f"dev.cmd train-profile: no training scene '{named[-1]}' ({', '.join(TRAINING_SCENES)})")
+    return [s for s in TRAINING_SCENES if s in named or not named]
+
+
+def missing_training_data(scenes: list[str], env, isdir=os.path.isdir) -> list[str]:
+    """What the scenes need and this machine lacks, one line each."""
+    out = []
+    foc = env.get("ALAMO_FOC_DATA", "")
+    for var, what, folder in (("ALAMO_FOC_DATA", "Forces of Corruption", foc),
+                              ("ALAMO_EAW_DATA", "the base game", env.get("ALAMO_EAW_DATA", ""))):
+        if not folder:
+            out.append(f"{var} is not set: the folder of {what} (docs/DEVELOPMENT.md \"Game data\")")
+        elif not isdir(os.path.join(folder, "Data")):
+            out.append(f"{var}: no Data folder in {folder} ({what})")
+    if foc and any(f"STEAMMOD={TR_MOD}" in TRAINING_SCENES[s] for s in scenes):
+        steamapps = os.path.normpath(os.path.join(foc, "..", "..", ".."))
+        mod = os.path.join(steamapps, "workshop", "content", "32470", TR_MOD)
+        if not isdir(mod):
+            out.append(f"Thrawn's Revenge: {mod} not found; subscribe to Steam Workshop item {TR_MOD}")
+    return out
+
+
+def cmd_train_profile(r: Runner, args: list[str]) -> None:
+    scenes = parse_training_args(args)
+    missing = missing_training_data(scenes, os.environ)
+    if missing:
+        raise SystemExit("dev.cmd train-profile: missing game data:\n  " + "\n  ".join(missing))
+    r.env = msvc_env()
+    bdir = configure(r, PROFILE_PRESET)
+    work = os.path.join(bdir, "training")
+    shutil.rmtree(work, ignore_errors=True)
+    # Every program of this tree writes its counts when it ends. Only the scenes' own runs are merged, not the build's
+    # tools or the runs that make the scenes' saves.
+    r.env["LLVM_PROFILE_FILE"] = os.path.join(work, "other-%m.profraw")
+    build(r, bdir, "alamo_headless")
+    build(r, bdir, "alamo_game")
+    with test_slot(r, bdir):
+        for scene in scenes:
+            program, *options = TRAINING_SCENES[scene]
+            r.run(f"make {scene}", [sys.executable, "-I", os.path.join(ROOT, "tools", "goldens", "bench_scenarios.py"),
+                                    "materialize", scene, "--build", bdir, "--out", work,
+                                    *[o for o in options if o.startswith("STEAMMOD=")]], r.env)
+            r.run(f"play {scene}", [os.path.join(bdir, "bin", program + ".exe"), *options,
+                                    os.path.join(work, scene + ".abench")],
+                  {**r.env, "LLVM_PROFILE_FILE": os.path.join(work, scene + ".profraw")}, cwd=work)
+    out = PACKAGE_PROFILE if len(scenes) == len(TRAINING_SCENES) else os.path.join(work, "trial.profdata")
+    # --sparse leaves out functions that never ran. With their zero counts they would be moved out of the way as cold
+    # code and optimised for size, although they only were not part of the training.
+    r.run("merge profile", [LLVM_PROFDATA, "merge", "--sparse", "-o", out,
+                            *[os.path.join(work, s + ".profraw") for s in scenes]])
+    digest, size = file_sha256(out)
+    print(f"dev.cmd: {out}: {len(profile_functions(out))} functions, {size / 1e6:.1f} MB, profile {digest[:16]}")
+
+
+def profile_functions(path: str) -> set[tuple[str, int]]:
+    """(name, hash of its control flow) of every function in a profile."""
+    p = subprocess.run([LLVM_PROFDATA, "show", "--all-functions", path], capture_output=True, text=True, encoding="utf-8")
+    if p.returncode:
+        raise StepFailed("read profile", p.returncode, p.stderr.splitlines())
+    return parse_profile_functions(p.stdout)
+
+
+def parse_profile_functions(text: str) -> set[tuple[str, int]]:
+    return {(m[1], int(m[2], 16)) for m in re.finditer(r"^  (\S.*):\n    Hash: (0x[0-9a-f]+)$", text, re.M)}
+
+
+def matched_functions(profile: set[tuple[str, int]], lists: list[str]) -> int:
+    """How many functions of the profile the build has unchanged, from the lists tools/profile_compile.py wrote."""
+    found = set()
+    for path in lists:
+        with open(path, encoding="utf-8") as f:
+            source = f.readline().rstrip("\n")
+            for line in f:
+                name, _, digest = line.rstrip("\n").rpartition(" ")
+                # A file-local function carries its source in the profile.
+                found |= profile & {(name, int(digest)), (f"{source};{name}", int(digest))}
+    return len(found)
+
+
+def report_profile_match(r: Runner, bdir: str) -> None:
+    ninja = resolve(["ninja", "-C", bdir, "-t", "inputs", "-E", *PACKAGE_TARGETS], r.env)
+    p = subprocess.run(ninja, env=r.env, capture_output=True, text=True, cwd=ROOT)
+    lists = [os.path.join(bdir, line + ".functions") for line in p.stdout.splitlines() if line.endswith(".obj")]
+    profile = profile_functions(PACKAGE_PROFILE)
+    matched = matched_functions(profile, [path for path in lists if os.path.isfile(path)])
+    text = (f"dev.cmd: profile {file_sha256(PACKAGE_PROFILE)[0][:16]}: {matched} of {len(profile)} functions matched "
+            f"({100 * matched / max(len(profile), 1):.1f}%; docs/DEVELOPMENT.md \"Package profile\" says when to retrain)")
+    print(text)
+    r.log.write(text + "\n")
+
+
 def package_refusal(commit: str, head: str, status: str, out_dir: str, root: str) -> str | None:
     """Why dev.cmd package must not run, or None. #27 decisions 2 and 3: the exact, clean HEAD, staged outside."""
     if commit != head:
@@ -981,6 +1101,7 @@ def cmd_package(r: Runner, args: list[str]) -> None:
     text = f"dev.cmd: package staged in {stage}\n  package: {package_zip}\n  symbols: {symbols_zip}"
     print(text)
     r.log.write(text + "\n")
+    report_profile_match(r, bdir)
 
 
 COMMANDS = {
@@ -994,6 +1115,7 @@ COMMANDS = {
     "test": cmd_test,
     "suite": cmd_suite,
     "package": cmd_package,
+    "train-profile": cmd_train_profile,
     "build-report": cmd_build_report,
     "launcher": lambda r, a: cmd_launcher(r, a, "build"),
     "launcher-test": lambda r, a: cmd_launcher(r, a, "test"),
@@ -1085,6 +1207,7 @@ class _Tests(unittest.TestCase):
         presets = load_presets()
         self.assertEqual(presets["analyze"], os.path.join(ROOT, "build-analyze"))
         self.assertEqual(presets["asan"], os.path.join(ROOT, "build-asan"))
+        self.assertEqual(presets[PROFILE_PRESET], os.path.join(ROOT, "build-profile"))
         self.assertEqual(len(set(presets.values())), len(presets))
 
     def test_each_run_has_its_own_temp_and_result_folders(self):
@@ -1344,6 +1467,65 @@ class _Tests(unittest.TestCase):
             stage_command_center(bdir, root=d)
             with open(dest, "rb") as f:
                 self.assertEqual(f.read(), b"cc-change")
+
+    def test_training_scenes(self):
+        self.assertEqual(parse_training_args([]), list(TRAINING_SCENES))
+        self.assertEqual(parse_training_args(["--scene", "land_battle", "--scene", "space_battle"]),
+                         ["space_battle", "land_battle"])
+        for bad in (["--scene"], ["--scene", "nebula_battle"], ["land_battle"]):
+            with self.assertRaises(SystemExit):
+                parse_training_args(bad)
+        for scene, (program, *_) in TRAINING_SCENES.items():
+            with open(os.path.join(ROOT, "tests", "benchmark", scene + ".abench"), encoding="utf-8") as f:
+                self.assertEqual("host game" in f.read().splitlines(), program == "alamo_game", scene)
+
+    def test_missing_training_data_is_named(self):
+        lib = os.path.join("L:", "steamapps")
+        env = {"ALAMO_FOC_DATA": os.path.join(lib, "common", "EaW", "corruption"),
+               "ALAMO_EAW_DATA": os.path.join(lib, "common", "EaW", "GameData")}
+        every = list(TRAINING_SCENES)
+        self.assertEqual(missing_training_data(every, env, isdir=lambda d: True), [])
+        only_game = missing_training_data(every, env, isdir=lambda d: "workshop" not in d)
+        self.assertEqual(len(only_game), 1)
+        self.assertIn(os.path.join(lib, "workshop", "content", "32470", TR_MOD), only_game[0])
+        self.assertEqual(missing_training_data(["land_battle"], env, isdir=lambda d: "workshop" not in d), [])
+        unset = missing_training_data(every, {}, isdir=lambda d: True)
+        self.assertEqual([line.split()[0] for line in unset], ["ALAMO_FOC_DATA", "ALAMO_EAW_DATA"])
+        self.assertIn("no Data folder", missing_training_data(every, env, isdir=lambda d: False)[0])
+
+    def test_matched_functions_need_the_name_the_source_and_the_hash(self):
+        import tempfile
+        profile = parse_profile_functions("Counters:\n  ?a@@YAXXZ:\n    Hash: 0x0a\n    Counters: 2\n"
+                                          "  ../x.cpp;?b@?A0x1@@YAXXZ:\n    Hash: 0x0b\n    Counters: 1\n"
+                                          "  ?gone@@YAXXZ:\n    Hash: 0x0c\n    Counters: 1\nFunctions shown: 3\n")
+        self.assertEqual(len(profile), 3)
+        with tempfile.TemporaryDirectory() as d:
+            def functions(name, *lines):
+                with open(os.path.join(d, name), "w", encoding="utf-8", newline="\n") as f:
+                    f.write("".join(line + "\n" for line in lines))
+                return os.path.join(d, name)
+
+            x = functions("x", "../x.cpp", "?a@@YAXXZ 10", "?b@?A0x1@@YAXXZ 11", "?new@@YAXXZ 12")
+            y = functions("y", "../y.cpp", "?a@@YAXXZ 10", "?b@?A0x1@@YAXXZ 11")  # the same name in another file
+            edited = functions("z", "../x.cpp", "?a@@YAXXZ 99", "?b@?A0x1@@YAXXZ 11")
+            self.assertEqual(matched_functions(profile, [x, y]), 2)
+            self.assertEqual(matched_functions(profile, [y]), 1)
+            self.assertEqual(matched_functions(profile, [edited]), 1)
+
+    def test_profile_launcher_passes_a_relative_source_and_keeps_the_function_list(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            tree = os.path.join(d, "build-x")
+            os.makedirs(tree)
+            compiler = os.path.join(d, "compiler.py")  # stands in for clang-cl
+            with open(compiler, "w", encoding="utf-8") as f:
+                f.write("import sys\nprint('Funcname=?a@@YAXXZ, Hash=10 in building ' + sys.argv[-1], file=sys.stderr)\n"
+                        "print('../x.cpp: warning: w', file=sys.stderr)\nsys.exit(3)\n")
+            p = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "profile_compile.py"), sys.executable,
+                                compiler, "/Fox.obj", os.path.join(d, "x.cpp")], cwd=tree, capture_output=True, text=True)
+            self.assertEqual((p.returncode, p.stderr.strip()), (3, "../x.cpp: warning: w"))
+            with open(os.path.join(tree, "x.obj.functions"), encoding="utf-8") as f:
+                self.assertEqual(f.read(), "../x.cpp\n?a@@YAXXZ 10\n")
 
     def test_parse_play_and_sync_args_and_sync_refusal(self):
         self.assertEqual(parse_play_args([]), (DEFAULT_PRESET, False, []))

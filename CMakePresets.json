@@ -47,7 +47,14 @@
       "displayName": "Release with PDBs for an internal package (dev.cmd package)",
       "inherits": "base",
       "binaryDir": "${sourceDir}/build-package",
-      "cacheVariables": { "ALAMO_RELEASE_PDB": "ON", "ALAMO_THINLTO": "ON" }
+      "cacheVariables": { "ALAMO_RELEASE_PDB": "ON", "ALAMO_THINLTO": "ON", "ALAMO_PROFILE": "use" }
+    },
+    {
+      "name": "profile",
+      "displayName": "The package configuration, counting what runs (dev.cmd train-profile)",
+      "inherits": "package",
+      "binaryDir": "${sourceDir}/build-profile",
+      "cacheVariables": { "ALAMO_PROFILE": "generate" }
     }
   ]
 }

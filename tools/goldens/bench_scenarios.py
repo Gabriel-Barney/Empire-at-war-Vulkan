@@ -15,6 +15,7 @@ def main():
     parser.add_argument("name", choices=sorted(p.stem for p in RECIPES.glob("*.abench")))
     parser.add_argument("--build", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("data", nargs="*", help="the engine's data arguments, such as STEAMMOD=1125571106")
     args = parser.parse_args()
 
     if not os.environ.get("ALAMO_FOC_DATA"):
@@ -29,7 +30,7 @@ def main():
         manifest = Path(tmp).resolve() / recipe.name
         shutil.copyfile(recipe, manifest)
         flags = ["--hidden"] if rendered else []
-        subprocess.run([executable, *flags, "--bench-regen", manifest], cwd=tmp, check=True)
+        subprocess.run([executable, *flags, "--bench-regen", manifest, *args.data], cwd=tmp, check=True)
         products = [manifest.with_suffix(ext) for ext in (".alsv", ".acmd", ".crc", ".abench")]
         for path in products:
             if not path.is_file():

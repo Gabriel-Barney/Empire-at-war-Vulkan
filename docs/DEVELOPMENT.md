@@ -43,6 +43,7 @@ Open PowerShell in the project root.
 | `.\dev.cmd suite retail` | Run the retail-data suite; missing game data fails the run |
 | `.\dev.cmd test -R alamo_core_tests` | Run CTest directly with any CTest options |
 | `.\dev.cmd package --commit <sha>` | Build that commit (it must be `HEAD`, with a clean tree) and stage an internal package outside the checkout ("Internal packages") |
+| `.\dev.cmd train-profile` | Play the training scenes on a counting build and write `cmake\package.profdata`, which packages are optimised with ("Package profile") |
 | `.\dev.cmd build-report --preset full` | Show where that tree's last build spent its time: wall and CPU seconds, the costliest targets and files (`tools\build_report.py`) |
 | `.\dev.cmd launcher` | Build `launcher\target\release\command-center.exe` and stage a copy in `build\bin\command-center.exe` |
 | `.\dev.cmd launcher-test` | Run the launcher tests |
@@ -238,6 +239,22 @@ Testers have two ways in:
 - **`command-center.exe`.** A tester who wants mods, profiles or saves double-clicks `command-center.exe`. On its first run it picks up the `alamo_game.exe` beside it, and it lists mods through the `alamo_mod_check.exe` beside it (`docs\DECISIONS.md` "Command Center ships").
 
 `.github\workflows\release.yml`, started by hand on `main` (Actions → release → Run workflow; a run from another branch fails at once), runs `dev.cmd package` for that commit on a hosted runner. It attaches `alamo-<sha>.zip`, `alamo-<sha>-pdb.zip` and `SHA256SUMS` to a draft GitHub Release named "Internal build <sha>". Only collaborators can see a draft, and nothing is published. A second job on a fresh runner then downloads that exact package from the draft and runs `python -I tools\package_smoke.py check <zip> --sums SHA256SUMS`, which you can also run locally on a package. It verifies every checksum and the manifest. Then, from the unpacked folder, it checks that `alamo_game --list-flags --json` equals the launcher's copy, and runs `alamo_headless --selfcheck` and the replay with `--check-workers`. A gameplay `--smoke` with game data is a recorded local run on the same package.
+
+### Package profile
+
+The `package` preset optimises with a recorded profile of the game being played, `cmake\package.profdata` (`docs\DECISIONS.md` "Packages use a recorded gameplay profile"). It holds function names and counts, no game data, and is checked in, so the release runner needs no game to use it. Other presets don't use it.
+
+`.\dev.cmd train-profile` records it again. The command builds `alamo_headless` and `alamo_game` with counters in `build-profile\`, makes each training scene from its recipe in `tests\benchmark\` and plays it, merges the counts and overwrites the file. Commit the result.
+
+- **Scenes:** `space_battle`, `land_battle` and `galactic_late` in `alamo_headless`, and `tr_fleet_battle` in `alamo_game`, which also trains the renderer. Don't add `nebula_battle` or `water_battle`: they stay untrained to show what the profile does to other scenes.
+- **Needs:** `ALAMO_FOC_DATA`, `ALAMO_EAW_DATA`, Thrawn's Revenge (Steam Workshop 1125571106, in the same Steam library) and a Vulkan GPU. The command stops before building and names any missing data.
+- **One scene:** `--scene <name>` tries single scenes and writes `build-profile\training\trial.profdata` instead.
+
+`dev.cmd package` prints how many of the profile's functions the build still has unchanged, and `MANIFEST.json` records the start of the profile's SHA-256 as `build.profile`. A function edited, renamed or moved since the training is optimised as if there were no profile, with a `-Wbackend-plugin` warning if it was edited. That never fails a build. Retrain:
+
+- before a release, when the printed share is below 90 %;
+- after a change to the flags of the `package` preset or to the LLVM version;
+- after hot code was rewritten.
 
 ## Roadmap
 
