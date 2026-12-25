@@ -13,6 +13,7 @@
 #include "alamo/render/upscale.hpp"
 #include "alamo/ui/gui_menus.hpp"
 #include "alamo/ui/hotkeys.hpp"
+#include "overlay_anchor.hpp"
 
 namespace alamo::render {
 struct RecordOptions;
@@ -101,6 +102,7 @@ struct VideoProfile {
     int32_t upscaler = ui::kUpscalerOff;            // [port: Gabriel] the Upscaler list (key "upscaler")
     int32_t upscale_quality = ui::kUpscaleQuality;  // [port: Gabriel] the Upscaler Quality list (key "upscale_quality")
     ui::AdvancedVideoSettings advanced;
+    OverlayAnchor overlay_anchor = OverlayAnchor::TopRight;  // [port] #2011 Ctrl+F11 (key "overlay_anchor", overlay_anchor_name)
 };
 // Copies an applied ApplyVideo's settings into the stored profile; false (profile untouched) while `v.unconfirmed` - a
 // resolution change waiting on the "keep these settings?" dialog (ui::VideoSettings::unconfirmed): the Yes answer, or the
@@ -280,6 +282,11 @@ private:
     int64_t period_ns_ = 0, deadline_ns_ = 0;
     unique_handle timer_;
 };
+// The limiter's rate for a frame cap of `cap` fps (0 = none). #2009: V-sync (FIFO) already holds the loop to the refresh
+// rate. A limiter at or above that rate adds nothing and drifts against the display, which shows frames twice and drops others.
+constexpr uint32_t limiter_fps(uint32_t cap, uint32_t refresh_hz, bool vsync) {
+    return vsync && refresh_hz > 0 && cap >= refresh_hz ? 0u : cap;
+}
 // Hides / shows the OS arrow over this thread's windows (ShowCursor, kept balanced: only state changes call it). The
 // host hides it while the game draws its own cursor.
 void set_os_cursor_hidden(bool hidden);
@@ -313,6 +320,7 @@ struct DisplayState {
     CampaignPollTimer campaign;
     CampaignPacingTrace campaign_trace;
     uint32_t refresh_hz = 0;
+    uint32_t frame_cap = 0;  // the cap in force, fps (0 = none); the limiter may leave it to V-sync (limiter_fps)
     uint64_t refresh_checked_frame = 0;
 
     VideoProfile profile;

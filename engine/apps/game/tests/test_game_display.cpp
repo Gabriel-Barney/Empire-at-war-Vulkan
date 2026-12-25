@@ -60,6 +60,15 @@ void collapse_rates() {
     CHECK(none.size() == 2);
 }
 
+// #2009 with V-sync a cap at or above the refresh rate is the display's to hold; below it, or without V-sync, the limiter's.
+void limiter_leaves_the_refresh_rate_to_vsync() {
+    CHECK(game::limiter_fps(60, 60, true) == 0 && game::limiter_fps(200, 144, true) == 0);
+    CHECK(game::limiter_fps(59, 60, true) == 59 && game::limiter_fps(30, 144, true) == 30);
+    CHECK(game::limiter_fps(60, 60, false) == 60 && game::limiter_fps(200, 144, false) == 200);
+    CHECK(game::limiter_fps(60, 0, true) == 60);  // unknown refresh rate
+    CHECK(game::limiter_fps(0, 60, true) == 0 && game::limiter_fps(0, 0, false) == 0);
+}
+
 void real_modes() {
     // The machine's own list: sorted, distinct, every entry with a refresh rate the driver reported (or 0).
     const std::vector<DisplayMode> m = game::display_modes();
@@ -148,7 +157,7 @@ void menu_profile_round_trip() {
     const std::string display =
         "# alamo_game video options (written by the Video / Advanced video dialogs)\n"
         "width=1920\nheight=1080\nrefresh_hz=60\nvsync=1\nvsync_mode=mailbox\nwindow_mode=borderless\n"
-        "ui_scale=135\nwidescreen=0\nframe_cap=94\ndetail=64\ngamma=69\naa_mode=taa\nupscaler=off\nupscale_quality=quality\n"
+        "ui_scale=135\nwidescreen=0\nframe_cap=94\ndetail=64\ngamma=69\naa_mode=taa\nupscaler=off\nupscale_quality=quality\noverlay_anchor=bottom_left\n"
         "particle_detail=31\nmesh_detail=42\ntexture_detail=53\nwater_detail=64\nshader_detail=75\nshadow_detail=86\n"
         "environment_detail=97\nanisotropy=8\nrender_scale=83\nsoft_shadows=0\nheat_distortion=1\nbloom=0\nambient_occlusion=1\n";
     std::ofstream(path) << options;
@@ -1139,6 +1148,7 @@ int main() {
     campaign_poll_channel_parity_with_inline_1937();
     labels_and_index();
     collapse_rates();
+    limiter_leaves_the_refresh_rate_to_vsync();
     real_modes();
     menu_profile_round_trip();
     profile_round_trip();

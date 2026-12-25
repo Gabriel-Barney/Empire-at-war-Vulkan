@@ -123,7 +123,11 @@ map advancement stays frame-poll coupled via `CampaignPollChannel` and battles r
 attract demos, unsupported loads, and `insufficient_cores` hosts fall back to `inline` before session start with a logged
 `fallback_reason` (never migrating a running session), and `--benchmark fixed` rejects `--sim-thread dedicated`.
 `--present-latency-out FILE` records per-present display-completion latency using `VK_KHR_present_id2` / `VK_KHR_present_wait2`
-(gated off under Vulkan validation layers 1.3.296.0).
+(gated off under Vulkan validation layers 1.3.296.0). Its summary's `display_intervals:` line gives the spacing of frames on
+screen during running play or a benchmark's measured part: mean, standard deviation, p99 and longest interval, how many refreshes showed
+an old frame again (`repeated_refreshes`) and how many frames were replaced unseen (`replaced_frames`), and `motion_error_ms`,
+how far each step of the drawn sim time was from the time that step took on screen (0 = in step with the display).
+The refresh counts are exact with V-sync and approximate without it.
 
 ### Job system and CPU topology
 

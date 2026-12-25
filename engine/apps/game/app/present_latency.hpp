@@ -27,6 +27,13 @@ using WaitPresentFn =
 // Injectable monotonic clock returning nanoseconds (defaults to std::chrono::steady_clock).
 using PresentClockNsFn = std::function<int64_t()>;
 
+// #2009 What a presented frame showed, for the evenness of frames and motion on screen.
+struct PresentedMotion {
+    bool steady = false;     // running play or a measured benchmark frame: no load, no streaming after one, no pause
+    double tick = -1.0;      // the interpolated sim tick drawn; < 0 = none
+    double period_ms = 0.0;  // the nominal time between ticks at the current game speed
+};
+
 struct PresentLatencySample {
     uint64_t frame = 0;
     uint64_t swapchain_gen = 0;
@@ -43,7 +50,24 @@ struct PresentLatencySample {
     double input_to_display_ms = 0.0;
     double sim_display_phase_ms = 0.0;  // phase offset modulo 33.3333 ms (30 Hz x 60 Hz sweep)
     bool used_present_wait2 = false;
+    PresentedMotion motion;
 };
+
+// #2009 The spacing of steady frames on screen: the time from one frame's display completion to the next one's. A pair
+// counts when both frames are steady, on the same swapchain and presented one after the other, both with a display time.
+struct DisplayIntervals {
+    size_t count = 0;
+    double mean_ms = 0.0, stddev_ms = 0.0, p99_ms = 0.0, max_ms = 0.0;
+    // Per pair, the refreshes it spans (rounded; needs refresh_hz): each one past the first showed the older frame again,
+    // and a pair that spans none replaced the older frame before it was seen.
+    size_t repeated_refreshes = 0, replaced_frames = 0;
+    // How far each step of the drawn sim time (at one game speed) was from the time the step took on screen: 0 = motion in
+    // step with the display. Ticks that run a little slower than their nominal period add a small constant.
+    size_t motion_count = 0;
+    double motion_stddev_ms = 0.0, motion_p99_ms = 0.0, motion_max_ms = 0.0;  // p99 / max of the absolute error
+};
+// `samples` in presentation order (PresentLatencyTracker::samples()); refresh_hz 0 = unknown.
+DisplayIntervals display_intervals(const std::vector<PresentLatencySample>& samples, uint32_t refresh_hz);
 
 struct PresentLatencySummary {
     size_t total_frames = 0;
@@ -59,6 +83,8 @@ struct PresentLatencySummary {
     double input_to_display_p50_ms = 0.0;
     double input_to_display_p95_ms = 0.0;
     double input_to_display_p99_ms = 0.0;
+    uint32_t refresh_hz = 0;
+    DisplayIntervals intervals;
 };
 
 class PresentLatencyTracker {
@@ -80,6 +106,8 @@ public:
     // Optional clock override (primarily for deterministic unit tests). Call before start().
     void set_clock(PresentClockNsFn clock_fn);
 
+    void set_refresh_hz(uint32_t hz);  // the display's rate, for DisplayIntervals
+
     void start(WaitPresentFn wait_fn);
     void stop_and_join();
 
@@ -92,7 +120,7 @@ public:
     void record_tick_published(uint64_t sim_tick, int64_t pub_completed_ns);
     void record_frame_presented(uint64_t frame_index, uint64_t swapchain_gen, uint64_t present_id,
                                 uint64_t published_tick, int64_t submit_ns, int64_t present_call_ns,
-                                bool used_present_wait2);
+                                bool used_present_wait2, const PresentedMotion& motion = {});
 
     PresentLatencySummary summary() const;
     std::vector<PresentLatencySample> samples() const;
@@ -145,6 +173,7 @@ private:
     size_t request_samples_ = 0;
     size_t refusals_ = 0;
     size_t dropped_frames_ = 0;
+    uint32_t refresh_hz_ = 0;
 };
 
 inline int64_t present_latency_now_ns() {

@@ -393,7 +393,9 @@ galactic Hor+ always applies above 4:3.
   motion is smooth at any refresh rate instead of stepping at 30 Hz.
 - **V-sync mode:** FIFO (standard) or Mailbox (low latency); V-sync off asks for Immediate and falls back to
   Mailbox, then FIFO. Mailbox falls back to FIFO where the device lacks it, and the Display dialog shows the mode in use.
-- **Frame rate cap:** Off, the display's refresh rate, or a custom 20 to 500 fps; works with V-sync on.
+- **Frame rate cap:** Off, the display's refresh rate, or a custom 20 to 500 fps; works with V-sync on. With V-sync (FIFO) a
+  cap at or above the refresh rate is left to the display (2026-12-25, #2009): a second clock at the same rate drifts against
+  it and shows frames twice.
 - **Anti-aliasing list** (2026-11-13): the original's D3D9 back-buffer MSAA was never ported; the list is one exclusive
   choice of Off, SMAA, TAA, MSAA 2x, MSAA 4x, MSAA 8x, one fixed level each. The renderer keeps `RecordOptions::taa`,
   `smaa` and `msaa` independent so they can stack through options and `alamo_render` flags. TAA uses Halton(2,3)
@@ -420,6 +422,10 @@ galactic Hor+ always applies above 4:3.
   is the original's size on a 1440p screen. Past the original's fit-the-screen size only text keeps growing (at most
   4 / 3). The game starts at 100 % whatever Windows' display scale is; scripted, smoke and benchmark runs keep the
   original fitted UI. Profile key `ui_scale`.
+- **The F11 overlay moves** (recommended option of #2011, 2026-12-25, pending Gabriel's review): Ctrl+F11 takes the
+  frame-time overlay round the four corners and the top and bottom centre, clear of the command bar, the minimap, the
+  objectives and the hero portraits. The capture badge and toast go with it. Profile key `overlay_anchor` (default
+  `top_right`).
 - **Galactic map Hor+** (2026-11-13): the original's galactic horizontal FOV, atan(0.5), is taken as the 4:3 value;
   wider windows keep 4:3's vertical FOV with no aspect cap. The tactical camera keeps the original's Hor+ rule capped at
   16:9.

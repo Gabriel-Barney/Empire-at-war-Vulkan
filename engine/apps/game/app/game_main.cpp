@@ -8,9 +8,9 @@
 //
 // Usage: alamo_game [--game DIR] [--width W --height H] [--hidden] [--audio device|null|off] [--seed S] [--workers N]
 //                   [--priority above|normal]   process priority class; default above (normal for --smoke)
-//                   [--frames N] [--battle-max-frames N] [--cache-dir DIR] [--mailbox|--immediate] [MODPATH=..]
+//                   [--frames N] [--battle-max-frames N] [--cache-dir DIR] [--vsync|--mailbox|--immediate] [MODPATH=..]
 //                   [--frame-overlay] [--profile [--profile-out FILE] [--profile-budget MS]]   OPT1 frame-time overlay
-//                   (F11 toggles it) / tick profiler + per-phase frame report at exit (frame_overlay.hpp)
+//                   (F11 toggles it, Ctrl+F11 moves it) / tick profiler + per-phase frame report at exit (frame_overlay.hpp)
 //                   [--crc-every N]   hash the sim every N ticks (a profiled smoke at the live game's 64 measures
 //                   what play pays; the smoke's default, every tick, adds the AI state hash to each tick)
 //        alamo_game --smoke skirmish|campaign|land|saveload|dedicated --png-dir DIR [...]   scripted input through the real menus
@@ -149,7 +149,7 @@ bool App::init() {
                     plan.background, jobs::thread_schedule().c_str());
     }
     js_ = std::make_unique<jobs::JobSystem>(config);
-    if (bench_active()) bench_apply_window();  // BM2a: the preset's window size, present mode and frame cap
+    if (bench_active()) bench_apply_window();  // BM2a: window size, present mode and frame cap
     // [name-ok: the window title (the game's name), not a faction] [port-text: the window title, not in-game text]
     if (!win_.create({"Alamo - Empire at War", opt_.width, opt_.height, true, !opt_.hidden})) return false;
     // Vulkan validation layers add heavy per-draw CPU overhead (~5-10x in command recording). Keep them strictly on for
@@ -245,6 +245,7 @@ bool App::init() {
             out_retired = true;
             return false;
         });
+        tracker->set_refresh_hz(display_.refresh_hz);
         ui_.bench_rt.present_latency = std::move(tracker);
     }
     gpu_.serial_frames = opt_.frame_policy == "serial";
@@ -383,7 +384,7 @@ bool App::init() {
         const char* used = pm == VK_PRESENT_MODE_MAILBOX_KHR ? "Mailbox" : pm == VK_PRESENT_MODE_IMMEDIATE_KHR ? "No V-sync" : "FIFO";
         v.display_info = ui::utf8_to_utf32((display_.refresh_hz ? std::to_string(display_.refresh_hz) + " Hz, " : std::string()) + used +
                                          (sc_.exclusive() ? ", Exclusive" : "") +
-                                         (display_.limiter.fps() ? ", " + std::to_string(display_.limiter.fps()) + " fps cap" : std::string()));
+                                         (display_.frame_cap ? ", " + std::to_string(display_.frame_cap) + " fps cap" : std::string()));
         // [port-text-end]
         v.device = ui::utf8_to_utf32(ctx_.caps().name);
         return v;
@@ -612,6 +613,7 @@ bool App::init() {
         profile::start(65536);
         overlay_.set_log(true);
     }
+    overlay_.set_anchor(display_.profile.overlay_anchor);
     if (opt_.frame_overlay) overlay_.set_shown(true, opt_.profile);
     if (!opt_.smoke.empty()) script_.start(script::make_script(options(), *this));
     if (bench_active()) return bench_start();  // BM2a: straight into the save, no intro or menus
@@ -919,6 +921,7 @@ static const GameFlag kGameFlags[] = {
     {"--movie", true, "", false, [](FT& t, const GF&, FV v) { t.opt.movies.push_back(v); return true; }},
     {"--no-intro", false, "", false, [](FT& t, const GF&, FV) { t.opt.intro = false; return true; }},
     {"--attract", false, "", false, [](FT& t, const GF&, FV) { t.opt.attract = true; return true; }},
+    {"--vsync", false, "", false, [](FT& t, const GF&, FV) { t.opt.mode = rhi::PresentMode::Fifo, t.opt.mode_set = true; return true; }},
     {"--mailbox", false, "", false,
      [](FT& t, const GF&, FV) { t.opt.mode = rhi::PresentMode::Mailbox, t.opt.mode_set = true; return true; }},
     {"--immediate", false, "", false,

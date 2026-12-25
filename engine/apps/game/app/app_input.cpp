@@ -232,10 +232,7 @@ void App::step_sim() {
         ticked = true;
         if (demo_session()) driver_.demo.begin_tick(now_s_);
         after_tick_reconcile();
-        // #1481: stamp after sim tick + snapshot capture so render_alpha() starts at 0 rather than T_sim / period
-        // (avoids forward jump on tick frames followed by clamp-at-1.0 stall until the next tick).
-        prev_tick_ms_ = last_tick_ms_;
-        last_tick_ms_ = static_cast<uint32_t>(ms_since(t0_));
+        motion_.tick();
     }
     if (campaign && display_.campaign_trace.enabled()) {
         const auto snap1 = gview_.latest_snapshot();

@@ -139,11 +139,11 @@ impl VideoOptions {
     /// Lines that aren't comments, blanks, or keys the launcher edits.
     pub fn unknown_keys(&self) -> Vec<String> {
         // Every key alamo_game writes (game_display.cpp, save_video_profile), plus "anti_alias", which older files carry.
-        const KNOWN: [&str; 27] = [
+        const KNOWN: [&str; 28] = [
             "width", "height", "refresh_hz", "vsync", "vsync_mode", "window_mode", "ui_scale", "frame_cap",
             "detail", "anti_alias", "aa_mode", "upscaler", "upscale_quality", "render_scale", "gamma", "particle_detail", "mesh_detail", "texture_detail",
             "water_detail", "shader_detail", "shadow_detail", "environment_detail", "anisotropy",
-            "soft_shadows", "heat_distortion", "bloom", "ambient_occlusion",
+            "soft_shadows", "heat_distortion", "bloom", "ambient_occlusion", "overlay_anchor",
         ];
         self.lines
             .iter()
@@ -466,6 +466,7 @@ upscaler=off
              upscale_quality=quality
 render_scale=100
 bloom=1
+overlay_anchor=bottom_left
 hardware_mouse=1
 ",
         )

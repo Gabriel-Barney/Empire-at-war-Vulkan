@@ -483,6 +483,7 @@ struct TacticalHudStats {
     bool bombard_bar = false;           // #717 pb_switch_recharge drawn
     uint32_t objectives = 0, objective_lines = 0;
     uint32_t battle_info = 0;           // #691 objectives drawn in the battle-info section
+    Vec2f objectives_min{}, objectives_max{};  // the objectives box, canvas units (both 0 = not drawn)
     bool drag_box = false;              // drag-select box drawn
     uint32_t wings = 0;                 // [port: Gabriel] squadron wing buttons drawn
     uint32_t fleet_tabs = 0;            // [port: Gabriel] fleet group header tabs drawn whose centre hits them (#598)

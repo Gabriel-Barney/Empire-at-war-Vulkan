@@ -632,6 +632,7 @@ bool galactic_radar_click(const GalacticRadarFit& fit, Vec2f at, Vec2f size, Vec
 struct GalacticHudStats {
     uint32_t labels = 0, label_icons = 0, buttons = 0, build_buttons = 0, queue_entries = 0, fleet_slots = 0,
              land_slots = 0, garrison_pads = 0, objectives = 0, hit_boxes = 0, ability_rows = 0, radar_blips = 0;
+    Vec2f objectives_min{}, objectives_max{};  // the objectives panel, canvas units (both 0 = not drawn)
     uint32_t battle_info = 0;  // #691 objectives drawn in the battle-info section
     uint32_t garrison_icons = 0, stack_icons = 0;  // planet icons (OI 2026-10-28)
     uint32_t fleet_names = 0;                      // [port] #157 named fleets' labels under their map buttons

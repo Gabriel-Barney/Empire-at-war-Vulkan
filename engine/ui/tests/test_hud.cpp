@@ -2463,6 +2463,8 @@ void test_tactical_panels() {
     hud.build(fr, {}, {});
     CHECK(hud.stats().objectives == 2 && hud.stats().objective_lines >= 3);
     const float right = 0.5f * hud.canvas().width - 24.0f;
+    CHECK(hud.stats().objectives_max.x == right && hud.stats().objectives_min.x < right - 200.0f &&
+          hud.stats().objectives_max.y > hud.stats().objectives_min.y);
     bool backing = false, rule = false, grey = false;
     for (const HudQuad& q : hud.draw_list().items(3, HudList::Alpha))
         backing = backing || (std::fabs(q.max.x - right) < 0.01f && q.min.y < -0.4f * hud.canvas().height && q.max.x - q.min.x > 200.0f);

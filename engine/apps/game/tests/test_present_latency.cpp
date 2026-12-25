@@ -1,7 +1,7 @@
 // alamo_game_present_latency_tests (#1933, Simulation 16, data-free):
 // Tests PresentLatencyTracker end-to-end correlation, percentiles, sim-display phase,
 // refusal accounting, missing present_wait2 fallback, swapchain pause/retire,
-// bounded queue overflow, CSV output, and prompt stop_and_join().
+// bounded queue overflow, CSV output, and prompt stop_and_join(); #2009 the spacing of frames on screen and of the motion they draw.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -16,6 +16,7 @@
 #include <thread>
 #include <vector>
 
+#include "../app/motion_clock.hpp"
 #include "../app/present_latency.hpp"
 #include "alamo/test/support.hpp"
 
@@ -235,7 +236,7 @@ void test_write_csv_exact_header_and_rows() {
     tracker.record_request_enqueued(9, 90 * kMs, 2);
     tracker.record_request_scheduled(9, 4);
     tracker.record_tick_published(4, 100 * kMs);
-    tracker.record_frame_presented(1, 1, 1, 4, 102 * kMs, 105 * kMs, true);
+    tracker.record_frame_presented(1, 1, 1, 4, 102 * kMs, 105 * kMs, true, {true, 3.5, 33.0});
     CHECK(wait_until_completed(tracker, 1));
     tracker.record_frame_presented(2, 1, 2, 4, 112 * kMs, 115 * kMs, false);
     tracker.stop_and_join();
@@ -254,12 +255,104 @@ void test_write_csv_exact_header_and_rows() {
     const std::string want_header =
         "frame,swapchain_gen,present_id,sim_tick,pub_completed_ns,submit_ns,present_call_ns,"
         "display_complete_ns,publish_to_display_ms,present_to_display_ms,request_id,enqueue_ns,"
-        "input_to_display_ms,sim_display_phase_ms,used_present_wait2";
+        "input_to_display_ms,sim_display_phase_ms,used_present_wait2,steady,drawn_tick,tick_period_ms";
     CHECK(header == want_header);
     CHECK(row1.rfind("1,1,1,4,", 0) == 0);
-    CHECK(row1.ends_with(",1"));
+    CHECK(row1.ends_with(",1,1,3.5000,33.0000"));
     CHECK(row2.rfind("2,1,2,4,", 0) == 0);
-    CHECK(row2.ends_with(",0"));
+    CHECK(row2.ends_with(",0,0,-1.0000,0.0000"));
+}
+
+// #2009 One frame shown at each of `display_ms`, drawing the sim tick beside it, through the tracker's clock.
+struct Shown {
+    double display_ms = 0.0, tick = -1.0;
+    bool steady = true;
+    double period_ms = 10.0;
+};
+PresentLatencySummary summary_of(const std::vector<Shown>& frames, uint32_t refresh_hz) {
+    PresentLatencyTracker tracker;
+    std::atomic<int64_t> now{0};
+    tracker.set_clock([&now] { return now.load(); });
+    tracker.set_refresh_hz(refresh_hz);
+    tracker.start([](uint64_t, uint64_t, uint64_t, bool& out_retired) {
+        out_retired = false;
+        return true;
+    });
+    for (size_t i = 0; i < frames.size(); ++i) {
+        now.store(static_cast<int64_t>(frames[i].display_ms * 1e6));
+        tracker.record_frame_presented(i, 1, i + 1, 0, 1, 2, true, {frames[i].steady, frames[i].tick, frames[i].period_ms});
+        CHECK(wait_until_completed(tracker, i + 1));
+    }
+    tracker.stop_and_join();
+    CHECK(tracker.format_summary().find("\ndisplay_intervals: refresh_hz=" + std::to_string(refresh_hz) + " count=") != std::string::npos);
+    return tracker.summary();
+}
+
+void test_display_intervals() {
+    alamo::test::section("display_intervals");
+    // 50 Hz: even, even, one refresh shown again, one frame replaced 1 ms later, then the rest of that refresh.
+    const PresentLatencySummary s =
+        summary_of({{1000, 10}, {1020, 12}, {1040, 14}, {1080, 17}, {1081, 18.1}, {1100, 20}}, 50);
+    CHECK(s.refresh_hz == 50 && s.intervals.count == 5);
+    CHECK(near(s.intervals.mean_ms, 20.0) && near(s.intervals.stddev_ms, std::sqrt((400.0 + 361.0 + 1.0) / 5.0)));
+    CHECK(near(s.intervals.p99_ms, 40.0) && near(s.intervals.max_ms, 40.0));
+    CHECK(s.intervals.repeated_refreshes == 1 && s.intervals.replaced_frames == 1);
+    // The sim time drawn moved by 20, 20, 30, 11, 19 ms: off by 0, 0, -10, 10, 0.
+    CHECK(s.intervals.motion_count == 5 && near(s.intervals.motion_stddev_ms, std::sqrt(200.0 / 5.0)));
+    CHECK(near(s.intervals.motion_p99_ms, 10.0) && near(s.intervals.motion_max_ms, 10.0));
+
+    // Loads do not count, nor the step out of one; without a tick there is no motion figure; an unknown refresh rate
+    // gives no refresh counts.
+    const PresentLatencySummary load = summary_of({{1000, -1, false}, {1900, -1, false}, {2000}, {2010}, {2040}}, 0);
+    CHECK(load.intervals.count == 2 && near(load.intervals.mean_ms, 20.0) && near(load.intervals.max_ms, 30.0));
+    CHECK(load.intervals.repeated_refreshes == 0 && load.intervals.replaced_frames == 0 && load.intervals.motion_count == 0);
+
+    // A change of game speed is no jump in the motion: that pair has no motion figure.
+    const PresentLatencySummary faster = summary_of({{1000, 3000}, {1010, 3001}, {1020, 3003, true, 5.0}, {1030, 3005, true, 5.0}}, 100);
+    CHECK(faster.intervals.count == 3 && faster.intervals.motion_count == 2 && near(faster.intervals.motion_max_ms, 0.0));
+
+    // A frame without a display time, and a new swapchain, break the chain.
+    std::vector<PresentLatencySample> rows(6);
+    for (size_t i = 0; i < rows.size(); ++i) {
+        rows[i].present_id = i + 1;
+        rows[i].swapchain_gen = i < 4 ? 1 : 2;
+        rows[i].display_complete_ns = static_cast<int64_t>(1000 + 10 * i) * kMs;
+        rows[i].motion.steady = true;
+    }
+    rows[1].display_complete_ns = 0;
+    CHECK(alamo::game::display_intervals(rows, 100).count == 2);  // 3 -> 4 and 5 -> 6
+    CHECK(alamo::game::display_intervals({}, 100).count == 0);
+}
+
+// #2009 A 144 Hz display (6.94 ms) with a tick on the first frame at least 33 ms after the last: every 5 frames.
+void test_motion_clock_draws_even_steps() {
+    alamo::test::section("motion_clock_draws_even_steps");
+    using namespace std::chrono;
+    alamo_game_app::MotionClock clock;
+    const steady_clock::time_point t0 = steady_clock::time_point{} + hours(1);
+    clock.begin_frame(t0);
+    CHECK(clock.alpha(33.0) == 1.0f && clock.tick_interval_ms() == 0.0);  // no tick yet
+    CHECK(clock.now_ns() == static_cast<uint64_t>(duration_cast<nanoseconds>(t0.time_since_epoch()).count()));
+    clock.restart();
+    double ticks = 0.0, before = 0.0;
+    for (int frame = 1; frame <= 40; ++frame) {
+        clock.begin_frame(t0 + microseconds(6944 * frame));
+        if (frame % 5 == 0) {
+            clock.tick();
+            ++ticks;
+        }
+        const double drawn = ticks + static_cast<double>(clock.alpha(33.0));
+        if (frame > 5) CHECK(near(drawn - before, 0.2));  // a fifth of a tick each frame, across the ticks too
+        before = drawn;
+    }
+    CHECK(near(clock.tick_interval_ms(), 34.72));
+    clock.begin_frame(t0 + seconds(5));  // a stall: held at the last tick, not past it
+    CHECK(clock.alpha(33.0) == 1.0f);
+    clock.tick();
+    clock.begin_frame(t0 + seconds(5) + milliseconds(33));  // the stall is no tick interval: two periods at most
+    CHECK(near(clock.alpha(33.0), 0.5));
+    clock.restart();
+    CHECK(clock.alpha(33.0) == 1.0f);
 }
 
 void test_stop_and_join_wakes_blocked_watcher() {
@@ -354,6 +447,8 @@ int main() {
     test_swapchain_pause_and_retired_waits();
     test_bounded_queue_drops_oldest();
     test_write_csv_exact_header_and_rows();
+    test_display_intervals();
+    test_motion_clock_draws_even_steps();
     test_stop_and_join_wakes_blocked_watcher();
     test_land_skirmish_latency_and_immediate_feedback_1934();
     return alamo::test::report("alamo_game_present_latency_tests");

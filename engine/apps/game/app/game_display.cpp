@@ -482,6 +482,7 @@ std::string default_video_profile_path() {
 }
 
 using Display = VideoFields<VideoProfile>;
+constexpr const char* kOverlayAnchorKey = "overlay_anchor";
 
 GameViewRect game_view_rect(uint32_t win_w, uint32_t win_h, bool widescreen) {
     GameViewRect r{0, 0, win_w, win_h};
@@ -592,6 +593,8 @@ bool load_video_profile(const std::string& path, VideoProfile& p) {
         if (const std::optional<int32_t> u = parse_upscaler(it->second)) Display::upscaler(p) = *u;
     if (auto it = kv.find(Display::quality.key); it != kv.end())
         if (const std::optional<int32_t> q = parse_upscale_quality(it->second)) Display::quality(p) = *q;
+    if (auto it = kv.find(kOverlayAnchorKey); it != kv.end())
+        if (const std::optional<OverlayAnchor> a = parse_overlay_anchor(it->second)) p.overlay_anchor = *a;
     return true;
 }
 
@@ -615,6 +618,7 @@ bool save_video_profile(const std::string& path, const VideoProfile& p) {
     write(Display::aa.key, aa_mode_name(Display::aa(p)));
     write(Display::upscaler.key, upscaler_name(Display::upscaler(p)));
     write(Display::quality.key, upscale_quality_name(Display::quality(p)));
+    write(kOverlayAnchorKey, overlay_anchor_name(p.overlay_anchor));
     const auto integer = [&](const auto& row) { write(row.key, p.advanced.*row.field); };
     const auto check = [&](const auto& row) { write(row.key, row(p.advanced) ? 1 : 0); };
     for (const auto& row : kAdvLevels) integer(row);

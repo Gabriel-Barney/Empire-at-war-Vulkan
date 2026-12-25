@@ -19,6 +19,7 @@
     {"flag": "--movie", "value": true, "one_of": [], "positive": false},
     {"flag": "--no-intro", "value": false, "one_of": [], "positive": false},
     {"flag": "--attract", "value": false, "one_of": [], "positive": false},
+    {"flag": "--vsync", "value": false, "one_of": [], "positive": false},
     {"flag": "--mailbox", "value": false, "one_of": [], "positive": false},
     {"flag": "--immediate", "value": false, "one_of": [], "positive": false},
     {"flag": "--frame-cap", "value": true, "one_of": [], "positive": false},
