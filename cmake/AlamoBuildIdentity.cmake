@@ -7,7 +7,7 @@ set(ALAMO_BUILD_LTO "none")
 if(ALAMO_THINLTO)
   set(ALAMO_BUILD_LTO "thin")
 endif()
-set(ALAMO_BUILD_PROFILE "none")
+set(ALAMO_BUILD_PROFILE "${ALAMO_PROFILE_IDENTITY}")
 set(ALAMO_BUILD_INSTRUCTION_SET "sse2")
 
 configure_file(${CMAKE_CURRENT_LIST_DIR}/build_identity.hpp.in

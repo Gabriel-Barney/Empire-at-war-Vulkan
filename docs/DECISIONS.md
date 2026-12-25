@@ -122,6 +122,23 @@ Recommended option of #2128 (2026-12-25), pending Gabriel's review. Replaces MSV
   (deliberate crashes that ASan would intercept). A test that ASan slows far past its plain limit gets an ASan-only limit
   (`alamo_asan_test_limits`, with its measured times), never a higher global one (#1834).
 
+## Packages use a recorded gameplay profile
+
+Recommended option of #2131 (2026-12-25), pending Gabriel's review.
+
+- **Trained locally, checked in.** `dev.cmd train-profile` writes `cmake/package.profdata`, because the release runner has no
+  game data. How and when to retrain is in `docs/DEVELOPMENT.md` "Package profile".
+- **Only the `package` preset uses it** (`ALAMO_PROFILE`, `cmake/AlamoProfile.cmake`). Daily builds and `landing` do not.
+- **A stale profile never fails a build.** Clang ignores the counts of a function whose control flow changed and warns;
+  `dev.cmd package` prints the share of functions that still match.
+- **Code the training never ran is not treated as cold.** The profile leaves such functions out (`--sparse`). With their zero
+  counts clang would move them to the cold section and optimise them for size, although they may be a mod's hot path.
+- **The profile fits any checkout.** Clang puts the source path in the names of file-local functions, and a hash of it in
+  every name from an anonymous namespace. `-static-func-strip-dirname-prefix` and `-ffile-prefix-map` do not change that
+  hash, so `tools/profile_compile.py` passes the source relative to the build folder. The build folder must therefore
+  stay directly under the root, as `build-package` and `build-profile` are.
+- **The unsupported-CPU check has no counters**: it runs before the C runtime, and the profile runtime, have started.
+
 ## No C-runtime math in sim code
 
 Gabriel, 2026-11-29. Was listed among the deferred side goals as "a C-runtime math ban in sim folders"; it is a
@@ -1290,6 +1307,10 @@ the same text; its notification, which knows only the exit code, says that the c
 The check tests AVX2, what a compiler may use with it (FMA, BMI1, BMI2, LZCNT, MOVBE, F16C) and that Windows saves the
 AVX registers. It is off (`ALAMO_REQUIRE_AVX2` in `engine/apps/cpu_check/CMakeLists.txt`) while the engine is built for
 the x64 baseline, so no player is turned away. `ALAMO_CPU_CHECK_TEST=cpu` or `=windows` makes it fail for a test.
+
+AVX2 as the baseline was tried and not adopted (#2130, recommended option, pending Gabriel's review). On top of ThinLTO the
+mean tick moved by -0.6 to +1.3 % on three retail scenes and a Thrawn's Revenge fleet battle, which is noise, and it would
+have turned players away for that. Try it again if the engine gains code written for wide vectors.
 
 ## GPU device loss: save, say so, exit
 
