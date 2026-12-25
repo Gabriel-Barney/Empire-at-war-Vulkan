@@ -174,7 +174,7 @@ public:
 
     DeviceLoss& device_loss() const { return device_loss_; }  // device_loss.hpp
     bool device_lost() const { return device_loss_.lost(); }
-    DeviceFault read_device_fault() const;  // VK_EXT_device_fault; asks the driver only once it has lost the device
+    DeviceFault read_device_fault() const;  // VK_EXT_device_fault, for a lost device
 
     // Debug-messenger entry (public for the C callback).
     void on_debug_message(VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT types,

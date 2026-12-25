@@ -741,7 +741,7 @@ DeviceFault Context::read_device_fault() const {
     DeviceFault out;
     if (!device_ || !vkd_.vkGetDeviceFaultInfoEXT) return out;
     out.status = DeviceFault::Status::Injected;
-    if (!device_loss_.lost() || device_loss_.injected()) return out;  // the call is valid on a lost device only
+    if (!device_loss_.lost() || device_loss_.injected()) return out;  // the driver may only be asked about a real loss
     out.status = DeviceFault::Status::Failed;
     auto counts = vk_struct<VkDeviceFaultCountsEXT>(VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT);
     if (vkd_.vkGetDeviceFaultInfoEXT(device_, &counts, nullptr) < 0) return out;

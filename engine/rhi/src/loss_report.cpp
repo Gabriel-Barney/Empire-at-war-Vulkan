@@ -56,7 +56,7 @@ std::string format_loss_report(const LossReport& r) {
     out += "\nlast GPU pass begun and not ended: ";
     if (r.frames.empty()) out += "unknown, no breadcrumbs\n";
     else if (!open.pass) out += "none, every pass that began had ended\n";
-    else out += open.pass->pass + " (frame " + std::to_string(open.frame->frame) + ")\n";
+    else out += open.pass->pass + " (frame " + std::to_string(open.frame->frame) + "), or the pass recorded right after it\n";
     if (open.pass) {
         const std::vector<std::string>& effects = open.pass->effects;
         out += "effects it drew with: ";

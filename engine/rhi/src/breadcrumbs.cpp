@@ -27,12 +27,14 @@ void Breadcrumbs::shutdown() {
     alloc_ = nullptr;
     ctx_ = nullptr;
     slots_.clear();
+    open_.clear();
     current_ = marks_ = 0;
 }
 
 void Breadcrumbs::begin_frame(uint32_t slot, uint64_t frame) {
     if (slot >= slots_.size()) return;
     current_ = slot;
+    open_.clear();
     slots_[slot].frame = frame;
     slots_[slot].mark = ++marks_;
     slots_[slot].passes.clear();
@@ -52,6 +54,8 @@ void Breadcrumbs::write(VkCommandBuffer cmd, uint32_t word) {
                                                       VK_ACCESS_2_NONE);
     cmd_barrier(fn, cmd, {}, {}, {&after_all, 1});
     fn.vkCmdFillBuffer(cmd, buffer_.handle, offset, sizeof(uint32_t), mark);
+    // A stuck frame never gets to end_frame(). Once a pass is enough: the barrier covers the end markers before it too.
+    if (word % 2 == 0) show_host(cmd);
 }
 
 uint32_t Breadcrumbs::begin_pass(VkCommandBuffer cmd, const char* name) {
@@ -59,34 +63,34 @@ uint32_t Breadcrumbs::begin_pass(VkCommandBuffer cmd, const char* name) {
     std::vector<const char*>& passes = slots_[current_].passes;
     const auto pass = static_cast<uint32_t>(passes.size());
     passes.push_back(name);
+    open_.push_back(pass);
     write(cmd, pass * 2);
     return pass;
 }
 
 void Breadcrumbs::end_pass(VkCommandBuffer cmd, uint32_t pass) {
-    if (pass != UINT32_MAX) write(cmd, pass * 2 + 1);
+    if (pass == UINT32_MAX) return;
+    std::erase(open_, pass);
+    write(cmd, pass * 2 + 1);
 }
 
-void Breadcrumbs::note_effect(const char* pass, std::string_view effect) {
-    if (slots_.empty()) return;
+void Breadcrumbs::note_effect(std::string_view effect) {
+    if (open_.empty()) return;
     std::vector<Slot::Effect>& effects = slots_[current_].effects;
-    for (const Slot::Effect& e : effects)
-        if (e.key == effect.data() && std::strcmp(e.pass, pass) == 0) return;
-    effects.push_back({pass, effect.data(), std::string(effect)});
+    const uint32_t pass = open_.back();
+    if (std::none_of(effects.rbegin(), effects.rend(), [&](const Slot::Effect& e) { return e.pass == pass && e.name == effect; }))
+        effects.push_back({pass, std::string(effect)});
 }
 
-void Breadcrumbs::end_frame(VkCommandBuffer cmd) {
-    if (slots_.empty()) return;
-    const VkBufferMemoryBarrier2 to_host = buffer_barrier(buffer_.handle, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+void Breadcrumbs::show_host(VkCommandBuffer cmd) {
+    const VkPipelineStageFlags2 written = marker_ext_ ? VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_2_CLEAR_BIT;
+    const VkBufferMemoryBarrier2 to_host = buffer_barrier(buffer_.handle, written, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                                                           VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
     cmd_barrier(ctx_->vkd(), cmd, {}, {&to_host, 1});
 }
 
-void cmd_hang_for_testing(const Context& ctx, VkCommandBuffer cmd) {
-    const auto ci = vk_struct<VkEventCreateInfo>(VK_STRUCTURE_TYPE_EVENT_CREATE_INFO);
-    VkEvent never = VK_NULL_HANDLE;  // leaked: the device does not outlive this
-    if (!vk_check(ctx.vkd().vkCreateEvent(ctx.device(), &ci, nullptr, &never), "vkCreateEvent")) return;
-    ctx.vkd().vkCmdWaitEvents(cmd, 1, &never, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, nullptr, 0, nullptr, 0, nullptr);
+void Breadcrumbs::end_frame(VkCommandBuffer cmd) {
+    if (!slots_.empty()) show_host(cmd);
 }
 
 std::vector<BreadcrumbFrame> Breadcrumbs::read() const {
@@ -106,7 +110,7 @@ std::vector<BreadcrumbFrame> Breadcrumbs::read() const {
             crumb.begun = w[0] == slot.mark;
             crumb.ended = w[1] == slot.mark;
             for (const Slot::Effect& e : slot.effects)
-                if (crumb.pass == e.pass) crumb.effects.push_back(e.name);
+                if (e.pass == p) crumb.effects.push_back(e.name);
         }
         out.push_back(std::move(f));
     }

@@ -230,6 +230,7 @@ public:
     // collect_released() (called by draw()/render() after begin_frame, or by the caller) retires them.
     // Without a frame ring (set_frame_ring(nullptr)) the caller guarantees an idle GPU at destroy time.
     void set_frame_ring(const rhi::FrameRing* ring) { ring_ = ring; }
+    void set_breadcrumbs(rhi::Breadcrumbs* crumbs) { crumbs_ = crumbs; }
     uint32_t collect_released();  // returns slots retired; destroys the images whose slots retired
     size_t buffers_pending();     // destroy_model() buffers waiting for their frames to retire
     uint32_t textures_resident() const { return table_.slots().live(); }
@@ -419,17 +420,21 @@ private:
     uint8_t render_pass_ = 0;
     rhi::BindlessTextureTable table_;
     const rhi::FrameRing* ring_ = nullptr;
-    struct Deferred {
-        rhi::Image image;
-        uint64_t retire = 0;
+    rhi::Breadcrumbs* crumbs_ = nullptr;
+    struct Deferred {  // released, destroyed once the ring passes `retire`
+        struct Image {
+            rhi::Image image;
+            uint64_t retire = 0;
+        };
+        struct Buffer {
+            rhi::Buffer buffer;
+            uint64_t retire = 0;
+        };
+        std::vector<Image> images;
+        std::vector<Buffer> buffers;  // destroy_model() vertex / index buffers
+        std::mutex mutex;             // guards both
     };
-    std::vector<Deferred> deferred_images_;  // released, destroyed once the ring passes `retire`
-    struct DeferredBuffer {
-        rhi::Buffer buffer;
-        uint64_t retire = 0;
-    };
-    std::vector<DeferredBuffer> deferred_buffers_;  // destroy_model() vertex/index buffers, same rule
-    std::mutex deferred_mutex_;                     // guards deferred_images_ and deferred_buffers_
+    Deferred deferred_;
     void release_buffer(rhi::Buffer& b);
     std::vector<DrawListEntry> last_list_;
     // Frame graph state.
@@ -571,6 +576,9 @@ private:
     };
     bool build(rhi::Frame& frame, const ViewMatrices& view, std::span<const Instance> instances, DrawMode mode,
                const RecordOptions& opts, Built& out, DrawStats& st, bool main_list = true, const SideView& side = {});
+    void note_effects(const Built& b, size_t begin, size_t end) const;  // the items', in the breadcrumbs' open pass
+    // record_range: note_effects, then record_items (which any thread may call).
+    void record_items(VkCommandBuffer cmd, const Built& b, size_t begin, size_t end, uint32_t width, uint32_t height, bool set_viewport) const;
     void record_range(VkCommandBuffer cmd, const Built& b, size_t begin, size_t end, uint32_t width, uint32_t height,
                       bool set_viewport) const;
 };

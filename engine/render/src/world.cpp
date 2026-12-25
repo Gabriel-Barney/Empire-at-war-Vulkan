@@ -1115,7 +1115,7 @@ bool RendererCore::world_prepass(rhi::Frame& frame, VkCommandBuffer cmd, const V
     xo.post = false;
 
     rhi::GpuTimer* const gt = opts.gpu_timer && opts.gpu_timer->enabled() ? opts.gpu_timer : nullptr;
-    const rhi::PassMarks marks{gt, opts.breadcrumbs};
+    const rhi::PassMarks marks{gt, crumbs_};
     // ---- Sky cube: the skydome objects into the 6 faces (re-rendered when the environment / sky list changed).
     bool sky_ready = true;
     for (const Instance& s : w.sky_) sky_ready = sky_ready && s.model && s.model->resident();

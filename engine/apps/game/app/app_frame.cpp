@@ -266,7 +266,6 @@ bool App::render_frame() {
     gro.render_scale = bro.render_scale = render_scale_value(display_.profile.advanced.render_scale);
     rhi::GpuTimer* const gpu_timer = bench_active() ? bench_gpu_timer() : live_gpu_timer();
     gro.gpu_timer = bro.gpu_timer = gpu_timer;  // renderer GPU pass scopes
-    gro.breadcrumbs = bro.breadcrumbs = &gpu_.crumbs;
     const rhi::PassMarks marks{gpu_timer, &gpu_.crumbs};
     if (galactic) {
         ui::CameraParams cp = gview_.camera_params(w, h);
@@ -567,7 +566,10 @@ bool App::render_frame() {
     ht.after = gamma != 1.0f ? rhi::ImageState::ShaderRead : rhi::ImageState::TransferSrc;
     render::DrawStats shell_stats{};
     rhi::GpuPassScope hud_gpu_scope(marks, cmd, "hud");
-    if (frames_ == opt_.hang_gpu && opt_.hang_gpu) rhi::cmd_hang_for_testing(ctx_, cmd);
+    if (opt_.hang_gpu && frames_ >= opt_.hang_gpu) {
+        rhi::cmd_hang_for_testing(ctx_, cmd);
+        opt_.hang_gpu = 0;
+    }
     const auto hr0 = Clock::now();
     const bool hud_ok = gpu_.hud.record(
              *f, cmd, ht, *canvas, hud_list, ui_.fonts.get(),

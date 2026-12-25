@@ -8,8 +8,9 @@
 //   crumbs.read()                                                // at any time, also on a lost device
 //
 // Both words are written once everything recorded before them has finished, so the last pass begun and not ended is the one
-// the GPU is in. VK_AMD_buffer_marker does that without holding any work back. Without it a marker is an execution barrier
-// into a vkCmdFillBuffer: only transfer commands wait for it.
+// the GPU stopped in. One exception: a pass does not wait for its own begin marker, so a fault in work that overlaps the
+// pass before it can be reported as that earlier pass. VK_AMD_buffer_marker holds no work back. Without it a marker is an
+// execution barrier into a vkCmdFillBuffer, and later transfers wait for it.
 //
 // Not thread-safe: the thread that records the frame's primary command buffer owns it.
 #pragma once
@@ -33,7 +34,7 @@ public:
     Breadcrumbs& operator=(const Breadcrumbs&) = delete;
 
     // allow_marker_extension false: the portable path even where VK_AMD_buffer_marker is there (tests).
-    bool init(Context& ctx, Allocator& alloc, uint32_t frames_in_flight, uint32_t max_passes = 64, bool allow_marker_extension = true);
+    bool init(Context& ctx, Allocator& alloc, uint32_t frames_in_flight, uint32_t max_passes = 256, bool allow_marker_extension = true);
     void shutdown();  // the GPU has finished with the last frame
 
     // The slot's previous frame has completed (FrameRing::begin_frame guarantees it).
@@ -41,9 +42,8 @@ public:
     // Outside rendering. Passes past max_passes are not marked (UINT32_MAX).
     uint32_t begin_pass(VkCommandBuffer cmd, const char* name);
     void end_pass(VkCommandBuffer cmd, uint32_t pass);
-    // `pass` (its begin_pass name) of the current frame draws with this effect; repeats are ignored. The view must stay valid
-    // until the next begin_frame().
-    void note_effect(const char* pass, std::string_view effect);
+    // What is recorded now draws with this effect: noted once, in the pass begun last and not ended.
+    void note_effect(std::string_view effect);
     void end_frame(VkCommandBuffer cmd);  // after the last pass: the host may read what the GPU wrote
 
     std::vector<BreadcrumbFrame> read() const;  // the slots' frames, oldest first
@@ -54,18 +54,19 @@ private:
         uint32_t mark = 0;                 // the word the GPU writes: unlike any this slot had before
         std::vector<const char*> passes;   // string literals
         struct Effect {
-            const char* pass;
-            const char* key;   // the noted view's data: tells a repeat without comparing text
-            std::string name;  // its own copy: the material may be gone when the loss is reported
+            uint32_t pass;
+            std::string name;  // a copy: the material may be gone when the loss is reported
         };
         std::vector<Effect> effects;
     };
-    void write(VkCommandBuffer cmd, uint32_t word);
+    void write(VkCommandBuffer cmd, uint32_t word);  // even words begin a pass, odd ones end it
+    void show_host(VkCommandBuffer cmd);
 
     Context* ctx_ = nullptr;
     Allocator* alloc_ = nullptr;
     Buffer buffer_;
     std::vector<Slot> slots_;
+    std::vector<uint32_t> open_;  // the current frame's passes begun and not ended, innermost last
     uint32_t max_passes_ = 0, current_ = 0, marks_ = 0;
     bool marker_ext_ = false;
 };
@@ -97,9 +98,5 @@ private:
     uint32_t pass_;
     GpuTimerScope timer_;
 };
-
-// Test hook: the GPU stops here for good (it waits for an event nobody sets), so the driver resets the device after its
-// time limit. That reset is real: every program using the GPU sees it.
-void cmd_hang_for_testing(const Context& ctx, VkCommandBuffer cmd);
 
 }  // namespace alamo::rhi

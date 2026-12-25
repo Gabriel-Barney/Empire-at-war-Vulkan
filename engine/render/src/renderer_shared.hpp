@@ -88,9 +88,6 @@ void xt_images(const RendererCore::XTemplate& t, const RendererCore::XTemplate::
 materials::CullMode mirrored_cull(materials::CullMode c);
 bool is_fow_binding(const materials::SamplerBinding& sb);
 void count_items(const RendererCore::Built& bl, size_t b, size_t e, DrawStats& st);
-// The effects items [b, e) draw with, for the breadcrumbs of `pass`. Null crumbs: nothing.
-void note_effects(rhi::Breadcrumbs* crumbs, const char* pass, const RendererCore::Built& bl, size_t b, size_t e);
-void note_effect(rhi::Breadcrumbs* crumbs, const char* pass, const materials::MaterialEffect* effect);
 
 }  // namespace alamo::render::detail
 

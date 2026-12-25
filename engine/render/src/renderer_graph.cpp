@@ -114,6 +114,7 @@ ViewMatrices prim_camera(uint32_t width, uint32_t height) {
 // with the target's Y-flipped viewport. False (nothing drawn) while the program / pipeline is compiling.
 bool RendererCore::translated_state(const PostSpec& s, XConstCache* cache, GeoState& out) {
     if (!s.fx || !s.pass || !s.fx->effect || !s.pass->vs_plan || !s.pass->ps_plan) return false;
+    if (crumbs_) crumbs_->note_effect(s.fx->name);
     const bool geometry = s.vb != VK_NULL_HANDLE;
     XConstCache local;
     XConstCache& cc = cache ? *cache : local;
@@ -737,7 +738,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     const size_t s0 = bucket_begin(b.items, PhaseBucket::Shadow), s1 = bucket_begin(b.items, PhaseBucket::Water);
     const size_t h0 = bucket_begin(b.items, PhaseBucket::Heat);
     rhi::GpuTimer* const gt = opts.gpu_timer && opts.gpu_timer->enabled() ? opts.gpu_timer : nullptr;
-    const rhi::PassMarks marks{gt, opts.breadcrumbs};
+    const rhi::PassMarks marks{gt, crumbs_};
     // R4 scene hook (particles): compute before any pass; draws after the Water / Transparent / Heat mesh items.
     const bool taa_on = (opts.taa || fsr_on) && taa_;  // TAA or an upscaler reads the depth of `out` at the end of the frame
     SceneHook* const hook = scene_hook_;
@@ -802,6 +803,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
             }
         }
         const bool secondaries = chunks.size() > 1;
+        if (secondaries) note_effects(b, begin, end);
         if (secondaries) ops.flags = VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT;
         begin_target(fn, primary, scene, ops);
         if (!secondaries) {
@@ -824,7 +826,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
                 for (uint32_t c = cb; c < ce; ++c) {
                     VkCommandBuffer sc = frame.secondary(slot, inh);
                     if (!sc) continue;
-                    record_range(sc, b, chunks[c].first, chunks[c].second, W, H, true);
+                    record_items(sc, b, chunks[c].first, chunks[c].second, W, H, true);
                     fn.vkEndCommandBuffer(sc);
                     secs[c] = sc;
                 }
@@ -863,7 +865,6 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     // Transparent) with its camera.
     const bool flares = mode == DrawMode::Lit && flares_init_;
     if (flares) collect_lens_flares(sky, view, opts.space);
-    note_effects(marks.crumbs, "scene.background", skyb, 0, skyb.items.size());
     if (!skyb.items.empty() || space_fow) {
         rhi::RenderingOps background = next_scene_ops(true);
         background.store_depth = false;  // the next scene pass clears it
@@ -895,6 +896,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
             begin_target(fn, primary, scene, layer_ops);
             SceneHookPass hp = scene_pass;
             hp.layer = layer;
+            if (crumbs_) crumbs_->note_effect("(particles)");
             hook->draw(hp);
             scene.end_rendering(fn, primary);
         }
@@ -905,7 +907,6 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     if (world_on) {
         const rhi::GpuPassScope terrain_scope(marks, primary, "scene.terrain");
         begin_target(fn, primary, scene, next_scene_ops(true));
-        for (const auto* fx : {world_->terrain_fx_.get(), world_->baked_fx_.get()}) note_effect(marks.crumbs, "scene.terrain", fx);
         world_draw_terrain(frame, primary, view, W, H, opts.tactical_overview ? TerrainView::Overview : TerrainView::Main);
         world_draw_decorations(frame, primary, view, W, H);
         scene.end_rendering(fn, primary);
@@ -927,14 +928,11 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     rhi::GpuPassScope shadow_scope(marks, primary, "scene.shadows");
     if (!record_pass(opaque_end, m1_end, shadow_ops)) return false;
     count_items(b, 0, m1_end, st);
-    note_effects(marks.crumbs, "scene.opaque", b, 0, s0);
-    note_effects(marks.crumbs, "scene.shadows", b, s0, m1_end);
     if (!shadows_on) st.not_drawn += static_cast<uint32_t>(s1 - s0);
     // 3. Stencil darken (after the Shadow bucket, only if volumes were drawn).
     if (shadows_on && s1 > s0) {
         const materials::MaterialEffect* dk = post_effect(soft_on ? 1 : 0);
         bool ok = false;
-        note_effect(marks.crumbs, "scene.shadows", dk);
         if (dk) {
             rhi::RenderingOps darken;
             if (soft_on && msaa) darken.resolve_color = &tg_.scene_tex;  // what the blur below reads
@@ -958,7 +956,6 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
                 scene.set_color_state(rhi::ImageState::ColorAttachment);
             }
             const materials::MaterialEffect* fb = post_effect(2);
-            note_effect(marks.crumbs, "scene.shadows", fb);
             ok = false;
             if (fb)
                 for (const auto& p : fb->passes)
@@ -1017,7 +1014,6 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     if (world_on) {
         const rhi::GpuPassScope water_scope(marks, primary, "scene.water");
         begin_target(fn, primary, scene, runs.empty() ? last_ops : rhi::RenderingOps{});
-        note_effect(marks.crumbs, "scene.water", world_->water_fx_.get());
         world_draw_water(frame, primary, view, W, H);
         world_draw_water_tracks(frame, primary, view, W, H);  // decoration type 5 right after the water
         scene.end_rendering(fn, primary);
@@ -1057,6 +1053,7 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
                 const rhi::GpuTimerScope hook_scope(hook_runs++ < kTimedHookRuns ? gt : nullptr, primary, "scene.particles");
                 SceneHookPass hp = scene_pass;
                 hp.bucket = run.bucket;
+                if (crumbs_) crumbs_->note_effect("(particles)");
                 hook->draw_range(hp, static_cast<uint32_t>(run.begin), static_cast<uint32_t>(run.end));
                 vp_dirty = true;
                 break;
@@ -1077,7 +1074,6 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     if (msaa && runs.empty() && !world_on) open_inline(last_ops);  // no last pass to end with the resolve: one for it alone
     close_inline();
     count_items(b, s1, h0, st);
-    note_effects(marks.crumbs, "scene.transparent", b, s1, h0);
     transparent_scope.close();
     scene_scope.close();
     // 5. Post: SceneTexture copy after Transparent, heat, bloom (legacy docs/re/RENDER.md 1.4/1.5, 4.4/4.5).
@@ -1113,11 +1109,11 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         if (hook_heat) {  // R4: heat particles after the heat meshes
             SceneHookPass hp = scene_pass;
             hp.bucket = PhaseBucket::Heat;
+            if (crumbs_) crumbs_->note_effect("(particles)");
             hook->draw(hp);
         }
         scene.end_rendering(fn, primary);
         count_items(b, h0, b.items.size(), st);
-        note_effects(marks.crumbs, "post", b, h0, b.items.size());
         if (msaa) {
             tg_.distortion.transition_color(fn, primary, rhi::ImageState::ShaderRead);
         } else {
@@ -1127,7 +1123,6 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         }
         // SceneHeat composite (DistortionAmount = FXO default 0.25 unless overridden).
         const materials::MaterialEffect* he = post_effect(4);
-        note_effect(marks.crumbs, "post", he);
         bool ok = false;
         if (he)
             for (const auto& p : he->passes)
@@ -1161,7 +1156,6 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     if (bloom_on) {
         // SceneBloom: p0 bright filter -> A (1/4), p1 x4 ping-pong (B, A, B, A), p2 screen-blend into the back buffer.
         const materials::MaterialEffect* bl = post_effect(3);
-        note_effect(marks.crumbs, "post", bl);
         const materials::ResolvedPass* bp[3] = {nullptr, nullptr, nullptr};  // the first three non-restore passes
         size_t nbp = 0;
         if (bl)

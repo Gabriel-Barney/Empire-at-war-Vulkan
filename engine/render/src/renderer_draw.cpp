@@ -1137,8 +1137,24 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
     return true;
 }
 
+void RendererCore::note_effects(const Built& b, size_t begin, size_t end) const {
+    if (!crumbs_) return;
+    const materials::MaterialEffect* last = nullptr;
+    for (size_t i = begin; i < end; ++i) {
+        const materials::MaterialEffect* effect = b.groups[b.items[i].group].g->effect.get();
+        if (effect && effect != last) crumbs_->note_effect(effect->name);
+        last = effect;
+    }
+}
+
 void RendererCore::record_range(VkCommandBuffer cmd, const Built& b, size_t begin, size_t end, uint32_t width, uint32_t height,
-                            bool set_viewport) const {
+                                bool set_viewport) const {
+    note_effects(b, begin, end);
+    record_items(cmd, b, begin, end, width, height, set_viewport);
+}
+
+void RendererCore::record_items(VkCommandBuffer cmd, const Built& b, size_t begin, size_t end, uint32_t width, uint32_t height,
+                                bool set_viewport) const {
     const rhi::DeviceFns& fn = ctx_->vkd();
     if (set_viewport) {
         // State does not inherit into secondaries: same Y-flipped viewport as begin_pass.
@@ -1276,20 +1292,6 @@ void RendererCore::record_range(VkCommandBuffer cmd, const Built& b, size_t begi
 }
 
 namespace detail {
-void note_effect(rhi::Breadcrumbs* crumbs, const char* pass, const materials::MaterialEffect* effect) {
-    if (crumbs && effect) crumbs->note_effect(pass, effect->name);
-}
-
-void note_effects(rhi::Breadcrumbs* crumbs, const char* pass, const RendererCore::Built& bl, size_t b, size_t e) {
-    if (!crumbs) return;
-    const materials::MaterialEffect* last = nullptr;
-    for (size_t i = b; i < e; ++i) {
-        const materials::MaterialEffect* effect = bl.groups[bl.items[i].group].g->effect.get();
-        if (effect != last) note_effect(crumbs, pass, effect);
-        last = effect;
-    }
-}
-
 void count_items(const RendererCore::Built& bl, size_t b, size_t e, DrawStats& st) {
     for (size_t i = b; i < e; ++i) {
         const RendererCore::Built::Item& it = bl.items[i];

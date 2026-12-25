@@ -503,7 +503,7 @@ void test_loss_report() {
     CHECK(open_pass(r.frames).pass == &r.frames[0].passes[3]);
     CHECK(format_loss_report(r) ==
           "reason: GPU device lost\nscreen: battle\n"
-          "\nlast GPU pass begun and not ended: scene.opaque (frame 7)\n"
+          "\nlast GPU pass begun and not ended: scene.opaque (frame 7), or the pass recorded right after it\n"
           "effects it drew with: MESHGLOSS, MESHBUMP\n"
           "GPU passes of the frames in flight, oldest first:\n"
           "  frame 7: frame [OPEN], world, scene [OPEN], scene.opaque [OPEN], hud [not begun]\n"
@@ -2119,12 +2119,14 @@ void test_breadcrumbs(Gpu& g, bool extension) {
                 const GpuPassScope scope(marks, cmd, pass);
                 if (stuck && std::strcmp(pass, "second") == 0)
                     fn.vkCmdWaitEvents(cmd, 1, &go, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, nullptr, 0, nullptr, 0, nullptr);
+                if (std::strcmp(pass, "second") == 0)
+                    for (int twice = 0; twice < 2; ++twice) crumbs.note_effect("MESHGLOSS");
                 record_begin(g, cmd, 0, 0, 1);
                 record_triangle(g, cmd, green);
                 fn.vkCmdEndRendering(cmd);
             }
+            crumbs.note_effect("in the frame, outside its passes");
         }
-        crumbs.note_effect("second", "MESHGLOSS");
         crumbs.end_frame(cmd);
         CHECK(ring.end_frame(*f));
     };

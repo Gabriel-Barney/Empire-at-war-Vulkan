@@ -1300,8 +1300,8 @@ void App::end_battle() {
 
 // --- The GPU device is lost (#1961, #1963) ---
 // No frame can be drawn again, but the simulation never needed the GPU. The game keeps the player's progress, writes a
-// report, says what happened and ends (docs/DECISIONS.md "GPU device loss: save, say so, exit"). Apart from
-// Context::read_device_fault nothing here may call Vulkan.
+// report, says what happened and ends (docs/DECISIONS.md "GPU device loss: save, say so, exit"). Of
+// Vulkan it may use only Context::read_device_fault and Breadcrumbs::read, which are made for a lost device.
 
 std::optional<RecoverySave> App::save_on_device_loss() {
     auto* live = game::live_session_host_ptr(session_ui_.live_sim);

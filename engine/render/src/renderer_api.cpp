@@ -94,6 +94,7 @@ const std::string& Renderer::waypoint_texture() const { return core_->waypoint_t
 void Renderer::release_beams() { core_->release_beams(); }
 
 void Renderer::set_frame_ring(const rhi::FrameRing* ring) { core_->set_frame_ring(ring); }
+void Renderer::set_breadcrumbs(rhi::Breadcrumbs* crumbs) { core_->set_breadcrumbs(crumbs); }
 uint32_t Renderer::collect_released() {
     assert(frame_thread_.on_owner() && "Renderer::collect_released: frame thread only");
     return core_->collect_released();

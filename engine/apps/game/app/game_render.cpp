@@ -126,6 +126,7 @@ bool GpuCore::init(rhi::Context& c, const GameData& d, jobs::JobSystem& j, const
         return false;
     }
     renderer.set_frame_ring(&ring);
+    renderer.set_breadcrumbs(&crumbs);
     ui::HudRendererDesc hd;
     hd.color_format = kColorFormat;
     hd.depth_format = kDepthFormat;

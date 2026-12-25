@@ -51,4 +51,9 @@ private:
     std::atomic<bool> injected_loss_{false};
 };
 
+// Test hook: the GPU stops here for good (it waits for an event nobody sets), so the driver resets the device after its
+// time limit. That reset is real: every program using the GPU sees it.
+class Context;
+void cmd_hang_for_testing(const Context& ctx, VkCommandBuffer cmd);
+
 }  // namespace alamo::rhi
