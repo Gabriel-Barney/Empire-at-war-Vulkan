@@ -11,6 +11,7 @@
 #include <thread>
 
 #include "alamo/audio/audio_system.hpp"
+#include "alamo/core/log.hpp"
 #include "alamo/crash/crash_handler.hpp"
 #include "alamo/game/exit_codes.hpp"
 
@@ -1299,8 +1300,8 @@ void App::end_battle() {
 
 // --- The GPU device is lost (#1961, #1963) ---
 // No frame can be drawn again, but the simulation never needed the GPU. The game keeps the player's progress, writes a
-// report, says what happened and ends (docs/DECISIONS.md "GPU device loss: save, say so, exit"). Nothing here may touch
-// Vulkan.
+// report, says what happened and ends (docs/DECISIONS.md "GPU device loss: save, say so, exit"). Apart from
+// Context::read_device_fault nothing here may call Vulkan.
 
 std::optional<RecoverySave> App::save_on_device_loss() {
     auto* live = game::live_session_host_ptr(session_ui_.live_sim);
@@ -1323,12 +1324,30 @@ void App::end_on_device_loss() {
                               : save->written ? "written: " + save->path
                                               : "not written: " + save->reason;
     const rhi::DeviceCaps& gpu = ctx_.caps();
-    char head[256];
-    std::snprintf(head, sizeof head, "reason: GPU device lost\ncall: %s\nframe: %" PRIu64 "\nscreen: %s\ndriver: 0x%08X, Vulkan %u.%u.%u\n",
-                  ctx_.device_loss().call(), frames_, screen_name(screen()), gpu.driver_version, VK_API_VERSION_MAJOR(gpu.api_version),
+    char driver[64];
+    std::snprintf(driver, sizeof driver, "0x%08X, Vulkan %u.%u.%u", gpu.driver_version, VK_API_VERSION_MAJOR(gpu.api_version),
                   VK_API_VERSION_MINOR(gpu.api_version), VK_API_VERSION_PATCH(gpu.api_version));
-    const std::string text = head + ("gpu: " + gpu.name) + "\nrecovery save: " + saved + "\n";
+    std::string mods;
+    for (const vfs::ModDescriptor& m : data_.mods) mods += (mods.empty() ? "" : ", ") + m.name + " (" + m.id + ")";
+    const SessionSpec* spec = active_spec();
+    rhi::LossReport r;
+    r.facts = {{"reason", "GPU device lost"},
+               {"call", ctx_.device_loss().call()},
+               {"frame", std::to_string(frames_)},
+               {"screen", screen_name(screen())},
+               {"game", !spec ? "none" : spec->kind == SessionKind::Campaign ? "campaign " + spec->campaign : "skirmish " + spec->skirmish_map},
+               {"map", bview_.active() ? bview_.map() : "none"},
+               {"mods in load order", mods.empty() ? "none" : mods},
+               {"gpu", gpu.name},
+               {"driver", driver},
+               {"recovery save", saved}};
+    r.frames = gpu_.crumbs.read();
+    r.fault = ctx_.read_device_fault();
+    if (!r.fault.vendor_binary.empty())
+        r.vendor_binary_file = crash::write_report("_gpu.bin", {reinterpret_cast<const char*>(r.fault.vendor_binary.data()), r.fault.vendor_binary.size()});
+    r.log = log::recent();
     // [port-text-end]
+    const std::string text = rhi::format_loss_report(r);
     const std::string report = crash::write_report("_gpu.txt", text);
     std::fprintf(stderr, "GPU device lost\n%sreport: %s\n", text.c_str(), report.empty() ? "not written" : report.c_str());
 

@@ -3,12 +3,14 @@
 #include <atomic>
 #include <cstdarg>
 #include <cstdio>
+#include <deque>
 #include <mutex>
 
 namespace alamo::log {
 namespace {
 std::mutex g_mu;
 Sink g_sink;
+std::deque<std::string> g_recent;
 std::atomic<int> g_min{static_cast<int>(Level::Info)};
 
 const char* level_name(Level l) {
@@ -39,13 +41,21 @@ Level min_level() { return static_cast<Level>(g_min.load()); }
 
 void write(Level level, std::string_view channel, std::string_view message) {
     if (static_cast<int>(level) < g_min.load(std::memory_order_relaxed)) return;
+    std::string line = "[";
+    line.append(level_name(level)).append("] ").append(channel).append(": ").append(message);
     std::lock_guard lk(g_mu);
+    if (g_recent.size() == kRecentLines) g_recent.pop_front();
+    const std::string& kept = g_recent.emplace_back(std::move(line));
     if (g_sink) {
         g_sink(level, channel, message);
         return;
     }
-    std::fprintf(stderr, "[%s] %.*s: %.*s\n", level_name(level), static_cast<int>(channel.size()),
-                 channel.data(), static_cast<int>(message.size()), message.data());
+    std::fprintf(stderr, "%s\n", kept.c_str());
+}
+
+std::vector<std::string> recent() {
+    std::lock_guard lk(g_mu);
+    return {g_recent.begin(), g_recent.end()};
 }
 
 #define ALAMO_LOG_FN(fn, lvl)                         \

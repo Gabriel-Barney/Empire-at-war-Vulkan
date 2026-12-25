@@ -7,7 +7,7 @@
 #include "alamo/core/ascii.hpp"
 #include "alamo/core/log.hpp"
 #include "alamo/render/convert.hpp"
-#include "alamo/rhi/timer.hpp"
+#include "alamo/rhi/breadcrumbs.hpp"
 #include "render_internal.hpp"
 #include "world_clip.hpp"
 
@@ -1115,12 +1115,13 @@ bool RendererCore::world_prepass(rhi::Frame& frame, VkCommandBuffer cmd, const V
     xo.post = false;
 
     rhi::GpuTimer* const gt = opts.gpu_timer && opts.gpu_timer->enabled() ? opts.gpu_timer : nullptr;
+    const rhi::PassMarks marks{gt, opts.breadcrumbs};
     // ---- Sky cube: the skydome objects into the 6 faces (re-rendered when the environment / sky list changed).
     bool sky_ready = true;
     for (const Instance& s : w.sky_) sky_ready = sky_ready && s.model && s.model->resident();
     if (w.sky_cube_) {
         if (!w.sky_cube_valid_ || (w.sky_dirty_ && sky_ready)) {
-            const rhi::GpuTimerScope cube_scope(gt, cmd, "world.sky_cube");
+            const rhi::GpuPassScope cube_scope(marks, cmd, "world.sky_cube");
             const VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 6};
             // From the tracked state: waits for the previous frame's fragment reads before overwriting.
             rhi::cmd_barrier(fn, cmd, rhi::transition(w.sky_cube_.handle, w.sky_cube_state_, rhi::ImageState::TransferDst, all));
@@ -1238,7 +1239,7 @@ bool RendererCore::world_prepass(rhi::Frame& frame, VkCommandBuffer cmd, const V
         DrawStats rs;
         if (!build(frame, mv, instances, mode, ro, rb, rs, false, side)) return false;
         if (!side.prepare_only) {
-            const rhi::GpuTimerScope reflection_scope(gt, cmd, "world.reflection");
+            const rhi::GpuPassScope reflection_scope(marks, cmd, "world.reflection");
             rhi::RenderTarget& rt = w.reflection_->rt;
             Built& skb = built(kBuiltReflectSky);
             skb.items.clear();
@@ -1265,7 +1266,7 @@ bool RendererCore::world_prepass(rhi::Frame& frame, VkCommandBuffer cmd, const V
         DrawStats rs;
         if (!build(frame, rv, instances, mode, xo, rb, rs, false, side)) return false;
         if (!side.prepare_only) {
-            const rhi::GpuTimerScope refraction_scope(gt, cmd, "world.refraction");
+            const rhi::GpuPassScope refraction_scope(marks, cmd, "world.refraction");
             begin_target(fn, cmd, w.refraction_->rt, true, env_clear, true, false);
             ws.refraction_draws += finish_view(*w.refraction_, rv, TerrainView::Refraction, side, rect, rb, rs);
             ws.refraction = true;

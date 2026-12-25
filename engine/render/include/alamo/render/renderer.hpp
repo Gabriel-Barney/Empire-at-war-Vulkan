@@ -317,6 +317,8 @@ struct RecordOptions {
     // render(): GPU timestamp scopes "world" (sky cube + reflection + refraction), "scene" (sky .. Bloom
     // buckets incl. terrain, shadows, water), "post" (SceneTexture copy, heat, bloom). Null: none.
     rhi::GpuTimer* gpu_timer = nullptr;
+    // render(): #1962 GPU breadcrumbs on the same passes, with the effects each drew. They change nothing that is drawn.
+    rhi::Breadcrumbs* breadcrumbs = nullptr;
     // [port] Screen-space ambient occlusion (ssao.hpp; the original has none): after the opaque buckets and the
     // shadow darken, before water / transparent / particles / post. Not in galactic or space frames. Strength 0..1
     // scales the darkening; radius = the occlusion distance in world units. "ao" GPU timer scope.

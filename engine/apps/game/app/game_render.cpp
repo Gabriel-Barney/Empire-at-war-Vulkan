@@ -97,6 +97,7 @@ bool GpuCore::init(rhi::Context& c, const GameData& d, jobs::JobSystem& j, const
         if (err) *err = "rhi init failed";
         return false;
     }
+    (void)crumbs.init(c, alloc, fd.frames_in_flight);  // without them the report says so
     // with a mod mounted, its .fx sources are compiled into the FxCache before the first effect loads, so the
     // loader takes them in place of the .fxo as the original does (docs/MODS.md "Effects and shaders in mods"); without fxc the t11 fallback stays.
     const FxPrebuild fx = prebuild_mod_effects(d);
@@ -151,6 +152,7 @@ void GpuCore::shutdown() {
     renderer.shutdown();
     cache.reset();
     effects.reset();
+    crumbs.shutdown();
     ring.shutdown();
     up.shutdown();
     alloc.shutdown();

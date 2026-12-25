@@ -17,6 +17,7 @@ bool DeviceLoss::fails(DeviceOp op, const char* call) {
     const uint8_t mask = bit(op);
     if (!(injected_.load(std::memory_order_acquire) & mask)) return false;
     injected_.fetch_and(static_cast<uint8_t>(~mask), std::memory_order_acq_rel);
+    injected_loss_.store(true, std::memory_order_release);
     (void)note(VK_ERROR_DEVICE_LOST, call);
     return true;
 }
@@ -24,6 +25,7 @@ bool DeviceLoss::fails(DeviceOp op, const char* call) {
 void DeviceLoss::reset() {
     call_.store(nullptr, std::memory_order_release);
     injected_.store(0, std::memory_order_release);
+    injected_loss_.store(false, std::memory_order_release);
 }
 
 }  // namespace alamo::rhi

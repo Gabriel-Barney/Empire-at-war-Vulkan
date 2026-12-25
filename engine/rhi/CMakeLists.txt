@@ -10,6 +10,7 @@ add_library(alamo_rhi STATIC
   src/loader.cpp
   src/context.cpp
   src/device_loss.cpp
+  src/loss_report.cpp
   src/format.cpp
   src/memory.cpp
   src/vma_impl.cpp
@@ -22,6 +23,7 @@ add_library(alamo_rhi STATIC
   src/swapchain.cpp
   src/frame.cpp
   src/timer.cpp
+  src/breadcrumbs.cpp
   src/rendertarget.cpp
   src/window.cpp
 )

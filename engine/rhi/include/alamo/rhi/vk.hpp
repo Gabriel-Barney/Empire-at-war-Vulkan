@@ -183,6 +183,11 @@ using PFN_vkWaitForPresent2KHR = VkResult(VKAPI_PTR*)(VkDevice, VkSwapchainKHR, 
     X(vkCmdDispatch)                      \
     X(vkCmdExecuteCommands)               \
     X(vkCmdCopyBuffer)                    \
+    X(vkCmdFillBuffer)                    \
+    X(vkCreateEvent)                      \
+    X(vkDestroyEvent)                     \
+    X(vkSetEvent)                         \
+    X(vkCmdWaitEvents)                    \
     X(vkCmdCopyBufferToImage)             \
     X(vkCmdCopyImageToBuffer)             \
     X(vkCmdClearColorImage)               \
@@ -197,13 +202,15 @@ using PFN_vkWaitForPresent2KHR = VkResult(VKAPI_PTR*)(VkDevice, VkSwapchainKHR, 
     X(vkCmdWriteTimestamp2)               \
     X(vkGetQueryPoolResults)
 
-// VK_KHR_swapchain: null when the device was created without presentation.
+// Null when the extension is not enabled: VK_KHR_swapchain (presentation), VK_AMD_buffer_marker, VK_EXT_device_fault.
 #define ALAMO_VK_DEVICE_OPT_FUNCS(X) \
     X(vkCreateSwapchainKHR)          \
     X(vkDestroySwapchainKHR)         \
     X(vkGetSwapchainImagesKHR)       \
     X(vkAcquireNextImageKHR)         \
-    X(vkQueuePresentKHR)
+    X(vkQueuePresentKHR)             \
+    X(vkCmdWriteBufferMarkerAMD)     \
+    X(vkGetDeviceFaultInfoEXT)
 
 namespace alamo::rhi {
 

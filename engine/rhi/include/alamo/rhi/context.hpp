@@ -26,6 +26,7 @@
 
 #include "alamo/rhi/device_loss.hpp"
 #include "alamo/rhi/loader.hpp"
+#include "alamo/rhi/loss_report.hpp"
 #include "alamo/rhi/vk.hpp"
 
 namespace alamo::rhi {
@@ -173,6 +174,7 @@ public:
 
     DeviceLoss& device_loss() const { return device_loss_; }  // device_loss.hpp
     bool device_lost() const { return device_loss_.lost(); }
+    DeviceFault read_device_fault() const;  // VK_EXT_device_fault; asks the driver only once it has lost the device
 
     // Debug-messenger entry (public for the C callback).
     void on_debug_message(VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT types,

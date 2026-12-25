@@ -154,6 +154,7 @@ struct Options {
     std::string sim_thread = "inline";  // #1933: dedicated|inline (opt-in live simulation thread)
     std::string present_latency_out;    // #1933: CSV path for VK_KHR_present_wait2 display latency telemetry
     uint32_t inject_device_lost = 0;    // #1961: --inject-device-lost N, the GPU device is lost at frame N (0: never)
+    uint32_t hang_gpu = 0;              // #1962: --hang-gpu N, frame N's HUD pass never ends: a real driver reset (0: never)
     struct BenchReplayControls {
         std::string event_log;          // --bench-event-log FILE
         uint32_t present_delay_ms = 0;  // --bench-present-delay-ms N
@@ -203,7 +204,7 @@ inline int usage() {
                  "                  [--frame-cap N|display] [--video-options FILE] [--saves-dir DIR] [--bench-scenes DIR]\n"
                  "                  [--movie NAME]... [--no-intro] [--attract] [--smoke skirmish|land|campaign|saveload --png-dir DIR] [MODPATH=..]\n"
                  "                  [--frame-overlay] [--profile] [--profile-out FILE] [--profile-trace FILE] [--profile-budget MS] [FALLBACKPATH=..]\n"
-                 "                  [--sim-thread dedicated|inline] [--present-latency-out FILE] [--inject-device-lost FRAME]\n"
+                 "                  [--sim-thread dedicated|inline] [--present-latency-out FILE] [--inject-device-lost FRAME] [--hang-gpu FRAME]\n"
                  "       alamo_game --benchmark realtime|fixed --bench-save FILE [--bench-preset NAME] [--bench-ticks N]\n"
                  "                  [--bench-frames-per-tick K] [--bench-settle N] [--bench-max-unsettled N] [--bench-report FILE]\n"
                  "                  [--bench-crc-out FILE] [--bench-png-dir DIR --bench-png-every N] [--bench-no-verify]\n"

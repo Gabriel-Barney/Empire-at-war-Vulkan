@@ -961,6 +961,7 @@ static const GameFlag kGameFlags[] = {
      [](FT& t, const GF& f, FV v) { t.opt.sim_thread = v; return one_of_index(f, v) >= 0; }},
     {"--present-latency-out", true, "", false, [](FT& t, const GF&, FV v) { t.opt.present_latency_out = v; return !v.empty(); }},
     {"--inject-device-lost", true, "", true, [](FT& t, const GF&, FV v) { t.opt.inject_device_lost = to_u32(v); return t.opt.inject_device_lost > 0; }},  // #1961 test hook
+    {"--hang-gpu", true, "", true, [](FT& t, const GF&, FV v) { t.opt.hang_gpu = to_u32(v); return t.opt.hang_gpu > 0; }},  // #1962 by hand only: resets the driver
     {"--bench-scenes", true, "", false, [](FT& t, const GF&, FV v) { t.opt.bench_scenes = v; return true; }},  // #160 the menu's scenes folder
     {"--export-save", true, "", false, [](FT& t, const GF&, FV v) { t.export_in = v; return true; }},  // launcher support (save_export.hpp)
     {"--out", true, "", false, [](FT& t, const GF&, FV v) { t.export_out = v; return true; }},

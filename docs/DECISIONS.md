@@ -1229,4 +1229,16 @@ minidumps, tells the player and ends.
   replaces a save, and nothing removes old ones. A game that cannot be saved at that moment is not saved, and the message
   gives the reason. A benchmark and the menu's demo battle are not saved.
 
-`alamo_game --inject-device-lost FRAME` loses the device on purpose.
+- **The report names the pass the GPU stopped in.** Every frame writes breadcrumbs (`rhi::Breadcrumbs`,
+  `engine/rhi/include/alamo/rhi/breadcrumbs.hpp`): two words in host memory for each GPU pass, written when it begins and
+  when it ends. `<app>_<time>_<pid>_gpu.txt` lists them for the frames in flight, with the effects the open pass drew with,
+  the driver's `VK_EXT_device_fault` details where the device offers them, the mods and the last log lines. The vendor's
+  own dump goes beside it as `_gpu.bin`.
+- **No recovery in place (#1964).** The game does not rebuild the device and carry on. That would mean tearing down and
+  refilling the allocator, swapchain, uploads, pipelines, streamed models, particles, upscalers and HUD, all to save the
+  player one restart: the recovery save already keeps the game. How often a device is lost in practice is not known yet.
+  Revisit if the reports show one driver or one mod losing the device again and again.
+
+`alamo_game --inject-device-lost FRAME` loses the device on purpose, without the driver noticing. `--hang-gpu FRAME` makes
+that frame's HUD pass wait for ever, so the driver really resets; run it by hand only, because every program using the GPU
+sees the reset.

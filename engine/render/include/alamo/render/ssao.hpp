@@ -16,7 +16,7 @@
 
 namespace alamo::rhi {
 class Context;
-class GpuTimer;
+struct PassMarks;
 }  // namespace alamo::rhi
 
 namespace alamo::render {
@@ -52,7 +52,7 @@ public:
     // strength 0..1 (0 = off), radius in world units. False (nothing applied) on a failed pipeline / allocation.
     bool record(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, rhi::RenderTarget& depth_src,
                 VkFormat color_format, VkSampleCountFlagBits samples, const ViewMatrices& view, float strength, float radius,
-                float depth_empty, rhi::GpuTimer* timer);
+                float depth_empty, const rhi::PassMarks& marks);
 
 private:
     struct Push;
