@@ -270,6 +270,29 @@ static void test_synthetic() {
         std::printf("  t9 timer: ELAPSED 2 fired at frame %u\n", fired_at);
         CHECK(fired_at == 61 && t.fired().size() == 1);
     }
+    // An event that adds plots (RANDOM_STORY) rebuilds the plot order while it is walked: the walk keeps its place.
+    for (const bool timed : {false, true}) {
+        const std::string xml =
+            std::string("<Story><Event Name=\"E\"><Event_Type>") +
+            (timed ? "STORY_ELAPSED</Event_Type><Event_Param1>0</Event_Param1>"
+                   : "STORY_AI_NOTIFICATION</Event_Type><Event_Param2>GO</Event_Param2>") +
+            "<Reward_Type>CREDITS</Reward_Type><Perpetual>Yes</Perpetual></Event></Story>";
+        StoryModel g;
+        std::string eg;
+        for (int i = 0; i < 40; ++i) CHECK(g.add_plot("Story_" + std::to_string(i) + ".xml", xml, true, "", &eg) != UINT32_MAX);
+        const auto added = [&] { return g.plot_count() - 40; };
+        g.on_reward = [&](uint32_t, uint32_t, const std::string&, const std::vector<StoryParam>&) {
+            if (added() < 12) g.add_plot("Added_" + std::to_string(added()) + ".xml", "<Story></Story>", true, "", &eg);
+        };
+        if (timed)
+            for (uint32_t f = 1; f <= 2; ++f) g.set_clock(f, StoryModel::t9_seconds(f, 1.0f / 30.0f), false), g.service_elapsed();
+        else
+            g.story_event("GO");
+        std::vector<int> times(g.plot_count(), 0);
+        for (const auto& f : g.fired()) ++times[f.plot];
+        CHECK(added() == 12);
+        CHECK(std::count(times.begin(), times.begin() + 40, 1) == 40);
+    }
     // bkc1 t04 (legacy docs/re/Q6_T15_RETAIL_RUN.md row 3 [H]): a Perpetual prereq-less ELAPSED T driven by the host's T9
     // series. Retail: T = 2 repeats every 61 frames (T x 30 + 1: the re-arm's next T9 only records LastTime), T = 0.7
     // alternates 22 / 23 frames (T x 30 = 21 is not a whole frame count in float time).

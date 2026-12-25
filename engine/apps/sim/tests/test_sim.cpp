@@ -3570,7 +3570,7 @@ static Result run(const objects::GameObjectTypes& types, const FileProvider& fil
             CHECK(gs->invade(pUnder, story_test::rC, {}) == RejectReason::None);
             landed = true;
         } else if (landed && !killed) {
-            for (ObjectHandle h : gs->planets()[story_test::rC].surface)
+            for (ObjectHandle h : std::vector(gs->planets()[story_test::rC].surface))  // a copy: destroying removes it there
                 if (gs->store().alive(h) && gs->store().type(h) == tHeroTeam) killed = gs->destroy_object(h);
         }
         if (t == 10) {

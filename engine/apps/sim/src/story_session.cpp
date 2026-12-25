@@ -936,12 +936,12 @@ void StorySession::service(uint64_t frame, double mode_seconds, bool galactic_to
         // Per plot (table order): Lua service, then the active plot's timers and FLAG poll.
         for (size_t si = 0; si < sets_.size(); ++si) {
             Set& s = *sets_[si];
-            for (const uint32_t p : s.model.plot_order()) {
+            s.model.for_each_plot([&](uint32_t p) {
                 for (Script& sc : s.scripts)
                     if (sc.plot == p && galactic_top) service_script(si, sc, frame, mode_seconds);
                 s.model.service_plot(p);
                 collect(si, "clock");
-            }
+            });
             s.model.service_objective_timeouts();
             collect(si, "clock");
         }
