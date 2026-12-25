@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "alamo/commands/recording.hpp"
+#include "alamo/core/build_identity.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/profile.hpp"
 #include "alamo/core/sim_crc.hpp"
@@ -182,13 +183,9 @@ bench::Json machine_json() {
     return m;
 }
 
-std::string compiler_text() {
-    return "MSVC " + std::to_string(_MSC_FULL_VER);
-}
-
 bench::Json build_json() {
     bench::Json b = bench::Json::object();
-    b.set("compiler", bench::Json::string(compiler_text()));
+    for (const auto& [name, value] : alamo::kBuildIdentity) b.set(std::string(name), bench::Json::string(std::string(value)));
     b.set("config", bench::Json::string(ALAMO_BUILD_CONFIG));
     b.set("git", bench::Json::string(ALAMO_BUILD_GIT));
 #ifdef NDEBUG
@@ -521,7 +518,8 @@ int bench_run(const BenchOptions& opt) {
         };
         std::vector<std::string> notes;
         if (!same("machine.cpu")) notes.push_back("other CPU");
-        if (!same("build.compiler")) notes.push_back("other compiler");
+        for (const auto& [name, value] : alamo::kBuildIdentity)
+            if (!same(("build." + std::string(name)).c_str())) notes.push_back("other build (" + std::string(name) + ")");
         if (!same("settings.workers")) notes.push_back("other worker count");
         const bench::Json* base_noisy = base.at("summary.noisy");
         if (noisy || (base_noisy && base_noisy->as_bool())) notes.push_back("a noisy (busy machine) result on one side");

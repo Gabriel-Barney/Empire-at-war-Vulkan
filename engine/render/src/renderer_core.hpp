@@ -76,6 +76,17 @@ struct DrawListEntry {
     }
 };
 
+// #1956 what RendererCore::build() leaves out of a view drawn into its own smaller target (water reflection / refraction).
+// Outside RendererCore: clang rejects a nested type with member initialisers as a default argument of its own class.
+struct SideView {
+    uint32_t buckets = ~0u;     // bit per PhaseBucket: submeshes of other buckets get no items
+    uint32_t target_size = 0;   // pixels per side of the square target
+    float min_pixels = 0.0f;    // objects smaller than this in the target are culled
+    float lod_scale = 1.0f;     // on the screen coverage the LOD is chosen from
+    std::optional<Mat4> cull;   // view-projection to cull with instead of the view's own
+    bool prepare_only = false;  // request the models' pipelines and programs, build no list
+};
+
 class RendererCore {
 public:
     RendererCore();
@@ -565,15 +576,6 @@ private:
     bool shadows_enabled(const RecordOptions& opts) const {
         return opts.shadows && opts.shader_detail > 0 && ds_format_ != VK_FORMAT_UNDEFINED;
     }
-    // #1956 what build() leaves out of a view drawn into its own smaller target (water reflection / refraction).
-    struct SideView {
-        uint32_t buckets = ~0u;     // bit per PhaseBucket: submeshes of other buckets get no items
-        uint32_t target_size = 0;   // pixels per side of the square target
-        float min_pixels = 0.0f;    // objects smaller than this in the target are culled
-        float lod_scale = 1.0f;     // on the screen coverage the LOD is chosen from
-        std::optional<Mat4> cull;   // view-projection to cull with instead of the view's own
-        bool prepare_only = false;  // request the models' pipelines and programs, build no list
-    };
     bool build(rhi::Frame& frame, const ViewMatrices& view, std::span<const Instance> instances, DrawMode mode,
                const RecordOptions& opts, Built& out, DrawStats& st, bool main_list = true, const SideView& side = {});
     void note_effects(const Built& b, size_t begin, size_t end) const;  // the items', in the breadcrumbs' open pass

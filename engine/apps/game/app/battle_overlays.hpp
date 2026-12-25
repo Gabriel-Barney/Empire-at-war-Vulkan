@@ -45,8 +45,8 @@ struct PublishedOverlayRadarBatch {
 
 struct BattleOverlayInput {
     bool battle = false, space = false, selection_visible = false, list_open = false;
-    std::span<const ui::SelectionBlob> circles;
-    std::vector<uint32_t> selection;
+    std::span<const ui::SelectionBlob> circles{};
+    std::vector<uint32_t> selection{};
 };
 
 struct BattleOverlayFrame {

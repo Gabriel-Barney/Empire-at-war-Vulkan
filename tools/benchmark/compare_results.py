@@ -108,10 +108,12 @@ def machine_notes(a: dict, b: dict, kind: str) -> list[str]:
         for k in ("cpu", "logical_cores", "memory_mb", "os", "gpu", "gpu_driver"):
             diff(k, get(a, "machine", k), get(b, "machine", k))
         diff("workers", get(a, "settings", "workers"), get(b, "settings", "workers"))
-        for k in ("compiler", "config", "asserts"):
+        for k in ("config", "asserts"):
             diff("build " + k, get(a, "build", k), get(b, "build", k))
     else:
         diff("device", get(a, "device"), get(b, "device"))
+    for k in ("compiler", "lto", "profile", "instruction_set"):  # cmake/build_identity.json.in
+        diff("build " + k, get(a, "build", k), get(b, "build", k))
     return notes
 
 

@@ -30,10 +30,10 @@ inline constexpr std::string_view kBenchSceneMakeCommand = "dev.cmd test -R ^ala
 std::span<const std::string_view> bench_menu_scene_names();
 
 struct BenchMenuScene {
-    std::string name;     // the recipe stem (space_battle_game)
-    std::string path;     // <dir>/<name>.abench, UTF-8
+    std::string name{};   // the recipe stem (space_battle_game)
+    std::string path{};   // <dir>/<name>.abench, UTF-8
     uint64_t ticks = 0;   // measured ticks (30 per game second); 0 when the scene does not load
-    std::string problem;  // "" = runnable; else why not ("not made yet", "incomplete: ...", ...)
+    std::string problem{};  // "" = runnable; else why not ("not made yet", "incomplete: ...", ...)
     bool runnable() const { return problem.empty(); }
 };
 // The scenes folder: `override_dir` when given, else <folder of exe_path>/../bench_scenarios (UTF-8, normalized).

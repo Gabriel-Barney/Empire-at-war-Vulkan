@@ -148,7 +148,7 @@ struct AdmissionAck {
     bool is_select = false;
     bool resume_hold_cleared = false;
     uint32_t rename_object = 0;
-    std::string rename_name;
+    std::string rename_name{};
     GameplayOutcome gameplay_outcome = GameplayOutcome::Pending;
     bool is_gameplay_feedback = false;
 

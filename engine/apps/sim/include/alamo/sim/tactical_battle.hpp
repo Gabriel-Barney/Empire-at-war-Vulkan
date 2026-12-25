@@ -158,6 +158,13 @@ class SimAnimation;
 class BattleHooks;  // tactical_battle_internal.hpp: CombatHooks forwarder (abilities + animation)
 class BattleAi;     // A1: battle_ai.hpp
 
+// #357: what a death clone takes from the dying object (0x29f270): V and its roll / pitch (degrees).
+// Outside TacticalBattle: clang rejects a nested type with member initialisers as a default argument of its own class.
+struct DeathMotion {
+    Vec3 v{};
+    float roll = 0.0f, pitch = 0.0f;
+};
+
 // The topic files keep the order and simulation contracts beside the corresponding methods.
 // All data members stay here in construction order. The save ledger checks the expanded declaration.
 class TacticalBattle {
@@ -398,11 +405,6 @@ private:
     // points (+0x20, empty when V = 0), the travelled distance (+0x28), the roll accumulator (+0x2c, 0 until the first
     // service) and the clone's roll / pitch / yaw (obj +0x84..+0x8c, degrees). The spline is rebuilt from the points.
     using SpinWreck = BattleVisuals::SpinWreck;
-    // #357: what a death clone takes from the dying object (0x29f270): V and its roll / pitch (degrees).
-    struct DeathMotion {
-        Vec3 v{};
-        float roll = 0.0f, pitch = 0.0f;
-    };
     void service_damage_tracking();
     void add_participant(objects::ObjectHandle g, int32_t owner, uint8_t side, bool reserve, bool starbase, bool structure);
     // trl2 t02 (0x373500 pop(T, mode)): the mode's override (Space_ / Land_Override_Population_Value) when >= 0, else

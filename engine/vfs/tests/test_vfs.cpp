@@ -301,7 +301,7 @@ void test_concurrent_realistic_consumers(const fs::path& root_dir) {
                     (void)vc->preload_files(to_preload);
                 }
                 for (int iter = 0; iter < 150; ++iter) {
-                    const size_t idx = static_cast<size_t>((iter + t) % assets.size());
+                    const size_t idx = static_cast<size_t>(iter + t) % assets.size();
                     std::vector<uint8_t> raw;
                     const bool ok = vc->read(assets[idx], raw);
                     if (ok != ref[idx].read_ok || raw != ref[idx].bytes) ++bad;

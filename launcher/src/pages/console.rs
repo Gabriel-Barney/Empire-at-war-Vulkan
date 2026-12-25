@@ -176,7 +176,7 @@ fn status_card(runner: &Runner, can_hunt: bool, ui: &mut Ui, act: &mut Option<Ac
                             reveal_in_explorer(p);
                         }
                     }
-                    if crashed && can_hunt {
+                    if crashed && can_hunt && !exit.refused() {
                         let tip = "Runs the game a few times with only some of the mods switched on to find the one that crashes it.";
                         if theme::primary_button(ui, "Find the crashing mod").on_hover_text(tip).clicked() {
                             *act = Some(Act::OfferHunt);

@@ -21,7 +21,7 @@ void TacticalBattle::snapshot_unit_motion(const objects::ObjectStore& store) {
     }
 }
 
-TacticalBattle::DeathMotion TacticalBattle::death_motion(const Unit& u) const {
+DeathMotion TacticalBattle::death_motion(const Unit& u) const {
     // 0x29f270 [H formula; M for the frame alignment]: V = (30 (cur.x - prev.x), (cur.y - prev.y) 30, (cur.z - prev.z) 30)
     // from the pack's two snapshots; the clone takes the dying object's orientation (+0x84 roll, +0x88 pitch).
     DeathMotion m;

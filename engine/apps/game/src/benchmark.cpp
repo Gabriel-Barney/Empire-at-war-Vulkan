@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <iterator>
 
+#include "alamo/core/build_identity.hpp"
 #include "json_text.hpp"
 
 namespace alamo::game {
@@ -223,6 +224,14 @@ std::string bench_report_json(const BenchReport& r) {
     str("preset", r.preset);
     str("save", r.save);
     str("device", r.device);
+    std::string build = "{";
+    for (const auto& [name, value] : kBuildIdentity) {
+        if (build.size() > 1) build += ", ";
+        json_text::json_str(build, name);
+        build += ": ";
+        json_text::json_str(build, value);
+    }
+    val("build", build + "}");
     val("width", std::to_string(r.width));
     val("height", std::to_string(r.height));
     str("present_mode", r.present_mode);

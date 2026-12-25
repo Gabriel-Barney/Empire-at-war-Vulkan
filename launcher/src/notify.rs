@@ -30,15 +30,6 @@ pub fn exit_message(problem: Option<&str>, seconds: u64, profile: &str) -> (Stri
     }
 }
 
-/// What an exit code means, in the words `LastExit::summary()` uses. `None` = a normal exit.
-pub fn problem_for_code(code: i32) -> Option<String> {
-    match (code, runner::crash_name(code)) {
-        (_, Some(name)) => Some(format!("Crashed: {name} (0x{:08X}).", code as u32)),
-        (0, None) => None,
-        (c, None) => Some(format!("Exited with error code {c} (0x{:08X}).", c as u32)),
-    }
-}
-
 /// Shows a notification. Returns at once; any failure is ignored.
 pub fn show(title: &str, body: &str) {
     let (title, body) = (title.to_owned(), body.to_owned());
@@ -187,7 +178,7 @@ pub fn watch(req: WatchRequest) -> ExitWatch {
             }
         }
         if req.notify && !notified.swap(true, Ordering::SeqCst) {
-            let problem = code.and_then(problem_for_code);
+            let problem = code.and_then(runner::problem_for_code);
             let (title, body) = exit_message(problem.as_deref(), seconds, &req.profile);
             let _ = show_blocking(&title, &body);
         }
@@ -213,17 +204,18 @@ mod tests {
         assert_eq!(exit_message(None, 59, "X").0, "Empire at War closed \u{2014} played under a minute");
         assert_eq!(exit_message(None, 600, "X").0, "Empire at War closed \u{2014} played 10 min");
 
-        let problem = problem_for_code(0xC0000005u32 as i32).unwrap();
+        let problem = runner::problem_for_code(0xC0000005u32 as i32).unwrap();
         assert_eq!(problem, "Crashed: access violation (0xC0000005).");
         let (title, body) = exit_message(Some(&problem), 125, "AotR");
         assert_eq!(title, "Empire at War stopped unexpectedly");
         assert_eq!(body, "Crashed: access violation (0xC0000005). Played 2 min with \"AotR\".");
 
-        assert_eq!(problem_for_code(0), None);
-        assert_eq!(problem_for_code(2).unwrap(), "Exited with error code 2 (0x00000002).");
+        assert_eq!(runner::problem_for_code(0), None);
+        assert_eq!(runner::problem_for_code(2).unwrap(), "Exited with error code 2 (0x00000002).");
     }
 
-    /// The watcher's wording must match what the Game console shows for the same exit.
+    /// The watcher's wording must match what the Game console shows for the same exit. A refusal to start is the exception:
+    /// the console quotes the game's output, which the watcher does not read.
     #[test]
     fn notify_matches_the_runner_summary() {
         for code in [1, 2, 0xC0000005u32 as i32, 0xC00000FDu32 as i32, 0xE0475055u32 as i32, -1] {
@@ -233,8 +225,9 @@ mod tests {
                 ran_for: Duration::from_secs(1),
                 when: std::time::SystemTime::now(),
                 log_path: None,
+                refusal: None,
             };
-            assert_eq!(problem_for_code(code).unwrap(), exit.summary());
+            assert_eq!(runner::problem_for_code(code).unwrap(), exit.summary());
             assert!(exit.crashed());
         }
     }

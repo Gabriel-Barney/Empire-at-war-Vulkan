@@ -686,7 +686,7 @@ void test_planet_walk() {
     World w;
     GalacticSim& s = w.sim;
     using Seen = std::vector<std::pair<ObjectHandle, bool>>;  // (object, in orbit)
-    const auto walk = [&](PlanetIndex planet, GalacticSim::PlanetWalk how) {
+    const auto walk = [&](PlanetIndex planet, PlanetWalk how) {
         Seen seen;
         CHECK(!s.visit_objects_at(planet, [&](ObjectHandle h, bool in_orbit) { seen.emplace_back(h, in_orbit); }, how));
         return seen;

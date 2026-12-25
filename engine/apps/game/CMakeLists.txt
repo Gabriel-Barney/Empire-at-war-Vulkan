@@ -147,7 +147,7 @@ if(TARGET alamo_audio AND TARGET alamo_lua)
   target_compile_definitions(alamo_game_core PUBLIC ALAMO_GAME_HAVE_LUA_AUDIO=1)
 endif()
 # mcx2 t01 asset audit (asset_audit.hpp): ALO / ALA parse through tools/formats; Bink header probe for movies.
-target_link_libraries(alamo_game_core PRIVATE alamo_formats)
+target_link_libraries(alamo_game_core PRIVATE alamo_formats alamo_build_identity)
 if(TARGET alamo_video)
   target_link_libraries(alamo_game_core PRIVATE alamo_video)
   target_compile_definitions(alamo_game_core PRIVATE ALAMO_GAME_HAVE_VIDEO=1)
@@ -384,6 +384,7 @@ add_test(NAME alamo_game_screen_flow_tests COMMAND alamo_game_screen_flow_tests)
 # The test runs it on a fake install with a mod folder (new / replaced files, a broken script, a campaign without planets)
 # in its own temp folder; with ALAMO_FOC_DATA also the shipped data (no errors).
 add_executable(alamo_mod_check tools/mod_check_main.cpp)
+alamo_use_cpu_check(alamo_mod_check)
 target_link_libraries(alamo_mod_check PRIVATE alamo_core alamo_game_core)
 if(WIN32)
   target_link_libraries(alamo_mod_check PRIVATE shell32)  # ums3: CommandLineToArgvW (UTF-8 arguments)
@@ -486,6 +487,7 @@ if(WIN32)
   target_include_directories(alamo_play_launch PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/launcher)
   target_link_libraries(alamo_play_launch PUBLIC alamo_engine_flags PRIVATE alamo_vfs)
   add_executable(alamo_play WIN32 launcher/play_main.cpp)
+  alamo_use_cpu_check(alamo_play WINDOWED)
   target_link_libraries(alamo_play PRIVATE alamo_play_launch alamo_mod_resolve alamo_vfs alamo_core shell32 ole32 user32)  # the resolver only
   set_target_properties(alamo_play PROPERTIES OUTPUT_NAME Play)
   add_executable(alamo_play_tests tests/test_play_launch.cpp)
@@ -515,6 +517,12 @@ function(alamo_game_add_exe)
                            ${_dir}/app/app_hud.cpp ${_dir}/app/app_frame.cpp ${_dir}/app/app_cinematic.cpp ${_dir}/app/app_benchmark.cpp ${_dir}/app/app_bench_scenario.cpp ${_dir}/app/battle_capture.cpp ${_dir}/app/bench_threaded.cpp ${_dir}/app/present_latency.cpp ${_dir}/app/game_render.cpp ${_dir}/app/game_ui.cpp ${_dir}/app/game_movies.cpp ${_dir}/app/frame_overlay.cpp ${_dir}/app/app_story_present.cpp ${_dir}/app/app_story_camera.cpp ${_dir}/app/app_text_crawl.cpp
                            ${_dir}/app/game_display.cpp ${_dir}/app/app_mods.cpp ${_dir}/app/app_bench_menu.cpp ${_dir}/app/app_options.cpp
                            ${_dir}/app/options_pages.cpp ${_dir}/app/app_dedicated.cpp ${_dir}/app/app_probe.cpp ${_dir}/app/frame_stats.cpp ${_dir}/app/overlay_anchor.cpp)
+  alamo_use_cpu_check(alamo_game WINDOWED)
+  add_test(NAME alamo_cpu_check_tests
+           COMMAND alamo_cpu_check_tests $<TARGET_FILE:alamo_cpu_check_probe> $<TARGET_FILE:alamo_headless> $<TARGET_FILE:alamo_mod_check>
+                   --windowed $<TARGET_FILE:alamo_game> $<TARGET_FILE:alamo_play>)
+  set_tests_properties(alamo_cpu_check_tests PROPERTIES TIMEOUT 120)
+  add_dependencies(alamo_cpu_check_tests alamo_cpu_check_probe alamo_headless alamo_mod_check alamo_game alamo_play)
   # alamo_core first: tools/formats' inline ByteReader vs core's (LNK2005, see alamo_render_app).
   target_link_libraries(alamo_game PRIVATE alamo_core alamo_game_core alamo_render_galactic alamo_render_sim alamo_ui_draw alamo_ui_hud
                                            alamo_ui_rhi alamo_engine_flags alamo_crash)

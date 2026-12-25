@@ -15,7 +15,7 @@ class BattleReadView;
 
 namespace alamo::game {
 
-// Speaker resolution exit mirrored from GameAudioHost::ResponseResolve::Exit (resolve_speaker).
+// Speaker resolution exit mirrored from ResponseResolve::Exit (resolve_speaker).
 enum class CopiedResolveExit : uint8_t {
     Normal = 0,
     Plain = 1,

@@ -1255,6 +1255,20 @@ compared with the depth of that surface, so a rounding difference decides whethe
 Why: a mod map with a near clip of 1 has the camera thousands of units from the origin. One float step there is as
 large as the original's offset, and whole rocks went dark for single frames.
 
+## Minimum CPU
+
+Recommended option of #2124 (2026-12-25), pending Gabriel's review.
+
+Every shipped C++ program (`alamo_game`, `alamo_headless`, `alamo_mod_check`, `Play.exe`) checks the CPU and Windows
+before its C++ static initialisers run, since those could already hold instructions the CPU lacks. A program that cannot
+run says what is missing and exits with 0xE0435055 (`cpu_check::kUnsupportedCpuExitCode`, "CPU" in ASCII). The windowed
+ones also show a message box, unless something captures their output. The Command Center's console and mod checks show
+the same text; its notification, which knows only the exit code, says that the computer is not supported.
+
+The check tests AVX2, what a compiler may use with it (FMA, BMI1, BMI2, LZCNT, MOVBE, F16C) and that Windows saves the
+AVX registers. It is off (`ALAMO_REQUIRE_AVX2` in `engine/apps/cpu_check/CMakeLists.txt`) while the engine is built for
+the x64 baseline, so no player is turned away. `ALAMO_CPU_CHECK_TEST=cpu` or `=windows` makes it fail for a test.
+
 ## GPU device loss: save, say so, exit
 
 Recommended options of #1959 (2026-12-25), pending Gabriel's review.

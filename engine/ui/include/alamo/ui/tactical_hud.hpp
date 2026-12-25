@@ -47,12 +47,12 @@ class FontCache;
 
 struct SelectedGroup {
     uint32_t type = 0;
-    std::vector<uint32_t> ids;  // ascending
+    std::vector<uint32_t> ids{};  // ascending
     float health = 1.0f;        // mean health fraction
     float shield = -1.0f;       // mean shield fraction (< 0: none)
     uint16_t fleet = 0;         // [port] fleet group id of the units (0: none)
     bool overflow = false;      // [port] the "+N" entry: every unit past the bar's last slot (type unused)
-    std::u32string name;        // [port] #157 the units' own name (HudUnit::name; "" = the type's unnamed units)
+    std::u32string name{};      // [port] #157 the units' own name (HudUnit::name; "" = the type's unnamed units)
 };
 // Selected units grouped by type, groups ordered by their lowest id [port], at most `max_groups`. [port] #157: units
 // with a name (HudUnit::name) group by type and name, so a named ship has its own portrait.

@@ -62,6 +62,7 @@ public:
         const unsigned id = ++trace->counts_[i].queued;
         const auto sent = trace->details_ ? Clock::now() : Clock::time_point{};
         js.spawn(counter, [trace, i, id, sent, &js, &counter, work = std::move(work)]() mutable {
+            (void)counter;  // printed only for work that returns bool
             const auto begin = trace->details_ ? Clock::now() : Clock::time_point{};
             // Shader translation and particle lookup publish the result in the job itself.
             // Models have a separate renderer-side residency transition.

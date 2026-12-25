@@ -193,11 +193,11 @@ uint64_t combine_fingerprints(std::initializer_list<uint64_t> parts);
 struct SaveParticipant {
     std::string name;     // chunk name: non-empty, no whitespace, unique (not a host chunk name)
     uint32_t version = 1;
-    std::function<void(ByteWriter&)> write;
-    std::function<bool(ByteReader&)> read;
-    std::function<std::string()> blocker;
-    std::function<std::string()> rebuild;
-    std::function<void()> finalize;
+    std::function<void(ByteWriter&)> write{};
+    std::function<bool(ByteReader&)> read{};
+    std::function<std::string()> blocker{};
+    std::function<std::string()> rebuild{};
+    std::function<void()> finalize{};
 };
 
 // What SimHost::load found (every chunk is tried, so one load names every failing chunk).

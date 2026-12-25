@@ -158,7 +158,7 @@ struct LaneWrite {
     float seconds = -1.0f;
     objects::ObjectId target = objects::kNoObjectId;
     Vec3 p{};
-    std::vector<objects::ObjectId> ids;
+    std::vector<objects::ObjectId> ids{};
     Vec3 q{};  // a second point (host writes: a facing)
 };
 std::vector<uint8_t> encode_lane_write(const LaneWrite& w);

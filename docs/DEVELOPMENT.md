@@ -27,6 +27,7 @@ Open PowerShell in the project root.
 | `.\dev.cmd check --quick` | The same without tests labelled `slow` (the inner loop) |
 | `.\dev.cmd check --target alamo_core_tests` | Build one target and run only the tests whose names start with it |
 | `.\dev.cmd check --preset debug` | Build with Debug assertions enabled in `build\debug\` and run the synthetic suite |
+| `.\dev.cmd check --preset package` | Build the configuration `dev.cmd package` ships in `build-package\` and run the synthetic suite on it. Then `.\dev.cmd suite retail --preset package` and `.\dev.cmd suite vulkan --preset package` run those suites on the same build |
 | `.\dev.cmd check --preset full` | Fresh configure and clean build in `build-full\`, then every suite |
 | `.\toolchain\2_setup.cmd --check` | Verify installed dependencies offline |
 | `.\dev.cmd configure` | Generate the Release build in `build\` |
@@ -218,7 +219,7 @@ The command refuses to rewrite the baseline while any budget is exceeded.
 
 `.\dev.cmd package --commit <sha>` builds an internal test package of one exact commit. It refuses a commit other than `HEAD` and a tree with uncommitted or untracked changes. It configures the `package` preset (`build-package\`, Release with PDBs: `docs\DECISIONS.md` "Release symbols"), builds `alamo_game`, `alamo_headless`, `alamo_play` and `alamo_mod_check`, builds Command Center with `cargo build --release --locked` (the pinned Rust toolchain, `toolchain\12_rust.cmd`), and stages the package in `%LOCALAPPDATA%\alamo-dev\packages\` (`--out <folder>` picks another folder outside the checkout):
 
-- `alamo-<sha>\` holds `Play.exe`, `command-center.exe`, `alamo_game.exe`, `alamo_headless.exe`, `alamo_mod_check.exe`, the runtime DLLs (DXC, FFmpeg, FidelityFX, XeSS) and `licenses\`. `licenses\command-center-third-party.txt` is written at package time from `cargo metadata`: every crate Command Center is built from, with its declared licence, repository and the licence files it ships. The folder also holds `MANIFEST.json` (the commit, the toolchain, the dependency versions, and the SHA-256 and size of every file and PDB) and `SHA256SUMS`.
+- `alamo-<sha>\` holds `Play.exe`, `command-center.exe`, `alamo_game.exe`, `alamo_headless.exe`, `alamo_mod_check.exe`, the runtime DLLs (DXC, FFmpeg, FidelityFX, XeSS) and `licenses\`. `licenses\command-center-third-party.txt` is written at package time from `cargo metadata`: every crate Command Center is built from, with its declared licence, repository and the licence files it ships. The folder also holds `MANIFEST.json` (the commit, the toolchain, the compiler with its link-time optimisation, profile and instruction set, the dependency versions, and the SHA-256 and size of every file and PDB) and `SHA256SUMS`.
 - `alamo-<sha>.zip` is that folder.
 - `alamo-<sha>-pdb.zip` holds the PDBs, which never go in the package.
 

@@ -365,12 +365,18 @@ endif()
 # With alamo_sim: --map NAME --ticks N runs a tactical map through the G0 host.
 add_subdirectory(game/open)  # open_game_data (alamo_game_open), linked by alamo_headless and alamo_game_core
 add_subdirectory(crash)  # [port] crash minidumps (alamo_crash), linked by alamo_headless and alamo_game
+add_subdirectory(cpu_check)  # alamo_use_cpu_check, for each shipped program
 add_executable(alamo_headless headless/main.cpp headless/sweep_run.cpp)  # sweep_run: #1668 --sweep
+alamo_use_cpu_check(alamo_headless)
 # alamo_core first: tools/formats defines its own alamo::ByteReader (inline members) that clashes with
 # core's out-of-line one when MSVC pulls formats' COMDATs first (LNK2005, an ODR issue outside apps).
 target_link_libraries(alamo_headless PRIVATE alamo_core alamo_vfs alamo_data alamo_jobs alamo_galactic alamo_commands
                                              alamo_ai alamo_objects)
 target_link_libraries(alamo_headless PRIVATE alamo_crash)
+if(ALAMO_RELEASE_PDB)  # the package preset: a crash dump of the shipped configuration names its function through the PDB
+  add_test(NAME alamo_crash_symbols COMMAND alamo_crash_tests --symbols $<TARGET_FILE:alamo_headless>)
+  set_tests_properties(alamo_crash_symbols PROPERTIES TIMEOUT 120 LABELS no_asan)
+endif()
 target_link_libraries(alamo_headless PRIVATE alamo_game_open)  # ref4 t05
 if(_alamo_sim)
   target_sources(alamo_headless PRIVATE headless/map_run.cpp headless/battle_run.cpp)
@@ -754,6 +760,7 @@ if(_alamo_sim)
   # --- end N1 ---
   # --- BM1 benchmark (owner: lane-bm1): --bench / --bench-make / --bench-regen (headless/bench_run.cpp) ---
   target_sources(alamo_headless PRIVATE headless/bench_run.cpp)
+  target_link_libraries(alamo_headless PRIVATE alamo_build_identity)
   if(WIN32)
     target_link_libraries(alamo_headless PRIVATE dxgi dxguid)  # the machine probe: GPU name and driver of the result JSON
   endif()
