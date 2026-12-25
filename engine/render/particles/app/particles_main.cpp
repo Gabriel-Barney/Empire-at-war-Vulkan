@@ -199,8 +199,8 @@ struct Gpu {
                 ++n;
         return n;
     }
-    // Returns the validation message count; tears everything down.
-    uint32_t shutdown(ParticleRenderer& pr) {
+    // Tears everything down; false when a validation message or a leak was reported on the way.
+    bool shutdown(ParticleRenderer& pr) {
         ring.wait_idle();
         ctx.wait_idle();
         renderer.set_scene_hook(nullptr);
@@ -210,9 +210,7 @@ struct Gpu {
         ring.shutdown();
         up.shutdown();
         alloc.shutdown();
-        const uint32_t v = ctx.validation_errors() + ctx.validation_warnings();
-        ctx.shutdown();
-        return v;
+        return rhi::report_shutdown(ctx).clean();
     }
 };
 
@@ -376,9 +374,8 @@ int run_showcase(const Opt& opt) {
     const uint32_t lit = g.lit_pixels();
     ok = ok && g.png(png) && lit > 1000 && max_draws > 0;
     std::printf("%s %s (%u lit pixels)\n", ok ? "wrote" : "FAILED", png.c_str(), lit);
-    const uint32_t vmsg = g.shutdown(pr);
-    std::printf("validation: %u messages\n", vmsg);
-    return ok && vmsg == 0 ? 0 : 1;
+    const bool clean = g.shutdown(pr);
+    return ok && clean ? 0 : 1;
 }
 
 // ------------------------------------------------------------------------------------- map placements
@@ -475,9 +472,8 @@ int run_map(const Opt& opt) {
     scene.stop(g.renderer);
     streamer->destroy_all();
     streamer.reset();
-    const uint32_t vmsg = g.shutdown(pr);
-    std::printf("validation: %u messages\n", vmsg);
-    return ok && vmsg == 0 ? 0 : 1;
+    const bool clean = g.shutdown(pr);
+    return ok && clean ? 0 : 1;
 }
 
 // -------------------------------------------------------------------------------------- sim check
@@ -591,9 +587,8 @@ int run_sim_check(const Opt& opt) {
     attach.clear();
     g.ring.wait_idle();
     g.renderer.destroy_model(model);
-    const uint32_t vmsg = g.shutdown(pr);
-    std::printf("validation: %u messages\n", vmsg);
-    return ok && same && vmsg == 0 && max_draws > 0 && ws.spawned > 0 ? 0 : 1;
+    const bool clean = g.shutdown(pr);
+    return ok && same && clean && max_draws > 0 && ws.spawned > 0 ? 0 : 1;
 }
 #endif
 

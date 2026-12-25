@@ -3925,12 +3925,7 @@ int run_gpu(const std::string& src_dir) {
     g.ring.shutdown();
     g.up.shutdown();
     g.alloc.shutdown();
-    // Device destruction reports any live child objects, including layouts left by a failed init.
-    const bool validated = g.ctx.validation_enabled();
-    g.ctx.shutdown();
-    const uint32_t errors = g.ctx.validation_errors(), warnings = g.ctx.validation_warnings();
-    std::printf("gpu: validation %s, %u errors, %u warnings\n", validated ? "on" : "off", errors, warnings);
-    CHECK(errors == 0 && warnings == 0);
+    CHECK(rhi::report_shutdown(g.ctx).clean());
     return 0;
 }
 

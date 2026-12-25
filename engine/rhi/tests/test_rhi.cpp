@@ -2690,12 +2690,53 @@ void test_exclusive_swapchain(bool strict) {
         ctx.vkd().vkDestroySemaphore(ctx.device(), acquired, nullptr);
         sc.shutdown();
     }
-    const uint32_t errors = ctx.validation_errors(), warnings = ctx.validation_warnings();
-    ctx.shutdown();
+    const ShutdownReport report = report_shutdown(ctx);
     w.destroy();
-    std::printf("  exclusive swapchain: %u validation errors, %u warnings\n", errors, warnings);
-    CHECK(errors == 0);
-    CHECK(!strict || warnings == 0);
+    CHECK(report.errors == 0 && report.leaked_allocations == 0);
+    CHECK(!strict || report.clean());
+}
+
+// #2073 the leak gate itself: a VkBuffer nobody destroys, then a buffer still alive when its Allocator shuts down, must
+// each make the report unclean. Only the leaked buffers' own messages are expected.
+void test_leak_gate(bool strict) {
+    for (const bool through_allocator : {false, true}) {
+        Context ctx;
+        ContextDesc cd;
+        cd.app_name = "alamo_rhi_tests_leak";
+        cd.validation = strict ? Validation::Required : Validation::IfAvailable;
+        CHECK(ctx.init(cd));
+        if (!ctx.valid()) return;
+        uint32_t others = 0;
+        log::set_sink([&others](log::Level level, std::string_view, std::string_view message) {
+            const bool own = message.find("VkBuffer") != message.npos || message.find("1 live allocation") != message.npos;
+            if (level < log::Level::Warn || own) return;
+            ++others;
+            std::printf("  leak gate: unexpected: %.*s\n", static_cast<int>(message.size()), message.data());
+        });
+        Buffer kept;
+        if (through_allocator) {
+            Allocator alloc;
+            CHECK(alloc.init(ctx));
+            CHECK(alloc.create_buffer(256, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::GpuOnly, kept, "leaked on purpose"));
+            alloc.shutdown();
+        } else {
+            auto bci = vk_struct<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
+            bci.size = 256;
+            bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+            VkBuffer leaked = VK_NULL_HANDLE;
+            CHECK(ctx.vkd().vkCreateBuffer(ctx.device(), &bci, nullptr, &leaked) == VK_SUCCESS);
+        }
+        CHECK(ctx.shutdown_report().leaked_objects == 0);  // only destruction reports it
+        ctx.shutdown();
+        log::set_sink(nullptr);
+        const ShutdownReport r = ctx.shutdown_report();
+        std::printf("  leak gate (%s): %u object(s), %llu allocation(s) reported\n", through_allocator ? "Allocator" : "VkBuffer",
+                    r.leaked_objects, static_cast<unsigned long long>(r.leaked_allocations));
+        CHECK(others == 0 && r.warnings == 0);
+        CHECK(r.leaked_allocations == (through_allocator ? 1u : 0u));
+        CHECK(r.leaked_objects == (r.validated ? 1u : 0u) && r.errors == r.leaked_objects);
+        CHECK(!r.clean() || (!r.validated && !through_allocator));
+    }
 }
 
 int run_gpu() {
@@ -2851,12 +2892,10 @@ int run_gpu() {
     g.layouts.shutdown();
     CHECK(g.alloc.stats().allocation_count == 0);
     g.alloc.shutdown();
-    const uint32_t errors = g.ctx.validation_errors(), warnings = g.ctx.validation_warnings();
-    const bool validated = g.ctx.validation_enabled();
-    g.ctx.shutdown();
-    if (validated || strict) std::printf("  validation: %u errors, %u warnings\n", errors, warnings);
-    CHECK(errors == 0);
-    CHECK(!strict || warnings == 0);
+    const ShutdownReport report = report_shutdown(g.ctx);
+    CHECK(report.errors == 0 && report.leaked_allocations == 0);
+    CHECK(!strict || report.clean());
+    test_leak_gate(strict);
     test_exclusive_swapchain(strict);
 
     if (g_fail) {

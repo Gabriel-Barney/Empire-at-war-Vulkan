@@ -90,10 +90,12 @@ bool Allocator::init(Context& ctx) {
 void Allocator::shutdown() {
     if (vma_) {
         const MemoryStats s = stats();
-        if (s.allocation_count)
+        if (s.allocation_count) {
+            ctx_->add_leaked_allocations(s.allocation_count);
             log::warnf("rhi", "Allocator shutdown with %llu live allocations (%llu bytes)",
                        static_cast<unsigned long long>(s.allocation_count),
                        static_cast<unsigned long long>(s.allocation_bytes));
+        }
         vmaDestroyAllocator(vma_);
     }
     vma_ = nullptr;

@@ -898,10 +898,7 @@ int run_gpu_and_data() {
         g.ring.shutdown();
         g.up.shutdown();
         g.alloc.shutdown();
-        const uint32_t errors = g.ctx.validation_errors(), warnings = g.ctx.validation_warnings();
-        std::printf("gpu: validation %s, %u errors, %u warnings\n", g.ctx.validation_enabled() ? "on" : "off", errors, warnings);
-        CHECK(errors == 0 && warnings == 0);
-        g.ctx.shutdown();
+        CHECK(rhi::report_shutdown(g.ctx).clean());
     }
     return 0;
 }

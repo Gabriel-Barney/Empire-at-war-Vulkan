@@ -515,10 +515,7 @@ int run_check(const GalOptions& opt, render::GalacticWorld& world) {
     std::printf("galactic state hash, rendering off vs on: %016" PRIx64 " vs %016" PRIx64 ": %s\n", hash_off, hash_on,
                 hash_off == hash_on ? "identical" : "DIFFERENT");
     if (d.diverged || off.records.size() != on.records.size() || off.records.empty() || hash_off != hash_on) rc = 1;
-    const uint32_t ve = ctx.validation_errors(), vw = ctx.validation_warnings();
-    std::printf("validation: %s, %u errors, %u warnings\n", ctx.validation_enabled() ? "on" : "off", ve, vw);
-    if (ve || vw) rc = 1;
-    ctx.shutdown();
+    if (!rhi::report_shutdown(ctx).clean()) rc = 1;
     std::printf(rc == 0 ? "galactic headless check: OK\n" : "galactic headless check: FAILED\n");
     return rc;
 }
@@ -680,10 +677,7 @@ int run_windowed(const GalOptions& opt, render::GalacticWorld& world) {
         r.shutdown();
         sc.shutdown();
     }
-    const uint32_t ve = ctx.validation_errors(), vw = ctx.validation_warnings();
-    std::printf("validation: %s, %u errors, %u warnings\n", ctx.validation_enabled() ? "on" : "off", ve, vw);
-    if (ve || vw) rc = 1;
-    ctx.shutdown();
+    if (!rhi::report_shutdown(ctx).clean()) rc = 1;
     win.destroy();
     return rc;
 }

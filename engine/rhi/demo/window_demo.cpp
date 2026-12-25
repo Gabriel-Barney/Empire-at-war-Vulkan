@@ -121,8 +121,7 @@ int main(int argc, char** argv) {
     ring.shutdown();
     sc.shutdown();
     alloc.shutdown();
-    const bool clean = ctx.validation_errors() == 0;
-    ctx.shutdown();
+    const bool clean = report_shutdown(ctx).clean();
     win.destroy();
     return clean ? 0 : 1;
 }

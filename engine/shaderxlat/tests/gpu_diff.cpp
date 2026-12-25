@@ -1092,12 +1092,9 @@ int run_gpu_tests(const std::vector<Blob>& synthetic, const std::vector<Blob>& c
     h.samplers.shutdown();
     h.pcache.shutdown(false);
     h.alloc.shutdown();
-    const uint32_t errors = h.ctx.validation_errors(), warnings = h.ctx.validation_warnings();
-    const bool validated = h.ctx.validation_enabled();
-    h.ctx.shutdown();
-    if (validated || strict) std::printf("  validation: %u errors, %u warnings\n", errors, warnings);
-    CHECK(errors == 0);
-    CHECK(!strict || warnings == 0);
+    const ShutdownReport report = report_shutdown(h.ctx);
+    CHECK(report.errors == 0 && report.leaked_allocations == 0);
+    CHECK(!strict || report.clean());
     if (g_fail) {
         std::printf("alamo_shaderxlat_tests gpu: %d failure(s)\n", g_fail);
         return 1;

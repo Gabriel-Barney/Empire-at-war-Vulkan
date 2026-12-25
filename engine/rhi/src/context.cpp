@@ -1,6 +1,7 @@
 #include "alamo/rhi/context.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -610,8 +611,10 @@ bool Context::create_device(const ContextDesc& desc) {
 }
 
 void Context::shutdown() {
+    if (instance_) was_validated_ = validation_;
+    if (device_) wait_idle();
+    const uint32_t errors_before = errors_.load();  // the layer reports live child objects from here on
     if (device_) {
-        wait_idle();
         if (immediate_pool_) vkd_.vkDestroyCommandPool(device_, immediate_pool_, nullptr);
         if (immediate_fence_) vkd_.vkDestroyFence(device_, immediate_fence_, nullptr);
         vkd_.vkDestroyDevice(device_, nullptr);
@@ -622,6 +625,7 @@ void Context::shutdown() {
     if (messenger_ && vki_.vkDestroyDebugUtilsMessengerEXT) vki_.vkDestroyDebugUtilsMessengerEXT(instance_, messenger_, nullptr);
     messenger_ = VK_NULL_HANDLE;
     if (instance_) vki_.vkDestroyInstance(instance_, nullptr);
+    leaked_objects_ += errors_.load() - errors_before;
     instance_ = VK_NULL_HANDLE;
     physical_ = VK_NULL_HANDLE;
     for (auto& q : queues_) q = Queue{};
@@ -635,6 +639,26 @@ void Context::shutdown() {
     instance_extensions_.clear();
     device_extensions_.clear();
     loader_.close();
+}
+
+ShutdownReport Context::shutdown_report() const {
+    ShutdownReport r;
+    r.validated = instance_ ? validation_ : was_validated_;
+    r.errors = errors_.load();
+    r.warnings = warnings_.load();
+    r.leaked_objects = leaked_objects_;
+    r.leaked_allocations = leaked_allocations_.load();
+    return r;
+}
+
+ShutdownReport report_shutdown(Context& ctx) {
+    ctx.shutdown();
+    const ShutdownReport r = ctx.shutdown_report();
+    std::printf("validation: %s, %u errors, %u warnings\n", r.validated ? "on" : "off", r.errors, r.warnings);
+    if (r.leaked_objects || r.leaked_allocations)
+        std::printf("LEAK: %u Vulkan object error(s) at device destruction, %llu live allocation(s) at allocator shutdown\n",
+                    r.leaked_objects, static_cast<unsigned long long>(r.leaked_allocations));
+    return r;
 }
 
 bool Context::instance_extension_enabled(const char* name) const {

@@ -748,10 +748,7 @@ int App::run() {
         if (!finished || !crc || !script_.control.smoke_ok) rc = 1;
     }
     shutdown();
-    const uint32_t ve = ctx_.validation_errors(), vw = ctx_.validation_warnings();
-    std::printf("validation: %s, %u errors, %u warnings\n", ctx_.validation_enabled() ? "on" : "off", ve, vw);
-    if (ve || vw) rc = 1;
-    ctx_.shutdown();
+    if (!rhi::report_shutdown(ctx_).clean()) rc = 1;
     win_.destroy();
     if (!opt_.smoke.empty()) std::printf(rc == 0 ? "alamo_game smoke %s: OK\n" : "alamo_game smoke %s: FAILED\n", opt_.smoke.c_str());
     return rc;

@@ -1502,10 +1502,7 @@ static void test_gpu(const render::GalacticWorld& w, const std::string& src_dir)
     g.ring.shutdown();
     g.up.shutdown();
     g.alloc.shutdown();
-    const uint32_t ve = g.ctx.validation_errors(), vw = g.ctx.validation_warnings();
-    std::printf("gpu: validation %u errors, %u warnings\n", ve, vw);
-    CHECK(ve == 0 && vw == 0);
-    g.ctx.shutdown();
+    CHECK(rhi::report_shutdown(g.ctx).clean());
 }
 
 // ------------------------------------------------------------------------------------- real data
@@ -1746,10 +1743,7 @@ static void test_planet_portrait(const std::string& src_dir) {
     g.ring.shutdown();
     g.up.shutdown();
     g.alloc.shutdown();
-    const uint32_t verrs = g.ctx.validation_errors(), vwarns = g.ctx.validation_warnings();
-    std::printf("planet portrait: validation %u errors, %u warnings\n", verrs, vwarns);
-    CHECK(verrs == 0 && vwarns == 0);
-    g.ctx.shutdown();
+    CHECK(rhi::report_shutdown(g.ctx).clean());
 }
 
 // #1246 (0x8f6c0 / 0xd3eb0 [H]): the battle load screen's planet scene - GameConstants Battle_Load_Planet_*, the camera
