@@ -173,7 +173,7 @@ std::string format_one_frame_section(const std::vector<FrameTimes>& frames, cons
             }
         }
         if (!scopes.empty()) {
-            add("gpu pass (ms)     frames     mean      p50      p99      max\n");
+            out += "gpu pass (ms)     frames     mean      p50      p99      max\n";
             for (const auto& [name, vals] : scopes) {
                 double sum = 0;
                 for (float v : vals) sum += static_cast<double>(v);

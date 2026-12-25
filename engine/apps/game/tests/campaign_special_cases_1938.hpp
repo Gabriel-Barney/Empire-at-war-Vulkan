@@ -486,7 +486,7 @@ inline void run_campaign_special_cases_1938() {
         CHECK(drained1.load(std::memory_order_acquire));
 
         const uint64_t base_seq = owner1.latest_publication() ? owner1.latest_publication()->timing.sequence : 0;
-        for (int i = 1; i <= 5; ++i) CHECK(pump_campaign_poll_frame(owner1, poll1, 1, fid, now_ms, base_seq + i));
+        for (int i = 1; i <= 5; ++i) CHECK(pump_campaign_poll_frame(owner1, poll1, 1, fid, now_ms, base_seq + static_cast<uint64_t>(i)));
 
         int64_t flag_gen1 = -1;
         CHECK(owner1.enqueue_session_op([&](game::GameSession& s) {

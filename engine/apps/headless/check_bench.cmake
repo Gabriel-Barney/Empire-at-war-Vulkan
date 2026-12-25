@@ -45,7 +45,7 @@ expect_in("${out}" "bench: all timed runs, 300 ticks: median")
 expect_in("${out}" "bench: OK")
 file(READ ${WORK}/a.json json)
 foreach(field "\"format\": \"alamo-bench-result\"" "\"comparable\": true" "\"name\": \"syn\"" "\"version\": 1" "\"cpu\":" "\"gpu\":"
-              "\"gpu_driver\":" "\"os\":" "\"compiler\":" "\"git\":" "\"warmup_runs\": 1" "\"timed_runs\": 2" "\"median_ms\":" "\"p99_ms\":"
+              "\"gpu_driver\":" "\"os\":" "\"compiler\":" "\"lto\":" "\"profile\":" "\"instruction_set\":" "\"git\":" "\"warmup_runs\": 1" "\"timed_runs\": 2" "\"median_ms\":" "\"p99_ms\":"
               "\"worst_ms\":" "\"noisy\":" "\"other_cpu_pct\":" "\"zones\": [")
   expect_in("${json}" "${field}")
 endforeach()

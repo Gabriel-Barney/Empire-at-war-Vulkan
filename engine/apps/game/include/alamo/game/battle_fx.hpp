@@ -215,11 +215,11 @@ struct ShotKey {
 // keys with `on_second`, each with its Ranged_Target_Z_Adjust. #571: keys with `on_hardpoint` sit in `hardpoint`, the
 // frame of the shot's hardpoint (hardpoint_eye_frame), with no Ranged_Target_Z_Adjust.
 struct KeyAnchors {
-    ObjectFrame first;
+    ObjectFrame first{};
     float z_first = 0.0f;
-    ObjectFrame second;
+    ObjectFrame second{};
     float z_second = 0.0f;
-    ObjectFrame hardpoint;
+    ObjectFrame hardpoint{};
 };
 
 // The key lists' position at shot clock `c` (docs/re/BATTLE_CAM.md "The per-frame evaluator"). Attached keys sit in the

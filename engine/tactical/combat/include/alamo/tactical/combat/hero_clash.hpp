@@ -259,8 +259,8 @@ public:
         int32_t type1 = -1, type2 = -1;
         float health1 = 0.0f, health2 = 0.0f;  // +0x38 / +0x3c: health at the clash start
         uint8_t state = kApproach;
-        Vec3 spot1, spot2;
-        Vec3 snap_pos1, snap_pos2;          // snap start positions
+        Vec3 spot1{}, spot2{};
+        Vec3 snap_pos1{}, snap_pos2{};      // snap start positions
         float snap_yaw1 = 0.0f, snap_yaw2 = 0.0f;  // snap start yaws
         float want_yaw1 = 0.0f, want_yaw2 = 0.0f;  // snap target yaws (own spot -> other spot)
         uint32_t snap_start = 0, snap_end = 0;
@@ -304,9 +304,9 @@ public:
     // ActionDrivenHeroClashClass (vtable 0x8bd978; §4).
     struct ActionClash {
         uint32_t entry = 0;
-        std::vector<ObjectId> objects;  // the involved objects (+0x30), detection order
+        std::vector<ObjectId> objects{};  // the involved objects (+0x30), detection order
         ObjectId winner = kNoObject;    // +0x48
-        std::vector<RunningAction> running;  // +0x18, start order
+        std::vector<RunningAction> running{};  // +0x18, start order
         uint32_t picks = 0;             // started actions (diagnostics; saved, hashed)
     };
 

@@ -35,9 +35,9 @@ private:
 };
 
 struct SkirmishPurchase {
-    SessionSpec spec;
-    ui::BuyUnitsState list;
-    std::map<std::string, uint32_t> bought;  // type -> count
+    SessionSpec spec{};
+    ui::BuyUnitsState list{};
+    std::map<std::string, uint32_t> bought{};  // type -> count
 };
 
 // Window lifetime. Both sets of dialogs bind to the same GUI manager.

@@ -133,7 +133,7 @@ struct Rename {  // [port: Gabriel] a double click on an own galactic organiser 
 };
 struct WingSelect {  // [port: Gabriel] a squadron wing button
     int32_t wing = -1;
-    std::vector<uint32_t> ids;
+    std::vector<uint32_t> ids{};
     bool shift = false;  // add to the selection
     bool ctrl = false;   // centre the camera only
 };

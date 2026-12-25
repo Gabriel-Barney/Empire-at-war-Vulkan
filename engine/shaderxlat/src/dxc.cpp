@@ -31,22 +31,35 @@ struct Guid {
 using HRes = int32_t;
 using ULong = unsigned long;
 
+// Released through Release(): nobody may delete one, so every destructor is protected.
 struct IUnk {
     virtual HRes ALAMO_DXC_CALL QueryInterface(const Guid& iid, void** out) = 0;
     virtual ULong ALAMO_DXC_CALL AddRef() = 0;
     virtual ULong ALAMO_DXC_CALL Release() = 0;
+
+protected:
+    ~IUnk() = default;
 };
 struct IBlob : IUnk {
     virtual void* ALAMO_DXC_CALL GetBufferPointer() = 0;
     virtual size_t ALAMO_DXC_CALL GetBufferSize() = 0;
+
+protected:
+    ~IBlob() = default;
 };
 struct IBlobEncoding : IBlob {
     virtual HRes ALAMO_DXC_CALL GetEncoding(int* known, uint32_t* code_page) = 0;
+
+protected:
+    ~IBlobEncoding() = default;
 };
 struct IOperationResult : IUnk {   // IDxcResult extends this; only these methods are used
     virtual HRes ALAMO_DXC_CALL GetStatus(HRes* status) = 0;
     virtual HRes ALAMO_DXC_CALL GetResult(IBlob** result) = 0;
     virtual HRes ALAMO_DXC_CALL GetErrorBuffer(IBlobEncoding** errors) = 0;
+
+protected:
+    ~IOperationResult() = default;
 };
 struct Buffer {
     const void* ptr;
@@ -57,13 +70,22 @@ struct ICompiler3 : IUnk {
     virtual HRes ALAMO_DXC_CALL Compile(const Buffer* source, const wchar_t** args, uint32_t argc, IUnk* include,
                                         const Guid& riid, void** result) = 0;
     virtual HRes ALAMO_DXC_CALL Disassemble(const Buffer* object, const Guid& riid, void** result) = 0;
+
+protected:
+    ~ICompiler3() = default;
 };
 struct IVersionInfo : IUnk {
     virtual HRes ALAMO_DXC_CALL GetVersion(uint32_t* major, uint32_t* minor) = 0;
     virtual HRes ALAMO_DXC_CALL GetFlags(uint32_t* flags) = 0;
+
+protected:
+    ~IVersionInfo() = default;
 };
 struct IVersionInfo2 : IVersionInfo {
     virtual HRes ALAMO_DXC_CALL GetCommitInfo(uint32_t* count, char** hash) = 0;
+
+protected:
+    ~IVersionInfo2() = default;
 };
 using CreateFn = HRes(ALAMO_DXC_CALL*)(const Guid& clsid, const Guid& iid, void** out);
 

@@ -16,12 +16,6 @@ namespace alamo::anim {
 
 namespace {
 
-Mat34 to_mat(const alamo::Mat34& m) {
-    Mat34 o;
-    std::memcpy(o.m, m.m, sizeof o.m);
-    return o;
-}
-
 Float3 to_f3(const alamo::Vec3& v) { return {v.x, v.y, v.z}; }
 
 // "EI_TROOPER" -> "DATA\ART\MODELS\EI_TROOPER.ALO", the same rule as assets::model_path.

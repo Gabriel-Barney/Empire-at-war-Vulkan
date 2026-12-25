@@ -11,7 +11,7 @@ namespace alamo::sim {
 struct BattleTeams {
     struct Container {
         objects::ObjectId id = objects::kNoObjectId;
-        objects::ObjectHandle h;
+        objects::ObjectHandle h{};
         uint32_t alive = 0;
         bool removed = false;
         bool team = false;   // battle host: a Create_Team_Type TEAM object (follows its first live member)

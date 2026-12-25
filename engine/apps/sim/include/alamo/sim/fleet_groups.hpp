@@ -50,9 +50,9 @@ namespace alamo::sim {
 
 struct FleetMember {
     objects::ObjectId id = objects::kNoObjectId;
-    tactical::movement::V2 slot;  // (along, side) in the group frame
+    tactical::movement::V2 slot{};  // (along, side) in the group frame
     // A running locked move: the member's goal and its distance to it when the move started.
-    tactical::movement::V2 goal;
+    tactical::movement::V2 goal{};
     float start_dist = 0.0f;
     bool moving = false;          // part of the running move
 };

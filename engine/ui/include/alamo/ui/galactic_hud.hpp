@@ -70,7 +70,7 @@ constexpr uint32_t fleet_stack_layers(uint32_t units) {
 // else the unit with the highest max tactical health; Icon_Name), its slot, stealth / raid flags.
 struct GalacticPlanetStack {
     int32_t faction = 0;        // owner's Icon_Alternate_Texture_Name index: fleet tooltip only (never drawn on the map)
-    std::string icon;           // representative unit's Icon_Name ("" = stack only)
+    std::string icon{};         // representative unit's Icon_Name ("" = stack only)
     uint32_t count = 1;         // pancake layers 0..5 when `units` is 0 (older feeds)
     uint32_t units = 0;         // unit count: layers = min(ceil(units / Ships_Per_Stack 5), 5)
     int32_t slot = -1;          // the fleet's own orbit slot 0..2 (fleet +0xc0 -> +0x48); -1 = first free
@@ -89,14 +89,14 @@ struct GalacticPlanetStack {
     // #1477 / #1478 (0x2efb40 counts every fleet in a slot, 0x3f9370): the local player's other slot-0 fleets at this
     // planet, drawn in this one button with `fleet`. A click selects them all; a drag first merges them into `fleet`
     // (FleetManagement op 3), as retail's drag handlers 0x3d02e0 / 0x3d1490 consolidate slot 0 through 0x3d5050.
-    std::vector<uint32_t> merged_fleets;
+    std::vector<uint32_t> merged_fleets{};
     // GALAXY_MAP_PRESENTATION §1.4 (0x3df060): the button's colour is white and its secondary colour the owner faction's.
     // [M] drawn as a tint of the pancake stack texture (the rim is grey / white art; the unit icon and the badges stay
     // white). Host: the owner's Factions.xml <Color> (which faction field the original reads is not traced).
     Rgba8 owner_color{255, 255, 255, 255};
     // [port: Gabriel 2026-12-04] #157 (docs/DECISIONS.md "Fleet and ship names"): the local player's own name for this
     // fleet ("" = none, the default). Drawn under the button in the planet name's font and the owner's colour.
-    std::u32string name;
+    std::u32string name{};
 };
 // Credit amounts can be negative: this one means "no value, blank text".
 inline constexpr int64_t kNoGalacticAmount = INT64_MIN;

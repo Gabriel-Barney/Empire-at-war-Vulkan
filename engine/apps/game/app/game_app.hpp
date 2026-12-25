@@ -854,8 +854,8 @@ private:
     std::optional<RecoverySave> save_on_device_loss();  // nullopt: no game was running
     std::optional<bool> load_save_dedicated(const std::string& path, bool allow_different_data);
     struct DedicatedCampaignStart {
-        SessionSpec spec;
-        std::string save_path;  // empty: a new campaign from `spec`
+        SessionSpec spec{};
+        std::string save_path{};  // empty: a new campaign from `spec`
         bool allow_different_data = false;
     };
     bool start_dedicated_campaign(const DedicatedCampaignStart& start, std::string* err, bool* different_data = nullptr);

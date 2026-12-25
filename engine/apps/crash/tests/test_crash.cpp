@@ -1,6 +1,8 @@
 // alamo_crash_tests: each crash kind, run in a child process of this exe, leaves exactly one minidump ("MDMP" header) and its
 // .txt note in a fresh folder, and the child exits non-zero; ALAMO_CRASHDUMP=0 writes nothing. Child mode:
 //   alamo_crash_tests --child <dump dir> <kind>
+// `--symbols <alamo_headless.exe>` (CTest alamo_crash_symbols, builds with PDBs): that program crashes, and its minidump and
+// PDB give the name of the function it crashed in.
 #include "alamo/crash/crash_handler.hpp"
 #include "alamo/test/support.hpp"
 
@@ -13,6 +15,8 @@
 
 #ifdef _WIN32
 #include <windows.h>
+// DbgHelp after windows.h (it uses its types).
+#include <dbghelp.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -20,19 +24,14 @@ namespace fs = std::filesystem;
 namespace {
 
 #ifdef _WIN32
-// Runs this exe in child mode with one extra environment variable; returns its exit code (or -1).
-long run_child(const fs::path& dir, const std::string& kind, const char* env_name = nullptr, const char* env_value = nullptr) {
-    wchar_t exe[MAX_PATH];
-    GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --child \"" + dir.wstring() + L"\" " + fs::path(kind).wstring();
-    if (env_name) SetEnvironmentVariableA(env_name, env_value);
+// Runs a command line and returns its exit code (or -1).
+long run_command(const std::wstring& cmd) {
     STARTUPINFOW si{};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi{};
     std::vector<wchar_t> buf(cmd.begin(), cmd.end());
     buf.push_back(L'\0');
     const BOOL ok = CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi);
-    if (env_name) SetEnvironmentVariableA(env_name, nullptr);
     if (!ok) return -1;
     WaitForSingleObject(pi.hProcess, 120000);
     DWORD code = 0;
@@ -40,6 +39,16 @@ long run_child(const fs::path& dir, const std::string& kind, const char* env_nam
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return static_cast<long>(code);
+}
+
+// Runs this exe in child mode with one extra environment variable; returns its exit code (or -1).
+long run_child(const fs::path& dir, const std::string& kind, const char* env_name = nullptr, const char* env_value = nullptr) {
+    wchar_t exe[MAX_PATH];
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    if (env_name) SetEnvironmentVariableA(env_name, env_value);
+    const long code = run_command(L"\"" + std::wstring(exe) + L"\" --child \"" + dir.wstring() + L"\" " + fs::path(kind).wstring());
+    if (env_name) SetEnvironmentVariableA(env_name, nullptr);
+    return code;
 }
 
 std::vector<fs::path> files_with(const fs::path& dir, const char* ext) {
@@ -79,6 +88,52 @@ void check_kind(const std::string& kind, const char* reason) {
         std::printf("%s", t.c_str());
     }
 }
+
+// The function a dump's exception happened in, from the dump and the program's PDB beside it ("" when they do not tell).
+std::string crashed_function(std::string dump, const fs::path& exe) {
+    MINIDUMP_DIRECTORY* dir = nullptr;
+    void* stream = nullptr;
+    ULONG size = 0;
+    if (!MiniDumpReadDumpStream(dump.data(), ExceptionStream, &dir, &stream, &size)) return {};
+    const ULONG64 address = static_cast<const MINIDUMP_EXCEPTION_STREAM*>(stream)->ExceptionRecord.ExceptionAddress;
+    if (!MiniDumpReadDumpStream(dump.data(), ModuleListStream, &dir, &stream, &size)) return {};
+    const auto* modules = static_cast<const MINIDUMP_MODULE_LIST*>(stream);
+    std::string name;
+    const HANDLE session = &name;  // any unique value: the dump's process is gone
+    SymSetOptions(SYMOPT_EXACT_SYMBOLS | SYMOPT_FAIL_CRITICAL_ERRORS | SYMOPT_UNDNAME);
+    if (!SymInitializeW(session, exe.parent_path().c_str(), FALSE)) return {};
+    for (ULONG i = 0; i < modules->NumberOfModules; ++i) {
+        const MINIDUMP_MODULE& m = modules->Modules[i];
+        if (address < m.BaseOfImage || address >= m.BaseOfImage + m.SizeOfImage) continue;
+        IMAGEHLP_MODULEW64 info{};
+        info.SizeOfStruct = sizeof info;
+        if (!SymLoadModuleExW(session, nullptr, exe.c_str(), nullptr, m.BaseOfImage, m.SizeOfImage, nullptr, 0) ||
+            !SymGetModuleInfoW64(session, m.BaseOfImage, &info) || info.SymType != SymPdb)
+            continue;
+        alignas(SYMBOL_INFO) char buffer[sizeof(SYMBOL_INFO) + 1024] = {};
+        auto* symbol = reinterpret_cast<SYMBOL_INFO*>(buffer);
+        symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+        symbol->MaxNameLen = 1024;
+        if (SymFromAddr(session, address, nullptr, symbol)) name = symbol->Name;
+    }
+    SymCleanup(session);
+    return name;
+}
+
+int check_symbols(const fs::path& exe) {
+    const fs::path dir = fresh_dir("symbols");
+    SetEnvironmentVariableW(L"ALAMO_CRASHDUMP_DIR", dir.c_str());
+    SetEnvironmentVariableA("ALAMO_CRASH_TEST", "access");
+    CHECK(static_cast<unsigned long>(run_command(L"\"" + exe.wstring() + L"\"")) == EXCEPTION_ACCESS_VIOLATION);
+    const auto dumps = files_with(dir, ".dmp");
+    CHECK(dumps.size() == 1);
+    if (dumps.size() == 1) {
+        const std::string name = crashed_function(alamo::test::read_file(dumps[0]), exe);
+        std::printf("crashed in: %s\n", name.c_str());
+        CHECK(name.find("null_write") != std::string::npos);
+    }
+    return alamo::test::report("alamo_crash_symbols");
+}
 #endif
 
 }  // namespace
@@ -97,6 +152,7 @@ int main(int argc, char** argv) {
         return 0;  // a kind that did not crash
     }
 #ifdef _WIN32
+    if (argc == 3 && std::string_view(argv[1]) == "--symbols") return check_symbols(argv[2]);
     check_kind("access", "unhandled exception");
     check_kind("thread", "unhandled exception");
     check_kind("stack", "unhandled exception");

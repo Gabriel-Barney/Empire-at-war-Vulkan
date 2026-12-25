@@ -1,0 +1,6 @@
+{
+  "compiler": "@ALAMO_BUILD_COMPILER@",
+  "lto": "@ALAMO_BUILD_LTO@",
+  "profile": "@ALAMO_BUILD_PROFILE@",
+  "instruction_set": "@ALAMO_BUILD_INSTRUCTION_SET@"
+}

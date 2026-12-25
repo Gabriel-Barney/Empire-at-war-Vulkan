@@ -11,6 +11,8 @@
                                             fast  build\\       suite synthetic (--quick: without slow tests;
                                                                --target T: only T and the tests named T*)
                                             debug  build\\debug\\  Debug build, suite synthetic
+                                            package  build-package\\  the configuration dev.cmd package ships, suite
+                                                     synthetic (then dev.cmd suite retail --preset package)
                                             full  build-full\\  fresh configure, clean build, suite all
                                             analyze  build-analyze\\  build with MSVC /analyze, then fail on a
                                                      finding not in tests\\analyze_baseline.txt (no suite)
@@ -474,8 +476,8 @@ def check_plan(preset: str, target: str | None, quick: bool) -> dict:
         if target or quick:
             raise SystemExit("dev.cmd check: --target and --quick do not apply to --preset analyze")
         return {"fresh": False, "clean": False, "suite": None, "analyze": True}
-    if preset not in ("fast", "debug", "full", "asan"):
-        raise SystemExit(f"dev.cmd check: preset '{preset}' has no check yet (fast, debug, full, analyze, asan)")
+    if preset not in ("fast", "debug", "full", "asan", "package"):
+        raise SystemExit(f"dev.cmd check: preset '{preset}' has no check yet (fast, debug, full, analyze, asan, package)")
     full = preset == "full"
     suite = ["all"] if full else ["synthetic"]
     if quick:
@@ -758,12 +760,12 @@ def file_sha256(path: str) -> tuple[str, int]:
     return h.hexdigest(), size
 
 
-def package_manifest(commit: str, toolchain: dict, deps: dict, files, symbols) -> dict:
+def package_manifest(commit: str, toolchain: dict, build_identity: dict, deps: dict, files, symbols) -> dict:
     def digests(items):
         return {dest: dict(zip(("sha256", "bytes"), file_sha256(src))) for dest, src in items}
 
-    return {"commit": commit, "toolchain": toolchain, "dependencies": deps, "files": digests(files),
-            "symbols": digests(symbols)}
+    return {"commit": commit, "toolchain": toolchain, "build": build_identity, "dependencies": deps,
+            "files": digests(files), "symbols": digests(symbols)}
 
 
 def sha256sums(digests: dict[str, str]) -> str:
@@ -941,7 +943,9 @@ def cmd_package(r: Runner, args: list[str]) -> None:
     except PackageError as e:
         raise StepFailed("stage package", 1, [f"error: {e}"]) from None
     toolchain = {k: v for k, v in tool_identity(r.env).items() if k != "source"}  # the commit is the manifest's own
-    manifest = package_manifest(commit, toolchain, deps, files, symbols)
+    with open(os.path.join(bdir, "build_identity.json"), encoding="utf-8") as f:
+        build_identity = json.load(f)  # cmake/AlamoBuildIdentity.cmake
+    manifest = package_manifest(commit, toolchain, build_identity, deps, files, symbols)
     with open(os.path.join(stage, "MANIFEST.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=2)
         f.write("\n")
@@ -1043,6 +1047,7 @@ class _Tests(unittest.TestCase):
                          {"fresh": False, "clean": False, "suite": ["synthetic"], "analyze": False})
         self.assertEqual(check_plan("full", None, False),
                          {"fresh": True, "clean": True, "suite": ["all"], "analyze": False})
+        self.assertEqual(check_plan("package", None, False), check_plan("debug", None, False))
         # analyze: an incremental /analyze build compared with the baseline; no suite (the binaries are fast's).
         self.assertEqual(check_plan("analyze", None, False),
                          {"fresh": False, "clean": False, "suite": None, "analyze": True})
@@ -1238,10 +1243,12 @@ class _Tests(unittest.TestCase):
                 f.write(b"abc")
             with open(b, "wb") as f:
                 f.write(b"")
-            m = package_manifest("0123456789abcdef0123456789abcdef01234567", {"msvc": "14.44"}, {"lua": "5.0.2"},
+            m = package_manifest("0123456789abcdef0123456789abcdef01234567", {"msvc": "14.44"},
+                                 {"compiler": "MSVC 19.44", "lto": "none"}, {"lua": "5.0.2"},
                                  [("alamo.exe", a), ("licenses/b.txt", b)], [("alamo.pdb", b)])
             self.assertEqual(m["commit"], "0123456789abcdef0123456789abcdef01234567")
             self.assertEqual(m["toolchain"], {"msvc": "14.44"})
+            self.assertEqual(m["build"], {"compiler": "MSVC 19.44", "lto": "none"})
             self.assertEqual(m["dependencies"], {"lua": "5.0.2"})
             # Expected digests: SHA-256 of "abc" and of the empty string (FIPS 180-2 examples).
             abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"

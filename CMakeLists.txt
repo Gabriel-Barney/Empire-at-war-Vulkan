@@ -36,6 +36,8 @@ endif()
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
+include(cmake/AlamoBuildIdentity.cmake)
+
 enable_testing()
 # Suite labels (synthetic / retail / vulkan / traces), the prerequisite gate and companion entries for mixed tests.
 # Included before any test is added: it overrides add_test.

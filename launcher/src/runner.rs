@@ -15,6 +15,14 @@ const MAX_LINES: usize = 20_000;
 /// the GPU hung, so the game saved and closed.
 const GPU_LOST_EXIT_CODE: u32 = 0xE0475055;
 
+/// `kUnsupportedCpuExitCode` in engine/apps/cpu_check/include/alamo/cpu_check/exit_code.hpp: the game did not start,
+/// because this processor or Windows version lacks something it needs. Its output says what.
+const UNSUPPORTED_CPU_EXIT_CODE: u32 = 0xE0435055;
+
+fn is_refusal(code: Option<i32>) -> bool {
+    code.is_some_and(|c| c as u32 == UNSUPPORTED_CPU_EXIT_CODE)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LineKind {
     Out,
@@ -37,9 +45,16 @@ pub struct LastExit {
     pub ran_for: Duration,
     pub when: SystemTime,
     pub log_path: Option<PathBuf>,
+    /// What the game said this computer lacks, when it refused to start.
+    pub refusal: Option<String>,
 }
 
 impl LastExit {
+    /// The game refused to start on this computer, whatever the mods.
+    pub fn refused(&self) -> bool {
+        is_refusal(self.code)
+    }
+
     pub fn crashed(&self) -> bool {
         !self.stopped_by_user && self.code.map(|c| crash_name(c).is_some() || c != 0).unwrap_or(true)
     }
@@ -49,14 +64,25 @@ impl LastExit {
         if self.stopped_by_user {
             return "Stopped from the launcher.".into();
         }
+        if let Some(refusal) = &self.refusal {
+            return refusal.clone();
+        }
         match self.code {
-            Some(0) => "Exited normally (code 0).".into(),
-            Some(c) => match crash_name(c) {
-                Some(name) => format!("Crashed: {name} (0x{:08X}).", c as u32),
-                None => format!("Exited with error code {c} (0x{:08X}).", c as u32),
-            },
+            Some(c) => problem_for_code(c).unwrap_or_else(|| "Exited normally (code 0).".into()),
             None => "Ended without an exit code.".into(),
         }
+    }
+}
+
+/// What an exit code means. `None` = a normal exit.
+pub fn problem_for_code(code: i32) -> Option<String> {
+    match (code, crash_name(code)) {
+        (0, _) => None,
+        (c, _) if is_refusal(Some(c)) => {
+            Some("The game cannot run on this computer: its processor or Windows version is not supported.".into())
+        }
+        (c, Some(name)) => Some(format!("Crashed: {name} (0x{:08X}).", c as u32)),
+        (c, None) => Some(format!("Exited with error code {c} (0x{:08X}).", c as u32)),
     }
 }
 
@@ -300,12 +326,17 @@ impl Runner {
             return None;
         };
         let ran_for = self.elapsed();
+        let refusal = is_refusal(code)
+            .then(|| self.lines.iter().rev().find(|l| l.kind == LineKind::Err && !l.text.trim().is_empty()))
+            .flatten()
+            .map(|l| l.text.trim().to_owned());
         let exit = LastExit {
             code,
             stopped_by_user: self.stop_requested,
             ran_for,
             when: SystemTime::now(),
             log_path: self.log_path.clone(),
+            refusal,
         };
         self.push(LineKind::Launcher, exit.summary());
         if let Some(mut log) = self.log.take() {
@@ -627,11 +658,30 @@ mod tests {
             ran_for: Duration::from_secs(1),
             when: SystemTime::now(),
             log_path: None,
+            refusal: None,
         };
         let lost = exit(0xE0475055);
         assert!(lost.crashed());
         assert_eq!(lost.summary(), "Crashed: GPU device lost (0xE0475055).");
         assert!(!exit(0).crashed());
+    }
+
+    #[test]
+    fn a_game_that_refuses_this_computer_gives_its_own_reason() {
+        let reason = "This program cannot run on this computer: the processor does not support AVX2.";
+        let mut exit = LastExit {
+            code: Some(0xE0435055u32 as i32),
+            stopped_by_user: false,
+            ran_for: Duration::from_secs(0),
+            when: SystemTime::now(),
+            log_path: None,
+            refusal: Some(reason.into()),
+        };
+        assert!(exit.refused() && exit.crashed());
+        assert_eq!(exit.summary(), reason);
+        exit.refusal = None;
+        assert_eq!(exit.summary(), problem_for_code(0xE0435055u32 as i32).unwrap());
+        assert!(!exit.summary().starts_with("Crashed"));
     }
 
     #[test]

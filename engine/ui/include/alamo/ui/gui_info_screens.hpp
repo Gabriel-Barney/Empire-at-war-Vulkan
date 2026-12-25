@@ -65,10 +65,10 @@ struct BuyUnitsState {
 // #71 t08: one Neutralize_Hero candidate row. [port] the row reads "name  price" (retail's row text is not recovered).
 struct NeutralizeHeroRow {
     int32_t candidate = -1;  // the host's candidate index (GameSession::neutralize_rows)
-    std::u32string name;
+    std::u32string name{};
     int32_t price = 0;
     bool enabled = true;  // can be picked (eligible, affordable)
-    std::string icon;
+    std::string icon{};
     bool prompt_body = false;  // second entry of a scripted title/body pair
 };
 // #71 t01: one IDD_SLICE_DIALOG row. [port] the row reads "name  price  n%" (retail's row text is not recovered).
@@ -271,9 +271,9 @@ private:
     // #71 t08 / t01: a sorted list dialog with a pick and a Cancel button (IDD_NEUTRALIZE_HERO_DIALOG, IDD_SLICE_DIALOG).
     struct PickRow {
         int32_t id = -1;  // what the pick reports (ScreenAction::button)
-        std::u32string name, details;
+        std::u32string name{}, details{};
         bool enabled = true;
-        std::string icon;
+        std::string icon{};
     };
     struct PickList {
         const char* dialog;

@@ -14,8 +14,8 @@
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::mpsc::{channel, Receiver};
+use std::time::Duration;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StackMod {
@@ -126,6 +126,9 @@ pub fn check_args(foc: &Path, mods: &[PathBuf]) -> Vec<String> {
     a
 }
 
+/// A whole mod stack from a cold disk.
+const RESOLVE_TIMEOUT: Duration = Duration::from_secs(600);
+
 /// One resolution at a time on a worker thread.
 #[derive(Default)]
 pub struct Resolver {
@@ -142,20 +145,8 @@ impl Resolver {
         self.result = None;
         self.for_mods = mods.clone();
         std::thread::spawn(move || {
-            let mut cmd = Command::new(&exe);
-            cmd.args(check_args(&foc, &mods));
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-            }
-            let out = match cmd.output() {
-                Ok(o) => {
-                    let stdout = String::from_utf8_lossy(&o.stdout);
-                    parse_report(&stdout)
-                }
-                Err(e) => Err(format!("cannot run {}: {e}", exe.display())),
-            };
+            let out = crate::catalog::run_check(&exe, &check_args(&foc, &mods), RESOLVE_TIMEOUT)
+                .and_then(|report| parse_report(&report));
             let _ = tx.send(out);
             ctx.request_repaint();
         });

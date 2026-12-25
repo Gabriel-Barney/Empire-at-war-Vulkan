@@ -24,7 +24,6 @@ constexpr float kRadToDeg = 57.29578f;
 
 float dot3(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 Vec3 cross3(Vec3 a, Vec3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
-float len3(Vec3 a) { return std::sqrt(dot3(a, a)); }
 
 ui::View cam_view(AppProbe& a) {
     return ui::make_view(a.battle_params(), a.width(), a.height());

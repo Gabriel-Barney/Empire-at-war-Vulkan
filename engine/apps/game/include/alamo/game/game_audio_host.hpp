@@ -149,6 +149,23 @@ private:
     std::vector<Shot> shots_;
 };
 
+// #327 t03 (the response resolvers 0x3739a0 Select / 0x373700 Attack / 0x3738b0 Move [H]): how the resolver reads the
+// speaker. An Attack also reads the speaker type's SFXEvent_Attack_Override list (0x373820) for the target's type, after
+// the group line and before the resolver and its exits.
+// Outside the host: clang rejects a nested type with member initialisers as a default argument of its own class.
+struct ResponseResolve {
+    enum class Exit : uint8_t {
+        Normal,    // the speaker type's *_With_Non_Hero_Ability line (non_hero_ability), else `plain_source_type`'s plain
+                   // line, else the speaker type's
+        Plain,     // a structure dummy speaker or a TACTICAL_BUILD_OBJECTS container: the speaker type's plain line
+        MoveLine,  // a stolen-vehicle container (+0x3a2 & 8): the speaker type's SFXEvent_Move in all three
+        Silent,    // a team without members: no line
+    };
+    Exit exit = Exit::Normal;
+    objects::TypeIndex plain_source_type = objects::kNone;  // the team's first member, the container or the speaker
+    objects::TypeIndex attack_target = objects::kNone;  // an Attack order's target type
+};
+
 class GameAudioHost {
     friend struct BattleAudioPlayer;
 public:
@@ -789,21 +806,6 @@ private:
         uint64_t id = 0;  // 0: a null entry
         objects::TypeIndex type = objects::kNone;
         bool vehicle_thief = false;  // has unit ability 46 EJECT_VEHICLE_THIEF (0x3986b0, which also checks team members)
-    };
-    // #327 t03 (the response resolvers 0x3739a0 Select / 0x373700 Attack / 0x3738b0 Move [H]): how the resolver reads the
-    // speaker. An Attack also reads the speaker type's SFXEvent_Attack_Override list (0x373820) for the target's type, after
-    // the group line and before the resolver and its exits.
-    struct ResponseResolve {
-        enum class Exit : uint8_t {
-            Normal,    // the speaker type's *_With_Non_Hero_Ability line (non_hero_ability), else `plain_source_type`'s plain
-                       // line, else the speaker type's
-            Plain,     // a structure dummy speaker or a TACTICAL_BUILD_OBJECTS container: the speaker type's plain line
-            MoveLine,  // a stolen-vehicle container (+0x3a2 & 8): the speaker type's SFXEvent_Move in all three
-            Silent,    // a team without members: no line
-        };
-        Exit exit = Exit::Normal;
-        objects::TypeIndex plain_source_type = objects::kNone;  // the team's first member, the container or the speaker
-        objects::TypeIndex attack_target = objects::kNone;  // an Attack order's target type
     };
     void unit_response(const objects::GameObjectTypes& types, objects::TypeIndex type, uint64_t object, UnitResponse kind,
                        bool group = false, int32_t owner = -1, uint32_t dest_fields = 0, int32_t hardpoint_kind = -1,

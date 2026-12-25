@@ -38,6 +38,9 @@ def scen(name="space_battle", version=2, save="aa", fp="bb"):
     return {"name": name, "version": version, "save_digest": save, "fingerprint_digest": fp}
 
 
+BUILD = {"compiler": "MSVC 19.51", "lto": "none", "profile": "none", "instruction_set": "sse2"}
+
+
 def headless(median=1.0, noisy=False, **over):
     d = {
         "format": "alamo-bench-result", "format_version": 1, "tool": "alamo_headless", "mode": "sim-only",
@@ -45,7 +48,7 @@ def headless(median=1.0, noisy=False, **over):
         "fingerprint": {"ok": True, "message": "every run matched the fingerprint"}, "comparable": True,
         "settings": {"ticks": 1800, "workers": 15, "timed_runs": 3},
         "machine": {"cpu": "CPU A", "gpu": "GPU A", "gpu_driver": "1", "logical_cores": 16, "memory_mb": 32000, "os": "Windows"},
-        "build": {"compiler": "MSVC", "config": "Release", "asserts": False},
+        "build": {**BUILD, "config": "Release", "asserts": False},
         "summary": {"ticks": 5400, "median_ms": median, "p99_ms": median * 2.5, "worst_ms": 40.0, "mean_ms": median * 1.1,
                     "ticks_per_second": 1000.0 / median, "max_other_cpu_pct": 60.0 if noisy else 1.0, "noisy": noisy},
         "zones": [{"name": "T5.battles", "share": 0.3, "mean_ms": median * 0.3}, {"name": "tac.ai", "share": 0.2, "mean_ms": median * 0.2}],
@@ -60,7 +63,7 @@ def stats(m):
 
 def game(frame=5.0, **over):
     d = {
-        "alamo_game_benchmark": 1, "result": "ok", "mode": "fixed", "preset": "bm-high", "device": "GPU A", "width": 1920, "height": 1080,
+        "alamo_game_benchmark": 1, "result": "ok", "mode": "fixed", "preset": "bm-high", "device": "GPU A", "build": BUILD, "width": 1920, "height": 1080,
         "present_mode": "immediate", "frame_cap": 0, "taa": False, "frames_per_tick": 2, "target_ticks": 1800, "start_tick": 1000,
         "ticks": 1800, "unsettled_frames": 0, "frame_ms": stats(frame), "render_ms": stats(frame * 0.8), "sim_ms": stats(frame * 0.4),
         "final_crc": "00ff", "scenario": "tests/benchmark/nebula_battle.abench", "scenario_version": 1, "fingerprint": "match",
@@ -121,6 +124,13 @@ def main():
     check(rc == 0 and "note: cpu: CPU A -> CPU B" in out, "headless: a different CPU is a note, not a refusal")
     rc, out, err = run(a, other_pc, "--allow-different-machine")
     check(rc == 0 and "cpu:" not in out, "headless: --allow-different-machine silences the note")
+
+    clang = {"compiler": "Clang 20.1.8", "lto": "thin", "profile": "none", "instruction_set": "sse2"}
+    for kind, before, after in (("headless", a, headless(1.0, build={**clang, "config": "Release", "asserts": False})),
+                                ("game", w("g_msvc.json", game(5.0)), game(5.0, build=clang))):
+        rc, out, err = run(before, w(kind[0] + "_clang.json", after))
+        check(rc == 0 and "note: build compiler: MSVC 19.51 -> Clang 20.1.8" in out and "note: build lto: none -> thin" in out
+              and "build profile" not in out, kind + ": another compiler or optimisation setting is a note")
 
     # --- game ---
     g1, g2, g3 = w("g_a.json", game(5.0)), w("g_b.json", game(5.0)), w("g_slow.json", game(6.5))

@@ -996,7 +996,7 @@ static void test_reactive_mask(Gpu& g, Offscreen& o, ParticleWorld& world, Parti
             for (int y = static_cast<int>(c2[1]) - 6; y <= static_cast<int>(c2[1]) + 6; ++y)
                 for (int x = static_cast<int>(c2[0]) - 6; x <= static_cast<int>(c2[0]) + 6; ++x) {
                     if (x < 0 || y < 0 || x >= static_cast<int>(o.w) || y >= static_cast<int>(o.h)) continue;
-                    const uint8_t* q = px + (static_cast<size_t>(y) * o.w + x) * 4;
+                    const uint8_t* q = px + (static_cast<size_t>(y) * o.w + static_cast<size_t>(x)) * 4;
                     peak = std::max(peak, static_cast<int>(std::max(q[0], std::max(q[1], q[2]))));
                 }
             r.min_peak = std::min(r.min_peak, static_cast<float>(peak));

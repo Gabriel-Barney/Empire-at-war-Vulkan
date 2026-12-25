@@ -32,6 +32,13 @@
 
 namespace alamo::galactic {
 
+// How GalacticSim::visit_objects_at walks.
+// Outside GalacticSim: clang rejects a nested type with member initialisers as a default argument of its own class.
+struct PlanetWalk {
+    bool orbit_first = false;
+    bool stationary_fleets = false;
+};
+
 class GalacticSim {
 public:
     // `rules`, `store` (the galactic mode's primary store) and `rng` (the session's SYNCED instance) must
@@ -302,10 +309,6 @@ public:
     // then the contents of the live fleets in orbit (fleets in arrival order, members in fleet order) [M]. orbit_first
     // swaps the two lists (Neutralize_Hero's candidates); stationary_fleets skips a moving fleet (the political holders).
     // f(ObjectHandle, bool in_orbit); when f returns bool, true stops the walk and visit_objects_at returns true.
-    struct PlanetWalk {
-        bool orbit_first = false;
-        bool stationary_fleets = false;
-    };
     template <class F>
     bool visit_objects_at(PlanetIndex planet, F&& f, PlanetWalk walk = {}) const;
     // Tarkin's Political_Transition_Bonus at the planet: the product over stacking categories of the smallest

@@ -75,7 +75,7 @@ uint8_t fighter_chase_test(const FighterChaseInputs& in);
 struct FighterFormationRecord {
     objects::ObjectId key = kNoObjectId;          // the squadron container's id, or the fighter's own
     uint8_t flags = 0;                            // the order's block flags (0x01 attack-move, 0x02 guard)
-    Vec3 goal;                                    // slot goal: the order's destination (an object order: its position then)
+    Vec3 goal{};                                  // slot goal: the order's destination (an object order: its position then)
     objects::ObjectId goal_object = kNoObjectId;  // object block (Attack / Attack_Move / Guard of an object): the goal follows it
     // the auto attack blocks (0x41cf70) live in the movement layer's block stack (MovementSystem::fighter_push,
     // FighterBlock::pushed); TacticalBattle::fighter_pushed reads them (the S7 t22 `pushed` list is gone).
@@ -109,13 +109,13 @@ struct FighterOrderView {
 // rules of formation_stack.hpp: Set_Move 0x423c10 at the order, Push 0x41fd30, Pop 0x4105a0). Saved (battle state 26).
 struct LandFormationRecord {
     objects::ObjectId mover = kNoObjectId;               // ascending
-    std::vector<tactical::movement::FighterBlock> blocks;  // bottom first: blocks[0] the order's block, back() the top
+    std::vector<tactical::movement::FighterBlock> blocks{};  // bottom first: blocks[0] the order's block, back() the top
     float goal_z = 0.0f;                                 // the order's goal height (the blocks keep x / y)
     uint32_t next = 0;                                   // the auto block's 30-frame check (F +0x1d8: 0x4192b0 / 0x410a60)
     // cmb1 t04 / t06 (BKR2 Q6 [H], 0x584750): blocks[0]'s last-observed point when it names an object (the guarded object
     // of a land guard): rewritten every formation step (land_engage_service) - seen: the object's position; hidden for the
     // lead's owner: frozen; stealthed against the lead's type: the lead's position
-    Vec3 seen;
+    Vec3 seen{};
     bool locked = false;  // derived each tick by land_engage_service (0x39ad40 / 0x41fd30: a member order-locked)
     // #510 (0x4105a0 -> state 5 0x422e50, state 6 in the formation update 0x422b70 [H]): after the Pop of an object block
     // (an auto attack block) the formation re-plans at once only when every member has a target and no member's locomotor

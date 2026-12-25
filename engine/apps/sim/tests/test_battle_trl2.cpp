@@ -177,7 +177,7 @@ void test_retreat_rules() {
     struct Host {
         RetreatCountdown& state;
         RetreatObstacle obstacle = RetreatObstacle::None;
-        std::string calls;
+        std::string calls{};
         bool wait = false;
         float seconds = 1.5f;
         float retreat_duration(int32_t) const { return seconds; }

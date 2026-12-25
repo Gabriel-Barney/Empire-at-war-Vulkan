@@ -204,7 +204,7 @@ int recurse(int depth) {
     return pad[0];
 }
 
-void null_write() {
+__declspec(noinline) void null_write() {  // a frame of its own: alamo_crash_symbols looks for the name
     int* volatile p = nullptr;
     // #21: the deliberate access violation this crash kind exists to raise (C6011 is the point, not a bug).
 #if defined(_MSC_VER)

@@ -12,7 +12,7 @@ namespace {
 constexpr int32_t K(char c) { return static_cast<int32_t>(c); }
 // Win32 virtual keys not in vk:: (legacy docs/re/UI.md §4.3 defaults).
 constexpr int32_t kVkNumpad1 = 0x61, kVkNumpad2 = 0x62, kVkNumpad3 = 0x63, kVkNumpadSub = 0x6D, kVkF2 = 0x71, kVkF3 = 0x72,
-                  kVkF5 = 0x74, kVkF4 = 0x73, kVkF6 = 0x75, kVkF9 = 0x78, kVkF12 = 0x7B, kVkScrollLock = 0x91, kVkOem1 = 0xBA /* ; */, kVkOemComma = 0xBC,
+                  kVkF5 = 0x74, kVkF6 = 0x75, kVkF12 = 0x7B, kVkScrollLock = 0x91, kVkOem1 = 0xBA /* ; */, kVkOemComma = 0xBC,
                   kVkOemMinus = 0xBD, kVkOemPeriod = 0xBE, kVkOem2 = 0xBF /* / */, kVkOem4 = 0xDB /* [ */,
                   kVkOem6 = 0xDD /* ] */, kVkOem7 = 0xDE /* ' */, kVkOemPlus = 0xBB /* = */, kVkOem5 = 0xDC /* backslash */,
                   kVkOem3 = 0xC0 /* ` */;

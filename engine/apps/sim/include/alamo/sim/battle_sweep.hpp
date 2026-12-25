@@ -37,11 +37,11 @@ struct SweepMeasure {
 // What one group did. Weapons and abilities are named as alamo.run_coverage names them: the shooter's type, then the
 // hardpoint or "<unit weapon>"; the ability type's name.
 struct SweepWeapon {
-    std::string type, weapon;
+    std::string type{}, weapon{};
     uint64_t shots = 0;
-    SweepMeasure damage;    // the hit that came closest to (or went furthest over) the most the formulas give it
-    SweepMeasure interval;  // frames: the gap between two shots of one hardpoint that fell furthest under the formula's least
-    SweepMeasure range;     // the shot fired furthest beyond (or closest to) the range test's limit: distance, limit
+    SweepMeasure damage{};  // the hit that came closest to (or went furthest over) the most the formulas give it
+    SweepMeasure interval{};  // frames: the gap between two shots of one hardpoint that fell furthest under the formula's least
+    SweepMeasure range{};   // the shot fired furthest beyond (or closest to) the range test's limit: distance, limit
 };
 // #1867: what an ability did to a member's Mod_Multiplier of one kind when it went on: the multiplier after over before,
 // against the ability's bonus for that kind.
@@ -50,11 +50,11 @@ struct SweepAbilityStat {
     SweepMeasure change;
 };
 struct SweepAbility {
-    std::string ability;
+    std::string ability{};
     bool used = false;  // the command was accepted or the ability raised a use event (run_coverage's USED events)
-    SweepMeasure duration;  // frames: on until it ran out, against Expiration_Seconds through the countdown
-    SweepMeasure recharge;  // frames: from running out (or going off) to recharged, against Recharge_Seconds x (1 + list 9)
-    std::vector<SweepAbilityStat> stats;  // in kind order
+    SweepMeasure duration{};  // frames: on until it ran out, against Expiration_Seconds through the countdown
+    SweepMeasure recharge{};  // frames: from running out (or going off) to recharged, against Recharge_Seconds x (1 + list 9)
+    std::vector<SweepAbilityStat> stats{};  // in kind order
 };
 struct SweepResult {
     std::string type;

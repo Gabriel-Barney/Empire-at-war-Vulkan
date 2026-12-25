@@ -28,7 +28,7 @@ public:
     enum class Mode { Demo, Campaign, Skirmish };
     struct Start {
         bool story_map = false;
-        std::string_view map;
+        std::string_view map{};
         bool from_save = false, autosave = false;
         bool linked = false, presentation_a = false, presentation_b = false;
     };

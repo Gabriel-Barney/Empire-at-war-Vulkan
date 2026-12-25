@@ -156,9 +156,9 @@ size_t GameAudioHost::group_count(const objects::ObjectStore& store, std::span<c
     return n;
 }
 
-GameAudioHost::ResponseResolve GameAudioHost::resolve_speaker(const objects::ObjectStore& store, objects::ObjectHandle speaker,
-                                                              objects::ObjectHandle container,
-                                                              std::span<const objects::ObjectId> members, bool container_stolen) {
+ResponseResolve GameAudioHost::resolve_speaker(const objects::ObjectStore& store, objects::ObjectHandle speaker,
+                                               objects::ObjectHandle container,
+                                               std::span<const objects::ObjectId> members, bool container_stolen) {
     using Exit = ResponseResolve::Exit;
     ResponseResolve r;
     if (!store.exists(speaker)) return r;

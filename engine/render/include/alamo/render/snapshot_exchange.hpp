@@ -47,8 +47,8 @@ struct SnapshotEvent {
     uint64_t sequence = 0;  // assigned monotonically by SnapshotExchange::publish
     uint64_t tick = 0;
     uint32_t kind = 0;
-    std::vector<uint8_t> payload;
-    std::shared_ptr<const void> data;  // #1911 (04b): optional immutable typed event payload
+    std::vector<uint8_t> payload{};
+    std::shared_ptr<const void> data{};  // #1911 (04b): optional immutable typed event payload
     size_t data_bytes = 0;
 };
 

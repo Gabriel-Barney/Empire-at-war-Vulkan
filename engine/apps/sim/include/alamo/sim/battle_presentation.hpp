@@ -101,7 +101,7 @@ struct QueuedOrder {
     float facing = tactical::movement::kNoFacing;    // Move
     bool attack_move = false;                        // Move / MoveToObject: attack orders kept
     uint8_t flags = 0;                               // Move: the event's movement flags (MoveOrder::flags)
-    commands::EventData ability;                     // Ability: the command (users / units replaced at start)
+    commands::EventData ability{};                   // Ability: the command (users / units replaced at start)
 };
 
 struct BuildOptionInfo {

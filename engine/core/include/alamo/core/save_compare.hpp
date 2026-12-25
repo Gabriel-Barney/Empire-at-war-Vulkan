@@ -21,11 +21,11 @@
 namespace alamo::save_compare {
 
 struct ChunkDifference {
-    std::string chunk;   // the chunk's name ("(header)" for the tick / description, "(order)" for the chunk order)
-    std::string what;    // "missing", "extra", "version 3, got 4", "bytes", "tick 64, got 65", ...
+    std::string chunk{};  // the chunk's name ("(header)" for the tick / description, "(order)" for the chunk order)
+    std::string what{};  // "missing", "extra", "version 3, got 4", "bytes", "tick 64, got 65", ...
     size_t offset = 0;   // "bytes": the first differing byte offset in the chunk
     size_t want_size = 0, got_size = 0;  // "bytes": the chunk's two lengths
-    std::string want_bytes, got_bytes;   // "bytes": up to 8 bytes from `offset` in hex ("" past the end)
+    std::string want_bytes{}, got_bytes{};  // "bytes": up to 8 bytes from `offset` in hex ("" past the end)
 
     std::string text() const {
         std::string s = "chunk '" + chunk + "' " + what;

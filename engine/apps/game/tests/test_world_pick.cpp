@@ -393,7 +393,7 @@ void test_published_pick_view_and_displayed_pose_1916() {
     fg.id = 4;
     fg.owner = 0;
     fg.locked = true;
-    fg.members = {sim::FleetMember{mode.primary().id(h_own), 0, 0}, sim::FleetMember{mode.primary().id(h_hero), 0, 0}};
+    fg.members = {sim::FleetMember{mode.primary().id(h_own)}, sim::FleetMember{mode.primary().id(h_hero)}};
     battle.groups.push_back(fg);
 
     std::array<std::vector<uint32_t>, 10> cgroups{};

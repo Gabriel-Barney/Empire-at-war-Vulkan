@@ -114,9 +114,9 @@ struct GuiStyle {
 // an `icon`, that texture is drawn centred on the point at its own pixel size, tinted `color`, under the label.
 struct GuiMarker {
     Vec2f pos{};
-    std::u32string label;
+    std::u32string label{};
     Rgba8 color{255, 255, 255, 255};
-    std::string icon;
+    std::string icon{};
 };
 
 struct GuiControl {
@@ -271,11 +271,11 @@ struct GuiEvent {
         SliderReleased,    // #62 t01: a slider drag ended on the mouse-up (value; retail trackbar event 5, 0x1d6290)
     };
     Kind kind = Kind::Clicked;
-    std::string dialog;
-    std::string control;   // IDC_* ("" for dialog events)
+    std::string dialog{};
+    std::string control{};  // IDC_* ("" for dialog events)
     int32_t control_index = -1;
     int32_t value = 0;
-    std::u32string text;
+    std::u32string text{};
 };
 // "\n" / "\r\n" escape sequences of MasterTextFile strings -> line breaks, "\t" -> space [port].
 std::u32string gui_unescape(std::u32string s);
