@@ -4,6 +4,9 @@
 #   <build>/build_identity.json    the same for tools/dev.py
 set(ALAMO_BUILD_COMPILER "${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}")
 set(ALAMO_BUILD_LTO "none")
+if(ALAMO_THINLTO)
+  set(ALAMO_BUILD_LTO "thin")
+endif()
 set(ALAMO_BUILD_PROFILE "none")
 set(ALAMO_BUILD_INSTRUCTION_SET "sse2")
 

@@ -2,7 +2,6 @@
 // coroutine scheduling, dead-object handles, owner thread, coverage report; with ALAMO_FOC_DATA /
 // ALAMO_EAW_DATA: compile every shipped script, run its top level, static-scan its calls.
 // Reports: <project>/logs/lua_binding_coverage.txt, logs/lua_scripts_<game>.txt.
-#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -135,10 +134,10 @@ static void test_vm_basics() {
 // #2074: the count the leak gate reads sees one block held and released.
 static void test_heap_count_sees_a_block() {
     const test::HeapUse before = test::heap_in_use();
-    auto held = std::make_unique<std::array<char, 1000>>();
+    void* held = ::operator new(1000);  // called by name: the compiler may leave out an unused new expression
     const test::HeapUse during = test::heap_in_use();
     CHECK(held && during.blocks == before.blocks + 1 && during.bytes >= before.bytes + 1000);
-    held.reset();
+    ::operator delete(held);
     CHECK(test::heap_in_use().blocks == before.blocks && test::heap_in_use().bytes == before.bytes);
 }
 

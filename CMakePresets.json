@@ -47,7 +47,7 @@
       "displayName": "Release with PDBs for an internal package (dev.cmd package)",
       "inherits": "base",
       "binaryDir": "${sourceDir}/build-package",
-      "cacheVariables": { "ALAMO_RELEASE_PDB": "ON" }
+      "cacheVariables": { "ALAMO_RELEASE_PDB": "ON", "ALAMO_THINLTO": "ON" }
     }
   ]
 }

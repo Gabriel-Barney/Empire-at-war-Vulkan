@@ -95,6 +95,16 @@ Gabriel, 2026-12-25 (#2121). Replaces "MSVC is the only compiler" (2026-11-21).
 - Why: on three retail scenes the mean tick was 8 to 9 % shorter than with MSVC 14.51, with the same per-tick checksums
   (2026-12-25, Ryzen 7 7800X3D). MSVC also miscompiled `computesizes` in Lua's `ltable.c`.
 
+## Packages use ThinLTO
+
+Recommended option of #2129 (2026-12-25), pending Gabriel's review.
+
+- `dev.cmd package` and the `package` preset optimise across the whole program at link time (`ALAMO_THINLTO`). Daily
+  builds, `landing` and the nightly checks do not, because every link becomes slow.
+- The unsupported-CPU check (`engine/apps/cpu_check`) is left out: it must not take in code from the rest of the program.
+- A change to the package's compiler settings runs the synthetic, retail and vulkan suites with `--preset package`.
+- Why: @@WHY@@
+
 ## clang-tidy is the nightly analysis
 
 Recommended option of #2128 (2026-12-25), pending Gabriel's review. Replaces MSVC `/analyze`.
