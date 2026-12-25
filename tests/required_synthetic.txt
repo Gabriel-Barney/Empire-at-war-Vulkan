@@ -9,7 +9,7 @@ alamo_ai_tactical_records_tests
 alamo_ai_tactical_tests
 alamo_ai_tactical_world_tests
 alamo_ai_tests
-alamo_analyze_report_selftest
+alamo_analyze_selftest
 alamo_anim_tests
 alamo_assets_tests
 alamo_audio_game_tests

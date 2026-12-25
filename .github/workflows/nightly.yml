@@ -1,9 +1,9 @@
-# The expensive MSVC checks, nightly and on demand (docs/DECISIONS.md "MSVC is the only compiler"; #10 decision 3).
+# The expensive checks, nightly and on demand (docs/DECISIONS.md "clang-cl is the only compiler"; #10 decision 3).
 # Not required on pull requests. Each preset's dated last-passing commit is kept in the issue titled
 # "Nightly checks: last passing" (tools/nightly_record.py); a failed run leaves that row as it was and fails here.
-#   analyze -> dev.cmd check --preset analyze: build with MSVC /analyze, fail on a finding not in
-#              tests/analyze_baseline.txt (tools/analyze_report.py)
-#   asan    -> dev.cmd check --preset asan: build with MSVC AddressSanitizer, run the synthetic suite
+#   analyze -> dev.cmd check --preset analyze: clang-tidy with the clang static analyzer and the stack-frame check, fail on
+#              a finding not in tests/analyze_baseline.txt (tools/analyze.py)
+#   asan    -> dev.cmd check --preset asan: build with AddressSanitizer, run the synthetic suite
 name: nightly
 
 on:

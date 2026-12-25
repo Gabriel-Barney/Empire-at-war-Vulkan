@@ -198,9 +198,6 @@ if(TARGET alamo_objects AND TARGET alamo_commands AND TARGET alamo_tactical AND 
       add_test(NAME alamo_sim_battle_service_modes_${_b} COMMAND alamo_sim_battle_tests --service-modes ${_b})
       # Seed CTest's scheduling estimate on fresh runners (about 41 s each on Windows CI).
       set_tests_properties(alamo_sim_battle_service_modes_${_b} PROPERTIES TIMEOUT 600 COST 41)
-      # ASan (#1834): 41 s plain; space 275 s / land 230 s alone on 16 cores, 335 s / 319 s on the 4-core nightly
-      # runner; over 600 s there when four ran at once.
-      alamo_asan_test_limits(alamo_sim_battle_service_modes_${_b} TIMEOUT 900 RUN_SERIAL)
     endforeach()
     target_sources(alamo_sim_battle_ai_tests PRIVATE
       sim/tests/test_battles_ai_orders_and_hooks.cpp
@@ -368,8 +365,6 @@ add_subdirectory(crash)  # [port] crash minidumps (alamo_crash), linked by alamo
 add_subdirectory(cpu_check)  # alamo_use_cpu_check, for each shipped program
 add_executable(alamo_headless headless/main.cpp headless/sweep_run.cpp)  # sweep_run: #1668 --sweep
 alamo_use_cpu_check(alamo_headless)
-# alamo_core first: tools/formats defines its own alamo::ByteReader (inline members) that clashes with
-# core's out-of-line one when MSVC pulls formats' COMDATs first (LNK2005, an ODR issue outside apps).
 target_link_libraries(alamo_headless PRIVATE alamo_core alamo_vfs alamo_data alamo_jobs alamo_galactic alamo_commands
                                              alamo_ai alamo_objects)
 target_link_libraries(alamo_headless PRIVATE alamo_crash)

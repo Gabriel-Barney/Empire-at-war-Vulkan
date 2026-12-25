@@ -448,6 +448,11 @@ static int panel_snapshot_mutation_and_destruction() {
             for (const auto& m : side->members) CHECK(m.type >= 0 && m.id != 0);
     }
     CHECK(ref_chart.economy.size() == 2 && !ref_summary.economy.empty());
+    const auto sim_summary = ref_holo.summary(*sim, data, text, types, 0);  // the overload that reads the simulation
+    CHECK(sim_summary.production.size() == ref_summary.production.size());
+    for (size_t i = 0; i < sim_summary.production.size(); ++i)
+        CHECK(sim_summary.production[i].sort == ref_summary.production[i].sort);
+    CHECK(ref_summary.production[0].sort[7] == 2.0);  // both queues of the home planet are producing
     CHECK(!ref_neut.empty() && !ref_slice.empty());
 
     // NOW: heavily mutate the live simulation AND completely destroy it, its ConflictManager, ObjectStore, and SimRng!

@@ -543,7 +543,7 @@ void displayed_preview_and_commit_validation_1916() {
     // Delayed reply from a PRIOR mode (mode_instance 8) or PRIOR generation (gen 2) is discarded!
     ch.post_reply({q_drag2, /*gen=*/3, /*mode=*/8, game::PreviewKind::DragMove, true, false, {99.0f, 0.0f, 0.0f}, {}});
     ch.post_reply({q_drag2, /*gen=*/2, /*mode=*/9, game::PreviewKind::DragMove, true, false, {99.0f, 0.0f, 0.0f}, {}});
-    CHECK(!ch.poll_latest(game::PreviewKind::DragMove, /*gen=*/3, /*mode=*/9).has_value());
+    CHECK(!ch.poll_latest(game::PreviewKind::DragMove, /*active_generation=*/3, /*active_mode_instance=*/9).has_value());
     CHECK(ch.stats().replies_discarded == 2 && ch.stats().replies_accepted == 0);
 
     // Fresh reply accepted; then an older-tag delayed reply arriving afterward is discarded!
