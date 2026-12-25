@@ -9,6 +9,7 @@ endif()
 add_library(alamo_rhi STATIC
   src/loader.cpp
   src/context.cpp
+  src/device_loss.cpp
   src/format.cpp
   src/memory.cpp
   src/vma_impl.cpp

@@ -45,7 +45,9 @@ SCOPE = [
     'ui/include/alamo/ui/option_fields.hpp',
     'apps/game/app/app_encyclopedia.cpp',
     'apps/game/app/app_screens.cpp',  # slice 4 (the app's screens and messages)
+    'apps/game/app/app_session.cpp',
     'apps/game/app/game_main.cpp',
+    'apps/game/src/recovery_save.cpp',  # its reasons go through port_text in app_session.cpp
 ]
 MARK = re.compile(r'\[port-text(-begin)?:\s*([^\]]*)\]')
 MARK_END = re.compile(r'\[port-text-end\]')

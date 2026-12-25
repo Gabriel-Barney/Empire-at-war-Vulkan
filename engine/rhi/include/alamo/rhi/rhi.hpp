@@ -2,6 +2,7 @@
 #pragma once
 #include "alamo/rhi/context.hpp"
 #include "alamo/rhi/descriptors.hpp"
+#include "alamo/rhi/device_loss.hpp"
 #include "alamo/rhi/format.hpp"
 #include "alamo/rhi/frame.hpp"
 #include "alamo/rhi/loader.hpp"

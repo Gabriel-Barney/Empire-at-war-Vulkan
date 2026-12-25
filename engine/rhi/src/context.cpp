@@ -157,12 +157,13 @@ struct Context::Support {
 
 VkResult Queue::submit(std::span<const VkSubmitInfo2> submits, VkFence fence) const {
     std::lock_guard<std::mutex> lock(*mutex);
-    return fn->vkQueueSubmit2(handle, static_cast<uint32_t>(submits.size()), submits.data(), fence);
+    if (loss->fails(DeviceOp::Submit, "vkQueueSubmit2")) return VK_ERROR_DEVICE_LOST;
+    return loss->note(fn->vkQueueSubmit2(handle, static_cast<uint32_t>(submits.size()), submits.data(), fence), "vkQueueSubmit2");
 }
 
 VkResult Queue::wait_idle() const {
     std::lock_guard<std::mutex> lock(*mutex);
-    return fn->vkQueueWaitIdle(handle);
+    return loss->guard_wait("vkQueueWaitIdle", UINT64_MAX, [&](uint64_t) { return fn->vkQueueWaitIdle(handle); });
 }
 
 QueueFamilies select_queue_families(std::span<const VkQueueFamilyProperties> families,
@@ -225,6 +226,7 @@ void Context::on_debug_message(VkDebugUtilsMessageSeverityFlagBitsEXT severity, 
 
 bool Context::init(const ContextDesc& desc) {
     shutdown();
+    device_loss_.reset();
     if (!loader_.open()) return false;
     if (!create_instance(desc) || !pick_device(desc) || !create_device(desc)) {
         shutdown();
@@ -550,7 +552,7 @@ bool Context::create_device(const ContextDesc& desc) {
     ci.pQueueCreateInfos = qci.data();
     ci.enabledExtensionCount = static_cast<uint32_t>(exts.size());
     ci.ppEnabledExtensionNames = exts.data();
-    if (!vk_check(vki_.vkCreateDevice(physical_, &ci, nullptr, &device_), "vkCreateDevice")) {
+    if (!vk_check(device_loss_.note(vki_.vkCreateDevice(physical_, &ci, nullptr, &device_), "vkCreateDevice"), "vkCreateDevice")) {
         device_ = VK_NULL_HANDLE;
         return false;
     }
@@ -590,6 +592,7 @@ bool Context::create_device(const ContextDesc& desc) {
         q.family = family;
         q.mutex = queue_mutex_[slot].get();
         q.fn = &vkd_;
+        q.loss = &device_loss_;
         vkd_.vkGetDeviceQueue(device_, family, 0, &q.handle);
     };
     make_queue(0, families_.graphics);
@@ -701,7 +704,9 @@ bool Context::immediate_submit(const std::function<void(VkCommandBuffer)>& recor
         si.pCommandBufferInfos = &cbi;
         vkd_.vkResetFences(device_, 1, &immediate_fence_);
         ok = vk_check(graphics().submit({&si, 1}, immediate_fence_), "immediate submit") &&
-             vk_check(vkd_.vkWaitForFences(device_, 1, &immediate_fence_, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+             vk_check(device_loss_.guard_wait("vkWaitForFences", UINT64_MAX,
+                                              [&](uint64_t ns) { return vkd_.vkWaitForFences(device_, 1, &immediate_fence_, VK_TRUE, ns); }),
+                      "vkWaitForFences");
     }
     vkd_.vkFreeCommandBuffers(device_, immediate_pool_, 1, &cmd);
     return ok;
@@ -721,7 +726,7 @@ VkResult Context::wait_idle() const {
     std::unique_lock<std::mutex> l0, l1;
     if (queue_count_ > 0 && queue_mutex_[0]) l0 = std::unique_lock<std::mutex>(*queue_mutex_[0]);
     if (queue_count_ > 1 && queue_mutex_[1]) l1 = std::unique_lock<std::mutex>(*queue_mutex_[1]);
-    return vkd_.vkDeviceWaitIdle(device_);
+    return device_loss_.guard_wait("vkDeviceWaitIdle", UINT64_MAX, [&](uint64_t) { return vkd_.vkDeviceWaitIdle(device_); });
 }
 
 }  // namespace alamo::rhi

@@ -15,6 +15,7 @@
 #include "alamo/core/sim_crc.hpp"
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/game_session.hpp"
+#include "alamo/game/recovery_save.hpp"
 #include "alamo/game/save_checkpoint.hpp"
 #include "alamo/game/save_games.hpp"
 #include "alamo/jobs/job_system.hpp"
@@ -425,6 +426,48 @@ void test_inline_vs_checkpoint_continuation_bit_identical(const Fixture& f) {
     CHECK(!d_bc.diverged);
 }
 
+// #1963 the save written when the GPU device is lost: a slot of its own that never replaces a save, a normal save of the
+// tick it was taken at (it loads and goes on like a save the player made there), and the manual save's refusals.
+void test_recovery_save(const Fixture& f) {
+    constexpr int64_t kNow = 1700000300;
+    const std::string dir = path_to_utf8(f.root / "saves_recovery");
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    game::GameSession s(f.data, js, f.spec);
+    CHECK(!game::write_recovery_save(s, dir, "Not started", kNow).written);  // no game is running yet
+    std::vector<std::string> diag;
+    CHECK(s.start(&diag));
+    for (int i = 0; i < 5; ++i) CHECK(s.tick());
+
+    const game::RecoverySave first = game::write_recovery_save(s, dir, "Recovery test", kNow);
+    CHECK(first.written && first.reason.empty() && first.name.starts_with("Recovery - 2023-11-1"));
+    CHECK(first.path == game::save_path(dir, first.name) && game::save_exists(dir, first.name));
+    std::string player_path, err;
+    CHECK(game::save_game(s, dir, "player", "Player", kNow, &player_path, &err));
+    const std::string before = ::alamo::test::read_file(path_from_utf8(first.path));
+    const game::RecoverySave second = game::write_recovery_save(s, dir, "Recovery test", kNow);  // within the same minute
+    CHECK(second.written && second.name == first.name + " (2)");
+    CHECK(::alamo::test::read_file(path_from_utf8(first.path)) == before);
+    CHECK(game::list_saves(dir).size() == 3);
+
+    const auto continued = [&](const std::string& path) {
+        std::unique_ptr<game::GameSession> loaded = game::load_game(f.data, js, path, &err);
+        CHECK(loaded != nullptr);
+        if (!loaded) return CrcLog{};
+        for (int i = 0; i < 10; ++i) CHECK(loaded->tick());
+        return loaded->host().crc_log();
+    };
+    const CrcLog recovered = continued(first.path), saved = continued(player_path);
+    CHECK(recovered.records.size() >= 10 && recovered.records.size() == saved.records.size());
+    CHECK(!first_divergence(recovered, saved).diverged);
+
+    const game::RecoverySave homeless = game::write_recovery_save(s, "", "", kNow);
+    CHECK(!homeless.written && homeless.reason == "no saved games folder");
+    const fs::path blocker = f.root / "recovery_blocker";
+    write_file(blocker, "x");
+    const game::RecoverySave blocked = game::write_recovery_save(s, path_to_utf8(blocker), "", kNow);
+    CHECK(!blocked.written && !blocked.reason.empty());
+}
+
 }  // namespace
 
 int main() {
@@ -436,6 +479,7 @@ int main() {
         test_patch_game_chunk_preserves_sim_fields_and_round_trips(f);
         test_detached_crc_snapshot_and_conditional_commit(f);
         test_inline_vs_checkpoint_continuation_bit_identical(f);
+        test_recovery_save(f);
     }
     std::printf(g_fail ? "FAILED (%d)\n" : "OK\n", g_fail);
     return g_fail ? 1 : 0;

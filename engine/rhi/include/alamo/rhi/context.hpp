@@ -24,6 +24,7 @@
 #include <string>
 #include <vector>
 
+#include "alamo/rhi/device_loss.hpp"
 #include "alamo/rhi/loader.hpp"
 #include "alamo/rhi/vk.hpp"
 
@@ -53,6 +54,7 @@ struct Queue {
     VkResult wait_idle() const;
     std::mutex* mutex = nullptr;
     const DeviceFns* fn = nullptr;
+    DeviceLoss* loss = nullptr;
 };
 
 // Pure queue-family choice, exposed for tests. present_ok may be empty (= every family presents).
@@ -169,6 +171,9 @@ public:
 
     VkResult wait_idle() const;  // vkDeviceWaitIdle with every queue locked
 
+    DeviceLoss& device_loss() const { return device_loss_; }  // device_loss.hpp
+    bool device_lost() const { return device_loss_.lost(); }
+
     // Debug-messenger entry (public for the C callback).
     void on_debug_message(VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT types,
                           const char* message);
@@ -202,6 +207,8 @@ private:
     bool was_validated_ = false;  // validation_ of the last device, kept for shutdown_report()
     std::vector<std::string> instance_extensions_;
     std::vector<std::string> device_extensions_;
+
+    mutable DeviceLoss device_loss_;
 
     std::mutex immediate_mutex_;
     VkCommandPool immediate_pool_ = VK_NULL_HANDLE;

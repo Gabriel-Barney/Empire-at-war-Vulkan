@@ -59,6 +59,7 @@ int main(int argc, char** argv) {
         if (win.take_resized()) need_recreate = true;
         if (need_recreate) {
             sc.recreate(win.width(), win.height());
+            if (ctx.device_lost()) break;
             need_recreate = false;
         }
         if (!sc.valid()) {  // minimized
@@ -70,10 +71,10 @@ int main(int argc, char** argv) {
         if (!f) break;
         uint32_t image = 0;
         const SwapchainStatus as = sc.acquire(f->acquire_semaphore(), image);
-        if (as == SwapchainStatus::OutOfDate || as == SwapchainStatus::Minimized || as == SwapchainStatus::Error) {
+        if (as == SwapchainStatus::OutOfDate || as == SwapchainStatus::Minimized || swapchain_failed(as)) {
             ring.end_frame(*f);  // empty submit keeps the timeline pacing consistent
             need_recreate = true;
-            if (as == SwapchainStatus::Error) break;
+            if (swapchain_failed(as)) break;
             continue;
         }
 
@@ -109,10 +110,9 @@ int main(int argc, char** argv) {
         fs.signals = {&signal, 1};
         if (!ring.end_frame(*f, fs)) break;
         const SwapchainStatus ps = sc.present(image);
+        if (swapchain_failed(ps)) break;
         if (ps == SwapchainStatus::OutOfDate || ps == SwapchainStatus::Suboptimal || as == SwapchainStatus::Suboptimal)
             need_recreate = true;
-        else if (ps == SwapchainStatus::Error)
-            break;
         ++frames;
     }
     const float secs = std::chrono::duration<float>(std::chrono::steady_clock::now() - t0).count();

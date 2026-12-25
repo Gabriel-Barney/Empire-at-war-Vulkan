@@ -86,6 +86,21 @@ std::optional<bool> App::save_game_dedicated(const std::string& typed) {
     return true;
 }
 
+GamePresentationSaveData App::presentation_save_data() {
+    GamePresentationSaveData pres;
+    ByteWriter w;
+    session_ui_.presenter.write(w, now_s_);
+    ui_.galactic_hud.write_fleet_order(w);
+    pres.presentation = w.bytes();
+    pres.has_presentation = true;
+    pres.build_tab_space = ui_.galactic_hud.build_space_tab();
+    ByteWriter o;
+    story_.write(o, now_s_);
+    pres.overlay = o.bytes();
+    pres.has_overlay = true;
+    return pres;
+}
+
 void App::poll_dedicated_save() {
     auto* live = game::live_session_host_ptr(session_ui_.live_sim);
     if (!live || menu_.saves.dedicated_pending.empty()) return;
@@ -96,18 +111,7 @@ void App::poll_dedicated_save() {
     std::string path, err = cp->err;
     bool written = false;
     if (cp->ok) {
-        game::GamePresentationSaveData pres;
-        ByteWriter w;
-        session_ui_.presenter.write(w, now_s_);
-        ui_.galactic_hud.write_fleet_order(w);
-        pres.presentation = w.bytes();
-        pres.has_presentation = true;
-        pres.build_tab_space = ui_.galactic_hud.build_space_tab();
-        ByteWriter o;
-        story_.write(o, now_s_);
-        pres.overlay = o.bytes();
-        pres.has_overlay = true;
-        written = game::write_checkpoint_file(*cp, pres, menu_.saves.directory, name, &path, &err);
+        written = game::write_checkpoint_file(*cp, presentation_save_data(), menu_.saves.directory, name, &path, &err);
     }
     if (!written) {
         save_message(cp->refused ? port_text(kCannotSave) : txt("TEXT_SAVE_FAILED", kSaveFailed), err);

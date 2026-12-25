@@ -1211,3 +1211,22 @@ Why, on an RX 9070 XT at 1440p:
   changed nothing measurable.
 
 Revisit if terrain costs clearly more on a weaker GPU, or if a view far beyond the default zoom becomes normal play.
+
+## GPU device loss: save, say so, exit
+
+Recommended options of #1959 (2026-12-25), pending Gabriel's review.
+
+When the driver reports `VK_ERROR_DEVICE_LOST`, `alamo_game` writes a recovery save, writes a report beside the crash
+minidumps, tells the player and ends.
+
+- **The first report sticks.** Every Vulkan call that can report the loss goes through `rhi::DeviceLoss`
+  (`engine/rhi/include/alamo/rhi/device_loss.hpp`). After it nothing is submitted, acquired or presented.
+- **The process ends with 0xE0475055** (`game::kGpuLostExitCode`, "GPU" in ASCII), which the Command Center shows as
+  "GPU device lost" and its mod bisect counts as a crash. It ends through `crash::end_process`, not the normal teardown:
+  a driver that lost its device may hang or crash there and replace the code. Smoke, hidden and benchmark runs skip the
+  message box and return the same code.
+- **The recovery save is an ordinary save** under the manual save's rules, named "Recovery - <date and time>". It never
+  replaces a save, and nothing removes old ones. A game that cannot be saved at that moment is not saved, and the message
+  gives the reason. A benchmark and the menu's demo battle are not saved.
+
+`alamo_game --inject-device-lost FRAME` loses the device on purpose.

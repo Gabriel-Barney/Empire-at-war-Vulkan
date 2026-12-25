@@ -921,6 +921,7 @@ int main(int argc, char** argv) {
             if (need_recreate) {
                 ring.wait_idle();
                 sc.recreate(win.width(), win.height());
+                if (ctx.device_lost()) break;
                 ++recreates;
                 if (sc.valid() && opt.clear && opt.frame_graph && !renderer.set_color_format(sc.format())) break;
                 if (sc.valid() && !opt.clear) {
@@ -942,10 +943,10 @@ int main(int argc, char** argv) {
             uint32_t image = 0;
             const rhi::SwapchainStatus as = sc.acquire(f->acquire_semaphore(), image);
             if (as == rhi::SwapchainStatus::OutOfDate || as == rhi::SwapchainStatus::Minimized ||
-                as == rhi::SwapchainStatus::Error) {
+                rhi::swapchain_failed(as)) {
                 ring.end_frame(*f);
                 need_recreate = true;
-                if (as == rhi::SwapchainStatus::Error) break;
+                if (rhi::swapchain_failed(as)) break;
                 continue;
             }
             const rhi::DeviceFns& fn = ctx.vkd();
@@ -1232,11 +1233,10 @@ int main(int argc, char** argv) {
             if (!ring.end_frame(*f, fs)) break;
             const rhi::SwapchainStatus ps = sc.present(image);
             const auto ts1 = Clock::now();
+            if (rhi::swapchain_failed(ps)) break;
             if (ps == rhi::SwapchainStatus::OutOfDate || ps == rhi::SwapchainStatus::Suboptimal ||
                 as == rhi::SwapchainStatus::Suboptimal)
                 need_recreate = true;
-            else if (ps == rhi::SwapchainStatus::Error)
-                break;
             ++frames;
             if (reported) ++frames_since_ready;
             // Steady-state averages: everything resident and every pipeline compiled, skip 10 warm-up frames.

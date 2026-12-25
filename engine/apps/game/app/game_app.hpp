@@ -48,6 +48,7 @@
 #include "alamo/game/tactical_targeting.hpp"
 #include "alamo/game/battle_input.hpp"
 #include "alamo/game/planet_map.hpp"
+#include "alamo/game/recovery_save.hpp"
 #include "alamo/game/galactic_admission.hpp"
 #include "alamo/game/galactic_hud_feed.hpp"
 #include "alamo/game/radar_feed.hpp"
@@ -152,6 +153,7 @@ struct Options {
     bool ai_lane = false;               // #1924: enable async tactical AI lane
     std::string sim_thread = "inline";  // #1933: dedicated|inline (opt-in live simulation thread)
     std::string present_latency_out;    // #1933: CSV path for VK_KHR_present_wait2 display latency telemetry
+    uint32_t inject_device_lost = 0;    // #1961: --inject-device-lost N, the GPU device is lost at frame N (0: never)
     struct BenchReplayControls {
         std::string event_log;          // --bench-event-log FILE
         uint32_t present_delay_ms = 0;  // --bench-present-delay-ms N
@@ -201,7 +203,7 @@ inline int usage() {
                  "                  [--frame-cap N|display] [--video-options FILE] [--saves-dir DIR] [--bench-scenes DIR]\n"
                  "                  [--movie NAME]... [--no-intro] [--attract] [--smoke skirmish|land|campaign|saveload --png-dir DIR] [MODPATH=..]\n"
                  "                  [--frame-overlay] [--profile] [--profile-out FILE] [--profile-trace FILE] [--profile-budget MS] [FALLBACKPATH=..]\n"
-                 "                  [--sim-thread dedicated|inline] [--present-latency-out FILE]\n"
+                 "                  [--sim-thread dedicated|inline] [--present-latency-out FILE] [--inject-device-lost FRAME]\n"
                  "       alamo_game --benchmark realtime|fixed --bench-save FILE [--bench-preset NAME] [--bench-ticks N]\n"
                  "                  [--bench-frames-per-tick K] [--bench-settle N] [--bench-max-unsettled N] [--bench-report FILE]\n"
                  "                  [--bench-crc-out FILE] [--bench-png-dir DIR --bench-png-every N] [--bench-no-verify]\n"
@@ -842,6 +844,11 @@ private:
     // checkpoint written here; start_dedicated_campaign). save_game_dedicated / load_save_dedicated: nullopt = not dedicated.
     std::optional<bool> save_game_dedicated(const std::string& typed);
     void poll_dedicated_save();
+    GamePresentationSaveData presentation_save_data();  // the presentation sections of a dedicated save
+    // #1961 / #1963 (app_session.cpp): the GPU device is lost. Writes the recovery save and the report, tells the
+    // player and ends the process with kGpuLostExitCode.
+    [[noreturn]] void end_on_device_loss();
+    std::optional<RecoverySave> save_on_device_loss();  // nullopt: no game was running
     std::optional<bool> load_save_dedicated(const std::string& path, bool allow_different_data);
     struct DedicatedCampaignStart {
         SessionSpec spec;

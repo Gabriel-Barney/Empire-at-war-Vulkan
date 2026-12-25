@@ -162,6 +162,8 @@ bool App::present_settled() const {
 bool App::render_frame() {
     const profile::WorkloadScope render_workload(profile::Workload::Render);
     driver_.bench.drawn = false;  // BM2a: set once this frame is submitted
+    if (opt_.inject_device_lost && frames_ >= opt_.inject_device_lost) ctx_.device_loss().inject_for_testing(rhi::DeviceOp::Submit);
+    if (ctx_.device_lost()) return false;  // #1961: App::run ends the game
     if (!sc_.valid() || win_.minimized()) {
         if (bview_.active()) {
             bview_.drain_minimized();
@@ -195,6 +197,7 @@ bool App::render_frame() {
     const float acq_ms = static_cast<float>(ms_since(wait0));
     ft_.wait_acquire += acq_ms;
     ft_.wait += acq_ms;
+    if (as == rhi::SwapchainStatus::DeviceLost) return false;
     if (as == rhi::SwapchainStatus::OutOfDate || as == rhi::SwapchainStatus::Minimized || as == rhi::SwapchainStatus::Error) {
         gpu_.ring.end_frame(*f);
         gpu_.ring.wait_idle();
@@ -668,18 +671,19 @@ bool App::render_frame() {
     const float pres_ms = static_cast<float>(ms_since(wait1));
     ft_.wait_present += pres_ms;
     ft_.wait += pres_ms;
+    if (rhi::swapchain_failed(ps)) {
+        gpu_.ring.wait_idle();  // `shot` goes with this frame
+        return false;
+    }
     if (ps == rhi::SwapchainStatus::OutOfDate || ps == rhi::SwapchainStatus::Suboptimal || as == rhi::SwapchainStatus::Suboptimal) {
         if (bench_live_battle() && bench_measuring()) bench_fail(std::string("swapchain changed during ") + bench_live_label() + " measurement");
         gpu_.ring.wait_idle();
         if (plt) plt->pause_for_swapchain_change();
         sc_.recreate(win_.width(), win_.height());
-    } else if (ps == rhi::SwapchainStatus::Error) {
-        gpu_.ring.wait_idle();  // `shot` goes with this frame
-        return false;
     }
     if (readback) {
         const auto wait2 = Clock::now();
-        gpu_.ring.wait_idle();
+        if (!gpu_.ring.wait_idle()) return false;
         ft_.wait += static_cast<float>(ms_since(wait2));
         gpu_.alloc.invalidate(targets_.readback.alloc);
         const auto* px = static_cast<const uint8_t*>(targets_.readback.mapped());
@@ -1044,6 +1048,7 @@ void App::frame() {
     }
     const bool rendered = render_frame();
     ft_.render = static_cast<float>(ms_since(render0));
+    if (!rendered && ctx_.device_lost()) return;  // #1961: App::run ends the game
     if (!rendered) {
         std::fprintf(stderr, "render failed\n");
         script_.control.smoke_ok = false;

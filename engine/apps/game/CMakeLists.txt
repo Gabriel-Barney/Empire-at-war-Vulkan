@@ -84,6 +84,7 @@ add_library(alamo_game_core STATIC
   src/media_gate.cpp          # #1927 (13b): tick-gating media fence with reserved feedback channel
   src/command_admission.cpp   # #1915 (06): correlated command/control admission and selection reconciliation
   src/sim_owner.cpp           # #1909/#1910 dedicated simulation owner and bounded exchange
+  src/recovery_save.cpp       # #1963 the save written when the GPU device is lost
   src/save_checkpoint.cpp     # #1929 owner-thread save checkpoint capture and v5 presentation patching
   src/session_swap.cpp        # #1928/#1929/#1930 async save coordinator and candidate-first session swap
   src/live_session_host.cpp   # #1931/#1932: dedicated live space skirmish host
@@ -649,6 +650,15 @@ function(alamo_game_add_exe)
   add_test(NAME alamo_game_smoke_dedicated COMMAND alamo_game --smoke dedicated --hidden --audio null --png-dir ${_smoke_out}
                                                   --saves-dir ${_smoke_out}/dedicated_saves)
   set_tests_properties(alamo_game_smoke_dedicated PROPERTIES TIMEOUT 1800)
+  # #1961 / #1963: the GPU device lost (--inject-device-lost) on the main menu, the galactic map (inline and on the
+  # dedicated sim thread) and in a space battle: exit code, report, and a recovery save that loads and ticks on.
+  add_executable(alamo_game_device_loss_tests ${_dir}/tests/test_device_loss.cpp)
+  target_link_libraries(alamo_game_device_loss_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
+  foreach(_case menu galactic battle dedicated)
+    add_test(NAME alamo_game_smoke_device_lost_${_case}
+             COMMAND alamo_game_device_loss_tests $<TARGET_FILE:alamo_game> ${_smoke_out}/device_lost ${_case})
+    set_tests_properties(alamo_game_smoke_device_lost_${_case} PROPERTIES TIMEOUT 600)
+  endforeach()
   # BM2a: the benchmark mode on the saveload smoke's saves (bench_check.cmake; skipped without them): fixed frames from the
   # battle save and from the galactic save, each twice (same CRC log, identical PNGs); real time from the galactic save
   # twice (frame times reported, same CRC log). BM2b: fixed frames with TAA (bm-high at 640x360) from the battle save, the

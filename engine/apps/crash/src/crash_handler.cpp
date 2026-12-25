@@ -3,8 +3,10 @@
 // MiniDumpWriteDump allocates, which is the documented in-process trade-off.
 #include "alamo/crash/crash_handler.hpp"
 
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -18,7 +20,6 @@
 #include <dbghelp.h>
 
 #include <csignal>
-#include <cstdio>
 #include <cwchar>
 #include <exception>
 #endif
@@ -71,14 +72,19 @@ const char* code_name(DWORD code) {
     }
 }
 
-// Runs on the dump thread: no heap use of its own (see the file comment).
-void write_dump() {
+// <dir>\<app>_<time>_<pid>, the stem of every file written here.
+void file_stem(wchar_t (&base)[kPathMax]) {
     SYSTEMTIME t;
     GetLocalTime(&t);
+    std::swprintf(base, kPathMax, L"%ls\\%ls_%04u%02u%02u-%02u%02u%02u_%lu", g_dir, g_app, t.wYear, t.wMonth, t.wDay, t.wHour,
+                  t.wMinute, t.wSecond, static_cast<unsigned long>(GetCurrentProcessId()));
+}
+
+// Runs on the dump thread: no heap use of its own (see the file comment).
+void write_dump() {
     const DWORD pid = GetCurrentProcessId();
     wchar_t base[kPathMax];
-    std::swprintf(base, kPathMax, L"%ls\\%ls_%04u%02u%02u-%02u%02u%02u_%lu", g_dir, g_app, t.wYear, t.wMonth, t.wDay, t.wHour,
-                  t.wMinute, t.wSecond, static_cast<unsigned long>(pid));
+    file_stem(base);
     wchar_t dmp[kPathMax], txt[kPathMax];
     std::swprintf(dmp, kPathMax, L"%ls.dmp", base);
     std::swprintf(txt, kPathMax, L"%ls.txt", base);
@@ -163,29 +169,29 @@ LONG WINAPI unhandled_filter(EXCEPTION_POINTERS* ep) {
     return EXCEPTION_EXECUTE_HANDLER;  // the process ends with the exception code
 }
 
-[[noreturn]] void end_process() {
-    TerminateProcess(GetCurrentProcess(), 3);
+[[noreturn]] void kill_process(uint32_t code) {
+    TerminateProcess(GetCurrentProcess(), code);
     for (;;) Sleep(INFINITE);
 }
 
 void on_terminate() {
     request_dump(nullptr, "std::terminate");
-    end_process();
+    kill_process(3);
 }
 
 void on_abort(int) {
     request_dump(nullptr, "abort");
-    end_process();
+    kill_process(3);
 }
 
 void on_invalid_parameter(const wchar_t*, const wchar_t*, const wchar_t*, unsigned int, uintptr_t) {
     request_dump(nullptr, "CRT invalid parameter");
-    end_process();
+    kill_process(3);
 }
 
 void on_purecall() {
     request_dump(nullptr, "pure virtual call");
-    end_process();
+    kill_process(3);
 }
 
 // ---- crash_now helpers -------------------------------------------------------------------------------------------------
@@ -267,6 +273,33 @@ std::string install(const Options& options) {
 #else
     (void)options;
     return {};
+#endif
+}
+
+std::string write_report(std::string_view suffix, std::string_view bytes) {
+#ifdef _WIN32
+    if (g_dir_utf8.empty()) return {};
+    wchar_t base[kPathMax];
+    file_stem(base);
+    std::filesystem::path path(base);
+    path += alamo::path_from_utf8(suffix);
+    std::ofstream out(path, std::ios::binary);
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    out.close();
+    return out ? utf8_of(path) : std::string();
+#else
+    (void)suffix;
+    (void)bytes;
+    return {};
+#endif
+}
+
+void end_process(uint32_t code) {
+    std::fflush(nullptr);
+#ifdef _WIN32
+    kill_process(code);
+#else
+    std::_Exit(static_cast<int>(code));
 #endif
 }
 

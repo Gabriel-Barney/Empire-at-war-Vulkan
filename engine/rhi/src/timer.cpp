@@ -50,8 +50,9 @@ bool GpuTimer::collect(uint32_t slot) {
         return true;
     }
     std::vector<uint64_t> ticks(static_cast<size_t>(n) * 2);
-    const VkResult r = ctx_->vkd().vkGetQueryPoolResults(ctx_->device(), s.pool, 0, n * 2, ticks.size() * 8,
-                                                         ticks.data(), 8, VK_QUERY_RESULT_64_BIT);
+    const VkResult r = ctx_->device_loss().note(ctx_->vkd().vkGetQueryPoolResults(ctx_->device(), s.pool, 0, n * 2, ticks.size() * 8,
+                                                                                   ticks.data(), 8, VK_QUERY_RESULT_64_BIT),
+                                                "vkGetQueryPoolResults");
     if (r != VK_SUCCESS) return false;  // VK_NOT_READY: frame not finished yet
     results_.clear();
     for (uint32_t i = 0; i < n; ++i) {

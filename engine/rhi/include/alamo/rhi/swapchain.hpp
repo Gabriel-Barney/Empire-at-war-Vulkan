@@ -37,7 +37,9 @@ struct SwapchainDesc {
     bool exclusive_fullscreen = false;  // [port] see above
 };
 
-enum class SwapchainStatus : uint8_t { Ok, Suboptimal, OutOfDate, Minimized, Error };
+// Error: any failure recreate() does not fix. DeviceLost: Context::device_lost(), nothing can be drawn any more.
+enum class SwapchainStatus : uint8_t { Ok, Suboptimal, OutOfDate, Minimized, Error, DeviceLost };
+inline bool swapchain_failed(SwapchainStatus s) { return s == SwapchainStatus::Error || s == SwapchainStatus::DeviceLost; }
 
 class Swapchain {
 public:
