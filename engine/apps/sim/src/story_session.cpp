@@ -284,8 +284,9 @@ bool StorySession::start(const StoryStart& st, std::vector<std::string>* diagnos
         set->file = ps.plots_file;
         std::string err;
         if (!set->model.load_plots(*files_, ps.plots_file, &err)) {
+            // #1884: retail logs the file and loads the other sets (0x28dbe0 ignores 0x329aa0's result)
             note("story: " + err);
-            return false;
+            continue;
         }
         for (const std::string& w : set->model.warnings()) note("story " + ps.plots_file + ": " + w);
         if (!sets_.empty()) {
@@ -305,6 +306,7 @@ bool StorySession::start(const StoryStart& st, std::vector<std::string>* diagnos
         };
         sets_.push_back(std::move(set));
     }
+    if (sets_.empty() && !st.plot_sets.empty()) return false;  // [port] no plot set loaded: reported as a story that did not start
     // q6 t03 (legacy docs/re/STORY.md §2.4): one plot table for the galactic mode, every player's plot set in load order. A plot listed
     // again by a later set replaces the earlier one (StoryPlot::in_table), whose script is then not started [port].
     std::vector<lua::StoryModel*> models;

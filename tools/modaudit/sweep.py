@@ -182,7 +182,7 @@ def script_findings(docs: list[dict]) -> tuple[list[dict], dict, str]:
     return findings, figures, summary
 
 
-# #1869: a story sweep's findings. An event that crashed the process or threw weighs 5, a campaign whose story did not start
+# #1869: a story sweep's findings. An event that crashed the process or threw weighs 5, a campaign whose story did not (fully) load
 # 4, a plot script's error (a Lua thread, or Story_Event_Trigger) 3, a reward that failed 2: the sweep fires every event
 # directly, skipping its trigger, so a template event a script fills in before firing it fails empty. The events it could
 # not drive are listed at weight 1: one finding per event that did not fire, and one per plot of the load report's
@@ -261,7 +261,7 @@ def story_findings(report: dict, docs: list[dict]) -> tuple[list[dict], dict, st
     for plot, evs in unloaded.items():
         findings.append({"weight": 1, "kind": "undriven", "file": evs[0].get("file", ""), "line": 0, "name": plot, "sweep": "story",
                          "count": len(evs), "text": f"{len(evs)} event(s) of {plot}: no plot set of a started campaign lists this plot "
-                                                   "(a tactical plot set, loaded in a battle; or a campaign whose story did not start)"})
+                                                   "(a tactical plot set, loaded in a battle; or a campaign whose story did not load)"})
     total = len(inventory) or len(swept)
     reached = len(swept & set(where)) if inventory else fired
     errors = sum(len(g["events"]) for g in groups.values())
@@ -270,7 +270,7 @@ def story_findings(report: dict, docs: list[dict]) -> tuple[list[dict], dict, st
                "distinct_errors": len(groups), "effects": dict(sorted(effects.items()))}
     summary = (f"story: {fired} events fired in {len(campaigns)} campaign(s)" + (f", {reached} of {total} inventory events reached" if inventory else "")
                + f", {len(groups)} distinct error(s) in {errors} fire(s)"
-               + (f", {figures['campaigns_failed']} campaign(s) whose story did not start" if starts else ""))
+               + (f", {figures['campaigns_failed']} campaign(s) whose story did not fully load" if starts else ""))
     return findings, figures, summary
 
 
@@ -473,7 +473,7 @@ def selftest(exe: str | None, out: str | None) -> int:
     assert fam["figures"]["story"] == {"events": 5, "fired": 3, "inventory": 7, "reached": 5, "campaigns": 3, "campaigns_failed": 2,
                                        "distinct_errors": 2, "effects": {"": 1, "applied": 2, "none": 2}}, fam["figures"]
     assert fam["summary"].endswith("story: 3 events fired in 3 campaign(s), 5 of 7 inventory events reached, 2 distinct error(s) in 3 fire(s), "
-                                   "2 campaign(s) whose story did not start"), fam["summary"]
+                                   "2 campaign(s) whose story did not fully load"), fam["summary"]
     if exe:
         assert out, "--selftest with --exe needs --out"
         os.makedirs(out, exist_ok=True)

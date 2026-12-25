@@ -1,6 +1,5 @@
 #include "alamo/sim/story_session.hpp"
 
-#include <algorithm>
 #include <map>
 #include <span>
 
@@ -8,6 +7,7 @@
 #include "alamo/data/game_database.hpp"
 #include "alamo/data/values.hpp"  // #51 t03 lightning_block_table
 #include "alamo/data/xml.hpp"
+#include "alamo/data/xml_values.hpp"
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/lua/presentation.hpp"
 
@@ -81,12 +81,8 @@ std::vector<StoryPlotSet> campaign_plot_sets(const data::CampaignDef& campaign, 
             }
     }
     for (const std::string_view list : campaign.raw_values("Story_Name")) {
-        std::vector<std::string_view> items;
-        for (size_t at = 0; at <= list.size();) {
-            const size_t comma = std::min(list.find(',', at), list.size());
-            if (const std::string_view item = ascii_trim(list.substr(at, comma - at)); !item.empty()) items.push_back(item);
-            at = comma + 1;
-        }
+        // #1884: field type 0x1b separates on whitespace and commas (docs/re/STORY_REWARDS_ANY_PLAYER.md "Which plot sets exist")
+        const std::vector<std::string_view> items = data::xml_values::to_list(list);
         for (size_t i = 0; i + 1 < items.size(); i += 2)
             if (const int32_t player = player_of(items[i]); player >= 0) out.push_back({player, std::string(items[i + 1])});
     }

@@ -421,8 +421,9 @@ public:
     StorySession(const StorySession&) = delete;
     StorySession& operator=(const StorySession&) = delete;
 
-    // Loads the plot sets and starts their scripts (see the header comment). False when a plots file
-    // cannot be read; Lua errors are diagnostics only.
+    // Loads the plot sets and starts their scripts (see the header comment). A set that cannot load is a diagnostic
+    // and drops that set only (plot_set_count() is then below the listed sets); false when none of the listed sets loads.
+    // Lua errors are diagnostics only.
     bool start(const StoryStart& s, std::vector<std::string>* diagnostics = nullptr);
 
     // T9. `frame` = global frame, `mode_seconds` = galactic mode time.

@@ -22,6 +22,7 @@
 #include "alamo/core/galaxy.hpp"
 #include "alamo/core/host_fs.hpp"
 #include "alamo/data/game_database.hpp"
+#include "alamo/data/xml_values.hpp"
 #include "alamo/galactic/conflicts.hpp"
 #include "alamo/galactic/galactic_rules.hpp"
 #include "alamo/game/open_game_data.hpp"
@@ -575,12 +576,8 @@ std::vector<std::string> campaign_plot_files(const data::CampaignDef& c) {
         if (v.empty()) continue;
         if (ascii_iends_with(tag, "_Story_Name")) out.push_back(ascii_upper(v));
         if (!ascii_iequals(tag, "Story_Name")) continue;
-        size_t item = 0;
-        for (size_t at = 0; at <= v.size(); ++item) {
-            const size_t comma = std::min(v.find(',', at), v.size());
-            if (item % 2 == 1) out.push_back(ascii_upper(ascii_trim(v.substr(at, comma - at))));
-            at = comma + 1;
-        }
+        const std::vector<std::string_view> items = data::xml_values::to_list(v);  // as sim::campaign_plot_sets
+        for (size_t i = 1; i < items.size(); i += 2) out.push_back(ascii_upper(items[i]));
     }
     return out;
 }
@@ -749,6 +746,12 @@ struct StorySweepSession {
             err = (r.failed == sim::SessionResult::Failed::Story ? "story not started" : "session not assembled") +
                   (r.failed_diag_first < diag.size() ? ": " + diag[r.failed_diag_first] : diag.empty() ? std::string() : ": " + diag.back());
             return false;
+        }
+        err.clear();
+        if (host->story()->plot_set_count() < sets.size()) {  // #1884: the other sets run; still reported
+            err = "story partly loaded";
+            for (const std::string& m : diag)
+                if (m.starts_with("story: ")) err += ": " + m;
         }
         return true;
     }
