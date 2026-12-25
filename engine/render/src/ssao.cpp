@@ -10,7 +10,7 @@
 #include "alamo/core/log.hpp"
 #include "alamo/rhi/context.hpp"
 #include "alamo/rhi/descriptors.hpp"
-#include "alamo/rhi/timer.hpp"
+#include "alamo/rhi/breadcrumbs.hpp"
 #include "render_internal.hpp"
 #include "ssao_ps_apply.h"
 #include "ssao_ps_ao.h"
@@ -171,7 +171,7 @@ VkPipeline SsaoPass::apply_pipeline(VkFormat color_format, VkSampleCountFlagBits
 
 bool SsaoPass::record(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget& scene, rhi::RenderTarget& depth_src,
                       VkFormat color_format, VkSampleCountFlagBits samples, const ViewMatrices& view, float strength, float radius,
-                      float depth_empty, rhi::GpuTimer* timer) {
+                      float depth_empty, const rhi::PassMarks& marks) {
     if (!ctx_ || !depth_src.has_depth() || !scene.has_color() || strength <= 0.0f || radius <= 0.0f) return false;
     const rhi::DeviceFns& fn = ctx_->vkd();
     const VkPipeline apply = apply_pipeline(color_format, samples);
@@ -255,7 +255,7 @@ bool SsaoPass::record(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget&
     pc.blur[2] = kSharpness;
     pc.blur[3] = kMaxRadiusFraction * static_cast<float>(ext.height);
 
-    const uint32_t scope = timer ? timer->begin_scope(cmd, "ao") : 0u;
+    const rhi::GpuPassScope scope(marks, cmd, "ao");
     depth_src.transition_depth(fn, cmd, rhi::ImageState::DepthRead);
     auto pass = [&](rhi::RenderTarget& dst, VkPipeline pipe, VkDescriptorSet set) {
         dst.begin_rendering(fn, cmd, rhi::LoadOp::DontCare);  // all three passes write every pixel
@@ -279,7 +279,6 @@ bool SsaoPass::record(rhi::Frame& frame, VkCommandBuffer cmd, rhi::RenderTarget&
     fn.vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);
     fn.vkCmdDraw(cmd, 3, 1, 0, 0);
     fn.vkCmdEndRendering(cmd);
-    if (timer) timer->end_scope(cmd, scope);
     return true;
 }
 

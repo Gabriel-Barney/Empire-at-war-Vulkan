@@ -100,11 +100,18 @@ int main(int argc, char** argv) {
         std::vector<fs::path> reports;
         for (const fs::directory_entry& e : fs::directory_iterator(out / "crashes", ec)) reports.push_back(e.path());
         CHECK(reports.size() == 1);  // no minidump: nothing crashed
+        const std::string frame = path_to_utf8(fs::path(c.frame));
         const std::string report = reports.empty() ? std::string() : ::alamo::test::read_file(reports[0]);
         std::printf("%s", report.c_str());
         CHECK(report.starts_with("reason: GPU device lost\n"));
         CHECK(report.find("\nscreen: " + std::string(c.screen) + "\n") != std::string::npos);
         CHECK(report.find(c.saved ? "\nrecovery save: written: " : "\nrecovery save: not needed") != std::string::npos);
+        // #1962: the breadcrumbs of the frames in flight, down to the frame whose submit was refused.
+        CHECK(report.find("\nlast GPU pass begun and not ended: ") != std::string::npos);
+        CHECK(report.find("\n  frame " + frame + ": not begun, ") != std::string::npos);
+        CHECK(report.find(", hud, present\n") != std::string::npos);  // the frame before it
+        CHECK(report.find("none, the loss was injected by a test\n") != std::string::npos || report.find("the extension was not available\n") != std::string::npos);
+        CHECK(report.find(" log lines:\n") != std::string::npos);
         const std::string saves = path_to_utf8(out / "saves");
         if (c.saved) check_save(foc, saves, c.battle);
         else CHECK(game::list_saves(saves).empty());

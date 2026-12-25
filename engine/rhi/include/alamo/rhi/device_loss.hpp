@@ -25,6 +25,8 @@ public:
         return c ? c : "";
     }
 
+    bool injected() const { return injected_loss_.load(std::memory_order_acquire); }  // lost only for a test: the driver is fine
+
     // Records the loss when `r` is VK_ERROR_DEVICE_LOST. `call` must be a string literal. Returns r.
     VkResult note(VkResult r, const char* call);
     // Ask before the call (a queue call: under its lock, so no other thread's loss comes between): true when the device is lost already, or a test's injected loss comes due here (now recorded).
@@ -45,7 +47,13 @@ private:
     static constexpr uint8_t bit(DeviceOp op) { return static_cast<uint8_t>(1u << static_cast<unsigned>(op)); }
 
     std::atomic<const char*> call_{nullptr};  // set once: the device is lost
-    std::atomic<uint8_t> injected_{0};
+    std::atomic<uint8_t> injected_{0};         // the calls to fail
+    std::atomic<bool> injected_loss_{false};
 };
+
+// Test hook: the GPU stops here for good (it waits for an event nobody sets), so the driver resets the device after its
+// time limit. That reset is real: every program using the GPU sees it.
+class Context;
+void cmd_hang_for_testing(const Context& ctx, VkCommandBuffer cmd);
 
 }  // namespace alamo::rhi

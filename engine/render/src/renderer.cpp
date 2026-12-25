@@ -553,14 +553,14 @@ void RendererCore::shutdown() {
     shutdown_lens_flares();
     shutdown_beams();
     {  // GPU idle: every deferred image can go
-        std::lock_guard<std::mutex> lock(deferred_mutex_);
-        for (Deferred& d : deferred_images_) {
+        std::lock_guard<std::mutex> lock(deferred_.mutex);
+        for (Deferred::Image& d : deferred_.images) {
             up_->forget(d.image.handle);
             alloc_->destroy(d.image);
         }
-        deferred_images_.clear();
-        for (DeferredBuffer& d : deferred_buffers_) alloc_->destroy(d.buffer);
-        deferred_buffers_.clear();
+        deferred_.images.clear();
+        for (Deferred::Buffer& d : deferred_.buffers) alloc_->destroy(d.buffer);
+        deferred_.buffers.clear();
     }
     table_.shutdown();
     if (white_) {
@@ -1058,32 +1058,32 @@ void RendererCore::release_texture(uint32_t slot, rhi::Image* image) {
         alloc_->destroy(*image);
         return;
     }
-    std::lock_guard<std::mutex> lock(deferred_mutex_);
-    deferred_images_.push_back({std::move(*image), retire});
+    std::lock_guard<std::mutex> lock(deferred_.mutex);
+    deferred_.images.push_back({std::move(*image), retire});
 }
 
 uint32_t RendererCore::collect_released() {
     const uint64_t done = ring_ ? ring_->completed_value() : UINT64_MAX;
     const uint32_t n = table_.collect(done);  // slots rewritten to white before their images go
-    std::lock_guard<std::mutex> lock(deferred_mutex_);
+    std::lock_guard<std::mutex> lock(deferred_.mutex);
     size_t w = 0;
-    for (size_t i = 0; i < deferred_images_.size(); ++i) {
-        if (deferred_images_[i].retire <= done) alloc_->destroy(deferred_images_[i].image);
-        else deferred_images_[w++] = std::move(deferred_images_[i]);
+    for (size_t i = 0; i < deferred_.images.size(); ++i) {
+        if (deferred_.images[i].retire <= done) alloc_->destroy(deferred_.images[i].image);
+        else deferred_.images[w++] = std::move(deferred_.images[i]);
     }
-    deferred_images_.resize(w);
+    deferred_.images.resize(w);
     w = 0;
-    for (size_t i = 0; i < deferred_buffers_.size(); ++i) {
-        if (deferred_buffers_[i].retire <= done) alloc_->destroy(deferred_buffers_[i].buffer);
-        else deferred_buffers_[w++] = std::move(deferred_buffers_[i]);
+    for (size_t i = 0; i < deferred_.buffers.size(); ++i) {
+        if (deferred_.buffers[i].retire <= done) alloc_->destroy(deferred_.buffers[i].buffer);
+        else deferred_.buffers[w++] = std::move(deferred_.buffers[i]);
     }
-    deferred_buffers_.resize(w);
+    deferred_.buffers.resize(w);
     return n;
 }
 
 size_t RendererCore::buffers_pending() {
-    std::lock_guard<std::mutex> lock(deferred_mutex_);
-    return deferred_buffers_.size();
+    std::lock_guard<std::mutex> lock(deferred_.mutex);
+    return deferred_.buffers.size();
 }
 
 void RendererCore::release_buffer(rhi::Buffer& b) {
@@ -1095,8 +1095,8 @@ void RendererCore::release_buffer(rhi::Buffer& b) {
         alloc_->destroy(b);
         return;
     }
-    std::lock_guard<std::mutex> lock(deferred_mutex_);
-    deferred_buffers_.push_back({std::move(b), retire});
+    std::lock_guard<std::mutex> lock(deferred_.mutex);
+    deferred_.buffers.push_back({std::move(b), retire});
 }
 
 void RendererCore::destroy_model(GpuModel& m) {

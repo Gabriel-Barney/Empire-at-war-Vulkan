@@ -4,11 +4,12 @@
 use super::{Action, Actions, Ctx};
 use crate::app::{clock, open_in_explorer, reveal_in_explorer};
 use crate::bisect::{self, Bisect, Outcome, Test, TestKind, Verdict};
+use crate::launch;
 use crate::runner::{self, ConsoleLine, LineKind, Runner};
 use crate::steam::same_path;
 use crate::theme::{self, icon};
 use egui::{pos2, vec2, Align, Color32, CornerRadius, Layout, Rect, RichText, Sense, Stroke, TextStyle, Ui};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 struct LogFile {
@@ -831,15 +832,26 @@ fn output_card(st: &mut State, runner: &Runner, ui: &mut Ui, toast: &mut Option<
 
 // ------------------------------------------------------------------ saved logs
 
+/// The session logs, crash dumps and crash reports, newest first.
 fn read_logs() -> Vec<LogFile> {
-    let mut out: Vec<LogFile> = std::fs::read_dir(runner::logs_dir())
+    let mut out = files_in(&runner::logs_dir(), &["log"]);
+    if let Some(dir) = launch::crash_dir() {
+        out.extend(files_in(&dir, &["dmp", "txt", "bin"]));
+    }
+    out.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| b.name.cmp(&a.name)));
+    out
+}
+
+fn files_in(dir: &Path, extensions: &[&str]) -> Vec<LogFile> {
+    std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|e| {
             let path = e.path();
             let meta = e.metadata().ok()?;
-            if !meta.is_file() || !path.extension().map(|x| x.eq_ignore_ascii_case("log")).unwrap_or(false) {
+            let wanted = |x: &std::ffi::OsStr| extensions.iter().any(|w| x.eq_ignore_ascii_case(w));
+            if !meta.is_file() || !path.extension().map(wanted).unwrap_or(false) {
                 return None;
             }
             Some(LogFile {
@@ -849,15 +861,13 @@ fn read_logs() -> Vec<LogFile> {
                 path,
             })
         })
-        .collect();
-    out.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| b.name.cmp(&a.name)));
-    out
+        .collect()
 }
 
 fn logs_card(st: &mut State, ui: &mut Ui) {
     theme::card(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(theme::strong("Saved log files"));
+            ui.label(theme::strong("Saved logs and crash reports"));
             let n = st.logs.len();
             ui.label(theme::faint(match n {
                 0 => "None yet · every session is recorded".to_owned(),
@@ -870,6 +880,11 @@ fn logs_card(st: &mut State, ui: &mut Ui) {
                 }
                 if theme::button(ui, "Open logs folder").clicked() {
                     open_in_explorer(&runner::logs_dir());
+                }
+                if let Some(dir) = launch::crash_dir().filter(|d| d.is_dir()) {
+                    if theme::button(ui, "Open crash folder").clicked() {
+                        open_in_explorer(&dir);
+                    }
                 }
                 if theme::icon_button(ui, icon::REFRESH, "Refresh the list").clicked() {
                     st.logs = read_logs();
@@ -905,4 +920,23 @@ fn logs_card(st: &mut State, ui: &mut Ui) {
             },
         );
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crash_reports_are_listed_with_their_dumps() {
+        let dir = std::env::temp_dir().join(format!("alamo_console_files_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("folder.txt")).unwrap();
+        for name in ["a_gpu.txt", "a_gpu.BIN", "b.dmp", "notes.md"] {
+            std::fs::write(dir.join(name), "x").unwrap();
+        }
+        let mut names: Vec<String> = files_in(&dir, &["dmp", "txt", "bin"]).into_iter().map(|f| f.name).collect();
+        names.sort();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(names, ["a_gpu.BIN", "a_gpu.txt", "b.dmp"]);
+        assert!(files_in(&dir, &["txt"]).is_empty());
+    }
 }

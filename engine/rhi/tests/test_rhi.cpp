@@ -481,6 +481,42 @@ void test_window_activation() {
     CHECK(w.app_active() && w.take_activation_changed());
 }
 
+// #1962: the report of a lost device, from plain data.
+void test_loss_report() {
+    LossReport r;
+    r.facts = {{"reason", "GPU device lost"}, {"screen", "battle"}};
+    CHECK(format_loss_report(r) ==
+          "reason: GPU device lost\nscreen: battle\n"
+          "\nlast GPU pass begun and not ended: unknown, no breadcrumbs\n"
+          "\nfault details (VK_EXT_device_fault): the extension was not available\n"
+          "\nlast 0 log lines:\n");
+    // The GPU stopped in frame 7's opaque pass; frame 8 waits behind it.
+    r.frames = {{7, {{"frame", true, false, {}}, {"world", true, true, {}}, {"scene", true, false, {}}, {"scene.opaque", true, false, {"MESHGLOSS", "MESHBUMP"}}, {"hud", false, false, {}}}},
+                {8, {{"frame", false, false, {}}}}};
+    r.fault.status = DeviceFault::Status::Read;
+    r.fault.description = "page fault";
+    r.fault.addresses = {{"invalid read", 0x1000, 0x100}};
+    r.fault.vendors = {{"shader engine", 2, 3}};
+    r.fault.vendor_binary = {1};
+    r.vendor_binary_file = "x_gpu.bin";
+    r.log = {"[warn] vk: first", "[error] rhi: second"};
+    CHECK(open_pass(r.frames).pass == &r.frames[0].passes[3]);
+    CHECK(format_loss_report(r) ==
+          "reason: GPU device lost\nscreen: battle\n"
+          "\nlast GPU pass begun and not ended: scene.opaque (frame 7), or the pass recorded right after it\n"
+          "effects it drew with: MESHGLOSS, MESHBUMP\n"
+          "GPU passes of the frames in flight, oldest first:\n"
+          "  frame 7: frame [OPEN], world, scene [OPEN], scene.opaque [OPEN], hud [not begun]\n"
+          "  frame 8: not begun, 1 passes recorded\n"
+          "\nfault details (VK_EXT_device_fault): page fault\n"
+          "  address 0x0000000000001000 (precision 0x0000000000000100): invalid read\n"
+          "  vendor code 0x0000000000000002, data 0x0000000000000003: shader engine\n"
+          "  vendor binary: x_gpu.bin\n"
+          "\nlast 2 log lines:\n  [warn] vk: first\n  [error] rhi: second\n");
+    r.frames = {{7, {{"frame", true, true, {}}}}};
+    CHECK(format_loss_report(r).find("not ended: none, every pass that began had ended\n") != std::string::npos);
+}
+
 int run_cpu() {
     test_window_mouse();
     test_window_activation();
@@ -494,6 +530,7 @@ int run_cpu() {
     test_bindless_slots();
     test_bindless_slots_long_run();
     test_surface_platforms();
+    test_loss_report();
     if (g_fail) {
         std::printf("alamo_rhi_tests cpu: %d failure(s)\n", g_fail);
         return 1;
@@ -2051,6 +2088,94 @@ void test_timer(Gpu& g) {
     timer.shutdown();
 }
 
+// #1962: the markers come back from the GPU, and while a pass is stuck (it waits for an event the test sets later) they
+// name it: begun, not ended, everything after it not begun.
+void test_breadcrumbs(Gpu& g, bool extension) {
+    if (extension && !g.ctx.vkd().vkCmdWriteBufferMarkerAMD) {
+        std::printf("  breadcrumbs: no VK_AMD_buffer_marker, only the portable markers tested\n");
+        return;
+    }
+    const DeviceFns& fn = g.ctx.vkd();
+    FrameRing ring;
+    FrameRingDesc rd;
+    rd.frames_in_flight = 2;
+    Breadcrumbs crumbs;
+    CHECK(ring.init(g.ctx, g.alloc, rd) && crumbs.init(g.ctx, g.alloc, 2, 4, extension));
+    CHECK(crumbs.read().empty());
+    const auto eci = vk_struct<VkEventCreateInfo>(VK_STRUCTURE_TYPE_EVENT_CREATE_INFO);
+    VkEvent go = VK_NULL_HANDLE;
+    CHECK(fn.vkCreateEvent(g.ctx.device(), &eci, nullptr, &go) == VK_SUCCESS);
+    const float green[4] = {0, 1, 0, 1};
+    const auto frame = [&](uint64_t number, bool stuck) {
+        Frame* f = ring.begin_frame();
+        CHECK(f != nullptr);
+        if (!f) return;
+        const VkCommandBuffer cmd = f->cmd();
+        crumbs.begin_frame(f->slot(), number);
+        const PassMarks marks{nullptr, &crumbs};
+        {
+            const GpuPassScope outer(marks, cmd, "frame");
+            for (const char* pass : {"first", "second", "third", "past the limit"}) {
+                const GpuPassScope scope(marks, cmd, pass);
+                if (stuck && std::strcmp(pass, "second") == 0)
+                    fn.vkCmdWaitEvents(cmd, 1, &go, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, nullptr, 0, nullptr, 0, nullptr);
+                if (std::strcmp(pass, "second") == 0)
+                    for (int twice = 0; twice < 2; ++twice) crumbs.note_effect("MESHGLOSS");
+                record_begin(g, cmd, 0, 0, 1);
+                record_triangle(g, cmd, green);
+                fn.vkCmdEndRendering(cmd);
+            }
+            crumbs.note_effect("in the frame, outside its passes");
+        }
+        crumbs.end_frame(cmd);
+        CHECK(ring.end_frame(*f));
+    };
+    const auto text = [&] {
+        std::string out;
+        for (const BreadcrumbFrame& f : crumbs.read()) {
+            out += std::to_string(f.frame) + ":";
+            for (const Breadcrumb& c : f.passes) out += " " + c.pass + (c.ended ? "=ended" : c.begun ? "=open" : "=waiting");
+            out += "\n";
+        }
+        return out;
+    };
+    const std::string done = " frame=ended first=ended second=ended third=ended\n";
+    for (uint64_t n = 5; n < 8; ++n) frame(n, false);  // the third reuses the first one's slot
+    CHECK(ring.wait_idle() && text() == "6:" + done + "7:" + done);
+
+    frame(8, true);
+    const std::string stuck = "7:" + done + "8: frame=open first=ended second=open third=waiting\n";
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);  // far below the driver's time limit
+    while (text() != stuck && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));  // time for a later marker to come through, if one could
+    CHECK(text() == stuck);
+    const std::vector<BreadcrumbFrame> frames = crumbs.read();
+    const OpenPass open = open_pass(frames);
+    CHECK(open.pass && open.pass->pass == "second" && open.frame->frame == 8);
+    CHECK(open.pass && open.pass->effects == std::vector<std::string>{"MESHGLOSS"});
+    CHECK(fn.vkSetEvent(g.ctx.device(), go) == VK_SUCCESS);
+    CHECK(ring.wait_idle() && text() == "7:" + done + "8:" + done);
+
+    // What a frame's worth of markers costs the GPU (the budget in #1962 is 0.05 ms a frame).
+    Breadcrumbs many;
+    GpuTimer timer;
+    if (many.init(g.ctx, g.alloc, 1, 64, extension) && timer.init(g.ctx, 1)) {
+        CHECK(g.ctx.immediate_submit([&](VkCommandBuffer cmd) {
+            timer.begin_frame(cmd, 0);
+            many.begin_frame(0, 1);
+            const GpuTimerScope time(&timer, cmd, "markers");
+            for (int i = 0; i < 32; ++i) {
+                const GpuPassScope scope({nullptr, &many}, cmd, "pass");
+            }
+        }));
+        CHECK(timer.collect(0) && timer.results().size() == 1);
+        if (!timer.results().empty())
+            std::printf("  breadcrumbs (%s): 32 passes cost %.4f ms of GPU time\n", extension ? "VK_AMD_buffer_marker" : "portable", timer.results()[0].ms);
+    }
+    CHECK(!g.ctx.device_lost() && g.ctx.read_device_fault().status != DeviceFault::Status::Read);
+    fn.vkDestroyEvent(g.ctx.device(), go, nullptr);
+}
+
 void test_pipeline_feedback(Gpu& g) {
     PipelineCache fresh;  // empty, in memory only
     CHECK(fresh.init(g.ctx));
@@ -3026,6 +3151,8 @@ int run_gpu() {
         test_half_targets(g);
         test_stencil(g);
         test_timer(g);
+        test_breadcrumbs(g, true);
+        test_breadcrumbs(g, false);
         test_pipeline_feedback(g);
 
         VkSampler s1 = g.samplers.get(SamplerKey::linear_wrap());

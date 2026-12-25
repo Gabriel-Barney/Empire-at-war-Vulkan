@@ -49,6 +49,7 @@
     {"flag": "--sim-thread", "value": true, "one_of": ["dedicated", "inline"], "positive": false},
     {"flag": "--present-latency-out", "value": true, "one_of": [], "positive": false},
     {"flag": "--inject-device-lost", "value": true, "one_of": [], "positive": true},
+    {"flag": "--hang-gpu", "value": true, "one_of": [], "positive": true},
     {"flag": "--bench-scenes", "value": true, "one_of": [], "positive": false},
     {"flag": "--export-save", "value": true, "one_of": [], "positive": false},
     {"flag": "--out", "value": true, "one_of": [], "positive": false},

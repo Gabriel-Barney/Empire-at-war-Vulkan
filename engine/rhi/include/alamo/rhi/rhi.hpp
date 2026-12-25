@@ -1,11 +1,13 @@
 // Umbrella header for alamo::rhi (Vulkan 1.3 backend).
 #pragma once
+#include "alamo/rhi/breadcrumbs.hpp"
 #include "alamo/rhi/context.hpp"
 #include "alamo/rhi/descriptors.hpp"
 #include "alamo/rhi/device_loss.hpp"
 #include "alamo/rhi/format.hpp"
 #include "alamo/rhi/frame.hpp"
 #include "alamo/rhi/loader.hpp"
+#include "alamo/rhi/loss_report.hpp"
 #include "alamo/rhi/memory.hpp"
 #include "alamo/rhi/pipeline.hpp"
 #include "alamo/rhi/rendertarget.hpp"

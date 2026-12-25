@@ -666,6 +666,9 @@ public:
     // ---- Bindless texture slots (slot 0 = white). destroy_model() releases a model's slots with the frame ring's
     // current value; collect_released() (called by draw()/render() after begin_frame, or by the caller) retires them.
     void set_frame_ring(const rhi::FrameRing* ring);
+    // #1962: every later render() marks its GPU passes in `crumbs` (outliving them; null: off), and every draw notes its
+    // effect in the pass open at that moment. The caller begins and ends the breadcrumbs' frame.
+    void set_breadcrumbs(rhi::Breadcrumbs* crumbs);
     uint32_t collect_released();  // returns slots retired; destroys the images whose slots retired
     uint64_t scene_generation() const;
     uint64_t retire_scene_generation();

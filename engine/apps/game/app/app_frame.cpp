@@ -208,6 +208,8 @@ bool App::render_frame() {
     VkCommandBuffer cmd = f->cmd();
     if (bench_active()) bench_gpu_begin(*f, cmd);  // GPU timer scopes (the slot's last results, "frame" opens)
     else live_gpu_begin(*f, cmd);
+    gpu_.crumbs.begin_frame(f->slot(), frames_);
+    rhi::GpuPassScope whole_frame({nullptr, &gpu_.crumbs}, cmd, "frame");
     const rhi::DeviceFns& fn = ctx_.vkd();
     const rhi::AcquireResult acq = gpu_.up.record_acquires(cmd);
     gpu_.renderer.set_time(static_cast<float>(now_s_));
@@ -264,6 +266,7 @@ bool App::render_frame() {
     gro.render_scale = bro.render_scale = render_scale_value(display_.profile.advanced.render_scale);
     rhi::GpuTimer* const gpu_timer = bench_active() ? bench_gpu_timer() : live_gpu_timer();
     gro.gpu_timer = bro.gpu_timer = gpu_timer;  // renderer GPU pass scopes
+    const rhi::PassMarks marks{gpu_timer, &gpu_.crumbs};
     if (galactic) {
         ui::CameraParams cp = gview_.camera_params(w, h);
         bench_camera(cp, 1, w, h);  // a scenario's scripted camera
@@ -325,7 +328,7 @@ bool App::render_frame() {
         if (changes > session_ui_.battle.camera.overview_seen) gpu_.frame_fade.request();
         session_ui_.battle.camera.overview_seen = changes;
         const render::FrameFade::Step fs = gpu_.frame_fade.frame();
-        const rhi::GpuTimerScope fade_gpu_scope(gpu_timer, cmd, "fade");
+        const rhi::GpuPassScope fade_gpu_scope(marks, cmd, "fade");
         if (ok && (fs.alpha > 0.0f || fs.capture) &&
             !gpu_.renderer.apply_frame_fade(*f, cmd, slot.color.handle, slot.color.view, slot.color.vk_format(), {w, h},
                                             rhi::ImageState::TransferSrc, rhi::ImageState::TransferSrc, fs.alpha, fs.capture) &&
@@ -562,7 +565,11 @@ bool App::render_frame() {
     ht.before = rhi::ImageState::TransferSrc;
     ht.after = gamma != 1.0f ? rhi::ImageState::ShaderRead : rhi::ImageState::TransferSrc;
     render::DrawStats shell_stats{};
-    rhi::GpuTimerScope hud_gpu_scope(gpu_timer, cmd, "hud");
+    rhi::GpuPassScope hud_gpu_scope(marks, cmd, "hud");
+    if (opt_.hang_gpu && frames_ >= opt_.hang_gpu) {
+        rhi::cmd_hang_for_testing(ctx_, cmd);
+        opt_.hang_gpu = 0;
+    }
     const auto hr0 = Clock::now();
     const bool hud_ok = gpu_.hud.record(
              *f, cmd, ht, *canvas, hud_list, ui_.fonts.get(),
@@ -588,7 +595,7 @@ bool App::render_frame() {
              nullptr, &dialogs, controls_.cursor_ok && !bench_active() ? &cursor_list : nullptr);
     ok = hud_ok && ok;
     hud_gpu_scope.close();
-    rhi::GpuTimerScope present_gpu_scope(gpu_timer, cmd, "present");
+    rhi::GpuPassScope present_gpu_scope(marks, cmd, "present");
     ft_.hud_record += static_cast<float>(ms_since(hr0));
     draw_stats_.pending_pipeline += shell_stats.pending_pipeline;
     // Present: the finished frame (world + HUD) into the swapchain image, through gamma in one draw or as a plain blit. It
@@ -641,6 +648,8 @@ bool App::render_frame() {
     const VkSemaphoreSubmitInfo signal = rhi::semaphore_info(sc_.render_finished(image), 0, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
     if (bench_active()) bench_gpu_end(cmd);  // "frame" closes (world, HUD, present with gamma, readback)
     else live_gpu_end(cmd);
+    whole_frame.close();
+    gpu_.crumbs.end_frame(cmd);
     rhi::FrameSubmit fs;
     fs.waits = {waits, nw};
     fs.signals = {&signal, 1};

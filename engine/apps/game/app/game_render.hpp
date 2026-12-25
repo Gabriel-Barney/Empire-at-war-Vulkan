@@ -98,6 +98,7 @@ public:
     rhi::Uploader up;
     rhi::FrameRing ring;
     rhi::GpuTimer timer;
+    rhi::Breadcrumbs crumbs;  // #1962: every frame's GPU passes, for the report of a lost device
     render::FrameFade frame_fade;  // #66 FrameEffectAlpha over the battle world
     render::Renderer renderer;
     ui::HudRenderer hud;
@@ -333,6 +334,7 @@ public:
                          std::span<const ui::HudTypeInfo> hud_types = {}, const ui::HudConstants* hud_consts = nullptr);
     void stop(GpuCore& gpu);
     bool active() const { return scene_ != nullptr; }
+    const std::string& map() const { return start_info_.map; }
     // Particle detail option (0..1, ANIM_PARTICLES B.4): active slots of every emitter (presentation only).
     void set_particle_detail(float detail) {
         if (pworld_) pworld_->set_detail(detail);

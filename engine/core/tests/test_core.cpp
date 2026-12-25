@@ -20,6 +20,7 @@
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/host_handle.hpp"
 #include "alamo/core/instance_id.hpp"
+#include "alamo/core/log.hpp"
 #include "alamo/core/galaxy.hpp"
 #include "alamo/core/hash.hpp"
 #include "alamo/core/parallel.hpp"
@@ -345,7 +346,20 @@ void test_utf8() {  // #138: the shared well-formedness rule (core/utf8.hpp)
     static_assert(!utf8_valid("ab\xFF") && !utf8_valid("\xED\xBF\xBF"));
 }
 
+void test_recent_log_lines() {  // #1962: what a report of a lost GPU quotes
+    using namespace alamo::log;
+    size_t sunk = 0;
+    set_sink([&](Level, std::string_view, std::string_view) { ++sunk; });
+    for (size_t i = 0; i < kRecentLines + 5; ++i) warnf("test", "line %zu", i);
+    debugf("test", "below the level");
+    set_sink(nullptr);
+    const std::vector<std::string> lines = recent();
+    CHECK(sunk == kRecentLines + 5 && lines.size() == kRecentLines);
+    CHECK(lines.front() == "[warn] test: line 5" && lines.back() == "[warn] test: line " + std::to_string(kRecentLines + 4));
+}
+
 int main() {
+    test_recent_log_lines();
     test_type_remap();  // #144
     test_x86_int();
     test_frames();

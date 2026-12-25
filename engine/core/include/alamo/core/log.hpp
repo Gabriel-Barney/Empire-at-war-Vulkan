@@ -3,6 +3,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace alamo::log {
 
@@ -13,6 +14,9 @@ void set_sink(Sink sink);          // nullptr restores the stderr sink
 void set_min_level(Level level);   // default Info
 Level min_level();
 void write(Level level, std::string_view channel, std::string_view message);
+// The last kRecentLines lines written (whatever the sink), oldest first, as the stderr sink prints them.
+inline constexpr size_t kRecentLines = 200;
+std::vector<std::string> recent();
 
 // printf-style helpers.
 void tracef(const char* channel, const char* fmt, ...);

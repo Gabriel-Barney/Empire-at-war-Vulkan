@@ -1137,8 +1137,24 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
     return true;
 }
 
+void RendererCore::note_effects(const Built& b, size_t begin, size_t end) const {
+    if (!crumbs_) return;
+    const materials::MaterialEffect* last = nullptr;
+    for (size_t i = begin; i < end; ++i) {
+        const materials::MaterialEffect* effect = b.groups[b.items[i].group].g->effect.get();
+        if (effect && effect != last) crumbs_->note_effect(effect->name);
+        last = effect;
+    }
+}
+
 void RendererCore::record_range(VkCommandBuffer cmd, const Built& b, size_t begin, size_t end, uint32_t width, uint32_t height,
-                            bool set_viewport) const {
+                                bool set_viewport) const {
+    note_effects(b, begin, end);
+    record_items(cmd, b, begin, end, width, height, set_viewport);
+}
+
+void RendererCore::record_items(VkCommandBuffer cmd, const Built& b, size_t begin, size_t end, uint32_t width, uint32_t height,
+                                bool set_viewport) const {
     const rhi::DeviceFns& fn = ctx_->vkd();
     if (set_viewport) {
         // State does not inherit into secondaries: same Y-flipped viewport as begin_pass.

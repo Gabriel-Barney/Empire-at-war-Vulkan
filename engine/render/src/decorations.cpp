@@ -523,6 +523,7 @@ uint32_t RendererCore::ff_geometry_draws(rhi::Frame& frame, VkCommandBuffer cmd,
     std::memcpy(ba.ptr, &bm, sizeof bm);
     for (size_t i = 0; i < n; ++i) {
         const FfGeoDraw& d = draws[i];
+        if (crumbs_ && d.fx) crumbs_->note_effect(d.fx->name);
         materials::DrawData dd{};
         store_rows(Mat3x4{}, dd.world);
         dd.light_scale = {1, 1, 1, 1};

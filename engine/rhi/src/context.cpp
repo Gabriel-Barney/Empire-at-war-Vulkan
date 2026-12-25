@@ -85,6 +85,7 @@ struct Context::Support {
     ExtFeatures ext[kUpscalerExtCount]{};  // queried only for extensions the device lists (else sType 0)
     VkPhysicalDevicePresentId2FeaturesKHR present_id2{};
     VkPhysicalDevicePresentWait2FeaturesKHR present_wait2{};
+    VkPhysicalDeviceFaultFeaturesEXT fault{};
 
     void query(const InstanceFns& vki, VkPhysicalDevice pd) {
         f2 = {};
@@ -123,11 +124,18 @@ struct Context::Support {
             *tail = &present_wait2;
             tail = &present_wait2.pNext;
         }
+        fault = {};
+        if (has_extension(extensions, VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) {
+            fault.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
+            *tail = &fault;
+            tail = &fault.pNext;
+        }
         vki.vkGetPhysicalDeviceFeatures2(pd, &f2);
         f13.pNext = nullptr;  // the copies below must not carry this chain
         for (ExtFeatures& e : ext) e.pNext = nullptr;
         present_id2.pNext = nullptr;
         present_wait2.pNext = nullptr;
+        fault.pNext = nullptr;
     }
     bool ext_supported(uint32_t i) const {
         if (ext[i].sType == 0) return false;
@@ -545,6 +553,14 @@ bool Context::create_device(const ContextDesc& desc) {
         tail = &present_wait2_feat.pNext;
         exts.push_back(VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME);
     }
+    // [port] #1962: what a lost device was doing (breadcrumbs.hpp, read_device_fault).
+    if (has_extension(s.extensions, VK_AMD_BUFFER_MARKER_EXTENSION_NAME)) exts.push_back(VK_AMD_BUFFER_MARKER_EXTENSION_NAME);
+    VkPhysicalDeviceFaultFeaturesEXT fault_feat = s.fault;
+    if (fault_feat.deviceFault == VK_TRUE) {
+        *tail = &fault_feat;
+        tail = &fault_feat.pNext;
+        exts.push_back(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+    }
 
     auto ci = vk_struct<VkDeviceCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO);
     ci.pNext = &f2;
@@ -719,6 +735,40 @@ void Context::set_name(VkObjectType type, uint64_t handle, const char* name) con
     ni.objectHandle = handle;
     ni.pObjectName = name;
     vki_.vkSetDebugUtilsObjectNameEXT(device_, &ni);
+}
+
+DeviceFault Context::read_device_fault() const {
+    DeviceFault out;
+    if (!device_ || !vkd_.vkGetDeviceFaultInfoEXT) return out;
+    out.status = DeviceFault::Status::Injected;
+    if (!device_loss_.lost() || device_loss_.injected()) return out;  // the driver may only be asked about a real loss
+    out.status = DeviceFault::Status::Failed;
+    auto counts = vk_struct<VkDeviceFaultCountsEXT>(VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT);
+    if (vkd_.vkGetDeviceFaultInfoEXT(device_, &counts, nullptr) < 0) return out;
+    std::vector<VkDeviceFaultAddressInfoEXT> addresses(counts.addressInfoCount);
+    std::vector<VkDeviceFaultVendorInfoEXT> vendors(counts.vendorInfoCount);
+    out.vendor_binary.resize(static_cast<size_t>(counts.vendorBinarySize));
+    auto info = vk_struct<VkDeviceFaultInfoEXT>(VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT);
+    info.pAddressInfos = addresses.data();
+    info.pVendorInfos = vendors.data();
+    info.pVendorBinaryData = out.vendor_binary.empty() ? nullptr : out.vendor_binary.data();
+    if (vkd_.vkGetDeviceFaultInfoEXT(device_, &counts, &info) < 0) {  // VK_INCOMPLETE still filled what fits
+        out.vendor_binary.clear();
+        return out;
+    }
+    out.status = DeviceFault::Status::Read;
+    out.description = info.description;
+    out.vendor_binary.resize(static_cast<size_t>(counts.vendorBinarySize));
+    addresses.resize(counts.addressInfoCount);
+    vendors.resize(counts.vendorInfoCount);
+    static constexpr const char* kTypes[] = {"none", "invalid read", "invalid write", "invalid execute", "instruction pointer, unknown",
+                                             "instruction pointer, invalid", "instruction pointer, fault"};
+    for (const VkDeviceFaultAddressInfoEXT& a : addresses) {
+        const auto t = static_cast<size_t>(a.addressType);
+        out.addresses.push_back({t < std::size(kTypes) ? kTypes[t] : "unknown", a.reportedAddress, a.addressPrecision});
+    }
+    for (const VkDeviceFaultVendorInfoEXT& v : vendors) out.vendors.push_back({v.description, v.vendorFaultCode, v.vendorFaultData});
+    return out;
 }
 
 VkResult Context::wait_idle() const {

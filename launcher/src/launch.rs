@@ -28,6 +28,11 @@ pub fn default_saves_dir() -> Option<PathBuf> {
     alamo_dir().map(|d| d.join("Saves"))
 }
 
+/// Where the game leaves its crash dumps and GPU reports (`default_dump_dir` in engine/apps/crash).
+pub fn crash_dir() -> Option<PathBuf> {
+    alamo_dir().map(|d| d.join("crashes"))
+}
+
 pub fn video_options_path() -> Option<PathBuf> {
     alamo_dir().map(|d| d.join("video_options.txt"))
 }
