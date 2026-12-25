@@ -138,6 +138,7 @@ static_assert(sizeof(PushConstants) == 16, "PushConstants layout");
 enum PushFlags : uint32_t {
     kPushFog = 1u << 0,        // apply lerp(FogColor, color, fog) in the PS epilogue
     kPushFading = 1u << 1,     // informational: the fading PSO variant is bound
+    kPushDitherMask = 15u << 4,  // the target's bits per channel to dither for, 0 = none (= shaderxlat::kPushDitherMask)
 };
 
 // Conversions D3D9 -> key enums (exposed for tests and the translator).

@@ -34,6 +34,7 @@
 // | oPos                  | written as is (D3D9 clip z is already 0..w); xy += PC.PixelOffset.xy * w (engine-supplied half-pixel fix, 0 by default); no Y flip (engine/render uses a negative-height viewport) |
 // | oD0/oD1/oFog          | saturated at VS output; unwritten: COLOR0 = 1, COLOR1 = 0, TEXCOORDn = (0,0,0,1), FOG = 1 |
 // | alpha test            | push AlphaFunc (VkCompareOp order, 7 = off) on floor(saturate(a) * 255 + 0.5) vs AlphaRef |
+// | dither [port]         | push Flags bits 4..7 (bits per channel of the target): rgb += noise, after the fog |
 // | fog                   | push Flags bit 0: rgb = FogColor + f (rgb - FogColor); f = saturate(oFog) or table EXP/EXP2/LINEAR of SV_Position.z |
 // | rep / loop            | iteration count clamped to [0, 255] (D3D9 limit) |
 // | partial precision     | _pp and min precision are ignored (full float) |
@@ -43,6 +44,7 @@
 // | SM3 fog               | ps_3_0: no fixed-function fog (D3D9 leaves fog to the ps_3_0 shader); the alpha test still applies |
 // | texldl                | SampleLevel(coord, coord.w) (ps_3_0; vs_3_0 vertex texture fetch is rejected) |
 #include "alamo/shaderxlat/translate.hpp"
+#include "ps_epilogue.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -156,52 +158,6 @@ const char* kPush = R"(struct XlatPush {
     float4 PixelOffset;
 };
 [[vk::push_constant]] XlatPush PC;
-)";
-
-const char* kEpilogue = R"(float4 xl_epilogue(float4 c, float fog, float4 vpos) {
-    if (PC.AlphaFunc < 7u) {
-        uint a = (uint)floor(saturate(c.w) * 255.0 + 0.5);
-        uint r = PC.AlphaRef;
-        bool pass = false;
-        if (PC.AlphaFunc == 1u) pass = a < r;
-        else if (PC.AlphaFunc == 2u) pass = a == r;
-        else if (PC.AlphaFunc == 3u) pass = a <= r;
-        else if (PC.AlphaFunc == 4u) pass = a > r;
-        else if (PC.AlphaFunc == 5u) pass = a != r;
-        else if (PC.AlphaFunc == 6u) pass = a >= r;
-        if (!pass) discard;
-    }
-    if ((PC.Flags & 1u) != 0u) {
-        uint mode = (PC.Flags >> 1) & 3u;
-        float f = saturate(fog);
-        if (mode != 0u) {
-            float d = vpos.z;
-            if (mode == 1u) f = exp(-(d * PC.FogParams.z));
-            else if (mode == 2u) f = exp(-((d * PC.FogParams.z) * (d * PC.FogParams.z)));
-            else f = (PC.FogParams.y - d) / (PC.FogParams.y - PC.FogParams.x);
-            f = saturate(f);
-        }
-        c.xyz = PC.FogColor.xyz + f * (c.xyz - PC.FogColor.xyz);
-    }
-    return c;
-}
-)";
-
-const char* kEpilogue3 = R"(float4 xl_epilogue(float4 c) {
-    if (PC.AlphaFunc < 7u) {
-        uint a = (uint)floor(saturate(c.w) * 255.0 + 0.5);
-        uint r = PC.AlphaRef;
-        bool pass = false;
-        if (PC.AlphaFunc == 1u) pass = a < r;
-        else if (PC.AlphaFunc == 2u) pass = a == r;
-        else if (PC.AlphaFunc == 3u) pass = a <= r;
-        else if (PC.AlphaFunc == 4u) pass = a > r;
-        else if (PC.AlphaFunc == 5u) pass = a != r;
-        else if (PC.AlphaFunc == 6u) pass = a >= r;
-        if (!pass) discard;
-    }
-    return c;
-}
 )";
 
 // Default value of a vs_3_0 output register by its dcl usage (the SM1-2 defaults of that varying).
@@ -1222,7 +1178,7 @@ struct Emitter {
             if (sampler_lod & (1u << s))
                 o += "float4 xl_texl" + n + "(float4 uv) { return tex" + n + ".SampleLevel(smp" + n + ", uv" + sw + ", uv.w); }\n";
         }
-        if (!vs) o += sm3 ? kEpilogue3 : kEpilogue;
+        if (!vs) o += std::string(kDither) + (sm3 ? kEpilogue3 : kEpilogue);
 
         // Register file (static: shared with subroutines).
         for (uint32_t r = 0; r < 32; ++r)
@@ -1352,7 +1308,7 @@ struct Emitter {
             for (uint32_t r = 0; r < ncol; ++r) o += "    oC" + std::to_string(r) + " = float4(0.0, 0.0, 0.0, 0.0);\n";
             if (depth) o += "    oDepth = float4(0.0, 0.0, 0.0, 0.0);\n";
             o += "    xl_main();\n    PSOutput OUT;\n";
-            o += sm3 ? std::string("    OUT.color = xl_epilogue(oC0);\n")
+            o += sm3 ? std::string("    OUT.color = xl_epilogue(oC0, IN.vpos);\n")
                      : std::string("    OUT.color = xl_epilogue(") + (ps1 ? "r0" : "oC0") + ", IN.fog, IN.vpos);\n";
             for (uint32_t r = 1; r < ncol; ++r) o += "    OUT.color" + std::to_string(r) + " = oC" + std::to_string(r) + ";\n";
             if (depth) o += "    OUT.depth = saturate(oDepth.x);\n";

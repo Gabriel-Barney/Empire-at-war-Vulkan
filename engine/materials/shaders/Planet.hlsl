@@ -71,5 +71,5 @@ float4 PSMain(VSOut i) : SV_Target0 {
     float cd = saturate(dot(cn.xyz * 2.0 - 1.0, i.LightTS));
     float3 clouds = 2.0 * (cloud.rgb * cd * Light0Diffuse.rgb + i.Color0.rgb);
     float3 rgb = lerp(ground, clouds, cloud.a);
-    return Epilogue(float4(rgb, i.Color0.a), i.Fog);
+    return Epilogue(float4(rgb, i.Color0.a), i.Fog, i.Pos.xy);
 }

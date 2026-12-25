@@ -40,7 +40,7 @@ foreach(spec "unlit_vs:VSMain:vs_6_0:" "unlit_vs_skin:VSMain:vs_6_0:SKINNED" "un
     COMMAND "${_render_dxc}" -nologo -spirv -fvk-use-dx-layout -fspv-target-env=vulkan1.3 -WX -O3
             -T ${_profile} -E ${_entry} ${_defs} -I "${_render_common_dir}"
             -Fh ${_hdr} -Vn g_${_name} "${_render_shader_dir}/unlit.hlsl"
-    DEPENDS ${_render_shader_dir}/unlit.hlsl ${_render_common_dir}/common.hlsli
+    DEPENDS ${_render_shader_dir}/unlit.hlsl ${_render_common_dir}/common.hlsli ${_render_common_dir}/dither.hlsli
     COMMENT "DXC ${_name} (unlit.hlsl ${_entry} ${_profile})"
     VERBATIM)
   list(APPEND _render_shader_headers ${_hdr})
@@ -147,8 +147,9 @@ foreach(spec "taa_vs:VSMain:vs_6_0:" "taa_ps_resolve:PSResolve:ps_6_0:RESOLVE" "
   add_custom_command(
     OUTPUT ${_hdr}
     COMMAND "${_render_dxc}" -nologo -spirv -fvk-use-dx-layout -fspv-target-env=vulkan1.3 -WX -O3
-            -T ${_profile} -E ${_entry} ${_defs} -Fh ${_hdr} -Vn g_${_name} "${_render_shader_dir}/${_src}"
-    DEPENDS ${_render_shader_dir}/${_src} ${_render_shader_dir}/dither.hlsli ${_render_shader_dir}/taa_common.hlsli
+            -T ${_profile} -E ${_entry} ${_defs} -I "${_render_common_dir}" -Fh ${_hdr} -Vn g_${_name}
+            "${_render_shader_dir}/${_src}"
+    DEPENDS ${_render_shader_dir}/${_src} ${_render_common_dir}/dither.hlsli ${_render_shader_dir}/taa_common.hlsli
     COMMENT "DXC ${_name} (${_src} ${_entry} ${_profile})"
     VERBATIM)
   list(APPEND _render_taa_headers ${_hdr})
@@ -222,8 +223,9 @@ foreach(spec "gamma_vs:VSMain:vs_6_0" "gamma_ps:PSMain:ps_6_0")
   add_custom_command(
     OUTPUT ${_hdr}
     COMMAND "${_render_dxc}" -nologo -spirv -fvk-use-dx-layout -fspv-target-env=vulkan1.3 -WX -O3
-            -T ${_profile} -E ${_entry} -Fh ${_hdr} -Vn g_${_name} "${_render_shader_dir}/gamma.hlsl"
-    DEPENDS ${_render_shader_dir}/gamma.hlsl ${_render_shader_dir}/dither.hlsli
+            -T ${_profile} -E ${_entry} -I "${_render_common_dir}" -Fh ${_hdr} -Vn g_${_name}
+            "${_render_shader_dir}/gamma.hlsl"
+    DEPENDS ${_render_shader_dir}/gamma.hlsl ${_render_common_dir}/dither.hlsli
     COMMENT "DXC ${_name} (gamma.hlsl ${_entry} ${_profile})"
     VERBATIM)
   list(APPEND _render_gamma_headers ${_hdr})

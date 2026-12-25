@@ -38,7 +38,8 @@ namespace alamo::shaderxlat {
 // v2: stricter ps_1_x operand validation, bump_env only for texbem/texbeml/bem, escaped sampler
 //     names in the interface text, source-hashed cache keys.
 // v3: constant blocks and instance strides sized to constant_registers(), image base registers in the push block.
-constexpr uint32_t kTranslatorVersion = 3;
+// v4: the PS epilogue's dither (kPushDitherMask).
+constexpr uint32_t kTranslatorVersion = 4;
 
 // Translation parameters that are not in the bytecode (the "interface key" of the cache). Defaults
 // reproduce what the bytecode + CTAB say.
@@ -62,7 +63,7 @@ struct TranslatedPush {
     uint32_t vs_constants = 0;    // instanced form: float4 index of the VS image (its first instance's) at binding 0
     uint32_t alpha_func = 7;      // VkCompareOp order (0 never .. 7 always = alpha test off); 8-bit alpha vs alpha_ref
     uint32_t alpha_ref = 0;       // 0..255
-    uint32_t flags = 0;           // kPushFog | table-fog mode << 1
+    uint32_t flags = 0;           // kPushFog | table-fog mode << 1 | push_dither(bits)
     float fog_color[4] = {0, 0, 0, 0};    // D3DRS_FOGCOLOR (rgb)
     float fog_params[3] = {0, 1, 1};      // table fog: x start, y end, z density
     uint32_t ps_constants = 0;    // instanced form: float4 index of the PS image (its first instance's) at binding 1
@@ -72,6 +73,10 @@ struct TranslatedPush {
 static_assert(sizeof(TranslatedPush) == 64, "push block");
 constexpr uint32_t kPushFog = 1u;               // apply fog in the PS epilogue
 constexpr uint32_t kFogTableShift = 1;          // 0 = vertex fog (oFog), 1 EXP, 2 EXP2, 3 LINEAR (from SV_Position.z)
+// [port] Dither of the PS colour before it is rounded to a UNORM target of `bits` per channel (1..15; 0 = none): the noise
+// of engine/materials/shaders/dither.hlsli, last in the epilogue. The hand-written shaders' flags use the same bits.
+constexpr uint32_t kPushDitherShift = 4, kPushDitherMask = 15u << kPushDitherShift;
+constexpr uint32_t push_dither(uint32_t bits) { return (bits << kPushDitherShift) & kPushDitherMask; }
 constexpr uint32_t kPushInstancedVs = 1u << 8;  // instanced form: a VS image per instance, else shared
 constexpr uint32_t kPushInstancedPs = 1u << 9;  // instanced form: a PS image per instance, else shared
 constexpr uint32_t kTranslatedPushBytes = sizeof(TranslatedPush);
