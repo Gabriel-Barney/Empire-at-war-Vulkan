@@ -132,5 +132,5 @@ float4 PSMain(VSOut i) : SV_Target0 {
 #else
     c = base * i.Color0;
 #endif
-    return Epilogue(c, i.Fog);
+    return Epilogue(c, i.Fog, i.Pos.xy);
 }

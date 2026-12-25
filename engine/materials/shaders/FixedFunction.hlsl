@@ -218,5 +218,5 @@ float4 PSMain(VSOut i) : SV_Target0 {
         current = saturate(float4(rgb, alpha));
     }
     if (f.Params.z != 0.0) current.rgb = saturate(current.rgb + i.Specular.rgb);
-    return Epilogue(current, i.Fog);
+    return Epilogue(current, i.Fog, i.Pos.xy);
 }

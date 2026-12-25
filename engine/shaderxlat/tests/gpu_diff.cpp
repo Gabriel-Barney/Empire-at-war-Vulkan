@@ -418,6 +418,8 @@ std::string vs_wrapper(const Translation& t) {
 std::string ps_wrapper(const Translation& t) {
     std::string s = t.hlsl;
     s += "float PSTest(PSInput IN, [[vk::location(11)]] nointerpolation uint ch : XTCHAN) : SV_Target0 {\n";
+    // Every band shades its points at the pixel positions of the real entry's band: the dither depends on them.
+    s += "    IN.vpos.y += " + std::to_string(kPixH) + ".0 * float(" + std::to_string(kChannels) + "u - ch);\n";
     s += "    PSOutput o = PSMain(IN);\n    if (ch < 4u) return o.color[ch];\n";
     s += t.iface.writes_depth ? "    return o.depth;\n" : "    return 0.0;\n";
     s += "}\n";
@@ -700,7 +702,7 @@ bool test_ps(Harness& h, const Blob& b, const Program& p, const Translation& t, 
         }
         q.fog = rng.uni(0.0f, 1.0f);
         const float x = static_cast<float>(i % kPixW), y = static_cast<float>(i / kPixW);
-        q.frag_pos = {x + 0.5f, y + 0.5f, 0.5f, 1.0f};
+        q.frag_pos = {x + 0.5f, y + static_cast<float>(kPixH * kChannels) + 0.5f, 0.5f, 1.0f};
         float* d = pb + i * 12 * 4;
         const float pos[4] = {x, y, 0, 0};
         std::memcpy(d, pos, 16);
@@ -719,6 +721,9 @@ bool test_ps(Harness& h, const Blob& b, const Program& p, const Translation& t, 
         a.flags = kPushFog;
         for (int c = 0; c < 3; ++c) a.fog_color[c] = rng.uni(0, 1);
         variants.push_back(a);
+        TranslatedPush d;  // the dither alone; a 1-bit target makes its noise large next to the comparison's tolerance
+        d.flags = push_dither(1);
+        variants.push_back(d);
         if (extra_push) {
             TranslatedPush l = a;
             l.alpha_func = 6;
