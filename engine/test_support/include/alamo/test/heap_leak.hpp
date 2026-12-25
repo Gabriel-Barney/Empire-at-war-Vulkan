@@ -3,7 +3,7 @@
 //   check_steady_state("LuaVm create / run / close", [&] { ... });
 //
 // The unit runs a few times first, which fills caches and lazily made statics, then `cycles` more, and the blocks still
-// allocated must not have grown. MSVC's AddressSanitizer has no leak detection, so nothing else finds these
+// allocated must not have grown. AddressSanitizer has no leak detection on Windows, so nothing else finds these
 // (docs/DECISIONS.md "Memory safety, leaks and ownership").
 //
 //   Debug    the CRT debug heap (_CrtMemCheckpoint): operator new, malloc and realloc of this exe

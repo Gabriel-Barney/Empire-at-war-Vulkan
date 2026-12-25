@@ -43,7 +43,7 @@
 #if defined(_WIN32)
 #include <windows.h>
 #endif
-#if defined(__SANITIZE_ADDRESS__)
+#if defined(ALAMO_ASAN)
 #include <sanitizer/asan_interface.h>
 #endif
 
@@ -341,7 +341,7 @@ int main(int argc, char** argv) {
     SetUnhandledExceptionFilter(on_crash);
 #endif
     std::signal(SIGABRT, on_abort);
-#if defined(__SANITIZE_ADDRESS__)
+#if defined(ALAMO_ASAN)
     __asan_set_death_callback(dump_current);
 #endif
     std::thread(watchdog).detach();
