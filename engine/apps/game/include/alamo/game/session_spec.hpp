@@ -61,6 +61,7 @@ struct SessionSpec {
     bool tactical_ai = true;             // A1 BattleAi for the AI players of human battles (needs AI data)
     bool animation = true;               // SimAnimation (needs engine/anim)
     bool galactic_ai = true;             // A2 GalacticAiWorld for the AI players (else / without AI data: CampaignAggressor)
+    bool ai_decision_log = false;        // keep the galactic AI's decision texts (galactic_decisions()): they grow all session
     bool story = true;                   // S4 StorySession for campaigns with story plots (attached to the galactic AI)
     // The pending-battle choice of a human conflict (fight / auto-resolve / retreat): false = always Fight (headless,
     // tests); true = the conflict waits (ConflictManager Vote state) for a battle_choice_event in the command stream.

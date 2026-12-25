@@ -382,6 +382,10 @@ A v2 checkpoint log stores the first record, the last record, every tick with `t
 subset of the full log of the same run. `--crc-out` writes v1 by default; `--crc-checkpoint N [--crc-keep T,...]` writes
 v2; `alamo_headless --crc-convert IN OUT` rewrites a log as v2 (default N 64). Determinism checks compare full v1 logs.
 
+A headless run keeps every record in memory, so its memory grows with its length. `--crc-ring N` keeps about the newest N,
+as the live game does, to show what else grows (#2074). The log is then not whole, so `--crc-out`, `--golden` and
+`--check-workers` refuse it.
+
 ### CRC log comparison
 
 Used by `--golden F`, `alamo_headless --compare EXPECTED ACTUAL`, `first_divergence()` and

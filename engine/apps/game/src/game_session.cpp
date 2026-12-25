@@ -331,6 +331,7 @@ bool GameSession::start(std::vector<std::string>* diag, const commands::CommandR
     ai::GalacticAiConfig gcfg;
     if (spec_.galactic_ai && d.ai && !spec_.attract) {  // OI host: the attract demo's galaxy only stages the battle
         gcfg.difficulties = d.ai->difficulties;
+        gcfg.log_decisions = spec_.ai_decision_log;
         gcfg.contrast = &d.crules.contrast;
         gcfg.story_campaign = spec_.kind == SessionKind::Campaign && spec_.story;
         // mcx8 t07 Game.InterventionsEnabled (AI_GALACTIC_TOKENS §4): the advanced game options set the "options changed"

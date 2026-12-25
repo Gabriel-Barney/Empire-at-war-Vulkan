@@ -1,7 +1,7 @@
 # Lower with python -I tools/lint/check_maintainability.py --update
 includers game_app.hpp 19
 includers tactical_battle.hpp 11
-lines engine/apps/headless/main.cpp 1512 # The command parser and mode dispatch share the private headless options.
+lines engine/apps/headless/main.cpp 1506 # The command parser and mode dispatch share the private headless options.
 lines engine/apps/headless/skirmish_run.cpp 1587 # The skirmish runner owns the fixture through the final AI outcome checks.
 lines engine/apps/sim/src/battle_catalog.cpp 1648 # Table construction and model lookups share the private battle build state.
 lines engine/apps/sim/src/campaign_battles.cpp 2143 # The campaign transition and its save and restore paths share the pending battle.

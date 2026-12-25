@@ -25,6 +25,9 @@
 //       per-tick log (ALAMO_CRC 1); with --crc-checkpoint N the checkpoint log (ALAMO_CRC 2: first and last tick, every
 //       multiple of N and the --crc-keep ticks). The checked-in goldens are checkpoint logs (docs/SIMULATION.md "CRC log formats");
 //       --golden accepts either form.
+//   --crc-ring N (#2074; --map, --economy, --story and --skirmish-ai runs): keep about the newest N CRC records in memory,
+//       as the live game does, instead of one per tick, so a long run shows what else grows. The log is then not whole:
+//       refused with --crc-out, --golden and --check-workers.
 //   alamo_headless --crc-convert IN.crc OUT.crc [--crc-checkpoint N (default 64)] [--crc-keep T,T,...]
 //       Rewrites a CRC log as a checkpoint log (same writer as --crc-checkpoint; tools/goldens/convert_goldens.py is the
 //       same rule in Python and a ctest checks they agree byte for byte).
@@ -170,6 +173,7 @@
 #ifdef ALAMO_HEADLESS_HAVE_SIM
 #include "alamo/sim/battle_ai.hpp"       // ai_lane_live_reads, ai_lane_counts
 #include "alamo/sim/bench_scenario.hpp"  // BM1 --bench-regen
+#include "alamo/sim/sim_host.hpp"        // --crc-ring
 #ifdef ALAMO_SIM_HAVE_BATTLES
 #include "alamo/sim/battle_settings.hpp"  // SP5 --svc-mode / --svc-check
 #include "alamo/tactical/services/stream_rng.hpp"  // SP5 --svc-streams
@@ -805,6 +809,7 @@ int usage() {
                  "       alamo_headless --compare EXPECTED.crc ACTUAL.crc\n"
                  "       alamo_headless --crc-convert IN.crc OUT.crc [--crc-checkpoint N] [--crc-keep T,T,...]\n"
                  "       (any run with --crc-out FILE also takes --crc-checkpoint N [--crc-keep T,T,...]: write the checkpoint log)\n"
+                 "       (session runs without --crc-out, --golden or --check-workers also take --crc-ring N: keep the newest N records)\n"
                  "       (--skirmish-ai and --galactic-ai runs also take --audit-out FILE: the alamo.run_coverage document)\n"
                  "       alamo_headless --sweep space|land|synthetic [--game DIR] [--map NAME] [--sweep-out FILE] [...] (sweep_run.hpp)\n"
                  "       alamo_headless --map NAME [--game DIR] [--ticks N] [--workers W] [--seed S] [--no-ai] [--realtime]\n"
@@ -917,24 +922,6 @@ int compare_mode(const Options& opt) {
     return d.diverged ? 1 : 0;
 }
 
-int convert_mode(const Options& opt) {
-    alamo::CrcLog log;
-    std::string err;
-    if (!alamo::CrcLog::load(opt.convert_in, log, &err)) {
-        std::fprintf(stderr, "%s: %s\n", opt.convert_in.c_str(), err.c_str());
-        return 2;
-    }
-    const alamo_headless::CrcOutSpec& spec = alamo_headless::crc_out_spec();
-    const alamo::CrcLog out = log.checkpointed(spec.checkpoint != 0 ? spec.checkpoint : 64u, spec.keep);
-    if (!out.save(opt.convert_out, &err)) {
-        std::fprintf(stderr, "%s\n", err.c_str());
-        return 2;
-    }
-    std::printf("wrote %s (%zu of %zu records, checkpoint %u)\n", opt.convert_out.c_str(), out.records.size(), log.records.size(),
-                out.checkpoint);
-    return 0;
-}
-
 int replay_mode(const Options& opt) {
     cmd::CommandRecording rec;
     std::string err;
@@ -1022,6 +1009,7 @@ static int headless_main(int argc, char** argv) {
         else if (a == "--golden") opt.golden = next();
         else if (a == "--crc-checkpoint") alamo_headless::crc_out_spec().checkpoint = static_cast<uint32_t>(std::strtoul(next().c_str(), nullptr, 10));
         else if (a == "--crc-keep") alamo_headless::crc_out_spec().add_keep(next());
+        else if (a == "--crc-ring") alamo_headless::crc_out_spec().ring = std::strtoull(next().c_str(), nullptr, 10);
         else if (a == "--crc-convert") {
             opt.convert_in = next();
             opt.convert_out = next();
@@ -1112,8 +1100,14 @@ static int headless_main(int argc, char** argv) {
             opt.game_arg_index.push_back(i);
         } else return usage();
     }
+    const uint64_t crc_ring = alamo_headless::crc_out_spec().ring;
+    if (crc_ring > 0 && (!opt.crc_out.empty() || !opt.golden.empty() || opt.check_workers)) {
+        std::fprintf(stderr, "--crc-ring drops old CRC records, which --crc-out, --golden and --check-workers need\n");
+        return 2;
+    }
 
 #ifdef ALAMO_HEADLESS_HAVE_SIM
+    if (crc_ring > 0) alamo::sim::SimHost::set_default_crc_cadence(1, static_cast<size_t>(crc_ring));
     if (!opt.bench_regen.empty()) {  // remake a scenario with the arguments its manifest recorded
         alamo::sim::bench::Scenario sc;
         std::string err;
@@ -1312,7 +1306,7 @@ static int headless_main(int argc, char** argv) {
 #endif
     }
     if (!opt.compare_a.empty()) return compare_mode(opt);
-    if (!opt.convert_in.empty()) return convert_mode(opt);
+    if (!opt.convert_in.empty()) return alamo_headless::convert_crc_log(opt.convert_in, opt.convert_out);
     if (!opt.record_stream.empty()) return record_stream_mode(opt);
     if (!opt.replay.empty()) return replay_mode(opt);
 

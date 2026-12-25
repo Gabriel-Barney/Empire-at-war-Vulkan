@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -40,6 +41,7 @@
 #include "alamo/sim/tactical_battle.hpp"
 #include "alamo/terrain/ted.hpp"
 #include "alamo/test/galactic_dummies.hpp"
+#include "alamo/test/heap_leak.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
@@ -616,7 +618,10 @@ void test_repeated_restarts_and_same_save_reloads(const Fixture& f) {
     jobs::JobSystem js(jobs::JobSystemConfig{2});
     uint64_t prev_gen = 0;
 
-    for (int cycle = 0; cycle < 6; ++cycle) {
+    int cycle = 0;
+    std::vector<uint64_t> private_bytes;
+    private_bytes.reserve(6);  // before the measured cycles
+    const auto run_cycle = [&] {
         game::CommandAdmissionQueue queue;
         game::LiveSessionHost host;
         game::LiveSessionConfig cfg;
@@ -683,7 +688,23 @@ void test_repeated_restarts_and_same_save_reloads(const Fixture& f) {
         prev_gen = active_gen;
         host.stop_and_join();
         CHECK(lua::live_lua_vm_count() == base_vms);
-    }
+        ++cycle;
+        private_bytes.push_back(test::private_bytes());
+    };
+    // #2074: what a cycle allocates (a session, its battle, the [AutoSave] and two loads of it) is gone when it ends.
+    test::check_steady_state("live skirmish restart and same-save reloads", run_cycle, 2, 4);
+    // The process agrees once the first two cycles have grown the heap. The slack is the allocator's noise: over 60 cycles
+    // private bytes moved between 4.4 and 8.2 MB with no trend. AddressSanitizer keeps freed blocks, so there only the
+    // count above says anything.
+#ifdef __SANITIZE_ADDRESS__
+    constexpr uint64_t kSlack = UINT64_MAX / 2;
+#else
+    constexpr uint64_t kSlack = 8ull << 20;
+#endif
+    std::printf("private bytes per cycle:");
+    for (const uint64_t b : private_bytes) std::printf(" %.1f MB", static_cast<double>(b) / (1 << 20));
+    std::printf("\n");
+    CHECK(private_bytes.size() == 6 && private_bytes[1] > 0 && private_bytes.back() <= private_bytes[1] + kSlack);
 
     std::printf("[ok] test_repeated_restarts_and_same_save_reloads (6 cycles)\n");
 }
@@ -964,18 +985,23 @@ void test_gate_hold_and_paused_idle_2063(const Fixture& f) {
     std::printf("[ok] test_gate_hold_and_paused_idle_2063\n");
 }
 
-int main() {
+// --leak-gate runs the repeated restarts alone (#2074, alamo_game_session_leak_tests): the other checks have wall-clock
+// limits that the Debug build misses.
+int main(int argc, char** argv) {
     Fixture f;
     CHECK(f.ok);
     if (!f.ok) return 1;
 
-    test_skirmish_startup_and_autosave(f);
-    test_live_commands_controls_and_save_ops(f);
-    test_battle_end_snapshot_and_clean_exit(f);
-    test_cancel_and_error_injection(f);
-    test_repeated_restarts_and_same_save_reloads(f);
-    test_land_skirmish_lifecycle_and_parity_1934(f);  // #1934
-    test_gate_hold_and_paused_idle_2063(f);           // #2063
+    if (argc > 1 && std::string_view(argv[1]) == "--leak-gate") {
+        test_repeated_restarts_and_same_save_reloads(f);
+    } else {
+        test_skirmish_startup_and_autosave(f);
+        test_live_commands_controls_and_save_ops(f);
+        test_battle_end_snapshot_and_clean_exit(f);
+        test_cancel_and_error_injection(f);
+        test_land_skirmish_lifecycle_and_parity_1934(f);  // #1934
+        test_gate_hold_and_paused_idle_2063(f);           // #2063
+    }
 
     if (g_fail != 0) {
         std::fprintf(stderr, "FAILED: %d check(s)\n", g_fail);

@@ -34,11 +34,13 @@
 #include "alamo/core/sim_rng.hpp"
 #include "alamo/meg/meg.h"
 #include "alamo/vfs/vfs.hpp"
+#include "alamo/test/heap_leak.hpp"
 #include "alamo/test/support.hpp"
 
 using namespace alamo;
 using namespace alamo::audio;
 
+using ::alamo::test::check_steady_state;
 using ::alamo::test::g_fail;
 
 namespace {
@@ -1231,6 +1233,14 @@ void test_decode_backend() {
     be->read_mix(mix.data(), 441);
     a.update(0.06);
     CHECK(a.live_instances() == 0 && count_op(a, LogOp::SfxEnd, "Tone") == 1);
+    // #2074: a backend closed with voices still playing gives everything back, its sample cache too.
+    check_steady_state("miniaudio backend with a cached and a streamed voice", [&] {
+        auto b = MiniaudioBackend::create(ms, mc, &err);
+        VoiceParams loop = vp;
+        loop.loop = true;
+        CHECK(b && b->start(1, SampleRef{Bus::Sfx2D, "tone.wav"}, vp) && b->start(2, SampleRef{Bus::Music, "tone.wav"}, loop));
+        CHECK(b && b->read_mix(mix.data(), 441) == 441);
+    });
 }
 
 // ------------------------------------------------------------------ streaming PCM voices (movie sound)

@@ -2,6 +2,7 @@
 // coroutine scheduling, dead-object handles, owner thread, coverage report; with ALAMO_FOC_DATA /
 // ALAMO_EAW_DATA: compile every shipped script, run its top level, static-scan its calls.
 // Reports: <project>/logs/lua_binding_coverage.txt, logs/lua_scripts_<game>.txt.
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -27,6 +28,7 @@
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_store.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/test/heap_leak.hpp"
 #include "alamo/test/support.hpp"
 #ifdef ALAMO_LUA_HAVE_VFS
 #include "alamo/vfs/vfs.hpp"
@@ -128,6 +130,27 @@ static void test_vm_basics() {
     CHECK(gnum(vm, "bc") == 27.0 && gnum(vm, "g") == 9.0);
     const std::vector<uint8_t> sig = {0x1B, 'L', 'u', 'a', 0x50};
     CHECK(is_bytecode(sig) && !is_bytecode(std::vector<uint8_t>{'-', '-'}));
+}
+
+// #2074: the count the leak gate reads sees one block held and released.
+static void test_heap_count_sees_a_block() {
+    const test::HeapUse before = test::heap_in_use();
+    auto held = std::make_unique<std::array<char, 1000>>();
+    const test::HeapUse during = test::heap_in_use();
+    CHECK(held && during.blocks == before.blocks + 1 && during.bytes >= before.bytes + 1000);
+    held.reset();
+    CHECK(test::heap_in_use().blocks == before.blocks && test::heap_in_use().bytes == before.bytes);
+}
+
+// #2074: a script VM gives back everything it took, with a coroutine left suspended and an error raised in it.
+static void test_vm_leaves_no_heap_behind() {
+    test::check_steady_state("LuaVm create / run / close", [] {
+        LuaHost host;
+        LuaVm vm(host);
+        CHECK(run(vm, "t = {}; for i = 1, 200 do t[i] = { name = 'n' .. i } end; f = loadstring('return 1'); f()") == "");
+        CHECK(run(vm, "co = coroutine.create(function() coroutine.yield(1) end); coroutine.resume(co)") == "");
+        CHECK(run(vm, "error('boom')") != "");
+    });
 }
 
 static void test_registry() {
@@ -1116,6 +1139,8 @@ int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log::set_min_level(log::Level::Warn);
     test_vm_basics();
+    test_heap_count_sees_a_block();
+    test_vm_leaves_no_heap_behind();
     test_registry();
     test_random_and_math();
     test_gc_determinism();

@@ -58,7 +58,7 @@ target_link_libraries(alamo_audio PUBLIC alamo_data alamo_vfs alamo_core alamo_e
 # engine/audio does not link engine/lua.
 
 add_executable(alamo_audio_tests tests/test_audio.cpp)
-target_link_libraries(alamo_audio_tests PRIVATE alamo_audio alamo_test_support)
+target_link_libraries(alamo_audio_tests PRIVATE alamo_audio alamo_test_support alamo_test_heap_count)
 add_test(NAME alamo_audio_tests COMMAND alamo_audio_tests)
 set_tests_properties(alamo_audio_tests PROPERTIES TIMEOUT 300)
 

@@ -17,6 +17,15 @@ target_link_libraries(alamo_test_debug_crt PRIVATE alamo_engine_flags)
 set_target_properties(alamo_test_debug_crt PROPERTIES DISABLE_PRECOMPILE_HEADERS ON)
 target_sources(alamo_test_support INTERFACE "$<$<CONFIG:Debug>:$<TARGET_OBJECTS:alamo_test_debug_crt>>")
 
+# alamo/test/heap_leak.hpp (#2074): a test links alamo_test_heap_count to use it. An object, not a library, so that the
+# operator new and delete it defines are the exe's.
+add_library(alamo_test_heap_count_objects OBJECT EXCLUDE_FROM_ALL heap_count.cpp)
+target_include_directories(alamo_test_heap_count_objects PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(alamo_test_heap_count_objects PRIVATE alamo_engine_flags)
+set_target_properties(alamo_test_heap_count_objects PROPERTIES DISABLE_PRECOMPILE_HEADERS ON)
+add_library(alamo_test_heap_count INTERFACE)
+target_sources(alamo_test_heap_count INTERFACE $<TARGET_OBJECTS:alamo_test_heap_count_objects>)
+
 # alamo_test_gate: runs a retail / vulkan / traces CTest entry only when its prerequisites are present; exit 77 (the
 # entries' SKIP_RETURN_CODE) with a SKIP-PREREQ reason otherwise, or a failure when ALAMO_TEST_REQUIRE names the suite.
 # cmake/AlamoTestSuites.cmake puts it in front of every optional-suite entry. Win32 + Vulkan headers only.
