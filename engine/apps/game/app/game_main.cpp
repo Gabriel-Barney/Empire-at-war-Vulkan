@@ -748,7 +748,11 @@ int App::run() {
         if (!finished || !crc || !script_.control.smoke_ok) rc = 1;
     }
     shutdown();
-    if (!rhi::report_shutdown(ctx_).clean()) rc = 1;
+    // A leak fails the runs that check for one. A player's quit stays a clean exit: the launcher reports any other code as
+    // a crash.
+    const rhi::ShutdownReport report = rhi::report_shutdown(ctx_);
+    const bool checked = report.validated || !opt_.smoke.empty() || opt_.bench.active();
+    if (checked && !report.clean()) rc = 1;
     win_.destroy();
     if (!opt_.smoke.empty()) std::printf(rc == 0 ? "alamo_game smoke %s: OK\n" : "alamo_game smoke %s: FAILED\n", opt_.smoke.c_str());
     return rc;

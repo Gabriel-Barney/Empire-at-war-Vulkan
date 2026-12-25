@@ -125,7 +125,7 @@ uint32_t JamBlobModels::build_blobs(Renderer& renderer, const TextureSource& tex
 
 void JamBlobModels::shutdown(Renderer& renderer) {
     for (auto& [key, e] : models_)
-        if (e && e->ok) renderer.destroy_model(e->model);
+        if (e) renderer.destroy_model(e->model);  // a failed upload may have left part of the model
     models_.clear();
 }
 

@@ -518,6 +518,7 @@ int run_sim_check(const Opt& opt) {
     if (!g.renderer.upload_model(box, [](std::string_view, assets::TextureRole) { return std::shared_ptr<const assets::TextureAsset>(); },
                                  model, nullptr, &err)) {
         std::fprintf(stderr, "box upload: %s\n", err.c_str());
+        g.renderer.destroy_model(model);
         return 1;
     }
     ProxyBoxModels models;

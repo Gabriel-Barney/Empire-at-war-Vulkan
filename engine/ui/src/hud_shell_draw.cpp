@@ -43,6 +43,7 @@ bool ShellDrawer::upload(render::Renderer& r, const ShellSet& set, const render:
         if (!r.upload_model(s.model, textures, *e.model, nullptr, &err)) {
             ok = false;
             if (error) *error += s.model_name + ": " + err + "; ";
+            r.destroy_model(*e.model);  // what did upload may still be copying
             continue;
         }
         models_.push_back(std::move(e));

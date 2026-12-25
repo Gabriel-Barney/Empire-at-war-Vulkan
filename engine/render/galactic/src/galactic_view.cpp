@@ -481,10 +481,10 @@ void GalacticModels::update() {
 
 void GalacticModels::destroy() {
     for (auto& [key, p] : prims_)
-        if (p->ok) renderer_->destroy_model(p->model);
+        renderer_->destroy_model(p->model);  // a failed upload may have left part of the model
     prims_.clear();
     for (auto& [key, p] : lines_)
-        if (p->ok) renderer_->destroy_model(p->model);
+        renderer_->destroy_model(p->model);
     lines_.clear();
 }
 

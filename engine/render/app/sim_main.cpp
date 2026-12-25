@@ -291,6 +291,7 @@ public:
                                        [](std::string_view, assets::TextureRole) { return std::shared_ptr<const assets::TextureAsset>(); },
                                        box_, nullptr, &err)) {
                 std::fprintf(stderr, "debug box upload: %s\n", err.c_str());
+                renderer.destroy_model(box_);  // what did upload may still be copying
                 return false;
             }
             box_ok_ = true;

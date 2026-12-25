@@ -30,7 +30,10 @@ bool HudModelDrawer::prepare(render::Renderer& r, std::span<const HudModelDraw> 
         std::string err = asset ? std::string() : std::string("not found");
         if (asset) {
             gm = std::make_unique<render::GpuModel>();
-            if (!r.upload_model(asset, textures_, *gm, nullptr, &err)) gm.reset();
+            if (!r.upload_model(asset, textures_, *gm, nullptr, &err)) {
+                r.destroy_model(*gm);  // what did upload may still be copying
+                gm.reset();
+            }
         }
         if (!gm) {
             ok = false;
