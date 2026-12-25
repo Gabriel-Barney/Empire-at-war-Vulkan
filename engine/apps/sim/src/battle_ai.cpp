@@ -62,7 +62,7 @@ void count_lane_crossing(const char* what) {
     const char* none = nullptr;
     g_lane_live_first.compare_exchange_strong(none, what);
     g_lane_live_reads.fetch_add(1);
-    assert(!"AI lane code crossed the lane boundary (BattleAi::lane_live_read / lane_command)");
+    assert(false && "AI lane code crossed the lane boundary (BattleAi::lane_live_read / lane_command)");
 }
 }  // namespace
 

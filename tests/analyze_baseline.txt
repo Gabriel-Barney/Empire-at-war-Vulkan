@@ -1,71 +1,54 @@
-# MSVC /analyze findings accepted on 2026-11-21, one per line: code, path, function (tab-separated).
-# dev.cmd check --preset analyze fails on a finding not listed here. Fix findings and shrink this list;
-# regenerate it with: python -I tools/analyze_report.py write-baseline --build build-analyze
-C28020	engine/apps/sim/src/tactical_battle_terrain.cpp	alamo::sim::TacticalBattle::ttm_normal_z
-C28020	engine/core/src/sim_crc.cpp	alamo::`anonymous-namespace'::make_crc_table
-C28020	tools/formats/src/common.cpp	alamo::`anonymous-namespace'::make_crc_table
-C28020	tools/meg/src/meg.cpp	alamo::meg::`anonymous-namespace'::make_crc_table
-C28251	engine/apps/game/launcher/play_main.cpp	WinMain
-C28251	engine/render/tests/test_render.cpp	new
-C28251	engine/tactical/abilities/tests/test_abilities.cpp	new
-C28251	engine/tactical/combat/tests/test_combat.cpp	new
-C28251	engine/tactical/tests/test_tactical.cpp	new
-C28251	engine/tactical/tests/test_tactical.cpp	new[]
-C6011	engine/ai/tests/test_ai_galactic_goals_and_plans.cpp	run_path_world
-C6011	engine/audio/tests/test_audio.cpp	`anonymous-namespace'::test_draws
-C6011	engine/audio/tests/test_game_audio.cpp	`anonymous-namespace'::test_data
-C6011	engine/galactic/tests/test_conflicts.cpp	`anonymous-namespace'::test_company_survivors
-C6011	engine/render/tests/reference/test_reference.cpp	`anonymous-namespace'::run_skinning
-C6011	engine/render/tests/test_render_r5.cpp	test_surface_data
-C6011	engine/render/tests/test_render_r5.cpp	test_surface_data
-C6011	engine/tactical/movement/tests/test_movement.cpp	test_fighter_orbit
-C6011	engine/ui/tests/test_gui.cpp	`anonymous-namespace'::test_load_screen
-C6011	engine/ui/tests/test_gui.cpp	`anonymous-namespace'::test_lua_gui
-C6031	engine/ai/tactical/tests/test_ai_tactical_world.cpp	`anonymous-namespace'::test_landing_wait
-C6236	engine/render/tests/test_render_gpu.cpp	test_render_t::run_gpu
-C6236	engine/render/tests/test_render_gpu.cpp	test_render_t::run_gpu
-C6240	engine/lua/tests/test_lua_binding_effects.cpp	main
-C6262	engine/apps/game/app/game_main.cpp	main
-C6262	engine/apps/game/src/benchmark_save.cpp	alamo::game::make_bench_save
-C6262	engine/apps/game/tools/session_run_main.cpp	main
-C6262	engine/apps/headless/skirmish_run.cpp	skirmish_ai_run
-C6262	engine/materials/src/effect_loader.cpp	alamo::materials::resolve_pass
-C6262	engine/render/particles/app/particles_main.cpp	`anonymous-namespace'::run_map
-C6282	engine/commands/src/wire.hpp	alamo::commands::wire::Reader::skip
-C6287	engine/ui/tests/test_hud_draw.cpp	`anonymous-namespace'::test_gpu
-C6297	engine/core/src/compress.cpp	alamo::`anonymous-namespace'::HuffDecoder::build
-C6326	engine/core/include/alamo/core/sim_crc.hpp	alamo::hash_parts
-C6326	engine/objects/src/game_object_types.cpp	alamo::objects::GameObjectTypes::derive::<lambda>::()
-C6326	engine/tactical/movement/src/space_path.cpp	alamo::tactical::movement::`anonymous-namespace'::Search::push
-C6326	engine/tactical/movement/tests/test_movement.cpp	test_determinism
-C6326	engine/tactical/movement/tests/test_movement.cpp	test_determinism
-C6326	engine/tactical/movement/tests/test_movement.cpp	test_fighter_determinism
-C6326	engine/tactical/movement/tests/test_movement_gaps_formations_and_turns.cpp	test_determinism
-C6336	engine/apps/game/tests/test_screen_flow.cpp	`anonymous-namespace'::campaign_run
-C6336	engine/apps/sim/tests/test_battles_fighters.cpp	test_compose_squadron_union::<lambda>::()::<lambda>::()
-C6336	engine/assets/tests/test_assets.cpp	`anonymous-namespace'::test_cache::<lambda>::()
-C6336	engine/assets/tests/test_assets.cpp	`anonymous-namespace'::test_cache::<lambda>::()
-C6336	engine/audio/tests/test_audio.cpp	`anonymous-namespace'::test_streams
-C6336	engine/commands/tests/test_commands.cpp	`anonymous-namespace'::test_round_trip
-C6336	engine/core/tests/test_dmath.cpp	main
-C6336	engine/materials/tests/test_materials.cpp	`anonymous-namespace'::test_vanilla
-C6336	engine/tactical/movement/tests/test_movement.cpp	fighter_squad
-C6336	engine/tactical/movement/tests/test_movement.cpp	test_double_click::<lambda>::()
-C6336	engine/tactical/movement/tests/test_movement.cpp	test_formations
-C6336	engine/tactical/movement/tests/test_movement.cpp	test_formations
-C6336	engine/tactical/movement/tests/test_movement.cpp	test_grid
-C6336	engine/tactical/movement/tests/test_movement.cpp	test_land_paths
-C6336	engine/tactical/movement/tests/test_movement.cpp	test_real_data
-C6336	engine/tactical/movement/tests/test_movement.cpp	test_real_data
-C6336	engine/tactical/movement/tests/test_movement.cpp	test_real_data
-C6336	engine/tactical/movement/tests/test_movement.cpp	test_real_data
-C6336	engine/tactical/movement/tests/test_movement.cpp	test_space_index
-C6336	engine/tactical/movement/tests/test_movement_save.cpp	`anonymous-namespace'::add_squad
-C6336	engine/terrain/tests/test_terrain.cpp	`anonymous-namespace'::make_map
-C6336	engine/ui/src/hud_components.cpp	alamo::ui::apply_tactical_fallback_layout
-C6336	engine/ui/tests/test_hud_draw.cpp	`anonymous-namespace'::test_gpu
-C6340	engine/apps/game/tests/test_game_session.cpp	`anonymous-namespace'::skirmish_four_slot_real_test
-C6385	engine/data/tests/test_data.cpp	test_xml_robustness
-C6385	engine/tactical/movement/src/space_avoid.cpp	alamo::tactical::movement::`anonymous-namespace'::visit_triangles
-C6387	engine/render/tests/reference/test_reference.cpp	`anonymous-namespace'::run_skinning
-C6387	engine/render/tests/reference/test_reference.cpp	`anonymous-namespace'::run_skinning
+# clang-tidy findings and large stack frames accepted on purpose by dev.cmd check --preset analyze, one per line:
+# check, path, message or function (tab-separated). A real bug is fixed or filed, not listed. Regenerate it with
+# python -I tools/analyze.py write-baseline --build build-analyze
+bugprone-sizeof-container	engine/apps/sim/src/tactical_battle_save.cpp	sizeof() doesn't return the size of the container; did you mean .size()?
+bugprone-sizeof-expression	engine/apps/sim/src/tactical_battle_save.cpp	suspicious comparison of 'sizeof(expr)' to a constant
+bugprone-sizeof-expression	engine/apps/sim/src/tactical_battle_save.cpp	suspicious comparison of 'sizeof(expr)' to a constant
+bugprone-sizeof-expression	engine/apps/sim/src/tactical_battle_save.cpp	suspicious usage of 'sizeof()' on an expression of pointer type
+bugprone-suspicious-string-compare	engine/render/tests/test_render_gpu.cpp	function 'memcmp' is called without explicitly comparing result
+bugprone-suspicious-string-compare	engine/render/tests/test_render_gpu.cpp	function 'memcmp' is called without explicitly comparing result
+bugprone-too-small-loop-variable	engine/apps/game/app/app_benchmark.cpp	loop variable has narrower type 'profile::ZoneId' than iteration's upper bound 'const uint32_t'
+bugprone-too-small-loop-variable	engine/apps/game/app/app_benchmark.cpp	loop variable has narrower type 'profile::ZoneId' than iteration's upper bound 'const uint32_t'
+bugprone-too-small-loop-variable	engine/apps/game/app/app_hud.cpp	loop variable has narrower type 'uint8_t' than iteration's upper bound 'size_type'
+bugprone-use-after-move	engine/apps/sim/src/campaign_battles.cpp	'req' used after it was moved
+bugprone-use-after-move	engine/core/tests/test_core.cpp	'a' used after it was moved
+bugprone-use-after-move	engine/core/tests/test_core.cpp	'b' used after it was moved
+bugprone-use-after-move	engine/rhi/tests/test_rhi.cpp	'a' used after it was moved
+bugprone-use-after-move	engine/rhi/tests/test_rhi.cpp	'a' used after it was moved
+bugprone-use-after-move	engine/rhi/tests/test_rhi.cpp	'a' used after it was moved
+bugprone-use-after-move	engine/rhi/tests/test_rhi.cpp	'b' used after it was moved
+bugprone-use-after-move	engine/ui/src/menu_mods.cpp	'lines' used after it was moved
+clang-analyzer-core.BitwiseShift	engine/galactic/src/all_pairs.cpp	Left shift by '64' overflows the capacity of 'unsigned long long'
+clang-analyzer-core.CallAndMessage	engine/apps/game/app/app_story_present.cpp	Called C++ object pointer is null
+clang-analyzer-core.CallAndMessage	engine/render/tests/test_render_r5.cpp	Called C++ object pointer is null
+clang-analyzer-core.CallAndMessage	engine/render/tests/test_render_r5.cpp	Called C++ object pointer is null
+clang-analyzer-core.NonNullParamChecker	engine/tactical/movement/tests/test_movement.cpp	Forming reference to null pointer
+clang-analyzer-core.NonNullParamChecker	engine/vfs/src/vfs.cpp	Forming reference to null pointer
+clang-analyzer-core.NullDereference	engine/ai/tactical/src/tactical_ai_orders.cpp	Dereference of undefined pointer value
+clang-analyzer-core.NullDereference	engine/apps/crash/src/crash_handler.cpp	Dereference of null pointer (loaded from variable 'p')
+clang-analyzer-core.NullDereference	engine/lua/src/bind_ai_tactical.cpp	Dereference of null pointer
+clang-analyzer-core.NullDereference	engine/test_support/include/alamo/test/stub_battle_view.hpp	Dereference of null pointer
+clang-analyzer-core.NullDereference	engine/ui/tests/test_gui.cpp	Access to field 'flash' results in a dereference of a null pointer (loaded from variable 'r')
+clang-analyzer-core.UndefinedBinaryOperatorResult	engine/apps/game/tests/test_battle_view_queries.cpp	The left operand of '==' is a garbage value
+clang-analyzer-core.uninitialized.Assign	engine/render/particles/src/particle_sim.cpp	Assigned value is uninitialized
+clang-analyzer-cplusplus.Move	engine/ai/src/galactic_ai_tokens_impl.hpp	Moved-from object 'pk' of type 'std::basic_string' is moved
+clang-analyzer-cplusplus.Move	engine/apps/game/app/game_ui.cpp	Moved-from object 'bytes' of type 'std::vector' is moved
+clang-analyzer-cplusplus.Move	engine/assets/src/model.cpp	Method called on moved-from object of type 'std::basic_string'
+clang-analyzer-cplusplus.Move	engine/rhi/tests/test_rhi.cpp	Method called on moved-from object 'a'
+clang-analyzer-cplusplus.PureVirtualCall	engine/apps/crash/src/crash_handler.cpp	Call to pure virtual method 'PureBase::f' during construction has undefined behavior
+clang-analyzer-deadcode.DeadStores	engine/apps/sim/tests/test_battles_ai_common.hpp	Value stored to 'stage' is never read
+clang-analyzer-deadcode.DeadStores	engine/apps/sim/tests/test_fleet_groups.cpp	Value stored to 'moving' is never read
+clang-analyzer-deadcode.DeadStores	engine/rhi/src/context.cpp	Value stored to 'tail' is never read
+clang-analyzer-deadcode.DeadStores	engine/rhi/src/context.cpp	Value stored to 'tail' is never read
+clang-analyzer-deadcode.DeadStores	engine/ui/src/hud_font.cpp	Value stored to 'h' during its initialization is never read
+clang-analyzer-deadcode.DeadStores	engine/ui/src/hud_font.cpp	Value stored to 'h' is never read
+clang-analyzer-unix.MismatchedDeallocator	engine/tactical/tests/test_tactical.cpp	Memory allocated by 'operator new' should be deallocated by 'delete', not 'free()'
+clang-analyzer-unix.Stream	engine/commands/tests/test_commands.cpp	File position of the stream might be 'indeterminate' after a failed operation. Can cause undefined behavior
+clang-analyzer-unix.Stream	engine/commands/tests/test_commands.cpp	Read function called when stream is in EOF state. Function has no effect
+stack-frame	engine/apps/game/app/game_main.cpp	main
+stack-frame	engine/apps/game/src/benchmark_save.cpp	alamo::game::make_bench_save
+stack-frame	engine/apps/game/tools/session_run_main.cpp	main
+stack-frame	engine/apps/headless/skirmish_run.cpp	skirmish_ai_run
+stack-frame	engine/apps/sim/src/campaign_battles.cpp	alamo::sim::CampaignBattles::push_battle
+stack-frame	engine/render/app/sim_main.cpp	run_sim_main
+stack-frame	engine/render/particles/app/particles_main.cpp	run_particles_main

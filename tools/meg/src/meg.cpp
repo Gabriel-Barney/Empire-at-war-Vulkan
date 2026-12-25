@@ -365,7 +365,7 @@ bool FileSystem::find(std::string_view name, Hit& out) const {
 
 bool FileSystem::read(std::string_view name, std::vector<uint8_t>& out) const {
     Hit h{};
-    // #21 (C6011): find() sets both on success; tested so the analyzer sees it
+    // #21: find() sets both on success; tested so the analyzer sees it
     if (!find(name, h) || !h.archive || !h.entry) return false;
     return h.archive->read(*h.entry, out);
 }

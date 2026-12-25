@@ -402,7 +402,7 @@ void test_published_pick_view_and_displayed_pose_1916() {
     const std::vector<float> radii = game::mouse_sphere_radii(types);
     const game::PublishedPickView pv = game::capture_pick_view(
         mode, &battle, types, radii, 0, [id_hid](objects::ObjectId id) { return static_cast<uint32_t>(id) == id_hid; },
-        /*tick=*/15, /*gen=*/2, /*mode_instance=*/5, &cgroups);
+        /*tick=*/15, /*generation=*/2, /*mode_instance=*/5, &cgroups);
 
     // Verify captured facts: radii, visibility, ownership, target flags, formation facts, control groups.
     const auto* p_own = pv.find(id_own);

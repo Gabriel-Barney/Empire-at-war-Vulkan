@@ -22,9 +22,9 @@ Gabriel, 2026-10-27 to 2026-10-29.
 
 - **Windows x64 is the only supported platform.** No other platforms and no non-Windows code paths. The Xlib / XCB /
   Wayland surface code, the GCC build and its toolchain were removed (2026-10-29); GCC is retired, with no GCC-only fixes.
-- **MSVC builds what ships**, rendering is **Vulkan** only. Shaders are compiled to SPIR-V by DXC (`toolchain\dxc`), so
-  the C++ compiler choice does not affect them. MSVC is the only C++ compiler ("MSVC is the only compiler" below); the
-  compiler rules that protect determinism are in `docs/SIMULATION.md`.
+- **clang-cl builds what ships**, rendering is **Vulkan** only. Shaders are compiled to SPIR-V by DXC (`toolchain\dxc`),
+  so the C++ compiler choice does not affect them. clang-cl is the only C++ compiler ("clang-cl is the only compiler"
+  below); the compiler rules that protect determinism are in `docs/SIMULATION.md`.
 - **Single player only.** Multiplayer is out of scope: no networking, lobby, online screens or MP-only work (see
   "Multiplayer code removed").
 - **The original game's save files are not loaded.** The port uses only its own save format (N1); do not let the
@@ -66,41 +66,50 @@ tactical fog overrun reveal of networked game types (`FogOfWar::service_overrun`
 Layouts did not change: the `.acmd` header and the N1 saves still carry the late / mode / turn / max_ahead bytes, written
 as the constants 0 / 0 / 1 / 2 and checked on read, so goldens and saves stay byte-identical.
 
-## MSVC is the only compiler
+## clang-cl is the only compiler
 
-Gabriel, 2026-11-21, following `docs/GROUND_UP_WORKFLOW_DESIGN.md`. Replaces "Clang runs nightly only" (same day),
-which kept clang 20 as a nightly second compiler.
+Gabriel, 2026-12-25 (#2121). Replaces "MSVC is the only compiler" (2026-11-21).
 
-- **No clang and no GCC anywhere.** No clang, clang-cl, clangd, clang-format or clang-tidy: no clang build, nightly
-  job, lint hook, clang sanitizer job or MSVC-versus-clang comparison, and no `__clang__` / `__GNUC__` branches in
-  project code. Vendored sources keep their own.
-- **What covers clang's checks.** Per change: `engine/CMakeLists.txt` turns on off-by-default MSVC warnings for the
-  conversion family (C4365, C4388, C5219, C4242, C4254, C4826, C4800, C4287, C4296, C4265, C4062) in C++ engine code.
-  Nightly: MSVC `/analyze` and an MSVC AddressSanitizer build, both Release. Before a high-risk change lands: those
-  two, Debug (`dev.cmd check --preset debug`) and optimized Release runs, and the determinism checks in
-  `docs/SIMULATION.md`.
-  `.github/workflows/nightly.yml` runs
-  `dev.cmd check --preset analyze`, which fails on an `/analyze` finding not in `tests/analyze_baseline.txt`; the issue
-  "Nightly checks: last passing" holds the dated last-passing commit. Before a high-risk change lands, run that check
-  locally; `landing` does not require it yet (Gabriel, 2026-11-21, #10 decision 3). `/analyze` findings are not
-  compiler errors (`/analyze:WX-`): the first full run (2026-11-21) had 319 (241 of them C6262 stack size, mostly in
-  tests), so the baseline holds them as debt to work down and only a new finding fails;
-  `tests/analyze_baseline.txt` is the current list. C6262 is not reported in test sources (a path with a `tests`
-  folder): synthetic tests build sessions and battles as locals, each growing test re-raised it and the baseline drifted
-  within days (#1834, 2026-12-16, one of the options that issue offered). Engine and tool code still report it; for
-  test frames the ASan run is the remaining check. Third-party code is out of scope through
-  `/analyze:external-` and the repository-path filter. The same workflow runs `dev.cmd check --preset asan`: the
-  synthetic suite built with `/fsanitize=address` and PDBs, without the tests labelled `no_asan` (deliberate crashes
-  that ASan would intercept); any ASan report fails it. A test that ASan slows far past its plain limit gets an ASan-only
-  limit (`alamo_asan_test_limits`, with its measured times), never a higher global one (#1834).
-- **Limits.** Compiler portability is not promised. Undefined behaviour and races are caught only by the MSVC checks,
+- **One compiler, pinned.** The engine and its tools build only with the clang-cl, lld-link and llvm-lib that
+  `toolchain\14_llvm.cmd` installs (LLVM 22.1.8, by SHA-256), in daily builds, CI, nightly checks and packages. Not older
+  than 22: AddressSanitizer broke every `catch` by name on Windows before it (llvm/llvm-project pull request 159618).
+  `cmake/clang-cl.cmake` names them by full path and `CMakeLists.txt` stops on any other compiler, `cl.exe` and an LLVM on
+  PATH included. There is no second compiler to compare with, and no `__clang__` / `__GNUC__` branches in project code;
+  vendored sources keep their own.
+- **The MSVC download stays.** clang-cl uses its C++ standard library, C runtime and the Windows SDK. The Command Center
+  (Rust) still links with its linker, and the setup scripts that build FFmpeg and the validation layer still use `cl.exe`.
+- **Floating point.** `/fp:precise` and `/clang:-ffp-contract=off` on every target, vendored code included. The second is
+  needed because clang fuses `a*b+c` into one FMA under `/fp:precise` as soon as the CPU baseline has FMA. clang warns
+  that one overrides the other (`-Woverriding-option`), so that warning is off.
+- **Warnings are errors.** `/W4 -Wconversion -Wsign-conversion -Wnon-virtual-dtor` in project code; vendored code is exempt
+  where it is built.
+- **Before a high-risk change lands:** the nightly checks (`dev.cmd check --preset analyze` and `--preset asan`), Debug
+  (`dev.cmd check --preset debug`) and optimized Release runs, and the determinism checks in `docs/SIMULATION.md`.
+  `landing` does not require the nightly ones (Gabriel, 2026-11-21, #10 decision 3). The issue "Nightly checks: last
+  passing" holds the dated last-passing commit.
+- **Limits.** Compiler portability is not promised. Undefined behaviour and races are caught only by the nightly checks,
   the tests and review, so code that converts out-of-range values keeps using the defined helpers
   (`alamo/core/x86_int.hpp`, `alamo/core/frames.hpp`).
-- **Old comments.** Comments that record a past measurement on clang ("measured on MSVC and clang") are history and
-  may stay. A golden written by MSVC is the only reference.
-- Why: clang took about 28 % of recorded test time and about half of a sim change's landing check; in about 1,000 clang
-  builds it failed where MSVC passed 14 times, mostly flakes. One pinned toolchain is simpler to install, cache and
-  diagnose.
+- **Goldens.** The goldens written by MSVC builds passed unchanged in the first clang-cl build, so they stay the
+  reference. Comments that record a past measurement on MSVC are history and may stay.
+- Why: on three retail scenes the mean tick was 8 to 9 % shorter than with MSVC 14.51, with the same per-tick checksums
+  (2026-12-25, Ryzen 7 7800X3D). MSVC also miscompiled `computesizes` in Lua's `ltable.c`.
+
+## clang-tidy is the nightly analysis
+
+Recommended option of #2128 (2026-12-25), pending Gabriel's review. Replaces MSVC `/analyze`.
+
+- `dev.cmd check --preset analyze` builds, then runs clang-tidy with the clang static analyzer over every project source
+  (`tools/analyze.py`). `.clang-tidy` lists the checks: ones that find real bugs, not style. Vendored and generated code
+  is out of scope.
+- A finding not in `tests/analyze_baseline.txt` fails. A real bug is fixed or filed; only a finding accepted on purpose
+  goes in the baseline. An entry is a check, a path and a message, not a line, so unrelated edits do not churn it.
+- A stack frame over 16 KB is a finding too, from the sizes the compiler writes (`ALAMO_STACK_USAGE`). Test sources (a path
+  with a `tests` folder) are left out: synthetic tests build sessions and battles as locals, and each growing test raised
+  it again (#1834). For test frames the ASan run is the remaining check.
+- AddressSanitizer runs beside it: the synthetic suite on LLVM's runtime, without the tests labelled `no_asan`
+  (deliberate crashes that ASan would intercept). A test that ASan slows far past its plain limit gets an ASan-only limit
+  (`alamo_asan_test_limits`, with its measured times), never a higher global one (#1834).
 
 ## No C-runtime math in sim code
 
@@ -133,6 +142,8 @@ where its row says so.
   `bink` / `binkaudio_rdft` / `binkaudio_dct` decoders and the `bink` demuxer (no gpl, version3 or nonfree parts).
   Licence mode is dynamic linking: `engine/video` loads the unmodified DLLs at run time (no import libs), they ship beside
   the exe with `COPYING.LGPLv2.1`, and a user can drop in their own build.
+- **LLVM 22.1.8** (`toolchain\14_llvm.cmd`): the clang-cl compiler, lld-link, clang-tidy and the profile and
+  AddressSanitizer runtimes. A build tool; nothing of it ships.
 - **Particles:** a GPU particle system (a design choice, no library).
 - **SMAA:** the reference SMAA (MIT), vendored unmodified in `engine/render/third_party/smaa/` (Gabriel, 2026-11-13).
 - **FSR and XeSS:** see "FSR upscaling" and "XeSS upscaling".
@@ -819,7 +830,7 @@ mods from a test build, and Command Center already does it with the port's own m
 
 Gabriel, 2026-11-15.
 
-Crash minidumps need the PDB of the exact build that crashed. `ALAMO_RELEASE_PDB` (MSVC `/Z7` plus
+Crash minidumps need the PDB of the exact build that crashed. `ALAMO_RELEASE_PDB` (`/Z7` plus
 `/DEBUG /OPT:REF /OPT:ICF`) stays off by default in every build tree; test builds turn it on and keep the symbols on the
 developer machine, not in the player's package. The release workflow's draft GitHub release may carry the build's PDBs
 as a separate `-pdb` zip beside the package, so crash dumps from that test build can be read; they never go inside the
@@ -1204,14 +1215,14 @@ Recommended options of #2010 (2026-12-19), pending Gabriel's review.
   `dev.cmd suite retail --preset asan` locally and record it on the pull request ("Retail and GPU evidence is a
   recorded local run"). A test that ASan slows past its limit gets its own ASan limit through
   `alamo_asan_test_limits` (#2094).
-- **ASan finds no leaks; a leak gate does.** MSVC AddressSanitizer has no LeakSanitizer. Heap leaks are gated by a
+- **ASan finds no leaks; a leak gate does.** AddressSanitizer has no LeakSanitizer on Windows. Heap leaks are gated by a
   steady-state test: a CRT debug-heap checkpoint delta in the `debug` preset and a live-allocation count in Release,
   after a warm-up cycle (#2074). Vulkan leaks are gated by `rhi::report_shutdown`, the last step of every GPU test and
   smoke run: it reads the validation counters after `vkDestroyDevice` and fails on VMA allocations still live at
   allocator shutdown (#2073). Process-lifetime caches bounded by the game data
   (`assets::AssetCache`, the audio SFX cache) are not leaks.
-- **Races are caught by stress tests and asserts, not a race detector.** No ThreadSanitizer exists for MSVC ("MSVC
-  is the only compiler"). Cross-thread code gets seeded stress tests that drive the production classes in the
+- **Races are caught by stress tests and asserts, not a race detector.** clang has no ThreadSanitizer for Windows
+  ("clang-cl is the only compiler"). Cross-thread code gets seeded stress tests that drive the production classes in the
   synthetic suite, so the nightly ASan build turns a lifetime race into a use-after-free report, plus owner-thread
   asserts in the `GameSession::bind_owner_thread` pattern (#2077).
 

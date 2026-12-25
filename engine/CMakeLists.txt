@@ -58,35 +58,18 @@ if(TARGET alamo_vulkan_headers AND EXISTS "${ALAMO_VMA_INCLUDE}/vk_mem_alloc.h")
   target_link_libraries(alamo_vma INTERFACE alamo_vulkan_headers)
 endif()
 
-# Common warning/determinism flags for every engine target.
+# Common warning flags for every engine target.
 add_library(alamo_engine_flags INTERFACE)
-if(MSVC)
-  # /fp:precise + no FMA contraction keeps float results identical between builds (lockstep CRC).
-  target_compile_options(alamo_engine_flags INTERFACE /W4 /fp:precise /utf-8 /permissive-)
-  # Off-by-default MSVC warnings for the conversion family (docs/DECISIONS.md "MSVC is the only compiler"):
-  # signed/unsigned conversion (C4365) and
-  # comparison (C4388), int to float (C5219), narrowing to smaller ints and bit fields (C4242, C4254), sign extension
-  # (C4826), int to bool (C4800), constant-range checks (C4287, C4296), non-virtual destructors (C4265) and unhandled
-  # enum cases (C4062). C++ only (the vendored C sources keep /W4); angle-bracket includes (the STL, the SDK) are
-  # external and stay quiet, the engine's own headers are all quoted.
-  target_compile_options(alamo_engine_flags INTERFACE
-    "$<$<COMPILE_LANGUAGE:CXX>:/w44365;/w44388;/w45219;/w44242;/w44254;/w44826;/w44800;/w44287;/w44296;/w44265;/w44062>"
-    "$<$<COMPILE_LANGUAGE:CXX>:/external:anglebrackets;/external:W0>")
-  # Warnings are errors in project code (docs/GROUND_UP_WORKFLOW_DESIGN.md "MSVC build and verification"). Vendored
-  # code is exempt where it is built: Lua with /W0, miniaudio / VMA / FFmpeg behind #pragma warning(push, 0), SDK and
-  # STL headers through /external:W0. -DALAMO_WARNINGS_AS_ERRORS=OFF to look at a backlog without stopping.
-  option(ALAMO_WARNINGS_AS_ERRORS "Compile project code with /WX" ON)
-  if(ALAMO_WARNINGS_AS_ERRORS)
-    target_compile_options(alamo_engine_flags INTERFACE /WX)
-  endif()
-  # MSVC code analysis (C6xxx/C26xxx) on project code, the nightly "analyze" preset (dev.cmd check --preset analyze;
-  # docs/DECISIONS.md "MSVC is the only compiler"). /analyze:external- skips the external (angle-bracket) headers.
-  # /analyze:WX- keeps its findings from stopping the build (compiler warnings stay errors under /WX):
-  # tools/analyze_report.py compares the per-file *.nativecodeanalysis.xml with tests/analyze_baseline.txt instead.
-  option(ALAMO_ANALYZE "Compile project code with MSVC /analyze" OFF)
-  if(ALAMO_ANALYZE)
-    target_compile_options(alamo_engine_flags INTERFACE /analyze /analyze:external- /analyze:WX-)
-  endif()
+# Beyond /W4 (-Wall -Wextra): value-changing and signedness conversions, and a class with virtual functions that can be
+# deleted through its base. Headers found through the MSVC environment and SYSTEM include folders stay quiet.
+target_compile_options(alamo_engine_flags INTERFACE /W4
+  "$<$<COMPILE_LANGUAGE:CXX>:-Wconversion;-Wsign-conversion;-Wnon-virtual-dtor>")
+# Warnings are errors in project code (docs/GROUND_UP_WORKFLOW_DESIGN.md "Build and verification"). Vendored
+# code is exempt where it is built: Lua and miniaudio with /W0, their headers through SYSTEM.
+# -DALAMO_WARNINGS_AS_ERRORS=OFF to look at a backlog without stopping.
+option(ALAMO_WARNINGS_AS_ERRORS "Compile project code with /WX" ON)
+if(ALAMO_WARNINGS_AS_ERRORS)
+  target_compile_options(alamo_engine_flags INTERFACE /WX)
 endif()
 target_compile_features(alamo_engine_flags INTERFACE cxx_std_20)
 
@@ -108,6 +91,9 @@ if(ALAMO_PCH)
   target_include_directories(alamo_pch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/include)
   target_link_libraries(alamo_pch PRIVATE alamo_engine_flags Threads::Threads)
   target_precompile_headers(alamo_pch PRIVATE pch/pch.hpp)
+  # clang warns when a target defines a macro the header was built without. This header holds only standard headers, which
+  # read none of the project's macros.
+  target_compile_options(alamo_engine_flags INTERFACE -Wno-clang-cl-pch)
   set(CMAKE_PRECOMPILE_HEADERS_REUSE_FROM alamo_pch)
 endif()
 

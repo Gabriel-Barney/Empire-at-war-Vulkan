@@ -18,7 +18,7 @@
 //   * q6 game-object Lua scripts (SimConfig::object_scripts): attach order, the service gate and its first-pump
 //     draw, ScriptExit / binding-error / runtime-error / death release, proximity order, a mini company spawner, the
 //     save refusal, identical CRCs for 0/1/4 workers.
-// `alamo_sim_tests --regen` rewrites the streams and goldens (MSVC is the reference compiler);
+// `alamo_sim_tests --regen` rewrites the streams and goldens;
 // `--regen-story` only the story logs; `--story-only` runs pacing + the synthetic story test.
 #include <algorithm>
 #include <cinttypes>

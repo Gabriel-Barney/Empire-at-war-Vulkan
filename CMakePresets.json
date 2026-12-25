@@ -6,10 +6,8 @@
       "name": "base",
       "hidden": true,
       "generator": "Ninja",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_CXX_COMPILER": "cl"
-      }
+      "toolchainFile": "${sourceDir}/cmake/clang-cl.cmake",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     },
     {
       "name": "fast",
@@ -22,7 +20,7 @@
       "displayName": "Debug, incremental with assertions enabled",
       "inherits": "base",
       "binaryDir": "${sourceDir}/build/debug",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "CMAKE_CXX_FLAGS_DEBUG": "/Zi /clang:-O1" }
     },
     {
       "name": "full",
@@ -32,14 +30,14 @@
     },
     {
       "name": "analyze",
-      "displayName": "Release with MSVC /analyze, without the PCH (nightly)",
+      "displayName": "Release for clang-tidy and the stack-frame check, without the PCH (nightly)",
       "inherits": "base",
       "binaryDir": "${sourceDir}/build-analyze",
-      "cacheVariables": { "ALAMO_ANALYZE": "ON", "ALAMO_PCH": "OFF" }
+      "cacheVariables": { "ALAMO_STACK_USAGE": "ON", "ALAMO_PCH": "OFF" }
     },
     {
       "name": "asan",
-      "displayName": "Release with MSVC AddressSanitizer (nightly)",
+      "displayName": "Release with AddressSanitizer (nightly)",
       "inherits": "base",
       "binaryDir": "${sourceDir}/build-asan",
       "cacheVariables": { "ALAMO_ASAN": "ON", "ALAMO_RELEASE_PDB": "ON" }

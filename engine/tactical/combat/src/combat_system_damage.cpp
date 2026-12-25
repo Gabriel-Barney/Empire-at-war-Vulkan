@@ -282,7 +282,7 @@ DamageResult CombatSystem::take_damage_inner(const DamageRequest& r, uint32_t fr
         }
         return out;
     }
-    if (!vp || !live(vp)) return out;  // #21 (C6011): live() tests null too, out of the analyzer's sight
+    if (!vp || !live(vp)) return out;  // #21: live() tests null too, out of the analyzer's sight
     Unit& v = *vp;
     const UnitDesc& vd = desc_of(v);
     // 1. parent container takes the damage when alive [M]

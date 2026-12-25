@@ -1,6 +1,6 @@
 # Development
 
-How to build, test, package and land changes. The C++20 engine builds with MSVC for Windows x64, and the Rust Command
+How to build, test, package and land changes. The C++20 engine builds with the pinned clang-cl for Windows x64, and the Rust Command
 Center launcher uses the Windows MSVC target. `AGENTS.md` is the short version for coding agents.
 
 Code, tools and other documents cite this file by heading, as `docs/DEVELOPMENT.md "Test slots"`, so a heading's text
@@ -13,6 +13,10 @@ Open PowerShell in the project root.
 - **First-time setup.** Install 64-bit Python 3.10 or newer and run `.\toolchain\2_setup.cmd`. It downloads the
   compiler, Windows SDK, CMake, Ninja, Rust and engine dependencies into `toolchain\`, and prompts for the Microsoft
   license when installing MSVC.
+- **After a toolchain change.** `.\dev.cmd doctor` names what a checkout lacks. Run `.\toolchain\2_setup.cmd` again: it
+  installs only what is missing. A linked worktree has no toolchain of its own. Run the setup in the main checkout, then
+  link each missing folder:
+  `New-Item -ItemType Junction -Path toolchain\llvm-22.1.8 -Target <main checkout>\toolchain\llvm-22.1.8`.
 - **One command.** `dev.cmd` is the one development command; `.\dev.cmd help` lists everything. It is a thin shim over
   `tools\dev.py`, which passes your arguments to CMake, CTest and the suite runner unchanged.
 - **Build trees** come from `CMakePresets.json`: `fast` is `build\` (the default) and `full` is `build-full\`.
@@ -26,7 +30,7 @@ Open PowerShell in the project root.
 | `.\dev.cmd check` | Build with warnings as errors and run the synthetic suite: the check every change needs, and what CI runs |
 | `.\dev.cmd check --quick` | The same without tests labelled `slow` (the inner loop) |
 | `.\dev.cmd check --target alamo_core_tests` | Build one target and run only the tests whose names start with it |
-| `.\dev.cmd check --preset debug` | Build with Debug assertions enabled in `build\debug\` and run the synthetic suite |
+| `.\dev.cmd check --preset debug` | Build with Debug assertions enabled in `build\debug\` and run the synthetic suite, each test with four times its time limit |
 | `.\dev.cmd check --preset package` | Build the configuration `dev.cmd package` ships in `build-package\` and run the synthetic suite on it. Then `.\dev.cmd suite retail --preset package` and `.\dev.cmd suite vulkan --preset package` run those suites on the same build |
 | `.\dev.cmd check --preset full` | Fresh configure and clean build in `build-full\`, then every suite |
 | `.\toolchain\2_setup.cmd --check` | Verify installed dependencies offline |
@@ -174,11 +178,11 @@ Caches:
 
 Nightly and local checks:
 
-- `.github/workflows/nightly.yml` runs the MSVC AddressSanitizer check (`dev.cmd check --preset asan`, build folder
-  `build-asan` with up to four tests at a time) and the MSVC `/analyze` check (`dev.cmd check --preset analyze`, build
-  folder `build-analyze\`) every night and on demand. A finding missing from `tests\analyze_baseline.txt` fails it,
-  and the issue "Nightly checks: last passing" records each check's last passing date and commit. C6262 (a frame over
-  16 KB) is not reported in test sources (`tools\analyze_report.py`). A test that ASan slows far past its plain
+- `.github/workflows/nightly.yml` runs the AddressSanitizer check (`dev.cmd check --preset asan`, build folder
+  `build-asan` with up to four tests at a time) and the analysis (`dev.cmd check --preset analyze`, build folder
+  `build-analyze\`: clang-tidy with the checks of `.clang-tidy`, and stack frames over 16 KB outside test sources) every
+  night and on demand. A finding missing from `tests\analyze_baseline.txt` fails it (`tools\analyze.py`), and the issue
+  "Nightly checks: last passing" records each check's last passing date and commit. A test that ASan slows far past its plain
   limit gets its own ASan limit through `alamo_asan_test_limits` (`engine\CMakeLists.txt`), never a higher global one.
 - Retail, Vulkan and trace checks stay local (`docs\DECISIONS.md` "Retail and GPU evidence is a recorded local run").
 
@@ -319,7 +323,7 @@ Claude Code also loads these checked-in files:
 | --- | --- |
 | `.claude/settings.json` | Two hooks (`tools/claude_hooks.py`): an edit to a generated skill under `.claude/skills/eaw-*` or `.agents/skills/eaw-*`, or to `workflow/skills/upstream/`, is refused with the source to edit instead, and an edit under `workflow/skills/` reruns `tools/skills.py generate`. |
 | `.claude/agents/` | `dev-check-runner` runs a `dev.cmd` command and returns only the outcome and first diagnostic from `build\logs\dev-last.json`. `vulkan-sync-reviewer` reviews Vulkan-path diffs for barrier, semaphore and lifetime hazards against the `engine/rhi` contracts. |
-| `.mcp.json` | Documentation servers: Microsoft Learn (MSVC diagnostics, Windows APIs) and context7 (Vulkan, VMA and other library docs). Claude Code asks once before using them. |
+| `.mcp.json` | Documentation servers: Microsoft Learn (the C++ standard library, Windows APIs) and context7 (Vulkan, VMA and other library docs). Claude Code asks once before using them. |
 
 The clangd and rust-analyzer language-server plugins (Anthropic plugin directory) give Claude code navigation. clangd
 reads `build\compile_commands.json`, which `dev.cmd configure` writes, and needs `clangd` on `PATH`.

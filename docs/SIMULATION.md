@@ -47,9 +47,9 @@ the save load. The first difference was in `objects` at tick 186. This compariso
 
 ### Floating point and compilers
 
-- MSVC is the only compiler (`docs/DECISIONS.md` "MSVC is the only compiler"). A golden written by MSVC is the reference.
-- IEEE single precision, no FMA contraction: MSVC `/fp:precise` (`alamo_engine_flags` in
-  `engine/CMakeLists.txt`, with `/W4 /permissive- /utf-8`). `sqrt` only, which is correctly rounded.
+- The pinned clang-cl is the only compiler (`docs/DECISIONS.md` "clang-cl is the only compiler").
+- IEEE single precision, no FMA contraction: `/fp:precise /clang:-ffp-contract=off` on every target, set once in the root
+  `CMakeLists.txt`. `sqrt` only, which is correctly rounded.
 - No C-runtime transcendentals in sim code; `alamo/core/dmath.hpp` instead (lint `alamo_core_sim_math_lint`,
   `docs/DECISIONS.md` "No C-runtime math in sim code").
 - Retail-shaped numeric code already in place (for example `fast_rsqrt_retail`) stays.
@@ -490,7 +490,7 @@ a one-record change to every stored reference is caught.
 
 Every simulation change is judged against the tiers:
 
-- **Rule 3:** the worker-count checks; an MSVC AddressSanitizer run for job-system changes.
+- **Rule 3:** the worker-count checks; an AddressSanitizer run for job-system changes.
 - **Tier 1:** unit tests and retail spec checks; retail-defined order stays an explicit graph edge; story Lua stays on the
   critical lane.
 - **Tier 2:** flag-gated changes judged by the parity harness over many seeds ("Flag-gated tier-2 changes").

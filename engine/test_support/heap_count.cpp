@@ -33,7 +33,8 @@ void uncount(size_t bytes) {
 
 }  // namespace
 
-// The array, nothrow and sized forms of the standard library forward to these four.
+// The standard library's other forms forward to these four. The AddressSanitizer runtime has its own array and sized forms,
+// which do not, so those are here too.
 void* operator new(size_t size) {
     void* p = std::malloc(size ? size : 1);
     return counted(p, p ? _msize(p) : 0);
@@ -53,6 +54,14 @@ void operator delete(void* p, std::align_val_t align) noexcept {
     uncount(_aligned_msize(p, static_cast<size_t>(align), 0));
     _aligned_free(p);
 }
+void* operator new[](size_t size) { return operator new(size); }
+void* operator new[](size_t size, std::align_val_t align) { return operator new(size, align); }
+void operator delete[](void* p) noexcept { operator delete(p); }
+void operator delete[](void* p, std::align_val_t align) noexcept { operator delete(p, align); }
+void operator delete(void* p, size_t) noexcept { operator delete(p); }
+void operator delete[](void* p, size_t) noexcept { operator delete(p); }
+void operator delete(void* p, size_t, std::align_val_t align) noexcept { operator delete(p, align); }
+void operator delete[](void* p, size_t, std::align_val_t align) noexcept { operator delete(p, align); }
 #endif
 
 namespace alamo::test {

@@ -7,34 +7,52 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
-  message(FATAL_ERROR "Use Microsoft cl.exe for Windows x64. Run dev.cmd configure.")
+if(NOT CMAKE_CXX_COMPILER STREQUAL "${ALAMO_LLVM_DIR}/bin/clang-cl.exe")
+  message(FATAL_ERROR "The engine builds only with the pinned clang-cl (cmake/clang-cl.cmake). Run dev.cmd configure.")
 endif()
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
 add_compile_options(/utf-8 /permissive- /Zc:__cplusplus /EHsc)
+# Floating point is the same in every target, vendored ones included, because per-tick CRCs depend on it (docs/SIMULATION.md
+# "Floating point and compilers"). /fp:precise alone lets clang fuse a multiply and an add where the CPU can, so the second
+# flag forbids it; clang then warns that it overrides the first.
+add_compile_options(/fp:precise /clang:-ffp-contract=off -Wno-overriding-option)
 
-option(ALAMO_RELEASE_PDB "MSVC Release: write PDBs (/Z7 + /DEBUG) so crash dumps show function names" OFF)
-if(MSVC AND (ALAMO_RELEASE_PDB OR "$ENV{ALAMO_RELEASE_PDB}" STREQUAL "1"))
+option(ALAMO_RELEASE_PDB "Release: write PDBs (/Z7 + /DEBUG) so crash dumps show function names" OFF)
+if(ALAMO_RELEASE_PDB OR "$ENV{ALAMO_RELEASE_PDB}" STREQUAL "1")
   message(STATUS "Release PDBs: on")
   add_compile_options($<$<CONFIG:Release>:/Z7>)
   add_link_options($<$<CONFIG:Release>:/DEBUG> $<$<CONFIG:Release>:/OPT:REF> $<$<CONFIG:Release>:/OPT:ICF> $<$<CONFIG:Release>:/INCREMENTAL:NO>)
 endif()
 
-# MSVC AddressSanitizer, the nightly "asan" preset (dev.cmd check --preset asan; docs/DECISIONS.md "MSVC is the only
-# compiler"). Every C and C++ target is instrumented: MSVC's std::string and std::vector annotations must agree between
-# the code that writes a container and the code that reads it, so mixing instrumented and plain code reports false
-# use-after-poison. /Z7 gives ASan the debug info for its reports (without it, warning C5072 is an error under /WX).
-# The linker adds the ASan runtime (/INFERASANLIBS, the default); the tests find its DLL on the MSVC environment's PATH.
-# Release already avoids the incompatible /RTC, /ZI and incremental linking. The asan preset also sets
-# ALAMO_RELEASE_PDB for the linker's /DEBUG, so the reports name functions and lines.
-option(ALAMO_ASAN "Compile everything with MSVC /fsanitize=address" OFF)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+
+# AddressSanitizer, the nightly "asan" preset (dev.cmd check --preset asan; docs/DECISIONS.md "clang-cl is the only
+# compiler"). Every C++ target is instrumented: the annotations of std::string and std::vector must agree between the
+# code that writes a container and the code that reads it, so mixing instrumented and plain code reports false
+# container overflows. CMake links with lld-link directly, so the runtime clang-cl would add is named here: LLVM's own,
+# never the MSVC one of the same name. Its DLL is copied beside the programs, where Windows looks before PATH.
+# /Z7 and the linker's /DEBUG (ALAMO_RELEASE_PDB, which the preset sets) let the reports name functions and lines.
+option(ALAMO_ASAN "Compile everything with -fsanitize=address" OFF)
 if(ALAMO_ASAN)
   message(STATUS "AddressSanitizer: on")
-  add_compile_options(/fsanitize=address /Z7)
+  add_compile_options(-fsanitize=address /Z7)
+  add_compile_definitions(ALAMO_ASAN)  # for the sources: clang-cl does not define __SANITIZE_ADDRESS__
+  # /OPT:NOICF: folding puts two equal constants at one address, which AddressSanitizer reports as an ODR violation.
+  # /STACK: its stack frames are several times larger, too large for the default 1 MB in tests that hold whole campaigns.
+  add_link_options(/OPT:NOICF /STACK:8388608 /INFERASANLIBS:NO "${ALAMO_LLVM_RUNTIME_DIR}/clang_rt.asan_dynamic-x86_64.lib"
+    "/WHOLEARCHIVE:${ALAMO_LLVM_RUNTIME_DIR}/clang_rt.asan_static_runtime_thunk-x86_64.lib")
+  file(COPY "${ALAMO_LLVM_RUNTIME_DIR}/clang_rt.asan_dynamic-x86_64.dll" DESTINATION "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 endif()
 
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+# The nightly "analyze" preset (dev.cmd check --preset analyze): the compiler writes the stack frame size of every function
+# to <object>.su, which tools/analyze.py reads. -fstack-usage would name the file after the source alone, so two sources
+# of one name would overwrite each other's.
+option(ALAMO_STACK_USAGE "Write <object>.su with the stack frame sizes" OFF)
+if(ALAMO_STACK_USAGE)
+  string(REPLACE "/Fo<OBJECT>" "/Fo<OBJECT> -Xclang -stack-usage-file -Xclang <OBJECT>.su"
+    CMAKE_CXX_COMPILE_OBJECT "${CMAKE_CXX_COMPILE_OBJECT}")
+endif()
 
 include(cmake/AlamoBuildIdentity.cmake)
 
@@ -50,6 +68,9 @@ add_subdirectory(engine)
 add_subdirectory(tools/parity)
 add_subdirectory(tools/fuzz)
 add_subdirectory(tools/video)
+if(ALAMO_ASAN)
+  add_subdirectory(tools/asan)
+endif()
 
 # Apply the shared engine PCH to engine targets created in deferred calls of this directory.
 cmake_language(DEFER CALL alamo_apply_deferred_pch_targets)

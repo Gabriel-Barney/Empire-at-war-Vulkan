@@ -57,8 +57,8 @@ class CompileFailure(_InjectedCase):
             r.env = self.env
             failure = None
             try:
-                r.run("configure (injected)", ["cmake", "-G", "Ninja", "-S", os.path.join(FIXTURES, "compile"), "-B",
-                                               self.bdir], r.env)
+                r.run("configure (injected)", ["cmake", "-G", "Ninja", "--toolchain", dev.CMAKE_TOOLCHAIN, "-S",
+                                               os.path.join(FIXTURES, "compile"), "-B", self.bdir], r.env)
                 dev.build(r, self.bdir, None)
             except dev.StepFailed as e:
                 failure = e
@@ -68,12 +68,12 @@ class CompileFailure(_InjectedCase):
         self.assertNotEqual(code, 0)
         self.assertIn("FAILED at step 'build all'", text)
         first = next(line for line in text.splitlines() if "first diagnostic:" in line)
-        self.assertRegex(first, r"error C\d{4}")
+        self.assertRegex(first, r"\(\d+,\d+\): error: ")
         self.assertIn("injected_compile_failure", first)
         with open(os.path.join(logs, "dev-last.json"), encoding="utf-8") as f:
             last = json.load(f)
         self.assertEqual((last["ok"], last["failed_step"]), (False, "build all"))
-        self.assertRegex(last["first_diagnostic"], r"error C\d{4}")
+        self.assertRegex(last["first_diagnostic"], r"\(\d+,\d+\): error: ")
 
 
 class WrongResult(_InjectedCase):

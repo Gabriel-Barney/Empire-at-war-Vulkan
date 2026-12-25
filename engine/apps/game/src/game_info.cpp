@@ -442,7 +442,7 @@ ui::SummaryInfo Holocron::summary(const galactic::GalacticSim& g, const GameData
         sv[4] = mining;
         sv[5] = base + trade + other;
         sv[6] = static_cast<double>(units);
-        sv[7] = (pr.space_icon.empty() ? 0.0 : 1.0) + (pr.ground_icon.empty() ? 0.0 : 1.0);
+        sv[7] = (s.production.back().space_icon.empty() ? 0.0 : 1.0) + (s.production.back().ground_icon.empty() ? 0.0 : 1.0);
         sv[8] = static_cast<double>(upgrades.count);
         sv[9] = static_cast<double>(land_units);
         sv[10] = static_cast<double>(space_fleets);

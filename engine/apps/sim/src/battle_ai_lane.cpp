@@ -439,7 +439,7 @@ void BattleAi::capture_l1() {
     const tactical::fog::FogOfWar* fog = b_->fog();
     v.fog_live = fog && fog->started() && fog->fow_active();
     v.fog_grids.resize(v.fog_live ? v.fog_players.size() : 0);  // copied into the kept buffers
-    if (fog)  // #21 (C6011): fog_grids is empty without fog, which the analyzer can't see
+    if (fog)  // #21: fog_grids is empty without fog, which the analyzer can't see
         for (size_t k = 0; k < v.fog_grids.size(); ++k) {
             const tactical::fog::FogGrid* g = fog->grid(v.fog_players[k]);
             if (g) v.fog_grids[k] = *g;

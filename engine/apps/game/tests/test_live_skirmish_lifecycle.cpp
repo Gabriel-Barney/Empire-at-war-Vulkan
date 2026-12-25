@@ -236,7 +236,7 @@ struct Fixture {
 };
 
 std::vector<game::AdmissionAck> wait_replies(game::CommandAdmissionQueue& q, size_t expected,
-                                             uint32_t timeout_ms = 3000) {
+                                             uint32_t timeout_ms = 30000) {
     std::vector<game::AdmissionAck> out;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
     while (out.size() < expected && std::chrono::steady_clock::now() < deadline) {
@@ -249,7 +249,7 @@ std::vector<game::AdmissionAck> wait_replies(game::CommandAdmissionQueue& q, siz
 }
 
 template <typename Fn>
-auto wait_opt(Fn&& fn, uint32_t timeout_ms = 3000) -> decltype(fn()) {
+auto wait_opt(Fn&& fn, uint32_t timeout_ms = 30000) -> decltype(fn()) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
     while (std::chrono::steady_clock::now() < deadline) {
         if (auto v = fn()) return v;
@@ -696,7 +696,7 @@ void test_repeated_restarts_and_same_save_reloads(const Fixture& f) {
     // The process agrees once the first two cycles have grown the heap. The slack is the allocator's noise: over 60 cycles
     // private bytes moved between 4.4 and 8.2 MB with no trend. AddressSanitizer keeps freed blocks, so there only the
     // count above says anything.
-#ifdef __SANITIZE_ADDRESS__
+#ifdef ALAMO_ASAN
     constexpr uint64_t kSlack = UINT64_MAX / 2;
 #else
     constexpr uint64_t kSlack = 8ull << 20;

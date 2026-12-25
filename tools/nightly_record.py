@@ -7,7 +7,7 @@
                      this script's own unit tests (CTest alamo_nightly_record_selftest)
 
 .github/workflows/nightly.yml runs it after the checks and writes the result back to the issue titled
-"Nightly checks: last passing" (docs/DECISIONS.md "MSVC is the only compiler"). A failed or cancelled preset keeps its
+"Nightly checks: last passing" (docs/DECISIONS.md "clang-cl is the only compiler"). A failed or cancelled preset keeps its
 last-passing row; only its "last run" column changes. Standard library only.
 """
 

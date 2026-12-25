@@ -204,7 +204,7 @@ struct SessionPresentation {
             battle.notice_stream = std::move(notice);
         }
     }
-    // The fresh state is built on the heap: as a temporary it would put about 18 KB on the caller's stack (C6262).
+    // The fresh state is built on the heap: as a temporary it would put about 18 KB on the caller's stack (tools/analyze.py's limit is 16 KB).
     void end_session() { *this = std::move(*std::make_unique<SessionPresentation>()); }
 };
 

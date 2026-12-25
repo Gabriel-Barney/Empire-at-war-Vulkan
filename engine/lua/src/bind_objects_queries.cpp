@@ -44,7 +44,7 @@ int m_block_is_finished(Call& c) {
     if (c.self->reserved == detail::kBlockAbility) {  // S7 t15 A1: AbilityBlockStatus (count 1) of one unit
         const objects::ObjectStore* st = store(c);
         const ObjectHandle h = st ? st->find(c.self->id) : ObjectHandle{};
-        // signals 0xb / 0x10: death / removal [M]. #21 (C6011): h is set only with st.
+        // signals 0xb / 0x10: death / removal [M]. #21: h is set only with st.
         if (!st || !h || !st->alive(h) || st->dying(h)) return push_bool(c, true);
         return push_bool(c, !b || b->ability_signals(c.self->id) > static_cast<uint32_t>(c.self->value));
     }
@@ -74,7 +74,7 @@ int m_block_result(Call& c) {
     int n = 0;
     for (const ObjectId id : r->units) {
         const ObjectHandle h = st ? st->find(id) : ObjectHandle{};
-        if (!st || !h || !st->alive(h)) continue;  // #21 (C6011): h is set only with st
+        if (!st || !h || !st->alive(h)) continue;  // #21: h is set only with st
         detail::push_object(c.L, *c.vm, h);
         lua_rawseti(c.L, -2, ++n);
     }

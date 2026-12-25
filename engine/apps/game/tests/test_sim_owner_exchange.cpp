@@ -1211,7 +1211,7 @@ void test_dropped_discontinuity_carries_2071() {
 
 // #2077: one seeded schedule of the calls the game makes on a running owner. A consumer pops publications and holds,
 // parks and wakes the owner while a second thread queues ops, and one of them stops it at a random point. The owner's
-// hooks yield or sleep at random too. MSVC has no race detector: what a schedule breaks shows in the checks, as a hang
+// hooks yield or sleep at random too. There is no race detector for Windows: what a schedule breaks shows in the checks, as a hang
 // (the test's time limit) or, in the nightly ASan run, as a use-after-free.
 void run_owner_schedule(const Fixture& f, jobs::JobSystem& js, uint64_t seed) {
     const int fails_before = g_fail;

@@ -138,10 +138,10 @@ if(ALAMO_LINT_PYTHON)
   # The landing gate's path classification and verdict (tools/landing_gate.py; .github/workflows/landing.yml).
   add_test(NAME alamo_landing_gate_selftest COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/landing_gate.py selftest)
   add_test(NAME alamo_pr_cache_selftest COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/pr_cache.py selftest)
-  # The nightly analyze check's baseline comparison and the nightly record (tools/analyze_report.py,
+  # The nightly analyze check's baseline comparison and the nightly record (tools/analyze.py,
   # tools/nightly_record.py; .github/workflows/nightly.yml).
-  add_test(NAME alamo_analyze_report_selftest
-           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/analyze_report.py selftest)
+  add_test(NAME alamo_analyze_selftest
+           COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/analyze.py selftest)
   add_test(NAME alamo_nightly_record_selftest
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/nightly_record.py selftest)
   # The roadmap chart checks and its issue-body format (tools/roadmap_flow.py; docs/DEVELOPMENT.md "Roadmap").
@@ -153,7 +153,7 @@ if(ALAMO_LINT_PYTHON)
            COMMAND ${ALAMO_LINT_PYTHON} -I ${PROJECT_SOURCE_DIR}/tools/package_smoke.py selftest)
   set_tests_properties(alamo_dev_selftest alamo_landing_gate_selftest alamo_pr_cache_selftest alamo_skills_check alamo_skills_selftest
                        alamo_claude_hooks_selftest
-                       alamo_analyze_report_selftest alamo_nightly_record_selftest
+                       alamo_analyze_selftest alamo_nightly_record_selftest
                        alamo_roadmap_flow_selftest alamo_package_smoke_selftest PROPERTIES TIMEOUT 120)
   # Machine-wide test slots: a second job waits for the holder, names it, and gets the slot when the holder exits or
   # crashes (tools/test_slots.py; docs/DEVELOPMENT.md "Test slots"). It uses its own slot folder, not the machine's.

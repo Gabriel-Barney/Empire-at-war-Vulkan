@@ -1,7 +1,7 @@
 // alamo::dmath tests: special values, error vs the CRT, and bit-identical outputs across compilers.
 //
 //   alamo_core_dmath_tests [--golden FILE]        check outputs against the golden digests
-//   alamo_core_dmath_tests --write-golden FILE    (re)generate the golden file (MSVC build)
+//   alamo_core_dmath_tests --write-golden FILE    (re)generate the golden file
 //
 // Each function runs on a fixed input set (splitmix64-generated, several domains); the output bit
 // patterns are hashed with StateHasher. The golden file holds one digest per function, and every

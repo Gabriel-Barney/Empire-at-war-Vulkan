@@ -201,7 +201,6 @@ if(TARGET alamo_render AND TARGET alamo_rhi)
   target_link_libraries(alamo_ui_draw PUBLIC alamo_ui_hud alamo_render alamo_rhi alamo_terrain PRIVATE alamo_engine_flags)
 
   add_executable(alamo_ui_draw_tests tests/test_hud_draw.cpp)
-  # alamo_core first: tools/formats' inline ByteReader vs core's (see alamo_render_app).
   target_link_libraries(alamo_ui_draw_tests PRIVATE alamo_core alamo_ui_draw alamo_engine_flags alamo_render_test_support)
   target_compile_definitions(alamo_ui_draw_tests PRIVATE "ALAMO_UI_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\"")
   if(TARGET alamo_objects)  # hud_sim_bridge.hpp (header-only) needs the object-store headers of sim_snapshot.hpp
