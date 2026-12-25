@@ -3,7 +3,7 @@
 // Materials, Bones, bindless Textures[] + Samplers[], 16-byte push constants.
 // Defines: SKINNED (rigid palette from NORMAL.w, Bones[DrawData.BoneBase + index]).
 // The PS ends with the shared Epilogue(): the material's alpha test (PC.AlphaFunc / AlphaRef, Always = off)
-// and scene fog (PC.Flags bit 0, vertex fog factor from FOG_VALS like the lit passes).
+// and scene fog (PC.Flags bit 0, vertex fog factor from FOG_VALS like the lit passes), then the background scene's dither.
 #include "common.hlsli"
 
 struct VSIn {
@@ -45,5 +45,5 @@ VSOut VSMain(VSIn i) {
 float4 PSMain(VSOut i) : SV_Target0 {
     MeshMaterial m = Materials[i.mat];
     float4 c = SampleTex(m.Tex.x, i.uv) * i.col;
-    return Epilogue(c, i.fog);
+    return Epilogue(c, i.fog, i.pos.xy);
 }

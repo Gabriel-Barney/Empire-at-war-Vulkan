@@ -105,7 +105,7 @@ bool GammaPass::record(rhi::Frame& frame, VkCommandBuffer cmd, const rhi::CopyIm
     pc.texel[2] = static_cast<float>(src.extent.width) / static_cast<float>(dst.extent.width);
     pc.texel[3] = static_cast<float>(src.extent.height) / static_cast<float>(dst.extent.height);
     pc.params[0] = exponent;
-    pc.params[1] = detail::unorm_dither_step(dst.format);  // pow() lands between levels: dither (shaders/dither.hlsli)
+    pc.params[1] = detail::unorm_dither_step(dst.format);  // pow() lands between levels: dither (materials/shaders/dither.hlsli)
     fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
     fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set, 0, nullptr);
     fn.vkCmdPushConstants(cmd, layout_, kPushStages, 0, sizeof pc, &pc);

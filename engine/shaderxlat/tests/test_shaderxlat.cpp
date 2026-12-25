@@ -423,8 +423,18 @@ void test_emitter(const std::vector<Blob>& syn) {
     has("ps30_io", "vPos = float4(IN.vpos.xy - 0.5, 0.0, 0.0);");
     has("ps30_io", "    v4 = float4(IN.fog, 0.0, 0.0, 0.0);");
     has("ps30_io", "centroid float4 t1 : TEXCOORD1;");
-    has("ps30_io", "OUT.color = xl_epilogue(oC0);");  // no fixed-function fog for ps_3_0
+    has("ps30_io", "OUT.color = xl_epilogue(oC0, IN.vpos);");  // no fixed-function fog for ps_3_0
     has("ps30_io", "if (i == 40) v = k40;");
+
+    // The dither is the hand-written shaders' function (engine/materials/shaders/dither.hlsli): the same hash and strength.
+    std::ifstream hlsli(std::filesystem::path(ALAMO_SHADERXLAT_GOLDEN_DIR) / "../../../materials/shaders/dither.hlsli");
+    const std::string dither{std::istreambuf_iterator<char>(hlsli), std::istreambuf_iterator<char>()};
+    for (const char* part : {"s = v * 747796405u + 2891336453u;", "w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;",
+                             "return (w >> 22u) ^ w;", ">> 8u) * (1.0 / 16777216.0);", "(u - 0.5) * (0.9 "}) {
+        CHECK(dither.find(part) != std::string::npos);
+        has("ps20_ops", part);
+        has("ps30_io", part);
+    }
 
     // Interfaces.
     if (tr.count("vs11_ops")) {

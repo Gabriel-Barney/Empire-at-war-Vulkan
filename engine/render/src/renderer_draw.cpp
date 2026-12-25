@@ -29,6 +29,8 @@
 
 namespace alamo::render {
 using namespace detail;
+// record_items sets one dither value in both push blocks.
+static_assert(materials::kPushDitherMask == shaderxlat::kPushDitherMask);
 
 // ------------------------------------------------------------------------------ frame constants
 
@@ -1231,8 +1233,9 @@ void RendererCore::record_items(VkCommandBuffer cmd, const Built& b, size_t begi
                 bound_ib = g.indices.handle;
                 bound_ib_type = g.index_type;
             }
-            fn.vkCmdPushConstants(cmd, tl, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                                  sizeof(shaderxlat::TranslatedPush), &b.xpush[i]);
+            shaderxlat::TranslatedPush push = b.xpush[i];
+            push.flags |= shaderxlat::push_dither(b.dither_bits);
+            fn.vkCmdPushConstants(cmd, tl, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
             // Q3: an instanced run of the instanced form (its head's push block names the run's first register images).
             const size_t run = std::min<size_t>(i < b.run_end.size() ? b.run_end[i] : i + 1, end);
             const uint32_t count = static_cast<uint32_t>(std::max<size_t>(run, i + 1) - i);
@@ -1280,6 +1283,7 @@ void RendererCore::record_items(VkCommandBuffer cmd, const Built& b, size_t begi
         // Scene fog (D3DRS_FOGENABLE per scene) unless the pass sets FogEnable = FALSE (legacy docs/re/RENDER.md 2.4).
         pc.flags &= ~materials::kPushFog;
         if (b.fog && !fog_off) pc.flags |= materials::kPushFog;
+        pc.flags |= shaderxlat::push_dither(b.dither_bits);
         // Instanced run: items i .. run_end - 1 (clamped to the range) in one call; instance k reads
         // DrawData[draw_index + k] (common.hlsli), so each keeps its own transform / material / bones / fade.
         const size_t run = std::min<size_t>(i < b.run_end.size() ? b.run_end[i] : i + 1, end);

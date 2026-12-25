@@ -386,8 +386,8 @@ steered the work (Gabriel: "it doesn't seem like it's doing anything that helps 
 
 Gabriel, 2026-10-28 (later rows dated). Port features beyond the original. Presentation only, never read by the sim;
 marked `[port: Gabriel]` in code. Most are settings on the Display or
-Graphics page. Two have no setting: refresh-rate interpolation is always on in live play and real-time benchmarks, and
-galactic Hor+ always applies above 4:3.
+Graphics page. Three have no setting: refresh-rate interpolation is always on in live play and real-time benchmarks,
+galactic Hor+ always applies above 4:3, and the background scene is always dithered.
 
 - **Refresh-rate aware:** views interpolate between the last two sim snapshots (render alpha from tick timing), so
   motion is smooth at any refresh rate instead of stepping at 30 Hz.
@@ -420,6 +420,11 @@ galactic Hor+ always applies above 4:3.
   is the original's size on a 1440p screen. Past the original's fit-the-screen size only text keeps growing (at most
   4 / 3). The game starts at 100 % whatever Windows' display scale is; scripted, smoke and benchmark runs keep the
   original fitted UI. Profile key `ui_scale`.
+- **The background scene is dithered** (recommended option of #2005, 2026-12-25, pending Gabriel's review): the main view's
+  skydomes, nebulae, background planets and galaxy backdrop get up to 0.45 of a target step of fixed per-pixel noise
+  (`engine/materials/shaders/dither.hlsli`) per layer before they are rounded to the 8-bit scene, so their long dark ramps no longer
+  show contour lines. Exact levels, the main scene and the HUD are unchanged. A 16-bit scene target (#1955)
+  would replace it. Steps in the source textures themselves stay, as in retail.
 - **Galactic map Hor+** (2026-11-13): the original's galactic horizontal FOV, atan(0.5), is taken as the 4:3 value;
   wider windows keep 4:3's vertical FOV with no aspect cap. The tactical camera keeps the original's Hor+ rule capped at
   16:9.

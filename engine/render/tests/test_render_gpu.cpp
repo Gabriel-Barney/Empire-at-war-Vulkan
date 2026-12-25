@@ -724,6 +724,36 @@ int run_gpu(const std::string& src_dir) {
             std::printf("sky: %u sky draws; centre (%d,%d,%d) corner (%d,%d,%d)\n", st.sky_draws, o.px(64, 64)[0], o.px(64, 64)[1],
                         o.px(64, 64)[2], o.px(4, 4)[0], o.px(4, 4)[1], o.px(4, 4)[2]);
             CHECK(st.sky_draws == 1 && rgb_close(o.px(64, 64), 255, 0, 255, 2) && rgb_close(o.px(4, 4), 0, 255, 0, 2));
+            {   // #2005 The background scene is dithered: a flat colour between two levels averages to its true value, exact
+                // levels stay exact, and the same quad in the main scene still rounds every pixel the same way.
+                si.light_scale = {0.3f, 40.3f / 255.0f, 0.0f, 1.0f};  // green 40.3 / 255; red and blue exactly 0
+                struct Flat {
+                    double mean = 0;
+                    int lo = 255, hi = 0, other = 0;
+                };
+                const auto flat = [&](std::span<const render::Instance> main, std::span<const render::Instance> sky) {
+                    CHECK(render_frame(g, r, o, svm, main, nullptr, &st, render::DrawMode::Lit, {}, nullptr, sky));
+                    Flat result;
+                    for (uint32_t y = 0; y < o.h; ++y)
+                        for (uint32_t x = 0; x < o.w; ++x) {
+                            const uint8_t* q = o.px(x, y);
+                            result.mean += q[1];
+                            result.lo = std::min<int>(result.lo, q[1]);
+                            result.hi = std::max<int>(result.hi, q[1]);
+                            result.other = std::max<int>({result.other, q[0], q[2]});
+                        }
+                    result.mean /= static_cast<double>(o.w) * o.h;
+                    return result;
+                };
+                const Flat bg = flat({}, {&si, 1}), scene = flat({&si, 1}, {});
+                std::printf("backdrop dither: background %.3f (%d..%d), main scene %.3f (%d..%d), want 40.3\n", bg.mean, bg.lo, bg.hi,
+                            scene.mean, scene.lo, scene.hi);
+                CHECK(bg.lo == 40 && bg.hi == 41 && std::fabs(bg.mean - 40.3) < 0.1 && bg.other == 0);
+                CHECK(scene.lo == 40 && scene.hi == 40 && scene.other == 0);
+                si.light_scale = {1.0f, 1.0f, 1.0f, 1.0f};
+                const Flat full = flat({}, {&si, 1});
+                CHECK(full.lo == 255 && full.other == 0);  // an exact level stays exact
+            }
             g.ring.wait_idle();
             o.destroy(g);
             for (render::GpuModel* m : {&lit, &gplain, &gsky}) r.destroy_model(*m);

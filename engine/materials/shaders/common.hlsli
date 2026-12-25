@@ -19,6 +19,7 @@
 // draw index with PC.DrawIndex = 0.
 #ifndef ALAMO_COMMON_HLSLI
 #define ALAMO_COMMON_HLSLI
+#include "dither.hlsli"
 
 [[vk::binding(0, 0)]] cbuffer FrameCB {
     float4 View[4];
@@ -85,7 +86,7 @@ struct PushData {
     uint DrawIndex;
     uint AlphaFunc;           // CompareOp (Vk order): 0 never .. 7 always
     uint AlphaRef;            // 0..255
-    uint Flags;               // bit0 fog
+    uint Flags;               // bit0 fog, bits 4..7 dither: the target's bits per channel (0 none)
 };
 [[vk::push_constant]] PushData PC;
 
@@ -155,10 +156,12 @@ void AlphaTest(float alpha) {
     if (!pass) discard;
 }
 
-// PS epilogue shared by every shader: alpha test, then D3D9 fixed-function fog.
-float4 Epilogue(float4 c, float fog) {
+// PS epilogue shared by every shader: alpha test, then D3D9 fixed-function fog, then [port] the background scene's dither.
+float4 Epilogue(float4 c, float fog, float2 pixel) {
     AlphaTest(c.a);
     if ((PC.Flags & 1u) != 0u) c.rgb = lerp(FogColor.rgb, c.rgb, fog);
+    const uint bits = (PC.Flags >> 4u) & 15u;
+    if (bits != 0u) c.rgb = DitherUnorm(c.rgb, pixel, 1.0 / float((1u << bits) - 1u));
     return c;
 }
 

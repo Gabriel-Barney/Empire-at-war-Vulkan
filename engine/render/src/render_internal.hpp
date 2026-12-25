@@ -195,6 +195,7 @@ struct RendererCore::Built {
     std::vector<VkDescriptorSet> xset0, xset1;
     std::vector<shaderxlat::TranslatedPush> xpush;
     bool fog = false;  // scene fog of the lighting the list was built with (hot-set / FF push flag)
+    uint32_t dither_bits = 0;  // [port] bits per channel the draws dither for (shaderxlat::push_dither): the background scene
     double cull_ms = 0, sort_ms = 0, fill_ms = 0;
     struct Run {  // consecutive draws of one kind among the Water .. Bloom buckets of the main scene
         enum class Kind : uint8_t { Meshes, Hook, Lasers };
@@ -329,16 +330,21 @@ void begin_target(const rhi::DeviceFns& fn, VkCommandBuffer cmd, rhi::RenderTarg
 rhi::CopyImage copy_of(const rhi::RenderTarget& t, rhi::ImageState after);
 // First item index whose bucket is >= b (items are sorted by bucket).
 size_t bucket_begin(const std::vector<RendererCore::Built::Item>& items, PhaseBucket b);
-// [port] The step of a UNORM colour target (1 / (2^bits - 1)), the dither a pass adds before writing it (shaders/dither.hlsli);
-// 0 for float and sRGB targets, whose steps are not even in the shader's output.
-constexpr float unorm_dither_step(VkFormat f) {
+// [port] Bits per colour channel of a UNORM target, for the dither a pass adds before writing it (engine/materials/shaders/
+// dither.hlsli); 0 for float and sRGB targets, whose steps are not even in the shader's output.
+constexpr uint32_t unorm_dither_bits(VkFormat f) {
     switch (f) {
     case VK_FORMAT_R8G8B8A8_UNORM:
-    case VK_FORMAT_B8G8R8A8_UNORM: return 1.0f / 255.0f;
+    case VK_FORMAT_B8G8R8A8_UNORM: return 8;
     case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
-    case VK_FORMAT_A2R10G10B10_UNORM_PACK32: return 1.0f / 1023.0f;
-    default: return 0.0f;
+    case VK_FORMAT_A2R10G10B10_UNORM_PACK32: return 10;
+    default: return 0;
     }
+}
+// The step of that target, 1 / (2^bits - 1); 0 = no dither.
+constexpr float unorm_dither_step(VkFormat f) {
+    const uint32_t bits = unorm_dither_bits(f);
+    return bits ? 1.0f / static_cast<float>((1u << bits) - 1u) : 0.0f;
 }
 }  // namespace detail
 

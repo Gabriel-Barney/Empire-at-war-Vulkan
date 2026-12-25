@@ -17,6 +17,12 @@ constexpr float kInf = std::numeric_limits<float>::infinity();
 
 float sat(float x) { return std::fmin(std::fmax(x, 0.0f), 1.0f); }
 float clampf(float x, float lo, float hi) { return std::fmin(std::fmax(x, lo), hi); }
+// PCG hash of engine/materials/shaders/dither.hlsli.
+uint32_t dither_hash(uint32_t v) {
+    const uint32_t s = v * 747796405u + 2891336453u;
+    const uint32_t w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (w >> 22u) ^ w;
+}
 float lmul(float a, float b) { return (a == 0.0f || b == 0.0f) ? 0.0f : a * b; }
 F4 lmul4(const F4& a, const F4& b) { return {lmul(a[0], b[0]), lmul(a[1], b[1]), lmul(a[2], b[2]), lmul(a[3], b[3])}; }
 float dp3(const F4& a, const F4& b) {
@@ -816,7 +822,7 @@ bool Interpreter::run_ps(const PsInputs& inputs, const ConstantState& constants,
         return true;
     }
     F4 c = prog_.ps1() ? f.r[0] : f.oC[0];
-    // Epilogue: alpha test, then fog.
+    // Epilogue: alpha test, then fog, then dither.
     if (push.alpha_func < 7u) {
         const uint32_t a = static_cast<uint32_t>(std::floor(sat(c[3]) * 255.0f + 0.5f));
         const uint32_t r = push.alpha_ref;
@@ -847,6 +853,12 @@ bool Interpreter::run_ps(const PsInputs& inputs, const ConstantState& constants,
             fg = sat(fg);
         }
         for (size_t i = 0; i < 3; ++i) c[i] = push.fog_color[i] + fg * (c[i] - push.fog_color[i]);
+    }
+    if (const uint32_t bits = (push.flags & kPushDitherMask) >> kPushDitherShift) {  // [port] engine/materials/shaders/dither.hlsli
+        const uint32_t x = static_cast<uint32_t>(inputs.frag_pos[0]), y = static_cast<uint32_t>(inputs.frag_pos[1]);
+        const float u = static_cast<float>(dither_hash(x ^ dither_hash(y)) >> 8u) / 16777216.0f;
+        const float noise = (u - 0.5f) * (0.9f / static_cast<float>((1u << bits) - 1u));
+        for (size_t i = 0; i < 3; ++i) c[i] += noise;
     }
     out.color[0] = c;
     for (size_t i = 1; i < 4; ++i) out.color[i] = f.oC[i];

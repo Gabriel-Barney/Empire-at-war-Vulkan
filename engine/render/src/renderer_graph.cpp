@@ -701,6 +701,10 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
     if (!sky.empty()) {
         DrawStats sst;
         if (!build_sky(frame, view, sky, mode, opts, skyb, sky_storage_[0], sst)) return false;
+        // [port: Gabriel] docs/DECISIONS.md "Graphics and display": the backdrop's coarse, hugely magnified textures give ramps
+        // of many pixels per level; dithered, its opaque and additive layers average to their true colour instead of showing
+        // contour lines (an alpha-blended layer's noise is scaled by its alpha). No other draw list dithers.
+        skyb.dither_bits = unorm_dither_bits(tg_.scene.color().vk_format());
         st.sky_draws = static_cast<uint32_t>(skyb.items.size());
     }
     const auto t1 = clock::now();
