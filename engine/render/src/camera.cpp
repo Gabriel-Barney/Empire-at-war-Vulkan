@@ -106,6 +106,51 @@ void OrbitCamera::clip_planes(float& zn, float& zf) const {
     zn = std::max(distance - radius * 1.5f, zf * 1e-4f);
 }
 
+Mat4 eye_view_proj(const ViewMatrices& v) {
+    double view[4][4];
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 4; ++j) view[i][j] = v.view.m[i][j];
+        view[i][3] += view[i][0] * v.eye.x + view[i][1] * v.eye.y + view[i][2] * v.eye.z;
+    }
+    Mat4 r;
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j) {
+            double s = 0;
+            for (int k = 0; k < 4; ++k) s += v.proj.m[i][k] * view[k][j];
+            r.m[i][j] = static_cast<float>(s);
+        }
+    return r;
+}
+
+Mat3x4 eye_relative(const Mat3x4& world, const Float3& eye) {
+    Mat3x4 r = world;
+    r.m[0][3] -= eye.x;
+    r.m[1][3] -= eye.y;
+    r.m[2][3] -= eye.z;
+    return r;
+}
+
+namespace {
+// Near and far both moved by -bias * near, then `depth` added to every depth. Positive values push the geometry away.
+ViewMatrices depth_biased(const ViewMatrices& v, float bias, float depth) {
+    const float m22 = v.proj.m[2][2], m23 = v.proj.m[2][3];
+    // m22 = far / (near - far), m23 = near * m22. Moving both planes by
+    // -bias * near leaves their difference unchanged. Apply that shift directly
+    // since recovering far divides by zero when the space camera rounds m22 to -1.
+    const float near_z = m23 / m22;
+    ViewMatrices b = v;
+    b.proj.m[2][2] = m22 - bias * (m22 + 1.0f);
+    b.proj.m[2][3] = near_z * (1.0f - bias) * b.proj.m[2][2];
+    b.proj.m[2][2] -= depth;  // w = -z_view
+    b.view_proj = b.proj * b.view;
+    return b;
+}
+}  // namespace
+
+ViewMatrices shadow_volume_view(const ViewMatrices& v) { return depth_biased(v, 0.001f, 8.0f * 0x1p-24f); }
+
+ViewMatrices silhouette_view(const ViewMatrices& v) { return depth_biased(v, -0.01f, 0.0f); }
+
 ViewMatrices make_view(const OrbitCamera& cam, uint32_t width, uint32_t height) {
     ViewMatrices v;
     v.width = width ? width : 1;
@@ -181,7 +226,7 @@ void fill_frame_cb(const ViewMatrices& v, float t, materials::FrameCB& o) {
     o = {};
     rows4(v.view, o.view);
     rows4(v.proj, o.proj);
-    rows4(v.view_proj, o.view_proj);
+    rows4(eye_view_proj(v), o.view_proj_eye);
     rows4(v.view_inv, o.view_inv);
     o.eye_pos = {v.eye.x, v.eye.y, v.eye.z, 1.0f};
     const float w = static_cast<float>(v.width), h = static_cast<float>(v.height);

@@ -310,7 +310,7 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
     const auto t0 = clock::now();
     const bool par = opts.threads > 1 && desc_.js != nullptr;
     const uint32_t n_inst = static_cast<uint32_t>(instances.size());
-    out.set0 = out.set0_shadow = VK_NULL_HANDLE;  // `out` is a reused list
+    out.set0 = {};  // `out` is a reused list
     if (!bc_) bc_ = std::make_unique<BuildCache>();
     BuildCache& bc = *bc_;
     if (++bc.stamp == 0) {  // wrapped: no stale stamp may equal a new one
@@ -827,14 +827,17 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
         for (std::vector<Mat3x4>& pal : bc.palettes) pal.reserve(max_pal);
     }
     bc.xts.clear();
+    std::array<bool, kDrawCameras> translated_in{}, built_in{};  // the cameras the draws of each kind use
     for (size_t i = 0; i < n; ++i) {
+        (items[i].tp ? translated_in : built_in)[draw_camera(*groups[items[i].group].g)] = true;
         XTemplate* xt = items[i].tp ? items[i].xt : nullptr;
         if (xt && xt->stamp != stamp) {
             xt->stamp = stamp;
             bc.xts.push_back(xt);
         }
     }
-    EngineFrame ef{};
+    const std::array<ViewMatrices, kDrawCameras> cameras{view, shadow_volume_view(view), silhouette_view(view)};
+    std::array<EngineFrame, kDrawCameras> efs{};
     std::vector<uint32_t>& xreg_vs = bc.xreg_vs;
     std::vector<uint32_t>& xreg_ps = bc.xreg_ps;
     rhi::UniformAlloc xvs_block, xps_block;
@@ -846,12 +849,13 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
         out.xset0.assign(n, VK_NULL_HANDLE);
         out.xset1.assign(n, VK_NULL_HANDLE);
         out.xpush.assign(n, shaderxlat::TranslatedPush{});
-        engine_frame(view, scene_lights(), ef);  // SH once per build (cached per light set)
+        for (size_t c = 0; c < kDrawCameras; ++c)
+            if (translated_in[c]) engine_frame(cameras[c], scene_lights(), efs[c]);  // SH once per build (cached per light set)
         for_range(desc_.js, par, static_cast<uint32_t>(bc.xts.size()), 4, [&](uint32_t b, uint32_t e) {
             const uint32_t thread = par && desc_.js ? desc_.js->current_slot() : 0u;
             auto lease = frame.claim_writer(thread);
             for (uint32_t k = b; k < e; ++k)
-                if (!xt_prepare(*bc.xts[k], frame, thread, ef, pixel_offset, out.fog)) xfail = true;
+                if (!xt_prepare(*bc.xts[k], frame, thread, efs[draw_camera(*bc.xts[k]->g)], pixel_offset, out.fog)) xfail = true;
         });
         // Q3: per-draw register images - one block per stage, images in item order (each instanced run's consecutive:
         // instance k of a run reads k images past the head's).
@@ -974,7 +978,8 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
                 push.flags |= (vs_draw ? shaderxlat::kPushInstancedVs : 0u) | (ps_draw ? shaderxlat::kPushInstancedPs : 0u);
                 if (vs_draw || ps_draw || vib_draw || pib_draw) {
                     EngineParams ep;
-                    translated_draw_params(*gr.inst, g, view, ef, bc.palettes[thread], ep, xt->draw_mask);
+                    const DrawCamera cam = draw_camera(g);
+                    translated_draw_params(*gr.inst, g, cameras[cam], efs[cam], bc.palettes[thread], ep, xt->draw_mask);
                     const DrawLookupCtx ctx{&ep, g.params.get(), gr.inst, g.effect->effect.get(), xt->src.data(), &g};
                     // Straight into the frame ring (write-only: template copy + patched registers).
                     auto image = [](const rhi::UniformAlloc& block, uint32_t first, const shaderxlat::ShaderInterface& iface) {
@@ -1104,33 +1109,16 @@ bool RendererCore::build(rhi::Frame& frame, const ViewMatrices& view, std::span<
     }
     const rhi::BufferRange draws_r{da.buffer, da.offset, std::max<size_t>(n, 1) * sizeof(materials::DrawData)};
     const rhi::BufferRange bones_r{ba.buffer, ba.offset, std::max<uint32_t>(bones, 1) * sizeof(materials::BoneMatrix)};
-    rhi::BufferRange frame_cb;
-    if (!upload_frame_cb(frame, fcb, frame_cb)) return false;
-    out.set0 = frame.descriptors(0).allocate(hot_.buffers());
-    if (!out.set0) return false;
     const rhi::BufferRange sto[rhi::kHotStorageBuffers] = {draws_r, mats_r, bones_r, ff_r};
-    rhi::write_hot_buffers(*ctx_, out.set0, frame_cb, sto);
-    // Shadow bucket: camera z-bias 0.001 (near and far both moved by -0.001 near, legacy docs/re/RENDER.md 3.3).
-    bool any_shadow = false;
-    for (const Item& itm : items) any_shadow = any_shadow || itm.bucket == PhaseBucket::Shadow;
-    if (any_shadow) {
-        const float m22 = view.proj.m[2][2], m23 = view.proj.m[2][3];
-        // m22 = far / (near - far), m23 = near * m22. Moving both planes by
-        // -bias * near leaves their difference unchanged. Apply that shift directly
-        // since recovering far divides by zero when the space camera rounds m22 to -1.
-        constexpr float bias = 0.001f;
-        const float near_z = m23 / m22;
-        ViewMatrices sv = view;
-        sv.proj.m[2][2] = m22 - bias * (m22 + 1.0f);
-        sv.proj.m[2][3] = near_z * (1.0f - bias) * sv.proj.m[2][2];
-        sv.view_proj = sv.proj * sv.view;
-        materials::FrameCB scb;
-        frame_constants(sv, kFcbScene, scb);
-        rhi::BufferRange shadow_cb;
-        if (!upload_frame_cb(frame, scb, shadow_cb)) return false;
-        out.set0_shadow = frame.descriptors(0).allocate(hot_.buffers());
-        if (!out.set0_shadow) return false;
-        rhi::write_hot_buffers(*ctx_, out.set0_shadow, shadow_cb, sto);
+    built_in[kSceneCamera] = true;  // the TAA pass reads the scene's too
+    for (size_t c = 0; c < kDrawCameras; ++c) {
+        if (!built_in[c]) continue;
+        if (c != kSceneCamera) frame_constants(cameras[c], kFcbScene, fcb);
+        rhi::BufferRange frame_cb;
+        if (!upload_frame_cb(frame, fcb, frame_cb)) return false;
+        out.set0[c] = frame.descriptors(0).allocate(hot_.buffers());
+        if (!out.set0[c]) return false;
+        rhi::write_hot_buffers(*ctx_, out.set0[c], frame_cb, sto);
     }
     const auto t3 = clock::now();
     out.cull_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
@@ -1174,7 +1162,13 @@ void RendererCore::record_items(VkCommandBuffer cmd, const Built& b, size_t begi
     VkPipeline bound = VK_NULL_HANDLE;
     bool dyn_set = false;
     materials::DynamicState dyn_bound{};
-    static const materials::DynamicState kDefaultDyn{};
+    const auto dynamic_of = [](const Built::Item& it, const GpuSubmesh& g) {
+        materials::DynamicState d = it.pass < 0 ? materials::DynamicState{} : g.passes[static_cast<size_t>(it.pass)].pass->dynamic;
+        // [port] A large face seen nearly edge-on: where its pixels fall differs a little between the passes
+        // (docs/DECISIONS.md "Shadow volumes and silhouettes keep clear of their own surface").
+        if (draw_camera(g) == kShadowCamera) d.slope_scaled_depth_bias += 0.25f;
+        return d;
+    };
     const auto dyn_differs = [](const materials::DynamicState& a, const materials::DynamicState& b_st) noexcept {
         return a.stencil_ref != b_st.stencil_ref || a.stencil_read_mask != b_st.stencil_read_mask ||
                a.stencil_write_mask != b_st.stencil_write_mask || a.blend_factor != b_st.blend_factor ||
@@ -1215,7 +1209,7 @@ void RendererCore::record_items(VkCommandBuffer cmd, const Built& b, size_t begi
                 fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, tl, 1, 1, &b.xset1[i], 0, nullptr);
                 bound_xset1 = b.xset1[i];
             }
-            const materials::DynamicState& dyn = g.passes[static_cast<size_t>(it.pass)].pass->dynamic;
+            const materials::DynamicState dyn = dynamic_of(it, g);
             if (!dyn_set || dyn_differs(dyn, dyn_bound)) {
                 cmd_set_dynamic_state(fn, cmd, dyn, depth_fmt);
                 dyn_bound = dyn;
@@ -1243,8 +1237,7 @@ void RendererCore::record_items(VkCommandBuffer cmd, const Built& b, size_t begi
             i += count;
             continue;
         }
-        // Shadow volumes use the z-biased frame constants (legacy docs/re/RENDER.md 3.3).
-        const VkDescriptorSet want = it.bucket == PhaseBucket::Shadow && b.set0_shadow ? b.set0_shadow : b.set0;
+        const VkDescriptorSet want = b.set0[draw_camera(g)];
         if (want != hot_bound) {
             const VkDescriptorSet sets[2] = {want, bindless_};
             fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
@@ -1253,7 +1246,7 @@ void RendererCore::record_items(VkCommandBuffer cmd, const Built& b, size_t begi
             bound_xset0 = VK_NULL_HANDLE;
             bound_xset1 = VK_NULL_HANDLE;
         }
-        const materials::DynamicState& dyn = it.pass < 0 ? kDefaultDyn : g.passes[static_cast<size_t>(it.pass)].pass->dynamic;
+        const materials::DynamicState dyn = dynamic_of(it, g);
         if (!dyn_set || dyn_differs(dyn, dyn_bound)) {
             cmd_set_dynamic_state(fn, cmd, dyn, depth_fmt);
             dyn_bound = dyn;

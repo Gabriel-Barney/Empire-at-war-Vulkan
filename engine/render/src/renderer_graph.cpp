@@ -1248,18 +1248,18 @@ bool RendererCore::render(rhi::Frame& frame, VkCommandBuffer primary, const Pass
         // #1374 the reactive mask's draws: the scene hook's small additive / weather particles (the mask is cleared either way).
         SceneHook* const reactive = opts.taa_reactive ? hook : nullptr;
         if (xess_on) {  // [port] XeSS: the same inputs as FSR, then the upscale into xess_->output()
-            fsr_out = taa_->upscale_inputs(frame, primary, out, b.set0, reactive, &view) &&
+            fsr_out = taa_->upscale_inputs(frame, primary, out, b.set0[kSceneCamera], reactive, &view) &&
                       xess_->dispatch(primary, out, *taa_, taa_->history_reset());
             st.xess = fsr_out;
             st.taa_reset = fsr_out && taa_->history_reset();
         } else if (fsr_on) {  // [port] FSR: motion vectors + depth of the resolved scene, then the upscale into fsr_->output()
-            fsr_out = taa_->upscale_inputs(frame, primary, out, b.set0, reactive, &view) &&
+            fsr_out = taa_->upscale_inputs(frame, primary, out, b.set0[kSceneCamera], reactive, &view) &&
                       fsr_->dispatch(primary, out, *taa_, opts.fsr_sharpness, opts.frame_ms, taa_->history_reset());
             st.fsr = fsr_out;
             st.taa_reset = fsr_out && taa_->history_reset();
         } else {
             st.taa = taa_->resolve(frame, primary, out, opts.taa_sharpen,
-                                   opts.taa_weight >= 0.0f ? opts.taa_weight : kTaaCurrentWeight, b.set0, reactive, &view);
+                                   opts.taa_weight >= 0.0f ? opts.taa_weight : kTaaCurrentWeight, b.set0[kSceneCamera], reactive, &view);
             st.taa_reset = st.taa && taa_->history_reset();
         }
         st.taa_movers = taa_->last_movers();

@@ -24,7 +24,7 @@
 [[vk::binding(0, 0)]] cbuffer FrameCB {
     float4 View[4];
     float4 Proj[4];
-    float4 ViewProj[4];
+    float4 ViewProjEye[4];    // of a position relative to EyePos: WorldToClip()
     float4 ViewInv[4];
     float4 EyePos;
     float4 ResolutionConstants;
@@ -104,6 +104,10 @@ float3 SafeNormalize(float3 v) {
 }
 
 float4 Mul4(float4 m[4], float4 v) { return float4(dot(m[0], v), dot(m[1], v), dot(m[2], v), dot(m[3], v)); }
+
+// Relative to the eye: thousands of units from the origin, rounding in a world-space product exceeds the shadow volumes' depth
+// bias (#2117).
+float4 WorldToClip(float3 wp) { return Mul4(ViewProjEye, float4(wp - EyePos.xyz, 1.0)); }
 
 // Per-vertex SH irradiance n^T M n for the three colour channels (register image of float4x4[3]).
 float3 SphIrradiance(float4 M[12], float3 n) {

@@ -34,7 +34,7 @@ VSOut VSMain(VSIn i) {
 #endif
     float3 wp = XformPoint(r0, r1, r2, i.pos);
     VSOut o;
-    o.pos = Mul4(ViewProj, float4(wp, 1.0));
+    o.pos = WorldToClip(wp);
     o.uv = i.uv;
     o.col = i.col * d.LightScale;
     o.mat = d.MaterialIndex;

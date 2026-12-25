@@ -32,7 +32,7 @@ VSOut VSMain(VSIn v, uint iid : SV_InstanceID) {
     const float darken = 0.7;
 #endif
     o.Color0 = m.Diffuse - back * darken * m.Diffuse;
-    o.Pos = Mul4(ViewProj, float4(wp, 1.0));
+    o.Pos = WorldToClip(wp);
     return o;
 }
 

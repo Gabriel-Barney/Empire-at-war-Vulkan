@@ -312,8 +312,52 @@ void test_camera() {
     CHECK(top.y > 0.0f && top.y <= 1.0f);
     materials::FrameCB cb;
     render::fill_frame_cb(vm, 1.5f, cb);
-    CHECK(near_eq(cb.view_proj[3].z, vm.view_proj.m[3][2]) && near_eq(cb.time_pad.x, 1.5f));
+    CHECK(near_eq(cb.view_proj_eye[3].z, vm.view_proj.m[3][2]) && near_eq(cb.time_pad.x, 1.5f));
     CHECK(near_eq(cb.resolution_constants.x, 1600.0f) && near_eq(cb.resolution_constants.w, 0.5f / 900.0f));
+
+    {   // #2117: a caster's front cap stays behind the surface it is made from and a unit's silhouette in front of it, also with
+        // a near clip of 1 and thousands of units from the origin (a Thrawn's Revenge land map), whichever way the shaders
+        // make their clip positions.
+        uint32_t cap_in_front = 0, cap_in_front_vp = 0, silhouette_behind = 0;
+        for (int i = 0; i < 400; ++i) {
+            const auto step = static_cast<float>(i);
+            render::OrbitCamera orbit;
+            orbit.target = {4300.0f + 0.37f * step, 7300.0f + 0.61f * step, 20.0f};
+            orbit.yaw = 0.8f + 0.004f * step;
+            orbit.pitch = 0.6f;
+            orbit.distance = 300.0f + 10.0f * step;
+            const render::ViewMatrices lv = render::make_view(orbit, 1920, 1080, 1.0f, 15007.5f);
+            const render::ViewMatrices sil = render::silhouette_view(lv);
+            materials::FrameCB scene, shadow;
+            render::fill_frame_cb(lv, 0.0f, scene);
+            render::fill_frame_cb(render::shadow_volume_view(lv), 0.0f, shadow);
+            render::Mat3x4 world;
+            world.m[0][0] = world.m[1][1] = 0.8f;
+            world.m[0][1] = -0.6f;
+            world.m[1][0] = 0.6f;
+            world.m[0][3] = orbit.target.x - 60.3f;
+            world.m[1][3] = orbit.target.y + 41.7f;
+            const render::Float4 vertex{23.17f, -31.91f, 57.43f, 1.0f};
+            const render::Float4 at = render::Mat4::from(world) * vertex;
+            auto depth = [&at](const materials::FrameCB& f) {  // WorldToClip() in common.hlsli
+                const float rx = at.x - f.eye_pos.x, ry = at.y - f.eye_pos.y, rz = at.z - f.eye_pos.z;
+                auto row = [&](const materials::float4& r) { return r.x * rx + r.y * ry + r.z * rz + r.w; };
+                return row(f.view_proj_eye[2]) / row(f.view_proj_eye[3]);
+            };
+            const render::Mat3x4 near_world = render::eye_relative(world, lv.eye);
+            const render::Float4 wvp = render::eye_view_proj(lv) * render::Mat4::from(near_world) * vertex;
+            const render::Float4 sil_wvp = render::eye_view_proj(sil) * render::Mat4::from(near_world) * vertex;
+            const render::Float4 sil_vp = sil.view_proj * at;
+            const float surface = depth(scene), cap = depth(shadow);
+            const render::Float4 vp = lv.view_proj * at;  // a translated effect that binds VIEWPROJECTION
+            if (cap <= surface || cap <= wvp.z / wvp.w) ++cap_in_front;
+            if (cap <= vp.z / vp.w) ++cap_in_front_vp;
+            if (sil_wvp.z / sil_wvp.w >= surface || sil_vp.z / sil_vp.w >= surface) ++silhouette_behind;
+        }
+        std::printf("camera: front cap in front of its surface in %u of 400 views, %u through VIEWPROJECTION\n", cap_in_front, cap_in_front_vp);
+        // Such an effect still rounds in world space, so a rare view may fail. The old arithmetic did in 16 of these.
+        CHECK(cap_in_front == 0 && silhouette_behind == 0 && cap_in_front_vp < 4);
+    }
 
     {   // Background camera (legacy docs/re/SPACE_AND_OPEN.md D.7 2) = the main camera except near 10 / far 100000: same view,
         // eye, view_inv and FOV terms (bit for bit), only the depth terms differ.
