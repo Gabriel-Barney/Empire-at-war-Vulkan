@@ -19,6 +19,7 @@ namespace alamo_headless {
 struct CrcOutSpec {
     uint32_t checkpoint = 0;     // 0: full v1 log
     std::vector<uint64_t> keep;  // extra ticks to store (v2 only)
+    uint64_t ring = 0;           // --crc-ring: newest records kept in memory (0: all; never with --crc-out)
 
     void add_keep(const std::string& list) {
         size_t start = 0;
@@ -39,6 +40,25 @@ inline CrcOutSpec& crc_out_spec() {
 inline bool save_crc_log(const alamo::CrcLog& log, const std::string& path, std::string* err) {
     const CrcOutSpec& s = crc_out_spec();
     return s.checkpoint != 0 ? log.checkpointed(s.checkpoint, s.keep).save(path, err) : log.save(path, err);
+}
+
+// --crc-convert IN OUT: rewrites a CRC log as a checkpoint log (every 64 ticks unless --crc-checkpoint was given).
+inline int convert_crc_log(const std::string& in_path, const std::string& out_path) {
+    alamo::CrcLog log;
+    std::string err;
+    if (!alamo::CrcLog::load(in_path, log, &err)) {
+        std::fprintf(stderr, "%s: %s\n", in_path.c_str(), err.c_str());
+        return 2;
+    }
+    const CrcOutSpec& spec = crc_out_spec();
+    const alamo::CrcLog out = log.checkpointed(spec.checkpoint != 0 ? spec.checkpoint : 64u, spec.keep);
+    if (!out.save(out_path, &err)) {
+        std::fprintf(stderr, "%s\n", err.c_str());
+        return 2;
+    }
+    std::printf("wrote %s (%zu of %zu records, checkpoint %u)\n", out_path.c_str(), out.records.size(), log.records.size(),
+                out.checkpoint);
+    return 0;
 }
 
 // --golden F, shared by the run modes (not --bench, which has its own flow): compares `log` with the golden CRC log at

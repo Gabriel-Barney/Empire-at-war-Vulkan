@@ -150,7 +150,7 @@ int main(int argc, char** argv) {
         else if (a == "--workers") workers = std::atoi(next().c_str());
         else if (a == "--no-galactic-ai") spec.galactic_ai = false;
         else if (a == "--no-tactical-ai") spec.tactical_ai = false;
-        else if (a == "--trace-galactic") trace_galactic = true;
+        else if (a == "--trace-galactic") trace_galactic = spec.ai_decision_log = true;
         else if (a.find('=') != std::string::npos) args.push_back(a);
         else return usage();
     }

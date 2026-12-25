@@ -136,6 +136,7 @@ if(TARGET alamo_lua AND TARGET alamo_lua_vm AND TARGET alamo_galactic_sim)
              COMMAND ${CMAKE_COMMAND} -DHEADLESS=$<TARGET_FILE:alamo_headless> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/n1_story_size_late.alsv
                      -DSAVE_AT=216000 -DMAX_FILE=120000 -DMAX_RAW=800000 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/story_save_size.cmake)
     set_tests_properties(alamo_ai_story_save_size_late PROPERTIES TIMEOUT 600 SKIP_REGULAR_EXPRESSION "SKIP: ")
+    alamo_asan_test_limits(alamo_ai_story_save_size_late TIMEOUT 4800)  # #2094: 2372 s
     alamo_label_slow(alamo_ai_story_save_size_late)
   endif()
 endif()
