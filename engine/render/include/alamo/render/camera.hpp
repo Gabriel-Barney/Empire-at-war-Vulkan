@@ -62,6 +62,20 @@ struct ViewMatrices {
     Float3 eye;
     uint32_t width = 1, height = 1;
 };
+// proj x view for a position relative to `eye`. Far from the origin, view_proj's translation and its product with a world
+// position round by more than the shadow volumes' depth bias, so the built-in mesh shaders and every WVP use this (#2117).
+Mat4 eye_view_proj(const ViewMatrices& v);
+// `world` with its translation relative to `eye`: eye_view_proj(v) * eye_relative(world, v.eye) is the draw's WVP.
+Mat3x4 eye_relative(const Mat3x4& world, const Float3& eye);
+// The camera of the shadow volumes: near and far both moved by -0.001 near (legacy docs/re/RENDER.md 3.3), so a caster's
+// front cap falls behind the surface it is made from. [port] Plus 8 steps of a float depth buffer: the port's passes round
+// apart by up to about 5, more than the original's offset is worth beyond some 3,300 x near (docs/DECISIONS.md "Shadow
+// volumes and silhouettes keep clear of their own surface").
+ViewMatrices shadow_volume_view(const ViewMatrices& v);
+// [port] The camera of the occlusion silhouettes, which draw where a unit is behind the depth buffer: closer by about 1% of
+// the distance, so a unit is never behind itself (docs/DECISIONS.md "Shadow volumes and silhouettes keep clear of their
+// own surface").
+ViewMatrices silhouette_view(const ViewMatrices& v);
 ViewMatrices make_view(const OrbitCamera& cam, uint32_t width, uint32_t height);
 // Same with explicit clip planes (the tactical camera: Near_Clip 10 / Far_Clip 7000, legacy docs/re/RENDER.md 3.4).
 ViewMatrices make_view(const OrbitCamera& cam, uint32_t width, uint32_t height, float znear, float zfar);

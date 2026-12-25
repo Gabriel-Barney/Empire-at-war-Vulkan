@@ -58,7 +58,7 @@ VSOut VSMain(VSIn v, uint iid : SV_InstanceID) {
     float h = v.Pos.z * v.Pos.z * BendVector.w;
     wp += BendVector.xyz * m.Specular.w * h;
 #endif
-    float4 clip = Mul4(ViewProj, float4(wp, 1.0));
+    float4 clip = WorldToClip(wp);
     o.Pos = clip;
     o.DrawId = drawId;
     o.LightTS = float3(0, 0, 1);

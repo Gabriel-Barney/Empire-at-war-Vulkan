@@ -22,7 +22,8 @@ void matrix_rows_from_d3dx(const float* d3dx16, float4* out_rows, int rows = 4);
 
 // set 0, binding 0 - per view / phase. 992 bytes.
 struct FrameCB {
-    float4 view[4], proj[4], view_proj[4], view_inv[4];  // VIEW, PROJECTION, VIEWPROJECTION, VIEWINVERSE
+    // VIEW, PROJECTION, VIEWPROJECTION of a position relative to eye_pos (render::eye_view_proj), VIEWINVERSE
+    float4 view[4], proj[4], view_proj_eye[4], view_inv[4];
     float4 eye_pos;                 // EYE_POSITION (world)
     float4 resolution_constants;    // RESOLUTION_CONSTANTS
     float4 fog_vals_fade_vals;      // FOG_VALS.xy, DISTANCE_FADE_VALS.xy
@@ -48,7 +49,7 @@ struct FrameCB {
 };
 static_assert(offsetof(FrameCB, view) == 0);
 static_assert(offsetof(FrameCB, proj) == 64);
-static_assert(offsetof(FrameCB, view_proj) == 128);
+static_assert(offsetof(FrameCB, view_proj_eye) == 128);
 static_assert(offsetof(FrameCB, view_inv) == 192);
 static_assert(offsetof(FrameCB, eye_pos) == 256);
 static_assert(offsetof(FrameCB, fog_vals_fade_vals) == 288);

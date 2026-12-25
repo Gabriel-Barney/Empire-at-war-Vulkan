@@ -18,7 +18,9 @@
 [[vk::binding(0, 0)]] cbuffer FrameCB {
     float4 View[4];
     float4 Proj[4];
-    float4 ViewProj[4];
+    float4 ViewProjEye[4];
+    float4 ViewInv[4];
+    float4 EyePos;
 };
 
 struct DrawData {
@@ -48,8 +50,9 @@ struct VelPush {
 };
 [[vk::push_constant]] VelPush PC;
 
-// Depth nudge towards the camera (NDC): the scene's own shaders round differently from this one.
-static const float kDepthBias = 3e-6;
+// Depth nudge towards the camera (NDC): the scene's own shaders round differently from this one. The most, about 5.3e-6, is a
+// translated skinned effect, which goes through world space, far from the origin of a map with a near clip of 1 (#2117).
+static const float kDepthBias = 6e-6;
 
 struct VSIn {
     [[vk::location(0)]] float3 Pos : POSITION;
@@ -74,7 +77,8 @@ VSOut VSMain(VSIn i) {
 #endif
     const float4 w = float4(dot(r0, p1), dot(r1, p1), dot(r2, p1), 1.0);
     VSOut o;
-    o.Pos = float4(dot(ViewProj[0], w), dot(ViewProj[1], w), dot(ViewProj[2], w), dot(ViewProj[3], w));
+    const float4 e = float4(w.xyz - EyePos.xyz, 1.0);  // as WorldToClip() in common.hlsli
+    o.Pos = float4(dot(ViewProjEye[0], e), dot(ViewProjEye[1], e), dot(ViewProjEye[2], e), dot(ViewProjEye[3], e));
     o.Pos.xy += float2(PC.PixelX, PC.PixelY) * o.Pos.w;
     o.Pos.z -= kDepthBias * o.Pos.w;
     o.Prev = float4(dot(PC.Prev[0], w), dot(PC.Prev[1], w), dot(PC.Prev[2], w), dot(PC.Prev[3], w));

@@ -2003,7 +2003,7 @@ static void test_gpu_silhouette(Gpu& g) {
     cam.distance = 8.0f * r;
     cam.fov_x = 0.6f;
     cam.radius = 4.0f * r;
-    const render::ViewMatrices vm = render::make_view(cam, o.w, o.h);
+    render::ViewMatrices vm = render::make_view(cam, o.w, o.h);
     render::Instance in[2];
     in[0].model = in[1].model = &tank;
     in[1].transform.m[1][3] = -3.0f * r;  // the occluder, between the camera and in[0]
@@ -2040,6 +2040,24 @@ static void test_gpu_silhouette(Gpu& g) {
                 dg, db);
     // The hidden tank shows through the nearer one, blended halfway to the instance's colour.
     CHECK(changed > 200 && dr > 0 && dg < 0 && db > 0);
+    {   // #2117: alone, a unit is tinted only where it hides parts of itself (411 pixels here; 699 where the silhouette also
+        // passed the depth test against the surface it is made from), at the origin and thousands of units from it.
+        const auto tinted = [&](const render::Float3& at) {
+            in[0].transform.m[0][3] = at.x;
+            in[0].transform.m[1][3] = at.y;
+            render::OrbitCamera c = cam;
+            c.target = {bs.center.x + at.x, bs.center.y + at.y, bs.center.z};
+            vm = render::make_view(c, o.w, o.h, 1.0f, 15007.5f);
+            const std::vector<uint8_t> plain = frame(false, 1), lit = frame(true, 1);
+            size_t n = 0;
+            for (size_t i = 0; i + 3 < plain.size(); i += 4)
+                n += std::abs(int(plain[i]) - int(lit[i])) + std::abs(int(plain[i + 2]) - int(lit[i + 2])) > 12 ? 1u : 0u;
+            return n;
+        };
+        const size_t near_origin = tinted({0, 0, 0}), far_out = tinted({4500, 7700, 0});
+        std::printf("gpu silhouette: a lone tank has %zu tinted pixels at the origin, %zu far from it\n", near_origin, far_out);
+        CHECK(near_origin < 550 && far_out < 550);
+    }
     g.ring.wait_idle();
     if (up) rr.destroy_model(tank);
     o.destroy(g);

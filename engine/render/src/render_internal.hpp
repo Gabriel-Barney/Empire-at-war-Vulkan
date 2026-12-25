@@ -1,6 +1,7 @@
 // alamo_render - definitions shared by renderer.cpp and world.cpp (not part of the public API).
 #pragma once
 #include <algorithm>
+#include <array>
 #include <climits>
 #include <cstdint>
 #include <memory>
@@ -104,10 +105,18 @@ struct RendererCore::GeoState {
     shaderxlat::TranslatedPush push{};
 };
 
+// Which camera a draw uses. A shadow volume and a silhouette are compared with the depth of the surface they are made from,
+// so theirs are offset from the scene's (shadow_volume_view, silhouette_view).
+enum DrawCamera : uint8_t { kSceneCamera, kShadowCamera, kSilhouetteCamera, kDrawCameras };
+inline DrawCamera draw_camera(const GpuSubmesh& g) {
+    return g.silhouette ? kSilhouetteCamera : g.bucket == PhaseBucket::Shadow ? kShadowCamera : kSceneCamera;
+}
+
 // Per-frame half of the engine parameters of translated draws (D3DX row-major form, legacy docs/re/RENDER.md 2.2): everything
 // that does not depend on the instance. Computed once per build; also the key of the cached register images
 // (XTemplate), compared bytewise. Floats only (no padding).
 struct EngineFrame {
+    Mat4 view_proj_eye;  // render::eye_view_proj, column vectors like every Mat4: the WVP of a draw is made from it
     float view[16], proj[16], view_proj[16], view_inv[16];
     float eye[4], time4[4], resolution[4], fog[4], fade[4], ambient[4];
     float l0_vec[4], l0_dif[4], l0_spec[4], l0_view[4];
@@ -189,8 +198,7 @@ struct RendererCore::Built {
     // back-to-front Transparent / Heat buckets); record_range draws it with one vkCmdDrawIndexed whose
     // instances read DrawData[draw_index + SV_InstanceID] or their own register images. Same order, same rasterisation as one draw per item.
     std::vector<uint32_t> run_end;
-    VkDescriptorSet set0 = VK_NULL_HANDLE;
-    VkDescriptorSet set0_shadow = VK_NULL_HANDLE;  // Shadow bucket: z-biased projection, extrusion distance
+    std::array<VkDescriptorSet, kDrawCameras> set0{};  // the hot set 0 by draw_camera(); null for an offset camera no draw uses
     // Translated items: descriptor sets (shared where the images allow) + push block; other items leave them empty.
     std::vector<VkDescriptorSet> xset0, xset1;
     std::vector<shaderxlat::TranslatedPush> xpush;

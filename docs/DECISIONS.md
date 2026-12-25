@@ -599,6 +599,23 @@ sim redesign (`docs/SIMULATION.md` "Parallel simulation design"; steps P0-P7 of 
 lands every step that moves AI decisions or random draws behind a config flag defaulting to the old path; the default is
 switched in its own commit only after the parity harness shows the new path inside the old path's distribution.
 
+## Five performance systems wait for a scene that needs them
+
+Outcome of #1999 (2026-12-25), pending Gabriel's review.
+
+Measured on a 200 v 200 Thrawn's Revenge fleet battle and two land battles with forces x4 (Ryzen 7 7800X3D, RX 9070 XT;
+tables on #1999). Only data-oriented storage for the hot passes of the tick gets a ticket (#2119). Not built for now:
+
+- **Dynamic resolution**: the GPU frame is 5.5 ms median and 8.4 ms p95 at 3840x2130 in the heaviest scene.
+- **GPU-driven rendering**: cull, sort, fill and recording take 2.4 ms in the fleet battle and 1.2 ms or less on land.
+- **Shadow caching**: shadows are stencil volumes counted into the current view, so there is no map to keep. They are still
+  the largest GPU pass on a mod land map (1.6 of 3.9 ms).
+- **A Lua garbage collection budget**: collection is already spread over ticks; the worst tick spends 1.2 ms on it in a
+  battle and 3.4 ms in the galaxy.
+- **Texture streaming**: the mod uses at most 3.1 GB of video memory and loads a saved battle in under 4 s.
+
+Revisit when a slower GPU or a smaller cache is measured: this machine is fast, and no other was.
+
 ## The AI lane stays off by default
 
 Recommended option of #100 and #638, taken in an unattended run (2026-12-07).
@@ -1222,6 +1239,21 @@ Why, on an RX 9070 XT at 1440p:
   changed nothing measurable.
 
 Revisit if terrain costs clearly more on a weaker GPU, or if a view far beyond the default zoom becomes normal play.
+
+## Shadow volumes and silhouettes keep clear of their own surface
+
+Outcome of #2117 (2026-12-25), pending Gabriel's review.
+
+A stencil shadow volume starts on the surface of its caster, and an occlusion silhouette is the unit drawn again. Both are
+compared with the depth of that surface, so a rounding difference decides whether a unit shades or tints itself.
+
+- **Positions are relative to the camera** in the built-in mesh shaders and in every world-view-projection matrix.
+- **Shadow volumes sit further back** than the original's offset of 0.001 near: 8 steps of a float depth buffer more,
+  and a quarter of the depth slope.
+- **Silhouettes sit closer** by about 1% of the distance. The original has no such offset.
+
+Why: a mod map with a near clip of 1 has the camera thousands of units from the origin. One float step there is as
+large as the original's offset, and whole rocks went dark for single frames.
 
 ## GPU device loss: save, say so, exit
 

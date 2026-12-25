@@ -90,7 +90,7 @@ VSOut VSMain(VSIn v, uint iid : SV_InstanceID) {
     float4 r0, r1, r2;
     WorldRows(d, boneW, r0, r1, r2);   // DrawData.World, or Bones[BoneBase + trunc(NORMAL.w)] (SKINNED)
     float3 wp = XformPoint(r0, r1, r2, v.Pos);
-    float4 clip = Mul4(ViewProj, float4(wp, 1.0));
+    float4 clip = WorldToClip(wp);
     o.Pos = clip;
     o.DrawId = drawId;
 #ifdef FF_COLOR

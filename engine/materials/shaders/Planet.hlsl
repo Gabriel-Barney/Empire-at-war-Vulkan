@@ -38,7 +38,7 @@ VSOut VSMain(VSIn v, uint iid : SV_InstanceID) {
     float3 L = Light0Vector.xyz;
     float3 E = SafeNormalize(EyePos.xyz - wp);
     float3 H = SafeNormalize(E + L);
-    float4 clip = Mul4(ViewProj, float4(wp, 1.0));
+    float4 clip = WorldToClip(wp);
     o.Pos = clip;
     o.DrawId = drawId;
     o.LightTS = SafeNormalize(float3(dot(L, T), dot(L, B), dot(L, wn)));

@@ -225,7 +225,7 @@ void make_engine_draw(const Mat3x4& world3, const Instance& inst, const ViewMatr
         if (has(Src::WorldView)) to_d3dx(world_view, e.world_view);
         if (has(Src::WorldViewInv)) to_d3dx(general_inverse(world_view), e.world_view_inv);
     }
-    if (need_wvp) to_d3dx(v.view_proj * world, e.wvp);
+    if (need_wvp) to_d3dx(f.view_proj_eye * Mat4::from(eye_relative(world3, v.eye)), e.wvp);
     if (need_winv) {
         const Mat4 world_inv = general_inverse(world);
         if (has(Src::WorldInv)) to_d3dx(world_inv, e.world_inv);
@@ -633,6 +633,7 @@ void RendererCore::engine_frame(const ViewMatrices& v, const SceneLightConstants
     to_d3dx(v.view, f.view);
     to_d3dx(v.proj, f.proj);
     to_d3dx(v.view_proj, f.view_proj);
+    f.view_proj_eye = eye_view_proj(v);
     to_d3dx(v.view_inv, f.view_inv);
     const float eye[4] = {v.eye.x, v.eye.y, v.eye.z, 1.0f};
     std::copy(eye, eye + 4, f.eye);
