@@ -7,10 +7,13 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <random>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -23,6 +26,7 @@
 #include "alamo/game/game_data.hpp"
 #include "alamo/game/sim_owner.hpp"
 #include "alamo/jobs/job_system.hpp"
+#include "alamo/lua/lua_vm.hpp"
 #include "alamo/render/sim_beams.hpp"
 #include "alamo/render/snapshot_exchange.hpp"
 #include "alamo/sim/sim_host.hpp"
@@ -1204,9 +1208,152 @@ void test_dropped_discontinuity_carries_2071() {
     game::carry_dropped_publication(plain, quiet);
     CHECK(!plain.discontinuity);
 }
+
+// #2077: one seeded schedule of the calls the game makes on a running owner. A consumer pops publications and holds,
+// parks and wakes the owner while a second thread queues ops, and one of them stops it at a random point. The owner's
+// hooks yield or sleep at random too. MSVC has no race detector: what a schedule breaks shows in the checks, as a hang
+// (the test's time limit) or, in the nightly ASan run, as a use-after-free.
+void run_owner_schedule(const Fixture& f, jobs::JobSystem& js, uint64_t seed) {
+    const int fails_before = g_fail;
+    const auto jitter = [](std::mt19937_64& rng) {
+        const uint64_t r = rng() % 8;
+        if (r == 0) std::this_thread::sleep_for(std::chrono::microseconds(rng() % 200));
+        else if (r < 5) std::this_thread::yield();
+    };
+    struct Payload {
+        uint64_t seq = 0;
+        std::vector<uint64_t> words;  // every word is seq: a torn or reused payload does not match
+    };
+    struct Counts {
+        std::atomic<uint32_t> accepted{0}, ran{0}, cancelled{0}, foreign{0};
+    };
+
+    std::mt19937_64 rng(seed), owner_rng(seed ^ 0x9e3779b97f4a7c15ull), caller_rng(seed * 31 + 7);
+    Counts counts;
+    game::SimOwnerConfig cfg;
+    cfg.data = &f.data;
+    cfg.sim_js = &js;
+    cfg.spec = f.spec;
+    cfg.max_ticks = rng() % 2 == 0 ? 0 : 1 + rng() % 24;  // half the schedules race the owner's own end
+    cfg.queue_capacity = 1 + static_cast<size_t>(rng() % 3);
+    cfg.block_when_full = rng() % 2 == 0;
+    cfg.start_paused = rng() % 4 == 0;
+    const bool lossless = cfg.block_when_full;
+
+    game::SimOwnerHooks hooks;
+    hooks.on_before_tick = [&](uint64_t, const std::function<bool()>&) { jitter(owner_rng); };
+    hooks.on_publish_blocked = [&](uint64_t) { jitter(owner_rng); };
+    hooks.capture_fn = [&](const game::GameSession&, jobs::JobSystem&, uint64_t seq,
+                           std::shared_ptr<const void>& out_payload, size_t& out_bytes, std::string&) {
+        auto p = std::make_shared<Payload>();
+        p->seq = seq;
+        p->words.assign(64, seq);
+        jitter(owner_rng);
+        out_bytes = p->words.size() * sizeof(uint64_t);
+        out_payload = std::move(p);
+        return true;
+    };
+
+    auto owner = std::make_unique<game::SimOwner>();
+    std::string err;
+    CHECK(owner->start(cfg, hooks, &err));
+    if (cfg.start_paused) owner->begin_run();
+
+    const auto queue_op = [&](std::mt19937_64& r) {
+        const std::thread::id owner_tid = owner->owner_thread_id();
+        const bool ok = owner->enqueue_session_op(
+            [&counts, owner_tid](game::GameSession&) {
+                counts.ran.fetch_add(1);
+                if (std::this_thread::get_id() != owner_tid) counts.foreign.fetch_add(1);
+            },
+            [&counts] { counts.cancelled.fetch_add(1); });
+        if (ok) counts.accepted.fetch_add(1);
+        jitter(r);
+    };
+    const int caller_steps = 10 + static_cast<int>(caller_rng() % 40);
+    const bool caller_stops = caller_rng() % 2 == 0;
+    std::thread caller([&] {
+        for (int i = 0; i < caller_steps; ++i) {
+            if (caller_rng() % 4 == 0) owner->wake();
+            queue_op(caller_rng);
+        }
+        if (caller_stops) owner->request_stop();
+    });
+
+    bool any = false;
+    uint64_t last_popped = 0, last_latest = 0;
+    const auto check_payload = [](const game::SimOwnerPublication& p) {
+        const auto* c = static_cast<const Payload*>(p.payload.get());
+        CHECK(c && c->seq == p.timing.sequence && c->words == std::vector<uint64_t>(64, c->seq));
+    };
+    const auto pop = [&] {
+        const std::shared_ptr<const game::SimOwnerPublication> p = owner->pop_publication();
+        if (!p) return false;
+        check_payload(*p);
+        const uint64_t seq = p->timing.sequence;
+        CHECK(any ? (lossless ? seq == last_popped + 1 : seq > last_popped) : (!lossless || seq == 0));
+        any = true;
+        last_popped = seq;
+        return true;
+    };
+    std::shared_ptr<const game::SimOwnerPublication> retained;  // a view the consumer keeps past later publications
+    const int steps = 20 + static_cast<int>(rng() % 60);
+    for (int i = 0; i < steps; ++i) {
+        switch (rng() % 9) {
+            case 0: case 1: case 2: (void)pop(); break;
+            case 3:
+                if (const auto latest = owner->latest_publication()) {
+                    check_payload(*latest);
+                    CHECK(latest->timing.sequence >= last_latest);
+                    last_latest = latest->timing.sequence;
+                    if (!retained) retained = latest;
+                }
+                break;
+            case 4: owner->set_tick_hold(rng() % 2 == 0); break;
+            case 5: owner->set_gate_hold(rng() % 2 == 0); break;
+            case 6:
+                if (owner->park(1 + static_cast<uint32_t>(rng() % 3))) {
+                    const uint64_t ticks = owner->ticks_completed();
+                    jitter(rng);
+                    CHECK(owner->ticks_completed() == ticks);  // a parked owner does not tick
+                    owner->resume_parked();
+                }
+                break;
+            case 7: queue_op(rng); break;
+            default: jitter(rng); break;
+        }
+    }
+    if (!caller_stops) owner->request_stop();
+    caller.join();
+    owner->join();
+    CHECK(!owner->running() && !owner->failed());
+    while (pop()) {
+    }
+    if (retained) check_payload(*retained);
+    CHECK(!owner->enqueue_session_op([](game::GameSession&) {}));
+    owner.reset();
+    // Every op it took either ran, on the owner's thread, or was cancelled.
+    CHECK(counts.accepted.load() == counts.ran.load() + counts.cancelled.load() && counts.foreign.load() == 0);
+    if (g_fail != fails_before)
+        std::printf("schedule failed: alamo_game_sim_owner_exchange_tests --seed %llu\n", static_cast<unsigned long long>(seed));
+}
+
+void test_seeded_owner_schedules_2077(const Fixture& f, uint64_t only_seed) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    const size_t base_vms = lua::live_lua_vm_count();
+    if (only_seed != 0) {
+        run_owner_schedule(f, js, only_seed);
+    } else {
+        for (uint64_t seed = 1; seed <= 32 && g_fail == 0; ++seed) run_owner_schedule(f, js, seed);
+    }
+    CHECK(lua::live_lua_vm_count() == base_vms);
+}
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    // --seed N: test_seeded_owner_schedules_2077 makes only that seed's choices (its failure prints the seed). The threads
+    // still interleave as they please, so a failure may take a few runs to come back.
+    const uint64_t only_seed = argc == 3 && std::string_view(argv[1]) == "--seed" ? std::strtoull(argv[2], nullptr, 10) : 0;
     test_dropped_discontinuity_carries_2071();
     Fixture f;
     CHECK(make_fixture(f));
@@ -1225,6 +1372,7 @@ int main() {
         test_monotonic_active_mode_instance_1937(f);
         test_sim_owner_campaign_poll_zero_frame_responsiveness_1937(f);
         test_sim_owner_galaxy_battle_mode_transition_1937(f);
+        test_seeded_owner_schedules_2077(f, only_seed);
     }
     std::error_code ec;
     remove_all_long(f.root, ec);

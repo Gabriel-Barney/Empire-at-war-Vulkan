@@ -51,7 +51,6 @@ alamo_core_ui_text_lint_selftest
 alamo_crash_tests
 alamo_data_tests
 alamo_dev_selftest
-alamo_exchange_race_tests
 alamo_formats_tests
 alamo_fuzz_smoke slow
 alamo_galactic_conflict_tests

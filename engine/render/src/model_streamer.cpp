@@ -1,5 +1,6 @@
 #include "alamo/core/profile.hpp"
 #include "alamo/render/renderer.hpp"
+#include <cassert>
 #include <chrono>
 #include "alamo/render/stream_trace.hpp"
 #include "render_internal.hpp"
@@ -48,6 +49,7 @@ ModelStreamer::~ModelStreamer() {
 }
 
 ModelStreamer::Entry* ModelStreamer::find_entry(uint32_t handle) {
+    assert(frame_thread_.on_owner() && "ModelStreamer: handles are looked up on the frame thread only");
     if (handle < handle_base_) return nullptr;
     const uint32_t idx = handle - handle_base_;
     if (idx >= entries_.size()) return nullptr;
@@ -56,6 +58,7 @@ ModelStreamer::Entry* ModelStreamer::find_entry(uint32_t handle) {
 }
 
 const ModelStreamer::Entry* ModelStreamer::find_entry(uint32_t handle) const {
+    assert(frame_thread_.on_owner() && "ModelStreamer: handles are looked up on the frame thread only");
     if (handle < handle_base_) return nullptr;
     const uint32_t idx = handle - handle_base_;
     if (idx >= entries_.size()) return nullptr;
@@ -64,6 +67,7 @@ const ModelStreamer::Entry* ModelStreamer::find_entry(uint32_t handle) const {
 }
 
 uint32_t ModelStreamer::request(std::string name) {
+    assert(frame_thread_.on_owner() && "ModelStreamer::request: frame thread only");
     collect_retired();
     // Menu maps recreate their local lookups on every rotation. Keep GPU
     // uploads keyed like AssetCache so repeated scenes reuse the same models within a generation.
@@ -76,8 +80,10 @@ uint32_t ModelStreamer::request(std::string name) {
             const State s = state(it->second);
             if (s == State::Ready) backend_->retry_texture_slots(prior->model);
             // AssetCache retains missing files. GPU upload failures can be transient,
-            // so let the next request retry without invalidating the old handle.
-            if (s != State::Failed || !prior->model.asset) return it->second;
+            // so let the next request retry without invalidating the old handle. The job reports Failed before its last
+            // use of the entry, so its model is this thread's to destroy only once the job finished (#2077).
+            if (s != State::Failed || !prior->finished.load(std::memory_order_acquire) || !prior->model.asset)
+                return it->second;
             backend_->destroy_model(prior->model);  // retire partial uploads, keep the failed handle and its error
         }
         it->second = handle;
@@ -148,6 +154,7 @@ uint32_t ModelStreamer::request(std::string name) {
 }
 
 uint64_t ModelStreamer::retire_generation() {
+    assert(frame_thread_.on_owner() && "ModelStreamer::retire_generation: frame thread only");
     const uint64_t next = generation_.fetch_add(1, std::memory_order_acq_rel) + 1;
     for (auto& e : entries_) {
         e->retired_in_flight = !e->finished.load(std::memory_order_acquire);
@@ -161,6 +168,7 @@ uint64_t ModelStreamer::retire_generation() {
 }
 
 uint32_t ModelStreamer::collect_retired() {
+    assert(frame_thread_.on_owner() && "ModelStreamer::collect_retired: frame thread only");
     uint32_t collected = 0;
     std::deque<std::shared_ptr<Entry>> remaining;
     for (auto& e : retired_) {
@@ -178,6 +186,7 @@ uint32_t ModelStreamer::collect_retired() {
 }
 
 void ModelStreamer::update() {
+    assert(frame_thread_.on_owner() && "ModelStreamer::update: frame thread only");
     collect_retired();
     const uint64_t cur_gen = generation_.load(std::memory_order_acquire);
     for (auto& e : entries_) {
@@ -227,6 +236,7 @@ void ModelStreamer::wait_jobs() {
 }
 
 void ModelStreamer::finish_pending() {
+    assert(frame_thread_.on_owner() && "ModelStreamer::finish_pending: frame thread only");
     bool pending = !retired_.empty();
     for (const auto& e : entries_)
         pending = pending || e->state.load(std::memory_order_acquire) < static_cast<int>(State::Ready);
@@ -247,6 +257,7 @@ void ModelStreamer::finish_pending() {
 }
 
 void ModelStreamer::destroy_all() {
+    assert(frame_thread_.on_owner() && "ModelStreamer::destroy_all: frame thread only");
     generation_.fetch_add(1, std::memory_order_acq_rel);
     for (auto& e : entries_) {
         e->retired_in_flight = !e->finished.load(std::memory_order_acquire);

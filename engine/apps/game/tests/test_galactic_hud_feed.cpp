@@ -25,6 +25,25 @@ using namespace alamo::galactic;
 
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #expr); return 1; } } while (false)
 
+// #2077: a dedicated owner (live_sim) writes the battle streams and polls the media gate until it is gone, so replacing
+// the presentation ends it while they are still there.
+static int presentation_move_ends_the_owner_first() {
+    game::SessionPresentation s;
+    const void* const stream = s.battle.audio_stream.get();
+    const void* const gate = &s.media_gate();
+    int ended = 0;
+    bool in_place = false;
+    const auto end_owner = [&](void*) {
+        ++ended;
+        in_place = s.battle.audio_stream.get() == stream && s.media_gate_ptr.get() == gate;
+    };
+    s.live_sim = std::shared_ptr<void>(&ended, end_owner);
+    s = std::move(*std::make_unique<game::SessionPresentation>());
+    CHECK(ended == 1 && in_place);
+    CHECK(s.battle.audio_stream.get() != stream && !s.live_sim);
+    return 0;
+}
+
 static int fleet_drop() {
     // A world drag ends over a revealed planet. The local selection and the two
     // commands must agree before any HUD action reads the selection.
@@ -889,6 +908,7 @@ static int galactic_order_admission_ownership_and_voices_1936() {
 
 int main() {
     CHECK(special_panels() == 0);
+    CHECK(presentation_move_ends_the_owner_first() == 0);
     CHECK(fleet_drop() == 0);
     CHECK(panel_snapshot_mutation_and_destruction() == 0);
     CHECK(galactic_order_admission_ownership_and_voices_1936() == 0);

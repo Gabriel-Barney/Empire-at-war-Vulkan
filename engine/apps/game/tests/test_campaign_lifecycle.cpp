@@ -1664,7 +1664,12 @@ void test_dedicated_app_entry_points_2046(const CampaignFixture& f) {
             std::string bad_err;
             CHECK(!host.replace_from_save(save_path + ".missing", false, bad, &diff_data, &bad_err));
         }
+        // #2072: the load replaces a session its pausing movie holds. The outgoing owner's stop cancels the shared gate,
+        // which must neither stop the replacement (it ticks below) nor leave the old session's gate open behind it.
+        CHECK(gate.open_gate(game::MediaGateRequest::pausing_movie(gen, mode, 0, "Outgoing_Movie")) != game::kNoMediaGateOpId);
         CHECK(host.replace_from_save(save_path, false, snap, &diff_data, &rep_err));
+        CHECK(!gate.cancel_requested() && gate.active_gate_count() == 0);
+        CHECK(gate.wait_until_clear(gen, mode, 0) == game::MediaGateWaitResult::GenerationRetired);
         CHECK(!diff_data && !snap.in_battle && host.latest_galactic_panels() != nullptr);
         CHECK(snap.loaded_overlay == std::optional(pres.overlay));  // #2070: the App restores both from the load
         CHECK(host.take_loaded_presentation() == std::optional(pres.presentation) && !host.take_loaded_presentation());

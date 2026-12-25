@@ -1239,6 +1239,8 @@ bool LiveSessionHost::replace_from_save(std::string save_path, bool allow_differ
 
     // Retire outgoing coordinator probes/checkpoints and publish new state BEFORE releasing tick 1.
     coordinator_.cancel_all();
+    // #2072: the outgoing session's gates end with it, so a wait on one reports the generation retired.
+    if (cfg_.media_gate) cfg_.media_gate->retire_mode(next_gen, out_snap.mode_instance);
     campaign_poll_ = std::move(cand_poll);
     if (campaign_poll_ && owner_) {
         campaign_poll_->set_wake_callback([owner_raw = owner_.get()] { owner_raw->wake(); });

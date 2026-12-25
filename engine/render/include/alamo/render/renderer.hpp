@@ -43,6 +43,7 @@
 
 #include "alamo/assets/asset_cache.hpp"
 #include "alamo/assets/model.hpp"
+#include "alamo/core/thread_owner.hpp"
 #include "alamo/materials/effect_loader.hpp"
 #include "alamo/materials/fixed_function.hpp"
 #include "alamo/materials/params.hpp"
@@ -697,6 +698,7 @@ private:
     friend RendererCore& renderer_core(Renderer& r);
     friend const RendererCore& renderer_core(const Renderer& r);
     std::unique_ptr<RendererCore> core_;
+    core::ThreadOwner frame_thread_;
 };
 
 // ---- Model streaming on the job system (AssetCache loads + uploads as background jobs).
@@ -765,6 +767,7 @@ private:
     Entry* find_entry(uint32_t handle);
     const Entry* find_entry(uint32_t handle) const;
 
+    core::ThreadOwner frame_thread_;
     std::unique_ptr<Backend> owned_backend_;
     Backend* backend_ = nullptr;
     assets::AssetCache& cache_;
