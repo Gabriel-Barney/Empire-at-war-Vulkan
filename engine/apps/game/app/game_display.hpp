@@ -70,6 +70,8 @@ void restore_window(void* hwnd);
 // holds no text or cannot be opened.
 std::u32string clipboard_text();
 void set_clipboard_text(std::u32string_view text);
+// Hides the game window (it may cover the monitor) and shows an error message until the player closes it.
+void show_closing_message(void* hwnd, std::u32string_view text);
 
 std::string default_options_profile_path();  // "" when %LOCALAPPDATA% is unset
 bool load_options_profile(const std::string& path, OptionsProfile& p);

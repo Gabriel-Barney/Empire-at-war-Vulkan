@@ -1,0 +1,29 @@
+#include "alamo/rhi/device_loss.hpp"
+
+#include "alamo/core/log.hpp"
+
+namespace alamo::rhi {
+
+VkResult DeviceLoss::note(VkResult r, const char* call) {
+    if (r != VK_ERROR_DEVICE_LOST) return r;
+    const char* first = nullptr;
+    if (call_.compare_exchange_strong(first, call, std::memory_order_acq_rel))
+        log::errorf("rhi", "device lost: reported by %s", call);
+    return r;
+}
+
+bool DeviceLoss::fails(DeviceOp op, const char* call) {
+    if (lost()) return true;
+    const uint8_t mask = bit(op);
+    if (!(injected_.load(std::memory_order_acquire) & mask)) return false;
+    injected_.fetch_and(static_cast<uint8_t>(~mask), std::memory_order_acq_rel);
+    (void)note(VK_ERROR_DEVICE_LOST, call);
+    return true;
+}
+
+void DeviceLoss::reset() {
+    call_.store(nullptr, std::memory_order_release);
+    injected_.store(0, std::memory_order_release);
+}
+
+}  // namespace alamo::rhi

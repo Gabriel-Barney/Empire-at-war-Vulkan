@@ -624,7 +624,10 @@ bool App::init() {
 
 // ------------------------------------------------------------------------------------------------ run
 int App::run() {
-    if (!init()) return 1;
+    if (!init()) {
+        if (ctx_.device_lost()) end_on_device_loss();
+        return 1;
+    }
     while (screen() != Screen::Quit && win_.pump()) {
         if (bench_child_running()) {  // #160: a benchmark run from the menu has the screen; this window is hidden
             poll_bench_menu();
@@ -635,6 +638,7 @@ int App::run() {
         // increments frames_ at its end, so the AfterPresent of the same frame must use this id, not frames_.
         const uint64_t presented_frame = frames_;
         frame();
+        if (ctx_.device_lost()) end_on_device_loss();
         update_display_rate(false);
         display_.limiter.wait();  // [port: Gabriel] frame rate cap (live play only)
         const uint32_t post_ms = static_cast<uint32_t>(ms_since(t0_));
@@ -747,6 +751,7 @@ int App::run() {
         const bool crc = finished && (opt_.smoke == "dedicated" || crc_check());
         if (!finished || !crc || !script_.control.smoke_ok) rc = 1;
     }
+    if (ctx_.device_lost()) end_on_device_loss();  // lost after the last frame
     shutdown();
     // A leak fails the runs that check for one. A player's quit stays a clean exit: the launcher reports any other code as
     // a crash.
@@ -954,6 +959,7 @@ static const GameFlag kGameFlags[] = {
     {"--sim-thread", true, "dedicated|inline", false,
      [](FT& t, const GF& f, FV v) { t.opt.sim_thread = v; return one_of_index(f, v) >= 0; }},
     {"--present-latency-out", true, "", false, [](FT& t, const GF&, FV v) { t.opt.present_latency_out = v; return !v.empty(); }},
+    {"--inject-device-lost", true, "", true, [](FT& t, const GF&, FV v) { t.opt.inject_device_lost = to_u32(v); return t.opt.inject_device_lost > 0; }},  // #1961 test hook
     {"--bench-scenes", true, "", false, [](FT& t, const GF&, FV v) { t.opt.bench_scenes = v; return true; }},  // #160 the menu's scenes folder
     {"--export-save", true, "", false, [](FT& t, const GF&, FV v) { t.export_in = v; return true; }},  // launcher support (save_export.hpp)
     {"--out", true, "", false, [](FT& t, const GF&, FV v) { t.export_out = v; return true; }},

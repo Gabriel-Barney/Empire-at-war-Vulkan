@@ -11,6 +11,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 const MAX_LINES: usize = 20_000;
 
+/// The graphics driver reset or the GPU hung, so the game saved and closed.
+const GPU_LOST_EXIT_CODE: u32 = 0xE0475055;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LineKind {
     Out,
@@ -56,7 +59,8 @@ impl LastExit {
     }
 }
 
-/// Windows NTSTATUS codes that mean the process died rather than exited.
+/// Exit codes that mean the process died rather than exited: Windows NTSTATUS codes, and the
+/// game's own for a lost GPU (`kGpuLostExitCode`, engine/apps/game/include/alamo/game/exit_codes.hpp).
 pub fn crash_name(code: i32) -> Option<&'static str> {
     Some(match code as u32 {
         0xC0000005 => "access violation",
@@ -75,6 +79,7 @@ pub fn crash_name(code: i32) -> Option<&'static str> {
         0x80000003 => "breakpoint / assertion",
         0xE06D7363 => "unhandled C++ exception",
         0x40000015 => "fatal application exit (abort)",
+        GPU_LOST_EXIT_CODE => "GPU device lost",
         _ => return None,
     })
 }
@@ -612,6 +617,21 @@ pub fn build_report(r: &ReportInput) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lost_gpu_is_a_crash_with_its_own_name() {
+        let exit = |code: u32| LastExit {
+            code: Some(code as i32),
+            stopped_by_user: false,
+            ran_for: Duration::from_secs(1),
+            when: SystemTime::now(),
+            log_path: None,
+        };
+        let lost = exit(0xE0475055);
+        assert!(lost.crashed());
+        assert_eq!(lost.summary(), "Crashed: GPU device lost (0xE0475055).");
+        assert!(!exit(0).crashed());
+    }
 
     #[test]
     fn user_names_are_redacted_from_paths() {

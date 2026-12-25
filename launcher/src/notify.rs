@@ -226,7 +226,7 @@ mod tests {
     /// The watcher's wording must match what the Game console shows for the same exit.
     #[test]
     fn notify_matches_the_runner_summary() {
-        for code in [1, 2, 0xC0000005u32 as i32, 0xC00000FDu32 as i32, -1] {
+        for code in [1, 2, 0xC0000005u32 as i32, 0xC00000FDu32 as i32, 0xE0475055u32 as i32, -1] {
             let exit = runner::LastExit {
                 code: Some(code),
                 stopped_by_user: false,

@@ -124,20 +124,32 @@ std::u32string clipboard_text() {
     return out;
 }
 
-void set_clipboard_text(std::u32string_view text) {
-    std::u16string w;
+namespace {
+std::wstring wide(std::u32string_view text) {
+    std::wstring w;
     for (char32_t c : text) {
         if (c >= 0x10000) {
-            w.push_back(static_cast<char16_t>(0xD800 + ((c - 0x10000) >> 10)));
-            w.push_back(static_cast<char16_t>(0xDC00 + ((c - 0x10000) & 0x3FF)));
+            w.push_back(static_cast<wchar_t>(0xD800 + ((c - 0x10000) >> 10)));
+            w.push_back(static_cast<wchar_t>(0xDC00 + ((c - 0x10000) & 0x3FF)));
         } else {
-            w.push_back(static_cast<char16_t>(c));
+            w.push_back(static_cast<wchar_t>(c));
         }
     }
+    return w;
+}
+}  // namespace
+
+void show_closing_message(void* hwnd, std::u32string_view text) {
+    if (hwnd) ShowWindow(static_cast<HWND>(hwnd), SW_HIDE);
+    MessageBoxW(nullptr, wide(text).c_str(), L"Alamo", MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
+}
+
+void set_clipboard_text(std::u32string_view text) {
+    const std::wstring w = wide(text);
     if (!OpenClipboard(nullptr)) return;
     EmptyClipboard();
-    if (HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(char16_t))) {
-        if (auto* p = static_cast<char16_t*>(GlobalLock(h))) {
+    if (HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(wchar_t))) {
+        if (auto* p = static_cast<wchar_t*>(GlobalLock(h))) {
             std::copy(w.begin(), w.end(), p);
             p[w.size()] = 0;
             GlobalUnlock(h);

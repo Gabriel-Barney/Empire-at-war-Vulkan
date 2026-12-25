@@ -150,7 +150,7 @@ void TimelineSemaphore::shutdown() {
 
 uint64_t TimelineSemaphore::value() const {
     uint64_t v = 0;
-    if (sem_) ctx_->vkd().vkGetSemaphoreCounterValue(ctx_->device(), sem_, &v);
+    if (sem_) ctx_->device_loss().note(ctx_->vkd().vkGetSemaphoreCounterValue(ctx_->device(), sem_, &v), "vkGetSemaphoreCounterValue");
     return v;
 }
 
@@ -160,7 +160,8 @@ bool TimelineSemaphore::wait(uint64_t value, uint64_t timeout_ns) const {
     wi.semaphoreCount = 1;
     wi.pSemaphores = &sem_;
     wi.pValues = &value;
-    const VkResult r = ctx_->vkd().vkWaitSemaphores(ctx_->device(), &wi, timeout_ns);
+    const VkResult r = ctx_->device_loss().guard_wait(
+        "vkWaitSemaphores", timeout_ns, [&](uint64_t ns) { return ctx_->vkd().vkWaitSemaphores(ctx_->device(), &wi, ns); });
     if (r == VK_TIMEOUT) return false;
     return vk_check(r, "vkWaitSemaphores");
 }

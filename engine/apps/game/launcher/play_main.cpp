@@ -23,6 +23,7 @@
 
 #include "alamo/core/host_fs.hpp"
 #include "alamo/core/host_handle.hpp"
+#include "alamo/game/exit_codes.hpp"
 #include "alamo/game/mod_resolve.hpp"
 #include "alamo/vfs/install_locations.hpp"
 #include "alamo/vfs/host_path.hpp"
@@ -190,8 +191,10 @@ int run() {
     GetExitCodeProcess(process.get(), &code);
     process.reset();
     if (code != 0) {
-        const std::wstring text = L"alamo_game exited with an error (code " + std::to_wstring(static_cast<int>(code)) +
-                                  L").\n\nOpen alamo_game_log.txt? Please send it with your report.";
+        const std::wstring what = code == alamo::game::kGpuLostExitCode
+                                      ? std::wstring(L"The graphics driver stopped responding and the game closed.")
+                                      : L"alamo_game exited with an error (code " + std::to_wstring(static_cast<int>(code)) + L").";
+        const std::wstring text = what + L"\n\nOpen alamo_game_log.txt? Please send it with your report.";
         if (MessageBoxW(nullptr, text.c_str(), kTitle, MB_YESNO | MB_ICONERROR) == IDYES)
             ShellExecuteW(nullptr, L"open", log.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         return 1;

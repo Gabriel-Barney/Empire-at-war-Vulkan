@@ -269,7 +269,7 @@ bool Swapchain::build(uint32_t width, uint32_t height) {
     const bool exclusive = desc_.exclusive_fullscreen && exclusive_supported();
     if (exclusive) ci.pNext = &chain.info;
     VkSwapchainKHR fresh = VK_NULL_HANDLE;
-    const VkResult r = fn.vkCreateSwapchainKHR(dev, &ci, nullptr, &fresh);
+    const VkResult r = ctx_->device_loss().note(fn.vkCreateSwapchainKHR(dev, &ci, nullptr, &fresh), "vkCreateSwapchainKHR");
     {
         std::unique_lock<std::shared_mutex> lock(swapchain_mu_);
         destroy_images();
@@ -342,8 +342,11 @@ bool Swapchain::build(uint32_t width, uint32_t height) {
 
 SwapchainStatus Swapchain::acquire(VkSemaphore signal, uint32_t& image_index, uint64_t timeout_ns) {
     if (!swapchain_) return SwapchainStatus::Minimized;
-    const VkResult r =
-        ctx_->vkd().vkAcquireNextImageKHR(ctx_->device(), swapchain_, timeout_ns, signal, VK_NULL_HANDLE, &image_index);
+    DeviceLoss& loss = ctx_->device_loss();
+    if (loss.fails(DeviceOp::Acquire, "vkAcquireNextImageKHR")) return SwapchainStatus::DeviceLost;
+    const VkResult r = loss.note(
+        ctx_->vkd().vkAcquireNextImageKHR(ctx_->device(), swapchain_, timeout_ns, signal, VK_NULL_HANDLE, &image_index),
+        "vkAcquireNextImageKHR");
     if ((r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) && retire_acquires_left_ && --retire_acquires_left_ == 0)
         destroy_retired();  // every image of this swapchain was acquired since the old one retired
     switch (r) {
@@ -351,6 +354,7 @@ SwapchainStatus Swapchain::acquire(VkSemaphore signal, uint32_t& image_index, ui
         case VK_SUBOPTIMAL_KHR: return SwapchainStatus::Suboptimal;
         case VK_ERROR_OUT_OF_DATE_KHR: return SwapchainStatus::OutOfDate;
         case VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT: exclusive_held_ = false; return SwapchainStatus::OutOfDate;  // recreate re-acquires
+        case VK_ERROR_DEVICE_LOST: return SwapchainStatus::DeviceLost;
         default: vk_check(r, "vkAcquireNextImageKHR"); return SwapchainStatus::Error;
     }
 }
@@ -373,11 +377,13 @@ SwapchainStatus Swapchain::present(uint32_t image_index, uint64_t* out_present_i
         pid_info.pPresentIds = &pid;
         pi.pNext = &pid_info;
     }
+    DeviceLoss& loss = ctx_->device_loss();
+    if (loss.fails(DeviceOp::Present, "vkQueuePresentKHR")) return SwapchainStatus::DeviceLost;
     VkResult r;
     {
         const Queue& q = ctx_->graphics();
         std::lock_guard<std::mutex> lock(*q.mutex);
-        r = ctx_->vkd().vkQueuePresentKHR(q.handle, &pi);
+        r = loss.note(ctx_->vkd().vkQueuePresentKHR(q.handle, &pi), "vkQueuePresentKHR");
     }
     switch (r) {
         case VK_SUCCESS:
@@ -388,6 +394,7 @@ SwapchainStatus Swapchain::present(uint32_t image_index, uint64_t* out_present_i
             return SwapchainStatus::Suboptimal;
         case VK_ERROR_OUT_OF_DATE_KHR: return SwapchainStatus::OutOfDate;
         case VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT: exclusive_held_ = false; return SwapchainStatus::OutOfDate;
+        case VK_ERROR_DEVICE_LOST: return SwapchainStatus::DeviceLost;
         default: vk_check(r, "vkQueuePresentKHR"); return SwapchainStatus::Error;
     }
 }
@@ -398,8 +405,10 @@ VkResult Swapchain::wait_for_present2(uint64_t expected_generation, uint64_t pre
         return VK_ERROR_OUT_OF_DATE_KHR;
     auto info = vk_struct<VkPresentWait2InfoKHR>(VK_STRUCTURE_TYPE_PRESENT_WAIT_2_INFO_KHR);
     info.presentId = present_id;
-    info.timeout = timeout_ns;
-    return ctx_->vkd().vkWaitForPresent2KHR(ctx_->device(), swapchain_, &info);
+    return ctx_->device_loss().guard_wait("vkWaitForPresent2KHR", timeout_ns, [&](uint64_t ns) {
+        info.timeout = ns;
+        return ctx_->vkd().vkWaitForPresent2KHR(ctx_->device(), swapchain_, &info);
+    });
 }
 
 }  // namespace alamo::rhi

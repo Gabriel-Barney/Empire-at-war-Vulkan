@@ -2760,6 +2760,116 @@ void test_exclusive_swapchain(bool strict) {
     CHECK(!strict || report.clean());
 }
 
+// #1961 device loss injected into the submit, the acquire, the present, a frame-ring wait and an upload: each reports
+// DeviceLost, the flag sticks, nothing reaches the queue afterwards, waits return, and everything still shuts down clean.
+void test_device_loss(bool strict) {
+    enum class At { Submit, Acquire, Present, Wait, Upload };
+    for (const At at : {At::Submit, At::Acquire, At::Present, At::Wait, At::Upload}) {
+        Window w;
+        WindowDesc wd;
+        wd.visible = false;
+        wd.width = 320;
+        wd.height = 200;
+        Context ctx;
+        ContextDesc cd;
+        cd.app_name = "alamo_rhi_tests_loss";
+        cd.presentation = true;
+        cd.validation = strict ? Validation::Required : Validation::IfAvailable;
+        if (!w.create(wd) || !ctx.init(cd)) {
+            std::printf("  device loss: SKIP (no window or presentation device)\n");
+            return;
+        }
+        CHECK(!ctx.device_lost() && std::strcmp(ctx.device_loss().call(), "") == 0);
+        {
+            Allocator alloc;
+            CHECK(alloc.init(ctx));
+            Swapchain sc;
+            SwapchainDesc sd;
+            sd.hinstance = w.native_instance();
+            sd.hwnd = w.native_handle();
+            sd.width = wd.width;
+            sd.height = wd.height;
+            CHECK(sc.init(ctx, sd));
+            FrameRing ring;
+            FrameRingDesc rd;
+            rd.frames_in_flight = 1;  // begin_frame() waits for the frame before it
+            CHECK(ring.init(ctx, alloc, rd));
+            Uploader up;
+            CHECK(up.init(ctx, alloc));
+            struct Result {
+                bool begun = false, submitted = false;
+                SwapchainStatus acquired = SwapchainStatus::Ok, presented = SwapchainStatus::Ok;
+            };
+            const auto frame = [&] {
+                Result r;
+                Frame* f = ring.begin_frame();
+                r.begun = f != nullptr;
+                if (!f) return r;
+                uint32_t image = 0;
+                r.acquired = sc.acquire(f->acquire_semaphore(), image);
+                if (swapchain_failed(r.acquired)) return r;
+                cmd_barrier(ctx.vkd(), f->cmd(), transition(sc.image(image), ImageState::Undefined, ImageState::Present));
+                const VkSemaphoreSubmitInfo wait = semaphore_info(f->acquire_semaphore(), 0, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+                const VkSemaphoreSubmitInfo signal = semaphore_info(sc.render_finished(image), 0, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+                FrameSubmit fs;
+                fs.waits = {&wait, 1};
+                fs.signals = {&signal, 1};
+                r.submitted = ring.end_frame(*f, fs);
+                if (r.submitted) r.presented = sc.present(image);
+                return r;
+            };
+            for (int i = 0; i < 3; ++i) {
+                const Result r = frame();
+                CHECK(r.begun && r.submitted && !swapchain_failed(r.acquired) && !swapchain_failed(r.presented));
+            }
+            std::printf("  (a device lost message is expected next)\n");
+            std::fflush(stdout);
+            const char* call = "";
+            if (at == At::Upload) {
+                Buffer b;
+                CHECK(alloc.create_buffer(256, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::GpuOnly, b));
+                ctx.device_loss().inject_for_testing(DeviceOp::Submit);
+                CHECK(!up.upload_buffer(b, 0, std::vector<uint8_t>(256, 1)));
+                call = "vkQueueSubmit2";
+                alloc.destroy(b);
+            } else {
+                const DeviceOp op = at == At::Submit    ? DeviceOp::Submit
+                                    : at == At::Acquire ? DeviceOp::Acquire
+                                    : at == At::Present ? DeviceOp::Present
+                                                        : DeviceOp::Wait;
+                ctx.device_loss().inject_for_testing(op);
+                const Result r = frame();
+                CHECK(r.begun == (at != At::Wait));
+                CHECK((r.acquired == SwapchainStatus::DeviceLost) == (at == At::Acquire));
+                CHECK(r.submitted == (at == At::Present));
+                CHECK((r.presented == SwapchainStatus::DeviceLost) == (at == At::Present));
+                call = at == At::Submit    ? "vkQueueSubmit2"
+                       : at == At::Acquire ? "vkAcquireNextImageKHR"
+                       : at == At::Present ? "vkQueuePresentKHR"
+                                           : "vkWaitSemaphores";
+            }
+            CHECK(ctx.device_lost() && std::strcmp(ctx.device_loss().call(), call) == 0);
+            // Nothing after it: no frame, submit, acquire, present or upload gets through, and the first call stays named.
+            CHECK(!frame().submitted);
+            CHECK(ctx.graphics().submit({}) == VK_ERROR_DEVICE_LOST && ctx.transfer().submit({}) == VK_ERROR_DEVICE_LOST);
+            uint32_t image = 0;
+            CHECK(sc.acquire(VK_NULL_HANDLE, image) == SwapchainStatus::DeviceLost && sc.present(0) == SwapchainStatus::DeviceLost);
+            CHECK(!ctx.immediate_submit([](VkCommandBuffer) {}));
+            CHECK(!ring.wait_idle() && ctx.wait_idle() == VK_ERROR_DEVICE_LOST);
+            CHECK(std::strcmp(ctx.device_loss().call(), call) == 0);
+            up.shutdown();
+            ring.shutdown();
+            sc.shutdown();
+            alloc.shutdown();
+        }
+        const ShutdownReport report = report_shutdown(ctx);
+        w.destroy();
+        CHECK(report.errors == 0 && report.leaked_allocations == 0);
+        CHECK(!strict || report.clean());
+        CHECK(ctx.init(cd) && !ctx.device_lost());  // a new device starts without the loss
+    }
+}
+
 // #2073 the leak gate itself: a VkBuffer nobody destroys, then a buffer still alive when its Allocator shuts down, must
 // each make the report unclean. Only the leaked buffers' own messages are expected.
 void test_leak_gate(bool strict) {
@@ -2961,6 +3071,7 @@ int run_gpu() {
     CHECK(report.errors == 0 && report.leaked_allocations == 0);
     CHECK(!strict || report.clean());
     test_leak_gate(strict);
+    test_device_loss(strict);
     test_exclusive_swapchain(strict);
 
     if (g_fail) {

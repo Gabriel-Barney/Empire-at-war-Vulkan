@@ -829,10 +829,10 @@ int run_windowed(const SimOptions& opt, World& world) {
             if (!f) break;
             uint32_t image = 0;
             const rhi::SwapchainStatus as = sc.acquire(f->acquire_semaphore(), image);
-            if (as == rhi::SwapchainStatus::OutOfDate || as == rhi::SwapchainStatus::Minimized || as == rhi::SwapchainStatus::Error) {
+            if (as == rhi::SwapchainStatus::OutOfDate || as == rhi::SwapchainStatus::Minimized || rhi::swapchain_failed(as)) {
                 r.ring.end_frame(*f);
                 need_recreate = true;
-                if (as == rhi::SwapchainStatus::Error) break;
+                if (rhi::swapchain_failed(as)) break;
                 continue;
             }
             VkCommandBuffer cmd = f->cmd();
@@ -869,7 +869,7 @@ int run_windowed(const SimOptions& opt, World& world) {
             const rhi::SwapchainStatus ps = sc.present(image);
             if (ps == rhi::SwapchainStatus::OutOfDate || ps == rhi::SwapchainStatus::Suboptimal || as == rhi::SwapchainStatus::Suboptimal)
                 need_recreate = true;
-            else if (ps == rhi::SwapchainStatus::Error)
+            else if (rhi::swapchain_failed(ps))
                 break;
             ++frames;
             if (frames % 60 == 0) {

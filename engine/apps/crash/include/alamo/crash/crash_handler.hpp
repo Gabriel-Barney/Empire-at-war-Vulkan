@@ -11,6 +11,7 @@
 // runs) and dumped from the terminate / abort handler.
 // The dump thread prints one "crash: ..." line to stderr; the process then exits with the exception code (3 for abort / terminate).
 // Reads no sim state and changes nothing the simulation computes. Windows only; elsewhere install() returns "" and does nothing.
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -28,6 +29,14 @@ std::string install(const Options& options);
 // %LOCALAPPDATA%\alamo\crashes as UTF-8, read wide (#338: a folder outside the ANSI code page keeps its name); "" when
 // LOCALAPPDATA is unset.
 std::string default_dump_dir();
+
+// A report of a failure that is not a crash, beside the minidumps: <dir>\<app>_<YYYYMMDD-HHMMSS>_<pid><suffix> with `bytes` in it.
+// Returns its path (UTF-8), or "" when install() returned no folder or the file could not be written.
+std::string write_report(std::string_view suffix, std::string_view bytes);
+
+// Ends the process at once with `code`, past every destructor and DLL detach (which could hang or crash in a driver that
+// lost its device and replace the code). Flushes the C streams first.
+[[noreturn]] void end_process(uint32_t code);
 
 // Test hook: crash now in the named way. Kinds: access (null write), thread (null write on another thread), abort, terminate,
 // throw (an uncaught exception), stack (stack overflow), purecall. Unknown kinds return false.

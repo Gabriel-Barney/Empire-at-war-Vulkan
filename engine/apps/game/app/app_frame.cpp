@@ -162,6 +162,8 @@ bool App::present_settled() const {
 bool App::render_frame() {
     const profile::WorkloadScope render_workload(profile::Workload::Render);
     driver_.bench.drawn = false;  // BM2a: set once this frame is submitted
+    if (opt_.inject_device_lost && frames_ >= opt_.inject_device_lost) ctx_.device_loss().inject_for_testing(rhi::DeviceOp::Submit);
+    if (ctx_.device_lost()) return false;  // #1961: App::run ends the game
     if (!sc_.valid() || win_.minimized()) {
         if (bview_.active()) {
             bview_.drain_minimized();
@@ -195,6 +197,7 @@ bool App::render_frame() {
     const float acq_ms = static_cast<float>(ms_since(wait0));
     ft_.wait_acquire += acq_ms;
     ft_.wait += acq_ms;
+    if (as == rhi::SwapchainStatus::DeviceLost) return false;
     if (as == rhi::SwapchainStatus::OutOfDate || as == rhi::SwapchainStatus::Minimized || as == rhi::SwapchainStatus::Error) {
         gpu_.ring.end_frame(*f);
         gpu_.ring.wait_idle();
@@ -673,7 +676,7 @@ bool App::render_frame() {
         gpu_.ring.wait_idle();
         if (plt) plt->pause_for_swapchain_change();
         sc_.recreate(win_.width(), win_.height());
-    } else if (ps == rhi::SwapchainStatus::Error) {
+    } else if (rhi::swapchain_failed(ps)) {
         gpu_.ring.wait_idle();  // `shot` goes with this frame
         return false;
     }
@@ -1044,6 +1047,7 @@ void App::frame() {
     }
     const bool rendered = render_frame();
     ft_.render = static_cast<float>(ms_since(render0));
+    if (!rendered && ctx_.device_lost()) return;  // #1961: App::run ends the game
     if (!rendered) {
         std::fprintf(stderr, "render failed\n");
         script_.control.smoke_ok = false;

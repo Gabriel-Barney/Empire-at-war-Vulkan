@@ -70,10 +70,10 @@ int main(int argc, char** argv) {
         if (!f) break;
         uint32_t image = 0;
         const SwapchainStatus as = sc.acquire(f->acquire_semaphore(), image);
-        if (as == SwapchainStatus::OutOfDate || as == SwapchainStatus::Minimized || as == SwapchainStatus::Error) {
+        if (as == SwapchainStatus::OutOfDate || as == SwapchainStatus::Minimized || swapchain_failed(as)) {
             ring.end_frame(*f);  // empty submit keeps the timeline pacing consistent
             need_recreate = true;
-            if (as == SwapchainStatus::Error) break;
+            if (swapchain_failed(as)) break;
             continue;
         }
 
@@ -111,7 +111,7 @@ int main(int argc, char** argv) {
         const SwapchainStatus ps = sc.present(image);
         if (ps == SwapchainStatus::OutOfDate || ps == SwapchainStatus::Suboptimal || as == SwapchainStatus::Suboptimal)
             need_recreate = true;
-        else if (ps == SwapchainStatus::Error)
+        else if (swapchain_failed(ps))
             break;
         ++frames;
     }

@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #ifdef _WIN32
@@ -88,6 +89,10 @@ int main(int argc, char** argv) {
         o.app_name = "crashtest";
         o.dump_dir = argv[2];
         alamo::crash::install(o);
+        if (std::string_view(argv[3]) == "report") {  // buffered output, a report, then an exit code past the C runtime's exit
+            std::printf("report child\n");
+            alamo::crash::end_process(alamo::crash::write_report("_gpu.txt", "reason: test\n").empty() ? 1u : 0xE0475055u);
+        }
         alamo::crash::crash_now(argv[3]);
         return 0;  // a kind that did not crash
     }
@@ -104,6 +109,17 @@ int main(int argc, char** argv) {
     const fs::path off = fresh_dir("off");
     CHECK(run_child(off, "access", "ALAMO_CRASHDUMP", "0") != 0);
     CHECK(files_with(off, ".dmp").empty());
+
+    alamo::test::section("a report beside the dumps, and an exit code of its own");
+    const fs::path rep = fresh_dir("report");
+    CHECK(static_cast<unsigned long>(run_child(rep, "report")) == 0xE0475055ul);
+    const auto reports = files_with(rep, ".txt");
+    CHECK(reports.size() == 1 && files_with(rep, ".dmp").empty());
+    if (reports.size() == 1) {
+        CHECK(reports[0].filename().string().ends_with("_gpu.txt"));
+        CHECK(alamo::test::read_file(reports[0]) == "reason: test\n");
+    }
+    CHECK(alamo::crash::write_report("_gpu.txt", "x").empty());  // no install() here: no folder
 
     alamo::test::section("unknown kind does not crash");
     CHECK(run_child(fresh_dir("none"), "no-such-kind") == 0);
