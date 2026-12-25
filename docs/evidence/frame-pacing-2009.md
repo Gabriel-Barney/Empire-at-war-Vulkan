@@ -24,5 +24,5 @@ either variation between runs or the later changes; one run per case cannot tell
   cap at 60 Hz the old limiter repeated 0, 288, 0, 0, 0 and 2 refreshes; the new rule repeated none in six.
 - **Render clock: found and fixed.** Interpolation read the time after the wait for the display, past what the pinned ticks could reach.
 - **Tick gate: found, left for a decision.** In the inline 60 Hz run after the fixes, 8 ticks in 62 s waited one refresh too long because the gate
-  counts whole milliseconds.
+  counts whole milliseconds (#2115).
 - **Inline ticks longer than a frame: not seen.** The longest tick in this scene was a few milliseconds.
