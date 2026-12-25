@@ -1343,3 +1343,29 @@ minidumps, tells the player and ends.
 `alamo_game --inject-device-lost FRAME` loses the device on purpose, without the driver noticing. `--hang-gpu FRAME` makes
 that frame's HUD pass wait for ever, so the driver really resets; run it by hand only, because every program using the GPU
 sees the reset.
+
+## Every texture gets a full mip chain
+
+Recommended option of #2000, taken in an unattended run (2026-12-25), pending Gabriel's review.
+
+A DDS that ships one level, or a chain that stops early, is completed on load in every format, block-compressed and float
+included (`generate_mips`, `engine/assets/src/texture.cpp`). Retail loads its 2D textures through D3DX the same way, with a
+full chain asked for and a box filter. `[port]` Four of its some 45 call sites ask for one level (the blob textures, a
+background and one material list); the port completes those too, which only softens them at a distance. A block-compressed level is decoded, filtered and encoded again in the same format, so
+video memory stays compressed; D3DX's own block encoder is not reproduced, so those levels are not bit-identical to it. A
+file whose full chain would pass the texture size limit keeps its own levels.
+
+It matters most for mods: 139 of the 722 DDS files in Forces of Corruption are block-compressed with one level, and 1,160 of
+5,681 in Thrawn's Revenge. No file in either game or the 18 mods installed here is a float DDS. Loading the Thrawn's Revenge
+land battle took 0.15 to 0.26 s longer, and the video memory counter did not move.
+
+## No depth pre-pass, no size cull and no DX10 textures
+
+Outcome of #2001, taken in an unattended run (2026-12-25), pending Gabriel's review. The scenes and numbers are on the issue.
+
+- **Depth pre-pass: no.** Drawing the opaque and terrain passes again over their own finished depth, the best a pre-pass can
+  do, shaded as many fragments and saved at most 0.02 ms of GPU time in a 200 v 200 fleet battle and two land battles.
+- **Culling instances under 2 pixels: no.** They are 14 % of the instances in the fleet battle, nearly all distant fighters,
+  and none on land. Leaving them out saved about 0.1 ms and the fighters would vanish.
+- **DX10-header DDS (BC7 and others): still refused**, as retail's D3DX refuses them. Retail ships none; three of the 18
+  mods hold 13 between them, which retail shows as missing too.

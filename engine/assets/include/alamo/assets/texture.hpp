@@ -2,8 +2,9 @@
 //
 // Supported DDS: DXT1 (BC1), DXT2/DXT3 (BC2), DXT4/DXT5 (BC3), uncompressed 32-bit BGRA/BGRX/RGBA,
 // 24-bit RGB, 16-bit 565/1555/4444/X1555/X4444 (expanded to BGRA8), L8, A8, A8L8 (kept as R8 / R8G8
-// with a component swizzle), legacy D3DFMT FourCC codes for those, full mip chains (truncated chains are cut to the levels present, with a warning), and
-// cubemaps (a partial cubemap keeps the faces it has, the others black, with a warning).
+// with a component swizzle), legacy D3DFMT FourCC codes for those, mip chains (levels missing from the
+// end of the file are generated, with a warning), and cubemaps (a partial cubemap keeps the faces it
+// has, the others black, with a warning).
 // Mod formats (docs/MODS.md "Asset salvage and GUI fallback"), converted on load:
 // DX10-header DDS files are refused: retail's d3dx9_43 cannot read them, so retail shows them as missing.
 //   ATI1 / BC4U -> R8 (R,0,0,1); ATI2 / BC5U -> R8G8 (R,G,0,1) (software decode; identity
@@ -12,7 +13,7 @@
 //   the signed values D3D9 gave the effects that sample them;
 //   A16B16G16R16 -> RGBA8; G16R16 -> RGBA8 (R,G,1,1); L16, A2B10G10R10, A2R10G10B10 -> RGBA8;
 //   R16F / G16R16F / A16B16G16R16F -> RGBA16F, R32F / G32R32F / A32B32G32R32F
-//   -> RGBA32F, missing components 1.0 (the D3D9 rule), no generated mips;
+//   -> RGBA32F, missing components 1.0 (the D3D9 rule);
 //   P8 (FourCC 41 or the PALETTEINDEXED8 flag; 256 PALETTEENTRYs after the header, flags = alpha, all-zero
 //   flags = opaque) and A8P8 -> RGBA8;
 //   volume textures -> slice 0 as a 2D texture [port], with a warning.
@@ -24,13 +25,13 @@
 // 16/32-bit BI_BITFIELDS / BI_ALPHABITFIELDS, bottom-up or top-down -> BGRA8. A 32-bit BI_RGB file
 // keeps its fourth byte as alpha unless that byte is 0 everywhere (then opaque). Palettized and
 // RLE BMPs are rejected.
-// Mips: a TGA or BMP, and an uncompressed DDS that carries a single level, get a full chain built by
-// generate_mips() (the original D3D9 path left this to D3DX / driver auto-gen; see there).
-// Block-compressed DDS files keep exactly the levels they ship.
+// Mips: the levels a DDS ships are kept, and the chain is completed from the last one (generate_mips()).
 // 32-bit TGA is always A8R8G8B8 (alpha kept even when the descriptor declares 0 alpha bits, as
 // D3DX does; shipped MT_COMMANDBAR.TGA relies on that).
-// Memory budget: a texture whose decoded data (all layers and mips, including generated ones)
-// would exceed kMaxDecodedTextureBytes is rejected before anything is allocated.
+// Memory budget: a texture whose decoded data (all layers and mips) would exceed kMaxDecodedTextureBytes
+// is rejected before anything is allocated. The generated levels count for a single level that is not
+// block-compressed; any other file is judged by the levels it ships and keeps just those, with a warning,
+// when the full chain would not fit.
 //
 // Colour space: the original is a D3D9 renderer without sRGB reads, so everything is UNORM.
 //
@@ -126,14 +127,16 @@ enum class TextureFileKind : std::uint8_t { Dds, Bmp, Tga, Png };
 TextureFileKind sniff_texture_file(std::span<const std::uint8_t> bytes);
 bool decode_texture(std::vector<std::uint8_t> file, TextureAsset& out, std::string* error = nullptr);
 
-// Box-filter mip chain for an 8-bit texture (RGBA8 / BGRA8 / R8 / R8G8, and the SNORM pair with a signed
-// mean rounded half away from zero) that has exactly
-// one level per layer: levels down to 1x1, each texel of level k+1 the rounded integer mean
-// ((sum + n/2) / n, per channel, alpha not weighted) of the 2x2 texels of level k it covers;
-// a 1-wide / 1-high level averages 2 texels, and an odd dimension drops its last row/column
-// (dst = max(1, src >> 1)). Integer-only, so bit-identical everywhere. This approximates D3D9
-// D3DX / D3DUSAGE_AUTOGENMIPMAP box filtering; the original's exact filter is not recovered.
-// Returns false (texture untouched) for block-compressed and float formats or when mips already exist.
+// Completes the mip chain of every layer down to 1x1 from the last level it has. Each texel of level k+1 is the mean of
+// the 2x2 texels of level k it covers, per channel, alpha not weighted: a 1-wide / 1-high level averages 2 texels, and an
+// odd dimension drops its last row/column (dst = max(1, src >> 1)). 8-bit formats round the integer mean ((sum + n/2) / n;
+// SNORM half away from zero); a block-compressed level is decoded and encoded again in the same format.
+// Retail loads 2D textures with D3DXCreateTextureFromFileInMemoryEx, MipLevels = D3DX_DEFAULT (a full chain), Format = the
+// file's, MipFilter = D3DX_FILTER_BOX (FoC 0x18d9f0). Its texture lookup 0x1427f0 can ask for one level instead (argument
+// 4 = 0), and 4 of its some 45 callers do: the w_shadow_blob / w_light_blob textures (0x14e810), a material list
+// (0x427e20) and a background (0xfacb0). [port] Those get the full chain too. D3DX's block encoder is not reproduced, so
+// generated BC levels are not bit-identical to it.
+// Returns false (texture untouched) when the chain is already full or would exceed kMaxDecodedTextureBytes.
 bool generate_mips(TextureAsset& t);
 
 // Texture lookup (legacy docs/re/SPACE_AND_OPEN.md B.2, alGraphicsDriver::Load_Texture). On the
