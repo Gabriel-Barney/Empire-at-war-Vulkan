@@ -6,8 +6,8 @@
 # the build dir, the determinism patches below are applied to the copies (each one verified), and the
 # copies are compiled AS C++ with the same compiler as the engine:
 #   * one language/ABI: no C compiler needed by the build scripts, no extern "C" seams;
-#   * /fp:precise like every engine target (rule 3);
-#   * third-party warnings are silenced for this target only (/W0, -w); the include dir is SYSTEM.
+#   * the global floating-point flags, like every engine target (rule 3);
+#   * third-party warnings are silenced for this target only (/W0); the include dir is SYSTEM.
 # Built: core VM + lauxlib + base (incl. coroutine), string and table libs - what the original's
 # scripts can reach. NOT built: lmathlib (the original exposes no math table; an optional dmath-backed
 # one lives in src/math_lib.cpp), liolib, ldblib, loadlib (no io/os/debug/dynamic loading for scripts).
@@ -52,15 +52,6 @@ alamo_lua_patch(lstring.c
 alamo_lua_patch(lstring.c "  ts->tsv.marked = 0;\n" "  ts->tsv.marked = 0;\n  ts->tsv.alamo_serial = 0;\n")
 # Portability (same value): C++ forbids a direct pointer -> 32-bit integer cast on 64-bit targets.
 alamo_lua_patch(llimits.h "#define IntPoint(p)  ((lu_hash)(p))\n" "#define IntPoint(p)  ((lu_hash)(size_t)(p))\n")
-# Toolchain workaround (not a semantic change): MSVC 14.51 at /O2 miscompiles ltable.c computesizes
-# (rehash sizing) - stock 5.0.2 crashes in luaopen_base; /Od, /O1 and /d2SSAOptimizer- are fine.
-# Optimisation is switched off for that one cold function.
-alamo_lua_patch(ltable.c
-  "static void computesizes  (int nums[], int ntotal, int *narray, int *nhash) {\n"
-  "#if defined(_MSC_VER)\n#pragma optimize(\"\", off)  /* alamo: MSVC 14.51 /O2 miscompiles this function */\n#endif\nstatic void computesizes  (int nums[], int ntotal, int *narray, int *nhash) {\n")
-alamo_lua_patch(ltable.c
-  "  lua_assert(na <= *narray && na >= *narray/2);\n}\n"
-  "  lua_assert(na <= *narray && na >= *narray/2);\n}\n#if defined(_MSC_VER)\n#pragma optimize(\"\", on)\n#endif\n")
 alamo_lua_patch(ltable.c
   "      return hashpointer(t, gcvalue(key));\n"
   "      return hashmod(t, cast(lu_hash, gcvalue(key)->gch.alamo_serial));  /* alamo: serial, not address */\n")
@@ -318,11 +309,7 @@ target_include_directories(alamo_lua_vm SYSTEM PUBLIC "${ALAMO_LUA_DIR}/include"
 target_compile_features(alamo_lua_vm PRIVATE cxx_std_20)
 # 'register' is gone in C++17; Lua 5.0 still spells it.
 target_compile_definitions(alamo_lua_vm PRIVATE register=)
-if(MSVC)
-  target_compile_options(alamo_lua_vm PRIVATE /W0 /fp:precise /TP)
-else()
-  target_compile_options(alamo_lua_vm PRIVATE -w -ffp-contract=off -x c++)
-endif()
+target_compile_options(alamo_lua_vm PRIVATE /W0 /TP)
 
 add_library(alamo_lua STATIC
   src/lua_vm.cpp

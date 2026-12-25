@@ -3,7 +3,7 @@
 # Vendored miniaudio 0.11.25 (approved by Gabriel 2026-10-27): the pristine GitHub tag archive unpacked
 # by toolchain\8_miniaudio.cmd into toolchain\miniaudio-0.11.25 (SHA-256 pinned there). Like engine/lua,
 # the single implementation file is compiled AS C++ by the engine's compiler (the project enables only
-# CXX), in its own target with third-party warnings off (/W0, -w); its include dir is SYSTEM. Our code
+# CXX), in its own target with third-party warnings off (/W0); its include dir is SYSTEM. Our code
 # includes the header only through src/ma_include.hpp.
 set(ALAMO_MINIAUDIO_DIR "${PROJECT_SOURCE_DIR}/toolchain/miniaudio-0.11.25" CACHE PATH "miniaudio source tree (toolchain\\8_miniaudio.cmd)")
 if(NOT EXISTS "${ALAMO_MINIAUDIO_DIR}/miniaudio.h")
@@ -25,14 +25,9 @@ target_include_directories(alamo_miniaudio SYSTEM PUBLIC "${ALAMO_MINIAUDIO_DIR}
 # helpers on the engine side (all data comes through the VFS as memory).
 target_compile_definitions(alamo_miniaudio PUBLIC MA_NO_FLAC MA_NO_ENCODING MA_NO_GENERATION)
 target_compile_features(alamo_miniaudio PRIVATE cxx_std_20)
-# tst1: vendored, built without alamo_engine_flags (/fp:precise), so the shared PCH (ALAMO_PCH, on without the compiler
-# cache) does not fit it: MSVC warned C4651 ('/D_M_FP_PRECISE' specified for precompiled header) on every fresh compile.
+# Vendored, built without alamo_engine_flags, so the shared PCH (ALAMO_PCH) does not fit it.
 set_property(TARGET alamo_miniaudio PROPERTY DISABLE_PRECOMPILE_HEADERS ON)
-if(MSVC)
-  target_compile_options(alamo_miniaudio PRIVATE /W0)
-else()
-  target_compile_options(alamo_miniaudio PRIVATE -w)
-endif()
+target_compile_options(alamo_miniaudio PRIVATE /W0)
 find_package(Threads REQUIRED)
 target_link_libraries(alamo_miniaudio PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 if(UNIX AND NOT APPLE)

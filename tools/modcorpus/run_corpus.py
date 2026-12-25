@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Grade installed mods with the MSVC build. Use --list to inspect the detected set and --help for options."""
+"""Grade installed mods with this checkout's build. Use --list to inspect the detected set and --help for options."""
 from __future__ import annotations
 
 import argparse

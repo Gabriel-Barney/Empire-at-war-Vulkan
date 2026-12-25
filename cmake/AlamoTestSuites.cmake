@@ -194,6 +194,12 @@ set(_alamo_copied_test_props TIMEOUT ENVIRONMENT ENVIRONMENT_MODIFICATION PASS_R
 function(_alamo_suite_finish name)
   _alamo_suite_entries(${name} _entries)
   get_test_property(${name} LABELS _labels)
+  # The limits are for optimised builds, and whole battles take over ten times as long in Debug.
+  get_test_property(${name} TIMEOUT _limit)
+  if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND _limit)
+    math(EXPR _limit "${_limit} * 4")
+    set_property(TEST ${name} PROPERTY TIMEOUT ${_limit})
+  endif()
   # Companions first, so they copy the test's own properties before the synthetic environment is added to it.
   set(_first TRUE)
   foreach(_e IN LISTS _entries)

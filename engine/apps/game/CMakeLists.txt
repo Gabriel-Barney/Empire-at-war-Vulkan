@@ -156,13 +156,8 @@ endif()
 # Data-free: synthetic skirmish through GameSession (human orders routed into the battle, battle end, record/replay CRC).
 add_executable(alamo_game_session_tests tests/test_game_session.cpp)
 target_link_libraries(alamo_game_session_tests PRIVATE alamo_core alamo_game_core alamo_test_support)
-# #2042: with AddressSanitizer the object outgrows the default COFF section limit (C1128).
-if(MSVC)
-  target_compile_options(alamo_game_session_tests PRIVATE /bigobj)
-endif()
 add_test(NAME alamo_game_session_tests COMMAND alamo_game_session_tests)
 set_tests_properties(alamo_game_session_tests PROPERTIES TIMEOUT 600)
-alamo_asan_test_limits(alamo_game_session_tests TIMEOUT 900 RUN_SERIAL)  # #2094: 182 s alone; over 600 s beside other tests
 
 # #1909 (10s · lifecycle): Lua VM ownership, failed startup/restore, immutable story text, profiler guard, zero-worker CRC.
 if(TARGET alamo_lua_vm)
@@ -523,7 +518,6 @@ function(alamo_game_add_exe)
                    --windowed $<TARGET_FILE:alamo_game> $<TARGET_FILE:alamo_play>)
   set_tests_properties(alamo_cpu_check_tests PROPERTIES TIMEOUT 120)
   add_dependencies(alamo_cpu_check_tests alamo_cpu_check_probe alamo_headless alamo_mod_check alamo_game alamo_play)
-  # alamo_core first: tools/formats' inline ByteReader vs core's (LNK2005, see alamo_render_app).
   target_link_libraries(alamo_game PRIVATE alamo_core alamo_game_core alamo_render_galactic alamo_render_sim alamo_ui_draw alamo_ui_hud
                                            alamo_ui_rhi alamo_engine_flags alamo_crash)
   target_compile_definitions(alamo_game PRIVATE "ALAMO_RENDER_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\"")

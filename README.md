@@ -146,7 +146,7 @@ cd Empire-at-war-Vulkan
 ```
 
 `2_setup.cmd` downloads the pinned compiler, Windows SDK, CMake, Ninja, Rust and the engine's dependencies into
-`toolchain\`, and prompts for the Microsoft license when it installs MSVC. `dev.cmd play` builds whatever is missing,
+`toolchain\`, and prompts for the Microsoft license when it installs the MSVC libraries. `dev.cmd play` builds whatever is missing,
 then opens the Command Center launcher. The game looks for your installation by itself (Steam, the registry, then the
 fixed drives).
 
@@ -169,7 +169,7 @@ Each goal is a rule the code is held to, not only an aim. Where a goal has a che
 - **Tested and reproducible.** A fixed 30-tick-per-second simulation with a per-tick checksum, saves, replays and a
   large automated test suite. A change that moves simulation results has to say so.
 
-**Out of scope:** multiplayer, platforms other than Windows x64, compilers other than MSVC, and loading the original
+**Out of scope:** multiplayer, platforms other than Windows x64, compilers other than the pinned clang-cl, and loading the original
 game's save files.
 
 ## Architecture
@@ -249,7 +249,7 @@ Every difference is marked `[port]` in the code, with the reason and the tier th
 
 On top of the tiers, CI compares the checkpoint checksums of synthetic scenarios with stored references, and a pull
 request that moves one has to say so. The same scenarios must give identical checksums at different worker counts.
-An AddressSanitizer build and MSVC `/analyze` run nightly. Tests that need the game's data or a GPU run locally and
+An AddressSanitizer build and clang-tidy run nightly. Tests that need the game's data or a GPU run locally and
 are recorded on the pull request.
 
 ## Repository layout

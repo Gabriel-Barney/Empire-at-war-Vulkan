@@ -10,7 +10,7 @@ loading) and `docs/DECISIONS.md` (scope, platform, dependencies).
   enter only as events in the command stream (`engine/commands`), each scheduled for a tick. A recording of that stream
   is a replay.
 - **Deterministic by construction.** No C-runtime math in simulation code, defined helpers for out-of-range
-  conversions, one compiler (MSVC), and canonical orders for every reduction and container walk. Services converted to
+  conversions, one compiler (clang-cl), and canonical orders for every reduction and container walk. Services converted to
   run in parallel draw from counter-based random streams keyed by tick and entity, behind flags until the parity
   harness clears them. Lints in `tools/lint/` check these rules on every change.
 - **Parallel without changing results.** The job system (`engine/jobs`) splits per-object passes across cores and

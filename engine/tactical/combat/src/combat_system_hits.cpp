@@ -432,7 +432,7 @@ void CombatSystem::area_damage(const Projectile& p, Vec3 center, ObjectId direct
     const Unit* shooter = unit(p.shooter);
     const float scatter = shooter ? mult(*shooter, ModKind::ScatterRadius) : 1.0f;
     const float R = pd.blast_area_range * scatter;
-    if (!(R > 0.0f) || !trees_) return;  // #21 (C6011): no trees, no victims (the loop below found none)
+    if (!(R > 0.0f) || !trees_) return;  // #21: no trees, no victims (the loop below found none)
     int32_t victims = 0;
     const auto np = static_cast<int32_t>(std::min<uint32_t>(player_count(), trees_->player_count()));
     for (int32_t q = 0; q < np; ++q) {

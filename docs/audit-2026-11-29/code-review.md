@@ -73,7 +73,7 @@ Applied whole-project using the `eaw-code-review` discipline: **Standards** (doc
    - `side6` (`ARCH0`–`ARCH4`): verified unstarted (`BattleReadView`, `TacticalHudFeed`, and automated `Behaviour: none` CRC checks in `landing_gate.py` do not exist yet).
 
 5. **Stale multi-compiler and obsolete instruction-file citations:**
-   - `docs/MODS.md` "The plays checklist" still demands CRC parity *"on every worker count and compiler"* after `docs/DECISIONS.md` "MSVC is the only compiler".
+   - `docs/MODS.md` "The plays checklist" still demands CRC parity *"on every worker count and compiler"* after `docs/DECISIONS.md` "clang-cl is the only compiler" (then "MSVC is the only compiler").
    - `tools/lint/check_sim_math.cmake` (lines 1–2) and `engine/core/include/alamo/core/dmath.hpp` (lines 3, 7) justify `dmath` via clang/gcc differences.
    - Four files (`x86_int.hpp` line 10, `fleet_placement.hpp` line 13, `tools/lint/check_frame_casts.py` line 24, `tools/lint/check_limits.py` line 15) still cite an old agent-rules filename instead of `docs/SIMULATION.md`.
 
@@ -82,7 +82,7 @@ Applied whole-project using the `eaw-code-review` discipline: **Standards** (doc
 
 7. **Unfilled mod-corpus table & grown `/analyze` baseline:**
    - `docs/MODS.md` (end of file) still holds the placeholder *"Filled by `tools/modcorpus/run_corpus.py --write-md --md docs/MODS.md`"* despite corpus runs landing (e.g., commit `3951bae3`).
-   - `docs/DECISIONS.md` "MSVC is the only compiler" cites 319 baseline `/analyze` findings; `tests/analyze_baseline.txt` now holds **345** active rows. (`tests/quarantine.txt` is clean with 0 active entries.)
+   - `docs/DECISIONS.md` "clang-cl is the only compiler" (then "MSVC is the only compiler") cites 319 baseline `/analyze` findings; `tests/analyze_baseline.txt` now holds **345** active rows. (`tests/quarantine.txt` is clean with 0 active entries.)
 
 #### Verified Conformant
 AI defaults (`stagger=false`, `ai_lane=false`, `kDefaultAiLaneLatency=2`, `kDefaultAllPairsLatency=15`, `pp_streams=true`, `ServiceRunDefaults::streams=0`), MSVC warning flags (`engine/CMakeLists.txt`), `CrcBlockCache` unused in production, JSON schema identifiers (`alamo.mod_report` v5; `alamo.mod_catalog`, `alamo.mod_conflicts`, `alamo.mod_list`, `alamo.game_flags`, `alamo.effect_audit` v1), and `kMaxPlayers=256` / `kRocketArcMaxDepth=12` all match documentation.

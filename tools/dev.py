@@ -14,9 +14,9 @@
                                             package  build-package\\  the configuration dev.cmd package ships, suite
                                                      synthetic (then dev.cmd suite retail --preset package)
                                             full  build-full\\  fresh configure, clean build, suite all
-                                            analyze  build-analyze\\  build with MSVC /analyze, then fail on a
+                                            analyze  build-analyze\\  build, run clang-tidy, then fail on a
                                                      finding not in tests\\analyze_baseline.txt (no suite)
-                                            asan  build-asan\\  build with MSVC AddressSanitizer and PDBs, suite
+                                            asan  build-asan\\  build with AddressSanitizer and PDBs, suite
                                                   synthetic without the tests labelled no_asan
   dev.cmd test [--preset P] [CTEST ARGS]  run CTest on the preset's tree with any CTest options
   dev.cmd suite [NAME] [--preset P] [tools/test_suite.py options] [-- CTEST ARGS]
@@ -76,12 +76,16 @@ import test_slots  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLCHAIN = os.path.join(ROOT, "toolchain")
+LLVM_VERSION = "22.1.8"  # toolchain\\14_llvm.cmd installs it
+LLVM = os.path.join(TOOLCHAIN, f"llvm-{LLVM_VERSION}")
+CMAKE_TOOLCHAIN = os.path.join(ROOT, "cmake", "clang-cl.cmake")
 PRESETS_FILE = os.path.join(ROOT, "CMakePresets.json")
 DEFAULT_PRESET = "fast"
 LOG_DIR = os.path.join(ROOT, "build", "logs")
 
 # First meaningful diagnostic, most specific first.
 _DIAG = [
+    re.compile(r"\(\d+,\d+\): (fatal )?error: |^lld-link: error: "),  # clang-cl, lld-link
     re.compile(r"\berror (C|LNK|RC|D)\d{4}\b"),
     re.compile(r"\bfatal error\b", re.I),
     re.compile(r"^CMake Error\b"),
@@ -206,7 +210,9 @@ def tool_identity(env: dict[str, str]) -> dict[str, str]:
 
     sha = first_line(["git", "rev-parse", "--short=12", "HEAD"])
     dirty = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True, cwd=ROOT).stdout.strip()
+    clang = re.search(r"clang version (\S+)", first_line([os.path.join(LLVM, "bin", "clang-cl.exe"), "--version"]))
     return {
+        "llvm": clang.group(1) if clang else "unavailable",
         "msvc": env.get(_find_key(env, "VCToolsVersion"), "unknown"),
         "windows_sdk": env.get(_find_key(env, "WindowsSDKVersion"), "unknown").rstrip("\\"),
         "cmake": first_line(["cmake", "--version"]).replace("cmake version ", ""),
@@ -269,7 +275,7 @@ class Runner:
             if failure.remediation:
                 print(f"  remediation: {failure.remediation}")
             if ident:
-                print(f"  toolchain: MSVC {ident['msvc']}, Windows SDK {ident['windows_sdk']}, CMake {ident['cmake']}")
+                print(f"  toolchain: LLVM {ident['llvm']}, MSVC {ident['msvc']}, Windows SDK {ident['windows_sdk']}, CMake {ident['cmake']}")
                 print(f"  source: {ident['source']}")
             print(f"  reproduce: {result['reproduce']}")
             print(f"  log: {rel_log}")
@@ -278,8 +284,26 @@ class Runner:
         return 0
 
 
+def other_compiler(bdir: str) -> bool:
+    """Whether a build tree was made with another compiler or LLVM version, which CMake cannot switch in place."""
+    for path in glob.glob(os.path.join(glob.escape(bdir), "CMakeFiles", "*", "CMakeCXXCompiler.cmake")):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            m = re.search(r'^set\(CMAKE_CXX_COMPILER "(.*)"\)', f.read(), re.M)
+        if m and os.path.normcase(os.path.normpath(m.group(1))) != os.path.normcase(os.path.join(LLVM, "bin", "clang-cl.exe")):
+            return True
+    return False
+
+
+def require_built(bdir: str) -> None:
+    if not os.path.isfile(os.path.join(bdir, "CTestTestfile.cmake")):
+        raise SystemExit(f"dev.cmd: {bdir} is not configured. Run dev.cmd build first.")
+    if other_compiler(bdir):
+        raise SystemExit(f"dev.cmd: {bdir} was built with another compiler. Run dev.cmd build first.")
+
+
 def configure(r: Runner, preset: str, fresh: bool = False) -> str:
     bdir = build_dir(preset)
+    fresh = fresh or other_compiler(bdir)
     r.run(f"configure ({preset})", ["cmake", "--preset", preset, *(["--fresh"] if fresh else [])], r.env)
     return bdir
 
@@ -378,11 +402,6 @@ def cmd_doctor(r: Runner, args: list[str]) -> None:
     r.env = msvc_env()
     for k, v in tool_identity(r.env).items():
         print(f"{k}: {v}")
-    cl = shutil.which("cl", path=r.env.get(_find_key(r.env, "PATH")))
-    if not cl:
-        raise StepFailed("compiler", 1, ["error: cl.exe is not on PATH after toolchain\\msvc\\setup_x64.bat"],
-                         "delete toolchain\\msvc and run toolchain\\2_setup.cmd")
-    print(f"cl: {cl}")
     for var, what in (("ALAMO_FOC_DATA", "retail suite (Forces of Corruption)"), ("ALAMO_EAW_DATA", "retail suite (base game)"),
                       ("ALAMO_Q2_TRACES", "traces suite")):
         v = os.environ.get(var, "")
@@ -460,10 +479,10 @@ def cmd_check(r: Runner, args: list[str]) -> None:
     if plan["analyze"]:
         py = os.path.join(TOOLCHAIN, "venv", "Scripts", "python.exe")
         try:
-            r.run("analyze findings", [py, "-I", os.path.join(ROOT, "tools", "analyze_report.py"), "check", "--build",
-                                       bdir], r.env)
+            r.run("analyze findings", [py, "-I", os.path.join(ROOT, "tools", "analyze.py"), "check", "--build", bdir],
+                  r.env)
         except StepFailed as e:
-            e.remediation = ("fix the new /analyze findings (or, for a finding accepted on purpose, add it to "
+            e.remediation = ("fix the new findings (or, for a finding accepted on purpose, add it to "
                              "tests/analyze_baseline.txt)")
             raise
     if plan["suite"] is not None:
@@ -471,7 +490,7 @@ def cmd_check(r: Runner, args: list[str]) -> None:
 
 
 def check_plan(preset: str, target: str | None, quick: bool) -> dict:
-    """What dev.cmd check does for a preset: fresh configure, clean build, the suite arguments, the /analyze report."""
+    """What dev.cmd check does for a preset: fresh configure, clean build, the suite arguments, the analysis."""
     if preset == "analyze":
         if target or quick:
             raise SystemExit("dev.cmd check: --target and --quick do not apply to --preset analyze")
@@ -493,8 +512,7 @@ def check_plan(preset: str, target: str | None, quick: bool) -> dict:
 def cmd_test(r: Runner, args: list[str]) -> None:
     preset, rest = take_preset(args)
     bdir = build_dir(preset)
-    if not os.path.isfile(os.path.join(bdir, "CTestTestfile.cmake")):
-        raise SystemExit(f"dev.cmd: {bdir} is not configured. Run dev.cmd build first.")
+    require_built(bdir)
     r.env = msvc_env()
     with test_slot(r, bdir):
         r.run("ctest", ["ctest", "--test-dir", bdir, "--output-on-failure", "--no-tests=error", *rest],
@@ -508,8 +526,7 @@ def cmd_suite(r: Runner, args: list[str]) -> None:
         name, args = [args[0]], args[1:]
     preset, rest = take_preset(args)
     bdir = build_dir(preset)
-    if not os.path.isfile(os.path.join(bdir, "CTestTestfile.cmake")):
-        raise SystemExit(f"dev.cmd: {bdir} is not configured. Run dev.cmd build first.")
+    require_built(bdir)
     r.env = msvc_env()
     test_suite(r, bdir, name + rest)
 
@@ -615,7 +632,8 @@ def cmd_play(r: Runner, args: list[str]) -> None:
     src_cc = os.path.join(ROOT, COMMAND_CENTER_EXE.replace("/", os.sep))
     staged_cc = os.path.join(bin_dir, "command-center.exe")
 
-    if force_build or not os.path.isfile(game_exe) or not os.path.isfile(mod_check_exe):
+    if (force_build or not os.path.isfile(game_exe) or not os.path.isfile(mod_check_exe)
+            or other_compiler(bdir)):
         r.env = msvc_env()
         configure(r, preset)
         for target in PLAY_TARGETS:
@@ -1020,12 +1038,13 @@ class _Tests(unittest.TestCase):
         self.assertEqual(object_group(inputs, "primary") + object_group(inputs, "helper"), ["file.cpp.obj"])
 
     def test_first_diagnostic_prefers_compiler_error(self):
-        lines = ["[3/9] Building CXX object a.obj", "FAILED: a.obj", "a.cpp(3): error C2065: 'x': undeclared identifier",
+        lines = ["[3/9] Building CXX object a.obj", "FAILED: a.obj", "a.cpp(3,5): error: use of undeclared identifier 'x'",
                  "ninja: build stopped: subcommand failed."]
-        self.assertIn("error C2065", first_diagnostic(lines))
+        self.assertIn("undeclared identifier", first_diagnostic(lines))
 
     def test_first_diagnostic_linker_and_cmake(self):
-        self.assertIn("LNK2019", first_diagnostic(["x", "b.obj : error LNK2019: unresolved external symbol f"]))
+        self.assertIn("undefined symbol", first_diagnostic(["FAILED: b.exe", "lld-link: error: undefined symbol: f"]))
+        self.assertIn("LNK2019", first_diagnostic(["x", "b.obj : error LNK2019: unresolved external symbol f"]))  # cargo
         self.assertTrue(first_diagnostic(["-- ok", "CMake Error at x.cmake:3 (message):"]).startswith("CMake Error"))
 
     def test_first_diagnostic_test_failure_and_fallback(self):
@@ -1048,7 +1067,7 @@ class _Tests(unittest.TestCase):
         self.assertEqual(check_plan("full", None, False),
                          {"fresh": True, "clean": True, "suite": ["all"], "analyze": False})
         self.assertEqual(check_plan("package", None, False), check_plan("debug", None, False))
-        # analyze: an incremental /analyze build compared with the baseline; no suite (the binaries are fast's).
+        # analyze: an incremental build, then clang-tidy compared with the baseline; no suite (the binaries are fast's).
         self.assertEqual(check_plan("analyze", None, False),
                          {"fresh": False, "clean": False, "suite": None, "analyze": True})
         # asan: an incremental AddressSanitizer build running the synthetic suite (--quick and --target apply).
@@ -1259,6 +1278,24 @@ class _Tests(unittest.TestCase):
             self.assertEqual(hashlib.sha256(b"abc").hexdigest(), abc)
             sums = sha256sums({"alamo.exe": abc, "MANIFEST.json": empty})
             self.assertEqual(sums, f"{empty}  MANIFEST.json\n{abc}  alamo.exe\n")
+
+    def test_a_tree_of_another_compiler_is_configured_afresh(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            self.assertFalse(other_compiler(d))  # a new tree
+            os.makedirs(os.path.join(d, "CMakeFiles", "4.4.4"))
+            for compiler, other in (("E:/x/msvc/bin/cl.exe", True), ("E:/x/toolchain/llvm-20.1.8/bin/clang-cl.exe", True),
+                                    (os.path.join(LLVM, "bin", "clang-cl.exe").replace("\\", "/"), False)):
+                with open(os.path.join(d, "CMakeFiles", "4.4.4", "CMakeCXXCompiler.cmake"), "w", encoding="utf-8") as f:
+                    f.write(f'set(CMAKE_CXX_COMPILER "{compiler}")\nset(CMAKE_CXX_COMPILER_ARG1 "")\n')
+                self.assertEqual(other_compiler(d), other, compiler)
+
+    def test_every_llvm_pin_names_one_version(self):
+        for rel, pattern in (("cmake/clang-cl.cmake", r"ALAMO_LLVM_VERSION ([\d.]+)"),
+                             ("toolchain/14_llvm.cmd", r"LLVM_VER=([\d.]+)"), ("toolchain/2_setup.cmd", r"llvm-([\d.]+)\\"),
+                             ("toolchain/2_setup.cmd", r"echo LLVM ([\d.]+),")):
+            with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
+                self.assertEqual(set(re.findall(pattern, f.read())), {LLVM_VERSION}, rel)
 
     def test_package_dependency_versions_from_the_toolchain(self):
         import tempfile

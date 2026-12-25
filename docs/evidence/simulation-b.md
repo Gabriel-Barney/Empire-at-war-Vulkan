@@ -45,7 +45,7 @@ Run against real Forces of Corruption data on `AMD Radeon RX 9070 XT` (`--bench-
 
 ## 3. Remaining MSVC Race Risks (Documented per `#1921` / 09h)
 
-Because this repository builds exclusively with MSVC (`docs/DECISIONS.md "MSVC is the only compiler"`), ThreadSanitizer is unavailable. Simulation CRCs verify gameplay determinism and AddressSanitizer catches lifetime/memory errors (as demonstrated during Milestone B verification when ASan caught a `~BoundedExchange()` teardown hook stack-use-after-scope bug), but neither can exhaustively prove the absence of benign or subtle data races on arbitrary presentation reads.
+Because this repository was built exclusively with MSVC at the time, ThreadSanitizer was unavailable (clang-cl, the compiler since #2126, has none for Windows either). Simulation CRCs verify gameplay determinism and AddressSanitizer catches lifetime/memory errors (as demonstrated during Milestone B verification when ASan caught a `~BoundedExchange()` teardown hook stack-use-after-scope bug), but neither can exhaustively prove the absence of benign or subtle data races on arbitrary presentation reads.
 
 Risk is contained by:
 1. Restricting shared mutable cross-thread state to small bounded exchanges (`BoundedExchange`, `SnapshotExchange`, `CommandAdmissionQueue`, `OrderedBattleAudioStream`, `OrderedBattleNoticeStream`, `PreviewQueryChannel`).

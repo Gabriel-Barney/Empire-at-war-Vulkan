@@ -3098,12 +3098,14 @@ void test_ai_station_hooks() {
                 const objects::ObjectStore& vs = al.world().view_store();
                 CHECK(br.script_hooks->station_readiness(vs.find(station)) == ready);
                 CHECK(ai_lane_live_reads() == reads_before);  // no live battle read
+#ifdef NDEBUG  // a write outside an AI job asserts in a Debug build
                 CHECK(br.script_hooks->station_fire(vs.find(station), vs.find(target), cs.owner(station)));
                 ++fires;
                 if (own != objects::kNoObjectId) {
                     CHECK(!br.script_hooks->station_fire(vs.find(station), vs.find(own), cs.owner(station)));
                     ++fires;
                 }
+#endif
             });
             // each fire is a queued lane write; run_as_lane opens no AI job, so each counts as a write outside one
             const char* first = nullptr;

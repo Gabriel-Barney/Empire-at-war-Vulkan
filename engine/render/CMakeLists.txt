@@ -322,8 +322,6 @@ set_tests_properties(alamo_render_shadow_tests PROPERTIES TIMEOUT 900 ENVIRONMEN
 # Target alamo_render_app, file alamo_render.exe (the library owns the target name alamo_render).
 add_executable(alamo_render_app app/main.cpp)
 set_target_properties(alamo_render_app PROPERTIES OUTPUT_NAME alamo_render)
-# alamo_core first: tools/formats defines its own inline alamo::ByteReader that clashes with core's out-of-line one
-# when MSVC pulls formats' COMDATs first (LNK2005; same workaround as alamo_headless).
 target_link_libraries(alamo_render_app PRIVATE alamo_core alamo_render alamo_render_internal)
 target_compile_definitions(alamo_render_app PRIVATE "ALAMO_RENDER_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\"")
 # app/app_common.hpp: helpers shared by main.cpp and the sim / galactic / particles sub-mains.

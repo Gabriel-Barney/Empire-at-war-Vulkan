@@ -1,4 +1,4 @@
-// The thread an object's owner-thread-only methods run on, for debug asserts (#2077): MSVC has no race detector, so a
+// The thread an object's owner-thread-only methods run on, for debug asserts (#2077): clang has no race detector for Windows, so a
 // call from a foreign thread has to trip where it happens.
 //
 //   assert(owner_.on_owner() && "ModelStreamer::update: frame thread only");

@@ -1,6 +1,6 @@
 # Clean-room parsers for Alamo engine assets (ALO/ALA/MTD/DAT/TEM/TEE). No external dependencies.
 # Linked by engine/anim, assets and render/particles, so it builds with the engine's flags (alamo_engine_flags: warnings,
-# /fp:precise, -ffp-contract=off, C++20; the target is defined in engine/CMakeLists.txt and resolved at generate time).
+# C++20; the target is defined in engine/CMakeLists.txt and resolved at generate time).
 
 add_library(alamo_formats
   src/common.cpp

@@ -1,7 +1,6 @@
 // Runtime-loaded FFmpeg entry points (avutil / avcodec / avformat). Internal to engine/video.
 #pragma once
 
-#pragma warning(push, 0)
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -10,7 +9,6 @@ extern "C" {
 #include <libavutil/frame.h>
 #include <libavutil/mem.h>
 }
-#pragma warning(pop)
 
 #include <string>
 
