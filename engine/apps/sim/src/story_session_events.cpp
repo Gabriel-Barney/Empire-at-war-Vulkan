@@ -80,8 +80,8 @@ bool StorySession::sweep_fire(size_t set, uint32_t plot, uint32_t event) {
 uint32_t StorySession::handle_esc() {
     uint32_t calls = 0;
     auto offer = [&](Set& s) {
-        for (const uint32_t p : s.model.plot_order()) {
-            if (p >= s.model.plot_count() || !s.model.plot(p).active) continue;
+        s.model.for_each_plot([&](uint32_t p) {
+            if (!s.model.plot(p).active) return;
             for (Script& sc : s.scripts) {
                 if (sc.plot != p || !sc.vm || !sc.vm->has_function("Story_Handle_Esc")) continue;
                 sc.vm->set_time(s.model.time());  // the set's last T9 clock, not the script's last service
@@ -93,7 +93,7 @@ uint32_t StorySession::handle_esc() {
                 for (; sc.errors_seen < errors.size(); ++sc.errors_seen) lua_note(sc, errors[sc.errors_seen]);
                 collect_set(s, s.number, "esc");
             }
-        }
+        });
     };
     if (tactical_) {
         if (tactical_->set) offer(*tactical_->set);
@@ -594,12 +594,12 @@ void StorySession::service_tactical(uint64_t frame) {
     route_tactical(frame);
     s.model.service_elapsed();
     collect_set(s, s.number, "clock");
-    for (const uint32_t p : s.model.plot_order()) {
+    s.model.for_each_plot([&](uint32_t p) {
         for (Script& sc : s.scripts)
             if (sc.plot == p) service_script_in(s, s.number, sc, frame, secs);
         s.model.service_plot(p);
         collect_set(s, s.number, "clock");
-    }
+    });
     poll_tactical();
     s.model.service_objective_timeouts();
     collect_set(s, s.number, "clock");

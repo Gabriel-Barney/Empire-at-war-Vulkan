@@ -1259,7 +1259,7 @@ uint32_t StoryModel::dispatch(std::string_view type_in, const StoryNotification&
     const std::string type = dispatched_type(type_in);
     if (type.empty()) return 0;
     const size_t before = fired_.size();
-    for (const uint32_t p : plot_walk_) dispatch_in(p, type, n);
+    for_each_plot([&](uint32_t p) { dispatch_in(p, type, n); });
     return static_cast<uint32_t>(fired_.size() - before);
 }
 
@@ -1283,10 +1283,10 @@ bool StoryModel::trigger_event(uint32_t plot, uint32_t event) {
 
 uint32_t StoryModel::trigger_event_by_name(std::string_view name) {
     const size_t before = fired_.size();
-    for (const uint32_t p : plot_walk_) {
+    for_each_plot([&](uint32_t p) {
         const uint32_t e = find_event(p, name);
         if (e != kNone) fire(p, e);  // active or suspended, no armed / fired / prereq check (Â§6.2)
-    }
+    });
     return static_cast<uint32_t>(fired_.size() - before);
 }
 
@@ -1360,11 +1360,11 @@ size_t StoryTable::fired_total() const {
 
 uint32_t StoryTable::trigger_event_by_name(std::string_view name) {
     const size_t before = fired_total();
-    for (const PlotRef& r : order_) {
+    for_each_plot([&](const PlotRef& r) {
         StoryModel& m = *models_[r.set];
         const uint32_t e = m.find_event(r.plot, name);
         if (e != kNone) m.trigger_event(r.plot, e);  // every plot that has it: no first-match stop (§2.4)
-    }
+    });
     return static_cast<uint32_t>(fired_total() - before);
 }
 
@@ -1372,7 +1372,7 @@ uint32_t StoryTable::story_event(std::string_view name, std::string_view object_
     static const std::string kType = "STORY_AI_NOTIFICATION";
     const StoryNotification n = ai_notification(name, object_type, has_object);
     const size_t before = fired_total();
-    for (const PlotRef& r : order_) models_[r.set]->dispatch_in(r.plot, kType, n);  // active plots only
+    for_each_plot([&](const PlotRef& r) { models_[r.set]->dispatch_in(r.plot, kType, n); });  // active plots only
     return static_cast<uint32_t>(fired_total() - before);
 }
 
@@ -1387,16 +1387,16 @@ void StoryTable::set_event_enabled(std::string_view name, bool enabled) {
 uint32_t StoryModel::poll(std::string_view type_in, const std::function<bool(const StoryEventDef&)>& match) {
     const std::string type = ascii_upper(ascii_trim(type_in));
     const size_t before = fired_.size();
-    for (const uint32_t p : plot_walk_) {
-        if (!plots_[p].active) continue;
+    for_each_plot([&](uint32_t p) {
+        if (!plots_[p].active) return;
         const std::vector<uint32_t>& ref = walk_of(p, type);
-        if (ref.empty()) continue;
+        if (ref.empty()) return;
         const std::vector<uint32_t> walk = ref;
         for (const uint32_t e : walk) {
             if (plots_[p].events[e].type != type || !gated(p, e)) continue;
             if (match(plots_[p].events[e])) fire(p, e);
         }
-    }
+    });
     return static_cast<uint32_t>(fired_.size() - before);
 }
 
@@ -1409,16 +1409,16 @@ void StoryModel::set_clock(uint32_t frame, double seconds, bool paused) {
 }
 
 void StoryModel::service_elapsed() {
-    for (const uint32_t p : plot_walk_) {
-        if (!plots_[p].active) continue;
+    for_each_plot([&](uint32_t p) {
+        if (!plots_[p].active) return;
         const std::vector<uint32_t>& ref = walk_of(p, "STORY_ELAPSED");
-        if (ref.empty()) continue;
+        if (ref.empty()) return;
         const std::vector<uint32_t> walk = ref;
         for (const uint32_t e : walk) {
             if (plots_[p].events[e].type != "STORY_ELAPSED" || !gated(p, e)) continue;
             if (tick_timer(plots_[p].state[e], parse_float(text_at(plots_[p].events[e].event_params, 0), 0.0))) fire(p, e);
         }
-    }
+    });
 }
 
 void StoryModel::service_plot(uint32_t p) {
@@ -1463,22 +1463,22 @@ void StoryModel::service_plot(uint32_t p) {
 }
 
 void StoryModel::service_objective_timeouts() {
-    for (const uint32_t p : plot_walk_) {
-        if (!plots_[p].active) continue;
+    for_each_plot([&](uint32_t p) {
+        if (!plots_[p].active) return;
         const std::vector<uint32_t>& ref = walk_of(p, "STORY_OBJECTIVE_TIMEOUT");
-        if (ref.empty()) continue;
+        if (ref.empty()) return;
         const std::vector<uint32_t> walk = ref;
         for (const uint32_t e : walk) {
             if (plots_[p].events[e].type != "STORY_OBJECTIVE_TIMEOUT" || !gated(p, e)) continue;
             if (tick_timer(plots_[p].state[e], parse_float(text_at(plots_[p].events[e].event_params, 0), 0.0))) fire(p, e);
         }
-    }
+    });
 }
 
 void StoryModel::update(uint32_t frame, double seconds, bool paused) {
     set_clock(frame, seconds, paused);
     service_elapsed();
-    for (const uint32_t p : plot_walk_) service_plot(p);
+    for_each_plot([this](uint32_t p) { service_plot(p); });
     service_objective_timeouts();
 }
 

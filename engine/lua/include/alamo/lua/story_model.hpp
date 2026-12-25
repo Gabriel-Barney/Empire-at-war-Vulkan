@@ -37,6 +37,7 @@
 // emulated table order is a pure function of the names; time comes from the host (set_clock).
 // Not thread-safe: owned by the sim thread.
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -318,6 +319,26 @@ struct StoryNotification {
 
 class StoryTable;
 
+// Calls fn(entry) for each entry of a plot table order. fn may fire an event that adds a plot (RANDOM_STORY), which rebuilds
+// `walk` under the loop. It then goes on behind the same plot's new place, as the original does: that walks the table's
+// linked list and reads the next node after serving a plot (0x3271d0 [H]). So a plot added further on is served in this walk,
+// and the 9th, 65th or 513th plot, which regroups the table, can move another across the current one.
+template <class Entry, class Key, class Fn>
+void walk_plot_table(const std::vector<Entry>& walk, Key key, Fn fn) {
+    for (size_t i = 0; i < walk.size();) {
+        const Entry entry = walk[i];
+        const uint32_t k = key(entry);
+        fn(entry);
+        if (i < walk.size() && key(walk[i]) == k) {
+            ++i;
+            continue;
+        }
+        const auto it = std::find_if(walk.begin(), walk.end(), [&](const Entry& e) { return key(e) == k; });
+        if (it != walk.end()) i = static_cast<size_t>(it - walk.begin()) + 1;
+        // else another model's plot replaced it, and the next entry took its place
+    }
+}
+
 class StoryModel {
 public:
     static constexpr int32_t kUndefinedFlag = -99999999;  // value of a never-set flag (0x327d00)
@@ -347,6 +368,11 @@ public:
     void update(uint32_t frame, double seconds, bool paused = false);
     // Plots in the original's table order (the order of every walk across plots).
     const std::vector<uint32_t>& plot_order() const { return plot_walk_; }
+    // Calls fn(plot) for each plot in that order. fn may fire events (walk_plot_table).
+    template <class Fn>
+    void for_each_plot(Fn fn) {
+        walk_plot_table(plot_walk_, [this](uint32_t p) { return plots_[p].name_crc; }, fn);
+    }
 
     // ---- notifications / explicit fires ----
     // Dispatches a game notification of `type` (e.g. "STORY_CONQUER") to every armed, unfired, enabled
@@ -610,6 +636,10 @@ public:
     void set_event_enabled(std::string_view name, bool enabled);
 
 private:
+    template <class Fn>
+    void for_each_plot(Fn fn) {
+        walk_plot_table(order_, [this](const PlotRef& r) { return models_[r.set]->plot(r.plot).name_crc; }, fn);
+    }
     size_t fired_total() const;
     std::vector<StoryModel*> models_;
     std::vector<PlotRef> order_;
