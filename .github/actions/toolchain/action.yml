@@ -1,0 +1,52 @@
+name: Pinned toolchain
+description: Restores toolchain/ (without Rust) from the cache, or installs it with toolchain/2_setup.cmd.
+inputs:
+  python-version:
+    description: The full version of the Python that owns the venv (setup-python's output).
+    required: true
+  save:
+    description: "'true' saves what the caches did not have."
+    default: "false"
+runs:
+  using: composite
+  steps:
+    # LLVM 22.1.8, MSVC 14.51 libraries, SDK 28000, CMake, Ninja, Vulkan headers, DXC, validation layers, Lua, miniaudio,
+    # FFmpeg, FidelityFX and XeSS, keyed on the setup scripts and the Python version.
+    - id: toolchain
+      uses: actions/cache/restore@v6
+      with:
+        path: toolchain
+        key: toolchain-engine-${{ inputs.python-version }}-${{ hashFiles('toolchain/*.cmd', 'toolchain/*.sh', 'toolchain/*.py') }}
+    # The two parts that are compiled from source take 18 of an install's 20 minutes. They have their own entry, keyed on
+    # their own scripts, so that a change to another part (a new LLVM) does not build them again: those scripts leave a
+    # finished build alone. With a full toolchain this only looks whether the entry exists, for the save below.
+    - id: compiled
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          toolchain/vvl
+          toolchain/ffmpeg-*
+        key: toolchain-compiled-${{ hashFiles('toolchain/4_validation_layers.cmd', 'toolchain/9_ffmpeg_bink.*') }}
+        lookup-only: ${{ steps.toolchain.outputs.cache-hit == 'true' }}
+    - name: Install the pinned toolchain
+      if: steps.toolchain.outputs.cache-hit != 'true'
+      shell: cmd
+      # --accept-msvc-license: the Visual Studio license is accepted for CI installs (approved by Gabriel, 2026-11-21).
+      run: |
+        if not exist toolchain\vvl echo 4_validation_layers compiles for about 15 minutes and prints nothing meanwhile (toolchain\vvl.log).
+        call toolchain\2_setup.cmd --engine-only --accept-msvc-license || exit /b 1
+        if exist toolchain\downloads rmdir /s /q toolchain\downloads
+    - name: Save the toolchain
+      if: inputs.save == 'true' && steps.toolchain.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: toolchain
+        key: ${{ steps.toolchain.outputs.cache-primary-key }}
+    - name: Save the compiled parts
+      if: inputs.save == 'true' && steps.compiled.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: |
+          toolchain/vvl
+          toolchain/ffmpeg-*
+        key: ${{ steps.compiled.outputs.cache-primary-key }}

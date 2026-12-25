@@ -158,6 +158,9 @@ Caches:
   the least recently used objects over the cap. A missing artifact (a cold PR build, more than 512 MiB of new objects,
   a docs-only PR, older than 7 days) or a failed `seed` means the full engine job. The launcher job saves `main`'s
   toolchain cache when it is missing, since `seed` does not install one.
+- The validation layers and FFmpeg are compiled from source, 18 of a toolchain install's 20 minutes on the hosted runner.
+  They also have their own cache entry, so only a change to their own setup scripts builds them again
+  (`.github/actions/toolchain`).
 - After a push to `main` that saves a compiler cache, the `prune` job deletes the caches of closed PRs, older compiler
   caches, and `main`'s toolchains unused for two days once a newer one exists (`tools/pr_cache.py`).
 - A repeat push or rerun on a same-repository PR can also reuse its own compiled objects. After restoring
