@@ -648,9 +648,12 @@ evaluators (TacticalLocation 0x72ef80, LandLocation 0x6d5b70). The report lists 
 - **Runaway scripts.** [port] `LuaVmOptions::script_budget` caps the Lua instructions of one resume of a script thread
   (or one host call), far above any normal script. Retail hangs on a script that never yields; the port stops it and
   reports `script_runaway`. The budget is a pure count, so it is deterministic.
-- **Fuzzing.** `tools/fuzz` (`alamo_fuzz_smoke`, a `slow`-labelled ctest entry with a short budget per target) covers
-  the formats a mod ships: TED maps, DAT text, MTD atlases, `GUIDialogs.rc`, animation clips, particle data, Lua
-  chunks, WAV and Bink headers.
+- **Fuzzing.** `tools/fuzz` (`alamo_fuzz_smoke`, a `slow`-labelled ctest entry) covers the formats a mod ships: TED
+  maps, DAT text, MTD atlases, `GUIDialogs.rc`, animation clips, particle data, Lua chunks (loaded, not run), WAV and MP3,
+  Bink headers, ALO models, MEG archives, textures (DDS, TGA, BMP, PNG) and XML, plus save files, which players share.
+  Each target runs a fixed number of mutated inputs (`tools/fuzz/CMakeLists.txt`), the same ones on every machine; the
+  nightly AddressSanitizer build runs more. Run the program by hand with `ALAMO_FOC_DATA` set to add seeds from the game
+  and the installed Workshop mods.
 
 ### Asset salvage and GUI fallback
 

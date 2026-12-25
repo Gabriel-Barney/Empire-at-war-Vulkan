@@ -248,8 +248,7 @@ static void test_xml_recovery() {
     }
 }
 
-// Every prefix and a set of deterministic byte mutations of a tricky document must parse
-// without crashing (run under ASan/UBSan in CI to catch out-of-bounds reads).
+// Every prefix of a tricky document parses without crashing. alamo_fuzz_smoke's xml target mutates the same document.
 static void test_xml_robustness() {
     const std::string src =
         "\xEF\xBB\xBF<?xml version=\"1.0\"?><!DOCTYPE x><R a='1' b=\"&amp;&#x41;\" c=d/><R2><![CDATA[q]]>"
@@ -257,19 +256,6 @@ static void test_xml_robustness() {
     size_t ok = 0;
     for (size_t n = 0; n <= src.size(); ++n) ok += XmlDocument::parse(std::string_view(src.data(), n), "p.xml").ok() ? 1 : 0;
     CHECK(ok > src.size() / 2);
-    uint32_t rng = 12345;
-    const char alphabet[] = "<>/!?&;#\"'=-[] \nAx\x80";
-    for (int iter = 0; iter < 4000; ++iter) {
-        std::string m = src;
-        for (int k = 0; k < 4; ++k) {
-            rng = rng * 1664525u + 1013904223u;
-            const size_t pos = (rng >> 8) % m.size();
-            rng = rng * 1664525u + 1013904223u;
-            m[pos] = alphabet[(rng >> 8) % (sizeof(alphabet) - 1)];
-        }
-        XmlDocument d = XmlDocument::parse(m, "fuzz.xml");
-        for (XmlNode c : d.root().children()) (void)c.text_trimmed();
-    }
 }
 
 static void test_values() {
