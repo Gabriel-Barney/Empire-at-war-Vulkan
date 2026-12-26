@@ -439,6 +439,7 @@ void TacticalCameraController::home() {
 void TacticalCameraController::set_look_at(Vec3 p) {
     const CameraBox l = limits();
     look_ = {clampf(p.x, l.min_x, l.max_x), clampf(p.y, l.min_y, l.max_y), p.z};
+    margin_pushed_ = false;
 }
 
 void TacticalCameraController::set_terrain_height(TerrainHeightFn fn) {
@@ -821,10 +822,12 @@ void TacticalCameraController::bound_delta(Vec3 look, float aspect, float& dx, f
 }
 
 void TacticalCameraController::bound_look_at(float aspect) {
+    if (!margin_pushed_) margin_from_ = look_;
     float dx = 0.0f, dy = 0.0f;
-    bound_delta(look_, aspect, dx, dy);
-    look_.x += dx;
-    look_.y += dy;
+    bound_delta(margin_from_, aspect, dx, dy);
+    look_.x = margin_from_.x + dx;
+    look_.y = margin_from_.y + dy;
+    margin_pushed_ = tactical360() && (dx != 0.0f || dy != 0.0f);
 }
 
 

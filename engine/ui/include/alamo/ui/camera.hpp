@@ -496,6 +496,11 @@ private:
     uint32_t zoom_anchor_w_ = 1, zoom_anchor_h_ = 1;
     // Easing states (Level Horizon, End, Home)
     bool orient_easing_ = false;
+    // #2171: where the player looked before the margin to the map edge pushed the look-at. The push ends as the camera
+    // comes closer, and the ground height is taken here, so a push off a platform moves nothing up or down.
+    Vec3 margin_from_{};
+    bool margin_pushed_ = false;
+    bool overview_jump_ = false;  // set_overview() until the distance arrives: the level is the chosen one
     CameraQuat orient_from_{};
     CameraQuat orient_to_{};
     Smoothed orient_t_{};

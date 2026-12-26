@@ -314,6 +314,95 @@ void test_overview_cut() {
     CHECK(top > 100.0f && nearf(top, bottom, 0.1f) && nearf(right, aspect * top, 0.1f));
 }
 
+// #2171: Insert in Tactical 360 on a map shaped like TR's Nkllon, a platform at 800 around a pit at -200, whose edge
+// margin pushes the look-at from the platform over the pit while the camera moves away.
+void test_tactical360_overview_jump() {
+    const float aspect = 16.0f / 9.0f;
+    auto c = land_mode_defaults();
+    c.use_splines = false;
+    c.pitch_default = 50;
+    c.distance_default = 450;
+    c.distance_max = 900;
+    c.overview_distance = 1350;
+    c.overview_pitch = 75;
+    c.overview_distance2 = 1800;
+    c.overview_pitch2 = 90;
+    for (const Vec3 start : {Vec3{1500, 1000, 0}, Vec3{0, 1600, 0}, Vec3{1500, -1600, 0}}) {
+        TacticalCameraController cam(c, UiConstants{}.tactical, tactical360_tuning());
+        cam.set_land_mode(true);
+        cam.set_bounds({-2000, -2000, 2000, 2000});
+        cam.set_terrain_height([](float x, float y) { return std::hypot(x, y) > 1200.0f ? 800.0f : -200.0f; });
+        cam.set_fov_override(90);
+        cam.set_look_at(start);
+        const auto run = [&](int frames) {
+            for (int i = 0; i < frames; ++i) {
+                cam.step(1.0f / 60);
+                cam.bound_look_at(aspect);
+            }
+        };
+        run(300);
+        const CameraParams normal = cam.params(aspect);
+        const Vec3 looked_at = cam.look_at();
+        const auto back = [&] {
+            const CameraParams p = cam.params(aspect);
+            CHECK(cam.overview_level() == 0);
+            CHECK(nearf(cam.look_at().x, looked_at.x, 1) && nearf(cam.look_at().y, looked_at.y, 1));
+            CHECK(nearf(p.eye.z, normal.eye.z, 2) && nearf(cam.pitch_deg(), 50, 0.1f));
+        };
+
+        // In: once the zoom is over the view stands still, and panning keeps the height.
+        for (const int level : {1, 2}) {
+            cam.toggle_overview();
+            for (int i = 0; i < 90; ++i) {
+                run(1);
+                CHECK(cam.overview_level() == level);
+            }
+            const CameraParams p = cam.params(aspect);
+            CHECK(nearf(p.target.z, 800, 1));
+            for (int i = 0; i < 240; ++i) {
+                run(1);
+                const CameraParams q = cam.params(aspect);
+                CHECK(nearf(q.eye.x, p.eye.x, 1) && nearf(q.eye.y, p.eye.y, 1) && nearf(q.eye.z, p.eye.z, 1));
+            }
+        }
+        cam.toggle_overview();
+        run(120);
+        back();
+
+        // Out with the wheel, back with the key: never below the platform.
+        for (int notch = 0; notch < 20; ++notch) {
+            cam.zoom(-1);
+            run(4);
+        }
+        run(120);
+        CHECK(cam.overview_level() == 2);
+        cam.toggle_overview();
+        for (int i = 0; i < 180; ++i) {
+            run(1);
+            CHECK(cam.params(aspect).eye.z > 800);
+        }
+        back();
+
+        // A pan in the overview keeps the height there; the way back lands on the ground looked at.
+        cam.set_overview(2);
+        run(120);
+        cam.pan(-looked_at.x, -looked_at.y);
+        run(120);
+        CHECK(nearf(cam.params(aspect).target.z, 800, 1));
+        cam.set_overview(0);
+        run(120);
+        CHECK(nearf(cam.params(aspect).target.z, -200, 1));
+
+        // The player's own pitch stays through the overview.
+        cam.set_pitch_deg(35);
+        for (int i = 0; i < 3; ++i) {
+            cam.toggle_overview();
+            run(120);
+            CHECK(nearf(cam.pitch_deg(), 35, 0.1f));
+        }
+    }
+}
+
 void test_current_controls_baseline() {
     const Bindings keys;
 
@@ -1810,6 +1899,7 @@ int main() {
     test_space_fov_override();
     test_space_zoom_transition();
     test_overview_cut();
+    test_tactical360_overview_jump();
     test_current_controls_baseline();
     test_tactical360_pose_and_pan();
     test_tactical360_zoom_focus_and_scripts();
