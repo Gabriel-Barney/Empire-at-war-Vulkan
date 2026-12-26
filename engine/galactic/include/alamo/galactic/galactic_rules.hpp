@@ -102,7 +102,6 @@ struct TypeInfo {
     bool company_member = false;         // listed in some type's Company_Units (+0x2A)
     bool squadron_member = false;        // listed in some type's Squadron_Units (+0x29, SG 1.2)
     bool transport_behavior = false;     // TRANSPORT behaviour (slot 5)
-    bool combatant = true;               // STARSHIP_COMBATANT behaviour (interface 0x13), implicit for what has health or power
     bool cinematic_only = false;         // Cinematic_Object_Only (+0x21)
     bool always_spawn_in_orbit = false;  // Always_Spawn_In_Orbit (+0x20)
     bool super_weapon_killer = false;    // Is_Super_Weapon_Killer (+0x1F)

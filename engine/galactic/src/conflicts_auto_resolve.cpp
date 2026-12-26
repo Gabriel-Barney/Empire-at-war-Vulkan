@@ -216,9 +216,7 @@ void ConflictManager::auto_setup(const ConflictInfo& head, bool from_tactical) {
         for (ObjectHandle h : surface_units(head.planet, head.defender)) add(h);
         const auto& store = sim_->store();
         for (ObjectHandle h : planet.structures)
-            if (sim_->is_live_ground_structure(h) && store.owner(h) == head.defender &&
-                sim_->rules().types[static_cast<size_t>(store.type(h))].combatant)
-                add(h);
+            if (sim_->is_live_ground_structure(h) && store.owner(h) == head.defender && rules_->type(store.type(h)).combatant) add(h);
         const std::vector<ObjectHandle> cargo = orbit_cargo(head.planet, head.attacker);
         for (ObjectHandle h : head.units)
             if (std::find(cargo.begin(), cargo.end(), h) != cargo.end()) add(h);

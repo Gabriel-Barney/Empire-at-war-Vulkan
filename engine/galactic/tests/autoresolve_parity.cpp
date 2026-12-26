@@ -178,7 +178,7 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "%s: unknown type %s\n", b.id.c_str(), u.type.c_str());
                 return 1;
             }
-            if (!b.space && !rules.types[t].combatant) {  // auto_setup leaves such a structure out of the fight
+            if (!b.space && !crules.type(t).combatant) {  // auto_setup leaves such a structure out of the fight
                 std::fprintf(stderr, "%s: %s is no combatant\n", b.id.c_str(), u.type.c_str());
                 return 1;
             }

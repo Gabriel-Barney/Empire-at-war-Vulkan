@@ -2018,7 +2018,7 @@ void test_land_planet_combatant() {
     for (const auto [defended, allowance] : {std::pair{false, 1.0f}, std::pair{true, 1.0f}, std::pair{true, 10.0f}}) {
         const bool wiped = allowance > 1.0f;
         World w({{pEmpire, rB, tBarracks}, {pEmpire, rB, tBarracks}, {pUnder, rB, tInfantry}}, false);
-        w.rules.types[tBarracks].combatant = defended;
+        w.crules.types[tBarracks].combatant = defended;
         w.rules.factions[1].benefits_from_corruption = true;  // the Underworld
         w.crules.types[tBarracks].bounty = 30;
         w.crules.auto_resolve.attrition_allowance = allowance;
