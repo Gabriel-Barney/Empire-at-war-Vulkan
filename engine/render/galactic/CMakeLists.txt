@@ -48,6 +48,11 @@ function(alamo_render_add_galactic_targets)
   # messages.
   add_test(NAME alamo_render_galactic_headless_check COMMAND alamo_render_app --galactic-headless-check --ticks 600)
   set_tests_properties(alamo_render_galactic_headless_check PROPERTIES TIMEOUT 300)
+  # #2152: the galaxy's models after a battle retired the streamer's generation (CPU backend, no device).
+  if(TARGET alamo_render_streamed_assets_tests)
+    target_link_libraries(alamo_render_streamed_assets_tests PRIVATE alamo_render_galactic)
+    target_compile_definitions(alamo_render_streamed_assets_tests PRIVATE ALAMO_STREAM_TEST_HAVE_GALACTIC=1)
+  endif()
   alamo_register_deferred_pch_targets(alamo_render_galactic alamo_render_galactic_tests)
 endfunction()
 cmake_language(DEFER DIRECTORY ${PROJECT_SOURCE_DIR} CALL alamo_render_add_galactic_targets)
