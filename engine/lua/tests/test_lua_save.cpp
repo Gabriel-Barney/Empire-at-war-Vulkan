@@ -428,6 +428,39 @@ end
     CHECK(x.messages() == y.messages());
 }
 
+// #2241: script threads that wait in and below functions reached by tail calls load, save to the same bytes and go on.
+static void test_tail_calls(const World& w) {
+    static const char* const script = R"(
+function wait_twice(a, b) local t = a + b coroutine.yield(true) print('first ' .. t) coroutine.yield(true) return t * 2 end
+function in_tail(a) return wait_twice(a, 1) end
+function any(...) local r = wait_twice(arg[1], arg[2]) print('any ' .. r) return r end
+function Varargs() return any(20, 30) end
+function below_tail(a) local r = wait_twice(a, 2) print('below ' .. r) return r end
+function again(n) if n > 0 then return again(n - 1) end return below_tail(10) end
+function InTail() return in_tail(5) end
+function BelowTail() local r = again(3) print('done ' .. r) end
+Create_Thread('InTail')
+Create_Thread('BelowTail')
+Create_Thread('Varargs')
+)";
+    const LuaHost host = w.host(nullptr);
+    LuaVm a(host, options());
+    CHECK(run(a, script) == "");
+    step(a, 0);
+    CHECK(a.thread_count() == 3);
+    const std::vector<uint8_t> saved = save(a);
+    LuaVm b(host, options());
+    CHECK(load(b, saved));
+    CHECK(save(b) == saved);
+    const size_t before = a.messages().size();
+    for (uint32_t f = 1; f < 4; ++f)
+        for (LuaVm* vm : {&a, &b}) step(*vm, f);
+    CHECK(b.messages().size() == 6 && a.messages().size() == before + 6);
+    CHECK(std::equal(b.messages().begin(), b.messages().end(), a.messages().begin() + static_cast<std::ptrdiff_t>(before),
+                     a.messages().end()));
+    CHECK(a.thread_count() == 0 && b.thread_count() == 0);
+}
+
 // #144: a heap saved under one type list and read under a TypeRemapScope into a VM whose types are the same names in
 // another order: the saved type wrappers name the same types by name, and Find_Object_Type returns the restored wrapper
 // (the wrapper cache is keyed again by the current index). A map that marks a saved wrapper's type gone refuses the heap.
@@ -1074,6 +1107,7 @@ int main() {
     const std::vector<uint8_t> saved = test_lockstep(w);
     std::printf("twins\n");
     test_twins(w);
+    test_tail_calls(w);
     std::printf("corruption\n");
     test_corruption(w, saved);
     std::printf("old index closure\n");

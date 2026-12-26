@@ -1072,8 +1072,8 @@ struct Validator {
             const PObj* cl = lua_closure_at(o, c.base - 1);
             if (!cl) return fail("a Lua frame without its Lua closure");
             const PObj& p = im.obj[cl->proto];
-            if (c.top != c.base + p.maxstack || c.top > o.stacksize) return fail("a bad Lua frame top");
-            if (c.tailcalls < 0) return fail("a bad tail call count");
+            const int32_t top = c.base + p.maxstack;  // one higher after Lua's own OP_TAILCALL, not the varargs-free shortcut (#2241)
+            if (c.tailcalls < 0 || c.top < top || c.top > top + (c.tailcalls > 0 ? 1 : 0) || c.top > o.stacksize) return fail("a bad Lua frame top");
             if (c.savedpc < 1 || c.savedpc > static_cast<int32_t>(p.code.size())) return fail("a bad saved pc");
             const ::Instruction ins = static_cast<::Instruction>(p.code[static_cast<size_t>(c.savedpc - 1)]);
             const OpCode op = GET_OPCODE(ins);
