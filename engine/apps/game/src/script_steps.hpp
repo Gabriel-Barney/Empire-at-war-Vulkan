@@ -82,6 +82,9 @@ ScriptStep step_victory_screen(std::string file);
 void add_fleet_group_steps(std::vector<ScriptStep>& s, const std::string& prefix);
 void add_control_group_steps(std::vector<ScriptStep>& s);
 ScriptStep step_skirmish_faction();
+// #2176: the campaign staging dialog opens on the last playable faction, which can have no campaign in the selected set:
+// picks the faction of the set's first campaign.
+ScriptStep step_staging_faction();
 ScriptStep step_select_all(std::shared_ptr<bool> none = nullptr);
 ScriptStep step_attack_enemy(const std::shared_ptr<bool>& no_enemy, bool shift = false);
 bool smoke_unit_moves(AppProbe& a, const std::string& type);

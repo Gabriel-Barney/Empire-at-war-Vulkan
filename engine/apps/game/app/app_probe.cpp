@@ -103,6 +103,16 @@ bool App::set_selected_row(const std::string& dialog, const std::string& control
     ui::GuiControl* c = d ? d->get(control) : nullptr;
     if (!c) return false;
     c->selected = row;
+    ui::GuiEvent picked;  // as a player's pick
+    picked.kind = ui::GuiEvent::Kind::SelectionChanged;
+    picked.dialog = dialog;
+    picked.control = control;
+    picked.value = row;
+    ui::InputFrame raw;
+    raw.time = now_s_;
+    std::vector<ui::MenuAction> acts;
+    ui_.front.update(std::span<const ui::GuiEvent>(&picked, 1), raw, acts);
+    handle_menu_actions(acts);
     return true;
 }
 

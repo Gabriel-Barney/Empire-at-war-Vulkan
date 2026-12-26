@@ -634,6 +634,7 @@ std::vector<ScriptStep> script::make_script(const SmokeOptions& opt, AppProbe& p
                              },
                              2});
             } else {
+                s.push_back(step_staging_faction());
                 s.push_back(step_click_control("IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG", "IDC_PLAY_BUTTON"));
             }
         }

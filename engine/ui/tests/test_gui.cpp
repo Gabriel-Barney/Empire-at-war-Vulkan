@@ -3704,7 +3704,9 @@ void test_real_data() {
     gui.init(gd.script, gd.skin, atlas, fonts, &text);
     gui.resize(1024, 768);
     FrontEnd fe;
-    fe.init(gui, menu, {});
+    MenuProviders providers;
+    providers.skirmish_factions = {{"Rebel", "TEXT_FACTION_REBELS"}, {"Empire", "TEXT_FACTION_EMPIRE"}, {"Underworld", "TEXT_FACTION_UNDERWORLD"}};
+    fe.init(gui, menu, providers);
     fe.show_main_menu();
     std::vector<MenuAction> acts;
     auto clicked = [&](std::string_view dialog, std::string_view control) {
@@ -3718,7 +3720,8 @@ void test_real_data() {
     clicked("IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG", "IDC_CUSTOM_CAMPAIGN_BUTTON");
     CHECK(fe.top() == "IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG");
     GuiDialog* st = gui.top();
-    CHECK(st && st->get("IDC_STAGING_MAP_LIST")->items.size() == menu.custom.size() && st->get("IDC_FACTION_COMBO")->items.size() >= 2);
+    CHECK(st && st->get("IDC_STAGING_MAP_LIST")->items.size() == menu.custom.size() && st->get("IDC_FACTION_COMBO")->items.size() == 3);
+    CHECK(st && st->set_selected("IDC_FACTION_COMBO", fe.staging_faction_row()));
     clicked("IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG", "IDC_PLAY_BUTTON");
     CHECK(acts.size() == 1 && acts[0].kind == MenuAction::Kind::StartCampaign && db.find_campaign(acts[0].campaign) != nullptr);
     if (!acts.empty()) std::printf("real gui: start %s as %s\n", acts[0].campaign.c_str(), acts[0].faction.c_str());
@@ -3776,6 +3779,7 @@ END
         menu.story.push_back(s);
     }
     MenuProviders p;
+    p.skirmish_factions = {{"Empire", ""}, {"Rebel", ""}, {"Sector_Forces", ""}, {"Fallback_Side", ""}};
     p.faction_text_id = [](std::string_view name) -> std::string {
         if (name == "Empire") return "TEXT_FACTION_REPUBLIC";
         if (name == "Rebel") return "TEXT_FACTION_CIS";
