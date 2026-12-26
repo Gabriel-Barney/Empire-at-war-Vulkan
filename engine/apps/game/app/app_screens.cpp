@@ -1139,12 +1139,8 @@ void App::fill_cursor_hover(ui::CursorContext& c) {
             if (!c.selection || bview_.space()) return;
             const terrain::MapData* m = bview_.scene() ? &bview_.scene()->map() : nullptr;
             if (!m) return;
-            float z = 0.0f;
             tactical::Vec3 p{};
-            for (int i = 0; i < 4; ++i) {
-                if (!ui::ray_plane_z(ray, z, p)) return;
-                z = m->terrain.sample_height(p.x, p.y);
-            }
+            if (!ui::ray_ground(ray, [m](float x, float y) { return m->terrain.sample_height(x, y); }, p)) return;
             const auto& lp = bview_.start_info().land_passability;
             bool any_land = false;
             for (const uint32_t u : sel) {
@@ -1195,15 +1191,10 @@ void App::fill_cursor_hover(ui::CursorContext& c) {
     if (!hit) {
         c.hover = H::Ground;
         if (!c.selection || bview_.space()) return;
-        // The ground point: the ray against the terrain (fixed-point refine from z = 0, as the order translator does).
         const terrain::MapData* m = bview_.scene() ? &bview_.scene()->map() : nullptr;
         if (!m) return;
-        float z = 0.0f;
         tactical::Vec3 p{};
-        for (int i = 0; i < 4; ++i) {
-            if (!ui::ray_plane_z(ray, z, p)) return;
-            z = m->terrain.sample_height(p.x, p.y);
-        }
+        if (!ui::ray_ground(ray, [m](float x, float y) { return m->terrain.sample_height(x, y); }, p)) return;
         bool any_land = false;
         for (const uint32_t u : sel) {
             const auto id = static_cast<objects::ObjectId>(u);
