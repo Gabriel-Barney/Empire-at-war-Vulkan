@@ -504,7 +504,7 @@ void test_anim_hack_drag() {
             if (h.component == gpl) land_px = c;
             if (h.component == gpf) CHECK(std::fabs(h.max.x - h.min.x - 36.0f) < 0.01f && std::fabs(h.max.y - h.min.y - 45.0f) < 0.01f);
         }
-        CHECK(fleet_px.size() == 2 && land_px.x >= 0 && hud.draggable(gpf) && !hud.draggable(gpl));
+        CHECK(fleet_px.size() == 2 && land_px.x >= 0 && hud.draggable(gpf) && hud.draggable(gpl));
         // #1600: a HUD control covering a stack owns the hover, even at the same pixel.
         bool is_land = false;
         CHECK(hud.stack_under(gpf, fleet_px[0].x, fleet_px[0].y, is_land) == 990 && !is_land);
@@ -894,6 +894,121 @@ void test_anim_hack_drag() {
         planets[0].stacks.clear();
         hud.build(gf);
         CHECK(!hud.stats().fleet_slots_shown && hud.stats().empty_slots == 0);
+    }
+    // #1821 / #1822 (0x2f6c30 -> 0x3d62a0 / 0x3d5530 / 0x3d51f0 [H]): g_planet_land_forces in the wide view takes a dragged
+    // fleet of its own planet, and is itself dragged to lift the garrison.
+    {
+        GalacticHud lh;
+        lh.init(ft, fa, env.fonts);
+        lh.resize(1024, 768);
+        constexpr uint32_t kNone = commands::kNoObject;
+        const int32_t lpf = ft.find("g_planet_fleet"), lpl = ft.find("g_planet_land_forces");
+        GalacticHudFrame g = gf;
+        std::vector<GalacticPlanetInfo> two = planets;
+        g.planets = two;
+        g.show_fleet_slots = false;
+        GalacticPlanetStack fleet;
+        fleet.units = 3;
+        fleet.fleet = 960;
+        fleet.slot = 1;
+        GalacticPlanetStack garrison;  // another player's: the host names no object for it
+        garrison.land = garrison.enemy = true;
+        garrison.units = 2;
+        two[0].orbit_local = two[1].orbit_local = true;
+        std::vector<std::pair<std::vector<uint32_t>, uint32_t>> asked;
+        bool can_land = true;
+        g.providers.fleet_destination = {};
+        g.providers.land_destination = [&](std::span<const uint32_t> drag, uint32_t planet) {
+            asked.emplace_back(std::vector<uint32_t>(drag.begin(), drag.end()), planet);
+            return can_land;
+        };
+        const auto at_planet = [&](size_t pi, float dx, float dy) {
+            float sx = 0, sy = 0;
+            CHECK(project(g.view, two[pi].position, sx, sy));
+            const Vec2f c = lh.canvas().pixel_to_canvas(sx, sy);
+            return lh.canvas().canvas_to_pixel(c.x + dx, c.y + dy);
+        };
+        const auto slot_at = [&](size_t pi, int k) {
+            const Vec2f off[3] = {{-36, 42}, {0, 47}, {36, 42}};
+            return at_planet(pi, off[k].x, off[k].y);
+        };
+        const auto land_at = [&](size_t pi) { return at_planet(pi, 0.0f, 5.0f); };
+        bool valid = false;
+        const auto drag_from = [&](int32_t component, Vec2f from, Vec2f to) {
+            std::vector<commands::EventData> out;
+            lh.build(g);
+            RoutedInput r;
+            r.world.mouse_x = static_cast<int32_t>(from.x);
+            r.world.mouse_y = static_cast<int32_t>(from.y);
+            r.hover_component = component;
+            r.owner[static_cast<size_t>(Button::Left)] = PointerTarget::Hud;
+            r.hud = {{HudPointerEvent::Kind::Press, Button::Left, component, r.world.mouse_x, r.world.mouse_y}};
+            lh.update_input(r, false, false, 8.0, out);
+            r.hud.clear();
+            r.world.mouse_x = static_cast<int32_t>(to.x);
+            r.world.mouse_y = static_cast<int32_t>(to.y);
+            r.hover_component = -1;
+            lh.update_input(r, false, false, 8.1, out);
+            lh.build(g);  // the drop targets of this drag
+            r.hover_component = lh.hit_test(r.world.mouse_x, r.world.mouse_y);
+            lh.update_input(r, false, false, 8.2, out);
+            valid = lh.drag().active && lh.drag().valid;
+            CHECK(out.empty());
+            r.owner = {};
+            r.hud = {{HudPointerEvent::Kind::Release, Button::Left, r.hover_component, r.world.mouse_x, r.world.mouse_y}};
+            lh.update_input(r, false, false, 8.3, out);
+            lh.build(g);
+            return out;
+        };
+        // A defended enemy surface (its garrison button) and an undefended one (no garrison: the empty disc of the drag).
+        for (const bool defended : {true, false}) {
+            two[0].stacks = {fleet};
+            if (defended) two[0].stacks.push_back(garrison);
+            lh.build(g);
+            const Vec2f p = land_at(0);
+            CHECK(lh.hit_test(static_cast<int32_t>(p.x), static_cast<int32_t>(p.y)) != lpl);  // no target without a drag
+            asked.clear();
+            const auto o1 = drag_from(lpf, slot_at(0, 1), p);
+            CHECK(valid && o1.size() == 1 && o1[0] == fleet_management_event(commands::kFleetLand, 100, 960, kNone));
+            CHECK(!asked.empty() && asked[0].first == std::vector<uint32_t>{960} && asked[0].second == 100);  // its own planet only
+            for (const auto& q : asked) CHECK(q.second == 100);
+        }
+        // The host refuses (no ground troops aboard, no surface to land on): no target, no order.
+        can_land = false;
+        CHECK(drag_from(lpf, slot_at(0, 1), land_at(0)).empty() && !valid);
+        can_land = true;
+        // Another planet's land forces are no target (the fleet moves to that planet); the slot-0 merges (#1478) are not
+        // sent for a landing (0x3d62a0).
+        two[1].stacks = {garrison};
+        auto o4 = drag_from(lpf, slot_at(0, 1), land_at(1));
+        CHECK(o4.size() == 1 && o4[0] == commands::ev::move_object_to_object(960, 101));
+        fleet.slot = 0;
+        fleet.merged_fleets = {961};
+        two[0].stacks = {fleet, garrison};
+        auto o2 = drag_from(lpf, slot_at(0, 0), land_at(0));
+        CHECK(o2.size() == 1 && o2[0] == fleet_management_event(commands::kFleetLand, 100, 960, kNone));
+        // #1822: the own garrison (the planet's id stands for it) onto a slot of its planet, an own fleet there, a slot of
+        // another planet and another planet's body. Every unit goes: unit = kNoObject.
+        fleet.merged_fleets.clear();
+        garrison.enemy = false;
+        garrison.fleet = 100;
+        two[0].stacks = {fleet, garrison};
+        two[1].stacks.clear();
+        auto o3 = drag_from(lpl, land_at(0), slot_at(0, 2));
+        CHECK(valid && o3.size() == 1 && o3[0] == fleet_management_event(commands::kFleetMoveNew, 100, kNone, kNone, 100).set("b", 2u));
+        o3 = drag_from(lpl, land_at(0), slot_at(0, 0));
+        CHECK(valid && o3.size() == 1 && o3[0] == fleet_management_event(commands::kFleetLaunch, 960, kNone, kNone));
+        o3 = drag_from(lpl, land_at(0), slot_at(1, 1));
+        CHECK(valid && o3.size() == 1 && o3[0] == fleet_management_event(commands::kFleetMoveNew, 100, kNone, kNone, 101).set("b", 1u));
+        o3 = drag_from(lpl, land_at(0), at_planet(1, 0.0f, -8.0f));
+        CHECK(valid && o3.size() == 1 && o3[0] == fleet_management_event(commands::kFleetMoveNew, 100, kNone, kNone, 101).set("b", 2u));
+        // Its own planet's body, empty space, and another player's garrison: nothing.
+        CHECK(drag_from(lpl, land_at(0), at_planet(0, 0.0f, -20.0f)).empty() && !valid);
+        CHECK(drag_from(lpl, land_at(0), {1000, 10}).empty() && !valid);
+        garrison.enemy = true;
+        garrison.fleet = 0;
+        two[0].stacks = {fleet, garrison};
+        CHECK(drag_from(lpl, land_at(0), slot_at(0, 2)).empty() && !valid);
     }
     // ledger: verifies CommandBarComponent.Snap_Drag
     // ledger: verifies CommandBarComponent.Snap_Location

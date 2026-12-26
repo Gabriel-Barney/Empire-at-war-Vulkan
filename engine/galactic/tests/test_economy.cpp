@@ -2869,7 +2869,7 @@ void test_a2_fleet_management() {
     CHECK(run(kFleetLand, pa, id(w.fl(f2).object), id(frigate)) == RejectReason::InvalidUnit);  // not a ground unit
     CHECK(run(kFleetLand, pa, id(w.fl(f2).object), none) == RejectReason::None && w.planet(rA).surface.size() == 2);
     CHECK(w.fl(f2).contents.size() == 3);
-    CHECK(run(kFleetLand, id(w.planet(rE).object), id(w.fl(f2).object), none) == RejectReason::InvalidTarget);  // not owned
+    CHECK(run(kFleetLand, id(w.planet(rE).object), id(w.fl(f2).object), none) == RejectReason::InvalidUnit);  // the fleet is not there
     // Other players' fleets, unknown ops.
     const uint32_t fu = w.fleet(rE, pUnder);
     CHECK(run(kFleetDetach, id(w.planet(rE).object), id(w.fl(fu).object), id(w.fl(fu).contents[0])) == RejectReason::InvalidUnit);

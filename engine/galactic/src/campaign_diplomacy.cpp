@@ -111,17 +111,23 @@ std::vector<uint32_t> GalacticSim::fleets_at(PlanetIndex planet, int32_t player)
 int32_t GalacticSim::structure_family_count(PlanetIndex planet, bool orbital) const {
     if (!valid_planet(planet)) return 0;
     const PlanetState& p = planets_[planet];
-    int32_t n = 0;
-    if (orbital ? p.starbase_level > 0 : ground_base_level(planet) > 0)
+    int32_t n = orbital ? 0 : ground_structure_count(planet);
+    if (orbital && p.starbase_level > 0)
         for (ObjectHandle s : p.structures)
-            if (store_->alive(s)) {
-                const TypeInfo& st = rules_->types[static_cast<size_t>(store_->type(s))];
-                n += (orbital ? is_orbital_structure_type(st) : is_ground_structure_type(st)) ? 1 : 0;
-            }
+            if (store_->alive(s) && is_orbital_structure_type(rules_->types[static_cast<size_t>(store_->type(s))])) ++n;
     for (const auto& q : p.queue)
         for (const BuildEntry& e : q)
             n += (orbital ? is_orbital_structure_type(rules_->types[e.type]) : is_ground_structure_type(rules_->types[e.type])) ? 1 : 0;
     return n;
+}
+
+bool GalacticSim::is_live_ground_structure(ObjectHandle h) const {
+    return store_->alive(h) && is_ground_structure_type(rules_->types[static_cast<size_t>(store_->type(h))]);
+}
+
+int32_t GalacticSim::ground_structure_count(PlanetIndex planet) const {
+    const std::vector<ObjectHandle>& s = planets_[planet].structures;
+    return static_cast<int32_t>(std::count_if(s.begin(), s.end(), [this](ObjectHandle h) { return is_live_ground_structure(h); }));
 }
 
 int32_t GalacticSim::ground_base_level(PlanetIndex planet) const {
@@ -129,21 +135,12 @@ int32_t GalacticSim::ground_base_level(PlanetIndex planet) const {
     // [H], a2m r2), the number of live, finished ground structures (DUMMY_GROUND_STRUCTURE 0x5F, is_ground_structure_type)
     // in the planet's ground-structure list, each counting 1, clamped to 5. Queued structures and orbital structures never
     // count. The original recounts on every add / remove; counting on read gives the same value.
-    if (query_memo_) {
-        auto& cache = query_memo_->ground_base_levels;
-        if (cache.size() != planets_.size()) cache.assign(planets_.size(), int8_t{-1});
-        if (cache[planet] >= 0) return cache[planet];
-        int32_t n = 0;
-        for (ObjectHandle s : planets_[planet].structures)
-            if (store_->alive(s) && is_ground_structure_type(rules_->types[static_cast<size_t>(store_->type(s))])) ++n;
-        const int32_t clamped = std::min(n, 5);
-        cache[planet] = static_cast<int8_t>(clamped);
-        return clamped;
-    }
-    int32_t n = 0;
-    for (ObjectHandle s : planets_[planet].structures)
-        if (store_->alive(s) && is_ground_structure_type(rules_->types[static_cast<size_t>(store_->type(s))])) ++n;
-    return std::min(n, 5);
+    const auto level = [&] { return std::min(ground_structure_count(planet), 5); };
+    if (!query_memo_) return level();
+    auto& cache = query_memo_->ground_base_levels;
+    if (cache.size() != planets_.size()) cache.assign(planets_.size(), int8_t{-1});
+    if (cache[planet] < 0) cache[planet] = static_cast<int8_t>(level());
+    return cache[planet];
 }
 
 int32_t GalacticSim::planets_owned(int32_t player) const {

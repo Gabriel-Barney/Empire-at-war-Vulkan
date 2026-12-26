@@ -161,3 +161,37 @@ byte or on the colour channels. Base FoC: Yes only on `Text_Allegiance_A` (an Ic
   in over `kCrossFadeSeconds` (0.1), on the alpha byte [M: retail picks the alpha or the colour channels]. [port] (tier 1)
   The port sees the change at the draw, not at the texture set: the first icon drawn never fades, and a change made
   while the component is hidden fades at its next show.
+
+## The land-forces button in the wide view [H] (#1821, #1822)
+
+The map's fleet buttons are component 0x1f2 (`g_planet_fleet`), its ground-forces button 0x202 (`g_planet_land_forces`).
+Both have `Drag_And_Drop`. The mouse release `0x2f6c30` picks the drop.
+
+**A fleet onto the button (`0x3d62a0`).** On the fleet's own planet: nothing when the story disabled the invasion there
+(`0x4472e0`), else the landing `0x3d5640(fleet, planet)`. The organiser's header onto the land header or a `Pad_NN`
+(`0x3d4460`, `0x3d02e0`) ends in the same function; one unit onto a `Pad_NN` in `0x3d6c50`. On another planet's button the
+drop only stores a raid target. The landing needs an accessible surface (`0x375220`):
+
+- Not allied (`0x39a2c0`) and defended (surface units `0x397120`, or a ground structure count `0x3f8aa0` above zero): one
+  InvadeEvent (`0x4903c0`) with the land units of **every** fleet the player has in that orbit, the fleet lead first,
+  without types the planet restricts (`0x373490`).
+- Otherwise the dropped fleet's units land, each by FleetManagement op 2 and op 5, while the surface has room. Op 5's
+  executor `0x4f3bd0` tests no owner.
+
+While a fleet is dragged its planet shows the button as an empty disc when no garrison is visible (`0x3ec380`), if the
+surface is accessible and the fleet carries land units.
+
+**The button onto a fleet slot (`0x3d5530` -> `0x3d51f0`).** Every land unit of the planet launches (op 4 each). On the same
+planet they join the own fleet in the slot (op 0 each) or become one new fleet there; `ENABLE_FLEET_COMBINE` 0 refuses both.
+At another planet they become one fleet that moves there for that slot (op 6, then op 1 for each further unit). Dropped on
+another planet's body the slot is 2. The story hears `land_to_space`, and `merge_fleets` when they join a fleet. Dropped on
+another planet's ground-forces button they land on arrival (op 7).
+
+**Port:**
+- `GalacticHud` takes the drop where `GalacticProviders::land_destination` allows it and sends FleetManagement op 5. The sim
+  (`GalacticSim::fleet_management`) turns it into the invasion on a defended surface that is neither own nor allied. The
+  AI issues op 5 for own and allied planets only, so the player's drop is the only source.
+- [port] A second landing at a planet whose battle is queued is refused. Retail's Land_Invade (`0x2b0520`) has no such test.
+- The garrison is one command: op 4 or op 6 without a unit and without a fleet. [port] Without a route to the other planet
+  nothing launches; retail leaves the units in orbit.
+- Not ported: op 7's landing on arrival, and the story hook that sends one hero in alone (`0x326a30`).

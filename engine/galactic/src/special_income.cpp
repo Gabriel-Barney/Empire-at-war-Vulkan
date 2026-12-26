@@ -335,7 +335,7 @@ std::vector<SliceEntry> GalacticSim::slice_entries(int32_t player, PlanetIndex p
     const PlanetState& d = planets_[planet];
     const TypeSpecial& x = special().type(d.type);
     const float m = std::max(0.0001f, players_[static_cast<size_t>(player)].tech_cost_mult);  // 0x281960
-    const int32_t ground_level = static_cast<int32_t>(d.structures.size());  // D +0x130 [port: structure count]
+    const int32_t ground_level = ground_base_level(planet);  // D +0x130
     for (const uint32_t type : slice_candidates(player)) {  // 0x619680 per candidate
         const TypeInfo& t = rules_->types[type];
         const bool affinity = std::find(x.slice_affinity.begin(), x.slice_affinity.end(), type) != x.slice_affinity.end();

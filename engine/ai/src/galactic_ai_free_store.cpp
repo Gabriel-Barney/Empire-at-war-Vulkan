@@ -108,9 +108,8 @@ void GalacticAiWorld::Impl::step_free_store_moves(int32_t player) {
 // Then two FleetManagement events for U's owner: op 2 (detach U from F at P: a fleet of its own; nothing when it is
 // already alone), then op 5 (land U on P). The port's former extra conditions: "fleet not moving" is step 2's transit
 // test; "planet not in battle" is gone (not in the spec; a hostile fleet in orbit makes a ground unit unsafe, unit_safe's
-// [L] reading). [port] "P owned by the player" stays: the port's op 5 lands only on the issuer's own planet (no invasion
-// through op 5), so the original's outcome at a foreign planet is not modelled and nothing is built there (no detach
-// either). Nothing is built while the galaxy is paused: both ops are refused then (NotAllowed).
+// [L] reading). [port] "P owned by the player" stays: at a foreign planet op 5 is the player's drop and may invade (#1821),
+// so the original's outcome there is not modelled and nothing is built (no detach either). Nothing is built while the galaxy is paused: both ops are refused then (NotAllowed).
 void GalacticAiWorld::Impl::auto_land_free_units(int32_t player) {
     if (player < 0 || static_cast<size_t>(player) >= sim.players().size() || sim.players()[static_cast<size_t>(player)].human) return;
     if (sim.paused()) return;
@@ -136,7 +135,7 @@ void GalacticAiWorld::Impl::auto_land_free_units(int32_t player) {
         if (!valid_planet(p)) continue;
         if (sim.surface_forces(p) >= rules.constants.max_ground_forces_on_planet) continue;
         if (!sim.surface_accessible(p)) continue;
-        if (sim.planets()[p].owner != player) continue;  // [port] the port's op 5 refuses a foreign planet
+        if (sim.planets()[p].owner != player) continue;  // [port] see step 5
         const uint32_t pid = static_cast<uint32_t>(store.id(sim.planets()[p].object));
         const uint32_t uid = static_cast<uint32_t>(store.id(u));
         fleet_op(player, gal::kFleetDetach, pid, static_cast<uint32_t>(store.id(sim.fleets()[f].object)), uid,

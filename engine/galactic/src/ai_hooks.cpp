@@ -260,10 +260,7 @@ int32_t GalacticSim::planet_terrain(PlanetIndex planet) const {
 }
 
 bool GalacticSim::planet_restricts(PlanetIndex planet, uint32_t type) const {
-    if (!valid_planet(planet) || type >= rules_->types.size()) return false;
-    const TypeInfo& pt = rules_->types[planets_[planet].type];
-    if ((pt.restricted_categories & rules_->types[type].categories) != 0) return true;
-    return std::find(pt.restricted_types.begin(), pt.restricted_types.end(), type) != pt.restricted_types.end();
+    return valid_planet(planet) && rules_->planet_restricts(planets_[planet].type, type);
 }
 
 double GalacticSim::terrain_effectiveness(PlanetIndex planet, uint32_t type) const {
@@ -320,6 +317,17 @@ RejectReason GalacticSim::fleet_management(int32_t player, const commands::Event
     const auto surface_full = [this](PlanetIndex p) {
         return !planets_[p].in_battle && surface_forces(p) >= rules_->constants.max_ground_forces_on_planet;
     };
+    // #1822 (0x3d51f0 [H]): a launch or move that names neither a unit nor a fleet takes the issuer's whole garrison of `p`,
+    // which retail sends as one event per surface unit.
+    const bool whole_garrison = ev.u("unit") == commands::kNoObject && ev.u("fleet") == commands::kNoObject;
+    const auto garrison_of = [this, player](PlanetIndex p) {
+        std::vector<ObjectHandle> out;
+        for (const ObjectHandle h : planets_[p].surface)
+            if (store_->alive(h) && store_->owner(h) == player) out.push_back(h);
+        return out;
+    };
+    // ENABLE_FLEET_COMBINE 0 (STY1; the human's drop-onto-own-fleet merge, STORY_REWARDS_GALACTIC §3.4).
+    const bool combine_locked = !story_.gates.fleet_combine && valid_player(player) && players_[static_cast<size_t>(player)].human;
     const auto surface_planet_of = [this](ObjectHandle u) {
         for (PlanetIndex i = 0; i < planets_.size(); ++i)
             if (std::find(planets_[i].surface.begin(), planets_[i].surface.end(), u) != planets_[i].surface.end()) return i;
@@ -374,21 +382,24 @@ RejectReason GalacticSim::fleet_management(int32_t player, const commands::Event
         const PlanetIndex p = planet_of(find(ev.u("target")));
         const PlanetIndex dest = planet_of(find(ev.u("a")));
         if (p == kInvalidPlanet || dest == kInvalidPlanet) return RejectReason::InvalidTarget;
-        if (!static_cast<bool>(unit) || !store_->alive(unit) || store_->owner(unit) != player) return RejectReason::InvalidUnit;
-        std::vector<ObjectHandle> moved;
+        std::vector<ObjectHandle> moved, launched;
         std::vector<uint8_t> carried;
-        const uint32_t from = holder_at(p, unit);
-        bool launched = false;
-        if (from != kNoFleet) {
-            take(from, unit, moved, carried);
-        } else if (surface_planet_of(unit) == p) {  // launch first
-            planets_[p].surface.erase(std::remove(planets_[p].surface.begin(), planets_[p].surface.end(), unit), planets_[p].surface.end());
-            moved.push_back(unit);
-            carried.push_back(0);
-            launched = true;
+        if (whole_garrison) {
+            if (dest == p && combine_locked) return RejectReason::NotAllowed;  // 0x3d5530 tests it for this planet's slots
+            std::vector<PlanetIndex> route;  // [port] no way there: the garrison stays down
+            if (const RejectReason r = dest == p ? RejectReason::None : order_path(player, p, dest, route); r != RejectReason::None) return r;
+            launched = garrison_of(p);
         } else {
-            return RejectReason::InvalidUnit;
+            if (!static_cast<bool>(unit) || !store_->alive(unit) || store_->owner(unit) != player) return RejectReason::InvalidUnit;
+            if (const uint32_t from = holder_at(p, unit); from != kNoFleet) take(from, unit, moved, carried);
+            else if (surface_planet_of(unit) == p) launched.push_back(unit);  // launch first
         }
+        for (const ObjectHandle u : launched) {
+            std::erase(planets_[p].surface, u);
+            moved.push_back(u);
+            carried.push_back(0);
+        }
+        if (moved.empty()) return RejectReason::InvalidUnit;
         leave_leads(moved);  // #515
         const uint32_t nf = create_fleet(player, p);
         fleets_[nf].contents = std::move(moved);
@@ -397,10 +408,10 @@ RejectReason GalacticSim::fleet_management(int32_t player, const commands::Event
         // a launch from the surface is retail's op 4 (launch: the reveal, REMAINING_GAPS 6.1) then op 0 (a new
         // fleet: the space conflict in a hostile orbit), as kFleetLaunch runs them (GALACTIC_PLANET_MAP §6.2 rules 2 / 4).
         // [port] the conflict only for a fleet that stays: one moving on leaves the orbit (a lone ground unit is no attacker).
-        if (launched) launch_reveal(p, unit);
+        for (const ObjectHandle u : launched) launch_reveal(p, u);
         if (dest == p) {
             slot_new_fleet(nf);
-            if (launched) new_fleet_conflict(p);
+            if (!launched.empty()) new_fleet_conflict(p);
             return RejectReason::None;
         }
         if (want_slot < static_cast<uint32_t>(kOrbitSlots)) {  // the slot it takes on arrival at `dest`
@@ -446,9 +457,7 @@ RejectReason GalacticSim::fleet_management(int32_t player, const commands::Event
         return RejectReason::None;
     }
     case kFleetMerge: {  // the source fleet (or one of its units) into the target fleet
-        // ENABLE_FLEET_COMBINE 0 (STY1; the human's drop-onto-own-fleet merge, STORY_REWARDS_GALACTIC §3.4).
-        if (!story_.gates.fleet_combine && valid_player(player) && players_[static_cast<size_t>(player)].human)
-            return RejectReason::NotAllowed;
+        if (combine_locked) return RejectReason::NotAllowed;
         const uint32_t dst = fleet_of(find(ev.u("target")));
         if (!own_idle(src)) return RejectReason::InvalidUnit;
         if (!own_idle(dst) || dst == src || fleets_[dst].planet != fleets_[src].planet) return RejectReason::InvalidTarget;
@@ -517,17 +526,36 @@ RejectReason GalacticSim::fleet_management(int32_t player, const commands::Event
         slot_new_fleet(nf);
         return RejectReason::None;
     }
-    case kFleetLand: {  // ground units of an orbiting fleet onto the issuer's own planet (hostile surfaces: Invade)
+    case kFleetLand: {  // ground units of an orbiting fleet onto the planet below (#1821: 0x3d5640 / 0x3d6c50 [H])
         const PlanetIndex p = planet_of(find(ev.u("target")));
-        if (p == kInvalidPlanet || planets_[p].owner != player) return RejectReason::InvalidTarget;
+        if (p == kInvalidPlanet) return RejectReason::InvalidTarget;
         if (!own_idle(src) || fleets_[src].planet != p) return RejectReason::InvalidUnit;
-        if (static_cast<bool>(unit) && !member_of(src, unit)) return RejectReason::InvalidUnit;
+        if (ev.u("unit") != commands::kNoObject && !member_of(src, unit)) return RejectReason::InvalidUnit;  // a dead unit is not "all"
+        const bool foreign = planets_[p].owner != player, friendly = allied(planets_[p].owner, player);
+        if (foreign && !surface_accessible(p)) return RejectReason::NotAllowed;
+        if (!friendly && invasion_disabled(p)) return RejectReason::NotAllowed;
         std::vector<ObjectHandle> ground;
-        for (const ObjectHandle h : fleets_[src].contents)
-            if ((!static_cast<bool>(unit) || h == unit) && store_->alive(h) && rules_->types[static_cast<size_t>(store_->type(h))].kind == UnitKind::GroundUnit)
-                ground.push_back(h);
+        const auto add_troops = [&](uint32_t f) {
+            for (const ObjectHandle h : fleets_[f].contents) {
+                if ((static_cast<bool>(unit) && h != unit) || !store_->alive(h)) continue;
+                const auto type = static_cast<uint32_t>(store_->type(h));
+                if (rules_->types[type].kind == UnitKind::GroundUnit && !(foreign && planet_restricts(p, type))) ground.push_back(h);
+            }
+        };
+        // Against a defended surface a dropped fleet brings the troops of every own fleet in the orbit, as one invasion.
+        // Only the player's drop asks for one: the AI's Land_Units and auto-land stop at own and allied planets (0x6cec80).
+        const bool invasion = !friendly && surface_defended(p, player);
+        if (invasion && !static_cast<bool>(unit)) {
+            for (const uint32_t f : planets_[p].orbit)
+                if (own_idle(f)) add_troops(f);
+        } else {
+            add_troops(src);
+        }
         if (ground.empty()) return RejectReason::InvalidUnit;
+        // One invasion at a time: a second order (the next unit of a Ctrl-dropped stack) moves nobody.
+        if (invasion) return planets_[p].in_battle ? RejectReason::NotAllowed : invade(player, p, ground);
         if (surface_full(p)) return RejectReason::NotAllowed;  // OI galactic: Max_Ground_Forces_On_Planet (SG 1.7)
+        size_t landed = 0;
         for (const ObjectHandle h : ground) {
             if (surface_full(p)) break;  // one transport at a time: the rest stays in orbit
             std::vector<ObjectHandle> moved;
@@ -535,12 +563,31 @@ RejectReason GalacticSim::fleet_management(int32_t player, const commands::Event
             take(src, h, moved, carried);
             leave_leads(moved);  // #515
             for (const ObjectHandle m : moved) planets_[p].surface.push_back(m);
+            ++landed;
             if (!fleets_[src].alive) break;
         }
         ++reveal_.force_gen;
+        if (foreign) emit_units_landed(player, p, landed);
         return RejectReason::None;
     }
     case kFleetLaunch: {  // a ground unit of the issuer's planet into the target fleet in orbit (kNoObject: the orbit fleet)
+        if (whole_garrison) {
+            const uint32_t dst = fleet_of(find(ev.u("target")));
+            if (!own_idle(dst)) return RejectReason::InvalidTarget;
+            if (combine_locked) return RejectReason::NotAllowed;
+            const PlanetIndex p = fleets_[dst].planet;
+            const std::vector<ObjectHandle> units = garrison_of(p);
+            if (units.empty()) return RejectReason::InvalidUnit;
+            keep_one_lead(dst, units);  // #515
+            for (const ObjectHandle u : units) {
+                std::erase(planets_[p].surface, u);
+                fleets_[dst].contents.push_back(u);
+                fleets_[dst].carried.push_back(0);
+                fleet_member_joined(dst, u);
+                launch_reveal(p, u);
+            }
+            return RejectReason::None;
+        }
         if (!static_cast<bool>(unit) || !store_->alive(unit) || store_->owner(unit) != player) return RejectReason::InvalidUnit;
         PlanetIndex p = kInvalidPlanet;
         for (PlanetIndex i = 0; i < planets_.size() && p == kInvalidPlanet; ++i)
