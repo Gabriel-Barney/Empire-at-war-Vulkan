@@ -226,6 +226,39 @@ void TacticalBattle::fighter_order(std::span<const objects::ObjectId> ids, uint8
     }
 }
 
+// #1823: the adopt's degenerate move 0x4f7360 for a fighter squadron (TEAM container) or a fighter without one: a formation
+// whose only block is the object's own position and which has already arrived there. `r` = the FormationClass ctor's draw.
+void TacticalBattle::fighter_hold(const objects::ObjectStore& store, objects::ObjectHandle h, int32_t r) {
+    fighter_sync();  // the adopt follows the squadron's creation, before its first movement tick registers it
+    const objects::ObjectId key = store.id(h);
+    const Vec3 at = store.position(h);
+    if (movement_->fighter_hold(key, {at.x, at.y}, frame_ + mv::kFighterGuardInterval + static_cast<uint32_t>(r)))
+        fighters_.replace({key, 0, at, objects::kNoObjectId});
+}
+
+bool TacticalBattle::attack_while_stopped(uint32_t type) const {
+    const objects::GameObjectTypes& types = catalog_->types();
+    return type < types.size() && types.get(static_cast<objects::TypeIndex>(type), objects::tags::MoveAttackWhileStopped);  // ledger: consumes GameObjectType.MoveAttackWhileStopped
+}
+
+// 0x397160 reads the stopped object's type, then for a TEAM container its first member's.
+void TacticalBattle::fighter_stop_adopt(const TacticalMode& mode, std::span<const objects::ObjectId> ids) {
+    if (!space_ || !movement_ || !bt_.synced_rng()) return;
+    std::vector<objects::ObjectId> done;
+    for (const objects::ObjectId id : ids) {
+        const Unit* u = unit_by_id(id);
+        if (!u || !movement_->has_unit(id) || movement_->view(id).locomotor != mv::LocomotorKind::Fighter) continue;
+        const objects::ObjectId key = fighter_key(*u);
+        if (std::find(done.begin(), done.end(), key) != done.end()) continue;
+        done.push_back(key);
+        const objects::ObjectHandle h = mode.primary().find(key);
+        const mv::FighterSquad* squad = movement_->fighter_squad(key);
+        const Unit* first = squad ? unit_by_id(squad->members.front()) : nullptr;
+        if (attack_while_stopped(static_cast<uint32_t>(mode.primary().type(h))) || (first && attack_while_stopped(first->type)))
+            (void)mv_adopt(mode, h, *bt_.synced_rng());
+    }
+}
+
 void TacticalBattle::fighter_order_clear(std::span<const objects::ObjectId> ids) {
     if (!space_) {  // Stop leaves the land formation too
         land_order_clear(ids);

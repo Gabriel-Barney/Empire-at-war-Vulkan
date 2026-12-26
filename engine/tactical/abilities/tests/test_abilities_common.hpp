@@ -619,6 +619,7 @@ void test_oi_tables();
 void test_oi_sap_init_and_defaults();
 void test_oi_autofire();
 void test_oi_hunt();
+void test_oi_hunt_idle_and_targets();
 void test_oi_waves_and_confuse();
 void test_oi_melee_and_chance();
 void test_oi_mines();

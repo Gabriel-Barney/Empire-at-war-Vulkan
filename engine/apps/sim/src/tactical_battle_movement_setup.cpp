@@ -76,10 +76,15 @@ bool TacticalBattle::mv_adopt(const TacticalMode& mode, objects::ObjectHandle h,
         }
     }
     if (kind != (space_ ? 2 : 1)) return false;
-    if (movement_->has_unit(id)) return leave ? movement_->stop_and_hold(id, rng) : movement_->adopt(id, rng);
+    if (movement_->has_unit(id)) {
+        const bool adopted = leave ? movement_->stop_and_hold(id, rng) : movement_->adopt(id, rng);
+        if (adopted && space_ && movement_->view(id).locomotor == mv::LocomotorKind::Fighter) fighter_hold(st, h, 0);
+        return adopted;
+    }
     // [port] an object outside the movement system (a TEAM container, an inert map object) keeps no coordinator record:
     // each adopt draws.
-    (void)mv::MovementSystem::formation_ctor_draw(rng);
+    const int32_t r = mv::MovementSystem::formation_ctor_draw(rng);
+    if (space_ && (leave || !movement_->fighter_formation(id))) fighter_hold(st, h, r);
     return true;
 }
 

@@ -275,6 +275,9 @@ struct AbilityHost {
     // The mode's map rectangle (vf +0x1f8, else the playable box 0x2cea10); fallback: the units' bounding box.
     std::function<bool(Vec3& lo, Vec3& hi)> map_rect;
     std::function<bool(ObjectId id)> moving;     // locomotor moving (fallback: position changed since last tick)
+    // #1820 (HUNT 0x628b40): the locomotor's own idle state, FighterIdle 0x1c or WalkStopped 0x16. A fighter in it still
+    // flies, so `moving` alone never lets it hunt. Unset = never.
+    std::function<bool(ObjectId id)> idling;
     // #44 t04 (R3G_ANIM_TIMED_RE §2 step 1, MOVEMENT §5.3 vf +0x1b0): turning in place (a Walk start / arrival turn, a
     // container's final-facing turn) at speed 0; unset = never turning
     std::function<bool(ObjectId id)> turning;

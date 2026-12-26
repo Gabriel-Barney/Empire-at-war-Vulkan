@@ -3,6 +3,7 @@
     // kind, a TEAM_LOCOMOTOR container only when a member's locomotor admits; [port] builders and hyperspacing objects are
     // not tested), then for a movement unit MovementSystem::adopt (no draw while it has a coordinator; `leave` first leaves
     // every coordinator: stop_and_hold), for any other object one FormationClass ctor draw. True = one draw.
+    // A lone fighter or a squadron container also gets its holding formation (fighter_hold, #1823).
     bool mv_adopt(const TacticalMode& mode, objects::ObjectHandle h, SimRng& rng, bool leave = false);
     int8_t mv_adopt_kind(uint32_t type);  // per type and mode: 1 land, 2 space, 0 not admitted, -1 TEAM_LOCOMOTOR (cached)
     // cu8l t02 (CU8K_T02_T06_RE §3 rule 6): the first movement lock's split / adopt of a unit or TEAM container (no
