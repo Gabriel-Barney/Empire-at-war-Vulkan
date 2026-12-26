@@ -386,15 +386,15 @@ void TacticalCameraController::step_360(float dt) {
 
     // Pointer-anchored wheel zoom-in correction
     if (zoom_anchor_active_ && !follow_active_ && !pivot_easing_) {
-        const float aspect = static_cast<float>(zoom_anchor_w_) / static_cast<float>(std::max(1u, zoom_anchor_h_));
+        const float aspect = static_cast<float>(zoom_anchor_.w) / static_cast<float>(std::max(1u, zoom_anchor_.h));
         for (int iter = 0; iter < 2; ++iter) {
             Vec3 cur_hit{};
-            if (!raycast_plane(aspect, zoom_anchor_w_, zoom_anchor_h_, zoom_anchor_px_x_, zoom_anchor_px_y_, zoom_anchor_world_.z, cur_hit)) {
+            if (!raycast_plane(aspect, zoom_anchor_.w, zoom_anchor_.h, zoom_anchor_.px_x, zoom_anchor_.px_y, zoom_anchor_.world.z, cur_hit)) {
                 zoom_anchor_active_ = false;
                 break;
             }
-            const float req_dx = zoom_anchor_world_.x - cur_hit.x;
-            const float req_dy = zoom_anchor_world_.y - cur_hit.y;
+            const float req_dx = zoom_anchor_.world.x - cur_hit.x;
+            const float req_dy = zoom_anchor_.world.y - cur_hit.y;
             if (std::hypot(req_dx, req_dy) < 1e-3f) break;
             if (anchor_move_clipped(req_dx, req_dy, aspect)) {
                 zoom_anchor_active_ = false;
@@ -407,7 +407,7 @@ void TacticalCameraController::step_360(float dt) {
     // Land terrain following (pivot stays grounded). An overview keeps the height it was entered with; a jump back to the
     // normal view reaches the ground together with the distance.
     if (height_ && c_.location_follows_terrain && ov_level_ == 0) {
-        const Vec3 at = margin_pushed_ ? margin_from_ : look_;
+        const Vec3 at = margin_from_.value_or(look_);
         height_s_.target = height_(at.x, at.y);
         const float st = overview_jump_                          ? dist_st
                          : height_s_.target > height_s_.value ? c_.height_up_smooth_time
@@ -621,11 +621,11 @@ void TacticalCameraController::update_360(const InputState& in, const Bindings& 
         Vec3 hit{};
         if (raycast_surface(aspect, wu, hu, f.mouse_x, f.mouse_y, hit)) {
             zoom_anchor_active_ = true;
-            zoom_anchor_world_ = hit;
-            zoom_anchor_px_x_ = f.mouse_x;
-            zoom_anchor_px_y_ = f.mouse_y;
-            zoom_anchor_w_ = wu;
-            zoom_anchor_h_ = hu;
+            zoom_anchor_.world = hit;
+            zoom_anchor_.px_x = f.mouse_x;
+            zoom_anchor_.px_y = f.mouse_y;
+            zoom_anchor_.w = wu;
+            zoom_anchor_.h = hu;
         } else {
             zoom_anchor_active_ = false;
         }
