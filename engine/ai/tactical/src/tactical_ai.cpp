@@ -104,6 +104,9 @@ TacticalAiWorld::TacticalAiWorld(objects::ObjectStore& store, const objects::Gam
 
 TacticalAiWorld::~TacticalAiWorld() {
     if (!impl_) return;
+    // A running planner solve reads this world's types, plans and team_types, so it ends before any of them goes (#2154).
+    for (auto& a : impl_->ai)
+        if (a) a->pp_job.cancel();
     for (auto& [id, p] : impl_->plans) p.vm.reset();
     for (auto& a : impl_->ai)
         if (a) a->fs_vm.reset();
