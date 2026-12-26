@@ -34,8 +34,8 @@
 //   Try 1 ends on op 4 only and may wait. From try 2 the goal cell is enough and the waits are off. From try 3 rotation
 //   divisor += 0.5, step scale += 0.5, budget x 1.7 and the facing is dropped; from try 4 weighting distance =
 //   max(prev + 0.25 * dist, the longest way travelled) and heuristic divisor x 0.66; from try 5 the mask is Moving |
-//   Static and the other static entries only cost; from try 6 the speed is halved. Moves shorter than 40 units skip
-//   planning.
+//   Static: fields only cost when the mask was full, and impassable asteroids no longer count (0x417520); from try 6 the
+//   speed is halved. Moves shorter than 40 units skip planning.
 // FACING MODE (request goal_facing set, tries 1 and 2): ops 10-22 (+ 23 / 24 = the escape turns on the first pop)
 //   replace 0-9; goal test = goal cell AND (goal-facing bucket OR within MatchFacingDeltaSpace). Op 10 = full step D;
 //   13 / 14 = arcs (as 2 / 3); 18 = wait (as 7); 19 / 20 = speed changes (as 5 / 6). The goal circles are the two
@@ -323,7 +323,6 @@ struct SpaceRequest {
     uint32_t layer = kLayerFrigate;
     uint32_t mask = kSpaceDefaultMask;
     uint32_t now = 0;            // absolute frame of the path start
-    bool wait_operators = true;
     // OI tactical: speed-change operators and facing mode.
     float accel = 0.0f;          // units / frame^2 (<= 0: = speed)
     float decel = 0.0f;
@@ -455,7 +454,7 @@ V2 find_space_destination(SpaceOccupancy& occ, const MovementConstants& k, V2 go
                           float start_radius = -1.0f, std::span<const ObjectId> group = {},
                           uint32_t mask = kSpaceDefaultMask);
 // The destinations and start delays of one order's ships of one space layer (0x5d2a60, 0x5d4730). The group keeps its
-// arrangement: the ship nearest the centre goes to the goal, every other one to the first free spot outward from it on
+// arrangement: the ship nearest the centre goes beside the goal, every other one to the first free spot outward from it on
 // its own side. `taken` = spots already given out, in and out; without `validate` only those keep a ship away.
 struct SpaceGroupShip {
     ObjectId id = 0;

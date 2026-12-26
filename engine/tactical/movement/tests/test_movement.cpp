@@ -3165,6 +3165,8 @@ static void test_space_plan_budget() {
         }
         uint32_t ticks = 0, most = 0;
         bool resumed = false;
+        uint64_t resumed_hash = 0;
+        constexpr uint32_t kEnd = 80;
         for (; ticks < 60 && sys.stats().paths_planned < kStuck; ++ticks) {
             const uint32_t before = sys.stats().paths_planned;
             sys.tick(ticks, rng, backwards ? reversed : alamo::ParallelFor(serial_for));
@@ -3178,16 +3180,94 @@ static void test_space_plan_budget() {
                 MovementSystem copy(cfg);
                 CHECK(copy.read(r) && state_hash(copy) == state_hash(sys));
                 SimRng other(3);
-                for (uint32_t f = ticks + 1; f < ticks + 20; ++f) copy.tick(f, other, serial_for);
-                CHECK(copy.stats().paths_planned == kStuck);
+                for (uint32_t f = ticks + 1; f <= kEnd; ++f) copy.tick(f, other, serial_for);
+                resumed_hash = state_hash(copy);
             }
         }
         CHECK(most > 0 && most < kShips / 2 && ticks > 3 && ticks < 60 && resumed);
         CHECK(sys.stats().paths_planned == kStuck && sys.stats().space_fallbacks == 1 && sys.view(kStuck).has_goal);
+        const uint32_t planned_in = ticks;
+        for (; ticks <= kEnd; ++ticks) sys.tick(ticks, rng, serial_for);
         hashes[backwards] = state_hash(sys);
-        std::printf("space plan budget: %u paths in %u ticks, at most %u in one, %d resumed, %u fallbacks\n", sys.stats().paths_planned, ticks, most, resumed, sys.stats().space_fallbacks);
+        CHECK(resumed_hash == hashes[backwards]);
+        std::printf("space plan budget: %u paths in %u ticks, at most %u in one, %d resumed, %u fallbacks\n", sys.stats().paths_planned, planned_in, most, resumed, sys.stats().space_fallbacks);
     }
     CHECK(hashes[0] == hashes[1]);
+}
+
+// The times of a path never go back, also when a ship reaches a slow circle at speed: one that need not slow down first
+// (no OverrideAcceleration), or one so near its goal that its speed is cut. The playback looks a time up by bisection.
+static void test_space_facing_times() {
+    SpaceOccupancy occ;
+    occ.set_box({-9000.0f, -9000.0f}, {9000.0f, 9000.0f});
+    MovementConstants k;
+    SpaceScratch scratch;
+    uint32_t paths = 0, circles = 0;
+    for (const float accel : {0.0f, 0.1f}) {
+        for (const float reach : {80.0f, 200.0f, 900.0f, 3000.0f}) {
+            for (float at = 0.0f; at < 360.0f; at += 24.0f) {
+                for (const float facing : {0.0f, 100.0f, -130.0f}) {
+                    SpaceRequest q;
+                    q.goal = dir_from_deg(at) * reach;
+                    q.goal_facing = facing;
+                    q.speed = 3.0f;
+                    q.start_speed = accel > 0.0f ? 0.0f : 3.0f;
+                    q.turn_rate = 0.5f;
+                    q.radius = 50.0f;
+                    q.layer = kLayerFrigate;
+                    q.accel = accel;
+                    q.decel = accel * 2.0f;
+                    SpacePath path;
+                    CHECK(plan_space_path(occ, k, q, scratch, path));
+                    bool ordered = true;
+                    for (size_t i = 1; i < path.wps.size(); ++i) ordered = ordered && path.wps[i].time >= path.wps[i - 1].time;
+                    CHECK(ordered);
+                    ++paths;
+                    circles += path.wps.size() > 6;
+                }
+            }
+        }
+    }
+    CHECK(circles > paths / 4);
+}
+
+// A ship whose old path ends while its new order still waits for a path has not arrived.
+static void test_space_order_during_flight() {
+    MovementConfig cfg;
+    cfg.mode = MoveMode::Space;
+    MovementSystem sys(cfg);
+    sys.space().set_box({-9000.0f, -9000.0f}, {9000.0f, 9000.0f});
+    MoveOrder o;
+    for (ObjectId id = 1; id <= 10; ++id) {
+        UnitDesc d;
+        d.id = id;
+        d.pos = {id == 1 ? 0.0f : 1500.0f + 200.0f * static_cast<float>(id), 0.0f};
+        d.max_speed = 4.0f;
+        d.turn_rate = 1.0f;
+        d.radius = 50.0f;
+        d.space_layer = kLayerFrigate;
+        CHECK(sys.add_unit(d));
+        o.units.push_back(id);
+    }
+    SimRng rng(3);
+    MoveOrder first;
+    first.units = {1};
+    first.destination = {800.0f, 0.0f};
+    sys.move(first, rng, 0);
+    uint32_t frame = 0;
+    while (sys.view(1).pos.x < 795.0f && frame < 1000) sys.tick(frame++, rng, serial_for);
+    CHECK(sys.view(1).has_goal);
+    o.destination = {6500.0f, 0.0f};
+    sys.move(o, rng, frame);  // ship 1 is the last in line: it gets its path 18 frames later
+    bool waited = false;
+    for (const uint32_t until = frame + 60; frame < until; ++frame) {
+        sys.tick(frame, rng, serial_for);
+        waited = waited || sys.view(1).speed == 0.0f;
+        CHECK(sys.view(1).has_goal && !sys.view(1).arrived);
+    }
+    CHECK(waited);
+    while (sys.view(1).has_goal && frame < 5000) sys.tick(frame++, rng, serial_for);
+    CHECK(sys.view(1).arrived && sys.view(1).pos.x > 3000.0f);
 }
 
 // s78n t10 (TACTICAL_COMBAT §5.4.6 port spec item 4, MOVEMENT §4.6.4): the space composition's recruit test reads the
@@ -4999,6 +5079,9 @@ int main() {
     test_space_group_placement();
     test_space_ships_meet();
     test_space_arrival();
+    test_space_plan_budget();
+    test_space_facing_times();
+    test_space_order_during_flight();
     test_space_group();
     test_oi_land();  // OI tactical
     test_space_compose_boxes();  // s78n t10
@@ -5019,7 +5102,6 @@ int main() {
     test_land_obstacle_footprint();   // S8 t02
 #endif
 #ifdef MOVEMENT_REAL_DATA
-    test_space_plan_budget();  // #2217
     test_real_data();
 #endif
     if (g_fail) {

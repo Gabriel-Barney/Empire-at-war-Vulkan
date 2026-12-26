@@ -220,6 +220,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
     const auto finish_flight = [&](Unit& u) {
         u.following = false;
         u.m.speed = 0.0f;
+        if (u.need_path) return park_space(u, frame);  // a new order waits for its path: the old one's end is no arrival
         if (u.facing != kNoFacing && std::fabs(wrap_deg(u.facing - u.m.yaw)) > 0.01f && u.lp.turn_rate > 0.0f) {
             u.turning = true;
             u.turn_from = u.m.yaw;
@@ -258,7 +259,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                     q.turn_rate = u.lp.turn_rate;
                     q.radius = u.d.radius;
                     q.layer = u.d.space_layer;
-                    q.mask = space_avoid_mask(u, u.goal);
+                    q.mask = u.avoid;
                     q.now = frame;
                     q.accel = u.lp.accel;
                     q.decel = u.lp.decel;
@@ -405,7 +406,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
                     uint32_t line_count = 0;
                     // 1. Static obstacles (asteroids / stations) as immovable ORCA half-planes.
                     const float obs_look = u.d.radius + max_spd * kTauObs + k.space_static_obstacle_avoidance_bonus_distance;
-                    space_.query_static_near(u.m.pos, obs_look, u.d.id, space_avoid_mask(u, u.goal), sobs);
+                    space_.query_static_near(u.m.pos, obs_look, u.d.id, u.avoid & space_avoid_mask(u, u.goal), sobs);
                     if (sobs.size() > 1) {
                         std::sort(sobs.begin(), sobs.end(), [&](const SpaceOccupancy::StaticObs& a, const SpaceOccupancy::StaticObs& bb) {
                             const float da = length_sq(a.c - u.m.pos), db = length_sq(bb.c - u.m.pos);
@@ -614,7 +615,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
             q.end_speed = k.should_use_space_idle_movement ? k.space_idle_movement_speed : 0.0f;
             q.radius = u.d.radius;
             q.layer = u.d.space_layer;
-            q.mask = space_avoid_mask(u, u.goal);
+            q.mask = u.avoid;
             q.now = frame;
             q.accel = u.lp.accel;      // OI tactical: speed-change operators
             q.decel = u.lp.decel;
@@ -663,6 +664,7 @@ void MovementSystem::tick_space(uint32_t frame, const ParallelFor& pf) {
         // side: [port] a path that meets one submitted this tick is dropped, and its ship plans again on the next tick with
         // that path known. The longest waiting ship always keeps its path.
         SpaceOccupancy submitted;
+        submitted.set_window(k.space_object_tracking_tree_count, k.space_object_tracking_interval);
         const auto meets = [&](const Unit& u, const std::vector<SpaceWaypoint>& wps) {
             const float base = static_cast<float>(frame);
             for (size_t w = 1; w < wps.size(); ++w)

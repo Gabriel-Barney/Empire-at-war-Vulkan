@@ -1696,13 +1696,13 @@ void test_s78o_unit_rejections() {
         if (std::equal(th.begin(), th.end(), good.begin() + static_cast<std::ptrdiff_t>(i)) &&
             std::equal(rh.begin(), rh.end(), good.begin() + static_cast<std::ptrdiff_t>(i + 4)))
             hits.push_back(i);
-    CHECK(hits.size() == 1 && hits[0] >= 189);
-    if (hits.size() != 1 || hits[0] < 189) return;
+    CHECK(hits.size() == 1 && hits[0] >= 193);
+    if (hits.size() != 1 || hits[0] < 193) return;
     // 131 = the bytes from the end of the wt block to atk_theta (bkm1, version 31: + end_z / end_at / yaw2 and lane_z;
     // version 32: + the fleet cohesion speed; version 33: + the trn1 t03 conform pitch / roll; version 34: + mov1's
     // form_first / coord_id / near_end / approx_countdown, 13 bytes; version 35: + mov2's trk_static, 1 byte; version 41:
     // + the #157 cohesion group, 4 bytes; version 43: + the #2217 tries, 12 bytes)
-    const size_t at_th = hits[0], at_wt = at_th - 169 - 20;
+    const size_t at_th = hits[0], at_wt = at_th - 173 - 20;
     const uint8_t idle[20] = {0xFF, 0xFF, 0xFF, 0xFF};  // wt_clip -1, then 4 x 0.0f
     CHECK(std::equal(std::begin(idle), std::end(idle), good.begin() + static_cast<std::ptrdiff_t>(at_wt)));
     World t(sc.cfg);

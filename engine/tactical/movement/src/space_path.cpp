@@ -409,6 +409,15 @@ struct Search {
         push(n, ni, s, op);
     }
 
+    // Ops 17, 21 and 22: a slow circle over `angle` radians. [port] It takes the time of the wait speed whatever speed the
+    // ship enters it with, as its turn steps do (chain_to_waypoints). Retail times it by the faster of the two speeds, so
+    // a ship that need not slow down first would be through before its own steps.
+    void circle(float angle, int side, Step& s) const {
+        s.arc = angle * (360.0f / kTwoPi) * (side == 0 ? 1.0f : -1.0f);
+        s.dt = angle * rs / wait_speed;
+        s.speed = wait_speed;
+    }
+
     // 0x596d40: operator `op` from node `n`.
     void expand(const SpaceScratch::Node& n, int32_t ni, V2 fwd, float dg, uint8_t op) {
         Step s;
@@ -496,8 +505,7 @@ struct Search {
                 s.pos = req.goal;
                 s.heading = goal_facing;
                 s.cost = k.wait_operator_speed_coefficient;
-                s.arc = angle * (360.0f / kTwoPi) * (side == 0 ? 1.0f : -1.0f);
-                travel(angle * rs, op, n.speed, s.dt, s.speed);
+                circle(angle, side, s);
                 break;
             }
             case 21: case 22: {
@@ -507,8 +515,7 @@ struct Search {
                 if (!start_arc(n.pos, fwd, side, s.pos, angle)) return;
                 s.heading = heading_deg(req.goal - s.pos);
                 s.cost = k.wait_operator_speed_coefficient;
-                s.arc = angle * (360.0f / kTwoPi) * (side == 0 ? 1.0f : -1.0f);
-                travel(angle * rs, op, n.speed, s.dt, s.speed);
+                circle(angle, side, s);
                 break;
             }
             default: {  // 25-32: eight compass moves by min(distance, D)
@@ -731,7 +738,8 @@ void chain_to_waypoints(const std::vector<SpaceScratch::Node>& chain, const Spac
         w.pos = slows ? b.pos - d * change : a.pos + d * change;
         w.heading = a.heading;
         w.speed = std::max(a.speed, b.speed);
-        w.time = slows ? a.time + (l - change) / a.speed : b.time - (l - change) / b.speed;
+        // [port] kept inside the leg: one that speeds up onto a goal the ship stops at would end before its split
+        w.time = std::clamp(slows ? a.time + (l - change) / a.speed : b.time - (l - change) / b.speed, a.time, b.time);
         out.insert(out.begin() + static_cast<std::ptrdiff_t>(i) + 1, w);
         ++i;
     }
@@ -882,7 +890,7 @@ TryParams next_try(const MovementConstants& k, const SpaceRequest& req, const Sp
     for (uint32_t i = 6; i <= t; ++i) tp.speed *= 0.5f;
     tp.facing = t <= 2;
     tp.strict_goal = t == 1;
-    tp.waits = t == 1 && req.wait_operators && !req.land;
+    tp.waits = t == 1 && !req.land;
     return tp;
 }
 
