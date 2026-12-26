@@ -6,6 +6,7 @@
 #include <cmath>
 #include <exception>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <set>
 #include <span>
@@ -78,10 +79,11 @@ public:
         r.fielded = static_cast<uint32_t>(group_.size());
         expected(r);
         classify(r);
-        tick(r);
+        arrive(group_, r);
         if (!group_.empty()) {
             move(r);
             attack(target, target_company, r);
+            if (!dealt_with(r)) attack_plain(type, company, r);
         }
         kill(r);
         r.lua_errors = lua_errors() - errors_before;
@@ -217,13 +219,22 @@ private:
             return data.units[d].immune_to_damage ||
                    (t >= 0 && static_cast<size_t>(t) < types.size() && !types.get(static_cast<uint32_t>(t), objects::tags::Is_Valid_Target));
         });
+        const objects::ListTag& behavior = space_ ? objects::tags::SpaceBehavior : objects::tags::LandBehavior;
+        const bool galactic = std::all_of(group_.begin(), group_.end(), [&](ObjectId id) {
+            const uint32_t d = b.combat().desc_index(id);
+            const int32_t t = d < data.units.size() ? data.units[d].object_type : -1;
+            return t >= 0 && static_cast<size_t>(t) < types.size() && types.get(static_cast<uint32_t>(t), behavior).empty() &&
+                   !types.has_behavior(static_cast<uint32_t>(t), objects::BehaviorSet::Union, objects::beh::Selectable);
+        });
         if (unarmed && self_destruct_only) r.classes.push_back("self_destruct");
         if (immobile) r.classes.push_back("immobile");
         if (unarmed) r.classes.push_back("unarmed");
         if (untargetable) r.classes.push_back("untargetable");
+        if (galactic) r.classes.push_back("galactic");
         if ((unarmed && self_destruct_only) || immobile) r.skipped = {"moved", "stuck"};
         if (unarmed) r.skipped.insert(r.skipped.end(), {"fired", "damage"});
         if (untargetable) r.skipped.push_back("destroyed");
+        if (galactic) r.skipped.push_back("ability");
     }
 
     bool skipped(const SweepResult& r, std::string_view invariant) const {
@@ -255,6 +266,13 @@ private:
         return r.weapons.size() - 1;
     }
 
+    // The first tick after a spawn, in which an object script can send its ship in from hyperspace, then the frames until
+    // every one of `ids` is in.
+    void arrive(const std::vector<ObjectId>& ids, SweepResult& r) {
+        for (uint32_t f = 0; tick(r) && f < lim_.arrival_frames; ++f)
+            if (std::none_of(ids.begin(), ids.end(), [&](ObjectId id) { return battle()->cinematic_arrival(id); })) return;
+    }
+
     // One tick, then the battle's per-tick outputs for the group: shots, damage dealt, ability use, positions.
     bool tick(SweepResult& r) {
         host_.tick_once();
@@ -284,6 +302,10 @@ private:
         ++frame_;
         read_ability_events(r);
         measure_abilities(r);
+        hit_mods_.clear();
+        for (const std::vector<ObjectId>* ids : {&group_, &targets_})
+            for (const ObjectId id : *ids)
+                if (alive(id)) hit_mods_[id] = hit_mods(id);
         for (const ObjectId id : group_)
             if (alive(id) && !finite(position(id))) r.non_finite = true;
         return true;
@@ -335,25 +357,45 @@ private:
         keep(w.interval, gap, before.least, best_[slot].interval, static_cast<double>(before.least) - gap);
     }
 
+    // What a hit takes from the shooter (cause, damage) and the victim (take, defense).
+    struct HitMods {
+        float cause = 1.0f, take = 1.0f, damage = 0.0f, defense = 0.0f;
+    };
+    HitMods hit_mods(ObjectId id) {
+        const tc::CombatSystem& c = battle()->combat();
+        return {c.mod_multiplier(id, tc::ModKind::CauseDamage), c.mod_multiplier(id, tc::ModKind::TakeDamage),
+                c.modifier_cached(id, tc::ModList::Damage), c.modifier_cached(id, tc::ModList::Defense)};
+    }
+
     // A hit of the group's projectile: after_multipliers against the shot's damage times Take_Damage's multipliers of the
-    // shooter and the victim this tick (CAUSE_DAMAGE, TAKE_DAMAGE, Get_Damage_Multiplier without the AI and cover terms,
-    // which only lower a hit) and the largest diminishing-firepower factor.
+    // shooter and the victim (CAUSE_DAMAGE, TAKE_DAMAGE, Get_Damage_Multiplier without the AI and cover terms, which only
+    // lower a hit) and the largest diminishing-firepower factor. The hit fell inside the tick, so the multipliers are
+    // those before it or those after it (a hit that kills or ends an ability changes them): the most takes the larger
+    // product, the least the smaller.
     void measure_damage(const tc::DamageEvent& e, SweepResult& r) {
         if (!e.source_is_projectile || e.kind != tc::kKindNormal || e.projectile_desc < 0) return;
         if (ability_index_.contains(ta::kLuckyShot)) return;  // a lucky hit is x the ability's CAUSE_DAMAGE (#1867's to measure)
         const tc::CombatSystem& c = battle()->combat();
         const auto it = shot_kinds_.find({c.desc_index(e.source), e.projectile_desc});
         if (it == shot_kinds_.end() || !(it->second.most > 0.0f)) return;
-        const float m = tc::damage_multiplier(c.modifier_cached(e.source, tc::ModList::Damage),
-                                              c.modifier_cached(e.victim, tc::ModList::Defense), 1.0f, 1.0f);
-        const double scale = static_cast<double>(c.mod_multiplier(e.source, tc::ModKind::CauseDamage)) *
-                             c.mod_multiplier(e.victim, tc::ModKind::TakeDamage) * m;
-        const double most = it->second.most * scale * diminishing_peak();
+        const auto both = [&](ObjectId id) {
+            const HitMods now = hit_mods(id);
+            const auto before = hit_mods_.find(id);
+            return std::array<HitMods, 2>{before == hit_mods_.end() ? now : before->second, now};
+        };
+        double low = std::numeric_limits<double>::max(), high = 0.0;
+        for (const HitMods& s : both(e.source))
+            for (const HitMods& v : both(e.victim)) {
+                const double scale = static_cast<double>(s.cause) * v.take * tc::damage_multiplier(s.damage, v.defense, 1.0f, 1.0f);
+                low = std::min(low, scale);
+                high = std::max(high, scale);
+            }
+        const double most = it->second.most * high * diminishing_peak();
         if (!(most > 0.0)) return;
         for (const size_t slot : it->second.slots) {
             SweepMeasure& w = r.weapons[slot].damage;
             if (keep(w, e.after_multipliers, most, best_[slot].damage, e.after_multipliers / most) && it->second.least > 0.0f)
-                w.least = it->second.least * scale * c.diminishing_at(kNeverHit);
+                w.least = it->second.least * low * c.diminishing_at(kNeverHit);
         }
     }
 
@@ -480,42 +522,76 @@ private:
         return out;
     }
 
-    // Move every mover a short way. Moved: each one left its spot. Stuck: one still has its move goal but has not changed
-    // place for SweepLimits::stall_frames (a mover that arrived drops its goal; a slow one keeps changing place).
+    // Move every mover a short way: to the first side whose order sends one of them at least half the way off. The movement
+    // system can resolve an order to where a member already stands (its slot of the group's goal, or the nearest place a
+    // large walker fits), which asks nothing of it. Moved: each member sent off left its spot. Stuck: one still has its
+    // move goal but has neither changed place nor turned towards it for SweepLimits::stall_frames (a mover that arrived
+    // drops its goal; a slow one keeps changing place; a walker turns in place first, one full turn at most).
     void move(SweepResult& r) {
         const std::vector<ObjectId> ids = movers();
         if (ids.empty()) return;
         const float step = space_ ? 600.0f : 120.0f;
-        const Vec3 from = centroid(ids);
-        const Vec3 goal = place({from.x, from.y + step, from.z});
         std::map<ObjectId, Vec3> start;
-        std::map<ObjectId, std::pair<Vec3, uint32_t>> last;  // the last place a mover changed to, and its frame
+        struct Progress {
+            Vec3 at;             // the last place the mover changed to
+            float yaw;           // the last heading it turned to
+            float turned = 0.0f;  // degrees turned since it changed place
+            uint32_t frame = 0;  // of its last progress
+        };
+        std::map<ObjectId, Progress> last;
         std::vector<Vec3> track;  // the movers' centre after each frame while every one still has its goal
         bool tracking = true;
-        for (const ObjectId id : ids) {
-            start[id] = position(id);
-            last[id] = {start[id], 0};
+        const mv::MovementSystem& movement = battle()->movement();
+        const auto going_to = [&](ObjectId id) { return alive(id) && movement.has_goal_of(id); };
+        std::vector<ObjectId> sent;  // the members the order sends off
+        static constexpr float kSides[][2] = {{0.0f, 1.0f}, {0.0f, -1.0f}, {1.0f, 0.0f}, {-1.0f, 0.0f}};
+        for (const auto& side : kSides) {
+            const Vec3 from = centroid(ids);
+            const Vec3 goal = place({from.x + side[0] * step, from.y + side[1] * step, from.z});
+            track.clear();
+            tracking = true;
+            for (const ObjectId id : ids) {
+                start[id] = position(id);
+                last[id] = {start[id], movement.view(id).yaw};
+            }
+            predict_speed(ids, r);
+            battle()->order_move(*mode(), player_, ids, goal.x, goal.y, rng());
+            for (const ObjectId id : ids)
+                if (going_to(id)) {
+                    const mv::V2 to = movement.view(id).goal;
+                    if (dist2d({to.x, to.y, 0.0f}, start[id]) >= step / 2.0f) sent.push_back(id);
+                }
+            if (!sent.empty()) break;
+            battle()->order_stop(*mode(), player_, ids);
+            if (!tick(r)) return;
         }
-        predict_speed(ids, r);
-        battle()->order_move(*mode(), player_, ids, goal.x, goal.y, rng());
-        for (uint32_t f = 1; f <= lim_.move_frames && tick(r); ++f) {
+        // A capital ship that turns first needs longer than move_frames to leave its spot.
+        const auto left_spot = [&](ObjectId id) { return !alive(id) || dist2d(position(id), start[id]) >= std::min(20.0f, step / 10.0f); };
+        for (uint32_t f = 1; !sent.empty() && tick(r); ++f) {
+            if (f > lim_.move_frames && (f > 4 * lim_.move_frames || std::all_of(sent.begin(), sent.end(), left_spot))) break;
             bool going = false;
-            tracking = tracking && std::all_of(ids.begin(), ids.end(), [&](ObjectId id) {
-                return alive(id) && battle()->movement().has_goal_of(id); });
+            tracking = tracking && std::all_of(ids.begin(), ids.end(), going_to);
             if (tracking) track.push_back(centroid(ids));  // not the arrival step (a group's last frame can snap to its slots)
             predict_speed(ids, r);
             for (const ObjectId id : ids) {
-                if (!alive(id) || !battle()->movement().has_goal_of(id)) continue;
+                if (!going_to(id)) continue;
                 going = true;
                 const Vec3 p = position(id);
-                if (dist2d(p, last[id].first) > 1.0f) last[id] = {p, f};
-                else if (f - last[id].second >= lim_.stall_frames) r.stuck = true;
+                const float yaw = movement.view(id).yaw;
+                Progress& at = last[id];
+                const float turn = std::fabs(mv::wrap_deg(yaw - at.yaw));
+                if (dist2d(p, at.at) > 1.0f) {
+                    at = {p, yaw, 0.0f, f};
+                } else if (turn > 1.0f && at.turned + turn <= 360.0f) {
+                    at = {at.at, yaw, at.turned + turn, f};
+                } else if (f - at.frame >= lim_.stall_frames) {
+                    r.stuck = true;
+                }
             }
             if (!going || r.stuck) break;
         }
-        r.moved = 1;
-        for (const ObjectId id : ids)
-            if (alive(id) && dist2d(position(id), start[id]) < std::min(20.0f, step / 10.0f)) r.moved = 0;
+        r.moved = sent.empty() ? 0 : 1;
+        if (!std::all_of(sent.begin(), sent.end(), left_spot)) r.moved = 0;
         battle()->order_stop(*mode(), player_, ids);
         // Measured on the group's centre, where the members' pushes on each other cancel out, over half a second, which a
         // single push or turn-in-place step does not fill. A group still slowing from its arrival (a space unit leaves hyperspace faster
@@ -531,6 +607,13 @@ private:
     // current speed factor (the locomotor's own chain, MovementSystem::configure; a factor such as an aura's can change on
     // the move), or for a land team member its team's speed (the team's slowest raw Max_Speed x the multiplier x the
     // container's factor: the member's own factor does not enter).
+    bool in_squadron(ObjectId id) {
+        const auto& units = battle()->units();
+        return space_ && std::any_of(units.begin(), units.end(), [&](const TacticalBattle::Unit& u) {
+            return u.id == id && u.container != 0xFFFFFFFFu;
+        });
+    }
+
     void predict_speed(const std::vector<ObjectId>& ids, SweepResult& r) {
         const tc::CombatSystem& c = battle()->combat();
         const objects::GameObjectTypes& types = mode()->types();
@@ -541,7 +624,8 @@ private:
             if (t < 0 || static_cast<size_t>(t) >= types.size()) continue;
             float raw = types.get(static_cast<uint32_t>(t), objects::tags::Max_Speed);
             if (!lim_.misread_type.empty() && types.name(static_cast<uint32_t>(t)) == lim_.misread_type) raw *= lim_.misread_scale;
-            const double v = static_cast<double>(std::max(raw, 0.0f) * m.speed_multiplier() * m.speed_factor(id));
+            double v = static_cast<double>(std::max(raw, 0.0f) * m.speed_multiplier() * m.speed_factor(id));
+            if (in_squadron(id)) v *= 1.5;  // a member flies back to its station at up to 1.5 x its speed (0x5c9e90, 0x5cedf0)
             const float team = m.view(id).team_speed;
             r.speed.expected = std::max({r.speed.expected, v, team < 1.0e30f ? static_cast<double>(team) : 0.0});
         }
@@ -564,19 +648,17 @@ private:
     void attack(uint32_t target, bool target_company, SweepResult& r) {
         static constexpr float kSides[][2] = {{1.0f, 0.0f}, {-1.0f, 0.0f}, {0.0f, 1.0f}, {0.0f, -1.0f}};
         for (size_t phase = 0; phase < std::size(kSides); ++phase) {
-            std::vector<ObjectId> live;
-            for (const ObjectId id : group_)
-                if (alive(id)) live.push_back(id);
+            const std::vector<ObjectId> live = living(group_);
             if (live.empty() || (phase > 0 && all_fired(r))) return;
             const Vec3 c = centroid(live);
             const float d = reach();
             const Vec3 at = place({c.x + kSides[phase][0] * d, c.y + kSides[phase][1] * d, c.z});
-            std::vector<ObjectId> foes;
-            for (const ObjectId id : targets_)
-                if (alive(id)) foes.push_back(id);
+            std::vector<ObjectId> foes = living(targets_);
             if (foes.empty()) {
                 foes = spawn(target, target_company, at, enemy_);
                 targets_.insert(targets_.end(), foes.begin(), foes.end());
+                arrive(foes, r);
+                if (!battle() || !mode()) return;
             } else {
                 const Vec3 from = centroid(foes), face{-kSides[phase][0], -kSides[phase][1], 0.0f};
                 for (const ObjectId id : foes) {
@@ -599,6 +681,68 @@ private:
         }
     }
 
+    // Whether every weapon fired and the group, when armed, dealt damage.
+    bool dealt_with(const SweepResult& r) const { return r.weapons.empty() || (all_fired(r) && r.damage > 0.0); }
+
+    // A group of the own type took no damage, or a weapon does not fire at it (a bomb at fighters): the plain targets in
+    // turn, until every weapon fired and one took damage. They stand beside the group: a fresh one faces +x, and has to turn
+    // or aim its turret to fire, as in play. The members' abilities are switched off
+    // first (locked S-foils hold fire); a group the target killed is fielded again, up to twice.
+    void attack_plain(uint32_t type, bool company, SweepResult& r) {
+        for (const auto& [target, target_company] : lim_.plain_targets) {
+            bool died = true;
+            for (int32_t round = 0; round < 3 && died; ++round) {
+                remove(targets_);
+                targets_.clear();
+                std::vector<ObjectId> live = living(group_);
+                if (live.empty()) {
+                    live = spawn(type, company, base(), player_);
+                    group_.insert(group_.end(), live.begin(), live.end());
+                }
+                arrive(live, r);
+                if (live.empty() || !battle() || !mode()) return;
+                for (const auto& [ability, index] : ability_index_) {
+                    commands::EventData off(commands::EventType::SetUnitAbilityMode);
+                    off.set("ability", ability).set("on", 0).set_ids("units", std::vector<uint32_t>(live.begin(), live.end()));
+                    battle()->handle_command(*mode(), player_, off, rng());
+                }
+                const Vec3 c = centroid(live);
+                targets_ = spawn(target, target_company, place({c.x, c.y + reach(), c.z}), enemy_);
+                if (targets_.empty()) break;
+                arrive(targets_, r);
+                if (!battle() || !mode()) return;
+                const double before = r.damage;
+                battle()->order_attack(*mode(), player_, live, targets_.front(), rng());
+                for (uint32_t f = 1; f <= lim_.attack_frames && !dealt_with(r) && !living(group_).empty() && tick(r); ++f) {}
+                if (!battle() || !mode()) return;
+                if (r.damage > before) r.plain_target = std::string(mode()->types().name(target));
+                if (dealt_with(r)) return;
+                died = living(group_).empty();
+            }
+        }
+    }
+
+    std::vector<ObjectId> living(const std::vector<ObjectId>& ids) {
+        std::vector<ObjectId> out;
+        for (const ObjectId id : ids)
+            if (alive(id)) out.push_back(id);
+        return out;
+    }
+
+    // Takes the objects out of the battle without effects.
+    void remove(const std::vector<ObjectId>& ids) {
+        for (const ObjectId id : ids)
+            if (const objects::ObjectHandle h = mode()->primary().find(id); h && mode()->primary().alive(h))
+                battle()->script_despawn(*mode(), h);
+    }
+
+    // Whether a member takes no damage for now: an ability that is on gives it TAKE_DAMAGE x0 (0x3a9e30 scales every hit).
+    bool group_immune() {
+        return std::any_of(group_.begin(), group_.end(), [&](ObjectId id) {
+            return alive(id) && !(battle()->combat().mod_multiplier(id, tc::ModKind::TakeDamage) > 0.0f);
+        });
+    }
+
     // Every ability the members have: switched on (command 43); one that cannot be switched on is used on the first
     // target (command 40).
     void use_abilities(const std::vector<ObjectId>& live, SweepResult& r, ObjectId target) {
@@ -618,17 +762,24 @@ private:
 
     void kill(SweepResult& r) {
         if (!battle() || !mode()) return;
-        std::vector<ObjectId> all = group_;
-        all.insert(all.end(), targets_.begin(), targets_.end());
-        for (const ObjectId id : all)
-            if (alive(id)) battle()->script_damage(*mode(), id, 1.0e9f, false);
-        for (uint32_t f = 0; f < lim_.kill_frames && tick(r); ++f) {}
-        if (!battle() || !mode()) return;
+        const auto hit = [&](const std::vector<ObjectId>& ids) {
+            for (const ObjectId id : ids)
+                if (alive(id)) battle()->script_damage(*mode(), id, 1.0e9f, false);
+        };
+        hit(targets_);
+        // use_abilities switched the members' abilities on: an invulnerable one is hit once its ability has run out
+        for (uint32_t f = 0; f < lim_.immune_frames && group_immune(); ++f)
+            if (!tick(r) || !battle() || !mode()) return;
+        // Twice: a squadron leader passes the first hit on to its teammates (Redirect_Damage_To_Teammates).
+        for (int32_t round = 0; round < 2; ++round) {
+            hit(group_);
+            for (uint32_t f = 0; f < lim_.kill_frames && tick(r); ++f) {}
+            if (!battle() || !mode()) return;
+        }
         for (const ObjectId id : group_)
             if (alive(id)) ++r.survivors;
-        for (const ObjectId id : all)  // a member that did not die leaves without effects: the next group starts clean
-            if (const objects::ObjectHandle h = mode()->primary().find(id); h && mode()->primary().alive(h))
-                battle()->script_despawn(*mode(), h);
+        remove(group_);  // a member that did not die leaves without effects: the next group starts clean
+        remove(targets_);
         host_.tick_once();
     }
 
@@ -654,7 +805,7 @@ private:
         if (r.non_finite) r.failed.push_back("finite");
         if (r.lua_errors) r.failed.push_back("lua");
         for (const SweepAbility& a : r.abilities)
-            if (!a.used) r.failed.push_back("ability:" + a.ability);
+            if (!a.used && !skipped(r, "ability")) r.failed.push_back("ability:" + a.ability);
         for (const SweepAbility& a : r.abilities) {
             for (const SweepAbilityStat& x : a.stats)
                 if (x.change.measured >= 0.0 && std::abs(x.change.measured / x.change.expected - 1.0) > kAbilityStat)
@@ -692,6 +843,7 @@ private:
     std::map<size_t, Best> best_;  // per weapon slot: the ratio of the sample each SweepMeasure keeps
     uint32_t frame_ = 0;           // ticks since the group spawned
     using Multipliers = std::array<float, tc::kModKindCount>;
+    std::map<ObjectId, HitMods> hit_mods_;   // the members' and targets' after the last tick
     std::map<ObjectId, Multipliers> mults_;  // each member's Mod_Multipliers after the last tick
     struct AbilityTrack {
         bool active = false;
