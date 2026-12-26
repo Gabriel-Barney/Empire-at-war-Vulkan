@@ -3081,8 +3081,8 @@ void test_targeting_t08() {
             else CHECK(h.deploy_requests == 0);
         }
     }
-    {  // TURRET cannot aim (-2: beyond the rotate extent; #2191: no turret bone, whatever the host answers): the target is dropped; with the target the formation's attack
-       // target and Should_Cause_Limited_Turrets_To_Turn the body turns instead (state 3, one turn step)
+    {  // TURRET cannot aim (-2: beyond the rotate extent; #2191: no turret bone, whatever the host answers): the target is
+       // dropped; with the target the formation's attack target and Should_Cause_Limited_Turrets_To_Turn the body turns instead (state 3, one turn step)
         for (const auto [turn, missing] : {std::pair{false, false}, std::pair{true, false}, std::pair{false, true}, std::pair{true, true}}) {
             OwnOpt opt;
             opt.edit = [turn, missing](CombatData& d) {
