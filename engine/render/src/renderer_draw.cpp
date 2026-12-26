@@ -1211,7 +1211,7 @@ void RendererCore::record_items(VkCommandBuffer cmd, const Built& b, size_t begi
             }
             const materials::DynamicState dyn = dynamic_of(it, g);
             if (!dyn_set || dyn_differs(dyn, dyn_bound)) {
-                cmd_set_dynamic_state(fn, cmd, dyn, depth_fmt);
+                cmd_set_dynamic_state(*ctx_, cmd, dyn, depth_fmt);
                 dyn_bound = dyn;
                 dyn_set = true;
             }
@@ -1248,7 +1248,7 @@ void RendererCore::record_items(VkCommandBuffer cmd, const Built& b, size_t begi
         }
         const materials::DynamicState dyn = dynamic_of(it, g);
         if (!dyn_set || dyn_differs(dyn, dyn_bound)) {
-            cmd_set_dynamic_state(fn, cmd, dyn, depth_fmt);
+            cmd_set_dynamic_state(*ctx_, cmd, dyn, depth_fmt);
             dyn_bound = dyn;
             dyn_set = true;
         }

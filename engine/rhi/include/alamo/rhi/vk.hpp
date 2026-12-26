@@ -78,6 +78,15 @@ struct VkPresentWait2InfoKHR {
 using PFN_vkWaitForPresent2KHR = VkResult(VKAPI_PTR*)(VkDevice, VkSwapchainKHR, const VkPresentWait2InfoKHR*);
 #endif
 
+// VK_EXT_surface_maintenance1 / VK_EXT_swapchain_maintenance1 as promoted after the bundled headers: the same structs and
+// sType values under new extension names (the EXT ones are in vulkan_core.h).
+#ifndef VK_KHR_surface_maintenance1
+#define VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME "VK_KHR_surface_maintenance1"
+#endif
+#ifndef VK_KHR_swapchain_maintenance1
+#define VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME "VK_KHR_swapchain_maintenance1"
+#endif
+
 // Always present in a 1.3 loader.
 #define ALAMO_VK_GLOBAL_FUNCS(X)              \
     X(vkCreateInstance)                       \
@@ -93,6 +102,7 @@ using PFN_vkWaitForPresent2KHR = VkResult(VKAPI_PTR*)(VkDevice, VkSwapchainKHR, 
     X(vkGetPhysicalDeviceFeatures2)                 \
     X(vkGetPhysicalDeviceQueueFamilyProperties)     \
     X(vkGetPhysicalDeviceMemoryProperties)          \
+    X(vkGetPhysicalDeviceMemoryProperties2)         \
     X(vkGetPhysicalDeviceFormatProperties)          \
     X(vkEnumerateDeviceExtensionProperties)         \
     X(vkCreateDevice)                               \
@@ -202,7 +212,8 @@ using PFN_vkWaitForPresent2KHR = VkResult(VKAPI_PTR*)(VkDevice, VkSwapchainKHR, 
     X(vkCmdWriteTimestamp2)               \
     X(vkGetQueryPoolResults)
 
-// Null when the extension is not enabled: VK_KHR_swapchain (presentation), VK_AMD_buffer_marker, VK_EXT_device_fault.
+// Null when the extension is not enabled: VK_KHR_swapchain (presentation), VK_AMD_buffer_marker, VK_EXT_device_fault,
+// VK_EXT_depth_bias_control.
 #define ALAMO_VK_DEVICE_OPT_FUNCS(X) \
     X(vkCreateSwapchainKHR)          \
     X(vkDestroySwapchainKHR)         \
@@ -210,7 +221,8 @@ using PFN_vkWaitForPresent2KHR = VkResult(VKAPI_PTR*)(VkDevice, VkSwapchainKHR, 
     X(vkAcquireNextImageKHR)         \
     X(vkQueuePresentKHR)             \
     X(vkCmdWriteBufferMarkerAMD)     \
-    X(vkGetDeviceFaultInfoEXT)
+    X(vkGetDeviceFaultInfoEXT)       \
+    X(vkCmdSetDepthBias2EXT)
 
 namespace alamo::rhi {
 

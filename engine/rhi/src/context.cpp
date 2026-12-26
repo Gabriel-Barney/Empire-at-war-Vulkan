@@ -25,6 +25,13 @@ bool has_extension(const std::vector<VkExtensionProperties>& list, const char* n
     return false;
 }
 
+// Drops the extensions a test asked to hide (ContextDesc::hidden_extensions).
+void hide_extensions(std::vector<VkExtensionProperties>& list, std::span<const char* const> hidden) {
+    std::erase_if(list, [&](const VkExtensionProperties& e) {
+        return std::any_of(hidden.begin(), hidden.end(), [&](const char* h) { return std::strcmp(e.extensionName, h) == 0; });
+    });
+}
+
 VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
                                               VkDebugUtilsMessageTypeFlagsEXT types,
                                               const VkDebugUtilsMessengerCallbackDataEXT* data,
@@ -86,8 +93,10 @@ struct Context::Support {
     VkPhysicalDevicePresentId2FeaturesKHR present_id2{};
     VkPhysicalDevicePresentWait2FeaturesKHR present_wait2{};
     VkPhysicalDeviceFaultFeaturesEXT fault{};
+    VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT maintenance1{};  // of the EXT or the KHR extension
+    VkPhysicalDeviceDepthBiasControlFeaturesEXT depth_bias{};
 
-    void query(const InstanceFns& vki, VkPhysicalDevice pd) {
+    void query(const InstanceFns& vki, VkPhysicalDevice pd, std::span<const char* const> hidden) {
         f2 = {};
         f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
         f11 = {};
@@ -104,6 +113,7 @@ struct Context::Support {
         extensions.resize(n);
         vki.vkEnumerateDeviceExtensionProperties(pd, nullptr, &n, extensions.data());
         extensions.resize(n);
+        hide_extensions(extensions, hidden);
         void** tail = &f13.pNext;
         for (uint32_t i = 0; i < kUpscalerExtCount; ++i) {
             ext[i] = {};
@@ -112,30 +122,27 @@ struct Context::Support {
             *tail = &ext[i];
             tail = &ext[i].pNext;
         }
-        present_id2 = {};
-        if (has_extension(extensions, VK_KHR_PRESENT_ID_2_EXTENSION_NAME)) {
-            present_id2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR;
-            *tail = &present_id2;
-            tail = &present_id2.pNext;
-        }
-        present_wait2 = {};
-        if (has_extension(extensions, VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME)) {
-            present_wait2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_2_FEATURES_KHR;
-            *tail = &present_wait2;
-            tail = &present_wait2.pNext;
-        }
-        fault = {};
-        if (has_extension(extensions, VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) {
-            fault.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
-            *tail = &fault;
-            tail = &fault.pNext;
-        }
+        const auto chain = [&](auto& features, VkStructureType type, bool offered) {
+            features = {};
+            if (!offered) return;
+            features.sType = type;
+            *tail = &features;
+            tail = &features.pNext;
+        };
+        chain(present_id2, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR,
+              has_extension(extensions, VK_KHR_PRESENT_ID_2_EXTENSION_NAME));
+        chain(present_wait2, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_2_FEATURES_KHR,
+              has_extension(extensions, VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME));
+        chain(fault, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT,
+              has_extension(extensions, VK_EXT_DEVICE_FAULT_EXTENSION_NAME));
+        chain(maintenance1, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_EXT,
+              has_extension(extensions, VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME) ||
+                  has_extension(extensions, VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME));
+        chain(depth_bias, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_BIAS_CONTROL_FEATURES_EXT,
+              has_extension(extensions, VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME));
         vki.vkGetPhysicalDeviceFeatures2(pd, &f2);
         f13.pNext = nullptr;  // the copies below must not carry this chain
         for (ExtFeatures& e : ext) e.pNext = nullptr;
-        present_id2.pNext = nullptr;
-        present_wait2.pNext = nullptr;
-        fault.pNext = nullptr;
     }
     bool ext_supported(uint32_t i) const {
         if (ext[i].sType == 0) return false;
@@ -244,6 +251,12 @@ bool Context::init(const ContextDesc& desc) {
                VK_API_VERSION_MINOR(caps_.api_version), VK_API_VERSION_PATCH(caps_.api_version),
                has_transfer_queue() ? ", transfer queue" : "",
                validation_ ? ", validation" : "");
+    const std::vector<HeapBudget> heaps = memory_budget();
+    if (heaps.empty()) log::infof("rhi", "video memory: no budget reported");
+    for (const HeapBudget& h : heaps)
+        if (h.device_local)
+            log::infof("rhi", "video memory: %llu MiB used, budget %llu MiB of %llu MiB", static_cast<unsigned long long>(h.usage >> 20),
+                       static_cast<unsigned long long>(h.budget >> 20), static_cast<unsigned long long>(h.size >> 20));
     return true;
 }
 
@@ -283,6 +296,7 @@ bool Context::create_instance(const ContextDesc& desc) {
         le.resize(m);
         exts.insert(exts.end(), le.begin(), le.end());
     }
+    hide_extensions(exts, desc.hidden_extensions);
 
     std::vector<const char*> enabled;
     if (desc.presentation) {
@@ -296,7 +310,15 @@ bool Context::create_instance(const ContextDesc& desc) {
         }
         presentation_ = true;
         // [port] exclusive full screen (Swapchain, SwapchainDesc::exclusive_fullscreen) needs this with VK_EXT_full_screen_exclusive.
-        if (has_extension(exts, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME)) enabled.push_back(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
+        if (has_extension(exts, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME)) {
+            enabled.push_back(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
+            // What VK_EXT_swapchain_maintenance1 / VK_KHR_swapchain_maintenance1 need. The pinned validation layer
+            // (1.3.296) predates the KHR names and would report every present fence.
+            if (has_extension(exts, VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME))
+                enabled.push_back(VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
+            if (!validation_ && has_extension(exts, VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME))
+                enabled.push_back(VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
+        }
     }
     debug_utils_ = has_extension(exts, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     if (debug_utils_) enabled.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
@@ -365,7 +387,7 @@ bool Context::pick_device(const ContextDesc& desc) {
             continue;
         }
         auto sup = std::make_unique<Support>();
-        sup->query(vki_, pd);
+        sup->query(vki_, pd, desc.hidden_extensions);
         if (const char* miss = sup->missing_requirement(); *miss) {
             log::infof("rhi", "skip %s: no %s", props.deviceName, miss);
             continue;
@@ -527,6 +549,13 @@ bool Context::create_device(const ContextDesc& desc) {
         }
     }
 
+    const auto enable = [&](auto& features, const char* extension) {
+        features.pNext = nullptr;  // a copy out of Support still points into its query chain
+        *tail = &features;
+        tail = &features.pNext;
+        exts.push_back(extension);
+    };
+
     // [port] VK_KHR_present_id2 / VK_KHR_present_wait2: post-SDK-1.3.296 extensions unknown to the pinned VVL.
     // Enable only for presentation without validation when VK_KHR_get_surface_capabilities2 is active.
     const bool surface_caps2 = instance_extension_enabled(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME) &&
@@ -543,24 +572,32 @@ bool Context::create_device(const ContextDesc& desc) {
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_2_FEATURES_KHR);
     if (want_present_id2) {
         present_id2_feat.presentId2 = VK_TRUE;
-        *tail = &present_id2_feat;
-        tail = &present_id2_feat.pNext;
-        exts.push_back(VK_KHR_PRESENT_ID_2_EXTENSION_NAME);
+        enable(present_id2_feat, VK_KHR_PRESENT_ID_2_EXTENSION_NAME);
     }
     if (want_present_wait2) {
         present_wait2_feat.presentWait2 = VK_TRUE;
-        *tail = &present_wait2_feat;
-        tail = &present_wait2_feat.pNext;
-        exts.push_back(VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME);
+        enable(present_wait2_feat, VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME);
     }
     // [port] #1962: what a lost device was doing (breadcrumbs.hpp, read_device_fault).
     if (has_extension(s.extensions, VK_AMD_BUFFER_MARKER_EXTENSION_NAME)) exts.push_back(VK_AMD_BUFFER_MARKER_EXTENSION_NAME);
     VkPhysicalDeviceFaultFeaturesEXT fault_feat = s.fault;
-    if (fault_feat.deviceFault == VK_TRUE) {
-        *tail = &fault_feat;
-        tail = &fault_feat.pNext;
-        exts.push_back(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
-    }
+    if (fault_feat.deviceFault == VK_TRUE) enable(fault_feat, VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+    // [port] #1945 (docs/DECISIONS.md "Optional Vulkan extensions fall back").
+    const bool memory_budget = has_extension(s.extensions, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    if (memory_budget) exts.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    // The device extension goes with the surface extension of the same family (create_instance).
+    const char* maintenance1 = nullptr;
+    if (instance_extension_enabled(VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME) &&
+        has_extension(s.extensions, VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME))
+        maintenance1 = VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME;
+    else if (instance_extension_enabled(VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME) &&
+             has_extension(s.extensions, VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME))
+        maintenance1 = VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME;
+    VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT maintenance1_feat = s.maintenance1;
+    const bool swapchain_maintenance1 = maintenance1 && maintenance1_feat.swapchainMaintenance1 == VK_TRUE;
+    if (swapchain_maintenance1) enable(maintenance1_feat, maintenance1);
+    VkPhysicalDeviceDepthBiasControlFeaturesEXT depth_bias_feat = s.depth_bias;
+    if (depth_bias_feat.depthBiasControl == VK_TRUE) enable(depth_bias_feat, VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME);
 
     auto ci = vk_struct<VkDeviceCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO);
     ci.pNext = &f2;
@@ -591,6 +628,9 @@ bool Context::create_device(const ContextDesc& desc) {
                                   vki_.vkGetPhysicalDeviceSurfaceCapabilities2KHR;
     caps_.present_id2 = want_present_id2;
     caps_.present_wait2 = want_present_wait2 && vkd_.vkWaitForPresent2KHR != nullptr;
+    caps_.memory_budget = memory_budget;
+    caps_.swapchain_maintenance1 = swapchain_maintenance1;
+    caps_.depth_bias_unit = pick_depth_bias_unit(s.depth_bias);
     caps_.cooperative_matrix = desc.upscaler_features && s.ext_supported(0);
     caps_.shader_float8 = desc.upscaler_features && s.ext_supported(2) && !validation_;
     {
@@ -690,6 +730,20 @@ bool Context::device_extension_enabled(const char* name) const {
     for (const std::string& e : device_extensions_)
         if (e == name) return true;
     return false;
+}
+
+std::vector<HeapBudget> Context::memory_budget() const {
+    std::vector<HeapBudget> heaps;
+    if (!device_ || !caps_.memory_budget) return heaps;
+    auto budget = vk_struct<VkPhysicalDeviceMemoryBudgetPropertiesEXT>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT);
+    auto props = vk_struct<VkPhysicalDeviceMemoryProperties2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2);
+    props.pNext = &budget;
+    vki_.vkGetPhysicalDeviceMemoryProperties2(physical_, &props);
+    for (uint32_t i = 0; i < props.memoryProperties.memoryHeapCount; ++i) {
+        const VkMemoryHeap& h = props.memoryProperties.memoryHeaps[i];
+        heaps.push_back({h.size, budget.heapUsage[i], budget.heapBudget[i], (h.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0});
+    }
+    return heaps;
 }
 
 bool Context::format_supported(VkFormat format, VkFormatFeatureFlags features, bool optimal) const {

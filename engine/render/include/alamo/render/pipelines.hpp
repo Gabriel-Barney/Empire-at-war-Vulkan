@@ -142,7 +142,7 @@ bool pipeline_desc_from_translated(const materials::PsoKey& key, const materials
                                    VkPipelineLayout layout, PipelineBuild& out, std::string* err = nullptr);
 constexpr uint32_t kZeroBinding = 1;
 // Dynamic state of a pass (stencil reference/masks, blend constants, depth bias in Vulkan units).
-void cmd_set_dynamic_state(const rhi::DeviceFns& fn, VkCommandBuffer cmd, const materials::DynamicState& d,
+void cmd_set_dynamic_state(const rhi::Context& ctx, VkCommandBuffer cmd, const materials::DynamicState& d,
                            rhi::Format depth_format);
 
 std::filesystem::path default_pipeline_cache_dir();
