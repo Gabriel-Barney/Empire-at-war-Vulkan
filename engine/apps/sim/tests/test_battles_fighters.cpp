@@ -2,6 +2,7 @@
 // Split out of test_battles.cpp; the fixture (synthetic data, maps, run_campaign) is battle_test_fixture.hpp.
 
 #include "battle_test_fixture.hpp"
+#include "tactical_battle_test_access.hpp"
 #include "alamo/sim/battle_ai.hpp"
 #include "alamo/lua/script_remaining.hpp"
 #include "alamo/core/host_fs.hpp"
@@ -2215,6 +2216,112 @@ void test_space_reinforce_drop_in(float drop_x) {
     check_heading();
 }
 
+// #1818 (0x3639d0, 0x485b50): the results screen of a campaign battle lists the galactic units it cost. `step` runs after
+// every battle tick; the battle of the Underworld's force from S10_C at S10_B is fought to its end.
+using LossStep = std::function<void(TacticalBattle&, TacticalMode&, const std::function<void(const char*, int32_t, size_t)>&)>;
+std::map<std::pair<std::string, int32_t>, int> campaign_losses(const Data& d, bool land, const std::vector<galactic::StartingForce>& forces,
+                                                               const LossStep& step, bool skirmish = false) {
+    std::map<std::pair<std::string, int32_t>, int> out;
+    jobs::JobSystem js(jobs::JobSystemConfig{0});
+    const SimConfig cfg = campaign_sim_config();
+    SimHost host(d.types, js, cfg);
+    galactic::GalacticSetup setup = make_setup(d, land);
+    setup.forces = forces;
+    galactic::GalacticSim* gs = host.start_galactic(d.rules, setup);
+    CHECK(gs != nullptr);
+    if (!gs) return out;
+    CampaignBattleOptions opt;
+    opt.conflict.human_choice = galactic::BattleChoice::Fight;
+    opt.battle.max_frames = 6000;
+    opt.battle.skirmish = skirmish;
+    CampaignBattles battles(host, d.crules, *d.catalog,
+                            [](const std::string& name, terrain::MapData& m) {
+                                m = name == "S10_Space_B" ? space_map() : land_map();
+                                return true;
+                            },
+                            opt);
+    CHECK(battles.attach(nullptr));
+    if (land) {
+        std::vector<objects::ObjectHandle> up;
+        for (const objects::ObjectHandle h : gs->planets()[2].surface)
+            if (gs->store().owner(h) == 1) up.push_back(h);
+        CHECK(gs->launch_units(1, 2, up) == commands::RejectReason::None);
+    }
+    const std::vector<uint32_t> fleets = gs->fleets_at(2, 1);
+    CHECK(!fleets.empty());
+    if (fleets.empty() || gs->move_fleet(1, fleets[0], 1) != commands::RejectReason::None) return out;
+    bool invaded = false, fought = false;
+    for (uint64_t t = 0; t < 6000 && !(fought && !battles.battle()); ++t) {
+        host.tick_once();
+        if (TacticalBattle* b = battles.battle(); b && host.tactical() && !b->finished()) {
+            fought = true;
+            TacticalMode& tm = *host.tactical();
+            // the first `n` living units of a type and owner, in id order (a company's members have neighbouring ids)
+            step(*b, tm, [&](const char* type, int32_t owner, size_t n) {
+                std::vector<objects::ObjectId> ids;
+                for (const objects::ObjectHandle h : tm.primary().owned_by(owner))
+                    if (tm.primary().alive(h) && !tm.primary().dying(h) && tm.primary().type(h) == type_of(d, type)) ids.push_back(tm.primary().id(h));
+                std::sort(ids.begin(), ids.end());
+                for (size_t i = 0; i < std::min(n, ids.size()); ++i) TacticalBattleTestAccess::kill(*b, tm, ids[i]);
+            });
+        }
+        if (land && !invaded && host.modes().depth() == 1) {
+            const std::vector<uint32_t> f = gs->fleets_at(1, 1);
+            if (!f.empty() && !gs->fleets()[f[0]].moving) invaded = gs->invade(1, 1, {}) == commands::RejectReason::None;
+        }
+    }
+    CHECK(fought && !battles.battle());
+    for (const auto& r : battles.last_battle_losses())
+        ++out[{std::string(d.types.name(static_cast<objects::TypeIndex>(r.object_type))), r.owner}];
+    std::printf("  %s losses%s:", land ? "land" : "space", skirmish ? " (skirmish)" : "");
+    for (const auto& [k, n] : out) std::printf(" %s of player %d x%d;", k.first.c_str(), k.second, n);
+    std::printf("\n");
+    return out;
+}
+
+void test_campaign_losses() {
+    using Losses = std::map<std::pair<std::string, int32_t>, int>;
+    constexpr size_t kAll = 1000;
+    {   // space: the defender loses a carrier with its launched squadron, a squadron of the fleet (the same type), a frigate
+        // and the station; the attacker loses its corvette
+        auto d = make_data({.fighters = true});
+        const auto t = [&d](const char* n) { return type_of(*d, n); };
+        const std::vector<galactic::StartingForce> forces = {{0, 1, t("S10_Carrier")}, {0, 1, t("S10_TIE_Squadron")}, {0, 1, t("S10_Frigate")},
+                                                             {0, 1, t("S10_Star_Base_1")}, {1, 2, t("S10_Frigate")}, {1, 2, t("S10_Corvette")}};
+        size_t fighters = 0;  // the most seen at once
+        const LossStep step = [&](TacticalBattle& b, TacticalMode& tm, const auto& kill) {
+            size_t n = 0;
+            for (const objects::ObjectHandle h : tm.primary().owned_by(0)) n += tm.primary().alive(h) && tm.primary().type(h) == t("S10_TIE");
+            fighters = std::max(fighters, n);
+            if (b.frame() < 300) return;
+            kill("S10_Corvette", 1, kAll);
+            for (const char* type : {"S10_TIE", "S10_Carrier", "S10_Frigate", "S10_Star_Base_1"}) kill(type, 0, kAll);
+        };
+        const Losses campaign = campaign_losses(*d, false, forces, step);
+        CHECK(fighters == 6);  // both squadrons were there to be lost
+        CHECK((campaign == Losses{{{"S10_Carrier", 0}, 1}, {{"S10_TIE_Squadron", 0}, 1}, {{"S10_Frigate", 0}, 1}, {{"S10_Star_Base_1", 0}, 1},
+                                  {{"S10_Corvette", 1}, 1}}));
+        // a skirmish has no galaxy: the battle's own units, as before
+        const Losses skirmish = campaign_losses(*d, false, forces, step, true);
+        CHECK((skirmish == Losses{{{"S10_Carrier", 0}, 1}, {{"S10_TIE", 0}, 6}, {{"S10_Frigate", 0}, 1}, {{"S10_Star_Base_1", 0}, 1},
+                                  {{"S10_Corvette", 1}, 1}}));
+    }
+    {   // land: every trooper of one side dies, one trooper of the other
+        auto d = make_data({.team = true});
+        const uint32_t squad = type_of(*d, "S10_Squad"), frigate = type_of(*d, "S10_Frigate");
+        const std::vector<galactic::StartingForce> forces = {{0, 1, squad}, {1, 2, frigate}, {1, 2, squad}, {1, 2, squad}};
+        for (const int32_t loser : {0, 1}) {
+            bool hurt = false;
+            const Losses lost = campaign_losses(*d, true, forces, [&](TacticalBattle& b, TacticalMode&, const auto& kill) {
+                if (b.frame() < 60) return;
+                if (!std::exchange(hurt, true)) kill("S10_Trooper", 1 - loser, 1);
+                kill("S10_Trooper", loser, kAll);
+            });
+            CHECK((lost == Losses{{{"S10_Squad", loser}, loser == 0 ? 1 : 2}}));
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_temp_prefix = "alamo_sim_battle_fighter_tests";
@@ -2254,6 +2361,8 @@ int main(int argc, char** argv) {
     test_campaign_space_spawn();
     test_space_reinforce_drop_in(-1200.0f);
     test_space_reinforce_drop_in(-600.0f);
+    std::printf("#1818: a campaign battle's loss list is the galactic units it cost\n");
+    test_campaign_losses();
     if (g_fail) {
         std::printf("%d check(s) FAILED\n", g_fail);
         return 1;

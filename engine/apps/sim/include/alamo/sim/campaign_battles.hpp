@@ -192,7 +192,8 @@ public:
     // suspended. False without a battle or a bridge.
     bool end_cinematic_hidden(objects::ObjectId id) const;
     const std::vector<std::string>& log() const { return log_; }  // one summary per tactical battle / refusal
-    // Playtest QA D1 / V1: TacticalBattle::unit_losses() of the last tactical battle that ended (presentation, not saved).
+    // Playtest QA D1 / V1: the losses of the last tactical battle that ended (presentation, not saved): galactic_losses(),
+    // or TacticalBattle::unit_losses() without a galaxy (a skirmish, a map battle).
     std::span<const BattleHostState::RemovalRecord> last_battle_losses() const { return last_losses_; }
     // the last tactical battle that ended (presentation, not saved): the winner after an auto-resolve from
     // tactical, its length in frames (30 per second), space / land, the planet and the two sides.
