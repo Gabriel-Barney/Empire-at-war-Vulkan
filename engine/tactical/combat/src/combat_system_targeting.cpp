@@ -42,8 +42,8 @@ bool CombatSystem::in_cone(const Unit& a, const Hardpoint& h, Vec3 aim, TurretTu
     // frame, |yaw + 90| (normalised) <= Turret_Rotate_Extent_Degrees, no elevation limit. refixf t06 [port]: the bone
     // frames are the model's bind-pose bone axes (HardpointDesc::fire_* / attach_*) turned by the unit's yaw (the port's
     // units have no pitch / roll) and, below its Turret_Bone_Name, by the turret's yaw (#1871, #2016; retail reads the
-    // bone's current matrix, 0x12d2c0, so the turret's pitch and animated bones move it too: not modelled, nor is a turret
-    // in space, which stays at rest); without a model frame the unit's facing (yaw only) + fire_yaw_deg [L] stands in.
+    // bone's current matrix, 0x12d2c0, so the turret's pitch and animated bones move it too: not modelled, nor is the turret
+    // of a space unit that moves, which stays at rest; the launch point stays at the bind pose); without a model frame the unit's facing (yaw only) + fire_yaw_deg [L] stands in.
     // A cone of >= 360 x >= 180 (or a turret extent >= 180) passes every point.
     const HardpointDesc& hd = data_->hardpoints[h.desc];
     if (!hd.turret && hd.fire_cone_width >= 360.0f && hd.fire_cone_height >= 180.0f) return true;
