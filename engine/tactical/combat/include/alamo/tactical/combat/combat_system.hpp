@@ -598,8 +598,9 @@ private:
     // s78n t02 (TACTICAL_COMBAT §5.4.4 item 1): slot 46 steps 6 / 7 (min_range_geometry_of) and the whole weapon min
     // range test from `from` with min distance r (steps 4 - 7): a team-member target is retested against its team's live
     // member nearest `from` (nearest_team_member), r <= 0 -> false, else D <= r + E.
-    void min_range_geometry(const Unit& t, Vec3 from, float& D, float& E) const;
-    bool min_range_hit(const Unit& t, Vec3 from, float r) const;
+    // `at`: the ordered hard point's position in place of the target's (0x5683a0's fourth argument; E stays the footprint's).
+    void min_range_geometry(const Unit& t, Vec3 from, float& D, float& E, const Vec3* at = nullptr) const;
+    bool min_range_hit(const Unit& t, Vec3 from, float r, const Vec3* at = nullptr) const;
     // s78n t02 (0x404fc0): the team's live member nearest `p` by 3-D squared distance, strict < (ties: the first in
     // team_members_ order, ascending id); nullptr when none.
     const Unit* nearest_team_member(uint32_t team, Vec3 p) const;

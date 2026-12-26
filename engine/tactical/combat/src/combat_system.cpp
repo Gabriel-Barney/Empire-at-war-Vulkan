@@ -565,7 +565,7 @@ float CombatSystem::space_attack_offset(ObjectId attacker, ObjectId target, floa
     // The minimum is exclusive. For a narrow band, aim midway between the
     // two limits on this bearing, using the same geometry as range_test.
     float distance = 0.0f, inner = 0.0f, outer = 0.0f;
-    min_range_geometry(*t, a->pos, distance, inner);
+    min_range_geometry(*t, a->pos, distance, inner, aimed ? &at : nullptr);
     if (preferred > minimum + inner) return preferred;
     if (aimed) outer = desc_of(*t).radius;
     else range_geometry(*t, a->pos, distance, outer);

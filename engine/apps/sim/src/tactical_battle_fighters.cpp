@@ -255,7 +255,7 @@ void TacticalBattle::fighter_stop_adopt(const TacticalMode& mode, std::span<cons
         const mv::FighterSquad* squad = movement_->fighter_squad(key);
         const Unit* first = squad ? unit_by_id(squad->members.front()) : nullptr;
         if (attack_while_stopped(static_cast<uint32_t>(mode.primary().type(h))) || (first && attack_while_stopped(first->type)))
-            (void)mv_adopt(mode, h, *bt_.synced_rng());
+            (void)mv_adopt(mode, h, *bt_.synced_rng(), true);
     }
 }
 

@@ -324,11 +324,14 @@ bool CombatSystem::in_attack_range(const Unit& u, Vec3 from, const Unit& t) cons
 CanHit CombatSystem::range_test(const Unit& u, Vec3 from, const Unit& t, int32_t hardpoint) const {
     // Slot 44 && !slot 45 (TACTICAL_COMBAT §3.1.1 "Gate details" step 7, LOB_SOLVER §8 item 22): In_Max_Range (XY distance
     // <= R + E with the LAND_OBSTACLE aim walk; for a grenade weapon the lob solver alone, LOB_SOLVER §3.1) and not inside
-    // Targeting_Min_Attack_Distance + E, from the targeting object's position (slot 46's own E, min_range_hit).
+    // Targeting_Min_Attack_Distance + E, from the targeting object's position (slot 46's own E, min_range_hit). An order on
+    // a hard point in space measures both to the hard point; its R + E takes the target's radius for E (#1837).
     const UnitDesc& ud = desc_of(u);
     const ProjectileDesc* gw = grenade_weapon(u);
     float d = 0.0f, E = 0.0f;
-    if (Vec3 at; space_aim_hardpoint(t, hardpoint, at)) {
+    Vec3 at;
+    const bool aimed = space_aim_hardpoint(t, hardpoint, at);
+    if (aimed) {
         d = distance_xy(from, at);
         E = desc_of(t).radius;
     } else if (!gw) {
@@ -341,7 +344,7 @@ CanHit CombatSystem::range_test(const Unit& u, Vec3 from, const Unit& t, int32_t
         const float range = fire_range(base_attack_range(u), mod_r(u, ModList::FireRange));
         if (!(d <= range + E)) return CanHit::OutOfMaxRange;
     }
-    return min_range_hit(t, from, ud.min_attack_distance) ? CanHit::InsideMinRange : CanHit::Yes;
+    return min_range_hit(t, from, ud.min_attack_distance, aimed ? &at : nullptr) ? CanHit::InsideMinRange : CanHit::Yes;
 }
 
 const CombatSystem::Unit& CombatSystem::team_weapon_source(const Unit& head) const {

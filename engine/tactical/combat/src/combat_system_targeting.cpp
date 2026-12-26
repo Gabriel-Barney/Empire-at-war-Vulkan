@@ -332,7 +332,9 @@ bool CombatSystem::promote_goal(Unit& u) {
     if (!desc_of(*t).target_test_type) return false;
     float d = 0.0f, E = 0.0f;
     const Vec3 up = scan_pos(u);  // a land team head's pre-check runs from its container
-    if (Vec3 at; space_aim_hardpoint(*t, u.goal_hp, at)) {  // #1837: slot 44 gets the goal's hard point
+    Vec3 at;
+    const bool aimed = space_aim_hardpoint(*t, u.goal_hp, at);  // #1837: slots 44 and 45 get the goal's hard point
+    if (aimed) {
         d = distance_xy(up, at);
         E = desc_of(*t).radius;
     } else {
@@ -344,7 +346,7 @@ bool CombatSystem::promote_goal(Unit& u) {
         const float range = fire_range(base_attack_range(u), mod_r(u, ModList::FireRange));
         if (!(d <= range + E)) return false;  // slot 44
     }
-    if (min_range_hit(*t, up, desc_of(u).min_attack_distance)) return false;  // slot 45 -> 46
+    if (min_range_hit(*t, up, desc_of(u).min_attack_distance, aimed ? &at : nullptr)) return false;  // slot 45 -> 46
     int32_t hp = -1;
     if (u.goal_hp >= 0 && static_cast<uint32_t>(u.goal_hp) < t->hp_count && !hp_dead(hps_[t->hp_begin + static_cast<uint32_t>(u.goal_hp)]))
         hp = u.goal_hp;  // no goal hardpoint: none pushed (§2.9 Q3; the space formation step fills it in)
