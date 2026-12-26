@@ -16,9 +16,12 @@
 #include <deque>
 #include <fstream>
 #include <limits>
+#include <map>
+#include <memory>
 #include <span>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "alamo/test/engagement_fns.hpp"
@@ -2416,6 +2419,38 @@ static void test_space() {
     }
 }
 
+// StableRows keeps a vector's order through inserts and erases anywhere, while the rows left in it stay where they are; an
+// erased row lets go of what it owned, and its place is used again.
+static void test_stable_rows() {
+    StableRows<std::shared_ptr<int>> rows;
+    std::vector<std::shared_ptr<int>> want;
+    std::map<int, const void*> where;  // value -> its row's address
+    SimRng r(77);
+    bool same = rows.empty();
+    for (int n = 0; n < 3000; ++n) {
+        const bool grow = want.empty() || r.range_int(0, 99) < (n < 1500 ? 65 : 45);
+        const auto at = static_cast<size_t>(r.range_int(0, static_cast<int32_t>(want.size()) - (grow ? 0 : 1)));
+        if (grow) {
+            const auto value = std::make_shared<int>(n);
+            where[n] = &rows.insert(at, value);
+            want.insert(want.begin() + static_cast<std::ptrdiff_t>(at), value);
+        } else {
+            const std::shared_ptr<int> gone = want[at];
+            rows.erase(at);
+            want.erase(want.begin() + static_cast<std::ptrdiff_t>(at));
+            same = same && gone.use_count() == 1;
+        }
+        same = same && rows.size() == want.size();
+        size_t i = 0;
+        for (const std::shared_ptr<int>& row : std::as_const(rows)) {
+            same = same && row == want[i] && &row == &rows[i] && &row == where[*row];
+            ++i;
+        }
+        same = same && i == want.size();
+    }
+    CHECK(same && where.size() > 1000 && want.size() > 64);  // several chunks, most places used more than once
+}
+
 // SpaceOccupancy::build_index (query_segment visits only the entries near the query) answers every query as the
 // full scan does: random statics and tracks, random segments, layers, self ids and times, static / no static; a mutation
 // drops the index (full scan again) until the next build; a non-finite query scans everything.
@@ -4723,6 +4758,7 @@ int main() {
     test_push_search();
     test_space();
     test_space_special_submit();  // #1242
+    test_stable_rows();
     test_space_index();
     test_space_bank();
     test_space_steering_corner();

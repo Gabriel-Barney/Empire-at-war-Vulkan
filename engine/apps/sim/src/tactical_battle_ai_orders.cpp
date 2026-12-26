@@ -447,7 +447,7 @@ bool TacticalBattle::ai_move_unit(TacticalMode& mode, SimRng& rng, objects::Obje
 }
 
 bool TacticalBattle::ai_fighter(objects::ObjectId id) const {
-    return space_ && movement_->has_unit(id) && movement_->view(id).locomotor == mv::LocomotorKind::Fighter;
+    return space_ && movement_->has_unit(id) && movement_->locomotor_of(id) == mv::LocomotorKind::Fighter;
 }
 
 std::vector<objects::ObjectId> TacticalBattle::team_units(const TacticalMode& mode, uint8_t player, uint32_t wire) {

@@ -14,7 +14,7 @@ void TacticalBattle::fighter_sync() {
     std::vector<std::vector<objects::ObjectId>> want(teams_.containers.size());
     for (Unit& u : units_) {
         if (!u.alive || u.retreated || !u.movable || !movement_->has_unit(u.id)) continue;
-        if (movement_->view(u.id).locomotor != mv::LocomotorKind::Fighter) continue;
+        if (movement_->locomotor_of(u.id) != mv::LocomotorKind::Fighter) continue;
         if (!u.fighter_seen) {
             u.fighter_seen = true;
             movement_->set_fighter_params(u.id, mv::fighter_params_from_type(types, u.type));
@@ -220,7 +220,7 @@ void TacticalBattle::fighter_order(std::span<const objects::ObjectId> ids, uint8
     if (!movement_) return;
     for (const objects::ObjectId id : ids) {
         const Unit* u = unit_by_id(id);
-        if (!u || !u->alive || u->retreated || !movement_->has_unit(id) || movement_->view(id).locomotor != mv::LocomotorKind::Fighter) continue;
+        if (!u || !u->alive || u->retreated || !movement_->has_unit(id) || movement_->locomotor_of(id) != mv::LocomotorKind::Fighter) continue;
         const auto order_flags = static_cast<uint8_t>(flags & (mv::kMoveFlagAttackMove | mv::kMoveFlagGuardMove));
         fighters_.replace({fighter_key(*u), order_flags, goal, goal_object});
     }
@@ -247,7 +247,7 @@ void TacticalBattle::fighter_stop_adopt(const TacticalMode& mode, std::span<cons
     std::vector<objects::ObjectId> done;
     for (const objects::ObjectId id : ids) {
         const Unit* u = unit_by_id(id);
-        if (!u || !movement_->has_unit(id) || movement_->view(id).locomotor != mv::LocomotorKind::Fighter) continue;
+        if (!u || !movement_->has_unit(id) || movement_->locomotor_of(id) != mv::LocomotorKind::Fighter) continue;
         const objects::ObjectId key = fighter_key(*u);
         if (std::find(done.begin(), done.end(), key) != done.end()) continue;
         done.push_back(key);

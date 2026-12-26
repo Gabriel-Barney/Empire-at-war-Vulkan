@@ -599,11 +599,6 @@ int32_t TacticalBattle::retreat_increment_frames(int32_t player) const {
 void TacticalBattle::l1_force_disable(const TacticalMode& mode) {
     if (!abilities_) return;
     const objects::GameObjectTypes& types = catalog_->types();
-    if (queries_.force_disable_range.size() != types.size()) {
-        queries_.force_disable_range.assign(types.size(), 0.0f);
-        for (objects::TypeIndex t = 0; t < types.size(); ++t)
-            queries_.force_disable_range[t] = types.get(t, objects::tags::Disable_Force_Abilities_Range);  // read as a float [M]
-    }
     // cu8f t07 (legacy docs/re/CU8F_T01_T02_T07_RE.md §3.1): DisableForceAbilitiesBehaviorClass (0x52) Service 0x636260, interval 1, so
     // every frame. Only objects that carry DISABLE_FORCE_ABILITIES in their current mode's list emit (FoC: Ysalamiri_Tree,
     // Underworld_Ysalamiri_Cage, land only; Rebel_Mobile_Shield_Generator's range tag is dead data). Query 0x2a9ff0:
@@ -612,10 +607,9 @@ void TacticalBattle::l1_force_disable(const TacticalMode& mode) {
     // ends the lockout passively).
     const objects::ObjectStore& st = mode.primary();
     for (const objects::ObjectHandle e : st.all_objects()) {  // emitters, store order
-        const objects::TypeIndex et = st.type(e);
-        if (!st.alive(e) || et >= queries_.force_disable_range.size() || !(queries_.force_disable_range[et] > 0.0f)) continue;
-        if (!st.has_behavior(e, objects::beh::DisableForceAbilities)) continue;
-        const float r = queries_.force_disable_range[et];
+        if (!st.alive(e) || !st.has_behavior(e, objects::beh::DisableForceAbilities)) continue;
+        const float r = types.get(st.type(e), objects::tags::Disable_Force_Abilities_Range);  // read as a float [M]
+        if (!(r > 0.0f)) continue;
         const Vec3 ep = st.position(e);
         const int32_t owner = st.owner(e);
         for (const Unit& u : units_) {  // ascending id; the stamp is order-independent
