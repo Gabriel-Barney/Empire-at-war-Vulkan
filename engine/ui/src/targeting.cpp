@@ -12,8 +12,8 @@ TargetKind ability_target_kind(uint8_t t) {
         // target object (command 40)
         case 13: case 15: case 16: case 18: case 20: case 21: case 22: case 27: case 30: case 31: case 34: case 37:
         case 41: case 45: case 51: case 53: case 55: case 58: case 59: case 64: case 66:
-        // special: 6 / 10 / 12 HUNT / LURE / AVOID_DANGER (optional target), 19 TARGETED_INVULNERABILITY (object) [port]
-        case 6: case 10: case 12: case 19:
+        // special: 19 TARGETED_INVULNERABILITY (object)
+        case 19:
             return TargetKind::Object;
         // target position (command 57, Dummy_Barrage_Target); 17 JET_PACK (position) [port: 57]
         case 14: case 23: case 24: case 25: case 35: case 36: case 38: case 44: case 46: case 49: case 57: case 61:

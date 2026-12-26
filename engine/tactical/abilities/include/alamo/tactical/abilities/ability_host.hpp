@@ -275,6 +275,9 @@ struct AbilityHost {
     // The mode's map rectangle (vf +0x1f8, else the playable box 0x2cea10); fallback: the units' bounding box.
     std::function<bool(Vec3& lo, Vec3& hi)> map_rect;
     std::function<bool(ObjectId id)> moving;     // locomotor moving (fallback: position changed since last tick)
+    // #1820 (HUNT 0x628b40): the locomotor's own idle state, FighterIdle 0x1c or WalkStopped 0x16. A fighter in it still
+    // flies, so `moving` alone never lets it hunt. Unset = never.
+    std::function<bool(ObjectId id)> idling;
     // #44 t04 (R3G_ANIM_TIMED_RE §2 step 1, MOVEMENT §5.3 vf +0x1b0): turning in place (a Walk start / arrival turn, a
     // container's final-facing turn) at speed 0; unset = never turning
     std::function<bool(ObjectId id)> turning;
@@ -351,6 +354,7 @@ struct AbilityHost {
     std::function<bool(ObjectId id, bool on, uint32_t frame)> deploy;
     // mdu1 t01 (SKAI_T19_MDU_DEPLOY_BLOCK Q1 steps 2-3): DEPLOY's stop-and-hold applied at once, inside the activation call
     // and before `deploy` - `id` leaves every coordinator (its formation and land attack block stay behind) and is adopted.
+    // The toggle 0x3a4070 (HUNT, LURE, ...) holds the same way, before an order of the same tick moves the unit (#1820).
     // True when the host did it. Unset or false: the StopOrder event (kStopHold) carries it to the host after the pass.
     std::function<bool(ObjectId id, uint32_t frame)> stop_hold_now;
     // S8 t10 (LOB_SOLVER §3.5 "Facing at apply"): 0x3a8710 - snap `id`'s yaw to `yaw_deg` at once (no turn rate; roll and
