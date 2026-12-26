@@ -19,31 +19,39 @@ void FrameWindow::add(double frame_ms, alamo::profile::Mode mode, bool loading, 
     else counting_ = settled && !loading;
     while (time_ms_ - frames_.front().end_ms >= kWindowMs) frames_.pop_front();
     counted_ = std::min(counted_, frames_.size());
+    stats_dirty_ = true;
 }
 
 FpsStats FrameWindow::stats() const {
+    if (!stats_dirty_) return cached_stats_;
     FpsStats s;
     s.frames = counted_;
-    if (counted_ == 0) return s;
-    std::vector<double> ms;
-    ms.reserve(counted_);
+    if (counted_ == 0) {
+        cached_stats_ = s;
+        stats_dirty_ = false;
+        return s;
+    }
+    scratch_.clear();
+    scratch_.reserve(counted_);
     double total = 0.0, recent = 0.0;
     size_t recent_frames = 0;
-    for (auto f = frames_.rbegin(); ms.size() < counted_; ++f) {
+    for (auto f = frames_.rbegin(); scratch_.size() < counted_; ++f) {
         if (recent < kCurrentMs) {
             recent += f->ms;
             ++recent_frames;
         }
         total += f->ms;
-        ms.push_back(f->ms);
+        scratch_.push_back(f->ms);
     }
-    std::sort(ms.begin(), ms.end());
+    std::sort(scratch_.begin(), scratch_.end());
     s.seconds = total / 1000.0;
     s.current = 1000.0 * static_cast<double>(recent_frames) / recent;
     s.average = 1000.0 * static_cast<double>(counted_) / total;
-    s.min = 1000.0 / ms.back();
-    s.max = 1000.0 / ms.front();
-    s.low1 = 1000.0 / ms[(counted_ * 99 + 99) / 100 - 1];  // nearest rank
+    s.min = 1000.0 / scratch_.back();
+    s.max = 1000.0 / scratch_.front();
+    s.low1 = 1000.0 / scratch_[(counted_ * 99 + 99) / 100 - 1];  // nearest rank
+    cached_stats_ = s;
+    stats_dirty_ = false;
     return s;
 }
 
