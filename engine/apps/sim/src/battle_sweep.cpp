@@ -464,7 +464,18 @@ private:
                     ta::Countdown cd;
                     const tc::ModifierSet* own = c.modifiers_of(id);
                     const float r9 = own ? tc::reduce_list(nullptr, own, tc::ModList::AbilityRecharge) : 0.0f;
-                    if (cd.start_recharge(type, rec->recharge_seconds, r9, fps)) keep_frames(a.recharge, frame_ - tr.off, cd.maximum[type]);
+                    if (cd.start_recharge(type, rec->recharge_seconds, r9, fps)) {
+                        const int64_t measured = frame_ - tr.off;
+                        int32_t frames = cd.maximum[type];
+                        // The squadron's first member to run out switches the ability off for the others a tick before
+                        // their own end (0x42f460), so they get the recharge of an early end (0x42f320).
+                        if (container_of(id) != kNoContainer && cd.start_active(type, rec->expiration_seconds, fps)) {
+                            cd.counter[type] = cd.maximum[type] - 1;
+                            cd.deactivate_early(type, rec->recharge_seconds, r9, fps);
+                            if (std::abs(measured - cd.counter[type]) < std::abs(measured - frames)) frames = cd.counter[type];
+                        }
+                        keep_frames(a.recharge, measured, frames);
+                    }
                     tr.off = -1;
                 }
                 tr.active = on;
@@ -539,7 +550,8 @@ private:
             uint32_t frame = 0;  // of its last progress
         };
         std::map<ObjectId, Progress> last;
-        std::vector<Vec3> track;  // the movers' centre after each frame while every one still has its goal
+        const std::vector<ObjectId> pace = paced(ids);
+        std::vector<Vec3> track;  // the paced movers' centre after each frame while every one still has its goal
         bool tracking = true;
         const mv::MovementSystem& movement = battle()->movement();
         const auto going_to = [&](ObjectId id) { return alive(id) && movement.has_goal_of(id); };
@@ -571,7 +583,7 @@ private:
             if (f > lim_.move_frames && (f > 4 * lim_.move_frames || std::all_of(sent.begin(), sent.end(), left_spot))) break;
             bool going = false;
             tracking = tracking && std::all_of(ids.begin(), ids.end(), going_to);
-            if (tracking) track.push_back(centroid(ids));  // not the arrival step (a group's last frame can snap to its slots)
+            if (tracking) track.push_back(centroid(pace));  // not the arrival step (a group's last frame can snap to its slots)
             predict_speed(ids, r);
             for (const ObjectId id : ids) {
                 if (!going_to(id)) continue;
@@ -607,11 +619,23 @@ private:
     // current speed factor (the locomotor's own chain, MovementSystem::configure; a factor such as an aura's can change on
     // the move), or for a land team member its team's speed (the team's slowest raw Max_Speed x the multiplier x the
     // container's factor: the member's own factor does not enter).
-    bool in_squadron(ObjectId id) {
-        const auto& units = battle()->units();
-        return space_ && std::any_of(units.begin(), units.end(), [&](const TacticalBattle::Unit& u) {
-            return u.id == id && u.container != 0xFFFFFFFFu;
-        });
+    static constexpr uint32_t kNoContainer = 0xFFFFFFFFu;
+    // The squadron or team a unit is in.
+    uint32_t container_of(ObjectId id) {
+        for (const TacticalBattle::Unit& u : battle()->units())
+            if (u.id == id) return u.container;
+        return kNoContainer;
+    }
+
+    // The movers whose speed the data bounds: in space the first member of each squadron. The others fly back to their
+    // station as fast as their lag asks, with no upper limit (0x5ca4c0).
+    std::vector<ObjectId> paced(const std::vector<ObjectId>& ids) {
+        if (!space_) return ids;
+        std::set<uint32_t> squadrons;
+        std::vector<ObjectId> out;
+        for (const ObjectId id : ids)
+            if (const uint32_t c = container_of(id); c == kNoContainer || squadrons.insert(c).second) out.push_back(id);
+        return out;
     }
 
     void predict_speed(const std::vector<ObjectId>& ids, SweepResult& r) {
@@ -624,8 +648,7 @@ private:
             if (t < 0 || static_cast<size_t>(t) >= types.size()) continue;
             float raw = types.get(static_cast<uint32_t>(t), objects::tags::Max_Speed);
             if (!lim_.misread_type.empty() && types.name(static_cast<uint32_t>(t)) == lim_.misread_type) raw *= lim_.misread_scale;
-            double v = static_cast<double>(std::max(raw, 0.0f) * m.speed_multiplier() * m.speed_factor(id));
-            if (in_squadron(id)) v *= 1.5;  // a member flies back to its station at up to 1.5 x its speed (0x5c9e90, 0x5cedf0)
+            const double v = static_cast<double>(std::max(raw, 0.0f) * m.speed_multiplier() * m.speed_factor(id));
             const float team = m.view(id).team_speed;
             r.speed.expected = std::max({r.speed.expected, v, team < 1.0e30f ? static_cast<double>(team) : 0.0});
         }
