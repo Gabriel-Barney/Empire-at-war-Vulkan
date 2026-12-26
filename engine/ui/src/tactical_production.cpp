@@ -72,7 +72,8 @@ void TacticalHud::set_option(ButtonRuntime& r, const HudBuildOption& o) const {
 void TacticalHud::build_option_row(const TacticalHudFrame& f) {
     builder_ = f.builder;
     const size_t places = std::min(slot_component_.size(), static_cast<size_t>(std::max(0, constants_.tactical_build_buttons)));
-    const bool weapon = f.bombard.shown || (sl_switch_ >= 0 && !buttons_.state(static_cast<uint32_t>(sl_switch_)).hidden);
+    const int32_t space_switch = table_->find("sl_switch");
+    const bool weapon = f.bombard.shown || (space_switch >= 0 && !buttons_.state(static_cast<uint32_t>(space_switch)).hidden);
     size_t s = weapon ? 2 : 0;
     for (const HudBuildOption& o : f.build_options) {
         if (s >= places) break;
@@ -98,20 +99,18 @@ void TacticalHud::build_option_row(const TacticalHudFrame& f) {
     }
 }
 
-// The ring of a build pad: Build_00..05 (i_build_buttons.alo bone grid, model units = canvas units) around the builder's
-// projected pixel, or the [port] bottom-centre point without one. Text2 = cost (Text_Offset2, Text_Color2 gold), text =
-// queued count (> 1).
+// The ring of a build pad: Build_00..05 (i_build_buttons.alo bone grid, model units = canvas units) around the pad's
+// projected pixel. Text2 = cost (Text_Offset2, Text_Color2 gold), text = queued count (> 1).
 void TacticalHud::build_buy_buttons(const TacticalHudFrame& f) {
     for (int32_t ci : buy_component_)
         if (ci >= 0) buttons_.state(static_cast<uint32_t>(ci)).hidden = true;
-    if (!f.build_pad || f.builder == commands::kNoObject || f.builder == 0) return;
+    if (!f.has_build_anchor || f.builder == commands::kNoObject || f.builder == 0) return;
     builder_ = f.builder;
     static constexpr Vec2f kBone[6] = {{-54.0f, -67.0f}, {-0.5f, -67.0f}, {52.0f, -67.0f},
                                        {-54.0f, -120.0f}, {-0.5f, -120.0f}, {52.0f, -120.0f}};
     static constexpr Vec2f kHit{52.0f, 52.0f};          // bone meshes -25..27 x -30..22
     static constexpr Vec2f kHitOffset{1.0f, -4.0f};     // their centre relative to the bone
-    const Vec2f anchor = f.has_build_anchor ? canvas_.pixel_to_canvas(f.build_anchor_px.x, f.build_anchor_px.y)
-                                            : Vec2f{0.0f, -0.5f * canvas_.height + 430.0f};
+    const Vec2f anchor = canvas_.pixel_to_canvas(f.build_anchor_px.x, f.build_anchor_px.y);
     const size_t shown = std::min(buy_component_.size(), static_cast<size_t>(std::max(0, constants_.tactical_build_buttons)));  // #698
     for (size_t i = 0; i < f.build_options.size() && i < shown; ++i) {
         const int32_t ci = buy_component_[i];

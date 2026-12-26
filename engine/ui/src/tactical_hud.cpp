@@ -270,7 +270,6 @@ void TacticalHud::init(const ComponentTable& table, const TextureAtlas& atlas, F
     retreat_ = table.find("b_retreat");
     special_weapon_ = table.find("b_special_weapon");
     pb_switch_ = table.find("pb_switch");
-    sl_switch_ = table.find("sl_switch");
     pb_recharge_ = table.find("pb_switch_recharge");
     ds_switch_ = table.find("deathstar_switch");
     reinforce_button_ = table.find("b_reinforcement");
@@ -631,9 +630,19 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
     for (const ButtonClick& k : clicks) {
         const auto ci = static_cast<uint32_t>(k.component);
         const CommandBarComponent& c = (*table_)[ci];
-        // Selection portraits.
         bool handled = false;
-        for (size_t s = 0; !option_row_ && s < groups_.size() && s < slot_component_.size(); ++s) {
+        // Options of a builder: left click on an enabled one -> TacticalBuy (disabled ones never click). Before the
+        // portraits, whose places they can take.
+        for (const BuySlot& b : buy_slots_) {
+            if (b.component != k.component) continue;
+            handled = true;
+            if (k.button == Button::Left && b.option.block == HudBuildOption::Block::None)
+                act(tactical_buy_action(k.component, c.name, builder_, b.option, k.shift, k.ctrl));
+            break;
+        }
+        if (handled) continue;
+        // Selection portraits.
+        for (size_t s = 0; s < groups_.size() && s < slot_component_.size(); ++s) {
             if (slot_component_[s] != k.component || k.button != Button::Left) continue;
             handled = true;
             out.push_back(commands::ev::select(portrait_select_ids(groups_[s], selection_ids(), k.shift, k.ctrl)));
@@ -655,15 +664,6 @@ void TacticalHud::update_input(const RoutedInput& routed, bool shift, bool ctrl,
                 act(tactical_cancel_action(k.component, c.name, q.entry));
                 buttons_.play_sfx("GUI_Cancel_SFX", k.component);  // CommandBarClass::Cancel_Production (legacy docs/re/UI.md §3.6)
             }
-            break;
-        }
-        if (handled) continue;
-        // Buy buttons: left click on an enabled option -> TacticalBuy (disabled ones never click).
-        for (const BuySlot& b : buy_slots_) {
-            if (b.component != k.component) continue;
-            handled = true;
-            if (k.button == Button::Left && b.option.block == HudBuildOption::Block::None)
-                act(tactical_buy_action(k.component, c.name, builder_, b.option, k.shift, k.ctrl));
             break;
         }
         if (handled) continue;
@@ -783,8 +783,8 @@ void TacticalHud::build_screen(const TacticalHudFrame& frame, std::span<const Hu
     build_skeleton(frame);
     build_radar(frame, units, types);
     clear_options();
-    option_row_ = !frame.build_pad && frame.builder != commands::kNoObject && frame.builder != 0 && !frame.build_options.empty();
-    if (option_row_) build_option_row(frame);
+    if (!frame.has_build_anchor && frame.builder != commands::kNoObject && frame.builder != 0 && !frame.build_options.empty())
+        build_option_row(frame);
     else build_panel(frame, types);
     build_fleet_tabs(frame);
     build_abilities(frame);

@@ -2660,12 +2660,13 @@ void test_build_option_row() {
     hud.buttons().state(static_cast<uint32_t>(t.find("sl_switch"))).hidden = true;
 
     // A build pad's options are its ring, beside the portraits.
-    f.build_pad = true;
+    f.has_build_anchor = true;
+    f.build_anchor_px = {512.0f, 384.0f};
     hud.build(f, units, types);
     CHECK2(hud.stats().panel_slots == 1 && hud.stats().build_options == 1 && bought("Build_00") == 100);
 
     // The builder gone: the places are portraits again, live and without the options' texts.
-    f.build_pad = false;
+    f.has_build_anchor = false;
     options.assign(2, options[1]);  // both blocked
     f.build_options = options;
     hud.build(f, units, types);
@@ -3239,7 +3240,8 @@ void test_tactical_stage2() {
         TacticalHudFrame f3 = fr;
         f3.builder = 777;
         f3.build_options = opts;
-        f3.build_pad = true;
+        f3.has_build_anchor = true;  // Build_00 at anchor + (-54, -67)
+        f3.build_anchor_px = hud.canvas().canvas_to_pixel(100.0f, 200.0f);
         hud.build(f3, units, types);
         CHECK2(hud.stats().build_options == 2);
         const ButtonRuntime* b0 = hud.buttons().find_state(static_cast<uint32_t>(t.find("Build_00")));
@@ -3269,10 +3271,6 @@ void test_tactical_stage2() {
                a[0].as<hud_act::TacticalBuy>()->type_index == 41);
         CHECK2(buy_click("Build_01", Button::Left).empty());   // disabled
         CHECK2(buy_click("Build_00", Button::Right).empty());
-        // Anchored on the builder's pixel: Build_00 at anchor + (-54, -67).
-        f3.has_build_anchor = true;
-        f3.build_anchor_px = hud.canvas().canvas_to_pixel(100.0f, 200.0f);
-        hud.build(f3, units, types);
         bool at = false;
         for (const HudHitBox& h : hud.hit_boxes())
             if (h.component == t.find("Build_00"))

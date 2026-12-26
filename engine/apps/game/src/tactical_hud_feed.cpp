@@ -255,14 +255,14 @@ TacticalBuildList tactical_build_list(const sim::BattleReadView& battle, const o
 bool show_build_list(const TacticalBuildList& list, ui::TacticalHudFrame& frame) {
     frame.builder = commands::kNoObject;
     frame.build_options = {};
-    frame.build_pad = frame.has_build_anchor = false;
+    frame.has_build_anchor = false;
     if (list.builder == 0) return true;
     if (list.pad) {
         // q6 [port]: the ring is the i_build_buttons model at the pad in the world, so it is not shown for a pad behind the
         // camera.
         float x = 0.0f, y = 0.0f;
         if (!ui::project(frame.world.view, list.position, x, y)) return false;
-        frame.build_pad = frame.has_build_anchor = true;
+        frame.has_build_anchor = true;
         frame.build_anchor_px = {x, y};
     }
     frame.builder = list.builder;

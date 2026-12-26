@@ -1036,8 +1036,8 @@ void selected_builder() {
         CHECK(copy.capture(1, s.view, &store, s.v, s.units, &extra));
         game::TacticalHudReader reader;
         reader.fill_full(copy, s.consts, {}, {}, own_frame);
-        const Shown a{inline_frame.builder, inline_frame.build_options.size(), inline_frame.build_pad, s.feed.buy_bar_behind_camera()};
-        const Shown b{own_frame.builder, own_frame.build_options.size(), own_frame.build_pad, reader.buy_bar_behind_camera()};
+        const Shown a{inline_frame.builder, inline_frame.build_options.size(), inline_frame.has_build_anchor, s.feed.buy_bar_behind_camera()};
+        const Shown b{own_frame.builder, own_frame.build_options.size(), own_frame.has_build_anchor, reader.buy_bar_behind_camera()};
         CHECK(a == b);
         return a;
     };

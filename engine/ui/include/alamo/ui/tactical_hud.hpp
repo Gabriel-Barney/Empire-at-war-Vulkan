@@ -132,7 +132,8 @@ struct HudQueueEntry {
 // gets a full dial, which draws nothing, and no percentage.
 void show_queue_progress(ButtonRuntime& button, const HudQueueEntry& entry);
 // One option of the selected builder: a type it can produce now. A build pad's options are the ring Build_00..05 at the
-// pad, any other builder's (space station, script marker) take the unit portraits' places s_select_NN (#1841). Host feed per frame from the builder's Tactical_Buildable_Objects_* list.
+// pad, any other builder's (space station, script marker) take the unit portraits' places s_select_NN (#1841). Host feed
+// per frame from the builder's Tactical_Buildable_Objects_* list.
 struct HudBuildOption {
     enum class Block : uint8_t {
         None,           // buyable
@@ -387,13 +388,11 @@ struct TacticalHudFrame {
     Rgba8 radar_neutral_color{100, 100, 100, 255};
     // Order feedback.
     std::span<const HudWaypointLine> waypoints;
-    // The selected builder (kNoObject = none: no buttons) and its options. build_pad: the ring Build_00..05 (first six),
-    // else the command bar row. Placement of the ring: the i_build_buttons.alo bone grid (Build_00..02 at y -67, Build_03..05 at y -120; x -54 / -0.5 /
-    // 52, canvas units) around build_anchor_px (the builder's projected pixel, e.g. a build pad), or, with no anchor,
-    // around the bottom-centre [port] point (0, -H/2 + 430) above the build queue.
+    // The selected builder (kNoObject = none: no buttons) and its options. A build pad has an anchor, its projected pixel:
+    // the ring Build_00..05 (first six) stands around it in the i_build_buttons.alo bone grid (Build_00..02 at y -67,
+    // Build_03..05 at y -120; x -54 / -0.5 / 52, canvas units). Without an anchor the options are the command bar row.
     uint32_t builder = commands::kNoObject;
     std::span<const HudBuildOption> build_options;
-    bool build_pad = false;
     bool has_build_anchor = false;
     Vec2f build_anchor_px{};
     // Hard-point reticles (HUD_GAPS §1): the hard points of the hovered ship, or of every capital ship with
@@ -650,8 +649,6 @@ private:
     std::vector<BuySlot> buy_slots_;
     std::array<int32_t, 6> buy_component_{-1, -1, -1, -1, -1, -1};
     uint32_t builder_ = 0;
-    bool option_row_ = false;  // the options are in the portraits' places
-    int32_t sl_switch_ = -1;
     int32_t radar_ = -1, radar_blip_ = -1, credits_ = -1, shell_ = -1, retreat_ = -1;
     int32_t order_button_[6] = {-1, -1, -1, -1, -1, -1};  // c_button00..05
     int32_t garrison_respawn_ = -1;                       // garrison_respawn_counter (#474)
