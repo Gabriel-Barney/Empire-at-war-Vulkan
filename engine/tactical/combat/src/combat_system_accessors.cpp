@@ -33,10 +33,13 @@ ProjectileView CombatSystem::projectile(size_t i) const {
 }
 
 int32_t CombatSystem::stuck_bombs(ObjectId id) const {
+    return id == kNoObject ? 0 : stuck_bombs([id](ObjectId host) { return host == id; });
+}
+
+int32_t CombatSystem::stuck_bombs(const std::function<bool(ObjectId)>& on) const {
     int32_t n = 0;
-    if (id == kNoObject) return n;
     for (const Projectile& p : projectiles_)
-        if (p.alive && p.stuck && p.stuck_to == id && data_->projectiles[p.desc].friendly_damage_amount > 0.0f) ++n;
+        if (p.alive && p.stuck && data_->projectiles[p.desc].friendly_damage_amount > 0.0f && on(p.stuck_to)) ++n;
     return n;
 }
 

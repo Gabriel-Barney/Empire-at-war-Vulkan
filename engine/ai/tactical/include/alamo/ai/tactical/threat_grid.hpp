@@ -58,7 +58,6 @@
 #include <string>
 #include <string_view>
 #include <thread>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -207,10 +206,11 @@ public:
     float cell_force(const PerceptionWorld& w, uint32_t cell, const GridQuery& q) const;
     float cells_force(const PerceptionWorld& w, std::span<const uint32_t> cells, const GridQuery& q) const;
     // [port] speed: between begin_force_memo() and end_force_memo() (one FindTarget, nothing writes the grid or the world
-    // meanwhile) cell_force keeps, per cell and query, the passing entries' (object id, term) in walk order and sums them
-    // again skipping q.exclude: the same terms added in the same order, so the same float. A FindTarget over hundreds of
-    // targets whose location areas overlap (Thrawn's Revenge's free store: EnemyForce of every enemy unit) walked the
-    // same crowded cells once per target (about 0.3 s per call). Only the thread that began it uses the memo.
+    // meanwhile) cell_force keeps, per cell and query, the passing entries' terms in walk order and their sum. Only a cell
+    // that lists q.exclude adds its terms again without it: the same terms in the same order, so the same float. A
+    // FindTarget over hundreds of targets whose location areas overlap (Thrawn's Revenge's free store: EnemyForce of
+    // every enemy unit) walked the same crowded cells once per target (about 0.3 s per call). Only the thread that began
+    // it uses the memo.
     void begin_force_memo() const;
     void end_force_memo() const;
     // Within the same scope, the perception's per-player force sums (a function of the world and the grid only): `key`
@@ -325,7 +325,14 @@ private:
         bool ally = false;
         float attenuator = 0.0f;
         std::string faction;
-        std::unordered_map<uint32_t, std::vector<std::pair<int32_t, float>>> cells;  // cell -> (object id, term)
+        struct Cell {
+            uint32_t begin = 0, end = 0;  // the cell's part of ids and values
+            float sum = 0.0f;             // of all of them
+            bool filled = false;
+        };
+        std::vector<Cell> cells;     // by grid cell
+        std::vector<int32_t> ids;    // the terms' object ids, each cell's in walk order
+        std::vector<float> values;   // the terms
         struct Term {
             enum class State : uint8_t { Unknown, Rejected, Counts } state = State::Unknown;
             int32_t object = -1;
@@ -333,6 +340,9 @@ private:
         };
         std::vector<Term> terms;  // by entry: whether it counts and its term are the same in every cell it covers
     };
+    ForceMemo& force_memo(const GridQuery& q) const;  // the scope's memo of `q`, whatever it excludes
+    void fill_force_memo(const PerceptionWorld& w, ForceMemo& m, uint32_t cell, const GridQuery& q) const;
+    float memo_cell_force(const PerceptionWorld& w, ForceMemo& m, uint32_t cell, const GridQuery& q) const;
     mutable std::vector<ForceMemo> force_memos_;
     mutable std::vector<std::pair<SumKey, float>> sum_memos_;
     mutable std::thread::id force_memo_thread_{};  // default id = no memo

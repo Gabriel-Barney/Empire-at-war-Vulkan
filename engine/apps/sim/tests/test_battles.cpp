@@ -4310,8 +4310,47 @@ void test_battle_preload_gaps() {
     CHECK(a.used_before == b.used_before && a.used_after == b.used_after);
 }
 
-void test_remote_bomb_marker() {
-    auto d = make_data({.bomb = true});
+// #475 / #2118 (0x3972c0 [H]): the overhead bomb count of a team member sums the bombs on every member of its team.
+void team_bombs(SimHost& host, TacticalBattle& b) {
+    const auto& projectiles = b.combat().data().projectiles;
+    const auto bomb = std::find_if(projectiles.begin(), projectiles.end(), [](const auto& p) { return p.name == "S10_Remote_Bomb_Proj"; });
+    CHECK(bomb != projectiles.end());
+    if (bomb == projectiles.end()) return;
+    tactical::combat::CombatSystem& combat = TacticalBattleTestAccess::combat(b);
+    const auto live = [&](const TacticalBattle::Unit& u) { return u.alive && combat.has_unit(u.id) && combat.alive(u.id); };
+    std::vector<TacticalBattle::Unit> team;  // the first team with two live members
+    for (uint32_t c = 0; c < b.containers().size() && team.size() < 2; ++c) {
+        team.clear();
+        for (const TacticalBattle::Unit& u : b.units())
+            if (u.container == c && live(u)) team.push_back(u);
+    }
+    CHECK(team.size() >= 2);
+    if (team.size() < 2) return;
+    // two bombs on the first member, one on the second
+    for (const size_t k : {size_t{0}, size_t{0}, size_t{1}}) {
+        const Vec3 at = host.tactical()->primary().position(team[k].h);
+        tactical::combat::ProjectileLaunch l;
+        l.owner = 1 - b.participants()[team[k].participant].owner;  // the two players are 0 and 1
+        l.projectile = static_cast<uint32_t>(bomb - projectiles.begin());
+        l.from = {at.x + 40.0f, at.y, at.z};
+        l.target = team[k].id;
+        l.fuse_seconds = 60.0f;
+        l.toss = true;
+        CHECK(combat.launch_projectile(l, b.frame()));
+    }
+    const auto on = [&](size_t k) { return combat.stuck_bombs(team[k].id); };
+    for (int i = 0; i < 60 && on(0) + on(1) < 3; ++i) host.tick_once();
+    std::printf("  team bombs: %d + %d\n", on(0), on(1));
+    CHECK(on(0) == 2 && on(1) == 1);
+    for (const TacticalBattle::Unit& u : b.units()) {
+        const int32_t want = u.container == team[0].container ? 3 : 0;
+        CHECK(b.unit_hud_status(u.id).bombs == want);
+    }
+}
+
+// `teams`: the troopers stand in TEAM containers, for the bomb count of a team only.
+void test_remote_bomb_marker(bool teams) {
+    auto d = make_data({.team = teams, .bomb = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg = campaign_sim_config();
     SimHost host(d->types, js, cfg);
@@ -4351,6 +4390,10 @@ void test_remote_bomb_marker() {
         TacticalMode* tm = host.tactical();
         if (!b || !tm) continue;
         objects::ObjectStore& st = tm->primary();
+        if (teams) {
+            team_bombs(host, *b);
+            return;
+        }
         auto marker_alive = [&] { return marker != objects::kNoObjectId && st.alive(st.find(marker)); };
         if (!issued) {
             for (const objects::ObjectHandle h : st.owned_by(1))
@@ -5229,7 +5272,7 @@ int main(int argc, char** argv) {
     test_land_drop_rules();
     std::printf("S8 t02 / S7 t13: obstacle footprints follow their objects (land stamps, space static entries)\n");
     test_runtime_obstacles(false);
-    test_remote_bomb_marker();  // S8 t10 follow-up
+    for (const bool teams : {false, true}) test_remote_bomb_marker(teams);  // S8 t10 follow-up, #2118
     test_turret_bone_tables();
     test_battle_preload_gaps();
     test_runtime_obstacles(true);

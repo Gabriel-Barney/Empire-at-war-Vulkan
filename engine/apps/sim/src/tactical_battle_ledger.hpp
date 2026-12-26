@@ -164,7 +164,6 @@
     REBUILT(fog_state_.reveal_beh, "made by setup() from the battle inputs, the same on a rebuild") \
     REBUILT(fog_state_.hide_beh, "made by setup() from the battle inputs, the same on a rebuild") \
     REBUILT(fog_state_.team_beh, "made by setup() from the battle inputs, the same on a rebuild") \
-    DERIVED(queries_.force_disable_range, "per-type cache (filled from type data on first use)") \
     SAVED(l1_.weapons, part, hashed) \
     SAVED(l1_.desc_cache, state, "unhashed: a lookup cache (type -> descriptor index), its answers follow from the tables") \
     SAVED(l1_.jumps, part, hashed) \

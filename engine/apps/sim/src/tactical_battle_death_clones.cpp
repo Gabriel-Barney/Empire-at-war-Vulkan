@@ -12,16 +12,19 @@ void TacticalBattle::schedule_death_clone(TacticalMode& mode, objects::ObjectHan
         if (!own_clone_models_) own_clone_models_ = std::make_unique<SimAnimation>(catalog_->types(), *catalog_->files());
         src = own_clone_models_.get();
     }
-    anim::DeathParams dp = anim::death_params(anim::type_anim_params(catalog_->types(), t, mode.kind()));
-    if (persistence_override) dp.persistence_seconds = *persistence_override;  // mcx4 tac2: 0x29f270 Infantry override
+    const auto death_params = [&] {
+        anim::DeathParams dp = anim::death_params(anim::type_anim_params(catalog_->types(), t, mode.kind()));
+        if (persistence_override) dp.persistence_seconds = *persistence_override;  // mcx4 tac2: 0x29f270 Infantry override
+        return dp;
+    };
     const anim::DeathPlan plan = src ? src->plan_clone_death(t, mode.kind(), kind, rng, persistence_override)
-                                     : anim::plan_death(nullptr, dp, kind, rng);
+                                     : anim::plan_death(nullptr, death_params(), kind, rng);
     const bool remove_now = plan.remove_now, forever = plan.forever, spin = plan.spin;
     uint64_t lifetime = plan.lifetime;
     // #221: the DEATH service 0x58d430 deletes a clone whose Death_Explosions_End is not empty at once when its
     // persistence ends: no Death_Fade_Time (the spin-away countdown has none to drop).
     if (!remove_now && !forever && !plan.spin && !catalog_->types().get(t, objects::tags::Death_Explosions_End).empty()) {
-        const uint64_t fade = anim::seconds_to_frames(dp.fade_seconds);
+        const uint64_t fade = anim::seconds_to_frames(death_params().fade_seconds);
         lifetime = lifetime > fade ? lifetime - fade : 0;
     }
 #else

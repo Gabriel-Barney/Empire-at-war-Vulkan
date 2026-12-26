@@ -50,7 +50,7 @@ cmd::RejectReason TacticalBattle::order_move(TacticalMode& mode, uint8_t player,
         std::vector<objects::ObjectId> wp, rest;
         for (const objects::ObjectId id : ids) {
             const Unit* u = unit_by_id(id);
-            const bool fighter = u && movement_->has_unit(id) && movement_->view(id).locomotor == mv::LocomotorKind::Fighter;
+            const bool fighter = u && movement_->has_unit(id) && movement_->locomotor_of(id) == mv::LocomotorKind::Fighter;
             if (fighter && movement_->fighter_formation(fighter_key(*u))) wp.push_back(id);
             else rest.push_back(id);
         }

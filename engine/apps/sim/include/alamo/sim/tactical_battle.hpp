@@ -543,6 +543,7 @@ private:
     bool retreat_side_unit(const Unit& u, int32_t side) const;
 public:  // #817 BattleAi host interface
     Unit* unit_by_id(objects::ObjectId id);
+    const Unit* unit_by_id(objects::ObjectId id) const;
 private:
 #include "alamo/sim/battle/movement.inl"
     BattleQueries queries_;
