@@ -89,6 +89,18 @@ struct PublishedPickObject {
     float drop_half_y = 0.0f;
 };
 
+// HUD_GAPS §1.2: one hard point a hovered ship shows a reticle for: targetable, and not an enemy's disabled one.
+struct ReticleHardpoint {
+    uint32_t ship = 0, index = 0;
+    ui::Vec3 offset{};     // from the ship, before its facing
+    float health = 1.0f;   // 0..1
+    uint8_t kind = 0;      // HardpointKind
+    bool disabled = false;
+    bool repairing = false;  // by the local player
+};
+// Appends `ship`'s in index order.
+void read_reticle_hardpoints(const sim::BattleReadView& battle, uint32_t ship, int32_t local_player, std::vector<ReticleHardpoint>& out);
+
 struct PublishedCircleObstacle {
     Vec3 center{};
     float radius = 0.0f;
@@ -147,10 +159,12 @@ struct PublishedPickView {
     bool special_weapons_allowed = false;
     std::vector<int32_t> hostile_players;  // sorted
     std::vector<PublishedPickObject> objects;  // sorted ascending by id
+    std::vector<ReticleHardpoint> hardpoints;  // space: the ships the local player can see, ascending by ship, index
     std::array<std::vector<uint32_t>, 10> control_groups;  // local player's control groups 0..9 (sorted)
     PublishedLandTargeting land_targeting;
 
     const PublishedPickObject* find(uint32_t id) const;
+    std::span<const ReticleHardpoint> hardpoints_of(uint32_t ship) const;
     bool is_enemy(int32_t player) const;
     bool pickable_target(const PublishedPickObject& o) const;
     bool selectable_by_local(const PublishedPickObject& o) const;

@@ -7,6 +7,7 @@
 
 #include "alamo/game/battle_input.hpp"
 #include "alamo/game/tactical_hud_feed.hpp"
+#include "alamo/game/world_pick.hpp"
 
 namespace alamo::data {
 struct GameConstants;
@@ -53,9 +54,11 @@ struct HudCopySample {
 // the read view and the selection alive through TacticalHud::build.
 class TacticalHudState {
 public:
-    // The cursor hits a reticle from the previous frame, before this frame rebuilds the list.
+    // The cursor hits a reticle from the previous frame, before this frame rebuilds the list. The ship's hard points come
+    // from the battle, or from the tick on screen when the simulation has its own thread.
     void hover(const sim::BattleReadView* space_battle, int32_t local_player, uint32_t ship, int32_t reticle,
                const BattleObservers& observers);
+    void hover(const PublishedPickView& published, uint32_t ship, int32_t reticle, const BattleObservers& observers);
     uint32_t hover_ship() const { return hover_ship_; }
     std::span<const ui::HudHardPoint> hardpoints() const { return hardpoints_; }
     HardPointRef hardpoint_ref(size_t index) const { return refs_[index]; }
@@ -85,12 +88,15 @@ public:
     const TacticalHudFeed& feed() const { return feed_; }
 
 private:
+    void show_reticles(std::span<const ReticleHardpoint> points, ui::Vec3 position, ui::Vec3 facing, bool enemy, uint32_t ship,
+                       int32_t reticle, const BattleObservers& observers);
     std::vector<HudObject> objects_;
     uint32_t drag_flicker_seed_ = 1;
     double beacon_last_s_ = -1.0e30;
     uint32_t hover_ship_ = 0;
     std::vector<ui::HudHardPoint> hardpoints_;
     std::vector<HardPointRef> refs_;
+    std::vector<ReticleHardpoint> live_points_;
     TacticalHudFeed feed_;
     TacticalHudCopy copy_;
     TacticalHudReader reader_;

@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "alamo/core/file_provider.hpp"
+#include "alamo/game/battle_observers.hpp"
+#include "alamo/game/tactical_hud_state.hpp"
 #include "alamo/game/world_pick.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
@@ -463,6 +465,78 @@ void test_published_pick_view_and_displayed_pose_1916() {
     CHECK(boxed.size() == 2 && boxed[0] == id_own && boxed[1] == id_sq2);
 }
 
+// #1839: with the simulation on its own thread the hovered ship's hard points come from the published tick. They must be the
+// ones the battle itself gives, on every tick, and stay as published until the next one.
+void test_published_hardpoint_bars_1839() {
+    MemoryProvider files;
+    files.add("Data\\XML\\GameObjectFiles.xml", "<GameObjectFiles><File>Bars.xml</File></GameObjectFiles>");
+    files.add("Data\\XML\\Bars.xml",
+              "<Bars><SpaceUnit Name=\"Bar_Ship\"><Behavior>SELECTABLE</Behavior></SpaceUnit></Bars>");
+    files.add("Data\\XML\\FactionFiles.xml", "<Faction_Files></Faction_Files>");
+    objects::ObjectTypeDatabase raw;
+    objects::GameObjectTypes types;
+    CHECK(raw.load(files) && types.build(raw, &files));
+    objects::IdCounter ids;
+    sim::SpaceMode mode(types, ids, 2u);
+    test::StubBattleView battle;
+    battle.space = true;
+    battle.fog_on = true;
+    battle.enemies.push_back({0, 1});
+    std::array<objects::ObjectId, 4> ship{};  // own, seen enemy, fogged enemy, stealthed enemy
+    for (size_t i = 0; i < ship.size(); ++i) {
+        objects::SpawnParams sp;
+        sp.type = types.resolve_name("Bar_Ship");
+        sp.owner = i == 0 ? 0 : 1;
+        sp.position = {static_cast<float>(i) * 100.0f, 0.0f, 0.0f};
+        sp.facing = {1.0f, 0.0f, 0.0f};
+        ship[i] = mode.primary().id(mode.spawn(sp));
+        auto& u = battle.unit(ship[i]);
+        u.combat = true;
+        u.owner = sp.owner;
+        u.position = {sp.position.x, 0.0f, 0.0f};
+        u.facing = {1.0f, 0.0f, 0.0f};
+        u.hardpoints.resize(3);
+        for (auto& hp : u.hardpoints) hp.max = hp.health = 100.0f;
+        u.hardpoints[1].disabled = true;
+    }
+    battle.unit(ship[2]).fog_hidden = true;
+    battle.unit(ship[3]).active.insert(tactical::abilities::kStealth);
+
+    const auto publish = [&](uint64_t tick) { return game::capture_pick_view(mode, &battle, types, {}, 0, {}, tick, 1, 1); };
+    game::BattleObservers observers;
+    game::TacticalHudState live, dedicated;
+    const auto same = [&](const game::PublishedPickView& pv, objects::ObjectId id, size_t count) {
+        const auto s = static_cast<uint32_t>(id);
+        live.hover(&battle, 0, s, -1, observers);
+        dedicated.hover(pv, s, -1, observers);
+        const auto a = live.hardpoints(), b = dedicated.hardpoints();
+        return a.size() == count &&
+               std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const ui::HudHardPoint& x, const ui::HudHardPoint& y) {
+                   return x.type == y.type && x.parent == y.parent && x.health == y.health && x.enemy == y.enemy &&
+                          x.disabled == y.disabled && x.repairing == y.repairing && x.position.x == y.position.x;
+               });
+    };
+    game::PublishedPickView pv = publish(1);
+    CHECK(same(pv, ship[0], 3) && same(pv, ship[1], 2));
+    CHECK(pv.hardpoints_of(static_cast<uint32_t>(ship[2])).empty() && pv.hardpoints_of(static_cast<uint32_t>(ship[3])).empty());
+    CHECK(pv.retained_bytes() >= sizeof(pv) + 5 * sizeof(game::ReticleHardpoint));
+    for (const float health : {70.0f, 30.0f, 55.0f}) {  // hit, hit again, repaired
+        battle.unit(ship[0]).hardpoints[0].health = health;
+        battle.unit(ship[1]).hardpoints[2].health = health;
+        const float shown = dedicated.hardpoints().empty() ? -1.0f : dedicated.hardpoints().back().health;
+        dedicated.hover(pv, static_cast<uint32_t>(ship[1]), -1, observers);
+        CHECK(dedicated.hardpoints().size() == 2 && dedicated.hardpoints().back().health == shown);  // the old tick is unchanged
+        pv = publish(pv.tick + 1);
+        CHECK(same(pv, ship[0], 3) && same(pv, ship[1], 2));
+        CHECK(near(dedicated.hardpoints().back().health, health / 100.0f, 1e-5f));
+    }
+    battle.unit(ship[1]).hardpoints[2].targetable = false;  // destroyed
+    pv = publish(9);
+    CHECK(same(pv, ship[1], 1));
+    dedicated.hover(pv, 0, -1, observers);
+    CHECK(dedicated.hardpoints().empty() && dedicated.hover_ship() == 0);
+}
+
 // #1934: Land terrain-height ray picking, infantry team squad expansion, fog/build-pad visibility,
 // and published land interaction/targeting facts (zero live TacticalBattle reads on presentation).
 void test_land_pick_squad_fog_and_targeting_1934() {
@@ -616,6 +690,7 @@ int main() {
     test_nearest_hit_order();
     test_radar_blip_types();
     test_published_pick_view_and_displayed_pose_1916();  // #1916 (07)
+    test_published_hardpoint_bars_1839();
     test_land_pick_squad_fog_and_targeting_1934();       // #1934
     std::printf(g_fail == 0 ? "game world pick tests passed\n" : "%d game world pick check(s) FAILED\n", g_fail);
     return g_fail == 0 ? 0 : 1;

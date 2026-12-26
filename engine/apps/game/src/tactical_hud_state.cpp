@@ -29,48 +29,48 @@ ui::DragBoxColors TacticalHudState::drag_colors(ui::Rgba8 color) {
     return ui::drag_box_colors(color, flicker);
 }
 
-void TacticalHudState::hover(const sim::BattleReadView* space_battle, int32_t local_player, uint32_t hover, int32_t reticle,
+void TacticalHudState::hover(const sim::BattleReadView* space_battle, int32_t local_player, uint32_t ship, int32_t reticle,
                              const BattleObservers& observers) {
+    live_points_.clear();
+    if (!space_battle || ship == 0) return show_reticles({}, {}, {}, false, ship, reticle, observers);
+    read_reticle_hardpoints(*space_battle, ship, local_player, live_points_);
+    const auto id = static_cast<sim::BattleReadView::ObjectId>(ship);
+    const int32_t owner = space_battle->combat_owner(id);
+    show_reticles(live_points_, space_battle->combat_position(id), space_battle->combat_facing(id),
+                  owner != local_player && space_battle->is_enemy(local_player, owner), ship, reticle, observers);
+}
+
+void TacticalHudState::hover(const PublishedPickView& published, uint32_t ship, int32_t reticle, const BattleObservers& observers) {
+    const PublishedPickObject* o = published.find(ship);
+    if (!o) return show_reticles({}, {}, {}, false, ship, reticle, observers);
+    show_reticles(published.hardpoints_of(ship), {o->position.x, o->position.y, o->position.z}, {o->facing.x, o->facing.y, o->facing.z},
+                  o->enemy_to_local, ship, reticle, observers);
+}
+
+void TacticalHudState::show_reticles(std::span<const ReticleHardpoint> points, ui::Vec3 position, ui::Vec3 facing, bool enemy,
+                                     uint32_t ship, int32_t reticle, const BattleObservers& observers) {
     const auto index = static_cast<size_t>(reticle);
     const HardPointRef hovered_ref = index < refs_.size() ? refs_[index] : HardPointRef{};
-    hover_ship_ = hover;
-    for (ui::HudUnit& u : units) u.hovered = hover != 0 && u.id == hover;
+    hover_ship_ = ship;
     hardpoints_.clear();
     refs_.clear();
-    if (!space_battle || hover == 0) return;
-    const auto& rv = *space_battle;
-    const auto id = static_cast<tactical::combat::ObjectId>(hover);
-    const uint32_t n = rv.hardpoint_count(id);
-    if (n == 0) return;
-    const tactical::combat::CombatData& cd = rv.combat_data();
-    const uint32_t desc = rv.combat_desc_index(id);
-    const int32_t owner = rv.combat_owner(id);
-    const bool enemy = owner != local_player && rv.is_enemy(local_player, owner);
-    ui::Vec3 pos = rv.combat_position(id);
-    for (const ui::HudUnit& u : units)
-        if (u.id == hover) pos = u.position;  // the interpolated draw position
-    const ui::Vec3 facing = rv.combat_facing(id);
-    for (uint32_t hp = 0; hp < n; ++hp) {
-        if (!rv.hardpoint_targetable(id, hp)) continue;  // destroyed or not Is_Targetable (§1.2)
-        const bool disabled = rv.hardpoint_disabled(id, hp);  // legacy docs/re/HARDPOINT_DISABLED.md: grey / Friendly_Disabled
-        if (enemy && disabled) continue;                       // §1.2: no reticle for an enemy ship's disabled hard point
-        ui::Vec3 offset{};
-        if (desc < cd.units.size() && hp < cd.units[desc].hardpoints.size() && cd.units[desc].hardpoints[hp] < cd.hardpoints.size())
-            offset = cd.hardpoints[cd.units[desc].hardpoints[hp]].attach_offset;
-        const auto kind = static_cast<uint8_t>(rv.hardpoint_kind(id, hp));
+    for (ui::HudUnit& u : units) {
+        u.hovered = ship != 0 && u.id == ship;
+        if (u.hovered) position = u.position;  // the interpolated draw position
+    }
+    for (const ReticleHardpoint& from : points) {
         ui::HudHardPoint p;
-        p.position = hardpoint_world(pos, facing, offset);
-        p.type = hardpoint_type_name(kind);
+        p.position = hardpoint_world(position, facing, from.offset);
+        p.type = hardpoint_type_name(from.kind);
         p.enemy = enemy;
-        p.parent = hover;
-        const float mx_hp = rv.hardpoint_max(id, hp);
-        p.health = mx_hp > 0.0f ? std::clamp(rv.hardpoint_health(id, hp) / mx_hp, 0.0f, 1.0f) : 1.0f;
-        p.disabled = disabled;
-        p.repairing = !enemy && rv.hardpoint_repaired_by(id, hp, local_player);  // §1.3 blink: repaired by the local player
-        p.tracked = hovered_ref.ship == hover && hovered_ref.index == hp;
-        p.flash_start = observers.flash_start(hover, hp);
+        p.parent = ship;
+        p.health = from.health;
+        p.disabled = from.disabled;
+        p.repairing = from.repairing;
+        p.tracked = hovered_ref.ship == ship && hovered_ref.index == from.index;
+        p.flash_start = observers.flash_start(ship, from.index);
         hardpoints_.push_back(std::move(p));
-        refs_.push_back({hover, hp, kind});
+        refs_.push_back({ship, from.index, from.kind});
     }
 }
 
