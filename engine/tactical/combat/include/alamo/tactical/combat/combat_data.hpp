@@ -476,6 +476,7 @@ struct UnitDesc {
     // per service, applied at once; s78f t08 [H]). Per service, no frame-time scaling. <= 0: [port] slot 48 is never true
     // (retail: tolerance 0, so only an exact facing counts; the type default is 2.3).
     float turn_rate = 0.0f;
+    bool weapon_behavior = false;                 // WEAPON behaviour (0xa), implied by weapon_projectile; it may fire by hard points only
     bool auto_deploys = false;                    // Auto_Deploys (+0xd0)
     bool must_face_target_when_deployed = false;  // Must_Face_Target_To_Attack_When_Deployed (+0xa6)
     bool stationary_when_attacking = false;       // Is_Stationary_When_Attacking (+0x26): no state 4 while moving

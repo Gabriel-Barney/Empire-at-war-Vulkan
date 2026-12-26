@@ -1019,6 +1019,7 @@ bool same_dir(Vec3 d, Vec3 to);
 void test_own_weapon_target_bones();
 void test_hardpoint_aim_target_bones();
 void test_cone_turns_with_unit_turret();
+void test_hardpoint_only_unit_turns_to_target();
 void test_fire_at_position();
 void test_scan_range_query();
 void test_current_target_kept();

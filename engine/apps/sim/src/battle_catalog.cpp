@@ -671,6 +671,7 @@ tc::UnitDesc BattleCatalog::unit_desc(uint32_t t, BuildState& s) const {
         u.fire_weapon_when_rocket_attack = yes(objects::tags::Fire_Weapon_When_In_Rocket_Attack_Mode);
         u.fire_weapon_when_normal_attack = yes(objects::tags::Fire_Weapon_When_In_Normal_Attack_Mode);
     }
+    u.weapon_behavior = weapon_behavior;
     if (weapon_behavior && !projs.empty()) {
         const objects::TypeIndex pt = ty.resolve_name(ascii_trim(projs.front()));
         if (pt != objects::kNone) {

@@ -890,8 +890,8 @@ void CombatSystem::targeting_service(Unit& u, uint32_t frame, SimRng& rng) {
         } else {
             s = a == 0 ? uint8_t{3} : uint8_t{4};
         }
-    } else if (ud.weapon_projectile >= 0) {
-        // 2. WEAPON, no TURRET. Moving: 4 only when the model has no Attack clip (infantry with attack animations do not
+    } else if (ud.weapon_behavior || ud.weapon_projectile >= 0) {
+        // 2. WEAPON, no TURRET, whether or not the unit has a projectile of its own (#2173). Moving: 4 only when the model has no Attack clip (infantry with attack animations do not
         //    fire on the move). Not moving: slot 48, then the auto-deploy check 0x568e60 (true -> the deploy request
         //    0x391260; s78f t08 [H]); facing off and (no Deploys, or Must_Face_Target_To_Attack_When_Deployed, or
         //    Fire_Weapon_When_Undeployed): slot 47(1), state 3, the turn request, slot 48 again (now facing -> 4);
