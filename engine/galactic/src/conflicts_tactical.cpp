@@ -577,8 +577,7 @@ int32_t ConflictManager::resolve_battle(const BattleResult& so_far, const Report
     }
     if (so_far.starbase_destroyed && store.alive(sim_->planets()[head.planet].starbase)) sim_->replace_starbase(head.planet, kNoIndex);
     for (const auto& [h, members] : so_far.survivors) sim_->lose_company_members(h, members, head.planet);  // mcx4 t22
-    auto_setup(head);
-    ar_in_.from_tactical = true;  // +0x3e
+    auto_setup(head, true);
     force_ = true;
     ar_in_.retreating = retreating_;
     last_ar_ = auto_resolve(ar_in_, rules_->contrast, rules_->auto_resolve, *rng_);

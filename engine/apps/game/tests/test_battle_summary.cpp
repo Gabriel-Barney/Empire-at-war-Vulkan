@@ -39,36 +39,32 @@ void test_rules() {
     CHECK(game::bounty_of(t, true, 12.5f, 0x1) == 13);      // rounded half away from zero
 
     // #1150 (0x8a0e6 / 0x8b345..0x8b424 [H]): efficiency by combat power over the destroyed units costing > 0.
-    // Local player 3 (units 0..3) against player 5 (units 4..8); one of ours and three of theirs gone.
+    // Local player 3 lost one unit, player 5 three.
     const std::vector<game::ArUnitRecord> u = {
-        {3, true, 200, 100.0f}, {3, false, 300, 50.0f}, {3, false, 0, 10.0f}, {3, false, 100, 5.0f},
-        {5, true, 400, 250.0f}, {5, true, 100, 50.0f},  {5, true, 0, 900.0f}, {5, false, 250, 70.0f}, {5, false, 80, 1.0f}};
+        {3, 200, 100.0f}, {5, 400, 250.0f}, {5, 100, 50.0f}, {5, 0, 900.0f}};
     const game::ArSummary s = game::summarize_auto_resolve(u, 3);
-    CHECK(s.units_total == 9 && s.units_lost[0] == 1 && s.units_lost[1] == 3);
+    CHECK(s.units_lost[0] == 1 && s.units_lost[1] == 3);
     CHECK(s.loss_value[0] == 200 && s.loss_value[1] == 500);  // the cost-0 unit has no value
     CHECK(s.power_lost[0] == 100.0 && s.power_lost[1] == 300.0);  // nor power: its 900 does not count
     CHECK(s.efficiency[0] == 75 && s.efficiency[1] == 25);  // 300 / 400 (by credits it would read 71)
     const game::ArSummary again = game::summarize_auto_resolve(u, 3);
     CHECK(again.efficiency[0] == s.efficiency[0] && again.power_lost[1] == s.power_lost[1]);
     // floor(x + 0.5): 2 / 3 -> 66.67 -> 67; 1 / 8 -> 12.5 -> 13.
-    const std::vector<game::ArUnitRecord> third = {{3, true, 1, 1.0f}, {5, true, 1, 2.0f}};
+    const std::vector<game::ArUnitRecord> third = {{3, 1, 1.0f}, {5, 1, 2.0f}};
     CHECK(game::summarize_auto_resolve(third, 3).efficiency[0] == 67);
-    const std::vector<game::ArUnitRecord> eighth = {{3, true, 1, 7.0f}, {5, true, 1, 1.0f}};
+    const std::vector<game::ArUnitRecord> eighth = {{3, 1, 7.0f}, {5, 1, 1.0f}};
     CHECK(game::summarize_auto_resolve(eighth, 3).efficiency[0] == 13 && game::summarize_auto_resolve(eighth, 3).efficiency[1] == 87);
 
     // Nothing lost on either side: 0 % for you, 100 % for the enemy, win or loss (the port read 100 on a win).
-    const std::vector<game::ArUnitRecord> none = {{3, false, 100, 5.0f}, {5, false, 100, 5.0f}};
-    CHECK(game::summarize_auto_resolve(none, 3).efficiency[0] == 0 && game::summarize_auto_resolve(none, 3).efficiency[1] == 100);
+    const game::ArSummary none = game::summarize_auto_resolve({}, 3);
+    CHECK(none.efficiency[0] == 0 && none.efficiency[1] == 100);
     // Losing everything while killing nothing valued: 0 %.
-    const std::vector<game::ArUnitRecord> wiped = {{3, true, 100, 5.0f}, {5, false, 100, 5.0f}};
+    const std::vector<game::ArUnitRecord> wiped = {{3, 100, 5.0f}};
     const game::ArSummary w = game::summarize_auto_resolve(wiped, 3);
     CHECK(w.efficiency[0] == 0 && w.efficiency[1] == 100);
     // Killing everything while losing nothing: 100 %.
-    const std::vector<game::ArUnitRecord> clean = {{3, false, 100, 5.0f}, {5, true, 100, 5.0f}};
+    const std::vector<game::ArUnitRecord> clean = {{5, 100, 5.0f}};
     CHECK(game::summarize_auto_resolve(clean, 3).efficiency[0] == 100);
-    // Empty input is safe.
-    const game::ArSummary e = game::summarize_auto_resolve({}, 3);
-    CHECK(e.units_total == 0 && e.efficiency[0] == 0);
 
     // #1150 (0x895c5..0x895dd [H]): the salvage line shows the collected credits when > 0, or 0 for a faction that
     // benefits from corruption; otherwise it is hidden (-1).

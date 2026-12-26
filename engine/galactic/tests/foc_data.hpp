@@ -18,18 +18,21 @@
 
 namespace alamo::galactic::testing {
 
+// `mod` is a mod folder to load over the game data; it needs the vfs route.
 // nullptr when `root` is empty or neither route finds Data\XML. `how` names the route taken.
-inline std::unique_ptr<FileProvider> open_foc_data(const std::string& root, std::string& how) {
+inline std::unique_ptr<FileProvider> open_foc_data(const std::string& root, std::string& how, const std::string& mod = {}) {
     how.clear();
     if (root.empty()) return nullptr;
+    if (!mod.empty() && !DirectoryProvider(mod).exists("Data\\XML\\GameConstants.xml")) return nullptr;
     auto loose = std::make_unique<DirectoryProvider>(root);  // long paths OK
-    if (loose->exists(objects::ObjectTypeDatabase::kListPath)) {
+    if (mod.empty() && loose->exists(objects::ObjectTypeDatabase::kListPath)) {
         how = "loose Data\\XML";
         return loose;
     }
 #ifdef ALAMO_GALACTIC_TESTS_HAVE_VFS
     vfs::VfsConfig cfg;
     cfg.foc_root = root;
+    if (!mod.empty()) cfg.mod_search = {{vfs::ModSearchEntry::Kind::Path, mod}};
     std::string err;
     std::unique_ptr<vfs::Vfs> fs = vfs::Vfs::create(cfg, &err);
     if (fs && fs->exists(objects::ObjectTypeDatabase::kListPath)) {

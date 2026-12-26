@@ -217,17 +217,20 @@ AutoResolveResult auto_resolve(const AutoResolveInput& in, const ContrastTable& 
             if ((ct.rows[j].enemy_mask & cats) != 0) return static_cast<int32_t>(2 + j);
         return -1;
     };
-    for (size_t i = 0; i < n; ++i) {
-        if (side_of[i] < 0) continue;
-        const int s = side_of[i];
-        const ArCombatant& c = in.combatants[i];
-        ++count[s];
+    const auto add_strength = [&](int s, const ArCombatant& c) {
         for (const auto* list : {&c.pieces, &c.spawned})  // #193: the spawned units' pieces too (0x60b0d0 [H])
             for (const ArPiece& p : *list) {
                 const int32_t e = category_entry(p.categories);
                 if (e >= 0) r.vec[s][static_cast<size_t>(e)] += static_cast<double>(p.power);
                 r.vec[s][tot] += static_cast<double>(p.power);
             }
+    };
+    for (size_t i = 0; i < n; ++i) {
+        if (side_of[i] < 0) continue;
+        const int s = side_of[i];
+        const ArCombatant& c = in.combatants[i];
+        ++count[s];
+        add_strength(s, c);
         if (!c.planet && (weakest[s] < 0 || c.own_power < weakest_p[s])) {  // #558: the planet branch tracks none
             weakest[s] = static_cast<int32_t>(i);
             weakest_p[s] = c.own_power;
@@ -235,6 +238,8 @@ AutoResolveResult auto_resolve(const AutoResolveInput& in, const ContrastTable& 
         super[s] = super[s] || c.super;
         killer[s] = killer[s] || c.super_killer;
     }
+    for (const AutoResolveInput::Cargo& c : in.cargo)  // #2151: the carried companies
+        if (const int s = side_index(c.owner); s >= 0) add_strength(s, c.stand_in);
     r.rem[0] = r.vec[0];
     r.rem[1] = r.vec[1];
     int32_t retreating = side_index(in.retreating) >= 0 ? in.retreating : -1;
@@ -266,7 +271,7 @@ AutoResolveResult auto_resolve(const AutoResolveInput& in, const ContrastTable& 
                 if (strength_table[k] > b) b = strength_table[k] + 1.0f;
         return b;
     };
-    auto fire = [&](const ArPiece& p, std::vector<double>& R) {
+    auto fire = [&](const ArPiece& p, std::vector<double>& R, bool ground_shot = false) {
         const float pw = p.power;
         const float b = strength_bonus(p.categories);
         const float pb = b != 0.0f ? b * pw : pw;
@@ -290,6 +295,7 @@ AutoResolveResult auto_resolve(const AutoResolveInput& in, const ContrastTable& 
             }
         }
         if (best < 0) {
+            if (ground_shot && in.space) return;  // 0x60ad90 [H]: taken from the land total, which space leaves at 0
             R[tot] -= static_cast<double>(pb);  // Q9 step 3: the bonus included
             return;
         }
@@ -313,6 +319,10 @@ AutoResolveResult auto_resolve(const AutoResolveInput& in, const ContrastTable& 
             const ArCombatant& c = in.combatants[i];
             if (side_of[i] == s && !(c.planet && c.pieces.empty())) fire(c.shot, r.rem[1 - s]);
         }
+        // #2151: then the carried companies [port: retail fires in the fleets' order].
+        for (const AutoResolveInput::Cargo& c : in.cargo)
+            if (side_index(c.owner) == s && !c.stand_in.pieces.empty())
+                fire(c.stand_in.shot, r.rem[1 - s], c.ground_shot);
     }
 
     // ---- winner (0x60c010) ----
@@ -386,7 +396,10 @@ AutoResolveResult auto_resolve(const AutoResolveInput& in, const ContrastTable& 
         std::vector<uint32_t> list;
         for (size_t i = 0; i < n; ++i)
             if (side_of[i] == s) list.push_back(static_cast<uint32_t>(i));
-        bool any = false;
+        // #2151 (0x60a140 [H]): in space a transport survives the roll without a charge, so a winner that has one is never
+        // empty-handed. The loser's transports were settled above.
+        bool any = !loser && !in.from_tactical &&
+                   std::any_of(in.cargo.begin(), in.cargo.end(), [&](const auto& c) { return c.owner == r.winner; });
         while (!list.empty()) {
             size_t pick = list.size();
             for (size_t q = 0; q < list.size(); ++q) {
