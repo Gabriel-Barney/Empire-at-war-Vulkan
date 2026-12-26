@@ -84,7 +84,7 @@ struct LiveStoryState {
     bool session_paused = false;
     bool pause_requested = false;  // #2034: GameSession::pause_requested (the HUD pause state, toggle_pause)
     bool fast_forward = false;     // #2034: GameSession::fast_forward (the requested fast mode)
-    bool galaxy_paused = false;    // #2061: GalacticSim::paused (the battle banner's Vote, a story block), 0x2be640
+    bool galaxy_paused = false;    // #2061: GalacticSim::paused (the battle banner's Vote, the player's or a story's pause), 0x2be640
     uint64_t host_frame = 0;
     uint64_t battle_frame = 0;
     uint64_t galactic_day = 0;

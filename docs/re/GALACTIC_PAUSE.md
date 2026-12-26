@@ -12,7 +12,7 @@
 - The galactic idle clips run on the galactic mode frame (`GalacticFrame::anim_frames`), which stops with the sim, so FoC's freeze is the default.
 - **The pause** (`GalacticView::set_paused`) is set when either of these holds:
   - the mode's pause count, `GalacticSim::paused()` (the battle banner, a story block), during which the mode frame stops;
-  - the port's session pause, which stops the ticks.
+  - the player's pause was requested and its command has not run yet.
 - **`render::GalacticPauseClock`** reads the flag. With the flag set:
   - it gives `GalacticFrame::pause_anim_frames`: 30 frames per second of wall time while paused;
   - it keeps that offset afterwards, so the clips do not jump back. It lives as long as the `GalacticView`;
@@ -22,15 +22,29 @@
 
 ## Orders given while paused [H] (#1822)
 
-Retail runs a paused player's orders at once. Purchases work. The fleet orders test the pause counter first and return
-without effect while it is above zero: FleetManagement `0x5af260`, MoveThroughObjects `0x3c4460` (the fleet drag,
-`0x3d2f70`) and Invade `0x48ff50`. The order is gone; the resume does not bring it back. Live retail (Thrawn's Revenge 3.5.1,
-2026-12-25): a garrison dropped on a fleet slot while paused changed nothing, also after the resume, and a ship dropped on
-an empty organiser fleet stayed in its fleet; unpaused, the same drops worked.
+Retail runs a paused player's orders at once. Purchases and sales work. The fleet orders test the pause counter first and
+return without effect while it is above zero: FleetManagement `0x5af260`, MoveThroughObjects `0x3c4460` (the fleet drag,
+`0x3d2f70`) and Invade `0x48ff50`; so do the special abilities, `0x4b4d70`. The order is gone; the resume does not bring it
+back. Live retail (Thrawn's Revenge 3.5.1, 2026-12-25): a garrison dropped on a fleet slot while paused changed nothing, also
+after the resume, and a ship dropped on an empty organiser fleet stayed in its fleet; unpaused, the same drops worked.
 
-**Port:** no tick runs while the session is paused, so an accepted order waits for the resume. `GameSession::submit` refuses
-those orders, and `MoveObjectToObject` (the port's fleet drag), while the galactic map is paused. Inline and dedicated play
-both submit there.
+**Port:** the simulation tests the same counter. `GameSession::submit` also refuses those orders, and `MoveObjectToObject` (the
+port's fleet drag), so that an open ability dialog stays open.
+
+## What the pause stops [H] (#2149)
+
+- The pause button on the map, `0x31f870`, raises the galactic pause counter `0x140b1540c` (`0x28bb80`); `0x31fcd0` lowers it
+  (`0x28c720`). A pause in a battle sets the stop flag `0x140b153d0` instead.
+- `0x31f870` does nothing while a battle is pending (`0x28af60`) or while the counter is up for another reason. The story
+  rewards PAUSE_GALACTIC_GAME (0x52) and PAUSE_GALACTIC (0x61) raise the counter without that check (`0x456970`).
+- The main loop `0x5d990` runs on: scheduled events `0x28d400`, the story service `0x3271d0` and the frame counter
+  `0x140b0a320`. Story scripts are serviced by that counter (`0x52f720`), so they run while paused. Thrawn's Revenge needs
+  this: its build filter tabs are a script that answers STORY_CLICK_GUI.
+- What stands still tests the counter itself: the mode's services `0x2be640`, with the mode clock, builds, income and the AI.
+
+**Port:** `GameSession::submit_pause` sends the pause as a command. On the campaign map it raises
+`GalacticMode::push_pause`, live and in a replay, and the session ticks on. In a battle, and in a skirmish's hidden galaxy,
+it stops the ticks (`GameSession::stopped`).
 
 ## The Game Paused banner [H]
 
@@ -40,13 +54,3 @@ galactic map and the battles alike: the mode only chooses the play button it lig
 
 **Port:** `CommandBar::build_pause_banner`, used by `GalacticHud` and `TacticalHud`. The battle prompt has the same place and
 goes first on the galactic map.
-
-## Purchases given while paused, in the port
-
-An accepted order waits for the resume. `GalacticPanelSnapshot::paused_orders` carries the local player's waiting orders to
-the HUD in dedicated play; inline play reads `GameSession::pending_orders`. `game::paused_production` (#1125) and
-`game::paused_sales` (#1840) show what they will do.
-
-The previews do not see each other: while paused, a sale does not unlock a pad that lacked the money, the population or
-the slot, and a purchase does not disable the sell button of the building it needs. #2149 replaces them: a pause will stop
-the galaxy only, as in retail, and the orders run at once.
