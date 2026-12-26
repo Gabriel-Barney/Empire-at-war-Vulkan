@@ -189,6 +189,7 @@ bool App::start_dedicated_campaign(const DedicatedCampaignStart& start, std::str
     const auto& sp = gview_.camera().constants().start_position;
     dcfg.default_galactic_start = {sp.x, sp.y, 0.0f};
     dcfg.shot_z_adjust = [this](objects::TypeIndex type) { return shot_z_adjust(type); };
+    dcfg.audio_rules = audio_.battle_rules();
     dcfg.audio_stream = audio_stream.get();
     dcfg.notice_stream = notice_stream.get();
 

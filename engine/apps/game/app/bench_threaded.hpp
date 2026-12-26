@@ -59,6 +59,7 @@ struct ThreadedBenchConfig {
     bool show_path_lines = false;
     bool record_event_log = false;
     std::function<float(objects::TypeIndex)> shot_z_adjust;
+    BattleAudioRules audio_rules;
     OrderedBattleAudioStream* audio_stream = nullptr;
     OrderedBattleNoticeStream* notice_stream = nullptr;
 };
@@ -136,6 +137,8 @@ private:
     // Owned exclusively by the owner thread after attach_view_and_capture_initial().
     std::unique_ptr<BattleCapture> capture_;
     BattleObservers owner_observers_;
+    BattleAudioRules audio_rules_;
+    BattleAudioCapture owner_audio_;
     std::vector<uint32_t> sel_scratch_;
     struct PendingDrainedTick {
         uint64_t seq = 0;
@@ -180,6 +183,7 @@ struct DedicatedSkirmishConfig {
     std::span<const ui::HudTypeInfo> hud_types;
 #endif
     std::function<float(objects::TypeIndex)> shot_z_adjust;
+    BattleAudioRules audio_rules;
     OrderedBattleAudioStream* audio_stream = nullptr;
     OrderedBattleNoticeStream* notice_stream = nullptr;
 };
@@ -221,6 +225,7 @@ struct DedicatedCampaignConfig {
     render::CorruptionPathSettings corruption_path;
     Vec3 default_galactic_start{};
     std::function<float(objects::TypeIndex)> shot_z_adjust;
+    BattleAudioRules audio_rules;
     OrderedBattleAudioStream* audio_stream = nullptr;
     OrderedBattleNoticeStream* notice_stream = nullptr;
 };

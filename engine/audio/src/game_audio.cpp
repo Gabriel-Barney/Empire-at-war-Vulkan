@@ -306,11 +306,11 @@ void GameAudio::update(double wall_dt_seconds) {
 
 // ---------------------------------------------------------------- battle events
 
-uint32_t GameAudio::weapon_fire(uint64_t shooter, std::string_view event, const Vec3& position) {
+uint32_t GameAudio::weapon_fire(uint64_t shooter, std::string_view event, const Vec3& position, bool shooter_fogged) {
     // legacy docs/re/AUDIO.md §9.5: 3D at the fixed muzzle / projectile position (0x2d5240), not attached; the fog test
     // applies to the shooter (#50 t08: 0x54d090 / 0x3825b0 pass it as the parent).
     if (event.empty() || audio_->database().constants().test_disable_weapon_fire_sfx) return 0;
-    return impact(event, position, shooter);
+    return impact(event, position, shooter, shooter_fogged);
 }
 
 uint32_t GameAudio::impact(std::string_view event, const Vec3& position, uint64_t fog_parent, bool parent_fogged) {

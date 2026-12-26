@@ -47,9 +47,7 @@ class GameAudio;
 struct UnitSounds;
 }  // namespace alamo::audio
 namespace alamo::sim {
-class TacticalBattle;
 class BattleReadView;
-class LiveBattleReadView;
 }
 namespace alamo::tactical::combat {
 struct HeroClashData;
@@ -77,13 +75,13 @@ enum class UnitResponse : uint8_t { Select, Move, FleetMove, Attack, Guard };
 enum class MusicScene : uint8_t { None, MainMenu, Galactic, LoadScreen, Battle };
 
 struct GameAudioStats {
-    uint64_t ui = 0, responses = 0, deaths = 0, hits = 0, fires = 0, combat_notes = 0, spawned = 0, scenes = 0, speech = 0, engine_restarts = 0;
+    uint64_t ui = 0, responses = 0, deaths = 0, hits = 0, fires = 0, combat_notes = 0, spawned = 0, scenes = 0, speech = 0;
     uint64_t feedback = 0;  // P4 host: faction_sfx / negative_feedback calls
     uint64_t flag_changes = 0, attract_starts = 0;  // OI host: set_flags changes / attract demo starts
     uint64_t excluded = 0, battle_end_music = 0;    // responses skipped for retreating units / battle_end calls
     uint64_t battle_pending = 0;                    // GALACTIC_DIALOGS §1.3 battle prompt sound + music
     uint64_t assists = 0;                           // #50 t02: assist lines set to follow a response
-    uint64_t engine_loop_requests = 0, removed = 0, station_upgrades = 0;  // STATION_HANGARS_SOUND §1.2 / §3
+    uint64_t removed = 0, station_upgrades = 0;  // STATION_HANGARS_SOUND §1.2 / §3
     uint64_t movie_music = 0, movie_halts = 0, movie_cues = 0, movie_restores = 0;  // movie music modes 14 / 17 (STRATEGIC_GAPS §7.4)
     uint64_t tsw_activations = 0, tsw_fires = 0, tsw_planet_deaths = 0;  // tsw_audio cues played
     uint64_t lob_chargeups = 0, lob_charged = 0;                         // lobbing charge-up / charged cues
@@ -111,6 +109,13 @@ struct GameAudioStats {
     uint64_t pad_lines = 0;                                                        // mcx4 t13 batch P
     uint64_t ability_lines = 0;                                                    // mcx4 t13 batch R
     uint64_t stealth_reveals = 0;                                                  // #67 t02: SFX_Stealth_Reveal started
+    uint64_t object_sfx = 0;  // aud1 t05: ability, hyperspace and shield sounds started
+};
+
+// What BattleAudioCapture reads of the loaded audio data. The pointer is the host's: fixed after init, read by the battle's owner.
+struct BattleAudioRules {
+    const audio::GameAudioData* audio = nullptr;         // the factions' sound tags (null: inactive host)
+    float health_low = 0.33f, health_critical = 0.10f;  // GameConstants Health_Low / _Critical_Percent_Threshold
 };
 
 // trl2 t08 (legacy docs/re/AUDIO.md §9.5, MCX4_T10_RE_ANSWERS §3): the fire sounds of shots held by Projectile_Appearance_Delay_Frames.
@@ -232,7 +237,7 @@ public:
     void set_command_rankings(std::string_view text);
     void respond(const objects::GameObjectTypes& types, const commands::EventData& order, const OrderWorld& world);
     // Tactical win / lose music (GameAudio::tactical_result_music, modes 9 / 10): `won` = the local player is the
-    // winner; `other_faction` = the loser's faction on a win, the winner's on a loss. battle_tick calls it at the victory
+    // winner; `other_faction` = the loser's faction on a win, the winner's on a loss. The battle cues call it at the victory
     // declare; the battle-end dialogs call it again (a no-op while the mode is unchanged).
     void battle_end(bool won, std::string_view other_faction = {});
     // mcx4 t13 (0x343b90 -> 0x28f250 [H]): the declare's music call. loser = the other of attacker / defender relative
@@ -298,10 +303,7 @@ public:
     void movie_started(bool movie_music, bool halt_music);
     void movie_cue(std::string_view music_event);
     void movie_ended();
-    // After every tick of a running battle (const reads). q6 t19 (OBJECT_SCRIPTS §10.3): `script_hidden` (optional,
-    // GameSession::script_hidden) mutes Lua-hidden objects like fogged ones (loops muted, never stopped; object_mute).
-    void battle_tick(const sim::TacticalBattle& battle, const objects::ObjectStore& store, const objects::GameObjectTypes& types,
-                     int32_t local_player, const std::function<bool(objects::ObjectId)>& script_hidden = {});
+    BattleAudioRules battle_rules() const { return battle_rules_; }  // BattleAudioCapture::begin
     void battle_reset();
     // refix t06 (TSW_PLANET_DESTROY §3 / §4 step 5; battle_fx.hpp): the tactical super weapon's sounds, in cue order.
     // Firing: the TSW type's TSW_SFXEvent_Activate_Voice and TSW_SFXEvent_Weapon_Power_Up attached to the TSW (2D or 3D
@@ -309,10 +311,10 @@ public:
     // fire rules); PlanetDestroyed: the target dummy's Death_SFXEvent_Start_Die at the dummy (unit_death: the dummy's own
     // sounds stop). Every owner's TSW is heard [M: the spec lists no owner test]. S8 t31 (legacy docs/re/TACTICAL_COMBAT.md "Charge-up"):
     // LobChargeup plays the unit type's Lobbing_Superweapon_SFXEvent_Chargeup, LobCharged its
-    // Lobbing_Superweapon_SFXEvent_Fire, both attached to the unit (every owner's). battle_tick calls it.
+    // Lobbing_Superweapon_SFXEvent_Fire, both attached to the unit (every owner's).
     void tsw_audio(std::span<const TswCue> cues, const objects::GameObjectTypes& types);
     void sim_tick();  // once per sim tick
-    // aud1 (battle_tick's calls, public for the scripted battle tests): the tactical weather (type name, 0..1 intensity:
+    // aud1 (BattleAudioPlayer's calls, public for the scripted battle tests): the tactical weather (type name, 0..1 intensity:
     // GameAudio::set_weather, weather loops + the faction SFXEvent_Weather_Begin / _End) and one combat notification
     // (legacy docs/re/AUDIO.md §2.3 slot 76: battle music when the local player is involved, the base-under-attack announcement).
     // aud1 t03 (legacy docs/re/AUDIO.md §9.4): AnimationSFXMaps SOUND rows the sim's animation crossed this tick (SimAnimation::events,
@@ -343,22 +345,14 @@ public:
     // Attack (+0x1220) has no reader in the original besides the type copy (0x36c000), so it never plays.
     uint32_t unit_died(const objects::GameObjectTypes& types, objects::ObjectId object, objects::TypeIndex type, const Vec3& position,
                        bool local_owner, int32_t clone_type, uint64_t clone = 0);
-    // #50 t03: one sighting (battle_tick: the first tick a unit of another player is visible to the local player). A
+    // #50 t03: one sighting (BattleAudioCapture: the first tick a unit of another player is visible to the local player). A
     // Play_SFXEvent_On_Sighting type not yet announced this battle plays the unit-type line (GameAudio::unit_type_spotted);
     // otherwise an enemy's (`enemy`) sighting plays SFXEvent_Enemy_Spotted, once per battle (battle_reset starts over).
     // Returns whether a line started.
     bool unit_sighted(const objects::GameObjectTypes& types, objects::TypeIndex type, bool enemy);
-    // #61 (DeathBehavior effects 0x58cf90 phase 2): the end of a death sequence. Retail runs phase 2 from DeathBehavior's
-    // behaviour-detach hook (vtable slot 15, 0x58d830), which the object destructor calls for every behaviour (0x3893e0 ->
-    // 0x3a52f0); only death clones carry DEATH. So when a death clone is deleted - its countdown ended, or removed at once
-    // - its sounds stop and the clone type's Death_SFXEvent_End_Die plays at the clone (3D when Is_3D, else 2D, as
-    // Start_Die). battle_tick calls it every tick with the tactical store: a clone (kFlagDeathClone) seen dead, or gone
-    // since the last call, is voiced once. `battle_over`: the battle's end drops its clones silently [port]. Returns
-    // the number started.
-    uint32_t death_clone_ends(const objects::ObjectStore& store, const objects::GameObjectTypes& types, bool battle_over);
     // mcx4 t13 (MCX4_T13_RE_ANSWERS "GameObjectType.Selt_Destruct_SFXEvent_Start_Die"): this tick's counting-down units
     // (`event` = the type's Selt_Destruct_SFXEvent_Start_Die). A unit new to the list starts its event attached to it; a
-    // unit that left the list (cancelled, blown up) has it stopped. battle_tick builds the list from the SELF_DESTRUCT
+    // unit that left the list (cancelled, blown up) has it stopped. BattleAudioCapture builds the list from the SELF_DESTRUCT
     // ability state. Returns the number started.
     struct SelfDestructCue {
         uint64_t object = 0;
@@ -366,14 +360,11 @@ public:
         Vec3 position{};
     };
     uint32_t self_destruct_lines(std::span<const SelfDestructCue> counting);
-    // aud1 t04 (legacy docs/re/AUDIO.md §9.5): one shot's fire sound (fire_event(hardpoint_fire, shooter_fire)), 3D at the projectile's
-    // spawn position. Returns the instance id (0 = none / refused).
-    uint32_t weapon_fired(uint64_t shooter, std::string_view hardpoint_fire, std::string_view shooter_fire, const Vec3& position);
-    // each battle player's Faction name (index = player), read by battle_tick's object_events; set at battle start.
-    void set_player_factions(std::vector<std::string> factions) { player_factions_ = std::move(factions); }
-    // mcx4 t13 batch D: the running battle is a tactical corruption mission (0x28ae30; picks the _Tactical_Corruption_
-    // Mission HUD result lines).
-    void set_corruption_mission(bool on) { corruption_mission_ = on; }
+    // A battle starts: battle_reset, and each battle player's Faction name (index = player), read by cinematic_arrival.
+    void begin_battle(std::vector<std::string> player_factions) {
+        battle_reset();
+        player_factions_ = std::move(player_factions);
+    }
     void weather(std::string_view type, float intensity, bool local_affected = true);  // local_affected: no Weatherproof
     // True when the base-under-attack announcement fired (GameAudio::combat); `victim` is then queued as a radar ping.
     bool combat(bool local_involved, bool local_base_attacked, const Vec3& victim = {});
@@ -381,23 +372,6 @@ public:
     // host adds a 4 s pulsing radar_blip at each (0x2de700(HUD, pos, 4.0)). Taking them clears the queue.
     std::vector<Vec3> take_base_attack_pings() { return std::exchange(base_pings_, {}); }
     // --- aud1 t05 (object SFX: abilities, shields, hyperspace; src/game_audio_host_objects.cpp) ---
-    // legacy docs/re/AUDIO.md §9.6, after every battle tick (battle_tick calls it; presentation only, const reads):
-    //   ability   AbilitySystem EffectOn (the activation presentation 0x48e4d0): the special ability's SFXEvent_Activate
-    //             attached to the user, SFXEvent_Target_Affected attached to the target when there is one. Read from
-    //             activation_events() after the last serial played (the battle clears events() inside its tick).
-    //   hyperspace BattleRecords::hyperspace_sfx(): Arrive -> the owner faction's SFXEvent_Arrive_From_Hyperspace attached
-    //             to the object; Depart -> the type's SFXEvent_Retreat_Engines_Jump, else the owner faction's
-    //             SFXEvent_Exit_Into_Hyperspace, 3D at the object's position (not attached).
-    //   shields   the type's SFXEvent_Shields_Go_Down when the shield falls to 0, SFXEvent_Shields_Go_Back_Up when it
-    //             regenerates above 0 (transitions only; vanilla sets neither tag).
-    // `player_factions[p]` = player p's Faction name ("" / out of range: no faction sounds for its objects).
-    void object_events(const sim::TacticalBattle& battle, const objects::ObjectStore& store, const objects::GameObjectTypes& types,
-                       std::span<const std::string> player_factions);
-    void object_events_reset();  // battle_reset: forget the log cursors and the shield states
-    // aud1 t10, object_events' ability part (public for the tests): the activations after the last serial played (a
-    // smaller newest serial: a new system, start over), each through ability_effect with the store's types and positions.
-    void ability_activations(std::span<const tactical::abilities::AbilityActivation> log, const objects::ObjectStore& store,
-                             const objects::GameObjectTypes& types);
     struct AbilitySfx {
         std::string activate, target_affected;  // "" = none
     };
@@ -448,10 +422,8 @@ public:
     // `ability_type` (not the 0x374b90 #0 / #1 pick); "" when the type has none.
     static std::string_view ability_record_line(const objects::GameObjectTypes& types, objects::TypeIndex t, uint8_t ability_type,
                                                 std::string_view tag);
-    // Q3: the abilities that run the record's SFXEvent_Special_Ability_Loop in the object's loop slot while active
-    // (TRACTOR_BEAM 30, ENERGY_WEAPON 31, RADIOACTIVE_CONTAMINATE 50, FORCE_SIGHT 52, SUPER_LASER 55, LEECH_SHIELDS 58), and
-    // the ones that also start it on the target (31, 55).
-    static bool special_ability_loop_user(uint8_t ability_type);
+    // Q3: the loop abilities (BattleAudioCapture::kLoopAbilities) that also start their loop on the target (ENERGY_WEAPON 31,
+    // SUPER_LASER 55).
     static bool special_ability_loop_on_target(uint8_t ability_type);
     // The instant target / area abilities whose activation 0x3a3e20 plays the record's SFXEvent_Target_Ability
     // (types 19, 23..26, 28, 35, 36, 42 and SELF_DESTRUCT 39).
@@ -496,10 +468,7 @@ public:
     static std::string_view departure_sfx(std::string_view type_retreat_jump, std::string_view faction_exit);
     // Shield transition: 1 = went down (up -> 0 points), 2 = back up (down -> > 0), 0 = none. `was_up` < 0 = first sight.
     static int shield_transition(int was_up, float fraction);
-    // One ability presentation (public for the scripted tests): plays the tags of ability_sfx(types, t, ability_type).
-    void ability_effect(const objects::GameObjectTypes& types, objects::TypeIndex t, uint8_t ability_type, uint64_t user,
-                        const Vec3& user_position, uint64_t target, const Vec3& target_position);
-    // One hyperspace arrival (public for the scripted tests): the owner faction's SFXEvent_Arrive_From_Hyperspace attached
+    // One hyperspace arrival of a script cinematic (cinematic_arrival): the owner faction's SFXEvent_Arrive_From_Hyperspace attached
     // to the arriving object. Returns the instance id (0 = none / refused).
     uint32_t hyperspace_arrival(uint64_t object, std::string_view owner_faction, const Vec3& position);
     // #67 t02 (legacy docs/re/ABILITY_VISUALS.md §1.4, 0x592ae0 [H]): a stealthed unit revealed by detection
@@ -507,7 +476,7 @@ public:
     // the scripted tests; returns the instance id (0 = none / refused).
     uint32_t stealth_reveal();
     // mcx6 t05 (legacy docs/re/MCX6_T05_CINEMATIC_BINDINGS.md): Lua Cinematic_Hyperspace_In's arrival sound (state 0x2c timer 45):
-    // hyperspace_arrival with player `owner`'s faction (set_player_factions; none: nothing plays).
+    // hyperspace_arrival with player `owner`'s faction (begin_battle; none: nothing plays).
     uint32_t cinematic_arrival(uint64_t object, int32_t owner, const Vec3& position);
     // Lua Play_Cinematic_Engine_Flyby (0x57ea50): the object type's SFXEvent_Ambient_Moving (type +0x1520) attached to the
     // object (0x2d5320). Returns the instance id (0 = no tag / refused).
@@ -519,18 +488,9 @@ public:
     // dying object). Returns the loop's instance id (0 = none).
     uint32_t cinematic_engine_loop(const objects::GameObjectTypes& types, objects::TypeIndex type, uint64_t object,
                                    const Vec3& position, bool on, bool ambient = true);
-    uint64_t ability_sfx_played() const { return ability_sfx_played_; }
-    uint64_t hyperspace_sfx_played() const { return hyperspace_sfx_played_; }
-    uint64_t shield_sfx_played() const { return shield_sfx_played_; }
 
 private:
     std::vector<Vec3> base_pings_;  // #479: take_base_attack_pings
-    std::map<std::pair<objects::TypeIndex, uint8_t>, AbilitySfx> ability_sfx_cache_;  // lookup only
-    std::map<objects::TypeIndex, std::pair<std::string, std::string>> shield_tags_;   // type -> (down, back up)
-    std::map<objects::ObjectId, int> shield_up_;                                      // ascending id
-    size_t hyperspace_seen_ = 0;  // BattleRecords::hyperspace_sfx() entries already played
-    uint32_t activation_seen_ = 0;  // the last AbilityActivation::serial played
-    uint64_t ability_sfx_played_ = 0, hyperspace_sfx_played_ = 0, shield_sfx_played_ = 0;
 
 public:
     // --- end aud1 t05 ---
@@ -586,11 +546,11 @@ public:
     static audio::UnitSounds type_sounds(const objects::GameObjectTypes& types, objects::TypeIndex t);
 #endif
 
-    // aud4 (battle_tick's presentation rules, public for the tests; both builds):
+    // aud4 (BattleAudioCapture's rules, public for the tests; both builds):
     // L1_S4_REMAINING §4.1: a unit that actually entered a garrison -> the local faction's SFXEvent_Bunker_Garrisoned
     // [M: for the local player's own units only], else "". SFXEvent_Bunker_Vacated has no traced trigger (backlog).
     static std::string_view garrison_line(int32_t unit_owner, int32_t local_player);
-    // mcx4 t13 (legacy docs/re/MCX4_T13_RE_ANSWERS.md; battle_tick's rules, public for the tests):
+    // mcx4 t13 (legacy docs/re/MCX4_T13_RE_ANSWERS.md; BattleAudioCapture's rules, public for the tests):
     // "GameObjectType.SFXEvent_Health_Low_Warning family" (Take_Damage 0x3a9e30 [H]): the type tag a hit plays when it takes
     // the victim's health fraction from `before` to `after` across a threshold, the critical one tested first
     // (GameConstants Health_Critical_Percent_Threshold / Health_Low_Percent_Threshold): the victim type's
@@ -691,12 +651,12 @@ public:
     // of it whose victim type has Is_Community_Property. The rate limit is GameAudio::combat's.
     // #225 (retail answer on #205, the 3D visibility factor 0x2d4b00): whether an object's attached sounds are muted.
     // inaudible = muted (fogged for the local player, or hidden); hidden = also muted while the cinematic camera runs
-    // (Lua Hide; the cinematic camera skips only the fog test). `stealthed` never mutes: retail's factor has no stealth
+    // (Lua Hide; the cinematic camera skips only the fog test). Stealth never mutes: retail's factor has no stealth
     // test, so a stealthed object is heard unless it is fogged.
     struct ObjectMute {
         bool inaudible = false, hidden = false;
     };
-    static ObjectMute object_mute(bool stealthed, bool script_hidden, bool fogged);
+    static ObjectMute object_mute(bool script_hidden, bool fogged);
     static bool base_attacked(bool victim_is_base, bool attacker_hostile, int32_t victim_owner, int32_t local_player,
                               bool owner_is_ally, bool community_property);
     static std::string_view fire_event(std::string_view hardpoint_fire, std::string_view shooter_fire);
@@ -850,45 +810,11 @@ private:
     std::vector<std::string> command_rankings_;  // set_command_rankings
     const audio::UnitSounds& sounds(const objects::GameObjectTypes& types, objects::TypeIndex t);
     Vec3 position_of(uint64_t id) const;
-    // mcx4 t13 batch A: health warnings, hard point lost lines and hard point death explosions of this tick.
-    void cue_lines(const sim::LiveBattleReadView& rv, const objects::ObjectStore& store, const objects::GameObjectTypes& types,
-                   int32_t local_player);
-    float health_low_ = 0.33f, health_critical_ = 0.10f;  // GameConstants Health_Low / _Critical_Percent_Threshold
-    bool corruption_mission_ = false, victory_seen_ = false;  // mcx4 t13 batch D: set_corruption_mission; declare latch
-    int32_t last_retreater_ = -1;                             // mcx4 t13 batch E: retreating_player() last tick
-    std::map<int64_t, uint8_t> base_shield_state_;            // mcx4 t13 batch I: generator -> 1 on / 2 off (lookup only)
-    bool unit_room_ = true;                                   // mcx4 t13 batch J: last tick's unit_room [M: starts true]
-    std::vector<uint8_t> strike_avail_;                       // mcx4 t13 batch M: per player bit 0 bombard, bit 1 bombing run
-    std::unordered_set<int64_t> sighted_;                     // mcx4 t13 batch N: units seen by the local player (lookup only)
+    BattleAudioRules battle_rules_;
     std::set<int32_t> spotted_types_;                         // types whose Unit_Type_Spotted line played
     bool enemy_spotted_done_ = false;                         // SFXEvent_Enemy_Spotted played this battle
-    std::map<int64_t, int32_t> land_damage_stage_;            // mcx4 t13 batch O: object -> last stage (lookup only)
-    std::map<int64_t, std::string> pad_loops_;                // mcx4 t13 batch P: UC object -> its building loop event
     std::set<uint64_t> spun_;                                 // mcx4 t13 batch Q: spin-away deaths already voiced
-    struct DeathClone {
-        objects::TypeIndex type = objects::kNone;
-        Vec3 position{};
-    };
-    std::map<objects::ObjectId, DeathClone> death_clones_;   // #61: living death clones by id (last seen type / position)
-    std::set<objects::ObjectId> death_clones_ended_;          // #61: clones voiced, still in the store until the flush
     std::map<int64_t, std::string> self_destructs_;           // mcx4 t13 batch Q: counting-down unit -> its started event
-    struct TswApproach {
-        float eta = 0.0f;
-        uint8_t said = 0;   // bit 0..3: 60 / 30 / 15 / 5 s announced
-        bool arming = false, in_range = false;
-    };
-    std::map<int64_t, TswApproach> tsw_approach_;             // mcx4 t13 batch S: TSW -> approach state (lookup only)
-    std::map<int64_t, float> point_progress_;                 // mcx4 t13 batch U: capture point -> last progress
-    struct TurretTurn {
-        float yaw = 0.0f, elevation = 0.0f;
-        bool playing = false;
-    };
-    std::unordered_map<int64_t, TurretTurn> turret_turn_;     // unit -> last turret pose (lookup only)
-    struct AbilityLoop {
-        std::string event;
-        uint64_t target = 0;  // the target the loop also runs on (0 none)
-    };
-    std::map<std::pair<int64_t, uint8_t>, AbilityLoop> ability_loop_;  // (user, ability) -> running loop (lookup only)
     std::unique_ptr<audio::AudioDatabase> db_;
     std::unique_ptr<audio::GameAudioData> game_data_;
     std::unique_ptr<audio::SampleSource> samples_;
@@ -898,24 +824,14 @@ private:
     SimRng rng_;  // FREE: presentation only
     std::vector<std::string> speech_done_;  // ended speech events not taken yet
     std::unordered_map<objects::TypeIndex, std::unique_ptr<audio::UnitSounds>> sounds_;  // lookup only
-    uint8_t base_behaviors_[4] = {0, 0, 0, 0};  // behaviour ids (land 2, space 2), resolved on first use
-    bool base_behaviors_ready_ = false;
-    std::vector<std::string> player_factions_;  // set_player_factions
+    std::vector<std::string> player_factions_;  // begin_battle
     std::unordered_map<uint64_t, Vec3> positions_;                             // lookup only (never iterated)
     std::vector<objects::ObjectId> spawned_;  // battle units already announced (ascending, unique)
     std::unordered_set<uint64_t> inaudible_;  // lookup only (never iterated): Lua-hidden / fogged for the local player
     std::unordered_set<uint64_t> hidden_;     // lookup only: the Lua-hidden part of inaudible_ (muted in cinematics too)
-    std::vector<objects::TypeIndex> super_weapon_types_;  // every faction's Faction_Super_Weapon type (resolved once)
-    bool super_weapon_types_ready_ = false, battle_reported_ = false;
-    size_t clash_lines_seen_ = 0;  // #655: HeroClashManager::lines() entries already played
-    size_t clash_ends_seen_ = 0;  // HeroClashManager::ended() entries already voiced  // battle_reported_: a battle_tick ran since battle_reset
-    size_t upgrades_seen_ = 0;                // TacticalBattle::station_upgrades() announced so far
-    int32_t cp_timer_ = -1;                   // TacticalBattle::control_point_timer() at the last battle_tick
+    bool battle_reported_ = false;  // super_weapon_report ran since battle_reset
     MusicScene scene_ = MusicScene::None;
-    uint32_t last_serial_ = 0;
-    bool have_serial_ = false;
-    DelayedFireSounds delayed_shots_;  // trl2 t08
-    int32_t retreating_player_ = -1;  // TacticalBattle::retreating_player() at the last battle_tick
+    int32_t retreating_player_ = -1;  // the last battle batch's
     bool modal_ = false, gui_only_ = false, attract_ = false;  // OI host: flags last applied
     bool app_active_ = true;                                   // set_app_active
     bool pending_played_ = false;  // battle_pending ran since the last scene change

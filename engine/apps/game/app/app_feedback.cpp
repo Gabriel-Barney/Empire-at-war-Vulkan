@@ -322,13 +322,12 @@ void App::galactic_message(std::string_view id, std::string_view local_faction) 
 
 void App::pump_battle_post_tick(const sim::TacticalBattle& battle_ref, const objects::ObjectStore& st) {
     const sim::TacticalBattle* b = &battle_ref;
-            const game::GameSession* gs = session_.get();
             const bool corrupt = session_->battles() && session_->battles()->active_corruption_player() >= 0;  // mcx4 t13
             auto& observers = session_ui_.battle.observers;
             const sim::LiveBattleReadView overlay_view(*b);
             if (bench_live_battle()) {
                 BattleStreamsCaptureResult cap = capture_battle_streams_for_session(
-                    *session_, data_.types, local_player(), observers,
+                    *session_, data_.types, local_player(), session_ui_.battle.audio_capture, observers,
                     [this](objects::TypeIndex type) { return shot_z_adjust(type); });
                 uint64_t acur = 0;
                 uint64_t ncur = 0;
@@ -342,43 +341,13 @@ void App::pump_battle_post_tick(const sim::TacticalBattle& battle_ref, const obj
                 }
                 return;
             }
-#ifdef ALAMO_SIM_HAVE_ANIM
-            // #1912 (05a): capture AnimationSFXMaps SOUND rows and spin-away deaths into OrderedBattleAudioStream
-            // at the tick (with positions and visibility evaluated at capture) and consume through BattleAudioCursor.
-            if (const sim::SimAnimation* an = session_->animation())
-                if (const sim::GameMode* top = session_->host().modes().top()) {
-                    game::BattleAudioTickBatch abatch;
-                    abatch.tick = overlay_view.frame();
-                    abatch.local_player = local_player();
-                    abatch.corruption_mission = corrupt;
-                    abatch.advance_sim_tick = false;
-                    for (const sim::SimAnimation::FrameEvent& e : an->events(*top)) {
-                        if (!e.def || e.def->kind != anim::AnimEventDef::Kind::Sound) continue;
-                        const auto oid = static_cast<objects::ObjectId>(e.id);
-                        const GameAudioHost::ObjectMute m = GameAudioHost::object_mute(
-                            overlay_view.is_stealthed(oid, overlay_view.frame()),
-                            gs->script_hidden(oid),
-                            overlay_view.fog_object_hidden(local_player(), oid, false));
-                        abatch.anim_sounds.push_back({static_cast<uint64_t>(e.id), e.def->name, e.position, !m.hidden, m.inaudible});
-                    }
-                    for (const anim::Corpse& c : an->corpses(*top)) {
-                        if (c.spin_away) {
-                            abatch.spin_deaths.push_back(
-                                {static_cast<uint64_t>(c.id), static_cast<objects::TypeIndex>(c.info.object_type),
-                                 {c.info.position[0], c.info.position[1], c.info.position[2]}});
-                        }
-                    }
-                    if (session_ui_.battle.audio_stream && (!abatch.anim_sounds.empty() || !abatch.spin_deaths.empty())) {
-                        const uint64_t cur = session_ui_.battle.audio_stream->publish(std::move(abatch));
-                        session_ui_.battle.audio_cursor.play_up_to(*session_ui_.battle.audio_stream, cur, audio_, data_.types);
-                    }
-                }
-#endif
-            audio_.set_corruption_mission(corrupt);
             battle_overlays_.effects(overlay_view, now_s_);
             if (!bview_.space()) battle_overlays_.ground_tints(overlay_view, bview_.frame().objects, hud_consts_, now_s_);
-            audio_.battle_tick(*b, st, data_.types, local_player(),
-                               [gs](objects::ObjectId id) { return gs->script_hidden(id); });  // q6 t19 §10.3
+            if (audio_.active() && session_ui_.battle.audio_stream) {  // #1912 (05a), the dedicated owner's path in place
+                const uint64_t cur = session_ui_.battle.audio_stream->publish(capture_battle_audio_for_session(
+                    *session_, data_.types, local_player(), session_ui_.battle.audio_capture, false));
+                session_ui_.battle.audio_cursor.play_up_to(*session_ui_.battle.audio_stream, cur, audio_, data_.types);
+            }
 
             // #1913 (05b): capture bombardment, reserve, victory, radar, superweapon camera, and tactical intro cues
             // into OrderedBattleNoticeStream at the tick and deliver banners, flashes, movies, and camera cues on main.
@@ -454,6 +423,16 @@ void App::pump_battle_post_tick(const sim::TacticalBattle& battle_ref, const obj
 }
 
 
+// The battle's objects at the latest tick, for the sounds attached to them.
+void App::sync_audio_positions() {
+    const auto snapshot = bview_.latest_snapshot();
+    if (!snapshot) return;
+    std::vector<std::pair<uint64_t, Vec3>> positions;
+    positions.reserve(snapshot->objects.size());
+    for (const render::SnapshotObject& o : snapshot->objects) positions.emplace_back(static_cast<uint64_t>(o.id), o.position);
+    audio_.set_object_positions(std::move(positions));
+}
+
 void App::consume_published_battle_streams() {
     auto& observers = session_ui_.battle.observers;
     const auto* tb = threaded_bench_ptr(driver_.bench.threaded_replay);
@@ -477,6 +456,9 @@ void App::consume_published_battle_streams() {
             } else {
                 session_ui_.battle.audio_cursor.drain_without_draw(*session_ui_.battle.audio_stream, audio_, data_.types);
             }
+            sync_audio_positions();
+            for (const Vec3& p : audio_.take_base_attack_pings())
+                observers.radar_events.ping(p.x, p.y, game::kBaseAttackPingSeconds);  // #479
         }
     }
     std::vector<sim::BattleRecords::BombardFlashEvent> bombard_flashes;

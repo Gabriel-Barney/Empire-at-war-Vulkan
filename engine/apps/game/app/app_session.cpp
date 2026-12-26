@@ -677,6 +677,7 @@ bool App::start_session(const SessionSpec& spec) {
             dcfg.hud_types = ui_.hud_types;
 #endif
             dcfg.shot_z_adjust = [this](objects::TypeIndex type) { return shot_z_adjust(type); };
+            dcfg.audio_rules = audio_.battle_rules();
             dcfg.audio_stream = session_ui_.battle.audio_stream.get();
             dcfg.notice_stream = session_ui_.battle.notice_stream.get();
             DedicatedSkirmishRuntime rt;
@@ -693,7 +694,7 @@ bool App::start_session(const SessionSpec& spec) {
                         fi < data_.rules.factions.size())
                         prefix = data_.rules.factions[fi].xml_text("Alternate_Icon_Prefix");
                     ui_.atlas.set_alternate_prefix(prefix);
-                    audio_.set_player_factions(rt.start_info.player_factions);
+                    audio_.begin_battle(rt.start_info.player_factions);
                     audio_.music(MusicScene::Battle, local_faction(), bview_.space(), battle_terrain());
                     if (rt.attach_and_begin(bview_, &err)) {
                         ui_.galactic_hud.buttons().reset_script_state();
@@ -839,7 +840,7 @@ void App::step_dedicated_live_session() {
                                          &hud_consts_)) {
             preload_battle_assets();
             if (!bview_.space()) build_radar_terrain();
-            audio_.set_player_factions(si->player_factions);
+            audio_.begin_battle(si->player_factions);
             // #2062: a Fight answer's load screen stays up until its Begin (inline BattleLoad): the owner holds the
             // battle's first tick until then (app_frame's Begin releases it); without one the battle shows at once.
             const bool load_screen = ui_.load.is_open();
@@ -1199,14 +1200,14 @@ void App::start_battle_view() {
     bview_.camera().set_tuning(option_tuning(bview_.camera().tuning()));  // legacy docs/re/P1_CAMERA_INPUT.md §3.1 options
     sync_simplified_colors();
     bview_.capture(*session_, bench_live_battle() && !opt_.bench_reduced);
-    {  // the battle players' faction names (hyperspace arrival / exit lines)
+    {  // the battle players' faction names (their hyperspace, base and result lines)
         std::vector<std::string> factions;
         if (const galactic::GalacticSim* g = galaxy())
             for (const auto& pl : g->players())
                 factions.push_back(pl.faction < g->rules().factions.size() ? g->rules().factions[pl.faction].name : std::string());
-        audio_.set_player_factions(std::move(factions));
+        session_ui_.battle.audio_capture.begin(audio_.battle_rules(), factions);
+        audio_.begin_battle(std::move(factions));
     }
-    audio_.battle_reset();
     cinematic_reset();  // refixf t05
     if (!demo_session()) build_radar_terrain();  // #69 t04: snapshot passability before the first simulation tick
 }
