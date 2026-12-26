@@ -360,7 +360,7 @@ bool App::render_frame() {
         bview_.use_scene(gpu_);
         ui::CameraParams cp = bview_.camera_params(w, h);
         bro.warm_scene_hook = demo_session();
-        bro.tactical_overview = !bro.space && bview_.camera().overview_level() > 0;
+        bro.tactical_overview = !bro.space && bview_.camera().shown_overview_level() > 0;
         camera_ready = cinematic_camera(cp) || driver_.demo.shot_start >= 0.0;
         bench_camera(cp, 2, w, h);  // a scenario's scripted camera replaces the drawn view in a benchmark run
         const float env_scale = display_.detail_options ? environment_fade_scale(display_.profile.advanced.environment) : 1.0f;  // Environment detail [M]

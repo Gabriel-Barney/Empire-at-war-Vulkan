@@ -339,6 +339,7 @@ public:
 
     // Overview zoom (see the header comment). Level 0 = normal, 1 / 2 = Tactical_Overview_* / *2.
     int32_t overview_level() const { return ov_level_; }
+    int32_t shown_overview_level() const { return ov_hold_ > 0 ? ov_shown_ : ov_level_; }  // the level the pose belongs to
     int32_t max_overview_level() const;
     void set_overview(int32_t level);  // clamped to 0..max_overview_level()
     void toggle_overview();            // 0 -> 1 -> 2 -> 0 (hotkey slot 76)
@@ -402,7 +403,6 @@ private:
     Pose normal_pose() const;
     void bound_delta(Vec3 look, float aspect, float& dx, float& dy) const;  // #297: the 0x2d0df0 correction
     Pose level_pose(int32_t level) const;
-    int32_t shown_level() const { return ov_hold_ > 0 ? ov_shown_ : ov_level_; }
     Pose effective_pose() const;
     void overview_click(float notches);
     void mouse(const InputState& in);

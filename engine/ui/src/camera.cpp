@@ -549,13 +549,13 @@ TacticalCameraController::Pose TacticalCameraController::level_pose(int32_t leve
     return {d, p < 0.0f ? n.pitch : clampf(p, -89.0f, 89.0f), f > 0.0f && fov_override_ <= 0.0f ? f : n.fov};
 }
 
-TacticalCameraController::Pose TacticalCameraController::effective_pose() const { return level_pose(shown_level()); }
+TacticalCameraController::Pose TacticalCameraController::effective_pose() const { return level_pose(shown_overview_level()); }
 
 void TacticalCameraController::set_overview(int32_t level) {
     level = level < 0 ? 0 : (level > max_overview_level() ? max_overview_level() : level);
     if (tactical360()) return set_overview_360(level);
     if (level == ov_level_) return;
-    ov_shown_ = shown_level();
+    ov_shown_ = shown_overview_level();
     ov_level_ = level;
     ov_hold_ = kOverviewHoldFrames;
     ++ov_changes_;
@@ -807,7 +807,7 @@ void TacticalCameraController::bound_delta(Vec3 look, float aspect, float& dx, f
         }
     }
     // An overview keeps the whole view inside: the margin is wider to the sides and stays centred on the look-at.
-    const bool overview = shown_level() > 0;
+    const bool overview = shown_overview_level() > 0;
     const float yr = yaw_ * kDegToRad, ahead = overview ? 0.0f : 0.5f * m, mx = overview ? m * aspect : m;
     const float px = look.x + ahead * std::sin(yr), py = look.y + ahead * std::cos(yr);
     float lo_x = box_.min_x + c_.side_bounds_buffer + mx, hi_x = box_.max_x - c_.side_bounds_buffer - mx;
@@ -837,7 +837,7 @@ CameraParams TacticalCameraController::params(float aspect) const {
     bound_delta(look, aspect, dx, dy);
     look.x += dx;
     look.y += dy;
-    if (land_ && shown_level() > 0) look.z = 0.0f;  // 0x2d0df0 [H]: an overview does not follow the ground
+    if (land_ && shown_overview_level() > 0) look.z = 0.0f;  // 0x2d0df0 [H]: an overview does not follow the ground
     CameraParams p = make_params(look, yaw_, pitch, e.distance);
     if (land_ && height_) {  // 0x2d0df0: lift the eye and the target straight up by the clearance deficit
         const float lift = height_(p.eye.x, p.eye.y) + c_.min_height_above_terrain - p.eye.z;
