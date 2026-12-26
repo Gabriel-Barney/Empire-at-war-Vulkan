@@ -932,7 +932,8 @@ any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod argument
    or aim: the toughest type of the kind that every shot can hit and hurt (`Collidable_By_Projectile_Living`,
    `Is_Valid_Target`, not `Immune_To_Damage`) and that is no hero and has no ability, one that does not fly and then one
    that does (shots pass through a group whose own type is not collidable, some types ward them off, and a bomb does not
-   fire at fighters); a group the target kills gets two more tries. A type that passes only here is listed in the audit's
+   fire at fighters); a group the target kills gets two more tries, and so does one with a hard point whose range ends short of the
+   target, which then stands within that range. A type that passes only here is listed in the audit's
    `plain_target` figure: its pass says less;
 5. waits (up to 1800 frames) for an ability that lets a member take no damage to run out, deals every member and target
    damage it cannot survive (a survivor with `Redirect_Damage_To_Teammates`, which passed that hit on, once more), then removes
@@ -980,7 +981,7 @@ lower a hit), so a lead is a value the data cannot produce.
 |---|---|---|---|
 | `speed` | the best 15-frame average speed of the movers' centre while every one has its move goal, a squadron counted by its leader (a lagging wingman has no speed limit, `0x5ca4c0`) (the members' pushes on each other cancel; a group still slowing from its hyperspace arrival is measured from its first frame at or under the expected speed) | the fastest member's `Max_Speed` from the type database x the mode's `Object_Max_Speed_Multiplier_Land` / `_Space` x its speed factor at that frame (an aura can change it on the move), or a land team member's team speed (its team's slowest raw `Max_Speed` x the multiplier x the container's factor), the largest over the move | measured > expected x 1.05 (no lower bound: a slow-accelerating capital ship does not reach its speed on a 600-unit move) |
 | `shot_damage` | each hit (Take_Damage `after_multipliers`, before shields and armour) of a projectile the weapon fires; the hit that came closest to (or furthest over) the most | most: the weapon's `Projectile_Damage` override (else the projectile's) or its blast damage, whichever is larger, x the shooter's `CAUSE_DAMAGE` and the victim's `TAKE_DAMAGE` multipliers x `damage_multiplier` of their damage and defense lists, as they stood before or after the tick of the hit, x the largest diminishing-firepower factor the spline gives; least: the direct damage at the first-hit factor, none for a projectile with a blast (a blast hit falls off and is split over the victim's hard points) | measured > most x 1.02, or measured < least x 0.5 |
-| `fire_rate` (`interval`) | in frames, the gap between two shots of one hard point instance | the least recharge the formulas give at the earlier shot's W and F: `hp_full_recharge` at `Fire_Min_Recharge_Seconds`, or `hp_pulse_recharge` inside a burst | measured < expected - 1 |
+| `fire_rate` (`interval`) | in frames, the gap between two shots of one hard point instance | the least recharge the formulas give at the earlier shot's W and F (the smaller of those before and after its tick): `hp_full_recharge` at `Fire_Min_Recharge_Seconds`, or `hp_pulse_recharge` inside a burst | measured < expected - 1 |
 | `range` | the XY distance from where the shot's projectile set off to the target's centre | `fire_range` (`Fire_Range_Distance` x (1 + list 8)) + 2 x the target's radius (the range test's term and an aim point on the hull) + one frame of the projectile's flight | measured > expected x 1.02 |
 
 A special weapon (`HARD_POINT_WEAPON_SPECIAL`) fires only charged, at its Blast ability's `Damage_Multiplier`, and a

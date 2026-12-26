@@ -303,11 +303,15 @@ private:
         read_ability_events(r);
         measure_abilities(r);
         hit_mods_.clear();
-        for (const std::vector<ObjectId>* ids : {&group_, &targets_})
-            for (const ObjectId id : *ids)
-                if (alive(id)) hit_mods_[id] = hit_mods(id);
-        for (const ObjectId id : group_)
-            if (alive(id) && !finite(position(id))) r.non_finite = true;
+        for (const TacticalBattle::Unit& u : b->units())  // every unit: a shot also hits the fighters a target launched
+            if (alive(u.id)) hit_mods_[u.id] = hit_mods(u.id);
+        least_.clear();
+        for (const ObjectId id : group_) {
+            if (!alive(id)) continue;
+            if (!finite(position(id))) r.non_finite = true;
+            for (const uint32_t hp : data.units[b->combat().desc_index(id)].hardpoints)
+                if (single_hardpoint_.contains(hp)) least_[{id, static_cast<int32_t>(hp)}] = least_recharge(id, hp);
+        }
         return true;
     }
 
@@ -323,13 +327,13 @@ private:
     // centre, against the range test's limit: Fire_Range_Distance x (1 + list 8) plus the target's radius, plus the
     // radius again for an aim point on the target's hull, plus one frame of the projectile's flight) and, for a hardpoint
     // the member has once, the gap since its last shot against the least the recharge formulas gave at that shot (the
-    // pulse delay inside a burst, Fire_Min_Recharge_Seconds between bursts, at its W and F). A unit weapon has no range test
+    // pulse delay inside a burst, Fire_Min_Recharge_Seconds between bursts, at its W and F: the smaller of those before
+    // and after the tick, since they can change in it once the shot is off). A unit weapon has no range test
     // at fire time (LOB_SOLVER section 8 item 22) and a random recharge, so neither is measured for it.
     void measure_shot(const tc::ShotEvent& s, uint32_t d, size_t slot, SweepWeapon& w, const std::map<uint32_t, size_t>& flights) {
         const tc::CombatSystem& c = battle()->combat();
         const tc::CombatData& data = c.data();
         if (d >= data.units.size() || s.hardpoint < 0 || static_cast<size_t>(s.hardpoint) >= data.hardpoints.size()) return;
-        const tc::UnitDesc& ud = data.units[d];
         const tc::HardpointDesc* hd = &data.hardpoints[static_cast<size_t>(s.hardpoint)];
         const uint32_t td = c.desc_index(s.target);
         if (const auto f = flights.find(s.serial); f != flights.end() && td < data.units.size()) {
@@ -342,12 +346,8 @@ private:
             if (limit > 0.0) keep(w.range, dist, limit, best_[slot].range, dist / limit);
         }
         if (!single_hardpoint_.contains(static_cast<uint32_t>(s.hardpoint))) return;
-        const auto it = std::find(ud.hardpoints.begin(), ud.hardpoints.end(), static_cast<uint32_t>(s.hardpoint));
-        const float W = c.weapon_delay_factor(s.shooter, static_cast<uint32_t>(it - ud.hardpoints.begin()));
-        const float F = c.fire_rate_of(s.shooter);
-        SimRng fixed;  // min == max: the formula's draw has one value
-        int32_t least = tc::hp_full_recharge(hd->min_recharge, hd->min_recharge, hd->pulse_count, W, F, c.config().fps, fixed).frames;
-        if (hd->pulse_count > 1) least = std::min(least, tc::hp_pulse_recharge(hd->pulse_delay, 1, W, F, c.config().fps).frames);
+        int32_t least = least_recharge(s.shooter, static_cast<uint32_t>(s.hardpoint));
+        if (const auto before = least_.find({s.shooter, s.hardpoint}); before != least_.end()) least = std::min(least, before->second);
         // the recharge runs from the shot at the W and F of that shot: the gap to the next is held against those
         const auto [last, first] = last_shot_.try_emplace(std::make_pair(s.shooter, s.hardpoint), LastShot{frame_, least});
         const LastShot before = last->second;
@@ -355,6 +355,18 @@ private:
         if (first) return;
         const double gap = static_cast<double>(frame_ - before.frame);
         keep(w.interval, gap, before.least, best_[slot].interval, static_cast<double>(before.least) - gap);
+    }
+
+    // The least frames the recharge formulas give hardpoint `hp` of member `id` at its W and F of now.
+    int32_t least_recharge(ObjectId id, uint32_t hp) {
+        const tc::CombatSystem& c = battle()->combat();
+        const tc::HardpointDesc& hd = c.data().hardpoints[hp];
+        const std::vector<uint32_t>& hps = c.data().units[c.desc_index(id)].hardpoints;
+        const float W = c.weapon_delay_factor(id, static_cast<uint32_t>(std::find(hps.begin(), hps.end(), hp) - hps.begin()));
+        const float F = c.fire_rate_of(id);
+        SimRng fixed;  // min == max: the formula's draw has one value
+        const int32_t full = tc::hp_full_recharge(hd.min_recharge, hd.min_recharge, hd.pulse_count, W, F, c.config().fps, fixed).frames;
+        return hd.pulse_count > 1 ? std::min(full, tc::hp_pulse_recharge(hd.pulse_delay, 1, W, F, c.config().fps).frames) : full;
     }
 
     // What a hit takes from the shooter (cause, damage) and the victim (take, defense).
@@ -662,6 +674,21 @@ private:
         return range > 0.0f ? std::clamp(range * 0.7f, 80.0f, 3000.0f) : fallback;
     }
 
+    // reach(), or less when a hard point of `ids` that has not fired yet has a shorter range.
+    float reach_unfired(const std::vector<ObjectId>& ids, const SweepResult& r) {
+        const tc::CombatData& data = battle()->combat().data();
+        float d = reach();
+        for (const ObjectId id : living(ids)) {
+            const tc::UnitDesc& u = data.units[battle()->combat().desc_index(id)];
+            for (const uint32_t hp : u.hardpoints) {
+                const tc::HardpointDesc& hd = data.hardpoints[hp];
+                const auto slot = weapon_index_.find({u.name, hd.name});
+                if (slot != weapon_index_.end() && r.weapons[slot->second].shots == 0) d = std::min(d, hd.fire_range * 0.7f);
+            }
+        }
+        return std::max(d, 80.0f);
+    }
+
     bool all_fired(const SweepResult& r) const {
         return std::all_of(r.weapons.begin(), r.weapons.end(), [](const SweepWeapon& w) { return w.shots > 0; });
     }
@@ -710,12 +737,15 @@ private:
     // A group of the own type took no damage, or a weapon does not fire at it (a bomb at fighters): the plain targets in
     // turn, until every weapon fired and one took damage. They stand beside the group: a fresh one faces +x, and has to turn
     // or aim its turret to fire, as in play. Each round fields the group anew: the fights before may have cost it members or
-    // hard points, and an ability it has on can hold its fire (locked S-foils). A group the target killed gets two more.
+    // hard points, and an ability it has on can hold its fire (locked S-foils). A group the target killed gets two more, and
+    // so does one with a hard point whose range ends short of the target: a unit stops at its longest range, so the target
+    // then stands within the shortest.
     void attack_plain(uint32_t type, bool company, SweepResult& r) {
         if (!battle() || !mode()) return;
         for (const auto& [target, target_company] : lim_.plain_targets) {
-            bool died = true;
-            for (int32_t round = 0; round < 3 && died; ++round) {
+            float d = reach();
+            bool again = true;
+            for (int32_t round = 0; round < 3 && again; ++round) {
                 remove(targets_);
                 targets_.clear();
                 remove(group_);
@@ -724,7 +754,7 @@ private:
                 arrive(live, r);
                 if (live.empty() || !battle() || !mode()) return;
                 const Vec3 c = centroid(live);
-                targets_ = spawn(target, target_company, place({c.x, c.y + reach(), c.z}), enemy_);
+                targets_ = spawn(target, target_company, place({c.x, c.y + d, c.z}), enemy_);
                 if (targets_.empty()) break;
                 arrive(targets_, r);
                 if (!battle() || !mode()) return;
@@ -734,7 +764,9 @@ private:
                 if (!battle() || !mode()) return;
                 if (r.damage > before) r.plain_target = std::string(mode()->types().name(target));
                 if (dealt_with(r)) return;
-                died = living(group_).empty();
+                const float nearer = reach_unfired(live, r);
+                again = living(group_).empty() || nearer < d;
+                d = nearer;
             }
         }
     }
@@ -869,7 +901,8 @@ private:
     std::map<size_t, Best> best_;  // per weapon slot: the ratio of the sample each SweepMeasure keeps
     uint32_t frame_ = 0;           // ticks since the group spawned
     using Multipliers = std::array<float, tc::kModKindCount>;
-    std::map<ObjectId, HitMods> hit_mods_;   // the members' and targets' after the last tick
+    std::map<ObjectId, HitMods> hit_mods_;   // every live unit's after the last tick
+    std::map<std::pair<ObjectId, int32_t>, int32_t> least_;  // (member, HardpointDesc) -> least_recharge after the last tick
     std::map<ObjectId, Multipliers> mults_;  // each member's Mod_Multipliers after the last tick
     struct AbilityTrack {
         bool active = false;
