@@ -56,8 +56,18 @@ Lighting Lighting::from_environment(const Environment& e, bool space) {
 }
 
 Lighting Lighting::engine_default() {
-    Environment e;  // constructor values
+    // 0x272100 writes env +0x60 sun specular (1,1,1), +0x6c ambient 0, +0x78.. intensities (0.5, 1, 1), +0x84 sun colour
+    // (1,1,1), +0x90 / +0x9c fill colours (0.25, 0.25, 0.5), and 0x276d80 the directions (sun yaw 0 / elevation 45 deg,
+    // fills yaw 120 / 210, elevation -10 deg). What is not set below is the same in the record's defaults.
+    Environment e;
     e.name = "engine default";
+    e.intensity[0] = 0.5f;
+    e.intensity[1] = e.intensity[2] = 1.0f;
+    for (int i = 1; i < 3; ++i) {
+        e.light_color[i][0] = e.light_color[i][1] = 0.25f;
+        e.light_color[i][2] = 0.5f;
+    }
+    e.bloom_strength = 0.0f;
     return from_environment(e, false);
 }
 

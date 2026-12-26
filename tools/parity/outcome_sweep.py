@@ -10,6 +10,7 @@ hold over those seeds:
 
   min_end_share   the share of seeds whose battle ends with a winner before the tick limit (default 0: no end needed);
   end_frames      [lo, hi]: the end frame of every ended seed lies in this range;
+  count_by        a frame: the report also counts the seeds that ended by it (never judged, like the median end frame);
   max_lua_seeds   seeds allowed to log a Lua error that is not one of retail's documented errors (default 0;
                   skirmish_run.cpp kRetailLuaErrors, docs/SIMULATION.md "Retail Lua errors in outcome tests");
   fielded         [{"label", "types", "min_seeds", "why"} (+ "min_walked", default 1)]: the run's --report-fielded lines
@@ -36,7 +37,7 @@ import subprocess
 
 ALPHA = 0.05
 FRAME_MARGIN = 3000
-KEYS = {"args", "seeds", "why", "min_end_share", "end_frames", "max_lua_seeds", "known_lua", "retail", "fielded"}
+KEYS = {"args", "seeds", "why", "min_end_share", "end_frames", "count_by", "max_lua_seeds", "known_lua", "retail", "fielded"}
 FIELDED_KEYS = {"label", "types", "min_seeds", "why", "min_walked"}
 
 SUMMARY_RE = re.compile(r"^skirmish-ai \S+ workers -?\d+: (\d+) ticks .*?, (\d+) Lua errors, final CRC", re.M)
@@ -157,6 +158,9 @@ def judge(sid, scen, runs):
         out = [s for s, f in ended if not lo <= f <= hi]
         verdict(not out, "end frames %d..%d (need %d..%d; outside: %s)" % (
             min(f for _, f in ended), max(f for _, f in ended), lo, hi, out or "none"))
+    if ended:
+        by = " ended by frame %d: %d of %d," % (scen["count_by"], sum(f <= scen["count_by"] for _, f in ended), n) if "count_by" in scen else ""
+        lines.append("  note %s median end frame %g" % (by, median([f for _, f in ended])))
     allowed = int(scen.get("max_lua_seeds", 0))
     verdict(len(lua_seeds) <= allowed, "seeds with a non-retail Lua error: %s (allowed %d)" % (lua_seeds or "none", allowed))
     for k in scen.get("known_lua", []):
@@ -261,6 +265,8 @@ def selftest(check):
     sc = {"args": ["--ticks", "36000"], "seeds": 4, "why": "t", "min_end_share": 0.5, "end_frames": [10000, 35999]}
     check(judge("x", sc, runs([12000, None, 15000, None]))[0], "outcome: 2/4 ended passes at 50%")
     check(not judge("x", sc, runs([12000, None, None, None]))[0], "outcome: 1/4 ended fails at 50%")
+    check("  note  ended by frame 14400: 1 of 4, median end frame 13500" in judge("x", dict(sc, count_by=14400), runs([12000, None, 15000, None]))[1],
+          "outcome: count_by and the median are reported")
     check(not judge("x", sc, runs([5000, 12000, None, None]))[0], "outcome: an end before the range fails")
     check(not judge("x", sc, runs([12000, 13000, None, None], lua=(3,)))[0], "outcome: a non-retail Lua error fails")
     check(judge("x", dict(sc, max_lua_seeds=1), runs([12000, 13000, None, None], lua=(3,)))[0],

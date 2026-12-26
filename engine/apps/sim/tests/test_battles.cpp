@@ -4048,8 +4048,309 @@ void test_oi_objects_scheduling() {
 // Dummy_Barrage_Target at a ground point) with PLACE_REMOTE_BOMB. The marker has no lifetime: it stays after the apply
 // consumed the pending ability, while the thrower waits for its toss (the [port] cleanup of other markers would drop it
 // there), and the toss kills it; the bomb (never armed) rests on the ground at the point until DETONATE_REMOTE_BOMB.
-void test_remote_bomb_marker() {
-    auto d = make_data({.bomb = true});
+// #1871, #2016: a hard point whose fire bone is below the type's Turret_Bone_Name turns with the unit's turret, a hull gun
+// does not, and the turret's pivot and axis come from the model.
+void test_turret_bone_tables() {
+    const char* prefix = g_temp_prefix;
+    g_temp_prefix = "alamo_sim_battle_tests_turret_bone";
+    const auto types = [](std::string xml) {
+        const std::string guns = "<HardPoints>HP_S10_Laser_A, HP_S10_Laser_B</HardPoints>";
+        xml.replace(xml.find(guns), guns.size(),
+                    "<HardPoints>HP_S10_Laser_A, HP_S10_Turret_Gun</HardPoints><Space_Model_Name>Turret.alo</Space_Model_Name>"
+                    "<Turret_Bone_Name>Turret_00</Turret_Bone_Name><Scale_Factor>2</Scale_Factor>");
+        return xml;
+    };
+    const auto hardpoints = [](std::string xml) {
+        xml.insert(xml.find("<Is_Targetable>"), "<Fire_Bone_A>Hull_Muzzle</Fire_Bone_A>");
+        xml.insert(xml.rfind("</HardPoints>"),
+                   "<HardPoint Name=\"HP_S10_Turret_Gun\"><Variant_Of_Existing_Type>HP_S10_Laser_A</Variant_Of_Existing_Type>"
+                   "<Fire_Bone_A>Turret_Muzzle</Fire_Bone_A></HardPoint>");
+        return xml;
+    };
+    const auto model = [](const fs::path& root) {
+        // the nose is -y: the turret stands 20 ahead and 10 up, its barrel (between turret and muzzle) 5 further
+        const auto alo = skeleton_alo({{"Root", {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}},
+                                       {"Turret_00", {1, 0, 0, 0, 0, 1, 0, -20, 0, 0, 1, 10}},
+                                       {"Barrel_00", {1, 0, 0, 0, 0, 1, 0, -5, 0, 0, 1, 0}},
+                                       {"Turret_Muzzle", {1, 0, 0, 0, 0, 1, 0, -5, 0, 0, 1, 0}},
+                                       {"Hull_Muzzle", {1, 0, 0, 0, 0, 1, 0, -30, 0, 0, 1, 0}}},
+                                      {-1, 0, 1, 2, 0});
+        fs::create_directories(root / "Data/Art/Models");
+        std::ofstream file(root / "Data/Art/Models/Turret.alo", std::ios::binary);
+        file.write(reinterpret_cast<const char*>(alo.data()), static_cast<std::streamsize>(alo.size()));
+    };
+    const auto d = make_data({}, {.types = types, .hardpoints = hardpoints, .data_extra = model});
+    g_temp_prefix = prefix;
+    std::vector<uint32_t> index;
+    const BattleTables bt = d->catalog->build_battle({type_of(*d, "S10_Frigate")}, index, true);
+    const auto& unit = bt.combat.units[index[0]];
+    CHECK(unit.hardpoints.size() == 2);
+    if (unit.hardpoints.size() != 2) return;
+    const auto& hull = bt.combat.hardpoints[unit.hardpoints[0]];
+    const auto& turret = bt.combat.hardpoints[unit.hardpoints[1]];
+    CHECK(hull.has_fire_frame && !hull.on_unit_turret);
+    CHECK(turret.has_fire_frame && turret.on_unit_turret);
+    CHECK(turret.bone_a.x == 60.0f && turret.bone_a.z == 20.0f);
+    CHECK(unit.turret_mount.pivot.x == 40.0f && unit.turret_mount.pivot.y == 0.0f && unit.turret_mount.pivot.z == 20.0f);
+    CHECK(unit.turret_mount.axis.x == 0.0f && unit.turret_mount.axis.y == 0.0f && unit.turret_mount.axis.z == 1.0f);
+}
+
+void test_battle_preload_gaps() {
+    const char* prefix = g_temp_prefix;
+    g_temp_prefix = "alamo_sim_battle_tests_preload_gaps";
+    const auto types = [](std::string xml) {
+        const std::string ab = "<Mod_Multiplier>WEAPON_DELAY_MULTIPLIER, 0.5</Mod_Multiplier><Mod_Multiplier>SPEED_MULTIPLIER, 0.5f</Mod_Multiplier></Unit_Ability>";
+        xml.replace(xml.find(ab), ab.size(),
+                    ab +
+                        "\n   <Unit_Ability><Type>FOW_REVEAL_PING</Type><Recharge_Seconds>30</Recharge_Seconds>"
+                        "<Spawned_Object_Type> S10_Ping_Prop </Spawned_Object_Type></Unit_Ability>"
+                        "\n   <Unit_Ability><Type>LURE</Type><Recharge_Seconds>20</Recharge_Seconds>"
+                        "<Particle_Effect> S10_Lure_FX </Particle_Effect></Unit_Ability>");
+        const std::string hit = "<Damage_Hit_Particles>S10_Hit_FX</Damage_Hit_Particles>";
+        xml.replace(xml.find(hit), hit.size(),
+                    hit +
+                        "<Space_Model_Name>Frig.alo</Space_Model_Name>"
+                        "<Death_Clone>Damage_Normal, S10_Frig_Clone</Death_Clone>"
+                        "<Death_Explosions> S10_Own_Death_FX </Death_Explosions>");
+        xml.insert(xml.rfind("</S10>"),
+                   "<SpaceUnit Name=\"S10_Frig_Clone\"><Space_Model_Name>FrigClone.alo</Space_Model_Name>"
+                   "<Death_Explosions_End> S10_Clone_End_FX </Death_Explosions_End></SpaceUnit>\n"
+                   "<SpaceUnit Name=\"S10_Breakoff\"><Space_Model_Name>Breakoff.alo</Space_Model_Name>"
+                   "<Debris_Attached_Particle> S10_Debris_FX </Debris_Attached_Particle></SpaceUnit>\n"
+                   "<Particle Name=\"S10_Debris_FX\"><Space_Model_Name>DebrisFX.alo</Space_Model_Name></Particle>\n"
+                   "<Particle Name=\"S10_Own_Death_FX\"><Space_Model_Name>OwnDeathFX.alo</Space_Model_Name></Particle>\n"
+                   "<Particle Name=\"S10_Clone_End_FX\"><Space_Model_Name>CloneEndFX.alo</Space_Model_Name></Particle>\n"
+                   "<Particle Name=\"S10_HP_Expl\"><Space_Model_Name>HpExpl.alo</Space_Model_Name></Particle>\n"
+                   "<Particle Name=\"S10_Ping_Prop\"><Space_Model_Name>PingProp.alo</Space_Model_Name></Particle>\n"
+                   "<Particle Name=\"S10_Lure_FX\"><Space_Model_Name>LureFX.alo</Space_Model_Name></Particle>\n"
+                   "<SpaceUnit Name=\"S10_Script_Ship\"><Victory_Relevant>Yes</Victory_Relevant><Tactical_Health>300</Tactical_Health>"
+                   "<Max_Speed>4.0</Max_Speed><Max_Rate_Of_Turn>2.0</Max_Rate_Of_Turn><AI_Combat_Power>300</AI_Combat_Power>"
+                   "<CategoryMask>Corvette</CategoryMask><Behavior>SELECTABLE</Behavior><SpaceBehavior>STARSHIP_LOCOMOTOR</SpaceBehavior>"
+                   "<Space_Model_Name>ScriptShip.alo</Space_Model_Name>"
+                   "<Death_Clone>Damage_Normal, S10_Script_Clone</Death_Clone></SpaceUnit>\n"
+                   "<SpaceUnit Name=\"S10_Script_Clone\"><Space_Model_Name>ScriptClone.alo</Space_Model_Name></SpaceUnit>\n");
+        return xml;
+    };
+    const auto hardpoints = [](std::string xml) {
+        xml.insert(xml.find("<Is_Targetable>"),
+                   "<Death_Breakoff_Prop>S10_Breakoff</Death_Breakoff_Prop>"
+                   "<Death_Explosion_Particles>S10_HP_Expl</Death_Explosion_Particles>");
+        // battle_test_fixture expects patches.hardpoints to add one record.
+        xml.insert(xml.rfind("</HardPoints>"),
+                   "<HardPoint Name=\"S10_HP_Preload_Extra\"><Type>HARD_POINT_WEAPON_LASER</Type><Is_Targetable>Yes</Is_Targetable></HardPoint>\n");
+        return xml;
+    };
+    const auto models = [](const fs::path& root) {
+        const auto alo = skeleton_alo({{"Root", {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}}}, {-1});
+        fs::create_directories(root / "Data/Art/Models");
+        for (const char* name : {"Frig.alo", "FrigClone.alo", "Breakoff.alo", "DebrisFX.alo", "OwnDeathFX.alo",
+                                 "CloneEndFX.alo", "HpExpl.alo", "PingProp.alo", "LureFX.alo", "ScriptShip.alo",
+                                 "ScriptClone.alo", "P_S10_Hit.alo"}) {
+            std::ofstream f(root / "Data/Art/Models" / name, std::ios::binary);
+            f.write(reinterpret_cast<const char*>(alo.data()), static_cast<std::streamsize>(alo.size()));
+        }
+    };
+    const auto d = make_data({}, {.types = types, .hardpoints = hardpoints, .data_extra = models});
+    g_temp_prefix = prefix;
+
+    class CountingFiles final : public FileProvider {
+    public:
+        explicit CountingFiles(const FileProvider& inner) : inner_(inner) {}
+        bool read(std::string_view path, std::vector<uint8_t>& out) const override {
+            reads_.fetch_add(1, std::memory_order_relaxed);
+            return inner_.read(path, out);
+        }
+        bool exists(std::string_view path) const override { return inner_.exists(path); }
+        std::string origin(std::string_view path) const override { return inner_.origin(path); }
+        uint32_t reads() const { return reads_.load(std::memory_order_relaxed); }
+        void reset() const { reads_.store(0, std::memory_order_relaxed); }
+
+    private:
+        const FileProvider& inner_;
+        mutable std::atomic<uint32_t> reads_{0};
+    };
+
+    const uint32_t tFrig = type_of(*d, "S10_Frigate");
+    const uint32_t tFrigClone = type_of(*d, "S10_Frig_Clone");
+    const uint32_t tBreakoff = type_of(*d, "S10_Breakoff");
+    const uint32_t tDebrisFX = type_of(*d, "S10_Debris_FX");
+    const uint32_t tOwnDeathFX = type_of(*d, "S10_Own_Death_FX");
+    const uint32_t tCloneEndFX = type_of(*d, "S10_Clone_End_FX");
+    const uint32_t tHpExpl = type_of(*d, "S10_HP_Expl");
+    const uint32_t tPingProp = type_of(*d, "S10_Ping_Prop");
+    const uint32_t tLureFX = type_of(*d, "S10_Lure_FX");
+    const uint32_t tScriptShip = type_of(*d, "S10_Script_Ship");
+    const uint32_t tScriptClone = type_of(*d, "S10_Script_Clone");
+
+    auto read_types_used = [](const TacticalBattle& b) {
+        ByteWriter w;
+        b.write_types(w);
+        ByteReader r(w.bytes());
+        const uint32_t n = r.u32();
+        std::vector<uint32_t> out(n);
+        for (uint32_t& x : out) x = r.u32();
+        return out;
+    };
+    auto has_type = [](const std::vector<uint32_t>& v, uint32_t t) { return std::find(v.begin(), v.end(), t) != v.end(); };
+
+    struct Snapshot {
+        uint64_t battle_crc = 0;
+        uint64_t abilities_crc = 0;
+        std::vector<uint32_t> used_before;
+        std::vector<uint32_t> used_after;
+    };
+    auto run_once = [&](const ParallelFor& pf, bool verify_preload) -> Snapshot {
+        CountingFiles cf(*d->files);
+        const BattleCatalog cat(d->types, &cf, &d->db.constants());
+        GameRandom random;
+        random.seed_session(2026);
+        GameModeManager modes(d->types, 4);
+        GameMode& gm = modes.push(ModeKind::Galactic);
+        gm.primary().bind_sync_rng(&random.synced());
+        auto sim = std::make_unique<galactic::GalacticSim>(d->rules, gm.primary(), random.synced());
+        galactic::GalacticSetup setup = make_setup(*d, false);
+        setup.forces.push_back({1, 1, tFrig});
+        CHECK(sim->start(setup));
+        galactic::GalacticSim& gs = *sim;
+        static_cast<GalacticMode&>(gm).attach_sim(std::move(sim));
+        galactic::BattleRequest req;
+        req.info.kind = galactic::ConflictKind::Space;
+        req.info.planet = 1;
+        req.info.attacker = 1;
+        req.info.defender = 0;
+        req.map = "S10_Space_B";
+        const galactic::PlanetState& ps = gs.planets()[1];
+        req.base_level = ps.starbase_level;
+        if (gs.store().alive(ps.starbase)) req.starbase = ps.starbase;
+        for (const int32_t player : {0, 1}) {
+            galactic::BattleForces f;
+            f.player = player;
+            for (const uint32_t fi : gs.fleets_at(1, player))
+                for (const objects::ObjectHandle h : gs.fleets()[fi].contents)
+                    if (gs.store().alive(h) && h != req.starbase) f.start.push_back(h);
+            req.forces.push_back(std::move(f));
+        }
+        GameMode& tm_base = modes.push(ModeKind::Space);
+        tm_base.primary().bind_sync_rng(&random.synced());
+        auto& tm = static_cast<TacticalMode&>(tm_base);
+        TacticalBattle battle(cat, gs, d->crules, req, BattleConfig{}, pf);
+#ifdef ALAMO_SIM_HAVE_ANIM
+        SimAnimation anim(d->types, cf);
+        battle.set_animation(&anim);
+#endif
+        battle.setup(tm, space_map(), random.synced(), 4, pf);
+
+        Snapshot snap;
+        snap.used_before = read_types_used(battle);
+        if (verify_preload) {
+            CHECK(has_type(snap.used_before, tFrig));
+            for (const uint32_t sec : {tFrigClone, tBreakoff, tDebrisFX, tOwnDeathFX, tCloneEndFX, tHpExpl, tPingProp, tLureFX, tScriptShip, tScriptClone})
+                CHECK(!has_type(snap.used_before, sec));
+            cf.reset();
+#ifdef ALAMO_SIM_HAVE_ASSETS
+            for (const uint32_t sec : {tFrigClone, tBreakoff, tDebrisFX, tOwnDeathFX, tCloneEndFX, tHpExpl, tPingProp, tLureFX})
+                CHECK(cat.avoid_model(sec, true) != nullptr);
+#endif
+#ifdef ALAMO_SIM_HAVE_ANIM
+            for (const uint32_t sec : {tFrigClone, tBreakoff, tDebrisFX, tOwnDeathFX, tCloneEndFX, tHpExpl, tPingProp, tLureFX})
+                CHECK(anim.model_for(static_cast<objects::TypeIndex>(sec), ModeKind::Space) != nullptr);
+#endif
+            CHECK(cf.reads() == 0u);
+        }
+
+        objects::SpawnParams sp;
+        sp.type = static_cast<objects::TypeIndex>(tScriptShip);
+        sp.owner = 0;
+        sp.position = {120.0f, 80.0f, 0.0f};
+        sp.facing = {1.0f, 0.0f, 0.0f};
+        CHECK(static_cast<bool>(battle.script_spawn(tm, sp)));
+
+        snap.used_after = read_types_used(battle);
+        if (verify_preload) {
+            CHECK(has_type(snap.used_after, tScriptShip));
+            CHECK(!has_type(snap.used_after, tScriptClone));
+            cf.reset();
+#ifdef ALAMO_SIM_HAVE_ASSETS
+            CHECK(cat.avoid_model(tScriptShip, true) != nullptr);
+            CHECK(cat.avoid_model(tScriptClone, true) != nullptr);
+#endif
+#ifdef ALAMO_SIM_HAVE_ANIM
+            CHECK(anim.model_for(static_cast<objects::TypeIndex>(tScriptShip), ModeKind::Space) != nullptr);
+            CHECK(anim.model_for(static_cast<objects::TypeIndex>(tScriptClone), ModeKind::Space) != nullptr);
+#endif
+            CHECK(cf.reads() == 0u);
+        }
+
+        for (uint64_t f = 1; f <= 5; ++f) {
+            const double stime = static_cast<double>(f) / static_cast<double>(alamo::sim::kSimTicksPerSecond);
+            tm.trees().maintain(stime, pf);
+            ModeTickContext ctx;
+            ctx.global_frame = f;
+            ctx.random = &random;
+            ctx.pf = &pf;
+            ctx.players = 4;
+            modes.update(ctx);
+            battle.tick(tm, random.synced(), pf, stime, f);
+            modes.post_tick();
+        }
+        StateHasher hb, ha;
+        battle.hash(hb);
+        battle.hash_abilities(ha);
+        snap.battle_crc = hb.digest();
+        snap.abilities_crc = ha.digest();
+        return snap;
+    };
+
+    const ParallelFor reverse_pf = [](uint32_t n, uint32_t, const RangeFn& fn) {
+        for (uint32_t i = n; i-- > 0;) fn(i, i + 1);
+    };
+    const Snapshot a = run_once(serial_for, true);
+    const Snapshot b = run_once(reverse_pf, true);
+    CHECK(a.battle_crc == b.battle_crc && a.abilities_crc == b.abilities_crc);
+    CHECK(a.used_before == b.used_before && a.used_after == b.used_after);
+}
+
+// #475 / #2118 (0x3972c0 [H]): the overhead bomb count of a team member sums the bombs on every member of its team.
+void team_bombs(SimHost& host, TacticalBattle& b) {
+    const auto& projectiles = b.combat().data().projectiles;
+    const auto bomb = std::find_if(projectiles.begin(), projectiles.end(), [](const auto& p) { return p.name == "S10_Remote_Bomb_Proj"; });
+    CHECK(bomb != projectiles.end());
+    if (bomb == projectiles.end()) return;
+    tactical::combat::CombatSystem& combat = TacticalBattleTestAccess::combat(b);
+    const auto live = [&](const TacticalBattle::Unit& u) { return u.alive && combat.has_unit(u.id) && combat.alive(u.id); };
+    std::vector<TacticalBattle::Unit> team;  // the first team with two live members
+    for (uint32_t c = 0; c < b.containers().size() && team.size() < 2; ++c) {
+        team.clear();
+        for (const TacticalBattle::Unit& u : b.units())
+            if (u.container == c && live(u)) team.push_back(u);
+    }
+    CHECK(team.size() >= 2);
+    if (team.size() < 2) return;
+    // two bombs on the first member, one on the second
+    for (const size_t k : {size_t{0}, size_t{0}, size_t{1}}) {
+        const Vec3 at = host.tactical()->primary().position(team[k].h);
+        tactical::combat::ProjectileLaunch l;
+        l.owner = 1 - b.participants()[team[k].participant].owner;  // the two players are 0 and 1
+        l.projectile = static_cast<uint32_t>(bomb - projectiles.begin());
+        l.from = {at.x + 40.0f, at.y, at.z};
+        l.target = team[k].id;
+        l.fuse_seconds = 60.0f;
+        l.toss = true;
+        CHECK(combat.launch_projectile(l, b.frame()));
+    }
+    const auto on = [&](size_t k) { return combat.stuck_bombs(team[k].id); };
+    for (int i = 0; i < 60 && on(0) + on(1) < 3; ++i) host.tick_once();
+    std::printf("  team bombs: %d + %d\n", on(0), on(1));
+    CHECK(on(0) == 2 && on(1) == 1);
+    for (const TacticalBattle::Unit& u : b.units()) {
+        const int32_t want = u.container == team[0].container ? 3 : 0;
+        CHECK(b.unit_hud_status(u.id).bombs == want);
+    }
+}
+
+// `teams`: the troopers stand in TEAM containers, for the bomb count of a team only.
+void test_remote_bomb_marker(bool teams) {
+    auto d = make_data({.team = teams, .bomb = true});
     jobs::JobSystem js(jobs::JobSystemConfig{0});
     SimConfig cfg = campaign_sim_config();
     SimHost host(d->types, js, cfg);
@@ -4089,6 +4390,10 @@ void test_remote_bomb_marker() {
         TacticalMode* tm = host.tactical();
         if (!b || !tm) continue;
         objects::ObjectStore& st = tm->primary();
+        if (teams) {
+            team_bombs(host, *b);
+            return;
+        }
         auto marker_alive = [&] { return marker != objects::kNoObjectId && st.alive(st.find(marker)); };
         if (!issued) {
             for (const objects::ObjectHandle h : st.owned_by(1))
@@ -4967,7 +5272,9 @@ int main(int argc, char** argv) {
     test_land_drop_rules();
     std::printf("S8 t02 / S7 t13: obstacle footprints follow their objects (land stamps, space static entries)\n");
     test_runtime_obstacles(false);
-    test_remote_bomb_marker();  // S8 t10 follow-up
+    for (const bool teams : {false, true}) test_remote_bomb_marker(teams);  // S8 t10 follow-up, #2118
+    test_turret_bone_tables();
+    test_battle_preload_gaps();
     test_runtime_obstacles(true);
     std::printf("t41: the final tick's deaths are in the battle's loss records\n");
     test_final_tick_losses(*d);

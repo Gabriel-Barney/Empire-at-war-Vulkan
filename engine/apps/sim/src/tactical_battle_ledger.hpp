@@ -164,7 +164,6 @@
     REBUILT(fog_state_.reveal_beh, "made by setup() from the battle inputs, the same on a rebuild") \
     REBUILT(fog_state_.hide_beh, "made by setup() from the battle inputs, the same on a rebuild") \
     REBUILT(fog_state_.team_beh, "made by setup() from the battle inputs, the same on a rebuild") \
-    DERIVED(queries_.force_disable_range, "per-type cache (filled from type data on first use)") \
     SAVED(l1_.weapons, part, hashed) \
     SAVED(l1_.desc_cache, state, "unhashed: a lookup cache (type -> descriptor index), its answers follow from the tables") \
     SAVED(l1_.jumps, part, hashed) \
@@ -267,8 +266,8 @@
     REBUILT(production_state_.corruption_upgrades, "#68: set by the host that starts the battle, the same on a rebuild (spawned only with production_state_.ga_spawn)") \
     REBUILT(economy_.absent_upgrades, "#542: set by the host that starts the battle, the same on a rebuild (bounty holders, no objects)") \
     SAVED(hangars_, part, hashed) \
-    REBUILT(hangar_runtime_.hangar_desc, "made by setup() from the battle inputs, the same on a rebuild") \
-    REBUILT(hangar_runtime_.hg_land_bones, "made by setup() from the battle inputs, the same on a rebuild") \
+    REBUILT(hangar_runtime_.hangar_desc, "made by setup() from the battle inputs; read_types adds the script-added types' in the saved order") \
+    REBUILT(hangar_runtime_.hg_land_bones, "made with hangar_desc") \
     REBUILT(hg_host_, "#822: the hangar_rules() host adapter, made by the constructor") \
     SAVED(engine_loops_, part, "unhashed: follow-up candidate (#797): engine loop / holster state") \
     DERIVED(services_.tick, "the tick context; read_part resumes it (resume_tick_context)") \

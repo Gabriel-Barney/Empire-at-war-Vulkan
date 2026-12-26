@@ -1411,7 +1411,7 @@ static void test_battle_turret() {
     gun.turret = true;
     gun.turret_model = true;
     gun.turret_rotate_speed = 5.0f;
-    gun.turret_rest_yaw = 30.0f;  // no target: the turret slews to its rest pose, 2 x 5 degrees per update
+    gun.turret_rest.yaw = 30.0f;  // no target: the turret slews to its rest pose, 2 x 5 degrees per update
     cd.hardpoints.push_back(gun);
     cb::UnitDesc ship;
     ship.name = "Ship";

@@ -304,7 +304,7 @@ uint32_t TacticalBattle::exec_attack(TacticalMode& mode, std::span<const objects
         combat_->set_attack_goal(u->id, tu->id, ct ? -1 : hp);
         if (ct) {
             const bool ship = space_ && movement_->has_unit(u->id) &&
-                              movement_->view(u->id).locomotor != mv::LocomotorKind::Fighter;
+                              movement_->locomotor_of(u->id) != mv::LocomotorKind::Fighter;
             team_attack_set(u->id, ct->id, tu->id, ship);
         }
         const objects::ObjectId block = ct && movement_->fighter_squad(ct->id) ? ct->id : tu->id;
@@ -449,7 +449,7 @@ void TacticalBattle::attack_approach(TacticalMode& mode, const Unit& u, Vec3 tp,
     // whose only block is the object block (an earlier stack, e.g. a carrier guard, is gone): the move's block names the
     // target (`goal`); in range, nobody moves and the formation is still replaced (fighter_new_order).
     const bool fighter = goal != objects::kNoObjectId && space_ && movement_->has_unit(u.id) &&
-                         movement_->view(u.id).locomotor == mv::LocomotorKind::Fighter;
+                         movement_->locomotor_of(u.id) == mv::LocomotorKind::Fighter;
     // Fighters keep the interim 70% / 80% rule (their attack runs are FighterFormation's).
     if (!fighter && space_) {
         plan_space_attack(mode, std::span{&u.id, 1}, target, rng, SpaceAttackPlan::Order);

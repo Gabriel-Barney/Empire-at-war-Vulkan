@@ -198,6 +198,18 @@ BEGIN
     LTEXT           "TEXT_SAVELOAD_LOADING_MSG",IDC_STATIC_LOADING,457,616,445,14
 END
 
+IDD_SPACE_MISSION_LOAD_DIALOG DIALOGEX 0, 0, 975, 718
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Dialog"
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    LTEXT           "current planet name",IDC_STATIC_PLANET_NAME,60,75,866,18
+    LTEXT           "Mission",IDC_MISSION_STATIC,60,170,350,275
+    LISTBOX         IDC_MISSION_LIST,50,190,400,275,LBS_SORT | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP
+    CONTROL         "",IDC_MAP_ICON,"PETROGLYPH_DIALOG_IMAGE",WS_TABSTOP,540,235,300,300
+    CONTROL         "",IDC_PROGRESS_SOLO,"msctls_progress32",WS_BORDER,452,613,465,21
+END
+
 IDD_TEST_WIDGETS DIALOGEX 0, 0, 400, 300
 STYLE DS_SETFONT | WS_POPUP
 CAPTION "Widgets"
@@ -446,7 +458,7 @@ bool has_event(const std::vector<GuiEvent>& ev, GuiEvent::Kind k, std::string_vi
 void test_parse() {
     Env env;
     const DialogScript& s = env.script;
-    CHECK(s.dialogs().size() == 12);
+    CHECK(s.dialogs().size() == 13);
     CHECK(s.warnings.empty());
     for (const std::string& w : s.warnings) std::printf("  warning: %s\n", w.c_str());
     const RcDialog* mm = s.find("IDD_MAIN_MENU_DIALOG");
@@ -1836,12 +1848,25 @@ void test_load_screen() {
     CHECK(std::string(load_screen_dialog(LoadScreenKind::SpaceMission)) == "IDD_SPACE_MISSION_LOAD_DIALOG");
     CHECK(load_screen_weather_icon("i_pa_weather_rain.tga") == "load_weather_rain.tga" &&
           load_screen_weather_icon("i_pr_supports_bank.tga") == "i_pr_supports_bank.tga" && load_screen_weather_icon("").empty());  // #2176
-    // #138, legacy docs/re/UI.md §5.1 "Which dialog": a SET_TACTICAL_MAP override (story_map) or a save taken in the battle
-    // with its map named (from_save) takes the Mission pair; a LINK_TACTICAL battle (neither) and a save whose battle has
-    // no map name take the Battle pair.
-    CHECK(mission_load_screen(true, false, "") && mission_load_screen(true, false, "_Land_Planet_Kessel_01.ted"));
-    CHECK(mission_load_screen(false, true, "_Land_Planet_Kessel_01.ted") && !mission_load_screen(false, true, ""));
-    CHECK(!mission_load_screen(false, false, "_Land_Planet_Kessel_01.ted"));
+    // #138, legacy docs/re/UI.md §5.1 "Which dialog": a SET_TACTICAL_MAP override, a LINK_TACTICAL battle (0x28f590 ->
+    // 0x8dc40) and a save taken in the battle take the Mission pair; without a map name, and any other battle, the Battle pair.
+    CHECK(mission_load_screen(true, false, false, "_Land_Planet_Kessel_01.ted") && mission_load_screen(false, true, false, "Kessel.ted"));
+    CHECK(mission_load_screen(false, false, true, "_Land_Planet_Kessel_01.ted") && !mission_load_screen(false, false, true, ""));
+    CHECK(!mission_load_screen(false, false, false, "_Land_Planet_Kessel_01.ted"));
+    CHECK(mission_text_id("MT", "_Story_Space.ted") == "MT_STORY_SPACE" && mission_text_id("MB", "Data\\Art\\Maps\\A.TED") == "MBA");
+    {  // 0x8f6c0: the Mission pair shows the planet's name, the mission's title and briefing, and the map
+        LoadScreenInfo mission;
+        mission.planet_name = U"Hoth";
+        mission.mission_title = U"Echo Base";
+        mission.mission_brief = {U"Hold the generator."};
+        mission.map_icon = "_story_space.dds";
+        CHECK(ls.open(env.gui, LoadScreenKind::SpaceMission, mission));
+        const GuiDialog* m = env.gui.find("IDD_SPACE_MISSION_LOAD_DIALOG");
+        CHECK(m && m->get("IDC_STATIC_PLANET_NAME")->text == U"Hoth" && m->get("IDC_MISSION_STATIC")->text == U"Echo Base" && m->get("IDC_MISSION_STATIC")->tint_text &&
+              m->get("IDC_MISSION_LIST")->items == std::vector<std::u32string>{U"Hold the generator."} &&
+              m->get("IDC_MAP_ICON")->image == "_story_space.dds" && m->get("IDC_MAP_ICON")->visible);
+        ls.close();
+    }
     CHECK(battle_load_screen(true, false, false) == LoadScreenKind::LandMission);
     CHECK(battle_load_screen(true, false, true) == LoadScreenKind::SpaceMission);
     CHECK(battle_load_screen(true, true, true) == LoadScreenKind::SpaceMission);  // a skirmish save: retail clears the flag

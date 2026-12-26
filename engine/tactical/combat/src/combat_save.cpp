@@ -147,7 +147,7 @@ void CombatSystem::write(ByteWriter& w) const {
         w.u32(u.weapon_last).u32(u.weapon_bone);  // S7 t15 A2 / S8 t06 B4
         put_vec3(w, u.lob_point);  // S8 t26 fire-at-position order
         w.u8(u.lob_pending).u8(u.lob_charged).u32(u.lob_stamp);
-        w.f32(u.lob_tpitch).f32(u.lob_tyaw).u8(u.tstate).i32(u.ttarget);  // s78f t04 / t03
+        w.f32(u.lob_turret.pitch).f32(u.lob_turret.yaw).u8(u.tstate).i32(u.ttarget);  // s78f t04 / t03
         // INFECTION behaviour
         w.u8(u.infect_attached).u32(u.infect_suspend).i32(u.infect_desc).i32(u.infect_player).i32(u.infect_source);
         w.i32(u.infect_left).u32(u.infect_seen).i32(u.infect_count);  // v13
@@ -356,8 +356,8 @@ bool CombatSystem::read(ByteReader& r) {
         u.lob_pending = r.u8();
         u.lob_charged = r.u8();
         u.lob_stamp = r.u32();
-        u.lob_tpitch = r.f32();  // s78f t04
-        u.lob_tyaw = r.f32();
+        u.lob_turret.pitch = r.f32();  // s78f t04
+        u.lob_turret.yaw = r.f32();
         u.tstate = r.u8();  // s78f t03
         u.ttarget = r.i32();
         if (u.tstate > 4) return false;

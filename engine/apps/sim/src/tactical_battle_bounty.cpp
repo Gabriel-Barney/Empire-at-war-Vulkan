@@ -130,8 +130,10 @@ void TacticalBattle::pay_kill_bounty(const TacticalMode& mode, const Unit& victi
         for (const BountyOnFactionDef& d : bounty_defs_of(type))
             if (std::find(d.factions.begin(), d.factions.end(), name) != d.factions.end()) held.push_back({o, &d});
     };
-    for (const Unit& u : units_)
+    for (const Unit& u : units_) {
+        if (bounty_defs_of(u.type).empty()) continue;  // first: hardly any type has the ability, and every kill walks every unit
         if (&u == &victim || (u.alive && !u.retreated && st.alive(u.h))) add_holder(u.type, st.owner(u.h));
+    }
     for (const BattleHangarState::UpgradeObject& o : hg_.upgrade_objs)
         if (st.alive(o.h)) add_holder(static_cast<uint32_t>(st.type(o.h)), st.owner(o.h));
     for (const auto& [p, t] : economy_.absent_upgrades) add_holder(t, p);  // #542: a non-fighting player's corruption upgrades

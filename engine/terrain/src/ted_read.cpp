@@ -339,6 +339,7 @@ bool parse_environments(std::span<const uint8_t> node, EnvironmentSet& es, Ctx& 
                 if (r.id == 5) break;  // end marker
                 if (r.id != 6 || r.has_children) continue;
                 Environment e;
+                e.clear_color[2] = 1.0f;  // a TEE record without mini 15: (0.3, 0.3, 1), not the constructor's 0.7 (0x273b10 [H])
                 if (!decode_environment(r.payload, e)) return c.fail("malformed TEE record");
                 if (e.name.empty()) e.name = "Environment " + std::to_string(es.environments.size() + 1);
                 es.environments.push_back(std::move(e));
@@ -374,6 +375,7 @@ bool parse_environments(std::span<const uint8_t> node, EnvironmentSet& es, Ctx& 
             if (k.id == 0) {
                 Environment e;
                 e.name = "Environment " + std::to_string(es.environments.size() + 1);
+                e.bloom_strength = 0.0f;  // the constructor's: the old format has no bloom minis [H]
                 es.environments.push_back(std::move(e));
             } else if (es.environments.empty()) {
                 continue;  // [port] retail would write environment 0 of an empty list; nothing to set

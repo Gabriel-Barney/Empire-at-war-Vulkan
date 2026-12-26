@@ -657,17 +657,18 @@ int App::run() {
         if (script_.empty() && screen() == Screen::Menu && !ui_.gui.top() && controls_.world.key_pressed(ui::vk::kEscape)) break;
     }
     if (bench_live_battle() && driver_.bench.counted) {
+        ft_.end_ns = std::max(profile::now_ns(), ft_.start_ns);
         ft_.frame = static_cast<float>(ms_since(frame_t0_));
         overlay_.add_frame(ft_);
         bench_sample(ft_);  // close before formatting the profile
     }
     if (!bench_active() && (overlay_.capturing() || opt_.profile) && frame_t0_ != Clock::time_point{}) {
+        ft_.end_ns = std::max(profile::now_ns(), ft_.start_ns);
         ft_.frame = static_cast<float>(ms_since(frame_t0_));
         overlay_.add_frame(ft_);
         frame_t0_ = {};
     }
     if (!bench_active() && overlay_.capturing()) {
-        live_gpu_flush();
         toggle_profile_capture();
     }
     const bool profiling = profile::enabled();

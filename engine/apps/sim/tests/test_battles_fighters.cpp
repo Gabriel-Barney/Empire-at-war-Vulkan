@@ -1145,6 +1145,8 @@ void test_space_attack_ranges() {
 // its button in the same tick, is carried out. The commands take the one order entry a tick's commands go through (apply_order). Stop 0x4261f0
 // does not touch the ability: the unit stops and hunts again. Avoid Danger has no behaviour in retail and no shipped data uses
 // it; the port toggles it as it does Lure.
+// Without the hold in the toggle these cases fail: Move of a lone fighter and of a ship (all three modes), and the lone
+// fighter's Hunt with QueuedMove. The others pass without it and guard the rest of the order path.
 enum class Hunter { Squadron, LoneFighter, Ship };
 enum class HuntEnd { Move, QueuedMove, Attack, Stop };
 constexpr uint8_t kHuntMode = 6, kLureMode = 10, kAvoidMode = 12;
@@ -1240,6 +1242,7 @@ CrcLog run_ability_ended_by_order(uint32_t workers, uint8_t mode, Hunter kind, H
     float nearest = 1.0e9f;
     const Vec3 to = end == HuntEnd::Attack ? foe : dest;
     const float start = std::hypot(to.x - from.x, to.y - from.y);
+    CHECK(end != HuntEnd::Attack || start > 1400.0f);  // so that coming within 1400 needs a move
     // a squadron's container keeps the hunt's running move (0x39bcb0 refuses a team member), so a queued order follows it
     for (int t = 0; t < 1800 && fb.battles->battle() == b; ++t) {
         fb.host->tick_once();
@@ -2383,6 +2386,117 @@ void test_scripted_carrier() {
     }
 }
 
+// #1841, #2017: types that only a script brings into a running battle. The builder offers its production list, a carrier from
+// it launches its own squadron, and a save made then loads and runs on the same. The tables have no spare room before the
+// builder's types join, so they move while shots are in flight.
+namespace {
+std::string late_types(std::string t) {
+    const std::string at = "<Team Name=\"Team\">";
+    const size_t p = t.find(at);
+    CHECK(p != std::string::npos);
+    if (p == std::string::npos) return t;
+    // The marker's survivors name one another further than one pass over the abilities follows them.
+    std::string pods;
+    for (int i = 0; i < 12; ++i)
+        pods += "<SpaceUnit Name=\"S10_Pod_" + std::to_string(i) + "\"><Variant_Of_Existing_Type>S10_TIE</Variant_Of_Existing_Type>" +
+                (i < 11 ? "<Destruction_Survivors>S10_Pod_" + std::to_string(i + 1) + ", 1.0</Destruction_Survivors>" : "") + "</SpaceUnit>";
+    return t.insert(p, pods +
+                       "<SpaceUnit Name=\"S10_Bomber\"><Variant_Of_Existing_Type>S10_TIE</Variant_Of_Existing_Type>"
+                       "<CategoryMask>Bomber</CategoryMask></SpaceUnit>"
+                       "<Squadron Name=\"S10_Bombers\"><Squadron_Units>S10_Bomber, S10_Bomber</Squadron_Units></Squadron>"
+                       "<SpaceUnit Name=\"S10_Late_Carrier\"><Variant_Of_Existing_Type>S10_Carrier</Variant_Of_Existing_Type>"
+                       "<Starting_Spawned_Units_Tech_0>S10_Bombers, 1</Starting_Spawned_Units_Tech_0>"
+                       "<Tactical_Build_Cost_Campaign>40</Tactical_Build_Cost_Campaign><Tactical_Build_Time_Seconds>1</Tactical_Build_Time_Seconds>"
+                       "<Tactical_Production_Queue>Tactical_Units</Tactical_Production_Queue></SpaceUnit>"
+                       "<SpaceUnit Name=\"S10_Late_Marker\"><Variant_Of_Existing_Type>S10_Corvette</Variant_Of_Existing_Type>"
+                       "<Destruction_Survivors>S10_Pod_0, 1.0</Destruction_Survivors>"
+                       "<Tactical_Buildable_Objects_Campaign> Empire, S10_Late_Carrier </Tactical_Buildable_Objects_Campaign></SpaceUnit>\n ");
+}
+
+struct LateTypes {
+    CrcLog crc;
+    std::vector<uint8_t> end;  // the state 200 ticks after the save, as a save
+};
+
+LateTypes run_late_types(uint32_t workers, bool reload) {
+    LateTypes out;
+    FighterBattle fb;
+    if (!start_fighter_battle(fb, false, false, workers, 0, {}, {.types = late_types})) return out;
+    const auto options = [](FighterBattle& f, objects::ObjectId marker) {
+        return f.battles->battle()->station_build_options(f.host->tactical()->primary(), 0, marker);
+    };
+    const auto count = [](FighterBattle& f, uint32_t type) {
+        const auto& units = f.battles->battle()->units();
+        return std::count_if(units.begin(), units.end(), [type](const auto& u) { return u.alive && u.type == type; });
+    };
+    for (int t = 0; t < 600 && !(fb.battles->battle() && fb.battles->battle()->frame() >= 3); ++t) fb.host->tick_once();
+    TacticalBattle* b = fb.battles->battle();
+    CHECK(b != nullptr);
+    if (!b) return out;
+    const auto spawn = [&](const char* type, Vec3 at) {
+        objects::SpawnParams p;
+        p.type = static_cast<objects::TypeIndex>(type_of(*fb.d, type));
+        p.owner = 0;
+        p.position = at;
+        p.facing = {1.0f, 0.0f, 0.0f};
+        return fb.host->tactical()->primary().id(b->script_spawn(*fb.host->tactical(), p));
+    };
+    const objects::ObjectStore& store = fb.host->tactical()->primary();
+    const auto enemy = std::find_if(b->units().begin(), b->units().end(), [&](const auto& u) { return store.owner(u.h) == 1; });
+    CHECK(enemy != b->units().end());
+    if (enemy == b->units().end()) return out;
+    const auto near = b->movement().view(enemy->id).pos;
+    spawn("S10_Corvette", {near.x + 500.0f, near.y, 0.0f});
+    for (int t = 0; t < 600 && b->combat().projectile_count() == 0; ++t) fb.host->tick_once();
+    CHECK(b->combat().projectile_count() > 0);
+    auto& data = const_cast<tactical::combat::CombatData&>(b->combat().data());
+    data.units.shrink_to_fit();
+    data.hardpoints.shrink_to_fit();
+    const void* const table = data.units.data();
+    const uint32_t carrier = type_of(*fb.d, "S10_Late_Carrier"), bomber = type_of(*fb.d, "S10_Bomber");
+    const objects::ObjectId marker = spawn("S10_Late_Marker", {-3000.0f, 3000.0f, 0.0f});
+    CHECK(data.units.data() != table);
+    const auto offer = options(fb, marker);
+    CHECK(offer.size() == 1 && offer.front().type == static_cast<int32_t>(carrier) && offer.front().cost == 40);
+    fb.gs->add_credits(0, 1000.0f, false);
+    commands::EventData buy(commands::EventType::Production);
+    buy.set("type_index", carrier).set("location", static_cast<uint32_t>(marker));
+    CHECK(fb.host->execute_direct(0, commands::CommandSource::Player, buy) == commands::RejectReason::None);
+    const uint64_t shots = b->stats().shots;
+    for (int t = 0; t < 600 && fb.battles->battle() == b && count(fb, bomber) < 2; ++t) fb.host->tick_once();
+    CHECK(fb.battles->battle() == b && count(fb, carrier) == 1 && count(fb, bomber) == 2 && b->stats().shots > shots);
+    if (fb.battles->battle() != b) return out;
+
+    // the squadron out, the marker's list open
+    SaveFile save;
+    std::string why;
+    CHECK(fb.host->save(save, &why));
+    FighterBattle fresh;
+    FighterBattle* run = &fb;
+    if (reload) {
+        if (!start_fighter_battle(fresh, false, false, workers, 0, {}, {.types = late_types})) return out;
+        LoadReport rep;
+        const bool loaded = fresh.host->load(save, &why, &rep);
+        if (!loaded) std::printf("  late types load: %s\n", rep.text().c_str());
+        CHECK(loaded && fresh.battles->battle() && options(fresh, marker).size() == 1 && count(fresh, bomber) == 2);
+        if (!loaded) return out;
+        run = &fresh;
+    }
+    for (int t = 0; t < 200; ++t) run->host->tick_once();
+    SaveFile end;
+    CHECK(run->host->save(end, &why));
+    out.end = end.encode();
+    out.crc = fb.host->crc_log();
+    return out;
+}
+
+void test_late_types() {
+    const LateTypes serial = run_late_types(0, false), parallel = run_late_types(2, false), loaded = run_late_types(0, true);
+    CHECK(!serial.crc.records.empty() && !first_divergence(serial.crc, parallel.crc).diverged);
+    CHECK(!serial.end.empty() && serial.end == loaded.end);
+}
+}  // namespace
+
 void test_hangar_launch_presentation() {
     const auto squadrons = hangar_launch_events();
     const char* prefix = g_temp_prefix;
@@ -2832,6 +2946,8 @@ int main(int argc, char** argv) {
     std::printf("#50 t06: a single-ship hangar launch is a HangarLaunch presentation event\n");
     test_hangar_launch_presentation();
     test_scripted_carrier();
+    std::printf("#1841, #2017: a builder and a carrier that a script brings into the battle\n");
+    test_late_types();
     std::printf("trl2 t06: hangar gates of the battle planet (Corruption_Bribery owner faction, Planet_Restricted_Unit_Types)\n");
     test_hangar_planet_gates();
     std::printf("#1547: space reinforcement drop-in parity (invulnerability, SFX timing, squadron composition)\n");

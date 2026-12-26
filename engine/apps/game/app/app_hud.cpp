@@ -214,8 +214,9 @@ void App::end_battle_dolly() {
 // QA t16 (legacy docs/re/UI.md §5.1 step 1, §5.2): fills the load dialog from the planet type's text, as IDD_PLANET_INFO (GALACTIC_DIALOGS
 // §9.2) [inferred: the same fields; the fill function of the load dialog is not traced field by field]. The sim
 // is held until it has been presented (end_load_intro_frame); no load moved off this thread.
-bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
-    if (ui_.load.is_open()) return true;
+bool App::open_battle_load(PlanetIndex planet, bool space, std::string_view mission_map) {
+    const bool mission = !mission_map.empty();
+    if (ui_.load.is_open() && !mission) return true;
     const SessionSpec* spec = active_spec();  // #2039: dedicated play has no inline session
     if (!spec) return false;
     const bool skirmish = spec->kind == SessionKind::Skirmish;
@@ -235,6 +236,13 @@ bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
             d.map_icon = available_map_icon(*data_.files, ui::planet_info_map_icon(data_.types.get_string(place.type, "Space_Tactical_Map")));
     }
     ui::LoadScreenInfo info;
+    if (mission) {
+        d.map_icon = named_map_icon(*data_.files, mission_map);
+        // [port] a text the game does not have stays empty; retail shows its id.
+        if (const std::u16string* s = ui_.text.find(ui::mission_text_id("MT", mission_map))) info.mission_title = ui::utf16_to_utf32(*s);
+        if (const std::u16string* s = ui_.text.find(ui::mission_text_id("MB", mission_map)))
+            info.mission_brief.push_back(ui::gui_unescape(ui::utf16_to_utf32(*s)));
+    }
     info.planet_name = std::move(place.name);
     // #1040 (0x8f6c0 [H]): outside a mission the title is "%s %s" of TEXT_PREPARE_FOR_LAND_BATTLE / _SPACE_BATTLE ("Land
     // Battle at") and the planet's name, by the battle's mode (skirmishes included).

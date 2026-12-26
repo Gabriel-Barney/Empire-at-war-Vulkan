@@ -101,7 +101,7 @@ void TacticalBattle::team_attack_service(TacticalMode& mode, SimRng& rng) {
         if (r.goal) combat_->set_attack_goal(u->id, m, -1);
         r.member = m;
         if (space_ && r.goal && movement_->has_unit(u->id) &&
-            movement_->view(u->id).locomotor != mv::LocomotorKind::Fighter) {
+            movement_->locomotor_of(u->id) != mv::LocomotorKind::Fighter) {
             // A replacement member is a fresh firing position, including an in-range hold.
             bool hidden = false, stealthed = false;
             attack_target_unseen(st, *u, m, hidden, stealthed);

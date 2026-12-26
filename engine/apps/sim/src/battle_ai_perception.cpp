@@ -3,6 +3,9 @@
 #ifdef ALAMO_SIM_HAVE_TACTICAL_AI
 #include <algorithm>
 #include <map>
+#include <ranges>
+#include <utility>
+#include <vector>
 
 #include "alamo/galactic/campaign.hpp"
 #include "alamo/objects/game_object_types.hpp"
@@ -329,10 +332,14 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
         }
     }
     // --- end fog ---
-    // Team containers -> members (battle units, ascending id).
-    std::map<objects::ObjectId, std::vector<int32_t>> members;
+    // Team containers -> members (battle units, ascending id): (container, member) pairs, each container's in one run.
+    std::vector<std::pair<objects::ObjectId, int32_t>> membership;
     for (const TacticalBattle::Unit& u : b_->units())
-        if (u.alive && !u.retreated && u.container != 0xFFFFFFFFu) members[b_->containers()[u.container].id].push_back(u.id);
+        if (u.alive && !u.retreated && u.container != 0xFFFFFFFFu) membership.emplace_back(b_->containers()[u.container].id, u.id);
+    std::sort(membership.begin(), membership.end());
+    const auto members_of = [&membership](objects::ObjectId container) {  // empty: not a container with live members
+        return std::ranges::equal_range(membership, container, {}, &std::pair<objects::ObjectId, int32_t>::first) | std::views::values;
+    };
     // t48: Variable_Self.BaseLevel in a land campaign battle: the conflict planet's ground structures, whoever asks. [inferred] the
     // spec's "without flag 4" = still alive in the galactic store (the flag's meaning is not recorded).
     w.conflict_ground_structures = 0;
@@ -375,6 +382,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
         const auto ti = st.type(h);
         const TypeFacts& tf = type_facts(ti);
         const TacticalBattle::Unit* u = b_->unit_by_id(id);
+        const auto team = members_of(id);
         at::PerceptionObject o;
         o.id = id;
         o.owner = st.owner(h);
@@ -385,9 +393,8 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
         o.team_or_hide_when_fogged = st.has_behavior(h, kTeam) || st.has_behavior(h, kHideWhenFogged);
         o.mobile = u && u->movable;
         if (!u && st.has_behavior(h, kTeam))  // battle host: a TEAM container moves with its live members
-            if (const auto tm = members.find(id); tm != members.end())
-                for (const int32_t m : tm->second)
-                    if (const TacticalBattle::Unit* mu = b_->unit_by_id(m); mu && mu->movable) o.mobile = true;
+            for (const int32_t m : team)
+                if (const TacticalBattle::Unit* mu = b_->unit_by_id(m); mu && mu->movable) o.mobile = true;
         const Vec3 p = st.position(h), f = st.facing(h);
         o.position = {p.x, p.y, p.z};
         o.transform[0] = f.x;
@@ -415,12 +422,12 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
                     o.combat_power = w.types[ct.squad_type].combat_power;
                 }
                 o.has_unit_ai = st.has_behavior(h, kUnitAi);
-                if (const auto tm = members.find(id); tm != members.end() && !tm->second.empty()) {
+                if (!team.empty()) {
                     float hull = 0.0f;
-                    for (const int32_t m : tm->second)
+                    for (const int32_t m : team)
                         hull += c.has_unit(m) && c.max_health(m) > 0.0f ? c.health(m) / c.max_health(m) : 1.0f;
-                    o.health = hull / static_cast<float>(tm->second.size());
-                    if (const TacticalBattle::Unit* mu = b_->unit_by_id(tm->second.front())) o.max_attack_range = mu->range;
+                    o.health = hull / static_cast<float>(team.size());
+                    if (const TacticalBattle::Unit* mu = b_->unit_by_id(team.front())) o.max_attack_range = mu->range;
                 }
                 break;
             }
@@ -459,7 +466,6 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
         o.visible_to = ~0ull;
         // land: the first zone (list order) whose cell set holds the position's cell (A1_READINGS §4, ZoneLocator)
         if (!zones_.empty()) o.zone = zone_locator_.zone_at(p.x, p.y);
-        const auto mt = members.find(id);
         at::TacticalAiObject a;
         a.handle = h;
         const objects::TypeIndex rep = o.rep_type >= 0 ? static_cast<objects::TypeIndex>(o.rep_type) : ti;
@@ -489,10 +495,9 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
         // TEAM: the representative (container) type or any live member type has INDIGENOUS_UNIT
         if (fs.is_team) {
             fs.team_has_bit_20 = tf.indigenous;
-            if (mt != members.end())
-                for (const int32_t m : mt->second)
-                    if (const objects::ObjectHandle mh = st.find(static_cast<objects::ObjectId>(m)); mh && type_facts(st.type(mh)).indigenous)
-                        fs.team_has_bit_20 = true;
+            for (const int32_t m : team)
+                if (const objects::ObjectHandle mh = st.find(static_cast<objects::ObjectId>(m)); mh && type_facts(st.type(mh)).indigenous)
+                    fs.team_has_bit_20 = true;
         }
         // obj +0x2b0 / +0xf8 (contained or attached): inside a garrison, a hard point / attached child (store attach
         // parent), or a DEPLOY_TROOPERS member pinned to its carrier. [port] a team member's link to its TEAM container
@@ -508,7 +513,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
         fs.type_dummy_orbital_structure = tf.dummy_orbital_structure;
         fs.type_dummy_star_base = tf.dummy_star_base;
         fs.has_tactical_super_weapon = st.has_behavior(h, kTacticalSuperWeapon);
-        if (mt != members.end()) a.team_members = mt->second;
+        a.team_members.assign(team.begin(), team.end());
         a.moving = o.mobile && b_->movement_system()->has_goal_of(id);
         a.attack_target = c.has_unit(id) && c.current_target(id) != tc::kNoObject ? c.current_target(id) : -1;
         // A1 t06 [port]: a TEAM container has no movement / combat entry of its own (its orders go to the live members,
@@ -517,8 +522,8 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
         // its blocking move statuses run until the team arrives. Before, the container always read idle: every TF move of
         // an infantry squad (Land_Scout_Area's Attack_Move / Explore_Area, Destroy_Structure's Attack_Move) completed one
         // Planning service after the order, and the order-lock clearing handed the squad back to the free store at once.
-        if (!u && mt != members.end()) {
-            for (const int32_t m : mt->second) {
+        if (!u) {
+            for (const int32_t m : team) {
                 const auto mid = static_cast<objects::ObjectId>(m);
                 const TacticalBattle::Unit* mu = b_->unit_by_id(mid);
                 if (mu && mu->movable && b_->movement_system()->has_goal_of(mid)) a.moving = true;
@@ -531,8 +536,8 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
         // position; the 2-D extent of the target, of a TEAM container target its first live member's [port].
         {
             objects::ObjectId holder = c.has_unit(id) ? id : objects::kNoObjectId;
-            if (holder == objects::kNoObjectId && !u && mt != members.end())
-                for (const int32_t m : mt->second)
+            if (holder == objects::kNoObjectId && !u)
+                for (const int32_t m : team)
                     if (c.has_unit(m) && c.attack_goal(m) != tc::kNoObject) {
                         holder = m;
                         break;
@@ -553,8 +558,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
                 }
                 tc::ObjectId ext = goal;
                 if (!c.has_unit(goal))
-                    if (const auto gm = members.find(static_cast<objects::ObjectId>(goal)); gm != members.end() && !gm->second.empty())
-                        ext = gm->second.front();
+                    if (const auto gm = members_of(static_cast<objects::ObjectId>(goal)); !gm.empty()) ext = gm.front();
                 a.formation_target_extent = c.extent_2d(ext);
             }
         }
@@ -578,7 +582,8 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
     // F + Get_Int(0, 150) - 150. [port] drawn when fill() first lists the object (store order, after the battle tick
     // of its creation frame), not inside the object's construction.
     // the second draw (+0x34) is kept too (unit_ai_second_), for the attack-positioning step.
-    std::map<objects::ObjectId, int32_t> stamps, seconds;
+    std::vector<objects::ObjectId> stamped;
+    stamped.reserve(listed.size());
     for (size_t i = 0; i < listed.size(); ++i) {
         if (!st.has_behavior(listed[i], kUnitAi)) continue;
         const objects::ObjectId id = w.objects[i].id;
@@ -595,13 +600,18 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
         } else {
             s = at::draw_unit_ai_stamps(host_->random().synced(), b_->frame());
         }
-        stamps.emplace(id, s.reprojection_check);
-        seconds.emplace(id, s.second);
+        unit_ai_stamps_.emplace(id, s.reprojection_check);
+        unit_ai_second_.emplace(id, s.second);
+        stamped.push_back(id);
         out[i].reprojection_stamp = s.reprojection_check;
         out[i].attack_position_stamp = s.second;
     }
-    unit_ai_stamps_ = std::move(stamps);  // objects no longer listed drop out
-    unit_ai_second_ = std::move(seconds);
+    if (unit_ai_stamps_.size() != stamped.size() || unit_ai_second_.size() != stamped.size()) {  // some are no longer listed
+        std::sort(stamped.begin(), stamped.end());
+        const auto unlisted = [&](const auto& kv) { return !std::binary_search(stamped.begin(), stamped.end(), kv.first); };
+        std::erase_if(unit_ai_stamps_, unlisted);
+        std::erase_if(unit_ai_second_, unlisted);
+    }
 }
 
 // mcx6 t06 (legacy docs/re/LUA_API.md attack position 0x4f5390, terrain check 0x4f48a0 [M]): the static line test 0x5a4c10 of the land

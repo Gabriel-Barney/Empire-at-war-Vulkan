@@ -35,7 +35,7 @@ struct CopiedOrderUnit {
     bool counts_for_group = false;  // alive && !TEAM && !FLEET && !TRANSPORT
     bool vehicle_thief = false;     // has kEjectVehicleThief ability
     bool non_hero_ability = false;  // team's first member has unit ability #0 or #1 active
-    bool bribed = false;            // unit_hud_status(id).bribed
+    bool bribed = false;            // BattleReadView::unit_bribed
     Vec3 position{};
     CopiedResolveExit resolve_exit = CopiedResolveExit::Normal;
     objects::TypeIndex resolve_plain_source_type = objects::kNone;

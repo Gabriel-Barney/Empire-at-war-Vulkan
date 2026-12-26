@@ -55,11 +55,14 @@ struct FrameTimes {  // one host frame, ms
     float input = 0;           // input capture, UI routing, dialogs, galactic / battle input and picking
     float sim = 0;             // step_sim: ticks + post-tick snapshot captures
     float snapshot = 0;        // inside sim: post_tick (snapshot capture, audio battle tick, observers)
+    float story = 0;           // non-sim work inside story_.step (cinematics, presentation, rewards, movies, notifications)
     float logic = 0;           // successful GameSession::loop_iteration only
     float hud_copy = 0;        // included in hud_feed
     uint64_t hud_bytes = 0;    // storage allocated by the copy this tick
     float battle_capture = 0;  // BattleView::capture only, inside snapshot
     float pre_frame = 0;       // inside render_frame: bview_.pre_frame (FOW texture upload, overlays)
+    float record_acquires = 0; // inside render_frame: gpu_.up.record_acquires
+    float ui_upload = 0;       // inside render_frame: gview_.record_portraits + ui_.upload_pages
     float prepare = 0;         // world view prepare (interpolation, instances, particles) wherever it ran
     float world_render = 0;    // gpu_.renderer.render (galactic and tactical)
     float render_cull = 0;     // inside world_render: DrawTiming::cull_ms
@@ -69,7 +72,9 @@ struct FrameTimes {  // one host frame, ms
     float render_post = 0;     // inside world_render: DrawTiming::post_ms
     float hud_feed = 0;        // build_galactic_hud / build_tactical_hud feed step
     float hud_build = 0;       // ui_.galactic_hud.build / ui_.tactical_hud.build
+    float gui_build = 0;       // inside render_frame: panels, encyclopedia, story overlay, gui, overlay, cursor, make_resident
     float hud_record = 0;      // gpu_.hud.record
+    float submit = 0;          // inside render_frame: gpu_.ring.end_frame
     float render = 0;          // render_frame total
     float audio = 0;           // listener + audio_flags + audio_.update
     float wait = 0;            // inside render_frame: frame-slot fence + swapchain acquire + present (+ readback)
@@ -126,11 +131,14 @@ public:
                std::span<const PixelRect> hud = {}) const;
 
     OverlayAnchor anchor() const { return anchor_; }
-    void set_anchor(OverlayAnchor a) { anchor_ = a; }
+    void set_anchor(OverlayAnchor a) {
+        anchor_ = a;
+        build_cache_.valid = false;
+    }
     bool counting() const { return window_.counting(); }  // past the last load and the streaming after it
 
     // Live capture window (Shift+F11): records frames, GPU passes, and ticks between begin_capture() and end_capture().
-    void begin_capture(double now_s);
+    void begin_capture(double now_s, uint64_t start_frame = 0);
     CaptureData end_capture(double now_s, bool keep_profiler);
     void set_status(std::string msg, double until_s);
 
@@ -143,6 +151,7 @@ public:
     void set_gpu_frame_scope(uint32_t scope) { gpu_.frame_scope = scope; }
     uint32_t gpu_slot_count() const { return static_cast<uint32_t>(gpu_.slots.size()); }
     bool gpu_slot_valid(uint32_t slot) const { return slot < gpu_.slots.size() && gpu_.slots[slot].valid; }
+    uint64_t gpu_slot_frame(uint32_t slot) const { return slot < gpu_.slots.size() ? gpu_.slots[slot].frame_index : 0; }
     void mark_gpu_slot(uint32_t slot, uint64_t frame_index, int64_t start_ns, alamo::profile::Mode mode);
     void record_gpu_slot(uint32_t slot, const std::vector<GpuScopeSample>& scopes);
 
@@ -174,12 +183,34 @@ private:
         std::vector<GpuScopeSample> last_scopes;
         float last_frame_ms = -1.0f;
     };
+    struct BuildRow {
+        std::u32string text32;
+        alamo::ui::Rgba8 color;
+    };
+    struct BuildCache {
+        bool valid = false;
+        double built_s = 0.0;
+        uint32_t screen_width = 0;
+        uint32_t screen_height = 0;
+        uint32_t font_height = 0;
+        int32_t font = -1;
+        float line_height = 0.0f;
+        OverlayAnchor anchor = OverlayAnchor::TopRight;
+        bool capturing = false;
+        bool status_visible = false;
+        alamo::profile::Mode mode = alamo::profile::Mode::Menu;
+        float panel_w = 0.0f;
+        std::vector<BuildRow> rows;
+        std::vector<float> history;
+        std::u32string history_label32;
+    };
 
     bool shown_ = false, started_profiler_ = false, log_ = false, capturing_ = false;
     uint64_t seen_session_ = 0;
     uint64_t seen_ = 0;
     uint64_t capture_session_ = 0;
     uint64_t capture_start_tick_ = 0;
+    uint64_t capture_start_frame_ = 0;
     double capture_start_s_ = 0.0;
     std::string status_;
     double status_until_ = 0.0;
@@ -192,6 +223,7 @@ private:
     std::vector<GpuFrameRecord> log_gpu_;
     std::vector<FrameTimes> capture_frames_;
     std::vector<GpuFrameRecord> capture_gpu_;
+    mutable BuildCache build_cache_;
 };
 
 }  // namespace alamo_game_app

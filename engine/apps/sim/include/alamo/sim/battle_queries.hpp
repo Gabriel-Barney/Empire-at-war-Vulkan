@@ -22,7 +22,6 @@ struct BattleQueries {
     tactical::QueryContext presence_query;  // #365: imposing_presence scratch (one per query site)
     tactical::QueryContext explosion_query;  // #362: explosion_flinch scratch
     mutable std::optional<uint64_t> infantry_category;  // GameObjectCategoryType "Infantry" bit (lazy; ~0 = unknown)
-    std::vector<float> force_disable_range;  // per type (Disable_Force_Abilities_Range), filled on first use
     std::vector<uint8_t> vr_cache;  // victory_relevant() per type
 };
 

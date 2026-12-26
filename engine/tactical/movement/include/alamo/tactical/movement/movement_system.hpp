@@ -148,6 +148,7 @@
 #include "alamo/tactical/movement/path_around.hpp"
 #include "alamo/tactical/movement/space_avoid.hpp"
 #include "alamo/tactical/movement/space_path.hpp"
+#include "alamo/tactical/movement/stable_rows.hpp"
 #include "alamo/tactical/movement/unit_params.hpp"
 #include "alamo/tactical/movement/unit_view.hpp"
 #include "alamo/tactical/spatial_tree.hpp"
@@ -201,6 +202,10 @@ public:
     std::vector<ObjectId> unit_ids() const;
     UnitView view(ObjectId id) const;
     float speed_of(ObjectId id) const;  // view(id).speed (0 for an unknown id)
+    LocomotorKind locomotor_of(ObjectId id) const {  // view(id).locomotor
+        const int32_t i = find(id);
+        return i < 0 ? LocomotorKind::Default : columns_.locomotor[static_cast<size_t>(i)];
+    }
     bool has_goal_of(ObjectId id) const;  // view(id).has_goal (false for an unknown id)
     // Drawn attitude (read-only; FIGHTER_FLYING §1.1 O = (roll, pitch, yaw), degrees): space fighters - the fighter
     // orientation's roll and pitch (wrap180; may exceed +-90 between pitch folds); land flyers - the roll (lean) and
@@ -900,11 +905,17 @@ private:
     bool water_ = false;         // set_water_plane
     float water_height_ = 0.0f;
     SpaceOccupancy space_;
-    std::vector<Unit> units_;  // ascending id
-    std::vector<ObjectId> unit_ids_;  // units_[i].d.id beside units_ (find() searches these); every change to units_ updates it
-    // find()'s direct table: units_ index by id for ids in [0, kDirectIds) (-1: none); other ids use unit_ids_
+    StableRows<Unit> units_;  // ascending id
+    // Copies of two fields beside units_ (row i = units_[i]), for a lookup or a pass that skips most units without reading
+    // their records. Every change to units_ or to one of these fields updates them.
+    struct UnitColumns {
+        std::vector<ObjectId> id;              // d.id; find() searches these
+        std::vector<LocomotorKind> locomotor;  // d.locomotor (locomotor_of, set_locomotor)
+    } columns_;
+    // find()'s direct table: units_ index by id for ids in [0, kDirectIds) (-1: none); other ids use columns_.id
     static constexpr ObjectId kDirectIds = 1 << 22;  // limit: guard direct-table ids (16 MiB at most; larger ids still found)
     std::vector<int32_t> slot_by_id_;
+    void set_locomotor(Unit& u, LocomotorKind kind);
     void reindex_from(size_t first);  // the direct table's entries of units_[first..] (after an insert or erase there)
     SpatialTree tree_;
     mutable QueryContext qctx_;

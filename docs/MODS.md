@@ -728,13 +728,13 @@ of one file never ran (`run_coverage`; same-named functions of different scripts
 kind (`quirk_comments`); the same (class, tag) (`value_census`, `reader_sites`, already one finding each). A swept
 type with Lua errors and other failed invariants gives one finding per Lua error (weighted by its stage, as a `script`
 finding is) and one for the rest. `subject_count` sums `count` (the findings before grouping); `audit.md` shows it beside a family's count when
-the two differ. On Thrawn's Revenge the 28 types whose scripts fail at `ModContentLoader.lua:153` (#1855) are one finding.
+the two differ.
 
 **Settled verdicts** (#1868). `tools/modaudit/settled.json` (`alamo.audit_settled` version 1, `entries`) records
 findings someone has checked against the port and docs/re, so no audit of any mod ranks them again. An entry:
 `family`, `kind` (optional: any kind), `subject`, `match` (`exact`, the default, or `contains`), `verdict`
 (`matches_retail`, `mod_side` or `port_bug`), `issue` (a port bug's issue number, and only a port bug's), `evidence`
-(an RVA, a docs/re section, a file and line: why the verdict holds), `date` and `setups` (the corpus keys the verdict
+(an RVA, a docs/re section, a file and line: why the verdict holds), `types` (optional: the entry settles a finding only when it names no other type, for an error text many scripts can raise), `date` and `setups` (the corpus keys the verdict
 was reached on). The subject is compared, case ignored, with the finding's (class, tag) as `Class.Tag` (`value_census`,
 `reader_sites`), its binding (`call_shapes`), the unreached content's name (`run_coverage`), its error text, else its
 type (`sweep`), or its comment text (`quirk_comments`, as the mod wrote it: without a group's count or the unloaded
@@ -927,19 +927,22 @@ any other type three units. `--game` (or `ALAMO_FOC_DATA`) with the mod argument
    are missing;
 3. while a weapon has not fired (a hardpoint whose fire cone faces another way), moves the target group behind the
    group, then to its left and right, with a new target group when the last one is dead;
-4. when a weapon still has not fired or the group dealt no damage, switches the abilities off (locked S-foils hold
-   fire) and attacks a plain target beside it instead, so that it has to turn or aim: the toughest type of the kind that
-   every shot can hit (`Collidable_By_Projectile_Living`, `Is_Valid_Target`) and that is no hero and has no ability, one
-   that does not fly and then one that does (shots pass through a group whose own type is not collidable, some types
-   ward them off, and a bomb does not fire at fighters);
+4. when a weapon still has not fired or the group dealt no damage, fields the group anew (the fight before may have cost
+   it members, and locked S-foils hold their fire) and attacks a plain target on its left instead, so that it has to turn
+   or aim: the toughest type of the kind that every shot can hit and hurt (`Collidable_By_Projectile_Living`,
+   `Is_Valid_Target`, not `Immune_To_Damage`) and that is no hero and has no ability, one that does not fly and then one
+   that does (shots pass through a group whose own type is not collidable, some types ward them off, and a bomb does not
+   fire at fighters); while that does not help, the target stands on the group's right and then ahead of it, within the
+   shortest range of the hard points that have not fired. A type that passes only here is listed in the audit's
+   `plain_target` figure: its pass says less;
 5. waits (up to 1800 frames) for an ability that lets a member take no damage to run out, deals every member and target
-   damage it cannot survive, twice (a squadron leader passes the first on, `Redirect_Damage_To_Teammates`), then removes
+   damage it cannot survive (a survivor with `Redirect_Damage_To_Teammates`, which passed that hit on, once more), then removes
    every live unit of both sides (what the group spawned or left behind included).
 
 | Invariant | Fails when |
 |---|---|
 | `created` | the spawn made no battle unit |
-| `moved` | a member the order sent off did not leave its spot, or no order sent one off |
+| `moved` | a member the order sent off did not leave its spot within 1800 frames, or no order sent one off (a member the order left where it stood is not judged) |
 | `stuck` | a member kept its move goal for 150 frames without changing place or turning (a walker turns on the spot before it walks: one full turn counts) |
 | `speed` | the group moved faster than its fastest member's data allows (below) |
 | `fired:<type>/<weapon>` | a weapon of a member never fired (the hardpoint, or `<unit weapon>`, as `alamo.run_coverage` names it) |
@@ -976,9 +979,9 @@ lower a hit), so a lead is a value the data cannot produce.
 
 | Measure | Measured | Expected from the data | Fails when |
 |---|---|---|---|
-| `speed` | the best 15-frame average speed of the movers' centre while every one has its move goal (the members' pushes on each other cancel; a group still slowing from its hyperspace arrival is measured from its first frame at or under the expected speed) | the fastest member's `Max_Speed` from the type database (x 1.5 for a squadron member, which flies back to its station that much faster: `0x5c9e90`, `0x5cedf0`) x the mode's `Object_Max_Speed_Multiplier_Land` / `_Space` x its speed factor at that frame (an aura can change it on the move), or a land team member's team speed (its team's slowest raw `Max_Speed` x the multiplier x the container's factor), the largest over the move | measured > expected x 1.05 (no lower bound: a slow-accelerating capital ship does not reach its speed on a 600-unit move) |
+| `speed` | the best 15-frame average speed of the movers' centre while every one has its move goal, a squadron counted by its leader (a lagging wingman has no speed limit, `0x5ca4c0`) (the members' pushes on each other cancel; a group still slowing from its hyperspace arrival is measured from its first frame at or under the expected speed) | the fastest member's `Max_Speed` from the type database x the mode's `Object_Max_Speed_Multiplier_Land` / `_Space` x its speed factor at that frame (an aura can change it on the move), or a land team member's team speed (its team's slowest raw `Max_Speed` x the multiplier x the container's factor), the largest over the move | measured > expected x 1.05 (no lower bound: a slow-accelerating capital ship does not reach its speed on a 600-unit move) |
 | `shot_damage` | each hit (Take_Damage `after_multipliers`, before shields and armour) of a projectile the weapon fires; the hit that came closest to (or furthest over) the most | most: the weapon's `Projectile_Damage` override (else the projectile's) or its blast damage, whichever is larger, x the shooter's `CAUSE_DAMAGE` and the victim's `TAKE_DAMAGE` multipliers x `damage_multiplier` of their damage and defense lists, as they stood before or after the tick of the hit, x the largest diminishing-firepower factor the spline gives; least: the direct damage at the first-hit factor, none for a projectile with a blast (a blast hit falls off and is split over the victim's hard points) | measured > most x 1.02, or measured < least x 0.5 |
-| `fire_rate` (`interval`) | in frames, the gap between two shots of one hard point instance | the least recharge the formulas give at the earlier shot's W and F: `hp_full_recharge` at `Fire_Min_Recharge_Seconds`, or `hp_pulse_recharge` inside a burst | measured < expected - 1 |
+| `fire_rate` (`interval`) | in frames, the gap between two shots of one hard point instance | the least recharge the formulas give at the earlier shot's W and F (the smaller of those before and after its tick): `hp_full_recharge` at `Fire_Min_Recharge_Seconds`, or `hp_pulse_recharge` inside a burst | measured < expected - 1 |
 | `range` | the XY distance from where the shot's projectile set off to the target's centre | `fire_range` (`Fire_Range_Distance` x (1 + list 8)) + 2 x the target's radius (the range test's term and an aim point on the hull) + one frame of the projectile's flight | measured > expected x 1.02 |
 
 A special weapon (`HARD_POINT_WEAPON_SPECIAL`) fires only charged, at its Blast ability's `Damage_Multiplier`, and a
@@ -994,7 +997,7 @@ reading of `Unit_Abilities_Data`) through the port's ability code:
 |---|---|---|---|
 | `stats` (`change` per `Mod_Multiplier` kind) | when the ability goes on, the member's `Mod_Multiplier` of each kind its record gives a bonus (`SPEED`, `CAUSE_DAMAGE`, `TAKE_DAMAGE`, `FIRE_RATE`, ...), after over before | the record's bonus | more than 0.1 % off |
 | `duration` | frames from going on to going off when its countdown ran to the end | `Countdown::start_active` of `Expiration_Seconds` (frames = int(FPS x seconds)) | more than one frame off |
-| `recharge` | frames from running out to its countdown back at 0 | `Countdown::start_recharge` of `Recharge_Seconds` x (1 + list 9 of its own modifier set) | more than one frame off |
+| `recharge` | frames from running out to its countdown back at 0 | `Countdown::start_recharge` of `Recharge_Seconds` x (1 + list 9 of its own modifier set); a squadron member may instead have the recharge of an end one tick early (`0x42f460`, `0x42f320`) | more than one frame off |
 
 A stat is measured only when no other ability of the member switched that tick, and only for the type's first two
 `Unit_Abilities_Data` entries: the game reads `Mod_Multiplier` from those alone (`AbilitySystem::sync_combat`), so a bonus
@@ -1006,7 +1009,7 @@ here. On Forces of Corruption (2026-12-17, the same maps) no ability measurement
 
 `--sweep-out FILE` writes the `alamo.sweep` document: `schema`, `version`, `run`, `kind`, `map`, `types`
 [{`type`, `classes`, `skipped` (the invariants its classes skip, in table order), `fielded`, `moved` (`null`: nothing can move), `stuck`, `speed`, `weapons` [{`type`, `weapon`, `shots`, `shot_damage`, `interval`, `range`}],
-`abilities` [{`ability`, `used`, `duration`, `recharge`, `stats` [{`stat`, `change`}]}], `damage`, `plain_target` (the last plain target that took some, empty: only the group's own type did), `survivors`, `non_finite`, `lua_errors`, `lua_texts` (the first three distinct error texts, object ids stripped), `error`, `failed`}], in type
+`abilities` [{`ability`, `used`, `duration`, `recharge`, `stats` [{`stat`, `change`}]}], `damage`, `plain_target` (the last plain target that took some, or that a weapon silent until then fired at; else empty), `survivors`, `non_finite`, `lua_errors`, `lua_texts` (the first three distinct error texts, object ids stripped), `error`, `failed`}], in type
 order. A measured value is `null` when it was not measured, else {`measured`, `expected`} and, for `shot_damage`,
 `least` when the data gives one. It holds no timing or worker count, and the sweep is the only thing in its battle, so every worker count writes
 the same bytes. `FILE.progress` records each group before it is fielded and its result after; `--sweep-resume` keeps
@@ -1017,15 +1020,17 @@ setup) takes the setup's stack as `alamo_mod_check --resolve` resolves it, its m
 `land_map` when the stack mounts it, else the first skirmish map of the kind as the corpus runner picks one: the Official
 tab first, the mod's own maps first) and, without `--out`, writes `space.sweep.json` / `land.sweep.json`
 (`space.scripts.sweep.json` with `--scripts`) to the setup's newest corpus folder (`<corpus root>/<date>/<setup>/`,
-today's when there is none), where `run_audit.py --setup` reads it. `--sweep synthetic` sweeps twelve types on a box map:
+today's when there is none), where `run_audit.py --setup` reads it. `--sweep synthetic` sweeps fifteen types on a box map:
 `SWP_Dud_Frigate` has a weapon that can never reach a target, `SWP_Stalled_Frigate` is too slow to leave its spot,
 `SWP_Spawner_Dummy`, as slow, is a `self_destruct` dummy and the sweep reads `SWP_Misread_Corvette`'s `Max_Speed` at half
 (a test-only misread, as a port that misread the tag would), so it fails `speed`; `SWP_Turbo_Corvette`'s `TURBO` (x1.5
 `SPEED` for 2 s, 3 s recharge) passes its ability measurements and `SWP_Misread_Turbo_Corvette`, whose `TURBO` the
 sweep reads with half its bonus and duration, fails `ability_effect` and `ability_duration`; `SWP_Ghost_Corvette` (not
-collidable), `SWP_Warded_Corvette` (`INVULNERABILITY`), `SWP_Assignment` (`galactic`) and `SWP_Squadron` pass (ctest `alamo_headless_sweep`, which also crashes a sweep on
+collidable) and `SWP_Choosy_Corvette` (one gun does not fire at corvettes) pass only with the plain target;
+`SWP_Warded_Corvette` (`INVULNERABILITY`), `SWP_Assignment` (`galactic`) and `SWP_Squadron` pass (ctest `alamo_headless_sweep`, which also crashes a sweep on
 purpose with `--sweep-exit-at NAME` and resumes it). The sweep findings are leads like the other families: a weapon an ability
-switches on, or one that only fires at a target class the mirror group is not, fails `fired` without a fault.
+switches on, one that fires at a target class neither the mirror group nor the plain targets are, or one the target
+never comes into the arc of (the nose guns of the Executors, about 2000 units ahead of the hull's middle), fails `fired` without a fault.
 
 **Scripted objects.** `--sweep-scripts` (`sweep.py --scripts`) sweeps the scripted object types instead of the unit
 groups (#1858, `alamo/sim/battle_script_sweep.hpp`). The load report runs each script's main chunk alone, with no
@@ -1047,9 +1052,9 @@ scripted-object sweep's `types` are empty. The audit makes one finding per disti
 or sweep raised it, with its file and line, the scripts and the types (`count`): a script that does not load or whose
 `Base_Definitions` fails weighs 4, a thread error or a `SCRIPT ERROR` message 3, an error of the release only 2; a type
 that crashed the process or threw is one finding of its own. `--sweep synthetic --sweep-scripts` sweeps five scripted
-markers: `SWP_Scoring_Reader`, whose top level reads a GlobalValue the synthetic scoring script sets (it fails to load
-while #1855 is open), two types sharing a script whose `Base_Definitions` fails, one whose `main` fails at its first
-resume, and a clean one (`alamo_headless_sweep`, `alamo_modaudit_sweep_tests`). A script that expects a player, a map
+markers: `SWP_Scoring_Reader`, whose top level reads a GlobalValue the synthetic scoring script sets (#1855), two types
+sharing a script whose `Base_Definitions` fails, one whose `main` fails at its first resume, and a clean one
+(`alamo_headless_sweep`, `alamo_modaudit_sweep_tests`). A script that expects a player, a map
 object or a story its battle does not have fails here without a fault: on Thrawn's Revenge (2026-12-17) the main-menu
 battle controllers and the instant-action spawners do.
 

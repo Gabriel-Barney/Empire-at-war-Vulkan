@@ -103,6 +103,7 @@ void LiveBattleReadView::drop_half_extents(uint32_t type, float& hx, float& hy) 
 
 std::vector<BattleReadView::IconLink> LiveBattleReadView::icon_links() const { return b_->icon_links(); }
 BattleReadView::UnitHudStatus LiveBattleReadView::unit_hud_status(ObjectId id) const { return b_->unit_hud_status(id); }
+bool LiveBattleReadView::unit_bribed(ObjectId id) const { return b_->unit_bribed(id); }
 bool LiveBattleReadView::can_attack(ObjectId id) const { return b_->combat().can_attack(static_cast<tactical::combat::ObjectId>(id)); }
 bool LiveBattleReadView::has_movement(ObjectId id) const { return b_->movement().has_unit(id); }
 tactical::movement::UnitView LiveBattleReadView::movement_view(ObjectId id) const { return b_->movement().view(id); }
