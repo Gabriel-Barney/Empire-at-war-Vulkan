@@ -463,9 +463,8 @@ private:
     Pose ov_from_{1000, 50, 55};
     float ov_t_ = 1.0f;
     float ov_clicks_ = 0.0f;
-    double ov_click_start_ = -1e30;
     static constexpr double kOverviewLockout = 26.0 / 30.0;  // seconds; retail counts 26 logic frames, which stand still in a pause
-    double zoom_out_time_ = -1e30;  // the last notch out below the maximum distance
+    double ov_click_start_ = -1e30;  // the counted notches' window; the end of the lockout after a notch that still zoomed
     uint32_t ov_changes_ = 0;
     double time_ = 0.0;
     // terrain

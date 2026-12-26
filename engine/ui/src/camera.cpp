@@ -647,10 +647,8 @@ void TacticalCameraController::zoom(float notches) {
     if (notches < 0.0f) {
         if (dist_.value < c_.distance_max - 0.5f) {
             ov_clicks_ = 0.0f;
-            zoom_out_time_ = time_;
-        } else if (time_ - zoom_out_time_ < kOverviewLockout) {
-            ov_clicks_ = 0.0f;
-        } else {
+            ov_click_start_ = time_ + kOverviewLockout;
+        } else if (time_ >= ov_click_start_) {
             overview_click(-notches);
         }
     }
