@@ -246,9 +246,9 @@ void test_space_entry() {
     start.eye = eye(start);
     CinematicView view;
     auto space = alamo::ui::space_mode_defaults();
-    space.distance_default = 1000;
     space.distance_max = 2900;
     alamo::ui::TacticalCameraController camera(space);
+    camera.set_distance(1000);
     view.begin_entry(camera, alamo::objects::kNoObjectId);
     CHECK(near(camera.distance(), 1000));
     view.begin_entry(camera, 42);

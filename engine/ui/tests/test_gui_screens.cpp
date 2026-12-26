@@ -250,6 +250,7 @@ void test_targeting() {
     CHECK(ability_target_kind(10) == TargetKind::None);  // LURE
     CHECK(ability_target_kind(12) == TargetKind::None);  // AVOID_DANGER
     TacticalCameraController cam;  // space defaults: the screen centre looks at the origin
+    cam.set_distance(1000.0f);      // half a pixel is less than 1 there
     OrderContext ctx;
     ctx.mode = UiMode::Space;
     ctx.local_player = 0;
