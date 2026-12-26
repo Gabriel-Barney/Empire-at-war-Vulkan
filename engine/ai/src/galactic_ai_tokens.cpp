@@ -48,8 +48,7 @@ void GalacticSimTokenResolver::clear_cache() {
         std::lock_guard<std::mutex> lock(sh.mu);
         sh.entries.clear();
         sh.dirty.clear();
-        sh.crc_digests.clear();
-        sh.crc_digests_valid = false;
+        sh.reset_chunks();
     }
     ++epoch_;
 }
