@@ -50,11 +50,10 @@ void App::planet_popup_state(const render::GalacticPanelSnapshot& panels, Planet
         e.abilities.clear();
         e.description = ui::text_or_port(&ui_.text, "TEXT_ENCYCLOPEDIA_PLANET_DESTROYED", U"Destroyed");
     }
-    const int32_t structures = static_cast<int32_t>(ps->structures.size());
     ui::EncyclopediaEntry::PipRow space{"i_bar_icons_space.tga", 0, ti ? ti->max_space_base : 0};
     if (ps->can_see(PI::StarbaseLevel)) space.filled = ps->starbase_level;
     ui::EncyclopediaEntry::PipRow land{"i_bar_icons_land.tga", 0, ti ? ti->ground_structure_slots : 0};
-    if (ps->can_see(PI::GroundBaseLevel) && ps->ground_base_level > 0) land.filled = structures;
+    if (ps->can_see(PI::GroundBaseLevel)) land.filled = ps->ground_structure_count();
     e.pip_rows = {space, land};
     e.pip_color = panel_faction_rgba(panels, ps->map_owner, false, ui::Rgba8{192, 192, 192, 255});
     // #724 (0x2e2910 [H]): a corrupted planet seen by a faction without Benefits_From_Corruption gets a subtitle under the

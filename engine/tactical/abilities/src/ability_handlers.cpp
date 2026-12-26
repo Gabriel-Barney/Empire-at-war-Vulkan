@@ -207,6 +207,10 @@ bool AbilitySystem::team_gates(Obj& o, uint32_t t, uint32_t frame) {
     return can(o, t, false, true, frame);
 }
 
+void AbilitySystem::stop_hold(ObjectId id, uint32_t frame) {
+    if (!host_.stop_hold_now || !host_.stop_hold_now(id, frame)) stop_order(id, frame, kStopHold);
+}
+
 void AbilitySystem::h_deploy(Obj& o, bool on, uint32_t frame) {
     // 0x3a1ce0 [H flow, M names]: the unit stops; on -> deploy (DeployedBehavior, host), off -> undeploy. No countdown.
     const bool ok = team_gates(o, kDeploy, frame);
@@ -218,7 +222,7 @@ void AbilitySystem::h_deploy(Obj& o, bool on, uint32_t frame) {
     // a Mobile Defense Unit before its Build. With a host, the leave and adopt run here, in this call, before
     // Walk Deploy as in 0x3a1ce0; queued, a stale land attack block re-planned the unit in the services between the
     // activation (a Lua Activate_Ability between ticks) and the event pass, which undeployed it in the deploy's first frame.
-    if (!host_.stop_hold_now || !host_.stop_hold_now(o.id, frame)) stop_order(o.id, frame, kStopHold);
+    stop_hold(o.id, frame);
     // TRU1 t03 (MOVEMENT §3.2 "Deploy(true)", legacy docs/re/TRU1_GRAVITY_FIELD.md): the Walk locomotor refuses to start a deploy
     // while the unit is in a gravity control field (obj +0x3a1 bit 0x40); the stop above still happened. With a movement
     // host the locomotor refuses it too (MovementSystem deploy_block, every route); this copy covers the host-less path.

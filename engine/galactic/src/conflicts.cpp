@@ -454,7 +454,7 @@ float ConflictManager::overrun_strength(const ConflictInfo& rec, bool defender, 
     if (!space) {
         // + every D+0x158 structure's power, then + 0x4b8000(D, all bits), both in list order and float.
         for (ObjectHandle st : p.structures) {
-            if (!sim_->store().alive(st)) continue;
+            if (!sim_->is_live_ground_structure(st)) continue;
             const auto t = static_cast<uint32_t>(sim_->store().type(st));
             if (t < types.size()) s += types[t].ai_combat_power;
         }
@@ -530,7 +530,7 @@ bool ConflictManager::land_invade(PlanetIndex planet, std::vector<ObjectHandle> 
     const auto& store = sim_->store();
     if (defender == kNoPlayer) {
         for (ObjectHandle s : p.structures)  // ground-base owner when the base level > 0
-            if (store.alive(s)) {
+            if (sim_->is_live_ground_structure(s)) {
                 defender = store.owner(s);
                 break;
             }
@@ -603,7 +603,7 @@ bool ConflictManager::validate(const ConflictInfo& c) const {
     const std::vector<ObjectHandle> cargo = orbit_cargo(c.planet, c.attacker);
     for (ObjectHandle u : c.units) att = att || std::find(cargo.begin(), cargo.end(), u) != cargo.end();
     def = !surface_units(c.planet, c.defender).empty();
-    for (ObjectHandle s : p.structures) def = def || (sim_->store().alive(s) && sim_->store().owner(s) == c.defender);
+    for (ObjectHandle s : p.structures) def = def || (sim_->is_live_ground_structure(s) && sim_->store().owner(s) == c.defender);
     return att && def;
 }
 

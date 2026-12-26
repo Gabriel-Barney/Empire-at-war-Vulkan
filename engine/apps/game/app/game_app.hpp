@@ -922,10 +922,11 @@ private:
     // the session's galaxy / running tactical battle, nullptr without a session.
     const galactic::GalacticSim* galaxy() const { return session_ ? session_->galaxy() : nullptr; }
     const sim::TacticalBattle* battle() const override { return session_ ? session_->battle() : nullptr; }
-    // the HUD icon of type `t` ("" when out of range), and the battle-end dialog's loss rows (owner -> type -> count;
-    // `me`'s rows to your_losses, every other owner's to enemy_losses), shared by the tactical and auto-resolve ends.
+    // the HUD icon of type `t` ("" when out of range), and the battle-end dialog's figures and loss lists, shared by the
+    // tactical and auto-resolve ends.
     std::string type_icon(size_t t) const { return t < ui_.hud_types.size() ? ui_.hud_types[t].icon_name : std::string(); }
-    void add_loss_rows(ui::BattleEndInfo& info, const game::BattleLosses& lost, int32_t me) const;
+    game::ArUnitRecord summary_record(int32_t owner, uint32_t type, bool destroyed) const;
+    void add_losses(ui::BattleEndInfo& info, std::span<const game::BattleLossRecord> dead, int32_t me) const;
     std::string local_faction() const;
     std::string_view battle_terrain() const;  // the running battle's music / ambience key ("" without a battle)
     bool crc_check();

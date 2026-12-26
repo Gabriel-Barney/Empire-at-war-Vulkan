@@ -2530,6 +2530,64 @@ void test_scan_range_query() {
 
 namespace bo3split {
 
+void test_current_target_kept() {
+    // #1823 (Service_Space 0x633ae0, Service_Land 0x634810): a current target that still passes 0x567c50 stays when the scan
+    // finds nothing, and another pick replaces it only by the replacement rule 0x567110. None of the targets scores 1.0,
+    // which would skip the scan.
+    const auto next_scan = [](TargetWorld& t) {
+        while (t.w.frame < t.w.sys->next_scan(1)) t.w.tick();
+        t.w.tick();
+    };
+    {  // chased beyond the scan cube: kept while the formation accepts it, dropped at the first scan after that
+        TargetWorld t;  // attacker R 1000
+        t.w.add(1, t.attacker, 0, Vec3{0, 0, 0});
+        t.w.add(2, t.fighter, 1, Vec3{1500, 0, 0});
+        bool far_cube = true, accepted = true;
+        alamo::test::engagement_of(*t.w.sys).scan_range_fn = ([&](ObjectId, ObjectId c, float, float& rr) -> uint8_t {
+            rr = 800.0f;
+            return (c == kNoObject ? far_cube : accepted) ? 1 : 0;
+        });
+        t.w.sys->set_flag(1, kUnitScanQuery, true);
+        t.w.tick();
+        CHECK(t.w.sys->auto_target(1) == 2);
+        far_cube = false;
+        next_scan(t);
+        CHECK(t.w.sys->auto_target(1) == 2);
+        accepted = false;
+        next_scan(t);
+        CHECK(t.w.sys->auto_target(1) == kNoObject);
+    }
+    {  // an ordinary ship: a target that leaves its range is dropped
+        TargetWorld t;
+        t.w.add(1, t.attacker, 0, Vec3{0, 0, 0});
+        t.w.add(2, t.fighter, 1, Vec3{300, 0, 0});
+        t.w.tick();
+        CHECK(t.w.sys->auto_target(1) == 2);
+        t.w.sys->set_position(2, Vec3{3000, 0, 0});
+        next_scan(t);
+        CHECK(t.w.sys->auto_target(1) == kNoObject);
+    }
+    {  // two hostile players: whichever is scanned last, the farther equal does not take over; a closer one does
+        TargetWorld t(0.0f, 3);
+        t.w.add(1, t.attacker, 0, Vec3{0, 0, 0});
+        t.w.add(2, t.fighter, 1, Vec3{300, 0, 0});
+        t.w.tick();
+        t.w.add(3, t.fighter, 2, Vec3{600, 0, 0});
+        for (int scan = 0; scan < 12; ++scan) {
+            next_scan(t);
+            CHECK(t.w.sys->auto_target(1) == 2);
+        }
+        t.w.trees.remove(3);
+        t.w.sys->remove_unit(3);
+        t.w.add(4, t.fighter, 2, Vec3{100, 0, 0});
+        for (int scan = 0; scan < 12; ++scan) next_scan(t);
+        CHECK(t.w.sys->auto_target(1) == 4);
+    }
+}
+}  // namespace bo3split
+
+namespace bo3split {
+
 void test_shared_team_target() {
     // S8 t17 (FIGHTER_FLYING §4.10 B, 0x406370): members 11 / 12 / 30 of squadron 50. 11 and 12 scanned before any enemy
     // was there (their next scans are not due); 30 then scans with an empty target and picks 20: every member without a

@@ -78,6 +78,15 @@ struct TargetBlob {
     float color[4] = {1, 1, 1, 1};
 };
 
+// #1824: a model shown at the cursor while a reserve is dragged onto the map.
+struct DropUnit {
+    objects::TypeIndex type = objects::kNone;
+    int32_t owner = -1;
+    Vec3 position{};
+    float yaw_deg = 0.0f;
+    float light[3] = {1, 1, 1};
+};
+
 class PreviewQueryChannel;
 
 // What the host knows of the battle this frame.
@@ -88,6 +97,7 @@ struct TargetingContext {
     bool space = false;
     bool controls_locked = false;                       // the story's control lock
     const galactic::FactionRules* faction = nullptr;    // the local faction (blob styles); null: no blob
+    const objects::GameObjectTypes* types = nullptr;    // null: no drop models
     std::function<bool(float, float)> fog_visible;      // #1934: published FOW check (true = visible / not fogged)
     std::function<bool(float, float, uint32_t)> passable_at;  // #1934: published land passability check
     PreviewQueryChannel* preview_channel = nullptr;
@@ -152,6 +162,7 @@ public:
     void toggle_aim(const TargetingContext& ctx, SpaceAim aim, bool hotkey);
     TargetingResult update_world(const TargetingContext& ctx, const TargetingInput& in, const TargetingQueries& q);
     const std::optional<TargetBlob>& drop_blob() const { return drop_blob_; }
+    const std::vector<DropUnit>& drop_units() const { return drop_units_; }
     bool drop_valid() const { return picks_.is(WorldPick::Reinforcement) && drop_valid_; }
 
     // A strike's toggle (`strike` = BombingRun or Bombardment; anything else does nothing).
@@ -172,6 +183,7 @@ private:
     void preview_ability(const TargetingContext& ctx, const TargetingInput& in, const TargetingQueries& q);
     std::vector<TargetBlob> rings_;
     std::optional<TargetBlob> drop_blob_;
+    std::vector<DropUnit> drop_units_;
     bool drop_valid_ = false;
     WorldPicks picks_;
     std::optional<TargetBlob> strike_blob_;

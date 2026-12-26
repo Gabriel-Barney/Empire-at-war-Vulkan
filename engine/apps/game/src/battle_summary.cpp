@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <utility>
 
 #include "alamo/core/hash.hpp"
 #include "alamo/objects/enums.hpp"
@@ -32,9 +34,22 @@ int64_t battle_end_bounty_shown(int64_t collected, bool benefits_from_corruption
     return collected > 0 || benefits_from_corruption ? std::max<int64_t>(collected, 0) : -1;
 }
 
-BattleLosses tally_battle_losses(std::span<const BattleLossRecord> dead) {
-    BattleLosses out;
-    for (const BattleLossRecord& r : dead) ++out[r.owner][r.type];
+std::array<LossList, 2> list_battle_losses(std::span<const BattleLossRecord> dead, int32_t local_player,
+                                           const std::function<LostType(uint32_t)>& describe) {
+    std::map<std::u32string, LossRow> units[2], heroes[2];
+    for (const BattleLossRecord& r : dead) {
+        if (r.owner < 0) continue;
+        LostType t = describe(r.type);
+        if (t.score_cost <= 0) continue;
+        const size_t side = r.owner == local_player ? 0 : 1;
+        LossRow& row = (t.named_hero ? heroes : units)[side].try_emplace(std::move(t.name), LossRow{r.type, 0}).first->second;
+        ++row.count;
+    }
+    std::array<LossList, 2> out;
+    for (size_t side = 0; side < 2; ++side) {
+        for (const auto& [name, row] : units[side]) out[side].units.push_back(row);
+        for (const auto& [name, row] : heroes[side]) out[side].heroes.push_back(row);
+    }
     return out;
 }
 

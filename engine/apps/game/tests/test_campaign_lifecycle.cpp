@@ -12,6 +12,7 @@
 //        pre-conflict galaxy, conflict prompt (Vote), mid-battle (Space), post-write-back galaxy, post-auto-resolve.
 //      Compares uninterrupted play vs save/continue for admitted command bytes, per-tick CRCs, published
 //      GalacticPanelSnapshot digests, and final outcomes.
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -422,11 +423,22 @@ const render::GalacticFleetPanelSnap::FleetEntry* find_player_fleet_at(const ren
     return nullptr;
 }
 
-commands::EventData make_invade_event(uint32_t planet_id, std::vector<uint32_t> units = {}) {
-    commands::EventData ev(commands::EventType::Invade);
-    ev.set("planet", planet_id);
-    ev.set_ids("units", std::move(units));
-    return ev;
+// #1821: what the HUD sends for a fleet dropped on a planet's ground forces, on the map and in the organiser.
+commands::EventData land_drop(uint32_t planet_id, uint32_t fleet_id) {
+    return commands::fleet_management_event(commands::kFleetLand, planet_id, fleet_id, commands::kNoObject);
+}
+
+// Every ground company `owner` holds, in fleets and on surfaces, by object id (sorted; a doubled unit shows twice).
+std::vector<uint32_t> ground_companies(const render::GalacticPanelSnapshot& p, int32_t owner) {
+    std::vector<uint32_t> out;
+    for (const auto& f : p.fleets.fleets)
+        for (const auto& m : f.members)
+            if (m.owner == owner && m.ground_unit) out.push_back(m.id);
+    for (const auto& pl : p.planets.planets)
+        for (const auto& u : pl.surface)
+            if (u.owner == owner) out.push_back(u.id);
+    std::sort(out.begin(), out.end());
+    return out;
 }
 
 std::vector<uint32_t> collect_local_battle_units(game::GameSession& s) {
@@ -560,6 +572,27 @@ void test_single_owner_full_campaign_cycle_1937(const CampaignFixture& f) {
     const uint32_t auto_id = p_auto->id;
     const uint32_t fight_id = p_fight->id;
 
+    {  // Fleet and garrison drops of a paused player are dropped, not kept for the resume (0x5af260, 0x3c4460).
+        const auto troops = ground_companies(*panels, me);
+        CHECK(queue.enqueue_control(gen, host.mode_instance(), {game::ControlOpKind::Pause, true}).accepted());
+        for (const commands::EventData& ev :
+             {commands::fleet_management_event(commands::kFleetLaunch, fleet_id, commands::kNoObject, commands::kNoObject),
+              commands::ev::move_object_to_object(fleet_id, auto_id)})
+            CHECK(queue.enqueue(game::build_galactic_order_request(panels.get(), gen, host.mode_instance(), ev)).accepted());
+        CHECK(queue.enqueue_control(gen, host.mode_instance(), {game::ControlOpKind::Resume}).accepted());
+        CHECK(host.wake_controls());
+        const auto acks = wait_replies(queue, 4);
+        CHECK(acks.size() == 4);
+        if (acks.size() == 4) CHECK(acks[0].scheduled() && acks[1].refused() && acks[2].refused() && acks[3].scheduled());
+        for (int i = 0; i < 4; ++i) CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+        panels = host.latest_galactic_panels();
+        CHECK(ground_companies(*panels, me) == troops && find_planet(*panels, "P_Home")->surface.size() == troops.size());
+        CHECK(find_player_fleet_at(*panels, me, find_planet(*panels, "P_Home")->row) != nullptr);
+        p_home = find_planet(*panels, "P_Home");
+        p_auto = find_planet(*panels, "P_Auto");
+        p_fight = find_planet(*panels, "P_Fight");
+    }
+
     // Launch all ground companies at P_Home into our fleet so the fleet can invade P_Auto and P_Fight.
     for (const auto& u : p_home->surface) {
         auto req = game::build_galactic_order_request(
@@ -627,13 +660,18 @@ void test_single_owner_full_campaign_cycle_1937(const CampaignFixture& f) {
     if (panels) {
         const auto* pa = find_planet(*panels, "P_Auto");
         if (pa && pa->owner != me) {
+            const auto troops = ground_companies(*panels, me);
+            CHECK(troops.size() == 2);
+            const auto* over = find_player_fleet_at(*panels, me, pa->row);
+            CHECK(over != nullptr);
             auto req = game::build_galactic_order_request(panels.get(), gen, host.mode_instance(),
-                                                          make_invade_event(auto_id));
+                                                          land_drop(auto_id, over ? over->id : fleet_id));
             CHECK(queue.enqueue(std::move(req)).accepted());
             CHECK(host.wake_controls());
             const auto acks = wait_replies(queue, 1);
             CHECK(acks.size() == 1 && acks[0].scheduled());
             for (int i = 0; i < 6; ++i) CHECK(step_galactic_poll(host, fid, clock_ms) != nullptr);
+            CHECK(ground_companies(*host.latest_galactic_panels(), me) == troops);
         }
         panels = host.latest_galactic_panels();
         const auto* pa_after = panels ? find_planet(*panels, "P_Auto") : nullptr;
@@ -794,9 +832,13 @@ void test_single_owner_full_campaign_cycle_1937(const CampaignFixture& f) {
     // ---- Stage 3: Galaxy -> conflict prompt (Vote) -> Fight (Land battle) -> Galaxy on SAME SimOwner ----
     panels = host.latest_galactic_panels();
     CHECK(panels != nullptr);
+    const auto strike_troops = ground_companies(*panels, me);
+    CHECK(strike_troops.size() == 2);
     {
+        const auto* over = find_player_fleet_at(*panels, me, find_planet(*panels, "P_Fight")->row);
+        CHECK(over != nullptr);
         auto req = game::build_galactic_order_request(panels.get(), gen, host.mode_instance(),
-                                                      make_invade_event(fight_id));
+                                                      land_drop(fight_id, over ? over->id : strike_fleet_id));
         CHECK(queue.enqueue(std::move(req)).accepted());
         CHECK(host.wake_controls());
         const auto acks = wait_replies(queue, 1);
@@ -813,6 +855,7 @@ void test_single_owner_full_campaign_cycle_1937(const CampaignFixture& f) {
         }
     }
     CHECK(saw_land_prompt);
+    CHECK(ground_companies(*panels, me) == strike_troops);
     const uint64_t galaxy_mode_before_land = host.mode_instance();
 
     {
@@ -918,6 +961,110 @@ void test_single_owner_full_campaign_cycle_1937(const CampaignFixture& f) {
                 static_cast<unsigned long long>(galaxy_mode_after_space),
                 static_cast<unsigned long long>(land_battle_mode),
                 static_cast<unsigned long long>(galaxy_mode_after_land));
+}
+
+// #1821, inline mode: the same drops through GameSession. At the battle prompt the invasion is fought or called off.
+void test_land_drop_inline_1821(const CampaignFixture& f, bool fight) {
+    jobs::JobSystem js(jobs::JobSystemConfig{2});
+    game::GameSession s(f.data, js, f.make_campaign_spec(1821));
+    CHECK(s.start());
+    if (!s.started() || !s.galaxy()) return;
+    const galactic::GalacticSim& g = *s.galaxy();
+    const objects::ObjectStore& st = g.store();
+    const int32_t me = s.local_player();
+    const auto id = [&](objects::ObjectHandle h) { return static_cast<uint32_t>(st.id(h)); };
+    const auto row = [&](std::string_view name) {
+        PlanetIndex p = 0;
+        while (p < g.planets().size() && g.map().planets.name[p] != name) ++p;
+        return p;
+    };
+    const PlanetIndex home = row("P_Home"), undefended = row("P_Auto"), defended = row("P_Fight");
+    CHECK(home < g.planets().size() && undefended < g.planets().size() && defended < g.planets().size());
+    const auto run_until = [&](auto&& done, int limit = 2000) {
+        for (int i = 0; i < limit && !done(); ++i) s.tick();
+        return done();
+    };
+    const auto fleet_at = [&](PlanetIndex p) {
+        for (const uint32_t i : g.fleets_at(p, me))
+            if (!g.fleets()[i].moving) return i;
+        return galactic::kNoFleet;
+    };
+    const auto fleet_id = [&](PlanetIndex p) {
+        const uint32_t i = fleet_at(p);
+        CHECK(i != galactic::kNoFleet);
+        return i == galactic::kNoFleet ? commands::kNoObject : id(g.fleets()[i].object);
+    };
+    std::vector<uint32_t> troops;
+    for (const objects::ObjectHandle h : g.planets()[home].surface) troops.push_back(id(h));
+    std::sort(troops.begin(), troops.end());
+    CHECK(troops.size() == 2);
+    const auto held = [&] {  // every ground company of the player, in fleets and on surfaces
+        std::vector<uint32_t> out;
+        for (const galactic::FleetState& fl : g.fleets())
+            if (fl.alive && fl.owner == me)
+                for (const objects::ObjectHandle h : fl.contents)
+                    if (g.rules().types[st.type(h)].kind == galactic::UnitKind::GroundUnit) out.push_back(id(h));
+        for (const galactic::PlanetState& p : g.planets())
+            for (const objects::ObjectHandle h : p.surface)
+                if (st.owner(h) == me) out.push_back(id(h));
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    const auto launch_all = [&](PlanetIndex p) {
+        const uint32_t fleet = fleet_id(p);
+        const std::vector<objects::ObjectHandle> up = g.planets()[p].surface;
+        for (const objects::ObjectHandle h : up)
+            CHECK(s.submit(commands::fleet_management_event(commands::kFleetLaunch, fleet, commands::kNoObject, id(h))).ok());
+        CHECK(run_until([&] { return g.planets()[p].surface.empty(); }, 10));
+    };
+    const auto win_orbit = [&](PlanetIndex from, PlanetIndex to) {  // the space conflict of the arrival, auto-resolved
+        CHECK(s.submit(commands::ev::move_object_to_object(fleet_id(from), id(g.planets()[to].object))).ok());
+        CHECK(run_until([&] { return s.battle_choice_pending(); }));
+        // Contested orbit: with that battle pending the drop is ignored.
+        CHECK(s.submit(land_drop(id(g.planets()[to].object), fleet_id(to))).ok());
+        for (int i = 0; i < 3; ++i) s.tick();
+        CHECK(g.planets()[to].owner != me && held() == troops && s.battles()->conflicts().land_queue().empty());
+        CHECK(s.choose_battle(galactic::BattleChoice::AutoResolve));
+        CHECK(run_until([&] { return !g.paused() && fleet_at(to) != galactic::kNoFleet; }));
+        CHECK(held() == troops);
+    };
+
+    {  // Paused, the fleet and garrison drops are dropped rather than kept for the resume.
+        const uint32_t fleet = fleet_id(home);
+        CHECK(s.set_paused(true));
+        for (int i = 0; i < 2; ++i) {  // before and after the pause has drained
+            CHECK(!s.submit(commands::fleet_management_event(commands::kFleetLaunch, fleet, commands::kNoObject, commands::kNoObject)).ok());
+            CHECK(!s.submit(land_drop(id(g.planets()[home].object), fleet)).ok());
+            CHECK(!s.submit(commands::ev::move_object_to_object(fleet, id(g.planets()[undefended].object))).ok());
+            s.tick();
+        }
+        CHECK(s.paused() && s.set_paused(false));
+        for (int i = 0; i < 4; ++i) s.tick();
+        CHECK(g.planets()[home].surface.size() == 2 && fleet_id(home) == fleet);
+    }
+    launch_all(home);
+    win_orbit(home, undefended);
+    CHECK(s.submit(land_drop(id(g.planets()[undefended].object), fleet_id(undefended))).ok());
+    CHECK(run_until([&] { return g.planets()[undefended].owner == me; }, 60));
+    CHECK(g.planets()[undefended].surface.size() == 2 && held() == troops && !s.in_battle());
+
+    launch_all(undefended);
+    win_orbit(undefended, defended);
+    const auto land_prompt = [&] {
+        return s.battle_choice_pending() && !s.battles()->conflicts().land_queue().empty();
+    };
+    CHECK(s.submit(land_drop(id(g.planets()[defended].object), fleet_id(defended))).ok());
+    CHECK(run_until(land_prompt, 60));
+    CHECK(held() == troops);
+    if (fight) {
+        CHECK(s.choose_battle(galactic::BattleChoice::Fight));
+        CHECK(run_until([&] { return s.in_battle(); }, 60));
+        CHECK(s.battle() && !s.battle()->is_space());
+        return;
+    }
+    CHECK(s.choose_battle(galactic::BattleChoice::Retreat));  // called off: nobody lands, nobody is lost
+    CHECK(run_until([&] { return s.battles()->conflicts().land_queue().empty() && !g.paused(); }, 600));
+    CHECK(g.planets()[defended].owner != me && held() == troops && !s.in_battle());
 }
 
 // ------------------------------------------------------------------ 2. Transition Saves & Save/Continue Parity
@@ -1861,6 +2008,7 @@ int main() {
     if (!f.ok) return ::alamo::test::report("alamo_game_campaign_lifecycle_tests");
 
     test_single_owner_full_campaign_cycle_1937(f);
+    for (const bool fight : {true, false}) test_land_drop_inline_1821(f, fight);
     test_transition_saves_and_save_continue_parity_1937(f);
     test_dedicated_campaign_story_gui_and_feedback_roundtrip(f);
     test_dedicated_app_entry_points_2046(f);

@@ -276,11 +276,12 @@ bool MovementSystem::compose_space(const PendingComposition& pc, uint32_t frame,
     return true;
 }
 
-bool MovementSystem::adopt(ObjectId id, SimRng& rng) {
+bool MovementSystem::adopt(ObjectId id, SimRng& rng, int32_t* draw) {
     Unit* u = unit_ptr(id);
     if (!u || has_coordinator(id)) return false;
     u->adopted = true;  // Issue_Degenerate_Move: a move to its own position, so it holds there [port: no motion]
-    (void)formation_ctor_draw(rng);
+    const int32_t r = formation_ctor_draw(rng);
+    if (draw) *draw = r;
     return true;
 }
 
@@ -313,9 +314,9 @@ bool MovementSystem::stop_and_leave(ObjectId id) {
     return true;
 }
 
-bool MovementSystem::stop_and_hold(ObjectId id, SimRng& rng) {
+bool MovementSystem::stop_and_hold(ObjectId id, SimRng& rng, int32_t* draw) {
     if (!stop_and_leave(id)) return false;
-    return adopt(id, rng);
+    return adopt(id, rng, draw);
 }
 
 MovementSystem::CoordinatorHold MovementSystem::coordinator_hold(ObjectId id) const {

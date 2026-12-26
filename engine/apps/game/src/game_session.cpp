@@ -1316,7 +1316,15 @@ commands::RejectReason GameSession::port_event(uint8_t player, const commands::E
 }
 // --- end P4 host ---
 
+// Retail runs a paused player's orders at once, and the galactic fleet orders return without effect while the pause
+// counter is up (0x5af260, 0x3c4460, 0x48ff50 [H]). Queued here until the resume, they would take effect after it.
+static bool dropped_while_paused(commands::EventType type) {
+    using E = commands::EventType;
+    return type == E::FleetManagement || type == E::MoveObjectToObject || type == E::MoveThroughObjects || type == E::Invade;
+}
+
 commands::SubmitResult GameSession::submit(commands::EventData ev) {
+    if (pause_requested() && !in_battle() && dropped_while_paused(ev.type())) return {commands::RejectReason::NotAllowed};
     ++submits_;
     return host_->submit(static_cast<uint8_t>(local_player_), std::move(ev));
 }

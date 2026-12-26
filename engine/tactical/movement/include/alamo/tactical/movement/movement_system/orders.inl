@@ -57,8 +57,9 @@
     // builder, hyperspace): a unit without a coordinator gets one holding it where it is (no motion; Unit::adopted) and
     // the ctor draws int(1, FPS) at once. False, no draw: unknown, or it has a coordinator. stop_and_hold = 0x3a9880:
     // stop, leave every coordinator, adopt (one draw for a known unit).
-    bool adopt(ObjectId id, SimRng& rng);
-    bool stop_and_hold(ObjectId id, SimRng& rng);
+    // `draw`: the drawn number.
+    bool adopt(ObjectId id, SimRng& rng, int32_t* draw = nullptr);
+    bool stop_and_hold(ObjectId id, SimRng& rng, int32_t* draw = nullptr);
     // cu8l t02 (CU8K_T02_T06_RE §2 / §3, A1_READINGS §28.9): the coordinator-system stop 0x4261f0 per unit - stop and leave
     // every coordinator, no draw (stop_and_hold = this + adopt). False: unknown unit.
     bool stop_and_leave(ObjectId id);

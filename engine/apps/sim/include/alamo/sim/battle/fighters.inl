@@ -12,6 +12,11 @@ public:  // #817 BattleAi host interface
     void fighter_order(std::span<const objects::ObjectId> ids, uint8_t flags, Vec3 goal, objects::ObjectId goal_object = kNoObjectId);
 private:
     void fighter_order_clear(std::span<const objects::ObjectId> ids);
+    // The adopt's formation of an unordered squadron: holding at the object's position. `r` = the ctor draw (its first check).
+    void fighter_hold(const objects::ObjectStore& store, objects::ObjectHandle h, int32_t r);
+    // Stop's re-adopt (0x4261f0) of the fighters among `ids` whose type has MoveAttackWhileStopped: once per squadron.
+    void fighter_stop_adopt(const TacticalMode& mode, std::span<const objects::ObjectId> ids);
+    bool attack_while_stopped(uint32_t type) const;  // 0x397160: the type's MoveAttackWhileStopped
     objects::ObjectId fighter_key(const Unit& u) const;  // the squadron container's id (TEAM container), else the unit's
     // The push (§4.9 step 2): the squadron's unlocked auto target -> a new auto attack block when it is not the formation
     // goal already and the chase test (fighter_chase_test) passes. Returns the newest live, hostile pushed block.

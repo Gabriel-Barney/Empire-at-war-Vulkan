@@ -1,17 +1,28 @@
 // #1514, #1917. Drive ticks and frames independently. No GPU or game data.
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
 #include <vector>
 
 #include "../app/battle_overlays.hpp"
 #include "alamo/game/battle_notice_batch.hpp"
 #include "alamo/game/battle_observers.hpp"
 #include "alamo/game/radar_feed.hpp"
+#include "alamo/objects/game_object_types.hpp"
+#include "alamo/objects/object_types.hpp"
 #include "alamo/render/fog_view.hpp"
 #include "alamo/render/reinforce_mask.hpp"
+#include "alamo/render/sim_snapshot.hpp"
 #include "alamo/render/snapshot_exchange.hpp"
 #include "alamo/tactical/fog/fog_of_war.hpp"
+#include "alamo/tactical/tree_set.hpp"
+#include "alamo/test/memory_files.hpp"
 #include "alamo/test/stub_battle_view.hpp"
 #include "alamo/test/support.hpp"
+#include "alamo/ui/hud_font.hpp"
+#include "alamo/ui/hud_sim_bridge.hpp"
+#include "alamo/ui/hud_world.hpp"
 
 using ::alamo::test::g_fail;
 using namespace alamo;
@@ -284,7 +295,122 @@ static void test_space_reinforce_pause_toggle() {
     CHECK(!reinforce_mask.has_mask() && !fog_renderer.stats().reinforce_sampled);
 }
 
+// #1839 (0x396470 [H]): a ship that dies with its hardpoints shows the lower of its hull and hardpoint fractions. The live
+// combat values are followed frame by frame to the bar WorldHud draws.
+static void health_bar_follows_hardpoints() {
+    namespace cb = tactical::combat;
+    cb::CombatData cd;
+    cb::HardpointDesc part;
+    part.health = 100.0f;
+    part.destroyable = part.targetable = true;
+    part.repair_amount_per_frame = 25.0f;
+    cd.hardpoints = {part};
+    cb::UnitDesc ship;
+    ship.tactical_health = 1000.0f;
+    ship.radius = 50.0f;
+    ship.hardpoints = {0, 0};
+    ship.destroy_when_all_hardpoints_destroyed = true;
+    cb::UnitDesc hull_only = ship;  // the same parts on a type that outlives them
+    hull_only.destroy_when_all_hardpoints_destroyed = false;
+    cb::UnitDesc plain = ship;
+    plain.hardpoints.clear();
+    cd.units = {ship, hull_only, plain};
+    cb::CombatConfig cfg;
+    cfg.object_max_health_multiplier = cfg.hardpoint_health_multiplier = 1.0f;
+    cb::CombatSystem combat(cd, cfg, {cb::PlayerInfo{}, cb::PlayerInfo{}});
+    SimRng rng{7u};
+    tactical::TreeSet trees(2);
+    for (int32_t id = 1; id <= 3; ++id) {
+        cb::UnitSpawn sp;
+        sp.id = id;
+        sp.desc = static_cast<uint32_t>(id - 1);
+        sp.owner = 0;
+        sp.position = {static_cast<float>(id) * 200.0f, 0.0f, 0.0f};
+        CHECK(combat.add_unit(sp, 1, rng));
+    }
+
+    const auto doc = data::XmlDocument::parse(R"(<CommandBarComponents>
+      <CommandBarComponent Name="st_health"><Type>Bar</Type><Max_Bar_Level>1</Max_Bar_Level><Smooth_Bar>True</Smooth_Bar>
+        <Bar_Overlay_Name>fill.tga fill.tga</Bar_Overlay_Name></CommandBarComponent>
+    </CommandBarComponents>)", "bar.xml");
+    ui::ComponentTable table;
+    table.parse(doc.root());
+    ui::TextureAtlas atlas;
+    atlas.texture_width = atlas.texture_height = 128;
+    atlas.add({"fill.tga", 0, 0, 100, 6, true});
+    const auto rasterizer = ui::make_box_rasterizer();
+    ui::FontCache fonts(*rasterizer);
+    ui::WorldHud hud;
+    hud.bind(table);
+    const ui::HudCanvas canvas = ui::HudCanvas::make(1024, 768);
+    ui::WorldHudContext ctx;
+    ctx.canvas = &canvas;
+    ui::CameraParams camera;
+    camera.eye = {400.0f, 0.0f, 2000.0f};
+    camera.target = {400.0f, 0.0f, 0.0f};
+    camera.up = {0.0f, 1.0f, 0.0f};
+    camera.fov_x = 0.9599311f;
+    camera.znear = 10.0f;
+    camera.zfar = 7000.0f;
+    ctx.view = ui::make_view(camera, 1024, 768);
+    std::vector<ui::HudTypeInfo> types(1);
+    types[0].gui_bracket_size = 0;
+
+    test::StubBattleView view;
+    view.combat = &combat;
+    render::SimSnapshot previous;
+    // One simulation tick's snapshot, drawn half way from the last one and then settled: the bars as fractions.
+    const auto drawn = [&](float alpha) {
+        render::SimSnapshot current;
+        for (int32_t id = 1; id <= 3; ++id) {
+            render::SnapshotObject o;
+            o.id = id;
+            o.type = 0;
+            o.owner = 0;
+            o.position = {static_cast<float>(id) * 200.0f, 0.0f, 0.0f};
+            current.objects.push_back(o);
+        }
+        render::apply_battle_state(view, current, nullptr, nullptr);
+        render::InterpolatedFrame frame;
+        render::interpolate(previous.objects.empty() ? nullptr : &previous, current, alpha, render::InterpMode::Smooth, frame);
+        if (alpha == 1.0f) previous = current;
+        const std::vector<uint32_t> selection{1, 2, 3};
+        std::vector<ui::HudUnit> units;
+        ui::hud_units_from_frame(frame, selection, {}, 0, {}, units);
+        std::array<float, 3> bars{};
+        for (size_t i = 0; i < units.size() && i < bars.size(); ++i) {
+            ui::HudDrawList dl;
+            hud.build(ctx, std::span<const ui::HudUnit>(&units[i], 1), types, atlas, fonts, dl, nullptr);
+            for (const ui::HudQuad& q : dl.items(0, ui::HudList::Alpha))
+                if (q.page == ui::kHudPageAtlas) bars[i] = (q.max.x - q.min.x) / 100.0f;
+        }
+        return bars;
+    };
+    const auto shows = [](const std::array<float, 3>& bars, float a, float b, float c) {
+        const bool ok = std::fabs(bars[0] - a) < 1e-3f && std::fabs(bars[1] - b) < 1e-3f && std::fabs(bars[2] - c) < 1e-3f;
+        if (!ok) std::printf("bars %.3f %.3f %.3f, wanted %.3f %.3f %.3f\n", bars[0], bars[1], bars[2], a, b, c);
+        return ok;
+    };
+    CHECK(shows(drawn(1.0f), 1.0f, 1.0f, 1.0f));
+    for (int32_t id : {1, 2}) combat.set_hardpoint_health(id, 0, 50.0f);  // one part hit, the hull untouched
+    CHECK(combat.health(1) == 1000.0f);
+    CHECK(shows(drawn(0.5f), 0.875f, 1.0f, 1.0f));
+    CHECK(shows(drawn(1.0f), 0.75f, 1.0f, 1.0f));
+    for (int32_t id : {1, 2, 3}) combat.set_health(id, 600.0f);  // then the hull, now the lower one
+    CHECK(shows(drawn(1.0f), 0.6f, 0.6f, 0.6f));
+    for (int32_t id : {1, 2, 3}) combat.set_health(id, 1000.0f);
+    CHECK(combat.add_hardpoint_repairer(1, 0, 0));
+    uint32_t tick = 1;
+    combat.tick(tick++, trees, rng, serial_for);
+    CHECK(shows(drawn(1.0f), 0.875f, 1.0f, 1.0f));
+    combat.tick(tick++, trees, rng, serial_for);
+    const float hull = combat.health(1) / 1000.0f;  // the hull and hardpoint coupling took a little of it meanwhile
+    CHECK(combat.hardpoint_health(1, 0) == 100.0f && hull > 0.99f);
+    CHECK(shows(drawn(1.0f), hull, 1.0f, 1.0f));
+}
+
 int main() {
+    health_bar_follows_hardpoints();
     game::BattleOverlays state;
     game::TacticalTargeting picks;
     test::StubBattleView battle;
@@ -320,7 +446,28 @@ int main() {
     picks.begin_drop(ctx, 13);
     const auto& drop = state.frame(picks, hud, {.battle = true, .space = true, .selection_visible = true, .selection = {7}}, 4);
     CHECK(drop.space_reinforcement && drop.heal_selection.size() == 1);
+    {  // #1824: the dragged reserve's models reach the renderer with a facing and a tint, and leave with the pick
+        test::MemoryFiles files;
+        files.add_object_types("<Drop><SpaceUnit Name=\"Ship\"/></Drop>");
+        objects::ObjectTypeDatabase raw;
+        objects::GameObjectTypes types;
+        CHECK(raw.load(files) && types.build(raw));
+        battle.player(0).reserves = {{13, 0}};
+        battle.player(0).drop_yaw = 90.0f;
+        ctx.types = &types;
+        ctx.space = true;
+        game::TargetingInput in;
+        in.ray = {{40.0f, 50.0f, 1000.0f}, {0.0f, 0.0f, -2000.0f}, 1.0f};
+        game::TargetingQueries q;
+        q.good = {0, 128, 0, 128};
+        q.drop_ok = [](objects::ObjectId, float, float) { return true; };
+        (void)picks.update_world(ctx, in, q);
+        const auto& shown = state.frame(picks, hud, {.battle = true, .space = true}, 4.5).drop_models;
+        CHECK(shown.size() == 1 && shown[0].type == 0 && shown[0].owner == 0 && shown[0].facing.y == 1.0f);
+        CHECK(shown.size() == 1 && shown[0].light_scale.y > 0.7f && shown[0].light_scale.x == 0.0f && shown[0].light_scale.w == 1.0f);
+    }
     picks.escape();
+    CHECK(state.frame(picks, hud, {.battle = true, .space = true}, 5).drop_models.empty());
     const auto& clear = state.frame(picks, hud, {.battle = true, .space = true}, 5);
     CHECK(!clear.space_reinforcement && clear.heal_selection.empty());
         test_ordered_battle_notices_05b();

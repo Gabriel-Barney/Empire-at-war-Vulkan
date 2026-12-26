@@ -80,6 +80,7 @@ bool LiveBattleReadView::sw_can_target(const TacticalMode& mode, ObjectId weapon
 bool LiveBattleReadView::tsw_planet_ok() const { return b_->tsw_planet_ok(); }
 LandDropShape LiveBattleReadView::land_drop_shape(uint32_t company_type) const { return b_->land_drop_shape(company_type); }
 float LiveBattleReadView::player_drop_yaw(int32_t player) const { return b_->player_drop_yaw(player); }
+float LiveBattleReadView::space_drop_facing_deg(int32_t player) const { return b_->space_drop_facing_deg(player); }
 bool LiveBattleReadView::setup_drop_clear(const TacticalMode& mode, ObjectId unit, float x, float y) const {
     return b_->setup_drop_clear(mode, unit, x, y);
 }

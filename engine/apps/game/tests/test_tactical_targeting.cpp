@@ -12,7 +12,9 @@
 #include "alamo/game/game_input.hpp"
 #include "alamo/objects/game_object_types.hpp"
 #include "alamo/objects/object_types.hpp"
+#include "alamo/sim/reinforcement.hpp"
 #include "alamo/ui/camera.hpp"
+#include "alamo/test/memory_files.hpp"
 #include "alamo/test/stub_battle_view.hpp"
 #include "alamo/test/support.hpp"
 
@@ -260,6 +262,105 @@ void ability_preview() {
     }
     b.t.pause();
     CHECK(!b.t.picks().any() && b.t.rings().empty());
+}
+
+// #1824 (0x33d50, 0x345c0 [H]): the dragged reserve's own models follow the cursor, tinted by whether it may land there.
+void drop_models() {
+    alamo::test::MemoryFiles files;
+    files.add_object_types(R"(<Drop>
+      <SpaceUnit Name="Fighter"><Layer_Z_Adjust>20</Layer_Z_Adjust></SpaceUnit>
+      <SpaceUnit Name="Cruiser"><Layer_Z_Adjust>-150</Layer_Z_Adjust></SpaceUnit>
+      <GroundInfantry Name="Trooper"/>
+      <Squadron Name="Wing"><Squadron_Units>Fighter, Fighter, Fighter</Squadron_Units>
+        <Squadron_Offsets>0, 0, 5</Squadron_Offsets><Squadron_Offsets>10, 4, 0</Squadron_Offsets></Squadron>
+      <GroundCompany Name="Company"><Company_Units>Trooper, Trooper</Company_Units></GroundCompany>
+    </Drop>)");
+    alamo::objects::ObjectTypeDatabase raw;
+    alamo::objects::GameObjectTypes types;
+    CHECK(raw.load(files) && types.build(raw));
+    const auto type = [&](const char* name) { return types.resolve_name(name); };
+
+    Battle b;
+    b.view.space = true;
+    b.view.player(kMe).drop_yaw = 90.0f;
+    b.view.player(kMe).reserves = {{1, type("Wing")}, {2, type("Cruiser")}};
+    auto ctx = b.ctx();
+    ctx.space = true;
+    ctx.types = &types;
+    game::TargetingQueries q;
+    q.drop_ok = [](alamo::objects::ObjectId, float x, float) { return x > 0; };
+    q.good = {0, 128, 0, 128};
+    q.bad = {128, 0, 0, 128};
+    const auto drag = [&](uint32_t unit, float x) {
+        b.t.begin_drop(ctx, unit);
+        auto in = at(x, 7);
+        in.ground_height = {};
+        b.t.update_world(ctx, in, q);
+        return b.t.drop_units();
+    };
+    auto units = drag(1, 100);
+    CHECK(units.size() == 3 && !b.t.drop_blob());  // a space drag has no ground blob
+    if (units.size() == 3) {
+        for (const game::DropUnit& u : units) CHECK(u.type == type("Fighter") && u.owner == kMe && u.yaw_deg == 90.0f);
+        CHECK(near(units[0].position.x, 100) && near(units[0].position.y, 7) && near(units[0].position.z, 25));
+        CHECK(near(units[1].position.x, 96) && near(units[1].position.y, 17) && near(units[1].position.z, 20));  // turned by 90
+        CHECK(near(units[2].position.x, 100) && near(units[2].position.z, 20));  // no offset of its own
+        CHECK(units[0].light[0] == 0.0f && std::fabs(units[0].light[1] - 1.5f * 128.0f / 255.0f) < 1e-4f && units[0].light[2] == 0.0f);
+    }
+    units = drag(1, -100);  // refused there: red
+    CHECK(units.size() == 3 && units[0].light[0] > 0.7f && units[0].light[1] == 0.0f);
+    units = drag(2, 50);
+    CHECK(units.size() == 1 && units[0].type == type("Cruiser") && near(units[0].position.z, -150));
+    b.t.escape();
+    CHECK(b.t.drop_units().empty());
+    drag(1, 100);
+    auto release = at(100, 7);
+    release.released_reserve = 1;
+    CHECK(b.t.update_world(ctx, release, q).dropped);
+    b.t.update_world(ctx, at(100, 7), q);
+    CHECK(b.t.drop_units().empty());
+
+    // the same from a published tick, where an enemy's prevention radius refuses the point
+    game::PublishedPickView pv;
+    pv.space = true;
+    pv.land_targeting.player_drop_yaw = 90.0f;
+    game::PublishedReserveInfo reserve;
+    reserve.galactic_id = 1;
+    reserve.type = type("Wing");
+    pv.land_targeting.reserves = {reserve};
+    alamo::sim::LandDropRadiusObject guard;
+    guard.x = 400.0f;
+    guard.y = 7.0f;
+    guard.prevention = 50.0f;
+    guard.powered = true;  // without base power: only a land drop ignores it
+    pv.land_targeting.drop_radii = {guard};
+    ctx.view = nullptr;
+    ctx.published = &pv;
+    q.drop_ok = {};
+    units = drag(1, 100);
+    CHECK(units.size() == 3 && b.t.drop_valid() && near(units[1].position.x, 96) && units[0].light[1] > 0.7f);
+    units = drag(1, 390);
+    CHECK(units.size() == 3 && !b.t.drop_valid() && units[0].light[0] > 0.7f);
+
+    // land: every member at its landing slot, on the ground, in the plain colour, over the company's blob
+    Battle land;
+    land.faction.xml_fields.push_back({"Reinforcements_Shadow_Blob_Material_Name", "drop"});
+    land.view.player(kMe).reserves = {{1, type("Company")}};
+    auto& shape = land.view.drop_shape;
+    shape.members = {type("Trooper"), type("Trooper")};
+    shape.hx = shape.hy = {4.0f, 4.0f};
+    auto lctx = land.ctx();
+    lctx.types = &types;
+    q.drop_ok = [](alamo::objects::ObjectId, float, float) { return true; };
+    q.drop_half_size = [](uint32_t, float, float) { return 30.0f; };
+    land.t.begin_drop(lctx, 1);
+    land.t.update_world(lctx, at(60, 10), q);
+    const auto slots = alamo::sim::land_drop_layout(shape, 60, 10, 0).slots;
+    const auto& men = land.t.drop_units();
+    CHECK(land.t.drop_blob() && men.size() == 2 && slots.size() == 2);
+    for (size_t i = 0; i < men.size() && i < slots.size(); ++i)
+        CHECK(men[i].type == type("Trooper") && near(men[i].position.x, slots[i].x) && near(men[i].position.y, slots[i].y) &&
+              men[i].position.z == 5.0f && std::fabs(men[i].light[1] - 128.0f / 255.0f) < 1e-4f);
 }
 
 void drop_beacon_and_aim() {
@@ -767,6 +868,7 @@ int main() {
     displayed_preview_and_commit_validation_1916();  // #1916 (07)
     land_snapshot_targeting_and_setup_drag_1934();   // #1934
     ability_preview();
+    drop_models();
     drop_beacon_and_aim();
     bombing_run_confirm_refuse();
     bombardment_confirm();

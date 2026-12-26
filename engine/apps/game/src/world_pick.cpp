@@ -157,10 +157,17 @@ const PublishedReserveInfo* PublishedPickView::find_reserve(objects::ObjectId ga
 bool PublishedPickView::land_drop_valid(objects::ObjectId galactic_id, float x, float y,
                                         const std::function<bool(float, float)>& fog_visible,
                                         const std::function<bool(float, float, uint32_t)>& passable_at) const {
-    if (space) return true;
     if (!std::isfinite(x) || !std::isfinite(y)) return false;
     const PublishedReserveInfo* r = find_reserve(galactic_id);
     if (!r) return false;
+    // [port] A space drop's map bounds and occupancy sweep are left to the simulation, which can still refuse the order.
+    if (space) {
+        const auto prevents = [&](const sim::LandDropRadiusObject& o) {  // sim::space_drop_prevented
+            const float dx = x - o.x, dy = y - o.y;
+            return !o.allied && o.prevention > 0.0f && dx * dx + dy * dy < o.prevention * o.prevention;
+        };
+        return (!fog_visible || fog_visible(x, y)) && std::none_of(land_targeting.drop_radii.begin(), land_targeting.drop_radii.end(), prevents);
+    }
     const float yaw = land_targeting.player_drop_yaw;
     const sim::LandDropLayout lay = sim::land_drop_layout(r->shape, x, y, yaw);
     if (!lay.ok) return false;
@@ -191,9 +198,38 @@ std::optional<std::pair<float, float>> PublishedPickView::ability_radii(uint32_t
     return std::nullopt;
 }
 
+void read_reticle_hardpoints(const sim::BattleReadView& battle, uint32_t ship, int32_t local_player, std::vector<ReticleHardpoint>& out) {
+    const auto id = static_cast<sim::BattleReadView::ObjectId>(ship);
+    const uint32_t n = battle.hardpoint_count(id);
+    if (n == 0) return;
+    const int32_t owner = battle.combat_owner(id);
+    const bool enemy = owner != local_player && battle.is_enemy(local_player, owner);
+    const tactical::combat::CombatData& cd = battle.combat_data();
+    const uint32_t desc = battle.combat_desc_index(id);
+    for (uint32_t hp = 0; hp < n; ++hp) {
+        if (!battle.hardpoint_targetable(id, hp)) continue;  // destroyed or not Is_Targetable (§1.2)
+        const bool disabled = battle.hardpoint_disabled(id, hp);  // legacy docs/re/HARDPOINT_DISABLED.md: grey / Friendly_Disabled
+        if (enemy && disabled) continue;                          // §1.2: no reticle for an enemy ship's disabled hard point
+        ReticleHardpoint p{ship, hp};
+        if (desc < cd.units.size() && hp < cd.units[desc].hardpoints.size() && cd.units[desc].hardpoints[hp] < cd.hardpoints.size())
+            p.offset = cd.hardpoints[cd.units[desc].hardpoints[hp]].attach_offset;
+        const float max = battle.hardpoint_max(id, hp);
+        p.health = max > 0.0f ? std::clamp(battle.hardpoint_health(id, hp) / max, 0.0f, 1.0f) : 1.0f;
+        p.kind = static_cast<uint8_t>(battle.hardpoint_kind(id, hp));
+        p.disabled = disabled;
+        p.repairing = !enemy && battle.hardpoint_repaired_by(id, hp, local_player);  // §1.3 blink
+        out.push_back(p);
+    }
+}
+
+std::span<const ReticleHardpoint> PublishedPickView::hardpoints_of(uint32_t ship) const {
+    const auto [first, last] = std::ranges::equal_range(hardpoints, ship, {}, &ReticleHardpoint::ship);
+    return {first, last};
+}
+
 size_t PublishedPickView::retained_bytes() const {
     size_t n = sizeof(PublishedPickView) + hostile_players.size() * sizeof(int32_t) +
-               objects.size() * sizeof(PublishedPickObject) +
+               objects.size() * sizeof(PublishedPickObject) + hardpoints.size() * sizeof(ReticleHardpoint) +
                land_targeting.reserves.size() * sizeof(PublishedReserveInfo) +
                land_targeting.base_shields.size() * sizeof(PublishedCircleObstacle) +
                land_targeting.bombing_preventions.size() * sizeof(PublishedCircleObstacle) +
@@ -250,7 +286,8 @@ PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::Ba
                 lt.playable_max_y = mx[1];
             }
             lt.use_reinforcement_points = battle->use_reinforcement_points();
-            lt.drop_radii = battle->land_drop_radius_objects(mode.primary(), local_player);
+        } else {
+            lt.player_drop_yaw = battle->space_drop_facing_deg(local_player);
         }
         const mv::MovementClassTable mv_classes;
         for (const sim::BattleReadView::Reserve& r : battle->reserves(local_player)) {
@@ -269,6 +306,7 @@ PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::Ba
             }
             lt.reserves.push_back(std::move(info));
         }
+        if (!out.space || !lt.reserves.empty()) lt.drop_radii = battle->land_drop_radius_objects(mode.primary(), local_player);
     }
     if (control_groups) {
         for (size_t i = 0; i < out.control_groups.size(); ++i) {
@@ -418,6 +456,9 @@ PublishedPickView capture_pick_view(const sim::TacticalMode& mode, const sim::Ba
 
     std::sort(out.objects.begin(), out.objects.end(),
               [](const PublishedPickObject& a, const PublishedPickObject& b) { return a.id < b.id; });
+    if (battle && out.space)
+        for (const PublishedPickObject& o : out.objects)
+            if (o.alive && !o.fog_hidden && (!o.stealthed || !o.enemy_to_local)) read_reticle_hardpoints(*battle, o.id, local_player, out.hardpoints);
     if (battle && !out.space && !local_units.empty() && !garrison_candidates.empty()) {
         for (const objects::ObjectId u : local_units) {
             bool any_holder = false;

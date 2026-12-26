@@ -9,6 +9,7 @@
 #include "alamo/commands/command.hpp"
 #include "alamo/game/radar_feed.hpp"
 #include "alamo/game/tactical_targeting.hpp"
+#include "alamo/render/battle_frame.hpp"
 #include "alamo/render/jam_fx.hpp"
 #include "alamo/render/light_pulse.hpp"
 #include "alamo/sim/battle_read_view.hpp"
@@ -55,6 +56,7 @@ struct BattleOverlayFrame {
     std::vector<ui::SelectionBlob> blobs;
     std::vector<uint32_t> heal_selection;
     std::optional<render::JamBlob> preview;
+    std::vector<render::ModelPreview> drop_models;
     std::vector<render::JamBlob> rings;
     std::map<uint64_t, render::LightPulse> pulses;
     std::string waypoint_texture;

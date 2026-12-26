@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 #include "alamo/assets/asset_cache.hpp"
 #include "alamo/assets/model.hpp"
@@ -390,12 +391,20 @@ std::shared_ptr<assets::ModelAsset> galactic_line_model(const std::string& textu
 }
 
 // ------------------------------------------------------------------------------------------ models
+void GalacticModels::forget_retired() {
+    const uint64_t current = streamer_->generation();
+    if (std::exchange(generation_, current) == current) return;
+    by_name_.clear();
+    handles_.clear();
+}
+
 const GpuModel* GalacticModels::model(const std::string& name) {
     if (name.empty()) return nullptr;
     GalacticPrimitive kind{};
     uint32_t rgba = 0;
     if (parse_primitive_model_name(name, kind, rgba)) return primitive(kind, rgba);
     if (!streamer_) return nullptr;
+    forget_retired();
     auto [it, inserted] = by_name_.try_emplace(ascii_upper(name), 0u);
     if (inserted) {
         it->second = streamer_->request(name);
@@ -406,6 +415,7 @@ const GpuModel* GalacticModels::model(const std::string& name) {
 
 bool GalacticModels::model_failed(const std::string& name) {
     if (!streamer_) return false;
+    forget_retired();
     const auto it = by_name_.find(ascii_upper(name));
     return it != by_name_.end() && streamer_->state(it->second) == ModelStreamer::State::Failed;
 }
@@ -476,7 +486,9 @@ void GalacticModels::update() {
         if (p->ok) renderer_->make_resident(p->model);
     for (auto& [key, p] : lines_)
         if (p->ok) renderer_->make_resident(p->model);
-    if (streamer_) streamer_->update();
+    if (!streamer_) return;
+    forget_retired();
+    streamer_->update();
 }
 
 void GalacticModels::destroy() {

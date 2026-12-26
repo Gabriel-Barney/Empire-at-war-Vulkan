@@ -636,6 +636,7 @@ private:
     bool moving(const Obj& o) const;
     void move_order(ObjectId id, Vec3 p, uint32_t frame, uint8_t type = 0);  // type: the ability issuing it (event)
     void stop_order(ObjectId id, uint32_t frame, int32_t hold = kStopPlain);
+    void stop_hold(ObjectId id, uint32_t frame);  // 0x3a9880 in this call (stop_hold_now); the event without a host
     void change_owner(Obj& o, int32_t owner, uint32_t frame);
     uint32_t request_spawn(SpawnRequest r);
     float max_health_and_shield(ObjectId id) const;

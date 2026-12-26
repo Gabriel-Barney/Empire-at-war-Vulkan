@@ -165,7 +165,10 @@ uint8_t TacticalBattle::fighter_scan_range(const objects::ObjectStore& store, ob
     } else {
         const Unit* c = unit_c(units_, cand);
         if (!c || !store.alive(c->h)) return 0;
-        fighter_chase_candidate(f, cand, fighter_goal_key(cand), store.position(c->h), ci);
+        const objects::ObjectId tk = fighter_goal_key(cand);
+        // The formation's attack goal is a valid target at any distance (0x567c50 / 0x5662b0: 0x41a2e0(F, -1) == c).
+        if (tk == (f.last_push != objects::kNoObjectId ? f.last_push : f.order_goal)) return 1;
+        fighter_chase_candidate(f, cand, tk, store.position(c->h), ci);
     }
     return chase_answer(ci, rr);
 }

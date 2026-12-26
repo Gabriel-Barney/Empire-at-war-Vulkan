@@ -57,8 +57,9 @@ void AbilitySystem::behaviors_service(Obj& o, uint32_t frame) {
                 if (leader != o.id) return;
             }
         }
-        // decides only when idle: not moving, no attack target (0x397a40) [port: idle animation / formation tests]
-        if (moving(o)) return;
+        // decides only when idle: in the locomotor's idle state or not moving, and no attack target (0x397a40) [port: the
+        // idle animation test and the limit of one queued order are not modelled]
+        if (moving(o) && !(host_.idling && host_.idling(o.id))) return;
         if (o.combat_unit && combat_->current_target(o.id) != kNoObject) return;
         hunt_decide(o, frame);
     }
@@ -92,28 +93,29 @@ void AbilitySystem::hunt_decide(Obj& o, uint32_t frame) {
         }
     }
     if (!found) {
-        // 2. all objects (0x2a9ff0 mode 1): those hidden from the owner (FOW_Object_Hidden force 0); pick hidden, else any.
-        //    a force-sensitive hunter picks among the force-sensitive objects first (one Get_Int either way).
-        scratch_.clear();
-        if (fs)
-            for (size_t i = 0; i < combat_->unit_count(); ++i) {
-                const ObjectId id = combat_->unit_id_at(i);
-                if (id == o.id || !alive_unit(id) || (combat_->flags(id) & combat::kUnitSkipTargeting)) continue;
-                const Obj* t = obj(id);
-                if (t && desc(*t).force_sensitive) scratch_.push_back(id);
-            }
-        if (scratch_.empty())
-            for (size_t i = 0; i < combat_->unit_count(); ++i) {
-                const ObjectId id = combat_->unit_id_at(i);
-                if (id == o.id || !alive_unit(id)) continue;
-                if (host_.object_hidden && host_.object_hidden(o.owner, id, false)) scratch_.push_back(id);
-            }
-        if (scratch_.empty())
-            for (size_t i = 0; i < combat_->unit_count(); ++i) {
-                const ObjectId id = combat_->unit_id_at(i);
-                if (id != o.id && alive_unit(id) && !(combat_->flags(id) & combat::kUnitSkipTargeting)) scratch_.push_back(id);
-            }
-        if (!scratch_.empty()) {
+        // 2. the first 0x80 hostile objects with a locomotor (0x2a9ff0 mode 1 with the owner's relation test 0x39a450):
+        //    a force-sensitive hunter picks among the force-sensitive ones first, then among those hidden from the owner
+        //    (FOW_Object_Hidden force 0), else among all of them. One Get_Int either way. [port] units in ascending id; retail
+        //    also lists a squadron's container next to its members.
+        std::vector<ObjectId> targets;
+        for (size_t i = 0; i < combat_->unit_count() && targets.size() < 0x80; ++i) {
+            const ObjectId id = combat_->unit_id_at(i);
+            if (alive_unit(id) && combat_->is_enemy(combat_->owner(id), o.owner) &&
+                combat_->data().units[combat_->desc_index(id)].has_locomotor)
+                targets.push_back(id);
+        }
+        const auto pick = [&](const auto& wanted) {
+            scratch_.clear();
+            for (const ObjectId id : targets)
+                if (wanted(id)) scratch_.push_back(id);
+            return !scratch_.empty();
+        };
+        const auto force_sensitive = [&](ObjectId id) {
+            const Obj* t = obj(id);
+            return t && desc(*t).force_sensitive;
+        };
+        const auto hidden = [&](ObjectId id) { return host_.object_hidden && host_.object_hidden(o.owner, id, false); };
+        if ((fs && pick(force_sensitive)) || pick(hidden) || pick([](ObjectId) { return true; })) {
             dest = combat_->position(scratch_[static_cast<size_t>(draw_int(0, static_cast<int32_t>(scratch_.size()) - 1))]);
             found = true;
         }
@@ -136,15 +138,8 @@ void AbilitySystem::hunt_decide(Obj& o, uint32_t frame) {
         dest.x = dest.x + draw_float(30.0f, 400.0f);
         dest.y = dest.y + draw_float(30.0f, 400.0f);
     }
-    // Order: a move for the unit or its whole team (0x628820 -> 0x2a7b80).
-    if (o.container != kNoObject) {
-        if (const Obj* c = obj(o.container)) {
-            for (ObjectId m : c->members)
-                if (alive_unit(m)) move_order(m, dest, frame);
-            return;
-        }
-    }
-    move_order(o.id, dest, frame);
+    // Order (0x628820 -> 0x2a7b80): one attack-move of the unit, or of the whole team a member leads (the host's side).
+    move_order(o.id, dest, frame, kHunt);
 }
 
 void AbilitySystem::confuse(Obj& v, float secs, uint32_t frame) {

@@ -293,9 +293,7 @@ void build_galactic_snapshot(const galactic::GalacticSim& sim, uint64_t tick, co
                     uint8_t idx = kNeutralTeam;
                     o.starbase_color = palette.color(ps->starbase_owner, idx);
                 }
-                uint32_t structures = 0;
-                for (ObjectHandle h : ps->structures) structures += store.alive(h) ? 1u : 0u;
-                o.ground_level = static_cast<int32_t>(structures);
+                o.ground_level = sim.ground_structure_count(i);
                 for (ObjectHandle h : ps->surface) o.surface_units += store.alive(h) ? 1u : 0u;
                 for (uint32_t f : ps->orbit) o.orbit_fleets += (f < fleets.size() && fleets[f].alive) ? 1u : 0u;
                 if (ps->hidden) fl |= kGalHidden;

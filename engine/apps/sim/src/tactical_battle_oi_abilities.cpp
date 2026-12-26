@@ -174,6 +174,11 @@ void TacticalBattle::oi_install(TacticalMode& mode, SimRng& rng) {
         if (!u || !u->movable || !movement_) return false;
         return movement_->view(id).speed > 0.0f;
     };
+    h.idling = [this](tc::ObjectId id) {
+        if (!movement_ || !movement_->has_unit(id)) return false;
+        const mv::LocoState s = movement_->view(id).loco_state;
+        return s == mv::LocoState::FighterIdle || s == mv::LocoState::WalkStopped;
+    };
     h.turning = [this](tc::ObjectId id) {  // #44 t04: DEPLOY_TROOPERS waits for a turn in place to end
         Unit* u = unit_by_id(id);
         return u && u->movable && movement_ && movement_->turning_in_place(id);
@@ -657,8 +662,15 @@ void TacticalBattle::oi_events(TacticalMode& mode) {
                     // (0x3a9910, MOVEMENT Â§3.1.1) before the move; the JETPACK locomotor flies it and swaps back on landing.
                     // Its weapons are suspended meanwhile (kUnitWeaponsSuspended, set before each combat tick).
                     if (e.type == ta::kJetPack && movement_) movement_->use_secondary_locomotor(e.id, true);
-                    const objects::ObjectId ids[] = {e.id};
-                    exec_move(mode, ids, e.point.x, e.point.y, *bt_.synced_rng(), mv::kNoFacing, false);
+                    std::vector<objects::ObjectId> ids{e.id};
+                    // HUNT (0x628820): an attack-move (block flags 1), one order for the whole team
+                    const bool hunt = e.type == ta::kHunt;
+                    if (hunt && u->container != 0xFFFFFFFFu) {
+                        ids.clear();
+                        for (const Unit& m : units_)
+                            if (m.container == u->container && m.alive && !m.retreated && m.movable) ids.push_back(m.id);
+                    }
+                    exec_move(mode, ids, e.point.x, e.point.y, *bt_.synced_rng(), mv::kNoFacing, hunt);
                 }
                 break;
             }
@@ -1007,11 +1019,7 @@ void TacticalBattle::oi_deployed_behaviors(TacticalMode& mode, objects::ObjectId
 bool TacticalBattle::oi_stop_leave(TacticalMode& mode, objects::ObjectId id) {
     const Unit* u = unit_by_id(id);
     if (!u || !movement_ || !movement_->stop_and_leave(id)) return false;
-    const objects::GameObjectTypes& types = catalog_->types();
-    const auto flagged = [&types](uint32_t t) {
-        return t < types.size() && types.get(static_cast<objects::TypeIndex>(t), objects::tags::MoveAttackWhileStopped);  // ledger: consumes GameObjectType.MoveAttackWhileStopped
-    };
-    if (bt_.synced_rng() && flagged(u->type)) (void)mv_adopt(mode, u->h, *bt_.synced_rng());
+    if (bt_.synced_rng() && attack_while_stopped(u->type)) (void)mv_adopt(mode, u->h, *bt_.synced_rng());
     return true;
 }
 

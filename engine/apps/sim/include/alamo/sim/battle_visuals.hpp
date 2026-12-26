@@ -9,6 +9,9 @@ namespace alamo::sim {
 struct ObjectLook {
     uint64_t ability_bits[2]{};
     float shield = -1, health = 0, max_health = 0;
+    // What a health bar shows (0x396470 [H]): the hull fraction, or the hardpoints' when that is lower and the type is
+    // destroyed with them (CombatSystem::script_hull). Set with max_health.
+    float bar_health = 1;
     uint8_t base_state = 0;
     bool combat_unit = false, ion_stunned = false;
     bool shield_down = false, upgraded = false;

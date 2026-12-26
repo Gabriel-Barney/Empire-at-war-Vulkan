@@ -44,6 +44,26 @@ static int presentation_move_ends_the_owner_first() {
     return 0;
 }
 
+// #1822: what the story hears of a garrison dragged off the map (0x3d51f0).
+static int garrison_drag_story_events() {
+    using commands::fleet_management_event;
+    constexpr uint32_t kNone = commands::kNoObject;
+    const auto raised = [](const commands::EventData& e) {
+        const auto s = game::garrison_story_events(e);
+        return std::vector<std::string_view>(s.begin(), s.end());
+    };
+    CHECK(raised(fleet_management_event(commands::kFleetLaunch, 9, kNone, kNone)) ==
+          std::vector<std::string_view>({"land_to_space", "merge_fleets"}));
+    for (const uint32_t to : {5u, 6u})  // a slot of its own planet, another planet
+        CHECK(raised(fleet_management_event(commands::kFleetMoveNew, 5, kNone, kNone, to)) == std::vector<std::string_view>{"land_to_space"});
+    // One unit, a fleet's unit, a whole-fleet merge, another command: not a garrison.
+    CHECK(raised(fleet_management_event(commands::kFleetLaunch, 9, kNone, 7)).empty());
+    CHECK(raised(fleet_management_event(commands::kFleetMoveNew, 5, 9, 7, 6)).empty());
+    CHECK(raised(fleet_management_event(commands::kFleetMerge, 9, 8, kNone)).empty());
+    CHECK(raised(commands::ev::move_object_to_object(9, 6)).empty());
+    return 0;
+}
+
 static int fleet_drop() {
     // A world drag ends over a revealed planet. The local selection and the two
     // commands must agree before any HUD action reads the selection.
@@ -915,6 +935,7 @@ int main() {
     CHECK(special_panels() == 0);
     CHECK(presentation_move_ends_the_owner_first() == 0);
     CHECK(fleet_drop() == 0);
+    CHECK(garrison_drag_story_events() == 0);
     CHECK(panel_snapshot_mutation_and_destruction() == 0);
     CHECK(galactic_order_admission_ownership_and_voices_1936() == 0);
     game::GameData data;
@@ -925,7 +946,7 @@ int main() {
     for (size_t i = 0; i < 2; ++i) rules.factions[i].can_control_planets = rules.factions[i].is_playable = true;
     rules.factions[2].name = "Neutral";
     rules.factions[2].is_neutral = true;
-    rules.types.resize(6);
+    rules.types.resize(8);
     rules.types[0].kind = UnitKind::Planet;
     rules.types[0].max_space_base = 3;
     rules.types[0].ground_structure_slots = 4;
@@ -940,7 +961,10 @@ int main() {
     rules.types[4].always_spawn_in_orbit = true;
     rules.types[5].kind = UnitKind::Squadron;
     rules.types[1].squadron_capacity = 1;
-    rules.special.types.resize(6);
+    rules.types[6].kind = rules.types[7].kind = UnitKind::GroundStructure;
+    rules.types[6].dummy = kDummyGroundStructure;
+    rules.types[7].dummy = kDummyOrbitalStructure;
+    rules.special.types.resize(8);
     rules.special.types[1].ability_entry_names = {"Destroy"};
     rules.special.activated_destroy_planet = {"Destroy"};
     GalacticSetup setup;
@@ -973,7 +997,9 @@ int main() {
     spy.object = 4242;
     CHECK(sim.add_visibility_modifier(1, 0, spy, kVisMaximum, -1.0f));
 
-    std::vector<ui::HudTypeInfo> types(6);
+    std::vector<ui::HudTypeInfo> types(8);
+    types[6].icon_name = "barracks";
+    types[7].icon_name = "yard";
     types[4].icon_name = "transport";
     types[1].icon_name = "ship";
     types[3].icon_name = "trooper";
@@ -1026,6 +1052,27 @@ int main() {
     CHECK(frame.providers.fleet_destination({&stranded, 1}, planets[0].planet));
     CHECK(!frame.providers.fleet_destination({&stranded, 1}, planets[1].planet));
     CHECK(!frame.providers.fleet_destination({}, planets[2].planet));  // disconnected
+    {  // #1822: a planet's id names the garrison there. #1821: landing needs troops aboard, over the planet, and a surface.
+        const uint32_t here = planets[0].planet, ships = home.stacks[0].fleet;
+        CHECK(home.stacks[1].land && home.stacks[1].fleet == here);
+        CHECK(frame.providers.fleet_destination({&here, 1}, here));
+        CHECK(!frame.providers.fleet_destination({&here, 1}, planets[1].planet));  // no transport to jump with
+        CHECK(!frame.providers.land_destination({&ships, 1}, here));                // two warships
+        const auto trooper = sim.planets()[0].surface.front();
+        CHECK(sim.launch_units(0, 0, {&trooper, 1}) == commands::RejectReason::None);
+        feed.fill(&sim, shown, view, planets, frame);
+        const auto loaded = static_cast<uint32_t>(store.id(sim.fleets()[sim.fleet_containing(trooper)].object));
+        CHECK(frame.providers.land_destination({&loaded, 1}, here));
+        CHECK(!frame.providers.land_destination({&loaded, 1}, planets[1].planet));  // not in that orbit
+        rules.types[0].surface_accessible = false;
+        feed.reset();
+        feed.fill(&sim, shown, view, planets, frame);
+        CHECK(!frame.providers.land_destination({&loaded, 1}, here));
+        rules.types[0].surface_accessible = true;
+        CHECK(sim.execute(0, commands::fleet_management_event(commands::kFleetLand, here, loaded, commands::kNoObject)) == commands::RejectReason::None);
+        feed.reset();
+        feed.fill(&sim, shown, view, planets, frame);
+    }
     CHECK(!frame.providers.fleet_destination({&planets[1].stacks.front().fleet, 1}, planets[1].planet));  // foreign
     StoryGates gates;
     gates.set(1, StoryGates::kRestricted, true);
@@ -1069,12 +1116,16 @@ int main() {
     row = {};
     CHECK(frame.providers.drag_special_ability(view.selected_fleet, view.selected_planet, row) && row.icon == "ship");
     CHECK(sim.spawn_unit(0, 0, 4));
+    CHECK(sim.spawn_unit(0, 0, 7));
+    CHECK(sim.spawn_unit(0, 0, 6));
     feed.reset();
     view.selected_planet = planets[0].planet;
     view.map_open = true;
     feed.fill(&sim, shown, view, planets, frame);
     CHECK(frame.advanced_map_open && frame.planet_map.planet == view.selected_planet);
     CHECK(!frame.planet_map.foreign && frame.planet_map.units == 1 && frame.planet_map.structure_cap == 4);
+    CHECK(frame.planet_map.structures == 1);  // #1819: the shipyard is no surface building
+    CHECK(frame.structure_icons.size() == 1 && frame.structure_icons.front() == "barracks");
     CHECK(frame.planet_map.orbit.size() == 1);
     CHECK(frame.planet_map.orbit.front().icon == "transport");
     const auto* fleet = game::fleet_by_id(sim, view.selected_fleet);

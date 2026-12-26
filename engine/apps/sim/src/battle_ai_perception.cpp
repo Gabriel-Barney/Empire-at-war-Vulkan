@@ -337,8 +337,7 @@ void BattleAi::fill(at::PerceptionWorld& w, std::vector<at::TacticalAiObject>& o
     // spec's "without flag 4" = still alive in the galactic store (the flag's meaning is not recorded).
     w.conflict_ground_structures = 0;
     if (const auto pl = b_->request().info.planet; !b_->is_space() && static_cast<size_t>(pl) < g.planets().size())
-        for (const objects::ObjectHandle s : g.planets()[pl].structures)
-            if (g.store().alive(s)) ++w.conflict_ground_structures;
+        w.conflict_ground_structures = g.ground_structure_count(pl);
     // Objects of a live bombing run (the land mode's +0x38 bombing-run manager set, A1_READINGS §6.2 item 9), ascending.
     std::vector<objects::ObjectId> bombing_run_objects;
     for (const TacticalBattle::L1BombingRun& run : b_->bombing_runs())

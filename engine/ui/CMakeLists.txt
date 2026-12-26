@@ -46,6 +46,7 @@ add_library(alamo_ui_hud STATIC
   src/hotkeys.cpp
   src/object_tooltip.cpp
   src/tactical_hud.cpp
+  src/tactical_production.cpp
   src/tactical_reinforcements.cpp
   src/upgrade_sidebar.cpp  # #478 the skirmish_upgrade sidebar lists and placement
   # P4 GUI & menus: GUIDialogs.rc / Resource.h / GUIDialogs.xml, dialog manager, menus, load screens, galactic HUD,
@@ -64,6 +65,7 @@ add_library(alamo_ui_hud STATIC
   src/menu_benchmark.cpp
   src/load_screen.cpp
   src/galactic_hud.cpp
+  src/galactic_drop.cpp
   src/galactic_fleet_order.cpp
   src/galactic_hud_map.cpp
   src/galactic_screen_text.cpp

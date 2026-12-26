@@ -208,6 +208,8 @@ struct GalacticRules {
         std::unordered_map<std::string, uint32_t> first;
     };
     std::shared_ptr<TypeNameIndex> type_names = std::make_shared<TypeNameIndex>();
+    // 0x373490: the planet type's Planet_Restricted_Unit_Types or categories keep `type` off it.
+    bool planet_restricts(uint32_t planet_type, uint32_t type) const;
     uint32_t neutral_faction() const;                       // first Is_Neutral faction, kNoIndex if none
     // modc t03 [port, inferred from the S10 probe, REMAINING_GAPS 3.3]: the faction whose player owns a tactical map's
     // native objects when their own faction has no player: the first faction (FactionFiles.xml order) that is neither

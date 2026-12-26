@@ -183,6 +183,13 @@ const GalacticRules::HopRoute* GalacticRules::find_hop_route(uint32_t planet_crc
     return it != hop_routes.end() && it->lo == lo && it->hi == hi ? &*it : nullptr;
 }
 
+bool GalacticRules::planet_restricts(uint32_t planet_type, uint32_t type) const {
+    if (planet_type >= types.size() || type >= types.size()) return false;
+    const TypeInfo& pt = types[planet_type];
+    return (pt.restricted_categories & types[type].categories) != 0 ||
+           std::find(pt.restricted_types.begin(), pt.restricted_types.end(), type) != pt.restricted_types.end();
+}
+
 uint32_t GalacticRules::neutral_faction() const {
     for (size_t i = 0; i < factions.size(); ++i)
         if (factions[i].is_neutral) return static_cast<uint32_t>(i);

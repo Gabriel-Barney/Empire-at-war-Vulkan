@@ -884,8 +884,9 @@ void apply_battle_state(const sim::BattleReadView& battle, SimSnapshot& snap, co
                                                  (look.upgraded ? kShieldLookUpgraded : 0));
         if (!corpse && look.max_health > 0) {
             o.health = look.health;
-            o.health_fraction = std::clamp(o.health / look.max_health, 0.0f, 1.0f);
-            if (table && table->valid(o.type)) o.alt = damage_alt_index((*table)[o.type], o.health_fraction);
+            o.health_fraction = look.bar_health;  // #1839
+            if (table && table->valid(o.type))
+                o.alt = damage_alt_index((*table)[o.type], std::clamp(o.health / look.max_health, 0.0f, 1.0f));
         }
         o.weakness_marked = !marks.empty() && std::binary_search(marks.begin(), marks.end(), o.id);
         o.bribed = look.bribed;

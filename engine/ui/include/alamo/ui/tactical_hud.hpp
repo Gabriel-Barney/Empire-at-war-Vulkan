@@ -128,6 +128,9 @@ struct HudQueueEntry {
     uint8_t queue = 0, index = 0;
     bool land = false;          // galactic: ground queue (queue05..09, Build_Queue_Land) instead of space (queue00..04)
 };
+// #1842 (galactic 0x3e6220, tactical 0x31a940 [H]): a queue's first entry shows its dial and "%d%%". An entry that waits
+// gets a full dial, which draws nothing, and no percentage.
+void show_queue_progress(ButtonRuntime& button, const HudQueueEntry& entry);
 // One tactical buy button (Build_00..05, group "Tactical Build Buttons"): a type the selected builder (space station,
 // build pad) can produce now. Host feed per frame from the builder's Tactical_Buildable_Objects_* list.
 struct HudBuildOption {
@@ -471,6 +474,7 @@ struct TacticalHudStats {
     uint32_t radar_grid_lines = 0;               // #1021 the backdrop grid's line quads
     uint32_t radar_frame_lines = 0;              // #1069 the camera frame's solid lines (inside the radar)
     bool advisor_movie = false;                  // Movie_tactical drew the advisor loop this frame
+    bool screen_hidden = false;
     bool tooltip = false;
     bool object_tooltip = false;  // #1249 drawn this build
     bool pause_banner = false;          // Game Paused banner drawn
@@ -533,10 +537,11 @@ public:
     void set_sfx_hook(HudSfxHook hook) { buttons_.set_sfx_hook(std::move(hook)); }
     // #463 (0x2e5580 [H], docs/re/TACTICAL_HOTKEYS.md "Reinforce"): the reinforcement list (component i_main_reinforce:
     // the r_RRCC pad, r_pop_icon / r_pop_text), closed at init. R and the b_reinforcement click toggle it: an open list
-    // closes; a closed one opens only when `allowed` (the host's gates). The next build() draws the new state.
+    // closes; a closed one opens only when `allowed` (the host's gates). The next build() draws the new state. An overview
+    // level hides it until the camera leaves (0x30efc0 [H]) and refuses the toggle.
     enum class ReinforceListToggle : uint8_t { Closed, Opened, Refused };
     ReinforceListToggle toggle_reinforce_list(bool allowed);
-    bool reinforce_list_open() const { return pad_.open; }
+    bool reinforce_list_open() const { return pad_.open && !pad_.hidden; }
     // The world pass runs before update_input clears the released pad.
     uint32_t dragged_reinforcement() const { return pad_.dragged; }
     // The same available pad drives the grab cursor and the press. Valid until the next HUD build.
@@ -551,6 +556,8 @@ public:
     const RadarView& radar_view() const { return radar_view_; }
     // Radar event models of the last build (pings inside the radar whose RadarMap.xml type names a model), in event order.
     const std::vector<HudModelDraw>& radar_models() const { return radar_models_; }
+    // The last build left the screen HUD out (the ToggleInterface key or an overview level); its shells go with it.
+    bool screen_hidden() const { return stats_.screen_hidden; }
 
     // Topmost HUD component under a pixel (-1: none) - RouteHooks::hud_hit.
     using CommandBar::hit_test;
@@ -579,6 +586,7 @@ private:
     void build_buy_buttons(const TacticalHudFrame& f);
     void build_radar(const TacticalHudFrame& f, std::span<const HudUnit> units, std::span<const HudTypeInfo> types);
     void build_skeleton(const TacticalHudFrame& f);
+    void build_screen(const TacticalHudFrame& frame, std::span<const HudUnit> units, std::span<const HudTypeInfo> types);
     void build_markers(const TacticalHudFrame& f, std::span<const HudUnit> units, HudDrawList& dl);
     void apply_order_buttons(const HudOrderButtons& s);
     void apply_bombing_run_button(const HudBombingRunButton& s);
@@ -624,6 +632,7 @@ private:
         uint32_t dragged = 0;
         int32_t alt = 0;  // #1485 row-count alt 0..4
         bool open = false;
+        bool hidden = false;  // by an overview level
     };
     ReinforcementPad pad_;
     const HudReinforcement* reinforcement_at(int32_t component) const;

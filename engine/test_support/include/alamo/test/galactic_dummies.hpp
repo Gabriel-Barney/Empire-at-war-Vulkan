@@ -9,7 +9,7 @@
 //   StarBase -> DUMMY_STAR_BASE; GroundStructure / GroundBase / SpecialStructure -> DUMMY_GROUND_STRUCTURE;
 //   Squadron -> DUMMY_SPACE_FIGHTER_SQUADRON; SpaceUnit -> DUMMY_STARSHIP;
 //   GroundCompany / HeroCompany / GroundInfantry / GroundVehicle -> DUMMY_GROUND_COMPANY.
-// An element whose own <Behavior> list already names one of these ids is left alone.
+// An element whose own <Behavior> list already names one of these ids or DUMMY_ORBITAL_STRUCTURE is left alone.
 #pragma once
 #include <string>
 #include <string_view>
@@ -52,6 +52,7 @@ inline std::string with_galactic_dummies(std::string xml) {
             for (size_t b = body.find("<Behavior>"); b != std::string_view::npos && !has_role; b = body.find("<Behavior>", b + 1)) {
                 const size_t e = body.find("</Behavior>", b);
                 const std::string_view list = body.substr(b, e == std::string_view::npos ? std::string_view::npos : e - b);
+                has_role = list.find("DUMMY_ORBITAL_STRUCTURE") != std::string_view::npos;
                 for (const Row& k : kRows) has_role = has_role || list.find(k.dummy) != std::string_view::npos;
             }
             if (body.find("Variant_Of_Existing_Type") != std::string_view::npos || has_role) {

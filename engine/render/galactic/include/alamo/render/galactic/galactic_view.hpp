@@ -135,6 +135,9 @@ public:
     bool all_finished() const { return ready() + failed() == requested(); }
 
 private:
+    // #2152: a battle that ends retires the streamer's models, the galaxy's too. Drop their handles, so the next lookup
+    // asks for them again.
+    void forget_retired();
     struct Prim {
         GpuModel model;
         bool ok = false;
@@ -145,6 +148,7 @@ private:
     const FileProvider* files_;
     std::unordered_map<std::string, uint32_t> by_name_;  // upper-cased name -> streamer handle (lookup only)
     std::vector<uint32_t> handles_;
+    uint64_t generation_ = 0;  // the streamer generation the handles belong to
     std::map<uint64_t, std::unique_ptr<Prim>> prims_;   // (kind << 32 | rgba) -> model (stable addresses)
     std::map<std::string, std::unique_ptr<Prim>> lines_;  // upper texture -> line model (tint per instance)
     const GpuModel* resident(Prim& p);

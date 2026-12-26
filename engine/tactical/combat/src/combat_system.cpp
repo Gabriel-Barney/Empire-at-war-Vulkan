@@ -468,6 +468,25 @@ int32_t CombatSystem::attack_goal_hardpoint(ObjectId id) const {
     return u && u->goal_target != kNoObject ? u->goal_hp : -1;
 }
 
+int32_t CombatSystem::space_goal_hardpoint(ObjectId id) const {
+    const Unit* u = unit(id);
+    const Unit* t = u && u->goal_hp >= 0 ? unit(u->goal_target) : nullptr;
+    Vec3 at;
+    if (!t) return -1;
+    if (space_aim_hardpoint(*t, u->goal_hp, at)) return u->goal_hp;
+    return u->ordered_target == t->id && space_aim_hardpoint(*t, u->ordered_hp, at) ? u->ordered_hp : -1;
+}
+
+// 0x5673b0 / 0x4f6e40 with a hard point: the range runs to the hard point (0x396ce0) and the target adds its radius
+// (0x397780) in place of its footprint extent. [port] space only: on land the hull rule stands in.
+bool CombatSystem::space_aim_hardpoint(const Unit& t, int32_t hp, Vec3& at) const {
+    if (cfg_.mode != GameMode::Space || hp < 0 || static_cast<uint32_t>(hp) >= t.hp_count) return false;
+    const Hardpoint& h = hps_[t.hp_begin + static_cast<uint32_t>(hp)];
+    if (hp_dead(h)) return false;
+    at = hp_world(t, data_->hardpoints[h.desc]);
+    return true;
+}
+
 float CombatSystem::extent_2d(ObjectId id) const {
     const Unit* u = unit(id);
     if (!u) return 0.0f;
@@ -479,7 +498,8 @@ float CombatSystem::extent_2d(ObjectId id) const {
 // A large targeting footprint can cover an attacker that cannot fire from here.
 // Bound the XY test in fire_hardpoint without sampling aim points or deciding
 // cones, cooldown or facing. Own weapons have no second range gate (0x54d090).
-float CombatSystem::hardpoint_reach(const Unit& a, const Unit& t) const {
+// `from_hardpoint`: the distance is measured from the ordered hard point, not from the target's position.
+float CombatSystem::hardpoint_reach(const Unit& a, const Unit& t, bool from_hardpoint) const {
     const auto& sd = desc_of(a);
     const auto& td = desc_of(t);
     if (sd.weapon_projectile >= 0 || !sd.weapon_projectiles.empty()) return 0.0f;
@@ -496,6 +516,7 @@ float CombatSystem::hardpoint_reach(const Unit& a, const Unit& t) const {
         offset = std::max(offset, distance_xy({}, hd.attach_offset));
     }
     for (const Vec3& bone : td.target_bones) offset = std::max(offset, distance_xy({}, bone));
+    if (from_hardpoint) offset = 0.0f;
     float longest = 0.0f;
     for (uint32_t i = 0; i < a.hp_count; ++i) {
         const auto& h = hps_[a.hp_begin + i];
@@ -515,23 +536,27 @@ float CombatSystem::hardpoint_reach(const Unit& a, const Unit& t) const {
     return longest;
 }
 
-CanHit CombatSystem::space_attack_hit_from(ObjectId attacker, Vec3 from, ObjectId target) const {
-    const auto hit = can_hit_from(attacker, from, target);
+CanHit CombatSystem::space_attack_hit_from(ObjectId attacker, Vec3 from, ObjectId target, int32_t hardpoint) const {
+    const auto hit = can_hit_from(attacker, from, target, nullptr, hardpoint);
     if (hit != CanHit::Yes) return hit;
     const auto& t = *unit(target);
-    const float limit = hardpoint_reach(*unit(attacker), t);
-    return limit > 0.0f && distance_xy(from, t.pos) > limit ? CanHit::OutOfMaxRange : hit;
+    Vec3 at = t.pos;
+    const bool aimed = space_aim_hardpoint(t, hardpoint, at);
+    const float limit = hardpoint_reach(*unit(attacker), t, aimed);
+    return limit > 0.0f && distance_xy(from, at) > limit ? CanHit::OutOfMaxRange : hit;
 }
 
-float CombatSystem::space_attack_offset(ObjectId attacker, ObjectId target, float reach) const {
+float CombatSystem::space_attack_offset(ObjectId attacker, ObjectId target, float reach, int32_t hardpoint) const {
     const Unit* a = unit(attacker);
     const Unit* t = unit(target);
     if (!a || !t) return 0.0f;
     float ex = 0.0f, ey = 0.0f;
     (void)footprint_extents(*t, ex, ey);
+    Vec3 at;
+    const bool aimed = space_aim_hardpoint(*t, hardpoint, at);
     // 0x4f6e40 gives the initial offset. A hardpoint may have a shorter reach.
-    const float weapon_limit = hardpoint_reach(*a, *t);
-    float preferred = 0.9f * (reach + std::min(ex, ey));
+    const float weapon_limit = hardpoint_reach(*a, *t, aimed);
+    float preferred = 0.9f * (reach + (aimed ? desc_of(*t).radius : std::min(ex, ey)));
     // When the targeting point cannot fire, apply the same approach factor
     // to the shorter reach. Exact boundary points can round out of range.
     if (weapon_limit > 0.0f && preferred >= weapon_limit) preferred = 0.9f * weapon_limit;
@@ -540,9 +565,10 @@ float CombatSystem::space_attack_offset(ObjectId attacker, ObjectId target, floa
     // The minimum is exclusive. For a narrow band, aim midway between the
     // two limits on this bearing, using the same geometry as range_test.
     float distance = 0.0f, inner = 0.0f, outer = 0.0f;
-    min_range_geometry(*t, a->pos, distance, inner);
+    min_range_geometry(*t, a->pos, distance, inner, aimed ? &at : nullptr);
     if (preferred > minimum + inner) return preferred;
-    range_geometry(*t, a->pos, distance, outer);
+    if (aimed) outer = desc_of(*t).radius;
+    else range_geometry(*t, a->pos, distance, outer);
     const float lower = minimum + inner;
     const float upper = weapon_limit > 0.0f ? std::min(weapon_limit, reach + outer) : reach + outer;
     return 0.5f * (lower + (upper > lower ? upper : reach + outer));

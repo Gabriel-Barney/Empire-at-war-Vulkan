@@ -297,7 +297,7 @@ bool GalacticSim::apply_sabotage(const SpecialAbilityDef& a, ObjectHandle sabote
                 break;
             }
         for (size_t i = p.structures.size(); i-- > 0;)
-            if (store_->alive(p.structures[i])) {
+            if (is_live_ground_structure(p.structures[i])) {
                 destroy_object(p.structures[i]);
                 ok = true;
                 break;

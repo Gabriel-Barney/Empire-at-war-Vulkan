@@ -331,7 +331,8 @@ struct SnapshotObject {
     Vec3 position{};
     Vec3 facing{1, 0, 0};
     float health = 0.0f;
-    float health_fraction = 1.0f;  // health / Tactical_Health (1 when the type has none)
+    float health_fraction = 1.0f;  // what a health bar shows: health / Tactical_Health (1 when the type has none), or
+                                   // a combat unit's ObjectLook::bar_health
     float lod_bias = 4.0f;
     float fade = 1.0f;             // LIGHT_SCALE.w
     materials::float4 team_color{1, 1, 1, 1};

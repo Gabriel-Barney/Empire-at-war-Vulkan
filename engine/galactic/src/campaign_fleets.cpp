@@ -8,21 +8,25 @@ namespace alamo::galactic {
 
 // ---- fleets -------------------------------------------------------------------------------------------------
 
+RejectReason GalacticSim::order_path(int32_t player, PlanetIndex source, PlanetIndex destination, std::vector<PlanetIndex>& path) {
+    if (!valid_planet(destination)) return RejectReason::InvalidTarget;
+    if (story_.gates.has(destination, StoryGates::kRestricted)) return RejectReason::NotAllowed;  // SET_PLANET_RESTRICTED (STY1)
+    // Player orders path with every request flag set (move mode 5) [M]: the event carries no mode.
+    PathRequest req;
+    req.source = source;
+    req.destination = destination;
+    const PlayerView view = player_view(player, true);
+    return find_fleet_path(graph_, view, req, scratch_, path) ? RejectReason::None : RejectReason::InvalidTarget;
+}
+
 RejectReason GalacticSim::move_fleet(int32_t player, uint32_t fleet, PlanetIndex destination) {
     if (!valid_player(player)) return RejectReason::InvalidPlayer;
     if (fleet >= fleets_.size() || !fleets_[fleet].alive) return RejectReason::InvalidUnit;
     FleetState& f = fleets_[fleet];
     if (f.owner != player) return RejectReason::NotOwner;
     if (f.moving || f.planet == kInvalidPlanet) return RejectReason::NotAllowed;  // GE 3.1 step 1 [H]
-    if (!valid_planet(destination)) return RejectReason::InvalidTarget;
-    if (story_.gates.has(destination, StoryGates::kRestricted)) return RejectReason::NotAllowed;  // SET_PLANET_RESTRICTED (STY1)
-    // Player orders path with every request flag set (move mode 5) [M]: the event carries no mode.
-    PathRequest req;
-    req.source = f.planet;
-    req.destination = destination;
-    const PlayerView view = player_view(player, true);
     std::vector<PlanetIndex> path;
-    if (!find_fleet_path(graph_, view, req, scratch_, path)) return RejectReason::InvalidTarget;
+    if (const RejectReason r = order_path(player, f.planet, destination, path); r != RejectReason::None) return r;
     return begin_move(fleet, std::move(path));
 }
 

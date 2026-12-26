@@ -49,7 +49,7 @@ Both tactical battle end (`0x878e2`) and galactic auto-resolve end (`0x88050`, r
 
 ### 1.3 Combat efficiency (`IDC_EFFICIENCY_STATIC` / `IDC_EFFICIENCY_STATIC2`, `0x8a0e6..0x8a0fe`, `0x8b345..0x8b424`)
 
-- For each killed unit with `build_cost (+0x878) > 0`, `0x8a0e9` sums `0x370e60(type)` (type combat power `+0xdf0`,
+- For each killed unit with `Score_Cost_Credits (+0x878) > 0`, `0x8a0e9` sums `0x370e60(type)` (type combat power `+0xdf0`,
   scaled by member fraction for tactical holders) per side (`xmm8` local, `xmm9` enemy), then multiplies both by
   `0x28aaf0` (`0x8a5cf..0x8a5f8`).
 - `total = xmm8 + xmm9`. If `total > 0.0f`, `eff_you = clamp(100.0f * xmm9 / total, 0.0f, 100.0f)`; else
@@ -63,6 +63,13 @@ Both tactical battle end (`0x878e2`) and galactic auto-resolve end (`0x88050`, r
   none). The loss headings keep their caption.
 - `0x8b840` fills 12 rows a side from the scroll offset: the icon, the bare type name, and for a count above 1 `x%d` as
   the icon's own text (`0x1c3b00` -> `0x1eb600`: right edge on the icon's right edge, bottom on its bottom [M: y down]).
+- Which units: `0x485b50` reads the scoring script's death table, one entry per `Get_Game_Scoring_Type` (`0x57d0c0`).
+  `0x88fe0` skips a type whose `Score_Cost_Credits` (`+0x878`) is below 1. A lost fighter is scored as its own type, not
+  its squadron's (`0x3973b0`), and TR's line fighters have none, so their squadrons do not appear.
+- Order: the lists are maps keyed by the type's display name (`0x8c550`, `+0x140`), ascending; equal names share a row.
+  Named heroes (`+0x13`) go to the portrait line only.
+- A transport is scored as the company it carries (`0x57d0c0`), so companies lost aboard are listed. The port has no
+  transport objects in a space battle: ground companies stay in orbit and survive (#2147).
 - Names wrap down from the template's top edge: in the TR captures of 2026-12-11 and 2026-12-17 one-line and two-line
   names start level.
 

@@ -316,13 +316,14 @@ bool CombatSystem::footprint_extents(const Unit& t, float& ex, float& ey) const 
     return true;
 }
 
-void CombatSystem::min_range_geometry(const Unit& t, Vec3 from, float& D, float& E) const {
+void CombatSystem::min_range_geometry(const Unit& t, Vec3 from, float& D, float& E, const Vec3* at) const {
     // s78n t02 (TACTICAL_COMBAT §5.4.4 item 1, slot 46 0x5683a0 steps 2 / 6 / 7): D = the XY centre distance. With
     // LAND_OBSTACLE the aim walk's result is never used: E = 0. Else p = |cos th * (-dx) + sin th * (-dy)| with d = Q -
     // P_U NOT normalised (slot 43 normalises; slot 46 does not), so p is U's offset along X's facing in world units:
     // p > 0.7071 -> the X half-extent, else the Y half-extent. [port] the facing vector is normalised to (cos th, sin th);
     // a zero facing reads as +x. The model-less radius fallback is slot 43's (target_extent).
-    D = distance_xy(from, t.pos);
+    const Vec3 to = at ? *at : t.pos;
+    D = distance_xy(from, to);
     if (desc_of(t).land_obstacle) {
         E = 0.0f;
         return;
@@ -342,7 +343,7 @@ void CombatSystem::min_range_geometry(const Unit& t, Vec3 from, float& D, float&
         fx = 1.0f;
         fy = 0.0f;
     }
-    const float px = from.x - t.pos.x, py = from.y - t.pos.y;
+    const float px = from.x - to.x, py = from.y - to.y;
     E = abs_f(fx * px + fy * py) > 0.7071f ? ex : ey;
 }
 
@@ -366,7 +367,7 @@ const CombatSystem::Unit* CombatSystem::nearest_team_member(uint32_t team, Vec3 
     return best;
 }
 
-bool CombatSystem::min_range_hit(const Unit& t, Vec3 from, float r) const {
+bool CombatSystem::min_range_hit(const Unit& t, Vec3 from, float r, const Vec3* at) const {
     // s78n t02 (TACTICAL_COMBAT §5.4.4 item 1): slot 46 for the weapon min range (no pending-ability override): step 4 -
     // a team-member target (its team is not itself) is retested against its team's member nearest P_U (its own position
     // and E); step 5 - r <= 0 -> false (d = 0 on all axes -> true follows from D <= r + E); steps 6 / 7. [port] step 1
@@ -377,7 +378,7 @@ bool CombatSystem::min_range_hit(const Unit& t, Vec3 from, float r) const {
     if (t.team != 0 && t.team != static_cast<uint32_t>(t.id))
         if (const Unit* m = nearest_team_member(t.team, from)) x = m;
     float D = 0.0f, E = 0.0f;
-    min_range_geometry(*x, from, D, E);
+    min_range_geometry(*x, from, D, E, x == &t ? at : nullptr);  // the member's retest passes no hard point
     return D <= r + E;
 }
 

@@ -183,24 +183,43 @@ void MovementSystem::fform_order(const MoveOrder& order, const std::vector<uint3
     b.flags = order.flags;
     const bool ok = fform_block_ok(b);
     for (const ObjectId k : keys) {
-        std::erase_if(fforms_, [k](const FighterFormation& f) { return f.key == k; });
-        if (!ok) continue;
-        FighterFormation f;
-        f.key = k;
-        f.blocks.push_back(b);
-        f.state = kFormationMoving;
-        f.goal = b.point;
+        if (!ok) {
+            std::erase_if(fforms_, [k](const FighterFormation& f) { return f.key == k; });
+            continue;
+        }
         // cu8j t01 (MOVEMENT §4.6.3): the FormationClass ctor's next-check timer now + FPS + r, set by the order's
         // composition at the next coordinator update (compose_space). A queued order composes nothing: FPS [M].
-        f.next = serial != 0 ? kStartPending : frame + kFighterGuardInterval;
-        if (const FighterSquad* c = squad_ptr(k)) {
-            f.follow = c->guard_follow;
-        } else if (const Unit* u = unit_ptr(k)) {
-            f.follow = u->d.space_layer_type == 0;
-        }
-        auto it = std::lower_bound(fforms_.begin(), fforms_.end(), k, [](const FighterFormation& x, ObjectId v) { return x.key < v; });
-        fforms_.insert(it, std::move(f));
+        fform_replace(k, b, kFormationMoving, serial != 0 ? kStartPending : frame + kFighterGuardInterval);
     }
+}
+
+// The key's formation becomes a new one with `b` as its only block.
+void MovementSystem::fform_replace(ObjectId key, const FighterBlock& b, uint8_t state, uint32_t next) {
+    std::erase_if(fforms_, [key](const FighterFormation& f) { return f.key == key; });
+    FighterFormation f;
+    f.key = key;
+    f.blocks.push_back(b);
+    f.state = state;
+    f.goal = b.point;
+    f.next = next;
+    if (const FighterSquad* c = squad_ptr(key)) {
+        f.follow = c->guard_follow;
+    } else if (const Unit* u = unit_ptr(key)) {
+        f.follow = u->d.space_layer_type == 0;
+    }
+    auto it = std::lower_bound(fforms_.begin(), fforms_.end(), key, [](const FighterFormation& x, ObjectId v) { return x.key < v; });
+    fforms_.insert(it, std::move(f));
+}
+
+// Issue_Degenerate_Move 0x4f7360 (#1823): the adopt gives the squadron a formation whose only block is a position, where
+// it is, and which has already arrived (0x419ee0, state 3). Nobody moves.
+bool MovementSystem::fighter_hold(ObjectId key, V2 at, uint32_t next) {
+    if (cfg_.mode != MoveMode::Space || fform_members(key).empty()) return false;
+    FighterBlock b;
+    b.kind = kFighterBlockPosition;
+    b.point = at;
+    fform_replace(key, b, kFormationArrived, next);
+    return true;
 }
 
 void MovementSystem::fighter_new_order(const MoveOrder& order, uint32_t frame) {

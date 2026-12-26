@@ -282,6 +282,7 @@ struct WorldHudContext {
     // network game only). Null or an unknown owner: white [port].
     std::function<Rgba8(int32_t owner)> selection_color;
     bool interface_hidden = false;  // byte 0x140b3069b: nothing world-anchored is drawn
+    bool overview = false;          // an overview level of the camera (HUD +0x26a0 > 0): only the screen HUD is hidden
     bool targeting_active = false;  // modal targeting controller: selection circles hidden
     bool cinematic = false;         // cinematic flag: selection circles hidden
     float health_bar_spacing_px = 2.0f;  // GameConstants Health_Bar_Spacing
@@ -327,8 +328,8 @@ UnitScreenBounds unit_screen_bounds(const View& v, const HudUnit& u, const HudTy
 // retail hides the whole record otherwise. False without a box.
 bool record_anchor(const View& v, const HudUnit& u, const HudTypeInfo& t, UnitScreenBounds& out);
 // Where a unit's world icon sits (canvas units, its centre): a squadron member's centred above the unit's (or, icon_anchored,
-// the squadron's) screen bounds, clear of the health bars; #1148: any other unit's on its hull (the model box's centre,
-// else its position). False when off screen; a unit without an icon gets the place an icon would have.
+// the squadron's) screen bounds, clear of the health bars; #1825: any other unit's 0.048 of the screen's height below its
+// position (0x3120c0 [H]). False when off screen; a unit without an icon gets the place an icon would have.
 bool unit_icon_centre(const WorldHudContext& ctx, const HudCanvas& cv, const HudUnit& u, const HudTypeInfo& t, float size, Vec2f& centre);
 
 // Hover pick for world tooltips / the encyclopedia pop-up and the hard-point reticles (playtest: "tooltip picking by

@@ -101,6 +101,7 @@ public:
     virtual bool tsw_planet_ok() const = 0;
     virtual LandDropShape land_drop_shape(uint32_t company_type) const = 0;
     virtual float player_drop_yaw(int32_t player) const = 0;
+    virtual float space_drop_facing_deg(int32_t player) const = 0;
     virtual bool setup_drop_clear(const TacticalMode& mode, ObjectId unit, float x, float y) const = 0;
     virtual bool reinforce_point_ok(const TacticalMode& mode, int32_t player, ObjectId galactic_id, float x, float y) const = 0;
     virtual bool use_reinforcement_points() const { return false; }
@@ -369,6 +370,7 @@ public:
     bool tsw_planet_ok() const override;
     LandDropShape land_drop_shape(uint32_t company_type) const override;
     float player_drop_yaw(int32_t player) const override;
+    float space_drop_facing_deg(int32_t player) const override;
     bool setup_drop_clear(const TacticalMode& mode, ObjectId unit, float x, float y) const override;
     bool reinforce_point_ok(const TacticalMode& mode, int32_t player, ObjectId galactic_id, float x, float y) const override;
     bool use_reinforcement_points() const override;

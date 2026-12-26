@@ -3,6 +3,7 @@
 // GalacticSim* / ObjectStore* / ConflictManager* pointers retained after capture.
 #pragma once
 #include <array>
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -120,6 +121,7 @@ struct GalacticPlanetPanelSnap {
         uint32_t type = galactic::kNoIndex;
         int32_t owner = -1;
         int32_t marker = -1;
+        bool ground = false;  // a ground building; false: the orbital family
     };
     struct SurfaceUnitEntry {
         uint32_t id = 0;
@@ -203,6 +205,9 @@ struct GalacticPlanetPanelSnap {
         std::vector<uint32_t> upgrade_types;
         std::vector<uint32_t> orbit_fleet_ids;  // live orbit fleet ids in GalacticSim::planets()[row].orbit order
 
+        int32_t ground_structure_count() const {
+            return static_cast<int32_t>(std::ranges::count_if(structures, &StructureEntry::ground));
+        }
         bool can_see(galactic::GalacticSim::PlanetInfo info) const {
             return (info_mask & planet_info_bit(info)) != 0;
         }
