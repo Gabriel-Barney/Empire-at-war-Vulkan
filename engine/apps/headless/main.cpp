@@ -240,7 +240,7 @@ struct Options {
     std::string battles;
     uint32_t aggressor = 600;
     float battle_retreat = 0.0f;
-    uint32_t battle_max_frames = 0;  // 0: the default of --battles or --skirmish-ai
+    std::optional<uint32_t> battle_max_frames;  // else the default of --battles or --skirmish-ai
     // A2 galactic AI (ai_run.hpp): --galactic-ai [--ai-log FILE] [--ai-golden FILE]
     bool galactic_ai = false;
     std::string ai_log, ai_golden;
@@ -1251,7 +1251,7 @@ static int headless_main(int argc, char** argv) {
         if (!opt.skirmish_ai.empty()) {  // A1 stage 2: --skirmish-ai synthetic|foc [--map NAME]
             m.map = opt.map;
             m.expect_battle_end = opt.expect_battle_end;
-            if (opt.battle_max_frames != 0) m.battle_max_frames = opt.battle_max_frames;
+            if (opt.battle_max_frames) m.battle_max_frames = *opt.battle_max_frames;
             m.expect_combat = opt.expect_combat;
             m.expect_skirmish_base = opt.expect_skirmish_base;
             m.human = opt.ai_human;  // skai: --skirmish-ai skirmish --human FACTION
@@ -1291,7 +1291,7 @@ static int headless_main(int argc, char** argv) {
             b.mode = opt.battles;
             b.aggressor_period = opt.aggressor;
             b.retreat_ratio = opt.battle_retreat;
-            if (opt.battle_max_frames != 0) b.max_frames = opt.battle_max_frames;
+            if (opt.battle_max_frames) b.max_frames = *opt.battle_max_frames;
             b.verbose = !opt.quiet;
             return battle_run(m, opt.data_dir, b);
         }
