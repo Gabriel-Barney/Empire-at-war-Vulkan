@@ -26,7 +26,7 @@ ui::TacticalHudFrame begin_hud_frame(const ui::TacticalCameraController& camera,
                                      uint32_t height) {
     ui::TacticalHudFrame frame;
     frame.world.view = ui::make_view(params, width, height);
-    frame.overview = ui::overview_hides_interface(camera);
+    frame.world.overview = ui::overview_hides_interface(camera);
     return frame;
 }
 

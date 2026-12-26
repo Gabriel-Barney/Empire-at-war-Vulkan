@@ -973,10 +973,10 @@ void radar_lifetime() {
 void hud_frame_in_overview() {
     ui::TacticalCameraController camera;
     const auto begin = [&] { return game::begin_hud_frame(camera, camera.params(16.0f / 9.0f), 1920, 1080); };
-    CHECK(!begin().overview);
+    CHECK(!begin().world.overview);
     camera.toggle_overview();
     const ui::TacticalHudFrame hf = begin();
-    CHECK(hf.overview);
+    CHECK(hf.world.overview);
     ui::ComponentTable table;
     ui::TextureAtlas atlas;
     const auto raster = ui::make_box_rasterizer();

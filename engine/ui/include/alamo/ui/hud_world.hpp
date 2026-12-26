@@ -282,6 +282,7 @@ struct WorldHudContext {
     // network game only). Null or an unknown owner: white [port].
     std::function<Rgba8(int32_t owner)> selection_color;
     bool interface_hidden = false;  // byte 0x140b3069b: nothing world-anchored is drawn
+    bool overview = false;          // an overview level of the camera (HUD +0x26a0 > 0): only the screen HUD is hidden
     bool targeting_active = false;  // modal targeting controller: selection circles hidden
     bool cinematic = false;         // cinematic flag: selection circles hidden
     float health_bar_spacing_px = 2.0f;  // GameConstants Health_Bar_Spacing

@@ -2910,7 +2910,7 @@ void test_tactical_stage2() {
                near2(models[0].scale, 0.002f * 0.5f * hud.canvas().width) && near2(models[0].center.x, hud.radar_view().center.x));
         {  // #1817: a hidden screen HUD takes the ping models with it (the host draws them after the HUD)
             TacticalHudFrame gone = f2;
-            gone.overview = true;
+            gone.world.overview = true;
             hud.build(gone, ru, rt);
             CHECK2(hud.screen_hidden() && hud.radar_models().empty());
             hud.build(f2, ru, rt);

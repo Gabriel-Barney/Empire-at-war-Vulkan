@@ -73,7 +73,7 @@ the hidden flag of `i_main_skirmish` (0xe1), `i_main_reinforce` (0x218, brought 
 - The world pass `0x300c00`, which draws the unit icons (`0x3120c0`), does not test +0x26a0. Unit icons and bars stay. This
   rests on the decompile: the TR captures of 2026-12-25 show an empty screen, with no unit selected.
 
-Port: `TacticalHudFrame::overview` (`ui::overview_hides_interface`). The hidden HUD is still built, so ability and order
+Port: `WorldHudContext::overview` (`ui::overview_hides_interface`, set by `game::begin_hud_frame`). The hidden HUD is still built, so ability and order
 hotkeys follow the selection; its quads and hit boxes are dropped. [port] Tactical 360 keeps the HUD: its overview is part
 of the normal zoom range.
 

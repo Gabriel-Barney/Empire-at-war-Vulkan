@@ -260,7 +260,7 @@ void test_tactical_controls() {
         const uint32_t hits = hud.stats().hit_boxes, bars = hud.stats().world.bars;
         CHECK(hits > 0);
         CHECK(!hud.screen_hidden());
-        fr.overview = true;
+        fr.world.overview = true;
         hud.build(fr, units, types);
         CHECK(hud.screen_hidden() && hud.radar_models().empty());
         CHECK(hud.hit_boxes().empty() && hud.stats().world.bars == bars && !hud.reinforce_list_open());
@@ -270,7 +270,7 @@ void test_tactical_controls() {
         hud.build(fr, units, types);
         CHECK(hud.draw_list().total() <= world_only && hud.hit_boxes().empty());
         fr.world.interface_hidden = false;
-        fr.overview = false;
+        fr.world.overview = false;
         hud.build(fr, units, types);
         CHECK(hud.stats().hit_boxes == hits && hud.reinforce_list_open() && hud.stats().reinforcements == 1);
     }

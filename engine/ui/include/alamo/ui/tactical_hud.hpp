@@ -414,7 +414,6 @@ struct TacticalHudFrame {
     // [port: Gabriel] sim paused (the pause button's selected look; a click emits pause_event(!paused), orders.hpp) and
     // the queued orders of the units to mark (sim queued_orders(unit), hud_markers.hpp add_queue_markers).
     bool paused = false;
-    bool overview = false;  // an overview level of the camera (HUD +0x26a0 > 0): the screen HUD is hidden
     std::span<const HudOrderQueue> order_queues;
     HudOrderButtons order_buttons;  // c_button00..05 enable state (HUD_GAPS §5)
     HudBombingRunButton bombing_run;  // b_special_weapon in land (HUD_GAPS §9)
@@ -475,6 +474,7 @@ struct TacticalHudStats {
     uint32_t radar_grid_lines = 0;               // #1021 the backdrop grid's line quads
     uint32_t radar_frame_lines = 0;              // #1069 the camera frame's solid lines (inside the radar)
     bool advisor_movie = false;                  // Movie_tactical drew the advisor loop this frame
+    bool screen_hidden = false;
     bool tooltip = false;
     bool object_tooltip = false;  // #1249 drawn this build
     bool pause_banner = false;          // Game Paused banner drawn
@@ -541,7 +541,7 @@ public:
     // level hides it until the camera leaves (0x30efc0 [H]) and refuses the toggle.
     enum class ReinforceListToggle : uint8_t { Closed, Opened, Refused };
     ReinforceListToggle toggle_reinforce_list(bool allowed);
-    bool reinforce_list_open() const { return pad_.open && !overview_; }
+    bool reinforce_list_open() const { return pad_.open && !pad_.hidden; }
     // The world pass runs before update_input clears the released pad.
     uint32_t dragged_reinforcement() const { return pad_.dragged; }
     // The same available pad drives the grab cursor and the press. Valid until the next HUD build.
@@ -557,7 +557,7 @@ public:
     // Radar event models of the last build (pings inside the radar whose RadarMap.xml type names a model), in event order.
     const std::vector<HudModelDraw>& radar_models() const { return radar_models_; }
     // The last build left the screen HUD out (the ToggleInterface key or an overview level); its shells go with it.
-    bool screen_hidden() const { return screen_hidden_; }
+    bool screen_hidden() const { return stats_.screen_hidden; }
 
     // Topmost HUD component under a pixel (-1: none) - RouteHooks::hud_hit.
     using CommandBar::hit_test;
@@ -632,6 +632,7 @@ private:
         uint32_t dragged = 0;
         int32_t alt = 0;  // #1485 row-count alt 0..4
         bool open = false;
+        bool hidden = false;  // by an overview level
     };
     ReinforcementPad pad_;
     const HudReinforcement* reinforcement_at(int32_t component) const;
@@ -667,8 +668,6 @@ private:
     int32_t planet_text_ = -1, tech_text_ = -1, pop_text_ = -1, movie_ = -1;
     int32_t pause_ = -1, pause_g_ = -1;  // [port: Gabriel] b_play_pause_t / b_play_pause
     bool paused_ = false;
-    bool overview_ = false;
-    bool screen_hidden_ = false;
     int32_t pause_text_ = -1, resume_ = -1;  // pause_shell text_attack / attack_button
     int32_t pause_shell_ = -1;               // #1037 pause_shell
     bool pause_shell_on_ = false;
