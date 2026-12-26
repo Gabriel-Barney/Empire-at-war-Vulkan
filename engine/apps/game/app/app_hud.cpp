@@ -254,7 +254,8 @@ bool App::open_battle_load(PlanetIndex planet, bool space, bool mission) {
     info.natives = std::move(d.natives);
     info.wildlife = std::move(d.wildlife);
     info.planet_icon = std::move(d.planet_icon);
-    info.weather_icon = std::move(d.weather_icon);
+    if (place.type < data_.types.size())
+        info.weather_icon = ui::load_screen_weather_icon(data_.types.get_string(place.type, "Encyclopedia_Weather_Icon"));
     info.map_icon = std::move(d.map_icon);
     info.native_icon = std::move(d.native_icon);
     info.place = !skirmish || place.type != galactic::kNoIndex;  // 0x8f6c0: no battle planet, no fill (the rc's text stays; TR's map-only skirmishes)

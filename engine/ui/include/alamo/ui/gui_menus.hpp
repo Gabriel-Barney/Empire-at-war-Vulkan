@@ -491,6 +491,7 @@ struct BenchMenuEntry {
 struct SkirmishFaction {
     std::string name;     // Factions.xml Name (what StartSkirmish reports)
     std::string text_id;  // Text_ID ("" = the TEXT_FACTION_<NAME> guess, then the name)
+    std::string map_preview_icon = {};  // Multiplayer_Map_Preview_Icon: the symbol on the skirmish setup's map picture
 };
 std::string faction_label_key(const TextDatabase& text, std::string_view faction, std::string_view text_id,
                               std::span<const SkirmishFaction> alternatives = {});
@@ -658,6 +659,7 @@ private:
         void fill_skirmish_colours(GuiDialog& d);
         int32_t skirmish_colour(int32_t slot) const;
         void fill_skirmish_preview(FrontEnd& host, GuiDialog& d);
+        void mark_skirmish_starts(const FrontEnd& host, GuiDialog& d) const;
         void resolve_skirmish_colours(GuiDialog& d);
         void fill_skirmish_options(FrontEnd& host, GuiDialog& d, const SkirmishOptionsSetup& o);
         void skirmish_options_rules(GuiDialog& d) const;

@@ -574,6 +574,7 @@ void test_skirmish_control_points();  // ccpgt t02
 void test_custom_tech_range();  // mcx4 t19
 void test_custom_map_picture();  // #1032
 void test_custom_faction_list();  // #2176
+void test_skirmish_start_icons();  // #2176
 }
 
 int main() {
@@ -587,6 +588,7 @@ int main() {
     test_custom_tech_range();
     test_custom_map_picture();
     test_custom_faction_list();
+    test_skirmish_start_icons();
     test_screens();
     test_advanced_video();
     test_video_vsync_mode();

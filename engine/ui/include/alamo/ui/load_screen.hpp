@@ -39,6 +39,10 @@ bool mission_load_screen(bool story_map, bool from_save, std::string_view map);
 // skirmish start the Skirmish dialog, every other battle the Battle pair; land or space by the battle's kind.
 LoadScreenKind battle_load_screen(bool mission, bool skirmish, bool space);
 
+// #2176 (0x8f6c0 [H]): the load screen's IDC_WEATHER_ICON is the planet's Encyclopedia_Weather_Icon. Only a name that
+// contains "i_pa" has its first four letters replaced by "load" (IDD_PLANET_INFO replaces them in every name).
+std::string load_screen_weather_icon(std::string_view encyclopedia_weather_icon);
+
 struct LoadScreenInfo {
     std::u32string planet_name;
     // #1040 (the fill 0x8f6c0 [H]): IDC_STATIC_PLANET_NAME is "%s %s" of this prefix and planet_name. The host passes

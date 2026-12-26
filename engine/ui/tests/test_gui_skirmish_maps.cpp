@@ -516,6 +516,36 @@ void test_skirmish_default_teams() {
     std::printf("\n");
 }
 
+// #2176 (0x103a40, 0x102320 [H]): start i of the map picture shows the preview icon of team i's faction under its number.
+void test_skirmish_start_icons() {
+    Rig rig({map_row("_MP_LAND_X", "", 3, false, false)}, true, true, [](MenuProviders& p) {
+        p.skirmish_factions = {{"Rebel", "", "rebel.tga"}, {"Empire", "", "empire.tga"}};
+    });
+    rig.open_staging();
+    const auto icons = [&] {
+        std::vector<std::string> out;
+        for (const GuiMarker& m : rig.control("IDC_IMAGE")->markers) out.push_back(m.icon);
+        return out;
+    };
+    const auto pick = [&](const char* id, int32_t row) {
+        rig.env.gui.find(kStaging)->set_selected(id, row);
+        rig.fe.update(std::vector<GuiEvent>{event(GuiEvent::Kind::SelectionChanged, kStaging, id, row)}, InputFrame{}, rig.acts);
+    };
+    using Icons = std::vector<std::string>;
+    CHECK((icons() == Icons{"rebel.tga", "empire.tga", ""}));  // team 3 has no players
+    CHECK(rig.control("IDC_IMAGE")->markers[0].label == U"1" && rig.control("IDC_IMAGE")->markers[2].label == U"3");
+    pick("IDC_PLAYER_FACTION_0", 1);
+    CHECK((icons() == Icons{"empire.tga", "empire.tga", ""}));
+    pick("IDC_PLAYER_TEAM_1", 2);  // the start follows the team, not the slot
+    CHECK((icons() == Icons{"empire.tga", "", "empire.tga"}));
+    pick("IDC_PLAYER_NAME_2", 1);  // slot 2 opens on team 1 as Rebel: two factions on one team
+    CHECK((icons() == Icons{"", "", "empire.tga"}));
+    pick("IDC_PLAYER_FACTION_2", 1);
+    CHECK((icons() == Icons{"empire.tga", "", "empire.tga"}));
+    rig.select(0);
+    CHECK((icons() == Icons{"empire.tga", "", "empire.tga"}));
+}
+
 // modc t47 (SKIRMISH_SETUP §2.8): the staging dialog opens slot 0 on the profile's faction (by name; row 0 when none is
 // stored or the list lacks it) and colour; the AI slot takes that row XOR 1 (0 when the list has no such row) and colour 1,
 // or 2 when the local colour is 1.

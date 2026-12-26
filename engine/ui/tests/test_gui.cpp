@@ -1834,6 +1834,8 @@ void test_load_screen() {
     CHECK(out.size() == 2 && out[0].kind == LoadScreenEvent::Kind::Ready && out[1].kind == LoadScreenEvent::Kind::Begin &&
           !ls.is_open());
     CHECK(std::string(load_screen_dialog(LoadScreenKind::SpaceMission)) == "IDD_SPACE_MISSION_LOAD_DIALOG");
+    CHECK(load_screen_weather_icon("i_pa_weather_rain.tga") == "load_weather_rain.tga" &&
+          load_screen_weather_icon("i_pr_supports_bank.tga") == "i_pr_supports_bank.tga" && load_screen_weather_icon("").empty());  // #2176
     // #138, legacy docs/re/UI.md §5.1 "Which dialog": a SET_TACTICAL_MAP override (story_map) or a save taken in the battle
     // with its map named (from_save) takes the Mission pair; a LINK_TACTICAL battle (neither) and a save whose battle has
     // no map name take the Battle pair.

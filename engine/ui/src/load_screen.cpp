@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "alamo/core/ascii.hpp"
+#include "alamo/ui/gui_screens.hpp"
 
 namespace alamo::ui {
 
@@ -38,6 +39,10 @@ LoadScreenKind battle_load_screen(bool mission, bool skirmish, bool space) {
 namespace {
 int32_t pct(float f) { return static_cast<int32_t>(std::lround(std::clamp(f, 0.0f, 1.0f) * 100.0f)); }
 }  // namespace
+
+std::string load_screen_weather_icon(std::string_view icon) {
+    return icon.find("i_pa") == std::string_view::npos ? std::string(icon) : planet_info_weather_icon(icon);
+}
 
 bool LoadScreen::open(GuiManager& gui, LoadScreenKind kind, const LoadScreenInfo& info) {
     close();
