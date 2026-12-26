@@ -274,26 +274,6 @@ uint32_t hero_bar_type(const galactic::GalacticRules& rules, uint32_t type) {
     return type;
 }
 
-std::vector<objects::ObjectHandle> conflict_units(const galactic::GalacticSim& g, const galactic::ConflictInfo& c, int32_t player) {
-    std::vector<objects::ObjectHandle> out;
-    const objects::ObjectStore& st = g.store();
-    if (c.planet >= g.planets().size() || player < 0) return out;
-    const galactic::PlanetState& p = g.planets()[c.planet];
-    if (c.kind == galactic::ConflictKind::Space) {
-        for (const uint32_t fi : g.fleets_at(c.planet, player))
-            for (const objects::ObjectHandle m : g.fleets()[fi].contents)
-                if (st.alive(m)) out.push_back(m);
-        if (p.starbase_owner == player && st.alive(p.starbase)) out.push_back(p.starbase);
-    } else if (player == c.attacker) {
-        for (const objects::ObjectHandle m : c.units)
-            if (st.alive(m)) out.push_back(m);
-    } else {
-        for (const objects::ObjectHandle m : p.surface)
-            if (st.alive(m) && st.owner(m) == player) out.push_back(m);
-    }
-    return out;
-}
-
 BattleForceSummary battle_force_summary(const galactic::GalacticSim& g, std::span<const objects::ObjectHandle> units,
                                         const std::function<std::string(uint32_t type)>& icon, uint32_t ships_per_stack) {
     BattleForceSummary out;

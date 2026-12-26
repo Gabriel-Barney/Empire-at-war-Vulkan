@@ -357,7 +357,7 @@ void App::show_battle_end(const game::BattleEndFacts& end, bool dialog) {
     // heroes' portraits (5 per side), by the auto-resolve screen's rules (battle_summary.hpp).
     std::vector<game::ArUnitRecord> records;
     for (const game::BattleLossRecord& d : dead)
-        if (d.owner >= 0) records.push_back(summary_record(d.owner, d.type, true));
+        if (d.owner >= 0) records.push_back(summary_record(d.owner, d.type));
     add_losses(info, dead, me);
     const game::ArSummary sum = game::summarize_auto_resolve(records, me);
     info.battle_seconds = end.valid ? static_cast<int64_t>(end.frames / 30u) : -1;
@@ -376,8 +376,8 @@ void App::show_battle_end(const game::BattleEndFacts& end, bool dialog) {
 
 // GALACTIC_DIALOGS §3.1 step 2: IDD_BATTLE_END_DIALOG after the local player's auto-resolve (pauses: ticks wait for
 // Continue). Title TEXT_WIN_BATTLE / TEXT_LOST_BATTLE, the planet, the battle time, salvage (TEXT_SUMMARY_BOUNTY_COLLECTED),
-// both sides' lost units by type (the forces recorded at the choice that are gone now; types costing 0 skipped) with their
-// credit values, the lost named heroes' icons (5 per side) and the combat efficiency. #1150: the time is 00:00:00,
+// both sides' lost units by type (#2156: the conflict log's losses; types costing 0 skipped) with their credit values,
+// the lost named heroes' icons (5 per side) and the combat efficiency. #1150: the time is 00:00:00,
 // the salvage the conflict log's bounty for you, the efficiency from game::summarize_auto_resolve (battle_summary.hpp).
 void App::show_auto_resolve_end(const galactic::ConflictLogEntry& e) {
     const auto panels = galactic_panels();
@@ -388,15 +388,11 @@ void App::show_auto_resolve_end(const galactic::ConflictLogEntry& e) {
     info.title = info.victory ? txt("TEXT_WIN_BATTLE", U"You have won the battle!") : txt("TEXT_LOST_BATTLE", U"You have lost the battle!");
     info.planet = planet_label(data_, ui_.text, *panels, e.planet);
     std::vector<game::ArUnitRecord> records;
-    records.reserve(session_ui_.transition.auto_units.size());
     std::vector<game::BattleLossRecord> dead;
-    for (const BattleTransition::AutoUnit& u : session_ui_.transition.auto_units) {
-        const uint32_t t = static_cast<uint32_t>(u.type);
-        const bool gone = u.id == 0 || panels->find_object_type(u.id) == galactic::kNoIndex;
-        records.push_back(summary_record(u.owner, t, gone));
-        if (gone) dead.push_back({u.owner, t});
+    for (const auto& [owner, type] : e.losses) {
+        records.push_back(summary_record(owner, type));
+        dead.push_back({owner, type});
     }
-    session_ui_.transition.auto_units.clear();
     add_losses(info, dead, me);
     const game::ArSummary sum = game::summarize_auto_resolve(records, me);
     // #1150 (0x89cca..0x89d18 [H]): every auto-resolve shows 00:00:00; the salvage is what this auto-resolve paid you.
@@ -428,15 +424,15 @@ void App::show_auto_resolve_end(const galactic::ConflictLogEntry& e) {
                 attacker ? e.attacker_losses : e.defender_losses, attacker ? e.defender_losses : e.attacker_losses);
 }
 
-game::ArUnitRecord App::summary_record(int32_t owner, uint32_t type, bool destroyed) const {
+game::ArUnitRecord App::summary_record(int32_t owner, uint32_t type) const {
     const bool known = type < data_.rules.types.size();
-    return {owner, destroyed, known ? data_.types.columns().score_cost_credits[type] : 0, known ? data_.rules.types[type].ai_combat_power : 0.0f};
+    return {owner, known ? data_.types.columns().score_cost_credits[type] : 0, known ? data_.rules.types[type].ai_combat_power : 0.0f};
 }
 
 void App::add_losses(ui::BattleEndInfo& info, std::span<const game::BattleLossRecord> dead, int32_t me) const {
     const auto lists = game::list_battle_losses(dead, me, [this](uint32_t t) {
         const bool hero = t < data_.rules.types.size() && (data_.rules.types[t].named_hero || data_.rules.special.type(t).named_hero);
-        return game::LostType{summary_record(-1, t, true).cost, hero, type_label(data_, ui_.text, t)};
+        return game::LostType{summary_record(-1, t).cost, hero, type_label(data_, ui_.text, t)};
     });
     std::vector<ui::BattleEndUnit>* const rows[2] = {&info.your_losses, &info.enemy_losses};
     std::vector<std::string>* const heroes[2] = {&info.your_heroes, &info.enemy_heroes};
@@ -613,13 +609,9 @@ void App::auto_resolve_result(const render::GalacticPanelSnapshot& panels, const
     screen_line(ui::auto_resolve_text(&ui_.text, !land, win, ar_result_magnitude(win, n_own, n_other), faction_label(me), planet, n_own),
                 ui::kAutoResolveTextColor);
     if (chosen)
-        for (const BattleTransition::AutoUnit& u : session_ui_.transition.auto_units) {
-            const uint32_t t = static_cast<uint32_t>(u.type);
-            const bool gone = u.id == 0 || panels.find_object_type(u.id) == galactic::kNoIndex;
-            const bool hero = t < data_.rules.types.size() && (data_.rules.types[t].named_hero || data_.rules.special.type(t).named_hero);
-            if (gone && hero)
-                screen_line(ui::auto_resolve_hero_loss_text(&ui_.text, type_label(data_, ui_.text, u.type), planet), ui::kAutoResolveTextColor);
-        }
+        for (const auto& [owner, t] : e.losses)
+            if (t < data_.rules.types.size() && (data_.rules.types[t].named_hero || data_.rules.special.type(t).named_hero))
+                screen_line(ui::auto_resolve_hero_loss_text(&ui_.text, type_label(data_, ui_.text, t), planet), ui::kAutoResolveTextColor);
     if (chosen) show_auto_resolve_end(e);
 }
 
@@ -644,7 +636,10 @@ void App::answer_battle_prompt(bool auto_resolve) {
     const bool sent = admitted(submit_galactic_special(game::GalacticSpecialAction::choose_battle(c)));
     // #1250: the camera dollies to the planet first (the sim held), then the load screen (QA t11) opens
     if (sent && !ar && prompt) session_ui_.transition.fight(*this, *this, prompt->planet, !prompt->land);
-    if (sent && ar && prompt) start_auto_resolve(*prompt);
+    if (sent && ar && prompt) {
+        ++totals_.auto_resolves;
+        session_ui_.transition.auto_started(prompt->planet);
+    }
     std::printf("battle choice: %s\n", ar ? "auto-resolve" : "begin");
 }
 

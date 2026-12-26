@@ -44,13 +44,6 @@ public:
         std::u32string planet_name;
         BattleForceSummary left, right;  // graph_left = the local player's force, graph_right = the enemy's
     } prompt;
-    struct AutoUnit {
-        int32_t owner;
-        objects::TypeIndex type;
-        objects::ObjectHandle h;
-        uint32_t id = 0;
-    };
-    std::vector<AutoUnit> auto_units;  // the auto-resolve's forces when it started (losses = the ones gone after)
     std::u32string place;
     size_t log_seen = 0;
     bool skirmish_ended = false;

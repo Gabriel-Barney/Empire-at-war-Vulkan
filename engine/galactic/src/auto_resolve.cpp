@@ -397,7 +397,10 @@ AutoResolveResult auto_resolve(const AutoResolveInput& in, const ContrastTable& 
         std::vector<uint32_t> list;
         for (size_t i = 0; i < n; ++i)
             if (side_of[i] == s) list.push_back(static_cast<uint32_t>(i));
-        bool any = false;
+        // #2151 (0x60a140 [H]): in space a transport survives the roll without a charge, so a winner that has one is never
+        // empty-handed. The loser's transports were settled above.
+        bool any = !loser && !in.from_tactical &&
+                   std::any_of(in.cargo.begin(), in.cargo.end(), [&](const auto& c) { return c.owner == r.winner; });
         while (!list.empty()) {
             size_t pick = list.size();
             for (size_t q = 0; q < list.size(); ++q) {

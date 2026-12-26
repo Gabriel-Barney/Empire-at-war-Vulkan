@@ -325,6 +325,21 @@ void test_auto_resolve_rules() {
         in.combatants = {unit(0, 500.0f, kCatStructure, "Wall"), unit(1, 500.0f, kCatCapital)};
         const AutoResolveResult s = auto_resolve(in, ct, k, rng);
         CHECK(s.rem[0][5] == 400.0);
+        // A winner that can afford no ship keeps its weakest, unless a transport is left to it (0x60a140). A battle
+        // resolved from inside has no transports.
+        for (const bool carries : {true, false})
+            for (const bool from_tactical : {true, false}) {
+                AutoResolveInput hard;
+                hard.space = true;
+                hard.from_tactical = from_tactical;
+                hard.attacker = 1;
+                hard.combatants = {unit(0, 100.0f, kCatCapital), unit(1, 500.0f, kCatCapital)};
+                if (carries) hard.cargo = {{1, false, {}}};
+                AutoResolveConstants strict = k;
+                strict.attrition_allowance = 10.0f;
+                const AutoResolveResult h = auto_resolve(hard, ct, strict, rng);
+                CHECK(h.winner == 1 && h.survives[1] == (carries && !from_tactical ? 0 : 1));
+            }
     }
     {  // transports (space, loser cargo) and starbase downgrade
         AutoResolveInput in;
@@ -1681,6 +1696,32 @@ void test_orbital_map_auto_resolve() {
     }
 }
 
+// #2156 (0x60a140): the results screen's losses. A beaten side's base and stations are listed by type; a winner's base that
+// falls is no loss (0x3fe750 removes it without a loss record). A battle between computer players lists nothing.
+void test_auto_resolve_loss_list() {
+    using Losses = std::vector<std::pair<int32_t, uint32_t>>;
+    for (const bool human : {true, false}) {
+        World w({{pEmpire, rB, tSB1}, {pEmpire, rB, tBarracks}, {pUnder, rC, tFrigate}, {pUnder, rC, tFrigate}}, human);
+        w.cm->config().human_choice = BattleChoice::AutoResolve;
+        w.rules.types[tBarracks].dummy = kDummyOrbitalStructure;
+        w.crules.auto_resolve.winner_attrition = 0.0f;  // the attacker keeps its ships
+        w.arrive_at_b();
+        const auto& log = w.cm->log();
+        CHECK(log.size() == 1 && log.front().defender_losses == 2 && log.front().attacker_losses == 0);
+        CHECK(!log.empty() && log.front().losses == (human ? Losses{{pEmpire, tSB1}, {pEmpire, tBarracks}} : Losses{}));
+    }
+    // The defender wins and keeps only its weakest unit, a frigate.
+    World w({{pEmpire, rB, tSB1}, {pEmpire, rB, tFrigate}, {pEmpire, rB, tFrigate}, {pUnder, rC, tFrigate}}, true);
+    w.cm->config().human_choice = BattleChoice::AutoResolve;
+    w.crules.auto_resolve.attrition_allowance = 10.0f;
+    w.rules.types[tSB1].ai_combat_power = 1500.0f;
+    w.arrive_at_b();
+    const auto& log = w.cm->log();
+    CHECK(log.size() == 1 && log.front().winner == pEmpire);
+    CHECK(!w.store.alive(w.sim.planets()[rB].starbase));
+    CHECK(!log.empty() && log.front().defender_losses == 1 && (log.front().losses == Losses{{pEmpire, tFrigate}, {pUnder, tFrigate}}));
+}
+
 // P4 sim: a running tactical battle resolved by auto-resolve (BT §4.5): deaths so far removed, forced, from tactical.
 void test_p4_resolve_battle() {
     World w({{pEmpire, rA, tFrigate}, {pEmpire, rB, tFrigate}, {pEmpire, rB, tCorvette}, {pUnder, rC, tFrigate}}, true);
@@ -2589,6 +2630,7 @@ int main() {
     test_orbital_structure_is_no_ground_base();
     test_orbital_auto_resolve();
     test_orbital_map_auto_resolve();
+    test_auto_resolve_loss_list();
     test_passengers_auto_resolve();
     test_p4_resolve_battle();  // P4 sim
     std::printf("oi transitions\n");

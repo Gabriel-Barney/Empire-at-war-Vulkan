@@ -233,9 +233,12 @@ void ConflictManager::auto_finish(const ConflictInfo& head, const ReportLoss& re
     const PlanetIndex planet = head.planet;
     ConflictLogEntry e = log_entry(head, 1);
     // Record the type before destruction or starbase replacement invalidates the handle.
+    const bool listed = human(head.attacker) || human(head.defender);
     const auto record_loss = [&](int32_t owner, ObjectHandle h) {
         (owner == head.attacker ? e.attacker_losses : e.defender_losses)++;
-        if (report_loss) report_loss(owner, static_cast<uint32_t>(sim_->store().type(h)));
+        const auto type = static_cast<uint32_t>(sim_->store().type(h));
+        if (listed) e.losses.emplace_back(owner, type);
+        if (report_loss) report_loss(owner, type);
     };
     e.winner = r.winner;
     e.loser = r.loser;
@@ -278,10 +281,12 @@ void ConflictManager::auto_finish(const ConflictInfo& head, const ReportLoss& re
             continue;
         }
         if (!r.survives[i]) {
-            record_loss(ar_in_.combatants[i].owner, h);
+            const int32_t owner = ar_in_.combatants[i].owner;
+            // #2156 (0x60a140 -> 0x3fe750 [H]): a winner's base goes without a loss record.
+            if (!is_starbase || owner == r.loser) record_loss(owner, h);
             if (is_starbase) {
                 sim_->replace_starbase(planet, kNoIndex);
-                if (ar_in_.combatants[i].owner == r.loser) clear_structures(r.loser);
+                if (owner == r.loser) clear_structures(owner);
             } else {
                 // mcx4 t05 (MCX4_RE_ANSWERS_TACTICAL §13): an auto-resolve kill runs Die 0x39bdb0 in galactic mode, whose
                 // step 6 schedules the hero's respawn (0x48eb10, default time, the hero's planet). Q4: the tactical

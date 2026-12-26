@@ -163,6 +163,9 @@ struct ConflictLogEntry {
     // payouts): the bounty credits pay_auto_resolve_bounty paid the attacker / defender in this auto-resolve, before
     // Credit_Multiplier. The battle-end dialog's "Salvage collected". Presentation; not saved, not hashed.
     int64_t attacker_bounty = 0, defender_bounty = 0;
+    // #2156: every loss of an auto-resolve a human player was in, as (owner, type) in removal order. The battle-end
+    // dialog's lists. Presentation; not saved, not hashed.
+    std::vector<std::pair<int32_t, uint32_t>> losses;
     uint32_t rng_draws = 0;
     std::string map;            // tactical battles
     std::string text(const GalacticSim& sim) const;
